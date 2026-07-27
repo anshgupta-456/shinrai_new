@@ -167,6 +167,7 @@ nav:
       - architecture/spark-architecture-review-2026-07-25.md
       - architecture/spark-desktop-review-board-2026-07-26.md
       - architecture/implementation-feasibility-review-2026-07-26.md
+      - architecture/spark-architecture-revision-2026-07-27.md
   - Implementation:
       - implementation/spark-runtime-phase1.md
   - Pipelines:

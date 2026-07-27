@@ -1,32 +1,65 @@
-version: "3.8"
+# Spark Runtime — production deployment shape.
+#
+# This file is the reference deployment and the subject of
+# tests/architecture/test_compose_stateless.py, which asserts the zero-persistence
+# controls below and resolves the declared environment through the real settings loader.
+#
+# Two properties are deliberate and should not be "fixed":
+#
+# 1. There is almost nothing in `environment:`. Configuration lives in config/*.toml,
+#    mounted read-only at /etc/spark. A compose file that restates settings is a second
+#    source of truth that drifts from the first — which is how this file previously came
+#    to name two workload classes that do not exist.
+#
+# 2. Under the production profile the runtime **fails closed at boot until mTLS ships**
+#    (Phase 1 §14 Q4): identity_mode=mutual_tls constructs a provider that raises, and
+#    the process exits 78. That is the design working, not a defect. For local work use
+#    the development overlay, which does boot:
+#
+#        docker compose -f docker-compose.yml -f docker-compose.dev.yml up
+#
+# Exactly two mounts exist, both read-only, in every phase. There is no writable volume
+# in any Spark service; the tmpfs scratch is the only path anything may write to.
 
 services:
-  spark:
+  spark-api:
     build:
       context: .
       dockerfile: Dockerfile
     image: spark-runtime:latest
-    container_name: spark-runtime
+    container_name: spark-api
+
     read_only: true
     tmpfs:
       - /tmp:size=2147483648,noexec,nosuid,nodev
+
+    volumes:
+      # Configuration. Bound over the copy baked into the image so a site can change
+      # settings without rebuilding.
+      - ./config:/etc/spark:ro
+      # The model registry. Read-only: a plugin the runtime can modify is a plugin whose
+      # signature means nothing. Empty in Phase 1 — the registry reports no models and
+      # readiness says so honestly.
+      - ${SPARK_MODEL_ROOT:-./models}:/models:ro
+
     security_opt:
       - "no-new-privileges:true"
     cap_drop:
       - ALL
     ulimits:
-      core: 0
+      core: 0 # B9: a core dump of this process is the KV pool written to disk
+
     ports:
-      - "127.0.0.1:8900:8900"
-      - "127.0.0.1:8901:8901"
-      - "127.0.0.1:8902:8902"
+      # Loopback on the host. Desktops reach the plane through a fronting proxy that
+      # terminates mTLS; a directly published port is an unauthenticated GPU.
+      - "127.0.0.1:8900:8900" # gateway
+      - "127.0.0.1:8901:8901" # admin, loopback only
+      - "127.0.0.1:8902:8902" # metrics, scraped
+
     environment:
-      - SPARK_ENVIRONMENT=production
-      - SPARK_MEMORY__TOTAL_DEVICE_BYTES=17179869184
-      - SPARK_MEMORY__RESERVE_BYTES=2147483648
-      - SPARK_MEMORY__KV_POOL_BYTES=10737418240
-      - SPARK_SECURITY__IDENTITY_MODE=fake
-      - SPARK_SCHEDULER__QUEUE_DEPTH={"interactive":64,"batch":128,"background":32}
-      - SPARK_SCHEDULER__FAIRNESS__BUCKET_CAPACITY=10000
-      - SPARK_SCHEDULER__FAIRNESS__REFILL_PER_SECOND=1000
+      # The one thing that cannot come from a file: the loader refuses to guess a
+      # profile, because an unset environment quietly meaning "development" inside a
+      # production container is how the privacy assertions end up not running.
+      SPARK_ENVIRONMENT: production
+
     restart: unless-stopped

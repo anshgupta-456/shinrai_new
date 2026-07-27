@@ -5,11 +5,21 @@ a route that can exhaust the machine.
 
 The flow is:
 1. Check cancellation (free)
-2. Check fairness (charged against the tenant's token bucket)
-3. Reserve memory (est KV bytes via kv_bytes_per_token x prompt tokens)
-4. Enqueue (bounded depth per workload class)
-5. Record the decision
-6. On any denial, roll back previous steps
+2. Price the request through the KV cost model, against the target model's own terms
+3. Check fairness (charged against the tenant's token bucket)
+4. Reserve the priced bytes
+5. Enqueue (bounded depth per workload class)
+6. Record the decision
+7. On any denial, roll back previous steps
+
+**Step 2 is why this module exists in the shape it does.** An earlier version multiplied
+a constructor constant by the prompt length, which is wrong three times over: it charges
+one global rate for every model, it omits the per-sequence constant term, and it ignores
+the output the request is about to generate. On a model whose local-window constant is
+116 MB per sequence, thirty concurrent short sessions under-reserve by several gigabytes
+— and the under-reservation is invisible, because every individual request was admitted
+correctly. Pricing goes through :class:`KVCostModel` against the specific model's
+declared terms, or the request is refused.
 """
 
 from __future__ import annotations
@@ -18,10 +28,16 @@ from spark.common.clock import Clock
 from spark.common.context import Deadline
 from spark.common.ids import ComponentId
 from spark.common.result import Err
-from spark.common.units import Bytes, Millis
+from spark.common.units import Bytes, Millis, Tokens
 from spark.interfaces.decisions import DecisionSink
 from spark.interfaces.lifecycle import Component
-from spark.interfaces.memory import MemoryBudgetManager, PoolId, ReservationRequest
+from spark.interfaces.memory import (
+    KVCostModel,
+    KVSpecSource,
+    MemoryBudgetManager,
+    PoolId,
+    ReservationRequest,
+)
 from spark.interfaces.metrics import MetricsSink
 from spark.interfaces.scheduler import (
     AdmissionDecision,
@@ -41,12 +57,13 @@ _log = get_logger("scheduler.admission")
 class AdmissionController:
     """Implements :class:`AdmissionPolicy` and :class:`Component`.
 
-    Phase 1 uses ``kv_bytes_per_token=0`` since NullRunner has no real KV. The
-    memory reservation is then zero — honest, because Phase 1 has no GPU memory
-    to partition.
+    In Phase 1 no alias resolves to a model, so every request is refused with
+    ``no_route``. That is the honest answer and not a degradation: a runtime with an
+    empty registry cannot price work, and the path that says so is the same path that
+    will admit work once a manifest exists.
     """
 
-    def __init__(
+    def __init__(  # noqa: PLR0913 — nine injected collaborators, no defaults, one caller
         self,
         *,
         fairness: FairnessPolicy,
@@ -56,7 +73,8 @@ class AdmissionController:
         metrics: MetricsSink,
         clock: Clock,
         timeout_ms: Millis,
-        kv_bytes_per_token: Bytes = Bytes(64),
+        cost_model: KVCostModel,
+        kv_specs: KVSpecSource,
     ) -> None:
         self._fairness = fairness
         self._memory = memory
@@ -65,7 +83,8 @@ class AdmissionController:
         self._metrics = metrics
         self._clock = clock
         self._timeout_ms = timeout_ms
-        self._kv_bytes_per_token = kv_bytes_per_token
+        self._cost_model = cost_model
+        self._kv_specs = kv_specs
         self._id = ComponentId("scheduler.admission")
 
     @property
@@ -91,18 +110,37 @@ class AdmissionController:
 
         tenant = req.ctx.tenant
 
-        # --- 2. Fairness charge ---
+        # --- 2. Price the request, or refuse it ---
+        # Before the fairness charge, so that an unpriceable request does not spend a
+        # tenant's bucket on work that was never going to be admitted.
+        spec = await self._kv_specs.kv_spec(req.alias)
+        if spec is None:
+            return self._record(
+                req,
+                AdmissionOutcome.REJECT,
+                DecisionReason.NO_ROUTE,
+                kv_estimate=Bytes(0),
+            )
+
+        # One request is one sequence, so the constant term is charged once — which is
+        # the whole reason `admit_estimate` takes a tuple rather than a token total.
+        # Output tokens are included because KV grows to prompt + output; charging the
+        # prompt alone under-reserves by the length of the answer.
+        est_kv = self._cost_model.admit_estimate(
+            spec, (Tokens(int(req.est_prompt_tokens) + int(req.est_output_tokens)),)
+        )
+
+        # --- 3. Fairness charge ---
         throttle_outcome = self._fairness.try_charge(tenant, req.cost)
         if isinstance(throttle_outcome, Err):
             return self._record(
                 req,
                 AdmissionOutcome.REJECT,
                 DecisionReason.TENANT_THROTTLED,
-                kv_estimate=Bytes(0),
+                kv_estimate=est_kv,
             )
 
-        # --- 3. Memory reservation ---
-        est_kv = Bytes(int(self._kv_bytes_per_token) * int(req.est_prompt_tokens))
+        # --- 4. Memory reservation ---
         res_req = ReservationRequest(
             tenant=tenant,
             pool=PoolId.KV,
@@ -122,7 +160,7 @@ class AdmissionController:
 
         reservation = mem_outcome.value
 
-        # --- 4. Enqueue ---
+        # --- 5. Enqueue ---
         offer_outcome = await self._queues.offer(req)
         if isinstance(offer_outcome, Err):
             await self._memory.release(reservation.lease, zeroize=False)

@@ -12,7 +12,7 @@ from enum import StrEnum
 from typing import Protocol
 
 from spark.common.context import Deadline, RequestContext, WorkloadClass
-from spark.common.ids import LeaseId, ModelDigest, SessionId, TenantId
+from spark.common.ids import LeaseId, ModelAlias, ModelDigest, SessionId, TenantId
 from spark.common.result import Outcome
 from spark.common.units import Bytes, Millis, Tokens
 
@@ -176,6 +176,26 @@ class KVSpec(Protocol):
 
     @property
     def kv_seq_const_bytes(self) -> Bytes: ...
+
+
+class KVSpecSource(Protocol):
+    """Resolves the KV terms of whatever model an alias currently points at.
+
+    Admission has to price a request before it can reserve for it, and pricing needs
+    the two terms from that specific model's manifest. It cannot import the manifest:
+    ``scheduler`` may not depend on ``models``, deliberately, so that the scheduler
+    stays testable without a registry. This Protocol is the seam — admission asks for a
+    ``KVSpec``, and only ``bootstrap`` knows that the answer comes from an alias table
+    and a registry.
+
+    Returning ``None`` means the alias resolves to nothing loadable. Admission refuses
+    the request rather than substituting a default, because a default here is a guess
+    about how much memory to grant, and the two ways of guessing wrong are a rejected
+    request that would have fit and an out-of-memory kill that takes every other
+    tenant's work with it.
+    """
+
+    async def kv_spec(self, alias: ModelAlias) -> KVSpec | None: ...
 
 
 class KVCostModel(Protocol):

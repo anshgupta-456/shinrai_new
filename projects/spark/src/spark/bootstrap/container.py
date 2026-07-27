@@ -14,7 +14,8 @@ from fastapi import FastAPI
 from spark.bootstrap.wiring import assert_wiring
 from spark.common.clock import Clock, SystemClock
 from spark.common.context import WorkloadClass
-from spark.common.ids import TenantId
+from spark.common.ids import ModelAlias, TenantId
+from spark.common.result import Err
 from spark.common.units import Bytes, Millis, Tokens
 from spark.config.settings import IdentityMode, Settings
 from spark.gateway.app import SparkDependencies, create_app
@@ -29,7 +30,9 @@ from spark.hostguard.assertions import HostPolicy
 from spark.hostguard.auditor import ZeroPersistenceAuditor
 from spark.hostguard.host import LinuxHost
 from spark.interfaces.lifecycle import Component
+from spark.interfaces.memory import KVSpec
 from spark.interfaces.metrics import MetricsSink
+from spark.interfaces.model_manager import AliasTable, ModelRegistry
 from spark.interfaces.scheduler import Cost, DispatchBudget
 from spark.memory.budget import BudgetPolicy, InMemoryBudgetManager
 from spark.memory.kv_cost import TwoTermKVCostModel
@@ -59,6 +62,35 @@ class SparkRuntime:
     health_registry: HealthRegistry
     app: FastAPI
     components: tuple[Component, ...]
+
+
+class _RegistryKVSpecs:
+    """A ``KVSpecSource`` over the alias table and the plugin registry.
+
+    The concrete answer to a question admission is not allowed to ask directly: the
+    scheduler may not import ``models``, so it receives this and never learns that a
+    manifest exists. Resolution is alias → digest → manifest, and any break in that
+    chain returns ``None``, which admission turns into ``no_route``.
+
+    Returning ``None`` rather than raising is deliberate. An alias pointing at nothing
+    is the normal state of a runtime whose registry is empty, and normal states should
+    not travel as exceptions.
+    """
+
+    def __init__(self, aliases: AliasTable, registry: ModelRegistry[KVSpec]) -> None:
+        self._aliases = aliases
+        self._registry = registry
+
+    async def kv_spec(self, alias: ModelAlias) -> KVSpec | None:
+        resolved = await self._aliases.resolve(alias)
+        if isinstance(resolved, Err):
+            return None
+        manifest = await self._registry.manifest(resolved.value)
+        if isinstance(manifest, Err):
+            return None
+        # ModelManifest satisfies KVSpec structurally — it exposes both terms as
+        # properties — which is why interfaces never has to learn the concrete type.
+        return manifest.value
 
 
 def _load_tokens(token_file: str | None) -> dict[str, TenantId]:
@@ -117,6 +149,16 @@ def build_runtime(settings: Settings) -> SparkRuntime:
         total_device_bytes=Bytes(settings.memory.total_device_bytes),
         reserve_bytes=Bytes(settings.memory.reserve_bytes),
         kv_pool_bytes=Bytes(settings.memory.kv_pool_bytes),
+        weights_pool_bytes=(
+            Bytes(settings.memory.weights_pool_bytes)
+            if settings.memory.weights_pool_bytes is not None
+            else None
+        ),
+        activation_pool_bytes=(
+            Bytes(settings.memory.activation_pool_bytes)
+            if settings.memory.activation_pool_bytes is not None
+            else None
+        ),
         lease_ttl=Millis(settings.memory.lease_ttl_ms),
         max_leases=settings.memory.max_leases,
         overrun_tolerance_pct=settings.memory.overrun_tolerance_pct,
@@ -185,6 +227,8 @@ def build_runtime(settings: Settings) -> SparkRuntime:
         metrics=metrics,
         clock=clock,
         timeout_ms=Millis(settings.scheduler.admission_timeout_ms),
+        cost_model=_kv_cost_model,
+        kv_specs=_RegistryKVSpecs(alias_table, plugin_registry),
     )
 
     completions = CompletionRegistry()

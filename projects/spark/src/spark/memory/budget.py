@@ -107,6 +107,29 @@ class BudgetPolicy:
     one a foothold.
     """
 
+    weights_pool_bytes: Bytes | None = None
+    """Ceiling for model weights across every declared tier, resident or not.
+
+    ``None`` keeps the Phase 1 behaviour — bounded only by ``allocatable`` — and is
+    correct while nothing loads. From Phase 2 it must be set, because the engine
+    pre-allocates its KV pool at startup and unload does not return memory to it (B8):
+    a warm or on-demand model can only load later if its bytes were withheld from the
+    pool earlier, and this ceiling is the withholding.
+
+    Optional at the end of the field list rather than beside ``kv_pool_bytes`` where it
+    belongs conceptually, because a dataclass cannot carry a defaulted field before a
+    required one. Every caller passes it by keyword, so the reading order is the only
+    thing that suffers.
+    """
+
+    activation_pool_bytes: Bytes | None = None
+    """Ceiling for activation and prefill workspace. Same ``None`` semantics.
+
+    Bounded here as well as by the scheduler's inflight window, because the two limits
+    protect different things: the scheduler caps how many requests are in flight, and
+    this caps what they may hold when a chunked prefill runs at maximum width.
+    """
+
     def __post_init__(self) -> None:
         if self.total_device_bytes <= 0:
             raise ConfigurationError("total_device_bytes must be positive")
@@ -115,11 +138,28 @@ class BudgetPolicy:
                 "reserve_bytes must be positive; a device with no reserve fails by "
                 "out-of-memory kill instead of by denial"
             )
-        if self.reserve_bytes + self.kv_pool_bytes > self.total_device_bytes:
+        committed = (
+            int(self.reserve_bytes)
+            + int(self.kv_pool_bytes)
+            + int(self.weights_pool_bytes or 0)
+            + int(self.activation_pool_bytes or 0)
+        )
+        if committed > self.total_device_bytes:
             raise ConfigurationError(
-                f"reserve ({self.reserve_bytes}) + kv_pool ({self.kv_pool_bytes}) "
-                f"exceeds total ({self.total_device_bytes})"
+                f"reserve ({self.reserve_bytes}) + kv_pool ({self.kv_pool_bytes}) + "
+                f"weights_pool ({self.weights_pool_bytes}) + activation_pool "
+                f"({self.activation_pool_bytes}) sum to {committed}, which exceeds "
+                f"total ({self.total_device_bytes})"
             )
+        for name, value in (
+            ("weights_pool_bytes", self.weights_pool_bytes),
+            ("activation_pool_bytes", self.activation_pool_bytes),
+        ):
+            if value is not None and value <= 0:
+                raise ConfigurationError(
+                    f"{name} must be positive when declared; omit it to leave the pool "
+                    f"bounded by the device"
+                )
         if self.lease_ttl <= 0:
             raise ConfigurationError("lease_ttl must be positive; leases must expire")
         if self.max_leases <= 0:
@@ -135,16 +175,32 @@ class BudgetPolicy:
         return Bytes(int(self.total_device_bytes) - int(self.reserve_bytes))
 
     def ceiling(self, pool: PoolId) -> Bytes:
-        """The KV pool is capped explicitly; the others are bounded by the device.
+        """Each pool's ceiling, falling back to the device for any left undeclared.
 
-        Only KV gets a dedicated ceiling because it is the pool that grows *during* a
-        request. Weights are reserved once and known exactly; activation and scratch are
-        transient and bounded by the scheduler's inflight window. A KV burst, left
-        uncapped, can starve the weights of a model that is mid-load — which fails in the
-        least recoverable way available, a half-resident model holding memory it cannot
-        use.
+        KV is capped because it grows *during* a request: a burst, left uncapped, can
+        starve the weights of a model that is mid-load, which fails in the least
+        recoverable way available — a half-resident model holding memory it cannot use.
+
+        Weights and activation now carry ceilings too, and the reason is the mirror
+        image. The original note here said weights are "reserved once and known
+        exactly", which is true of one model and false of a residency plan: a warm or
+        on-demand model is *not* reserved until it loads, and by then the KV pool has
+        been pre-allocated and will not give anything back (B8). Capping weights is how
+        those bytes stay unspent while nobody is using them. The ceiling also turns a
+        registry that declares more weights than the deployment budgeted into a denial
+        at reservation time — ``pool_exhausted``, naming the limit that was actually met
+        — instead of an out-of-memory kill during the load.
+
+        Scratch stays uncapped. It is genuinely transient, bounded by the inflight
+        window, and giving it a ceiling would be a number with no way to choose it.
         """
-        return self.kv_pool_bytes if pool is PoolId.KV else self.allocatable
+        if pool is PoolId.KV:
+            return self.kv_pool_bytes
+        if pool is PoolId.WEIGHTS and self.weights_pool_bytes is not None:
+            return self.weights_pool_bytes
+        if pool is PoolId.ACTIVATION and self.activation_pool_bytes is not None:
+            return self.activation_pool_bytes
+        return self.allocatable
 
     def tenant_ceiling(self, pool: PoolId) -> Bytes | None:
         """``None`` where no per-tenant rule applies.

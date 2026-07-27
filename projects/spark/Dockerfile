@@ -28,6 +28,13 @@ RUN groupadd -g 10001 spark && \
 COPY --from=builder /app/.venv /app/.venv
 COPY --from=builder /app/src /app/src
 
+# The default configuration directory the loader reads (SPARK_CONFIG_DIR, default
+# /etc/spark). Baked so the image is self-contained and `docker run` works without a
+# compose file; compose still binds ./config over it read-only, so a site can change
+# configuration without a rebuild. Without this copy the container cannot start at all:
+# the loader refuses to boot on a missing base.toml rather than inventing defaults.
+COPY config /etc/spark
+
 # Set environment
 ENV PATH="/app/.venv/bin:$PATH" \
     PYTHONUNBUFFERED=1 \

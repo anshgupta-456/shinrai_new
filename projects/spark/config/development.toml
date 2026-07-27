@@ -6,9 +6,13 @@
 # all, since running without it locally is how production ends up without it.
 
 [memory]
-total_device_bytes = 8589934592  # 8 GiB
-reserve_bytes = 536870912       # 512 MiB
-kv_pool_bytes = 2147483648      # 2 GiB
+# A laptop, not a Spark. Every pool is restated because base.toml's are sized for
+# 112 GB and deep-merge would otherwise leave a 60 GB KV pool inside an 8 GiB budget.
+total_device_bytes = 8589934592     # 8 GiB
+reserve_bytes = 536870912           # 512 MiB
+kv_pool_bytes = 2147483648          # 2 GiB
+weights_pool_bytes = 3221225472     # 3 GiB
+activation_pool_bytes = 1073741824  # 1 GiB
 
 [models]
 registry_root = ".dev-data/models"

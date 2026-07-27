@@ -37,6 +37,8 @@ def policy(
     max_leases: int = 8,
     overrun_pct: float = 5.0,
     tenant_share_pct: float = 100.0,
+    weights_pool: Bytes | None = None,
+    activation_pool: Bytes | None = None,
 ) -> BudgetPolicy:
     """The default deliberately disables the tenant quota.
 
@@ -44,6 +46,10 @@ def policy(
     tenant-level test: a single-tenant fixture filling the KV pool would be refused by the
     share cap and never reach the rule under examination. The quota has its own tests,
     which set the share explicitly.
+
+    The weights and activation ceilings default to ``None`` for the same reason: undeclared
+    means "bounded by the device", so a test about the KV rules is not also a test about
+    the weights ceiling. The ceilings have their own tests, which set them explicitly.
     """
     return BudgetPolicy(
         total_device_bytes=total,
@@ -53,6 +59,8 @@ def policy(
         max_leases=max_leases,
         overrun_tolerance_pct=overrun_pct,
         max_tenant_share_pct=tenant_share_pct,
+        weights_pool_bytes=weights_pool,
+        activation_pool_bytes=activation_pool,
     )
 
 

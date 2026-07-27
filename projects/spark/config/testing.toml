@@ -5,9 +5,11 @@
 # its own Settings rather than depending on this file.
 
 [memory]
-total_device_bytes = 4294967296  # 4 GiB
-reserve_bytes = 268435456        # 256 MiB
-kv_pool_bytes = 1073741824       # 1 GiB
+total_device_bytes = 4294967296     # 4 GiB
+reserve_bytes = 268435456           # 256 MiB
+kv_pool_bytes = 1073741824          # 1 GiB
+weights_pool_bytes = 1073741824     # 1 GiB
+activation_pool_bytes = 536870912   # 512 MiB
 
 [scheduler]
 tick_interval_ms = 1  # tests advance a fake clock; a 10 ms tick just adds waiting

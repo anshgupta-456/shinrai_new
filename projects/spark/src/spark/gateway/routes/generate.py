@@ -16,9 +16,33 @@ from spark.common.units import Nanos, Tokens
 from spark.gateway.dto.requests import GenerateRequest
 from spark.gateway.dto.responses import AdmissionResponse, ErrorResponse, GenerateChunkSSE
 from spark.interfaces.runner import ExecuteKind, ExecuteRequest, RequiredCapabilities
-from spark.interfaces.scheduler import AdmissionOutcome, Cost, Priority, ScheduledRequest
+from spark.interfaces.scheduler import (
+    AdmissionOutcome,
+    Cost,
+    DecisionReason,
+    Priority,
+    ScheduledRequest,
+)
 
 router = APIRouter(tags=["generate"])
+
+_THROTTLED = 429
+_UNAVAILABLE = 503
+
+_CAPACITY_REASONS = frozenset(
+    {
+        DecisionReason.QUEUE_FULL,
+        DecisionReason.NO_ROUTE,
+        DecisionReason.SHUTTING_DOWN,
+    }
+)
+"""Rejections that are a property of the server, not of the caller.
+
+503 rather than 429 for all three. ``429`` tells a client it asked too often, which
+invites the one behaviour that makes each of these worse — a faster retry. A runtime
+with no model loaded, a full queue, or one that is shutting down has a problem the
+caller cannot fix by pacing itself.
+"""
 
 @router.post("/v1/generate", response_model=None)
 async def generate(request: Request, body: GenerateRequest) -> StreamingResponse | JSONResponse:
@@ -86,7 +110,13 @@ async def generate(request: Request, body: GenerateRequest) -> StreamingResponse
             reason=decision.reason.value,
         )
         return JSONResponse(status_code=202, content=res.model_dump())
-    status = 503 if decision.reason.value == "queue_full" else 429
+
+    # Rejected. Discard the future registered above, or a rejected request leaves an
+    # entry in the completion registry that nothing will ever resolve — and a second
+    # request reusing the id would then be refused as already registered.
+    deps.completions.cancel(request_id)
+
+    status = _UNAVAILABLE if decision.reason in _CAPACITY_REASONS else _THROTTLED
     err = ErrorResponse(
         code="spark.request.rejected",
         message=decision.reason.value,

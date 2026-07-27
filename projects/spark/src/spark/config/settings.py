@@ -114,6 +114,30 @@ class MemorySettings(_Frozen):
     gracefully all come out of this."""
 
     kv_pool_bytes: PositiveInt
+
+    weights_pool_bytes: PositiveInt | None = None
+    """Ceiling for model weights across every declared tier, resident or not.
+
+    ``None`` means "no dedicated ceiling", which is the Phase 1 behaviour: weights are
+    bounded only by what is allocatable. That was defensible while nothing loaded. It
+    stops being defensible in Phase 2 for a reason that is easy to miss — the engine
+    pre-allocates its KV pool at startup and never gives it back (feasibility review
+    B8), so a warm or on-demand model that loads *later* can only fit if its bytes were
+    withheld from the pool *earlier*. A ceiling here is how they are withheld.
+
+    Required in production, asserted in ``profiles.py`` rather than defaulted, because a
+    default would be a guess at how much memory to keep in reserve for models this
+    deployment may not even have.
+    """
+
+    activation_pool_bytes: PositiveInt | None = None
+    """Ceiling for activation and prefill workspace, plus runner process overhead.
+
+    Same ``None`` semantics and the same reason for existing. Activation is transient
+    per request but its *high-water* mark is not: a chunked prefill at maximum width
+    holds it, and the pool has to still be there when it does.
+    """
+
     lease_ttl_ms: PositiveInt = 60_000
     kv_session_ttl_ms: PositiveInt = 900_000
     """15 minutes, hard. An unreleased sequence is how a stateless server accumulates
@@ -131,11 +155,32 @@ class MemorySettings(_Frozen):
 
     @model_validator(mode="after")
     def _budget_fits(self) -> MemorySettings:
-        committed = self.reserve_bytes + self.kv_pool_bytes
+        """Every declared ceiling must fit inside the device, together.
+
+        Previously this checked ``reserve + kv_pool`` alone, which is the sum of the two
+        regions that cannot grow. The regions that *can* — weights and activation — were
+        unbounded, so a configuration could satisfy this check and still describe a
+        machine that runs out of memory the first time a second model loads. Summing
+        every declared ceiling is the difference between a budget and two of its lines.
+
+        Undeclared pools are omitted rather than assumed zero. ``None`` means "bounded
+        by whatever is allocatable", so including it as zero would report that a
+        deployment fits when nothing has been said about the part that does not.
+        """
+        declared = {
+            "reserve": self.reserve_bytes,
+            "kv_pool": self.kv_pool_bytes,
+            "weights_pool": self.weights_pool_bytes,
+            "activation_pool": self.activation_pool_bytes,
+        }
+        committed = sum(value for value in declared.values() if value is not None)
         if committed > self.total_device_bytes:
+            itemised = ", ".join(
+                f"{name} ({value})" for name, value in declared.items() if value is not None
+            )
             raise ValueError(
-                f"reserve ({self.reserve_bytes}) + kv_pool ({self.kv_pool_bytes}) "
-                f"exceeds total ({self.total_device_bytes})"
+                f"{itemised} sum to {committed}, which exceeds total "
+                f"device ({self.total_device_bytes})"
             )
         return self
 
@@ -143,6 +188,21 @@ class MemorySettings(_Frozen):
     def allocatable_bytes(self) -> int:
         """What the budget manager may hand out. Total minus the untouchable reserve."""
         return self.total_device_bytes - self.reserve_bytes
+
+    @property
+    def unallocated_bytes(self) -> int:
+        """Device memory no pool has claimed.
+
+        Distinct from ``reserve_bytes``, and the distinction matters: the reserve exists
+        to absorb fragmentation and to make failure a denial instead of a kill, whereas
+        this is simply memory nobody has budgeted yet. Holding some of it deliberately is
+        how a deployment survives the first real measurement of activation high-water
+        coming in above the estimate.
+        """
+        claimed = self.reserve_bytes + self.kv_pool_bytes
+        claimed += self.weights_pool_bytes or 0
+        claimed += self.activation_pool_bytes or 0
+        return self.total_device_bytes - claimed
 
 
 class FairnessSettings(_Frozen):

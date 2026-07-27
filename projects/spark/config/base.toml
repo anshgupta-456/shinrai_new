@@ -17,13 +17,29 @@ max_inflight_requests = 256
 shutdown_grace_ms = 10000
 
 [memory]
-# Sized for the DGX Spark's 128 GB of unified memory, leaving room for the host and
-# for the two model runner processes that Phase 2 introduces. Every number is stated
-# rather than derived: a budget computed from a "total memory" probe silently changes
-# when the host does.
-total_device_bytes = 118111600640  # 110 GiB
-reserve_bytes = 8589934592         # 8 GiB, never allocated
-kv_pool_bytes = 51539607552        # 48 GiB
+# The DGX Spark's 128 GB of unified memory, budgeted.
+#
+# EVERY VALUE IN THIS SECTION IS DECIMAL GB (10^9 bytes), matching the architecture
+# documents. Stating the convention is not pedantry: the previous values were written in
+# GiB against figures quoted in GB, which silently claimed ~9 GB the host needs. Do not
+# mix the two in this file. Every number is stated rather than derived — a budget
+# computed from a "total memory" probe changes when the host does, without review.
+#
+# Outside the runtime's reach, and therefore excluded from total_device_bytes:
+#   host OS + Grace + page cache ......  10 GB
+#   CUDA context, cuBLAS, fragmentation   6 GB
+#
+# Inside it (see docs/architecture/spark-architecture-revision-2026-07-27.md §6):
+#   reserve (never allocated) .........   6.0 GB
+#   weights, all tiers ................  29.5 GB   28.5 declared + non-LLM overhead
+#   activation + LLM runner overhead ..  12.0 GB   10.0 high-water + 2.0 overhead
+#   KV pool ...........................  60.0 GB   ~72 concurrent 32k sessions
+#   unallocated slack .................   4.5 GB   reclaim after the P0 spike measures
+total_device_bytes = 112000000000   # 112 GB = 128 − 10 (host) − 6 (CUDA)
+reserve_bytes = 6000000000          # 6 GB, never allocated
+kv_pool_bytes = 60000000000         # 60 GB
+weights_pool_bytes = 29500000000    # 29.5 GB — withheld whether or not a tier is loaded
+activation_pool_bytes = 12000000000 # 12 GB
 lease_ttl_ms = 60000
 kv_session_ttl_ms = 900000         # 15 minutes, hard ceiling
 max_leases = 4096

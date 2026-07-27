@@ -44,6 +44,17 @@ _PRODUCTION_INVARIANTS: Sequence[Invariant] = (
     ("production.privacy.swap_disabled", lambda s: s.privacy.require_swap_disabled),
     ("production.privacy.hibernation_masked", lambda s: s.privacy.require_hibernation_masked),
     ("production.privacy.coredumps_disabled", lambda s: s.privacy.require_coredumps_disabled),
+    # Memory. Weights and activation are the two regions that grow, and an unbounded
+    # ceiling on either means the KV pool can be handed out to the last byte and then
+    # have nowhere to give it back from — the engine pre-allocates its pool at startup
+    # and unload does not return memory (feasibility review B8). Declared here rather
+    # than defaulted because the right number is a property of the hardware and the
+    # residency plan, and a default would be a guess at both.
+    ("production.memory.weights_pool_declared", lambda s: s.memory.weights_pool_bytes is not None),
+    (
+        "production.memory.activation_pool_declared",
+        lambda s: s.memory.activation_pool_bytes is not None,
+    ),
     # Trust. An unsigned artifact decides how much memory the runtime will hand a
     # process it did not build.
     ("production.models.signatures_required", lambda s: s.models.require_signatures),

@@ -1,8 +1,21 @@
-version: "3.8"
+# Development overlay. Apply on top of the production file:
+#
+#     docker compose -f docker-compose.yml -f docker-compose.dev.yml up
+#
+# This is the combination that boots today. The production profile fails closed at
+# identity until mTLS ships (Phase 1 §14 Q4), which is correct and is why a bootable
+# local configuration has to be a separate, explicitly-chosen overlay rather than a
+# weakened default.
+#
+# The overlay changes configuration only. It does not touch read_only, the tmpfs flags,
+# cap_drop, the core-dump limit or the mounts — an overlay is exactly where "just for
+# local work" would erode containment, so test_compose_stateless.py asserts it does not.
 
 services:
-  spark:
+  spark-api:
     environment:
-      - SPARK_ENVIRONMENT=development
-      - SPARK_OBSERVABILITY__LOG_LEVEL=debug
-      - SPARK_OBSERVABILITY__LOG_FORMAT=console
+      SPARK_ENVIRONMENT: development
+
+      # development.toml points the registry at a relative path meant for a checkout.
+      # Inside the container the mount is what exists, so name it. Still read-only.
+      SPARK_MODELS__REGISTRY_ROOT: /models

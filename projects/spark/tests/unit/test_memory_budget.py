@@ -568,12 +568,70 @@ def test_an_impossible_tenant_share_is_refused(share: float) -> None:
         policy(tenant_share_pct=share)
 
 
-def test_only_kv_carries_a_dedicated_ceiling() -> None:
+def test_an_undeclared_pool_is_bounded_only_by_the_device() -> None:
+    # The Phase 1 behaviour, kept as the default: a deployment that has said nothing
+    # about weights gets the old semantics rather than a ceiling somebody guessed.
     subject = policy()
 
     assert subject.ceiling(PoolId.KV) == KV_POOL
     assert subject.ceiling(PoolId.WEIGHTS) == ALLOCATABLE
+    assert subject.ceiling(PoolId.ACTIVATION) == ALLOCATABLE
     assert subject.tenant_ceiling(PoolId.WEIGHTS) is None
+
+
+def test_declared_weight_and_activation_ceilings_bind() -> None:
+    subject = policy(weights_pool=kib(20), activation_pool=kib(5))
+
+    assert subject.ceiling(PoolId.WEIGHTS) == kib(20)
+    assert subject.ceiling(PoolId.ACTIVATION) == kib(5)
+    # Scratch stays uncapped: it is genuinely transient and bounded by the inflight
+    # window, so a ceiling here would be a number with no way to choose it.
+    assert subject.ceiling(PoolId.SCRATCH) == ALLOCATABLE
+
+
+async def test_a_model_larger_than_the_weights_ceiling_is_denied_not_admitted() -> None:
+    """The rule that makes a residency plan enforceable.
+
+    Without a weights ceiling this reservation succeeds, because weights were bounded
+    only by what was allocatable — and the bytes it took were bytes the KV pool had
+    already been sized to use. The engine pre-allocates that pool at startup and never
+    gives it back (B8), so the over-commit surfaces later, as a kill, somewhere else.
+    """
+    subject = manager(budget=policy(weights_pool=kib(20)))
+
+    first = await subject.try_reserve(ask(kib(18), pool=PoolId.WEIGHTS))
+    second = await subject.try_reserve(ask(kib(18), pool=PoolId.WEIGHTS))
+
+    assert is_ok(first)
+    assert is_err(second)
+    # `pool_exhausted`, naming the limit that was actually met, rather than a generic
+    # capacity failure that sends an operator looking at the wrong number.
+    assert second.error.reason is DenialReason.POOL_EXHAUSTED
+
+
+def test_every_declared_ceiling_counts_against_the_device() -> None:
+    # reserve + kv + weights + activation = 11 KiB against a 10 KiB device. Each pool on
+    # its own fits, which is exactly why summing only two of them was not enough.
+    with pytest.raises(ConfigurationError, match="exceeds total"):
+        BudgetPolicy(
+            total_device_bytes=kib(10),
+            reserve_bytes=kib(1),
+            kv_pool_bytes=kib(4),
+            weights_pool_bytes=kib(4),
+            activation_pool_bytes=kib(2),
+            lease_ttl=Millis(1_000),
+            max_leases=8,
+            overrun_tolerance_pct=5.0,
+            max_tenant_share_pct=60.0,
+        )
+
+
+@pytest.mark.parametrize("pool", ["weights_pool", "activation_pool"])
+def test_a_declared_ceiling_of_zero_is_refused(pool: str) -> None:
+    # Zero is not "no ceiling" — it is a pool that can never be used. Omitting the field
+    # is how a deployment says it has no opinion.
+    with pytest.raises(ConfigurationError, match="must be positive when declared"):
+        policy(**{pool: Bytes(0)})
 
 
 def test_the_overrun_limit_is_the_declared_amount_plus_tolerance() -> None:

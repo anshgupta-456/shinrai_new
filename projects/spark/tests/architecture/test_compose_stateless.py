@@ -1,30 +1,208 @@
-"""Stateless container assertion.
+"""The zero-persistence controls, asserted over the compose files.
 
-Verifies that docker-compose.yml enforces zero persistence controls:
-- read_only root filesystem
-- no persistent named volumes
-- security_opt no-new-privileges
-- drop ALL capabilities
+``spark-stateless-compute.md`` §7 requires the compute plane to hold nothing across a
+restart. Most of that is enforced in code; the part that is not is the container's own
+shape, which lives in a YAML file no type checker reads. This test is that file's
+type checker.
+
+**The distinction this test exists to draw is between a named volume and a read-only
+bind.** An earlier version forbade the ``volumes`` key outright, which sounds stricter
+and is in fact unusable: the design (Phase 1 §10) requires exactly two mounts — the
+configuration directory and the model registry — and both are read-only. Forbidding
+them does not remove state from the container, it removes the configuration and makes
+the container unable to boot at all, which is what happened. So the rule is stated the
+way it was always meant: **no named volumes, no writable mount, and tmpfs is the only
+path anything may write to.** That is strictly stronger than a blanket ban, because a
+blanket ban says nothing about the `:ro` flag on the mounts a future author will add
+anyway.
+
+The second half of the file checks something a static reading cannot: that the
+environment each compose file declares actually *resolves to valid settings*. A compose
+file whose ``queue_depth`` names a workload class that does not exist is not a
+deployment, and the only way to find that out was to run it.
 """
 
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
+
+import pytest
 import yaml
 
+from spark.config.loader import load_settings
+from spark.config.profiles import Environment
+
 PROJECT_ROOT = Path(__file__).parent.parent.parent
+CONFIG_DIR = PROJECT_ROOT / "config"
+
+PRODUCTION_COMPOSE = PROJECT_ROOT / "docker-compose.yml"
+DEV_OVERLAY = PROJECT_ROOT / "docker-compose.dev.yml"
+
+TMPFS_ROOT = "/tmp"
+"""The one writable path. A string to compare against, not a path this test opens."""
 
 
-def test_compose_stateless_controls() -> None:
-    compose_path = PROJECT_ROOT / "docker-compose.yml"
-    assert compose_path.is_file(), "docker-compose.yml must exist"
+def _load(path: Path) -> dict[str, Any]:
+    assert path.is_file(), f"{path.name} must exist"
+    document = yaml.safe_load(path.read_text(encoding="utf-8"))
+    assert isinstance(document, dict), f"{path.name} must be a mapping"
+    return document
 
-    data = yaml.safe_load(compose_path.read_text(encoding="utf-8"))
-    assert "services" in data
-    assert "spark" in data["services"]
 
-    spark = data["services"]["spark"]
-    assert spark.get("read_only") is True, "spark service must be read_only: true"
-    assert "volumes" not in spark, "spark service must not mount persistent volumes"
-    assert spark.get("security_opt") == ["no-new-privileges:true"]
-    assert spark.get("cap_drop") == ["ALL"]
+def _services(document: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    services = document.get("services")
+    assert isinstance(services, dict) and services, "compose must declare services"
+    return services
+
+
+def _environment(service: dict[str, Any]) -> dict[str, str]:
+    """Read either compose environment form.
+
+    Compose accepts a mapping and a ``KEY=VALUE`` list, and a test that understands only
+    one of them fails for a reason that has nothing to do with the control it checks.
+    """
+    declared = service.get("environment", {})
+    if isinstance(declared, dict):
+        return {str(key): str(value) for key, value in declared.items()}
+    pairs = (str(entry).partition("=") for entry in declared)
+    return {key: value for key, _, value in pairs}
+
+
+# --------------------------------------------------------------------------------------
+# Container shape
+# --------------------------------------------------------------------------------------
+
+
+def test_no_named_volumes_are_declared() -> None:
+    """A top-level ``volumes:`` block is how state comes back.
+
+    Checked at the document level as well as per-service, because a named volume is
+    declared once and referenced elsewhere — an author who adds the declaration has
+    already decided to keep something.
+    """
+    document = _load(PRODUCTION_COMPOSE)
+    assert "volumes" not in document, (
+        "a top-level volumes: block declares named volumes, which is durable storage "
+        "attached to a plane that promises to forget everything"
+    )
+
+
+def test_every_service_is_read_only_with_tmpfs_scratch() -> None:
+    for name, service in _services(_load(PRODUCTION_COMPOSE)).items():
+        assert service.get("read_only") is True, f"{name} must set read_only: true"
+
+        tmpfs = service.get("tmpfs")
+        assert tmpfs, f"{name} must declare a tmpfs scratch: a read-only rootfs with no /tmp"
+        mounts = [str(entry).split(":", 1)[0] for entry in tmpfs]
+        assert TMPFS_ROOT in mounts, f"{name} must mount {TMPFS_ROOT} as tmpfs"
+
+        # noexec/nosuid/nodev on the one writable path. Without them the scratch is a
+        # place to stage and run something, which is a different container than the one
+        # this file describes.
+        options = ",".join(str(entry) for entry in tmpfs)
+        for flag in ("noexec", "nosuid", "nodev"):
+            assert flag in options, f"{name} tmpfs must set {flag}"
+
+
+def test_every_mount_is_a_read_only_bind() -> None:
+    """Binds are permitted; writable ones are not.
+
+    This is the rule the design states (Phase 1 §10) and the one the previous version of
+    this test could not express. A mount is legal when it is a bind — a host path, not a
+    named-volume identifier — and carries ``:ro``.
+    """
+    for name, service in _services(_load(PRODUCTION_COMPOSE)).items():
+        for mount in service.get("volumes", []):
+            assert isinstance(mount, str), (
+                f"{name}: long-form mounts are not used here; the short form keeps the "
+                f"read-only flag visible in one place"
+            )
+            parts = mount.split(":")
+            source, _, options = parts[0], parts[1], parts[2:]
+
+            assert source.startswith((".", "/", "$", "~")), (
+                f"{name}: {source!r} is a named volume, not a bind. Named volumes are "
+                f"durable storage"
+            )
+            assert "ro" in options, (
+                f"{name}: {mount!r} is writable. Every mount into a stateless plane is "
+                f"read-only; the only writable path is the tmpfs scratch"
+            )
+
+
+def test_privilege_and_coredump_controls() -> None:
+    for name, service in _services(_load(PRODUCTION_COMPOSE)).items():
+        assert service.get("security_opt") == ["no-new-privileges:true"], (
+            f"{name} must set no-new-privileges"
+        )
+        assert service.get("cap_drop") == ["ALL"], f"{name} must drop all capabilities"
+        # B9: a core dump of the engine process is the KV pool written to disk.
+        assert service.get("ulimits", {}).get("core") == 0, f"{name} must disable core dumps"
+
+
+def test_published_ports_stay_on_loopback() -> None:
+    """The compute plane is reached by desktops through a fronting proxy, never directly.
+
+    Until mTLS lands (Q4), a port published on ``0.0.0.0`` is an unauthenticated GPU.
+    """
+    for name, service in _services(_load(PRODUCTION_COMPOSE)).items():
+        for published in service.get("ports", []):
+            assert str(published).startswith("127.0.0.1:"), (
+                f"{name}: {published!r} must bind loopback on the host"
+            )
+
+
+def test_dev_overlay_does_not_weaken_the_controls() -> None:
+    """An overlay may relax configuration. It may not relax containment.
+
+    Overlays are the natural place for "just for local work" to appear, and the controls
+    above are the ones whose absence is invisible until an incident.
+    """
+    for name, service in _services(_load(DEV_OVERLAY)).items():
+        assert service.get("read_only") is not False, f"{name} overlay must not disable read_only"
+        assert "volumes" not in service, (
+            f"{name} overlay must not add mounts; the production file states the complete set"
+        )
+        assert service.get("privileged") is not True, f"{name} overlay must not grant privilege"
+
+
+# --------------------------------------------------------------------------------------
+# The environment each file declares must resolve to valid settings
+# --------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("compose", "expected"),
+    [
+        (PRODUCTION_COMPOSE, Environment.PRODUCTION),
+        (DEV_OVERLAY, Environment.DEVELOPMENT),
+    ],
+)
+def test_declared_environment_resolves_to_valid_settings(
+    compose: Path, expected: Environment, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Boot the configuration the compose file asks for, without booting a container.
+
+    This is the check that was missing. ``docker-compose.yml`` previously named two
+    workload classes that do not exist and an identity mode its own profile forbids;
+    both are boot failures, and neither was reachable from any test because the suite
+    only ever read the file as text. Resolving the declared environment through the real
+    loader catches that class of defect in CI, on any machine, with no Docker daemon.
+
+    It cannot catch everything a container would — a missing mount, a bad base image —
+    which is why a container boot belongs in the Phase 2 entry gate. It catches the part
+    that is pure configuration, which is where the defects were.
+    """
+    for name in [key for key in __import__("os").environ if key.startswith("SPARK_")]:
+        monkeypatch.delenv(name, raising=False)
+
+    services = _services(_load(compose))
+    environment = _environment(next(iter(services.values())))
+    assert environment, f"{compose.name} must declare the environment it runs under"
+
+    for key, value in environment.items():
+        monkeypatch.setenv(key, value)
+
+    settings = load_settings(config_dir=CONFIG_DIR)
+    assert settings.environment is expected
