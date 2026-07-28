@@ -12,7 +12,12 @@ from typing import Any, Literal
 from factory_kernel.emit_openscad import emit_openscad
 from factory_kernel.emit_cadquery import emit_cadquery
 from factory_kernel.emit_dxf import emit_dxf
-from factory_kernel.ir import SketchIR, parse_sketch_ir
+from factory_kernel.ir import (
+    REALIZED_FEATURE_TYPES,
+    STRUCTURAL_FEATURE_TYPES,
+    SketchIR,
+    parse_sketch_ir,
+)
 from factory_kernel.merge import parse_ocr_dimensions
 from factory_kernel.hole_normalize import holes_off_plate_count
 from factory_kernel.tolerance import build_tolerance_report
@@ -216,9 +221,23 @@ def _expected_feature_count(ocr_text: str) -> int:
 
 
 def _ir_feature_count(ir: SketchIR) -> int:
-    holes = len(ir.features)
+    # Count only holes (+ circle entities) for the hole-pattern gate — semantic
+    # features (chamfer/counterbore/slot/…) must not inflate the hole count.
+    holes = sum(1 for f in ir.features if getattr(f, "kind", None) == "hole")
     circles = sum(1 for e in ir.entities if e.kind == "circle")
     return holes + circles
+
+
+def _feature_realized(f: Any) -> bool:
+    """Whether the emitter turned this semantic feature into geometry. Single
+    source of truth: resolve._semantic_feature_realized (used by the emitters)."""
+    from factory_kernel.resolve import _semantic_feature_realized
+
+    ftype = (getattr(f, "feature_type", "") or "").strip().lower()
+    center = getattr(f, "center", None)
+    has_center = isinstance(center, list) and len(center) >= 2
+    params = getattr(f, "params", {}) or {}
+    return _semantic_feature_realized(ftype, params, has_center)
 
 
 def build_shaft_ir_from_ocr(ocr_text: str, *, units: str = "mm") -> dict[str, Any] | None:
@@ -478,7 +497,12 @@ def verify_sketch_ir(
         )
 
     cutouts = [f for f in working.features if getattr(f, "kind", None) == "rect_cutout"]
-    if _SLOT_KEYWORDS.search(ocr_blob) and not cutouts:
+    slot_features = [
+        f for f in working.features
+        if getattr(f, "kind", None) == "feature"
+        and (getattr(f, "feature_type", "") or "").strip().lower() in ("slot", "obround")
+    ]
+    if _SLOT_KEYWORDS.search(ocr_blob) and not cutouts and not slot_features:
         issues.append(
             VerifyIssue(
                 code="complex_drawing",
@@ -491,6 +515,33 @@ def verify_sketch_ir(
                     "生成前に開口位置をトレースしてください。"
                 ),
                 severity=hard,
+            )
+        )
+
+    # Honesty gate: engineering features the model DETECTED but the deterministic
+    # CAD did not represent must never pass as quote-ready silently. Structural
+    # features with missing/invalid parameters (counterbore/countersink/slot/
+    # obround/pocket/keyway) HARD-block; cosmetic edge features (chamfer/fillet/
+    # thread/…) surface as an advisory so the operator confirms them.
+    semantic = [f for f in working.features if getattr(f, "kind", None) == "feature"]
+    unrealized = [f for f in semantic if not _feature_realized(f)]
+    if unrealized:
+        types = sorted(
+            {(getattr(f, "feature_type", "") or "unknown").strip().lower() for f in unrealized}
+        )
+        structural = [t for t in types if t in STRUCTURAL_FEATURE_TYPES]
+        issues.append(
+            VerifyIssue(
+                code="unrealized_feature",
+                message_en=(
+                    "Detected engineering feature(s) not represented in the generated CAD: "
+                    f"{', '.join(types)}. Review/confirm before manufacturing."
+                ),
+                message_ja=(
+                    "生成CADに未反映のエンジニアリング特徴があります: "
+                    f"{', '.join(types)}。製造前に確認してください。"
+                ),
+                severity=hard if structural else "warn",
             )
         )
 

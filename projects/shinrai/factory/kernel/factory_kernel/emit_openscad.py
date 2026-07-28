@@ -4,8 +4,52 @@ Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
 """
 from __future__ import annotations
 
+import math
+
 from factory_kernel.ir import SketchIR
 from factory_kernel.resolve import ResolvedModel, resolve
+
+
+def _openscad_semantic_features(lines: list[str], features: list, extrude_hn: str) -> None:
+    """Subtract realized engineering features (counterbore/countersink/slot/obround/
+    pocket) inside the difference() block. cx/cy are already numeric (resolved)."""
+    for sf in features:
+        p = sf.params
+        cx, cy = _fmt_num(sf.cx), _fmt_num(sf.cy)
+        ft = sf.feature_type
+        try:
+            if ft == "counterbore":
+                thru, cb, cd = float(p["thru_dia"]), float(p["cbore_dia"]), float(p["cbore_depth"])
+                lines.append(f"  translate([{cx}, {cy}, -1]) cylinder(h={extrude_hn}+2, d={_fmt_num(thru)});")
+                lines.append(
+                    f"  translate([{cx}, {cy}, {extrude_hn}-{_fmt_num(cd)}]) "
+                    f"cylinder(h={_fmt_num(cd)}+1, d={_fmt_num(cb)});"
+                )
+            elif ft == "countersink":
+                thru, ck, ang = float(p["thru_dia"]), float(p["csk_dia"]), float(p.get("csk_angle", 82))
+                depth = (ck - thru) / 2 / math.tan(math.radians(ang / 2)) if ang > 0 else (ck - thru) / 2
+                depth = round(max(depth, 0.1), 3)
+                lines.append(f"  translate([{cx}, {cy}, -1]) cylinder(h={extrude_hn}+2, d={_fmt_num(thru)});")
+                lines.append(
+                    f"  translate([{cx}, {cy}, {extrude_hn}-{_fmt_num(depth)}]) "
+                    f"cylinder(h={_fmt_num(depth)}+0.01, d1={_fmt_num(thru)}, d2={_fmt_num(ck)});"
+                )
+            elif ft in ("slot", "obround"):
+                length, width = float(p["length"]), float(p["width"])
+                off = max((length - width) / 2, 0.0)
+                lines.append(
+                    f"  translate([{cx}, {cy}, -1]) hull() {{ "
+                    f"translate([{_fmt_num(-off)},0,0]) cylinder(h={extrude_hn}+2, d={_fmt_num(width)}); "
+                    f"translate([{_fmt_num(off)},0,0]) cylinder(h={extrude_hn}+2, d={_fmt_num(width)}); }}"
+                )
+            elif ft == "pocket":
+                w, h, d = float(p["width"]), float(p["height"]), float(p["depth"])
+                lines.append(
+                    f"  translate([{_fmt_num(sf.cx - w / 2)}, {_fmt_num(sf.cy - h / 2)}, "
+                    f"{extrude_hn}-{_fmt_num(d)}]) cube([{_fmt_num(w)}, {_fmt_num(h)}, {_fmt_num(d)}+1]);"
+                )
+        except (KeyError, TypeError, ValueError):
+            continue
 
 
 def _var_name(prefix: str, eid: str) -> str:
@@ -225,7 +269,8 @@ def emit_openscad(ir: SketchIR, *, preview_fn: int = 32) -> str:
         lines.append(f"  linear_extrude(height={hn}) profile_{pid}();")
         lines.append("}")
         lines.append("")
-        if model.holes or model.cutouts:
+        realized_sf = [sf for sf in model.semantic_features if getattr(sf, "realized", False)]
+        if model.holes or model.cutouts or realized_sf:
             extrude_hn = _var_name("extrude_h", pid)
             lines.append("difference() {")
             lines.append("  part();")
@@ -242,6 +287,7 @@ def emit_openscad(ir: SketchIR, *, preview_fn: int = 32) -> str:
                 lines.append(
                     f"  translate([{cxn}, {cyn}, -1]) cube([{cwn}, {chn}, {extrude_hn}+2], center=false);"
                 )
+            _openscad_semantic_features(lines, realized_sf, extrude_hn)
             lines.append("}")
         else:
             lines.append("part();")

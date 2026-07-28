@@ -91,17 +91,28 @@ Return ONLY valid JSON matching SketchIR v1:
   "units": "mm" | "in",
   "view": "front" | "top" | "side" | "unknown",
   "entities": [rect|circle|polygon|line|arc objects with id],
-  "dimensions": [linear|diameter|radius with value and target],
-  "features": [hole objects],
+  "dimensions": [linear|diameter|radius with value and target,
+                 or {type:"dimension", dim_type:"angular|thickness|depth|pitch|...", value, target}],
+  "features": [ {kind:"hole", id, center, diameter}
+              | {kind:"rect_cutout", id, corner, width, height}
+              | {kind:"feature", id, feature_type:"chamfer|fillet|counterbore|countersink|slot|obround|keyway|pocket|boss|groove|taper|thread|bolt_circle|pattern|...", center, params:{...}, bbox, confidence} ],
+  "relationships": [{id, type:"concentric|symmetric|parallel|...", members:[ids]}],
+  "manufacturing": {material, surface_finish, tolerance, thread_specs:[], gdt:[], revision, part_number, general_notes:[]},
   "ops": [extrude | revolve objects],
   "clarify": [{code, message_en, message_ja}]
 }
 Rules:
 - Read labeled dimensions only; do NOT invent missing values.
-- dimensions[].type MUST be exactly one of: "linear" | "diameter" | "radius".
-  Use "linear" for widths, heights, lengths, depths and any straight distance.
+- Core dimensions use type "linear"|"diameter"|"radius". Engineering dimensions
+  (angle, thickness, depth, pitch, chamfer) use {type:"dimension", dim_type:...}.
 - dimensions[].target is the entity id the dimension applies to (e.g. "plate", "h1").
-- features[] holes: {"kind":"hole","id","center":[x,y],"diameter"}.
+- features[]: a plain round hole is {"kind":"hole","id","center":[x,y],"diameter"}.
+  RECOGNISE and EMIT engineering features as {"kind":"feature","feature_type":...}
+  with params, an approximate page-normalized bbox [x0,y0,x1,y1] and a confidence:
+  chamfer (C5), fillet (R), counterbore (ザグリ/座ぐり), countersink (皿), thread
+  (M8/タップ), slot/obround (長穴), keyway (キー溝), bolt_circle (P.C.D), pocket, boss.
+  Do NOT collapse a counterbore/countersink/tapped hole into a plain hole — emit the
+  through-hole AND the feature. Never drop a feature because you are unsure — a human reviews it.
 - If unit ambiguous, add clarify item code=units.
 - If radius vs diameter unclear, add clarify item code=radius_diameter.
 - Prefer rect+circle+hole+linear_extrude for prismatic plates.
@@ -257,6 +268,7 @@ def _normalize_vision_ir(data: Any) -> Any:
     # ── entities ─────────────────────────────────────────────────────────────
     rects: list[dict[str, Any]] = []
     entities_out: list[dict[str, Any]] = []
+    arc_fillets: list[dict[str, Any]] = []  # corner-radius arcs carried as fillet features
     for i, e in enumerate(data.get("entities") or []):
         if not isinstance(e, dict):
             continue
@@ -273,9 +285,9 @@ def _normalize_vision_ir(data: Any) -> Any:
             rects.append(item)
         elif kind == "arc":
             # Corner-radius callouts (8-R1, 4-R2) often arrive as bare arcs without
-            # angles. Dropping them is correct — we don't emit fillets yet — but
-            # letting them through validation kills the ENTIRE IR (plate + holes lost
-            # → OCR disk fallback). Skip incomplete arcs; keep the rest.
+            # sweep angles. Such an arc is not a drawable entity — but it IS a
+            # fillet: CARRY it as a semantic fillet feature (preserving the radius)
+            # instead of dropping it. A complete arc (with angles) stays an entity.
             try:
                 radius = float(item.get("radius"))
             except (TypeError, ValueError):
@@ -283,6 +295,18 @@ def _normalize_vision_ir(data: Any) -> Any:
             if radius <= 0:
                 continue
             if item.get("start_angle") is None or item.get("end_angle") is None:
+                center = item.get("center") if isinstance(item.get("center"), list) else None
+                arc_fillets.append({
+                    "kind": "feature",
+                    "feature_type": "fillet",
+                    "id": str(item.get("id") or f"fillet{len(arc_fillets) + 1}"),
+                    "params": {"radius": radius},
+                    "center": center,
+                    "bbox": item.get("bbox"),
+                    "confidence": item.get("confidence"),
+                    "source": "vlm",
+                    "status": "proposed",
+                })
                 continue
             if not isinstance(item.get("center"), list):
                 item["center"] = [0.0, 0.0]
@@ -296,11 +320,20 @@ def _normalize_vision_ir(data: Any) -> Any:
     for i, d in enumerate(data.get("dimensions") or []):
         if not isinstance(d, dict):
             continue
-        mapped = _DIM_TYPE_ALIASES.get(str(d.get("type", "")).strip().lower())
-        if mapped is None:
-            continue
+        raw_type = str(d.get("type", "")).strip().lower()
+        mapped = _DIM_TYPE_ALIASES.get(raw_type)
         item = dict(d)
-        item["type"] = mapped
+        if mapped is not None:
+            item["type"] = mapped
+        else:
+            # Carry engineering dimension semantics (angular/pitch/chamfer/center
+            # distance/…) instead of dropping them — they survive to review and the
+            # manufacturing view. The deterministic resolver uses the core three.
+            # Preserve an already-classified dim_type (e.g. from the EUD converter);
+            # only fall back to raw_type when the payload used the raw name as type.
+            existing = str(d.get("dim_type") or "").strip().lower()
+            item["type"] = "dimension"
+            item["dim_type"] = existing or (raw_type if raw_type != "dimension" else "linear")
         item["id"] = str(item.get("id") or f"d{i + 1}")
         item["target"] = str(item.get("target") or "")
         dimensions_out.append(item)
@@ -360,19 +393,43 @@ def _normalize_vision_ir(data: Any) -> Any:
         except Exception:  # noqa: BLE001
             hole_center = None
 
-    # ── features (holes) ─────────────────────────────────────────────────────
-    features_out: list[dict[str, Any]] = []
-    unplaced: list[dict[str, Any]] = []  # holes with no meaningful position
+    # ── features ─────────────────────────────────────────────────────────────
+    # Holes stay holes (placement/dedup logic below). Every OTHER engineering
+    # feature the model recognised (chamfer/fillet/counterbore/countersink/slot/
+    # obround/keyway/pocket/boss/groove/taper/thread/bolt_circle/pattern/…) is
+    # CARRIED as a semantic feature with its type/params/bbox/confidence/links —
+    # never flattened to a plain hole (the old ``item["kind"]="hole"`` that erased
+    # all feature meaning). Carrying a reading is not fabricating geometry.
+    features_out: list[dict[str, Any]] = []   # holes only — drive placement + dedup
+    semantic_out: list[dict[str, Any]] = list(arc_fillets)  # carried semantic/rect_cutout
+    unplaced: list[dict[str, Any]] = []       # holes with no meaningful position
     for i, f in enumerate(data.get("features") or []):
         if not isinstance(f, dict):
             continue
         item = dict(f)
-        item["kind"] = "hole"
+        raw = str(
+            item.get("feature_type") or item.get("kind") or item.get("type") or "hole"
+        ).strip().lower()
         item["id"] = str(item.get("id") or f"h{i + 1}")
-        if not isinstance(item.get("center"), list):
-            item["center"] = list(hole_center) if hole_center else [0.0, 0.0]
-            unplaced.append(item)
-        features_out.append(item)
+        if raw in ("hole", "circle", "round", "drill", "through_hole", ""):
+            item["kind"] = "hole"
+            item.pop("feature_type", None)
+            item.pop("type", None)
+            if not isinstance(item.get("center"), list):
+                item["center"] = list(hole_center) if hole_center else [0.0, 0.0]
+                unplaced.append(item)
+            features_out.append(item)
+        elif raw == "rect_cutout":
+            item["kind"] = "rect_cutout"
+            item.pop("feature_type", None)
+            item.pop("type", None)
+            semantic_out.append(item)
+        else:
+            item["kind"] = "feature"
+            item["feature_type"] = raw
+            item.setdefault("status", "proposed")
+            item.pop("type", None)
+            semantic_out.append(item)
 
     # Hand sketches rarely label hole POSITIONS, so the model emits no center or
     # a filler like [0,0] (the plate corner — geometrically impossible). Treat
@@ -443,7 +500,8 @@ def _normalize_vision_ir(data: Any) -> Any:
 
     entities_out = [e for e in entities_out if not _is_dup_circle(e)]
     data["entities"] = entities_out
-    data["features"] = features_out
+    # Holes (placed) + carried semantic/rect_cutout/fillet features.
+    data["features"] = features_out + semantic_out
 
     # ── ops (extrude / revolve) ──────────────────────────────────────────────
     ops_out: list[dict[str, Any]] = []

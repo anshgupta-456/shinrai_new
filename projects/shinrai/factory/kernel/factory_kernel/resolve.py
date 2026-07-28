@@ -5,12 +5,15 @@ Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from typing import Any
 
 from factory_kernel.ir import (
     CircleEntity,
     HoleFeature,
+    REALIZED_FEATURE_TYPES,
     RectCutoutFeature,
     RectEntity,
+    SemanticFeature,
     SketchIR,
     PolygonEntity,
 )
@@ -57,6 +60,47 @@ class ResolvedRectCutout:
     height: float
 
 
+@dataclass
+class ResolvedSemanticFeature:
+    """A carried engineering feature. ``realized`` = the emitter can build it as
+    geometry (counterbore/countersink/slot/obround/pocket with the needed params
+    at a known position); otherwise it is preserved for HITL review + the
+    manufacturing view but never silently dropped and never fabricated as a solid."""
+
+    id: str
+    feature_type: str
+    cx: float
+    cy: float
+    params: dict
+    realized: bool
+
+
+def _is_num(v: Any) -> bool:
+    try:
+        float(v)
+        return True
+    except (TypeError, ValueError):
+        return False
+
+
+def _semantic_feature_realized(ftype: str, params: dict, has_center: bool) -> bool:
+    """Mirror of the emitters' capability — keep in sync with emit_cadquery /
+    emit_openscad + verify._feature_realized. Requires a position and the
+    feature-specific NUMERIC parameters read from the drawing (never fabricated)."""
+    if ftype not in REALIZED_FEATURE_TYPES or not has_center:
+        return False
+    required = {
+        "counterbore": ("thru_dia", "cbore_dia", "cbore_depth"),
+        "countersink": ("thru_dia", "csk_dia"),
+        "slot": ("length", "width"),
+        "obround": ("length", "width"),
+        "pocket": ("width", "height", "depth"),
+    }.get(ftype)
+    if not required:
+        return False
+    return all(_is_num(params.get(k)) for k in required)
+
+
 DEFAULT_PREVIEW_HEIGHT_MM = 6.0
 DEFAULT_PREVIEW_HEIGHT_IN = 0.24
 PREVIEW_HEIGHT_RATIO = 0.18
@@ -74,6 +118,7 @@ class ResolvedModel:
     polygons: list[ResolvedPolygon] = field(default_factory=list)
     holes: list[ResolvedHole] = field(default_factory=list)
     cutouts: list[ResolvedRectCutout] = field(default_factory=list)
+    semantic_features: list[ResolvedSemanticFeature] = field(default_factory=list)
     extrude_profile: str | None = None
     extrude_height: float | None = None
     revolve_profile: str | None = None
@@ -285,6 +330,29 @@ def resolve(ir: SketchIR) -> ResolvedModel:
                     y=float(feat.corner[1]),
                     width=float(feat.width),
                     height=float(feat.height),
+                )
+            )
+        elif isinstance(feat, SemanticFeature):
+            ftype = (feat.feature_type or "").strip().lower()
+            params = dict(feat.params or {})
+            has_center = isinstance(feat.center, list) and len(feat.center) >= 2
+            if has_center:
+                cx, cy = float(feat.center[0]), float(feat.center[1])
+            elif model.rects:
+                r0 = model.rects[0]
+                cx, cy = r0.x + r0.width / 2, r0.y + r0.height / 2
+            else:
+                cx, cy = 0.0, 0.0
+            model.semantic_features.append(
+                ResolvedSemanticFeature(
+                    id=feat.id,
+                    feature_type=ftype,
+                    cx=cx,
+                    cy=cy,
+                    params=params,
+                    # realization needs a position from the drawing, not the plate-
+                    # center fallback — a fallback-placed feature stays carried-only.
+                    realized=_semantic_feature_realized(ftype, params, has_center),
                 )
             )
 

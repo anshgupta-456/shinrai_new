@@ -43,6 +43,18 @@ def build_spec_text(
         lines_ja.append(f"・穴 {h.id}: 直径 {h.diameter} {units} @ ({h.cx}, {h.cy})")
         lines_en.append(f"· Hole {h.id}: Ø{h.diameter} {units} @ ({h.cx}, {h.cy})")
 
+    for cut in model.cutouts:
+        lines_ja.append(f"・角穴 {cut.id}: {cut.width} × {cut.height} {units} @ ({cut.x}, {cut.y})")
+        lines_en.append(f"· Cutout {cut.id}: {cut.width} × {cut.height} {units} @ ({cut.x}, {cut.y})")
+
+    for sf in model.semantic_features:
+        params = ", ".join(f"{k}={v}" for k, v in (sf.params or {}).items())
+        detail = f" — {params}" if params else ""
+        review_ja = "" if sf.realized else "（要確認）"
+        review_en = "" if sf.realized else " (review)"
+        lines_ja.append(f"・加工特徴 {sf.id}: {sf.feature_type}{detail}{review_ja}")
+        lines_en.append(f"· Feature {sf.id}: {sf.feature_type}{detail}{review_en}")
+
     if model.extrude_height is not None and model.extrude_profile:
         lines_ja.append(f"・押し出し {model.extrude_profile}: 高さ {model.extrude_height} {units}")
         lines_en.append(f"· Extrude {model.extrude_profile}: height {model.extrude_height} {units}")
@@ -56,9 +68,47 @@ def build_spec_text(
         if dim.type == "diameter":
             lines_ja.append(f"・寸法 {dim.id}: Ø{dim.value} {units} → {label}")
             lines_en.append(f"· Dim {dim.id}: Ø{dim.value} {units} → {label}")
+        elif dim.type == "dimension":
+            dt = getattr(dim, "dim_type", "") or "dimension"
+            unit_sym = "°" if dt == "angular" else f" {units}"
+            lines_ja.append(f"・寸法 {dim.id}（{dt}）: {dim.value}{unit_sym} → {label}")
+            lines_en.append(f"· Dim {dim.id} ({dt}): {dim.value}{unit_sym} → {label}")
         else:
             lines_ja.append(f"・寸法 {dim.id}: {dim.value} {units} → {label}")
             lines_en.append(f"· Dim {dim.id}: {dim.value} {units} → {label}")
+
+    for rel in ir.relationships:
+        members = ", ".join(rel.members)
+        lines_ja.append(f"・関係 {rel.type}: {members}")
+        lines_en.append(f"· Relationship {rel.type}: {members}")
+
+    mfg = ir.manufacturing
+    mfg_fields_ja: list[str] = []
+    mfg_fields_en: list[str] = []
+    if mfg.material:
+        mfg_fields_ja.append(f"材質 {mfg.material}")
+        mfg_fields_en.append(f"Material {mfg.material}")
+    if mfg.surface_finish:
+        mfg_fields_ja.append(f"表面処理 {mfg.surface_finish}")
+        mfg_fields_en.append(f"Finish {mfg.surface_finish}")
+    if mfg.tolerance:
+        mfg_fields_ja.append(f"公差 {mfg.tolerance}")
+        mfg_fields_en.append(f"Tolerance {mfg.tolerance}")
+    if mfg.heat_treatment:
+        mfg_fields_ja.append(f"熱処理 {mfg.heat_treatment}")
+        mfg_fields_en.append(f"Heat treatment {mfg.heat_treatment}")
+    if mfg.thread_specs:
+        mfg_fields_ja.append(f"ねじ {', '.join(mfg.thread_specs)}")
+        mfg_fields_en.append(f"Threads {', '.join(mfg.thread_specs)}")
+    if mfg.gdt:
+        mfg_fields_ja.append(f"幾何公差 {', '.join(mfg.gdt)}")
+        mfg_fields_en.append(f"GD&T {', '.join(mfg.gdt)}")
+    if mfg.revision:
+        mfg_fields_ja.append(f"改訂 {mfg.revision}")
+        mfg_fields_en.append(f"Rev {mfg.revision}")
+    if mfg_fields_ja:
+        lines_ja.append("【製造情報】" + " / ".join(mfg_fields_ja))
+        lines_en.append("[Manufacturing] " + " / ".join(mfg_fields_en))
 
     text_ja = "\n".join(lines_ja)
     text_en = "\n".join(lines_en)

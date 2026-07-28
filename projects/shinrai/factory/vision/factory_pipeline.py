@@ -15,6 +15,15 @@ from factory_kernel.hole_normalize import normalize_holes_in_plate
 from factory_kernel.ir import ValidationResult, parse_sketch_ir
 from factory_kernel.merge import merge_sketch_ir
 from factory_kernel.part_catalog import extract_part_catalog, select_part_text
+from factory_kernel.stage_graph import (
+    A_DOC_MARKDOWN,
+    A_OCR_PAYLOAD,
+    A_OCR_TEXT,
+    A_SOURCE_DOC,
+    A_SOURCE_PAGES,
+)
+from factory_kernel.trace import NextAction, StageId, StageStatus
+from factory_kernel.trace_store import NullRecorder, TraceRecorder
 from factory_kernel.verify import build_shaft_ir_from_ocr, verify_sketch_ir
 
 from extract_sketch import extract_sketch_ir, vision_backend
@@ -70,10 +79,35 @@ QA_REQUIRED = os.environ.get("FACTORY_QA_REQUIRED", "1").strip().lower() not in 
 _EVAL_VLM_BACKENDS = frozenset(
     {"genie", "ernie", "geniesim", "genie-sim", "ernie-vl", "ernie4.5"}
 )
+#: Cap on the drawing text carried in the trace. Enough for the Tier-1 reasoner
+#: to work with; small enough that a 12-page document cannot bloat trace.json.
+_TRACE_OCR_TEXT_CAP = 20_000
 _UNREAD_PAGE = re.compile(
     r"\[page\s+(?P<page>\d+)\s*:\s*vision fusion unavailable\]",
     re.IGNORECASE,
 )
+
+
+# Documented lane priors for the extraction plan's confidence. The conductor is a
+# model classification, the heuristic is keyword matching — neither reports a score,
+# so the trace records WHICH lane decided rather than inventing a number. Tunable,
+# never silently wrong (same philosophy as engineering_ir._SOURCE_CONFIDENCE).
+_PLAN_SOURCE_CONFIDENCE = {"conductor": 0.75, "heuristic": 0.5}
+
+# Manufacturing process implied by a part family — an estimate for operator context,
+# never an input to geometry or quoting.
+_PROCESS_BY_FAMILY = {
+    "plate": "machined_or_laser_cut_plate",
+    "disk": "turned_or_laser_cut_disk",
+    "shaft": "turned_shaft",
+    "bracket": "sheet_metal_formed",
+    "l_profile": "sheet_metal_formed",
+    "sheet_metal_bend": "sheet_metal_formed",
+}
+
+
+def _process_for_family(family: str) -> str:
+    return _PROCESS_BY_FAMILY.get((family or "").strip().lower(), "unknown")
 
 
 def _extraction_backend(resolved_worker: str) -> str:
@@ -426,74 +460,248 @@ async def run_factory_fugu_pipeline(
     vision_images: list[Path] | None = None,
     source_name: str = "",
     selected_part_id: str | None = None,
+    recorder: TraceRecorder | None = None,
 ) -> ValidationResult:
-    """Fugu loop: ingest OCR → Pipeline A (before PixelRAG) → doc lane → VLM fallback → verify → 26B qa_reverify."""
+    """Fugu loop: ingest OCR → Pipeline A (before PixelRAG) → doc lane → VLM fallback → verify → 26B qa_reverify.
+
+    ``recorder`` receives an Engineering Trace entry per stage (ADR-0007). It is
+    write-only: no gate below reads it, so tracing on and tracing off produce
+    identical geometry.
+    """
+    rec = recorder or NullRecorder()
     ocr_path = ocr_source_path(image_path, vision_images)
     ingest_error: str | None = None
     payload: dict[str, Any] = {"chunks": [], "regions": []}
-    try:
-        payload = await ingest_sketch(
-            ocr_path, tenant_id=tenant_id, product=product, ingest_url=ingest_url
-        )
-    except Exception as exc:
-        ingest_error = str(exc)
-
     page_count = len(vision_images) if vision_images else 1
-    ocr_text = ocr_text_from_ingest(payload)
-    uocr_md, doc_lane = await hybrid_doc_markdown(ocr_path, vision_pages=vision_images)
-    doc_markdown_meta: dict[str, Any] = {}
-    if uocr_md:
-        payload = enrich_payload_with_doc_md(payload, uocr_md, doc_lane or "pixelrag")
-        doc_markdown_meta = {
-            "lane": doc_lane or "pixelrag",
-            "page_count": markdown_page_count(uocr_md),
-            "doc_chars": len(uocr_md),
-        }
-        if isinstance(payload.get("metadata"), dict):
-            doc_markdown_meta["unlimited_ocr"] = bool(payload["metadata"].get("unlimited_ocr"))
-            doc_markdown_meta["pixelrag_doc"] = bool(payload["metadata"].get("pixelrag_doc"))
-            payload["metadata"]["doc_markdown"] = doc_markdown_meta
-        print(
-            f"[factory] doc_lane={doc_lane} pages={doc_markdown_meta['page_count']} "
-            f"chars={doc_markdown_meta['doc_chars']} vision_pages={len(vision_images or [])}",
-            flush=True,
-        )
-        ocr_text = ocr_text_from_ingest(payload)
 
-    if uocr_md:
-        read_pages, unread_pages = _document_read_pages(uocr_md, page_count)
-    else:
-        read_pages, unread_pages = _ingest_read_pages(payload, page_count)
-    source_pages = {
-        "expected_pages": page_count,
-        "read_pages": read_pages,
-        "unread_pages": unread_pages,
-        "read_count": len(read_pages),
-        "complete": len(unread_pages) == 0,
-        "lane": doc_lane or "ingest",
-    }
-    payload.setdefault("metadata", {})
-    if isinstance(payload["metadata"], dict):
-        payload["metadata"]["source_pages"] = source_pages
+    # ── Drawing Understanding ─────────────────────────────────────────────────
+    with rec.stage(StageId.DRAWING_UNDERSTANDING) as st:
+        st.set_input(
+            refs=[A_SOURCE_DOC],
+            source=image_path.name,
+            pages=page_count,
+            selected_part_id=selected_part_id,
+        )
+        try:
+            payload = await ingest_sketch(
+                ocr_path, tenant_id=tenant_id, product=product, ingest_url=ingest_url
+            )
+        except Exception as exc:
+            ingest_error = str(exc)
+
+        ocr_text = ocr_text_from_ingest(payload)
+        uocr_md, doc_lane = await hybrid_doc_markdown(ocr_path, vision_pages=vision_images)
+        doc_markdown_meta: dict[str, Any] = {}
+        if uocr_md:
+            payload = enrich_payload_with_doc_md(payload, uocr_md, doc_lane or "pixelrag")
+            doc_markdown_meta = {
+                "lane": doc_lane or "pixelrag",
+                "page_count": markdown_page_count(uocr_md),
+                "doc_chars": len(uocr_md),
+            }
+            if isinstance(payload.get("metadata"), dict):
+                doc_markdown_meta["unlimited_ocr"] = bool(payload["metadata"].get("unlimited_ocr"))
+                doc_markdown_meta["pixelrag_doc"] = bool(payload["metadata"].get("pixelrag_doc"))
+                payload["metadata"]["doc_markdown"] = doc_markdown_meta
+            print(
+                f"[factory] doc_lane={doc_lane} pages={doc_markdown_meta['page_count']} "
+                f"chars={doc_markdown_meta['doc_chars']} vision_pages={len(vision_images or [])}",
+                flush=True,
+            )
+            ocr_text = ocr_text_from_ingest(payload)
+
+        if uocr_md:
+            read_pages, unread_pages = _document_read_pages(uocr_md, page_count)
+        else:
+            read_pages, unread_pages = _ingest_read_pages(payload, page_count)
+        source_pages = {
+            "expected_pages": page_count,
+            "read_pages": read_pages,
+            "unread_pages": unread_pages,
+            "read_count": len(read_pages),
+            "complete": len(unread_pages) == 0,
+            "lane": doc_lane or "ingest",
+        }
+        payload.setdefault("metadata", {})
+        if isinstance(payload["metadata"], dict):
+            payload["metadata"]["source_pages"] = source_pages
+
+        st.set_understanding({
+            "document_type": "engineering_drawing",
+            "pages_expected": page_count,
+            "pages_read": read_pages,
+            "pages_unread": unread_pages,
+            "doc_lane": doc_lane or "ingest",
+            "doc_chars": len(uocr_md or ocr_text or ""),
+            "ocr_chars": len(ocr_text or ""),
+            # The drawing text itself, so the ADR-0008 second reading has a
+            # durable source. It previously came from `job.ir.metadata.ocr_text`,
+            # which is empty whenever the run failed before committing an IR, or
+            # took a path (form_only) whose metadata omits the key — i.e. the
+            # dual path silently skipped exactly the drawings worth analysing.
+            # Bounded so a long multi-page document cannot bloat the trace.
+            "ocr_text": (ocr_text or "")[:_TRACE_OCR_TEXT_CAP],
+        })
+        st.set_confidence(
+            len(read_pages) / max(1, page_count),
+            basis="read_pages / expected_pages — page-coverage ledger from ingest provenance",
+        )
+        st.set_output(
+            refs=[A_OCR_PAYLOAD, A_OCR_TEXT, A_DOC_MARKDOWN, A_SOURCE_PAGES],
+            chunks=len(payload.get("chunks") or []),
+            regions=len(payload.get("regions") or []),
+        )
+        st.note(
+            f"Read {len(read_pages)}/{page_count} source page(s) via the "
+            f"'{doc_lane or 'ingest'}' lane; {len(ocr_text or '')} chars of drawing text.",
+            ja=f"「{doc_lane or 'ingest'}」レーンで {len(read_pages)}/{page_count} ページを読み取りました。",
+        )
+        if ingest_error:
+            st.set_status(StageStatus.DEGRADED)
+            st.warn(
+                "ingest_degraded", severity="warn",
+                en=f"The ingest sidecar failed: {ingest_error}. OCR text may be incomplete.",
+                ja=f"インジェストに失敗しました: {ingest_error}。OCRテキストが不完全な可能性があります。",
+            )
+        if unread_pages:
+            st.set_status(StageStatus.BLOCKED if page_count > 1 else StageStatus.DEGRADED)
+            st.warn(
+                "source_pages_unread", severity="error",
+                en=f"Pages {unread_pages} were not read — the drawing cannot be fully understood.",
+                ja=f"ページ {unread_pages} を読み取れていません。図面を完全に理解できません。",
+            )
+            st.uncertain(
+                "source_pages_unread",
+                en="Every source page must be read before the drawing can be modelled.",
+                ja="図面を生成する前に、すべての原稿ページを読み取る必要があります。",
+                resolution="retry",
+            )
+            if page_count > 1:
+                st.set_next_action(NextAction.ASK_OPERATOR)
+
     if page_count > 1 and not source_pages["complete"]:
         return _source_pages_stub(source_pages)
 
-    if form_without_drawing_geometry(ocr_text, source_path=str(image_path)):
+    # ── Mechanical Understanding ──────────────────────────────────────────────
+    # What KIND of part is this, made how, and is it even a drawing? Every early
+    # exit below is a mechanical-understanding verdict, so they are recorded here
+    # and acted on after the stage closes.
+    form_only = False
+    multi_part_block = False
+    invalid_part_selection = False
+    pipeline_a_confidence = 0.0
+    pipeline_a_skipped_vlm = False
+    part_catalog: list[dict[str, Any]] = []
+    plan = None
+    worker = ""
+    brief = None
+
+    with rec.stage(StageId.MECHANICAL_UNDERSTANDING) as st:
+        st.set_input(refs=[A_OCR_TEXT, A_SOURCE_PAGES], pages=page_count)
+        form_only = form_without_drawing_geometry(ocr_text, source_path=str(image_path))
+        if form_only:
+            st.set_status(StageStatus.BLOCKED)
+            st.set_next_action(NextAction.ASK_OPERATOR)
+            st.set_understanding({"document_type": "order_form", "has_drawable_geometry": False})
+            st.set_confidence(
+                1.0, basis="form_without_drawing_geometry — deterministic order-form detector"
+            )
+            st.warn(
+                "form_only_no_drawing", severity="error",
+                en="This document is an order/quote form with no drawable geometry.",
+                ja="この文書は図面ではなく注文・見積書式のため、形状を生成できません。",
+            )
+        else:
+            plan = await plan_factory_extraction(
+                ocr_text, page_count=page_count, source_name=source_name or image_path.name
+            )
+            worker = await resolve_worker_backend(plan)
+            part_catalog = extract_part_catalog(ocr_text)
+
+            if part_catalog and not selected_part_id:
+                multi_part_block = True
+            elif selected_part_id:
+                scoped_text = select_part_text(ocr_text, selected_part_id)
+                if not scoped_text:
+                    invalid_part_selection = True
+                else:
+                    ocr_text = scoped_text
+                    payload = {
+                        **payload,
+                        "chunks": [{"content": scoped_text}],
+                        "metadata": {
+                            **(payload.get("metadata") or {}),
+                            "part_catalog": part_catalog,
+                            "selected_part_id": selected_part_id,
+                        },
+                    }
+
+            if page_count > 1 and designer_enabled() and not multi_part_block:
+                brief = await plan_manufacturing_brief(
+                    ocr_text, page_count=page_count, source_name=source_name or image_path.name
+                )
+
+            st.set_understanding({
+                "part_type": plan.part_family,
+                "estimated_complexity": plan.complexity,
+                "estimated_process": _process_for_family(plan.part_family),
+                "worker_backend": worker,
+                "max_vision_pages": plan.max_vision_pages,
+                "plan_source": plan.source,
+                "part_count": len(part_catalog),
+                "selected_part_id": selected_part_id,
+                "mental_3d_interpretation": (
+                    getattr(brief, "summary_en", "") if brief is not None else ""
+                ),
+            })
+            st.set_confidence(
+                _PLAN_SOURCE_CONFIDENCE.get(plan.source, 0.5),
+                basis=(
+                    f"plan.source={plan.source} — documented lane prior "
+                    f"(conductor={_PLAN_SOURCE_CONFIDENCE['conductor']}, "
+                    f"heuristic={_PLAN_SOURCE_CONFIDENCE['heuristic']}); not a model-reported score"
+                ),
+            )
+            st.set_output(part_family=plan.part_family, complexity=plan.complexity)
+            if plan.source == "heuristic":
+                st.assume(
+                    "plan_from_heuristic",
+                    en="The extraction plan came from keyword heuristics, not the conductor model.",
+                    ja="抽出プランはコンダクターモデルではなくキーワード推定によるものです。",
+                    basis="conductor unavailable or disabled",
+                    impact="dimensional", reversible=True,
+                )
+            if plan.part_family == "unknown":
+                st.uncertain(
+                    "part_family_unknown",
+                    en="The part family could not be determined from the drawing text.",
+                    ja="図面テキストから部品種別を判定できませんでした。",
+                )
+            if multi_part_block:
+                st.set_status(StageStatus.BLOCKED)
+                st.set_next_action(NextAction.ASK_OPERATOR)
+                st.warn(
+                    "multi_part_drawing", severity="error",
+                    en=f"{len(part_catalog)} labeled parts on one sheet — one must be selected.",
+                    ja=f"1枚の図面に{len(part_catalog)}部品が含まれています。1部品を選択してください。",
+                )
+            if invalid_part_selection:
+                st.set_status(StageStatus.FAIL)
+                st.warn(
+                    "part_selection_invalid", severity="error",
+                    en="The selected part was not found in the drawing catalog.",
+                    ja="選択した部品が図面カタログにありません。",
+                )
+
+    if form_only:
         stub = order_form_clarify_stub(payload, source_path=str(image_path))
         if isinstance(stub.get("metadata"), dict):
             stub["metadata"]["source_pages"] = source_pages
         return parse_sketch_ir(stub)
 
-    plan = await plan_factory_extraction(
-        ocr_text, page_count=page_count, source_name=source_name or image_path.name
-    )
-    worker = await resolve_worker_backend(plan)
+    assert plan is not None
 
-    pipeline_a_confidence = 0.0
-    pipeline_a_skipped_vlm = False
-
-    part_catalog = extract_part_catalog(ocr_text)
-    if part_catalog and not selected_part_id:
+    if multi_part_block:
         return parse_sketch_ir(
             {
                 "units": "mm",
@@ -513,41 +721,23 @@ async def run_factory_fugu_pipeline(
                 "metadata": {"ocr_text": ocr_text[:4000], "multi_part": True},
             }
         )
-    if selected_part_id:
-        scoped_text = select_part_text(ocr_text, selected_part_id)
-        if not scoped_text:
-            return parse_sketch_ir(
-                {
-                    "units": "mm",
-                    "view": "unknown",
-                    "entities": [],
-                    "parts": part_catalog,
-                    "selected_part_id": None,
-                    "clarify": [
-                        {
-                            "code": "part_selection_invalid",
-                            "message_en": "Selected part was not found in the drawing catalog.",
-                            "message_ja": "選択した部品が図面カタログにありません。",
-                        }
-                    ],
-                    "metadata": {"ocr_text": ocr_text[:4000], "multi_part": True},
-                }
-            )
-        ocr_text = scoped_text
-        payload = {
-            **payload,
-            "chunks": [{"content": scoped_text}],
-            "metadata": {
-                **(payload.get("metadata") or {}),
-                "part_catalog": part_catalog,
-                "selected_part_id": selected_part_id,
-            },
-        }
-
-    brief = None
-    if page_count > 1 and designer_enabled():
-        brief = await plan_manufacturing_brief(
-            ocr_text, page_count=page_count, source_name=source_name or image_path.name
+    if invalid_part_selection:
+        return parse_sketch_ir(
+            {
+                "units": "mm",
+                "view": "unknown",
+                "entities": [],
+                "parts": part_catalog,
+                "selected_part_id": None,
+                "clarify": [
+                    {
+                        "code": "part_selection_invalid",
+                        "message_en": "Selected part was not found in the drawing catalog.",
+                        "message_ja": "選択した部品が図面カタログにありません。",
+                    }
+                ],
+                "metadata": {"ocr_text": ocr_text[:4000], "multi_part": True},
+            }
         )
 
     if should_run_pipeline_a():
@@ -556,6 +746,7 @@ async def run_factory_fugu_pipeline(
             ocr_text=ocr_text,
             payload=payload,
             vision_images=vision_images,
+            recorder=rec,
         )
         pipeline_a_confidence = pa.confidence
         ready = await _finalize_pipeline_a(
@@ -584,30 +775,105 @@ async def run_factory_fugu_pipeline(
     vision_input: Path | list[Path] = pages if pages else image_path
 
     extract_backend = _extraction_backend(worker)
-    if factory_eud_enabled():
-        # Understand-first EUD front-end (gated). Returns the same ValidationResult
-        # as extract_sketch_ir; OCR remains authoritative for printed numbers.
-        # Factory RAG (gated): retrieve similar PAST jobs and pass them as
-        # gbrain_context — REFERENCE ONLY (never measurements for this drawing).
-        gbrain_ctx = ""
-        if factory_rag_enabled():
-            try:
-                gbrain_ctx = build_gbrain_context(
-                    (ocr_text or source_name or image_path.name),
-                    tenant_id=tenant_id, product=product,
-                )
-            except Exception:  # noqa: BLE001 — RAG is advisory; never block the pipeline
-                gbrain_ctx = ""
-        vision_result = await extract_sketch_ir_via_eud(
-            vision_input, ocr_markdown=ocr_text, gbrain_context=gbrain_ctx,
+
+    # ── Feature Recognition (VLM / EUD lane) ──────────────────────────────────
+    # Pipeline A did not clear its confidence gate, so topology comes from the
+    # model here. OCR still owns every printed number (TRUST law) — the trace
+    # records the model's proposals as such.
+    with rec.stage(StageId.FEATURE_RECOGNITION) as st:
+        lane = "eud" if factory_eud_enabled() else "one_shot_vlm"
+        st.set_input(
+            refs=[A_SOURCE_DOC, A_OCR_TEXT],
+            lane=lane,
             backend=extract_backend,
+            vision_pages=len(pages) if pages else 1,
         )
-    else:
-        vision_result = await extract_sketch_ir(vision_input, backend=extract_backend)
-    if not factory_eud_enabled() and not vision_result.ok and extract_backend in _EVAL_VLM_BACKENDS:
-        gemma_retry = await extract_sketch_ir(vision_input, backend="gemma")
-        if gemma_retry.ok or gemma_retry.ir is not None:
-            vision_result = gemma_retry
+        if factory_eud_enabled():
+            # Understand-first EUD front-end (gated). Returns the same ValidationResult
+            # as extract_sketch_ir; OCR remains authoritative for printed numbers.
+            # Factory RAG (gated): retrieve similar PAST jobs and pass them as
+            # gbrain_context — REFERENCE ONLY (never measurements for this drawing).
+            gbrain_ctx = ""
+            if factory_rag_enabled():
+                try:
+                    gbrain_ctx = build_gbrain_context(
+                        (ocr_text or source_name or image_path.name),
+                        tenant_id=tenant_id, product=product,
+                    )
+                except Exception:  # noqa: BLE001 — RAG is advisory; never block the pipeline
+                    gbrain_ctx = ""
+            if gbrain_ctx:
+                st.assume(
+                    "gbrain_reference_context",
+                    en="Similar past jobs were supplied as reference context (never as measurements).",
+                    ja="類似の過去案件を参考情報として提示しました（寸法としては使用しません）。",
+                    basis="factory_rag", impact="cosmetic", reversible=True,
+                )
+            vision_result = await extract_sketch_ir_via_eud(
+                vision_input, ocr_markdown=ocr_text, gbrain_context=gbrain_ctx,
+                backend=extract_backend,
+            )
+        else:
+            vision_result = await extract_sketch_ir(vision_input, backend=extract_backend)
+        if not factory_eud_enabled() and not vision_result.ok and extract_backend in _EVAL_VLM_BACKENDS:
+            st.note(
+                f"Backend '{extract_backend}' returned no usable IR; retrying on gemma.",
+                ja=f"バックエンド「{extract_backend}」が有効なIRを返さなかったため gemma で再試行しました。",
+                kind="heuristic",
+            )
+            gemma_retry = await extract_sketch_ir(vision_input, backend="gemma")
+            if gemma_retry.ok or gemma_retry.ir is not None:
+                vision_result = gemma_retry
+                extract_backend = "gemma"
+
+        st.set_model(backend=extract_backend, prompt_version=lane)
+        vres_ir = vision_result.ir.model_dump() if vision_result.ir is not None else {}
+        detected = [
+            {
+                "type": str(f.get("feature_type") or f.get("kind") or "feature"),
+                "id": f.get("id"),
+                "confidence": f.get("confidence"),
+                "source": f.get("source") or "vlm",
+                "status": f.get("status") or "proposed",
+            }
+            for f in (vres_ir.get("features") or [])
+            if isinstance(f, dict)
+        ]
+        st.set_understanding({
+            "lane": lane,
+            "backend": extract_backend,
+            "detected": detected,
+            "entities": [
+                str(e.get("kind") or "") for e in (vres_ir.get("entities") or []) if isinstance(e, dict)
+            ],
+            "relationships": len(vres_ir.get("relationships") or []),
+            "model_clarify": [
+                c.get("code") for c in (vres_ir.get("clarify") or []) if isinstance(c, dict)
+            ],
+        })
+        low_conf = [d for d in detected if isinstance(d.get("confidence"), (int, float)) and d["confidence"] < 0.6]
+        st.set_confidence(
+            (min(
+                (d["confidence"] for d in detected if isinstance(d.get("confidence"), (int, float))),
+                default=None,
+            )),
+            basis="min per-feature confidence self-reported by the vision model (low-trust basis)",
+        )
+        st.set_output(features=len(detected), ok=vision_result.ok)
+        for d in low_conf:
+            st.uncertain(
+                f"low_confidence_{d['type']}",
+                en=f"{d['type']} detected at {d['confidence']:.2f} confidence — carried as proposed.",
+                ja=f"{d['type']} を確信度 {d['confidence']:.2f} で検出しました（proposed として保持）。",
+                affected=[f"feature:{d.get('id')}"],
+            )
+        if not vision_result.ok:
+            st.set_status(StageStatus.DEGRADED if vision_result.ir is not None else StageStatus.FAIL)
+            for err in (vision_result.errors or [])[:8]:
+                st.warn(str(err), severity="error", en=str(err))
+        elif vision_result.ir is not None:
+            st.set_ir(vres_ir)
+
     if not vision_result.ok:
         if vision_result.ir is not None:
             merged = merge_sketch_ir(vision_result.ir.model_dump(), payload)
@@ -660,20 +926,65 @@ async def run_factory_fugu_pipeline(
         return ValidationResult(ok=False, errors=errors)
 
     assert vision_result.ir is not None
-    ir_merged = merge_sketch_ir(vision_result.ir.model_dump(), payload)
-    if brief is not None:
-        ir_merged = apply_designer_fusion(ir_merged, brief, ocr_text)
-    else:
-        ir_merged, hole_notes = normalize_holes_in_plate(ir_merged)
-        if hole_notes:
-            clarify = list(ir_merged.get("clarify") or [])
-            clarify.extend(hole_notes)
-            ir_merged["clarify"] = clarify
-    ir_pre = stamp_drawing_complexity(ir_merged, ocr_text)
-    ir_pre = _stamp_part_scope(ir_pre, part_catalog, selected_part_id)
-    pre_parsed = parse_sketch_ir(ir_pre)
-    if pre_parsed.ir is not None:
-        vision_result = pre_parsed
+
+    # ── Dimension Assignment (OCR owns numbers) ───────────────────────────────
+    with rec.stage(StageId.DIMENSION_ASSIGNMENT) as st:
+        vlm_dims = len(vision_result.ir.dimensions or [])
+        ir_merged = merge_sketch_ir(vision_result.ir.model_dump(), payload)
+        fusion = "designer_brief" if brief is not None else "hole_normalize"
+        if brief is not None:
+            ir_merged = apply_designer_fusion(ir_merged, brief, ocr_text)
+        else:
+            ir_merged, hole_notes = normalize_holes_in_plate(ir_merged)
+            if hole_notes:
+                clarify = list(ir_merged.get("clarify") or [])
+                clarify.extend(hole_notes)
+                ir_merged["clarify"] = clarify
+                for note in hole_notes:
+                    if isinstance(note, dict):
+                        st.assume(
+                            str(note.get("code") or "hole_position"),
+                            en=str(note.get("message_en") or ""),
+                            ja=str(note.get("message_ja") or ""),
+                            basis="hole_normalize — midline redistribution",
+                            impact="dimensional", reversible=True,
+                        )
+        ir_pre = stamp_drawing_complexity(ir_merged, ocr_text)
+        ir_pre = _stamp_part_scope(ir_pre, part_catalog, selected_part_id)
+        pre_parsed = parse_sketch_ir(ir_pre)
+        if pre_parsed.ir is not None:
+            vision_result = pre_parsed
+
+        merged_dims = [d for d in (ir_pre.get("dimensions") or []) if isinstance(d, dict)]
+        ocr_bound = [d for d in merged_dims if str(d.get("id") or "").startswith("ocr_")]
+        st.set_input(refs=[A_OCR_PAYLOAD], vlm_dimensions=vlm_dims)
+        st.set_understanding({
+            "fusion": fusion,
+            "bindings": [
+                {
+                    "id": d.get("id"),
+                    "type": d.get("dim_type") or d.get("kind"),
+                    "value": d.get("value"),
+                    "source": "ocr" if str(d.get("id") or "").startswith("ocr_") else "vlm",
+                }
+                for d in merged_dims
+            ],
+            "ocr_bound": len(ocr_bound),
+            "vlm_retained": len(merged_dims) - len(ocr_bound),
+        })
+        st.set_confidence(
+            (len(ocr_bound) / len(merged_dims)) if merged_dims else 0.0,
+            basis="share of dimensions bound to an OCR span (OCR owns numbers)",
+        )
+        st.set_ir(ir_pre)
+        st.set_output(dimensions=len(merged_dims))
+        if merged_dims and not ocr_bound:
+            st.set_status(StageStatus.DEGRADED)
+            st.warn(
+                "no_ocr_bound_dimensions", severity="warn",
+                en="No dimension could be bound to an OCR span — every number is a model reading.",
+                ja="OCRに紐づく寸法がありません。すべての数値がモデル読み取りです。",
+            )
 
     model_clarify = [c.model_dump() for c in (vision_result.ir.clarify or [])] if vision_result.ir else []
     soft_notes = [c for c in model_clarify if is_soft(str(c.get("code") or ""))]
@@ -722,32 +1033,65 @@ async def run_factory_fugu_pipeline(
         return _merge_notes_result(parsed, soft_notes)
 
     ir_dict = parsed.ir.model_dump()
-    report = verify_sketch_ir(parsed.ir, ocr_text=ocr_text, vision_degraded=False)
 
-    if not report.ok and report.part_family == "shaft":
-        shaft_ir = build_shaft_ir_from_ocr(ocr_text, units=ir_dict.get("units") or "mm")
-        if shaft_ir:
-            shaft_merged = merge_sketch_ir(shaft_ir, payload)
-            shaft_parsed = parse_sketch_ir(shaft_merged)
-            if shaft_parsed.ok and shaft_parsed.ir:
-                shaft_report = verify_sketch_ir(shaft_parsed.ir, ocr_text=ocr_text)
-                if shaft_report.ok or shaft_report.score > report.score:
-                    parsed = shaft_parsed
+    # ── Mechanical Review (verify · targeted repair) ──────────────────────────
+    with rec.stage(StageId.MECHANICAL_REVIEW) as st:
+        report = verify_sketch_ir(parsed.ir, ocr_text=ocr_text, vision_degraded=False)
+        first_score = report.score
+        repairs: list[str] = []
+
+        if not report.ok and report.part_family == "shaft":
+            shaft_ir = build_shaft_ir_from_ocr(ocr_text, units=ir_dict.get("units") or "mm")
+            if shaft_ir:
+                shaft_merged = merge_sketch_ir(shaft_ir, payload)
+                shaft_parsed = parse_sketch_ir(shaft_merged)
+                if shaft_parsed.ok and shaft_parsed.ir:
+                    shaft_report = verify_sketch_ir(shaft_parsed.ir, ocr_text=ocr_text)
+                    if shaft_report.ok or shaft_report.score > report.score:
+                        parsed = shaft_parsed
+                        ir_dict = parsed.ir.model_dump()
+                        report = shaft_report
+                        repairs.append("shaft_rebuild_from_ocr")
+
+        # Flat plate on a bend/L-bracket drawing → try L-profile repair before clarify.
+        if not report.ok and any(i.code == "bend_geometry" for i in report.issues):
+            from factory_kernel.cad_j_repair import repair_ir_from_verify
+
+            repaired_dict = repair_ir_from_verify(ir_dict, ocr_text)
+            repaired_parsed = parse_sketch_ir(repaired_dict)
+            if repaired_parsed.ok and repaired_parsed.ir:
+                repaired_report = verify_sketch_ir(repaired_parsed.ir, ocr_text=ocr_text)
+                if repaired_report.ok or repaired_report.score > report.score:
+                    parsed = repaired_parsed
                     ir_dict = parsed.ir.model_dump()
-                    report = shaft_report
+                    report = repaired_report
+                    repairs.append("l_profile_repair")
 
-    # Flat plate on a bend/L-bracket drawing → try L-profile repair before clarify.
-    if not report.ok and any(i.code == "bend_geometry" for i in report.issues):
-        from factory_kernel.cad_j_repair import repair_ir_from_verify
-
-        repaired_dict = repair_ir_from_verify(ir_dict, ocr_text)
-        repaired_parsed = parse_sketch_ir(repaired_dict)
-        if repaired_parsed.ok and repaired_parsed.ir:
-            repaired_report = verify_sketch_ir(repaired_parsed.ir, ocr_text=ocr_text)
-            if repaired_report.ok or repaired_report.score > report.score:
-                parsed = repaired_parsed
-                ir_dict = parsed.ir.model_dump()
-                report = repaired_report
+        st.set_input(refs=["sketch_ir", A_OCR_TEXT])
+        st.set_understanding({
+            "verify_ok": report.ok,
+            "verify_score": report.score,
+            "part_family": report.part_family,
+            "issues": [i.code for i in report.issues],
+            "repairs_applied": repairs,
+            "score_before_repair": first_score,
+        })
+        st.set_confidence(
+            report.score, basis="verify_report.score — deterministic geometry/OCR parity gate"
+        )
+        st.set_output(verify_ok=report.ok, repairs=len(repairs))
+        for name in repairs:
+            st.note(
+                f"Applied {name}; verify score {first_score:.2f} → {report.score:.2f}.",
+                ja=f"{name} を適用し、検証スコアが {first_score:.2f} → {report.score:.2f} になりました。",
+            )
+        if repairs:
+            st.set_ir(ir_dict)
+        for issue in report.issues:
+            st.warn(issue.code, severity=issue.severity, en=issue.message_en, ja=issue.message_ja)
+        if not report.ok:
+            st.set_status(StageStatus.DEGRADED)
+            st.set_next_action(NextAction.ASK_OPERATOR)
 
     ir_dict.setdefault("metadata", {})
     if isinstance(ir_dict["metadata"], dict):

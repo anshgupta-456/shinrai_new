@@ -96,31 +96,52 @@ def _raw_near_sketchir(eud: EngineeringUnderstandingDocument) -> dict[str, Any]:
         d = e.model_dump()
         kind = (d.get("kind") or "").strip().lower()
         role = (d.get("role") or "").strip().lower()
+        ftype = (d.get("feature_type") or "").strip().lower()
+        conf = d.get("confidence")
         # strip EUD-only fields the SketchIR coercion doesn't expect
         d.pop("role", None)
         d.pop("confidence", None)
         if kind in _HOLE_KINDS or role == "hole":
             d["kind"] = "hole"
             features.append(d)
-        elif kind in _PROFILE_KINDS or role in ("profile", "reference", "cutout"):
+        elif not ftype and (kind in _PROFILE_KINDS or role in ("profile", "reference", "cutout")):
             entities.append(d)
-        # unknown kinds are dropped (topology we cannot place) — a clarify is added later
+        elif ftype or kind:
+            # CARRY any recognised engineering feature (chamfer/counterbore/slot/…)
+            # as a semantic feature instead of dropping it. _normalize_vision_ir
+            # routes it to the SketchIR feature carrier; realization is deterministic.
+            d["kind"] = "feature"
+            d["feature_type"] = ftype or kind
+            if conf is not None:
+                d["confidence"] = conf
+            d.setdefault("source", "vlm")
+            d.setdefault("status", "proposed")
+            features.append(d)
 
     dimensions: list[dict[str, Any]] = []
     for i, dim in enumerate(eud.dimensions):
         k = (dim.kind or "").strip().lower()
-        # thickness/angle/chamfer are not SketchIR dimension types; thickness is
-        # consumed by the extrude synth, the others become notes (handled below).
-        if k not in ("linear", "diameter", "radius", "length", "width", "height", "depth", "dia", "r"):
-            continue
         if dim.value is None or dim.value <= 0:
             continue
-        dimensions.append({
-            "type": k,
-            "id": f"d{i + 1}",
-            "value": float(dim.value),
-            "target": dim.target or "",
-        })
+        if k in ("linear", "diameter", "radius", "length", "width", "height", "depth", "dia", "r"):
+            dimensions.append({
+                "type": k,
+                "id": f"d{i + 1}",
+                "value": float(dim.value),
+                "target": dim.target or "",
+            })
+        elif k in ("thickness", "t"):
+            continue  # consumed by the deterministic extrude synth below (unchanged)
+        else:
+            # angle/chamfer/pitch/etc. — CARRY as a semantic dimension rather than
+            # dropping it; the value survives to review + the manufacturing view.
+            dimensions.append({
+                "type": "dimension",
+                "dim_type": "angular" if k in ("angle", "angular") else (k or "linear"),
+                "id": f"d{i + 1}",
+                "value": float(dim.value),
+                "target": dim.target or "",
+            })
 
     # TRUST-safe hole-diameter propagation. The model READ a number written on the
     # drawing (the EUD tags it source:"printed"/"handwritten") — reading is not
@@ -161,10 +182,46 @@ def _raw_near_sketchir(eud: EngineeringUnderstandingDocument) -> dict[str, Any]:
         "entities": entities,
         "dimensions": dimensions,
         "features": features,
+        "relationships": _relationships_from_eud(eud),
+        "manufacturing": _manufacturing_from_eud(eud),
         "ops": [],
         "clarify": [],
     }
     return raw
+
+
+def _relationships_from_eud(eud: EngineeringUnderstandingDocument) -> list[dict[str, Any]]:
+    """Carry the EUD's relationships (prose OR structured) into SketchIR relationships[]."""
+    out: list[dict[str, Any]] = []
+    for i, rel in enumerate(eud.geometry.relationships or []):
+        if isinstance(rel, dict):
+            out.append({
+                "id": str(rel.get("id") or f"rel{i + 1}"),
+                "type": str(rel.get("type") or "related"),
+                "members": [str(m) for m in (rel.get("members") or [])],
+                "note": str(rel.get("note") or ""),
+                "confidence": rel.get("confidence"),
+                "source": "vlm",
+                "status": "proposed",
+            })
+        elif isinstance(rel, str) and rel.strip():
+            out.append({
+                "id": f"rel{i + 1}", "type": "note", "members": [],
+                "note": rel.strip(), "source": "vlm", "status": "proposed",
+            })
+    return out
+
+
+def _manufacturing_from_eud(eud: EngineeringUnderstandingDocument) -> dict[str, Any]:
+    """Promote the EUD's title-block/material/notes into the typed manufacturing block."""
+    tb = eud.title_block
+    return {
+        "material": eud.material or (tb.material if tb else None),
+        "units": eud.units,
+        "part_number": (tb.part_number if tb else None),
+        "revision": (tb.revision if tb else None),
+        "general_notes": list(eud.manufacturing_notes or []),
+    }
 
 
 def _synthesize_ops(normalized: dict[str, Any], eud: EngineeringUnderstandingDocument) -> None:

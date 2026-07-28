@@ -43,7 +43,27 @@ from factory_kernel.emit_openscad import emit_openscad
 from factory_kernel.instruct import plan_instruction
 from factory_kernel.ir import parse_sketch_ir
 from factory_kernel.spec_text import build_spec_text
+from factory_kernel.stage_graph import STAGE_SPECS, rerun_plan
 from factory_kernel.tolerance import build_tolerance_report
+from factory_kernel.trace import NextAction, StageId, StageStatus
+from factory_kernel.trace_report import build_report, stage_ladder
+from factory_kernel.capability import CapabilitySample, RunKey, heatmap_rows
+from factory_kernel.capability import build_report as build_capability_report
+from factory_kernel.concepts import REQUIRED_PROPERTIES, incomplete_concepts
+from factory_kernel.dual_path import load as load_dual_path
+from factory_kernel.dual_path import run_dual_path
+from factory_kernel.dual_path import save as save_dual_path
+from factory_kernel.engineering_review import CapabilityFilter, build_review
+from factory_kernel.engineering_review import aggregate as aggregate_reviews
+from factory_kernel.engineering_review import heatmap_rows as review_heatmap_rows
+from factory_kernel.engineering_review import load as load_review
+from factory_kernel.engineering_review import save as save_review
+from factory_kernel.trace_store import (
+    NullRecorder,
+    TraceRecorder,
+    load_ir_blob,
+    load_trace,
+)
 from factory_kernel.verify import verify_sketch_ir
 from fastapi import Header
 
@@ -91,6 +111,10 @@ FACTORY_MAX_SKETCH_PAGES = int(
     os.environ.get("FACTORY_MAX_SKETCH_PAGES", str(_PIXELRAG_MAX_PAGES))
 )
 FACTORY_SKETCH_RENDER_DPI = int(os.environ.get("FACTORY_SKETCH_RENDER_DPI", "200"))
+# Engineering Trace (ADR-0007). Write-only observability: no gate reads it, so
+# turning it off changes storage and nothing else.
+FACTORY_TRACE = os.environ.get("FACTORY_TRACE", "1").strip().lower() not in ("0", "false", "off")
+PIPELINE_SHA = os.environ.get("FACTORY_PIPELINE_SHA", "").strip() or None
 
 
 class JobStatus(str, Enum):
@@ -333,6 +357,160 @@ def _mutation_nonce(supplied: str | None, payload: Any) -> str:
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
+def _input_fingerprint(job: JobRecord, job_dir: Path) -> str:
+    """Identity of this run's inputs — source bytes + part selection + the config
+    that steers extraction. Two runs with the same fingerprint should be
+    reproducible; a changed fingerprint invalidates every cached stage."""
+    digest = hashlib.sha256()
+    source = job_dir / (job.source_filename or "")
+    try:
+        if source.is_file():
+            digest.update(source.read_bytes())
+    except OSError:
+        digest.update(b"<source-unreadable>")
+    digest.update(str(job.selected_part_id or "").encode("utf-8"))
+    for key in (
+        "FACTORY_PIPELINE_MODE", "FACTORY_PIPELINE_A_MIN_CONF", "FACTORY_VISION_BACKEND",
+        "FACTORY_VISION_MODEL", "FACTORY_EUD", "FACTORY_DOC_LANE", "FACTORY_CAD_J_REPAIR",
+    ):
+        digest.update(f"{key}={os.environ.get(key, '')}".encode("utf-8"))
+    return digest.hexdigest()
+
+
+def _job_recorder(job: JobRecord, job_dir: Path, *, fresh: bool = False) -> TraceRecorder:
+    """Recorder bound to a job. Resumes the persisted trace so a later stage
+    (finalize, HITL) appends to the same timeline instead of starting a new one."""
+    if not FACTORY_TRACE:
+        return NullRecorder()
+    existing = None if fresh else load_trace(job_dir)
+    return TraceRecorder(
+        job_dir,
+        job_id=job.id,
+        tenant_id=job.tenant_id,
+        pipeline_sha=PIPELINE_SHA,
+        input_fingerprint=_input_fingerprint(job, job_dir),
+        trace=existing,
+    )
+
+
+def _ocr_text_for_report(job: JobRecord, trace: Any = None) -> str:
+    """Drawing text for the ADR-0008 second reading.
+
+    The TRACE is the reliable source: Drawing Understanding records what it read
+    regardless of what happened downstream. ``job.ir.metadata`` is only a
+    fallback because it is empty in exactly the cases worth analysing — a run
+    that failed before committing an IR (``job.ir is None``), or a ``form_only``
+    document whose metadata never carries the key. Both silently skipped the
+    dual path, reporting "no drawing text available to read" for drawings whose
+    OCR had in fact succeeded.
+    """
+    if trace is not None:
+        for st in getattr(trace, "stages", []):
+            if st.stage is StageId.DRAWING_UNDERSTANDING:
+                text = str((st.understanding or {}).get("ocr_text") or "")
+                if text.strip():
+                    return text
+    meta = (job.ir or {}).get("metadata") if isinstance(job.ir, dict) else None
+    return str(meta.get("ocr_text") or "") if isinstance(meta, dict) else ""
+
+
+def _finish_trace(job: JobRecord, job_dir: Path, rec: TraceRecorder) -> None:
+    """Close the run and attach the deterministic Engineering Report.
+
+    Best-effort by contract (ADR-0007): a report failure must never touch job
+    status, readiness, or geometry.
+    """
+    if isinstance(rec, NullRecorder):
+        return
+    try:
+        rec.trace.report = build_report(
+            rec.trace,
+            ocr_text=_ocr_text_for_report(job, rec.trace),
+            ir_lookup=lambda sha: load_ir_blob(job_dir, sha),
+        )
+    except Exception as exc:  # noqa: BLE001
+        print(f"[factory] job={job.id} trace report failed: {exc}", flush=True)
+
+    # Dual-path (ADR-0008): read the drawing independently, compare, score capability.
+    # Same best-effort contract — observability only, never touches job state.
+    try:
+        dual = run_dual_path(
+            drawing_id=job.id,
+            trace=rec.trace,
+            final_ir=job.ir,
+            ocr_text=_ocr_text_for_report(job, rec.trace),
+            page_count=int(job.doc_pages or 1),
+            difficulty=_job_difficulty(job),
+            ir_lookup=lambda sha: load_ir_blob(job_dir, sha),
+            run=RunKey(pipeline_sha=PIPELINE_SHA, corpus_version=_corpus_version()),
+        )
+        save_dual_path(job_dir, dual)
+        if dual.ran:
+            owner = dual.comparison.earliest_owner()
+            print(
+                f"[factory] job={job.id} dual-path coverage={dual.comparison.coverage.summary()} "
+                f"divergences={len(dual.comparison.divergences)} "
+                f"owner={owner.value if owner else 'none'}",
+                flush=True,
+            )
+    except Exception as exc:  # noqa: BLE001
+        print(f"[factory] job={job.id} dual-path failed: {exc}", flush=True)
+        dual = None
+
+    # Engineering Review (ADR-0009): the post-processing auditor. It runs LAST
+    # because it consumes both blocks above, and under the same best-effort
+    # contract — it is advisory, it calls no model, and a failure here must never
+    # touch job status, readiness or geometry.
+    try:
+        review = build_review(
+            trace=rec.trace,
+            final_ir=job.ir,
+            ocr_text=_ocr_text_for_report(job, rec.trace),
+            dual=dual,
+            ir_lookup=lambda sha: load_ir_blob(job_dir, sha),
+            page_count=int(job.doc_pages or 1),
+            difficulty=_job_difficulty(job),
+            readiness=str(getattr(job.readiness, "value", job.readiness) or ""),
+        )
+        save_review(job_dir, review)
+        if review.ran:
+            print(
+                f"[factory] job={job.id} engineering-review trust="
+                f"{review.summary.engineering_trust:.2f} risk={review.risk.band.value} "
+                f"root={review.root_cause.stage.value if review.root_cause.stage else 'none'} "
+                f"blocking={len(review.blocking_violations())}",
+                flush=True,
+            )
+    except Exception as exc:  # noqa: BLE001
+        print(f"[factory] job={job.id} engineering-review failed: {exc}", flush=True)
+
+    rec.finish()
+
+
+def _job_difficulty(job: JobRecord) -> str:
+    """Difficulty tier for capability slicing. Corpus drawings carry it from the
+    staged manifest; uploads are unknown rather than guessed."""
+    meta = (job.ir or {}).get("metadata") if isinstance(job.ir, dict) else None
+    if isinstance(meta, dict):
+        tier = meta.get("corpus_tier") or meta.get("tier")
+        if tier:
+            return str(tier)
+        complexity = meta.get("drawing_complexity") or meta.get("complexity")
+        if complexity in ("simple", "easy"):
+            return "easy"
+        if complexity == "complex":
+            return "complex"
+        if complexity:
+            return "standard"
+    return "unknown"
+
+
+def _corpus_version() -> str:
+    """Stamped on every capability run so a corpus change cannot read as a regression."""
+    root = os.environ.get("FACTORY_CORPUS_DIR", "").strip()
+    return Path(root).name if root else "none"
+
+
 def _hero_vision_image(vision_images: list[Path], ir_dict: dict[str, Any] | None) -> Path | None:
     if not vision_images:
         return None
@@ -502,14 +680,22 @@ _HITL_HARD_CODES = frozenset({
 
 
 async def _finalize_job_from_ir_inplace(
-    job: JobRecord, job_dir: Path, ir_dict: dict[str, Any], *, hitl_validated: bool = False
+    job: JobRecord,
+    job_dir: Path,
+    ir_dict: dict[str, Any],
+    *,
+    hitl_validated: bool = False,
+    recorder: TraceRecorder | None = None,
 ) -> None:
     """Validate IR, emit SCAD, render preview; mutate + persist job.
 
     hitl_validated: the operator validated every element (design §7). Review flags
     they already answered become advisory so Validate always yields a result;
     un-emittable geometry still blocks.
+
+    recorder: receives the CAD Generation stage of the Engineering Trace (ADR-0007).
     """
+    rec = recorder or _job_recorder(job, job_dir)
     _set_readiness(job, JobReadiness.DRAFT)
     job.artifact_state = {}
     # Operator clarify / Generate design always re-verifies the submitted IR.
@@ -539,6 +725,7 @@ async def _finalize_job_from_ir_inplace(
         _save_job(job)
         if job.status == JobStatus.NEEDS_CLARIFY and job.ir:
             await _try_clarify_preview(job, job_dir, job.ir)
+        _finish_trace(job, job_dir, rec)
         return
 
     assert result.ir is not None
@@ -577,6 +764,7 @@ async def _finalize_job_from_ir_inplace(
         _save_job(job)
         if job.ir:
             await _try_clarify_preview(job, job_dir, job.ir)
+        _finish_trace(job, job_dir, rec)
         return
 
     job.ir = result.ir.model_dump()
@@ -596,22 +784,60 @@ async def _finalize_job_from_ir_inplace(
     job.status = JobStatus.EMITTING
     _save_job(job)
 
-    scad = emit_openscad(result.ir)
-    cadquery_src = emit_cadquery(result.ir)
-    dxf_src = emit_dxf(result.ir)
-    cv_scad = compile_verify(scad, lang="openscad")
-    cv_cq = compile_verify(cadquery_src, lang="python")
+    # ── CAD Generation (deterministic emit + compile) ─────────────────────────
+    with rec.stage(StageId.CAD_GENERATION) as _st:
+        scad = emit_openscad(result.ir)
+        cadquery_src = emit_cadquery(result.ir)
+        dxf_src = emit_dxf(result.ir)
+        cv_scad = compile_verify(scad, lang="openscad")
+        cv_cq = compile_verify(cadquery_src, lang="python")
+        resolved_ops = [
+            str(getattr(op, "kind", "")) for op in (result.ir.ops or [])
+        ]
+        _st.set_input(refs=["sketch_ir"], hitl_validated=hitl_validated)
+        _st.set_understanding({
+            "operations": resolved_ops,
+            "entities": len(result.ir.entities or []),
+            "features": len(result.ir.features or []),
+            "emitters": ["openscad", "cadquery", "dxf"],
+            "scad_compiles": bool(cv_scad.get("ok")),
+            "cadquery_compiles": bool(cv_cq.get("ok")),
+        })
+        _st.set_confidence(
+            1.0 if (cv_scad.get("ok") and cv_cq.get("ok")) else 0.0,
+            basis="both emitters compiled (deterministic — emit is not a model)",
+        )
+        _st.set_output(scad_chars=len(scad), cadquery_chars=len(cadquery_src))
+        if not cv_scad.get("ok"):
+            _st.set_status(StageStatus.FAIL)
+            _st.set_next_action(NextAction.ESCALATE)
+            _st.warn(
+                "scad_compile_failed", severity="error",
+                en=str(cv_scad.get("stderr", "invalid scad"))[:400],
+                ja="OpenSCADのコンパイルに失敗しました。",
+            )
+        elif not cv_cq.get("ok"):
+            _st.set_status(StageStatus.FAIL)
+            _st.set_next_action(NextAction.ESCALATE)
+            _st.warn(
+                "cadquery_compile_failed", severity="error",
+                en=str(cv_cq.get("stderr", "invalid cadquery"))[:400],
+                ja="CadQueryのコンパイルに失敗しました。",
+            )
+
     if not cv_scad.get("ok"):
         job.status = JobStatus.FAILED
         job.errors = [f"scad_compile_failed: {cv_scad.get('stderr', 'invalid scad')}"]
         job.ir = result.ir.model_dump()
         _save_job(job)
+        _finish_trace(job, job_dir, rec)
         return
     if not cv_cq.get("ok"):
         job.status = JobStatus.FAILED
         job.errors = [f"cadquery_compile_failed: {cv_cq.get('stderr', 'invalid cadquery')}"]
         job.ir = result.ir.model_dump()
         _save_job(job)
+        _finish_trace(job, job_dir, rec)
         return
 
     job.scad = scad
@@ -669,6 +895,7 @@ async def _finalize_job_from_ir_inplace(
     job.status = JobStatus.READY
     _finalize_readiness(job, job_dir)
     _save_job(job)
+    _finish_trace(job, job_dir, rec)
 
 
 async def _try_clarify_preview(job: JobRecord, job_dir: Path, ir_dict: dict[str, Any] | None) -> None:
@@ -845,6 +1072,10 @@ async def _run_upload_pipeline(
     """Background: OCR + vision extract → verify/redo → finalize or clarify."""
     job = _load_job(job_id)
     job_dir = _job_path(job_id)
+    # A fresh upload starts a fresh Engineering Trace; re-extraction of the same
+    # job (part selection, split) starts a new run rather than appending to the
+    # previous one, because the input fingerprint changed.
+    rec = _job_recorder(job, job_dir, fresh=True)
     try:
         document_path, vision_images = await _image_paths_for_job(job_dir, job.source_filename)
         print(
@@ -860,6 +1091,7 @@ async def _run_upload_pipeline(
                 vision_images=vision_images,
                 source_name=job.source_filename or document_path.name,
                 selected_part_id=selected_part_id,
+                recorder=rec,
             ),
             timeout=PIPELINE_TIMEOUT_S,
         )
@@ -887,8 +1119,9 @@ async def _run_upload_pipeline(
             if vision_images:
                 hero = _hero_vision_image(vision_images, job.ir)
                 await _try_mesh_preview(job, job_dir, hero)
+            _finish_trace(job, job_dir, rec)
             return
-        await _finalize_job_from_ir_inplace(job, job_dir, result.ir.model_dump())
+        await _finalize_job_from_ir_inplace(job, job_dir, result.ir.model_dump(), recorder=rec)
         print(f"[factory] job={job_id} finalized status={job.status}", flush=True)
         if vision_images:
             hero = _hero_vision_image(vision_images, job.ir)
@@ -898,12 +1131,14 @@ async def _run_upload_pipeline(
         _set_readiness(job, JobReadiness.DRAFT)
         job.errors = [f"pipeline_timeout: exceeded {PIPELINE_TIMEOUT_S:.0f}s"]
         _save_job(job)
+        _finish_trace(job, job_dir, rec)
         print(f"[factory] job={job_id} timeout after {PIPELINE_TIMEOUT_S:.0f}s", flush=True)
     except Exception as exc:  # noqa: BLE001
         job.status = JobStatus.FAILED
         _set_readiness(job, JobReadiness.DRAFT)
         job.errors = [f"pipeline_failed: {exc}"]
         _save_job(job)
+        _finish_trace(job, job_dir, rec)
         print(f"[factory] job={job_id} failed: {exc}", flush=True)
 
 
@@ -1671,8 +1906,36 @@ async def post_validate(
     if isinstance(projection["metadata"], dict):
         projection["metadata"]["operator_confirmed"] = True
         projection["metadata"]["hitl_validated"] = True
+
+    # HITL is stage 10 of the SAME timeline (ADR-0007 §7): the operator's decisions
+    # become an attributed IR delta, so a correction is labeled ground truth against
+    # the stage that proposed the element.
+    rec = _job_recorder(job, job_dir)
+    counts = envelope["validation"]["counts"]
+    with rec.stage(StageId.HITL, actor=f"operator:{body.actor}") as _st:
+        _st.set_input(refs=["envelope"], elements=sum(counts.values()))
+        _st.set_understanding({
+            "counts": counts,
+            "validated_by": body.actor,
+            "projected_elements": sum(
+                len(projection.get(c) or []) for c in ("entities", "features", "dimensions", "ops")
+            ),
+        })
+        _st.set_confidence(1.0, basis="operator validated every element (human authority)")
+        _st.set_ir(projection)
+        _st.set_output(state=envelope["validation"]["state"])
+        if counts.get(eir.REJECTED) or counts.get(eir.DELETED):
+            _st.note(
+                f"Operator rejected {counts.get(eir.REJECTED, 0)} and deleted "
+                f"{counts.get(eir.DELETED, 0)} element(s) the pipeline proposed.",
+                ja=f"オペレーターがパイプライン提案のうち {counts.get(eir.REJECTED, 0)} 件を却下、"
+                   f"{counts.get(eir.DELETED, 0)} 件を削除しました。",
+            )
+
     try:
-        await _finalize_job_from_ir_inplace(job, job_dir, projection, hitl_validated=True)
+        await _finalize_job_from_ir_inplace(
+            job, job_dir, projection, hitl_validated=True, recorder=rec
+        )
         # The human validated every element — a job that generated CAD is
         # quote-ready by operator authority, so manufacturing exports unlock.
         if job.status == JobStatus.READY:
@@ -1690,6 +1953,371 @@ async def post_validate(
 def get_audit(job_id: str, x_shinrai_tenant: str | None = Header(default=None)) -> JSONResponse:
     job = _load_job(job_id, x_shinrai_tenant)
     return JSONResponse({"job_id": job_id, "events": read_events(_job_path(job.id))})
+
+
+# ── Engineering Trace (ADR-0007) ──────────────────────────────────────────────
+# Read-only observability. Every route is tenant-checked through _load_job, so a
+# trace is walled exactly like the job it belongs to.
+
+def _require_trace(job: JobRecord) -> tuple[Any, Path]:
+    job_dir = _job_path(job.id)
+    trace = load_trace(job_dir)
+    if trace is None:
+        raise HTTPException(
+            status_code=404,
+            detail=(
+                "no engineering trace for this job"
+                if FACTORY_TRACE
+                else "engineering trace is disabled (FACTORY_TRACE=0)"
+            ),
+        )
+    return trace, job_dir
+
+
+@app.get("/jobs/{job_id}/trace")
+def get_trace(
+    job_id: str,
+    verbosity: str = "summary",
+    x_shinrai_tenant: str | None = Header(default=None),
+) -> JSONResponse:
+    """The full Engineering Trace: every stage's understanding, confidence,
+    assumptions, warnings and IR delta. ``verbosity=full`` keeps bulky payloads."""
+    job = _load_job(job_id, x_shinrai_tenant)
+    trace, _ = _require_trace(job)
+    payload = trace.to_public(verbosity="full" if verbosity == "full" else "summary")
+    payload["ladder"] = stage_ladder(trace)
+    payload["total_duration_ms"] = round(trace.total_duration_ms(), 1)
+    return JSONResponse(payload, headers={"Cache-Control": "no-store"})
+
+
+@app.get("/jobs/{job_id}/trace/report")
+def get_trace_report(
+    job_id: str,
+    refresh: bool = False,
+    x_shinrai_tenant: str | None = Header(default=None),
+) -> JSONResponse:
+    """Root-cause analysis. ``refresh=1`` recomputes from the stored trace rather
+    than returning the report written at the end of the run."""
+    job = _load_job(job_id, x_shinrai_tenant)
+    trace, job_dir = _require_trace(job)
+    report = trace.report
+    if report is None or refresh:
+        report = build_report(
+            trace,
+            ocr_text=_ocr_text_for_report(job, trace),
+            ir_lookup=lambda sha: load_ir_blob(job_dir, sha),
+        )
+    return JSONResponse(
+        {"job_id": job_id, "report": report.model_dump(mode="json"), "ladder": stage_ladder(trace)},
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+@app.get("/jobs/{job_id}/trace/ir/{version}")
+def get_trace_ir_version(
+    job_id: str,
+    version: int,
+    x_shinrai_tenant: str | None = Header(default=None),
+) -> JSONResponse:
+    """One Engineering IR snapshot (IR_v1 … IR_vN) with the delta that produced it."""
+    job = _load_job(job_id, x_shinrai_tenant)
+    trace, job_dir = _require_trace(job)
+    iv = trace.ir_version(version)
+    if iv is None:
+        raise HTTPException(status_code=404, detail=f"no IR version {version}")
+    ir = load_ir_blob(job_dir, iv.sha256)
+    if ir is None:
+        raise HTTPException(status_code=410, detail="IR snapshot is no longer on disk")
+    producer = next(
+        (s for s in trace.stages if s.ir_version_after == version), None
+    )
+    return JSONResponse(
+        {
+            "version": iv.version,
+            "stage": iv.stage.value,
+            "attempt": iv.attempt,
+            "sha256": iv.sha256,
+            "created_at": iv.created_at,
+            "ir": ir,
+            "delta": producer.ir_delta.model_dump(mode="json") if producer and producer.ir_delta else None,
+        },
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+@app.get("/jobs/{job_id}/trace/rerun-plan")
+def get_trace_rerun_plan(
+    job_id: str,
+    stage: str,
+    x_shinrai_tenant: str | None = Header(default=None),
+) -> JSONResponse:
+    """What a targeted rerun of ``stage`` would invalidate — computed from the
+    stage dependency graph, shown BEFORE anything runs.
+
+    Planning only: execution lands with the rerun endpoint (design Phase 4).
+    """
+    job = _load_job(job_id, x_shinrai_tenant)
+    trace, _ = _require_trace(job)
+    try:
+        target = StageId(stage)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=400,
+            detail=f"unknown stage {stage!r}; expected one of {[s.value for s in StageId]}",
+        ) from exc
+    completed = {st.stage for st in trace.stages}
+    if target not in completed:
+        raise HTTPException(status_code=409, detail=f"stage {stage!r} did not run for this job")
+    plan = rerun_plan(target, completed=completed)
+    spec_ = STAGE_SPECS[target]
+    replay_ms = sum(
+        st.duration_ms for st in trace.latest_per_stage() if st.stage.value in plan["replayed"]
+    )
+    return JSONResponse(
+        {
+            "job_id": job_id,
+            "stage": target.value,
+            "plan": plan,
+            "requires": list(spec_.requires),
+            "produces": list(spec_.produces),
+            "uses_model": spec_.uses_model,
+            "fused_with": [s.value for s in spec_.fused_with],
+            "estimated_saved_ms": round(replay_ms, 1),
+        },
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+@app.get("/jobs/{job_id}/dual-path")
+def get_dual_path(
+    job_id: str,
+    x_shinrai_tenant: str | None = Header(default=None),
+) -> JSONResponse:
+    """The second reasoning path and how it compared (ADR-0008).
+
+    Everything here is ALREADY computed and persisted by ``_finish_trace`` —
+    Expected Understanding, Comparator divergences, Coverage / over-capture,
+    capability samples and the Information-Loss concept lifecycles. Until this
+    route existed the whole layer was written to ``trace/dual_path.json`` and
+    unreachable, so no surface could show what the pipeline was measured against.
+
+    Read-only and tenant-walled exactly like the trace it sits beside. A job whose
+    dual path never ran returns 404 rather than an empty result: "we could not
+    read the drawing" and "the two readings agreed" must never look alike.
+    """
+    job = _load_job(job_id, x_shinrai_tenant)
+    result = load_dual_path(_job_path(job.id))
+    if result is None:
+        raise HTTPException(
+            status_code=404,
+            detail=(
+                "no dual-path result for this job"
+                if FACTORY_TRACE
+                else "engineering trace is disabled (FACTORY_TRACE=0)"
+            ),
+        )
+    payload = result.model_dump(mode="json")
+    # `ran` is a property, so it is absent from model_dump — but it is the first
+    # thing a consumer must branch on, so state it explicitly.
+    payload["ran"] = result.ran
+    payload["coverage_score"] = result.comparison.coverage.score
+    # Engineering Knowledge Graph: feature -> required properties -> which are
+    # missing. Deterministic (concepts.REQUIRED_PROPERTIES), no model involved —
+    # this is what separates "we saw a hole" from "we can machine it".
+    payload["knowledge_graph"] = [
+        {
+            "concept": concept,
+            "element_id": element_id,
+            "required": list(REQUIRED_PROPERTIES.get(concept, ())),
+            "missing": gaps,
+        }
+        for concept, element_id, gaps in incomplete_concepts(job.ir)
+    ]
+    return JSONResponse({"job_id": job_id, "dual_path": payload}, headers={"Cache-Control": "no-store"})
+
+
+# ── Engineering Review (ADR-0009) ─────────────────────────────────────────────
+# The post-processing engineering auditor. Read-only and tenant-walled exactly
+# like the trace it sits beside. Nothing here can change job state: the review is
+# advisory by contract, and `verify.py` remains the authority on geometry.
+
+@app.get("/jobs/{job_id}/review")
+def get_engineering_review(
+    job_id: str,
+    refresh: bool = False,
+    x_shinrai_tenant: str | None = Header(default=None),
+) -> JSONResponse:
+    """The Engineering Review for one completed run.
+
+    Served from what ``_finish_trace`` already persisted. ``refresh=1`` recomputes
+    from the stored trace — useful after a reviewer change, and safe because the
+    computation is deterministic and reads nothing but the record.
+    """
+    job = _load_job(job_id, x_shinrai_tenant)
+    job_dir = _job_path(job.id)
+    review = None if refresh else load_review(job_dir)
+
+    if review is None:
+        trace, _ = _require_trace(job)
+        review = build_review(
+            trace=trace,
+            final_ir=job.ir,
+            ocr_text=_ocr_text_for_report(job, trace),
+            dual=load_dual_path(job_dir),
+            ir_lookup=lambda sha: load_ir_blob(job_dir, sha),
+            page_count=int(job.doc_pages or 1),
+            difficulty=_job_difficulty(job),
+            readiness=str(getattr(job.readiness, "value", job.readiness) or ""),
+        )
+        if refresh:
+            save_review(job_dir, review)
+
+    return JSONResponse(
+        {"job_id": job_id, "review": review.to_public()},
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+@app.get("/corpus/review")
+def get_corpus_review(
+    drawing_type: str | None = None,
+    difficulty: str | None = None,
+    failure_category: str | None = None,
+    pipeline_sha: str | None = None,
+    part_family: str | None = None,
+    x_shinrai_tenant: str | None = Header(default=None),
+) -> JSONResponse:
+    """Cross-run capability heatmap over every persisted Engineering Review.
+
+    Filters are applied to WHOLE reviews before any aggregation, so a filtered
+    cell is never a subset of a number computed against a different denominator.
+    Tenant-scoped: a job whose owner differs is skipped, never counted.
+    """
+    selector = CapabilityFilter(
+        drawing_type=drawing_type or None,
+        difficulty=difficulty or None,
+        failure_category=failure_category or None,
+        pipeline_sha=pipeline_sha or None,
+        part_family=part_family or None,
+    )
+
+    reviews = []
+    for job_dir in sorted(DATA_DIR.iterdir()) if DATA_DIR.is_dir() else []:
+        if not job_dir.is_dir() or not _JOB_ID_RE.match(job_dir.name):
+            continue
+        try:
+            _load_job(job_dir.name, x_shinrai_tenant)
+        except HTTPException:
+            continue  # foreign tenant or unreadable — never counted
+        review = load_review(job_dir)
+        if review is not None:
+            reviews.append(review)
+
+    corpus = aggregate_reviews(reviews, selector=selector)
+    payload = corpus.model_dump(mode="json")
+    payload["heatmap"] = review_heatmap_rows(corpus)
+    return JSONResponse(payload, headers={"Cache-Control": "no-store"})
+
+
+@app.get("/corpus/capability")
+def get_corpus_capability(
+    x_shinrai_tenant: str | None = Header(default=None),
+) -> JSONResponse:
+    """Corpus-wide capability + root-cause aggregation across every recorded job.
+
+    Reads only what each run already persisted (``trace/dual_path.json`` and
+    ``trace/trace.json``) and hands the samples to the SAME
+    ``capability.build_report`` the CLI evaluator uses — so the dashboard and the
+    evaluator can never disagree about a number.
+
+    Tenant-scoped: a job whose owner differs is skipped, never counted.
+    """
+    samples: list[CapabilitySample] = []
+    drawings = 0
+    skipped_no_dual = 0
+    root_causes: dict[str, int] = {}
+    infra_blocks: dict[str, int] = {}
+    lost_concepts: dict[str, int] = {}
+    never_entered: dict[str, int] = {}
+    coverage_scores: list[float] = []
+    over_captured_total = 0
+
+    for job_dir in sorted(DATA_DIR.iterdir()) if DATA_DIR.is_dir() else []:
+        if not job_dir.is_dir() or not _JOB_ID_RE.match(job_dir.name):
+            continue
+        try:
+            job = _load_job(job_dir.name, x_shinrai_tenant)
+        except HTTPException:
+            continue  # foreign tenant or unreadable — never counted
+        drawings += 1
+
+        dual = load_dual_path(job_dir)
+        if dual is None or not dual.ran:
+            skipped_no_dual += 1
+        else:
+            samples.extend(dual.samples)
+            score = dual.comparison.coverage.score
+            if score is not None:
+                coverage_scores.append(score)
+            over_captured_total += len(dual.comparison.coverage.over_captured)
+            for step in dual.loss.steps:
+                for concept in step.lost:
+                    lost_concepts[concept] = lost_concepts.get(concept, 0) + 1
+            for concept in dual.loss.never_entered:
+                never_entered[concept] = never_entered.get(concept, 0) + 1
+
+        trace = load_trace(job_dir)
+        report = trace.report if trace else None
+        if report is not None:
+            if report.earliest_root_cause is not None:
+                key = report.earliest_root_cause.value
+                root_causes[key] = root_causes.get(key, 0) + 1
+            if report.blocked_by_infrastructure is not None:
+                key = report.blocked_by_infrastructure.value
+                infra_blocks[key] = infra_blocks.get(key, 0) + 1
+
+    report = build_capability_report(samples, run=RunKey(
+        pipeline_sha=PIPELINE_SHA, corpus_version=_corpus_version(),
+    ))
+
+    def _rank(counter: dict[str, int]) -> list[dict[str, Any]]:
+        return [{"key": k, "count": v} for k, v in
+                sorted(counter.items(), key=lambda kv: (-kv[1], kv[0]))]
+
+    # Weakest = lowest rate among cells with ENOUGH evidence. A grey cell is not
+    # weak, it is unmeasured, and conflating the two sends people to fix the wrong
+    # thing — the same rule capability.band() already encodes.
+    scored = report.scored()
+    weakest = sorted(scored, key=lambda c: (c.rate or 0.0, c.concept))[:5]
+
+    return JSONResponse(
+        {
+            "run": report.run.model_dump(mode="json"),
+            "drawings": drawings,
+            "drawings_with_dual_path": drawings - skipped_no_dual,
+            "drawings_without_dual_path": skipped_no_dual,
+            "mean_coverage": (
+                round(sum(coverage_scores) / len(coverage_scores), 4) if coverage_scores else None
+            ),
+            "coverage_n": len(coverage_scores),
+            "over_captured_total": over_captured_total,
+            "capability": {
+                "cells": [c.model_dump(mode="json") for c in report.cells],
+                "heatmap": heatmap_rows(report),
+                "min_samples": report.min_samples,
+                "unmeasured_cells": len(report.grey()),
+            },
+            "weakest_capabilities": [
+                {"stage": c.stage.value, "concept": c.concept, "label": c.label(), "band": c.band()}
+                for c in weakest
+            ],
+            "root_cause_distribution": _rank(root_causes),
+            "infrastructure_blocks": _rank(infra_blocks),
+            "most_lost_concepts": _rank(lost_concepts),
+            "most_never_entered": _rank(never_entered),
+        },
+        headers={"Cache-Control": "no-store"},
+    )
 
 
 def _hitl_export_gate(job: JobRecord) -> None:

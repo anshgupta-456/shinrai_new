@@ -85,7 +85,9 @@ class GeometryUnderstanding(BaseModel):
     primary_view: str = "unknown"
     profile_summary: str = ""        # natural-language topology description
     entities: list[EntityProposal] = Field(default_factory=list)
-    relationships: list[str] = Field(default_factory=list)  # "4 holes symmetric about center"
+    # Either prose ("4 holes symmetric about center") or structured objects
+    # ({"type":"symmetric","members":[...]}) — tolerate both at the boundary.
+    relationships: list[Any] = Field(default_factory=list)
     confidence: float = Field(default=0.0, ge=0.0, le=1.0)
 
 

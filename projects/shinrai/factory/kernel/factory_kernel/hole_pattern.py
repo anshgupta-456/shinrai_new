@@ -1,6 +1,7 @@
 """Evidence-grounded hole-pattern extraction and placement."""
 from __future__ import annotations
 
+import math
 import re
 from dataclasses import dataclass, field
 
@@ -17,6 +18,8 @@ class HolePattern:
     offset_y: float | None = None
     centered_x: bool = False
     centered_y: bool = False
+    pcd: float | None = None            # bolt-circle pitch-circle diameter (P.C.D)
+    start_angle: float = 0.0            # first bolt angle, degrees
     coordinates: list[tuple[float, float]] = field(default_factory=list)
     evidence: list[str] = field(default_factory=list)
 
@@ -35,6 +38,8 @@ _COORD = re.compile(
 )
 _CENTER_X = re.compile(r"(?:X\s*(?:centered|symmetric)|左右対称|幅中心|centerline\s*X)", re.I)
 _CENTER_Y = re.compile(r"(?:Y\s*(?:centered|symmetric)|上下対称|高さ中心|centerline\s*Y|中心線上)", re.I)
+# Bolt-circle / pitch-circle diameter: "P.C.D 80", "PCDø80", "ピッチ円 80", "ボルト円 Ø80".
+_PCD = re.compile(r"(?:P\.?\s*C\.?\s*D\.?|ピッチ円|ボルト円)\s*[:＝=]?\s*[øØΦφ]?\s*(\d+(?:\.\d+)?)", re.I)
 
 
 def parse_hole_pattern(text: str) -> HolePattern:
@@ -81,6 +86,10 @@ def parse_hole_pattern(text: str) -> HolePattern:
         out.evidence.append(oy.group(0))
     out.centered_x = bool(_CENTER_X.search(blob))
     out.centered_y = bool(_CENTER_Y.search(blob))
+    pcd = _PCD.search(blob)
+    if pcd:
+        out.pcd = float(pcd.group(1))
+        out.evidence.append(pcd.group(0))
     out.coordinates = [(float(m.group(1)), float(m.group(2))) for m in _COORD.finditer(blob)]
     if out.coordinates:
         out.count = len(out.coordinates)
@@ -98,6 +107,20 @@ def solve_hole_centers(
     if pattern.coordinates:
         valid = [(x, y) for x, y in pattern.coordinates if 0 <= x <= width and 0 <= y <= height]
         return valid, ([] if len(valid) == len(pattern.coordinates) else ["hole_coordinate_outside"])
+    # Bolt circle (P.C.D): evenly spaced holes on the pitch circle, centred on the plate.
+    if pattern.pcd and pattern.count >= 2 and pattern.diameter is not None:
+        r = pattern.pcd / 2
+        cx, cy = width / 2, height / 2
+        start = math.radians(pattern.start_angle or 0.0)
+        centers = [
+            (cx + r * math.cos(start + 2 * math.pi * i / pattern.count),
+             cy + r * math.sin(start + 2 * math.pi * i / pattern.count))
+            for i in range(pattern.count)
+        ]
+        hr = pattern.diameter / 2
+        if any(x - hr < 0 or x + hr > width or y - hr < 0 or y + hr > height for x, y in centers):
+            return [], ["bolt_circle_outside"]
+        return centers, []
     if pattern.count <= 0 or pattern.diameter is None:
         return [], []
 
