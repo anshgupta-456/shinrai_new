@@ -1,0 +1,376 @@
+/* INSPECTOR:FILE — temporary developer surface. Remove with ops/remove-inspector.sh.
+ *
+ * A CSS MODULE on purpose. The Engineering Trace surface put 289 lines of
+ * `trace-*` rules into globals.css, so deleting that feature would leave orphan
+ * styles behind. Scoping here means `rm -rf src/components/inspector/` takes the
+ * styles with it and globals.css never learns this surface existed.
+ *
+ * Design tokens are the shared ones (--color-*, --accent) so the inspector still
+ * reads as SHINRAI in both themes, but every selector is local.
+ */
+
+.page {
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+    padding: 0.75rem 1rem 2rem;
+    font-size: 0.8125rem;
+}
+
+.back {
+    align-self: flex-start;
+    color: var(--color-muted);
+    font-size: 0.8125rem;
+}
+.back:hover { color: var(--accent); }
+
+.card {
+    border: 1px solid var(--color-border, rgba(148, 163, 184, 0.35));
+    border-radius: 0.75rem;
+    background: var(--color-surface, rgba(255, 255, 255, 0.9));
+    overflow: hidden;
+}
+
+.jobBar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0.625rem 0.75rem;
+}
+
+.jobInput {
+    flex: 1 1 22rem;
+    min-width: 12rem;
+    padding: 0.375rem 0.5rem;
+    border: 1px solid var(--color-border, rgba(148, 163, 184, 0.4));
+    border-radius: 0.5rem;
+    background: transparent;
+    color: inherit;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 0.75rem;
+}
+
+.button {
+    padding: 0.375rem 0.75rem;
+    border: 1px solid var(--color-border, rgba(148, 163, 184, 0.4));
+    border-radius: 0.5rem;
+    background: transparent;
+    color: inherit;
+    font-size: 0.75rem;
+    font-weight: 500;
+    cursor: pointer;
+}
+.button:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); }
+.button:disabled { opacity: 0.45; cursor: not-allowed; }
+
+/* ── verdict header ─────────────────────────────────────────────────────── */
+
+.totals {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 1.25rem;
+    padding: 0.625rem 0.75rem;
+    border-top: 1px solid var(--color-border, rgba(148, 163, 184, 0.25));
+}
+
+.total { display: flex; flex-direction: column; gap: 0.125rem; }
+.totalLabel { color: var(--color-muted); font-size: 0.6875rem; text-transform: uppercase; letter-spacing: 0.04em; }
+.totalValue { font-size: 1rem; font-weight: 600; font-variant-numeric: tabular-nums; }
+
+.verdict {
+    padding: 0.625rem 0.75rem;
+    border-top: 1px solid var(--color-border, rgba(148, 163, 184, 0.25));
+    color: var(--color-muted);
+    line-height: 1.5;
+}
+
+/* ── stage flow ─────────────────────────────────────────────────────────── */
+
+.sectionTitle {
+    padding: 0.5rem 0.75rem;
+    border-bottom: 1px solid var(--color-border, rgba(148, 163, 184, 0.25));
+    font-size: 0.6875rem;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--color-muted);
+}
+
+.node {
+    display: grid;
+    grid-template-columns: 2rem 1fr;
+    gap: 0.5rem;
+    padding: 0.625rem 0.75rem;
+    border-bottom: 1px solid var(--color-border, rgba(148, 163, 184, 0.18));
+}
+.node:last-child { border-bottom: 0; }
+
+.nodeRoot { background: color-mix(in srgb, var(--color-danger) 7%, transparent); }
+
+.order {
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 0.6875rem;
+    color: var(--color-muted);
+    padding-top: 0.125rem;
+}
+
+.nodeHead {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0.5rem;
+}
+
+.stageName { font-weight: 600; }
+
+.attempt {
+    font-size: 0.6875rem;
+    color: var(--color-muted);
+    font-variant-numeric: tabular-nums;
+}
+
+.meta {
+    margin-left: auto;
+    display: flex;
+    gap: 0.75rem;
+    font-size: 0.6875rem;
+    color: var(--color-muted);
+    font-variant-numeric: tabular-nums;
+}
+
+.rootBadge {
+    font-size: 0.625rem;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    color: var(--color-danger);
+}
+
+/* ── the dataflow row: what came in, what went out ──────────────────────── */
+
+.io {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 1.25rem minmax(0, 1fr);
+    align-items: start;
+    gap: 0.375rem;
+    margin-top: 0.375rem;
+}
+
+.ioArrow {
+    text-align: center;
+    color: var(--color-muted);
+    padding-top: 0.1875rem;
+}
+
+.chips { display: flex; flex-wrap: wrap; gap: 0.25rem; }
+
+.chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25rem;
+    padding: 0.125rem 0.375rem;
+    border: 1px solid var(--color-border, rgba(148, 163, 184, 0.4));
+    border-radius: 0.375rem;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 0.6875rem;
+}
+
+.chipSeed { border-style: dashed; color: var(--color-muted); }
+.chipUnsourced { border-color: var(--color-danger); color: var(--color-danger); }
+.chipEmpty { color: var(--color-muted); font-style: italic; font-size: 0.6875rem; }
+
+.chipFrom { color: var(--color-muted); font-size: 0.625rem; }
+
+.summary {
+    margin-top: 0.25rem;
+    color: var(--color-muted);
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 0.6875rem;
+    word-break: break-word;
+}
+
+/* ── issues ─────────────────────────────────────────────────────────────── */
+
+.issues { margin-top: 0.375rem; display: flex; flex-direction: column; gap: 0.1875rem; }
+
+.issue { display: flex; gap: 0.375rem; font-size: 0.6875rem; line-height: 1.45; }
+.issueError { color: var(--color-danger); }
+.issueWarn { color: #B45309; }
+.issueInfo { color: var(--color-muted); }
+
+:global(:root[data-theme="dark"]) .issueWarn,
+:global(.dark) .issueWarn { color: #FBBF24; }
+
+.issueKind {
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 0.625rem;
+    opacity: 0.8;
+    white-space: nowrap;
+}
+
+/* ── artifact table ─────────────────────────────────────────────────────── */
+
+.table { width: 100%; border-collapse: collapse; font-size: 0.75rem; }
+
+.table th {
+    text-align: left;
+    padding: 0.375rem 0.75rem;
+    color: var(--color-muted);
+    font-size: 0.6875rem;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    border-bottom: 1px solid var(--color-border, rgba(148, 163, 184, 0.25));
+}
+
+.table td {
+    padding: 0.375rem 0.75rem;
+    border-bottom: 1px solid var(--color-border, rgba(148, 163, 184, 0.15));
+    vertical-align: top;
+}
+
+.mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+
+.dead { color: var(--color-danger); }
+
+.tableWrap { overflow-x: auto; }
+
+/* ── tone ───────────────────────────────────────────────────────────────── */
+
+.ok { color: var(--color-success); }
+.warn { color: #B45309; }
+.bad { color: var(--color-danger); }
+.muted { color: var(--color-muted); }
+
+:global(:root[data-theme="dark"]) .warn,
+:global(.dark) .warn { color: #FBBF24; }
+
+/* ── stage selection + detail ───────────────────────────────────────────── */
+
+.node { cursor: pointer; }
+.node:hover { background: color-mix(in srgb, var(--accent) 4%, transparent); }
+.nodeSelected { background: color-mix(in srgb, var(--accent) 8%, transparent); }
+
+.hintInline {
+    margin-left: 0.5rem;
+    font-weight: 400;
+    text-transform: none;
+    letter-spacing: 0;
+    opacity: 0.75;
+}
+
+.detail {
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+    padding: 0.75rem 0.75rem 0.875rem 2.5rem;
+    border-bottom: 1px solid var(--color-border, rgba(148, 163, 184, 0.18));
+    background: color-mix(in srgb, var(--color-muted) 4%, transparent);
+}
+
+.detailTitle {
+    font-size: 0.6875rem;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--color-muted);
+    margin-bottom: 0.25rem;
+}
+
+.list {
+    margin: 0;
+    padding-left: 1rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+    font-size: 0.75rem;
+    line-height: 1.5;
+}
+
+/* ── drawing viewport ───────────────────────────────────────────────────── */
+
+.drawingTools {
+    float: right;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.375rem;
+    text-transform: none;
+    letter-spacing: 0;
+}
+
+.zoomBtn {
+    padding: 0.0625rem 0.375rem;
+    border: 1px solid var(--color-border, rgba(148, 163, 184, 0.4));
+    border-radius: 0.25rem;
+    background: transparent;
+    color: inherit;
+    font-size: 0.6875rem;
+    cursor: pointer;
+}
+.zoomBtn:hover { border-color: var(--accent); color: var(--accent); }
+
+.viewport {
+    position: relative;
+    height: 26rem;
+    overflow: hidden;
+    background: #fafaf7;
+    cursor: grab;
+    display: grid;
+    place-items: center;
+}
+.viewport:active { cursor: grabbing; }
+
+:global(:root[data-theme="dark"]) .viewport,
+:global(.dark) .viewport { background: #16181d; }
+
+.drawingImg {
+    max-width: 100%;
+    max-height: 26rem;
+    transform-origin: center center;
+    user-select: none;
+}
+
+/* ── ADR-0008 intelligence panels ───────────────────────────────────────── */
+
+.panelBody { padding: 0.625rem 0.75rem; }
+
+.kv {
+    display: grid;
+    grid-template-columns: 10rem minmax(0, 1fr);
+    gap: 0.25rem 0.75rem;
+    margin-top: 0.5rem;
+    align-items: baseline;
+}
+.kv dt { color: var(--color-muted); font-size: 0.6875rem; text-transform: uppercase; letter-spacing: 0.04em; }
+.kv dd { margin: 0; min-width: 0; }
+
+.note {
+    margin-top: 0.5rem;
+    color: var(--color-muted);
+    font-size: 0.6875rem;
+    line-height: 1.5;
+}
+
+.lifecycle {
+    padding: 0.5rem 0;
+    border-bottom: 1px solid var(--color-border, rgba(148, 163, 184, 0.18));
+}
+.lifecycle:last-child { border-bottom: 0; }
+
+.trail {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.25rem 0.75rem;
+    margin-top: 0.25rem;
+    font-size: 0.6875rem;
+}
+
+.trailStep {
+    display: inline-flex;
+    align-items: baseline;
+    gap: 0.25rem;
+}
+.trailStep:not(:last-child)::after { content: "→"; color: var(--color-muted); margin-left: 0.5rem; }
+
+.empty { padding: 1.25rem 0.75rem; color: var(--color-muted); }
+.hint { margin-top: 0.25rem; font-size: 0.75rem; color: var(--color-muted); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
