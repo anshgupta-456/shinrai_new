@@ -85,7 +85,7 @@ async def generate(request: Request, body: GenerateRequest) -> StreamingResponse
         priority=Priority.of(ctx.workload),
     )
 
-    future = deps.completions.register(request_id)
+    future = deps.completions.register(request_id, body.model)
     decision = await deps.admission.evaluate(sched_req)
 
     if decision.outcome == AdmissionOutcome.ADMIT:

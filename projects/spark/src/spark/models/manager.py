@@ -61,6 +61,7 @@ from spark.models.aliases import InMemoryAliasTable
 from spark.models.manifest import ModelManifest
 from spark.models.reconcile import Finding, ReconcilePolicy, digest_disagreement, reconcile
 from spark.models.registry import PluginRegistry, RegistryEntry
+from spark.plugins.args import resolve_engine_argv
 from spark.models.residency import (
     InflightTracker,
     Record,
@@ -107,6 +108,8 @@ class ManagerPolicy:
 
     load_deadline: Millis = Millis(600_000)
     reconcile: ReconcilePolicy = field(default_factory=ReconcilePolicy)
+    forbidden_flags: tuple[str, ...] = ("--swa-full",)
+    kv_pool_bytes: Bytes = Bytes(0)
 
     def __post_init__(self) -> None:
         if self.weights_lease_ttl <= 0:
@@ -441,14 +444,26 @@ class ModelManager:
         entry = self._admit(digest)
         if isinstance(entry, Err):
             return entry
-        reservation = await self._reserve(digest, entry.value.manifest)
+
+        manifest = entry.value.manifest
+        try:
+            engine_args = resolve_engine_argv(manifest.runtime.runner, entry.value.locator)
+        except ConfigurationError as e:
+            return self._refuse(digest, EnableFailure.INTERNAL, "argv_resolution_failed")
+
+        for flag in self._policy.forbidden_flags:
+            if flag in engine_args:
+                return self._refuse(digest, EnableFailure.INTERNAL, f"forbidden_flag_{flag.lstrip('-')}")
+
+        reservation = await self._reserve(digest, manifest)
         if isinstance(reservation, Err):
             return reservation
-        loaded = await self._load(digest, entry.value.manifest, reservation.value)
+        
+        loaded = await self._load(digest, manifest, reservation.value, engine_args)
         if isinstance(loaded, Err):
             return loaded
         runner, result = loaded.value
-        return await self._publish(digest, entry.value.manifest, reservation.value, runner, result)
+        return await self._publish(digest, manifest, reservation.value, runner, result)
 
     def _admit(self, digest: ModelDigest) -> Outcome[RegistryEntry, EnableError]:
         """Stage 1. Nothing is acquired here, so every refusal is free."""
@@ -498,7 +513,7 @@ class ModelManager:
         return Ok(lease)
 
     async def _load(
-        self, digest: ModelDigest, manifest: ModelManifest, lease: Reservation
+        self, digest: ModelDigest, manifest: ModelManifest, lease: Reservation, engine_args: tuple[str, ...]
     ) -> Outcome[tuple[ModelRunner, LoadResult], EnableError]:
         """Stage 3. The reservation is live from here, so the failure path must release it."""
         self._residency.transition(
@@ -510,9 +525,10 @@ class ModelManager:
             LoadProfile(
                 digest=digest,
                 max_context_tokens=manifest.max_context_tokens,
-                kv_pool_bytes=Bytes(0),
+                kv_pool_bytes=self._policy.kv_pool_bytes,
                 lease=lease.lease,
                 fence=lease.fence,
+                engine_args=engine_args,
             )
         )
         if isinstance(loaded, Err):
@@ -563,7 +579,12 @@ class ModelManager:
             await self._memory.release(lease.lease, zeroize=True)
             return self._refuse(digest, EnableFailure.LOAD_FAILED, ready.error.code)
 
-        handle = RunnerHandle(digest=digest, runner=runner, fence=ready.value.generation)
+        handle = RunnerHandle(
+            digest=digest,
+            runner=runner,
+            fence=ready.value.generation,
+            max_concurrent_sequences=int(manifest.policy.max_concurrent_sequences),
+        )
         self._handles[digest] = handle
         self._metrics.counter(ENABLES, {"outcome": "ready"}).inc()
         self._log.info(

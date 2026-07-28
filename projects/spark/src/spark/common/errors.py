@@ -78,6 +78,11 @@ class ShutdownTimeoutError(ComponentError):
 
 # --- request lifecycle -----------------------------------------------------
 
+class EngineCrashError(SparkError):
+    """The engine process died or restarted while serving the request."""
+
+    code: ClassVar[str] = "spark.request.engine_crash"
+
 
 class RequestCancelledError(SparkError):
     """The caller withdrew, or a parent scope was cancelled."""

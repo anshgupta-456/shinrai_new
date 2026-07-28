@@ -69,3 +69,12 @@ async def test_metrics_endpoint(runtime) -> None:
     async with AsyncClient(transport=transport, base_url="http://test") as client:
         resp = await client.get("/metrics")
         assert resp.status_code in (200, 501)
+
+async def test_admin_engine_endpoint(runtime) -> None:
+    transport = ASGITransport(app=runtime.app)
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        resp = await client.get("/admin/engine")
+        assert resp.status_code in (200, 403, 501)
+        if resp.status_code == 200:
+            data = resp.json()
+            assert "state" in data

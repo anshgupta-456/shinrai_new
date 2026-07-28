@@ -17,7 +17,7 @@ async def test_completion_registry_register_and_complete() -> None:
     registry = CompletionRegistry()
     req_id = RequestId("req-1")
     
-    fut = registry.register(req_id)
+    fut = registry.register(req_id, "mock-alias")
     assert registry.pending_count() == 1
     assert not fut.done()
     
@@ -32,7 +32,7 @@ async def test_completion_registry_fail() -> None:
     registry = CompletionRegistry()
     req_id = RequestId("req-2")
     
-    fut = registry.register(req_id)
+    fut = registry.register(req_id, "mock-alias")
     err = RuntimeError("failed")
     registry.fail(req_id, err)
     
@@ -45,7 +45,7 @@ async def test_completion_registry_cancel() -> None:
     registry = CompletionRegistry()
     req_id = RequestId("req-3")
     
-    fut = registry.register(req_id)
+    fut = registry.register(req_id, "mock-alias")
     registry.cancel(req_id)
     
     assert registry.pending_count() == 0

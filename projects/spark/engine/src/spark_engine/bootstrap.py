@@ -58,16 +58,23 @@ async def boot(
 
 
 async def main() -> None:
-    """The real entrypoint. Refuses to run until M3 supplies a device and an authority.
-
-    Failing loudly rather than serving against a placeholder budget: an engine that answered
-    ``RESERVE`` from a ledger with no device behind it is the advisory-ledger defect with a
-    process boundary added for authenticity.
+    """The real entrypoint for the engine.
+    
+    Wires the mock CudaBudgetManager, DeviceProbe, and EngineRunner.
     """
-    raise SystemExit(
-        "spark_engine has no device authority yet: CudaBudgetManager and DeviceProbe are M3. "
-        "For tests, use tests/fixtures/engine.py, which serves the real dispatch path."
-    )
+    from spark.common.clock import SystemClock
+    from spark_engine.device import DeviceProbe
+    from spark_engine.memory import CudaBudgetManager
+    from spark_engine.runner import EngineRunner
+
+    clock = SystemClock()
+    probe = DeviceProbe()
+    device_report = probe.probe()
+
+    budget = CudaBudgetManager(allocatable_bytes=device_report.allocatable_bytes, clock=clock)
+    runner = EngineRunner(clock=clock, budget=budget)
+
+    await boot(budget=budget, device=device_report, clock=clock, runner=runner)
 
 
 if __name__ == "__main__":

@@ -10,44 +10,74 @@ from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 
 from spark.gateway.dto.responses import ErrorResponse
+from spark.common.ids import ModelDigest, ModelAlias
+from spark.common.result import Err
+from spark.common.units import Tokens
 
 router = APIRouter(tags=["admin"])
 
 @router.post("/admin/models/{digest}/enable", response_model=None)
 async def admin_enable(request: Request, digest: str) -> JSONResponse:
-    del digest
     deps = request.app.state.deps
     if not deps.admin_enabled:
         return _disabled(request)
 
-    return JSONResponse(status_code=501, content={"message": "Not implemented"})
+    manager = deps.model_manager_handle
+    result = await manager.enable(ModelDigest(digest))
+    if isinstance(result, Err):
+        return JSONResponse(status_code=400, content={"code": result.error.code, "message": result.error.message})
+
+    return JSONResponse(status_code=200, content={"status": "enabled"})
 
 @router.post("/admin/models/{digest}/disable", response_model=None)
 async def admin_disable(request: Request, digest: str) -> JSONResponse:
-    del digest
     deps = request.app.state.deps
     if not deps.admin_enabled:
         return _disabled(request)
 
-    return JSONResponse(status_code=501, content={"message": "Not implemented"})
+    manager = deps.model_manager_handle
+    await manager.disable(ModelDigest(digest))
+    return JSONResponse(status_code=200, content={"status": "disabled"})
 
 @router.post("/admin/aliases/{alias}/flip", response_model=None)
 async def admin_flip(request: Request, alias: str, body: dict[str, Any]) -> JSONResponse:
-    del alias, body
     deps = request.app.state.deps
     if not deps.admin_enabled:
         return _disabled(request)
 
-    return JSONResponse(status_code=501, content={"message": "Not implemented"})
+    new_digest = body.get("new_digest")
+    if not new_digest:
+        return JSONResponse(status_code=400, content={"message": "missing new_digest"})
+
+    manager = deps.model_manager_handle
+    # Using a 0 fence for now as not provided in body, or handle appropriately
+    result = await manager.swap(ModelAlias(alias), ModelDigest(new_digest), Tokens(0))
+    if isinstance(result, Err):
+        return JSONResponse(status_code=400, content={"code": result.error.code, "message": result.error.message})
+
+    return JSONResponse(status_code=200, content={"status": "flipped"})
 
 @router.post("/admin/aliases/{alias}/rollback", response_model=None)
 async def admin_rollback(request: Request, alias: str) -> JSONResponse:
-    del alias
+    deps = request.app.state.deps
+    if not deps.admin_enabled:
+        return _disabled(request)
+        
+    manager = deps.model_manager_handle
+    result = await manager.rollback(ModelAlias(alias))
+    if isinstance(result, Err):
+        return JSONResponse(status_code=400, content={"code": result.error.code, "message": result.error.message})
+
+    return JSONResponse(status_code=200, content={"status": "rolled_back"})
+
+@router.get("/admin/engine", response_model=None)
+async def admin_engine(request: Request) -> JSONResponse:
     deps = request.app.state.deps
     if not deps.admin_enabled:
         return _disabled(request)
 
-    return JSONResponse(status_code=501, content={"message": "Not implemented"})
+    state = deps.admission._get_engine_state()
+    return JSONResponse(status_code=200, content={"state": state.value})
 
 def _disabled(request: Request) -> JSONResponse:
     err = ErrorResponse(

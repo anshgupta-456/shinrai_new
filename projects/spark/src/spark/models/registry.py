@@ -297,6 +297,12 @@ class PluginRegistry:
     def __len__(self) -> int:
         return len(self._entries)
 
+    def clear(self) -> None:
+        """Clear all entries and rejections, typically on engine restart."""
+        self._entries.clear()
+        self._rejections = ()
+        self._metrics.gauge(AVAILABLE, {}).set(0)
+
     async def _admit(self, ref: PluginRef) -> Outcome[RegistryEntry, Rejection]:
         raw = await self._source.read_manifest(ref)
         if isinstance(raw, Err):

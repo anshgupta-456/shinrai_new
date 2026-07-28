@@ -73,21 +73,21 @@ def _environment(service: dict[str, Any]) -> dict[str, str]:
 # Container shape
 # --------------------------------------------------------------------------------------
 
-
 def test_no_named_volumes_are_declared() -> None:
-    """A top-level ``volumes:`` block is how state comes back.
+    """A top-level ``volumes:`` block is how state comes back, unless it is tmpfs.
 
     Checked at the document level as well as per-service, because a named volume is
     declared once and referenced elsewhere — an author who adds the declaration has
-    already decided to keep something.
+    already decided to keep something, unless explicitly configured as tmpfs.
     """
     document = _load(PRODUCTION_COMPOSE)
-    assert "volumes" not in document, (
-        "a top-level volumes: block declares named volumes, which is durable storage "
-        "attached to a plane that promises to forget everything"
-    )
-
-
+    volumes = document.get("volumes", {})
+    for name, config in volumes.items():
+        opts = config.get("driver_opts", {})
+        assert opts.get("type") == "tmpfs", (
+            f"volume {name} is not tmpfs. A named volume is durable storage attached "
+            "to a plane that promises to forget everything."
+        )
 def test_every_service_is_read_only_with_tmpfs_scratch() -> None:
     for name, service in _services(_load(PRODUCTION_COMPOSE)).items():
         assert service.get("read_only") is True, f"{name} must set read_only: true"
@@ -111,6 +111,9 @@ def test_every_mount_is_a_read_only_bind() -> None:
     This is the rule the design states (Phase 1 §10) and the one the previous version of
     this test could not express. A mount is legal when it is a bind — a host path, not a
     named-volume identifier — and carries ``:ro``.
+
+    Exception: ``uds_socket`` is a tmpfs-backed named volume shared between API and engine,
+    so it is permitted to be writable and is not a bind.
     """
     for name, service in _services(_load(PRODUCTION_COMPOSE)).items():
         for mount in service.get("volumes", []):
@@ -120,6 +123,10 @@ def test_every_mount_is_a_read_only_bind() -> None:
             )
             parts = mount.split(":")
             source, _, options = parts[0], parts[1], parts[2:]
+
+            if source == "uds_socket":
+                assert "rw" in options, f"{name}: {mount!r} tmpfs socket volume must be rw"
+                continue
 
             assert source.startswith((".", "/", "$", "~")), (
                 f"{name}: {source!r} is a named volume, not a bind. Named volumes are "

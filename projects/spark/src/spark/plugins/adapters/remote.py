@@ -18,7 +18,7 @@ device memory rather than merely stop receiving it.
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from typing import Any, Final
 
 from spark.common.clock import Clock
@@ -310,3 +310,27 @@ def _chunk(payload: dict[str, Any]) -> Chunk:
         tokens=Tokens(int(payload["tokens"])),
         finish=FinishReason(str(finish)) if finish is not None else None,
     )
+
+class RemoteRunnerFactory:
+    """Builds a RemoteRunnerProxy per digest. The Phase 2 remote runner factory."""
+
+    __slots__ = ("_channel", "_clock", "_resolve")
+
+    def __init__(
+        self,
+        resolve: Callable[[ModelDigest], Any],
+        channel: EngineChannel,
+        clock: Clock,
+    ) -> None:
+        self._resolve = resolve
+        self._channel = channel
+        self._clock = clock
+
+    async def __call__(self, digest: ModelDigest) -> RemoteRunnerProxy:
+        # A resolve check could go here if we wanted to fail fast on unknown digests,
+        # but the NullRunnerFactory also just builds it.
+        return RemoteRunnerProxy(
+            channel=self._channel,
+            digest=digest,
+            clock=self._clock,
+        )

@@ -8,16 +8,18 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
+from collections.abc import AsyncIterator, Callable
 
 from fastapi import FastAPI
 
 from spark.bootstrap.wiring import assert_wiring
 from spark.common.clock import Clock, SystemClock
-from spark.common.context import WorkloadClass
-from spark.common.ids import ModelAlias, TenantId
+from spark.common.context import Deadline, WorkloadClass
+from spark.common.ids import ComponentId, ModelAlias, TenantId
 from spark.common.result import Err
+from spark.common.errors import EngineCrashError
 from spark.common.units import Bytes, Millis, Tokens
-from spark.config.settings import IdentityMode, Settings
+from spark.config.settings import EngineMode, IdentityMode, Settings
 from spark.gateway.app import SparkDependencies, create_app
 from spark.gateway.middleware.identity import (
     FailClosedIdentityProvider,
@@ -29,21 +31,26 @@ from spark.health.registry import HealthRegistry
 from spark.hostguard.assertions import HostPolicy
 from spark.hostguard.auditor import ZeroPersistenceAuditor
 from spark.hostguard.host import LinuxHost
+from spark.interfaces.engine import Frame, EngineState
 from spark.interfaces.lifecycle import Component
-from spark.interfaces.memory import KVSpec
+from spark.interfaces.memory import KVSpec, MemoryBudgetManager
 from spark.interfaces.metrics import MetricsSink
 from spark.interfaces.model_manager import AliasTable, ModelRegistry
 from spark.interfaces.scheduler import Cost, DispatchBudget
 from spark.memory.budget import BudgetPolicy, InMemoryBudgetManager
 from spark.memory.kv_cost import TwoTermKVCostModel
+from spark.bootstrap.supervisor import EngineSupervisor, SupervisorPolicy
+from spark.memory.remote import RemoteBudgetClient
 from spark.models.aliases import InMemoryAliasTable
-from spark.models.manager import ModelManager
+from spark.models.manager import ModelManager, RunnerFactory, ManagerPolicy
 from spark.models.registry import FilesystemPluginSource, PluginRegistry
 from spark.models.residency import ResidencyMachine
 from spark.models.signing import AcceptUnsigned, RefuseUnsigned
 from spark.observability.decisions import StructlogDecisionLog
+from spark.observability.logging import get_logger
 from spark.observability.metrics import NullMetricsSink, PrometheusMetricsSink
 from spark.plugins.adapters.null import NullRunnerFactory
+from spark.plugins.adapters.remote import RemoteRunnerFactory
 from spark.scheduler.admission import AdmissionController
 from spark.scheduler.dispatch import CompletionRegistry
 from spark.scheduler.fairness import TokenBucketFairness
@@ -113,6 +120,73 @@ def _load_tokens(token_file: str | None) -> dict[str, TenantId]:
     return tokens
 
 
+class _EngineLifecycleAdapter:
+    def __init__(
+        self,
+        supervisor: EngineSupervisor,
+        clock: Clock,
+        spawn_timeout: Millis,
+        configured_total: int,
+    ) -> None:
+        self._supervisor = supervisor
+        self._clock = clock
+        self._spawn_timeout = spawn_timeout
+        self._configured_total = configured_total
+        self._on_lost: Callable[[], None] | None = None
+        self._watch_task: asyncio.Task[None] | None = None
+        self._running = False
+
+    def set_on_lost(self, on_lost: Callable[[], None]) -> None:
+        self._on_lost = on_lost
+
+    @property
+    def component_id(self) -> ComponentId:
+        return self._supervisor.component_id
+
+    async def start(self) -> None:
+        deadline = Deadline.after(self._clock, self._spawn_timeout)
+        report = await self._supervisor.start(deadline)
+        self._supervisor.reconcile(report, self._configured_total)
+        self._running = True
+        self._watch_task = asyncio.create_task(self._watch_loop())
+
+    async def _watch_loop(self) -> None:
+        while self._running:
+            if self._supervisor.state is EngineState.LOST:
+                if self._on_lost:
+                    self._on_lost()
+                try:
+                    deadline = Deadline.after(self._clock, self._spawn_timeout)
+                    report = await self._supervisor.restart(deadline)
+                    self._supervisor.reconcile(report, self._configured_total)
+                except Exception as exc:
+                    get_logger("engine.adapter").error("engine_restart_failed", error=str(exc))
+            await self._clock.sleep(Millis(100))
+
+    async def stop(self, deadline: Deadline) -> None:
+        self._running = False
+        if self._watch_task is not None:
+            self._watch_task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await self._watch_task
+        await self._supervisor.stop(deadline)
+
+
+class _ChannelProxy:
+    def __init__(self, supervisor: EngineSupervisor) -> None:
+        self._supervisor = supervisor
+
+    async def call(self, frame: Frame, deadline: Deadline) -> Frame:
+        return await self._supervisor.channel.call(frame, deadline)
+
+    async def stream(self, frame: Frame, deadline: Deadline) -> AsyncIterator[Frame]:
+        async for f in self._supervisor.channel.stream(frame, deadline):
+            yield f
+
+    async def cancel(self, correlation: str) -> None:
+        await self._supervisor.channel.cancel(correlation)
+
+
 def build_runtime(settings: Settings) -> SparkRuntime:
     """Build the runtime object graph according to settings.
 
@@ -164,8 +238,44 @@ def build_runtime(settings: Settings) -> SparkRuntime:
         overrun_tolerance_pct=settings.memory.overrun_tolerance_pct,
         max_tenant_share_pct=settings.memory.max_tenant_share_pct,
     )
-    memory_manager = InMemoryBudgetManager(budget_policy, clock, metrics)
+    memory_manager: InMemoryBudgetManager | RemoteBudgetClient
+    runner_factory: RunnerFactory
+    
     _kv_cost_model = TwoTermKVCostModel()
+
+    # Optional remote components
+    engine_adapter: _EngineLifecycleAdapter | None = None
+
+    if settings.engine.mode == EngineMode.REMOTE:
+        supervisor = EngineSupervisor(
+            address=settings.engine.uds_path,
+            clock=clock,
+            metrics=metrics,
+            argv=tuple(settings.engine.executable.split(" ")),
+        )
+        engine_adapter = _EngineLifecycleAdapter(
+            supervisor=supervisor,
+            clock=clock,
+            spawn_timeout=Millis(120_000),  # Matches default SupervisorPolicy
+            configured_total=settings.memory.total_device_bytes,
+        )
+        
+        channel_proxy = _ChannelProxy(supervisor)
+        
+        memory_manager = RemoteBudgetClient(channel=channel_proxy, clock=clock, logger=get_logger("memory.remote"))
+        runner_factory = RemoteRunnerFactory(
+            resolve=lambda _digest: None,
+            channel=channel_proxy,
+            clock=clock,
+        )
+    else:
+        memory_manager = InMemoryBudgetManager(budget_policy, clock, metrics)
+        runner_factory = NullRunnerFactory(
+            resolve=lambda _digest: None,
+            clock=clock,
+            cost=_kv_cost_model,
+        )
+        
     health_registry.register(memory_manager)
 
     # --- 3. Decisions ---
@@ -198,11 +308,7 @@ def build_runtime(settings: Settings) -> SparkRuntime:
     )
     alias_table = InMemoryAliasTable(metrics)
     residency = ResidencyMachine(clock, metrics)
-    runner_factory = NullRunnerFactory(
-        resolve=lambda _digest: None,
-        clock=clock,
-        cost=_kv_cost_model,
-    )
+    
     model_manager = ModelManager(
         registry=plugin_registry,
         aliases=alias_table,
@@ -211,13 +317,24 @@ def build_runtime(settings: Settings) -> SparkRuntime:
         runners=runner_factory,
         clock=clock,
         metrics=metrics,
+        policy=ManagerPolicy(kv_pool_bytes=Bytes(settings.memory.kv_pool_bytes)),
     )
     health_registry.register(model_manager)
 
+    def _get_capabilities(digest: ModelDigest) -> DeclaredCapabilities | None:
+        entry = plugin_registry.entry(digest)
+        return entry.manifest.capabilities if entry is not None else None
+
     router = CapabilityRouter(
         aliases=alias_table,
-        get_runner=lambda _digest: None,  # Phase 1: no resident models
+        get_runner=lambda digest: model_manager._handles.get(digest),
+        get_capabilities=_get_capabilities,
     )
+
+    def _get_engine_state() -> EngineState:
+        if settings.engine.mode == EngineMode.REMOTE and engine_adapter:
+            return engine_adapter._supervisor.state()
+        return EngineState.SERVING  # Always serving for local mode
 
     admission = AdmissionController(
         fairness=fairness,
@@ -229,6 +346,7 @@ def build_runtime(settings: Settings) -> SparkRuntime:
         timeout_ms=Millis(settings.scheduler.admission_timeout_ms),
         cost_model=_kv_cost_model,
         kv_specs=_RegistryKVSpecs(alias_table, plugin_registry),
+        get_engine_state=_get_engine_state,
     )
 
     completions = CompletionRegistry()
@@ -269,7 +387,7 @@ def build_runtime(settings: Settings) -> SparkRuntime:
         identity_provider=identity_provider,
         clock=clock,
         completions=completions,
-        model_manager_handle=None,
+        model_manager_handle=model_manager,
         admin_enabled=settings.security.admin_enabled,
         admin_requires_auth=settings.security.admin_requires_auth,
         max_body_bytes=settings.server.max_body_bytes,
@@ -279,13 +397,25 @@ def build_runtime(settings: Settings) -> SparkRuntime:
 
     app = create_app(deps)
 
-    components: tuple[Component, ...] = (
+    base_components: tuple[Component, ...] = (
         host_auditor,
         memory_manager,
         model_manager,
         admission,
         scheduler_loop,
     )
+    
+    # Engine supervisor MUST start before the IPC client, and stop after it.
+    remote_components: list[Component] = []
+    if engine_adapter is not None:
+        def on_engine_lost() -> None:
+            plugin_registry.clear()
+            completions.fail_all(EngineCrashError("engine crashed or restarted"))
+        
+        engine_adapter.set_on_lost(on_engine_lost)
+        remote_components.append(engine_adapter)
+        
+    components = tuple(remote_components) + base_components
 
     runtime = SparkRuntime(
         settings=settings,

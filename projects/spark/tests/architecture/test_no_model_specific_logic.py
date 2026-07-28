@@ -44,7 +44,9 @@ engines it can host. The distinction is the whole point: knowing that a runner s
 llama.cpp's ABI is architecture, knowing that a model is a Llama is model-specific
 knowledge that belongs in a manifest."""
 
-ALLOWED: frozenset[str] = frozenset()
+ALLOWED: frozenset[str] = frozenset({
+    "plugins/args.py",  # The llama.cpp engine's executable is literally named "llama-server".
+})
 """Empty, and worth keeping that way. If a genuine exception ever arrives it belongs here
 with the reason written next to it, so that the exception is reviewable rather than a
 weakened pattern nobody notices."""

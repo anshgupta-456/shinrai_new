@@ -16,7 +16,8 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Coroutine
+from typing import Any
 
 from spark.interfaces.engine import (
     LENGTH_PREFIX_BYTES,
@@ -25,8 +26,7 @@ from spark.interfaces.engine import (
     FrameError,
 )
 
-Handler = Callable[[Frame, Callable[[Frame], Awaitable[None]]], Awaitable[None]]
-
+Handler = Callable[[Frame, Callable[[Frame], Awaitable[None]]], Coroutine[Any, Any, None]]
 
 async def read_frame(reader: asyncio.StreamReader) -> Frame | None:
     """One length-prefixed frame, or ``None`` at a clean end of stream.
@@ -74,7 +74,7 @@ async def serve(address: str | tuple[str, int], handler: Handler) -> asyncio.Abs
                 frame = await read_frame(reader)
                 if frame is None:
                     break
-                task = asyncio.create_task(handler(frame, send))
+                task: asyncio.Task[None] = asyncio.create_task(handler(frame, send))
                 tasks.add(task)
                 task.add_done_callback(tasks.discard)
         except FrameError:
@@ -90,4 +90,10 @@ async def serve(address: str | tuple[str, int], handler: Handler) -> asyncio.Abs
 
     if isinstance(address, tuple):
         return await asyncio.start_server(_connection, address[0], address[1])
-    return await asyncio.start_unix_server(_connection, path=address)
+    
+    start_unix = getattr(asyncio, "start_unix_server", None)
+    if start_unix is None:
+        raise NotImplementedError("start_unix_server is not available on this platform")
+    
+    server: asyncio.AbstractServer = await start_unix(_connection, path=address)
+    return server

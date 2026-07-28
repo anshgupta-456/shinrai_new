@@ -27,14 +27,20 @@ from spark.interfaces.scheduler import DispatchBudget, QueuePolicy, Router, Sche
 from spark.observability.logging import get_logger
 from spark.scheduler.dispatch import CompletionRegistry
 
+from spark.observability.metrics import DEFAULT_LATENCY_BUCKETS, metric_name
+
 _log = get_logger("scheduler.loop")
 
+TTFT_SECONDS = metric_name("latency", "ttft_seconds")
+ITL_SECONDS = metric_name("latency", "itl_seconds")
 
 async def _wrap_stream(
     stream: AsyncIterator[Chunk],
     runner: ModelRunner,
     req: ScheduledRequest,
     memory: MemoryBudgetManager,
+    clock: Clock,
+    metrics: MetricsSink,
 ) -> AsyncIterator[Chunk]:
     """Yield chunks from the runner, then clean up runner session and memory.
 
@@ -42,7 +48,18 @@ async def _wrap_stream(
     and on generator close (client disconnect).
     """
     try:
+        first_token = True
+        last_chunk_ns = clock.now_ns()
+        
         async for chunk in stream:
+            now_ns = clock.now_ns()
+            if first_token:
+                metrics.histogram(TTFT_SECONDS, {}, DEFAULT_LATENCY_BUCKETS).observe((now_ns - last_chunk_ns) / 1e9)
+                first_token = False
+            else:
+                metrics.histogram(ITL_SECONDS, {}, DEFAULT_LATENCY_BUCKETS).observe((now_ns - last_chunk_ns) / 1e9)
+            last_chunk_ns = now_ns
+            
             yield chunk
     finally:
         if req.payload.session is not None:
@@ -82,6 +99,8 @@ class SchedulerLoop:
         self._id = ComponentId("scheduler.loop")
         self._task: asyncio.Task[None] | None = None
         self._running = False
+        from collections import deque
+        self._deferred: deque[ScheduledRequest] = deque()
 
     @property
     def component_id(self) -> ComponentId:
@@ -120,7 +139,11 @@ class SchedulerLoop:
 
     async def _tick(self) -> None:
         reqs = await self._queues.take(self._budget)
-        for req in reqs:
+        
+        all_reqs = list(self._deferred) + list(reqs)
+        self._deferred.clear()
+
+        for req in all_reqs:
             if req.ctx.cancel.cancelled:
                 self._completions.fail(
                     req.ctx.request_id, RequestCancelledError("request cancelled")
@@ -136,9 +159,14 @@ class SchedulerLoop:
                 continue
 
             handle = handle_outcome.value
+            
+            if self._completions.active_sequences(req.alias.value) >= handle.max_concurrent_sequences:
+                self._deferred.append(req)
+                continue
+                
             try:
                 raw_stream = handle.runner.execute(req.payload, req.ctx)
-                stream = _wrap_stream(raw_stream, handle.runner, req, self._memory)
+                stream = _wrap_stream(raw_stream, handle.runner, req, self._memory, self._clock, self._metrics)
                 self._completions.complete(req.ctx.request_id, stream)
             except Exception as exc:
                 self._completions.fail(req.ctx.request_id, exc)

@@ -90,6 +90,7 @@ class RunnerHandle:
     digest: ModelDigest
     runner: ModelRunner
     fence: int
+    max_concurrent_sequences: int = 100
 
 
 @dataclass(frozen=True, slots=True)

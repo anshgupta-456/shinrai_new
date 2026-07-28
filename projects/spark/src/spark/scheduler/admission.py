@@ -25,12 +25,14 @@ declared terms, or the request is refused.
 from __future__ import annotations
 
 import dataclasses
+from collections.abc import Callable
 
 from spark.common.clock import Clock
 from spark.common.context import Deadline
 from spark.common.ids import ComponentId
 from spark.common.result import Err
 from spark.common.units import Bytes, Millis, Tokens
+from spark.interfaces.engine import EngineState
 from spark.interfaces.decisions import DecisionSink
 from spark.interfaces.lifecycle import Component
 from spark.interfaces.memory import (
@@ -77,6 +79,7 @@ class AdmissionController:
         timeout_ms: Millis,
         cost_model: KVCostModel,
         kv_specs: KVSpecSource,
+        get_engine_state: Callable[[], EngineState] | None = None,
     ) -> None:
         self._fairness = fairness
         self._memory = memory
@@ -87,6 +90,7 @@ class AdmissionController:
         self._timeout_ms = timeout_ms
         self._cost_model = cost_model
         self._kv_specs = kv_specs
+        self._get_engine_state = get_engine_state
         self._id = ComponentId("scheduler.admission")
 
     @property
@@ -112,7 +116,18 @@ class AdmissionController:
 
         tenant = req.ctx.tenant
 
-        # --- 2. Price the request, or refuse it ---
+        # --- 2. Engine state gate (M5) ---
+        if self._get_engine_state is not None:
+            state = self._get_engine_state()
+            if state in {EngineState.LOST, EngineState.ABSENT, EngineState.DRAINING}:
+                return self._record(
+                    req,
+                    AdmissionOutcome.REJECT,
+                    DecisionReason.NO_ROUTE,
+                    kv_estimate=Bytes(0),
+                )
+
+        # --- 3. Price the request, or refuse it ---
         # Before the fairness charge, so that an unpriceable request does not spend a
         # tenant's bucket on work that was never going to be admitted.
         spec = await self._kv_specs.kv_spec(req.alias)

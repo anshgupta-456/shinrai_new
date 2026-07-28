@@ -72,6 +72,31 @@ DEFAULT_LATENCY_BUCKETS: Final[Buckets] = (
 """Reaches 60 s deliberately. A prefill of a 100k-token prompt is tens of seconds, and
 a histogram whose last bucket is 10 s reports every one of them identically."""
 
+# --- GPU Metrics -------------------------------------------------------------
+
+GPU_DEVICE_ALLOCATABLE_BYTES: Final = MetricName("spark_gpu_device_allocatable_bytes")
+GPU_DEVICE_USED_BYTES: Final = MetricName("spark_gpu_device_used_bytes")
+GPU_LEDGER_OUTSTANDING_BYTES: Final = MetricName("spark_gpu_ledger_outstanding_bytes")
+GPU_LEDGER_DIVERGENCE_RATIO: Final = MetricName("spark_gpu_ledger_divergence_ratio")
+GPU_KV_CAPACITY_BYTES: Final = MetricName("spark_gpu_kv_capacity_bytes")
+GPU_KV_USED_BYTES: Final = MetricName("spark_gpu_kv_used_bytes")
+GPU_BANDWIDTH_BYTES_PER_STEP: Final = MetricName("spark_gpu_bandwidth_bytes_per_step")
+GPU_DECODE_STEP_SECONDS: Final = MetricName("spark_gpu_decode_step_seconds")
+GPU_BATCH_WIDTH: Final = MetricName("spark_gpu_batch_width")
+GPU_ALLOCATION_FAILURES_TOTAL: Final = MetricName("spark_gpu_allocation_failures_total")
+
+GPU_DECODE_BUCKETS: Final[Buckets] = (
+    0.001,
+    0.005,
+    0.010,
+    0.025,
+    0.050,
+    0.100,
+    0.250,
+    0.500,
+)
+"""Decode steps are fast. A 100ms step is already degrading interactive feel."""
+
 
 def metric_name(family: str, suffix: str) -> MetricName:
     """``spark_{family}_{suffix}``, with the family checked against the declared set.

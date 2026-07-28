@@ -37,6 +37,7 @@ from spark.interfaces.memory import PoolId, ReservationRequest
 from spark.interfaces.runner import (
     ExecuteKind,
     ExecuteRequest,
+    FinishReason,
     LoadProfile,
     Modality,
     RequiredCapabilities,
@@ -159,7 +160,12 @@ async def _admit(harness: _Harness, index: int, *, session_id: str | None) -> Sc
 
 def _stream(harness: _Harness, req: ScheduledRequest) -> AsyncIterator[object]:
     return _wrap_stream(
-        harness.runner.execute(req.payload, req.ctx), harness.runner, req, harness.memory
+        harness.runner.execute(req.payload, req.ctx),
+        harness.runner,
+        req,
+        harness.memory,
+        harness.clock,
+        NullMetricsSink(),
     )
 
 

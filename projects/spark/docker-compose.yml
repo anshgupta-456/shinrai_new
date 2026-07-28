@@ -41,6 +41,8 @@ services:
       # signature means nothing. Empty in Phase 1 — the registry reports no models and
       # readiness says so honestly.
       - ${SPARK_MODEL_ROOT:-./models}:/models:ro
+      # UDS socket shared with the engine
+      - uds_socket:/var/run/spark:rw
 
     security_opt:
       - "no-new-privileges:true"
@@ -63,3 +65,53 @@ services:
       SPARK_ENVIRONMENT: production
 
     restart: unless-stopped
+    depends_on:
+      - spark-engine
+
+  spark-engine:
+    build:
+      context: .
+      dockerfile: engine/Dockerfile
+    image: spark-engine:latest
+    container_name: spark-engine
+
+    read_only: true
+    tmpfs:
+      - /tmp:size=2147483648,noexec,nosuid,nodev
+    volumes:
+      - ./config:/etc/spark:ro
+      - ${SPARK_MODEL_ROOT:-./models}:/models:ro
+      - uds_socket:/var/run/spark:rw
+
+    security_opt:
+      - "no-new-privileges:true"
+    cap_drop:
+      - ALL
+    ulimits:
+      core: 0
+
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+
+    environment:
+      SPARK_ENVIRONMENT: production
+
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import socket; s=socket.socket(socket.AF_UNIX); s.connect('/var/run/spark'); s.close()"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
+
+volumes:
+  uds_socket:
+    driver_opts:
+      type: tmpfs
+      device: tmpfs
+      o: size=67108864,noexec,nosuid,nodev

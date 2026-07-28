@@ -9,7 +9,7 @@ description = "The Spark inference engine process: device authority and model ru
 requires-python = ">=3.12,<3.14"
 # Depends on the control plane for `spark.interfaces` and `spark.common` ONLY, which the
 # import contract enforces. GPU libraries arrive in M3 and land here, never in `spark`.
-dependencies = ["shinrai-spark"]
+dependencies = ["shinrai-spark", "pynvml>=11.5.0"]
 
 [tool.uv.sources]
 shinrai-spark = { workspace = true }

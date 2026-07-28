@@ -53,6 +53,10 @@ DEFAULT_CALL_TIMEOUT: Final = Millis(150)
 """Inside admission's own 200 ms budget, leaving room for the rest of the path."""
 
 
+from spark.interfaces.lifecycle import Component
+from spark.interfaces.health import HealthProvider, Probe, ProbeKind
+from spark.common.ids import ComponentId
+
 class RemoteBudgetClient:
     """A ``MemoryBudgetManager`` backed by the engine process.
 
@@ -60,6 +64,20 @@ class RemoteBudgetClient:
     worth protecting: if the two implementations are behaviourally identical, the process
     boundary is a deployment detail rather than an architectural one.
     """
+
+    @property
+    def component_id(self) -> ComponentId:
+        return ComponentId(COMPONENT)
+
+    async def start(self) -> None:
+        pass
+
+    async def stop(self, deadline: Deadline) -> None:
+        pass
+
+    async def probe(self, kind: ProbeKind) -> Probe:
+        from spark.health import probes
+        return probes.ok(self._clock, probes.READY)
 
     def __init__(
         self,
