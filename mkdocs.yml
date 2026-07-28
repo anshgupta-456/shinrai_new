@@ -168,8 +168,12 @@ nav:
       - architecture/spark-desktop-review-board-2026-07-26.md
       - architecture/implementation-feasibility-review-2026-07-26.md
       - architecture/spark-architecture-revision-2026-07-27.md
+      - architecture/spark-phase0-completion-2026-07-27.md
   - Implementation:
       - implementation/spark-runtime-phase1.md
+      - implementation/spark-runtime-phase2.md
+      - implementation/spark-phase2-agent-brief.md
+      - implementation/spark-phase2-server-runbook.md
   - Pipelines:
       - pipelines/files-rag.md
       - pipelines/rag.md

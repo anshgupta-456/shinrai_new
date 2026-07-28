@@ -165,6 +165,15 @@ class LoadProfile:
     kv_pool_bytes: Bytes
     lease: LeaseId
     fence: int
+    engine_args: tuple[str, ...] = ()
+    """The resolved engine invocation, already checked against ``policy.forbidden_flags``.
+
+    A tuple rather than a mapping, and the difference is load-bearing. The gate intersects
+    this with ``forbidden_flags``, which is a tuple of flag strings — ``--swa-full`` is a bare
+    flag with no value, so a mapping has nowhere to put it, and argv order is meaningful to
+    every engine that parses it. Carried here rather than assembled in the runner so the gate
+    has something to gate: a runner that built its own argv could not be refused for building
+    the wrong one."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -227,6 +236,12 @@ class RunnerStats:
     active_sequences: int
     batch_width: int
     step_latency_ms: Millis
+    bandwidth_bytes_per_step: Bytes = Bytes(0)
+    """Bytes re-read per decode step: KV traffic plus active weights.
+
+    Contracted by the ABI table in ``spark-gpu-os.md`` §4.4 and never carried until now.
+    Defaulted so the field is additive, and asserted non-zero by conformance so the default
+    cannot quietly become the implementation."""
 
     @property
     def kv_saturated(self) -> bool:

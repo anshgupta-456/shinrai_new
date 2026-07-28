@@ -24,6 +24,8 @@ declared terms, or the request is refused.
 
 from __future__ import annotations
 
+import dataclasses
+
 from spark.common.clock import Clock
 from spark.common.context import Deadline
 from spark.common.ids import ComponentId
@@ -161,6 +163,7 @@ class AdmissionController:
         reservation = mem_outcome.value
 
         # --- 5. Enqueue ---
+        req = dataclasses.replace(req, lease=reservation.lease, fence=reservation.fence)
         offer_outcome = await self._queues.offer(req)
         if isinstance(offer_outcome, Err):
             await self._memory.release(reservation.lease, zeroize=False)

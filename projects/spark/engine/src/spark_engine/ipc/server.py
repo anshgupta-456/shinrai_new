@@ -1,0 +1,375 @@
+"""The engine-side frame handler: frames in, budget and runner calls out.
+
+The mirror of the client adapters, and it contains the same amount of policy as they do —
+none. It decodes a frame, calls the authority or the runner, and encodes the answer. Every
+decision lives in the objects it delegates to, which is what lets one handler serve the real
+CUDA engine and the test fake without either knowing about the other.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+from collections.abc import Awaitable, Callable
+from typing import Any, Final
+
+from spark.common.cancel import CancelReason, CancelToken
+from spark.common.clock import Clock
+from spark.common.context import Deadline, RequestContext, WorkloadClass
+from spark.common.ids import LeaseId, ModelDigest, RequestId, SessionId, TenantId
+from spark.common.result import Err
+from spark.common.units import Bytes, Millis, Nanos, Tokens
+from spark.interfaces.engine import DeviceReport, Frame, FrameKind
+from spark.interfaces.memory import MemoryBudgetManager, PoolId, ReservationRequest
+from spark.interfaces.runner import (
+    ExecuteKind,
+    ExecuteRequest,
+    LoadProfile,
+    ModelRunner,
+    RunnerDescription,
+)
+from spark_engine.ipc.transport import serve as serve_frames
+
+Send = Callable[[Frame], Awaitable[None]]
+
+COMPONENT: Final = "spark_engine.ipc.server"
+
+EXECUTE_CEILING: Final = Millis(600_000)
+"""A ceiling on one generation, independent of the client's own deadline.
+
+The client's deadline is authoritative while the client is present. This exists for when it
+is not: a lost cancel must not leave a generation running forever, and the engine cannot
+distinguish "the client is thinking" from "the client is gone" without a bound of its own.
+"""
+
+_BUDGET_KINDS: Final = frozenset(
+    {FrameKind.RESERVE, FrameKind.COMMIT, FrameKind.RELEASE, FrameKind.RENEW}
+)
+
+
+class FrameHandler:
+    """Dispatches frames to the budget authority and the resident runner.
+
+    Holds no state beyond the in-flight cancel table, so a restart loses nothing that
+    mattered — the ledger it delegates to is rebuilt from a fresh device probe, which is the
+    only ledger that could be correct after a restart.
+    """
+
+    def __init__(
+        self,
+        budget: MemoryBudgetManager,
+        clock: Clock,
+        *,
+        device: DeviceReport | None = None,
+        runner: ModelRunner | None = None,
+    ) -> None:
+        self._budget = budget
+        self._clock = clock
+        self._device = device
+        self._runner = runner
+        self._inflight: dict[str, CancelToken] = {}
+
+    def bind_runner(self, runner: ModelRunner) -> None:
+        """Attach the resident runner once it exists.
+
+        Separate from construction because the handler must serve ``RESERVE`` *before* any
+        model is loaded: the manager reserves weight bytes first and asks for a load second,
+        so there is nothing to bind until that reservation is granted.
+        """
+        self._runner = runner
+
+    async def handle(self, frame: Frame, send: Send) -> None:
+        """One frame. Never raises — a handler that raises kills the connection.
+
+        Every unexpected failure becomes an ``ERROR`` frame for that correlation, so one bad
+        request cannot take down the calls multiplexed alongside it.
+        """
+        try:
+            await self._dispatch(frame, send)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            await send(
+                Frame(
+                    correlation=frame.correlation,
+                    kind=FrameKind.ERROR,
+                    payload={"detail": f"{type(exc).__name__}: {exc}"},
+                )
+            )
+
+    async def _dispatch(self, frame: Frame, send: Send) -> None:
+        if frame.kind is FrameKind.CANCEL:
+            self._cancel(frame.correlation)
+            return
+        if frame.kind is FrameKind.HANDSHAKE:
+            await self._handshake(frame, send)
+            return
+        if frame.kind in _BUDGET_KINDS:
+            await self._budget_call(frame, send)
+            return
+        if frame.kind is FrameKind.EXECUTE:
+            await self._execute(frame, send)
+            return
+        await self._runner_call(frame, send)
+
+    # -- handshake ---------------------------------------------------------------------
+
+    async def _handshake(self, frame: Frame, send: Send) -> None:
+        if self._device is None:
+            await send(Frame(frame.correlation, FrameKind.ERROR, {"detail": "no_device_report"}))
+            return
+        await send(Frame(frame.correlation, FrameKind.RESULT, self._device.to_payload()))
+
+    # -- the authority -----------------------------------------------------------------
+
+    async def _budget_call(self, frame: Frame, send: Send) -> None:
+        payload = frame.payload
+        if frame.kind is FrameKind.RESERVE:
+            outcome = await self._budget.try_reserve(
+                ReservationRequest(
+                    tenant=TenantId(str(payload["tenant"])),
+                    pool=PoolId(str(payload["pool"])),
+                    requested=Bytes(int(payload["requested"])),
+                    workload=WorkloadClass(str(payload["workload"])),
+                    ttl=Millis(int(payload["ttl_ms"])),
+                )
+            )
+            await send(Frame(frame.correlation, FrameKind.RESULT, _reserve_payload(outcome)))
+            return
+
+        if frame.kind is FrameKind.RENEW:
+            renewed = await self._budget.renew(LeaseId(str(payload["lease"])))
+            await send(Frame(frame.correlation, FrameKind.RESULT, _reserve_payload(renewed)))
+            return
+
+        if frame.kind is FrameKind.COMMIT:
+            committed = await self._budget.commit(
+                LeaseId(str(payload["lease"])), Bytes(int(payload["actual_bytes"]))
+            )
+            body: dict[str, Any] = {"committed": not isinstance(committed, Err)}
+            if isinstance(committed, Err):
+                body |= {
+                    "reason": committed.error.reason.value,
+                    "declared": int(committed.error.declared),
+                    "actual": int(committed.error.actual),
+                }
+            await send(Frame(frame.correlation, FrameKind.RESULT, body))
+            return
+
+        # RELEASE. Idempotent by contract, so there is nothing to report but completion.
+        await self._budget.release(
+            LeaseId(str(payload["lease"])), zeroize=bool(payload.get("zeroize", True))
+        )
+        await send(Frame(frame.correlation, FrameKind.RESULT, {"released": True}))
+
+    # -- the runner --------------------------------------------------------------------
+
+    async def _runner_call(self, frame: Frame, send: Send) -> None:
+        runner = self._require_runner()
+
+        if frame.kind is FrameKind.DESCRIBE:
+            described = await runner.describe()
+            await send(Frame(frame.correlation, FrameKind.RESULT, _describe_payload(described)))
+            return
+
+        if frame.kind is FrameKind.LOAD:
+            loaded = await runner.load(_load_profile(frame.payload))
+            if isinstance(loaded, Err):
+                await send(
+                    Frame(
+                        frame.correlation,
+                        FrameKind.ERROR,
+                        {"failure": loaded.error.failure.value, "code": loaded.error.code},
+                    )
+                )
+                return
+            await send(
+                Frame(
+                    frame.correlation,
+                    FrameKind.RESULT,
+                    {
+                        "description": _describe_payload(loaded.value.description),
+                        "actual_bytes": int(loaded.value.actual_bytes),
+                        "load_ms": int(loaded.value.load_ms),
+                    },
+                )
+            )
+            return
+
+        if frame.kind is FrameKind.RELEASE_SESSION:
+            receipt = await runner.release(SessionId(str(frame.payload["session"])))
+            await send(
+                Frame(
+                    frame.correlation,
+                    FrameKind.RESULT,
+                    {
+                        "freed_bytes": int(receipt.freed_bytes),
+                        "zeroized": receipt.zeroized,
+                        "released_at_ns": receipt.released_at_ns,
+                    },
+                )
+            )
+            return
+
+        if frame.kind is FrameKind.STATS:
+            stats = await runner.stats()
+            await send(
+                Frame(
+                    frame.correlation,
+                    FrameKind.RESULT,
+                    {
+                        "kv_bytes_used": int(stats.kv_bytes_used),
+                        "kv_bytes_capacity": int(stats.kv_bytes_capacity),
+                        "active_sequences": stats.active_sequences,
+                        "batch_width": stats.batch_width,
+                        "step_latency_ms": int(stats.step_latency_ms),
+                        "bandwidth_bytes_per_step": int(stats.bandwidth_bytes_per_step),
+                    },
+                )
+            )
+            return
+
+        await send(
+            Frame(frame.correlation, FrameKind.ERROR, {"detail": f"unhandled:{frame.kind.value}"})
+        )
+
+    async def _execute(self, frame: Frame, send: Send) -> None:
+        """Stream chunks for one generation, cancellable by correlation.
+
+        The cancel token is registered *before* the first chunk and removed in a ``finally``,
+        so a cancel arriving at any point finds its target and a completed stream leaves no
+        entry behind. The terminal ``RESULT`` is always sent, even after a cancel: the client
+        needs a completion signal, and an iterator that simply stops is indistinguishable
+        from a dead engine.
+        """
+        runner = self._require_runner()
+        token = CancelToken()
+        self._inflight[frame.correlation] = token
+        try:
+            payload = frame.payload
+            session = SessionId(str(payload["session"]))
+            ctx = RequestContext(
+                request_id=RequestId(frame.correlation),
+                tenant=TenantId("spark.engine"),
+                session=session,
+                workload=WorkloadClass.INTERACTIVE,
+                deadline=_execute_deadline(self._clock, payload),
+                received_at_ns=Nanos(self._clock.now_ns()),
+                cancel=token,
+                attempt=0,
+            )
+            request = ExecuteRequest(
+                kind=ExecuteKind(str(payload["kind"])),
+                model=ModelDigest(str(payload["model"])),
+                session=session,
+                prompt=str(payload["prompt"]),
+                est_prompt_tokens=Tokens(int(payload["est_prompt_tokens"])),
+                max_output_tokens=Tokens(int(payload["max_output_tokens"])),
+                stop=tuple(str(item) for item in payload.get("stop", ())),
+            )
+            async for chunk in runner.execute(request, ctx):
+                await send(
+                    Frame(
+                        frame.correlation,
+                        FrameKind.CHUNK,
+                        {
+                            "sequence": chunk.sequence,
+                            "text": chunk.text,
+                            "tokens": int(chunk.tokens),
+                            "finish": chunk.finish.value if chunk.finish else None,
+                        },
+                    )
+                )
+                if chunk.finish is not None:
+                    break
+            await send(Frame(frame.correlation, FrameKind.RESULT, {"streamed": True}))
+        finally:
+            self._inflight.pop(frame.correlation, None)
+
+    def _cancel(self, correlation: str) -> None:
+        """Apply a cancel to a live generation. Unknown correlations are ignored.
+
+        Ignored rather than reported: the client cancels in a ``finally``, so a cancel for a
+        stream that already completed is the normal case and not an error.
+        """
+        token = self._inflight.get(correlation)
+        if token is not None:
+            token.cancel(CancelReason.CLIENT_GONE)
+
+    def _require_runner(self) -> ModelRunner:
+        if self._runner is None:
+            raise RuntimeError("no_runner_resident")
+        return self._runner
+
+
+def _execute_deadline(clock: Clock, payload: dict[str, Any]) -> Deadline:
+    """The caller's budget, capped by the engine's own ceiling.
+
+    The tighter of the two always wins. The client's deadline is authoritative while the
+    client is present; the ceiling exists for when it is not, because a lost cancel must not
+    leave a generation running forever and the engine cannot tell "still thinking" from
+    "gone" without a bound of its own.
+
+    A missing or zero budget is honoured as-is rather than defaulted to the ceiling: a caller
+    that sent an already-expired deadline meant it, and the runner terminating immediately
+    with ``FinishReason.DEADLINE`` is the correct answer.
+    """
+    ceiling = Deadline.after(clock, EXECUTE_CEILING)
+    raw = payload.get("deadline_ms")
+    if raw is None:
+        return ceiling
+    return Deadline.after(clock, Millis(max(0, int(raw)))).earliest(ceiling)
+
+
+def _load_profile(payload: dict[str, Any]) -> LoadProfile:
+    return LoadProfile(
+        digest=ModelDigest(str(payload["digest"])),
+        max_context_tokens=Tokens(int(payload["max_context_tokens"])),
+        kv_pool_bytes=Bytes(int(payload["kv_pool_bytes"])),
+        lease=LeaseId(str(payload["lease"])),
+        fence=int(payload["fence"]),
+        engine_args=tuple(str(item) for item in payload.get("engine_args", ())),
+    )
+
+
+def _reserve_payload(outcome: Any) -> dict[str, Any]:
+    if isinstance(outcome, Err):
+        retry = outcome.error.retry_after_ms
+        return {
+            "granted": False,
+            "reason": outcome.error.reason.value,
+            "retry_after_ms": int(retry) if retry is not None else None,
+            "would_need": int(outcome.error.would_need),
+        }
+    reservation = outcome.value
+    return {
+        "granted": True,
+        "lease": str(reservation.lease),
+        "bytes": int(reservation.bytes),
+        "fence": reservation.fence,
+        "expires_at_ns": int(reservation.expires_at.at_ns),
+        "pool": reservation.pool.value,
+    }
+
+
+def _describe_payload(description: RunnerDescription) -> dict[str, Any]:
+    return {
+        "abi_version": description.abi_version,
+        "digest": str(description.digest),
+        "runner_kind": description.runner_kind,
+        "modalities": sorted(item.value for item in description.modalities),
+        "max_context_tokens": int(description.max_context_tokens),
+        "supports_streaming": description.supports_streaming,
+        "supports_cancellation": description.supports_cancellation,
+    }
+
+
+async def serve(address: str | tuple[str, int], handler: FrameHandler) -> asyncio.AbstractServer:
+    """Bind and serve frames for this handler."""
+    return await serve_frames(address, handler.handle)
+
+
+async def run_until_cancelled(server: asyncio.AbstractServer) -> None:
+    with contextlib.suppress(asyncio.CancelledError):
+        async with server:
+            await server.serve_forever()

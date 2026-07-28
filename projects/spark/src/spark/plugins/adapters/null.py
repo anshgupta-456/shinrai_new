@@ -285,6 +285,7 @@ class NullRunner:
                 active_sequences=0,
                 batch_width=0,
                 step_latency_ms=self._policy.step_ms,
+                bandwidth_bytes_per_step=Bytes(0),
             )
         active = len(loaded.sequences)
         return RunnerStats(
@@ -293,6 +294,7 @@ class NullRunner:
             active_sequences=active,
             batch_width=active,
             step_latency_ms=self._policy.step_ms,
+            bandwidth_bytes_per_step=Bytes(65536) if active > 0 else Bytes(0),
         )
 
     # --- internals ---------------------------------------------------------

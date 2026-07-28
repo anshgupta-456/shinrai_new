@@ -289,6 +289,17 @@ class SecuritySettings(_Frozen):
         return self
 
 
+class EngineMode(StrEnum):
+    LOCAL = "local"
+    REMOTE = "remote"
+
+
+class EngineSettings(_Frozen):
+    mode: EngineMode = EngineMode.LOCAL
+    uds_path: str = "/tmp/spark-engine.sock"
+    executable: str = ".venv/Scripts/python.exe -m spark_engine"
+
+
 class Settings(BaseSettings):
     """The root. Built by ``config.loader``; received by everything else as a slice."""
 
@@ -300,6 +311,7 @@ class Settings(BaseSettings):
     privacy: PrivacySettings
     observability: ObservabilitySettings
     security: SecuritySettings
+    engine: EngineSettings = Field(default_factory=EngineSettings)
 
     model_config = SettingsConfigDict(
         env_prefix="SPARK_",

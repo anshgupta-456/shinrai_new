@@ -63,10 +63,27 @@ dev = [
   # Enforces §6 of the design. A layering rule that is not machine-checked is a
   # comment, so this is a hard CI gate, not advice.
   "import-linter==2.13",
+  # A test dependency only. The API process reaches the engine over a socket and the
+  # import contract forbids importing it; the fake engine in tests/fixtures needs the
+  # real frame handler, which is what makes the process boundary testable with no GPU.
+  "spark-engine",
 ]
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+# ---------------------------------------------------------------------------
+# uv workspace — the engine is a second distribution in the same repository
+# ---------------------------------------------------------------------------
+# A workspace rather than a thirteenth `spark.*` package. That keeps
+# `test_package_layout.py` and the "no GPU" import contract unchanged and still
+# protecting every control-plane module, while letting the engine depend on CUDA
+# libraries the control plane must never see. `uv sync` provisions both.
+[tool.uv.workspace]
+members = ["engine"]
+
+[tool.uv.sources]
+spark-engine = { workspace = true }
 
 # ---------------------------------------------------------------------------
 # ruff — lint + format
@@ -234,13 +251,14 @@ asyncio_default_fixture_loop_scope = "function"
 filterwarnings = ["error"]
 markers = [
   "conformance: the runner contract suite every ModelRunner implementation must pass",
+  "gpu: tests requiring a CUDA device",
 ]
 
 # ---------------------------------------------------------------------------
 # import-linter — §6 of the design, as executable contracts
 # ---------------------------------------------------------------------------
 [tool.importlinter]
-root_package = "spark"
+root_packages = ["spark", "spark_engine"]
 # Required so the contracts below can forbid *external* packages (torch, vllm,
 # structlog outside observability, …), not just internal ones.
 include_external_packages = true
@@ -366,4 +384,29 @@ source_modules = [
 ]
 forbidden_modules = [
   "torch", "vllm", "transformers", "llama_cpp", "pynvml", "cupy", "numpy",
+]
+
+[[tool.importlinter.contracts]]
+name = "The engine is an implementation detail"
+type = "forbidden"
+# The API process may not import the engine process.
+source_modules = [
+  "spark.common", "spark.interfaces", "spark.config", "spark.observability",
+  "spark.health", "spark.hostguard", "spark.memory", "spark.models",
+  "spark.plugins", "spark.scheduler", "spark.gateway", "spark.bootstrap",
+]
+forbidden_modules = ["spark_engine"]
+
+[[tool.importlinter.contracts]]
+name = "The engine depends on the contract, not on the control plane"
+type = "forbidden"
+# The other half of the boundary, and the half that keeps the split honest. The engine may
+# read `spark.interfaces` (the shared wire contract) and `spark.common` (ids, units, clock).
+# Reaching for anything else would drag the control-plane object graph into the process that
+# is supposed to hold only a device — and would make the two-distribution split cosmetic.
+source_modules = ["spark_engine"]
+forbidden_modules = [
+  "spark.config", "spark.observability", "spark.health", "spark.hostguard",
+  "spark.memory", "spark.models", "spark.plugins", "spark.scheduler",
+  "spark.gateway", "spark.bootstrap",
 ]

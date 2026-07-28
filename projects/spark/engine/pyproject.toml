@@ -1,0 +1,18 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "spark-engine"
+version = "0.1.0"
+description = "The Spark inference engine process: device authority and model runners"
+requires-python = ">=3.12,<3.14"
+# Depends on the control plane for `spark.interfaces` and `spark.common` ONLY, which the
+# import contract enforces. GPU libraries arrive in M3 and land here, never in `spark`.
+dependencies = ["shinrai-spark"]
+
+[tool.uv.sources]
+shinrai-spark = { workspace = true }
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/spark_engine"]

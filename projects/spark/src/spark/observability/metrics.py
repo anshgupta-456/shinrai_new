@@ -32,6 +32,11 @@ METRIC_FAMILIES: Final = frozenset(
         # Declared now, populated in Phase 2. Declaring it early keeps the naming
         # convention stable across the phase that introduces the hard part.
         "gpu",
+        # The engine *process* — state, restarts, handshake duration, IPC round trips.
+        # Separate from `gpu` on purpose: one describes the device and the other describes
+        # whether there is a process in front of it, and an incident needs to tell a dead
+        # engine from a saturated one.
+        "engine",
     }
 )
 

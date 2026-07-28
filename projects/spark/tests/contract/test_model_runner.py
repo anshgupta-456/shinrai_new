@@ -55,4 +55,4 @@ async def test_null_runner_passes_conformance_suite() -> None:
     )
 
     report = await run_conformance(subject)
-    assert report.passed, f"conformance checks failed: {[c.name for c in report.checks if not c.passed]}"
+    assert report.passed, f"conformance checks failed: {report.summary()}"

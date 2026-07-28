@@ -53,15 +53,26 @@ _WORD = re.compile("|".join(FORBIDDEN_NAMES), re.IGNORECASE)
 
 
 def _sources() -> list[Path]:
+    paths: list[Path] = []
     root = Path(next(iter(spark.__path__)))
-    return sorted(path for path in root.rglob("*.py") if "__pycache__" not in path.parts)
+    paths.extend(path for path in root.rglob("*.py") if "__pycache__" not in path.parts)
+    
+    engine_root = root.parent.parent / "engine" / "src" / "spark_engine"
+    if engine_root.exists():
+        paths.extend(path for path in engine_root.rglob("*.py") if "__pycache__" not in path.parts)
+        
+    return sorted(paths)
 
 
 def test_no_model_family_is_named_in_the_runtime() -> None:
     root = Path(next(iter(spark.__path__)))
+    engine_root = root.parent.parent / "engine" / "src" / "spark_engine"
     offenders: list[str] = []
     for path in _sources():
-        relative = path.relative_to(root).as_posix()
+        try:
+            relative = path.relative_to(root).as_posix()
+        except ValueError:
+            relative = path.relative_to(engine_root).as_posix()
         if relative in ALLOWED:
             continue
         for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):

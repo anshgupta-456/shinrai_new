@@ -396,9 +396,7 @@ async def _a_pre_cancelled_request_does_no_work(subject: Subject) -> None:
     if not chunks:
         raise ConformanceViolationError("a cancelled stream ended without a reason")
     if chunks[-1].finish is not FinishReason.CANCELLED:
-        raise ConformanceViolationError(
-            f"a pre-cancelled request finished as {chunks[-1].finish}"
-        )
+        raise ConformanceViolationError(f"a pre-cancelled request finished as {chunks[-1].finish}")
     if sum(int(chunk.tokens) for chunk in chunks) > 0:
         raise ConformanceViolationError("a pre-cancelled request still produced tokens")
 
@@ -486,8 +484,7 @@ async def _stats_track_occupancy(subject: Subject) -> None:
         raise ConformanceViolationError("KV usage fell while a sequence was live")
     if busy.kv_bytes_used > busy.kv_bytes_capacity:
         raise ConformanceViolationError(
-            f"KV usage {int(busy.kv_bytes_used)} exceeds capacity "
-            f"{int(busy.kv_bytes_capacity)}"
+            f"KV usage {int(busy.kv_bytes_used)} exceeds capacity {int(busy.kv_bytes_capacity)}"
         )
     if busy.active_sequences < 1:
         raise ConformanceViolationError("no sequence was counted while one was executing")
@@ -512,6 +509,51 @@ async def _stats_before_load_do_not_raise(subject: Subject) -> None:
         raise ConformanceViolationError("an unloaded runner reports KV in use")
 
 
+async def _cancellation_frees_kv_within_the_bound(subject: Subject) -> None:
+    """A cancelled sequence must release its KV synchronously when asked.
+
+    A runner that relies on garbage collection to free its accounting will report
+    as full while holding no sequences, blocking the queue until the next GC pause.
+    """
+    runner = await subject.build()
+    _unwrap(await runner.load(_profile(subject)), "load")
+    req, ctx = _request(subject)
+
+    stream = runner.execute(req, ctx)
+    await anext(aiter(stream), None)
+
+    ctx.cancel.cancel(CancelReason.CLIENT_GONE)
+    await _drain(stream)
+
+    # Note the usage before release
+    stats_before = await runner.stats()
+    if stats_before.kv_bytes_used == Bytes(0):
+        raise ConformanceViolationError("runner reported 0 KV used while sequence was active")
+
+    await runner.release(_SESSION)
+
+    # Check immediately
+    stats_after = await runner.stats()
+    if stats_after.kv_bytes_used >= stats_before.kv_bytes_used:
+        raise ConformanceViolationError("release did not synchronously free KV")
+
+
+async def _stats_report_bandwidth(subject: Subject) -> None:
+    """The runner must populate bandwidth_bytes_per_step in its stats."""
+    runner = await subject.build()
+    _unwrap(await runner.load(_profile(subject)), "load")
+    req, ctx = _request(subject)
+
+    # Some runners only report bandwidth after doing work
+    stream = runner.execute(req, ctx)
+    await _drain(stream)
+
+    stats = await runner.stats()
+    if stats.bandwidth_bytes_per_step == Bytes(0):
+        raise ConformanceViolationError("runner reported 0 bandwidth after decoding")
+    await runner.release(_SESSION)
+
+
 CHECKS: Final[tuple[Check, ...]] = (
     Check("describe_agrees_with_the_declaration", _describe_agrees_with_the_declaration),
     Check("describe_is_stable", _describe_is_stable),
@@ -524,12 +566,14 @@ CHECKS: Final[tuple[Check, ...]] = (
     Check("output_respects_the_token_ceiling", _output_respects_the_token_ceiling),
     Check("a_one_token_ceiling_finishes_as_length", _a_one_token_ceiling_finishes_as_length),
     Check("cancellation_is_observed_within_the_bound", _cancellation_is_observed_within_the_bound),
+    Check("cancellation_frees_kv_within_the_bound", _cancellation_frees_kv_within_the_bound),
     Check("a_pre_cancelled_request_does_no_work", _a_pre_cancelled_request_does_no_work),
     Check("an_expired_deadline_is_honoured", _an_expired_deadline_is_honoured),
     Check("release_is_idempotent", _release_is_idempotent),
     Check("releasing_an_unknown_session_is_safe", _releasing_an_unknown_session_is_safe),
     Check("stats_track_occupancy", _stats_track_occupancy),
     Check("stats_before_load_do_not_raise", _stats_before_load_do_not_raise),
+    Check("stats_report_bandwidth", _stats_report_bandwidth),
 )
 """Every behaviour the runtime relies on and the Protocol cannot express.
 

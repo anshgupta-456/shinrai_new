@@ -14,7 +14,7 @@ import asyncio
 from collections.abc import AsyncIterator
 
 from spark.common.clock import Clock
-from spark.common.context import Deadline, RequestContext
+from spark.common.context import Deadline
 from spark.common.errors import RequestCancelledError
 from spark.common.ids import ComponentId
 from spark.common.result import Err
@@ -23,7 +23,7 @@ from spark.interfaces.lifecycle import Component
 from spark.interfaces.memory import MemoryBudgetManager
 from spark.interfaces.metrics import MetricsSink
 from spark.interfaces.runner import Chunk, ModelRunner
-from spark.interfaces.scheduler import DispatchBudget, QueuePolicy, Router
+from spark.interfaces.scheduler import DispatchBudget, QueuePolicy, Router, ScheduledRequest
 from spark.observability.logging import get_logger
 from spark.scheduler.dispatch import CompletionRegistry
 
@@ -33,7 +33,7 @@ _log = get_logger("scheduler.loop")
 async def _wrap_stream(
     stream: AsyncIterator[Chunk],
     runner: ModelRunner,
-    ctx: RequestContext,
+    req: ScheduledRequest,
     memory: MemoryBudgetManager,
 ) -> AsyncIterator[Chunk]:
     """Yield chunks from the runner, then clean up runner session and memory.
@@ -41,13 +41,14 @@ async def _wrap_stream(
     Cleanup happens in ``finally`` so it runs on normal exhaustion, on an exception,
     and on generator close (client disconnect).
     """
-    del memory
     try:
         async for chunk in stream:
             yield chunk
     finally:
-        if ctx.session is not None:
-            await runner.release(ctx.session)
+        if req.payload.session is not None:
+            await runner.release(req.payload.session)
+        if req.lease is not None:
+            await memory.release(req.lease, zeroize=True)
 
 
 class SchedulerLoop:
@@ -137,7 +138,7 @@ class SchedulerLoop:
             handle = handle_outcome.value
             try:
                 raw_stream = handle.runner.execute(req.payload, req.ctx)
-                stream = _wrap_stream(raw_stream, handle.runner, req.ctx, self._memory)
+                stream = _wrap_stream(raw_stream, handle.runner, req, self._memory)
                 self._completions.complete(req.ctx.request_id, stream)
             except Exception as exc:
                 self._completions.fail(req.ctx.request_id, exc)

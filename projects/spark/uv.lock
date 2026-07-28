@@ -2,6 +2,12 @@ version = 1
 revision = 3
 requires-python = ">=3.12, <3.14"
 
+[manifest]
+members = [
+    "shinrai-spark",
+    "spark-engine",
+]
+
 [[package]]
 name = "annotated-doc"
 version = "0.0.4"
@@ -638,6 +644,7 @@ dev = [
     { name = "pytest" },
     { name = "pytest-asyncio" },
     { name = "ruff" },
+    { name = "spark-engine" },
     { name = "types-pyyaml" },
 ]
 
@@ -661,8 +668,20 @@ dev = [
     { name = "pytest", specifier = "==9.0.3" },
     { name = "pytest-asyncio", specifier = "==1.4.0" },
     { name = "ruff", specifier = "==0.16.0" },
+    { name = "spark-engine", editable = "engine" },
     { name = "types-pyyaml", specifier = "==6.0.12.20250915" },
 ]
+
+[[package]]
+name = "spark-engine"
+version = "0.1.0"
+source = { editable = "engine" }
+dependencies = [
+    { name = "shinrai-spark" },
+]
+
+[package.metadata]
+requires-dist = [{ name = "shinrai-spark", editable = "." }]
 
 [[package]]
 name = "starlette"

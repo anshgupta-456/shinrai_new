@@ -14,7 +14,7 @@ from enum import IntEnum, StrEnum
 from typing import NewType, Protocol
 
 from spark.common.context import RequestContext, WorkloadClass
-from spark.common.ids import ModelAlias, QueueId, TenantId
+from spark.common.ids import LeaseId, ModelAlias, QueueId, TenantId
 from spark.common.result import Outcome
 from spark.common.units import Bytes, Millis, Tokens
 from spark.interfaces.model_manager import RunnerHandle
@@ -111,6 +111,8 @@ class ScheduledRequest:
     est_output_tokens: Tokens
     cost: Cost
     priority: Priority
+    lease: LeaseId | None = None
+    fence: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
