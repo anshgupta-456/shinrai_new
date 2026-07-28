@@ -153,6 +153,9 @@ nav:
       - pipelines/factory.md
       - pipelines/vision.md
       - pipelines/cad.md
+      - pipelines/engineering-feature-understanding.md
+      - pipelines/engineering-trace-observability.md
+      - pipelines/engineering-orchestration.md
       - pipelines/chat.md
       - pipelines/evaluation.md
   - Services:
@@ -216,4 +219,7 @@ nav:
       - adr/0003-openscad-cad-emit.md
       - adr/0004-hmac-approve-then-send.md
       - adr/0005-edu-corp-namespace-separation.md
+      - adr/0006-engineering-feature-ir.md
+      - adr/0007-engineering-trace-observability.md
+      - adr/0008-dual-reasoning-comparator.md
   - Glossary: glossary.md

@@ -28,12 +28,12 @@ This document describes the **complete** SHINRAI **Files → Ingest → Brain (G
 **Route mounting:** `projects/shinrai/BE/src/app.ts` mounts `ingestRouter()`, `filesRouter()`, and brain proxy routes under `/agent`.
 
 **Related docs:**
-- [Ingest plan (build spec)](../INGEST-PLAN.md) · [GBrain plan](GBRAIN-PLAN.md)
+- [Ingest plan (build spec)](../INGEST-PLAN.md) · [GBrain plan](../GBRAIN-PLAN.md)
 - [Document RAG evolution](../DOCUMENT-RAG-EVOLUTION-PLAN.md)
 - [Design synthesis — TRUST §1.3](../DESIGN-V2-SYNTHESIS.md)
 - Short nav summaries: [ingest.md](ingest.md) · [rag.md](rag.md)
 - Evaluation harness: `evaluation/README.md`
-- Factory sketch/CAD uses a **fork** of doc vision — see [pipelines/factory.md](pipelines/factory.md)
+- Factory sketch/CAD uses a **fork** of doc vision — see [pipelines/factory.md](factory.md)
 
 ---
 
