@@ -18,6 +18,12 @@ async def test_containers_boot_and_report_health() -> None:
     and then hits the liveness and readiness endpoints. It is marked with `@pytest.mark.gpu`
     because the compose file reserves a GPU for the engine.
     """
+    try:
+        # Check if docker is available and unrestricted (DGX restricts direct docker access)
+        subprocess.run(["docker", "compose", "version"], check=True, capture_output=True)
+    except (subprocess.CalledProcessError, FileNotFoundError):
+        pytest.skip("Docker Compose is unavailable or restricted by broker (e.g., gpurun) on this node.")
+        
     # Start the containers
     subprocess.run(
         ["docker", "compose", "-f", str(COMPOSE_FILE), "up", "-d", "--build"],
