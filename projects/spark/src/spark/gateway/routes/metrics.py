@@ -15,7 +15,8 @@ async def metrics(request: Request) -> Response:
     sink = deps.metrics_sink
 
     if hasattr(sink, "render"):
-        return PlainTextResponse(content=sink.render())
+        payload, content_type = sink.render()
+        return Response(content=payload, media_type=content_type)
 
     return PlainTextResponse(
         status_code=501, content="Metrics rendering not supported by current sink"
