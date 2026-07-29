@@ -15,6 +15,8 @@ from __future__ import annotations
 
 import contextlib
 import importlib.abc
+import importlib.machinery
+import importlib.util
 import sys
 import types
 import warnings
@@ -136,32 +138,90 @@ def test_a_probe_with_no_nvml_binding_raises() -> None:
         NvmlDeviceProbe().probe()
 
 
-def test_a_probe_whose_import_warns_raises_rather_than_escaping() -> None:
+@contextlib.contextmanager
+def _importing_pynvml_via(finder: importlib.abc.MetaPathFinder) -> Iterator[None]:
+    """Route ``import pynvml`` through ``finder``, then restore.
+
+    The cached module has to be evicted as well as the finder installed: an entry in
+    ``sys.modules`` short-circuits the import before ``sys.meta_path`` is consulted, and on a
+    host where NVML is installed that is exactly what happens. An earlier version installed
+    only the finder, so on the H200 the real binding was imported straight past it and the
+    test measured something other than what it named.
+    """
+    sys.meta_path.insert(0, finder)
+    previous = sys.modules.pop("pynvml", _MISSING)
+    try:
+        yield
+    finally:
+        sys.meta_path.remove(finder)
+        sys.modules.pop("pynvml", None)
+        if previous is not _MISSING:
+            sys.modules["pynvml"] = previous  # type: ignore[assignment]
+
+
+def test_a_probe_whose_import_warns_then_fails_raises_rather_than_escaping() -> None:
     """The failure found on the H200, reproduced.
 
     The deprecated ``pynvml`` distribution installs a redirector that emits ``FutureWarning``
     on import. Under ``filterwarnings = ["error"]`` that warning is *raised*, and a guard
     catching only ``ImportError`` let it escape as an unhandled ``FutureWarning`` on the boot
     path. Any failure to obtain a binding must be one refusal.
+
+    The stand-in warns *and then fails*, because a finder that only warns does not deny the
+    import — with ``nvidia-ml-py`` present the real module is found immediately afterwards and
+    the probe never reaches the path this test is named for.
     """
 
-    class _WarnOnImport(importlib.abc.MetaPathFinder):
+    class _WarnThenFail(importlib.abc.MetaPathFinder):
         def find_spec(self, name: str, _path: object, _target: object = None) -> None:
-            if name == "pynvml":
-                warnings.warn("deprecated shim", FutureWarning, stacklevel=2)
+            if name != "pynvml":
+                return None
+            warnings.warn("deprecated shim", FutureWarning, stacklevel=2)
+            raise ImportError(name)
 
-    finder = _WarnOnImport()
-    sys.meta_path.insert(0, finder)
-    previous = sys.modules.pop("pynvml", _MISSING)
-    try:
-        with warnings.catch_warnings():
-            warnings.simplefilter("error", FutureWarning)
-            with pytest.raises(DeviceProbeError, match="no usable NVML binding"):
-                NvmlDeviceProbe().probe()
-    finally:
-        sys.meta_path.remove(finder)
-        if previous is not _MISSING:
-            sys.modules["pynvml"] = previous  # type: ignore[assignment]
+    with (
+        _importing_pynvml_via(_WarnThenFail()),
+        warnings.catch_warnings(),
+    ):
+        warnings.simplefilter("error", FutureWarning)
+        with pytest.raises(DeviceProbeError, match="no usable NVML binding"):
+            NvmlDeviceProbe().probe()
+
+
+def test_a_warning_on_a_successful_import_does_not_escape_either() -> None:
+    """The other half of the same defect, which the escaping-warning test cannot see.
+
+    When the shim warns and the import then *succeeds*, the warning must still not reach the
+    caller — under ``filterwarnings = ["error"]`` it would abort a boot that had in fact
+    obtained a working binding. Reaching ``nvmlInit`` at all is the assertion; the refusal it
+    produces here just proves the probe got that far.
+    """
+
+    class _WarnThenProvide(importlib.abc.MetaPathFinder, importlib.abc.Loader):
+        def find_spec(
+            self, name: str, _path: object, _target: object = None
+        ) -> importlib.machinery.ModuleSpec | None:
+            if name != "pynvml":
+                return None
+            warnings.warn("deprecated shim", FutureWarning, stacklevel=2)
+            return importlib.util.spec_from_loader(name, self)
+
+        def create_module(self, spec: importlib.machinery.ModuleSpec) -> types.ModuleType | None:
+            return None
+
+        def exec_module(self, module: types.ModuleType) -> None:
+            def boom(*_args: Any, **_kwargs: Any) -> Any:
+                raise RuntimeError("NVML: no device")
+
+            module.nvmlInit = boom  # type: ignore[attr-defined]
+
+    with (
+        _importing_pynvml_via(_WarnThenProvide()),
+        warnings.catch_warnings(),
+    ):
+        warnings.simplefilter("error", FutureWarning)
+        with pytest.raises(DeviceProbeError, match="nvmlInit failed"):
+            NvmlDeviceProbe().probe()
 
 
 def test_a_probe_whose_nvml_fails_raises_rather_than_inventing_a_device() -> None:
