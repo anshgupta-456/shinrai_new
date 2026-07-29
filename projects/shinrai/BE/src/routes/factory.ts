@@ -156,6 +156,16 @@ export function factoryRouter(): Router {
         await proxyGet(req, res, "/corpus", "application/json", tenantOf(res), FACTORY_READ_TIMEOUT_MS);
     });
 
+    // Corpus-wide capability + root-cause aggregation (ADR-0008). Read-only;
+    // tenant-scoped upstream so a foreign job is never counted.
+    router.get("/factory/corpus/capability", requireAuth, async (req, res) => {
+        if (!requireFactoryProduct(req, res)) return;
+        await proxyGet(
+            req, res, "/corpus/capability",
+            "application/json", tenantOf(res), FACTORY_READ_TIMEOUT_MS,
+        );
+    });
+
     router.get("/factory/corpus/:slug/source", requireAuth, async (req, res) => {
         if (!requireFactoryProduct(req, res)) return;
         const slug = validCorpusSlug(req, res);
@@ -445,6 +455,113 @@ export function factoryRouter(): Router {
         const jobId = validJobId(req, res);
         if (!jobId) return;
         await proxyGet(req, res, `/jobs/${jobId}/audit`, "application/json", tenantOf(res), FACTORY_READ_TIMEOUT_MS);
+    });
+
+    // ── Engineering Trace (ADR-0007) ─────────────────────────────────────────
+    // Read-only observability. Same tenant wall as every other factory read: the
+    // sidecar re-checks X-Shinrai-Tenant, so a foreign tenant gets 404 upstream.
+    router.get("/factory/jobs/:id/trace", requireAuth, async (req, res) => {
+        if (!requireFactoryProduct(req, res)) return;
+        const jobId = validJobId(req, res);
+        if (!jobId) return;
+        const verbosity = req.query.verbosity === "full" ? "full" : "summary";
+        await proxyGet(
+            req, res, `/jobs/${jobId}/trace?verbosity=${verbosity}`,
+            "application/json", tenantOf(res), FACTORY_READ_TIMEOUT_MS,
+        );
+    });
+
+    router.get("/factory/jobs/:id/trace/report", requireAuth, async (req, res) => {
+        if (!requireFactoryProduct(req, res)) return;
+        const jobId = validJobId(req, res);
+        if (!jobId) return;
+        const refresh = req.query.refresh === "1" ? "?refresh=1" : "";
+        await proxyGet(
+            req, res, `/jobs/${jobId}/trace/report${refresh}`,
+            "application/json", tenantOf(res), FACTORY_READ_TIMEOUT_MS,
+        );
+    });
+
+    router.get("/factory/jobs/:id/trace/ir/:version", requireAuth, async (req, res) => {
+        if (!requireFactoryProduct(req, res)) return;
+        const jobId = validJobId(req, res);
+        if (!jobId) return;
+        const version = Number.parseInt(String(req.params.version), 10);
+        if (!Number.isInteger(version) || version < 1 || version > 999) {
+            res.status(400).json({ error: "invalid ir version" });
+            return;
+        }
+        await proxyGet(
+            req, res, `/jobs/${jobId}/trace/ir/${version}`,
+            "application/json", tenantOf(res), FACTORY_READ_TIMEOUT_MS,
+        );
+    });
+
+    router.get("/factory/jobs/:id/trace/rerun-plan", requireAuth, async (req, res) => {
+        if (!requireFactoryProduct(req, res)) return;
+        const jobId = validJobId(req, res);
+        if (!jobId) return;
+        // Stage ids are a closed vocabulary upstream; keep the proxied value to a
+        // safe shape so nothing arbitrary reaches the sidecar's query string.
+        const stage = String(req.query.stage || "");
+        if (!/^[a-z_]{1,40}$/.test(stage)) {
+            res.status(400).json({ error: "invalid stage" });
+            return;
+        }
+        await proxyGet(
+            req, res, `/jobs/${jobId}/trace/rerun-plan?stage=${stage}`,
+            "application/json", tenantOf(res), FACTORY_READ_TIMEOUT_MS,
+        );
+    });
+
+    // ADR-0008 dual path: Expected Understanding, Comparator, Coverage,
+    // capability samples and Information Loss. Read-only like the trace routes.
+    router.get("/factory/jobs/:id/dual-path", requireAuth, async (req, res) => {
+        if (!requireFactoryProduct(req, res)) return;
+        const jobId = validJobId(req, res);
+        if (!jobId) return;
+        await proxyGet(
+            req, res, `/jobs/${jobId}/dual-path`,
+            "application/json", tenantOf(res), FACTORY_READ_TIMEOUT_MS,
+        );
+    });
+
+    // ADR-0009 Engineering Review: the post-processing engineering auditor.
+    // Read-only like the trace and dual-path routes it sits beside.
+    router.get("/factory/jobs/:id/review", requireAuth, async (req, res) => {
+        if (!requireFactoryProduct(req, res)) return;
+        const jobId = validJobId(req, res);
+        if (!jobId) return;
+        const refresh = req.query.refresh === "1" ? "?refresh=1" : "";
+        await proxyGet(
+            req, res, `/jobs/${jobId}/review${refresh}`,
+            "application/json", tenantOf(res), FACTORY_READ_TIMEOUT_MS,
+        );
+    });
+
+    router.get("/factory/corpus/review", requireAuth, async (req, res) => {
+        if (!requireFactoryProduct(req, res)) return;
+        // Filters are a closed set upstream; keep every proxied value to a safe
+        // shape so nothing arbitrary reaches the sidecar's query string.
+        const allowed = [
+            "drawing_type", "difficulty", "failure_category", "pipeline_sha", "part_family",
+        ] as const;
+        const params = new URLSearchParams();
+        for (const key of allowed) {
+            const raw = req.query[key];
+            if (raw === undefined) continue;
+            const value = String(raw);
+            if (!/^[A-Za-z0-9 _.-]{1,64}$/.test(value)) {
+                res.status(400).json({ error: `invalid ${key}` });
+                return;
+            }
+            params.set(key, value);
+        }
+        const query = params.toString();
+        await proxyGet(
+            req, res, `/corpus/review${query ? `?${query}` : ""}`,
+            "application/json", tenantOf(res), FACTORY_READ_TIMEOUT_MS,
+        );
     });
 
     router.get("/factory/jobs/:id/scad", requireAuth, async (req, res) => {

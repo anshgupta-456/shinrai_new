@@ -63,6 +63,43 @@ _BUSINESS_FORM_RE = re.compile(
     re.IGNORECASE,
 )
 
+# Manufacturing metadata read from OCR/title-block text — advisory (populates the
+# typed manufacturing block + carried semantic dimensions), never geometry.
+_RE_THREAD = re.compile(r"(?<![A-Za-z0-9])M(\d{1,3})(?:\s*[×xX]\s*(\d+(?:\.\d+)?))?(?![A-Za-z0-9])")
+_RE_ANGLE = re.compile(r"(\d+(?:\.\d+)?)\s*[°˚]")
+_RE_FINISH = re.compile(r"\b(?:Ra|Rz|Ry)\s*\d+(?:\.\d+)?", re.IGNORECASE)
+_RE_HEAT = re.compile(r"(?:HRC\s*\d+(?:\s*[-〜~]\s*\d+)?|熱処理[^\n]{0,20}|焼入れ|焼鈍|浸炭|窒化)")
+
+
+def parse_ocr_manufacturing(text: str) -> dict[str, Any]:
+    """Read thread specs, angles, surface finish and heat treatment from OCR text.
+
+    All advisory: threads/finish/heat land in the manufacturing block; angles
+    become carried semantic dimensions. Nothing here fabricates geometry.
+    """
+    blob = re.sub(r"(\d),(\d)", r"\1.\2", text or "")
+    threads: list[str] = []
+    for m in _RE_THREAD.finditer(blob):
+        spec = f"M{m.group(1)}" + (f"x{m.group(2)}" if m.group(2) else "")
+        if spec not in threads:
+            threads.append(spec)
+    angles: list[float] = []
+    for m in _RE_ANGLE.finditer(blob):
+        try:
+            v = float(m.group(1))
+        except ValueError:
+            continue
+        if 0 < v < 360 and v not in angles:
+            angles.append(v)
+    finish_m = _RE_FINISH.search(blob)
+    heat_m = _RE_HEAT.search(blob)
+    return {
+        "thread_specs": threads,
+        "angles": angles,
+        "surface_finish": finish_m.group(0).replace(" ", "") if finish_m else None,
+        "heat_treatment": heat_m.group(0).strip() if heat_m else None,
+    }
+
 
 @dataclass
 class OcrDimension:
@@ -472,4 +509,29 @@ def merge_sketch_ir(vision_data: dict[str, Any], ingest_payload: dict[str, Any])
             doc_md = ingest_meta.get("doc_markdown")
             if isinstance(doc_md, dict):
                 merged["metadata"]["doc_markdown"] = doc_md
+
+    # Advisory manufacturing metadata + angle semantic dims from OCR (never geometry).
+    mfg_ocr = parse_ocr_manufacturing(text)
+    mfg = merged.get("manufacturing") if isinstance(merged.get("manufacturing"), dict) else {}
+    if mfg_ocr["thread_specs"]:
+        existing = list(mfg.get("thread_specs") or [])
+        for t in mfg_ocr["thread_specs"]:
+            if t not in existing:
+                existing.append(t)
+        mfg["thread_specs"] = existing
+    if mfg_ocr["surface_finish"] and not mfg.get("surface_finish"):
+        mfg["surface_finish"] = mfg_ocr["surface_finish"]
+    if mfg_ocr["heat_treatment"] and not mfg.get("heat_treatment"):
+        mfg["heat_treatment"] = mfg_ocr["heat_treatment"]
+    if mfg:
+        merged["manufacturing"] = mfg
+    if mfg_ocr["angles"]:
+        dims = list(merged.get("dimensions") or [])
+        existing_ids = {str(d.get("id")) for d in dims if isinstance(d, dict)}
+        for i, a in enumerate(mfg_ocr["angles"]):
+            did = f"ocr_angle{i + 1}"
+            if did not in existing_ids:
+                dims.append({"type": "dimension", "dim_type": "angular", "id": did,
+                             "value": a, "target": "", "source": "ocr"})
+        merged["dimensions"] = dims
     return merged

@@ -20,6 +20,53 @@ def _fmt_num(value: float) -> str:
     return repr(float(value))
 
 
+def _emit_semantic_features(lines: list[str], model, pcx: str, pcy: str, ehn: str) -> None:
+    """Append fail-soft CadQuery ops for realized engineering features on the top
+    face. Positions are relative to the extruded profile centre (pcx/pcy). Each op
+    is wrapped in try/except so one un-applicable feature never breaks the solid."""
+    for sf in model.semantic_features:
+        if not getattr(sf, "realized", False):
+            continue
+        p = sf.params
+        cx = f"{_fmt_num(sf.cx)} - ({pcx})"
+        cy = f"{_fmt_num(sf.cy)} - ({pcy})"
+        ft = sf.feature_type
+        op: str | None = None
+        try:
+            if ft == "counterbore":
+                op = (
+                    f"part.faces('>Z').workplane().center({cx}, {cy}).cboreHole("
+                    f"{_fmt_num(float(p['thru_dia']))}, {_fmt_num(float(p['cbore_dia']))}, "
+                    f"{_fmt_num(float(p['cbore_depth']))})"
+                )
+            elif ft == "countersink":
+                op = (
+                    f"part.faces('>Z').workplane().center({cx}, {cy}).cskHole("
+                    f"{_fmt_num(float(p['thru_dia']))}, {_fmt_num(float(p['csk_dia']))}, "
+                    f"{_fmt_num(float(p.get('csk_angle', 82)))})"
+                )
+            elif ft in ("slot", "obround"):
+                op = (
+                    f"part.faces('>Z').workplane().center({cx}, {cy}).slot2D("
+                    f"{_fmt_num(float(p['length']))}, {_fmt_num(float(p['width']))}, "
+                    f"{_fmt_num(float(p.get('angle', 0)))}).cutThruAll()"
+                )
+            elif ft == "pocket":
+                op = (
+                    f"part.faces('>Z').workplane().center({cx}, {cy}).rect("
+                    f"{_fmt_num(float(p['width']))}, {_fmt_num(float(p['height']))})"
+                    f".cutBlind(-{_fmt_num(float(p['depth']))})"
+                )
+        except (KeyError, TypeError, ValueError):
+            op = None
+        if op is None:
+            continue
+        lines.append(f"    try:  # feature {sf.id} ({ft})")
+        lines.append(f"        part = {op}")
+        lines.append("    except Exception:")
+        lines.append("        pass")
+
+
 def emit_cadquery(ir: SketchIR) -> str:
     """Generate parametric CadQuery Python source from SketchIR."""
     model = resolve(ir)
@@ -210,6 +257,11 @@ def emit_cadquery(ir: SketchIR) -> str:
                 f"    part = part.faces('>Z').workplane().center({cxn} + {cwn} / 2 - ({pcx}), "
                 f"{cyn} + {chn} / 2 - ({pcy})).rect({cwn}, {chn}).cutBlind(-{ehn})"
             )
+        # Realized engineering features (counterbore/countersink/slot/obround/pocket).
+        # Each is fail-soft in the generated script: a feature that cannot be applied
+        # (e.g. bigger than the plate) is skipped rather than failing the whole solid;
+        # verify.py still flags any feature that did not make it into geometry.
+        _emit_semantic_features(lines, model, pcx, pcy, ehn)
         lines.append("    return part")
 
     lines.append("    raise RuntimeError('no extrude or revolve op in SketchIR')")

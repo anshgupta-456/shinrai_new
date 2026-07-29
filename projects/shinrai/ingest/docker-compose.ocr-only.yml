@@ -15,15 +15,36 @@ services:
     ports:
       - "127.0.0.1:8829:8829"
     environment:
-      # English corporate eval: load ONE model (~1.5 GB), not JA+EN (~3 GB).
-      SHINRAI_OCR_LANGS: "en"
-      SHINRAI_OCR_WARMUP: "en"
-      # 1920 is enough for 150-dpi A4 scans; lowers peak RAM vs 2880.
-      SHINRAI_OCR_DET_LIMIT: "1920"
+      # JA drawing corpus: load ONE model (~1.5 GB), not JA+EN (~3 GB).
+      # NOTE the value is Paddle's own code "japan", NOT the ISO "jpn"/"ja".
+      # The allowlist is checked AFTER formatting.normalize_language(), and
+      # LiteParse sends language="ja" -> "japan"; "jpn" here 400s every page.
+      SHINRAI_OCR_LANGS: "japan"
+      SHINRAI_OCR_WARMUP: "japan"
+      # G0 B1: the 960 default near-zeroes dense JP recall (0.058 vs 0.883), so
+      # this must stay high. 2880 is the validated JA setting and is what a
+      # normal box should run.
+      #
+      # 2048 HERE ONLY because this 8 GB laptop cannot carry 2880: measured peak
+      # was 2.956 GiB against a 3 GiB limit on a complex-tier drawing, inside a
+      # 3.73 GiB Docker VM shared with everything else. The container was being
+      # SIGTERMed mid-request (RestartCount 3+, OOMKilled=false, exit 0), which
+      # ingest reports as "error sending request" and the trace attributes as an
+      # infrastructure block on Drawing Understanding — i.e. it silently ate ~40%
+      # of a corpus batch. Detector cost scales ~with the square of the side, so
+      # 2048 is roughly half the peak (~1.5 GiB) and still 2x the harmful 960.
+      # RESTORE 2880 on a host with a >=6 GiB Docker VM.
+      SHINRAI_OCR_DET_LIMIT: "2048"
     deploy:
       resources:
         limits:
-          memory: 4G
+          # MUST stay under the Docker VM's own total (`docker info` MemTotal —
+          # 3.73 GiB on an 8 GB Windows box). A limit ABOVE it is worse than no
+          # limit: the container can never hit its own cgroup ceiling, so memory
+          # pressure lands on the VM instead and Docker SIGTERMs the container
+          # mid-request — observed as RestartCount>0 with OOMKilled=false and
+          # exit 0, surfacing to ingest as "error sending request".
+          memory: 3G
         reservations:
-          memory: 2G
+          memory: 1G
     restart: unless-stopped

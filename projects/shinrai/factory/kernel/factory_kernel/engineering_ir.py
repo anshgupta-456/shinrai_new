@@ -39,9 +39,10 @@ JOB_VALIDATED = "validated"
 # same philosophy as the hitl_metrics cost model — tunable, never silently wrong).
 _SOURCE_CONFIDENCE = {"ocr": 0.9, "vlm": 0.6, "merge": 0.35, "cv": 0.5}
 
-_COLLECTIONS = ("entities", "features", "dimensions", "ops")
+_COLLECTIONS = ("entities", "features", "dimensions", "relationships", "ops")
 _COLLECTION_PREFIX = {"entities": "entity", "features": "feature",
-                      "dimensions": "dimension", "ops": "op"}
+                      "dimensions": "dimension", "relationships": "relationship",
+                      "ops": "op"}
 
 
 def _now() -> str:
@@ -91,18 +92,32 @@ def build_envelope(
             if not isinstance(item, dict):
                 continue
             key = _element_key(collection, item, index)
-            source = _infer_source(collection, item, metadata)
-            etype = str(item.get("kind") or item.get("type") or collection[:-1])
+            # Prefer provenance the detector reported on the element itself
+            # (SemanticFeature/SemanticDimension carry source/confidence/bbox and
+            # feature↔dimension/OCR links); fall back to the merge-convention
+            # inference for the legacy hole/rect/linear items that don't.
+            explicit_source = item.get("source")
+            source = str(explicit_source) if explicit_source else _infer_source(collection, item, metadata)
+            conf = item.get("confidence")
+            confidence = float(conf) if isinstance(conf, (int, float)) else _SOURCE_CONFIDENCE.get(source, 0.5)
+            bbox = item.get("bbox")
+            location = list(bbox) if isinstance(bbox, (list, tuple)) and bbox else None
+            etype = str(
+                item.get("feature_type") or item.get("dim_type")
+                or item.get("kind") or item.get("type") or collection[:-1]
+            )
             elements[key] = {
                 "id": key,
                 "type": etype,
                 "collection": collection,
                 "status": PROPOSED,
                 "source": source,
-                "confidence": _SOURCE_CONFIDENCE.get(source, 0.5),
-                "page": metadata.get("source_page") or 1,
-                "location": None,          # bbox arrives from deterministic extractors only
-                "reasoning": None,
+                "confidence": confidence,
+                "page": item.get("page") or metadata.get("source_page") or 1,
+                "location": location,      # bbox from the detector when present, else None
+                "linked_dimensions": list(item.get("linked_dimensions") or []),
+                "linked_ocr": list(item.get("linked_ocr") or []),
+                "reasoning": item.get("reasoning"),
                 "created_by": creator,
                 "modified_by": None,
                 "history": [{
@@ -111,12 +126,23 @@ def build_envelope(
                 }],
             }
 
+    # Prefer the typed manufacturing block (promoted out of loose metadata); fall
+    # back to metadata for backward compatibility with pre-manufacturing IRs.
+    mfg = ir.get("manufacturing") if isinstance(ir.get("manufacturing"), dict) else {}
     document = {
-        "material": metadata.get("material"),
+        "material": mfg.get("material") or metadata.get("material"),
         "thickness_mm": metadata.get("sheet_thickness_mm") or metadata.get("thickness_mm"),
-        "part_name": metadata.get("part_name"),
-        "drawing_number": metadata.get("drawing_number"),
+        "part_name": mfg.get("part_name") or metadata.get("part_name"),
+        "part_number": mfg.get("part_number") or metadata.get("part_number"),
+        "drawing_number": mfg.get("drawing_number") or metadata.get("drawing_number"),
+        "revision": mfg.get("revision") or metadata.get("revision"),
         "quantity": metadata.get("quantity"),
+        "surface_finish": mfg.get("surface_finish") or metadata.get("surface_finish"),
+        "tolerance": mfg.get("tolerance") or metadata.get("tolerance"),
+        "heat_treatment": mfg.get("heat_treatment") or metadata.get("heat_treatment"),
+        "thread_specs": list(mfg.get("thread_specs") or []),
+        "gdt": list(mfg.get("gdt") or []),
+        "general_notes": list(mfg.get("general_notes") or []),
         "notes": metadata.get("notes"),
         "ocr_text": metadata.get("ocr_text"),
         "ocr_lane": metadata.get("doc_markdown_lane"),
@@ -219,16 +245,22 @@ def add_element(
     items.append(item)
     key = _element_key(collection, item, len(items) - 1)
     ts = _now()
+    _bbox = item.get("bbox")
     envelope["elements"][key] = {
         "id": key,
-        "type": str(item.get("kind") or item.get("type") or collection[:-1]),
+        "type": str(
+            item.get("feature_type") or item.get("dim_type")
+            or item.get("kind") or item.get("type") or collection[:-1]
+        ),
         "collection": collection,
         "status": ADDED,
         "source": "operator",
         "confidence": 1.0,
         "page": None,
-        "location": None,
-        "reasoning": None,
+        "location": list(_bbox) if isinstance(_bbox, (list, tuple)) and _bbox else None,
+        "linked_dimensions": list(item.get("linked_dimensions") or []),
+        "linked_ocr": list(item.get("linked_ocr") or []),
+        "reasoning": item.get("reasoning"),
         "created_by": actor,
         "modified_by": None,
         "history": [{"ts": ts, "actor": actor, "action": ADDED, "value": copy.deepcopy(item)}],

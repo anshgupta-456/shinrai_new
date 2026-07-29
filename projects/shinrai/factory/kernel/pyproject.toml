@@ -22,7 +22,8 @@ dev = [
 ]
 
 [tool.setuptools]
-packages = ["factory_kernel"]
+# Explicit list, so a new SUBPACKAGE must be named here or it ships missing.
+packages = ["factory_kernel", "factory_kernel.engineering_review"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

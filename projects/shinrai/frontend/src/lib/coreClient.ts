@@ -992,15 +992,59 @@ export type FactoryElementStatus = "proposed" | "verified" | "modified" | "rejec
 export type FactoryElement = {
     id: string;
     type: string;
-    collection: "entities" | "features" | "dimensions" | "ops";
+    collection: "entities" | "features" | "dimensions" | "relationships" | "ops";
     status: FactoryElementStatus;
     source: string;
     confidence: number;
     page?: number | null;
+    /** bbox [x0,y0,x1,y1], page-normalized 0..1, when the detector reported one (else null). */
+    location?: number[] | null;
+    /** ids of dimensions bound to this feature (EngineeringIR v2 links). */
+    linked_dimensions?: string[];
+    /** OCR snippets supporting this feature (EngineeringIR v2 links). */
+    linked_ocr?: string[];
     reasoning?: string | null;
     created_by?: string;
     modified_by?: string | null;
     history: Array<{ ts: string; actor: string; action: string; value?: Record<string, unknown> | null }>;
+};
+
+/** Loose backing SketchIR feature (envelope.sketch_ir.features[i]) — `params`
+ *  carries the semantic manufacturing detail (cbore_dia/cbore_depth, chamfer
+ *  distance/angle, thread spec/pitch/depth, slot length/width, …). */
+export type FactorySketchFeature = {
+    kind?: string;
+    id?: string;
+    feature_type?: string;
+    center?: number[];
+    params?: Record<string, unknown>;
+    bbox?: number[] | null;
+    confidence?: number;
+    status?: string;
+    linked_dimensions?: string[];
+    linked_ocr?: string[];
+    [key: string]: unknown;
+};
+
+/** EngineeringIR v2 document / manufacturing block (all keys optional). */
+export type FactoryDocument = {
+    material?: string | null;
+    thickness_mm?: number | string | null;
+    part_name?: string | null;
+    part_number?: string | null;
+    drawing_number?: string | null;
+    revision?: string | null;
+    quantity?: number | string | null;
+    surface_finish?: string | null;
+    tolerance?: string | null;
+    heat_treatment?: string | null;
+    thread_specs?: string[];
+    gdt?: string[];
+    general_notes?: string[];
+    notes?: string | null;
+    ocr_text?: string | null;
+    ocr_lane?: string | null;
+    [key: string]: unknown;
 };
 
 export type FactoryEngineeringIr = {
@@ -1009,7 +1053,7 @@ export type FactoryEngineeringIr = {
     created_by: string;
     sketch_ir: Record<string, unknown>;
     elements: Record<string, FactoryElement>;
-    document: Record<string, unknown>;
+    document: FactoryDocument;
     validation: {
         state: "extracted" | "in_review" | "validated";
         validated_by?: string | null;
@@ -1026,6 +1070,191 @@ export type FactoryElementActionResult = {
 export async function fetchFactoryEngineeringIr(opts: ApiOptions, jobId: string): Promise<FactoryEngineeringIr> {
     const res = await factoryFetch(opts, `/jobs/${jobId}/engineering-ir`);
     const body = await readFactoryJson<FactoryEngineeringIr>(res);
+    if (!res.ok) throw body;
+    return body;
+}
+
+/* ── Engineering Trace (ADR-0007) ─────────────────────────────────────────────
+ * Stage-attributable observability. Read-only: the trace never feeds a gate. */
+
+export type FactoryTraceStatus = "pass" | "degraded" | "fail" | "skipped" | "blocked";
+
+export type FactoryTraceDelta = {
+    added: Array<{ key: string; collection: string; id: string; type: string }>;
+    removed: Array<{ key: string; collection: string; id: string; type: string }>;
+    modified: Array<{ key: string; path: string; before: unknown; after: unknown }>;
+    counts_before: Record<string, number>;
+    counts_after: Record<string, number>;
+};
+
+export type FactoryTraceStage = {
+    stage: string;
+    attempt: number;
+    status: FactoryTraceStatus;
+    actor: string;
+    started_at: string;
+    ended_at: string | null;
+    duration_ms: number;
+    input: { refs: string[]; summary: Record<string, unknown> };
+    output: { refs: string[]; summary: Record<string, unknown> };
+    understanding: Record<string, unknown>;
+    confidence: number | null;
+    /** How the confidence was derived. Never empty when confidence is set. */
+    confidence_basis: string;
+    reasoning: Array<{ kind: string; text_en: string; text_ja: string }>;
+    assumptions: Array<{
+        code: string; statement_en: string; statement_ja: string;
+        basis: string; impact: string; reversible: boolean;
+    }>;
+    uncertainties: Array<{
+        code: string; statement_en: string; statement_ja: string;
+        affected: string[]; resolution: string;
+    }>;
+    warnings: Array<{ code: string; severity: string; message_en: string; message_ja: string }>;
+    ir_delta: FactoryTraceDelta | null;
+    ir_version_before: number | null;
+    ir_version_after: number | null;
+    evidence: Array<{ kind: string; page: number | null; bbox: number[] | null; text: string; ref: string }>;
+    model: {
+        backend: string; model_id: string; url: string; prompt_version: string;
+        tokens_in: number | null; tokens_out: number | null; latency_ms: number | null;
+    } | null;
+    next_action: string;
+    error: string | null;
+};
+
+export type FactoryTraceLadderRow = {
+    stage: string;
+    name_en: string;
+    name_ja: string;
+    status: FactoryTraceStatus;
+    attempt: number;
+    attempts: number;
+    confidence: number | null;
+    confidence_basis: string;
+    duration_ms: number;
+    delta: string | null;
+    ir_version_after: number | null;
+    warnings: string[];
+};
+
+/** Why a stage went wrong. Only `engineering` findings can be a root cause —
+ *  a downed sidecar is reported, never blamed. */
+export type FactoryTraceFaultClass = "engineering" | "infrastructure" | "cascade";
+
+export type FactoryTraceFinding = {
+    stage: string;
+    question: string;
+    code: string;
+    severity: string;
+    verdict: "CONFIRMED" | "PLAUSIBLE";
+    fault_class: FactoryTraceFaultClass;
+    statement_en: string;
+    statement_ja: string;
+    evidence: Array<{ kind: string; page: number | null; bbox: number[] | null; text: string; ref: string }>;
+    confidence: number | null;
+};
+
+export type FactoryTraceReport = {
+    stage_verdicts: Record<string, FactoryTraceStatus>;
+    findings: FactoryTraceFinding[];
+    earliest_root_cause: string | null;
+    root_cause_finding: FactoryTraceFinding | null;
+    /** Set when a dependency outage stopped the run before any engineering
+     *  judgement could be made fairly. Mutually exclusive with a root cause. */
+    blocked_by_infrastructure: string | null;
+    infrastructure_faults: FactoryTraceFinding[];
+    overall_en: string;
+    overall_ja: string;
+    recommended_action: {
+        stage: string | null; action: string; rationale_en: string; rationale_ja: string;
+    };
+    reviewed_at: string;
+};
+
+export type FactoryTrace = {
+    schema_version: string;
+    trace_id: string;
+    job_id: string;
+    pipeline_sha: string | null;
+    input_fingerprint: string;
+    started_at: string;
+    ended_at: string | null;
+    stages: FactoryTraceStage[];
+    ir_versions: Array<{
+        version: number; stage: string; attempt: number; sha256: string; path: string; created_at: string;
+    }>;
+    report: FactoryTraceReport | null;
+    ladder: FactoryTraceLadderRow[];
+    total_duration_ms: number;
+};
+
+export type FactoryTraceIrVersion = {
+    version: number;
+    stage: string;
+    attempt: number;
+    sha256: string;
+    created_at: string;
+    ir: Record<string, unknown>;
+    delta: FactoryTraceDelta | null;
+};
+
+export type FactoryTraceRerunPlan = {
+    job_id: string;
+    stage: string;
+    plan: { rerun: string[]; replayed: string[]; skipped: string[] };
+    requires: string[];
+    produces: string[];
+    uses_model: boolean;
+    fused_with: string[];
+    estimated_saved_ms: number;
+};
+
+export async function fetchFactoryTrace(
+    opts: ApiOptions,
+    jobId: string,
+    verbosity: "summary" | "full" = "summary",
+): Promise<FactoryTrace> {
+    const res = await factoryFetch(opts, `/jobs/${jobId}/trace?verbosity=${verbosity}`);
+    const body = await readFactoryJson<FactoryTrace>(res);
+    if (!res.ok) throw body;
+    return body;
+}
+
+export async function fetchFactoryTraceReport(
+    opts: ApiOptions,
+    jobId: string,
+    refresh = false,
+): Promise<{ job_id: string; report: FactoryTraceReport; ladder: FactoryTraceLadderRow[] }> {
+    const res = await factoryFetch(opts, `/jobs/${jobId}/trace/report${refresh ? "?refresh=1" : ""}`);
+    const body = await readFactoryJson<{
+        job_id: string; report: FactoryTraceReport; ladder: FactoryTraceLadderRow[];
+    }>(res);
+    if (!res.ok) throw body;
+    return body;
+}
+
+export async function fetchFactoryTraceIrVersion(
+    opts: ApiOptions,
+    jobId: string,
+    version: number,
+): Promise<FactoryTraceIrVersion> {
+    const res = await factoryFetch(opts, `/jobs/${jobId}/trace/ir/${version}`);
+    const body = await readFactoryJson<FactoryTraceIrVersion>(res);
+    if (!res.ok) throw body;
+    return body;
+}
+
+export async function fetchFactoryTraceRerunPlan(
+    opts: ApiOptions,
+    jobId: string,
+    stage: string,
+): Promise<FactoryTraceRerunPlan> {
+    const res = await factoryFetch(
+        opts,
+        `/jobs/${jobId}/trace/rerun-plan?stage=${encodeURIComponent(stage)}`,
+    );
+    const body = await readFactoryJson<FactoryTraceRerunPlan>(res);
     if (!res.ok) throw body;
     return body;
 }

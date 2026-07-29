@@ -9102,4 +9102,300 @@ button {
       transform: translateY(0);
     }
   }
+
+  /* ── Engineering Trace debug cockpit (ADR-0007) ─────────────────────────── */
+  /* A developer surface: professional density, no onboarding chrome. Tone
+     classes are the only colour vocabulary, so status reads identically in the
+     ladder, the detail pane, the diff and the report. */
+
+  .trace-tone-ok { color: var(--color-success); }
+  .trace-tone-warn { color: #B45309; }
+  .trace-tone-bad { color: var(--color-danger); }
+  .trace-tone-muted { color: var(--color-muted); }
+
+  :root[data-theme="dark"] .trace-tone-warn,
+  .dark .trace-tone-warn { color: #FBBF24; }
+
+  .trace-page {
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+    padding: 0.75rem 1rem 2rem;
+  }
+
+  .trace-back {
+    align-self: flex-start;
+    font-size: 0.8125rem;
+    color: var(--color-muted);
+  }
+
+  .trace-back:hover { color: var(--accent); }
+
+  .trace-cockpit {
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+  }
+
+  .trace-header { padding: 0.875rem 1rem; }
+
+  .trace-header-meta {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 1rem;
+    flex-wrap: wrap;
+  }
+
+  .trace-title { font-size: 0.95rem; font-weight: 600; }
+
+  .trace-header-facts { font-size: 0.75rem; color: var(--color-muted); }
+
+  .trace-rootcause {
+    margin-top: 0.625rem;
+    display: flex;
+    align-items: baseline;
+    gap: 0.5rem;
+    flex-wrap: wrap;
+    font-size: 0.8125rem;
+    line-height: 1.5;
+  }
+
+  .trace-rootcause-label { font-weight: 600; white-space: nowrap; }
+  .trace-rootcause-stage { font-weight: 600; }
+  .trace-rootcause-detail { color: var(--color-muted); flex: 1 1 20rem; min-width: 0; }
+  .trace-rerun-btn { white-space: nowrap; }
+
+  .trace-rerun-plan { padding: 0.75rem 1rem; font-size: 0.8125rem; }
+
+  .trace-rerun-plan-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+  }
+
+  .trace-rerun-lists {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
+    gap: 0.5rem 1rem;
+    margin: 0.5rem 0;
+  }
+
+  .trace-rerun-lists dt { font-weight: 600; font-size: 0.75rem; }
+  .trace-rerun-lists dd { color: var(--color-muted); word-break: break-word; }
+  .trace-rerun-note { color: var(--color-muted); font-size: 0.75rem; }
+
+  .trace-body {
+    display: grid;
+    grid-template-columns: minmax(16rem, 22rem) minmax(0, 1.4fr) minmax(0, 1fr);
+    gap: 0.75rem;
+    align-items: start;
+  }
+
+  @media (max-width: 1280px) {
+    .trace-body { grid-template-columns: minmax(15rem, 20rem) minmax(0, 1fr); }
+    .trace-diff { grid-column: 1 / -1; }
+  }
+
+  @media (max-width: 900px) {
+    .trace-body { grid-template-columns: minmax(0, 1fr); }
+    .trace-diff { grid-column: auto; }
+  }
+
+  .trace-ladder, .trace-detail, .trace-diff, .trace-report { padding: 0.75rem 0.875rem; }
+
+  .trace-section-title {
+    font-size: 0.6875rem;
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--color-muted);
+    margin-bottom: 0.375rem;
+    display: flex;
+    align-items: baseline;
+    gap: 0.5rem;
+  }
+
+  .trace-ladder ol { display: flex; flex-direction: column; gap: 1px; }
+
+  .trace-ladder-row {
+    width: 100%;
+    display: grid;
+    grid-template-columns: 1.25rem minmax(0, 1fr) auto auto;
+    align-items: center;
+    gap: 0.375rem;
+    padding: 0.3125rem 0.375rem;
+    border-radius: 6px;
+    text-align: left;
+    font-size: 0.8125rem;
+    border: 1px solid transparent;
+  }
+
+  .trace-ladder-row:hover { background: color-mix(in srgb, var(--line) 30%, transparent); }
+
+  .trace-ladder-row-active {
+    background: color-mix(in srgb, var(--accent) 12%, transparent);
+    border-color: color-mix(in srgb, var(--accent) 40%, var(--line));
+  }
+
+  .trace-ladder-row-root { border-left: 2px solid var(--color-danger); }
+
+  .trace-glyph { text-align: center; font-size: 0.8125rem; }
+  .trace-ladder-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+  .trace-ladder-dur, .trace-ladder-delta, .trace-ladder-attempts {
+    font-size: 0.6875rem;
+    color: var(--color-muted);
+    white-space: nowrap;
+  }
+
+  .trace-ladder-delta { grid-column: 1 / -1; padding-left: 1.625rem; }
+
+  .trace-conf {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25rem;
+    min-width: 3.5rem;
+  }
+
+  .trace-conf-fill {
+    height: 3px;
+    border-radius: 2px;
+    background: currentColor;
+    min-width: 2px;
+    max-width: 2.25rem;
+    flex: 0 0 auto;
+  }
+
+  .trace-conf-num { font-size: 0.6875rem; color: var(--color-muted); }
+  .trace-conf-na { color: var(--color-muted); font-size: 0.6875rem; }
+
+  .trace-detail-head {
+    border-bottom: 1px solid var(--line);
+    padding-bottom: 0.5rem;
+    margin-bottom: 0.5rem;
+  }
+
+  .trace-detail-title { font-size: 0.9375rem; font-weight: 600; }
+
+  .trace-detail-facts {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.75rem 1.25rem;
+    margin-top: 0.375rem;
+    font-size: 0.75rem;
+  }
+
+  .trace-detail-facts dt { color: var(--color-muted); font-size: 0.6875rem; }
+
+  .trace-basis {
+    margin-top: 0.375rem;
+    font-size: 0.75rem;
+    color: var(--color-muted);
+    font-style: italic;
+  }
+
+  .trace-basis-label { font-style: normal; font-weight: 600; }
+
+  .trace-section { margin-top: 0.75rem; }
+
+  .trace-list { display: flex; flex-direction: column; gap: 0.375rem; font-size: 0.8125rem; }
+
+  .trace-list li {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0.375rem;
+    line-height: 1.45;
+  }
+
+  .trace-kind, .trace-code {
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 0.6875rem;
+    padding: 0.0625rem 0.3125rem;
+    border-radius: 4px;
+    background: color-mix(in srgb, var(--line) 45%, transparent);
+    white-space: nowrap;
+  }
+
+  .trace-meta { color: var(--color-muted); font-size: 0.6875rem; }
+  .trace-bbox-chip { font-size: 0.6875rem; color: var(--accent); }
+
+  .trace-kv { display: flex; flex-wrap: wrap; gap: 0.5rem 1.25rem; font-size: 0.75rem; }
+  .trace-kv dt { color: var(--color-muted); font-size: 0.6875rem; }
+
+  .trace-json {
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 0.6875rem;
+    line-height: 1.5;
+    padding: 0.5rem 0.625rem;
+    border-radius: 6px;
+    background: color-mix(in srgb, var(--line) 30%, transparent);
+    border: 1px solid var(--line);
+    max-height: 22rem;
+    overflow: auto;
+    white-space: pre;
+  }
+
+  .trace-raw { margin-top: 0.75rem; }
+
+  .trace-raw summary {
+    cursor: pointer;
+    font-size: 0.6875rem;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--color-muted);
+  }
+
+  .trace-diff-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+  }
+
+  .trace-diff-toggle { display: flex; gap: 0.25rem; }
+  .trace-toggle-on { background: color-mix(in srgb, var(--accent) 15%, transparent); }
+
+  .trace-diff-list {
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+    font-size: 0.75rem;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  }
+
+  .trace-diff-list li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.25rem; }
+  .trace-delta-chips { display: flex; gap: 0.5rem; font-size: 0.75rem; font-weight: 600; }
+
+  .trace-verdicts {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.375rem 0.875rem;
+    font-size: 0.75rem;
+    margin-bottom: 0.5rem;
+  }
+
+  .trace-overall { font-size: 0.8125rem; line-height: 1.5; }
+  .trace-findings { margin-top: 0.5rem; }
+
+  .trace-verdict {
+    font-size: 0.625rem;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    white-space: nowrap;
+  }
+
+  .trace-recommend {
+    margin-top: 0.5rem;
+    font-size: 0.8125rem;
+    color: var(--accent);
+  }
+
+  .trace-empty { color: var(--color-muted); font-size: 0.8125rem; }
+  .trace-empty-hint { color: var(--color-muted); font-size: 0.75rem; margin-top: 0.25rem; }
+  .trace-empty-card { padding: 1.25rem; }
+
 }

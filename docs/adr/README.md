@@ -19,13 +19,16 @@ short, immutable record: once accepted, it is superseded rather than edited.
 
 ## Index
 
-| # | Decision | Status |
-|---|---|---|
-| [0001](0001-sqlite-per-namespace.md) | One SQLite file per namespace in GBrain | Accepted |
-| [0002](0002-sketchir-intermediate-representation.md) | SketchIR as the canonical Factory IR | Accepted |
-| [0003](0003-openscad-cad-emit.md) | OpenSCAD for render + deterministic multi-emitter CAD | Accepted |
-| [0004](0004-hmac-approve-then-send.md) | HMAC approve-then-send (the moat) | Accepted |
-| [0005](0005-edu-corp-namespace-separation.md) | Edu ⊥ Corp structural separation | Accepted |
+| # | Decision | Date | Status |
+|---|---|---|---|
+| [0001](0001-sqlite-per-namespace.md) | One SQLite file per namespace in GBrain | 2026 | Accepted |
+| [0002](0002-sketchir-intermediate-representation.md) | SketchIR as the canonical Factory IR | 2026-07 | Accepted |
+| [0003](0003-openscad-cad-emit.md) | OpenSCAD for render + deterministic multi-emitter CAD | 2026-07 | Accepted |
+| [0004](0004-hmac-approve-then-send.md) | HMAC approve-then-send (the moat) | 2026-06 | Accepted |
+| [0005](0005-edu-corp-namespace-separation.md) | Edu ⊥ Corp structural separation | 2026-06 | Accepted |
+| [0006](0006-engineering-feature-ir.md) | Engineering-feature IR — open unions + semantic collections | 2026-07-24 | Accepted |
+| [0007](0007-engineering-trace-observability.md) | Engineering Trace — stage-attributable pipeline observability | 2026-07-27 | Accepted |
+| [0008](0008-dual-reasoning-comparator.md) | Dual-path engineering reasoning — independent reasoner, deterministic comparator, coverage | 2026-07-28 | Proposed |
 
 ## Template
 

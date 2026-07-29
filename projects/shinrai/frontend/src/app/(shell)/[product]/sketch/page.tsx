@@ -3,7 +3,7 @@
 import Link from "next/link";
 import {
     Upload, FileImage, FolderOpen, Link2, Pencil, Layers, Play,
-    Download, Box, FileCode2, Table2, Send, Sparkles, Languages,
+    Download, Box, FileCode2, Table2, Send, Sparkles, Languages, Activity,
 } from "lucide-react";
 import { productPath } from "@/lib/product-routes";
 import { FactoryClarifyPanel } from "@/components/factory/FactoryClarifyPanel";
@@ -20,6 +20,19 @@ import { useApp } from "@/lib/app-context";
 function factoryHitlEnabled(): boolean {
     return process.env.NEXT_PUBLIC_SHINRAI_FACTORY_HITL === "1";
 }
+
+/** Engineering Trace debug cockpit (ADR-0007) — same strangler pattern. */
+function factoryTraceEnabled(): boolean {
+    return process.env.NEXT_PUBLIC_SHINRAI_FACTORY_TRACE === "1";
+}
+
+/* INSPECTOR:BEGIN — temporary developer surface, stripped by ops/remove-inspector.sh */
+import { PipelineFlow } from "@/components/inspector/PipelineFlow";
+
+function inspectorEnabled(): boolean {
+    return process.env.NEXT_PUBLIC_SHINRAI_FACTORY_INSPECTOR === "1";
+}
+/* INSPECTOR:END */
 import {
     createFactoryJob,
     createFactoryJobFromFile,
@@ -466,8 +479,16 @@ export default function FactorySketchPage() {
         };
     }, [opts, linkedCaseId, hydrateJob]); // eslint-disable-line react-hooks/exhaustive-deps
 
+    // Restore the last job ONCE, on mount. The `!job?.id` guard alone is not a
+    // mount check: every new run calls resetOutput() -> setJob(null), which made
+    // this effect re-fire and re-hydrate the PREVIOUS job (its source image, scad
+    // and STL) concurrently with the run that was just started. Whichever fetch
+    // settled last won, so the source rail kept showing the drawing before it.
+    const restoredLastJobRef = useRef(false);
     useEffect(() => {
         if (product !== "factory" || linkedCaseId || !opts) return;
+        if (restoredLastJobRef.current) return;
+        restoredLastJobRef.current = true;
         const saved = window.localStorage.getItem("shinrai.factory.last_job");
         if (saved && !job?.id) void hydrateJob(saved);
     }, [hydrateJob, job?.id, linkedCaseId, opts, product]);
@@ -668,6 +689,10 @@ export default function FactorySketchPage() {
         setSourcePagesTruncated(false);
         setSourceKind("pdf");
         setSourceSample(false);
+        // Drop the previous drawing's preview up front. Every exit path below
+        // reloads it for THIS job, and an empty rail under the "processing"
+        // overlay is honest where the previous drawing is actively misleading.
+        setSourceUrl(null);
         const meta = corpusCatalog.find((d) => d.slug === selectedCorpusSlug);
         setSourceName(meta?.filename ?? selectedCorpusSlug);
         setBusy(true);
@@ -676,22 +701,24 @@ export default function FactorySketchPage() {
         const pipelineCb = pipelineCallbacks(src, startedRef);
         publishSketchPipelineStart("…", src);
         setPipelineStage("accepted");
+        // The rail must show THIS drawing on EVERY outcome — ready, needs_clarify
+        // AND failed. The failed branch used to skip it, so a hard pipeline error
+        // left the previously-run drawing on screen indefinitely.
+        const loadSource = async (jobId: string | undefined) => {
+            if (!jobId) return;
+            try {
+                const blob = await fetchFactoryJobSource(opts, jobId);
+                setSourceKind(blob.type === "application/pdf" ? "pdf" : "image");
+                setSourceUrl(URL.createObjectURL(blob));
+            } catch {
+                /* source preview optional */
+            }
+        };
         try {
             const result = await createFactoryJobFromCorpus(opts, selectedCorpusSlug, pipelineCb);
             publishSketchPipelineEnd(result, Date.now() - startedRef.t, src);
             setPipelineStage(result.status);
-            // Load the selected drawing's source preview so the left rail actually
-            // shows THIS drawing (without this the image never changes between
-            // corpus selections — looked like "only one drawing gets inputed").
-            if (result.id) {
-                try {
-                    const blob = await fetchFactoryJobSource(opts, result.id);
-                    setSourceKind(blob.type === "application/pdf" ? "pdf" : "image");
-                    setSourceUrl(URL.createObjectURL(blob));
-                } catch {
-                    /* source preview optional */
-                }
-            }
+            await loadSource(result.id);
             await applyJobResult(result);
         } catch (err) {
             const body = err as FactoryJob;
@@ -699,15 +726,8 @@ export default function FactorySketchPage() {
                 publishSketchPipelineEnd(body, Date.now() - startedRef.t, src);
                 setPipelineStage(body.status);
             }
+            await loadSource(body?.id);
             if (isClarifyJob(body)) {
-                // still show the source of the drawing that needs review
-                try {
-                    const blob = await fetchFactoryJobSource(opts, body.id);
-                    setSourceKind(blob.type === "application/pdf" ? "pdf" : "image");
-                    setSourceUrl(URL.createObjectURL(blob));
-                } catch {
-                    /* optional */
-                }
                 await handleJobError(body);
             } else {
                 setJob(body?.id ? body : null);
@@ -726,6 +746,7 @@ export default function FactorySketchPage() {
         pipelineCallbacks,
         resetOutput,
         selectedCorpusSlug,
+        setSourceUrl,
     ]);
 
     const submitClarify = useCallback(
@@ -1400,6 +1421,18 @@ export default function FactorySketchPage() {
                                     className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium ${showManufacturingExports ? "border-slate-200 bg-white text-slate-700 hover:bg-slate-50" : "cursor-not-allowed border-slate-100 bg-slate-50 text-slate-400"}`}>
                                     <Download className="h-3 w-3" /> {messages.factoryExportCadquery}
                                 </button>
+                                {/* Engineering Trace (ADR-0007) — where the first incorrect
+                                    engineering assumption entered. Never gated on exports:
+                                    a wrong model is exactly when you need the trace. */}
+                                {factoryTraceEnabled() && job?.id && (
+                                    <Link
+                                        href={`${productPath(product, "sketch")}/${job.id}/trace`}
+                                        className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                                    >
+                                        <Activity className="h-3 w-3" />{" "}
+                                        {factoryText(locale, { en: "Engineering trace", ja: "トレース" })}
+                                    </Link>
+                                )}
                             </div>
                         </div>
 
@@ -1439,6 +1472,15 @@ export default function FactorySketchPage() {
                 </section>
             </div>
             <SketchPipelineDock messages={messages} locale={locale} />
+            {/* INSPECTOR:BEGIN — temporary developer surface. This whole block is
+                stripped by ops/remove-inspector.sh; nothing else in this file
+                references the Inspector. Gated so it is absent unless opted in. */}
+            {inspectorEnabled() && job?.id && (
+                <div className="mt-4 space-y-3">
+                    <PipelineFlow opts={opts} jobId={job.id} showDrawing={false} />
+                </div>
+            )}
+            {/* INSPECTOR:END */}
         </div>
     );
 }
