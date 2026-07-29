@@ -2,6 +2,7 @@
 
 Verifies caller credentials and extracts TenantId.
 """
+
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable

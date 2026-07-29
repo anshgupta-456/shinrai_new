@@ -110,9 +110,7 @@ def satisfies(required: RequiredCapabilities, declared: DeclaredCapabilities) ->
     return match(required, declared).satisfied
 
 
-def _modalities(
-    required: RequiredCapabilities, declared: DeclaredCapabilities
-) -> Shortfall | None:
+def _modalities(required: RequiredCapabilities, declared: DeclaredCapabilities) -> Shortfall | None:
     missing = required.modalities - declared.modalities
     if not missing:
         return None

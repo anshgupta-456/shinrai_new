@@ -311,6 +311,7 @@ def _chunk(payload: dict[str, Any]) -> Chunk:
         finish=FinishReason(str(finish)) if finish is not None else None,
     )
 
+
 class RemoteRunnerFactory:
     """Builds a RemoteRunnerProxy per digest. The Phase 2 remote runner factory."""
 

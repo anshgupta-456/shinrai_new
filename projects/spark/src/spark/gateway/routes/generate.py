@@ -2,6 +2,7 @@
 
 Delegates generation via admission policy and streams chunks using SSE.
 """
+
 from __future__ import annotations
 
 from collections.abc import AsyncIterator
@@ -43,6 +44,7 @@ invites the one behaviour that makes each of these worse — a faster retry. A r
 with no model loaded, a full queue, or one that is shutting down has a problem the
 caller cannot fix by pacing itself.
 """
+
 
 @router.post("/v1/generate", response_model=None)
 async def generate(request: Request, body: GenerateRequest) -> StreamingResponse | JSONResponse:
@@ -89,6 +91,7 @@ async def generate(request: Request, body: GenerateRequest) -> StreamingResponse
     decision = await deps.admission.evaluate(sched_req)
 
     if decision.outcome == AdmissionOutcome.ADMIT:
+
         async def event_generator() -> AsyncIterator[str]:
             chunks = await future
             async for chunk in chunks:

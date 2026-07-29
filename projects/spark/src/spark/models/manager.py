@@ -61,7 +61,6 @@ from spark.models.aliases import InMemoryAliasTable
 from spark.models.manifest import ModelManifest
 from spark.models.reconcile import Finding, ReconcilePolicy, digest_disagreement, reconcile
 from spark.models.registry import PluginRegistry, RegistryEntry
-from spark.plugins.args import resolve_engine_argv
 from spark.models.residency import (
     InflightTracker,
     Record,
@@ -72,6 +71,7 @@ from spark.models.residency import (
 )
 from spark.observability.logging import get_logger
 from spark.observability.metrics import metric_name
+from spark.plugins.args import resolve_engine_argv
 
 COMPONENT: Final = "models.manager"
 MANAGER_ID: Final = ComponentId(COMPONENT)
@@ -400,6 +400,15 @@ class ModelManager:
             self._log.warning("quarantine_cleared", component=COMPONENT, digest=digest)
             return Ok(None)
 
+    def handle_for(self, digest: ModelDigest) -> RunnerHandle | None:
+        """The serving handle for a digest, or ``None``.
+
+        Public because the router needs it and was reaching into ``_handles`` to get it. A
+        private attribute read from another module is a coupling with no contract: nothing
+        stops the dictionary changing shape, and nothing says what a missing key means.
+        """
+        return self._handles.get(digest)
+
     def state(self, digest: ModelDigest) -> ResidencyState:
         return self._residency.state(digest)
 
@@ -448,17 +457,21 @@ class ModelManager:
         manifest = entry.value.manifest
         try:
             engine_args = resolve_engine_argv(manifest.runtime.runner, entry.value.locator)
-        except ConfigurationError as e:
-            return self._refuse(digest, EnableFailure.INTERNAL, "argv_resolution_failed")
+        except ConfigurationError:
+            return self._refuse(digest, EnableFailure.INVALID_MANIFEST, "argv_resolution_failed")
 
         for flag in self._policy.forbidden_flags:
             if flag in engine_args:
-                return self._refuse(digest, EnableFailure.INTERNAL, f"forbidden_flag_{flag.lstrip('-')}")
+                return self._refuse(
+                    digest,
+                    EnableFailure.INVALID_MANIFEST,
+                    f"forbidden_flag_{flag.lstrip('-')}",
+                )
 
         reservation = await self._reserve(digest, manifest)
         if isinstance(reservation, Err):
             return reservation
-        
+
         loaded = await self._load(digest, manifest, reservation.value, engine_args)
         if isinstance(loaded, Err):
             return loaded
@@ -513,7 +526,11 @@ class ModelManager:
         return Ok(lease)
 
     async def _load(
-        self, digest: ModelDigest, manifest: ModelManifest, lease: Reservation, engine_args: tuple[str, ...]
+        self,
+        digest: ModelDigest,
+        manifest: ModelManifest,
+        lease: Reservation,
+        engine_args: tuple[str, ...],
     ) -> Outcome[tuple[ModelRunner, LoadResult], EnableError]:
         """Stage 3. The reservation is live from here, so the failure path must release it."""
         self._residency.transition(

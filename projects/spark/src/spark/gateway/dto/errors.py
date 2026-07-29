@@ -2,6 +2,7 @@
 
 Maps internal SparkErrors to outward ErrorResponse schemas.
 """
+
 from __future__ import annotations
 
 from spark.common.errors import SparkError

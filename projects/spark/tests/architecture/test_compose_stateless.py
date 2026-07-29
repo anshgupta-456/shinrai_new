@@ -73,21 +73,42 @@ def _environment(service: dict[str, Any]) -> dict[str, str]:
 # Container shape
 # --------------------------------------------------------------------------------------
 
-def test_no_named_volumes_are_declared() -> None:
-    """A top-level ``volumes:`` block is how state comes back, unless it is tmpfs.
+def _tmpfs_backed_volumes(document: dict[str, Any]) -> set[str]:
+    """Named volumes proven to be RAM-backed, by their own declaration.
 
-    Checked at the document level as well as per-service, because a named volume is
-    declared once and referenced elsewhere — an author who adds the declaration has
-    already decided to keep something, unless explicitly configured as tmpfs.
+    Returned as a set so the mount check can ask *"is this volume tmpfs?"* rather than
+    *"is this volume called uds_socket?"*. The earlier version special-cased the name, which
+    meant anything sharing that name inherited the exemption and any tmpfs volume with a
+    different name did not.
+    """
+    backed: set[str] = set()
+    for name, config in (document.get("volumes") or {}).items():
+        options = (config or {}).get("driver_opts") or {}
+        if options.get("type") == "tmpfs":
+            backed.add(str(name))
+    return backed
+
+
+def test_every_named_volume_is_tmpfs_backed() -> None:
+    """A named volume is durable storage — unless it is explicitly RAM-backed.
+
+    The two containers need a shared path for the UDS, and a host bind would be a writable
+    path outside tmpfs that the zero-persistence auditor counts. A tmpfs-backed named volume
+    is the one form of shared writable space that still forgets everything, so it is
+    permitted — and required to prove it.
     """
     document = _load(PRODUCTION_COMPOSE)
-    volumes = document.get("volumes", {})
-    for name, config in volumes.items():
-        opts = config.get("driver_opts", {})
-        assert opts.get("type") == "tmpfs", (
-            f"volume {name} is not tmpfs. A named volume is durable storage attached "
-            "to a plane that promises to forget everything."
+    for name, config in (document.get("volumes") or {}).items():
+        options = (config or {}).get("driver_opts") or {}
+        assert options.get("type") == "tmpfs", (
+            f"volume {name!r} is not tmpfs-backed: a named volume is durable storage "
+            f"attached to a plane that promises to forget everything"
         )
+        flags = str(options.get("o", ""))
+        for flag in ("noexec", "nosuid", "nodev"):
+            assert flag in flags, f"volume {name!r} must set {flag}; it is a writable path"
+
+
 def test_every_service_is_read_only_with_tmpfs_scratch() -> None:
     for name, service in _services(_load(PRODUCTION_COMPOSE)).items():
         assert service.get("read_only") is True, f"{name} must set read_only: true"
@@ -112,10 +133,15 @@ def test_every_mount_is_a_read_only_bind() -> None:
     this test could not express. A mount is legal when it is a bind — a host path, not a
     named-volume identifier — and carries ``:ro``.
 
-    Exception: ``uds_socket`` is a tmpfs-backed named volume shared between API and engine,
-    so it is permitted to be writable and is not a bind.
+    One exception, and it is checked by *property* rather than by name: a named volume that
+    the document declares tmpfs-backed may be writable, because RAM-backed shared space is
+    how two containers reach one socket without a writable host path. Checking the name
+    instead — as an earlier version did — exempts anything that happens to be called the same
+    thing and refuses any other volume that is genuinely tmpfs.
     """
-    for name, service in _services(_load(PRODUCTION_COMPOSE)).items():
+    document = _load(PRODUCTION_COMPOSE)
+    tmpfs_volumes = _tmpfs_backed_volumes(document)
+    for name, service in _services(document).items():
         for mount in service.get("volumes", []):
             assert isinstance(mount, str), (
                 f"{name}: long-form mounts are not used here; the short form keeps the "
@@ -124,8 +150,8 @@ def test_every_mount_is_a_read_only_bind() -> None:
             parts = mount.split(":")
             source, _, options = parts[0], parts[1], parts[2:]
 
-            if source == "uds_socket":
-                assert "rw" in options, f"{name}: {mount!r} tmpfs socket volume must be rw"
+            if source in tmpfs_volumes:
+                # RAM-backed and proven so by test_every_named_volume_is_tmpfs_backed.
                 continue
 
             assert source.startswith((".", "/", "$", "~")), (

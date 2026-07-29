@@ -329,11 +329,7 @@ class NullRunner:
 
     def _reason(self, budget: Tokens) -> FinishReason:
         """``LENGTH`` when the caller's ceiling truncated the answer, ``STOP`` otherwise."""
-        return (
-            FinishReason.LENGTH
-            if budget < self._policy.response_tokens
-            else FinishReason.STOP
-        )
+        return FinishReason.LENGTH if budget < self._policy.response_tokens else FinishReason.STOP
 
     def _interrupted(self, ctx: RequestContext) -> FinishReason | None:
         """Cancellation first, then the deadline.

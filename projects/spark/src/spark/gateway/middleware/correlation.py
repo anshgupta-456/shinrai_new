@@ -2,6 +2,7 @@
 
 Mints a unique RequestId and attaches it to response headers.
 """
+
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable

@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-from typing import Final
-
 from spark.common.errors import ConfigurationError
 from spark.models.manifest import RunnerKind
 
@@ -9,7 +7,7 @@ from spark.models.manifest import RunnerKind
 def resolve_engine_argv(kind: RunnerKind, model_path: str) -> tuple[str, ...]:
     """Resolve the command-line arguments to boot an engine.
 
-    A table-driven resolution keyed strictly by the runner kind, preventing family branches 
+    A table-driven resolution keyed strictly by the runner kind, preventing family branches
     inside the startup path.
     """
     if kind == RunnerKind.VLLM:
@@ -35,6 +33,6 @@ def resolve_engine_argv(kind: RunnerKind, model_path: str) -> tuple[str, ...]:
         )
     if kind == RunnerKind.NULL:
         return ()
-    
+
     # In M4, custom or unrecognized engines are refused here
     raise ConfigurationError(f"Cannot resolve engine argv for runner kind {kind}")

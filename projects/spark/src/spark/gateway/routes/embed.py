@@ -2,6 +2,7 @@
 
 Currently returns 501 Not Implemented.
 """
+
 from __future__ import annotations
 
 from fastapi import APIRouter, Request
@@ -10,6 +11,7 @@ from fastapi.responses import JSONResponse
 from spark.gateway.dto.responses import ErrorResponse
 
 router = APIRouter(tags=["embed"])
+
 
 @router.post("/v1/embed", response_model=None)
 async def embed(request: Request) -> JSONResponse:

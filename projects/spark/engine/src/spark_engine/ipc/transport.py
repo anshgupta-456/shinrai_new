@@ -28,6 +28,7 @@ from spark.interfaces.engine import (
 
 Handler = Callable[[Frame, Callable[[Frame], Awaitable[None]]], Coroutine[Any, Any, None]]
 
+
 async def read_frame(reader: asyncio.StreamReader) -> Frame | None:
     """One length-prefixed frame, or ``None`` at a clean end of stream.
 
@@ -90,10 +91,10 @@ async def serve(address: str | tuple[str, int], handler: Handler) -> asyncio.Abs
 
     if isinstance(address, tuple):
         return await asyncio.start_server(_connection, address[0], address[1])
-    
+
     start_unix = getattr(asyncio, "start_unix_server", None)
     if start_unix is None:
         raise NotImplementedError("start_unix_server is not available on this platform")
-    
+
     server: asyncio.AbstractServer = await start_unix(_connection, path=address)
     return server

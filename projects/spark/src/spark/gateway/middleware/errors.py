@@ -2,6 +2,7 @@
 
 Catches all domain exceptions and maps them to HTTP status codes.
 """
+
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable

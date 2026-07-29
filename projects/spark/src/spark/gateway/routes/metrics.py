@@ -2,12 +2,14 @@
 
 Exposes Prometheus format metrics.
 """
+
 from __future__ import annotations
 
 from fastapi import APIRouter, Request
 from fastapi.responses import PlainTextResponse, Response
 
 router = APIRouter(tags=["metrics"])
+
 
 @router.get("/metrics", response_model=None)
 async def metrics(request: Request) -> Response:

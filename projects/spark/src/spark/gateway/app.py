@@ -7,7 +7,6 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Any
 
 from fastapi import FastAPI
 
@@ -18,7 +17,9 @@ from spark.gateway.middleware.identity import IdentityMiddleware, IdentityProvid
 from spark.gateway.middleware.limits import LimitsMiddleware
 from spark.gateway.routes import admin, embed, generate, health, metrics
 from spark.health.registry import HealthRegistry
+from spark.interfaces.engine import EngineState
 from spark.interfaces.metrics import MetricsSink
+from spark.interfaces.model_manager import ModelAdmin
 from spark.interfaces.scheduler import AdmissionPolicy
 from spark.scheduler.dispatch import CompletionRegistry
 
@@ -31,12 +32,20 @@ class SparkDependencies:
     identity_provider: IdentityProvider
     clock: Clock
     completions: CompletionRegistry
-    model_manager_handle: Callable[..., Any] | None
+    model_manager_handle: ModelAdmin | None
+
+    engine_state: Callable[[], EngineState]
+    """The engine's state, for the diagnostics route.
+
+    A callable rather than a value: the state changes under a running gateway, and a snapshot
+    captured at wiring time would report the engine healthy long after it had died.
+    """
     admin_enabled: bool
     admin_requires_auth: bool
     max_body_bytes: int
     max_inflight: int
     request_timeout_ms: int
+
 
 def create_app(deps: SparkDependencies) -> FastAPI:
     app = FastAPI(title="Spark Runtime")

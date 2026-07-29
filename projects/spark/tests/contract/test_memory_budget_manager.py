@@ -33,11 +33,27 @@ from spark.interfaces.memory import (
     QuarantineReason,
     ReservationRequest,
 )
+from spark.memory.budget import BudgetPolicy
 from spark.memory.remote import RemoteBudgetClient
+from spark.observability.metrics import NullMetricsSink
+from spark_engine.memory import CudaBudgetManager
 from tests.fixtures.engine import default_budget, start_fake_engine
 
 MIB: Final = Bytes(1024 * 1024)
 TENANT: Final = TenantId("t1")
+
+
+def _contract_policy() -> BudgetPolicy:
+    """The same numbers ``default_budget`` uses, so the three subjects are comparable."""
+    return BudgetPolicy(
+        total_device_bytes=Bytes(16 * 1024**3),
+        reserve_bytes=Bytes(2 * 1024**3),
+        kv_pool_bytes=Bytes(10 * 1024**3),
+        lease_ttl=Millis(60_000),
+        max_leases=100,
+        overrun_tolerance_pct=5.0,
+        max_tenant_share_pct=60.0,
+    )
 
 
 def _ask(amount: Bytes, *, pool: PoolId = PoolId.KV) -> ReservationRequest:
@@ -50,12 +66,22 @@ def _ask(amount: Bytes, *, pool: PoolId = PoolId.KV) -> ReservationRequest:
     )
 
 
-@pytest.fixture(params=["in_process", "remote"])
+@pytest.fixture(params=["in_process", "remote", "cuda"])
 async def manager(request: pytest.FixtureRequest) -> AsyncIterator[MemoryBudgetManager]:
-    """One suite, two implementations, one of them across a socket."""
+    """One suite, three implementations, one of them across a socket.
+
+    ``cuda`` is the engine-side authority. It joined this fixture late, and the cost of its
+    absence is the argument for the fixture existing: while it had bespoke tests it silently
+    returned success for a commit against a released lease, for a double commit and for a 2x
+    over-run, and reported ``no_capacity`` where every other implementation reports
+    ``request_too_large``. Its own tests passed throughout.
+    """
     clock = SystemClock()
     if request.param == "in_process":
         yield default_budget(clock)
+        return
+    if request.param == "cuda":
+        yield CudaBudgetManager(_contract_policy(), clock, NullMetricsSink())
         return
 
     engine = await start_fake_engine(clock=clock)

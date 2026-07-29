@@ -71,9 +71,8 @@ class BoundedQueuePolicy:
                     candidate = q[0]
                     if req_count >= budget.max_requests:
                         break
-                    if (
-                        prefill_tokens + int(candidate.est_prompt_tokens)
-                        > int(budget.max_prefill_tokens)
+                    if prefill_tokens + int(candidate.est_prompt_tokens) > int(
+                        budget.max_prefill_tokens
                     ):
                         break
                     if total_cost + int(candidate.cost) > int(budget.max_cost):

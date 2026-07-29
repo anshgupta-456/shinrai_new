@@ -80,9 +80,7 @@ async def main() -> None:
     server_task = asyncio.create_task(server.serve())
     wait_task = asyncio.create_task(stop_event.wait())
 
-    _done, _ = await asyncio.wait(
-        [server_task, wait_task], return_when=asyncio.FIRST_COMPLETED
-    )
+    _done, _ = await asyncio.wait([server_task, wait_task], return_when=asyncio.FIRST_COMPLETED)
 
     if stop_event.is_set():
         server.should_exit = True

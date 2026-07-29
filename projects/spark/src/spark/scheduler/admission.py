@@ -32,8 +32,8 @@ from spark.common.context import Deadline
 from spark.common.ids import ComponentId
 from spark.common.result import Err
 from spark.common.units import Bytes, Millis, Tokens
-from spark.interfaces.engine import EngineState
 from spark.interfaces.decisions import DecisionSink
+from spark.interfaces.engine import EngineState
 from spark.interfaces.lifecycle import Component
 from spark.interfaces.memory import (
     KVCostModel,
@@ -104,7 +104,9 @@ class AdmissionController:
         del deadline
         _log.info("admission_controller_stopped")
 
-    async def evaluate(self, req: ScheduledRequest) -> AdmissionDecision:
+    async def evaluate(  # noqa: PLR0911 — one return per refusal reason, by design
+        self, req: ScheduledRequest
+    ) -> AdmissionDecision:
         # --- 1. Cancellation check (free) ---
         if req.ctx.cancel.cancelled:
             return self._record(
@@ -191,14 +193,17 @@ class AdmissionController:
             )
 
         ticket = offer_outcome.value
-        state = self._fairness.snapshot(tenant)
+        # Named for what it is: `state` already means the engine's state in this method, and
+        # reusing it for the fairness bucket is how a type checker found a bug a reader would
+        # not have.
+        bucket = self._fairness.snapshot(tenant)
         q_depth = self._queues.depth(ticket.queue)
 
         inputs = DecisionInputs(
             queue_depth=q_depth,
             inflight=0,
             kv_estimate=est_kv,
-            tenant_cost_available=state.available,
+            tenant_cost_available=bucket.available,
             predicted_wait_ms=ticket.predicted_start_ms,
         )
 
@@ -222,12 +227,12 @@ class AdmissionController:
         *,
         kv_estimate: Bytes,
     ) -> AdmissionDecision:
-        state = self._fairness.snapshot(req.ctx.tenant)
+        bucket = self._fairness.snapshot(req.ctx.tenant)
         inputs = DecisionInputs(
             queue_depth=0,
             inflight=0,
             kv_estimate=kv_estimate,
-            tenant_cost_available=state.available,
+            tenant_cost_available=bucket.available,
             predicted_wait_ms=Millis(0),
         )
         dec = AdmissionDecision(

@@ -79,6 +79,12 @@ where = ["src"]
 # `test_package_layout.py` and the "no GPU" import contract unchanged and still
 # protecting every control-plane module, while letting the engine depend on CUDA
 # libraries the control plane must never see. `uv sync` provisions both.
+[project.optional-dependencies]
+# Installed on a host with a device: `uv sync --extra gpu`. Deliberately optional — the
+# control plane must keep building on any architecture, and the engine must keep importing
+# on a machine with no NVML so it can be type-checked and linted there.
+gpu = ["nvidia-ml-py>=12.0"]
+
 [tool.uv.workspace]
 members = ["engine"]
 
@@ -230,6 +236,13 @@ enable_error_code = [
 ]
 plugins = ["pydantic.mypy"]
 
+[[tool.mypy.overrides]]
+# An optional, GPU-only, arm64 dependency. It is imported lazily inside NvmlDeviceProbe and
+# absent on every machine that has no device, so a missing stub is expected rather than a
+# defect. The import is still guarded: a probe that cannot load it raises DeviceProbeError.
+module = ["pynvml"]
+ignore_missing_imports = true
+
 [tool.pydantic-mypy]
 init_forbid_extra = true
 init_typed = true
@@ -240,7 +253,10 @@ warn_required_dynamic_aliases = true
 # ---------------------------------------------------------------------------
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "-ra --strict-markers --strict-config"
+# `-m "not gpu"` keeps the default run hermetic. The GPU tier needs a device or a Docker
+# daemon, and a suite that fails on a developer laptop for want of either stops being a
+# signal. Run it explicitly: `pytest -m gpu`.
+addopts = "-ra --strict-markers --strict-config -m 'not gpu'"
 xfail_strict = true
 # The runtime is async end to end; requiring a marker on every test would be
 # pure ceremony.
@@ -401,12 +417,26 @@ forbidden_modules = ["spark_engine"]
 name = "The engine depends on the contract, not on the control plane"
 type = "forbidden"
 # The other half of the boundary, and the half that keeps the split honest. The engine may
-# read `spark.interfaces` (the shared wire contract) and `spark.common` (ids, units, clock).
-# Reaching for anything else would drag the control-plane object graph into the process that
-# is supposed to hold only a device — and would make the two-distribution split cosmetic.
+# read `spark.interfaces` (the shared wire contract), `spark.common` (ids, units, clock) and
+# `spark.memory` — see below. Reaching for anything else would drag the control-plane object
+# graph into the process that is supposed to hold only a device, making the split cosmetic.
+#
+# `spark.memory` is a deliberate exception. It *is* the budget authority, and feasibility
+# review B1 says the authority belongs in the process that allocates — this one. It contains
+# no I/O, no configuration and no GPU; it is arithmetic and policy. Forbidding it forced the
+# engine to write a second ledger, which promptly dropped the over-run rule, the double-commit
+# rule and the unknown-lease rule while its own tests stayed green. One copy of the rules that
+# decide whether the box survives contention is worth more than a tidier dependency arrow.
 source_modules = ["spark_engine"]
+# `spark.observability` is the second exception, for the same class of reason: the design
+# requires the engine's logs to carry the *same* redaction allow-list as the control plane's,
+# because the prompt crosses this boundary. A separate logging setup in the engine is how the
+# one process that handles user content ends up with the one logger nobody audited.
+# `spark.health` follows `spark.memory`: the budget authority is a HealthProvider and builds
+# `Probe` values. Permitting the vocabulary it reports in is not the same as permitting the
+# registry — the engine never registers with the API's health aggregator, it answers frames.
 forbidden_modules = [
-  "spark.config", "spark.observability", "spark.health", "spark.hostguard",
-  "spark.memory", "spark.models", "spark.plugins", "spark.scheduler",
+  "spark.config", "spark.hostguard",
+  "spark.models", "spark.plugins", "spark.scheduler",
   "spark.gateway", "spark.bootstrap",
 ]

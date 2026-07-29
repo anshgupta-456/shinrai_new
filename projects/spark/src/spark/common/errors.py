@@ -78,6 +78,7 @@ class ShutdownTimeoutError(ComponentError):
 
 # --- request lifecycle -----------------------------------------------------
 
+
 class EngineCrashError(SparkError):
     """The engine process died or restarted while serving the request."""
 

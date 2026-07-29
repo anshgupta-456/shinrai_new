@@ -166,6 +166,32 @@ class AliasTable(Protocol):
         store, which it is not — the registry holds versions."""
 
 
+class ModelAdmin(Protocol):
+    """The operator surface the admin routes drive.
+
+    Declared so ``gateway`` can depend on a Protocol rather than on ``ModelManager``: only
+    ``bootstrap`` may know a concrete type, and the admin routes were previously typed as
+    ``Callable[..., Any]`` — which type-checks against anything, including the object that was
+    actually passed, and so said nothing at all.
+    """
+
+    async def enable(self, digest: ModelDigest) -> Outcome[RunnerHandle, EnableError]: ...
+
+    async def disable(self, digest: ModelDigest) -> None: ...
+
+    async def swap(
+        self, alias: ModelAlias, to: ModelDigest
+    ) -> Outcome[RunnerHandle, EnableError | ConflictError]:
+        """Promote a version behind an alias: health first, pointer second.
+
+        No deadline, deliberately. ``swap`` does not drain the outgoing model — it leaves it
+        resident so a rollback is a pointer flip rather than a minutes-long reload — so there
+        is nothing here for a deadline to bound.
+        """
+
+    async def rollback(self, alias: ModelAlias) -> Outcome[ModelDigest, EnableError]: ...
+
+
 class ResidencyController(Protocol):
     async def state(self, digest: ModelDigest) -> ResidencyState: ...
 

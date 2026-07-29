@@ -2,6 +2,7 @@
 
 Strict models for structured responses and SSE.
 """
+
 from __future__ import annotations
 
 from pydantic import BaseModel, ConfigDict
@@ -15,6 +16,7 @@ class GenerateResponse(BaseModel):
     tokens: int
     finish_reason: str
 
+
 class GenerateChunkSSE(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
     request_id: str
@@ -23,10 +25,12 @@ class GenerateChunkSSE(BaseModel):
     tokens: int
     finish_reason: str | None = None
 
+
 class HealthResponse(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
     status: str
     components: dict[str, str]
+
 
 class AdmissionResponse(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
@@ -34,6 +38,7 @@ class AdmissionResponse(BaseModel):
     outcome: str
     predicted_start_ms: int | None = None
     reason: str
+
 
 class ErrorResponse(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)

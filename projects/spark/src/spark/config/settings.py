@@ -296,7 +296,7 @@ class EngineMode(StrEnum):
 
 class EngineSettings(_Frozen):
     mode: EngineMode = EngineMode.LOCAL
-    uds_path: str = "/tmp/spark-engine.sock"
+    uds_path: str = "/tmp/spark-engine.sock"  # noqa: S108 — tmpfs, and asserted so by the compose contract
     executable: str = ".venv/Scripts/python.exe -m spark_engine"
 
 

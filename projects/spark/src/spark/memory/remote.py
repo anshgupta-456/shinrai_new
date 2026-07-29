@@ -27,15 +27,17 @@ from typing import Any, Final
 
 from spark.common.clock import Clock
 from spark.common.context import Deadline
-from spark.common.ids import LeaseId
+from spark.common.ids import ComponentId, LeaseId
 from spark.common.result import Err, Ok, Outcome
 from spark.common.units import Bytes, Millis, Nanos
+from spark.health import probes
 from spark.interfaces.engine import (
     EngineChannel,
     EngineUnavailableError,
     Frame,
     FrameKind,
 )
+from spark.interfaces.health import Probe, ProbeKind
 from spark.interfaces.memory import (
     Denial,
     DenialReason,
@@ -53,10 +55,6 @@ DEFAULT_CALL_TIMEOUT: Final = Millis(150)
 """Inside admission's own 200 ms budget, leaving room for the rest of the path."""
 
 
-from spark.interfaces.lifecycle import Component
-from spark.interfaces.health import HealthProvider, Probe, ProbeKind
-from spark.common.ids import ComponentId
-
 class RemoteBudgetClient:
     """A ``MemoryBudgetManager`` backed by the engine process.
 
@@ -64,20 +62,6 @@ class RemoteBudgetClient:
     worth protecting: if the two implementations are behaviourally identical, the process
     boundary is a deployment detail rather than an architectural one.
     """
-
-    @property
-    def component_id(self) -> ComponentId:
-        return ComponentId(COMPONENT)
-
-    async def start(self) -> None:
-        pass
-
-    async def stop(self, deadline: Deadline) -> None:
-        pass
-
-    async def probe(self, kind: ProbeKind) -> Probe:
-        from spark.health import probes
-        return probes.ok(self._clock, probes.READY)
 
     def __init__(
         self,
@@ -92,6 +76,27 @@ class RemoteBudgetClient:
         self._call_timeout = call_timeout
         self._log = logger if logger is not None else get_logger(COMPONENT)
         self._counter = 0
+
+    @property
+    def component_id(self) -> ComponentId:
+        return ComponentId(COMPONENT)
+
+    async def start(self) -> None:
+        """Nothing to start: the channel is opened by the supervisor and injected."""
+
+    async def stop(self, deadline: Deadline) -> None:
+        """Nothing to stop, for the same reason. The supervisor owns the socket."""
+        del deadline
+
+    async def probe(self, kind: ProbeKind) -> Probe:
+        """Health is the supervisor's to report.
+
+        This client holds no state of its own, so a probe here could only restate what
+        ``EngineSupervisor`` already says — and two components reporting the same fact is how
+        they come to disagree.
+        """
+        del kind
+        return probes.ok(self._clock, probes.READY)
 
     def _next(self, kind: str) -> str:
         self._counter += 1

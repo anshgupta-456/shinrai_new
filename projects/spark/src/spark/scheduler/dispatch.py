@@ -3,6 +3,7 @@
 Maps request IDs to asyncio Futures that the route handler awaits while the
 scheduler loop processes the request and delivers the stream.
 """
+
 from __future__ import annotations
 
 import asyncio
@@ -57,18 +58,19 @@ class CompletionRegistry:
 
     def pending_count(self) -> int:
         return len(self._pending)
-        
+
     def fail_all(self, error: Exception) -> None:
         """Fail all pending requests, typically during an engine crash."""
-        for request_id, future in list(self._pending.items()):
+        for future in list(self._pending.values()):
             if not future.done():
                 future.set_exception(error)
         self._pending.clear()
         self._request_aliases.clear()
         self._alias_counts.clear()
+
     def active_sequences(self, alias: str) -> int:
         return self._alias_counts.get(alias, 0)
-        
+
     def _remove_alias(self, request_id: RequestId) -> None:
         alias = self._request_aliases.pop(request_id, None)
         if alias is not None:
