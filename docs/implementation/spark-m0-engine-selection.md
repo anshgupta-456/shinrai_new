@@ -10,7 +10,7 @@ last_updated: 2026-07-29
 | Field | Value |
 |---|---|
 | Milestone | **M0 — engine selection.** The blocking prerequisite for M3–M9 |
-| Status | **Not started.** M3–M9 were built anyway; see §2 |
+| Status | **In progress, reduced scope (§3.5).** M3–M9 were built anyway; see §2. Engine effectively decided (llama.cpp — see §4, §8); Q3 KV-coefficient sweep blocked on a Flash Attention build gap, see the finding under Step 4 |
 | Owner | A person, on hardware. Not an agent task |
 | Hardware available now | `hcd-dept-h200` — x86_64, `sm_90`, broker-scheduled via `gpurun` |
 | Hardware the design targets | DGX Spark — Ubuntu arm64, GB10 / `sm_121`, 128 GB unified |
@@ -88,6 +88,29 @@ splits in two, and **only M0-a is runnable today**.
     not license claiming the platform works. If the DGX Spark later fails Q1, M0-a's answer still
     holds for artifact and quality, and only the kernel-level work is lost — which is exactly why
     the split is worth making rather than waiting for the target hardware.
+
+---
+
+## 3.5. Reduced-scope plan — the H200 budget is not free
+
+`hcd-dept-h200` is metered (`gpurun`, ~90 GPU-h/week per
+[the cluster memory](../../projects/spark) — do not spend the full spike budget against it. Most of
+M0-a is already answered by prior work on this cluster and on the WS, recorded in
+[AGENTS.md](../../AGENTS.md) and the operator's H200 notes. Re-deriving it wastes metered GPU time on
+answers that already exist.
+
+| Step | GPU time | Why |
+|---|---|---|
+| **Name llama.cpp, skip the vLLM trial** | **0** | You already run Gemma 4 through a source-built llama.cpp on this exact cluster (`sm_90`), and the 26B-A4B QAT + `mmproj` in production on the WS. That is more evidence than a fresh vLLM bring-up would produce for the cost. Record the consequence honestly: no paged KV, elastic-pool plans rebuilt on a slot model |
+| **Harvest `plugins/args.py` from the verified launch line** | **0** | The working recipe (`-ngl 999 -c 65536 -np 1 --jinja`, plus `-ctk q8_0 -ctv q4_0` and `--reasoning-format deepseek` from the WS) is already measured. Write it into the manifest/argv resolution; do not re-derive it on the box |
+| **Q3 — KV coefficients** | **~30 min, one allocation** | The only question that genuinely needs the GPU. `llama-server` prints `KV self size` at startup — fit `g` and `C` from launch logs across a `-c`/`-np` sweep, no inference required. **Per-model**: coefficients measured on E4B do not transfer to the 26B-A4B. Either stage the 26B on the H200, or compute `g` analytically from `n_kv_heads × head_dim × layers × 2 × bytes_per_element` and use one E4B launch only to validate the arithmetic |
+| **Q1t — tool calling** | **~5 min, same allocation** | One `tools=[…]` request asserting `finish_reason == "tool_calls"`, one with `--reasoning-format deepseek` asserting non-empty `content` |
+| **Q4 — Japanese quality** | **0 — skip** | Not open. The 26B QAT has run this product for months with JA keigo and grounded contract Q&A verified live. Cite the existing evidence, do not re-run the corpus |
+| **Q5 — speculative decoding** | **0 — skip** | Already measured NO for llama.cpp + Gemma 4 QAT GGUF (§5). With vLLM off the table there is nothing left to test |
+
+**Net GPU cost: about thirty-five minutes**, not the two-to-three days §6 describes for the full
+spike. §6 remains the reference procedure — read it for *why* each step exists — but run it at this
+reduced scope unless a finding forces the full version.
 
 ---
 
@@ -170,7 +193,7 @@ POST /v1/chat/completions  tools=[…] forcing a call             → finish_rea
 POST /v1/chat/completions  --reasoning-format deepseek, long max_tokens → content is non-empty
 ```
 
-### Step 4 — Q3, the KV coefficients (half a day)
+### Step 4 — Q3, the KV coefficients (half a day, or ~30 min at reduced scope — §3.5)
 
 The measurement that replaces the two solved anchors. Serve, then for a sweep of sequence counts and
 lengths, read the engine's own KV allocation and fit:
@@ -183,7 +206,82 @@ kv_bytes(n_seq, n_tokens) = n_seq × (g × n_tokens + C)
 quantization** (`-ctk q8_0 -ctv q4_0` on llama.cpp) — measuring at f16 and deploying at q8_0
 produces a budget that is wrong by a factor and wrong in the dangerous direction.
 
+`llama-server` prints `KV self size` on startup, so `g` and `C` can be fit from launch logs across a
+`-c`/`-np` sweep without running a single inference request — see the finding below before running
+this on the metered cluster, because the naive command fails at context creation, not at load.
+
 Discard the first call explicitly: PTX JIT after a rebuild makes call one wrong and pessimistic.
+
+#### Finding, 2026-07-29 (H200, job 2402) — quantized KV requires Flash Attention, and the default build does not have it for mixed types
+
+The obvious first command for this step fails before it reaches KV sizing:
+
+```bash
+gpurun -g 1 bash -lc '~/ansh/llama.cpp/build/bin/llama-server \
+  -m "$HOME/ansh/models/gemma-4-E4B-it-Q4_K_M.gguf" \
+  -ngl 999 -ctk q8_0 -ctv q4_0 -c 8192 -np 1 --host 127.0.0.1 --port 8003'
+```
+
+```text
+E llama_init_from_model: failed to initialize the context: quantized V cache was requested, but this requires Flash Attention
+W resolve_fused_ops: layer 0 is assigned to device CUDA0 but Flash Attention is assigned to device CPU (usually due to missing support)
+W resolve_fused_ops: Flash Attention not supported, set to disabled
+E llama_init_from_model: failed to initialize the context: quantized V cache was requested, but this requires Flash Attention
+E cmn  common_init_: failed to create context with model '…/gemma-4-E4B-it-Q4_K_M.gguf'
+```
+
+**What is actually happening, read in order:**
+
+1. `-ctk q8_0 -ctv q4_0` requests a *quantized* KV cache. llama.cpp hard-requires Flash Attention for
+   quantized KV — there is no silent fallback to unquantized, by design, because that would silently
+   change the memory the runtime is trying to measure.
+2. The CUDA backend tried to place the Flash Attention op and could not: for the specific K/V
+   quantization *pair* requested (`q8_0`/`q4_0`, a mixed combo), no compiled FA kernel exists in
+   this build. llama.cpp only compiles the FA×KV-quant kernel matrix that
+   `GGML_CUDA_FA_ALL_QUANTS` opts into; a default build carries a narrower set (matched pairs like
+   `q8_0`/`q8_0`, `f16`/`f16`).
+3. With no usable CUDA kernel, the op falls back toward CPU, the loader logs "Flash Attention not
+   supported, set to disabled" — and then re-checks the original request, sees quantized KV still
+   demanded with FA now off, and refuses to start.
+
+**This is not a missing-FA-entirely problem. It is a missing-kernel-for-this-combo problem, and the
+build referenced in [the H200 memory](../../projects/spark) was compiled without
+`GGML_CUDA_FA_ALL_QUANTS`** (`cmake -B build -DGGML_CUDA=ON -DCMAKE_CUDA_ARCHITECTURES=90`, no
+further flags) — exactly what this predicts.
+
+**Discriminating test, before rebuilding** — confirms FA itself works and isolates the mixed-quant
+kernel as the specific gap, in one allocation covering the whole Q3 sweep:
+
+```bash
+gpurun -g 1 bash -lc '
+M=$HOME/ansh/models/gemma-4-E4B-it-Q4_K_M.gguf
+B=$HOME/ansh/llama.cpp/build/bin/llama-server
+for c in 8192 32768 65536; do
+  for np in 1 2 4; do
+    echo "=== c=$c np=$np ==="
+    timeout 75 $B -m $M -ngl 999 -fa on -c $c -np $np --host 127.0.0.1 --port 8003 \
+      2>&1 | grep -iE "KV (self|buffer|cache)|flash|n_ctx "
+  done
+done'
+```
+
+**Rebuild for the production combo — on the login node, costs no `gpurun` budget:**
+
+```bash
+cd ~/ansh/llama.cpp
+cmake -B build -DGGML_CUDA=ON -DCMAKE_CUDA_ARCHITECTURES=90 -DGGML_CUDA_FA_ALL_QUANTS=ON
+cmake --build build -j --target llama-server
+```
+
+Re-run the sweep with `-ctk q8_0 -ctv q4_0` afterward. Keep the f16 numbers too — the ratio between
+f16 and q8_0/q4_0 sizing is itself an input to the budget, not just a sanity check.
+
+**Record in the manifest / M4 regardless of outcome:** the production KV quantization requires
+Flash Attention, and mixed-type FA on CUDA requires `GGML_CUDA_FA_ALL_QUANTS=ON` at build time. A
+default build fails at **context creation**, not at load — a deployment shipping the wrong build
+discovers this only when a model tries to start, which is exactly the class of failure `forbidden_flags`
+and the flags gate (§3, [completion design](spark-runtime-phase2-completion.md) §3.2) exist to catch
+before a byte is reserved rather than after.
 
 ### Step 5 — Q4, the Japanese quality gate (half a day)
 
