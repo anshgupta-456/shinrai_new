@@ -30,6 +30,18 @@ async def main() -> None:
     
     transport = ASGITransport(app=rt.app)
     async with AsyncClient(transport=transport, base_url="http://test") as client:
+        print("Sending dummy generate request to initialize metrics...")
+        await client.post(
+            "/v1/generate",
+            json={
+                "model": "default",
+                "prompt": "Initialize metrics",
+                "max_tokens": 10,
+                "stream": False,
+                "workload_class": "interactive",
+            },
+        )
+        
         print("Querying /metrics...")
         resp = await client.get("/metrics")
         if resp.status_code == 200:
