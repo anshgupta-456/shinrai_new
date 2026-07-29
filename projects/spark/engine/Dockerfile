@@ -40,7 +40,7 @@ ARG SPARK_CUDA_SM=90
 # trusting this default on that box (Blackwell/sm_121 support requires a CUDA version
 # new enough to know the architecture exists; this has not been confirmed on target
 # hardware, only on the H200 at sm_90 -- see the M0 spike).
-ARG LLAMA_CPP_REF=b1
+ARG LLAMA_CPP_REF=b3999
 # The ref this Dockerfile is written against. Verified live on hcd-dept-h200
 # 2026-07-29: ggml commit e3546c7, ggml version 0.16.0, against CUDA toolkit 12.6.85 /
 # GCC 13.4.0. Bump deliberately, not implicitly -- a moving `master` here means the
