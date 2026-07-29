@@ -1,49 +1,142 @@
-FROM nvcr.io/nvidia/l4t-cuda:12.2.2-devel-ubuntu22.04 AS build
+# Spark engine image — the GPU-resident process: spark_engine (budget authority, IPC
+# server) plus llama-server (the inference engine it spawns per LoadProfile.engine_args).
+#
+# MULTI-ARCH BY CONSTRUCTION. Both target boxes run this same Dockerfile:
+#   hcd-dept-h200   x86_64, sm_90  (Hopper)   -- available now, metered via gpurun
+#   DGX Spark       arm64,  sm_121 (Blackwell / GB10) -- the design's actual target
+# `docker buildx build --platform linux/amd64,linux/arm64` selects the matching
+# `nvidia/cuda` base per platform automatically; only SPARK_CUDA_SM needs to change
+# per build (see the build commands in
+# docs/implementation/spark-runtime-phase2-completion.md §6).
+#
+# DO NOT point this at an `l4t-*` (Jetson) image, which the previous version of this
+# file did. DGX Spark is a server-class Grace-Blackwell board, not a Jetson module --
+# L4T is the wrong NVIDIA product line entirely, independent of the CUDA-version
+# question. `nvidia/cuda` ships a real multi-arch manifest (amd64 + arm64/sbsa) and is
+# the correct base for both targets.
+#
+# Ubuntu 24.04 base (not 22.04): ships Python 3.12 as the system interpreter, so the
+# venv that spark_engine runs in is built with the SAME glibc as the runtime stage.
+# Building the venv against `python:3.12-slim` (Debian bookworm) and copying it into an
+# Ubuntu 22.04 CUDA image, as the previous version of this file effectively risked,
+# mixes glibc ABIs across the compiled extensions this project depends on
+# (pydantic-core, cryptography) -- do not reintroduce that split.
 
+# Two distinct ARG names, not one redeclared with two defaults: `docker build
+# --build-arg CUDA_IMAGE_TAG=...` would otherwise override every `ARG CUDA_IMAGE_TAG=`
+# in the file to the same value regardless of which stage declared it, silently
+# collapsing the devel/runtime split. Override each independently if you ever need to.
+ARG BUILD_CUDA_IMAGE_TAG=12.8.1-devel-ubuntu24.04
+
+# --- Stage 1: build llama.cpp from source, CUDA-enabled ---------------------------------
+FROM nvidia/cuda:${BUILD_CUDA_IMAGE_TAG} AS llama-build
+
+ARG SPARK_CUDA_SM=90
+# H200 = 90 (Hopper). DGX Spark = 121 (GB10 / Blackwell). Set per build -- a job on the
+# H200 cannot see a Spark and vice versa, so this cannot be autodetected, which is
+# exactly why -DGGML_NATIVE=OFF is set below: it must not try.
+#
+# Verify BUILD_CUDA_IMAGE_TAG's toolkit against the DGX Spark's installed driver before
+# trusting this default on that box (Blackwell/sm_121 support requires a CUDA version
+# new enough to know the architecture exists; this has not been confirmed on target
+# hardware, only on the H200 at sm_90 -- see the M0 spike).
+ARG LLAMA_CPP_REF=b1
+# The ref this Dockerfile is written against. Verified live on hcd-dept-h200
+# 2026-07-29: ggml commit e3546c7, ggml version 0.16.0, against CUDA toolkit 12.6.85 /
+# GCC 13.4.0. Bump deliberately, not implicitly -- a moving `master` here means the
+# image nobody can reproduce.
+
+ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      build-essential cmake git ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /build/llama.cpp
+RUN git clone --depth 1 --branch "${LLAMA_CPP_REF}" \
+      https://github.com/ggml-org/llama.cpp.git .
+
+# GGML_CUDA_FA_ALL_QUANTS=ON is not optional. SHINRAI serves quantized KV in production
+# (-ctk q8_0 -ctv q4_0), and llama.cpp only compiles the Flash-Attention x KV-quant
+# kernel matrix this flag opts into -- a default build has kernels for matched pairs
+# only (q8_0/q8_0, f16/f16). Without it, boot fails at context creation with
+# "quantized V cache was requested, but this requires Flash Attention", which was found
+# on hcd-dept-h200 2026-07-29 running the naive command. See
+# docs/implementation/spark-m0-engine-selection.md, Step 4 finding, for the full
+# diagnosis and the discriminating test that isolates it.
+#
+# GGML_NATIVE=OFF: the build must target SPARK_CUDA_SM explicitly, never the build
+# host's own detected architecture -- the two are frequently different boxes.
+#
+# NOTE ON THE BUNDLED WEB UI: this build reaches out to
+# https://huggingface.co/buckets/ggml-org/llama-ui at configure time to fetch a static
+# UI bundle ("Provisioning UI assets" in the build log). That is network egress during
+# an image build for an on-prem product -- worth closing before this image ships to a
+# client site, matching the zero-runtime-egress doctrine already applied to the OCR
+# image (AGENTS.md, ingest). The exact CMake option to disable it has not been
+# confirmed from this repository (llama.cpp is not vendored here); check the upstream
+# CMakeLists at LLAMA_CPP_REF for an LLAMA_SERVER_*/GGML_*UI*-shaped flag before
+# building an image meant for distribution, or vendor the dist tarball and point the
+# build at a local mirror instead of huggingface.co.
+RUN cmake -B build \
+      -DCMAKE_BUILD_TYPE=Release \
+      -DGGML_CUDA=ON \
+      -DGGML_NATIVE=OFF \
+      -DCMAKE_CUDA_ARCHITECTURES=${SPARK_CUDA_SM} \
+      -DGGML_CUDA_FA_ALL_QUANTS=ON \
+    && cmake --build build -j --target llama-server
+
+# --- Stage 2: the spark_engine Python control wrapper ------------------------------------
+FROM nvidia/cuda:${BUILD_CUDA_IMAGE_TAG} AS engine-build
+
+ENV DEBIAN_FRONTEND=noninteractive
 ENV PYTHONDONTWRITEBYTECODE=1
 ENV PYTHONUNBUFFERED=1
-ENV PATH="/root/.local/bin:$PATH"
 
-# Install uv and python build dependencies
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    curl \
-    build-essential \
+      curl python3.12 python3.12-venv \
     && rm -rf /var/lib/apt/lists/*
 
 RUN curl -LsSf https://astral.sh/uv/install.sh | sh
+ENV PATH="/root/.local/bin:$PATH"
 
 WORKDIR /build
-
 COPY engine/pyproject.toml .
-# No uv.lock in engine/ right now, but we prepare for one
-# Install dependencies into a virtualenv
-RUN uv venv /opt/venv && \
-    uv pip install --system --no-cache-dir build wheel && \
+# engine/ has no dedicated uv.lock: it is a member of the root uv workspace
+# (pyproject.toml `[tool.uv.workspace] members = ["engine"]`) and the root uv.lock
+# already resolves manylinux_aarch64 wheels for every transitive dependency this
+# package pulls in -- confirm nvidia-ml-py resolves the same way before trusting this
+# on arm64, it is a small check, not a re-lock.
+RUN uv venv --python 3.12 /opt/venv && \
     uv pip install -p /opt/venv --no-cache-dir .
 
 COPY engine/src ./src
 COPY src/spark/interfaces ./src/spark/interfaces
 COPY src/spark/common ./src/spark/common
-
-# Install engine code
 RUN uv pip install -p /opt/venv --no-cache-dir -e .
 
+# --- Stage 3: runtime ---------------------------------------------------------------------
+ARG RUNTIME_CUDA_IMAGE_TAG=12.8.1-runtime-ubuntu24.04
+FROM nvidia/cuda:${RUNTIME_CUDA_IMAGE_TAG} AS runtime
 
-FROM nvcr.io/nvidia/l4t-cuda:12.2.2-runtime-ubuntu22.04 AS runtime
-
+ENV DEBIAN_FRONTEND=noninteractive
 ENV PYTHONDONTWRITEBYTECODE=1
 ENV PYTHONUNBUFFERED=1
-ENV PATH="/opt/venv/bin:$PATH"
+ENV PATH="/opt/venv/bin:/opt/llama.cpp/bin:$PATH"
 
-# Non-root user setup
-RUN groupadd -r spark && useradd -r -g spark -s /bin/false spark
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      python3.12 \
+    && rm -rf /var/lib/apt/lists/* \
+    && groupadd -r spark && useradd -r -g spark -s /bin/false spark
 
-COPY --from=build --chown=spark:spark /opt/venv /opt/venv
-COPY --from=build --chown=spark:spark /build/src /app/src
+COPY --from=llama-build --chown=spark:spark /build/llama.cpp/build/bin/llama-server /opt/llama.cpp/bin/llama-server
+COPY --from=engine-build --chown=spark:spark /opt/venv /opt/venv
+COPY --from=engine-build --chown=spark:spark /build/src /app/src
 
 WORKDIR /app
 
-# Ensure no writable paths in rootfs except what we mount
+# No writable path in the image itself. Model weights and the config directory arrive
+# read-only, per docker-compose.yml; the only writable mount is the tmpfs scratch and
+# the shared UDS socket volume, matching the same-shape control-plane image.
 USER spark
 
-ENTRYPOINT ["python", "-m", "spark_engine"]
+ENTRYPOINT ["python3.12", "-m", "spark_engine"]

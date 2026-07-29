@@ -40,7 +40,7 @@ cannot invalidate them — which is why the design ordered them first.
 | **No model runs** | [`engine/runner.py:53`](../../projects/spark/engine/src/spark_engine/runner.py:53) cycles `FILLER = ("spark", "engine", "runner", "ok")` |
 | **No Gemma 4 plugin** | `plugins/adapters/` holds `null.py` and `remote.py`. There is no manifest for any model anywhere in the tree |
 | **The KV coefficients are solved, not measured** | [`kv_cost.py:38`](../../projects/spark/src/spark/memory/kv_cost.py:38) — `ANCHOR_*`, derived on paper |
-| **The engine image has never been built** | [`engine/Dockerfile:1`](../../projects/spark/engine/Dockerfile:1) is `nvcr.io/nvidia/l4t-cuda:12.2.2` — the **Jetson** line, and a CUDA old enough to predate Blackwell. It cannot be right for `sm_121` |
+| **The engine image had never been built, and had no engine in it** | ~~[`engine/Dockerfile:1`](../../projects/spark/engine/Dockerfile:1) was `nvcr.io/nvidia/l4t-cuda:12.2.2` — the **Jetson** line, and a CUDA old enough to predate Blackwell~~. **Fixed 2026-07-29** — see §6. It also never installed `llama-server`, only the Python wrapper: a container built from it could boot `spark_engine` and would have nothing to spawn |
 | **The exit gate runs against filler** | `tests/integration/test_exit_gate.py` carries no `gpu` marker; it exercises the placeholder in-process |
 
 **The honest summary:** Phase 2's engine-agnostic half is complete and now hardware-verified. Its
@@ -67,6 +67,21 @@ So M4 delivers a **manifest plus a generic engine adapter**, and the test of whe
 was drawn correctly is stated as a completion criterion: *a second, non-Gemma manifest enables with
 zero diff outside `/models`*. If enabling a second model requires touching source, M4 is not done
 regardless of whether Gemma 4 answers.
+
+**Where the model-specific data actually crosses into the engine process, confirmed by reading the
+wire contract rather than assumed:** `LoadProfile.engine_args`
+([`interfaces/runner.py:167`](../../projects/spark/src/spark/interfaces/runner.py:167)) is *"the
+resolved engine invocation, already checked against `policy.forbidden_flags`"* — a plain
+`tuple[str, ...]`, not a mapping, because argv order is meaningful and a bare flag like
+`--swa-full` has nowhere to live in a mapping. This settles a question the earlier draft of this
+design left open: the control plane (`spark.plugins.args`, which resolves the manifest into argv)
+and the engine (`spark_engine`) cannot import each other's argv logic — the import-linter contract
+forbids `spark_engine` from reaching `spark.plugins` or `spark.models` at all. So the control plane
+resolves the manifest into an opaque argv tuple once, gates it against `forbidden_flags`, and hands
+it across the wire in the `LOAD` frame; the engine's job is only to execute the tuple it was given
+and manage the child process. **This is also why the engine image needs the compiled inference
+binary and nothing that parses a manifest** — confirmed against the current image in §6, which had
+neither.
 
 ---
 
@@ -164,23 +179,95 @@ receiving tokens.
 
 ---
 
-## 6. M7 — rebuild the engine image on a base that exists
+## 6. M7 — one image, both boxes
 
-[`engine/Dockerfile`](../../projects/spark/engine/Dockerfile) targets `nvcr.io/nvidia/l4t-cuda:12.2.2`.
-That is the **Jetson / L4T** line, and CUDA 12.2 predates Blackwell — it is very unlikely to carry
-`sm_121` at all. The image has never been built, so nothing has contradicted it.
+**Rewritten 2026-07-29.** [`engine/Dockerfile`](../../projects/spark/engine/Dockerfile) previously
+targeted `nvcr.io/nvidia/l4t-cuda:12.2.2` — the **Jetson** line, wrong NVIDIA product family for a
+server-class DGX Spark regardless of CUDA version, and CUDA 12.2 predates Blackwell besides. It also
+never built or installed `llama-server` — only the Python `spark_engine` wrapper. A container built
+from it could boot the budget authority and would have nothing to spawn. Confirmed by reading the
+file; it had never been built, so nothing had contradicted it.
 
-The rework:
+### 6.1 The design: one Dockerfile, multi-arch by construction
 
-| Item | Requirement |
-|---|---|
-| **Base image** | An arm64 CUDA base whose toolkit actually supports `sm_121`. Confirm the compute capability the base ships against the driver on the target before building — this is an M0-b observation, not a guess to be made here |
-| **Engine lock** | `engine/` has no `uv.lock`; the Dockerfile carries a comment admitting it. The engine distribution is not pure Python, so its lock must resolve for `linux-aarch64` and be verified on the box |
-| **A second, x86 dev image** | So the container path can be exercised on the H200 at all. The arm64 image cannot be built or run there, and an untested container is how "it boots" becomes an assumption |
-| **Compose** | Already models the UDS tmpfs and the GPU reservation correctly. Unchanged |
+Both target boxes get the same file. `nvidia/cuda` ships a genuine multi-arch manifest (amd64 +
+arm64/sbsa — not the Jetson L4T line), so `docker buildx build --platform linux/amd64,linux/arm64`
+resolves the correct base per platform automatically. The only thing that must change between
+builds is the compute capability to compile for, since that cannot be autodetected across two
+different boxes:
 
-**The image builds on the target, not on the dev machine.** Do not attempt a local build, and do not
-report one as done.
+```bash
+# hcd-dept-h200  (x86_64, Hopper)
+docker build -f engine/Dockerfile --build-arg SPARK_CUDA_SM=90  -t spark-engine:h200  .
+
+# DGX Spark      (arm64, Blackwell / GB10)
+docker build -f engine/Dockerfile --build-arg SPARK_CUDA_SM=121 -t spark-engine:spark .
+```
+
+`docker-compose.yml` wires this as `${SPARK_CUDA_SM:-90}`, so `docker compose build spark-engine`
+on either box only needs that one environment variable set correctly.
+
+Three stages: `llama-build` compiles `llama-server` from source with the flags §6.2 justifies;
+`engine-build` installs the `spark_engine` Python package into a venv on the same base OS as the
+runtime stage (Ubuntu 24.04 throughout, chosen specifically so the venv's compiled extensions —
+`pydantic-core`, `cryptography` — never cross a glibc boundary); `runtime` copies the binary and the
+venv into a minimal final image and runs as the same non-root `spark` user the control-plane image
+already uses. `BUILD_CUDA_IMAGE_TAG` and `RUNTIME_CUDA_IMAGE_TAG` are deliberately separate `ARG`
+names — a single reused name would mean any future `--build-arg CUDA_IMAGE_TAG=` override collapsed
+the devel/runtime split.
+
+### 6.2 The build flags, and why each one is there
+
+```dockerfile
+cmake -B build \
+  -DGGML_CUDA=ON \
+  -DGGML_NATIVE=OFF \
+  -DCMAKE_CUDA_ARCHITECTURES=${SPARK_CUDA_SM} \
+  -DGGML_CUDA_FA_ALL_QUANTS=ON
+```
+
+- **`GGML_CUDA_FA_ALL_QUANTS=ON` is not optional.** SHINRAI serves quantized KV in production
+  (`-ctk q8_0 -ctv q4_0`), and llama.cpp only compiles the Flash-Attention × KV-quant kernel matrix
+  this flag opts into — a default build carries matched pairs only (`q8_0`/`q8_0`, `f16`/`f16`).
+  Without it, boot fails at **context creation**, not at model load, with
+  `quantized V cache was requested, but this requires Flash Attention`. Found on `hcd-dept-h200`
+  2026-07-29 running the naive build; see [the M0 spike](spark-m0-engine-selection.md), Step 4
+  finding, for the full diagnosis and the discriminating test that isolated it. The fix was rebuilt
+  and confirmed the same day: `llama-server` links cleanly against `ggml` commit `e3546c7`
+  (version `0.16.0`) with this flag set, CUDA toolkit 12.6.85, GCC 13.4.0 — that is now the
+  known-good reference build recorded in the Dockerfile.
+- **`GGML_NATIVE=OFF`** — the build must target `SPARK_CUDA_SM` explicitly, never the build host's
+  own detected architecture. The two are frequently different boxes, by design.
+- **`LLAMA_CPP_REF` is pinned, not `master`.** A moving ref here means the image nobody can
+  reproduce. Bump it deliberately when there's a reason to.
+
+### 6.3 What is still open, honestly
+
+- **`BUILD_CUDA_IMAGE_TAG` defaults to `12.8.1-devel-ubuntu24.04`, unconfirmed on the target.**
+  Blackwell/`sm_121` support requires a CUDA toolkit new enough to know the architecture exists.
+  This has been verified only at `sm_90` on the H200. Confirm the tag against the DGX Spark's
+  installed driver before trusting it there — an M0-b observation.
+- **The bundled web UI fetches from `huggingface.co` at configure time** (`Provisioning UI assets`
+  in the build log) — network egress during an image build for a product that otherwise runs
+  zero-egress on-prem. The exact CMake option to disable it was not confirmed against the pinned
+  ref before this design was written (llama.cpp is not vendored in this repository); check upstream
+  `CMakeLists.txt` for it, or vendor the dist tarball and point the build at a local mirror, before
+  this image ships to a client site. Not a blocker for M0/M4 verification — a blocker for release.
+- **`engine/` has no dedicated `uv.lock`.** It is a member of the root uv workspace, and the root
+  lock already resolves `manylinux_aarch64` wheels for its transitive dependencies — confirm
+  `nvidia-ml-py` resolves the same way before trusting this on arm64. A small check, not a re-lock,
+  but not yet done.
+- **The x86 image is buildable and runnable on the H200 today** — `gpurun -g N --docker` blocks
+  `-p`/`--network host`, but the engine never needed a TCP port: `docker-compose.yml` already
+  connects `spark-api` and `spark-engine` over a shared UDS on a tmpfs volume, which survives that
+  restriction untouched. **The arm64 image still builds and boots only on the DGX Spark itself** —
+  cross-compiling a CUDA C++ target under QEMU emulation is not worth attempting; build natively on
+  each box and combine into one manifest with `docker buildx imagetools create` if a single
+  multi-arch tag is wanted downstream.
+
+**Do not attempt the arm64 build on the dev machine or the H200, and do not report one as done.**
+The x86 image, however, can and should be built and boot-verified on the H200 now — that closes the
+one part of M7 this box can actually prove.
 
 ---
 

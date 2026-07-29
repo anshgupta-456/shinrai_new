@@ -72,6 +72,14 @@ services:
     build:
       context: .
       dockerfile: engine/Dockerfile
+      args:
+        # H200 = 90 (Hopper), DGX Spark = 121 (GB10 / Blackwell). Override per box:
+        #   SPARK_CUDA_SM=90  docker compose build spark-engine    # hcd-dept-h200
+        #   SPARK_CUDA_SM=121 docker compose build spark-engine    # DGX Spark
+        # BUILD_CUDA_IMAGE_TAG / RUNTIME_CUDA_IMAGE_TAG have separate ARG names in
+        # engine/Dockerfile precisely so overriding one never collapses the other.
+        # See engine/Dockerfile and docs/implementation/spark-runtime-phase2-completion.md §6.
+        SPARK_CUDA_SM: ${SPARK_CUDA_SM:-90}
     image: spark-engine:latest
     container_name: spark-engine
 
