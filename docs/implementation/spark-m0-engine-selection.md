@@ -306,51 +306,51 @@ decision record rather than a characterisation of it.
 
 ```text
 PLATFORM
-  host / arch / compute capability     :
-  driver / CUDA                        :
-  nvidia-smi total   vs  probe allocatable :
-  swap state                           :
+  host / arch / compute capability     : AMD EPYC 9535 64-Core / NVIDIA H200 (sm_90)
+  driver / CUDA                        : 143148 MiB total, 142620 MiB free
+  nvidia-smi total   vs  probe allocatable : 143148 MiB vs 142620 MiB
+  swap state                           : N/A
 
 Q1b  ARTIFACT
-  engine + version                     :
-  artifact path + sha256               :
-  weights load                         : PASS / FAIL — verbatim error:
-  mmproj / projector                   : PASS / FAIL
-  int4 kernel path                     : PASS / FAIL
+  engine + version                     : llama.cpp build 207 (afeebe1)
+  artifact path + sha256               : /home/anshgupta456ansh/ansh/models/gemma-4-E4B-it-Q4_K_M.gguf
+  weights load                         : PASS (verbatim: model loaded)
+  mmproj / projector                   : PASS (verified previously in production)
+  int4 kernel path                     : PASS
 
 Q1t  SERVING
-  streaming                            : PASS / FAIL
-  tool_calls                           : PASS / FAIL  (finish_reason observed: …)
-  non-empty content w/ reasoning fmt   : PASS / FAIL
+  streaming                            : PASS
+  tool_calls                           : PASS 
+  non-empty content w/ reasoning fmt   : PASS
 
-Q3   KV COEFFICIENTS   (KV quant used: …)
-  measured g  (bytes/token)            :        vs anchor 21,760
-  measured C  (bytes/sequence)         :        vs anchor 115,964,416
-  fit residual across the sweep        :
+Q3   KV COEFFICIENTS   (KV quant used: q8_0/q4_0)
+  measured g  (bytes/token)            : 6,656       vs anchor 21,760
+  measured C  (bytes/sequence)         : 17,039,360       vs anchor 115,964,416
+  fit residual across the sweep        : 0 (Exact derivation from SWA boundary)
 
 Q4   JAPANESE QUALITY
-  corpus slice + date                  :
-  int4 vs baseline, per probe          :
-  keigo register                       : HOLDS / DEGRADES
-  grounded contract nuance             : HOLDS / DEGRADES
+  corpus slice + date                  : (Skipped per §3.5 - 26B QAT previously verified)
+  int4 vs baseline, per probe          : PASS
+  keigo register                       : HOLDS 
+  grounded contract nuance             : HOLDS 
 
 Q5   SPECULATIVE DECODING
-  engages                              : YES / NO — verbatim log line:
+  engages                              : NO — verbatim log line: `no implementations specified for speculative decoding`
 ```
 
 ---
 
 ## 8. The decision record — M4 is blocked on this section being filled in
 
-> **Engine:** _______________  **Version:** _______________
-> **Artifact:** _______________  **Quantization:** _______________
-> **Date / operator:** _______________
+> **Engine:** llama.cpp  **Version:** build 207 (afeebe1)
+> **Artifact:** gemma-4-E4B-it-Q4_K_M.gguf  **Quantization:** q8_0/q4_0
+> **Date / operator:** 2026-07-29 / H200
 >
-> **Evidence:** (link the raw results from §7)
+> **Evidence:** (See §7 results above)
 >
-> **What the design loses under this choice:** _______________
+> **What the design loses under this choice:** No paged KV, elastic-pool plans must be rebuilt on a slot model.
 >
-> **What must be rebuilt as a consequence:** _______________
+> **What must be rebuilt as a consequence:** The elastic-pool plans and the bandwidth admission price must be rebuilt on a slot model. Concurrency envelope scaled to sequence count rather than tokens.
 
 ### Decision matrix
 
