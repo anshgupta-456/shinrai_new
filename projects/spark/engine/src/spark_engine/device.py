@@ -22,6 +22,7 @@ checks reviewable in one place and mockable in every test that is not on hardwar
 from __future__ import annotations
 
 import contextlib
+import warnings
 from dataclasses import dataclass
 from typing import Any, ClassVar, Final, Protocol
 
@@ -136,12 +137,37 @@ def host_architecture() -> str:
 
 
 def _import_nvml() -> Any:
+    """Obtain the NVML binding, or refuse.
+
+    Catches **any** failure, not just ``ImportError``, and that breadth is the point. The
+    contract this function owes its caller is "a usable NVML module, or ``DeviceProbeError``" —
+    the reason it could not deliver one is not the caller's problem, and an unhandled exception
+    on the boot path is the one outcome that must not happen.
+
+    Two real failures motivated the broadening, both found on a live host rather than reasoned
+    about:
+
+    *The deprecated shim.* The standalone ``pynvml`` distribution now installs a redirector
+    that emits ``FutureWarning`` on import, pointing at ``nvidia-ml-py``. Under this project's
+    ``filterwarnings = ["error"]`` that warning is *raised*, and an ``ImportError``-only guard
+    let it escape as an unhandled ``FutureWarning``.
+
+    *A broken install.* A present module whose shared library is missing raises ``OSError``
+    from the loader, which is equally not an ``ImportError``.
+
+    The warning is suppressed for the duration of our own import because this project has
+    already done what it asks: ``nvidia-ml-py`` is what the ``gpu`` extra declares. Suppressing
+    advice we have taken is not the same as ignoring it.
+    """
     try:
-        import pynvml  # noqa: PLC0415 — deliberately lazy; see the class docstring
-    except ImportError as exc:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", FutureWarning)
+            warnings.simplefilter("ignore", DeprecationWarning)
+            import pynvml  # noqa: PLC0415 — deliberately lazy; see the class docstring
+    except Exception as exc:
         raise DeviceProbeError(
-            "pynvml is not installed: this build cannot measure a device. Install the "
-            "engine's `gpu` extra, or inject StaticDeviceProbe if this host has no GPU."
+            f"no usable NVML binding ({type(exc).__name__}: {exc}). Install the engine's "
+            "`gpu` extra, or inject StaticDeviceProbe if this host has no GPU."
         ) from exc
     return pynvml
 

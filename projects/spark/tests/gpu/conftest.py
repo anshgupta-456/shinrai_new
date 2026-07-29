@@ -11,6 +11,8 @@ from __future__ import annotations
 from typing import Final
 
 import pytest
+from spark_engine.memory import CudaBudgetManager
+from spark_engine.runner import EnginePolicy, EngineProfile, EngineRunner
 
 from spark.common.clock import Clock, SystemClock
 from spark.common.units import Bytes, Millis, Tokens
@@ -18,8 +20,6 @@ from spark.interfaces.runner import Modality, RunnerDescription
 from spark.memory.budget import BudgetPolicy
 from spark.memory.kv_cost import KVTerms, TwoTermKVCostModel
 from spark.observability.metrics import NullMetricsSink
-from spark_engine.memory import CudaBudgetManager
-from spark_engine.runner import EnginePolicy, EngineProfile, EngineRunner
 
 ENGINE_DIGEST: Final = "sha256:" + "e" * 64
 """A well-formed digest.

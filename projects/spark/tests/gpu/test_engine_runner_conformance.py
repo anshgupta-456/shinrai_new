@@ -15,9 +15,10 @@ Not marked ``gpu``: it needs no device, and the whole point is that it runs on e
 
 from __future__ import annotations
 
+from tests.gpu.conftest import ENGINE_DESCRIPTION, WEIGHT_BYTES, build_engine_runner
+
 from spark.common.clock import SystemClock
 from spark.plugins.conformance import CHECKS, Subject, run_conformance
-from tests.gpu.conftest import ENGINE_DESCRIPTION, WEIGHT_BYTES, build_engine_runner
 
 
 async def test_the_engine_runner_passes_the_whole_conformance_suite() -> None:

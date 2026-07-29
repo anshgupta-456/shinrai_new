@@ -7,9 +7,25 @@ name = "spark-engine"
 version = "0.1.0"
 description = "The Spark inference engine process: device authority and model runners"
 requires-python = ">=3.12,<3.14"
-# Depends on the control plane for `spark.interfaces` and `spark.common` ONLY, which the
-# import contract enforces. GPU libraries arrive in M3 and land here, never in `spark`.
-dependencies = ["shinrai-spark", "pynvml>=11.5.0"]
+# Depends on the control plane for `spark.interfaces`, `spark.common`, `spark.memory`,
+# `spark.observability` and `spark.health` — the set the import contract permits, and no more.
+#
+# **No GPU library here.** NVML is an optional extra, not a hard dependency, for two reasons.
+# The engine must stay importable, type-checkable and lintable on a machine with no device,
+# or it becomes the untestable tier the two-distribution split exists to prevent. And a
+# mandatory binding is what pulled the deprecated `pynvml` redirector into every environment,
+# where its import-time FutureWarning became a raised error under `filterwarnings = ["error"]`
+# and escaped a guard that only caught ImportError.
+dependencies = ["shinrai-spark"]
+
+[project.optional-dependencies]
+# `uv sync --extra gpu` on a host with a device.
+#
+# `nvidia-ml-py`, never `pynvml`. They both provide the `pynvml` *module*; the standalone
+# `pynvml` *distribution* is deprecated and installs a redirector that warns on import and
+# then depends on `nvidia-ml-py` anyway. Depending on the shim buys nothing and costs a
+# warning on every import.
+gpu = ["nvidia-ml-py>=12.0"]
 
 [tool.uv.sources]
 shinrai-spark = { workspace = true }

@@ -79,12 +79,6 @@ where = ["src"]
 # `test_package_layout.py` and the "no GPU" import contract unchanged and still
 # protecting every control-plane module, while letting the engine depend on CUDA
 # libraries the control plane must never see. `uv sync` provisions both.
-[project.optional-dependencies]
-# Installed on a host with a device: `uv sync --extra gpu`. Deliberately optional — the
-# control plane must keep building on any architecture, and the engine must keep importing
-# on a machine with no NVML so it can be type-checked and linted there.
-gpu = ["nvidia-ml-py>=12.0"]
-
 [tool.uv.workspace]
 members = ["engine"]
 
