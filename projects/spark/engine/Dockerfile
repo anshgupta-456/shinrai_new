@@ -29,7 +29,7 @@
 ARG BUILD_CUDA_IMAGE_TAG=12.8.1-devel-ubuntu24.04
 
 # --- Stage 1: build llama.cpp from source, CUDA-enabled ---------------------------------
-FROM nvidia/cuda:${BUILD_CUDA_IMAGE_TAG} AS llama-build
+FROM nvcr.io/nvidia/cuda:${BUILD_CUDA_IMAGE_TAG} AS llama-build
 
 ARG SPARK_CUDA_SM=90
 # H200 = 90 (Hopper). DGX Spark = 121 (GB10 / Blackwell). Set per build -- a job on the
@@ -86,7 +86,7 @@ RUN cmake -B build \
     && cmake --build build -j --target llama-server
 
 # --- Stage 2: the spark_engine Python control wrapper ------------------------------------
-FROM nvidia/cuda:${BUILD_CUDA_IMAGE_TAG} AS engine-build
+FROM nvcr.io/nvidia/cuda:${BUILD_CUDA_IMAGE_TAG} AS engine-build
 
 ENV DEBIAN_FRONTEND=noninteractive
 ENV PYTHONDONTWRITEBYTECODE=1
@@ -116,7 +116,7 @@ RUN uv pip install -p /opt/venv --no-cache-dir -e .
 
 # --- Stage 3: runtime ---------------------------------------------------------------------
 ARG RUNTIME_CUDA_IMAGE_TAG=12.8.1-runtime-ubuntu24.04
-FROM nvidia/cuda:${RUNTIME_CUDA_IMAGE_TAG} AS runtime
+FROM nvcr.io/nvidia/cuda:${RUNTIME_CUDA_IMAGE_TAG} AS runtime
 
 ENV DEBIAN_FRONTEND=noninteractive
 ENV PYTHONDONTWRITEBYTECODE=1
