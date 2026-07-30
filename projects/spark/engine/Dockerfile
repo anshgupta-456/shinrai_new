@@ -212,8 +212,16 @@ ENV UV_PROJECT_ENVIRONMENT=/opt/venv
 #                 pointing into /build — a path that does not exist in the runtime stage.
 #                 The venv has to be self-contained before it is copied out.
 # `--package`     this member plus its dependencies.
-RUN uv sync --frozen --no-dev --no-editable --python 3.12 --package spark-engine \
-    && /opt/venv/bin/python -c "import spark_engine, spark.memory, spark.observability, spark.health; print('engine imports resolve')"
+# `--extra gpu`   **required, not optional here.** The extra is what provides `nvidia-ml-py`,
+#                 and without it `NvmlDeviceProbe` cannot import a binding on ANY host — the
+#                 container fails closed with `ModuleNotFoundError: No module named 'pynvml'`
+#                 even when a GPU is present and healthy. Found by actually booting the image
+#                 on the H200 2026-07-30: the refusal looked correct and was happening for
+#                 entirely the wrong reason. The extra lives on the engine package precisely
+#                 so the control-plane image never carries it (see engine/pyproject.toml).
+RUN uv sync --frozen --no-dev --no-editable --python 3.12 --package spark-engine --extra gpu \
+    && /opt/venv/bin/python -c "import spark_engine, spark.memory, spark.observability, spark.health; print('engine imports resolve')" \
+    && /opt/venv/bin/python -c "import pynvml; print('nvml binding present:', pynvml.__name__)"
 
 # --- Stage 3: runtime ---------------------------------------------------------------------
 # `RUNTIME_CUDA_IMAGE_TAG` is declared with the other build args above the first `FROM`, not
