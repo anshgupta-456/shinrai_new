@@ -56,7 +56,7 @@ source-verified against the gates in the header, and **not deployed**:
 | **No Gemma 4 plugin** | `plugins/adapters/` holds `null.py` and `remote.py`. There is still **no manifest for any model** anywhere in the tree — and per §2 the manifest *is* the plugin |
 | **The KV coefficients are solved, not measured** | [`kv_cost.py:38`](../../projects/spark/src/spark/memory/kv_cost.py:38) `ANCHOR_*` are derived on paper. The H200 figures recorded in M0 §7 are **E4B's and also derived**, and do not transfer to the 26B-A4B |
 | **The exit gate runs against filler** | `tests/integration/test_exit_gate.py` carries no `gpu` marker and exercises the placeholder in-process. See §7 |
-| **The image builds but has never booted** | First real build succeeded on the H200 2026-07-30 after the CUDA-stub fix (§6.3). Nothing has *run* the container, so the entrypoint, mounts and healthcheck remain unverified |
+| **The image boots; no model has loaded in it** | Build + boot verified on the H200 2026-07-30 after seven defects (§6.3): engine starts, sizes its budget from the injected device report, serves its socket, and fails closed without one. `llama-server` has never run **with a driver present** — rootless `podman` gives no device — so real inference in a container awaits CDI injection or the DGX Spark |
 | **M0-b is untouched** | arm64 `sm_121`, prefill TFLOPS, allocatable-vs-nominal, unified-memory coherence, swap state. Only the DGX Spark can answer these |
 
 **The honest summary, updated:** Phase 2's engine-agnostic half is complete, hardware-verified for
@@ -259,10 +259,70 @@ cmake -B build \
 - **`LLAMA_CPP_REF` is pinned, not `master`.** A moving ref here means the image nobody can
   reproduce. Bump it deliberately when there's a reason to.
 
-### 6.3 Found on the first real build (H200, 2026-07-30)
+### 6.3 Built and boot-verified on the H200 (2026-07-30)
 
-The image had never been built. Building it produced exactly one failure, and it is the classic
-containerised-CUDA trap rather than anything specific to this project:
+**Status: the image builds, and the engine boots inside it.** Getting there took five distinct
+defects, and the pattern across them is the point worth keeping: **every one was invisible to
+every static gate.** 736 tests passed, `mypy` was clean, `ruff` was clean, and the image was
+still unbuildable or unrunnable at each step. They were found only by building and executing.
+
+| # | Defect | Found by |
+|---|---|---|
+| 1 | `libcuda.so.1` absent — the CUDA **driver** is not in any `nvidia/cuda` image | the link failing at 100 % |
+| 2 | `-L` cannot resolve an **indirect** dependency; `-rpath-link` is the required flag | the same link failing again after the first fix |
+| 3 | The engine is a uv **workspace member**; copying its manifest alone cannot resolve `workspace = true` | `uv sync` refusing |
+| 4 | `ARG` used in a `FROM` must be declared **before the first `FROM`** | `FROM nvcr.io/nvidia/cuda:` → `invalid reference format`, after both earlier stages had built |
+| 5 | Only the executable was copied out; this llama.cpp links as **shared libraries** | running the binary |
+| 6 | `nvidia-ml-py` lives in the `gpu` **extra** — without it the probe cannot import a binding on *any* host | booting the container |
+| 7 | `libgomp1` (OpenMP, used by ggml for CPU threading) is in `-devel` but not `-runtime` | running the binary again |
+
+Defect 6 is the instructive one. The container refused to start with a `DeviceProbeError` and a
+non-zero exit — *exactly* the fail-closed behaviour the design demands — but the cause was
+`ModuleNotFoundError: No module named 'pynvml'`. It would have refused identically on a healthy
+GPU host, and the message would have read as "no GPU" rather than "no binding installed".
+
+**The image now self-verifies three things at build time**, because each corresponds to a defect
+above that a passing test suite could never have caught: the Python imports resolve
+(`spark_engine` + the four `spark.*` subpackages the import contract permits), the NVML binding
+is present, and `ldd` reports no unresolved libraries for `llama-server`.
+
+`libcuda.so.1` is deliberately **excluded** from that last assertion. It is the one library that
+*should* be missing at build time, and an assertion demanding it would push someone toward
+"fixing" it by shipping the stub — which would shadow the injected driver and make every CUDA
+call a silent no-op. A container that looks healthy and computes nothing is worse than one that
+fails loudly.
+
+**Verified end state on the H200:**
+
+```text
+$ … --entrypoint /opt/llama.cpp/bin/llama-server … --version
+libcuda.so.1: cannot open shared object file      ← correct: driver injected at runtime only
+
+$ … -e SPARK_ENGINE_ADDRESS=… spark-engine:h200   ← no device, no override
+DeviceProbeError: nvmlInit failed: NVML Shared Library Not Found   exit=1
+  ← fail-closed for the RIGHT reason: binding present, nvmlInit reached, device absent
+
+$ … -e SPARK_ENGINE_DEVICE='{…}' spark-engine:h200
+budget_started total=150101557248 kv_pool=80454434684 reserve=8105484091 max_leases=4096
+  ← boots, sizes the budget from the MEASURED device, serves its socket
+```
+
+**Still unproven:** `llama-server` has never executed with a driver present, and no model has been
+loaded. That needs GPU access inside a container, which rootless `podman` on this cluster does not
+provide — so it waits for either CDI device injection or the DGX Spark. The Q3 measurement does
+**not** wait on it: the native llama.cpp build on that box serves for that.
+
+**An inconsistency this surfaced.** The engine sized `reserve=8.1 GB` / `kv_pool=80.5 GB` from
+`_RESERVE_FRACTION = 0.054` and `_KV_FRACTION = 0.536` in `spark_engine/bootstrap.py` — fractions
+whose docstrings read *"6 GB of a 112 GB device"*. Applied to this 150 GB device they scale to
+figures that **disagree with the H200 override block documented in `config/base.toml`** (6 GB /
+90 GB). The engine is the budget authority by design, so its numbers are the ones that govern;
+the config block describes something that does not. Reconcile the two in M5b, when the measured
+coefficients replace the provisional fractions.
+
+### 6.3.1 The original finding, for the record
+
+Building it the first time produced one failure, the classic containerised-CUDA trap:
 
 ```text
 ld: warning: libcuda.so.1, needed by ../../bin/libggml-cuda.so.0.17.0, not found
