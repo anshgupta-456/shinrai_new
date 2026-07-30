@@ -11,6 +11,7 @@ default while an operator believes they raised it.
 
 from __future__ import annotations
 
+import sys
 from enum import StrEnum
 from ipaddress import IPv4Address
 from pathlib import Path
@@ -291,13 +292,64 @@ class SecuritySettings(_Frozen):
 
 class EngineMode(StrEnum):
     LOCAL = "local"
+    """No engine process. ``InMemoryBudgetManager`` + the null runner — Phase 1 behaviour.
+
+    Still the default, and that is a deliberate statement rather than an oversight: a profile
+    that has not been told where its engine is has no business starting one. But it does mean
+    **the GPU path is off until a profile sets `mode = "remote"`**, and no shipped profile did,
+    which is why nothing had ever exercised the supervisor outside its unit tests."""
+
     REMOTE = "remote"
+    """The engine runs as its own process, reached over the UDS. See :class:`EngineLaunch` for
+    *who starts it* — a separate question, and conflating the two is what left the compose
+    topology unable to boot."""
+
+
+class EngineLaunch(StrEnum):
+    """Who owns the engine process. Orthogonal to :class:`EngineMode`.
+
+    The design's §15.4 asserted both halves of a contradiction — that the supervisor "spawns it,
+    watches it, and restarts it" *and* that "in compose terms both containers exist". Those
+    cannot both hold: ``asyncio.create_subprocess_exec`` starts a child in the caller's own
+    container, so a peer container is not something the supervisor can spawn. Making the choice
+    explicit is the fix; defaulting to SPAWN preserves existing behaviour.
+    """
+
+    SPAWN = "spawn"
+    """The supervisor starts the engine as a child and owns its lifecycle: watch, SIGTERM,
+    restart. Correct when both processes share a container."""
+
+    ATTACH = "attach"
+    """The engine is already running and the supervisor connects to it. Correct for the
+    two-container compose topology, where the orchestrator owns restart because a container
+    cannot be a subprocess of another container.
+
+    The address is then **agreed configuration** rather than something the supervisor assigns,
+    which is what was missing: ``spark_engine`` requires ``SPARK_ENGINE_ADDRESS`` and refuses to
+    guess, so the engine container exited at boot with ``SPARK_ENGINE_ADDRESS is not set`` while
+    the API container spawned a second, GPU-less engine of its own."""
 
 
 class EngineSettings(_Frozen):
     mode: EngineMode = EngineMode.LOCAL
+    launch: EngineLaunch = EngineLaunch.SPAWN
+
     uds_path: str = "/tmp/spark-engine.sock"  # noqa: S108 — tmpfs, and asserted so by the compose contract
-    executable: str = ".venv/Scripts/python.exe -m spark_engine"
+    """Where the engine binds and the API connects.
+
+    Under ATTACH this must resolve to the **same shared tmpfs in both containers**. The default
+    is per-container ``/tmp``, which is private, so a two-container deployment has to point this
+    at the shared mount (compose uses ``/var/run/spark/engine.sock``) or the two processes each
+    hold their own socket in their own filesystem and never meet."""
+
+    executable: str = Field(default_factory=lambda: f"{sys.executable} -m spark_engine")
+    """The argv used under SPAWN, space-separated.
+
+    Derived from the running interpreter rather than written down. The previous literal was
+    ``.venv/Scripts/python.exe -m spark_engine`` — a Windows developer path, hardcoded as the
+    default for every platform, which could not have spawned on any Linux host this runs on (the
+    H200, the DGX Spark, or inside either image). ``sys.executable`` is correct in a venv, in a
+    container, and on all three operating systems."""
 
 
 class Settings(BaseSettings):

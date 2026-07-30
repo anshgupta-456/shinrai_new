@@ -44,9 +44,11 @@ engines it can host. The distinction is the whole point: knowing that a runner s
 llama.cpp's ABI is architecture, knowing that a model is a Llama is model-specific
 knowledge that belongs in a manifest."""
 
-ALLOWED: frozenset[str] = frozenset({
-    "plugins/args.py",  # The llama.cpp engine's executable is literally named "llama-server".
-})
+ALLOWED: frozenset[str] = frozenset(
+    {
+        "plugins/args.py",  # The llama.cpp engine's executable is literally named "llama-server".
+    }
+)
 """Empty, and worth keeping that way. If a genuine exception ever arrives it belongs here
 with the reason written next to it, so that the exception is reviewable rather than a
 weakened pattern nobody notices."""
@@ -58,11 +60,11 @@ def _sources() -> list[Path]:
     paths: list[Path] = []
     root = Path(next(iter(spark.__path__)))
     paths.extend(path for path in root.rglob("*.py") if "__pycache__" not in path.parts)
-    
+
     engine_root = root.parent.parent / "engine" / "src" / "spark_engine"
     if engine_root.exists():
         paths.extend(path for path in engine_root.rglob("*.py") if "__pycache__" not in path.parts)
-        
+
     return sorted(paths)
 
 

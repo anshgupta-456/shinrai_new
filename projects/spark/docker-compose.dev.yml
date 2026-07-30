@@ -19,3 +19,15 @@ services:
       # development.toml points the registry at a relative path meant for a checkout.
       # Inside the container the mount is what exists, so name it. Still read-only.
       SPARK_MODELS__REGISTRY_ROOT: /models
+
+      # No engine, on purpose. The base file declares `remote` + `attach` because the
+      # production deployment runs the engine as a peer container holding the GPU; this
+      # overlay is the engine-less combination that boots on a developer machine, so it
+      # pins the mode back rather than inheriting a supervisor with nothing to attach to.
+      #
+      # Without this the dev boot spends the full handshake timeout trying to reach a
+      # socket no one is serving and then transitions to FAILED — which is the supervisor
+      # behaving correctly, and the wrong thing to ask of a GPU-less checkout.
+      # `test_compose_runtime_boots.py` merges these two files and boots the real graph,
+      # so this line is what keeps that test honest instead of slow.
+      SPARK_ENGINE__MODE: local

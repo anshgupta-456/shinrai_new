@@ -6,7 +6,7 @@ from spark.common.cancel import CancelToken
 from spark.common.clock import SystemClock
 from spark.common.context import Deadline, RequestContext, WorkloadClass
 from spark.common.ids import ModelAlias, ModelDigest, QueueId, RequestId, SessionId, TenantId
-from spark.common.result import Ok
+from spark.common.result import Err, Ok
 from spark.common.units import Millis, Nanos, Tokens
 from spark.interfaces.runner import ExecuteKind, ExecuteRequest, RequiredCapabilities
 from spark.interfaces.scheduler import Cost, Priority, Rejected, ScheduledRequest
@@ -66,4 +66,7 @@ async def test_bounded_queue_policy_enqueue_and_drain() -> None:
 
     # Third offer rejects due to depth limit = 2
     res3 = await queues.offer(req1)
+    # Narrowed before reaching `.error`: on an unexpected Ok the old form raised
+    # AttributeError instead of failing the assertion, which reports the wrong defect.
+    assert isinstance(res3, Err)
     assert isinstance(res3.error, Rejected)

@@ -19,13 +19,14 @@ from typing import Final
 from spark.common.cancel import CancelReason, CancelToken
 from spark.common.clock import Clock, FakeClock
 from spark.common.context import Deadline, RequestContext, WorkloadClass
-from spark.common.ids import ModelAlias, RequestId, TenantId
+from spark.common.ids import LeaseId, ModelAlias, RequestId, TenantId
 from spark.common.result import Ok, Outcome
 from spark.common.units import Bytes, Millis, Nanos, Tokens
 from spark.interfaces.memory import (
     Denial,
     KVSpec,
     MemoryBudgetManager,
+    Quarantine,
     Reservation,
     ReservationRequest,
 )
@@ -83,14 +84,20 @@ class _RecordingMemory:
         inner = manager(budget=policy())
         return await inner.try_reserve(req)
 
-    async def commit(self, lease: object, actual_bytes: Bytes) -> Outcome[None, object]:
+    # These signatures mirror `MemoryBudgetManager` exactly rather than widening to `object`.
+    # Widening looks harmless on a test double — a parameter that accepts more is usually
+    # safe — but `commit` returned `Outcome[None, object]`, and a *return* type may only
+    # narrow. That made the class fail to satisfy the Protocol, so every `_controller(...)`
+    # call passing it was an unchecked argument: mypy could not verify the double still
+    # matched the interface it stands in for, which is the one thing a double must do.
+    async def commit(self, lease: LeaseId, actual_bytes: Bytes) -> Outcome[None, Quarantine]:
         del lease, actual_bytes
         return Ok(None)
 
-    async def release(self, lease: object, *, zeroize: bool) -> None:
+    async def release(self, lease: LeaseId, *, zeroize: bool) -> None:
         del lease, zeroize
 
-    async def renew(self, lease: object) -> Outcome[Reservation, Denial]:
+    async def renew(self, lease: LeaseId) -> Outcome[Reservation, Denial]:
         raise NotImplementedError
 
 
@@ -139,7 +146,7 @@ def _request(
     )
     payload = ExecuteRequest(
         kind=ExecuteKind.GENERATE,
-        model="sha256:" + "a" * 64,  # type: ignore[arg-type] — a digest-shaped literal
+        model="sha256:" + "a" * 64,  # type: ignore[arg-type]  # a digest-shaped literal
         session=ctx.session or "ses-1",  # type: ignore[arg-type]
         prompt="",
         est_prompt_tokens=Tokens(prompt),

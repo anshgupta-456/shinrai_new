@@ -32,7 +32,7 @@ async def test_the_engine_runner_passes_the_whole_conformance_suite() -> None:
     report = await run_conformance(
         Subject(
             name="EngineRunner",
-            build=build,  # type: ignore[arg-type] — Subject.build is a runner factory
+            build=build,  # type: ignore[arg-type]  # Subject.build is a runner factory
             declares=ENGINE_DESCRIPTION,
             declared_bytes=WEIGHT_BYTES,
             clock=clock,

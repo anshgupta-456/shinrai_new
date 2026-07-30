@@ -1,16 +1,129 @@
+"""Resolving the engine invocation from a manifest.
+
+The argv this module produces is the **only** thing that decides how the inference engine is
+launched, which makes it the one place where a wrong flag is a production incident rather than a
+preference. Two of the flags below were paid for in lost hours, so each carries the reason it is
+there rather than a description of what it does.
+
+Table-driven and keyed strictly on ``RunnerKind``: a family branch anywhere else in the startup
+path is how "which engine are we running" stops being answerable by reading one function.
+
+**Nothing here may be model-specific.** The numbers come from the manifest and arrive as
+arguments; the only model-shaped string in this file is the engine's own executable name, which
+is why ``test_no_model_specific_logic.py`` lists it as a permitted exception.
+"""
+
 from __future__ import annotations
+
+from typing import Final
 
 from spark.common.errors import ConfigurationError
 from spark.models.manifest import RunnerKind
 
+_LOOPBACK: Final = "127.0.0.1"
+"""The engine listens on loopback only.
 
-def resolve_engine_argv(kind: RunnerKind, model_path: str) -> tuple[str, ...]:
-    """Resolve the command-line arguments to boot an engine.
+It is an unauthenticated inference server holding the whole KV pool. Nothing but the control
+plane in the same network namespace has any business reaching it, and a published port here would
+be a GPU exposed without identity."""
 
-    A table-driven resolution keyed strictly by the runner kind, preventing family branches
-    inside the startup path.
+_DEFAULT_PORT: Final = 8080
+
+_ALL_LAYERS: Final = "999"
+"""``-ngl``: offload every layer to the device.
+
+A count rather than a boolean in llama.cpp, and any number at or above the model's layer count
+means "all". Leaving layers on the CPU does not fail — it silently serves at a fraction of the
+expected rate, which presents as a performance mystery rather than as a misconfiguration."""
+
+_KV_TYPE_K: Final = "q8_0"
+_KV_TYPE_V: Final = "q4_0"
+"""``-ctk``/``-ctv``: the quantized KV cache this project serves in production.
+
+**Requires Flash Attention, and mixed types require a llama.cpp built with
+``GGML_CUDA_FA_ALL_QUANTS=ON``.** A default build carries FA kernels for matched pairs only, so
+this combination fails at *context creation* — not at model load — with "quantized V cache was
+requested, but this requires Flash Attention". Found on the H200 2026-07-29; the engine image
+sets that build flag for exactly this reason. See
+``docs/implementation/spark-m0-engine-selection.md``, Step 4."""
+
+_FLASH_ATTENTION: Final = ("-fa", "on")
+"""Requested explicitly rather than left to autodetection.
+
+The quantized KV above is unusable without it, and an engine that quietly ran without FA would be
+refusing the KV configuration the budget was computed against. Stated so that a build lacking the
+kernels fails at launch rather than falling back silently.
+
+Syntax note: this is the ``on``/``off``/``auto`` form. Older llama.cpp took a bare ``-fa``."""
+
+_REASONING_FORMAT: Final = ("--reasoning-format", "deepseek")
+"""Without this a reasoning model emits its answer into the reasoning channel and ``content``
+comes back **empty** — which reads as a broken model and has cost this project two separate
+investigations. A correctness control, not a preference."""
+
+_JINJA: Final = "--jinja"
+"""Required for tool calling: the chat template is what turns a tool schema into something the
+model can answer with ``finish_reason == "tool_calls"``. An engine that cannot make tool-calling
+turns cannot run the agent loop regardless of how fast it generates."""
+
+
+def resolve_engine_argv(
+    kind: RunnerKind,
+    model_path: str,
+    *,
+    max_context_per_session: int,
+    max_concurrent_sequences: int,
+    host: str = _LOOPBACK,
+    port: int = _DEFAULT_PORT,
+    kv_type_k: str = _KV_TYPE_K,
+    kv_type_v: str = _KV_TYPE_V,
+) -> tuple[str, ...]:
+    """Resolve the command line that boots an engine for one model.
+
+    The context and concurrency figures are the manifest's, passed in rather than read here:
+    this module sits beside ``spark.models`` rather than under it, and a resolver that reached
+    for a manifest would also be deciding *which* manifest — a question its caller has already
+    answered.
+
+    **Known gap:** a vision model needs ``--mmproj`` and the manifest has no field for a
+    projector path. ``capabilities.modalities`` can say ``vision`` while nothing can say where
+    the projector lives, so a vision model resolves to a text-only invocation today. Closing it
+    is a manifest-schema change, not a change here.
     """
-    if kind == RunnerKind.VLLM:
+    if kind is RunnerKind.LLAMACPP:
+        return (
+            "llama-server",
+            "-m",
+            model_path,
+            "--host",
+            host,
+            "--port",
+            str(port),
+            "-ngl",
+            _ALL_LAYERS,
+            # `-c` is the TOTAL context across slots, divided among `-np` of them, so the
+            # per-session ceiling has to be multiplied up. Passing the per-session figure
+            # directly would give each of N sessions a fraction of its declared context and
+            # truncate long conversations at 1/N of the promised length.
+            "-c",
+            str(max_context_per_session * max_concurrent_sequences),
+            "-np",
+            str(max_concurrent_sequences),
+            *_FLASH_ATTENTION,
+            "-ctk",
+            kv_type_k,
+            "-ctv",
+            kv_type_v,
+            _JINJA,
+            *_REASONING_FORMAT,
+        )
+
+    if kind is RunnerKind.VLLM:
+        # Never booted. M0 selected llama.cpp, so this branch has had no contact with a running
+        # engine and its flags are unverified — treat it as a sketch and re-derive against a live
+        # server before trusting it. The two figures below are the closest equivalents of the
+        # llama.cpp arguments above; vLLM's KV and attention settings are deliberately absent
+        # rather than guessed.
         return (
             "python",
             "-m",
@@ -18,21 +131,27 @@ def resolve_engine_argv(kind: RunnerKind, model_path: str) -> tuple[str, ...]:
             "--model",
             model_path,
             "--served-model-name",
-            "spark-vllm",
+            "spark-engine",
+            "--host",
+            host,
+            "--port",
+            str(port),
+            "--max-model-len",
+            str(max_context_per_session),
+            "--max-num-seqs",
+            str(max_concurrent_sequences),
+            # The prompt must not reach the engine's own logs: it crosses the process boundary
+            # in one frame and is logged on neither side by design.
             "--disable-log-requests",
         )
-    if kind == RunnerKind.LLAMACPP:
-        return (
-            "llama-server",
-            "-m",
-            model_path,
-            "--port",
-            "8080",
-            "--host",
-            "127.0.0.1",
-        )
-    if kind == RunnerKind.NULL:
+
+    if kind is RunnerKind.NULL:
+        # The Phase 1 runner computes nothing and takes no arguments. An empty tuple rather than
+        # a refusal: the load and residency paths have to be exercisable before an engine
+        # exists, which is the whole reason the kind is a real manifest value.
         return ()
 
-    # In M4, custom or unrecognized engines are refused here
+    # CTRANSLATE2, PYTORCH, ONNX and CUSTOM are declarable in a manifest but have no resolver.
+    # Refused here, before any byte is reserved, rather than handed to a subprocess as a
+    # half-formed command line.
     raise ConfigurationError(f"Cannot resolve engine argv for runner kind {kind}")

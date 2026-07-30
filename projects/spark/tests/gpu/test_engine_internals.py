@@ -21,7 +21,7 @@ import sys
 import types
 import warnings
 from collections.abc import Iterator
-from typing import Any, Final
+from typing import Any, Final, override
 
 import pytest
 from spark_engine.device import (
@@ -115,7 +115,7 @@ def _nvml(module: types.ModuleType | None) -> Iterator[None]:
     is present and both assumptions inverted.
     """
     previous = sys.modules.get("pynvml", _MISSING)
-    sys.modules["pynvml"] = module  # type: ignore[assignment] — None is a valid negative entry
+    sys.modules["pynvml"] = module  # type: ignore[assignment]  # None is a valid negative entry
     try:
         yield
     finally:
@@ -173,9 +173,12 @@ def test_a_probe_whose_import_warns_then_fails_raises_rather_than_escaping() -> 
     """
 
     class _WarnThenFail(importlib.abc.MetaPathFinder):
+        @override
         def find_spec(self, name: str, _path: object, _target: object = None) -> None:
             if name != "pynvml":
-                return None
+                # Returning nothing is "not my module, ask the next finder" — the import
+                # system's own protocol, not an early exit.
+                return
             warnings.warn("deprecated shim", FutureWarning, stacklevel=2)
             raise ImportError(name)
 
@@ -198,6 +201,7 @@ def test_a_warning_on_a_successful_import_does_not_escape_either() -> None:
     """
 
     class _WarnThenProvide(importlib.abc.MetaPathFinder, importlib.abc.Loader):
+        @override
         def find_spec(
             self, name: str, _path: object, _target: object = None
         ) -> importlib.machinery.ModuleSpec | None:
@@ -206,9 +210,11 @@ def test_a_warning_on_a_successful_import_does_not_escape_either() -> None:
             warnings.warn("deprecated shim", FutureWarning, stacklevel=2)
             return importlib.util.spec_from_loader(name, self)
 
+        @override
         def create_module(self, spec: importlib.machinery.ModuleSpec) -> types.ModuleType | None:
             return None
 
+        @override
         def exec_module(self, module: types.ModuleType) -> None:
             def boom(*_args: Any, **_kwargs: Any) -> Any:
                 raise RuntimeError("NVML: no device")

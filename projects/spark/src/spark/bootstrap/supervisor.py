@@ -133,11 +133,22 @@ class EngineSupervisor:
         argv: tuple[str, ...] | None = None,
         policy: SupervisorPolicy | None = None,
         logger: Any | None = None,
+        spawns: bool = True,
     ) -> None:
         self._address = address
         self._clock = clock
         self._metrics = metrics
         self._argv = argv if argv is not None else (sys.executable, "-m", "spark_engine")
+        self._spawns = spawns
+        """Whether this supervisor starts the engine or attaches to a running one.
+
+        ``True`` is the original behaviour and stays the default. ``False`` is the
+        two-container topology: the engine is a peer the orchestrator started and restarts, so
+        there is no child to spawn, watch or terminate. See ``EngineLaunch`` in
+        ``config.settings`` for why the distinction has to be explicit.
+
+        A boolean rather than importing the enum: ``bootstrap`` may read settings, but this
+        module sits below ``config`` in the layer contract and cannot."""
         self._policy = policy if policy is not None else SupervisorPolicy()
         self._log = logger if logger is not None else get_logger(COMPONENT)
         self._state = EngineState.ABSENT
@@ -179,11 +190,19 @@ class EngineSupervisor:
     # -- lifecycle ---------------------------------------------------------------------
 
     async def start(self, deadline: Deadline) -> DeviceReport:
-        """Spawn, connect, handshake. Raises ``EngineStartupError`` to refuse the boot."""
+        """Spawn (or attach), connect, handshake. Raises ``EngineStartupError`` to refuse boot.
+
+        Under attach the spawn is skipped and nothing else changes: the connect retry loop, the
+        handshake, and the reconciliation the caller performs on the returned report are the same
+        gate either way. What is lost is **restart** — there is no child handle to watch, so a
+        peer engine's death is noticed when a call fails rather than when a process exits, and
+        bringing it back is the orchestrator's job.
+        """
         self._transition(EngineState.SPAWNING)
         started_ns = self._clock.now_ns()
         try:
-            await self._spawn()
+            if self._spawns:
+                await self._spawn()
             self._transition(EngineState.HANDSHAKING)
             channel = await self._connect(deadline)
             report = await self._handshake(channel, deadline)
@@ -236,6 +255,17 @@ class EngineSupervisor:
         abandoned rather than released — the memory they described died with the process, and a
         ledger carried across a restart would describe bytes nobody owns.
         """
+        if not self._spawns:
+            # Attach mode: there is no child to bring back. Reconnecting would be the honest
+            # action *if* the peer had been restarted by its orchestrator, but this supervisor
+            # cannot know that, and a `start()` that reconnects to the same dead socket would
+            # burn the restart budget presenting a connect timeout as an engine failure. Fail
+            # closed and stay LOST — admission is already refusing, and the orchestrator owns
+            # recovery.
+            self._transition(EngineState.LOST)
+            raise EngineStartupError(
+                EngineFailure(EngineFailureKind.SPAWN_FAILED, "attach_mode_cannot_restart_peer")
+            )
         if self._restarts >= self._policy.restart_max_attempts:
             self._transition(EngineState.FAILED)
             raise EngineStartupError(
@@ -261,16 +291,35 @@ class EngineSupervisor:
         Called by ``bootstrap`` because only ``bootstrap`` holds the settings. Separated from
         ``start`` so the supervisor stays testable without a ``Settings`` tree, and so the
         refusal is visible at the composition root where the number came from.
+
+        **The check is deliberately one-sided, and the log line is why that is safe.** A device
+        larger than configured is not an error — the budget is a policy decision, not a
+        measurement, and it stays stated rather than derived so it cannot change under review.
+        But it is also not free: the difference is memory the runtime will never hand out, and
+        with nothing recorded it is invisible. The configuration in ``config/base.toml``
+        describes a 112 GB DGX Spark; booting it unchanged on the ~150 GB H200 leaves roughly a
+        third of the device unused and says nothing. So every boot records what was measured,
+        what was configured, and the gap between them.
         """
+        measured = int(report.allocatable_bytes)
         floor = configured_total * (1.0 - self._policy.allocatable_tolerance_pct / _PERCENT)
-        if int(report.allocatable_bytes) < floor:
+        if measured < floor:
             self._transition(EngineState.FAILED)
             raise EngineStartupError(
                 EngineFailure(
                     EngineFailureKind.INSUFFICIENT_MEMORY,
-                    f"measured_{int(report.allocatable_bytes)}_below_{int(floor)}",
+                    f"measured_{measured}_below_{int(floor)}",
                 )
             )
+        self._log.info(
+            "engine_reconciled",
+            component=COMPONENT,
+            measured_bytes=measured,
+            configured_bytes=configured_total,
+            # Signed on purpose: negative means the device is smaller than configured but
+            # still inside tolerance, which is worth seeing rather than clamping to zero.
+            unbudgeted_bytes=measured - configured_total,
+        )
 
     # -- health ------------------------------------------------------------------------
 
@@ -399,6 +448,12 @@ class EngineSupervisor:
                 os.chmod(self._address, _SOCKET_MODE)  # noqa: PTH101
 
     def _cleanup_socket(self) -> None:
+        # Only the process that created the socket may remove it. Under attach the socket
+        # belongs to the engine container, which is still running and still listening on it —
+        # unlinking it here would leave a live engine unreachable to every later connect, and
+        # the symptom would be a connect timeout on the *next* boot rather than an error now.
+        if not self._spawns:
+            return
         if isinstance(self._address, str):
             with contextlib.suppress(OSError):
                 Path(self._address).unlink(missing_ok=True)

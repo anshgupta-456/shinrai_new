@@ -631,7 +631,9 @@ def test_a_declared_ceiling_of_zero_is_refused(pool: str) -> None:
     # Zero is not "no ceiling" — it is a pool that can never be used. Omitting the field
     # is how a deployment says it has no opinion.
     with pytest.raises(ConfigurationError, match="must be positive when declared"):
-        policy(**{pool: Bytes(0)})
+        # The kwarg NAME is the parameter under test, so mypy resolves `**dict` against
+        # the first field rather than the one being set. Unavoidable with dynamic keys.
+        policy(**{pool: Bytes(0)})  # type: ignore[arg-type]
 
 
 def test_the_overrun_limit_is_the_declared_amount_plus_tolerance() -> None:

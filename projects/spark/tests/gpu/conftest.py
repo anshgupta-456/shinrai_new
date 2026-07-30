@@ -32,7 +32,7 @@ WEIGHT_BYTES: Final = Bytes(4 * 1024**3)
 
 ENGINE_DESCRIPTION: Final = RunnerDescription(
     abi_version=1,
-    digest=ENGINE_DIGEST,  # type: ignore[arg-type] — a digest-shaped literal
+    digest=ENGINE_DIGEST,  # type: ignore[arg-type]  # a digest-shaped literal
     runner_kind="engine",
     # Non-empty. An empty modality set makes capability matching refuse every request, which
     # presents as "no route" rather than as the misconfiguration it is.

@@ -17,7 +17,8 @@ max_inflight_requests = 256
 shutdown_grace_ms = 10000
 
 [memory]
-# The DGX Spark's 128 GB of unified memory, budgeted.
+# The DGX Spark's 128 GB of unified memory, budgeted. **This section describes ONE
+# specific machine.** See "ANOTHER DEVICE" below before deploying anywhere else.
 #
 # EVERY VALUE IN THIS SECTION IS DECIMAL GB (10^9 bytes), matching the architecture
 # documents. Stating the convention is not pedantry: the previous values were written in
@@ -26,7 +27,7 @@ shutdown_grace_ms = 10000
 # computed from a "total memory" probe changes when the host does, without review.
 #
 # Outside the runtime's reach, and therefore excluded from total_device_bytes:
-#   host OS + Grace + page cache ......  10 GB
+#   host OS + Grace + page cache ......  10 GB   ← UNIFIED memory only; see below
 #   CUDA context, cuBLAS, fragmentation   6 GB
 #
 # Inside it (see docs/architecture/spark-architecture-revision-2026-07-27.md §6):
@@ -35,6 +36,43 @@ shutdown_grace_ms = 10000
 #   activation + LLM runner overhead ..  12.0 GB   10.0 high-water + 2.0 overhead
 #   KV pool ...........................  60.0 GB   ~72 concurrent 32k sessions
 #   unallocated slack .................   4.5 GB   reclaim after the P0 spike measures
+#
+# ── ANOTHER DEVICE ────────────────────────────────────────────────────────────────────
+# These numbers stay stated rather than probed, on purpose — but a budget written for one
+# machine and deployed on another is silently wrong, and `reconcile()` will NOT catch it:
+# it refuses only when the device is SMALLER than claimed, so a larger device boots
+# happily and never uses the difference. The supervisor now logs measured-vs-configured
+# and the headroom at boot (`engine_reconciled`) so that gap is visible rather than
+# invisible — read it on first boot on any new host.
+#
+# A different device states its own numbers via environment variables rather than by
+# editing this file, because this file is the DGX Spark's budget and overwriting it would
+# lose the reviewed figures for the machine the design targets:
+#
+#   SPARK_MEMORY__TOTAL_DEVICE_BYTES
+#   SPARK_MEMORY__RESERVE_BYTES
+#   SPARK_MEMORY__KV_POOL_BYTES
+#   SPARK_MEMORY__WEIGHTS_POOL_BYTES
+#   SPARK_MEMORY__ACTIVATION_POOL_BYTES
+#
+# For the H200 dev box (`hcd-dept-h200`), the arithmetic differs in kind, not just in
+# size: it is a DISCRETE card, so the host OS does not live in device memory and the
+# 10 GB host deduction above does not apply. Measured there 2026-07-29:
+# 143148 MiB total = 150.10 GB decimal (143148 × 1048576).
+#
+#   TOTAL_DEVICE_BYTES      144000000000   # 144 GB ≈ 150.1 measured − 6 (CUDA ctx)
+#   RESERVE_BYTES             6000000000   # unchanged: same runner, same margin
+#   WEIGHTS_POOL_BYTES       29500000000   # unchanged: the same model set
+#   ACTIVATION_POOL_BYTES    12000000000   # unchanged: same high-water + overhead
+#   KV_POOL_BYTES            90000000000   # 90 GB, absorbing the extra headroom
+#
+# ⚠ The KV figure above is NOT measured. It is 144 − 6 − 29.5 − 12 with ~6.5 GB of slack,
+# and it is only trustworthy once Q3 has measured `kv_bytes_per_token` and
+# `kv_seq_const_bytes` for the model actually being served — the anchors in
+# `memory/kv_cost.py` are solved values, and the coefficients recorded on the H200 so far
+# are E4B's, which do not transfer to the 26B-A4B. Treat it as a reviewed starting point,
+# not a result. See docs/implementation/spark-m0-engine-selection.md §3.5.
+# ──────────────────────────────────────────────────────────────────────────────────────
 total_device_bytes = 112000000000   # 112 GB = 128 − 10 (host) − 6 (CUDA)
 reserve_bytes = 6000000000          # 6 GB, never allocated
 kv_pool_bytes = 60000000000         # 60 GB

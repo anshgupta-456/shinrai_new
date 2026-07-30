@@ -19,7 +19,7 @@ import tempfile
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from spark_engine.ipc.server import FrameHandler, serve
 
@@ -130,6 +130,9 @@ def _bound_address(
     """Resolve port 0 to the port the OS actually assigned."""
     if isinstance(requested, str):
         return requested
-    sockets: Any = server.sockets
+    # `sockets` is absent from `AbstractServer` in typeshed but present on every
+    # concrete server asyncio returns. Cast rather than suppress, so the escape hatch
+    # is one expression wide instead of silencing the whole line.
+    sockets: Any = cast("Any", server).sockets
     host, port = sockets[0].getsockname()[:2]
     return (host, port)

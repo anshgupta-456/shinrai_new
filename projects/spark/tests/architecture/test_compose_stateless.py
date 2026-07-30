@@ -73,6 +73,7 @@ def _environment(service: dict[str, Any]) -> dict[str, str]:
 # Container shape
 # --------------------------------------------------------------------------------------
 
+
 def _tmpfs_backed_volumes(document: dict[str, Any]) -> set[str]:
     """Named volumes proven to be RAM-backed, by their own declaration.
 

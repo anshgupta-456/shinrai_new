@@ -12,7 +12,7 @@ import pytest
 
 from spark.common.result import Err, is_err, unwrap
 from spark.interfaces.plugin import ManifestError
-from spark.interfaces.runner import ABI_VERSION, Modality
+from spark.interfaces.runner import ABI_VERSION, Feature, Modality
 from spark.memory.kv_cost import (
     ANCHOR_KV_BYTES_PER_TOKEN,
     ANCHOR_KV_SEQ_CONST_BYTES,
@@ -23,7 +23,6 @@ from spark.models.manifest import (
     API_VERSION,
     Architecture,
     Attention,
-    Feature,
     ManifestCode,
     ManifestParser,
     ModelManifest,

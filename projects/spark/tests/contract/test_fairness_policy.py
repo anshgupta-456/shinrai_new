@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from spark.common.clock import SystemClock
 from spark.common.ids import TenantId
-from spark.common.result import Ok
+from spark.common.result import Err, Ok
 from spark.interfaces.scheduler import Cost, Throttled
 from spark.scheduler.fairness import TokenBucketFairness
 
@@ -25,6 +25,9 @@ def test_fairness_token_bucket_charge_and_refund() -> None:
 
     # Charge exceeding remaining capacity
     outcome2 = fairness.try_charge(tenant, Cost(600))
+    # Narrowed before reaching `.error`: an unexpected Ok raised AttributeError rather
+    # than failing the assertion, reporting the wrong defect.
+    assert isinstance(outcome2, Err)
     assert isinstance(outcome2.error, Throttled)
 
     # Refund restores tokens

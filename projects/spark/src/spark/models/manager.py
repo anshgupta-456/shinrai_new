@@ -456,11 +456,25 @@ class ModelManager:
 
         manifest = entry.value.manifest
         try:
-            engine_args = resolve_engine_argv(manifest.runtime.runner, entry.value.locator)
+            engine_args = resolve_engine_argv(
+                manifest.runtime.runner,
+                entry.value.locator,
+                max_context_per_session=int(manifest.policy.max_context_per_session),
+                max_concurrent_sequences=int(manifest.policy.max_concurrent_sequences),
+            )
         except ConfigurationError:
             return self._refuse(digest, EnableFailure.INVALID_MANIFEST, "argv_resolution_failed")
 
-        for flag in self._policy.forbidden_flags:
+        # The union of both sources, and the union is the point. `manifest.policy` is the
+        # per-model prohibition — its own docstring says "Enforced at load" — and reading only
+        # `self._policy` left that field decorative: a manifest could forbid a flag, the
+        # resolver could emit it, and the load would proceed. It went unnoticed because the one
+        # manifest fixture forbids `--swa-full`, which the manager's global default also names,
+        # so the two lists happened to agree and the gate looked like it worked.
+        #
+        # Global flags are a floor that applies to every model; manifest flags are that model's
+        # own additions. Neither can weaken the other, so the check is over both.
+        for flag in (*self._policy.forbidden_flags, *manifest.policy.forbidden_flags):
             if flag in engine_args:
                 return self._refuse(
                     digest,
