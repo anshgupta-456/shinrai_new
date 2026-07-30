@@ -225,6 +225,20 @@ async def test_a_real_model_loads_and_measures_its_own_weights() -> None:
         described = await runner.describe()
         assert described.digest == DIGEST
 
+        # **The measurement itself**, which this test is named for and did not check until the
+        # 26B run prompted a re-read of it: it asserted only that a load succeeded.
+        #
+        # `bandwidth_bytes_per_step` is `kv_used + actual_bytes`, and no sequence is live here,
+        # so with `kv_used == 0` it *is* `actual_bytes` — observed through the public ABI
+        # rather than by reaching into the runner. `actual_bytes` comes from the transport's
+        # `measure_weights`, so equality with the artefact on disk is the whole claim:
+        # reconciliation compares this figure against the manifest's declaration, and a runner
+        # that echoed the declaration back instead would make that comparison meaningless.
+        assert int(stats.kv_bytes_used) == 0, "a freshly loaded runner holds no KV"
+        assert int(stats.bandwidth_bytes_per_step) == gguf.stat().st_size, (
+            "the reported weight footprint does not match the artefact on disk"
+        )
+
 
 async def test_the_output_depends_on_the_input() -> None:
     """**The assertion a placeholder cannot satisfy, and the point of the whole gate.**

@@ -71,10 +71,19 @@ capabilities:
 resources:
   # [ARCH] int4 QAT weights.
   quantization: q4_0
-  # [SOLVED] ⚠ VERIFY. Taken from the project's existing figure for this model; the real
-  # number is the GGUF's on-disk size, and `load` reports what it actually mapped.
-  #   stat -c %s <gguf>
-  weight_bytes: 15032385536
+  # [MEASURED] 2026-07-30, H200, from `gemma-4-26B-A4B-it-Q4_0.gguf` — reported by the
+  # transport's own `measure_weights` during a real load and logged as
+  # `engine_started measured_bytes=14618145824`. **The first field in this manifest that is a
+  # measurement rather than a declaration.**
+  #
+  # It replaced 15032385536, the solved anchor, which was 2.76 % high. That is *inside* the
+  # 5 % reconciliation tolerance — so it would have passed, silently, and the manifest would
+  # have gone on describing a model that does not exist by 414 MB. A near-miss inside
+  # tolerance is exactly how a guess survives review, which is why this number is now the
+  # artefact's and carries the command that produced it.
+  #
+  # Re-measure if the quantisation changes: a different quant is a different artefact.
+  weight_bytes: 14618145824
   # [SOLVED] ⚠ The two terms the whole budget rests on, from kv_cost.py's anchors. Measured
   # under the production KV quantization (-ctk q8_0 -ctv q4_0) they will differ — the figures
   # recorded on the H200 so far are E4B's, and per-model coefficients do not transfer.

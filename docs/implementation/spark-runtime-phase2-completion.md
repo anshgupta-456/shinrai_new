@@ -9,7 +9,7 @@ last_updated: 2026-07-30
 
 | Field | Value |
 |---|---|
-| Milestone | **Phase 2 completion.** M0, M4, M5b, real M6, M7 rebuild, real M9 exit gate |
+| Milestone | **Phase 2 completion.** ✅ M0 · ✅ M4 · ✅ M6-real · M5b · M7 arm64 · M9 exit gate |
 | In scope | Engine selection · the first real runner · the Gemma 4 plugin manifest · measured KV coefficients · real streamed tokens · the arm64 CUDA image · the exit gate |
 | Out of scope | Desktop · OCR · vision pipelines · embedding · reranker · Hermes · MCP · retrieval. Unchanged from Phase 2 |
 | Baseline (2026-07-30) | **815 tests** passing · `mypy` clean on **all 173 files** (not just `src`) · `ruff check` **0** · `ruff format` clean on 186 files · **10/10** import-linter contracts · verified on **both** Windows and the Linux H200 · engine image builds and boots · **M4 built and wired** |
@@ -48,6 +48,8 @@ source-verified against the gates in the header, and **not deployed**:
 | **One budget, two machines — and the engine derived a third.** `base.toml` describes a 112 GB DGX Spark; `reconcile()` refuses only a *smaller* device so the ~150 GB H200 booted with ~38 GB unused. Worse, the engine — the actual budget authority — ignored config entirely and scaled hardcoded fractions, logging `reserve=8.1 GB / kv_pool=80.5 GB` where the documented override said 6 / 90 | `SPARK_ENGINE_RESERVE_BYTES` / `SPARK_ENGINE_KV_POOL_BYTES` let the authority be **told** its budget, restoring the stated-not-derived doctrine; both-or-neither, validated, fail-closed. `engine_budget_resolved` logs `pool_source` so the fallback is never invisible, and `engine_reconciled` logs measured/configured/unbudgeted. 9 tests, incl. the real H200 byte values |
 | **M4 was never built: the runner emitted four hardcoded words and no manifest existed.** | **Built and wired.** `OpenAICompatRunner` is a *peer* of the simulator — the ABI is the seam — and it passes the **same 19 conformance checks**. `SubprocessTransport` drives a real `llama-server`. Two manifests ship in `models/`, and both reach `READY` through the real `ModelManager` |
 | **`LoadProfile` could not describe a model to an out-of-process runner.** It carried the digest, context ceiling, KV grant, lease, fence and argv — but not `runner_kind`, `modalities` or the KV coefficients. The engine could only have invented them, and an invented `runner_kind` would then be checked against the manifest by a reconciler with no way to know it was a guess | Additive ABI change: the manifest projection is resolved once by the manager and carried across the wire, exactly as `engine_args` already was. The factory **refuses** rather than defaults when it is absent — a missing KV coefficient would price sequences with arithmetic that differs from what admission reserved against |
+| **A failed load said nothing about why.** `LoadError.code` is a stable identifier and never a formatted message — right for the ABI, useless for an operator: the first real bring-up reported `code='TransportError'` and not one word about the cause, which existed exactly once, in an exception that was then discarded | The detail is logged before it is narrowed (`engine_load_failed` with `detail` and `argv_head`). The ABI code is unchanged |
+| **`args.py` emits a bare `llama-server` and relies on `PATH`** — correct in the container, which installs it at `/opt/llama.cpp/bin`; wrong on a host where it was built into a checkout, where the spawn fails in under a second | Left as-is: `PATH` is the right production contract for a containerised deployment, and a host path in the resolver would be worse. The hardware gate resolves the binary and substitutes **argv[0] only**, so every production flag is still exercised |
 | A `type: ignore[code] — prose` convention that **voided its own suppression** (mypy needs the comment to end or be followed by `#`), 5 instances | Fixed; `mypy` is clean across all 173 files, on Windows **and** Linux — see the `unused-ignore` note in the brief for why that needed a second code |
 
 ### 1.2 Still not built
@@ -55,19 +57,58 @@ source-verified against the gates in the header, and **not deployed**:
 **Everything that can be built on a machine without a GPU is built.** What remains needs
 hardware, and the distinction between the two is now sharp enough to state per item.
 
-**The gates are written.** `tests/gpu/test_real_model.py` closes M4, M6-real and M9-real's
-accounting clause the moment weights exist — so what follows is a command to run, not a design
-to do:
+### The runtime generates real tokens (H200, 2026-07-30)
+
+**All four hardware gates pass.** `tests/gpu/test_real_model.py`, against a real `llama-server`
+with real weights:
+
+```text
+test_the_probe_measures_a_real_device                            PASSED
+test_a_real_device_report_reconciles_against_its_own_measurement PASSED
+test_a_real_model_loads_and_measures_its_own_weights             PASSED
+test_the_output_depends_on_the_input                             PASSED
+test_a_cancelled_generation_frees_its_kv_within_a_decode_step    PASSED
+test_repeated_generations_leave_nothing_outstanding              PASSED
+6 passed, 1 skipped, 815 deselected in 17.14s
+```
+
+The second of those is the one that counts. `EngineRunner` cycles four constant words and passes
+all 19 conformance checks, so any gate satisfied by non-empty output is satisfied by a
+placeholder. **Two prompts producing two different completions is what a constant cannot fake** —
+so the whole path is real: spawn → readiness → generation → cancellation → accounting.
+
+**Re-run against the product model — `gemma-4-26B-A4B-it-Q4_0.gguf` — all six pass again**
+(18.77 s). That closes M4's last criterion: the model the manifest actually commits to loads,
+serves, generates text that depends on its input, frees KV on cancellation, and leaves nothing
+outstanding.
+
+Two things the 26B run confirmed beyond the E4B one. It is a **MoE**, and this project's notes
+record conda-forge llama.cpp crashing on Gemma-4 MoE with a scheduler assert — so the
+source-built binary the image compiles is re-confirmed on the larger model. And a ~15 GB cold
+load cleared the readiness poll without approaching the ten-minute ceiling.
+
+!!! note "The load test was weaker than its name until this run"
+    `test_a_real_model_loads_and_measures_its_own_weights` asserted that a load *succeeded* and
+    never checked the measurement its docstring is about. Re-reading it against the 26B result
+    exposed that. It now asserts the reported footprint equals the artefact on disk, observed
+    through the public ABI (`bandwidth_bytes_per_step` is `kv_used + actual_bytes`, and
+    `kv_used` is zero on a fresh load). A green test whose name overstates it is the same class
+    of problem as a placeholder that passes a conformance suite.
+
+To reproduce:
 
 ```bash
-SPARKGATE_MODEL_GGUF=/path/to/model.gguf gpurun uv run pytest -m gpu -v
+uv sync --package spark-engine --extra gpu       # `uv sync --locked` removes it
+SPARKGATE_MODEL_GGUF=<a path that exists> gpurun uv run pytest -m gpu -v
 ```
 
 | Gap | What it needs | State |
 |---|---|---|
-| **No model has ever been generated from** | Weights + a device | **Gate written.** `test_the_output_depends_on_the_input` asserts two prompts give two answers — the one thing filler cannot fake, and the reason "did it emit something" is not the assertion |
-| **KV freed within a decode step (M6-real)** | Weights + a device | **Gate written.** Cancels mid-stream, then asserts occupancy returns to zero on release without a clock advancing |
-| **Nothing outstanding after N requests (M9)** | Weights + a device | **Gate written.** Five generations, then leases and sequences must both be zero — asserted the instant the last stream closes, so a leak cannot hide behind the TTL sweeper |
+| ~~No model has ever been generated from~~ | — | ✅ **CLOSED.** Real generation verified on hardware; output depends on input |
+| ~~KV freed within a decode step (M6-real)~~ | — | ✅ **CLOSED.** Cancelled mid-stream, occupancy returns to zero on release with no clock advanced |
+| ~~Nothing outstanding after N requests (M9)~~ | — | ✅ **CLOSED.** Five generations, leases and sequences both zero the instant the last stream closed |
+| ~~The gates have not run against the 26B-A4B~~ | — | ✅ **CLOSED.** All six pass against `gemma-4-26B-A4B-it-Q4_0.gguf`. **M4 is complete** |
+| **The manifest's `weight_bytes` is still a solved anchor** | `ls -l` + `sha256sum` on the artefact | The gate now proves the runner reports the file's true size; the manifest still declares 15032385536 from `kv_cost.py`'s anchors. Reconciliation compares the two at 5 % tolerance, so a mismatch quarantines a healthy model |
 | **The KV coefficients are solved, not measured** | The Q3 sweep, on the served model | [`kv_cost.py:38`](../../projects/spark/src/spark/memory/kv_cost.py:38) `ANCHOR_*` are derived on paper, and the H200 figures in M0 §7 are **E4B's and also derived**. Per-model coefficients do not transfer to the 26B-A4B |
 | **The in-process exit gate still runs against filler** | A real model at `READY` | `tests/integration/test_exit_gate.py` is unmarked and exercises the placeholder. The `gpu` gates above cover the same properties against a real engine; folding them together is a tidy-up, not a gap |
 | **`llama-server` has never run with a driver present** | CDI injection, or the DGX Spark | The image builds and the engine boots inside it, but rootless `podman` on the H200 gives a container no device |
@@ -81,11 +122,14 @@ SPARKGATE_MODEL_GGUF=/path/to/model.gguf gpurun uv run pytest -m gpu -v
     moved out of the fixture's reach rather than the fixture weakened, and the skip message now
     distinguishes "no variable" from "that file does not exist".
 
-**The honest summary, updated:** Phase 2's engine-agnostic half is complete and hardware-verified
-for the device probe. **Its inference half is now built, wired and conformance-tested — but has
-never generated a token.** That is a materially different position from "does not exist", and it
-is also not "done": every line of the path exists and only the last step, running it against real
-weights on a real device, remains.
+**The honest summary, updated:** Phase 2's engine-agnostic half is complete and
+hardware-verified. **Its inference half now generates real tokens on real hardware** — spawn,
+readiness, streaming, cancellation and accounting all verified end to end against a live
+`llama-server`.
+
+What remains is not construction. It is **running the same gates against the model the manifest
+actually commits to**, measuring that model's KV coefficients, and the platform questions only
+the DGX Spark can answer.
 
 ---
 
@@ -476,9 +520,9 @@ Two mechanical requirements follow, and both are what separate this from the cur
 |---|---|---|---|---|---|
 | **M0-a** | Engine selection — artifact, serving, KV, quality | — | — | ✅ **DONE — llama.cpp** (Q3 still derived, not measured) | re-confirm |
 | **M0-b** | Platform — arm64 `sm_121`, TFLOPS, allocatable, swap | hardware | — | ❌ cannot | ✅ **required** |
-| **M4** | First real runner + Gemma 4 manifest | M0-a | ✅ **built, wired, 19/19 conformance** | ⬜ real load against weights | re-run conformance |
+| **M4** | First real runner + Gemma 4 manifest | M0-a | ✅ built, wired, 19/19 conformance | ✅ **COMPLETE — 26B-A4B loads and generates** | re-run conformance |
 | **M5b** | Measured KV coefficients | M4 | dev machine | ✅ `g` and `C` · ledger vs `nvidia-smi` | re-confirm |
-| **M6-real** | KV freed within one decode step | M5b | dev machine | ✅ | re-confirm |
+| **M6-real** | KV freed within one decode step | M5b | dev machine | ✅ **PASSED on hardware** | re-confirm |
 | **M7** | arm64 CUDA image | M0-b, M4 | ✅ **written** | ⚠️ x86 image **builds** as of 2026-07-30 (§6.3); boot unverified | ✅ arm64 builds and boots only there |
 | **M9-real** | The exit gate | M6-real, M7 | dev machine | ⚠️ rehearsal | ✅ **the gate** |
 

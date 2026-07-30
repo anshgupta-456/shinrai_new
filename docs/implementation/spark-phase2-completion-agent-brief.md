@@ -52,9 +52,9 @@ inconvenience. Report the number.
 |---|---|---|---|---|
 | **M0-a** engine selection | — | — | ✅ **DONE — llama.cpp.** Q3 still derived | re-confirm |
 | **M0-b** platform | — | — | ❌ cannot answer | **Human, required** |
-| **M4** real runner + manifest | ✅ **done** | ✅ 19/19 conformance · argv · flags gate · transport parsing | ⬜ real load against weights | re-run conformance |
+| **M4** real runner + manifest | ✅ **done** | ✅ 19/19 conformance · argv · flags gate · transport parsing | ✅ **COMPLETE — 26B loads and generates** | re-run conformance |
 | **M5b** KV coefficients | here | `adopt_kv_capacity` arithmetic | `g` and `C` · ledger vs `nvidia-smi` ±5 % | re-confirm |
-| **M6-real** cancellation | here | stream shape · cancel propagation | **KV freed within one decode step** | re-confirm |
+| **M6-real** cancellation | here | stream shape · cancel propagation | ✅ **PASSED — KV freed within one decode step** | re-confirm |
 | **M7** engine image | ✅ written | compose assertions | ✅ x86 **builds and boots** (2026-07-30); no model loaded in it | **arm64 builds and boots only there** |
 | **M9-real** exit gate | here | rehearsal, unmarked | rehearsal | **the gate** |
 
