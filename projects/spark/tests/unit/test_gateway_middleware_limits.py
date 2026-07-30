@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import AsyncIterator
+
 import httpx
 import pytest
 from fastapi import FastAPI, Request
@@ -17,19 +19,24 @@ app.add_middleware(
     request_timeout_ms=1000,
 )
 
+
 @app.post("/")
-async def route_root(request: Request):
+async def route_root(_request: Request) -> PlainTextResponse:
     return PlainTextResponse("ok")
 
+
 @pytest.fixture
-async def client():
-    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as ac:
+async def client() -> AsyncIterator[httpx.AsyncClient]:
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as ac:
         yield ac
 
-async def test_limits_body_size_ok(client):
+
+async def test_limits_body_size_ok(client: httpx.AsyncClient) -> None:
     response = await client.post("/", content="12345")
     assert response.status_code == 200
 
-async def test_limits_body_size_too_large(client):
+
+async def test_limits_body_size_too_large(client: httpx.AsyncClient) -> None:
     response = await client.post("/", content="12345678901")
     assert response.status_code == 413

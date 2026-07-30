@@ -12,9 +12,9 @@ last_updated: 2026-07-29
 | Milestone | **Phase 2 completion.** M0, M4, M5b, real M6, M7 rebuild, real M9 exit gate |
 | In scope | Engine selection · the first real runner · the Gemma 4 plugin manifest · measured KV coefficients · real streamed tokens · the arm64 CUDA image · the exit gate |
 | Out of scope | Desktop · OCR · vision pipelines · embedding · reranker · Hermes · MCP · retrieval. Unchanged from Phase 2 |
-| Baseline | 720 tests passing, `mypy --strict` clean on `src`, 8 import-linter contracts, device probe verified on an H200 under `gpurun` |
+| Baseline (2026-07-30) | **736 tests** passing · `mypy` clean on **all 166 files** (not just `src`) · `ruff check` **0** · `ruff format` clean on 177 files · **9/9** import-linter contracts · device probe verified on an H200 under `gpurun` |
 | Authority | [Architecture revision](../architecture/spark-architecture-revision-2026-07-27.md) > [feasibility review](../architecture/implementation-feasibility-review-2026-07-26.md) > [GPU OS](../architecture/spark-gpu-os.md) > [Phase 2 design](spark-runtime-phase2.md) |
-| Blocked on | [M0](spark-m0-engine-selection.md) naming an engine in writing |
+| Blocked on | **Nothing on the dev machine.** M0 has named the engine ([llama.cpp](spark-m0-engine-selection.md#8-the-decision-record--m4-is-blocked-on-this-section-being-filled-in)); what remains needs either M4 implementation or the hardware |
 
 !!! danger "This is not a new phase. It is the part of Phase 2 that was declared done without being built"
     The [Phase 2 baseline](../architecture/spark-phase2-baseline-2026-07-29.md) reports Phase 2
@@ -32,19 +32,37 @@ last_updated: 2026-07-29
 (M8), metrics and diagnostics (M9). These are engine-agnostic, they are tested, and M0's answer
 cannot invalidate them — which is why the design ordered them first.
 
-**Not built.**
+### 1.1 Closed since this document was written (2026-07-29 → 07-30)
+
+An audit of the "complete" claim found defects beyond the missing milestones. These are fixed,
+source-verified against the gates in the header, and **not deployed**:
+
+| Was | Now |
+|---|---|
+| **The GPU path was unreachable in every profile.** No profile set `[engine]`, so `mode` defaulted to `LOCAL` → `InMemoryBudgetManager` + `NullRunnerFactory`. Production compose ran Phase 1 behaviour | Production compose sets `remote`; the dev overlay pins `local` explicitly (it is the GPU-less combination `test_compose_runtime_boots.py` asserts) |
+| **The containerised engine could not start.** `SPARK_ENGINE_ADDRESS` is set only by the supervisor when it spawns a child, but compose ran the engine as a peer service and set nothing → `RuntimeError` at boot, while the API spawned a second, GPU-less engine | New `EngineLaunch.SPAWN`/`ATTACH` splits *is there an engine* from *who starts it*. §15.4 of the Phase 2 design asserted both halves of a contradiction; see §6.4 |
+| **Manifest `forbidden_flags` were silently ignored.** The gate read `ManagerPolicy.forbidden_flags` only; the manifest field documented itself as "Enforced at load" and was not. Invisible because the one fixture and the global default named the same flag | Gate checks the union. Regression test asserts refusal **before** any byte is reserved — on the old code the model was refused *late*, by reconciliation, after weights were reserved |
+| **`args.py` was a sketch.** No `-ctk`/`-ctv`/`-fa`/`-ngl`/`--jinja`/`--reasoning-format`; the FA/KV lesson lived only in docs | Full production argv, 16 tests pinning each flag to the failure it prevents. Context arithmetic (`-c` = per-session × slots) tested both ways |
+| **`LLAMA_CPP_REF=b3999`** — a 2024-era tag matching none of the recorded evidence, predating Gemma 4 | Pinned to the verified commit; clone strategy changed to a blobless partial clone because `--branch` cannot take a SHA. Commit baked into the image at `/opt/llama.cpp/commit` |
+| **The engine image had never been built and had no engine in it** | Multi-arch `nvidia/cuda` base, `llama-server` compiled with `GGML_CUDA_FA_ALL_QUANTS=ON`, `SPARK_CUDA_SM` build arg. See §6 |
+| **One budget, two machines.** `base.toml` describes a 112 GB DGX Spark; on the ~150 GB H200 `reconcile()` cannot object (it refuses only a *smaller* device) so ~38 GB went unused, silently | Documented H200 overrides with the arithmetic shown, and `engine_reconciled` now logs measured / configured / unbudgeted at every boot |
+| A `type: ignore[code] — prose` convention that **voided its own suppression** (mypy needs the comment to end or be followed by `#`), 5 instances | Fixed; `mypy` is now clean across all 166 files |
+
+### 1.2 Still not built
 
 | Gap | Evidence |
 |---|---|
-| **No engine is selected** | Nothing in `src/` or `engine/` imports vLLM, llama.cpp or transformers. No document names one |
-| **No model runs** | [`engine/runner.py:53`](../../projects/spark/engine/src/spark_engine/runner.py:53) cycles `FILLER = ("spark", "engine", "runner", "ok")` |
-| **No Gemma 4 plugin** | `plugins/adapters/` holds `null.py` and `remote.py`. There is no manifest for any model anywhere in the tree |
-| **The KV coefficients are solved, not measured** | [`kv_cost.py:38`](../../projects/spark/src/spark/memory/kv_cost.py:38) — `ANCHOR_*`, derived on paper |
-| **The engine image had never been built, and had no engine in it** | ~~[`engine/Dockerfile:1`](../../projects/spark/engine/Dockerfile:1) was `nvcr.io/nvidia/l4t-cuda:12.2.2` — the **Jetson** line, and a CUDA old enough to predate Blackwell~~. **Fixed 2026-07-29** — see §6. It also never installed `llama-server`, only the Python wrapper: a container built from it could boot `spark_engine` and would have nothing to spawn |
-| **The exit gate runs against filler** | `tests/integration/test_exit_gate.py` carries no `gpu` marker; it exercises the placeholder in-process |
+| **No model runs** | [`engine/runner.py:53`](../../projects/spark/engine/src/spark_engine/runner.py:53) still cycles `FILLER = ("spark", "engine", "runner", "ok")`. This is the centre of M4 |
+| **No Gemma 4 plugin** | `plugins/adapters/` holds `null.py` and `remote.py`. There is still **no manifest for any model** anywhere in the tree — and per §2 the manifest *is* the plugin |
+| **The KV coefficients are solved, not measured** | [`kv_cost.py:38`](../../projects/spark/src/spark/memory/kv_cost.py:38) `ANCHOR_*` are derived on paper. The H200 figures recorded in M0 §7 are **E4B's and also derived**, and do not transfer to the 26B-A4B |
+| **The exit gate runs against filler** | `tests/integration/test_exit_gate.py` carries no `gpu` marker and exercises the placeholder in-process. See §7 |
+| **The image has never been built or booted** | The Dockerfile is now correct in shape; nothing has run it. §6.3 lists what is unverified in it |
+| **M0-b is untouched** | arm64 `sm_121`, prefill TFLOPS, allocatable-vs-nominal, unified-memory coherence, swap state. Only the DGX Spark can answer these |
 
-**The honest summary:** Phase 2's engine-agnostic half is complete and now hardware-verified. Its
-inference half does not exist.
+**The honest summary, updated:** Phase 2's engine-agnostic half is complete, hardware-verified for
+the device probe, and now free of the defects that made its deployment configuration unbootable.
+**Its inference half still does not exist** — the runner emits four hardcoded words, and no model
+manifest exists to load.
 
 ---
 

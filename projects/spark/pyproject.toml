@@ -72,6 +72,14 @@ dev = [
 [tool.setuptools.packages.find]
 where = ["src"]
 
+[tool.setuptools.package-data]
+# PEP 561. Declared explicitly rather than left to `include-package-data`, which resolves
+# data files through MANIFEST.in or an SCM plugin and would silently ship a wheel without
+# the marker — at which point every consumer's type checker treats this package as
+# untyped and skips it, which is the failure this line exists to prevent rather than a
+# packaging nicety.
+spark = ["py.typed"]
+
 # ---------------------------------------------------------------------------
 # uv workspace — the engine is a second distribution in the same repository
 # ---------------------------------------------------------------------------
@@ -146,6 +154,13 @@ ignore = [
 # `ModelManager` is the conjunction of five subsystems — that is its definition, not an
 # accident of growth (see its module docstring). Its collaborators are its parameters.
 "src/spark/models/manager.py" = ["PLR0913"]
+# Operator scripts, run by hand. `T20` forbids `print` because the runtime must log through
+# `observability` — that is a rule about the server, where an unstructured write to stdout
+# bypasses redaction and has no correlation id. A script whose entire product is a table an
+# operator reads on their terminal is the opposite case: `print` IS its output contract, and
+# routing it through structlog would make the result harder to read for no gain. Scoped to
+# `scripts/` so the prohibition stays absolute everywhere it matters.
+"scripts/*" = ["T201"]
 "tests/*" = [
   "S101",     # assert is the point
   "PLR2004",  # magic values in assertions are clearer than named constants

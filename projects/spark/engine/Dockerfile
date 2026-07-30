@@ -40,11 +40,31 @@ ARG SPARK_CUDA_SM=90
 # trusting this default on that box (Blackwell/sm_121 support requires a CUDA version
 # new enough to know the architecture exists; this has not been confirmed on target
 # hardware, only on the H200 at sm_90 -- see the M0 spike).
-ARG LLAMA_CPP_REF=b3999
-# The ref this Dockerfile is written against. Verified live on hcd-dept-h200
-# 2026-07-29: ggml commit e3546c7, ggml version 0.16.0, against CUDA toolkit 12.6.85 /
-# GCC 13.4.0. Bump deliberately, not implicitly -- a moving `master` here means the
-# image nobody can reproduce.
+ARG LLAMA_CPP_REF=afeebe1
+# The llama.cpp commit to build. Accepts a commit SHA (short or full), a tag, or a branch --
+# see the clone strategy below, which was changed specifically to allow a SHA.
+#
+# `afeebe1` is what llama-server itself reported on hcd-dept-h200 2026-07-29 --
+# `build 207 (afeebe1)` -- for the build that was verified there: ggml 0.16.0 (ggml commit
+# e3546c7), CUDA toolkit 12.6.85, GCC 13.4.0, with GGML_CUDA_FA_ALL_QUANTS=ON and the
+# production `-ctk q8_0 -ctv q4_0` KV cache. Recorded in
+# docs/implementation/spark-m0-engine-selection.md §7-8.
+#
+# TWO THINGS TO FIX WHEN YOU NEXT TOUCH THIS, both honest gaps rather than nits:
+#
+#   1. This is a SHORT sha, and a short sha is not a reproducible pin -- it can become
+#      ambiguous as the repository grows. Replace it with the full 40-character commit
+#      the H200 actually built, which can be read there with
+#      `git -C ~/ansh/llama.cpp rev-parse HEAD`. It was not available from the dev machine
+#      when this was written, so the short form is a placeholder that works, not a target.
+#   2. It has not been verified that this commit is what the H200 build ACTUALLY came from
+#      rather than the tip of whatever was checked out at the time. The previous value
+#      (`b3999`) was a release tag that matched none of the recorded evidence and, being a
+#      2024-era build number, predates Gemma 4 entirely -- it would have produced an engine
+#      that could not load the model, silently, since the image had never been built.
+#
+# Bump deliberately, never to a moving branch: `master` here means an image nobody can
+# reproduce, and the FA/KV kernel matrix is exactly the kind of thing that changes under one.
 
 ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update && apt-get install -y --no-install-recommends \
@@ -52,8 +72,18 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /build/llama.cpp
-RUN git clone --depth 1 --branch "${LLAMA_CPP_REF}" \
-      https://github.com/ggml-org/llama.cpp.git .
+# A blobless partial clone, then checkout -- NOT `clone --depth 1 --branch <ref>`.
+#
+# `--branch` accepts only a branch or tag name, so the previous form structurally could not
+# pin a commit: pinning the build to the exact commit that was verified on hardware required
+# changing how the source is fetched, not just the value of LLAMA_CPP_REF. `--filter=blob:none`
+# keeps that cheap -- all commits and trees, file contents fetched lazily on checkout -- so this
+# resolves a SHA, tag or branch alike without paying for full history.
+RUN git clone --filter=blob:none https://github.com/ggml-org/llama.cpp.git . \
+    && git checkout --detach "${LLAMA_CPP_REF}" \
+    && git -c protocol.version=2 submodule update --init --recursive --depth 1 \
+    && git rev-parse HEAD > /build/llama.cpp.commit \
+    && echo "building llama.cpp at $(cat /build/llama.cpp.commit)"
 
 # GGML_CUDA_FA_ALL_QUANTS=ON is not optional. SHINRAI serves quantized KV in production
 # (-ctk q8_0 -ctv q4_0), and llama.cpp only compiles the Flash-Attention x KV-quant
@@ -129,6 +159,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && groupadd -r spark && useradd -r -g spark -s /bin/false spark
 
 COPY --from=llama-build --chown=spark:spark /build/llama.cpp/build/bin/llama-server /opt/llama.cpp/bin/llama-server
+# The exact commit the binary came from, readable from inside the running container:
+#   docker run --rm --entrypoint cat spark-engine:TAG /opt/llama.cpp/commit
+# Recorded because "which llama.cpp is in this image" is otherwise unanswerable after the
+# build cache is gone, and the FA/KV kernel matrix depends on the answer.
+COPY --from=llama-build --chown=spark:spark /build/llama.cpp.commit /opt/llama.cpp/commit
 COPY --from=engine-build --chown=spark:spark /opt/venv /opt/venv
 COPY --from=engine-build --chown=spark:spark /build/src /app/src
 

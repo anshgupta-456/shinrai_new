@@ -20,6 +20,7 @@ from collections.abc import AsyncIterator
 from typing import Final
 
 import pytest
+from spark_engine.memory import CudaBudgetManager
 
 from spark.common.clock import SystemClock
 from spark.common.context import WorkloadClass
@@ -36,7 +37,6 @@ from spark.interfaces.memory import (
 from spark.memory.budget import BudgetPolicy
 from spark.memory.remote import RemoteBudgetClient
 from spark.observability.metrics import NullMetricsSink
-from spark_engine.memory import CudaBudgetManager
 from tests.fixtures.engine import default_budget, start_fake_engine
 
 MIB: Final = Bytes(1024 * 1024)

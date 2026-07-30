@@ -64,6 +64,17 @@ services:
       # production container is how the privacy assertions end up not running.
       SPARK_ENVIRONMENT: production
 
+      # The engine is a peer container, so the API attaches rather than spawning: a
+      # container cannot be a subprocess of another container. Without these three the
+      # API built no supervisor at all (mode defaults to `local`, which is the Phase 1
+      # in-memory budget and the null runner) while the engine container exited at boot
+      # for want of an address. See EngineLaunch in config/settings.py.
+      SPARK_ENGINE__MODE: remote
+      SPARK_ENGINE__LAUNCH: attach
+      # Both services must name the SAME socket, and it must be on the shared tmpfs
+      # volume below — the default is `/tmp`, which is private per container.
+      SPARK_ENGINE__UDS_PATH: /var/run/spark/engine.sock
+
     restart: unless-stopped
     depends_on:
       - spark-engine
@@ -109,9 +120,21 @@ services:
     environment:
       SPARK_ENVIRONMENT: production
 
+      # `spark_engine` refuses to guess where to bind — no default, because an engine that
+      # picked its own address would bind somewhere the API is not looking and present as a
+      # connect timeout rather than as the configuration error it is. Under the spawn
+      # topology the supervisor sets this for its child; as a peer container nothing did,
+      # so the process exited immediately with
+      # `SPARK_ENGINE_ADDRESS is not set; the supervisor assigns it`.
+      # Must match spark-api's SPARK_ENGINE__UDS_PATH exactly.
+      SPARK_ENGINE_ADDRESS: /var/run/spark/engine.sock
+
     restart: unless-stopped
     healthcheck:
-      test: ["CMD", "python", "-c", "import socket; s=socket.socket(socket.AF_UNIX); s.connect('/var/run/spark'); s.close()"]
+      # The socket FILE, not the directory. `/var/run/spark` is the volume mount point, and
+      # connecting a AF_UNIX socket to a directory fails with ENOTSOCK — so the previous
+      # form could never pass and the container would have been permanently unhealthy.
+      test: ["CMD", "python3.12", "-c", "import socket; s=socket.socket(socket.AF_UNIX); s.connect('/var/run/spark/engine.sock'); s.close()"]
       interval: 10s
       timeout: 5s
       retries: 3

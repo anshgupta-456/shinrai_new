@@ -22,7 +22,7 @@ from spark.common.errors import EngineCrashError
 from spark.common.ids import ComponentId, ModelAlias, ModelDigest, TenantId
 from spark.common.result import Err
 from spark.common.units import Bytes, Millis, Tokens
-from spark.config.settings import EngineMode, IdentityMode, Settings
+from spark.config.settings import EngineLaunch, EngineMode, IdentityMode, Settings
 from spark.gateway.app import SparkDependencies, create_app
 from spark.gateway.middleware.identity import (
     FailClosedIdentityProvider,
@@ -264,6 +264,7 @@ def build_runtime(settings: Settings) -> SparkRuntime:  # noqa: PLR0915 — the 
             clock=clock,
             metrics=metrics,
             argv=tuple(settings.engine.executable.split(" ")),
+            spawns=settings.engine.launch is EngineLaunch.SPAWN,
         )
         engine_adapter = _EngineLifecycleAdapter(
             supervisor=supervisor,

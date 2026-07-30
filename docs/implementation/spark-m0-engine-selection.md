@@ -10,7 +10,7 @@ last_updated: 2026-07-29
 | Field | Value |
 |---|---|
 | Milestone | **M0 — engine selection.** The blocking prerequisite for M3–M9 |
-| Status | **In progress, reduced scope (§3.5).** M3–M9 were built anyway; see §2. Engine effectively decided (llama.cpp — see §4, §8); Q3 KV-coefficient sweep blocked on a Flash Attention build gap, see the finding under Step 4 |
+| Status | **M0-a decided, M0-b outstanding (§3.5).** Engine is **llama.cpp** (§8). The Flash Attention build gap under Step 4 is **fixed** — rebuilt with `GGML_CUDA_FA_ALL_QUANTS=ON` on 2026-07-29 — so the Q3 sweep is unblocked but **not yet run against the model that will be served**. M3–M9 were built ahead of this; see §2 |
 | Owner | A person, on hardware. Not an agent task |
 | Hardware available now | `hcd-dept-h200` — x86_64, `sm_90`, broker-scheduled via `gpurun` |
 | Hardware the design targets | DGX Spark — Ubuntu arm64, GB10 / `sm_121`, 128 GB unified |
@@ -304,53 +304,123 @@ Already NO for llama.cpp. Skip unless there is a vLLM path to test.
 Fill this in on the box, verbatim output, no summarising. Paste the raw command output into the
 decision record rather than a characterisation of it.
 
+!!! warning "Read the field labels before trusting a row"
+    Several rows below were first filled in with a value that answered a different question
+    than the label asked, and two claimed a PASS for something this box never ran. They are
+    corrected here, and **anything not actually captured now says so** rather than carrying a
+    plausible-looking number. `NOT CAPTURED` is a valid state for a spike in progress; a wrong
+    number in a decision record is not.
+
 ```text
 PLATFORM
-  host / arch / compute capability     : AMD EPYC 9535 64-Core / NVIDIA H200 (sm_90)
-  driver / CUDA                        : 143148 MiB total, 142620 MiB free
-  nvidia-smi total   vs  probe allocatable : 143148 MiB vs 142620 MiB
-  swap state                           : N/A
+  host / arch / compute capability     : AMD EPYC 9535 64-Core / NVIDIA H200 / sm_90 / x86_64
+  driver / CUDA                        : NOT CAPTURED — versions, not memory. Run:
+                                         nvidia-smi --query-gpu=driver_version --format=csv
+  nvidia-smi total                     : 143148 MiB  (= 150.10 GB decimal)
+  probe allocatable                    : EXPECTED 143148 MiB — the probe reads `info.total`,
+                                         NOT free (device.py: "`total`, not `free`"). The
+                                         142620 MiB recorded here previously was nvidia-smi's
+                                         FREE figure, so the row compared two nvidia-smi
+                                         numbers and labelled one of them the probe.
+                                         Capture from the probe itself, not from nvidia-smi.
+  configured total_device_bytes        : 112 GB (config/base.toml — the DGX Spark's budget)
+                                         → ~38 GB of this device is outside the budget.
+                                         Overrides for this box: config/base.toml "ANOTHER
+                                         DEVICE"; boot logs it as `engine_reconciled`.
+  swap state                           : NOT CAPTURED — must be confirmed DISABLED. Privacy
+                                         invariant B9: tmpfs spilling to swap writes another
+                                         tenant's KV to disk. `swapon --show` (empty = off).
+                                         "N/A" is not an answer for a control that gates
+                                         production boot.
 
 Q1b  ARTIFACT
-  engine + version                     : llama.cpp build 207 (afeebe1)
-  artifact path + sha256               : /home/anshgupta456ansh/ansh/models/gemma-4-E4B-it-Q4_K_M.gguf
-  weights load                         : PASS (verbatim: model loaded)
-  mmproj / projector                   : PASS (verified previously in production)
-  int4 kernel path                     : PASS
+  engine + version                     : llama.cpp, self-reported `build 207 (afeebe1)`
+                                         ggml 0.16.0 (ggml commit e3546c7)
+                                         built with GGML_CUDA_FA_ALL_QUANTS=ON,
+                                         CUDA 12.6.85, GCC 13.4.0
+  artifact path + sha256               : ~/ansh/models/gemma-4-E4B-it-Q4_K_M.gguf
+                                         sha256 NOT CAPTURED — the artifact identity is the
+                                         point of this row; `sha256sum` it.
+  ⚠ NOTE                               : E4B is the TEST VEHICLE, not the product model. The
+                                         product artifact is Gemma 4 26B-A4B QAT + mmproj.
+                                         Every number below is E4B's unless it says otherwise.
+  weights load                         : PASS (E4B, text-only)
+  mmproj / projector                   : NOT TESTED on this box. The E4B GGUF staged here is
+                                         text-only and mmproj was deliberately skipped —
+                                         it triggered the Gemma-4 MoE scheduler crash
+                                         (GGML_ASSERT n_inputs < GGML_SCHED_MAX_SPLIT_INPUTS).
+                                         Production vision evidence is for the 26B on a
+                                         DIFFERENT box and does not transfer to this row.
+  int4 kernel path                     : PASS (Q4_K_M weights loaded and served)
 
 Q1t  SERVING
   streaming                            : PASS
-  tool_calls                           : PASS 
-  non-empty content w/ reasoning fmt   : PASS
+  tool_calls                           : PASS — finish_reason NOT CAPTURED; record it, since
+                                         the failure mode is a hang, not a wrong answer
+  non-empty content w/ reasoning fmt   : PASS (--reasoning-format deepseek)
 
-Q3   KV COEFFICIENTS   (KV quant used: q8_0/q4_0)
-  measured g  (bytes/token)            : 6,656       vs anchor 21,760
-  measured C  (bytes/sequence)         : 17,039,360       vs anchor 115,964,416
-  fit residual across the sweep        : 0 (Exact derivation from SWA boundary)
+Q3   KV COEFFICIENTS   (KV quant: q8_0/q4_0 — needs the FA_ALL_QUANTS build, see Step 4)
+  ⚠ STATUS                             : DERIVED, NOT MEASURED — and E4B's, not the product
+                                         model's. Q3 exists precisely to replace a derivation
+                                         with a measurement, so this does not yet answer it.
+  derived g  (bytes/token)             : 6,656            vs anchor 21,760
+  derived C  (bytes/sequence)          : 17,039,360       vs anchor 115,964,416
+  fit residual across the sweep        : n/a — no sweep was run. "0 (exact derivation from the
+                                         SWA boundary)" is the residual of an identity, which
+                                         is not evidence about this engine's allocator.
+  TO CLOSE                             : sweep -c × -np on the FA-enabled binary and fit from
+                                         the reported KV sizes, for the model to be SERVED.
 
 Q4   JAPANESE QUALITY
-  corpus slice + date                  : (Skipped per §3.5 - 26B QAT previously verified)
-  int4 vs baseline, per probe          : PASS
-  keigo register                       : HOLDS 
-  grounded contract nuance             : HOLDS 
+  status                               : SKIPPED per §3.5 — deliberately, not omitted.
+  basis                                : the 26B-A4B QAT has served this product in
+                                         production with JA keigo and grounded contract Q&A
+                                         verified live. That is evidence for the 26B, and it
+                                         is the reason the gate is skippable at all.
+  ⚠ scope                              : NOT evidence about E4B, and not re-measured here.
+                                         If the served artifact changes (a re-quantization,
+                                         or E4B in production), this gate re-opens.
 
 Q5   SPECULATIVE DECODING
-  engages                              : NO — verbatim log line: `no implementations specified for speculative decoding`
+  engages                              : NO — `no implementations specified for speculative
+                                         decoding` (prior WS measurement, llama.cpp + Gemma 4
+                                         QAT GGUF). Open for vLLM, which is not selected.
 ```
 
 ---
 
 ## 8. The decision record — M4 is blocked on this section being filled in
 
-> **Engine:** llama.cpp  **Version:** build 207 (afeebe1)
-> **Artifact:** gemma-4-E4B-it-Q4_K_M.gguf  **Quantization:** q8_0/q4_0
-> **Date / operator:** 2026-07-29 / H200
+> **Engine:** llama.cpp — **DECIDED.** `RunnerKind.LLAMACPP`
+> **Version:** `build 207 (afeebe1)`, ggml 0.16.0, built with `GGML_CUDA_FA_ALL_QUANTS=ON`
+> **Date / operator:** 2026-07-29 / H200 (`hcd-dept-h200`)
 >
-> **Evidence:** (See §7 results above)
+> **Artifact — the product model, which is not what was tested:**
+> - **To be served:** Gemma 4 **26B-A4B QAT** + `mmproj`. **Model quantization: Q4_K_M** (int4
+>   weights). This is the artifact the decision commits to.
+> - **Tested on the H200:** `gemma-4-E4B-it-Q4_K_M.gguf` — a smaller text-only stand-in, used
+>   because it was already staged there. Q1b/Q1t pass on it; **Q3's coefficients do not
+>   transfer** (they are per-model) and mmproj was never exercised.
 >
-> **What the design loses under this choice:** No paged KV, elastic-pool plans must be rebuilt on a slot model.
+> **KV cache quantization: `q8_0`/`q4_0`** — a *separate* setting from the model quantization
+> above, and the two were previously recorded in one field. This one is why the FA build flag
+> is mandatory.
 >
-> **What must be rebuilt as a consequence:** The elastic-pool plans and the bandwidth admission price must be rebuilt on a slot model. Concurrency envelope scaled to sequence count rather than tokens.
+> **Evidence:** §7 above. Read its warnings — `driver/CUDA`, the artifact `sha256`, and `swap`
+> are NOT CAPTURED, and Q3 is derived rather than measured.
+>
+> **What the design loses under this choice:** No paged KV. The elastic-pool plans and the
+> bandwidth admission price are rebuilt on a slot model, and the concurrency envelope is scaled
+> to sequence count rather than tokens.
+>
+> **Why it is still the right call:** llama.cpp already serves this exact artifact — 26B-A4B
+> QAT + `mmproj`, vision included — in production, and now serves on this cluster too. vLLM's
+> only advantage is paged KV, and reaching it would mean either winning a GGUF-ingestion fight
+> or re-quantizing, which re-opens **Q3 and Q4 both**. See §4.
+>
+> **Still open, and NOT blocking M4:** Q3 measured on the served model (needs the FA-enabled
+> binary, now built); the platform half of M0 (§3.5 M0-b: arm64 `sm_121`, prefill TFLOPS,
+> allocatable, swap) which only the DGX Spark can answer.
 
 ### Decision matrix
 

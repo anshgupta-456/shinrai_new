@@ -321,6 +321,59 @@ async def test_an_unknown_digest_is_refused(tmp_path: Path) -> None:
 
 
 @pytest.mark.asyncio
+async def test_a_flag_the_manifest_itself_forbids_is_refused(tmp_path: Path) -> None:
+    """The regression for a gate that read the wrong list.
+
+    ``Policy.forbidden_flags`` documents itself as "Enforced at load", and it was not: the
+    gate iterated ``ManagerPolicy.forbidden_flags`` — the manager's global floor — and never
+    consulted the manifest. The defect was invisible because the reference fixture forbids
+    ``--swa-full``, which the global default also names, so the two lists agreed and the check
+    appeared to work.
+
+    This manifest forbids ``--host``, which the global default does *not* carry and which the
+    llamacpp resolver really does emit. Before the fix the model enabled; the refusal must now
+    arrive before any byte is reserved.
+    """
+    manifest = manifests.with_change(
+        runtime={"runner": "llamacpp"},
+        policy={"forbidden_flags": ["--host"]},
+    )
+    harness = await build(tmp_path, manifest=manifest)
+
+    outcome = await harness.manager.enable(harness.digest)
+
+    assert isinstance(outcome, Err)
+    assert outcome.error.failure is EnableFailure.INVALID_MANIFEST
+    assert outcome.error.code == "forbidden_flag_host"
+    # Before anything is acquired: no runner built, no weights held.
+    assert harness.built == []
+    assert harness.weights_held() == Bytes(0)
+
+
+@pytest.mark.asyncio
+async def test_a_manifest_that_forbids_nothing_still_enables(tmp_path: Path) -> None:
+    """The other half of the union, and the risk the fix itself introduced.
+
+    Widening the gate to read the manifest could have made it refuse models it should accept.
+    This is the same llamacpp argv as the test above with an empty ``forbidden_flags``: the
+    global floor (``--swa-full``) is not in that argv, the manifest adds nothing, so the model
+    must load. A union that over-blocks would fail here.
+    """
+    manifest = manifests.with_change(
+        runtime={"runner": "llamacpp"},
+        policy={"forbidden_flags": []},
+    )
+    digest = compute_digest(manifest)
+    # The manifest claims llamacpp, so the runner has to claim it too or reconciliation
+    # quarantines the model before the gate's behaviour is observable.
+    runner = runners.misdescribing(digest, DECLARED, runner_kind="llamacpp")
+    harness = await build(tmp_path, manifest=manifest, runner=runner)
+
+    assert ManagerPolicy().forbidden_flags == ("--swa-full",)
+    assert isinstance(await harness.manager.enable(harness.digest), Ok)
+
+
+@pytest.mark.asyncio
 async def test_an_unsigned_model_is_refused_even_though_it_is_in_the_catalog(
     tmp_path: Path,
 ) -> None:

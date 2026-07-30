@@ -37,7 +37,6 @@ from spark.interfaces.memory import PoolId, ReservationRequest
 from spark.interfaces.runner import (
     ExecuteKind,
     ExecuteRequest,
-    FinishReason,
     LoadProfile,
     Modality,
     RequiredCapabilities,
@@ -80,7 +79,7 @@ async def _harness(*, chunks: int = 4) -> _Harness:
     )
     description = RunnerDescription(
         abi_version=1,
-        digest=DIGEST,  # type: ignore[arg-type] — a digest-shaped literal
+        digest=DIGEST,  # type: ignore[arg-type]  # a digest-shaped literal
         runner_kind="null",
         modalities=frozenset({Modality.TEXT}),
         max_context_tokens=Tokens(8192),
