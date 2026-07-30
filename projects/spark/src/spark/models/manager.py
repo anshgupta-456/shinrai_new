@@ -560,6 +560,13 @@ class ModelManager:
                 lease=lease.lease,
                 fence=lease.fence,
                 engine_args=engine_args,
+                # The manifest projection an out-of-process runner cannot obtain for itself.
+                # Resolved here, once, on the side that owns the manifest — the same reason
+                # `engine_args` is resolved here rather than assembled in the runner.
+                runner_kind=manifest.runtime.runner.value,
+                modalities=tuple(manifest.capabilities.modalities),
+                kv_bytes_per_token=manifest.kv_bytes_per_token,
+                kv_seq_const_bytes=manifest.kv_seq_const_bytes,
             )
         )
         if isinstance(loaded, Err):

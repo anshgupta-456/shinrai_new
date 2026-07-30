@@ -47,28 +47,33 @@ ARG SPARK_CUDA_SM=90
 # trusting this default on that box (Blackwell/sm_121 support requires a CUDA version
 # new enough to know the architecture exists; this has not been confirmed on target
 # hardware, only on the H200 at sm_90 -- see the M0 spike).
-ARG LLAMA_CPP_REF=afeebe1
+ARG LLAMA_CPP_REF=afeebe103bd99cda8f5dfaefcabadf890db7fda7
 # The llama.cpp commit to build. Accepts a commit SHA (short or full), a tag, or a branch --
 # see the clone strategy below, which was changed specifically to allow a SHA.
 #
-# `afeebe1` is what llama-server itself reported on hcd-dept-h200 2026-07-29 --
-# `build 207 (afeebe1)` -- for the build that was verified there: ggml 0.16.0 (ggml commit
-# e3546c7), CUDA toolkit 12.6.85, GCC 13.4.0, with GGML_CUDA_FA_ALL_QUANTS=ON and the
-# production `-ctk q8_0 -ctv q4_0` KV cache. Recorded in
-# docs/implementation/spark-m0-engine-selection.md §7-8.
+# This is the FULL 40-character commit, read back out of the image that was actually built
+# on the H200 2026-07-30 (`cat /opt/llama.cpp/commit`), so the pin and the artefact provably
+# agree. Re-verify at any time with:
 #
-# TWO THINGS TO FIX WHEN YOU NEXT TOUCH THIS, both honest gaps rather than nits:
+#   podman run --rm --entrypoint cat spark-engine:TAG /opt/llama.cpp/commit
 #
-#   1. This is a SHORT sha, and a short sha is not a reproducible pin -- it can become
-#      ambiguous as the repository grows. Replace it with the full 40-character commit
-#      the H200 actually built, which can be read there with
-#      `git -C ~/ansh/llama.cpp rev-parse HEAD`. It was not available from the dev machine
-#      when this was written, so the short form is a placeholder that works, not a target.
-#   2. It has not been verified that this commit is what the H200 build ACTUALLY came from
-#      rather than the tip of whatever was checked out at the time. The previous value
-#      (`b3999`) was a release tag that matched none of the recorded evidence and, being a
-#      2024-era build number, predates Gemma 4 entirely -- it would have produced an engine
-#      that could not load the model, silently, since the image had never been built.
+# **OPEN: whether this equals the NATIVE llama.cpp build on that box is unconfirmed, and the
+# evidence conflicts.** The native build's cmake output reported ggml 0.16.0 (ggml commit
+# e3546c7) while this container's build emitted `libggml-cuda.so.0.17.0`, which says they are
+# different commits -- yet the native `llama-server` self-reported `build 207 (afeebe1)`,
+# whose short hash matches this one. One of those observations is from a stale moment. The
+# single command that settles it, on the box:
+#
+#   git -C ~/ansh/llama.cpp rev-parse HEAD
+#
+# If that differs from the value above, decide deliberately which commit is the reference --
+# the one whose FA/KV behaviour was actually measured -- and pin that. It matters because the
+# Q3 KV coefficients and the quantized-KV kernel matrix are both properties of the build.
+#
+# History, because both prior values were wrong instructively: `b3999` was a release tag
+# matching none of the recorded evidence and, as a 2024-era build number, predating Gemma 4
+# entirely -- it would have produced an engine that silently could not load the model. The
+# short `afeebe1` that replaced it worked but was not a reproducible pin.
 #
 # Bump deliberately, never to a moving branch: `master` here means an image nobody can
 # reproduce, and the FA/KV kernel matrix is exactly the kind of thing that changes under one.

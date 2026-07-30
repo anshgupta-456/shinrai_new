@@ -24,13 +24,22 @@ from spark.interfaces.memory import MemoryBudgetManager, PoolId, ReservationRequ
 from spark.interfaces.runner import (
     ExecuteKind,
     ExecuteRequest,
+    LoadFailure,
     LoadProfile,
+    Modality,
     ModelRunner,
     RunnerDescription,
 )
 from spark_engine.ipc.transport import serve as serve_frames
 
 Send = Callable[[Frame], Awaitable[None]]
+
+RunnerFactory = Callable[[LoadProfile], ModelRunner]
+"""Builds the resident runner from the profile that first names a model.
+
+Synchronous on purpose: it only assembles an object. Everything slow — spawning the engine,
+waiting for readiness, mapping weights — happens inside ``load``, where a failure is already a
+value the manager knows how to roll back."""
 
 COMPONENT: Final = "spark_engine.ipc.server"
 
@@ -62,12 +71,25 @@ class FrameHandler:
         *,
         device: DeviceReport | None = None,
         runner: ModelRunner | None = None,
+        runner_factory: RunnerFactory | None = None,
     ) -> None:
         self._budget = budget
         self._clock = clock
         self._device = device
         self._runner = runner
+        self._runner_factory = runner_factory
         self._inflight: dict[str, CancelToken] = {}
+
+    """A factory is how the engine gets a runner it could not have built at boot.
+
+    The engine process starts before any model is known — it must serve ``RESERVE`` first,
+    because the manager reserves weight bytes and asks for a load second. So the runner cannot
+    exist at construction, and something has to build it when the ``LOAD`` frame finally names
+    a model. That is this callable.
+
+    Injected rather than imported, for the same reason the manager takes a ``RunnerFactory``:
+    the frame handler must not know whether it is driving a simulator or a subprocess.
+    """
 
     def bind_runner(self, runner: ModelRunner) -> None:
         """Attach the resident runner once it exists.
@@ -165,6 +187,25 @@ class FrameHandler:
     # -- the runner --------------------------------------------------------------------
 
     async def _runner_call(self, frame: Frame, send: Send) -> None:
+        needs_build = self._runner is None and self._runner_factory is not None
+        if frame.kind is FrameKind.LOAD and needs_build:
+            # Built here rather than at boot because only this frame names the model. A
+            # failure to build is reported as a load failure, not raised: the manager holds a
+            # weights reservation it has to roll back, and an exception would make that
+            # rollback the caller's problem on the one path where forgetting it leaks the
+            # entire allocation.
+            try:
+                self._runner = self._runner_factory(_load_profile(frame.payload))
+            except Exception as exc:  # every build failure is one refusal, never a raise
+                await send(
+                    Frame(
+                        frame.correlation,
+                        FrameKind.ERROR,
+                        {"failure": LoadFailure.INTERNAL.value, "code": type(exc).__name__},
+                    )
+                )
+                return
+
         runner = self._require_runner()
 
         if frame.kind is FrameKind.DESCRIBE:
@@ -329,6 +370,12 @@ def _load_profile(payload: dict[str, Any]) -> LoadProfile:
         lease=LeaseId(str(payload["lease"])),
         fence=int(payload["fence"]),
         engine_args=tuple(str(item) for item in payload.get("engine_args", ())),
+        # Absent from an older peer's frame, which is why every one of these is optional: the
+        # additive ABI change must not make a version skew look like a malformed load.
+        runner_kind=str(payload.get("runner_kind", "")),
+        modalities=tuple(Modality(str(item)) for item in payload.get("modalities", ())),
+        kv_bytes_per_token=Bytes(int(payload.get("kv_bytes_per_token", 0))),
+        kv_seq_const_bytes=Bytes(int(payload.get("kv_seq_const_bytes", 0))),
     )
 
 

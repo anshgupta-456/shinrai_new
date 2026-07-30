@@ -1001,11 +1001,35 @@ is where it would be.
 
 ### 15.4 Startup and compose topology
 
-`spark-engine` is **not** an independently scheduled service that `spark-api` discovers. The
-supervisor spawns it, watches it, and restarts it. In compose terms both containers exist, but the
-dependency is `spark-api` → `spark-engine` with the API process owning the lifecycle and the
-handshake being the readiness signal — not a `depends_on: healthy`, which would only prove the
-process started, not that the device reconciled.
+!!! danger "CORRECTED 2026-07-30 — this section previously asserted both halves of a contradiction"
+    As written, it said the supervisor *"spawns it, watches it, and restarts it"* **and** that
+    *"in compose terms both containers exist"*. Those cannot both be true.
+    `asyncio.create_subprocess_exec` starts a child in the **caller's own container**, so a peer
+    container is not something a supervisor can spawn, watch, or SIGTERM.
+
+    The compose file was written to one half of the sentence and the supervisor to the other. It
+    went unnoticed because the image had never been built: the engine container exited instantly
+    with `SPARK_ENGINE_ADDRESS is not set` while the API container spawned a second, GPU-less
+    engine of its own. Resolution and the full trade-off table are in
+    [the completion design](spark-runtime-phase2-completion.md) §6.5.
+
+**There are two legitimate topologies, and the deployment must state which one it is using**
+(`EngineLaunch` in `config/settings.py`; the choice is orthogonal to `EngineMode`):
+
+- **`SPAWN`** — one container holds both processes. The supervisor starts the engine as a child
+  and owns its lifecycle: watch, SIGTERM, bounded-back-off restart (M8). The address is assigned
+  by the supervisor and handed to the child, so it cannot disagree. This is the default, every
+  local run, and the only topology in which supervisor-owned restart exists.
+- **`ATTACH`** — the two-container split, where only the engine holds the GPU. The orchestrator
+  starts and restarts it (`restart: unless-stopped`); the supervisor connects. The socket path
+  becomes **agreed configuration** that both sides must name identically, on a shared tmpfs —
+  the default `/tmp/spark-engine.sock` is private per container and will never meet.
+
+Under either topology the readiness signal is the **handshake**, not `depends_on: healthy` —
+which would only prove a process started, not that the device reconciled. Under `ATTACH` the
+supervisor additionally must not unlink a socket it does not own, and must not claim to restart
+a peer it cannot start; both are enforced, and the latter fails closed as
+`attach_mode_cannot_restart_peer` while admission is already refusing.
 
 ---
 

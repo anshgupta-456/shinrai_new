@@ -16,7 +16,17 @@ requires-python = ">=3.12,<3.14"
 # mandatory binding is what pulled the deprecated `pynvml` redirector into every environment,
 # where its import-time FutureWarning became a raised error under `filterwarnings = ["error"]`
 # and escaped a guard that only caught ImportError.
-dependencies = ["shinrai-spark"]
+dependencies = [
+  "shinrai-spark",
+  # An HTTP *client*, for talking to the local inference server the engine spawns. The engine
+  # consumes HTTP; it never serves it — a distinction the import-linter contract "The engine
+  # consumes HTTP but does not serve it" makes mechanical, so this dependency cannot quietly
+  # become a second web surface inside the GPU process.
+  #
+  # Exact-pinned to match the version the control plane already carries, per the monorepo's
+  # one-version-of-each rule.
+  "httpx==0.28.1",
+]
 
 [project.optional-dependencies]
 # `uv sync --extra gpu` on a host with a device.

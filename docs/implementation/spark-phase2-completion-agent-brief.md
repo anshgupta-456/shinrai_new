@@ -20,8 +20,8 @@ document's structure holds; its facts have moved.
 |---|---|
 | No GPU reachable at all | **An H200 is reachable** at `hcd-dept-h200`, x86_64 `sm_90`, via `gpurun` |
 | The target was the only GPU in the picture | Two boxes with **different answers**: the H200 answers software and model questions; only the DGX Spark answers platform questions |
-| M0 blocking, unstarted | Still unstarted. **M1–M9 were built anyway, against a placeholder runner** |
-| 634 tests | 720 tests, 3 gpu-marked |
+| M0 blocking, unstarted | **M0-a answered: the engine is llama.cpp.** M1–M9 had been built anyway, against a placeholder runner |
+| 634 tests | 745 tests, 3 gpu-marked |
 | `gpu` marker needed adding | Registered, and the tier is green on hardware |
 
 **The failure this brief exists to prevent has already happened once.** A full Phase 2 was
@@ -55,7 +55,7 @@ inconvenience. Report the number.
 | **M4** real runner + manifest | here | argv · flags gate · lifecycle vs fake source | real load · 19 conformance checks | re-run conformance |
 | **M5b** KV coefficients | here | `adopt_kv_capacity` arithmetic | `g` and `C` · ledger vs `nvidia-smi` ±5 % | re-confirm |
 | **M6-real** cancellation | here | stream shape · cancel propagation | **KV freed within one decode step** | re-confirm |
-| **M7** engine image | ✅ written | compose assertions | ✅ x86 **builds** (2026-07-30); boot unverified | **arm64 builds and boots only there** |
+| **M7** engine image | ✅ written | compose assertions | ✅ x86 **builds and boots** (2026-07-30); no model loaded in it | **arm64 builds and boots only there** |
 | **M9-real** exit gate | here | rehearsal, unmarked | rehearsal | **the gate** |
 
 **Read the middle columns.** Everything except the arm64 image now has a meaningful
@@ -104,7 +104,7 @@ Already done — do not redo these:
 | Python | 3.12, asyncio, FastAPI, pydantic v2 |
 | GPU extra | Lives on the **engine** package: `uv sync --package spark-engine --extra gpu`. A plain `uv sync` uninstalls it again |
 | GPU tests | `gpurun uv run pytest -m gpu -v`. **Outside a `gpurun` allocation NVML returns `NoPermission` and they fail, not skip** |
-| Docker on the H200 | Unavailable / broker-restricted. Container tests skip there by design |
+| Docker on the H200 | `docker` broker-restricted; **`podman` works for build + rootless run** (that is how the engine image was verified). No GPU inside a container — use `SPARK_ENGINE_DEVICE` to boot the engine without one |
 
 ---
 
@@ -129,11 +129,11 @@ uv run lint-imports
 
 | Gate | Current | Required after |
 |---|---|---|
-| Tests | 736 pass, 3 gpu-marked | 736 + yours, all passing |
+| Tests | 745 pass, 3 gpu-marked | 745 + yours, all passing |
 | Types (`src`) | clean, 92 files | **Clean. Non-negotiable** |
-| Types (all) | **clean, 166 files** | **Clean.** No "pre-existing" allowance remains |
+| Types (all) | **clean, 167 files** | **Clean.** No "pre-existing" allowance remains |
 | Lint | **0** | **0** |
-| Format | clean, 177 files | clean |
+| Format | clean, 178 files | clean |
 | Architecture | 9 kept, 0 broken | **9 kept, 0 broken** |
 
 !!! warning "`mypy` clean is platform-dependent, and stays clean only by design"

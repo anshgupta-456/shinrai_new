@@ -129,6 +129,21 @@ services:
       # Must match spark-api's SPARK_ENGINE__UDS_PATH exactly.
       SPARK_ENGINE_ADDRESS: /var/run/spark/engine.sock
 
+      # The pool split, stated rather than derived. THE ENGINE IS THE BUDGET AUTHORITY, so
+      # these — not the API's `[memory]` values — are what actually govern what gets handed
+      # out. Unset, the engine scales the DGX Spark's reviewed ratios across whatever it
+      # measured, which is a different budget on a different card and reviewed by nobody.
+      # Left commented because the correct numbers are a per-deployment decision and a wrong
+      # default here is worse than an explicit fallback; uncomment and state them per host,
+      # using `config/base.toml`'s "ANOTHER DEVICE" block as the worked example.
+      #
+      #   SPARK_ENGINE_RESERVE_BYTES: "6000000000"
+      #   SPARK_ENGINE_KV_POOL_BYTES: "90000000000"
+      #
+      # Either way, `engine_budget_resolved` is logged at boot with `pool_source` naming which
+      # path was taken — the question "which of the documented budgets is this process using"
+      # was previously unanswerable from outside.
+
     restart: unless-stopped
     healthcheck:
       # The socket FILE, not the directory. `/var/run/spark` is the volume mount point, and

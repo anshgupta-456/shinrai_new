@@ -17,11 +17,30 @@ import os
 from typing import Final
 
 from spark.common.clock import Clock, SystemClock
+from spark.common.errors import ConfigurationError
 from spark.common.units import Bytes, Millis
 from spark.interfaces.engine import DeviceReport
 from spark.interfaces.memory import MemoryBudgetManager
-from spark.interfaces.runner import ModelRunner
-from spark_engine.ipc.server import FrameHandler, run_until_cancelled, serve
+from spark.interfaces.runner import (
+    ABI_VERSION,
+    LoadProfile,
+    ModelRunner,
+    RunnerDescription,
+)
+from spark.memory.kv_cost import KVTerms, TwoTermKVCostModel
+from spark.observability.logging import get_logger
+from spark_engine.ipc.server import (
+    FrameHandler,
+    RunnerFactory,
+    run_until_cancelled,
+    serve,
+)
+from spark_engine.openai_compat import OpenAICompatRunner, RunnerProfile
+from spark_engine.transport import SubprocessTransport
+
+COMPONENT: Final = "spark_engine.bootstrap"
+"""The engine's logs carry the same redaction allow-list as the control plane's, which is why
+``spark.observability`` is one of the five subpackages the engine's import contract permits."""
 
 ADDRESS_ENV: Final = "SPARK_ENGINE_ADDRESS"
 
@@ -31,12 +50,77 @@ DEVICE_OVERRIDE_ENV: Final = "SPARK_ENGINE_DEVICE"
 Deliberately awkward. The point is that running without a device is a decision visible in the
 environment rather than a fallback hidden in an exception handler."""
 
+RESERVE_BYTES_ENV: Final = "SPARK_ENGINE_RESERVE_BYTES"
+KV_POOL_BYTES_ENV: Final = "SPARK_ENGINE_KV_POOL_BYTES"
+"""Stated pool sizes, in bytes, overriding the derived fractions below.
+
+**These exist because the fractions violate the budget doctrine and the fractions are the
+fallback, not the intent.** ``config/base.toml`` states it plainly: *"Every number is stated
+rather than derived — a budget computed from a 'total memory' probe changes when the host
+does, without review."* The engine, however, is the budget **authority** (feasibility review
+B1) and had no way to be told anything: it multiplied whatever the probe measured by the
+constants below, so moving the same image to a larger card silently redistributed gigabytes
+with nobody reviewing it.
+
+Observed on the H200 2026-07-30: the fractions turned a 150.1 GB measurement into
+``reserve=8.1 GB`` / ``kv_pool=80.5 GB``, while the operator-facing override block in
+``config/base.toml`` documented 6 GB / 90 GB for the same machine. Two plausible budgets, and
+the one that governed was the one nobody had written down.
+
+Set both, or neither. Setting one alone is refused rather than silently mixed."""
+
 _RESERVE_FRACTION: Final = 0.054
-"""6 GB of a 112 GB device: the safety margin that is never allocated."""
+"""6 GB of a 112 GB device — the DGX Spark's reviewed margin, expressed as a ratio so it at
+least scales rather than under-reserving outright on a bigger card. A fallback for when the
+stated value is absent, not a substitute for stating it."""
 
 _KV_FRACTION: Final = 0.536
-"""60 GB of a 112 GB device. Provisional — M5b adopts the engine's real pre-allocated
-figure, and this only has to be sane until then."""
+"""60 GB of a 112 GB device. Provisional — M5b adopts the engine's real pre-allocated figure
+once the KV coefficients are measured, and this only has to be sane until then."""
+
+
+def _stated_pools(total: int) -> tuple[Bytes, Bytes, str]:
+    """Resolve ``(reserve, kv_pool, source)``, preferring stated bytes over derived fractions.
+
+    Fails closed on anything incoherent. A budget is the one input where a plausible-looking
+    wrong number is worse than a refusal: it is handed out to callers as though it had been
+    reviewed, and the first symptom is an out-of-memory kill under load.
+    """
+    reserve_raw = os.environ.get(RESERVE_BYTES_ENV)
+    kv_raw = os.environ.get(KV_POOL_BYTES_ENV)
+
+    if reserve_raw is None and kv_raw is None:
+        return (
+            Bytes(int(total * _RESERVE_FRACTION)),
+            Bytes(int(total * _KV_FRACTION)),
+            "derived_fractions",
+        )
+    if reserve_raw is None or kv_raw is None:
+        missing = RESERVE_BYTES_ENV if reserve_raw is None else KV_POOL_BYTES_ENV
+        raise RuntimeError(
+            f"{missing} is unset while the other pool was stated explicitly. Set both or "
+            "neither — mixing a stated pool with a derived one produces a split nobody chose."
+        )
+
+    try:
+        reserve, kv_pool = int(reserve_raw), int(kv_raw)
+    except ValueError as exc:
+        raise RuntimeError(
+            f"{RESERVE_BYTES_ENV}/{KV_POOL_BYTES_ENV} must be integer byte counts, "
+            f"got {reserve_raw!r}/{kv_raw!r}"
+        ) from exc
+
+    if reserve <= 0 or kv_pool <= 0:
+        raise RuntimeError(
+            f"pool sizes must be positive: reserve={reserve}, kv_pool={kv_pool}. Zero is not "
+            "'no limit' — it is a pool that can never be used."
+        )
+    if reserve + kv_pool > total:
+        raise RuntimeError(
+            f"stated pools exceed the measured device: reserve={reserve} + kv_pool={kv_pool} "
+            f"> allocatable={total}. The device cannot honour this budget."
+        )
+    return Bytes(reserve), Bytes(kv_pool), "stated_env"
 
 
 def address_from_env() -> str | tuple[str, int]:
@@ -61,11 +145,21 @@ async def boot(
     device: DeviceReport,
     clock: Clock | None = None,
     runner: ModelRunner | None = None,
+    runner_factory: RunnerFactory | None = None,
     address: str | tuple[str, int] | None = None,
 ) -> None:
-    """Bind and serve until cancelled."""
+    """Bind and serve until cancelled.
+
+    ``runner`` and ``runner_factory`` are alternatives: an already-built runner for tests and
+    the fake engine, or a factory for production, where nothing can be built until a ``LOAD``
+    frame names a model.
+    """
     handler = FrameHandler(
-        budget, clock if clock is not None else SystemClock(), device=device, runner=runner
+        budget,
+        clock if clock is not None else SystemClock(),
+        device=device,
+        runner=runner,
+        runner_factory=runner_factory,
     )
     server = await serve(address if address is not None else address_from_env(), handler)
     await run_until_cancelled(server)
@@ -89,7 +183,6 @@ async def main() -> None:
     from spark.common.clock import SystemClock  # noqa: PLC0415
     from spark.interfaces.engine import DeviceReport  # noqa: PLC0415
     from spark.memory.budget import BudgetPolicy  # noqa: PLC0415
-    from spark.memory.kv_cost import KVTerms, TwoTermKVCostModel  # noqa: PLC0415
     from spark.observability.metrics import NullMetricsSink  # noqa: PLC0415
     from spark_engine.device import DeviceProbe, NvmlDeviceProbe, StaticDeviceProbe  # noqa: PLC0415
     from spark_engine.memory import CudaBudgetManager  # noqa: PLC0415
@@ -105,26 +198,96 @@ async def main() -> None:
     )
     device = probe.probe()
 
-    # Sized from the *measured* device, not from a configured constant. The supervisor
-    # re-checks this against `total_device_bytes` at the handshake and refuses the boot if the
-    # two disagree beyond tolerance.
+    # `total_device_bytes` is the *measured* device, never a configured constant — the
+    # supervisor re-checks it against the API's `total_device_bytes` at the handshake and
+    # refuses the boot if the two disagree beyond tolerance. The POOLS are a policy decision
+    # and so prefer stated bytes, falling back to the provisional fractions.
+    total = int(device.allocatable_bytes)
+    reserve_bytes, kv_pool_bytes, pool_source = _stated_pools(total)
     policy = BudgetPolicy(
         total_device_bytes=device.allocatable_bytes,
-        reserve_bytes=Bytes(int(int(device.allocatable_bytes) * _RESERVE_FRACTION)),
-        kv_pool_bytes=Bytes(int(int(device.allocatable_bytes) * _KV_FRACTION)),
+        reserve_bytes=reserve_bytes,
+        kv_pool_bytes=kv_pool_bytes,
         lease_ttl=Millis(60_000),
         max_leases=4096,
         overrun_tolerance_pct=5.0,
         max_tenant_share_pct=60.0,
     )
+    # Logged before the budget starts handing anything out, and it names its SOURCE. "Which of
+    # the two documented budgets is this process actually using" was unanswerable from the
+    # outside, and the answer turned out to be the undocumented one.
+    get_logger(COMPONENT).info(
+        "engine_budget_resolved",
+        component=COMPONENT,
+        pool_source=pool_source,
+        allocatable_bytes=total,
+        reserve_bytes=int(reserve_bytes),
+        kv_pool_bytes=int(kv_pool_bytes),
+        unpooled_bytes=total - int(reserve_bytes) - int(kv_pool_bytes),
+    )
     budget = CudaBudgetManager(policy, clock, NullMetricsSink())
     await budget.start()
 
-    # No runner is bound yet: M4 loads a model, and until then the engine serves the budget
-    # authority and refuses runner frames with `no_runner_resident`. That is the correct
-    # answer, and it is what lets the API process reserve weight bytes before a load exists.
-    del KVTerms, TwoTermKVCostModel
-    await boot(budget=budget, device=device, clock=clock, runner=None)
+    # No runner is bound YET, and none can be: the engine serves `RESERVE` before any model is
+    # named, because the manager reserves weight bytes first and asks for a load second. Until
+    # a LOAD arrives, runner frames are refused with `no_runner_resident`, which is the honest
+    # answer. The factory below is what turns that first LOAD into a real engine.
+    await boot(
+        budget=budget,
+        device=device,
+        clock=clock,
+        runner_factory=_build_runner(clock),
+    )
+
+
+def _build_runner(clock: Clock) -> RunnerFactory:
+    """The production runner factory: a real engine behind the OpenAI-compatible ABI.
+
+    Everything the runner reports about itself comes from the ``LoadProfile`` the control plane
+    sent, never from anything decided here. That is the whole point of the manifest projection
+    those fields carry: the engine allocates, the manifest describes, and reconciliation on the
+    other side compares the two. A default invented at this point would be compared against the
+    manifest by a reconciler that had no way to know it was a guess.
+    """
+
+    def factory(profile: LoadProfile) -> ModelRunner:
+        if not profile.runner_kind:
+            raise ConfigurationError(
+                "LOAD carried no runner_kind: the control plane is older than this engine, and "
+                "a runner that guessed its own family would be reconciled against the manifest "
+                "as though it had been told"
+            )
+        if profile.kv_bytes_per_token <= 0:
+            raise ConfigurationError(
+                "LOAD carried no KV coefficients: pricing with a default would give the runner "
+                "arithmetic that differs from the arithmetic admission reserved against"
+            )
+
+        return OpenAICompatRunner(
+            RunnerProfile(
+                description=RunnerDescription(
+                    abi_version=ABI_VERSION,
+                    digest=profile.digest,
+                    runner_kind=profile.runner_kind,
+                    modalities=frozenset(profile.modalities),
+                    max_context_tokens=profile.max_context_tokens,
+                    # This runner streams and observes cancellation — both are conformance
+                    # checks it passes, not aspirations.
+                    supports_streaming=True,
+                    supports_cancellation=True,
+                ),
+                kv_spec=KVTerms(
+                    kv_bytes_per_token=profile.kv_bytes_per_token,
+                    kv_seq_const_bytes=profile.kv_seq_const_bytes,
+                ),
+                kv_capacity=profile.kv_pool_bytes,
+            ),
+            SubprocessTransport(),
+            clock,
+            TwoTermKVCostModel(),
+        )
+
+    return factory
 
 
 if __name__ == "__main__":

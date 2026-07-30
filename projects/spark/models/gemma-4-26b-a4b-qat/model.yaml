@@ -1,0 +1,144 @@
+# Gemma 4 26B-A4B QAT — the product genius, and the first real plugin (M4).
+#
+# THE MANIFEST IS THE PLUGIN. There is no Python anywhere in this repository that knows this
+# model exists, and `tests/architecture/test_no_model_specific_logic.py` enforces that: a
+# model family name in either source root fails the build. Everything the runtime needs to
+# admit, price, place and refuse work for this model is a field below.
+#
+# ─── PROVENANCE OF THE NUMBERS, WHICH MATTERS MORE THAN THE NUMBERS ──────────────────────
+# Fields are marked with their source. Do not treat a SOLVED value as measured.
+#
+#   [ARCH]     A property of the artefact. Read it from the GGUF, do not trust this file:
+#                llama-server -m <gguf> --verbose 2>&1 | grep -E "n_head_kv|n_embd_head|n_layer|n_swa"
+#              or `gguf-dump <gguf> | grep -E "attention|block_count"`.
+#   [SOLVED]   Derived on paper in `src/spark/memory/kv_cost.py` as the anchor terms. NOT
+#              measured. M5b replaces these with measurements — and the design says to
+#              correct THIS FILE, not the code, because the coefficients are manifest fields.
+#   [MEASURED] Confirmed against the real artefact or a real load.
+#   [POLICY]   A deployment decision, not a fact about the model.
+#
+# ⚠ `weight_bytes`, `kv_bytes_per_token`, `kv_seq_const_bytes` and the whole `iswa` block are
+#   the four things a wrong value hurts most. `weight_bytes` is reconciled against what the
+#   runner reports at load (5 % tolerance) — too low quarantines the model, too high withholds
+#   memory nothing uses. The KV terms price every admission. Verify all four on the box before
+#   this manifest is trusted in production; until then it is a correct-shaped starting point.
+#
+# ─── SIGNING ─────────────────────────────────────────────────────────────────────────────
+# Production sets `require_signatures = true`, so this directory needs `model.yaml.minisig`
+# alongside this file, signed with the operator's key. It is deliberately absent here: this
+# repository holds no signing key, and a committed signature would either be invalid or would
+# mean the key had leaked. Sign at deploy time; the registry refuses an unsigned artefact
+# under production and that refusal is the control working.
+
+apiVersion: shinrai.model/v1
+kind: ModelPlugin
+
+metadata:
+  name: gemma-4-26b-a4b-qat
+  version: "2026.06.07-q4-0"
+  # [POLICY] Gemma Terms travel with the weights. `metadata.license` is required precisely so
+  # that obligation cannot be lost, and an image layer is where it would be — which is why
+  # /models is always a read-only mount and never baked in.
+  license: gemma-terms
+  producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
+
+runtime:
+  # [MEASURED] M0 selected llama.cpp: it already serves this exact artefact, vision included,
+  # in production. See docs/implementation/spark-m0-engine-selection.md §8 for the decision
+  # record and what the design gives up (no paged KV).
+  runner: llamacpp
+  runner_image: spark-engine:latest
+  min_abi: 1
+  # [POLICY] Both target boxes. amd64 is the H200 dev box; arm64 is the DGX Spark. The arch
+  # gate checks this against the host's *probed* architecture, not an assumption.
+  arch: [amd64, arm64]
+  # [POLICY] sm_90 = H200 (Hopper), sm_121 = GB10 (Blackwell). Unverified on sm_121 — no
+  # Blackwell hardware has run this yet, and the CUDA toolkit's support for it is an open
+  # M0-b question.
+  compute: [sm_90, sm_121]
+
+capabilities:
+  # [ARCH] Text and vision. The vision path needs `--mmproj`, and there is NO MANIFEST FIELD
+  # for a projector path yet — `plugins/args.py` documents this gap. So declaring `vision`
+  # here is honest about the model and currently unreachable through the resolver.
+  modalities: [text, vision]
+  features: [chat, tools, json_mode, streaming]
+  languages: [ja, en]
+  # [ARCH] n_ctx_train = 262144.
+  max_context: 262144
+  supports_chunked_prefill: true
+
+resources:
+  # [ARCH] int4 QAT weights.
+  quantization: q4_0
+  # [SOLVED] ⚠ VERIFY. Taken from the project's existing figure for this model; the real
+  # number is the GGUF's on-disk size, and `load` reports what it actually mapped.
+  #   stat -c %s <gguf>
+  weight_bytes: 15032385536
+  # [SOLVED] ⚠ The two terms the whole budget rests on, from kv_cost.py's anchors. Measured
+  # under the production KV quantization (-ctk q8_0 -ctv q4_0) they will differ — the figures
+  # recorded on the H200 so far are E4B's, and per-model coefficients do not transfer.
+  kv_bytes_per_token: 21760
+  kv_seq_const_bytes: 115964416
+  # [ARCH] Interleaved sliding-window attention. `--swa-full` is forbidden below for exactly
+  # this reason.
+  attention: iswa
+  # [SOLVED] Activation + prefill high-water.
+  activation_high_water_bytes: 2147483648
+  iswa:
+    # [ARCH] ⚠ VERIFY ALL FIVE against the GGUF. Without the geometry there is no way to
+    # distinguish a mistyped KV coefficient from a different model — which is why the schema
+    # refuses `attention: iswa` without this block.
+    global_layers: 10
+    local_layers: 52
+    n_kv_heads: 8
+    head_dim: 128
+    window: 1024
+
+policy:
+  # [POLICY] The genius is always resident; a cold load of ~15 GB is not something an
+  # interactive request can absorb.
+  tier: pinned
+  # [POLICY] Zero = never idle out. The schema permits this only for a pinned model.
+  idle_timeout_s: 0
+  # [POLICY] Sized with the KV pool. `plugins/args.py` multiplies these into llama.cpp's
+  # `-c` (total across slots) and `-np` (slot count) — `-c` = 32768 × 4 = 131072.
+  max_concurrent_sequences: 4
+  max_context_per_session: 32768
+  forbidden_flags:
+    # `--swa-full` promotes every local layer to a global one on an iSWA model, multiplying KV
+    # by roughly six and making every budget computed from this manifest wrong in the
+    # direction that kills the box. Enforced at load against the resolved argv — and note
+    # that enforcement was itself broken until 2026-07-30: the gate read only the manager's
+    # global list and never this field, despite the field documenting itself as "Enforced at
+    # load". It now checks the union of both.
+    - "--swa-full"
+    #
+    # ⚠ FLASH ATTENTION CANNOT BE PROTECTED HERE, and the reason is worth understanding.
+    #
+    # Quantized KV (`-ctk q8_0 -ctv q4_0`) is unusable without FA and fails at CONTEXT
+    # CREATION rather than at load, so "someone turned FA off" is a failure worth forbidding.
+    # But the gate matches **individual argv tokens**, and llama.cpp spells this as a
+    # token *pair* — `-fa on` / `-fa off`. Listing `-fa` here forbids the flag that ENABLES
+    # it: `plugins/args.py` emits `-fa on`, the gate saw the `-fa` token, and this model was
+    # refused at load. That is exactly what happened on the first end-to-end run of this
+    # manifest, which is why the entry is gone rather than merely commented.
+    #
+    # A token-membership gate cannot express "this flag, but only with that value". Closing
+    # it properly means either teaching the gate about `--flag value` pairs or having the
+    # resolver refuse to emit a contradictory combination. Until then FA is protected by the
+    # resolver always emitting `-fa on` (pinned by a test in tests/unit/test_plugins_args.py)
+    # rather than by this list.
+
+health:
+  readiness_probe: generate_one_token
+  # [POLICY] Three warm-ups before serving: the first request after a load pays one-time
+  # costs that would otherwise be charged to a user.
+  warmup_prompts: 3
+  slo_p95_first_token_ms: 900
+
+privacy:
+  # No state survives a request. The engine writes nothing outside tmpfs, and the hostguard
+  # auditor counts any writable path that is not.
+  stateless: true
+  writable_paths: ["/dev/shm/spark"]

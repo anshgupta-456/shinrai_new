@@ -12,7 +12,7 @@ last_updated: 2026-07-30
 | Milestone | **Phase 2 completion.** M0, M4, M5b, real M6, M7 rebuild, real M9 exit gate |
 | In scope | Engine selection · the first real runner · the Gemma 4 plugin manifest · measured KV coefficients · real streamed tokens · the arm64 CUDA image · the exit gate |
 | Out of scope | Desktop · OCR · vision pipelines · embedding · reranker · Hermes · MCP · retrieval. Unchanged from Phase 2 |
-| Baseline (2026-07-30) | **736 tests** passing · `mypy` clean on **all 166 files** (not just `src`) · `ruff check` **0** · `ruff format` clean on 177 files · **9/9** import-linter contracts · device probe verified on an H200 under `gpurun` |
+| Baseline (2026-07-30) | **745 tests** passing · `mypy` clean on **all 167 files** (not just `src`) · `ruff check` **0** · `ruff format` clean on 178 files · **9/9** import-linter contracts · verified on **both** Windows and the Linux H200 · engine image builds and boots |
 | Authority | [Architecture revision](../architecture/spark-architecture-revision-2026-07-27.md) > [feasibility review](../architecture/implementation-feasibility-review-2026-07-26.md) > [GPU OS](../architecture/spark-gpu-os.md) > [Phase 2 design](spark-runtime-phase2.md) |
 | Blocked on | **Nothing on the dev machine.** M0 has named the engine ([llama.cpp](spark-m0-engine-selection.md#8-the-decision-record--m4-is-blocked-on-this-section-being-filled-in)); what remains needs either M4 implementation or the hardware |
 
@@ -45,8 +45,8 @@ source-verified against the gates in the header, and **not deployed**:
 | **`args.py` was a sketch.** No `-ctk`/`-ctv`/`-fa`/`-ngl`/`--jinja`/`--reasoning-format`; the FA/KV lesson lived only in docs | Full production argv, 16 tests pinning each flag to the failure it prevents. Context arithmetic (`-c` = per-session × slots) tested both ways |
 | **`LLAMA_CPP_REF=b3999`** — a 2024-era tag matching none of the recorded evidence, predating Gemma 4 | Pinned to the verified commit; clone strategy changed to a blobless partial clone because `--branch` cannot take a SHA. Commit baked into the image at `/opt/llama.cpp/commit` |
 | **The engine image had never been built and had no engine in it** | Multi-arch `nvidia/cuda` base, `llama-server` compiled with `GGML_CUDA_FA_ALL_QUANTS=ON`, `SPARK_CUDA_SM` build arg. See §6 |
-| **One budget, two machines.** `base.toml` describes a 112 GB DGX Spark; on the ~150 GB H200 `reconcile()` cannot object (it refuses only a *smaller* device) so ~38 GB went unused, silently | Documented H200 overrides with the arithmetic shown, and `engine_reconciled` now logs measured / configured / unbudgeted at every boot |
-| A `type: ignore[code] — prose` convention that **voided its own suppression** (mypy needs the comment to end or be followed by `#`), 5 instances | Fixed; `mypy` is now clean across all 166 files |
+| **One budget, two machines — and the engine derived a third.** `base.toml` describes a 112 GB DGX Spark; `reconcile()` refuses only a *smaller* device so the ~150 GB H200 booted with ~38 GB unused. Worse, the engine — the actual budget authority — ignored config entirely and scaled hardcoded fractions, logging `reserve=8.1 GB / kv_pool=80.5 GB` where the documented override said 6 / 90 | `SPARK_ENGINE_RESERVE_BYTES` / `SPARK_ENGINE_KV_POOL_BYTES` let the authority be **told** its budget, restoring the stated-not-derived doctrine; both-or-neither, validated, fail-closed. `engine_budget_resolved` logs `pool_source` so the fallback is never invisible, and `engine_reconciled` logs measured/configured/unbudgeted. 9 tests, incl. the real H200 byte values |
+| A `type: ignore[code] — prose` convention that **voided its own suppression** (mypy needs the comment to end or be followed by `#`), 5 instances | Fixed; `mypy` is clean across all 167 files, on Windows **and** Linux — see the `unused-ignore` note in the brief for why that needed a second code |
 
 ### 1.2 Still not built
 
@@ -363,10 +363,13 @@ On the encouraging side, the build compiled `gemma4a`, `gemma4v`, `gemma4ua` and
   ref before this design was written (llama.cpp is not vendored in this repository); check upstream
   `CMakeLists.txt` for it, or vendor the dist tarball and point the build at a local mirror, before
   this image ships to a client site. Not a blocker for M0/M4 verification — a blocker for release.
-- **`engine/` has no dedicated `uv.lock`.** It is a member of the root uv workspace, and the root
-  lock already resolves `manylinux_aarch64` wheels for its transitive dependencies — confirm
-  `nvidia-ml-py` resolves the same way before trusting this on arm64. A small check, not a re-lock,
-  but not yet done.
+- ~~**`engine/` has no dedicated `uv.lock`** — confirm `nvidia-ml-py` resolves on arm64.~~
+  **CLOSED 2026-07-30, with evidence.** `engine/` is a workspace member and the root `uv.lock`
+  covers it. Auditing every locked distribution: 36 are universal (`py3-none-any`) and 8 ship
+  aarch64 wheels (`ast-serialize`, `cffi`, `cryptography`, `grimp`, `librt`, `pydantic-core`,
+  `pyyaml`, `ruff`) — **nothing is left unresolvable on arm64**. `nvidia-ml-py` in particular is
+  `nvidia_ml_py-13.610.43-py3-none-any.whl`, pure Python, so the concern that prompted this item
+  does not arise: it needs no arch-specific wheel at all. No re-lock required.
 - **The x86 image is buildable and runnable on the H200 today** — `gpurun -g N --docker` blocks
   `-p`/`--network host`, but the engine never needed a TCP port: `docker-compose.yml` already
   connects `spark-api` and `spark-engine` over a shared UDS on a tmpfs volume, which survives that
@@ -464,7 +467,7 @@ box is confirming a real model reaches `READY`.
 
 ## 9. What must not regress
 
-- **736 existing tests pass. `mypy` clean on all 166 files, `ruff check` 0, `ruff format` clean,
+- **745 existing tests pass. `mypy` clean on all 167 files, `ruff check` 0, `ruff format` clean,
   9/9 import-linter contracts** — verified on **both** Windows and the Linux H200. These are a
   floor, not a baseline to erode; the audit that produced them is recorded in §1.1. Note that
   `mypy` clean is only platform-independent because of the `unused-ignore` codes in

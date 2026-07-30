@@ -66,6 +66,22 @@ shutdown_grace_ms = 10000
 #   ACTIVATION_POOL_BYTES    12000000000   # unchanged: same high-water + overhead
 #   KV_POOL_BYTES            90000000000   # 90 GB, absorbing the extra headroom
 #
+# ⚠ THE VARIABLES ABOVE CONFIGURE THE API PROCESS, WHICH IS NOT THE BUDGET AUTHORITY.
+# The engine allocates, so the engine's own split is what governs (feasibility review B1), and
+# it reads a SEPARATE pair of variables. Set these on the ENGINE container or the two planes
+# will disagree — which they silently did until 2026-07-30, when the H200 boot logged
+# reserve=8.1 GB / kv_pool=80.5 GB from the engine's fallback fractions while this block
+# documented 6 GB / 90 GB:
+#
+#   SPARK_ENGINE_RESERVE_BYTES   6000000000
+#   SPARK_ENGINE_KV_POOL_BYTES  90000000000
+#
+# Both or neither — stating one is refused rather than half-derived. Unset, the engine falls
+# back to scaling the DGX Spark's reviewed ratios across whatever it measured, and logs
+# `engine_budget_resolved pool_source=derived_fractions` so the fallback is never invisible.
+# The API's `total_device_bytes` still matters independently: the supervisor reconciles it
+# against the measured device at the handshake and refuses a boot on a device that is smaller.
+#
 # ⚠ The KV figure above is NOT measured. It is 144 − 6 − 29.5 − 12 with ~6.5 GB of slack,
 # and it is only trustworthy once Q3 has measured `kv_bytes_per_token` and
 # `kv_seq_const_bytes` for the model actually being served — the anchors in

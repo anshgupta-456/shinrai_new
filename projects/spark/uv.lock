@@ -686,6 +686,7 @@ name = "spark-engine"
 version = "0.1.0"
 source = { editable = "engine" }
 dependencies = [
+    { name = "httpx" },
     { name = "shinrai-spark" },
 ]
 
@@ -696,6 +697,7 @@ gpu = [
 
 [package.metadata]
 requires-dist = [
+    { name = "httpx", specifier = "==0.28.1" },
     { name = "nvidia-ml-py", marker = "extra == 'gpu'", specifier = ">=12.0" },
     { name = "shinrai-spark", editable = "." },
 ]

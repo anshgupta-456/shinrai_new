@@ -175,6 +175,40 @@ class LoadProfile:
     has something to gate: a runner that built its own argv could not be refused for building
     the wrong one."""
 
+    # -- the manifest projection the runner needs to describe and price itself -------------
+    #
+    # Added when the first out-of-process runner was wired to a real engine, which is when the
+    # gap became visible: the engine cannot read a manifest — the import contract forbids it,
+    # and the design says a runner that could parse one would soon be interpreting it — but it
+    # must still report a faithful description for reconciliation to compare, and price KV with
+    # the same coefficients admission reserved against.
+    #
+    # Without these it could only invent them, and an invented `runner_kind` or `modalities`
+    # would then be checked against the manifest by a reconciler comparing a guess to a fact.
+    # They follow exactly the precedent `engine_args` set: a projection of the manifest,
+    # resolved once on the side that owns it, carried across the boundary.
+    #
+    # All defaulted, so this is an additive ABI change: every existing construction and every
+    # in-process runner keeps working untouched.
+
+    runner_kind: str = ""
+    """What the runner must report as its family, for reconciliation to check.
+
+    Empty means "the runner already knows" — true of every in-process runner, whose profile is
+    built by a composition root that has the manifest in hand."""
+
+    modalities: tuple[Modality, ...] = ()
+    """What the model can accept. Empty means the runner keeps whatever it was built with."""
+
+    kv_bytes_per_token: Bytes = Bytes(0)
+    kv_seq_const_bytes: Bytes = Bytes(0)
+    """The two-term KV coefficients, from the manifest.
+
+    Zero means "not supplied", and a runner that needs them and receives zero must refuse
+    rather than substitute a default: pricing a sequence with coefficients that differ from the
+    ones admission reserved against produces a ledger disagreeing with the allocator, which is
+    the failure the single-cost-model rule exists to prevent."""
+
 
 @dataclass(frozen=True, slots=True)
 class LoadResult:

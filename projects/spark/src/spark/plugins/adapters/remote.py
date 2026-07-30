@@ -116,6 +116,13 @@ class RemoteRunnerProxy:
                     "lease": str(profile.lease),
                     "fence": profile.fence,
                     "engine_args": list(profile.engine_args),
+                    # The manifest projection. Carried so the engine can build a runner that
+                    # describes itself faithfully and prices KV with the coefficients
+                    # admission already reserved against.
+                    "runner_kind": profile.runner_kind,
+                    "modalities": [modality.value for modality in profile.modalities],
+                    "kv_bytes_per_token": int(profile.kv_bytes_per_token),
+                    "kv_seq_const_bytes": int(profile.kv_seq_const_bytes),
                 },
             ),
             Deadline.after(self._clock, self._load_timeout),

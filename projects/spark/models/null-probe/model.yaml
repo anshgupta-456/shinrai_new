@@ -1,0 +1,94 @@
+# null-probe — the second manifest, and the one that proves the boundary was drawn correctly.
+#
+# M4's completion criteria include: *"a second, non-Gemma manifest enables with **zero diff
+# outside `/models`**"*. That criterion is the whole test of whether model identity really
+# lives in configuration rather than in code. If adding this file had required touching a line
+# of Python, the manifest would not be the plugin and `test_no_model_specific_logic.py` would
+# be guarding a boundary that had already leaked.
+#
+# So this exists to be *different from Gemma 4 in every axis the runtime branches on* — a
+# different runner kind, different attention, one architecture instead of two, a warm tier
+# with a real idle timeout instead of pinned, no vision, one language, a tiny context, and no
+# forbidden flags — while still being a document the registry accepts and the manager can
+# enable.
+#
+# **Every number here is truthful, which is why it is a `null` runner.** The Phase 1 null
+# runner computes nothing and holds no weights, so a manifest describing it needs no
+# measurement from any GPU. Writing a second *real* model's manifest would have meant
+# inventing architecture and KV figures, and a plausible-looking wrong coefficient in a
+# manifest is worse than no manifest at all: it is handed to admission as though reviewed.
+#
+# It is also genuinely useful beyond the test — it is the artefact to enable when verifying
+# that residency, aliasing, admission and the moat all work end to end without spending a
+# device on it.
+
+apiVersion: shinrai.model/v1
+kind: ModelPlugin
+
+metadata:
+  name: null-probe
+  version: "1.0.0"
+  license: LicenseRef-Proprietary
+  producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
+
+runtime:
+  # A real member of the closed `RunnerKind` set, not a test fixture: the load and residency
+  # paths have to be exercisable before an engine exists, which is why `null` is a manifest
+  # value the runtime knows rather than something tests invent.
+  runner: "null"
+  runner_image: spark-engine:latest
+  min_abi: 1
+  # ONE architecture, deliberately — Gemma 4 declares two. A deployment on arm64 must find
+  # this refused by the arch gate, which makes the gate observable rather than theoretical.
+  arch: [amd64]
+  compute: [sm_90]
+
+capabilities:
+  # Text only, one language, no tools. Every one of these is a capability-matching branch that
+  # Gemma 4 satisfies and this does not, so a request needing vision or tools must not route
+  # here even when both models are resident.
+  modalities: [text]
+  features: [streaming]
+  languages: [en]
+  max_context: 4096
+  supports_chunked_prefill: false
+
+resources:
+  quantization: none
+  # 1 MiB. The null runner maps nothing; this is the smallest positive figure that is honest
+  # about "a process exists" — and `weight_bytes` must be positive, because a zero-byte model
+  # would let the weights pool be handed out to the last byte.
+  weight_bytes: 1048576
+  # Small and exact rather than plausible: 64 B/token and 4 KiB per sequence. Nothing measures
+  # these because nothing allocates against them, but admission still prices with them, so
+  # they must be arithmetic a human can check by hand when reading a decision log.
+  kv_bytes_per_token: 64
+  kv_seq_const_bytes: 4096
+  # FULL attention, not iSWA — so `resources.iswa` must be ABSENT. The schema refuses an
+  # `iswa` block under full attention as meaningless, and refuses its absence under iswa.
+  # Those two rules together are what make the attention field impossible to get half-right.
+  attention: full
+  activation_high_water_bytes: 1048576
+
+policy:
+  # WARM, not pinned, and therefore a non-zero idle timeout: the schema permits
+  # `idle_timeout_s: 0` only for a pinned model, so this exercises the other side of that rule.
+  tier: warm
+  idle_timeout_s: 300
+  max_concurrent_sequences: 2
+  # 4096 = capabilities.max_context exactly, which is the boundary the cross-field check
+  # allows; one more would be refused as INCONSISTENT.
+  max_context_per_session: 4096
+  # None. The null runner resolves to an EMPTY argv, so there is no flag to forbid — and the
+  # gate must still pass cleanly rather than mistaking "nothing to check" for a refusal.
+  forbidden_flags: []
+
+health:
+  readiness_probe: generate_one_token
+  # Zero warm-ups: there is nothing to warm.
+  warmup_prompts: 0
+  slo_p95_first_token_ms: 50
+
+privacy:
+  stateless: true
+  writable_paths: []

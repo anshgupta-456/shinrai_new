@@ -423,6 +423,20 @@ source_modules = [
 forbidden_modules = ["spark_engine"]
 
 [[tool.importlinter.contracts]]
+name = "The engine consumes HTTP but does not serve it"
+type = "forbidden"
+# The engine drives a local inference server over an OpenAI-compatible HTTP API, so it needs a
+# *client*. It must never grow a *server*: a web surface inside the GPU process would be a
+# second, unauthenticated way in to the thing that holds every tenant's KV cache, and the
+# gateway's identity middleware would not be on the path.
+#
+# This is why `spark_engine` is deliberately absent from "HTTP is confined to the gateway" —
+# that contract forbids `httpx` too, which is correct for the control plane and wrong here.
+# Stating the narrower rule keeps the allowance from reading like an oversight.
+source_modules = ["spark_engine"]
+forbidden_modules = ["fastapi", "starlette", "uvicorn"]
+
+[[tool.importlinter.contracts]]
 name = "The engine depends on the contract, not on the control plane"
 type = "forbidden"
 # The other half of the boundary, and the half that keeps the split honest. The engine may
