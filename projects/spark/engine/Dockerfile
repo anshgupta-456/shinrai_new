@@ -177,19 +177,36 @@ RUN curl -LsSf https://astral.sh/uv/install.sh | sh
 ENV PATH="/root/.local/bin:$PATH"
 
 WORKDIR /build
-COPY engine/pyproject.toml .
-# engine/ has no dedicated uv.lock: it is a member of the root uv workspace
-# (pyproject.toml `[tool.uv.workspace] members = ["engine"]`) and the root uv.lock
-# already resolves manylinux_aarch64 wheels for every transitive dependency this
-# package pulls in -- confirm nvidia-ml-py resolves the same way before trusting this
-# on arm64, it is a small check, not a re-lock.
-RUN uv venv --python 3.12 /opt/venv && \
-    uv pip install -p /opt/venv --no-cache-dir .
 
-COPY engine/src ./src
-COPY src/spark/interfaces ./src/spark/interfaces
-COPY src/spark/common ./src/spark/common
-RUN uv pip install -p /opt/venv --no-cache-dir -e .
+# THE WHOLE WORKSPACE, not just the member. `engine/pyproject.toml` declares
+# `shinrai-spark = { workspace = true }`, which resolves only when the workspace ROOT is
+# present in the expected relative position — the root `pyproject.toml` is what names
+# `engine` in `[tool.uv.workspace] members`. Copying the member manifest on its own made uv
+# refuse outright:
+#
+#   `shinrai-spark` references a workspace in `tool.uv.sources` ...
+#   but is not a workspace member
+#
+# The previous version then compounded that by hand-assembling a partial control plane —
+# `COPY src/spark/interfaces` + `COPY src/spark/common` and nothing else. The engine's
+# import contract also permits `spark.memory`, `spark.observability` and `spark.health`
+# (see the import-linter contract "The engine depends on the contract, not on the control
+# plane"), and it imports all three at boot, so that layout would have produced an image
+# that built cleanly and died on its first import. Installing the real `shinrai-spark`
+# distribution removes the guesswork about which modules to hand-copy.
+COPY pyproject.toml uv.lock ./
+COPY src ./src
+COPY engine ./engine
+
+ENV UV_PROJECT_ENVIRONMENT=/opt/venv
+# `--frozen`      resolve from uv.lock and never re-resolve; the image must be reproducible.
+# `--no-dev`      pytest/mypy/ruff have no business in a runtime image.
+# `--no-editable` a workspace sync is EDITABLE by default, which would leave /opt/venv
+#                 pointing into /build — a path that does not exist in the runtime stage.
+#                 The venv has to be self-contained before it is copied out.
+# `--package`     this member plus its dependencies.
+RUN uv sync --frozen --no-dev --no-editable --python 3.12 --package spark-engine \
+    && /opt/venv/bin/python -c "import spark_engine, spark.memory, spark.observability, spark.health; print('engine imports resolve')"
 
 # --- Stage 3: runtime ---------------------------------------------------------------------
 ARG RUNTIME_CUDA_IMAGE_TAG=12.8.1-runtime-ubuntu24.04
@@ -212,7 +229,9 @@ COPY --from=llama-build --chown=spark:spark /build/llama.cpp/build/bin/llama-ser
 # build cache is gone, and the FA/KV kernel matrix depends on the answer.
 COPY --from=llama-build --chown=spark:spark /build/llama.cpp.commit /opt/llama.cpp/commit
 COPY --from=engine-build --chown=spark:spark /opt/venv /opt/venv
-COPY --from=engine-build --chown=spark:spark /build/src /app/src
+# No source tree is copied. The `--no-editable` sync above put both distributions into the
+# venv's site-packages, so a second copy of the sources would be a second, shadowing import
+# path — and the one that wins would depend on `sys.path` ordering rather than on intent.
 
 WORKDIR /app
 
@@ -221,4 +240,8 @@ WORKDIR /app
 # the shared UDS socket volume, matching the same-shape control-plane image.
 USER spark
 
-ENTRYPOINT ["python3.12", "-m", "spark_engine"]
+# The venv interpreter by absolute path, not `python3.12` via PATH. The base image also has
+# a system 3.12 at /usr/bin, and that one cannot see the venv's site-packages — so a PATH
+# change anywhere (a base-image update, an orchestrator injecting env) would silently pick
+# the interpreter with no `spark_engine` installed.
+ENTRYPOINT ["/opt/venv/bin/python", "-m", "spark_engine"]
