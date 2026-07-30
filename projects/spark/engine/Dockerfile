@@ -71,6 +71,30 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       build-essential cmake git ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 
+# Link against the CUDA driver STUB, because the real driver is not in this image.
+#
+# `libcuda.so.1` belongs to the NVIDIA *driver*, not the CUDA toolkit. No `nvidia/cuda`
+# image contains it — the NVIDIA Container Toolkit bind-mounts the host's copy in at
+# RUNTIME. So the final link of `llama-server` cannot resolve `libggml-cuda.so`'s
+# `DT_NEEDED` entry and fails with a wall of `undefined reference to cuMemCreate`,
+# `cuMemAddressReserve`, `cuDeviceGet`, … preceded by
+# `warning: libcuda.so.1 ... not found`. Observed on the first real build of this image,
+# hcd-dept-h200 2026-07-30, at 100 % — every object compiled, only the link failed.
+#
+# The `-devel` image ships a stub for precisely this purpose. The stub carries the right
+# SONAME, so linking against it records a dependency on `libcuda.so.1` that the injected
+# driver satisfies at runtime; `ld` just needs the `.so.1` name present at link time.
+#
+# `LIBRARY_PATH` is the LINK-time search path and is the correct knob here.
+# **Never set `LD_LIBRARY_PATH` to the stubs directory** — that is the RUN-time path, and
+# pointing the loader at a stub would shadow the real driver so that every CUDA call ran
+# against a library whose functions do nothing. The stub stays in this stage and is never
+# copied into the runtime image.
+ENV LIBRARY_PATH=/usr/local/cuda/lib64/stubs
+RUN test -f /usr/local/cuda/lib64/stubs/libcuda.so \
+    && ln -sf /usr/local/cuda/lib64/stubs/libcuda.so \
+              /usr/local/cuda/lib64/stubs/libcuda.so.1
+
 WORKDIR /build/llama.cpp
 # A blobless partial clone, then checkout -- NOT `clone --depth 1 --branch <ref>`.
 #

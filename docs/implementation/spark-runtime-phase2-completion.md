@@ -2,7 +2,7 @@
 title: Spark Runtime — Phase 2 completion design (M0 · M4 · M5b · M6-real · M7 · M9-real)
 description: The design for the milestones Phase 2 has left. Replacing the filler runner with a real engine behind an unchanged ABI, keeping model identity in the manifest rather than the code, measuring the KV coefficients, rebuilding the engine image on a correct base, and an exit gate that a placeholder cannot satisfy.
 date: 2026-07-29
-last_updated: 2026-07-29
+last_updated: 2026-07-30
 ---
 
 # Spark Runtime — Phase 2 completion design
@@ -40,7 +40,7 @@ source-verified against the gates in the header, and **not deployed**:
 | Was | Now |
 |---|---|
 | **The GPU path was unreachable in every profile.** No profile set `[engine]`, so `mode` defaulted to `LOCAL` → `InMemoryBudgetManager` + `NullRunnerFactory`. Production compose ran Phase 1 behaviour | Production compose sets `remote`; the dev overlay pins `local` explicitly (it is the GPU-less combination `test_compose_runtime_boots.py` asserts) |
-| **The containerised engine could not start.** `SPARK_ENGINE_ADDRESS` is set only by the supervisor when it spawns a child, but compose ran the engine as a peer service and set nothing → `RuntimeError` at boot, while the API spawned a second, GPU-less engine | New `EngineLaunch.SPAWN`/`ATTACH` splits *is there an engine* from *who starts it*. §15.4 of the Phase 2 design asserted both halves of a contradiction; see §6.4 |
+| **The containerised engine could not start.** `SPARK_ENGINE_ADDRESS` is set only by the supervisor when it spawns a child, but compose ran the engine as a peer service and set nothing → `RuntimeError` at boot, while the API spawned a second, GPU-less engine | New `EngineLaunch.SPAWN`/`ATTACH` splits *is there an engine* from *who starts it*. §15.4 of the Phase 2 design asserted both halves of a contradiction; see §6.5 |
 | **Manifest `forbidden_flags` were silently ignored.** The gate read `ManagerPolicy.forbidden_flags` only; the manifest field documented itself as "Enforced at load" and was not. Invisible because the one fixture and the global default named the same flag | Gate checks the union. Regression test asserts refusal **before** any byte is reserved — on the old code the model was refused *late*, by reconciliation, after weights were reserved |
 | **`args.py` was a sketch.** No `-ctk`/`-ctv`/`-fa`/`-ngl`/`--jinja`/`--reasoning-format`; the FA/KV lesson lived only in docs | Full production argv, 16 tests pinning each flag to the failure it prevents. Context arithmetic (`-c` = per-session × slots) tested both ways |
 | **`LLAMA_CPP_REF=b3999`** — a 2024-era tag matching none of the recorded evidence, predating Gemma 4 | Pinned to the verified commit; clone strategy changed to a blobless partial clone because `--branch` cannot take a SHA. Commit baked into the image at `/opt/llama.cpp/commit` |
@@ -56,7 +56,7 @@ source-verified against the gates in the header, and **not deployed**:
 | **No Gemma 4 plugin** | `plugins/adapters/` holds `null.py` and `remote.py`. There is still **no manifest for any model** anywhere in the tree — and per §2 the manifest *is* the plugin |
 | **The KV coefficients are solved, not measured** | [`kv_cost.py:38`](../../projects/spark/src/spark/memory/kv_cost.py:38) `ANCHOR_*` are derived on paper. The H200 figures recorded in M0 §7 are **E4B's and also derived**, and do not transfer to the 26B-A4B |
 | **The exit gate runs against filler** | `tests/integration/test_exit_gate.py` carries no `gpu` marker and exercises the placeholder in-process. See §7 |
-| **The image has never been built or booted** | The Dockerfile is now correct in shape; nothing has run it. §6.3 lists what is unverified in it |
+| **The image builds but has never booted** | First real build succeeded on the H200 2026-07-30 after the CUDA-stub fix (§6.3). Nothing has *run* the container, so the entrypoint, mounts and healthcheck remain unverified |
 | **M0-b is untouched** | arm64 `sm_121`, prefill TFLOPS, allocatable-vs-nominal, unified-memory coherence, swap state. Only the DGX Spark can answer these |
 
 **The honest summary, updated:** Phase 2's engine-agnostic half is complete, hardware-verified for
@@ -259,7 +259,39 @@ cmake -B build \
 - **`LLAMA_CPP_REF` is pinned, not `master`.** A moving ref here means the image nobody can
   reproduce. Bump it deliberately when there's a reason to.
 
-### 6.3 What is still open, honestly
+### 6.3 Found on the first real build (H200, 2026-07-30)
+
+The image had never been built. Building it produced exactly one failure, and it is the classic
+containerised-CUDA trap rather than anything specific to this project:
+
+```text
+ld: warning: libcuda.so.1, needed by ../../bin/libggml-cuda.so.0.17.0, not found
+ld: libggml-cuda.so.0.17.0: undefined reference to `cuMemCreate'
+ld: libggml-cuda.so.0.17.0: undefined reference to `cuMemAddressReserve'   … and 9 more
+```
+
+**`libcuda.so.1` is the NVIDIA *driver*, not the CUDA toolkit.** No `nvidia/cuda` image ships it;
+the container toolkit injects the host's copy at **runtime**. Every object compiled — the failure
+was at 100 %, on the final link of `llama-server` only. Fixed by pointing the link-time search path
+at the stub the `-devel` image provides for this purpose (`LIBRARY_PATH`, plus a `.so.1` symlink so
+`ld` finds the SONAME it is looking for).
+
+The distinction that matters and is easy to get wrong: **`LIBRARY_PATH` (link time), never
+`LD_LIBRARY_PATH` (run time)** — aiming the runtime loader at a stub would shadow the real driver,
+and every CUDA call would then execute against a library whose functions do nothing. The stub never
+leaves the build stage.
+
+**It also proved `LLAMA_CPP_REF` is not the verified build.** The container produced
+`libggml-cuda.so.`**`0.17.0`**, while the native H200 build reported ggml **0.16.0** (commit
+`e3546c7`). So `afeebe1` resolves to something newer than what was actually tested — confirming the
+second caveat recorded against that ARG. Replace it with the full SHA from the native checkout
+(`git -C ~/ansh/llama.cpp rev-parse HEAD`) before this image is treated as reproducing anything.
+
+On the encouraging side, the build compiled `gemma4a`, `gemma4v`, `gemma4ua` and `gemma4uv` under
+`tools/mtmd` — this llama.cpp carries Gemma 4 multimodal support, which is what the product's
+`mmproj` path needs.
+
+### 6.4 What is still open, honestly
 
 - **`BUILD_CUDA_IMAGE_TAG` defaults to `12.8.1-devel-ubuntu24.04`, unconfirmed on the target.**
   Blackwell/`sm_121` support requires a CUDA toolkit new enough to know the architecture exists.
@@ -286,6 +318,39 @@ cmake -B build \
 **Do not attempt the arm64 build on the dev machine or the H200, and do not report one as done.**
 The x86 image, however, can and should be built and boot-verified on the H200 now — that closes the
 one part of M7 this box can actually prove.
+
+### 6.5 Who owns the engine process — the contradiction §15.4 shipped with
+
+The Phase 2 design says, in one paragraph, both that *"the supervisor spawns it, watches it, and
+restarts it"* and that *"in compose terms both containers exist"*. Those cannot both hold.
+`asyncio.create_subprocess_exec` starts a child in the **caller's own container**, so a peer
+container is not something a supervisor can spawn, watch, or SIGTERM. The compose file was written
+to one half of that sentence and the supervisor to the other, and because the image had never been
+built, nothing forced the two to meet.
+
+Resolved by making the choice explicit rather than picking a winner — both topologies are
+legitimate and want different things:
+
+| | `EngineLaunch.SPAWN` (default) | `EngineLaunch.ATTACH` |
+|---|---|---|
+| Who starts the engine | The supervisor, as a child process | The orchestrator, as a peer container |
+| Who restarts it after a crash | The supervisor, with bounded back-off (M8) | Docker (`restart: unless-stopped`) |
+| The socket address | Assigned by the supervisor, passed to the child | **Agreed configuration** — both sides must name the same path on the same shared tmpfs |
+| Correct for | One container holding both processes; every local run | The production two-container split, where only the engine has the GPU |
+| Cost | The API image must carry CUDA + the engine | No supervisor-owned restart; peer death is noticed when a call fails, not when a process exits |
+
+Under ATTACH the supervisor also **must not** unlink the socket on shutdown (it belongs to a
+still-running peer — removing it would leave a live engine unreachable to every later connect) and
+must not pretend to restart what it cannot start. Both are implemented; `restart()` fails closed
+with `attach_mode_cannot_restart_peer` and stays `LOST`, which is honest, and admission is already
+refusing by then.
+
+`uds_path` defaults to `/tmp/spark-engine.sock`, which is **private per container** — the
+two-service topology has to point it at the shared mount, and compose now does
+(`/var/run/spark/engine.sock`).
+
+**This is a design-document correction, not just an implementation detail.** §15.4 of
+[the Phase 2 design](spark-runtime-phase2.md) should be amended to say which topology it means.
 
 ---
 
@@ -323,22 +388,28 @@ Two mechanical requirements follow, and both are what separate this from the cur
 
 | M | Milestone | Depends on | Build | Verify on H200 | Verify on DGX Spark |
 |---|---|---|---|---|---|
-| **M0-a** | Engine selection — artifact, serving, KV, quality | — | — | ✅ **all of it** | re-confirm |
+| **M0-a** | Engine selection — artifact, serving, KV, quality | — | — | ✅ **DONE — llama.cpp** (Q3 still derived, not measured) | re-confirm |
 | **M0-b** | Platform — arm64 `sm_121`, TFLOPS, allocatable, swap | hardware | — | ❌ cannot | ✅ **required** |
 | **M4** | First real runner + Gemma 4 manifest | M0-a | dev machine | ✅ load · conformance · flags gate | re-run conformance |
 | **M5b** | Measured KV coefficients | M4 | dev machine | ✅ `g` and `C` · ledger vs `nvidia-smi` | re-confirm |
 | **M6-real** | KV freed within one decode step | M5b | dev machine | ✅ | re-confirm |
-| **M7** | arm64 CUDA image | M0-b, M4 | dev machine | ⚠️ x86 dev image only | ✅ **builds and boots only there** |
+| **M7** | arm64 CUDA image | M0-b, M4 | ✅ **written** | ⚠️ x86 image **builds** as of 2026-07-30 (§6.3); boot unverified | ✅ arm64 builds and boots only there |
 | **M9-real** | The exit gate | M6-real, M7 | dev machine | ⚠️ rehearsal | ✅ **the gate** |
 
-**The critical path is M0-a.** It is a person on a box for two or three days, and everything else
-waits behind it.
+**The critical path is now M4.** M0-a is answered, and every remaining item except M0-b either is
+M4 or depends on it. M4 is dev-machine work testable against the fake — the only part needing the
+box is confirming a real model reaches `READY`.
 
 ---
 
 ## 9. What must not regress
 
-- 720 existing tests pass. `mypy --strict` clean on `src`. 8/8 import-linter contracts kept.
+- **736 existing tests pass. `mypy` clean on all 166 files, `ruff check` 0, `ruff format` clean,
+  9/9 import-linter contracts** — verified on **both** Windows and the Linux H200. These are a
+  floor, not a baseline to erode; the audit that produced them is recorded in §1.1. Note that
+  `mypy` clean is only platform-independent because of the `unused-ignore` codes in
+  `bootstrap/channel.py` — the UNIX-socket calls there exist on Linux and not on Windows, so a
+  suppression needed on one is flagged as redundant on the other.
 - `test_no_model_specific_logic.py` green across **both** distributions.
 - The device probe still refuses to invent a device. `StaticDeviceProbe` stays awkward and explicit;
   no convenience fallback is added to make CI easier.

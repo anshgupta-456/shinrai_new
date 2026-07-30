@@ -2,7 +2,7 @@
 title: Phase 2 completion — coding-agent brief
 description: The executable brief for the milestones Phase 2 has left. Updated workflow for the H200, the gates as they stand today, the thin-GPU-surface discipline, and the reporting rules that keep a placeholder from being reported as a runtime.
 date: 2026-07-29
-last_updated: 2026-07-29
+last_updated: 2026-07-30
 ---
 
 # Phase 2 completion — coding-agent brief
@@ -50,12 +50,12 @@ inconvenience. Report the number.
 
 | Milestone | Build | Verify here (Windows, x86, no GPU) | Verify on H200 (x86, `sm_90`) | Verify on DGX Spark (arm64, `sm_121`) |
 |---|---|---|---|---|
-| **M0-a** engine selection | — | — | **Human, on the box.** Not an agent task | re-confirm |
+| **M0-a** engine selection | — | — | ✅ **DONE — llama.cpp.** Q3 still derived | re-confirm |
 | **M0-b** platform | — | — | ❌ cannot answer | **Human, required** |
 | **M4** real runner + manifest | here | argv · flags gate · lifecycle vs fake source | real load · 19 conformance checks | re-run conformance |
 | **M5b** KV coefficients | here | `adopt_kv_capacity` arithmetic | `g` and `C` · ledger vs `nvidia-smi` ±5 % | re-confirm |
 | **M6-real** cancellation | here | stream shape · cancel propagation | **KV freed within one decode step** | re-confirm |
-| **M7** engine image | here | compose assertions | x86 dev image only | **arm64 image builds and boots only there** |
+| **M7** engine image | ✅ written | compose assertions | ✅ x86 **builds** (2026-07-30); boot unverified | **arm64 builds and boots only there** |
 | **M9-real** exit gate | here | rehearsal, unmarked | rehearsal | **the gate** |
 
 **Read the middle columns.** Everything except the arm64 image now has a meaningful
@@ -65,21 +65,31 @@ verification short of the target hardware. That is the point of having the H200.
 
 ## Order of work
 
-**M0-a comes first and it is not an agent task.** A person runs it on the H200 following
-[the M0 spike](spark-m0-engine-selection.md). Until §8 of that document names an engine in writing,
-do not write engine-specific code — M4 built against the wrong engine is discarded work, and that
-is the entire reason M0 is sequenced first.
+**M0-a is done: the engine is llama.cpp**
+([decision record](spark-m0-engine-selection.md#8-the-decision-record--m4-is-blocked-on-this-section-being-filled-in)).
+Engine-specific work is unblocked, and `plugins/args.py` already carries the production argv.
 
-While M0-a runs, work that needs no engine:
+Already done — do not redo these:
 
-- Finish the **forbidden-flags gate** (`forbidden_flags` is a manifest field nothing reads).
-- Introduce the **`TokenSource` Protocol** and move the existing `FILLER` behind it as
-  `FillerTokenSource`, with no behaviour change and no new tests failing.
-- Write the **manifest for a second, non-Gemma model** as a fixture, so M4's "zero diff outside
-  `/models`" criterion is testable the moment the first real manifest lands.
+- The **forbidden-flags gate** (it read the wrong list; now checks manifest ∪ global, with a
+  regression test asserting refusal *before* any byte is reserved).
+- The **engine image**, which now builds: multi-arch, `llama-server` compiled with
+  `GGML_CUDA_FA_ALL_QUANTS=ON`, CUDA driver stub wired for the link. See completion design §6.
 
-Then, gated on M0-a: **M4 → M5b → M6-real**. Then, gated on M0-b and target hardware:
-**M7 → M9-real**.
+**Next, in order:**
+
+1. **M4 — the `TokenSource` seam.** Move the existing `FILLER` behind a Protocol as
+   `FillerTokenSource` with no behaviour change and no new failures, then add the real source that
+   boots `llama-server` from `LoadProfile.engine_args` and streams over its HTTP API. Completion
+   design §3.1 explains why a subprocess and not in-process bindings.
+2. **M4 — the first manifest.** A `model.yaml` for Gemma 4 26B-A4B QAT, plus a second non-Gemma
+   manifest as a fixture, because *"a second manifest enables with zero diff outside `/models`"* is
+   the criterion that proves the boundary was drawn right. **There is no manifest of any kind in the
+   tree today**, which makes this the single largest gap in Phase 2.
+3. **M5b** — carry the measured `g`/`C` into the manifest; prove ledger-vs-`nvidia-smi` within 5 %.
+4. **M6-real** — the one property filler cannot show: a cancelled request frees KV within one
+   decode step.
+5. **M7 / M9-real** — need the hardware; see the verification matrix above.
 
 ---
 
@@ -102,8 +112,11 @@ Then, gated on M0-a: **M4 → M5b → M6-real**. Then, gated on M0-b and target 
 
 ### Gates that run on the dev machine
 
-**Record the baseline before you start.** The previous brief's numbers (634 tests, 75 lint errors,
-50 mypy errors) are stale, and a stale baseline is how a new failure gets filed as pre-existing.
+**As of 2026-07-30 every gate is clean on both Windows and the Linux H200, so there is no baseline
+to carve out — any failure you see is yours.** That is a deliberate change of footing: the previous
+brief told you to record a baseline and work around it, which is how 80 mypy errors and 134 lint
+errors accumulated in `tests/` while every report said "pre-existing". The audit in
+[§1.1 of the completion design](spark-runtime-phase2-completion.md) cleared them.
 
 ```bash
 uv run pytest -q
@@ -114,14 +127,21 @@ uv run ruff format --check .
 uv run lint-imports
 ```
 
-| Gate | Required after |
-|---|---|
-| Tests | Baseline + yours, all passing |
-| Types (`src`) | **Clean. Non-negotiable** |
-| Types (all) | ≤ baseline. Do not fix pre-existing failures in `tests/` |
-| Lint | ≤ baseline, and **zero in files you create or touch** |
-| Format | ≤ baseline, zero among your files |
-| Architecture | **8 kept, 0 broken** |
+| Gate | Current | Required after |
+|---|---|---|
+| Tests | 736 pass, 3 gpu-marked | 736 + yours, all passing |
+| Types (`src`) | clean, 92 files | **Clean. Non-negotiable** |
+| Types (all) | **clean, 166 files** | **Clean.** No "pre-existing" allowance remains |
+| Lint | **0** | **0** |
+| Format | clean, 177 files | clean |
+| Architecture | 9 kept, 0 broken | **9 kept, 0 broken** |
+
+!!! warning "`mypy` clean is platform-dependent, and stays clean only by design"
+    `bootstrap/channel.py` calls `asyncio.open_unix_connection` / `start_unix_server`, which do not
+    exist on Windows. The `# type: ignore[attr-defined, unused-ignore]` there lists **both** codes
+    because the suppression is *required* on Windows and *redundant* on Linux — with only
+    `attr-defined`, `warn_unused_ignores` fails the gate on Linux. Do not "tidy up" the seemingly
+    pointless `unused-ignore`; it is what makes the gate pass on both.
 
 ### Gates that run on hardware
 
