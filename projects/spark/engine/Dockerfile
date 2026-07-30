@@ -233,12 +233,25 @@ ENV PYTHONDONTWRITEBYTECODE=1
 ENV PYTHONUNBUFFERED=1
 ENV PATH="/opt/venv/bin:/opt/llama.cpp/bin:$PATH"
 
+# Where `llama-server` finds its own shared libraries, which sit beside it in the same
+# directory. This is a RUN-time path and it points at REAL libraries — never at the CUDA
+# driver stubs from the build stage, which are deliberately not copied here: pointing the
+# loader at a stub would shadow the injected driver and make every CUDA call a silent no-op.
+ENV LD_LIBRARY_PATH=/opt/llama.cpp/bin
+
 RUN apt-get update && apt-get install -y --no-install-recommends \
       python3.12 \
     && rm -rf /var/lib/apt/lists/* \
     && groupadd -r spark && useradd -r -g spark -s /bin/false spark
 
-COPY --from=llama-build --chown=spark:spark /build/llama.cpp/build/bin/llama-server /opt/llama.cpp/bin/llama-server
+# THE WHOLE `bin/` DIRECTORY, not just the executable. This llama.cpp links as a set of
+# SHARED libraries — `libllama.so`, `libggml*.so` (including `libggml-cuda.so`), `libmtmd.so`,
+# `libllama-common.so`, `libllama-server-impl.so` — all emitted into `build/bin` alongside the
+# binary. Copying `llama-server` on its own produced an image whose engine could not start at
+# all: `error while loading shared libraries: libllama-server-impl.so: cannot open shared
+# object file`. Found by executing the binary on the H200 2026-07-30; a successful link says
+# nothing about whether the artefact can RUN.
+COPY --from=llama-build --chown=spark:spark /build/llama.cpp/build/bin/ /opt/llama.cpp/bin/
 # The exact commit the binary came from, readable from inside the running container:
 #   docker run --rm --entrypoint cat spark-engine:TAG /opt/llama.cpp/commit
 # Recorded because "which llama.cpp is in this image" is otherwise unanswerable after the
