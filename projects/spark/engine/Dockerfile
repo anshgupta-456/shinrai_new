@@ -26,7 +26,14 @@
 # --build-arg CUDA_IMAGE_TAG=...` would otherwise override every `ARG CUDA_IMAGE_TAG=`
 # in the file to the same value regardless of which stage declared it, silently
 # collapsing the devel/runtime split. Override each independently if you ever need to.
+#
+# **BOTH must be declared HERE, before the first `FROM`.** An `ARG` declared inside a stage
+# belongs to that stage, and a `FROM` is evaluated outside every stage — so a mid-file
+# declaration is invisible to the `FROM` it was written for and the tag expands to the empty
+# string. That failed as `FROM nvcr.io/nvidia/cuda: AS runtime` →
+# `invalid reference format`, and only after both earlier stages had already been built.
 ARG BUILD_CUDA_IMAGE_TAG=12.8.1-devel-ubuntu24.04
+ARG RUNTIME_CUDA_IMAGE_TAG=12.8.1-runtime-ubuntu24.04
 
 # --- Stage 1: build llama.cpp from source, CUDA-enabled ---------------------------------
 FROM nvcr.io/nvidia/cuda:${BUILD_CUDA_IMAGE_TAG} AS llama-build
@@ -209,7 +216,8 @@ RUN uv sync --frozen --no-dev --no-editable --python 3.12 --package spark-engine
     && /opt/venv/bin/python -c "import spark_engine, spark.memory, spark.observability, spark.health; print('engine imports resolve')"
 
 # --- Stage 3: runtime ---------------------------------------------------------------------
-ARG RUNTIME_CUDA_IMAGE_TAG=12.8.1-runtime-ubuntu24.04
+# `RUNTIME_CUDA_IMAGE_TAG` is declared with the other build args above the first `FROM`, not
+# here — see the note there for why a stage-local declaration cannot reach this line.
 FROM nvcr.io/nvidia/cuda:${RUNTIME_CUDA_IMAGE_TAG} AS runtime
 
 ENV DEBIAN_FRONTEND=noninteractive
