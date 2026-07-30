@@ -30,7 +30,7 @@ from __future__ import annotations
 
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
-from typing import Protocol
+from typing import Any, Final, Protocol
 
 from spark.common.clock import Clock
 from spark.common.context import RequestContext
@@ -52,6 +52,9 @@ from spark.interfaces.runner import (
     RunnerDescription,
     RunnerStats,
 )
+from spark.observability.logging import get_logger
+
+COMPONENT: Final = "spark_engine.openai_compat"
 
 
 @dataclass(frozen=True, slots=True)
@@ -157,7 +160,7 @@ class _Loaded:
 class OpenAICompatRunner:
     """A ``ModelRunner`` that drives an OpenAI-compatible engine over a transport."""
 
-    __slots__ = ("_clock", "_cost", "_loaded", "_profile", "_transport")
+    __slots__ = ("_clock", "_cost", "_loaded", "_log", "_profile", "_transport")
 
     def __init__(
         self,
@@ -165,11 +168,13 @@ class OpenAICompatRunner:
         transport: EngineTransport,
         clock: Clock,
         cost: KVCostModel,
+        logger: Any | None = None,
     ) -> None:
         self._profile = profile
         self._transport = transport
         self._clock = clock
         self._cost = cost
+        self._log = logger if logger is not None else get_logger(COMPONENT)
         self._loaded: _Loaded | None = None
 
     # --- the five methods --------------------------------------------------
@@ -203,6 +208,21 @@ class OpenAICompatRunner:
             # error, a timeout, a refused connection, a malformed readiness reply — and the
             # contract this method owes its caller is "a LoadResult or a LoadError". An
             # exception escaping here would take down the engine process on a bad manifest.
+            #
+            # **Logged before it is narrowed.** `LoadError.code` is deliberately a stable
+            # identifier and never a formatted message, which is right for the ABI and useless
+            # for an operator: `code='TransportError'` says a load failed and not one word
+            # about why. The detail exists exactly once, here, so this is the only place it can
+            # be preserved — and it was lost on the first real run, where the reason turned out
+            # to be an executable that was not on PATH.
+            self._log.error(
+                "engine_load_failed",
+                component=COMPONENT,
+                code=type(exc).__name__,
+                # The message, not the prompt: nothing user-supplied reaches a transport error.
+                detail=str(exc),
+                argv_head=profile.engine_args[0] if profile.engine_args else "",
+            )
             return Err(LoadError(failure=LoadFailure.INTERNAL, code=type(exc).__name__))
 
         if measured <= 0:

@@ -65,6 +65,10 @@ verification short of the target hardware. That is the point of having the H200.
 
 ## Order of work
 
+> **On hardware, follow [the runbook](spark-runtime-phase2-completion.md#10-the-hardware-runbook)**
+> — ordered commands, what each proves, and what to do when one fails. The rest of this section
+> is what to build; the runbook is what to run.
+
 **M0-a is done: the engine is llama.cpp**
 ([decision record](spark-m0-engine-selection.md#8-the-decision-record--m4-is-blocked-on-this-section-being-filled-in)).
 Engine-specific work is unblocked, and `plugins/args.py` already carries the production argv.
@@ -158,9 +162,15 @@ Every GPU test lives in `tests/gpu/` or carries `@pytest.mark.gpu`, and is exclu
 run. A GPU test that runs by accident on the dev machine fails for the wrong reason.
 
 ```bash
-gpurun uv run pytest -m gpu -v                                   # device probe + container
-SPARKGATE_MODEL_GGUF=/path/to/model.gguf gpurun uv run pytest -m gpu -v   # + the real-model gates
+uv sync --package spark-engine --extra gpu        # REQUIRED: `uv sync --locked` removes it
+gpurun uv run pytest -m gpu -v                    # device probe + container
+SPARKGATE_MODEL_GGUF=<a path that exists> gpurun uv run pytest -m gpu -v   # + real-model gates
 ```
+
+**The extra is not optional and is easy to lose.** It lives on the engine package, so any plain
+`uv sync` uninstalls `nvidia-ml-py`, and the probe then fails with
+`ModuleNotFoundError: No module named 'pynvml'` — indistinguishable at a glance from a broken
+GPU.
 
 Four of the seven `gpu` tests need weights and **skip without them**. Read the skip reason: it
 distinguishes "no variable set" from "that file does not exist", because a gate that skips

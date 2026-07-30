@@ -28,6 +28,7 @@ So the assertions here are about properties filler cannot fake:
 from __future__ import annotations
 
 import os
+import shutil
 from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Final
@@ -68,6 +69,18 @@ rather than the fixture weakened.
 
 No underscore after `SPARK`, so `startswith("SPARK_")` is False and the fixture leaves it
 alone — and for the same reason the settings loader will never mistake it for a field."""
+SERVER_ENV: Final = "SPARKGATE_LLAMA_SERVER"
+"""Where `llama-server` actually is on this host.
+
+`plugins/args.py` emits a **bare** `llama-server` and relies on PATH, which is correct for the
+container — the image installs it at `/opt/llama.cpp/bin` and puts that on PATH — and wrong for
+a host where it was built into a checkout. On the H200 it lives at
+`~/ansh/llama.cpp/build/bin/llama-server`, which is on nobody's PATH, and the first real run of
+these gates failed in one second with `TransportError` for exactly that reason.
+
+So the gate resolves the binary and substitutes argv[0]. That keeps the production argv — every
+flag the FA/KV finding turned up — while pointing it at a binary that exists."""
+
 KV_POOL: Final = Bytes(8 * 1024**3)
 DIGEST: Final = ModelDigest("sha256:" + "d" * 64)
 
@@ -84,6 +97,28 @@ def _gguf() -> Path:
     return path
 
 
+def _server() -> str:
+    """The `llama-server` to spawn: an explicit override, else PATH, else the known build dir."""
+    override = os.environ.get(SERVER_ENV)
+    if override:
+        if not Path(override).is_file():
+            pytest.skip(f"{SERVER_ENV}={override} does not exist.")
+        return override
+
+    found = shutil.which("llama-server")
+    if found:
+        return found
+
+    conventional = Path.home() / "ansh" / "llama.cpp" / "build" / "bin" / "llama-server"
+    if conventional.is_file():
+        return str(conventional)
+
+    pytest.skip(
+        "llama-server is not on PATH and not at ~/ansh/llama.cpp/build/bin/. "
+        f"Point {SERVER_ENV} at it."
+    )
+
+
 async def _runner(gguf: Path) -> AsyncIterator[OpenAICompatRunner]:
     """A real runner over a real `llama-server`, torn down whatever happens.
 
@@ -91,12 +126,15 @@ async def _runner(gguf: Path) -> AsyncIterator[OpenAICompatRunner]:
     this exercises the flags the FA/KV finding turned up rather than a convenient subset. A
     small context and one slot keep the load quick; the flags that matter are unchanged.
     """
-    argv = resolve_engine_argv(
+    resolved = resolve_engine_argv(
         RunnerKind.LLAMACPP,
         str(gguf),
         max_context_per_session=2048,
         max_concurrent_sequences=1,
     )
+    # argv[0] only. Every flag after it is the production one, so the FA/KV combination this
+    # project depends on is exercised rather than a convenient subset.
+    argv = (_server(), *resolved[1:])
     transport = SubprocessTransport()
     runner = OpenAICompatRunner(
         RunnerProfile(

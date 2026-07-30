@@ -509,6 +509,134 @@ served → mark the exit gate `gpu` and run it.
 
 ---
 
+## 10. The hardware runbook
+
+Everything below runs on `hcd-dept-h200` unless marked otherwise. Ordered so each step's output
+is the next step's input, and so the cheap checks fail before the expensive ones start.
+
+### Step 0 — confirm the tree is what you think it is
+
+```bash
+cd ~/ansh/shinrai/shinrai_new/projects/spark
+git pull && uv sync --locked
+uv run pytest -q            # expect: 815 passed, 7 deselected
+uv run mypy && uv run ruff check . && uv run lint-imports
+```
+
+If the count is not 815 the pull is incomplete, and every result after this is about a different
+codebase. **Do not skip this** — an earlier session spent three rebuilds diagnosing a stale
+checkout that looked exactly like a code defect.
+
+!!! danger "`uv sync --locked` uninstalls the GPU extra. Re-add it before any `-m gpu` run."
+    The `gpu` extra lives on the **engine** package, so a plain workspace sync removes
+    `nvidia-ml-py` and the device probe then fails with
+    `no usable NVML binding (ModuleNotFoundError: No module named 'pynvml')` — which reads
+    exactly like a broken GPU and is nothing of the kind.
+
+    ```bash
+    uv sync --package spark-engine --extra gpu
+    ```
+
+    Run this **after** every `uv sync --locked` and **before** every `-m gpu` invocation. The
+    first version of this runbook omitted it and cost a run; the probe's error message names
+    the fix, which is the only reason it was a minute rather than an afternoon.
+
+### Step 1 — settle the llama.cpp pin (30 seconds, and it gates the Q3 numbers)
+
+```bash
+git -C ~/ansh/llama.cpp rev-parse HEAD
+podman run --rm --entrypoint cat spark-engine:h200 /opt/llama.cpp/commit
+```
+
+If they differ, decide which commit is the reference — **the one whose FA/KV behaviour was
+actually measured** — and set `LLAMA_CPP_REF` to it. The Q3 coefficients and the quantized-KV
+kernel matrix are both properties of the build, so recording measurements against an ambiguous
+pin makes them unattributable.
+
+### Step 2 — stage the weights and read the artefact's real numbers
+
+```bash
+ls -l  <gguf>                                    # weight_bytes
+sha256sum <gguf>                                 # the artefact identity M0 §7 still lacks
+```
+
+The manifest's `[ARCH]`-tagged fields are marked ⚠ because they came from this project's solved
+anchors, not from the artefact. `weight_bytes` is reconciled at 5 % tolerance: too low
+quarantines a healthy model, too high withholds memory nothing uses.
+
+### Step 3 — the gates that close M4, M6-real and M9's accounting clause
+
+```bash
+uv sync --package spark-engine --extra gpu     # ← the extra, again; see Step 0
+SPARKGATE_MODEL_GGUF=$HOME/ansh/models/<real-file>.gguf gpurun uv run pytest -m gpu -v
+```
+
+**Use a path that exists.** `<real-file>` is a placeholder; pasting it literally produces
+`SPARKGATE_MODEL_GGUF=… does not exist` and four skips. That message is deliberate — it
+distinguishes a wrong path from an unset variable — but a skipped gate proves nothing, so check
+the summary line says `passed`, not `skipped`.
+
+Four of the seven `gpu` tests need the weights. **Read the skip reasons**: they distinguish "no
+variable" from "that file does not exist", because a gate that skips silently reads as a gate
+that passed.
+
+What each proves, and what to do when it fails:
+
+| Test | Proves | If it fails |
+|---|---|---|
+| `a_real_model_loads_and_measures_its_own_weights` | spawn → readiness → measurement | Most likely the readiness poll. llama.cpp answers `/health` with **200 while still mapping weights**; `is_ready()` exists for exactly that, so a failure here is either a slower path than the 10-minute ceiling or a different health shape |
+| `the_output_depends_on_the_input` | **a real model is behind the ABI** | Identical output for two prompts means a placeholder is still wired in |
+| `a_cancelled_generation_frees_its_kv_within_a_decode_step` | M6-real | KV still held after release means the transport stream was not closed — check `_execute`'s `finally` |
+| `repeated_generations_leave_nothing_outstanding` | M9 accounting | A non-zero count is a leak, and it is real: nothing here advances a clock |
+
+### Step 4 — M5b, the measurement that replaces a derivation
+
+```bash
+gpurun -g 1 bash -lc '
+M=<gguf>; B=$HOME/ansh/llama.cpp/build/bin/llama-server
+for c in 8192 32768 65536; do for np in 1 2 4; do
+  echo "=== c=$c np=$np ==="
+  timeout 90 $B -m $M -ngl 999 -fa on -ctk q8_0 -ctv q4_0 -c $c -np $np     --host 127.0.0.1 --port 8003 2>&1 | grep -iE "KV (self|buffer|cache)|n_ctx "
+done; done'
+```
+
+Fit `kv_bytes(n_seq, n_tokens) = n_seq × (g × n_tokens + C)` from the reported sizes. **Measure
+the model you will actually serve** — the figures recorded so far are E4B's, and per-model
+coefficients do not transfer to the 26B-A4B.
+
+Then carry `g` and `C` into `models/<model>/model.yaml`, **not** into `kv_cost.py`: the design is
+explicit that the coefficients are manifest fields, and the anchors stay what they are — test
+fixtures and sizing arithmetic.
+
+While the sweep is running, close the three M0 fields still marked NOT CAPTURED:
+
+```bash
+nvidia-smi --query-gpu=driver_version,memory.total --format=csv
+swapon --show          # must be empty: privacy invariant B9
+```
+
+### Step 5 — reconcile the two budgets
+
+With `g` and `C` measured, the engine's provisional fractions can be replaced by stated bytes:
+
+```bash
+SPARK_ENGINE_RESERVE_BYTES=…  SPARK_ENGINE_KV_POOL_BYTES=…
+```
+
+Both or neither — stating one is refused. Confirm with the `engine_budget_resolved` log line,
+which names `pool_source` so the fallback is never invisible.
+
+### What still cannot be done on this box
+
+| Item | Why |
+|---|---|
+| The engine container with a real driver | rootless `podman` gives a container no device; needs CDI injection or the Spark |
+| The arm64 image | Cross-compiling a CUDA target under emulation is not worth attempting; build natively on the Spark |
+| **M0-b** — `sm_121`, prefill TFLOPS, allocatable-vs-nominal, unified-memory coherence | Platform properties of a machine this is not |
+| The **release** blocker: the image build fetches a UI bundle from `huggingface.co` at configure time | Network egress during a build for a zero-egress product. Fine for verification, not for a client site |
+
+---
+
 ## Related
 
 - [M0 — engine selection spike](spark-m0-engine-selection.md) — the blocker
