@@ -125,7 +125,15 @@ class UnixChannel:
             else:
                 # Absent on Windows, which is why `is_unix_socket_supported` exists and why
                 # a tuple address is accepted at all. Guarded by the caller, not by this line.
-                reader, writer = await asyncio.open_unix_connection(  # type: ignore[attr-defined]
+                #
+                # `unused-ignore` is listed alongside `attr-defined` because whether the
+                # suppression is NEEDED depends on the platform mypy runs on: on Windows the
+                # attribute is missing and `attr-defined` fires, on Linux it exists and
+                # `warn_unused_ignores` (part of `strict`) then complains that the ignore was
+                # pointless. Without both codes, `mypy src` cannot be clean on both platforms
+                # — it was clean on the Windows dev machine and failed on the Linux H200,
+                # which is how this was found.
+                reader, writer = await asyncio.open_unix_connection(  # type: ignore[attr-defined, unused-ignore]
                     address
                 )
         except OSError as exc:
@@ -361,7 +369,10 @@ async def serve_forever(
 
     if isinstance(address, tuple):
         return await asyncio.start_server(_serve, address[0], address[1])
-    server: asyncio.AbstractServer = await asyncio.start_unix_server(  # type: ignore[attr-defined]
+    # Both codes, for the same platform-dependence as `UnixChannel.connect` above: missing on
+    # Windows so `attr-defined` fires there, present on Linux so `warn_unused_ignores` fires
+    # here instead. Listing both is what makes the type gate platform-independent.
+    server: asyncio.AbstractServer = await asyncio.start_unix_server(  # type: ignore[attr-defined, unused-ignore]
         _serve, path=address
     )
     return server
