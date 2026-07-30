@@ -239,8 +239,21 @@ ENV PATH="/opt/venv/bin:/opt/llama.cpp/bin:$PATH"
 # loader at a stub would shadow the injected driver and make every CUDA call a silent no-op.
 ENV LD_LIBRARY_PATH=/opt/llama.cpp/bin
 
-RUN apt-get update && apt-get install -y --no-install-recommends \
-      python3.12 \
+# `libgomp1` is the GNU OpenMP runtime, and ggml uses OpenMP for CPU threading. The `-devel`
+# image gets it via `build-essential`; the `-runtime` image does not, so the binary dies with
+# `libgomp.so.1: cannot open shared object file`. This project has paid for this exact library
+# before — see the ingest/OCR image notes in AGENTS.md, which record `libgomp1` as a required
+# addition on a slim base.
+#
+# `libcurl` is attempted under both the Ubuntu 24.04 name and the older one, and tolerated if
+# absent: noble renamed several libraries with a `t64` suffix for the time_t transition, and a
+# hard failure on a package name would break the build for a dependency the `ldd` assertion
+# below can report precisely instead.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends python3.12 libgomp1 \
+    && (apt-get install -y --no-install-recommends libcurl4t64 \
+        || apt-get install -y --no-install-recommends libcurl4 \
+        || echo "libcurl not installed; the ldd assertion will report it if it is needed") \
     && rm -rf /var/lib/apt/lists/* \
     && groupadd -r spark && useradd -r -g spark -s /bin/false spark
 
@@ -257,6 +270,21 @@ COPY --from=llama-build --chown=spark:spark /build/llama.cpp/build/bin/ /opt/lla
 # Recorded because "which llama.cpp is in this image" is otherwise unanswerable after the
 # build cache is gone, and the FA/KV kernel matrix depends on the answer.
 COPY --from=llama-build --chown=spark:spark /build/llama.cpp.commit /opt/llama.cpp/commit
+
+# Fail the BUILD on a missing runtime library, listing all of them at once.
+#
+# Three separate defects in this image were each discovered by running it and hitting one
+# missing dependency at a time — `libllama-server-impl.so`, then `libgomp.so.1` — with a full
+# rebuild between each. `ldd` knows the whole answer immediately, so it is asked here.
+#
+# `libcuda.so.1` is excluded deliberately and is the one legitimate absence: it belongs to the
+# NVIDIA driver and the container toolkit injects it at runtime. Anything else reported here is
+# a genuinely incomplete image.
+RUN missing="$(ldd /opt/llama.cpp/bin/llama-server 2>/dev/null | grep 'not found' | grep -v 'libcuda\.so\.1' || true)"; \
+    if [ -n "$missing" ]; then \
+      echo "INCOMPLETE IMAGE — llama-server cannot resolve:"; echo "$missing"; exit 1; \
+    fi; \
+    echo "llama-server runtime deps satisfied (libcuda.so.1 arrives via driver injection)"
 COPY --from=engine-build --chown=spark:spark /opt/venv /opt/venv
 # No source tree is copied. The `--no-editable` sync above put both distributions into the
 # venv's site-packages, so a second copy of the sources would be a second, shadowing import
