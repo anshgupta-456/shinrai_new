@@ -85,15 +85,32 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 # SONAME, so linking against it records a dependency on `libcuda.so.1` that the injected
 # driver satisfies at runtime; `ld` just needs the `.so.1` name present at link time.
 #
-# `LIBRARY_PATH` is the LINK-time search path and is the correct knob here.
-# **Never set `LD_LIBRARY_PATH` to the stubs directory** — that is the RUN-time path, and
-# pointing the loader at a stub would shadow the real driver so that every CUDA call ran
-# against a library whose functions do nothing. The stub stays in this stage and is never
-# copied into the runtime image.
+# **`libcuda.so.1` is an INDIRECT dependency, and that decides which knob works.** It is
+# needed by `libggml-cuda.so`, not by the executable, and `ld` does not search `-L` paths
+# when resolving the dependencies *of a shared library* — it uses, in order, `-rpath-link`,
+# `-rpath`, `LD_RUN_PATH`, `LD_LIBRARY_PATH`, then the library's own RUNPATH and the default
+# directories. Which is exactly what its warning is telling you when it says
+# "try using -rpath or -rpath-link". So `LIBRARY_PATH` alone — which only becomes `-L` —
+# does NOT fix this, and the first attempt at this fix failed for that reason.
+#
+# `-rpath-link` is therefore the load-bearing flag: it is link-time only and writes nothing
+# into the binary, so the produced executable still resolves `libcuda.so.1` through the real
+# driver the container toolkit injects. `-L` and `LIBRARY_PATH` are kept as belt and braces
+# for anything that resolves it directly rather than transitively.
+#
+# **Never set `LD_LIBRARY_PATH` to the stubs directory, and never `-rpath` it** — those are
+# RUN-time paths, and pointing the loader at a stub would shadow the real driver so every
+# CUDA call executed against a library whose functions do nothing. That failure would look
+# like a working container. The stub stays in this stage and is never copied to runtime.
 ENV LIBRARY_PATH=/usr/local/cuda/lib64/stubs
-RUN test -f /usr/local/cuda/lib64/stubs/libcuda.so \
-    && ln -sf /usr/local/cuda/lib64/stubs/libcuda.so \
-              /usr/local/cuda/lib64/stubs/libcuda.so.1
+ENV SPARK_CUDA_STUBS=/usr/local/cuda/lib64/stubs
+
+# `ld` looks for the literal SONAME `libcuda.so.1`; the stub is shipped as `libcuda.so`, so
+# the versioned name has to exist. `test -f` first so a moved stub path fails loudly here
+# rather than as the same confusing wall of undefined references 10 minutes later.
+RUN test -f "${SPARK_CUDA_STUBS}/libcuda.so" \
+    && ln -sf "${SPARK_CUDA_STUBS}/libcuda.so" "${SPARK_CUDA_STUBS}/libcuda.so.1" \
+    && echo "cuda driver stub linked: $(ls -l ${SPARK_CUDA_STUBS}/libcuda.so.1)"
 
 WORKDIR /build/llama.cpp
 # A blobless partial clone, then checkout -- NOT `clone --depth 1 --branch <ref>`.
@@ -131,13 +148,19 @@ RUN git clone --filter=blob:none https://github.com/ggml-org/llama.cpp.git . \
 # CMakeLists at LLAMA_CPP_REF for an LLAMA_SERVER_*/GGML_*UI*-shaped flag before
 # building an image meant for distribution, or vendor the dist tarball and point the
 # build at a local mirror instead of huggingface.co.
+# The linker flags are the CUDA-driver-stub fix; see the block near the top of this stage.
+# `-rpath-link` is the one that resolves an INDIRECT dependency and is link-time only, so
+# nothing about the stub is recorded in the produced binary.
 RUN cmake -B build \
       -DCMAKE_BUILD_TYPE=Release \
       -DGGML_CUDA=ON \
       -DGGML_NATIVE=OFF \
       -DCMAKE_CUDA_ARCHITECTURES=${SPARK_CUDA_SM} \
       -DGGML_CUDA_FA_ALL_QUANTS=ON \
-    && cmake --build build -j --target llama-server
+      -DCMAKE_EXE_LINKER_FLAGS="-L${SPARK_CUDA_STUBS} -Wl,-rpath-link,${SPARK_CUDA_STUBS}" \
+      -DCMAKE_SHARED_LINKER_FLAGS="-L${SPARK_CUDA_STUBS} -Wl,-rpath-link,${SPARK_CUDA_STUBS}" \
+    && cmake --build build -j --target llama-server \
+    && ldd build/bin/llama-server | grep -E "libcuda|not found" || true
 
 # --- Stage 2: the spark_engine Python control wrapper ------------------------------------
 FROM nvcr.io/nvidia/cuda:${BUILD_CUDA_IMAGE_TAG} AS engine-build
