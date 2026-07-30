@@ -21,7 +21,7 @@ document's structure holds; its facts have moved.
 | No GPU reachable at all | **An H200 is reachable** at `hcd-dept-h200`, x86_64 `sm_90`, via `gpurun` |
 | The target was the only GPU in the picture | Two boxes with **different answers**: the H200 answers software and model questions; only the DGX Spark answers platform questions |
 | M0 blocking, unstarted | **M0-a answered: the engine is llama.cpp.** M1–M9 had been built anyway, against a placeholder runner |
-| 634 tests | 745 tests, 3 gpu-marked |
+| 634 tests | 815 tests, 3 gpu-marked |
 | `gpu` marker needed adding | Registered, and the tier is green on hardware |
 
 **The failure this brief exists to prevent has already happened once.** A full Phase 2 was
@@ -52,7 +52,7 @@ inconvenience. Report the number.
 |---|---|---|---|---|
 | **M0-a** engine selection | — | — | ✅ **DONE — llama.cpp.** Q3 still derived | re-confirm |
 | **M0-b** platform | — | — | ❌ cannot answer | **Human, required** |
-| **M4** real runner + manifest | here | argv · flags gate · lifecycle vs fake source | real load · 19 conformance checks | re-run conformance |
+| **M4** real runner + manifest | ✅ **done** | ✅ 19/19 conformance · argv · flags gate · transport parsing | ⬜ real load against weights | re-run conformance |
 | **M5b** KV coefficients | here | `adopt_kv_capacity` arithmetic | `g` and `C` · ledger vs `nvidia-smi` ±5 % | re-confirm |
 | **M6-real** cancellation | here | stream shape · cancel propagation | **KV freed within one decode step** | re-confirm |
 | **M7** engine image | ✅ written | compose assertions | ✅ x86 **builds and boots** (2026-07-30); no model loaded in it | **arm64 builds and boots only there** |
@@ -76,20 +76,29 @@ Already done — do not redo these:
 - The **engine image**, which now builds: multi-arch, `llama-server` compiled with
   `GGML_CUDA_FA_ALL_QUANTS=ON`, CUDA driver stub wired for the link. See completion design §6.
 
-**Next, in order:**
+**M4 is done.** Built as a *peer* of the simulator rather than a refactor of it — the ABI is the
+seam — and it passes the **same 19 conformance checks**. Do not rebuild any of:
 
-1. **M4 — the `TokenSource` seam.** Move the existing `FILLER` behind a Protocol as
-   `FillerTokenSource` with no behaviour change and no new failures, then add the real source that
-   boots `llama-server` from `LoadProfile.engine_args` and streams over its HTTP API. Completion
-   design §3.1 explains why a subprocess and not in-process bindings.
-2. **M4 — the first manifest.** A `model.yaml` for Gemma 4 26B-A4B QAT, plus a second non-Gemma
-   manifest as a fixture, because *"a second manifest enables with zero diff outside `/models`"* is
-   the criterion that proves the boundary was drawn right. **There is no manifest of any kind in the
-   tree today**, which makes this the single largest gap in Phase 2.
-3. **M5b** — carry the measured `g`/`C` into the manifest; prove ledger-vs-`nvidia-smi` within 5 %.
-4. **M6-real** — the one property filler cannot show: a cancelled request frees KV within one
-   decode step.
-5. **M7 / M9-real** — need the hardware; see the verification matrix above.
+- `OpenAICompatRunner` + `SubprocessTransport`, with the parsing pulled out as pure functions so
+  only ~99 lines need a box.
+- The two shipped manifests in `models/`, both reaching `READY` through the real `ModelManager`.
+- The `LoadProfile` manifest projection (`runner_kind`, `modalities`, KV coefficients) and the
+  engine's runner factory that consumes it.
+
+**Everything left is an execution step on hardware, not something to write:**
+
+1. **Load a real model.** Stage the 26B GGUF, point a manifest at it, enable it. This is the first
+   time the transport's spawn/readiness/stream path runs for real — expect the readiness check to
+   be the interesting one, since llama.cpp answers `/health` with 200 *while still mapping
+   weights*.
+2. **M5b — the Q3 sweep**, against the model actually being served. The recorded coefficients are
+   E4B's and derived; per-model terms do not transfer. Carry the result into the manifest, not the
+   code — the coefficients are manifest fields.
+3. **M6-real** — the one property a fake cannot show: a cancelled request frees KV within one
+   decode step, measured against the engine's own reported usage.
+4. **M9-real** — mark the exit gate `gpu` and give it an assertion filler cannot satisfy (§7 of the
+   completion design: the output must differ across two different prompts).
+5. **M0-b / M7 arm64** — DGX Spark only.
 
 ---
 
@@ -129,12 +138,12 @@ uv run lint-imports
 
 | Gate | Current | Required after |
 |---|---|---|
-| Tests | 745 pass, 3 gpu-marked | 745 + yours, all passing |
+| Tests | 815 pass, **7 gpu-marked** | 815 + yours, all passing |
 | Types (`src`) | clean, 92 files | **Clean. Non-negotiable** |
-| Types (all) | **clean, 167 files** | **Clean.** No "pre-existing" allowance remains |
+| Types (all) | **clean, 174 files** | **Clean.** No "pre-existing" allowance remains |
 | Lint | **0** | **0** |
-| Format | clean, 178 files | clean |
-| Architecture | 9 kept, 0 broken | **9 kept, 0 broken** |
+| Format | clean, 187 files | clean |
+| Architecture | 10 kept, 0 broken | **10 kept, 0 broken** |
 
 !!! warning "`mypy` clean is platform-dependent, and stays clean only by design"
     `bootstrap/channel.py` calls `asyncio.open_unix_connection` / `start_unix_server`, which do not
@@ -149,8 +158,14 @@ Every GPU test lives in `tests/gpu/` or carries `@pytest.mark.gpu`, and is exclu
 run. A GPU test that runs by accident on the dev machine fails for the wrong reason.
 
 ```bash
-gpurun uv run pytest -m gpu -v
+gpurun uv run pytest -m gpu -v                                   # device probe + container
+SPARKGATE_MODEL_GGUF=/path/to/model.gguf gpurun uv run pytest -m gpu -v   # + the real-model gates
 ```
+
+Four of the seven `gpu` tests need weights and **skip without them**. Read the skip reason: it
+distinguishes "no variable set" from "that file does not exist", because a gate that skips
+silently reads as a gate that passed — and the variable is `SPARKGATE_`-prefixed, not `SPARK_`,
+precisely so the suite's hermeticity fixture cannot eat it.
 
 ---
 

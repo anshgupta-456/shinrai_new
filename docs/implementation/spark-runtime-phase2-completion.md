@@ -12,9 +12,9 @@ last_updated: 2026-07-30
 | Milestone | **Phase 2 completion.** M0, M4, M5b, real M6, M7 rebuild, real M9 exit gate |
 | In scope | Engine selection · the first real runner · the Gemma 4 plugin manifest · measured KV coefficients · real streamed tokens · the arm64 CUDA image · the exit gate |
 | Out of scope | Desktop · OCR · vision pipelines · embedding · reranker · Hermes · MCP · retrieval. Unchanged from Phase 2 |
-| Baseline (2026-07-30) | **745 tests** passing · `mypy` clean on **all 167 files** (not just `src`) · `ruff check` **0** · `ruff format` clean on 178 files · **9/9** import-linter contracts · verified on **both** Windows and the Linux H200 · engine image builds and boots |
+| Baseline (2026-07-30) | **815 tests** passing · `mypy` clean on **all 173 files** (not just `src`) · `ruff check` **0** · `ruff format` clean on 186 files · **10/10** import-linter contracts · verified on **both** Windows and the Linux H200 · engine image builds and boots · **M4 built and wired** |
 | Authority | [Architecture revision](../architecture/spark-architecture-revision-2026-07-27.md) > [feasibility review](../architecture/implementation-feasibility-review-2026-07-26.md) > [GPU OS](../architecture/spark-gpu-os.md) > [Phase 2 design](spark-runtime-phase2.md) |
-| Blocked on | **Nothing on the dev machine.** M0 has named the engine ([llama.cpp](spark-m0-engine-selection.md#8-the-decision-record--m4-is-blocked-on-this-section-being-filled-in)); what remains needs either M4 implementation or the hardware |
+| Blocked on | **Hardware only.** M0 named the engine and M4 is built, wired and conformance-tested; what remains is executing it against real weights on a real device |
 
 !!! danger "This is not a new phase. It is the part of Phase 2 that was declared done without being built"
     The [Phase 2 baseline](../architecture/spark-phase2-baseline-2026-07-29.md) reports Phase 2
@@ -46,23 +46,46 @@ source-verified against the gates in the header, and **not deployed**:
 | **`LLAMA_CPP_REF=b3999`** — a 2024-era tag matching none of the recorded evidence, predating Gemma 4 | Pinned to the verified commit; clone strategy changed to a blobless partial clone because `--branch` cannot take a SHA. Commit baked into the image at `/opt/llama.cpp/commit` |
 | **The engine image had never been built and had no engine in it** | Multi-arch `nvidia/cuda` base, `llama-server` compiled with `GGML_CUDA_FA_ALL_QUANTS=ON`, `SPARK_CUDA_SM` build arg. See §6 |
 | **One budget, two machines — and the engine derived a third.** `base.toml` describes a 112 GB DGX Spark; `reconcile()` refuses only a *smaller* device so the ~150 GB H200 booted with ~38 GB unused. Worse, the engine — the actual budget authority — ignored config entirely and scaled hardcoded fractions, logging `reserve=8.1 GB / kv_pool=80.5 GB` where the documented override said 6 / 90 | `SPARK_ENGINE_RESERVE_BYTES` / `SPARK_ENGINE_KV_POOL_BYTES` let the authority be **told** its budget, restoring the stated-not-derived doctrine; both-or-neither, validated, fail-closed. `engine_budget_resolved` logs `pool_source` so the fallback is never invisible, and `engine_reconciled` logs measured/configured/unbudgeted. 9 tests, incl. the real H200 byte values |
-| A `type: ignore[code] — prose` convention that **voided its own suppression** (mypy needs the comment to end or be followed by `#`), 5 instances | Fixed; `mypy` is clean across all 167 files, on Windows **and** Linux — see the `unused-ignore` note in the brief for why that needed a second code |
+| **M4 was never built: the runner emitted four hardcoded words and no manifest existed.** | **Built and wired.** `OpenAICompatRunner` is a *peer* of the simulator — the ABI is the seam — and it passes the **same 19 conformance checks**. `SubprocessTransport` drives a real `llama-server`. Two manifests ship in `models/`, and both reach `READY` through the real `ModelManager` |
+| **`LoadProfile` could not describe a model to an out-of-process runner.** It carried the digest, context ceiling, KV grant, lease, fence and argv — but not `runner_kind`, `modalities` or the KV coefficients. The engine could only have invented them, and an invented `runner_kind` would then be checked against the manifest by a reconciler with no way to know it was a guess | Additive ABI change: the manifest projection is resolved once by the manager and carried across the wire, exactly as `engine_args` already was. The factory **refuses** rather than defaults when it is absent — a missing KV coefficient would price sequences with arithmetic that differs from what admission reserved against |
+| A `type: ignore[code] — prose` convention that **voided its own suppression** (mypy needs the comment to end or be followed by `#`), 5 instances | Fixed; `mypy` is clean across all 173 files, on Windows **and** Linux — see the `unused-ignore` note in the brief for why that needed a second code |
 
 ### 1.2 Still not built
 
-| Gap | Evidence |
-|---|---|
-| **No model runs** | [`engine/runner.py:53`](../../projects/spark/engine/src/spark_engine/runner.py:53) still cycles `FILLER = ("spark", "engine", "runner", "ok")`. This is the centre of M4 |
-| **No Gemma 4 plugin** | `plugins/adapters/` holds `null.py` and `remote.py`. There is still **no manifest for any model** anywhere in the tree — and per §2 the manifest *is* the plugin |
-| **The KV coefficients are solved, not measured** | [`kv_cost.py:38`](../../projects/spark/src/spark/memory/kv_cost.py:38) `ANCHOR_*` are derived on paper. The H200 figures recorded in M0 §7 are **E4B's and also derived**, and do not transfer to the 26B-A4B |
-| **The exit gate runs against filler** | `tests/integration/test_exit_gate.py` carries no `gpu` marker and exercises the placeholder in-process. See §7 |
-| **The image boots; no model has loaded in it** | Build + boot verified on the H200 2026-07-30 after seven defects (§6.3): engine starts, sizes its budget from the injected device report, serves its socket, and fails closed without one. `llama-server` has never run **with a driver present** — rootless `podman` gives no device — so real inference in a container awaits CDI injection or the DGX Spark |
-| **M0-b is untouched** | arm64 `sm_121`, prefill TFLOPS, allocatable-vs-nominal, unified-memory coherence, swap state. Only the DGX Spark can answer these |
+**Everything that can be built on a machine without a GPU is built.** What remains needs
+hardware, and the distinction between the two is now sharp enough to state per item.
 
-**The honest summary, updated:** Phase 2's engine-agnostic half is complete, hardware-verified for
-the device probe, and now free of the defects that made its deployment configuration unbootable.
-**Its inference half still does not exist** — the runner emits four hardcoded words, and no model
-manifest exists to load.
+**The gates are written.** `tests/gpu/test_real_model.py` closes M4, M6-real and M9-real's
+accounting clause the moment weights exist — so what follows is a command to run, not a design
+to do:
+
+```bash
+SPARKGATE_MODEL_GGUF=/path/to/model.gguf gpurun uv run pytest -m gpu -v
+```
+
+| Gap | What it needs | State |
+|---|---|---|
+| **No model has ever been generated from** | Weights + a device | **Gate written.** `test_the_output_depends_on_the_input` asserts two prompts give two answers — the one thing filler cannot fake, and the reason "did it emit something" is not the assertion |
+| **KV freed within a decode step (M6-real)** | Weights + a device | **Gate written.** Cancels mid-stream, then asserts occupancy returns to zero on release without a clock advancing |
+| **Nothing outstanding after N requests (M9)** | Weights + a device | **Gate written.** Five generations, then leases and sequences must both be zero — asserted the instant the last stream closes, so a leak cannot hide behind the TTL sweeper |
+| **The KV coefficients are solved, not measured** | The Q3 sweep, on the served model | [`kv_cost.py:38`](../../projects/spark/src/spark/memory/kv_cost.py:38) `ANCHOR_*` are derived on paper, and the H200 figures in M0 §7 are **E4B's and also derived**. Per-model coefficients do not transfer to the 26B-A4B |
+| **The in-process exit gate still runs against filler** | A real model at `READY` | `tests/integration/test_exit_gate.py` is unmarked and exercises the placeholder. The `gpu` gates above cover the same properties against a real engine; folding them together is a tidy-up, not a gap |
+| **`llama-server` has never run with a driver present** | CDI injection, or the DGX Spark | The image builds and the engine boots inside it, but rootless `podman` on the H200 gives a container no device |
+| **M0-b is untouched** | The DGX Spark | arm64 `sm_121`, prefill TFLOPS, allocatable-vs-nominal, unified-memory coherence, swap state |
+
+!!! warning "A skipped hardware gate must never read as a pass"
+    The gate variable is `SPARKGATE_MODEL_GGUF`, deliberately **not** `SPARK_`-prefixed. The
+    suite's autouse hermeticity fixture strips every `SPARK_*` variable so a developer's shell
+    cannot change what CI sees — a rule worth keeping — and it silently ate the first version of
+    this flag: the tests skipped saying "unset" while the shell had plainly set it. The name was
+    moved out of the fixture's reach rather than the fixture weakened, and the skip message now
+    distinguishes "no variable" from "that file does not exist".
+
+**The honest summary, updated:** Phase 2's engine-agnostic half is complete and hardware-verified
+for the device probe. **Its inference half is now built, wired and conformance-tested — but has
+never generated a token.** That is a materially different position from "does not exist", and it
+is also not "done": every line of the path exists and only the last step, running it against real
+weights on a real device, remains.
 
 ---
 
@@ -453,22 +476,23 @@ Two mechanical requirements follow, and both are what separate this from the cur
 |---|---|---|---|---|---|
 | **M0-a** | Engine selection — artifact, serving, KV, quality | — | — | ✅ **DONE — llama.cpp** (Q3 still derived, not measured) | re-confirm |
 | **M0-b** | Platform — arm64 `sm_121`, TFLOPS, allocatable, swap | hardware | — | ❌ cannot | ✅ **required** |
-| **M4** | First real runner + Gemma 4 manifest | M0-a | dev machine | ✅ load · conformance · flags gate | re-run conformance |
+| **M4** | First real runner + Gemma 4 manifest | M0-a | ✅ **built, wired, 19/19 conformance** | ⬜ real load against weights | re-run conformance |
 | **M5b** | Measured KV coefficients | M4 | dev machine | ✅ `g` and `C` · ledger vs `nvidia-smi` | re-confirm |
 | **M6-real** | KV freed within one decode step | M5b | dev machine | ✅ | re-confirm |
 | **M7** | arm64 CUDA image | M0-b, M4 | ✅ **written** | ⚠️ x86 image **builds** as of 2026-07-30 (§6.3); boot unverified | ✅ arm64 builds and boots only there |
 | **M9-real** | The exit gate | M6-real, M7 | dev machine | ⚠️ rehearsal | ✅ **the gate** |
 
-**The critical path is now M4.** M0-a is answered, and every remaining item except M0-b either is
-M4 or depends on it. M4 is dev-machine work testable against the fake — the only part needing the
-box is confirming a real model reaches `READY`.
+**The critical path is now hardware.** M4 is built and wired; every remaining item is an
+execution step on a device rather than something to write. The shortest path to closing Phase 2
+is: stage the 26B GGUF → enable the manifest → run the Q3 sweep against the model actually being
+served → mark the exit gate `gpu` and run it.
 
 ---
 
 ## 9. What must not regress
 
-- **745 existing tests pass. `mypy` clean on all 167 files, `ruff check` 0, `ruff format` clean,
-  9/9 import-linter contracts** — verified on **both** Windows and the Linux H200. These are a
+- **815 existing tests pass. `mypy` clean on all 173 files, `ruff check` 0, `ruff format` clean,
+  10/10 import-linter contracts** — verified on **both** Windows and the Linux H200. These are a
   floor, not a baseline to erode; the audit that produced them is recorded in §1.1. Note that
   `mypy` clean is only platform-independent because of the `unused-ignore` codes in
   `bootstrap/channel.py` — the UNIX-socket calls there exist on Linux and not on Windows, so a
