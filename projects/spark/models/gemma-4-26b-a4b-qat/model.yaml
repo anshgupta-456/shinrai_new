@@ -176,9 +176,10 @@ resources:
     #
     #   uvx --from gguf gguf-dump --no-tensors --json --json-array <gguf>
     #
-    # ⚠ THE SCHEMA CANNOT EXPRESS THIS MODEL. `n_kv_heads` and `head_dim` are scalars; this model's
-    # local and global layers differ in BOTH (8 heads × 256 vs 2 heads × 512). Representing it
-    # honestly is a schema change — per-layer or per-class geometry — not an edit to this file.
+    # The schema gained `local_n_kv_heads` / `local_head_dim` for this model. The unsuffixed pair
+    # is the GLOBAL layers — the ones behind `kv_bytes_per_token` — and `local_*` the sliding
+    # layers behind `kv_seq_const_bytes`. Both are stated below because this model is not uniform
+    # in either; a uniform model omits `local_*` and it defaults to the global values.
     #
     # LAYER COUNTS ARE NOW ON EVIDENCE, not inferred from the 6-element head gguf-dump prints by
     # default. Both 30-element arrays were dumped in full (`--json --json-array`) and are exactly
@@ -206,8 +207,10 @@ resources:
     # The coefficients above stand regardless. They were weighed, not derived from this block.
     global_layers: 5
     local_layers: 25
-    n_kv_heads: 2
-    head_dim: 512
+    n_kv_heads: 2          # global layers
+    head_dim: 512          # global layers
+    local_n_kv_heads: 8    # sliding layers
+    local_head_dim: 256    # sliding layers
     window: 1024
 
 policy:

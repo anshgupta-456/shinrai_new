@@ -86,9 +86,20 @@ class CompletionStream(Protocol):
     ``AsyncIterator`` and reaching for ``aclose`` anyway would be a lie the type checker
     correctly refused — so the requirement is written down instead. An ``async def`` generator
     satisfies all three methods for free, which is what every real transport will use.
+
+    ``__aiter__`` returns ``AsyncIterator[Completion]``, not ``CompletionStream``. The
+    self-referential form looked stronger and was in fact unsatisfiable: an ``async def``
+    generator's ``__aiter__`` returns the generator typed as ``AsyncIterator``, so every real
+    transport failed to conform and ``SubprocessTransport.complete`` reported an incompatible
+    return type — while carrying a comment asserting that async generators satisfy this protocol
+    structurally. One of the two was wrong, and it was the annotation.
+
+    Nothing is lost by relaxing it. ``aclose`` is declared on the protocol itself, and every
+    caller closes the object it was handed rather than the result of ``__aiter__`` — which is
+    what ``async for`` consumes and immediately discards.
     """
 
-    def __aiter__(self) -> CompletionStream: ...
+    def __aiter__(self) -> AsyncIterator[Completion]: ...
 
     async def __anext__(self) -> Completion: ...
 

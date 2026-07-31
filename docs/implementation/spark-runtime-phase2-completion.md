@@ -108,8 +108,9 @@ SPARKGATE_MODEL_GGUF=<a path that exists> gpurun uv run pytest -m gpu -v
 | ~~KV freed within a decode step (M6-real)~~ | — | ✅ **CLOSED.** Cancelled mid-stream, occupancy returns to zero on release with no clock advanced |
 | ~~Nothing outstanding after N requests (M9)~~ | — | ✅ **CLOSED.** Five generations, leases and sequences both zero the instant the last stream closed |
 | ~~The gates have not run against the 26B-A4B~~ | — | ✅ **CLOSED.** All six pass against `gemma-4-26B-A4B-it-Q4_0.gguf`. **M4 is complete** |
-| **The manifest's `weight_bytes` is still a solved anchor** | `ls -l` + `sha256sum` on the artefact | The gate now proves the runner reports the file's true size; the manifest still declares 15032385536 from `kv_cost.py`'s anchors. Reconciliation compares the two at 5 % tolerance, so a mismatch quarantines a healthy model |
-| **The KV coefficients are solved, not measured** | The Q3 sweep, on the served model | [`kv_cost.py:38`](../../projects/spark/src/spark/memory/kv_cost.py:38) `ANCHOR_*` are derived on paper, and the H200 figures in M0 §7 are **E4B's and also derived**. Per-model coefficients do not transfer to the 26B-A4B |
+| ~~The manifest's `weight_bytes` is still a solved anchor~~ | — | ✅ **CLOSED (2026-07-30).** `14618145824`, the artefact's own size, with its sha256 recorded alongside. The solved `15032385536` was 2.76 % high — *inside* the 5 % reconciliation tolerance, so it would have passed silently |
+| ~~The KV coefficients are solved, not measured~~ | — | ✅ **CLOSED (2026-07-31).** `g = 13440`, `C_seq = 125829120`, weighed on the H200 by `scripts/measure_kv_coefficients.sh` under the production `-fa on -ctk q8_0 -ctv q4_0`. See §4.1 |
+| ~~The `iswa` geometry has never been read off the artefact~~ | — | ✅ **CLOSED (2026-07-31),** and it was wrong in every field: the manifest described a uniform 62-layer, 8-head, 128-dim model against a 30-layer artefact whose local and global layers differ in both kv-head count and head dimension. See §4.1 |
 | **The in-process exit gate still runs against filler** | A real model at `READY` | `tests/integration/test_exit_gate.py` is unmarked and exercises the placeholder. The `gpu` gates above cover the same properties against a real engine; folding them together is a tidy-up, not a gap |
 | **`llama-server` has never run with a driver present** | CDI injection, or the DGX Spark | The image builds and the engine boots inside it, but rootless `podman` on the H200 gives a container no device |
 | **M0-b is untouched** | The DGX Spark | arm64 `sm_121`, prefill TFLOPS, allocatable-vs-nominal, unified-memory coherence, swap state |
@@ -127,9 +128,11 @@ hardware-verified. **Its inference half now generates real tokens on real hardwa
 readiness, streaming, cancellation and accounting all verified end to end against a live
 `llama-server`.
 
-What remains is not construction. It is **running the same gates against the model the manifest
-actually commits to**, measuring that model's KV coefficients, and the platform questions only
-the DGX Spark can answer.
+What remains is not construction. **M5b's measurement is done** (§4.1): the coefficients, the
+weights and the layer geometry are all read off the served artefact, and every one of the three
+turned out to differ from the solved value it replaced. What is left is **running the gates**,
+including the new ledger-versus-device one, and the platform questions only the DGX Spark can
+answer.
 
 ---
 
@@ -244,6 +247,62 @@ ledger tracks reality**:
 Note that `g` and `C` are largely portable between the H200 and the target — they follow model
 architecture and engine block granularity, not the card. Re-confirm on the DGX Spark; do not
 re-derive.
+
+### 4.1 Measured, 2026-07-31 (H200)
+
+`scripts/measure_kv_coefficients.sh` weighs per-process device memory rather than scraping a log
+line that this llama.cpp build does not print. Two sweeps, because one cannot separate the terms:
+
+**Phase 1 — sweep `-c` at `-np 1`.** Linear from 16384 up, residual **zero** at all three points:
+
+```
+used(c) = 15414067200 + 13440·c        c = 4096 / 8192 sit 25.5 / 9.0 MiB above the line
+```
+
+**Phase 2 — hold `-c 65536`, sweep `-np 1/2/4/8`.** The line is *not* flat, so the two-term model
+is the right shape for this engine:
+
+```
+C_seq = 125829120  (120.000 MiB/sequence, from np 4→8)
+floor = 626052064  identical to the byte at BOTH np=4 and np=8
+```
+
+Three independent routes agree. The sweeps reconcile exactly — `floor(np=1) 670092256 + C_seq =
+795921376`, byte-identical to the phase-1 intercept measured on a different run. And the GGUF
+geometry predicts the sliding windows at 25 layers × 8 kv heads × 256 × 1.625 over a 1536-token
+window = 121.88 MiB against the 120.00 measured.
+
+**What this replaced, and why nothing caught it.** The solved anchors were wrong in *shape*: `g`
+62 % high, `C` 8 % low, and no process floor at all. The net error therefore **flips sign with
+session mix** — the worst failure shape for a number nobody re-derives:
+
+| shape | solved | real | |
+|---|---|---|---|
+| 4 × 32768 (the manifest's own) | 3.316 GB | 2.891 GB | +0.43 over |
+| 1 × 131072 | 2.968 GB | 2.513 GB | +0.46 over |
+| 20 × 2048 | 3.211 GB | 3.693 GB | **−0.48 under** |
+
+A single-shape spot-check shows one and hides the other. It also corrects the capacity arithmetic
+in `config/base.toml`: a 60 GB KV pool buys **~105** concurrent 32k sessions, not the ~72 stated.
+
+**The process floor has no manifest field, deliberately.** It is once per engine process; every
+manifest field is per token or per sequence. `SPARK_ENGINE_RESERVE_BYTES` must absorb
+≥ `670092256` **per resident model process**, and `activation_high_water_bytes` will not catch it
+— that field is declared and read by nothing.
+
+**The geometry was wrong in every field.** Read off the GGUF the same day: `block_count = 30`,
+not 62; `head_count_kv` is a per-layer array `[8,8,8,8,8,2] × 5`; head dims are asymmetric, 512
+global against 256 SWA. `ISWA` gained optional `local_n_kv_heads` / `local_head_dim` so the
+manifest can state both classes. Note the server log cannot answer this — at verbosity 3 this
+build prints no metadata block at all, so every `grep` for `n_head_kv` returns nothing and reads
+as a broken command rather than an absent feature. Use
+`uvx --from gguf gguf-dump --no-tensors --json --json-array <gguf>`.
+
+**Still open.** The linear term does not reconcile with the corrected geometry: 5 global × 2 × 512
+× 1.625 predicts **8320** B/token against **13440** measured. The old geometry predicted 16640, so
+the measurement sits between two wrong answers and matches neither. There is an allocation in the
+unified cache this arithmetic does not model — worth closing before anyone computes a coefficient
+for the next model on paper instead of weighing it.
 
 ---
 
@@ -518,18 +577,27 @@ Two mechanical requirements follow, and both are what separate this from the cur
 
 | M | Milestone | Depends on | Build | Verify on H200 | Verify on DGX Spark |
 |---|---|---|---|---|---|
-| **M0-a** | Engine selection — artifact, serving, KV, quality | — | — | ✅ **DONE — llama.cpp** (Q3 still derived, not measured) | re-confirm |
+| **M0-a** | Engine selection — artifact, serving, KV, quality | — | — | ✅ **DONE — llama.cpp**, Q3 measured 2026-07-31 (§4.1) | re-confirm |
 | **M0-b** | Platform — arm64 `sm_121`, TFLOPS, allocatable, swap | hardware | — | ❌ cannot | ✅ **required** |
 | **M4** | First real runner + Gemma 4 manifest | M0-a | ✅ built, wired, 19/19 conformance | ✅ **COMPLETE — 26B-A4B loads and generates** | re-run conformance |
-| **M5b** | Measured KV coefficients | M4 | dev machine | ✅ `g` and `C` · ledger vs `nvidia-smi` | re-confirm |
+| **M5b** | Measured KV coefficients | M4 | dev machine | ✅ **`g` and `C` MEASURED** (§4.1) · ledger-vs-`nvidia-smi` gate written, ⚠️ never run | re-confirm |
 | **M6-real** | KV freed within one decode step | M5b | dev machine | ✅ **PASSED on hardware** | re-confirm |
 | **M7** | arm64 CUDA image | M0-b, M4 | ✅ **written** | ⚠️ x86 image **builds** as of 2026-07-30 (§6.3); boot unverified | ✅ arm64 builds and boots only there |
 | **M9-real** | The exit gate | M6-real, M7 | dev machine | ⚠️ rehearsal | ✅ **the gate** |
 
-**The critical path is now hardware.** M4 is built and wired; every remaining item is an
-execution step on a device rather than something to write. The shortest path to closing Phase 2
-is: stage the 26B GGUF → enable the manifest → run the Q3 sweep against the model actually being
-served → mark the exit gate `gpu` and run it.
+**The critical path is now hardware.** M4 is built and wired and M5b's sweep is done; every
+remaining item is an execution step on a device rather than something to write. The shortest path
+to closing Phase 2 is now: **run `pytest -m gpu` under `gpurun`** — which exercises the new
+ledger-versus-device gate against the measured manifest — then mark the exit gate `gpu` and run
+it, then the DGX Spark for M0-b and M7.
+
+⚠️ **The container path is blocked on an admin, not on code.** `podman` 4.9.3 on `hcd-dept-h200`
+hardcodes its CDI search to `/etc/cdi` and `/var/run/cdi`, both root-owned, and the working
+account is not in sudoers — so a generated-and-valid spec at `~/.cdi/nvidia.yaml` still ends at
+`unresolvable CDI devices`. Installing `/etc/cdi/nvidia.yaml` is a request, not a workaround, and
+`docker-compose.yml` needs it too: its `deploy.resources.reservations.devices` block is
+docker/swarm syntax `podman-compose` does not honour. The gates above run natively and are
+unaffected. Full diagnosis in `projects/spark/engine/Dockerfile`.
 
 ---
 

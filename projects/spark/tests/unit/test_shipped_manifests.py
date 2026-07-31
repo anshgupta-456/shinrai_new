@@ -22,6 +22,7 @@ from spark.interfaces.plugin import ManifestError
 from spark.interfaces.runner import Feature, Modality
 from spark.memory.kv_cost import KVTerms, TwoTermKVCostModel
 from spark.models.manifest import (
+    ISWA,
     Architecture,
     Attention,
     ManifestParser,
@@ -168,6 +169,39 @@ def test_the_genius_layer_split_matches_the_sliding_window_pattern() -> None:
         "the GGUF's sliding_window_pattern is period-6 with one non-sliding layer per period; a "
         "split that is not 5:1 does not describe this artefact"
     )
+
+
+def test_the_genius_declares_both_layer_classes_because_it_is_not_uniform() -> None:
+    """The reason `local_*` was added to the schema at all.
+
+    `head_count_kv` is `[8,8,8,8,8,2] x 5` and the head dimensions differ with it — 512 on the
+    global layers, 256 on the sliding ones. A single scalar pair can hold one of those two facts,
+    and before this the manifest held neither: a uniform 8 x 128 geometry belonging to no model.
+
+    Pinned per class rather than as a total because that is how the coefficients decompose — the
+    global pair produces `kv_bytes_per_token`, the sliding pair produces `kv_seq_const_bytes`.
+    """
+    iswa = unwrap(_parse(GENIUS)).resources.iswa
+    assert iswa is not None
+
+    assert (int(iswa.n_kv_heads), int(iswa.head_dim)) == (2, 512), "global layers"
+    assert (int(iswa.sliding_n_kv_heads), int(iswa.sliding_head_dim)) == (8, 256), "sliding layers"
+    assert (iswa.n_kv_heads, iswa.head_dim) != (
+        iswa.sliding_n_kv_heads,
+        iswa.sliding_head_dim,
+    ), "if these ever match, the split fields are redundant and the schema addition was wrong"
+
+
+def test_a_uniform_model_may_omit_the_local_geometry_and_inherits_the_global() -> None:
+    """`local_*` is optional, and the fallback is what kept the addition from breaking every
+    existing manifest — including the parser fixture and the probe. A uniform model states its
+    geometry once and the sliding accessors return it, so no caller needs to know which kind of
+    manifest it is holding.
+    """
+    uniform = ISWA(global_layers=10, local_layers=52, n_kv_heads=8, head_dim=128, window=1024)
+
+    assert uniform.sliding_n_kv_heads == 8
+    assert uniform.sliding_head_dim == 128
 
 
 # The H200 phase-2 sweep, 2026-07-31: `-c 65536` with `-np` swept, per-process device bytes from

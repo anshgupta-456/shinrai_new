@@ -33,6 +33,22 @@ from spark.interfaces.memory import KVSpec
 # and recorded in spark-gpu-os.md §3.1. Deliberately unnamed here — the runtime carries no
 # model-specific knowledge, and a family name in src/ is the first step towards a branch on
 # one. These are terms a manifest supplies; this copy exists only to check the arithmetic.
+#
+# ⚠ SUPERSEDED AS A DESCRIPTION OF THE SHIPPED MODEL — KEPT AS AN ARITHMETIC FIXTURE.
+#
+# M5b weighed the real artefact on the H200 (2026-07-31) under the PRODUCTION KV flags,
+# `-ctk q8_0 -ctv q4_0`, and got 13440 / 125829120 against the 21760 / 115964416 below. Two
+# things differ and both matter: this anchor was taken at q8_0 for BOTH K and V, so it is not
+# the same configuration; and the linear term below was solved assuming 8 kv heads, which the
+# GGUF contradicts — the global layers that produce it run 2 kv heads at head_dim 512.
+#
+# So do not read these as the served model's terms. The shipped manifest under `models/` carries
+# the measured pair and records how they were obtained — deliberately not named here, for the same
+# reason the anchor above is not; `tests/architecture/test_no_model_specific_logic.py` catches a
+# family name in this file, and it caught this comment on the first run. These
+# constants stay because the cost model needs a fixed pair to verify its own arithmetic
+# against, and because a residual that has been reproduced since June is a better regression
+# fixture than one edited to match the newest measurement.
 # --------------------------------------------------------------------------------------
 
 ANCHOR_KV_BYTES_PER_TOKEN: Final = Bytes(21_760)

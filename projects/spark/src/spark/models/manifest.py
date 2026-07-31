@@ -220,9 +220,22 @@ class Capabilities(_Section):
 class ISWA(_Section):
     """The layer geometry behind the two-term KV model.
 
-    Declared even though the cost model consumes only the two solved coefficients: those
-    coefficients are opaque numbers, and without the geometry there is no way to distinguish
-    a transcription error from a genuinely different model.
+    Declared even though the cost model consumes only the two coefficients: those coefficients
+    are opaque numbers, and without the geometry there is no way to distinguish a transcription
+    error from a genuinely different model.
+
+    **The unsuffixed pair describes the GLOBAL layers**, because those are the layers whose cost
+    grows with sequence length and therefore the ones behind ``kv_bytes_per_token`` — the term
+    the geometry is most useful for checking. ``local_*`` describes the sliding layers, whose
+    bounded windows produce ``kv_seq_const_bytes``.
+
+    ``local_*`` is optional and defaults to the global values, which is correct for the uniform
+    case and is why adding it broke no existing manifest. It exists because a real one is not
+    uniform: the 26B-A4B genius runs 5 global layers at 2 kv heads x 512 alongside 25 sliding
+    layers at 8 kv heads x 256. Before these fields the schema could hold only one of those two
+    facts, and the manifest silently held neither — it carried a uniform 62-layer geometry for a
+    30-layer model, and nothing compared it to the artefact. Measured 2026-07-31; see that
+    manifest for the GGUF fields and the dump command.
     """
 
     global_layers: Count
@@ -230,6 +243,18 @@ class ISWA(_Section):
     n_kv_heads: Count
     head_dim: Count
     window: Count
+    local_n_kv_heads: Count | None = None
+    local_head_dim: Count | None = None
+
+    @property
+    def sliding_n_kv_heads(self) -> int:
+        """The sliding layers' kv-head count, falling back to the global one when uniform."""
+        return self.local_n_kv_heads if self.local_n_kv_heads is not None else self.n_kv_heads
+
+    @property
+    def sliding_head_dim(self) -> int:
+        """The sliding layers' head dimension, falling back to the global one when uniform."""
+        return self.local_head_dim if self.local_head_dim is not None else self.head_dim
 
 
 class Resources(_Section):

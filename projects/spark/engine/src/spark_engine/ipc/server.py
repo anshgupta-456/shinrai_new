@@ -187,15 +187,19 @@ class FrameHandler:
     # -- the runner --------------------------------------------------------------------
 
     async def _runner_call(self, frame: Frame, send: Send) -> None:
-        needs_build = self._runner is None and self._runner_factory is not None
-        if frame.kind is FrameKind.LOAD and needs_build:
+        # Bound to a local and tested inline rather than via a `needs_build` flag: mypy narrows
+        # `Optional` across a direct `is not None` test, not across an intermediate bool, so the
+        # flag form left the call below typed as a possible `None()` — a real "this could be
+        # None" report that had to be read as a false positive every time anyone ran the checker.
+        factory = self._runner_factory
+        if frame.kind is FrameKind.LOAD and self._runner is None and factory is not None:
             # Built here rather than at boot because only this frame names the model. A
             # failure to build is reported as a load failure, not raised: the manager holds a
             # weights reservation it has to roll back, and an exception would make that
             # rollback the caller's problem on the one path where forgetting it leaks the
             # entire allocation.
             try:
-                self._runner = self._runner_factory(_load_profile(frame.payload))
+                self._runner = factory(_load_profile(frame.payload))
             except Exception as exc:  # every build failure is one refusal, never a raise
                 await send(
                     Frame(

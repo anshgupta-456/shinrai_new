@@ -34,7 +34,8 @@ shutdown_grace_ms = 10000
 #   reserve (never allocated) .........   6.0 GB
 #   weights, all tiers ................  29.5 GB   28.5 declared + non-LLM overhead
 #   activation + LLM runner overhead ..  12.0 GB   10.0 high-water + 2.0 overhead
-#   KV pool ...........................  60.0 GB   ~72 concurrent 32k sessions
+#   KV pool ...........................  60.0 GB   ~105 concurrent 32k sessions (measured;
+#                                                  was stated as ~72 from solved anchors)
 #   unallocated slack .................   4.5 GB   reclaim after the P0 spike measures
 #
 # ── ANOTHER DEVICE ────────────────────────────────────────────────────────────────────
@@ -82,12 +83,33 @@ shutdown_grace_ms = 10000
 # The API's `total_device_bytes` still matters independently: the supervisor reconciles it
 # against the measured device at the handshake and refuses a boot on a device that is smaller.
 #
-# ⚠ The KV figure above is NOT measured. It is 144 − 6 − 29.5 − 12 with ~6.5 GB of slack,
-# and it is only trustworthy once Q3 has measured `kv_bytes_per_token` and
-# `kv_seq_const_bytes` for the model actually being served — the anchors in
-# `memory/kv_cost.py` are solved values, and the coefficients recorded on the H200 so far
-# are E4B's, which do not transfer to the 26B-A4B. Treat it as a reviewed starting point,
-# not a result. See docs/implementation/spark-m0-engine-selection.md §3.5.
+# ✅ THE KV COEFFICIENTS ARE NOW MEASURED (2026-07-31, H200, the 26B-A4B Q4_0 under the
+# production `-fa on -ctk q8_0 -ctv q4_0`), by `scripts/measure_kv_coefficients.sh`:
+#
+#   kv_bytes_per_token  13440         kv_seq_const_bytes  125829120  (120 MiB/sequence)
+#
+# They are properties of the MODEL, not of a box, so they carry from the H200 to the DGX
+# Spark unchanged. A 32k session therefore costs 32768 x 13440 + 125829120 = 566231040 B,
+# ~0.566 GB. Which corrects the session arithmetic in the pool table above:
+#
+#   60 GB KV pool  ->  ~105 concurrent 32k sessions   (the table said ~72)
+#   90 GB KV pool  ->  ~158 concurrent 32k sessions
+#
+# The ~72 came from the solved anchors, which over-priced the per-token term by 62 %. The
+# pool sizes themselves are unchanged and still reviewed decisions — only the capacity they
+# buy was wrong, and it was wrong pessimistically.
+#
+# ⚠ AND THE ENGINE PROCESS HAS A FLOOR THAT NO POOL ABOVE ACCOUNTS FOR. Separating the two
+# sweeps (fixed `-c`, swept `-np`) showed 626052064 B that is once per ENGINE PROCESS — CUDA
+# context, cuBLAS workspace, llama.cpp compute buffers — and not per sequence or per token.
+# It is therefore in no manifest field, by design, and `activation_high_water_bytes` is
+# declared but read by nothing so it will not cover it either. `SPARK_ENGINE_RESERVE_BYTES`
+# must absorb at least 670092256 B (the `-np 1` worst case) PER RESIDENT MODEL PROCESS, on
+# top of whatever else the reserve is for. The 6 GB above covers one such process with room;
+# it is the count of processes that makes this worth stating rather than the size.
+#
+# What remains unmeasured is the pool SPLIT, not the coefficients. See
+# docs/implementation/spark-m0-engine-selection.md §3.5.
 # ──────────────────────────────────────────────────────────────────────────────────────
 total_device_bytes = 112000000000   # 112 GB = 128 − 10 (host) − 6 (CUDA)
 reserve_bytes = 6000000000          # 6 GB, never allocated

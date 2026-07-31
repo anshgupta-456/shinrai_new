@@ -257,6 +257,25 @@ class SubprocessTransport:
         self._client: httpx.AsyncClient | None = None
         self._url = ""
 
+    @property
+    def pid(self) -> int | None:
+        """The running engine's PID, or ``None`` when nothing is running.
+
+        Exists so device memory can be ATTRIBUTED. ``nvidia-smi`` reports usage per compute
+        process, and on a shared cluster the total is somebody else's job as much as it is
+        ours — so a gate that compares the ledger against the card has to name the process it
+        means. Without this it would either reach into a private slot or compare against a
+        whole-device figure that another tenant can move.
+
+        ``None`` once the process has exited, not just when it was never started: a returncode
+        means the PID may already have been reused, and attributing memory to a recycled PID is
+        worse than reporting nothing.
+        """
+        process = self._process
+        if process is None or process.returncode is not None:
+            return None
+        return process.pid
+
     async def start(self, argv: tuple[str, ...]) -> Bytes:
         """Spawn, wait for readiness, and measure. Cleans up after itself on any failure."""
         if not argv:
