@@ -228,6 +228,68 @@ RUN uv sync --frozen --no-dev --no-editable --python 3.12 --package spark-engine
     && /opt/venv/bin/python -c "import spark_engine, spark.memory, spark.observability, spark.health; print('engine imports resolve')" \
     && /opt/venv/bin/python -c "import pynvml; print('nvml binding present:', pynvml.__name__)"
 
+# --- HOW TO ACTUALLY RUN THIS IMAGE WITH A GPU --------------------------------------------
+#
+# The stage above explains why this image contains no driver: `libcuda.so.1` and
+# `libnvidia-ml.so.1` belong to the NVIDIA *driver* and are injected at run time. Nothing
+# recorded HOW to make that injection happen, so the first attempt was a bare
+# `podman run --rm spark-engine:h200`, which fails as
+# `pynvml.NVMLError_LibraryNotFound` out of `spark_engine.device` — the probe refusing to
+# invent a device, which is the design working. Two separate things have to be true:
+#
+#   1. The process must hold a GPU allocation. On hcd-dept-h200 NVML is permission-gated, so
+#      even `nvidia-smi` returns "Insufficient Permissions" outside `gpurun`.
+#   2. The driver must be injected into the container.
+#
+# The correct form of (2) is CDI, and podman uses CDI rather than docker's `--gpus`:
+#
+#   sudo nvidia-ctk cdi generate --mode=nvml --output=/etc/cdi/nvidia.yaml   # once, as root
+#   gpurun -g 1 sh -c 'podman run --rm \
+#       --device nvidia.com/gpu=${CUDA_VISIBLE_DEVICES:-0} ... spark-engine:TAG'
+#
+# Pin the device rather than using `nvidia.com/gpu=all`: `bootstrap.py` builds
+# `NvmlDeviceProbe()` with no argument and `device.py` defaults to `device_index=0`, with no
+# env override. Inject every card and the engine sizes its KV pool against whichever one lands
+# at container index 0, which need not be the one the scheduler allocated. Injecting only the
+# allocated device makes it index 0 by construction.
+#
+# ⚠ NEITHER OF THOSE IS AVAILABLE TO AN UNPRIVILEGED USER ON hcd-dept-h200 (2026-07-31), and
+# the reason is worth writing down because it looks like a fixable configuration problem for a
+# long time before it turns out not to be. That box has podman **4.9.3**, which hardcodes its
+# CDI search to `/etc/cdi` and `/var/run/cdi`; the `cdi_spec_dirs` containers.conf key that
+# would point it at a user-writable directory postdates 4.9 and is silently ignored — verify
+# with `strings $(command -v podman) | grep -i cdi_spec`, which returns nothing. Both scanned
+# directories need root, and the account is not in sudoers. So generating a perfectly good spec
+# into `~/.cdi/nvidia.yaml` still ends at `unresolvable CDI devices nvidia.com/gpu=0`.
+#
+# Installing `/etc/cdi/nvidia.yaml` is therefore an ADMIN REQUEST, not a workaround, and it is
+# also what `docker-compose.yml` needs: its `deploy.resources.reservations.devices` block is
+# docker/swarm syntax that podman-compose does not honour, so the engine service gets no GPU on
+# this host either. Regenerate the spec after any host driver upgrade — it hard-codes versioned
+# library paths (610.43.02 at the time of writing).
+#
+# STOPGAP for smoke-testing only, doing by hand what the toolkit would do — device nodes, plus
+# each versioned library bind-mounted AT ITS SONAME PATH, which satisfies the loader without
+# needing symlinks or `ldconfig` inside a read-only container:
+#
+#   D=/usr/lib/x86_64-linux-gnu
+#   gpurun -g 1 sh -c "podman run --rm \
+#     --device /dev/nvidia\${CUDA_VISIBLE_DEVICES:-0} --device /dev/nvidiactl \
+#     --device /dev/nvidia-uvm --device /dev/nvidia-uvm-tools \
+#     -v \$D/libnvidia-ml.so.610.43.02:\$D/libnvidia-ml.so.1:ro \
+#     -v \$D/libcuda.so.610.43.02:\$D/libcuda.so.1:ro \
+#     -v \$D/libnvidia-ptxjitcompiler.so.610.43.02:\$D/libnvidia-ptxjitcompiler.so.1:ro \
+#     -v \$D/libnvidia-nvvm.so.610.43.02:\$D/libnvidia-nvvm.so.4:ro \
+#     -e SPARK_ENGINE_ADDRESS=/tmp/engine.sock spark-engine:TAG"
+#
+# `libnvidia-ml.so.1` alone gets the probe past NVML; the rest are what libcuda needs once
+# llama-server runs. Do not promote this to the deployment path: it bakes a driver version into
+# a command line and breaks silently on upgrade. It exists to prove the image boots.
+#
+# Whichever route: the engine reads `SPARK_ENGINE_ADDRESS` immediately after the probe and
+# exits without it, and a bare run still has no `/etc/spark` or `/models` mount. Compose is the
+# real shape.
+#
 # --- Stage 3: runtime ---------------------------------------------------------------------
 # `RUNTIME_CUDA_IMAGE_TAG` is declared with the other build args above the first `FROM`, not
 # here — see the note there for why a stage-local declaration cannot reach this line.
