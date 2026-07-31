@@ -82,13 +82,45 @@ resources:
   # tolerance is exactly how a guess survives review, which is why this number is now the
   # artefact's and carries the command that produced it.
   #
-  # Re-measure if the quantisation changes: a different quant is a different artefact.
+  # Re-measure if the quantisation changes: a different quant is a different artefact — and
+  # "is this the same artefact" is only answerable if the digest is written down, so:
+  #
+  #   sha256(gemma-4-26B-A4B-it-Q4_0.gguf)
+  #     = d208665ab1cd3a69f7a9a4bc59430e8448c8093d9b06334f566ac59d6d504a03
+  #
+  # A comment rather than a field because the schema has no digest to check against; it makes
+  # the KV measurement below attributable to a specific file instead of to a filename.
   weight_bytes: 14618145824
-  # [SOLVED] ⚠ The two terms the whole budget rests on, from kv_cost.py's anchors. Measured
-  # under the production KV quantization (-ctk q8_0 -ctv q4_0) they will differ — the figures
-  # recorded on the H200 so far are E4B's, and per-model coefficients do not transfer.
-  kv_bytes_per_token: 21760
-  kv_seq_const_bytes: 115964416
+  # [MEASURED] 2026-07-31, H200, `scripts/measure_kv_coefficients.sh` under the production KV
+  # quantization (-fa on -ctk q8_0 -ctv q4_0), `-np 1`, sweeping `-c` over
+  # 4096/8192/16384/32768/65536 and weighing per-process device memory with
+  # `nvidia-smi --query-compute-apps`. Fitting used(c) = weights + C + g·c over c ≥ 16384:
+  #
+  #     g          = 13440 B/token       (16k→32k and 32k→64k independently give exactly this)
+  #     intercept  = 15414067200 B       (14700 MiB, residual 0 at all three points)
+  #     C          = intercept − 14618145824 = 795921376 B
+  #
+  # c = 4096 and 8192 sit 25.5 MiB and 9.0 MiB ABOVE that line — a small allocator/compute-buffer
+  # floor that the larger contexts absorb. It decays to zero by 16k, so the two-term model is the
+  # right shape here; it is not curvature.
+  #
+  # ⚠ THESE REPLACE SOLVED ANCHORS THAT WERE WRONG IN OPPOSITE DIRECTIONS, and the cancellation is
+  # why nothing caught them: g was 62 % HIGH (21760) and C was 7× LOW (115964416). They did not
+  # cancel evenly. At this manifest's own production shape — 4 sequences × 32768 — the solved pair
+  # prices 3.316 GB against a measured 4.945 GB. It under-charged admission by 1.63 GB, which is
+  # the direction that kills the box.
+  #
+  # ⚠ C IS AN UPPER BOUND ON THE PER-SEQUENCE TERM, not a clean measurement of it. `-np 1` cannot
+  # separate the two things inside the intercept: the local layers' per-sequence SWA windows (which
+  # `admit_estimate` is right to charge once per sequence) and the once-per-PROCESS floor — CUDA
+  # context, cuBLAS workspace, llama.cpp compute buffers — which it is not. On paper the SWA part is
+  # 52 × 8 × 128 × 1024 × 1.625 ≈ 84.5 MiB, so roughly 675 MiB of this 759 MiB is process floor
+  # being charged per sequence. That over-charges at -np 4 by about 2 GB: pessimistic, therefore
+  # safe, but the wrong SHAPE for exactly the many-small-sessions case the two-term model exists to
+  # price correctly. Split it with the `-np` sweep in `scripts/measure_kv_coefficients.sh` (phase 2)
+  # and move the process floor to the engine's reserve — there is no manifest field for it today.
+  kv_bytes_per_token: 13440
+  kv_seq_const_bytes: 795921376
   # [ARCH] Interleaved sliding-window attention. `--swa-full` is forbidden below for exactly
   # this reason.
   attention: iswa
@@ -98,6 +130,17 @@ resources:
     # [ARCH] ⚠ VERIFY ALL FIVE against the GGUF. Without the geometry there is no way to
     # distinguish a mistyped KV coefficient from a different model — which is why the schema
     # refuses `attention: iswa` without this block.
+    #
+    # ⚠ AND THE 2026-07-31 MEASUREMENT SAYS AT LEAST ONE OF THEM IS WRONG. Under -ctk q8_0
+    # (34 B/32 elem) and -ctv q4_0 (18 B/32 elem) an element-position costs 1.625 B, so the
+    # numbers below predict a linear term of 10 × 8 × 128 × 1.625 = 16640 B/token. The device
+    # measured 13440 — 19 % lower, from two independent segments that each landed on it exactly,
+    # far outside the ±64 B/token that nvidia-smi's 1 MiB granularity allows. That implies about
+    # 8.08 global-layer-equivalents, which is not an integer under any of these five values, so
+    # the discrepancy is not a simple miscount of `global_layers`. Read the geometry off the
+    # artefact before trusting this block:
+    #   llama-server -m <gguf> --verbose 2>&1 | grep -E "n_head_kv|n_embd_head|n_layer|n_swa"
+    # The coefficients above stand regardless — they were weighed, not derived from these.
     global_layers: 10
     local_layers: 52
     n_kv_heads: 8

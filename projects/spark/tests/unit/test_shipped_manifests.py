@@ -17,8 +17,10 @@ from pathlib import Path
 import pytest
 
 from spark.common.result import Outcome, is_ok, unwrap
+from spark.common.units import Tokens
 from spark.interfaces.plugin import ManifestError
 from spark.interfaces.runner import Feature, Modality
+from spark.memory.kv_cost import KVTerms, TwoTermKVCostModel
 from spark.models.manifest import (
     Architecture,
     Attention,
@@ -111,12 +113,52 @@ def test_no_forbidden_flag_collides_with_the_argv_the_resolver_emits() -> None:
 
 
 def test_the_genius_carries_the_kv_terms_admission_prices_with() -> None:
-    """These are the anchors from `kv_cost.py` — SOLVED, not measured. Asserted so that when
-    M5b replaces them with real measurements the change is visible here as an intentional
-    edit rather than a silent drift."""
+    """M5b did what this test was written to make visible: these are now MEASURED.
+
+    Weighed on the H200 2026-07-31 by `scripts/measure_kv_coefficients.sh` at `-np 1` under the
+    production KV quantization, fitting `used(c) = weights + C + g·c` over c ≥ 16384.
+
+    The anchors they replaced — 21_760 and 115_964_416 — were solved on paper and wrong in
+    OPPOSITE directions, which is why the error survived: `g` 62 % high, `C` 7× low. Keeping the
+    old numbers in this docstring is the point of the test. They did not cancel evenly, and at the
+    shape this manifest actually deploys (4 × 32768) they priced 3.316 GB against a measured
+    4.945 GB — an admission under-charge of 1.63 GB.
+    """
     manifest = unwrap(_parse(GENIUS))
-    assert int(manifest.kv_bytes_per_token) == 21_760
-    assert int(manifest.kv_seq_const_bytes) == 115_964_416
+    assert int(manifest.kv_bytes_per_token) == 13_440
+    assert int(manifest.kv_seq_const_bytes) == 795_921_376
+
+
+def test_the_genius_kv_terms_price_the_deployed_shape_above_the_solved_anchors() -> None:
+    """The regression that matters, stated as a budget rather than as two literals.
+
+    A future edit could restore either coefficient alone and still pass the test above by
+    editing it to match. This one pins the consequence: whatever the terms are, the manifest's
+    own `max_concurrent_sequences × max_context_per_session` must not price below what the
+    solved anchors did, because that is the direction an out-of-memory kill comes from.
+    """
+    manifest = unwrap(_parse(GENIUS))
+    policy = manifest.policy
+    sequences = (Tokens(int(policy.max_context_per_session)),) * int(
+        policy.max_concurrent_sequences
+    )
+
+    measured = int(
+        TwoTermKVCostModel().admit_estimate(
+            KVTerms(
+                kv_bytes_per_token=manifest.kv_bytes_per_token,
+                kv_seq_const_bytes=manifest.kv_seq_const_bytes,
+            ),
+            sequences,
+        )
+    )
+    solved = int(TwoTermKVCostModel().admit_estimate(KVTerms.anchor(), sequences))
+
+    assert measured > solved, (
+        f"the deployed shape now prices {measured} bytes against the solved anchors' {solved}; "
+        "a manifest edit that drops below the anchor is admitting work against memory the "
+        "device does not have"
+    )
 
 
 def test_the_genius_is_pinned_and_therefore_never_idles_out() -> None:
