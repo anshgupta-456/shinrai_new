@@ -314,7 +314,7 @@ def test_records_are_sorted_so_an_admin_listing_is_stable() -> None:
 def test_inflight_counts_up_and_down_and_never_below_zero() -> None:
     """A double-leave is a bug elsewhere, and clamping is the right response: a negative
     count would make a busy model look idle and let drain complete over live work."""
-    tracker = InflightTracker(NullMetricsSink())
+    tracker = InflightTracker(NullMetricsSink(), FakeClock())
 
     tracker.enter(DIGEST)
     tracker.enter(DIGEST)
@@ -325,10 +325,35 @@ def test_inflight_counts_up_and_down_and_never_below_zero() -> None:
     assert tracker.count(DIGEST) == 0
 
 
+def test_inflight_records_last_idle_time_when_count_reaches_zero() -> None:
+    clock = FakeClock()
+    tracker = InflightTracker(NullMetricsSink(), clock)
+
+    assert tracker.last_idle_ns(DIGEST) is None
+
+    tracker.enter(DIGEST)
+    clock.advance(Millis(100))
+    tracker.leave(DIGEST)
+
+    assert tracker.last_idle_ns(DIGEST) == clock.now_ns()
+
+
+def test_inflight_clears_last_idle_time_when_re_entering() -> None:
+    clock = FakeClock()
+    tracker = InflightTracker(NullMetricsSink(), clock)
+
+    tracker.enter(DIGEST)
+    tracker.leave(DIGEST)
+    assert tracker.last_idle_ns(DIGEST) is not None
+
+    tracker.enter(DIGEST)
+    assert tracker.last_idle_ns(DIGEST) is None
+
+
 @pytest.mark.asyncio
 async def test_await_idle_returns_immediately_when_nothing_is_in_flight() -> None:
-    tracker = InflightTracker(NullMetricsSink())
     clock = FakeClock()
+    tracker = InflightTracker(NullMetricsSink(), clock)
 
     assert await await_idle(tracker, DIGEST, Deadline.after(clock, Millis(1000)), clock)
 
@@ -337,8 +362,8 @@ async def test_await_idle_returns_immediately_when_nothing_is_in_flight() -> Non
 async def test_await_idle_returns_the_instant_the_last_request_completes() -> None:
     """An event, not a poll. A drain that polled every 100 ms would add up to 100 ms of held
     memory to every model swap — and a swap is exactly when memory is tightest."""
-    tracker = InflightTracker(NullMetricsSink())
     clock = FakeClock()
+    tracker = InflightTracker(NullMetricsSink(), clock)
     tracker.enter(DIGEST)
     waiter = asyncio.ensure_future(
         await_idle(tracker, DIGEST, Deadline.after(clock, Millis(60_000)), clock)
@@ -355,8 +380,8 @@ async def test_await_idle_returns_the_instant_the_last_request_completes() -> No
 async def test_await_idle_gives_up_at_the_deadline_and_says_so() -> None:
     """Returned rather than raised: a drain that timed out with work in flight is a fact for
     the report, and an exception would make the report unreachable exactly when it matters."""
-    tracker = InflightTracker(NullMetricsSink())
     clock = FakeClock()
+    tracker = InflightTracker(NullMetricsSink(), clock)
     tracker.enter(DIGEST)
     waiter = asyncio.ensure_future(
         await_idle(tracker, DIGEST, Deadline.after(clock, Millis(5_000)), clock)
@@ -377,8 +402,8 @@ async def test_the_deadline_is_measured_on_the_injected_clock_not_the_event_loop
     Under ``wait_for`` this test would either wait five real seconds or expire instantly, and
     the drain deadline is precisely the behaviour worth testing deterministically.
     """
-    tracker = InflightTracker(NullMetricsSink())
     clock = FakeClock()
+    tracker = InflightTracker(NullMetricsSink(), clock)
     tracker.enter(DIGEST)
     waiter = asyncio.ensure_future(
         await_idle(tracker, DIGEST, Deadline.after(clock, Millis(5_000)), clock)

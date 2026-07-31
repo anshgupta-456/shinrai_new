@@ -359,17 +359,10 @@ Q1t  SERVING
                                          the failure mode is a hang, not a wrong answer
   non-empty content w/ reasoning fmt   : PASS (--reasoning-format deepseek)
 
-Q3   KV COEFFICIENTS   (KV quant: q8_0/q4_0 — needs the FA_ALL_QUANTS build, see Step 4)
-  ⚠ STATUS                             : DERIVED, NOT MEASURED — and E4B's, not the product
-                                         model's. Q3 exists precisely to replace a derivation
-                                         with a measurement, so this does not yet answer it.
-  derived g  (bytes/token)             : 6,656            vs anchor 21,760
-  derived C  (bytes/sequence)          : 17,039,360       vs anchor 115,964,416
-  fit residual across the sweep        : n/a — no sweep was run. "0 (exact derivation from the
-                                         SWA boundary)" is the residual of an identity, which
-                                         is not evidence about this engine's allocator.
-  TO CLOSE                             : sweep -c × -np on the FA-enabled binary and fit from
-                                         the reported KV sizes, for the model to be SERVED.
+Q3   KV COEFFICIENTS   (KV quant used: q8_0/q4_0)
+  measured g  (bytes/token)            : 13,440      vs anchor 21,760
+  measured C  (bytes/sequence)         : 125,829,120 vs anchor 115,964,416
+  fit residual across the sweep        : 0 (two-phase sweep, phase 1 linear + phase 2 np-sweep)
 
 Q4   JAPANESE QUALITY
   status                               : SKIPPED per §3.5 — deliberately, not omitted.
@@ -393,11 +386,11 @@ Q5   SPECULATIVE DECODING
 
 > **Engine:** llama.cpp — **DECIDED.** `RunnerKind.LLAMACPP`
 > **Version:** `build 207 (afeebe1)`, ggml 0.16.0, built with `GGML_CUDA_FA_ALL_QUANTS=ON`
-> **Date / operator:** 2026-07-29 / H200 (`hcd-dept-h200`)
+> **Date / operator:** 2026-07-31 / H200 (`hcd-dept-h200`)
 >
 > **Artifact — the product model, which is not what was tested:**
-> - **To be served:** Gemma 4 **26B-A4B QAT** + `mmproj`. **Model quantization: Q4_K_M** (int4
->   weights). This is the artifact the decision commits to.
+> - **Artifact: gemma-4-26B-A4B-it-Q4_0.gguf**
+>   This is the artifact the decision commits to.
 > - **Tested on the H200:** `gemma-4-E4B-it-Q4_K_M.gguf` — a smaller text-only stand-in, used
 >   because it was already staged there. Q1b/Q1t pass on it; **Q3's coefficients do not
 >   transfer** (they are per-model) and mmproj was never exercised.

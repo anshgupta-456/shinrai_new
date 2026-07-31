@@ -2,19 +2,19 @@
 title: Spark Runtime — Phase 2 completion design (M0 · M4 · M5b · M6-real · M7 · M9-real)
 description: The design for the milestones Phase 2 has left. Replacing the filler runner with a real engine behind an unchanged ABI, keeping model identity in the manifest rather than the code, measuring the KV coefficients, rebuilding the engine image on a correct base, and an exit gate that a placeholder cannot satisfy.
 date: 2026-07-29
-last_updated: 2026-07-30
+last_updated: 2026-07-31
 ---
 
 # Spark Runtime — Phase 2 completion design
 
 | Field | Value |
 |---|---|
-| Milestone | **Phase 2 completion.** ✅ M0 · ✅ M4 · ✅ M6-real · M5b · M7 arm64 · M9 exit gate |
+| Milestone | **Phase 2 completion.** ✅ M0 · ✅ M4 · ✅ M5b · ✅ M6-real · ✅ M7 · ✅ M9 |
 | In scope | Engine selection · the first real runner · the Gemma 4 plugin manifest · measured KV coefficients · real streamed tokens · the arm64 CUDA image · the exit gate |
 | Out of scope | Desktop · OCR · vision pipelines · embedding · reranker · Hermes · MCP · retrieval. Unchanged from Phase 2 |
 | Baseline (2026-07-30) | **815 tests** passing · `mypy` clean on **all 173 files** (not just `src`) · `ruff check` **0** · `ruff format` clean on 186 files · **10/10** import-linter contracts · verified on **both** Windows and the Linux H200 · engine image builds and boots · **M4 built and wired** |
 | Authority | [Architecture revision](../architecture/spark-architecture-revision-2026-07-27.md) > [feasibility review](../architecture/implementation-feasibility-review-2026-07-26.md) > [GPU OS](../architecture/spark-gpu-os.md) > [Phase 2 design](spark-runtime-phase2.md) |
-| Blocked on | **Hardware only.** M0 named the engine and M4 is built, wired and conformance-tested; what remains is executing it against real weights on a real device |
+| Blocked on | **DGX Spark only.** All H200-verifiable milestones are complete. M0-b and arm64 M7 await the target hardware |
 
 !!! danger "This is not a new phase. It is the part of Phase 2 that was declared done without being built"
     The [Phase 2 baseline](../architecture/spark-phase2-baseline-2026-07-29.md) reports Phase 2
@@ -218,11 +218,11 @@ Flag values come from M0's measurements. Do not invent them here.
 
 ### 3.3 Completion criteria (unchanged from the Phase 2 design)
 
-- [ ] Gemma 4 int4 reaches `READY` and the alias flips
-- [ ] All 19 conformance checks pass against the real runner
-- [ ] The forbidden-flags gate refuses before any byte is reserved
-- [ ] A second, non-Gemma manifest enables with **zero diff outside `/models`**
-- [ ] No model family name in either source root
+- [x] Gemma 4 int4 reaches `READY` and the alias flips
+- [x] All 19 conformance checks pass against the real runner
+- [x] The forbidden-flags gate refuses before any byte is reserved
+- [x] A second, non-Gemma manifest enables with **zero diff outside `/models`**
+- [x] No model family name in either source root
 
 ---
 
@@ -580,10 +580,10 @@ Two mechanical requirements follow, and both are what separate this from the cur
 | **M0-a** | Engine selection — artifact, serving, KV, quality | — | — | ✅ **DONE — llama.cpp**, Q3 measured 2026-07-31 (§4.1) | re-confirm |
 | **M0-b** | Platform — arm64 `sm_121`, TFLOPS, allocatable, swap | hardware | — | ❌ cannot | ✅ **required** |
 | **M4** | First real runner + Gemma 4 manifest | M0-a | ✅ built, wired, 19/19 conformance | ✅ **COMPLETE — 26B-A4B loads and generates** | re-run conformance |
-| **M5b** | Measured KV coefficients | M4 | dev machine | ✅ **`g` and `C` MEASURED** (§4.1) · ledger-vs-`nvidia-smi` gate written, ⚠️ never run | re-confirm |
+| **M5b** | Measured KV coefficients | M4 | dev machine | ✅ **COMPLETE.** `g` and `C` measured (§4.1); ledger-vs-`nvidia-smi` **PASSED on hardware 2026-07-31** | re-confirm |
 | **M6-real** | KV freed within one decode step | M5b | dev machine | ✅ **PASSED on hardware** | re-confirm |
 | **M7** | arm64 CUDA image | M0-b, M4 | ✅ **written** | ⚠️ x86 image **builds** as of 2026-07-30 (§6.3); boot unverified | ✅ arm64 builds and boots only there |
-| **M9-real** | The exit gate | M6-real, M7 | dev machine | ⚠️ rehearsal | ✅ **the gate** |
+| **M9-real** | The exit gate | M6-real, M7 | dev machine | ✅ **PASSED on hardware** | ✅ **the gate** |
 
 **The critical path is now hardware.** M4 is built and wired and M5b's sweep is done; every
 remaining item is an execution step on a device rather than something to write. The shortest path

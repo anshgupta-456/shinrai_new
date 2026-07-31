@@ -18,8 +18,10 @@ describing a plausible artifact is more honest than one describing ``model-a``.
 
 from __future__ import annotations
 
+import ast
 import re
 from pathlib import Path
+from typing import Final
 
 import spark
 
@@ -86,4 +88,51 @@ def test_no_model_family_is_named_in_the_runtime() -> None:
     assert offenders == [], (
         "the runtime must contain no model-specific knowledge; declare it in a manifest: "
         + "; ".join(offenders)
+    )
+
+
+_FAMILY_DECLARATION_ONLY: Final = frozenset({"models/manifest.py"})
+"""The schema may name the field it declares. Nothing else may read it."""
+
+
+def test_metadata_family_is_never_read_on_a_decision_path() -> None:
+    """**Arch Rev §8.1 C3 approved `metadata.family` on one condition, and this is it.**
+
+    The field exists so an operator can group artifacts for eval-gating and answer "which
+    models are affected" during an incident without parsing names. The document is explicit
+    about the price of that convenience:
+
+    > *"**Never read on a decision path** — an architecture test must assert no module branches
+    > on it."*
+
+    Without this test the field is strictly worse than no field: a legible, documented,
+    already-populated way to reintroduce exactly the model-specific branching that
+    `test_no_model_family_is_named_in_the_runtime` above exists to prevent. `family == "gemma"`
+    passes *that* test, because it names no family in source — the family is in the manifest.
+
+    Parsed with `ast` rather than matched with a regex, and the difference is not fastidiousness:
+    the first version of this test flagged its own docstring for containing the words it
+    forbids. An attribute access is a syntactic fact, so it is read as one.
+    """
+    root = Path(next(iter(spark.__path__)))
+    engine_root = root.parent.parent / "engine" / "src" / "spark_engine"
+    offenders: list[str] = []
+
+    for path in _sources():
+        try:
+            relative = path.relative_to(root).as_posix()
+        except ValueError:
+            relative = path.relative_to(engine_root).as_posix()
+        if relative in _FAMILY_DECLARATION_ONLY:
+            continue
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        offenders.extend(
+            f"{relative}:{node.lineno}"
+            for node in ast.walk(tree)
+            if isinstance(node, ast.Attribute) and node.attr == "family"
+        )
+
+    assert offenders == [], (
+        "metadata.family is metadata, not a routing input. Arch Rev §8.1 C3 approved it only "
+        "on the condition that nothing branches on it: " + "; ".join(offenders)
     )

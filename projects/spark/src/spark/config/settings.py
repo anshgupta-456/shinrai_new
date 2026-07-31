@@ -26,6 +26,7 @@ from spark.config.profiles import Environment
 
 type Port = Annotated[int, Field(ge=1, le=65535)]
 type PositiveInt = Annotated[int, Field(gt=0)]
+type NonNegativeInt = Annotated[int, Field(ge=0)]
 type Percent = Annotated[float, Field(ge=0.0, le=100.0)]
 
 OVERRUN_TOLERANCE_DEFAULT: Final = 5.0
@@ -243,6 +244,23 @@ class ModelSettings(_Frozen):
     autoload_aliases: tuple[ModelAlias, ...] = ()
     """Empty in Phase 1: there is nothing to load, and a non-empty list would make a
     successful boot depend on artifacts that do not exist yet."""
+
+    max_llm_residents: PositiveInt = 1
+    """B1's single-engine topology. Stated here rather than assumed in the manager so that a
+    deployment which genuinely has two devices can say so, and everyone else cannot drift."""
+
+    max_non_llm_residents: NonNegativeInt = 4
+    """Embedding, reranking and similar residents, bounded separately from LLMs. They hold no
+    conversational KV and their weights are small, so sharing the LLM cap would mean the plane
+    could not host one beside the genius — which is the point of hosting them at all."""
+
+    eviction_tick_ms: PositiveInt = 5_000
+
+    eviction_enabled: bool = True
+    """**On here, off in `ManagerPolicy`.** This is the deployment default; the manager's own
+    default is off so that constructing one directly — a test path — reproduces Phase 2
+    behaviour exactly. The disagreement is deliberate and `test_bootstrap_container.py` asserts
+    this value reaches the manager, so it is a stated arrangement rather than a drift."""
 
 
 class PrivacySettings(_Frozen):

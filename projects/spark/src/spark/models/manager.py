@@ -33,12 +33,13 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any, Final
 
+from spark.common.cancel import CancelToken
 from spark.common.clock import Clock
-from spark.common.context import Deadline, WorkloadClass
+from spark.common.context import Deadline, RequestContext, WorkloadClass
 from spark.common.errors import ConfigurationError
-from spark.common.ids import ComponentId, ModelAlias, ModelDigest, TenantId
+from spark.common.ids import ComponentId, ModelAlias, ModelDigest, RequestId, SessionId, TenantId
 from spark.common.result import Err, Ok, Outcome
-from spark.common.units import Bytes, Millis
+from spark.common.units import Bytes, Millis, Nanos, Tokens
 from spark.health import probes
 from spark.interfaces.health import Probe, ProbeKind
 from spark.interfaces.memory import (
@@ -56,7 +57,13 @@ from spark.interfaces.model_manager import (
     ResidencyState,
     RunnerHandle,
 )
-from spark.interfaces.runner import LoadProfile, LoadResult, ModelRunner
+from spark.interfaces.runner import (
+    ExecuteKind,
+    ExecuteRequest,
+    LoadProfile,
+    LoadResult,
+    ModelRunner,
+)
 from spark.models.aliases import InMemoryAliasTable
 from spark.models.manifest import ModelManifest
 from spark.models.reconcile import Finding, ReconcilePolicy, digest_disagreement, reconcile
@@ -69,16 +76,22 @@ from spark.models.residency import (
     drain_report,
     quarantine_reason,
 )
+from spark.models.residency_policy import ResidencyPolicy, is_llm_resident
 from spark.observability.logging import get_logger
 from spark.observability.metrics import metric_name
 from spark.plugins.args import resolve_engine_argv
 
 COMPONENT: Final = "models.manager"
 MANAGER_ID: Final = ComponentId(COMPONENT)
+PROCESS_FLOOR_BYTES: Final = 626_052_064
 
 ENABLES: Final = metric_name("plugins", "enables_total")
 LOAD_SECONDS: Final = metric_name("plugins", "load_seconds")
 DRAINS: Final = metric_name("plugins", "drains_total")
+
+_WARMUP_PROMPT: Final = "warmup"
+"""Content-free by construction. A warm-up prompt crosses the same boundary a user's does,
+and a realistic one would put invented user text into a path that is never meant to carry any."""
 
 _LOAD_BUCKETS: Final = (1.0, 5.0, 15.0, 30.0, 60.0, 120.0, 300.0)
 """Seconds. Reaches five minutes because loading a 15 GB model from a cold page cache is
@@ -111,11 +124,47 @@ class ManagerPolicy:
     forbidden_flags: tuple[str, ...] = ("--swa-full",)
     kv_pool_bytes: Bytes = Bytes(0)
 
+    max_llm_residents: int = 1
+    """B1's single-engine topology, as a configuration invariant rather than a remembered rule."""
+
+    max_non_llm_residents: int = 4
+    """Bounded separately from LLMs, because they are small and hold no conversational KV.
+    One shared cap rather than per-kind caps: the runtime must not know what kinds exist."""
+
+    eviction_tick_ms: Millis = Millis(5_000)
+
+    evict_drain_grace: Millis = Millis(5_000)
+    """How long an automatic eviction waits for in-flight work before abandoning it. Separate
+    from ``load_deadline`` because an eviction that hangs is worse than one that gives up."""
+
+    eviction_enabled: bool = False
+    """⚠ **Defaults off, and the default is the test path, not the deployment path.**
+
+    ``bootstrap`` sets this from settings, where it defaults **on**. Constructing a
+    ``ManagerPolicy`` directly — which only tests do — gets a manager whose behaviour is
+    byte-identical to Phase 2's, and that is deliberate: the eviction loop parks a waiter on
+    the clock for as long as the manager lives, and a `FakeClock` test that synchronises on
+    ``clock.sleepers`` cannot distinguish that waiter from the one it is waiting for. Enabling
+    it by default here silently broke `test_draining_past_its_deadline_reports_what_it_abandoned`
+    — the barrier passed before `drain` had slept, the advance fired into the void, and the
+    suite hung rather than failed.
+
+    `test_config_loader.py` asserts the deployment path turns it on, so the two defaults
+    disagreeing is a stated arrangement with a test on it, not a drift."""
+
     def __post_init__(self) -> None:
         if self.weights_lease_ttl <= 0:
             raise ConfigurationError("weights_lease_ttl must be positive")
         if self.load_deadline <= 0:
             raise ConfigurationError("load_deadline must be positive")
+        if self.eviction_tick_ms <= 0:
+            raise ConfigurationError("eviction_tick_ms must be positive")
+        if self.evict_drain_grace <= 0:
+            raise ConfigurationError("evict_drain_grace must be positive")
+        if self.max_llm_residents < 1:
+            raise ConfigurationError("max_llm_residents must be at least 1")
+        if self.max_non_llm_residents < 0:
+            raise ConfigurationError("max_non_llm_residents must not be negative")
 
 
 class ModelManager:
@@ -150,11 +199,12 @@ class ModelManager:
         self._metrics = metrics
         self._policy = policy if policy is not None else ManagerPolicy()
         self._log = logger if logger is not None else get_logger(COMPONENT)
-        self._inflight = InflightTracker(metrics)
+        self._inflight = InflightTracker(metrics, clock)
         self._handles: dict[ModelDigest, RunnerHandle] = {}
         self._lock = asyncio.Lock()
         self._started = False
         self._draining = False
+        self._eviction_task: asyncio.Task[None] | None = None
 
     @property
     def component_id(self) -> ComponentId:
@@ -183,6 +233,8 @@ class ModelManager:
             return
         report = await self._registry.scan()
         self._started = True
+        if self._policy.eviction_enabled:
+            self._eviction_task = asyncio.create_task(self._eviction_loop())
         self._log.info(
             "manager_started",
             component=COMPONENT,
@@ -198,6 +250,10 @@ class ModelManager:
         instead of a reset connection, and that is worth the attempt.
         """
         self._draining = True
+        if self._eviction_task is not None:
+            self._eviction_task.cancel()
+            self._eviction_task = None
+
         for record in self._residency.resident():
             if record.state is ResidencyState.READY:
                 await self.drain(record.digest, deadline)
@@ -441,6 +497,58 @@ class ModelManager:
             )
         return probes.ok(self._clock, probes.READY, serving=len(serving))
 
+    async def _eviction_loop(self) -> None:
+        """Age out `WARM` and `COLD` residents. Started only when the policy enables it.
+
+        **Opportunistic, never queued.** If an operator action holds the lock, this tick is
+        skipped rather than waiting behind it. Eviction is the one residency change nobody
+        asked for, so it is the one that should yield: a swap that waits four seconds because a
+        background timer got to the lock first is a real latency regression caused by a
+        housekeeping task, and the next tick is five seconds away regardless.
+
+        Every failure is caught and logged rather than raised. A loop that dies takes idle
+        eviction with it silently, and the memory it would have reclaimed is not reclaimed by
+        anything else.
+        """
+        while True:
+            try:
+                await self._clock.sleep(self._policy.eviction_tick_ms)
+                if self._draining:
+                    break
+                if self._lock.locked():
+                    continue
+
+                now = self._clock.now_ns()
+                evict_candidates: list[ModelDigest] = []
+
+                for record in self._residency.records():
+                    if not record.holds_memory:
+                        continue
+
+                    entry = self._registry.entry(record.digest)
+                    if entry is None:
+                        continue
+
+                    if ResidencyPolicy.should_evict(
+                        tier=entry.manifest.policy.tier,
+                        idle_timeout_s=int(entry.manifest.policy.idle_timeout_s),
+                        inflight_count=self._inflight.count(record.digest),
+                        last_idle_ns=self._inflight.last_idle_ns(record.digest),
+                        since_ns=record.since_ns,
+                        now_ns=now,
+                    ):
+                        evict_candidates.append(record.digest)
+
+                for digest in evict_candidates:
+                    grace = Deadline.after(self._clock, self._policy.evict_drain_grace)
+                    await self.drain(digest, grace)
+                    await self.disable(digest)
+                    self._log.info("model_evicted", component=COMPONENT, digest=str(digest))
+            except asyncio.CancelledError:
+                break
+            except Exception as exc:
+                self._log.error("eviction_loop_error", component=COMPONENT, error=str(exc))
+
     # -- internals ---------------------------------------------------------------------
 
     async def _enable_locked(self, digest: ModelDigest) -> Outcome[RunnerHandle, EnableError]:
@@ -511,8 +619,101 @@ class ModelManager:
             # different jobs, and this is the one that matters.
             return self._refuse(digest, EnableFailure.UNSIGNED, "unsigned")
 
+        active_llms, active_non_llms = self._resident_counts()
+        admitted = ResidencyPolicy.can_admit(
+            entry.manifest,
+            active_llms=active_llms,
+            max_llms=self._policy.max_llm_residents,
+            active_non_llms=active_non_llms,
+            max_non_llms=self._policy.max_non_llm_residents,
+        )
+        if isinstance(admitted, Err):
+            return self._refuse(digest, EnableFailure.CAPACITY_EXCEEDED, admitted.error)
+
         self._residency.transition(digest, ResidencyState.VALIDATING, reason="validating")
         return Ok(entry)
+
+    async def _warmup(
+        self, digest: ModelDigest, manifest: ModelManifest, runner: ModelRunner
+    ) -> None:
+        """Pay the first-request costs before a user does. Closes `health.warmup_prompts`.
+
+        The field has been parsed and unread since Phase 1 — one of the *"declared control with
+        no consumer"* defects Arch Rev §15 names — and its own docstring states the consequence
+        of leaving it so: *"Zero is legal and means the first real request pays for graph
+        capture."* Non-zero meant the same thing, which is the part that was wrong.
+
+        **Runs before `READY`, deliberately.** Warming after the transition would let traffic
+        arrive during the warm-up it exists to precede.
+
+        **Fail-soft, and that asymmetry is the point.** A model that loaded, reconciled and
+        passed every gate is serviceable; a warm-up that errors is a lost optimisation, not a
+        reason to refuse a model the operator asked for. The failure is logged rather than
+        swallowed, so a runner that cannot warm is visible instead of merely slow.
+        """
+        prompts = int(manifest.health.warmup_prompts)
+        if prompts <= 0:
+            return
+
+        request = ExecuteRequest(
+            kind=ExecuteKind.GENERATE,
+            model=digest,
+            session=SessionId(f"warmup-{digest}"),
+            prompt=_WARMUP_PROMPT,
+            est_prompt_tokens=Tokens(len(_WARMUP_PROMPT.split())),
+            max_output_tokens=Tokens(1),
+        )
+        for index in range(prompts):
+            ctx = RequestContext(
+                request_id=RequestId(f"warmup-{digest}-{index}"),
+                tenant=_WEIGHTS_TENANT,
+                session=request.session,
+                workload=WorkloadClass.MAINTENANCE,
+                deadline=Deadline.after(self._clock, self._policy.load_deadline),
+                received_at_ns=Nanos(self._clock.now_ns()),
+                cancel=CancelToken(),
+                attempt=0,
+            )
+            try:
+                async for _ in runner.execute(request, ctx):
+                    pass
+            except Exception as exc:
+                self._log.warning(
+                    "warmup_failed",
+                    component=COMPONENT,
+                    digest=str(digest),
+                    completed=index,
+                    requested=prompts,
+                    error=str(exc),
+                )
+                return
+
+        self._log.info("model_warmed", component=COMPONENT, digest=str(digest), prompts=prompts)
+
+    def _resident_counts(self) -> tuple[int, int]:
+        """``(llm_residents, non_llm_residents)`` among models currently holding memory.
+
+        Counted from the registry rather than cached, because a cache of this would have to be
+        invalidated on every quarantine, eviction and failed load — four places that can each
+        forget. It is a walk over a handful of records on an operator-paced path.
+
+        A record whose registry entry has vanished is counted as neither. It holds memory the
+        budget knows about, but nothing here can classify it, and guessing a class in order to
+        enforce a cap is how a cap comes to refuse the wrong model.
+        """
+        llms = 0
+        non_llms = 0
+        for record in self._residency.records():
+            if not record.holds_memory:
+                continue
+            entry = self._registry.entry(record.digest)
+            if entry is None:
+                continue
+            if is_llm_resident(entry.manifest):
+                llms += 1
+            else:
+                non_llms += 1
+        return llms, non_llms
 
     async def _reserve(
         self, digest: ModelDigest, manifest: ModelManifest
@@ -522,7 +723,7 @@ class ModelManager:
             ReservationRequest(
                 tenant=_WEIGHTS_TENANT,
                 pool=PoolId.WEIGHTS,
-                requested=manifest.weight_bytes,
+                requested=Bytes(manifest.weight_bytes + PROCESS_FLOOR_BYTES),
                 workload=WorkloadClass.MAINTENANCE,
                 ttl=self._policy.weights_lease_ttl,
             )
@@ -609,6 +810,8 @@ class ModelManager:
                 findings=findings,
             )
             return self._refuse(digest, EnableFailure.QUARANTINED, quarantine_reason(findings))
+
+        await self._warmup(digest, manifest, runner)
 
         ready = self._residency.transition(
             digest, ResidencyState.READY, reason="ready", lease=lease.lease

@@ -26,7 +26,7 @@ from spark.common.units import Bytes, Millis, gib
 from spark.interfaces.health import ProbeKind, Status
 from spark.interfaces.memory import PoolId
 from spark.interfaces.model_manager import EnableFailure, ResidencyState
-from spark.interfaces.runner import LoadFailure, Modality, ModelRunner
+from spark.interfaces.runner import ExecuteKind, LoadFailure, Modality, ModelRunner
 from spark.memory.budget import BudgetPolicy, InMemoryBudgetManager
 from spark.models.aliases import InMemoryAliasTable
 from spark.models.manager import ManagerPolicy, ModelManager
@@ -70,6 +70,14 @@ class Harness:
     digest: ModelDigest
     runner: ScriptedRunner
     built: list[ModelDigest]
+    signer: Signer
+    """The key the registry's verifier trusts.
+
+    Exposed so a test that stages a *second* manifest signs it with the same key. Generating a
+    fresh ``Signer`` for the second model produces a `bad_signature` rejection, so the enable
+    fails with `unknown_digest` long before it reaches whatever the test meant to exercise —
+    which is exactly how `test_max_llm_residents_is_enforced` came to assert a refusal reason
+    it could not reach."""
 
     def outstanding(self) -> Bytes:
         return self.memory.snapshot().outstanding
@@ -89,6 +97,7 @@ async def build(
     signed: bool = True,
     total: Bytes = gib(32),
     kv_pool: Bytes = gib(8),
+    policy: ManagerPolicy | None = None,
 ) -> Harness:
     raw = manifest if manifest is not None else manifests.valid_bytes()
     signer = Signer.generate()
@@ -137,7 +146,7 @@ async def build(
         factory,
         clock,
         metrics,
-        policy=ManagerPolicy(),
+        policy=policy if policy is not None else ManagerPolicy(),
     )
     await manager.start()
     return Harness(
@@ -150,6 +159,7 @@ async def build(
         digest=digest,
         runner=scripted,
         built=built,
+        signer=signer,
     )
 
 
@@ -862,3 +872,155 @@ def test_an_unbounded_manager_policy_is_refused(ttl: Millis, deadline: Millis) -
 
 async def _never_called(digest: ModelDigest) -> ModelRunner:
     raise AssertionError(f"no runner should be built for {digest}")
+
+
+@pytest.mark.asyncio
+async def test_max_llm_residents_is_enforced(tmp_path: Path) -> None:
+    # First, build a harness with our FIRST_MANIFEST which is an LLM.
+    harness = await build(tmp_path)
+
+    # Enable the first model
+    first_enable = await harness.manager.enable(harness.digest)
+    assert isinstance(first_enable, Ok)
+
+    # Build a second model
+    raw_second = manifests.valid_bytes().replace(b"name: shinrai-genius", b"name: shinrai-second")
+    signer = harness.signer
+    directory = tmp_path / "second"
+    directory.mkdir(parents=True, exist_ok=True)
+    (directory / "model.yaml").write_bytes(raw_second)
+    (directory / "model.yaml.minisig").write_bytes(signer.sign(raw_second))
+
+    # Rescan registry
+    await harness.registry.scan()
+    second_digest = compute_digest(raw_second)
+
+    # Attempt to enable the second LLM
+    second_enable = await harness.manager.enable(second_digest)
+
+    assert isinstance(second_enable, Err)
+    assert second_enable.error.failure is EnableFailure.CAPACITY_EXCEEDED
+    assert second_enable.error.code == "max_llm_residents_exceeded"
+
+
+# -- S3-M1: the residency policy, wired ------------------------------------------------------
+
+
+async def _until_parked(clock: FakeClock, expected: int) -> None:
+    """Yield until the eviction loop has reached its `sleep`, or give up.
+
+    `asyncio.create_task` schedules; it does not run. Asserting the sleeper count immediately
+    after `start()` tests the scheduler, not the manager.
+    """
+    for _ in range(100):
+        if clock.sleepers >= expected:
+            return
+        await asyncio.sleep(0)
+
+
+@pytest.mark.asyncio
+async def test_the_eviction_loop_is_off_unless_the_policy_enables_it(tmp_path: Path) -> None:
+    """**The regression that hung the suite rather than failing it.**
+
+    The loop parks a waiter on the clock for as long as the manager lives. A `FakeClock` test
+    that synchronises on `clock.sleepers` cannot tell that waiter from the one it is waiting
+    for, so `test_draining_past_its_deadline_reports_what_it_abandoned` saw its barrier pass
+    before `drain` had slept, advanced into the void, and waited forever.
+
+    Asserting the sleeper count directly, because "the suite does not hang" is not a
+    regression test — it is a symptom nobody can attribute later.
+    """
+    harness = await build(tmp_path)
+
+    assert harness.clock.sleepers == 0
+
+
+@pytest.mark.asyncio
+async def test_enabling_the_loop_parks_exactly_one_waiter(tmp_path: Path) -> None:
+    harness = await build(tmp_path, policy=ManagerPolicy(eviction_enabled=True))
+    await _until_parked(harness.clock, 1)
+
+    assert harness.clock.sleepers == 1
+
+
+@pytest.mark.asyncio
+async def test_a_cold_model_is_evicted_once_it_goes_idle(tmp_path: Path) -> None:
+    """The tier the manifest declares finally decides something.
+
+    `policy.tier` has been parsed and unread since Phase 1 — Arch Rev §2.3 names it as one of
+    the declared-but-unconsumed fields, and §7 as the policy that *"is not yet written"*.
+    """
+    manifest = manifests.valid_bytes().replace(b"tier: pinned", b"tier: cold")
+    manifest = manifest.replace(b"idle_timeout_s: 0", b"idle_timeout_s: 60")
+    harness = await build(
+        tmp_path,
+        manifest=manifest,
+        policy=ManagerPolicy(eviction_enabled=True, eviction_tick_ms=Millis(1_000)),
+    )
+    assert isinstance(await harness.manager.enable(harness.digest), Ok)
+    assert harness.residency.record(harness.digest).state is ResidencyState.READY
+    await _until_parked(harness.clock, 1)
+
+    harness.clock.advance(Millis(1_000))
+    for _ in range(200):
+        await asyncio.sleep(0)
+        if harness.residency.record(harness.digest).state is ResidencyState.ABSENT:
+            break
+
+    assert harness.residency.record(harness.digest).state is ResidencyState.ABSENT
+    assert harness.outstanding() == 0, "eviction must return the weights reservation"
+
+
+@pytest.mark.asyncio
+async def test_a_pinned_model_survives_every_eviction_tick(tmp_path: Path) -> None:
+    """`PINNED` is the genius, and a ~15 GB cold reload is not a cost a request can absorb."""
+    harness = await build(
+        tmp_path,
+        policy=ManagerPolicy(eviction_enabled=True, eviction_tick_ms=Millis(1_000)),
+    )
+    assert isinstance(await harness.manager.enable(harness.digest), Ok)
+
+    await _until_parked(harness.clock, 1)
+    for _ in range(5):
+        harness.clock.advance(Millis(1_000))
+        for _ in range(20):
+            await asyncio.sleep(0)
+
+    assert harness.residency.record(harness.digest).state is ResidencyState.READY
+
+
+@pytest.mark.asyncio
+async def test_warmup_runs_before_the_model_is_published(tmp_path: Path) -> None:
+    """`health.warmup_prompts` gets its first reader.
+
+    Its own docstring stated the consequence of leaving it unread: *"Zero is legal and means
+    the first real request pays for graph capture."* Non-zero meant the same thing until now.
+    """
+    manifest = manifests.valid_bytes().replace(b"warmup_prompts: 3", b"warmup_prompts: 2")
+    harness = await build(tmp_path, manifest=manifest)
+
+    assert isinstance(await harness.manager.enable(harness.digest), Ok)
+
+    assert harness.runner.executions is not None
+    assert len(harness.runner.executions) == 2
+    assert all(req.kind is ExecuteKind.GENERATE for req in harness.runner.executions)
+
+
+@pytest.mark.asyncio
+async def test_a_warmup_failure_does_not_refuse_a_model_that_loaded(tmp_path: Path) -> None:
+    """Fail-soft, and the asymmetry is the point.
+
+    A model that loaded, reconciled and passed every gate is serviceable. A warm-up that errors
+    is a lost optimisation, not grounds to refuse a model the operator asked for.
+    """
+    runner = ScriptedRunner(digest=compute_digest(manifests.valid_bytes()), actual_bytes=gib(14))
+    harness = await build(tmp_path, runner=runner)
+
+    async def _boom(_req: object, _ctx: object) -> object:
+        raise RuntimeError("warmup exploded")
+        yield  # pragma: no cover — makes this an async generator
+
+    runner.execute = _boom  # type: ignore[method-assign]
+
+    assert isinstance(await harness.manager.enable(harness.digest), Ok)
+    assert harness.residency.record(harness.digest).state is ResidencyState.READY

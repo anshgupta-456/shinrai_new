@@ -335,23 +335,30 @@ class InflightTracker:
     still executing.
     """
 
-    def __init__(self, metrics: MetricsSink) -> None:
+    def __init__(self, metrics: MetricsSink, clock: Clock) -> None:
         self._counts: dict[ModelDigest, int] = {}
         self._metrics = metrics
+        self._clock = clock
         self._idle: dict[ModelDigest, asyncio.Event] = {}
+        self._last_idle_ns: dict[ModelDigest, Nanos] = {}
 
     def enter(self, digest: ModelDigest) -> None:
         self._counts[digest] = self._counts.get(digest, 0) + 1
         self._metrics.gauge(INFLIGHT, {"digest": digest}).set(self._counts[digest])
+        self._last_idle_ns.pop(digest, None)
 
     def leave(self, digest: ModelDigest) -> None:
         remaining = max(0, self._counts.get(digest, 0) - 1)
         self._counts[digest] = remaining
         self._metrics.gauge(INFLIGHT, {"digest": digest}).set(remaining)
         if remaining == 0:
+            self._last_idle_ns[digest] = self._clock.now_ns()
             event = self._idle.get(digest)
             if event is not None:
                 event.set()
+
+    def last_idle_ns(self, digest: ModelDigest) -> Nanos | None:
+        return self._last_idle_ns.get(digest)
 
     def count(self, digest: ModelDigest) -> int:
         return self._counts.get(digest, 0)
@@ -374,6 +381,7 @@ class InflightTracker:
     def reset(self, digest: ModelDigest) -> None:
         self._counts.pop(digest, None)
         self._idle.pop(digest, None)
+        self._last_idle_ns.pop(digest, None)
         self._metrics.gauge(INFLIGHT, {"digest": digest}).set(0)
 
 

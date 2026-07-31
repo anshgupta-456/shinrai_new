@@ -38,6 +38,7 @@ from spark.common.result import Err, Ok, Outcome
 from spark.common.units import Bytes, Tokens
 from spark.interfaces.plugin import ManifestError
 from spark.interfaces.runner import ABI_VERSION, DeclaredCapabilities, Feature, Modality
+from spark.memory.cost import CostModelKind
 
 API_VERSION: Final = "shinrai.model/v1"
 KIND: Final = "ModelPlugin"
@@ -178,6 +179,12 @@ class Metadata(_Section):
 
     producer: str = Field(min_length=1, max_length=256)
 
+    family: str | None = Field(default=None, min_length=1, max_length=128)
+    """Groups artifacts for eval-gating and human reporting. **Never read on a decision
+    path** — Arch Rev §8.1 C3 is explicit about this, and an architecture test enforces it.
+    Optional because not every manifest author can classify an artifact into a family, and
+    refusing such a manifest would gate deployment on a label."""
+
 
 class Runtime(_Section):
     runner: RunnerKind
@@ -188,6 +195,12 @@ class Runtime(_Section):
     compute: tuple[str, ...] = ()
     """Compute capabilities such as ``sm_121``. Free-form because the vocabulary belongs to
     the hardware vendor, and an enum here would refuse next year's card."""
+
+    tokenizer: str | None = Field(default=None, min_length=1, max_length=256)
+    """The tokenizer the server loads for this model. Present so the desktop-side context
+    budgeting can tokenize the same way the server does — Arch Rev §8.1 C3. Optional
+    because the runtime does not consume it; the desktop client does, and a manifest
+    used only server-side has no reason to carry one."""
 
     _dedupe = field_validator("arch", "compute")(_unique)
 
@@ -257,6 +270,9 @@ class ISWA(_Section):
         return self.local_head_dim if self.local_head_dim is not None else self.head_dim
 
 
+type PositiveFloat = Annotated[float, Field(gt=0.0, strict=True)]
+
+
 class Resources(_Section):
     quantization: str = Field(min_length=1, max_length=64)
     weight_bytes: Count
@@ -275,6 +291,34 @@ class Resources(_Section):
     activation_high_water_bytes: Count
     iswa: ISWA | None = None
 
+    cost_model: CostModelKind | None = None
+    """Which arithmetic prices this model. ``None`` means the attention default.
+
+    ⚠ **Not among the four additive fields Arch Rev §8.1 approves — see OAD-7.** The argument
+    for it: the alternative is inferring the cost model from `runner_kind` or from the declared
+    modalities, and an inference is a branch on a manifest value, which §8.2 forbids outright.
+    A field resolved by **registry lookup** is the same mechanism `runner_kind` already uses.
+    Approving it is cheaper than the branch it prevents, but it is a documentation decision and
+    it has not been made.
+
+    Optional, and the default is the conservative one: a model that should have been priced as
+    a batch is over-reserved rather than under-reserved. Every manifest written before this
+    field existed keeps its exact pricing."""
+
+    kv_element_bytes: PositiveFloat | None = None
+    """Bytes per KV element, needed for the §8.3 geometry cross-check — Arch Rev §8.1 C1.
+    A rational rather than an integer because quantized KV packs sub-byte: q4_0 is 0.5625,
+    q8_0 with q4_0 averages 1.625 per element. Optional because the cross-check itself is
+    blocked on OAD-3, and requiring the field before its only consumer exists would refuse
+    every existing manifest.
+
+    **§8.3 cross-check: NOT IMPLEMENTED — blocked on OAD-3.** As specified, the rule
+    ``n_kv_heads * head_dim * kv_element_bytes * 2 * global_layers`` ≟
+    ``kv_bytes_per_token`` would refuse the shipped, hardware-verified manifest (the
+    prediction is 8320 vs 13440 measured — a factor-of-1.615 discrepancy that has not
+    been explained). The cross-check must not be implemented until OAD-3 is formally
+    resolved. See spark-runtime-phase3-design.md Appendix E, OAD-3."""
+
 
 class Policy(_Section):
     tier: ResidencyTier
@@ -285,6 +329,14 @@ class Policy(_Section):
 
     max_concurrent_sequences: Count
     max_context_per_session: Count
+
+    max_batch_width: Count | None = None
+    """The MoE latency lever — Arch Rev §8.1 C4. Caps the number of requests the engine
+    dispatches in a single forward pass. Constrained ``≤ max_concurrent_sequences`` in
+    :class:`ModelManifest`: dispatching more shapes than there are slots to hold them is
+    not a configuration, it is an over-commit. Optional, because a model that does not
+    declare it imposes no batch-width constraint and S3-M4 treats its absence as "use
+    ``max_concurrent_sequences``"."""
 
     forbidden_flags: tuple[str, ...] = ()
     """Enforced at load. ``--swa-full`` on an iSWA model silently promotes every local layer
@@ -437,6 +489,17 @@ class ModelManifest(_Section):
                 "idle_timeout_s=0 means never evict, which only a pinned model may claim",
                 code=ManifestCode.INCONSISTENT,
                 path="policy.idle_timeout_s",
+            )
+        if (
+            self.policy.max_batch_width is not None
+            and self.policy.max_batch_width > self.policy.max_concurrent_sequences
+        ):
+            raise _RefusalError(
+                f"max_batch_width ({self.policy.max_batch_width}) exceeds "
+                f"max_concurrent_sequences ({self.policy.max_concurrent_sequences}); "
+                f"dispatching more shapes than there are slots is an over-commit",
+                code=ManifestCode.INCONSISTENT,
+                path="policy.max_batch_width",
             )
 
 

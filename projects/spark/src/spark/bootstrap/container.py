@@ -25,9 +25,9 @@ from spark.common.units import Bytes, Millis, Tokens
 from spark.config.settings import EngineLaunch, EngineMode, IdentityMode, Settings
 from spark.gateway.app import SparkDependencies, create_app
 from spark.gateway.middleware.identity import (
-    FailClosedIdentityProvider,
     FakeIdentityProvider,
     IdentityProvider,
+    MutualTlsIdentityProvider,
     TokenIdentityProvider,
 )
 from spark.health.registry import HealthRegistry
@@ -332,7 +332,13 @@ def build_runtime(settings: Settings) -> SparkRuntime:  # noqa: PLR0915 — the 
         runners=runner_factory,
         clock=clock,
         metrics=metrics,
-        policy=ManagerPolicy(kv_pool_bytes=Bytes(settings.memory.kv_pool_bytes)),
+        policy=ManagerPolicy(
+            kv_pool_bytes=Bytes(settings.memory.kv_pool_bytes),
+            max_llm_residents=settings.models.max_llm_residents,
+            max_non_llm_residents=settings.models.max_non_llm_residents,
+            eviction_tick_ms=Millis(settings.models.eviction_tick_ms),
+            eviction_enabled=settings.models.eviction_enabled,
+        ),
     )
     health_registry.register(model_manager)
 
@@ -395,7 +401,12 @@ def build_runtime(settings: Settings) -> SparkRuntime:  # noqa: PLR0915 — the 
         tokens = _load_tokens(token_path)
         identity_provider = TokenIdentityProvider(tokens)
     else:
-        identity_provider = FailClosedIdentityProvider()
+        # mTLS ships in S3-M5. Before it, this branch constructed a provider that raised at
+        # boot, so the production profile exited 78 and had done since Phase 1 — documented in
+        # docker-compose.yml as "the design working, not a defect", which it was, for two phases.
+        ca_file = settings.security.client_ca_file
+        assert ca_file is not None  # noqa: S101 — SecuritySettings refuses mutual_tls without it
+        identity_provider = MutualTlsIdentityProvider(ca_file)
 
     # --- 7. Gateway Dependencies & Application ---
     deps = SparkDependencies(

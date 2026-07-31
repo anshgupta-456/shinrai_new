@@ -20,7 +20,8 @@ from spark.config.loader import (
     resolve_environment,
 )
 from spark.config.profiles import Environment
-from spark.config.settings import IdentityMode, LogFormat
+from spark.config.settings import IdentityMode, LogFormat, ModelSettings
+from spark.models.manager import ManagerPolicy
 
 # --- precedence ------------------------------------------------------------
 
@@ -289,3 +290,23 @@ def test_an_override_conflicting_with_a_scalar_is_refused() -> None:
 
 def test_resolve_environment_is_case_insensitive() -> None:
     assert resolve_environment({}, "PRODUCTION") is Environment.PRODUCTION
+
+
+def test_eviction_is_on_in_the_deployment_default_and_off_in_the_managers_own() -> None:
+    """**Two defaults that disagree on purpose — stated here so it is an arrangement, not drift.**
+
+    `ManagerPolicy.eviction_enabled` defaults **off** so that constructing one directly, which
+    only tests do, reproduces Phase 2 behaviour exactly: the loop parks a waiter on the clock
+    for the manager's whole life, and a `FakeClock` test synchronising on `clock.sleepers`
+    cannot distinguish it from the waiter it is waiting for.
+
+    `ModelSettings.eviction_enabled` defaults **on**, because a deployment that never evicts a
+    `WARM` model holds its weights forever. `bootstrap.container` carries the settings value to
+    the manager, so the deployment path is the one that governs.
+
+    The architecture revision's own complaint about `base.toml` was two machines described by
+    one budget with nobody noticing. This is the same shape of hazard, which is why it gets an
+    assertion rather than a comment.
+    """
+    assert ModelSettings(registry_root=Path("/models")).eviction_enabled is True
+    assert ManagerPolicy().eviction_enabled is False

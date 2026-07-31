@@ -77,12 +77,20 @@ class ScriptedRunner:
     text: str = "phase-1-stub"
     loads: int = 0
     releases: list[SessionId] | None = None
+    executions: list[ExecuteRequest] | None = None
+    """Every request this runner was asked to execute, in order.
+
+    Recorded rather than counted so a test can assert *what* was executed, not merely how
+    often. Warm-up is the first consumer: `health.warmup_prompts` is a promise about work done
+    before a user arrives, and a counter alone cannot distinguish that from work done for one."""
 
     def __post_init__(self) -> None:
         if self.description is None:
             self.description = describe_as(self.digest)
         if self.releases is None:
             self.releases = []
+        if self.executions is None:
+            self.executions = []
 
     def reported(self) -> RunnerDescription:
         assert self.description is not None
@@ -106,7 +114,8 @@ class ScriptedRunner:
 
     async def execute(self, req: ExecuteRequest, ctx: RequestContext) -> AsyncIterator[Chunk]:
         del ctx
-        del req
+        assert self.executions is not None
+        self.executions.append(req)
         yield Chunk(sequence=0, text=self.text, tokens=Tokens(1), finish=FinishReason.STOP)
 
     async def release(self, session: SessionId) -> ReleaseReceipt:

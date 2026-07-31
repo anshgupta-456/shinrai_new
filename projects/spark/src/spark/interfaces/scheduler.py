@@ -181,6 +181,33 @@ class DispatchBudget:
     max_prefill_tokens: Tokens
     max_cost: Cost
 
+    max_batch_width: int | None = None
+    """The MoE latency lever, from ``policy.max_batch_width`` — Arch Rev **C4**.
+
+    Optional, because a model that declares no width has no knee to stay below and a default
+    would be a guess about a property of somebody else's artefact.
+
+    ⚠ **A latency control, not a throughput one, and the distinction is the finding.** GPU OS
+    §1.4 measured an MoE model at roughly 2.2 GB/step at batch 1 and about 15 GB/step once the
+    expert union closes near batch 32. Widening the batch past that point buys aggregate
+    throughput and costs every individual stream its time-to-token — so a scheduler maximising
+    admitted work will walk straight through the knee and report success while every user waits
+    longer.
+
+    Before this field ``DispatchBudget`` was global, which C4 names: *"`max_concurrent_sequences`
+    is declared and unconsumed; `DispatchBudget` is global."*"""
+
+    def admits(self, current_batch_width: int) -> bool:
+        """Whether another sequence may join the batch.
+
+        Refused rather than clamped. Clamping would silently serve a narrower batch than the
+        caller asked for and leave nothing to observe; a refusal is a decision the queue can
+        act on and the metrics can count.
+        """
+        if self.max_batch_width is None:
+            return True
+        return current_batch_width < self.max_batch_width
+
 
 @dataclass(frozen=True, slots=True)
 class RoutingError:

@@ -69,6 +69,7 @@ class EnableFailure(StrEnum):
     QUARANTINED = "quarantined"
     ALREADY_RESIDENT = "already_resident"
     SHUTTING_DOWN = "shutting_down"
+    CAPACITY_EXCEEDED = "capacity_exceeded"
 
 
 @dataclass(frozen=True, slots=True)
