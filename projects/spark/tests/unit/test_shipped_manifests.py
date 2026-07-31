@@ -129,6 +129,47 @@ def test_the_genius_carries_the_kv_terms_admission_prices_with() -> None:
     assert int(manifest.kv_seq_const_bytes) == 125_829_120
 
 
+# `gemma4.block_count`, read from the GGUF header 2026-07-31. Not a number this repository may
+# choose: it is a property of the artefact.
+_ARTEFACT_BLOCK_COUNT = 30
+
+
+def test_the_genius_layer_counts_sum_to_the_artefacts_block_count() -> None:
+    """**The check that would have caught a 62-layer manifest describing a 30-layer model.**
+
+    This block claimed `global_layers: 10` + `local_layers: 52` against an artefact with
+    `block_count = 30` — more than twice the layers the file is loading. Nothing consumed the
+    fields, so nothing complained, and the block's own docstring says it exists to distinguish a
+    transcription error from a genuinely different model. It could not do that while nothing
+    compared it to anything.
+
+    The sum is the one property of this block that is both checkable here and true regardless of
+    how the schema later grows to express asymmetric local/global geometry.
+    """
+    iswa = unwrap(_parse(GENIUS)).resources.iswa
+    assert iswa is not None, "the genius declares `attention: iswa` and must carry the block"
+
+    total = int(iswa.global_layers) + int(iswa.local_layers)
+    assert total == _ARTEFACT_BLOCK_COUNT, (
+        f"the manifest describes {total} layers against the artefact's {_ARTEFACT_BLOCK_COUNT}. "
+        "Either this is a different model or the geometry was transcribed from one."
+    )
+
+
+def test_the_genius_layer_split_matches_the_sliding_window_pattern() -> None:
+    """`sliding_window_pattern` is `[T,T,T,T,T,F]` repeated five times across all 30 layers — five
+    sliding for every global one — and `head_count_kv` agrees with it position for position. So the
+    split is 25 local to 5 global, and the ratio is the artefact's, not a rounding choice.
+    """
+    iswa = unwrap(_parse(GENIUS)).resources.iswa
+    assert iswa is not None
+
+    assert int(iswa.local_layers) == 5 * int(iswa.global_layers), (
+        "the GGUF's sliding_window_pattern is period-6 with one non-sliding layer per period; a "
+        "split that is not 5:1 does not describe this artefact"
+    )
+
+
 # The H200 phase-2 sweep, 2026-07-31: `-c 65536` with `-np` swept, per-process device bytes from
 # `nvidia-smi --query-compute-apps`. Only np >= 4 is listed. np=1 and np=2 carry an extra 44 MiB
 # and 12.6 MiB of low-end allocator slack — the same effect phase 1 showed at c=4096/8192 — so
