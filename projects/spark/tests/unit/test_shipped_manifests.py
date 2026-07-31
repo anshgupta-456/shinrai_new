@@ -118,47 +118,59 @@ def test_the_genius_carries_the_kv_terms_admission_prices_with() -> None:
     Weighed on the H200 2026-07-31 by `scripts/measure_kv_coefficients.sh` at `-np 1` under the
     production KV quantization, fitting `used(c) = weights + C + g·c` over c ≥ 16384.
 
-    The anchors they replaced — 21_760 and 115_964_416 — were solved on paper and wrong in
-    OPPOSITE directions, which is why the error survived: `g` 62 % high, `C` 7× low. Keeping the
-    old numbers in this docstring is the point of the test. They did not cancel evenly, and at the
-    shape this manifest actually deploys (4 × 32768) they priced 3.316 GB against a measured
-    4.945 GB — an admission under-charge of 1.63 GB.
+    The anchors they replaced — 21_760 and 115_964_416 — were solved on paper and wrong in SHAPE:
+    `g` 62 % high, `C` 8 % low, and no process floor at all. Keeping the old numbers in this
+    docstring is the point of the test. The net error flips sign with session mix — the solved pair
+    over-prices 4 x 32768 by 0.43 GB and under-prices 20 x 2048 by 0.48 GB — so a single-shape
+    spot-check would have shown one and hidden the other.
     """
     manifest = unwrap(_parse(GENIUS))
     assert int(manifest.kv_bytes_per_token) == 13_440
-    assert int(manifest.kv_seq_const_bytes) == 795_921_376
+    assert int(manifest.kv_seq_const_bytes) == 125_829_120
 
 
-def test_the_genius_kv_terms_price_the_deployed_shape_above_the_solved_anchors() -> None:
-    """The regression that matters, stated as a budget rather than as two literals.
+# The H200 phase-2 sweep, 2026-07-31: `-c 65536` with `-np` swept, per-process device bytes from
+# `nvidia-smi --query-compute-apps`. Only np >= 4 is listed. np=1 and np=2 carry an extra 44 MiB
+# and 12.6 MiB of low-end allocator slack — the same effect phase 1 showed at c=4096/8192 — so
+# they are not exact and pinning them would pin the allocator rather than the model.
+_MEASURED_WEIGHT_BYTES = 14_618_145_824
+_MEASURED_PROCESS_FLOOR_BYTES = 626_052_064
+_PHASE_2_POINTS = ((65_536, 4, 16_628_318_208), (65_536, 8, 17_131_634_688))
 
-    A future edit could restore either coefficient alone and still pass the test above by
-    editing it to match. This one pins the consequence: whatever the terms are, the manifest's
-    own `max_concurrent_sequences × max_context_per_session` must not price below what the
-    solved anchors did, because that is the direction an out-of-memory kill comes from.
+
+def test_the_genius_kv_terms_reconstruct_the_device_measurement_exactly() -> None:
+    """**The test the two literals above cannot be quietly edited past.**
+
+    Asserting two constants only proves someone typed two constants; the same edit that breaks
+    them can fix the assertion. This reconstructs real readings instead: weights + process floor +
+    what the cost model prices for that exact slot geometry must equal what the card reported, to
+    the byte. It fails on a wrong coefficient, a wrong floor, and on `admit_estimate` regressing to
+    charge the constant once in total rather than once per sequence — which is the specific bug the
+    two-term model exists to prevent and which no single-sequence test can see.
+
+    Exactness is the assertion, not a tolerance. Two independent slot counts landing on the same
+    floor to the byte is what earns that; a tolerance here would silently re-admit the error the
+    solved anchors carried.
     """
     manifest = unwrap(_parse(GENIUS))
-    policy = manifest.policy
-    sequences = (Tokens(int(policy.max_context_per_session)),) * int(
-        policy.max_concurrent_sequences
+    spec = KVTerms(
+        kv_bytes_per_token=manifest.kv_bytes_per_token,
+        kv_seq_const_bytes=manifest.kv_seq_const_bytes,
     )
+    cost = TwoTermKVCostModel()
 
-    measured = int(
-        TwoTermKVCostModel().admit_estimate(
-            KVTerms(
-                kv_bytes_per_token=manifest.kv_bytes_per_token,
-                kv_seq_const_bytes=manifest.kv_seq_const_bytes,
-            ),
-            sequences,
+    for n_ctx, slots, device_bytes in _PHASE_2_POINTS:
+        # `-c` is the TOTAL across slots, so each sequence gets n_ctx // slots. Reading it as
+        # per-sequence is the documented way to misread this measurement by 4x.
+        sequences = (Tokens(n_ctx // slots),) * slots
+        priced = int(cost.admit_estimate(spec, sequences))
+        total = _MEASURED_WEIGHT_BYTES + _MEASURED_PROCESS_FLOOR_BYTES + priced
+
+        assert total == device_bytes, (
+            f"at -c {n_ctx} -np {slots} the manifest reconstructs {total} bytes against a measured "
+            f"{device_bytes} ({total - device_bytes:+d}). The terms, the floor, or the cost model "
+            "no longer describe the artefact."
         )
-    )
-    solved = int(TwoTermKVCostModel().admit_estimate(KVTerms.anchor(), sequences))
-
-    assert measured > solved, (
-        f"the deployed shape now prices {measured} bytes against the solved anchors' {solved}; "
-        "a manifest edit that drops below the anchor is admitting work against memory the "
-        "device does not have"
-    )
 
 
 def test_the_genius_is_pinned_and_therefore_never_idles_out() -> None:

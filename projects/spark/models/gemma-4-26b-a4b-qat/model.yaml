@@ -104,23 +104,50 @@ resources:
   # floor that the larger contexts absorb. It decays to zero by 16k, so the two-term model is the
   # right shape here; it is not curvature.
   #
-  # ⚠ THESE REPLACE SOLVED ANCHORS THAT WERE WRONG IN OPPOSITE DIRECTIONS, and the cancellation is
-  # why nothing caught them: g was 62 % HIGH (21760) and C was 7× LOW (115964416). They did not
-  # cancel evenly. At this manifest's own production shape — 4 sequences × 32768 — the solved pair
-  # prices 3.316 GB against a measured 4.945 GB. It under-charged admission by 1.63 GB, which is
-  # the direction that kills the box.
+  # ⚠ THESE REPLACE SOLVED ANCHORS THAT WERE WRONG IN SHAPE, WHICH IS WHY NOTHING CAUGHT THEM.
+  # g was 62 % HIGH (21760 vs 13440) and C was 8 % low (115964416 vs 125829120), and the solved
+  # pair omitted the process floor entirely. The net error therefore FLIPS SIGN with session mix,
+  # which is the worst possible failure shape for a number nobody re-derives — total against the
+  # measured terms plus the floor below:
   #
-  # ⚠ C IS AN UPPER BOUND ON THE PER-SEQUENCE TERM, not a clean measurement of it. `-np 1` cannot
-  # separate the two things inside the intercept: the local layers' per-sequence SWA windows (which
-  # `admit_estimate` is right to charge once per sequence) and the once-per-PROCESS floor — CUDA
-  # context, cuBLAS workspace, llama.cpp compute buffers — which it is not. On paper the SWA part is
-  # 52 × 8 × 128 × 1024 × 1.625 ≈ 84.5 MiB, so roughly 675 MiB of this 759 MiB is process floor
-  # being charged per sequence. That over-charges at -np 4 by about 2 GB: pessimistic, therefore
-  # safe, but the wrong SHAPE for exactly the many-small-sessions case the two-term model exists to
-  # price correctly. Split it with the `-np` sweep in `scripts/measure_kv_coefficients.sh` (phase 2)
-  # and move the process floor to the engine's reserve — there is no manifest field for it today.
+  #     4 × 32768 (this manifest's own shape)   solved 3.316 GB   real 2.891 GB   +0.425 over
+  #     1 × 131072                              solved 2.968 GB   real 2.513 GB   +0.455 over
+  #     20 × 2048                               solved 3.211 GB   real 3.693 GB   −0.483 UNDER
+  #
+  # Over-charging long sessions looks like a capacity shortfall nobody can explain; under-charging
+  # many short ones is an over-commit, and short sessions are the ones the product creates most of.
+  # A single-shape spot-check would have shown one and hidden the other.
+  #
+  # [MEASURED] The phase-1 intercept was NOT the per-sequence term. `-np 1` cannot separate the two
+  # unlike things inside it: the local layers' SWA windows, which `admit_estimate` is right to
+  # charge once per sequence, and the once-per-PROCESS floor — CUDA context, cuBLAS workspace,
+  # llama.cpp compute buffers — which it is not. Phase 2 separates them by holding `-c 65536` and
+  # sweeping `-np` over 1/2/4/8, so the linear term is constant by construction and whatever still
+  # moves with slot count is the genuine per-sequence cost:
+  #
+  #     np=1  16294871040      np=2  16389242880      np=4  16628318208      np=8  17131634688
+  #
+  #     C_seq = 125829120 B (120.000 MiB/sequence, from np 4→8)
+  #     floor = used − weights − g·c − C_seq·np = 626052064 B at BOTH np=4 and np=8, to the byte
+  #
+  # THE LINE IS NOT FLAT, so the two-term model is the right shape for this engine. And the two
+  # sweeps reconcile exactly: floor(np=1) 670092256 + C_seq 125829120 = 795921376, byte-identical
+  # to the phase-1 intercept measured on a different day from a different sweep. Independently, the
+  # GGUF geometry predicts the SWA windows at 25 layers × 8 kv heads × 256 × 1.625 = 83200 B/token
+  # over a 1536-token window (1024 + one ubatch) = 121.88 MiB against the 120.00 measured. Three
+  # unrelated routes to the same number.
+  #
+  # np=1 and np=2 need 44 MiB and 12.6 MiB more floor than np≥4 — the same small low-end allocator
+  # effect phase 1 showed at c=4096/8192, and it decays the same way.
+  #
+  # ⚠ THE 626052064 B FLOOR IS NOT IN THIS MANIFEST AND MUST NOT BE. It is once per process, and
+  # every field here is charged per sequence or per token. It belongs in the engine's
+  # `SPARK_ENGINE_RESERVE_BYTES`, which must cover at least 670092256 B (the np=1 worst case) for
+  # this model ON TOP of whatever else the reserve is sized for. A reserve that does not is an
+  # over-commit of exactly that much, and `activation_high_water_bytes` below is declared but read
+  # by nothing, so it will not catch it.
   kv_bytes_per_token: 13440
-  kv_seq_const_bytes: 795921376
+  kv_seq_const_bytes: 125829120
   # [ARCH] Interleaved sliding-window attention. `--swa-full` is forbidden below for exactly
   # this reason.
   attention: iswa
@@ -131,16 +158,45 @@ resources:
     # distinguish a mistyped KV coefficient from a different model — which is why the schema
     # refuses `attention: iswa` without this block.
     #
-    # ⚠ AND THE 2026-07-31 MEASUREMENT SAYS AT LEAST ONE OF THEM IS WRONG. Under -ctk q8_0
-    # (34 B/32 elem) and -ctv q4_0 (18 B/32 elem) an element-position costs 1.625 B, so the
-    # numbers below predict a linear term of 10 × 8 × 128 × 1.625 = 16640 B/token. The device
-    # measured 13440 — 19 % lower, from two independent segments that each landed on it exactly,
-    # far outside the ±64 B/token that nvidia-smi's 1 MiB granularity allows. That implies about
-    # 8.08 global-layer-equivalents, which is not an integer under any of these five values, so
-    # the discrepancy is not a simple miscount of `global_layers`. Read the geometry off the
-    # artefact before trusting this block:
-    #   llama-server -m <gguf> --verbose 2>&1 | grep -E "n_head_kv|n_embd_head|n_layer|n_swa"
-    # The coefficients above stand regardless — they were weighed, not derived from these.
+    # 🔴 ALL FIVE VALUES BELOW ARE WRONG, AND THE SCHEMA CANNOT EXPRESS THE RIGHT ONES.
+    #
+    # Read off the artefact 2026-07-31 (`uvx --from gguf gguf-dump --no-tensors <gguf>` — note the
+    # server log is useless for this: at verbosity 3 this llama.cpp build prints no metadata block
+    # at all, only `n_slots` / `n_ctx_slot` / `model loaded`):
+    #
+    #     gemma4.block_count                   = 30          (this file says 10 + 52 = 62)
+    #     gemma4.attention.head_count          = 16
+    #     gemma4.attention.head_count_kv       = [8,8,8,8,8,2,…]   PER-LAYER ARRAY, not a scalar
+    #     gemma4.attention.key_length          = 512        (this file says head_dim 128)
+    #     gemma4.attention.value_length        = 512
+    #     gemma4.attention.key_length_swa      = 256        SWA layers use a SMALLER head dim
+    #     gemma4.attention.value_length_swa    = 256
+    #     gemma4.attention.sliding_window      = 1024       ✅ the one field here that is correct
+    #     gemma4.attention.sliding_window_pattern = [T,T,T,T,T,F,…]
+    #     gemma4.expert_count = 128, expert_used_count = 8
+    #
+    # So this is a 30-layer model whose local and global layers differ in BOTH kv-head count (8 vs
+    # 2) and head dimension (256 vs 512) — not the uniform 62-layer, 8-head, 128-dim model this
+    # block describes. `n_kv_heads` and `head_dim` are scalars in the schema and cannot represent a
+    # per-layer array or an asymmetric local/global split; correcting this block properly is a
+    # schema change, not an edit. Left at the wrong values deliberately rather than replaced with
+    # different wrong values — nothing reads them today, and a plausible-looking scalar would be
+    # harder to catch than an obviously stale one.
+    #
+    # ⚠ VALUES PENDING: `global_layers` / `local_layers` need the FULL 30-element arrays, not the
+    # 6-element head gguf-dump prints. The visible prefix reads as period-6 (5 sliding : 1 global →
+    # 25 local, 5 global), but that has not been confirmed across all 30 and this file does not
+    # record inferences as facts.
+    #
+    # WHAT THE CORRECTED GEOMETRY DOES AND DOES NOT EXPLAIN. It explains `kv_seq_const_bytes`
+    # almost exactly: 25 SWA layers × 8 × 256 × 1.625 over a 1536-token window = 121.88 MiB against
+    # 120.00 measured. It does NOT explain `kv_bytes_per_token`: 5 global layers × 2 × 512 × 1.625
+    # predicts 8320 B/token against 13440 measured, a factor of 1.615. The old geometry predicted
+    # 16640, so the measurement sits between the two and matches neither — there is an allocation
+    # in the unified cache this arithmetic does not model. OPEN, and worth closing before anyone
+    # tries to compute a KV coefficient for the next model on paper instead of weighing it.
+    #
+    # The coefficients above stand regardless. They were weighed, not derived from this block.
     global_layers: 10
     local_layers: 52
     n_kv_heads: 8
