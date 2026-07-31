@@ -17,6 +17,7 @@ from spark.common.clock import SystemClock
 from spark.common.ids import ModelDigest, SessionId
 from spark.common.units import Bytes, Tokens
 from spark.interfaces.runner import (
+    ABI_VERSION,
     Modality,
     ReleaseReceipt,
     RunnerDescription,
@@ -41,7 +42,7 @@ class DummyKVSpec:
 
 def _make_subject(build_fn: Callable[[], Awaitable[_ModelRunner]]) -> Subject:
     desc = RunnerDescription(
-        abi_version=1,
+        abi_version=ABI_VERSION,
         digest=ModelDigest("0" * 64),
         runner_kind="test",
         modalities=frozenset({Modality.TEXT}),
@@ -60,7 +61,7 @@ def _make_subject(build_fn: Callable[[], Awaitable[_ModelRunner]]) -> Subject:
 
 def _make_null_runner() -> NullRunner:
     desc = RunnerDescription(
-        abi_version=1,
+        abi_version=ABI_VERSION,
         digest=ModelDigest("0" * 64),
         runner_kind="test",
         modalities=frozenset({Modality.TEXT}),

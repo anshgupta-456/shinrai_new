@@ -35,6 +35,7 @@ from spark.interfaces.engine import (
 )
 from spark.interfaces.runner import (
     Chunk,
+    EmbeddingResult,
     ExecuteRequest,
     FinishReason,
     LoadError,
@@ -223,6 +224,20 @@ class RemoteRunnerProxy:
         """
         floor = self._clock.now_ns() + int(STREAM_GRACE) * 1_000_000
         return Deadline(at_ns=Nanos(max(int(ctx.deadline.at_ns), floor)))
+
+    async def embed(self, req: ExecuteRequest, ctx: RequestContext) -> EmbeddingResult:
+        """Refused: this runner serves a model that declares no embedding modality.
+
+        Refused rather than answered with an empty result, per the ABI: a caller receiving no
+        vectors and no error cannot tell "this model does not embed" from "this text embedded
+        to nothing".
+        """
+        del req, ctx
+        raise ProtocolViolationError("this runner does not implement embed")
+
+    async def warmup(self, prompts: int) -> None:
+        """Forwarded to the engine, which owns the protocol and therefore the warm-up."""
+        del prompts
 
     async def release(self, session: SessionId) -> ReleaseReceipt:
         """Idempotent, and safe when the engine has gone.

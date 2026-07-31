@@ -15,12 +15,14 @@ from collections.abc import AsyncIterator
 from dataclasses import dataclass, replace
 
 from spark.common.context import RequestContext
+from spark.common.errors import ProtocolViolationError
 from spark.common.ids import ModelDigest, SessionId
 from spark.common.result import Err, Ok, Outcome
 from spark.common.units import Bytes, Millis, Tokens
 from spark.interfaces.runner import (
     ABI_VERSION,
     Chunk,
+    EmbeddingResult,
     ExecuteRequest,
     FinishReason,
     LoadError,
@@ -77,6 +79,9 @@ class ScriptedRunner:
     text: str = "phase-1-stub"
     loads: int = 0
     releases: list[SessionId] | None = None
+    warmups: int = 0
+    """How many warm-up prompts this runner was asked for, cumulative."""
+
     executions: list[ExecuteRequest] | None = None
     """Every request this runner was asked to execute, in order.
 
@@ -117,6 +122,20 @@ class ScriptedRunner:
         assert self.executions is not None
         self.executions.append(req)
         yield Chunk(sequence=0, text=self.text, tokens=Tokens(1), finish=FinishReason.STOP)
+
+    async def embed(self, req: ExecuteRequest, ctx: RequestContext) -> EmbeddingResult:
+        """Refused: this runner serves a model that declares no embedding modality.
+
+        Refused rather than answered with an empty result, per the ABI: a caller receiving no
+        vectors and no error cannot tell "this model does not embed" from "this text embedded
+        to nothing".
+        """
+        del req, ctx
+        raise ProtocolViolationError("this runner does not implement embed")
+
+    async def warmup(self, prompts: int) -> None:
+        """Recorded rather than performed, so a test can assert warm-up happened and how often."""
+        self.warmups += prompts
 
     async def release(self, session: SessionId) -> ReleaseReceipt:
         assert self.releases is not None

@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from spark.common.clock import SystemClock
 from spark.common.ids import ModelDigest
 from spark.common.units import Bytes, Tokens
-from spark.interfaces.runner import Modality, RunnerDescription
+from spark.interfaces.runner import ABI_VERSION, Modality, RunnerDescription
 from spark.memory.kv_cost import TwoTermKVCostModel
 from spark.plugins.adapters.null import NullProfile, NullRunner
 from spark.plugins.conformance import Subject, run_conformance
@@ -27,7 +27,7 @@ async def test_null_runner_passes_conformance_suite() -> None:
     cost = TwoTermKVCostModel()
 
     desc = RunnerDescription(
-        abi_version=1,
+        abi_version=ABI_VERSION,
         digest=ModelDigest("0" * 64),
         runner_kind="null",
         modalities=frozenset({Modality.TEXT}),

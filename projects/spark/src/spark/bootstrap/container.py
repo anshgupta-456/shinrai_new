@@ -22,7 +22,13 @@ from spark.common.errors import EngineCrashError
 from spark.common.ids import ComponentId, ModelAlias, ModelDigest, TenantId
 from spark.common.result import Err
 from spark.common.units import Bytes, Millis, Tokens
-from spark.config.settings import EngineLaunch, EngineMode, IdentityMode, Settings
+from spark.config.settings import (
+    EngineLaunch,
+    EngineMode,
+    IdentityMode,
+    PluginSourceKind,
+    Settings,
+)
 from spark.gateway.app import SparkDependencies, create_app
 from spark.gateway.middleware.identity import (
     FakeIdentityProvider,
@@ -39,6 +45,7 @@ from spark.interfaces.lifecycle import Component
 from spark.interfaces.memory import KVSpec
 from spark.interfaces.metrics import MetricsSink
 from spark.interfaces.model_manager import AliasTable, ModelRegistry
+from spark.interfaces.plugin import PluginSource
 from spark.interfaces.runner import DeclaredCapabilities
 from spark.interfaces.scheduler import Cost, DispatchBudget
 from spark.memory.budget import BudgetPolicy, InMemoryBudgetManager
@@ -49,6 +56,7 @@ from spark.models.manager import ManagerPolicy, ModelManager, RunnerFactory
 from spark.models.registry import FilesystemPluginSource, PluginRegistry
 from spark.models.residency import ResidencyMachine
 from spark.models.signing import AcceptUnsigned, RefuseUnsigned
+from spark.models.sources import OciPluginSource
 from spark.observability.decisions import StructlogDecisionLog
 from spark.observability.logging import get_logger
 from spark.observability.metrics import NullMetricsSink, PrometheusMetricsSink
@@ -309,7 +317,16 @@ def build_runtime(settings: Settings) -> SparkRuntime:  # noqa: PLR0915 — the 
     queues = BoundedQueuePolicy(depths=queue_depths, clock=clock)
 
     # --- 5. Models & Plugins ---
-    plugin_source = FilesystemPluginSource(settings.models.registry_root)
+    # Phase 1 §Q3 predicted this milestone as "a class and one line of `bootstrap/container.py`".
+    # It was a class and *this* line — plus one settings field, because the choice of source is
+    # a per-deployment decision and the composition root must be told, not infer. That is the
+    # abstraction holding: no other line in this file changed, and neither did the registry,
+    # the validator, the manifest schema or the ABI.
+    plugin_source: PluginSource = (
+        OciPluginSource(settings.models.registry_root)
+        if settings.models.source_kind is PluginSourceKind.OCI
+        else FilesystemPluginSource(settings.models.registry_root)
+    )
     verifier = (
         AcceptUnsigned(i_accept_unsigned_models=True)
         if not settings.models.require_signatures

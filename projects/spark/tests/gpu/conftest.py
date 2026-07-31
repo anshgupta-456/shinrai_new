@@ -16,7 +16,7 @@ from spark_engine.runner import EnginePolicy, EngineProfile, EngineRunner
 
 from spark.common.clock import Clock, SystemClock
 from spark.common.units import Bytes, Millis, Tokens
-from spark.interfaces.runner import Modality, RunnerDescription
+from spark.interfaces.runner import ABI_VERSION, Modality, RunnerDescription
 from spark.memory.budget import BudgetPolicy
 from spark.memory.kv_cost import KVTerms, TwoTermKVCostModel
 from spark.observability.metrics import NullMetricsSink
@@ -31,7 +31,7 @@ digest — the comparison was between two things neither of which was an identit
 WEIGHT_BYTES: Final = Bytes(4 * 1024**3)
 
 ENGINE_DESCRIPTION: Final = RunnerDescription(
-    abi_version=1,
+    abi_version=ABI_VERSION,
     digest=ENGINE_DIGEST,  # type: ignore[arg-type]  # a digest-shaped literal
     runner_kind="engine",
     # Non-empty. An empty modality set makes capability matching refuse every request, which

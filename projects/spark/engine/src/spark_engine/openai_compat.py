@@ -41,6 +41,7 @@ from spark.common.units import Bytes, Millis, Nanos, Tokens, to_millis
 from spark.interfaces.memory import KVCostModel, KVSpec
 from spark.interfaces.runner import (
     Chunk,
+    EmbeddingResult,
     ExecuteRequest,
     FinishReason,
     LoadError,
@@ -109,8 +110,14 @@ class CompletionStream(Protocol):
 class EngineTransport(Protocol):
     """The only surface that touches a process or a socket.
 
-    Deliberately three methods. Everything else a runner does is arithmetic and policy, and
-    lives in :class:`OpenAICompatRunner` where it can be tested on any machine.
+    Deliberately narrow. Everything else a runner does is arithmetic and policy, and lives in
+    :class:`OpenAICompatRunner` where it can be tested on any machine.
+
+    ``warmup`` is here rather than in the manager because **warming is protocol-specific**: a
+    generating engine warms by generating, an embedding engine by encoding. The manager used to
+    issue ``ExecuteKind.GENERATE`` for every model, which is knowledge a generic component
+    should not hold and which would have sent a generate request to an embedding engine the
+    first time one existed.
     """
 
     async def start(self, argv: tuple[str, ...]) -> Bytes:
@@ -121,6 +128,14 @@ class EngineTransport(Protocol):
         reconciliation compare a number against itself.
 
         Raises to refuse the load; the runner maps that to a ``LoadError``.
+        """
+        ...
+
+    async def warmup(self, prompts: int) -> None:
+        """Exercise the engine ``prompts`` times before it takes traffic.
+
+        MUST NOT raise: warm-up is an optimisation, and a model that loaded and reconciled is
+        serviceable whether or not it warmed.
         """
         ...
 
@@ -332,6 +347,20 @@ class OpenAICompatRunner:
         # there is nothing left to generate, and reporting LENGTH would tell a client it was
         # truncated when it was not.
         yield _final(index, FinishReason.STOP)
+
+    async def embed(self, req: ExecuteRequest, ctx: RequestContext) -> EmbeddingResult:
+        """Refused: this runner drives a completion endpoint, which does not embed.
+
+        Refused rather than answered with an empty result, per the ABI: a caller receiving no
+        vectors and no error cannot tell "this model does not embed" from "this text embedded
+        to nothing".
+        """
+        del req, ctx
+        raise ProtocolViolationError("this runner serves completions, not embeddings")
+
+    async def warmup(self, prompts: int) -> None:
+        """Delegated to the transport, which owns the protocol and therefore the warm-up."""
+        await self._transport.warmup(prompts)
 
     async def release(self, session: SessionId) -> ReleaseReceipt:
         """Idempotent, and safe for a session never seen.

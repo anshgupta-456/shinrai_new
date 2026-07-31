@@ -21,12 +21,36 @@ from spark.common.ids import LeaseId, ModelDigest, SessionId
 from spark.common.result import Outcome
 from spark.common.units import Bytes, Millis, Tokens
 
-ABI_VERSION: Final = 1
-"""Bumped only for a breaking change to the five methods below.
+ABI_VERSION: Final = 2
+"""Bumped for a breaking change to the runner method set.
 
 A runner declaring a different version is refused at load rather than probed for
 compatibility: a partially-compatible runner fails on some inputs, which is worse than
 one that fails on all of them.
+
+## v1 → v2, and why the Phase 3 design was wrong to promise otherwise
+
+The Phase 3 design asserted that *"no ABI version bump is required by any milestone in this
+phase"*, reasoning that ``ExecuteKind.EMBED`` and ``Modality.EMBEDDING`` were already frozen
+vocabulary. That reasoning was incomplete: it checked what a caller could *ask for* and never
+checked what a runner could *return*. :class:`Chunk` carries ``text``, and an embedding is a
+vector — there was no field for the answer.
+
+The claim was disproved by implementation review at S3-M7 and is corrected here rather than
+worked around. Two additive methods:
+
+* :meth:`ModelRunner.embed` — because an embedding result is **not** a streamed text increment
+  and encoding one into ``Chunk.text`` would put a float array in the field the redaction layer
+  treats as tenant text.
+* :meth:`ModelRunner.warmup` — because ``ModelManager`` was hardcoding ``ExecuteKind.GENERATE``
+  to warm every model, which is protocol-specific knowledge in a generic component.
+
+**``Chunk``, ``execute`` and GENERATE semantics are unchanged.** The bump exists because the
+*method set* grew, which is a breaking change for an implementation, not because anything a
+generating runner already did now behaves differently.
+
+Backward compatible for artefacts: ``Runtime.min_abi`` refuses a manifest requiring *more* than
+this build implements, so every manifest written against v1 remains admissible under v2.
 """
 
 
@@ -254,6 +278,42 @@ class Chunk:
 
 
 @dataclass(frozen=True, slots=True)
+class Embedding:
+    """One embedding vector. **Deliberately not a** :class:`Chunk`.
+
+    An embedding is not a streamed increment of anything: it is produced once, whole, and has
+    no partial state a caller could render. Reusing ``Chunk`` would have meant carrying a float
+    array in ``text`` — the field documented as streamed text and treated by the redaction layer
+    as tenant content — while ``tokens`` and ``finish`` described nothing.
+
+    ``index`` rather than ``sequence`` because there is no sequence: it is the position of this
+    input in the request's batch, and it exists so a caller can reassemble results without
+    relying on arrival order.
+    """
+
+    index: int
+    vector: tuple[float, ...]
+    tokens: Tokens
+    """What the input cost to encode. Charged the same way prompt tokens are, so one accounting
+    path covers both kinds rather than embeddings being invisible to the ledger."""
+
+
+@dataclass(frozen=True, slots=True)
+class EmbeddingResult:
+    """Everything an ``EMBED`` execution returns.
+
+    A whole result rather than an iterator, because there is nothing to stream: the vectors do
+    not exist until the forward pass completes, so an ``AsyncIterator`` would promise
+    incrementality the model cannot provide.
+    """
+
+    embeddings: tuple[Embedding, ...]
+    dimensions: int
+    """Asserted against the manifest at load, so a model that quietly changed dimension is
+    caught before a caller stores vectors that will never match the ones beside them."""
+
+
+@dataclass(frozen=True, slots=True)
 class ReleaseReceipt:
     """The audit record that a sequence's memory actually went away."""
 
@@ -303,6 +363,32 @@ class ModelRunner(Protocol):
         the stream without first awaiting a coroutine that has already started work.
         Conformance tests the cancellation bound explicitly, because a runner that
         checks cancellation only between requests holds KV for a client that has gone.
+        """
+
+    async def embed(self, req: ExecuteRequest, ctx: RequestContext) -> EmbeddingResult:
+        """Encode ``req.prompt``. **Additive in ABI v2; GENERATE is unaffected.**
+
+        Separate from :meth:`execute` rather than a second shape it may return, because widening
+        ``execute``'s return type would force every existing caller to narrow — which is exactly
+        the alteration to GENERATE semantics this evolution was required to avoid.
+
+        A runner whose model does not declare an embedding modality MUST refuse rather than
+        return an empty result: a caller that receives no vectors and no error cannot tell
+        "this model does not embed" from "this text embedded to nothing".
+        """
+
+    async def warmup(self, prompts: int) -> None:
+        """Pay first-request costs before a user does. **Additive in ABI v2.**
+
+        Owned by the runner — and below it the transport — because warming is protocol-specific:
+        a generating engine warms by generating, an embedding engine by encoding. ``ModelManager``
+        previously issued ``ExecuteKind.GENERATE`` for every model, which is knowledge a generic
+        component should not have had and which would have sent a generate request to an
+        embedding engine the moment one existed.
+
+        MUST NOT raise. Warm-up is an optimisation; a model that loaded and reconciled is
+        serviceable whether or not it warmed, and a runner that failed the load has already
+        said so through :meth:`load`.
         """
 
     async def release(self, session: SessionId) -> ReleaseReceipt:

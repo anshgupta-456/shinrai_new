@@ -34,6 +34,7 @@ from spark.interfaces.engine import (
     FrameKind,
 )
 from spark.interfaces.runner import (
+    ABI_VERSION,
     ExecuteKind,
     ExecuteRequest,
     FinishReason,
@@ -51,7 +52,7 @@ DIGEST: Final = ModelDigest("sha256:" + "b" * 64)
 WEIGHT_BYTES: Final = Bytes(4096)
 
 DESCRIPTION: Final = RunnerDescription(
-    abi_version=1,
+    abi_version=ABI_VERSION,
     digest=DIGEST,
     runner_kind="null",
     modalities=frozenset({Modality.TEXT}),

@@ -38,6 +38,7 @@ from spark.common.units import Bytes, Millis, Nanos, Tokens, to_millis
 from spark.interfaces.memory import KVCostModel, KVSpec
 from spark.interfaces.runner import (
     Chunk,
+    EmbeddingResult,
     ExecuteRequest,
     FinishReason,
     LoadError,
@@ -240,6 +241,15 @@ class EngineRunner:
         # and the interrupt is checked first so a zero-budget cancelled request says cancelled.
         stop = self._interrupted(ctx)
         yield _final(index, stop if stop is not None else self._reason(budget))
+
+    async def embed(self, req: ExecuteRequest, ctx: RequestContext) -> EmbeddingResult:
+        """Refused: the simulator computes nothing, so it embeds nothing."""
+        del req, ctx
+        raise ProtocolViolationError("this runner does not implement embed")
+
+    async def warmup(self, prompts: int) -> None:
+        """Nothing to warm: the simulator has no first-request cost to pay."""
+        del prompts
 
     async def release(self, session: SessionId) -> ReleaseReceipt:
         """Idempotent, and safe for a session never seen.

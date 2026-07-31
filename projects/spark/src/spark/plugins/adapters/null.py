@@ -39,6 +39,7 @@ from spark.common.units import Bytes, Millis, Nanos, Tokens, to_millis
 from spark.interfaces.memory import KVCostModel, KVSpec
 from spark.interfaces.runner import (
     Chunk,
+    EmbeddingResult,
     ExecuteRequest,
     FinishReason,
     LoadError,
@@ -252,6 +253,20 @@ class NullRunner:
         # Reached only when the budget is zero: the caller allowed no output at all, and
         # the terminal chunk still has to exist.
         yield self._final(0, self._reason(budget))
+
+    async def embed(self, req: ExecuteRequest, ctx: RequestContext) -> EmbeddingResult:
+        """Refused: this runner serves a model that declares no embedding modality.
+
+        Refused rather than answered with an empty result, per the ABI: a caller receiving no
+        vectors and no error cannot tell "this model does not embed" from "this text embedded
+        to nothing".
+        """
+        del req, ctx
+        raise ProtocolViolationError("this runner does not implement embed")
+
+    async def warmup(self, prompts: int) -> None:
+        """Nothing to warm: this runner computes nothing, so there are no first-request costs."""
+        del prompts
 
     async def release(self, session: SessionId) -> ReleaseReceipt:
         """Idempotent, and safe for a session it has never seen.

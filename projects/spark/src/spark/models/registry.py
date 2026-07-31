@@ -39,6 +39,7 @@ from spark.interfaces.model_manager import DiscoveredPlugin
 from spark.interfaces.plugin import (
     ManifestError,
     PluginRef,
+    PluginSource,
     SignatureError,
     SourceError,
     SourceFailure,
@@ -178,7 +179,7 @@ class PluginRegistry:
 
     def __init__(
         self,
-        source: FilesystemPluginSource,
+        source: PluginSource,
         verifier: SignatureVerifier,
         metrics: MetricsSink,
         *,
@@ -239,7 +240,12 @@ class PluginRegistry:
         self._log.info(
             "registry_scanned",
             component=COMPONENT,
-            root=str(self._source.root),
+            # `source` because there is now more than one, and an operator reading a scan that
+            # found nothing needs to know which one looked. `root` is read defensively: it is a
+            # property of the sources that have a location, not of the protocol, and a registry
+            # client would have none — the log must not be the thing that constrains the seam.
+            source=type(self._source).__name__,
+            root=str(getattr(self._source, "root", "")),
             usable=len(entries),
             rejected=len(rejections),
         )

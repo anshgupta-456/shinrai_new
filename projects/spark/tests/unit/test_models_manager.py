@@ -26,7 +26,7 @@ from spark.common.units import Bytes, Millis, gib
 from spark.interfaces.health import ProbeKind, Status
 from spark.interfaces.memory import PoolId
 from spark.interfaces.model_manager import EnableFailure, ResidencyState
-from spark.interfaces.runner import ExecuteKind, LoadFailure, Modality, ModelRunner
+from spark.interfaces.runner import LoadFailure, Modality, ModelRunner
 from spark.memory.budget import BudgetPolicy, InMemoryBudgetManager
 from spark.models.aliases import InMemoryAliasTable
 from spark.models.manager import ManagerPolicy, ModelManager
@@ -1001,9 +1001,11 @@ async def test_warmup_runs_before_the_model_is_published(tmp_path: Path) -> None
 
     assert isinstance(await harness.manager.enable(harness.digest), Ok)
 
-    assert harness.runner.executions is not None
-    assert len(harness.runner.executions) == 2
-    assert all(req.kind is ExecuteKind.GENERATE for req in harness.runner.executions)
+    # The manager asks; it does not decide how. Asserting `warmups` rather than a fabricated
+    # GENERATE request is the point of the correction: the manager no longer knows that a model
+    # is warmed by generating, so there is no ExecuteKind here to assert on.
+    assert harness.runner.warmups == 2
+    assert harness.runner.executions == [], "the manager must not synthesise requests itself"
 
 
 @pytest.mark.asyncio
@@ -1016,11 +1018,10 @@ async def test_a_warmup_failure_does_not_refuse_a_model_that_loaded(tmp_path: Pa
     runner = ScriptedRunner(digest=compute_digest(manifests.valid_bytes()), actual_bytes=gib(14))
     harness = await build(tmp_path, runner=runner)
 
-    async def _boom(_req: object, _ctx: object) -> object:
+    async def _boom(_prompts: int) -> None:
         raise RuntimeError("warmup exploded")
-        yield  # pragma: no cover — makes this an async generator
 
-    runner.execute = _boom  # type: ignore[method-assign]
+    runner.warmup = _boom  # type: ignore[method-assign]
 
     assert isinstance(await harness.manager.enable(harness.digest), Ok)
     assert harness.residency.record(harness.digest).state is ResidencyState.READY

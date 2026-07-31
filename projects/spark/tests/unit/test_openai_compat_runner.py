@@ -30,6 +30,7 @@ from spark.common.ids import LeaseId, ModelDigest, RequestId, SessionId, TenantI
 from spark.common.result import Err, unwrap
 from spark.common.units import Bytes, Millis, Nanos, Tokens
 from spark.interfaces.runner import (
+    ABI_VERSION,
     ExecuteKind,
     ExecuteRequest,
     FinishReason,
@@ -50,7 +51,7 @@ conformance drift check compares a measurement against a declaration that agrees
 KV_CAPACITY: Final = Bytes(8 * 1024**3)
 
 DESCRIPTION: Final = RunnerDescription(
-    abi_version=1,
+    abi_version=ABI_VERSION,
     digest=DIGEST,
     runner_kind="llamacpp",
     modalities=frozenset({Modality.TEXT}),

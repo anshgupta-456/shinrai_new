@@ -129,7 +129,7 @@ every milestone below.
 
 | Frozen asset | What Phase 3 does with it | Regression detector |
 |---|---|---|
-| Runtime ABI (five methods) | **Consumes unchanged.** S3-M7/M8 give existing `ExecuteKind` members a producer | `ABI_VERSION`, 19 conformance checks |
+| Runtime ABI | **Consumed, then additively extended at v2** ([§9.1.1](#911-abi-v1--v2--the-evolution-and-its-bounds)). `Chunk`, `execute` and GENERATE semantics unchanged | `ABI_VERSION`, 19 conformance checks |
 | Process split | **Consumes.** New residents are engine-plane processes | Import-linter: `spark` ↛ `spark_engine` |
 | Manifest architecture | **Extends additively** with fields Arch Rev §8.1 already approves | `extra="forbid"`; parser round-trip |
 | Model Manager | **Consumes.** S3-M1 supplies the policy it asks; `enable`/`swap`/`drain` untouched | Existing manager tests |
@@ -341,12 +341,12 @@ in references and never renamed** — [Appendix C](#appendix-c--milestone-graph)
 |---|---|
 | **Objective** | A second `PluginSource` |
 | **Motivation** | Phase 1 §Q3: *"OCI pull becomes a second `PluginSource` implementation in Phase 5. … Phase 5 adds a class and changes one line of `bootstrap/container.py`."* Phase 2 §1276 repeats it. **This milestone finds out whether that estimate was true** — which is itself worth knowing about the abstraction |
-| **Design** | An `OciPluginSource` behind the existing protocol. The manifest schema and the five-method ABI are **identical under both sources**, per Phase 1 §Q3. Signature verification differs by source — cosign for OCI, minisign for filesystem — with **identical refusal semantics** (AP-3) |
+| **Design** | An `OciPluginSource` behind the existing protocol. The manifest schema and the ABI are **identical under both sources**, per Phase 1 §Q3. **Signature verification is not source-specific.** `PluginSource` supplies artefact bytes and *"interprets nothing"*; verification is performed by a separate `SignatureVerifier` abstraction that `PluginRegistry` holds as an independent collaborator. Verification is therefore **independent of the artefact source** — both are verified by the same verifier over the same bytes, so identical refusal semantics (AP-3) hold **by construction rather than by parallel implementation** |
 | **Affected modules** | **new** `spark/models/sources/oci.py` · `spark/bootstrap/container.py` (one line, per the estimate) |
 | **Dependencies** | S3-M2 |
 | **Implementation order** | Any time after S3-M2; fully parallel |
 | **Acceptance criteria** | The same manifest enables from a registry and from disk · an unsigned artefact is refused under production **from both** · `bootstrap/container.py` changes by approximately one line — **if it does not, record why**, because that is a finding about the abstraction |
-| **Tests required** | Unit: source resolution · unit: signature refusal per source · integration: identical enable path from both · architecture: import contracts unchanged |
+| **Tests required** | Unit: source resolution and layout parsing · **contract: both sources against one parameterised suite** · integration: identical enable path, identical digest and identical signature refusal from both · architecture: the registry depends on the protocol, and only the composition root names a concrete source |
 | **Completion gate** | Both sources green in the same test run |
 | **Risk** | **LOW** |
 
@@ -422,10 +422,62 @@ See [Appendix B](#appendix-b--dependency-graph) and [Appendix C](#appendix-c--mi
 `CompletionStream` · `EngineTransport` · `Frame` / `FrameKind` · `CancelToken` · `ExecuteKind` ·
 `Modality` · `Feature` · `RunnerKind`.
 
-!!! success "`ExecuteKind` and `Modality` are reused, not extended"
-    `EMBED`, `RERANK`, `TRANSCRIBE`, `OCR`, `Modality.EMBEDDING` and `Modality.RERANK` are **already
-    in the frozen vocabulary**. S3-M7 and S3-M8 give existing members a producer. **No ABI version
-    bump is required by any milestone in this phase.**
+!!! danger "CORRECTED — this section claimed no ABI evolution, and implementation disproved it"
+    **The original claim, struck:** *"`EMBED`, `RERANK`, `TRANSCRIBE`, `OCR`, `Modality.EMBEDDING`
+    and `Modality.RERANK` are already in the frozen vocabulary. S3-M7 and S3-M8 give existing
+    members a producer. No ABI version bump is required by any milestone in this phase."*
+
+    Half of that is still true. `ExecuteKind` and `Modality` **are** reused rather than extended,
+    and S3-M7 does give a frozen member its first producer.
+
+    **The conclusion drawn from it was wrong.** The claim was reached by checking what a caller
+    could *ask for* and never checking what a runner could *return*. `execute` yields
+    `AsyncIterator[Chunk]`, and `Chunk` carries `sequence`, `text`, `tokens` and `finish`. An
+    embedding is a float vector. **There was no field for the answer**, so a milestone that
+    "only gave an existing member a producer" could not actually produce anything.
+
+    Caught at the S3-M7 implementation review, before code was written. See
+    [Appendix F](#appendix-f--architecture-corrections) for the full record.
+
+### 9.1.1 ABI v1 → v2 — the evolution, and its bounds
+
+`ABI_VERSION` is **2**. Two additive methods and two additive types:
+
+| Addition | Why |
+|---|---|
+| `Embedding` · `EmbeddingResult` | An embedding result is not a streamed text increment |
+| `ModelRunner.embed()` | A separate method, not a widened `execute` return |
+| `ModelRunner.warmup()` · `EngineTransport.warmup()` | Warming is protocol-specific; the manager was hardcoding `ExecuteKind.GENERATE` |
+
+**Why `Chunk` remained unchanged.** Two alternatives were rejected. Adding an `embedding` field to
+`Chunk` would have put a vector in a type whose every other field describes streamed text —
+`tokens` and `finish` would describe nothing on an embedding chunk. Encoding the vector into
+`Chunk.text` would have put a float array in the field the redaction layer treats as tenant
+content, and left `tokens` meaningless. `Chunk` is the correct result type **for `GENERATE`**; the
+mistake was assuming it was the correct result type for everything.
+
+**Why `embed` is a new method rather than a widened return.** Changing `execute` to yield
+`Chunk | EmbeddingResult` would force every existing caller to narrow — which is precisely the
+alteration to GENERATE semantics this evolution had to avoid. A separate method leaves `execute`
+byte-for-byte as it was.
+
+**Why the version was incremented at all.** Nothing a generating runner already did behaves
+differently. But the *method set* grew, and a runner implementing only the previous five no longer
+conforms — which is a breaking change for an implementation. **AP-9** and Arch Rev **C5** both say
+so directly: *"adding a field to the ABI once real runners exist is an `ABI_VERSION` bump."* Real
+runners now exist. Not bumping would have left `describe().abi_version` reporting conformance to a
+contract the build no longer implements.
+
+**Why this stays backward compatible for existing manifests.** `Runtime.min_abi` refuses a manifest
+requiring **more** than the build implements — `min_abi > ABI_VERSION` is the refusal. A manifest
+declaring `min_abi: 1` is satisfied by a v2 build, so **every artefact written against v1 remains
+admissible unchanged.** The gate direction was verified before the constant was touched.
+
+!!! note "A pinned literal is not a version check"
+    Six test files pinned `abi_version=1` rather than referencing `ABI_VERSION`. None was a
+    deliberate negative case — all described a conformant runner — so a legitimate evolution
+    failed four conformance suites for a reason unrelated to conformance. They now track the
+    constant.
 
 ### 9.2 New
 
@@ -848,8 +900,28 @@ graph LR
 
 ## Appendix E — Documentation changes required in existing documents
 
-**No document has been modified.** Detail for C2/C3/C4/C5 is in the
-[documentation change proposal](spark-documentation-change-proposal-2026-07-31.md).
+**No *external* document has been modified.** Detail for C2/C3/C4/C5 is in the
+[documentation change proposal](spark-documentation-change-proposal-2026-07-31.md). Corrections to
+**this** document are applied in place and recorded in
+[Appendix F](#appendix-f--architecture-corrections).
+
+!!! danger "Struck from this appendix: the per-source signature-verification claim"
+    An earlier revision carried a row asserting that signature verification differs by artefact
+    source — cosign for OCI, minisign for filesystem. **That claim is withdrawn.** It described an
+    architecture this repository does not have and cannot have:
+
+    * `PluginSource` is specified as *"Enumerates candidates and hands back raw bytes. **Interprets
+      nothing.**"* A source cannot verify a signature.
+    * `PluginRegistry` takes its `SignatureVerifier` as a **separate collaborator**, constructed
+      independently of the source.
+    * Both sources are therefore verified by **the same verifier over the same bytes**.
+
+    A cosign verifier remains a legitimate future addition as a third `SignatureVerifier`
+    implementation alongside `RefuseUnsigned` and `AcceptUnsigned`. It would be selected **per
+    deployment, not per source**: a site configuring cosign would verify filesystem-delivered and
+    OCI-delivered artefacts with it alike. Phase 2 design §21's *"OCI plugin pull with cosign"*
+    names the signing convention an OCI artefact typically carries, not a source-specific
+    verification path.
 
 | # | Document | § | Change | Severity | OAD |
 |---|---|---|---|---|---|
@@ -866,6 +938,58 @@ graph LR
 | E-11 | GPU OS §20 · Stateless §9 · Desktop §29 | — | Whichever sequence-ownership ruling OAD-1 produces, annotate the other two | MEDIUM | OAD-1 |
 
 ---
+
+---
+
+## Appendix F — Architecture corrections
+
+Assumptions this document made that implementation disproved. Recorded rather than quietly edited,
+because **the pattern behind them matters more than either individual error**: each was a plausible
+statement taken from a higher-authority document and written into the design without being checked
+against the code that would have to implement it. Authority order tells you which document wins a
+conflict. It does not tell you a statement is implementable.
+
+Both were caught by implementation. One was caught before code was written; one after.
+
+### F-1 — "No ABI evolution is required"
+
+| | |
+|---|---|
+| **Design assumption** | §9.1: *"No ABI version bump is required by any milestone in this phase."* Reached because `ExecuteKind.EMBED` and `Modality.EMBEDDING` were already frozen vocabulary |
+| **Implementation finding** | The claim checked what a caller could **ask for** and never what a runner could **return**. `execute` yields `AsyncIterator[Chunk]`; `Chunk` carries `text`, and an embedding is a float vector. There was no field for the result, so a milestone that "only gives a frozen member a producer" could not produce anything |
+| **Correction** | `ABI_VERSION` → **2**. Additive: `Embedding`, `EmbeddingResult`, `ModelRunner.embed()`, `ModelRunner.warmup()`, `EngineTransport.warmup()`. `Chunk`, `execute` and GENERATE semantics unchanged |
+| **Impact** | Backward compatible for artefacts — `min_abi > ABI_VERSION` is the refusal direction, so every `min_abi: 1` manifest remains admissible. Six test files pinning `abi_version=1` as a literal were corrected to track the constant; none was a negative case |
+| **Rationale** | The alternatives were worse. An `embedding` field on `Chunk` puts a vector in a type whose other fields describe streamed text. Encoding into `Chunk.text` puts a float array in the field the redaction layer treats as tenant content. Widening `execute`'s return forces every caller to narrow — the alteration to GENERATE semantics the evolution existed to avoid. `Chunk` is the right result type **for GENERATE**; assuming it was right for everything was the error |
+| **Caught** | S3-M7 implementation review, **before code** |
+
+### F-2 — "Signature verification differs by source"
+
+| | |
+|---|---|
+| **Design assumption** | §S3-M10: *"Signature verification differs by source — cosign for OCI, minisign for filesystem — with identical refusal semantics."* |
+| **Implementation finding** | Architecturally impossible. `PluginSource` *"interprets nothing"* and `PluginRegistry` holds its `SignatureVerifier` as a separate collaborator, so a source cannot verify anything. Both sources are verified by the same verifier over the same bytes |
+| **Correction** | §S3-M10 Design and Tests rows rewritten; the claim struck from Appendix E with the implemented architecture stated in its place |
+| **Impact** | **None on code — the implementation was always correct.** The documentation described something else. Refusal semantics are not merely *identical* across sources; they are the same code, and nothing had to be written to make that true |
+| **Rationale** | Left uncorrected, an engineer implementing a cosign verifier would read this and build verification *into* the OCI source — putting it inside a component specified to interpret nothing, and doing so with a design document as justification. A real architectural regression authorised by a stale sentence |
+| **Caught** | S3-M10 implementation, **after code** |
+
+### F-3 — Related corrections recorded elsewhere
+
+Not ABI or source concerns, listed so the register is complete:
+
+| Item | Finding | Where recorded |
+|---|---|---|
+| **S3-M11 exit gate** | The design took `disk_writes_outside_tmpfs_total == 0` from GPU OS §20 P11. `hostguard/auditor.py` **rejects that metric by name**: *"a metric that cannot be honest is worse than one that is narrow."* It ships `privacy_writable_persistent_mounts` | [Progress §4.2](spark-phase3-progress.md) |
+| **S3-M11 scope** | `ZeroPersistenceAuditor` already exists from Phase 1/2. Traceability rows T-29/T-30/T-31 say *"runtime not"* — incorrect | [Progress §4.1](spark-phase3-progress.md) |
+| **S3-M6 shape** | The design called for a new `CostModel` protocol above `KVCostModel`. `KVCostModel` *is* already that protocol; what was missing was a way for a manifest to select one. Implemented as a registry, not a second interface | [Progress §2](spark-phase3-progress.md) |
+| **Warm-up ownership** | `ModelManager` hardcoded `ExecuteKind.GENERATE` for every model — protocol knowledge in a generic component, invisible while one kind existed | F-1 correction; ruled with it |
+
+!!! warning "The reusable lesson"
+    Four of the five entries above are the same failure: a statement was carried from a document
+    into a design without opening the module that would implement it. The architecture tests in
+    this repository catch model-specific logic; **nothing catches an unimplementable design
+    sentence except trying to implement it.** Where a design makes a claim about what the code
+    can do, the cheapest verification is to go and read the code.
 
 ## Related
 

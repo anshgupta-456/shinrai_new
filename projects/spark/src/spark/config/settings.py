@@ -235,8 +235,26 @@ class SchedulerSettings(_Frozen):
         return self
 
 
+class PluginSourceKind(StrEnum):
+    """The plugin sources this build knows.
+
+    Closed, like every other vocabulary that decides what gets loaded: an unrecognised source
+    must be a refusal at configuration time, not a silent fallback to whichever one happened to
+    be the default."""
+
+    FILESYSTEM = "filesystem"
+    OCI = "oci"
+
+
 class ModelSettings(_Frozen):
     registry_root: Path
+
+    source_kind: PluginSourceKind = PluginSourceKind.FILESYSTEM
+    """Where manifests come from. The schema and the ABI are identical under every source.
+
+    Defaults to the filesystem, which is the Phase 1 answer and the one every existing
+    deployment already uses. An OCI layout is how an artifact reaches an air-gapped site, so
+    the choice is per-deployment rather than per-build."""
     require_signatures: bool = True
     max_manifest_bytes: PositiveInt = 64 * 1024
     """A manifest large enough to be a denial-of-service is refused unread."""

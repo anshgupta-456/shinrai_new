@@ -33,13 +33,12 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any, Final
 
-from spark.common.cancel import CancelToken
 from spark.common.clock import Clock
-from spark.common.context import Deadline, RequestContext, WorkloadClass
+from spark.common.context import Deadline, WorkloadClass
 from spark.common.errors import ConfigurationError
-from spark.common.ids import ComponentId, ModelAlias, ModelDigest, RequestId, SessionId, TenantId
+from spark.common.ids import ComponentId, ModelAlias, ModelDigest, TenantId
 from spark.common.result import Err, Ok, Outcome
-from spark.common.units import Bytes, Millis, Nanos, Tokens
+from spark.common.units import Bytes, Millis
 from spark.health import probes
 from spark.interfaces.health import Probe, ProbeKind
 from spark.interfaces.memory import (
@@ -57,13 +56,7 @@ from spark.interfaces.model_manager import (
     ResidencyState,
     RunnerHandle,
 )
-from spark.interfaces.runner import (
-    ExecuteKind,
-    ExecuteRequest,
-    LoadProfile,
-    LoadResult,
-    ModelRunner,
-)
+from spark.interfaces.runner import LoadProfile, LoadResult, ModelRunner
 from spark.models.aliases import InMemoryAliasTable
 from spark.models.manifest import ModelManifest
 from spark.models.reconcile import Finding, ReconcilePolicy, digest_disagreement, reconcile
@@ -88,10 +81,6 @@ PROCESS_FLOOR_BYTES: Final = 626_052_064
 ENABLES: Final = metric_name("plugins", "enables_total")
 LOAD_SECONDS: Final = metric_name("plugins", "load_seconds")
 DRAINS: Final = metric_name("plugins", "drains_total")
-
-_WARMUP_PROMPT: Final = "warmup"
-"""Content-free by construction. A warm-up prompt crosses the same boundary a user's does,
-and a realistic one would put invented user text into a path that is never meant to carry any."""
 
 _LOAD_BUCKETS: Final = (1.0, 5.0, 15.0, 30.0, 60.0, 120.0, 300.0)
 """Seconds. Reaches five minutes because loading a 15 GB model from a cold page cache is
@@ -636,58 +625,37 @@ class ModelManager:
     async def _warmup(
         self, digest: ModelDigest, manifest: ModelManifest, runner: ModelRunner
     ) -> None:
-        """Pay the first-request costs before a user does. Closes `health.warmup_prompts`.
+        """Ask the runner to warm itself. Closes `health.warmup_prompts`.
 
-        The field has been parsed and unread since Phase 1 — one of the *"declared control with
-        no consumer"* defects Arch Rev §15 names — and its own docstring states the consequence
-        of leaving it so: *"Zero is legal and means the first real request pays for graph
-        capture."* Non-zero meant the same thing, which is the part that was wrong.
+        **The manager does not know how to warm a model, and must not.** The first version of
+        this method built an ``ExecuteKind.GENERATE`` request for every model — protocol-specific
+        knowledge in a generic component, which was invisible while one kind existed and would
+        have sent a generate request to an embedding engine the moment one did. Warming belongs
+        to the transport, which owns the protocol: a generating engine warms by generating, an
+        embedding engine by encoding.
 
-        **Runs before `READY`, deliberately.** Warming after the transition would let traffic
-        arrive during the warm-up it exists to precede.
+        Still called from here, and still before `READY`, because *whether* to warm and *how
+        many* are policy the manifest states and the manager enforces. Only the *how* moved.
 
-        **Fail-soft, and that asymmetry is the point.** A model that loaded, reconciled and
-        passed every gate is serviceable; a warm-up that errors is a lost optimisation, not a
-        reason to refuse a model the operator asked for. The failure is logged rather than
-        swallowed, so a runner that cannot warm is visible instead of merely slow.
+        Fail-soft. A model that loaded, reconciled and passed every gate is serviceable; a
+        warm-up that errored is a lost optimisation, not grounds to refuse a model the operator
+        asked for. Logged rather than swallowed, so a runner that cannot warm is visible instead
+        of merely slow.
         """
         prompts = int(manifest.health.warmup_prompts)
         if prompts <= 0:
             return
-
-        request = ExecuteRequest(
-            kind=ExecuteKind.GENERATE,
-            model=digest,
-            session=SessionId(f"warmup-{digest}"),
-            prompt=_WARMUP_PROMPT,
-            est_prompt_tokens=Tokens(len(_WARMUP_PROMPT.split())),
-            max_output_tokens=Tokens(1),
-        )
-        for index in range(prompts):
-            ctx = RequestContext(
-                request_id=RequestId(f"warmup-{digest}-{index}"),
-                tenant=_WEIGHTS_TENANT,
-                session=request.session,
-                workload=WorkloadClass.MAINTENANCE,
-                deadline=Deadline.after(self._clock, self._policy.load_deadline),
-                received_at_ns=Nanos(self._clock.now_ns()),
-                cancel=CancelToken(),
-                attempt=0,
+        try:
+            await runner.warmup(prompts)
+        except Exception as exc:
+            self._log.warning(
+                "warmup_failed",
+                component=COMPONENT,
+                digest=str(digest),
+                requested=prompts,
+                error=str(exc),
             )
-            try:
-                async for _ in runner.execute(request, ctx):
-                    pass
-            except Exception as exc:
-                self._log.warning(
-                    "warmup_failed",
-                    component=COMPONENT,
-                    digest=str(digest),
-                    completed=index,
-                    requested=prompts,
-                    error=str(exc),
-                )
-                return
-
+            return
         self._log.info("model_warmed", component=COMPONENT, digest=str(digest), prompts=prompts)
 
     def _resident_counts(self) -> tuple[int, int]:

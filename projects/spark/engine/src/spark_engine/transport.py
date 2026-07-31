@@ -113,6 +113,11 @@ def model_path_from_argv(argv: tuple[str, ...]) -> Path:
     raise ConfigurationError("engine argv names no model path (-m / --model): nothing to measure")
 
 
+_WARMUP_PROMPT: Final = "warmup"
+"""Content-free by construction. A warm-up prompt crosses the same boundary a user's does, and
+a realistic one would put invented user text on a path that is never meant to carry any."""
+
+
 def measure_weights(path: Path) -> Bytes:
     """The artefact's size on disk, as a stand-in for resident weights.
 
@@ -275,6 +280,28 @@ class SubprocessTransport:
         if process is None or process.returncode is not None:
             return None
         return process.pid
+
+    async def warmup(self, prompts: int) -> None:
+        """Generate ``prompts`` times, discarding the output.
+
+        This transport drives a **generating** engine, so it warms by generating — which is the
+        whole reason warm-up moved here from `ModelManager`. The manager cannot know that; an
+        embedding transport warms by encoding, and neither should have to be special-cased above.
+
+        Never raises. Warm-up buys latency, not correctness: a model that loaded and reconciled
+        is serviceable whether or not it warmed, and a warm-up failure that refused the load
+        would trade a real capability for an optimisation.
+        """
+        for _ in range(max(0, prompts)):
+            stream = self.complete(_WARMUP_PROMPT, Tokens(1))
+            try:
+                async for _completion in stream:
+                    break
+            except Exception as exc:
+                self._log.warning("warmup_failed", component=COMPONENT, error=str(exc))
+                return
+            finally:
+                await stream.aclose()
 
     async def start(self, argv: tuple[str, ...]) -> Bytes:
         """Spawn, wait for readiness, and measure. Cleans up after itself on any failure."""

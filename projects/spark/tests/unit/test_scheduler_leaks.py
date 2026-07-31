@@ -35,6 +35,7 @@ from spark.common.result import Ok, is_ok
 from spark.common.units import Bytes, Millis, Nanos, Tokens
 from spark.interfaces.memory import PoolId, ReservationRequest
 from spark.interfaces.runner import (
+    ABI_VERSION,
     ExecuteKind,
     ExecuteRequest,
     LoadProfile,
@@ -78,7 +79,7 @@ async def _harness(*, chunks: int = 4) -> _Harness:
         NullMetricsSink(),
     )
     description = RunnerDescription(
-        abi_version=1,
+        abi_version=ABI_VERSION,
         digest=DIGEST,  # type: ignore[arg-type]  # a digest-shaped literal
         runner_kind="null",
         modalities=frozenset({Modality.TEXT}),
