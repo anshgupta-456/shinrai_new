@@ -11,9 +11,9 @@ last_updated: 2026-07-31
 |---|---|
 | Baseline | **Frozen at S3-M1 · S3-M2 · S3-M3 · S3-M4 · S3-M5 · S3-M6 · S3-M10** |
 | Gates | 897 CPU passed · Phase 2 GPU 7/7 · `mypy` clean (108) · `ruff` 0 · format clean (199) · **10/10** import-linter |
-| Decisions open | **4** — OAD-3 · OAD-6 · OAD-7 · OAD-9 |
+| Decisions open | **1** — OAD-3. ~~OAD-6~~ ~~OAD-7~~ ~~OAD-9~~ ruled 2026-08-01 |
 | Documentation errors | **1** — the per-source signature-verification claim |
-| Status | **Recommendations only. Nothing is ruled here** |
+| Status | **Superseded in part.** OAD-6, OAD-7 and OAD-9 were ruled and implemented on 2026-08-01; OAD-3 and the Appendix E correction remain open. Roadmap revised in [§7](#7-updated-implementation-roadmap) |
 
 !!! danger "This document recommends. It does not decide"
     Two of the four decisions (OAD-7, OAD-9) propose amendments to
@@ -613,20 +613,57 @@ and OAD-9 required before S3-M12 can choose its third kind.
 
 ## 7. Updated implementation roadmap
 
-| Order | Item | Type | Prerequisite |
-|---|---|---|---|
-| 1 | **Rule OAD-6** | Decision | — |
-| 2 | **Rule OAD-7 + OAD-9** together | §8.1 amendment | — |
-| 3 | Stage embedding weights on the H200 | Operations | — |
-| 4 | Apply D-1 … D-12 | Documentation | Rulings above |
-| 5 | **S3-M7** — `EMBED` | Code + hardware | 1, 2, 3 |
-| 6 | **S3-M8** — `RERANK` | Code + hardware | 5, separate work |
-| 7 | **S3-M11** — rescoped sidecar + CI | Code | D-9 |
-| 8 | **S3-M9** — hot-swap | Hardware proof | 5 |
-| 9 | **S3-M12** — metrics + exit gate | Code + hardware | all, OAD-9 |
+!!! success "Revised 2026-08-01 — the original bottleneck has cleared"
+    OAD-6, OAD-7 and OAD-9 were ruled and implemented. **S3-M7 is hardware-validated on the H200
+    with `bge-m3` (11/11 GPU gates, including the five Phase 2 generation gates)**, and S3-M10 is
+    complete. Eight of twelve milestones are done.
 
-Items 1–4 need no GPU and no code. **Items 1 and 2 are the whole bottleneck**, and item 3 can
-proceed in parallel with them.
+### 7.1 Done
+
+| Item | Evidence |
+|---|---|
+| OAD-6, OAD-7, OAD-9 ruled | Implemented as `resources.cost_model`, `policy.residency_class` |
+| **S3-M7** — `EMBED` | 11/11 GPU on H200; 45 tests. **Except the conformance profile** |
+| **S3-M10** — OCI `PluginSource` | 45 tests; the §Q3 estimate held once the registry seam was fixed |
+| ABI v1 → v2 | Additive; `Chunk` and GENERATE semantics unchanged |
+| Dispatch registry | Scheduler resolves by lookup; no kind branch |
+
+### 7.2 Next — in order
+
+| # | Item | Type | Blocked by | Ready? |
+|---|---|---|---|---|
+| **1** | **S3-M7 conformance profile** | Code | — | **Yes — start here** |
+| 2 | Rule **S3-M8's two questions** ([§7.3](#73-s3-m8-needs-two-rulings-before-code)) | Architecture | — | Awaiting review |
+| 3 | Ratify §8.1: `cost_model`, `residency_class`, `RunnerKind.EMBEDDINGS` | Documentation | — | Awaiting review |
+| 4 | Rule **OAD-3** and apply D-1 … D-12 | Documentation | — | Awaiting review |
+| 5 | **S3-M11** — rescoped sidecar + CI | Code | D-9 | Yes, independent |
+| 6 | **S3-M8** — `RERANK` | Code + hardware | 2, then `bge-reranker-v2-m3` | No |
+| 7 | **S3-M9** — hot-swap | Hardware proof | — | Yes |
+| 8 | **S3-M12** — metrics + exit gate | Code + hardware | all | No |
+
+**Item 1 is the only thing needing neither a ruling nor hardware**, and it is the last piece of a
+milestone otherwise finished. Items 2–4 are review, not work. Items 5 and 7 can run in parallel.
+
+### 7.3 S3-M8 needs two rulings before code
+
+**Do not stage `bge-reranker-v2-m3` yet — the weights are not the blocker.** A reranker is a
+cross-encoder, and two things follow that S3-M7's pattern does not cover:
+
+| Question | Why it is a ruling |
+|---|---|
+| **What does `RERANK` return?** | A cross-encoder produces *scores*, not vectors. `EmbeddingResult` cannot carry them, so this needs a third result type and a third additive ABI method — the evolution ABI v2 established, but a decision |
+| **How does a query reach the runner with its passages?** | `ExecuteRequest.prompt` is one string. S3-M7 made one request = one text and let the scheduler batch; rerank cannot, because the query and its passages must arrive **together** to be scored against each other |
+
+Both are the shape of blocker S3-M7 hit three times — `Chunk`, warm-up, and dispatch. Naming them
+now is cheaper than discovering them mid-milestone for a fourth time.
+
+### 7.4 Measurement debt, carried
+
+The embedding manifest's `kv_bytes_per_token: 512` and `kv_seq_const_bytes: 33554432` are
+**placeholders**. The hardware gate proves they are not dangerously *low* — the safety direction —
+but not that they are right. Measuring them needs a sweep of the kind
+`scripts/measure_kv_coefficients.sh` performed for the genius. Recorded so it is a known debt
+rather than an assumption nobody re-examines.
 
 ---
 

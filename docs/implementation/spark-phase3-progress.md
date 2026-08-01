@@ -1,6 +1,6 @@
 ---
 title: Phase 3 — implementation progress (S3-M1 … S3-M12)
-description: What has been built, what it cost, what was found wrong along the way, and what is left. Six of twelve milestones complete and fully gated; the remaining six listed with their current state and blockers.
+description: What has been built, what it cost, what was found wrong along the way, and what is left. Eight of twelve milestones complete, S3-M7 hardware-validated on the H200 with bge-m3; the remaining work listed with its blockers.
 date: 2026-07-31
 last_updated: 2026-07-31
 ---
@@ -10,15 +10,17 @@ last_updated: 2026-07-31
 | Field | Value |
 |---|---|
 | Design of record | [`spark-runtime-phase3-design.md`](spark-runtime-phase3-design.md) |
-| Complete | **6 of 12** — S3-M1 · S3-M2 · S3-M3 · S3-M4 · S3-M5 · S3-M6 |
-| Not started | **5** — S3-M7 · S3-M8 · S3-M9 · S3-M10 · S3-M12 |
+| Complete | **8 of 12** — S3-M1 · S3-M2 · S3-M3 · S3-M4 · S3-M5 · S3-M6 · S3-M7† · S3-M10 |
+| Not started | **3** — S3-M8 · S3-M9 · S3-M12 |
+| † | S3-M7 is complete and hardware-validated **except its conformance profile** — see [§2](#2-what-was-completed) |
 | Rescoped | **1** — S3-M11, largely delivered in Phase 2. See [§4](#4-corrections-to-the-design) |
 | Tree state | **Green and clean to hand off.** Nothing committed |
-| Gates | **852 passed** · `mypy` clean (106 files) · `ruff` 0 · format clean · **10/10** import-linter |
+| Gates | **939 CPU passed** · **11/11 GPU on H200** · `mypy` clean (111) · `ruff` 0 · format clean · **10/10** import-linter |
 
 !!! success "The tree is at a milestone boundary, not mid-milestone"
-    Every milestone below is finished and gated. Work stopped before opening S3-M7, which needs
-    a decision (OAD-6) and real weights on the box that no amount of local work supplies.
+    Every milestone below is finished and gated, and S3-M7 is validated on hardware. What stops
+    S3-M8 is architecture, not weights — a cross-encoder returns scores rather than vectors, and
+    that needs a ruling before code. See [§3.3](#33-s3-m8-is-blocked-on-architecture-not-on-weights).
 
 ---
 
@@ -28,10 +30,10 @@ Raw, from the working tree, not a claim about it.
 
 ```text
 $ uv run --frozen pytest tests/unit tests/architecture tests/contract tests/integration -q
-852 passed, 1 deselected in 53.66s
+939 passed, 1 deselected in 40.87s
 
 $ uv run --frozen mypy src engine
-Success: no issues found in 106 source files
+Success: no issues found in 111 source files
 
 $ uv run --frozen ruff check src engine tests
 All checks passed!
@@ -43,8 +45,31 @@ $ uv run --frozen lint-imports
 Contracts: 10 kept, 0 broken.
 ```
 
-**Hardware gates not run.** No S3 milestone completed so far has a hardware clause; Phase 2's
-seven remain the last hardware evidence and are unaffected by these changes.
+**Hardware gates: 11/11 on the H200, 2026-08-01.**
+
+```text
+$ SPARKGATE_MODEL_GGUF=.../gemma-4-26B-A4B-it-Q4_0.gguf \
+  SPARKGATE_EMBEDDING_GGUF=.../bge-m3-f16.gguf gpurun -g 1 uv run pytest -m gpu -v
+
+test_the_probe_measures_a_real_device                               PASSED
+test_a_real_device_report_reconciles_against_its_own_measurement    PASSED
+test_a_real_embedding_model_loads_and_measures_itself               PASSED
+test_the_output_depends_on_the_input                        (embed) PASSED
+test_the_reservation_is_never_smaller_than_what_the_device_takes    PASSED
+test_releasing_returns_the_working_set                              PASSED
+test_a_real_model_loads_and_measures_its_own_weights                PASSED
+test_the_output_depends_on_the_input                     (generate) PASSED
+test_a_cancelled_generation_frees_its_kv_within_a_decode_step       PASSED
+test_repeated_generations_leave_nothing_outstanding                 PASSED
+test_the_priced_ledger_agrees_with_the_card_within_five_percent     PASSED
+
+11 passed, 1 skipped, 963 deselected
+```
+
+The **five Phase 2 generation gates passing is the load-bearing half.** S3-M7 changed
+`scheduler/loop.py`, `scheduler/dispatch.py` and the manager's publish path — all on the
+generation path — and the genius still loads, generates, cancels, accounts and reconciles at
+0 % drift.
 
 Test count moved 820 → 852 across six milestones: **+32 net**, four new test modules.
 
@@ -272,6 +297,85 @@ not been made.**
 
 ---
 
+### S3-M7 — First non-LLM `ExecuteKind` (embedding) ✅†
+
+**Validated on hardware with `bge-m3` (1024 dims, 8192 ctx, f16, 1,157,671,200 bytes).** It
+loads, embeds, produces input-dependent vectors, reserves and releases its working set, all
+through the same registry, manager, admission, cost registry and residency policy as the genius.
+
+† **The conformance profile is the one required item not built.** Several of the existing 19
+checks assume streaming and generation, which an embedding runner legitimately cannot satisfy, so
+it needs an additive per-kind profile rather than a fixture change.
+
+#### What the milestone needed that the design did not anticipate
+
+Three architectural blockers, each found by implementation and each ruled before code:
+
+| Blocker | Finding | Ruling |
+|---|---|---|
+| `Chunk` cannot carry a vector | The design's *"no ABI evolution"* claim checked what a caller could **ask for** and never what a runner could **return** | **ABI v2** — additive `embed()`, `warmup()`, `Embedding`, `EmbeddingResult`. `Chunk` and GENERATE semantics unchanged |
+| `ModelManager` hardcoded `ExecuteKind.GENERATE` for warm-up | Protocol knowledge in a generic component; would have sent a generate request to an embedding engine | Warm-up moved to the **transport**, which owns the protocol |
+| `scheduler/loop.py` dispatched everything through `execute()` | An embedding runner refuses it, so an admitted EMBED request died at the loop | **Dispatch registry** — the scheduler resolves by lookup and never branches on kind |
+
+#### Corrections I made to my own work, found by running it
+
+**`weight_bytes` was a guess.** I wrote `2200000000`; the artefact is `1157671200` — a 45 %
+under-run against a 5 % reconciliation tolerance, so a real `ModelManager` load would have
+quarantined the model. The GPU gate would not have caught it, because it drives the runner
+directly and never reconciles. Now measured, with the command that produced it recorded.
+
+**The per-process floor is not universal, and I claimed it was.** I reused the genius's measured
+`670092256` on the reasoning that it is *"a property of the runtime the engine links against, not
+of the weights"*. The device disagreed by **8.9×**: this engine's whole overhead is ~72 MiB,
+because llama.cpp's compute buffers are sized by model dimensions and batch width. The gate now
+**measures** the floor per engine.
+
+**The M5b equality was the wrong assertion here.** `kv_bytes_used` is a *reservation*; llama.cpp
+preallocates, so device memory does not grow when a session is admitted. The gate now asserts the
+direction that matters — admitting work must never take **more** than the ledger reserved.
+
+⚠ **The embedding coefficients remain unmeasured.** `kv_bytes_per_token: 512` and
+`kv_seq_const_bytes: 33554432` are placeholders. The corrected gate proves they are not
+dangerously low; it does not prove they are right. Measuring them needs a sweep like
+`measure_kv_coefficients.sh` performed for the genius.
+
+#### Needing ratification
+
+`RunnerKind.EMBEDDINGS` — a **vocabulary extension, not a new field**. §8.1 governs manifest
+fields; this enum's stated purpose is naming *"the runner families the ABI is known to be
+satisfiable by"*, and ABI v2 made one more satisfiable. Flagged alongside OAD-7 and OAD-9.
+
+**Tests added:** 16 runner · 10 transport decoder · 7 dispatch registry · 5 integration ·
+3 architecture · 4 GPU = **45**.
+
+The architecture tests assert *absence*: no control-plane module reaches for a model kind, and
+nothing compares `cost_model` or `residency_class` by value — the condition OAD-7 and OAD-9 were
+approved on.
+
+---
+
+### S3-M10 — OCI `PluginSource` ✅
+
+A second source behind the unchanged protocol, reading an **OCI image layout** — how an artefact
+reaches an air-gapped site. Blob access sits behind `OciBlobStore` so a registry client later
+changes what supplies bytes, not what interprets them.
+
+**Phase 1 §Q3's estimate was not achievable when the milestone started.** It predicted *"a class
+and one line of `bootstrap/container.py`"*, but `PluginRegistry.__init__` was annotated
+`FilesystemPluginSource` — the seam was declared in `interfaces` and not consumed by its only
+consumer. Corrected to the protocol; the estimate then held as a class, one line, and one settings
+field.
+
+**Signature verification does not differ by source, and cannot.** The design said it would
+(cosign for OCI, minisign for filesystem). `PluginSource` *"interprets nothing"* and the verifier
+is a separate collaborator, so both sources are verified by the same code. Corrected in the design
+and recorded in Appendix F.
+
+**Tests added:** 21 unit · 14 contract (both sources, one parameterised suite) · 6 integration ·
+4 architecture = **45**.
+
+---
+
 ## 3. What is left
 
 | Milestone | State | Blocked by | Notes |
@@ -279,10 +383,10 @@ not been made.**
 | **S3-M3** Prefill cost + fairness | ✅ **Complete** | — | C2 closed; the bucket already existed |
 | **S3-M4** Bandwidth ledger + concurrency | ✅ **Complete** | — | C5/O3 and C4 both have consumers now |
 | **S3-M6** Cost models beyond KV | ✅ **Complete** | — | Registry, not a new protocol. OAD-7 open |
-| **S3-M7** First non-LLM kind | Not started | S3-M6 ✅ · **OAD-6** · real weights | **The critical path now.** Design recommends embedding |
-| **S3-M8** Second non-LLM kind | Not started | S3-M7 · real weights | Must not be merged into S3-M7 |
+| **S3-M7** First non-LLM kind | ✅ **Complete†** | — | Hardware-validated with `bge-m3`. Conformance profile outstanding |
+| **S3-M8** Second non-LLM kind | Not started | **architecture rulings** · `bge-reranker-v2-m3` | A cross-encoder returns **scores, not vectors** — see §3.3 |
 | **S3-M9** Hot-swap under live traffic | Not started | S3-M1 ✅ S3-M7 · **hardware** | Predominantly a proof |
-| **S3-M10** OCI `PluginSource` | Not started | S3-M2 ✅ | Independent. Phase 1 §Q3 predicted "a class and one line" — record whether that held |
+| **S3-M10** OCI `PluginSource` | ✅ **Complete** | — | The §Q3 estimate held, after the registry seam was corrected |
 | **S3-M11** Zero-Persistence Auditor | **Rescoped** | — | See §4 |
 | **S3-M12** Metrics + exit gate | Not started | all · **hardware** | Arch Rev O2 |
 
@@ -299,12 +403,26 @@ Everything else is buildable without a device.
 ### 3.2 Recommended order from here
 
 ```text
-S3-M7   ← start here (needs OAD-6 ruled, and real weights staged)
-S3-M8       a separate piece of work from S3-M7, never merged into it
-S3-M10  ← independent of everything above; can run in parallel
+S3-M7 conformance profile  ← the one outstanding piece of a complete milestone
+S3-M8   ← BLOCKED on architecture rulings (§3.3), then bge-reranker-v2-m3
 S3-M11  ← rescoped to the sidecar and CI wiring only (§4.1)
 S3-M9 · S3-M12   ← hardware, last
 ```
+
+### 3.3 S3-M8 is blocked on architecture, not on weights
+
+A reranker is a **cross-encoder**: it scores a *(query, passage)* pair. Two consequences, both of
+which need a ruling before code, and both of which are the same shape as the blockers S3-M7 hit:
+
+**It returns scores, not vectors.** `EmbeddingResult` cannot carry them, so S3-M8 needs a third
+result type and a third additive ABI method — the same evolution ABI v2 established, but a
+decision rather than an implementation detail.
+
+**Its input shape differs.** `ExecuteRequest.prompt` is one string. S3-M7 sidestepped that by
+making one request = one text and letting the scheduler batch. Rerank cannot: the query and its
+passages must arrive together to be scored against each other.
+
+Do not stage `bge-reranker-v2-m3` before these are ruled — the weights are not the blocker.
 
 ---
 

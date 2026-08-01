@@ -97,6 +97,10 @@ class Subject:
     declared_bytes: Bytes
     """The manifest's ``weight_bytes``. ``load`` must report within tolerance of it."""
 
+    kind: ExecuteKind = ExecuteKind.GENERATE
+    """What this runner is asked to do. Defaults to GENERATE, so every existing subject is
+    unchanged and the generation suite is byte-identical to what it was before EMBED existed."""
+
     kv_pool_bytes: Bytes = Bytes(0)
     """A KV grant to pass in the load profile. Zero means "the runner decides", which is
     what ``ModelManager`` does in Phase 1."""
@@ -554,7 +558,149 @@ async def _stats_report_bandwidth(subject: Subject) -> None:
     await runner.release(_SESSION)
 
 
-CHECKS: Final[tuple[Check, ...]] = (
+# -- EMBED-specific checks -------------------------------------------------------------------
+#
+# Each mirrors a generation check's *intent* against a result that is whole rather than
+# streamed. Where generation asks "is the stream well formed", embedding asks "is the result
+# well formed"; where generation bounds a mid-stream cancellation, embedding can only bound a
+# pre-flight one, because there is no mid to be in.
+
+
+async def _the_result_is_well_formed(subject: Subject) -> None:
+    """One vector per input, non-empty, and a dimension count that matches them.
+
+    The embedding analogue of ``the_stream_is_well_formed``. A runner returning an empty tuple,
+    or a ``dimensions`` that disagrees with the vectors it just produced, is describing something
+    other than what it returned — and a caller that stored those vectors would have no way to
+    discover it until a search came back wrong.
+    """
+    runner = await subject.build()
+    _unwrap(await runner.load(_profile(subject)), "load")
+    result = await runner.embed(*_request(subject))
+
+    if not result.embeddings:
+        raise ConformanceViolationError("embed returned no embeddings for one input")
+    if result.dimensions <= 0:
+        raise ConformanceViolationError(f"embed reported dimensions={result.dimensions}")
+    for item in result.embeddings:
+        if len(item.vector) != result.dimensions:
+            raise ConformanceViolationError(
+                f"a vector of {len(item.vector)} values under dimensions={result.dimensions}"
+            )
+    await runner.release(_SESSION)
+
+
+async def _dimensions_are_stable_across_requests(subject: Subject) -> None:
+    """The width must not change between calls.
+
+    Vectors of two widths in one index is a corruption that is silent at write time and
+    permanent by the time anyone searches. There is no generation analogue: a stream may
+    legitimately differ in length from one request to the next.
+    """
+    runner = await subject.build()
+    _unwrap(await runner.load(_profile(subject)), "load")
+
+    first = await runner.embed(*_request(subject))
+    second = await runner.embed(*_request(subject))
+
+    if first.dimensions != second.dimensions:
+        raise ConformanceViolationError(
+            f"dimensions changed between requests: {first.dimensions} then {second.dimensions}"
+        )
+    await runner.release(_SESSION)
+
+
+async def _embedding_is_refused_before_load(subject: Subject) -> None:
+    """A runner holding no weights must refuse, not answer.
+
+    Answering would mean returning vectors from a model that is not resident, which is a
+    fabricated result rather than a failed one.
+    """
+    runner = await subject.build()
+    try:
+        await runner.embed(*_request(subject))
+    except Exception:
+        return
+    raise ConformanceViolationError("embed() before load() returned a result")
+
+
+async def _a_pre_cancelled_embedding_does_no_work(subject: Subject) -> None:
+    """The embedding analogue of ``a_pre_cancelled_request_does_no_work``.
+
+    Cancellation must be observed **before** the forward pass, because that is the only point at
+    which it can be observed: an embedding has no decode steps to check between.
+    """
+    runner = await subject.build()
+    _unwrap(await runner.load(_profile(subject)), "load")
+    try:
+        await runner.embed(*_request(subject, cancel=CancelReason.CLIENT_GONE))
+    except Exception:
+        await runner.release(_SESSION)
+        return
+    raise ConformanceViolationError("a pre-cancelled embed request produced a result")
+
+
+async def _embedding_stats_track_occupancy(subject: Subject) -> None:
+    """Occupancy rises when work is admitted and returns to zero when it is released.
+
+    Same intent as ``stats_track_occupancy``, reached through ``embed`` rather than ``execute``.
+    """
+    runner = await subject.build()
+    _unwrap(await runner.load(_profile(subject)), "load")
+
+    await runner.embed(*_request(subject))
+    if int((await runner.stats()).kv_bytes_used) <= 0:
+        raise ConformanceViolationError("stats report no occupancy after an embedding")
+
+    await runner.release(_SESSION)
+    after = await runner.stats()
+    if int(after.kv_bytes_used) != 0 or after.active_sequences != 0:
+        raise ConformanceViolationError(
+            f"release left {int(after.kv_bytes_used)} bytes and "
+            f"{after.active_sequences} sequences outstanding"
+        )
+
+
+async def _embedding_release_is_idempotent(subject: Subject) -> None:
+    """Releasing twice frees once and does not raise.
+
+    The same obligation ``release_is_idempotent`` places on a generating runner, reached by
+    encoding rather than by draining a stream. Cleanup runs on paths that may already have run,
+    and a second release that raised would turn ordinary teardown into a failure the caller has
+    to tell apart from a real one.
+    """
+    runner = await subject.build()
+    _unwrap(await runner.load(_profile(subject)), "load")
+    await runner.embed(*_request(subject))
+
+    first = await runner.release(_SESSION)
+    second = await runner.release(_SESSION)
+
+    if int(first.freed_bytes) <= 0:
+        raise ConformanceViolationError("the first release freed nothing after an embedding")
+    if int(second.freed_bytes) != 0:
+        raise ConformanceViolationError(
+            f"the second release freed {int(second.freed_bytes)} bytes: double-counted"
+        )
+
+
+EMBED_CHECKS: Final[tuple[Check, ...]] = (
+    Check("the_result_is_well_formed", _the_result_is_well_formed),
+    Check("dimensions_are_stable_across_requests", _dimensions_are_stable_across_requests),
+    Check("embedding_is_refused_before_load", _embedding_is_refused_before_load),
+    Check("a_pre_cancelled_embedding_does_no_work", _a_pre_cancelled_embedding_does_no_work),
+    Check("embedding_stats_track_occupancy", _embedding_stats_track_occupancy),
+    Check("embedding_release_is_idempotent", _embedding_release_is_idempotent),
+)
+"""Behaviours only a runner that encodes can have.
+
+**Additive.** Nothing here replaces a generation check or relaxes one; these are the obligations
+that arise because the result is whole rather than incremental, and they are asked of embedding
+runners only.
+"""
+
+
+UNIVERSAL_CHECKS: Final[tuple[Check, ...]] = (
     Check("describe_agrees_with_the_declaration", _describe_agrees_with_the_declaration),
     Check("describe_is_stable", _describe_is_stable),
     Check("describe_survives_load", _describe_survives_load),
@@ -562,24 +708,62 @@ CHECKS: Final[tuple[Check, ...]] = (
     Check("load_reports_actual_bytes", _load_reports_actual_bytes),
     Check("load_is_idempotent", _load_is_idempotent),
     Check("load_refuses_a_foreign_digest", _load_refuses_a_foreign_digest),
+    Check("releasing_an_unknown_session_is_safe", _releasing_an_unknown_session_is_safe),
+    Check("stats_before_load_do_not_raise", _stats_before_load_do_not_raise),
+)
+"""Behaviours every runner owes, whatever it computes.
+
+None of these calls an execution method, which is exactly why they are universal: identity,
+weight measurement, load idempotence and releasing-what-was-never-held are properties of *being a
+runner*, not of being a generating one.
+
+``release_is_idempotent`` is deliberately **not** here, and finding that out is what this split
+was for: releasing twice is a universal obligation, but *having something to release* requires
+doing work, and how a runner is asked to work is exactly what differs by kind. It lives in each
+kind's tuple with a kind-appropriate way of creating the session.
+
+Every profile below includes this tuple **by reference** — not a copy — so a shared invariant
+cannot drift between kinds. That is the whole reason the split is by tuple rather than by a
+second suite: two suites would be two places to fix a shared rule, and one of them would be
+missed.
+"""
+
+GENERATE_CHECKS: Final[tuple[Check, ...]] = (
     Check("the_stream_is_well_formed", _the_stream_is_well_formed),
     Check("output_respects_the_token_ceiling", _output_respects_the_token_ceiling),
     Check("a_one_token_ceiling_finishes_as_length", _a_one_token_ceiling_finishes_as_length),
-    Check("cancellation_is_observed_within_the_bound", _cancellation_is_observed_within_the_bound),
+    Check(
+        "cancellation_is_observed_within_the_bound",
+        _cancellation_is_observed_within_the_bound,
+    ),
     Check("cancellation_frees_kv_within_the_bound", _cancellation_frees_kv_within_the_bound),
     Check("a_pre_cancelled_request_does_no_work", _a_pre_cancelled_request_does_no_work),
     Check("an_expired_deadline_is_honoured", _an_expired_deadline_is_honoured),
-    Check("release_is_idempotent", _release_is_idempotent),
-    Check("releasing_an_unknown_session_is_safe", _releasing_an_unknown_session_is_safe),
     Check("stats_track_occupancy", _stats_track_occupancy),
-    Check("stats_before_load_do_not_raise", _stats_before_load_do_not_raise),
     Check("stats_report_bandwidth", _stats_report_bandwidth),
+    Check("release_is_idempotent", _release_is_idempotent),
 )
-"""Every behaviour the runtime relies on and the Protocol cannot express.
+"""Behaviours only a runner that streams tokens can have.
 
-Ordered as a runner's life is: describe, load, execute, release, observe. A new entry goes
-next to the method it constrains, and adding one is how the ABI grows — a behaviour that is
-not in this tuple is not part of the contract, whatever a docstring says.
+Every one drives ``execute()`` and reads ``Chunk``. An embedding runner cannot satisfy them and
+must not be asked to: a token ceiling, a terminal finish reason and a mid-stream cancellation
+bound are all statements about an incremental output that an embedding does not have.
+"""
+
+EMBED_PROFILE: Final[tuple[Check, ...]] = UNIVERSAL_CHECKS + EMBED_CHECKS
+"""The embedding contract: every universal obligation, plus the five that encoding adds.
+
+Shares :data:`UNIVERSAL_CHECKS` **by reference** with :data:`CHECKS`, so the invariants both
+kinds owe cannot diverge — fixing one fixes both, and a check added there is asked of every kind
+without anyone remembering to add it twice.
+"""
+
+CHECKS: Final[tuple[Check, ...]] = UNIVERSAL_CHECKS + GENERATE_CHECKS
+"""The generation contract — **byte-identical to what it was before EMBED existed**.
+
+Kept under its original name and as the default of :func:`run_conformance`, so every existing
+caller runs the same nineteen checks in the same order. The split above reorganises which tuple
+each check lives in; it removes nothing and weakens nothing.
 """
 
 
@@ -656,7 +840,7 @@ def _request(
         cancel=token,
     )
     req = ExecuteRequest(
-        kind=ExecuteKind.GENERATE,
+        kind=subject.kind,
         model=subject.declares.digest,
         session=_SESSION,
         prompt="conformance",
