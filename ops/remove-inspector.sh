@@ -39,11 +39,14 @@ TARGETS=(
     "ops/remove-inspector.sh"
 )
 
-# NOTE the two read-only backend routes this surface consumes —
-# GET /jobs/{id}/dual-path and GET /corpus/capability, plus their core-be proxy
-# hops — are deliberately NOT removed. They expose ADR-0008 data the kernel
-# already computes and persists; that is architecture, not scaffolding. Only the
-# UI is temporary.
+# NOTE the read-only backend routes this surface consumes —
+#   GET /jobs/{id}/dual-path   GET /corpus/capability      (ADR-0008)
+#   GET /jobs/{id}/review      GET /corpus/review          (ADR-0009)
+# plus their core-be proxy hops, are deliberately NOT removed. They expose data
+# the kernel already computes and persists; that is architecture, not
+# scaffolding. The Engineering Review Orchestrator itself
+# (kernel/factory_kernel/engineering_review/) is likewise permanent — only the UI
+# is temporary.
 
 echo "Pipeline Inspector removal"
 echo "  repo: $REPO_ROOT"

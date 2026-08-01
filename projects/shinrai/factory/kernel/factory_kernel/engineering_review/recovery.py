@@ -42,6 +42,13 @@ from .model import (
 )
 from .propagation import CONDITION_LABELS
 
+#: Leverage for an option that costs no runtime at all (restore a service, ask the
+#: operator). It has to outrank every timed option, but it must stay FINITE:
+#: ``float("inf")`` is not JSON-compliant, and it silently broke both the API
+#: response and the persisted document — the save path swallows its own errors, so
+#: the only symptom was a 500 on a job whose review had appeared to succeed.
+IMMEDIATE_LEVERAGE = 1_000_000.0
+
 #: Conditions a rerun cannot fix, because the missing input is not in the system.
 #: Re-running detection on a sheet that was never read produces the same answer
 #: slightly slower.
@@ -104,7 +111,7 @@ def _from_condition(
             estimated_seconds=0.0,
             expected_gain=deltas, expected_overall_gain=gain,
             expected_risk_after=risk_after,
-            leverage=float("inf") if gain > 0 else 0.0,
+            leverage=IMMEDIATE_LEVERAGE if gain > 0 else 0.0,
         )
     if kind is RecoveryKind.SUPPLY_DOCUMENT:
         return RecoveryOption(
@@ -137,7 +144,7 @@ def _from_condition(
             estimated_seconds=0.0,
             expected_gain=deltas, expected_overall_gain=gain,
             expected_risk_after=risk_after,
-            leverage=float("inf") if gain > 0 else 0.0,
+            leverage=IMMEDIATE_LEVERAGE if gain > 0 else 0.0,
         )
 
     if stage is None:
@@ -166,7 +173,9 @@ def _from_condition(
     )
 
 
-def _from_missing(missing: list[MissingInformation]) -> list[RecoveryOption]:
+def _from_missing(
+    ctx: ReviewContext, missing: list[MissingInformation]
+) -> list[RecoveryOption]:
     """Information nobody can re-derive — it has to be asked for."""
     blocking = [m for m in missing if m.blocking or m.severity is Severity.CRITICAL]
     if not blocking:
@@ -174,6 +183,10 @@ def _from_missing(missing: list[MissingInformation]) -> list[RecoveryOption]:
     labels = ", ".join(m.label_en for m in blocking[:4])
     hinted = [m for m in blocking if m.hinted_in_drawing]
     if hinted:
+        # Costed like any other rerun. An option that names stages to re-run and
+        # then quotes zero seconds would corrupt the benefit-per-second ordering
+        # that this whole section is ranked by.
+        rerun, replayed = _plan_for(ctx, StageId.DRAWING_UNDERSTANDING)
         return [RecoveryOption(
             kind=RecoveryKind.RERUN_STAGE,
             stage=StageId.DRAWING_UNDERSTANDING,
@@ -181,11 +194,12 @@ def _from_missing(missing: list[MissingInformation]) -> list[RecoveryOption]:
             title_ja="表題欄の再読取",
             detail_en=(
                 "These appear on the sheet but did not reach the part, so the information "
-                "exists and only needs to be extracted."
+                "exists and only needs to be extracted. Re-reading the sheet invalidates "
+                f"everything built from it — {len(rerun)} stage(s) would re-run."
             ),
-            rerun_stages=[StageId.DRAWING_UNDERSTANDING],
-            replayed_stages=[],
-            estimated_seconds=0.0,
+            rerun_stages=rerun,
+            replayed_stages=replayed,
+            estimated_seconds=_stage_seconds(ctx, rerun),
             expected_overall_gain=0.0,
             expected_risk_after=RiskBand.HIGH,
             leverage=0.0,
@@ -235,7 +249,7 @@ def build_recovery(
         seen.add(signature)
         options.append(option)
 
-    for option in _from_missing(missing):
+    for option in _from_missing(ctx, missing):
         signature = (option.kind.value, option.stage.value if option.stage else "missing")
         if signature not in seen:
             seen.add(signature)

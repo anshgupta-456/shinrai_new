@@ -184,6 +184,7 @@ nav:
       - pipelines/cad.md
       - pipelines/engineering-feature-understanding.md
       - pipelines/engineering-trace-observability.md
+      - pipelines/engineering-review-orchestrator.md
       - pipelines/engineering-orchestration.md
       - pipelines/chat.md
       - pipelines/evaluation.md
@@ -253,4 +254,5 @@ nav:
       - adr/0006-engineering-feature-ir.md
       - adr/0007-engineering-trace-observability.md
       - adr/0008-dual-reasoning-comparator.md
+      - adr/0009-engineering-review-orchestrator.md
   - Glossary: glossary.md

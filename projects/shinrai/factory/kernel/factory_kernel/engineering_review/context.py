@@ -240,6 +240,33 @@ def _index_by_key(ir: dict[str, Any]) -> dict[str, tuple[str, dict[str, Any]]]:
     return out
 
 
+def _histories_from_final(final_ir: dict[str, Any] | None) -> dict[str, ElementHistory]:
+    """Fallback when no IR snapshots survive: index the final model alone.
+
+    Provenance is genuinely unknown here — nothing records which stage created
+    what — so ``created_by`` stays ``None`` and the limitation is declared. But the
+    element's own SOURCE is still readable, which is what dimension trust and the
+    evidence rules actually need. Going fully blind instead would report a model
+    full of unsourced dimensions as "unmeasurable", which is a strictly worse
+    answer than "measurable, origin unknown".
+    """
+    histories: dict[str, ElementHistory] = {}
+    if not final_ir:
+        return histories
+    for key, (collection, item) in _index_by_key(final_ir).items():
+        histories[key] = ElementHistory(
+            key=key,
+            collection=collection,
+            element_type=str(
+                item.get("feature_type") or item.get("dim_type")
+                or item.get("kind") or item.get("type") or collection[:-1]
+            ),
+            item=item,
+            source=element_source(collection, item),
+        )
+    return histories
+
+
 def _element_histories(
     trace: EngineeringTrace, snapshots: list[IRSnapshot]
 ) -> dict[str, ElementHistory]:
@@ -315,11 +342,10 @@ def build_context(
 ) -> ReviewContext:
     """Assemble and index the execution record. Never raises on partial input."""
     snapshots = _snapshots(trace, ir_lookup)
-    elements = _element_histories(trace, snapshots)
-
     effective_ir = final_ir if isinstance(final_ir, dict) else (
         snapshots[-1].ir if snapshots else None
     )
+    elements = _element_histories(trace, snapshots) or _histories_from_final(effective_ir)
 
     ctx = ReviewContext(
         trace=trace,
@@ -340,8 +366,8 @@ def build_context(
     # ── honest degradation: say what could not be seen ──
     if ir_lookup is None or not snapshots:
         ctx.limitations.append(
-            "Engineering IR snapshots were unavailable, so element-level provenance and "
-            "per-stage information loss could not be established."
+            "Engineering IR snapshots were unavailable, so no element can be attributed to "
+            "the stage that created it; evidence was read from the final model alone."
         )
     if dual is None:
         ctx.limitations.append(
