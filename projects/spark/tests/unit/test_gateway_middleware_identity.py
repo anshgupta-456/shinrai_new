@@ -76,7 +76,7 @@ def _request(peercert: object, *, with_transport: bool = True) -> Request:
     scope: dict[str, object] = {"type": "http", "headers": [], "method": "GET", "path": "/"}
     if with_transport:
         scope["transport"] = _Transport(peercert)
-    return Request(scope)  # type: ignore[arg-type]
+    return Request(scope)
 
 
 def _ca(tmp_path: Path) -> Path:
@@ -159,4 +159,4 @@ async def test_a_header_supplied_certificate_is_ignored(tmp_path: Path) -> None:
     }
 
     with pytest.raises(IdentityError, match="no client certificate"):
-        await provider.identify(Request(scope))  # type: ignore[arg-type]
+        await provider.identify(Request(scope))

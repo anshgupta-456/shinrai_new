@@ -184,6 +184,10 @@ class EmbeddingRunner:
             "this runner embeds; use embed(). An embedding is not a streamed text increment"
         )
 
+    async def rerank(self, req: ExecuteRequest, ctx: RequestContext) -> RerankResult:
+        del req, ctx
+        raise ProtocolViolationError("this runner embeds; use embed()")
+
     async def embed(self, req: ExecuteRequest, ctx: RequestContext) -> EmbeddingResult:
         """Encode ``req.prompt``.
 

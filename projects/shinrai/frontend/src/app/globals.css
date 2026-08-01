@@ -2067,37 +2067,220 @@ button {
     border: 1px solid color-mix(in srgb, var(--accent) 28%, var(--line));
     background: color-mix(in srgb, var(--surface) 72%, transparent);
     color: color-mix(in srgb, var(--accent) 75%, var(--fg));
+    cursor: pointer;
+    transition:
+      background 0.18s ease,
+      border-color 0.18s ease,
+      color 0.18s ease,
+      box-shadow 0.18s ease,
+      transform 0.18s ease;
   }
 
   .email-page-suggest-chip:hover {
-    background: color-mix(in srgb, var(--accent) 10%, transparent);
+    background: color-mix(in srgb, var(--accent) 14%, var(--surface));
+    border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
+    color: color-mix(in srgb, var(--accent) 88%, var(--fg));
+    box-shadow: 0 2px 8px color-mix(in srgb, var(--accent) 12%, transparent);
+    transform: translateY(-1px);
   }
 
   .email-page-btn-primary {
     border: none;
     background: linear-gradient(135deg, #4f46e5 0%, #6366f1 45%, #7c3aed 100%);
     color: #fff;
-    transition: filter 0.15s ease, transform 0.15s ease;
+    cursor: pointer;
+    transition:
+      filter 0.18s ease,
+      transform 0.18s ease,
+      box-shadow 0.18s ease;
   }
 
   .email-page-btn-primary:hover:not(:disabled) {
-    filter: brightness(1.06);
+    filter: brightness(1.08);
+    box-shadow:
+      0 4px 14px color-mix(in srgb, #6366f1 35%, transparent),
+      0 2px 4px color-mix(in srgb, #4f46e5 20%, transparent);
+    transform: translateY(-1px);
   }
 
   .email-page-btn-primary:active:not(:disabled) {
-    transform: scale(0.98);
+    transform: translateY(0) scale(0.98);
+    filter: brightness(1.02);
   }
 
   .email-page-btn-outline {
     border: 1px solid color-mix(in srgb, #6366f1 35%, #e2e8f0);
     background: #fff;
     color: #4338ca;
-    transition: background 0.15s ease, border-color 0.15s ease;
+    cursor: pointer;
+    transition:
+      background 0.18s ease,
+      border-color 0.18s ease,
+      color 0.18s ease,
+      box-shadow 0.18s ease,
+      transform 0.18s ease;
   }
 
   .email-page-btn-outline:hover:not(:disabled) {
-    background: color-mix(in srgb, #6366f1 6%, #fff);
-    border-color: color-mix(in srgb, #6366f1 45%, #e2e8f0);
+    background: color-mix(in srgb, #6366f1 9%, #fff);
+    border-color: color-mix(in srgb, #6366f1 55%, #c7d2fe);
+    color: #3730a3;
+    box-shadow: 0 2px 10px color-mix(in srgb, #6366f1 14%, transparent);
+    transform: translateY(-1px);
+  }
+
+  .email-page-btn-outline:active:not(:disabled) {
+    transform: translateY(0);
+    background: color-mix(in srgb, #6366f1 12%, #fff);
+  }
+
+  .email-page-btn-ghost {
+    border: 1px solid #e2e8f0;
+    background: #fff;
+    color: #334155;
+    cursor: pointer;
+    transition:
+      background 0.18s ease,
+      border-color 0.18s ease,
+      color 0.18s ease,
+      box-shadow 0.18s ease;
+  }
+
+  .email-page-btn-ghost:hover:not(:disabled) {
+    background: #f8fafc;
+    border-color: #cbd5e1;
+    color: #1e293b;
+    box-shadow: 0 1px 6px color-mix(in srgb, #64748b 10%, transparent);
+  }
+
+  .email-page-btn-icon {
+    cursor: pointer;
+    color: #64748b;
+    transition:
+      background 0.18s ease,
+      color 0.18s ease;
+  }
+
+  .email-page-btn-icon:hover {
+    background: #f1f5f9;
+    color: #334155;
+  }
+
+  .email-page-stat {
+    cursor: default;
+    transition:
+      background 0.18s ease,
+      border-color 0.18s ease,
+      box-shadow 0.18s ease,
+      transform 0.18s ease;
+  }
+
+  .email-page-stat:hover {
+    transform: translateY(-1px);
+    box-shadow: 0 3px 12px color-mix(in srgb, #64748b 10%, transparent);
+  }
+
+  .email-page-stat[data-variant="needs_reply"]:hover {
+    background: #fff1f2;
+    border-color: #fecdd3;
+  }
+
+  .email-page-stat[data-variant="waiting_on"]:hover {
+    background: #fffbeb;
+    border-color: #fde68a;
+  }
+
+  .email-page-stat[data-variant="fyi"]:hover {
+    background: #f0f9ff;
+    border-color: #bae6fd;
+  }
+
+  .email-page-stat[data-variant="archived"]:hover {
+    background: #ecfdf5;
+    border-color: #a7f3d0;
+  }
+
+  .email-page-status-badge {
+    transition:
+      background 0.18s ease,
+      border-color 0.18s ease,
+      box-shadow 0.18s ease;
+  }
+
+  .email-page-status-badge:hover {
+    background: #f8fafc;
+    border-color: #cbd5e1;
+    box-shadow: 0 2px 8px color-mix(in srgb, #64748b 8%, transparent);
+  }
+
+  .email-page-nav-item {
+    cursor: pointer;
+    transition:
+      background 0.18s ease,
+      color 0.18s ease;
+  }
+
+  .email-page-nav-item:hover {
+    background: #f8fafc;
+    color: #334155;
+  }
+
+  .email-page-nav-item[data-active="true"] {
+    background: #eef2ff;
+    color: #4338ca;
+    font-weight: 500;
+  }
+
+  .email-page-nav-item[data-active="true"]:hover {
+    background: #e0e7ff;
+    color: #3730a3;
+  }
+
+  .email-page-thread-row {
+    cursor: pointer;
+    transition:
+      background 0.18s ease,
+      box-shadow 0.18s ease;
+  }
+
+  .email-page-thread-row:hover {
+    background: color-mix(in srgb, #6366f1 5%, #fff);
+  }
+
+  .email-page-thread-row[data-active="true"] {
+    background: color-mix(in srgb, #6366f1 9%, #fff);
+  }
+
+  .email-page-thread-row[data-active="true"]:hover {
+    background: color-mix(in srgb, #6366f1 12%, #fff);
+  }
+
+  .email-page-filter-btn {
+    cursor: pointer;
+    border-radius: 0.5rem;
+    padding: 0.25rem 0.5rem;
+    transition:
+      background 0.18s ease,
+      color 0.18s ease;
+  }
+
+  .email-page-filter-btn:hover {
+    background: #f1f5f9;
+    color: #334155;
+  }
+
+  .email-page-attachment {
+    cursor: pointer;
+    transition:
+      background 0.18s ease,
+      border-color 0.18s ease,
+      box-shadow 0.18s ease;
+  }
+
+  .email-page-attachment:hover {
+    background: #f8fafc;
+    border-color: #cbd5e1;
+    box-shadow: 0 2px 8px color-mix(in srgb, #64748b 8%, transparent);
   }
 
   /* Assistant route — conversation card with jp art backdrop (src/assets/bg-japan.jpg) */

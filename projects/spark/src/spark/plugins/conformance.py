@@ -700,6 +700,126 @@ runners only.
 """
 
 
+# -- RERANK-specific checks ------------------------------------------------------------------
+#
+# Like embedding, the result is whole rather than streamed, and cancellation must be pre-flight.
+
+
+async def _the_rerank_result_is_well_formed(subject: Subject) -> None:
+    """One score per passage, non-empty, and indices correspond to the request.
+
+    The reranking analogue of ``the_stream_is_well_formed``.
+    """
+    runner = await subject.build()
+    _unwrap(await runner.load(_profile(subject)), "load")
+    req, ctx = _rerank_request(subject)
+    result = await runner.rerank(req, ctx)
+
+    if not result.scores:
+        raise ConformanceViolationError("rerank returned no scores")
+    if len(result.scores) != len(req.passages):
+        raise ConformanceViolationError(
+            f"rerank returned {len(result.scores)} scores for {len(req.passages)} passages"
+        )
+    await runner.release(_SESSION)
+
+
+async def _rerank_refuses_empty_passages(subject: Subject) -> None:
+    """There is no ranking of nothing.
+
+    An empty result is indistinguishable from "everything scored zero".
+    """
+    runner = await subject.build()
+    _unwrap(await runner.load(_profile(subject)), "load")
+    req, ctx = _rerank_request(subject)
+
+    # Strip passages
+    req = ExecuteRequest(
+        kind=req.kind,
+        model=req.model,
+        session=req.session,
+        prompt=req.prompt,
+        est_prompt_tokens=req.est_prompt_tokens,
+        max_output_tokens=req.max_output_tokens,
+        passages=(),
+    )
+
+    try:
+        await runner.rerank(req, ctx)
+    except Exception:
+        await runner.release(_SESSION)
+        return
+    raise ConformanceViolationError("rerank accepted a request with zero passages")
+
+
+async def _rerank_is_refused_before_load(subject: Subject) -> None:
+    """A runner holding no weights must refuse, not answer."""
+    runner = await subject.build()
+    try:
+        await runner.rerank(*_rerank_request(subject))
+    except Exception:
+        return
+    raise ConformanceViolationError("rerank() before load() returned a result")
+
+
+async def _a_pre_cancelled_rerank_does_no_work(subject: Subject) -> None:
+    """Cancellation must be observed before the forward pass."""
+    runner = await subject.build()
+    _unwrap(await runner.load(_profile(subject)), "load")
+    try:
+        await runner.rerank(*_rerank_request(subject, cancel=CancelReason.CLIENT_GONE))
+    except Exception:
+        await runner.release(_SESSION)
+        return
+    raise ConformanceViolationError("a pre-cancelled rerank request produced a result")
+
+
+async def _rerank_stats_track_occupancy(subject: Subject) -> None:
+    """Occupancy rises when work is admitted and returns to zero when it is released."""
+    runner = await subject.build()
+    _unwrap(await runner.load(_profile(subject)), "load")
+
+    await runner.rerank(*_rerank_request(subject))
+    if int((await runner.stats()).kv_bytes_used) <= 0:
+        raise ConformanceViolationError("stats report no occupancy after a rerank")
+
+    await runner.release(_SESSION)
+    after = await runner.stats()
+    if int(after.kv_bytes_used) != 0 or after.active_sequences != 0:
+        raise ConformanceViolationError(
+            f"release left {int(after.kv_bytes_used)} bytes and "
+            f"{after.active_sequences} sequences outstanding"
+        )
+
+
+async def _rerank_release_is_idempotent(subject: Subject) -> None:
+    """Releasing twice frees once and does not raise."""
+    runner = await subject.build()
+    _unwrap(await runner.load(_profile(subject)), "load")
+    await runner.rerank(*_rerank_request(subject))
+
+    first = await runner.release(_SESSION)
+    second = await runner.release(_SESSION)
+
+    if int(first.freed_bytes) <= 0:
+        raise ConformanceViolationError("the first release freed nothing after a rerank")
+    if int(second.freed_bytes) != 0:
+        raise ConformanceViolationError(
+            f"the second release freed {int(second.freed_bytes)} bytes: double-counted"
+        )
+
+
+RERANK_CHECKS: Final[tuple[Check, ...]] = (
+    Check("the_rerank_result_is_well_formed", _the_rerank_result_is_well_formed),
+    Check("rerank_refuses_empty_passages", _rerank_refuses_empty_passages),
+    Check("rerank_is_refused_before_load", _rerank_is_refused_before_load),
+    Check("a_pre_cancelled_rerank_does_no_work", _a_pre_cancelled_rerank_does_no_work),
+    Check("rerank_stats_track_occupancy", _rerank_stats_track_occupancy),
+    Check("rerank_release_is_idempotent", _rerank_release_is_idempotent),
+)
+"""Behaviours only a runner that reranks can have."""
+
+
 UNIVERSAL_CHECKS: Final[tuple[Check, ...]] = (
     Check("describe_agrees_with_the_declaration", _describe_agrees_with_the_declaration),
     Check("describe_is_stable", _describe_is_stable),
@@ -757,6 +877,9 @@ Shares :data:`UNIVERSAL_CHECKS` **by reference** with :data:`CHECKS`, so the inv
 kinds owe cannot diverge — fixing one fixes both, and a check added there is asked of every kind
 without anyone remembering to add it twice.
 """
+
+RERANK_PROFILE: Final[tuple[Check, ...]] = UNIVERSAL_CHECKS + RERANK_CHECKS
+"""The reranking contract: every universal obligation, plus the six that ranking adds."""
 
 CHECKS: Final[tuple[Check, ...]] = UNIVERSAL_CHECKS + GENERATE_CHECKS
 """The generation contract — **byte-identical to what it was before EMBED existed**.
@@ -846,6 +969,29 @@ def _request(
         prompt="conformance",
         est_prompt_tokens=subject.est_prompt_tokens,
         max_output_tokens=subject.max_output_tokens,
+    )
+    return req, ctx
+
+
+def _rerank_request(
+    subject: Subject,
+    *,
+    cancel: CancelReason | None = None,
+    deadline: Deadline | None = None,
+) -> tuple[ExecuteRequest, RequestContext]:
+    """A rerank request and its context.
+
+    Passages are required for reranking; the base request helper does not provide them.
+    """
+    req, ctx = _request(subject, cancel=cancel, deadline=deadline)
+    req = ExecuteRequest(
+        kind=req.kind,
+        model=req.model,
+        session=req.session,
+        prompt=req.prompt,
+        est_prompt_tokens=req.est_prompt_tokens,
+        max_output_tokens=req.max_output_tokens,
+        passages=("conformance passage 1", "conformance passage 2", "conformance passage 3"),
     )
     return req, ctx
 

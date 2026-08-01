@@ -11,11 +11,11 @@ from __future__ import annotations
 import pytest
 from spark_engine.embedding import EmbeddingProfile, EmbeddingRunner
 
-from spark.common.cancel import CancelReason, CancelToken, RequestCancelledError
+from spark.common.cancel import CancelReason, CancelToken
 from spark.common.clock import SystemClock
 from spark.common.context import Deadline, RequestContext, WorkloadClass
-from spark.common.errors import ProtocolViolationError
-from spark.common.ids import ModelDigest, RequestId, SessionId, TenantId
+from spark.common.errors import ProtocolViolationError, RequestCancelledError
+from spark.common.ids import LeaseId, ModelDigest, RequestId, SessionId, TenantId
 from spark.common.result import Err, Ok
 from spark.common.units import Bytes, Millis, Nanos, Tokens
 from spark.interfaces.runner import (
@@ -86,7 +86,7 @@ def _profile(digest: ModelDigest = DIGEST) -> LoadProfile:
         digest=digest,
         max_context_tokens=Tokens(8192),
         kv_pool_bytes=Bytes(1 << 30),
-        lease=None,
+        lease=LeaseId("L"),
         fence=1,
         engine_args=("embed-server", "--port", "8080"),
         runner_kind="custom",

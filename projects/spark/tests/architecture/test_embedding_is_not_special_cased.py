@@ -35,6 +35,7 @@ _MAY_REACH_FOR_A_KIND: Final = frozenset(
     {
         "interfaces/runner.py",  # defines the vocabulary
         "gateway/routes/embed.py",  # the producer: one route, one kind, by design
+        "gateway/routes/rerank.py",  # the producer: one route, one kind, by design
         # The dispatch table itself. Naming a kind *here* is registration — the mechanism by
         # which a kind becomes reachable — and is the opposite of a special case: it is what
         # lets every other module stay ignorant. The same latitude `memory/cost.py` has for
@@ -133,3 +134,11 @@ def test_the_embedding_runner_lives_outside_the_control_plane() -> None:
 
     assert not (root / "embedding.py").exists()
     assert (root.parent.parent / "engine" / "src" / "spark_engine" / "embedding.py").is_file()
+
+
+def test_the_rerank_runner_lives_outside_the_control_plane() -> None:
+    """The second non-generative runner follows the same structural rule."""
+    root = Path(next(iter(spark.__path__)))
+
+    assert not (root / "rerank.py").exists()
+    assert (root.parent.parent / "engine" / "src" / "spark_engine" / "rerank.py").is_file()

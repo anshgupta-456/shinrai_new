@@ -248,6 +248,11 @@ class EngineRunner:
         del req, ctx
         raise ProtocolViolationError("this runner does not implement embed")
 
+    async def rerank(self, req: ExecuteRequest, ctx: RequestContext) -> RerankResult:
+        """Refused: the simulator computes nothing, so it scores nothing."""
+        del req, ctx
+        raise ProtocolViolationError("this runner does not implement rerank")
+
     async def warmup(self, prompts: int) -> None:
         """Nothing to warm: the simulator has no first-request cost to pay."""
         del prompts

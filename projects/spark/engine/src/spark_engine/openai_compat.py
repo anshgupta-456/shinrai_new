@@ -359,6 +359,15 @@ class OpenAICompatRunner:
         del req, ctx
         raise ProtocolViolationError("this runner serves completions, not embeddings")
 
+    async def rerank(self, req: ExecuteRequest, ctx: RequestContext) -> RerankResult:
+        """Refused: this runner drives a completion endpoint, which does not score.
+
+        Refused rather than answered with an empty result, per the ABI: a caller receiving no
+        scores and no error cannot tell "this model does not rerank" from "nothing was relevant".
+        """
+        del req, ctx
+        raise ProtocolViolationError("this runner serves completions, not reranking")
+
     async def warmup(self, prompts: int) -> None:
         """Delegated to the transport, which owns the protocol and therefore the warm-up."""
         await self._transport.warmup(prompts)

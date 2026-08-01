@@ -531,7 +531,7 @@ function EmailPageInner() {
                 right={
                     <div className="hidden shrink-0 flex-col items-end gap-1.5 md:flex">
                         <div className="flex flex-wrap items-center justify-end gap-2">
-                            <div className="flex items-center gap-2 rounded-full border border-slate-200 bg-white px-3 py-1.5 text-xs text-slate-500 shadow-sm">
+                            <div className="email-page-status-badge flex items-center gap-2 rounded-full border border-slate-200 bg-white px-3 py-1.5 text-xs text-slate-500 shadow-sm">
                                 <SiGmail className="h-3.5 w-3.5 text-[#EA4335]" />
                                 <span>
                                     {connected
@@ -669,7 +669,7 @@ function EmailPageInner() {
                                     {usingPreview ? "12" : threads.length}
                                 </span>
                             </div>
-                            <div className="flex items-center gap-2 text-xs text-slate-500">
+                            <div className="email-page-filter-btn flex items-center gap-2 text-xs text-slate-500">
                                 <Search className="h-3.5 w-3.5" />
                                 <span>Filter</span>
                                 <ChevronDown className="h-3.5 w-3.5" />
@@ -683,7 +683,8 @@ function EmailPageInner() {
                                     <li
                                         key={t.id}
                                         onClick={() => setSelectedId(t.id)}
-                                        className={`group flex cursor-pointer gap-3 px-4 py-3 transition hover:bg-slate-50/70 ${isActive ? "bg-indigo-50/40" : ""}`}
+                                        data-active={isActive ? "true" : "false"}
+                                        className="email-page-thread-row group flex gap-3 px-4 py-3"
                                     >
                                         <div className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-gradient-to-br from-indigo-100 to-rose-100 text-xs font-semibold text-indigo-900">
                                             {t.initials}
@@ -839,7 +840,8 @@ function Stat({
 
     return (
         <div
-            className={`flex items-center gap-2 rounded-full border bg-white px-3.5 py-1.5 text-xs shadow-sm ${styles.border}`}
+            data-variant={variant}
+            className={`email-page-stat flex items-center gap-2 rounded-full border bg-white px-3.5 py-1.5 text-xs shadow-sm ${styles.border}`}
         >
             <span className={`text-sm font-bold tabular-nums leading-none ${styles.count}`}>{count}</span>
             <span className="font-medium text-slate-600">{label}</span>
@@ -850,8 +852,10 @@ function Stat({
 function NavItem({ icon, label, count, active, onClick }: { icon: ReactNode; label: string; count?: string; active?: boolean; onClick?: () => void }) {
     return (
         <button
+            type="button"
             onClick={onClick}
-            className={`flex w-full items-center justify-between rounded-lg px-2 py-1.5 text-sm ${active ? "bg-indigo-50 font-medium text-indigo-700" : "text-slate-600 hover:bg-slate-50"}`}
+            data-active={active ? "true" : "false"}
+            className="email-page-nav-item flex w-full items-center justify-between rounded-lg px-2 py-1.5 text-sm text-slate-600"
         >
             <span className="flex items-center gap-2">{icon}{label}</span>
             {count && <span className="text-[11px] text-slate-400">{count}</span>}

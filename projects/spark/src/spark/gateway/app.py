@@ -15,7 +15,7 @@ from spark.gateway.middleware.correlation import CorrelationMiddleware
 from spark.gateway.middleware.errors import ErrorMiddleware
 from spark.gateway.middleware.identity import IdentityMiddleware, IdentityProvider
 from spark.gateway.middleware.limits import LimitsMiddleware
-from spark.gateway.routes import admin, embed, generate, health, metrics
+from spark.gateway.routes import admin, embed, generate, health, metrics, rerank
 from spark.health.registry import HealthRegistry
 from spark.interfaces.engine import EngineState
 from spark.interfaces.metrics import MetricsSink
@@ -54,6 +54,7 @@ def create_app(deps: SparkDependencies) -> FastAPI:
     # Include routes first
     app.include_router(generate.router)
     app.include_router(embed.router)
+    app.include_router(rerank.router)
     app.include_router(health.router)
     app.include_router(metrics.router)
     app.include_router(admin.router)

@@ -134,6 +134,15 @@ class ScriptedRunner:
         del req, ctx
         raise ProtocolViolationError("this runner does not implement embed")
 
+    async def rerank(self, req: ExecuteRequest, ctx: RequestContext) -> RerankResult:
+        """Refused: this runner serves a model that declares no rerank modality.
+
+        Refused rather than answered with an empty result, per the ABI: a caller receiving no
+        scores and no error cannot tell "this model does not rerank" from "nothing was relevant".
+        """
+        del req, ctx
+        raise ProtocolViolationError("this runner does not implement rerank")
+
     async def warmup(self, prompts: int) -> None:
         """Recorded rather than performed, so a test can assert warm-up happened and how often."""
         self.warmups += prompts

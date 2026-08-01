@@ -1018,10 +1018,11 @@ async def test_a_warmup_failure_does_not_refuse_a_model_that_loaded(tmp_path: Pa
     runner = ScriptedRunner(digest=compute_digest(manifests.valid_bytes()), actual_bytes=gib(14))
     harness = await build(tmp_path, runner=runner)
 
-    async def _boom(_prompts: int) -> None:
+    from typing import Any
+    async def _boom(self: Any, _prompts: int) -> None:
         raise RuntimeError("warmup exploded")
 
-    runner.warmup = _boom  # type: ignore[method-assign]
+    setattr(runner, "warmup", _boom)
 
     assert isinstance(await harness.manager.enable(harness.digest), Ok)
     assert harness.residency.record(harness.digest).state is ResidencyState.READY

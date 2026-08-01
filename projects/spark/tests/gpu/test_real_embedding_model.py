@@ -28,7 +28,7 @@ from tests.fixtures import manifests
 from spark.common.cancel import CancelToken
 from spark.common.clock import SystemClock
 from spark.common.context import Deadline, RequestContext, WorkloadClass
-from spark.common.ids import ModelDigest, RequestId, SessionId, TenantId
+from spark.common.ids import LeaseId, ModelDigest, RequestId, SessionId, TenantId
 from spark.common.result import unwrap
 from spark.common.units import Bytes, Millis, Nanos, Tokens
 from spark.interfaces.runner import (
@@ -136,7 +136,7 @@ def _runner(gguf: Path) -> tuple[EmbeddingRunner, SubprocessEmbeddingTransport, 
         digest=DIGEST,
         max_context_tokens=Tokens(8192),
         kv_pool_bytes=Bytes(1 << 30),
-        lease=None,
+        lease=LeaseId("L"),
         fence=1,
         # `--embedding` is what makes llama.cpp serve `/v1/embeddings` rather than completions.
         engine_args=(

@@ -61,7 +61,8 @@ async def test_registering_a_new_kind_requires_no_change_to_the_registry() -> No
 
 async def test_the_registry_copies_what_it_was_given() -> None:
     """Mutating the caller's dict after construction must not re-wire a running scheduler."""
-    supplied = {ExecuteKind.GENERATE: GenerateDispatcher()}
+    from spark.scheduler.dispatch_registry import Dispatcher
+    supplied: dict[ExecuteKind, Dispatcher] = {ExecuteKind.GENERATE: GenerateDispatcher()}
     registry = DispatchRegistry(supplied)
 
     supplied[ExecuteKind.EMBED] = EmbedDispatcher()
@@ -84,7 +85,8 @@ class _Runner:
         self.calls.append("execute")
         return self._stream()
 
-    async def _stream(self):  # noqa: ANN202 — a test double's private helper
+    from typing import AsyncIterator, Any
+    async def _stream(self) -> AsyncIterator[Any]:  # noqa: ANN202 — a test double's private helper
         yield self.result
 
     async def embed(self, req: object, ctx: object) -> object:
@@ -100,7 +102,7 @@ async def test_the_generate_dispatcher_reaches_for_execute() -> None:
     collected = [item async for item in stream]
 
     assert runner.calls == ["execute"]
-    assert collected == ["chunk"]
+    assert collected == ["chunk"]  # type: ignore[comparison-overlap]
 
 
 async def test_the_embed_dispatcher_reaches_for_embed_and_yields_one_item() -> None:
@@ -115,4 +117,4 @@ async def test_the_embed_dispatcher_reaches_for_embed_and_yields_one_item() -> N
     collected = [item async for item in stream]
 
     assert runner.calls == ["embed"]
-    assert collected == ["vectors"], "exactly one item; an embedding is not incremental"
+    assert collected == ["vectors"], "exactly one item; an embedding is not incremental"  # type: ignore[comparison-overlap]

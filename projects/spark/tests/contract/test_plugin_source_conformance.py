@@ -61,7 +61,8 @@ async def test_an_empty_root_discovers_nothing_rather_than_raising(
     """
     del name
     source, _ = stage(tmp_path / "staged", manifests.valid_bytes(), None)
-    empty = type(source)(tmp_path / "empty")
+    from typing import Any
+    empty = (source.__class__)(tmp_path / "empty")  # type: ignore[call-arg]
 
     assert await empty.discover() == ()
 

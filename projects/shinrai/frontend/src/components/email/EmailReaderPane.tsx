@@ -194,7 +194,7 @@ export function EmailReaderPane({
                         {attachments.map((a) => (
                             <div
                                 key={a.attachment_id}
-                                className="flex items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-600"
+                                className="email-page-attachment flex items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-600"
                             >
                                 <Paperclip className="h-3.5 w-3.5 shrink-0 text-slate-400" />
                                 <span className="truncate font-medium">{a.filename}</span>
@@ -216,7 +216,7 @@ export function EmailReaderPane({
                 <button
                     type="button"
                     onClick={onForward}
-                    className="flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-sm text-slate-700 hover:bg-slate-50"
+                    className="email-page-btn-ghost flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm"
                 >
                     <Forward className="h-3.5 w-3.5" /> Forward
                 </button>
@@ -224,14 +224,14 @@ export function EmailReaderPane({
                     <button
                         type="button"
                         onClick={onArchive}
-                        className="flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-sm text-slate-700 hover:bg-slate-50"
+                        className="email-page-btn-ghost flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm"
                     >
                         <Archive className="h-3.5 w-3.5" /> Archive
                     </button>
                 )}
                 <button
                     type="button"
-                    className="ml-auto rounded-lg p-1.5 hover:bg-slate-100"
+                    className="email-page-btn-icon ml-auto rounded-lg p-1.5"
                     aria-label="More actions"
                 >
                     <MoreHorizontal className="h-4 w-4 text-slate-500" />

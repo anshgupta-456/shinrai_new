@@ -35,3 +35,20 @@ class EmbedRequest(BaseModel):
     input: str
     workload_class: str = "interactive"
     session_id: str | None = None
+
+
+class RerankRequest(BaseModel):
+    """A query and passages to score against it.
+
+    **Passages are required and non-empty.** There is no ranking of nothing, and an empty result
+    would be indistinguishable from ``everything scored zero`` — which is the ABI's own rule,
+    carried to the HTTP surface.
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    model: str = Field(alias="model")
+    query: str
+    passages: list[str] = Field(min_length=1)
+    workload_class: str = "interactive"
+    session_id: str | None = None

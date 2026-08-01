@@ -60,3 +60,23 @@ class EmbedResponse(BaseModel):
     dimensions: int
     embeddings: list[list[float]]
     tokens: int
+
+
+class RerankResultItem(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    index: int
+    relevance_score: float
+
+
+class RerankResponse(BaseModel):
+    """The scores, whole and in passage order.
+
+    Not streamed, because they do not exist until the forward pass completes. Not sorted by
+    relevance, because ranking is a presentation concern: the caller knows what it asked for
+    and owns the decision of how to order the answer.
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    request_id: str
+    results: list[RerankResultItem]
+    tokens: int
