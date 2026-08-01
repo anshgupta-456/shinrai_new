@@ -46,3 +46,17 @@ class ErrorResponse(BaseModel):
     message: str
     request_id: str | None = None
     retry_after_ms: int | None = None
+
+
+class EmbedResponse(BaseModel):
+    """The vectors, whole.
+
+    Not streamed, because they do not exist until the forward pass completes — promising
+    incrementality the model cannot provide would be a protocol that lies about its own latency.
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    request_id: str
+    dimensions: int
+    embeddings: list[list[float]]
+    tokens: int

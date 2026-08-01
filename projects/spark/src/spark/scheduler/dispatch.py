@@ -10,14 +10,20 @@ import asyncio
 from collections.abc import AsyncIterator
 
 from spark.common.ids import RequestId
-from spark.interfaces.runner import Chunk
 from spark.observability.logging import get_logger
+from spark.scheduler.dispatch_registry import ExecutionResult
 
 _log = get_logger("scheduler.dispatch")
 
 
 class CompletionRegistry:
-    """Maps RequestId → Future[AsyncIterator[Chunk]].
+    """Maps RequestId → Future[AsyncIterator[ExecutionResult]].
+
+    Carries whatever the dispatcher produced, without knowing which kind produced it: a stream
+    of `Chunk` for generation, a one-item stream of `EmbeddingResult` for an embedding. The route
+    that asked for a kind is the one place that narrows, which is correct — it knows what it
+    asked for, and nothing between here and there needs to.
+
 
     The route handler registers a future before calling admission; the scheduler
     loop completes it once the runner's stream is ready. Single-threaded by
@@ -25,20 +31,23 @@ class CompletionRegistry:
     """
 
     def __init__(self) -> None:
-        self._pending: dict[RequestId, asyncio.Future[AsyncIterator[Chunk]]] = {}
+        self._pending: dict[RequestId, asyncio.Future[AsyncIterator[ExecutionResult]]] = {}
         self._alias_counts: dict[str, int] = {}
         self._request_aliases: dict[RequestId, str] = {}
 
-    def register(self, request_id: RequestId, alias: str) -> asyncio.Future[AsyncIterator[Chunk]]:
+    def register(
+        self, request_id: RequestId, alias: str
+    ) -> asyncio.Future[AsyncIterator[ExecutionResult]]:
         if request_id in self._pending:
             raise ValueError(f"request {request_id} already registered")
-        future: asyncio.Future[AsyncIterator[Chunk]] = asyncio.get_event_loop().create_future()
+        loop = asyncio.get_event_loop()
+        future: asyncio.Future[AsyncIterator[ExecutionResult]] = loop.create_future()
         self._pending[request_id] = future
         self._request_aliases[request_id] = alias
         self._alias_counts[alias] = self._alias_counts.get(alias, 0) + 1
         return future
 
-    def complete(self, request_id: RequestId, stream: AsyncIterator[Chunk]) -> None:
+    def complete(self, request_id: RequestId, stream: AsyncIterator[ExecutionResult]) -> None:
         self._remove_alias(request_id)
         future = self._pending.pop(request_id, None)
         if future is not None and not future.done():

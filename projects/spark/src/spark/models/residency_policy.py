@@ -18,8 +18,7 @@ from typing import Final
 
 from spark.common.result import Err, Ok, Outcome
 from spark.common.units import Nanos
-from spark.interfaces.runner import Feature
-from spark.models.manifest import ModelManifest, ResidencyTier
+from spark.models.manifest import ModelManifest, ResidencyClass, ResidencyTier
 
 COMPONENT: Final = "models.residency_policy"
 
@@ -29,25 +28,20 @@ _NANOS_PER_SECOND: Final = 1_000_000_000
 def is_llm_resident(manifest: ModelManifest) -> bool:
     """Whether this model counts against ``max_llm_residents``.
 
-    **Read from the manifest's routing surface, never from its identity.** ``metadata.family``
-    is forbidden on a decision path (Arch Rev §8.1 C3) and a name-based test is exactly the
-    model-specific logic ``test_no_model_specific_logic.py`` exists to prevent.
+    **Read from the declaration, never inferred** — OAD-9. Two earlier versions inferred it and
+    both were correct only by coincidence of the models that existed at the time:
 
-    The discriminator is :attr:`Feature.CHAT`. The cap exists because
-    [B1](../../../../docs/architecture/implementation-feasibility-review-2026-07-26.md) collapses
-    the LLM tier to a single engine, and the reason is generative serving: an LLM pins KV for the
-    life of a conversation and its weights dominate the device. A model that does not advertise
-    chat does neither, so it is bounded separately and far more loosely.
+    * `Modality.TEXT` — an embedding model *consumes* text and declares it, so this would have
+      refused the S3-M7 runner as a second LLM.
+    * `Feature.CHAT` — closer, and still a routing declaration standing in for a memory-safety
+      cap. A transcription model generates without holding conversational KV; a completion-only
+      model may not advertise chat at all.
 
-    !!! warning "This is a heuristic, and its limit is known"
-        It is exact for every kind Phase 3 builds — a generative LLM advertises `chat`; an
-        embedding or reranking model does not. It is **not** obviously right for a future
-        transcription or OCR model, which is generative in a sense but holds no conversational
-        KV. There is no approved manifest field for a residency class (Arch Rev §8.1 lists
-        four additive fields and this is not among them), so inferring it is the only option
-        that does not invent schema. Recorded as an open decision rather than hidden here.
+    The cap exists because B1 collapses the LLM tier to one engine, and what makes that
+    necessary is holding KV for the life of a conversation. That is a property of the model the
+    manifest should state, not one the runtime should deduce from what the model routes on.
     """
-    return Feature.CHAT in manifest.capabilities.features
+    return manifest.policy.residency_class is ResidencyClass.LLM
 
 
 class ResidencyPolicy:

@@ -120,3 +120,71 @@ def serialise(doc: dict[str, Any]) -> bytes:
 
 def valid_bytes() -> bytes:
     return VALID_MANIFEST.encode("utf-8")
+
+
+EMBEDDING_MANIFEST = """
+apiVersion: shinrai.model/v1
+kind: ModelPlugin
+
+metadata:
+  name: shinrai-embed
+  version: "2026.08.01"
+  license: mit
+  producer: SHRISTYVERSE G.K (JAPAN)
+
+runtime:
+  runner: embeddings
+  runner_image: registry.shristyverse.internal/spark/embed-runner:1.0.0
+  min_abi: 1
+  arch: [arm64, amd64]
+  compute: [sm_90, sm_121]
+
+capabilities:
+  modalities: [text, embedding]
+  features: [streaming]
+  languages: [ja, en]
+  max_context: 8192
+  supports_chunked_prefill: false
+
+resources:
+  quantization: f16
+  weight_bytes: 2200000000
+  kv_bytes_per_token: 512
+  kv_seq_const_bytes: 33554432
+  attention: full
+  cost_model: batch_working_set
+  activation_high_water_bytes: 536870912
+
+policy:
+  tier: warm
+  residency_class: auxiliary
+  idle_timeout_s: 300
+  max_concurrent_sequences: 8
+  max_context_per_session: 8192
+
+health:
+  readiness_probe: embed_one_input
+  warmup_prompts: 1
+  slo_p95_first_token_ms: 200
+
+privacy:
+  stateless: true
+"""
+"""An embedding model, declared entirely in the manifest.
+
+Every fact the runtime needs to host it is a field, and this fixture is the demonstration:
+
+* ``modalities: [text, embedding]`` — it consumes text and produces vectors. **It declares
+  `text`**, which is exactly why residency could not be inferred from modality.
+* ``cost_model: batch_working_set`` — the constant is per request, not per sequence.
+* ``residency_class: auxiliary`` — bounded separately from the LLM, so it can be resident
+  beside the genius rather than competing for its slot.
+* ``attention: full`` — not a fudge. A BERT-style encoder genuinely uses full attention; the
+  enum has no "none" member because there is no model that has none.
+* ``features: [streaming]`` without ``chat`` — and the residency class is declared anyway,
+  because a routing feature must not stand in for a memory-safety cap.
+"""
+
+
+def embedding_bytes() -> bytes:
+    return EMBEDDING_MANIFEST.encode("utf-8")

@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+from collections.abc import Callable
 from typing import Final
 
 from spark.common.clock import Clock, SystemClock
@@ -27,8 +28,11 @@ from spark.interfaces.runner import (
     ModelRunner,
     RunnerDescription,
 )
+from spark.memory.cost import BatchWorkingSetCostModel
 from spark.memory.kv_cost import KVTerms, TwoTermKVCostModel
 from spark.observability.logging import get_logger
+from spark_engine.embedding import EmbeddingProfile, EmbeddingRunner
+from spark_engine.embedding_transport import SubprocessEmbeddingTransport
 from spark_engine.ipc.server import (
     FrameHandler,
     RunnerFactory,
@@ -263,31 +267,97 @@ def _build_runner(clock: Clock) -> RunnerFactory:
                 "arithmetic that differs from the arithmetic admission reserved against"
             )
 
-        return OpenAICompatRunner(
-            RunnerProfile(
-                description=RunnerDescription(
-                    abi_version=ABI_VERSION,
-                    digest=profile.digest,
-                    runner_kind=profile.runner_kind,
-                    modalities=frozenset(profile.modalities),
-                    max_context_tokens=profile.max_context_tokens,
-                    # This runner streams and observes cancellation — both are conformance
-                    # checks it passes, not aspirations.
-                    supports_streaming=True,
-                    supports_cancellation=True,
-                ),
-                kv_spec=KVTerms(
-                    kv_bytes_per_token=profile.kv_bytes_per_token,
-                    kv_seq_const_bytes=profile.kv_seq_const_bytes,
-                ),
-                kv_capacity=profile.kv_pool_bytes,
-            ),
-            SubprocessTransport(),
-            clock,
-            TwoTermKVCostModel(),
-        )
+        build = _RUNNER_BUILDERS.get(profile.runner_kind)
+        if build is None:
+            # Fails closed. A runner kind this engine cannot build must be refused, not served
+            # by whichever implementation happened to be the default — dispatching an embedding
+            # model through a completion runner is the failure the dispatch registry removed
+            # from the scheduler, and it must not reappear here.
+            raise ConfigurationError(
+                f"no runner is registered for runner_kind={profile.runner_kind!r}"
+            )
+        runner: ModelRunner = build(profile, clock)
+        return runner
 
     return factory
+
+
+def _build_completion_runner(profile: LoadProfile, clock: Clock) -> ModelRunner:
+    """An OpenAI-compatible completion endpoint. The Phase 2 runner, unchanged."""
+    return OpenAICompatRunner(
+        RunnerProfile(
+            description=RunnerDescription(
+                abi_version=ABI_VERSION,
+                digest=profile.digest,
+                runner_kind=profile.runner_kind,
+                modalities=frozenset(profile.modalities),
+                max_context_tokens=profile.max_context_tokens,
+                # This runner streams and observes cancellation — both are conformance
+                # checks it passes, not aspirations.
+                supports_streaming=True,
+                supports_cancellation=True,
+            ),
+            kv_spec=KVTerms(
+                kv_bytes_per_token=profile.kv_bytes_per_token,
+                kv_seq_const_bytes=profile.kv_seq_const_bytes,
+            ),
+            kv_capacity=profile.kv_pool_bytes,
+        ),
+        SubprocessTransport(),
+        clock,
+        TwoTermKVCostModel(),
+    )
+
+
+def _build_embedding_runner(profile: LoadProfile, clock: Clock) -> ModelRunner:
+    """An OpenAI-compatible embeddings endpoint — S3-M7.
+
+    Priced with :class:`BatchWorkingSetCostModel` because its working set is per request, not
+    per sequence. That is the *only* difference in how this runner is constructed, and it comes
+    from the manifest by registry lookup rather than from anything decided here.
+    """
+    del clock  # embedding is not streamed, so nothing here measures a step
+    return EmbeddingRunner(
+        EmbeddingProfile(
+            description=RunnerDescription(
+                abi_version=ABI_VERSION,
+                digest=profile.digest,
+                runner_kind=profile.runner_kind,
+                modalities=frozenset(profile.modalities),
+                max_context_tokens=profile.max_context_tokens,
+                # It does not stream — an embedding has nothing incremental to send — and it
+                # observes cancellation before the forward pass.
+                supports_streaming=False,
+                supports_cancellation=True,
+            ),
+            kv_spec=KVTerms(
+                kv_bytes_per_token=profile.kv_bytes_per_token,
+                kv_seq_const_bytes=profile.kv_seq_const_bytes,
+            ),
+            kv_capacity=profile.kv_pool_bytes,
+        ),
+        SubprocessEmbeddingTransport(),
+        BatchWorkingSetCostModel(),
+    )
+
+
+_RUNNER_BUILDERS: Final[dict[str, Callable[[LoadProfile, Clock], ModelRunner]]] = {
+    "llamacpp": _build_completion_runner,
+    "vllm": _build_completion_runner,
+    "embeddings": _build_embedding_runner,
+}
+"""Which implementation serves which declared runner kind.
+
+A table, resolved by lookup — the same mechanism as the cost-model and dispatch registries, and
+the reason a future kind is a dict entry rather than an edit to `factory`. `runner_kind` is the
+manifest field whose stated purpose is naming *"the runner families the ABI is known to be
+satisfiable by"*, so keying on it here is that field's intended use and not a branch on a model.
+
+**Keyed by string, not by `RunnerKind`.** The engine may not import `spark.models` — the
+import-linter contract *"the engine depends on the contract, not on the control plane"* forbids
+it, and it caught the first version of this table. `LoadProfile.runner_kind` crosses the process
+boundary as a `str` for exactly that reason: the wire contract carries the value, not the enum.
+"""
 
 
 if __name__ == "__main__":

@@ -23,11 +23,12 @@ from spark.common.units import Millis
 from spark.interfaces.lifecycle import Component
 from spark.interfaces.memory import MemoryBudgetManager
 from spark.interfaces.metrics import MetricsSink
-from spark.interfaces.runner import Chunk, ModelRunner
+from spark.interfaces.runner import ModelRunner
 from spark.interfaces.scheduler import DispatchBudget, QueuePolicy, Router, ScheduledRequest
 from spark.observability.logging import get_logger
 from spark.observability.metrics import DEFAULT_LATENCY_BUCKETS, metric_name
 from spark.scheduler.dispatch import CompletionRegistry
+from spark.scheduler.dispatch_registry import DispatchRegistry, ExecutionResult
 
 _log = get_logger("scheduler.loop")
 
@@ -36,13 +37,13 @@ ITL_SECONDS = metric_name("latency", "itl_seconds")
 
 
 async def _wrap_stream(
-    stream: AsyncIterator[Chunk],
+    stream: AsyncIterator[ExecutionResult],
     runner: ModelRunner,
     req: ScheduledRequest,
     memory: MemoryBudgetManager,
     clock: Clock,
     metrics: MetricsSink,
-) -> AsyncIterator[Chunk]:
+) -> AsyncIterator[ExecutionResult]:
     """Yield chunks from the runner, then clean up runner session and memory.
 
     Cleanup happens in ``finally`` so it runs on normal exhaustion, on an exception,
@@ -81,7 +82,7 @@ class SchedulerLoop:
     execution, and delivers the stream to the completion registry.
     """
 
-    def __init__(
+    def __init__(  # noqa: PLR0913 — a composition root's constructor names its collaborators
         self,
         *,
         queues: QueuePolicy,
@@ -92,6 +93,7 @@ class SchedulerLoop:
         metrics: MetricsSink,
         tick_interval_ms: Millis,
         budget: DispatchBudget,
+        dispatchers: DispatchRegistry,
     ) -> None:
         self._queues = queues
         self._router = router
@@ -101,6 +103,7 @@ class SchedulerLoop:
         self._metrics = metrics
         self._tick_interval_ms = tick_interval_ms
         self._budget = budget
+        self._dispatchers = dispatchers
         self._id = ComponentId("scheduler.loop")
         self._task: asyncio.Task[None] | None = None
         self._running = False
@@ -170,7 +173,11 @@ class SchedulerLoop:
                 continue
 
             try:
-                raw_stream = handle.runner.execute(req.payload, req.ctx)
+                # A lookup, never a branch. The loop does not know which kinds exist, and a
+                # future ExecuteKind becomes reachable by registering a dispatcher rather than
+                # by editing this line.
+                dispatcher = self._dispatchers.resolve(req.payload.kind)
+                raw_stream = dispatcher.dispatch(handle.runner, req.payload, req.ctx)
                 stream = _wrap_stream(
                     raw_stream, handle.runner, req, self._memory, self._clock, self._metrics
                 )

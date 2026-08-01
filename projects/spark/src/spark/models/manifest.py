@@ -99,6 +99,21 @@ class RunnerKind(StrEnum):
 
     VLLM = "vllm"
     LLAMACPP = "llamacpp"
+
+    EMBEDDINGS = "embeddings"
+    """An OpenAI-compatible ``/v1/embeddings`` server.
+
+    A **vocabulary extension, not a new field** — Arch Rev §8.1 governs manifest fields, and this
+    enum's own purpose is to name *"the runner families the ABI is known to be satisfiable by"*.
+    ABI v2 made the ABI satisfiable by a runner that embeds, so the set that enumerates such
+    families gains a member. Recorded for ratification alongside OAD-7 and OAD-9.
+
+    Named for the **API** rather than the engine, exactly as ``llamacpp`` is not: llama.cpp, vLLM
+    and text-embeddings-inference all serve this surface, and naming it after the protocol keeps
+    a second engine from needing a third runner. `CUSTOM` would have been the alternative and is
+    the wrong one — it means "something this project has never seen", and an embeddings server is
+    something this project now knows exactly how to drive."""
+
     CTRANSLATE2 = "ctranslate2"
     PYTORCH = "pytorch"
     ONNX = "onnx"
@@ -130,6 +145,28 @@ class ResidencyTier(StrEnum):
     PINNED = "pinned"
     WARM = "warm"
     COLD = "cold"
+
+
+class ResidencyClass(StrEnum):
+    """Which residency ceiling a model counts against — Arch Rev §8.1, ruled in OAD-9.
+
+    **Declared, never inferred.** The first implementation read `Modality.TEXT` and the second
+    read `Feature.CHAT`, and both were correct only by coincidence of the models built so far:
+    an embedding model consumes text, so the first would have refused it as a second LLM, and a
+    future transcription model generates without holding conversational KV, so the second would
+    have done the same. Inferring a **memory-safety** cap from a **routing** declaration means a
+    model that changes what it advertises silently changes what it is allowed to do.
+    """
+
+    LLM = "llm"
+    """Counts against ``max_llm_residents``. Feasibility B1 collapses the LLM tier to one engine
+    because generative serving pins KV for the life of a conversation and its weights dominate
+    the device."""
+
+    AUXILIARY = "auxiliary"
+    """Counts against ``max_non_llm_residents``. Bounded separately and far more loosely: these
+    hold no conversational KV, and sharing the LLM ceiling would mean the plane could not host
+    one beside the genius — which is the point of hosting them at all."""
 
 
 class _Section(BaseModel):
@@ -337,6 +374,15 @@ class Policy(_Section):
     not a configuration, it is an over-commit. Optional, because a model that does not
     declare it imposes no batch-width constraint and S3-M4 treats its absence as "use
     ``max_concurrent_sequences``"."""
+
+    residency_class: ResidencyClass = ResidencyClass.LLM
+    """Which ceiling this model counts against. **Defaults to the conservative direction.**
+
+    An unclassified model counts against ``max_llm_residents``, which is 1 — so a forgotten
+    declaration produces a **refusal** (``max_llm_residents_exceeded``, loud and discoverable)
+    rather than a second LLM admitted onto a device sized for one. That is fail-closed in the
+    sense AP-3 means it, and it preserves the behaviour of every manifest written before this
+    field existed."""
 
     forbidden_flags: tuple[str, ...] = ()
     """Enforced at load. ``--swa-full`` on an iSWA model silently promotes every local layer

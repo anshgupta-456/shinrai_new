@@ -64,6 +64,7 @@ from spark.plugins.adapters.null import NullRunnerFactory
 from spark.plugins.adapters.remote import RemoteRunnerFactory
 from spark.scheduler.admission import AdmissionController
 from spark.scheduler.dispatch import CompletionRegistry
+from spark.scheduler.dispatch_registry import default_registry
 from spark.scheduler.fairness import TokenBucketFairness
 from spark.scheduler.loop import SchedulerLoop
 from spark.scheduler.queues import BoundedQueuePolicy
@@ -407,6 +408,7 @@ def build_runtime(settings: Settings) -> SparkRuntime:  # noqa: PLR0915 — the 
         metrics=metrics,
         tick_interval_ms=Millis(settings.scheduler.tick_interval_ms),
         budget=budget,
+        dispatchers=default_registry(),
     )
 
     # --- 6. Security & Identity ---
