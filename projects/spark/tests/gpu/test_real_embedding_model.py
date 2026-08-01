@@ -51,6 +51,18 @@ failure for a hardware gate. Same reasoning as `SPARKGATE_MODEL_GGUF`."""
 TOLERANCE: Final = 0.05
 """The M5b bar. A non-generative model is not exempt from the ledger describing reality."""
 
+PROCESS_FLOOR_BYTES: Final = 670_092_256
+"""Once per engine process — CUDA context, cuBLAS workspace, llama.cpp compute buffers.
+
+Measured on the H200 2026-07-31 at `-np 1`, and it applies to **any** `llama-server` process, not
+only the genius: it is a property of the runtime the engine links against, not of the weights.
+
+The first version of this gate omitted it and compared the card against `weights + held` alone.
+On a multi-gigabyte model that is a few percent; on a small embedding model it is nearer ten, so
+the gate would have failed for a reason with nothing to do with the code under test — and the
+obvious "fix" would have been to widen the tolerance, which is how a real drift later goes
+unnoticed."""
+
 DIGEST: Final = ModelDigest("sha256:" + "e" * 64)
 
 pytestmark = pytest.mark.gpu
@@ -219,10 +231,13 @@ async def test_the_ledger_agrees_with_the_card() -> None:
             pytest.skip(f"nvidia-smi does not report pid {pid}; an unattributable reading.")
 
         held = int((await runner.stats()).kv_bytes_used)
-        drift = abs(observed - (measured + held)) / max(1, observed)
+        expected = measured + PROCESS_FLOOR_BYTES + held
+        drift = abs(observed - expected) / max(1, observed)
         assert drift <= TOLERANCE, (
-            f"the card reports {observed}; weights {measured} + held {held} = {measured + held}, "
-            f"{drift:.1%} apart, over the {TOLERANCE:.0%} the ledger may drift from the device"
+            f"the card reports {observed}; the ledger accounts for {expected} "
+            f"(weights {measured} + floor {PROCESS_FLOOR_BYTES} + held {held}), "
+            f"{drift:.1%} apart, over the {TOLERANCE:.0%} the ledger may drift from the device. "
+            "Re-measure the embedding manifest's coefficients before widening this."
         )
     finally:
         await runner.aclose()
