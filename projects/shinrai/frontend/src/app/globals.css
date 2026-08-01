@@ -2073,6 +2073,33 @@ button {
     background: color-mix(in srgb, var(--accent) 10%, transparent);
   }
 
+  .email-page-btn-primary {
+    border: none;
+    background: linear-gradient(135deg, #4f46e5 0%, #6366f1 45%, #7c3aed 100%);
+    color: #fff;
+    transition: filter 0.15s ease, transform 0.15s ease;
+  }
+
+  .email-page-btn-primary:hover:not(:disabled) {
+    filter: brightness(1.06);
+  }
+
+  .email-page-btn-primary:active:not(:disabled) {
+    transform: scale(0.98);
+  }
+
+  .email-page-btn-outline {
+    border: 1px solid color-mix(in srgb, #6366f1 35%, #e2e8f0);
+    background: #fff;
+    color: #4338ca;
+    transition: background 0.15s ease, border-color 0.15s ease;
+  }
+
+  .email-page-btn-outline:hover:not(:disabled) {
+    background: color-mix(in srgb, #6366f1 6%, #fff);
+    border-color: color-mix(in srgb, #6366f1 45%, #e2e8f0);
+  }
+
   /* Assistant route — conversation card with jp art backdrop (src/assets/bg-japan.jpg) */
   .assistant-conversation-pane {
     position: relative;

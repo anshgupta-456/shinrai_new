@@ -114,6 +114,19 @@ class RunnerKind(StrEnum):
     the wrong one — it means "something this project has never seen", and an embeddings server is
     something this project now knows exactly how to drive."""
 
+    RERANK = "rerank"
+    """A Jina/Cohere-compatible ``/v1/rerank`` cross-encoder server.
+
+    A **vocabulary extension, not a new field**, on exactly the footing ``EMBEDDINGS`` was granted:
+    this enum names *"the runner families the ABI is known to be satisfiable by"*, and ABI v3 made
+    it satisfiable by a runner that scores. Ruled at the S3-M8 architecture review.
+
+    Named for the **API**, like ``EMBEDDINGS`` and unlike ``LLAMACPP`` — llama.cpp, vLLM and
+    text-embeddings-inference all serve this surface behind a ``--reranking`` flag, so naming it
+    after the protocol keeps a second engine from needing a second runner. ``CUSTOM`` would mean
+    "something this project has never seen", and a reranking server is something this project now
+    knows exactly how to drive."""
+
     CTRANSLATE2 = "ctranslate2"
     PYTORCH = "pytorch"
     ONNX = "onnx"

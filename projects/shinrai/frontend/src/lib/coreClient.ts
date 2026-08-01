@@ -1776,6 +1776,8 @@ export interface InboxThreadOverview {
     urgency: "urgent" | "normal" | "low";
     is_spam: boolean;
     locale?: "en" | "ja";
+    /** Short reply suggestion from fast-lane triage (optional). */
+    suggested_reply?: string;
 }
 
 function inboxLocaleQuery(opts: ApiOptions): string {

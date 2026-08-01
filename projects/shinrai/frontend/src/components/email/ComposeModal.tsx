@@ -12,10 +12,12 @@ import { useApp } from "@/lib/app-context";
 import { useEffect, useState } from "react";
 
 export type ComposeSeed = {
-    mode: "new" | "forward";
+    mode: "new" | "forward" | "reply";
     to?: string;
     subject: string;
     body: string;
+    /** Required for reply drafts (moat: email_send_reply_draft). */
+    threadId?: string;
 };
 
 interface ComposeModalProps {
@@ -44,6 +46,7 @@ export function ComposeModal({ open, onClose, seed = null }: ComposeModalProps) 
     }, [open, seed]);
 
     const isForward = seed?.mode === "forward";
+    const isReply = seed?.mode === "reply";
 
     const submit = (e: React.FormEvent) => {
         e.preventDefault();
@@ -51,7 +54,14 @@ export function ComposeModal({ open, onClose, seed = null }: ComposeModalProps) 
         const subjectVal = subject.trim();
         const bodyVal = body.trim();
 
-        if (isForward) {
+        if (isReply && seed?.threadId) {
+            const prompt =
+                `Mint email_send_reply_draft exactly as written — do not rewrite, translate, or improve the body. ` +
+                `Thread ID: ${seed.threadId}. To: ${toVal}. Subject: "${subjectVal}". ` +
+                `Body (verbatim):\n${bodyVal || "(draft a courteous reply conveying the intent above)"}\n` +
+                `Mint the draft for my approval — do not claim it is sent until I approve.`;
+            dockAsk("email", prompt);
+        } else if (isForward) {
             const prompt =
                 `Mint email_send_new_draft exactly as written — do not rewrite, translate, or improve the body. ` +
                 `To: ${toVal}. Subject: "${subjectVal}". ` +
@@ -76,8 +86,20 @@ export function ComposeModal({ open, onClose, seed = null }: ComposeModalProps) 
     return (
         <Modal
             open={open}
-            title={isForward ? messages.composeForwardTitle : messages.composeTitle}
-            subtitle={isForward ? messages.composeForwardMoatNote : messages.composeMoatNote}
+            title={
+                isReply
+                    ? messages.composeReplyTitle
+                    : isForward
+                      ? messages.composeForwardTitle
+                      : messages.composeTitle
+            }
+            subtitle={
+                isReply
+                    ? messages.composeReplyMoatNote
+                    : isForward
+                      ? messages.composeForwardMoatNote
+                      : messages.composeMoatNote
+            }
             onClose={onClose}
         >
             <form className="space-y-4" onSubmit={submit}>
@@ -123,7 +145,11 @@ export function ComposeModal({ open, onClose, seed = null }: ComposeModalProps) 
                         {messages.cancel}
                     </button>
                     <button type="submit" className="shinrai-btn shinrai-btn-primary">
-                        {isForward ? messages.composeForwardDraft : messages.composeDraft}
+                        {isReply
+                            ? messages.composeReplyDraft
+                            : isForward
+                              ? messages.composeForwardDraft
+                              : messages.composeDraft}
                     </button>
                 </div>
             </form>

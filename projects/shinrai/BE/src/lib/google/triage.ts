@@ -91,6 +91,8 @@ export interface ThreadOverview {
     urgency: "urgent" | "normal" | "low";
     is_spam: boolean;
     locale: UiLocale;
+    /** Short courteous reply suggestion from triage (optional). */
+    suggested_reply?: string;
 }
 
 function validVerdict(v: unknown): TriageVerdict | null {
@@ -148,6 +150,7 @@ export function overviewFromCache(
         urgency: string;
         is_spam: number;
         model_meta: string;
+        suggested_reply?: string;
     },
     opts?: { locale?: UiLocale },
 ): ThreadOverview | null {
@@ -164,12 +167,17 @@ export function overviewFromCache(
             : [];
     const urgency =
         cache.urgency === "urgent" || cache.urgency === "low" ? cache.urgency : "normal";
+    const suggested =
+        typeof cache.suggested_reply === "string" && cache.suggested_reply.trim().length > 0
+            ? cache.suggested_reply.trim().slice(0, 1000)
+            : undefined;
     return {
         message_id: cache.message_id,
         bullets: bullets.length > 0 ? bullets.slice(0, 6) : [cache.summary.trim()],
         urgency,
         is_spam: cache.is_spam === 1,
         locale,
+        ...(suggested ? { suggested_reply: suggested } : {}),
     };
 }
 

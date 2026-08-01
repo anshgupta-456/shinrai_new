@@ -25,9 +25,12 @@ every responsibility it had — admission, ordering, budgeting, residency, fairn
 and gains no knowledge of what a model does.
 
 This is the same mechanism as :func:`spark.memory.cost.resolve_cost_model` and the plugin
-registry: a closed vocabulary, a table, and a lookup. A future ``RERANK``, ``OCR`` or
-``TRANSCRIBE`` kind becomes reachable by **registering a dispatcher**, with no change here and
-none in the loop.
+registry: a closed vocabulary, a table, and a lookup. A future ``OCR`` or ``TRANSCRIBE`` kind
+becomes reachable by **registering a dispatcher**, with no change here and none in the loop.
+
+``RERANK`` is that claim, collected. S3-M8 added it as one class and one dict entry below;
+``scheduler/loop.py`` was not edited, and neither was anything else in this module beyond those
+two additions and one word in the ``ExecutionResult`` union.
 
 ## Why every dispatcher yields a stream
 
@@ -53,16 +56,22 @@ from spark.interfaces.runner import (
     ExecuteKind,
     ExecuteRequest,
     ModelRunner,
+    RerankResult,
 )
 
 COMPONENT: Final = "scheduler.dispatch_registry"
 
-type ExecutionResult = Chunk | EmbeddingResult
+type ExecutionResult = Chunk | EmbeddingResult | RerankResult
 """What a dispatched request yields.
 
-A union rather than a common base class: `Chunk` and `EmbeddingResult` have nothing in common
-except being results, and inventing a shared ancestor to express that would put a type in the
-frozen ABI whose only purpose is to satisfy a signature here.
+A union rather than a common base class: `Chunk`, `EmbeddingResult` and `RerankResult` have
+nothing in common except being results, and inventing a shared ancestor to express that would put
+a type in the frozen ABI whose only purpose is to satisfy a signature here.
+
+**Widening it is what a new kind costs, and the cost is one word.** Nothing between the dispatcher
+and the route narrows this union — the loop, the wrapper and the completion registry carry it
+opaquely — so a member added here changes no behaviour anywhere. The route that asked for a kind
+is the only place that narrows, which is correct: it asked.
 """
 
 
@@ -115,6 +124,32 @@ class EmbedDispatcher:
         yield await runner.embed(req, ctx)
 
 
+class RerankDispatcher:
+    """``ExecuteKind.RERANK`` → :meth:`ModelRunner.rerank`, yielded as one item.
+
+    Identical in shape to :class:`EmbedDispatcher`, and that similarity is the S3-M8 result rather
+    than a duplication to be factored away. The second non-generative kind needed **a class and a
+    dict entry** — no change to the loop, the wrapper, the completion registry, admission, the
+    queues or the router — which is what "addable by registration alone" had to mean and what
+    S3-M7 could only promise.
+
+    The two are not merged behind a shared "one-shot dispatcher" generic because the thing that
+    differs is the ABI method each reaches for, and a generic parameterised by a method name would
+    replace a lookup the type checker verifies with a string the type checker cannot.
+    """
+
+    def dispatch(
+        self, runner: ModelRunner, req: ExecuteRequest, ctx: RequestContext
+    ) -> AsyncIterator[ExecutionResult]:
+        return self._one(runner, req, ctx)
+
+    @staticmethod
+    async def _one(
+        runner: ModelRunner, req: ExecuteRequest, ctx: RequestContext
+    ) -> AsyncIterator[ExecutionResult]:
+        yield await runner.rerank(req, ctx)
+
+
 class DispatchRegistry:
     """The table the scheduler looks in. Injected, never imported by the loop.
 
@@ -160,6 +195,7 @@ def default_registry() -> DispatchRegistry:
         {
             ExecuteKind.GENERATE: GenerateDispatcher(),
             ExecuteKind.EMBED: EmbedDispatcher(),
+            ExecuteKind.RERANK: RerankDispatcher(),
         }
     )
 
@@ -170,5 +206,6 @@ __all__ = [
     "EmbedDispatcher",
     "ExecutionResult",
     "GenerateDispatcher",
+    "RerankDispatcher",
     "default_registry",
 ]

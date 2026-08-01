@@ -50,6 +50,7 @@ from spark.interfaces.runner import (
     LoadProfile,
     LoadResult,
     ReleaseReceipt,
+    RerankResult,
     RunnerDescription,
     RunnerStats,
 )

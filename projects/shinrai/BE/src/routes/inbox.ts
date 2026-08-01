@@ -15,6 +15,7 @@ import {
     parseUiLocale,
     summarizeThreadForReader,
     triageBucket,
+    type ThreadOverview,
     type TriageBucket,
 } from "../lib/google/triage.ts";
 import type { ShinraiHandle } from "../types/shinraiDb.d.ts";
@@ -130,33 +131,54 @@ export function inboxRouter(): Router {
         return overview ?? undefined;
     }
 
-    function storeThread(req: Request, res: Response, threadId: string): boolean {
+    function buildStoreThread(
+        req: Request,
+        res: Response,
+        threadId: string,
+    ): (gmail.InboxThreadDetail & { overview?: ThreadOverview }) | null {
         const product = productOf(req, res);
-        if (product === null) return true;
+        if (product === null) return null;
         const h = openNs(tenantOf(res), product);
         const t = h.getInboxThread(threadId);
-        if (t === null) return false;
+        if (t === null) return null;
         const msgs = h.listThreadMessages(threadId);
-        if (msgs.length === 0) return false; // metadata-only row → live fetch (if creds OK)
+        if (msgs.length === 0) return null;
         const overview = threadOverview(h, threadId, req.query.locale as string | undefined);
-        res.setHeader("Cache-Control", "no-store");
-        res.json({
-            thread: {
-                thread_id: t.thread_id,
+        return {
+            thread_id: t.thread_id,
+            subject: t.subject,
+            unread: t.unread > 0,
+            label_ids: jsonArr(t.labels) as string[],
+            messages: msgs.map((m) => ({
+                message_id: m.message_id,
+                from: m.from_addr,
+                to: (jsonArr(m.to_addrs)[0] as string) ?? "",
                 subject: t.subject,
-                messages: msgs.map((m) => ({
-                    message_id: m.message_id,
-                    from: m.from_addr,
-                    to: (jsonArr(m.to_addrs)[0] as string) ?? "",
-                    subject: t.subject,
-                    date: m.sent_at,
-                    body_text: m.body_text,
-                    body_html: m.body_html || undefined,
-                })),
-                ...(overview ? { overview } : {}),
-            },
-        });
-        return true;
+                date: m.sent_at,
+                body_text: m.body_text,
+                body_html: m.body_html || undefined,
+            })),
+            ...(overview ? { overview } : {}),
+        };
+    }
+
+    function mergeLiveAttachments(
+        target: gmail.InboxThreadDetail & { overview?: ThreadOverview },
+        live: gmail.InboxThreadDetail,
+    ): void {
+        const byId = new Map(live.messages.map((m) => [m.message_id, m]));
+        for (const m of target.messages) {
+            const liveMsg = byId.get(m.message_id);
+            if (liveMsg?.attachments?.length) {
+                m.attachments = liveMsg.attachments;
+            }
+        }
+    }
+
+    function threadNeedsAttachmentBackfill(
+        detail: gmail.InboxThreadDetail & { overview?: ThreadOverview },
+    ): boolean {
+        return detail.messages.some((m) => !m.attachments?.length);
     }
 
     router.get("/inbox/threads", requireAuth, async (req, res) => {
@@ -253,29 +275,55 @@ export function inboxRouter(): Router {
         const hasStore =
             h.getInboxThread(threadId) !== null && h.listThreadMessages(threadId).length > 0;
 
-        // Best-effort HTML backfill (never blocks serving text-only store on token/upstream failure).
-        if (hasStore && threadNeedsHtmlBackfill(threadId, tenant, product)) {
-            const accessToken = await googleTokenSilent(tenant, product);
-            if (accessToken) {
-                try {
-                    upsertThreadDetail(h, await gmail.getThread(accessToken, threadId), {
-                        tenantId: tenant,
-                        product,
-                    });
-                } catch (err) {
-                    // eslint-disable-next-line no-console
-                    console.error("[inbox] html backfill failed:", err);
+        let liveDetail: gmail.InboxThreadDetail | null = null;
+
+        // Best-effort HTML + attachment backfill (never blocks serving text-only store on failure).
+        if (hasStore) {
+            const needsHtml = threadNeedsHtmlBackfill(threadId, tenant, product);
+            const builtPreview = buildStoreThread(req, res, threadId);
+            const needsAttachments = builtPreview ? threadNeedsAttachmentBackfill(builtPreview) : false;
+            if (needsHtml || needsAttachments) {
+                const accessToken = await googleTokenSilent(tenant, product);
+                if (accessToken) {
+                    try {
+                        liveDetail = await gmail.getThread(accessToken, threadId);
+                        if (needsHtml) {
+                            upsertThreadDetail(h, liveDetail, { tenantId: tenant, product });
+                        }
+                    } catch (err) {
+                        // eslint-disable-next-line no-console
+                        console.error("[inbox] live backfill failed:", err);
+                    }
                 }
             }
         }
-        if (storeThread(req, res, threadId)) return;
+
+        const built = buildStoreThread(req, res, threadId);
+        if (built) {
+            if (liveDetail) mergeLiveAttachments(built, liveDetail);
+            else if (threadNeedsAttachmentBackfill(built)) {
+                const accessToken = await googleTokenSilent(tenant, product);
+                if (accessToken) {
+                    try {
+                        liveDetail = await gmail.getThread(accessToken, threadId);
+                        mergeLiveAttachments(built, liveDetail);
+                    } catch (err) {
+                        // eslint-disable-next-line no-console
+                        console.error("[inbox] attachment backfill failed:", err);
+                    }
+                }
+            }
+            res.setHeader("Cache-Control", "no-store");
+            res.json({ thread: built });
+            return;
+        }
 
         const tok = await access(req, res);
         if (!tok) return;
         try {
             const detail = await gmail.getThread(tok.accessToken, threadId);
             upsertThreadDetail(h, detail, { tenantId: tenant, product });
-            if (storeThread(req, res, threadId)) return;
+            res.setHeader("Cache-Control", "no-store");
             res.json({ thread: detail });
         } catch (err) {
             upstream502(res, "getThread", err);

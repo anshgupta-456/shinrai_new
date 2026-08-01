@@ -47,6 +47,7 @@ from spark.interfaces.runner import (
     LoadResult,
     ModelRunner,
     ReleaseReceipt,
+    RerankResult,
     RunnerDescription,
     RunnerStats,
 )

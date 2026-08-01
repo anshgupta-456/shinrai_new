@@ -21,7 +21,7 @@ from spark.common.ids import LeaseId, ModelDigest, SessionId
 from spark.common.result import Outcome
 from spark.common.units import Bytes, Millis, Tokens
 
-ABI_VERSION: Final = 2
+ABI_VERSION: Final = 3
 """Bumped for a breaking change to the runner method set.
 
 A runner declaring a different version is refused at load rather than probed for
@@ -51,6 +51,33 @@ generating runner already did now behaves differently.
 
 Backward compatible for artefacts: ``Runtime.min_abi`` refuses a manifest requiring *more* than
 this build implements, so every manifest written against v1 remains admissible under v2.
+
+## v2 → v3, ruled at the S3-M8 architecture review
+
+A reranker is a **cross-encoder**: it scores a query against each of a set of candidate passages,
+and the two facts that follow are the ones S3-M7's shape does not cover.
+
+*It returns scores, not vectors.* :class:`EmbeddingResult` has nowhere to put a relevance figure,
+and a float array of length one per passage would be a vector in name only — the redaction layer,
+the dimension assertion and the batch-index contract all describe something else. So a third
+result type, and a third additive method:
+
+* :class:`Score` / :class:`RerankResult` — the honest shape of what a cross-encoder produces.
+* :meth:`ModelRunner.rerank` — additive, for exactly the reason ``embed`` was: widening
+  ``execute`` or ``embed`` to return a second shape would force every existing caller to narrow,
+  which is the alteration to settled semantics this evolution exists to avoid.
+
+*Its input shape differs.* ``ExecuteRequest.prompt`` is one string, and S3-M7 sidestepped that by
+making one request one text and letting the scheduler batch. Rerank cannot: the query and its
+passages must arrive **together** to be scored against each other. Ruled as one additive field —
+:attr:`ExecuteRequest.passages` — rather than a separate ``RerankRequest``, because a second
+request type would fork ``ScheduledRequest``, admission, the queues and the dispatch signature to
+express a difference that is one tuple wide.
+
+**``Chunk``, ``EmbeddingResult``, ``execute`` and ``embed`` are unchanged.** The bump exists
+because the *method set* grew, which is breaking for an implementation, not because anything a
+generating or embedding runner already did now behaves differently. Every manifest written
+against v1 or v2 remains admissible under v3, by the same ``Runtime.min_abi`` rule.
 """
 
 
@@ -266,6 +293,25 @@ class ExecuteRequest:
     max_output_tokens: Tokens
     stop: tuple[str, ...] = ()
 
+    passages: tuple[str, ...] = ()
+    """The candidates a ``RERANK`` request scores ``prompt`` against. Empty for every other kind.
+
+    **Additive in ABI v3, and deliberately not a second request type.** A cross-encoder scores the
+    query jointly with each passage, so the two cannot arrive as separate requests the way S3-M7's
+    one-text-per-request embedding could. The alternative ruled against was a ``RerankRequest``:
+    it would have forked ``ScheduledRequest``, admission, the queues and the dispatcher signature
+    in order to express a difference that is one tuple wide, and every layer between the route and
+    the runner would then have had to know which of two payloads it was carrying.
+
+    It carries user content, which is why it lives **here** and nowhere else. ``ExecuteRequest`` is
+    already the one type documented as content-bearing — not reachable from ``RequestContext``,
+    never logged, never persisted — so the field inherits that treatment rather than opening a
+    second path for text to travel.
+
+    Defaulted to empty, so every existing construction is untouched. A runner that needs it and
+    receives nothing MUST refuse: scoring against no candidates has no result, and returning an
+    empty one would be indistinguishable from "everything scored zero"."""
+
 
 @dataclass(frozen=True, slots=True)
 class Chunk:
@@ -314,6 +360,55 @@ class EmbeddingResult:
 
 
 @dataclass(frozen=True, slots=True)
+class Score:
+    """One passage's relevance to the query. **Deliberately not an** :class:`Embedding`.
+
+    A cross-encoder does not produce a vector per input: it produces a single number expressing how
+    well one passage answers one query, and that number is meaningless without the query it was
+    computed against. Reusing ``Embedding`` would have meant a one-element ``vector``, a
+    ``dimensions`` field describing nothing, and a redaction layer told that a relevance figure is
+    a tenant's embedding.
+
+    ``index`` is the passage's position in ``ExecuteRequest.passages`` — not a rank. A reranking
+    server commonly answers sorted by relevance, and some answer only a top-N; carrying the input
+    position is what lets a caller attach each score to the passage it describes rather than to
+    whichever one arrived in that slot. Ordering by relevance is presentation, and it belongs to
+    the layer that was asked for a ranking.
+    """
+
+    index: int
+    score: float
+
+
+@dataclass(frozen=True, slots=True)
+class RerankResult:
+    """Everything a ``RERANK`` execution returns.
+
+    Whole rather than streamed, for the reason :class:`EmbeddingResult` is: the scores do not exist
+    until the forward pass completes, so an ``AsyncIterator`` would promise an incrementality the
+    model cannot provide.
+    """
+
+    scores: tuple[Score, ...]
+    """One per passage, in the order the passages were supplied.
+
+    The runner returns input order and the *route* ranks. Sorting here would destroy the only
+    evidence that every passage was scored exactly once, which is the check that catches a server
+    silently truncating to a top-N.
+    """
+
+    tokens: Tokens
+    """What the whole request cost to score, charged once.
+
+    **Not per-score, and that is a correctness point rather than a simplification.** The query is
+    encoded jointly with every passage, so its cost is shared across all of them: splitting the
+    total per score would either count the query once per passage or invent a division the runner
+    has no tokenizer to compute. One number for one batch is also exactly what
+    ``BatchWorkingSetCostModel`` prices, so the ledger and the receipt describe the same event.
+    """
+
+
+@dataclass(frozen=True, slots=True)
 class ReleaseReceipt:
     """The audit record that a sequence's memory actually went away."""
 
@@ -348,7 +443,12 @@ class RunnerStats:
 
 
 class ModelRunner(Protocol):
-    """The plugin ABI. Exactly five methods."""
+    """The plugin ABI.
+
+    Five methods at v1 — ``describe``, ``load``, ``execute``, ``release``, ``stats``. ``embed`` and
+    ``warmup`` were added at v2 and ``rerank`` at v3; each bump is why the version exists, and
+    each is why a runner declaring another one is refused at load rather than probed.
+    """
 
     async def describe(self) -> RunnerDescription:
         """Echo capabilities. Must match the manifest or load is refused."""
@@ -375,6 +475,22 @@ class ModelRunner(Protocol):
         A runner whose model does not declare an embedding modality MUST refuse rather than
         return an empty result: a caller that receives no vectors and no error cannot tell
         "this model does not embed" from "this text embedded to nothing".
+        """
+
+    async def rerank(self, req: ExecuteRequest, ctx: RequestContext) -> RerankResult:
+        """Score ``req.passages`` against ``req.prompt``. **Additive in ABI v3.**
+
+        Separate from :meth:`embed` rather than a second shape it may return, for the reason
+        ``embed`` is separate from :meth:`execute`: a relevance figure is not a vector, and
+        widening the embedding return type would force every existing embedding caller to narrow.
+
+        A runner whose model does not declare a rerank modality MUST refuse rather than return an
+        empty result — the same rule ``embed`` carries, and for the same reason: a caller that gets
+        no scores and no error cannot tell "this model does not rerank" from "nothing was
+        relevant".
+
+        A request whose ``passages`` are empty MUST also be refused. There is no ranking of nothing,
+        and an empty result would claim there is.
         """
 
     async def warmup(self, prompts: int) -> None:
