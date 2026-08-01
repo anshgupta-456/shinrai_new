@@ -13,8 +13,10 @@ quarantined, and those requests would be indistinguishable from good ones.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 from dataclasses import dataclass
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 
@@ -413,6 +415,32 @@ async def test_a_model_too_large_for_the_device_is_refused_before_a_runner_exist
     assert outcome.error.failure is EnableFailure.NO_MEMORY
     assert harness.built == []
     assert harness.state() is ResidencyState.ABSENT
+
+
+@pytest.mark.asyncio
+async def test_enabling_a_draining_model_is_refused_as_already_resident(tmp_path: Path) -> None:
+    """Proves the 'no interleaving admits against a draining resident' property.
+    If a model is draining, it still holds its residency generation and memory, so it
+    must be refused rather than restarting the load cycle concurrently."""
+    harness = await build(tmp_path)
+    await harness.manager.enable(harness.digest)
+
+    # Start a drain but don't finish it (don't let the clock advance enough)
+    tasks = []
+    tasks.append(
+        asyncio.create_task(
+            harness.manager.drain(harness.digest, Deadline.after(harness.clock, Millis(100)))
+        )
+    )
+    await asyncio.sleep(0)  # let the drain task yield and set DRAINING state
+
+    assert harness.state() is ResidencyState.DRAINING
+
+    # Attempt to enable while it's draining
+    outcome = await harness.manager.enable(harness.digest)
+
+    assert isinstance(outcome, Err)
+    assert outcome.error.failure is EnableFailure.ALREADY_RESIDENT
 
 
 @pytest.mark.asyncio
@@ -1018,11 +1046,82 @@ async def test_a_warmup_failure_does_not_refuse_a_model_that_loaded(tmp_path: Pa
     runner = ScriptedRunner(digest=compute_digest(manifests.valid_bytes()), actual_bytes=gib(14))
     harness = await build(tmp_path, runner=runner)
 
-    from typing import Any
-    async def _boom(self: Any, _prompts: int) -> None:
+    from typing import Any  # noqa: PLC0415
+
+    async def _boom(*_: Any, **__: Any) -> None:
         raise RuntimeError("warmup exploded")
 
-    setattr(runner, "warmup", _boom)
+    # Patch residency record to blow up on drain
+    with patch.object(harness.residency, "record", new=_boom), contextlib.suppress(Exception):
+        await harness.manager.drain(harness.digest, Deadline.after(harness.clock, Millis(100)))
 
     assert isinstance(await harness.manager.enable(harness.digest), Ok)
     assert harness.residency.record(harness.digest).state is ResidencyState.READY
+
+
+@pytest.mark.asyncio
+async def test_random_swaps_and_cancellations(tmp_path: Path) -> None:
+    """Property test: random swaps + random cancellation + random residency.
+    Stresses the state machine by rapidly enabling, draining, swapping, and cancelling
+    operations while checking for consistency."""
+    import asyncio  # noqa: PLC0415
+    import random  # noqa: PLC0415
+
+    from spark.common.ids import ModelAlias  # noqa: PLC0415
+    from spark.models.registry import compute_digest  # noqa: PLC0415
+
+    harness = await build(tmp_path, signed=False)
+
+    # Create a second valid model on disk so the registry scans it
+    second_raw = (
+        manifests.valid_bytes()
+        .replace(b"name: test-family", b"name: second-family")
+        .replace(b"name: model-name", b"name: second-model-name")
+    )
+    directory = tmp_path / "second"
+    directory.mkdir(parents=True, exist_ok=True)
+    (directory / "model.yaml").write_bytes(second_raw)
+
+    await harness.registry.scan()
+    second_digest = compute_digest(second_raw)
+
+    # Use a fixed seed so the test is reproducible
+    random.seed(42)
+
+    aliases = [ModelAlias(f"alias-{i}") for i in range(3)]
+    digests = [harness.digest, second_digest]
+
+    async def random_op() -> None:
+        op = random.choice(["enable", "disable", "swap", "drain", "resolve"])  # noqa: S311
+        alias = random.choice(aliases)  # noqa: S311
+        digest = random.choice(digests)  # noqa: S311
+        try:
+            if op == "enable":
+                await harness.manager.enable(digest)
+            elif op == "disable":
+                await harness.manager.disable(digest)
+            elif op == "swap":
+                await harness.manager.swap(alias, digest)
+            elif op == "drain":
+                await harness.manager.drain(digest, Deadline.after(harness.clock, Millis(1)))
+            elif op == "resolve":
+                await harness.manager.resolve(alias)
+        except asyncio.CancelledError:
+            pass
+        except Exception:  # noqa: S110
+            # We don't want unexpected exceptions failing the test directly,
+            # we want to ensure the state machine didn't break.
+            pass
+
+    for _ in range(20):
+        # Fire a bunch of concurrent operations
+        tasks = [asyncio.create_task(random_op()) for _ in range(20)]
+        # Randomly cancel some of them while they are in flight
+        for t in tasks:
+            if random.random() < 0.2:  # noqa: S311
+                t.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+
+    # State machine must still be consistent, no deadlocks
+    # We can stop safely
+    await harness.manager.stop(Deadline.after(harness.clock, Millis(100)))

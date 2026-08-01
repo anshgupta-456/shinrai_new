@@ -12,6 +12,7 @@ from __future__ import annotations
 import pytest
 from spark_engine.rerank import RerankProfile, RerankRunner
 
+from spark.common.ids import ModelDigest
 from spark.common.units import Bytes, Tokens
 from spark.interfaces.runner import (
     ABI_VERSION,
@@ -22,7 +23,6 @@ from spark.interfaces.runner import (
 )
 from spark.memory.cost import BatchWorkingSetCostModel
 from spark.memory.kv_cost import KVTerms
-from spark.common.ids import ModelDigest
 from spark.plugins.conformance import (
     CHECKS,
     EMBED_CHECKS,
@@ -158,7 +158,7 @@ async def test_the_shared_invariants_are_the_same_objects_not_copies() -> None:
 
 
 async def test_no_check_appears_in_more_than_one_role() -> None:
-    """No duplication: a check is universal, generation-specific, embed-specific, or rerank-specific."""
+    """No duplication: a check is universal, generation-specific, embed-specific, or rerank-specific."""  # noqa: E501
     universal = {check.name for check in UNIVERSAL_CHECKS}
     generate = {check.name for check in GENERATE_CHECKS}
     embed = {check.name for check in EMBED_CHECKS}

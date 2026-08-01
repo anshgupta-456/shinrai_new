@@ -61,7 +61,8 @@ async def test_registering_a_new_kind_requires_no_change_to_the_registry() -> No
 
 async def test_the_registry_copies_what_it_was_given() -> None:
     """Mutating the caller's dict after construction must not re-wire a running scheduler."""
-    from spark.scheduler.dispatch_registry import Dispatcher
+    from spark.scheduler.dispatch_registry import Dispatcher  # noqa: PLC0415
+
     supplied: dict[ExecuteKind, Dispatcher] = {ExecuteKind.GENERATE: GenerateDispatcher()}
     registry = DispatchRegistry(supplied)
 
@@ -85,8 +86,10 @@ class _Runner:
         self.calls.append("execute")
         return self._stream()
 
-    from typing import AsyncIterator, Any
-    async def _stream(self) -> AsyncIterator[Any]:  # noqa: ANN202 — a test double's private helper
+    from collections.abc import AsyncIterator  # noqa: PLC0415
+    from typing import Any  # noqa: PLC0415
+
+    async def _stream(self) -> AsyncIterator[Any]:
         yield self.result
 
     async def embed(self, req: object, ctx: object) -> object:

@@ -12,6 +12,7 @@ from __future__ import annotations
 import pytest
 from spark_engine.embedding import EmbeddingProfile, EmbeddingRunner
 
+from spark.common.ids import ModelDigest
 from spark.common.units import Bytes, Tokens
 from spark.interfaces.runner import (
     ABI_VERSION,
@@ -21,7 +22,6 @@ from spark.interfaces.runner import (
 )
 from spark.memory.cost import BatchWorkingSetCostModel
 from spark.memory.kv_cost import KVTerms
-from spark.common.ids import ModelDigest
 from spark.plugins.conformance import (
     CHECKS,
     EMBED_CHECKS,

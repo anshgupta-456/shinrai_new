@@ -37,9 +37,10 @@ _WARMUP_PASSAGE: Final = "warmup passage"
 _RERANK_PATH: Final = "/v1/rerank"
 
 
-def scores_from_response(document: Any, expected_count: int) -> tuple[Score, ...]:
+def scores_from_response(document: Any, expected_count: int) -> tuple[Score, ...]:  # noqa: PLR0912
     if isinstance(document, (str, bytes)):
-        import json
+        import json  # noqa: PLC0415
+
         try:
             document = json.loads(document)
         except Exception as exc:
@@ -55,20 +56,29 @@ def scores_from_response(document: Any, expected_count: int) -> tuple[Score, ...
     if len(results) != expected_count:
         raise TransportError(f"engine returned {len(results)} scores for {expected_count} passages")
 
-    indexed: list[tuple[int, Score]] = []
-    for position, row in enumerate(results):
+    indexed: list[Score | None] = [None] * expected_count
+    for position, row in enumerate(results):  # noqa: B007
         if not isinstance(row, dict):
             raise TransportError("rerank response row is not an object")
         index = row.get("index")
         if index is None or not isinstance(index, int):
             raise TransportError("rerank response row missing integer 'index'")
+        if index < 0 or index >= expected_count:
+            raise TransportError(f"engine returned out-of-bounds index {index}")
         score = row.get("relevance_score")
         if score is None or not isinstance(score, (int, float)):
             raise TransportError("rerank response row missing numeric 'relevance_score'")
 
-        indexed.append((index, Score(index=index, score=float(score))))
+        if indexed[index] is not None:
+            raise TransportError(f"engine returned duplicate score for index {index}")
 
-    return tuple(score for _, score in sorted(indexed, key=lambda item: item[0]))
+        indexed[index] = Score(index=index, score=float(score))
+
+    for idx, s in enumerate(indexed):
+        if s is None:
+            raise TransportError(f"engine omitted score for index {idx}")
+
+    return tuple(s for s in indexed if s is not None)
 
 
 class SubprocessRerankTransport:
@@ -124,7 +134,7 @@ class SubprocessRerankTransport:
         return measured
 
     async def _await_ready(self) -> None:
-        assert self._client is not None
+        assert self._client is not None  # noqa: S101
         loop = asyncio.get_running_loop()
         deadline = loop.time() + int(self._policy.readiness_timeout) / 1000.0
         while loop.time() < deadline:
