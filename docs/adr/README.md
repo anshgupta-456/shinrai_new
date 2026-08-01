@@ -29,6 +29,7 @@ short, immutable record: once accepted, it is superseded rather than edited.
 | [0006](0006-engineering-feature-ir.md) | Engineering-feature IR — open unions + semantic collections | 2026-07-24 | Accepted |
 | [0007](0007-engineering-trace-observability.md) | Engineering Trace — stage-attributable pipeline observability | 2026-07-27 | Accepted |
 | [0008](0008-dual-reasoning-comparator.md) | Dual-path engineering reasoning — independent reasoner, deterministic comparator, coverage | 2026-07-28 | Proposed |
+| [0009](0009-engineering-review-orchestrator.md) | Engineering Review Orchestrator — post-execution engineering audit | 2026-07-29 | Proposed |
 
 ## Template
 

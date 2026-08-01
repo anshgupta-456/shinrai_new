@@ -245,11 +245,14 @@ def _detect(ctx: ReviewContext, near: list[NearMissAssessment]) -> dict[Conditio
             [TraceRef(kind=TraceRefKind.FINDING, ref=f.code, stage=f.stage) for f in infra[:4]],
         )
 
-    # source unreadable
+    # Source unreadable. Only assessable when a reading stage actually ran: a job
+    # created directly from an IR has no sheet to read, and reporting "0 of 1
+    # pages read" for it would fabricate a failure out of an absent stage — the
+    # same unobservable-is-not-failure rule the trust ladder enforces.
     u = ctx.understanding(StageId.DRAWING_UNDERSTANDING)
     expected = int(u.get("pages_expected") or ctx.page_count or 1)
     read = int(u.get("pages_read") or 0)
-    if expected and read < expected:
+    if ctx.ran(StageId.DRAWING_UNDERSTANDING) and expected and read < expected:
         fired[ConditionId.SOURCE_UNREADABLE] = _Fired(
             1.0 - (read / expected), Severity.CRITICAL if read == 0 else Severity.MAJOR,
             f"{expected - read} of {expected} sheet(s) were never read.",

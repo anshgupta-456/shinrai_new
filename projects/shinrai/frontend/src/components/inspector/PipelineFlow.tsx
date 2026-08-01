@@ -11,6 +11,12 @@
  * `GET /jobs/{id}/dual-path` for the intelligence layer. They fail independently,
  * so a job with no second reading still renders its whole dataflow.
  *
+ * Two tabs. PIPELINE is execution-centric: what each stage did. ENGINEERING REVIEW
+ * (ADR-0009) is the post-processing auditor: what the execution MEANS for the
+ * part. They are separate tabs rather than one long page because they are read by
+ * different people for different reasons, and because the review is a document
+ * with its own argument rather than another diagnostic panel.
+ *
  * Chrome is English-only by design: it is a temporary developer tool, not a
  * product surface, so it is exempt from the bilingual rule. Any JA content the
  * backend supplies is passed through verbatim, never translated here.
@@ -20,10 +26,13 @@ import { useCallback, useEffect, useState } from "react";
 import { fetchFactoryTrace, type ApiOptions, type FactoryTrace, type FactoryTraceStatus } from "@/lib/coreClient";
 import { buildPipelineGraph, type FlowIssue, type FlowNode, type PipelineGraph } from "./pipelineGraph";
 import { DrawingPane } from "./DrawingPane";
+import { EngineeringReviewTab } from "./EngineeringReview";
 import { IntelligencePanels } from "./IntelligencePanels";
 import { StageDetail } from "./StageDetail";
 import { fetchDualPath, type DualPath } from "./inspectorClient";
 import styles from "./Inspector.module.css";
+
+type Tab = "pipeline" | "review";
 
 const GLYPH: Record<FactoryTraceStatus, string> = {
     pass: "✓",
@@ -207,6 +216,7 @@ export function PipelineFlow({
     // Which stage is expanded. Reset per job so a stale selection from the
     // previous drawing never shows another job's detail.
     const [selected, setSelected] = useState<string | null>(null);
+    const [tab, setTab] = useState<Tab>("pipeline");
 
     const load = useCallback(async () => {
         if (!opts || !jobId.trim()) return;
@@ -241,13 +251,48 @@ export function PipelineFlow({
         void load();
     }, [load]);
 
+    // The tab bar renders unconditionally so a failed trace load never traps the
+    // reader on a dead panel — each tab owns its own empty state.
+    const tabs = (
+        <div className={styles.tabBar} role="tablist">
+            <button
+                type="button" role="tab" aria-selected={tab === "pipeline"}
+                className={`${styles.tab} ${tab === "pipeline" ? styles.tabActive : ""}`}
+                onClick={() => setTab("pipeline")}
+            >
+                pipeline
+                <span className={styles.tabHint}>what each stage did</span>
+            </button>
+            <button
+                type="button" role="tab" aria-selected={tab === "review"}
+                className={`${styles.tab} ${tab === "review" ? styles.tabActive : ""}`}
+                onClick={() => setTab("review")}
+            >
+                engineering review
+                <span className={styles.tabHint}>what it means for the part</span>
+            </button>
+        </div>
+    );
+
+    if (tab === "review") {
+        return (
+            <>
+                {tabs}
+                <EngineeringReviewTab opts={opts} jobId={jobId.trim()} />
+            </>
+        );
+    }
+
     if (!graph || !trace) {
         return (
-            <div className={styles.card}>
-                <p className={styles.empty}>
-                    {busy ? "Loading trace…" : error ?? "Enter a job id to inspect its pipeline."}
-                </p>
-            </div>
+            <>
+                {tabs}
+                <div className={styles.card}>
+                    <p className={styles.empty}>
+                        {busy ? "Loading trace…" : error ?? "Enter a job id to inspect its pipeline."}
+                    </p>
+                </div>
+            </>
         );
     }
 
@@ -255,6 +300,7 @@ export function PipelineFlow({
 
     return (
         <>
+            {tabs}
             <section className={styles.card}>
                 <div className={styles.totals}>
                     <div className={styles.total}>
