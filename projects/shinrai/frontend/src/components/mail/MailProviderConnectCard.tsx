@@ -130,7 +130,7 @@ export function MailProviderConnectCard({
                 </div>
                 <button
                     type="button"
-                    className="email-page-btn-primary shrink-0 rounded-xl px-4 py-2 text-sm font-semibold shadow-md disabled:opacity-60"
+                    className={`email-page-btn-primary shrink-0 cursor-pointer rounded-xl px-4 py-2 text-sm font-semibold shadow-md transition-all duration-200 ease-out hover:-translate-y-0.5 hover:brightness-110 hover:shadow-lg active:translate-y-0 active:scale-[0.98] disabled:opacity-60 disabled:hover:translate-y-0 disabled:hover:shadow-md`}
                     disabled={busy || !apiOpts}
                     onClick={() => void connect()}
                 >

@@ -531,7 +531,7 @@ function EmailPageInner() {
                 right={
                     <div className="hidden shrink-0 flex-col items-end gap-1.5 md:flex">
                         <div className="flex flex-wrap items-center justify-end gap-2">
-                            <div className="email-page-status-badge flex items-center gap-2 rounded-full border border-slate-200 bg-white px-3 py-1.5 text-xs text-slate-500 shadow-sm">
+                            <div className={`flex items-center gap-2 rounded-full border border-slate-200 bg-white px-3 py-1.5 text-xs text-slate-500 shadow-sm ${EMAIL_HOVER} hover:bg-slate-50 hover:border-slate-300 hover:shadow-md`}>
                                 <SiGmail className="h-3.5 w-3.5 text-[#EA4335]" />
                                 <span>
                                     {connected
@@ -544,7 +544,7 @@ function EmailPageInner() {
                                     type="button"
                                     disabled={mailConnect.busy || !apiOpts}
                                     onClick={() => void mailConnect.connect()}
-                                    className="email-page-btn-primary rounded-full px-4 py-2 text-xs font-semibold shadow-md disabled:opacity-60"
+                                    className={`email-page-btn-primary rounded-full px-4 py-2 text-xs font-semibold shadow-md disabled:opacity-60 disabled:hover:translate-y-0 disabled:hover:shadow-md ${EMAIL_HOVER} ${BTN_PRIMARY_HOVER}`}
                                 >
                                     {messages.connectGoogleWorkspace}
                                 </button>
@@ -612,7 +612,7 @@ function EmailPageInner() {
                         <button
                             type="button"
                             onClick={() => openCompose()}
-                            className="email-page-btn-primary mb-3 flex w-full items-center justify-center gap-2 rounded-xl py-2.5 text-sm font-semibold shadow-md"
+                            className={`email-page-btn-primary mb-3 flex w-full items-center justify-center gap-2 rounded-xl py-2.5 text-sm font-semibold shadow-md ${EMAIL_HOVER} ${BTN_PRIMARY_HOVER}`}
                         >
                             <Sparkles className="h-4 w-4" /> {messages.compose ?? "Compose with AI"}
                         </button>
@@ -621,7 +621,7 @@ function EmailPageInner() {
                                 type="button"
                                 disabled={mailConnect.busy || !apiOpts}
                                 onClick={() => void mailConnect.connect()}
-                                className="email-page-btn-outline mb-3 flex w-full items-center justify-center gap-2 rounded-xl py-2.5 text-sm font-medium disabled:opacity-60"
+                                className={`email-page-btn-outline mb-3 flex w-full items-center justify-center gap-2 rounded-xl py-2.5 text-sm font-medium disabled:opacity-60 ${EMAIL_HOVER} ${BTN_OUTLINE_HOVER}`}
                             >
                                 <SiGmail className="h-4 w-4 shrink-0 text-[#EA4335]" />
                                 <span className="truncate">{messages.connectGoogleWorkspace}</span>
@@ -669,7 +669,7 @@ function EmailPageInner() {
                                     {usingPreview ? "12" : threads.length}
                                 </span>
                             </div>
-                            <div className="email-page-filter-btn flex items-center gap-2 text-xs text-slate-500">
+                            <div className={`flex items-center gap-2 text-xs text-slate-500 ${EMAIL_HOVER} rounded-lg px-2 py-1 hover:bg-slate-100 hover:text-slate-700`}>
                                 <Search className="h-3.5 w-3.5" />
                                 <span>Filter</span>
                                 <ChevronDown className="h-3.5 w-3.5" />
@@ -684,7 +684,7 @@ function EmailPageInner() {
                                         key={t.id}
                                         onClick={() => setSelectedId(t.id)}
                                         data-active={isActive ? "true" : "false"}
-                                        className="email-page-thread-row group flex gap-3 px-4 py-3"
+                                        className={`group flex gap-3 px-4 py-3 ${EMAIL_HOVER} ${THREAD_ROW_HOVER} ${isActive ? "bg-indigo-50/90" : ""}`}
                                     >
                                         <div className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-gradient-to-br from-indigo-100 to-rose-100 text-xs font-semibold text-indigo-900">
                                             {t.initials}
@@ -696,7 +696,13 @@ function EmailPageInner() {
                                             </div>
                                             <div className={`truncate text-sm ${t.unread ? "text-slate-800" : "text-slate-600"}`}>{t.subject}</div>
                                             <div className="mt-0.5 flex items-center gap-2">
-                                                {t.tag && <span className={`rounded-md px-1.5 py-0.5 text-[10px] font-medium ${t.tagColor}`}>{t.tag}</span>}
+                                                {t.tag && (
+                                                    <span
+                                                        className={`rounded-md px-1.5 py-0.5 text-[10px] font-medium transition-all duration-200 ${t.tagColor} group-hover:ring-1 group-hover:ring-indigo-200`}
+                                                    >
+                                                        {t.tag}
+                                                    </span>
+                                                )}
                                                 <span className="truncate text-xs text-slate-500">{t.preview}</span>
                                             </div>
                                         </div>
@@ -822,6 +828,24 @@ function EmailPageInner() {
     );
 }
 
+const EMAIL_HOVER =
+    "cursor-pointer transition-all duration-200 ease-out motion-reduce:transition-none";
+
+const STAT_HOVER = {
+    needs_reply: "hover:bg-rose-50 hover:border-rose-300 hover:shadow-md hover:-translate-y-0.5",
+    waiting_on: "hover:bg-amber-50 hover:border-amber-300 hover:shadow-md hover:-translate-y-0.5",
+    fyi: "hover:bg-sky-50 hover:border-sky-300 hover:shadow-md hover:-translate-y-0.5",
+    archived: "hover:bg-emerald-50 hover:border-emerald-300 hover:shadow-md hover:-translate-y-0.5",
+} as const;
+
+const BTN_PRIMARY_HOVER =
+    "hover:brightness-110 hover:shadow-lg hover:-translate-y-0.5 active:translate-y-0 active:scale-[0.98] active:brightness-105";
+
+const BTN_OUTLINE_HOVER =
+    "hover:bg-indigo-50 hover:border-indigo-400 hover:text-indigo-800 hover:shadow-md hover:-translate-y-0.5 active:translate-y-0";
+
+const THREAD_ROW_HOVER = "hover:bg-indigo-50/70 active:bg-indigo-100/80";
+
 function Stat({
     label,
     count,
@@ -840,8 +864,7 @@ function Stat({
 
     return (
         <div
-            data-variant={variant}
-            className={`email-page-stat flex items-center gap-2 rounded-full border bg-white px-3.5 py-1.5 text-xs shadow-sm ${styles.border}`}
+            className={`flex items-center gap-2 rounded-full border bg-white px-3.5 py-1.5 text-xs shadow-sm ${EMAIL_HOVER} ${styles.border} ${STAT_HOVER[variant]}`}
         >
             <span className={`text-sm font-bold tabular-nums leading-none ${styles.count}`}>{count}</span>
             <span className="font-medium text-slate-600">{label}</span>
@@ -854,8 +877,11 @@ function NavItem({ icon, label, count, active, onClick }: { icon: ReactNode; lab
         <button
             type="button"
             onClick={onClick}
-            data-active={active ? "true" : "false"}
-            className="email-page-nav-item flex w-full items-center justify-between rounded-lg px-2 py-1.5 text-sm text-slate-600"
+            className={`flex w-full items-center justify-between rounded-lg px-2 py-1.5 text-sm ${EMAIL_HOVER} ${
+                active
+                    ? "bg-indigo-50 font-medium text-indigo-700 hover:bg-indigo-100 hover:text-indigo-800"
+                    : "text-slate-600 hover:bg-slate-50 hover:text-slate-900"
+            }`}
         >
             <span className="flex items-center gap-2">{icon}{label}</span>
             {count && <span className="text-[11px] text-slate-400">{count}</span>}
