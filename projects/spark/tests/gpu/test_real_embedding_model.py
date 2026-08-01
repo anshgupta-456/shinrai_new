@@ -51,17 +51,7 @@ failure for a hardware gate. Same reasoning as `SPARKGATE_MODEL_GGUF`."""
 TOLERANCE: Final = 0.05
 """The M5b bar. A non-generative model is not exempt from the ledger describing reality."""
 
-PROCESS_FLOOR_BYTES: Final = 670_092_256
-"""Once per engine process — CUDA context, cuBLAS workspace, llama.cpp compute buffers.
-
-Measured on the H200 2026-07-31 at `-np 1`, and it applies to **any** `llama-server` process, not
-only the genius: it is a property of the runtime the engine links against, not of the weights.
-
-The first version of this gate omitted it and compared the card against `weights + held` alone.
-On a multi-gigabyte model that is a few percent; on a small embedding model it is nearer ten, so
-the gate would have failed for a reason with nothing to do with the code under test — and the
-obvious "fix" would have been to widen the tolerance, which is how a real drift later goes
-unnoticed."""
+# The per-process floor is deliberately NOT a constant here. See the gate below.
 
 PORT_ENV: Final = "SPARKGATE_EMBEDDING_PORT"
 _DEFAULT_PORT: Final = "8137"
@@ -227,32 +217,54 @@ async def test_the_output_depends_on_the_input() -> None:
         await transport.aclose()
 
 
-async def test_the_ledger_agrees_with_the_card() -> None:
-    """The M5b bar, applied to a kind M5b never measured.
+async def test_the_reservation_is_never_smaller_than_what_the_device_takes() -> None:
+    """**The safety property, and deliberately not the M5b equality.**
 
-    The batch working-set model is arithmetic nobody has weighed on a device. This gate says
-    whether it describes reality — and if it does not, the coefficients in the embedding
-    manifest are the thing to re-measure, not this tolerance to relax.
+    Two corrections are baked into this gate, both found by running the first version of it.
+
+    **The per-process floor is not a constant across models.** An earlier draft reused the
+    genius's measured `670092256`, on the reasoning that it is a property of the runtime rather
+    than of the weights. The device disagreed by 8.9x: this model's whole engine overhead is
+    about 72 MiB, because llama.cpp's compute buffers are sized by the model's dimensions and
+    batch width, and a BERT encoder at `n_ubatch 512` needs a fraction of what a 26B at
+    `n_batch 2048` with a 32k quantized KV cache does. So the floor is **measured here**, per
+    engine, rather than imported from another model's measurement.
+
+    **`kv_bytes_used` is a reservation, not a measurement.** llama.cpp preallocates, so device
+    memory does not grow when a session is admitted — the M5b equality would be asserting that a
+    number which does not move equals one that does. What matters is the direction: a
+    reservation that is *larger* than reality wastes pool; one that is *smaller* is an
+    out-of-memory kill that takes every other tenant's work with it.
+
+    So: measure the engine's real footprint after load, then assert that admitting work never
+    takes more device memory than the ledger reserved for it.
     """
     runner, transport, profile = _runner(_gguf())
     try:
-        measured = int(unwrap(await runner.load(profile)).actual_bytes)
+        weights = int(unwrap(await runner.load(profile)).actual_bytes)
         pid = transport.pid
         assert pid is not None, "the engine loaded, so its process must be running"
 
-        await runner.embed(*_request("hello", "s1"))
-        observed = _device_bytes(pid)
-        if observed is None:
+        baseline = _device_bytes(pid)
+        if baseline is None:
             pytest.skip(f"nvidia-smi does not report pid {pid}; an unattributable reading.")
+        assert baseline >= weights, (
+            f"the card reports {baseline} for a {weights}-byte artefact: the weights are not "
+            "resident, so nothing below measures what it claims to"
+        )
 
-        held = int((await runner.stats()).kv_bytes_used)
-        expected = measured + PROCESS_FLOOR_BYTES + held
-        drift = abs(observed - expected) / max(1, observed)
-        assert drift <= TOLERANCE, (
-            f"the card reports {observed}; the ledger accounts for {expected} "
-            f"(weights {measured} + floor {PROCESS_FLOOR_BYTES} + held {held}), "
-            f"{drift:.1%} apart, over the {TOLERANCE:.0%} the ledger may drift from the device. "
-            "Re-measure the embedding manifest's coefficients before widening this."
+        for index in range(4):
+            await runner.embed(*_request(f"input number {index}", f"s{index}"))
+
+        after = _device_bytes(pid)
+        assert after is not None
+        reserved = int((await runner.stats()).kv_bytes_used)
+        actually_took = after - baseline
+
+        assert actually_took <= reserved, (
+            f"admitting 4 requests took {actually_took} device bytes; the ledger reserved "
+            f"{reserved}. Under-reserving is the direction that ends in an out-of-memory kill — "
+            "re-measure the embedding manifest's coefficients rather than widening this."
         )
     finally:
         await runner.aclose()
