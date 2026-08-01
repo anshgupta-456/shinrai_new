@@ -63,6 +63,12 @@ the gate would have failed for a reason with nothing to do with the code under t
 obvious "fix" would have been to widen the tolerance, which is how a real drift later goes
 unnoticed."""
 
+PORT_ENV: Final = "SPARKGATE_EMBEDDING_PORT"
+_DEFAULT_PORT: Final = "8137"
+"""Not 8099. That port was already occupied on the H200 the first time this gate was staged, and
+a bind failure presents as a readiness timeout — the least diagnosable failure this file can
+produce. Overridable, because the next collision will be with something else."""
+
 DIGEST: Final = ModelDigest("sha256:" + "e" * 64)
 
 pytestmark = pytest.mark.gpu
@@ -89,6 +95,10 @@ def _server() -> str:
     if conventional.is_file():
         return str(conventional)
     pytest.skip(f"no embeddings server found; point {SERVER_ENV} at one.")
+
+
+def _port() -> str:
+    return os.environ.get(PORT_ENV, _DEFAULT_PORT)
 
 
 def _device_bytes(pid: int) -> int | None:
@@ -144,10 +154,15 @@ def _runner(gguf: Path) -> tuple[EmbeddingRunner, SubprocessEmbeddingTransport, 
             "-m",
             str(gguf),
             "--embedding",
+            # Verified against this build on 2026-08-01. A BERT-family encoder pools to a single
+            # vector, and `cls` is what `bge-m3` was trained with — a different pooling produces
+            # vectors that are individually plausible and collectively useless.
+            "--pooling",
+            "cls",
             "--host",
             "127.0.0.1",
             "--port",
-            "8099",
+            _port(),
         ),
         runner_kind="embeddings",
         modalities=(Modality.TEXT, Modality.EMBEDDING),

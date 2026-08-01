@@ -148,7 +148,7 @@ capabilities:
 
 resources:
   quantization: f16
-  weight_bytes: 2200000000
+  weight_bytes: 1157671200
   kv_bytes_per_token: 512
   kv_seq_const_bytes: 33554432
   attention: full
@@ -181,6 +181,11 @@ Every fact the runtime needs to host it is a field, and this fixture is the demo
   beside the genius rather than competing for its slot.
 * ``attention: full`` — not a fudge. A BERT-style encoder genuinely uses full attention; the
   enum has no "none" member because there is no model that has none.
+* ``weight_bytes`` — **measured**, from `bge-m3-f16.gguf` converted on the H200 2026-08-01
+  (`ls -l` → 1157671200). The first draft carried a guessed 2200000000, which is a 45 % under-run
+  against a 5 % reconciliation tolerance: a real `ModelManager` load would have quarantined the
+  model as under-declaring, and the GPU gate would not have caught it because it drives the runner
+  directly and never reconciles.
 * ``features: [streaming]`` without ``chat`` — and the residency class is declared anyway,
   because a routing feature must not stand in for a memory-safety cap.
 """
