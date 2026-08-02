@@ -97,13 +97,20 @@ def _load_live_evidence() -> dict[str, Any] | None:
         except json.JSONDecodeError:
             return {"ok": False, "error": "invalid SIL_PHASE5_LIVE_EVIDENCE_JSON"}
     path = (os.environ.get("SIL_PHASE5_LIVE_EVIDENCE_PATH") or "").strip()
-    if path and Path(path).is_file():
-        try:
-            data = json.loads(Path(path).read_text(encoding="utf-8"))
-            return data if isinstance(data, dict) else None
-        except (OSError, json.JSONDecodeError) as exc:
-            return {"ok": False, "error": str(exc)}
-    return None
+    if not path:
+        return None
+    if not Path(path).is_file():
+        return {
+            "ok": False,
+            "error": f"SIL_PHASE5_LIVE_EVIDENCE_PATH missing or not a file: {path}",
+            "attempted": False,
+            "path": path,
+        }
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else None
+    except (OSError, json.JSONDecodeError) as exc:
+        return {"ok": False, "error": str(exc), "path": path}
 
 
 def _ocr_live_was_required(live: dict[str, Any] | None) -> bool:
