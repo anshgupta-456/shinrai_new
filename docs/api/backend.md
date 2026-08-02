@@ -281,5 +281,6 @@ Any request carrying Cloudflare headers (`cf-ray` / `cf-connecting-ip`) is rejec
 - [services/backend](../services/backend.md) — boot, planes, env vars, debugging
 - [architecture/authentication](../architecture/authentication.md) — JWT claims + product switching
 - [pipelines/chat](../pipelines/chat.md) — the SSE turn end-to-end
-- [pipelines/meetings](../pipelines/meetings.md) — meeting audio → ASR → minutes → moat
+- [pipelines/meetings-workflow](../pipelines/meetings-workflow.md) — operator workflow
+- [pipelines/meetings](../pipelines/meetings.md) — full reference (API, audit)
 - [services/asr](../services/asr.md) · [api/ingest](ingest.md) · [api/gbrain](gbrain.md) — the proxied sidecars

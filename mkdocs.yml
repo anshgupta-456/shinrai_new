@@ -128,7 +128,7 @@ validation:
 
 copyright: >-
   Copyright &copy; 2026 SHRISTYVERSE G.K (Japan) / スリスティバース合同会社 —
-  documentation last reviewed 2026-07-25
+  documentation last reviewed 2026-08-02
 
 extra:
   status:
@@ -149,36 +149,51 @@ nav:
       - getting-started/terminology.md
       - getting-started/development-setup.md
   - Architecture:
-      - architecture/overall-system.md
-      - architecture/backend.md
-      - architecture/gbrain.md
-      - architecture/ingest.md
-      - architecture/factory.md
-      - architecture/vision.md
-      - architecture/cad.md
-      - architecture/agents.md
-      - architecture/frontend.md
-      - architecture/authentication.md
-      - architecture/deployment.md
-      - architecture/desktop-runtime.md
-      - architecture/spark-stateless-compute.md
-      - architecture/spark-gpu-os.md
-      - architecture/spark-p0-spike.md
-      - architecture/spark-architecture-review-2026-07-25.md
-      - architecture/spark-desktop-review-board-2026-07-26.md
-      - architecture/implementation-feasibility-review-2026-07-26.md
-      - architecture/spark-architecture-revision-2026-07-27.md
-      - architecture/spark-phase0-completion-2026-07-27.md
+      - SHINRAI platform:
+          - architecture/overall-system.md
+          - architecture/backend.md
+          - architecture/gbrain.md
+          - architecture/ingest.md
+          - architecture/factory.md
+          - architecture/vision.md
+          - architecture/cad.md
+          - architecture/agents.md
+          - architecture/frontend.md
+          - architecture/authentication.md
+          - architecture/deployment.md
+      - Spark runtime:
+          - architecture/desktop-runtime.md
+          - architecture/spark-stateless-compute.md
+          - architecture/spark-gpu-os.md
+          - architecture/spark-p0-spike.md
+          - architecture/spark-architecture-review-2026-07-25.md
+          - architecture/spark-desktop-review-board-2026-07-26.md
+          - architecture/implementation-feasibility-review-2026-07-26.md
+          - architecture/spark-architecture-revision-2026-07-27.md
+          - architecture/spark-phase0-completion-2026-07-27.md
+          - architecture/spark-phase2-baseline-2026-07-29.md
   - Implementation:
-      - implementation/spark-runtime-phase1.md
-      - implementation/spark-runtime-phase2.md
-      - implementation/spark-phase2-agent-brief.md
-      - implementation/spark-phase2-server-runbook.md
+      - Spark runtime:
+          - implementation/spark-m0-engine-selection.md
+          - implementation/spark-runtime-phase1.md
+          - implementation/spark-phase2-agent-brief.md
+          - implementation/spark-runtime-phase2.md
+          - implementation/spark-phase2-completion-agent-brief.md
+          - implementation/spark-runtime-phase2-completion.md
+          - implementation/spark-phase2-server-runbook.md
+          - implementation/spark-documentation-change-proposal-2026-07-31.md
+          - implementation/spark-phase3-sequence-conflict-2026-07-31.md
+          - implementation/spark-phase3-agent-brief.md
+          - implementation/spark-phase3-decision-review-2026-07-31.md
+          - implementation/spark-runtime-phase3-design.md
+          - implementation/spark-phase3-progress.md
   - Pipelines:
       - pipelines/files-rag.md
       - pipelines/rag.md
       - pipelines/ingest.md
-      - pipelines/meetings.md
+      - Meetings:
+          - Workflow: pipelines/meetings-workflow.md
+          - Full reference: pipelines/meetings.md
       - pipelines/factory.md
       - pipelines/vision.md
       - pipelines/cad.md
@@ -220,7 +235,6 @@ nav:
       - evaluation/vlm-comparison-2026-07-22.md
       - evaluation/experiments-2026-07-22.md
   - Planning:
-      - planning/session-2026-07-24-hitl-m2-live.md
       - planning/hitl-v2-design.md
       - planning/validation-status-2026-07-22.md
       - planning/decision-2026-07-22-vlm-adoption.md

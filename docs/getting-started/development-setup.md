@@ -110,6 +110,46 @@ uv run pytest
 The workstation additionally runs browser smoke checks (Playwright) against the live
 app — see [Developers → Testing](../developers/testing.md).
 
+## Platform documentation (MkDocs)
+
+Engineering docs for this site live under `docs/` and build with [MkDocs Material](https://squidfunk.github.io/mkdocs-material/).
+
+!!! tip "Already have mkdocs?"
+    If `mkdocs --version` works, skip install and run **`mkdocs serve`** from the
+    repo root. Open **http://127.0.0.1:8000** — **Pipelines → Meetings → Workflow**
+    is the meetings guide.
+
+**Windows (recommended — isolated venv, Python 3.13):**
+
+```powershell
+# From repo root (D:\...\SHINRAI)
+.\scripts\docs-serve.ps1 -Install   # once: creates .venv-docs + pip install
+.\scripts\docs-serve.ps1            # every time: live preview
+```
+
+**Manual install (any OS):**
+
+```bash
+python -m venv .venv-docs
+# Windows: .\.venv-docs\Scripts\Activate.ps1
+# macOS/Linux: source .venv-docs/bin/activate
+python -m pip install -U pip
+pip install -r requirements-docs.txt
+mkdocs serve
+```
+
+**Build static site** (outputs to `./site`):
+
+```bash
+mkdocs build
+```
+
+!!! note "Python version"
+    Product Python services target **3.11–3.13**. MkDocs usually works on **3.14** if
+    already installed globally, but use **3.13** for a fresh docs venv if `pip install`
+    misbehaves. A `KeyboardInterrupt` during `pip install` means the command was
+    cancelled (Ctrl+C) — rerun and let it finish.
+
 ## Next
 
 - [Coding Guidelines](../developers/coding-guidelines.md)

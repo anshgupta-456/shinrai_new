@@ -123,7 +123,7 @@ Vite/TanStack prototype, in-repo for reference — **never imported**; it is a s
 | `approvals` | **exact** preset copy — Pending/Today/Overdue pills, underline tabs, rails | **the moat**: real pending items still render through `ApprovalCard` (信 hanko seal + HMAC approve/reject) |
 | `assistant` | preset layout (hero · conversation card · skills grid · rails) wrapping the real chat | `AgentThread` + `ChatComposer` + all SSE/run/upload logic untouched; the aside replaces `ChatHistoryRail` |
 | `files` | full preset layout | `FilesView`/`FileViewer` upload→ingest |
-| `meetings` | live-data cockpit (no `usingSample`) | `MeetingsView` record/upload → ASR → minutes → moat; see [Meetings pipeline](../pipelines/meetings.md) |
+| `meetings` | live-data cockpit (no `usingSample`) | `MeetingsView` record/upload → ASR → minutes → moat; see [Meetings workflow](../pipelines/meetings-workflow.md) |
 
 ### The `usingSample` pattern
 
@@ -362,6 +362,7 @@ Theme — **two systems coexist since the Presets port**:
 - [api/backend](../api/backend.md) — full route reference behind `coreClient.ts`
 - [pipelines/chat](../pipelines/chat.md) — what happens after `POST .../turns`
 - [services/asr](../services/asr.md) — the dictation/meeting-audio sidecar behind `/agent/transcribe`
-- [MEETINGS-PIPELINE](../pipelines/meetings.md) — full Corporate meetings flow (record → ASR → diarization → genius minutes → moat)
+- [Meetings workflow](../pipelines/meetings-workflow.md) — operator flow (record → ASR → minutes → moat)
+- [Meetings full reference](../pipelines/meetings.md) — API tables and audit
 - [architecture/factory](factory.md) · [architecture/cad](cad.md) — the pipeline behind the cockpit
 - [glossary](../glossary.md)
