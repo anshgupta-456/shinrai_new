@@ -10,13 +10,13 @@ last_updated: 2026-08-02
 | Field | Value |
 |---|---|
 | Date | 2026-08-02 |
-| Status | **IN PROGRESS** — hermetic Phase 5 programme gate green; C1–C3 deferred (live/OAD) |
+| Status | **IN PROGRESS** — hermetic gate green; **OAD-P5-5 Ruled (A)**; C1–C3 await H200 proper-close |
 | Design | [spark-phase5-design](spark-phase5-design.md) |
 | Spec | [spark-phase5-implementation-spec](spark-phase5-implementation-spec.md) |
 | Brief | [spark-phase5-agent-brief](spark-phase5-agent-brief.md) |
 | Entry conditions | [sil-phase5-entry-conditions-2026-08-02](../architecture/sil-phase5-entry-conditions-2026-08-02.md) |
 | Phase 4 | **ARB Decision B** — [sil-phase4-exit-arb-2026-08-02](../architecture/sil-phase4-exit-arb-2026-08-02.md) |
-| Next | Live **P5-M7/M8** on WS/H200 (`ci_phase5_live_smoke.py`) · founder sign [Phase 5 exit ARB draft](../architecture/sil-phase5-exit-arb-2026-08-02.md) |
+| Next | H200 **`ci_phase5_h200_proper_close.sh`** (REMOTE + gemma + bge + OCR) · founder sign exit ARB |
 
 ---
 
@@ -24,9 +24,9 @@ last_updated: 2026-08-02
 
 | ID | Status | Notes |
 |---|---|---|
-| **P5-C1** Real Gemma | ⬜ | Null-probe ≠ done |
-| **P5-C2** Embed/rerank resident | ⬜ | Soft-degrade path exists; live models not claimed |
-| **P5-C3** Real product OCR | ⬜ | Stub path honest; URL not product-proven |
+| **P5-C1** Real Gemma | ⬜ | Needs REMOTE engine + gemma digest (OAD-P5-5 **Ruled A**) |
+| **P5-C2** Embed/rerank resident | ⬜ | Shipped plugins `bge-m3` + `bge-reranker-v2-m3`; live enable pending |
+| **P5-C3** Real product OCR | ⬜ | Multipart Unlimited-OCR probe ready; URL + live pending |
 | **P5-C4** Spark OCR ≠ product OCR | ✅ policy held | Must remain true |
 | **P5-C5** Free-form DAGs off | ✅ held | Exit case still blocks |
 | **P5-C6** Desktop-owns-state | 🟡 | RunStore + MemoryPort desktop SQLite; Core GA default still open |
@@ -44,8 +44,8 @@ last_updated: 2026-08-02
 | P5-M4 | Core strangler matrix | ✅ |
 | P5-M5 | Idempotent resume | ✅ |
 | P5-M6 | MemoryPort desktop / SessionDB shrink | ✅ |
-| P5-M7 | Live genius + embed/rerank | 🟡 harness ready (OAD-P5-5 / live pending) |
-| P5-M8 | Live product OCR | 🟡 harness ready (URL pending) |
+| P5-M7 | Live genius + embed/rerank | 🟡 proper-close script + plugins shipped; H200 evidence pending |
+| P5-M8 | Live product OCR | 🟡 multipart probe + handler; live URL pending |
 | P5-M9 | Auditor & retention | ✅ |
 | P5-M10 | Phase 5 exit gate | ✅ hermetic (C1–C3 deferred; ARB UNSIGNED) |
 
@@ -59,7 +59,7 @@ last_updated: 2026-08-02
 | OAD-P5-2 Appliance RunStore migration | ✅ **Ruled (B)** — expire; no dual-write |
 | OAD-P5-3 Cutover matrix style | ✅ **Ruled (A)** — per-recipe flag matrix |
 | OAD-P5-4 Durable payload mode | ✅ **Ruled (A)** — metadata default |
-| OAD-P5-5 Gemma required for C1 | ⬜ unresolved |
+| OAD-P5-5 Gemma required for C1 | ✅ **Ruled (A)** — gemma digest; null-probe ≠ C1 |
 
 ---
 
@@ -166,6 +166,34 @@ python -m sil.main
 | Hermetic result | `ci_phase5_exit_gate` **PASS** with C1–C3 **deferred** · C4/C5 **pass** · C6/C7 **partial** |
 
 **Stop line:** Do not tick C1–C3 until live smoke `--require` is green on real Gemma/OCR. Founder must sign exit ARB.
+
+### P5-M7/M8 proper-close path (2026-08-02) — code ready, H200 evidence open
+
+| Item | Evidence |
+|---|---|
+| OAD-P5-5 | **Ruled (A)** in design §8 |
+| Artefact resolve | `spark/plugins/artefact.py` — plugin dir → `weights.gguf` / single `*.gguf` |
+| Shipped plugins | `models/bge-m3/`, `models/bge-reranker-v2-m3/` (+ existing gemma) |
+| OCR | Live smoke + product.ocr handler speak Unlimited-OCR **multipart** |
+| Operator script | `intelligence/scripts/ci_phase5_h200_proper_close.sh` |
+| Gate | Null-probe LOCAL path must not claim C1 |
+
+**H200:**
+
+```bash
+cd ~/ansh/shinrai/shinrai_new/projects/shinrai/intelligence
+export SPARK=~/ansh/shinrai/shinrai_new/projects/spark
+export SPARKGATE_MODEL_GGUF=$HOME/ansh/models/gemma-4-26B-A4B-it/gemma-4-26B-A4B-it-Q4_0.gguf
+export SPARKGATE_EMBEDDING_GGUF=$HOME/ansh/models/retrieval/bge-m3-FP16.gguf
+export SPARKGATE_RERANK_GGUF=$HOME/ansh/models/retrieval/bge-reranker-v2-m3-FP16.gguf
+export SPARKGATE_LLAMA_SERVER=$HOME/ansh/llama.cpp/build/bin/llama-server
+# optional C3:
+# export SIL_PRODUCT_OCR_URL=http://127.0.0.1:9010/v1/parse
+# export SIL_PRODUCT_OCR_FIXTURE=/path/to/page.png
+bash scripts/ci_phase5_h200_proper_close.sh
+```
+
+**Stop line:** Do not claim C1–C3 until that script exits 0 and evidence JSON shows `c1/c2(/c3)=true` with `looks_like_null_probe=false`.
 
 ---
 

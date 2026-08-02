@@ -7,12 +7,17 @@ Never claims C1 from null-probe filler. Writes a JSON evidence file that
 Usage:
   export SIL_SPARK_BASE_URL=http://127.0.0.1:8900
   export SIL_PRODUCT_OCR_URL=http://127.0.0.1:9010/v1/parse   # optional M8
+  # optional: real PDF/PNG for Unlimited-OCR (else inline 1×1 PNG multipart)
+  # export SIL_PRODUCT_OCR_FIXTURE=/path/to/fixture.png
   python scripts/ci_phase5_live_smoke.py --out /tmp/p5-live.json
 
 Exit codes:
   0 — ran; evidence written (individual c* flags may be false/deferred)
   2 — misconfigured when --require is set
   1 — hard failure during required probes
+
+C1–C2 with --require need resident genius+embed+rerank on a REMOTE engine
+(not NullRunner / null-probe). See scripts/ci_phase5_h200_proper_close.sh.
 """
 
 from __future__ import annotations
@@ -124,26 +129,57 @@ def probe_embed_rerank(client: SparkClient) -> dict[str, Any]:
     return out
 
 
+def _minimal_png_bytes() -> bytes:
+    """1×1 PNG — enough for Unlimited-OCR multipart without a fixture file."""
+    import base64
+
+    return base64.b64decode(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQ"
+        "AAAABJRU5ErkJggg=="
+    )
+
+
 def probe_product_ocr(url: str) -> dict[str, Any]:
+    """POST multipart ``file`` — matches Unlimited-OCR ``POST /v1/parse`` (≠ JSON)."""
+    import mimetypes
     import urllib.error
     import urllib.request
 
-    # Minimal honest probe — real fixtures preferred in WS runbook.
-    body = json.dumps(
-        {
-            "attachments": [],
-            "text_hint": "phase5 ocr live probe",
-            "fixture": "p5-m8",
-        }
-    ).encode("utf-8")
+    fixture = (os.environ.get("SIL_PRODUCT_OCR_FIXTURE") or "").strip()
+    if fixture:
+        path = Path(fixture)
+        if not path.is_file():
+            return {
+                "ok": False,
+                "error": f"SIL_PRODUCT_OCR_FIXTURE missing: {fixture}",
+                "not_spark_ocr": True,
+            }
+        raw = path.read_bytes()
+        filename = path.name
+    else:
+        raw = _minimal_png_bytes()
+        filename = "p5-m8-probe.png"
+
+    boundary = f"----silp5{uuid.uuid4().hex}"
+    ctype = mimetypes.guess_type(filename)[0] or "application/octet-stream"
+    body = (
+        f"--{boundary}\r\n"
+        f'Content-Disposition: form-data; name="file"; filename="{filename}"\r\n'
+        f"Content-Type: {ctype}\r\n"
+        f"\r\n"
+    ).encode("utf-8") + raw + f"\r\n--{boundary}--\r\n".encode("utf-8")
+
     req = urllib.request.Request(
         url,
         data=body,
-        headers={"Content-Type": "application/json", "Accept": "application/json"},
+        headers={
+            "Content-Type": f"multipart/form-data; boundary={boundary}",
+            "Accept": "application/json",
+        },
         method="POST",
     )
     try:
-        with urllib.request.urlopen(req, timeout=60.0) as resp:
+        with urllib.request.urlopen(req, timeout=180.0) as resp:
             parsed = json.loads(resp.read().decode("utf-8") or "{}")
     except (urllib.error.URLError, urllib.error.HTTPError, TimeoutError,
             json.JSONDecodeError) as exc:
@@ -156,6 +192,8 @@ def probe_product_ocr(url: str) -> dict[str, Any]:
         "text_len": len(text),
         "not_spark_ocr": True,
         "stub": False,
+        "transport": "multipart",
+        "fixture": fixture or "inline_1x1_png",
     }
 
 
@@ -277,6 +315,14 @@ def main(argv: list[str] | None = None) -> int:
         if not (report["c1_genius_ok"] and report["c2_embed_rerank_ok"]):
             return 1
         if report["looks_like_null_probe"]:
+            return 1
+        if (os.environ.get("SIL_PRODUCT_OCR_URL") or "").strip() and not report[
+            "c3_product_ocr_ok"
+        ]:
+            print(
+                "ci_phase5_live_smoke FAIL: SIL_PRODUCT_OCR_URL set but C3 failed",
+                file=sys.stderr,
+            )
             return 1
     return 0
 

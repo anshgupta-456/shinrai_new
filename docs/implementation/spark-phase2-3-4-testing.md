@@ -328,6 +328,28 @@ python scripts/ci_sil_disk_auditor.py --path "$SIL_DESKTOP_STORE" --json
 
 Hermetic exit **never** claims C1–C3. Live evidence is separate.
 
+**OAD-P5-5 Ruled (A):** C1 requires resident **gemma** on a **REMOTE** engine. Null-probe LOCAL filler is not C1.
+
+#### Proper close (H200) — preferred
+
+```bash
+cd "$SIL"
+export SPARK="$SPARK"
+export SPARKGATE_MODEL_GGUF="$GGUF_GENIUS"
+export SPARKGATE_EMBEDDING_GGUF="$GGUF_EMBED"
+export SPARKGATE_RERANK_GGUF="$GGUF_RERANK"
+export SPARKGATE_LLAMA_SERVER="$LLAMA_SERVER"
+# Optional C3 (Unlimited-OCR multipart):
+# export SIL_PRODUCT_OCR_URL=http://127.0.0.1:9010/v1/parse
+# export SIL_PRODUCT_OCR_FIXTURE=/path/to/page.png
+bash scripts/ci_phase5_h200_proper_close.sh
+# Stages weights.gguf symlinks, boots SPARK_ENGINE__MODE=remote, enables
+# gemma+bge-m3+bge-reranker-v2-m3, flips genius/embed/rerank, runs smoke --require
+# + exit gate --require-live.
+```
+
+#### Hermetic + manual live smoke
+
 ```bash
 cd "$SIL" && source .venv/bin/activate
 # Hermetic programme gate (C1–C3 deferred OK):
@@ -338,6 +360,7 @@ export SIL_SPARK_BASE_URL=http://127.0.0.1:8900
 export SIL_SPARK_TOKEN=...   # if required
 # Optional M8:
 # export SIL_PRODUCT_OCR_URL=http://127.0.0.1:9011/v1/parse
+# export SIL_PRODUCT_OCR_FIXTURE=/path/to/page.png
 python scripts/ci_phase5_live_smoke.py --out /tmp/p5-live.json --require --json
 export SIL_PHASE5_LIVE_EVIDENCE_PATH=/tmp/p5-live.json
 python scripts/ci_phase5_exit_gate.py --json
@@ -345,7 +368,7 @@ python scripts/ci_phase5_exit_gate.py --json
 python scripts/ci_phase5_exit_gate.py --require-live
 ```
 
-**Null-probe guard:** short / marker responses do **not** tick P5-C1. OAD-P5-5 must be ruled for C1 exit.
+**Null-probe guard:** short / marker / `sparknullrunnerok` responses do **not** tick P5-C1.
 
 Draft ARB: [sil-phase5-exit-arb-2026-08-02](../architecture/sil-phase5-exit-arb-2026-08-02.md) (UNSIGNED).
 

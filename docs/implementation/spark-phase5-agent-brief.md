@@ -41,7 +41,7 @@ last_updated: 2026-08-02
 | Phase 4 hermetic | Still green before claiming any P5 milestone done (`ci_phase4_exit_gate.sh`) |
 | OAD-P5-1 / P5-2 | Required before **P5-M2** / **P5-M3** |
 | OAD-P5-3 | Required before **P5-M4** cutover defaults |
-| OAD-P5-5 | Required before claiming **P5-C1** closed |
+| OAD-P5-5 | **Ruled (A)** — gemma digest required for C1; null-probe ≠ C1 |
 | Spark freeze | **No** scheduler/residency/ABI/admission changes |
 
 If an OAD is unresolved: implement only unblocked work, stop at the boundary, report.

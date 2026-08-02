@@ -139,7 +139,7 @@ Normative rule: `SIL_ORCHESTRATOR=1` for a route ⇒ Core **must not** also star
 | **OAD-P5-2** | Migrate existing appliance RunStore rows | (A) one-shot export · (B) leave/expire · (C) dual-read | **Ruled (B)** — expire with retention; new runs desktop-only; **no dual-write** | M2 |
 | **OAD-P5-3** | Cutover date for RAG/OCR/search off Hermes | (A) flag matrix per recipe · (B) big-bang | **Ruled (A)** — per-recipe matrix; `SIL_ORCHESTRATOR=1` enables cutover rows | M4 |
 | **OAD-P5-4** | Durable SIL payloads | (A) metadata-only · (B) capped redacted · (C) full text | **Ruled (A)** — default `SIL_DURABLE_PAYLOAD_MODE=metadata`; `redacted`/`full` explicit env only | M1, M9 |
-| **OAD-P5-5** | Live genius on H200 for P5 exit | (A) gemma digest required · (B) null-probe still OK for partial | **(A)** for C1 exit; null-probe only for unit | M7, M10 |
+| **OAD-P5-5** | Live genius on H200 for P5 exit | (A) gemma digest required · (B) null-probe still OK for partial | **Ruled (A)** — C1 exit requires resident gemma (REMOTE engine); null-probe only for hermetic/unit | M7, M10 |
 
 ---
 

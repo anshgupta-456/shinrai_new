@@ -1,0 +1,58 @@
+# bge-m3 — product dense embedder (P5-C2 / S3-M7).
+#
+# THE MANIFEST IS THE PLUGIN. No Python in this repository names this family; identity lives
+# here. weight_bytes measured on the H200 2026-08-01 from bge-m3-f16 / bge-m3-FP16.gguf
+# (`ls -l` → 1157671200). Re-measure if the quantisation changes.
+#
+# Operator staging: symlink the GGUF as weights.gguf in this directory before enable
+# (see spark.plugins.artefact.resolve_model_artefact). Sign at deploy time when
+# require_signatures = true; do not commit *.minisig.
+
+apiVersion: shinrai.model/v1
+kind: ModelPlugin
+
+metadata:
+  name: bge-m3
+  version: "2026.08.01"
+  license: mit
+  producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
+
+runtime:
+  runner: embeddings
+  runner_image: spark-engine:latest
+  min_abi: 1
+  arch: [amd64, arm64]
+  compute: [sm_90, sm_121]
+
+capabilities:
+  modalities: [text, embedding]
+  features: [streaming]
+  languages: [ja, en]
+  max_context: 8192
+  supports_chunked_prefill: false
+
+resources:
+  quantization: f16
+  # [MEASURED] H200 2026-08-01 — bge-m3-FP16.gguf / bge-m3-f16.gguf
+  weight_bytes: 1157671200
+  kv_bytes_per_token: 512
+  kv_seq_const_bytes: 33554432
+  attention: full
+  cost_model: batch_working_set
+  activation_high_water_bytes: 536870912
+
+policy:
+  tier: warm
+  residency_class: auxiliary
+  idle_timeout_s: 300
+  max_concurrent_sequences: 8
+  max_context_per_session: 8192
+
+health:
+  readiness_probe: embed_one_input
+  warmup_prompts: 1
+  slo_p95_first_token_ms: 200
+
+privacy:
+  stateless: true
+  writable_paths: ["/dev/shm/spark"]
