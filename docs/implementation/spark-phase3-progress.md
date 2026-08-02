@@ -1,6 +1,6 @@
 ---
 title: Phase 3 — implementation progress (S3-M1 … S3-M12)
-description: What has been built, what it cost, what was found wrong along the way, and what is left. Ten of twelve milestones complete; S3-M7–S3-M9 hardware-validated on the H200; automated Phase 3 gates completed; S3-M12 remains.
+description: What has been built, what it cost, what was found wrong along the way, and what is left. Eleven of twelve milestones complete; S3-M7–S3-M11 done; S3-M12 remains.
 date: 2026-07-31
 last_updated: 2026-08-02
 ---
@@ -10,18 +10,16 @@ last_updated: 2026-08-02
 | Field | Value |
 |---|---|
 | Design of record | [`spark-runtime-phase3-design.md`](spark-runtime-phase3-design.md) |
-| Complete | **10 of 12** — S3-M1 · S3-M2 · S3-M3 · S3-M4 · S3-M5 · S3-M6 · S3-M7† · S3-M8 · S3-M9 · S3-M10 |
+| Complete | **11 of 12** — S3-M1 · S3-M2 · S3-M3 · S3-M4 · S3-M5 · S3-M6 · S3-M7 · S3-M8 · S3-M9 · S3-M10 · S3-M11 |
 | Not started | **1** — S3-M12 |
-| † | S3-M7 is complete and hardware-validated **except its conformance profile** — see [§2](#2-what-was-completed) |
-| Rescoped | **1** — S3-M11, largely delivered in Phase 2. See [§4](#4-corrections-to-the-design) |
-| Tree state | **Automated Phase 3 gates completed** on the H200 (2026-08-02) |
-| Gates | **962 CPU passed** · **19 passed / 1 skipped GPU on H200** · `mypy` clean (114) · `ruff` 0 · format clean · **10/10** import-linter |
+| Rescoped (closed) | S3-M11 — runtime auditor already existed; remaining work was sidecar + CI (see [§4](#4-corrections-to-the-design)) |
+| Tree state | **S3-M11 complete** — observational auditor sidecar + CI gate (2026-08-02) |
+| Gates | See §1; S3-M11 adds `scripts/ci_auditor_gate.sh` · `privacy_writable_persistent_mounts == 0` |
 
 !!! success "The tree is at a milestone boundary, not mid-milestone"
-    Automated Phase 3 gates are complete: CPU, GPU (including S3-M8 and S3-M9), static
-    quality, and genius KV reconciliation reconfirmed on the H200. What remains for Phase 3
-    proper is **S3-M12** (metrics + exit gate). S3-M7's additive conformance profile is still
-    the outstanding polish on an otherwise hardware-validated milestone.
+    Automated Phase 3 gates through S3-M11 are complete. What remains for Phase 3 proper is
+    **S3-M12** (metrics + exit gate). The S3-M7 conformance profile shipped with the milestone;
+    earlier progress text that marked it outstanding was stale.
 
 ---
 
@@ -315,15 +313,14 @@ not been made.**
 
 ---
 
-### S3-M7 — First non-LLM `ExecuteKind` (embedding) ✅†
+### S3-M7 — First non-LLM `ExecuteKind` (embedding) ✅
 
 **Validated on hardware with `bge-m3` (1024 dims, 8192 ctx, f16, 1,157,671,200 bytes).** It
 loads, embeds, produces input-dependent vectors, reserves and releases its working set, all
 through the same registry, manager, admission, cost registry and residency policy as the genius.
 
-† **The conformance profile is the one required item not built.** Several of the existing 19
-checks assume streaming and generation, which an embedding runner legitimately cannot satisfy, so
-it needs an additive per-kind profile rather than a fixture change.
+The additive EMBED conformance profile ships in `spark/plugins/conformance.py` (`EMBED_PROFILE`)
+with `tests/contract/test_embed_conformance.py`.
 
 #### What the milestone needed that the design did not anticipate
 
@@ -413,6 +410,19 @@ and recorded in Appendix F.
 
 ---
 
+### S3-M11 — Zero-Persistence Auditor sidecar ✅
+
+**Complete (rescoped).** The in-process `ZeroPersistenceAuditor` already existed. S3-M11 adds the
+observational sidecar only:
+
+- `spark.hostguard.sidecar` — `HealthRegistry` → `ZeroPersistenceAuditor` → `/health` (stdlib HTTP)
+- Compose peer `spark-auditor` with minimum read-only host-visibility mounts for `LinuxHost`
+- CI gate `scripts/ci_auditor_gate.sh` — `privacy_writable_persistent_mounts == 0` on a clean host;
+  induced violation fails readiness
+- Does **not** supervise, restart, proxy, or manage Spark
+
+---
+
 ## 3. What is left
 
 | Milestone | State | Blocked by | Notes |
@@ -420,11 +430,11 @@ and recorded in Appendix F.
 | **S3-M3** Prefill cost + fairness | ✅ **Complete** | — | C2 closed; the bucket already existed |
 | **S3-M4** Bandwidth ledger + concurrency | ✅ **Complete** | — | C5/O3 and C4 both have consumers now |
 | **S3-M6** Cost models beyond KV | ✅ **Complete** | — | Registry, not a new protocol. OAD-7 open |
-| **S3-M7** First non-LLM kind | ✅ **Complete†** | — | Hardware-validated with `bge-m3`. Conformance profile outstanding |
+| **S3-M7** First non-LLM kind | ✅ **Complete** | — | Hardware-validated with `bge-m3`. Conformance profile shipped |
 | **S3-M8** Second non-LLM kind | ✅ **Complete** | — | Hardware-validated on H200 with `bge-reranker-v2-m3` (2026-08-02) |
 | **S3-M9** Hot-swap under live traffic | ✅ **Complete** | — | Hardware-validated on H200 — generate/embed/rerank/repeated (2026-08-02) |
 | **S3-M10** OCI `PluginSource` | ✅ **Complete** | — | The §Q3 estimate held, after the registry seam was corrected |
-| **S3-M11** Zero-Persistence Auditor | **Rescoped** | — | See §4 |
+| **S3-M11** Zero-Persistence Auditor | ✅ **Complete** | — | Observational sidecar + CI; gate `privacy_writable_persistent_mounts == 0` |
 | **S3-M12** Metrics + exit gate | Not started | **hardware** | Arch Rev O2 |
 
 ### 3.1 What cannot be finished on this machine
@@ -433,14 +443,11 @@ and recorded in Appendix F.
 |---|---|
 | S3-M12 | GPU — third-kind reconciliation within 5 % |
 
-S3-M7, S3-M8 and S3-M9 hardware gates are done on the H200. Everything else listed above as
-complete is buildable without a device; S3-M12 still needs hardware for its exit gate.
+S3-M7, S3-M8, S3-M9 and S3-M11 gates are done. S3-M12 still needs hardware for its exit gate.
 
 ### 3.2 Recommended order from here
 
 ```text
-S3-M7 conformance profile  ← outstanding polish on an otherwise complete milestone
-S3-M11  ← rescoped to the sidecar and CI wiring only (§4.1)
 S3-M12  ← Phase 3 exit gate (hardware)
 ```
 
@@ -464,31 +471,17 @@ Hardware validation on the H200 (2026-08-02) closed the milestone; see [§2 S3-M
 Found while implementing. **The design document has not been edited**; these are proposed
 against it.
 
-### 4.1 S3-M11 is largely already built
+### 4.1 S3-M11 is largely already built — **closed**
 
-`ZeroPersistenceAuditor` **exists** in `spark/hostguard/auditor.py` and has since Phase 1/2. It
-asserts at start, re-checks on readiness, and is wired in `bootstrap/container.py`.
+`ZeroPersistenceAuditor` **existed** in `spark/hostguard/auditor.py` since Phase 1/2. S3-M11
+delivered the **observational sidecar** (`spark.hostguard.sidecar`), compose `spark-auditor`,
+host-visibility binds for `LinuxHost`, and `scripts/ci_auditor_gate.sh`. Traceability T-29/T-30/T-31
+updated to shipped.
 
-Traceability rows **T-29, T-30 and T-31** say *"Compose asserted, runtime not."* That is wrong —
-the runtime auditor is there. What does not exist is the **sidecar form with host visibility**
-from Stateless §6.6 and the **CI wiring** from GPU OS §20 P11.
+### 4.2 S3-M11's exit gate cites a metric this codebase deliberately refused — **closed**
 
-### 4.2 S3-M11's exit gate cites a metric this codebase deliberately refused
-
-I took `disk_writes_outside_tmpfs_total == 0` from GPU OS §20 P11 and wrote it into the design as
-S3-M11's completion gate. `hostguard/auditor.py` rejects that metric by name, with a reason:
-
-> *"Deliberately named for what is measurable. A `disk_writes_outside_tmpfs_total` counter would
-> need kernel tracing to be true, and a metric that cannot be honest is worse than one that is
-> narrow."*
-
-It ships `privacy_writable_persistent_mounts` instead. **I copied a gate from a higher-authority
-document without checking whether a lower one had already rejected it with a stated reason** —
-the same class of error the authority order exists to prevent, running in the other direction.
-
-**Proposed:** rescope S3-M11 to the sidecar and CI wiring only; restate its gate against the
-metric that actually ships; add a row to Appendix E recording the GPU OS P11 metric-name
-conflict.
+Gate restated to `privacy_writable_persistent_mounts == 0`. The refused
+`disk_writes_outside_tmpfs_total` is not exported. Appendix E-12 records the GPU OS P11 annotation.
 
 ### 4.3 A new open decision
 

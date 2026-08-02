@@ -357,14 +357,14 @@ in references and never renamed** — [Appendix C](#appendix-c--milestone-graph)
 | | |
 |---|---|
 | **Objective** | Turn the zero-persistence claim into an enforced control |
-| **Motivation** | Stateless §6.6 specifies it as a service whose purpose is *"asserts read-only rootfs, tmpfs-only scratch, no volume mounts, content-free logs; **fails health if violated**"* — described there as *"the guarantee's enforcement"*. GPU OS §20 P11 makes it a phase with the gate `disk_writes_outside_tmpfs_total == 0`. Stateless §9 P1 makes it the **first** migration step. `tests/architecture/test_compose_stateless.py` asserts the compose shape; **nothing asserts the running system** |
-| **Design** | A sidecar with host visibility exposing `/health`, per Stateless §6.6. It asserts the four properties above and fails health on violation. The privacy metric `disk_writes_outside_tmpfs_total` is exported |
-| **Affected modules** | **new** service directory · `docker-compose.yml` (add sidecar; **no existing assertion weakened**) · `spark/observability/metrics.py` |
+| **Motivation** | Stateless §6.6 specifies it as a service whose purpose is *"asserts read-only rootfs, tmpfs-only scratch, no volume mounts, content-free logs; **fails health if violated**"* — described there as *"the guarantee's enforcement"*. GPU OS §20 P11 makes it a phase with privacy metrics in CI. Stateless §9 P1 makes it the **first** migration step. `tests/architecture/test_compose_stateless.py` asserts the compose shape |
+| **Design** | An **observational** sidecar with host visibility exposing `/health`, per Stateless §6.6. It instantiates the existing `HealthRegistry`, registers the existing `ZeroPersistenceAuditor`, and serves `/health`. It does **not** supervise, restart, proxy, or manage Spark. The completion-gate metric is `privacy_writable_persistent_mounts` (see [Appendix E](#appendix-e--open-architectural-decisions) / F-3: GPU OS P11's `disk_writes_outside_tmpfs_total` was refused in-tree) |
+| **Affected modules** | `spark/hostguard/sidecar.py` · `docker-compose.yml` (add sidecar; **no existing assertion weakened**) · CI `scripts/ci_auditor_gate.sh` |
 | **Dependencies** | None |
 | **Implementation order** | Any time; parallel |
-| **Acceptance criteria** | A deliberate write outside tmpfs turns health red · the metric reads 0 under a full test load · the auditor itself writes nothing |
-| **Tests required** | Integration: induced violation detected · integration: clean run stays green · `test_compose_stateless.py` still passes with the sidecar present |
-| **Completion gate** | GPU OS P11's gate: `disk_writes_outside_tmpfs_total == 0` under full eval load |
+| **Acceptance criteria** | A deliberate host violation turns sidecar health red · `privacy_writable_persistent_mounts == 0` on a compliant host · the auditor itself writes nothing durable · independent lifecycle from Spark |
+| **Tests required** | Integration: induced violation detected · integration: clean run stays green · lifecycle independence · `test_compose_stateless.py` still passes with the sidecar present · CI gate |
+| **Completion gate** | `privacy_writable_persistent_mounts == 0` under the CI auditor gate (compliant host) |
 | **Risk** | **LOW** |
 
 ---
@@ -693,9 +693,9 @@ document's own status is contradicted by a conflict in Appendix D.
 | T-26 | Hot-swap under live traffic | GPU OS | §20 P5 | *"Model swapped under live traffic, zero dropped requests"* | `swap`/`drain` exist, unproven | — | S3-M9 |
 | T-27 | OCI `PluginSource` | Runtime Phase 1 | §Q3 | *"a class and one line of `bootstrap/container.py`"* | Filesystem only | — | S3-M10 |
 | T-28 | OCI restated | Phase 2 Design | §21 | *"OCI plugin pull with cosign (Phase 5)"* | — | — | S3-M10 |
-| T-29 | Zero-Persistence Auditor | Stateless Compute | §6.6, §7 | *"fails health if violated … the guarantee's enforcement"* | Compose asserted, runtime not | — | S3-M11 |
-| T-30 | Auditor as a phase | GPU OS | §20 P11 | Gate: `disk_writes_outside_tmpfs_total == 0` | Unbuilt | — | S3-M11 |
-| T-31 | Auditor first | Stateless Compute | §9 P1 | *"Add the Zero-Persistence Auditor"* | Unbuilt | — | S3-M11 |
+| T-29 | Zero-Persistence Auditor | Stateless Compute | §6.6, §7 | *"fails health if violated … the guarantee's enforcement"* | **Runtime auditor + observational sidecar (S3-M11)** | — | S3-M11 ✅ |
+| T-30 | Auditor as a phase | GPU OS | §20 P11 | Gate renamed to `privacy_writable_persistent_mounts == 0` (see F-3) | **CI gate + sidecar** | — | S3-M11 ✅ |
+| T-31 | Auditor first | Stateless Compute | §9 P1 | *"Add the Zero-Persistence Auditor"* | **Shipped** (`hostguard/sidecar.py`, compose, CI) | — | S3-M11 ✅ |
 | T-32 | Load/residency metrics | Architecture Revision | §3.6 O2 | *"No metrics for model load duration, weight bytes by digest, or KV pool occupancy at load time"* | Absent | — | S3-M12 |
 | T-33 | C6 — reference manifest invalid | Architecture Revision | §3.6 C6 | *"The reference manifest in §4.4 would be refused … `min_abi: v1`"* | Schema correct; **document wrong** | **Documentation** | Appendix E |
 | T-34 † | KV anchor described as production measurement | Architecture Revision | §1 | *"is a live measurement of a 26B-A4B iSWA model at q4_0 with q8_0 KV"* | Contradicted by M5b | **Documentation (OAD-3)** | Appendix E |
@@ -936,6 +936,7 @@ graph LR
 | E-9 | Desktop Review Board | §10 CX-3 | Record the resolution once ruled | MEDIUM | OAD-4 |
 | E-10 | Desktop Review Board | §10 CX-2 | Note that *"both cannot be true"* is **resolved in practice** by B1's single-engine topology as implemented in Phase 2 | LOW | — |
 | E-11 | GPU OS §20 · Stateless §9 · Desktop §29 | — | Whichever sequence-ownership ruling OAD-1 produces, annotate the other two | MEDIUM | OAD-1 |
+| E-12 | GPU OS | §20 P11 · privacy metrics | **S3-M11 gate conflict.** P11 names `disk_writes_outside_tmpfs_total == 0`. The runtime ships `privacy_writable_persistent_mounts` and refuses the former by name (cannot be honest without kernel tracing). Annotate P11: Spark's gate is `privacy_writable_persistent_mounts == 0`; do not reintroduce the refused counter | **HIGH** — gate name | S3-M11 |
 
 ---
 
@@ -979,8 +980,8 @@ Not ABI or source concerns, listed so the register is complete:
 
 | Item | Finding | Where recorded |
 |---|---|---|
-| **S3-M11 exit gate** | The design took `disk_writes_outside_tmpfs_total == 0` from GPU OS §20 P11. `hostguard/auditor.py` **rejects that metric by name**: *"a metric that cannot be honest is worse than one that is narrow."* It ships `privacy_writable_persistent_mounts` | [Progress §4.2](spark-phase3-progress.md) |
-| **S3-M11 scope** | `ZeroPersistenceAuditor` already exists from Phase 1/2. Traceability rows T-29/T-30/T-31 say *"runtime not"* — incorrect | [Progress §4.1](spark-phase3-progress.md) |
+| **S3-M11 exit gate** | The design took `disk_writes_outside_tmpfs_total == 0` from GPU OS §20 P11. `hostguard/auditor.py` **rejects that metric by name**. Gate restated to `privacy_writable_persistent_mounts == 0`. **Implemented** (sidecar + CI). Appendix E-12 records the GPU OS annotation | this §S3-M11; Progress §4.2 |
+| **S3-M11 scope** | `ZeroPersistenceAuditor` already existed from Phase 1/2. Remaining work was the observational sidecar + host visibility + CI. **Complete** | Progress §4.1 |
 | **S3-M6 shape** | The design called for a new `CostModel` protocol above `KVCostModel`. `KVCostModel` *is* already that protocol; what was missing was a way for a manifest to select one. Implemented as a registry, not a second interface | [Progress §2](spark-phase3-progress.md) |
 | **Warm-up ownership** | `ModelManager` hardcoded `ExecuteKind.GENERATE` for every model — protocol knowledge in a generic component, invisible while one kind existed | F-1 correction; ruled with it |
 

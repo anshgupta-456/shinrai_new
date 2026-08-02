@@ -155,6 +155,65 @@ services:
       retries: 3
       start_period: 5s
 
+  # S3-M11 — observational Zero-Persistence Auditor sidecar.
+  # Peer of spark-api / spark-engine. Does not supervise, restart, proxy, or manage them.
+  # Host visibility: only the three LinuxHost pseudo-files, each bind-mounted read-only.
+  spark-auditor:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: spark-runtime:latest
+    container_name: spark-auditor
+    # Same image as spark-api; different entry — observational process only.
+    entrypoint: ["python", "-m", "spark.hostguard.sidecar"]
+
+    read_only: true
+    tmpfs:
+      - /tmp:size=67108864,noexec,nosuid,nodev
+
+    volumes:
+      # --- Host visibility (read-only). Documented mounts for LinuxHost. ---
+      # /host/proc/meminfo ← LinuxHost.swap_total_bytes() reads SwapTotal.
+      # Why: swap is a kernel path of GPU/host memory to disk without a process write.
+      # Safe: single pseudo-file, ro. Broader /proc would expose unrelated process state;
+      # unnecessary for the audit.
+      - /proc/meminfo:/host/proc/meminfo:ro
+      # /host/proc/mounts ← LinuxHost.mount_table() reads the mount table.
+      # Why: writable persistent mounts are the zero-persistence violation.
+      # Safe: single pseudo-file, ro. Broader /proc is unnecessary.
+      - /proc/mounts:/host/proc/mounts:ro
+      # /host/sys/power/state ← LinuxHost.hibernation_states().
+      # Why: hibernation images copy memory to disk. Safe: single sysfs file, ro.
+      # Broader /sys is unnecessary.
+      - /sys/power/state:/host/sys/power/state:ro
+
+    security_opt:
+      - "no-new-privileges:true"
+    cap_drop:
+      - ALL
+    ulimits:
+      core: 0
+
+    ports:
+      - "127.0.0.1:8903:8903" # auditor /health + /metrics only
+
+    environment:
+      SPARK_ENVIRONMENT: production
+      SPARK_AUDITOR_HOST: "0.0.0.0"
+      SPARK_AUDITOR_PORT: "8903"
+      # Point LinuxHost at the host-visibility binds (container paths).
+      SPARK_AUDITOR_MEMINFO: /host/proc/meminfo
+      SPARK_AUDITOR_MOUNTS: /host/proc/mounts
+      SPARK_AUDITOR_POWER_STATE: /host/sys/power/state
+      SPARK_AUDITOR_ALLOWED_WRITABLE: /tmp
+      SPARK_AUDITOR_REQUIRE_READONLY_ROOTFS: "1"
+      SPARK_AUDITOR_REQUIRE_SWAP_DISABLED: "1"
+      SPARK_AUDITOR_REQUIRE_HIBERNATION_MASKED: "1"
+      SPARK_AUDITOR_REQUIRE_COREDUMPS_DISABLED: "1"
+
+    restart: unless-stopped
+    # No depends_on: independent lifecycle. Observational peer, not a supervisor.
+
 volumes:
   uds_socket:
     driver_opts:
