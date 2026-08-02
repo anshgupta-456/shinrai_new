@@ -400,7 +400,10 @@ def _rerank_result(payload: dict[str, Any]) -> RerankResult:
         Score(index=int(item["index"]), score=float(item["score"]))
         for item in payload.get("scores", ())
     )
-    return RerankResult(scores=scores)
+    return RerankResult(
+        scores=scores,
+        tokens=Tokens(int(payload.get("tokens", 0))),
+    )
 
 
 class RemoteRunnerFactory:

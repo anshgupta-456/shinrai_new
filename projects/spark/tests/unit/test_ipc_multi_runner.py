@@ -161,3 +161,16 @@ async def test_factory_built_null_accepts_its_own_digest() -> None:
     )
     assert is_ok(await runner.load(profile))
     assert is_ok(await runner.load(profile))
+
+
+def test_remote_rerank_result_requires_tokens() -> None:
+    """H200 P5: RESULT without tokens → TypeError → spark.unknown 500 on /v1/rerank."""
+    from spark.plugins.adapters.remote import _rerank_result
+
+    parsed = _rerank_result(
+        {"scores": [{"index": 0, "score": 0.9}, {"index": 1, "score": 0.1}], "tokens": 14}
+    )
+    assert len(parsed.scores) == 2
+    assert int(parsed.tokens) == 14
+    # Missing tokens must still construct (wire may omit on older peers).
+    assert int(_rerank_result({"scores": [{"index": 0, "score": 1.0}]}).tokens) == 0

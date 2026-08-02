@@ -334,6 +334,7 @@ class FrameHandler:
                         frame.correlation,
                         FrameKind.RESULT,
                         {
+                            "tokens": int(result.tokens),
                             "scores": [
                                 {"index": s.index, "score": s.score} for s in result.scores
                             ],
