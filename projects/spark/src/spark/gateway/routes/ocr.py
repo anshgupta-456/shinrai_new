@@ -16,7 +16,7 @@ from spark.common.context import Deadline, RequestContext, WorkloadClass
 from spark.common.ids import ModelAlias, ModelDigest, RequestId, SessionId
 from spark.common.units import Nanos, Tokens
 from spark.gateway.dto.requests import OcrRequest
-from spark.gateway.dto.responses import AdmissionResponse, ErrorResponse, OcrResponse
+from spark.gateway.dto.responses import ErrorResponse, OcrResponse
 from spark.interfaces.runner import Chunk, ExecuteKind, ExecuteRequest
 from spark.interfaces.scheduler import AdmissionOutcome, DecisionReason
 from spark.scheduler.request import build_scheduled_request
@@ -70,7 +70,8 @@ async def ocr(request: Request, body: OcrRequest) -> JSONResponse:
     future = deps.completions.register(request_id, body.model)
     decision = await deps.admission.evaluate(sched_req)
 
-    if decision.outcome == AdmissionOutcome.ADMIT:
+    # Same as /v1/generate: QUEUE means admitted-and-enqueued; await the completion.
+    if decision.outcome in {AdmissionOutcome.ADMIT, AdmissionOutcome.QUEUE}:
         stream = await future
         parts: list[str] = []
         tokens = 0
@@ -91,15 +92,6 @@ async def ocr(request: Request, body: OcrRequest) -> JSONResponse:
                 tokens=tokens,
             ).model_dump(),
         )
-
-    if decision.outcome == AdmissionOutcome.QUEUE:
-        res = AdmissionResponse(
-            request_id=str(request_id),
-            outcome=decision.outcome.value,
-            predicted_start_ms=decision.predicted_start_ms,
-            reason=decision.reason.value,
-        )
-        return JSONResponse(status_code=202, content=res.model_dump())
 
     deps.completions.cancel(request_id)
     status = _UNAVAILABLE if decision.reason in _CAPACITY_REASONS else _THROTTLED

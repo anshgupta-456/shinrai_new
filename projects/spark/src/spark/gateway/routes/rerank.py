@@ -28,7 +28,6 @@ from spark.common.ids import ModelAlias, ModelDigest, RequestId, SessionId
 from spark.common.units import Nanos, Tokens
 from spark.gateway.dto.requests import RerankRequest
 from spark.gateway.dto.responses import (
-    AdmissionResponse,
     ErrorResponse,
     RerankResponse,
     RerankResultItem,
@@ -98,7 +97,8 @@ async def rerank(request: Request, body: RerankRequest) -> JSONResponse:
     future = deps.completions.register(request_id, body.model)
     decision = await deps.admission.evaluate(sched_req)
 
-    if decision.outcome == AdmissionOutcome.ADMIT:
+    # Same as /v1/generate and /v1/embed: QUEUE means admitted-and-enqueued, not "come back later".
+    if decision.outcome in {AdmissionOutcome.ADMIT, AdmissionOutcome.QUEUE}:
         stream = await future
         async for result in stream:
             if not isinstance(result, RerankResult):
@@ -120,15 +120,6 @@ async def rerank(request: Request, body: RerankRequest) -> JSONResponse:
                 ).model_dump(),
             )
         return _error(request_id, _INTERNAL, "spark.dispatch.empty", "no result was produced")
-
-    if decision.outcome == AdmissionOutcome.QUEUE:
-        res = AdmissionResponse(
-            request_id=str(request_id),
-            outcome=decision.outcome.value,
-            predicted_start_ms=decision.predicted_start_ms,
-            reason=decision.reason.value,
-        )
-        return JSONResponse(status_code=202, content=res.model_dump())
 
     # Rejected. Discard the future, or a rejected request leaves an entry nothing will resolve
     # and a second request reusing the id is refused as already registered.

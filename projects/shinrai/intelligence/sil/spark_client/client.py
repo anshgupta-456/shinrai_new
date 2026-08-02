@@ -82,6 +82,16 @@ class SparkClient:
             "session_id": meta.idempotency_key,
         }
         raw = self._json("POST", "v1/embed", body=body)
+        if raw.get("outcome") == "queue" or (
+            "embeddings" not in raw and "data" not in raw and "dimensions" not in raw
+        ):
+            raise SparkError(
+                "embed returned admission/queue payload instead of vectors "
+                "(Spark /v1/embed must await QUEUE like /v1/generate)",
+                http_status=502,
+                spark_code="embed_incomplete",
+                request_id=str(raw.get("request_id") or meta.idempotency_key),
+            )
         emb = raw.get("embeddings") or raw.get("data") or []
         vectors: list[tuple[float, ...]] = []
         if isinstance(emb, list):
@@ -109,6 +119,14 @@ class SparkClient:
             "session_id": meta.idempotency_key,
         }
         raw = self._json("POST", "v1/rerank", body=body)
+        if raw.get("outcome") == "queue" or "results" not in raw:
+            raise SparkError(
+                "rerank returned admission/queue payload instead of scores "
+                "(Spark /v1/rerank must await QUEUE like /v1/generate)",
+                http_status=502,
+                spark_code="rerank_incomplete",
+                request_id=str(raw.get("request_id") or meta.idempotency_key),
+            )
         hits_raw = raw.get("results") or []
         hits: list[RerankHit] = []
         if isinstance(hits_raw, list):
@@ -148,9 +166,18 @@ class SparkClient:
         tokens = 0
         mid_stream = False
         try:
-            for event in self._sse("POST", "v1/generate", body=body):
+        for event in self._sse("POST", "v1/generate", body=body):
                 if "request_id" in event:
                     request_id = str(event["request_id"])
+                finish = event.get("finish_reason") or event.get("finish")
+                if finish in {"error", "ERROR"}:
+                    mid_stream = bool(text_parts)
+                    raise SparkError(
+                        str(event.get("error") or f"generate finish_reason={finish}"),
+                        http_status=502,
+                        spark_code="generate_error",
+                        request_id=request_id,
+                    )
                 delta = event.get("delta") or event.get("content") or event.get("text")
                 if isinstance(delta, str) and delta:
                     text_parts.append(delta)

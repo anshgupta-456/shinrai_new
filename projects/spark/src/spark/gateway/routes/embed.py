@@ -39,7 +39,7 @@ from spark.common.context import Deadline, RequestContext, WorkloadClass
 from spark.common.ids import ModelAlias, ModelDigest, RequestId, SessionId
 from spark.common.units import Nanos, Tokens
 from spark.gateway.dto.requests import EmbedRequest
-from spark.gateway.dto.responses import AdmissionResponse, EmbedResponse, ErrorResponse
+from spark.gateway.dto.responses import EmbedResponse, ErrorResponse
 from spark.interfaces.runner import EmbeddingResult, ExecuteKind, ExecuteRequest
 from spark.interfaces.scheduler import AdmissionOutcome, DecisionReason
 from spark.scheduler.request import build_scheduled_request
@@ -102,7 +102,10 @@ async def embed(request: Request, body: EmbedRequest) -> JSONResponse:
     future = deps.completions.register(request_id, body.model)
     decision = await deps.admission.evaluate(sched_req)
 
-    if decision.outcome == AdmissionOutcome.ADMIT:
+    # AdmissionController enqueues successful work and returns QUEUE (never ADMIT today),
+    # same as /v1/generate. Returning 202 on QUEUE abandons the future and leaves clients
+    # with a request_id and zero vectors — the H200 P5 smoke failure mode.
+    if decision.outcome in {AdmissionOutcome.ADMIT, AdmissionOutcome.QUEUE}:
         stream = await future
         async for result in stream:
             if not isinstance(result, EmbeddingResult):
@@ -122,15 +125,6 @@ async def embed(request: Request, body: EmbedRequest) -> JSONResponse:
                 ).model_dump(),
             )
         return _error(request_id, _INTERNAL, "spark.dispatch.empty", "no result was produced")
-
-    if decision.outcome == AdmissionOutcome.QUEUE:
-        res = AdmissionResponse(
-            request_id=str(request_id),
-            outcome=decision.outcome.value,
-            predicted_start_ms=decision.predicted_start_ms,
-            reason=decision.reason.value,
-        )
-        return JSONResponse(status_code=202, content=res.model_dump())
 
     # Rejected. Discard the future, or a rejected request leaves an entry nothing will resolve
     # and a second request reusing the id is refused as already registered.

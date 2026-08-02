@@ -207,12 +207,18 @@ echo "== live smoke --require =="
 cd "$SIL_ROOT"
 export SIL_SPARK_BASE_URL="$GATEWAY"
 export SIL_PHASE5_LIVE_EVIDENCE_PATH="$EVIDENCE"
+# Genius first-token + embed/rerank can exceed the client default 30s under GPU contention.
+export SIL_SPARK_TIMEOUT_S="${SIL_SPARK_TIMEOUT_S:-300}"
 if [[ -x "$SIL_ROOT/.venv/bin/python" ]]; then
   SIL_PY="$SIL_ROOT/.venv/bin/python"
 else
   SIL_PY=python3
 fi
+set +e
 $SIL_PY scripts/ci_phase5_live_smoke.py --out "$EVIDENCE" --require --json | tee /tmp/p5-live-proper.out
+SMOKE_RC=${PIPESTATUS[0]}
+set -e
+[[ "$SMOKE_RC" -eq 0 ]] || die "live smoke --require failed rc=$SMOKE_RC (see $EVIDENCE)"
 
 # If OCR URL set, require C3 in the evidence JSON.
 if [[ -n "${SIL_PRODUCT_OCR_URL:-}" ]]; then

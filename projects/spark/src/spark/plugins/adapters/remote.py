@@ -178,7 +178,10 @@ class RemoteRunnerProxy:
             kind=FrameKind.EXECUTE,
             payload={
                 "kind": req.kind.value,
-                "model": str(req.model),
+                # Engine FrameHandler keys residents by digest. Gateway routes put the
+                # *alias* in ExecuteRequest.model; with co-resident genius+embed+rerank
+                # that alias is not a runner key — always route by this proxy's digest.
+                "model": str(self._digest),
                 "session": str(req.session),
                 "prompt": req.prompt,
                 "est_prompt_tokens": int(req.est_prompt_tokens),
@@ -240,7 +243,7 @@ class RemoteRunnerProxy:
                 kind=FrameKind.EXECUTE,
                 payload={
                     "kind": req.kind.value,
-                    "model": str(req.model),
+                    "model": str(self._digest),
                     "session": str(req.session),
                     "prompt": req.prompt,
                     "est_prompt_tokens": int(req.est_prompt_tokens),
@@ -262,7 +265,7 @@ class RemoteRunnerProxy:
                 kind=FrameKind.EXECUTE,
                 payload={
                     "kind": req.kind.value,
-                    "model": str(req.model),
+                    "model": str(self._digest),
                     "session": str(req.session),
                     "prompt": req.prompt,
                     "est_prompt_tokens": int(req.est_prompt_tokens),
