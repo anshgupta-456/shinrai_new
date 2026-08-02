@@ -134,9 +134,7 @@ def _rerank_server() -> str:
     return _server()
 
 
-def _stage_pair(
-    tmp_path: Path, raw: bytes, signer: Signer
-) -> tuple[ModelDigest, ModelDigest]:
+def _stage_pair(tmp_path: Path, raw: bytes, signer: Signer) -> tuple[ModelDigest, ModelDigest]:
     # Two digests, same weights contract: only the metadata name differs.
     # enable() refuses unsigned catalog entries even when the registry admits them.
     if b"name: gemma-4-26b-a4b-qat" in raw:
@@ -214,8 +212,7 @@ async def test_hot_swap_under_live_traffic(tmp_path: Path, kind: str) -> None:  
     )
     report = await registry.scan()
     assert report.usable == 2, (
-        f"expected 2 signed plugins, got usable={report.usable} "
-        f"rejections={report.rejections}"
+        f"expected 2 signed plugins, got usable={report.usable} rejections={report.rejections}"
     )
     for digest in (digest1, digest2):
         entry = registry.entry(digest)
