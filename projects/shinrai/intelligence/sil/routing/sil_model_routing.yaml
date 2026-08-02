@@ -1,0 +1,7 @@
+# SIL model routing — alias names only. Digests resolved by Spark at admit time.
+aliases:
+  genius: genius
+  fast: fast
+  embed: embed
+  rerank: rerank
+  spark_ocr: spark_ocr

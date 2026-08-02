@@ -1,0 +1,9 @@
+capability_id: gbrain.search
+requires: [spark.embed]
+provides: [chunks_with_citations]
+constraints:
+  citation_required: true
+  moat_required: false
+  latency_class: interactive
+degrade_to: [gbrain.lexical_only]
+products: [corporate, education, factory]

@@ -1,0 +1,9 @@
+capability_id: mint_email
+requires: []
+provides: [approval_draft_email]
+constraints:
+  citation_required: false
+  moat_required: true
+  latency_class: interactive
+degrade_to: []
+products: [corporate]

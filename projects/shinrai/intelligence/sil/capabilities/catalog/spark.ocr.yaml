@@ -1,0 +1,9 @@
+capability_id: spark.ocr
+requires: []
+provides: [ocr_text]
+constraints:
+  citation_required: false
+  moat_required: false
+  latency_class: batch
+degrade_to: [product.ocr]
+products: [corporate, education, factory]

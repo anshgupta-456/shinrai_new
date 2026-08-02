@@ -1,0 +1,9 @@
+capability_id: fts_search
+requires: []
+provides: [fts_hits]
+constraints:
+  citation_required: false
+  moat_required: false
+  latency_class: realtime
+degrade_to: []
+products: [corporate, education, factory]

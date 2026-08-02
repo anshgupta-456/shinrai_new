@@ -1,0 +1,32 @@
+recipe_id: chat.simple
+version: "1"
+required_capabilities: [spark.generate]
+default_generate_alias: genius
+nodes:
+  - node_id: assemble
+    op: context.assemble
+    deps: []
+    inputs:
+      locale: "{{locale}}"
+      message: "{{message}}"
+      conversation_id: "{{conversation_id}}"
+    budget: {}
+    degrade_alternate: null
+    idempotency_key_template: "{run_id}:assemble"
+  - node_id: generate
+    op: spark.generate
+    deps: [assemble]
+    inputs:
+      model_alias: "{{generate_alias}}"
+      stream: true
+    budget:
+      max_tokens: 4096
+    degrade_alternate: null
+    idempotency_key_template: "{run_id}:generate"
+  - node_id: respond
+    op: respond.stream
+    deps: [generate]
+    inputs: {}
+    budget: {}
+    degrade_alternate: null
+    idempotency_key_template: "{run_id}:respond"

@@ -1,0 +1,24 @@
+{
+  "session": {
+    "tenant_id": "tenant-a",
+    "product": "corporate",
+    "user_id": "user-1",
+    "auth_scopes": ["files:read", "brain:search"]
+  },
+  "ingress": {
+    "message": "この契約書の支払期限は？",
+    "locale": "ja",
+    "conversation_id": "chat-doc-9",
+    "attachments": [
+      {
+        "mime_type": "application/pdf",
+        "size": 204800,
+        "doc_id": "doc-abc"
+      }
+    ],
+    "ui_surface": "doc",
+    "mode_flags": {"web_enabled": null, "ground_enabled": true},
+    "budget_hints": {},
+    "prior_summary_pointer": "summary:turn-12"
+  }
+}

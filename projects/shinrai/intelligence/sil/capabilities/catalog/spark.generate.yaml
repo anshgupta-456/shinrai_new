@@ -1,0 +1,9 @@
+capability_id: spark.generate
+requires: []
+provides: [tokens]
+constraints:
+  citation_required: false
+  moat_required: false
+  latency_class: interactive
+degrade_to: []
+products: [corporate, education, factory]

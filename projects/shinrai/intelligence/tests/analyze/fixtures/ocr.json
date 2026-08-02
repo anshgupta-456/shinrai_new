@@ -1,0 +1,24 @@
+{
+  "session": {
+    "tenant_id": "tenant-b",
+    "product": "education",
+    "user_id": "teacher-2",
+    "auth_scopes": ["files:write"]
+  },
+  "ingress": {
+    "message": "Extract text from this scan",
+    "locale": "en",
+    "conversation_id": null,
+    "attachments": [
+      {
+        "mime_type": "image/png",
+        "size": 1048576,
+        "doc_id": null
+      }
+    ],
+    "ui_surface": "ocr",
+    "mode_flags": {},
+    "budget_hints": {"latency_ms": 30000},
+    "prior_summary_pointer": null
+  }
+}

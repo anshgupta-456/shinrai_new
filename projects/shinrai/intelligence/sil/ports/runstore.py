@@ -1,0 +1,23 @@
+"""RunStore port (P4-M5)."""
+
+from __future__ import annotations
+
+from typing import Protocol
+
+from sil.dto.run import NodeResult, RunState
+
+
+class RunStorePort(Protocol):
+    def create(self, state: RunState) -> RunState: ...
+
+    def get(self, run_id: str) -> RunState | None: ...
+
+    def save(self, state: RunState) -> None: ...
+
+    def append_event(self, run_id: str, event: dict[str, object]) -> None: ...
+
+    def append_node(self, run_id: str, result: NodeResult) -> None: ...
+
+    def get_by_idempotency(self, idempotency_key: str) -> NodeResult | None: ...
+
+    def put_idempotency(self, idempotency_key: str, result: NodeResult) -> None: ...

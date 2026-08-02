@@ -1,0 +1,260 @@
+# shinrai-sil — Shinrai Intelligence Layer (Phase 4).
+# Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
+#
+# P4-M1…M10: Analyzer → … → Eval → Production Exit Gate.
+# Authority: docs/implementation/spark-phase4-implementation-spec.md
+
+[build-system]
+requires = ["setuptools>=77.0,<83"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "shinrai-sil"
+version = "0.10.0"
+description = "SHINRAI Intelligence Layer (SIL) — Phase 4 exit (P4-M1–M10)"
+requires-python = ">=3.11,<3.15"
+license = "LicenseRef-Proprietary"
+authors = [{ name = "SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社" }]
+dependencies = [
+  "PyYAML==6.0.2",
+]
+
+[project.scripts]
+sil-eval = "sil.eval.cli:main"
+
+[dependency-groups]
+dev = [
+  "pytest==9.0.3",
+  "mypy==1.18.2",
+  "ruff==0.14.0",
+  "import-linter==2.3",
+  "types-PyYAML==6.0.12.20250915",
+]
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["sil*"]
+
+[tool.setuptools.package-data]
+sil = [
+  "capabilities/catalog/*.yaml",
+  "recipes/catalog/*.yaml",
+  "routing/*.yaml",
+  "eval/profiles/*.yaml",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra --strict-markers --strict-config"
+filterwarnings = ["error"]
+
+[tool.mypy]
+python_version = "3.11"
+strict = true
+warn_unreachable = true
+packages = ["sil"]
+
+[tool.ruff]
+target-version = "py311"
+line-length = 100
+src = ["sil", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]
+
+[tool.importlinter]
+root_packages = ["sil"]
+include_external_packages = true
+
+[[tool.importlinter.contracts]]
+name = "SIL must not import Spark"
+type = "forbidden"
+source_modules = ["sil"]
+forbidden_modules = ["spark", "spark_engine"]
+
+[[tool.importlinter.contracts]]
+name = "SIL must not import Hermes"
+type = "forbidden"
+source_modules = ["sil"]
+forbidden_modules = ["hermes", "hermes_agent", "run_agent"]
+
+[[tool.importlinter.contracts]]
+name = "SIL must not import GBrain / ingest / factory / moat"
+type = "forbidden"
+source_modules = ["sil"]
+forbidden_modules = [
+  "shinrai_gbrain",
+  "shinrai_ingest",
+  "factory",
+  "moat",
+  "moat_signer",
+]
+
+[[tool.importlinter.contracts]]
+name = "Analyze may not reach higher SIL layers"
+type = "forbidden"
+source_modules = ["sil.analyze", "sil.errors"]
+forbidden_modules = [
+  "sil.intent",
+  "sil.plan",
+  "sil.exec",
+  "sil.spark_client",
+  "sil.capabilities",
+  "sil.recipes",
+  "sil.routing",
+  "sil.context",
+  "sil.tools",
+  "sil.memory",
+  "sil.api",
+]
+
+[[tool.importlinter.contracts]]
+name = "Intent may not reach capabilities/plan/exec"
+type = "forbidden"
+source_modules = ["sil.intent", "sil.ports"]
+forbidden_modules = [
+  "sil.plan",
+  "sil.exec",
+  "sil.spark_client",
+  "sil.capabilities",
+  "sil.recipes",
+  "sil.routing",
+  "sil.context",
+  "sil.tools",
+  "sil.memory",
+  "sil.api",
+]
+
+[[tool.importlinter.contracts]]
+name = "SparkClient is a leaf toward Spark HTTP only"
+type = "forbidden"
+source_modules = ["sil.spark_client"]
+forbidden_modules = [
+  "sil.exec",
+  "sil.api",
+  "sil.plan",
+  "sil.intent",
+  "sil.capabilities",
+  "sil.recipes",
+  "sil.routing",
+  "sil.analyze",
+  "sil.runstore",
+]
+
+[[tool.importlinter.contracts]]
+name = "RunStore may not import executor/API/spark_client"
+type = "forbidden"
+source_modules = ["sil.runstore"]
+forbidden_modules = [
+  "sil.exec",
+  "sil.api",
+  "sil.spark_client",
+  "sil.plan",
+  "sil.intent",
+  "sil.capabilities",
+]
+
+[[tool.importlinter.contracts]]
+name = "Executor may not import HTTP API"
+type = "forbidden"
+source_modules = ["sil.exec"]
+forbidden_modules = ["sil.api"]
+
+[[tool.importlinter.contracts]]
+name = "Capabilities may not reach workflow plan/exec"
+type = "forbidden"
+source_modules = ["sil.capabilities"]
+forbidden_modules = [
+  "sil.plan",
+  "sil.exec",
+  "sil.spark_client",
+  "sil.recipes",
+  "sil.routing",
+  "sil.context",
+  "sil.tools",
+  "sil.memory",
+  "sil.api",
+]
+
+[[tool.importlinter.contracts]]
+name = "Context Builder stays pure (no exec/api/spark)"
+type = "forbidden"
+source_modules = ["sil.context"]
+forbidden_modules = [
+  "sil.exec",
+  "sil.api",
+  "sil.spark_client",
+  "sil.plan",
+  "sil.intent",
+  "sil.capabilities",
+  "sil.recipes",
+  "sil.routing",
+  "sil.runstore",
+]
+
+[[tool.importlinter.contracts]]
+name = "Tools may not import executor/API/spark/hermes/moat"
+type = "forbidden"
+source_modules = ["sil.tools"]
+forbidden_modules = [
+  "sil.exec",
+  "sil.api",
+  "sil.spark_client",
+  "sil.plan",
+  "hermes",
+  "hermes_agent",
+  "moat",
+  "moat_signer",
+]
+
+[[tool.importlinter.contracts]]
+name = "Memory may not import executor/API/spark/hermes"
+type = "forbidden"
+source_modules = ["sil.memory"]
+forbidden_modules = [
+  "sil.exec",
+  "sil.api",
+  "sil.spark_client",
+  "sil.plan",
+  "sil.tools",
+  "hermes",
+  "hermes_agent",
+  "moat",
+]
+
+[[tool.importlinter.contracts]]
+name = "Plan/recipes/routing may not reach executor/spark_client"
+type = "forbidden"
+source_modules = ["sil.plan", "sil.recipes", "sil.routing"]
+forbidden_modules = [
+  "sil.exec",
+  "sil.spark_client",
+  "sil.api",
+]
+
+[[tool.importlinter.contracts]]
+name = "Eval must not import Spark / Hermes / moat land"
+type = "forbidden"
+source_modules = ["sil.eval", "sil.response"]
+forbidden_modules = [
+  "spark",
+  "spark_engine",
+  "hermes",
+  "hermes_agent",
+  "run_agent",
+  "moat",
+  "moat_signer",
+]
+
+[[tool.importlinter.contracts]]
+name = "Observability / retrieval must not import Spark internals"
+type = "forbidden"
+source_modules = ["sil.observability", "sil.retrieval"]
+forbidden_modules = [
+  "spark",
+  "spark_engine",
+  "hermes",
+  "hermes_agent",
+  "moat",
+  "moat_signer",
+]
