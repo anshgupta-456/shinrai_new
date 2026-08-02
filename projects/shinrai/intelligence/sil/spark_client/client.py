@@ -166,7 +166,7 @@ class SparkClient:
         tokens = 0
         mid_stream = False
         try:
-        for event in self._sse("POST", "v1/generate", body=body):
+            for event in self._sse("POST", "v1/generate", body=body):
                 if "request_id" in event:
                     request_id = str(event["request_id"])
                 finish = event.get("finish_reason") or event.get("finish")
