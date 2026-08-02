@@ -15,8 +15,10 @@ last_updated: 2026-07-25
     **`/corporate/meetings`** — record → CPU ASR → genius minutes → moat commit.
 
 !!! tip "Start here"
+    For the **normative system architecture** (orchestrator, IRs, artifact bus, migration), see
+    **[Meetings System Architecture](../architecture/meetings/index.md)**.
     For a scannable operator workflow, see **[Meetings Workflow](meetings-workflow.md)**.
-    This page is the **full reference** (API tables, audit notes, troubleshooting).
+    This page is the **as-built full reference** (API tables, audit notes, troubleshooting).
 
 !!! tip "Voice input elsewhere"
     Composer push-to-talk uses the **sync dictation** lane (`POST /agent/transcribe`, no persistence).

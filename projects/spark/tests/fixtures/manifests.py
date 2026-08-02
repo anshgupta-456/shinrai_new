@@ -193,3 +193,65 @@ Every fact the runtime needs to host it is a field, and this fixture is the demo
 
 def embedding_bytes() -> bytes:
     return EMBEDDING_MANIFEST.encode("utf-8")
+
+
+RERANK_MANIFEST = """
+apiVersion: shinrai.model/v1
+kind: ModelPlugin
+
+metadata:
+  name: shinrai-rerank
+  version: "2026.08.02"
+  license: apache-2.0
+  producer: SHRISTYVERSE G.K (JAPAN)
+
+runtime:
+  runner: rerank
+  runner_image: registry.shristyverse.internal/spark/rerank-runner:1.0.0
+  min_abi: 1
+  arch: [arm64, amd64]
+  compute: [sm_90, sm_121]
+
+capabilities:
+  modalities: [text, rerank]
+  features: [streaming]
+  languages: [ja, en]
+  max_context: 8192
+  supports_chunked_prefill: false
+
+resources:
+  quantization: f16
+  weight_bytes: 1157671200
+  kv_bytes_per_token: 512
+  kv_seq_const_bytes: 33554432
+  attention: full
+  cost_model: batch_working_set
+  activation_high_water_bytes: 536870912
+
+policy:
+  tier: warm
+  residency_class: auxiliary
+  idle_timeout_s: 300
+  max_concurrent_sequences: 8
+  max_context_per_session: 8192
+
+health:
+  readiness_probe: embed_one_input
+  warmup_prompts: 1
+  slo_p95_first_token_ms: 300
+
+privacy:
+  stateless: true
+"""
+"""A cross-encoder reranker, declared entirely in the manifest.
+
+``weight_bytes`` starts as the bge-m3 figure (same GGUF size class per DESIGN-V2). Measure the
+staged ``bge-reranker-v2-m3-FP16.gguf`` on the H200 with ``ls -l`` and correct this field before
+a real ``ModelManager`` load — a 5 % miss quarantines. The KV coefficients are placeholders
+until ``scripts/measure_kv_coefficients.sh`` is run against the artefact, same debt as
+embedding.
+"""
+
+
+def rerank_bytes() -> bytes:
+    return RERANK_MANIFEST.encode("utf-8")

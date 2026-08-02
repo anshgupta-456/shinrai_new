@@ -76,7 +76,14 @@ from spark.plugins.args import resolve_engine_argv
 
 COMPONENT: Final = "models.manager"
 MANAGER_ID: Final = ComponentId(COMPONENT)
-PROCESS_FLOOR_BYTES: Final = 626_052_064
+PROCESS_FLOOR_BYTES: Final = 670_092_256
+"""Once-per-process engine floor reserved on every enable, on top of declared weights.
+
+The H200 phase-2 sweep (2026-07-31) measured **626052064** at ``-np ≥ 4`` and **670092256**
+at ``-np 1`` — the low-end allocator slack. Admission must cover the worst case: under-reserving
+by the 44 MiB gap is an over-commit that surfaces as an OOM under single-slot loads, not as a
+clean refusal. The np≥4 figure stays in the measurement reconstruction tests; this constant is
+the reservation floor."""
 
 ENABLES: Final = metric_name("plugins", "enables_total")
 LOAD_SECONDS: Final = metric_name("plugins", "load_seconds")

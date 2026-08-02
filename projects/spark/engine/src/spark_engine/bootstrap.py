@@ -40,6 +40,8 @@ from spark_engine.ipc.server import (
     serve,
 )
 from spark_engine.openai_compat import OpenAICompatRunner, RunnerProfile
+from spark_engine.rerank import RerankProfile, RerankRunner
+from spark_engine.rerank_transport import SubprocessRerankTransport
 from spark_engine.transport import SubprocessTransport
 
 COMPONENT: Final = "spark_engine.bootstrap"
@@ -341,10 +343,41 @@ def _build_embedding_runner(profile: LoadProfile, clock: Clock) -> ModelRunner:
     )
 
 
+def _build_rerank_runner(profile: LoadProfile, clock: Clock) -> ModelRunner:
+    """A Jina/Cohere-compatible reranking endpoint — S3-M8.
+
+    Peer of :func:`_build_embedding_runner`: same cost model (working set is per request), same
+    construction shape, different transport and ABI method. The only thing that selects this
+    builder is ``runner_kind`` on the LOAD frame.
+    """
+    del clock
+    return RerankRunner(
+        RerankProfile(
+            description=RunnerDescription(
+                abi_version=ABI_VERSION,
+                digest=profile.digest,
+                runner_kind=profile.runner_kind,
+                modalities=frozenset(profile.modalities),
+                max_context_tokens=profile.max_context_tokens,
+                supports_streaming=False,
+                supports_cancellation=True,
+            ),
+            kv_spec=KVTerms(
+                kv_bytes_per_token=profile.kv_bytes_per_token,
+                kv_seq_const_bytes=profile.kv_seq_const_bytes,
+            ),
+            kv_capacity=profile.kv_pool_bytes,
+        ),
+        SubprocessRerankTransport(),
+        BatchWorkingSetCostModel(),
+    )
+
+
 _RUNNER_BUILDERS: Final[dict[str, Callable[[LoadProfile, Clock], ModelRunner]]] = {
     "llamacpp": _build_completion_runner,
     "vllm": _build_completion_runner,
     "embeddings": _build_embedding_runner,
+    "rerank": _build_rerank_runner,
 }
 """Which implementation serves which declared runner kind.
 

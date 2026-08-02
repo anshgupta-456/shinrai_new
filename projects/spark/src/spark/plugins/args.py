@@ -151,6 +151,49 @@ def resolve_engine_argv(
         # exists, which is the whole reason the kind is a real manifest value.
         return ()
 
+    if kind is RunnerKind.EMBEDDINGS:
+        # OpenAI-compatible `/v1/embeddings`. `--pooling cls` is what bge-m3 was trained with;
+        # a different pool produces individually plausible and collectively useless vectors.
+        # Verified on the H200 2026-08-01 against this llama.cpp build.
+        return (
+            "llama-server",
+            "-m",
+            model_path,
+            "--embedding",
+            "--pooling",
+            "cls",
+            "--host",
+            host,
+            "--port",
+            str(port),
+            "-ngl",
+            _ALL_LAYERS,
+            "-c",
+            str(max_context_per_session * max_concurrent_sequences),
+            "-np",
+            str(max_concurrent_sequences),
+        )
+
+    if kind is RunnerKind.RERANK:
+        # Jina/Cohere-compatible `/v1/rerank`. Flag spelling is `--rerank` on the builds this
+        # project runs (DESIGN-V2-SYNTHESIS); the transport posts to `/v1/rerank` regardless.
+        return (
+            "llama-server",
+            "-m",
+            model_path,
+            "--rerank",
+            "--host",
+            host,
+            "--port",
+            str(port),
+            "-ngl",
+            _ALL_LAYERS,
+            "-c",
+            str(max_context_per_session * max_concurrent_sequences),
+            "-np",
+            str(max_concurrent_sequences),
+        )
+
     # CTRANSLATE2, PYTORCH, ONNX and CUSTOM are declarable in a manifest but have no resolver.
     # Refused here, before any byte is reserved, rather than handed to a subprocess as a
     # half-formed command line.

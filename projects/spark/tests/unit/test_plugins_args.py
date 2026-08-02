@@ -130,6 +130,28 @@ def test_vllm_keeps_the_prompt_out_of_its_own_logs() -> None:
     assert "--disable-log-requests" in argv
 
 
+def test_an_embeddings_kind_requests_pooling_cls() -> None:
+    """bge-m3 was trained with CLS pooling; any other pool is silently wrong."""
+    argv = resolve_engine_argv(
+        RunnerKind.EMBEDDINGS,
+        "/models/bge.gguf",
+        max_context_per_session=CONTEXT,
+        max_concurrent_sequences=SEQUENCES,
+    )
+    assert "--embedding" in argv
+    assert pairs(argv)["--pooling"] == "cls"
+
+
+def test_a_rerank_kind_requests_the_rerank_flag() -> None:
+    argv = resolve_engine_argv(
+        RunnerKind.RERANK,
+        "/models/rerank.gguf",
+        max_context_per_session=CONTEXT,
+        max_concurrent_sequences=SEQUENCES,
+    )
+    assert "--rerank" in argv
+
+
 @pytest.mark.parametrize(
     "kind",
     [RunnerKind.CTRANSLATE2, RunnerKind.PYTORCH, RunnerKind.ONNX, RunnerKind.CUSTOM],

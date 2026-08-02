@@ -30,6 +30,17 @@ short, immutable record: once accepted, it is superseded rather than edited.
 | [0007](0007-engineering-trace-observability.md) | Engineering Trace — stage-attributable pipeline observability | 2026-07-27 | Accepted |
 | [0008](0008-dual-reasoning-comparator.md) | Dual-path engineering reasoning — independent reasoner, deterministic comparator, coverage | 2026-07-28 | Proposed |
 | [0009](0009-engineering-review-orchestrator.md) | Engineering Review Orchestrator — post-execution engineering audit | 2026-07-29 | Proposed |
+| [0010](0010-meetings-post-commit-verbatim-immutability.md) | Meetings post-commit verbatim immutability | 2026-08-02 | Accepted |
+| [0011](0011-meetings-mint-byte-identity.md) | Meetings mint byte-identity and executor gates | 2026-08-02 | Accepted |
+| [0012](0012-meetings-dual-persistence-authority.md) | Meetings dual-persistence write order and authority | 2026-08-02 | Accepted |
+| [0013](0013-meetings-gbrain-document-fencing.md) | Meetings GBrain document fencing | 2026-08-02 | Accepted |
+| [0014](0014-meetings-atomic-stage-commit.md) | Meetings atomic stage commit | 2026-08-02 | Accepted |
+| [0015](0015-meetings-speaker-override-invalidation.md) | Meetings speaker override invalidation | 2026-08-02 | Accepted |
+| [0016](0016-meetings-degraded-provenance.md) | Meetings degraded provenance in moat body | 2026-08-02 | Accepted |
+| [0017](0017-meetings-asr-job-fencing.md) | Meetings ASR job fencing and cancel | 2026-08-02 | Accepted |
+| [0018](0018-meetings-orchestrator-cardinality.md) | Meetings orchestrator single-writer cardinality | 2026-08-02 | Accepted |
+| [0019](0019-meetings-active-run-policy.md) | Meetings active-run and upload binding | 2026-08-02 | Accepted |
+| [0020](0020-meetings-tenant-disk-quotas.md) | Meetings tenant disk quotas | 2026-08-02 | Accepted |
 
 ## Template
 

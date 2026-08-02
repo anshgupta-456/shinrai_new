@@ -16,6 +16,8 @@ last_updated: 2026-08-02
 
 !!! abstract "Start here"
     This page is the **operator workflow** (how meetings work end to end).
+    For the **normative engineering specification**, see
+    **[Meetings System Architecture](../architecture/meetings/index.md)**.
     For API tables, audit notes, and troubleshooting, see
     **[Meetings — full reference](meetings.md)**.
 

@@ -155,6 +155,21 @@ nav:
           - architecture/gbrain.md
           - architecture/ingest.md
           - architecture/factory.md
+          - Meetings system architecture:
+              - architecture/meetings/index.md
+              - architecture/meetings/layers.md
+              - architecture/meetings/orchestrator.md
+              - architecture/meetings/pipelines.md
+              - architecture/meetings/irs.md
+              - architecture/meetings/artifacts.md
+              - architecture/meetings/data-model.md
+              - architecture/meetings/apis.md
+              - architecture/meetings/operations.md
+              - architecture/meetings/ARCHITECTURE-REVIEW-GAPS.md
+              - architecture/meetings/ARCHITECTURE-REVIEW-BOARD.md
+              - architecture/meetings/P0-RESOLUTIONS.md
+              - architecture/meetings/NORMATIVE-AMENDMENTS-P0.md
+          - architecture/meetings.md
           - architecture/vision.md
           - architecture/cad.md
           - architecture/agents.md
@@ -269,4 +284,15 @@ nav:
       - adr/0007-engineering-trace-observability.md
       - adr/0008-dual-reasoning-comparator.md
       - adr/0009-engineering-review-orchestrator.md
+      - adr/0010-meetings-post-commit-verbatim-immutability.md
+      - adr/0011-meetings-mint-byte-identity.md
+      - adr/0012-meetings-dual-persistence-authority.md
+      - adr/0013-meetings-gbrain-document-fencing.md
+      - adr/0014-meetings-atomic-stage-commit.md
+      - adr/0015-meetings-speaker-override-invalidation.md
+      - adr/0016-meetings-degraded-provenance.md
+      - adr/0017-meetings-asr-job-fencing.md
+      - adr/0018-meetings-orchestrator-cardinality.md
+      - adr/0019-meetings-active-run-policy.md
+      - adr/0020-meetings-tenant-disk-quotas.md
   - Glossary: glossary.md

@@ -31,7 +31,7 @@ from *zero* to *productive* without tribal knowledge.
 |---|---|---|
 | **TRUST via citations** | Every answer traces to a **highlighted bbox rectangle** on the source document. | [GBrain](architecture/gbrain.md) · [Files/RAG pipeline](pipelines/files-rag.md) |
 | **The moat** | **HMAC approve-then-send** — the AI *drafts*; a human *approves* before anything sends. | [Authentication & Moat](architecture/authentication.md) |
-| **Meetings minutes** | Record → CPU ASR → genius minutes → moat commit (Corporate). | [Meetings workflow](pipelines/meetings-workflow.md) · [Full reference](pipelines/meetings.md) |
+| **Meetings minutes** | Record → CPU ASR → genius minutes → moat commit (Corporate). | [System architecture (normative)](architecture/meetings/index.md) · [Workflow](pipelines/meetings-workflow.md) · [Reference](pipelines/meetings.md) |
 | **On-prem only** | All models + tenant data stay on the client's GPU. No cloud on tenant data. | [Deployment](architecture/deployment.md) |
 | **Edu ⊥ Corp separation** | Namespaces are PK-bound to `(tenant, product)`; memory can never bridge products. | [ADR-0005](adr/0005-edu-corp-namespace-separation.md) |
 | **Factory drawing → CAD** | Handwritten sketch → OCR + vision → **SketchIR** → OpenSCAD → 3D preview. | [Factory pipeline](pipelines/factory.md) |

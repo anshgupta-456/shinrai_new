@@ -13,10 +13,8 @@ quarantined, and those requests would be indistinguishable from good ones.
 from __future__ import annotations
 
 import asyncio
-import contextlib
 from dataclasses import dataclass
 from pathlib import Path
-from unittest.mock import patch
 
 import pytest
 
@@ -1044,16 +1042,13 @@ async def test_a_warmup_failure_does_not_refuse_a_model_that_loaded(tmp_path: Pa
     is a lost optimisation, not grounds to refuse a model the operator asked for.
     """
     runner = ScriptedRunner(digest=compute_digest(manifests.valid_bytes()), actual_bytes=gib(14))
-    harness = await build(tmp_path, runner=runner)
 
-    from typing import Any  # noqa: PLC0415
-
-    async def _boom(*_: Any, **__: Any) -> None:
+    async def _boom(prompts: int) -> None:
+        del prompts
         raise RuntimeError("warmup exploded")
 
-    # Patch residency record to blow up on drain
-    with patch.object(harness.residency, "record", new=_boom), contextlib.suppress(Exception):
-        await harness.manager.drain(harness.digest, Deadline.after(harness.clock, Millis(100)))
+    runner.warmup = _boom  # type: ignore[method-assign]
+    harness = await build(tmp_path, runner=runner)
 
     assert isinstance(await harness.manager.enable(harness.digest), Ok)
     assert harness.residency.record(harness.digest).state is ResidencyState.READY
