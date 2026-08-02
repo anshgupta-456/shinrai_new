@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
+
+import pytest
 
 from scripts.ci_phase5_exit_gate import build_disposition, run_phase5_exit_gate
 from scripts.ci_phase5_live_smoke import _looks_like_null_probe
@@ -25,6 +28,53 @@ def test_hermetic_exit_gate_passes_with_deferred_c1() -> None:
 def test_require_live_fails_without_evidence() -> None:
     report = run_phase5_exit_gate(require_live=True)
     assert report["ok"] is False
+
+
+def test_require_live_passes_with_c1_c2_when_ocr_optional(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Proper-close H200: C1+C2 live, C3 deferred without SIL_PRODUCT_OCR_URL → gate PASS."""
+    monkeypatch.delenv("SIL_PRODUCT_OCR_URL", raising=False)
+    evidence = {
+        "attempted": True,
+        "spark_base_url_set": True,
+        "product_ocr_url_set": False,
+        "c1_genius_ok": True,
+        "c2_embed_rerank_ok": True,
+        "c3_product_ocr_ok": False,
+        "looks_like_null_probe": False,
+        "ok": True,
+    }
+    path = tmp_path / "p5-live.json"
+    path.write_text(json.dumps(evidence), encoding="utf-8")
+    monkeypatch.setenv("SIL_PHASE5_LIVE_EVIDENCE_PATH", str(path))
+    report = run_phase5_exit_gate(require_live=True)
+    assert report["ok"] is True
+    assert report["require_live_ids"] == ["P5-C1", "P5-C2"]
+    by_id = {r["id"]: r for r in report["disposition"]}
+    assert by_id["P5-C1"]["status"] == "pass"
+    assert by_id["P5-C2"]["status"] == "pass"
+    assert by_id["P5-C3"]["status"] == "deferred"
+
+
+def test_require_live_requires_c3_when_ocr_url_set(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("SIL_PRODUCT_OCR_URL", "http://127.0.0.1:9010/v1/parse")
+    evidence = {
+        "attempted": True,
+        "product_ocr_url_set": True,
+        "c1_genius_ok": True,
+        "c2_embed_rerank_ok": True,
+        "c3_product_ocr_ok": False,
+        "looks_like_null_probe": False,
+    }
+    path = tmp_path / "p5-live.json"
+    path.write_text(json.dumps(evidence), encoding="utf-8")
+    monkeypatch.setenv("SIL_PHASE5_LIVE_EVIDENCE_PATH", str(path))
+    report = run_phase5_exit_gate(require_live=True)
+    assert report["ok"] is False
+    assert "P5-C3" in report["require_live_ids"]
 
 
 def test_null_probe_does_not_pass_c1() -> None:

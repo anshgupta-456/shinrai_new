@@ -234,7 +234,11 @@ PY
 fi
 
 echo "== exit gate --require-live =="
+set +e
 $SIL_PY scripts/ci_phase5_exit_gate.py --require-live --json | tee /tmp/p5-exit-proper.out
+GATE_RC=${PIPESTATUS[0]}
+set -e
+[[ "$GATE_RC" -eq 0 ]] || die "exit gate --require-live failed rc=$GATE_RC"
 
 echo "ci_phase5_h200_proper_close PASS evidence=$EVIDENCE"
 echo "== hygiene: remove AcceptUnsigned placeholders (CPU gates forbid committed .minisig) =="

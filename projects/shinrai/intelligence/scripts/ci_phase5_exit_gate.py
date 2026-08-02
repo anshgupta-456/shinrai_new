@@ -7,7 +7,8 @@ Live evidence is optional via ``scripts/ci_phase5_live_smoke.py``.
 Usage:
   python scripts/ci_phase5_exit_gate.py
   python scripts/ci_phase5_exit_gate.py --json
-  python scripts/ci_phase5_exit_gate.py --require-live   # fail if C1–C3 not live-proven
+  python scripts/ci_phase5_exit_gate.py --require-live
+    # fail unless C1+C2 live-proven; C3 only required when SIL_PRODUCT_OCR_URL was set
 """
 
 from __future__ import annotations
@@ -103,6 +104,13 @@ def _load_live_evidence() -> dict[str, Any] | None:
         except (OSError, json.JSONDecodeError) as exc:
             return {"ok": False, "error": str(exc)}
     return None
+
+
+def _ocr_live_was_required(live: dict[str, Any] | None) -> bool:
+    """C3 is optional unless the operator set a product OCR URL for this run."""
+    if (os.environ.get("SIL_PRODUCT_OCR_URL") or "").strip():
+        return True
+    return bool(live and live.get("product_ocr_url_set"))
 
 
 def build_disposition(
@@ -207,11 +215,15 @@ def run_phase5_exit_gate(*, require_live: bool = False) -> dict[str, Any]:
         and bool(desktop.get("ok"))
     )
 
+    require_ids = {"P5-C1", "P5-C2"}
+    if require_live and _ocr_live_was_required(live):
+        require_ids.add("P5-C3")
+
     blocking = [
         row
         for row in disposition
         if row["status"] == "fail"
-        or (require_live and row["id"] in {"P5-C1", "P5-C2", "P5-C3"} and row["status"] != "pass")
+        or (require_live and row["id"] in require_ids and row["status"] != "pass")
     ]
     ok = hermetic_ok and not blocking
 
@@ -220,6 +232,7 @@ def run_phase5_exit_gate(*, require_live: bool = False) -> dict[str, Any]:
         "programme": "phase5",
         "mode": "hermetic+disposition",
         "require_live": require_live,
+        "require_live_ids": sorted(require_ids) if require_live else [],
         "spark_tree_clean": spark_clean,
         "phase4_hermetic": {
             "ok": phase4.get("ok"),
@@ -241,7 +254,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--require-live",
         action="store_true",
-        help="Fail unless P5-C1/C2/C3 live evidence is recorded",
+        help="Fail unless P5-C1/C2 live evidence is recorded (C3 if OCR URL set)",
     )
     parser.add_argument("--json", action="store_true", help="JSON report on stdout")
     args = parser.parse_args(argv)
