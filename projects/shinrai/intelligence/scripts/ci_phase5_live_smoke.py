@@ -70,7 +70,8 @@ def probe_genius(client: SparkClient, *, min_chars: int) -> dict[str, Any]:
             "ok": False,
             "error": str(exc),
             "text_len": 0,
-            "looks_like_null_probe": True,
+            "looks_like_null_probe": False,
+            "transport_error": True,
         }
     text = result.text or ""
     nullish = _looks_like_null_probe(text, min_chars=min_chars)
@@ -172,7 +173,12 @@ def run_live_smoke(*, min_chars: int = 20) -> dict[str, Any]:
         report["probes"]["embed_rerank"] = er
         report["c1_genius_ok"] = bool(g.get("ok"))
         report["c2_embed_rerank_ok"] = bool(er.get("ok"))
-        report["looks_like_null_probe"] = bool(g.get("looks_like_null_probe"))
+        # Only mark null-probe when generate returned text that looks like filler.
+        # Transport errors are separate (not a C1 claim either).
+        report["looks_like_null_probe"] = bool(
+            g.get("looks_like_null_probe")
+        ) and not bool(g.get("transport_error"))
+        report["genius_transport_error"] = bool(g.get("transport_error") or g.get("error"))
     if ocr_url:
         o = probe_product_ocr(ocr_url)
         report["probes"]["product_ocr"] = o
@@ -219,6 +225,42 @@ def main(argv: list[str] | None = None) -> int:
             f"c3={report['c3_product_ocr_ok']} null_probe={report['looks_like_null_probe']} "
             f"out={out_path}"
         )
+        # Always surface probe errors when --require fails (H200 operator UX).
+        if args.require and not (
+            report["c1_genius_ok"] and report["c2_embed_rerank_ok"]
+        ):
+            probes = report.get("probes") or {}
+            genius = probes.get("genius") or {}
+            er = probes.get("embed_rerank") or {}
+            if genius.get("error"):
+                print(f"  genius.error={genius['error']}", file=sys.stderr)
+            else:
+                print(
+                    "  genius."
+                    f"text_len={genius.get('text_len')} "
+                    f"token={genius.get('contains_challenge_token')} "
+                    f"null_probe={genius.get('looks_like_null_probe')}",
+                    file=sys.stderr,
+                )
+            if er.get("embed_error"):
+                print(f"  embed.error={er['embed_error']}", file=sys.stderr)
+            else:
+                print(
+                    f"  embed.ok={er.get('embed_ok')} dim={er.get('embed_dim')}",
+                    file=sys.stderr,
+                )
+            if er.get("rerank_error"):
+                print(f"  rerank.error={er['rerank_error']}", file=sys.stderr)
+            else:
+                print(
+                    f"  rerank.ok={er.get('rerank_ok')} n={er.get('rerank_n')}",
+                    file=sys.stderr,
+                )
+            print(
+                "  hint: cat the --out JSON; null-probe Spark ≠ C1. "
+                "Need resident genius+embed+rerank aliases (OAD-P5-5).",
+                file=sys.stderr,
+            )
 
     if args.require:
         if not (report["c1_genius_ok"] and report["c2_embed_rerank_ok"]):

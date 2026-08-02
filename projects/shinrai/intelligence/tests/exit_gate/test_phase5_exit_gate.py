@@ -62,6 +62,16 @@ def test_null_probe_detector() -> None:
     )
 
 
+def test_transport_error_is_not_labeled_null_probe() -> None:
+    from scripts.ci_phase5_live_smoke import run_live_smoke
+
+    # No Spark URL → no probes; with URL unset, attempted false.
+    report = run_live_smoke()
+    assert report["looks_like_null_probe"] is False
+    assert report["c1_genius_ok"] is False
+
+
+
 def test_exit_gate_json_shape() -> None:
     report = run_phase5_exit_gate(require_live=False)
     raw = json.dumps(report)
