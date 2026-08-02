@@ -227,12 +227,14 @@ last_updated: 2026-08-02
 
 | Item | Status |
 |---|---|
-| Design | 📄 **PROPOSED** — [`spark-phase4-inference-orchestration-design.md`](../implementation/spark-phase4-inference-orchestration-design.md) |
-| Implementation spec | 📄 Exists — does not authorize build alone |
-| Build brief | ⬜ Missing |
-| Gap / ARB / Feasibility / Consolidated | 📄 Done 2026-08-02 — [`sil-*.md`](sil-phase4-consolidated-issues-2026-08-02.md) |
-| Implementation ready? | ⬜ **NO** — close Critical SIL-ISSUE-001…012 first |
-| Code `projects/shinrai/intelligence` | ⬜ Not started |
+| Design | 📄 Exists — [`spark-phase4-inference-orchestration-design.md`](../implementation/spark-phase4-inference-orchestration-design.md) |
+| Implementation spec | 📄 Exists — [`spark-phase4-implementation-spec.md`](../implementation/spark-phase4-implementation-spec.md) |
+| Code `projects/shinrai/intelligence` | ✅ **Source-complete** (`shinrai-sil` 0.10.1) — P4-M1…M10 |
+| Hermetic exit | ✅ **PASS** — 130 pytest · mypy · ruff · 15 contracts · `sil-eval cpu` · [`spark-phase4-progress.md`](../implementation/spark-phase4-progress.md) |
+| H200 live null-probe | ✅ Recorded 2026-08-02 (chat · search · OCR orchestration) |
+| Pre-build gap / hostile ARB / feasibility | 📄 Historical — [`sil-*.md`](sil-phase4-consolidated-issues-2026-08-02.md) |
+| **Exit ARB** | 🟡 **PENDING founder signature** — [`sil-phase4-exit-arb-2026-08-02.md`](sil-phase4-exit-arb-2026-08-02.md) |
+| Phase 5 desktop-owns-state | ⬜ Blocked until exit ARB **APPROVE** |
 
 ---
 
@@ -247,16 +249,16 @@ last_updated: 2026-08-02
 | Feasibility B1–B14 | **~4** | **1** | **~9** | **1** (B7) |
 | Runtime Phase 1/2/3 milestones | **Phase 3: 12/12** | Phase 2 M0-b | Phase 0 empirical | — |
 | Phase 3 OADs | **9** | 0 | **0** | 0 |
-| Phase 4 SIL Criticals | 0 | 0 | **12** | 0 |
+| Phase 4 SIL exit | hermetic+H200 ✅ | **ARB signature** | Phase 5 | — |
 
 ---
 
 ## 8. What to do next (recommended order)
 
 1. **Treat Spark Phase 3 runtime + OADs as closed on H200** (do not reopen for SIL).  
-2. **M0-b** — run when DGX Spark hardware exists, or keep [HARDWARE-BLOCKED](../implementation/spark-m0b-hardware-blocked-2026-08-02.md).  
-3. **Desktop programme** — close feasibility B2–B6/B11/F4/F5 before claiming local-first done.  
-4. **SIL** — only after Critical issues + build brief (see consolidated SIL issues).  
+2. **Sign Phase 4 SIL exit ARB** — [`sil-phase4-exit-arb-2026-08-02.md`](sil-phase4-exit-arb-2026-08-02.md) (founder).  
+3. **M0-b** — run when DGX Spark hardware exists, or keep [HARDWARE-BLOCKED](../implementation/spark-m0b-hardware-blocked-2026-08-02.md).  
+4. **Phase 5 / desktop programme** — only after exit ARB APPROVE; close feasibility B2–B6/B11/F4/F5 before claiming local-first done.  
 
 ---
 
@@ -269,4 +271,4 @@ last_updated: 2026-08-02
 | Runtime done | `docs/implementation/spark-runtime-phase1.md` … `spark-phase3-progress.md`, `spark-phase3-oad-closure-2026-08-02.md` |
 | SIL left | `docs/implementation/spark-phase4-*.md`, `docs/architecture/sil-*.md` |
 
-**Bottom line:** Spark **compute runtime through Phase 3 + OADs is done**. Remaining outside those three phases: **M0-b (hardware)**, **local-first/desktop**, and **SIL**.
+**Bottom line:** Spark **compute runtime through Phase 3 + OADs is done**. SIL Phase 4 is **source-complete + hermetic + H200-proved**, awaiting **exit ARB signature**. Remaining: **founder ARB**, **M0-b (hardware)**, **Phase 5 / local-first desktop**.

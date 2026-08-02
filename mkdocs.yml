@@ -191,6 +191,7 @@ nav:
           - architecture/sil-architecture-review-board-2026-08-02.md
           - architecture/sil-implementation-feasibility-review-2026-08-02.md
           - architecture/sil-phase4-consolidated-issues-2026-08-02.md
+          - architecture/sil-phase4-exit-arb-2026-08-02.md
           - architecture/spark-foundation-status-checklist-2026-08-02.md
   - Implementation:
       - Spark runtime:

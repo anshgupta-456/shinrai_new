@@ -5,15 +5,16 @@
 | Date | 2026-08-02 |
 | Milestones | **P4-M1 … P4-M10 complete (source / hermetic exit)** |
 | Package | `projects/shinrai/intelligence` (`shinrai-sil` **0.10.1**) |
-| Spark tree | **unchanged** (`git` clean under `projects/spark`) |
-| Next | ARB sign-off · optional H200 live Spark evidence · **no Phase 5 start** |
+| Spark tree | **unchanged** for SIL programme (no scheduler/ABI edits required for exit) |
+| ARB | **PENDING founder signature** — [sil-phase4-exit-arb-2026-08-02](../architecture/sil-phase4-exit-arb-2026-08-02.md) |
+| Next | Founder signs exit ARB · **no Phase 5 start until APPROVED** |
 | Testing commands | [`spark-phase2-3-4-testing.md`](spark-phase2-3-4-testing.md) — full P2/P3/P4 ladders |
 
 ## P4-M10 Production Exit Gate
 
 - Response Builder: `sil/response/builder.py` (token · citation · approval_draft · degraded · done)
 - Frozen SSE event union: `sil/dto/events.py` (`SIL_EVENT_TYPES`)
-- DegradedFlags DTO + soft-degrade on `degrade_alternate` (embed/rerank honesty)
+- DegradedFlags DTO + soft-degrade on `degrade_alternate` (embed/rerank honesty; upstream chunks preserved on rerank soft-fail)
 - MetricsPort §23: `sil/observability/metrics.py` · tracing without raw prompts
 - RetrievalPort production adapter: `sil/retrieval/adapter.py` (GBrain HTTP + lexical fail-soft)
 - Handlers: `gbrain_search` · `gbrain_index_check` · `product_ocr` · `respond_stream`
@@ -21,6 +22,7 @@
 - **OAD-P4-7:** SSE primary frozen for P4; gRPC dual-support **not** ratified this exit (deferred)
 - Free-form LLM DAGs remain forbidden
 - Moat: mint-only + land forbidden proven; Edu⊥Corp product wall proven
+- Intent: PDF + extract/scan/ocr → `ocr_workflow` (product OCR), not image-only
 
 ### Exit-gate cases (hermetic) — all PASS
 
@@ -34,28 +36,38 @@
 | Edu⊥Corp wall | education cannot mint corp email |
 | degrade embed/rerank | soft-complete + flags |
 | free-form blocked | `sil.plan.free_form_forbidden` |
-| spark tree clean | True |
+| spark tree clean | skipped on nested H200 layout when `projects/spark` path absent; hermetic `"ok": true` |
 
-### Hardware note
+### Hardware evidence (H200) — recorded 2026-08-02
 
-Hermetic FakeSpark gate is **CI / source DoD**. Live H200 + `SIL_SPARK_BASE_URL` evidence remains an operator run on the WS appliance (optional `--live`); not claimed green in this ledger.
+Hermetic FakeSpark remains **CI / source DoD**. Live null-probe orchestration on H200 is **proven** (not Gemma quality):
 
-## Gates (local)
+| Smoke | Result |
+|---|---|
+| Spark SSE `genius` (null-probe) | streamed |
+| SIL chat | `completed` · `chat.simple` |
+| SIL search | `completed` · `search.federated_v1` |
+| SIL OCR (PDF + extract) | `completed` · `ocr.extract_v1` · `ocr_workflow` |
+| `sil-eval --profile gpu_spark` | PASS |
+
+## Gates
 
 | Gate | Result |
 |---|---|
-| pytest | **128 passed** |
+| pytest | **130 passed** |
 | mypy | clean |
 | ruff | clean |
 | import-linter | **15/15 kept** |
 | `sil-eval run --profile cpu` | **PASS** |
 | `ci_phase4_exit_gate.py` | **PASS** (hermetic) |
+| Exit ARB packet | **Published — awaiting signature** |
 
 ## Explicitly not started
 
-- Phase 5 desktop-owns-state
+- Phase 5 desktop-owns-state (**blocked on ARB APPROVE**)
 - OAD-P4-4 free-form DAG enablement
 - Claiming Spark OCR == product OCR
+- Real Gemma answers / resident embed+rerank product models
 
 ## Phase 4 test inventory (hermetic modules)
 
@@ -75,3 +87,5 @@ All under `projects/shinrai/intelligence/tests/` — run via `bash scripts/ci_ph
 - `exit_gate/test_response_builder.py`, `test_degrade_drills.py`
 
 Copy-paste ladders for Phase 2 + 3 + 4 (including live H200): [`spark-phase2-3-4-testing.md`](spark-phase2-3-4-testing.md).
+
+ARB exit packet: [`sil-phase4-exit-arb-2026-08-02.md`](../architecture/sil-phase4-exit-arb-2026-08-02.md).
