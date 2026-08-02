@@ -15,7 +15,7 @@ from spark.common.context import Deadline, RequestContext, WorkloadClass
 from spark.common.ids import ModelAlias, ModelDigest, RequestId, SessionId
 from spark.common.units import Nanos, Tokens
 from spark.gateway.dto.requests import GenerateRequest
-from spark.gateway.dto.responses import AdmissionResponse, ErrorResponse, GenerateChunkSSE
+from spark.gateway.dto.responses import ErrorResponse, GenerateChunkSSE
 from spark.interfaces.runner import ExecuteKind, ExecuteRequest, RequiredCapabilities
 from spark.interfaces.scheduler import (
     AdmissionOutcome,
@@ -90,7 +90,11 @@ async def generate(request: Request, body: GenerateRequest) -> StreamingResponse
     future = deps.completions.register(request_id, body.model)
     decision = await deps.admission.evaluate(sched_req)
 
-    if decision.outcome == AdmissionOutcome.ADMIT:
+    # AdmissionController enqueues successfully admitted work and returns QUEUE (never ADMIT
+    # today). The completion registry is what bridges that async dispatch back to this HTTP
+    # call: wait for the scheduler to resolve the future, then stream. Returning 202 on QUEUE
+    # abandons the future and makes SSE unreachable for every successful generate.
+    if decision.outcome in {AdmissionOutcome.ADMIT, AdmissionOutcome.QUEUE}:
 
         async def event_generator() -> AsyncIterator[str]:
             chunks = await future
@@ -105,14 +109,6 @@ async def generate(request: Request, body: GenerateRequest) -> StreamingResponse
                 yield f"data: {sse.model_dump_json()}\n\n"
 
         return StreamingResponse(event_generator(), media_type="text/event-stream")
-    if decision.outcome == AdmissionOutcome.QUEUE:
-        res = AdmissionResponse(
-            request_id=str(request_id),
-            outcome=decision.outcome.value,
-            predicted_start_ms=decision.predicted_start_ms,
-            reason=decision.reason.value,
-        )
-        return JSONResponse(status_code=202, content=res.model_dump())
 
     # Rejected. Discard the future registered above, or a rejected request leaves an
     # entry in the completion registry that nothing will ever resolve — and a second
