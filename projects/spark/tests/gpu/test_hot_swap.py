@@ -54,7 +54,6 @@ from spark.interfaces.runner import (
     ExecuteKind,
     ExecuteRequest,
     LoadProfile,
-    Modality,
     ModelRunner,
     ReleaseReceipt,
     RerankResult,
@@ -66,9 +65,10 @@ from spark.memory.cost import BatchWorkingSetCostModel
 from spark.memory.kv_cost import TwoTermKVCostModel
 from spark.models.aliases import InMemoryAliasTable
 from spark.models.manager import ManagerPolicy, ModelManager
-from spark.models.manifest import ManifestParser, RunnerKind
+from spark.models.manifest import RunnerKind
 from spark.models.registry import FilesystemPluginSource, PluginRegistry, compute_digest
 from spark.models.residency import ResidencyMachine
+from spark.interfaces.model_manager import ResidencyState
 from spark.observability.metrics import NullMetricsSink
 from spark.plugins.args import resolve_engine_argv
 
@@ -181,21 +181,18 @@ async def test_hot_swap_under_live_traffic(tmp_path: Path, kind: str) -> None:  
         server = _server()
         raw = _weight_patch(_SHIPPED_GENIUS.read_bytes(), gguf)
         runner_kind = RunnerKind.LLAMACPP
-        modalities = frozenset({Modality.TEXT})
         port_base = 8140
     elif kind == "embed":
         gguf = _embedding_gguf()
         server = _embedding_server()
         raw = _weight_patch(manifests.embedding_bytes(), gguf)
         runner_kind = RunnerKind.EMBEDDINGS
-        modalities = frozenset({Modality.TEXT, Modality.EMBEDDING})
         port_base = 8142
     else:
         gguf = _rerank_gguf()
         server = _rerank_server()
         raw = _weight_patch(manifests.rerank_bytes(), gguf)
         runner_kind = RunnerKind.RERANK
-        modalities = frozenset({Modality.TEXT, Modality.RERANK})
         port_base = int(os.environ.get(RERANK_PORT_ENV, _DEFAULT_RERANK_PORT))
 
     digest1, digest2 = _stage_pair(tmp_path, raw)
@@ -224,6 +221,22 @@ async def test_hot_swap_under_live_traffic(tmp_path: Path, kind: str) -> None:  
     port_box = {"n": port_base}
 
     async def real_factory(requested: ModelDigest) -> ModelRunner:
+        # Description MUST match the staged manifest: reconcile quarantines on modality,
+        # context, streaming, or runner_kind disagreement. Argv still uses a small -c for
+        # speed; that is independent of what describe() reports.
+        entry = registry.entry(requested)
+        assert entry is not None, f"factory asked for unknown digest {requested}"
+        declared = entry.manifest
+        description = RunnerDescription(
+            abi_version=ABI_VERSION,
+            digest=requested,
+            runner_kind=declared.runtime.runner.value,
+            modalities=frozenset(declared.capabilities.modalities),
+            max_context_tokens=declared.max_context_tokens,
+            supports_streaming=declared.streams,
+            supports_cancellation=True,
+        )
+
         port = port_box["n"]
         port_box["n"] += 1
         resolved = resolve_engine_argv(
@@ -240,15 +253,7 @@ async def test_hot_swap_under_live_traffic(tmp_path: Path, kind: str) -> None:  
             transports.append(transport)
             inner: ModelRunner = OpenAICompatRunner(
                 RunnerProfile(
-                    description=RunnerDescription(
-                        abi_version=ABI_VERSION,
-                        digest=requested,
-                        runner_kind=runner_kind.value,
-                        modalities=modalities,
-                        max_context_tokens=Tokens(1024),
-                        supports_streaming=True,
-                        supports_cancellation=True,
-                    ),
+                    description=description,
                     kv_spec=_shipped_kv_terms(),
                     kv_capacity=gib(8),
                 ),
@@ -259,19 +264,10 @@ async def test_hot_swap_under_live_traffic(tmp_path: Path, kind: str) -> None:  
         elif kind == "embed":
             transport_e = SubprocessEmbeddingTransport()
             transports.append(transport_e)
-            manifest = unwrap(ManifestParser().parse(manifests.embedding_bytes()))
             inner = EmbeddingRunner(
                 EmbeddingProfile(
-                    description=RunnerDescription(
-                        abi_version=ABI_VERSION,
-                        digest=requested,
-                        runner_kind=runner_kind.value,
-                        modalities=modalities,
-                        max_context_tokens=Tokens(8192),
-                        supports_streaming=False,
-                        supports_cancellation=True,
-                    ),
-                    kv_spec=manifest,
+                    description=description,
+                    kv_spec=declared,
                     kv_capacity=Bytes(1 << 30),
                 ),
                 transport_e,
@@ -280,19 +276,10 @@ async def test_hot_swap_under_live_traffic(tmp_path: Path, kind: str) -> None:  
         else:
             transport_r = SubprocessRerankTransport()
             transports.append(transport_r)
-            manifest = unwrap(ManifestParser().parse(manifests.rerank_bytes()))
             inner = RerankRunner(
                 RerankProfile(
-                    description=RunnerDescription(
-                        abi_version=ABI_VERSION,
-                        digest=requested,
-                        runner_kind=runner_kind.value,
-                        modalities=modalities,
-                        max_context_tokens=Tokens(8192),
-                        supports_streaming=False,
-                        supports_cancellation=True,
-                    ),
-                    kv_spec=manifest,
+                    description=description,
+                    kv_spec=declared,
                     kv_capacity=Bytes(1 << 30),
                 ),
                 transport_r,
@@ -308,7 +295,8 @@ async def test_hot_swap_under_live_traffic(tmp_path: Path, kind: str) -> None:  
         real_factory,
         clock,
         metrics,
-        policy=ManagerPolicy(),
+        # Hot-swap overlaps two residents of the same class until drain completes.
+        policy=ManagerPolicy(max_llm_residents=2, max_non_llm_residents=4),
     )
     await manager.start()
 
@@ -389,8 +377,8 @@ async def test_hot_swap_under_live_traffic(tmp_path: Path, kind: str) -> None:  
         for res in results:
             assert not isinstance(res, Exception), f"Request failed: {res}"
 
-        assert manager.state(digest1) == "absent"
-        assert manager.state(digest2) == "ready"
+        assert manager.state(digest1) is ResidencyState.ABSENT
+        assert manager.state(digest2) is ResidencyState.READY
 
     finally:
         await manager.stop(Deadline.after(clock, Millis(5000)))
