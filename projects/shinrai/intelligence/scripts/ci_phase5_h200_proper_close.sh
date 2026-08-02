@@ -133,9 +133,12 @@ echo "== interpreter: $PY =="
 "$PY" -c "import spark, spark_engine; print('  imports ok')" || die "spark / spark_engine import failed"
 
 # REMOTE mode probes NVML in the engine child. On this H200 box that usually means
-# an allocation via gpurun; outside it, nvmlInit fails and spark exits during start.
+# an allocation via gpurun. If the operator already wrapped this script in gpurun,
+# do not nest a second allocation (it can land on a different GPU).
 GPURUN=()
-if command -v gpurun >/dev/null 2>&1; then
+if [[ -n "${NVIDIA_VISIBLE_DEVICES:-}" ]] || [[ -n "${GPURUN_JOB_ID:-}" ]]; then
+  echo "== GPU: already allocated (NVIDIA_VISIBLE_DEVICES=${NVIDIA_VISIBLE_DEVICES:-unset}) =="
+elif command -v gpurun >/dev/null 2>&1; then
   GPURUN=(gpurun -g "${SPARK_GPURUN_GPUS:-1}")
   echo "== GPU wrapper: ${GPURUN[*]} =="
 elif command -v nvidia-smi >/dev/null 2>&1 && nvidia-smi -L >/dev/null 2>&1; then
