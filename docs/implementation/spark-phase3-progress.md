@@ -1,6 +1,6 @@
 ---
 title: Phase 3 — implementation progress (S3-M1 … S3-M12)
-description: What has been built, what it cost, what was found wrong along the way, and what is left. Twelve of twelve milestones implemented in-tree; S3-M12 GPU exit gate awaits H200 operator run.
+description: What has been built, what it cost, what was found wrong along the way. Twelve of twelve milestones complete; S3-M12 exit gate hardware-validated on H200 2026-08-02.
 date: 2026-07-31
 last_updated: 2026-08-02
 ---
@@ -10,16 +10,15 @@ last_updated: 2026-08-02
 | Field | Value |
 |---|---|
 | Design of record | [`spark-runtime-phase3-design.md`](spark-runtime-phase3-design.md) |
-| Complete (code) | **12 of 12** — S3-M1 … S3-M12 |
-| Hardware pending | **S3-M12 exit gate** — operator runs `scripts/ci_phase3_exit_gate.sh` on H200 |
+| Complete | **12 of 12** — S3-M1 … S3-M12 |
+| Hardware pending | **None** for Phase 3 proper |
 | Rescoped (closed) | S3-M11 — runtime auditor already existed; remaining work was sidecar + CI (see [§4](#4-corrections-to-the-design)) |
-| Tree state | **S3-M12 implemented** — O2 metrics + OCR third kind + GPU exit-gate tests/scripts (2026-08-02) |
-| Gates | See §1; S3-M12 adds `scripts/ci_phase3_exit_gate.sh` |
+| Tree state | **Phase 3 exit gate closed** — O2 metrics + OCR third kind; H200 **4/4** (2026-08-02) |
+| Gates | See §1; S3-M12 = `scripts/ci_phase3_exit_gate.sh` |
 
-!!! success "S3-M12 code is in-tree; H200 evaluation is the remaining Phase 3 gate"
-    CPU/static gates must be green on the implementing checkout. The GPU suite is written and
-    documented for the same H200 procedure used for S3-M7–S3-M11 — **do not claim Phase 3 closed
-    until that suite passes on hardware.**
+!!! success "Phase 3 exit gate closed on hardware"
+    S3-M12 GPU suite passed on the H200 (2026-08-02): OCR load / execute / reconcile, plus
+    pinned-LLM + OCR residency / idle eviction / LLM hot-swap beside OCR.
 
 ---
 
@@ -46,8 +45,25 @@ $ uv run lint-imports
 Contracts: 10 kept, 0 broken.
 ```
 
-**Hardware gates: S3-M12 pending operator H200 run** via `scripts/ci_phase3_exit_gate.sh`
-(`SPARKGATE_MODEL_GGUF` + `SPARKGATE_OCR_GGUF`). Prior S3-M7–M11: 19 passed, 1 skipped (2026-08-02).
+**Hardware gates: S3-M12 exit gate closed on H200, 2026-08-02** — **4 passed** via
+`scripts/ci_phase3_exit_gate.sh` (`SPARKGATE_MODEL_GGUF` = gemma-4-26B Q4_0,
+`SPARKGATE_OCR_GGUF` = bge-m3-FP16, encoder path with `--embedding`).
+
+```text
+$ gpurun -g 1 env \
+    SPARKGATE_MODEL_GGUF=$HOME/ansh/models/gemma-4-26B-A4B-it/gemma-4-26B-A4B-it-Q4_0.gguf \
+    SPARKGATE_OCR_GGUF=$HOME/ansh/models/retrieval/bge-m3-FP16.gguf \
+    SPARKGATE_LLAMA_SERVER=$HOME/ansh/llama.cpp/build/bin/llama-server \
+    bash scripts/ci_phase3_exit_gate.sh
+
+test_a_real_ocr_kind_loads_and_measures_itself                 PASSED
+test_ocr_execute_returns_non_empty_text                        PASSED
+test_ocr_reconciles_against_the_device_within_five_percent     PASSED
+test_phase3_exit_gate_third_kind_beside_pinned_llm             PASSED
+4 passed in 25.98s
+```
+
+Prior S3-M7–M11: 19 passed, 1 skipped (2026-08-02).
 
 ```text
 $ gpurun -g 1 env \
@@ -435,21 +451,20 @@ observational sidecar only:
 | **S3-M9** Hot-swap under live traffic | ✅ **Complete** | — | Hardware-validated on H200 — generate/embed/rerank/repeated (2026-08-02) |
 | **S3-M10** OCI `PluginSource` | ✅ **Complete** | — | The §Q3 estimate held, after the registry seam was corrected |
 | **S3-M11** Zero-Persistence Auditor | ✅ **Complete** | — | Observational sidecar + CI; gate `privacy_writable_persistent_mounts == 0` |
-| **S3-M12** Metrics + exit gate | ✅ **Code complete** | **H200 run pending** | O2 metrics + OCR third kind; `scripts/ci_phase3_exit_gate.sh` |
+| **S3-M12** Metrics + exit gate | ✅ **Complete** | — | H200 **4/4** (2026-08-02); O2 + OCR third kind |
 
 ### 3.1 What cannot be finished on this machine
 
 | Milestone | Needs |
 |---|---|
-| S3-M12 | Operator GPU run — third-kind reconcile ≤5 %, idle eviction, LLM hot-swap beside OCR |
+| *(none for Phase 3)* | — |
 
-S3-M7–S3-M11 gates are done on hardware. S3-M12 GPU modules and scripts are in-tree; results await the H200.
+S3-M7–S3-M12 hardware gates are done on the H200.
 
 ### 3.2 Recommended order from here
 
 ```text
-H200: gpurun -g 1 bash scripts/ci_phase3_exit_gate.sh
-      (SPARKGATE_MODEL_GGUF + SPARKGATE_OCR_GGUF staged)
+Phase 3 closed. Next programme is outside this phase (founder/ARB).
 ```
 
 ### 3.3 S3-M12 notes (2026-08-02)
@@ -458,7 +473,10 @@ H200: gpurun -g 1 bash scripts/ci_phase3_exit_gate.sh
 Text returns through `execute` → `Chunk`, so **ABI stays at v3** (no `ocr()` method). Product
 Unlimited-OCR / layout / bbox are out of scope — this is an architectural proof of generality.
 
-**O2 closed in code:** `spark_plugins_load_seconds`, `spark_plugins_weight_bytes`, and
+**H200 artefact:** `bge-m3-FP16.gguf` under `--embedding` (encoder co-resides with pinned 26B;
+completions-mode abort exit -6 was the first staging miss, fixed before the green gate).
+
+**O2 closed:** `spark_plugins_load_seconds`, `spark_plugins_weight_bytes`, and
 `spark_plugins_kv_pool_occupancy_at_load_bytes`, labelled by `digest`, emitted from
 `models/manager.py` on every successful load.
 
