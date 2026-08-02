@@ -106,6 +106,11 @@ async def build(
     (directory / "model.yaml").write_bytes(raw)
     if signed:
         (directory / "model.yaml.minisig").write_bytes(signer.sign(raw))
+    # `enable()` resolves the plugin directory to a weights file for every non-null runner, so a
+    # directory holding only `model.yaml` is refused before residency is ever exercised. Empty
+    # because nothing on this path reads it: the scripted runner reports its own weight bytes and
+    # `measure_weights` runs transport-side, behind a process this harness never starts.
+    (directory / "weights.gguf").write_bytes(b"")
 
     digest = compute_digest(raw)
     clock = FakeClock()

@@ -5,15 +5,16 @@ description: >-
   ownership, fences Core↔SIL↔Hermes to one orchestrator per turn, and closes
   Phase 4 Decision B carry-forward (P5-C1…C7). No Spark scheduler/ABI redesign.
 date: 2026-08-02
-last_updated: 2026-08-02
-status: in_progress
+last_updated: 2026-08-03
+status: programme_complete_awaiting_arb_b
 ---
 
 # Phase 5 — Desktop-owns-state + SIL cutover
 
-!!! success "Status: P5-M1 authorized (2026-08-02)"
-    Agent brief open. **OAD-P5-4 Ruled (A)** — metadata-only durable payloads by
-    default. Later milestones still require their gated OADs (P5-1/2 before M2/M3).
+!!! success "Status: programme complete within Phase 5 scope (2026-08-03)"
+    C1/C2 **live-proven** on H200; C3 **deferred** (no product OCR URL);
+    C4–C7 **pass**. Exit ARB draft recommends Option **B** — founder signature
+    still required ([sil-phase5-exit-arb-2026-08-02](../architecture/sil-phase5-exit-arb-2026-08-02.md)).
     Inherits Phase 4 exit **ARB Decision B**
     ([sil-phase4-exit-arb-2026-08-02](../architecture/sil-phase4-exit-arb-2026-08-02.md)).
 

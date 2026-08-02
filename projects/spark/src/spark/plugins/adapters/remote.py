@@ -278,7 +278,16 @@ class RemoteRunnerProxy:
         )
         if reply.kind is FrameKind.ERROR:
             raise EngineUnavailableError(str(reply.payload.get("detail", "rerank failed")))
-        return _rerank_result(reply.payload)
+        result = _rerank_result(reply.payload)
+        if len(result.scores) != len(req.passages):
+            # The engine-side runner already checks this, and it is checked again on arrival for
+            # the reason every wire boundary re-checks: the guarantee was made by a process this
+            # one does not control, and a frame that lost or duplicated a row would otherwise
+            # produce a ranking silently describing a different candidate set.
+            raise ProtocolViolationError(
+                f"engine returned {len(result.scores)} scores for {len(req.passages)} passages"
+            )
+        return result
 
     async def warmup(self, prompts: int) -> None:
         """Forwarded to the engine, which owns the protocol and therefore the warm-up."""

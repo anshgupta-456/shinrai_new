@@ -353,11 +353,14 @@ async def test_hot_swap_under_live_traffic(tmp_path: Path, kind: str) -> None:  
                     raise RuntimeError("Failed to resolve")
                 runner = handle.runner
                 if req.kind is ExecuteKind.EMBED:
-                    result = await runner.embed(req, ctx)
-                    assert len(result.embeddings) > 0
+                    embedded = await runner.embed(req, ctx)
+                    assert len(embedded.embeddings) > 0
                 elif req.kind is ExecuteKind.RERANK:
-                    result = await runner.rerank(req, ctx)
-                    assert len(result.scores) > 0
+                    # A distinct name per kind. Reusing one `result` binding pinned it to
+                    # `EmbeddingResult` from the first branch, so the reranking branch read
+                    # `.scores` off a type that has none as far as the checker was concerned.
+                    ranked = await runner.rerank(req, ctx)
+                    assert len(ranked.scores) > 0
                 else:
                     chunks = await _drain(runner.execute(req, ctx))
                     assert len(chunks) > 0

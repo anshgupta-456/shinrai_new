@@ -184,6 +184,17 @@ class FrameHandler:
             runner = self._runners.get(key)
             created = False
             if runner is None:
+                # A pre-bound runner is registered under "" because nothing named a digest when
+                # it was attached. Adopt it here, exactly as `_resolve_runner` does for every
+                # other frame kind — the multi-runner rework added that fallback for DESCRIBE and
+                # EXECUTE and left LOAD reaching only for the digest key, so a handler built with
+                # `runner=` refused its own first LOAD with `no_runner_factory`. Re-keyed under
+                # the digest so the second LOAD of a different model still builds its own.
+                adopted = self._runners.pop("", None)
+                if adopted is not None:
+                    self._runners[key] = adopted
+                    runner = adopted
+            if runner is None:
                 if factory is None:
                     await send(
                         Frame(
@@ -335,9 +346,7 @@ class FrameHandler:
                         FrameKind.RESULT,
                         {
                             "tokens": int(result.tokens),
-                            "scores": [
-                                {"index": s.index, "score": s.score} for s in result.scores
-                            ],
+                            "scores": [{"index": s.index, "score": s.score} for s in result.scores],
                         },
                     )
                 )

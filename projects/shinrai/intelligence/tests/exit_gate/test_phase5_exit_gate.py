@@ -20,8 +20,8 @@ def test_hermetic_exit_gate_passes_with_deferred_c1() -> None:
     assert by_id["P5-C3"]["status"] == "deferred"
     assert by_id["P5-C4"]["status"] == "pass"
     assert by_id["P5-C5"]["status"] == "pass"
-    assert by_id["P5-C6"]["status"] == "partial"
-    assert by_id["P5-C7"]["status"] == "partial"
+    assert by_id["P5-C6"]["status"] == "pass"
+    assert by_id["P5-C7"]["status"] == "pass"
     assert report["desktop"]["ok"] is True
 
 

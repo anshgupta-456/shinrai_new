@@ -154,6 +154,20 @@ class RerankRunner:
             raise ProtocolViolationError("rerank() requires non-empty passages")
 
         scores = await self._transport.rerank(req.prompt, req.passages)
+        if len(scores) != len(req.passages):
+            # Asserted HERE and not only in the transport, which is the same placement decision
+            # `EmbeddingRunner` made for its dimension check. `RerankTransport` is a public seam:
+            # `SubprocessRerankTransport` validates the count against `expected_count`, but any
+            # other implementation is trusted by this line alone.
+            #
+            # It is also the likeliest real misconfiguration rather than an exotic one. Reranking
+            # servers answer sorted by relevance and several truncate to a `top_n`, so a short
+            # answer is the *expected* shape of a wrong flag — and attaching a score to the wrong
+            # passage has no symptom until a user reads an answer grounded in the wrong document.
+            raise ProtocolViolationError(
+                f"engine scored {len(scores)} of {len(req.passages)} passages; "
+                "every candidate must be scored or the ranking describes a different set"
+            )
 
         self._held[req.session] = self._cost.sequence_bytes(
             self._profile.kv_spec, req.est_prompt_tokens

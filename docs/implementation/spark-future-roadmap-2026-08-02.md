@@ -21,7 +21,8 @@ last_updated: 2026-08-02
 |---|---|
 | As of | 2026-08-02 |
 | Last closed programme | **Phase 4 SIL** — ARB **Decision B** |
-| Next build programme | **Phase 5** — start **P5-M1** |
+| Next build programme | **Phase 6** — after founder signs Phase 5 exit ARB (recommend **B**) |
+| Phase 5 status | Source-complete 2026-08-03: C1/C2 live · C3 deferred · C4–C7 pass · ARB UNSIGNED |
 | Authority for P5 | [spark-phase5-design](spark-phase5-design.md) · [agent brief](spark-phase5-agent-brief.md) |
 | Completeness rule | §10 — orphan open items must be added here |
 
@@ -56,35 +57,39 @@ last_updated: 2026-08-02
 
 ## 2. Phase 5 — Desktop-owns-state + SIL cutover + Decision B honesty
 
-**Status:** Docs ready · **implementation NOT STARTED**  
+**Status (2026-08-03):** programme **complete within scope** — see [spark-phase5-progress](spark-phase5-progress.md).
+Founder must still sign [exit ARB](../architecture/sil-phase5-exit-arb-2026-08-02.md) (recommend **B**; C3 deferred).
+
+| Gate | Milestone | Closes | Status |
+|---|---|---|---|
+| **Now** | **P5-M1** Ports & privacy baseline | OAD-P5-4 default; no raw prompts in durable store | ✅ |
+| After OAD-P5-1, P5-2 | **P5-M2** Desktop RunStore | **P5-C6**; minimal `SIL_DESKTOP_STORE` **must stay portable** to Desktop Stage 1 catalog | ✅ |
+| After M2 | **P5-M3** Desktop SIL process | OAD-P5-1 Ruled B sidecar | ✅ |
+| After OAD-P5-3 | **P5-M4** Core strangler matrix | **P5-C7** | ✅ fence; tool-loop mint → Phase 6 |
+| After M2 | **P5-M5** Idempotent resume | SIL-BUG-04 | ✅ |
+| After M2/M3 | **P5-M6** MemoryPort desktop | SessionDB shrink | ✅ |
+| After OAD-P5-5 + GPU | **P5-M7** Live genius + embed/rerank | **P5-C1, C2** | ✅ H200 2026-08-03 |
+| After M3 + OCR URL | **P5-M8** Live product OCR | **P5-C3**; keep **P5-C4** | ⏸ deferred |
+| After M1–M3 | **P5-M9** Auditor & retention | disk auditor | ✅ |
+| After all | **P5-M10** Phase 5 exit gate + exit ARB | C1–C7 disposition | ✅ gate; ARB UNSIGNED |
+
 **Brief:** [spark-phase5-agent-brief](spark-phase5-agent-brief.md) · **Progress:** [spark-phase5-progress](spark-phase5-progress.md)
 
-### 2.1 Build order
+### 2.1 Build order (as-executed)
 
-| When | Milestone | Closes / advances |
-|---|---|---|
-| **Now** | **P5-M1** Ports & privacy baseline | OAD-P5-4 default; no raw prompts in durable store |
-| After OAD-P5-1, P5-2 | **P5-M2** Desktop RunStore | **P5-C6**; minimal `SIL_DESKTOP_STORE` **must stay portable** to Desktop Stage 1 catalog |
-| After M2 | **P5-M3** Desktop SIL process mode | Appliance-only mode = **deploy flag + retention only**; **not GA default** |
-| After OAD-P5-3 | **P5-M4** Core strangler matrix | **P5-C7** |
-| After M2 | **P5-M5** Idempotent resume | SIL-BUG-04 |
-| After M2/M3 | **P5-M6** MemoryPort desktop / SessionDB shrink | Stateless B4 slice for SIL |
-| After OAD-P5-5 + GPU | **P5-M7** Live genius + embed/rerank | **P5-C1, C2** |
-| After M3 + OCR URL | **P5-M8** Live product OCR | **P5-C3**; keep **P5-C4** |
-| After M1–M3 | **P5-M9** Auditor & retention | SIL disk honesty |
-| After all | **P5-M10** Phase 5 exit gate + exit ARB | C1–C7 disposition |
+Same order as the status table above. All milestones ✅ except **P5-M8** (C3 deferred).
 
 **Hard non-goals inside Phase 5 (design §3):** do **not** replace GBrain citation/bbox substrate; do **not** widen frozen `ApprovalActionKind`.
 
-### 2.2 OADs to rule
+### 2.2 OADs (all ruled)
 
-| ID | Before | Recommendation |
-|---|---|---|
-| OAD-P5-4 | M1 (or accept rec in code) | metadata-only durable payloads |
-| OAD-P5-1 | M2/M3 | SIL local sidecar |
-| OAD-P5-2 | M2 | Expire old appliance RunStore rows |
-| OAD-P5-3 | M4 | Per-recipe flag matrix |
-| OAD-P5-5 | Claiming C1 | Real gemma required for C1 exit |
+| ID | Ruling |
+|---|---|
+| OAD-P5-4 | **A** — metadata-only durable payloads |
+| OAD-P5-1 | **B** — SIL local sidecar |
+| OAD-P5-2 | **B** — expire appliance rows; no dual-write |
+| OAD-P5-3 | **A** — per-recipe flag matrix |
+| OAD-P5-5 | **A** — real gemma required for C1 |
 
 ### 2.3 Decision B checklist
 
@@ -231,8 +236,9 @@ An open item from any source in §8 must map to §1–§6. If you find an orphan
 
 ## 10. Next concrete action
 
-1. **Start Phase 5 at P5-M1** — [spark-phase5-agent-brief](spark-phase5-agent-brief.md).  
-2. Rule **OAD-P5-1 / P5-2** before M2.  
+1. **Founder signs Phase 5 exit ARB** — recommend **B** ([sil-phase5-exit-arb](../architecture/sil-phase5-exit-arb-2026-08-02.md)).
+2. **Start Phase 6** — Desktop Stages + tool-loop mint cutover ([spark-phase5-progress](spark-phase5-progress.md) carry-forward).
+3. Optional: close **P5-C3** when Unlimited-OCR is live (`SIL_PRODUCT_OCR_URL`).
 3. Optionally run **platform live cutover** in parallel with M7.
 
 **Related:** [spark-phase4-progress](spark-phase4-progress.md) · [spark-phase5-progress](spark-phase5-progress.md) · [sil-phase5-entry-conditions](../architecture/sil-phase5-entry-conditions-2026-08-02.md) · [foundation checklist](../architecture/spark-foundation-status-checklist-2026-08-02.md)

@@ -159,10 +159,13 @@ class ManagerPolicy:
     engine_port_base: int = 8080
     """First ``--port`` handed to a non-null runner argv.
 
-    Every enable that starts a llama-server needs a distinct loopback port. Without a
+    Every enable that starts an engine server needs a distinct loopback port. Without a
     monotonic allocator, co-resident genius + embed + rerank all bind 8080 and the second
     load fails as a readiness timeout — which presents as "model broken" rather than "port
-    collision". Tests that patch argv themselves are unaffected."""
+    collision". Tests that patch argv themselves are unaffected.
+
+    Named for the role rather than the engine: `test_no_model_specific_logic.py` forbids a
+    model or engine family name anywhere in the control plane, and it caught this docstring."""
 
     def __post_init__(self) -> None:
         if self.weights_lease_ttl <= 0:
@@ -578,33 +581,54 @@ class ModelManager:
         self._next_engine_port = port + 1
         return port
 
-    async def _enable_locked(self, digest: ModelDigest) -> Outcome[RunnerHandle, EnableError]:
+    async def _enable_locked(  # noqa: PLR0911 — each return is a refusal with its own cause
+        self, digest: ModelDigest
+    ) -> Outcome[RunnerHandle, EnableError]:
         """The five stages, in order, each free to abandon what the previous one acquired.
 
         Written as four calls rather than one long body because the stage boundaries *are* the
         rollback boundaries: `_reserve` owns the lease until `_publish` accepts it, and every
         early return in between releases it. Flattening them would make that ownership implicit.
+
+        The return count is the count of distinct refusals, which is the thing an operator reads
+        off the `code` field. Collapsing two of them to satisfy the linter would merge two causes
+        into one message — the exact conflation that made a missing artefact report itself as an
+        invalid manifest.
         """
         entry = self._admit(digest)
         if isinstance(entry, Err):
             return entry
 
         manifest = entry.value.manifest
-        try:
-            # Registry locator is the plugin directory (holds model.yaml). Engines that take
-            # ``-m`` need the GGUF file — see ``resolve_model_artefact``. Null runners ignore
-            # the path; keep the directory so argv resolution stays a no-op tuple.
-            model_path = entry.value.locator
-            port_kw: dict[str, int] = {}
-            if manifest.runtime.runner is not RunnerKind.NULL:
+        # Registry locator is the plugin directory (holds model.yaml). Engines that take
+        # ``-m`` need the GGUF file — see ``resolve_model_artefact``. Null runners ignore
+        # the path; keep the directory so argv resolution stays a no-op tuple.
+        model_path = entry.value.locator
+        port: int | None = None
+        if manifest.runtime.runner is not RunnerKind.NULL:
+            try:
                 model_path = resolve_model_artefact(entry.value.locator)
-                port_kw["port"] = self._allocate_engine_port()
+            except ConfigurationError:
+                # Reported separately from argv resolution because the operator's next move
+                # differs: the manifest is *valid* and the weights are simply not staged, and
+                # `argv_resolution_failed` sent them to re-read a document with nothing wrong
+                # with it. `EnableFailure` has no artefact member, so the failure class is still
+                # INVALID_MANIFEST — widening that enum is the better fix and belongs to the
+                # `interfaces` owner, not to this call site.
+                return self._refuse(digest, EnableFailure.INVALID_MANIFEST, "artefact_missing")
+            # Allocated only once the artefact is known to exist, so a doomed enable does not
+            # consume a port number that the next one then skips.
+            port = self._allocate_engine_port()
+        try:
             engine_args = resolve_engine_argv(
                 manifest.runtime.runner,
                 model_path,
                 max_context_per_session=int(manifest.policy.max_context_per_session),
                 max_concurrent_sequences=int(manifest.policy.max_concurrent_sequences),
-                **port_kw,
+                # Explicit rather than a `**kwargs` splat. A `dict[str, int]` cannot be proven
+                # to carry only `port`, so mypy matched it against `host: str` — and at runtime
+                # such a dict could legally have supplied `host=8080`.
+                port=port,
             )
         except ConfigurationError:
             return self._refuse(digest, EnableFailure.INVALID_MANIFEST, "argv_resolution_failed")

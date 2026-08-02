@@ -74,7 +74,7 @@ def resolve_engine_argv(
     max_context_per_session: int,
     max_concurrent_sequences: int,
     host: str = _LOOPBACK,
-    port: int = _DEFAULT_PORT,
+    port: int | None = None,
     kv_type_k: str = _KV_TYPE_K,
     kv_type_v: str = _KV_TYPE_V,
 ) -> tuple[str, ...]:
@@ -89,7 +89,13 @@ def resolve_engine_argv(
     projector path. ``capabilities.modalities`` can say ``vision`` while nothing can say where
     the projector lives, so a vision model resolves to a text-only invocation today. Closing it
     is a manifest-schema change, not a change here.
+
+    ``port`` accepts ``None`` for "this caller has no opinion", which is what lets the manager
+    pass the parameter unconditionally instead of splatting a ``dict`` that a type checker cannot
+    constrain to a single key.
     """
+    port = _DEFAULT_PORT if port is None else port
+
     if kind is RunnerKind.LLAMACPP:
         return (
             "llama-server",

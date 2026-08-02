@@ -315,6 +315,8 @@ curl -sS http://127.0.0.1:8700/health/ready | python -m json.tool
 
 **Deploy contract:** `SIL_STATE_MODE=desktop` · `SIL_DESKTOP_STORE` absolute path · metadata payloads · retention days · sidecar bind `127.0.0.1` on product hosts (not public). Appliance-only = `SIL_STATE_MODE=appliance_transitional` + `SIL_RUNSTORE_PATH` (transitional; not GA default).
 
+**GA env fragment (operator):** `bash ops/ws-sil-ga-env.sh` prints defaults; `--apply` appends to `~/.shinrai/sil.env`. Core still needs `SIL_ORCHESTRATOR=1` + `SIL_BASE_URL` + token when cutting chat/RAG/OCR/search to SIL.
+
 Schema **v2+** co-locates MemoryPort tables in the same desktop SQLite file (conversation / workspace / semantic). `/health` must report `memory.backend=desktop_sqlite` and `memory.hermes_sessiondb=false`. See [sil-sessiondb-retirement-path](sil-sessiondb-retirement-path.md).
 
 **Disk auditor (P5-M9):** after deploy / in CI:

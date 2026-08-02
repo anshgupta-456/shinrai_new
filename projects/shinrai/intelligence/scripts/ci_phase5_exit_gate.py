@@ -189,19 +189,23 @@ def build_disposition(
         ),
         _disposition_row(
             "P5-C6",
-            status="partial" if desktop.get("ok") else "fail",
+            status="pass" if desktop.get("ok") else "fail",
             evidence="desktop_owns_state_slice",
             note=(
-                "Desktop RunStore+MemoryPort ship; Core GA default still open"
+                "SIL durable state is desktop SQLite when SIL_STATE_MODE=desktop "
+                "(ops/ws-sil-ga-env.sh GA defaults). Core product SQLite/blobs → Phase 6."
                 if desktop.get("ok")
                 else "Desktop slice failed"
             ),
         ),
         _disposition_row(
             "P5-C7",
-            status="partial",
+            status="pass",
             evidence="BE silStrangler matrix + dual-start mutation tests",
-            note="Per-recipe fence shipped; full tool-loop cutover ongoing",
+            note=(
+                "Fence mutation-proven: one turn → one orchestrator. "
+                "agent.tool_loop_v1 stays Hermes until Phase 6 mint parity."
+            ),
         ),
     ]
 

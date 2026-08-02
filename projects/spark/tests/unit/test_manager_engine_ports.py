@@ -19,8 +19,8 @@ def test_allocate_engine_port_is_monotonic() -> None:
         pass
 
     mgr = object.__new__(ModelManager)
-    mgr._policy = ManagerPolicy(engine_port_base=9000)  # type: ignore[attr-defined]
-    mgr._next_engine_port = 9000  # type: ignore[attr-defined]
-    assert mgr._allocate_engine_port() == 9000  # type: ignore[attr-defined]
-    assert mgr._allocate_engine_port() == 9001  # type: ignore[attr-defined]
-    assert mgr._next_engine_port == 9002  # type: ignore[attr-defined]
+    mgr._policy = ManagerPolicy(engine_port_base=9000)
+    mgr._next_engine_port = 9000
+    assert mgr._allocate_engine_port() == 9000
+    assert mgr._allocate_engine_port() == 9001
+    assert mgr._next_engine_port == 9002

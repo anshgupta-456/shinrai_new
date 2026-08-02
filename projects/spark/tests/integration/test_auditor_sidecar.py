@@ -9,6 +9,7 @@ import asyncio
 import contextlib
 import json
 from collections.abc import AsyncIterator
+from typing import override
 
 import pytest
 
@@ -179,9 +180,11 @@ async def test_sidecar_cannot_affect_runtime_health_state() -> None:
             self.alive = True
 
         @property
+        @override
         def component_id(self) -> ComponentId:
             return ComponentId("runtime.standin")
 
+        @override
         async def probe(self, kind: ProbeKind) -> Probe:
             del kind
             if self.alive:
