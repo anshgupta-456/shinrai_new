@@ -369,26 +369,26 @@ async def test_hot_swap_under_live_traffic(tmp_path: Path, kind: str) -> None:  
             tasks.append(asyncio.create_task(run_req()))
 
         await asyncio.sleep(1.0)
+
+        async def _retire(old: ModelDigest) -> None:
+            # drain stops admission; disable is the only legal edge to ABSENT (no READY→ABSENT).
+            await manager.drain(old, Deadline.after(clock, Millis(120_000)))
+            await manager.disable(old)
+
         _must_enable(await manager.enable(digest2), digest=digest2)
         await aliases.flip(alias, digest2, fence=1)
-        tasks.append(
-            asyncio.create_task(manager.drain(digest1, Deadline.after(clock, Millis(120_000))))
-        )
+        await _retire(digest1)
 
         if kind == "repeated":
             await asyncio.sleep(0.5)
             _must_enable(await manager.enable(digest1), digest=digest1)
             await aliases.flip(alias, digest1, fence=2)
-            tasks.append(
-                asyncio.create_task(manager.drain(digest2, Deadline.after(clock, Millis(120_000))))
-            )
+            await _retire(digest2)
 
             await asyncio.sleep(0.5)
             _must_enable(await manager.enable(digest2), digest=digest2)
             await aliases.flip(alias, digest2, fence=3)
-            tasks.append(
-                asyncio.create_task(manager.drain(digest1, Deadline.after(clock, Millis(120_000))))
-            )
+            await _retire(digest1)
 
         results = await asyncio.gather(*tasks, return_exceptions=True)
 
