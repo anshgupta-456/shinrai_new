@@ -2,6 +2,7 @@
 {"id": "en-rag-1", "locale": "en", "ui_surface": "chat", "message": "Cite the contract payment terms from our knowledge base", "expect_intent": "rag_qa", "expect_ground": true}
 {"id": "en-doc-1", "locale": "en", "ui_surface": "doc", "message": "What is the due date?", "attachments": [{"mime_type": "application/pdf", "size": 1000, "doc_id": "d1"}], "expect_intent": "doc_qa"}
 {"id": "en-ocr-1", "locale": "en", "ui_surface": "ocr", "message": "Extract text from this scan", "attachments": [{"mime_type": "image/png", "size": 2000}], "expect_intent": "ocr_workflow"}
+{"id": "en-ocr-pdf-1", "locale": "en", "ui_surface": "chat", "message": "Extract text from this scan", "attachments": [{"mime_type": "application/pdf", "size": 1024, "doc_id": "doc-1"}], "expect_intent": "ocr_workflow"}
 {"id": "en-search-1", "locale": "en", "ui_surface": "search", "message": "find RFQ emails from Acme", "expect_intent": "search"}
 {"id": "en-sum-1", "locale": "en", "ui_surface": "chat", "message": "Please summarize this thread", "expect_intent": "summarize"}
 {"id": "en-code-1", "locale": "en", "ui_surface": "chat", "message": "Fix this:\n```python\ndef x():\n  pass\n```", "expect_intent": "code_assist"}

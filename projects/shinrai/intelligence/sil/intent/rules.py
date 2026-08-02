@@ -105,15 +105,14 @@ def to_decision(
 
 
 def _ocr_signal(msg: str, families: set[str]) -> bool:
-    if "image" in families and any(
-        k in msg for k in ("extract", "ocr", "scan", "読み取", "抽出", "スキャン")
-    ):
+    """Route scan/extract asks to product.ocr — PDF scans included (not image-only)."""
+    ocr_families = {"image", "pdf"}
+    broad = ("extract", "ocr", "scan", "読み取", "抽出", "スキャン")
+    strong = ("extract text", "ocr", "テキスト化", "読み取")
+    if families & ocr_families and any(k in msg for k in broad):
         return True
-    return bool(
-        families <= {"image"}
-        and families
-        and any(k in msg for k in ("extract text", "ocr", "テキスト化"))
-    )
+    # Image-only attachment with strong OCR phrasing (no broad verb required beyond strong set).
+    return bool(families <= {"image"} and families and any(k in msg for k in strong))
 
 
 def _doc_signal(families: set[str], doc_ids: Sequence[str]) -> bool:

@@ -20,7 +20,7 @@ nodes:
     inputs:
       model_alias: embed
     budget: {}
-    degrade_alternate: null
+    degrade_alternate: gbrain.lexical_only
     idempotency_key_template: "{run_id}:map_embed"
   - node_id: map_search
     op: gbrain.search

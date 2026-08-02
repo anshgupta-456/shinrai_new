@@ -19,7 +19,7 @@ nodes:
     inputs:
       model_alias: rerank
     budget: {}
-    degrade_alternate: null
+    degrade_alternate: skip_rerank
     idempotency_key_template: "{run_id}:rerank"
   - node_id: assemble
     op: context.assemble

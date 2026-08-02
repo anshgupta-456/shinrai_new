@@ -81,6 +81,18 @@ def test_rules_beat_ambiguous_spark(monkeypatch: pytest.MonkeyPatch) -> None:
     assert "digest" not in decision_public(out)
 
 
+def test_pdf_extract_scan_routes_to_ocr_workflow() -> None:
+    """Live smoke bug: PDF + extract/scan was doc_qa (embed/rerank) instead of product OCR."""
+    out = classify(
+        _req(
+            "Extract text from this scan",
+            attachments=(AttachmentInput("application/pdf", 1024, "doc-1"),),
+        )
+    )
+    assert out.intent == "ocr_workflow"
+    assert out.source == "rules"
+
+
 def test_spark_fail_soft(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("SIL_INTENT_USE_SPARK", "1")
 

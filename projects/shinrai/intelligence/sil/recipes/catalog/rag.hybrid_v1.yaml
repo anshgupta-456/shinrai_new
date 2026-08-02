@@ -19,7 +19,7 @@ nodes:
     inputs:
       model_alias: embed
     budget: {}
-    degrade_alternate: null
+    degrade_alternate: gbrain.lexical_only
     idempotency_key_template: "{run_id}:embed"
   - node_id: search
     op: gbrain.search
@@ -35,7 +35,7 @@ nodes:
     inputs:
       model_alias: rerank
     budget: {}
-    degrade_alternate: null
+    degrade_alternate: skip_rerank
     idempotency_key_template: "{run_id}:rerank"
   - node_id: assemble_prompt
     op: context.assemble

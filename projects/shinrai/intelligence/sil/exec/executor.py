@@ -435,7 +435,7 @@ class Executor:
             if not decision.retry or attempt >= max_attempts_for(node.op, mid_stream=mid_stream):
                 assert last is not None
                 if last.status != "completed" and node.degrade_alternate:
-                    degraded = self._soft_degrade(node, state, last, idem)
+                    degraded = self._soft_degrade(node, state, last, idem, outputs=outputs)
                     self._record_node_metrics(node, degraded, t0)
                     return degraded
                 self._record_node_metrics(node, last, t0)
@@ -448,6 +448,8 @@ class Executor:
         state: RunState,
         failed: NodeResult,
         idem: str,
+        *,
+        outputs: dict[str, dict[str, Any]] | None = None,
     ) -> NodeResult:
         alt = str(node.degrade_alternate)
         reasons = [alt]
@@ -462,6 +464,23 @@ class Executor:
                 state.degraded_flags.append(reason)
                 self.store.append_event(state.run_id, {"type": "degraded", "reason": reason})
                 self.metrics.inc_degraded(reason=reason)
+
+        # Pass through upstream search hits when rerank soft-fails so assemble/citations
+        # still bind to lexical/FTS evidence instead of an empty map.
+        chunks: list[Any] = []
+        results: list[Any] = []
+        if node.op == "spark.rerank" and outputs:
+            for dep in node.deps:
+                prev = outputs.get(dep) or {}
+                raw_chunks = prev.get("chunks")
+                if isinstance(raw_chunks, list) and raw_chunks:
+                    chunks = list(raw_chunks)
+                raw_results = prev.get("results")
+                if isinstance(raw_results, list) and raw_results:
+                    results = list(raw_results)
+                if chunks or results:
+                    break
+
         return NodeResult(
             node_id=node.node_id,
             status="completed",
@@ -470,8 +489,8 @@ class Executor:
                 "alternate": alt,
                 "prior_error": failed.error,
                 "embeddings": [],
-                "results": [],
-                "chunks": [],
+                "results": results,
+                "chunks": chunks,
             },
             error=None,
             attempts=failed.attempts,

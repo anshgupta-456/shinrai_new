@@ -63,3 +63,42 @@ def test_rerank_down_soft_degrades(monkeypatch: pytest.MonkeyPatch) -> None:
     out = Executor(store=store, spark=spark).run(dag, store.create(fresh_state("deg-rr")))
     assert out.status == "completed"
     assert "rerank_unused" in out.degraded_flags
+
+
+def test_rerank_soft_degrade_preserves_upstream_chunks(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("sil.exec.retries.sleep_backoff", lambda _s: None)
+    store = InMemoryRunStore()
+    spark = FakeSparkClient()
+    spark.fail_rerank_times = 99
+    spark.generate_text = "ok [1]"
+    dag = make_dag(
+        make_node(
+            "fts",
+            "gbrain.search",
+            inputs={"message": "policy"},
+        ),
+        make_node(
+            "rr",
+            "spark.rerank",
+            deps=("fts",),
+            inputs={"model_alias": "rerank"},
+            degrade_alternate="skip_rerank",
+        ),
+        make_node(
+            "gen",
+            "spark.generate",
+            deps=("rr",),
+            inputs={"prompt": "x", "model_alias": "genius"},
+        ),
+    )
+    # Seed fts output via a completed run path: use NullRetrieval fixture by wiring
+    # Executor with default retrieval (returns synthetic lexical hit).
+    out = Executor(store=store, spark=spark).run(dag, store.create(fresh_state("deg-rr-chunks")))
+    assert out.status == "completed"
+    rr = out.node_results["rr"]
+    assert rr.status == "completed"
+    assert rr.output.get("degraded") is True
+    assert isinstance(rr.output.get("chunks"), list)
+    assert len(rr.output["chunks"]) >= 1
