@@ -1,4 +1,4 @@
-"""Run DTOs (P4-M5)."""
+"""Run DTOs (P4-M5 / P5-M1 timestamps)."""
 
 from __future__ import annotations
 
@@ -50,3 +50,6 @@ class RunState:
     spark_request_ids: list[str] = field(default_factory=list)
     error: str | None = None
     budgets_consumed: dict[str, int] = field(default_factory=dict)
+    # P5-M1 — ISO-8601 UTC timestamps for retention GC
+    created_at: str = ""
+    updated_at: str = ""

@@ -98,6 +98,18 @@ class Executor:
         outputs: dict[str, dict[str, Any]] = {}
         cancel_token = f"sil-{state.run_id}"
 
+        # P5-M5 / SIL-BUG-04: resume from durable node journal.
+        for nid, prior in list(state.node_results.items()):
+            if nid not in node_by_id:
+                continue
+            if prior.status == "completed":
+                completed.add(nid)
+                pending.discard(nid)
+                outputs[nid] = dict(prior.output)
+            elif prior.status in {"failed", "cancelled", "skipped"}:
+                failed.add(nid)
+                pending.discard(nid)
+
         try:
             while pending:
                 if cancel_ev.is_set():
@@ -323,6 +335,18 @@ class Executor:
         cached = self.store.get_by_idempotency(idem)
         if cached is not None and cached.status == "completed":
             return cached
+        if cached is not None and cached.status == "running":
+            # Crash resume: same key, re-enter handler (Spark reuses idempotency_key).
+            self.metrics.inc_idempotent_resume(op=node.op)
+            self.store.append_event(
+                state.run_id,
+                {
+                    "type": "node_resume",
+                    "node_id": node.node_id,
+                    "op": node.op,
+                    "idempotency_key": idem,
+                },
+            )
 
         handler = _HANDLERS.get(node.op)
         if handler is None:
@@ -344,6 +368,20 @@ class Executor:
                 attempts=0,
                 idempotency_key=idem,
             )
+
+        # Write-ahead: durable running + key BEFORE Spark / side effects (SIL-BUG-04).
+        if cached is None or cached.status != "running":
+            running = NodeResult(
+                node_id=node.node_id,
+                status="running",
+                output={},
+                error=None,
+                attempts=0,
+                idempotency_key=idem,
+            )
+            state.node_results[node.node_id] = running
+            self.store.append_node(state.run_id, running)
+            self.store.put_idempotency(idem, running)
 
         self.store.append_event(
             state.run_id, {"type": "node_started", "node_id": node.node_id, "op": node.op}
@@ -436,8 +474,10 @@ class Executor:
                 assert last is not None
                 if last.status != "completed" and node.degrade_alternate:
                     degraded = self._soft_degrade(node, state, last, idem, outputs=outputs)
+                    self.store.put_idempotency(idem, degraded)
                     self._record_node_metrics(node, degraded, t0)
                     return degraded
+                self.store.put_idempotency(idem, last)
                 self._record_node_metrics(node, last, t0)
                 return last
             sleep_backoff(decision.sleep_s)

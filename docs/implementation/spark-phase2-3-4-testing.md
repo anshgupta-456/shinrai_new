@@ -289,6 +289,66 @@ sleep 1
 curl -sS http://127.0.0.1:8700/health; echo
 ```
 
+### Phase 5 — enterprise desktop store (P5-M2 / sidecar)
+
+OAD-P5-1 **Ruled B** (local sidecar). OAD-P5-2 **Ruled B** (expire appliance; no dual-write).
+
+```bash
+cd "$SIL" && source .venv/bin/activate
+mkdir -p "$HOME/.shinrai/sil"
+export SIL_STATE_MODE=desktop
+export SIL_DESKTOP_STORE="$HOME/.shinrai/sil/runs.db"
+export SIL_DURABLE_PAYLOAD_MODE=metadata          # OAD-P5-4 Ruled A
+export SIL_RUN_RETENTION_DAYS=30
+# Optional: expire old appliance DB without dual-write
+# export SIL_RUNSTORE_PATH=/path/to/legacy/appliance.db
+export SIL_SPARK_BASE_URL=http://127.0.0.1:8900
+export SIL_BIND_HOST=127.0.0.1
+export SIL_BIND_PORT=8700
+export SIL_INTEL_TOKEN="$(cat /tmp/sil_intel_token.txt)"
+# Fail-closed: missing SIL_DESKTOP_STORE with SIL_STATE_MODE=desktop → exit 2
+python -m sil.main
+# Health must include state_mode=desktop and store.backend=desktop_sqlite
+curl -sS http://127.0.0.1:8700/health | python -m json.tool
+curl -sS http://127.0.0.1:8700/health/ready | python -m json.tool
+```
+
+**Deploy contract:** `SIL_STATE_MODE=desktop` · `SIL_DESKTOP_STORE` absolute path · metadata payloads · retention days · sidecar bind `127.0.0.1` on product hosts (not public). Appliance-only = `SIL_STATE_MODE=appliance_transitional` + `SIL_RUNSTORE_PATH` (transitional; not GA default).
+
+Schema **v2+** co-locates MemoryPort tables in the same desktop SQLite file (conversation / workspace / semantic). `/health` must report `memory.backend=desktop_sqlite` and `memory.hermes_sessiondb=false`. See [sil-sessiondb-retirement-path](sil-sessiondb-retirement-path.md).
+
+**Disk auditor (P5-M9):** after deploy / in CI:
+
+```bash
+python scripts/ci_sil_disk_auditor.py --path "$SIL_DESKTOP_STORE" --json
+# Exit 0 = clean; exit 1 = body-key leak under metadata/redacted (fail-closed)
+```
+
+### Phase 5 — live genius / OCR (P5-M7 / P5-M8) + exit gate (P5-M10)
+
+Hermetic exit **never** claims C1–C3. Live evidence is separate.
+
+```bash
+cd "$SIL" && source .venv/bin/activate
+# Hermetic programme gate (C1–C3 deferred OK):
+python scripts/ci_phase5_exit_gate.py --json
+
+# Live GPU (WS / H200) — optional; writes evidence for disposition:
+export SIL_SPARK_BASE_URL=http://127.0.0.1:8900
+export SIL_SPARK_TOKEN=...   # if required
+# Optional M8:
+# export SIL_PRODUCT_OCR_URL=http://127.0.0.1:9011/v1/parse
+python scripts/ci_phase5_live_smoke.py --out /tmp/p5-live.json --require --json
+export SIL_PHASE5_LIVE_EVIDENCE_PATH=/tmp/p5-live.json
+python scripts/ci_phase5_exit_gate.py --json
+# Fail if C1–C3 not live-proven:
+python scripts/ci_phase5_exit_gate.py --require-live
+```
+
+**Null-probe guard:** short / marker responses do **not** tick P5-C1. OAD-P5-5 must be ruled for C1 exit.
+
+Draft ARB: [sil-phase5-exit-arb-2026-08-02](../architecture/sil-phase5-exit-arb-2026-08-02.md) (UNSIGNED).
+
 **3) Classify + run + poll:**
 
 ```bash

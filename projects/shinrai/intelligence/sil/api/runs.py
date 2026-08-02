@@ -20,6 +20,7 @@ from sil.exec import Executor, new_run_id
 from sil.intent import classify
 from sil.intent.sanitize import assert_no_digest_fields
 from sil.plan import plan_preview, plan_workflow
+from sil.ports.memory import MemoryPort
 from sil.ports.retrieval import NullRetrieval, RetrievalPort
 from sil.ports.runstore import RunStorePort
 from sil.runstore import InMemoryRunStore
@@ -44,6 +45,7 @@ def handle_create_run(
     store: RunStorePort | None = None,
     spark: SparkClient | None = None,
     retrieval: RetrievalPort | None = None,
+    memory: MemoryPort | None = None,
     execute: bool = True,
 ) -> tuple[int, dict[str, object]]:
     try:
@@ -106,6 +108,7 @@ def handle_create_run(
                 store=run_store,
                 spark=spark,
                 retrieval=retrieval or NullRetrieval(),
+                memory=memory,
             )
             state = executor.run(dag, state, cancel=cancel_ev)
 

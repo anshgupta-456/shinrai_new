@@ -192,6 +192,7 @@ nav:
           - architecture/sil-implementation-feasibility-review-2026-08-02.md
           - architecture/sil-phase4-consolidated-issues-2026-08-02.md
           - architecture/sil-phase4-exit-arb-2026-08-02.md
+          - architecture/sil-phase5-exit-arb-2026-08-02.md
           - architecture/sil-phase5-entry-conditions-2026-08-02.md
           - architecture/spark-foundation-status-checklist-2026-08-02.md
   - Implementation:
@@ -225,6 +226,7 @@ nav:
           - implementation/spark-phase5-implementation-spec.md
           - implementation/spark-phase5-agent-brief.md
           - implementation/spark-phase5-progress.md
+          - implementation/sil-sessiondb-retirement-path.md
           - implementation/spark-future-roadmap-2026-08-02.md
           - implementation/phase4_readiness_audit.md
   - Pipelines:

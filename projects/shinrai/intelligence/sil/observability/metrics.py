@@ -28,6 +28,8 @@ class MetricsPort(Protocol):
 
     def inc_citation_verify_fail(self) -> None: ...
 
+    def inc_idempotent_resume(self, *, op: str) -> None: ...
+
     def snapshot(self) -> dict[str, object]: ...
 
 
@@ -43,6 +45,7 @@ class InMemoryMetrics:
         self.spark_calls_total: dict[tuple[str, str, str], int] = defaultdict(int)
         self.tokens_out_total: dict[str, int] = defaultdict(int)
         self.citation_verify_fail_total: int = 0
+        self.idempotent_resume_total: dict[str, int] = defaultdict(int)
         self.enabled = _metrics_enabled()
 
     def inc_runs(
@@ -90,6 +93,12 @@ class InMemoryMetrics:
         with self._lock:
             self.citation_verify_fail_total += 1
 
+    def inc_idempotent_resume(self, *, op: str) -> None:
+        if not self.enabled:
+            return
+        with self._lock:
+            self.idempotent_resume_total[op] += 1
+
     def snapshot(self) -> dict[str, object]:
         with self._lock:
             return {
@@ -111,6 +120,7 @@ class InMemoryMetrics:
                 },
                 "sil_tokens_out_total": dict(self.tokens_out_total),
                 "sil_citation_verify_fail_total": self.citation_verify_fail_total,
+                "sil_idempotent_resume_total": dict(self.idempotent_resume_total),
             }
 
     def reset(self) -> None:
@@ -122,6 +132,7 @@ class InMemoryMetrics:
             self.spark_calls_total.clear()
             self.tokens_out_total.clear()
             self.citation_verify_fail_total = 0
+            self.idempotent_resume_total.clear()
 
 
 def _metrics_enabled() -> bool:

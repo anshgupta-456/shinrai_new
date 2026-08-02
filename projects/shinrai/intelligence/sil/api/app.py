@@ -14,16 +14,48 @@ from sil.api import (
     handle_get_run,
     handle_run_events,
 )
+from sil.config import load_sil_config
 from sil.errors import ConfigError
-from sil.runstore import default_run_store
+from sil.memory import build_memory_port, memory_backend_name
+from sil.memory.desktop_sqlite import DesktopConversationStore
+from sil.runstore import build_run_store
+from sil.runstore.desktop_sqlite import DesktopSqliteRunStore
 from sil.spark_client import SparkClient
 
-_STORE = default_run_store()
+_CFG = load_sil_config()
+_STORE = build_run_store(config=_CFG)
+_MEMORY = build_memory_port(config=_CFG)
 _SPARK: SparkClient | None
 try:
     _SPARK = SparkClient()
 except ConfigError:
     _SPARK = None
+
+
+def _health_payload(*, ready: bool = True) -> dict[str, object]:
+    store_info: dict[str, object] = {"backend": type(_STORE).__name__}
+    if isinstance(_STORE, DesktopSqliteRunStore):
+        store_info.update(_STORE.health_info())
+    memory_info: dict[str, object] = {
+        "backend": memory_backend_name(_MEMORY),
+        "hermes_sessiondb": False,
+    }
+    if isinstance(_MEMORY.conversation, DesktopConversationStore):
+        memory_info.update(_MEMORY.conversation.health_info())
+    return {
+        "ok": ready,
+        "state_mode": _CFG.state_mode,
+        "appliance_transitional": _CFG.state_mode == "appliance_transitional",
+        "desktop_store_configured": bool(_CFG.desktop_store_path),
+        "durable_payload_mode": _CFG.durable_payload_mode,
+        "run_retention_days": _CFG.run_retention_days,
+        "spark_configured": _SPARK is not None,
+        "store": store_info,
+        "memory": memory_info,
+        "oad_p5_1": "sidecar",
+        "oad_p5_2": "expire_appliance",
+        "oad_p5_6_sessiondb": "do_not_grow",
+    }
 
 
 class SilHandler(BaseHTTPRequestHandler):
@@ -68,7 +100,7 @@ class SilHandler(BaseHTTPRequestHandler):
             return
         if path == "/intel/v1/runs":
             status, payload = handle_create_run(
-                body, auth_header=auth, store=_STORE, spark=_SPARK
+                body, auth_header=auth, store=_STORE, spark=_SPARK, memory=_MEMORY
             )
             self._send(status, payload)
             return
@@ -103,8 +135,18 @@ class SilHandler(BaseHTTPRequestHandler):
             status, payload = handle_get_run(run_id, auth_header=auth, store=_STORE)
             self._send(status, payload)
             return
-        if path in {"/health", "/health/live"}:
-            self._send(200, {"ok": True, "spark_configured": _SPARK is not None})
+        if path == "/health/live":
+            self._send(200, {"ok": True, "live": True})
+            return
+        if path in {"/health", "/health/ready"}:
+            ready = True
+            if _CFG.state_mode == "desktop":
+                if not isinstance(_STORE, DesktopSqliteRunStore):
+                    ready = False
+                if memory_backend_name(_MEMORY) != "desktop_sqlite":
+                    ready = False
+            payload = _health_payload(ready=ready)
+            self._send(200 if ready else 503, payload)
             return
         self._send(
             404, {"ok": False, "error": {"code": "sil.http.not_found", "message": path}}

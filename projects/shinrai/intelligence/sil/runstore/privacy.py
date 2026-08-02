@@ -8,7 +8,8 @@ from typing import Any
 from sil.config import DurablePayloadMode
 from sil.dto.run import NodeResult
 
-# Keys that must never land in durable store under metadata/redacted modes.
+# Keys that must never land in *durable* store under metadata/redacted modes.
+# Hot working set may still hold them for live DAG execution.
 BODY_KEYS: frozenset[str] = frozenset(
     {
         "prompt",
@@ -95,9 +96,12 @@ def sanitize_mapping(
             continue
         if isinstance(value, list):
             sanitized_list = _sanitize_list(value, mode=mode)
-            if mode == "redacted":
-                out[key] = sanitized_list
-            elif lk in METADATA_OUTPUT_ALLOWLIST or _list_is_metadata_safe(sanitized_list):
+            keep_list = (
+                mode == "redacted"
+                or lk in METADATA_OUTPUT_ALLOWLIST
+                or _list_is_metadata_safe(sanitized_list)
+            )
+            if keep_list:
                 out[key] = sanitized_list
             # else drop large/unknown lists in metadata mode
             continue
@@ -164,7 +168,8 @@ def sanitize_node_result(result: NodeResult, *, mode: DurablePayloadMode) -> Nod
 
 def sanitize_event(event: dict[str, object], *, mode: DurablePayloadMode) -> dict[str, object]:
     """Sanitize an event dict for durable append."""
-    return sanitize_mapping(dict(event), mode=mode)  # type: ignore[return-value]
+    cleaned = sanitize_mapping(dict(event), mode=mode)
+    return {str(k): v for k, v in cleaned.items()}
 
 
 def dump_contains_body_keys(obj: Any) -> bool:
