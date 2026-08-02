@@ -217,6 +217,8 @@ nav:
           - implementation/platform-integration-spark-ocr-recommendation.md
           - implementation/spark-phase4-inference-orchestration-design.md
           - implementation/spark-phase4-implementation-spec.md
+          - implementation/spark-phase4-progress.md
+          - implementation/spark-phase2-3-4-testing.md
           - implementation/phase4_readiness_audit.md
   - Pipelines:
       - pipelines/files-rag.md

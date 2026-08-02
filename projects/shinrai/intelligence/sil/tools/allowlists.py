@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import os
-from typing import Final, Literal
+from typing import Final, Literal, cast
 
 from sil.dto.session import Product
 from sil.dto.tools import ToolClass
@@ -100,7 +100,7 @@ def product_allowlist(product: Product | str) -> tuple[str, ...]:
             f"unknown product: {product!r}",
             field="product",
         )
-    prod = product  # type: ignore[assignment]
+    prod = cast(Product, product)
     env_key = {
         "corporate": "SIL_TOOL_ALLOWLIST_CORPORATE",
         "education": "SIL_TOOL_ALLOWLIST_EDUCATION",
