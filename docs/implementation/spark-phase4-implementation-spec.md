@@ -1,9 +1,9 @@
 ---
 title: Phase 4 — Implementation Specification (SIL)
-description: Milestone-by-milestone implementation specification for the Shinrai Intelligence Layer. Derived only from the Phase 4 design. No code; no Spark changes.
+description: Milestone-by-milestone implementation specification for the Shinrai Intelligence Layer. As-built under exit ARB Decision B (2026-08-02). Historical milestone prose retained.
 date: 2026-08-02
 last_updated: 2026-08-02
-status: proposed
+status: as-built
 authority: docs/implementation/spark-phase4-inference-orchestration-design.md
 ---
 
@@ -11,20 +11,23 @@ authority: docs/implementation/spark-phase4-inference-orchestration-design.md
 
 | Field | Value |
 |---|---|
-| Status | **SPECIFICATION — for build brief.** Not code |
-| Authority | [`spark-phase4-inference-orchestration-design.md`](spark-phase4-inference-orchestration-design.md) only |
-| Package root (design default) | `projects/shinrai/intelligence/` with package `sil/` (OAD-P4-5 recommendation) |
+| Status | **AS-BUILT — ratified by exit ARB Decision B** ([sil-phase4-exit-arb](../architecture/sil-phase4-exit-arb-2026-08-02.md) §2) |
+| Authority | Design + exit ARB as-built OADs (exit ARB wins on conflict) |
+| Package | `projects/shinrai/intelligence/` · `shinrai-sil` **0.10.1** |
 | Spark posture | **Black box** — public `/v1/generate|embed|rerank|ocr` and `/health*` only |
+| Build brief | **Waived / replaced** by exit ARB + [spark-phase4-progress](spark-phase4-progress.md) |
 | Non-goals | No Spark internals; no moat land; no GBrain citation substrate rewrite; no free-form LLM DAGs before M9 |
 
-!!! danger "Before any milestone starts"
-    Confirm ARB/founder ratification of design §28.5–§28.6 (especially OAD-P4-1, P4-5, P4-6).
-    This specification does **not** authorize implementation by itself.
+!!! success "Supersession (2026-08-02)"
+    Pre-build status **SPECIFICATION — for build brief** is historical. Programme closed under
+    [exit ARB Decision B](../architecture/sil-phase4-exit-arb-2026-08-02.md).
+    Forward work: [spark-future-roadmap-2026-08-02](spark-future-roadmap-2026-08-02.md).
+    Milestone DoD checklists below remain useful as as-built evidence maps; open boxes
+    are historical unless progress ledger still claims them open.
 
-!!! note "Language placement"
-    Paths below follow the design’s recommended Python service layout.
-    If ARB selects TypeScript-in-Core instead (OAD-P4-5), map `sil/<module>/` →
-    `BE/src/intel/<module>/` and keep the same interfaces, DTOs, and frozen boundaries.
+!!! note "Language placement (historical)"
+    Paths follow the design’s recommended Python service layout — **selected and shipped**
+    (OAD-P4-5). TypeScript-in-Core option was not taken.
 
 ---
 

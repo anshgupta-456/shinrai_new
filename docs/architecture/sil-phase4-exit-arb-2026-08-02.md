@@ -2,17 +2,19 @@
 title: Phase 4 SIL — Exit ARB packet (2026-08-02)
 description: >-
   Architecture Review Board exit packet for Shinrai Intelligence Layer (Phase 4).
-  Records as-built OAD rulings, hermetic + H200 evidence, and founder signature
-  slots. Phase 5 remains blocked until APPROVED.
+  SIGNED Decision B (2026-08-02): Phase 4 closed within scope; §4 non-claims are
+  Phase 5 responsibilities. Phase 5 may open under that carry-forward.
 date: 2026-08-02
 last_updated: 2026-08-02
 ---
 
 # Phase 4 SIL — Exit ARB packet
 
-!!! warning "Founder signature required"
-    This packet is **ready for ARB/founder decision**. It does **not** auto-approve
-    Phase 4 or authorize Phase 5. Sign the decision block at the bottom.
+!!! success "Decision **B — APPROVE with conditions** (2026-08-02) — SIGNED"
+    Phase 4 SIL is **closed within scope**. §4 non-claims are **Phase 5
+    responsibilities** — see [sil-phase5-entry-conditions-2026-08-02](sil-phase5-entry-conditions-2026-08-02.md)
+    and [spark-future-roadmap-2026-08-02](../implementation/spark-future-roadmap-2026-08-02.md).
+    Phase 5 brief **may open** under that carry-forward.
 
 | Field | Value |
 |---|---|
@@ -35,10 +37,11 @@ ARB/founder is asked to rule **one** of:
 | Option | Meaning |
 |---|---|
 | **A — APPROVE Phase 4 exit** | Programme closed as source-complete + hermetic + H200 null-probe evidence. Phase 5 may start only after a separate go. |
-| **B — APPROVE with conditions** | Exit accepted; listed conditions must close before Phase 5. |
+| **B — APPROVE with conditions** | Exit accepted; §4 non-claims become **mandatory Phase 5 tracked responsibilities**. Phase 5 **may open** under that carry-forward (not blocked until every C* closes). |
 | **C — REJECT** | Phase 4 remains open; list blocking defects. |
 
-**Recommendation from implementation evidence:** **A**, with explicit non-claims in §4.
+**Recommendation from implementation evidence (pre-signature):** **A**, with explicit non-claims in §4.  
+**Recorded decision:** **B** (see §7).
 
 ---
 
@@ -118,7 +121,7 @@ Hostile pre-build board: [sil-architecture-review-board-2026-08-02](sil-architec
 | Spark black box | Held — no scheduler/ABI edits required for SIL exit |
 | Moat mint-only | Proven hermetic (draft + land blocked + Edu⊥Corp) |
 
-Residual local-first / dual-writer risks are **Phase 5 / Core wiring** work, not P4 exit blockers under Option A.
+Residual local-first / dual-writer risks are **Phase 5 / Core wiring** work, not P4 exit blockers under Option A or B.
 
 ---
 
@@ -127,25 +130,38 @@ Residual local-first / dual-writer risks are **Phase 5 / Core wiring** work, not
 | If | Then |
 |---|---|
 | **A** | Update [spark-phase4-progress](../implementation/spark-phase4-progress.md) status to **ARB-APPROVED**; Phase 5 brief may open |
-| **B** | Track conditions in progress doc; Phase 5 blocked until conditions green |
+| **B** | Phase 4 exit **APPROVED**; §4 non-claims become **mandatory Phase 5 tracked responsibilities** (must not be treated as already complete). Phase 5 brief may open under that carry-forward |
 | **C** | Keep Phase 4 open; no Phase 5 |
 
 ---
 
 ## 7. Founder / ARB decision block
 
-```
-Decision:     [ ] A — APPROVE Phase 4 exit
-              [ ] B — APPROVE with conditions: _______________________________
-              [ ] C — REJECT — blockers: ____________________________________
+!!! success "Decision recorded — **B — APPROVE with conditions** (2026-08-02)"
+    Phase 4 SIL deliverables are accepted as complete **within intended scope**.
+    Explicit non-claims (§4) remain **Phase 5 responsibilities** and must not be
+    implicitly accepted as already complete.
 
-Signed:       ______________________________
-Name/role:    ______________________________
-Date:         ______________________________
+| Field | Value |
+|---|---|
+| **Decision** | **B — APPROVE with conditions** |
+| **Condition** | Document and track §4 non-claims as Phase 5 (or later) responsibilities; do not treat them as Phase 4 complete |
+| **Date** | 2026-08-02 |
+| **Effect on Phase 4** | **CLOSED** (source + hermetic + H200 null-probe evidence accepted) |
+| **Effect on Phase 5** | **May open** — must inherit the carry-forward checklist below |
 
-Notes:
-___________________________________________________________________________
-___________________________________________________________________________
-```
+### Condition carry-forward → Phase 5 (mandatory tracking)
 
-**Status as of doc publish:** **PENDING FOUNDER SIGNATURE**
+| ID | Non-claim (not done in P4) | Phase 5+ ownership |
+|---|---|---|
+| **P5-C1** | Real Gemma / remote-engine product answers | Spark residency + SIL live quality gate |
+| **P5-C2** | Live Spark embed + rerank models resident | Spark kinds + SIL soft-degrade exit criteria when real |
+| **P5-C3** | Real Unlimited-OCR bytes (`SIL_PRODUCT_OCR_URL`) | Product OCR wiring + honesty tests |
+| **P5-C4** | Spark OCR ≡ product OCR | **Still forbidden** unless separate OAD revises P4-3 |
+| **P5-C5** | Free-form DAG planner (OAD-P4-4) | Eval-gated; remains off until explicit enable |
+| **P5-C6** | Desktop-owns-state (Phase 5 core) | Desktop / local-first programme |
+| **P5-C7** | Full Hermes strangler cutover | Core + OAD-P4-1 fencing matrix |
+
+Progress ledger: [spark-phase4-progress](../implementation/spark-phase4-progress.md) · Carry-forward: [sil-phase5-entry-conditions-2026-08-02](sil-phase5-entry-conditions-2026-08-02.md) · Phase 5 programme: [spark-phase5-design](../implementation/spark-phase5-design.md)
+
+**Status:** **SIGNED — B (conditions = §4 → Phase 5)**

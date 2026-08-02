@@ -2,18 +2,26 @@
 title: SIL Phase 4 — consolidated review issues
 description: >-
   Cross-comparison of SIL gap analysis, hostile ARB, and feasibility review, plus a single
-  prioritized issue list. No redesign. No code.
+  prioritized issue list (historical pre-build). Programme later closed under exit ARB Decision B.
+  No redesign. No code.
 date: 2026-08-02
 last_updated: 2026-08-02
 ---
 
 # SIL Phase 4 — consolidated review issues
 
+!!! success "Superseded as programme gate (2026-08-02)"
+    Pre-build consolidated verdict **NOT READY** is **historical**. Phase 4 closed under
+    [exit ARB Decision B](sil-phase4-exit-arb-2026-08-02.md). Open residual themes map to
+    [spark-future-roadmap-2026-08-02](../implementation/spark-future-roadmap-2026-08-02.md)
+    (esp. P5-C1…C7). Keep this file for issue ID history.
+
 | Field | Value |
 |---|---|
 | Date | 2026-08-02 |
 | Sources | [Gap](sil-architecture-review-2026-08-02.md) · [ARB](sil-architecture-review-board-2026-08-02.md) · [Feasibility](sil-implementation-feasibility-review-2026-08-02.md) · [Readiness audit](../implementation/phase4_readiness_audit.md) |
-| Verdict | **NOT READY** for implementation |
+| Historical verdict | **NOT READY** for implementation (pre-build) |
+| Current programme status | **CLOSED — exit ARB Decision B** |
 | Redesign SIL? | **No** |
 | New subsystems? | **No** |
 

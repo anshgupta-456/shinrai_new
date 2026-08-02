@@ -14,11 +14,20 @@ authorities:
 
 # Phase 4 Readiness Audit
 
+!!! success "Superseded as programme gate (2026-08-02)"
+    This audit’s verdict **NO — do not begin Phase 4** is **historical** (pre-build).
+    Phase 4 later shipped and closed under
+    [exit ARB Decision B](../architecture/sil-phase4-exit-arb-2026-08-02.md).
+    The missing **Build Brief** was **waived / replaced** by that exit ARB §2
+    (as-built OADs) plus [spark-phase4-progress](spark-phase4-progress.md).
+    Forward plan: [spark-future-roadmap-2026-08-02](spark-future-roadmap-2026-08-02.md).
+
 | Field | Value |
 |---|---|
 | Review type | Architecture Review Board — engineering readiness only |
 | Date | 2026-08-02 |
-| Verdict | **NO — do not begin Phase 4 implementation** |
+| Historical verdict | **NO — do not begin Phase 4 implementation** |
+| Current programme status | **CLOSED — exit ARB Decision B** |
 | Code / patches / design edits | **None** (this report only) |
 
 ## Authority check

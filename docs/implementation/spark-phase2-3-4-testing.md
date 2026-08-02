@@ -200,7 +200,7 @@ sil-eval run --profile cpu
 
 | Gate | Expect |
 |---|---|
-| pytest | **128 passed** (count may rise; do not drop) |
+| pytest | **130 passed** (count may rise; do not drop) |
 | mypy / ruff | clean |
 | import-linter | **15/15 kept** |
 | exit gate JSON | `"ok": true`, all cases below |
@@ -348,12 +348,13 @@ python scripts/ci_phase4_exit_gate.py --json --live
 |---|---|
 | Hermetic DoD | **PASS** (130 pytest + exit gate + `sil-eval cpu`) |
 | H200 live null-probe (chat/search/OCR) | **PASS** (recorded) |
-| Exit ARB | **PENDING founder signature** — [sil-phase4-exit-arb-2026-08-02](../architecture/sil-phase4-exit-arb-2026-08-02.md) |
+| Exit ARB | **SIGNED B** — [sil-phase4-exit-arb-2026-08-02](../architecture/sil-phase4-exit-arb-2026-08-02.md) |
+| Phase 5 entry conditions | [sil-phase5-entry-conditions-2026-08-02](../architecture/sil-phase5-entry-conditions-2026-08-02.md) |
 | Progress ledger | [spark-phase4-progress](spark-phase4-progress.md) |
 
 ## Explicitly out of these ladders
 
-- Phase 5 desktop-owns-state (blocked until exit ARB APPROVE)
+- Phase 5 desktop-owns-state (may open under Decision B; see entry conditions)
 - Free-form LLM DAG enablement (OAD-P4-4)
 - Claiming Spark OCR == product OCR
 - Real Gemma chat quality (needs remote engine + gemma weights — beyond null-probe orchestration smoke)

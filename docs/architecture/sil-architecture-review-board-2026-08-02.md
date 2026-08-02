@@ -9,11 +9,19 @@ last_updated: 2026-08-02
 
 # Architecture Review Board — Shinrai Intelligence Layer (SIL)
 
-!!! danger "Verdict: **NOT APPROVED** for implementation in current form"
-    Critical bugs are concentrated in **process authority**, **dual control planes**,
+!!! success "Superseded as programme gate (2026-08-02)"
+    This document is the **hostile pre-build** board. Its **NOT APPROVED** verdict
+    blocked *start of implementation* until OADs and build conditions closed.
+    Phase 4 later **shipped** and closed under
+    [exit ARB Decision B](sil-phase4-exit-arb-2026-08-02.md).
+    Forward plan: [spark-future-roadmap-2026-08-02](../implementation/spark-future-roadmap-2026-08-02.md).
+    Keep this file for BUG-* history; do **not** treat it as the current Phase 4 exit status.
+
+!!! danger "Historical verdict: **NOT APPROVED** for implementation in then-current form"
+    Critical bugs were concentrated in **process authority**, **dual control planes**,
     **missing state machines**, **unbound trust boundaries**, and **conflict with
-    higher-authority local-first documents**. The SIL layering idea is not rejected;
-    the programme is not buildable until P0 bugs close as **document/OAD decisions**,
+    higher-authority local-first documents**. The SIL layering idea was not rejected;
+    the programme was not buildable until P0 bugs closed as **document/OAD decisions**,
     not as new subsystems.
 
 !!! abstract "Method"

@@ -6,8 +6,9 @@
 | Milestones | **P4-M1 … P4-M10 complete (source / hermetic exit)** |
 | Package | `projects/shinrai/intelligence` (`shinrai-sil` **0.10.1**) |
 | Spark tree | **unchanged** for SIL programme (no scheduler/ABI edits required for exit) |
-| ARB | **PENDING founder signature** — [sil-phase4-exit-arb-2026-08-02](../architecture/sil-phase4-exit-arb-2026-08-02.md) |
-| Next | Founder signs exit ARB · **no Phase 5 start until APPROVED** |
+| ARB | **SIGNED B — APPROVE with conditions** — [sil-phase4-exit-arb-2026-08-02](../architecture/sil-phase4-exit-arb-2026-08-02.md) |
+| Condition | §4 non-claims → Phase 5 tracked responsibilities — [sil-phase5-entry-conditions-2026-08-02](../architecture/sil-phase5-entry-conditions-2026-08-02.md) |
+| Next | [spark-future-roadmap-2026-08-02](spark-future-roadmap-2026-08-02.md) · start **P5-M1** |
 | Testing commands | [`spark-phase2-3-4-testing.md`](spark-phase2-3-4-testing.md) — full P2/P3/P4 ladders |
 
 ## P4-M10 Production Exit Gate
@@ -60,14 +61,18 @@ Hermetic FakeSpark remains **CI / source DoD**. Live null-probe orchestration on
 | import-linter | **15/15 kept** |
 | `sil-eval run --profile cpu` | **PASS** |
 | `ci_phase4_exit_gate.py` | **PASS** (hermetic) |
-| Exit ARB packet | **Published — awaiting signature** |
+| Exit ARB packet | **SIGNED B** — conditions → Phase 5 |
 
-## Explicitly not started
+## Explicitly not started (Decision B carry-forward → Phase 5)
 
-- Phase 5 desktop-owns-state (**blocked on ARB APPROVE**)
-- OAD-P4-4 free-form DAG enablement
-- Claiming Spark OCR == product OCR
-- Real Gemma answers / resident embed+rerank product models
+These are **accepted as incomplete** for Phase 4 and **must** be tracked in Phase 5
+([sil-phase5-entry-conditions-2026-08-02](../architecture/sil-phase5-entry-conditions-2026-08-02.md)):
+
+- Phase 5 desktop-owns-state (**P5-C6** — programme core; brief may now open)
+- OAD-P4-4 free-form DAG enablement (**P5-C5**)
+- Claiming Spark OCR == product OCR (**P5-C4** — remains forbidden by default)
+- Real Gemma answers / resident embed+rerank / real product OCR (**P5-C1…C3**)
+- Full Hermes strangler cutover (**P5-C7**)
 
 ## Phase 4 test inventory (hermetic modules)
 
@@ -88,4 +93,5 @@ All under `projects/shinrai/intelligence/tests/` — run via `bash scripts/ci_ph
 
 Copy-paste ladders for Phase 2 + 3 + 4 (including live H200): [`spark-phase2-3-4-testing.md`](spark-phase2-3-4-testing.md).
 
-ARB exit packet: [`sil-phase4-exit-arb-2026-08-02.md`](../architecture/sil-phase4-exit-arb-2026-08-02.md).
+ARB exit packet: [`sil-phase4-exit-arb-2026-08-02.md`](../architecture/sil-phase4-exit-arb-2026-08-02.md) (**SIGNED B**).  
+Phase 5 entry conditions: [`sil-phase5-entry-conditions-2026-08-02.md`](../architecture/sil-phase5-entry-conditions-2026-08-02.md).

@@ -9,11 +9,17 @@ last_updated: 2026-08-02
 
 # Implementation Feasibility Review — Shinrai Intelligence Layer (SIL)
 
-!!! danger "Verdict: **NOT APPROVED TO BUILD** until blockers close"
+!!! success "Superseded as programme gate (2026-08-02)"
+    Pre-build feasibility verdict **NOT APPROVED TO BUILD** is **historical**.
+    Phase 4 closed under [exit ARB Decision B](sil-phase4-exit-arb-2026-08-02.md).
+    Forward plan: [spark-future-roadmap-2026-08-02](../implementation/spark-future-roadmap-2026-08-02.md).
+    Keep SIL-B-* IDs for history.
+
+!!! danger "Historical verdict: **NOT APPROVED TO BUILD** until blockers close"
     Roughly **70 % of the approved SIL architecture survives unchanged** (layering, Spark
-    black box, moat-outside, static recipes, ports). What cannot execute *as written* is
-    concentrated in **undecided OADs**, **missing contracts**, and **a few mechanisms
-    specified without an executable owner**. None require redesigning SIL. All are document /
+    black box, moat-outside, static recipes, ports). What could not execute *as written*
+    was concentrated in **undecided OADs**, **missing contracts**, and **a few mechanisms
+    specified without an executable owner**. None required redesigning SIL. All were document /
     acceptance / ordering fixes inside the approved architecture.
 
     Hostile board:

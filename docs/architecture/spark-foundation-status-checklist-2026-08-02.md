@@ -24,7 +24,8 @@ last_updated: 2026-08-02
 | **Pre-build paper gates (Jul-25/26/feasibility)** | 🟡 **Partial** — enough to build Spark; many desktop/paper items still open |
 | **DGX Spark / arm64 / sm_121 empirical (Phase 0 / M0-b)** | ⬜ **HARDWARE-BLOCKED** — [status](../implementation/spark-m0b-hardware-blocked-2026-08-02.md) |
 | **Phase 3 OADs / Appendix E** | ✅ **Closed** — [OAD closure](../implementation/spark-phase3-oad-closure-2026-08-02.md) |
-| **Phase 4 SIL** | ⬜ **NOT READY** (PROPOSED; Critical issues open) |
+| **Phase 4 SIL** | ✅ **Closed (ARB Decision B)** — [exit ARB](sil-phase4-exit-arb-2026-08-02.md) · [roadmap](../implementation/spark-future-roadmap-2026-08-02.md) |
+| **Phase 5 SIL / desktop-owns-state** | 🟡 **Docs ready · code NOT STARTED** — start P5-M1 |
 
 ---
 
@@ -51,7 +52,7 @@ last_updated: 2026-08-02
 | P4 | Split GBrain (index local; embed/rerank remote) | ⬜ Left |
 | P5 | Move stores to desktop | ⬜ Left |
 | P6 | Port to Spark (arm64 / Blackwell) | 🟡 Partial — H200 path ✅; DGX/`sm_121` ⬜ |
-| P7 | Retrieval-quality services | ⬜ Left → Phase 4+ catalogue |
+| P7 | Retrieval-quality services | ⬜ Left → [future roadmap §4](../implementation/spark-future-roadmap-2026-08-02.md) (not SIL P4 incomplete) |
 
 ### 1.3 GPU OS build sequence ([`spark-gpu-os.md`](spark-gpu-os.md) §20)
 
@@ -214,11 +215,11 @@ last_updated: 2026-08-02
 |---|---|---|
 | Desktop Stages 0–12 | Desktop programme | ⬜ |
 | Signer / stores / GBrain split / stateless turns | Desktop + later | ⬜ |
-| MCP broker / three-plane MCP | Phase 4 catalogue + desktop | ⬜ |
+| MCP broker / three-plane MCP | [Future roadmap](../implementation/spark-future-roadmap-2026-08-02.md) §3 Stage 9 + §4 | ⬜ |
 | Agent workflow durability (GPU OS sense) | Desktop + MCP | ⬜ |
-| Speech / full doc-understanding product kinds | Manifest drops / later | ⬜ (OCR **kind proof** ✅ in S3-M12) |
-| Retrieval-quality > baseline | Phase 4+ | ⬜ |
-| Multi-Spark scale-out | Phase 5+ | ⬜ |
+| Speech / full doc-understanding product kinds | [Future roadmap](../implementation/spark-future-roadmap-2026-08-02.md) §4 | ⬜ (OCR **kind proof** ✅ in S3-M12) |
+| Retrieval-quality > baseline | [Future roadmap](../implementation/spark-future-roadmap-2026-08-02.md) §4 | ⬜ |
+| Multi-Spark scale-out | After single-box local-first — **not** SIL Phase 5 M* ([roadmap §4](../implementation/spark-future-roadmap-2026-08-02.md)) | ⬜ |
 | Continuous batching / CUDA graphs as runtime | Engine-owned / not planned | ➖ / ⬜ |
 
 ---
@@ -233,8 +234,10 @@ last_updated: 2026-08-02
 | Hermetic exit | ✅ **PASS** — 130 pytest · mypy · ruff · 15 contracts · `sil-eval cpu` · [`spark-phase4-progress.md`](../implementation/spark-phase4-progress.md) |
 | H200 live null-probe | ✅ Recorded 2026-08-02 (chat · search · OCR orchestration) |
 | Pre-build gap / hostile ARB / feasibility | 📄 Historical — [`sil-*.md`](sil-phase4-consolidated-issues-2026-08-02.md) |
-| **Exit ARB** | 🟡 **PENDING founder signature** — [`sil-phase4-exit-arb-2026-08-02.md`](sil-phase4-exit-arb-2026-08-02.md) |
-| Phase 5 desktop-owns-state | ⬜ Blocked until exit ARB **APPROVE** |
+| **Exit ARB** | ✅ **SIGNED B** — [sil-phase4-exit-arb-2026-08-02](sil-phase4-exit-arb-2026-08-02.md) |
+| Phase 5 entry conditions | 📄 [sil-phase5-entry-conditions-2026-08-02](sil-phase5-entry-conditions-2026-08-02.md) (P5-C1…C7) |
+| Phase 5 design / spec / brief / progress | 📄 [spark-phase5-design](../implementation/spark-phase5-design.md) · [spec](../implementation/spark-phase5-implementation-spec.md) · [brief](../implementation/spark-phase5-agent-brief.md) · [progress](../implementation/spark-phase5-progress.md) |
+| Phase 5 desktop-owns-state | 🟡 **Docs ready** — implementation **NOT STARTED** (start P5-M1) |
 
 ---
 
@@ -249,16 +252,17 @@ last_updated: 2026-08-02
 | Feasibility B1–B14 | **~4** | **1** | **~9** | **1** (B7) |
 | Runtime Phase 1/2/3 milestones | **Phase 3: 12/12** | Phase 2 M0-b | Phase 0 empirical | — |
 | Phase 3 OADs | **9** | 0 | **0** | 0 |
-| Phase 4 SIL exit | hermetic+H200 ✅ | **ARB signature** | Phase 5 | — |
+| Phase 4 SIL exit | hermetic+H200 ✅ | — | — | ARB **B** signed |
 
 ---
 
 ## 8. What to do next (recommended order)
 
 1. **Treat Spark Phase 3 runtime + OADs as closed on H200** (do not reopen for SIL).  
-2. **Sign Phase 4 SIL exit ARB** — [`sil-phase4-exit-arb-2026-08-02.md`](sil-phase4-exit-arb-2026-08-02.md) (founder).  
-3. **M0-b** — run when DGX Spark hardware exists, or keep [HARDWARE-BLOCKED](../implementation/spark-m0b-hardware-blocked-2026-08-02.md).  
-4. **Phase 5 / desktop programme** — only after exit ARB APPROVE; close feasibility B2–B6/B11/F4/F5 before claiming local-first done.  
+2. **Phase 4 SIL exit ARB** — ✅ **SIGNED B** — [sil-phase4-exit-arb-2026-08-02](sil-phase4-exit-arb-2026-08-02.md); carry-forward [sil-phase5-entry-conditions-2026-08-02](sil-phase5-entry-conditions-2026-08-02.md).  
+3. **Phase 5** — follow [spark-future-roadmap-2026-08-02](../implementation/spark-future-roadmap-2026-08-02.md); start **P5-M1** per [spark-phase5-agent-brief](../implementation/spark-phase5-agent-brief.md).  
+4. **M0-b** — run when DGX Spark hardware exists, or keep [HARDWARE-BLOCKED](../implementation/spark-m0b-hardware-blocked-2026-08-02.md).  
+5. **Phase 6 Desktop Stages 0–12** — after / parallel with P5 store work (see roadmap §3).  
 
 ---
 
@@ -269,6 +273,6 @@ last_updated: 2026-08-02
 | Foundation | `docs/architecture/spark-stateless-compute.md`, `spark-gpu-os.md`, `desktop-runtime.md` |
 | Pre-build | `spark-architecture-review-2026-07-25.md`, `spark-desktop-review-board-2026-07-26.md`, `implementation-feasibility-review-2026-07-26.md`, `spark-architecture-revision-2026-07-27.md` |
 | Runtime done | `docs/implementation/spark-runtime-phase1.md` … `spark-phase3-progress.md`, `spark-phase3-oad-closure-2026-08-02.md` |
-| SIL left | `docs/implementation/spark-phase4-*.md`, `docs/architecture/sil-*.md` |
+| SIL / Phase 5+ | `docs/implementation/spark-phase4-*.md` (as-built), `spark-phase5-*.md`, `spark-future-roadmap-2026-08-02.md`, `docs/architecture/sil-*.md` |
 
-**Bottom line:** Spark **compute runtime through Phase 3 + OADs is done**. SIL Phase 4 is **source-complete + hermetic + H200-proved**, awaiting **exit ARB signature**. Remaining: **founder ARB**, **M0-b (hardware)**, **Phase 5 / local-first desktop**.
+**Bottom line:** Spark **Phases 1–3 done**. SIL **Phase 4 ARB-B closed**. Forward plan: **[spark-future-roadmap-2026-08-02](../implementation/spark-future-roadmap-2026-08-02.md)** (Phase 5 → Phase 6 Desktop → parallel M0-b / platform / Factory).

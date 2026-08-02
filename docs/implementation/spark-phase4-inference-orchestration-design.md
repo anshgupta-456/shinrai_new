@@ -1,20 +1,27 @@
 ---
 title: Phase 4 — Inference & Orchestration System (design)
-description: Architecture and implementation plan for the Shinrai Intelligence Layer above Spark. Design only — no Spark modifications, no implementation code.
+description: Architecture and implementation plan for the Shinrai Intelligence Layer above Spark. Design ratified as-built by Phase 4 exit ARB Decision B (2026-08-02).
 date: 2026-08-02
 last_updated: 2026-08-02
-status: proposed
+status: as-built
 ---
 
 # Phase 4 — Inference & Orchestration System
 
 | Field | Value |
 |---|---|
-| Status | **PROPOSED — for design review.** Not authoritative until ratified |
-| Scope | Design + milestone plan only. **No code. No Spark changes.** |
+| Status | **AS-BUILT — ratified by exit ARB Decision B** ([sil-phase4-exit-arb-2026-08-02](../architecture/sil-phase4-exit-arb-2026-08-02.md) §2) |
+| Scope | Historical design + as-built OADs. Implementation shipped in `shinrai-sil` 0.10.1 |
 | Inherits | Spark Phase 3 **complete** (S3-M1…S3-M12 hardware-validated on H200, 2026-08-02) |
-| Authority order | Architecture Revision > GPU OS > Stateless Compute > Phase 3 design/progress > Agents/Moat > this document |
+| Authority order | Exit ARB as-built OADs > Architecture Revision > GPU OS > Stateless > Phase 3 > this document (historical prose) |
 | Spark posture | **Black-box execution engine.** Consume public gateway only |
+| Build brief | **Waived / replaced** by exit ARB + [spark-phase4-progress](spark-phase4-progress.md) (Decision B) |
+
+!!! success "Supersession (2026-08-02)"
+    Pre-build status **PROPOSED** is historical. Programme closed under
+    [exit ARB Decision B](../architecture/sil-phase4-exit-arb-2026-08-02.md).
+    Forward work: [spark-future-roadmap-2026-08-02](spark-future-roadmap-2026-08-02.md).
+    Where historical prose conflicts with exit ARB §2 (e.g. OAD-P4-7 gRPC dual), **exit ARB wins**.
 
 !!! danger "Hard constraints (non-negotiable)"
     The inference layer **MUST NOT** modify Spark scheduler, residency, `ModelManager`,
@@ -1068,8 +1075,14 @@ Do **not** start free-form agent DAG synthesis before M9 baselines exist.
 
 ## 30. Stop condition
 
-This document is the Phase 4 **design deliverable**. It does not authorize
-implementation. Implementation begins only after ARB/founder ratification of
-§28.5–§28.6 and an explicit build brief.
+!!! success "Satisfied / waived (2026-08-02)"
+    Pre-build stop condition required ARB ratification of §28.5–§28.6 **and** an
+    explicit build brief. That gate was **closed** by
+    [exit ARB Decision B](../architecture/sil-phase4-exit-arb-2026-08-02.md) §2
+    (as-built OADs) + [spark-phase4-progress](spark-phase4-progress.md). A separate
+    Build Brief file was **not** published; exit ARB replaces it.
+    Forward work: [spark-future-roadmap-2026-08-02](spark-future-roadmap-2026-08-02.md).
 
-**No code. No Spark modifications. Design complete.**
+Historical text: This document was the Phase 4 **design deliverable**. It did not
+authorize implementation until ARB/founder ratification of §28.5–§28.6 and an
+explicit build brief. **Implementation later shipped and exit-ratified.**

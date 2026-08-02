@@ -62,15 +62,15 @@ Hermes chat path **unchanged**. Product OCR **unchanged**.
 3. **Bugs fixed** — SSE generate assumption; thin health; coarse errors  
 4. **Integration tests** — hermetic 10/10 passed  
 5. **Live Spark report** — blocked pending deploy  
-6. **Remaining blockers** — live URL + models + identity mapping; GBrain path still `:8220`  
+6. **Remaining blockers** — live URL + models + identity mapping; GBrain path still `:8220` — tracked in [spark-future-roadmap-2026-08-02](spark-future-roadmap-2026-08-02.md) §4 (platform live cutover)  
 7. **Embed adapter** — **sufficient** BE-side; do not modify Spark  
-8. **OCR** — optional only  
+8. **OCR** — optional only; policy aligns **P5-C4**  
 9. **Production readiness** — product plane ready; Spark plane client-ready, not live-proven here  
 
 ## Out of scope (stop line)
 
 - Meetings pipeline  
-- SIL DAG / recipes  
+- SIL DAG / recipes (see Phase 4/5 programmes)  
 - Hermes replacement  
 - Spark scheduler/residency/ABI changes  
 - MCP broker  

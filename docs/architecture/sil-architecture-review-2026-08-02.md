@@ -9,6 +9,12 @@ last_updated: 2026-08-02
 
 # SIL architecture review — production readiness gap analysis
 
+!!! success "Superseded as programme gate (2026-08-02)"
+    Pre-build gap analysis. Phase 4 later closed under
+    [exit ARB Decision B](sil-phase4-exit-arb-2026-08-02.md).
+    Residual themes → [spark-future-roadmap-2026-08-02](../implementation/spark-future-roadmap-2026-08-02.md).
+    Keep SIL-G-* IDs for history.
+
 !!! abstract "What this document is"
     A **gap analysis**, not a redesign and not a summary. It reviews the approved SIL
     architecture ([Phase 4 design](../implementation/spark-phase4-inference-orchestration-design.md)
