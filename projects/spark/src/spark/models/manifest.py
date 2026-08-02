@@ -26,6 +26,8 @@ every other tenant's work with it.
 
 from __future__ import annotations
 
+import logging
+from dataclasses import dataclass
 from enum import StrEnum
 from typing import Annotated, Any, Final, Literal, override
 
@@ -365,18 +367,19 @@ class Resources(_Section):
     field existed keeps its exact pricing."""
 
     kv_element_bytes: PositiveFloat | None = None
-    """Bytes per KV element, needed for the §8.3 geometry cross-check — Arch Rev §8.1 C1.
-    A rational rather than an integer because quantized KV packs sub-byte: q4_0 is 0.5625,
-    q8_0 with q4_0 averages 1.625 per element. Optional because the cross-check itself is
-    blocked on OAD-3, and requiring the field before its only consumer exists would refuse
-    every existing manifest.
+    """Bytes per KV element when K and V share one type — Arch Rev §8.1 C1 / OAD-3.
 
-    **§8.3 cross-check: NOT IMPLEMENTED — blocked on OAD-3.** As specified, the rule
-    ``n_kv_heads * head_dim * kv_element_bytes * 2 * global_layers`` ≟
-    ``kv_bytes_per_token`` would refuse the shipped, hardware-verified manifest (the
-    prediction is 8320 vs 13440 measured — a factor-of-1.615 discrepancy that has not
-    been explained). The cross-check must not be implemented until OAD-3 is formally
-    resolved. See spark-runtime-phase3-design.md Appendix E, OAD-3."""
+    A rational rather than an integer because quantized KV packs sub-byte (q8_0 = 17/16).
+    Optional: the geometry cross-check only runs when this field, or the ``kv_k`` /
+    ``kv_v`` pair below, is present together with ``iswa``. Prefer the pair when K and V
+    differ (production ``-ctk q8_0 -ctv q4_0``).
+    """
+
+    kv_k_element_bytes: PositiveFloat | None = None
+    """Bytes per K-cache element. Pair with ``kv_v_element_bytes`` for the two-type formula."""
+
+    kv_v_element_bytes: PositiveFloat | None = None
+    """Bytes per V-cache element. Pair with ``kv_k_element_bytes`` for the two-type formula."""
 
 
 class Policy(_Section):
@@ -569,6 +572,110 @@ class ModelManifest(_Section):
                 code=ManifestCode.INCONSISTENT,
                 path="policy.max_batch_width",
             )
+        _refuse_partial_kv_element_pair(self.resources)
+        check = geometry_cross_check(self.resources)
+        if check is not None and check.residual_ratio > GEOMETRY_RESIDUAL_WARN_THRESHOLD:
+            _log_geometry_residual(check)
+
+
+# --------------------------------------------------------------------------------------
+# OAD-3 — §8.3 geometry cross-check (warning only; never a refusal)
+# --------------------------------------------------------------------------------------
+
+GEOMETRY_RESIDUAL_WARN_THRESHOLD: Final[float] = 0.01
+"""Promote to a refusal only after the linear-term residual is explained (OAD-3)."""
+
+_LOG = logging.getLogger("spark.models.manifest")
+
+
+@dataclass(frozen=True, slots=True)
+class GeometryCrossCheck:
+    """Predicted vs declared ``kv_bytes_per_token`` under the OAD-3 formula."""
+
+    predicted_bytes_per_token: float
+    measured_bytes_per_token: int
+    residual_ratio: float
+    formula: Literal["two_type", "single_type"]
+
+
+def _refuse_partial_kv_element_pair(resources: Resources) -> None:
+    k = resources.kv_k_element_bytes
+    v = resources.kv_v_element_bytes
+    if (k is None) ^ (v is None):
+        raise _RefusalError(
+            "kv_k_element_bytes and kv_v_element_bytes must be set together "
+            "(two-type geometry) or both omitted",
+            code=ManifestCode.INCONSISTENT,
+            path="resources.kv_k_element_bytes",
+        )
+    if k is not None and v is not None and resources.kv_element_bytes is not None:
+        raise _RefusalError(
+            "declare either kv_element_bytes (matched K/V type) or the kv_k/kv_v pair, not both",
+            code=ManifestCode.INCONSISTENT,
+            path="resources.kv_element_bytes",
+        )
+
+
+def predicted_kv_bytes_per_token(
+    resources: Resources,
+) -> tuple[float, Literal["two_type", "single_type"]] | None:
+    """Recompute the linear KV coefficient from ISWA geometry + element sizes.
+
+    Two-type (preferred): ``global * n_kv * head_dim * (k + v)``.
+    Single-type fallback: ``global * n_kv * head_dim * 2 * kv_element_bytes``.
+    Returns ``None`` when inputs for a check are absent.
+    """
+    iswa = resources.iswa
+    if iswa is None:
+        return None
+    if resources.kv_k_element_bytes is not None and resources.kv_v_element_bytes is not None:
+        predicted = (
+            iswa.global_layers
+            * iswa.n_kv_heads
+            * iswa.head_dim
+            * (resources.kv_k_element_bytes + resources.kv_v_element_bytes)
+        )
+        return predicted, "two_type"
+    if resources.kv_element_bytes is not None:
+        predicted = (
+            iswa.global_layers
+            * iswa.n_kv_heads
+            * iswa.head_dim
+            * 2.0
+            * resources.kv_element_bytes
+        )
+        return predicted, "single_type"
+    return None
+
+
+def geometry_cross_check(resources: Resources) -> GeometryCrossCheck | None:
+    """Compare geometry prediction to the declared linear term. Never refuses."""
+    prediction = predicted_kv_bytes_per_token(resources)
+    if prediction is None:
+        return None
+    predicted, formula = prediction
+    measured = resources.kv_bytes_per_token
+    if measured <= 0:
+        return None
+    residual = abs(predicted - measured) / measured
+    return GeometryCrossCheck(
+        predicted_bytes_per_token=predicted,
+        measured_bytes_per_token=measured,
+        residual_ratio=residual,
+        formula=formula,
+    )
+
+
+def _log_geometry_residual(check: GeometryCrossCheck) -> None:
+    _LOG.warning(
+        "iswa geometry residual %.1f%% (formula=%s predicted=%.0f measured=%d); "
+        "OAD-3: warning only until the unmodelled KV allocation is explained — "
+        "then promote to refusal",
+        check.residual_ratio * 100.0,
+        check.formula,
+        check.predicted_bytes_per_token,
+        check.measured_bytes_per_token,
+    )
 
 
 def check_arch(

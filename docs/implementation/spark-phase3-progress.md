@@ -13,12 +13,18 @@ last_updated: 2026-08-02
 | Complete | **12 of 12** — S3-M1 … S3-M12 |
 | Hardware pending | **None** for Phase 3 proper |
 | Rescoped (closed) | S3-M11 — runtime auditor already existed; remaining work was sidecar + CI (see [§4](#4-corrections-to-the-design)) |
-| Tree state | **Phase 3 exit gate closed** — O2 metrics + OCR third kind; H200 **4/4** (2026-08-02) |
+| Tree state | **Phase 3 exit gate closed** — O2 metrics + OCR third kind; H200 **4/4** (2026-08-02). **OADs all ruled** ([closure](spark-phase3-oad-closure-2026-08-02.md)); OAD-3 warning check shipped |
 | Gates | See §1; S3-M12 = `scripts/ci_phase3_exit_gate.sh` |
+| Outside Phase 3 | **M0-b** still [HARDWARE-BLOCKED](spark-m0b-hardware-blocked-2026-08-02.md) (DGX / arm64 / `sm_121`) |
 
 !!! success "Phase 3 exit gate closed on hardware"
     S3-M12 GPU suite passed on the H200 (2026-08-02): OCR load / execute / reconcile, plus
     pinned-LLM + OCR residency / idle eviction / LLM hot-swap beside OCR.
+
+!!! success "Phase 3 paper leftovers closed 2026-08-02"
+    All Appendix D OADs ruled; Appendix E banners applied; OAD-3 Option B implemented as a
+    **warning-only** geometry cross-check (`kv_k`/`kv_v` on the shipped Gemma manifest).
+    Residual explanation (promotion to refusal) remains a measurement experiment, not a Phase 3 gate.
 
 ---
 

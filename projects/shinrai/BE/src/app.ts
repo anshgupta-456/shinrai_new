@@ -32,6 +32,7 @@ import { quotesRouter } from "./routes/quotes.ts";
 import { drawingsRouter } from "./routes/drawings.ts";
 import { pageAgentRouter } from "./routes/pageAgent.ts";
 import { PRODUCT_HEADER } from "./lib/product.ts";
+import { sparkHealthReport } from "./lib/sparkClient.ts";
 import { createRequire } from "node:module";
 
 // Dev accepts both localhost + 127.0.0.1 spellings; production sets CORS_ORIGIN.
@@ -80,14 +81,16 @@ export function buildApp(): express.Express {
     });
     app.use(express.json({ limit: "1mb" }));
 
-    // health — unauthenticated liveness probe.
-    app.get("/health", (_req, res) => {
+    // health — unauthenticated liveness (+ Spark plane report when configured).
+    app.get("/health", async (_req, res) => {
         res.setHeader("Cache-Control", "no-store");
+        const spark = await sparkHealthReport();
         res.json({
             service: "shinrai-core-be",
             version: VERSION,
             boot_marker: BOOT_MARKER,
             ...(process.env.SHINRAI_GIT_COMMIT ? { commit: process.env.SHINRAI_GIT_COMMIT } : {}),
+            spark,
         });
     });
 

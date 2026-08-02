@@ -543,6 +543,15 @@ graph LR
 
 ### 3.2 PagedAttention, block tables, and the allocator
 
+!!! danger "Superseded for the selected engine (OAD-2, 2026-08-02)"
+    This section describes **PagedAttention / block tables** as if they were the serving
+    allocator. The Phase 0 engine decision selected **llama.cpp**, which has **no paged KV**.
+    The live runtime uses a **slot model** — see
+    [Phase 2 Baseline §1](spark-phase2-baseline-2026-07-29.md).
+    **Do not implement this section as written.** Ownership, scheduler, multi-tenancy, MCP and
+    retrieval sections elsewhere in this document remain authoritative and engine-independent.
+    Ruling: [OAD closure](../implementation/spark-phase3-oad-closure-2026-08-02.md).
+
 **The problem vLLM solved.** Naive serving allocates a contiguous buffer per sequence sized to the
 *maximum* possible length. A user who might reach 200k gets 9.6 GB reserved even while their
 conversation is 500 tokens long. Across users this wastes 60–80 % of KV memory to internal
@@ -981,6 +990,12 @@ candidate, compare against your recorded eval baselines, promote or discard.
 ---
 
 ## 5. Continuous batching, prefill and decode
+
+!!! danger "Superseded for the selected engine (OAD-2, 2026-08-02)"
+    Continuous batching / CUDA-graph assumptions below were written for a paged-KV engine.
+    Under **llama.cpp**, batching and graph capture are **engine-owned**; Spark admits and
+    schedules at **slot** granularity. See [Phase 2 Baseline §1](spark-phase2-baseline-2026-07-29.md).
+    Do not treat §5 as an implementation brief for the current runtime.
 
 ### 5.1 The two phases have opposite characteristics
 
@@ -2068,6 +2083,12 @@ aggregate metrics and obvious in a timeline.
 
 ## 20. Build sequence
 
+!!! note "Sequencing ownership (OAD-1, 2026-08-02)"
+    This §20 table is a **historical roadmap**, superseded **for sequencing only** by the
+    runtime Phase 0/1/2/3 designs (`S3-M*` identifiers). GPU OS content that is
+    engine-independent (ownership, multi-tenancy, MCP, retrieval) remains authoritative.
+    See [OAD closure](../implementation/spark-phase3-oad-closure-2026-08-02.md).
+
 Ordered so each phase is independently shippable and reversible, and so the highest-risk unknown —
 arm64 porting — is proven before anything depends on it.
 
@@ -2084,7 +2105,12 @@ arm64 porting — is proven before anything depends on it.
 | **P8** | Split GBrain: local index, remote embed/rerank | Recall@5 within noise of 90.3 % |
 | **P9** | MCP broker + remote MCP plane | Remote tool cannot reach user data — proven by test |
 | **P10** | Retrieval quality services, one at a time | Answer accuracy materially above 31.3 % |
-| **P11** | Zero-Persistence Auditor in CI; privacy metrics | `disk_writes_outside_tmpfs_total` == 0 under full eval load |
+| **P11** | Zero-Persistence Auditor in CI; privacy metrics | Spark gate: `privacy_writable_persistent_mounts` == 0 (not the refused `disk_writes_outside_tmpfs_total` name — S3-M11 / E-12) |
+
+!!! danger "P2 is unbuildable as written (OAD-2)"
+    **P2** requires paged allocation the selected engine does not have. Treat P2's exit gate as
+    **superseded** by the Phase 2 slot-model baseline. P0 remains open until DGX Spark hardware
+    evidence exists ([M0-b HARDWARE-BLOCKED](../implementation/spark-m0b-hardware-blocked-2026-08-02.md)).
 
 !!! warning "Do P0 first and do not skip it"
     Every estimate in this document assumes the arm64 + Blackwell port succeeds. That is the

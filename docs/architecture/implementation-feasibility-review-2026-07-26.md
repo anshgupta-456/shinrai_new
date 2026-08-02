@@ -290,6 +290,11 @@ where it is appropriate. **This is a change to one deployment topology, not to t
 
 ### B7 — vLLM `sleep_mode` does not work on unified memory
 
+!!! note "Moot under the selected engine (OAD-2, 2026-08-02)"
+    Engine selection chose **llama.cpp**, not vLLM. Sleep-mode planning is **moot**. Capacity
+    planning must not assume vLLM sleep. See
+    [OAD closure](../implementation/spark-phase3-oad-closure-2026-08-02.md).
+
 **Severity: blocker (invalidates a proposed fix).** The multi-engine memory problem is offered a
 resolution via vLLM's sleep mode, which offloads a sleeping engine's weights to CPU memory.
 
@@ -309,6 +314,10 @@ document: **every optimisation phrased as "move it to CPU memory" is a no-op on 
 for others.
 
 ### B8 — Model unload does not return memory to the pool
+
+!!! note "Satisfied by process-granularity residency (OAD-2 / Phase 2)"
+    The runtime unloads by **terminating the runner process**, not by freeing tensors inside a
+    long-lived engine. With the single-LLM topology this is nearly moot for the pinned genius.
 
 **Severity: blocker.** Already recorded as [`ML-1`](spark-desktop-review-board-2026-07-26.md#ml-1).
 Restating because it interacts with [B1](#b1-the-gpu-resource-manager-cannot-own-memory-it-does-not-allocate):
