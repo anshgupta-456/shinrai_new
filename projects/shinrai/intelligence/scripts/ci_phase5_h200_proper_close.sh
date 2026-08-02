@@ -28,6 +28,8 @@ SPARK_ROOT="$(cd "$SPARK_ROOT" && pwd)"
 EVIDENCE="${SIL_PHASE5_LIVE_EVIDENCE_PATH:-/tmp/p5-live-proper.json}"
 ADMIN="${SPARK_ADMIN_URL:-http://127.0.0.1:8900}"
 GATEWAY="${SIL_SPARK_BASE_URL:-http://127.0.0.1:8900}"
+# Keep a dated copy so a later re-smoke cannot silently erase a green close.
+EVIDENCE_BAK="${EVIDENCE}.ok"
 
 die() {
   echo "ci_phase5_h200_proper_close FAIL: $*" >&2
@@ -219,6 +221,8 @@ $SIL_PY scripts/ci_phase5_live_smoke.py --out "$EVIDENCE" --require --json | tee
 SMOKE_RC=${PIPESTATUS[0]}
 set -e
 [[ "$SMOKE_RC" -eq 0 ]] || die "live smoke --require failed rc=$SMOKE_RC (see $EVIDENCE)"
+cp -f "$EVIDENCE" "$EVIDENCE_BAK"
+echo "  evidence saved: $EVIDENCE (+ bak $EVIDENCE_BAK)"
 
 # If OCR URL set, require C3 in the evidence JSON.
 if [[ -n "${SIL_PRODUCT_OCR_URL:-}" ]]; then

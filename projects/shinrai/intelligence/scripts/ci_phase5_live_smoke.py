@@ -73,33 +73,47 @@ def _meta(alias: str) -> SparkRequestMeta:
     )
 
 
-def probe_genius(client: SparkClient, *, min_chars: int) -> dict[str, Any]:
-    token = uuid.uuid4().hex[:8]
-    prompt = (
-        f"Reply with exactly one short English sentence that includes the "
-        f"code {token} and confirms you are the product genius model."
-    )
-    try:
-        result = client.generate(prompt, _meta("genius"), max_tokens=128)
-    except (SparkError, Exception) as exc:
-        return {
-            "ok": False,
-            "error": str(exc),
-            "text_len": 0,
-            "looks_like_null_probe": False,
-            "transport_error": True,
-        }
-    text = result.text or ""
-    nullish = _looks_like_null_probe(text, min_chars=min_chars)
-    ok = (token in text) and not nullish and len(text.strip()) >= min_chars
-    return {
-        "ok": ok,
-        "text_len": len(text),
-        "contains_challenge_token": token in text,
-        "looks_like_null_probe": nullish,
-        "model_alias": result.model_alias,
-        "request_id": result.request_id,
+def probe_genius(client: SparkClient, *, min_chars: int, attempts: int = 2) -> dict[str, Any]:
+    """Challenge-token generate. Retry once — Gemma sometimes answers without the code."""
+    last: dict[str, Any] = {
+        "ok": False,
+        "text_len": 0,
+        "looks_like_null_probe": False,
+        "transport_error": False,
     }
+    for attempt in range(max(1, attempts)):
+        token = uuid.uuid4().hex[:8]
+        prompt = (
+            f"Reply with exactly one short English sentence that includes the "
+            f"code {token} and confirms you are the product genius model. "
+            f"The code {token} must appear verbatim."
+        )
+        try:
+            result = client.generate(prompt, _meta("genius"), max_tokens=128)
+        except (SparkError, Exception) as exc:
+            return {
+                "ok": False,
+                "error": str(exc),
+                "text_len": 0,
+                "looks_like_null_probe": False,
+                "transport_error": True,
+                "attempt": attempt + 1,
+            }
+        text = result.text or ""
+        nullish = _looks_like_null_probe(text, min_chars=min_chars)
+        ok = (token in text) and not nullish and len(text.strip()) >= min_chars
+        last = {
+            "ok": ok,
+            "text_len": len(text),
+            "contains_challenge_token": token in text,
+            "looks_like_null_probe": nullish,
+            "model_alias": result.model_alias,
+            "request_id": result.request_id,
+            "attempt": attempt + 1,
+        }
+        if ok:
+            return last
+    return last
 
 
 def probe_embed_rerank(client: SparkClient) -> dict[str, Any]:
