@@ -47,6 +47,7 @@ from spark.common.context import Deadline, RequestContext
 from spark.common.ids import ModelAlias, ModelDigest, SessionId
 from spark.common.result import unwrap
 from spark.common.units import Bytes, Millis, Tokens, gib
+from spark.interfaces.model_manager import ResidencyState
 from spark.interfaces.runner import (
     ABI_VERSION,
     Chunk,
@@ -68,7 +69,6 @@ from spark.models.manager import ManagerPolicy, ModelManager
 from spark.models.manifest import RunnerKind
 from spark.models.registry import FilesystemPluginSource, PluginRegistry, compute_digest
 from spark.models.residency import ResidencyMachine
-from spark.interfaces.model_manager import ResidencyState
 from spark.observability.metrics import NullMetricsSink
 from spark.plugins.args import resolve_engine_argv
 
@@ -133,8 +133,11 @@ def _rerank_server() -> str:
     return _server()
 
 
-def _stage_pair(tmp_path: Path, raw: bytes) -> tuple[ModelDigest, ModelDigest]:
+def _stage_pair(
+    tmp_path: Path, raw: bytes, signer: Signer
+) -> tuple[ModelDigest, ModelDigest]:
     # Two digests, same weights contract: only the metadata name differs.
+    # enable() refuses unsigned catalog entries even when the registry admits them.
     if b"name: gemma-4-26b-a4b-qat" in raw:
         raw2 = raw.replace(b"name: gemma-4-26b-a4b-qat", b"name: gemma-4-26b-a4b-qat-b", 1)
     elif b"name: shinrai-embed" in raw:
@@ -147,10 +150,12 @@ def _stage_pair(tmp_path: Path, raw: bytes) -> tuple[ModelDigest, ModelDigest]:
     dir1 = tmp_path / "model1"
     dir1.mkdir(parents=True)
     (dir1 / "model.yaml").write_bytes(raw)
+    (dir1 / "model.yaml.minisig").write_bytes(signer.sign(raw))
 
     dir2 = tmp_path / "model2"
     dir2.mkdir(parents=True)
     (dir2 / "model.yaml").write_bytes(raw2)
+    (dir2 / "model.yaml.minisig").write_bytes(signer.sign(raw2))
 
     return compute_digest(raw), compute_digest(raw2)
 
@@ -195,11 +200,11 @@ async def test_hot_swap_under_live_traffic(tmp_path: Path, kind: str) -> None:  
         runner_kind = RunnerKind.RERANK
         port_base = int(os.environ.get(RERANK_PORT_ENV, _DEFAULT_RERANK_PORT))
 
-    digest1, digest2 = _stage_pair(tmp_path, raw)
-
     signer = Signer.generate()
+    digest1, digest2 = _stage_pair(tmp_path, raw, signer)
+
     registry = PluginRegistry(
-        FilesystemPluginSource(tmp_path), signer.verifier(), metrics, require_signatures=False
+        FilesystemPluginSource(tmp_path), signer.verifier(), metrics, require_signatures=True
     )
     await registry.scan()
 
