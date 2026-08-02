@@ -26,7 +26,6 @@ every other tenant's work with it.
 
 from __future__ import annotations
 
-import logging
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import Annotated, Any, Final, Literal, override
@@ -38,6 +37,7 @@ from yaml import YAMLError
 from spark.common.ids import ModelDigest
 from spark.common.result import Err, Ok, Outcome
 from spark.common.units import Bytes, Tokens
+from spark.observability.logging import get_logger
 from spark.interfaces.plugin import ManifestError
 from spark.interfaces.runner import ABI_VERSION, DeclaredCapabilities, Feature, Modality
 from spark.memory.cost import CostModelKind
@@ -585,7 +585,7 @@ class ModelManifest(_Section):
 GEOMETRY_RESIDUAL_WARN_THRESHOLD: Final[float] = 0.01
 """Promote to a refusal only after the linear-term residual is explained (OAD-3)."""
 
-_LOG = logging.getLogger("spark.models.manifest")
+_LOG = get_logger("spark.models.manifest")
 
 
 @dataclass(frozen=True, slots=True)
@@ -668,13 +668,15 @@ def geometry_cross_check(resources: Resources) -> GeometryCrossCheck | None:
 
 def _log_geometry_residual(check: GeometryCrossCheck) -> None:
     _LOG.warning(
-        "iswa geometry residual %.1f%% (formula=%s predicted=%.0f measured=%d); "
-        "OAD-3: warning only until the unmodelled KV allocation is explained — "
-        "then promote to refusal",
-        check.residual_ratio * 100.0,
-        check.formula,
-        check.predicted_bytes_per_token,
-        check.measured_bytes_per_token,
+        "iswa_geometry_residual",
+        residual_pct=round(check.residual_ratio * 100.0, 1),
+        formula=check.formula,
+        predicted=check.predicted_bytes_per_token,
+        measured=check.measured_bytes_per_token,
+        note=(
+            "OAD-3: warning only until the unmodelled KV allocation is explained — "
+            "then promote to refusal"
+        ),
     )
 
 

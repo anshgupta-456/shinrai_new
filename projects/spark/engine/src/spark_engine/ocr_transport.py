@@ -3,7 +3,7 @@
 S3-M12's architectural proof. Named for the **capability**, not a product OCR engine.
 
 The H200 gate co-resides OCR beside a pinned 26B LLM, so the staged artefact is a small
-encoder (e.g. bge-m3). Encoders abort when launched as a completions server (exit -6 /
+text encoder. Encoders abort when launched as a completions server (exit -6 /
 SIGABRT). The transport therefore boots the OpenAI-compatible ``/v1/embeddings`` surface —
 the same process family S3-M7 already validated — and projects the forward-pass result into
 a deterministic text ``Chunk`` for ``ExecuteKind.OCR``. Product vision OCR remains out of scope.
