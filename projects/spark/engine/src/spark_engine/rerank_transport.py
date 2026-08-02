@@ -163,8 +163,10 @@ class SubprocessRerankTransport:
             raise TransportError("rerank() before a successful start()")
 
         try:
+            # llama.cpp Jina/OpenAI-compatible contract uses ``documents`` (DESIGN-V2 G4).
+            # ``texts`` is a TEI alias some builds accept; ``documents`` is the common path.
             response = await self._client.post(
-                _RERANK_PATH, json={"query": query, "texts": list(passages)}
+                _RERANK_PATH, json={"query": query, "documents": list(passages)}
             )
         except httpx.HTTPError as exc:
             raise TransportError(f"rerank request failed: {exc}") from exc

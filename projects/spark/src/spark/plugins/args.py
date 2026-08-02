@@ -175,13 +175,15 @@ def resolve_engine_argv(
         )
 
     if kind is RunnerKind.RERANK:
-        # Jina/Cohere-compatible `/v1/rerank`. Flag spelling is `--rerank` on the builds this
-        # project runs (DESIGN-V2-SYNTHESIS); the transport posts to `/v1/rerank` regardless.
+        # Jina/Cohere-compatible `/v1/rerank`. Current llama.cpp spelling is ``--reranking``
+        # (``--rerank`` is not accepted on every build and leaves a chat server that never
+        # answers `/v1/rerank`, which presents as a readiness timeout). ``--reranking`` also
+        # implies the embedding+rank-pooling setup the classifier head needs.
         return (
             "llama-server",
             "-m",
             model_path,
-            "--rerank",
+            "--reranking",
             "--host",
             host,
             "--port",

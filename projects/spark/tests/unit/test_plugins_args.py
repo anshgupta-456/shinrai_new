@@ -142,14 +142,14 @@ def test_an_embeddings_kind_requests_pooling_cls() -> None:
     assert pairs(argv)["--pooling"] == "cls"
 
 
-def test_a_rerank_kind_requests_the_rerank_flag() -> None:
+def test_a_rerank_kind_requests_the_reranking_flag() -> None:
     argv = resolve_engine_argv(
         RunnerKind.RERANK,
         "/models/rerank.gguf",
         max_context_per_session=CONTEXT,
         max_concurrent_sequences=SEQUENCES,
     )
-    assert "--rerank" in argv
+    assert "--reranking" in argv
 
 
 @pytest.mark.parametrize(

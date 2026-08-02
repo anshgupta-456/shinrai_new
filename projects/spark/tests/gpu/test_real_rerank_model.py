@@ -127,7 +127,7 @@ def _runner(gguf: Path) -> tuple[RerankRunner, SubprocessRerankTransport, LoadPr
             _server(),
             "-m",
             str(gguf),
-            "--rerank",
+            "--reranking",
             "--host",
             "127.0.0.1",
             "--port",
