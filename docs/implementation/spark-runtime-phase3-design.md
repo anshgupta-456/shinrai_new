@@ -863,15 +863,14 @@ graph LR
 | **Recommendation** | Ratify into §8.1 as a fifth approved additive field |
 | **Documents needing review** | Arch Rev §8.1, §8.2 |
 
-### OAD-6 — Which kind goes first
+### OAD-6 — Which kind goes first — **RESOLVED (S3-M12)**
 
 | | |
 |---|---|
 | **Conflicting documents** | None — an unmade decision, not a conflict |
 | **Positions** | `EMBED`, `RERANK`, `TRANSCRIBE` and `OCR` are all unclaimed. Embedding and rerank already run on the workstation and are the cheapest to host; OCR is the most valuable to Phase 4 and the hardest |
 | **Affected implementation** | S3-M7, S3-M8, and S3-M12's gate, which must use a kind **neither** used |
-| **Consequences** | None architecturally — the design is identical for any choice. **Deciding early costs nothing, which is the point** |
-| **Recommendation** | Embedding first (S3-M7), rerank second (S3-M8), leaving `TRANSCRIBE` or `OCR` for the gate |
+| **Ruling (2026-08-02)** | Embedding first (S3-M7), rerank second (S3-M8), **OCR** for the S3-M12 gate. OCR returns text via `execute` → `Chunk` — **no ABI bump**. Product OCR pipelines remain out of scope |
 | **Documents needing review** | None |
 
 ### OAD-7 — `cost_model` is not an approved manifest field

@@ -127,6 +127,15 @@ class RunnerKind(StrEnum):
     "something this project has never seen", and a reranking server is something this project now
     knows exactly how to drive."""
 
+    OCR = "ocr"
+    """An OCR-shaped text extraction runner — S3-M12's third kind (architectural proof).
+
+    A **vocabulary extension, not a new field**, on the same footing as ``EMBEDDINGS`` and
+    ``RERANK``. ``ExecuteKind.OCR`` returns text, so it reuses ``ModelRunner.execute`` →
+    ``Chunk`` and does **not** bump the ABI. Named for the capability rather than a product OCR
+    engine: the gate proves discovery, admission, residency and hot-swap, not layout pipelines.
+    """
+
     CTRANSLATE2 = "ctranslate2"
     PYTORCH = "pytorch"
     ONNX = "onnx"

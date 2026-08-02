@@ -80,3 +80,16 @@ class RerankResponse(BaseModel):
     request_id: str
     results: list[RerankResultItem]
     tokens: int
+
+
+class OcrResponse(BaseModel):
+    """Extracted text, whole.
+
+    Aggregated from ``Chunk``s rather than SSE: S3-M12 is an architectural proof of the kind,
+    not a product document viewer that needs incremental display.
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    request_id: str
+    text: str
+    tokens: int

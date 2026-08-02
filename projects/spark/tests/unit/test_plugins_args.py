@@ -152,6 +152,20 @@ def test_a_rerank_kind_requests_the_reranking_flag() -> None:
     assert "--reranking" in argv
 
 
+def test_an_ocr_kind_launches_a_completion_server_without_embedding_or_rerank_flags() -> None:
+    """S3-M12: OCR is a third runner kind, not embed/rerank with a different name."""
+    argv = resolve_engine_argv(
+        RunnerKind.OCR,
+        "/models/ocr.gguf",
+        max_context_per_session=CONTEXT,
+        max_concurrent_sequences=SEQUENCES,
+    )
+    assert pairs(argv)["-m"] == "/models/ocr.gguf"
+    assert "--embedding" not in argv
+    assert "--reranking" not in argv
+    assert pairs(argv)["--host"] == "127.0.0.1"
+
+
 @pytest.mark.parametrize(
     "kind",
     [RunnerKind.CTRANSLATE2, RunnerKind.PYTORCH, RunnerKind.ONNX, RunnerKind.CUSTOM],

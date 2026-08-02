@@ -71,7 +71,12 @@ from spark.models.residency import (
 )
 from spark.models.residency_policy import ResidencyPolicy, is_llm_resident
 from spark.observability.logging import get_logger
-from spark.observability.metrics import metric_name
+from spark.observability.metrics import (
+    O2_KV_OCCUPANCY_AT_LOAD_SUFFIX,
+    O2_LOAD_SECONDS_SUFFIX,
+    O2_WEIGHT_BYTES_SUFFIX,
+    metric_name,
+)
 from spark.plugins.args import resolve_engine_argv
 
 COMPONENT: Final = "models.manager"
@@ -86,7 +91,9 @@ clean refusal. The np≥4 figure stays in the measurement reconstruction tests; 
 the reservation floor."""
 
 ENABLES: Final = metric_name("plugins", "enables_total")
-LOAD_SECONDS: Final = metric_name("plugins", "load_seconds")
+LOAD_SECONDS: Final = metric_name("plugins", O2_LOAD_SECONDS_SUFFIX)
+WEIGHT_BYTES: Final = metric_name("plugins", O2_WEIGHT_BYTES_SUFFIX)
+KV_OCCUPANCY_AT_LOAD: Final = metric_name("plugins", O2_KV_OCCUPANCY_AT_LOAD_SUFFIX)
 DRAINS: Final = metric_name("plugins", "drains_total")
 
 _LOAD_BUCKETS: Final = (1.0, 5.0, 15.0, 30.0, 60.0, 120.0, 300.0)
@@ -752,9 +759,7 @@ class ModelManager:
             )
             return self._refuse(digest, EnableFailure.LOAD_FAILED, loaded.error.code)
 
-        self._metrics.histogram(LOAD_SECONDS, {}, _LOAD_BUCKETS).observe(
-            (self._clock.now_ns() - started_ns) / 1e9
-        )
+        self._emit_o2_load(digest, loaded.value, (self._clock.now_ns() - started_ns) / 1e9)
         return Ok((runner, loaded.value))
 
     async def _publish(
@@ -858,6 +863,33 @@ class ModelManager:
             code=code,
         )
         return Err(EnableError(failure=failure, code=code))
+
+    def _emit_o2_load(self, digest: ModelDigest, loaded: LoadResult, load_seconds: float) -> None:
+        """Arch Rev O2: load duration, weight bytes by digest, KV occupancy at load time.
+
+        Generic for every kind — the third kind's gate must not teach the manager about OCR.
+        ``digest`` is the residency label (not forbidden ``model_digest``). KV occupancy is
+        read only through the budget's optional ``snapshot`` observability surface; absence of
+        that method (a Protocol-only fake) reports zero rather than inventing a second ledger.
+        """
+        labels = {"digest": str(digest)}
+        self._metrics.histogram(LOAD_SECONDS, labels, _LOAD_BUCKETS).observe(load_seconds)
+        self._metrics.gauge(WEIGHT_BYTES, labels).set(int(loaded.actual_bytes))
+        self._metrics.gauge(KV_OCCUPANCY_AT_LOAD, labels).set(self._kv_occupancy_bytes())
+
+    def _kv_occupancy_bytes(self) -> float:
+        snap_fn = getattr(self._memory, "snapshot", None)
+        if not callable(snap_fn):
+            return 0.0
+        snap = snap_fn()
+        pools = getattr(snap, "pools", None)
+        if not isinstance(pools, dict):
+            return 0.0
+        usage = pools.get(PoolId.KV)
+        if usage is None:
+            return 0.0
+        outstanding = getattr(usage, "outstanding", 0)
+        return float(int(outstanding))
 
 
 _WEIGHTS_TENANT: Final = TenantId("spark.system")

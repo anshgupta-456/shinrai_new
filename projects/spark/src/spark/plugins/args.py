@@ -196,6 +196,32 @@ def resolve_engine_argv(
             str(max_concurrent_sequences),
         )
 
+    if kind is RunnerKind.OCR:
+        # OCR-shaped text extraction over an OpenAI-compatible completions surface.
+        # Architectural proof only: no product vision OCR flags. The transport owns the
+        # OCR prompt framing; the engine is a ordinary completion server with measurable weights.
+        return (
+            "llama-server",
+            "-m",
+            model_path,
+            "--host",
+            host,
+            "--port",
+            str(port),
+            "-ngl",
+            _ALL_LAYERS,
+            "-c",
+            str(max_context_per_session * max_concurrent_sequences),
+            "-np",
+            str(max_concurrent_sequences),
+            "-ctk",
+            "q8_0",
+            "-ctv",
+            "q4_0",
+            "-fa",
+            "on",
+        )
+
     # CTRANSLATE2, PYTORCH, ONNX and CUSTOM are declarable in a manifest but have no resolver.
     # Refused here, before any byte is reserved, rather than handed to a subprocess as a
     # half-formed command line.

@@ -150,6 +150,20 @@ class RerankDispatcher:
         yield await runner.rerank(req, ctx)
 
 
+class OcrDispatcher:
+    """``ExecuteKind.OCR`` → :meth:`ModelRunner.execute`.
+
+    OCR returns text, so it reuses the generative ABI surface rather than adding a fourth method.
+    That is the S3-M12 proof: a text-returning kind is a registration entry, not an ABI bump.
+    Structurally identical to :class:`GenerateDispatcher` on purpose — the kind is what differs.
+    """
+
+    def dispatch(
+        self, runner: ModelRunner, req: ExecuteRequest, ctx: RequestContext
+    ) -> AsyncIterator[ExecutionResult]:
+        return runner.execute(req, ctx)
+
+
 class DispatchRegistry:
     """The table the scheduler looks in. Injected, never imported by the loop.
 
@@ -196,6 +210,7 @@ def default_registry() -> DispatchRegistry:
             ExecuteKind.GENERATE: GenerateDispatcher(),
             ExecuteKind.EMBED: EmbedDispatcher(),
             ExecuteKind.RERANK: RerankDispatcher(),
+            ExecuteKind.OCR: OcrDispatcher(),
         }
     )
 
@@ -206,6 +221,7 @@ __all__ = [
     "EmbedDispatcher",
     "ExecutionResult",
     "GenerateDispatcher",
+    "OcrDispatcher",
     "RerankDispatcher",
     "default_registry",
 ]

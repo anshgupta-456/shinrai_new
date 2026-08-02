@@ -97,6 +97,17 @@ GPU_DECODE_BUCKETS: Final[Buckets] = (
 )
 """Decode steps are fast. A 100ms step is already degrading interactive feel."""
 
+# --- O2 Load / residency observability (S3-M12) -----------------------------------------
+#
+# Arch Rev §3.6 O2: model load duration, weight bytes by digest, KV pool occupancy at load.
+# Names are constructed via :func:`metric_name` at the emit site (``models.manager``); the
+# suffixes below are the contract. Label with ``digest`` (residency already does) — never
+# ``model_digest``, which is forbidden as a high-cardinality identity key.
+
+O2_LOAD_SECONDS_SUFFIX: Final = "load_seconds"
+O2_WEIGHT_BYTES_SUFFIX: Final = "weight_bytes"
+O2_KV_OCCUPANCY_AT_LOAD_SUFFIX: Final = "kv_pool_occupancy_at_load_bytes"
+
 
 def metric_name(family: str, suffix: str) -> MetricName:
     """``spark_{family}_{suffix}``, with the family checked against the declared set.

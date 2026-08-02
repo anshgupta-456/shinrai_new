@@ -255,3 +255,63 @@ embedding.
 
 def rerank_bytes() -> bytes:
     return RERANK_MANIFEST.encode("utf-8")
+
+
+OCR_MANIFEST = """
+apiVersion: shinrai.model/v1
+kind: ModelPlugin
+
+metadata:
+  name: shinrai-ocr-probe
+  version: "2026.08.02"
+  license: apache-2.0
+  producer: SHRISTYVERSE G.K (JAPAN)
+
+runtime:
+  runner: ocr
+  runner_image: registry.shristyverse.internal/spark/ocr-runner:1.0.0
+  min_abi: 1
+  arch: [arm64, amd64]
+  compute: [sm_90, sm_121]
+
+capabilities:
+  modalities: [text, vision]
+  features: [streaming]
+  languages: [ja, en]
+  max_context: 8192
+  supports_chunked_prefill: false
+
+resources:
+  quantization: q4_0
+  weight_bytes: 1157671200
+  kv_bytes_per_token: 512
+  kv_seq_const_bytes: 33554432
+  attention: full
+  cost_model: batch_working_set
+  activation_high_water_bytes: 536870912
+
+policy:
+  tier: warm
+  residency_class: auxiliary
+  idle_timeout_s: 2
+  max_concurrent_sequences: 2
+  max_context_per_session: 4096
+
+health:
+  readiness_probe: embed_one_input
+  warmup_prompts: 1
+  slo_p95_first_token_ms: 500
+
+privacy:
+  stateless: true
+"""
+"""S3-M12's third kind — OCR as an architectural proof, not a product OCR model.
+
+``idle_timeout_s: 2`` is short so the exit gate can observe idle eviction without waiting
+minutes. ``weight_bytes`` is a placeholder of the same size class as the embedding fixture;
+patch against the staged GGUF on the H200 before a real reconcile (5 % bar).
+"""
+
+
+def ocr_bytes() -> bytes:
+    return OCR_MANIFEST.encode("utf-8")

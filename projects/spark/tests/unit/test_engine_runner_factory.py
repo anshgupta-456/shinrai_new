@@ -21,6 +21,7 @@ from typing import Final
 import pytest
 from spark_engine.bootstrap import _build_runner
 from spark_engine.ipc.server import _load_profile
+from spark_engine.ocr import OcrRunner
 from spark_engine.openai_compat import OpenAICompatRunner
 
 from spark.common.clock import SystemClock
@@ -58,6 +59,20 @@ async def test_the_factory_builds_a_runner_from_the_load_frame_alone() -> None:
     runner = _build_runner(SystemClock())(_profile())
 
     assert isinstance(runner, OpenAICompatRunner)
+
+
+async def test_the_factory_builds_an_ocr_runner_from_runner_kind_alone() -> None:
+    """S3-M12: a third kind is a dict entry, not a special case in the factory."""
+    runner = _build_runner(SystemClock())(
+        _profile(
+            runner_kind="ocr",
+            modalities=(Modality.TEXT, Modality.VISION),
+            engine_args=("llama-server", "-m", "/models/ocr.gguf"),
+        )
+    )
+    assert isinstance(runner, OcrRunner)
+    described = await runner.describe()
+    assert described.runner_kind == "ocr"
 
 
 async def test_the_description_is_the_manifests_and_not_the_engines_opinion() -> None:

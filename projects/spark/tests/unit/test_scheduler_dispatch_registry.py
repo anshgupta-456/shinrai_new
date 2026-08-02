@@ -10,6 +10,7 @@ from spark.scheduler.dispatch_registry import (
     DispatchRegistry,
     EmbedDispatcher,
     GenerateDispatcher,
+    OcrDispatcher,
     default_registry,
 )
 
@@ -21,6 +22,18 @@ async def test_each_kind_resolves_to_the_dispatcher_that_uses_its_abi_method() -
 
     assert isinstance(registry.resolve(ExecuteKind.GENERATE), GenerateDispatcher)
     assert isinstance(registry.resolve(ExecuteKind.EMBED), EmbedDispatcher)
+    assert isinstance(registry.resolve(ExecuteKind.OCR), OcrDispatcher)
+
+
+async def test_the_ocr_dispatcher_reaches_for_execute() -> None:
+    """S3-M12: text-returning kinds reuse execute — no ABI method, just a registration."""
+    runner = _Runner("ocr-chunk")
+
+    stream = OcrDispatcher().dispatch(runner, None, None)  # type: ignore[arg-type]
+    collected = [item async for item in stream]
+
+    assert runner.calls == ["execute"]
+    assert collected == ["ocr-chunk"]  # type: ignore[comparison-overlap]
 
 
 async def test_an_unregistered_kind_fails_closed() -> None:
