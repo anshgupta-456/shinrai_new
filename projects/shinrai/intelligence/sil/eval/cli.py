@@ -11,6 +11,16 @@ from sil.eval.runner import run_suite
 
 
 def main(argv: Sequence[str] | None = None) -> int:
+    # The score table prints Δ, and Windows' default console encoding is cp1252, which cannot
+    # encode it. The harness therefore *finished the run, decided PASS, printed it* — and then
+    # died with a UnicodeEncodeError while formatting the very next line, exiting non-zero on a
+    # green result. A gate that reports failure for a green run is worse than one that is merely
+    # unreadable, so the stream is widened rather than the character narrowed.
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if reconfigure is not None:  # pragma: no cover — absent only on exotic stream objects
+            reconfigure(encoding="utf-8", errors="replace")
+
     parser = argparse.ArgumentParser(prog="sil-eval", description="SIL evaluation harness")
     sub = parser.add_subparsers(dest="cmd", required=True)
 

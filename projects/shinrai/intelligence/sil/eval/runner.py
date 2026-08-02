@@ -249,15 +249,21 @@ def run_suite(profile: str | None = None) -> EvalReport:
                 results.append(_run_chat_case(case))
 
     scores = aggregate_scores(results)
+    # **Absence of evidence is not a pass.** Both of these default to 0.0 when no case produced
+    # the score, and the previous 1.0 was a fail-open in a *gate metric*: P5-C5 asks whether the
+    # free-form DAG wall is still up, and an empty corpus — a renamed key, a dropped suite, a
+    # filter that matched nothing — reported it intact having tested nothing at all. The wall
+    # itself is real (`sil.plan.compiler` raises `sil.plan.free_form_forbidden`); what was wrong
+    # is that the measurement of it could not fail.
     ff = [
-        r.scores.get("free_form_blocked", 1.0)
-        for r in results
-        if "free_form_blocked" in r.scores
+        r.scores.get("free_form_blocked", 0.0) for r in results if "free_form_blocked" in r.scores
     ]
-    scores["free_form_blocked"] = sum(ff) / len(ff) if ff else 1.0
+    scores["free_form_blocked"] = sum(ff) / len(ff) if ff else 0.0
     cite_fail = [r for r in results if r.case_id == "cite-fail-counter"]
+    # Same shape: deleting or renaming `cite-fail-counter` used to make the citation-failure
+    # detector score a perfect 1.0 rather than reporting that nothing checked it.
     scores["citation_fail_detected"] = (
-        cite_fail[0].scores.get("citation_fail_detected", 0.0) if cite_fail else 1.0
+        cite_fail[0].scores.get("citation_fail_detected", 0.0) if cite_fail else 0.0
     )
 
     baselines = load_baselines()

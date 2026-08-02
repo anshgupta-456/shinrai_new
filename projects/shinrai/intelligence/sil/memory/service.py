@@ -28,6 +28,13 @@ class MemoryService:
         self.conversation = conversation or HttpConversationStore()
         self.workspace = workspace
         self.semantic = semantic
+        self.conversation_degraded = False
+        """Whether the last :meth:`recall_conversation` fell back to an empty window.
+
+        Held on the service rather than only on the store because the store cannot report a
+        failure it did not survive: an exception out of ``get_window`` never reaches the line
+        that would have set the store's own flag.
+        """
         if self.workspace is None or self.semantic is None:
             from sil.memory.semantic import SemanticStore
             from sil.memory.workspace import WorkspaceStore
@@ -36,10 +43,22 @@ class MemoryService:
             self.semantic = self.semantic or SemanticStore()
 
     def recall_conversation(self, ns: MemoryNamespace) -> ConversationWindow:
+        """The conversation window, or an empty one if the store could not answer.
+
+        **The fallback is now recorded.** Workspace and semantic both return
+        ``degraded_flags`` when they fail; this lane returned a bare ``ConversationWindow``,
+        which has nowhere to carry one — so a backend failure was indistinguishable from a
+        genuinely new conversation. That is the exact shape of the memory incident this project
+        has already paid for once: history silently arrives empty, and the model answers
+        confidently from nothing rather than saying it has lost the thread.
+        """
         try:
-            return self.conversation.get_window(ns)
+            window = self.conversation.get_window(ns)
         except Exception:
+            self.conversation_degraded = True
             return ConversationWindow(turns=(), summary="", summary_triggered=False)
+        self.conversation_degraded = False
+        return window
 
     def recall_workspace(self, ns: MemoryNamespace) -> MemoryRecallResult:
         try:
@@ -67,9 +86,7 @@ class MemoryService:
                 ok=False,
             )
 
-    def write_conversation_turn(
-        self, ns: MemoryNamespace, turn: ConversationTurn
-    ) -> None:
+    def write_conversation_turn(self, ns: MemoryNamespace, turn: ConversationTurn) -> None:
         self.conversation.append_turn(ns, turn)
 
     def write_workspace_fact(self, ns: MemoryNamespace, fact: MemoryFact) -> None:
@@ -106,7 +123,12 @@ class MemoryService:
                         source_key=f"turn:{t.turn_index}",
                     )
                 )
-            if isinstance(self.conversation, HttpConversationStore) and self.conversation.degraded:
+            # Store-agnostic, matching how the semantic lane below reports. The previous
+            # `isinstance(HttpConversationStore)` narrowing meant the desktop SQLite store —
+            # which carries the same `degraded` attribute — could fail without ever raising a
+            # flag, and `self.conversation_degraded` covers the case where `get_window` raised
+            # before the store could set its own.
+            if self.conversation_degraded or bool(getattr(self.conversation, "degraded", False)):
                 flags.append("memory_conversation_down")
         if "workspace" in lanes:
             ws = self.recall_workspace(ns)
@@ -130,4 +152,3 @@ class MemoryService:
         closer = getattr(self.conversation, "close", None)
         if callable(closer):
             closer()
-
