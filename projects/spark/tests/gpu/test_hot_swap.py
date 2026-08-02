@@ -18,6 +18,7 @@ import asyncio
 import contextlib
 import os
 import random
+import re
 from collections.abc import AsyncIterator
 from dataclasses import replace
 from pathlib import Path
@@ -45,7 +46,7 @@ from tests.gpu.test_real_model import (
 from spark.common.clock import SystemClock
 from spark.common.context import Deadline, RequestContext
 from spark.common.ids import ModelAlias, ModelDigest, SessionId
-from spark.common.result import unwrap
+from spark.common.result import is_ok
 from spark.common.units import Bytes, Millis, Tokens, gib
 from spark.interfaces.model_manager import ResidencyState
 from spark.interfaces.runner import (
@@ -163,14 +164,19 @@ def _stage_pair(
 def _weight_patch(raw: bytes, gguf: Path) -> bytes:
     """Reconcile declared weight_bytes against the staged artefact (5 % gate)."""
     size = str(gguf.stat().st_size).encode()
-    for old in (
-        b"weight_bytes: 1157671200",
-        b"weight_bytes: 14618145824",
-        b"weight_bytes: 15032385536",
-    ):
-        if old in raw:
-            return raw.replace(old, b"weight_bytes: " + size, 1)
-    return raw
+    patched, n = re.subn(rb"weight_bytes:\s*\d+", b"weight_bytes: " + size, raw, count=1)
+    return patched if n else raw
+
+
+def _must_enable(outcome: Any, *, digest: ModelDigest) -> None:
+    """``unwrap`` alone hides EnableError.failure/code — surface them for H200 triage."""
+    if is_ok(outcome):
+        return
+    err = outcome.error
+    raise AssertionError(
+        f"enable({digest}) refused: failure={getattr(err, 'failure', type(err).__name__)} "
+        f"code={getattr(err, 'code', err)!r}"
+    )
 
 
 @pytest.mark.asyncio
@@ -206,7 +212,14 @@ async def test_hot_swap_under_live_traffic(tmp_path: Path, kind: str) -> None:  
     registry = PluginRegistry(
         FilesystemPluginSource(tmp_path), signer.verifier(), metrics, require_signatures=True
     )
-    await registry.scan()
+    report = await registry.scan()
+    assert report.usable == 2, (
+        f"expected 2 signed plugins, got usable={report.usable} "
+        f"rejections={report.rejections}"
+    )
+    for digest in (digest1, digest2):
+        entry = registry.entry(digest)
+        assert entry is not None and entry.signed, f"{digest} missing or unsigned after scan"
 
     memory = InMemoryBudgetManager(
         BudgetPolicy(
@@ -307,7 +320,7 @@ async def test_hot_swap_under_live_traffic(tmp_path: Path, kind: str) -> None:  
 
     try:
         alias = ModelAlias("live-model")
-        unwrap(await manager.enable(digest1))
+        _must_enable(await manager.enable(digest1), digest=digest1)
         await aliases.flip(alias, digest1, fence=0)
 
         tasks: list[asyncio.Task[Any]] = []
@@ -356,7 +369,7 @@ async def test_hot_swap_under_live_traffic(tmp_path: Path, kind: str) -> None:  
             tasks.append(asyncio.create_task(run_req()))
 
         await asyncio.sleep(1.0)
-        unwrap(await manager.enable(digest2))
+        _must_enable(await manager.enable(digest2), digest=digest2)
         await aliases.flip(alias, digest2, fence=1)
         tasks.append(
             asyncio.create_task(manager.drain(digest1, Deadline.after(clock, Millis(120_000))))
@@ -364,14 +377,14 @@ async def test_hot_swap_under_live_traffic(tmp_path: Path, kind: str) -> None:  
 
         if kind == "repeated":
             await asyncio.sleep(0.5)
-            unwrap(await manager.enable(digest1))
+            _must_enable(await manager.enable(digest1), digest=digest1)
             await aliases.flip(alias, digest1, fence=2)
             tasks.append(
                 asyncio.create_task(manager.drain(digest2, Deadline.after(clock, Millis(120_000))))
             )
 
             await asyncio.sleep(0.5)
-            unwrap(await manager.enable(digest2))
+            _must_enable(await manager.enable(digest2), digest=digest2)
             await aliases.flip(alias, digest2, fence=3)
             tasks.append(
                 asyncio.create_task(manager.drain(digest1, Deadline.after(clock, Millis(120_000))))
