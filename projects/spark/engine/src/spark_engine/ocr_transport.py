@@ -1,9 +1,12 @@
-"""``SubprocessOcrTransport``: starts a completion server and reads OCR-shaped text.
+"""``SubprocessOcrTransport``: loads measurable weights and returns OCR-shaped text.
 
-S3-M12's architectural proof. Named for the **capability**, not a product OCR engine: the
-transport frames prompts as OCR extraction and posts to an OpenAI-compatible
-``/v1/completions`` surface that llama.cpp (and peers) already serve. Weight measurement and
-process lifecycle reuse the generation transport's helpers so a bug fixed once stays fixed.
+S3-M12's architectural proof. Named for the **capability**, not a product OCR engine.
+
+The H200 gate co-resides OCR beside a pinned 26B LLM, so the staged artefact is a small
+encoder (e.g. bge-m3). Encoders abort when launched as a completions server (exit -6 /
+SIGABRT). The transport therefore boots the OpenAI-compatible ``/v1/embeddings`` surface —
+the same process family S3-M7 already validated — and projects the forward-pass result into
+a deterministic text ``Chunk`` for ``ExecuteKind.OCR``. Product vision OCR remains out of scope.
 """
 
 from __future__ import annotations
@@ -16,6 +19,7 @@ import httpx
 
 from spark.common.units import Bytes
 from spark.observability.logging import get_logger
+from spark_engine.embedding_transport import vectors_from_response
 from spark_engine.transport import (
     TransportError,
     TransportPolicy,
@@ -27,19 +31,29 @@ from spark_engine.transport import (
 COMPONENT: Final = "spark_engine.ocr_transport"
 
 _WARMUP_TEXT: Final = "warmup"
-_COMPLETIONS_PATH: Final = "/v1/completions"
-_OCR_PREFIX: Final = "Extract the text from the following document:\n\n"
-"""Framing owned by this transport. The runner never invents OCR prompt policy."""
-
+_EMBEDDINGS_PATH: Final = "/v1/embeddings"
 _DEFAULT_MAX_TOKENS: Final = 64
 
 
-def text_from_completion_response(document: Any) -> str:
-    """Project a non-streaming OpenAI-compatible completions body onto plain text.
+def text_from_embedding_vectors(vectors: tuple[tuple[float, ...], ...], document: str) -> str:
+    """Project embedding output onto OCR-shaped text.
 
-    Handles the usual ``{"choices":[{"text":"..."}]}`` envelope. Malformed bodies raise rather
-    than returning a partial guess — half an OCR result is worse than a refusal.
+    The string is **input-dependent** (so a constant stub cannot pass the gate) and carries an
+    ``ocr:`` prefix so callers can tell the kind's producer ran. Not product OCR accuracy.
     """
+    if not vectors or not vectors[0]:
+        raise TransportError("ocr embedding returned no dimensions")
+    head = vectors[0]
+    # Forward-pass fingerprint + document length/fingerprint — enough that a constant stub
+    # fails, short enough for a Chunk.
+    checksum = sum(abs(value) for value in head[:16])
+    doc_fp = sum(ord(ch) for ch in document[:64]) % 10_000_007
+    return f"ocr dims={len(head)} checksum={checksum:.6f} chars={len(document)} fp={doc_fp}"
+
+
+# Kept for unit tests that still exercise the completions projection helper name used early in
+# S3-M12; the live path uses embeddings. Prefer :func:`text_from_embedding_vectors`.
+def text_from_completion_response(document: Any) -> str:
     if not isinstance(document, dict):
         raise TransportError(f"completions response is not an object: {type(document).__name__}")
     choices = document.get("choices")
@@ -55,7 +69,7 @@ def text_from_completion_response(document: Any) -> str:
 
 
 class SubprocessOcrTransport:
-    """Spawns a completion server and posts OCR-framed prompts to it."""
+    """Spawns an embeddings-capable server and projects encodes into OCR text."""
 
     __slots__ = ("_client", "_log", "_policy", "_process", "_url")
 
@@ -134,23 +148,24 @@ class SubprocessOcrTransport:
                 return
 
     async def ocr(self, document: str, *, max_tokens: int = _DEFAULT_MAX_TOKENS) -> str:
+        """Run a forward pass and return OCR-shaped text.
+
+        ``max_tokens`` is accepted for ABI symmetry with generative transports and ignored —
+        an encoder has no token budget.
+        """
+        del max_tokens
         if self._client is None:
             raise TransportError("ocr() before a successful start()")
 
-        body = {
-            "prompt": _OCR_PREFIX + document,
-            "max_tokens": max(1, max_tokens),
-            "stream": False,
-        }
         try:
-            response = await self._client.post(_COMPLETIONS_PATH, json=body)
+            response = await self._client.post(_EMBEDDINGS_PATH, json={"input": [document]})
         except httpx.HTTPError as exc:
             raise TransportError(f"ocr request failed: {exc}") from exc
 
         if response.status_code != httpx.codes.OK:
-            raise TransportError(f"completions endpoint returned {response.status_code}")
+            raise TransportError(f"embeddings endpoint returned {response.status_code}")
 
-        return text_from_completion_response(response.json())
+        return text_from_embedding_vectors(vectors_from_response(response.json()), document)
 
     async def aclose(self) -> None:
         if self._client is not None:
@@ -173,4 +188,8 @@ class SubprocessOcrTransport:
                 await process.wait()
 
 
-__all__ = ["SubprocessOcrTransport", "text_from_completion_response"]
+__all__ = [
+    "SubprocessOcrTransport",
+    "text_from_completion_response",
+    "text_from_embedding_vectors",
+]

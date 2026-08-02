@@ -197,13 +197,16 @@ def resolve_engine_argv(
         )
 
     if kind is RunnerKind.OCR:
-        # OCR-shaped text extraction over an OpenAI-compatible completions surface.
-        # Architectural proof only: no product vision OCR flags. The transport owns the
-        # OCR prompt framing; the engine is a ordinary completion server with measurable weights.
+        # Architectural proof co-resides beside a pinned LLM, so the staged artefact is a small
+        # encoder (bge-m3 class). Encoders abort without ``--embedding`` (H200: exit -6). The
+        # transport projects ``/v1/embeddings`` into OCR-shaped text; this is not product OCR.
         return (
             "llama-server",
             "-m",
             model_path,
+            "--embedding",
+            "--pooling",
+            "cls",
             "--host",
             host,
             "--port",
@@ -214,12 +217,6 @@ def resolve_engine_argv(
             str(max_context_per_session * max_concurrent_sequences),
             "-np",
             str(max_concurrent_sequences),
-            "-ctk",
-            "q8_0",
-            "-ctv",
-            "q4_0",
-            "-fa",
-            "on",
         )
 
     # CTRANSLATE2, PYTORCH, ONNX and CUSTOM are declarable in a manifest but have no resolver.

@@ -152,8 +152,12 @@ def test_a_rerank_kind_requests_the_reranking_flag() -> None:
     assert "--reranking" in argv
 
 
-def test_an_ocr_kind_launches_a_completion_server_without_embedding_or_rerank_flags() -> None:
-    """S3-M12: OCR is a third runner kind, not embed/rerank with a different name."""
+def test_an_ocr_kind_requests_embedding_mode_for_encoder_weights() -> None:
+    """S3-M12 gate co-resides beside the LLM; staged weights are encoders (bge-m3 class).
+
+    Without ``--embedding`` llama-server aborts (H200 exit -6). OCR remains a distinct
+    ``RunnerKind`` / ``ExecuteKind`` — the flag is how the process loads, not what the kind is.
+    """
     argv = resolve_engine_argv(
         RunnerKind.OCR,
         "/models/ocr.gguf",
@@ -161,7 +165,8 @@ def test_an_ocr_kind_launches_a_completion_server_without_embedding_or_rerank_fl
         max_concurrent_sequences=SEQUENCES,
     )
     assert pairs(argv)["-m"] == "/models/ocr.gguf"
-    assert "--embedding" not in argv
+    assert "--embedding" in argv
+    assert pairs(argv)["--pooling"] == "cls"
     assert "--reranking" not in argv
     assert pairs(argv)["--host"] == "127.0.0.1"
 
