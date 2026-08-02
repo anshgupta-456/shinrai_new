@@ -26,7 +26,9 @@ runtime:
 
 capabilities:
   modalities: [text, embedding]
-  features: [streaming]
+  # No streaming — EmbeddingRunner reports supports_streaming=False; declaring streaming
+  # here quarantines at reconcile (streaming_support_mismatch). Caught on H200 2026-08-03.
+  features: []
   languages: [ja, en]
   max_context: 8192
   supports_chunked_prefill: false

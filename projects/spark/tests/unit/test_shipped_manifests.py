@@ -335,6 +335,7 @@ def test_the_embedder_is_an_auxiliary_embeddings_runner() -> None:
     assert Modality.EMBEDDING in manifest.capabilities.modalities
     assert manifest.policy.residency_class.value == "auxiliary"
     assert int(manifest.resources.weight_bytes) == 1_157_671_200
+    assert not manifest.streams  # EmbeddingRunner: supports_streaming=False
 
 
 def test_the_reranker_is_an_auxiliary_rerank_runner() -> None:
@@ -342,3 +343,4 @@ def test_the_reranker_is_an_auxiliary_rerank_runner() -> None:
     assert manifest.runtime.runner is RunnerKind.RERANK
     assert Modality.RERANK in manifest.capabilities.modalities
     assert manifest.policy.residency_class.value == "auxiliary"
+    assert not manifest.streams

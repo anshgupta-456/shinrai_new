@@ -141,7 +141,7 @@ runtime:
 
 capabilities:
   modalities: [text, embedding]
-  features: [streaming]
+  features: []
   languages: [ja, en]
   max_context: 8192
   supports_chunked_prefill: false
@@ -186,10 +186,9 @@ Every fact the runtime needs to host it is a field, and this fixture is the demo
   against a 5 % reconciliation tolerance: a real `ModelManager` load would have quarantined the
   model as under-declaring, and the GPU gate would not have caught it because it drives the runner
   directly and never reconciles.
-* ``features: [streaming]`` without ``chat`` — and the residency class is declared anyway,
-  because a routing feature must not stand in for a memory-safety cap.
+* ``features: []`` — EmbeddingRunner reports ``supports_streaming=False``; declaring streaming
+  quarantines at reconcile (``streaming_support_mismatch``).
 """
-
 
 def embedding_bytes() -> bytes:
     return EMBEDDING_MANIFEST.encode("utf-8")
@@ -214,7 +213,7 @@ runtime:
 
 capabilities:
   modalities: [text, rerank]
-  features: [streaming]
+  features: []
   languages: [ja, en]
   max_context: 8192
   supports_chunked_prefill: false

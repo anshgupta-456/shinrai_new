@@ -25,7 +25,8 @@ runtime:
 
 capabilities:
   modalities: [text, rerank]
-  features: [streaming]
+  # No streaming — RerankRunner reports supports_streaming=False (same as embeddings).
+  features: []
   languages: [ja, en]
   max_context: 8192
   supports_chunked_prefill: false
