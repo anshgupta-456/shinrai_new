@@ -46,7 +46,7 @@ from spark.interfaces.memory import KVSpec
 from spark.interfaces.metrics import MetricsSink
 from spark.interfaces.model_manager import AliasTable, ModelRegistry
 from spark.interfaces.plugin import PluginSource
-from spark.interfaces.runner import DeclaredCapabilities
+from spark.interfaces.runner import ABI_VERSION, DeclaredCapabilities, RunnerDescription
 from spark.interfaces.scheduler import Cost, DispatchBudget
 from spark.memory.budget import BudgetPolicy, InMemoryBudgetManager
 from spark.memory.kv_cost import TwoTermKVCostModel
@@ -60,7 +60,7 @@ from spark.models.sources import OciPluginSource
 from spark.observability.decisions import StructlogDecisionLog
 from spark.observability.logging import get_logger
 from spark.observability.metrics import NullMetricsSink, PrometheusMetricsSink
-from spark.plugins.adapters.null import NullRunnerFactory
+from spark.plugins.adapters.null import NullProfile, NullRunnerFactory
 from spark.plugins.adapters.remote import RemoteRunnerFactory
 from spark.scheduler.admission import AdmissionController
 from spark.scheduler.dispatch import CompletionRegistry
@@ -294,6 +294,9 @@ def build_runtime(settings: Settings) -> SparkRuntime:  # noqa: PLR0915 — the 
         )
     else:
         memory_manager = InMemoryBudgetManager(budget_policy, clock, metrics)
+        # resolve is bound after PluginRegistry exists (see below). A boot-time empty map
+        # would never see digests discovered at scan; returning None here is the old bug
+        # that made every LOCAL enable fail with "no null-runner profile".
         runner_factory = NullRunnerFactory(
             resolve=lambda _digest: None,
             clock=clock,
@@ -339,6 +342,31 @@ def build_runtime(settings: Settings) -> SparkRuntime:  # noqa: PLR0915 — the 
         metrics=metrics,
         require_signatures=settings.models.require_signatures,
     )
+
+    if isinstance(runner_factory, NullRunnerFactory):
+        def _null_profile_for(digest: ModelDigest) -> NullProfile | None:
+            """Assemble NullProfile from the scanned manifest (NullProfile contract)."""
+            entry = plugin_registry.entry(digest)
+            if entry is None:
+                return None
+            manifest = entry.manifest
+            return NullProfile(
+                description=RunnerDescription(
+                    abi_version=ABI_VERSION,
+                    digest=digest,
+                    runner_kind=manifest.runtime.runner.value,
+                    modalities=frozenset(manifest.capabilities.modalities),
+                    max_context_tokens=manifest.max_context_tokens,
+                    supports_streaming=manifest.streams,
+                    supports_cancellation=True,
+                ),
+                weight_bytes=manifest.weight_bytes,
+                kv_spec=manifest,
+                kv_capacity=Bytes(settings.memory.kv_pool_bytes),
+            )
+
+        runner_factory._resolve = _null_profile_for
+
     alias_table = InMemoryAliasTable(metrics)
     residency = ResidencyMachine(clock, metrics)
 
