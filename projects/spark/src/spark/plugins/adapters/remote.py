@@ -35,6 +35,7 @@ from spark.interfaces.engine import (
 )
 from spark.interfaces.runner import (
     Chunk,
+    Embedding,
     EmbeddingResult,
     ExecuteRequest,
     FinishReason,
@@ -47,6 +48,7 @@ from spark.interfaces.runner import (
     RerankResult,
     RunnerDescription,
     RunnerStats,
+    Score,
 )
 
 COMPONENT: Final = "plugins.adapters.remote"
@@ -93,7 +95,11 @@ class RemoteRunnerProxy:
 
     async def describe(self) -> RunnerDescription:
         reply = await self._channel.call(
-            Frame(correlation=self._next("describe"), kind=FrameKind.DESCRIBE, payload={}),
+            Frame(
+                correlation=self._next("describe"),
+                kind=FrameKind.DESCRIBE,
+                payload={"digest": str(self._digest)},
+            ),
             Deadline.after(self._clock, self._call_timeout),
         )
         if reply.kind is FrameKind.ERROR:
@@ -227,23 +233,49 @@ class RemoteRunnerProxy:
         return Deadline(at_ns=Nanos(max(int(ctx.deadline.at_ns), floor)))
 
     async def embed(self, req: ExecuteRequest, ctx: RequestContext) -> EmbeddingResult:
-        """Refused: this runner serves a model that declares no embedding modality.
-
-        Refused rather than answered with an empty result, per the ABI: a caller receiving no
-        vectors and no error cannot tell "this model does not embed" from "this text embedded
-        to nothing".
-        """
-        del req, ctx
-        raise ProtocolViolationError("this runner does not implement embed")
+        """One-shot EXECUTE kind=embed over the socket (ABI v3)."""
+        reply = await self._channel.call(
+            Frame(
+                correlation=self._next("embed"),
+                kind=FrameKind.EXECUTE,
+                payload={
+                    "kind": req.kind.value,
+                    "model": str(req.model),
+                    "session": str(req.session),
+                    "prompt": req.prompt,
+                    "est_prompt_tokens": int(req.est_prompt_tokens),
+                    "max_output_tokens": int(req.max_output_tokens),
+                    "deadline_ms": int(ctx.deadline.remaining(self._clock)),
+                },
+            ),
+            Deadline.after(self._clock, self._call_timeout),
+        )
+        if reply.kind is FrameKind.ERROR:
+            raise EngineUnavailableError(str(reply.payload.get("detail", "embed failed")))
+        return _embedding_result(reply.payload)
 
     async def rerank(self, req: ExecuteRequest, ctx: RequestContext) -> RerankResult:
-        """Refused: this runner serves a model that declares no rerank modality.
-
-        Refused rather than answered with an empty result, per the ABI: a caller receiving no
-        scores and no error cannot tell "this model does not rerank" from "nothing was relevant".
-        """
-        del req, ctx
-        raise ProtocolViolationError("this runner does not implement rerank")
+        """One-shot EXECUTE kind=rerank over the socket (ABI v3)."""
+        reply = await self._channel.call(
+            Frame(
+                correlation=self._next("rerank"),
+                kind=FrameKind.EXECUTE,
+                payload={
+                    "kind": req.kind.value,
+                    "model": str(req.model),
+                    "session": str(req.session),
+                    "prompt": req.prompt,
+                    "est_prompt_tokens": int(req.est_prompt_tokens),
+                    "max_output_tokens": int(req.max_output_tokens),
+                    "passages": list(req.passages),
+                    "deadline_ms": int(ctx.deadline.remaining(self._clock)),
+                },
+            ),
+            Deadline.after(self._clock, self._call_timeout),
+        )
+        if reply.kind is FrameKind.ERROR:
+            raise EngineUnavailableError(str(reply.payload.get("detail", "rerank failed")))
+        return _rerank_result(reply.payload)
 
     async def warmup(self, prompts: int) -> None:
         """Forwarded to the engine, which owns the protocol and therefore the warm-up."""
@@ -261,7 +293,7 @@ class RemoteRunnerProxy:
                 Frame(
                     correlation=self._next("release"),
                     kind=FrameKind.RELEASE_SESSION,
-                    payload={"session": str(session)},
+                    payload={"session": str(session), "digest": str(self._digest)},
                 ),
                 Deadline.after(self._clock, self._call_timeout),
             )
@@ -283,7 +315,11 @@ class RemoteRunnerProxy:
 
     async def stats(self) -> RunnerStats:
         reply = await self._channel.call(
-            Frame(correlation=self._next("stats"), kind=FrameKind.STATS, payload={}),
+            Frame(
+                correlation=self._next("stats"),
+                kind=FrameKind.STATS,
+                payload={"digest": str(self._digest)},
+            ),
             Deadline.after(self._clock, self._call_timeout),
         )
         if reply.kind is FrameKind.ERROR:
@@ -342,6 +378,26 @@ def _chunk(payload: dict[str, Any]) -> Chunk:
         tokens=Tokens(int(payload["tokens"])),
         finish=FinishReason(str(finish)) if finish is not None else None,
     )
+
+
+def _embedding_result(payload: dict[str, Any]) -> EmbeddingResult:
+    embeddings = tuple(
+        Embedding(
+            index=int(item["index"]),
+            vector=tuple(float(x) for x in item["vector"]),
+            tokens=Tokens(int(item["tokens"])),
+        )
+        for item in payload.get("embeddings", ())
+    )
+    return EmbeddingResult(embeddings=embeddings, dimensions=int(payload["dimensions"]))
+
+
+def _rerank_result(payload: dict[str, Any]) -> RerankResult:
+    scores = tuple(
+        Score(index=int(item["index"]), score=float(item["score"]))
+        for item in payload.get("scores", ())
+    )
+    return RerankResult(scores=scores)
 
 
 class RemoteRunnerFactory:
