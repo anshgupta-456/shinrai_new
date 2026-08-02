@@ -39,6 +39,9 @@ _NULL_PROBE_MARKERS = (
     "nullprobe",
     "fake spark",
     "hermetic filler",
+    # Spark NullRunner FILLER cycle (joined SSE deltas → "sparknullrunnerok…")
+    "sparknullrunnerok",
+    "null runner ok",
 )
 
 
@@ -46,8 +49,16 @@ def _looks_like_null_probe(text: str, *, min_chars: int) -> bool:
     cleaned = (text or "").strip()
     if len(cleaned) < min_chars:
         return True
-    low = cleaned.lower()
-    return any(m in low for m in _NULL_PROBE_MARKERS)
+    low = cleaned.lower().replace(" ", "")
+    spaced = cleaned.lower()
+    if any(m.replace(" ", "") in low for m in _NULL_PROBE_MARKERS):
+        return True
+    if any(m in spaced for m in _NULL_PROBE_MARKERS):
+        return True
+    # Token-cycle fingerprint from spark.plugins.adapters.null.FILLER
+    if "sparknull" in low and "runnerok" in low:
+        return True
+    return False
 
 
 def _meta(alias: str) -> SparkRequestMeta:

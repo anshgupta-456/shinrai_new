@@ -13,8 +13,29 @@ from fastapi.responses import JSONResponse
 from spark.common.ids import ModelAlias, ModelDigest
 from spark.common.result import Err
 from spark.gateway.dto.responses import ErrorResponse
+from spark.interfaces.model_manager import ConflictError, EnableError
 
 router = APIRouter(tags=["admin"])
+
+
+def _enable_err_payload(error: EnableError | ConflictError) -> dict[str, Any]:
+    """Serialize manager errors without assuming a ``.message`` field.
+
+    ``EnableError`` is ``{failure, code}`` only. Reading ``.message`` raised AttributeError
+    and the gateway middleware turned every honest enable refusal into ``spark.unknown`` 500.
+    """
+    if isinstance(error, EnableError):
+        return {
+            "code": error.code,
+            "message": error.failure.value,
+            "failure": error.failure.value,
+        }
+    return {
+        "code": "alias_flip_conflict",
+        "message": "alias flip lost a race",
+        "expected_fence": error.expected_fence,
+        "actual_fence": error.actual_fence,
+    }
 
 
 @router.post("/admin/models/{digest}/enable", response_model=None)
@@ -28,7 +49,7 @@ async def admin_enable(request: Request, digest: str) -> JSONResponse:
     if isinstance(result, Err):
         return JSONResponse(
             status_code=400,
-            content={"code": result.error.code, "message": result.error.message},
+            content=_enable_err_payload(result.error),
         )
 
     return JSONResponse(status_code=200, content={"status": "enabled"})
@@ -63,7 +84,7 @@ async def admin_flip(request: Request, alias: str, body: dict[str, Any]) -> JSON
     if isinstance(result, Err):
         return JSONResponse(
             status_code=400,
-            content={"code": result.error.code, "message": result.error.message},
+            content=_enable_err_payload(result.error),
         )
 
     return JSONResponse(status_code=200, content={"status": "flipped"})
@@ -80,7 +101,7 @@ async def admin_rollback(request: Request, alias: str) -> JSONResponse:
     if isinstance(result, Err):
         return JSONResponse(
             status_code=400,
-            content={"code": result.error.code, "message": result.error.message},
+            content=_enable_err_payload(result.error),
         )
 
     return JSONResponse(status_code=200, content={"status": "rolled_back"})

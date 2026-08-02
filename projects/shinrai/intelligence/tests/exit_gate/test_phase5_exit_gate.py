@@ -53,6 +53,7 @@ def test_null_probe_does_not_pass_c1() -> None:
 def test_null_probe_detector() -> None:
     assert _looks_like_null_probe("ok", min_chars=20) is True
     assert _looks_like_null_probe("null-probe filler response here", min_chars=10) is True
+    assert _looks_like_null_probe("sparknullrunneroksparknullrunnerok", min_chars=10) is True
     assert (
         _looks_like_null_probe(
             "The product genius model confirms code abc12345 is received.",
