@@ -29,9 +29,43 @@ EVIDENCE="${SIL_PHASE5_LIVE_EVIDENCE_PATH:-/tmp/p5-live-proper.json}"
 ADMIN="${SPARK_ADMIN_URL:-http://127.0.0.1:8900}"
 GATEWAY="${SIL_SPARK_BASE_URL:-http://127.0.0.1:8900}"
 
-die() { echo "ci_phase5_h200_proper_close FAIL: $*" >&2; exit 1; }
+die() {
+  echo "ci_phase5_h200_proper_close FAIL: $*" >&2
+  if [[ -f /tmp/spark-p5-proper.log ]]; then
+    echo "---- /tmp/spark-p5-proper.log (last 80 lines) ----" >&2
+    tail -n 80 /tmp/spark-p5-proper.log >&2 || true
+    echo "---- end log ----" >&2
+  fi
+  exit 1
+}
 need_file() { [[ -f "$1" ]] || die "missing file: $1"; }
 need_cmd() { command -v "$1" >/dev/null || die "missing command: $1"; }
+
+# Interpreter that can import spark. Prefer SPARK_PYTHON, then the active shell
+# (conda `(spark)`), then a healthy .venv — never a stale .venv that cannot import.
+resolve_py() {
+  local cand
+  if [[ -n "${SPARK_PYTHON:-}" ]]; then
+    cand="$SPARK_PYTHON"
+    "$cand" -c "import spark" 2>/dev/null || die "SPARK_PYTHON cannot import spark: $cand"
+    echo "$cand"
+    return
+  fi
+  if command -v python >/dev/null && python -c "import spark" 2>/dev/null; then
+    command -v python
+    return
+  fi
+  if command -v python3 >/dev/null && python3 -c "import spark" 2>/dev/null; then
+    command -v python3
+    return
+  fi
+  if [[ -x "$SPARK_ROOT/.venv/bin/python" ]] && \
+     "$SPARK_ROOT/.venv/bin/python" -c "import spark" 2>/dev/null; then
+    echo "$SPARK_ROOT/.venv/bin/python"
+    return
+  fi
+  die "no python can import spark (activate conda spark env or: cd \$SPARK && uv sync)"
+}
 
 need_file "${SPARKGATE_MODEL_GGUF:?set SPARKGATE_MODEL_GGUF}"
 need_file "${SPARKGATE_EMBEDDING_GGUF:?set SPARKGATE_EMBEDDING_GGUF}"
@@ -93,31 +127,41 @@ pkill -f 'python -m spark_engine' 2>/dev/null || true
 sleep 2
 rm -f "$SPARK_ENGINE__UDS_PATH"
 
-echo "== boot Spark REMOTE (logs: /tmp/spark-p5-proper.log) =="
 cd "$SPARK_ROOT"
-# Prefer venv if present
-if [[ -x "$SPARK_ROOT/.venv/bin/python" ]]; then
-  PY="$SPARK_ROOT/.venv/bin/python"
-elif command -v uv >/dev/null; then
-  PY="uv run python"
+PY="$(resolve_py)"
+echo "== interpreter: $PY =="
+"$PY" -c "import spark, spark_engine; print('  imports ok')" || die "spark / spark_engine import failed"
+
+# REMOTE mode probes NVML in the engine child. On this H200 box that usually means
+# an allocation via gpurun; outside it, nvmlInit fails and spark exits during start.
+GPURUN=()
+if command -v gpurun >/dev/null 2>&1; then
+  GPURUN=(gpurun -g "${SPARK_GPURUN_GPUS:-1}")
+  echo "== GPU wrapper: ${GPURUN[*]} =="
+elif command -v nvidia-smi >/dev/null 2>&1 && nvidia-smi -L >/dev/null 2>&1; then
+  echo "== GPU: nvidia-smi visible (no gpurun) =="
+  nvidia-smi -L | head -n 3 || true
 else
-  PY=python3
+  die "no GPU visible (nvidia-smi failed and gpurun missing). On H200: gpurun -g 1 bash scripts/ci_phase5_h200_proper_close.sh"
 fi
-nohup $PY -m spark > /tmp/spark-p5-proper.log 2>&1 &
+
+echo "== boot Spark REMOTE (logs: /tmp/spark-p5-proper.log) =="
+# shellcheck disable=SC2086
+nohup "${GPURUN[@]}" "$PY" -m spark > /tmp/spark-p5-proper.log 2>&1 &
 SPARK_PID=$!
 echo "  pid=$SPARK_PID"
 
-for i in $(seq 1 60); do
+for i in $(seq 1 90); do
   if curl -sf "$GATEWAY/health/live" >/dev/null 2>&1; then
     echo "  live ok (${i}s)"
     break
   fi
   if ! kill -0 "$SPARK_PID" 2>/dev/null; then
-    die "spark exited early; see /tmp/spark-p5-proper.log"
+    die "spark exited early (pid=$SPARK_PID)"
   fi
   sleep 1
-  if [[ "$i" -eq 60 ]]; then
-    die "spark never became live; see /tmp/spark-p5-proper.log"
+  if [[ "$i" -eq 90 ]]; then
+    die "spark never became live after 90s"
   fi
 done
 
