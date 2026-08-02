@@ -382,7 +382,6 @@ def _build_ocr_runner(profile: LoadProfile, clock: Clock) -> ModelRunner:
     different transport. Text returns through ``execute`` → ``Chunk``, so the ABI does not
     move. The only thing that selects this builder is ``runner_kind`` on the LOAD frame.
     """
-    del clock
     return OcrRunner(
         OcrProfile(
             description=RunnerDescription(
@@ -402,6 +401,9 @@ def _build_ocr_runner(profile: LoadProfile, clock: Clock) -> ModelRunner:
         ),
         SubprocessOcrTransport(),
         BatchWorkingSetCostModel(),
+        # OCR returns text through ``execute``, so it owes ``Chunk``'s completion contract —
+        # including a terminal ``DEADLINE``, which needs a clock to detect.
+        clock,
     )
 
 

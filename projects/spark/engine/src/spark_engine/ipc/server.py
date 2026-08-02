@@ -183,17 +183,14 @@ class FrameHandler:
             key = str(profile.digest)
             runner = self._runners.get(key)
             created = False
-            if runner is None:
-                # A pre-bound runner is registered under "" because nothing named a digest when
-                # it was attached. Adopt it here, exactly as `_resolve_runner` does for every
-                # other frame kind — the multi-runner rework added that fallback for DESCRIBE and
-                # EXECUTE and left LOAD reaching only for the digest key, so a handler built with
-                # `runner=` refused its own first LOAD with `no_runner_factory`. Re-keyed under
-                # the digest so the second LOAD of a different model still builds its own.
-                adopted = self._runners.pop("", None)
-                if adopted is not None:
-                    self._runners[key] = adopted
-                    runner = adopted
+            # A pre-bound runner is registered under "" because nothing named a digest when it
+            # was attached. Adopt it here, exactly as `_resolve_runner` does for every other frame
+            # kind — the multi-runner rework added that fallback for DESCRIBE and EXECUTE and left
+            # LOAD reaching only for the digest key, so a handler built with `runner=` refused its
+            # own first LOAD with `no_runner_factory`.
+            pre_bound = runner is None and "" in self._runners
+            if pre_bound:
+                runner = self._runners[""]
             if runner is None:
                 if factory is None:
                     await send(
@@ -222,6 +219,10 @@ class FrameHandler:
             if isinstance(loaded, Err):
                 if created:
                     self._runners.pop(key, None)
+                # A pre-bound runner is deliberately NOT re-keyed on a refusal. The refusal that
+                # matters is `load_refuses_a_foreign_digest`, and filing the runner under the
+                # digest it just rejected would leave the handler claiming to serve a model it
+                # does not — and would strand the "" entry every other frame kind resolves by.
                 await send(
                     Frame(
                         frame.correlation,
@@ -230,6 +231,11 @@ class FrameHandler:
                     )
                 )
                 return
+            if pre_bound:
+                # Re-keyed only now that the runner has accepted this digest, so a second LOAD
+                # naming a different model builds its own rather than reusing this one.
+                self._runners.pop("", None)
+                self._runners[key] = runner
             await send(
                 Frame(
                     frame.correlation,

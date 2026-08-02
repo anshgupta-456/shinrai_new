@@ -236,7 +236,18 @@ class RemoteRunnerProxy:
         return Deadline(at_ns=Nanos(max(int(ctx.deadline.at_ns), floor)))
 
     async def embed(self, req: ExecuteRequest, ctx: RequestContext) -> EmbeddingResult:
-        """One-shot EXECUTE kind=embed over the socket (ABI v3)."""
+        """One-shot EXECUTE kind=embed over the socket (ABI v3).
+
+        **Cancellation is observed here or not at all**, which is why the check is local and not
+        left to the engine. ``_execute`` short-circuits a pre-cancelled stream for a latency
+        reason; this does it for a correctness one. The engine builds its *own* ``RequestContext``
+        with a fresh ``CancelToken`` — cancellation is carried by the CANCEL frame, which only a
+        streaming call is around long enough to receive. A one-shot request therefore arrives on
+        the far side looking live, and an embedding nobody is waiting for would be computed,
+        charged and returned. In-process runners raise; so must this one, or the ABI differs by
+        transport and the shared conformance suite stops meaning anything.
+        """
+        ctx.cancel.raise_if_cancelled()
         reply = await self._channel.call(
             Frame(
                 correlation=self._next("embed"),
@@ -258,7 +269,12 @@ class RemoteRunnerProxy:
         return _embedding_result(reply.payload)
 
     async def rerank(self, req: ExecuteRequest, ctx: RequestContext) -> RerankResult:
-        """One-shot EXECUTE kind=rerank over the socket (ABI v3)."""
+        """One-shot EXECUTE kind=rerank over the socket (ABI v3).
+
+        Cancelled locally, for the reason spelled out on :meth:`embed`: a one-shot call is not
+        around long enough to receive a CANCEL frame, so the far side never learns.
+        """
+        ctx.cancel.raise_if_cancelled()
         reply = await self._channel.call(
             Frame(
                 correlation=self._next("rerank"),
