@@ -90,6 +90,13 @@ stage_weights() {
   [[ -d "$dir" ]] || die "plugin missing: $dir"
   ln -sfn "$gguf" "$dir/weights.gguf"
   echo "  staged $plugin/weights.gguf -> $gguf"
+  # Development: require_signatures=false still requires entry.signed for enable.
+  # AcceptUnsigned treats any on-disk .minisig as verified; real minisign is for production.
+  # Must exist BEFORE spark boots (registry scan is once at start).
+  if [[ "${SPARK_MODELS__REQUIRE_SIGNATURES:-false}" != "true" ]]; then
+    printf 'dev-placeholder\n' > "$dir/model.yaml.minisig"
+    echo "  staged $plugin/model.yaml.minisig (AcceptUnsigned placeholder)"
+  fi
 }
 
 echo "== stage GGUF symlinks =="
@@ -224,4 +231,6 @@ echo "== exit gate --require-live =="
 $SIL_PY scripts/ci_phase5_exit_gate.py --require-live --json | tee /tmp/p5-exit-proper.out
 
 echo "ci_phase5_h200_proper_close PASS evidence=$EVIDENCE"
-echo "Hygiene: rm -f $SPARK_ROOT/models/*/model.yaml.minisig  # if any were created"
+echo "== hygiene: remove AcceptUnsigned placeholders (CPU gates forbid committed .minisig) =="
+rm -f "$SPARK_ROOT"/models/*/model.yaml.minisig
+echo "  removed models/*/model.yaml.minisig"
