@@ -4,7 +4,7 @@
 |---|---|
 | Date | 2026-08-02 |
 | Milestones | **P4-M1 … P4-M10 complete (source / hermetic exit)** |
-| Package | `projects/shinrai/intelligence` (`shinrai-sil` **0.10.0**) |
+| Package | `projects/shinrai/intelligence` (`shinrai-sil` **0.10.1**) |
 | Spark tree | **unchanged** (`git` clean under `projects/spark`) |
 | Next | ARB sign-off · optional H200 live Spark evidence · **no Phase 5 start** |
 

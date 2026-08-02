@@ -74,13 +74,13 @@ class SparkClient:
 
     def embed(self, text: str, meta: SparkRequestMeta) -> EmbedResult:
         _assert_safe_alias(meta.alias)
-        body = {
+        # Spark EmbedRequest (extra=forbid): model, input, workload_class?, session_id?
+        body: dict[str, Any] = {
             "model": meta.alias,
             "input": text,
-            "idempotency_key": meta.idempotency_key,
+            "workload_class": "interactive",
+            "session_id": meta.idempotency_key,
         }
-        if meta.cancel_token:
-            body["cancel_token"] = meta.cancel_token
         raw = self._json("POST", "v1/embed", body=body)
         emb = raw.get("embeddings") or raw.get("data") or []
         vectors: list[tuple[float, ...]] = []
@@ -100,15 +100,14 @@ class SparkClient:
 
     def rerank(self, query: str, passages: list[str], meta: SparkRequestMeta) -> RerankResult:
         _assert_safe_alias(meta.alias)
-        body = {
+        # Spark RerankRequest (extra=forbid): model, query, passages, workload_class?, session_id?
+        body: dict[str, Any] = {
             "model": meta.alias,
             "query": query,
-            "documents": passages,
             "passages": passages,
-            "idempotency_key": meta.idempotency_key,
+            "workload_class": "interactive",
+            "session_id": meta.idempotency_key,
         }
-        if meta.cancel_token:
-            body["cancel_token"] = meta.cancel_token
         raw = self._json("POST", "v1/rerank", body=body)
         hits_raw = raw.get("results") or []
         hits: list[RerankHit] = []
@@ -131,18 +130,19 @@ class SparkClient:
     def generate(
         self, prompt: str, meta: SparkRequestMeta, *, max_tokens: int = 512
     ) -> GenerateResult:
-        """Non-streaming aggregate of SSE generate (Spark always streams on admit)."""
+        """Non-streaming aggregate of SSE generate (Spark streams on admit)."""
         _assert_safe_alias(meta.alias)
-        body = {
+        # Spark GenerateRequest (extra=forbid): model, prompt, max_tokens, stream,
+        # workload_class, session_id, stop — never messages/idempotency_key/cancel_token.
+        body: dict[str, Any] = {
             "model": meta.alias,
             "prompt": prompt,
-            "messages": [{"role": "user", "content": prompt}],
             "max_tokens": max_tokens,
             "stream": True,
-            "idempotency_key": meta.idempotency_key,
+            "workload_class": "interactive",
+            "session_id": meta.idempotency_key,
+            "stop": [],
         }
-        if meta.cancel_token:
-            body["cancel_token"] = meta.cancel_token
         text_parts: list[str] = []
         request_id = meta.idempotency_key
         tokens = 0
@@ -188,9 +188,14 @@ class SparkClient:
 
     def ocr(self, payload: dict[str, Any], meta: SparkRequestMeta) -> OcrResult:
         _assert_safe_alias(meta.alias)
-        body = {**payload, "model": meta.alias, "idempotency_key": meta.idempotency_key}
-        if meta.cancel_token:
-            body["cancel_token"] = meta.cancel_token
+        # Spark OcrRequest (extra=forbid): model, input, workload_class?, session_id?
+        text_in = str(payload.get("input") or payload.get("text") or "")
+        body: dict[str, Any] = {
+            "model": meta.alias,
+            "input": text_in,
+            "workload_class": "interactive",
+            "session_id": meta.idempotency_key,
+        }
         raw = self._json("POST", "v1/ocr", body=body)
         return OcrResult(
             request_id=str(raw.get("request_id") or meta.idempotency_key),

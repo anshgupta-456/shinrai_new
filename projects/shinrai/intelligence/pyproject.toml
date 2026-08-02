@@ -10,7 +10,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "shinrai-sil"
-version = "0.10.0"
+version = "0.10.1"
 description = "SHINRAI Intelligence Layer (SIL) — Phase 4 exit (P4-M1–M10)"
 requires-python = ">=3.11,<3.15"
 license = "LicenseRef-Proprietary"
