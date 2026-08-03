@@ -153,9 +153,9 @@ class DesktopSqliteRunStore(InMemoryRunStore):
                 if isinstance(parsed, dict):
                     events_by_run.setdefault(str(run_id), []).append(parsed)
             for run_id, events in events_by_run.items():
-                state = self._runs.get(run_id)
-                if state is not None:
-                    state.events = events
+                journalled = self._runs.get(run_id)
+                if journalled is not None:
+                    journalled.events = events
             for row in self._conn.execute(
                 "SELECT idempotency_key, payload FROM idem"
             ):

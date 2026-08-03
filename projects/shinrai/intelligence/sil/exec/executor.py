@@ -11,7 +11,7 @@ from contextlib import suppress
 from typing import Any
 
 from sil.dto.dag import DagNode, ExecutionDAG, NodeOp
-from sil.dto.run import NodeResult, RunState
+from sil.dto.run import NodeResult, RunState, RunStatus
 from sil.exec.handlers import Handler, HandlerContext
 from sil.exec.handlers.context_assemble import handle_context_assemble
 from sil.exec.handlers.control import handle_control_clarify, handle_control_fail
@@ -297,7 +297,7 @@ class Executor:
     def _terminal_status_from_results(
         state: RunState,
         node_by_id: dict[str, DagNode],
-    ) -> str | None:
+    ) -> RunStatus | None:
         """Non-completed terminal status implied by this DAG's node journal.
 
         Returns ``None`` when every node in the DAG completed (the normal path).

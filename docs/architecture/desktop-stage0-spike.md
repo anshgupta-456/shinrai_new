@@ -73,15 +73,16 @@ projects/shinrai/desktop/
 | ID | OS | Result | Notes | Evidence |
 |---|---|---|---|---|
 | Q1 | win32 | **pass** | SQLCipher + WAL + mmap; wrong-key sealed | `stage0-win32-2026-08-03.json` |
+| Q1 | linux | **pass** | H200 · same driver · sealed | `stage0-linux-2026-08-03.json` |
 | Q1 | darwin | ⬜ | | |
-| Q1 | linux | ⬜ | | |
-| Q2 | win32 | **pass** | Python mode-C golden · 3/3 · native deferred Stage 5 | same |
-| Q3 | win32 | **pass** | Electron 33.4.11 · 2000 rtt · ~16.8k msg/s | same |
+| Q2 | win32 | **pass** | Python mode-C golden · 3/3 · native deferred Stage 5 | win32 JSON |
+| Q2 | linux | **pass** | H200 · 3/3 match same fixture | linux JSON |
+| Q3 | win32 | **pass** | Electron 33.4.11 · 2000 rtt · ~16.8k msg/s | win32 JSON |
+| Q3 | linux | **blocked** | H200 headless: no xvfb; Electron needs `libasound.so.2` (no sudo) | linux JSON |
 | Q3 | darwin | ⬜ | | |
-| Q3 | linux | ⬜ | | |
-| Q4 | win32 | **pass** | DPAPI CryptProtectData round-trip | same |
+| Q4 | win32 | **pass** | DPAPI CryptProtectData round-trip | win32 JSON |
+| Q4 | linux | **blocked** | No Secret Service on bare GPU box (not crypto fail) | linux JSON |
 | Q4 | darwin | ⬜ | | |
-| Q4 | linux | ⬜ | | |
 
 ### win32 go / no-go (2026-08-03)
 
@@ -92,7 +93,16 @@ projects/shinrai/desktop/
 | Q3 | **GO** — utilityProcess + MessagePort viable |
 | Q4 | **GO** — DPAPI custody viable |
 
-darwin + linux rows remain open before Stage 0 programme exit.
+### linux / H200 (2026-08-03)
+
+| Falsifier | Ruling |
+|---|---|
+| Q1 | **GO** |
+| Q2 | **GO (baseline)** |
+| Q3 | **BLOCKED (host)** — re-run on desktop linux with xvfb + ALSA libs, or founder-waive |
+| Q4 | **BLOCKED (host)** — re-run with libsecret session, or founder-waive |
+
+darwin rows remain open. Stage 0 programme exit still needs Q3/Q4 on a real desktop linux **or** an explicit waive — H200 proved encryption + Sudachi on linux, not Electron/keychain.
 
 ---
 

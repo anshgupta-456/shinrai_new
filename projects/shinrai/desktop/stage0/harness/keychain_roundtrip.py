@@ -44,6 +44,7 @@ def run() -> dict:
     try:
         import keyring  # type: ignore
     except ImportError:
+        out["status"] = "blocked"
         out["detail"] = "keyring not installed — install libsecret backend before claiming Q4 on Linux"
         return out
     try:
@@ -54,8 +55,17 @@ def run() -> dict:
         out["status"] = "pass" if ok else "fail"
         out["detail"] = "keyring round-trip"
     except Exception as exc:  # noqa: BLE001
-        out["status"] = "fail"
-        out["detail"] = str(exc)
+        msg = str(exc)
+        # Headless GPU boxes often have no Secret Service — that is blocked, not a crypto fail.
+        if "No recommended backend" in msg or "NoKeyringError" in type(exc).__name__:
+            out["status"] = "blocked"
+            out["detail"] = (
+                "no OS Secret Service / libsecret session on this host — "
+                "re-run on desktop linux or founder-waive; not a Stage 0 architecture NO-GO"
+            )
+        else:
+            out["status"] = "fail"
+            out["detail"] = msg
     return out
 
 

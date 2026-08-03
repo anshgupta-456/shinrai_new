@@ -10,13 +10,13 @@ last_updated: 2026-08-03
 | Field | Value |
 |---|---|
 | Date | 2026-08-03 |
-| Status | **Stage 0 IN PROGRESS** — win32 Q1–Q4 **GO**; darwin/linux pending |
+| Status | **Stage 0 IN PROGRESS** — win32 Q1–Q4 GO · linux Q1–Q2 GO · linux Q3/Q4 **host-blocked** on H200 |
 | Authority | [desktop-runtime §29](../architecture/desktop-runtime.md) |
 | Brief | [spark-phase6-agent-brief](spark-phase6-agent-brief.md) |
 | Stage 0 | [desktop-stage0-spike](../architecture/desktop-stage0-spike.md) |
 | Phase 5 | **ARB Decision B SIGNED** — [sil-phase5-exit-arb](../architecture/sil-phase5-exit-arb-2026-08-02.md) |
 | Code root | `projects/shinrai/desktop/` |
-| Next | Measure Stage 0 on **linux** (WS) and **darwin**; then Stage 1 or founder OS-waive |
+| Next | Close Stage 0 Q3/Q4 on desktop linux (or founder-waive H200 host gaps); then Stage 1 |
 
 ---
 
@@ -36,7 +36,7 @@ last_updated: 2026-08-03
 
 | Stage | Deliverable | Status |
 |---|---|---|
-| **0** | Platform spike | 🟡 win32 GO · linux/darwin open |
+| **0** | Platform spike | 🟡 win32 GO · linux Q1/Q2 GO · Q3/Q4 blocked on H200 · darwin open |
 | **1** | Storage + migration + backup/restore | ⬜ blocked on Stage 0 exit |
 | **2** | Workspace runtime | ⬜ |
 | **3** | Process model + arbiter half (F9) | ⬜ |
@@ -72,3 +72,17 @@ Evidence: `projects/shinrai/desktop/stage0/results/stage0-win32-2026-08-03.json`
 | Q4 | **pass** | Windows DPAPI round-trip |
 
 Go/no-go on win32: **all GO** (Q2 native binding deferred to Stage 5 against this golden).
+
+### 2026-08-03 — Stage 0 linux / H200
+
+Evidence: `projects/shinrai/desktop/stage0/results/stage0-linux-2026-08-03.json`  
+Host: `hcd-dept-h200` · conda node 25.8.2 · no sudo
+
+| ID | Result | Detail |
+|---|---|---|
+| Q1 | **pass** | SQLCipher + WAL + mmap · sealed |
+| Q2 | **pass** | Sudachi golden · 3/3 |
+| Q3 | **blocked** | no xvfb/DISPLAY; Electron missing `libasound.so.2` |
+| Q4 | **blocked** | no Secret Service / keyring backend (not crypto fail) |
+
+H200 proved **linux encryption + Sudachi**. Electron IPC + OS keychain need a desktop linux re-run or founder waive before Stage 0 exit.

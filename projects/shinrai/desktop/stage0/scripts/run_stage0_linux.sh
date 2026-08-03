@@ -116,10 +116,10 @@ r = json.loads(Path("$OUT").read_text(encoding="utf-8"))
 print(json.dumps(r.get("go_no_go"), indent=2))
 statuses = {row["id"]: row.get("status") for row in r.get("results") or []}
 print("statuses:", statuses)
-if any(statuses.get(x) == "fail" for x in ("Q1", "Q2", "Q3")):
+if any(statuses.get(x) == "fail" for x in ("Q1", "Q2", "Q3", "Q4")):
     raise SystemExit(1)
-if statuses.get("Q4") == "blocked":
-    print("NOTE: Q4 blocked (common on headless H200 without Secret Service).")
+if any(statuses.get(x) == "blocked" for x in ("Q3", "Q4")):
+    print("NOTE: Q3/Q4 blocked on this host (common on headless H200). Desktop linux re-run or founder-waive.")
 PY
 
 echo "Copy $OUT back to the Windows checkout for the spike results table."
