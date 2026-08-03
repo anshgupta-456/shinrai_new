@@ -1,0 +1,14 @@
+{
+  "name": "@shinrai/desktop-stage12",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Stage 12 — hardening soak, chaos, fleet telemetry, minimum spec",
+  "type": "module",
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "gate": "node --expose-gc scripts/run_stage12_gate.mjs"
+  },
+  "dependencies": {
+    "better-sqlite3-multiple-ciphers": "^11.10.0"
+  }
+}

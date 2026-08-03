@@ -1,0 +1,32 @@
+{
+  "id": "email_mint",
+  "message": "Draft an email to ops@example.com about the Stage8 gate",
+  "product": "corporate",
+  "plan": [
+    {
+      "name": "shinrai_send_email",
+      "args": {
+        "to": "ops@example.com",
+        "subject": "Stage8 gate",
+        "body": "Mint parity check"
+      }
+    }
+  ],
+  "expected_status": "awaiting_approval",
+  "hermes_events": [
+    { "type": "run_started", "message": "Draft an email to ops@example.com about the Stage8 gate" },
+    {
+      "type": "tool_call",
+      "name": "shinrai_send_email",
+      "args": {
+        "to": "ops@example.com",
+        "subject": "Stage8 gate",
+        "body": "Mint parity check"
+      }
+    },
+    { "type": "tool_result", "name": "shinrai_send_email", "ok": true, "mint": true },
+    { "type": "approval_draft", "action_kind": "email_send_new_draft", "draft_id": "HERMES_ORACLE_DRAFT" },
+    { "type": "assistant_text", "kind": "awaiting_approval" },
+    { "type": "run_finished", "status": "awaiting_approval" }
+  ]
+}

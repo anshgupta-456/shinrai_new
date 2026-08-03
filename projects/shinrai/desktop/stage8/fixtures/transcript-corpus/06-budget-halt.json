@@ -1,0 +1,22 @@
+{
+  "id": "budget_halt",
+  "message": "search thrice",
+  "product": "corporate",
+  "budget": { "max_tool_calls": 1 },
+  "plan": [
+    { "name": "shinrai_brain_search", "args": { "query": "a" } },
+    { "name": "shinrai_brain_search", "args": { "query": "b" } }
+  ],
+  "expected_status": "paused",
+  "hermes_events": [
+    { "type": "run_started", "message": "search thrice" },
+    {
+      "type": "tool_call",
+      "name": "shinrai_brain_search",
+      "args": { "query": "a" }
+    },
+    { "type": "tool_result", "name": "shinrai_brain_search", "ok": true, "mint": false },
+    { "type": "budget_halt", "reason": "max_tool_calls" },
+    { "type": "run_finished", "status": "paused" }
+  ]
+}

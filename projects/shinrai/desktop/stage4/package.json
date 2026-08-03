@@ -1,0 +1,14 @@
+{
+  "name": "@shinrai/desktop-stage4",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Stage 4 — documents, ingest, watcher, F5 job leases",
+  "type": "module",
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "gate": "node scripts/run_stage4_gate.mjs"
+  },
+  "dependencies": {
+    "better-sqlite3-multiple-ciphers": "^11.10.0"
+  }
+}

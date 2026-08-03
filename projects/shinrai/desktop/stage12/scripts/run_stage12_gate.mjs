@@ -1,0 +1,141 @@
+/**
+ * Stage 12 gate — 200 open/close → baseline RSS; chaos; fleet telemetry; minimum spec.
+ */
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { createWorkspace, openWorkspace } from "../../stage1/src/workspace.js";
+import { chaosDeleteDerivedIndex, chaosDirtyClose, chaosThrowMidOpen } from "../src/chaos.js";
+import { FleetTelemetry } from "../src/fleetTelemetry.js";
+import { assertMinimumSpecPublished, MINIMUM_SPEC } from "../src/minimumSpec.js";
+import { MemoryManager, PROCESS_BUDGETS, pressureAction } from "../src/pressure.js";
+import { forceGc, returnedToBaseline, sampleMemory } from "../src/rss.js";
+import { runOpenCloseSoak } from "../src/soak.js";
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const root = path.join(here, "..");
+const dataRoot = path.join(root, ".tmp", `stage12-gate-${Date.now()}`);
+const resultsDir = path.join(root, "results");
+fs.mkdirSync(resultsDir, { recursive: true });
+fs.mkdirSync(dataRoot, { recursive: true });
+
+process.env.SHINRAI_DATA_ROOT = dataRoot;
+process.env.SHINRAI_DEVICE_KEY_PLAIN = "1";
+
+const CYCLES = Number(process.env.SHINRAI_STAGE12_CYCLES || 200);
+
+const report = {
+  programme: "phase6-stage12",
+  gate: "soak_200_open_close_baseline_rss",
+  os: process.platform,
+  generated_at: new Date().toISOString(),
+  data_root: dataRoot,
+  cycles: CYCLES,
+  checks: [],
+  metrics: {},
+  ok: false,
+};
+
+function check(name, ok, detail = "") {
+  report.checks.push({ name, ok: !!ok, detail });
+  console.log(`${ok ? "PASS" : "FAIL"}  ${name}${detail ? " — " + detail : ""}`);
+  if (!ok) throw new Error(`check failed: ${name}`);
+}
+
+try {
+  // Warmup: one create/open/close so native modules settle
+  const warm = createWorkspace({ name: "Warm", product: "corporate" });
+  const wws = openWorkspace(warm.id);
+  wws.catalog.close();
+  forceGc();
+  await new Promise((r) => setTimeout(r, 100));
+
+  const baseline = sampleMemory();
+  report.metrics.baseline = baseline;
+  check("baseline_sampled", baseline.rss > 0, `rss=${baseline.rss}`);
+
+  // --- 200 open/close soak ---
+  console.log(`\n… soak ${CYCLES} open/close cycles …`);
+  const soak = await runOpenCloseSoak({ cycles: CYCLES, poolSize: 5 });
+  check("soak_cycles_complete", soak.stats.cycles === CYCLES, JSON.stringify(soak.stats));
+  check("soak_zero_errors", soak.stats.errors === 0);
+
+  forceGc();
+  await new Promise((r) => setTimeout(r, 200));
+  const after = sampleMemory();
+  report.metrics.after_soak = after;
+  const ret = returnedToBaseline(baseline, after);
+  report.metrics.baseline_return = ret;
+  check(
+    "rss_returned_to_baseline",
+    ret.ok,
+    `delta=${ret.delta} base=${ret.baseline_rss} after=${ret.after_rss}`
+  );
+
+  // --- Memory pressure ladder ---
+  const budget = PROCESS_BUDGETS.core;
+  check("pressure_70_drop_caches", pressureAction(budget * 0.71, budget).action === "drop_caches");
+  check("pressure_85_suspend_lru", pressureAction(budget * 0.86, budget).action === "suspend_lru_workspace");
+  check(
+    "pressure_95_pause",
+    pressureAction(budget * 0.96, budget).action === "pause_non_interactive_and_warn"
+  );
+  const mm = new MemoryManager({ processName: "core" });
+  mm.observe(budget * 0.72);
+  mm.observe(budget * 0.9);
+  mm.observe(budget * 0.97);
+  check("pressure_manager_tracks", mm.cachesDropped >= 1 && mm.workspacesSuspended >= 1 && mm.nonInteractivePaused);
+
+  // --- Chaos ---
+  const dirty = chaosDirtyClose();
+  check("chaos_dirty_close_recovers", dirty.ok);
+
+  const derived = chaosDeleteDerivedIndex();
+  check("chaos_derived_index_rebuildable", derived.ok && derived.rebuildable);
+
+  const mid = chaosThrowMidOpen(() => openWorkspace(warm.id));
+  check("chaos_mid_open_closes_handle", mid.ok && mid.closed);
+
+  // --- Fleet telemetry ---
+  const fleet = new FleetTelemetry({ version: "0.1.0-stage12", cohort: "1pct" });
+  fleet.set("soak_rss_delta_bytes", ret.delta);
+  fleet.incr("migration_success_rate", 1);
+  fleet.set("platform", process.platform);
+  check("fleet_rejects_path", fleet.set("C:/Users/secret/doc.pdf", 1) === false);
+  const snap = fleet.snapshot();
+  check(
+    "fleet_payload_content_free",
+    !JSON.stringify(snap).includes("secret") && snap.version === "0.1.0-stage12"
+  );
+
+  // --- Minimum spec published ---
+  check("minimum_spec_published", assertMinimumSpecPublished(MINIMUM_SPEC));
+  check("minimum_spec_4c_8gb_10gb", MINIMUM_SPEC.minimum.cores === 4 && MINIMUM_SPEC.minimum.ram_gb === 8);
+  // Persist published spec artifact next to results for docs sync
+  const specOut = path.join(resultsDir, "minimum-spec.json");
+  fs.writeFileSync(specOut, JSON.stringify(MINIMUM_SPEC, null, 2) + "\n");
+  check("minimum_spec_artifact", fs.existsSync(specOut));
+
+  report.ok = report.checks.every((c) => c.ok);
+  report.metrics.check_count = report.checks.length;
+  report.metrics.pass_count = report.checks.filter((c) => c.ok).length;
+  report.metrics.soak_stats = soak.stats;
+
+  const out = path.join(
+    resultsDir,
+    `stage12-gate-${process.platform}-${new Date().toISOString().slice(0, 10)}.json`
+  );
+  fs.writeFileSync(out, JSON.stringify(report, null, 2) + "\n");
+  console.log(`\nOK=${report.ok}  ${report.metrics.pass_count}/${report.metrics.check_count}  → ${out}`);
+  process.exit(report.ok ? 0 : 1);
+} catch (err) {
+  report.ok = false;
+  report.error = String(err?.stack || err);
+  const out = path.join(
+    resultsDir,
+    `stage12-gate-${process.platform}-${new Date().toISOString().slice(0, 10)}.json`
+  );
+  fs.writeFileSync(out, JSON.stringify(report, null, 2) + "\n");
+  console.error(err);
+  process.exit(1);
+}

@@ -1,0 +1,117 @@
+{
+  "programme": "phase6-stage6",
+  "gate": "offline_reopen_and_delta_resume",
+  "os": "win32",
+  "generated_at": "2026-08-03T15:05:42.502Z",
+  "data_root": "D:\\Ansh Gupta\\downloads\\SHINRAI\\projects\\shinrai\\desktop\\stage6\\.tmp\\stage6-gate-1785769542501",
+  "checks": [
+    {
+      "name": "tokenizer_fixture_digest",
+      "ok": true,
+      "detail": "509fd75987e5ae4f"
+    },
+    {
+      "name": "assembly_order_stable_prefix",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "context_fits_budget",
+      "ok": true,
+      "detail": "tok=135/150"
+    },
+    {
+      "name": "drop_ladder_fired",
+      "ok": true,
+      "detail": "tools_unused,evidence_low,evidence_low,evidence_low,evidence_low,evidence_low,evidence_beyond_8,evidence_beyond_8,history_beyond_6,history_beyond_6,history_beyond_6,history_beyond_6,history_beyond_6,history_beyond_6,history_beyond_6,history_beyond_6,history_beyond_6,history_beyond_6,history_beyond_6,history_beyond_6,history_beyond_6,history_beyond_6,pinned_bodies,project_downgrade,elastic_exhaust,elastic_exhaust,elastic_exhaust,elastic_exhaust,elastic_exhaust,elastic_exhaust"
+    },
+    {
+      "name": "prefix_before_volatile",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "required_overflow_refuses",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "conversation_span_6mo",
+      "ok": true,
+      "detail": "days=198"
+    },
+    {
+      "name": "offline_load_50_turns",
+      "ok": true,
+      "detail": "n=50"
+    },
+    {
+      "name": "offline_load_under_100ms",
+      "ok": true,
+      "detail": "1.27ms"
+    },
+    {
+      "name": "offline_no_network",
+      "ok": true,
+      "detail": "catalog-only path"
+    },
+    {
+      "name": "compaction_keeps_6_active",
+      "ok": true,
+      "detail": "active=6"
+    },
+    {
+      "name": "compaction_non_destructive",
+      "ok": true,
+      "detail": "compacted=194"
+    },
+    {
+      "name": "reconstruct_assembles",
+      "ok": true,
+      "detail": "tok=172"
+    },
+    {
+      "name": "delta_block_size_512",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "cold_sends_all_blocks",
+      "ok": true,
+      "detail": "sent=15 total=15"
+    },
+    {
+      "name": "warm_full_hit_sends_zero",
+      "ok": true,
+      "detail": "k=15 sent=0"
+    },
+    {
+      "name": "delta_reduces_prefill",
+      "ok": true,
+      "detail": "sent=12/22 saved=10"
+    },
+    {
+      "name": "delta_saves_tokens",
+      "ok": true,
+      "detail": "saved_tok=408"
+    },
+    {
+      "name": "salt_cross_workspace_distinct",
+      "ok": true,
+      "detail": "h[1] differs"
+    }
+  ],
+  "metrics": {
+    "offline_load_ms": 1.27,
+    "delta": {
+      "cold_blocks": 15,
+      "warm_sent": 0,
+      "delta_sent": 12,
+      "delta_total": 22,
+      "saved_blocks": 10,
+      "saved_tokens": 408,
+      "demo_block_size": 32
+    }
+  },
+  "ok": true
+}

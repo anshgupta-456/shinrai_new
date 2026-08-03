@@ -1,0 +1,32 @@
+{
+  "id": "ja_email_mint",
+  "message": "ops@example.com にメールの下書きを作成して",
+  "product": "corporate",
+  "plan": [
+    {
+      "name": "shinrai_send_email",
+      "args": {
+        "to": "ops@example.com",
+        "subject": "ご連絡",
+        "body": "お世話になっております。"
+      }
+    }
+  ],
+  "expected_status": "awaiting_approval",
+  "hermes_events": [
+    { "type": "run_started", "message": "ops@example.com にメールの下書きを作成して" },
+    {
+      "type": "tool_call",
+      "name": "shinrai_send_email",
+      "args": {
+        "to": "ops@example.com",
+        "subject": "ご連絡",
+        "body": "お世話になっております。"
+      }
+    },
+    { "type": "tool_result", "name": "shinrai_send_email", "ok": true, "mint": true },
+    { "type": "approval_draft", "action_kind": "email_send_new_draft", "draft_id": "HERMES_ORACLE_DRAFT" },
+    { "type": "assistant_text", "kind": "awaiting_approval" },
+    { "type": "run_finished", "status": "awaiting_approval" }
+  ]
+}

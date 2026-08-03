@@ -59,7 +59,8 @@ function sliceFn(src, startMarker, endMarker) {
   return src.slice(i, j + endMarker.length);
 }
 
-const tsSrc = readFileSync(TS_PATH, "utf8");
+// Normalize CRLF (Windows checkout) so LF slice markers match shipped source.
+const tsSrc = readFileSync(TS_PATH, "utf8").replace(/\r\n/g, "\n");
 
 const kindsSrc = sliceFn(tsSrc, "export const APPROVAL_ACTION_KINDS", '"exam_publish",\n];');
 const classSrc = sliceFn(

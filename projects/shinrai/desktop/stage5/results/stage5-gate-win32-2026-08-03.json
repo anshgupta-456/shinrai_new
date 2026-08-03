@@ -1,0 +1,82 @@
+{
+  "programme": "phase6-stage5",
+  "gate": "retrieval_sudachi_fts_rrf_500k",
+  "os": "win32",
+  "generated_at": "2026-08-03T15:00:01.508Z",
+  "data_root": "D:\\Ansh Gupta\\downloads\\SHINRAI\\projects\\shinrai\\desktop\\stage5\\.tmp\\stage5-gate-1785769201507",
+  "budgets": {
+    "dense_500k_ms": 20,
+    "rrf_k": 60,
+    "w_dense": 0.7,
+    "w_bm25": 0.3
+  },
+  "checks": [
+    {
+      "name": "golden_fixture_present",
+      "ok": true,
+      "detail": "D:\\Ansh Gupta\\downloads\\SHINRAI\\projects\\shinrai\\desktop\\stage0\\fixtures\\ja_tokens.jsonl"
+    },
+    {
+      "name": "sudachi_mode_c_matches_golden",
+      "ok": true,
+      "detail": "n=3 mismatches=0"
+    },
+    {
+      "name": "rrf_k_60",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "rrf_weights",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "rrf_b_ranks_first",
+      "ok": true,
+      "detail": "b,a,c"
+    },
+    {
+      "name": "indexed_chunks",
+      "ok": true,
+      "detail": "n=6"
+    },
+    {
+      "name": "ja_bm25_hits_payment",
+      "ok": true,
+      "detail": "doc-pay-0,doc-pay-1,doc-meet-1,doc-en-0,doc-meet-0"
+    },
+    {
+      "name": "ja_top_is_payment",
+      "ok": true,
+      "detail": "top=doc-pay-0"
+    },
+    {
+      "name": "local_retrieve_under_20ms",
+      "ok": true,
+      "detail": "4.52ms"
+    },
+    {
+      "name": "project_prefilter",
+      "ok": true,
+      "detail": "doc-pay-0,doc-pay-1"
+    },
+    {
+      "name": "en_retrieval",
+      "ok": true,
+      "detail": "doc-en-1,doc-en-0,doc-meet-0"
+    },
+    {
+      "name": "dense_500k_under_20ms",
+      "ok": true,
+      "detail": "15.21ms dim=64"
+    }
+  ],
+  "metrics": {
+    "ja_retrieve_ms": 4.52,
+    "dense_500k_ms": 15.21,
+    "dense_500k_dim": 64,
+    "dense_500k_rows": 500000
+  },
+  "ok": true
+}

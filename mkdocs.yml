@@ -232,6 +232,16 @@ nav:
           - implementation/spark-phase6-stage1-brief.md
           - implementation/spark-phase6-stage2-brief.md
           - implementation/spark-phase6-stage3-brief.md
+          - implementation/spark-phase6-stage4-brief.md
+          - implementation/spark-phase6-stage5-brief.md
+          - implementation/spark-phase6-stage6-brief.md
+          - implementation/spark-phase6-stage7-brief.md
+          - implementation/spark-phase6-stage8-brief.md
+          - implementation/spark-phase6-stage9-brief.md
+          - implementation/spark-phase6-stage10-brief.md
+          - implementation/spark-phase6-stage11-brief.md
+          - implementation/spark-phase6-stage12-brief.md
+          - implementation/spark-desktop-minimum-spec.md
           - implementation/sil-sessiondb-retirement-path.md
           - implementation/spark-future-roadmap-2026-08-02.md
           - implementation/phase4_readiness_audit.md

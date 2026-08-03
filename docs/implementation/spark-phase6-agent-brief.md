@@ -57,15 +57,15 @@ Stage 0  Platform spike …                                    ✅
 Stage 1  Storage + migration + backup/restore                ✅
 Stage 2  Workspace runtime                                   ✅
 Stage 3  Process model + desktop arbiter half (F9)           ✅
-Stage 4  Documents + ingest + watcher + job leases           ← NEXT
-Stage 5  Index + retrieval (local; Spark embed/rerank compute)
-Stage 6  Context + conversation offline
-Stage 7  MOAT desktop signer + OAuth desktop
-Stage 8  Agent orchestrator flag + Hermes mint parity (closes P5-C7 carry)
-Stage 9  MCP broker + local servers
-Stage 10 Plugins
-Stage 11 Offline / sync / update / telemetry
-Stage 12 Hardening soak + chaos
+Stage 4  Documents + ingest + watcher + job leases           ✅
+Stage 5  Index + retrieval (local; Spark embed/rerank compute) ✅
+Stage 6  Context + conversation offline                      ✅
+Stage 7  MOAT desktop signer + OAuth desktop                 ✅
+Stage 8  Agent orchestrator flag + Hermes mint parity (closes P5-C7 carry) ✅
+Stage 9  MCP broker + local servers                          ✅
+Stage 10 Plugins                                             ✅
+Stage 11 Offline / sync / update / telemetry                 ✅
+Stage 12 Hardening soak + chaos                              ✅  PHASE 6 COMPLETE
 ```
 
 **One stage at a time.** Stage 0 is a falsifier spike — if SQLCipher+WAL fails on any OS, encryption design changes **now**, not in Stage 12.
