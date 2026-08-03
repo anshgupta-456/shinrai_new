@@ -107,8 +107,8 @@ Same order as the status table above. All milestones ✅ except **P5-M8** (C3 de
 
 ## 3. Phase 6 — Desktop product programme (Stages 0–12)
 
-**Status:** **OPEN — Stage 0** · win32 Q1–Q4 measured GO · linux/darwin pending  
-**Authority:** [desktop-runtime](../architecture/desktop-runtime.md) §29 · [stage0 spike](../architecture/desktop-stage0-spike.md) · [brief](spark-phase6-agent-brief.md) · [progress](spark-phase6-progress.md)  
+**Status:** **Stage 3 COMPLETE (win32)** · Stage 4 next · [progress](spark-phase6-progress.md) · [stage3 brief](spark-phase6-stage3-brief.md)  
+**Authority:** [desktop-runtime](../architecture/desktop-runtime.md) §29 · [stage0 spike](../architecture/desktop-stage0-spike.md) · [brief](spark-phase6-agent-brief.md)  
 
 
 | Stage | Deliverable | Maps |

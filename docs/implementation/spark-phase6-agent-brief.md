@@ -53,11 +53,11 @@ Carry from Phase 5 Decision B (binding):
 ## 3. Order of work
 
 ```text
-Stage 0  Platform spike (SQLCipher+WAL+mmap · Sudachi · utilityProcess · keychain)  ← START
-Stage 1  Storage + migration + backup/restore
-Stage 2  Workspace runtime
-Stage 3  Process model + desktop arbiter half (F9)
-Stage 4  Documents + ingest + watcher + job leases
+Stage 0  Platform spike …                                    ✅
+Stage 1  Storage + migration + backup/restore                ✅
+Stage 2  Workspace runtime                                   ✅
+Stage 3  Process model + desktop arbiter half (F9)           ✅
+Stage 4  Documents + ingest + watcher + job leases           ← NEXT
 Stage 5  Index + retrieval (local; Spark embed/rerank compute)
 Stage 6  Context + conversation offline
 Stage 7  MOAT desktop signer + OAuth desktop

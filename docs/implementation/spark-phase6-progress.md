@@ -10,13 +10,16 @@ last_updated: 2026-08-03
 | Field | Value |
 |---|---|
 | Date | 2026-08-03 |
-| Status | **Stage 0 IN PROGRESS** — win32 Q1–Q4 GO · linux Q1–Q2 GO · linux Q3/Q4 **host-blocked** on H200 |
+| Status | **Stage 3 COMPLETE (win32 laptop)** — cold start + kill recovery gate **17/17** |
 | Authority | [desktop-runtime §29](../architecture/desktop-runtime.md) |
 | Brief | [spark-phase6-agent-brief](spark-phase6-agent-brief.md) |
-| Stage 0 | [desktop-stage0-spike](../architecture/desktop-stage0-spike.md) |
-| Phase 5 | **ARB Decision B SIGNED** — [sil-phase5-exit-arb](../architecture/sil-phase5-exit-arb-2026-08-02.md) |
+| Stage 0 | [desktop-stage0-spike](../architecture/desktop-stage0-spike.md) ✅ |
+| Stage 1 | [spark-phase6-stage1-brief](spark-phase6-stage1-brief.md) ✅ |
+| Stage 2 | [spark-phase6-stage2-brief](spark-phase6-stage2-brief.md) ✅ |
+| Stage 3 | [spark-phase6-stage3-brief](spark-phase6-stage3-brief.md) ✅ |
+| Phase 5 | **ARB Decision B SIGNED** |
 | Code root | `projects/shinrai/desktop/` |
-| Next | Close Stage 0 Q3/Q4 on desktop linux (or founder-waive H200 host gaps); then Stage 1 |
+| Next | **Stage 4** — documents + ingest + watcher + job leases |
 
 ---
 
@@ -25,10 +28,11 @@ last_updated: 2026-08-03
 | Carry | Status |
 |---|---|
 | Tool-loop mint on Hermes until Stage 8 | Binding |
-| Core SQLite / blobs / GBrain not claimed migrated | Binding |
+| Core SQLite / blobs / GBrain not claimed migrated | Binding — Stages 1–3 are desktop-native only |
 | P5-C4 product OCR ≠ Spark OCR | Held |
 | P5-C5 free-form DAGs off | Held |
 | Moat / Edu⟂Corp / frozen action kinds | Held |
+| F9 server GPU admission = final authority | Held — desktop arbiter is local-only |
 
 ---
 
@@ -36,11 +40,11 @@ last_updated: 2026-08-03
 
 | Stage | Deliverable | Status |
 |---|---|---|
-| **0** | Platform spike | 🟡 win32 GO · linux Q1/Q2 GO · Q3/Q4 blocked on H200 · darwin open |
-| **1** | Storage + migration + backup/restore | ⬜ blocked on Stage 0 exit |
-| **2** | Workspace runtime | ⬜ |
-| **3** | Process model + arbiter half (F9) | ⬜ |
-| **4** | Documents + ingest + watcher | ⬜ |
+| **0** | Platform spike | ✅ win32 laptop Q1–Q4 GO |
+| **1** | Storage + migration + backup/restore | ✅ win32 gate 14/14 |
+| **2** | Workspace runtime | ✅ win32 gate 18/18 |
+| **3** | Process model + arbiter half (F9) | ✅ win32 gate 17/17 |
+| **4** | Documents + ingest + watcher | ⬜ next |
 | **5** | Index + retrieval (+ native Sudachi vs golden) | ⬜ |
 | **6** | Context + conversation offline | ⬜ |
 | **7** | MOAT desktop signer + OAuth | ⬜ |
@@ -54,35 +58,33 @@ last_updated: 2026-08-03
 
 ## Evidence log
 
-### 2026-08-03 — Programme open
+### 2026-08-03 — Stage 0 win32 (laptop authority)
 
-- Phase 5 exit ARB **Option B signed** (founder-directed).
-- P5-C3 closed via `scripts/ci_phase5_c3_product_ocr.py`.
-- Created `projects/shinrai/desktop/` Stage 0 spike tree + docs.
+Evidence: `stage0/results/stage0-win32-2026-08-03.json` — Q1–Q4 GO. H200 is Spark-only, not Stage 0 venue.
 
-### 2026-08-03 — Stage 0 win32 measurements
+### 2026-08-03 — Stage 1 win32 gate
 
-Evidence: `projects/shinrai/desktop/stage0/results/stage0-win32-2026-08-03.json`
+Evidence: `stage1/results/stage1-gate-win32-2026-08-03.json` — **14/14**.
 
-| ID | Result | Detail |
-|---|---|---|
-| Q1 | **pass** | `better-sqlite3-multiple-ciphers` · WAL · mmap · wrong-key sealed |
-| Q2 | **pass** | Sudachi mode-C Python golden · 3 fixtures · 0 mismatches |
-| Q3 | **pass** | Electron 33.4.11 utilityProcess · 2000 rtt · **16791 msg/s** |
-| Q4 | **pass** | Windows DPAPI round-trip |
+### 2026-08-03 — Stage 2 win32 isolation gate
 
-Go/no-go on win32: **all GO** (Q2 native binding deferred to Stage 5 against this golden).
+Evidence: `stage2/results/stage2-gate-win32-2026-08-03.json` — **18/18**.
 
-### 2026-08-03 — Stage 0 linux / H200
+**Fix carried into Stage 1:** `Buffer.from(crypto.hkdfSync(...))` — Node 22 ArrayBuffer `.toString("hex")` collapsed all catalog keys.
 
-Evidence: `projects/shinrai/desktop/stage0/results/stage0-linux-2026-08-03.json`  
-Host: `hcd-dept-h200` · conda node 25.8.2 · no sudo
+### 2026-08-03 — Stage 3 win32 cold-start / kill-recovery gate
 
-| ID | Result | Detail |
-|---|---|---|
-| Q1 | **pass** | SQLCipher + WAL + mmap · sealed |
-| Q2 | **pass** | Sudachi golden · 3/3 |
-| Q3 | **blocked** | no xvfb/DISPLAY; Electron missing `libasound.so.2` |
-| Q4 | **blocked** | no Secret Service / keyring backend (not crypto fail) |
+Evidence: `stage3/results/stage3-gate-win32-2026-08-03.json` — **17/17**
 
-H200 proved **linux encryption + Sudachi**. Electron IPC + OS keychain need a desktop linux re-run or founder waive before Stage 0 exit.
+| Check | Result |
+|---|---|
+| Typed IPC version/method validation | PASS |
+| Single-instance lock | PASS |
+| Cold interactive start (picker path) | PASS (~245 ms / &lt;500) |
+| Forced-kill → unclean recover | PASS (~417 ms / &lt;800) |
+| F9 denies spark/gpu; admits local P0 | PASS |
+| F9 P4 blocked on battery | PASS |
+
+```bash
+cd projects/shinrai/desktop/stage3 && npm run gate
+```

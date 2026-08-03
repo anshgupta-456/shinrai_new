@@ -14,6 +14,7 @@ from sil.api.classify import (
     authorize_intel,
     resolve_run_for_ns,
 )
+from sil.api.ratelimit import enforce_ingress_rate_limit
 from sil.capabilities import CapabilityRegistry, plan_capabilities
 from sil.dto.run import RunState
 from sil.errors import ValidationError
@@ -38,6 +39,8 @@ def _http_status(exc: ValidationError) -> int:
         return 401
     if "not_found" in exc.code:
         return 404
+    if exc.code == "sil.ingress.rate_limited":
+        return 429
     return 400
 
 
@@ -61,6 +64,9 @@ def handle_create_run(
                 "session tenant_id and user_id are required",
                 field="session",
             )
+        # §24: SIL ingress limit sits above Spark admission — Spark protects the
+        # GPU, not SIL's own threads / RunStore / run slots.
+        enforce_ingress_rate_limit(session.tenant_id, session.product)
         ingress = _ingress_from_body(body.get("ingress"))
         analyzed = analyze(ingress, session)
         decision = classify(analyzed)

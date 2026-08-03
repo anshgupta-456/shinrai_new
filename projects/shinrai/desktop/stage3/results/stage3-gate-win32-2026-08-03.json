@@ -1,0 +1,108 @@
+{
+  "programme": "phase6-stage3",
+  "gate": "cold_start_and_kill_recovery",
+  "os": "win32",
+  "generated_at": "2026-08-03T14:45:00.931Z",
+  "data_root": "D:\\Ansh Gupta\\downloads\\SHINRAI\\projects\\shinrai\\desktop\\stage3\\.tmp\\stage3-gate-1785768300930",
+  "budgets": {
+    "cold_start_ms": 500,
+    "recovery_ms": 800
+  },
+  "checks": [
+    {
+      "name": "ipc_rejects_bad_version",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "ipc_unknown_method",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "ipc_version",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "single_instance_acquired",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "single_instance_denied_second",
+      "ok": true,
+      "detail": "holder=111"
+    },
+    {
+      "name": "cold_start_under_500ms",
+      "ok": true,
+      "detail": "245.2ms (core_ready=212.21, first_key=48.63)"
+    },
+    {
+      "name": "typed_ipc_ping",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "create_workspace",
+      "ok": true,
+      "detail": "01KZ41BMS0EQNB250C2JP19M5F"
+    },
+    {
+      "name": "open_clean_no_recover",
+      "ok": true,
+      "detail": "state=Ready"
+    },
+    {
+      "name": "forced_kill_recovered",
+      "ok": true,
+      "detail": "intents=1"
+    },
+    {
+      "name": "recovery_under_800ms",
+      "ok": true,
+      "detail": "417.01ms"
+    },
+    {
+      "name": "supervisor_single_instance",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "f9_denies_spark",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "f9_denies_gpu_even_p0",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "f9_admits_local_p0",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "f9_p4_blocked_on_battery",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "f9_ipc_denies_remote",
+      "ok": true,
+      "detail": ""
+    }
+  ],
+  "metrics": {
+    "first_device_key_ms": 48.63,
+    "cold_start_ms": 222.23,
+    "core_ready_ms": 212.21,
+    "interactive_ms": 245.2,
+    "recovery_open_ms": 417.01,
+    "recovery_wall_ms": 693.32,
+    "restart_cold_ms": 205.77
+  },
+  "ok": true
+}

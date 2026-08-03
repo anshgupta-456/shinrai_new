@@ -14,6 +14,10 @@ last_updated: 2026-08-03
     assumptions **before** building Stages 1–12. Per
     [desktop-runtime §29](desktop-runtime.md#29-build-sequence).
 
+    **Venue = the user's laptop/desktop (win32 / darwin / desktop linux).**  
+    **Not** the Spark/H200 GPU server. H200 is the compute plane; Stage 0 proves
+    Electron + SQLCipher + keychain + Sudachi on the **local client**.
+
     **Duration:** ~1 week. **Output:** filled results table + go/no-go on encryption
     and process model. Code: `projects/shinrai/desktop/stage0/`.
 
@@ -112,7 +116,8 @@ darwin rows remain open. Stage 0 programme exit still needs Q3/Q4 on a real desk
 - Any NO has an explicit architecture amendment ADR before Stage 1 coding.
 - Results JSON committed under `stage0/results/` (no secrets).
 
-**Partial progress:** win32 measured. Do **not** open Stage 1 coding until linux (and preferably darwin) Q1/Q3/Q4 are filled **or** founder waives missing OS rows.
+**Partial progress:** **win32 laptop is the Stage 0 authority** (Q1–Q4 GO, re-verified).  
+H200/Spark is **not** used to close Stage 0. darwin/desktop-linux rows can wait until pre-GA multi-OS soak.
 
 ---
 

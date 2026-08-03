@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import json
 import os
+import threading
 import urllib.error
 import urllib.request
-from typing import Any
+from collections.abc import Callable, Iterator
+from typing import Any, Final
 from urllib.parse import urljoin
 
 from sil.errors import ConfigError, ValidationError
@@ -19,6 +21,24 @@ from sil.spark_client.types import (
     SparkError,
     SparkRequestMeta,
 )
+
+
+_SSE_DONE: Final = object()
+"""Sentinel for the SSE `[DONE]` terminator (distinct from 'no event here')."""
+
+
+def _decode_sse_block(data_lines: list[str]) -> dict[str, Any] | object | None:
+    """Decode one SSE block's ``data:`` lines into an event."""
+    if not data_lines:
+        return None
+    payload = "\n".join(data_lines)
+    if payload == "[DONE]":
+        return _SSE_DONE
+    try:
+        obj = json.loads(payload)
+    except json.JSONDecodeError:
+        return {"content": payload}
+    return obj if isinstance(obj, dict) else None
 
 
 def _assert_safe_alias(alias: str) -> None:
@@ -146,9 +166,21 @@ class SparkClient:
         )
 
     def generate(
-        self, prompt: str, meta: SparkRequestMeta, *, max_tokens: int = 512
+        self,
+        prompt: str,
+        meta: SparkRequestMeta,
+        *,
+        max_tokens: int = 512,
+        on_delta: Callable[[str], None] | None = None,
+        cancel: threading.Event | None = None,
     ) -> GenerateResult:
-        """Non-streaming aggregate of SSE generate (Spark streams on admit)."""
+        """Stream SSE generate, aggregating text (design §16).
+
+        ``on_delta`` is invoked for each decoded delta as it arrives, so callers
+        can emit incremental ``token`` frames instead of one blob at the end.
+        ``cancel`` is checked between frames, which is what bounds cancellation
+        to roughly one decode step rather than a whole generation.
+        """
         _assert_safe_alias(meta.alias)
         # Spark GenerateRequest (extra=forbid): model, prompt, max_tokens, stream,
         # workload_class, session_id, stop — never messages/idempotency_key/cancel_token.
@@ -166,7 +198,7 @@ class SparkClient:
         tokens = 0
         mid_stream = False
         try:
-            for event in self._sse("POST", "v1/generate", body=body):
+            for event in self._sse_stream("POST", "v1/generate", body=body, cancel=cancel):
                 if "request_id" in event:
                     request_id = str(event["request_id"])
                 finish = event.get("finish_reason") or event.get("finish")
@@ -184,6 +216,8 @@ class SparkClient:
                 delta = event.get("delta") or event.get("content") or event.get("text")
                 if isinstance(delta, str) and delta:
                     text_parts.append(delta)
+                    if on_delta is not None:
+                        on_delta(delta)
                 if event.get("tokens") is not None:
                     tokens = int(event["tokens"])
                 if event.get("error"):
@@ -299,7 +333,23 @@ class SparkClient:
             raise SparkError(str(exc.reason), http_status=503, spark_code="connection") from exc
 
     def _sse(self, method: str, path: str, *, body: dict[str, Any]) -> list[dict[str, Any]]:
-        """Read SSE-ish response as discrete JSON events (test-friendly)."""
+        """Collect the whole stream as a list (offline / test convenience)."""
+        return list(self._sse_stream(method, path, body=body))
+
+    def _sse_stream(
+        self,
+        method: str,
+        path: str,
+        *,
+        body: dict[str, Any],
+        cancel: threading.Event | None = None,
+    ) -> Iterator[dict[str, Any]]:
+        """Yield SSE events **as they arrive** (design §16).
+
+        This reads the response incrementally. Buffering the whole body first
+        (the previous behaviour) made every "stream" a blob delivered after the
+        full generation, so time-to-first-token was really time-to-completion.
+        """
         data = json.dumps(body).encode("utf-8")
         headers = self._headers()
         headers["Accept"] = "text/event-stream, application/json"
@@ -310,44 +360,44 @@ class SparkClient:
             method=method,
         )
         try:
-            with urllib.request.urlopen(req, timeout=self.timeout_s) as resp:
-                content_type = (resp.headers.get("Content-Type") or "").lower()
-                raw = resp.read().decode("utf-8")
+            resp = urllib.request.urlopen(req, timeout=self.timeout_s)
         except urllib.error.HTTPError as exc:
             detail = exc.read().decode("utf-8", errors="replace")
             raise SparkError(detail or exc.reason, http_status=exc.code) from exc
         except urllib.error.URLError as exc:
             raise SparkError(str(exc.reason), http_status=503, spark_code="connection") from exc
 
-        events: list[dict[str, Any]] = []
-        if "application/json" in content_type and raw.strip().startswith("{"):
-            parsed = json.loads(raw)
-            if isinstance(parsed, dict):
-                # Aggregate non-SSE JSON response into one content event.
-                text = parsed.get("text") or parsed.get("content") or ""
-                events.append(
-                    {
-                        "request_id": parsed.get("request_id"),
-                        "content": text,
-                        "tokens": parsed.get("tokens", 0),
-                    }
-                )
-                return events
-        for block in raw.split("\n\n"):
-            data_lines = []
-            for line in block.splitlines():
-                if line.startswith("data:"):
-                    data_lines.append(line[5:].strip())
-            if not data_lines:
-                continue
-            payload = "\n".join(data_lines)
-            if payload == "[DONE]":
-                break
-            try:
-                obj = json.loads(payload)
-            except json.JSONDecodeError:
-                events.append({"content": payload})
-                continue
-            if isinstance(obj, dict):
-                events.append(obj)
-        return events
+        with resp:
+            content_type = (resp.headers.get("Content-Type") or "").lower()
+            if "application/json" in content_type:
+                raw = resp.read().decode("utf-8")
+                if raw.strip().startswith("{"):
+                    parsed = json.loads(raw)
+                    if isinstance(parsed, dict):
+                        # Non-SSE JSON response — one aggregated content event.
+                        yield {
+                            "request_id": parsed.get("request_id"),
+                            "content": parsed.get("text") or parsed.get("content") or "",
+                            "tokens": parsed.get("tokens", 0),
+                        }
+                return
+
+            data_lines: list[str] = []
+            for raw_line in resp:
+                if cancel is not None and cancel.is_set():
+                    return
+                line = raw_line.decode("utf-8", errors="replace").rstrip("\r\n")
+                if line:
+                    if line.startswith("data:"):
+                        data_lines.append(line[5:].strip())
+                    continue
+                # Blank line terminates an SSE block.
+                event = _decode_sse_block(data_lines)
+                data_lines = []
+                if event is _SSE_DONE:
+                    return
+                if event is not None:
+                    yield event  # type: ignore[misc]
+            trailing = _decode_sse_block(data_lines)
+            if trailing is not None and trailing is not _SSE_DONE:
+                yield trailing  # type: ignore[misc]

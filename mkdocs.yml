@@ -229,6 +229,9 @@ nav:
           - implementation/spark-phase5-progress.md
           - implementation/spark-phase6-agent-brief.md
           - implementation/spark-phase6-progress.md
+          - implementation/spark-phase6-stage1-brief.md
+          - implementation/spark-phase6-stage2-brief.md
+          - implementation/spark-phase6-stage3-brief.md
           - implementation/sil-sessiondb-retirement-path.md
           - implementation/spark-future-roadmap-2026-08-02.md
           - implementation/phase4_readiness_audit.md

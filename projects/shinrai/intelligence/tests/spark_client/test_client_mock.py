@@ -42,15 +42,23 @@ def test_embed_parses_json() -> None:
     assert out.embeddings == ((1.0, 2.0),)
 
 
+def _sse_resp(sse: str) -> MagicMock:
+    """Mock an SSE response the way urllib delivers one: iterable by line."""
+    mock = MagicMock()
+    mock.headers = {"Content-Type": "text/event-stream"}
+    mock.__iter__ = lambda s: iter(
+        [f"{line}\n".encode() for line in sse.split("\n")]
+    )
+    mock.__enter__ = lambda s: s
+    mock.__exit__ = MagicMock(return_value=False)
+    return mock
+
+
 def test_generate_aggregates_sse() -> None:
     client = SparkClient(base_url="http://127.0.0.1:9")
     # Spark GenerateChunkSSE uses `text`, not OpenAI `delta`.
-    sse = 'data: {"request_id":"r1","text":"hel"}\n\ndata: {"text":"lo"}\n\ndata: [DONE]\n\n'
-    mock = MagicMock()
-    mock.read.return_value = sse.encode("utf-8")
-    mock.headers = {"Content-Type": "text/event-stream"}
-    mock.__enter__ = lambda s: s
-    mock.__exit__ = MagicMock(return_value=False)
+    sse = 'data: {"request_id":"r1","text":"hel"}\n\ndata: {"text":"lo"}\n\ndata: [DONE]\n'
+    mock = _sse_resp(sse)
     captured: dict[str, Any] = {}
 
     def _capture(req: Any, *args: Any, **kwargs: Any) -> MagicMock:
