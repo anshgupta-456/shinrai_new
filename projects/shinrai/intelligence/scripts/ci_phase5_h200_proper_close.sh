@@ -14,9 +14,10 @@
 #   export SPARKGATE_EMBEDDING_GGUF=$HOME/ansh/models/retrieval/bge-m3-FP16.gguf
 #   export SPARKGATE_RERANK_GGUF=$HOME/ansh/models/retrieval/bge-reranker-v2-m3-FP16.gguf
 #   export SPARKGATE_LLAMA_SERVER=$HOME/ansh/llama.cpp/build/bin/llama-server
-#   # optional C3:
-#   # export SIL_PRODUCT_OCR_URL=http://127.0.0.1:9010/v1/parse
-#   # export SIL_PRODUCT_OCR_FIXTURE=/path/to/page.png
+#   # optional C3 (Unlimited-OCR compose :9011, or contract):
+#   # export SIL_PRODUCT_OCR_URL=http://127.0.0.1:9011/v1/parse
+#   # export SIL_PRODUCT_OCR_FIXTURE=$SIL_ROOT/testdata/ocr/p5_c3_fixture.png
+#   # standalone C3: python scripts/ci_phase5_c3_product_ocr.py
 #   bash scripts/ci_phase5_h200_proper_close.sh
 #
 # Exit: 0 on C1+C2 (and C3 if OCR URL set); non-zero otherwise.

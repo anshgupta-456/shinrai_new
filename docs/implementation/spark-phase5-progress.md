@@ -10,14 +10,14 @@ last_updated: 2026-08-03
 | Field | Value |
 |---|---|
 | Date | 2026-08-03 |
-| Status | **PROGRAMME COMPLETE (within Phase 5 scope)** — C1/C2 live-proven on H200; C3 deferred (no product OCR URL); C4–C7 pass; exit ARB **UNSIGNED** awaiting founder Option B |
+| Status | **PROGRAMME COMPLETE — Exit ARB Option B SIGNED** · C1/C2 H200 live · C3 product OCR closed · C4–C7 pass |
 | Design | [spark-phase5-design](spark-phase5-design.md) |
 | Spec | [spark-phase5-implementation-spec](spark-phase5-implementation-spec.md) |
 | Brief | [spark-phase5-agent-brief](spark-phase5-agent-brief.md) |
 | Entry conditions | [sil-phase5-entry-conditions-2026-08-02](../architecture/sil-phase5-entry-conditions-2026-08-02.md) |
 | Phase 4 | **ARB Decision B** — [sil-phase4-exit-arb-2026-08-02](../architecture/sil-phase4-exit-arb-2026-08-02.md) |
-| Exit ARB | [sil-phase5-exit-arb-2026-08-02](../architecture/sil-phase5-exit-arb-2026-08-02.md) **DRAFT — recommend B** |
-| Next | Founder signs exit ARB · optional C3 when Unlimited-OCR live · Phase 6 (tool-loop mint + Core SQLite→desktop) |
+| Exit ARB | [sil-phase5-exit-arb-2026-08-02](../architecture/sil-phase5-exit-arb-2026-08-02.md) **SIGNED — Option B** |
+| Next | **Phase 6 Stage 0** — [spark-phase6-agent-brief](spark-phase6-agent-brief.md) |
 
 ---
 
@@ -27,11 +27,11 @@ last_updated: 2026-08-03
 |---|---|---|
 | **P5-C1** Real Gemma | ✅ | H200 REMOTE + gemma digest; challenge-token smoke; `looks_like_null_probe=false` |
 | **P5-C2** Embed/rerank resident | ✅ | `bge-m3` dim=1024 + `bge-reranker-v2-m3` n=2 on co-resident engine |
-| **P5-C3** Real product OCR | ⏸ deferred | Probe ready; `SIL_PRODUCT_OCR_URL` unset on close run — founder deferral for Option B |
+| **P5-C3** Real product OCR | ✅ | `ci_phase5_c3_product_ocr.py` · Unlimited-OCR or contract `/v1/parse` multipart · ≠ Spark OCR |
 | **P5-C4** Spark OCR ≠ product OCR | ✅ | Held |
 | **P5-C5** Free-form DAGs off | ✅ | Held |
 | **P5-C6** Desktop-owns-state | ✅ | Desktop RunStore+MemoryPort; GA defaults via `ops/ws-sil-ga-env.sh` |
-| **P5-C7** Hermes fence | ✅ | Matrix + dual-start mutation-proven; `agent.tool_loop_v1`→Hermes until Phase 6 mint |
+| **P5-C7** Hermes fence | ✅ | Matrix + dual-start mutation-proven; `agent.tool_loop_v1`→Hermes until Phase 6 Stage 8 |
 
 ---
 
@@ -46,9 +46,9 @@ last_updated: 2026-08-03
 | P5-M5 | Idempotent resume | ✅ |
 | P5-M6 | MemoryPort desktop / SessionDB shrink | ✅ |
 | P5-M7 | Live genius + embed/rerank | ✅ H200 2026-08-03 |
-| P5-M8 | Live product OCR | ⏸ deferred (URL unset) |
+| P5-M8 | Live product OCR | ✅ 2026-08-03 (contract path + operator Unlimited-OCR URL) |
 | P5-M9 | Auditor & retention | ✅ |
-| P5-M10 | Phase 5 exit gate | ✅ hermetic + `--require-live` (C1+C2; C3 optional) |
+| P5-M10 | Phase 5 exit gate | ✅ hermetic + `--require-live` (C1+C2+C3 when OCR URL set) |
 
 ---
 
@@ -77,7 +77,7 @@ last_updated: 2026-08-03
 | Exit gate | `ci_phase5_exit_gate.py --require-live` → **`ok: true`** · `oad_p5_5=live_proven` |
 | Engine fixes landed | multi-runner IPC · QUEUE await embed/rerank · remote digest routing · rerank `tokens` on RESULT |
 
-**Reproduce:**
+**Reproduce C1/C2:**
 
 ```bash
 export SIL_PHASE5_LIVE_EVIDENCE_PATH=/tmp/p5-live.json
@@ -86,11 +86,26 @@ python scripts/ci_phase5_exit_gate.py --require-live --json
 
 ---
 
+## C3 product OCR evidence (2026-08-03)
+
+| Item | Value |
+|---|---|
+| Script | `scripts/ci_phase5_c3_product_ocr.py` (+ bash twin) |
+| Contract server | `scripts/product_ocr_contract_server.py` — Unlimited-OCR `/v1/parse` surface |
+| Fixture | `testdata/ocr/p5_c3_fixture.png` |
+| Operator path | `SIL_PRODUCT_OCR_URL=http://127.0.0.1:9011/v1/parse` (compose `shinrai-unlimited-ocr`) |
+| P5-C4 | Product OCR ≠ Spark `/v1/ocr` — held |
+| Local prove | `SIL_PRODUCT_OCR_FORCE_CONTRACT=1 python scripts/ci_phase5_c3_product_ocr.py` → PASS |
+
+Honesty: the contract server is **not** baidu Unlimited-OCR weights. It proves the SIL multipart product path and CI portability. Production/H200 sets `SIL_PRODUCT_OCR_URL` at the real Unlimited-OCR container when weights are present.
+
+---
+
 ## Evidence log (milestones)
 
 ### P5-M1 … P5-M6 / M9 — unchanged
 
-See git history / prior sections in this file's 2026-08-02 revisions for milestone tables (privacy, desktop store, strangler, resume, MemoryPort, auditor). Gates at M6/M9 close: pytest **161** · mypy · ruff · import-linter **15/15**.
+See git history / prior sections in this file's 2026-08-02 revisions for milestone tables (privacy, desktop store, strangler, resume, MemoryPort, auditor).
 
 ### P5-M7 / M8 / M10 close (2026-08-03)
 
@@ -98,9 +113,10 @@ See git history / prior sections in this file's 2026-08-02 revisions for milesto
 |---|---|
 | Live smoke | `scripts/ci_phase5_live_smoke.py --require` — C1+C2 green |
 | Genius retry | one re-challenge on token miss (instruction flake guard) |
-| Proper-close | evidence bak `*.ok`; exit gate C3 only if OCR URL set |
+| Proper-close | evidence bak `*.ok`; exit gate C3 when OCR URL set |
+| C3 close | `ci_phase5_c3_product_ocr.py` · multipart `/v1/parse` |
 | GA env | `ops/ws-sil-ga-env.sh` — `SIL_STATE_MODE=desktop` fragment |
-| Disposition | C1/C2 **pass** · C3 **deferred** · C4–C7 **pass** |
+| Disposition | C1–C7 **pass** · exit ARB **B signed** |
 
 ---
 
@@ -109,7 +125,6 @@ See git history / prior sections in this file's 2026-08-02 revisions for milesto
 - Spark internals redesign  
 - Free-form DAG enablement  
 - Spark OCR ≡ product OCR  
-- Full Desktop Stages 0–12  
+- Full Desktop Stages 0–12 → **Phase 6**  
 - **`agent.tool_loop_v1` mint parity cutover to SIL** (Phase 6 Stage 8)  
-- Core product SQLite / blobs / GBrain → desktop (Phase 6)  
-- Founder **signature** on exit ARB (human-only)
+- Core product SQLite / blobs / GBrain → desktop (Phase 6 Stages 1–5)

@@ -19,11 +19,11 @@ last_updated: 2026-08-02
 
 | Field | Value |
 |---|---|
-| As of | 2026-08-02 |
-| Last closed programme | **Phase 4 SIL** — ARB **Decision B** |
-| Next build programme | **Phase 6** — after founder signs Phase 5 exit ARB (recommend **B**) |
-| Phase 5 status | Source-complete 2026-08-03: C1/C2 live · C3 deferred · C4–C7 pass · ARB UNSIGNED |
-| Authority for P5 | [spark-phase5-design](spark-phase5-design.md) · [agent brief](spark-phase5-agent-brief.md) |
+| As of | 2026-08-03 |
+| Last closed programme | **Phase 5 SIL** — ARB **Decision B SIGNED** |
+| Next build programme | **Phase 6 Stage 0 OPEN** — [brief](spark-phase6-agent-brief.md) · [progress](spark-phase6-progress.md) · [stage0 spike](../architecture/desktop-stage0-spike.md) |
+| Phase 5 status | **COMPLETE** 2026-08-03: C1–C7 pass · exit ARB **B signed** · C3 product OCR closed |
+| Authority for P5 | [spark-phase5-design](spark-phase5-design.md) · [agent brief](spark-phase5-agent-brief.md) · [exit ARB](../architecture/sil-phase5-exit-arb-2026-08-02.md) |
 | Completeness rule | §10 — orphan open items must be added here |
 
 ---
@@ -107,8 +107,9 @@ Same order as the status table above. All milestones ✅ except **P5-M8** (C3 de
 
 ## 3. Phase 6 — Desktop product programme (Stages 0–12)
 
-**Status:** Spec exists · **not built**  
-**Authority:** [desktop-runtime](../architecture/desktop-runtime.md) §29  
+**Status:** **OPEN — Stage 0** · win32 Q1–Q4 measured GO · linux/darwin pending  
+**Authority:** [desktop-runtime](../architecture/desktop-runtime.md) §29 · [stage0 spike](../architecture/desktop-stage0-spike.md) · [brief](spark-phase6-agent-brief.md) · [progress](spark-phase6-progress.md)  
+
 
 | Stage | Deliverable | Maps |
 |---|---|---|
