@@ -1,0 +1,55 @@
+{
+  "programme": "phase6-stage5",
+  "gate": "text_reports_offline_slice",
+  "os": "win32",
+  "generated_at": "2026-08-03T17:18:17.960Z",
+  "docs_dir": "D:\\Ansh Gupta\\downloads\\SHINRAI\\evaluation\\datasets\\text_reports\\documents",
+  "limit": 20,
+  "checks": [
+    {
+      "name": "text_reports_docs_present",
+      "ok": true,
+      "detail": "D:\\Ansh Gupta\\downloads\\SHINRAI\\evaluation\\datasets\\text_reports\\documents"
+    },
+    {
+      "name": "text_reports_files",
+      "ok": true,
+      "detail": "n=20"
+    },
+    {
+      "name": "indexed_chunks",
+      "ok": true,
+      "detail": "chunks=560 docs=20"
+    },
+    {
+      "name": "extractive_queries",
+      "ok": true,
+      "detail": "q=60"
+    },
+    {
+      "name": "doc_recall_at_5_ge_0_6",
+      "ok": true,
+      "detail": "mean=0.917 n=60"
+    },
+    {
+      "name": "doc_mrr_at_5_ge_0_5",
+      "ok": true,
+      "detail": "mean=0.862"
+    },
+    {
+      "name": "evidence_support_ge_0_45",
+      "ok": true,
+      "detail": "rate=0.85 (local floor; Spark answer-acc open)"
+    }
+  ],
+  "metrics": {
+    "docs": 20,
+    "chunks": 560,
+    "queries": 60,
+    "doc_recall_at_5": 0.917,
+    "doc_mrr_at_5": 0.862,
+    "doc_precision_at_1": 0.817,
+    "evidence_answer_support_rate": 0.85
+  },
+  "ok": true
+}

@@ -41,7 +41,7 @@ Carry from Phase 5 Decision B (binding):
 
 | Carry | Stage owner |
 |---|---|
-| `agent.tool_loop_v1` mint stays Hermes | **Stage 8** cutover |
+| `agent.tool_loop_v1` mint stays Hermes | **Stage 8** parity → **cut over to SIL** at Phase 6 exit |
 | Core SQLite / blobs / GBrain → desktop | **Stages 1–5** |
 | MOAT_SECRET → desktop signer | **Stage 7** |
 | Product OCR ≠ Spark OCR | Held for life of programme |

@@ -10,10 +10,24 @@ last_updated: 2026-08-03
 | Field | Value |
 |---|---|
 | Date | 2026-08-03 |
-| Status | **Phase 6 COMPLETE (win32 laptop)** — Stage 12 soak **16/16** |
+| Status | **Phase 6 COMPLETE + EXIT ARB** — Stages 0–12 green · tool-loop → SIL |
 | Authority | [desktop-runtime §29](../architecture/desktop-runtime.md) |
 | Brief | [spark-phase6-agent-brief](spark-phase6-agent-brief.md) |
+| Exit | [sil-phase6-exit-arb-2026-08-03](../architecture/sil-phase6-exit-arb-2026-08-03.md) |
 | Stages 0–12 | ✅ all gates green |
+| Parallel | B9 preflight + DT-2 CoW/`CompactScheduler` — [spark-parallel-tracks](spark-parallel-tracks-2026-08-03.md) |
+| Next | Platform live cutover on WS/Spark |
+
+---
+
+## Exit closeout (2026-08-03)
+
+| Item | Result |
+|---|---|
+| B9 hibernation/KV | Defer with trigger (Spark-host asserts) |
+| DT-* | Disposed in exit ARB (DT-2 CoW deferred) |
+| Gate 2 / GM-1 paper | Closed via exit ARB |
+| `agent.tool_loop_v1` | **Cut over to SIL** when `SIL_ORCHESTRATOR=1` |
 
 ---
 

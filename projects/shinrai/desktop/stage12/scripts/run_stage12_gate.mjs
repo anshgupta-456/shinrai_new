@@ -96,6 +96,91 @@ try {
   const mid = chaosThrowMidOpen(() => openWorkspace(warm.id));
   check("chaos_mid_open_closes_handle", mid.ok && mid.closed);
 
+  // --- Fleet RSS governor (DT-1 Electron-shell residual; hermetic) ---
+  const { FleetRssGovernor, FOOTPRINT_STATES, fromAppMetrics, HARD_CEILING_BYTES } =
+    await import("../src/rssGovernor.js");
+  check("footprint_idle_budget", FOOTPRINT_STATES.idle_no_workspace.total_rss === 260 * 1024 * 1024);
+  check("hard_ceiling_1_6gb", HARD_CEILING_BYTES === 1.6 * 1024 * 1024 * 1024);
+
+  const gov = new FleetRssGovernor({ state: "idle_no_workspace" });
+  const idleOk = gov.observe([
+    { role: "main", rss: 50 * 1024 * 1024, pid: 1 },
+    { role: "renderer", rss: 100 * 1024 * 1024, pid: 2 },
+    { role: "core", rss: 55 * 1024 * 1024, pid: 3 },
+  ]);
+  check(
+    "fleet_rss_idle_ok",
+    idleOk.ok && idleOk.level === "normal" && idleOk.footprint_ok,
+    `total=${idleOk.total_rss} level=${idleOk.level}`
+  );
+
+  const elevated = gov.observe([
+    { role: "main", rss: 100 * 1024 * 1024 },
+    { role: "renderer", rss: 200 * 1024 * 1024 },
+    { role: "core", rss: 80 * 1024 * 1024 },
+  ]);
+  check(
+    "fleet_rss_idle_over_footprint",
+    elevated.footprint_ok === false && elevated.action === "drop_caches",
+    `total=${elevated.total_rss} action=${elevated.action}`
+  );
+
+  gov.setState("one_workspace_idle");
+  const rolePressure = gov.observe([
+    { role: "core", rss: PROCESS_BUDGETS.core * 0.86 },
+    { role: "main", rss: 40 * 1024 * 1024 },
+    { role: "renderer", rss: 80 * 1024 * 1024 },
+    { role: "index_worker", rss: 50 * 1024 * 1024 },
+  ]);
+  check(
+    "fleet_rss_role_suspend",
+    rolePressure.level === "high" &&
+      rolePressure.action === "suspend_lru_workspace" &&
+      rolePressure.worst_role === "core",
+    `level=${rolePressure.level} role=${rolePressure.worst_role}`
+  );
+
+  const hard = gov.observe(
+    [{ role: "core", rss: 1.7 * 1024 * 1024 * 1024 }],
+    { mappedBytes: 0 }
+  );
+  check(
+    "fleet_rss_hard_unload",
+    hard.hard_ok === false && hard.action === "forced_workspace_unload",
+    `resident=${hard.resident_excluding_maps}`
+  );
+  const hardMapsOk = gov.observe(
+    [{ role: "core", rss: 1.7 * 1024 * 1024 * 1024 }],
+    { mappedBytes: 600 * 1024 * 1024 }
+  );
+  check(
+    "fleet_rss_maps_excluded_from_ceiling",
+    hardMapsOk.hard_ok === true,
+    `resident=${hardMapsOk.resident_excluding_maps}`
+  );
+
+  const classified = fromAppMetrics([
+    { type: "Browser", pid: 10, memory: { workingSetSize: 50 * 1024 } },
+    { type: "Tab", pid: 11, memory: { workingSetSize: 120 * 1024 } },
+    {
+      type: "Utility",
+      name: "shinrai-core",
+      pid: 12,
+      memory: { workingSetSize: 60 * 1024 },
+    },
+    {
+      type: "Utility",
+      serviceName: "shinrai-index-worker",
+      pid: 13,
+      memory: { workingSetSize: 40 * 1024 },
+    },
+  ]);
+  check(
+    "app_metrics_role_map",
+    classified.map((c) => c.role).join(",") === "main,renderer,core,index_worker",
+    classified.map((c) => `${c.role}:${c.rss}`).join("|")
+  );
+
   // --- Fleet telemetry ---
   const fleet = new FleetTelemetry({ version: "0.1.0-stage12", cohort: "1pct" });
   fleet.set("soak_rss_delta_bytes", ret.delta);
@@ -107,11 +192,18 @@ try {
     "fleet_payload_content_free",
     !JSON.stringify(snap).includes("secret") && snap.version === "0.1.0-stage12"
   );
+  for (const [k, v] of Object.entries(idleOk.fleet_signals)) {
+    fleet.set(k, v);
+  }
+  const fleetSnap2 = fleet.snapshot();
+  check(
+    "fleet_rss_signals_allowlisted",
+    fleetSnap2.rss_footprint_ok === 1 && typeof fleetSnap2.rss_total_mb === "number"
+  );
 
   // --- Minimum spec published ---
   check("minimum_spec_published", assertMinimumSpecPublished(MINIMUM_SPEC));
   check("minimum_spec_4c_8gb_10gb", MINIMUM_SPEC.minimum.cores === 4 && MINIMUM_SPEC.minimum.ram_gb === 8);
-  // Persist published spec artifact next to results for docs sync
   const specOut = path.join(resultsDir, "minimum-spec.json");
   fs.writeFileSync(specOut, JSON.stringify(MINIMUM_SPEC, null, 2) + "\n");
   check("minimum_spec_artifact", fs.existsSync(specOut));

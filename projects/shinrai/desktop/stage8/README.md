@@ -7,5 +7,5 @@ npm install
 npm run gate
 ```
 
-Flag: `DESKTOP_AGENT_ORCHESTRATOR=1` (default OFF = Hermes owner).  
-Core BE `agent.tool_loop_v1` cutover remains Hermes until an explicit matrix flip.
+Flag: `DESKTOP_AGENT_ORCHESTRATOR=1` (default OFF = Hermes owner for desktop oracle).  
+Core BE: `agent.tool_loop_v1` → **SIL** when `SIL_ORCHESTRATOR=1` (Phase 6 exit cutover).

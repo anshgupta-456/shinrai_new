@@ -6,6 +6,7 @@ import { openPlain } from "../../stage1/src/stores.js";
 import { DenseIndex, hashEmbed } from "./dense.js";
 import { rrfFuse } from "./rrf.js";
 import { SudachiTokenizer } from "./sudachi.js";
+import { applyLocalQuality, validateCitations } from "./quality.js";
 
 export function ensureRetrievalSchema(indexDb) {
   const cols = indexDb.prepare(`PRAGMA table_info(chunks)`).all().map((c) => c.name);
@@ -172,7 +173,7 @@ export class RetrievalRuntime {
     });
   }
 
-  async retrieve(query, { topK = 12, offline = false } = {}) {
+  async retrieve(query, { topK = 12, offline = false, quality = true } = {}) {
     const t0 = performance.now();
     const plan = planQuery(query);
     const wakatiQ = await this.tokenizer.wakati(plan.text);
@@ -207,15 +208,27 @@ export class RetrievalRuntime {
     const byId = new Map(
       [...bm25Hits, ...denseHits].map((h) => [h.id, h])
     );
-    const results = fused.map((f) => ({
+    let results = fused.map((f) => ({
       ...f,
       ...(byId.get(f.id) || {}),
     }));
+
+    let qualityOut = null;
+    if (quality) {
+      qualityOut = applyLocalQuality(plan.text, results, {
+        denseIds: denseHits.map((h) => h.id),
+        bm25Ids: bm25Hits.map((h) => h.id),
+      });
+      results = qualityOut.results;
+    }
 
     return {
       plan,
       wakati: wakatiQ,
       results,
+      evidence: qualityOut?.evidence || null,
+      sufficiency: qualityOut?.sufficiency || null,
+      dropped: qualityOut?.dropped || null,
       timings: {
         tokenize_ms: tTok - t0,
         bm25_ms: tBm - tTok,
@@ -224,6 +237,11 @@ export class RetrievalRuntime {
       },
       degraded: offline ? "bm25_or_cached_dense" : null,
     };
+  }
+
+  /** Validate model answer citations against evidence snapshots (TRUST desktop half). */
+  validateAnswerCitations(answerText, evidence) {
+    return validateCitations(answerText, evidence || []);
   }
 
   close() {

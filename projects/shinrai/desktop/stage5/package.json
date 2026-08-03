@@ -6,7 +6,9 @@
   "type": "module",
   "engines": { "node": ">=20" },
   "scripts": {
-    "gate": "node scripts/run_stage5_gate.mjs"
+    "gate": "node scripts/run_stage5_gate.mjs",
+    "gate:text-reports": "node scripts/run_text_reports_slice.mjs",
+    "gate:electron-compact": "npx --prefix ../stage0 electron scripts/run_compact_utility_electron.cjs"
   },
   "dependencies": {
     "better-sqlite3-multiple-ciphers": "^11.10.0"

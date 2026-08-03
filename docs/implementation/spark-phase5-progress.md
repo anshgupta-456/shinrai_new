@@ -31,7 +31,7 @@ last_updated: 2026-08-03
 | **P5-C4** Spark OCR ≠ product OCR | ✅ | Held |
 | **P5-C5** Free-form DAGs off | ✅ | Held |
 | **P5-C6** Desktop-owns-state | ✅ | Desktop RunStore+MemoryPort; GA defaults via `ops/ws-sil-ga-env.sh` |
-| **P5-C7** Hermes fence | ✅ | Matrix + dual-start mutation-proven; `agent.tool_loop_v1`→Hermes until Phase 6 Stage 8 |
+| **P5-C7** Hermes fence | ✅ | Matrix + dual-start mutation-proven; `agent.tool_loop_v1`→**SIL** after Phase 6 exit |
 
 ---
 
@@ -125,6 +125,6 @@ See git history / prior sections in this file's 2026-08-02 revisions for milesto
 - Spark internals redesign  
 - Free-form DAG enablement  
 - Spark OCR ≡ product OCR  
-- Full Desktop Stages 0–12 → **Phase 6**  
-- **`agent.tool_loop_v1` mint parity cutover to SIL** (Phase 6 Stage 8)  
-- Core product SQLite / blobs / GBrain → desktop (Phase 6 Stages 1–5)
+- Full Desktop Stages 0–12 → **Phase 6** ✅  
+- **`agent.tool_loop_v1` mint cutover to SIL** → **DONE** (Phase 6 exit ARB 2026-08-03)  
+- Core product SQLite / blobs / GBrain → desktop (Phase 6 Stages 1–5 plane built; live tenant migrate = deploy programme)

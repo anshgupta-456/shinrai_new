@@ -20,9 +20,10 @@ last_updated: 2026-08-02
 | Field | Value |
 |---|---|
 | As of | 2026-08-03 |
-| Last closed programme | **Phase 5 SIL** — ARB **Decision B SIGNED** |
-| Next build programme | **Phase 6 Stage 0 OPEN** — [brief](spark-phase6-agent-brief.md) · [progress](spark-phase6-progress.md) · [stage0 spike](../architecture/desktop-stage0-spike.md) |
+| Last closed programme | **Phase 6 Desktop** — Stages 0–12 green · [exit ARB](../architecture/sil-phase6-exit-arb-2026-08-03.md) |
+| Next build programme | **Parallel tracks** — platform live cutover · B9 appliance prove · DT-2 compact scheduler ([parallel ledger](spark-parallel-tracks-2026-08-03.md)) |
 | Phase 5 status | **COMPLETE** 2026-08-03: C1–C7 pass · exit ARB **B signed** · C3 product OCR closed |
+| Phase 6 status | **COMPLETE** 2026-08-03: Stages 0–12 · tool-loop → SIL cutover · [progress](spark-phase6-progress.md) |
 | Authority for P5 | [spark-phase5-design](spark-phase5-design.md) · [agent brief](spark-phase5-agent-brief.md) · [exit ARB](../architecture/sil-phase5-exit-arb-2026-08-02.md) |
 | Completeness rule | §10 — orphan open items must be added here |
 
@@ -107,7 +108,7 @@ Same order as the status table above. All milestones ✅ except **P5-M8** (C3 de
 
 ## 3. Phase 6 — Desktop product programme (Stages 0–12)
 
-**Status:** **Stage 6 COMPLETE (win32)** · Stage 7 next · [progress](spark-phase6-progress.md) · [stage6 brief](spark-phase6-stage6-brief.md)  
+**Status:** **COMPLETE (win32)** — Stages 0–12 green · [exit ARB](../architecture/sil-phase6-exit-arb-2026-08-03.md) · [progress](spark-phase6-progress.md)  
 **Authority:** [desktop-runtime](../architecture/desktop-runtime.md) §29 · [stage0 spike](../architecture/desktop-stage0-spike.md) · [brief](spark-phase6-agent-brief.md)  
 
 
@@ -237,9 +238,9 @@ An open item from any source in §8 must map to §1–§6. If you find an orphan
 
 ## 10. Next concrete action
 
-1. **Founder signs Phase 5 exit ARB** — recommend **B** ([sil-phase5-exit-arb](../architecture/sil-phase5-exit-arb-2026-08-02.md)).
-2. **Start Phase 6** — Desktop Stages + tool-loop mint cutover ([spark-phase5-progress](spark-phase5-progress.md) carry-forward).
-3. Optional: close **P5-C3** when Unlimited-OCR is live (`SIL_PRODUCT_OCR_URL`).
-3. Optionally run **platform live cutover** in parallel with M7.
+1. **Platform live cutover** — live `SHINRAI_SPARK_URL` + `SHINRAI_EMBED_BACKEND=spark` + JWT identity + E2E ([platform-integration-progress](platform-integration-progress.md) D/I). Hermetic GBrain spark embed mode ✅.
+2. **B9 appliance prove** — run `ops/spark-b9-host-preflight.sh` + Spark boot on the GA host (code+preflight shipped; live open).
+3. **Retrieval quality** — Spark-side verify/rerank for answer accuracy >31.3% (desktop local half ✅ Stage 5 **50/50** + offline `text_reports` slice **7/7**: doc Recall@5 **0.917** · support **0.85**).
+4. Optional: founder countersign Phase 6 exit ARB.
 
-**Related:** [spark-phase4-progress](spark-phase4-progress.md) · [spark-phase5-progress](spark-phase5-progress.md) · [sil-phase5-entry-conditions](../architecture/sil-phase5-entry-conditions-2026-08-02.md) · [foundation checklist](../architecture/spark-foundation-status-checklist-2026-08-02.md)
+**Related:** [spark-phase6-progress](spark-phase6-progress.md) · [spark-parallel-tracks-2026-08-03](spark-parallel-tracks-2026-08-03.md) · [sil-phase6-exit-arb](../architecture/sil-phase6-exit-arb-2026-08-03.md) · [foundation checklist](../architecture/spark-foundation-status-checklist-2026-08-02.md)

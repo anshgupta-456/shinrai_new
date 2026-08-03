@@ -6,7 +6,8 @@
   "type": "module",
   "engines": { "node": ">=20" },
   "scripts": {
-    "gate": "node --expose-gc scripts/run_stage12_gate.mjs"
+    "gate": "node --expose-gc scripts/run_stage12_gate.mjs",
+    "gate:electron-rss": "npx --prefix ../stage0 electron scripts/run_rss_governor_electron.cjs"
   },
   "dependencies": {
     "better-sqlite3-multiple-ciphers": "^11.10.0"

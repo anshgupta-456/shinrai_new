@@ -52,7 +52,7 @@ last_updated: 2026-08-02
 | P4 | Split GBrain (index local; embed/rerank remote) | ⬜ Left |
 | P5 | Move stores to desktop | ⬜ Left |
 | P6 | Port to Spark (arm64 / Blackwell) | 🟡 Partial — H200 path ✅; DGX/`sm_121` ⬜ |
-| P7 | Retrieval-quality services | ⬜ Left → [future roadmap §4](../implementation/spark-future-roadmap-2026-08-02.md) (not SIL P4 incomplete) |
+| P7 | Retrieval-quality services | 🟡 Desktop local half shipped (sufficiency · verify · citations · Recall@5 fixture); Spark verify/accuracy lift open → [parallel tracks](../implementation/spark-parallel-tracks-2026-08-03.md) |
 
 ### 1.3 GPU OS build sequence ([`spark-gpu-os.md`](spark-gpu-os.md) §20)
 
@@ -121,32 +121,32 @@ last_updated: 2026-08-02
 | **RM-1** CUDA VMM broker | ➖ **Withdrawn** (20–30 user target) |
 | **KV-7** sequence ceiling | ➖ **Downgraded** Critical → Medium |
 | **SC-1** DRF | ➖ **Simplified** → prefill bucket; **S3-M3 ✅** |
-| **GM-1** / multi-process GRM | 🟡 Addressed via single-engine design (B1); Gate 2 not re-signed on paper |
+| **GM-1** / multi-process GRM | ✅ Addressed via single-engine design (B1); **Gate 2 paper closed** in [Phase 6 exit ARB](sil-phase6-exit-arb-2026-08-03.md) §4 |
 | **ML-1 / B8** unload memory | 🟡 Addressed via process-granularity residency |
-| Desktop Criticals (DT-*) | ⬜ Mostly left |
+| Desktop Criticals (DT-*) | 🟡 Disposed in [Phase 6 exit ARB](sil-phase6-exit-arb-2026-08-03.md) §3 (DT-1/3/5 closed or waived; DT-2/6–8 deferred with triggers) |
 | Gate 1 spike results on DGX | ⬜ Left |
-| Gate 2 “closed on paper” | ⬜ Not recorded finished |
+| Gate 2 “closed on paper” | ✅ Recorded finished — [Phase 6 exit ARB](sil-phase6-exit-arb-2026-08-03.md) §4 |
 
 ### 2.3 Feasibility — Jul-26 ([`implementation-feasibility-review-2026-07-26.md`](implementation-feasibility-review-2026-07-26.md))
 
 | ID | Topic | Status |
 |---|---|---|
 | B1 | Single in-process LLM / GRM ownership | ✅ Accepted & used in Phases 2–3 |
-| B2 | mmap under SQLCipher | ⬜ Desktop left |
-| B3 | Vector compaction Windows rename | ⬜ Desktop left |
-| B4 | Desktop memory budgets | ⬜ Desktop left |
-| B5 | Plaintext `index.db` | ⬜ Desktop left |
+| B2 | mmap under SQLCipher | ✅ Phase 6 Stage 0–1 gates |
+| B3 | Vector compaction Windows rename | ✅ Stage 5 CoW + AC `CompactScheduler` |
+| B4 | Desktop memory budgets | ✅ Stage 12 RSS soak + min spec + fleet RSS governor (`gate:electron-rss`) |
+| B5 | Plaintext `index.db` | ✅ Justified derived store (exit ARB DT-5 waive) |
 | B6 | Millions of chunks / ANN | ⬜ Deferred until corpus demands |
 | B7 | vLLM sleep_mode | ➖ **Moot** (llama.cpp) |
 | B8 | Unload returns memory | ✅ Addressed (process eviction) |
-| B9 | Hibernation / KV on disk | ⬜ Not stated closed |
+| B9 | Hibernation / KV on disk | 🟡 **Code+preflight shipped** — hostguard + [`ops/spark-b9-host-preflight.sh`](../../ops/spark-b9-host-preflight.sh); live appliance prove open ([exit ARB](sil-phase6-exit-arb-2026-08-03.md) §2) |
 | B10 | Prefill fairness bucket | ✅ **S3-M3 Done** |
-| B11 | OAuth ownership (desktop) | ⬜ Desktop left |
-| F4 | Single-writer `index.db` | ⬜ Desktop left |
-| F5 | Job lease fencing | ⬜ Desktop left |
-| F9 | Scheduler authority split | 🟡 Server admission ✅; desktop arbiter ⬜ |
+| B11 | OAuth ownership (desktop) | ✅ Phase 6 Stage 7 |
+| F4 | Single-writer `index.db` | ✅ Phase 6 Stage 5 ownership |
+| F5 | Job lease fencing | ✅ Phase 6 Stage 4 |
+| F9 | Scheduler authority split | ✅ Server admission + Stage 3 desktop arbiter half |
 
-**Feasibility verdict:** APPROVED TO BUILD *conditional* on fourteen blockers — **Spark compute half largely satisfied; desktop half still open.**
+**Feasibility verdict:** APPROVED TO BUILD — Spark compute half largely satisfied; **desktop half closed for Phase 6 programme**; B9 preflight + DT-2 CoW/scheduler shipped — live appliance prove + Electron worker wiring remain ([exit ARB](sil-phase6-exit-arb-2026-08-03.md)).
 
 ---
 

@@ -1,0 +1,20 @@
+{
+  "programme": "phase6-stage5",
+  "gate": "electron_utilityProcess_compact",
+  "os": "win32",
+  "electron": "33.4.11",
+  "generated_at": "2026-08-03T16:37:23.651Z",
+  "checks": [
+    {
+      "name": "electron_utility_compacts",
+      "ok": true,
+      "detail": "{\"admitted\":true,\"layer\":\"compact\",\"skipped\":false,\"power\":\"ac\",\"compacted\":true,\"generation\":1,\"rows\":3,\"reclaimed\":2,\"prior_path\":\"D:\\\\Ansh Gupta\\\\downloads\\\\SHINRAI\\\\projects\\\\shinrai\\\\desktop\\\\stage5\\\\.tmp\\\\stage5-electron-compact-1785775043394\\\\vectors\\\\vectors.i8.g0000\",\"prior_generation\":0,\"prior_unchanged\":true,\"active_i8\":\"vectors.i8.g0001\",\"row_map\":{\"2\":0,\"3\":1,\"4\":2}}"
+    },
+    {
+      "name": "electron_utility_cow",
+      "ok": true,
+      "detail": ""
+    }
+  ],
+  "ok": true
+}

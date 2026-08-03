@@ -193,6 +193,7 @@ nav:
           - architecture/sil-phase4-consolidated-issues-2026-08-02.md
           - architecture/sil-phase4-exit-arb-2026-08-02.md
           - architecture/sil-phase5-exit-arb-2026-08-02.md
+          - architecture/sil-phase6-exit-arb-2026-08-03.md
           - architecture/desktop-stage0-spike.md
           - architecture/sil-phase5-entry-conditions-2026-08-02.md
           - architecture/spark-foundation-status-checklist-2026-08-02.md
@@ -229,6 +230,7 @@ nav:
           - implementation/spark-phase5-progress.md
           - implementation/spark-phase6-agent-brief.md
           - implementation/spark-phase6-progress.md
+          - implementation/spark-parallel-tracks-2026-08-03.md
           - implementation/spark-phase6-stage1-brief.md
           - implementation/spark-phase6-stage2-brief.md
           - implementation/spark-phase6-stage3-brief.md

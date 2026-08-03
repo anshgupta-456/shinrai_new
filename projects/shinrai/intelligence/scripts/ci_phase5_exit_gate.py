@@ -209,7 +209,8 @@ def build_disposition(
             evidence="BE silStrangler matrix + dual-start mutation tests",
             note=(
                 "Fence mutation-proven: one turn → one orchestrator. "
-                "agent.tool_loop_v1 stays Hermes until Phase 6 mint parity."
+                "agent.tool_loop_v1 → SIL when SIL_ORCHESTRATOR=1 "
+                "(Phase 6 Stage 8 parity + sil-phase6-exit-arb-2026-08-03)."
             ),
         ),
     ]

@@ -1,5 +1,6 @@
 /**
  * Simulated index worker — bound to exactly one workspace path set at spawn (§4.4 layer 3).
+ * May own a DenseIndex + run DT-2 compact only after Stage 3 arbiter admission.
  */
 import fs from "node:fs";
 import { openPlain } from "../../stage1/src/stores.js";
@@ -16,6 +17,28 @@ export class IndexWorker {
     this.workspaceId = capability.workspaceId;
     this.indexDb = capability.indexDb;
     this.alive = true;
+    /** @type {import('../../stage5/src/dense.js').DenseIndex|null} */
+    this.dense = null;
+  }
+
+  /** Bind the workspace DenseIndex (vectors under capability.vectorsDir). */
+  attachDenseIndex(denseIndex) {
+    this.#assertAlive();
+    if (!denseIndex) throw new Error("dense index required");
+    this.dense = denseIndex;
+  }
+
+  /**
+   * Run CoW compact via Stage 5 IndexCompactJob (arbiter-gated).
+   * @param {import('../../stage3/src/arbiter.js').LocalArbiter} arbiter
+   * @param {object} [opts]
+   */
+  async runCompact(arbiter, opts = {}) {
+    this.#assertAlive();
+    if (!this.dense) throw new Error("no dense index attached");
+    const { IndexCompactJob } = await import("../../stage5/src/indexMaintenance.js");
+    const job = new IndexCompactJob({ index: this.dense, arbiter });
+    return job.run(opts);
   }
 
   openOwnIndex() {
@@ -45,6 +68,7 @@ export class IndexWorker {
 
   shutdown() {
     this.alive = false;
+    this.dense = null;
     if (this.capability) this.capability.revoke();
   }
 

@@ -29,12 +29,16 @@ Implemented as `sparkEmbedOpenAICompat()` in `BE/src/lib/sparkClient.ts`:
 
 Spark Phase 3 freezes single-input embed as ABI/admission doctrine ("batching is the scheduler's job"). Changing Spark would violate the freeze and Platform Integration stop-line.
 
-## Why not point `SHINRAI_EMBED_URL` at Spark yet
+## Why not point `SHINRAI_EMBED_URL` at Spark yet (historical)
 
-GBrain `EmbedClient` calls `{base}/v1/embeddings` with batch JSON. Pointing it at Spark without a **path-translating proxy** would 404. Options later (out of this milestone):
+GBrain `EmbedClient` historically called `{base}/v1/embeddings` with batch JSON. Pointing it at Spark without a path-translating mode would 404.
 
-1. Keep llm-stack `:8220` (current production)
-2. Sidecar reverse-proxy OpenAI→Spark (ops)
-3. Teach GBrain an optional `spark` backend mode (GBrain change — separate PR)
+**Update 2026-08-03:** option 3 shipped — `SHINRAI_EMBED_BACKEND=spark` teaches GBrain to loop Spark `POST /v1/embed` (single-text ABI). Default remains `openai` (:8220). Live cutover:
 
-For Platform Integration C/D: adapter exists on Core BE; GBrain default path unchanged.
+```bash
+SHINRAI_EMBED_URL=<spark-gateway>
+SHINRAI_EMBED_BACKEND=spark
+# SHINRAI_EMBED_TOKEN or SHINRAI_SPARK_TOKEN
+```
+
+Do not modify Spark. BE `sparkEmbedOpenAICompat` remains for Core-side callers.

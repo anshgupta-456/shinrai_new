@@ -78,7 +78,7 @@ class FakeClient:
     def __exit__(self, *exc):
         return False
 
-    def post(self, url, json=None):
+    def post(self, url, json=None, **kwargs):
         self.post_calls.append((url, json))
         nxt = self._responses.pop(0)
         if isinstance(nxt, Exception):
@@ -222,23 +222,16 @@ class TestEmbedBatching:
         assert len(cap[0].post_calls[0][1]["input"]) == EMBED_BATCH
         assert len(cap[0].post_calls[1][1]["input"]) == 1
 
-    def test_empty_input_list_makes_no_network_call(self, monkeypatch):
-        # range(0, 0, BATCH) yields no iterations -> no POST is issued.
-        # (See test_empty_input_list_raises_axis_error for the downstream
-        #  numpy behavior on the empty vecs list — a real edge-case quirk.)
+    def test_empty_input_list_raises_before_network(self, monkeypatch):
         cap = []
         install_client(monkeypatch, responses=[], capture=cap)
-        with pytest.raises(np.exceptions.AxisError):
+        with pytest.raises(EmbedUnavailable, match="non-empty"):
             EmbedClient("http://e").embed([])
         assert cap == [] or cap[0].post_calls == []
 
-    def test_empty_input_list_raises_axis_error(self, monkeypatch):
-        # Documented quirk: embed([]) -> vecs=[] -> np.asarray([]) is 1-D, so
-        # np.linalg.norm(..., axis=1) raises AxisError rather than returning an
-        # empty (0, dim) matrix. The contract callers always pass non-empty
-        # text lists, so this is benign — recorded here, not "fixed" in source.
+    def test_empty_input_list_is_fail_closed(self, monkeypatch):
         install_client(monkeypatch, responses=[])
-        with pytest.raises(np.exceptions.AxisError):
+        with pytest.raises(EmbedUnavailable, match="non-empty"):
             EmbedClient("http://e").embed([])
 
 
@@ -777,6 +770,46 @@ class TestRerankGaps:
         sent = cap[0].post_calls[0][1]
         assert sent["query"] == "短い"
         assert sent["documents"] == ["doc"]
+
+
+class TestEmbedSparkBackend:
+    def test_spark_loops_single_text_embed(self, monkeypatch):
+        monkeypatch.setenv(backends.EMBED_BACKEND_ENV, "spark")
+        cap = []
+        install_client(
+            monkeypatch,
+            responses=[
+                FakeResponse(json_data={"embeddings": [[3.0, 4.0]]}),
+                FakeResponse(json_data={"embeddings": [[0.0, 5.0]]}),
+            ],
+            capture=cap,
+        )
+        mat = EmbedClient("http://spark:8080", backend="spark").embed(["a", "b"])
+        assert mat.shape == (2, 2)
+        urls = [u for u, _ in cap[0].post_calls]
+        assert urls == ["http://spark:8080/v1/embed", "http://spark:8080/v1/embed"]
+        assert cap[0].post_calls[0][1]["input"] == "a"
+        assert cap[0].post_calls[1][1]["input"] == "b"
+        np.testing.assert_allclose(np.linalg.norm(mat, axis=1), [1.0, 1.0], rtol=1e-6)
+
+    def test_spark_malformed_raises(self, monkeypatch):
+        install_client(
+            monkeypatch,
+            responses=[FakeResponse(json_data={"embeddings": []})],
+        )
+        with pytest.raises(EmbedUnavailable, match="no embeddings"):
+            EmbedClient("http://spark", backend="spark").embed(["x"])
+
+    def test_default_backend_remains_openai(self, monkeypatch):
+        monkeypatch.delenv(backends.EMBED_BACKEND_ENV, raising=False)
+        cap = []
+        install_client(
+            monkeypatch,
+            responses=[FakeResponse(json_data=embed_payload([[1.0, 0.0]]))],
+            capture=cap,
+        )
+        EmbedClient("http://e").embed(["x"])
+        assert cap[0].post_calls[0][0] == "http://e/v1/embeddings"
 
 
 class TestRerankConfigGaps:

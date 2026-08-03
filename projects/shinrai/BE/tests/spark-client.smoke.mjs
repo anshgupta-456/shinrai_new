@@ -22,17 +22,26 @@ async function check(name, fn) {
     }
 }
 
+const last = { auth: "", session_id: "" };
+
 const fake = http.createServer((req, res) => {
     const url = req.url || "/";
     const auth = req.headers.authorization || "";
+    last.auth = auth;
 
     const send = (code, body, headers = {}) => {
         res.writeHead(code, { "Content-Type": "application/json", ...headers });
         res.end(typeof body === "string" ? body : JSON.stringify(body));
     };
 
+    const okAuth =
+        !auth ||
+        auth === "Bearer test-token" ||
+        auth === "Bearer map-token-corp" ||
+        auth === "Bearer map-token-edu";
+
     if (req.method === "GET" && (url === "/health/ready" || url === "/health" || url === "/health/live")) {
-        if (auth && auth !== "Bearer test-token") {
+        if (auth && !okAuth) {
             send(401, { code: "spark.identity.denied", message: "bad token" });
             return;
         }
@@ -46,6 +55,12 @@ const fake = http.createServer((req, res) => {
     });
     req.on("end", () => {
         const body = raw ? JSON.parse(raw) : {};
+        last.session_id = typeof body.session_id === "string" ? body.session_id : "";
+
+        if (auth && !okAuth) {
+            send(401, { code: "spark.identity.denied", message: "bad token" });
+            return;
+        }
 
         if (req.method === "POST" && url === "/v1/generate") {
             // Spark always SSE on admit
@@ -184,6 +199,76 @@ await check("rerank passages + documents adapter", async () => {
 await check("ocr optional path", async () => {
     const o = await client.sparkOcr({ model: "ocr", input: "page" });
     assert.equal(o.text, "OCR:page");
+});
+
+await check("identity map → Bearer + session_id", async () => {
+    process.env.SHINRAI_SPARK_TOKEN_MAP = JSON.stringify({
+        "tenant-corp": { token: "map-token-corp", spark_tenant: "spark-corp" },
+        "tenant-edu": "map-token-edu",
+    });
+    const bound = client.resolveSparkAuth({
+        tenantId: "tenant-corp",
+        userId: "u1",
+        product: "corporate",
+    });
+    assert.equal(bound.token, "map-token-corp");
+    assert.equal(bound.sparkTenantId, "spark-corp");
+    assert.equal(bound.source, "map");
+    assert.equal(bound.sessionId, "core:tenant-corp:corporate:u1");
+
+    await client.sparkEmbed({
+        model: "emb",
+        input: "bound",
+        identity: { tenantId: "tenant-corp", userId: "u1", product: "corporate" },
+    });
+    assert.equal(last.auth, "Bearer map-token-corp");
+    assert.equal(last.session_id, "core:tenant-corp:corporate:u1");
+});
+
+await check("REQUIRE_MAP fail-closed for unmapped tenant", async () => {
+    process.env.SHINRAI_SPARK_TOKEN_MAP = JSON.stringify({
+        "tenant-corp": "map-token-corp",
+    });
+    process.env.SHINRAI_SPARK_REQUIRE_MAP = "1";
+    let threw = false;
+    try {
+        client.resolveSparkAuth({ tenantId: "tenant-ghost", product: "corporate" });
+    } catch (err) {
+        threw = true;
+        assert.ok(err instanceof client.SparkIdentityError);
+        assert.equal(err.code, "spark.identity.unmapped_tenant");
+    }
+    assert.equal(threw, true);
+    delete process.env.SHINRAI_SPARK_REQUIRE_MAP;
+});
+
+await check("fallback to SHINRAI_SPARK_TOKEN when map miss", async () => {
+    process.env.SHINRAI_SPARK_TOKEN_MAP = JSON.stringify({});
+    delete process.env.SHINRAI_SPARK_REQUIRE_MAP;
+    const bound = client.resolveSparkAuth({ tenantId: "any", product: "education", userId: "stu" });
+    assert.equal(bound.source, "default_token");
+    assert.equal(bound.token, "test-token");
+    assert.equal(bound.sessionId, "core:any:education:stu");
+});
+
+await check("coreSparkIdentityFromAuth + describe never leaks token", async () => {
+    const identity = client.coreSparkIdentityFromAuth({
+        tenantId: "tenant-corp",
+        userId: "u42",
+        product: "corporate",
+    });
+    assert.equal(identity.tenantId, "tenant-corp");
+    process.env.SHINRAI_SPARK_TOKEN_MAP = JSON.stringify({
+        "tenant-corp": { token: "secret-should-not-leak", spark_tenant: "spark-corp" },
+    });
+    const bound = client.resolveSparkAuth(identity);
+    const desc = client.describeSparkBinding(bound);
+    assert.equal(desc.source, "map");
+    assert.equal(desc.spark_tenant, "spark-corp");
+    assert.equal(desc.token_present, true);
+    assert.equal(desc.session_id, "core:tenant-corp:corporate:u42");
+    assert.equal("token" in desc, false);
+    assert.ok(!JSON.stringify(desc).includes("secret-should-not-leak"));
 });
 
 await check("error mapping 503 → SparkProductError", async () => {

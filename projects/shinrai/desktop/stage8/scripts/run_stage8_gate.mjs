@@ -219,13 +219,13 @@ try {
   mintOrch.workflows.completeStep(wfId, "tool_crash", { ok: true });
   check("durability_trust_done", mintOrch.resumeRunningStep(wfId, "tool_crash").action === "trust_done");
 
-  // BE strangler carry: agent.tool_loop_v1 still Hermes in Core matrix (source check)
+  // BE strangler cutover: agent.tool_loop_v1 → sil after Phase 6 Stage 8 + exit ARB
   const stranglerPath = path.resolve(root, "../../BE/src/lib/silStrangler.ts");
   const stranglerSrc = fs.readFileSync(stranglerPath, "utf8");
   check(
-    "be_matrix_tool_loop_still_hermes",
-    /"agent\.tool_loop_v1"\s*:\s*"hermes"/.test(stranglerSrc),
-    "cutover deferred post Stage 8 corpus green"
+    "be_matrix_tool_loop_cutover_sil",
+    /"agent\.tool_loop_v1"\s*:\s*"sil"/.test(stranglerSrc),
+    "P5-C7 tool-loop mint → SIL when SIL_ORCHESTRATOR=1"
   );
 
   ws.catalog.close();

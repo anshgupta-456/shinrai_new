@@ -23,7 +23,7 @@ last_updated: 2026-08-03
 - Structural transcript equivalence (frame types · tool names · mint kinds · no token on UI)
 - Mint via Stage 7 `MoatRuntime`; approve once / replay 409
 - Workflow durability: `awaiting_approval` re-present; idempotent running-step resume
-- **BE cutover deferred:** `SIL_CUTOVER_MATRIX["agent.tool_loop_v1"]` remains `"hermes"` until a separate Core flip
+- **BE cutover (Phase 6 exit):** `SIL_CUTOVER_MATRIX["agent.tool_loop_v1"] = "sil"` when `SIL_ORCHESTRATOR=1`
 
 ## Run
 

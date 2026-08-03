@@ -33,6 +33,7 @@ import { drawingsRouter } from "./routes/drawings.ts";
 import { pageAgentRouter } from "./routes/pageAgent.ts";
 import { PRODUCT_HEADER } from "./lib/product.ts";
 import { sparkHealthReport } from "./lib/sparkClient.ts";
+import { sparkRouter } from "./routes/spark.ts";
 import { createRequire } from "node:module";
 
 // Dev accepts both localhost + 127.0.0.1 spellings; production sets CORS_ORIGIN.
@@ -104,6 +105,7 @@ export function buildApp(): express.Express {
     app.use("/agent", imapRouter());
     app.use("/agent", inboxRouter());
     app.use("/agent", brainRouter());
+    app.use("/agent", sparkRouter());
     app.use("/agent", connectorsRouter());
     app.use("/agent", ingestRouter());
     app.use("/agent", meetingsRouter());

@@ -3,7 +3,8 @@
  * Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
  *
  * OAD-P5-3 Ruled (A): per-recipe flag matrix. When SIL_ORCHESTRATOR=1, cutover
- * recipes route to SIL; tool-heavy mint loops stay Hermes until parity.
+ * recipes route to SIL — including agent.tool_loop_v1 after Phase 6 Stage 8
+ * transcript/mint parity (sil-phase6-exit-arb-2026-08-03).
  * Dual-start for the same turn is fail-closed (fatal).
  *
  * Moat approve / mint byte-parity are NOT owned here — leave approvals.ts alone.
@@ -28,7 +29,7 @@ export const SIL_CUTOVER_MATRIX: Readonly<Record<SilRecipeId, OrchestratorOwner>
     "rag.hybrid_v1": "sil",
     "ocr.extract_v1": "sil",
     "search.federated_v1": "sil",
-    "agent.tool_loop_v1": "hermes",
+    "agent.tool_loop_v1": "sil",
 };
 
 export class DualOrchestratorError extends Error {
@@ -70,7 +71,7 @@ export function selectRecipeForChatTurn(input: {
     return "chat.simple";
 }
 
-/** Detect mint-heavy email/calendar/approve asks that must stay on Hermes. */
+/** Detect mint-heavy email/calendar/approve asks that route to agent.tool_loop_v1. */
 export function detectToolHeavyIntent(message: string): boolean {
     const m = message.toLowerCase();
     if (
