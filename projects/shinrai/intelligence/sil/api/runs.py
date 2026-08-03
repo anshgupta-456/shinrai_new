@@ -13,6 +13,7 @@ from sil.api.classify import (
     _ingress_from_body,
     _session_from_body,
     authorize_intel,
+    resolve_run_for_ns,
 )
 from sil.capabilities import CapabilityRegistry, plan_capabilities
 from sil.dto.run import RunState
@@ -146,7 +147,7 @@ def handle_get_run(
 ) -> tuple[int, dict[str, object]]:
     try:
         authorize_intel(auth_header)
-        state = _resolve_run_for_ns(
+        state = resolve_run_for_ns(
             store, run_id, tenant_id=tenant_id, product=product
         )
         return 200, {
@@ -185,7 +186,7 @@ def handle_cancel_run(
 ) -> tuple[int, dict[str, object]]:
     try:
         authorize_intel(auth_header)
-        state = _resolve_run_for_ns(
+        state = resolve_run_for_ns(
             store, run_id, tenant_id=tenant_id, product=product
         )
         with _LOCK:

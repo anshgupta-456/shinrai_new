@@ -139,7 +139,14 @@ class SilHandler(BaseHTTPRequestHandler):
         auth = self._auth()
         if path.startswith("/intel/v1/runs/") and path.endswith("/events"):
             run_id = path[len("/intel/v1/runs/") : -len("/events")].strip("/")
-            status, payload = handle_run_events(run_id, auth_header=auth, store=_STORE)
+            tenant_id, product = self._run_ns()
+            status, payload = handle_run_events(
+                run_id,
+                auth_header=auth,
+                store=_STORE,
+                tenant_id=tenant_id,
+                product=product,
+            )
             self._send(status, payload)
             return
         if path.startswith("/intel/v1/runs/"):

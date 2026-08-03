@@ -18,6 +18,7 @@ import json
 import os
 import sys
 import tempfile
+from contextlib import suppress
 from pathlib import Path
 from typing import Any
 
@@ -279,7 +280,21 @@ def run_phase5_exit_gate(*, require_live: bool = False) -> dict[str, Any]:
     }
 
 
+def _force_utf8_stdout() -> None:
+    """Gate output carries JA/EN text and symbols (≠, ⟂).
+
+    On a cp1252 console those raise UnicodeEncodeError and the gate dies while
+    printing its own verdict — a green run reported as a crash.
+    """
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if callable(reconfigure):
+            with suppress(Exception):
+                reconfigure(encoding="utf-8", errors="replace")
+
+
 def main(argv: list[str] | None = None) -> int:
+    _force_utf8_stdout()
     parser = argparse.ArgumentParser(description="P5-M10 SIL Phase 5 exit gate")
     parser.add_argument(
         "--require-live",
