@@ -3,6 +3,10 @@
     "version": "0.1.0",
     "private": true,
     "type": "module",
+    "engines": {
+        "//": "Every test script runs TypeScript directly via --experimental-strip-types, which landed in Node 22.6. The deploy images are node:22-bookworm-slim. Declared so a Node 20 checkout fails with 'unsupported engine' instead of 'bad option: --experimental-strip-types', which is what it did.",
+        "node": ">=22.6"
+    },
     "description": "SHINRAI BE core — Express+TS, ns-gated stores, HMAC approve-then-send moat, SSE event bus. Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社.",
     "scripts": {
         "build": "tsc -p tsconfig.json",
@@ -11,9 +15,9 @@
         "start": "tsx src/server.ts",
         "seed": "node src/seed/seed-dev.mjs",
         "test:unit": "node --experimental-strip-types --test tests/unit/*.test.mts",
-        "test:store": "node tests/store.smoke.mjs",
-        "test:separation": "node tests/separation.smoke.mjs",
-        "test": "npm run typecheck && npm run test:store && npm run test:separation && npm run test:inbox-store && npm run test:internal-read && npm run test:sync && npm run test:triage && npm run test:turn && npm run test:moat-loop && npm run test:brain-grounding && npm run test:memory-recall && npm run test:citation-ladder && npm run test:record-executors",
+        "test:store": "node --experimental-strip-types tests/store.smoke.mjs",
+        "test:separation": "node --experimental-strip-types tests/separation.smoke.mjs",
+        "test": "npm run typecheck && npm run test:unit && npm run test:store && npm run test:separation && npm run test:inbox-store && npm run test:internal-read && npm run test:sync && npm run test:triage && npm run test:turn && npm run test:moat-loop && npm run test:brain-grounding && npm run test:memory-recall && npm run test:citation-ladder && npm run test:record-executors",
         "test:turn": "node --experimental-strip-types tests/turn.smoke.mjs",
         "test:moat-loop": "node --experimental-strip-types tests/moat-loop.smoke.mjs",
         "test:google-token": "node --experimental-strip-types tests/google-token.smoke.mjs",

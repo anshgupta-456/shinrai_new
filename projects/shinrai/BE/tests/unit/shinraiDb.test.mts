@@ -65,7 +65,16 @@ describe("getDb() singleton + dbPath() env resolution", () => {
         else process.env.SHINRAI_DB_PATH = savedPath;
         if (savedDevLogin === undefined) delete process.env.SHINRAI_ALLOW_DEV_LOGIN;
         else process.env.SHINRAI_ALLOW_DEV_LOGIN = savedDevLogin;
-        rmSync(tmp, { recursive: true, force: true });
+        // The `getDb()` singleton holds this SQLite file open for the life of the process and,
+        // as the note above says, cannot be reset from out here. POSIX happily unlinks an open
+        // file so this cleanup succeeds on Linux; Windows refuses with EBUSY and failed the
+        // whole suite on a teardown detail rather than on anything the test asserts.
+        // Best-effort, because the directory is under the OS temp root either way.
+        try {
+            rmSync(tmp, { recursive: true, force: true });
+        } catch {
+            /* still held by the singleton — the OS reclaims it */
+        }
     });
 
     it("constructs at SHINRAI_DB_PATH and returns a stable singleton", () => {
@@ -1043,7 +1052,18 @@ describe("ShinraiDB — identity layer (users + memberships)", () => {
     });
     afterEach(() => db.close());
 
-    it("getUserByEmail finds the always-seeded demo user on core boot", () => {
+    it("getUserByEmail finds the demo user once it has been explicitly seeded", () => {
+        // Was "finds the always-seeded demo user on core boot". Boot no longer seeds it —
+        // see the opt-in suite below — so this now proves the lookup, which is what it was
+        // always about, rather than proving the seeding it happened to rely on.
+        assert.equal(
+            db.getUserByEmail("user@shinrai.shristyverse.com"),
+            null,
+            "not present until asked for",
+        );
+
+        db.ensureDemoUser();
+
         const u = db.getUserByEmail("user@shinrai.shristyverse.com");
         assert.ok(u);
         assert.equal(u?.user_id, "demo-user-0001");
@@ -1063,8 +1083,28 @@ describe("ShinraiDB — identity layer (users + memberships)", () => {
         assert.deepEqual(pairs, [
             "tenant-corp-0001:corporate",
             "tenant-edu-0001:education",
-            "tenant-fac-u-e86996bd5aadc821:factory",
+            // Was `tenant-fac-u-<hash>:factory`. Factory was the only product seeded into a
+            // per-user tenant while the other two got fixed ids, and that asymmetry split the
+            // Factory workspace: login resolves a product to a tenant by ordered lookup, and
+            // `tenant-fac-u-…` sorts ahead of `tenant-factory-0001`, so the password lane and
+            // the dev-tenant lane landed in different workspaces holding different cases.
+            "tenant-factory-0001:factory",
         ]);
+    });
+
+    it("every demo membership uses a fixed tenant id, not a per-user one", () => {
+        // The property, not just the three literals above. A per-user tenant here is what
+        // split the Factory workspace, and this seeding runs on every boot — so it silently
+        // recreated the split after it had been merged away. Pinning the shape stops the
+        // asymmetry returning for whichever product is added next.
+        db.ensureDemoUser();
+
+        for (const membership of db.listUserMemberships("demo-user-0001")) {
+            assert.ok(
+                /^tenant-(corp|edu|factory)-0001$/.test(membership.tenant_id),
+                `demo membership must use a canonical tenant id, got ${membership.tenant_id}`,
+            );
+        }
     });
 
     it("verifyUserPassword: correct password returns the user", () => {
@@ -1103,19 +1143,39 @@ describe("ShinraiDB — identity layer (users + memberships)", () => {
 
 // ── demo-user seeding on construction (SHINRAI_ALLOW_DEV_LOGIN) ─────────────────
 
-describe("ShinraiDatabase construction — demo user always seeded on core plane", () => {
+describe("ShinraiDatabase construction — demo user is OPT-IN on the core plane", () => {
     let tmp: string;
     beforeEach(() => {
         tmp = mkdtempSync(join(tmpdir(), "shinrai-seed-"));
+        delete process.env.SHINRAI_SEED_DEMO_USER;
     });
     afterEach(() => {
         rmSync(tmp, { recursive: true, force: true });
+        delete process.env.SHINRAI_SEED_DEMO_USER;
     });
 
-    it("always seeds the demo user on core DB open (idempotent)", () => {
+    it("does NOT seed the demo user by default", () => {
+        // This suite previously asserted the opposite — "always seeds the demo user on core DB
+        // open" — which is the defect stated as a requirement. The account's password is a
+        // literal in `shinraiDb.ts`, and it held corporate + education + factory memberships at
+        // once, so seeding it unconditionally published a known credential into every
+        // deployment. `SHINRAI_DEMO_ONLY_AUTH` never contained that: it restricts login TO this
+        // address rather than locking it out.
+        const db = openDbAt(join(tmp, "clean.db"));
+        assert.equal(
+            db.getUserByEmail("user@shinrai.shristyverse.com"),
+            null,
+            "a default boot must not create a login whose password is public",
+        );
+        db.close();
+    });
+
+    it("seeds the demo user when SHINRAI_SEED_DEMO_USER=1 (idempotent)", () => {
+        // The exhibition path, kept working — but now something has to ask for it.
+        process.env.SHINRAI_SEED_DEMO_USER = "1";
         const db = openDbAt(join(tmp, "seeded.db"));
         const u = db.getUserByEmail("user@shinrai.shristyverse.com");
-        assert.ok(u, "demo user must exist on core boot");
+        assert.ok(u, "demo user must exist when explicitly enabled");
         assert.ok(db.verifyUserPassword("user@shinrai.shristyverse.com", "password123"));
         db.close();
     });

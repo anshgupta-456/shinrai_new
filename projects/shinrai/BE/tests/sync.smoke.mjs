@@ -142,6 +142,10 @@ await check("ns wall: nothing leaked into edu or a foreign tenant", async () => 
 });
 
 fake.close();
+// Close the singleton before removing its directory. POSIX unlinks an open file happily,
+// so this was invisible on Linux; Windows refuses with EBUSY and the smoke died on teardown
+// after every assertion had already passed.
+getDb().close();
 rmSync(dir, { recursive: true, force: true });
 if (failures > 0) {
     console.error(`\nsync.smoke: ${failures} FAILED`);

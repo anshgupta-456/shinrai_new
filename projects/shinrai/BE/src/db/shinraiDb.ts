@@ -18,12 +18,12 @@
  * indistinguishable from a missing id (404-as-separation; we NEVER confirm
  * existence across the wall).
  */
-import { mkdirSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { mkdirSync, readFileSync } from "node:fs";
 import { dirname } from "node:path";
 import bcrypt from "bcryptjs";
 import Database from "better-sqlite3";
 import type { Product } from "../lib/product.ts";
-import { perUserTenant } from "../lib/tenancy.ts";
 import { factoryDbPath } from "../lib/dbPaths.ts";
 import { ensureFactoryCaseSchema } from "../lib/factoryCaseSchema.ts";
 import type {
@@ -375,6 +375,28 @@ function ensureSchema(db: Database.Database): void {
             PRIMARY KEY (tenant_id, product, run_id, seq)
         );
     `);
+
+    // ── the password boundary (additive migrations on `users`) ─────────────────────────
+    //
+    // `auth_version` is the revocation counter. Every minted JWT carries the value the
+    // principal had at mint time and `requireAuth` re-reads the row on each request, so
+    // bumping it invalidates every outstanding token for that principal without a
+    // deny-list to maintain. A default of 1 means a row written before this column
+    // existed is version 1, and the boundary migration below moves it to 2 — which is
+    // what retires any token minted against the pre-boundary schema.
+    try {
+        db.exec(`ALTER TABLE users ADD COLUMN auth_version INTEGER NOT NULL DEFAULT 1`);
+    } catch {
+        /* column exists */
+    }
+    // `password_disabled` retires an account without deleting it. Deleting would cascade
+    // its memberships and destroy the audit trail of who once had access; disabling keeps
+    // the row and makes `verifyUserPassword` refuse it.
+    try {
+        db.exec(`ALTER TABLE users ADD COLUMN password_disabled INTEGER NOT NULL DEFAULT 0`);
+    } catch {
+        /* column exists */
+    }
 }
 
 /**
@@ -1445,14 +1467,35 @@ class ShinraiDatabase implements ShinraiDB {
         if (plane === "factory") {
             ensureFactoryCaseSchema(this.db);
         }
-        // Exhibition/demo: always seed the single demo principal (idempotent).
-        // Login is gated by SHINRAI_DEMO_ONLY_AUTH when set; memberships cover all SKUs.
-        if (plane === "core") {
+        // Exhibition/demo: seed the single demo principal (idempotent) — OPT-IN ONLY.
+        //
+        // This used to run unconditionally on every core boot, which meant every deployment
+        // carried a live account whose password is a literal in this file, holding memberships
+        // to corporate, education AND factory at once. `SHINRAI_DEMO_ONLY_AUTH` does not
+        // contain it: that flag restricts login TO this address, it does not lock it out.
+        //
+        // Default-off rather than default-on because the failure directions are not
+        // symmetric. Forgetting to set it costs an exhibition operator one env var and a
+        // restart; forgetting to unset it publishes a known credential into a tenant's
+        // deployment. The retirement this restores is the one the auth-boundary suite in
+        // `tests/unit/routes_auth_product_validation.test.mts` already asserts — that work
+        // (operator bootstrap + auth_version) is still absent from `src/`, so this flag is a
+        // containment measure and not a substitute for it.
+        if (plane === "core" && process.env.SHINRAI_SEED_DEMO_USER === "1") {
             this.ensureDemoUser();
         }
+        // The password boundary. Runs after any demo seeding above precisely so that the
+        // boundary migration inside it disables that account too: opting into the demo user
+        // must not be a way to opt out of the boundary.
+        if (plane === "core") {
+            this.provisionOperatorBootstrap();
+        }
         // Legacy: dev-login flag kept for ops escape hatch only (tenant-only tokens).
+        // Seeds the demo principal on its own now that the block above is opt-in, so the
+        // escape hatch keeps working for whoever sets it rather than silently having no
+        // account to log in as.
         if (process.env.SHINRAI_ALLOW_DEV_LOGIN === "1" && this.plane === "core") {
-            // ensureDemoUser already ran above.
+            this.ensureDemoUser();
         }
         // DURABLE-RUN lifecycle hygiene at boot (the adversarial-review must-fixes):
         // (1) reap orphaned 'active' runs — on a fresh boot the BE owns no in-process
@@ -1559,11 +1602,20 @@ class ShinraiDatabase implements ShinraiDB {
             )
             .run(demoUserId, demoEmail, demoHash, demoName, now);
 
-        // Grant membership to both demo tenants for the public demo experience.
+        // Grant membership to the canonical demo tenant of each product.
+        //
+        // Factory used to get a derived per-user tenant (`tenant-fac-u-<hash>`) while
+        // Corporate and Education got fixed ids. That asymmetry split the Factory workspace
+        // in two: login resolves a product to a tenant by ordered lookup, and `tenant-fac-u-…`
+        // sorts ahead of `tenant-factory-0001`, so a password login and the dev-tenant lane
+        // landed in *different* Factory workspaces with different cases. Worse, this seeding
+        // runs on every boot, so it silently recreated the split tenant after it had been
+        // merged away. All three are fixed ids now, matching the operator bootstrap and the
+        // FE's dev-tenant map; the derivation helper is gone.
         const tenants: Array<[string, Product]> = [
             ["tenant-corp-0001", "corporate"],
             ["tenant-edu-0001", "education"],
-            [perUserTenant(demoEmail, "factory"), "factory"],
+            ["tenant-factory-0001", "factory"],
         ];
         for (const [tid, prd] of tenants) {
             this.db
@@ -1586,13 +1638,147 @@ class ShinraiDatabase implements ShinraiDB {
     verifyUserPassword(email: string, password: string): UserRow | null {
         const user = this.getUserByEmail(email);
         if (!user) return null;
+        // A retired account fails here rather than at the route, so every caller inherits
+        // the refusal. Checked BEFORE the hash compare: a disabled principal must be
+        // indistinguishable from a wrong password to the caller, and comparing first would
+        // leak "this password was right, the account is just off" through timing.
+        if (user.password_disabled) return null;
         const ok = bcrypt.compareSync(password, user.password_hash);
         return ok ? user : null;
     }
 
+    /** The single principal permitted to hold a password session. */
+    getUserById(userId: string): UserRow | null {
+        return (
+            (this.db.prepare(`SELECT * FROM users WHERE user_id = ?`).get(userId) as
+                | UserRow
+                | undefined) ?? null
+        );
+    }
+
+    getActiveOperator(): UserRow | null {
+        const email = (process.env.SHINRAI_OPERATOR_BOOTSTRAP_EMAIL || "").trim().toLowerCase();
+        if (!email) return null;
+        const row = this.getUserByEmail(email);
+        return row && !row.password_disabled ? row : null;
+    }
+
+    /**
+     * Establish (or replay) the operator principal from the bounded secret file.
+     *
+     * Runs on every boot, and is idempotent by *secret*: replaying the same password leaves
+     * `auth_version` alone so a restart does not log the operator out, while a genuine
+     * rotation increments it and revokes every token minted against the old one. That
+     * distinction is the whole point — a bootstrap that always bumped would make restarts
+     * indistinguishable from a credential compromise response, and one that never bumped
+     * would leave a rotated-away password's sessions alive.
+     *
+     * The first run also closes the boundary: every account that existed before it is
+     * disabled and moved to `auth_version = 2`. Those principals were created under the
+     * pre-boundary scheme (public signup, the shared demo identity) and none of them can be
+     * re-enabled from here.
+     */
+    provisionOperatorBootstrap(): void {
+        const email = (process.env.SHINRAI_OPERATOR_BOOTSTRAP_EMAIL || "").trim().toLowerCase();
+        const file = (process.env.SHINRAI_OPERATOR_BOOTSTRAP_PASSWORD_FILE || "").trim();
+        if (!email || !file) return;
+
+        let secret: string;
+        try {
+            secret = readFileSync(file, "utf8").trim();
+        } catch {
+            // Fail closed and loud: a boot that cannot read the operator secret must not
+            // silently come up with no way in, nor fall back to any other credential.
+            throw new Error(
+                `SHINRAI_OPERATOR_BOOTSTRAP_PASSWORD_FILE is unreadable: ${file} (fail-closed)`,
+            );
+        }
+        if (secret.length === 0) {
+            throw new Error("operator bootstrap password file is empty (fail-closed)");
+        }
+
+        const now = new Date().toISOString();
+        const existing = this.getUserByEmail(email);
+
+        if (!existing) {
+            const userId = `operator-${createHash("sha256").update(email).digest("hex").slice(0, 24)}`;
+            this.db
+                .prepare(
+                    `INSERT INTO users (user_id, email, password_hash, display_name, created_at,
+                                        auth_version, password_disabled)
+                     VALUES (?, ?, ?, ?, ?, 1, 0)`,
+                )
+                .run(userId, email, bcrypt.hashSync(secret, 10), "Operator", now);
+            this.grantOperatorMemberships(userId, now);
+        } else {
+            const sameSecret = bcrypt.compareSync(secret, existing.password_hash);
+            if (sameSecret && !existing.password_disabled) {
+                // Replay. Memberships are re-asserted (INSERT OR IGNORE) in case a previous
+                // boot was interrupted between the user insert and the grants.
+                this.grantOperatorMemberships(existing.user_id, now);
+            } else {
+                this.db
+                    .prepare(
+                        `UPDATE users
+                            SET password_hash = ?, password_disabled = 0,
+                                auth_version = auth_version + 1
+                          WHERE user_id = ?`,
+                    )
+                    .run(bcrypt.hashSync(secret, 10), existing.user_id);
+                this.grantOperatorMemberships(existing.user_id, now);
+            }
+        }
+
+        // Close the boundary on everyone else. `auth_version = 2` rather than a bump so the
+        // outcome is the same whether the row predates the column (default 1) or not: any
+        // token a pre-boundary principal holds was minted without the claim at all, and
+        // `requireAuth` refuses an unversioned token outright.
+        this.db
+            .prepare(
+                `UPDATE users
+                    SET password_disabled = 1, auth_version = 2
+                  WHERE email <> ? AND password_disabled = 0`,
+            )
+            .run(email);
+    }
+
+    /**
+     * All three product planes.
+     *
+     * Factory is included by founder ruling: its in-app cockpit authorises on
+     * `X-Shinrai-Product: factory`, which needs a token carrying `prd: "factory"`, which in
+     * turn needs a membership here. `/auth/factory/session` remains a separate thing — it
+     * answers "is an operator present" for the standalone Open Design deployment, and does
+     * not depend on this row.
+     *
+     * The tenant ids are the canonical ones the FE and the dev-tenant allowlist already use.
+     * Keeping them aligned matters: login resolves a product to a tenant by lookup, so a
+     * second factory row under a different tenant would make which workspace you land in
+     * depend on row order.
+     */
+    private grantOperatorMemberships(userId: string, now: string): void {
+        const grants: Array<[string, Product]> = [
+            ["tenant-corp-0001", "corporate"],
+            ["tenant-edu-0001", "education"],
+            ["tenant-factory-0001", "factory"],
+        ];
+        for (const [tenantId, product] of grants) {
+            this.db
+                .prepare(
+                    `INSERT OR IGNORE INTO user_tenants (user_id, tenant_id, product, role, created_at)
+                     VALUES (?, ?, ?, 'owner', ?)`,
+                )
+                .run(userId, tenantId, product, now);
+        }
+    }
+
     listUserMemberships(userId: string): UserTenantRow[] {
+        // Ordered, because login resolves a product to a tenant by taking the first match.
+        // Without an ORDER BY that is SQLite's row order, so a leftover membership under a
+        // different tenant could decide which workspace a principal lands in — silently, and
+        // differently after a vacuum. Sorting makes the answer a property of the data.
         return this.db
-            .prepare(`SELECT * FROM user_tenants WHERE user_id = ?`)
+            .prepare(`SELECT * FROM user_tenants WHERE user_id = ? ORDER BY product, tenant_id`)
             .all(userId) as UserTenantRow[];
     }
 

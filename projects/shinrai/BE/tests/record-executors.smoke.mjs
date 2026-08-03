@@ -108,6 +108,10 @@ check("every frozen-union kind has an executor after full wiring (10/10)", () =>
     assert.deepEqual(missing, [], `kinds without executors: ${missing.join(", ")}`);
 });
 
+// Close the singleton before removing its directory. POSIX unlinks an open file happily,
+// so this was invisible on Linux; Windows refuses with EBUSY and the smoke died on teardown
+// after every assertion had already passed.
+getDb().close();
 rmSync(dir, { recursive: true, force: true });
 if (failures > 0) {
     console.error(`\nrecord-executors.smoke: ${failures} FAILED`);

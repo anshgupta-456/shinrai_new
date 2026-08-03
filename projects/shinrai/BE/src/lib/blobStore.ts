@@ -12,9 +12,10 @@ import { blobRootForProduct } from "./dbPaths.ts";
 
 const SAFE_ID = /^[a-z0-9_:-]{1,64}$/i;
 const SAFE_EXT = /^\.[a-z0-9]{1,8}$/i;
-// Tenant ids are minted by us (perUserTenant / seed constants): lowercase
-// alnum, dot, underscore, colon, hyphen. Defense-in-depth so a malformed/hostile
-// `tid` claim can never escape the blob root via `..` or an absolute segment.
+// Tenant ids are minted by us (the operator bootstrap and seed constants):
+// lowercase alnum, dot, underscore, colon, hyphen. Defense-in-depth so a
+// malformed/hostile `tid` claim can never escape the blob root via `..` or an
+// absolute segment.
 const SAFE_TENANT = /^[a-z0-9._:-]{1,128}$/i;
 
 function blobPath(tenant: string, product: string, fileId: string, ext: string): string {
