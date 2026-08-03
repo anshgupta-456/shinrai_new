@@ -175,7 +175,10 @@ class SparkClient:
                     raise SparkError(
                         str(event.get("error") or f"generate finish_reason={finish}"),
                         http_status=502,
-                        spark_code="generate_error",
+                        # Once deltas have been emitted the caller has already seen
+                        # partial output; the executor keys its no-retry decision off
+                        # this code, so it must reflect mid-stream truthfully.
+                        spark_code="generate_mid_stream" if mid_stream else "generate_error",
                         request_id=request_id,
                     )
                 delta = event.get("delta") or event.get("content") or event.get("text")
@@ -188,7 +191,7 @@ class SparkClient:
                     raise SparkError(
                         str(event.get("error")),
                         http_status=502,
-                        spark_code="generate_error",
+                        spark_code="generate_mid_stream" if mid_stream else "generate_error",
                         request_id=request_id,
                     )
         except SparkError:

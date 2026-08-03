@@ -66,6 +66,18 @@ class SilHandler(BaseHTTPRequestHandler):
     def _auth(self) -> str | None:
         return self.headers.get("Authorization")
 
+    def _run_ns(self) -> tuple[str | None, str | None]:
+        """Caller-asserted run namespace.
+
+        Sent as headers, never as query params, so tenant identifiers stay out of
+        URLs (and out of access logs). Core supplies these from the bound JWT
+        claims; when absent, lookups behave as before unless SIL_REQUIRE_RUN_NS=1.
+        """
+        return (
+            self.headers.get("X-SIL-Tenant-Id"),
+            self.headers.get("X-SIL-Product"),
+        )
+
     def _read_json(self) -> dict[str, Any]:
         length = int(self.headers.get("Content-Length") or 0)
         raw = self.rfile.read(length) if length else b"{}"
@@ -106,8 +118,14 @@ class SilHandler(BaseHTTPRequestHandler):
             return
         if path.startswith("/intel/v1/runs/") and path.endswith("/cancel"):
             run_id = path[len("/intel/v1/runs/") : -len("/cancel")].strip("/")
+            tenant_id, product = self._run_ns()
             status, payload = handle_cancel_run(
-                run_id, auth_header=auth, store=_STORE, spark=_SPARK
+                run_id,
+                auth_header=auth,
+                store=_STORE,
+                spark=_SPARK,
+                tenant_id=tenant_id,
+                product=product,
             )
             self._send(status, payload)
             return
@@ -132,7 +150,14 @@ class SilHandler(BaseHTTPRequestHandler):
                     {"ok": False, "error": {"code": "sil.http.not_found", "message": path}},
                 )
                 return
-            status, payload = handle_get_run(run_id, auth_header=auth, store=_STORE)
+            tenant_id, product = self._run_ns()
+            status, payload = handle_get_run(
+                run_id,
+                auth_header=auth,
+                store=_STORE,
+                tenant_id=tenant_id,
+                product=product,
+            )
             self._send(status, payload)
             return
         if path == "/health/live":

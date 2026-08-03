@@ -1,40 +1,38 @@
 #!/usr/bin/env bash
-# Stage 0 platform spike — linux / H200 one-shot runner.
+# Stage 0 platform spike — linux / H200 (NO SUDO).
 #
-# Produces: results/stage0-linux-YYYY-MM-DD.json
-# Docs: docs/architecture/desktop-stage0-spike.md
-#
-# Usage (on H200, from repo):
-#   cd projects/shinrai/desktop/stage0
+# Usage (after the stage0 tree exists on the box):
+#   cd /path/to/shinrai/.../projects/shinrai/desktop/stage0
 #   bash scripts/run_stage0_linux.sh
 #
-# Prereqs:
-#   - Node ≥20, npm
-#   - Python 3.11+ (3.12 preferred)
-#   - build tools for native addons: g++ make python3
-#   - for Q3 headless: xvfb-run (apt: xvfb)
-#   - for Q4: libsecret + working D-Bus Secret Service (may be blocked on bare H200)
+# Does NOT call apt/sudo. Uses conda/venv python + npm user installs.
+# Missing host tools → honest blocked/fail in the JSON (do not claim green).
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 
 die() { echo "run_stage0_linux FAIL: $*" >&2; exit 1; }
-need() { command -v "$1" >/dev/null 2>&1 || die "missing command: $1"; }
+have() { command -v "$1" >/dev/null 2>&1; }
 
-need node
-need npm
-need python3
+have node || die "node not found (install Node ≥20 as user, or load a module)"
+have npm || die "npm not found"
+have python3 || have python || die "python3 not found"
 
-NODE_MAJOR="$(node -p "process.versions.node.split('.')[0]")"
-[[ "$NODE_MAJOR" -ge 20 ]] || die "Node ≥20 required (have $(node -v))"
+NODE_BIN=node
+NPM_BIN=npm
+if have python3; then PY=python3; else PY=python; fi
+
+NODE_MAJOR="$("$NODE_BIN" -p "process.versions.node.split('.')[0]")"
+[[ "$NODE_MAJOR" -ge 20 ]] || die "Node ≥20 required (have $($NODE_BIN -v))"
 
 echo "== Stage 0 linux spike @ $ROOT =="
-echo "  node=$(node -v) npm=$(npm -v) python=$(python3 -V 2>&1)"
+echo "  node=$($NODE_BIN -v) npm=$($NPM_BIN -v) python=$($PY -V 2>&1)"
+echo "  user=$(id -un) sudo=not-used"
 
 if [[ ! -d .venv ]]; then
   echo "== python venv =="
-  python3 -m venv .venv
+  "$PY" -m venv .venv || die "venv failed (need python3-venv or conda python)"
 fi
 # shellcheck disable=SC1091
 source .venv/bin/activate
@@ -42,8 +40,8 @@ python -m pip install -q -U pip
 python -m pip install -q -r requirements.txt
 
 if [[ ! -d node_modules/better-sqlite3-multiple-ciphers ]]; then
-  echo "== npm install (native SQLCipher + Electron) =="
-  npm install
+  echo "== npm install (SQLCipher + Electron; may need g++/make already on PATH) =="
+  "$NPM_BIN" install
 fi
 
 mkdir -p results
@@ -57,7 +55,13 @@ echo "== Q4 keychain / libsecret =="
 python harness/keychain_roundtrip.py | tee results/q4-latest.json
 
 echo "== Q1 SQLCipher + WAL + mmap =="
-npm run probe:sqlcipher | tee results/q1-node-latest.log
+set +e
+"$NPM_BIN" run probe:sqlcipher | tee results/q1-node-latest.log
+Q1_RC=${PIPESTATUS[0]}
+set -e
+if [[ "$Q1_RC" -ne 0 ]]; then
+  echo "WARN: Q1 failed (often missing build-essential / node-gyp). See results/q1-node-latest.log" >&2
+fi
 
 echo "== Q3 Electron utilityProcess =="
 run_electron() {
@@ -65,11 +69,22 @@ run_electron() {
     npx electron harness/utility_process_electron.cjs
     return
   fi
-  if command -v xvfb-run >/dev/null 2>&1; then
+  if have xvfb-run; then
     xvfb-run -a npx electron harness/utility_process_electron.cjs
     return
   fi
-  echo "WARN: no DISPLAY and no xvfb-run — trying Electron headless anyway" >&2
+  if have Xvfb; then
+    # User-space fake display — no sudo.
+    local disp=":93"
+    Xvfb "$disp" -screen 0 1280x720x24 >/tmp/stage0-xvfb.log 2>&1 &
+    local xpid=$!
+    sleep 0.5
+    DISPLAY="$disp" npx electron harness/utility_process_electron.cjs
+    local rc=$?
+    kill "$xpid" 2>/dev/null || true
+    return "$rc"
+  fi
+  echo "WARN: no DISPLAY/xvfb — Electron Q3 will likely fail on headless H200" >&2
   npx electron harness/utility_process_electron.cjs
 }
 set +e
@@ -77,7 +92,7 @@ run_electron | tee results/q3-electron-latest.log
 Q3_RC=${PIPESTATUS[0]}
 set -e
 if [[ "$Q3_RC" -ne 0 ]]; then
-  echo "WARN: Q3 exited $Q3_RC (install xvfb if headless: sudo apt-get install -y xvfb)" >&2
+  echo "WARN: Q3 exited $Q3_RC" >&2
 fi
 
 DAY="$(date -u +%Y-%m-%d)"
@@ -93,12 +108,10 @@ r = json.loads(Path("$OUT").read_text(encoding="utf-8"))
 print(json.dumps(r.get("go_no_go"), indent=2))
 statuses = {row["id"]: row.get("status") for row in r.get("results") or []}
 print("statuses:", statuses)
-bad = [k for k, v in statuses.items() if v not in {"pass"}]
-# Q4 may honestly block on headless H200 without Secret Service — do not hard-fail the script.
 if any(statuses.get(x) == "fail" for x in ("Q1", "Q2", "Q3")):
     raise SystemExit(1)
 if statuses.get("Q4") == "blocked":
-    print("NOTE: Q4 blocked on this host (typical for headless H200). Re-run on a desktop linux with libsecret, or founder-waive.")
+    print("NOTE: Q4 blocked (common on headless H200 without Secret Service).")
 PY
 
-echo "Copy $OUT back into the Mac/Windows checkout and update docs/architecture/desktop-stage0-spike.md results table."
+echo "Copy $OUT back to the Windows checkout for the spike results table."
