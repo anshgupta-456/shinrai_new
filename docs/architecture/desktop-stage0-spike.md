@@ -1,0 +1,114 @@
+---
+title: Desktop Stage 0 — platform spike
+description: >-
+  Falsifier spike before Desktop Stages 1–12: SQLCipher+WAL+mmap, Sudachi parity,
+  utilityProcess/MessagePort throughput, and OS keychain on win/mac/linux.
+date: 2026-08-03
+last_updated: 2026-08-03
+---
+
+# Desktop Stage 0 — platform spike
+
+!!! abstract "Purpose"
+    Same role as the [Spark P0 spike](spark-p0-spike.md): measure load-bearing
+    assumptions **before** building Stages 1–12. Per
+    [desktop-runtime §29](desktop-runtime.md#29-build-sequence).
+
+    **Duration:** ~1 week. **Output:** filled results table + go/no-go on encryption
+    and process model. Code: `projects/shinrai/desktop/stage0/`.
+
+---
+
+## 1. Falsifiers
+
+| # | Question | If YES | If NO — architecture changes |
+|---|---|---|---|
+| **Q1** | Does **SQLCipher + WAL + `mmap`** work correctly on Windows, macOS, and Linux? | Stage 1 encryption design stands | Change encryption / WAL posture **now** (do not discover in month three) |
+| **Q2** | Does **native Sudachi** match Python Sudachi tokenization on the JA fixture set? | Desktop FTS/JA path stands | Revisit tokenizer binding or keep Python worker for JA index |
+| **Q3** | Do Electron **`utilityProcess` + `MessagePort`** sustain required IPC throughput without drop? | Stage 3 process model stands | Revisit Core isolation / IPC transport |
+| **Q4** | Does **OS keychain** (DPAPI / Keychain / libsecret) round-trip workspace keys on all three OSes? | Stage 1 key manager stands | Redesign key custody before storing secrets |
+
+---
+
+## 2. Scope
+
+**In scope:** measurement harnesses, fixture corpora, results JSON, go/no-go notes.
+
+**Out of scope:** full workspace manager, ingest, GBrain migration, moat signer, agent orchestrator, UI chrome. Resist turning the spike into Stage 1–3 implementation.
+
+**Q1 authority:** Core uses `better-sqlite3` (+ SQLCipher cipher). Authoritative probe is
+`npm run probe:sqlcipher` (`better-sqlite3-multiple-ciphers` with `cipher='sqlcipher'`).
+
+**Q2 honesty:** Stage 0 establishes the **Python Sudachi mode-C golden** fixture. A native
+(index-worker) binding is asserted later (Stage 5) against this golden — not claimed here.
+
+---
+
+## 3. Harness layout
+
+```text
+projects/shinrai/desktop/
+  README.md
+  stage0/
+    README.md
+    package.json
+    requirements.txt
+    harness/
+      sqlcipher_wal_mmap.mjs     # Q1 (Node / Core path)
+      sqlcipher_wal_mmap.py      # Q1 optional Python note
+      sudachi_parity.py          # Q2
+      utility_process_electron.cjs + utility_process_child.cjs  # Q3
+      keychain_roundtrip.py      # Q4
+      run_all.py
+    fixtures/
+      ja_tokens.jsonl
+    results/
+      stage0-win32-2026-08-03.json
+```
+
+---
+
+## 4. Results table
+
+| ID | OS | Result | Notes | Evidence |
+|---|---|---|---|---|
+| Q1 | win32 | **pass** | SQLCipher + WAL + mmap; wrong-key sealed | `stage0-win32-2026-08-03.json` |
+| Q1 | darwin | ⬜ | | |
+| Q1 | linux | ⬜ | | |
+| Q2 | win32 | **pass** | Python mode-C golden · 3/3 · native deferred Stage 5 | same |
+| Q3 | win32 | **pass** | Electron 33.4.11 · 2000 rtt · ~16.8k msg/s | same |
+| Q3 | darwin | ⬜ | | |
+| Q3 | linux | ⬜ | | |
+| Q4 | win32 | **pass** | DPAPI CryptProtectData round-trip | same |
+| Q4 | darwin | ⬜ | | |
+| Q4 | linux | ⬜ | | |
+
+### win32 go / no-go (2026-08-03)
+
+| Falsifier | Ruling |
+|---|---|
+| Q1 | **GO** — Stage 1 SQLCipher design stands on Windows |
+| Q2 | **GO (baseline)** — Python golden locked; native parity = Stage 5 gate |
+| Q3 | **GO** — utilityProcess + MessagePort viable |
+| Q4 | **GO** — DPAPI custody viable |
+
+darwin + linux rows remain open before Stage 0 programme exit.
+
+---
+
+## 5. Exit criteria → Stage 1
+
+- All Q1–Q4 rows filled for the target ship OS set (at minimum **win32 + linux**; darwin before GA).
+- Any NO has an explicit architecture amendment ADR before Stage 1 coding.
+- Results JSON committed under `stage0/results/` (no secrets).
+
+**Partial progress:** win32 measured. Do **not** open Stage 1 coding until linux (and preferably darwin) Q1/Q3/Q4 are filled **or** founder waives missing OS rows.
+
+---
+
+## Related
+
+- [desktop-runtime §29](desktop-runtime.md#29-build-sequence)
+- [spark-phase6-agent-brief](../implementation/spark-phase6-agent-brief.md)
+- [spark-phase6-progress](../implementation/spark-phase6-progress.md)
+- [Phase 5 exit ARB B](sil-phase5-exit-arb-2026-08-02.md)

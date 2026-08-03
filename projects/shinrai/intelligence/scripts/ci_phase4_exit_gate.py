@@ -34,8 +34,11 @@ from tests.helpers.fake_spark import FakeSparkClient  # noqa: E402
 
 
 def _repo_root() -> Path:
-    # intelligence/ → shinrai/ → projects/ → repo
-    return Path(__file__).resolve().parents[3]
+    # scripts/ → intelligence/ → shinrai/ → projects/ → repo
+    # parents[] is relative to the *file*, so the repo root is parents[4], not [3].
+    # With [3] this resolved to projects/ and the spark-tree check looked for
+    # projects/projects/spark, never found it, and silently reported ok=skipped.
+    return Path(__file__).resolve().parents[4]
 
 
 def assert_spark_tree_clean() -> dict[str, Any]:

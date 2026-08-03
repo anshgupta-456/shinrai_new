@@ -1,0 +1,45 @@
+{
+  "programme": "phase6-stage0",
+  "os": "win32",
+  "generated_at": "2026-08-03T13:56:00.046276+00:00",
+  "go_no_go": {
+    "Q1_sqlcipher_wal_mmap": "GO",
+    "Q2_sudachi_python_baseline": "GO (python golden; native parity deferred to Stage 5 worker)",
+    "Q3_utilityProcess_MessagePort": "GO",
+    "Q4_dpapi_keychain": "GO"
+  },
+  "results": [
+    {
+      "id": "Q1",
+      "os": "win32",
+      "driver": "better-sqlite3-multiple-ciphers",
+      "status": "pass",
+      "detail": "journal_mode=wal row={\"v\":\"shinrai-stage0\"} sealed=true"
+    },
+    {
+      "id": "Q2",
+      "os": "win32",
+      "status": "pass",
+      "detail": "compared=3 mismatches=0",
+      "mismatches": [],
+      "n": 3
+    },
+    {
+      "id": "Q3",
+      "os": "win32",
+      "status": "pass",
+      "rounds": 2000,
+      "got": 2000,
+      "ms": 97.89,
+      "msgs_per_sec": 20431.7,
+      "detail": "Electron utilityProcess + MessageChannelMain ping/pong",
+      "electron": "33.4.11"
+    },
+    {
+      "id": "Q4",
+      "os": "win32",
+      "status": "pass",
+      "detail": "DPAPI CryptProtectData/CryptUnprotectData round-trip"
+    }
+  ]
+}

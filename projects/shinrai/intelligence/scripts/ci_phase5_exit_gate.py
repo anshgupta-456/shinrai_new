@@ -18,6 +18,7 @@ import json
 import os
 import sys
 import tempfile
+from contextlib import suppress
 from pathlib import Path
 from typing import Any
 
@@ -113,9 +114,13 @@ def _load_live_evidence() -> dict[str, Any] | None:
         return {"ok": False, "error": str(exc), "path": path}
 
 
-def _ocr_live_was_required(live: dict[str, Any] | None) -> bool:
+def _ocr_live_was_required(
+    live: dict[str, Any] | None, *, ocr_url_set: bool | None = None
+) -> bool:
     """C3 is optional unless the operator set a product OCR URL for this run."""
-    if (os.environ.get("SIL_PRODUCT_OCR_URL") or "").strip():
+    if ocr_url_set is None:
+        ocr_url_set = bool((os.environ.get("SIL_PRODUCT_OCR_URL") or "").strip())
+    if ocr_url_set:
         return True
     return bool(live and live.get("product_ocr_url_set"))
 
@@ -211,13 +216,28 @@ def build_disposition(
 
 
 def run_phase5_exit_gate(*, require_live: bool = False) -> dict[str, Any]:
-    phase4 = run_phase4_exit_gate(live=False)
-    spark_clean = assert_spark_tree_clean()
+    # Phase-4 hermetic OCR case requires the stub path. A live SIL_PRODUCT_OCR_URL
+    # must not poison P5-C4 while we still require C3 from live evidence.
+    ocr_url = (os.environ.get("SIL_PRODUCT_OCR_URL") or "").strip()
+    ocr_fixture = (os.environ.get("SIL_PRODUCT_OCR_FIXTURE") or "").strip()
+    if ocr_url:
+        del os.environ["SIL_PRODUCT_OCR_URL"]
+    if ocr_fixture:
+        del os.environ["SIL_PRODUCT_OCR_FIXTURE"]
+    try:
+        phase4 = run_phase4_exit_gate(live=False)
+        spark_clean = assert_spark_tree_clean()
 
-    with tempfile.TemporaryDirectory(prefix="sil-p5-exit-") as tmp:
-        desktop = _check_desktop_slice(Path(tmp))
+        with tempfile.TemporaryDirectory(prefix="sil-p5-exit-") as tmp:
+            desktop = _check_desktop_slice(Path(tmp))
 
-    live = _load_live_evidence()
+        live = _load_live_evidence()
+    finally:
+        if ocr_url:
+            os.environ["SIL_PRODUCT_OCR_URL"] = ocr_url
+        if ocr_fixture:
+            os.environ["SIL_PRODUCT_OCR_FIXTURE"] = ocr_fixture
+
     disposition = build_disposition(phase4=phase4, desktop=desktop, live=live)
 
     hermetic_ok = (
@@ -227,7 +247,7 @@ def run_phase5_exit_gate(*, require_live: bool = False) -> dict[str, Any]:
     )
 
     require_ids = {"P5-C1", "P5-C2"}
-    if require_live and _ocr_live_was_required(live):
+    if require_live and _ocr_live_was_required(live, ocr_url_set=bool(ocr_url)):
         require_ids.add("P5-C3")
 
     blocking = [
@@ -260,7 +280,21 @@ def run_phase5_exit_gate(*, require_live: bool = False) -> dict[str, Any]:
     }
 
 
+def _force_utf8_stdout() -> None:
+    """Gate output carries JA/EN text and symbols (≠, ⟂).
+
+    On a cp1252 console those raise UnicodeEncodeError and the gate dies while
+    printing its own verdict — a green run reported as a crash.
+    """
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if callable(reconfigure):
+            with suppress(Exception):
+                reconfigure(encoding="utf-8", errors="replace")
+
+
 def main(argv: list[str] | None = None) -> int:
+    _force_utf8_stdout()
     parser = argparse.ArgumentParser(description="P5-M10 SIL Phase 5 exit gate")
     parser.add_argument(
         "--require-live",

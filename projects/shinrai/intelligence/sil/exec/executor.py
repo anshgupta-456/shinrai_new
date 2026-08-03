@@ -233,6 +233,31 @@ class Executor:
                     )
                     return state
 
+            # A resumed run can drain `pending` without any node executing in this
+            # pass: nodes journalled as failed/cancelled are seeded into `failed`
+            # up front, and their dependents are skipped inside the loop. Falling
+            # through to "completed" there would emit a `done: completed` frame for
+            # a run where nothing succeeded (fail-open). Terminal state is derived
+            # from the journal, not from having reached the end of the loop.
+            terminal = self._terminal_status_from_results(state, node_by_id)
+            if terminal is not None:
+                state.status = terminal
+                if terminal == "failed" and not state.error:
+                    state.error = "resume_upstream_failed"
+                self.store.save(state)
+                if terminal == "failed":
+                    self.store.append_event(
+                        state.run_id, {"type": "error", "message": state.error}
+                    )
+                self.store.append_event(state.run_id, {"type": "done", "status": terminal})
+                self.metrics.inc_runs(
+                    intent=state.intent,
+                    recipe=state.recipe_id,
+                    product=state.product,
+                    status=terminal,
+                )
+                return state
+
             current_status: str = state.status
             if current_status == "clarifying":
                 self.store.save(state)
@@ -267,6 +292,39 @@ class Executor:
                 status="failed",
             )
             return state
+
+    @staticmethod
+    def _terminal_status_from_results(
+        state: RunState,
+        node_by_id: dict[str, DagNode],
+    ) -> str | None:
+        """Non-completed terminal status implied by this DAG's node journal.
+
+        Returns ``None`` when every node in the DAG completed (the normal path).
+        """
+        saw_failed = False
+        saw_cancelled = False
+        saw_other = False
+        for nid in node_by_id:
+            result = state.node_results.get(nid)
+            if result is None or result.status == "completed":
+                continue
+            if result.status == "failed":
+                saw_failed = True
+            elif result.status == "cancelled":
+                saw_cancelled = True
+            else:
+                # `skipped` (and any node left pending/running after the drain) is a
+                # consequence, not a cause — it must still block "completed", but it
+                # must not outrank an explicit cancel upstream.
+                saw_other = True
+        if saw_failed:
+            return "failed"
+        if saw_cancelled:
+            return "cancelled"
+        if saw_other:
+            return "failed"
+        return None
 
     def _run_ready_parallel(
         self,

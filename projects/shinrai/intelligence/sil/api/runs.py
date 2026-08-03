@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import threading
 from collections.abc import Mapping
 from contextlib import suppress
@@ -12,6 +13,7 @@ from sil.api.classify import (
     _ingress_from_body,
     _session_from_body,
     authorize_intel,
+    resolve_run_for_ns,
 )
 from sil.capabilities import CapabilityRegistry, plan_capabilities
 from sil.dto.run import RunState
@@ -28,6 +30,8 @@ from sil.spark_client import SparkClient
 
 _CANCEL: dict[str, threading.Event] = {}
 _LOCK = threading.Lock()
+
+_TERMINAL_RUN_STATUS = frozenset({"completed", "failed", "cancelled"})
 
 
 def _http_status(exc: ValidationError) -> int:
@@ -103,14 +107,21 @@ def handle_create_run(
         with _LOCK:
             _CANCEL[run_id] = cancel_ev
 
-        if execute:
-            executor = Executor(
-                store=run_store,
-                spark=spark,
-                retrieval=retrieval or NullRetrieval(),
-                memory=memory,
-            )
-            state = executor.run(dag, state, cancel=cancel_ev)
+        try:
+            if execute:
+                executor = Executor(
+                    store=run_store,
+                    spark=spark,
+                    retrieval=retrieval or NullRetrieval(),
+                    memory=memory,
+                )
+                state = executor.run(dag, state, cancel=cancel_ev)
+        finally:
+            # The cancel channel is only meaningful while the run is in flight.
+            # Without this the module-global grows one Event per run, forever.
+            if execute:
+                with _LOCK:
+                    _CANCEL.pop(run_id, None)
 
         return 200, {
             "ok": True,
@@ -131,14 +142,14 @@ def handle_get_run(
     *,
     auth_header: str | None,
     store: RunStorePort,
+    tenant_id: str | None = None,
+    product: str | None = None,
 ) -> tuple[int, dict[str, object]]:
     try:
         authorize_intel(auth_header)
-        state = store.get(run_id)
-        if state is None:
-            raise ValidationError("sil.run.not_found", "run not found", field="run_id")
-        # Tenant binding: status payload does not include foreign runs (lookup by id only
-        # after service auth). Full claim binding lands with Core proxy.
+        state = resolve_run_for_ns(
+            store, run_id, tenant_id=tenant_id, product=product
+        )
         return 200, {
             "ok": True,
             "run_id": state.run_id,
@@ -170,24 +181,30 @@ def handle_cancel_run(
     auth_header: str | None,
     store: RunStorePort,
     spark: SparkClient | None = None,
+    tenant_id: str | None = None,
+    product: str | None = None,
 ) -> tuple[int, dict[str, object]]:
     try:
         authorize_intel(auth_header)
-        state = store.get(run_id)
-        if state is None:
-            raise ValidationError("sil.run.not_found", "run not found", field="run_id")
+        state = resolve_run_for_ns(
+            store, run_id, tenant_id=tenant_id, product=product
+        )
         with _LOCK:
             ev = _CANCEL.get(run_id)
         if ev is not None:
             ev.set()
-        state.status = "cancelled"
-        store.save(state)
+        # Signalling the executor is the authoritative act. Only stamp the status
+        # here for runs that are not already terminal — otherwise this races the
+        # executor thread and can rewrite a finished run's outcome.
+        if state.status not in _TERMINAL_RUN_STATUS:
+            state.status = "cancelled"
+            store.save(state)
         store.append_event(run_id, {"type": "cancelled"})
         if spark is not None:
             for req_id in list(state.spark_request_ids):
                 with suppress(Exception):
                     spark.cancel(req_id)
-        return 200, {"ok": True, "run_id": run_id, "status": "cancelled"}
+        return 200, {"ok": True, "run_id": run_id, "status": state.status}
     except ValidationError as exc:
         return _http_status(exc), {
             "ok": False,

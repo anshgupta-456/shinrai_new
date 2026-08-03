@@ -77,6 +77,39 @@ def test_require_live_requires_c3_when_ocr_url_set(
     assert "P5-C3" in report["require_live_ids"]
 
 
+def test_require_live_passes_when_c3_green(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Enterprise C3 close: URL set + non-empty product OCR evidence → C3 pass."""
+    monkeypatch.setenv("SIL_PRODUCT_OCR_URL", "http://127.0.0.1:19010/v1/parse")
+    evidence = {
+        "attempted": True,
+        "spark_base_url_set": True,
+        "product_ocr_url_set": True,
+        "c1_genius_ok": True,
+        "c2_embed_rerank_ok": True,
+        "c3_product_ocr_ok": True,
+        "looks_like_null_probe": False,
+        "ok": True,
+        "probes": {
+            "product_ocr": {
+                "ok": True,
+                "text_len": 97,
+                "not_spark_ocr": True,
+                "transport": "multipart",
+            }
+        },
+    }
+    path = tmp_path / "p5-live-c3.json"
+    path.write_text(json.dumps(evidence), encoding="utf-8")
+    monkeypatch.setenv("SIL_PHASE5_LIVE_EVIDENCE_PATH", str(path))
+    report = run_phase5_exit_gate(require_live=True)
+    assert report["ok"] is True
+    assert "P5-C3" in report["require_live_ids"]
+    by_id = {r["id"]: r for r in report["disposition"]}
+    assert by_id["P5-C3"]["status"] == "pass"
+
+
 def test_null_probe_does_not_pass_c1() -> None:
     disposition = build_disposition(
         phase4={
