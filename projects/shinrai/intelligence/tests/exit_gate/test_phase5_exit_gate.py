@@ -6,7 +6,6 @@ import json
 from pathlib import Path
 
 import pytest
-
 from scripts.ci_phase5_exit_gate import build_disposition, run_phase5_exit_gate
 from scripts.ci_phase5_live_smoke import _looks_like_null_probe
 

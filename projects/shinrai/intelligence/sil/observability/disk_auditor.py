@@ -161,6 +161,30 @@ def audit_desktop_store(
                     )
                 )
 
+        # Schema v3 moved run events out of `runs.payload` into their own table.
+        # Without scanning it the auditor would stop seeing the frames it was
+        # written to police.
+        for r in _event_rows(conn):
+            payload = _load_json(r["payload"])
+            if enforce and dump_contains_body_keys(payload):
+                findings.append(
+                    AuditFinding(
+                        code="sil.audit.body_leak",
+                        message="durable run event payload contains forbidden body keys",
+                        run_id=str(r["run_id"] or ""),
+                        table="run_events",
+                    )
+                )
+            if not str(r["tenant_id"] or "").strip() or not str(r["product"] or "").strip():
+                findings.append(
+                    AuditFinding(
+                        code="sil.audit.unbound_ns",
+                        message="run event row missing tenant_id or product",
+                        run_id=str(r["run_id"] or ""),
+                        table="run_events",
+                    )
+                )
+
         ok = len(findings) == 0
         return AuditReport(
             ok=ok,
@@ -175,6 +199,16 @@ def audit_desktop_store(
         )
     finally:
         conn.close()
+
+
+def _event_rows(conn: sqlite3.Connection) -> list[sqlite3.Row]:
+    """Run event journal rows; empty on pre-v3 stores that lack the table."""
+    try:
+        return conn.execute(
+            "SELECT run_id, tenant_id, product, payload FROM run_events"
+        ).fetchall()
+    except sqlite3.OperationalError:
+        return []
 
 
 def _load_json(raw: Any) -> Any:

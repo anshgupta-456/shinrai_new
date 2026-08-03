@@ -8,6 +8,7 @@ import os
 import subprocess
 import sys
 import time
+from contextlib import suppress
 from pathlib import Path
 from typing import Any
 
@@ -407,7 +408,17 @@ def run_exit_gate(*, live: bool = False) -> dict[str, Any]:
     return report
 
 
+def _force_utf8_stdout() -> None:
+    """Report text carries JA/EN + symbols; a cp1252 console would crash the gate."""
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if callable(reconfigure):
+            with suppress(Exception):
+                reconfigure(encoding="utf-8", errors="replace")
+
+
 def main(argv: list[str] | None = None) -> int:
+    _force_utf8_stdout()
     parser = argparse.ArgumentParser(description="P4-M10 SIL exit gate")
     parser.add_argument("--live", action="store_true", help="Note live Spark env (optional)")
     parser.add_argument("--json", action="store_true", help="JSON report on stdout")

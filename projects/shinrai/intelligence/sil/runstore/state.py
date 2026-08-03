@@ -286,12 +286,20 @@ def _run_to_durable_dict(
     s: RunState,
     *,
     mode: DurablePayloadMode,
+    include_events: bool = True,
 ) -> dict[str, object]:
-    """Serialize a run for durable storage / privacy dump (sanitized)."""
+    """Serialize a run for durable storage / privacy dump (sanitized).
+
+    ``include_events=False`` is used by the desktop store, where events live in
+    their own append-only table (schema v3) instead of being rewritten into this
+    payload on every append.
+    """
     durable_nodes = {
         k: sanitize_node_result(v, mode=mode) for k, v in s.node_results.items()
     }
-    durable_events = [sanitize_event(e, mode=mode) for e in s.events]
+    durable_events = (
+        [sanitize_event(e, mode=mode) for e in s.events] if include_events else []
+    )
     return {
         "run_id": s.run_id,
         "status": s.status,

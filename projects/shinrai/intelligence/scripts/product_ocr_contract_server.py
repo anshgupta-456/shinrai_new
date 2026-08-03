@@ -23,7 +23,6 @@ import json
 import re
 import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from pathlib import Path
 
 _MARKER = "SHINRAI_P5_C3_PRODUCT_OCR"
 _MARKDOWN = (

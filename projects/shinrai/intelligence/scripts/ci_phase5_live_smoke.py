@@ -61,9 +61,7 @@ def _looks_like_null_probe(text: str, *, min_chars: int) -> bool:
     if any(m in spaced for m in _NULL_PROBE_MARKERS):
         return True
     # Token-cycle fingerprint from spark.plugins.adapters.null.FILLER
-    if "sparknull" in low and "runnerok" in low:
-        return True
-    return False
+    return "sparknull" in low and "runnerok" in low
 
 
 def _meta(alias: str) -> SparkRequestMeta:
@@ -181,7 +179,7 @@ def probe_product_ocr(url: str) -> dict[str, Any]:
         f'Content-Disposition: form-data; name="file"; filename="{filename}"\r\n'
         f"Content-Type: {ctype}\r\n"
         f"\r\n"
-    ).encode("utf-8") + raw + f"\r\n--{boundary}--\r\n".encode("utf-8")
+    ).encode() + raw + f"\r\n--{boundary}--\r\n".encode()
 
     req = urllib.request.Request(
         url,

@@ -15,7 +15,15 @@ cd "$ROOT"
 die() { echo "run_stage0_linux FAIL: $*" >&2; exit 1; }
 have() { command -v "$1" >/dev/null 2>&1; }
 
-have node || die "node not found (install Node ≥20 as user, or load a module)"
+have node || die "node not found.
+  This H200 account has no apt/sudo. Install Node ≥20 as your user, then re-run:
+    conda install -y -c conda-forge \"nodejs>=20\"
+  or:
+    curl -fsSL https://nodejs.org/dist/v22.14.0/node-v22.14.0-linux-x64.tar.xz -o /tmp/node.tar.xz
+    mkdir -p \"\$HOME/.local/node\"
+    tar -xJf /tmp/node.tar.xz -C \"\$HOME/.local/node\" --strip-components=1
+    export PATH=\"\$HOME/.local/node/bin:\$PATH\"
+  Then: node -v && npm -v && bash scripts/run_stage0_linux.sh"
 have npm || die "npm not found"
 have python3 || have python || die "python3 not found"
 
