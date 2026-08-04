@@ -3,13 +3,16 @@
   embed  — bge-m3 via llama.cpp        POST {base}/v1/embeddings
            OR Spark gateway (cutover)  POST {base}/v1/embed  (single-text; looped)
   rerank — bge-reranker via llama.cpp  POST {base}/v1/rerank
+           OR Spark gateway (cutover)  POST {base}/v1/rerank with ``passages``
 
 Both OpenAI-compat contracts verified LIVE on the WS 2026-06-10 (verify-state rule):
   /v1/embeddings {"input":[...]}            → {"data":[{"embedding":[...]}]}
   /v1/rerank {"query","documents","top_n"}  → {"results":[{"index","relevance_score"}]}
 
 Spark embed (platform cutover): single-text ``/v1/embed`` → ``{"embeddings":[[...]]}``.
-Opt-in via ``SHINRAI_EMBED_BACKEND=spark`` (default ``openai`` keeps :8220).
+Spark rerank (platform cutover): ``passages`` + alias ``rerank`` (not HF ids / documents).
+Opt-in via ``SHINRAI_EMBED_BACKEND=spark`` / ``SHINRAI_RERANK_BACKEND=spark``
+(default ``openai`` keeps llm-stack :8220 / :8221).
 
 Zero LLM calls at query time; zero egress beyond these loopback/compose
 endpoints. Failure semantics are the caller's honest-skip contract:
@@ -32,6 +35,7 @@ EMBED_URL_ENV = "SHINRAI_EMBED_URL"
 EMBED_BACKEND_ENV = "SHINRAI_EMBED_BACKEND"  # openai (default) | spark
 EMBED_TOKEN_ENV = "SHINRAI_EMBED_TOKEN"  # optional Bearer; falls back to SHINRAI_SPARK_TOKEN
 RERANK_URL_ENV = "SHINRAI_RERANK_URL"
+RERANK_BACKEND_ENV = "SHINRAI_RERANK_BACKEND"  # openai (default) | spark
 
 EMBED_BATCH = 32
 EMBED_TIMEOUT_S = 60.0
@@ -151,9 +155,19 @@ class EmbedClient:
         return vecs
 
 
+def _rerank_backend() -> str:
+    raw = (os.environ.get(RERANK_BACKEND_ENV) or "openai").strip().lower()
+    if raw in ("spark", "openai"):
+        return raw
+    return "openai"
+
+
 class RerankClient:
-    def __init__(self, base_url: str | None = None):
+    def __init__(self, base_url: str | None = None, backend: str | None = None):
         self.base_url = (base_url or os.environ.get(RERANK_URL_ENV, "")).rstrip("/")
+        self.backend = (backend or _rerank_backend()).strip().lower()
+        if self.backend not in ("openai", "spark"):
+            self.backend = "openai"
 
     @property
     def configured(self) -> bool:
@@ -163,6 +177,11 @@ class RerankClient:
         """[(index, score)] best-first, or None on ANY failure (honest-skip)."""
         if not self.configured or not documents:
             return None
+        if self.backend == "spark":
+            return self._rerank_spark(query, documents, top_n)
+        return self._rerank_openai(query, documents, top_n)
+
+    def _rerank_openai(self, query: str, documents: list[str], top_n: int) -> list[tuple[int, float]] | None:
         try:
             with httpx.Client(timeout=RERANK_TIMEOUT_S) as client:
                 res = client.post(
@@ -176,17 +195,52 @@ class RerankClient:
                 )
                 res.raise_for_status()
                 results = res.json().get("results")
-                if not isinstance(results, list):
-                    return None
-                pairs: list[tuple[int, float]] = []
-                for r in results:
-                    idx = r.get("index")
-                    score = r.get("relevance_score", r.get("score"))
-                    if not isinstance(idx, int) or idx < 0 or idx >= len(documents):
-                        return None  # malformed → skip the whole rerank, honestly
-                    pairs.append((idx, float(score) if isinstance(score, (int, float)) else 0.0))
-                pairs.sort(key=lambda p: -p[1])
-                return pairs[:top_n]
+                return self._parse_rerank_results(results, len(documents), top_n)
         except Exception as exc:  # noqa: BLE001
             logger.warning("rerank backend failed (honest-skip to RRF order): %s", exc)
             return None
+
+    def _rerank_spark(self, query: str, documents: list[str], top_n: int) -> list[tuple[int, float]] | None:
+        """Spark Phase 3 ABI: ``passages`` + alias ``rerank`` (not HF ids / documents).
+
+        Spark ``RerankRequest`` forbids extra fields (no ``top_n``); truncate client-side.
+        """
+        spark_model = (os.environ.get("SHINRAI_SPARK_RERANK_MODEL") or "").strip() or "rerank"
+        headers = {"Content-Type": "application/json", **_embed_auth_headers()}
+        try:
+            with httpx.Client(timeout=RERANK_TIMEOUT_S) as client:
+                res = client.post(
+                    f"{self.base_url}/v1/rerank",
+                    json={
+                        "model": spark_model,
+                        "query": query[:RERANK_MAX_CHARS],
+                        "passages": [d[:RERANK_MAX_CHARS] for d in documents],
+                        "workload_class": "interactive",
+                    },
+                    headers=headers,
+                )
+                res.raise_for_status()
+                body = res.json()
+                results = body.get("results")
+                return self._parse_rerank_results(results, len(documents), top_n)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("spark rerank backend failed (honest-skip to RRF order): %s", exc)
+            return None
+
+    @staticmethod
+    def _parse_rerank_results(
+        results: object, n_docs: int, top_n: int
+    ) -> list[tuple[int, float]] | None:
+        if not isinstance(results, list):
+            return None
+        pairs: list[tuple[int, float]] = []
+        for r in results:
+            if not isinstance(r, dict):
+                return None
+            idx = r.get("index")
+            score = r.get("relevance_score", r.get("score"))
+            if not isinstance(idx, int) or idx < 0 or idx >= n_docs:
+                return None  # malformed → skip the whole rerank, honestly
+            pairs.append((idx, float(score) if isinstance(score, (int, float)) else 0.0))
+        pairs.sort(key=lambda p: -p[1])
+        return pairs[:top_n]
