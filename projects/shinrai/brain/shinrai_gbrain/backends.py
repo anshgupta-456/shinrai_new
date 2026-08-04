@@ -118,6 +118,8 @@ class EmbedClient:
 
     def _embed_spark(self, texts: list[str]) -> list[list[float]]:
         """Spark Phase 3 ABI: one text per ``POST /v1/embed`` (no product-side batching)."""
+        # Spark routes by alias (embed), not HuggingFace id — map HF names → alias.
+        spark_model = (os.environ.get("SHINRAI_SPARK_EMBED_MODEL") or "").strip() or "embed"
         vecs: list[list[float]] = []
         headers = {"Content-Type": "application/json", **_embed_auth_headers()}
         try:
@@ -127,7 +129,7 @@ class EmbedClient:
                     res = client.post(
                         f"{self.base_url}/v1/embed",
                         json={
-                            "model": self.model_name or "embed",
+                            "model": spark_model,
                             "input": text,
                             "workload_class": "interactive",
                         },
