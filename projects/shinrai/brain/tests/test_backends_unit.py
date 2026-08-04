@@ -822,3 +822,50 @@ class TestRerankConfigGaps:
     def test_empty_string_env_is_unconfigured(self, monkeypatch):
         monkeypatch.setenv(backends.RERANK_URL_ENV, "")
         assert RerankClient().configured is False
+
+
+class TestRerankSparkBackend:
+    def test_spark_uses_passages_and_alias(self, monkeypatch):
+        monkeypatch.setenv(backends.RERANK_BACKEND_ENV, "spark")
+        cap = []
+        install_client(
+            monkeypatch,
+            responses=[
+                FakeResponse(
+                    json_data={
+                        "results": [
+                            {"index": 1, "score": 0.9},
+                            {"index": 0, "score": 0.1},
+                        ]
+                    }
+                )
+            ],
+            capture=cap,
+        )
+        out = RerankClient("http://spark:8900", backend="spark").rerank("q", ["a", "b"], 2)
+        assert out == [(1, 0.9), (0, 0.1)]
+        url, body = cap[0].post_calls[0]
+        assert url == "http://spark:8900/v1/rerank"
+        assert body["model"] == "rerank"
+        assert body["passages"] == ["a", "b"]
+        assert "documents" not in body
+        assert "top_n" not in body  # Spark RerankRequest extra=forbid
+
+    def test_spark_malformed_returns_none(self, monkeypatch):
+        install_client(
+            monkeypatch,
+            responses=[FakeResponse(json_data={"results": "nope"})],
+        )
+        assert RerankClient("http://spark", backend="spark").rerank("q", ["a"], 5) is None
+
+    def test_default_rerank_backend_remains_openai(self, monkeypatch):
+        monkeypatch.delenv(backends.RERANK_BACKEND_ENV, raising=False)
+        cap = []
+        install_client(
+            monkeypatch,
+            responses=[FakeResponse(json_data={"results": [{"index": 0, "relevance_score": 1.0}]})],
+            capture=cap,
+        )
+        RerankClient("http://rr").rerank("q", ["a"], 5)
+        assert "documents" in cap[0].post_calls[0][1]
+        assert cap[0].post_calls[0][1]["model"] == "shinrai-rerank"

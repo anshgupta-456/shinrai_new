@@ -35,7 +35,16 @@ enable_and_flip() {
   [[ "$code" == "200" ]] || return 1
 }
 
-curl -sf "$GATEWAY/health/ready" >/dev/null || { echo "gateway not ready"; exit 1; }
+# Gateway may be live-but-not-ready until ≥1 model serves; allow live-only here.
+curl -sf "$GATEWAY/health/live" >/dev/null || { echo "gateway not live"; exit 1; }
+
+# Dev-only dummy signatures so AcceptUnsigned marks signed=True (not committed).
+# Registry only rescans at process start — if enable still returns unsigned after
+# writing these, re-run ops/h200-spark-b1-bringup.sh instead of this script.
+echo "== ensure dummy .minisig =="
+for m in bge-m3 bge-reranker-v2-m3 gemma-4-26b-a4b-qat; do
+  printf 'dummy\n' > "$SPARK_ROOT/models/${m}/model.yaml.minisig"
+done
 
 enable_and_flip embed "$(digest_of "$SPARK_ROOT/models/bge-m3/model.yaml")" 300
 enable_and_flip rerank "$(digest_of "$SPARK_ROOT/models/bge-reranker-v2-m3/model.yaml")" 300

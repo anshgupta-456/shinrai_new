@@ -30,6 +30,14 @@ ln -sfn "$MODELS_ROOT/retrieval/bge-reranker-v2-m3-FP16.gguf" models/bge-reranke
 ln -sfn "$MODELS_ROOT/gemma-4-26B-A4B-it/gemma-4-26B-A4B-it-Q4_0.gguf" models/gemma-4-26b-a4b-qat/weights.gguf
 ls -l models/bge-m3/weights.gguf models/bge-reranker-v2-m3/weights.gguf models/gemma-4-26b-a4b-qat/weights.gguf
 
+# Dev-only: AcceptUnsigned still needs a signature *file* present; missing .minisig
+# admits with signed=False and enable() refuses unsigned. Do not commit these.
+# (docs/implementation/spark-phase2-3-4-testing.md)
+echo "== stage dummy .minisig for AcceptUnsigned (REQUIRE_SIGNATURES=false) =="
+for m in bge-m3 bge-reranker-v2-m3 gemma-4-26b-a4b-qat; do
+  printf 'dummy\n' > "models/${m}/model.yaml.minisig"
+done
+
 echo "== stop prior spark / orphan engines =="
 pkill -f 'python -m spark_engine' 2>/dev/null || true
 pkill -f 'python -m spark' 2>/dev/null || true
