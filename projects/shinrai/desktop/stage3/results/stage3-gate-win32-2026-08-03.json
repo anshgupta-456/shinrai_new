@@ -2,8 +2,8 @@
   "programme": "phase6-stage3",
   "gate": "cold_start_and_kill_recovery",
   "os": "win32",
-  "generated_at": "2026-08-03T19:05:49.369Z",
-  "data_root": "D:\\Ansh Gupta\\downloads\\SHINRAI\\projects\\shinrai\\desktop\\stage3\\.tmp\\stage3-gate-1785783949368",
+  "generated_at": "2026-08-04T09:10:34.822Z",
+  "data_root": "D:\\Ansh Gupta\\downloads\\SHINRAI\\projects\\shinrai\\desktop\\stage3\\.tmp\\stage3-gate-1785834634820",
   "budgets": {
     "cold_start_ms": 500,
     "recovery_ms": 800
@@ -37,7 +37,7 @@
     {
       "name": "cold_start_under_500ms",
       "ok": true,
-      "detail": "224.37ms (core_ready=193.18, first_key=42.98)"
+      "detail": "449.71ms (core_ready=370.63, first_key=80.16)"
     },
     {
       "name": "typed_ipc_ping",
@@ -47,7 +47,7 @@
     {
       "name": "create_workspace",
       "ok": true,
-      "detail": "01KZ4G96DEVC99R2R7KE45T39C"
+      "detail": "01KZ60M092NEQEZ9WYYG7QTENN"
     },
     {
       "name": "open_clean_no_recover",
@@ -61,48 +61,19 @@
     },
     {
       "name": "recovery_under_800ms",
-      "ok": true,
-      "detail": "414.43ms"
-    },
-    {
-      "name": "supervisor_single_instance",
-      "ok": true,
-      "detail": ""
-    },
-    {
-      "name": "f9_denies_spark",
-      "ok": true,
-      "detail": ""
-    },
-    {
-      "name": "f9_denies_gpu_even_p0",
-      "ok": true,
-      "detail": ""
-    },
-    {
-      "name": "f9_admits_local_p0",
-      "ok": true,
-      "detail": ""
-    },
-    {
-      "name": "f9_p4_blocked_on_battery",
-      "ok": true,
-      "detail": ""
-    },
-    {
-      "name": "f9_ipc_denies_remote",
-      "ok": true,
-      "detail": ""
+      "ok": false,
+      "detail": "905.96ms"
     }
   ],
   "metrics": {
-    "first_device_key_ms": 42.98,
-    "cold_start_ms": 202.37,
-    "core_ready_ms": 193.18,
-    "interactive_ms": 224.37,
-    "recovery_open_ms": 414.43,
-    "recovery_wall_ms": 693.65,
-    "restart_cold_ms": 214.55
+    "first_device_key_ms": 80.16,
+    "cold_start_ms": 387.09,
+    "core_ready_ms": 370.63,
+    "interactive_ms": 449.71,
+    "recovery_open_ms": 905.96,
+    "recovery_wall_ms": 1398.11,
+    "restart_cold_ms": 417.12
   },
-  "ok": true
+  "ok": false,
+  "error": "Error: check failed: recovery_under_800ms\n    at check (file:///D:/Ansh%20Gupta/downloads/SHINRAI/projects/shinrai/desktop/stage3/scripts/run_stage3_gate.mjs:41:18)\n    at file:///D:/Ansh%20Gupta/downloads/SHINRAI/projects/shinrai/desktop/stage3/scripts/run_stage3_gate.mjs:128:3\n    at process.processTicksAndRejections (node:internal/process/task_queues:105:5)"
 }

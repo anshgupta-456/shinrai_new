@@ -46,6 +46,8 @@ services:
     environment:
       SHINRAI_SPARK_URL: ${SHINRAI_SPARK_URL:-http://host.docker.internal:8900}
       SHINRAI_SPARK_TOKEN: ${SHINRAI_SPARK_TOKEN:-}
+      # Optional JWT→Spark map (JSON). Empty = Core uses SHINRAI_SPARK_TOKEN alone when map not required.
+      SHINRAI_SPARK_TOKEN_MAP: ${SHINRAI_SPARK_TOKEN_MAP:-}
       SHINRAI_SPARK_EMBED_MODEL: ${SHINRAI_SPARK_EMBED_MODEL:-embed}
       # Product OCR stays Unlimited-OCR (P5-C4) — not Spark /v1/ocr.
       SIL_PRODUCT_OCR_URL: ${SIL_PRODUCT_OCR_URL:-}

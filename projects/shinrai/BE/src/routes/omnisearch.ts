@@ -8,12 +8,17 @@ import { getDb } from "../db/shinraiDb.ts";
 import { openNs } from "../lib/nsDb.ts";
 import type { Product } from "../lib/product.ts";
 import { search } from "../lib/gbrainClient.ts";
+import {
+    isLocalFirst,
+    LocalFirstConfigError,
+    openLocalChatStore,
+} from "../lib/localFirst/index.ts";
 
 const MAX_QUERY_CHARS = 200;
 const DEFAULT_LIMIT = 5;
 const BRAIN_TIMEOUT_MS = 8000;
 
-function handleFor(req: Request, res: Response) {
+function coreHandleFor(req: Request, res: Response) {
     const product = productOf(req, res);
     if (product === null) return null;
     res.setHeader("Cache-Control", "no-store");
@@ -42,7 +47,7 @@ export function omnisearchRouter(): Router {
     const router = Router();
 
     router.get("/search", requireAuth, async (req, res) => {
-        const h = handleFor(req, res);
+        const h = coreHandleFor(req, res);
         if (!h) return;
         const product = productOf(req, res);
         if (product === null) return;
@@ -57,7 +62,20 @@ export function omnisearchRouter(): Router {
             Math.max(1, Number.parseInt(String(req.query.limit ?? DEFAULT_LIMIT), 10) || DEFAULT_LIMIT),
         );
 
-        const chats = h.searchChats(raw, limit);
+        let chats: { chat_id: string; title: string; snippet: string; updated_at: string }[];
+        if (isLocalFirst()) {
+            try {
+                chats = openLocalChatStore(tenantOf(res), product).searchChats(raw, limit);
+            } catch (err) {
+                if (err instanceof LocalFirstConfigError) {
+                    res.status(503).json({ error: err.code, message: err.message });
+                    return;
+                }
+                throw err;
+            }
+        } else {
+            chats = h.searchChats(raw, limit);
+        }
         const files = h.searchFiles(raw, limit);
         const calendar = h.searchCalendarEventsByTitle(raw, limit);
         const email =

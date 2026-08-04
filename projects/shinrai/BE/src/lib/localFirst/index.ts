@@ -33,3 +33,11 @@ export { localIngest } from "./ingest.ts";
 export type { LocalIngestResult, LocalIngestOpts } from "./ingest.ts";
 export { localSearch } from "./search.ts";
 export type { LocalSearchResult, LocalSearchHit } from "./search.ts";
+export { openLocalChatStore, LocalChatStore } from "./chats.ts";
+export type { LocalChatSearchHit } from "./chats.ts";
+export { openCatalogDb, ensureCatalogSchema } from "./catalogDb.ts";
+export {
+    buildConversationHistory,
+    priorTurnsForHistory,
+} from "./history.ts";
+export type { HistoryMessage } from "./history.ts";

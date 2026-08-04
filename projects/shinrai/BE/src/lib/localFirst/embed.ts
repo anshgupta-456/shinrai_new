@@ -45,12 +45,18 @@ export async function embedViaSpark(
     const fetchImpl = opts.fetchImpl || globalThis.fetch;
     if (!fetchImpl) throw new Error("fetch unavailable for Spark embed");
     const model = (opts.model || env[SPARK_EMBED_MODEL_ENV] || "").trim() || "embed";
+    const token = (env.SHINRAI_SPARK_TOKEN || env.SHINRAI_EMBED_TOKEN || "").trim();
     const out: Float32Array[] = [];
     for (const raw of texts) {
         const input = String(raw || " ").slice(0, 6000);
+        const headers: Record<string, string> = {
+            "Content-Type": "application/json",
+            Accept: "application/json",
+        };
+        if (token) headers.Authorization = `Bearer ${token}`;
         const res = await fetchImpl(`${base}/v1/embed`, {
             method: "POST",
-            headers: { "Content-Type": "application/json", Accept: "application/json" },
+            headers,
             body: JSON.stringify({
                 model,
                 input,

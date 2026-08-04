@@ -68,6 +68,27 @@ export SPARK_ENGINE__LAUNCH=spawn
 export SPARK_ENGINE__UDS_PATH=/tmp/spark-engine-b1.sock
 unset CUDA_VISIBLE_DEVICES || true
 export SIL_SPARK_BASE_URL="$GATEWAY"
+
+# Token identity (closes fake-mode cutover gap). Lab-only file — never commit.
+# Disable with H200_SPARK_TOKEN_IDENTITY=0 to keep development.toml fake identity.
+# NOTE: do not use SPARK_* for this flag — Spark rejects unknown SPARK_ config keys.
+H200_SPARK_TOKEN_IDENTITY="${H200_SPARK_TOKEN_IDENTITY:-1}"
+TOKEN_FILE="${H200_SPARK_TOKEN_FILE:-$HOME/.shinrai/spark-dev-tokens.txt}"
+CUTOVER_TOKEN="${SHINRAI_SPARK_TOKEN:-shinrai-h200-cutover-lab}"
+CUTOVER_TENANT="${H200_SPARK_CUTOVER_TENANT:-dev-tenant}"
+if [[ "$H200_SPARK_TOKEN_IDENTITY" == "1" ]]; then
+  mkdir -p "$(dirname "$TOKEN_FILE")"
+  printf '%s:%s\n' "$CUTOVER_TOKEN" "$CUTOVER_TENANT" >"$TOKEN_FILE"
+  chmod 600 "$TOKEN_FILE" || true
+  export SPARK_SECURITY__IDENTITY_MODE=token
+  export SPARK_SECURITY__TOKEN_FILE="$TOKEN_FILE"
+  export SHINRAI_SPARK_TOKEN="$CUTOVER_TOKEN"
+  echo "== Spark identity_mode=token file=$TOKEN_FILE tenant=$CUTOVER_TENANT =="
+else
+  unset SPARK_SECURITY__IDENTITY_MODE SPARK_SECURITY__TOKEN_FILE || true
+  echo "== Spark identity_mode=fake (H200_SPARK_TOKEN_IDENTITY=0) =="
+fi
+
 # plugins/args.py emits bare `llama-server`; PATH must include the H200 build.
 LLAMA_BIN="${LLAMA_BIN:-$HOME/ansh/llama.cpp/build/bin}"
 export PATH="$LLAMA_BIN:$PATH"
@@ -78,13 +99,39 @@ command -v llama-server >/dev/null || {
 
 echo "== start spark under gpurun -g $GPU_ID =="
 # gpurun must inherit PATH so spawned spark_engine can exec llama-server.
+# Pass identity env explicitly so a nested env(1) cannot drop them.
 nohup "$GPURUN_BIN" -g "$GPU_ID" env PATH="$PATH" \
+  SPARK_ENV="$SPARK_ENV" \
+  SPARK_CONFIG_DIR="$SPARK_CONFIG_DIR" \
+  SPARK_MODELS__REGISTRY_ROOT="$SPARK_MODELS__REGISTRY_ROOT" \
+  SPARK_MODELS__REQUIRE_SIGNATURES="$SPARK_MODELS__REQUIRE_SIGNATURES" \
+  SPARK_MODELS__MAX_LLM_RESIDENTS="$SPARK_MODELS__MAX_LLM_RESIDENTS" \
+  SPARK_MODELS__MAX_NON_LLM_RESIDENTS="$SPARK_MODELS__MAX_NON_LLM_RESIDENTS" \
+  SPARK_MEMORY__TOTAL_DEVICE_BYTES="$SPARK_MEMORY__TOTAL_DEVICE_BYTES" \
+  SPARK_MEMORY__RESERVE_BYTES="$SPARK_MEMORY__RESERVE_BYTES" \
+  SPARK_MEMORY__WEIGHTS_POOL_BYTES="$SPARK_MEMORY__WEIGHTS_POOL_BYTES" \
+  SPARK_MEMORY__ACTIVATION_POOL_BYTES="$SPARK_MEMORY__ACTIVATION_POOL_BYTES" \
+  SPARK_MEMORY__KV_POOL_BYTES="$SPARK_MEMORY__KV_POOL_BYTES" \
+  SPARK_ENGINE_RESERVE_BYTES="$SPARK_ENGINE_RESERVE_BYTES" \
+  SPARK_ENGINE_KV_POOL_BYTES="$SPARK_ENGINE_KV_POOL_BYTES" \
+  SPARK_ENGINE__MODE="$SPARK_ENGINE__MODE" \
+  SPARK_ENGINE__LAUNCH="$SPARK_ENGINE__LAUNCH" \
+  SPARK_ENGINE__UDS_PATH="$SPARK_ENGINE__UDS_PATH" \
+  ${SPARK_SECURITY__IDENTITY_MODE:+SPARK_SECURITY__IDENTITY_MODE="$SPARK_SECURITY__IDENTITY_MODE"} \
+  ${SPARK_SECURITY__TOKEN_FILE:+SPARK_SECURITY__TOKEN_FILE="$SPARK_SECURITY__TOKEN_FILE"} \
   "$SPARK_ROOT/.venv/bin/python" -m spark \
   > /tmp/spark-b1.log 2>&1 &
 echo "spark_pid=$!"
+
+AUTH_HDR=()
+if [[ -n "${SHINRAI_SPARK_TOKEN:-}" ]]; then
+  AUTH_HDR=(-H "Authorization: Bearer ${SHINRAI_SPARK_TOKEN}")
+fi
+
 # /health/ready stays NOT_READY until ≥1 model can_serve — wait for live + engine.
+# Under identity_mode=token, even /health/* requires Bearer.
 for i in $(seq 1 120); do
-  if curl -sf "$GATEWAY/health/live" >/dev/null; then
+  if curl -sf "${AUTH_HDR[@]}" "$GATEWAY/health/live" >/dev/null; then
     echo "gateway live after ${i}s"
     break
   fi
@@ -109,12 +156,14 @@ enable_and_flip() {
   echo "== enable+flip $alias =="
   code="$(curl -sS -o "/tmp/enable-$alias.json" -w '%{http_code}' \
     --max-time "$timeout_s" \
+    "${AUTH_HDR[@]}" \
     -X POST "$GATEWAY/admin/models/${denc}/enable" || true)"
   echo "  enable http=$code $(head -c 400 /tmp/enable-$alias.json || true)"
   if [[ "$code" != "200" ]] && ! grep -q already_resident "/tmp/enable-$alias.json" 2>/dev/null; then
     return 1
   fi
   code="$(curl -sS -o "/tmp/flip-$alias.json" -w '%{http_code}' \
+    "${AUTH_HDR[@]}" \
     -X POST "$GATEWAY/admin/aliases/${alias}/flip" \
     -H "Content-Type: application/json" \
     -d "{\"new_digest\":\"$digest\"}" || true)"

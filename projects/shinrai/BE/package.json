@@ -30,7 +30,11 @@
         "test:internal-read": "node --experimental-strip-types tests/internal-read.smoke.mjs",
         "test:sync": "node --experimental-strip-types tests/sync.smoke.mjs",
         "test:spark-client": "tsx tests/spark-client.smoke.mjs",
-        "test:local-first": "node --experimental-strip-types tests/local-first-ingest.smoke.mjs",
+        "test:spark-binding": "tsx tests/spark-binding.smoke.mjs",
+        "test:platform-ingest": "node --experimental-strip-types tests/platform-ingest-gbrain.smoke.mjs",
+        "test:local-first": "node --experimental-strip-types tests/local-first-ingest.smoke.mjs && node --experimental-strip-types tests/local-first-chats.smoke.mjs && node --experimental-strip-types tests/local-first-history.smoke.mjs",
+        "test:local-first:chats": "node --experimental-strip-types tests/local-first-chats.smoke.mjs",
+        "test:local-first:history": "node --experimental-strip-types tests/local-first-history.smoke.mjs",
         "test:local-first:live": "node --experimental-strip-types tests/local-first-ingest.live.mjs",
         "test:triage": "node --experimental-strip-types tests/triage.smoke.mjs"
     },

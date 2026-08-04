@@ -327,9 +327,26 @@ export function runChatTurn(opts: {
      *  Omitted → the runtime defaults to enabled (backward-compatible for
      *  non-chat runs like extraction/cron that never call web tools). */
     webEnabled?: boolean;
+    /**
+     * Explicit prior transcript (B4 / local-first). When set, sent as
+     * `conversation_history` on POST /v1/runs — Hermes precedence is
+     * explicit history over SessionDB hydration. Do NOT include the current
+     * user message (that rides `input`).
+     */
+    conversationHistory?: ReadonlyArray<{ role: "user" | "assistant"; content: string }>;
 }): TurnHandle {
-    const { product, tenant, chatId, message, personaKey, emitter, onAssistantFinal, grounding, extraInstructions } =
-        opts;
+    const {
+        product,
+        tenant,
+        chatId,
+        message,
+        personaKey,
+        emitter,
+        onAssistantFinal,
+        grounding,
+        extraInstructions,
+        conversationHistory,
+    } = opts;
     if (extraInstructions) {
         const t = scanForThreats(extraInstructions);
         if (t.flagged) {
@@ -493,6 +510,10 @@ export function runChatTurn(opts: {
                     .filter(Boolean)
                     .join("\n"),
                 session_id: sessionId,
+                // B4 local-first: explicit history wins over SessionDB hydration.
+                ...(conversationHistory && conversationHistory.length > 0
+                    ? { conversation_history: conversationHistory }
+                    : {}),
                 // The TENANT identity for the run (key-gated body — the model
                 // never controls it). Mint tools fail closed without it.
                 user_id: tenant,

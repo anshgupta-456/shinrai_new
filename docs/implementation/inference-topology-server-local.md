@@ -40,12 +40,14 @@ Opt-in on **desktop/laptop Core** (or bind-mounted data root). Default remains s
 | Local CA blob + index + vectors | ✅ under `SHINRAI_DATA_ROOT/workspaces/<id>/` |
 | Ingest + brain search routes | ✅ gated in `routes/ingest.ts` · `routes/brain.ts` |
 | `gbrainClient.search` / `searchRaw` / `searchGrounded` | ✅ local-first branch (omnisearch + grounding inherit) |
-| Hermetic smoke | ✅ `npm run test:local-first` |
+| **Chats / turns (B1 transcript)** | ✅ `catalog.db` via `localFirst/chats.ts`; gated in `routes/chats.ts` + memory episodic + omnisearch chats |
+| **Explicit history → Hermes (B4 wedge)** | ✅ local-first builds `conversation_history` from catalog and sends on `POST /v1/runs` (wins over SessionDB hydrate) |
+| Hermetic smoke | ✅ `npm run test:local-first` (ingest + chats + history) |
 | Live prove (H200 OCR+embed) | ✅ 2026-08-04 real Unlimited-OCR + Spark embed · Paddle `:8829` up · [evidence](evidence/local-first-live-h200-2026-08-04.json) |
 
 **Do not enable** on multi-tenant appliance until workspace-per-user mapping is complete.
 
-**Still deferred:** chats/turns · MOAT secret · OAuth/IMAP · Hermes SessionDB · full GBrain retirement.
+**Still deferred:** MOAT secret (B6) · OAuth/IMAP vaults · full Hermes SessionDB disable/delete (B4 complete) · durable `runs` journal on desktop · full GBrain retirement · Core files catalog dual-write cleanup.
 
 ## One picture
 

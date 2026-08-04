@@ -11,7 +11,8 @@ Phase 6 desktop Stages **0–12** are complete ([exit ARB](../architecture/sil-p
 
 | Track | Status | Next concrete step | Evidence / authority |
 |---|---|---|---|
-| **Platform live cutover** | ✅ H200 B1 restore 2026-08-03 | Optional: Core authed `/agent/spark/binding`; product E2E ingest | [platform-integration-progress](platform-integration-progress.md) D ✅ · `ops/h200-spark-b1-bringup.sh` |
+| **Platform live cutover** | ✅ complete + **parked idle** (teardown `--all`) | Resume: H200 bringup → laptop cutover-up | [platform-integration-progress](platform-integration-progress.md) · `ops/h200-server-teardown.sh` |
+| **B1–B6 desktop-owns-state** | 🟡 B1 chats ✅ + **B4 history inject ✅** | Next: B6 moat move / SessionDB write-disable / runs on desktop | `localFirst/history.ts` · `npm run test:local-first` |
 | **MCP three-plane** | ✅ Stage 9 gate 53/53 | Optional live invoke vs H200 + Unlimited-OCR URL | [inference-topology-server-local](inference-topology-server-local.md) · `desktop/stage9` |
 | **Local↔server ingest slice** | ✅ hermetic + **live** Unlimited-OCR + Spark · Paddle `:8829` | Optional: wire ingest sidecar `:8209` → paddle on H200 | [evidence](evidence/local-first-live-h200-2026-08-04.json) |
 | **Platform OCR policy** | ✅ Policy held | Keep Unlimited-OCR product path; Spark OCR optional only | P5-C4 · OCR recommendation |

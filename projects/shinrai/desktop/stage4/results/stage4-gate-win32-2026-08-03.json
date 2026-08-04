@@ -2,8 +2,8 @@
   "programme": "phase6-stage4",
   "gate": "ingest_2000_pages_three_kills",
   "os": "win32",
-  "generated_at": "2026-08-03T19:05:52.487Z",
-  "data_root": "D:\\Ansh Gupta\\downloads\\SHINRAI\\projects\\shinrai\\desktop\\stage4\\.tmp\\stage4-gate-1785783952486",
+  "generated_at": "2026-08-04T09:06:35.635Z",
+  "data_root": "D:\\Ansh Gupta\\downloads\\SHINRAI\\projects\\shinrai\\desktop\\stage4\\.tmp\\stage4-gate-1785834395624",
   "pages": 2000,
   "kill_at": [
     400,
@@ -24,7 +24,7 @@
     {
       "name": "ingest_enqueued",
       "ok": true,
-      "detail": "01KZ4G9ADGR3NNCZ87PZT47FN8"
+      "detail": "01KZ60CR8CDJ8EA56M80Q5HTKA"
     },
     {
       "name": "kill_1_at_page",
@@ -89,12 +89,12 @@
     {
       "name": "watcher_detects_change",
       "ok": true,
-      "detail": "changed=[\"D:\\\\Ansh Gupta\\\\downloads\\\\SHINRAI\\\\projects\\\\shinrai\\\\desktop\\\\stage4\\\\.tmp\\\\stage4-gate-1785783952486\\\\workspaces\\\\01KZ4G994SQ1JDDR60G3MGSFZC\\\\watched\\\\note.txt\"]"
+      "detail": "changed=[\"D:\\\\Ansh Gupta\\\\downloads\\\\SHINRAI\\\\projects\\\\shinrai\\\\desktop\\\\stage4\\\\.tmp\\\\stage4-gate-1785834395624\\\\workspaces\\\\01KZ60CP2C397ARKN7M6WZ3TY3\\\\watched\\\\note.txt\"]"
     },
     {
       "name": "watcher_detects_added",
       "ok": true,
-      "detail": "added=[\"D:\\\\Ansh Gupta\\\\downloads\\\\SHINRAI\\\\projects\\\\shinrai\\\\desktop\\\\stage4\\\\.tmp\\\\stage4-gate-1785783952486\\\\workspaces\\\\01KZ4G994SQ1JDDR60G3MGSFZC\\\\watched\\\\new.txt\"]"
+      "detail": "added=[\"D:\\\\Ansh Gupta\\\\downloads\\\\SHINRAI\\\\projects\\\\shinrai\\\\desktop\\\\stage4\\\\.tmp\\\\stage4-gate-1785834395624\\\\workspaces\\\\01KZ60CP2C397ARKN7M6WZ3TY3\\\\watched\\\\new.txt\"]"
     },
     {
       "name": "content_hash_stable",
@@ -103,7 +103,7 @@
     }
   ],
   "metrics": {
-    "elapsed_ms": 2359.02,
+    "elapsed_ms": 3940.82,
     "kills": 3
   },
   "ok": true

@@ -1,13 +1,35 @@
 #!/usr/bin/env bash
 # Print H200 server-plane port matrix (what's up vs required).
 # Usage on H200: bash ops/h200-server-port-audit.sh
+#
+# Under Spark token identity, /health/* needs Bearer — uses SHINRAI_SPARK_TOKEN
+# or the first token from ~/.shinrai/spark-dev-tokens.txt.
 set -euo pipefail
+
+spark_token() {
+  local tok="${SHINRAI_SPARK_TOKEN:-}"
+  if [[ -z "$tok" && -f "$HOME/.shinrai/spark-dev-tokens.txt" ]]; then
+    tok="$(awk -F: 'NF && $0 !~ /^#/ {print $1; exit}' "$HOME/.shinrai/spark-dev-tokens.txt" | tr -d '\r')"
+  fi
+  printf '%s' "$tok"
+}
+
+SPARK_AUTH=()
+_tok="$(spark_token)"
+if [[ -n "$_tok" ]]; then
+  SPARK_AUTH=(-H "Authorization: Bearer ${_tok}")
+fi
 
 check() {
   local port="$1" path="$2" name="$3" role="$4"
   local code body
+  local -a hdr=()
   rm -f /tmp/h200-audit-body
-  code=$(curl -sS -m 3 -o /tmp/h200-audit-body -w '%{http_code}' "http://127.0.0.1:${port}${path}" 2>/dev/null || true)
+  # Spark gateway under token identity requires Bearer even on /health/*
+  if [[ "$port" == "8900" && ${#SPARK_AUTH[@]} -gt 0 ]]; then
+    hdr=("${SPARK_AUTH[@]}")
+  fi
+  code=$(curl -sS -m 3 -o /tmp/h200-audit-body -w '%{http_code}' "${hdr[@]}" "http://127.0.0.1:${port}${path}" 2>/dev/null || true)
   if [[ -z "$code" || "$code" == "000" ]]; then
     # connection refused / timeout
     if ! ss -ltn | grep -qE ":${port}\\b"; then
@@ -53,3 +75,5 @@ gpurun --status 2>/dev/null | head -12 || true
 echo
 echo "Listeners matching SHINRAI ports:"
 ss -ltn | grep -E ':(8900|9010|8829|8211|8209|8080|8081|8082|8229|8220|8210|3001)\b' || true
+echo
+echo "ONE command bring-up: bash ops/h200-server-bringup.sh"

@@ -19,7 +19,9 @@
 set -euo pipefail
 
 GATEWAY="${SHINRAI_SPARK_URL:-http://127.0.0.1:8900}"
-OCR_HOST="${SIL_PRODUCT_OCR_URL:-http://127.0.0.1:9011/v1/parse}"
+# Laptop+tunnel → H200 bare OCR :9010. WS compose publish remains :9011.
+OCR_HOST="${SIL_PRODUCT_OCR_URL:-http://127.0.0.1:9010/v1/parse}"
+CUTOVER_TOKEN="${SHINRAI_SPARK_TOKEN:-shinrai-h200-cutover-lab}"
 OUT_FILE="${SHINRAI_SPARK_CUTOVER_ENV_FILE:-$HOME/.shinrai/spark-cutover.env}"
 APPLY=0
 for arg in "$@"; do
@@ -38,12 +40,19 @@ fragment() {
 SHINRAI_SPARK_URL=${GATEWAY}
 SHINRAI_SPARK_EMBED_MODEL=embed
 SHINRAI_SPARK_RERANK_MODEL=rerank
+# Must match H200 ~/.shinrai/spark-dev-tokens.txt when H200_SPARK_TOKEN_IDENTITY=1 (bringup default)
+SHINRAI_SPARK_TOKEN=${CUTOVER_TOKEN}
+SHINRAI_SPARK_TOKEN_MAP={"tenant-corp":{"token":"${CUTOVER_TOKEN}","spark_tenant":"dev-tenant"}}
 SHINRAI_EMBED_URL=${GATEWAY}
 SHINRAI_EMBED_BACKEND=spark
 SHINRAI_RERANK_URL=${GATEWAY}
 SHINRAI_RERANK_BACKEND=spark
 # Product OCR ≠ Spark /v1/ocr (P5-C4)
 SIL_PRODUCT_OCR_URL=${OCR_HOST}
+# Laptop Core → tunneled H200 ingest + local GBrain (override on WS compose)
+SHINRAI_INGEST_URL=${SHINRAI_INGEST_URL:-http://127.0.0.1:8209}
+SHINRAI_BRAIN_URL=${SHINRAI_BRAIN_URL:-http://127.0.0.1:8210}
+SHINRAI_UNLIMITED_OCR_URL=${SHINRAI_UNLIMITED_OCR_URL:-http://127.0.0.1:9010}
 # Optional laptop local-first (B1–B3 strangler) — requires SHINRAI_DATA_ROOT
 # SHINRAI_LOCAL_FIRST=1
 # SHINRAI_DATA_ROOT=\$HOME/.shinrai/workspaces

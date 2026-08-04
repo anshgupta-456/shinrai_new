@@ -23,6 +23,49 @@ following code.
 
 Also read, for state: `STATUS.md`, `AGENTS.md` §0, and `docs/architecture/spark-foundation-status-checklist-2026-08-02.md`.
 
+## 1. H200 compute plane — ONE command
+
+```bash
+# On H200, from the shinrai_new checkout:
+bash ops/h200-server-bringup.sh
+```
+
+Brings up (skip-if-healthy): Spark B1 `:8900` · Unlimited-OCR `:9010` · Paddle `:8829` ·
+ingest `:8209` · ASR `:8211` (warm, fail-soft). Ends with `ops/h200-server-port-audit.sh`.
+Does **not** start Core/FE/GBrain/Hermes (laptop/WS product plane).
+
+Free GPU when live proves are done:
+
+```bash
+bash ops/h200-server-teardown.sh          # stop Spark + Unlimited-OCR (GPU)
+bash ops/h200-server-teardown.sh --all    # also stop CPU sidecars
+```
+
+### Laptop cutover — ONE command
+
+```bash
+# On laptop (Git Bash / WSL), from this repo:
+bash ops/h200-laptop-cutover-up.sh          # tunnel + print env + start recipes
+bash ops/h200-laptop-cutover-up.sh --prove  # after Core :3001 + GBrain :8210 are up
+npx tsx ops/h200-live-ingest-e2e-prove.ts   # full Core→sidecar→GBrain→Spark ingest
+npx tsx ops/h200-fe-cutover-smoke.ts        # FE-facing Core API smoke (no Next required)
+```
+
+WS product plane Spark cutover remains **opt-in** (default compose stays llm-embed/llm-rerank):
+
+```bash
+# On WS (Docker), after Spark is reachable at host :8900:
+bash ops/ws-product-spark-cutover.sh            # validate + print recipe
+bash ops/ws-product-spark-cutover.sh --up       # apply override to gbrain + core-be
+bash ops/ws-product-spark-cutover.sh --down     # rollback override
+```
+
+Windows PowerShell tunnel (if no bash):
+
+```powershell
+ssh -N -L 8900:127.0.0.1:8900 -L 9010:127.0.0.1:9010 -L 8211:127.0.0.1:8211 -L 8209:127.0.0.1:8209 anshgupta456ansh@192.168.2.69
+```
+
 ## 2. Complete port map
 
 ### Product plane — `deploy/product/docker-compose.yml` (published to `127.0.0.1`)
@@ -103,6 +146,7 @@ HMAC byte-parity · frozen 10-member `ApprovalActionKind` · Edu⟂Corp · on-pr
 - **`projects/spark/config/inference-topology.json` host `default_url` is `:9011`** (container_url `:9010`). Do not copy H200 bare `:9010` onto a WS laptop.
 - **8829, not 8229** (Paddle vs embed).
 - Spark has **no reload-on-miss** — keep models `tier: pinned`, `idle_timeout_s: 0`.
+- H200 Spark under token identity requires `Authorization: Bearer` even on `/health/*` (see `ops/h200-spark-b1-bringup.sh`).
 - Next.js rewrites baked at build (`CORE_API_PROXY_TARGET=http://core-be:3001`).
 - Long uploads bypass FE proxy via `NEXT_PUBLIC_SHINRAI_API_BASE` / `agentApiBase()`.
 - Stale socat on `172.17.0.1:8801–8805` → clear with `ops/ws-runtime-kill-socat.sh`.

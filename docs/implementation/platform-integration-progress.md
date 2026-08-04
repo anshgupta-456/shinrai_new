@@ -27,7 +27,7 @@ last_updated: 2026-08-04
 | **C** Wiring | ✅ | SparkClient + OpenAI embed/rerank adapters + SSE generate |
 | **D** Live validation | ✅ | H200 live **5/5** 2026-08-03 (`:8900`) — health · embed · rerank · genius · GBrain spark embed |
 | **D–H** product plane | ✅ verify | GBrain/Ingest/Factory/Moat/Memory already wired (Hermes path) |
-| **I** E2E | 🟡 | Gateway+GBrain embed live; Core authed binding + product ingest E2E still open |
+| **I** E2E | ✅ | Gateway+GBrain embed live · Core binding hermetic+live ✅ · Core platform ingest hermetic ✅ · **live Core→sidecar→GBrain→Spark ingest ✅** · GBrain spark rerank hermetic ✅ |
 | **J** Bugfixes | ✅ | SSE generate fix; health/error mapping |
 | **K** Deliverables | ✅ | See validation report |
 
@@ -39,7 +39,7 @@ last_updated: 2026-08-04
    - `SHINRAI_EMBED_URL=http://127.0.0.1:8900`
    - `SHINRAI_EMBED_BACKEND=spark`
    - Spark model alias forced via `SHINRAI_SPARK_EMBED_MODEL=embed` (HF id `BAAI/bge-m3` is registry-only)
-4. 🟡 Core JWT ↔ Spark identity — hermetic + `/agent/spark/binding` shipped; **live authed call** still open (identity_mode=`fake` on this H200 gateway)
+4. 🟢 Core JWT ↔ Spark identity — hermetic HTTP **4/4** + **live** ephemeral `:3011` + **long-lived `:3001` cutover** with tunnel (2026-08-04). Live ingest E2E ✅.
 5. ✅ Record live evidence (this ledger + evidence JSON)
 
 **Live (2026-08-03 H200):** gateway ready · embed 1024-d · rerank · genius SSE · GBrain spark embed 1×1024.
@@ -53,7 +53,9 @@ last_updated: 2026-08-04
 
 **Hermetic prep (2026-08-03):** GBrain `EmbedClient` supports `SHINRAI_EMBED_BACKEND=spark` — live proven on H200 (alias `embed` via `SHINRAI_SPARK_EMBED_MODEL`).
 
-**Hermetic identity (2026-08-03):** Core tenant → Spark Bearer map + auto `session_id=core:{tenant}:{product}:{user}`; fail-closed when `SHINRAI_SPARK_REQUIRE_MAP=1`. Smoke covers map hit, require miss, default-token fallback. Authed binding probe never returns the token. H200 gateway currently `identity_mode=fake`.
+**Hermetic identity (2026-08-03):** Core tenant → Spark Bearer map + auto `session_id=core:{tenant}:{product}:{user}`; fail-closed when `SHINRAI_SPARK_REQUIRE_MAP=1`. Smoke covers map hit, require miss, default-token fallback. Authed binding probe never returns the token.
+
+**Token identity cutover (2026-08-04):** H200 B1 bringup default `H200_SPARK_TOKEN_IDENTITY=1` → `SPARK_SECURITY__IDENTITY_MODE=token` + `~/.shinrai/spark-dev-tokens.txt`. Fake mode remains via `H200_SPARK_TOKEN_IDENTITY=0`. Platform smoke/reenable pass Bearer. (Do not use a bare `SPARK_TOKEN_*` env flag — Spark rejects unknown `SPARK_` keys.)
 
 ---
 
@@ -66,6 +68,7 @@ last_updated: 2026-08-04
 | `BE/src/routes/spark.ts` | Authed `GET /agent/spark/binding` + `/agent/spark/status` (token never returned) |
 | `BE/src/app.ts` | `/health` → `spark` = full health report; mounts spark router |
 | `BE/tests/spark-client.smoke.mjs` | Hermetic protocol suite + identity map/require + optional `SHINRAI_SPARK_LIVE=1` |
+| `BE/tests/spark-binding.smoke.mjs` | Hermetic authed `/agent/spark/binding` + `/status` (no token leak) |
 | Embed decision | [platform-integration-embed-adapter-decision.md](platform-integration-embed-adapter-decision.md) |
 | OCR recommendation | [platform-integration-spark-ocr-recommendation.md](platform-integration-spark-ocr-recommendation.md) |
 
@@ -93,10 +96,10 @@ Hermes chat path **unchanged**. Product OCR **unchanged**.
 3. **Bugs fixed** — SSE generate assumption; thin health; coarse errors  
 4. **Integration tests** — hermetic 10/10 passed  
 5. **Live Spark report** — ✅ H200 2026-08-03 [evidence](evidence/platform-live-cutover-h200-2026-08-03.json)  
-6. **Remaining blockers** — Core authed binding live proof (token identity); product ingest E2E  
+6. Remaining blockers — B1–B6 desktop-owns-state (SessionDB/moat); optional WS compose spark-cutover default. Live Core cutover + ingest E2E ✅ 2026-08-04
 7. **Embed adapter** — **sufficient** + GBrain spark backend live; do not modify Spark  
-8. **OCR** — optional only; policy aligns **P5-C4**  
-9. **Production readiness** — Spark embed/rerank/genius live on H200; Core product plane cutover incomplete  
+8. **OCR** — optional only; policy aligns **P5-C4**; topology host `default_url` is `:9011` (container `:9010`)  
+9. **Production readiness** — Spark embed/rerank/genius live on H200 when host up; Core product plane cutover incomplete (opt-in compose/env only)  
 
 ## Out of scope (stop line)
 
@@ -123,11 +126,48 @@ Gate **52/52** (`projects/shinrai/desktop/stage9`). Binding split: [inference-to
 
 **Core local-first live prove (2026-08-04):** ✅ Spark embed + real Unlimited-OCR · [evidence/local-first-live-h200-2026-08-04.json](evidence/local-first-live-h200-2026-08-04.json).
 
-**H200 server-plane port audit (2026-08-04):** REQUIRED all up — Spark `:8900` + engines `:8080/8081/8082`, Unlimited-OCR `:9010` (`model_loaded`), Paddle `:8829`, ingest `:8209`. **Gap:** ASR `:8211` — models not staged (`~/ansh/models/asr`). **Not on H200 (WS plane):** `:3001` BE, `:3137` FE, `:8210` GBrain, `:8801` Hermes, `:8420` Factory, `:8220/8221` direct embed/rerank. **`:8229` unused** (not Paddle). Audit: `ops/h200-server-port-audit.sh` · evidence [h200-server-port-audit-2026-08-04.json](evidence/h200-server-port-audit-2026-08-04.json).
-**Wiring alignment (2026-08-04):** Core/FE defaults → `:3001`; ASR/Factory host fallbacks → `127.0.0.1` (compose keeps service DNS); Factory genius → `:8003` (not `:8090`); WS host OCR → `:9011`. Brief: [cursor-wiring-brief.md](cursor-wiring-brief.md). **Spark freeze blocker:** `projects/spark/config/inference-topology.json` still lists host `default_url` `:9010` — desktop exports `PRODUCT_OCR_HOST_DEFAULT=…:9011` until a Spark-lane owner updates the JSON.
+**H200 server-plane port audit (2026-08-04):** REQUIRED Spark `:8900` + engines, Unlimited-OCR `:9010`, Paddle `:8829`, ingest `:8209`. **ASR `:8211` later staged** (`ops/h200-asr-bringup.sh`; kotoba + large-v3-turbo) and healthy when H200 was last up. **Not on H200 (WS/laptop plane):** `:3001` BE, `:3137` FE, `:8210` GBrain, Hermes, Factory. Audit: `ops/h200-server-port-audit.sh`.
+
+**Wiring alignment (2026-08-04):** Core/FE defaults → `:3001`; ASR/Factory host fallbacks → `127.0.0.1`; Factory genius → `:8003`; WS host OCR → `:9011`. Brief: [cursor-wiring-brief.md](cursor-wiring-brief.md). Topology JSON host OCR `default_url` is **`:9011`** (container_url `:9010`) — freeze-blocker note superseded.
 
 **Product Spark cutover wiring (2026-08-04):** Opt-in `deploy/product/docker-compose.spark-cutover.yml` + `ops/h200-spark-product-cutover-env.sh`. GBrain gained `SHINRAI_RERANK_BACKEND=spark` (passages + alias `rerank`). Hermetic backends unit **90 passed**. Live H200 re-enable hit `unsigned` on admin enable after B1 restart — restore aliases before claiming live cutover. Default compose still llm-embed/llm-rerank. B1–B6 SessionDB/moat move not started.
 
 **H200 B1 restored + cutover prove (2026-08-04):** Root cause of `unsigned` enable = missing `model.yaml.minisig` under `REQUIRE_SIGNATURES=false` (AcceptUnsigned needs a signature *file*; catalog admits `signed=False` otherwise). `ops/h200-spark-b1-bringup.sh` now stages dummy minisigs. Live: embed/rerank/genius enable+flip, health ready, embed 1024-d, generate OK, gbrain embed OK. GBrain spark rerank fixed: omit `top_n` (Spark `extra=forbid`). Spark binds loopback-only on H200 — laptop must tunnel. Stopped before Hermes SessionDB / moat-to-desktop (B1–B6 programme).
 
 **Laptop Spark tunnel cutover (2026-08-04):** `ops/h200-spark-laptop-tunnel.sh` LocalForwards `8900/9010/8211` to H200 loopback. Live prove via tunnel: health ready, embed 1024-d, rerank 200, GBrain spark embed+rerank OK, Core `spark-laptop-prove.ts` (`CORE_OK`), ASR health OK. Cutover env comments point at tunnel. Stopped before SessionDB/moat (B1–B6).
+
+**Live authed Core→Spark identity (2026-08-04):** H200 Spark flipped to `identity_mode=token` via `H200_SPARK_TOKEN_IDENTITY=1` + `~/.shinrai/spark-dev-tokens.txt` (lab token; never commit). `/health/*` and `/v1/*` require Bearer. Bringup/reenable/smoke pass Bearer via bash arrays. Live on H200: enable+flip embed/rerank/genius + platform smoke **5/5** with auth. Laptop tunnel proved **401 without / 200 with** Bearer. Ephemeral Core `/agent/spark/binding` prove script: `ops/h200-spark-authed-binding-prove.ts` (token gate OK earlier; full Core HTTP prove blocked mid-run when H200 SSH timed out). Long-lived laptop `:3001` still has `SHINRAI_SPARK_URL` unset — restart with cutover env to expose binding on the product BE. Stopped before B1–B6.
+
+**Authed binding hermetic + H200 outage (2026-08-04):** Added `BE/tests/spark-binding.smoke.mjs` (`npm run test:spark-binding`) — Core JWT→map binding HTTP **4/4** without GPU (no token leak; REQUIRE_MAP 403; status honest when gateway dead). H200 `192.168.2.69` currently **unreachable** (ping/SSH timeout) — re-run `npx tsx ops/h200-spark-authed-binding-prove.ts` when host returns. Product `:3001` cutover restart deferred until Spark tunnel works again.
+
+### Resume when H200 is back
+
+1. Confirm Spark token mode still up (or `bash ops/h200-spark-b1-bringup.sh`). ✅ done 2026-08-04
+2. Laptop tunnel: `ops/h200-spark-laptop-tunnel.sh` (or PowerShell `ssh -L 8900/9010/8211`). ✅
+3. `SHINRAI_SPARK_URL=http://127.0.0.1:8900 SHINRAI_SPARK_TOKEN=shinrai-h200-cutover-lab npx tsx ops/h200-spark-authed-binding-prove.ts` ✅ `AUTHED_BINDING_LIVE_OK`
+4. Start/restart product Core `:3001` with `ops/h200-spark-product-cutover-env.sh` exports (laptop Core was down). ✅ long-lived `:3001` cutover 2026-08-04
+5. **live product ingest E2E** ✅ `ops/h200-live-ingest-e2e-prove.ts` → `LIVE_INGEST_E2E_OK`. Tunnel now includes `:8209`.
+6. **laptop one-shot + long-lived Core binding** ✅ `ops/h200-laptop-cutover-up.sh` + `ops/h200-laptop-cutover-prove.ts` → `LAPTOP_CUTOVER_PROVE_OK`.
+7. **FE-facing API smoke + WS compose opt-in helper** ✅ `ops/h200-fe-cutover-smoke.ts` → `FE_CUTOVER_SMOKE_OK` (health/binding/status/chats/brain dense); `ops/ws-product-spark-cutover.sh` keeps default compose on llm-* (override only). Do not start B1–B6 unless explicitly asked.
+
+**Product ingest Spark hermetic E2E (2026-08-04):** Platform embed is **GBrain-owned** (Core `/agent/ingest` only POSTs `/index`). Added `brain/tests/test_spark_index_search_e2e.py` — Spark backend `/index`→`/search` with Bearer assert (**2 passed**); `test_spark_sends_bearer_from_spark_token` on EmbedClient. Local-first `embedViaSpark` now forwards `SHINRAI_SPARK_TOKEN`/`SHINRAI_EMBED_TOKEN`. Live Core→sidecar→GBrain→Spark still needs H200. Stopped before B1–B6.
+
+**Core platform ingest→GBrain hermetic (2026-08-04):** Added `BE/tests/platform-ingest-gbrain.smoke.mjs` (`npm run test:platform-ingest`) — fake sidecar + fake GBrain, local-first OFF: principal ns on `/ingest` form + `/index` body, Edu⟂Corp wall, honest skip on brain 503 / grounding OFF, sidecar 502 → **5/5**. Live Core→sidecar→GBrain→Spark still blocked on H200. Stopped before B1–B6.
+
+**GBrain spark rerank hermetic (2026-08-04):** H200 still unreachable (SSH timeout). Closed offline gap: `TestRerankSparkBackend.test_spark_sends_bearer_from_spark_token` + `test_spark_search_rerank_sends_bearer_and_omits_top_n` (index→search with `SHINRAI_RERANK_BACKEND=spark`, Bearer on embed+rerank, no `top_n`/`documents`) — **7 passed**. Live Core cutover / ingest E2E still needs H200. Stopped before B1–B6.
+
+**H200 restored + live authed binding (2026-08-04):** Host back; Spark `:8900` was down → `ops/h200-spark-b1-bringup.sh` → **B1 BRINGUP OK** (token identity, embed/rerank/genius enable+flip, platform smoke 5/5). Laptop tunnel up; `/health/ready` **401** without Bearer. `npx tsx ops/h200-spark-authed-binding-prove.ts` → **AUTHED_BINDING_LIVE_OK** (embed 401/200 gate + ephemeral Core binding/status reachable+live). Laptop GBrain spark embed **1×1024** + rerank via tunnel OK. Fixed `ops/h200-spark-laptop-prove.sh` for Bearer under token identity. Product Core `:3001` not running on laptop (cutover restart deferred). Unlimited-OCR `:9010` not listening on H200 (ingest `:8209` is). Next: start OCR if needed → live Core→sidecar→GBrain→Spark ingest E2E when `:3001` or ephemeral product path is up. Stopped before B1–B6.
+
+**ONE command H200 server bringup (2026-08-04):** Added `ops/h200-server-bringup.sh` — single entrypoint for the compute plane (Paddle `:8829` → Unlimited-OCR `:9010` → ingest `:8209` → ASR `:8211` warm → Spark B1 `:8900`), skip-if-healthy, ends in port audit. Unlimited-OCR now **eager-loads** on startup (`model_loaded=true` after bringup, not lazy on first parse). Port audit uses Bearer for Spark under token identity. Live: **H200 SERVER BRINGUP OK** — all REQUIRED ports 200 + OCR `model_loaded=true`. Operator: `bash ops/h200-server-bringup.sh` on H200. Stopped before B1–B6 / long-lived `:3001`.
+
+**Live product Core + ingest E2E (2026-08-04):** Laptop tunnel extended with ingest `:8209`. Started long-lived Core `:3001` with cutover env (Spark/OCR/ingest via tunnel, GBrain local `:8210` spark backends). `ops/h200-live-ingest-e2e-prove.ts` → **LIVE_INGEST_E2E_OK** — Core `/agent/ingest` 201 `chunks_indexed=1` → GBrain `/search` `dense_used=true` hit [evidence](evidence/live-ingest-e2e-h200-2026-08-04.json). Platform Phase **I** live ingest closed. B1–B6 SessionDB/moat still not started.
+
+**Laptop cutover one-shot + Core binding prove (2026-08-04):** Added `ops/h200-laptop-cutover-up.sh` (tunnel + env recipes) and `ops/h200-laptop-cutover-prove.ts`. Cutover env fragment now includes `SHINRAI_INGEST_URL` / `SHINRAI_BRAIN_URL` / `SHINRAI_UNLIMITED_OCR_URL`. Live against long-lived Core `:3001`: Spark 401/200 Bearer gate, ingest/GBrain/Core health 200, `/agent/spark/binding` ok+token_present (no leak), `/agent/spark/status` reachable+live → **LAPTOP_CUTOVER_PROVE_OK**. Brief §1 documents laptop ONE command. Optional next: FE smoke / WS compose default cutover. B1–B6 not started.
+
+**FE cutover smoke + WS compose helper (2026-08-04):** `ops/h200-fe-cutover-smoke.ts` → **FE_CUTOVER_SMOKE_OK** — Core `/health`, `/agent/spark/binding|status`, `/agent/chats`, `/agent/brain/search` with `dense_used=true` (no Next `:3137` required). Added opt-in `ops/ws-product-spark-cutover.sh` (validate / `--up` / `--down`); compose override gains `SHINRAI_SPARK_TOKEN_MAP`. Default `docker-compose.yml` still llm-embed/llm-rerank — cutover stays override-only. Platform live-cutover optional ops closed on laptop. B1–B6 not started.
+
+**H200 GPU teardown after cutover proves (2026-08-04):** Live platform proves done → added `ops/h200-server-teardown.sh` (default stops Spark `:8900` + Unlimited-OCR `:9010`; `--all` also stops CPU sidecars). Live run: Spark+OCR down; GPUs **0 MiB** used. Hermetic non-GPU continue: `test:spark-binding` 4/4 + `test:platform-ingest` 5/5 green. CPU ports Paddle/ingest/ASR left warm. Bring back: `bash ops/h200-server-bringup.sh`. B1–B6 not started.
+
+**Lab stack parked idle (2026-08-04 evening):** Tunnel had died (`Connection reset`). Laptop Core/FE/GBrain already down. Ran `ops/h200-server-teardown.sh --all` → Spark/OCR/Paddle/ingest/ASR all **down**; all 4×H200 GPUs **0 MiB**. Platform live-cutover lane **complete + parked**. Resume live: H200 `bash ops/h200-server-bringup.sh` → laptop `bash ops/h200-laptop-cutover-up.sh` (+ Core/GBrain). Next programme (explicit ask only): B1–B6 SessionDB/moat-to-desktop — do not start without ask.
+
+**B1 local-first chats/turns (2026-08-04):** Started desktop-owns-state programme at Core wedge. `catalog.db` now stores chats/turns/summaries under `SHINRAI_DATA_ROOT` when `SHINRAI_LOCAL_FIRST=1` (`localFirst/catalogDb.ts` + `chats.ts`). Gated: `routes/chats.ts` CRUD + turn persist (fail-closed on user append), episodic memory + omnisearch chat hits. Runs journal stays on Core. Hermetic `npm run test:local-first` (ingest + chats) **ALL GREEN**. Moat (B6) / Hermes SessionDB (B4) untouched.
