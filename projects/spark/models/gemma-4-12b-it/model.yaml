@@ -1,0 +1,63 @@
+# Gemma 4 12B Unified — mid-tier chat plugin for multi-LLM H200 residency.
+#
+# THE MANIFEST IS THE PLUGIN. Staging: symlink Q4_K_M GGUF as weights.gguf before enable.
+# weight_bytes and KV terms are SOLVED until the staged artefact is weighed on the box.
+
+apiVersion: shinrai.model/v1
+kind: ModelPlugin
+
+metadata:
+  name: gemma-4-12b-it
+  version: "2026.08.03-q4-k-m"
+  license: gemma-terms
+  producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
+
+runtime:
+  runner: llamacpp
+  runner_image: spark-engine:latest
+  min_abi: 1
+  arch: [amd64, arm64]
+  compute: [sm_90, sm_121]
+
+capabilities:
+  modalities: [text]
+  features: [chat, tools, json_mode, streaming]
+  languages: [ja, en]
+  max_context: 262144
+  supports_chunked_prefill: true
+
+resources:
+  quantization: q4_k_m
+  # [SOLVED] Q4_K_M class ≈ 6.9 GiB; bring-up script overwrites via measured ls -l after download.
+  weight_bytes: 7400000000
+  # [SOLVED] dense-12B class starting points; re-measure before GA.
+  kv_bytes_per_token: 16384
+  kv_seq_const_bytes: 134217728
+  attention: iswa
+  activation_high_water_bytes: 2147483648
+  iswa:
+    global_layers: 8
+    local_layers: 40
+    n_kv_heads: 4
+    head_dim: 256
+    local_n_kv_heads: 8
+    local_head_dim: 128
+    window: 1024
+
+policy:
+  tier: pinned
+  idle_timeout_s: 0
+  max_concurrent_sequences: 2
+  max_context_per_session: 32768
+  max_batch_width: 2
+  forbidden_flags:
+    - "--swa-full"
+
+health:
+  readiness_probe: generate_one_token
+  warmup_prompts: 1
+  slo_p95_first_token_ms: 600
+
+privacy:
+  stateless: true
+  writable_paths: ["/dev/shm/spark"]

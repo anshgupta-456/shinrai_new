@@ -1,0 +1,124 @@
+#!/usr/bin/env bash
+# H200 Spark bring-up per binding architecture (feasibility B1 / Arch Rev §7):
+#   - ONE LLM resident: genius (Gemma 4 26B-A4B QAT)
+#   - Auxiliaries pinned: embed (bge-m3) + rerank (bge-reranker-v2-m3)
+#   - GPU access via gpurun (campus /dev/nvidia* is gpuaccess-gated)
+#   - Clients use aliases only; admin enable → alias flip
+#
+# Co-resident 4B+12B+26B is SUPERSEDED (spark-future-roadmap §6). Do not enable
+# e4b/warm12 here without a new OAD + raised max_llm_residents.
+#
+# Usage on H200:
+#   bash ops/h200-spark-b1-bringup.sh
+set -euo pipefail
+
+SPARK_ROOT="${SPARK_ROOT:-$HOME/ansh/shinrai/shinrai_new/projects/spark}"
+MODELS_ROOT="${MODELS_ROOT:-$HOME/ansh/models}"
+GATEWAY="${SHINRAI_SPARK_BASE_URL:-http://127.0.0.1:8900}"
+GPU_ID="${GPU_ID:-1}"
+GPURUN_BIN="${GPURUN_BIN:-$(command -v gpurun || true)}"
+cd "$SPARK_ROOT"
+
+if [[ -z "$GPURUN_BIN" ]]; then
+  echo "ERROR: gpurun required (NVML NoPermission outside gpu-broker allocation)"
+  exit 1
+fi
+
+echo "== stage GGUF symlinks =="
+ln -sfn "$MODELS_ROOT/retrieval/bge-m3-FP16.gguf" models/bge-m3/weights.gguf
+ln -sfn "$MODELS_ROOT/retrieval/bge-reranker-v2-m3-FP16.gguf" models/bge-reranker-v2-m3/weights.gguf
+ln -sfn "$MODELS_ROOT/gemma-4-26B-A4B-it/gemma-4-26B-A4B-it-Q4_0.gguf" models/gemma-4-26b-a4b-qat/weights.gguf
+ls -l models/bge-m3/weights.gguf models/bge-reranker-v2-m3/weights.gguf models/gemma-4-26b-a4b-qat/weights.gguf
+
+echo "== stop prior spark / orphan engines =="
+pkill -f 'python -m spark_engine' 2>/dev/null || true
+pkill -f 'python -m spark' 2>/dev/null || true
+sleep 3
+for p in 8080 8081 8082 8083 8084 8085; do
+  fuser -k "${p}/tcp" 2>/dev/null || true
+done
+sleep 2
+
+# H200 discrete-card budget from projects/spark/config/base.toml "ANOTHER DEVICE"
+# (measured ~150.1 GB; 144 GB usable after CUDA ctx). Weights sized for B1:
+# genius ~14.6G + embed ~1.2G + rerank ~1.2G ≈ 17G inside 29.5G pool.
+export SPARK_ENV=development
+export SPARK_CONFIG_DIR="$SPARK_ROOT/config"
+export SPARK_MODELS__REGISTRY_ROOT="$SPARK_ROOT/models"
+export SPARK_MODELS__REQUIRE_SIGNATURES=false
+export SPARK_MODELS__MAX_LLM_RESIDENTS=1
+export SPARK_MODELS__MAX_NON_LLM_RESIDENTS=4
+export SPARK_MEMORY__TOTAL_DEVICE_BYTES=144000000000
+export SPARK_MEMORY__RESERVE_BYTES=6000000000
+export SPARK_MEMORY__WEIGHTS_POOL_BYTES=29500000000
+export SPARK_MEMORY__ACTIVATION_POOL_BYTES=12000000000
+export SPARK_MEMORY__KV_POOL_BYTES=90000000000
+export SPARK_ENGINE_RESERVE_BYTES=6000000000
+export SPARK_ENGINE_KV_POOL_BYTES=90000000000
+export SPARK_ENGINE__MODE=remote
+export SPARK_ENGINE__LAUNCH=spawn
+export SPARK_ENGINE__UDS_PATH=/tmp/spark-engine-b1.sock
+unset CUDA_VISIBLE_DEVICES || true
+export SIL_SPARK_BASE_URL="$GATEWAY"
+# plugins/args.py emits bare `llama-server`; PATH must include the H200 build.
+LLAMA_BIN="${LLAMA_BIN:-$HOME/ansh/llama.cpp/build/bin}"
+export PATH="$LLAMA_BIN:$PATH"
+command -v llama-server >/dev/null || {
+  echo "ERROR: llama-server not found (expected under $LLAMA_BIN)"
+  exit 1
+}
+
+echo "== start spark under gpurun -g $GPU_ID =="
+# gpurun must inherit PATH so spawned spark_engine can exec llama-server.
+nohup "$GPURUN_BIN" -g "$GPU_ID" env PATH="$PATH" \
+  "$SPARK_ROOT/.venv/bin/python" -m spark \
+  > /tmp/spark-b1.log 2>&1 &
+echo "spark_pid=$!"
+# /health/ready stays NOT_READY until ≥1 model can_serve — wait for live + engine.
+for i in $(seq 1 120); do
+  if curl -sf "$GATEWAY/health/live" >/dev/null; then
+    echo "gateway live after ${i}s"
+    break
+  fi
+  sleep 1
+  if [[ "$i" -eq 120 ]]; then
+    echo "ERROR: gateway not live"
+    tail -n 120 /tmp/spark-b1.log || true
+    exit 1
+  fi
+done
+
+digest_of() {
+  python3 -c "from pathlib import Path; import hashlib; print('sha256:'+hashlib.sha256(Path(r'''$1''').read_bytes()).hexdigest())"
+}
+enc() {
+  python3 -c "import urllib.parse,sys; print(urllib.parse.quote(sys.argv[1], safe=''))" "$1"
+}
+enable_and_flip() {
+  local alias="$1" digest="$2" timeout_s="${3:-900}"
+  local denc code
+  denc="$(enc "$digest")"
+  echo "== enable+flip $alias =="
+  code="$(curl -sS -o "/tmp/enable-$alias.json" -w '%{http_code}' \
+    --max-time "$timeout_s" \
+    -X POST "$GATEWAY/admin/models/${denc}/enable" || true)"
+  echo "  enable http=$code $(head -c 400 /tmp/enable-$alias.json || true)"
+  if [[ "$code" != "200" ]] && ! grep -q already_resident "/tmp/enable-$alias.json" 2>/dev/null; then
+    return 1
+  fi
+  code="$(curl -sS -o "/tmp/flip-$alias.json" -w '%{http_code}' \
+    -X POST "$GATEWAY/admin/aliases/${alias}/flip" \
+    -H "Content-Type: application/json" \
+    -d "{\"new_digest\":\"$digest\"}" || true)"
+  echo "  flip http=$code $(cat /tmp/flip-$alias.json || true)"
+  [[ "$code" == "200" ]]
+}
+
+# Order: auxiliaries first (cheap), then pinned genius.
+enable_and_flip embed "$(digest_of models/bge-m3/model.yaml)" 300
+enable_and_flip rerank "$(digest_of models/bge-reranker-v2-m3/model.yaml)" 300
+enable_and_flip genius "$(digest_of models/gemma-4-26b-a4b-qat/model.yaml)" 1200
+
+echo "== architecture smoke =="
+bash "${REPO_ROOT:-$HOME/ansh/shinrai/shinrai_new}/ops/h200-platform-live-cutover-smoke.sh"
+echo "B1 BRINGUP OK"
