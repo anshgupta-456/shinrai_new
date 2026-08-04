@@ -22,6 +22,7 @@
  * /transcribe) are a DIFFERENT service and are NOT part of this client.
  */
 import type { Product } from "./product.ts";
+import { isLocalFirst, localSearch } from "./localFirst/index.ts";
 
 /** One ns-scoped search hit row, as GBrain /search returns it. */
 export interface BrainResult {
@@ -189,18 +190,71 @@ export interface SearchOpts {
  * to satisfy BrainResult; under "lenient" they are passed through untouched
  * (typed BrainResult[] for the callers, exactly as the inline fetch did).
  */
+function mapLocalHitsToBrainResults(
+    hits: Awaited<ReturnType<typeof localSearch>>["results"],
+): BrainResult[] {
+    return hits.map((h, i) => {
+        const bbox =
+            Array.isArray(h.bbox) && h.bbox.length === 4
+                ? (h.bbox.map(Number) as [number, number, number, number])
+                : null;
+        return {
+            chunk_id: h.chunk_id,
+            document_id: h.document_id,
+            title: h.document_id,
+            chunk_index: typeof h.chunk_index === "number" ? h.chunk_index : i,
+            content: h.content,
+            char_start: 0,
+            char_end: h.content.length,
+            page_start: typeof h.page_start === "number" ? h.page_start : 1,
+            page_end: typeof h.page_end === "number" ? h.page_end : 1,
+            evidence_type: "chunk",
+            table_index: null,
+            bbox,
+            score: h.score,
+        };
+    });
+}
+
 export async function search(
     tenant: string,
     product: Product,
     query: string,
     opts: SearchOpts = {},
 ): Promise<BrainResult[]> {
+    const topK = opts.topK ?? DEFAULT_TOP_K;
+    const warnTag = opts.warnTag ?? null;
+
+    // Local-first: laptop index (omnisearch + grounding inherit this seam).
+    if (isLocalFirst()) {
+        try {
+            const local = await localSearch(tenant, product, query, { topK });
+            const mapped = mapLocalHitsToBrainResults(local.results);
+            if (opts.validate === "strict" && !mapped.every(validResult)) {
+                if (warnTag !== null) {
+                    // eslint-disable-next-line no-console
+                    console.warn(`[${warnTag}] malformed local-first /search results — ungrounded`);
+                }
+                return [];
+            }
+            return mapped;
+        } catch (err) {
+            if (warnTag !== null) {
+                // eslint-disable-next-line no-console
+                console.warn(
+                    `[${warnTag}] local-first search failed (honest-skip): ${
+                        err instanceof Error ? err.message : String(err)
+                    }`,
+                );
+            }
+            return [];
+        }
+    }
+
     const base = brainBaseUrl(product);
     if (base === null) return [];
-    const topK = opts.topK ?? DEFAULT_TOP_K;
     const timeoutMs = opts.timeoutMs ?? SEARCH_TIMEOUT_MS;
     const mode = opts.validate ?? "lenient";
-    const warnTag = opts.warnTag ?? null;
     try {
         const res = await fetch(`${base}/search`, {
             method: "POST",
@@ -269,9 +323,30 @@ export async function searchGrounded(
     opts: GroundedOpts = {},
 ): Promise<GroundedSearch> {
     const empty: GroundedSearch = { results: [], sections: [], abstained: true };
+    const topK = opts.topK ?? DEFAULT_TOP_K;
+
+    if (isLocalFirst()) {
+        try {
+            const local = await localSearch(tenant, product, query, { topK });
+            let results = mapLocalHitsToBrainResults(local.results);
+            if (opts.documentId !== undefined) {
+                results = results.filter((r) => r.document_id === opts.documentId);
+            }
+            if (typeof opts.minScore === "number") {
+                results = results.filter((r) => r.score >= (opts.minScore as number));
+            }
+            return {
+                results,
+                sections: [],
+                abstained: results.length === 0 || local.abstained,
+            };
+        } catch {
+            return empty;
+        }
+    }
+
     const base = brainBaseUrl(product);
     if (base === null) return empty;
-    const topK = opts.topK ?? DEFAULT_TOP_K;
     const timeoutMs = opts.timeoutMs ?? SEARCH_TIMEOUT_MS;
     const payload: Record<string, unknown> = { tenant_id: tenant, product, query, top_k: topK };
     if (opts.documentId !== undefined) payload.document_id = opts.documentId;
@@ -570,6 +645,16 @@ export async function searchRaw(
     product: Product,
     query: string,
 ): Promise<ProxyOutcome> {
+    if (isLocalFirst()) {
+        try {
+            const body = await localSearch(tenant, product, query, { topK: DEFAULT_TOP_K });
+            return { ok: true, body };
+        } catch (err) {
+            // eslint-disable-next-line no-console
+            console.error("[brain-proxy] local-first search failed:", err);
+            return { ok: false };
+        }
+    }
     const base = brainBaseUrl(product);
     if (base === null) return { ok: false };
     try {

@@ -15,7 +15,7 @@ import httpx
 from factory_kernel.ir import ValidationResult, parse_sketch_ir
 from factory_model_policy import model_spec, normalize_model_key
 
-DEFAULT_GENIUS_URL = os.environ.get("FACTORY_GENIUS_URL", "http://127.0.0.1:8090/v1")
+DEFAULT_GENIUS_URL = os.environ.get("FACTORY_GENIUS_URL", "http://127.0.0.1:8003/v1")
 DEFAULT_MODEL = os.environ.get("FACTORY_VISION_MODEL", "gemma-4-26b")
 TIMEOUT_S = float(os.environ.get("FACTORY_VISION_TIMEOUT", "180"))
 MAX_VISION_IMAGES = int(os.environ.get("FACTORY_VISION_MAX_IMAGES", "8"))

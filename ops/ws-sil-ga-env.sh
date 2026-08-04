@@ -35,6 +35,13 @@ SIL_DURABLE_PAYLOAD_MODE=metadata
 SIL_RUN_RETENTION_DAYS=30
 SIL_BIND_HOST=127.0.0.1
 SIL_BIND_PORT=8700
+# Fail-closed run lookups: GET /runs/{id}, /events and /cancel must carry
+# X-SIL-Tenant-Id + X-SIL-Product. Core sends them (BE silClient.ts); the
+# service token authenticates Core, not a tenant, so it must not scope a run.
+SIL_REQUIRE_RUN_NS=1
+# Ingress rate limit (design §24) — above Spark admission, which protects the
+# GPU rather than SIL's own threads / RunStore / run slots.
+SIL_RATE_LIMIT=1
 # Core strangler (P5-C7) — enable when SIL sidecar is live:
 # SIL_ORCHESTRATOR=1
 # SIL_BASE_URL=http://127.0.0.1:8700

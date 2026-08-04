@@ -2,14 +2,15 @@
 title: Spark architecture foundation & pre-build — status checklist
 description: >-
   Full DONE / PARTIAL / LEFT checklist across architecture foundation, pre-build reviews,
-  runtime Phases 0–3, deferred programmes, and Phase 4 SIL. Documentation-authoritative as of 2026-08-02.
+  runtime Phases 0–3, deferred programmes, SIL Phases 4–5 and Desktop Phase 6.
+  Documentation-authoritative as of 2026-08-04.
 date: 2026-08-02
-last_updated: 2026-08-02
+last_updated: 2026-08-04
 ---
 
 # Spark foundation & pre-build — status checklist
 
-**As of:** 2026-08-02  
+**As of:** 2026-08-04  
 **Rule:** Status from **docs**, not guessed from code.  
 **Legend:** ✅ Done · 🟡 Partial · ⬜ Left / open · ➖ Superseded / withdrawn / moot · 📄 Spec only (not built)
 
@@ -25,7 +26,8 @@ last_updated: 2026-08-02
 | **DGX Spark / arm64 / sm_121 empirical (Phase 0 / M0-b)** | ⬜ **HARDWARE-BLOCKED** — [status](../implementation/spark-m0b-hardware-blocked-2026-08-02.md) |
 | **Phase 3 OADs / Appendix E** | ✅ **Closed** — [OAD closure](../implementation/spark-phase3-oad-closure-2026-08-02.md) |
 | **Phase 4 SIL** | ✅ **Closed (ARB Decision B)** — [exit ARB](sil-phase4-exit-arb-2026-08-02.md) · [roadmap](../implementation/spark-future-roadmap-2026-08-02.md) |
-| **Phase 5 SIL / desktop-owns-state** | 🟡 **Docs ready · code NOT STARTED** — start P5-M1 |
+| **Phase 5 SIL / desktop-owns-state** | ✅ **Closed (ARB Decision B, 2026-08-03)** — P5-M1…M10, C1–C7 — [exit ARB](sil-phase5-exit-arb-2026-08-02.md) |
+| **Phase 6 Desktop (Stages 0–12)** | ✅ **Exit accepted (2026-08-03)** — [exit ARB](sil-phase6-exit-arb-2026-08-03.md) · [progress](../implementation/spark-phase6-progress.md) |
 
 ---
 
@@ -73,7 +75,7 @@ last_updated: 2026-08-02
 | Item | Status |
 |---|---|
 | Spec written (closes Jul-25 §2.1) | ✅ / 📄 Spec done 2026-07-25 |
-| Stages 0–12 implemented | ⬜ Left — not claimed built |
+| Stages 0–12 implemented | ✅ Stages 0–12 gates green (2026-08-03) — [Phase 6 progress](../implementation/spark-phase6-progress.md) · [exit ARB](sil-phase6-exit-arb-2026-08-03.md). Stage 0 authority = win32; darwin/desktop-linux Q3/Q4 pre-GA |
 | Feasibility desktop blockers B2–B6, B11, F4, F5 | ⬜ Left on paper |
 | Key manager / store schema / offline SM (as built) | ⬜ Left |
 
@@ -237,7 +239,7 @@ last_updated: 2026-08-02
 | **Exit ARB** | ✅ **SIGNED B** — [sil-phase4-exit-arb-2026-08-02](sil-phase4-exit-arb-2026-08-02.md) |
 | Phase 5 entry conditions | 📄 [sil-phase5-entry-conditions-2026-08-02](sil-phase5-entry-conditions-2026-08-02.md) (P5-C1…C7) |
 | Phase 5 design / spec / brief / progress | 📄 [spark-phase5-design](../implementation/spark-phase5-design.md) · [spec](../implementation/spark-phase5-implementation-spec.md) · [brief](../implementation/spark-phase5-agent-brief.md) · [progress](../implementation/spark-phase5-progress.md) |
-| Phase 5 desktop-owns-state | 🟡 **Docs ready** — implementation **NOT STARTED** (start P5-M1) |
+| Phase 5 desktop-owns-state | ✅ **Complete** — P5-M1…M10 · C1–C7 · [exit ARB **B SIGNED**](sil-phase5-exit-arb-2026-08-02.md) 2026-08-03 |
 
 ---
 

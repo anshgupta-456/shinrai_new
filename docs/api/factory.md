@@ -58,7 +58,7 @@ Liveness plus operational counters. **200**:
 ```json
 {
   "status": "ok", "mesh_enabled": false, "mesh_url": "",
-  "genius_url": "http://127.0.0.1:8090/v1",
+  "genius_url": "http://127.0.0.1:8003/v1",
   "compile_url": "http://127.0.0.1:8422", "compile_enabled": true,
   "samples_available": 14, "active_jobs": 0,
   "failed_jobs_24h": 0, "review_required_jobs": 0

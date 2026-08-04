@@ -2,8 +2,8 @@
   "programme": "phase6-stage6",
   "gate": "offline_reopen_and_delta_resume",
   "os": "win32",
-  "generated_at": "2026-08-03T15:05:42.502Z",
-  "data_root": "D:\\Ansh Gupta\\downloads\\SHINRAI\\projects\\shinrai\\desktop\\stage6\\.tmp\\stage6-gate-1785769542501",
+  "generated_at": "2026-08-03T19:07:34.924Z",
+  "data_root": "D:\\Ansh Gupta\\downloads\\SHINRAI\\projects\\shinrai\\desktop\\stage6\\.tmp\\stage6-gate-1785784054923",
   "checks": [
     {
       "name": "tokenizer_fixture_digest",
@@ -48,7 +48,7 @@
     {
       "name": "offline_load_under_100ms",
       "ok": true,
-      "detail": "1.27ms"
+      "detail": "1ms"
     },
     {
       "name": "offline_no_network",
@@ -102,7 +102,7 @@
     }
   ],
   "metrics": {
-    "offline_load_ms": 1.27,
+    "offline_load_ms": 1,
     "delta": {
       "cold_blocks": 15,
       "warm_sent": 0,

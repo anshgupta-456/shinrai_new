@@ -24,7 +24,8 @@ import { productOf, requireAuth, tenantOf } from "../middleware/auth.ts";
 const FACTORY_JOB_ID = /^[0-9a-f]{32}$/;
 
 function factoryUrl(): string {
-    return (process.env.SHINRAI_FACTORY_URL || "http://factory:8420").replace(/\/+$/, "");
+    // Host-side default (:8420). Compose overrides to http://factory:8420 on shinrai-net.
+    return (process.env.SHINRAI_FACTORY_URL || "http://127.0.0.1:8420").replace(/\/+$/, "");
 }
 
 async function caseCadJob(tenantId: string, jobId: string): Promise<FactoryCadQuoteState | null> {

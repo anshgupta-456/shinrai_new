@@ -2,8 +2,8 @@
   "programme": "phase6-stage3",
   "gate": "cold_start_and_kill_recovery",
   "os": "win32",
-  "generated_at": "2026-08-03T14:45:00.931Z",
-  "data_root": "D:\\Ansh Gupta\\downloads\\SHINRAI\\projects\\shinrai\\desktop\\stage3\\.tmp\\stage3-gate-1785768300930",
+  "generated_at": "2026-08-03T19:05:49.369Z",
+  "data_root": "D:\\Ansh Gupta\\downloads\\SHINRAI\\projects\\shinrai\\desktop\\stage3\\.tmp\\stage3-gate-1785783949368",
   "budgets": {
     "cold_start_ms": 500,
     "recovery_ms": 800
@@ -37,7 +37,7 @@
     {
       "name": "cold_start_under_500ms",
       "ok": true,
-      "detail": "245.2ms (core_ready=212.21, first_key=48.63)"
+      "detail": "224.37ms (core_ready=193.18, first_key=42.98)"
     },
     {
       "name": "typed_ipc_ping",
@@ -47,7 +47,7 @@
     {
       "name": "create_workspace",
       "ok": true,
-      "detail": "01KZ41BMS0EQNB250C2JP19M5F"
+      "detail": "01KZ4G96DEVC99R2R7KE45T39C"
     },
     {
       "name": "open_clean_no_recover",
@@ -62,7 +62,7 @@
     {
       "name": "recovery_under_800ms",
       "ok": true,
-      "detail": "417.01ms"
+      "detail": "414.43ms"
     },
     {
       "name": "supervisor_single_instance",
@@ -96,13 +96,13 @@
     }
   ],
   "metrics": {
-    "first_device_key_ms": 48.63,
-    "cold_start_ms": 222.23,
-    "core_ready_ms": 212.21,
-    "interactive_ms": 245.2,
-    "recovery_open_ms": 417.01,
-    "recovery_wall_ms": 693.32,
-    "restart_cold_ms": 205.77
+    "first_device_key_ms": 42.98,
+    "cold_start_ms": 202.37,
+    "core_ready_ms": 193.18,
+    "interactive_ms": 224.37,
+    "recovery_open_ms": 414.43,
+    "recovery_wall_ms": 693.65,
+    "restart_cold_ms": 214.55
   },
   "ok": true
 }

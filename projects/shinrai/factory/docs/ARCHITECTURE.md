@@ -73,5 +73,5 @@ Pydantic models: `kernel/factory_kernel/ir.py`
 
 ## On-prem
 
-Vision calls `FACTORY_GENIUS_URL` (default `http://host.docker.internal:8090/v1`).
+Vision calls `FACTORY_GENIUS_URL` (default `http://host.docker.internal:8003/v1`).
 No sketch egress to cloud APIs.

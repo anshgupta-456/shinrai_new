@@ -12,7 +12,7 @@ tags:
 Core BE (`@shristyverse/shinrai-be`) is the **policy wall** between user clients and the
 AI appliance. It owns product policy, auth, **moat verification and approval execution**,
 the namespace-gated data plane, sync/connectors, and the shared event protocol. Express +
-TypeScript (ESM, run via `tsx` — no build step), port `PORT` (default **3051** in dev;
+TypeScript (ESM, run via `tsx` — no build step), port `PORT` (default **3001**;
 the product compose pins **3001**).
 
 ## Purpose & responsibilities

@@ -1,0 +1,5 @@
+# Payment terms
+
+支払期限は毎月25日です。
+The payment due date is the 25th of each month.
+Revenue recognition follows quarterly close.

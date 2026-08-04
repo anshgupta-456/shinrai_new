@@ -44,9 +44,11 @@ resources:
   activation_high_water_bytes: 536870912
 
 policy:
-  tier: warm
+  # Pinned: platform cutover requires embed always-on. Warm+300s idle drained the alias
+  # after quiet periods and produced live 500s on /v1/embed (H200 2026-08-03).
+  tier: pinned
   residency_class: auxiliary
-  idle_timeout_s: 300
+  idle_timeout_s: 0
   max_concurrent_sequences: 8
   max_context_per_session: 8192
 

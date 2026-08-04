@@ -22,7 +22,6 @@ from sil.spark_client.types import (
     SparkRequestMeta,
 )
 
-
 _SSE_DONE: Final = object()
 """Sentinel for the SSE `[DONE]` terminator (distinct from 'no event here')."""
 
@@ -219,7 +218,13 @@ class SparkClient:
                     if on_delta is not None:
                         on_delta(delta)
                 if event.get("tokens") is not None:
-                    tokens = int(event["tokens"])
+                    # Spark's GenerateChunkSSE.tokens is the count for THIS chunk
+                    # (engine runner: tokens = min(tokens_per_chunk, budget - emitted)),
+                    # not a running total. Overwriting reported only the last chunk,
+                    # so sil_tokens_out_total under-counted a whole generation.
+                    # The non-SSE JSON path yields a single aggregate event, so
+                    # summing is correct there too.
+                    tokens += int(event["tokens"])
                 if event.get("error"):
                     mid_stream = bool(text_parts)
                     raise SparkError(

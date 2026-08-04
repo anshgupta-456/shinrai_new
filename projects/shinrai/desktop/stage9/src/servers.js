@@ -33,6 +33,7 @@ export function createLocalServers({ workspaceId, catalog, roots = [], repos = [
   const servers = {
     filesystem: {
       id: "filesystem",
+      plane: "local",
       enabled: true,
       protocol: "1.0",
       tools: [
@@ -184,6 +185,7 @@ export function createLocalServers({ workspaceId, catalog, roots = [], repos = [
   // Attach invoke wrapper that counts execs
   for (const id of SERVER_IDS) {
     const s = servers[id];
+    s.plane = "local";
     s.invoke = (toolName, args) => {
       const t = s.tools.find((x) => x.name === toolName);
       if (!t) throw new Error(`no tool ${toolName}`);

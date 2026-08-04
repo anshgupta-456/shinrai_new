@@ -42,7 +42,15 @@ def _repo_root() -> Path:
     return Path(__file__).resolve().parents[4]
 
 
-def assert_spark_tree_clean() -> dict[str, Any]:
+def assert_spark_tree_clean(*, enabled: bool = True) -> dict[str, Any]:
+    """Spark-freeze check: the SIL programme must not modify the Spark tree.
+
+    ``enabled=False`` is for hermetic unit tests, which assert orchestration
+    behaviour and must not go red because a developer has unrelated uncommitted
+    work. CI (the script entrypoint) always runs the real check.
+    """
+    if not enabled:
+        return {"ok": True, "checked": False, "reason": "disabled_for_hermetic_test"}
     spark = _repo_root() / "projects" / "spark"
     if not spark.is_dir():
         return {"ok": True, "skipped": True, "reason": "projects/spark absent"}
@@ -383,9 +391,9 @@ CASES = {
 }
 
 
-def run_exit_gate(*, live: bool = False) -> dict[str, Any]:
+def run_exit_gate(*, live: bool = False, check_tree: bool = True) -> dict[str, Any]:
     reset_metrics_for_tests()
-    spark_clean = assert_spark_tree_clean()
+    spark_clean = assert_spark_tree_clean(enabled=check_tree)
     selected = os.environ.get("SIL_EXIT_GATE_RECIPES", "").strip()
     names = (
         [n.strip() for n in selected.split(",") if n.strip()]

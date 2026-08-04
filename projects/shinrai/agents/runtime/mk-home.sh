@@ -26,7 +26,7 @@ die() { printf '[mk-home] ERROR: %s\n' "$*" >&2; exit 1; }
 
 HOME_DIR="${1:?home dir}"
 PRODUCT="${2:?product (corporate|education)}"
-GENIUS_URL="${3:?OpenAI-compatible base url, e.g. http://127.0.0.1:8090/v1}"
+GENIUS_URL="${3:?OpenAI-compatible base url, e.g. http://127.0.0.1:8003/v1}"
 API_PORT="${4:?api server port}"
 MODEL_NAME="${5:?model name}"
 CORE_INTERNAL_URL="${SHINRAI_CORE_INTERNAL_URL:-http://127.0.0.1:3001/internal/read}"

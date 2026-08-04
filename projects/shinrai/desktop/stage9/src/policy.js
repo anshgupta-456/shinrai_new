@@ -76,6 +76,17 @@ export function evaluatePolicy({
     throw new PolicyDenial("mutates_via_moat_only", { server_id: server.id, tool });
   }
 
+  // Remote Spark plane (GPU OS §9): payload-only — never paths / workspace handles.
+  if (server.plane === "remote") {
+    const blob = JSON.stringify(args || {});
+    if (/[A-Za-z]:\\|\/home\/|\/Users\/|\\\\/.test(blob)) {
+      throw new PolicyDenial("remote_path_forbidden", { server_id: server.id });
+    }
+    if (!egressOk) {
+      throw new PolicyDenial("egress_denied", { server_id: server.id, plane: "remote" });
+    }
+  }
+
   return { ok: true };
 }
 

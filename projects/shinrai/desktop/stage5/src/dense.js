@@ -15,7 +15,8 @@ function l2normalize(vec) {
   return vec;
 }
 
-/** Deterministic lexical pseudo-embedding (stand-in for Spark embed). */
+/** Deterministic lexical pseudo-embedding — hermetic Stage 5 gate / offline degrade ONLY.
+ * Live path uses Spark alias `embed` (1024-d) via stage4/sparkEmbed.js — never this. */
 export function hashEmbed(text, dim = 64) {
   const out = new Float32Array(dim);
   const tokens =

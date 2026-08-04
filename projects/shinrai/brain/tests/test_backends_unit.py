@@ -790,6 +790,9 @@ class TestEmbedSparkBackend:
         assert urls == ["http://spark:8080/v1/embed", "http://spark:8080/v1/embed"]
         assert cap[0].post_calls[0][1]["input"] == "a"
         assert cap[0].post_calls[1][1]["input"] == "b"
+        # Spark routes by alias — never send the HF id (BAAI/bge-m3) on this path.
+        assert cap[0].post_calls[0][1]["model"] == "embed"
+        assert cap[0].post_calls[1][1]["model"] == "embed"
         np.testing.assert_allclose(np.linalg.norm(mat, axis=1), [1.0, 1.0], rtol=1e-6)
 
     def test_spark_malformed_raises(self, monkeypatch):

@@ -68,10 +68,23 @@ def test_degraded_flags_dto() -> None:
 
 
 def test_exit_gate_hermetic() -> None:
+    """Hermetic orchestration only — VCS state is asserted separately below."""
     from scripts.ci_phase4_exit_gate import run_exit_gate
 
-    report = run_exit_gate(live=False)
+    report = run_exit_gate(live=False, check_tree=False)
     assert report["ok"] is True
-    assert report["spark_tree_clean"]["ok"] is True
+    assert all(case["ok"] for case in report["cases"]), report["cases"]
     assert report["transport"]["primary"] == "SSE"
     assert report["transport"]["grpc_dual_support"] is False
+
+
+def test_spark_tree_check_is_not_silently_skipped() -> None:
+    """Regression: `_repo_root()` was parents[3] (→ projects/), so the freeze
+    check looked for projects/projects/spark, never found it, and returned
+    ok=skipped. It must actually resolve the tree and report a real verdict."""
+    from scripts.ci_phase4_exit_gate import _repo_root, assert_spark_tree_clean
+
+    assert (_repo_root() / "projects" / "spark").is_dir()
+    out = assert_spark_tree_clean()
+    assert out.get("skipped") is not True
+    assert "diff_exit" in out

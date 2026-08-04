@@ -30,6 +30,8 @@
         "test:internal-read": "node --experimental-strip-types tests/internal-read.smoke.mjs",
         "test:sync": "node --experimental-strip-types tests/sync.smoke.mjs",
         "test:spark-client": "tsx tests/spark-client.smoke.mjs",
+        "test:local-first": "node --experimental-strip-types tests/local-first-ingest.smoke.mjs",
+        "test:local-first:live": "node --experimental-strip-types tests/local-first-ingest.live.mjs",
         "test:triage": "node --experimental-strip-types tests/triage.smoke.mjs"
     },
     "dependencies": {

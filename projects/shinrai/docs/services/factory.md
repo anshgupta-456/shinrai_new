@@ -34,7 +34,7 @@ graph LR
   api -->|POST /render| render[render sidecar :8421<br/>OpenSCAD + xvfb]
   api -->|POST /compile| compile[compile sidecar :8422<br/>CadQuery / OCCT]
   api -->|POST /render PDF split, /ingest OCR| ingest[ingest / PaddleOCR :8209]
-  api -->|VLM extract| genius[genius VLM :8090/8003]
+  api -->|VLM extract| genius[genius VLM :8003]
   api -.->|optional GLB| mesh[mesh sidecar TRELLIS.2]
   api -->|job.json + artifacts| disk[(FACTORY_DATA_DIR)]
 ```
@@ -128,7 +128,7 @@ supplies the verified principal). `_load_job(job_id, tenant_id)` rejects a misma
 | Render | `FACTORY_RENDER_URL` | `http://127.0.0.1:8421` | OpenSCAD → PNG + STL ([render](render.md)) |
 | Compile | `FACTORY_COMPILE_URL` | `http://127.0.0.1:8422` | CadQuery → STEP + DXF + metrics ([compile](compile.md)) |
 | Ingest / OCR | `FACTORY_INGEST_URL` | `http://127.0.0.1:8209` | PDF page render + PaddleOCR text |
-| Genius VLM | `FACTORY_GENIUS_URL` | `http://127.0.0.1:8090/v1` | vision extraction backend |
+| Genius VLM | `FACTORY_GENIUS_URL` | `http://127.0.0.1:8003/v1` | vision extraction backend |
 | Mesh | `FACTORY_MESH_URL` | *(unset → disabled)* | TRELLIS.2 GLB reference mesh |
 
 ## Configuration
@@ -140,7 +140,7 @@ supplies the verified principal). `_load_job(job_id, tenant_id)` rejects a misma
 | `FACTORY_COMPILE_URL` | `http://127.0.0.1:8422` | compile sidecar base URL |
 | `FACTORY_COMPILE_ENABLED` | `1` | set `0`/`false`/`no` to skip STEP compile |
 | `FACTORY_INGEST_URL` | `http://127.0.0.1:8209` | ingest / PaddleOCR sidecar |
-| `FACTORY_GENIUS_URL` | `http://127.0.0.1:8090/v1` | VLM endpoint (falls back to `SHINRAI_GENIUS_URL`) |
+| `FACTORY_GENIUS_URL` | `http://127.0.0.1:8003/v1` | VLM endpoint (falls back to `SHINRAI_GENIUS_URL`) |
 | `FACTORY_VISION_MODEL` | `gemma-4-26b` | production genius model tag |
 | `FACTORY_VISION_BACKEND` | `gemma` | extractor backend selector |
 | `FACTORY_MESH_URL` | *(unset)* | enables the optional mesh sidecar when set |
@@ -157,7 +157,7 @@ supplies the verified principal). `_load_job(job_id, tenant_id)` rejects a misma
 | `FACTORY_CORS` | `*` | allowed CORS origins (comma-separated) |
 
 Ports: API **8420**, render **8421**, compile **8422**, ingest/OCR **8209**, eng-OCR **8829**,
-genius **8090/8003**.
+genius **8003** (legacy shared gateway `:8090` is bypassed — hangs on tool_calls).
 
 ## GPU needs
 

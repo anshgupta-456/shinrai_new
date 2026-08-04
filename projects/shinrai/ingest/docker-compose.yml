@@ -15,8 +15,10 @@ services:
       SHINRAI_OCR_URL: http://ocr-server:8829/ocr
       SHINRAI_LAYOUT_MODE: odl
       # Hybrid Unlimited-OCR lane (baidu/Unlimited-OCR via the on-prem
-      # doc-processing MCP on the host). Opt-in: unset → deterministic-only.
-      # Set via the deploy env to http://host.docker.internal:9010 to enable.
+      # doc-processing MCP). Opt-in: unset → deterministic-only.
+      # WS host publish is :9011→:9010. Prefer shinrai-unlimited-ocr:9010 on
+      # shinrai-net, or host.docker.internal:9011 from this container.
+      # Do not use host :9010 on the WS — sibling Hamro MCP owns that port.
       SHINRAI_UNLIMITED_OCR_URL: ${SHINRAI_UNLIMITED_OCR_URL:-}
     extra_hosts:
       - "host.docker.internal:host-gateway"

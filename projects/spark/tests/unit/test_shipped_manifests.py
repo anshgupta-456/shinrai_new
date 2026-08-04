@@ -39,6 +39,11 @@ GENIUS = "gemma-4-26b-a4b-qat"
 PROBE = "null-probe"
 EMBED = "bge-m3"
 RERANK = "bge-reranker-v2-m3"
+# Added 2026-08-03 for multi-LLM H200 residency: mid-tier chat + fast lane.
+MID = "gemma-4-12b-it"
+FAST = "gemma-4-e4b-it"
+
+SHIPPED = sorted([EMBED, RERANK, MID, FAST, GENIUS, PROBE])
 
 
 def _parse(name: str) -> Outcome[ModelManifest, ManifestError]:
@@ -48,9 +53,21 @@ def _parse(name: str) -> Outcome[ModelManifest, ManifestError]:
 def test_the_models_directory_holds_exactly_the_expected_plugins() -> None:
     """One directory per model, each containing `model.yaml` — the layout an operator sees."""
     found = sorted(p.name for p in MODELS_DIR.iterdir() if p.is_dir())
-    assert found == [EMBED, RERANK, GENIUS, PROBE]
+    assert found == SHIPPED
     for name in found:
         assert (MODELS_DIR / name / "model.yaml").is_file()
+
+
+@pytest.mark.parametrize("name", SHIPPED)
+def test_every_shipped_manifest_parses_with_the_real_parser(name: str) -> None:
+    """A manifest that ships but does not parse is a deployment that fails on boot.
+
+    Listing a directory proves the layout; only parsing proves an operator could
+    actually mount it.
+    """
+    outcome = _parse(name)
+    assert is_ok(outcome), f"{name}/model.yaml failed to parse: {outcome}"
+    assert unwrap(outcome).metadata.name == name
 
 
 @pytest.mark.parametrize("name", [GENIUS, PROBE, EMBED, RERANK])

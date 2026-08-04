@@ -1,6 +1,9 @@
 /**
  * Local retrieval runtime (§9) — plan → wakati → BM25 + dense → RRF.
  * Rerank/verify are Spark stages; offline/local path returns fusion order.
+ *
+ * Live dense vectors: pass `embedFn` (e.g. stage4 sparkEmbed) with dim=1024.
+ * Hermetic Stage 5 gate keeps hashEmbed(dim=64).
  */
 import { openPlain } from "../../stage1/src/stores.js";
 import { DenseIndex, hashEmbed } from "./dense.js";
@@ -28,11 +31,19 @@ export function ensureRetrievalSchema(indexDb) {
       char_start INTEGER, char_end INTEGER,
       page_start INTEGER, page_end INTEGER,
       embed_state TEXT NOT NULL DEFAULT 'pending',
-      project_id TEXT
+      project_id TEXT,
+      bbox_json TEXT
     );
     CREATE INDEX IF NOT EXISTS idx_chunks_doc ON chunks(doc_id, chunk_index);
   `);
-  // FTS5 external content
+  const after = indexDb.prepare(`PRAGMA table_info(chunks)`).all().map((c) => c.name);
+  if (!after.includes("bbox_json")) {
+    try {
+      indexDb.exec(`ALTER TABLE chunks ADD COLUMN bbox_json TEXT`);
+    } catch {
+      /* ignore */
+    }
+  }
   const fts = indexDb
     .prepare(`SELECT name FROM sqlite_master WHERE type='table' AND name='chunks_fts'`)
     .get();
@@ -60,13 +71,31 @@ export function planQuery(query) {
 }
 
 export class RetrievalRuntime {
-  constructor({ indexPath, vectorsDir, dim = 64, tokenizer = null }) {
+  /**
+   * @param {object} opts
+   * @param {string} opts.indexPath
+   * @param {string} opts.vectorsDir
+   * @param {number} [opts.dim=64] hermetic default; use 1024 with Spark embedFn
+   * @param {Function} [opts.embedFn] async (texts) => Float32Array[] | {vectors, backend}
+   * @param {Function} [opts.rerankFn] async (query, passages) => {results, backend}
+   */
+  constructor({
+    indexPath,
+    vectorsDir,
+    dim = 64,
+    tokenizer = null,
+    embedFn = null,
+    rerankFn = null,
+  }) {
     this.indexPath = indexPath;
     this.vectorsDir = vectorsDir;
     this.dim = dim;
     this.tokenizer = tokenizer || new SudachiTokenizer();
+    this.embedFn = embedFn;
+    this.rerankFn = rerankFn;
     this.dense = new DenseIndex({ dir: vectorsDir, dim, binaryThreshold: 200_000 });
     this._db = null;
+    this.lastEmbedBackend = embedFn ? "spark_or_custom" : "hashEmbed_hermetic";
   }
 
   db() {
@@ -77,6 +106,19 @@ export class RetrievalRuntime {
     return this._db;
   }
 
+  async #embedTexts(texts) {
+    if (this.embedFn) {
+      const out = await this.embedFn(texts);
+      const vecs = out?.vectors || out;
+      this.lastEmbedBackend = out?.backend || "custom_embedFn";
+      return Array.from(vecs).map((v) =>
+        v instanceof Float32Array ? v : Float32Array.from(v)
+      );
+    }
+    this.lastEmbedBackend = "hashEmbed_hermetic";
+    return texts.map((t) => hashEmbed(t, this.dim));
+  }
+
   async indexChunk({
     chunkId,
     docId,
@@ -84,14 +126,16 @@ export class RetrievalRuntime {
     content,
     projectId = null,
     page = null,
+    bbox = null,
+    vector = null,
   }) {
     const db = this.db();
     const wakati = await this.tokenizer.wakati(content);
     const info = db
       .prepare(
         `INSERT INTO chunks(chunk_id, doc_id, doc_version, chunk_index, content, primary_content,
-          wakati, page_start, page_end, embed_state, project_id)
-         VALUES (?, ?, 1, ?, ?, ?, ?, ?, ?, 'embedded', ?)`
+          wakati, page_start, page_end, embed_state, project_id, bbox_json)
+         VALUES (?, ?, 1, ?, ?, ?, ?, ?, ?, 'embedded', ?, ?)`
       )
       .run(
         chunkId,
@@ -102,18 +146,17 @@ export class RetrievalRuntime {
         wakati,
         page,
         page,
-        projectId
+        projectId,
+        bbox ? JSON.stringify(bbox) : null
       );
     const rowid = Number(info.lastInsertRowid);
-    db.prepare(
-      `INSERT INTO chunks_fts(rowid, wakati) VALUES (?, ?)`
-    ).run(rowid, wakati);
-    const vec = hashEmbed(wakati, this.dim);
+    db.prepare(`INSERT INTO chunks_fts(rowid, wakati) VALUES (?, ?)`).run(rowid, wakati);
+    const vec = vector || (await this.#embedTexts([wakati]))[0];
+    if (vec.length !== this.dim) {
+      throw new Error(`embed dim mismatch: got ${vec.length} expected ${this.dim}`);
+    }
     const denseRow = this.dense.append(vec);
-    // Keep dense rowid aligned with sqlite rowid when possible (1-based sqlite vs 0-based dense)
-    // We store mapping: sqlite rowid -> dense index. For Stage 5, append order matches insert order
-    // if we never delete — dense row index = rowid - 1 when rowids are contiguous from 1.
-    return { rowid, denseRow, wakati };
+    return { rowid, denseRow, wakati, dim: this.dim, backend: this.lastEmbedBackend };
   }
 
   finalizeIndex() {
@@ -122,7 +165,6 @@ export class RetrievalRuntime {
 
   bm25(wakatiQuery, { topK = 40, projectId = null } = {}) {
     const db = this.db();
-    // Escape FTS5 special chars lightly
     const q = wakatiQuery
       .split(/\s+/)
       .filter(Boolean)
@@ -143,7 +185,6 @@ export class RetrievalRuntime {
     }
     sql += ` ORDER BY score LIMIT ?`;
     params.push(topK);
-    // bm25() in FTS5: lower is better — convert to rank
     const rows = db.prepare(sql).all(...params);
     return rows.map((r, i) => ({
       id: r.chunk_id,
@@ -155,13 +196,14 @@ export class RetrievalRuntime {
     }));
   }
 
-  denseSearch(wakatiQuery, { topK = 40, allowRowids = null } = {}) {
-    const qv = hashEmbed(wakatiQuery, this.dim);
+  denseSearch(wakatiQuery, { topK = 40, allowRowids = null, queryVector = null } = {}) {
+    const qv = queryVector || hashEmbed(wakatiQuery, this.dim);
     const hits = this.dense.search(qv, { topK, allowRowids });
     const db = this.db();
     return hits.map((h, i) => {
-      // sqlite rowid = dense index + 1 if contiguous inserts from empty
-      const row = db.prepare(`SELECT chunk_id, doc_id, content FROM chunks WHERE rowid = ?`).get(h.rowid + 1);
+      const row = db
+        .prepare(`SELECT chunk_id, doc_id, content FROM chunks WHERE rowid = ?`)
+        .get(h.rowid + 1);
       return {
         id: row?.chunk_id || `row-${h.rowid}`,
         rowid: h.rowid + 1,
@@ -173,7 +215,7 @@ export class RetrievalRuntime {
     });
   }
 
-  async retrieve(query, { topK = 12, offline = false, quality = true } = {}) {
+  async retrieve(query, { topK = 12, offline = false, quality = true, rerank = false } = {}) {
     const t0 = performance.now();
     const plan = planQuery(query);
     const wakatiQ = await this.tokenizer.wakati(plan.text);
@@ -187,9 +229,12 @@ export class RetrievalRuntime {
 
     let denseHits = [];
     let denseMs = 0;
+    let queryVector = null;
     if (!offline || this.dense.rows > 0) {
       const d0 = performance.now();
-      // Pre-filter allowlist from project if set
+      if (!offline && this.embedFn) {
+        queryVector = (await this.#embedTexts([wakatiQ]))[0];
+      }
       let allow = null;
       if (plan.filters.project) {
         allow = this.db()
@@ -197,21 +242,38 @@ export class RetrievalRuntime {
           .all(plan.filters.project)
           .map((x) => x.r);
       }
-      denseHits = this.denseSearch(wakatiQ, { topK: plan.k, allowRowids: allow });
+      denseHits = this.denseSearch(wakatiQ, {
+        topK: plan.k,
+        allowRowids: allow,
+        queryVector,
+      });
       denseMs = performance.now() - d0;
     }
     const fused = rrfFuse(
       denseHits.map((h) => ({ id: h.id, rank: h.rank })),
       bm25Hits.map((h) => ({ id: h.id, rank: h.rank }))
-    ).slice(0, topK);
+    ).slice(0, Math.max(topK, rerank ? 40 : topK));
 
-    const byId = new Map(
-      [...bm25Hits, ...denseHits].map((h) => [h.id, h])
-    );
+    const byId = new Map([...bm25Hits, ...denseHits].map((h) => [h.id, h]));
     let results = fused.map((f) => ({
       ...f,
       ...(byId.get(f.id) || {}),
     }));
+
+    let rerankMeta = null;
+    if (rerank && this.rerankFn && !offline && results.length) {
+      const passages = results.map((r) => r.content || "");
+      const rr = await this.rerankFn(plan.text, passages);
+      rerankMeta = { backend: rr.backend || "spark-rerank", stub: !!rr.stub };
+      const order = (rr.results || [])
+        .slice()
+        .sort((a, b) => (b.score ?? 0) - (a.score ?? 0))
+        .map((r) => r.index);
+      if (order.length) {
+        results = order.map((i, rank) => ({ ...results[i], rank })).filter(Boolean);
+      }
+    }
+    results = results.slice(0, topK);
 
     let qualityOut = null;
     if (quality) {
@@ -236,10 +298,11 @@ export class RetrievalRuntime {
         total_local_ms: performance.now() - t0,
       },
       degraded: offline ? "bm25_or_cached_dense" : null,
+      embed_backend: this.lastEmbedBackend,
+      rerank: rerankMeta,
     };
   }
 
-  /** Validate model answer citations against evidence snapshots (TRUST desktop half). */
   validateAnswerCitations(answerText, evidence) {
     return validateCitations(answerText, evidence || []);
   }

@@ -2,6 +2,7 @@
  * MCP registry + grants + approved description pins (§14.1 / §14.4).
  */
 import { SERVER_IDS } from "./servers.js";
+import { REMOTE_SERVER_IDS } from "./remoteServers.js";
 import { hashToolCatalog } from "./pin.js";
 
 export function ensureMcpSchema(catalog) {
@@ -39,7 +40,7 @@ export class McpRegistry {
   }
 
   listServerIds() {
-    return SERVER_IDS.slice();
+    return [...SERVER_IDS, ...REMOTE_SERVER_IDS.filter((id) => !!this.servers[id])];
   }
 
   getServer(id) {
@@ -103,7 +104,13 @@ export class McpRegistry {
 
   grantsMap() {
     const out = {};
-    for (const id of SERVER_IDS) {
+    for (const id of this.listServerIds()) {
+      const g = this.getGrant(id);
+      if (g) out[id] = g;
+    }
+    // Also include any approved remote/local ids present in this.servers
+    for (const id of Object.keys(this.servers || {})) {
+      if (out[id]) continue;
       const g = this.getGrant(id);
       if (g) out[id] = g;
     }

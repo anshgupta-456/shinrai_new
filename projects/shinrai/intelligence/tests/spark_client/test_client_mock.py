@@ -54,6 +54,42 @@ def _sse_resp(sse: str) -> MagicMock:
     return mock
 
 
+def test_generate_sums_per_chunk_tokens() -> None:
+    """Spark's GenerateChunkSSE.tokens is per-chunk, not cumulative.
+
+    Overwriting it reported only the final chunk's count, under-counting
+    sil_tokens_out_total for every streamed generation.
+    """
+    client = SparkClient(base_url="http://127.0.0.1:9")
+    sse = (
+        'data: {"request_id":"r1","sequence":0,"text":"aa","tokens":8}\n\n'
+        'data: {"sequence":1,"text":"bb","tokens":8}\n\n'
+        'data: {"sequence":2,"text":"cc","tokens":3,"finish_reason":"stop"}\n'
+    )
+    with patch("urllib.request.urlopen", return_value=_sse_resp(sse)):
+        out = client.generate("p", SparkRequestMeta(alias="genius", idempotency_key="g2"))
+    assert out.text == "aabbcc"
+    assert out.tokens == 19
+
+
+def test_generate_streams_deltas_incrementally() -> None:
+    client = SparkClient(base_url="http://127.0.0.1:9")
+    sse = (
+        'data: {"request_id":"r1","text":"hel"}\n\n'
+        'data: {"text":"lo"}\n\n'
+        "data: [DONE]\n"
+    )
+    seen: list[str] = []
+    with patch("urllib.request.urlopen", return_value=_sse_resp(sse)):
+        out = client.generate(
+            "p",
+            SparkRequestMeta(alias="genius", idempotency_key="g3"),
+            on_delta=seen.append,
+        )
+    assert seen == ["hel", "lo"], "deltas must surface as they arrive"
+    assert out.text == "hello"
+
+
 def test_generate_aggregates_sse() -> None:
     client = SparkClient(base_url="http://127.0.0.1:9")
     # Spark GenerateChunkSSE uses `text`, not OpenAI `delta`.

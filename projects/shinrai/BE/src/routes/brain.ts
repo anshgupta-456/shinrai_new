@@ -4,10 +4,16 @@
  *
  * Thin authed seam over the loopback brain: tenant/product come from the
  * verified principal — NEVER the body. Honest-503 when grounding is off.
+ * When SHINRAI_LOCAL_FIRST=1, search hits the laptop workspace index instead.
  */
 import { Router } from "express";
 import { productOf, requireAuth, tenantOf } from "../middleware/auth.ts";
 import { brainBaseUrl, listMemory, searchRaw } from "../lib/gbrainClient.ts";
+import {
+    isLocalFirst,
+    LocalFirstConfigError,
+    localSearch,
+} from "../lib/localFirst/index.ts";
 
 const MAX_QUERY_CHARS = 2000;
 
@@ -18,13 +24,31 @@ export function brainRouter(): Router {
         const product = productOf(req, res);
         if (product === null) return;
         res.setHeader("Cache-Control", "no-store");
-        if (brainBaseUrl(product) === null) {
-            res.status(503).json({ error: "brain_unavailable" });
-            return;
-        }
         const query = (req.body ?? {})["query"];
         if (typeof query !== "string" || query.trim().length === 0 || query.length > MAX_QUERY_CHARS) {
             res.status(400).json({ error: "bad_request", message: "query required (≤2000 chars)" });
+            return;
+        }
+
+        if (isLocalFirst()) {
+            try {
+                const body = await localSearch(tenantOf(res), product, query);
+                res.json(body);
+                return;
+            } catch (err) {
+                if (err instanceof LocalFirstConfigError) {
+                    res.status(503).json({ error: "local_first_misconfigured", message: err.message });
+                    return;
+                }
+                // eslint-disable-next-line no-console
+                console.error("[brain-proxy] local-first search failed:", err);
+                res.status(502).json({ error: "local_first_search_failed" });
+                return;
+            }
+        }
+
+        if (brainBaseUrl(product) === null) {
+            res.status(503).json({ error: "brain_unavailable" });
             return;
         }
         const out = await searchRaw(tenantOf(res), product, query);

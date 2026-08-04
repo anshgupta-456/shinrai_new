@@ -14,8 +14,8 @@ function resolveApiBase(): string {
     if (typeof window !== "undefined") {
         const h = window.location.hostname;
         if (h === "localhost" || h === "127.0.0.1") {
-            // Match next.config `CORE_API_PROXY_TARGET` default (local BE).
-            return "http://127.0.0.1:3051";
+            // Match next.config `CORE_API_PROXY_TARGET` default (product plane :3001).
+            return "http://127.0.0.1:3001";
         }
     }
     return "https://shinrai-api.shristyverse.com";

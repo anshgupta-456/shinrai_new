@@ -60,7 +60,7 @@ graph TD
   end
   FE --> FE_app
   P -->|"prd mismatch → /auth/switch-product"| BE
-  FE -->|"rewrite /agent/* + /health →<br/>CORE_API_PROXY_TARGET (default 127.0.0.1:3051)"| BE["core-be :3051 dev / :3001 compose"]
+  FE -->|"rewrite /agent/* + /health →<br/>CORE_API_PROXY_TARGET (default 127.0.0.1:3001)"| BE["core-be :3001"]
   FE -->|"factory + long uploads:<br/>direct agentApiBase(), no rewrite"| BE
   CC["src/lib/coreClient.ts (~1697 lines)<br/>Bearer JWT + x-shinrai-product"] --> BE
   CTX["app-context.tsx<br/>session: sessionStorage · prefs: localStorage"] --> CC
@@ -221,7 +221,7 @@ Sample corpus: `public/factory/ai-test-manifest.json` — 69 real-JA-filename dr
 ### Backend client (`src/lib/coreClient.ts`)
 
 - ~1697 lines; the single API seam. Base resolution: prod `https://shinrai-api.shristyverse.com`;
-  on localhost `http://localhost:3001` (auth) / `:3051` (proxy); otherwise
+  on localhost `http://127.0.0.1:3001`; otherwise
   `NEXT_PUBLIC_SHINRAI_API_BASE`. `agentApiBase()` bypasses the Next rewrite for long uploads;
   **factory routes always hit core-be directly** (long renders).
 - `apiFetch` adds `Authorization: Bearer <jwt>` + `x-shinrai-product: <product>` and performs a
@@ -260,7 +260,7 @@ Port **3137** (`next dev -p 3137` / `next start -p 3137`; `output: "standalone"`
 | Env var | Scope | Meaning |
 |---|---|---|
 | `NEXT_PUBLIC_SHINRAI_API_BASE` | client | API origin override |
-| `CORE_API_PROXY_TARGET` | server | rewrite target for `/agent/*` + `/health` (default `http://127.0.0.1:3051`) |
+| `CORE_API_PROXY_TARGET` | server | rewrite target for `/agent/*` + `/health` (default `http://127.0.0.1:3001`) |
 | `NEXT_PUBLIC_SHINRAI_DEV_LOGIN` | client | show dev login panel on `/login` |
 | `SHINRAI_ALLOW_DEV_LOGIN` | server | enable the `/api/dev-login` route |
 | `SUPABASE_JWT_SECRET` | server | dev-login JWT signing (shared with BE) |

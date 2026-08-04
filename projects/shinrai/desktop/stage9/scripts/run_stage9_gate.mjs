@@ -10,6 +10,8 @@ import { createWorkspace, openWorkspace } from "../../stage1/src/workspace.js";
 import { McpBroker, makeIdemKey } from "../src/broker.js";
 import { McpRegistry } from "../src/registry.js";
 import { SERVER_IDS, createLocalServers } from "../src/servers.js";
+import { REMOTE_SERVER_IDS, createSparkRemoteServers } from "../src/remoteServers.js";
+import { topologySnapshot, assertLocalPlaneClean, PRODUCT_OCR_HOST_DEFAULT } from "../src/inferenceTopology.js";
 import { McpSession } from "../src/session.js";
 import { RESULT_CAP_BYTES, TRUNCATION_MARKER } from "../src/sizeCap.js";
 import { hashToolCatalog } from "../src/pin.js";
@@ -55,14 +57,41 @@ try {
   const created = createWorkspace({ name: "Stage9 MCP", product: "corporate" });
   const ws = openWorkspace(created.id);
 
-  const { servers, state } = createLocalServers({
+  const { servers: localServers, state } = createLocalServers({
     workspaceId: ws.id,
     catalog: ws.catalog,
     roots: [allowedDir],
     repos: [allowedDir],
   });
+  // GPU OS §9 remote plane — hermetic mock (no live Spark required for this gate).
+  const { servers: remoteServers } = createSparkRemoteServers({ mock: true });
+  const servers = { ...localServers, ...remoteServers };
+  const ALL_IDS = [...SERVER_IDS, ...REMOTE_SERVER_IDS];
 
-  check("eight_servers_registered", SERVER_IDS.length === 8 && SERVER_IDS.every((id) => !!servers[id]));
+  check("eight_servers_registered", SERVER_IDS.length === 8 && SERVER_IDS.every((id) => !!localServers[id]));
+  check(
+    "remote_spark_servers_registered",
+    REMOTE_SERVER_IDS.length === 7 && REMOTE_SERVER_IDS.every((id) => servers[id]?.plane === "remote")
+  );
+  check(
+    "local_servers_marked_local",
+    SERVER_IDS.every((id) => localServers[id]?.plane === "local")
+  );
+
+  const topo = topologySnapshot();
+  check("topology_local_plane_clean", assertLocalPlaneClean().ok);
+  check(
+    "product_ocr_host_default_9011",
+    PRODUCT_OCR_HOST_DEFAULT === "http://127.0.0.1:9011/v1/parse"
+  );
+  check(
+    "topology_b1_max_llm_one",
+    topo.server_max_llm_residents === 1 || topo.server_topology_path === null
+  );
+  check(
+    "topology_product_ocr_not_spark_v1",
+    !topo.product_ocr_not_spark_v1 || String(topo.product_ocr_not_spark_v1).includes("/v1/ocr")
+  );
 
   const registry = new McpRegistry({
     catalog: ws.catalog,
@@ -70,8 +99,8 @@ try {
     workspaceId: ws.id,
   });
 
-  // Approve all eight with pins
-  for (const id of SERVER_IDS) {
+  // Approve local eight + remote two with pins
+  for (const id of ALL_IDS) {
     const roots = id === "filesystem" ? [allowedDir] : [];
     const repos = id === "git" ? [allowedDir] : [];
     registry.approve(id, { roots, repos, enabled: true });
@@ -85,8 +114,8 @@ try {
   const session = new McpSession({ workspaceId: ws.id, registry });
   const broker = new McpBroker({ registry, session, workspaceId: ws.id });
 
-  // Handshake all eight
-  for (const id of SERVER_IDS) {
+  // Handshake all local + remote
+  for (const id of ALL_IDS) {
     const hs = session.handshake(id);
     check(`handshake_pin_ok_${id}`, hs.pin_ok && hs.granted);
   }
@@ -247,7 +276,104 @@ try {
     makeIdemKey({ workflowId: "wf-idem", stepId: "t1", tool: "search", args: idemArgs }).length === 64
   );
 
-  // Session dies with workspace
+  // Broker sole path — servers exposed only via broker (no agent export)
+  check("broker_sole_path", typeof broker.dispatch === "function" && broker._directBlocked === true);
+
+  // Local plane does not require Spark (GPU OS §9 local vs remote split)
+  check("local_plane_no_spark_required", !process.env.SHINRAI_SPARK_MCP_URL);
+
+  // Remote plane: embed/rerank via broker (mock) — payload only; must run while session alive
+  const emb = broker.dispatch({
+    serverId: "spark-embed",
+    tool: "embed_text",
+    args: { text: "platform mcp probe" },
+    workflowId: "wf-remote",
+    stepId: "embed1",
+  });
+  check(
+    "remote_embed_via_broker",
+    emb.ok && emb.trust === "UNTRUSTED" && emb.fence.includes("<UNTRUSTED_MCP>")
+  );
+
+  const rr = broker.dispatch({
+    serverId: "spark-rerank",
+    tool: "rerank_passages",
+    args: { query: "revenue", passages: ["quarterly revenue", "weather"] },
+    workflowId: "wf-remote",
+    stepId: "rerank1",
+  });
+  check("remote_rerank_via_broker", rr.ok && rr.trust === "UNTRUSTED");
+
+  const docp = broker.dispatch({
+    serverId: "spark-doc-parse",
+    tool: "parse_document_bytes",
+    args: { bytes_b64: "b2s=", filename: "note.txt" },
+    workflowId: "wf-remote",
+    stepId: "ocr1",
+  });
+  check(
+    "remote_doc_parse_product_ocr",
+    docp.ok && docp.content.includes("not_spark_ocr")
+  );
+
+  const vis = broker.dispatch({
+    serverId: "spark-vision",
+    tool: "caption_image",
+    args: { prompt: "what is this", image_b64: "AAAA" },
+    workflowId: "wf-remote",
+    stepId: "vis1",
+  });
+  check("remote_vision_via_broker", vis.ok && vis.trust === "UNTRUSTED");
+
+  const asr = broker.dispatch({
+    serverId: "spark-transcribe",
+    tool: "transcribe_audio",
+    args: { audio_b64: "AAAA" },
+    workflowId: "wf-remote",
+    stepId: "asr1",
+  });
+  check("remote_transcribe_via_broker", asr.ok && asr.trust === "UNTRUSTED");
+
+  const denyPath = broker.dispatch({
+    serverId: "spark-embed",
+    tool: "embed_text",
+    args: { text: "x", path: "C:\\Users\\secret\\doc.txt" },
+    workflowId: "wf-remote",
+    stepId: "badpath",
+  });
+  check(
+    "remote_rejects_path_payload",
+    !denyPath.ok && denyPath.reason === "remote_path_forbidden"
+  );
+
+  const denyEgress = broker.dispatch({
+    serverId: "spark-embed",
+    tool: "embed_text",
+    args: { text: "ok" },
+    egressOk: false,
+    workflowId: "wf-remote",
+    stepId: "egress",
+  });
+  check("remote_requires_egress_grant", !denyEgress.ok && denyEgress.reason === "egress_denied");
+
+  // Product OCR path must never be Spark /v1/ocr (P5-C4)
+  const badOcr = createSparkRemoteServers({
+    mock: false,
+    productOcrUrl: "http://127.0.0.1:8900/v1/ocr",
+    sparkBaseUrl: "http://127.0.0.1:8900",
+  });
+  let ocrReject = false;
+  try {
+    await badOcr.servers["spark-doc-parse"].invokeAsync("parse_document_bytes", {
+      bytes_b64: Buffer.from("x").toString("base64"),
+      filename: "x.txt",
+    });
+  } catch (err) {
+    ocrReject = /must_not_be_spark_v1_ocr|product_ocr/.test(String(err?.message || err));
+  }
+  check("doc_parse_rejects_spark_v1_ocr_url", ocrReject);
+
+  // Session dies with workspace (after remote plane proofs)
   session.close();
   const dead = broker.dispatch({
     serverId: "workspace",
@@ -255,12 +381,6 @@ try {
     args: {},
   });
   check("session_dies_with_workspace", !dead.ok && dead.reason === "session_dead");
-
-  // Broker sole path — servers exposed only via broker (no agent export)
-  check("broker_sole_path", typeof broker.dispatch === "function" && broker._directBlocked === true);
-
-  // No Spark required
-  check("no_spark_required", !process.env.SHINRAI_SPARK_MCP_URL);
 
   // Audit rows exist
   const audits = ws.catalog.prepare(`SELECT COUNT(*) AS n FROM mcp_audit`).get().n;
@@ -273,6 +393,7 @@ try {
   report.metrics.pass_count = report.checks.filter((c) => c.ok).length;
   report.metrics.result_cap_bytes = RESULT_CAP_BYTES;
   report.metrics.server_ids = SERVER_IDS;
+  report.metrics.remote_server_ids = REMOTE_SERVER_IDS;
 
   const out = path.join(
     resultsDir,

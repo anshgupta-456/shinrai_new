@@ -11,7 +11,7 @@ from scripts.ci_phase5_live_smoke import _looks_like_null_probe
 
 
 def test_hermetic_exit_gate_passes_with_deferred_c1() -> None:
-    report = run_phase5_exit_gate(require_live=False)
+    report = run_phase5_exit_gate(require_live=False, check_tree=False)
     assert report["ok"] is True
     by_id = {r["id"]: r for r in report["disposition"]}
     assert by_id["P5-C1"]["status"] == "deferred"
@@ -25,7 +25,7 @@ def test_hermetic_exit_gate_passes_with_deferred_c1() -> None:
 
 
 def test_require_live_fails_without_evidence() -> None:
-    report = run_phase5_exit_gate(require_live=True)
+    report = run_phase5_exit_gate(require_live=True, check_tree=False)
     assert report["ok"] is False
 
 
@@ -47,7 +47,7 @@ def test_require_live_passes_with_c1_c2_when_ocr_optional(
     path = tmp_path / "p5-live.json"
     path.write_text(json.dumps(evidence), encoding="utf-8")
     monkeypatch.setenv("SIL_PHASE5_LIVE_EVIDENCE_PATH", str(path))
-    report = run_phase5_exit_gate(require_live=True)
+    report = run_phase5_exit_gate(require_live=True, check_tree=False)
     assert report["ok"] is True
     assert report["require_live_ids"] == ["P5-C1", "P5-C2"]
     by_id = {r["id"]: r for r in report["disposition"]}
@@ -71,7 +71,7 @@ def test_require_live_requires_c3_when_ocr_url_set(
     path = tmp_path / "p5-live.json"
     path.write_text(json.dumps(evidence), encoding="utf-8")
     monkeypatch.setenv("SIL_PHASE5_LIVE_EVIDENCE_PATH", str(path))
-    report = run_phase5_exit_gate(require_live=True)
+    report = run_phase5_exit_gate(require_live=True, check_tree=False)
     assert report["ok"] is False
     assert "P5-C3" in report["require_live_ids"]
 
@@ -102,7 +102,7 @@ def test_require_live_passes_when_c3_green(
     path = tmp_path / "p5-live-c3.json"
     path.write_text(json.dumps(evidence), encoding="utf-8")
     monkeypatch.setenv("SIL_PHASE5_LIVE_EVIDENCE_PATH", str(path))
-    report = run_phase5_exit_gate(require_live=True)
+    report = run_phase5_exit_gate(require_live=True, check_tree=False)
     assert report["ok"] is True
     assert "P5-C3" in report["require_live_ids"]
     by_id = {r["id"]: r for r in report["disposition"]}
@@ -156,7 +156,7 @@ def test_transport_error_is_not_labeled_null_probe() -> None:
 
 
 def test_exit_gate_json_shape() -> None:
-    report = run_phase5_exit_gate(require_live=False)
+    report = run_phase5_exit_gate(require_live=False, check_tree=False)
     raw = json.dumps(report)
     assert "disposition" in raw
     assert "P5-C1" in raw

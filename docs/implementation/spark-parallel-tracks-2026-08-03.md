@@ -11,7 +11,9 @@ Phase 6 desktop Stages **0–12** are complete ([exit ARB](../architecture/sil-p
 
 | Track | Status | Next concrete step | Evidence / authority |
 |---|---|---|---|
-| **Platform live cutover** | 🟡 Hermetic green (JWT map + `/agent/spark/binding`); GBrain spark embed ready; live blocked | WS: Spark up → live smoke → `SHINRAI_EMBED_BACKEND=spark` → live binding proof → E2E | [platform-integration-progress](platform-integration-progress.md) D/I |
+| **Platform live cutover** | ✅ H200 B1 restore 2026-08-03 | Optional: Core authed `/agent/spark/binding`; product E2E ingest | [platform-integration-progress](platform-integration-progress.md) D ✅ · `ops/h200-spark-b1-bringup.sh` |
+| **MCP three-plane** | ✅ Stage 9 gate 53/53 | Optional live invoke vs H200 + Unlimited-OCR URL | [inference-topology-server-local](inference-topology-server-local.md) · `desktop/stage9` |
+| **Local↔server ingest slice** | ✅ hermetic + **live** Unlimited-OCR + Spark · Paddle `:8829` | Optional: wire ingest sidecar `:8209` → paddle on H200 | [evidence](evidence/local-first-live-h200-2026-08-04.json) |
 | **Platform OCR policy** | ✅ Policy held | Keep Unlimited-OCR product path; Spark OCR optional only | P5-C4 · OCR recommendation |
 | **B9 Spark-host privacy** | 🟡 Code+preflight shipped; live prove open | Run `ops/spark-b9-host-preflight.sh` on appliance; Spark `ZeroPersistenceAuditor` already fail-closes | Phase 6 exit ARB §2 · hostguard |
 | **DT-2 vector CoW** | ✅ CoW + arbiter + utilityProcess | Full Electron shell product UI still later | Stage 5 gate · `gate:electron-compact` |

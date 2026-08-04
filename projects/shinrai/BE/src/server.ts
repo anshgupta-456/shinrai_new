@@ -2,10 +2,10 @@
  * server.ts — the BE bootstrap (listen).
  * Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
  *
- * Reads PORT from env (default 3051). Fail-closed: if SUPABASE_JWT_SECRET is
- * unset we still boot (so /health works for a probe) but every authed route
- * will 401 — the secret is validated lazily per request, never silently
- * defaulted.
+ * Reads PORT from env (default 3001 — product plane / brief §2). Fail-closed:
+ * if SUPABASE_JWT_SECRET is unset we still boot (so /health works for a probe)
+ * but every authed route will 401 — the secret is validated lazily per request,
+ * never silently defaulted.
  */
 import { readFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
@@ -39,7 +39,7 @@ function loadLocalEnv(): void {
 
 loadLocalEnv();
 
-const PORT = Number(process.env.PORT) || 3051;
+const PORT = Number(process.env.PORT) || 3001;
 
 // Moat verifier self-test BEFORE listen — a broken verifier must crash the
 // boot, not come up healthy. Unset secret = warn; approve paths fail closed.

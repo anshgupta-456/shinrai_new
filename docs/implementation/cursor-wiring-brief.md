@@ -1,0 +1,143 @@
+---
+title: SHINRAI — architecture + wiring brief
+description: Binding port map, server/local split, invariants, traps, and gates for wiring work.
+date: 2026-08-04
+---
+
+# SHINRAI — architecture + wiring brief
+
+You are working in the SHINRAI monorepo. Wire the planes together exactly as the architecture
+docs specify, not as the current code happens to behave. Where code and doc disagree, the doc
+wins unless the doc is stale — and if it is stale, say so explicitly rather than silently
+following code.
+
+## 0. Read these first, in this order (authority order — lower never overrides higher)
+
+1. `docs/architecture/spark-stateless-compute.md` — the local-first law. §1 executive answer, §2 target topology, §3 the six blockers.
+2. `docs/architecture/desktop-runtime.md` — ownership tables; §29 build sequence.
+3. `docs/implementation/spark-phase4-inference-orchestration-design.md` — SIL design of record.
+4. `docs/implementation/spark-phase5-design.md` — desktop-owns-state; §4 authority order, §6 ownership matrix, §7 strangler fence.
+5. `docs/architecture/sil-phase5-exit-arb-2026-08-02.md` and `docs/architecture/sil-phase6-exit-arb-2026-08-03.md` — signed decisions + binding conditions.
+6. `projects/spark/config/inference-topology.json` — the current server/local topology contract.
+7. `docs/implementation/spark-future-roadmap-2026-08-02.md` — what is deferred and why.
+
+Also read, for state: `STATUS.md`, `AGENTS.md` §0, and `docs/architecture/spark-foundation-status-checklist-2026-08-02.md`.
+
+## 2. Complete port map
+
+### Product plane — `deploy/product/docker-compose.yml` (published to `127.0.0.1`)
+
+| Port | Container | Service |
+|---|---|---|
+| 3001 | shinrai-core-be | Core backend API |
+| 3137 | shinrai-core-fe | Next.js frontend |
+| 8210 | shinrai-gbrain | GBrain (corporate + education) |
+| 8212 → 8210 | shinrai-gbrain-factory | GBrain, Factory plane |
+| 8420 | shinrai-factory | Factory CAD sidecar |
+| 8421 | shinrai-factory-render | Factory render worker |
+| 8422 | shinrai-factory-compile | Factory compile worker |
+| 9011 → 9010 | shinrai-unlimited-ocr | Product OCR (`POST /v1/parse`, multipart `file`) |
+
+Internal-only (service name on `shinrai-net`): `ingest:8209` (`SHINRAI_INGEST_URL`, `FACTORY_INGEST_URL`).
+
+### Legacy GPU/model plane — `deploy/llm-stack/`
+
+| Port | Container | Model |
+|---|---|---|
+| 8003 → 8080 | llm-genius | Gemma 4 26B-A4B QAT + mmproj |
+| 8220 → 8080 | llm-embed | bge-m3 (1024-d) |
+| 8221 → 8080 | llm-rerank | bge-reranker-v2-m3 |
+| asr:8211 | internal | `SHINRAI_ASR_URL` inside the network |
+
+### Ops-launched (not compose)
+
+| Port | What |
+|---|---|
+| 8004 | Qwopus 4B fast lane |
+| 8005 | Retired manual 12B — escape hatch only, do not wire |
+| 8007 / 8008 | ERNIE / Genie VL (opt-in Factory ABC only) |
+| 8009 | Qwen3.5-9B vision |
+| 8700 | SIL sidecar (`SIL_BIND_PORT`, loopback) |
+| 8829 | PaddleOCR-jpn (not 8229) |
+
+### Hermes runtimes
+
+| Port | Runtime |
+|---|---|
+| 8801–8805 | corporate / education / fast / factory |
+
+Must bind `0.0.0.0` (`SHINRAI_RUNTIME_BIND_HOST`) so Docker core-be reaches them via `host.docker.internal`.
+
+### Spark inference server — `projects/spark/`
+
+| Port | Purpose |
+|---|---|
+| 8900 | gateway `/v1/generate|embed|rerank|ocr`, `/health*` |
+| 8901 | admin (loopback) |
+| 8902 | metrics |
+| 8903 | auditor |
+| 8080+ | child engines (loopback) |
+
+### Other
+
+| Port | What |
+|---|---|
+| 8230 → 8080 | SearXNG |
+| 7457 | Factory Open Design proxy (published) |
+| 7456 / 7460 / 7461 | Open Design / mail intake / auth gateway (internal) |
+| 3000 (3010 fallback) | Forgejo |
+
+**Legacy `:8090` AI gateway** — hangs on OpenAI `tool_calls`. Do not wire product traffic through it; use `:8003` / `:8004`.
+
+## 3. Server / local split
+
+See `spark-stateless-compute.md` §1–3. Server = stateless compute. Local = Core persistence, auth, moat, vaults, FE, Context Builder, Citation Generator, Markdown Renderer. Six blockers B1–B6 remain open on Core.
+
+## 4. Hard invariants
+
+HMAC byte-parity · frozen 10-member `ApprovalActionKind` · Edu⟂Corp · on-prem only · fail-closed · product OCR ≠ Spark OCR (P5-C4) · no free-form LLM DAGs (P5-C5) · Spark freeze · `max_llm_residents == 1` · mint-only.
+
+## 5. Known traps
+
+- **`:9010` is not ours on the WS host.** SHINRAI publishes **`:9011`→`:9010`**. Sibling Hamro Sarkaar owns WS `:9010`. Container DNS `shinrai-unlimited-ocr:9010` is correct. Bare H200 process bind may use host `:9010` — document the exception; do not copy onto WS.
+- **`projects/spark/config/inference-topology.json` host `default_url` is `:9011`** (container_url `:9010`). Do not copy H200 bare `:9010` onto a WS laptop.
+- **8829, not 8229** (Paddle vs embed).
+- Spark has **no reload-on-miss** — keep models `tier: pinned`, `idle_timeout_s: 0`.
+- Next.js rewrites baked at build (`CORE_API_PROXY_TARGET=http://core-be:3001`).
+- Long uploads bypass FE proxy via `NEXT_PUBLIC_SHINRAI_API_BASE` / `agentApiBase()`.
+- Stale socat on `172.17.0.1:8801–8805` → clear with `ops/ws-runtime-kill-socat.sh`.
+- Desktop Stage 5: dangling `stage0/.venv` — prefer `SHINRAI_SUDACHI_PYTHON` to a fresh venv.
+- Reuse desktop Stage 1/4/5 storage — do not reimplement inside Core BE.
+
+## 6. Gates
+
+```bash
+# SIL
+cd projects/shinrai/intelligence
+python -m pytest -q && python -m ruff check . && python -m mypy && lint-imports
+python scripts/ci_phase4_exit_gate.py
+python scripts/ci_phase5_exit_gate.py
+
+# Spark
+cd projects/spark
+python -m pytest tests/unit tests/architecture tests/contract tests/integration -q
+lint-imports
+
+# Core BE
+cd projects/shinrai/BE
+npm run typecheck && npm run test:unit
+
+# Moat
+cd projects/shinrai/moat/hmac
+node byte_parity_test.mjs
+node save_generator_byte_parity_test.mjs
+
+# Desktop
+cd projects/shinrai/desktop/stage<N> && node scripts/run_stage<N>_gate.mjs
+```
+
+Phase-4 gate checks Spark tree unmodified. If `spark_tree_clean=False`, report dirty files and stop — do not weaken the check.
+
+## 7. Rules of engagement
+
+No git operations from agents on this mission (founder commits). Never weaken a gate. Do not modify `projects/spark/` unless the task is explicitly Spark work. Do not touch frozen moat oracle source. Claim only what you ran. Surface doc conflicts rather than guessing.

@@ -216,7 +216,9 @@ def build_disposition(
     ]
 
 
-def run_phase5_exit_gate(*, require_live: bool = False) -> dict[str, Any]:
+def run_phase5_exit_gate(
+    *, require_live: bool = False, check_tree: bool = True
+) -> dict[str, Any]:
     # Phase-4 hermetic OCR case requires the stub path. A live SIL_PRODUCT_OCR_URL
     # must not poison P5-C4 while we still require C3 from live evidence.
     ocr_url = (os.environ.get("SIL_PRODUCT_OCR_URL") or "").strip()
@@ -226,8 +228,8 @@ def run_phase5_exit_gate(*, require_live: bool = False) -> dict[str, Any]:
     if ocr_fixture:
         del os.environ["SIL_PRODUCT_OCR_FIXTURE"]
     try:
-        phase4 = run_phase4_exit_gate(live=False)
-        spark_clean = assert_spark_tree_clean()
+        phase4 = run_phase4_exit_gate(live=False, check_tree=check_tree)
+        spark_clean = assert_spark_tree_clean(enabled=check_tree)
 
         with tempfile.TemporaryDirectory(prefix="sil-p5-exit-") as tmp:
             desktop = _check_desktop_slice(Path(tmp))

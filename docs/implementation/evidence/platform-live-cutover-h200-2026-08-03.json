@@ -1,0 +1,35 @@
+{
+  "gateway": "http://127.0.0.1:8900",
+  "generated_at": "2026-08-03T18:31:37Z",
+  "architecture": "B1-single-llm",
+  "bringup": "ops/h200-spark-b1-bringup.sh",
+  "notes": "gpurun -g 1; PATH+=~/ansh/llama.cpp/build/bin; max_llm_residents=1; pinned embed+rerank; alias genius only LLM",
+  "checks": [
+    {
+      "name": "health_ready",
+      "ok": true,
+      "detail": "status=ok"
+    },
+    {
+      "name": "live_embed",
+      "ok": true,
+      "detail": "http=200 dims=1024 n=1"
+    },
+    {
+      "name": "live_rerank",
+      "ok": true,
+      "detail": "http=200 results=2"
+    },
+    {
+      "name": "live_generate_genius",
+      "ok": true,
+      "detail": "text='-123\\n\\nOK-1'"
+    },
+    {
+      "name": "gbrain_spark_embed",
+      "ok": true,
+      "detail": "shape=1x1024"
+    }
+  ],
+  "ok": true
+}

@@ -220,6 +220,7 @@ nav:
           - implementation/platform-integration-cd-validation-report-2026-08-02.md
           - implementation/platform-integration-embed-adapter-decision.md
           - implementation/platform-integration-spark-ocr-recommendation.md
+          - implementation/inference-topology-server-local.md
           - implementation/spark-phase4-inference-orchestration-design.md
           - implementation/spark-phase4-implementation-spec.md
           - implementation/spark-phase4-progress.md

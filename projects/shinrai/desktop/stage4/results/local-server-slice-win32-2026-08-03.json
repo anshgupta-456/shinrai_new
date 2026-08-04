@@ -1,0 +1,100 @@
+{
+  "programme": "platform-local-server-slice",
+  "gate": "ingest_ocr_embed_local_store",
+  "os": "win32",
+  "generated_at": "2026-08-03T19:03:21.426Z",
+  "data_root": "D:\\Ansh Gupta\\downloads\\SHINRAI\\projects\\shinrai\\desktop\\stage4\\.tmp\\slice-gate-1785783801424",
+  "live_ocr": false,
+  "live_spark": false,
+  "checks": [
+    {
+      "name": "topology_b1_max_llm_one",
+      "ok": true,
+      "detail": "max=1"
+    },
+    {
+      "name": "topology_product_ocr_not_spark_v1",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "remote_mcp_includes_doc_parse",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "begin_local_blob",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "ingest_done",
+      "ok": true,
+      "detail": "{\"backend\":\"product_ocr_stub\",\"not_spark_ocr\":true,\"stub\":true}"
+    },
+    {
+      "name": "server_compute_flag",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "extract_not_spark_ocr",
+      "ok": true,
+      "detail": "backend=product_ocr_stub"
+    },
+    {
+      "name": "extract_never_spark_v1_ocr",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "chunks_written",
+      "ok": true,
+      "detail": "n=1"
+    },
+    {
+      "name": "vectors_dim_1024",
+      "ok": true,
+      "detail": "dim=1024"
+    },
+    {
+      "name": "vectors_file_local",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "local_blob_tree",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "offline_bm25_hits",
+      "ok": true,
+      "detail": "# Payment terms\n\n支払期限は毎月25日です。\nThe payme"
+    },
+    {
+      "name": "online_retrieve_ok",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "embed_backend_not_hash64",
+      "ok": true,
+      "detail": "embed_stub"
+    },
+    {
+      "name": "dense_rows_1024",
+      "ok": true,
+      "detail": ""
+    }
+  ],
+  "metrics": {
+    "check_count": 16,
+    "pass_count": 16,
+    "chunks": 1,
+    "vectors_dim": 1024,
+    "extract_backend": "product_ocr_stub",
+    "embed_backend": "embed_stub"
+  },
+  "ok": true
+}

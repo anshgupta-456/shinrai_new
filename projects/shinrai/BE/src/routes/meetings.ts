@@ -29,7 +29,8 @@ const BRAIN_TIMEOUT_MS = 120_000;
 const MAX_META_SEGMENTS = 800;
 
 function asrUrl(): string {
-    return (process.env.SHINRAI_ASR_URL || "http://asr:8211").replace(/\/+$/, "");
+    // Host-side default (:8211). Compose overrides to http://asr:8211 on shinrai-net.
+    return (process.env.SHINRAI_ASR_URL || "http://127.0.0.1:8211").replace(/\/+$/, "");
 }
 
 interface AsrSegment {
