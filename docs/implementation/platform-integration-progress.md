@@ -4,7 +4,7 @@ description: >-
   Progress ledger for integrating Spark into the Shinrai product plane without
   modifying Spark Phase 3 architecture or starting Meetings/SIL application work.
 date: 2026-08-02
-last_updated: 2026-08-04
+last_updated: 2026-08-05
 ---
 
 # Platform Integration Phase — progress
@@ -15,6 +15,7 @@ last_updated: 2026-08-04
 | C/D validation | [platform-integration-cd-validation-report-2026-08-02.md](platform-integration-cd-validation-report-2026-08-02.md) |
 | Spark Phase 3 | Frozen — no runtime/ABI changes |
 | After Phase 6 | **Next parallel track** — [spark-parallel-tracks-2026-08-03](spark-parallel-tracks-2026-08-03.md) |
+| Era B combined status | [era-b-cutover-status-2026-08-05](era-b-cutover-status-2026-08-05.md) — what has been built/proven through laptop Hermes |
 
 ---
 
@@ -171,3 +172,74 @@ Gate **52/52** (`projects/shinrai/desktop/stage9`). Binding split: [inference-to
 **Lab stack parked idle (2026-08-04 evening):** Tunnel had died (`Connection reset`). Laptop Core/FE/GBrain already down. Ran `ops/h200-server-teardown.sh --all` → Spark/OCR/Paddle/ingest/ASR all **down**; all 4×H200 GPUs **0 MiB**. Platform live-cutover lane **complete + parked**. Resume live: H200 `bash ops/h200-server-bringup.sh` → laptop `bash ops/h200-laptop-cutover-up.sh` (+ Core/GBrain). Next programme (explicit ask only): B1–B6 SessionDB/moat-to-desktop — do not start without ask.
 
 **B1 local-first chats/turns (2026-08-04):** Started desktop-owns-state programme at Core wedge. `catalog.db` now stores chats/turns/summaries under `SHINRAI_DATA_ROOT` when `SHINRAI_LOCAL_FIRST=1` (`localFirst/catalogDb.ts` + `chats.ts`). Gated: `routes/chats.ts` CRUD + turn persist (fail-closed on user append), episodic memory + omnisearch chat hits. Runs journal stays on Core. Hermetic `npm run test:local-first` (ingest + chats) **ALL GREEN**. Moat (B6) / Hermes SessionDB (B4) untouched.
+
+**B4 local-first history injection (2026-08-04):** When `SHINRAI_LOCAL_FIRST=1`, Core builds prior transcript from `catalog.db` (`buildConversationHistory` / `priorTurnsForHistory`) and sends `conversation_history` on Hermes `POST /v1/runs` (explicit history wins over SessionDB hydration). `runChatTurn` gains optional `conversationHistory`. Hermetic history smoke **ALL GREEN**; full `test:local-first` green. Honesty: SessionDB may still write on Hermes — SoR for FE remains catalog; full SessionDB disable/delete still deferred. Moat (B6) untouched.
+
+**B1 local-first durable runs (2026-08-04):** When `SHINRAI_LOCAL_FIRST=1`, durable run journal (`runs` + `run_events`) lands on workspace `catalog.db` instead of Core `shinrai.db`. Wired: `LocalChatStore` run APIs · `agentRuntime` journal/insert/terminal · chat `active-run` / resume / stop via `coreHandleFor`. Chat delete cascades run rows. Hermetic `test:local-first:runs` + full `test:local-first` green. Moat (B6) / full SessionDB disable still deferred.
+
+**B4 SessionDB write-suppress (2026-08-04):** Hermes VENDOR #11f — when `POST /v1/runs` includes `conversation_history` (local-first always does), `_create_agent(attach_session_db=False)` → `session_db=None` so the turn neither creates nor appends SessionDB rows. Appliance path unchanged (no history key → hydrate+persist). Hermetic `local-first-sessiondb-suppress.smoke` + full `test:local-first` green. Full `state.db` delete-between-turns still deferred; moat (B6) untouched.
+
+**B6 unsigned ActionIntent wedge (2026-08-04):** Opt-in `SHINRAI_MOAT_UNSIGNED_INTENT=1` on Hermes → mint tools emit `__shinrai_action_intent__` (no `MOAT_SECRET` on runtime). `api_server` forwards `action_intent` on `tool.result`. Core `signActionIntent` first-signs with `SHINRAI_MOAT_SECRET`, ns-cross-checks tenant/product, persists, FE still gets `approval_draft`. Landing verify unchanged. Hermetic `test:local-first:moat` + Python mint test. Appliance default unchanged (Hermes still signs). Full secret purge from Hermes homes + desktop keychain sole-signer still deferred.
+
+**B1/B6 local-first approvals + Hermes secret omit (2026-08-04):** Approval drafts (insert/claim/resolve/list) live on workspace `catalog.db` when `SHINRAI_LOCAL_FIRST=1` (`routes/approvals.ts` + `agentRuntime` persist). `mk-home.sh` with `SHINRAI_LOCAL_FIRST=1` writes `SHINRAI_MOAT_UNSIGNED_INTENT=1` and **omits** `MOAT_SECRET` from the Hermes `.env` (Core keeps `SHINRAI_MOAT_SECRET`). Hermetic `local-first-approvals.smoke` green. OAuth/IMAP vaults still Core DB.
+
+**GBrain local-first retirement wedge (2026-08-04):** Under `SHINRAI_LOCAL_FIRST=1`, `brainBaseUrl` returns null (no GBrain HTTP). Semantic memory (`remember`/`recall`/`listMemory*`) lands on catalog `memory_facts`; `index` is a no-op (local ingest already owns vectors). `brainAvailable` keeps FE `/brain/memory` alive. Hermetic `test:local-first:gbrain` green.
+
+**Stage-7 F11 key-split Core inject (2026-08-04):** Core accepts desktop-injected `SHINRAI_CRED_ENC_KEY` (HKDF(WDK,`cred-enc-v1`) hex) for vault AES; `SHINRAI_MOAT_SECRET` remains signing-only when split is set. HKDF labels byte-match `desktop/stage7/src/keys.js`. Appliance without `CRED_ENC_KEY` keeps legacy `SHA256(MOAT_SECRET)`. Hermetic `test:local-first:keys` green (F11: moat cannot open cred ciphertext; moat rotate keeps vaults). Full Electron keychain broker / desktop-as-mint still deferred (Core still first-signs unsigned intents).
+
+**Stage-7 keychain→Core env broker (2026-08-04):** `desktop/stage7/src/keyBroker.js` unwraps WDK via device key and returns Core child env (`MOAT_SECRET` + `CRED_ENC_KEY` + `LOCAL_FIRST` + `DATA_ROOT`) — never raw WDK. Hermetic `test:local-first:broker` + stage7 gate **30/30** (was 23). Desktop-owned mint (Core still first-signs unsigned ActionIntents) + full Electron main spawn of Core still deferred.
+
+**Desktop-owned mint port (2026-08-04):** `SHINRAI_MOAT_MINT_EXTERNAL=1` → Core `signActionIntent` refuses; `mintActionIntent` uses a registered handler (`setMoatMintHandler` / `createDesktopMintHandler(wdk)`). KeyBroker sets the external-mint flag for local-first Core env. Hermetic `test:local-first:desktop-mint` + stage7 gate **33/33**. Full Electron main spawn of Core + in-process handler registration at boot still deferred.
+
+**Core spawn + mint boot (2026-08-04):** `spawnCoreWithBrokeredEnv` (Node fork stand-in for utilityProcess) injects keyBroker env; child + `server.ts` call `installDesktopMintFromEnv`. Hermetic `test:local-first:spawn` + stage7 gate **36/36**. Real Electron `utilityProcess` shell packaging still deferred.
+
+**Electron utilityProcess Core (2026-08-04):** `mode: "electron"` + `coreBeChildElectron.cjs` (MessagePort; no strip-types — Electron forbids it in NODE_OPTIONS). `seedWorkspaceForBroker` avoids better-sqlite3 ABI mismatch in Electron main. Live prove: `npm run gate:electron-core` → **5/5** (`stage7-electron-core-win32-2026-08-04.json`). Hermetic stage7 gate **38/38**. Full desktop shell product UI still deferred.
+
+**Desktop shell wedge (2026-08-04):** `desktop/shell/` — filesystem workspace picker + `ui-session.json` restore (§24.1) + `openWorkspaceWithCore` (Stage-7 fork). No SQLite in main. Hermetic `npm run gate` → **13/13**. BrowserWindow chrome / DESIGN-LANGUAGE renderer still deferred.
+
+**Electron BrowserWindow picker chrome (2026-08-04):** `desktop/shell` ships cream/ink/terracotta picker (`renderer/picker.*`) + preload IPC + `electronMain.cjs`. Default open does not attach Core (`SHINRAI_SHELL_ATTACH_CORE=1` opt-in). Hermetic gate **13/13**; `npm run gate:electron` → **9/9** (`shell-electron-win32-2026-08-04.json`). Richer DESIGN-LANGUAGE product chrome beyond picker + RSS governor attach to product Main still deferred.
+
+**Electron BrowserWindow Core attach (2026-08-04):** `SHINRAI_SHELL_ATTACH_CORE=1` opens via utilityProcess (`mode: electron`; `SHINRAI_SHELL_CORE_MODE=fork` escape). Prove: `npm run gate:electron-attach` → **10/10** (ready/handler, UI “Core attached”, ping, sole-signer mint, close clears Core) — `shell-electron-attach-win32-2026-08-04.json`. Richer DESIGN-LANGUAGE product chrome + RSS→Main still deferred.
+
+**Shell Main RSS governor attach (2026-08-04):** product `electronMain` loads Stage-12 `FleetRssGovernor` via `rssAttach.js` (interval + open/close tick; content-free `shell:rss` IPC). Prove: `npm run gate:electron-rss` → **10/10** (`shell-electron-rss-win32-2026-08-04.json`). Measured idle ~278 MB vs §1.5 **260 MB** target (`footprint_ok: false` idle; hard ceiling OK) — footprint tune still deferred. Richer DESIGN-LANGUAGE product chrome beyond picker still deferred.
+
+**Idle RSS product-plane tune (2026-08-04):** Chromium `Utility` was misclassified as product `core`, inflating §1.5. Governor now name-gates `shinrai-core` / catalog only; `footprint_ok` uses **product_rss** (main·renderer·core·workers). Prove: stage12 gate **26/26**; shell `gate:electron-rss` **11/11** with `idle_footprint_ok_260` — product ≈174 MB / 260 MB (fleet `total_rss` still includes Chromium helpers). §1.5 + minimum-spec clarified. Richer DESIGN-LANGUAGE product chrome beyond picker still deferred.
+
+**DESIGN-LANGUAGE product shell chrome (2026-08-05):** open workspace is no longer a blank status screen — fixed topbar (SHINRAI · product chip · workspace) + Corp/Edu nav rail + three-question briefing (mine / needs me / genius) + EN↔JA chrome locale. Picker stays brand-first. Prove: `gate:electron` **13/13** (rail, brief×3, locale); `gate:electron-rss` **11/11**. Page surfaces (email/meetings/…) and dock still deferred.
+
+**Rail page surfaces (2026-08-05):** each Corp/Edu rail item navigates a page-scoped cockpit (title · lede · mine/needs/genius · honest empty body). Approvals explicitly has no dock. Prove: `gate:electron` **17/17** (email nav, approvals no-dock, edu grading). AssistantDock + live mailbox/calendar data still deferred.
+
+**AssistantDock desktop (2026-08-05):** page-scoped dock with topbar hanko launcher, 2 verb chips, glass composer, side/wide + history stub; **no dock on Approvals or Assistant**. Composer records local turns only (honest deferred until Core agent SSE). Prove: `gate:electron` **22/22**. Live mailbox/calendar data + Core dock turns still deferred.
+
+**Core dock turns (2026-08-05):** `dock_turn` IPC on Core child — fork persists via localFirst catalog; Electron utilityProcess replies + Main JSONL journal (no better-sqlite3 ABI). Dock composer routes to Core when attached. Prove: hermetic shell gate **14/14** (`core_dock_turn_persisted`); `gate:electron-attach` **12/12** (dock IPC + UI). Full Hermes `/v1/runs` SSE still deferred. Live mailbox/calendar data still deferred.
+
+**Hermes dock SSE (2026-08-05):** Core `dock_turn` prefers Hermes `POST /v1/runs` + SSE (`dockHermesTurn.js`) when `SHINRAI_AGENT_RUNTIME_URL_*` + `KEY_*` are in launch env (forwarded by `defaultBaseEnv`); fail-soft to local stub. Electron Main returns `hermes`/`run_id` and journals them. Prove: hermetic shell gate **15/15** (`core_dock_turn_hermes`); `gate:electron-attach` **13/13** (mock Hermes + UI). Live mailbox/calendar data + streaming dock deltas still deferred.
+
+**Live page data (2026-08-05):** Core `page_list` — fork reads local-first inbox/calendar mirrors and refreshes `page-cache/*.json`; Electron utilityProcess reads page-cache only (no better-sqlite3 ABI). Shell renderer fills Email/Calendar/Meetings lists when Core attached. Prove: hermetic **17/17** (`page_list_*_mirror`); `gate:electron-attach` **15/15** (cache IPC + email UI). Live Gmail/Graph sync into those mirrors + meetings catalog + dock streaming deltas still deferred.
+
+**Dock streaming deltas (2026-08-05):** Hermes `message.delta` → Core `dock_delta` side-channel → Main `shell:dockDelta` → renderer assistant bubble (`onDockDelta`). Final `dock_turn` still returns full reply + `streamed`/`delta_count`. Prove: hermetic **18/18** (`core_dock_turn_streamed`); `gate:electron-attach` **16/16** (`ui_deltas≥2`). Live Gmail/Graph sync + meetings SoR still deferred.
+
+**Meetings catalog SoR (2026-08-05):** local-first `meetings` table (catalog v8) + `upsertMeeting`/`listMeetings`; fork `page_list` meetings from mirror (writes page-cache); Electron still cache-backed. Prove: hermetic **19/19** (`page_list_meetings_mirror`); `gate:electron-attach` **17/17** (meetings UI). Live Gmail/Graph sync into mirrors + ASR→meetings row wiring still deferred.
+
+**ASR/minutes → meetings catalog (2026-08-05):** `touchMeetingCatalog` fail-soft upsert — recording on audio upload, `transcribed`+`has_transcript` after ASR, `failed` on ASR fail, `minutes_ready`+`has_minutes` on moat writeback. Meetings file plane uses local-first catalog when `SHINRAI_LOCAL_FIRST=1`. Prove: `test:local-first:meetings` ALL GREEN; record-executors + shell gate **19/19** regression. Live Gmail/Graph sync into desktop mirrors still deferred.
+
+**Laptop Hermes + Core chat (2026-08-05 evening):** Windows Git Bash `ops/laptop-hermes-cutover-up.sh` → Hermes `:8801` healthy; genius `model.api_key` + runtime_provider Spark-token fallback closed Hermes→`:8910` 401; Core rewired + turn prove → **CORE_HERMES_CHAT_OK**. Combined record: [era-b-cutover-status-2026-08-05](era-b-cutover-status-2026-08-05.md).
+
+**Product WS → Spark/laptop cutover (2026-08-05):** No third GPU plane. Matrix [`product-ws-to-spark-local-matrix.md`](product-ws-to-spark-local-matrix.md). Genius Hermes/BE/Factory → H200 authenticated OpenAI proxy `:8910` (`ops/h200-genius-openai-proxy.sh`, Spark ABI untouched). Fast-lane collapsed (B1). Embed/rerank + OCR/ASR via existing Spark/H200 siblings. `docker-compose.spark-cutover.yml` retargets gbrain/core-be/factory. Cutover env + tunnel + bringup + `ws-runtime-resync` + `llm.ts` Bearer wired.
+
+**Live start (2026-08-05):** H200 `h200-server-bringup` **OK** (Spark `:8900` · genius proxy `:8910`→engine `:8082` · OCR `:9010` · Paddle `:8829` · ASR `:8211` · ingest `:8209`). Laptop SSH tunnel up. Prove via tunnel: genius `chat/completions` → `CUTOVER_OK`; Spark embed **200**. Proxy discovery fixed (llama.cpp `models[]` + prefer gemma `:8082`). Cutover env at `%USERPROFILE%\.shinrai\spark-cutover.env`.
+
+**Laptop product plane (2026-08-05 later):** GBrain `:8210` (Spark embed/rerank) + Core BE `:3001` (cutover `.env`) live. `npx tsx ops/h200-laptop-cutover-prove.ts` → **LAPTOP_CUTOVER_PROVE_OK** (Spark 401/200 · ingest · gbrain · core · `/agent/spark/binding` · `/agent/spark/status`). Hermes corporate later started via `ops/laptop-hermes-cutover-up.sh` → **CORE_HERMES_CHAT_OK** (see evening block above).
+
+**Live ingest E2E (2026-08-05):** `npx tsx ops/h200-live-ingest-e2e-prove.ts` → **LIVE_INGEST_E2E_OK** — Core ingest 201 · GBrain search dense hits · evidence `docs/implementation/evidence/live-ingest-e2e-h200-2026-08-04.json`. Full Core→H200 sidecar→GBrain→Spark path green on laptop cutover.
+
+**Desktop mirror sync (2026-08-05):** Core `page_sync` — `mode=fixture` upserts local-first mirrors (fork) / page-cache (Electron); `mode=live` calls Google `syncInboxOnce`/`syncCalendarOnce` when connected, fail-soft `no_account` otherwise, then refreshes page-cache. Shell Refresh button on Email/Calendar/Meetings. Prove: hermetic **22/22** (`page_sync_*`); `gate:electron-attach` **19/19** (fixture UI + refresh visible). Live OAuth-connected Google prove on a workstation still deferred.
+
+**B4 SessionDB ephemeral wipe (2026-08-04):** After history-supplied `/v1/runs` turns, Hermes purges the session row; with `SHINRAI_SESSIONDB_EPHEMERAL=1` (`mk-home` under `SHINRAI_LOCAL_FIRST=1`) unlinks `$HERMES_HOME/state.db` when idle (VENDOR #11h). Multi-turn recall SoR = Core catalog `conversation_history`. Hermetic `local-first-sessiondb-ephemeral.smoke` + Python SessionDB wipe test green.
+
+**B1 local-first inbox/calendar mirrors (2026-08-04):** Email/calendar read-plane tables (`email_accounts`, `inbox_threads`/`inbox_messages`, `calendar_cals`/`calendar_events`, `email_ai_cache`) land on workspace `catalog.db` when `SHINRAI_LOCAL_FIRST=1` (`openMirrorStore`). Wired: Gmail/IMAP sync · triage · inbox/calendar routes · internal-read · omnisearch. Factory stays Core. Hermetic `test:local-first:mirrors` green.
+
+**B1 local-first files catalog (2026-08-04):** File metadata SoR moves to workspace `catalog.db` when `SHINRAI_LOCAL_FIRST=1` (ends Core `insertFile` dual-write). Wired: ingest local branch · `routes/files.ts` list/get/content/pages/preview/delete · omnisearch file hits · `documentText`/`deleteDocument` local index. Content serves from CA blobs via `blob_hash`+`blob_ext` in meta. Hermetic `test:local-first:files` green.
+
+**B6 local-first credential vaults (2026-08-04):** Google / IMAP / GitHub encrypted account rows land on workspace `catalog.db` (`openCredentialStore`). OAuth/IMAP/connectors routes + token client + email executors + sync-loop namespace discovery wired. Inbox/calendar *mirror* tables remain Core for now. AES still keyed by Core `SHINRAI_MOAT_SECRET`. Hermetic `test:local-first:vaults` green.
+
