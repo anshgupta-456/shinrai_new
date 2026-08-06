@@ -14,10 +14,13 @@
 # Rollback: omit this override and recreate.
 #
 # Matrix: docs/implementation/product-ws-to-spark-local-matrix.md
+<<<<<<< HEAD
 # M1 hygiene: blanks FastLane + Qwen so base-compose llm-qwen9b / :8004 defaults
 # never reach containers when optional sidecars are off. Opt-in: set host env
 # SHINRAI_CUTOVER_ENABLE_QWEN=1 (and URLs) or SHINRAI_CUTOVER_ENABLE_FASTLANE=1
 # before compose up — see ops/ws-product-spark-cutover.sh.
+=======
+>>>>>>> origin/server
 
 services:
   gbrain:
@@ -59,10 +62,15 @@ services:
       SHINRAI_GENIUS_MODEL: ${SHINRAI_GENIUS_MODEL:-shinrai-genius}
       SHINRAI_GENIUS_API_KEY: ${SHINRAI_SPARK_TOKEN:-}
       OPENAI_API_KEY: ${SHINRAI_SPARK_TOKEN:-}
+<<<<<<< HEAD
       # Fast-lane collapsed — empty overrides base :8004 default (llm.ts → genius)
       SHINRAI_FASTLANE_URL: ${SHINRAI_BE_FASTLANE_URL:-}
       # Qwen doc lane optional-off — empty overrides base llm-qwen9b DNS (qwen9bDoc.ts → null)
       SHINRAI_QWEN9B_DOC_URL: ${SHINRAI_QWEN9B_DOC_URL:-}
+=======
+      # Fast-lane collapsed (empty) → llm.ts falls back to genius
+      SHINRAI_FASTLANE_URL: ${SHINRAI_BE_FASTLANE_URL:-}
+>>>>>>> origin/server
       SHINRAI_ASR_URL: ${SHINRAI_ASR_URL:-http://host.docker.internal:8211}
       SIL_PRODUCT_OCR_URL: ${SIL_PRODUCT_OCR_URL:-http://host.docker.internal:9010/v1/parse}
       SHINRAI_UNLIMITED_OCR_URL: ${SHINRAI_UNLIMITED_OCR_URL:-http://host.docker.internal:9010}
@@ -77,7 +85,11 @@ services:
       FACTORY_CONDUCTOR_URL: ${FACTORY_CONDUCTOR_URL:-http://host.docker.internal:8910/v1}
       FACTORY_CONDUCTOR_MODEL: ${FACTORY_CONDUCTOR_MODEL:-shinrai-genius}
       FACTORY_UNLIMITED_OCR_URL: ${SHINRAI_UNLIMITED_OCR_URL:-http://host.docker.internal:9010}
+<<<<<<< HEAD
       # Qwen optional — empty overrides base llm-qwen9b; PixelRAG fails soft to UOCR
+=======
+      # Qwen optional — leave unset in cutover env to fail-soft to Pipeline A / UOCR
+>>>>>>> origin/server
       FACTORY_QWEN9B_VL_URL: ${FACTORY_QWEN9B_VL_URL:-}
       FACTORY_QWEN9B_DOC_URL: ${FACTORY_QWEN9B_DOC_URL:-}
       FACTORY_VISION_BACKEND: ${FACTORY_VISION_BACKEND:-gemma}
