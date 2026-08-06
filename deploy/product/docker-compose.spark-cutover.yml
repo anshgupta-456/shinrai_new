@@ -1,17 +1,19 @@
-# Opt-in Spark compute cutover for product plane (GBrain embed/rerank + Core SparkClient).
-# Does NOT replace Hermes genius path — only retrieval auxiliaries + Core spark status/binding.
+# Full Spark/H200 cutover for product plane (retrieval + genius OpenAI + OCR hooks).
+# Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
 #
-# Prerequisites: Spark gateway reachable from containers at host.docker.internal:8900
-#   (H200 tunnel, or Spark co-hosted on the WS host loopback published to Docker).
+# Prerequisites:
+#   - Spark :8900 reachable (tunnel or co-host)
+#   - Genius OpenAI proxy :8910 on H200 (ops/h200-genius-openai-proxy.sh) tunneled
+#   - Optional Unlimited-OCR / ASR via tunnel
 #
-# Usage (WS):
+# Usage (WS or laptop Docker):
 #   docker compose -f deploy/product/docker-compose.yml \
 #     -f deploy/product/docker-compose.spark-cutover.yml \
-#     up -d --force-recreate gbrain gbrain-factory core-be
+#     up -d --force-recreate gbrain gbrain-factory core-be factory
 #
-# Rollback: omit the override file and recreate the same services.
+# Rollback: omit this override and recreate.
 #
-# Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
+# Matrix: docs/implementation/product-ws-to-spark-local-matrix.md
 
 services:
   gbrain:
@@ -46,7 +48,31 @@ services:
     environment:
       SHINRAI_SPARK_URL: ${SHINRAI_SPARK_URL:-http://host.docker.internal:8900}
       SHINRAI_SPARK_TOKEN: ${SHINRAI_SPARK_TOKEN:-}
+      SHINRAI_SPARK_TOKEN_MAP: ${SHINRAI_SPARK_TOKEN_MAP:-}
       SHINRAI_SPARK_EMBED_MODEL: ${SHINRAI_SPARK_EMBED_MODEL:-embed}
-      # Product OCR stays Unlimited-OCR (P5-C4) — not Spark /v1/ocr.
-      SIL_PRODUCT_OCR_URL: ${SIL_PRODUCT_OCR_URL:-}
-      SHINRAI_UNLIMITED_OCR_URL: ${SHINRAI_UNLIMITED_OCR_URL:-}
+      # Genius via H200 authenticated OpenAI proxy (tunneled :8910) — not WS llm-genius
+      SHINRAI_GENIUS_URL: ${SHINRAI_BE_GENIUS_URL:-http://host.docker.internal:8910/v1}
+      SHINRAI_GENIUS_MODEL: ${SHINRAI_GENIUS_MODEL:-shinrai-genius}
+      SHINRAI_GENIUS_API_KEY: ${SHINRAI_SPARK_TOKEN:-}
+      OPENAI_API_KEY: ${SHINRAI_SPARK_TOKEN:-}
+      # Fast-lane collapsed (empty) → llm.ts falls back to genius
+      SHINRAI_FASTLANE_URL: ${SHINRAI_BE_FASTLANE_URL:-}
+      SHINRAI_ASR_URL: ${SHINRAI_ASR_URL:-http://host.docker.internal:8211}
+      SIL_PRODUCT_OCR_URL: ${SIL_PRODUCT_OCR_URL:-http://host.docker.internal:9010/v1/parse}
+      SHINRAI_UNLIMITED_OCR_URL: ${SHINRAI_UNLIMITED_OCR_URL:-http://host.docker.internal:9010}
+
+  factory:
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    environment:
+      FACTORY_GENIUS_URL: ${SHINRAI_BE_GENIUS_URL:-http://host.docker.internal:8910/v1}
+      FACTORY_QA_URL: ${FACTORY_QA_URL:-http://host.docker.internal:8910/v1}
+      FACTORY_DESIGNER_URL: ${FACTORY_DESIGNER_URL:-http://host.docker.internal:8910/v1}
+      FACTORY_CONDUCTOR_URL: ${FACTORY_CONDUCTOR_URL:-http://host.docker.internal:8910/v1}
+      FACTORY_CONDUCTOR_MODEL: ${FACTORY_CONDUCTOR_MODEL:-shinrai-genius}
+      FACTORY_UNLIMITED_OCR_URL: ${SHINRAI_UNLIMITED_OCR_URL:-http://host.docker.internal:9010}
+      # Qwen optional — leave unset in cutover env to fail-soft to Pipeline A / UOCR
+      FACTORY_QWEN9B_VL_URL: ${FACTORY_QWEN9B_VL_URL:-}
+      FACTORY_QWEN9B_DOC_URL: ${FACTORY_QWEN9B_DOC_URL:-}
+      FACTORY_VISION_BACKEND: ${FACTORY_VISION_BACKEND:-gemma}
+      FACTORY_WORKER_DEFAULT: ${FACTORY_WORKER_DEFAULT:-gemma}

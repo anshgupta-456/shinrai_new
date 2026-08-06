@@ -77,10 +77,12 @@ for i in $(seq 1 180); do
     echo "health after ${i}s: $body"
     if echo "$body" | grep -q 'product_ocr_contract_shim'; then
       echo "WARN: still shim — waiting for real model…" >&2
-    else
-      echo "Unlimited-OCR listening on :${PORT}"
+    elif echo "$body" | grep -q 'model_loaded.: *true'; then
+      echo "Unlimited-OCR ready on :${PORT} (model_loaded=true)"
       echo "SIL_PRODUCT_OCR_URL=http://127.0.0.1:${PORT}/v1/parse"
       exit 0
+    elif echo "$body" | grep -q '"status":"healthy"'; then
+      echo "listening — waiting for model_loaded=true…"
     fi
   fi
   sleep 5

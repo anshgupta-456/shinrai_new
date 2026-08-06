@@ -16,9 +16,28 @@ def check(name, ok, detail=""):
     out["checks"].append({"name": name, "ok": bool(ok), "detail": detail})
     print(("PASS" if ok else "FAIL"), name, detail)
 
+def auth_headers():
+    """Bearer from SHINRAI_SPARK_TOKEN or ~/.shinrai/spark-dev-tokens.txt (token:tenant)."""
+    tok = (os.environ.get("SHINRAI_SPARK_TOKEN") or "").strip()
+    if not tok:
+        path = os.path.expanduser("~/.shinrai/spark-dev-tokens.txt")
+        try:
+            with open(path, encoding="utf-8") as f:
+                for line in f:
+                    line = line.strip()
+                    if not line or line.startswith("#"):
+                        continue
+                    tok = line.split(":", 1)[0].strip()
+                    if tok:
+                        break
+        except OSError:
+            pass
+    return {"Authorization": f"Bearer {tok}"} if tok else {}
+
 def http(method, path, body=None, timeout=180, headers=None):
     data = None if body is None else json.dumps(body).encode()
     h = {"Content-Type": "application/json", "Accept": "application/json"}
+    h.update(auth_headers())
     if headers:
         h.update(headers)
     req = urllib.request.Request(gw + path, data=data, headers=h, method=method)
@@ -61,7 +80,7 @@ req = urllib.request.Request(
         "stream": True,
         "workload_class": "interactive",
     }).encode(),
-    headers={"Content-Type": "application/json", "Accept": "text/event-stream"},
+    headers={**auth_headers(), "Content-Type": "application/json", "Accept": "text/event-stream"},
     method="POST",
 )
 text = ""
@@ -92,6 +111,8 @@ try:
     env["SHINRAI_EMBED_URL"] = gw
     env["SHINRAI_EMBED_BACKEND"] = "spark"
     env["SHINRAI_SPARK_EMBED_MODEL"] = "embed"
+    if auth_headers().get("Authorization"):
+        env["SHINRAI_SPARK_TOKEN"] = auth_headers()["Authorization"].split(" ", 1)[1]
     code = (
         "from shinrai_gbrain.backends import EmbedClient\n"
         "c=EmbedClient()\n"

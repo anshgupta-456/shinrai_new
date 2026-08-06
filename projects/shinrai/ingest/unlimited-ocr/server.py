@@ -168,6 +168,15 @@ def _parse(data: bytes, filename: str) -> str:
 app = FastAPI(title="shinrai-unlimited-ocr", version="0.1.0")
 
 
+@app.on_event("startup")
+def _eager_load() -> None:
+    """Bring-up must leave model_loaded=true — do not wait for the first /v1/parse."""
+    try:
+        _load()
+    except Exception:  # noqa: BLE001 — surface in logs; /health stays honest
+        logger.exception("eager Unlimited-OCR load failed")
+
+
 @app.get("/health")
 def health():
     return {"status": "healthy", "model_loaded": _model is not None}

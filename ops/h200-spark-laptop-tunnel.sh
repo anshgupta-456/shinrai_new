@@ -12,23 +12,27 @@
 #
 # Defaults (override via env):
 #   H200_SSH_HOST=anshgupta456ansh@192.168.2.69
-#   Forwards: 8900 Spark · 9010 Unlimited-OCR (H200 bare) · 8211 ASR
+#   Forwards: 8900 Spark · 8910 genius OpenAI proxy · 9010 Unlimited-OCR · 8211 ASR · 8209 ingest
 #
 # Then on the laptop:
 #   source <(bash ops/h200-spark-product-cutover-env.sh)
-#   # or: export SHINRAI_SPARK_URL=http://127.0.0.1:8900
+#   # SHINRAI_GENIUS_URL=http://127.0.0.1:8910/v1  (Hermes/BE/Factory)
 #   # OCR via tunnel: SIL_PRODUCT_OCR_URL=http://127.0.0.1:9010/v1/parse
+#   # ingest via tunnel: SHINRAI_INGEST_URL=http://127.0.0.1:8209
 #
 # Windows PowerShell equivalent (no bash required):
 #   ssh -o BatchMode=yes -o ExitOnForwardFailure=yes -N `
-#     -L 8900:127.0.0.1:8900 -L 9010:127.0.0.1:9010 -L 8211:127.0.0.1:8211 `
+#     -L 8900:127.0.0.1:8900 -L 8910:127.0.0.1:8910 -L 9010:127.0.0.1:9010 `
+#     -L 8211:127.0.0.1:8211 -L 8209:127.0.0.1:8209 `
 #     anshgupta456ansh@192.168.2.69
 set -euo pipefail
 
 HOST="${H200_SSH_HOST:-anshgupta456ansh@192.168.2.69}"
 SPARK_LOCAL="${H200_SPARK_LOCAL_PORT:-8900}"
+GENIUS_LOCAL="${H200_GENIUS_LOCAL_PORT:-8910}"
 OCR_LOCAL="${H200_OCR_LOCAL_PORT:-9010}"
 ASR_LOCAL="${H200_ASR_LOCAL_PORT:-8211}"
+INGEST_LOCAL="${H200_INGEST_LOCAL_PORT:-8209}"
 PID_FILE="${H200_SPARK_TUNNEL_PID:-/tmp/h200-spark-tunnel.pid}"
 MODE=foreground
 
@@ -46,7 +50,7 @@ for arg in "$@"; do
       exit 0
       ;;
     -h|--help)
-      sed -n '2,28p' "$0"
+      sed -n '2,30p' "$0"
       exit 0
       ;;
   esac
@@ -59,14 +63,18 @@ SSH_OPTS=(
   -o ServerAliveCountMax=3
   -N
   -L "${SPARK_LOCAL}:127.0.0.1:8900"
+  -L "${GENIUS_LOCAL}:127.0.0.1:8910"
   -L "${OCR_LOCAL}:127.0.0.1:9010"
   -L "${ASR_LOCAL}:127.0.0.1:8211"
+  -L "${INGEST_LOCAL}:127.0.0.1:8209"
 )
 
 echo "[h200-spark-tunnel] ${HOST}"
 echo "  localhost:${SPARK_LOCAL} → H200 127.0.0.1:8900 (Spark)"
+echo "  localhost:${GENIUS_LOCAL} → H200 127.0.0.1:8910 (genius OpenAI proxy)"
 echo "  localhost:${OCR_LOCAL} → H200 127.0.0.1:9010 (Unlimited-OCR bare)"
 echo "  localhost:${ASR_LOCAL} → H200 127.0.0.1:8211 (ASR)"
+echo "  localhost:${INGEST_LOCAL} → H200 127.0.0.1:8209 (ingest sidecar)"
 
 if [[ "$MODE" == "background" ]]; then
   nohup ssh "${SSH_OPTS[@]}" "$HOST" >/tmp/h200-spark-tunnel.log 2>&1 &
