@@ -4,7 +4,7 @@
  */
 import { Router } from "express";
 import { productOf, requireAuth, tenantOf } from "../middleware/auth.ts";
-import { openNs } from "../lib/nsDb.ts";
+import { openCredentialStore, openMirrorStore } from "../lib/localFirst/index.ts";
 import { calendarRowToSummary } from "../lib/calendarEventApi.ts";
 import { syncCalendarOnce } from "../lib/google/sync.ts";
 import { GoogleNotConnectedError } from "../lib/google/client.ts";
@@ -19,8 +19,8 @@ async function ensureCalendarSynced(
     from: string,
     to: string,
 ): Promise<void> {
-    const h = openNs(tenant, product);
-    if (!h.getGoogleAccount()) return;
+    const h = openMirrorStore(tenant, product);
+    if (!openCredentialStore(tenant, product).getGoogleAccount()) return;
 
     const cached = h.listCalendarEvents(from, to);
     const key = `${tenant}:${product}`;
@@ -55,8 +55,8 @@ export function calendarRouter(): Router {
             return;
         }
         const tenant = tenantOf(res);
-        const h = openNs(tenant, product);
-        const account = h.getGoogleAccount();
+        const h = openMirrorStore(tenant, product);
+        const account = openCredentialStore(tenant, product).getGoogleAccount();
         const connected = account !== null;
 
         if (connected) {

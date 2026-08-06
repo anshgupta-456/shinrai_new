@@ -45,8 +45,17 @@ def _get_platform_default_hermes_home() -> Path:
     """Return the platform-native default Hermes home path."""
     if sys.platform == "win32":
         local_appdata = os.environ.get("LOCALAPPDATA", "").strip()
-        base = Path(local_appdata) if local_appdata else Path.home() / "AppData" / "Local"
-        return base / "hermes"
+        if local_appdata:
+            return Path(local_appdata) / "hermes"
+        # Clean launchers / Git Bash nohup may drop LOCALAPPDATA; USERPROFILE alone is enough.
+        userprofile = os.environ.get("USERPROFILE", "").strip()
+        if userprofile:
+            return Path(userprofile) / "AppData" / "Local" / "hermes"
+        try:
+            return Path.home() / "AppData" / "Local" / "hermes"
+        except RuntimeError:
+            # Last resort when Windows identity env is fully scrubbed (should not ship).
+            return Path(os.environ.get("HERMES_HOME", ".")).resolve()
     return Path.home() / ".hermes"
 
 

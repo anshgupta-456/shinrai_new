@@ -18,8 +18,10 @@
  *
  * On-prem: both endpoints are local appliance/compose-internal; no cloud, no tenant egress
  * (invariant #4). Fast-lane FALLS BACK to genius when SHINRAI_FASTLANE_URL is unset
- * (degrade, never break). All callers stay fail-soft — a thrown error means "skip
- * this enrichment", never "break the request".
+ * (degrade, never break). Under Spark/H200 cutover, fast-lane is intentionally unset
+ * (B1 max_llm_residents=1) and genius points at the authenticated :8910 OpenAI proxy.
+ * All callers stay fail-soft — a thrown error means "skip this enrichment", never
+ * "break the request".
  */
 
 export interface LlmMessage {
@@ -43,8 +45,26 @@ function trimSlash(u: string): string {
     return u.replace(/\/+$/, "");
 }
 
+/** Derive genius OpenAI base from Spark cutover host when GENIUS_URL unset. */
+function geniusUrlFromSpark(): string | null {
+    const spark = process.env.SHINRAI_SPARK_URL?.trim();
+    if (!spark) return null;
+    try {
+        const u = new URL(spark);
+        const proxyPort = process.env.H200_GENIUS_PROXY_PORT?.trim() || "8910";
+        return trimSlash(`${u.protocol}//${u.hostname}:${proxyPort}/v1`);
+    } catch {
+        return null;
+    }
+}
+
 export function geniusUrl(): string {
-    return trimSlash(process.env.SHINRAI_GENIUS_URL || "http://127.0.0.1:8003/v1");
+    const explicit = process.env.SHINRAI_GENIUS_URL?.trim();
+    if (explicit) return trimSlash(explicit);
+    const fromSpark = geniusUrlFromSpark();
+    if (fromSpark) return fromSpark;
+    // Legacy Product WS default — prefer cutover env in new deploys.
+    return "http://127.0.0.1:8003/v1";
 }
 
 export function geniusModel(): string {
@@ -59,6 +79,17 @@ export function fastlaneUrl(): string | null {
 
 export function fastlaneModel(): string {
     return process.env.SHINRAI_FASTLANE_MODEL?.trim() || "shinrai-fast";
+}
+
+function llmAuthHeaders(): Record<string, string> {
+    const key =
+        process.env.SHINRAI_GENIUS_API_KEY?.trim() ||
+        process.env.OPENAI_API_KEY?.trim() ||
+        process.env.SHINRAI_SPARK_TOKEN?.trim() ||
+        "";
+    const headers: Record<string, string> = { "Content-Type": "application/json" };
+    if (key) headers.Authorization = `Bearer ${key}`;
+    return headers;
 }
 
 /**
@@ -87,7 +118,7 @@ export async function llmComplete(messages: LlmMessage[], opts: LlmOpts = {}): P
 
     const res = await fetch(`${base}/chat/completions`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: llmAuthHeaders(),
         signal: AbortSignal.timeout(timeoutMs),
         body: JSON.stringify(body),
     });

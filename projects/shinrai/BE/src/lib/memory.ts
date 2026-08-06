@@ -25,6 +25,12 @@ import type { Product } from "./product.ts";
 import { llmComplete } from "./llm.ts";
 import { listMemoryFacts, recall, remember } from "./gbrainClient.ts";
 import { MEMORY_SUMMARY_SIG, buildMessages } from "./prompts.ts";
+import { isLocalFirst, openLocalChatStore } from "./localFirst/index.ts";
+
+function chatPlane(tenant: string, product: Product) {
+    if (isLocalFirst()) return openLocalChatStore(tenant, product);
+    return openNs(tenant, product);
+}
 
 const SUMMARIZE_EVERY_TURNS = 6;
 const MAX_TURN_CHARS = 700;
@@ -43,7 +49,7 @@ function enqueue(job: () => Promise<void>): void {
 /** Post-turn hook: schedule a summary refresh when enough new turns landed. */
 export function maybeSummarize(tenant: string, product: Product, chatId: string): void {
     enqueue(async () => {
-        const h = openNs(tenant, product);
+        const h = chatPlane(tenant, product);
         const turns = h.listTurns(chatId);
         if (turns.length === 0) return;
         const lastSeq = turns[turns.length - 1].seq;
@@ -157,7 +163,7 @@ export function episodicBlock(tenant: string, product: Product, chatId: string):
     count: number;
     preview: string;
 } | null {
-    const row = openNs(tenant, product).getChatSummary(chatId);
+    const row = chatPlane(tenant, product).getChatSummary(chatId);
     if (!row || !row.summary) return null;
     let facts: string[] = [];
     try {

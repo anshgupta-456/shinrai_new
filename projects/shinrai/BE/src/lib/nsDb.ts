@@ -5,6 +5,11 @@
 import type { Product } from "./product.ts";
 import type { ShinraiDB, ShinraiHandle } from "../types/shinraiDb.d.ts";
 import { getDb, getFactoryDb, openDbAt } from "../db/shinraiDb.ts";
+import {
+    isLocalFirst,
+    listLocalGoogleAccountNamespaces,
+    listLocalImapAccountNamespaces,
+} from "./localFirst/index.ts";
 
 export { coreDbPath, factoryDbPath } from "./dbPaths.ts";
 
@@ -15,12 +20,18 @@ export function openNs(tenantId: string, product: Product): ShinraiHandle {
 }
 
 export function listAllGoogleAccountNamespaces(): { tenant_id: string; product: Product }[] {
+    if (isLocalFirst()) {
+        return listLocalGoogleAccountNamespaces();
+    }
     const rows = [...getDb().listGoogleAccountNamespaces(), ...getFactoryDb().listGoogleAccountNamespaces()];
     rows.sort((a, b) => a.tenant_id.localeCompare(b.tenant_id) || a.product.localeCompare(b.product));
     return rows;
 }
 
 export function listAllImapAccountNamespaces(): { tenant_id: string; product: Product }[] {
+    if (isLocalFirst()) {
+        return listLocalImapAccountNamespaces();
+    }
     const rows = [...getDb().listImapAccountNamespaces(), ...getFactoryDb().listImapAccountNamespaces()];
     rows.sort((a, b) => a.tenant_id.localeCompare(b.tenant_id) || a.product.localeCompare(b.product));
     return rows;

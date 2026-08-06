@@ -34,7 +34,8 @@ def resolve_vision_url(override_url: str | None = None) -> str:
     if backend in ("ernie", "ernie-vl", "ernie4.5"):
         return os.environ.get("FACTORY_ERNIE_VL_URL", "http://127.0.0.1:8007/v1").rstrip("/")
     if backend in ("qwen9b", "qwen35", "qwen3.5", "qwen-9b"):
-        return os.environ.get("FACTORY_QWEN9B_VL_URL", "http://llm-qwen9b:8080/v1").rstrip("/")
+        # Empty when optional sidecar off — caller must fail-soft (no llm-qwen9b DNS).
+        return os.environ.get("FACTORY_QWEN9B_VL_URL", "").rstrip("/")
     if backend in ("gemma12b", "supernova7b"):
         spec = model_spec(backend)
         return os.environ.get(spec.url_env, spec.default_url).rstrip("/")

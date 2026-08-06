@@ -18,6 +18,8 @@ research/
 reports/
 # WS-local secrets mirror (hf.token etc.) — never commit
 .shinrai/
+# Laptop Hermes runtime homes (Windows cutover) — never commit
+.shinrai-runtime/
 # local test output / datasets / screenshots
 output/
 # Playwright CLI logs / dumps

@@ -5,6 +5,7 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { openCatalogDb } from "./catalogDb.ts";
 import { assertLocalFirstReady } from "./config.ts";
 import { openIndexDb } from "./indexDb.ts";
 
@@ -38,7 +39,7 @@ export function workspacePaths(dataRoot: string, workspaceId: string): Workspace
 }
 
 /**
- * Ensure dirs + index schema for (tenant, product).
+ * Ensure dirs + index + catalog schema for (tenant, product).
  * One deterministic workspace id per pair — Core wedge mapping.
  */
 export function ensureWorkspace(
@@ -74,5 +75,7 @@ export function ensureWorkspace(
 
     const db = openIndexDb(ws.index);
     db.close();
+    const catalog = openCatalogDb(ws.catalog);
+    catalog.close();
     return ws;
 }

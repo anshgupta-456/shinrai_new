@@ -69,6 +69,7 @@ class FakeClient:
         self._responses = list(responses)
         self._raise_on_enter = raise_on_enter
         self.post_calls: list = []
+        self.post_kwargs: list = []
 
     def __enter__(self):
         if self._raise_on_enter is not None:
@@ -80,6 +81,7 @@ class FakeClient:
 
     def post(self, url, json=None, **kwargs):
         self.post_calls.append((url, json))
+        self.post_kwargs.append(kwargs)
         nxt = self._responses.pop(0)
         if isinstance(nxt, Exception):
             raise nxt
@@ -795,6 +797,19 @@ class TestEmbedSparkBackend:
         assert cap[0].post_calls[1][1]["model"] == "embed"
         np.testing.assert_allclose(np.linalg.norm(mat, axis=1), [1.0, 1.0], rtol=1e-6)
 
+    def test_spark_sends_bearer_from_spark_token(self, monkeypatch):
+        monkeypatch.setenv(backends.EMBED_BACKEND_ENV, "spark")
+        monkeypatch.setenv("SHINRAI_SPARK_TOKEN", "lab-token-xyz")
+        cap = []
+        install_client(
+            monkeypatch,
+            responses=[FakeResponse(json_data={"embeddings": [[1.0, 0.0]]})],
+            capture=cap,
+        )
+        EmbedClient("http://spark:8900", backend="spark").embed(["auth"])
+        headers = cap[0].post_kwargs[0].get("headers") or {}
+        assert headers.get("Authorization") == "Bearer lab-token-xyz"
+
     def test_spark_malformed_raises(self, monkeypatch):
         install_client(
             monkeypatch,
@@ -850,6 +865,23 @@ class TestRerankSparkBackend:
         assert body["passages"] == ["a", "b"]
         assert "documents" not in body
         assert "top_n" not in body  # Spark RerankRequest extra=forbid
+
+    def test_spark_sends_bearer_from_spark_token(self, monkeypatch):
+        monkeypatch.setenv(backends.RERANK_BACKEND_ENV, "spark")
+        monkeypatch.setenv("SHINRAI_SPARK_TOKEN", "lab-rerank-token")
+        cap = []
+        install_client(
+            monkeypatch,
+            responses=[
+                FakeResponse(json_data={"results": [{"index": 0, "score": 0.5}]})
+            ],
+            capture=cap,
+        )
+        out = RerankClient("http://spark:8900", backend="spark").rerank("q", ["a"], 1)
+        assert out == [(0, 0.5)]
+        headers = cap[0].post_kwargs[0].get("headers") or {}
+        assert headers.get("Authorization") == "Bearer lab-rerank-token"
+        assert "top_n" not in cap[0].post_calls[0][1]
 
     def test_spark_malformed_returns_none(self, monkeypatch):
         install_client(

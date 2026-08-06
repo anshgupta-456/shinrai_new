@@ -13,7 +13,7 @@
  * synth deliberates forever; short structured calls answer).
  */
 import { getDb } from "../../db/shinraiDb.ts";
-import { openNs } from "../nsDb.ts";
+import { openMirrorStore } from "../localFirst/index.ts";
 import { driveCalendarSuggestion, validCandidate } from "./extraction.ts";
 import type { Product } from "../product.ts";
 import { geniusModel, llmComplete } from "../llm.ts";
@@ -244,7 +244,7 @@ export async function summarizeThreadForReader(
     threadId: string,
     opts?: { force?: boolean; locale?: UiLocale },
 ): Promise<ThreadOverview | null> {
-    const h = openNs(tenantId, product);
+    const h = openMirrorStore(tenantId, product);
     const t = h.getInboxThread(threadId);
     if (t === null) return null;
     const msgs = h.listThreadMessages(threadId);
@@ -354,7 +354,7 @@ export async function triageInboxOnce(
     product: Product,
     cap = 4,
 ): Promise<{ triaged: number; skipped_cached: number; suggested: number }> {
-    const h = openNs(tenantId, product);
+    const h = openMirrorStore(tenantId, product);
     let triaged = 0;
     let skippedCached = 0;
     let suggested = 0;

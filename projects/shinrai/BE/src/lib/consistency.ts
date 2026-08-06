@@ -64,16 +64,18 @@ export function checkGradingConsistency(opts: {
         if (scores.length === 0) return;
         const agree = scores.every((s) => s === draftScore);
         try {
-            getDb()
-                .open(tenant, product)
-                .setApprovalMeta(
-                    draftId,
-                    JSON.stringify({
-                        consistency: agree ? "agree" : "disagree",
-                        draft_score: draftScore,
-                        recheck_scores: scores,
-                    }),
-                );
+            const { isLocalFirst, openLocalChatStore } = await import("./localFirst/index.ts");
+            const h = isLocalFirst()
+                ? openLocalChatStore(tenant, product)
+                : getDb().open(tenant, product);
+            h.setApprovalMeta(
+                draftId,
+                JSON.stringify({
+                    consistency: agree ? "agree" : "disagree",
+                    draft_score: draftScore,
+                    recheck_scores: scores,
+                }),
+            );
         } catch (err) {
             // eslint-disable-next-line no-console
             console.warn("[consistency] meta write failed:", err);

@@ -16,6 +16,9 @@ last_updated: 2026-08-03
 
 ## Footprint targets (enforced in CI)
 
+Product-plane RSS only (Main · Renderer · shinrai-core / workers). Chromium system
+utilities count toward hard ceiling / `total_rss`, not these lines.
+
 | State | Target RSS |
 |---|---:|
 | Idle, no workspace | ≤ 260 MB |

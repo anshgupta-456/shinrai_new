@@ -10,7 +10,8 @@
  * - bootstrap = metadata listing + bodies for the newest few threads only.
  * Fail-soft per namespace: one tenant's quota burn never stops another's sync.
  */
-import { openNs, listAllGoogleAccountNamespaces, listAllImapAccountNamespaces } from "../nsDb.ts";
+import { listAllGoogleAccountNamespaces, listAllImapAccountNamespaces } from "../nsDb.ts";
+import { openCredentialStore, openMirrorStore } from "../localFirst/index.ts";
 import type { Product } from "../product.ts";
 import { getGoogleAccessToken, GoogleNotConnectedError } from "./client.ts";
 import * as gmail from "./gmail.ts";
@@ -19,6 +20,9 @@ import { triageInboxOnce } from "./triage.ts";
 import { syncImapInboxOnce } from "../imap/imapClient.ts";
 import { mergeDrawingLabel, scanThreadForDrawings } from "../drawingEmailHook.ts";
 import type { ShinraiHandle } from "../../types/shinraiDb.d.ts";
+
+/** Subset used by Gmail thread persist (Core Handle or local-first catalog). */
+export type InboxWriteHandle = Pick<ShinraiHandle, "upsertInboxThread" | "upsertInboxMessage">;
 
 const ACCOUNT_ID = "google-primary";
 const CAL_ID = "google-primary";
@@ -36,7 +40,7 @@ function toJson(v: unknown): string {
 
 /** Persist a full Gmail thread (text + HTML bodies) into the ns store. */
 export function upsertThreadDetail(
-    h: ShinraiHandle,
+    h: InboxWriteHandle,
     detail: gmail.InboxThreadDetail,
     ctx?: { tenantId: string; product: Product },
 ): void {
@@ -84,7 +88,7 @@ export async function syncInboxOnce(
     opts?: { token?: string },
 ): Promise<{ mode: "bootstrap" | "delta"; threads_synced: number; history_id: string }> {
     const token = opts?.token ?? (await getGoogleAccessToken(tenantId, product)).accessToken;
-    const h = openNs(tenantId, product);
+    const h = openMirrorStore(tenantId, product);
     const account = h.getEmailAccount(ACCOUNT_ID);
     const state = (() => {
         try {
@@ -133,7 +137,7 @@ export async function syncInboxOnce(
     const profile = await gmail.getProfile(token);
     h.upsertEmailAccount({
         account_id: ACCOUNT_ID,
-        address: h.getGoogleAccount()?.email ?? "",
+        address: openCredentialStore(tenantId, product).getGoogleAccount()?.email ?? "",
         provider: "google",
         sync_state: JSON.stringify({ history_id: profile.history_id, synced_at: new Date().toISOString() }),
     });
@@ -147,7 +151,7 @@ export async function syncCalendarOnce(
     opts?: { token?: string },
 ): Promise<number> {
     const token = opts?.token ?? (await getGoogleAccessToken(tenantId, product)).accessToken;
-    const h = openNs(tenantId, product);
+    const h = openMirrorStore(tenantId, product);
     h.upsertCalendarCal({ cal_id: CAL_ID, title: "Google primary", source: "google" });
     const now = Date.now();
     const from = new Date(now - 7 * 86400e3).toISOString();

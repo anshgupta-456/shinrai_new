@@ -9,14 +9,21 @@
  * product.
  */
 import { Router, type Request, type Response } from "express";
+import { Readable } from "node:stream";
 import { productOf, requireAuth, tenantOf } from "../middleware/auth.ts";
-import { getDb } from "../db/shinraiDb.ts";
 import { openNs } from "../lib/nsDb.ts";
 import type { FileRow } from "../types/shinraiDb.d.ts";
 import { blobInfo, blobStream, deleteBlob, MIME_BY_EXT } from "../lib/blobStore.ts";
 import { MEETING_AUDIO_EXT_SET } from "../lib/audioFormats.ts";
 import { ensurePlaybackMp3 } from "../lib/audioPlayback.ts";
 import { deleteDocument, documentText } from "../lib/gbrainClient.ts";
+import {
+    isLocalFirst,
+    LocalFirstConfigError,
+    localFileBytes,
+    openLocalChatStore,
+    type LocalChatStore,
+} from "../lib/localFirst/index.ts";
 
 const RENDER_TIMEOUT_MS = 60_000;
 const PREVIEW_TIMEOUT_MS = 30_000;
@@ -33,11 +40,23 @@ function blobExtOf(row: FileRow): string | null {
 export function filesRouter(): Router {
     const router = Router();
 
-    function handleFor(req: Request, res: Response) {
+    function handleFor(req: Request, res: Response): LocalChatStore | ReturnType<typeof openNs> | null {
         const product = productOf(req, res);
         if (product === null) return null;
         res.setHeader("Cache-Control", "no-store");
-        return openNs(tenantOf(res), product);
+        const tenant = tenantOf(res);
+        if (isLocalFirst()) {
+            try {
+                return openLocalChatStore(tenant, product);
+            } catch (err) {
+                if (err instanceof LocalFirstConfigError) {
+                    res.status(503).json({ error: err.code, message: err.message });
+                    return null;
+                }
+                throw err;
+            }
+        }
+        return openNs(tenant, product);
     }
 
     // GET /agent/files — list all files in this ns (newest first).
@@ -67,6 +86,35 @@ export function filesRouter(): Router {
         const sourceExt = row ? blobExtOf(row) : null;
         if (!row || sourceExt === null || !MEETING_AUDIO_EXT_SET.has(sourceExt)) {
             res.status(404).json({ error: "not_found" });
+            return;
+        }
+        // Meeting audio still lands on Core blobStore (ingest audio path is
+        // pre-local-first). Local-first catalog rows without Core blobs 404.
+        if (isLocalFirst()) {
+            const local = localFileBytes(tenantOf(res), row.product, row);
+            if (!local) {
+                res.status(404).json({ error: "not_found" });
+                return;
+            }
+            // Serve original audio bytes when we have a local CA blob (no ffmpeg
+            // cache path under data root yet — honest playback of source).
+            const mime =
+                local.ext === ".mp3"
+                    ? "audio/mpeg"
+                    : local.ext === ".wav"
+                      ? "audio/wav"
+                      : local.ext === ".webm"
+                        ? "audio/webm"
+                        : local.ext === ".ogg"
+                          ? "audio/ogg"
+                          : local.ext === ".m4a" || local.ext === ".aac" || local.ext === ".mp4"
+                            ? "audio/mp4"
+                            : "application/octet-stream";
+            res.setHeader("Content-Type", mime);
+            res.setHeader("Content-Length", String(local.bytes.length));
+            res.setHeader("Content-Disposition", `inline; filename*=UTF-8''${encodeURIComponent(row.name)}`);
+            res.setHeader("Accept-Ranges", "bytes");
+            Readable.from(local.bytes).pipe(res);
             return;
         }
         const tenant = tenantOf(res);
@@ -106,15 +154,10 @@ export function filesRouter(): Router {
         const h = handleFor(req, res);
         if (!h) return;
         const row = h.getFile(req.params.file_id);
-        const ext = row ? blobExtOf(row) : null;
-        const info = row && ext !== null ? blobInfo(tenantOf(res), row.product, row.file_id, ext) : null;
-        if (!row || ext === null || !info) {
+        if (!row) {
             res.status(404).json({ error: "not_found" });
             return;
         }
-        // Stored-XSS guard: ONLY render-safe types are served inline with a
-        // real MIME; anything else (html/svg/xml/…) is a forced download as
-        // octet-stream so uploaded markup can never execute on this origin.
         const RENDER_INLINE = new Set([
             ".pdf",
             ".png",
@@ -130,6 +173,36 @@ export function filesRouter(): Router {
             ".json",
             ".log",
         ]);
+        if (isLocalFirst()) {
+            const local = localFileBytes(tenantOf(res), row.product, row);
+            if (!local) {
+                res.status(404).json({ error: "not_found" });
+                return;
+            }
+            const inline = RENDER_INLINE.has(local.ext);
+            res.setHeader(
+                "Content-Type",
+                inline ? (MIME_BY_EXT[local.ext] ?? "application/octet-stream") : "application/octet-stream",
+            );
+            res.setHeader("Content-Length", String(local.bytes.length));
+            res.setHeader(
+                "Content-Disposition",
+                `${inline ? "inline" : "attachment"}; filename*=UTF-8''${encodeURIComponent(row.name)}`,
+            );
+            res.setHeader("Content-Security-Policy", "sandbox; default-src 'none'");
+            res.setHeader("X-Content-Type-Options", "nosniff");
+            Readable.from(local.bytes).pipe(res);
+            return;
+        }
+        const ext = blobExtOf(row);
+        const info = ext !== null ? blobInfo(tenantOf(res), row.product, row.file_id, ext) : null;
+        if (ext === null || !info) {
+            res.status(404).json({ error: "not_found" });
+            return;
+        }
+        // Stored-XSS guard: ONLY render-safe types are served inline with a
+        // real MIME; anything else (html/svg/xml/…) is a forced download as
+        // octet-stream so uploaded markup can never execute on this origin.
         const inline = RENDER_INLINE.has(ext);
         res.setHeader(
             "Content-Type",
@@ -170,9 +243,23 @@ export function filesRouter(): Router {
         const h = handleFor(req, res);
         if (!h) return;
         const row = h.getFile(req.params.file_id);
-        const ext = row ? blobExtOf(row) : null;
-        const info = row && ext !== null ? blobInfo(tenantOf(res), row.product, row.file_id, ext) : null;
-        if (!row || ext === null || !info) {
+        if (!row) {
+            res.status(404).json({ error: "not_found" });
+            return;
+        }
+        let bytes: Buffer | null = null;
+        if (isLocalFirst()) {
+            const local = localFileBytes(tenantOf(res), row.product, row);
+            bytes = local?.bytes ?? null;
+        } else {
+            const ext = blobExtOf(row);
+            const info = ext !== null ? blobInfo(tenantOf(res), row.product, row.file_id, ext) : null;
+            if (ext !== null && info) {
+                const { readFileSync } = await import("node:fs");
+                bytes = readFileSync(info.path);
+            }
+        }
+        if (!bytes) {
             res.status(404).json({ error: "not_found" });
             return;
         }
@@ -182,8 +269,6 @@ export function filesRouter(): Router {
             return;
         }
         try {
-            const { readFileSync } = await import("node:fs");
-            const bytes = readFileSync(info.path);
             const form = new FormData();
             form.set("file", new Blob([new Uint8Array(bytes)]), row.name);
             form.set("page", String(page));
@@ -225,16 +310,23 @@ export function filesRouter(): Router {
             res.status(404).json({ error: "not_found" });
             return;
         }
-        const ext = blobExtOf(row);
-        const info = ext !== null ? blobInfo(tenantOf(res), row.product, row.file_id, ext) : null;
-        if (ext === null || !info) {
+        let bytes: Buffer | null = null;
+        if (isLocalFirst()) {
+            bytes = localFileBytes(tenantOf(res), row.product, row)?.bytes ?? null;
+        } else {
+            const ext = blobExtOf(row);
+            const info = ext !== null ? blobInfo(tenantOf(res), row.product, row.file_id, ext) : null;
+            if (ext !== null && info) {
+                const { readFileSync } = await import("node:fs");
+                bytes = readFileSync(info.path);
+            }
+        }
+        if (!bytes) {
             // no original bytes on disk → nothing to preview (fail-soft)
             res.json({ preview_kind: "unsupported", blocks: [] });
             return;
         }
         try {
-            const { readFileSync } = await import("node:fs");
-            const bytes = readFileSync(info.path);
             const form = new FormData();
             form.set("file", new Blob([new Uint8Array(bytes)]), row.name);
             const base = (process.env.SHINRAI_INGEST_URL || "http://127.0.0.1:8209").replace(/\/+$/, "");
@@ -298,14 +390,14 @@ export function filesRouter(): Router {
             res.status(404).json({ error: "not_found" });
             return;
         }
-        const ext = row ? blobExtOf(row) : null;
-        if (row && ext !== null) deleteBlob(tenantOf(res), row.product, row.file_id, ext);
-        // un-index from GBrain (best-effort) — deleted files must stop
-        // surfacing in brain search (the 2026-06-11 orphan-chunk finding).
-        // FIRE-AND-FORGET: deleteDocument returns void immediately (it owns the
-        // base-off no-op + the `[files] brain un-index failed:` warn), never
-        // blocking the 204.
-        if (row) deleteDocument(tenantOf(res), row.product, row.file_id);
+        if (row) {
+            if (!isLocalFirst()) {
+                const ext = blobExtOf(row);
+                if (ext !== null) deleteBlob(tenantOf(res), row.product, row.file_id, ext);
+            }
+            // un-index from GBrain / local index (best-effort)
+            deleteDocument(tenantOf(res), row.product, row.file_id);
+        }
         res.status(204).end();
     });
 

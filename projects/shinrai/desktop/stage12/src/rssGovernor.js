@@ -5,6 +5,9 @@
  * Electron-shell residual (DT-1 follow-on): classify Main/Renderer/Utility
  * metrics, enforce graduated pressure, and emit content-free fleet signals.
  *
+ * §1.5 idle ≤260 MB is the **product plane** (main · renderer · shinrai-core),
+ * not Chromium Network/GPU/Storage helpers. Those stay in total_rss / hard ceiling.
+ *
  * Hermetic path: callers pass role samples. Electron path: fromAppMetrics().
  */
 import {
@@ -42,6 +45,16 @@ export const FOOTPRINT_STATES = Object.freeze({
   },
 });
 
+/** Roles that count toward §1.5 footprint_ok (not Chromium system utilities). */
+export const PRODUCT_FOOTPRINT_ROLES = Object.freeze([
+  "main",
+  "renderer",
+  "core",
+  "index_worker",
+  "ingest_worker",
+  "plugin_host",
+]);
+
 export { HARD_CEILING_BYTES, PROCESS_BUDGETS };
 
 const ROLE_ALIASES = Object.freeze({
@@ -49,7 +62,7 @@ const ROLE_ALIASES = Object.freeze({
   main: "main",
   tab: "renderer",
   renderer: "renderer",
-  utility: "core",
+  // Chromium Utility processes are NOT product Core — name-gate below.
   core: "core",
   index: "index_worker",
   index_worker: "index_worker",
@@ -58,6 +71,7 @@ const ROLE_ALIASES = Object.freeze({
   plugin: "plugin_host",
   plugin_host: "plugin_host",
   gpu: "gpu",
+  utility: "utility",
 });
 
 /**
@@ -67,12 +81,11 @@ const ROLE_ALIASES = Object.freeze({
 export function classifyAppMetric(row) {
   const type = String(row?.type || "").toLowerCase();
   const name = String(row?.name || row?.serviceName || "").toLowerCase();
-  let role = ROLE_ALIASES[type] || "other";
+  let role = ROLE_ALIASES[type] || (type === "utility" ? "utility" : "other");
   if (/index|dense|vector|sudachi|retrieval/.test(name)) role = "index_worker";
   else if (/ingest|blob|watcher/.test(name)) role = "ingest_worker";
   else if (/plugin|mcp/.test(name)) role = "plugin_host";
-  else if (/core|shinrai-core|catalog/.test(name)) role = "core";
-  else if (type === "utility" && !ROLE_ALIASES[type]) role = "core";
+  else if (/shinrai-core|catalog/.test(name)) role = "core";
 
   const wsKb = Number(row?.memory?.workingSetSize ?? row?.memory?.workingSetSizeKB ?? 0);
   const rss =
@@ -92,12 +105,15 @@ export function classifyAppMetric(row) {
 }
 
 export function fromAppMetrics(metrics) {
-  return (metrics || []).map(classifyAppMetric).filter((s) => s.rss > 0 || s.role !== "other");
+  return (metrics || [])
+    .map(classifyAppMetric)
+    .filter((s) => s.rss > 0 || (s.role !== "other" && s.role !== "utility"));
 }
 
 /**
  * Evaluate fleet RSS against footprint state + per-process heap budgets.
  * `mappedBytes` are page-cache backed and excluded from the 1.6 GB hard ceiling.
+ * footprint_ok uses product-plane RSS only (§1.5 breakdown).
  */
 export function evaluateFleet(samples, {
   state = "idle_no_workspace",
@@ -106,11 +122,15 @@ export function evaluateFleet(samples, {
   const footprint = FOOTPRINT_STATES[state] || FOOTPRINT_STATES.idle_no_workspace;
   const byRole = Object.create(null);
   let totalRss = 0;
+  let productRss = 0;
+  const productRoleSet = new Set(PRODUCT_FOOTPRINT_ROLES);
 
   for (const s of samples || []) {
-    const role = ROLE_ALIASES[String(s.role || "").toLowerCase()] || s.role || "other";
+    const raw = String(s.role || "").toLowerCase();
+    const role = ROLE_ALIASES[raw] || raw || "other";
     const rss = Math.max(0, Number(s.rss) || 0);
     totalRss += rss;
+    if (productRoleSet.has(role)) productRss += rss;
     if (!byRole[role]) byRole[role] = { role, rss: 0, pids: [] };
     byRole[role].rss += rss;
     if (s.pid != null) byRole[role].pids.push(s.pid);
@@ -121,7 +141,7 @@ export function evaluateFleet(samples, {
   const levelRank = { normal: 0, elevated: 1, high: 2, critical: 3 };
 
   for (const [role, agg] of Object.entries(byRole)) {
-    if (role === "gpu" || role === "other" || role === "mapped") continue;
+    if (role === "gpu" || role === "other" || role === "mapped" || role === "utility") continue;
     const budget = PROCESS_BUDGETS[role];
     if (!budget) {
       roles.push({ ...agg, budget: null, pressure: null });
@@ -134,7 +154,7 @@ export function evaluateFleet(samples, {
     }
   }
 
-  const footprintOk = totalRss <= footprint.total_rss;
+  const footprintOk = productRss <= footprint.total_rss;
   const residentExcludingMaps = Math.max(0, totalRss - Math.max(0, mappedBytes));
   const hardOk = residentExcludingMaps <= HARD_CEILING_BYTES;
 
@@ -151,6 +171,7 @@ export function evaluateFleet(samples, {
   return {
     state,
     total_rss: totalRss,
+    product_rss: productRss,
     footprint_budget: footprint.total_rss,
     footprint_ok: footprintOk,
     mapped_bytes: mappedBytes,
@@ -165,6 +186,7 @@ export function evaluateFleet(samples, {
     /** Content-free counters for FleetTelemetry. */
     fleet_signals: {
       rss_total_mb: Math.round(totalRss / MB),
+      rss_product_mb: Math.round(productRss / MB),
       rss_footprint_ok: footprintOk ? 1 : 0,
       rss_hard_ok: hardOk ? 1 : 0,
       rss_pressure_level: fleetLevel,

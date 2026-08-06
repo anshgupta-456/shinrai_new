@@ -8,7 +8,7 @@
  */
 import { Router } from "express";
 import { productOf, requireAuth, tenantOf } from "../middleware/auth.ts";
-import { brainBaseUrl, listMemory, searchRaw } from "../lib/gbrainClient.ts";
+import { brainAvailable, listMemory, searchRaw } from "../lib/gbrainClient.ts";
 import {
     isLocalFirst,
     LocalFirstConfigError,
@@ -47,7 +47,7 @@ export function brainRouter(): Router {
             }
         }
 
-        if (brainBaseUrl(product) === null) {
+        if (!brainAvailable(product)) {
             res.status(503).json({ error: "brain_unavailable" });
             return;
         }
@@ -72,7 +72,7 @@ export function brainRouter(): Router {
         const product = productOf(req, res);
         if (product === null) return;
         res.setHeader("Cache-Control", "no-store");
-        if (brainBaseUrl(product) === null) {
+        if (!brainAvailable(product)) {
             res.status(503).json({ error: "brain_unavailable" });
             return;
         }

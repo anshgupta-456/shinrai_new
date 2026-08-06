@@ -1,0 +1,58 @@
+{
+  "programme": "desktop-shell",
+  "gate": "electron_browserwindow_picker",
+  "os": "win32",
+  "electron": "33.4.11",
+  "generated_at": "2026-08-04T17:31:08.760Z",
+  "checks": [
+    {
+      "name": "renderer_boot_picker",
+      "ok": true,
+      "detail": "action=picker"
+    },
+    {
+      "name": "renderer_lists_two",
+      "ok": true,
+      "detail": "rows=2"
+    },
+    {
+      "name": "brand_shinrai",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "products_corp_edu",
+      "ok": true,
+      "detail": "corporate,education"
+    },
+    {
+      "name": "open_view_visible",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "session_restored_id",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "ipc_open_side_effect",
+      "ok": true,
+      "detail": "opened=01KZ6X8HPTJCHM74V4R5HTYX5V"
+    },
+    {
+      "name": "reload_restores",
+      "ok": true,
+      "detail": "action=restore"
+    },
+    {
+      "name": "close_returns_picker",
+      "ok": true,
+      "detail": "action=picker"
+    }
+  ],
+  "ok": true,
+  "metrics": {
+    "check_count": 9
+  }
+}

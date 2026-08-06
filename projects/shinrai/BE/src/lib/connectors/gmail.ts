@@ -12,7 +12,7 @@
 import { getGoogleAccessToken } from "../google/client.ts";
 import { listThreads } from "../google/gmail.ts";
 import { triageBucket } from "../google/triage.ts";
-import { openNs } from "../nsDb.ts";
+import { openCredentialStore } from "../localFirst/index.ts";
 import {
     disconnectedStatus,
     type Connector,
@@ -31,7 +31,7 @@ export const gmailConnector: Connector = {
     capabilities: [...CAPS],
 
     async status(ctx: ConnectorContext): Promise<ConnectorStatus> {
-        const account = openNs(ctx.tenant, ctx.product).getGoogleAccount();
+        const account = openCredentialStore(ctx.tenant, ctx.product).getGoogleAccount();
         if (!account) return disconnectedStatus(ID, NAME, [...CAPS]);
         return {
             id: ID,
@@ -46,7 +46,7 @@ export const gmailConnector: Connector = {
     },
 
     async signals(ctx: ConnectorContext): Promise<NormalizedSignal[]> {
-        const h = openNs(ctx.tenant, ctx.product);
+        const h = openCredentialStore(ctx.tenant, ctx.product);
         const account = h.getGoogleAccount();
         if (!account) return [];
         const tok = await getGoogleAccessToken(ctx.tenant, ctx.product);

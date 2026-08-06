@@ -24,6 +24,7 @@ import {
     isLocalFirst,
     LocalFirstConfigError,
     localIngest,
+    openLocalChatStore,
 } from "../lib/localFirst/index.ts";
 
 const MAX_UPLOAD_BYTES = 25 * 1024 * 1024;
@@ -547,7 +548,8 @@ export function ingestRouter(): Router {
                         filename,
                         docId: fileId,
                     });
-                    const h = openNs(tenant, product);
+                    // File metadata SoR = workspace catalog.db (no Core dual-write).
+                    const h = openLocalChatStore(tenant, product);
                     const file = h.insertFile({
                         file_id: fileId,
                         name: filename,
@@ -560,6 +562,7 @@ export function ingestRouter(): Router {
                             local_workspace_id: result.workspace_id,
                             content_hash: result.content_hash,
                             blob_hash: result.blob_hash,
+                            blob_ext: earlyExt,
                             chunks_indexed: result.chunks_indexed,
                             vectors_dim: result.vectors_dim,
                             extract_backend: result.extract.backend,

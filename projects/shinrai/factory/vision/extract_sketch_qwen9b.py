@@ -22,7 +22,7 @@ from extract_sketch import (
 )
 from factory_kernel.ir import ValidationResult, parse_sketch_ir
 
-DEFAULT_QWEN9B_URL = os.environ.get("FACTORY_QWEN9B_VL_URL", "http://llm-qwen9b:8080/v1")
+DEFAULT_QWEN9B_URL = os.environ.get("FACTORY_QWEN9B_VL_URL", "")
 DEFAULT_QWEN9B_MODEL = os.environ.get("FACTORY_QWEN9B_VL_MODEL", "qwen35-9b-vision")
 TIMEOUT_S = float(os.environ.get("FACTORY_QWEN9B_VL_TIMEOUT", "240"))
 MAX_OUTPUT_TOKENS = int(os.environ.get("FACTORY_QWEN9B_VL_MAX_TOKENS", "4096"))
@@ -35,7 +35,13 @@ async def extract_sketch_ir_qwen9b(
     model: str | None = None,
 ) -> ValidationResult:
     """Call co-resident Qwen3.5-9B vision for SketchIR JSON."""
-    url = (qwen9b_url or DEFAULT_QWEN9B_URL).rstrip("/") + "/chat/completions"
+    base = (qwen9b_url or DEFAULT_QWEN9B_URL).rstrip("/")
+    if not base:
+        return ValidationResult(
+            ok=False,
+            errors=["qwen9b_vision_unavailable: FACTORY_QWEN9B_VL_URL unset (optional sidecar off)"],
+        )
+    url = base + "/chat/completions"
     model_name = model or DEFAULT_QWEN9B_MODEL
 
     payload: dict[str, Any] = {

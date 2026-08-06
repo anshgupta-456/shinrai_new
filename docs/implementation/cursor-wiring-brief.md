@@ -23,8 +23,58 @@ following code.
 
 Also read, for state: `STATUS.md`, `AGENTS.md` §0, and `docs/architecture/spark-foundation-status-checklist-2026-08-02.md`.
 
-## 2. Complete port map
+## 1. H200 compute plane — ONE command
 
+```bash
+# On H200, from the shinrai_new checkout:
+bash ops/h200-server-bringup.sh
+```
+
+Brings up (skip-if-healthy): Spark B1 `:8900` · **genius OpenAI proxy `:8910`** ·
+Unlimited-OCR `:9010` · Paddle `:8829` · ingest `:8209` · ASR `:8211` (warm, fail-soft).
+Ends with `ops/h200-server-port-audit.sh`.
+Does **not** start Core/FE/GBrain/Hermes (laptop product plane).
+
+Ownership matrix (Product WS GPU retired):
+[`product-ws-to-spark-local-matrix.md`](product-ws-to-spark-local-matrix.md).
+Combined done-state:
+[`era-b-cutover-status-2026-08-05.md`](era-b-cutover-status-2026-08-05.md).
+
+Free GPU when live proves are done:
+
+```bash
+bash ops/h200-server-teardown.sh          # stop Spark + Unlimited-OCR (GPU)
+bash ops/h200-server-teardown.sh --all    # also stop CPU sidecars
+```
+
+### Laptop cutover — ONE command
+
+```bash
+# On laptop (Git Bash / WSL), from this repo:
+bash ops/h200-laptop-cutover-up.sh          # tunnel 8900/8910/9010/8211/8209 + env
+bash ops/h200-laptop-cutover-up.sh --prove  # after Core :3001 + GBrain :8210 are up
+npx tsx ops/h200-live-ingest-e2e-prove.ts   # full Core→sidecar→GBrain→Spark ingest
+npx tsx ops/h200-fe-cutover-smoke.ts        # FE-facing Core API smoke (no Next required)
+# Hermes: SHINRAI_GENIUS_URL=http://127.0.0.1:8910/v1 ; unset SHINRAI_FASTLANE_URL
+#   bash ops/ws-runtime-resync.sh
+```
+
+Docker product plane cutover (genius + embed/rerank + Factory → H200/Spark):
+
+```bash
+bash ops/ws-product-spark-cutover.sh            # validate + print recipe
+bash ops/ws-product-spark-cutover.sh --up       # gbrain + core-be + factory
+bash ops/ws-product-spark-cutover.sh --down     # rollback to llm-stack defaults
+```
+
+Windows PowerShell tunnel (if no bash):
+
+```powershell
+ssh -N -L 8900:127.0.0.1:8900 -L 8910:127.0.0.1:8910 -L 9010:127.0.0.1:9010 `
+  -L 8211:127.0.0.1:8211 -L 8209:127.0.0.1:8209 anshgupta456ansh@192.168.2.69
+```
+
+## 2. Complete port map
 ### Product plane — `deploy/product/docker-compose.yml` (published to `127.0.0.1`)
 
 | Port | Container | Service |
@@ -40,25 +90,26 @@ Also read, for state: `STATUS.md`, `AGENTS.md` §0, and `docs/architecture/spark
 
 Internal-only (service name on `shinrai-net`): `ingest:8209` (`SHINRAI_INGEST_URL`, `FACTORY_INGEST_URL`).
 
-### Legacy GPU/model plane — `deploy/llm-stack/`
+### Legacy GPU/model plane — `deploy/llm-stack/` (Product WS only — retiring)
 
-| Port | Container | Model |
-|---|---|---|
-| 8003 → 8080 | llm-genius | Gemma 4 26B-A4B QAT + mmproj |
-| 8220 → 8080 | llm-embed | bge-m3 (1024-d) |
-| 8221 → 8080 | llm-rerank | bge-reranker-v2-m3 |
-| asr:8211 | internal | `SHINRAI_ASR_URL` inside the network |
+| Port | Container | Model | Cutover target |
+|---|---|---|---|
+| 8003 → 8080 | llm-genius | Gemma 4 26B-A4B QAT + mmproj | H200 genius OpenAI proxy `:8910` |
+| 8220 → 8080 | llm-embed | bge-m3 (1024-d) | Spark `:8900` alias `embed` |
+| 8221 → 8080 | llm-rerank | bge-reranker-v2-m3 | Spark `:8900` alias `rerank` |
+| asr:8211 | internal | `SHINRAI_ASR_URL` | H200 ASR sibling |
 
 ### Ops-launched (not compose)
 
-| Port | What |
-|---|---|
-| 8004 | Qwopus 4B fast lane |
-| 8005 | Retired manual 12B — escape hatch only, do not wire |
-| 8007 / 8008 | ERNIE / Genie VL (opt-in Factory ABC only) |
-| 8009 | Qwen3.5-9B vision |
-| 8700 | SIL sidecar (`SIL_BIND_PORT`, loopback) |
-| 8829 | PaddleOCR-jpn (not 8229) |
+| Port | What | Cutover |
+|---|---|---|
+| 8004 | Qwopus 4B fast lane | **Collapsed → genius** (B1) |
+| 8005 | Retired manual 12B | Do not wire |
+| 8007 / 8008 | ERNIE / Genie VL (opt-in Factory ABC only) | Eval only |
+| 8009 | Qwen3.5-9B vision | Optional H200 sidecar |
+| 8910 | Genius OpenAI proxy (H200) | Hermes/BE/Factory brain |
+| 8700 | SIL sidecar (`SIL_BIND_PORT`, loopback) | Laptop/appliance |
+| 8829 | PaddleOCR-jpn (not 8229) | H200 |
 
 ### Hermes runtimes
 
@@ -87,7 +138,7 @@ Must bind `0.0.0.0` (`SHINRAI_RUNTIME_BIND_HOST`) so Docker core-be reaches them
 | 7456 / 7460 / 7461 | Open Design / mail intake / auth gateway (internal) |
 | 3000 (3010 fallback) | Forgejo |
 
-**Legacy `:8090` AI gateway** — hangs on OpenAI `tool_calls`. Do not wire product traffic through it; use `:8003` / `:8004`.
+**Legacy `:8090` AI gateway** — hangs on OpenAI `tool_calls`. Do not wire product traffic through it; use `:8910` (cutover) or legacy `:8003`.
 
 ## 3. Server / local split
 
@@ -103,6 +154,7 @@ HMAC byte-parity · frozen 10-member `ApprovalActionKind` · Edu⟂Corp · on-pr
 - **`projects/spark/config/inference-topology.json` host `default_url` is `:9011`** (container_url `:9010`). Do not copy H200 bare `:9010` onto a WS laptop.
 - **8829, not 8229** (Paddle vs embed).
 - Spark has **no reload-on-miss** — keep models `tier: pinned`, `idle_timeout_s: 0`.
+- H200 Spark under token identity requires `Authorization: Bearer` even on `/health/*` (see `ops/h200-spark-b1-bringup.sh`).
 - Next.js rewrites baked at build (`CORE_API_PROXY_TARGET=http://core-be:3001`).
 - Long uploads bypass FE proxy via `NEXT_PUBLIC_SHINRAI_API_BASE` / `agentApiBase()`.
 - Stale socat on `172.17.0.1:8801–8805` → clear with `ops/ws-runtime-kill-socat.sh`.

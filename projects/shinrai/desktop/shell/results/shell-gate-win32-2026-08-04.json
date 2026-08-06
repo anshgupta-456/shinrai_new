@@ -1,0 +1,79 @@
+{
+  "programme": "desktop-shell",
+  "gate": "picker_session_restore_core",
+  "os": "win32",
+  "generated_at": "2026-08-04T17:31:00.776Z",
+  "data_root": "D:\\TEMP\\shinrai-shell-gate-yoRro0",
+  "checks": [
+    {
+      "name": "empty_boot_is_picker",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "two_workspaces_still_picker",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "picker_lists_both_products",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "open_sets_session",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "open_product_corporate",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "cold_boot_restores_last",
+      "ok": true,
+      "detail": "last_workspace_present"
+    },
+    {
+      "name": "close_returns_picker",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "restore_switches_to_edu",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "missing_last_falls_to_picker",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "snapshot_no_secrets",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "core_attach_mode_fork",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "core_attach_ready",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "core_attach_mint",
+      "ok": true,
+      "detail": ""
+    }
+  ],
+  "ok": true,
+  "metrics": {
+    "check_count": 13,
+    "pass_count": 13
+  }
+}

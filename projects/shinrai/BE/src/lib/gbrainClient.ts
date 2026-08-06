@@ -22,7 +22,7 @@
  * /transcribe) are a DIFFERENT service and are NOT part of this client.
  */
 import type { Product } from "./product.ts";
-import { isLocalFirst, localSearch } from "./localFirst/index.ts";
+import { isLocalFirst, localSearch, localDocumentText, localDeleteDocument, openLocalChatStore } from "./localFirst/index.ts";
 
 /** One ns-scoped search hit row, as GBrain /search returns it. */
 export interface BrainResult {
@@ -106,11 +106,19 @@ const DEFAULT_TOP_K = TOP_K;
 
 /** Resolve the GBrain base URL for a product plane (trailing-slash trimmed) or null when OFF. */
 export function brainBaseUrl(product?: Product): string | null {
+    // Local-first: laptop owns index + memory — never dial GBrain HTTP.
+    if (isLocalFirst() && product !== "factory") return null;
     const url =
         product === "factory"
             ? process.env.SHINRAI_FACTORY_BRAIN_URL || process.env.SHINRAI_BRAIN_URL
             : process.env.SHINRAI_BRAIN_URL;
     return url ? url.replace(/\/+$/, "") : null;
+}
+
+/** True when retrieval/memory is available (local catalog or GBrain URL). */
+export function brainAvailable(product?: Product): boolean {
+    if (isLocalFirst() && product !== "factory") return true;
+    return brainBaseUrl(product) !== null;
 }
 
 /** Validate one /search result row (the brain is OURS, but fail-closed is the
@@ -418,6 +426,10 @@ export async function index(
         keptNoun?: string;
     } = {},
 ): Promise<{ ok: boolean; chunks_indexed: number } | null> {
+    // Local-first ingest owns index/vectors under DATA_ROOT — never POST /index.
+    if (isLocalFirst() && product !== "factory") {
+        return { ok: true, chunks_indexed: 0 };
+    }
     const base = brainBaseUrl(product);
     if (base === null) return null;
     const warnTag = opts.warnTag ?? "gbrain";
@@ -470,6 +482,15 @@ export async function documentText(
     product: Product,
     documentId: string,
 ): Promise<string> {
+    if (isLocalFirst()) {
+        try {
+            return localDocumentText(tenant, product, documentId);
+        } catch (err) {
+            // eslint-disable-next-line no-console
+            console.warn("[files] local /document/text failed (returning empty):", err);
+            return "";
+        }
+    }
     const base = brainBaseUrl(product);
     if (base === null) return "";
     try {
@@ -500,6 +521,10 @@ export async function documentText(
  * is off.
  */
 export function deleteDocument(tenant: string, product: Product, documentId: string): void {
+    if (isLocalFirst()) {
+        localDeleteDocument(tenant, product, documentId);
+        return;
+    }
     const base = brainBaseUrl(product);
     if (base === null) return;
     void fetch(`${base}/documents/delete`, {
@@ -523,6 +548,17 @@ export async function remember(
     product: Product,
     facts: Array<{ content: string; source_ref?: string; fact_id?: string }>,
 ): Promise<void> {
+    if (isLocalFirst() && product !== "factory") {
+        try {
+            openLocalChatStore(tenant, product).rememberFacts(facts);
+        } catch (err) {
+            // eslint-disable-next-line no-console
+            console.warn(
+                `[memory] local remember failed (isolated): ${err instanceof Error ? err.message : String(err)}`,
+            );
+        }
+        return;
+    }
     const base = brainBaseUrl(product);
     if (base === null) return;
     try {
@@ -557,6 +593,22 @@ export async function recall(
     query: string,
     k = DEFAULT_TOP_K,
 ): Promise<RecalledFact[] | null> {
+    if (isLocalFirst() && product !== "factory") {
+        try {
+            const rows = openLocalChatStore(tenant, product).recallFacts(query, k);
+            return rows.map((r) => ({
+                fact_id: r.fact_id,
+                content: r.content,
+                source_ref: r.source_ref,
+            }));
+        } catch (err) {
+            // eslint-disable-next-line no-console
+            console.warn(
+                `[memory] local recall failed (honest-skip): ${err instanceof Error ? err.message : String(err)}`,
+            );
+            return null;
+        }
+    }
     const base = brainBaseUrl(product);
     if (base === null) return null;
     try {
@@ -594,6 +646,25 @@ export async function listMemoryFacts(
     product: Product,
     limit = 100,
 ): Promise<ListedMemoryFact[] | null> {
+    if (isLocalFirst() && product !== "factory") {
+        try {
+            return openLocalChatStore(tenant, product)
+                .listFacts(limit)
+                .map((r) => ({
+                    fact_id: r.fact_id,
+                    content: r.content,
+                    source_ref: r.source_ref,
+                    first_seen: r.created_at,
+                    last_seen: r.updated_at,
+                }));
+        } catch (err) {
+            // eslint-disable-next-line no-console
+            console.warn(
+                `[memory] local list failed (honest-skip): ${err instanceof Error ? err.message : String(err)}`,
+            );
+            return null;
+        }
+    }
     const base = brainBaseUrl(product);
     if (base === null) return null;
     try {
@@ -685,6 +756,22 @@ export async function listMemory(
     product: Product,
     limit = 100,
 ): Promise<ProxyOutcome> {
+    if (isLocalFirst() && product !== "factory") {
+        try {
+            const facts = openLocalChatStore(tenant, product).listFacts(limit).map((r) => ({
+                fact_id: r.fact_id,
+                content: r.content,
+                source_ref: r.source_ref,
+                first_seen: r.created_at,
+                last_seen: r.updated_at,
+            }));
+            return { ok: true, body: { facts } };
+        } catch (err) {
+            // eslint-disable-next-line no-console
+            console.error("[brain-proxy] local memory list failed:", err);
+            return { ok: false };
+        }
+    }
     const base = brainBaseUrl(product);
     if (base === null) return { ok: false };
     try {

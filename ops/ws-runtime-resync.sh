@@ -30,11 +30,23 @@ source "$ENV_FILE"
 set +a
 
 AI_GATEWAY_URL="${SHINRAI_AI_BASE_URL:-}"
+# Spark/H200 cutover: prefer SHINRAI_GENIUS_URL (:8910 proxy). Legacy WS default :8003.
+if [[ -z "${SHINRAI_GENIUS_URL:-}" && -n "${SHINRAI_SPARK_URL:-}" ]]; then
+  # Derive OpenAI proxy host from Spark URL (same host, port 8910).
+  _spark_host="$(printf '%s' "$SHINRAI_SPARK_URL" | sed -E 's|^https?://([^/:]+).*|\1|')"
+  SHINRAI_GENIUS_URL="http://${_spark_host:-127.0.0.1}:${H200_GENIUS_PROXY_PORT:-8910}/v1"
+fi
 GENIUS_URL="${SHINRAI_GENIUS_URL:-${AI_GATEWAY_URL:-http://127.0.0.1:8003/v1}}"
-FASTLANE_URL="${SHINRAI_FASTLANE_URL:-${AI_GATEWAY_URL:-http://127.0.0.1:8004/v1}}"
+# Fast-lane: only when explicitly set AND reachable. Cutover collapses to genius (B1).
+FASTLANE_URL="${SHINRAI_FASTLANE_URL:-}"
 GENIUS_MODEL="${SHINRAI_GENIUS_MODEL:-shinrai-genius}"
 FASTLANE_MODEL="${SHINRAI_FASTLANE_MODEL:-shinrai-fast}"
 export SHINRAI_RUNTIME_BIND_HOST="${SHINRAI_RUNTIME_BIND_HOST:-0.0.0.0}"
+# Hermes OpenAI client Authorization for genius proxy (Spark token).
+if [[ -n "${SHINRAI_SPARK_TOKEN:-}" ]]; then
+  export OPENAI_API_KEY="${OPENAI_API_KEY:-$SHINRAI_SPARK_TOKEN}"
+  export SHINRAI_GENIUS_API_KEY="${SHINRAI_GENIUS_API_KEY:-$SHINRAI_SPARK_TOKEN}"
+fi
 mkdir -p "$RUNTIME_ROOT"/{corporate,education,corporate-fast,education-fast,factory} "$RUNTIME_ROOT/logs"
 
 sync_runtime() {
@@ -66,11 +78,11 @@ sync_runtime() {
 sync_runtime corporate 8801 corporate "$GENIUS_URL" "$GENIUS_MODEL"
 sync_runtime education 8802 education "$GENIUS_URL" "$GENIUS_MODEL"
 sync_runtime factory 8805 factory "$GENIUS_URL" "$GENIUS_MODEL"
-if curl -fsS "${FASTLANE_URL%/}/models" >/dev/null 2>&1; then
+if [[ -n "$FASTLANE_URL" ]] && curl -fsS "${FASTLANE_URL%/}/models" >/dev/null 2>&1; then
   sync_runtime corporate-fast 8803 corporate "$FASTLANE_URL" "$FASTLANE_MODEL"
   sync_runtime education-fast 8804 education "$FASTLANE_URL" "$FASTLANE_MODEL"
 else
-  log "fast lane unreachable — skipping corporate-fast/education-fast"
+  log "fast-lane skipped (unset or unreachable) — B1 collapse to genius @ ${GENIUS_URL}"
 fi
 
 log "starting gateways…"
