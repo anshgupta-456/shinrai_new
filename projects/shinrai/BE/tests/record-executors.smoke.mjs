@@ -60,6 +60,8 @@ check("meeting_minutes_writeback persists minutes", () => {
     const rows = getDb().open("tenant-rec", "corporate").listFiles().filter((f) => f.kind === "minutes");
     assert.equal(rows.length, 1);
     assert.ok(rows[0].meta.includes("notes"));
+    const meta = JSON.parse(rows[0].meta);
+    assert.ok(typeof meta.committed_at === "string" && meta.committed_at.length > 10);
 });
 
 check("task_create persists a task record", () => {

@@ -5,10 +5,35 @@
  */
 import crypto from "node:crypto";
 import type {
+    ApprovalDraftInsert,
+    ApprovalDraftRow,
+    ApprovalDraftStatus,
+    CalendarCalRow,
+    CalendarCalUpsert,
+    CalendarEventRow,
+    CalendarEventUpsert,
     ChatRow,
     ChatSummaryRow,
     ChatSummaryUpsert,
     ChatUpsert,
+    EmailAccountRow,
+    EmailAccountUpsert,
+    EmailAiCacheRow,
+    EmailAiCacheUpsert,
+    FileInsert,
+    FileRow,
+    GithubAccountRow,
+    GithubAccountUpsert,
+    GoogleAccountRow,
+    GoogleAccountUpsert,
+    ImapAccountRow,
+    ImapAccountUpsert,
+    InboxMessageRow,
+    InboxMessageUpsert,
+    InboxThreadRow,
+    InboxThreadUpsert,
+    RunEventRow,
+    RunRow,
     TurnInsert,
     TurnRow,
 } from "../../types/shinraiDb.d.ts";
@@ -16,11 +41,39 @@ import type { Product } from "../product.ts";
 import { openCatalogDb } from "./catalogDb.ts";
 import { ensureWorkspace } from "./workspace.ts";
 
+/** Open (or reuse) the workspace catalog chat store for (tenant, product). */
+const _storeCache = new Map<string, LocalChatStore>();
+
 export type LocalChatSearchHit = {
     chat_id: string;
     title: string;
     snippet: string;
     updated_at: string;
+};
+
+/** Local-first meetings SoR (desktop catalog; not Core shinrai.db yet). */
+export type MeetingRow = {
+    tenant_id: string;
+    product: Product;
+    meeting_id: string;
+    title: string;
+    starts_at: string;
+    status: string;
+    has_transcript: number;
+    has_minutes: number;
+    updated_at: string;
+    meta: string;
+};
+
+export type MeetingUpsert = {
+    meeting_id: string;
+    title: string;
+    starts_at?: string;
+    status?: string;
+    has_transcript?: number;
+    has_minutes?: number;
+    updated_at?: string;
+    meta?: string;
 };
 
 export class LocalChatStore {
@@ -38,6 +91,9 @@ export class LocalChatStore {
 
     close(): void {
         this.db.close();
+        if (_storeCache.get(this.catalogPath) === this) {
+            _storeCache.delete(this.catalogPath);
+        }
     }
 
     private asChat(row: {
@@ -143,7 +199,15 @@ export class LocalChatStore {
     }
 
     deleteChat(chatId: string): number {
-        // FK CASCADE removes turns; summaries also cascade.
+        // FK CASCADE removes turns + summaries. Runs have no FK (match Core) — wipe explicitly.
+        const runIds = (
+            this.db.prepare(`SELECT run_id FROM runs WHERE chat_id = ?`).all(chatId) as {
+                run_id: string;
+            }[]
+        ).map((r) => r.run_id);
+        const wipeEvents = this.db.prepare(`DELETE FROM run_events WHERE run_id = ?`);
+        for (const id of runIds) wipeEvents.run(id);
+        this.db.prepare(`DELETE FROM runs WHERE chat_id = ?`).run(chatId);
         const info = this.db.prepare(`DELETE FROM chats WHERE chat_id = ?`).run(chatId);
         return info.changes;
     }
@@ -291,14 +355,1123 @@ export class LocalChatStore {
         if (!row) throw new Error("local upsertChatSummary: row vanished");
         return row;
     }
+
+    // ── durable agent runs (local-first journal on catalog.db) ───────────────
+    private asRun(row: {
+        run_id: string;
+        chat_id: string;
+        persona: string;
+        status: string;
+        hermes_run_id: string;
+        started_at: string;
+        finished_at: string | null;
+        terminal_code: string | null;
+        terminal_message: string | null;
+    }): RunRow {
+        const status =
+            row.status === "finished" || row.status === "error" || row.status === "cancelled"
+                ? row.status
+                : "active";
+        return {
+            tenant_id: this.tenantId,
+            product: this.product,
+            run_id: row.run_id,
+            chat_id: row.chat_id,
+            persona: row.persona ?? "",
+            status,
+            hermes_run_id: row.hermes_run_id ?? "",
+            started_at: row.started_at,
+            finished_at: row.finished_at,
+            terminal_code: row.terminal_code,
+            terminal_message: row.terminal_message,
+        };
+    }
+
+    insertRun(input: {
+        run_id: string;
+        chat_id: string;
+        persona?: string;
+        hermes_run_id?: string;
+    }): void {
+        this.db
+            .prepare(
+                `INSERT INTO runs (run_id, chat_id, persona, status, hermes_run_id, started_at)
+                 VALUES (@run_id, @chat_id, @persona, 'active', @hermes_run_id, @started_at)
+                 ON CONFLICT (run_id) DO NOTHING`,
+            )
+            .run({
+                run_id: input.run_id,
+                chat_id: input.chat_id,
+                persona: input.persona ?? "",
+                hermes_run_id: input.hermes_run_id ?? input.run_id,
+                started_at: new Date().toISOString(),
+            });
+    }
+
+    updateRunTerminal(
+        runId: string,
+        status: "finished" | "error" | "cancelled",
+        code?: string,
+        message?: string,
+    ): void {
+        this.db
+            .prepare(
+                `UPDATE runs SET status = @status, finished_at = @finished_at,
+                        terminal_code = @code, terminal_message = @message
+                 WHERE run_id = @run_id AND status = 'active'`,
+            )
+            .run({
+                run_id: runId,
+                status,
+                finished_at: new Date().toISOString(),
+                code: code ?? null,
+                message: message ? message.slice(0, 2000) : null,
+            });
+    }
+
+    getRun(runId: string): RunRow | null {
+        const row = this.db.prepare(`SELECT * FROM runs WHERE run_id = ?`).get(runId) as
+            | {
+                  run_id: string;
+                  chat_id: string;
+                  persona: string;
+                  status: string;
+                  hermes_run_id: string;
+                  started_at: string;
+                  finished_at: string | null;
+                  terminal_code: string | null;
+                  terminal_message: string | null;
+              }
+            | undefined;
+        return row ? this.asRun(row) : null;
+    }
+
+    getActiveRunForChat(chatId: string): RunRow | null {
+        const row = this.db
+            .prepare(
+                `SELECT * FROM runs
+                 WHERE chat_id = ? AND status = 'active'
+                   AND started_at > datetime('now', '-20 minutes')
+                 ORDER BY started_at DESC LIMIT 1`,
+            )
+            .get(chatId) as
+            | {
+                  run_id: string;
+                  chat_id: string;
+                  persona: string;
+                  status: string;
+                  hermes_run_id: string;
+                  started_at: string;
+                  finished_at: string | null;
+                  terminal_code: string | null;
+                  terminal_message: string | null;
+              }
+            | undefined;
+        return row ? this.asRun(row) : null;
+    }
+
+    appendRunEvent(runId: string, eventType: string, payloadJson: string): number {
+        const row = this.db
+            .prepare(
+                `INSERT INTO run_events (run_id, seq, event_type, payload_json, created_at)
+                 SELECT @run_id, COALESCE(MAX(seq), 0) + 1, @event_type, @payload_json, @created_at
+                 FROM run_events
+                 WHERE run_id = @run_id
+                 RETURNING seq`,
+            )
+            .get({
+                run_id: runId,
+                event_type: eventType,
+                payload_json: payloadJson,
+                created_at: new Date().toISOString(),
+            }) as { seq: number } | undefined;
+        if (!row) throw new Error("local appendRunEvent: row vanished after write");
+        return row.seq;
+    }
+
+    getRunEventsSince(runId: string, afterSeq: number): RunEventRow[] {
+        const rows = this.db
+            .prepare(
+                `SELECT run_id, seq, event_type, payload_json, created_at
+                 FROM run_events
+                 WHERE run_id = ? AND seq > ?
+                 ORDER BY seq ASC`,
+            )
+            .all(runId, afterSeq) as Array<{
+            run_id: string;
+            seq: number;
+            event_type: string;
+            payload_json: string;
+            created_at: string;
+        }>;
+        return rows.map((r) => ({
+            tenant_id: this.tenantId,
+            product: this.product,
+            run_id: r.run_id,
+            seq: r.seq,
+            event_type: r.event_type,
+            payload_json: r.payload_json,
+            created_at: r.created_at,
+        }));
+    }
+
+    countRunEvents(runId: string): number {
+        const row = this.db
+            .prepare(`SELECT COUNT(*) AS n FROM run_events WHERE run_id = ?`)
+            .get(runId) as { n: number };
+        return row.n;
+    }
+
+    // ── approvals (local-first moat draft store on catalog.db) ────────────────
+    private asDraft(row: {
+        draft_id: string;
+        action_kind: string;
+        token: string;
+        status: string;
+        title: string;
+        summary: string;
+        expires_at: string;
+        created_at: string;
+        meta: string;
+    }): ApprovalDraftRow {
+        const status = (
+            ["pending", "approving", "approved", "rejected"] as const
+        ).includes(row.status as ApprovalDraftStatus)
+            ? (row.status as ApprovalDraftStatus)
+            : "pending";
+        return {
+            draft_id: row.draft_id,
+            tenant_id: this.tenantId,
+            product: this.product,
+            action_kind: row.action_kind,
+            token: row.token,
+            status,
+            title: row.title ?? "",
+            summary: row.summary ?? "",
+            expires_at: row.expires_at,
+            created_at: row.created_at,
+            meta: row.meta ?? "",
+        };
+    }
+
+    insertDraft(input: ApprovalDraftInsert): ApprovalDraftRow {
+        this.db
+            .prepare(
+                `INSERT INTO approvals (draft_id, action_kind, token, status, title, summary, expires_at, created_at, meta)
+                 VALUES (@draft_id, @action_kind, @token, 'pending', @title, @summary, @expires_at, @created_at, '')`,
+            )
+            .run({
+                draft_id: input.draft_id,
+                action_kind: input.action_kind,
+                token: input.token,
+                title: input.title,
+                summary: input.summary,
+                expires_at: input.expires_at,
+                created_at: input.created_at ?? new Date().toISOString(),
+            });
+        const row = this.getDraft(input.draft_id);
+        if (!row) throw new Error("local insertDraft: row vanished after write");
+        return row;
+    }
+
+    claimDraft(draftId: string): boolean {
+        const info = this.db
+            .prepare(
+                `UPDATE approvals SET status = 'approving'
+                 WHERE draft_id = ? AND status = 'pending'`,
+            )
+            .run(draftId);
+        return info.changes === 1;
+    }
+
+    releaseClaim(draftId: string): boolean {
+        const info = this.db
+            .prepare(
+                `UPDATE approvals SET status = 'pending'
+                 WHERE draft_id = ? AND status = 'approving'`,
+            )
+            .run(draftId);
+        return info.changes === 1;
+    }
+
+    getDraft(draftId: string): ApprovalDraftRow | null {
+        const row = this.db
+            .prepare(
+                `SELECT draft_id, action_kind, token, status, title, summary, expires_at, created_at, meta
+                 FROM approvals WHERE draft_id = ?`,
+            )
+            .get(draftId) as
+            | {
+                  draft_id: string;
+                  action_kind: string;
+                  token: string;
+                  status: string;
+                  title: string;
+                  summary: string;
+                  expires_at: string;
+                  created_at: string;
+                  meta: string;
+              }
+            | undefined;
+        return row ? this.asDraft(row) : null;
+    }
+
+    listDrafts(status?: ApprovalDraftStatus): ApprovalDraftRow[] {
+        const rows = status
+            ? (this.db
+                  .prepare(
+                      `SELECT draft_id, action_kind, token, status, title, summary, expires_at, created_at, meta
+                       FROM approvals WHERE status = ? ORDER BY created_at DESC`,
+                  )
+                  .all(status) as Array<{
+                  draft_id: string;
+                  action_kind: string;
+                  token: string;
+                  status: string;
+                  title: string;
+                  summary: string;
+                  expires_at: string;
+                  created_at: string;
+                  meta: string;
+              }>)
+            : (this.db
+                  .prepare(
+                      `SELECT draft_id, action_kind, token, status, title, summary, expires_at, created_at, meta
+                       FROM approvals ORDER BY created_at DESC`,
+                  )
+                  .all() as Array<{
+                  draft_id: string;
+                  action_kind: string;
+                  token: string;
+                  status: string;
+                  title: string;
+                  summary: string;
+                  expires_at: string;
+                  created_at: string;
+                  meta: string;
+              }>);
+        return rows.map((r) => this.asDraft(r));
+    }
+
+    resolveDraft(draftId: string, status: "approved" | "rejected"): ApprovalDraftRow | null {
+        const info = this.db
+            .prepare(`UPDATE approvals SET status = ? WHERE draft_id = ?`)
+            .run(status, draftId);
+        if (info.changes === 0) return null;
+        return this.getDraft(draftId);
+    }
+
+    setApprovalMeta(draftId: string, meta: string): number {
+        return this.db
+            .prepare(`UPDATE approvals SET meta = ? WHERE draft_id = ?`)
+            .run(meta, draftId).changes;
+    }
+
+    // ── credential vaults (encrypted blobs; Core still owns AES key) ──────────
+    getGoogleAccount(): GoogleAccountRow | null {
+        const row = this.db
+            .prepare(
+                `SELECT email, encrypted_refresh, scopes, connected_at FROM google_accounts LIMIT 1`,
+            )
+            .get() as
+            | {
+                  email: string;
+                  encrypted_refresh: string;
+                  scopes: string;
+                  connected_at: string;
+              }
+            | undefined;
+        if (!row) return null;
+        return {
+            tenant_id: this.tenantId,
+            product: this.product,
+            email: row.email,
+            encrypted_refresh: row.encrypted_refresh,
+            scopes: row.scopes,
+            connected_at: row.connected_at,
+        };
+    }
+
+    upsertGoogleAccount(input: GoogleAccountUpsert): GoogleAccountRow {
+        const now = input.connected_at ?? new Date().toISOString();
+        this.db.exec(`DELETE FROM google_accounts`);
+        this.db
+            .prepare(
+                `INSERT INTO google_accounts (email, encrypted_refresh, scopes, connected_at)
+                 VALUES (@email, @encrypted_refresh, @scopes, @connected_at)`,
+            )
+            .run({
+                email: input.email,
+                encrypted_refresh: input.encrypted_refresh,
+                scopes: input.scopes,
+                connected_at: now,
+            });
+        const row = this.getGoogleAccount();
+        if (!row) throw new Error("local upsertGoogleAccount: row vanished");
+        return row;
+    }
+
+    deleteGoogleAccount(): number {
+        return this.db.prepare(`DELETE FROM google_accounts`).run().changes;
+    }
+
+    getGithubAccount(): GithubAccountRow | null {
+        const row = this.db
+            .prepare(
+                `SELECT login, encrypted_token, scopes, connected_at FROM github_accounts LIMIT 1`,
+            )
+            .get() as
+            | {
+                  login: string;
+                  encrypted_token: string;
+                  scopes: string;
+                  connected_at: string;
+              }
+            | undefined;
+        if (!row) return null;
+        return {
+            tenant_id: this.tenantId,
+            product: this.product,
+            login: row.login,
+            encrypted_token: row.encrypted_token,
+            scopes: row.scopes,
+            connected_at: row.connected_at,
+        };
+    }
+
+    upsertGithubAccount(input: GithubAccountUpsert): GithubAccountRow {
+        const now = input.connected_at ?? new Date().toISOString();
+        this.db.exec(`DELETE FROM github_accounts`);
+        this.db
+            .prepare(
+                `INSERT INTO github_accounts (login, encrypted_token, scopes, connected_at)
+                 VALUES (@login, @encrypted_token, @scopes, @connected_at)`,
+            )
+            .run({
+                login: input.login,
+                encrypted_token: input.encrypted_token,
+                scopes: input.scopes ?? "",
+                connected_at: now,
+            });
+        const row = this.getGithubAccount();
+        if (!row) throw new Error("local upsertGithubAccount: row vanished");
+        return row;
+    }
+
+    deleteGithubAccount(): number {
+        return this.db.prepare(`DELETE FROM github_accounts`).run().changes;
+    }
+
+    getImapAccount(): ImapAccountRow | null {
+        const row = this.db
+            .prepare(
+                `SELECT address, imap_host, imap_port, imap_secure, smtp_host, smtp_port,
+                        smtp_secure, username, encrypted_password, sync_state, connected_at
+                 FROM imap_accounts LIMIT 1`,
+            )
+            .get() as
+            | {
+                  address: string;
+                  imap_host: string;
+                  imap_port: number;
+                  imap_secure: number;
+                  smtp_host: string;
+                  smtp_port: number;
+                  smtp_secure: number;
+                  username: string;
+                  encrypted_password: string;
+                  sync_state: string;
+                  connected_at: string;
+              }
+            | undefined;
+        if (!row) return null;
+        return {
+            tenant_id: this.tenantId,
+            product: this.product,
+            ...row,
+        };
+    }
+
+    upsertImapAccount(input: ImapAccountUpsert): ImapAccountRow {
+        const now = input.connected_at ?? new Date().toISOString();
+        this.db.exec(`DELETE FROM imap_accounts`);
+        this.db
+            .prepare(
+                `INSERT INTO imap_accounts (
+                   address, imap_host, imap_port, imap_secure, smtp_host, smtp_port,
+                   smtp_secure, username, encrypted_password, sync_state, connected_at
+                 ) VALUES (
+                   @address, @imap_host, @imap_port, @imap_secure, @smtp_host, @smtp_port,
+                   @smtp_secure, @username, @encrypted_password, @sync_state, @connected_at
+                 )`,
+            )
+            .run({
+                address: input.address,
+                imap_host: input.imap_host,
+                imap_port: input.imap_port,
+                imap_secure: input.imap_secure,
+                smtp_host: input.smtp_host,
+                smtp_port: input.smtp_port,
+                smtp_secure: input.smtp_secure,
+                username: input.username,
+                encrypted_password: input.encrypted_password,
+                sync_state: input.sync_state ?? "",
+                connected_at: now,
+            });
+        const row = this.getImapAccount();
+        if (!row) throw new Error("local upsertImapAccount: row vanished");
+        return row;
+    }
+
+    setImapSyncState(syncState: string): void {
+        this.db.prepare(`UPDATE imap_accounts SET sync_state = ?`).run(syncState);
+    }
+
+    deleteImapAccount(): number {
+        return this.db.prepare(`DELETE FROM imap_accounts`).run().changes;
+    }
+
+    // ── files (local-first catalog; blobs live under workspace/blobs) ─────────
+    private asFile(row: {
+        file_id: string;
+        name: string;
+        kind: string;
+        folder: string;
+        size_bytes: number;
+        created_at: string;
+        meta: string;
+    }): FileRow {
+        return {
+            file_id: row.file_id,
+            tenant_id: this.tenantId,
+            product: this.product,
+            name: row.name,
+            kind: row.kind,
+            folder: row.folder,
+            size_bytes: row.size_bytes,
+            created_at: row.created_at,
+            meta: row.meta ?? "",
+        };
+    }
+
+    insertFile(input: FileInsert): FileRow {
+        const now = new Date().toISOString();
+        this.db
+            .prepare(
+                `INSERT INTO files (file_id, name, kind, folder, size_bytes, created_at, meta)
+                 VALUES (@file_id, @name, @kind, @folder, @size_bytes, @created_at, @meta)`,
+            )
+            .run({
+                file_id: input.file_id,
+                name: input.name,
+                kind: input.kind,
+                folder: input.folder ?? "/",
+                size_bytes: input.size_bytes,
+                created_at: input.created_at ?? now,
+                meta: input.meta ?? "",
+            });
+        const row = this.getFile(input.file_id);
+        if (row === null) throw new Error("local insertFile: row vanished after write");
+        return row;
+    }
+
+    listFiles(): FileRow[] {
+        const rows = this.db
+            .prepare(
+                `SELECT file_id, name, kind, folder, size_bytes, created_at, meta
+                 FROM files ORDER BY created_at DESC`,
+            )
+            .all() as Array<{
+            file_id: string;
+            name: string;
+            kind: string;
+            folder: string;
+            size_bytes: number;
+            created_at: string;
+            meta: string;
+        }>;
+        return rows.map((r) => this.asFile(r));
+    }
+
+    upsertMeeting(input: MeetingUpsert): MeetingRow {
+        const now = new Date().toISOString();
+        this.db
+            .prepare(
+                `INSERT INTO meetings (meeting_id, title, starts_at, status,
+                                       has_transcript, has_minutes, updated_at, meta)
+                 VALUES (@meeting_id, @title, @starts_at, @status,
+                         @has_transcript, @has_minutes, @updated_at, @meta)
+                 ON CONFLICT (meeting_id) DO UPDATE SET
+                     title = excluded.title,
+                     starts_at = excluded.starts_at,
+                     status = excluded.status,
+                     has_transcript = excluded.has_transcript,
+                     has_minutes = excluded.has_minutes,
+                     updated_at = excluded.updated_at,
+                     meta = excluded.meta`,
+            )
+            .run({
+                meeting_id: input.meeting_id,
+                title: input.title,
+                starts_at: input.starts_at ?? "",
+                status: input.status ?? "draft",
+                has_transcript: input.has_transcript ?? 0,
+                has_minutes: input.has_minutes ?? 0,
+                updated_at: input.updated_at ?? now,
+                meta: input.meta ?? "",
+            });
+        const row = this.getMeeting(input.meeting_id);
+        if (!row) throw new Error("local upsertMeeting: row vanished");
+        return row;
+    }
+
+    listMeetings(limit = 50): MeetingRow[] {
+        const rows = this.db
+            .prepare(
+                `SELECT * FROM meetings
+                 ORDER BY CASE WHEN starts_at = '' THEN updated_at ELSE starts_at END DESC
+                 LIMIT ?`,
+            )
+            .all(limit) as Array<Omit<MeetingRow, "tenant_id" | "product">>;
+        return rows.map((r) => ({
+            tenant_id: this.tenantId,
+            product: this.product,
+            ...r,
+        }));
+    }
+
+    getMeeting(meetingId: string): MeetingRow | null {
+        const row = this.db
+            .prepare(`SELECT * FROM meetings WHERE meeting_id = ?`)
+            .get(meetingId) as Omit<MeetingRow, "tenant_id" | "product"> | undefined;
+        if (!row) return null;
+        return { tenant_id: this.tenantId, product: this.product, ...row };
+    }
+
+    deleteMeeting(meetingId: string): void {
+        this.db.prepare(`DELETE FROM meetings WHERE meeting_id = ?`).run(meetingId);
+    }
+
+    searchFiles(query: string, limit = 5): FileRow[] {
+        const q = String(query || "").trim();
+        if (!q) return [];
+        const like = `%${q.replace(/[%_\\]/g, (c) => `\\${c}`)}%`;
+        const rows = this.db
+            .prepare(
+                `SELECT file_id, name, kind, folder, size_bytes, created_at, meta
+                 FROM files
+                 WHERE name LIKE ? ESCAPE '\\'
+                 ORDER BY created_at DESC
+                 LIMIT ?`,
+            )
+            .all(like, limit) as Array<{
+            file_id: string;
+            name: string;
+            kind: string;
+            folder: string;
+            size_bytes: number;
+            created_at: string;
+            meta: string;
+        }>;
+        return rows.map((r) => this.asFile(r));
+    }
+
+    getFile(fileId: string): FileRow | null {
+        const row = this.db
+            .prepare(
+                `SELECT file_id, name, kind, folder, size_bytes, created_at, meta
+                 FROM files WHERE file_id = ?`,
+            )
+            .get(fileId) as
+            | {
+                  file_id: string;
+                  name: string;
+                  kind: string;
+                  folder: string;
+                  size_bytes: number;
+                  created_at: string;
+                  meta: string;
+              }
+            | undefined;
+        return row ? this.asFile(row) : null;
+    }
+
+    deleteFile(fileId: string): number {
+        return this.db.prepare(`DELETE FROM files WHERE file_id = ?`).run(fileId).changes;
+    }
+
+    // ── inbox / calendar mirrors (local-first read plane on catalog.db) ───────
+    upsertEmailAccount(input: EmailAccountUpsert): EmailAccountRow {
+        const now = new Date().toISOString();
+        this.db
+            .prepare(
+                `INSERT INTO email_accounts (account_id, address, provider, sync_state, created_at)
+                 VALUES (@account_id, @address, @provider, @sync_state, @created_at)
+                 ON CONFLICT (account_id) DO UPDATE SET
+                     address = excluded.address, provider = excluded.provider,
+                     sync_state = excluded.sync_state`,
+            )
+            .run({
+                account_id: input.account_id,
+                address: input.address,
+                provider: input.provider,
+                sync_state: input.sync_state ?? "",
+                created_at: now,
+            });
+        const row = this.getEmailAccount(input.account_id);
+        if (!row) throw new Error("local upsertEmailAccount: row vanished");
+        return row;
+    }
+
+    listEmailAccounts(): EmailAccountRow[] {
+        const rows = this.db
+            .prepare(`SELECT * FROM email_accounts ORDER BY created_at`)
+            .all() as Array<{
+            account_id: string;
+            address: string;
+            provider: string;
+            sync_state: string;
+            created_at: string;
+        }>;
+        return rows.map((r) => ({
+            tenant_id: this.tenantId,
+            product: this.product,
+            ...r,
+        }));
+    }
+
+    getEmailAccount(accountId: string): EmailAccountRow | null {
+        const row = this.db
+            .prepare(`SELECT * FROM email_accounts WHERE account_id = ?`)
+            .get(accountId) as
+            | {
+                  account_id: string;
+                  address: string;
+                  provider: string;
+                  sync_state: string;
+                  created_at: string;
+              }
+            | undefined;
+        if (!row) return null;
+        return { tenant_id: this.tenantId, product: this.product, ...row };
+    }
+
+    upsertInboxThread(input: InboxThreadUpsert): InboxThreadRow {
+        this.db
+            .prepare(
+                `INSERT INTO inbox_threads (thread_id, account_id, subject, snippet,
+                                            participants, labels, unread, message_count, last_message_at)
+                 VALUES (@thread_id, @account_id, @subject, @snippet, @participants, @labels,
+                         @unread, @message_count, @last_message_at)
+                 ON CONFLICT (thread_id) DO UPDATE SET
+                     account_id = excluded.account_id, subject = excluded.subject,
+                     snippet = excluded.snippet, participants = excluded.participants,
+                     labels = excluded.labels, unread = excluded.unread,
+                     message_count = excluded.message_count, last_message_at = excluded.last_message_at`,
+            )
+            .run({
+                thread_id: input.thread_id,
+                account_id: input.account_id,
+                subject: input.subject,
+                snippet: input.snippet ?? "",
+                participants: input.participants ?? "[]",
+                labels: input.labels ?? "[]",
+                unread: input.unread ?? 0,
+                message_count: input.message_count ?? 0,
+                last_message_at: input.last_message_at,
+            });
+        const row = this.getInboxThread(input.thread_id);
+        if (!row) throw new Error("local upsertInboxThread: row vanished");
+        return row;
+    }
+
+    listInboxThreads(limit = 50): InboxThreadRow[] {
+        const rows = this.db
+            .prepare(
+                `SELECT * FROM inbox_threads ORDER BY last_message_at DESC LIMIT ?`,
+            )
+            .all(limit) as Array<Omit<InboxThreadRow, "tenant_id" | "product">>;
+        return rows.map((r) => ({
+            tenant_id: this.tenantId,
+            product: this.product,
+            ...r,
+        }));
+    }
+
+    listInboxThreadsByLabel(label: string, limit = 50): InboxThreadRow[] {
+        const rows = this.db
+            .prepare(
+                `SELECT t.* FROM inbox_threads t
+                 WHERE EXISTS (SELECT 1 FROM json_each(t.labels) je WHERE je.value = ?)
+                 ORDER BY t.last_message_at DESC LIMIT ?`,
+            )
+            .all(label, limit) as Array<Omit<InboxThreadRow, "tenant_id" | "product">>;
+        return rows.map((r) => ({
+            tenant_id: this.tenantId,
+            product: this.product,
+            ...r,
+        }));
+    }
+
+    getInboxThread(threadId: string): InboxThreadRow | null {
+        const row = this.db
+            .prepare(`SELECT * FROM inbox_threads WHERE thread_id = ?`)
+            .get(threadId) as Omit<InboxThreadRow, "tenant_id" | "product"> | undefined;
+        if (!row) return null;
+        return { tenant_id: this.tenantId, product: this.product, ...row };
+    }
+
+    setInboxThreadUnread(threadId: string, unread: number): void {
+        this.db
+            .prepare(`UPDATE inbox_threads SET unread = ? WHERE thread_id = ?`)
+            .run(unread, threadId);
+    }
+
+    deleteInboxThread(threadId: string): void {
+        this.db.prepare(`DELETE FROM inbox_messages WHERE thread_id = ?`).run(threadId);
+        this.db.prepare(`DELETE FROM inbox_threads WHERE thread_id = ?`).run(threadId);
+    }
+
+    upsertInboxMessage(input: InboxMessageUpsert): InboxMessageRow {
+        this.db
+            .prepare(
+                `INSERT INTO inbox_messages (message_id, thread_id, from_addr,
+                                             to_addrs, cc_addrs, sent_at, snippet, body_text, body_html, labels)
+                 VALUES (@message_id, @thread_id, @from_addr, @to_addrs, @cc_addrs,
+                         @sent_at, @snippet, @body_text, @body_html, @labels)
+                 ON CONFLICT (message_id) DO UPDATE SET
+                     thread_id = excluded.thread_id, from_addr = excluded.from_addr,
+                     to_addrs = excluded.to_addrs, cc_addrs = excluded.cc_addrs,
+                     sent_at = excluded.sent_at, snippet = excluded.snippet,
+                     body_text = excluded.body_text, body_html = excluded.body_html,
+                     labels = excluded.labels`,
+            )
+            .run({
+                message_id: input.message_id,
+                thread_id: input.thread_id,
+                from_addr: input.from_addr,
+                to_addrs: input.to_addrs ?? "[]",
+                cc_addrs: input.cc_addrs ?? "[]",
+                sent_at: input.sent_at,
+                snippet: input.snippet ?? "",
+                body_text: input.body_text ?? "",
+                body_html: input.body_html ?? "",
+                labels: input.labels ?? "[]",
+            });
+        const row = this.db
+            .prepare(`SELECT * FROM inbox_messages WHERE message_id = ?`)
+            .get(input.message_id) as Omit<InboxMessageRow, "tenant_id" | "product"> | undefined;
+        if (!row) throw new Error("local upsertInboxMessage: row vanished");
+        return { tenant_id: this.tenantId, product: this.product, ...row };
+    }
+
+    listThreadMessages(threadId: string): InboxMessageRow[] {
+        const rows = this.db
+            .prepare(
+                `SELECT * FROM inbox_messages WHERE thread_id = ? ORDER BY sent_at`,
+            )
+            .all(threadId) as Array<Omit<InboxMessageRow, "tenant_id" | "product">>;
+        return rows.map((r) => ({
+            tenant_id: this.tenantId,
+            product: this.product,
+            ...r,
+        }));
+    }
+
+    searchInboxMessages(query: string, limit = 20): InboxMessageRow[] {
+        const q = String(query || "").trim();
+        if (!q) return [];
+        const like = `%${q.replace(/[%_\\]/g, (c) => `\\${c}`)}%`;
+        const rows = this.db
+            .prepare(
+                `SELECT * FROM inbox_messages
+                 WHERE (from_addr LIKE ? ESCAPE '\\' OR snippet LIKE ? ESCAPE '\\'
+                        OR body_text LIKE ? ESCAPE '\\' OR body_html LIKE ? ESCAPE '\\')
+                 ORDER BY sent_at DESC LIMIT ?`,
+            )
+            .all(like, like, like, like, limit) as Array<
+            Omit<InboxMessageRow, "tenant_id" | "product">
+        >;
+        return rows.map((r) => ({
+            tenant_id: this.tenantId,
+            product: this.product,
+            ...r,
+        }));
+    }
+
+    upsertCalendarCal(input: CalendarCalUpsert): CalendarCalRow {
+        const now = new Date().toISOString();
+        this.db
+            .prepare(
+                `INSERT INTO calendar_cals (cal_id, title, source, sync_token, created_at)
+                 VALUES (@cal_id, @title, @source, @sync_token, @created_at)
+                 ON CONFLICT (cal_id) DO UPDATE SET
+                     title = excluded.title, source = excluded.source, sync_token = excluded.sync_token`,
+            )
+            .run({
+                cal_id: input.cal_id,
+                title: input.title,
+                source: input.source,
+                sync_token: input.sync_token ?? "",
+                created_at: now,
+            });
+        const row = this.db
+            .prepare(`SELECT * FROM calendar_cals WHERE cal_id = ?`)
+            .get(input.cal_id) as Omit<CalendarCalRow, "tenant_id" | "product"> | undefined;
+        if (!row) throw new Error("local upsertCalendarCal: row vanished");
+        return { tenant_id: this.tenantId, product: this.product, ...row };
+    }
+
+    listCalendarCals(): CalendarCalRow[] {
+        const rows = this.db
+            .prepare(`SELECT * FROM calendar_cals ORDER BY created_at`)
+            .all() as Array<Omit<CalendarCalRow, "tenant_id" | "product">>;
+        return rows.map((r) => ({
+            tenant_id: this.tenantId,
+            product: this.product,
+            ...r,
+        }));
+    }
+
+    upsertCalendarEvent(input: CalendarEventUpsert): CalendarEventRow {
+        this.db
+            .prepare(
+                `INSERT INTO calendar_events (event_id, cal_id, uid, title,
+                                              starts_at, ends_at, rrule, location, origin, meta)
+                 VALUES (@event_id, @cal_id, @uid, @title, @starts_at, @ends_at,
+                         @rrule, @location, @origin, @meta)
+                 ON CONFLICT (event_id) DO UPDATE SET
+                     cal_id = excluded.cal_id, uid = excluded.uid, title = excluded.title,
+                     starts_at = excluded.starts_at, ends_at = excluded.ends_at,
+                     rrule = excluded.rrule, location = excluded.location,
+                     origin = excluded.origin, meta = excluded.meta`,
+            )
+            .run({
+                event_id: input.event_id,
+                cal_id: input.cal_id,
+                uid: input.uid ?? "",
+                title: input.title,
+                starts_at: input.starts_at,
+                ends_at: input.ends_at,
+                rrule: input.rrule ?? "",
+                location: input.location ?? "",
+                origin: input.origin ?? "local",
+                meta: input.meta ?? "",
+            });
+        const row = this.db
+            .prepare(`SELECT * FROM calendar_events WHERE event_id = ?`)
+            .get(input.event_id) as Omit<CalendarEventRow, "tenant_id" | "product"> | undefined;
+        if (!row) throw new Error("local upsertCalendarEvent: row vanished");
+        return { tenant_id: this.tenantId, product: this.product, ...row };
+    }
+
+    listCalendarEvents(fromIso: string, toIso: string): CalendarEventRow[] {
+        const rows = this.db
+            .prepare(
+                `SELECT * FROM calendar_events
+                 WHERE starts_at < ? AND ends_at >= ?
+                 ORDER BY starts_at`,
+            )
+            .all(toIso, fromIso) as Array<Omit<CalendarEventRow, "tenant_id" | "product">>;
+        return rows.map((r) => ({
+            tenant_id: this.tenantId,
+            product: this.product,
+            ...r,
+        }));
+    }
+
+    searchCalendarEventsByTitle(query: string, limit = 5): CalendarEventRow[] {
+        const q = String(query || "").trim();
+        if (!q) return [];
+        const like = `%${q.replace(/[%_\\]/g, (c) => `\\${c}`)}%`;
+        const rows = this.db
+            .prepare(
+                `SELECT * FROM calendar_events
+                 WHERE title LIKE ? ESCAPE '\\'
+                 ORDER BY starts_at ASC LIMIT ?`,
+            )
+            .all(like, limit) as Array<Omit<CalendarEventRow, "tenant_id" | "product">>;
+        return rows.map((r) => ({
+            tenant_id: this.tenantId,
+            product: this.product,
+            ...r,
+        }));
+    }
+
+    upsertEmailAiCache(input: EmailAiCacheUpsert): EmailAiCacheRow {
+        const now = new Date().toISOString();
+        this.db
+            .prepare(
+                `INSERT INTO email_ai_cache (message_id, summary, urgency,
+                                             is_spam, suggested_reply, model_meta, updated_at)
+                 VALUES (@message_id, @summary, @urgency, @is_spam, @suggested_reply, @model_meta, @updated_at)
+                 ON CONFLICT (message_id) DO UPDATE SET
+                     summary = excluded.summary, urgency = excluded.urgency,
+                     is_spam = excluded.is_spam, suggested_reply = excluded.suggested_reply,
+                     model_meta = excluded.model_meta, updated_at = excluded.updated_at`,
+            )
+            .run({
+                message_id: input.message_id,
+                summary: input.summary ?? "",
+                urgency: input.urgency ?? "",
+                is_spam: input.is_spam ?? 0,
+                suggested_reply: input.suggested_reply ?? "",
+                model_meta: input.model_meta ?? "",
+                updated_at: now,
+            });
+        const row = this.getEmailAiCache(input.message_id);
+        if (!row) throw new Error("local upsertEmailAiCache: row vanished");
+        return row;
+    }
+
+    getEmailAiCache(messageId: string): EmailAiCacheRow | null {
+        const row = this.db
+            .prepare(`SELECT * FROM email_ai_cache WHERE message_id = ?`)
+            .get(messageId) as Omit<EmailAiCacheRow, "tenant_id" | "product"> | undefined;
+        if (!row) return null;
+        return { tenant_id: this.tenantId, product: this.product, ...row };
+    }
+
+    mapLatestMessageIdsForThreads(threadIds: string[]): Map<string, string> {
+        if (threadIds.length === 0) return new Map();
+        const placeholders = threadIds.map(() => "?").join(",");
+        const rows = this.db
+            .prepare(
+                `SELECT im.thread_id, im.message_id
+                 FROM inbox_messages im
+                 INNER JOIN (
+                     SELECT thread_id, MAX(sent_at) AS max_sent
+                     FROM inbox_messages
+                     WHERE thread_id IN (${placeholders})
+                     GROUP BY thread_id
+                 ) latest ON im.thread_id = latest.thread_id AND im.sent_at = latest.max_sent`,
+            )
+            .all(...threadIds) as { thread_id: string; message_id: string }[];
+        const out = new Map<string, string>();
+        for (const row of rows) out.set(row.thread_id, row.message_id);
+        return out;
+    }
+
+    getEmailAiCaches(messageIds: string[]): Map<string, EmailAiCacheRow> {
+        if (messageIds.length === 0) return new Map();
+        const placeholders = messageIds.map(() => "?").join(",");
+        const rows = this.db
+            .prepare(
+                `SELECT * FROM email_ai_cache WHERE message_id IN (${placeholders})`,
+            )
+            .all(...messageIds) as Array<Omit<EmailAiCacheRow, "tenant_id" | "product">>;
+        return new Map(
+            rows.map((r) => [
+                r.message_id,
+                { tenant_id: this.tenantId, product: this.product, ...r },
+            ]),
+        );
+    }
+
+    // ── semantic memory facts (local-first GBrain memory-lane replacement) ───
+    rememberFacts(
+        facts: Array<{ content: string; source_ref?: string; fact_id?: string }>,
+    ): void {
+        const now = new Date().toISOString();
+        const upsert = this.db.prepare(
+            `INSERT INTO memory_facts (fact_id, content, source_ref, created_at, updated_at)
+             VALUES (@fact_id, @content, @source_ref, @created_at, @updated_at)
+             ON CONFLICT (fact_id) DO UPDATE SET
+                 content = excluded.content,
+                 source_ref = excluded.source_ref,
+                 updated_at = excluded.updated_at`,
+        );
+        const tx = this.db.transaction(() => {
+            for (const f of facts) {
+                const content = String(f.content || "").trim();
+                if (!content) continue;
+                const factId =
+                    (typeof f.fact_id === "string" && f.fact_id.trim()) ||
+                    `fact_${crypto.randomUUID().replace(/-/g, "").slice(0, 20)}`;
+                upsert.run({
+                    fact_id: factId,
+                    content,
+                    source_ref: typeof f.source_ref === "string" ? f.source_ref : "",
+                    created_at: now,
+                    updated_at: now,
+                });
+            }
+        });
+        tx();
+    }
+
+    recallFacts(query: string, k = 5): Array<{
+        fact_id: string;
+        content: string;
+        source_ref: string;
+    }> {
+        const q = String(query || "").trim();
+        if (!q) return this.listFacts(k).map((f) => ({
+            fact_id: f.fact_id,
+            content: f.content,
+            source_ref: f.source_ref,
+        }));
+        const like = `%${q.replace(/[%_\\]/g, (c) => `\\${c}`)}%`;
+        const rows = this.db
+            .prepare(
+                `SELECT fact_id, content, source_ref FROM memory_facts
+                 WHERE content LIKE ? ESCAPE '\\'
+                 ORDER BY updated_at DESC LIMIT ?`,
+            )
+            .all(like, k) as Array<{ fact_id: string; content: string; source_ref: string }>;
+        if (rows.length > 0) return rows;
+        // Fail-soft: no lexical hit → newest facts (still useful workspace memory).
+        return this.listFacts(k).map((f) => ({
+            fact_id: f.fact_id,
+            content: f.content,
+            source_ref: f.source_ref,
+        }));
+    }
+
+    listFacts(limit = 100): Array<{
+        fact_id: string;
+        content: string;
+        source_ref: string;
+        created_at: string;
+        updated_at: string;
+    }> {
+        return this.db
+            .prepare(
+                `SELECT fact_id, content, source_ref, created_at, updated_at
+                 FROM memory_facts ORDER BY updated_at DESC LIMIT ?`,
+            )
+            .all(limit) as Array<{
+            fact_id: string;
+            content: string;
+            source_ref: string;
+            created_at: string;
+            updated_at: string;
+        }>;
+    }
 }
 
-/** Open (or create) the workspace catalog chat store for (tenant, product). */
 export function openLocalChatStore(
     tenant: string,
     product: Product,
     env: NodeJS.ProcessEnv = process.env,
 ): LocalChatStore {
     const ws = ensureWorkspace(tenant, product, env);
-    return new LocalChatStore(tenant, product, ws.catalog);
+    const cached = _storeCache.get(ws.catalog);
+    if (cached) return cached;
+    const store = new LocalChatStore(tenant, product, ws.catalog);
+    _storeCache.set(ws.catalog, store);
+    return store;
+}
+
+/** Test helper — drop cached handles (does not delete catalog files). */
+export function resetLocalChatStoreCacheForTests(): void {
+    const stores = [..._storeCache.values()];
+    _storeCache.clear();
+    for (const s of stores) {
+        try {
+            s.close();
+        } catch {
+            /* ignore */
+        }
+    }
 }

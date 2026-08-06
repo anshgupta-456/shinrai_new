@@ -19,7 +19,7 @@
 import { timingSafeEqual } from "node:crypto";
 import { Router, type NextFunction, type Request, type Response } from "express";
 import { getDb } from "../db/shinraiDb.ts";
-import { openNs } from "../lib/nsDb.ts";
+import { openMirrorStore } from "../lib/localFirst/index.ts";
 import type { Product } from "../lib/product.ts";
 
 const BODY_CAP = 4000;
@@ -68,7 +68,7 @@ function requireServiceNs(req: Request, res: Response, next: NextFunction): void
 
 function handleOf(res: Response) {
     const { tenant, product } = res.locals.ns as { tenant: string; product: Product };
-    return openNs(tenant, product);
+    return openMirrorStore(tenant, product);
 }
 
 function cap(s: string): string {

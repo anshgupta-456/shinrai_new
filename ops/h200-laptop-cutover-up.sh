@@ -6,13 +6,13 @@
 #   bash ops/h200-laptop-cutover-up.sh
 #
 # What it does:
-#   1) Starts (or verifies) SSH tunnel → H200 loopback (8900/9010/8211/8209)
-#   2) Prints the cutover env fragment to source
-#   3) Reminds how to start GBrain :8210 + Core :3001
+#   1) Starts (or verifies) SSH tunnel → H200 loopback (8900/8910/9010/8211/8209)
+#   2) Prints the cutover env fragment to source (genius :8910 + spark embed/rerank)
+#   3) Reminds how to start GBrain :8210 + Core :3001 + Hermes resync
 #   4) Optionally runs ops/h200-laptop-cutover-prove.ts when --prove
 #
 # Does NOT start H200 services (use bash ops/h200-server-bringup.sh on the server).
-# Does NOT start B1–B6 SessionDB/moat.
+# Does NOT start B1–B6 SessionDB/moat (use SHINRAI_LOCAL_FIRST on laptop for that).
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -59,12 +59,12 @@ echo "  host=$HOST"
 if tunnel_ok; then
   echo "[ok] tunnel Spark :8900 ready (Bearer)"
 else
-  echo "[start] SSH tunnel 8900/9010/8211/8209 → $HOST"
+  echo "[start] SSH tunnel 8900/8910/9010/8211/8209 → $HOST"
   # Prefer the dedicated tunnel script when bash can background it.
   if [[ -x "$ROOT/ops/h200-spark-laptop-tunnel.sh" ]] || [[ -f "$ROOT/ops/h200-spark-laptop-tunnel.sh" ]]; then
     bash "$ROOT/ops/h200-spark-laptop-tunnel.sh" --background || {
       echo "WARN: background tunnel failed — start manually:"
-      echo "  ssh -N -L 8900:127.0.0.1:8900 -L 9010:127.0.0.1:9010 -L 8211:127.0.0.1:8211 -L 8209:127.0.0.1:8209 $HOST"
+      echo "  ssh -N -L 8900:127.0.0.1:8900 -L 8910:127.0.0.1:8910 -L 9010:127.0.0.1:9010 -L 8211:127.0.0.1:8211 -L 8209:127.0.0.1:8209 $HOST"
       exit 1
     }
   fi
@@ -81,8 +81,15 @@ else
   done
 fi
 
-for port in 9010 8211 8209; do
-  if curl -sf --max-time 3 "http://127.0.0.1:${port}/health" >/dev/null 2>&1; then
+for port in 9010 8211 8209 8910; do
+  if [[ "$port" == "8910" ]]; then
+    if curl -sf --max-time 3 -H "Authorization: Bearer ${TOKEN}" \
+      "http://127.0.0.1:8910/health" >/dev/null 2>&1; then
+      echo "[ok] localhost:8910 genius OpenAI proxy"
+    else
+      echo "[warn] localhost:8910 genius proxy not healthy — on H200: bash ops/h200-genius-openai-proxy.sh --background"
+    fi
+  elif curl -sf --max-time 3 "http://127.0.0.1:${port}/health" >/dev/null 2>&1; then
     echo "[ok] localhost:${port} health"
   else
     echo "[warn] localhost:${port} not healthy yet (tunnel up but remote service?)"
@@ -96,6 +103,7 @@ SIL_PRODUCT_OCR_URL=http://127.0.0.1:9010/v1/parse \
 echo "SHINRAI_INGEST_URL=http://127.0.0.1:8209"
 echo "SHINRAI_BRAIN_URL=http://127.0.0.1:8210"
 echo "SHINRAI_UNLIMITED_OCR_URL=http://127.0.0.1:9010"
+echo "# Fast-lane collapsed — do NOT export SHINRAI_FASTLANE_URL"
 
 echo
 echo "======== start product plane (separate terminals) ========"
@@ -112,6 +120,11 @@ echo "  source <(SIL_PRODUCT_OCR_URL=http://127.0.0.1:9010/v1/parse bash ../../o
 echo "  export SHINRAI_INGEST_URL=http://127.0.0.1:8209 SHINRAI_BRAIN_URL=http://127.0.0.1:8210"
 echo "  export PORT=3001"
 echo "  npx tsx src/server.ts"
+echo
+echo "  # Hermes runtimes (genius → :8910)"
+echo "  export SHINRAI_GENIUS_URL=http://127.0.0.1:8910/v1 SHINRAI_SPARK_TOKEN=$TOKEN"
+echo "  unset SHINRAI_FASTLANE_URL"
+echo "  bash ops/ws-runtime-resync.sh"
 
 if [[ "$PROVE" -eq 1 ]]; then
   echo
@@ -131,8 +144,9 @@ fi
 
 echo
 echo "LAPTOP CUTOVER UP OK"
+echo "  matrix:     docs/implementation/product-ws-to-spark-local-matrix.md"
 echo "  prove later: bash ops/h200-laptop-cutover-up.sh --prove"
 echo "  FE API smoke: npx tsx ops/h200-fe-cutover-smoke.ts"
 echo "  ingest E2E:  npx tsx ops/h200-live-ingest-e2e-prove.ts"
 echo "  H200 side:   bash ops/h200-server-bringup.sh"
-echo "  WS compose:  bash ops/ws-product-spark-cutover.sh  # opt-in override only"
+echo "  Docker:      bash ops/ws-product-spark-cutover.sh --up"

@@ -11,6 +11,8 @@ import { readFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { buildApp, BOOT_MARKER } from "./app.ts";
 import { moatBootSelfTest } from "./lib/moat.ts";
+import { installDesktopMintFromEnv } from "./lib/desktopMintBoot.ts";
+import { isExternalMoatMint } from "./lib/actionIntent.ts";
 import { wireGoogleExecutors } from "./lib/wireGoogleExecutors.ts";
 import { wireRecordExecutors } from "./lib/wireRecordExecutors.ts";
 import { startSyncLoop } from "./lib/google/sync.ts";
@@ -40,6 +42,17 @@ function loadLocalEnv(): void {
 loadLocalEnv();
 
 const PORT = Number(process.env.PORT) || 3001;
+
+// Desktop sole-signer: register mint handler from injected MOAT_SECRET before
+// self-test. EXTERNAL off → no-op (appliance Core first-sign path).
+if (isExternalMoatMint()) {
+    if (!installDesktopMintFromEnv()) {
+        // eslint-disable-next-line no-console
+        console.warn(
+            "[shinrai-be] WARNING: SHINRAI_MOAT_MINT_EXTERNAL=1 but mint handler not installed — mint fail-closed",
+        );
+    }
+}
 
 // Moat verifier self-test BEFORE listen — a broken verifier must crash the
 // boot, not come up healthy. Unset secret = warn; approve paths fail closed.

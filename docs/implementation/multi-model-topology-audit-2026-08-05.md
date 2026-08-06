@@ -5,7 +5,7 @@ description: >-
   topology after Era B Spark cutover. No redesign; no OAD; no Spark ABI/residency
   changes. Founder constraints honored.
 date: 2026-08-05
-last_updated: 2026-08-05
+last_updated: 2026-08-06
 status: audit
 authority: >-
   inference-topology.json · product-ws-to-spark-local-matrix ·
@@ -16,12 +16,15 @@ authority: >-
 
 | Field | Value |
 |---|---|
-| Scope | Read-only. No code changes in this deliverable. |
+| Scope | Originally read-only; programme M1–M6 later closed the additive gaps below |
 | Constraint | No redesign · no new OAD · no Spark runtime/ABI/residency/scheduler/admission changes · no Hermes replacement · preserve Era B cutover |
 | Era B status | Genius `:8910` · Spark embed/rerank · OCR/ASR/ingest · Hermes↔genius · Core↔Spark **complete** |
-| Question | What remains to finish the **documented** multi-model topology? |
+| Programme (2026-08-06) | **M1–M6 done** — see [era-b-cutover-status §0](era-b-cutover-status-2026-08-05.md#0-done-till-now-executive-ledger) |
+| Question (historical) | What remains to finish the **documented** multi-model topology? |
 
-**One-line verdict:** Under binding Era B / B1 law, **Genius is the sole Spark-resident LLM by design**. Conductor already exists as a **classifier** (not a model dispatcher). Fast-lane Qwopus is **code-complete but intentionally collapsed** (Spark co-residency superseded without a new OAD). Qwen9B remains an **optional H200 sidecar** (not wired). Genius **mmproj / spark-vision** is declared but **engine-blocked** (manifest projector field gap — Spark change). Factory CAD `:8420–8422` are product-plane CPU and were **not** part of the H200 tunnel cutover.
+**One-line verdict (updated 2026-08-06):** Under Era B / B1 law, **Genius is the sole Spark-resident LLM**. Programme **M1–M6 are complete** (env hygiene, Factory CAD + integration, optional Qwen, Meetings additive, SIL cutover wiring). Fast-lane stays collapsed; mmproj/spark-vision remains Spark-blocked; `SIL_ORCHESTRATOR` stays opt-in. Full done-ledger: [era-b-cutover-status §0](era-b-cutover-status-2026-08-05.md#0-done-till-now-executive-ledger).
+
+~~**Original audit verdict (2026-08-05):**~~ Genius sole Spark LLM; Conductor classifier-only; Fast-lane collapsed; Qwen optional unset; mmproj engine-blocked; Factory CAD down on audited laptop — **superseded by programme M1–M6**.
 
 ---
 
@@ -39,9 +42,11 @@ FE (:3137 optional)
         ├─► GBrain (:8210) ──Bearer──► Spark (:8900) embed + rerank
         ├─► Ingest sidecar (:8209) + Unlimited-OCR (:9010)   [tunnel]
         ├─► ASR (:8211)                                       [tunnel]
-        └─► Factory API (:8420)  [DOWN on laptop cutover session]
+        └─► Factory API (:8420)  [M2/M4 — laptop product CPU when compose up]
               ├─ render (:8421) / compile (:8422)  [product CPU — not tunneled]
               └─ FACTORY_* LLM URLs → :8910 genius (when Factory process up)
+        └─► SIL (:8700 optional)  [M6 — SIL_ORCHESTRATOR=1 only]
+              └─ SIL_SPARK_* → :8900 · SIL_PRODUCT_OCR_URL → Unlimited-OCR
 ```
 
 ### Component status (implemented cutover)
@@ -57,9 +62,11 @@ FE (:3137 optional)
 | OCR | Product doc parse + bbox | `:9010` |
 | ASR | Meetings transcript | `:8211` |
 | Embed / Rerank | Dense + rerank | Spark aliases |
-| Factory CAD | SketchIR / render / compile | `:8420–8422` **not running** on audited laptop |
-| Qwopus | — | **unset / collapsed** |
-| Qwen9B | — | **unset / not warm** |
+| Factory CAD | SketchIR / render / compile | `:8420–8422` **M2/M4 proven** (laptop product CPU) |
+| Qwopus | — | **unset / collapsed** (M1 + M4 Path A) |
+| Qwen9B | — | **optional** — M3 fail-soft; warm via tunnel when needed |
+| Meetings | ASR + minutes | **M5 additive** TranscriptIR / omnisearch |
+| SIL | Optional `:8700` | **M6** `SIL_SPARK_*` wired; strangler opt-in |
 
 Authority snapshot: [era-b-cutover-status-2026-08-05.md](era-b-cutover-status-2026-08-05.md).
 
@@ -305,7 +312,7 @@ Constraints for every milestone: preserve Era B cutover; no Spark ABI/residency/
 | Risks | Low |
 | Acceptance | Cutover Core starts without qwen9b connection attempts when Qwen optional-off |
 | Dependencies | None |
-| **Status 2026-08-05** | **DONE** — [m1-env-hygiene-report-2026-08-05.md](m1-env-hygiene-report-2026-08-05.md); gate `ops/tests/spark-cutover-env-hygiene.test.mjs` 8/8 |
+| **Status 2026-08-06** | hygiene **9/9** (M6 SIL row added); see [m1-env-hygiene-report-2026-08-05.md](m1-env-hygiene-report-2026-08-05.md) |
 
 ### Milestone M2 — Factory CAD ports on product plane
 
@@ -320,6 +327,7 @@ Constraints for every milestone: preserve Era B cutover; no Spark ABI/residency/
 | Risks | Disk/CPU; `:8422` clash with mesh window |
 | Acceptance | Factory API health 200; Core factory proxy reaches sidecar |
 | Dependencies | M1 optional |
+| **Status 2026-08-05** | **DONE** — [m2-factory-cad-report-2026-08-05.md](m2-factory-cad-report-2026-08-05.md); live `LAPTOP_FACTORY_CAD_PROVE_OK`; gate 6/6 (re-proved 2026-08-06 + Docker genius rewrite) |
 
 ### Milestone M3 — Optional Qwen9B sidecar (documented path)
 
@@ -334,6 +342,7 @@ Constraints for every milestone: preserve Era B cutover; no Spark ABI/residency/
 | Risks | VRAM on H200/WS; GPU contention with Spark B1 if same device — use separate GPU |
 | Acceptance | With sidecar up: VLM fallback works; with sidecar down: Pipeline A / UOCR fail-soft unchanged |
 | Dependencies | M2 for end-to-end Sketch; M1 for clean env |
+| **Status 2026-08-06** | **DONE** — [m3-qwen9b-sidecar-report-2026-08-06.md](m3-qwen9b-sidecar-report-2026-08-06.md); `LAPTOP_QWEN9B_FAILSOFT_OK`; warm `:8009` via tunnel/`--up-local` |
 
 ### Milestone M4 — Fast-lane founder gate (no code until decision)
 
@@ -348,6 +357,29 @@ Constraints for every milestone: preserve Era B cutover; no Spark ABI/residency/
 | Risks | Path B violates current constraints |
 | Acceptance | Founder-signed choice among A/B/C in §10 |
 | Dependencies | None |
+| **Status 2026-08-06** | **Path A recorded** in [m4-factory-integration-report-2026-08-06.md](m4-factory-integration-report-2026-08-06.md) §11 — FastLane stays collapsed |
+
+### Programme M4 — Factory Integration (user programme)
+
+| Field | Content |
+|---|---|
+| Objective | Wire/prove Factory CAD + Core/Genius/OCR/Qwen matrix; sample IR→STEP e2e |
+| Files | `ops/laptop-factory-integration-*.{ts,sh}`, tests, report |
+| **Status 2026-08-06** | **DONE** — [m4-factory-integration-report-2026-08-06.md](m4-factory-integration-report-2026-08-06.md); `LAPTOP_FACTORY_INTEGRATION_PROVE_OK` |
+
+### Programme M5 — Meetings pipeline (user programme)
+
+| Field | Content |
+|---|---|
+| Objective | Additive TranscriptIR blob + dual-read + GBrain honesty + omnisearch + writeback meta |
+| **Status 2026-08-06** | **DONE** — [m5-meetings-pipeline-report-2026-08-06.md](m5-meetings-pipeline-report-2026-08-06.md); `LAPTOP_MEETINGS_M5_PROVE_OK` |
+
+### Programme M6 — SIL cutover wiring (user programme)
+
+| Field | Content |
+|---|---|
+| Objective | Era B SIL env honesty + prove; no new recipes; strangler stays opt-in |
+| **Status 2026-08-06** | **DONE** — [m6-sil-cutover-wiring-report-2026-08-06.md](m6-sil-cutover-wiring-report-2026-08-06.md); `LAPTOP_SIL_M6_PROVE_OK` |
 
 ### Milestone M5 — mmproj / spark-vision (out of programme unless Spark gate opened)
 
@@ -393,17 +425,14 @@ Constraints for every milestone: preserve Era B cutover; no Spark ABI/residency/
 
 ## Bottom line
 
-**Already complete under Era B:** Genius, Spark embed/rerank, OCR, ASR, ingest, Hermes↔genius, Core↔Spark, Conductor-as-classifier (running on genius).
+**Already complete under Era B (2026-08-05):** Genius, Spark embed/rerank, OCR, ASR, ingest, Hermes↔genius, Core↔Spark, Conductor-as-classifier (running on genius).
 
-**Remaining that matches architecture without a new OAD:**
+**Programme closed (2026-08-05 → 2026-08-06):** M1 env hygiene · M2 Factory CAD · M3 Qwen sidecar · M4 Factory integration (+ FastLane Path A) · M5 Meetings additive · M6 SIL cutover wiring. Combined ledger: [era-b-cutover-status §0](era-b-cutover-status-2026-08-05.md#0-done-till-now-executive-ledger).
 
-1. Factory CAD `:8420–8422` on the laptop product plane.  
-2. Optional Qwen9B sidecar + env/tunnel.  
-3. Cutover env hygiene for stale Qwen URLs.  
-
-**Not “remaining wiring” — architectural stop-lines:**
+**Still open (not “remaining wiring” under current law):**
 
 - Spark-resident Qwopus / `max_llm_residents>1` → **new OAD**.  
-- Genius mmproj / live spark-vision → **Spark manifest+argv change** (forbidden under current rules until founder opens it).  
-
+- Genius mmproj / live spark-vision → **Spark manifest+argv change** (forbidden until founder opens it).  
+- Default `SIL_ORCHESTRATOR=1` / Product WS `llm-stack` teardown → operator go after sustained green.  
+- Audit-track Conductor complexity polish → optional UX only.
 Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社

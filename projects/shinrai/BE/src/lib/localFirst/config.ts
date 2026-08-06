@@ -1,7 +1,7 @@
 /**
  * localFirst/config.ts — SHINRAI_LOCAL_FIRST gate for Core BE.
- * When enabled, document blobs + index + chat transcripts live under SHINRAI_DATA_ROOT.
- * OCR/embed remain remote compute. Moat / Hermes SessionDB unchanged (B6/B4 later).
+ * When enabled, document blobs + index + chat transcripts + durable runs live under SHINRAI_DATA_ROOT.
+ * OCR/embed remain remote compute. Moat / full Hermes SessionDB disable unchanged (B6/B4 later).
  */
 export const LOCAL_FIRST_ENV = "SHINRAI_LOCAL_FIRST";
 export const DATA_ROOT_ENV = "SHINRAI_DATA_ROOT";

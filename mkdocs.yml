@@ -216,6 +216,17 @@ nav:
           - implementation/spark-m0b-hardware-blocked-2026-08-02.md
           - implementation/platform-integration-phase-audit-2026-08-02.md
           - implementation/platform-integration-progress.md
+          - implementation/era-b-cutover-status-2026-08-05.md
+          - implementation/multi-model-topology-audit-2026-08-05.md
+          - implementation/m1-env-hygiene-report-2026-08-05.md
+          - implementation/m2-factory-cad-report-2026-08-05.md
+          - implementation/m3-qwen9b-sidecar-report-2026-08-06.md
+          - implementation/m4-factory-integration-report-2026-08-06.md
+          - implementation/m5-meetings-pipeline-report-2026-08-06.md
+          - implementation/m6-sil-cutover-wiring-report-2026-08-06.md
+          - implementation/post-m6-repository-consistency-audit-2026-08-06.md
+          - implementation/post-stop-sustainment-port-reaudit-2026-08-06.md
+          - implementation/post-stop-sustainment-warm-live-sil-2026-08-06.md
           - implementation/platform-integration-cd-pre-audit-2026-08-02.md
           - implementation/platform-integration-cd-validation-report-2026-08-02.md
           - implementation/platform-integration-embed-adapter-decision.md

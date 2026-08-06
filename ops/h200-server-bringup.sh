@@ -7,12 +7,14 @@
 #
 # Starts (skip-if-healthy unless FORCE_RESTART=1):
 #   REQUIRED: Spark B1 :8900 (GPU1) · Unlimited-OCR :9010 (GPU2) · PaddleOCR :8829 (CPU)
+#   REQUIRED: genius OpenAI proxy :8910 (product-plane Bearer shim → loopback engine)
 #   WARM:     ingest :8209 (CPU) · ASR :8211 (CPU; fail-soft if models missing)
 # Does NOT start WS/laptop product plane (Core :3001, FE, GBrain :8210, Hermes, Factory).
 #
 # Env:
 #   FORCE_RESTART=1   — restart even when healthy
 #   SKIP_SPARK=1      — leave Spark alone
+#   SKIP_GENIUS_PROXY=1 — skip :8910 OpenAI proxy (Hermes cutover will fail)
 #   SKIP_OCR=1        — skip Unlimited-OCR
 #   SKIP_PADDLE=1     — skip Paddle
 #   SKIP_INGEST=1     — skip ingest sidecar
@@ -27,6 +29,7 @@ cd "$REPO_ROOT"
 
 FORCE_RESTART="${FORCE_RESTART:-0}"
 SKIP_SPARK="${SKIP_SPARK:-0}"
+SKIP_GENIUS_PROXY="${SKIP_GENIUS_PROXY:-0}"
 SKIP_OCR="${SKIP_OCR:-0}"
 SKIP_PADDLE="${SKIP_PADDLE:-0}"
 SKIP_INGEST="${SKIP_INGEST:-0}"
@@ -37,6 +40,7 @@ die() { echo "ERROR: $*" >&2; exit 1; }
 need() { [[ -f "$1" ]] || die "missing $1"; }
 
 need "$OPS/h200-spark-b1-bringup.sh"
+need "$OPS/h200-genius-openai-proxy.sh"
 need "$OPS/h200-unlimited-ocr-bringup.sh"
 need "$OPS/h200-paddle-ocr-bringup.sh"
 need "$OPS/h200-ingest-bringup.sh"
@@ -171,6 +175,17 @@ else
   echo "[skip] spark (SKIP_SPARK=1)"
 fi
 
+# --- Genius OpenAI proxy (product-plane; Spark ABI untouched) ---
+if [[ "$SKIP_GENIUS_PROXY" != "1" && "$SKIP_SPARK" != "1" ]]; then
+  if curl -sf --max-time 3 "${AUTH_HDR[@]}" "http://127.0.0.1:8910/health" >/dev/null 2>&1; then
+    echo "[skip] genius OpenAI proxy :8910 already healthy"
+  else
+    run_step "genius OpenAI proxy :8910" bash "$OPS/h200-genius-openai-proxy.sh" --background
+  fi
+else
+  echo "[skip] genius OpenAI proxy (SKIP_GENIUS_PROXY=1 or SKIP_SPARK=1)"
+fi
+
 echo
 echo "======== port audit ========"
 # Audit needs Bearer for Spark under token mode
@@ -179,5 +194,6 @@ bash "$OPS/h200-server-port-audit.sh"
 
 echo
 echo "H200 SERVER BRINGUP OK"
-echo "  Laptop next: bash ops/h200-spark-laptop-tunnel.sh"
-echo "  Then:        source <(bash ops/h200-spark-product-cutover-env.sh)"
+echo "  Laptop next: bash ops/h200-laptop-cutover-up.sh"
+echo "  Env:         source <(bash ops/h200-spark-product-cutover-env.sh)"
+echo "  Matrix:      docs/implementation/product-ws-to-spark-local-matrix.md"

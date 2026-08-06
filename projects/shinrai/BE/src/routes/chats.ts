@@ -196,11 +196,24 @@ export function chatsRouter(): Router {
         return openNs(tenant, product);
     }
 
+    /** Runs journal handle — catalog.db when local-first, else Core shinrai.db. */
     function coreHandleFor(req: Request, res: Response) {
         const product = productOf(req, res);
         if (product === null) return null;
         res.setHeader("Cache-Control", "no-store");
-        return openNs(tenantOf(res), product);
+        const tenant = tenantOf(res);
+        if (isLocalFirst()) {
+            try {
+                return openLocalChatStore(tenant, product);
+            } catch (err) {
+                if (err instanceof LocalFirstConfigError) {
+                    res.status(503).json({ error: err.code, message: err.message });
+                    return null;
+                }
+                throw err;
+            }
+        }
+        return openNs(tenant, product);
     }
 
     // GET /agent/chats — list all chats in this ns (newest first).
@@ -648,7 +661,7 @@ export function chatsRouter(): Router {
 
     // ── durable runs (DURABLE-RUN-PLAN §4): survive a page change ──────────────
     // The newest active run for a chat — the FE asks on mount to decide whether to
-    // resume. ns-gated via Core handle (runs stay on Core shinrai.db this slice).
+    // resume. Local-first → catalog.db; else Core shinrai.db (ns-gated).
     router.get("/:chat_id/active-run", requireAuth, (req, res) => {
         const h = coreHandleFor(req, res);
         if (!h) return;

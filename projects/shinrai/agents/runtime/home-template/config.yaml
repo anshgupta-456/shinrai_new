@@ -11,6 +11,10 @@ model:
   provider: custom            # the OpenAI-compatible profile — the only one in the artifact
   default: __MODEL_NAME__     # verified live: GET /v1/models on the on-prem gateway
   base_url: __GENIUS_BASE_URL__
+  # Spark/H200 genius OpenAI proxy requires Bearer auth. Hermes #28660 refuses
+  # OPENAI_API_KEY for non-openai.com hosts, so the key must live here (or
+  # SHINRAI_GENIUS_API_KEY via the SHINRAI runtime_provider patch).
+  api_key: __GENIUS_API_KEY__
   context_length: 64000       # hermes MINIMUM (64K); keep it AT the floor so prompts
                               # compress sooner. Server -c must be >= this + max_tokens.
                               # (Was 131072 for the GPU 26B; too large for CPU E4B.)

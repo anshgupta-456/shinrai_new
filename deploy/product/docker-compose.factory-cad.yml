@@ -1,0 +1,110 @@
+# Factory CAD product plane only (:8420 API · :8421 render · :8422 compile).
+# Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
+#
+# Era B: stays on laptop/appliance CPU — NEVER moves into Spark.
+# Standalone so laptop cutover does not require full product .env secrets
+# (SUPABASE / cloudflared / runtime keys).
+#
+# Usage:
+#   bash ops/laptop-factory-cutover-up.sh --up
+#   docker compose -f deploy/product/docker-compose.factory-cad.yml up -d --build
+#
+# Rollback:
+#   bash ops/laptop-factory-cutover-up.sh --down
+#
+# LLM URLs default to H200 genius OpenAI proxy via host.docker.internal:8910
+# (tunnel required for QA/designer). Qwen optional-off (M1 hygiene).
+# Matrix: docs/implementation/product-ws-to-spark-local-matrix.md
+
+name: shinrai-factory-cad
+
+services:
+  factory-render:
+    build:
+      context: ../../projects/shinrai/factory/render
+    container_name: shinrai-factory-render
+    restart: unless-stopped
+    ports: ["127.0.0.1:8421:8421"]
+    volumes:
+      - factory-render-data:/tmp/factory-render
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8421/health')"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+
+  factory-compile:
+    build:
+      context: ../../projects/shinrai/factory/compile
+    container_name: shinrai-factory-compile
+    restart: unless-stopped
+    ports: ["127.0.0.1:8422:8422"]
+    volumes:
+      - factory-compile-data:/tmp/factory-compile
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8422/health')"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+
+  factory:
+    build:
+      context: ../../projects/shinrai/factory
+      dockerfile: api/Dockerfile
+    container_name: shinrai-factory
+    restart: unless-stopped
+    ports: ["127.0.0.1:8420:8420"]
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    environment:
+      FACTORY_RENDER_URL: http://factory-render:8421
+      FACTORY_COMPILE_URL: http://factory-compile:8422
+      FACTORY_COMPILE_ENABLED: ${FACTORY_COMPILE_ENABLED:-1}
+      FACTORY_DATA_DIR: /data/jobs
+      FACTORY_SAMPLES_DIR: /app/eval/corpus/handwritten-sketch
+      # Era B: genius OpenAI proxy on H200 (tunneled) — not Spark-resident Factory
+      FACTORY_GENIUS_URL: ${SHINRAI_BE_GENIUS_URL:-http://host.docker.internal:8910/v1}
+      FACTORY_QA_URL: ${FACTORY_QA_URL:-http://host.docker.internal:8910/v1}
+      FACTORY_QA_MODEL: ${FACTORY_QA_MODEL:-shinrai-genius}
+      FACTORY_DESIGNER_URL: ${FACTORY_DESIGNER_URL:-http://host.docker.internal:8910/v1}
+      FACTORY_DESIGNER_MODEL: ${FACTORY_DESIGNER_MODEL:-shinrai-genius}
+      FACTORY_DESIGNER: ${FACTORY_DESIGNER:-1}
+      FACTORY_CONDUCTOR_URL: ${FACTORY_CONDUCTOR_URL:-http://host.docker.internal:8910/v1}
+      FACTORY_CONDUCTOR_MODEL: ${FACTORY_CONDUCTOR_MODEL:-shinrai-genius}
+      # Optional ingest/OCR on host (tunnel) — fail-soft if down
+      FACTORY_INGEST_URL: ${FACTORY_INGEST_URL:-http://host.docker.internal:8209}
+      FACTORY_UNLIMITED_OCR_URL: ${SHINRAI_UNLIMITED_OCR_URL:-http://host.docker.internal:9010}
+      # M1: Qwen optional-off (no llm-qwen9b DNS). M3 opt-in:
+#   bash ops/laptop-qwen9b-sidecar.sh --enable-env && --wire-factory
+#   (sets SHINRAI_CUTOVER_ENABLE_QWEN=1 + FACTORY_QWEN9B_* → host.docker.internal:8009)
+      FACTORY_QWEN9B_VL_URL: ${FACTORY_QWEN9B_VL_URL:-}
+      FACTORY_QWEN9B_DOC_URL: ${FACTORY_QWEN9B_DOC_URL:-}
+      FACTORY_VISION_BACKEND: ${FACTORY_VISION_BACKEND:-gemma}
+      FACTORY_WORKER_DEFAULT: ${FACTORY_WORKER_DEFAULT:-gemma}
+      FACTORY_PIPELINE_MODE: ${FACTORY_PIPELINE_MODE:-pipeline_a}
+      FACTORY_PIPELINE_A_MIN_CONF: ${FACTORY_PIPELINE_A_MIN_CONF:-0.72}
+      FACTORY_PIPELINE_TIMEOUT: ${FACTORY_PIPELINE_TIMEOUT:-1800}
+      FACTORY_DOC_LANE: ${FACTORY_DOC_LANE:-pixelrag}
+      FACTORY_MESH_URL: ${SHINRAI_FACTORY_MESH_URL:-}
+      OPENAI_API_KEY: ${SHINRAI_SPARK_TOKEN:-}
+      SHINRAI_GENIUS_API_KEY: ${SHINRAI_SPARK_TOKEN:-}
+    volumes:
+      - factory-jobs-data:/data/jobs
+    depends_on:
+      factory-render:
+        condition: service_started
+      factory-compile:
+        condition: service_started
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8420/health')"]
+      interval: 10s
+      timeout: 5s
+      retries: 18
+      start_period: 40s
+
+volumes:
+  factory-render-data:
+  factory-compile-data:
+  factory-jobs-data:

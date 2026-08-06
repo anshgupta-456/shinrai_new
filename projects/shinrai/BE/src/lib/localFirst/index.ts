@@ -33,11 +33,22 @@ export { localIngest } from "./ingest.ts";
 export type { LocalIngestResult, LocalIngestOpts } from "./ingest.ts";
 export { localSearch } from "./search.ts";
 export type { LocalSearchResult, LocalSearchHit } from "./search.ts";
-export { openLocalChatStore, LocalChatStore } from "./chats.ts";
-export type { LocalChatSearchHit } from "./chats.ts";
+export { openLocalChatStore, LocalChatStore, resetLocalChatStoreCacheForTests } from "./chats.ts";
+export type { LocalChatSearchHit, MeetingRow, MeetingUpsert } from "./chats.ts";
+export { openCredentialStore } from "./credentials.ts";
+export type { CredentialStore } from "./credentials.ts";
+export { openMirrorStore } from "./mirrors.ts";
+export type { MirrorStore } from "./mirrors.ts";
+export {
+    listLocalGoogleAccountNamespaces,
+    listLocalImapAccountNamespaces,
+} from "./listCredentialNs.ts";
 export { openCatalogDb, ensureCatalogSchema } from "./catalogDb.ts";
 export {
     buildConversationHistory,
     priorTurnsForHistory,
 } from "./history.ts";
 export type { HistoryMessage } from "./history.ts";
+export { localFileBytes, parseFileMeta } from "./fileBytes.ts";
+export type { LocalFileMeta } from "./fileBytes.ts";
+export { localDocumentText, localDeleteDocument } from "./documentLocal.ts";

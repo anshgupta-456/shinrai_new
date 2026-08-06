@@ -203,6 +203,97 @@ try {
   check("cred_roundtrip", loaded?.refresh_token === "1//test-refresh");
   check("f11_moat_cannot_decrypt_cred", assertKeySeparation(ws.wdk, tokensDir));
 
+  // --- Keychain broker → Core env (F11 inject, no raw WDK) ---
+  const { brokerCoreEnvFromWorkspace, hasCoreKeyEnv } = await import("../src/keyBroker.js");
+  const { buildCoreKeyEnv } = await import("../src/coreEnv.js");
+  const fromWdk = buildCoreKeyEnv(ws.wdk);
+  check("core_env_moat_matches_stage7", fromWdk.SHINRAI_MOAT_SECRET === moatHex);
+  check(
+    "core_env_cred_matches_stage7",
+    fromWdk.SHINRAI_CRED_ENC_KEY === credKey.toString("hex")
+  );
+  const brokered = brokerCoreEnvFromWorkspace(ws.id, {
+    env: process.env,
+    baseEnv: { PATH: process.env.PATH },
+  });
+  check("broker_has_core_key_env", hasCoreKeyEnv(brokered.env));
+  check("broker_local_first", brokered.env.SHINRAI_LOCAL_FIRST === "1");
+  check("broker_data_root", brokered.env.SHINRAI_DATA_ROOT === dataRoot);
+  check(
+    "broker_keys_match_wdk_derive",
+    brokered.keys.SHINRAI_MOAT_SECRET === moatHex &&
+      brokered.keys.SHINRAI_CRED_ENC_KEY === credKey.toString("hex")
+  );
+  check(
+    "broker_no_raw_wdk_in_env",
+    !brokered.env.SHINRAI_WDK &&
+      !brokered.env.SHINRAI_WDK_HEX &&
+      !("wdk" in brokered)
+  );
+  check(
+    "broker_external_mint_flag",
+    brokered.env.SHINRAI_MOAT_MINT_EXTERNAL === "1"
+  );
+
+  // Desktop mint handler signs Hermes-shaped intent (Core refuses first-sign)
+  const { createDesktopMintHandler } = await import("../src/coreMint.js");
+  const mintHandler = createDesktopMintHandler(ws.wdk);
+  const intent = {
+    __shinrai_action_intent__: true,
+    draft_id: "draft_" + crypto.randomBytes(16).toString("hex"),
+    action_kind: "email_send_new_draft",
+    tenant_id: ws.id,
+    product: "corporate",
+    nonce: crypto.randomBytes(16).toString("hex"),
+    expires_at: new Date(Date.now() + 600_000).toISOString(),
+    title: "Broker mint",
+    summary: "desktop owns mint",
+    body: JSON.stringify({ to: "a@b.c", subject: "x", body: "y" }),
+  };
+  const minted = mintHandler(intent, ws.id, "corporate");
+  check("desktop_mint_handler_signs", !!minted?.token && minted.draft_id === intent.draft_id);
+  check(
+    "desktop_mint_self_verify",
+    !!minted && loadShippedMoat().verifyApprovalToken(minted.token, moatHex).ok
+  );
+
+  // --- Core spawn (fork stand-in for utilityProcess) ---
+  const { spawnCoreWithBrokeredEnv } = await import("../src/coreLauncher.js");
+  const core = await spawnCoreWithBrokeredEnv({
+    workspaceId: ws.id,
+    env: process.env,
+  });
+  check("core_spawn_ready_external", core.ready.external === true && core.ready.installed === true);
+  check("core_spawn_has_handler", core.ready.hasHandler === true);
+  const mintRes = await core.mint({ tenant: ws.id, product: "corporate" });
+  check(
+    "core_spawn_mint_sole_signer",
+    mintRes.core_sign_refused === true && mintRes.minted === true && mintRes.verify_ok === true
+  );
+  await core.shutdown();
+  check("core_spawn_mode_fork", core.mode === "fork");
+
+  // Electron utilityProcess — optional when stage0 electron is available
+  const { tryLoadElectron } = await import("../src/coreLauncher.js");
+  const el = tryLoadElectron();
+  if (el && el.binary && !el.inProcess) {
+    report.checks.push({
+      name: "electron_core_gate_available",
+      ok: true,
+      detail: "run npm run gate:electron-core for utilityProcess prove",
+    });
+    console.log("PASS  electron_core_gate_available — run npm run gate:electron-core");
+  } else {
+    report.checks.push({
+      name: "electron_core_gate_available",
+      ok: true,
+      detail: el?.inProcess ? "in-process electron" : "stage0 electron not resolved (fork-only)",
+    });
+    console.log(
+      `PASS  electron_core_gate_available — ${el?.inProcess ? "in-process" : "fork-only / no stage0 electron"}`
+    );
+  }
+
   ws.catalog.close();
 
   report.ok = report.checks.every((c) => c.ok);

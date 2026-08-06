@@ -8,6 +8,7 @@ Enterprise local-first desktop product plane for SHINRAI Corporate / Education.
 
 ```text
 stage0/…stage12/ ✅  Phase 6 COMPLETE (win32)
-# All §29 gates green on laptop venue
+shell/           ▶   product shell wedge (picker · session restore · Core attach)
+# All §29 gates green on laptop venue; shell = post–Phase-6 UI attach
 ```
 

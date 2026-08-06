@@ -1,0 +1,86 @@
+{
+  "programme": "desktop-shell",
+  "gate": "electron_shell_rss_governor",
+  "os": "win32",
+  "electron": "33.4.11",
+  "generated_at": "2026-08-04T17:36:28.872Z",
+  "checks": [
+    {
+      "name": "rss_attach_present",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "idle_state",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "hard_ceiling_ok_idle",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "idle_footprint_ok_260",
+      "ok": true,
+      "detail": "product_rss=182726656 budget=272629760"
+    },
+    {
+      "name": "classified_main_or_renderer",
+      "ok": true,
+      "detail": "main,renderer"
+    },
+    {
+      "name": "open_state_one_workspace",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "hard_ceiling_ok_open",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "ipc_rss_state",
+      "ok": true,
+      "detail": "state=one_workspace_idle"
+    },
+    {
+      "name": "ipc_rss_hard_ok",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "ipc_rss_no_secrets",
+      "ok": true,
+      "detail": "content-free"
+    },
+    {
+      "name": "close_returns_idle_state",
+      "ok": true,
+      "detail": ""
+    }
+  ],
+  "metrics": {
+    "idle": {
+      "state": "idle_no_workspace",
+      "total_rss": 346128384,
+      "product_rss": 182726656,
+      "hard_ok": true,
+      "footprint_ok": true,
+      "level": "elevated",
+      "roles": [
+        "main",
+        "renderer"
+      ]
+    },
+    "open": {
+      "state": "one_workspace_idle",
+      "total_rss": 346243072,
+      "hard_ok": true,
+      "footprint_ok": true
+    },
+    "check_count": 11
+  },
+  "ok": true
+}

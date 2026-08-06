@@ -32,11 +32,11 @@
  *
  * Moat doctrine: hermes-native approval semantics (once/session/always) are NOT
  * a SHINRAI execution path — any approval.request that surfaces here is DENIED
- * (fail-closed) and logged. SHINRAI approvals are per-draft HMAC tokens minted
- * by the mint-only tools; the `tool.result` frame carries the draft, Core
- * persists the token BYTE-INTACT (never re-signed — invariant #1) into the
- * ns-gated approvals store and emits `approval_draft`; landing happens solely
- * via Core's verified POST /agent/approve (the one-shot CAS).
+ * (fail-closed) and logged. SHINRAI approvals land via `tool.result`:
+ *   - legacy: signed draft → Core persists token BYTE-INTACT (never re-signs)
+ *   - B6: unsigned ActionIntent → mintActionIntent (Core first-sign, or desktop
+ *     handler when SHINRAI_MOAT_MINT_EXTERNAL=1). Hermes never holds the secret.
+ *     Landing still verifies via POST /agent/approve (never re-signs).
  */
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -48,9 +48,13 @@ import { checkGradingConsistency } from "./consistency.ts";
 import type { BrainGrounding } from "./brainClient.ts";
 import type { SseEmitter } from "../events/emitter.ts";
 import type { ApprovalActionKind } from "../../../moat/hmac/agentApprovals.types.ts";
-import { APPROVAL_ACTION_KINDS } from "./moat.ts";
+import {
+    APPROVAL_ACTION_KINDS,
+} from "./moat.ts";
+import { mintActionIntent } from "./actionIntent.ts";
 import { getDb } from "../db/shinraiDb.ts";
 import { openNs } from "../lib/nsDb.ts";
+import { isLocalFirst, openLocalChatStore } from "./localFirst/index.ts";
 import { verifyCitations } from "./citationLadder.ts";
 
 /** Lightweight promptware / injection defense (adopted from hermes-agent 2026 patterns).
@@ -202,6 +206,8 @@ interface HermesEvent {
     output?: string;
     /** Only on `tool.result` frames (the mint-only approval draft). */
     approval_draft?: unknown;
+    /** B6: unsigned ActionIntent — Core or desktop mint (never Hermes). */
+    action_intent?: unknown;
     /** Only on `clarify.request` frames (P9·2). */
     clarify_id?: string;
     question?: string;
@@ -253,6 +259,15 @@ function validateApprovalDraft(raw: unknown): ValidatedDraft | null {
         token,
         expires_at,
     };
+}
+
+/** Adapt SignedDraft → ValidatedDraft (same shape). */
+function draftFromIntent(
+    raw: unknown,
+    tenant: string,
+    product: Product,
+): ValidatedDraft | null {
+    return mintActionIntent(raw, tenant, product);
 }
 
 // ── the turn ─────────────────────────────────────────────────────────────────
@@ -391,7 +406,8 @@ export function runChatTurn(opts: {
     // frames is moat-safe (invariant #1). Best-effort: a journal write NEVER breaks
     // the live wire. Row-cap is fail-soft (pauses persistence, does not kill the run
     // in this additive slice — abort/terminate semantics are unchanged here).
-    const runDb = openNs(tenant, product);
+    // Local-first: durable run journal lives on catalog.db (desktop SoR), not Core shinrai.db.
+    const runDb = isLocalFirst() ? openLocalChatStore(tenant, product) : openNs(tenant, product);
     const JOURNAL_ROW_CAP = 20000;
     let journalRows = 0;
     let journalOverflow = false;
@@ -511,8 +527,10 @@ export function runChatTurn(opts: {
                     .join("\n"),
                 session_id: sessionId,
                 // B4 local-first: explicit history wins over SessionDB hydration.
-                ...(conversationHistory && conversationHistory.length > 0
-                    ? { conversation_history: conversationHistory }
+                // Always send the key when provided (including []) so Hermes does
+                // not treat an empty list as "absent" and fall back to SessionDB.
+                ...(conversationHistory !== undefined
+                    ? { conversation_history: [...conversationHistory] }
                     : {}),
                 // The TENANT identity for the run (key-gated body — the model
                 // never controls it). Mint tools fail closed without it.
@@ -648,7 +666,13 @@ export function runChatTurn(opts: {
                     }
                     case "tool.result": {
                         // Promptware defense on tool results (and any mirrored memory).
-                        const threat = scanForThreats(typeof ev.approval_draft === "string" ? ev.approval_draft : JSON.stringify(ev.approval_draft || ev.handover || ""));
+                        const threat = scanForThreats(
+                            typeof ev.approval_draft === "string"
+                                ? ev.approval_draft
+                                : JSON.stringify(
+                                      ev.action_intent || ev.approval_draft || ev.handover || "",
+                                  ),
+                        );
                         if (threat.flagged) {
                             // eslint-disable-next-line no-console
                             console.warn(`[agent-runtime] tool.result threat flagged (run ${run_id}): ${threat.reason}`);
@@ -705,15 +729,23 @@ ${note}` : ""),
                             }
                             break;
                         }
-                        // The mint-only approval draft. Validate fail-closed,
-                        // persist the token BYTE-INTACT (never re-signed —
-                        // invariant #1) into THIS turn's ns, then surface the
-                        // approval card. A malformed frame is dropped silently.
-                        // Extra fence + threat scan already performed above.
-                        const draft = validateApprovalDraft(ev.approval_draft);
+                        // The mint-only approval draft OR B6 unsigned ActionIntent.
+                        // Signed drafts: persist token BYTE-INTACT (never re-sign).
+                        // Unsigned intents: mintActionIntent (Core or desktop handler).
+                        // A malformed frame is dropped silently (fail-closed).
+                        let draft =
+                            ev.action_intent !== undefined
+                                ? draftFromIntent(ev.action_intent, tenant, product)
+                                : null;
+                        if (draft === null && ev.approval_draft !== undefined) {
+                            draft = validateApprovalDraft(ev.approval_draft);
+                        }
                         if (draft === null) break;
                         try {
-                            openNs(tenant, product).insertDraft({
+                            const draftStore = isLocalFirst()
+                                ? openLocalChatStore(tenant, product)
+                                : openNs(tenant, product);
+                            draftStore.insertDraft({
                                 draft_id: draft.draft_id,
                                 action_kind: draft.action_kind,
                                 token: draft.token,

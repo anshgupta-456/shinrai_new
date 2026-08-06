@@ -1,15 +1,16 @@
 /**
  * tokenStore.ts — AES-256-GCM encryption for OAuth refresh tokens at rest.
  * Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
+ *
+ * F11: when SHINRAI_CRED_ENC_KEY is set (desktop HKDF(WDK,"cred-enc-v1")), AES
+ * uses that key — never SHA256(MOAT_SECRET). Appliance path without CRED_ENC_KEY
+ * keeps the legacy SHA256(MOAT_SECRET) derivation.
  */
-import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
+import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
+import { credentialEncryptionKey } from "../cryptoKeys.ts";
 
 function encryptionKey(): Buffer {
-    const secret = process.env.SHINRAI_MOAT_SECRET;
-    if (!secret || secret.length < 32) {
-        throw new Error("SHINRAI_MOAT_SECRET must be >= 32 chars for token encryption");
-    }
-    return createHash("sha256").update(secret).digest();
+    return credentialEncryptionKey();
 }
 
 /** Encrypt plaintext for storage in google_accounts.encrypted_refresh. */

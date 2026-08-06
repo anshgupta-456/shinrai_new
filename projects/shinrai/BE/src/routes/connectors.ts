@@ -17,6 +17,7 @@ import { allStatuses } from "../lib/connectors/registry.ts";
 import { verifyGithubToken } from "../lib/connectors/github.ts";
 import { encryptSecret } from "../lib/google/tokenStore.ts";
 import { openNs } from "../lib/nsDb.ts";
+import { openCredentialStore } from "../lib/localFirst/index.ts";
 
 /** A PAT is opaque; bound it so a malformed body can't be pushed upstream. */
 const MAX_TOKEN_CHARS = 512;
@@ -74,7 +75,7 @@ export function connectorsRouter(): Router {
             return;
         }
         const scopes = typeof body.scopes === "string" ? body.scopes.slice(0, 400) : "";
-        openNs(tenantOf(res), product).upsertGithubAccount({
+        openCredentialStore(tenantOf(res), product).upsertGithubAccount({
             login,
             encrypted_token: encryptSecret(token),
             scopes,
@@ -88,7 +89,7 @@ export function connectorsRouter(): Router {
     router.delete("/connectors/github", requireAuth, (req, res) => {
         const product = productOf(req, res);
         if (product === null) return;
-        const removed = openNs(tenantOf(res), product).deleteGithubAccount();
+        const removed = openCredentialStore(tenantOf(res), product).deleteGithubAccount();
         invalidateBriefing({ tenant: tenantOf(res), product });
         res.setHeader("Cache-Control", "no-store");
         res.json({ connected: false, removed });

@@ -174,11 +174,32 @@ try {
       pid: 13,
       memory: { workingSetSize: 40 * 1024 },
     },
+    {
+      type: "Utility",
+      name: "Network Service",
+      pid: 14,
+      memory: { workingSetSize: 30 * 1024 },
+    },
   ]);
   check(
     "app_metrics_role_map",
-    classified.map((c) => c.role).join(",") === "main,renderer,core,index_worker",
+    classified.map((c) => c.role).join(",") ===
+      "main,renderer,core,index_worker,utility",
     classified.map((c) => `${c.role}:${c.rss}`).join("|")
+  );
+
+  gov.setState("idle_no_workspace");
+  const withHelpers = gov.observe([
+    { role: "main", rss: 50 * 1024 * 1024 },
+    { role: "renderer", rss: 100 * 1024 * 1024 },
+    { role: "utility", rss: 80 * 1024 * 1024 },
+  ]);
+  check(
+    "footprint_excludes_chromium_utility",
+    withHelpers.footprint_ok === true &&
+      withHelpers.product_rss === 150 * 1024 * 1024 &&
+      withHelpers.total_rss === 230 * 1024 * 1024,
+    `product=${withHelpers.product_rss} total=${withHelpers.total_rss}`
   );
 
   // --- Fleet telemetry ---
