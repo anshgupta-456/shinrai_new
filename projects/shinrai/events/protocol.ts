@@ -355,6 +355,385 @@ export interface UiControlEvent extends ShinraiEventBase {
     payload?: Record<string, unknown>;
 }
 
+// ───────────────────────── workspace runtime (WR-1) ─────────────────────────
+// ADDITIVE — Workspace Lifecycle events. FE ignores unknown; older BE won't emit.
+
+/** Base fields shared by WR-1 workspace_* frames. */
+export interface WorkspaceEventBase extends ShinraiEventBase {
+    /** Opaque workspace id (ns-scoped). */
+    workspace_id: string;
+    /** Stable event id for consumer idempotency. */
+    event_id?: string;
+}
+
+/** EMIT: after durable workspace create. */
+export interface WorkspaceCreatedEvent extends WorkspaceEventBase {
+    type: "workspace_created";
+}
+
+/** EMIT: open succeeds (session attached). */
+export interface WorkspaceOpenedEvent extends WorkspaceEventBase {
+    type: "workspace_opened";
+    session_id?: string;
+}
+
+/** EMIT: close completes. */
+export interface WorkspaceClosedEvent extends WorkspaceEventBase {
+    type: "workspace_closed";
+}
+
+/** EMIT: suspend completes. */
+export interface WorkspacePausedEvent extends WorkspaceEventBase {
+    type: "workspace_paused";
+}
+
+/** EMIT: restore/resume completes. */
+export interface WorkspaceResumedEvent extends WorkspaceEventBase {
+    type: "workspace_resumed";
+    session_id?: string;
+}
+
+/** EMIT: destroy completes (soft tombstone). */
+export interface WorkspaceDestroyedEvent extends WorkspaceEventBase {
+    type: "workspace_destroyed";
+}
+
+/** EMIT: lifecycle failure. */
+export interface WorkspaceFailedEvent extends WorkspaceEventBase {
+    type: "workspace_failed";
+    reason?: string;
+}
+
+// ───────────────────────── workspace projects (WR-2) ────────────────────────
+// ADDITIVE — Projects + Workspace Graph metadata events.
+
+export interface ProjectCreatedEvent extends WorkspaceEventBase {
+    type: "project_created";
+    project_id?: string;
+}
+
+export interface ProjectUpdatedEvent extends WorkspaceEventBase {
+    type: "project_updated";
+    project_id?: string;
+}
+
+export interface ProjectArchivedEvent extends WorkspaceEventBase {
+    type: "project_archived";
+    project_id?: string;
+}
+
+export interface ProjectRestoredEvent extends WorkspaceEventBase {
+    type: "project_restored";
+    project_id?: string;
+}
+
+export interface ProjectDeletedEvent extends WorkspaceEventBase {
+    type: "project_deleted";
+    project_id?: string;
+}
+
+export interface ArtifactAttachedEvent extends WorkspaceEventBase {
+    type: "artifact_attached";
+    project_id?: string;
+    artifact_ref_id?: string;
+}
+
+export interface ArtifactDetachedEvent extends WorkspaceEventBase {
+    type: "artifact_detached";
+    project_id?: string;
+    artifact_ref_id?: string;
+}
+
+export interface RelationshipCreatedEvent extends WorkspaceEventBase {
+    type: "relationship_created";
+    project_id?: string;
+    relationship_id?: string;
+}
+
+export interface RelationshipRemovedEvent extends WorkspaceEventBase {
+    type: "relationship_removed";
+    project_id?: string;
+    relationship_id?: string;
+}
+
+// ───────────────────────── persistent agents (WR-3) ─────────────────────────
+// ADDITIVE — orchestration-only agent lifecycle events.
+
+export interface AgentCreatedEvent extends WorkspaceEventBase {
+    type: "agent_created";
+    agent_id?: string;
+}
+
+export interface AgentStartedEvent extends WorkspaceEventBase {
+    type: "agent_started";
+    agent_id?: string;
+    session_id?: string;
+}
+
+export interface AgentPausedEvent extends WorkspaceEventBase {
+    type: "agent_paused";
+    agent_id?: string;
+}
+
+export interface AgentResumedEvent extends WorkspaceEventBase {
+    type: "agent_resumed";
+    agent_id?: string;
+    session_id?: string;
+}
+
+export interface AgentCheckpointedEvent extends WorkspaceEventBase {
+    type: "agent_checkpointed";
+    agent_id?: string;
+    checkpoint_id?: string;
+}
+
+export interface AgentRestoredEvent extends WorkspaceEventBase {
+    type: "agent_restored";
+    agent_id?: string;
+}
+
+export interface AgentCancelledEvent extends WorkspaceEventBase {
+    type: "agent_cancelled";
+    agent_id?: string;
+}
+
+export interface AgentCompletedEvent extends WorkspaceEventBase {
+    type: "agent_completed";
+    agent_id?: string;
+}
+
+export interface AgentFailedEvent extends WorkspaceEventBase {
+    type: "agent_failed";
+    agent_id?: string;
+    reason?: string;
+}
+
+export interface AgentDestroyedEvent extends WorkspaceEventBase {
+    type: "agent_destroyed";
+    agent_id?: string;
+}
+
+// ───────────────────────── workspace scheduler (WR-4) ───────────────────────
+// ADDITIVE — orchestration task queue events (never inference).
+
+export interface TaskCreatedEvent extends WorkspaceEventBase {
+    type: "task_created";
+    task_id?: string;
+}
+
+export interface TaskStartedEvent extends WorkspaceEventBase {
+    type: "task_started";
+    task_id?: string;
+}
+
+export interface TaskWaitingEvent extends WorkspaceEventBase {
+    type: "task_waiting";
+    task_id?: string;
+    reason?: string;
+}
+
+export interface TaskRetryEvent extends WorkspaceEventBase {
+    type: "task_retry";
+    task_id?: string;
+    retry_count?: number;
+    reason?: string;
+}
+
+export interface TaskPausedEvent extends WorkspaceEventBase {
+    type: "task_paused";
+    task_id?: string;
+}
+
+export interface TaskResumedEvent extends WorkspaceEventBase {
+    type: "task_resumed";
+    task_id?: string;
+}
+
+export interface TaskCompletedEvent extends WorkspaceEventBase {
+    type: "task_completed";
+    task_id?: string;
+}
+
+export interface TaskCancelledEvent extends WorkspaceEventBase {
+    type: "task_cancelled";
+    task_id?: string;
+}
+
+export interface TaskFailedEvent extends WorkspaceEventBase {
+    type: "task_failed";
+    task_id?: string;
+    reason?: string;
+}
+
+// ───────────────────────── recipe runtime (WR-5) ────────────────────────────
+// ADDITIVE — deterministic SIL recipe execution events (no multi-agent).
+
+export interface RecipeValidatedEvent extends WorkspaceEventBase {
+    type: "recipe_validated";
+    run_id?: string;
+    recipe_id?: string;
+}
+
+export interface RecipeStartedEvent extends WorkspaceEventBase {
+    type: "recipe_started";
+    run_id?: string;
+    recipe_id?: string;
+}
+
+export interface RecipeProgressEvent extends WorkspaceEventBase {
+    type: "recipe_progress";
+    run_id?: string;
+    phase?: string;
+}
+
+export interface RecipeCompletedEvent extends WorkspaceEventBase {
+    type: "recipe_completed";
+    run_id?: string;
+    recipe_id?: string;
+    sil_run_id?: string;
+}
+
+export interface RecipeFailedEvent extends WorkspaceEventBase {
+    type: "recipe_failed";
+    run_id?: string;
+    reason?: string;
+}
+
+export interface RecipeCancelledEvent extends WorkspaceEventBase {
+    type: "recipe_cancelled";
+    run_id?: string;
+}
+
+// ───────────────────────── tool runtime (WR-6) ──────────────────────────────
+// ADDITIVE — deterministic ToolPort-delegated tool invocations (no multi-agent).
+
+export interface ToolInvocationAuthorizedEvent extends WorkspaceEventBase {
+    type: "tool_invocation_authorized";
+    invocation_id?: string;
+    tool_ref?: string;
+}
+
+export interface ToolInvocationStartedEvent extends WorkspaceEventBase {
+    type: "tool_invocation_started";
+    invocation_id?: string;
+    tool_ref?: string;
+}
+
+export interface ToolInvocationProgressEvent extends WorkspaceEventBase {
+    type: "tool_invocation_progress";
+    invocation_id?: string;
+    phase?: string;
+    pct?: number;
+}
+
+export interface ToolInvocationCompletedEvent extends WorkspaceEventBase {
+    type: "tool_invocation_completed";
+    invocation_id?: string;
+    tool_ref?: string;
+    sil_run_id?: string;
+}
+
+export interface ToolInvocationFailedEvent extends WorkspaceEventBase {
+    type: "tool_invocation_failed";
+    invocation_id?: string;
+    reason?: string;
+}
+
+export interface ToolInvocationCancelledEvent extends WorkspaceEventBase {
+    type: "tool_invocation_cancelled";
+    invocation_id?: string;
+}
+
+// ─────────────────────── execution pipeline (WR-7) ──────────────────────────
+// ADDITIVE — Scheduler → Recipe → Tool → ToolPort → SIL chain (no multi-agent).
+
+export interface PipelineStartedEvent extends WorkspaceEventBase {
+    type: "pipeline_started";
+    pipeline_id?: string;
+    task_id?: string;
+}
+
+export interface PipelineProgressEvent extends WorkspaceEventBase {
+    type: "pipeline_progress";
+    pipeline_id?: string;
+    stage?: string;
+    pct?: number;
+}
+
+export interface PipelineStageEvent extends WorkspaceEventBase {
+    type: "pipeline_stage";
+    pipeline_id?: string;
+    stage?: string;
+}
+
+export interface PipelineCompletedEvent extends WorkspaceEventBase {
+    type: "pipeline_completed";
+    pipeline_id?: string;
+    task_id?: string;
+    sil_run_id?: string;
+}
+
+export interface PipelineFailedEvent extends WorkspaceEventBase {
+    type: "pipeline_failed";
+    pipeline_id?: string;
+    reason?: string;
+}
+
+export interface PipelineCancelledEvent extends WorkspaceEventBase {
+    type: "pipeline_cancelled";
+    pipeline_id?: string;
+}
+
+// ──────────────────── multi-agent coordination (WR-8) ───────────────────────
+// ADDITIVE — deterministic coordinator orchestration (no LLM planner / swarm).
+
+export interface CoordinatorCreatedEvent extends WorkspaceEventBase {
+    type: "coordinator_created";
+    coordinator_id?: string;
+}
+
+export interface CoordinatorStartedEvent extends WorkspaceEventBase {
+    type: "coordinator_started";
+    coordinator_id?: string;
+    session_id?: string;
+}
+
+export interface WorkerAssignedEvent extends WorkspaceEventBase {
+    type: "worker_assigned";
+    coordinator_id?: string;
+    agent_id?: string;
+    session_id?: string;
+}
+
+export interface WorkerUnassignedEvent extends WorkspaceEventBase {
+    type: "worker_unassigned";
+    coordinator_id?: string;
+    agent_id?: string;
+    session_id?: string;
+}
+
+export interface CoordinationStartedEvent extends WorkspaceEventBase {
+    type: "coordination_started";
+    coordinator_id?: string;
+    session_id?: string;
+}
+
+export interface CoordinationCompletedEvent extends WorkspaceEventBase {
+    type: "coordination_completed";
+    coordinator_id?: string;
+}
+
+export interface CoordinationFailedEvent extends WorkspaceEventBase {
+    type: "coordination_failed";
+    coordinator_id?: string;
+    reason?: string;
+}
+
+export interface CoordinationCancelledEvent extends WorkspaceEventBase {
+    type: "coordination_cancelled";
+    coordinator_id?: string;
+}
+
 // ──────────────────────────── the discriminated union ───────────────────────
 
 /**
@@ -393,7 +772,76 @@ export type ShinraiEvent =
     // ui control
     | UiControlEvent
     // agent mesh (P9·2)
-    | ClarifyRequestEvent;
+    | ClarifyRequestEvent
+    // workspace runtime (WR-1)
+    | WorkspaceCreatedEvent
+    | WorkspaceOpenedEvent
+    | WorkspaceClosedEvent
+    | WorkspacePausedEvent
+    | WorkspaceResumedEvent
+    | WorkspaceDestroyedEvent
+    | WorkspaceFailedEvent
+    // workspace projects / graph (WR-2)
+    | ProjectCreatedEvent
+    | ProjectUpdatedEvent
+    | ProjectArchivedEvent
+    | ProjectRestoredEvent
+    | ProjectDeletedEvent
+    | ArtifactAttachedEvent
+    | ArtifactDetachedEvent
+    | RelationshipCreatedEvent
+    | RelationshipRemovedEvent
+    // persistent agents (WR-3)
+    | AgentCreatedEvent
+    | AgentStartedEvent
+    | AgentPausedEvent
+    | AgentResumedEvent
+    | AgentCheckpointedEvent
+    | AgentRestoredEvent
+    | AgentCancelledEvent
+    | AgentCompletedEvent
+    | AgentFailedEvent
+    | AgentDestroyedEvent
+    // workspace scheduler (WR-4)
+    | TaskCreatedEvent
+    | TaskStartedEvent
+    | TaskWaitingEvent
+    | TaskRetryEvent
+    | TaskPausedEvent
+    | TaskResumedEvent
+    | TaskCompletedEvent
+    | TaskCancelledEvent
+    | TaskFailedEvent
+    // recipe runtime (WR-5)
+    | RecipeValidatedEvent
+    | RecipeStartedEvent
+    | RecipeProgressEvent
+    | RecipeCompletedEvent
+    | RecipeFailedEvent
+    | RecipeCancelledEvent
+    // tool runtime (WR-6)
+    | ToolInvocationAuthorizedEvent
+    | ToolInvocationStartedEvent
+    | ToolInvocationProgressEvent
+    | ToolInvocationCompletedEvent
+    | ToolInvocationFailedEvent
+    | ToolInvocationCancelledEvent
+    // execution pipeline (WR-7)
+    | PipelineStartedEvent
+    | PipelineProgressEvent
+    | PipelineStageEvent
+    | PipelineCompletedEvent
+    | PipelineFailedEvent
+    | PipelineCancelledEvent
+    // multi-agent coordination (WR-8)
+    | CoordinatorCreatedEvent
+    | CoordinatorStartedEvent
+    | WorkerAssignedEvent
+    | WorkerUnassignedEvent
+    | CoordinationStartedEvent
+    | CoordinationCompletedEvent
+    | CoordinationFailedEvent
+    | CoordinationCancelledEvent;
 
 /** The `type` literal of every member — for narrowing helpers + validation. */
 export type ShinraiEventType = ShinraiEvent["type"];
@@ -428,6 +876,67 @@ export const SHINRAI_EVENT_TYPES = [
     "budget_exceeded",
     "ui_control",
     "clarify_request",
+    "workspace_created",
+    "workspace_opened",
+    "workspace_closed",
+    "workspace_paused",
+    "workspace_resumed",
+    "workspace_destroyed",
+    "workspace_failed",
+    "project_created",
+    "project_updated",
+    "project_archived",
+    "project_restored",
+    "project_deleted",
+    "artifact_attached",
+    "artifact_detached",
+    "relationship_created",
+    "relationship_removed",
+    "agent_created",
+    "agent_started",
+    "agent_paused",
+    "agent_resumed",
+    "agent_checkpointed",
+    "agent_restored",
+    "agent_cancelled",
+    "agent_completed",
+    "agent_failed",
+    "agent_destroyed",
+    "task_created",
+    "task_started",
+    "task_waiting",
+    "task_retry",
+    "task_paused",
+    "task_resumed",
+    "task_completed",
+    "task_cancelled",
+    "task_failed",
+    "recipe_validated",
+    "recipe_started",
+    "recipe_progress",
+    "recipe_completed",
+    "recipe_failed",
+    "recipe_cancelled",
+    "tool_invocation_authorized",
+    "tool_invocation_started",
+    "tool_invocation_progress",
+    "tool_invocation_completed",
+    "tool_invocation_failed",
+    "tool_invocation_cancelled",
+    "pipeline_started",
+    "pipeline_progress",
+    "pipeline_stage",
+    "pipeline_completed",
+    "pipeline_failed",
+    "pipeline_cancelled",
+    "coordinator_created",
+    "coordinator_started",
+    "worker_assigned",
+    "worker_unassigned",
+    "coordination_started",
+    "coordination_completed",
+    "coordination_failed",
+    "coordination_cancelled",
 ] as const satisfies readonly ShinraiEventType[];
 
 // ───────────────────────── the emitter-side guard ───────────────────────────
@@ -607,6 +1116,69 @@ export function assertShinraiEvent(ev: unknown): asserts ev is ShinraiEvent {
             reqStr(ev, "run_id", t);
             reqStr(ev, "clarify_id", t);
             reqStr(ev, "question", t);
+            return;
+        case "workspace_created":
+        case "workspace_opened":
+        case "workspace_closed":
+        case "workspace_paused":
+        case "workspace_resumed":
+        case "workspace_destroyed":
+        case "workspace_failed":
+        case "project_created":
+        case "project_updated":
+        case "project_archived":
+        case "project_restored":
+        case "project_deleted":
+        case "artifact_attached":
+        case "artifact_detached":
+        case "relationship_created":
+        case "relationship_removed":
+        case "agent_created":
+        case "agent_started":
+        case "agent_paused":
+        case "agent_resumed":
+        case "agent_checkpointed":
+        case "agent_restored":
+        case "agent_cancelled":
+        case "agent_completed":
+        case "agent_failed":
+        case "agent_destroyed":
+        case "task_created":
+        case "task_started":
+        case "task_waiting":
+        case "task_retry":
+        case "task_paused":
+        case "task_resumed":
+        case "task_completed":
+        case "task_cancelled":
+        case "task_failed":
+        case "recipe_validated":
+        case "recipe_started":
+        case "recipe_progress":
+        case "recipe_completed":
+        case "recipe_failed":
+        case "recipe_cancelled":
+        case "tool_invocation_authorized":
+        case "tool_invocation_started":
+        case "tool_invocation_progress":
+        case "tool_invocation_completed":
+        case "tool_invocation_failed":
+        case "tool_invocation_cancelled":
+        case "pipeline_started":
+        case "pipeline_progress":
+        case "pipeline_stage":
+        case "pipeline_completed":
+        case "pipeline_failed":
+        case "pipeline_cancelled":
+        case "coordinator_created":
+        case "coordinator_started":
+        case "worker_assigned":
+        case "worker_unassigned":
+        case "coordination_started":
+        case "coordination_completed":
+        case "coordination_failed":
+        case "coordination_cancelled":
+            reqStr(ev, "workspace_id", t);
             return;
         default: {
             // Exhaustiveness: if a member is added to the union but not here,

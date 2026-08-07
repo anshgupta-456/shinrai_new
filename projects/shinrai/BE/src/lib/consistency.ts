@@ -12,6 +12,8 @@
 import { getDb } from "../db/shinraiDb.ts";
 import type { Product } from "./product.ts";
 import { llmComplete } from "./llm.ts";
+import { isLocalFirst } from "./localFirst/config.ts";
+import { openLocalChatStore } from "./localFirst/chats.ts";
 
 const GENIUS_TIMEOUT_MS = 120_000;
 const PASS_TEMPS = [0.3, 0.9];
@@ -64,7 +66,8 @@ export function checkGradingConsistency(opts: {
         if (scores.length === 0) return;
         const agree = scores.every((s) => s === draftScore);
         try {
-            const { isLocalFirst, openLocalChatStore } = await import("./localFirst/index.ts");
+            // Static imports (not dynamic) — fire-and-forget must not race a
+            // cold module load against observers (tests / sequential drafts).
             const h = isLocalFirst()
                 ? openLocalChatStore(tenant, product)
                 : getDb().open(tenant, product);

@@ -1,0 +1,369 @@
+#Requires -Version 5.1
+<#
+.SYNOPSIS
+  SHINRAI Laptop + H200 full stack bring-up (Era B).
+
+.DESCRIPTION
+  One command to bring product + AI tunnels + Factory CAD online on Windows.
+
+  Order:
+    1) H200 SSH tunnels (Spark/Genius/SIL/OCR/ASR/Ingest/Paddle [+ optional Qwen])
+    2) Core BE :3001, FE :3137, Hermes :8801, GBrain :8210 (start if down)
+    3) Factory CAD :8420/:8421/:8422 via Docker Compose
+    4) Wire SHINRAI_FACTORY_URL into BE .env if missing
+    5) Health matrix (+ optional Qwen fail-soft)
+
+  Spark scheduler + KV cache live on H200 inside Spark. This script only
+  verifies Spark is reachable; it does not reimplement the scheduler.
+
+  Product WS is never used. Plugin Runtime / Marketplace are not started.
+
+.PARAMETER Up
+  Start anything that is down.
+
+.PARAMETER Status
+  Print health matrix only (default if no switch).
+
+.PARAMETER DownFactory
+  Stop Factory CAD containers only.
+
+.PARAMETER WithQwen
+  Also LocalForward :8009 and prefer Qwen when warm (else WARN fail-soft).
+
+.EXAMPLE
+  powershell -ExecutionPolicy Bypass -File ops/shinrai-stack-up.ps1 -Up
+  powershell -ExecutionPolicy Bypass -File ops/shinrai-stack-up.ps1 -Status
+#>
+param(
+  [switch]$Up,
+  [switch]$Status,
+  [switch]$DownFactory,
+  [switch]$WithQwen,
+  [string]$H200Host = $(if ($env:H200_SSH_HOST) { $env:H200_SSH_HOST } else { "anshgupta456ansh@192.168.2.69" }),
+  [string]$RepoRoot = ""
+)
+
+$ErrorActionPreference = "Continue"
+if (-not $RepoRoot) {
+  $RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
+  if (-not (Test-Path (Join-Path $RepoRoot "projects\shinrai"))) {
+    throw "Cannot locate repo root from $PSScriptRoot"
+  }
+}
+
+$BeDir = Join-Path $RepoRoot "projects\shinrai\BE"
+$FeDir = Join-Path $RepoRoot "projects\shinrai\frontend"
+$HermesDir = Join-Path $RepoRoot "projects\shinrai\agents\hermes"
+$AgentsDir = Join-Path $RepoRoot "projects\shinrai\agents"
+$HermesHome = Join-Path $env:USERPROFILE ".shinrai\runtime\corporate"
+$BeEnv = Join-Path $BeDir ".env"
+$FactoryCompose = Join-Path $RepoRoot "deploy\product\docker-compose.factory-cad.yml"
+$StateDir = Join-Path $env:USERPROFILE ".shinrai\stack"
+$TunnelPidFile = Join-Path $StateDir "h200-tunnel.pid"
+New-Item -ItemType Directory -Force -Path $StateDir | Out-Null
+
+function Write-Step([string]$msg) { Write-Host "[stack] $msg" -ForegroundColor Cyan }
+function Write-Ok([string]$msg) { Write-Host "[ok]    $msg" -ForegroundColor Green }
+function Write-Warn([string]$msg) { Write-Host "[warn]  $msg" -ForegroundColor Yellow }
+function Write-Bad([string]$msg) { Write-Host "[fail]  $msg" -ForegroundColor Red }
+
+function Test-Port([int]$Port) {
+  try {
+    $c = New-Object System.Net.Sockets.TcpClient
+    $iar = $c.BeginConnect("127.0.0.1", $Port, $null, $null)
+    $ok = $iar.AsyncWaitHandle.WaitOne(500, $false)
+    if (-not $ok) { $c.Close(); return $false }
+    $c.EndConnect($iar) | Out-Null
+    $c.Close()
+    return $true
+  } catch { return $false }
+}
+
+function Test-Http([string]$Url, [hashtable]$Headers = $null, [int]$TimeoutSec = 4) {
+  try {
+    $params = @{ Uri = $Url; UseBasicParsing = $true; TimeoutSec = $TimeoutSec }
+    if ($Headers) { $params.Headers = $Headers }
+    $r = Invoke-WebRequest @params
+    return ($r.StatusCode -ge 200 -and $r.StatusCode -lt 500)
+  } catch {
+    if ($_.Exception.Response) {
+      $code = [int]$_.Exception.Response.StatusCode
+      # 401 on Spark/Genius means tunnel + service are up (auth required)
+      return ($code -eq 401 -or ($code -ge 200 -and $code -lt 500))
+    }
+    return $false
+  }
+}
+
+function Get-DotEnvValue([string]$Path, [string]$Key) {
+  if (-not (Test-Path $Path)) { return $null }
+  $line = Get-Content $Path | Where-Object { $_ -match ("^" + [regex]::Escape($Key) + "=") } | Select-Object -First 1
+  if (-not $line) { return $null }
+  return ($line.Substring($Key.Length + 1)).Trim()
+}
+
+function Set-DotEnvValue([string]$Path, [string]$Key, [string]$Value) {
+  $lines = @()
+  if (Test-Path $Path) { $lines = @(Get-Content $Path) }
+  $found = $false
+  $out = foreach ($l in $lines) {
+    if ($l -match ("^" + [regex]::Escape($Key) + "=")) {
+      $found = $true
+      ($Key + "=" + $Value)
+    } else {
+      $l
+    }
+  }
+  if (-not $found) { $out = @($out) + ($Key + "=" + $Value) }
+  Set-Content -Path $Path -Value $out -Encoding utf8
+}
+
+function Ensure-Tunnel {
+  $need = @(8900, 8910, 8700, 9010, 8211, 8209, 8829)
+  if ($WithQwen) { $need += 8009 }
+  $missing = @($need | Where-Object { -not (Test-Port $_) })
+  if ($missing.Count -eq 0) {
+    Write-Ok ("H200 tunnels already listening (" + ($need -join ", ") + ")")
+    return
+  }
+  Write-Step ("Starting SSH tunnel to " + $H200Host + " (missing: " + ($missing -join ", ") + ")")
+  if (Test-Path $TunnelPidFile) {
+    $old = Get-Content $TunnelPidFile -ErrorAction SilentlyContinue
+    if ($old) { Stop-Process -Id ([int]$old) -Force -ErrorAction SilentlyContinue }
+  }
+  $forwards = @(
+    "-L", "8900:127.0.0.1:8900",
+    "-L", "8910:127.0.0.1:8910",
+    "-L", "8700:127.0.0.1:8700",
+    "-L", "9010:127.0.0.1:9010",
+    "-L", "8211:127.0.0.1:8211",
+    "-L", "8209:127.0.0.1:8209",
+    "-L", "8829:127.0.0.1:8829"
+  )
+  if ($WithQwen) { $forwards += @("-L", "8009:127.0.0.1:8009") }
+  $sshArgs = @(
+    "-o", "BatchMode=yes",
+    "-o", "ExitOnForwardFailure=yes",
+    "-o", "ServerAliveInterval=30",
+    "-o", "ServerAliveCountMax=3",
+    "-N"
+  ) + $forwards + @($H200Host)
+  $p = Start-Process -FilePath "ssh" -ArgumentList $sshArgs -WindowStyle Hidden -PassThru
+  Set-Content -Path $TunnelPidFile -Value $p.Id
+  Start-Sleep -Seconds 3
+  $still = @($need | Where-Object { -not (Test-Port $_) })
+  if ($still.Count -gt 0) {
+    Write-Warn ("Tunnel incomplete - still closed: " + ($still -join ", ") + ". Is H200 AI plane warm?")
+  } else {
+    Write-Ok ("Tunnel up (pid=" + $p.Id + ")")
+  }
+}
+
+function Ensure-Core {
+  if (Test-Http "http://127.0.0.1:3001/health") {
+    Write-Ok "Core :3001"
+    return
+  }
+  Write-Step "Starting Core BE (npm run dev)"
+  $npm = (Get-Command npm.cmd -ErrorAction SilentlyContinue).Source
+  if (-not $npm) { Write-Bad "npm.cmd not found"; return }
+  Get-ChildItem Env:SHINRAI_*, Env:SIL_*, Env:CORS_* -ErrorAction SilentlyContinue | ForEach-Object {
+    Remove-Item ("Env:" + $_.Name) -ErrorAction SilentlyContinue
+  }
+  $log = Join-Path $env:TEMP "shinrai-core-be.log"
+  $err = Join-Path $env:TEMP "shinrai-core-be.err.log"
+  Start-Process -FilePath $npm -ArgumentList @("run", "dev") -WorkingDirectory $BeDir `
+    -RedirectStandardOutput $log -RedirectStandardError $err -WindowStyle Hidden | Out-Null
+  for ($i = 0; $i -lt 30; $i++) {
+    Start-Sleep -Seconds 1
+    if (Test-Http "http://127.0.0.1:3001/health") { Write-Ok "Core :3001"; return }
+  }
+  Write-Bad ("Core did not become healthy - see " + $err)
+}
+
+function Ensure-Fe {
+  if (Test-Port 3137) { Write-Ok "FE :3137"; return }
+  Write-Step "Starting Frontend (next dev -p 3137)"
+  $npm = (Get-Command npm.cmd -ErrorAction SilentlyContinue).Source
+  if (-not $npm) { Write-Bad "npm.cmd not found"; return }
+  $log = Join-Path $env:TEMP "shinrai-fe.log"
+  $err = Join-Path $env:TEMP "shinrai-fe.err.log"
+  Start-Process -FilePath $npm -ArgumentList @("run", "dev", "--", "-p", "3137") -WorkingDirectory $FeDir `
+    -RedirectStandardOutput $log -RedirectStandardError $err -WindowStyle Hidden | Out-Null
+  for ($i = 0; $i -lt 40; $i++) {
+    Start-Sleep -Seconds 1
+    if (Test-Port 3137) { Write-Ok "FE :3137"; return }
+  }
+  Write-Warn ("FE not ready yet - see " + $err)
+}
+
+function Ensure-Hermes {
+  if (Test-Http "http://127.0.0.1:8801/health") { Write-Ok "Hermes :8801"; return }
+  if (-not (Test-Path $HermesHome)) {
+    Write-Warn ("Hermes home missing: " + $HermesHome + " - skip")
+    return
+  }
+  Write-Step "Starting Hermes gateway :8801"
+  $py = Join-Path $HermesDir ".venv\Scripts\python.exe"
+  if (-not (Test-Path $py)) { Write-Bad "Hermes venv python missing"; return }
+  $log = Join-Path $env:TEMP "shinrai-hermes-8801.log"
+  $err = Join-Path $env:TEMP "shinrai-hermes-8801.err.log"
+  $env:HERMES_HOME = $HermesHome
+  $env:PYTHONPATH = $AgentsDir
+  $env:PYTHONUNBUFFERED = "1"
+  Get-Content (Join-Path $HermesHome ".env") -ErrorAction SilentlyContinue | ForEach-Object {
+    if ([string]::IsNullOrWhiteSpace($_) -or $_ -match '^\s*#' -or $_ -notmatch '=') { return }
+    $k, $v = $_.Split("=", 2)
+    if ($k -match '^(API_SERVER_|SHINRAI_PRODUCT|OPENAI_|MOAT_)') {
+      Set-Item -Path ("Env:" + $k.Trim()) -Value $v.Trim().Trim('"').Trim("'")
+    }
+  }
+  Start-Process -FilePath $py -ArgumentList @("-m", "hermes_cli.main", "gateway", "run", "--replace") `
+    -WorkingDirectory $HermesDir -RedirectStandardOutput $log -RedirectStandardError $err -WindowStyle Hidden | Out-Null
+  for ($i = 0; $i -lt 20; $i++) {
+    Start-Sleep -Seconds 1
+    if (Test-Http "http://127.0.0.1:8801/health") { Write-Ok "Hermes :8801"; return }
+  }
+  Write-Bad ("Hermes not healthy - see " + $err)
+}
+
+function Ensure-GBrain {
+  if (Test-Http "http://127.0.0.1:8210/health") { Write-Ok "GBrain :8210"; return }
+  Write-Warn "GBrain :8210 down - start manually (uvicorn/docker). Not auto-started here yet."
+}
+
+function Ensure-Factory {
+  if ((Test-Http "http://127.0.0.1:8420/health") -and (Test-Port 8421) -and (Test-Port 8422)) {
+    Write-Ok "Factory CAD :8420/:8421/:8422"
+    return
+  }
+  Write-Step "Starting Factory CAD (docker compose)"
+  if (-not (Test-Path $FactoryCompose)) { Write-Bad ("Missing " + $FactoryCompose); return }
+  try {
+    docker info 1>$null 2>$null
+    if ($LASTEXITCODE -ne 0) { throw "docker info failed" }
+  } catch {
+    Write-Bad "Docker engine not running - start Docker Desktop"
+    return
+  }
+  $token = Get-DotEnvValue $BeEnv "SHINRAI_SPARK_TOKEN"
+  if (-not $token) { $token = Get-DotEnvValue $BeEnv "SHINRAI_GENIUS_API_KEY" }
+  if ($token) {
+    $env:SHINRAI_SPARK_TOKEN = $token
+    $env:OPENAI_API_KEY = $token
+    $env:SHINRAI_GENIUS_API_KEY = $token
+  }
+  $env:SHINRAI_BE_GENIUS_URL = "http://host.docker.internal:8910/v1"
+  $env:SHINRAI_UNLIMITED_OCR_URL = "http://host.docker.internal:9010"
+  $env:FACTORY_INGEST_URL = "http://host.docker.internal:8209"
+  if ($WithQwen -and (Test-Port 8009)) {
+    $env:SHINRAI_CUTOVER_ENABLE_QWEN = "1"
+    $env:FACTORY_QWEN9B_VL_URL = "http://host.docker.internal:8009/v1"
+    $env:FACTORY_QWEN9B_DOC_URL = "http://host.docker.internal:8009/v1"
+    Write-Step "Factory wired with Qwen :8009"
+  } else {
+    $env:FACTORY_QWEN9B_VL_URL = ""
+    $env:FACTORY_QWEN9B_DOC_URL = ""
+    Write-Step "Factory Qwen fail-soft (Pipeline A / OCR) - :8009 not required"
+  }
+  Push-Location $RepoRoot
+  & docker compose -f $FactoryCompose up -d --build
+  Pop-Location
+  $ready = $false
+  for ($i = 0; $i -lt 90; $i++) {
+    Start-Sleep -Seconds 2
+    if (Test-Http "http://127.0.0.1:8420/health") {
+      Write-Ok ("Factory CAD :8420 (waited " + ($i * 2) + "s)")
+      $ready = $true
+      break
+    }
+  }
+  if (-not $ready) { Write-Bad "Factory :8420 not healthy - docker logs shinrai-factory" }
+  if (Test-Path $BeEnv) {
+    $prev = Get-DotEnvValue $BeEnv "SHINRAI_FACTORY_URL"
+    Set-DotEnvValue $BeEnv "SHINRAI_FACTORY_URL" "http://127.0.0.1:8420"
+    Write-Ok "BE SHINRAI_FACTORY_URL=http://127.0.0.1:8420"
+    if ($prev -ne "http://127.0.0.1:8420" -and (Test-Http "http://127.0.0.1:3001/health")) {
+      Write-Step "Restarting Core so it reloads SHINRAI_FACTORY_URL"
+      $owners = Get-NetTCPConnection -LocalPort 3001 -State Listen -ErrorAction SilentlyContinue |
+        Select-Object -ExpandProperty OwningProcess -Unique
+      foreach ($procId in $owners) {
+        try { Stop-Process -Id $procId -Force -ErrorAction SilentlyContinue } catch {}
+      }
+      Start-Sleep -Seconds 2
+      Ensure-Core
+    }
+  }
+}
+
+function Stop-Factory {
+  Write-Step "Stopping Factory CAD"
+  Push-Location $RepoRoot
+  & docker compose -f $FactoryCompose down
+  Pop-Location
+}
+
+function Show-Matrix {
+  Write-Host ""
+  Write-Host "======== HEALTH MATRIX ========" -ForegroundColor Cyan
+  $rows = @(
+    @{ n = "Core"; p = 3001; u = "http://127.0.0.1:3001/health"; opt = $false },
+    @{ n = "FE"; p = 3137; u = "http://127.0.0.1:3137/"; opt = $false },
+    @{ n = "Hermes"; p = 8801; u = "http://127.0.0.1:8801/health"; opt = $false },
+    @{ n = "GBrain"; p = 8210; u = "http://127.0.0.1:8210/health"; opt = $false },
+    @{ n = "Factory API"; p = 8420; u = "http://127.0.0.1:8420/health"; opt = $false },
+    @{ n = "Factory render"; p = 8421; u = "http://127.0.0.1:8421/health"; opt = $false },
+    @{ n = "Factory compile"; p = 8422; u = "http://127.0.0.1:8422/health"; opt = $false },
+    @{ n = "Spark"; p = 8900; u = "http://127.0.0.1:8900/health"; opt = $false },
+    @{ n = "Genius"; p = 8910; u = "http://127.0.0.1:8910/health"; opt = $false },
+    @{ n = "SIL"; p = 8700; u = "http://127.0.0.1:8700/health"; opt = $false },
+    @{ n = "OCR"; p = 9010; u = "http://127.0.0.1:9010/health"; opt = $false },
+    @{ n = "ASR"; p = 8211; u = "http://127.0.0.1:8211/health"; opt = $false },
+    @{ n = "Ingest"; p = 8209; u = "http://127.0.0.1:8209/health"; opt = $false },
+    @{ n = "Paddle"; p = 8829; u = $null; opt = $true },
+    @{ n = "Qwen (opt)"; p = 8009; u = "http://127.0.0.1:8009/v1/models"; opt = $true }
+  )
+  $fail = 0
+  foreach ($r in $rows) {
+    $tcp = Test-Port $r.p
+    $httpOk = $false
+    if ($r.u -and $tcp) { $httpOk = Test-Http $r.u }
+    $up = $tcp -and ($httpOk -or -not $r.u)
+    if ($up) {
+      Write-Ok ("{0,-16} :{1} UP" -f $r.n, $r.p)
+    } elseif ($r.opt) {
+      Write-Warn ("{0,-16} :{1} DOWN (optional / fail-soft)" -f $r.n, $r.p)
+    } else {
+      Write-Bad ("{0,-16} :{1} DOWN" -f $r.n, $r.p)
+      $fail++
+    }
+  }
+  Write-Host ""
+  Write-Host "Spark scheduler + KV cache: managed on H200 by Spark (verify :8900)." -ForegroundColor DarkGray
+  Write-Host "Qwen :8009: optional Factory VLM - Pipeline A / Unlimited-OCR when down." -ForegroundColor DarkGray
+  Write-Host "Product WS: unused. Plugin Runtime: not started." -ForegroundColor DarkGray
+  return $fail
+}
+
+Write-Host ("SHINRAI stack orchestrator  repo=" + $RepoRoot) -ForegroundColor Cyan
+
+if ($DownFactory) {
+  Stop-Factory
+  exit 0
+}
+
+if ($Up) {
+  Ensure-Tunnel
+  Ensure-Core
+  Ensure-Fe
+  Ensure-Hermes
+  Ensure-GBrain
+  Ensure-Factory
+  # Long Factory docker builds can outlive a flaky FE probe — re-ensure before matrix.
+  if (-not (Test-Port 3137)) { Ensure-Fe }
+}
+
+if (-not $Up -and -not $Status -and -not $DownFactory) { $Status = $true }
+
+$code = Show-Matrix
+if ($code -gt 0) { exit 1 } else { exit 0 }

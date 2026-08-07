@@ -170,6 +170,54 @@ nav:
               - architecture/meetings/P0-RESOLUTIONS.md
               - architecture/meetings/NORMATIVE-AMENDMENTS-P0.md
           - architecture/meetings.md
+          - Workspace Runtime:
+              - architecture/workspace-runtime/index.md
+              - architecture/workspace-runtime/Workspace-Runtime-Architecture.md
+              - architecture/workspace-runtime/api-rationalization.md
+              - architecture/workspace-runtime/acl-audit.md
+              - architecture/workspace-runtime/database-audit.md
+              - architecture/workspace-runtime/operations-guide.md
+              - architecture/workspace-runtime/developer-guide.md
+              - architecture/workspace-runtime/production-checklist.md
+              - architecture/workspace-runtime/technical-debt-register.md
+              - architecture/workspace-runtime/future-roadmap.md
+              - architecture/workspace-runtime/phase6-wave1-developer-foundation.md
+              - architecture/workspace-runtime/phase6-wave2-developer-actions.md
+              - architecture/workspace-runtime/phase6-wave3-desktop-experience.md
+              - architecture/workspace-runtime/phase6-wave4-developer-intelligence.md
+              - architecture/workspace-runtime/programme-b-meeting-intelligence.md
+              - architecture/workspace-runtime/programme-c-factory-intelligence.md
+              - architecture/workspace-runtime/programme-d-brain-intelligence.md
+              - architecture/workspace-runtime/phase6-5-platform-integration.md
+              - architecture/workspace-runtime/phase6-6-pilot-validation.md
+              - architecture/workspace-runtime/founder-go-nogo.md
+          - Extension SDK (Phase 7):
+              - architecture/sdk/index.md
+              - architecture/sdk/overview.md
+              - architecture/sdk/public-api-inventory.md
+              - architecture/sdk/internal-api-inventory.md
+              - architecture/sdk/capability-reference.md
+              - architecture/sdk/permission-model.md
+              - architecture/sdk/event-contract.md
+              - architecture/sdk/versioning.md
+              - architecture/sdk/security-model.md
+              - architecture/sdk/extension-author-guide.md
+              - architecture/sdk/examples.md
+              - architecture/sdk/migration.md
+              - architecture/sdk/founder-decision-packet.md
+              - architecture/sdk/live-enterprise-pilot-report.md
+              - architecture/sdk/laptop-h200-infra-validation.md
+              - Extension ARB (Phase 7.0.5):
+                  - architecture/sdk/arb/index.md
+                  - architecture/sdk/arb/lifecycle.md
+                  - architecture/sdk/arb/package-format.md
+                  - architecture/sdk/arb/sandbox.md
+                  - architecture/sdk/arb/capability-enforcement.md
+                  - architecture/sdk/arb/compatibility.md
+                  - architecture/sdk/arb/threat-model.md
+                  - architecture/sdk/arb/operations.md
+                  - architecture/sdk/arb/marketplace-readiness.md
+                  - architecture/sdk/arb/founder-decision.md
           - architecture/vision.md
           - architecture/cad.md
           - architecture/agents.md
@@ -330,6 +378,16 @@ nav:
       - deployment/gpu.md
       - deployment/production.md
       - deployment/configuration.md
+      - Enterprise Pilot (Phase 7.0.7):
+          - deployment/enterprise-pilot/index.md
+          - deployment/enterprise-pilot/production-deployment-guide.md
+          - deployment/enterprise-pilot/reverse-proxy.md
+          - deployment/enterprise-pilot/security-validation.md
+          - deployment/enterprise-pilot/observability.md
+          - deployment/enterprise-pilot/deployment-checklist.md
+          - deployment/enterprise-pilot/operator-runbook.md
+          - deployment/enterprise-pilot/stability.md
+          - deployment/enterprise-pilot/production-readiness-report.md
   - Decisions (ADR):
       - adr/README.md
       - adr/0001-sqlite-per-namespace.md

@@ -14,7 +14,7 @@
  *                                   MalformedShinraiEvent on anything bad so a
  *                                   malformed frame can NEVER reach the FE.
  *
- * Coverage goals: every SWITCH branch of assertShinraiEvent (all 23 members +
+ * Coverage goals: every SWITCH branch of assertShinraiEvent (all members +
  * default), the envelope-level checks (non-object, unknown type, seq/ts when
  * present), each required-field error path per member, the nested array
  * validators (agent_plan steps, agent_sources citations incl. evidence_type
@@ -108,13 +108,74 @@ const VALID: Record<ShinraiEventType, Record<string, unknown>> = {
     budget_exceeded: { type: "budget_exceeded", limit: 8192 },
     ui_control: { type: "ui_control", action: "refetch" },
     clarify_request: { type: "clarify_request", run_id: "r1", clarify_id: "cl1", question: "which?" },
+    workspace_created: { type: "workspace_created", workspace_id: "ws1" },
+    workspace_opened: { type: "workspace_opened", workspace_id: "ws1" },
+    workspace_closed: { type: "workspace_closed", workspace_id: "ws1" },
+    workspace_paused: { type: "workspace_paused", workspace_id: "ws1" },
+    workspace_resumed: { type: "workspace_resumed", workspace_id: "ws1" },
+    workspace_destroyed: { type: "workspace_destroyed", workspace_id: "ws1" },
+    workspace_failed: { type: "workspace_failed", workspace_id: "ws1" },
+    project_created: { type: "project_created", workspace_id: "ws1" },
+    project_updated: { type: "project_updated", workspace_id: "ws1" },
+    project_archived: { type: "project_archived", workspace_id: "ws1" },
+    project_restored: { type: "project_restored", workspace_id: "ws1" },
+    project_deleted: { type: "project_deleted", workspace_id: "ws1" },
+    artifact_attached: { type: "artifact_attached", workspace_id: "ws1" },
+    artifact_detached: { type: "artifact_detached", workspace_id: "ws1" },
+    relationship_created: { type: "relationship_created", workspace_id: "ws1" },
+    relationship_removed: { type: "relationship_removed", workspace_id: "ws1" },
+    agent_created: { type: "agent_created", workspace_id: "ws1" },
+    agent_started: { type: "agent_started", workspace_id: "ws1" },
+    agent_paused: { type: "agent_paused", workspace_id: "ws1" },
+    agent_resumed: { type: "agent_resumed", workspace_id: "ws1" },
+    agent_checkpointed: { type: "agent_checkpointed", workspace_id: "ws1" },
+    agent_restored: { type: "agent_restored", workspace_id: "ws1" },
+    agent_cancelled: { type: "agent_cancelled", workspace_id: "ws1" },
+    agent_completed: { type: "agent_completed", workspace_id: "ws1" },
+    agent_failed: { type: "agent_failed", workspace_id: "ws1" },
+    agent_destroyed: { type: "agent_destroyed", workspace_id: "ws1" },
+    task_created: { type: "task_created", workspace_id: "ws1" },
+    task_started: { type: "task_started", workspace_id: "ws1" },
+    task_waiting: { type: "task_waiting", workspace_id: "ws1" },
+    task_retry: { type: "task_retry", workspace_id: "ws1" },
+    task_paused: { type: "task_paused", workspace_id: "ws1" },
+    task_resumed: { type: "task_resumed", workspace_id: "ws1" },
+    task_completed: { type: "task_completed", workspace_id: "ws1" },
+    task_cancelled: { type: "task_cancelled", workspace_id: "ws1" },
+    task_failed: { type: "task_failed", workspace_id: "ws1" },
+    recipe_validated: { type: "recipe_validated", workspace_id: "ws1" },
+    recipe_started: { type: "recipe_started", workspace_id: "ws1" },
+    recipe_progress: { type: "recipe_progress", workspace_id: "ws1" },
+    recipe_completed: { type: "recipe_completed", workspace_id: "ws1" },
+    recipe_failed: { type: "recipe_failed", workspace_id: "ws1" },
+    recipe_cancelled: { type: "recipe_cancelled", workspace_id: "ws1" },
+    tool_invocation_authorized: { type: "tool_invocation_authorized", workspace_id: "ws1" },
+    tool_invocation_started: { type: "tool_invocation_started", workspace_id: "ws1" },
+    tool_invocation_progress: { type: "tool_invocation_progress", workspace_id: "ws1" },
+    tool_invocation_completed: { type: "tool_invocation_completed", workspace_id: "ws1" },
+    tool_invocation_failed: { type: "tool_invocation_failed", workspace_id: "ws1" },
+    tool_invocation_cancelled: { type: "tool_invocation_cancelled", workspace_id: "ws1" },
+    pipeline_started: { type: "pipeline_started", workspace_id: "ws1" },
+    pipeline_progress: { type: "pipeline_progress", workspace_id: "ws1" },
+    pipeline_stage: { type: "pipeline_stage", workspace_id: "ws1" },
+    pipeline_completed: { type: "pipeline_completed", workspace_id: "ws1" },
+    pipeline_failed: { type: "pipeline_failed", workspace_id: "ws1" },
+    pipeline_cancelled: { type: "pipeline_cancelled", workspace_id: "ws1" },
+    coordinator_created: { type: "coordinator_created", workspace_id: "ws1" },
+    coordinator_started: { type: "coordinator_started", workspace_id: "ws1" },
+    worker_assigned: { type: "worker_assigned", workspace_id: "ws1" },
+    worker_unassigned: { type: "worker_unassigned", workspace_id: "ws1" },
+    coordination_started: { type: "coordination_started", workspace_id: "ws1" },
+    coordination_completed: { type: "coordination_completed", workspace_id: "ws1" },
+    coordination_failed: { type: "coordination_failed", workspace_id: "ws1" },
+    coordination_cancelled: { type: "coordination_cancelled", workspace_id: "ws1" },
 };
 
 // ─────────────────────────── SHINRAI_EVENT_TYPES ────────────────────────────
 
 test("SHINRAI_EVENT_TYPES — is the exhaustive, deduped, frozen-shaped mirror", () => {
-    // 23 documented members.
-    assert.equal(SHINRAI_EVENT_TYPES.length, 23);
+    // 84 documented members (76 prior + 8 WR-8 coordination_*).
+    assert.equal(SHINRAI_EVENT_TYPES.length, 84);
     // No duplicates.
     assert.equal(new Set(SHINRAI_EVENT_TYPES).size, SHINRAI_EVENT_TYPES.length);
     // Every entry is a non-empty string literal.
@@ -783,7 +844,13 @@ test("SHINRAI_EVENT_TYPES — preserves declaration order (append-only contract)
     assert.equal(SHINRAI_EVENT_TYPES[0], "run_started");
     assert.equal(SHINRAI_EVENT_TYPES[1], "run_finished");
     assert.equal(SHINRAI_EVENT_TYPES[2], "run_error");
-    assert.equal(SHINRAI_EVENT_TYPES[SHINRAI_EVENT_TYPES.length - 1], "clarify_request");
+    assert.equal(SHINRAI_EVENT_TYPES[SHINRAI_EVENT_TYPES.length - 1], "coordination_cancelled");
+    assert.equal(SHINRAI_EVENT_TYPES[SHINRAI_EVENT_TYPES.length - 9], "pipeline_cancelled");
+    assert.equal(SHINRAI_EVENT_TYPES[SHINRAI_EVENT_TYPES.length - 15], "tool_invocation_cancelled");
+    assert.equal(SHINRAI_EVENT_TYPES[SHINRAI_EVENT_TYPES.length - 21], "recipe_cancelled");
+    assert.equal(SHINRAI_EVENT_TYPES[SHINRAI_EVENT_TYPES.length - 27], "task_failed");
+    assert.equal(SHINRAI_EVENT_TYPES[SHINRAI_EVENT_TYPES.length - 36], "agent_destroyed");
+    assert.equal(SHINRAI_EVENT_TYPES[SHINRAI_EVENT_TYPES.length - 62], "clarify_request");
     // Every member of the runtime const has a happy-path frame in VALID and
     // round-trips through the guard (cross-check const ↔ guard ↔ table).
     for (const t of SHINRAI_EVENT_TYPES) {

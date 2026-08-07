@@ -1,6 +1,18 @@
 #!/usr/bin/env bash
 # Restart Spark on H200 with multi-LLM residency (26B+12B+E4B). Does not download.
+#
+# !!! SUPERSEDED for Era B (2026-08-05) — DO NOT USE for product cutover !!!
+# Use bash ops/h200-spark-b1-bringup.sh (max_llm_residents=1).
+# Set SHINRAI_ALLOW_MULTI_LLM=1 to bypass the hard stop (lab/OAD only).
 set -euo pipefail
+
+if [[ "${SHINRAI_ALLOW_MULTI_LLM:-0}" != "1" ]]; then
+  echo "ERROR: ops/h200-restart-multi.sh is SUPERSEDED under Era B (max_llm_residents=1)." >&2
+  echo "  Use: bash ops/h200-spark-b1-bringup.sh" >&2
+  echo "  Or set SHINRAI_ALLOW_MULTI_LLM=1 only for explicit multi-LLM lab work (founder/OAD)." >&2
+  exit 2
+fi
+
 SPARK_ROOT="${SPARK_ROOT:-$HOME/ansh/shinrai/shinrai_new/projects/spark}"
 MODELS_ROOT="${MODELS_ROOT:-$HOME/ansh/models}"
 GATEWAY="${SHINRAI_SPARK_BASE_URL:-http://127.0.0.1:8900}"

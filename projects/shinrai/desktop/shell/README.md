@@ -24,3 +24,9 @@ npm start               # interactive (set SHINRAI_SHELL_SHOW=1)
 | `renderer/picker.*` | DESIGN-LANGUAGE cream/ink/terracotta picker |
 
 Edu⟂Corp: registry preserves `product` per workspace; Core spawn still ns-gated by keys.
+
+## Phase 6 Wave 3 — Desktop Experience
+
+Presentation surfaces (explorer · tabs · activity · notifications · history · settings · switcher)
+live in sibling [`../experience/`](../experience/). Shell stays the picker/attach wedge; Experience
+consumes Core REST/SSE only (`SHINRAI_DESKTOP_EXPERIENCE=1`). See `src/experienceAttach.js`.

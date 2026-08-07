@@ -26,6 +26,7 @@ import Database from "better-sqlite3";
 import type { Product } from "../lib/product.ts";
 import { factoryDbPath } from "../lib/dbPaths.ts";
 import { ensureFactoryCaseSchema } from "../lib/factoryCaseSchema.ts";
+import { ensureWorkspaceSchema } from "../lib/workspace/schema.ts";
 import type {
     ApprovalDraftInsert,
     ChatSummaryRow,
@@ -1464,6 +1465,8 @@ class ShinraiDatabase implements ShinraiDB {
         // if a second reader/WAL checkpoint ever contends.
         this.db.pragma("busy_timeout = 5000");
         ensureSchema(this.db);
+        // WR-1 additive tables (harmless when flag off; routes stay unmounted).
+        ensureWorkspaceSchema(this.db);
         if (plane === "factory") {
             ensureFactoryCaseSchema(this.db);
         }

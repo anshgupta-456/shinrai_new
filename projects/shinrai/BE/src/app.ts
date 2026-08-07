@@ -34,6 +34,25 @@ import { pageAgentRouter } from "./routes/pageAgent.ts";
 import { PRODUCT_HEADER } from "./lib/product.ts";
 import { sparkHealthReport } from "./lib/sparkClient.ts";
 import { sparkRouter } from "./routes/spark.ts";
+import { workspaceRouter } from "./routes/workspace.ts";
+import { isWorkspaceRuntimeEnabled } from "./lib/workspace/flag.ts";
+import { isDevRuntimeEnabled } from "./lib/devRuntime/flag.ts";
+import { devRuntimeRouter } from "./routes/devRuntime.ts";
+import { isDevIntelligenceEnabled } from "./lib/devIntelligence/flag.ts";
+import { devIntelligenceRouter } from "./routes/devIntelligence.ts";
+import { isMeetingIntelligenceEnabled } from "./lib/meetingIntelligence/flag.ts";
+import { meetingIntelligenceRouter } from "./routes/meetingIntelligence.ts";
+import { isFactoryIntelligenceEnabled } from "./lib/factoryIntelligence/flag.ts";
+import { factoryIntelligenceRouter } from "./routes/factoryIntelligence.ts";
+import { isBrainIntelligenceEnabled } from "./lib/brainIntelligence/flag.ts";
+import { brainIntelligenceRouter } from "./routes/brainIntelligence.ts";
+import { isPlatformIntegrationEnabled } from "./lib/platformIntegration/flag.ts";
+import { platformIntegrationRouter } from "./routes/platformIntegration.ts";
+import { flagSummary } from "./lib/platformIntegration/flags.ts";
+import { isPlatformValidationEnabled } from "./lib/platformValidation/flag.ts";
+import { platformValidationRouter } from "./routes/platformValidation.ts";
+import { isExtensionSdkEnabled } from "./lib/extensionSdk/flag.ts";
+import { extensionSdkRouter } from "./routes/extensionSdk.ts";
 import { createRequire } from "node:module";
 
 // Dev accepts both localhost + 127.0.0.1 spellings; production sets CORS_ORIGIN.
@@ -90,6 +109,8 @@ export function buildApp(): express.Express {
             service: "shinrai-core-be",
             version: VERSION,
             boot_marker: BOOT_MARKER,
+            phase: "7",
+            flags: flagSummary(),
             ...(process.env.SHINRAI_GIT_COMMIT ? { commit: process.env.SHINRAI_GIT_COMMIT } : {}),
             spark,
         });
@@ -105,10 +126,30 @@ export function buildApp(): express.Express {
     app.use("/agent", imapRouter());
     app.use("/agent", inboxRouter());
     app.use("/agent", brainRouter());
+    // Programme D — Brain Intelligence (presentation/orchestration over GBrain).
+    if (isBrainIntelligenceEnabled()) {
+        app.use("/agent", brainIntelligenceRouter());
+    }
+    // Phase 6.5 — Platform Integration (aggregation / readiness; no new runtime).
+    if (isPlatformIntegrationEnabled()) {
+        app.use("/agent", platformIntegrationRouter());
+    }
+    // Phase 6.6 — Pilot & Production Validation (no new runtime / product).
+    if (isPlatformValidationEnabled()) {
+        app.use("/agent", platformValidationRouter());
+    }
+    // Phase 7 — API Freeze & Extension SDK (read-only contract; no plugin load/exec).
+    if (isExtensionSdkEnabled()) {
+        app.use("/agent", extensionSdkRouter());
+    }
     app.use("/agent", sparkRouter());
     app.use("/agent", connectorsRouter());
     app.use("/agent", ingestRouter());
     app.use("/agent", meetingsRouter());
+    // Programme B — Meeting Intelligence (presentation/orchestration over Meetings Runtime).
+    if (isMeetingIntelligenceEnabled()) {
+        app.use("/agent", meetingIntelligenceRouter());
+    }
     app.use("/agent", transcribeRouter());
     app.use("/agent", calendarRouter());
     app.use("/agent", omnisearchRouter());
@@ -118,9 +159,26 @@ export function buildApp(): express.Express {
     app.use("/agent", clarifyRouter());
     app.use("/agent", factoryRouter());
     app.use("/agent", factoryCasesRouter());
+    // Programme C — Factory Intelligence (presentation/orchestration over Factory Runtime).
+    if (isFactoryIntelligenceEnabled()) {
+        app.use("/agent", factoryIntelligenceRouter());
+    }
     app.use("/agent", quotesRouter());
     app.use("/agent", drawingsRouter());
     app.use("/agent", pageAgentRouter());
+    // WR-1 Workspace Lifecycle — mounted only when SHINRAI_WORKSPACE_RUNTIME=1
+    // (default off; Era B / SIL-X.0 path unchanged when flag is unset).
+    if (isWorkspaceRuntimeEnabled()) {
+        app.use("/agent", workspaceRouter());
+        // Phase 6 Wave 1 Developer Runtime — also requires SHINRAI_DEV_RUNTIME=1.
+        if (isDevRuntimeEnabled()) {
+            app.use("/agent", devRuntimeRouter());
+            // Phase 6 Wave 4 Developer Intelligence — also requires SHINRAI_DEV_INTELLIGENCE=1.
+            if (isDevIntelligenceEnabled()) {
+                app.use("/agent", devIntelligenceRouter());
+            }
+        }
+    }
     // runtime→BE read channel (service-key gated, fail-closed; P9·4 task 3).
     // NOT under /agent: never exposed through the public ingress route map.
     app.use("/internal/read", internalReadRouter());

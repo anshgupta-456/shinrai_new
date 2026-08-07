@@ -17,6 +17,7 @@ status: living
 | Not this path | Era A Product-WS co-resident genius+Qwopus+Qwen on one GPU box |
 | Programme milestones | **M1–M6 complete** (2026-08-05 → 2026-08-06) |
 | Post-M6 audit | **STOP** — [matches architecture](post-m6-repository-consistency-audit-2026-08-06.md); founder decisions only |
+| Era B completion audit | **COMPLETE 2026-08-06** — [era-b-complete-consistency-audit](era-b-complete-consistency-audit-2026-08-06.md); next = [SIL-X blueprint](sil-expansion-programme-blueprint-2026-08-06.md) (do **not** extend Era B) |
 | Authority | [inference-topology-server-local](inference-topology-server-local.md) · [product-ws-to-spark-local-matrix](product-ws-to-spark-local-matrix.md) · [cursor-wiring-brief](cursor-wiring-brief.md) · Arch Rev §7 · `projects/spark/config/inference-topology.json` |
 | Progress ledger | [platform-integration-progress](platform-integration-progress.md) |
 | Parallel tracks | [spark-parallel-tracks-2026-08-03](spark-parallel-tracks-2026-08-03.md) |
@@ -59,8 +60,8 @@ Updated through **2026-08-06** (programme M1–M6 landed after the Era B base cu
 |---|---|
 | Spark co-resident Qwopus / `max_llm_residents>1` | **Forbidden** without new OAD |
 | Genius mmproj / spark-vision | **Blocked** — needs Spark manifest/argv exception |
-| Default `SIL_ORCHESTRATOR=1` | **Opt-in only** (unstarted `:8700` must not break chat) |
-| Warm-live SIL chat under flag | Soft prove only; live `:8700` optional |
+| Default `SIL_ORCHESTRATOR=1` | **Opt-in only** (Core up; strangler still off until explicit export) |
+| Warm-live SIL under `SIL_ORCHESTRATOR=1` | Optional — Core+SIL live; flag not set this session |
 | Product WS `llm-stack` teardown | After sustained green + operator go |
 | Full meetings orchestrator / ADRs 0010–0020 kernel | Deferred (M5 was additive only) |
 | Audit-track “M6 Conductor complexity” | Different track — not this programme |
@@ -279,7 +280,7 @@ Large local-first programme landed hermetically (chats, runs, SessionDB suppress
 
 SIL Phases 4–6 (package + desktop RunStore + tool-loop matrix) were already signed before Era B; M6 only closed the **laptop cutover env/prove** gap.
 
-Still deferred for live workstation: OAuth-connected Gmail/Graph sync prove; tearing down Product WS `llm-stack` after sustained green; warm-live `SIL_ORCHESTRATOR=1`.
+Still deferred for live workstation: OAuth-connected Gmail/Graph sync prove; tearing down Product WS `llm-stack` after sustained green; warm-live `SIL_ORCHESTRATOR=1` (Core+SIL are up; flag still opt-in).
 
 ---
 
@@ -291,17 +292,28 @@ Programme M1–M6 are **done**. Post-M6 consistency audit (2026-08-06):
 | # | Remaining | Notes |
 |---|---|---|
 | 1 | ~~Re-audit laptop + H200 ports *now*~~ | **Done** — [port re-audit](post-stop-sustainment-port-reaudit-2026-08-06.md) |
-| 2 | ~~Optional warm-live SIL↔Spark~~ | **Done 2026-08-06** — [warm-live SIL](post-stop-sustainment-warm-live-sil-2026-08-06.md): Spark/OCR/tunnel up; SIL `chat.simple` completed; genius `GENIUS_TUNNEL_OK`. **`SIL_ORCHESTRATOR=1` still opt-in** (Core not started) |
+| 2 | ~~Optional warm-live SIL↔Spark~~ | **Done 2026-08-06** — [warm-live SIL](post-stop-sustainment-warm-live-sil-2026-08-06.md): Spark/OCR/tunnel up; SIL `chat.simple` completed; genius `GENIUS_TUNNEL_OK`. **`SIL_ORCHESTRATOR=1` still opt-in** |
 | 3 | Tear down Product WS `llm-stack` | After sustained green — **founder go**; base compose Era A defaults stay until then |
 | 4 | Do **not** open a new OAD for Era A co-residency | Unless founder explicitly reopens B1 |
 | 5 | mmproj / spark-vision | Requires narrow Spark exception (out of programme) |
 | 6 | Audit Conductor-complexity polish | Optional UX/logging only — separate from programme M6 |
-| 7 | Core/Hermes/GBrain live cutover prove | Optional — start `:3001`/`:8801`/`:8210` then `h200-laptop-cutover-prove.ts` |
+| 7 | ~~Core/Hermes/GBrain live cutover prove~~ | **Done 2026-08-06** — [core cutover prove](post-stop-sustainment-core-cutover-prove-2026-08-06.md): `:3001`/`:8801`/`:8210` up; **`LAPTOP_CUTOVER_PROVE_OK`**. Strangler still opt-in |
+| 8 | ~~Ingest E2E + FE cutover smoke~~ | **Done 2026-08-06** — [ingest+FE smoke](post-stop-sustainment-ingest-fe-smoke-2026-08-06.md): **`LIVE_INGEST_E2E_OK`** · **`FE_CUTOVER_SMOKE_OK`** |
+| 9 | ~~Hermes chat + Factory re-prove~~ | **Done 2026-08-06** — [hermes+factory](post-stop-sustainment-hermes-factory-2026-08-06.md): **`HERMES_DIRECT_CHAT_OK`** · **`CORE_HERMES_CHAT_OK`** · **`LAPTOP_FACTORY_CAD_PROVE_OK`** · **`LAPTOP_FACTORY_INTEGRATION_PROVE_OK`** |
+| 10 | ~~Full consistency audit (Era B complete)~~ | **Done 2026-08-06** — [completion audit](era-b-complete-consistency-audit-2026-08-06.md): **Era B COMPLETE**; multi-LLM scripts hard-stopped; next = [SIL-X blueprint](sil-expansion-programme-blueprint-2026-08-06.md) |
+| 11 | ~~SIL-X.0 warm-live strangler~~ | **Done 2026-08-06** — [SIL-X.0](sil-x0-warm-live-2026-08-06.md): **`SIL_X0_WARM_LIVE_OK`** · Core `owner=sil flag=true` · cutover fragment still opt-in |
+| 12 | SIL-X.1 Workspace Agent Runtime (requested) | **STOP** — [OAD gate](sil-x1-stop-oad-gate-2026-08-06.md): exceeds blueprint SIL-X.1; needs Founder Path A/B/C |
 
 Full historical gap analysis: [multi-model-topology-audit-2026-08-05.md](multi-model-topology-audit-2026-08-05.md) (§§1–12).
 Post-M6 STOP audit: [post-m6-repository-consistency-audit-2026-08-06.md](post-m6-repository-consistency-audit-2026-08-06.md).
+Era B completion audit: [era-b-complete-consistency-audit-2026-08-06.md](era-b-complete-consistency-audit-2026-08-06.md).
+SIL-X blueprint: [sil-expansion-programme-blueprint-2026-08-06.md](sil-expansion-programme-blueprint-2026-08-06.md).
+SIL-X.0 warm-live: [sil-x0-warm-live-2026-08-06.md](sil-x0-warm-live-2026-08-06.md).
 Port re-audit: [post-stop-sustainment-port-reaudit-2026-08-06.md](post-stop-sustainment-port-reaudit-2026-08-06.md).
 Warm-live SIL: [post-stop-sustainment-warm-live-sil-2026-08-06.md](post-stop-sustainment-warm-live-sil-2026-08-06.md).
+Core cutover prove: [post-stop-sustainment-core-cutover-prove-2026-08-06.md](post-stop-sustainment-core-cutover-prove-2026-08-06.md).
+Ingest+FE smoke: [post-stop-sustainment-ingest-fe-smoke-2026-08-06.md](post-stop-sustainment-ingest-fe-smoke-2026-08-06.md).
+Hermes+Factory: [post-stop-sustainment-hermes-factory-2026-08-06.md](post-stop-sustainment-hermes-factory-2026-08-06.md).
 
 ---
 

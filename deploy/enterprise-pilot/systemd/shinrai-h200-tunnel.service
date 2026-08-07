@@ -1,0 +1,24 @@
+# shinrai-h200-tunnel.service — SSH LocalForward laptop → H200 AI ports
+# Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
+#
+# Install on the PRODUCT host (Linux/WSL):
+#   sudo cp ops/... or deploy/enterprise-pilot/systemd/shinrai-h200-tunnel.service /etc/systemd/system/
+#   sudo systemctl daemon-reload && sudo systemctl enable --now shinrai-h200-tunnel
+#
+# Edit Environment= for user/host. Windows laptop: use Task Scheduler + ops/h200-spark-laptop-tunnel.sh
+[Unit]
+Description=SHINRAI H200 Spark/SIL/OCR SSH tunnels (Era B)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=dev
+Environment=SHINRAI_WS_ROOT=/home/dev/projects/shinrai-ws
+Environment=H200_HOST=192.168.2.69
+ExecStart=/usr/bin/bash /home/dev/projects/shinrai-ws/ops/h200-spark-laptop-tunnel.sh
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target
