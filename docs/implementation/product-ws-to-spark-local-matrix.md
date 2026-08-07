@@ -38,7 +38,10 @@ bash ops/h200-laptop-cutover-up.sh
 - Product OCR ≠ Spark `/v1/ocr` (P5-C4).
 - `max_llm_residents=1` — no co-resident 4B/12B on Spark.
 - On-prem only; Bearer identity on genius proxy matches Spark token.
+<<<<<<< HEAD
 
 **Combined done-state (2026-08-05):** [era-b-cutover-status-2026-08-05.md](era-b-cutover-status-2026-08-05.md) — design law, artifacts, live proves, bugs fixed, remaining work.
 
 **Multi-model topology audit (2026-08-05):** [multi-model-topology-audit-2026-08-05.md](multi-model-topology-audit-2026-08-05.md) — read-only §§1–12 gap analysis (Conductor, Qwopus, Qwen, mmproj, Factory CAD, roadmap). No redesign.
+=======
+>>>>>>> origin/server

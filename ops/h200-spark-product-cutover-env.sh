@@ -11,6 +11,7 @@
 # Prerequisites on H200: bash ops/h200-server-bringup.sh && bash ops/h200-genius-openai-proxy.sh --background
 # Laptop tunnel must forward 8900/8910/9010/8211/8209 (see ops/h200-spark-laptop-tunnel.sh).
 #
+<<<<<<< HEAD
 # Defaults (Era B / B1):
 #   - Genius OpenAI → :8910 proxy (Hermes/BE/Factory) — NOT bare Spark /v1/generate
 #   - Fast-lane COLLAPSED (explicit empty) → genius fallback
@@ -27,6 +28,13 @@
 # Optional (M6 — SIL laptop bring-up):
 #   bash ops/ws-sil-ga-env.sh → sil.env; then uncomment SIL_ORCHESTRATOR + SIL_BASE_URL
 #   Prove: npx tsx ops/laptop-sil-m6-prove.ts
+=======
+# Defaults:
+#   - Genius OpenAI → :8910 proxy (Hermes/BE/Factory) — NOT bare Spark /v1/generate
+#   - Fast-lane COLLAPSED (unset) → genius fallback (B1 law)
+#   - Embed/rerank → Spark :8900
+#   - OCR/ASR → H200 siblings via tunnel
+>>>>>>> origin/server
 set -euo pipefail
 
 GATEWAY="${SHINRAI_SPARK_URL:-http://127.0.0.1:8900}"
@@ -47,7 +55,11 @@ while [[ $# -gt 0 ]]; do
       shift 2
       ;;
     -h|--help)
+<<<<<<< HEAD
       sed -n '2,28p' "$0"
+=======
+      sed -n '2,22p' "$0"
+>>>>>>> origin/server
       exit 0
       ;;
     *)
@@ -92,7 +104,10 @@ fragment() {
   cat <<EOF
 # Spark + H200 product cutover — genius OpenAI proxy + retrieval + OCR/ASR
 # Matrix: docs/implementation/product-ws-to-spark-local-matrix.md
+<<<<<<< HEAD
 # Audit M1: docs/implementation/multi-model-topology-audit-2026-08-05.md
+=======
+>>>>>>> origin/server
 SHINRAI_SPARK_URL=${GATEWAY}
 SHINRAI_SPARK_EMBED_MODEL=embed
 SHINRAI_SPARK_RERANK_MODEL=rerank
@@ -110,6 +125,7 @@ SHINRAI_GENIUS_MODEL=${SHINRAI_GENIUS_MODEL:-shinrai-genius}
 # Bearer for OpenAI clients (Hermes custom provider + BE llm.ts)
 OPENAI_API_KEY=${CUTOVER_TOKEN}
 SHINRAI_GENIUS_API_KEY=${CUTOVER_TOKEN}
+<<<<<<< HEAD
 # ── Optional OFF (Era B) — explicit empty prevents base-compose llm-qwen9b / :8004 defaults ──
 # Do NOT set these unless an optional sidecar is warm (M3) or founder opens a fast-lane gate.
 SHINRAI_FASTLANE_URL=
@@ -119,12 +135,16 @@ FACTORY_QWEN9B_VL_URL=
 FACTORY_QWEN9B_DOC_URL=
 FACTORY_VISION_BACKEND=gemma
 FACTORY_WORKER_DEFAULT=gemma
+=======
+# Fast-lane COLLAPSED — B1 max_llm_residents=1 (do not set SHINRAI_FASTLANE_URL)
+>>>>>>> origin/server
 # Product OCR ≠ Spark /v1/ocr (P5-C4)
 SIL_PRODUCT_OCR_URL=${OCR_HOST}
 SHINRAI_UNLIMITED_OCR_URL=${SHINRAI_UNLIMITED_OCR_URL:-http://127.0.0.1:9010}
 SHINRAI_ASR_URL=${ASR_HOST}
 SHINRAI_INGEST_URL=${SHINRAI_INGEST_URL:-http://127.0.0.1:8209}
 SHINRAI_BRAIN_URL=${SHINRAI_BRAIN_URL:-http://127.0.0.1:8210}
+<<<<<<< HEAD
 # ── SIL (M6) — Spark-native generate/embed/rerank; NOT Genius OpenAI :8910 ──
 # SIL talks Spark public HTTP at :8900 (aliases genius/embed/rerank). Hermes/BE
 # llm / Factory stay on :8910 OpenAI proxy. Token mirrors SHINRAI_SPARK_TOKEN.
@@ -139,12 +159,16 @@ SIL_SPARK_TOKEN=${CUTOVER_TOKEN}
 # Factory CAD product plane (laptop CPU) — bash ops/laptop-factory-cutover-up.sh --up
 SHINRAI_FACTORY_URL=${SHINRAI_FACTORY_URL:-http://127.0.0.1:8420}
 # Factory → same genius proxy; conductor collapses to genius
+=======
+# Factory → same genius proxy; conductor collapses to genius; Qwen optional H200 sidecar
+>>>>>>> origin/server
 FACTORY_GENIUS_URL=${GENIUS_OPENAI}
 FACTORY_QA_URL=${GENIUS_OPENAI}
 FACTORY_DESIGNER_URL=${GENIUS_OPENAI}
 FACTORY_CONDUCTOR_URL=${GENIUS_OPENAI}
 FACTORY_CONDUCTOR_MODEL=${SHINRAI_GENIUS_MODEL:-shinrai-genius}
 FACTORY_UNLIMITED_OCR_URL=${SHINRAI_UNLIMITED_OCR_URL:-http://127.0.0.1:9010}
+<<<<<<< HEAD
 # Factory CAD stays on laptop product plane (:8420/:8421/:8422) — not tunneled here
 # Bring-up: bash ops/laptop-factory-cutover-up.sh --up
 # Prove:     npx tsx ops/laptop-factory-cutover-prove.ts
@@ -155,6 +179,11 @@ FACTORY_UNLIMITED_OCR_URL=${SHINRAI_UNLIMITED_OCR_URL:-http://127.0.0.1:9010}
 # FACTORY_QWEN9B_DOC_URL=http://127.0.0.1:8009/v1
 # FACTORY_VISION_BACKEND=qwen9b
 # FACTORY_WORKER_DEFAULT=qwen9b
+=======
+# Optional Qwen9B on H200 (unset = Pipeline A / Unlimited-OCR fail-soft)
+# FACTORY_QWEN9B_VL_URL=http://127.0.0.1:8009/v1
+# FACTORY_VISION_BACKEND=qwen9b
+>>>>>>> origin/server
 # Optional laptop local-first (B1–B6 strangler) — requires SHINRAI_DATA_ROOT
 # SHINRAI_LOCAL_FIRST=1
 # SHINRAI_DATA_ROOT=\$HOME/.shinrai/workspaces
