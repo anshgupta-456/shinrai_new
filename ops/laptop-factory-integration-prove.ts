@@ -143,12 +143,14 @@ async function main() {
   }
 
   // ── Required: sample IR → emit → render → compile e2e ───────────────
+  // Sample POST can block until emit/render/compile (~ready); allow 120s.
   const created = await get(`${FACTORY}/samples/${SAMPLE_ID}/job`, {
     method: "POST",
     headers: {
       "X-Shinrai-Tenant": TENANT,
       "X-Shinrai-Product": "factory",
     },
+    signal: AbortSignal.timeout(120_000),
   });
   const createdJ = parseJson(created.body);
   if (!created.ok || !createdJ?.id) {

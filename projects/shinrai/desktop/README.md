@@ -9,6 +9,8 @@ Enterprise local-first desktop product plane for SHINRAI Corporate / Education.
 ```text
 stage0/…stage12/ ✅  Phase 6 COMPLETE (win32)
 shell/           ▶   product shell wedge (picker · session restore · Core attach)
+experience/      ✅   Phase 6 Wave 3 — Desktop Experience (presentation only → Core REST/SSE)
 # All §29 gates green on laptop venue; shell = post–Phase-6 UI attach
+# Wave 3: explorer · tabs · activity · notifications · history · settings · switcher
 ```
 

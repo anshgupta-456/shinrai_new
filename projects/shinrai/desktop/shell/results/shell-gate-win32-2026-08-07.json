@@ -1,0 +1,125 @@
+{
+  "programme": "desktop-shell",
+  "gate": "picker_session_restore_core",
+  "os": "win32",
+  "generated_at": "2026-08-07T18:41:46.370Z",
+  "data_root": "D:\\TEMP\\shinrai-shell-gate-TEP2uA",
+  "checks": [
+    {
+      "name": "empty_boot_is_picker",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "two_workspaces_still_picker",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "picker_lists_both_products",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "open_sets_session",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "open_product_corporate",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "cold_boot_restores_last",
+      "ok": true,
+      "detail": "last_workspace_present"
+    },
+    {
+      "name": "close_returns_picker",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "restore_switches_to_edu",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "missing_last_falls_to_picker",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "snapshot_no_secrets",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "core_attach_mode_fork",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "core_attach_ready",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "core_attach_mint",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "core_dock_turn_hermes",
+      "ok": true,
+      "detail": "{\"id\":\"r2\",\"type\":\"dock_turn_result\",\"ok\":true,\"core\":true,\"hermes\":true,\"run_id\":\"run_dock_1\",\"streamed\":true,\"delta_count\":2,\"persisted\":true,\"chat_id\":\"dock-email\",\"page\":\"email\",\"user_seq\":1,\"assistant_seq\":2,\"reply\":\"Inbox triaged (hermes mock).\"}"
+    },
+    {
+      "name": "core_dock_turn_persisted",
+      "ok": true,
+      "detail": "seq=2"
+    },
+    {
+      "name": "core_dock_turn_streamed",
+      "ok": true,
+      "detail": "{\"delta_count\":2,\"listenedDeltas\":2,\"streamed\":true}"
+    },
+    {
+      "name": "page_list_email_mirror",
+      "ok": true,
+      "detail": "{\"id\":\"r3\",\"type\":\"page_list_result\",\"ok\":true,\"core\":true,\"page\":\"email\",\"items\":[{\"id\":\"th_gate_1\",\"title\":\"Q3 vendor quote\",\"subtitle\":\"Please review the attached quote.\",\"at\":\"2026-08-07T18:41:47.580Z\",\"badge\":\"unread\"}],\"source\":\"mirror\",\"count\":1}"
+    },
+    {
+      "name": "page_list_calendar_mirror",
+      "ok": true,
+      "detail": "{\"id\":\"r4\",\"type\":\"page_list_result\",\"ok\":true,\"core\":true,\"page\":\"calendar\",\"items\":[{\"id\":\"ev_gate_1\",\"title\":\"Design review\",\"subtitle\":\"Room A · 2026-08-07T19:41:47.582Z\",\"at\":\"2026-08-07T19:41:47.582Z\",\"badge\":\"\"}],\"source\":\"mirror\",\"count\":1}"
+    },
+    {
+      "name": "page_list_meetings_mirror",
+      "ok": true,
+      "detail": "{\"id\":\"r5\",\"type\":\"page_list_result\",\"ok\":true,\"core\":true,\"page\":\"meetings\",\"items\":[{\"id\":\"mtg_gate_1\",\"title\":\"Weekly standup\",\"subtitle\":\"transcribed · transcript\",\"at\":\"2026-08-07T19:41:47.582Z\",\"badge\":\"ready\"}],\"source\":\"mirror\",\"count\":1}"
+    },
+    {
+      "name": "page_sync_fixture_email",
+      "ok": true,
+      "detail": "{\"id\":\"r6\",\"type\":\"page_sync_result\",\"ok\":true,\"core\":true,\"mode\":\"fixture\",\"pages\":[\"email\"],\"synced\":true,\"reason\":\"fixture\",\"applied\":{\"email\":1},\"lists\":{\"email\":{\"ok\":true,\"count\":2,\"source\":\"mirror\"}}}"
+    },
+    {
+      "name": "page_sync_lists_new_thread",
+      "ok": true,
+      "detail": "{\"id\":\"r7\",\"type\":\"page_list_result\",\"ok\":true,\"core\":true,\"page\":\"email\",\"items\":[{\"id\":\"th_sync_1\",\"title\":\"Synced from fixture\",\"subtitle\":\"Mirror sync path\",\"at\":\"2026-08-07T18:41:47.884Z\",\"badge\":\"unread\"},{\"id\":\"th_gate_1\",\"title\":\"Q3 vendor quote\",\"subtitle\":\"Please review the attached quote.\",\"at\":\"2026-08-07T18:41:47.580Z\",\"badge\":\"unread\"}],\"source\":\"mirror\",\"count\":2}"
+    },
+    {
+      "name": "page_sync_live_no_account_failsoft",
+      "ok": true,
+      "detail": "{\"id\":\"r8\",\"type\":\"page_sync_result\",\"ok\":true,\"core\":true,\"mode\":\"live\",\"pages\":[\"email\"],\"synced\":false,\"reason\":\"no_account\",\"applied\":{},\"lists\":{\"email\":{\"ok\":true,\"count\":2,\"source\":\"mirror\"}},\"error\":\"Google account not connected for this tenant\"}"
+    }
+  ],
+  "ok": true,
+  "metrics": {
+    "check_count": 22,
+    "pass_count": 22,
+    "hermes_runs": 1
+  }
+}

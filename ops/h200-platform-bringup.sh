@@ -2,12 +2,26 @@
 # H200 durable platform bring-up: pin embed/rerank, raise LLM residency to 3,
 # enable genius (26B) + e4b (~4B) + warm12 (12B) simultaneously, smoke-test.
 #
+# !!! SUPERSEDED for Era B (2026-08-05) — DO NOT USE for product cutover !!!
+# max_llm_residents>1 is founder-gated / needs a new OAD. Era B ONE-command path:
+#   bash ops/h200-server-bringup.sh          # calls h200-spark-b1-bringup.sh (MAX_LLM=1)
+#   bash ops/h200-spark-b1-bringup.sh        # B1 aliases genius/embed/rerank only
+# This script remains for historical multi-LLM lab experiments only.
+# Set SHINRAI_ALLOW_MULTI_LLM=1 to bypass the hard stop below.
+#
 # Usage (on H200, from repo root or via absolute path):
-#   bash ops/h200-platform-bringup.sh
+#   SHINRAI_ALLOW_MULTI_LLM=1 bash ops/h200-platform-bringup.sh
 #
 # Env overrides:
 #   SPARK_ROOT, MODELS_ROOT, GATEWAY, SKIP_DOWNLOAD=1, SKIP_RESTART=1
 set -euo pipefail
+
+if [[ "${SHINRAI_ALLOW_MULTI_LLM:-0}" != "1" ]]; then
+  echo "ERROR: ops/h200-platform-bringup.sh is SUPERSEDED under Era B (max_llm_residents=1)." >&2
+  echo "  Use: bash ops/h200-server-bringup.sh" >&2
+  echo "  Or set SHINRAI_ALLOW_MULTI_LLM=1 only for explicit multi-LLM lab work (founder/OAD)." >&2
+  exit 2
+fi
 
 REPO_ROOT="${REPO_ROOT:-$HOME/ansh/shinrai/shinrai_new}"
 SPARK_ROOT="${SPARK_ROOT:-$REPO_ROOT/projects/spark}"

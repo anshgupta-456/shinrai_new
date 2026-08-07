@@ -1,8 +1,8 @@
 {
   "ok": true,
-  "generated_at": "2026-08-05T16:05:39.823Z",
-  "phrase": "live-ingest-e2e-1785945937634-ζ",
-  "file_id": "file_83a7d0f4bdf745d084a9",
+  "generated_at": "2026-08-06T17:11:47.064Z",
+  "phrase": "live-ingest-e2e-1786036305301-ζ",
+  "file_id": "file_753b0af2a0b748f2b2e9",
   "chunks_indexed": 1,
   "dense_used": true,
   "core": "http://127.0.0.1:3001",

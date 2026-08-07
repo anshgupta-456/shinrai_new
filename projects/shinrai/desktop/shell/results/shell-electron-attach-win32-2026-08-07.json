@@ -1,0 +1,109 @@
+{
+  "programme": "desktop-shell",
+  "gate": "electron_browserwindow_core_attach",
+  "os": "win32",
+  "electron": "33.4.11",
+  "generated_at": "2026-08-07T18:09:11.989Z",
+  "checks": [
+    {
+      "name": "renderer_boot_picker",
+      "ok": true,
+      "detail": "action=picker"
+    },
+    {
+      "name": "core_handle_present",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "core_mode_electron",
+      "ok": true,
+      "detail": "mode=electron"
+    },
+    {
+      "name": "core_ready_handler",
+      "ok": true,
+      "detail": "{\"type\":\"ready\",\"external\":true,\"installed\":true,\"hasHandler\":true,\"localFirst\":true,\"hasCredEnc\":true,\"hasMoat\":true,\"transport\":\"parentPort\"}"
+    },
+    {
+      "name": "ui_core_attached",
+      "ok": true,
+      "detail": "status=Core attached"
+    },
+    {
+      "name": "ipc_snapshot_core_attached",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "core_ping",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "core_mint_sole_signer",
+      "ok": true,
+      "detail": "{\"id\":\"r2\",\"type\":\"mint_result\",\"ok\":true,\"core_sign_refused\":true,\"minted\":true,\"draft_id\":\"draft_2ee465783ff24afcb382930224ca046f\",\"verify_ok\":true}"
+    },
+    {
+      "name": "page_list_email_cache",
+      "ok": true,
+      "detail": "{\"ok\":true,\"core\":true,\"page\":\"email\",\"items\":[{\"id\":\"th_ui_1\",\"title\":\"Q3 vendor quote\",\"subtitle\":\"Please review the attached quote.\",\"at\":\"2026-08-07T18:09:13.679Z\",\"badge\":\"unread\"}],\"source\":\"cache\",\"count\":1,\"mode\":\"electron\"}"
+    },
+    {
+      "name": "page_list_email_ui",
+      "ok": true,
+      "detail": "{\"items\":1,\"title\":\"Q3 vendor quote\",\"source\":\"cache\"}"
+    },
+    {
+      "name": "page_list_meetings_ui",
+      "ok": true,
+      "detail": "{\"items\":1,\"title\":\"Weekly standup\",\"source\":\"cache\"}"
+    },
+    {
+      "name": "page_sync_fixture_email",
+      "ok": true,
+      "detail": "{\"ok\":true,\"core\":true,\"mode\":\"fixture\",\"synced\":true,\"reason\":\"fixture_cache\",\"pages\":[\"email\"],\"applied\":{\"email\":1},\"lists\":{\"email\":{\"ok\":true,\"count\":1,\"source\":\"cache\"}},\"core_mode\":\"electron\"}"
+    },
+    {
+      "name": "page_sync_email_ui",
+      "ok": true,
+      "detail": "{\"title\":\"Synced from fixture\",\"refreshVisible\":true}"
+    },
+    {
+      "name": "dock_core_turn_hermes",
+      "ok": true,
+      "detail": "{\"ok\":true,\"core\":true,\"hermes\":true,\"run_id\":\"run_dock_1\",\"streamed\":true,\"delta_count\":2,\"persisted\":true,\"journaled\":true,\"chat_id\":\"dock-email\",\"reply\":\"Inbox triaged (hermes mock).\",\"mode\":\"electron\",\"ui_deltas\":2}"
+    },
+    {
+      "name": "dock_core_turn_streamed",
+      "ok": true,
+      "detail": "{\"streamed\":true,\"delta_count\":2,\"ui_deltas\":2}"
+    },
+    {
+      "name": "dock_core_turn_ui",
+      "ok": true,
+      "detail": "{\"turns\":2,\"last\":\"Inbox triaged (hermes mock).\"}"
+    },
+    {
+      "name": "hermes_runs_recorded",
+      "ok": true,
+      "detail": "runs=1"
+    },
+    {
+      "name": "close_clears_core",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "close_returns_picker",
+      "ok": true,
+      "detail": "action=picker"
+    }
+  ],
+  "ok": true,
+  "metrics": {
+    "check_count": 19,
+    "hermes_runs": 1
+  }
+}

@@ -1,0 +1,53 @@
+{
+  "programme": "desktop-experience",
+  "wave": "phase6-wave3",
+  "generated_at": "2026-08-07T18:41:43.487Z",
+  "checks": [
+    {
+      "name": "law_presentation",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "flag_off_default",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "flag_on",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "tabs_persist",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "notifications_unread",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "history_files",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "settings_no_secrets",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "snapshot_law",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "node_tests",
+      "ok": true,
+      "detail": "es, and searches\n    ok 1 - lists from Core, remembers last, favorites, and searches\n      ---\n      duration_ms: 7.6092\n      ...\n    1..1\nok 10 - Workspace Switcher\n  ---\n  duration_ms: 10.4488\n  type: 'suite'\n  ...\n# Subtest: Editor Session tabs\n    # Subtest: opens, pins, dirties, splits, and restores\n    ok 1 - opens, pins, dirties, splits, and restores\n      ---\n      duration_ms: 6.3144\n      ...\n    1..1\nok 11 - Editor Session tabs\n  ---\n  duration_ms: 8.7372\n  type: 'suite'\n  ...\n1..11\n# tests 21\n# suites 11\n# pass 21\n# fail 0\n# cancelled 0\n# skipped 0\n# todo 0\n# duration_ms 651.8211\n"
+    }
+  ],
+  "ok": true
+}

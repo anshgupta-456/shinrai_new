@@ -1,0 +1,23 @@
+# shinrai-hermes-corporate.service — API gateway :8801
+# Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
+#
+# Requires HERMES_HOME with API_SERVER_* and genius base_url → :8910 (Era B).
+[Unit]
+Description=SHINRAI Hermes corporate API gateway (:8801)
+After=network-online.target shinrai-h200-tunnel.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=dev
+Environment=HERMES_HOME=%h/.shinrai/runtime/corporate
+Environment=PYTHONUNBUFFERED=1
+# Adjust PYTHONPATH / WorkingDirectory to the checkout
+WorkingDirectory=/home/dev/projects/shinrai-ws/projects/shinrai/agents/hermes
+Environment=PYTHONPATH=/home/dev/projects/shinrai-ws/projects/shinrai/agents
+ExecStart=/home/dev/projects/shinrai-ws/projects/shinrai/agents/hermes/.venv/bin/python -m hermes_cli.main gateway run --replace
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

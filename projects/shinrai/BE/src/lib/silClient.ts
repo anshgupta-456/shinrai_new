@@ -58,6 +58,10 @@ export type SilRunRequest = {
     message: string;
     locale?: string;
     authScopes?: string[];
+    /** Optional pin hint for WR-5 / SIL-X.1 — passed as mode_flags only (SIL may ignore). */
+    recipeId?: string;
+    /** Optional tool_ref hint for WR-6 Tool Runtime — mode_flags only (SIL may ignore). */
+    toolRef?: string;
 };
 
 export type SilRunResult = {
@@ -97,8 +101,12 @@ export async function createSilRun(
                     message: req.message,
                     locale: req.locale === "ja" ? "ja" : "en",
                     attachments: [],
-                    ui_surface: "chat",
-                    mode_flags: {},
+                    ui_surface: req.recipeId || req.toolRef ? "workspace" : "chat",
+                    mode_flags: {
+                        ...(req.recipeId ? { recipe_id: req.recipeId, recipe_pin: true } : {}),
+                        ...(req.recipeId || req.toolRef ? { workspace_runtime: true } : {}),
+                        ...(req.toolRef ? { tool_ref: req.toolRef, toolport: true } : {}),
+                    },
                     budget_hints: {},
                 },
             }),

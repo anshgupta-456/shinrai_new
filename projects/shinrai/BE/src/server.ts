@@ -16,6 +16,9 @@ import { isExternalMoatMint } from "./lib/actionIntent.ts";
 import { wireGoogleExecutors } from "./lib/wireGoogleExecutors.ts";
 import { wireRecordExecutors } from "./lib/wireRecordExecutors.ts";
 import { startSyncLoop } from "./lib/google/sync.ts";
+import { isWorkspaceRuntimeEnabled } from "./lib/workspace/flag.ts";
+import { recoverWorkspacesOnBoot } from "./lib/workspace/recovery.ts";
+import { getDb, getFactoryDb } from "./db/shinraiDb.ts";
 
 /** Load `projects/shinrai/BE/.env` for local dev (gitignored; never commit secrets). */
 function loadLocalEnv(): void {
@@ -67,10 +70,28 @@ wireGoogleExecutors();
 wireRecordExecutors();
 startSyncLoop();
 
+// WR-1 boot recovery (only when Workspace Runtime flag is on).
+if (isWorkspaceRuntimeEnabled()) {
+    try {
+        getDb();
+        getFactoryDb();
+        recoverWorkspacesOnBoot();
+    } catch (err) {
+        // Fail closed for WR routes only — rest of Core still boots (brief §11).
+        // eslint-disable-next-line no-console
+        console.error("[workspace] boot recovery failed — workspace routes may 503:", err);
+        process.env.SHINRAI_WORKSPACE_RUNTIME_DEGRADED = "1";
+    }
+}
+
 const app = buildApp();
 app.listen(PORT, () => {
     // eslint-disable-next-line no-console
     console.log(`[shinrai-be] ${BOOT_MARKER} listening on :${PORT}`);
+    if (isWorkspaceRuntimeEnabled()) {
+        // eslint-disable-next-line no-console
+        console.log("[shinrai-be] Workspace Runtime (WR-1) ENABLED");
+    }
     if (!process.env.SUPABASE_JWT_SECRET) {
         // eslint-disable-next-line no-console
         console.warn(
