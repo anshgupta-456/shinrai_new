@@ -7,11 +7,12 @@
   One command to bring product + AI tunnels + Factory CAD online on Windows.
 
   Order:
-    1) H200 SSH tunnels (Spark/Genius/SIL/OCR/ASR/Ingest/Paddle [+ optional Qwen])
-    2) Core BE :3001, FE :3137, Hermes :8801, GBrain :8210 (start if down)
-    3) Factory CAD :8420/:8421/:8422 via Docker Compose
-    4) Wire SHINRAI_FACTORY_URL into BE .env if missing
-    5) Health matrix (+ optional Qwen fail-soft)
+    1) H200 SSH tunnels (Spark/Genius/SIL/OCR/ASR/Ingest/Paddle + Qwen :8009 forward)
+    2) Qwen auto-warm agent :8098 (Factory POSTs /warm when VLM is needed)
+    3) Core BE :3001, FE :3137, Hermes :8801, GBrain :8210 (start if down)
+    4) Factory CAD :8420/:8421/:8422 via Docker Compose
+    5) Wire SHINRAI_FACTORY_URL into BE .env if missing
+    6) Health matrix (Qwen cold is OK until first VLM-needed job)
 
   Spark scheduler + KV cache live on H200 inside Spark. This script only
   verifies Spark is reachable; it does not reimplement the scheduler.
@@ -28,7 +29,7 @@
   Stop Factory CAD containers only.
 
 .PARAMETER WithQwen
-  Also LocalForward :8009 and prefer Qwen when warm (else WARN fail-soft).
+  Deprecated no-op (Qwen tunnel + auto-warm are always on). Kept for scripts.
 
 .EXAMPLE
   powershell -ExecutionPolicy Bypass -File ops/shinrai-stack-up.ps1 -Up
@@ -60,6 +61,8 @@ $BeEnv = Join-Path $BeDir ".env"
 $FactoryCompose = Join-Path $RepoRoot "deploy\product\docker-compose.factory-cad.yml"
 $StateDir = Join-Path $env:USERPROFILE ".shinrai\stack"
 $TunnelPidFile = Join-Path $StateDir "h200-tunnel.pid"
+$WarmAgentPidFile = Join-Path $StateDir "qwen-warm-agent.pid"
+$WarmAgentScript = Join-Path $PSScriptRoot "shinrai-qwen-warm-agent.ps1"
 New-Item -ItemType Directory -Force -Path $StateDir | Out-Null
 
 function Write-Step([string]$msg) { Write-Host "[stack] $msg" -ForegroundColor Cyan }
@@ -119,8 +122,8 @@ function Set-DotEnvValue([string]$Path, [string]$Key, [string]$Value) {
 }
 
 function Ensure-Tunnel {
-  $need = @(8900, 8910, 8700, 9010, 8211, 8209, 8829)
-  if ($WithQwen) { $need += 8009 }
+  # Always forward :8009 so Factory auto-warm can reach H200 Qwen when it starts.
+  $need = @(8900, 8910, 8700, 9010, 8211, 8209, 8829, 8009)
   $missing = @($need | Where-Object { -not (Test-Port $_) })
   if ($missing.Count -eq 0) {
     Write-Ok ("H200 tunnels already listening (" + ($need -join ", ") + ")")
@@ -138,9 +141,9 @@ function Ensure-Tunnel {
     "-L", "9010:127.0.0.1:9010",
     "-L", "8211:127.0.0.1:8211",
     "-L", "8209:127.0.0.1:8209",
-    "-L", "8829:127.0.0.1:8829"
+    "-L", "8829:127.0.0.1:8829",
+    "-L", "8009:127.0.0.1:8009"
   )
-  if ($WithQwen) { $forwards += @("-L", "8009:127.0.0.1:8009") }
   $sshArgs = @(
     "-o", "BatchMode=yes",
     "-o", "ExitOnForwardFailure=yes",
@@ -151,12 +154,45 @@ function Ensure-Tunnel {
   $p = Start-Process -FilePath "ssh" -ArgumentList $sshArgs -WindowStyle Hidden -PassThru
   Set-Content -Path $TunnelPidFile -Value $p.Id
   Start-Sleep -Seconds 3
-  $still = @($need | Where-Object { -not (Test-Port $_) })
+  # :8009 TCP can be up while remote Qwen is still cold — that is expected.
+  $coreNeed = @(8900, 8910, 8700, 9010, 8211, 8209, 8829)
+  $still = @($coreNeed | Where-Object { -not (Test-Port $_) })
   if ($still.Count -gt 0) {
     Write-Warn ("Tunnel incomplete - still closed: " + ($still -join ", ") + ". Is H200 AI plane warm?")
   } else {
-    Write-Ok ("Tunnel up (pid=" + $p.Id + ")")
+    Write-Ok ("Tunnel up (pid=" + $p.Id + "; :8009 forward ready for auto-warm)")
   }
+}
+
+function Ensure-QwenWarmAgent {
+  if (-not (Test-Path $WarmAgentScript)) {
+    Write-Warn "missing ops/shinrai-qwen-warm-agent.ps1 - Factory cannot auto-warm Qwen"
+    return
+  }
+  if ((Test-Port 8098) -and (Test-Http "http://127.0.0.1:8098/health")) {
+    Write-Ok "Qwen auto-warm agent :8098"
+    return
+  }
+  Write-Step "Starting Qwen auto-warm agent :8098"
+  if (Test-Path $WarmAgentPidFile) {
+    $old = Get-Content $WarmAgentPidFile -ErrorAction SilentlyContinue
+    if ($old) { Stop-Process -Id ([int]$old) -Force -ErrorAction SilentlyContinue }
+  }
+  $log = Join-Path $StateDir "qwen-warm-agent.out.log"
+  $err = Join-Path $StateDir "qwen-warm-agent.err.log"
+  # Quote -File path: repo roots often contain spaces ("Ansh Gupta").
+  $argLine = "-NoProfile -ExecutionPolicy Bypass -File `"$WarmAgentScript`" -Listen -H200Host `"$H200Host`""
+  $p = Start-Process -FilePath "powershell.exe" -ArgumentList $argLine `
+    -WindowStyle Hidden -PassThru -RedirectStandardOutput $log -RedirectStandardError $err
+  Set-Content -Path $WarmAgentPidFile -Value $p.Id
+  for ($i = 0; $i -lt 20; $i++) {
+    Start-Sleep -Milliseconds 500
+    if (Test-Http "http://127.0.0.1:8098/health") {
+      Write-Ok ("Qwen auto-warm agent :8098 (pid=" + $p.Id + ")")
+      return
+    }
+  }
+  Write-Warn ("Qwen warm agent not healthy yet - see " + $err)
 }
 
 function Ensure-Core {
@@ -229,7 +265,35 @@ function Ensure-Hermes {
 
 function Ensure-GBrain {
   if (Test-Http "http://127.0.0.1:8210/health") { Write-Ok "GBrain :8210"; return }
-  Write-Warn "GBrain :8210 down - start manually (uvicorn/docker). Not auto-started here yet."
+  Write-Step "Starting GBrain :8210 (docker compose)"
+  $dockerExe = (Get-Command docker.exe -ErrorAction SilentlyContinue).Source
+  if (-not $dockerExe) { $dockerExe = "$env:LOCALAPPDATA\Programs\DockerDesktop\resources\bin\docker.exe" }
+  if (-not (Test-Path $dockerExe)) { Write-Warn "docker.exe missing - skip GBrain"; return }
+  & $dockerExe info 1>$null 2>$null
+  if ($LASTEXITCODE -ne 0) {
+    Write-Warn "GBrain :8210 down - Docker not ready. Re-run after Docker Desktop is up."
+    return
+  }
+  $gbrainCompose = Join-Path $RepoRoot "deploy\product\docker-compose.gbrain-laptop.yml"
+  if (-not (Test-Path $gbrainCompose)) { Write-Warn "missing docker-compose.gbrain-laptop.yml"; return }
+  $token = Get-DotEnvValue $BeEnv "SHINRAI_SPARK_TOKEN"
+  if (-not $token) { $token = Get-DotEnvValue $BeEnv "SHINRAI_GENIUS_API_KEY" }
+  if ($token) {
+    $env:SHINRAI_SPARK_TOKEN = $token
+    $env:SHINRAI_EMBED_TOKEN = $token
+  }
+  $env:SHINRAI_SPARK_EMBED_URL = "http://host.docker.internal:8900"
+  $env:SHINRAI_SPARK_RERANK_URL = "http://host.docker.internal:8900"
+  $env:SHINRAI_EMBED_BACKEND = "spark"
+  $env:SHINRAI_RERANK_BACKEND = "spark"
+  Push-Location $RepoRoot
+  & $dockerExe compose -f $gbrainCompose up -d --build
+  Pop-Location
+  for ($i = 0; $i -lt 45; $i++) {
+    Start-Sleep -Seconds 2
+    if (Test-Http "http://127.0.0.1:8210/health") { Write-Ok "GBrain :8210"; return }
+  }
+  Write-Warn "GBrain not healthy yet - docker logs shinrai-gbrain"
 }
 
 function Ensure-Factory {
@@ -239,12 +303,37 @@ function Ensure-Factory {
   }
   Write-Step "Starting Factory CAD (docker compose)"
   if (-not (Test-Path $FactoryCompose)) { Write-Bad ("Missing " + $FactoryCompose); return }
+  $dockerExe = $null
+  foreach ($c in @(
+      (Get-Command docker.exe -ErrorAction SilentlyContinue).Source,
+      "$env:LOCALAPPDATA\Programs\DockerDesktop\resources\bin\docker.exe"
+    )) {
+    if ($c -and (Test-Path $c)) { $dockerExe = $c; break }
+  }
+  if (-not $dockerExe) { Write-Bad "docker.exe not found"; return }
+  # Auto-launch Docker Desktop if engine is down
   try {
-    docker info 1>$null 2>$null
-    if ($LASTEXITCODE -ne 0) { throw "docker info failed" }
+    & $dockerExe info 1>$null 2>$null
+    if ($LASTEXITCODE -ne 0) { throw "down" }
   } catch {
-    Write-Bad "Docker engine not running - start Docker Desktop"
-    return
+    $dd = Join-Path $env:LOCALAPPDATA "Programs\DockerDesktop\Docker Desktop.exe"
+    if (Test-Path $dd) {
+      Write-Step "Starting Docker Desktop..."
+      Start-Process $dd | Out-Null
+      $readyEngine = $false
+      for ($i = 0; $i -lt 48; $i++) {
+        Start-Sleep -Seconds 5
+        & $dockerExe info 1>$null 2>$null
+        if ($LASTEXITCODE -eq 0) { $readyEngine = $true; Write-Ok ("Docker engine ready (" + ($i * 5) + "s)"); break }
+      }
+      if (-not $readyEngine) {
+        Write-Bad "Docker Desktop did not become ready - open it manually, then re-run laptop-up"
+        return
+      }
+    } else {
+      Write-Bad "Docker engine not running - start Docker Desktop"
+      return
+    }
   }
   $token = Get-DotEnvValue $BeEnv "SHINRAI_SPARK_TOKEN"
   if (-not $token) { $token = Get-DotEnvValue $BeEnv "SHINRAI_GENIUS_API_KEY" }
@@ -256,16 +345,26 @@ function Ensure-Factory {
   $env:SHINRAI_BE_GENIUS_URL = "http://host.docker.internal:8910/v1"
   $env:SHINRAI_UNLIMITED_OCR_URL = "http://host.docker.internal:9010"
   $env:FACTORY_INGEST_URL = "http://host.docker.internal:8209"
-  if ($WithQwen -and (Test-Port 8009)) {
-    $env:SHINRAI_CUTOVER_ENABLE_QWEN = "1"
-    $env:FACTORY_QWEN9B_VL_URL = "http://host.docker.internal:8009/v1"
-    $env:FACTORY_QWEN9B_DOC_URL = "http://host.docker.internal:8009/v1"
-    Write-Step "Factory wired with Qwen :8009"
+  # Factory VLM = Qwen9B. URLs always set; auto-warm agent starts H200 Qwen when
+  # Pipeline A misses confidence and Feature Recognition needs the VLM.
+  $env:FACTORY_VISION_BACKEND = "qwen9b"
+  $env:FACTORY_WORKER_DEFAULT = "qwen9b"
+  $env:FACTORY_QWEN9B_VL_MODEL = "qwen35-9b-vision"
+  $env:FACTORY_QWEN9B_DOC_MODEL = "qwen35-9b-vision"
+  $env:SHINRAI_CUTOVER_ENABLE_QWEN = "1"
+  $env:FACTORY_QWEN9B_VL_URL = "http://host.docker.internal:8009/v1"
+  $env:FACTORY_QWEN9B_DOC_URL = "http://host.docker.internal:8009/v1"
+  $env:FACTORY_QWEN_AUTO_WARM = "1"
+  $env:FACTORY_QWEN_AUTO_WARM_URL = "http://host.docker.internal:8098"
+  if (Test-Http "http://127.0.0.1:8009/v1/models") {
+    Write-Step "Factory VLM = Qwen9B (already warm :8009)"
   } else {
-    $env:FACTORY_QWEN9B_VL_URL = ""
-    $env:FACTORY_QWEN9B_DOC_URL = ""
-    Write-Step "Factory Qwen fail-soft (Pipeline A / OCR) - :8009 not required"
+    Write-Step "Factory VLM = Qwen9B (auto-warm via :8098 when Pipeline A needs VLM)"
   }
+  if ($WithQwen) {
+    Write-Step "WithQwen is deprecated - auto-warm is always enabled"
+  }
+
   Push-Location $RepoRoot
   & docker compose -f $FactoryCompose up -d --build
   Pop-Location
@@ -308,7 +407,8 @@ function Show-Matrix {
   Write-Host "======== HEALTH MATRIX ========" -ForegroundColor Cyan
   $rows = @(
     @{ n = "Core"; p = 3001; u = "http://127.0.0.1:3001/health"; opt = $false },
-    @{ n = "FE"; p = 3137; u = "http://127.0.0.1:3137/"; opt = $false },
+    # Next.js sometimes slow on first HTTP — TCP listen is enough for "up"
+    @{ n = "FE"; p = 3137; u = $null; opt = $false },
     @{ n = "Hermes"; p = 8801; u = "http://127.0.0.1:8801/health"; opt = $false },
     @{ n = "GBrain"; p = 8210; u = "http://127.0.0.1:8210/health"; opt = $false },
     @{ n = "Factory API"; p = 8420; u = "http://127.0.0.1:8420/health"; opt = $false },
@@ -317,11 +417,13 @@ function Show-Matrix {
     @{ n = "Spark"; p = 8900; u = "http://127.0.0.1:8900/health"; opt = $false },
     @{ n = "Genius"; p = 8910; u = "http://127.0.0.1:8910/health"; opt = $false },
     @{ n = "SIL"; p = 8700; u = "http://127.0.0.1:8700/health"; opt = $false },
-    @{ n = "OCR"; p = 9010; u = "http://127.0.0.1:9010/health"; opt = $false },
+    # OCR may be cold if H200 skipped it — fail-soft for laptop matrix (ingest/Paddle still work)
+    @{ n = "OCR"; p = 9010; u = "http://127.0.0.1:9010/health"; opt = $true },
     @{ n = "ASR"; p = 8211; u = "http://127.0.0.1:8211/health"; opt = $false },
     @{ n = "Ingest"; p = 8209; u = "http://127.0.0.1:8209/health"; opt = $false },
     @{ n = "Paddle"; p = 8829; u = $null; opt = $true },
-    @{ n = "Qwen (opt)"; p = 8009; u = "http://127.0.0.1:8009/v1/models"; opt = $true }
+    @{ n = "Qwen warm agent"; p = 8098; u = "http://127.0.0.1:8098/health"; opt = $false },
+    @{ n = "Qwen VLM"; p = 8009; u = "http://127.0.0.1:8009/v1/models"; opt = $true }
   )
   $fail = 0
   foreach ($r in $rows) {
@@ -340,7 +442,7 @@ function Show-Matrix {
   }
   Write-Host ""
   Write-Host "Spark scheduler + KV cache: managed on H200 by Spark (verify :8900)." -ForegroundColor DarkGray
-  Write-Host "Qwen :8009: optional Factory VLM - Pipeline A / Unlimited-OCR when down." -ForegroundColor DarkGray
+  Write-Host "Qwen :8009: auto-warmed by :8098 when Factory needs VLM (Pipeline A miss)." -ForegroundColor DarkGray
   Write-Host "Product WS: unused. Plugin Runtime: not started." -ForegroundColor DarkGray
   return $fail
 }
@@ -354,6 +456,7 @@ if ($DownFactory) {
 
 if ($Up) {
   Ensure-Tunnel
+  Ensure-QwenWarmAgent
   Ensure-Core
   Ensure-Fe
   Ensure-Hermes

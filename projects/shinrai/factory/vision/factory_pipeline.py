@@ -30,6 +30,7 @@ from extract_sketch import extract_sketch_ir, vision_backend
 from extract_eud import extract_sketch_ir_via_eud, factory_eud_enabled
 from factory_rag import build_gbrain_context, factory_rag_enabled
 from factory_conductor import FactoryExtractionPlan, plan_factory_extraction, resolve_worker_backend
+from qwen_auto_warm import ensure_qwen9b_warm
 from factory_designer import (
     apply_designer_fusion,
     designer_enabled,
@@ -780,6 +781,15 @@ async def run_factory_fugu_pipeline(
     # Pipeline A did not clear its confidence gate, so topology comes from the
     # model here. OCR still owns every printed number (TRUST law) — the trace
     # records the model's proposals as such.
+    # Auto-warm Qwen only when we actually need the VLM (not on Pipeline A hits).
+    if extract_backend in ("qwen9b", "qwen35", "qwen3.5", "qwen-9b"):
+        warmed = await ensure_qwen9b_warm(reason="feature_recognition")
+        if not warmed:
+            print(
+                "[factory] qwen still cold after auto-warm — VLM may fail-soft",
+                flush=True,
+            )
+
     with rec.stage(StageId.FEATURE_RECOGNITION) as st:
         lane = "eud" if factory_eud_enabled() else "one_shot_vlm"
         st.set_input(

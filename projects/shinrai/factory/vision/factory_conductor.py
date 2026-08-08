@@ -157,7 +157,9 @@ async def probe_worker_backend(backend: str) -> bool:
     """Health-check a VLM worker endpoint (fail-soft)."""
     b = backend.strip().lower()
     if b == "qwen9b":
-        base = os.environ.get("FACTORY_QWEN9B_VL_URL", "http://127.0.0.1:8009/v1").rstrip("/")
+        base = os.environ.get("FACTORY_QWEN9B_VL_URL", "").rstrip("/")
+        if not base:
+            base = "http://host.docker.internal:8009/v1"
     elif b == "genie":
         base = os.environ.get("FACTORY_GENIE_VL_URL", "http://127.0.0.1:8008/v1").rstrip("/")
     elif b == "ernie":
@@ -173,7 +175,12 @@ async def probe_worker_backend(backend: str) -> bool:
 
 
 async def resolve_worker_backend(plan: FactoryExtractionPlan) -> str:
-    """Pick a live worker backend; prefer plan.worker then alternate."""
+    """Pick a live worker backend; prefer plan.worker then alternate.
+
+    Does NOT auto-warm Qwen here — warming runs only when Feature Recognition
+    actually needs the VLM (Pipeline A miss). Cold Qwen still wins the plan
+    so the later warm + extract path can fire.
+    """
     order = [plan.worker, "qwen9b", "genie", "ernie"]
     seen: set[str] = set()
     for b in order:
@@ -182,4 +189,5 @@ async def resolve_worker_backend(plan: FactoryExtractionPlan) -> str:
         seen.add(b)
         if await probe_worker_backend(b):
             return b
+    # Prefer planned/default worker even when cold (auto-warm happens later).
     return plan.worker

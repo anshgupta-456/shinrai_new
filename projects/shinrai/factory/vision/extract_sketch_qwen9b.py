@@ -37,10 +37,26 @@ async def extract_sketch_ir_qwen9b(
     """Call co-resident Qwen3.5-9B vision for SketchIR JSON."""
     base = (qwen9b_url or DEFAULT_QWEN9B_URL).rstrip("/")
     if not base:
+        # Prefer auto-warm + default tunnel when URL env was left empty.
+        try:
+            from qwen_auto_warm import ensure_qwen9b_warm
+
+            if await ensure_qwen9b_warm(reason="extract_sketch_qwen9b_empty_url"):
+                base = "http://host.docker.internal:8009/v1"
+        except Exception:  # noqa: BLE001
+            base = ""
+    if not base:
         return ValidationResult(
             ok=False,
             errors=["qwen9b_vision_unavailable: FACTORY_QWEN9B_VL_URL unset (optional sidecar off)"],
         )
+    try:
+        from qwen_auto_warm import ensure_qwen9b_warm, probe_qwen9b
+
+        if not await probe_qwen9b(base):
+            await ensure_qwen9b_warm(reason="extract_sketch_qwen9b")
+    except Exception:  # noqa: BLE001 — never block extract on warm-agent errors
+        pass
     url = base + "/chat/completions"
     model_name = model or DEFAULT_QWEN9B_MODEL
 

@@ -119,11 +119,13 @@ else
   echo "[skip] paddle (SKIP_PADDLE=1)"
 fi
 
-# --- Product OCR (GPU) ---
+# --- Product OCR (GPU) — default 1 GPU (gpurun -g count); override with GPU_ID=N ---
 if [[ "$SKIP_OCR" != "1" ]]; then
   if healthy_or 9010 "http://127.0.0.1:9010/health"; then
     echo "[skip] unlimited-ocr :9010 already healthy"
   else
+    export GPU_ID="${GPU_ID:-1}"
+    echo "[ocr] GPU_ID=$GPU_ID (gpurun GPU count)"
     run_step "Unlimited-OCR :9010" bash "$OPS/h200-unlimited-ocr-bringup.sh"
   fi
 else
