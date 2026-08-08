@@ -1,35 +1,31 @@
 # SHINRAI stack bring-up (Laptop + H200)
 
-One command for the Era B laptop product plane + H200 AI tunnels + Factory CAD.
-
-## Windows (recommended)
+**Preferred entry points:** see [SHINRAI-ONE-COMMAND.md](SHINRAI-ONE-COMMAND.md)
 
 ```powershell
-cd "D:\Ansh Gupta\downloads\SHINRAI"
+# Laptop (Windows)
+powershell -ExecutionPolicy Bypass -File ops\shinrai-laptop-up.ps1
+powershell -ExecutionPolicy Bypass -File ops\shinrai-laptop-up.ps1 -Status
+
+# H200 (SSH)
+bash ops/shinrai-h200-up.sh
+bash ops/shinrai-h200-up.sh --status
+```
+
+Low-level laptop orchestrator (same as laptop-up):
+
+```powershell
 powershell -ExecutionPolicy Bypass -File ops\shinrai-stack-up.ps1 -Up
 powershell -ExecutionPolicy Bypass -File ops\shinrai-stack-up.ps1 -Status
 ```
 
-Optional Qwen VLM tunnel (`:8009` must be warm on H200):
+### Factory VLM = Qwen (not Gemma)
 
-```powershell
-powershell -ExecutionPolicy Bypass -File ops\shinrai-stack-up.ps1 -Up -WithQwen
-```
+- `FACTORY_VISION_BACKEND=qwen9b` / `FACTORY_WORKER_DEFAULT=qwen9b`
+- Pipeline A first; warm `:8009` on demand (`-WithQwen` / `shinrai-h200-up.sh --with-qwen`)
 
 Stop Factory only:
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File ops\shinrai-stack-up.ps1 -DownFactory
+powershell -ExecutionPolicy Bypass -File ops\shinrai-laptop-up.ps1 -DownFactory
 ```
-
-## What it starts / verifies
-
-| Layer | Ports | Notes |
-|---|---|---|
-| H200 tunnels | 8900 · 8910 · 8700 · 9010 · 8211 · 8209 · 8829 · (+8009) | SSH LocalForward |
-| Core / FE / Hermes / GBrain | 3001 · 3137 · 8801 · 8210 | Starts if down |
-| Factory CAD | 8420 · 8421 · 8422 | Docker Compose |
-| Spark scheduler + KV | on H200 | Verified via `:8900` — not reimplemented |
-| Qwen | 8009 | Optional; Factory fail-soft without it |
-
-Does **not** use Product WS. Does **not** start Plugin Runtime / Marketplace.

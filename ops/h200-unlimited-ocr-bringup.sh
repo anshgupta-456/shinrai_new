@@ -12,7 +12,8 @@ ROOT="${SHINRAI_WS_ROOT:-$HOME/ansh/shinrai/shinrai_new}"
 UOCR_SRC="$ROOT/projects/shinrai/ingest/unlimited-ocr"
 MODEL_DIR="${UOCR_MODEL_DIR:-$HOME/ansh/models/unlimited-ocr}"
 PORT="${SHINRAI_UNLIMITED_OCR_PORT:-9010}"
-GPU_ID="${GPU_ID:-2}"
+# gpurun -g N = number of GPUs (not device index). Default 1 for single-card OCR.
+GPU_ID="${GPU_ID:-1}"
 UV="${UV:-$HOME/.local/bin/uv}"
 GPURUN_BIN="${GPURUN_BIN:-$(command -v gpurun || true)}"
 
