@@ -47,6 +47,7 @@ from spark.interfaces.memory import (
     Reservation,
     ReservationRequest,
 )
+from spark.memory.snapshot import MemorySnapshot
 from spark.observability.logging import get_logger
 
 COMPONENT: Final = "memory.remote"
@@ -76,6 +77,7 @@ class RemoteBudgetClient:
         self._call_timeout = call_timeout
         self._log = logger if logger is not None else get_logger(COMPONENT)
         self._counter = 0
+        self._cached_snapshot: MemorySnapshot | None = None
 
     @property
     def component_id(self) -> ComponentId:
@@ -97,6 +99,49 @@ class RemoteBudgetClient:
         """
         del kind
         return probes.ok(self._clock, probes.READY)
+
+    def snapshot(self) -> MemorySnapshot | None:
+        """Last engine ledger view fetched for operators.
+
+        Sync on purpose: ModelManager metrics and status wiring must not await. Returns
+        ``None`` until ``refresh_snapshot`` succeeds — never invents figures.
+        """
+        return self._cached_snapshot
+
+    def clear_snapshot(self) -> None:
+        """Drop cached ledger view after engine loss so status does not publish stale bytes."""
+        self._cached_snapshot = None
+
+    async def refresh_snapshot(self) -> MemorySnapshot | None:
+        """Fetch the engine's ledger snapshot over IPC and update the sync cache.
+
+        An unreachable engine clears the cache so status reports UNAVAILABLE rather than a
+        stale number presented as current.
+        """
+        try:
+            reply = await self._channel.call(
+                Frame(
+                    correlation=self._next("snapshot"),
+                    kind=FrameKind.SNAPSHOT,
+                    payload={},
+                ),
+                self._deadline(),
+            )
+            _raise_on_error(reply, "snapshot")
+            self._cached_snapshot = MemorySnapshot.from_wire(reply.payload)
+            return self._cached_snapshot
+        except EngineUnavailableError:
+            self._cached_snapshot = None
+            self._log.debug("snapshot_engine_unavailable", component=COMPONENT)
+            return None
+        except (KeyError, TypeError, ValueError) as exc:
+            self._cached_snapshot = None
+            self._log.warning(
+                "snapshot_decode_failed",
+                component=COMPONENT,
+                detail=str(exc),
+            )
+            return None
 
     def _next(self, kind: str) -> str:
         self._counter += 1

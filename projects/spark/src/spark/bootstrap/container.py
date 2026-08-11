@@ -487,6 +487,16 @@ def build_runtime(settings: Settings) -> SparkRuntime:  # noqa: PLR0915 — the 
         except Exception:  # noqa: BLE001 — status must not raise
             return None
 
+    async def _status_refresh() -> None:
+        """Pull remote engine ledger into the sync snapshot cache before status build."""
+        refresh = getattr(memory_manager, "refresh_snapshot", None)
+        if not callable(refresh):
+            return
+        try:
+            await refresh()
+        except Exception:  # noqa: BLE001 — status must not raise
+            return
+
     def _queue_depths() -> dict[str, int]:
         depths_fn = getattr(queues, "depths", None)
         if depths_fn is None:
@@ -537,6 +547,7 @@ def build_runtime(settings: Settings) -> SparkRuntime:  # noqa: PLR0915 — the 
         max_body_bytes=settings.server.max_body_bytes,
         max_inflight=settings.server.max_inflight_requests,
         request_timeout_ms=settings.server.request_timeout_ms,
+        status_refresh=_status_refresh,
     )
 
     app = create_app(deps)
@@ -556,6 +567,9 @@ def build_runtime(settings: Settings) -> SparkRuntime:  # noqa: PLR0915 — the 
         async def on_engine_lost() -> None:
             # Snapshot + reset residency before clearing the filesystem catalog so recover
             # knows which digests to reload after re-scan.
+            clear_snap = getattr(memory_manager, "clear_snapshot", None)
+            if callable(clear_snap):
+                clear_snap()
             await model_manager.note_engine_lost()
             plugin_registry.clear()
             completions.fail_all(EngineCrashError("engine crashed or restarted"))

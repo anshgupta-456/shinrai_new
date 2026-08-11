@@ -52,7 +52,13 @@ distinguish "the client is thinking" from "the client is gone" without a bound o
 """
 
 _BUDGET_KINDS: Final = frozenset(
-    {FrameKind.RESERVE, FrameKind.COMMIT, FrameKind.RELEASE, FrameKind.RENEW}
+    {
+        FrameKind.RESERVE,
+        FrameKind.COMMIT,
+        FrameKind.RELEASE,
+        FrameKind.RENEW,
+        FrameKind.SNAPSHOT,
+    }
 )
 
 
@@ -135,6 +141,23 @@ class FrameHandler:
 
     async def _budget_call(self, frame: Frame, send: Send) -> None:
         payload = frame.payload
+        if frame.kind is FrameKind.SNAPSHOT:
+            snap_fn = getattr(self._budget, "snapshot", None)
+            if not callable(snap_fn):
+                await send(
+                    Frame(
+                        frame.correlation,
+                        FrameKind.ERROR,
+                        {"detail": "snapshot_unavailable"},
+                    )
+                )
+                return
+            snap = snap_fn()
+            to_wire = getattr(snap, "to_wire", None)
+            body = to_wire() if callable(to_wire) else _snapshot_payload(snap)
+            await send(Frame(frame.correlation, FrameKind.RESULT, body))
+            return
+
         if frame.kind is FrameKind.RESERVE:
             outcome = await self._budget.try_reserve(
                 ReservationRequest(
@@ -435,6 +458,29 @@ def _load_profile(payload: dict[str, Any]) -> LoadProfile:
         kv_bytes_per_token=Bytes(int(payload.get("kv_bytes_per_token", 0))),
         kv_seq_const_bytes=Bytes(int(payload.get("kv_seq_const_bytes", 0))),
     )
+
+
+def _snapshot_payload(snap: Any) -> dict[str, Any]:
+    """Duck-typed SNAPSHOT body when the ledger object has no ``to_wire``."""
+    pools: dict[str, Any] = {}
+    for name, usage in getattr(snap, "pools", {}).items():
+        key = name.value if hasattr(name, "value") else str(name)
+        pools[key] = {
+            "ceiling": int(usage.ceiling),
+            "outstanding": int(usage.outstanding),
+            "leases": int(usage.leases),
+        }
+    return {
+        "total": int(snap.total),
+        "reserve": int(snap.reserve),
+        "allocatable": int(snap.allocatable),
+        "outstanding": int(snap.outstanding),
+        "leases": int(snap.leases),
+        "tenants": int(snap.tenants),
+        "oldest_lease_age_ms": int(snap.oldest_lease_age),
+        "captured_at_ns": int(snap.captured_at_ns),
+        "pools": pools,
+    }
 
 
 def _reserve_payload(outcome: Any) -> dict[str, Any]:

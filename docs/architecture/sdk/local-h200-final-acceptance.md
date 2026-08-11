@@ -116,7 +116,7 @@ Secrets: `SHINRAI_SPARK_TOKEN` / `OPENAI_API_KEY` injected server-side only (not
 |--------|----------|-----|
 | residency | factory-vlm ABSENT → READY via Spark ensure | **LIVE-PROVEN** |
 | inflight | 0 before/after suite | **LIVE-PROVEN** |
-| kv_*/weights_* control-plane | UNAVAILABLE on remote status | **ENGINE-LIMITED** (unchanged; not fabricated) |
+| kv_*/weights_* control-plane | SNAPSHOT IPC → SPARK-LEDGER (unit); live = deploy gate | **UNIT-PROVEN** |
 
 ---
 
@@ -131,7 +131,7 @@ Authenticated FE→Core chat · Hermes→Genius · Spark genius/embed/rerank · 
 | Item | Tag |
 |------|-----|
 | Calendar OAuth | **CREDENTIAL-BLOCKED** (do not weaken) |
-| Control-plane SPARK-LEDGER kv/weights | **ENGINE-LIMITED** |
+| Control-plane SPARK-LEDGER kv/weights | **UNIT-PROVEN** (live deploy gate) |
 | Destructive engine-kill | **NOT-PROVEN** (policy) |
 
 ---
