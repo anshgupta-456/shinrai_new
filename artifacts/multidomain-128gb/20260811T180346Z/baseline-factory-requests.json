@@ -1,0 +1,27 @@
+[
+  {
+    "domain": "factory",
+    "tenant": "factory-stress-001",
+    "product": "factory",
+    "submitted_at": "2026-08-11T18:03:48.308439+00:00",
+    "accepted_at": "2026-08-11T18:03:48.515610+00:00",
+    "first_status_at": "2026-08-11T18:03:48.515652+00:00",
+    "started_at": null,
+    "terminal_at": "2026-08-11T18:03:54.570466+00:00",
+    "admission": "ACCEPTED",
+    "status": "needs_clarify",
+    "http_submit": 202,
+    "error": null,
+    "file_id": null,
+    "job_id": "348dd658a5ab46f6b24bf940dcdb472a",
+    "retrieval_ids": [],
+    "retry_after": null,
+    "upload_ms": 204.46770000853576,
+    "ingest_ms": null,
+    "query_ms": null,
+    "queue_delay_ms": null,
+    "time_to_first_status_ms": 204.46770000853576,
+    "time_to_terminal_ms": 6259.743500006152,
+    "factory_outcome": "needs_clarify"
+  }
+]

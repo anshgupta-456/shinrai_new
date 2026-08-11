@@ -14,6 +14,18 @@ def _primary_rect(entities: list[dict[str, Any]]) -> dict[str, Any] | None:
     return None
 
 
+def _primary_disk(entities: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """Largest circle entity — flange / disk outline when no rect plate exists."""
+    disks = [
+        e
+        for e in entities
+        if isinstance(e, dict) and e.get("kind") == "circle" and float(e.get("diameter") or 0) > 0
+    ]
+    if not disks:
+        return None
+    return max(disks, key=lambda e: float(e.get("diameter") or 0))
+
+
 def hole_inside_plate(hole: dict[str, Any], rect: dict[str, Any], *, margin: float = 0.0) -> bool:
     center = hole.get("center") or [0.0, 0.0]
     if len(center) < 2:
@@ -27,6 +39,28 @@ def hole_inside_plate(hole: dict[str, Any], rect: dict[str, Any], *, margin: flo
     if w <= 0 or h <= 0:
         return False
     return x0 + r <= hx <= x0 + w - r and y0 + r <= hy <= y0 + h - r
+
+
+def hole_inside_disk(hole: dict[str, Any], disk: dict[str, Any], *, margin: float = 0.0) -> bool:
+    """True when the hole circle fits inside the primary disk outline."""
+    center = hole.get("center") or [0.0, 0.0]
+    if len(center) < 2:
+        return False
+    hx, hy = float(center[0]), float(center[1])
+    hole_r = max(float(hole.get("diameter") or 0) / 2.0, margin)
+    disk_c = disk.get("center") or [0.0, 0.0]
+    if len(disk_c) < 2:
+        return False
+    cx, cy = float(disk_c[0]), float(disk_c[1])
+    disk_r = float(disk.get("diameter") or 0) / 2.0
+    if disk_r <= 0:
+        return False
+    # Allow a tiny epsilon so concentric center holes on the labeled Ø still pass.
+    limit = disk_r - hole_r
+    if limit < -1e-6:
+        return False
+    dist_sq = (hx - cx) ** 2 + (hy - cy) ** 2
+    return dist_sq <= (max(limit, 0.0) + 1e-6) ** 2
 
 
 def redistribute_linear_holes(
@@ -96,10 +130,19 @@ def normalize_holes_in_plate(ir: dict[str, Any]) -> tuple[dict[str, Any], list[d
 
 
 def holes_off_plate_count(ir: dict[str, Any]) -> int:
-    """Count holes still outside the primary rect after normalization."""
+    """Count holes still outside the primary plate/disk outline after normalization.
+
+    Circle-only flanges used to return len(holes) whenever no rect existed, which
+    false-blocked every disk drawing even when holes sat on the disk center.
+    """
     entities = ir.get("entities") or []
     holes = [f for f in (ir.get("features") or []) if isinstance(f, dict) and f.get("kind") == "hole"]
+    if not holes:
+        return 0
     rect = _primary_rect(entities)
-    if not rect:
-        return len(holes)
-    return sum(1 for h in holes if not hole_inside_plate(h, rect))
+    if rect:
+        return sum(1 for h in holes if not hole_inside_plate(h, rect))
+    disk = _primary_disk(entities)
+    if disk:
+        return sum(1 for h in holes if not hole_inside_disk(h, disk))
+    return len(holes)

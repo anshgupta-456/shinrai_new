@@ -1,0 +1,15 @@
+{
+  "ok": true,
+  "checks": [
+    {
+      "id": "factory_wall_factory-stress-001_vs_factory-stress-002",
+      "status": "pass",
+      "message": "404"
+    },
+    {
+      "id": "isolation_summary",
+      "status": "pass",
+      "message": "no leaks observed"
+    }
+  ]
+}

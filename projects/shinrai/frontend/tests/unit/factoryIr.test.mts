@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { draftToIr, irToDraft } from "../../src/lib/factoryIr.ts";
+import { confirmExtractedIr, draftToIr, irToDraft } from "../../src/lib/factoryIr.ts";
 
 test("irToDraft prefers labeled 360x80 over collapsed entity 80x6", () => {
     const draft = irToDraft({
@@ -73,6 +73,7 @@ test("draftToIr emits all holes and drops stale verify_report", () => {
                 { id: "h1", diameter: 4, cx: 30, cy: 40 },
                 { id: "h2", diameter: 4, cx: 90, cy: 40 },
             ],
+            diskDiameter: 100,
         },
         base,
     );
@@ -138,4 +139,60 @@ test("draftToIr does not downgrade L-profile IR when Review draft is still plate
     const out = draftToIr(plateDraft, base);
     assert.equal((out.ops as Array<{ kind: string }>).some((o) => o.kind === "sheet_bend"), true);
     assert.equal((out.entities as Array<{ kind: string }>)[0].kind, "polygon");
+});
+
+test("irToDraft syncs labeled outer Ø onto disk mode (not plate 100×60 defaults)", () => {
+    const draft = irToDraft({
+        units: "mm",
+        entities: [
+            { kind: "circle", id: "outer_circle", center: [0, 0], diameter: 2 },
+            { kind: "circle", id: "inner_circle", center: [0, 0], diameter: 62 },
+        ],
+        dimensions: [
+            { type: "diameter", id: "d1", value: 100, target: "outer_circle" },
+            { type: "diameter", id: "d2", value: 62, target: "inner_circle" },
+            { type: "linear", id: "t1", value: 0.5, target: "plate_thickness" },
+        ],
+        features: [
+            { kind: "hole", id: "h1", center: [0, 0], diameter: 2 },
+            { kind: "hole", id: "h2", center: [0, 0], diameter: 6 },
+        ],
+        ops: [{ kind: "extrude", profile: "outer_circle", height: 0.75 }],
+    });
+    assert.equal(draft.mode, "disk");
+    assert.equal(draft.diskDiameter, 100);
+    assert.equal(draft.extrudeHeight, 0.5);
+    assert.equal(draft.holes.length, 2);
+    const ir = draftToIr(draft, {
+        units: "mm",
+        entities: [
+            { kind: "circle", id: "outer_circle", center: [0, 0], diameter: 2 },
+            { kind: "circle", id: "inner_circle", center: [0, 0], diameter: 62 },
+        ],
+        dimensions: [{ type: "diameter", id: "d1", value: 100, target: "outer_circle" }],
+        features: [{ kind: "hole", id: "h1", center: [0, 0], diameter: 2 }],
+        ops: [{ kind: "extrude", profile: "outer_circle", height: 0.75 }],
+    });
+    const outer = (ir.entities as Array<{ id: string; kind: string; diameter: number }>).find(
+        (e) => e.id === "outer_circle",
+    );
+    assert.equal(outer?.kind, "circle");
+    assert.equal(outer?.diameter, 100);
+    assert.equal((ir.ops as Array<{ height: number }>)[0].height, 0.5);
+});
+
+test("confirmExtractedIr materializes labeled diameters before submit", () => {
+    const out = confirmExtractedIr({
+        units: "mm",
+        entities: [{ kind: "circle", id: "outer_circle", center: [0, 0], diameter: 2 }],
+        dimensions: [{ type: "diameter", id: "d1", value: 100, target: "outer_circle" }],
+        features: [],
+        ops: [{ kind: "extrude", profile: "outer_circle", height: 1 }],
+        clarify: [{ code: "dimension_mismatch", message_en: "x" }],
+        metadata: { verify_report: { ok: false } },
+    });
+    assert.equal((out.entities as Array<{ diameter: number }>)[0].diameter, 100);
+    assert.deepEqual(out.clarify, []);
+    assert.equal((out.metadata as Record<string, unknown>).verify_report, undefined);
+    assert.equal((out.metadata as Record<string, unknown>).operator_confirmed, true);
 });

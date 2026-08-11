@@ -147,6 +147,182 @@ def _plate_ir_from_graph(graph: ConstraintGraph, ocr_text: str) -> dict[str, Any
     return ir
 
 
+def _disk_profile_from_ocr(ocr_text: str) -> tuple[float, list[float], float | None] | None:
+    """Largest φ = OD; remaining large φ = concentric rings; small φ = hole size."""
+    dims = parse_ocr_dimensions(ocr_text or "")
+    diameters = sorted({float(d.value) for d in dims if d.kind == "diameter" and d.value > 0}, reverse=True)
+    if not diameters:
+        return None
+    hole_band = [d for d in diameters if 0.8 <= d <= 50.0]
+    profile = [d for d in diameters if d > 50.0]
+    # If every φ is ≤50 (small flange), keep the largest as OD and the rest as rings/holes.
+    if not profile:
+        outer = diameters[0]
+        rings = diameters[1:]
+        hole_d = min(hole_band) if hole_band and hole_band[0] < outer * 0.4 else None
+        if hole_d is not None:
+            rings = [r for r in rings if abs(r - hole_d) > 0.05]
+        return outer, rings, hole_d
+    outer = profile[0]
+    rings = profile[1:]
+    hole_d = min(hole_band) if hole_band else None
+    return outer, rings, hole_d
+
+
+def _disk_ir_from_graph(graph: ConstraintGraph, ocr_text: str) -> dict[str, Any] | None:
+    """Circular flange / disk: concentric circles + optional PCD bolt holes + bore."""
+    profile = _disk_profile_from_ocr(ocr_text)
+    if profile is None:
+        return None
+    outer, rings, hole_d_from_ocr = profile
+    gauge = harvest_sheet_thickness(ocr_text or "")
+    graph_t = graph.thickness()
+    if gauge is not None:
+        thickness = float(gauge)
+        synthetic_thickness = False
+    elif graph_t is not None and 0.2 <= float(graph_t) <= 50.0:
+        thickness = float(graph_t)
+        synthetic_thickness = False
+    else:
+        thickness = min(max(outer * 0.02, 0.5), 12.0)
+        synthetic_thickness = True
+
+    cx = cy = outer / 2.0
+    entities: list[dict[str, Any]] = [
+        {"kind": "circle", "id": "disk", "center": [cx, cy], "diameter": outer},
+    ]
+    dimensions: list[dict[str, Any]] = [
+        {"type": "diameter", "id": "d_outer", "value": outer, "target": "outer"},
+        {"type": "diameter", "id": "d_disk", "value": outer, "target": "disk"},
+    ]
+    features: list[dict[str, Any]] = []
+    clarify: list[dict[str, str]] = []
+
+    # Split remaining large φ into PCD (mid) vs bore (smallest ring).
+    bore_d: float | None = None
+    inferred_pcd: float | None = None
+    ring_dias: list[float] = []
+    if rings:
+        if len(rings) >= 2:
+            bore_d = min(rings)
+            mids = [r for r in rings if r > bore_d + 0.05]
+            if mids:
+                inferred_pcd = max(mids)
+                ring_dias = sorted(set(mids + [bore_d]), reverse=True)
+            else:
+                ring_dias = list(rings)
+        else:
+            bore_d = rings[0]
+            ring_dias = list(rings)
+
+    ring_targets = ("inner", "core", "ring3", "ring4")
+    for i, dia in enumerate(ring_dias[:4]):
+        eid = "inner" if i == 0 else ("core" if i == 1 else f"ring{i + 1}")
+        entities.append({"kind": "circle", "id": eid, "center": [cx, cy], "diameter": dia})
+        dimensions.append(
+            {
+                "type": "diameter",
+                "id": f"d_{eid}",
+                "value": dia,
+                "target": ring_targets[i] if i < len(ring_targets) else eid,
+            }
+        )
+
+    if bore_d is not None and bore_d < outer * 0.95:
+        features.append(
+            {
+                "kind": "hole",
+                "id": "bore",
+                "center": [cx, cy],
+                "diameter": bore_d,
+            }
+        )
+        dimensions.append(
+            {"type": "diameter", "id": "d_bore", "value": bore_d, "target": "bore"}
+        )
+
+    pattern = parse_hole_pattern(ocr_text)
+    if pattern.diameter is None and hole_d_from_ocr is not None:
+        pattern.diameter = hole_d_from_ocr
+    # NxM-φD on flanges is a bolt COUNT (N*M), not a rectangular pitch grid.
+    if (
+        pattern.count >= 2
+        and pattern.pcd is None
+        and pattern.rows > 1
+        and pattern.cols > 1
+        and pattern.pitch_x is None
+        and pattern.pitch_y is None
+    ):
+        pattern.rows = 1
+        pattern.cols = pattern.count
+    if pattern.pcd is None and inferred_pcd is not None and inferred_pcd < outer:
+        pattern.pcd = inferred_pcd
+        pattern.evidence = list(pattern.evidence) + [f"inferred_pcd:{inferred_pcd}"]
+    elif pattern.pcd is None and pattern.count >= 2:
+        pattern.pcd = round(outer * 0.8, 3)
+        pattern.evidence = list(pattern.evidence) + ["inferred_pcd:0.8od"]
+        clarify.append(
+            {
+                "code": "pcd_inferred",
+                "message_en": "Bolt-circle diameter was inferred from the outer diameter — confirm P.C.D.",
+                "message_ja": "ボルト円直径を外径から推定しました。P.C.Dを確認してください。",
+            }
+        )
+
+    centers, unresolved = solve_hole_centers(pattern, width=outer, height=outer)
+    bolt_d = pattern.diameter
+    if centers and bolt_d:
+        for i, (hx, hy) in enumerate(centers):
+            features.append(
+                {
+                    "kind": "hole",
+                    "id": f"h{i + 1}",
+                    "center": [hx, hy],
+                    "diameter": bolt_d,
+                }
+            )
+        dimensions.append(
+            {"type": "diameter", "id": "d_hole", "value": bolt_d, "target": features[-1]["id"]}
+        )
+    elif pattern.count >= 2 or graph.expected_hole_count:
+        clarify.append(
+            {
+                "code": "hole_pattern_unresolved",
+                "message_en": "Bolt holes are indicated but P.C.D / size evidence is incomplete.",
+                "message_ja": "ボルト穴の指示がありますが、P.C.Dまたは穴径の根拠が不足しています。",
+            }
+        )
+        if unresolved:
+            clarify[-1]["message_en"] += f" ({', '.join(unresolved)})"
+
+    if synthetic_thickness:
+        clarify.append(
+            {
+                "code": "synthetic_dimension",
+                "message_en": "Sheet thickness was not found; preview thickness is estimated and is not quote-ready.",
+                "message_ja": "板厚が見つからないためプレビュー値を推定しました。見積には使用できません。",
+            }
+        )
+
+    return {
+        "units": _units_from_graph(graph),
+        "view": "front",
+        "entities": entities,
+        "dimensions": dimensions,
+        "features": features,
+        "ops": [{"kind": "extrude", "profile": "disk", "height": thickness}],
+        "clarify": clarify,
+        "metadata": {
+            "pipeline_a": True,
+            "source": "constraint_graph",
+            "part_family": "disk",
+            "hole_pattern_evidence": pattern.evidence,
+            "hole_pattern_unresolved": unresolved,
+            "fabricated_dimensions": ["thickness"] if synthetic_thickness else [],
+        },
+    }
+
+
 def _l_profile_ir_from_graph(graph: ConstraintGraph, bend: dict[str, Any] | None) -> dict[str, Any] | None:
     if not bend:
         linears = graph.linear_values()
@@ -372,7 +548,24 @@ def ir_from_constraints(
         ir.setdefault("metadata", {})["confidence"] = graph.confidence
         return ir, graph.confidence
 
+    if family in ("disk", "flange"):
+        ir = _disk_ir_from_graph(graph, ocr_text)
+        if ir:
+            ir.setdefault("metadata", {})
+            ir["metadata"]["pipeline_a"] = True
+            ir["metadata"]["confidence"] = graph.confidence
+            return ir, graph.confidence
+        return None, graph.confidence * 0.5
+
     if family in ("plate", "unknown"):
+        # Diameter-only drawings misclassified as plate still get a disk attempt.
+        if family == "unknown" or not _plate_dims(graph, ocr_text):
+            disk = _disk_ir_from_graph(graph, ocr_text)
+            if disk and len(disk.get("entities") or []) >= 1:
+                disk.setdefault("metadata", {})
+                disk["metadata"]["pipeline_a"] = True
+                disk["metadata"]["confidence"] = graph.confidence
+                return disk, graph.confidence
         ir = _plate_ir_from_graph(graph, ocr_text)
         if ir:
             ir.setdefault("metadata", {})

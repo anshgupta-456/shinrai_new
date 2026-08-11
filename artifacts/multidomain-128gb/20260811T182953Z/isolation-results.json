@@ -1,0 +1,19 @@
+{
+  "ok": true,
+  "phases": [
+    {
+      "name": "prove-plane",
+      "isolation": {
+        "ok": true,
+        "checks": []
+      }
+    },
+    {
+      "name": "recovery-after-prove",
+      "isolation": {
+        "ok": true,
+        "checks": []
+      }
+    }
+  ]
+}

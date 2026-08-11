@@ -37,6 +37,8 @@ from factory_designer import (
     plan_manufacturing_brief,
     select_geometry_pages,
 )
+from engineering_parser.cv_live import apply_cv_to_pipeline_ir
+from engineering_parser.cv_stamp import stamp_cv_circles
 from factory_ocr import (
     attach_document_context,
     enrich_payload_with_doc_md,
@@ -490,38 +492,22 @@ async def run_factory_fugu_pipeline(
         except Exception as exc:
             ingest_error = str(exc)
 
+        # Ingest-first. PixelRAG/Qwen doc fusion is DEFERRED until Pipeline A
+        # misses its confidence gate (or OCR is too sparse to even try A).
         ocr_text = ocr_text_from_ingest(payload)
-        uocr_md, doc_lane = await hybrid_doc_markdown(ocr_path, vision_pages=vision_images)
+        payload = stamp_cv_circles(payload, image_path, vision_images=vision_images)
+        uocr_md: str | None = None
+        doc_lane: str | None = None
         doc_markdown_meta: dict[str, Any] = {}
-        if uocr_md:
-            payload = enrich_payload_with_doc_md(payload, uocr_md, doc_lane or "pixelrag")
-            doc_markdown_meta = {
-                "lane": doc_lane or "pixelrag",
-                "page_count": markdown_page_count(uocr_md),
-                "doc_chars": len(uocr_md),
-            }
-            if isinstance(payload.get("metadata"), dict):
-                doc_markdown_meta["unlimited_ocr"] = bool(payload["metadata"].get("unlimited_ocr"))
-                doc_markdown_meta["pixelrag_doc"] = bool(payload["metadata"].get("pixelrag_doc"))
-                payload["metadata"]["doc_markdown"] = doc_markdown_meta
-            print(
-                f"[factory] doc_lane={doc_lane} pages={doc_markdown_meta['page_count']} "
-                f"chars={doc_markdown_meta['doc_chars']} vision_pages={len(vision_images or [])}",
-                flush=True,
-            )
-            ocr_text = ocr_text_from_ingest(payload)
-
-        if uocr_md:
-            read_pages, unread_pages = _document_read_pages(uocr_md, page_count)
-        else:
-            read_pages, unread_pages = _ingest_read_pages(payload, page_count)
+        read_pages, unread_pages = _ingest_read_pages(payload, page_count)
         source_pages = {
             "expected_pages": page_count,
             "read_pages": read_pages,
             "unread_pages": unread_pages,
             "read_count": len(read_pages),
             "complete": len(unread_pages) == 0,
-            "lane": doc_lane or "ingest",
+            "lane": "ingest",
+            "pixelrag_deferred": True,
         }
         payload.setdefault("metadata", {})
         if isinstance(payload["metadata"], dict):
@@ -532,9 +518,11 @@ async def run_factory_fugu_pipeline(
             "pages_expected": page_count,
             "pages_read": read_pages,
             "pages_unread": unread_pages,
-            "doc_lane": doc_lane or "ingest",
-            "doc_chars": len(uocr_md or ocr_text or ""),
+            "doc_lane": "ingest",
+            "doc_chars": len(ocr_text or ""),
             "ocr_chars": len(ocr_text or ""),
+            "cv_circle_count": (payload.get("metadata") or {}).get("cv_circle_count"),
+            "pixelrag_deferred": True,
             # The drawing text itself, so the ADR-0008 second reading has a
             # durable source. It previously came from `job.ir.metadata.ocr_text`,
             # which is empty whenever the run failed before committing an IR, or
@@ -548,14 +536,15 @@ async def run_factory_fugu_pipeline(
             basis="read_pages / expected_pages — page-coverage ledger from ingest provenance",
         )
         st.set_output(
-            refs=[A_OCR_PAYLOAD, A_OCR_TEXT, A_DOC_MARKDOWN, A_SOURCE_PAGES],
+            refs=[A_OCR_PAYLOAD, A_OCR_TEXT, A_SOURCE_PAGES],
             chunks=len(payload.get("chunks") or []),
             regions=len(payload.get("regions") or []),
+            cv_circle_count=(payload.get("metadata") or {}).get("cv_circle_count"),
         )
         st.note(
-            f"Read {len(read_pages)}/{page_count} source page(s) via the "
-            f"'{doc_lane or 'ingest'}' lane; {len(ocr_text or '')} chars of drawing text.",
-            ja=f"「{doc_lane or 'ingest'}」レーンで {len(read_pages)}/{page_count} ページを読み取りました。",
+            f"Read {len(read_pages)}/{page_count} source page(s) via ingest; "
+            f"{len(ocr_text or '')} chars. PixelRAG deferred until Pipeline A misses.",
+            ja=f"インジェストで {len(read_pages)}/{page_count} ページを読み取り。PixelRAGはPipeline A失敗時のみ。",
         )
         if ingest_error:
             st.set_status(StageStatus.DEGRADED)
@@ -741,6 +730,82 @@ async def run_factory_fugu_pipeline(
             }
         )
 
+    async def _enrich_doc_lane(*, reason: str) -> None:
+        """Run PixelRAG/Qwen doc fusion once Pipeline A has missed (or OCR is sparse)."""
+        nonlocal payload, ocr_text, uocr_md, doc_lane, doc_markdown_meta
+        if uocr_md:
+            return
+        print(f"[factory] doc_lane enrich reason={reason}", flush=True)
+        md, lane = await hybrid_doc_markdown(ocr_path, vision_pages=vision_images)
+        if not md:
+            return
+        uocr_md, doc_lane = md, lane
+        payload = enrich_payload_with_doc_md(payload, uocr_md, doc_lane or "pixelrag")
+        # Preserve CV stamp across enrich.
+        payload = stamp_cv_circles(payload, image_path, vision_images=vision_images)
+        doc_markdown_meta = {
+            "lane": doc_lane or "pixelrag",
+            "page_count": markdown_page_count(uocr_md),
+            "doc_chars": len(uocr_md),
+            "deferred_until": reason,
+        }
+        if isinstance(payload.get("metadata"), dict):
+            doc_markdown_meta["unlimited_ocr"] = bool(payload["metadata"].get("unlimited_ocr"))
+            doc_markdown_meta["pixelrag_doc"] = bool(payload["metadata"].get("pixelrag_doc"))
+            payload["metadata"]["doc_markdown"] = doc_markdown_meta
+            sp = dict(payload["metadata"].get("source_pages") or {})
+            read_pages2, unread_pages2 = _document_read_pages(uocr_md, page_count)
+            sp.update(
+                {
+                    "read_pages": read_pages2,
+                    "unread_pages": unread_pages2,
+                    "read_count": len(read_pages2),
+                    "complete": len(unread_pages2) == 0,
+                    "lane": doc_lane or "pixelrag",
+                    "pixelrag_deferred": False,
+                }
+            )
+            payload["metadata"]["source_pages"] = sp
+        ocr_text = ocr_text_from_ingest(payload)
+        print(
+            f"[factory] doc_lane={doc_lane} pages={doc_markdown_meta.get('page_count')} "
+            f"chars={doc_markdown_meta.get('doc_chars')} vision_pages={len(vision_images or [])}",
+            flush=True,
+        )
+
+    # Sparse / noisy ingest OCR → enrich before first Pipeline A attempt.
+    # Flange drawings often OCR φ as の and collapse PCD/t callouts; PixelRAG
+    # recovers labels that ingest alone cannot — do not wait for a false-high
+    # Pipeline A miss when the disk evidence set is already thin.
+    from factory_kernel.merge import parse_ocr_dimensions as _parse_ocr_dims
+    from factory_kernel.hole_pattern import parse_hole_pattern as _parse_hole_pat
+    from engineering_parser.part_family import PartFamily, classify_part_family
+    import re as _re
+
+    ingest_dims = _parse_ocr_dims(ocr_text or "")
+    ingest_dias = [d for d in ingest_dims if d.kind == "diameter"]
+    ingest_family = classify_part_family(ocr_text or "")
+    ingest_holes = _parse_hole_pat(ocr_text or "")
+    disk_ocr_thin = (
+        ingest_family == PartFamily.DISK
+        and (
+            len(ingest_dias) < 2
+            or (
+                ingest_holes.count < 2
+                and bool(_re.search(r"[xX×].{0,6}[øØΦφの]\s*\d", ocr_text or ""))
+            )
+            or (
+                ingest_holes.count >= 2
+                and ingest_holes.pcd is None
+                and not any(50.0 < d.value < 200.0 for d in ingest_dias[1:])
+            )
+        )
+    )
+    if len((ocr_text or "").strip()) < 40 or len(ingest_dims) < 2 or disk_ocr_thin:
+        await _enrich_doc_lane(
+            reason="sparse_disk_ocr" if disk_ocr_thin else "sparse_ingest_ocr"
+        )
+
     if should_run_pipeline_a():
         pa = await run_pipeline_a(
             image_path,
@@ -768,6 +833,38 @@ async def run_factory_fugu_pipeline(
         if ready is not None:
             pipeline_a_skipped_vlm = True
             return ready
+
+        # Pipeline A missed — enrich OCR via PixelRAG, then one retry before VLM.
+        await _enrich_doc_lane(reason="pipeline_a_miss")
+        if uocr_md:
+            pa = await run_pipeline_a(
+                image_path,
+                ocr_text=ocr_text,
+                payload=payload,
+                vision_images=vision_images,
+                recorder=rec,
+            )
+            pipeline_a_confidence = pa.confidence
+            ready = await _finalize_pipeline_a(
+                pa,
+                image_path,
+                ocr_text=ocr_text,
+                payload=payload,
+                worker=worker,
+                plan=plan,
+                doc_lane=doc_lane,
+                doc_markdown_meta=doc_markdown_meta,
+                page_count=page_count,
+                brief=brief,
+                doc_markdown=uocr_md or "",
+                part_catalog=part_catalog,
+                selected_part_id=selected_part_id,
+            )
+            if ready is not None:
+                pipeline_a_skipped_vlm = True
+                return ready
+    else:
+        await _enrich_doc_lane(reason="pipeline_a_disabled")
 
     if brief is not None:
         pages = select_geometry_pages(vision_images, brief, max_pages=plan.max_vision_pages)
@@ -906,7 +1003,72 @@ async def run_factory_fugu_pipeline(
     if not vision_result.ok:
         if vision_result.ir is not None:
             merged = merge_sketch_ir(vision_result.ir.model_dump(), payload)
-            merged = stamp_drawing_complexity(merged, ocr_text)
+            # Prefer merge/ingest OCR — PixelRAG markdown can drop 「2×3-の6」 callouts
+            # that the ingest chunk text still carries.
+            from factory_kernel.hole_pattern import parse_hole_pattern as _php
+
+            bolt_ocr = ocr_text or ""
+            meta_ocr = ""
+            if isinstance(merged.get("metadata"), dict):
+                meta_ocr = str(merged["metadata"].get("ocr_text") or "")
+            parts = [p for p in (bolt_ocr, meta_ocr) if str(p).strip()]
+            if parts:
+                best = max(parts, key=lambda t: (_php(t).count or 0, len(t)))
+                bolt_ocr = "\n".join(dict.fromkeys([best, *parts]))
+            family = str(plan.part_family or "unknown")
+            if family in ("unknown", "") and _php(bolt_ocr).count >= 2:
+                family = "disk"
+
+            # Degraded VLM still needs OCR/CV topology repair — previously this
+            # early-return skipped Dimension Assignment and left origin holes.
+            cv_page = None
+            if vision_images:
+                cv_page = next(
+                    (
+                        p
+                        for p in vision_images
+                        if p is not None
+                        and Path(p).suffix.lower() in {".png", ".jpg", ".jpeg", ".webp"}
+                    ),
+                    None,
+                )
+            merged, cv_meta, _cv_boost = apply_cv_to_pipeline_ir(
+                merged,
+                image_path=cv_page or image_path,
+                ocr_text=bolt_ocr,
+                part_family=family,
+            )
+            # Belt-and-suspenders: degraded VLM path must still get OCR P.C.D bolts
+            # even if OpenCV only recovered a partial Hough set.
+            from engineering_parser.cv_live import repair_disk_bolts_from_ocr
+
+            repaired, bolt_meta = repair_disk_bolts_from_ocr(
+                merged, bolt_ocr, part_family=family
+            )
+            if bolt_meta.get("ocr_bolt_repair") and isinstance(repaired, dict):
+                merged = repaired
+                cv_meta = {**(cv_meta or {}), **bolt_meta, "cv_applied": True, "cv_role": "ocr_pcd_bolts"}
+            md = dict(merged.get("metadata") or {}) if isinstance(merged.get("metadata"), dict) else {}
+            pmeta = payload.get("metadata") if isinstance(payload.get("metadata"), dict) else {}
+            for key in (
+                "cv_circle_count",
+                "cv_circles",
+                "cv_detect",
+                "cv_outline_circular",
+                "cv_outline_found",
+            ):
+                if key in pmeta and key not in md:
+                    md[key] = pmeta[key]
+            md.update(
+                {
+                    k: v
+                    for k, v in (cv_meta or {}).items()
+                    if str(k).startswith("cv_") or str(k).startswith("ocr_bolt")
+                }
+            )
+            merged["metadata"] = md
+            merged = stamp_drawing_complexity(merged, bolt_ocr or ocr_text)
+
             merged = _stamp_part_scope(merged, part_catalog, selected_part_id)
             parsed = parse_sketch_ir(merged)
             if parsed.ir is not None:
@@ -926,6 +1088,9 @@ async def run_factory_fugu_pipeline(
                     ir_dict["metadata"]["ocr_text"] = ocr_text[:4000]
                     if degraded:
                         ir_dict["metadata"]["vision_degraded"] = True
+                    ir_dict["metadata"].update(
+                        {k: v for k, v in (cv_meta or {}).items() if str(k).startswith("cv_") or str(k).startswith("ocr_bolt")}
+                    )
                 if not report.ok:
                     ir_dict = _clarify_from_verify(ir_dict, report.to_dict())
                 return parse_sketch_ir(ir_dict)
@@ -956,7 +1121,7 @@ async def run_factory_fugu_pipeline(
 
     assert vision_result.ir is not None
 
-    # ── Dimension Assignment (OCR owns numbers) ───────────────────────────────
+    # ── Dimension Assignment (OCR owns numbers) + live OpenCV topology ────────
     with rec.stage(StageId.DIMENSION_ASSIGNMENT) as st:
         vlm_dims = len(vision_result.ir.dimensions or [])
         ir_merged = merge_sketch_ir(vision_result.ir.model_dump(), payload)
@@ -978,6 +1143,60 @@ async def run_factory_fugu_pipeline(
                             basis="hole_normalize — midline redistribution",
                             impact="dimensional", reversible=True,
                         )
+        # CV was Pipeline-A-only; VLM fallback (most hard drawings) dropped it.
+        cv_page = None
+        if vision_images:
+            cv_page = next(
+                (
+                    p
+                    for p in vision_images
+                    if p is not None and Path(p).suffix.lower() in {".png", ".jpg", ".jpeg", ".webp"}
+                ),
+                None,
+            )
+        # Prefer merge/ingest OCR for bolt callouts when PixelRAG stripped them.
+        from engineering_parser.cv_live import repair_disk_bolts_from_ocr
+        from factory_kernel.hole_pattern import parse_hole_pattern as _php
+
+        bolt_ocr = ocr_text or ""
+        meta_ocr = ""
+        if isinstance(ir_merged.get("metadata"), dict):
+            meta_ocr = str(ir_merged["metadata"].get("ocr_text") or "")
+        parts = [p for p in (bolt_ocr, meta_ocr) if str(p).strip()]
+        if parts:
+            best = max(parts, key=lambda t: (_php(t).count or 0, len(t)))
+            bolt_ocr = "\n".join(dict.fromkeys([best, *parts]))
+        family = str(plan.part_family or "unknown")
+        if family in ("unknown", "") and _php(bolt_ocr).count >= 2:
+            family = "disk"
+        ir_merged, cv_meta, cv_boost = apply_cv_to_pipeline_ir(
+            ir_merged,
+            image_path=cv_page or image_path,
+            ocr_text=bolt_ocr,
+            part_family=family,
+        )
+        repaired, bolt_meta = repair_disk_bolts_from_ocr(
+            ir_merged, bolt_ocr, part_family=family
+        )
+        if bolt_meta.get("ocr_bolt_repair") and isinstance(repaired, dict):
+            ir_merged = repaired
+            cv_meta = {**(cv_meta or {}), **bolt_meta, "cv_applied": True, "cv_role": "ocr_pcd_bolts"}
+            cv_boost = max(float(cv_boost or 0), 0.07)
+        # Carry payload CV honesty stamp into IR metadata.
+        md = dict(ir_merged.get("metadata") or {}) if isinstance(ir_merged.get("metadata"), dict) else {}
+        pmeta = payload.get("metadata") if isinstance(payload.get("metadata"), dict) else {}
+        for key in ("cv_circle_count", "cv_circles", "cv_detect", "cv_outline_circular", "cv_outline_found"):
+            if key in pmeta and key not in md:
+                md[key] = pmeta[key]
+        md.update(
+            {
+                k: v
+                for k, v in (cv_meta or {}).items()
+                if str(k).startswith("cv_") or str(k).startswith("ocr_bolt")
+            }
+        )
+        ir_merged["metadata"] = md
+
         ir_pre = stamp_drawing_complexity(ir_merged, ocr_text)
         ir_pre = _stamp_part_scope(ir_pre, part_catalog, selected_part_id)
         pre_parsed = parse_sketch_ir(ir_pre)
@@ -1000,13 +1219,28 @@ async def run_factory_fugu_pipeline(
             ],
             "ocr_bound": len(ocr_bound),
             "vlm_retained": len(merged_dims) - len(ocr_bound),
+            "cv": {
+                "applied": bool(cv_meta.get("cv_applied")),
+                "role": cv_meta.get("cv_role"),
+                "holes": cv_meta.get("cv_hole_count"),
+                "boost": cv_boost,
+            },
         })
         st.set_confidence(
             (len(ocr_bound) / len(merged_dims)) if merged_dims else 0.0,
             basis="share of dimensions bound to an OCR span (OCR owns numbers)",
         )
         st.set_ir(ir_pre)
-        st.set_output(dimensions=len(merged_dims))
+        st.set_output(
+            dimensions=len(merged_dims),
+            cv_applied=bool(cv_meta.get("cv_applied")),
+            cv_holes=cv_meta.get("cv_hole_count"),
+        )
+        if cv_meta.get("cv_applied"):
+            st.note(
+                f"OpenCV topology applied on VLM path ({cv_meta.get('cv_role')}).",
+                ja=f"VLM経路でOpenCV位相を適用（{cv_meta.get('cv_role')}）。",
+            )
         if merged_dims and not ocr_bound:
             st.set_status(StageStatus.DEGRADED)
             st.warn(

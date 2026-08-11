@@ -1,0 +1,138 @@
+{
+  "name": "pressure-2-2-2-pressure",
+  "intensity": "PRESSURE",
+  "corp_n": 2,
+  "edu_n": 2,
+  "fac_n": 2,
+  "spark_n": 2,
+  "corporate": {
+    "submitted": 2,
+    "accepted": 2,
+    "queued": 0,
+    "rejected": 0,
+    "failed": 0,
+    "timeout": 0,
+    "completed": 2,
+    "needs_clarify": 0,
+    "resource_exhausted": 0,
+    "admission_rejected": 0,
+    "tenant_throttled": 0,
+    "p50_terminal_ms": 1798.0346500044107,
+    "p95_terminal_ms": 1819.955184993887,
+    "max_terminal_ms": 1822.3907999927178,
+    "p50_queue_ms": 0.0,
+    "p95_queue_ms": 0.0,
+    "taxonomies": [
+      "SUCCESS"
+    ]
+  },
+  "education": {
+    "submitted": 2,
+    "accepted": 2,
+    "queued": 0,
+    "rejected": 0,
+    "failed": 0,
+    "timeout": 0,
+    "completed": 2,
+    "needs_clarify": 0,
+    "resource_exhausted": 0,
+    "admission_rejected": 0,
+    "tenant_throttled": 0,
+    "p50_terminal_ms": 1767.8039999882458,
+    "p95_terminal_ms": 1873.0056299842545,
+    "max_terminal_ms": 1884.694699983811,
+    "p50_queue_ms": 0.0,
+    "p95_queue_ms": 0.0,
+    "taxonomies": [
+      "SUCCESS"
+    ]
+  },
+  "factory": {
+    "submitted": 2,
+    "accepted": 2,
+    "queued": 0,
+    "rejected": 0,
+    "failed": 0,
+    "timeout": 0,
+    "completed": 2,
+    "needs_clarify": 1,
+    "resource_exhausted": 0,
+    "admission_rejected": 0,
+    "tenant_throttled": 0,
+    "p50_terminal_ms": 15492.063149999012,
+    "p95_terminal_ms": 19847.506815003,
+    "max_terminal_ms": 20331.44500000344,
+    "p50_queue_ms": null,
+    "p95_queue_ms": null,
+    "taxonomies": [
+      "CLARIFY",
+      "SUCCESS"
+    ]
+  },
+  "spark": {
+    "submitted": 2,
+    "accepted": 2,
+    "queued": 0,
+    "rejected": 0,
+    "failed": 0,
+    "timeout": 0,
+    "completed": 2,
+    "needs_clarify": 0,
+    "resource_exhausted": 0,
+    "admission_rejected": 0,
+    "tenant_throttled": 0,
+    "p50_terminal_ms": 30168.726849995437,
+    "p95_terminal_ms": 30170.63066499395,
+    "max_terminal_ms": 30170.842199993785,
+    "p50_queue_ms": null,
+    "p95_queue_ms": null,
+    "taxonomies": [
+      "SUCCESS"
+    ]
+  },
+  "isolation_ok": true,
+  "protective_admission_seen": false,
+  "tenant_throttled": 0,
+  "admissions": [
+    "ACCEPTED"
+  ],
+  "taxonomies": [
+    "CLARIFY",
+    "SUCCESS"
+  ],
+  "spark_outstanding_bytes": 0,
+  "spark_kv_reserved_bytes": 0,
+  "budget_utilisation": 0.0,
+  "host_used_bytes": 14547554304,
+  "models_after": [
+    {
+      "alias": "factory-vlm",
+      "digest": "sha256:3eb7a273a57521bf839769883287906ea490135fdb5feecfd40cbb92b62d0af5",
+      "state": "ready",
+      "ready": true,
+      "inflight": 0
+    },
+    {
+      "alias": "genius",
+      "digest": "sha256:a63a89c355093f2558981acb97a1c419110fc7c514e4b45cebf58d2af0f200d5",
+      "state": "ready",
+      "ready": true,
+      "inflight": 0
+    },
+    {
+      "alias": "embed",
+      "digest": "sha256:b6a972d468a2219a4a317a792ab560eada9ed4465177d9f8d5afec856b903adf",
+      "state": "ready",
+      "ready": true,
+      "inflight": 0
+    },
+    {
+      "alias": "rerank",
+      "digest": "sha256:e9f4c377df3800831a2e60f1c090616489d5d227f6a1b42f11da19f130e6bcca",
+      "state": "ready",
+      "ready": true,
+      "inflight": 0
+    }
+  ],
+  "oom_risk_stop": false
+}

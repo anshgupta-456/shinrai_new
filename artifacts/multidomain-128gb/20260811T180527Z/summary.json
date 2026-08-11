@@ -1,0 +1,1006 @@
+{
+  "physical_ceiling_gb": 128.0,
+  "peak_host_used_gb": 13.696,
+  "host_memory_provenance": "PSUTIL",
+  "spark_runtime_budget_gb": 134.11,
+  "peak_spark_usage_gb": 0.0,
+  "min_headroom_gb": 134.782,
+  "first_queueing": null,
+  "first_admission_rejection": null,
+  "corporate_safe_concurrency": 8,
+  "education_safe_concurrency": 8,
+  "factory_safe_concurrency": 8,
+  "max_safe_mixed_profile": "4+8+4",
+  "cross_tenant_isolation": "PASS",
+  "cross_product_isolation": "PASS",
+  "oom": false,
+  "spark_crash": false,
+  "pinned_resident_disruption": false,
+  "starvation_notes": [
+    "corporate: baseline_p95=531ms mixed_2+2+2_p95=603ms (+14%)",
+    "education: baseline_p95=342ms mixed_2+2+2_p95=614ms (+79%)",
+    "factory: baseline_p95=6209ms mixed_2+2+2_p95=8524ms (+37%)"
+  ],
+  "verdict": "PASS",
+  "phases": [
+    {
+      "name": "baseline-corporate",
+      "corp_n": 1,
+      "edu_n": 0,
+      "fac_n": 0,
+      "corporate": {
+        "submitted": 1,
+        "accepted": 1,
+        "queued": 0,
+        "rejected": 0,
+        "failed": 0,
+        "timeout": 0,
+        "completed": 1,
+        "needs_clarify": 0,
+        "p50_terminal_ms": 531.0074000008171,
+        "p95_terminal_ms": 531.0074000008171,
+        "max_terminal_ms": 531.0074000008171,
+        "p50_queue_ms": 0.0,
+        "p95_queue_ms": 0.0
+      },
+      "education": {
+        "submitted": 0,
+        "accepted": 0,
+        "queued": 0,
+        "rejected": 0,
+        "failed": 0,
+        "timeout": 0,
+        "completed": 0,
+        "needs_clarify": 0,
+        "p50_terminal_ms": null,
+        "p95_terminal_ms": null,
+        "max_terminal_ms": null,
+        "p50_queue_ms": null,
+        "p95_queue_ms": null
+      },
+      "factory": {
+        "submitted": 0,
+        "accepted": 0,
+        "queued": 0,
+        "rejected": 0,
+        "failed": 0,
+        "timeout": 0,
+        "completed": 0,
+        "needs_clarify": 0,
+        "p50_terminal_ms": null,
+        "p95_terminal_ms": null,
+        "max_terminal_ms": null,
+        "p50_queue_ms": null,
+        "p95_queue_ms": null
+      },
+      "isolation_ok": true,
+      "protective_admission_seen": false,
+      "admissions": [
+        "ACCEPTED"
+      ],
+      "spark_headroom_bytes": 144754820096,
+      "spark_managed_bytes": 144000000000,
+      "host_used_bytes": 14409240576,
+      "models_after": [
+        {
+          "alias": "factory-vlm",
+          "digest": "sha256:3eb7a273a57521bf839769883287906ea490135fdb5feecfd40cbb92b62d0af5",
+          "state": "ready",
+          "ready": true,
+          "inflight": 0
+        },
+        {
+          "alias": "genius",
+          "digest": "sha256:a63a89c355093f2558981acb97a1c419110fc7c514e4b45cebf58d2af0f200d5",
+          "state": "ready",
+          "ready": true,
+          "inflight": 0
+        },
+        {
+          "alias": "embed",
+          "digest": "sha256:b6a972d468a2219a4a317a792ab560eada9ed4465177d9f8d5afec856b903adf",
+          "state": "ready",
+          "ready": true,
+          "inflight": 0
+        },
+        {
+          "alias": "rerank",
+          "digest": "sha256:e9f4c377df3800831a2e60f1c090616489d5d227f6a1b42f11da19f130e6bcca",
+          "state": "ready",
+          "ready": true,
+          "inflight": 0
+        }
+      ]
+    },
+    {
+      "name": "baseline-education",
+      "corp_n": 0,
+      "edu_n": 1,
+      "fac_n": 0,
+      "corporate": {
+        "submitted": 0,
+        "accepted": 0,
+        "queued": 0,
+        "rejected": 0,
+        "failed": 0,
+        "timeout": 0,
+        "completed": 0,
+        "needs_clarify": 0,
+        "p50_terminal_ms": null,
+        "p95_terminal_ms": null,
+        "max_terminal_ms": null,
+        "p50_queue_ms": null,
+        "p95_queue_ms": null
+      },
+      "education": {
+        "submitted": 1,
+        "accepted": 1,
+        "queued": 0,
+        "rejected": 0,
+        "failed": 0,
+        "timeout": 0,
+        "completed": 1,
+        "needs_clarify": 0,
+        "p50_terminal_ms": 342.45219999866094,
+        "p95_terminal_ms": 342.45219999866094,
+        "max_terminal_ms": 342.45219999866094,
+        "p50_queue_ms": 0.0,
+        "p95_queue_ms": 0.0
+      },
+      "factory": {
+        "submitted": 0,
+        "accepted": 0,
+        "queued": 0,
+        "rejected": 0,
+        "failed": 0,
+        "timeout": 0,
+        "completed": 0,
+        "needs_clarify": 0,
+        "p50_terminal_ms": null,
+        "p95_terminal_ms": null,
+        "max_terminal_ms": null,
+        "p50_queue_ms": null,
+        "p95_queue_ms": null
+      },
+      "isolation_ok": true,
+      "protective_admission_seen": false,
+      "admissions": [
+        "ACCEPTED"
+      ],
+      "spark_headroom_bytes": 144754820096,
+      "spark_managed_bytes": 144000000000,
+      "host_used_bytes": 14412398592,
+      "models_after": [
+        {
+          "alias": "factory-vlm",
+          "digest": "sha256:3eb7a273a57521bf839769883287906ea490135fdb5feecfd40cbb92b62d0af5",
+          "state": "ready",
+          "ready": true,
+          "inflight": 0
+        },
+        {
+          "alias": "genius",
+          "digest": "sha256:a63a89c355093f2558981acb97a1c419110fc7c514e4b45cebf58d2af0f200d5",
+          "state": "ready",
+          "ready": true,
+          "inflight": 0
+        },
+        {
+          "alias": "embed",
+          "digest": "sha256:b6a972d468a2219a4a317a792ab560eada9ed4465177d9f8d5afec856b903adf",
+          "state": "ready",
+          "ready": true,
+          "inflight": 0
+        },
+        {
+          "alias": "rerank",
+          "digest": "sha256:e9f4c377df3800831a2e60f1c090616489d5d227f6a1b42f11da19f130e6bcca",
+          "state": "ready",
+          "ready": true,
+          "inflight": 0
+        }
+      ]
+    },
+    {
+      "name": "baseline-factory",
+      "corp_n": 0,
+      "edu_n": 0,
+      "fac_n": 1,
+      "corporate": {
+        "submitted": 0,
+        "accepted": 0,
+        "queued": 0,
+        "rejected": 0,
+        "failed": 0,
+        "timeout": 0,
+        "completed": 0,
+        "needs_clarify": 0,
+        "p50_terminal_ms": null,
+        "p95_terminal_ms": null,
+        "max_terminal_ms": null,
+        "p50_queue_ms": null,
+        "p95_queue_ms": null
+      },
+      "education": {
+        "submitted": 0,
+        "accepted": 0,
+        "queued": 0,
+        "rejected": 0,
+        "failed": 0,
+        "timeout": 0,
+        "completed": 0,
+        "needs_clarify": 0,
+        "p50_terminal_ms": null,
+        "p95_terminal_ms": null,
+        "max_terminal_ms": null,
+        "p50_queue_ms": null,
+        "p95_queue_ms": null
+      },
+      "factory": {
+        "submitted": 1,
+        "accepted": 1,
+        "queued": 0,
+        "rejected": 0,
+        "failed": 0,
+        "timeout": 0,
+        "completed": 1,
+        "needs_clarify": 1,
+        "p50_terminal_ms": 6208.973100001458,
+        "p95_terminal_ms": 6208.973100001458,
+        "max_terminal_ms": 6208.973100001458,
+        "p50_queue_ms": null,
+        "p95_queue_ms": null
+      },
+      "isolation_ok": true,
+      "protective_admission_seen": false,
+      "admissions": [
+        "ACCEPTED"
+      ],
+      "spark_headroom_bytes": 144754820096,
+      "spark_managed_bytes": 144000000000,
+      "host_used_bytes": 14422953984,
+      "models_after": [
+        {
+          "alias": "factory-vlm",
+          "digest": "sha256:3eb7a273a57521bf839769883287906ea490135fdb5feecfd40cbb92b62d0af5",
+          "state": "ready",
+          "ready": true,
+          "inflight": 0
+        },
+        {
+          "alias": "genius",
+          "digest": "sha256:a63a89c355093f2558981acb97a1c419110fc7c514e4b45cebf58d2af0f200d5",
+          "state": "ready",
+          "ready": true,
+          "inflight": 0
+        },
+        {
+          "alias": "embed",
+          "digest": "sha256:b6a972d468a2219a4a317a792ab560eada9ed4465177d9f8d5afec856b903adf",
+          "state": "ready",
+          "ready": true,
+          "inflight": 0
+        },
+        {
+          "alias": "rerank",
+          "digest": "sha256:e9f4c377df3800831a2e60f1c090616489d5d227f6a1b42f11da19f130e6bcca",
+          "state": "ready",
+          "ready": true,
+          "inflight": 0
+        }
+      ]
+    },
+    {
+      "name": "pairwise-corp-edu",
+      "corp_n": 2,
+      "edu_n": 2,
+      "fac_n": 0,
+      "corporate": {
+        "submitted": 2,
+        "accepted": 2,
+        "queued": 0,
+        "rejected": 0,
+        "failed": 0,
+        "timeout": 0,
+        "completed": 2,
+        "needs_clarify": 0,
+        "p50_terminal_ms": 648.9699000012479,
+        "p95_terminal_ms": 721.638600006554,
+        "max_terminal_ms": 729.7129000071436,
+        "p50_queue_ms": 0.0,
+        "p95_queue_ms": 0.0
+      },
+      "education": {
+        "submitted": 2,
+        "accepted": 2,
+        "queued": 0,
+        "rejected": 0,
+        "failed": 0,
+        "timeout": 0,
+        "completed": 2,
+        "needs_clarify": 0,
+        "p50_terminal_ms": 738.4676000074251,
+        "p95_terminal_ms": 738.4744400071213,
+        "max_terminal_ms": 738.4752000070876,
+        "p50_queue_ms": 0.0,
+        "p95_queue_ms": 0.0
+      },
+      "factory": {
+        "submitted": 0,
+        "accepted": 0,
+        "queued": 0,
+        "rejected": 0,
+        "failed": 0,
+        "timeout": 0,
+        "completed": 0,
+        "needs_clarify": 0,
+        "p50_terminal_ms": null,
+        "p95_terminal_ms": null,
+        "max_terminal_ms": null,
+        "p50_queue_ms": null,
+        "p95_queue_ms": null
+      },
+      "isolation_ok": true,
+      "protective_admission_seen": false,
+      "admissions": [
+        "ACCEPTED"
+      ],
+      "spark_headroom_bytes": 144754820096,
+      "spark_managed_bytes": 144000000000,
+      "host_used_bytes": 14330880000,
+      "models_after": [
+        {
+          "alias": "factory-vlm",
+          "digest": "sha256:3eb7a273a57521bf839769883287906ea490135fdb5feecfd40cbb92b62d0af5",
+          "state": "ready",
+          "ready": true,
+          "inflight": 0
+        },
+        {
+          "alias": "genius",
+          "digest": "sha256:a63a89c355093f2558981acb97a1c419110fc7c514e4b45cebf58d2af0f200d5",
+          "state": "ready",
+          "ready": true,
+          "inflight": 0
+        },
+        {
+          "alias": "embed",
+          "digest": "sha256:b6a972d468a2219a4a317a792ab560eada9ed4465177d9f8d5afec856b903adf",
+          "state": "ready",
+          "ready": true,
+          "inflight": 0
+        },
+        {
+          "alias": "rerank",
+          "digest": "sha256:e9f4c377df3800831a2e60f1c090616489d5d227f6a1b42f11da19f130e6bcca",
+          "state": "ready",
+          "ready": true,
+          "inflight": 0
+        }
+      ]
+    },
+    {
+      "name": "pairwise-corp-fac",
+      "corp_n": 2,
+      "edu_n": 0,
+      "fac_n": 2,
+      "corporate": {
+        "submitted": 2,
+        "accepted": 2,
+        "queued": 0,
+        "rejected": 0,
+        "failed": 0,
+        "timeout": 0,
+        "completed": 2,
+        "needs_clarify": 0,
+        "p50_terminal_ms": 303.21795000782004,
+        "p95_terminal_ms": 318.17644501352333,
+        "max_terminal_ms": 319.83850001415703,
+        "p50_queue_ms": 0.0,
+        "p95_queue_ms": 0.0
+      },
+      "education": {
+        "submitted": 0,
+        "accepted": 0,
+        "queued": 0,
+        "rejected": 0,
+        "failed": 0,
+        "timeout": 0,
+        "completed": 0,
+        "needs_clarify": 0,
+        "p50_terminal_ms": null,
+        "p95_terminal_ms": null,
+        "max_terminal_ms": null,
+        "p50_queue_ms": null,
+        "p95_queue_ms": null
+      },
+      "factory": {
+        "submitted": 2,
+        "accepted": 2,
+        "queued": 0,
+        "rejected": 0,
+        "failed": 0,
+        "timeout": 0,
+        "completed": 2,
+        "needs_clarify": 2,
+        "p50_terminal_ms": 7538.614149998466,
+        "p95_terminal_ms": 8445.442224990256,
+        "max_terminal_ms": 8546.200899989344,
+        "p50_queue_ms": null,
+        "p95_queue_ms": null
+      },
+      "isolation_ok": true,
+      "protective_admission_seen": false,
+      "admissions": [
+        "ACCEPTED"
+      ],
+      "spark_headroom_bytes": 144754820096,
+      "spark_managed_bytes": 144000000000,
+      "host_used_bytes": 14356889600,
+      "models_after": [
+        {
+          "alias": "factory-vlm",
+          "digest": "sha256:3eb7a273a57521bf839769883287906ea490135fdb5feecfd40cbb92b62d0af5",
+          "state": "ready",
+          "ready": true,
+          "inflight": 0
+        },
+        {
+          "alias": "genius",
+          "digest": "sha256:a63a89c355093f2558981acb97a1c419110fc7c514e4b45cebf58d2af0f200d5",
+          "state": "ready",
+          "ready": true,
+          "inflight": 0
+        },
+        {
+          "alias": "embed",
+          "digest": "sha256:b6a972d468a2219a4a317a792ab560eada9ed4465177d9f8d5afec856b903adf",
+          "state": "ready",
+          "ready": true,
+          "inflight": 0
+        },
+        {
+          "alias": "rerank",
+          "digest": "sha256:e9f4c377df3800831a2e60f1c090616489d5d227f6a1b42f11da19f130e6bcca",
+          "state": "ready",
+          "ready": true,
+          "inflight": 0
+        }
+      ]
+    },
+    {
+      "name": "pairwise-edu-fac",
+      "corp_n": 0,
+      "edu_n": 2,
+      "fac_n": 2,
+      "corporate": {
+        "submitted": 0,
+        "accepted": 0,
+        "queued": 0,
+        "rejected": 0,
+        "failed": 0,
+        "timeout": 0,
+        "completed": 0,
+        "needs_clarify": 0,
+        "p50_terminal_ms": null,
+        "p95_terminal_ms": null,
+        "max_terminal_ms": null,
+        "p50_queue_ms": null,
+        "p95_queue_ms": null
+      },
+      "education": {
+        "submitted": 2,
+        "accepted": 2,
+        "queued": 0,
+        "rejected": 0,
+        "failed": 0,
+        "timeout": 0,
+        "completed": 2,
+        "needs_clarify": 0,
+        "p50_terminal_ms": 434.5957500045188,
+        "p95_terminal_ms": 445.51981500844704,
+        "max_terminal_ms": 446.7336000088835,
+        "p50_queue_ms": 0.0,
+        "p95_queue_ms": 0.0
+      },
+      "factory": {
+        "submitted": 2,
+        "accepted": 2,
+        "queued": 0,
+        "rejected": 0,
+        "failed": 0,
+        "timeout": 0,
+        "completed": 2,
+        "needs_clarify": 2,
+        "p50_terminal_ms": 7620.04529999831,
+        "p95_terminal_ms": 8531.958689998282,
+        "max_terminal_ms": 8633.28239999828,
+        "p50_queue_ms": null,
+        "p95_queue_ms": null
+      },
+      "isolation_ok": true,
+      "protective_admission_seen": false,
+      "admissions": [
+        "ACCEPTED"
+      ],
+      "spark_headroom_bytes": 144754820096,
+      "spark_managed_bytes": 144000000000,
+      "host_used_bytes": 14322003968,
+      "models_after": [
+        {
+          "alias": "factory-vlm",
+          "digest": "sha256:3eb7a273a57521bf839769883287906ea490135fdb5feecfd40cbb92b62d0af5",
+          "state": "ready",
+          "ready": true,
+          "inflight": 0
+        },
+        {
+          "alias": "genius",
+          "digest": "sha256:a63a89c355093f2558981acb97a1c419110fc7c514e4b45cebf58d2af0f200d5",
+          "state": "ready",
+          "ready": true,
+          "inflight": 0
+        },
+        {
+          "alias": "embed",
+          "digest": "sha256:b6a972d468a2219a4a317a792ab560eada9ed4465177d9f8d5afec856b903adf",
+          "state": "ready",
+          "ready": true,
+          "inflight": 0
+        },
+        {
+          "alias": "rerank",
+          "digest": "sha256:e9f4c377df3800831a2e60f1c090616489d5d227f6a1b42f11da19f130e6bcca",
+          "state": "ready",
+          "ready": true,
+          "inflight": 0
+        }
+      ]
+    },
+    {
+      "name": "mixed-2-2-2",
+      "corp_n": 2,
+      "edu_n": 2,
+      "fac_n": 2,
+      "corporate": {
+        "submitted": 2,
+        "accepted": 2,
+        "queued": 0,
+        "rejected": 0,
+        "failed": 0,
+        "timeout": 0,
+        "completed": 2,
+        "needs_clarify": 0,
+        "p50_terminal_ms": 601.4817000032053,
+        "p95_terminal_ms": 603.4182299954409,
+        "max_terminal_ms": 603.6333999945782,
+        "p50_queue_ms": 0.0,
+        "p95_queue_ms": 0.0
+      },
+      "education": {
+        "submitted": 2,
+        "accepted": 2,
+        "queued": 0,
+        "rejected": 0,
+        "failed": 0,
+        "timeout": 0,
+        "completed": 2,
+        "needs_clarify": 0,
+        "p50_terminal_ms": 610.724250007479,
+        "p95_terminal_ms": 613.7355150109215,
+        "max_terminal_ms": 614.070100011304,
+        "p50_queue_ms": 0.0,
+        "p95_queue_ms": 0.0
+      },
+      "factory": {
+        "submitted": 2,
+        "accepted": 2,
+        "queued": 0,
+        "rejected": 0,
+        "failed": 0,
+        "timeout": 0,
+        "completed": 2,
+        "needs_clarify": 2,
+        "p50_terminal_ms": 7621.9087000063155,
+        "p95_terminal_ms": 8524.15654000506,
+        "max_terminal_ms": 8624.406300004921,
+        "p50_queue_ms": null,
+        "p95_queue_ms": null
+      },
+      "isolation_ok": true,
+      "protective_admission_seen": false,
+      "admissions": [
+        "ACCEPTED"
+      ],
+      "spark_headroom_bytes": 144754820096,
+      "spark_managed_bytes": 144000000000,
+      "host_used_bytes": 14400077824,
+      "models_after": [
+        {
+          "alias": "factory-vlm",
+          "digest": "sha256:3eb7a273a57521bf839769883287906ea490135fdb5feecfd40cbb92b62d0af5",
+          "state": "ready",
+          "ready": true,
+          "inflight": 0
+        },
+        {
+          "alias": "genius",
+          "digest": "sha256:a63a89c355093f2558981acb97a1c419110fc7c514e4b45cebf58d2af0f200d5",
+          "state": "ready",
+          "ready": true,
+          "inflight": 0
+        },
+        {
+          "alias": "embed",
+          "digest": "sha256:b6a972d468a2219a4a317a792ab560eada9ed4465177d9f8d5afec856b903adf",
+          "state": "ready",
+          "ready": true,
+          "inflight": 0
+        },
+        {
+          "alias": "rerank",
+          "digest": "sha256:e9f4c377df3800831a2e60f1c090616489d5d227f6a1b42f11da19f130e6bcca",
+          "state": "ready",
+          "ready": true,
+          "inflight": 0
+        }
+      ]
+    },
+    {
+      "name": "mixed-4-4-4",
+      "corp_n": 4,
+      "edu_n": 4,
+      "fac_n": 4,
+      "corporate": {
+        "submitted": 4,
+        "accepted": 4,
+        "queued": 0,
+        "rejected": 0,
+        "failed": 0,
+        "timeout": 0,
+        "completed": 4,
+        "needs_clarify": 0,
+        "p50_terminal_ms": 788.8664499987499,
+        "p95_terminal_ms": 794.7093049951945,
+        "max_terminal_ms": 795.4675999935716,
+        "p50_queue_ms": 0.0,
+        "p95_queue_ms": 0.0
+      },
+      "education": {
+        "submitted": 4,
+        "accepted": 4,
+        "queued": 0,
+        "rejected": 0,
+        "failed": 0,
+        "timeout": 0,
+        "completed": 4,
+        "needs_clarify": 0,
+        "p50_terminal_ms": 820.4033500005607,
+        "p95_terminal_ms": 826.7635650008742,
+        "max_terminal_ms": 827.337599999737,
+        "p50_queue_ms": 0.0,
+        "p95_queue_ms": 0.0
+      },
+      "factory": {
+        "submitted": 4,
+        "accepted": 4,
+        "queued": 0,
+        "rejected": 0,
+        "failed": 0,
+        "timeout": 0,
+        "completed": 4,
+        "needs_clarify": 4,
+        "p50_terminal_ms": 10237.506149998808,
+        "p95_terminal_ms": 13024.86461000808,
+        "max_terminal_ms": 13332.296300010057,
+        "p50_queue_ms": null,
+        "p95_queue_ms": null
+      },
+      "isolation_ok": true,
+      "protective_admission_seen": false,
+      "admissions": [
+        "ACCEPTED"
+      ],
+      "spark_headroom_bytes": 144754820096,
+      "spark_managed_bytes": 144000000000,
+      "host_used_bytes": 14631305216,
+      "models_after": [
+        {
+          "alias": "factory-vlm",
+          "digest": "sha256:3eb7a273a57521bf839769883287906ea490135fdb5feecfd40cbb92b62d0af5",
+          "state": "ready",
+          "ready": true,
+          "inflight": 0
+        },
+        {
+          "alias": "genius",
+          "digest": "sha256:a63a89c355093f2558981acb97a1c419110fc7c514e4b45cebf58d2af0f200d5",
+          "state": "ready",
+          "ready": true,
+          "inflight": 0
+        },
+        {
+          "alias": "embed",
+          "digest": "sha256:b6a972d468a2219a4a317a792ab560eada9ed4465177d9f8d5afec856b903adf",
+          "state": "ready",
+          "ready": true,
+          "inflight": 0
+        },
+        {
+          "alias": "rerank",
+          "digest": "sha256:e9f4c377df3800831a2e60f1c090616489d5d227f6a1b42f11da19f130e6bcca",
+          "state": "ready",
+          "ready": true,
+          "inflight": 0
+        }
+      ]
+    },
+    {
+      "name": "mixed-4-4-8",
+      "corp_n": 4,
+      "edu_n": 4,
+      "fac_n": 8,
+      "corporate": {
+        "submitted": 4,
+        "accepted": 4,
+        "queued": 0,
+        "rejected": 0,
+        "failed": 0,
+        "timeout": 0,
+        "completed": 4,
+        "needs_clarify": 0,
+        "p50_terminal_ms": 1135.5420000109007,
+        "p95_terminal_ms": 1146.3865600024292,
+        "max_terminal_ms": 1146.4177000016207,
+        "p50_queue_ms": 0.0,
+        "p95_queue_ms": 0.0
+      },
+      "education": {
+        "submitted": 4,
+        "accepted": 4,
+        "queued": 0,
+        "rejected": 0,
+        "failed": 0,
+        "timeout": 0,
+        "completed": 4,
+        "needs_clarify": 0,
+        "p50_terminal_ms": 1146.4702499943087,
+        "p95_terminal_ms": 1182.7287349959079,
+        "max_terminal_ms": 1187.8855999966618,
+        "p50_queue_ms": 0.0,
+        "p95_queue_ms": 0.0
+      },
+      "factory": {
+        "submitted": 8,
+        "accepted": 8,
+        "queued": 0,
+        "rejected": 0,
+        "failed": 0,
+        "timeout": 0,
+        "completed": 8,
+        "needs_clarify": 8,
+        "p50_terminal_ms": 19919.400150007277,
+        "p95_terminal_ms": 26144.862615005695,
+        "max_terminal_ms": 26765.835099999094,
+        "p50_queue_ms": null,
+        "p95_queue_ms": null
+      },
+      "isolation_ok": true,
+      "protective_admission_seen": false,
+      "admissions": [
+        "ACCEPTED"
+      ],
+      "spark_headroom_bytes": 144754820096,
+      "spark_managed_bytes": 144000000000,
+      "host_used_bytes": 14031794176,
+      "models_after": [
+        {
+          "alias": "factory-vlm",
+          "digest": "sha256:3eb7a273a57521bf839769883287906ea490135fdb5feecfd40cbb92b62d0af5",
+          "state": "ready",
+          "ready": true,
+          "inflight": 0
+        },
+        {
+          "alias": "genius",
+          "digest": "sha256:a63a89c355093f2558981acb97a1c419110fc7c514e4b45cebf58d2af0f200d5",
+          "state": "ready",
+          "ready": true,
+          "inflight": 0
+        },
+        {
+          "alias": "embed",
+          "digest": "sha256:b6a972d468a2219a4a317a792ab560eada9ed4465177d9f8d5afec856b903adf",
+          "state": "ready",
+          "ready": true,
+          "inflight": 0
+        },
+        {
+          "alias": "rerank",
+          "digest": "sha256:e9f4c377df3800831a2e60f1c090616489d5d227f6a1b42f11da19f130e6bcca",
+          "state": "ready",
+          "ready": true,
+          "inflight": 0
+        }
+      ]
+    },
+    {
+      "name": "mixed-8-4-4",
+      "corp_n": 8,
+      "edu_n": 4,
+      "fac_n": 4,
+      "corporate": {
+        "submitted": 8,
+        "accepted": 8,
+        "queued": 0,
+        "rejected": 0,
+        "failed": 0,
+        "timeout": 0,
+        "completed": 8,
+        "needs_clarify": 0,
+        "p50_terminal_ms": 1323.7473999979557,
+        "p95_terminal_ms": 1505.2382450114237,
+        "max_terminal_ms": 1519.9856000108412,
+        "p50_queue_ms": 0.0,
+        "p95_queue_ms": 0.0
+      },
+      "education": {
+        "submitted": 4,
+        "accepted": 4,
+        "queued": 0,
+        "rejected": 0,
+        "failed": 0,
+        "timeout": 0,
+        "completed": 4,
+        "needs_clarify": 0,
+        "p50_terminal_ms": 1469.5484499898157,
+        "p95_terminal_ms": 1495.2080000031856,
+        "max_terminal_ms": 1496.1080000066431,
+        "p50_queue_ms": 0.0,
+        "p95_queue_ms": 0.0
+      },
+      "factory": {
+        "submitted": 4,
+        "accepted": 4,
+        "queued": 0,
+        "rejected": 0,
+        "failed": 0,
+        "timeout": 0,
+        "completed": 4,
+        "needs_clarify": 4,
+        "p50_terminal_ms": 9857.304249992012,
+        "p95_terminal_ms": 12821.087364987034,
+        "max_terminal_ms": 13166.988399985712,
+        "p50_queue_ms": null,
+        "p95_queue_ms": null
+      },
+      "isolation_ok": true,
+      "protective_admission_seen": false,
+      "admissions": [
+        "ACCEPTED"
+      ],
+      "spark_headroom_bytes": 144754820096,
+      "spark_managed_bytes": 144000000000,
+      "host_used_bytes": 14049898496,
+      "models_after": [
+        {
+          "alias": "factory-vlm",
+          "digest": "sha256:3eb7a273a57521bf839769883287906ea490135fdb5feecfd40cbb92b62d0af5",
+          "state": "ready",
+          "ready": true,
+          "inflight": 0
+        },
+        {
+          "alias": "genius",
+          "digest": "sha256:a63a89c355093f2558981acb97a1c419110fc7c514e4b45cebf58d2af0f200d5",
+          "state": "ready",
+          "ready": true,
+          "inflight": 0
+        },
+        {
+          "alias": "embed",
+          "digest": "sha256:b6a972d468a2219a4a317a792ab560eada9ed4465177d9f8d5afec856b903adf",
+          "state": "ready",
+          "ready": true,
+          "inflight": 0
+        },
+        {
+          "alias": "rerank",
+          "digest": "sha256:e9f4c377df3800831a2e60f1c090616489d5d227f6a1b42f11da19f130e6bcca",
+          "state": "ready",
+          "ready": true,
+          "inflight": 0
+        }
+      ]
+    },
+    {
+      "name": "mixed-4-8-4",
+      "corp_n": 4,
+      "edu_n": 8,
+      "fac_n": 4,
+      "corporate": {
+        "submitted": 4,
+        "accepted": 4,
+        "queued": 0,
+        "rejected": 0,
+        "failed": 0,
+        "timeout": 0,
+        "completed": 4,
+        "needs_clarify": 0,
+        "p50_terminal_ms": 1295.910199994978,
+        "p95_terminal_ms": 1342.2114250046434,
+        "max_terminal_ms": 1346.1031000042567,
+        "p50_queue_ms": 0.0,
+        "p95_queue_ms": 0.0
+      },
+      "education": {
+        "submitted": 8,
+        "accepted": 8,
+        "queued": 0,
+        "rejected": 0,
+        "failed": 0,
+        "timeout": 0,
+        "completed": 8,
+        "needs_clarify": 0,
+        "p50_terminal_ms": 1372.948299991549,
+        "p95_terminal_ms": 1429.1471849952359,
+        "max_terminal_ms": 1431.303499994101,
+        "p50_queue_ms": 0.0,
+        "p95_queue_ms": 0.0
+      },
+      "factory": {
+        "submitted": 4,
+        "accepted": 4,
+        "queued": 0,
+        "rejected": 0,
+        "failed": 0,
+        "timeout": 0,
+        "completed": 4,
+        "needs_clarify": 4,
+        "p50_terminal_ms": 9952.178450002975,
+        "p95_terminal_ms": 12672.693694991904,
+        "max_terminal_ms": 12975.863899991964,
+        "p50_queue_ms": null,
+        "p95_queue_ms": null
+      },
+      "isolation_ok": true,
+      "protective_admission_seen": false,
+      "admissions": [
+        "ACCEPTED"
+      ],
+      "spark_headroom_bytes": 144754820096,
+      "spark_managed_bytes": 144000000000,
+      "host_used_bytes": 14050844672,
+      "models_after": [
+        {
+          "alias": "factory-vlm",
+          "digest": "sha256:3eb7a273a57521bf839769883287906ea490135fdb5feecfd40cbb92b62d0af5",
+          "state": "ready",
+          "ready": true,
+          "inflight": 0
+        },
+        {
+          "alias": "genius",
+          "digest": "sha256:a63a89c355093f2558981acb97a1c419110fc7c514e4b45cebf58d2af0f200d5",
+          "state": "ready",
+          "ready": true,
+          "inflight": 0
+        },
+        {
+          "alias": "embed",
+          "digest": "sha256:b6a972d468a2219a4a317a792ab560eada9ed4465177d9f8d5afec856b903adf",
+          "state": "ready",
+          "ready": true,
+          "inflight": 0
+        },
+        {
+          "alias": "rerank",
+          "digest": "sha256:e9f4c377df3800831a2e60f1c090616489d5d227f6a1b42f11da19f130e6bcca",
+          "state": "ready",
+          "ready": true,
+          "inflight": 0
+        }
+      ]
+    }
+  ]
+}

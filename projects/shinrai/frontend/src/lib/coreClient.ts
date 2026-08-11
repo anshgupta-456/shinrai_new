@@ -846,10 +846,18 @@ export async function waitForFactoryJob(
         }
         callbacks?.onProgress?.(job, elapsedMs);
         if (FACTORY_TERMINAL.has(job.status)) {
-            if (job.status === "failed") throw job;
+            // Return terminal jobs to the caller — including failed/clarify —
+            // so Sketch can show Review instead of a bogus "Upload failed".
             return job;
         }
         await new Promise((r) => setTimeout(r, 2000));
+    }
+    // Timed out while polling — try one last read before giving up.
+    try {
+        const last = await fetchFactoryJob(opts, jobId);
+        if (FACTORY_TERMINAL.has(last.status)) return last;
+    } catch {
+        /* fall through */
     }
     throw new Error("factory job timed out");
 }

@@ -94,6 +94,8 @@ class PartOutline:
     is_rectangular: bool
     corner_count: int
     px_bbox: tuple[float, float, float, float] = (0.0, 0.0, 0.0, 0.0)
+    is_circular: bool = False
+    circularity: float = 0.0
 
     @property
     def aspect(self) -> float:
@@ -154,6 +156,7 @@ class CVGeometry:
             "cv_geometry_available": self.available,
             "cv_outline_found": self.outline is not None,
             "cv_outline_rectangular": bool(self.outline.is_rectangular) if self.outline else False,
+            "cv_outline_circular": bool(self.outline.is_circular) if self.outline else False,
             "cv_outline_corners": self.outline.corner_count if self.outline else 0,
             "cv_outline_aspect": round(self.outline.aspect, 4) if self.outline else 0.0,
             "cv_hole_count": len(self.holes),
@@ -244,6 +247,14 @@ def detect_part_outline(image_path: Path | None) -> tuple[PartOutline | None, in
         approx = cv2.approxPolyDP(contour, APPROX_EPS_FRAC * perimeter, True)
         pts = [(float(p[0][0]), float(p[0][1])) for p in approx]
         rect_fill = area / float(bw * bh) if bw * bh else 0.0
+        # Circularity 4πA/P² ≈ 1 for a true circle; flanges often ≈ 0.85–1.0.
+        circularity = (4.0 * 3.141592653589793 * area / (perimeter * perimeter)) if perimeter > 0 else 0.0
+        aspect_wh = (bw / bh) if bh > 0 else 0.0
+        is_circ = (
+            circularity >= 0.78
+            and 0.85 <= aspect_wh <= 1.18
+            and not (len(pts) == 4 and rect_fill >= RECT_FILL_MIN)
+        )
         best_area = area
         best = PartOutline(
             points=[(px / w, py / h) for px, py in pts],
@@ -252,6 +263,8 @@ def detect_part_outline(image_path: Path | None) -> tuple[PartOutline | None, in
             is_rectangular=bool(len(pts) == 4 and rect_fill >= RECT_FILL_MIN),
             corner_count=len(pts),
             px_bbox=(float(x), float(y), float(x + bw), float(y + bh)),
+            is_circular=is_circ,
+            circularity=float(circularity),
         )
 
     if best is None:

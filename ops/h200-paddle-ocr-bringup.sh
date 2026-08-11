@@ -28,6 +28,11 @@ source .venv/bin/activate
 export SHINRAI_OCR_LANGS="${SHINRAI_OCR_LANGS:-japan}"
 export SHINRAI_OCR_WARMUP="${SHINRAI_OCR_WARMUP:-japan}"
 export SHINRAI_OCR_DET_LIMIT="${SHINRAI_OCR_DET_LIMIT:-2880}"
+# Default OFF: angle-cls OneDNN crash → LiteParse "error decoding response body"
+# → single-page PNG ingest 422 (H200 2026-08-11). Opt in with =1 after validating.
+export SHINRAI_OCR_USE_ANGLE_CLS="${SHINRAI_OCR_USE_ANGLE_CLS:-0}"
+export FLAGS_use_mkldnn="${FLAGS_use_mkldnn:-0}"
+export CUDA_VISIBLE_DEVICES="${CUDA_VISIBLE_DEVICES:-}"
 
 pkill -f "uvicorn server:app --host 127.0.0.1 --port ${PORT}" 2>/dev/null || true
 pkill -f "uvicorn server:app --port ${PORT}" 2>/dev/null || true

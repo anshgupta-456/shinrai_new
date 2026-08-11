@@ -1,0 +1,68 @@
+{
+  "git_commit": "b6698ce40880e46bc478aa9a0bf5fae49d8913cd",
+  "mode": "pressure",
+  "intensity": "HEAVY",
+  "profiles": {
+    "LIGHT": {
+      "doc_chars": 400,
+      "prompt_chars": 2000,
+      "max_tokens": 256,
+      "hold_s": 4,
+      "embed_chars": 800,
+      "rerank_n": 4
+    },
+    "MEDIUM": {
+      "doc_chars": 4000,
+      "prompt_chars": 12000,
+      "max_tokens": 2048,
+      "hold_s": 8,
+      "embed_chars": 4000,
+      "rerank_n": 12
+    },
+    "HEAVY": {
+      "doc_chars": 16000,
+      "prompt_chars": 40000,
+      "max_tokens": 8192,
+      "hold_s": 12,
+      "embed_chars": 12000,
+      "rerank_n": 24
+    },
+    "PRESSURE": {
+      "doc_chars": 32000,
+      "prompt_chars": 80000,
+      "max_tokens": 32768,
+      "hold_s": 20,
+      "embed_chars": 24000,
+      "rerank_n": 40
+    }
+  },
+  "max_total_concurrency": 16,
+  "spark_pressure_concurrency": 32,
+  "resource_sample_interval_s": 1.0,
+  "sustained_pressure_s": 300.0,
+  "enable_sustained": false,
+  "hard_physical_stop_available_bytes": 536870912,
+  "accounting_divergence_ratio": 3.0,
+  "core_url": "http://127.0.0.1:3001",
+  "factory_url": "http://127.0.0.1:8420",
+  "spark_url": "http://127.0.0.1:8900",
+  "factory_fixtures": [
+    "circle_2d.png",
+    "circle_extrude.png",
+    "inch_bracket.png",
+    "ja_phi_disk.png",
+    "ja_plate_t10.png"
+  ],
+  "pressure_bands": [
+    0.5,
+    0.6,
+    0.7,
+    0.75,
+    0.8,
+    0.85,
+    0.9,
+    0.93,
+    0.95,
+    0.97
+  ]
+}

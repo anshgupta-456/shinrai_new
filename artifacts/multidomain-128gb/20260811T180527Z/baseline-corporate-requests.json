@@ -1,0 +1,31 @@
+[
+  {
+    "domain": "corporate",
+    "tenant": "corp-stress-001",
+    "product": "corporate",
+    "submitted_at": "2026-08-11T18:05:27.330604+00:00",
+    "accepted_at": "2026-08-11T18:05:27.641190+00:00",
+    "first_status_at": "2026-08-11T18:05:27.641190+00:00",
+    "started_at": null,
+    "terminal_at": "2026-08-11T18:05:27.863115+00:00",
+    "admission": "ACCEPTED",
+    "status": "done",
+    "http_submit": 201,
+    "error": null,
+    "file_id": "file_80883096a21546ab8510",
+    "job_id": null,
+    "retrieval_ids": [
+      "file_7820300d294b4ea79715",
+      "file_8103e253ae2d4078ba17",
+      "file_80883096a21546ab8510"
+    ],
+    "retry_after": null,
+    "upload_ms": 309.58210000244435,
+    "ingest_ms": 309.58210000244435,
+    "query_ms": 221.4252999983728,
+    "queue_delay_ms": 0.0,
+    "time_to_first_status_ms": 309.58210000244435,
+    "time_to_terminal_ms": 531.0074000008171,
+    "factory_outcome": null
+  }
+]

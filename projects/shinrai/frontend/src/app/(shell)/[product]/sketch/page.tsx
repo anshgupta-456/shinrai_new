@@ -92,20 +92,66 @@ function modelWarning(errors: string[] | undefined, previewUnavailable: string):
 
 function factoryUserError(err: unknown, fallback: string, serviceUnavailable: string): string {
     if (err instanceof Error) {
-        if (
-            err.message === "factory_service_unavailable" ||
-            /failed to fetch|load failed|networkerror|network request failed/i.test(err.message)
-        ) {
+        // Only the dedicated poll-exhausted signal means "CAD stack down".
+        // Generic fetch failures often wrap verify/clarify/proxy 502 bodies.
+        if (err.message === "factory_service_unavailable") {
             return serviceUnavailable;
+        }
+        if (/failed to fetch|load failed|networkerror|network request failed/i.test(err.message)) {
+            return fallback;
         }
         return err.message || fallback;
     }
     if (err && typeof err === "object") {
-        const body = err as { error?: unknown; message?: unknown; detail?: unknown };
-        const code = typeof body.error === "string" ? body.error : "";
-        if (code === "factory_failed" || code === "source_preview_failed") return serviceUnavailable;
+        const body = err as {
+            error?: unknown;
+            message?: unknown;
+            detail?: unknown;
+            clarify?: Array<{ message_en?: string; message_ja?: string; code?: string }>;
+            errors?: string[];
+            status?: string;
+        };
+        if (Array.isArray(body.errors) && body.errors.length > 0) {
+            const joined = body.errors.filter(Boolean).join("; ");
+            if (/worker_restarted|unavailable|econnrefused|enotfound/i.test(joined)) {
+                return serviceUnavailable;
+            }
+            return joined || fallback;
+        }
+        if (Array.isArray(body.clarify) && body.clarify.length > 0) {
+            const text = body.clarify
+                .map((c) => c.message_en || c.code || "")
+                .filter(Boolean)
+                .join("; ");
+            if (text) return text;
+        }
         if (typeof body.message === "string" && body.message.trim()) return body.message;
         if (typeof body.detail === "string" && body.detail.trim()) return body.detail;
+        // Job JSON from poll — never call this "Upload failed"; upload already landed.
+        if (body.status === "needs_clarify") {
+            if (Array.isArray(body.clarify) && body.clarify.length > 0) {
+                const text = body.clarify
+                    .map((c) => c.message_en || c.code || "")
+                    .filter(Boolean)
+                    .join("; ");
+                if (text) return text;
+            }
+            return "Needs review";
+        }
+        if (body.status === "failed") {
+            return Array.isArray(body.errors) && body.errors.length
+                ? body.errors.filter(Boolean).join("; ")
+                : fallback;
+        }
+        if (body.status === "ready") {
+            return "";
+        }
+        const code = typeof body.error === "string" ? body.error : "";
+        // Proxy 502s used to always say "service unavailable" even when CAD was up
+        // and verify/clarify rejected the IR — never use the reconnect banner here.
+        if (code === "factory_failed" || code === "source_preview_failed") {
+            return fallback;
+        }
         if (code) return `${fallback}: ${code}`;
     }
     return fallback;
@@ -122,9 +168,13 @@ function isVisionDegraded(job: FactoryJob | null): boolean {
 }
 
 function isClarifyJob(job: FactoryJob | null): boolean {
-    if (!job?.ir) return false;
+    if (!job) return false;
+    // Terminal clarify must win even when IR is thin — otherwise the UI shows
+    // "Failed / Upload failed" for honest needs_clarify geometry reviews.
     if (job.status === "needs_clarify") return true;
-    return hasHardClarifyBlockers(job) || isVisionDegraded(job);
+    if (hasHardClarifyBlockers(job)) return true;
+    if (!job.ir) return false;
+    return isVisionDegraded(job);
 }
 
 function shouldShow3dPreview(job: FactoryJob | null): boolean {
@@ -145,8 +195,24 @@ function verifyNotesFromJob(job: FactoryJob | null, locale: string) {
     }));
 }
 
-function visionFailureNote(job: FactoryJob | null, fallback: string): string | null {
-    if (!job?.ir || typeof job.ir !== "object") return null;
+function clarifyFailureNote(job: FactoryJob | null, locale: string, fallback: string): string | null {
+    if (!job) return null;
+    const blockers = (job.blocking_clarify_codes || []).filter(Boolean);
+    if (blockers.length) {
+        const issues = (job.verify_report?.issues || []).filter((i) => blockers.includes(i.code));
+        if (issues.length) {
+            return issues
+                .map((i) => (locale === "ja" && i.message_ja ? i.message_ja : i.message_en) || i.code)
+                .filter(Boolean)
+                .join("; ");
+        }
+        return blockers.join("; ");
+    }
+    const clarify = (job.clarify || [])
+        .map((c) => (locale === "ja" && c.message_ja ? c.message_ja : c.message_en) || c.code)
+        .filter(Boolean);
+    if (clarify.length) return clarify.join("; ");
+    if (!job.ir || typeof job.ir !== "object") return fallback;
     const meta = (job.ir as Record<string, unknown>).metadata;
     if (!meta || typeof meta !== "object") return null;
     const errors = (meta as Record<string, unknown>).vision_errors;
@@ -348,7 +414,7 @@ export default function FactorySketchPage() {
             setModelNote(previewNote);
 
             if (isClarifyJob(result)) {
-                setError(visionFailureNote(result, messages.factoryVisionFailed));
+                setError(clarifyFailureNote(result, locale, messages.factoryVisionFailed));
                 setShowClarify(true);
                 setScad(result.scad ?? "");
                 setOutputTab("viewport");
@@ -400,6 +466,7 @@ export default function FactorySketchPage() {
             loadStl,
             messages.factoryModelUnavailable,
             messages.factoryPreviewUnavailable,
+            locale,
             messages.factoryVisionFailed,
             opts,
             setMeshUrl,
@@ -450,7 +517,19 @@ export default function FactorySketchPage() {
                 }
                 await applyJobResult(result);
             } catch (err) {
-                setError(factoryUserError(err, messages.factoryUploadFailed, messages.factoryServiceUnavailable));
+                // Upload already created this job — never say "Upload failed" on hydrate.
+                try {
+                    const recovered = await fetchFactoryJob(opts, jobId);
+                    if (["ready", "failed", "needs_clarify"].includes(recovered.status)) {
+                        publishSketchPipelineEnd(recovered, Date.now() - startedRef.t, src);
+                        setPipelineStage(recovered.status);
+                        await applyJobResult(recovered);
+                        return;
+                    }
+                } catch {
+                    /* fall through */
+                }
+                setError(factoryUserError(err, messages.factoryVisionFailed, messages.factoryServiceUnavailable));
             } finally {
                 setBusy(false);
             }
@@ -458,7 +537,7 @@ export default function FactorySketchPage() {
         [
             applyJobResult,
             messages.factoryServiceUnavailable,
-            messages.factoryUploadFailed,
+            messages.factoryVisionFailed,
             opts,
             pipelineCallbacks,
             setSourceUrl,
@@ -510,7 +589,7 @@ export default function FactorySketchPage() {
         async (body: FactoryJob) => {
             setJob(body);
             if (isClarifyJob(body)) {
-                setError(null);
+                setError(clarifyFailureNote(body, locale, messages.factoryVisionFailed));
                 setShowClarify(true);
                 setScad(body.scad ?? "");
                 setOutputTab("viewport");
@@ -539,6 +618,7 @@ export default function FactorySketchPage() {
             locale,
             messages.factoryServiceUnavailable,
             messages.factoryUploadFailed,
+            messages.factoryVisionFailed,
             setMeshUrl,
             setStlDataFromBuffer,
         ],
@@ -569,7 +649,15 @@ export default function FactorySketchPage() {
             setSourcePagesTruncated(false);
             setBusy(true);
             const startedRef = { t: Date.now() };
+            let acceptedJobId: string | null = null;
             const pipelineCb = pipelineCallbacks(file.name, startedRef);
+            const trackedCb: FactoryJobPollCallbacks = {
+                onAccepted: (j) => {
+                    acceptedJobId = j.id;
+                    pipelineCb.onAccepted?.(j);
+                },
+                onProgress: pipelineCb.onProgress,
+            };
             publishSketchPipelineStart("…", file.name);
             setPipelineStage("accepted");
             try {
@@ -586,16 +674,23 @@ export default function FactorySketchPage() {
                 } else {
                     setSourceUrl(URL.createObjectURL(file));
                 }
-                const result = await createFactoryJob(opts, file, pipelineCb);
+                const result = await createFactoryJob(opts, file, trackedCb);
                 publishSketchPipelineEnd(result, Date.now() - startedRef.t, file.name);
                 setPipelineStage(result.status);
-                await applyJobResult(result);
+                if (result.status === "failed" && !isClarifyJob(result)) {
+                    await handleJobError(result);
+                } else {
+                    await applyJobResult(result);
+                }
             } catch (err) {
                 if (err && typeof err === "object" && "id" in err) {
                     const body = err as FactoryJob;
                     publishSketchPipelineEnd(body, Date.now() - startedRef.t, file.name);
                     setPipelineStage(body.status);
                     await handleJobError(body);
+                } else if (acceptedJobId) {
+                    // Upload already accepted — poll flakes must not say "Upload failed".
+                    await hydrateJob(acceptedJobId, { sourceName: file.name });
                 } else {
                     publishSketchPipelineEnd(
                         {
@@ -616,8 +711,10 @@ export default function FactorySketchPage() {
         [
             applyJobResult,
             handleJobError,
+            hydrateJob,
             messages.factoryServiceUnavailable,
             messages.factoryUploadFailed,
+            messages.factoryVisionFailed,
             opts,
             pipelineCallbacks,
             resetOutput,
@@ -1106,8 +1203,10 @@ export default function FactorySketchPage() {
             holeDiameter: messages.factoryClarifyHoleDiameter,
             holeCenter: messages.factoryClarifyHoleCenter,
             modePlate: messages.factoryClarifyModePlate,
+            modeDisk: messages.factoryClarifyModeDisk,
             modeRevolve: messages.factoryClarifyModeRevolve,
             modeExtrude: messages.factoryClarifyModeExtrude,
+            diameter: messages.factoryClarifyDiameter,
             profileId: messages.factoryClarifyProfileId,
             revolveAngle: messages.factoryClarifyRevolveAngle,
             polygonPoints: messages.factoryClarifyPolygonPoints,
@@ -1300,9 +1399,14 @@ export default function FactorySketchPage() {
                 </div>
             </div>
 
-            {(error && !isClarifyJob(job)) || (modelNote && !error) ? (
+            {(error && isClarifyJob(job)) || (error && !isClarifyJob(job)) || (modelNote && !error) ? (
                 <div className="mb-3">
-                    {error && !isClarifyJob(job) && <p className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700">{error}</p>}
+                    {error && isClarifyJob(job) && (
+                        <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">{error}</p>
+                    )}
+                    {error && !isClarifyJob(job) && (
+                        <p className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700">{error}</p>
+                    )}
                     {modelNote && !error && <p className="rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-2 text-xs text-indigo-700">{modelNote}</p>}
                 </div>
             ) : null}

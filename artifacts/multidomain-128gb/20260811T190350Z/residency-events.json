@@ -1,0 +1,90 @@
+[
+  {
+    "timestamp": "2026-08-11T19:09:50.015602+00:00",
+    "model": "factory-vlm",
+    "before_state": "absent",
+    "during_state": "ready",
+    "ready": true,
+    "inflight": 0
+  },
+  {
+    "timestamp": "2026-08-11T19:21:36.179101+00:00",
+    "model": "factory-vlm",
+    "before_state": "ready",
+    "during_state": "absent",
+    "ready": false,
+    "inflight": 0
+  },
+  {
+    "timestamp": "2026-08-11T19:25:35.311911+00:00",
+    "model": "factory-vlm",
+    "before_state": "absent",
+    "during_state": "ready",
+    "ready": true,
+    "inflight": 0
+  },
+  {
+    "timestamp": "2026-08-11T19:25:41.190666+00:00",
+    "model": "factory-vlm",
+    "before_state": "ready",
+    "during_state": "absent",
+    "ready": false,
+    "inflight": 0
+  },
+  {
+    "timestamp": "2026-08-11T19:25:42.279598+00:00",
+    "model": "factory-vlm",
+    "before_state": "absent",
+    "during_state": "ready",
+    "ready": true,
+    "inflight": 0
+  },
+  {
+    "timestamp": "2026-08-11T19:36:32.780739+00:00",
+    "model": "factory-vlm",
+    "before_state": "ready",
+    "during_state": "absent",
+    "ready": false,
+    "inflight": 0
+  },
+  {
+    "timestamp": "2026-08-11T19:36:33.765328+00:00",
+    "model": "factory-vlm",
+    "before_state": "absent",
+    "during_state": "ready",
+    "ready": true,
+    "inflight": 0
+  },
+  {
+    "timestamp": "2026-08-11T19:36:35.478800+00:00",
+    "model": "factory-vlm",
+    "before_state": "ready",
+    "during_state": "absent",
+    "ready": false,
+    "inflight": 0
+  },
+  {
+    "timestamp": "2026-08-11T19:36:55.638514+00:00",
+    "model": "factory-vlm",
+    "before_state": "absent",
+    "during_state": "ready",
+    "ready": true,
+    "inflight": 0
+  },
+  {
+    "timestamp": "2026-08-11T19:37:06.408718+00:00",
+    "model": "factory-vlm",
+    "before_state": "ready",
+    "during_state": "absent",
+    "ready": false,
+    "inflight": 0
+  },
+  {
+    "timestamp": "2026-08-11T19:37:08.370353+00:00",
+    "model": "factory-vlm",
+    "before_state": "absent",
+    "during_state": "ready",
+    "ready": true,
+    "inflight": 0
+  }
+]

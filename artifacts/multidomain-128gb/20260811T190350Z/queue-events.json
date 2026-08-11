@@ -1,0 +1,29 @@
+[
+  {
+    "timestamp": "2026-08-11T19:10:09.122749+00:00",
+    "total_depth": 1,
+    "depths": {
+      "interactive": 1,
+      "bulk": 0,
+      "maintenance": 0
+    }
+  },
+  {
+    "timestamp": "2026-08-11T19:20:13.066194+00:00",
+    "total_depth": 1,
+    "depths": {
+      "interactive": 0,
+      "bulk": 1,
+      "maintenance": 0
+    }
+  },
+  {
+    "timestamp": "2026-08-11T19:32:41.567478+00:00",
+    "total_depth": 1,
+    "depths": {
+      "interactive": 0,
+      "bulk": 1,
+      "maintenance": 0
+    }
+  }
+]
