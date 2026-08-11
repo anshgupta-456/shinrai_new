@@ -12,6 +12,12 @@ router = APIRouter(tags=["status"])
 async def v1_status(request: Request) -> JSONResponse:
     """Operator status: alive/ready, aliases, residency, ledger budget, queues."""
     deps = request.app.state.deps
+    refresher = getattr(deps, "status_refresh", None)
+    if refresher is not None:
+        try:
+            await refresher()
+        except Exception:  # noqa: BLE001 — status must not raise
+            pass
     builder = deps.status_builder
     if builder is None:
         return JSONResponse(

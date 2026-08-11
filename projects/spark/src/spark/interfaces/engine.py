@@ -191,6 +191,8 @@ class FrameKind(StrEnum):
     COMMIT = "commit"
     RELEASE = "release"
     RENEW = "renew"
+    SNAPSHOT = "snapshot"
+    """Observability-only ledger view. Never an admission input."""
 
     DESCRIBE = "describe"
     LOAD = "load"

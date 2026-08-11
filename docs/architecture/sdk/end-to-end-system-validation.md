@@ -130,7 +130,7 @@ Developer Runtime: BE `test:workspace` (**UNIT-PROVEN**).
 | GPU | four residents READY | genius/embed/rerank/factory-vlm | LIVE-PROVEN |
 | R1 | C1 `resources{}` on live status | present; CONFIGURED + UNAVAILABLE tags | **DEPLOYMENT-VERIFIED** |
 | R2 | inflight during cancel | 1 → 0; no FAILED | **LIVE-PROVEN** |
-| R3 | SPARK-LEDGER kv_* on remote status | null / UNAVAILABLE | ENGINE-LIMITED |
+| R3 | SPARK-LEDGER kv_* on remote status | SNAPSHOT IPC → ledger gauges | **UNIT-PROVEN** (deploy for LIVE) |
 
 ---
 
@@ -154,7 +154,7 @@ Developer Runtime: BE `test:workspace` (**UNIT-PROVEN**).
 | factory-vlm READY | after factory-vlm bringup | LIVE-PROVEN |
 | Live `resources{}` | deployed after C1 sync+restart | **DEPLOYMENT-VERIFIED** |
 | Configured capacity | managed 144GB, reserve 6GB | CONFIGURED |
-| Ledger kv/weights on control plane | UNAVAILABLE (RemoteBudgetClient) | ENGINE-LIMITED |
+| Ledger kv/weights on control plane | SNAPSHOT frame + `RemoteBudgetClient.refresh_snapshot` | **UNIT-PROVEN** |
 | Per-model weights / inflight / leases | `models[]` | LIVE-PROVEN |
 | Cancel CLIENT_GONE | inflight 1→0 | **LIVE-PROVEN** |
 | Destructive eviction | not run | NOT-PROVEN (policy) |
@@ -194,7 +194,7 @@ No architecture redesign. No Product WS. No auth weaken.
 
 ## 19. Remaining limitations
 
-1. **Remote SPARK-LEDGER gauges** — control-plane status cannot sync-snapshot engine budget; returns **UNAVAILABLE** (correct). Inflight/weights via residency views still live.
+1. **Remote SPARK-LEDGER gauges** — **UNIT-PROVEN** via `FrameKind.SNAPSHOT` + `RemoteBudgetClient.refresh_snapshot` on `/v1/status`; live H200 proof is a deploy gate (still honest UNAVAILABLE if engine unreachable).
 2. **Calendar OAuth** — CREDENTIAL-BLOCKED (explicitly non-blocking for this GO).
 3. **Engine-kill recovery** — intentionally not live-tested.
 4. Genius OpenAI empty content — ENGINE-LIMITED.
@@ -229,7 +229,7 @@ No architecture redesign. No Product WS. No auth weaken.
 - [x] C1 `resources{}` deployed
 - [x] Meeting timeline/actions
 - [x] No Product WS / WR redesign / Plugin Runtime / Marketplace
-- [ ] Control-plane SPARK-LEDGER kv_* — ENGINE-LIMITED (honest)
+- [x] Control-plane SPARK-LEDGER kv_* — UNIT-PROVEN (SNAPSHOT IPC; deploy for LIVE)
 - [ ] Calendar OAuth — CREDENTIAL-BLOCKED (non-blocking)
 
 **STOP.** See `local-h200-final-acceptance.md` for Factory VLM wiring evidence.

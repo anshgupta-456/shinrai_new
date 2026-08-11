@@ -16,7 +16,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Final
+from typing import Any, Final
 
 from spark.common.units import Bytes, Millis, Nanos
 from spark.interfaces.memory import PoolId
@@ -74,6 +74,59 @@ class MemorySnapshot:
         """Against allocatable, not total. Measuring against total would report 90 % as
         comfortable when the remaining 10 % is the reserve that is never handed out."""
         return int(self.outstanding) / int(self.allocatable) if self.allocatable else 0.0
+
+    def to_wire(self) -> dict[str, Any]:
+        """JSON-safe ledger view for the engine↔gateway SNAPSHOT frame.
+
+        Observability only — never feed this into an allocator.
+        """
+        return {
+            "total": int(self.total),
+            "reserve": int(self.reserve),
+            "allocatable": int(self.allocatable),
+            "outstanding": int(self.outstanding),
+            "leases": int(self.leases),
+            "tenants": int(self.tenants),
+            "oldest_lease_age_ms": int(self.oldest_lease_age),
+            "captured_at_ns": int(self.captured_at_ns),
+            "pools": {
+                (name.value if hasattr(name, "value") else str(name)): {
+                    "ceiling": int(usage.ceiling),
+                    "outstanding": int(usage.outstanding),
+                    "leases": int(usage.leases),
+                }
+                for name, usage in self.pools.items()
+            },
+        }
+
+    @classmethod
+    def from_wire(cls, payload: Mapping[str, Any]) -> MemorySnapshot:
+        """Rebuild a snapshot from a SNAPSHOT frame payload. Fail closed on bad shape."""
+        raw_pools = payload.get("pools")
+        if not isinstance(raw_pools, Mapping):
+            raise ValueError("snapshot wire payload missing pools")
+        pools: dict[PoolId, PoolUsage] = {}
+        for key, raw in raw_pools.items():
+            if not isinstance(raw, Mapping):
+                raise ValueError(f"snapshot pool {key!r} is not an object")
+            pool = PoolId(str(key))
+            pools[pool] = PoolUsage(
+                pool=pool,
+                ceiling=Bytes(int(raw["ceiling"])),
+                outstanding=Bytes(int(raw["outstanding"])),
+                leases=int(raw["leases"]),
+            )
+        return cls(
+            total=Bytes(int(payload["total"])),
+            reserve=Bytes(int(payload["reserve"])),
+            allocatable=Bytes(int(payload["allocatable"])),
+            outstanding=Bytes(int(payload["outstanding"])),
+            pools=pools,
+            leases=int(payload["leases"]),
+            tenants=int(payload["tenants"]),
+            oldest_lease_age=Millis(int(payload["oldest_lease_age_ms"])),
+            captured_at_ns=Nanos(int(payload["captured_at_ns"])),
+        )
 
 
 def publish(snapshot: MemorySnapshot, metrics: MetricsSink) -> None:

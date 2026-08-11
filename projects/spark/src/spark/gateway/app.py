@@ -5,7 +5,7 @@ Assembles middlewares, routing, and binds the SparkDependencies object to the st
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any
 
@@ -50,6 +50,8 @@ class SparkDependencies:
     max_body_bytes: int
     max_inflight: int
     request_timeout_ms: int
+    status_refresh: Callable[[], Awaitable[Any]] | None = None
+    """Optional pre-status hook (e.g. remote ledger SNAPSHOT refresh)."""
 
 
 def create_app(deps: SparkDependencies) -> FastAPI:
