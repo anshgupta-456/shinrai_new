@@ -177,9 +177,22 @@ function isClarifyJob(job: FactoryJob | null): boolean {
     return isVisionDegraded(job);
 }
 
+function irHasDrawableGeometry(job: FactoryJob | null): boolean {
+    if (!job?.ir || typeof job.ir !== "object") return false;
+    const ir = job.ir as Record<string, unknown>;
+    const ents = Array.isArray(ir.entities) ? ir.entities : [];
+    const ops = Array.isArray(ir.ops) ? ir.ops : [];
+    const feats = Array.isArray(ir.features) ? ir.features : [];
+    const holes = feats.filter((f) => f && typeof f === "object" && (f as { kind?: string }).kind === "hole");
+    const meta = ir.metadata && typeof ir.metadata === "object" ? (ir.metadata as Record<string, unknown>) : {};
+    return Boolean(ents.length && ops.length) || Boolean(meta.ocr_bolt_repair && holes.length >= 2);
+}
+
 function shouldShow3dPreview(job: FactoryJob | null): boolean {
     if (!job) return false;
     if (job.status === "ready") return true;
+    // Degraded vision used to hide 3D even after OCR bolt repair landed geometry.
+    if (isClarifyJob(job) && !hasHardClarifyBlockers(job) && irHasDrawableGeometry(job)) return true;
     if (isClarifyJob(job) && !hasHardClarifyBlockers(job) && !isVisionDegraded(job)) return true;
     return false;
 }
@@ -219,7 +232,20 @@ function clarifyFailureNote(job: FactoryJob | null, locale: string, fallback: st
     if (Array.isArray(errors) && errors.some((e) => String(e).trim())) {
         return errors.map(String).join("; ");
     }
-    if ((meta as Record<string, unknown>).vision_degraded) return fallback;
+    // vision_degraded + real bolt/disk geometry ≠ "OCR could not infer geometry"
+    if ((meta as Record<string, unknown>).vision_degraded) {
+        if (meta.ocr_bolt_repair || irHasDrawableGeometry(job)) {
+            return locale === "ja"
+                ? "ビジョン確信度が低めです — 外径・板厚・穴位置を確認してから Generate してください。"
+                : "Vision confidence is low — confirm OD, thickness, and hole layout, then Generate.";
+        }
+        return fallback;
+    }
+    if (job.status === "needs_clarify") {
+        return locale === "ja"
+            ? "確認が必要です — Review で寸法を確認して Generate してください。"
+            : "Needs review — confirm dimensions in Review, then Generate.";
+    }
     return null;
 }
 

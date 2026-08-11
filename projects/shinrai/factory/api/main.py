@@ -995,6 +995,9 @@ def _apply_extraction_result(job: JobRecord, result: Any) -> None:
                 md0.update(bolt_meta0)
                 md0["cv_applied"] = True
                 md0["cv_role"] = "ocr_pcd_bolts"
+                # Bolts from OCR/P.C.D means geometry was inferred — don't keep the
+                # FE on the "OCR could not infer geometry" degraded banner.
+                md0.pop("vision_degraded", None)
                 ir_dict["metadata"] = md0
         except Exception:  # noqa: BLE001 — fail-soft; keep extracted IR
             pass
