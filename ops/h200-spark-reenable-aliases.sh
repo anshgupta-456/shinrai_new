@@ -1,5 +1,8 @@
 #!/usr/bin/env bash
 # Re-enable B1 aliases on a running H200 Spark gateway: embed + rerank + genius.
+# Manual escape hatch. When SPARK_MODELS__RELOAD_ON_ENGINE_RECOVER is ON (default),
+# ModelManager.recover_residents() reloads previously READY digests after a supervised
+# engine restart — this script remains for operator recover / cold boot / flag-off cases.
 # Does NOT enable e4b/warm12 (superseded multi-LLM — needs new OAD).
 set -euo pipefail
 SPARK_ROOT="${SPARK_ROOT:-$HOME/ansh/shinrai/shinrai_new/projects/spark}"

@@ -58,7 +58,15 @@
     },
     "vision": {
       "primary": "genius mmproj when projector path is wired",
-      "factory_worker": "optional separate VLM — not B1 co-resident LLM",
+      "factory_worker": {
+        "alias": "factory-vlm",
+        "manifest": "qwen35-9b-vision",
+        "kind": "auxiliary",
+        "tier": "warm",
+        "idle_timeout_s": 600,
+        "engine_served_name": "qwen35-9b-vision",
+        "notes": "Factory sketch VLM — Spark-bound; does not raise max_llm_residents; co-resident with B1 when weights pool allows"
+      },
       "mcp": "spark-vision"
     },
     "remote_mcp": [

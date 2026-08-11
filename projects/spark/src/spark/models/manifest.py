@@ -263,6 +263,25 @@ class Runtime(_Section):
     because the runtime does not consume it; the desktop client does, and a manifest
     used only server-side has no reason to carry one."""
 
+    mmproj: str | None = Field(default=None, min_length=1, max_length=256)
+    """Relative filename of the multimodal projector under the plugin directory.
+
+    Optional. When set, the loader resolves it beside ``weights.gguf`` and the llamacpp
+    argv receives ``--mmproj``. Closing the vision gap for Factory VLM / genius without
+    putting a projector path in Python.
+    """
+
+    served_name: str | None = Field(default=None, min_length=1, max_length=128)
+    """OpenAI-compatible ``--alias`` / served model id for clients that speak model names.
+
+    Optional. The Spark residency alias (admin flip) may differ from the engine-facing
+    served id that product HTTP clients already send — this field is the engine-facing id.
+    """
+
+    disable_thinking: bool = False
+    """When true, llamacpp argv pins ``--reasoning-budget 0`` and chat-template kwargs that
+    keep thinking off (Factory VLM correctness — empty content otherwise)."""
+
     _dedupe = field_validator("arch", "compute")(_unique)
 
     @field_validator("min_abi")
@@ -408,6 +427,20 @@ class Policy(_Section):
     rather than a second LLM admitted onto a device sized for one. That is fail-closed in the
     sense AP-3 means it, and it preserves the behaviour of every manifest written before this
     field existed."""
+
+    eviction_priority: NonNegative = 100
+    """Pressure-eviction order among eligible WARM/COLD residents. Lower values leave first.
+    PINNED and ``minimum_residency`` ignore this. Soft default — do not hard-code aggressive
+    values in manifests without measured idle evidence."""
+
+    load_priority: NonNegative = 100
+    """Soft preference for cold-promotion order under contention (observability / future
+    fairness). Admission still uses the existing budget + residency slot rules."""
+
+    minimum_residency: bool = False
+    """When true, refuse automatic idle and pressure eviction even if the tier is WARM/COLD.
+    Distinct from PINNED: operator may still disable. Use sparingly — it shrinks the
+    reclaimable dynamic budget."""
 
     forbidden_flags: tuple[str, ...] = ()
     """Enforced at load. ``--swa-full`` on an iSWA model silently promotes every local layer

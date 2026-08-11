@@ -1314,6 +1314,12 @@ def health() -> dict[str, Any]:
         "mesh_enabled": FACTORY_MESH_ENABLED,
         "mesh_url": MESH_URL or "",
         "genius_url": GENIUS_URL,
+        "qwen9b_vl_url": os.environ.get("FACTORY_QWEN9B_VL_URL", "") or "",
+        "qwen9b_vl_model": os.environ.get("FACTORY_QWEN9B_VL_MODEL", "") or "",
+        "vision_backend": os.environ.get("FACTORY_VISION_BACKEND", "") or "",
+        "spark_url": os.environ.get("FACTORY_SPARK_URL")
+        or os.environ.get("SHINRAI_SPARK_URL")
+        or "",
         "compile_url": COMPILE_URL,
         "compile_enabled": COMPILE_ENABLED,
         "samples_available": samples["sample_count"],

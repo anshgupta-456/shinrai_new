@@ -129,23 +129,33 @@ case "$MODE" in
     export FACTORY_CONDUCTOR_URL="$(rewrite_docker_host "${FACTORY_CONDUCTOR_URL:-$SHINRAI_BE_GENIUS_URL}")"
     export FACTORY_INGEST_URL="$(rewrite_docker_host "${FACTORY_INGEST_URL:-http://host.docker.internal:8209}")"
     export SHINRAI_UNLIMITED_OCR_URL="$(rewrite_docker_host "${SHINRAI_UNLIMITED_OCR_URL:-http://host.docker.internal:9010}")"
-    # M1: keep Qwen/FastLane collapsed unless explicitly enabled (M3)
-    if [[ "${SHINRAI_CUTOVER_ENABLE_QWEN:-0}" != "1" ]]; then
-      export FACTORY_QWEN9B_VL_URL=""
-      export FACTORY_QWEN9B_DOC_URL=""
-      export SHINRAI_QWEN9B_DOC_URL=""
-      export FACTORY_VISION_BACKEND="${FACTORY_VISION_BACKEND:-gemma}"
-      export FACTORY_WORKER_DEFAULT="${FACTORY_WORKER_DEFAULT:-gemma}"
-    else
+    # Spark factory-vlm (H200 :8083 via tunnel) — default ON for laptop+H200 topology.
+    # Legacy :8009 warm path only when SHINRAI_CUTOVER_LEGACY_QWEN8009=1.
+    export SHINRAI_SPARK_URL="$(rewrite_docker_host "${SHINRAI_SPARK_URL:-http://host.docker.internal:8900}")"
+    export FACTORY_SPARK_URL="$(rewrite_docker_host "${FACTORY_SPARK_URL:-$SHINRAI_SPARK_URL}")"
+    if [[ "${SHINRAI_CUTOVER_LEGACY_QWEN8009:-0}" == "1" ]]; then
       export FACTORY_QWEN9B_VL_URL="$(rewrite_docker_host "${FACTORY_QWEN9B_VL_URL:-http://host.docker.internal:8009/v1}")"
-      export FACTORY_QWEN9B_DOC_URL="$(rewrite_docker_host "${FACTORY_QWEN9B_DOC_URL:-http://host.docker.internal:8009/v1}")"
-      export SHINRAI_QWEN9B_DOC_URL="$(rewrite_docker_host "${SHINRAI_QWEN9B_DOC_URL:-http://host.docker.internal:8009/v1}")"
+      export FACTORY_QWEN_AUTO_WARM="${FACTORY_QWEN_AUTO_WARM:-1}"
+      log "LEGACY Qwen :8009 VL=${FACTORY_QWEN9B_VL_URL}"
+    else
+      export FACTORY_QWEN9B_VL_URL="$(rewrite_docker_host "${FACTORY_QWEN9B_VL_URL:-http://host.docker.internal:8083/v1}")"
+      export FACTORY_QWEN9B_DOC_URL="$(rewrite_docker_host "${FACTORY_QWEN9B_DOC_URL:-}")"
+      export FACTORY_QWEN_AUTO_WARM="${FACTORY_QWEN_AUTO_WARM:-0}"
       export FACTORY_VISION_BACKEND="${FACTORY_VISION_BACKEND:-qwen9b}"
       export FACTORY_WORKER_DEFAULT="${FACTORY_WORKER_DEFAULT:-qwen9b}"
-      log "M3 Qwen optional-on VL=${FACTORY_QWEN9B_VL_URL}"
+      export FACTORY_VLM_NO_GENIUS_FALLBACK="${FACTORY_VLM_NO_GENIUS_FALLBACK:-1}"
+      export FACTORY_QWEN9B_VL_MODEL="${FACTORY_QWEN9B_VL_MODEL:-qwen35-9b-vision}"
+      log "Spark factory-vlm VL=${FACTORY_QWEN9B_VL_URL} SPARK=${FACTORY_SPARK_URL}"
+    fi
+    # Collapse gemma-default branch when Qwen was previously forced empty by M1.
+    if [[ "${SHINRAI_CUTOVER_ENABLE_QWEN:-1}" == "0" ]]; then
+      export FACTORY_QWEN9B_VL_URL=""
+      export FACTORY_VISION_BACKEND="${FACTORY_VISION_BACKEND:-gemma}"
+      export FACTORY_WORKER_DEFAULT="${FACTORY_WORKER_DEFAULT:-gemma}"
+      log "Qwen forced off (SHINRAI_CUTOVER_ENABLE_QWEN=0)"
     fi
     log "FACTORY LLM → ${SHINRAI_BE_GENIUS_URL}"
-    log "VISION_BACKEND=${FACTORY_VISION_BACKEND:-gemma}"
+    log "VISION_BACKEND=${FACTORY_VISION_BACKEND:-qwen9b}"
     log "building + starting factory-render factory-compile factory"
     "${COMPOSE[@]}" up -d --build factory-render factory-compile factory
     log "waiting for health..."

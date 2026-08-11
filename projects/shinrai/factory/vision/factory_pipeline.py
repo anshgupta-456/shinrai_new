@@ -825,7 +825,15 @@ async def run_factory_fugu_pipeline(
             )
         else:
             vision_result = await extract_sketch_ir(vision_input, backend=extract_backend)
-        if not factory_eud_enabled() and not vision_result.ok and extract_backend in _EVAL_VLM_BACKENDS:
+        # H200 factory-vlm path must never silently fall back to Genius/Gemma.
+        from factory_vlm_spark import no_genius_fallback
+
+        allow_gemma_fallback = (
+            extract_backend in _EVAL_VLM_BACKENDS
+            and not no_genius_fallback()
+            and extract_backend not in ("qwen9b", "qwen35", "qwen3.5", "qwen-9b")
+        )
+        if not factory_eud_enabled() and not vision_result.ok and allow_gemma_fallback:
             st.note(
                 f"Backend '{extract_backend}' returned no usable IR; retrying on gemma.",
                 ja=f"バックエンド「{extract_backend}」が有効なIRを返さなかったため gemma で再試行しました。",
@@ -835,6 +843,17 @@ async def run_factory_fugu_pipeline(
             if gemma_retry.ok or gemma_retry.ir is not None:
                 vision_result = gemma_retry
                 extract_backend = "gemma"
+        elif (
+            not factory_eud_enabled()
+            and not vision_result.ok
+            and extract_backend in ("qwen9b", "qwen35", "qwen3.5", "qwen-9b")
+            and no_genius_fallback()
+        ):
+            st.note(
+                "factory-vlm / Qwen failed — Genius fallback disabled (FACTORY_VLM_NO_GENIUS_FALLBACK).",
+                ja="factory-vlm / Qwen が失敗。Genius フォールバックは無効です。",
+                kind="policy",
+            )
 
         st.set_model(backend=extract_backend, prompt_version=lane)
         vres_ir = vision_result.ir.model_dump() if vision_result.ir is not None else {}

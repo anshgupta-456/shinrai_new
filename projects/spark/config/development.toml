@@ -27,7 +27,8 @@ require_coredumps_disabled = false
 [observability]
 log_level = "debug"
 log_format = "console"
-metrics_enabled = false
+# B2: H200 bring-up uses SPARK_ENV=development — Prometheus scrape must work there.
+metrics_enabled = true
 
 [security]
 # `fake` rather than `token`, so that no credential-shaped file has to be committed
