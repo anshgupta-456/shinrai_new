@@ -127,9 +127,24 @@ function factoryUserError(err: unknown, fallback: string, serviceUnavailable: st
         }
         if (typeof body.message === "string" && body.message.trim()) return body.message;
         if (typeof body.detail === "string" && body.detail.trim()) return body.detail;
-        // Job JSON thrown from waitForFactoryJob — show clarify/status, not reconnect.
-        if (body.status === "failed" || body.status === "needs_clarify") {
-            return fallback;
+        // Job JSON from poll — never call this "Upload failed"; upload already landed.
+        if (body.status === "needs_clarify") {
+            if (Array.isArray(body.clarify) && body.clarify.length > 0) {
+                const text = body.clarify
+                    .map((c) => c.message_en || c.code || "")
+                    .filter(Boolean)
+                    .join("; ");
+                if (text) return text;
+            }
+            return "Needs review";
+        }
+        if (body.status === "failed") {
+            return Array.isArray(body.errors) && body.errors.length
+                ? body.errors.filter(Boolean).join("; ")
+                : fallback;
+        }
+        if (body.status === "ready") {
+            return "";
         }
         const code = typeof body.error === "string" ? body.error : "";
         // Proxy 502s used to always say "service unavailable" even when CAD was up
@@ -502,7 +517,19 @@ export default function FactorySketchPage() {
                 }
                 await applyJobResult(result);
             } catch (err) {
-                setError(factoryUserError(err, messages.factoryUploadFailed, messages.factoryServiceUnavailable));
+                // Upload already created this job — never say "Upload failed" on hydrate.
+                try {
+                    const recovered = await fetchFactoryJob(opts, jobId);
+                    if (["ready", "failed", "needs_clarify"].includes(recovered.status)) {
+                        publishSketchPipelineEnd(recovered, Date.now() - startedRef.t, src);
+                        setPipelineStage(recovered.status);
+                        await applyJobResult(recovered);
+                        return;
+                    }
+                } catch {
+                    /* fall through */
+                }
+                setError(factoryUserError(err, messages.factoryVisionFailed, messages.factoryServiceUnavailable));
             } finally {
                 setBusy(false);
             }
@@ -510,7 +537,7 @@ export default function FactorySketchPage() {
         [
             applyJobResult,
             messages.factoryServiceUnavailable,
-            messages.factoryUploadFailed,
+            messages.factoryVisionFailed,
             opts,
             pipelineCallbacks,
             setSourceUrl,
@@ -650,7 +677,11 @@ export default function FactorySketchPage() {
                 const result = await createFactoryJob(opts, file, trackedCb);
                 publishSketchPipelineEnd(result, Date.now() - startedRef.t, file.name);
                 setPipelineStage(result.status);
-                await applyJobResult(result);
+                if (result.status === "failed" && !isClarifyJob(result)) {
+                    await handleJobError(result);
+                } else {
+                    await applyJobResult(result);
+                }
             } catch (err) {
                 if (err && typeof err === "object" && "id" in err) {
                     const body = err as FactoryJob;
@@ -659,12 +690,7 @@ export default function FactorySketchPage() {
                     await handleJobError(body);
                 } else if (acceptedJobId) {
                     // Upload already accepted — poll flakes must not say "Upload failed".
-                    try {
-                        await hydrateJob(acceptedJobId, { sourceName: file.name });
-                    } catch {
-                        setError(factoryUserError(err, messages.factoryVisionFailed, messages.factoryServiceUnavailable));
-                        setPipelineStage("failed");
-                    }
+                    await hydrateJob(acceptedJobId, { sourceName: file.name });
                 } else {
                     publishSketchPipelineEnd(
                         {

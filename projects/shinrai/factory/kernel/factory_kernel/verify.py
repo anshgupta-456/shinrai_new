@@ -382,6 +382,11 @@ def verify_sketch_ir(
     tol_rows = build_tolerance_report(working)
     # Conflicting OCR labels on the same target (φ100 vs φ90 → outer) are review
     # noise once one value is bound onto geometry — keep only the closest match.
+    matched_targets = {
+        str(r.get("target") or "").lower()
+        for r in tol_rows
+        if r.get("ok") and str(r.get("target") or "").strip()
+    }
     best_by_target: dict[str, dict] = {}
     for row in tol_rows:
         if row.get("ok"):
@@ -402,8 +407,13 @@ def verify_sketch_ir(
         str(r.get("id"))
         for r in tol_rows
         if (not r.get("ok"))
-        and str(r.get("target") or "").lower() in best_by_target
-        and str(r.get("id")) not in keep_ids
+        and (
+            str(r.get("target") or "").lower() in matched_targets
+            or (
+                str(r.get("target") or "").lower() in best_by_target
+                and str(r.get("id")) not in keep_ids
+            )
+        )
     }
 
     def _hard_dim_row(row: dict) -> bool:
@@ -429,9 +439,25 @@ def verify_sketch_ir(
     bad_tol = [r for r in tol_rows if _hard_dim_row(r)]
     if bad_tol:
         # Formed profiles can carry dimensions from several orthographic views.
-        # Keep this advisory only when an actual formed profile exists; operator
-        # confirmation alone must never downgrade a geometry mismatch.
-        dim_sev = "warn" if (_ir_has_sheet_bend(working) or _ir_has_formed_profile(working)) else hard
+        # Disk/flange OCR also often double-labels OD/ID (φ100 + φ90 → outer);
+        # once bolt repair / CV topology landed, keep this advisory only.
+        meta = working.metadata if isinstance(working.metadata, dict) else {}
+        # Prefer the repair stamps over family inference — JA OCR often leaves
+        # family=unknown while still placing a full PCD bolt set.
+        disk_ocr_noise = bool(
+            meta.get("ocr_bolt_repair")
+            or meta.get("cv_role") == "ocr_pcd_bolts"
+            or family in ("disk", "flange")
+        )
+        dim_sev = (
+            "warn"
+            if (
+                _ir_has_sheet_bend(working)
+                or _ir_has_formed_profile(working)
+                or disk_ocr_noise
+            )
+            else hard
+        )
         issues.append(
             VerifyIssue(
                 code="dimension_mismatch",
