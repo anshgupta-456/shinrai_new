@@ -58,3 +58,6 @@ ai-test-data-*.zip
 *-20260720T063555Z-1-001.zip
 # labeling kit: stubs+protocol are tracked; raw customer page scans are not
 projects/shinrai/factory/eval/corpus/customer-golden/images/
+
+# Model signature artifacts
+*.minisig
