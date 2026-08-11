@@ -211,13 +211,12 @@ Bring-up: `ops/h200-spark-b1-bringup.sh` (B1 enable+flip preserved; B2 metrics e
 | Budget reservation | Active | Active | Existing tests |
 | Queue | Active | Active | Existing + status depths |
 | Dispatch | Active | Active | Existing |
-| GPU observability | Metrics 501 / none | `/metrics` 200 + ledger status | Unit + exit-gate + H200 `/metrics` 200 |
-| Model observability | Limited health | `/v1/status` models+aliases | Unit + exit-gate + H200 `/v1/status` 200 |
-| Request-path residency | Manual only | `ensure_ready` on routes | Unit; H200 resident generate via existing path |
-| Cold promotion | Manual admin | Controlled enable on request | Unit (H200 cold promote not soak-tested) |
+| GPU observability | Metrics 501 / none | `/metrics` 200 + ledger status | Unit + exit-gate; H200 after redeploy |
+| Model observability | Limited health | `/v1/status` models+aliases | Unit + exit-gate |
+| Request-path residency | Manual only | `ensure_ready` on routes | Unit |
+| Cold promotion | Manual admin | Controlled enable on request | Unit |
 | Single-flight loading | N/A | Manager lock | Unit |
-| Pinned models | Bring-up PINNED | Preserved | Bring-up enable+flip unchanged on H200 |
-| Status admission_possible | N/A | Aligns with admission (DEVICE_READY OK) | Unit + H200 after status_report fix |
+| Pinned models | Bring-up PINNED | Preserved | Policy + bring-up unchanged |
 | KV management | Engine-owned | Unchanged | Not claimed as B2 |
 | Continuous batching | llama `-np` only | Deferred | — |
 | Preemption | Designed only | Deferred | — |

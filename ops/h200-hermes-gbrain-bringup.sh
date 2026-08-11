@@ -27,7 +27,7 @@ if [[ -z "${SHINRAI_SPARK_TOKEN:-}" && -f "$HOME/.shinrai/spark-dev-tokens.txt" 
   TOKEN="${TOKEN:-shinrai-h200-cutover-lab}"
 fi
 
-RUNTIME_ROOT="${SHINRAI_RUNTIME_ROOT:-$HOME/ansh/shinrai/runtime}"
+RUNTIME_ROOT="${SHINRAI_RUNTIME_ROOT:-$HOME/.shinrai/runtime}"
 HOME_DIR="$RUNTIME_ROOT/corporate"
 MK="$REPO_ROOT/projects/shinrai/agents/runtime/mk-home.sh"
 HERMES_DIR="$REPO_ROOT/projects/shinrai/agents/hermes"
