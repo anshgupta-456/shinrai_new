@@ -207,6 +207,22 @@ nav:
               - architecture/sdk/founder-decision-packet.md
               - architecture/sdk/live-enterprise-pilot-report.md
               - architecture/sdk/laptop-h200-infra-validation.md
+              - architecture/sdk/laptop-h200-topology-correction.md
+              - architecture/sdk/spark-gpu-runtime-audit.md
+              - architecture/sdk/spark-b2-residency-observability.md
+              - architecture/sdk/spark-gpu-runtime-b2-model-residency.md
+              - architecture/sdk/spark-gpu-runtime-b3-warm-cold.md
+              - architecture/sdk/spark-gpu-runtime-b4-kv-cache.md
+              - architecture/sdk/spark-gpu-runtime-b5-batching.md
+              - architecture/sdk/spark-gpu-runtime-b6-cancellation.md
+              - architecture/sdk/spark-gpu-runtime-b7-recovery.md
+              - architecture/sdk/spark-gpu-runtime-b8-observability.md
+              - architecture/sdk/spark-gpu-runtime-validation.md
+              - architecture/sdk/spark-compute-plane-acceptance.md
+              - architecture/sdk/factory-vlm-h200-acceptance.md
+              - architecture/sdk/spark-global-resource-management.md
+              - architecture/sdk/h200-global-resource-management-acceptance.md
+              - architecture/sdk/end-to-end-system-validation.md
               - Extension ARB (Phase 7.0.5):
                   - architecture/sdk/arb/index.md
                   - architecture/sdk/arb/lifecycle.md

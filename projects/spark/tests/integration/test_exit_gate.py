@@ -62,7 +62,8 @@ async def test_generate_request_flow(runtime: SparkRuntime) -> None:
             "workload_class": "interactive",
         }
         resp = await client.post("/v1/generate", json=payload)
-        assert resp.status_code in (200, 202, 429, 503, 501), (
+        # 404 = unbound/unknown alias (B2 ensure_ready fail-closed before admission)
+        assert resp.status_code in (200, 202, 404, 429, 503, 501), (
             f"Unexpected status code {resp.status_code}: {resp.text}"
         )
         assert "X-Request-Id" in resp.headers
@@ -72,7 +73,24 @@ async def test_metrics_endpoint(runtime: SparkRuntime) -> None:
     transport = ASGITransport(app=runtime.app)
     async with AsyncClient(transport=transport, base_url="http://test") as client:
         resp = await client.get("/metrics")
-        assert resp.status_code in (200, 501)
+        # B2: NullMetricsSink.render() — never 501 when metrics_enabled=false
+        assert resp.status_code == 200
+        assert "spark" in resp.text.lower() or resp.text.startswith("#")
+
+
+async def test_v1_status_endpoint(runtime: SparkRuntime) -> None:
+    transport = ASGITransport(app=runtime.app)
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        resp = await client.get("/v1/status")
+        assert resp.status_code == 200
+        data = resp.json()
+        assert data["spark"]["alive"] is True
+        assert "gpu" in data
+        assert data["gpu"]["capability"] == "ledger_only"
+        assert "models" in data
+        assert "aliases" in data
+        assert "token" not in resp.text.lower()
+        assert "secret" not in resp.text.lower()
 
 
 async def test_admin_engine_endpoint(runtime: SparkRuntime) -> None:

@@ -116,6 +116,10 @@ reserve_bytes = 6000000000          # 6 GB, never allocated
 kv_pool_bytes = 60000000000         # 60 GB
 weights_pool_bytes = 29500000000    # 29.5 GB — withheld whether or not a tier is loaded
 activation_pool_bytes = 12000000000 # 12 GB
+# CONFIGURED carve-out for service-owned GPU (Unlimited-OCR etc.). Default 0; set when
+# OCR/PatentLMM share the Spark GPU so admission stays inside spark_managed capacity.
+# physical_hbm_bytes remains optional status-only (~128 GiB H200); omit = UNAVAILABLE.
+external_reserved_bytes = 0
 lease_ttl_ms = 60000
 kv_session_ttl_ms = 900000         # 15 minutes, hard ceiling
 max_leases = 4096

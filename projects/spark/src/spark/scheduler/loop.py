@@ -17,7 +17,7 @@ from collections.abc import AsyncIterator
 from spark.common.clock import Clock
 from spark.common.context import Deadline
 from spark.common.errors import RequestCancelledError
-from spark.common.ids import ComponentId
+from spark.common.ids import ComponentId, ModelDigest
 from spark.common.result import Err
 from spark.common.units import Millis
 from spark.interfaces.lifecycle import Component
@@ -25,6 +25,7 @@ from spark.interfaces.memory import MemoryBudgetManager
 from spark.interfaces.metrics import MetricsSink
 from spark.interfaces.runner import ModelRunner
 from spark.interfaces.scheduler import DispatchBudget, QueuePolicy, Router, ScheduledRequest
+from spark.models.residency import InflightTracker
 from spark.observability.logging import get_logger
 from spark.observability.metrics import DEFAULT_LATENCY_BUCKETS, metric_name
 from spark.scheduler.dispatch import CompletionRegistry
@@ -43,11 +44,18 @@ async def _wrap_stream(
     memory: MemoryBudgetManager,
     clock: Clock,
     metrics: MetricsSink,
+    *,
+    inflight: InflightTracker | None = None,
+    digest: ModelDigest | None = None,
+    completions: CompletionRegistry | None = None,
+    alias: str | None = None,
 ) -> AsyncIterator[ExecutionResult]:
     """Yield chunks from the runner, then clean up runner session and memory.
 
     Cleanup happens in ``finally`` so it runs on normal exhaustion, on an exception,
-    and on generator close (client disconnect).
+    and on generator close (client disconnect). Inflight leave pairs with enter at
+    dispatch so warm/cold eviction sees real traffic. Sequence-slot release pairs with
+    ``begin_sequence`` so ``max_concurrent_sequences`` tracks live work, not registration.
     """
     try:
         first_token = True
@@ -68,6 +76,10 @@ async def _wrap_stream(
 
             yield chunk
     finally:
+        if completions is not None and alias is not None:
+            completions.end_sequence(alias)
+        if inflight is not None and digest is not None:
+            inflight.leave(digest)
         if req.payload.session is not None:
             await runner.release(req.payload.session)
         if req.lease is not None:
@@ -94,6 +106,7 @@ class SchedulerLoop:
         tick_interval_ms: Millis,
         budget: DispatchBudget,
         dispatchers: DispatchRegistry,
+        inflight: InflightTracker | None = None,
     ) -> None:
         self._queues = queues
         self._router = router
@@ -104,6 +117,7 @@ class SchedulerLoop:
         self._tick_interval_ms = tick_interval_ms
         self._budget = budget
         self._dispatchers = dispatchers
+        self._inflight = inflight
         self._id = ComponentId("scheduler.loop")
         self._task: asyncio.Task[None] | None = None
         self._running = False
@@ -177,11 +191,31 @@ class SchedulerLoop:
                 # future ExecuteKind becomes reachable by registering a dispatcher rather than
                 # by editing this line.
                 dispatcher = self._dispatchers.resolve(req.payload.kind)
-                raw_stream = dispatcher.dispatch(handle.runner, req.payload, req.ctx)
-                stream = _wrap_stream(
-                    raw_stream, handle.runner, req, self._memory, self._clock, self._metrics
-                )
-                self._completions.complete(req.ctx.request_id, stream)
+                digest = handle.digest
+                alias = str(req.alias)
+                self._completions.begin_sequence(alias)
+                if self._inflight is not None:
+                    self._inflight.enter(digest)
+                try:
+                    raw_stream = dispatcher.dispatch(handle.runner, req.payload, req.ctx)
+                    stream = _wrap_stream(
+                        raw_stream,
+                        handle.runner,
+                        req,
+                        self._memory,
+                        self._clock,
+                        self._metrics,
+                        inflight=self._inflight,
+                        digest=digest,
+                        completions=self._completions,
+                        alias=alias,
+                    )
+                    self._completions.complete(req.ctx.request_id, stream)
+                except Exception:
+                    self._completions.end_sequence(alias)
+                    if self._inflight is not None:
+                        self._inflight.leave(digest)
+                    raise
             except Exception as exc:
                 self._completions.fail(req.ctx.request_id, exc)
 

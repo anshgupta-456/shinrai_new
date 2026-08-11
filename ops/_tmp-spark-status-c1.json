@@ -1,0 +1,213 @@
+{
+  "spark": {
+    "alive": true,
+    "engine_state": "device_ready",
+    "ready": true,
+    "admission_possible": true,
+    "request_path_residency": true
+  },
+  "gpu": {
+    "capability": "ledger_only",
+    "gpu_id": null,
+    "utilization": null,
+    "memory_used_bytes": null,
+    "memory_total_bytes": null,
+    "memory_free_bytes": null,
+    "temperature_c": null,
+    "note": "device NVML not exposed on Spark control plane; ledger figures only"
+  },
+  "resources": {
+    "physical_hbm_bytes": {
+      "value": null,
+      "provenance": "UNAVAILABLE"
+    },
+    "spark_managed_capacity_bytes": {
+      "value": 144000000000,
+      "provenance": "CONFIGURED"
+    },
+    "external_reserved_capacity_bytes": {
+      "value": 0,
+      "provenance": "CONFIGURED"
+    },
+    "safety_reserve_bytes": {
+      "value": 6000000000,
+      "provenance": "CONFIGURED"
+    },
+    "headroom_bytes": {
+      "value": null,
+      "provenance": "UNAVAILABLE"
+    },
+    "weights_committed_bytes": {
+      "value": null,
+      "provenance": "UNAVAILABLE"
+    },
+    "weights_available_bytes": {
+      "value": null,
+      "provenance": "UNAVAILABLE"
+    },
+    "kv_capacity_bytes": {
+      "value": null,
+      "provenance": "UNAVAILABLE"
+    },
+    "kv_reserved_bytes": {
+      "value": null,
+      "provenance": "UNAVAILABLE"
+    },
+    "kv_available_bytes": {
+      "value": null,
+      "provenance": "UNAVAILABLE"
+    },
+    "hardware_utilization": {
+      "value": null,
+      "provenance": "UNAVAILABLE"
+    },
+    "note": "physical HBM and NVML utilization are never invented; admission uses configured Spark managed capacity + ledger"
+  },
+  "budget": {
+    "capability": "unavailable",
+    "total_device_bytes": null,
+    "reserve_bytes": null,
+    "allocatable_bytes": null,
+    "outstanding_bytes": null,
+    "headroom_bytes": null,
+    "utilisation": null,
+    "leases": null,
+    "pools": null
+  },
+  "queues": {
+    "depths": {
+      "interactive": 0,
+      "bulk": 0,
+      "maintenance": 0
+    },
+    "total_depth": 0,
+    "workload_classes": [
+      "interactive",
+      "bulk",
+      "maintenance"
+    ]
+  },
+  "dispatch": {
+    "pending_completions": 0
+  },
+  "aliases": [
+    {
+      "alias": "embed",
+      "digest": "sha256:b6a972d468a2219a4a317a792ab560eada9ed4465177d9f8d5afec856b903adf",
+      "bound": true
+    },
+    {
+      "alias": "factory-vlm",
+      "digest": "sha256:3eb7a273a57521bf839769883287906ea490135fdb5feecfd40cbb92b62d0af5",
+      "bound": true
+    },
+    {
+      "alias": "genius",
+      "digest": "sha256:a63a89c355093f2558981acb97a1c419110fc7c514e4b45cebf58d2af0f200d5",
+      "bound": true
+    },
+    {
+      "alias": "rerank",
+      "digest": "sha256:e9f4c377df3800831a2e60f1c090616489d5d227f6a1b42f11da19f130e6bcca",
+      "bound": true
+    }
+  ],
+  "models": [
+    {
+      "digest": "sha256:3eb7a273a57521bf839769883287906ea490135fdb5feecfd40cbb92b62d0af5",
+      "state": "ready",
+      "ready": true,
+      "holds_memory": true,
+      "generation": 1,
+      "reason": "ready",
+      "since_ns": 4451996737333723,
+      "lease": "01KZH8QHGWNNYHHW2F024WWARZ",
+      "tier": "warm",
+      "residency_class": "auxiliary",
+      "weight_bytes_with_floor": 7268780800,
+      "inflight": 0,
+      "eviction_eligible": true,
+      "eviction_blocked_reason": null,
+      "eviction_priority": 50,
+      "load_priority": 80,
+      "minimum_residency": false,
+      "why_loaded": "ready"
+    },
+    {
+      "digest": "sha256:a63a89c355093f2558981acb97a1c419110fc7c514e4b45cebf58d2af0f200d5",
+      "state": "ready",
+      "ready": true,
+      "holds_memory": true,
+      "generation": 1,
+      "reason": "ready",
+      "since_ns": 4451951788147536,
+      "lease": "01KZH8P4TB3NE8A7JB65XS4G9Y",
+      "tier": "pinned",
+      "residency_class": "llm",
+      "weight_bytes_with_floor": 15288238080,
+      "inflight": 0,
+      "eviction_eligible": false,
+      "eviction_blocked_reason": "pinned",
+      "eviction_priority": 100,
+      "load_priority": 100,
+      "minimum_residency": false,
+      "why_loaded": "ready"
+    },
+    {
+      "digest": "sha256:b6a972d468a2219a4a317a792ab560eada9ed4465177d9f8d5afec856b903adf",
+      "state": "ready",
+      "ready": true,
+      "holds_memory": true,
+      "generation": 1,
+      "reason": "ready",
+      "since_ns": 4451946536807382,
+      "lease": "01KZH8P07RKC93H9PBCP2YTP3M",
+      "tier": "pinned",
+      "residency_class": "auxiliary",
+      "weight_bytes_with_floor": 1827763456,
+      "inflight": 0,
+      "eviction_eligible": false,
+      "eviction_blocked_reason": "pinned",
+      "eviction_priority": 100,
+      "load_priority": 100,
+      "minimum_residency": false,
+      "why_loaded": "ready"
+    },
+    {
+      "digest": "sha256:e9f4c377df3800831a2e60f1c090616489d5d227f6a1b42f11da19f130e6bcca",
+      "state": "ready",
+      "ready": true,
+      "holds_memory": true,
+      "generation": 1,
+      "reason": "ready",
+      "since_ns": 4451948367765228,
+      "lease": "01KZH8P313SP6738M4J3SZ4MQ9",
+      "tier": "pinned",
+      "residency_class": "auxiliary",
+      "weight_bytes_with_floor": 1827763456,
+      "inflight": 0,
+      "eviction_eligible": false,
+      "eviction_blocked_reason": "pinned",
+      "eviction_priority": 100,
+      "load_priority": 100,
+      "minimum_residency": false,
+      "why_loaded": "ready"
+    }
+  ],
+  "workload_priority_doctrine": {
+    "INTERACTIVE": [
+      "genius"
+    ],
+    "RETRIEVAL": [
+      "embed",
+      "rerank"
+    ],
+    "FACTORY": [
+      "factory-vlm"
+    ],
+    "DOCUMENT": [
+      "ocr-service-owned"
+    ],
+    "note": "soft doctrine only — WorkloadClass enum unchanged; PINNED genius never pressure-evicted; OCR not Spark-managed"
+  }
+}

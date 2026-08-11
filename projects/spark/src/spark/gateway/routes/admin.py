@@ -10,12 +10,16 @@ from typing import Any
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 
+from spark.common.context import Deadline
 from spark.common.ids import ModelAlias, ModelDigest
 from spark.common.result import Err
+from spark.common.units import Millis
 from spark.gateway.dto.responses import ErrorResponse
 from spark.interfaces.model_manager import ConflictError, EnableError
 
 router = APIRouter(tags=["admin"])
+
+_ADMIN_DRAIN_GRACE: Millis = Millis(5_000)
 
 
 def _enable_err_payload(error: EnableError | ConflictError) -> dict[str, Any]:
@@ -38,6 +42,28 @@ def _enable_err_payload(error: EnableError | ConflictError) -> dict[str, Any]:
     }
 
 
+@router.post("/admin/registry/scan", response_model=None)
+async def admin_registry_scan(request: Request) -> JSONResponse:
+    """Re-scan the plugin mount. Needed when an operator stages a new plugin or
+    a development ``.minisig`` after Spark has already started (catalog otherwise
+    keeps ``signed=False`` and enable refuses unsigned).
+    """
+    deps = request.app.state.deps
+    if not deps.admin_enabled:
+        return _disabled(request)
+
+    manager = deps.model_manager_handle
+    report = await manager.rescan_registry()
+    return JSONResponse(
+        status_code=200,
+        content={
+            "status": "scanned",
+            "usable": report.usable,
+            "rejected": len(report.rejections),
+        },
+    )
+
+
 @router.post("/admin/models/{digest}/enable", response_model=None)
 async def admin_enable(request: Request, digest: str) -> JSONResponse:
     deps = request.app.state.deps
@@ -57,13 +83,36 @@ async def admin_enable(request: Request, digest: str) -> JSONResponse:
 
 @router.post("/admin/models/{digest}/disable", response_model=None)
 async def admin_disable(request: Request, digest: str) -> JSONResponse:
+    """Drain then disable.
+
+    Residency law forbids READY→ABSENT. Eviction already goes DRAINING→ABSENT; the
+    admin path must do the same or ``disable`` is a silent no-op / illegal transition.
+    """
     deps = request.app.state.deps
     if not deps.admin_enabled:
         return _disabled(request)
 
     manager = deps.model_manager_handle
-    await manager.disable(ModelDigest(digest))
-    return JSONResponse(status_code=200, content={"status": "disabled"})
+    model = ModelDigest(digest)
+    grace = getattr(getattr(manager, "_policy", None), "evict_drain_grace", None)
+    deadline = Deadline.after(
+        deps.clock,
+        grace if isinstance(grace, Millis) else _ADMIN_DRAIN_GRACE,
+    )
+    report = await manager.drain(model, deadline)
+    await manager.disable(model)
+    return JSONResponse(
+        status_code=200,
+        content={
+            "status": "disabled",
+            "drain": {
+                "completed": report.completed,
+                "abandoned": report.abandoned,
+                "took_ms": int(report.took_ms),
+                "clean": report.clean,
+            },
+        },
+    )
 
 
 @router.post("/admin/aliases/{alias}/flip", response_model=None)

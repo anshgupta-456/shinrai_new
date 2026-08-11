@@ -130,6 +130,21 @@ class BudgetPolicy:
     this caps what they may hold when a chunked prefill runs at maximum width.
     """
 
+    external_reserved_bytes: Bytes = Bytes(0)
+    """CONFIGURED carve-out for GPU work Spark does not manage (e.g. service-owned OCR).
+
+    Subtracted from allocatable alongside ``reserve_bytes``. Never invents NVML; if an
+    external job co-resides on the same device, the operator must declare this so Spark
+    stays inside its managed budget. Default zero preserves historical configs.
+    """
+
+    physical_hbm_bytes: Bytes | None = None
+    """Optional physical HBM size for status reporting only (CONFIGURED).
+
+    ``None`` means UNAVAILABLE — never fabricate NVML. Admission uses
+    ``total_device_bytes`` / pools, not this field.
+    """
+
     def __post_init__(self) -> None:
         if self.total_device_bytes <= 0:
             raise ConfigurationError("total_device_bytes must be positive")
@@ -138,17 +153,25 @@ class BudgetPolicy:
                 "reserve_bytes must be positive; a device with no reserve fails by "
                 "out-of-memory kill instead of by denial"
             )
+        if int(self.external_reserved_bytes) < 0:
+            raise ConfigurationError("external_reserved_bytes must be non-negative")
+        if self.physical_hbm_bytes is not None and int(self.physical_hbm_bytes) <= 0:
+            raise ConfigurationError(
+                "physical_hbm_bytes must be positive when declared; omit it when unknown"
+            )
         committed = (
             int(self.reserve_bytes)
             + int(self.kv_pool_bytes)
             + int(self.weights_pool_bytes or 0)
             + int(self.activation_pool_bytes or 0)
+            + int(self.external_reserved_bytes)
         )
         if committed > self.total_device_bytes:
             raise ConfigurationError(
                 f"reserve ({self.reserve_bytes}) + kv_pool ({self.kv_pool_bytes}) + "
                 f"weights_pool ({self.weights_pool_bytes}) + activation_pool "
-                f"({self.activation_pool_bytes}) sum to {committed}, which exceeds "
+                f"({self.activation_pool_bytes}) + external_reserved "
+                f"({self.external_reserved_bytes}) sum to {committed}, which exceeds "
                 f"total ({self.total_device_bytes})"
             )
         for name, value in (
@@ -172,7 +195,19 @@ class BudgetPolicy:
     @property
     def allocatable(self) -> Bytes:
         """Everything the manager may hand out, across all pools."""
-        return Bytes(int(self.total_device_bytes) - int(self.reserve_bytes))
+        return Bytes(
+            max(
+                0,
+                int(self.total_device_bytes)
+                - int(self.reserve_bytes)
+                - int(self.external_reserved_bytes),
+            )
+        )
+
+    @property
+    def safety_reserve_bytes(self) -> Bytes:
+        """Untouchable Spark reserve (fragmentation / fail-closed headroom)."""
+        return self.reserve_bytes
 
     def ceiling(self, pool: PoolId) -> Bytes:
         """Each pool's ceiling, falling back to the device for any left undeclared.

@@ -77,6 +77,9 @@ def resolve_engine_argv(
     port: int | None = None,
     kv_type_k: str = _KV_TYPE_K,
     kv_type_v: str = _KV_TYPE_V,
+    mmproj_path: str | None = None,
+    served_name: str | None = None,
+    disable_thinking: bool = False,
 ) -> tuple[str, ...]:
     """Resolve the command line that boots an engine for one model.
 
@@ -85,10 +88,9 @@ def resolve_engine_argv(
     for a manifest would also be deciding *which* manifest — a question its caller has already
     answered.
 
-    **Known gap:** a vision model needs ``--mmproj`` and the manifest has no field for a
-    projector path. ``capabilities.modalities`` can say ``vision`` while nothing can say where
-    the projector lives, so a vision model resolves to a text-only invocation today. Closing it
-    is a manifest-schema change, not a change here.
+    ``mmproj_path`` / ``served_name`` / ``disable_thinking`` are optional projector and
+    OpenAI-serving controls declared on the manifest and resolved by the manager — never
+    invented here.
 
     ``port`` accepts ``None`` for "this caller has no opinion", which is what lets the manager
     pass the parameter unconditionally instead of splatting a ``dict`` that a type checker cannot
@@ -97,7 +99,7 @@ def resolve_engine_argv(
     port = _DEFAULT_PORT if port is None else port
 
     if kind is RunnerKind.LLAMACPP:
-        return (
+        argv: list[str] = [
             "llama-server",
             "-m",
             model_path,
@@ -122,7 +124,21 @@ def resolve_engine_argv(
             kv_type_v,
             _JINJA,
             *_REASONING_FORMAT,
-        )
+        ]
+        if mmproj_path is not None:
+            argv.extend(("--mmproj", mmproj_path))
+        if served_name is not None:
+            argv.extend(("--alias", served_name))
+        if disable_thinking:
+            argv.extend(
+                (
+                    "--reasoning-budget",
+                    "0",
+                    "--chat-template-kwargs",
+                    '{"enable_thinking":false}',
+                )
+            )
+        return tuple(argv)
 
     if kind is RunnerKind.VLLM:
         # Never booted. M0 selected llama.cpp, so this branch has had no contact with a running

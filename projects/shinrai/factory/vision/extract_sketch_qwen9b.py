@@ -34,10 +34,17 @@ async def extract_sketch_ir_qwen9b(
     qwen9b_url: str | None = None,
     model: str | None = None,
 ) -> ValidationResult:
-    """Call co-resident Qwen3.5-9B vision for SketchIR JSON."""
+    """Call Spark-managed Qwen3.5-9B vision (factory-vlm) for SketchIR JSON."""
+    from factory_vlm_spark import (
+        assert_approved_model,
+        assert_response_model,
+        ensure_factory_vlm_ready,
+        openai_auth_headers,
+    )
+
     base = (qwen9b_url or DEFAULT_QWEN9B_URL).rstrip("/")
     if not base:
-        # Prefer auto-warm + default tunnel when URL env was left empty.
+        # Legacy auto-warm (:8009) only when Spark-managed URL is unset.
         try:
             from qwen_auto_warm import ensure_qwen9b_warm
 
@@ -50,15 +57,28 @@ async def extract_sketch_ir_qwen9b(
             ok=False,
             errors=["qwen9b_vision_unavailable: FACTORY_QWEN9B_VL_URL unset (optional sidecar off)"],
         )
-    try:
-        from qwen_auto_warm import ensure_qwen9b_warm, probe_qwen9b
 
-        if not await probe_qwen9b(base):
+    model_name = model or DEFAULT_QWEN9B_MODEL
+    model_err = assert_approved_model(model_name)
+    if model_err:
+        return ValidationResult(ok=False, errors=[model_err])
+
+    # Spark residency gate (alias factory-vlm) — controlled error if Spark down.
+    ready, ready_detail = await ensure_factory_vlm_ready()
+    if not ready:
+        return ValidationResult(
+            ok=False,
+            errors=[f"factory_vlm_spark_unavailable: {ready_detail}"],
+        )
+
+    try:
+        from qwen_auto_warm import ensure_qwen9b_warm, probe_qwen9b, spark_managed_vlm_url
+
+        if not spark_managed_vlm_url(base) and not await probe_qwen9b(base):
             await ensure_qwen9b_warm(reason="extract_sketch_qwen9b")
     except Exception:  # noqa: BLE001 — never block extract on warm-agent errors
         pass
     url = base + "/chat/completions"
-    model_name = model or DEFAULT_QWEN9B_MODEL
 
     payload: dict[str, Any] = {
         "model": model_name,
@@ -74,9 +94,10 @@ async def extract_sketch_ir_qwen9b(
         **_stability_kwargs(),
     }
 
+    headers = openai_auth_headers()
     try:
         async with httpx.AsyncClient(timeout=TIMEOUT_S) as client:
-            resp = await client.post(url, json=payload)
+            resp = await client.post(url, headers=headers or None, json=payload)
             resp.raise_for_status()
             body = resp.json()
     except httpx.HTTPStatusError as exc:
@@ -87,6 +108,10 @@ async def extract_sketch_ir_qwen9b(
         return ValidationResult(ok=False, errors=[f"qwen9b_vision_failed: {exc.response.status_code} {detail}"])
     except Exception as exc:  # noqa: BLE001
         return ValidationResult(ok=False, errors=[f"qwen9b_vision_failed: {exc}"])
+
+    identity_err = assert_response_model(body if isinstance(body, dict) else {}, model_name)
+    if identity_err:
+        return ValidationResult(ok=False, errors=[identity_err])
 
     choice = body["choices"][0]
     finish_reason = choice.get("finish_reason")

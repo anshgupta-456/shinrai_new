@@ -9,7 +9,9 @@
 #   REQUIRED: Spark B1 :8900 (GPU1) · Unlimited-OCR :9010 (GPU2) · PaddleOCR :8829 (CPU)
 #   REQUIRED: genius OpenAI proxy :8910 (product-plane Bearer shim → loopback engine)
 #   WARM:     ingest :8209 (CPU) · ASR :8211 (CPU; fail-soft if models missing)
-# Does NOT start WS/laptop product plane (Core :3001, FE, GBrain :8210, Hermes, Factory).
+# Does NOT start laptop product plane (Core :3001, FE).
+# ALSO starts Hermes :8801 + GBrain :8210 on H200 (compute plane; laptop tunnels only).
+# Set SKIP_HERMES_GBRAIN=1 to leave those alone.
 #
 # Env:
 #   FORCE_RESTART=1   — restart even when healthy
@@ -35,6 +37,7 @@ SKIP_PADDLE="${SKIP_PADDLE:-0}"
 SKIP_INGEST="${SKIP_INGEST:-0}"
 SKIP_ASR="${SKIP_ASR:-0}"
 SKIP_SMOKE="${SKIP_SMOKE:-0}"
+SKIP_HERMES_GBRAIN="${SKIP_HERMES_GBRAIN:-0}"
 
 die() { echo "ERROR: $*" >&2; exit 1; }
 need() { [[ -f "$1" ]] || die "missing $1"; }
@@ -188,6 +191,15 @@ else
   echo "[skip] genius OpenAI proxy (SKIP_GENIUS_PROXY=1 or SKIP_SPARK=1)"
 fi
 
+# --- Hermes + GBrain on H200 (laptop accesses via SSH tunnel only) ---
+if [[ "$SKIP_HERMES_GBRAIN" != "1" ]]; then
+  need "$OPS/h200-hermes-gbrain-bringup.sh"
+  run_step "Hermes :8801 + GBrain :8210 (H200-hosted)" \
+    bash "$OPS/h200-hermes-gbrain-bringup.sh"
+else
+  echo "[skip] hermes/gbrain (SKIP_HERMES_GBRAIN=1)"
+fi
+
 echo
 echo "======== port audit ========"
 # Audit needs Bearer for Spark under token mode
@@ -196,6 +208,8 @@ bash "$OPS/h200-server-port-audit.sh"
 
 echo
 echo "H200 SERVER BRINGUP OK"
-echo "  Laptop next: bash ops/h200-laptop-cutover-up.sh"
+echo "  Laptop next: ensure SSH tunnel (ops/h200-spark-laptop-tunnel.sh) then Core :3001"
+echo "  Hermes/GBrain: H200-hosted — do NOT start ops/laptop-hermes-cutover-up.sh / laptop GBrain compose"
 echo "  Env:         source <(bash ops/h200-spark-product-cutover-env.sh)"
+echo "  Topology:    docs/architecture/sdk/laptop-h200-topology-correction.md"
 echo "  Matrix:      docs/implementation/product-ws-to-spark-local-matrix.md"

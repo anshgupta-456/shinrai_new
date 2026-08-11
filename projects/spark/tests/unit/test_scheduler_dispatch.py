@@ -55,3 +55,24 @@ async def test_completion_registry_cancel() -> None:
     assert registry.pending_count() == 0
     assert fut.done()
     assert fut.cancelled()
+
+
+async def test_sequence_slots_are_independent_of_registration() -> None:
+    """max_concurrent_sequences=1 must not be blocked by register()-before-dispatch.
+
+    Historically register() incremented the alias count, so a sole pending request
+    saw active>=1 and was deferred forever — Factory VLM (np=1) hung on /v1/generate.
+    """
+    registry = CompletionRegistry()
+    fut = registry.register(RequestId("req-slot"), "factory-vlm")
+    assert registry.active_sequences("factory-vlm") == 0
+    assert registry.pending_count() == 1
+
+    registry.begin_sequence("factory-vlm")
+    assert registry.active_sequences("factory-vlm") == 1
+    registry.complete(RequestId("req-slot"), _fake_stream())
+    assert fut.done()
+    assert registry.active_sequences("factory-vlm") == 1  # still in flight until end
+
+    registry.end_sequence("factory-vlm")
+    assert registry.active_sequences("factory-vlm") == 0

@@ -42,8 +42,10 @@ RERANK = "bge-reranker-v2-m3"
 # Added 2026-08-03 for multi-LLM H200 residency: mid-tier chat + fast lane.
 MID = "gemma-4-12b-it"
 FAST = "gemma-4-e4b-it"
+# Factory sketch VLM — Spark-bound auxiliary (2026-08-08).
+FACTORY_VLM = "qwen35-9b-vision"
 
-SHIPPED = sorted([EMBED, RERANK, MID, FAST, GENIUS, PROBE])
+SHIPPED = sorted([EMBED, RERANK, MID, FAST, GENIUS, PROBE, FACTORY_VLM])
 
 
 def _parse(name: str) -> Outcome[ModelManifest, ManifestError]:
@@ -343,6 +345,39 @@ def test_only_the_genius_can_serve_a_request_needing_vision_or_tools() -> None:
     assert Modality.VISION not in probe.modalities
     assert Feature.TOOLS in genius.features
     assert Feature.TOOLS not in probe.features
+
+
+def test_the_factory_vlm_is_warm_auxiliary_with_projector() -> None:
+    """Factory sketch VLM: Spark-bound, not an LLM seat, projector declared."""
+    from spark.models.manifest import ResidencyClass
+
+    manifest = unwrap(_parse(FACTORY_VLM))
+    assert manifest.runtime.runner is RunnerKind.LLAMACPP
+    assert manifest.runtime.mmproj == "mmproj.gguf"
+    assert manifest.runtime.served_name == "qwen35-9b-vision"
+    assert manifest.runtime.disable_thinking is True
+    assert Modality.VISION in manifest.capabilities.modalities
+    assert manifest.policy.tier is ResidencyTier.WARM
+    assert manifest.policy.residency_class is ResidencyClass.AUXILIARY
+    assert int(manifest.policy.idle_timeout_s) == 600
+    assert int(manifest.resources.weight_bytes) == 6_598_688_544
+
+
+def test_the_factory_vlm_argv_carries_mmproj_and_alias() -> None:
+    manifest = unwrap(_parse(FACTORY_VLM))
+    argv = resolve_engine_argv(
+        manifest.runtime.runner,
+        "/models/plugin/weights.gguf",
+        max_context_per_session=int(manifest.policy.max_context_per_session),
+        max_concurrent_sequences=int(manifest.policy.max_concurrent_sequences),
+        mmproj_path="/models/plugin/mmproj.gguf",
+        served_name=manifest.runtime.served_name,
+        disable_thinking=bool(manifest.runtime.disable_thinking),
+    )
+    pairs = {argv[i]: argv[i + 1] for i in range(len(argv) - 1)}
+    assert pairs["--mmproj"] == "/models/plugin/mmproj.gguf"
+    assert pairs["--alias"] == "qwen35-9b-vision"
+    assert pairs["--reasoning-budget"] == "0"
 
 
 def test_the_embedder_is_an_auxiliary_embeddings_runner() -> None:

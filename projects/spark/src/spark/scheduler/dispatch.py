@@ -38,30 +38,36 @@ class CompletionRegistry:
     def register(
         self, request_id: RequestId, alias: str
     ) -> asyncio.Future[AsyncIterator[ExecutionResult]]:
+        """Park a future for this request.
+
+        Does **not** consume a concurrency slot. Slot acquire/release happens around
+        real dispatch (``begin_sequence`` / ``end_sequence``) so a model with
+        ``max_concurrent_sequences=1`` is not permanently deferred by counting itself
+        as already active before the scheduler has started it.
+        """
         if request_id in self._pending:
             raise ValueError(f"request {request_id} already registered")
         loop = asyncio.get_event_loop()
         future: asyncio.Future[AsyncIterator[ExecutionResult]] = loop.create_future()
         self._pending[request_id] = future
         self._request_aliases[request_id] = alias
-        self._alias_counts[alias] = self._alias_counts.get(alias, 0) + 1
         return future
 
     def complete(self, request_id: RequestId, stream: AsyncIterator[ExecutionResult]) -> None:
-        self._remove_alias(request_id)
         future = self._pending.pop(request_id, None)
+        self._request_aliases.pop(request_id, None)
         if future is not None and not future.done():
             future.set_result(stream)
 
     def fail(self, request_id: RequestId, error: Exception) -> None:
-        self._remove_alias(request_id)
         future = self._pending.pop(request_id, None)
+        self._request_aliases.pop(request_id, None)
         if future is not None and not future.done():
             future.set_exception(error)
 
     def cancel(self, request_id: RequestId) -> None:
-        self._remove_alias(request_id)
         future = self._pending.pop(request_id, None)
+        self._request_aliases.pop(request_id, None)
         if future is not None and not future.done():
             future.cancel()
 
@@ -77,10 +83,14 @@ class CompletionRegistry:
         self._request_aliases.clear()
         self._alias_counts.clear()
 
-    def active_sequences(self, alias: str) -> int:
-        return self._alias_counts.get(alias, 0)
+    def begin_sequence(self, alias: str) -> None:
+        """Acquire one concurrent-sequence slot for ``alias`` (dispatch starting)."""
+        self._alias_counts[alias] = self._alias_counts.get(alias, 0) + 1
 
-    def _remove_alias(self, request_id: RequestId) -> None:
-        alias = self._request_aliases.pop(request_id, None)
-        if alias is not None:
-            self._alias_counts[alias] = max(0, self._alias_counts.get(alias, 1) - 1)
+    def end_sequence(self, alias: str) -> None:
+        """Release one concurrent-sequence slot (stream finished / abandoned)."""
+        self._alias_counts[alias] = max(0, self._alias_counts.get(alias, 1) - 1)
+
+    def active_sequences(self, alias: str) -> int:
+        """In-flight dispatched sequences for ``alias`` (not merely registered)."""
+        return self._alias_counts.get(alias, 0)

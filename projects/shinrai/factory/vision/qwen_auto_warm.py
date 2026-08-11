@@ -38,26 +38,46 @@ def qwen_vl_base() -> str:
     return os.environ.get("FACTORY_QWEN9B_VL_URL", "").rstrip("/")
 
 
+def spark_managed_vlm_url(base_url: str | None = None) -> bool:
+    """True when VLM URL is Spark-managed (:8083) or Spark URL is configured."""
+    base = (base_url or qwen_vl_base()).lower()
+    if ":8083" in base:
+        return True
+    if os.environ.get("FACTORY_SPARK_URL") or os.environ.get("SHINRAI_SPARK_URL"):
+        return True
+    return False
+
+
 async def probe_qwen9b(base_url: str | None = None) -> bool:
     base = (base_url or qwen_vl_base()).rstrip("/")
     if not base:
         # Default laptop tunnel path when URL env was left empty intentionally.
         base = "http://host.docker.internal:8009/v1"
+    headers: dict[str, str] = {}
+    token = (
+        os.environ.get("SHINRAI_SPARK_TOKEN")
+        or os.environ.get("OPENAI_API_KEY")
+        or ""
+    ).strip()
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
     try:
         async with httpx.AsyncClient(timeout=PROBE_TIMEOUT_S) as client:
-            resp = await client.get(f"{base}/models")
+            resp = await client.get(f"{base}/models", headers=headers or None)
             return resp.status_code < 400
     except Exception:
         return False
 
 
 async def ensure_qwen9b_warm(*, reason: str = "factory_vlm") -> bool:
-    """Return True when Qwen :8009 is reachable (warming if needed).
+    """Return True when Qwen is reachable (legacy :8009 warm agent only).
 
-    Fail-soft: if the warm agent is down or H200 cannot start Qwen, returns
-    False so the caller can continue without VLM.
+    Spark-managed Factory VLM (:8083 / alias factory-vlm) skips the :8009 warm
+    agent — residency is owned by Spark. Fail-soft if warm agent is down.
     """
     global _last_warm
+    if spark_managed_vlm_url():
+        return await probe_qwen9b()
     if await probe_qwen9b():
         return True
     if not auto_warm_enabled():

@@ -37,6 +37,10 @@ echo "== stage dummy .minisig for AcceptUnsigned (REQUIRE_SIGNATURES=false) =="
 for m in bge-m3 bge-reranker-v2-m3 gemma-4-26b-a4b-qat; do
   printf 'dummy\n' > "models/${m}/model.yaml.minisig"
 done
+# Optional Factory VLM plugin (warm auxiliary) — only if operator already staged the dir.
+if [[ -f models/qwen35-9b-vision/model.yaml ]]; then
+  printf 'dummy\n' > models/qwen35-9b-vision/model.yaml.minisig
+fi
 
 echo "== stop prior spark / orphan engines =="
 pkill -f 'python -m spark_engine' 2>/dev/null || true
@@ -66,6 +70,8 @@ export SPARK_ENGINE_KV_POOL_BYTES=90000000000
 export SPARK_ENGINE__MODE=remote
 export SPARK_ENGINE__LAUNCH=spawn
 export SPARK_ENGINE__UDS_PATH=/tmp/spark-engine-b1.sock
+# B2 observability — Prometheus scrape even under SPARK_ENV=development
+export SPARK_OBSERVABILITY__METRICS_ENABLED=true
 unset CUDA_VISIBLE_DEVICES || true
 export SIL_SPARK_BASE_URL="$GATEWAY"
 
@@ -117,6 +123,7 @@ nohup "$GPURUN_BIN" -g "$GPU_ID" env PATH="$PATH" \
   SPARK_ENGINE__MODE="$SPARK_ENGINE__MODE" \
   SPARK_ENGINE__LAUNCH="$SPARK_ENGINE__LAUNCH" \
   SPARK_ENGINE__UDS_PATH="$SPARK_ENGINE__UDS_PATH" \
+  SPARK_OBSERVABILITY__METRICS_ENABLED="${SPARK_OBSERVABILITY__METRICS_ENABLED:-true}" \
   ${SPARK_SECURITY__IDENTITY_MODE:+SPARK_SECURITY__IDENTITY_MODE="$SPARK_SECURITY__IDENTITY_MODE"} \
   ${SPARK_SECURITY__TOKEN_FILE:+SPARK_SECURITY__TOKEN_FILE="$SPARK_SECURITY__TOKEN_FILE"} \
   "$SPARK_ROOT/.venv/bin/python" -m spark \

@@ -1,0 +1,78 @@
+# Factory sketch / drawing VLM — Qwen3.5-9B Q4_K_M + mmproj (approved H200 artefact).
+#
+# THE MANIFEST IS THE PLUGIN. No Python in this repository names this family; identity lives
+# here. Operator stages weights beside this file; Spark never invents digests or downloads.
+#
+# Provenance (H200, 2026-08-08):
+#   $HOME/models/qwen35-9b/Qwen3.5-9B-Q4_K_M.gguf
+#     sha256:03b74727a860a56338e042c4420bb3f04b2fec5734175f4cb9fa853daf52b7e8
+#     size: 5680522464
+#   $HOME/models/qwen35-9b/mmproj-F16.gguf
+#     sha256:f70dc3509053962b0d0d3ee8a7eacebf5d60aa560cad78254ae8698516ae029f
+#     size: 918166080
+#
+# Spark residency alias (admin flip): factory-vlm
+# Engine OpenAI --alias (Factory client model id): qwen35-9b-vision
+#
+# Residency: auxiliary + warm — Arch Rev Vision-9B worker shape. Does NOT consume
+# max_llm_residents (genius remains the sole LLM). Co-resides with PINNED genius/embed/rerank
+# when weights pool headroom allows (~6.6 GiB + request KV).
+
+apiVersion: shinrai.model/v1
+kind: ModelPlugin
+
+metadata:
+  name: qwen35-9b-vision
+  version: "2026.07.20"
+  license: apache-2.0
+  producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
+
+runtime:
+  runner: llamacpp
+  runner_image: spark-engine:latest
+  min_abi: 1
+  arch: [amd64, arm64]
+  compute: [sm_90, sm_121]
+  mmproj: mmproj.gguf
+  served_name: qwen35-9b-vision
+  disable_thinking: true
+
+capabilities:
+  modalities: [text, vision]
+  features: [chat, json_mode, streaming]
+  languages: [ja, en]
+  max_context: 32768
+  supports_chunked_prefill: true
+
+resources:
+  quantization: q4_k_m
+  # [MEASURED] main GGUF + mmproj bytes staged on H200 2026-08-08 (admission must cover both).
+  weight_bytes: 6598688544
+  # [SOLVED] placeholder KV terms until a Factory VLM H200 sweep lands — sized for -np 1.
+  kv_bytes_per_token: 1024
+  kv_seq_const_bytes: 67108864
+  attention: full
+  cost_model: batch_working_set
+  activation_high_water_bytes: 1073741824
+
+policy:
+  # WARM on-demand Factory worker — not PINNED (VRAM shared with genius OCR plane).
+  tier: warm
+  residency_class: auxiliary
+  idle_timeout_s: 600
+  eviction_priority: 50
+  load_priority: 80
+  minimum_residency: false
+  max_concurrent_sequences: 1
+  max_context_per_session: 32768
+  max_batch_width: 1
+  forbidden_flags: []
+
+health:
+  readiness_probe: generate_one_token
+  warmup_prompts: 0
+  slo_p95_first_token_ms: 2000
+
+privacy:
+  stateless: true
+  writable_paths: ["/dev/shm/spark"]

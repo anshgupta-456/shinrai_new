@@ -185,3 +185,20 @@ def test_a_kind_with_no_resolver_is_refused_rather_than_half_built(kind: RunnerK
             max_context_per_session=CONTEXT,
             max_concurrent_sequences=SEQUENCES,
         )
+
+
+def test_llamacpp_optional_vision_serving_flags() -> None:
+    argv = resolve_engine_argv(
+        RunnerKind.LLAMACPP,
+        "/models/w.gguf",
+        max_context_per_session=CONTEXT,
+        max_concurrent_sequences=1,
+        mmproj_path="/models/m.gguf",
+        served_name="factory-served",
+        disable_thinking=True,
+    )
+    p = pairs(argv)
+    assert p["--mmproj"] == "/models/m.gguf"
+    assert p["--alias"] == "factory-served"
+    assert p["--reasoning-budget"] == "0"
+    assert p["--chat-template-kwargs"] == '{"enable_thinking":false}'

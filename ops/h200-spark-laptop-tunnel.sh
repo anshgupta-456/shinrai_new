@@ -12,27 +12,41 @@
 #
 # Defaults (override via env):
 #   H200_SSH_HOST=anshgupta456ansh@192.168.2.69
-#   Forwards: 8900 Spark · 8910 genius OpenAI proxy · 9010 Unlimited-OCR · 8211 ASR · 8209 ingest
+#   Forwards (H200-hosted → laptop localhost SSH LocalForward):
+#     8900 Spark · 8910 genius OpenAI proxy · 8082 genius engine
+#     8700 SIL · 8801 Hermes · 9010 Unlimited-OCR · 8210 GBrain
+#     8211 ASR · 8209 ingest · 8829 PaddleOCR (optional)
 #
 # Then on the laptop:
 #   source <(bash ops/h200-spark-product-cutover-env.sh)
 #   # SHINRAI_GENIUS_URL=http://127.0.0.1:8910/v1  (Hermes/BE/Factory)
 #   # OCR via tunnel: SIL_PRODUCT_OCR_URL=http://127.0.0.1:9010/v1/parse
+#   # Hermes via tunnel: SHINRAI_AGENT_RUNTIME_URL_CORPORATE=http://127.0.0.1:8801
+#   # GBrain via tunnel: SHINRAI_BRAIN_URL=http://127.0.0.1:8210
+#   # SIL via tunnel: SIL_BASE_URL=http://127.0.0.1:8700
 #   # ingest via tunnel: SHINRAI_INGEST_URL=http://127.0.0.1:8209
 #
 # Windows PowerShell equivalent (no bash required):
 #   ssh -o BatchMode=yes -o ExitOnForwardFailure=yes -N `
-#     -L 8900:127.0.0.1:8900 -L 8910:127.0.0.1:8910 -L 9010:127.0.0.1:9010 `
-#     -L 8211:127.0.0.1:8211 -L 8209:127.0.0.1:8209 `
+#     -L 8900:127.0.0.1:8900 -L 8910:127.0.0.1:8910 -L 8082:127.0.0.1:8082 `
+#     -L 8700:127.0.0.1:8700 -L 8801:127.0.0.1:8801 -L 9010:127.0.0.1:9010 `
+#     -L 8210:127.0.0.1:8210 -L 8211:127.0.0.1:8211 -L 8209:127.0.0.1:8209 `
+#     -L 8829:127.0.0.1:8829 `
 #     anshgupta456ansh@192.168.2.69
 set -euo pipefail
 
 HOST="${H200_SSH_HOST:-anshgupta456ansh@192.168.2.69}"
 SPARK_LOCAL="${H200_SPARK_LOCAL_PORT:-8900}"
 GENIUS_LOCAL="${H200_GENIUS_LOCAL_PORT:-8910}"
+GENIUS_ENGINE_LOCAL="${H200_GENIUS_ENGINE_LOCAL_PORT:-8082}"
+FACTORY_VLM_LOCAL="${H200_FACTORY_VLM_LOCAL_PORT:-8083}"
+SIL_LOCAL="${H200_SIL_LOCAL_PORT:-8700}"
+HERMES_LOCAL="${H200_HERMES_LOCAL_PORT:-8801}"
 OCR_LOCAL="${H200_OCR_LOCAL_PORT:-9010}"
+GBRAIN_LOCAL="${H200_GBRAIN_LOCAL_PORT:-8210}"
 ASR_LOCAL="${H200_ASR_LOCAL_PORT:-8211}"
 INGEST_LOCAL="${H200_INGEST_LOCAL_PORT:-8209}"
+PADDLE_LOCAL="${H200_PADDLE_LOCAL_PORT:-8829}"
 PID_FILE="${H200_SPARK_TUNNEL_PID:-/tmp/h200-spark-tunnel.pid}"
 MODE=foreground
 
@@ -64,17 +78,31 @@ SSH_OPTS=(
   -N
   -L "${SPARK_LOCAL}:127.0.0.1:8900"
   -L "${GENIUS_LOCAL}:127.0.0.1:8910"
+  -L "${GENIUS_ENGINE_LOCAL}:127.0.0.1:8082"
+  -L "${FACTORY_VLM_LOCAL}:127.0.0.1:8083"
+  -L "${SIL_LOCAL}:127.0.0.1:8700"
+  -L "${HERMES_LOCAL}:127.0.0.1:8801"
   -L "${OCR_LOCAL}:127.0.0.1:9010"
+  -L "${GBRAIN_LOCAL}:127.0.0.1:8210"
   -L "${ASR_LOCAL}:127.0.0.1:8211"
   -L "${INGEST_LOCAL}:127.0.0.1:8209"
+  -L "${PADDLE_LOCAL}:127.0.0.1:8829"
 )
 
 echo "[h200-spark-tunnel] ${HOST}"
 echo "  localhost:${SPARK_LOCAL} → H200 127.0.0.1:8900 (Spark)"
 echo "  localhost:${GENIUS_LOCAL} → H200 127.0.0.1:8910 (genius OpenAI proxy)"
-echo "  localhost:${OCR_LOCAL} → H200 127.0.0.1:9010 (Unlimited-OCR bare)"
+echo "  localhost:${GENIUS_ENGINE_LOCAL} → H200 127.0.0.1:8082 (genius llama-server)"
+echo "  localhost:${FACTORY_VLM_LOCAL} → H200 127.0.0.1:8083 (Factory VLM llama-server + mmproj)"
+echo "  localhost:${SIL_LOCAL} → H200 127.0.0.1:8700 (SIL)"
+echo "  localhost:${HERMES_LOCAL} → H200 127.0.0.1:8801 (Hermes)"
+echo "  localhost:${OCR_LOCAL} → H200 127.0.0.1:9010 (Unlimited-OCR)"
+echo "  localhost:${GBRAIN_LOCAL} → H200 127.0.0.1:8210 (GBrain)"
 echo "  localhost:${ASR_LOCAL} → H200 127.0.0.1:8211 (ASR)"
 echo "  localhost:${INGEST_LOCAL} → H200 127.0.0.1:8209 (ingest sidecar)"
+echo "  localhost:${PADDLE_LOCAL} → H200 127.0.0.1:8829 (PaddleOCR)"
+echo "NOTE: if an older tunnel is already up WITHOUT :8083, stop it and restart this script —"
+echo "      stale LocalForward sets omit Factory VLM and break laptop vision proofs."
 
 if [[ "$MODE" == "background" ]]; then
   nohup ssh "${SSH_OPTS[@]}" "$HOST" >/tmp/h200-spark-tunnel.log 2>&1 &

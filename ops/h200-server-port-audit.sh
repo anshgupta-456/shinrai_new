@@ -63,22 +63,25 @@ check 8829 "/health" "paddle-ocr-jpn" "REQUIRED"
 check 8211 "/health" "asr-whisper" "WARM"
 check 8209 "/health" "ingest-sidecar" "WARM"
 
-# NOT expected on H200 compute box (WS / laptop product plane)
+# H200-hosted agent/brain/intel (laptop accesses via SSH tunnel only)
+check 8700 "/health" "sil" "REQUIRED"
+check 8210 "/health" "gbrain" "REQUIRED"
+check 8801 "/health" "hermes-corp" "REQUIRED"
+
+# NOT expected on H200 compute box (laptop product plane)
 check 8229 "/health" "UNUSED-not-paddle" "NONE"
-check 8220 "/health" "ws-embed-direct" "WS-only"
-check 8221 "/health" "ws-rerank-direct" "WS-only"
-check 8210 "/health" "gbrain" "WS-only"
-check 3001 "/health" "core-be" "WS-only"
-check 3137 "/" "core-fe" "WS-only"
-check 8801 "/health" "hermes-corp" "WS-only"
-check 8420 "/health" "factory" "WS-only"
+check 8220 "/health" "ws-embed-direct" "NONE"
+check 8221 "/health" "ws-rerank-direct" "NONE"
+check 3001 "/health" "core-be" "laptop-only"
+check 3137 "/" "core-fe" "laptop-only"
+check 8420 "/health" "factory" "laptop-only"
 
 echo
 echo "gpurun:"
 gpurun --status 2>/dev/null | head -12 || true
 echo
 echo "Listeners matching SHINRAI ports:"
-ss -ltn | grep -E ':(8900|8910|9010|8829|8211|8209|8080|8081|8082|8229|8220|8210|3001)\b' || true
+ss -ltn | grep -E ':(8900|8910|9010|8829|8211|8209|8080|8081|8082|8700|8229|8220|8210|8801|3001)\b' || true
 echo
 echo "ONE command bring-up: bash ops/h200-server-bringup.sh"
 echo "Matrix: docs/implementation/product-ws-to-spark-local-matrix.md"
