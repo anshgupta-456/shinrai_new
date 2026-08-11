@@ -1154,13 +1154,7 @@ async def run_factory_fugu_pipeline(
                 ),
                 None,
             )
-        ir_merged, cv_meta, cv_boost = apply_cv_to_pipeline_ir(
-            ir_merged,
-            image_path=cv_page or image_path,
-            ocr_text=ocr_text,
-            part_family=str(plan.part_family or "unknown"),
-        )
-        # Prefer ingest/merge OCR for bolt callouts when PixelRAG stripped them.
+        # Prefer merge/ingest OCR for bolt callouts when PixelRAG stripped them.
         from engineering_parser.cv_live import repair_disk_bolts_from_ocr
         from factory_kernel.hole_pattern import parse_hole_pattern as _php
 
@@ -1175,6 +1169,12 @@ async def run_factory_fugu_pipeline(
         family = str(plan.part_family or "unknown")
         if family in ("unknown", "") and _php(bolt_ocr).count >= 2:
             family = "disk"
+        ir_merged, cv_meta, cv_boost = apply_cv_to_pipeline_ir(
+            ir_merged,
+            image_path=cv_page or image_path,
+            ocr_text=bolt_ocr,
+            part_family=family,
+        )
         repaired, bolt_meta = repair_disk_bolts_from_ocr(
             ir_merged, bolt_ocr, part_family=family
         )

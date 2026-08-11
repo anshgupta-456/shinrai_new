@@ -976,7 +976,30 @@ def _apply_extraction_result(job: JobRecord, result: Any) -> None:
 
     def _persist_ir(raw: dict[str, Any]) -> dict[str, Any]:
         """Sync labeled dims into entities and drop false disk holes_off_plate."""
-        ir_dict = materialize_dimensions(raw)
+        ir_dict = dict(raw) if isinstance(raw, dict) else {}
+        # Last-chance flange bolt repair — Pipeline/VLM CV can leave partial Hough
+        # holes even when OCR clearly has 「2×3-の6」 / P.C.D.
+        try:
+            from engineering_parser.cv_live import repair_disk_bolts_from_ocr
+            from factory_kernel.hole_pattern import parse_hole_pattern as _php
+
+            meta0 = ir_dict.get("metadata") if isinstance(ir_dict.get("metadata"), dict) else {}
+            ocr0 = str(meta0.get("ocr_text") or "")
+            family0 = str(meta0.get("part_family") or "unknown")
+            if family0 in ("unknown", "") and _php(ocr0).count >= 2:
+                family0 = "disk"
+            repaired0, bolt_meta0 = repair_disk_bolts_from_ocr(ir_dict, ocr0, part_family=family0)
+            if bolt_meta0.get("ocr_bolt_repair") and isinstance(repaired0, dict):
+                ir_dict = repaired0
+                md0 = dict(ir_dict.get("metadata") or {}) if isinstance(ir_dict.get("metadata"), dict) else {}
+                md0.update(bolt_meta0)
+                md0["cv_applied"] = True
+                md0["cv_role"] = "ocr_pcd_bolts"
+                ir_dict["metadata"] = md0
+        except Exception:  # noqa: BLE001 — fail-soft; keep extracted IR
+            pass
+
+        ir_dict = materialize_dimensions(ir_dict)
         off = holes_off_plate_count(ir_dict)
         if off == 0:
             ir_dict["clarify"] = [
@@ -998,6 +1021,46 @@ def _apply_extraction_result(job: JobRecord, result: Any) -> None:
                 if not hard:
                     meta["verify_report"]["ok"] = True
                 ir_dict["metadata"] = meta
+        # Re-verify when we just repaired bolts so readiness matches geometry.
+        try:
+            meta1 = ir_dict.get("metadata") if isinstance(ir_dict.get("metadata"), dict) else {}
+            if meta1.get("ocr_bolt_repair"):
+                from factory_kernel.ir import parse_sketch_ir
+                from factory_kernel.verify import verify_sketch_ir
+
+                parsed1 = parse_sketch_ir(ir_dict)
+                if parsed1.ir is not None:
+                    report1 = verify_sketch_ir(
+                        parsed1.ir,
+                        ocr_text=str(meta1.get("ocr_text") or ""),
+                        vision_degraded=bool(meta1.get("vision_degraded")),
+                    )
+                    dumped = parsed1.ir.model_dump()
+                    md1 = dict(dumped.get("metadata") or {})
+                    md1.update(
+                        {
+                            k: v
+                            for k, v in meta1.items()
+                            if str(k).startswith("ocr_bolt") or str(k).startswith("cv_")
+                        }
+                    )
+                    md1["verify_report"] = report1.to_dict() if hasattr(report1, "to_dict") else dict(report1)
+                    dumped["metadata"] = md1
+                    if report1.ok:
+                        dumped["clarify"] = []
+                    else:
+                        dumped["clarify"] = [
+                            {
+                                "code": i.code,
+                                "message_en": i.message_en,
+                                "message_ja": i.message_ja,
+                            }
+                            for i in (report1.issues or [])
+                            if getattr(i, "severity", "") == "error"
+                        ]
+                    ir_dict = dumped
+        except Exception:  # noqa: BLE001
+            pass
         return ir_dict
 
     if not result.ok:
@@ -1164,6 +1227,25 @@ async def _run_upload_pipeline(
             # Any unresolved extraction question remains review-required. Draft
             # previews may still render, but manufacturing outputs never promote.
             _apply_extraction_result(job, result)
+            # OCR bolt repair inside _persist_ir can clear verify — promote then.
+            vr = job.verify_report if isinstance(job.verify_report, dict) else {}
+            meta = (job.ir or {}).get("metadata") if isinstance(job.ir, dict) else {}
+            if not vr and isinstance(meta, dict) and isinstance(meta.get("verify_report"), dict):
+                vr = meta["verify_report"]
+            if (
+                job.ir
+                and isinstance(vr, dict)
+                and vr.get("ok")
+                and not (job.clarify or [])
+                and not (job.blocking_clarify_codes or [])
+            ):
+                await _finalize_job_from_ir_inplace(job, job_dir, job.ir, recorder=rec)
+                print(f"[factory] job={job_id} promoted-after-bolt-repair status={job.status}", flush=True)
+                if vision_images:
+                    hero = _hero_vision_image(vision_images, job.ir)
+                    await _try_mesh_preview(job, job_dir, hero)
+                _finish_trace(job, job_dir, rec)
+                return
             if job.status == JobStatus.NEEDS_CLARIFY and job.ir:
                 await _try_clarify_preview(job, job_dir, job.ir)
             if vision_images:

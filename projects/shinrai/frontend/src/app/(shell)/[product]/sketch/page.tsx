@@ -157,8 +157,9 @@ function isClarifyJob(job: FactoryJob | null): boolean {
     // Terminal clarify must win even when IR is thin — otherwise the UI shows
     // "Failed / Upload failed" for honest needs_clarify geometry reviews.
     if (job.status === "needs_clarify") return true;
+    if (hasHardClarifyBlockers(job)) return true;
     if (!job.ir) return false;
-    return hasHardClarifyBlockers(job) || isVisionDegraded(job);
+    return isVisionDegraded(job);
 }
 
 function shouldShow3dPreview(job: FactoryJob | null): boolean {
