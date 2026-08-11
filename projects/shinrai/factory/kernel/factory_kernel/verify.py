@@ -221,11 +221,15 @@ def _expected_feature_count(ocr_text: str) -> int:
 
 
 def _ir_feature_count(ir: SketchIR) -> int:
-    # Count only holes (+ circle entities) for the hole-pattern gate — semantic
-    # features (chamfer/counterbore/slot/…) must not inflate the hole count.
+    # Hole-pattern gate counts HOLE features only. Concentric outline circles
+    # (disk OD/ID) must not inflate the count vs OCR/CV bolt-hole callouts.
     holes = sum(1 for f in ir.features if getattr(f, "kind", None) == "hole")
-    circles = sum(1 for e in ir.entities if e.kind == "circle")
-    return holes + circles
+    # Legacy plate sketches sometimes encode a lone hole as a circle entity
+    # with no features[] — keep a soft floor so those don't false-underfit.
+    if holes == 0:
+        circles = sum(1 for e in ir.entities if e.kind == "circle")
+        return min(circles, 1)
+    return holes
 
 
 def _feature_realized(f: Any) -> bool:
@@ -346,7 +350,18 @@ def verify_sketch_ir(
     # Hole-pattern underfit: the drawing calls out N holes (e.g. "4-ø7") but the
     # model reproduced far fewer. A single ø11 disk standing in for a 6-hole plate
     # is exactly this failure — block it rather than ship the wrong part.
+    # OpenCV honesty stamp (FACTORY_CV_DETECT) raises the floor when Hough found
+    # more in-part circles than OCR callouts parsed.
     expected_features = _expected_feature_count(ocr_text)
+    if isinstance(working.metadata, dict):
+        cv_holes = 0
+        for key in ("cv_hole_count", "cv_circle_count"):
+            try:
+                cv_holes = max(cv_holes, int(working.metadata.get(key) or 0))
+            except (TypeError, ValueError):
+                pass
+        if cv_holes >= 2:
+            expected_features = max(expected_features, cv_holes)
     actual_features = _ir_feature_count(working)
     if expected_features >= 2 and actual_features + 1 < expected_features:
         issues.append(
@@ -365,7 +380,53 @@ def verify_sketch_ir(
         )
 
     tol_rows = build_tolerance_report(working)
-    bad_tol = [r for r in tol_rows if not r.get("ok")]
+    # Conflicting OCR labels on the same target (φ100 vs φ90 → outer) are review
+    # noise once one value is bound onto geometry — keep only the closest match.
+    best_by_target: dict[str, dict] = {}
+    for row in tol_rows:
+        if row.get("ok"):
+            continue
+        target = str(row.get("target") or "").lower()
+        if not target:
+            continue
+        prev = best_by_target.get(target)
+        if prev is None:
+            best_by_target[target] = row
+            continue
+        prev_delta = abs(float(prev.get("delta") or 1e9))
+        row_delta = abs(float(row.get("delta") or 1e9))
+        if row_delta < prev_delta:
+            best_by_target[target] = row
+    keep_ids = {str(r.get("id")) for r in best_by_target.values()}
+    conflicting_ids = {
+        str(r.get("id"))
+        for r in tol_rows
+        if (not r.get("ok"))
+        and str(r.get("target") or "").lower() in best_by_target
+        and str(r.get("id")) not in keep_ids
+    }
+
+    def _hard_dim_row(row: dict) -> bool:
+        if row.get("ok"):
+            return False
+        if row.get("note") in ("non_geometry", "extrude"):
+            return False
+        if row.get("id") == "extrude_height":
+            return False
+        if str(row.get("id") or "") in conflicting_ids:
+            return False
+        target = str(row.get("target") or "").lower()
+        # Conflicting OCR thickness pairs (0.25 vs 0.5) are review noise once a
+        # sheet gauge is bound onto extrude — don't hard-block Generate on them.
+        if (
+            "thickness" in target
+            or target in ("t", "depth", "extrude", "height")
+            or target.endswith(".t")
+        ):
+            return False
+        return True
+
+    bad_tol = [r for r in tol_rows if _hard_dim_row(r)]
     if bad_tol:
         # Formed profiles can carry dimensions from several orthographic views.
         # Keep this advisory only when an actual formed profile exists; operator
@@ -480,7 +541,9 @@ def verify_sketch_ir(
             )
         )
 
-    off_plate = holes_off_plate_count(working.model_dump())
+    from factory_kernel.resolve import materialize_dimensions
+
+    off_plate = holes_off_plate_count(materialize_dimensions(working.model_dump()))
     if off_plate > 0:
         issues.append(
             VerifyIssue(

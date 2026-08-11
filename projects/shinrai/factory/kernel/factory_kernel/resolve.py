@@ -9,6 +9,7 @@ from typing import Any
 
 from factory_kernel.ir import (
     CircleEntity,
+    ExtrudeOp,
     HoleFeature,
     REALIZED_FEATURE_TYPES,
     RectCutoutFeature,
@@ -211,9 +212,11 @@ def _apply_dimensions(ir: SketchIR) -> None:
     # Collect candidates per (entity_id, prop) then pick best.
     rect_w: dict[str, list[tuple[float, str]]] = {}
     rect_h: dict[str, list[tuple[float, str]]] = {}
+    circle_d: dict[str, list[tuple[float, str]]] = {}
     for dim in ir.dimensions:
         target = dim.target
         dim_id = str(getattr(dim, "id", "") or "")
+        dim_type = str(getattr(dim, "type", "") or "")
         if "." in target:
             eid, prop = target.split(".", 1)
             ent = entity_map.get(eid)
@@ -233,8 +236,11 @@ def _apply_dimensions(ir: SketchIR) -> None:
                         if 0.8 <= val <= 50.0 or f.diameter <= 0:
                             f.diameter = val
                 continue
-            if isinstance(ent, CircleEntity) and dim.type in ("diameter", "linear"):
-                ent.diameter = dim.value
+            if isinstance(ent, CircleEntity) and dim_type in ("diameter", "linear", "radius"):
+                val = float(dim.value)
+                if dim_type == "radius":
+                    val = val * 2.0
+                circle_d.setdefault(target, []).append((val, dim_id))
 
     def _pick_edge(cands: list[tuple[float, str]], current: float) -> float:
         if not cands:
@@ -265,6 +271,83 @@ def _apply_dimensions(ir: SketchIR) -> None:
         ent = entity_map.get(eid)
         if isinstance(ent, RectEntity):
             ent.height = _pick_edge(cands, float(ent.height))
+    for eid, cands in circle_d.items():
+        ent = entity_map.get(eid)
+        if isinstance(ent, CircleEntity):
+            ent.diameter = _pick_edge(cands, float(ent.diameter))
+
+
+def _thickness_dim_values(ir: SketchIR) -> list[float]:
+    vals: list[float] = []
+    for dim in ir.dimensions:
+        target = str(getattr(dim, "target", "") or "").lower()
+        dim_type = str(getattr(dim, "type", "") or "")
+        dim_id = str(getattr(dim, "id", "") or "").lower()
+        semantic = str(getattr(dim, "dim_type", "") or "").lower()
+        is_thickness = (
+            "thickness" in target
+            or target in ("t", "depth", "extrude", "height")
+            or target.endswith(".t")
+            or dim_id in ("t", "t1", "t2")
+            or "thick" in dim_id
+            or dim_type == "thickness"
+            or semantic == "thickness"
+        )
+        if not is_thickness:
+            continue
+        val = float(dim.value)
+        if 0.1 <= val <= 50.0:
+            vals.append(val)
+    return vals
+
+
+def _apply_thickness_to_extrude(ir: SketchIR) -> None:
+    """Bind plate_thickness / t labels onto extrude height when credible."""
+    vals = _thickness_dim_values(ir)
+    if not vals:
+        return
+    # Prefer the largest sheet-gauge candidate; conflicting OCR pairs (0.25 vs 0.5)
+    # should not leave the solid on an unrelated preview height.
+    best = max(vals)
+    for i, op in enumerate(ir.ops):
+        if isinstance(op, ExtrudeOp):
+            ir.ops[i] = ExtrudeOp(kind="extrude", profile=op.profile, height=best)
+
+
+def materialize_dimensions(data: dict[str, Any]) -> dict[str, Any]:
+    """Write labeled dimension overrides back into entity/feature/op fields.
+
+    ``resolve()`` applies dims only in-memory for emit. The stored job IR often
+    still carries underfit sizes (e.g. outer_circle Ø2 while d1=100), so Review
+    forms and holes_off_plate gates see the wrong numbers. Call this before
+    persisting IR after extract / operator PATCH.
+    """
+    if not isinstance(data, dict):
+        return data
+    try:
+        from factory_kernel.ir import SketchIR as SketchIRModel
+
+        blob = dict(data)
+        ocr_blob = ""
+        meta = blob.get("metadata") if isinstance(blob.get("metadata"), dict) else {}
+        if isinstance(meta, dict):
+            ocr_blob = str(meta.get("ocr_text") or "")
+        sanitize_plate_extrude(blob, ocr_text=ocr_blob)
+        working = SketchIRModel.model_validate(blob)
+        _apply_dimensions(working)
+        _apply_thickness_to_extrude(working)
+        out = working.model_dump()
+        # Preserve metadata keys the pydantic dump may reshape, then re-attach
+        # operator/provenance fields from the input.
+        if isinstance(meta, dict):
+            merged_meta = dict(out.get("metadata") or {})
+            for key, val in meta.items():
+                if key not in merged_meta or merged_meta.get(key) in (None, {}, []):
+                    merged_meta[key] = val
+            out["metadata"] = merged_meta
+        return out
+    except Exception:  # noqa: BLE001 — fail-soft; never block the pipeline
+        return data
 
 
 def resolve(ir: SketchIR) -> ResolvedModel:

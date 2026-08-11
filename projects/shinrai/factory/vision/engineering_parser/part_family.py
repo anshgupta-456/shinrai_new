@@ -12,6 +12,7 @@ from factory_kernel.merge import parse_ocr_dimensions
 
 class PartFamily(str, Enum):
     PLATE = "plate"
+    DISK = "disk"
     SHAFT = "shaft"
     L_PROFILE = "l_profile"
     SHEET_METAL_BEND = "sheet_metal_bend"
@@ -25,9 +26,15 @@ _SHAFT = re.compile(
     r"hohlwelle|hollow\s*shaft|\bwelle\b|\bshaft\b|stepped\s*shaft|軸|空心",
     re.IGNORECASE,
 )
+# Circular flange / disk — must win over sheet-metal "flange" bend heuristics.
+_DISK = re.compile(
+    r"フランジ|円板|円盤|円フランジ|\bflange\b|\bdisk\b|\bdisc\b|"
+    r"P\.?\s*C\.?\s*D\.?|ピッチ円|ボルト円",
+    re.IGNORECASE,
+)
 _BEND = re.compile(
     r"曲げ|ベンド|板金|展開|L型|ブラケット|"
-    r"\bbend(?:ing)?\b|\bunfold\b|sheet\s*metal|bracket|flange",
+    r"\bbend(?:ing)?\b|\bunfold\b|sheet\s*metal|bracket",
     re.IGNORECASE,
 )
 _L_PROFILE = re.compile(r"L型|L\s*[-－]?ブラケット|angle\s*bracket|L-profile", re.IGNORECASE)
@@ -38,6 +45,25 @@ _MULTI = re.compile(
     re.MULTILINE,
 )
 _MULTI_MARKDOWN = re.compile(r"[①②③④⑤⑥⑦⑧⑨⑩]")
+_PLATE_WXH = re.compile(r"(?<![\d.])\d+(?:\.\d+)?\s*[xX×]\s*\d+(?:\.\d+)?", re.IGNORECASE)
+
+
+def _looks_like_disk(text: str, diameters: list, linears: list) -> bool:
+    """Concentric φ callouts / PCD / flange keywords → circular plate, not shaft/bend."""
+    if _DISK.search(text):
+        return True
+    large = sorted({float(d.value) for d in diameters if float(d.value) > 50.0}, reverse=True)
+    holes = [d for d in diameters if 0.8 <= float(d.value) <= 50.0]
+    # φ100 / φ62 / φ59 style outlines with bolt holes and no clear W×H plate envelope.
+    if len(large) >= 2 and holes and not _PLATE_WXH.search(text):
+        return True
+    if len(large) >= 2 and re.search(r"\d+\s*[-xX×]\s*[øØΦφ]", text) and not _PLATE_WXH.search(text):
+        return True
+    # Diameter-dominant drawing with few linears (thickness only) — not a rect plate.
+    if len(large) >= 1 and len(diameters) >= 2 and len(linears) <= 2 and not _PLATE_WXH.search(text):
+        if re.search(r"[øØΦφ]|直径", text):
+            return True
+    return False
 
 
 def classify_part_family(
@@ -50,15 +76,18 @@ def classify_part_family(
         # Never guess which labeled item the operator wants. Selection/split is a
         # hard prerequisite; the selected excerpt is classified again afterward.
         return PartFamily.MULTI_PART_SHEET
+    dims = parse_ocr_dimensions(text)
+    diameters = [d for d in dims if d.kind == "diameter"]
+    linears = [d for d in dims if d.kind == "linear"]
+    # Disk/flange before shaft: concentric φ drawings used to become shafts or bends.
+    if _looks_like_disk(text, diameters, linears) and not _SHAFT.search(text):
+        return PartFamily.DISK
     if _SHAFT.search(text):
         return PartFamily.SHAFT
     if _HOPPER.search(text):
         return PartFamily.HOPPER
     if _TRAY.search(text):
         return PartFamily.TRAY
-    dims = parse_ocr_dimensions(text)
-    diameters = [d for d in dims if d.kind == "diameter"]
-    linears = [d for d in dims if d.kind == "linear"]
     # Hole/view diameters on plate/panel drawings must not force shaft.
     if len(diameters) >= 3 and len(linears) >= 1 and not (_BEND.search(text) or _L_PROFILE.search(text)):
         if not re.search(r"パネル|平板|プレート|plate|panel|t\s*=\s*[\d.]+", text, re.I):

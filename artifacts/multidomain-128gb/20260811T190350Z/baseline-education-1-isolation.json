@@ -1,0 +1,10 @@
+{
+  "ok": true,
+  "checks": [
+    {
+      "id": "isolation_summary",
+      "status": "pass",
+      "message": "no leaks observed"
+    }
+  ]
+}

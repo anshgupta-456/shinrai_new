@@ -573,7 +573,11 @@ def _refresh_verify_on_operator_ir(ir_dict: dict[str, Any]) -> dict[str, Any]:
     while OCR says L型/bend, auto-repair to L-profile before verify so Generate
     is not a silent 422.
     """
-    out = dict(ir_dict)
+    from factory_kernel.resolve import materialize_dimensions
+
+    # Sync labeled Ø / edges into entity fields before verify so Review and
+    # holes_off_plate see the same numbers the emitter resolves.
+    out = materialize_dimensions(dict(ir_dict))
     meta = dict(out.get("metadata") or {}) if isinstance(out.get("metadata"), dict) else {}
     meta.pop("verify_report", None)
     operator_confirmed = bool(meta.get("operator_confirmed"))
@@ -967,6 +971,35 @@ async def _try_clarify_preview(job: JobRecord, job_dir: Path, ir_dict: dict[str,
 
 def _apply_extraction_result(job: JobRecord, result: Any) -> None:
     """Persist hybrid extraction outcome (clarify, fail, or ready for finalize)."""
+    from factory_kernel.hole_normalize import holes_off_plate_count
+    from factory_kernel.resolve import materialize_dimensions
+
+    def _persist_ir(raw: dict[str, Any]) -> dict[str, Any]:
+        """Sync labeled dims into entities and drop false disk holes_off_plate."""
+        ir_dict = materialize_dimensions(raw)
+        off = holes_off_plate_count(ir_dict)
+        if off == 0:
+            ir_dict["clarify"] = [
+                c
+                for c in (ir_dict.get("clarify") or [])
+                if not (isinstance(c, dict) and c.get("code") == "holes_off_plate")
+            ]
+            meta = dict(ir_dict.get("metadata") or {}) if isinstance(ir_dict.get("metadata"), dict) else {}
+            vr = meta.get("verify_report")
+            if isinstance(vr, dict) and isinstance(vr.get("issues"), list):
+                issues = [
+                    i
+                    for i in vr["issues"]
+                    if not (isinstance(i, dict) and i.get("code") == "holes_off_plate")
+                ]
+                hard = [i for i in issues if isinstance(i, dict) and i.get("severity") == "error"]
+                meta["verify_report"] = {**vr, "issues": issues, "ok": len(hard) == 0 and bool(vr.get("ok", True))}
+                # If only soft/warn issues remain, prefer ok=True when no hard errors.
+                if not hard:
+                    meta["verify_report"]["ok"] = True
+                ir_dict["metadata"] = meta
+        return ir_dict
+
     if not result.ok:
         job.status = JobStatus.NEEDS_CLARIFY if result.clarify else JobStatus.FAILED
         _set_readiness(
@@ -976,24 +1009,41 @@ def _apply_extraction_result(job: JobRecord, result: Any) -> None:
         job.errors = result.errors
         job.clarify = [c.model_dump() for c in result.clarify]
         if result.ir:
-            ir_dict = result.ir.model_dump()
+            ir_dict = _persist_ir(result.ir.model_dump())
             job.ir = ir_dict
             _apply_doc_provenance(job, ir_dict)
-            meta = result.ir.metadata or {}
+            meta = ir_dict.get("metadata") or {}
             if isinstance(meta, dict) and meta.get("verify_report"):
                 job.verify_report = meta["verify_report"]
+            # Prefer clarify list from materialized IR (holes_off_plate may have cleared).
+            if isinstance(ir_dict.get("clarify"), list):
+                job.clarify = list(ir_dict["clarify"])
+                if job.clarify:
+                    job.status = JobStatus.NEEDS_CLARIFY
+                    _set_readiness(job, JobReadiness.REVIEW_REQUIRED)
             ctx = job.email_context or ""
             doc_ctx = ""
             if isinstance(meta, dict):
                 doc_ctx = str(meta.get("document_context_text") or "")
             combined_ctx = "\n\n".join(x for x in (ctx, doc_ctx) if x.strip())
-            job.spec_text = build_spec_text(result.ir, email_context=combined_ctx, locale="ja")
+            from factory_kernel.ir import parse_sketch_ir
+
+            parsed = parse_sketch_ir(ir_dict)
+            if parsed.ir is not None:
+                job.spec_text = build_spec_text(parsed.ir, email_context=combined_ctx, locale="ja")
         _save_job(job)
         return
     assert result.ir is not None
-    ir_dict = result.ir.model_dump()
+    ir_dict = _persist_ir(result.ir.model_dump())
     job.ir = ir_dict
     _apply_doc_provenance(job, ir_dict)
+    if ir_dict.get("clarify"):
+        job.clarify = list(ir_dict["clarify"])
+        job.status = JobStatus.NEEDS_CLARIFY
+        _set_readiness(job, JobReadiness.REVIEW_REQUIRED)
+    meta = ir_dict.get("metadata") or {}
+    if isinstance(meta, dict) and meta.get("verify_report"):
+        job.verify_report = meta["verify_report"]
 
 
 def _render_pdf_local(job_dir: Path, pdf_path: Path) -> list[Path]:

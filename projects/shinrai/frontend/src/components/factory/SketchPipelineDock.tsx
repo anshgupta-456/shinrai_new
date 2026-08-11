@@ -128,6 +128,7 @@ export function SketchPipelineDock({ messages }: { messages: Messages; locale?: 
     const dock = (
         <aside
             className="sketch-pipeline-dock shinrai-card"
+            data-theme="dark"
             role="status"
             aria-live="polite"
             aria-label={title}
@@ -161,7 +162,7 @@ export function SketchPipelineDock({ messages }: { messages: Messages; locale?: 
             <p className="sketch-pipeline-dock-subtitle">{subtitle}</p>
 
             <p
-                className={`sketch-pipeline-dock-doclane text-xs opacity-80 ${showDocLane ? "" : "sketch-pipeline-dock-slot-hidden"}`}
+                className={`sketch-pipeline-dock-doclane text-xs ${showDocLane ? "" : "sketch-pipeline-dock-slot-hidden"}`}
                 aria-hidden={!showDocLane}
             >
                 {showDocLane ? (

@@ -24,8 +24,9 @@ class HolePattern:
     evidence: list[str] = field(default_factory=list)
 
 
-_COUNT_DIA = re.compile(r"(\d+)\s*[-xX×]\s*[øØΦφ]\s*(\d+(?:\.\d+)?)")
-_GRID_DIA = re.compile(r"(\d+)\s*[xX×]\s*(\d+)\s*[- ]*\s*[øØΦφ]\s*(\d+(?:\.\d+)?)")
+# の = common JA-OCR misread of handwritten φ (e.g. "2×3-の6", "6-の9").
+_COUNT_DIA = re.compile(r"(\d+)\s*[-xX×－]\s*[øØΦφの]\s*(\d+(?:\.\d+)?)")
+_GRID_DIA = re.compile(r"(\d+)\s*[xX×]\s*(\d+)\s*[-－ ]*\s*[øØΦφの]\s*(\d+(?:\.\d+)?)")
 _PITCH_X = re.compile(r"(?:X\s*(?:pitch|ピッチ)|pitch\s*X)\s*[:＝=]?\s*(\d+(?:\.\d+)?)", re.I)
 _PITCH_Y = re.compile(r"(?:Y\s*(?:pitch|ピッチ)|pitch\s*Y)\s*[:＝=]?\s*(\d+(?:\.\d+)?)", re.I)
 _PITCH_PAIR = re.compile(r"(?:pitch|ピッチ|P)\s*[:＝=]?\s*(\d+(?:\.\d+)?)\s*[xX×]\s*(\d+(?:\.\d+)?)", re.I)
@@ -40,6 +41,8 @@ _CENTER_X = re.compile(r"(?:X\s*(?:centered|symmetric)|左右対称|幅中心|ce
 _CENTER_Y = re.compile(r"(?:Y\s*(?:centered|symmetric)|上下対称|高さ中心|centerline\s*Y|中心線上)", re.I)
 # Bolt-circle / pitch-circle diameter: "P.C.D 80", "PCDø80", "ピッチ円 80", "ボルト円 Ø80".
 _PCD = re.compile(r"(?:P\.?\s*C\.?\s*D\.?|ピッチ円|ボルト円)\s*[:＝=]?\s*[øØΦφ]?\s*(\d+(?:\.\d+)?)", re.I)
+# Equal angular spacing on a bolt circle (e.g. 60° → 6 holes).
+_EQUAL_ANGLE = re.compile(r"(?<![\d.])(15|20|30|45|60|72|90|120)\s*[°度]")
 
 
 def parse_hole_pattern(text: str) -> HolePattern:
@@ -58,6 +61,17 @@ def parse_hole_pattern(text: str) -> HolePattern:
             out.cols = out.count
             out.diameter = float(callout.group(2))
             out.evidence.append(callout.group(0))
+
+    if out.count <= 0:
+        ang = _EQUAL_ANGLE.search(blob)
+        if ang:
+            deg = float(ang.group(1))
+            if deg > 0 and abs(360.0 % deg) < 1e-6:
+                n = int(round(360.0 / deg))
+                if 2 <= n <= 36:
+                    out.count = n
+                    out.cols = n
+                    out.evidence.append(ang.group(0))
 
     pair = _PITCH_PAIR.search(blob)
     if pair:

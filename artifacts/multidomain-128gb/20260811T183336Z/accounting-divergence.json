@@ -1,0 +1,15 @@
+{
+  "spark_ledger_delta_bytes": 8272829664,
+  "observed_host_delta_bytes": 82702336,
+  "observed_rss_delta_bytes": 17809408,
+  "peak_outstanding_bytes": 8272829664,
+  "peak_kv_reserved_bytes": 2592307200,
+  "divergence": false,
+  "reason": null,
+  "threshold_ratio": 3.0,
+  "threshold_min_bytes": 2147483648,
+  "gap_notes": [
+    "RESOURCE-MANAGEMENT-ENFORCEMENT GAP: models ready but weights_committed_bytes=0 (remote engine weights not reflected on control-plane ledger)"
+  ],
+  "unit": "bytes"
+}
