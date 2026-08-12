@@ -65,6 +65,20 @@ Pydantic models: `kernel/factory_kernel/ir.py`
 3. OpenSCAD runs in an **isolated GPL sidecar** — we generate scripts only.
 4. Missing required fields → `clarify[]` populated; job status `needs_clarify`.
 
+## Model residency (cold vs warm)
+
+| Model | Role | Residency | Factory behaviour |
+|-------|------|-----------|-------------------|
+| **Gemma 4 26B** (`FACTORY_GENIUS_URL`) | Product genius + Factory QA / default `gemma` backend | **WARM required** | Probe only. Never cold-start from Factory. |
+| **Gemma 4 12B** (`FACTORY_12B_VISION_URL` :8005) | Doc’s fast Factory vision reader (`FACTORY_VISION_BACKEND=gemma12b`) | **COLD OK** | Auto-warm on demand via warm agent `POST /warm-12b` → `ops/h200-start-gemma12b-8005.sh` (sidecar). Weights: latest **QAT UD-Q4_K_XL** + `mmproj-F16` from `unsloth/gemma-4-12B-it-qat-GGUF` (`ops/h200-download-gemma12b-qat-q4.sh`). Do **not** Spark-`warm12` under `max_llm_residents=1` (demotes genius). |
+| **Qwen3.5-9B** (`FACTORY_QWEN9B_VL_URL`) | Factory VLM fallback when Pipeline A misses | **COLD OK** | Auto-warm via `:8098` `/warm`. |
+| Pipeline A (eng-parser) | Deterministic extract | No model | Preferred path; skips VLM when confidence ≥ gate. |
+
+See `vision/gemma_residency.py`, `vision/gemma12b_auto_warm.py`, `vision/qwen_auto_warm.py`.
+Health (`GET /health`) reports residency policy + live probes.
+
+To use the 12B path: set `FACTORY_VISION_BACKEND=gemma12b` and
+`FACTORY_12B_VISION_URL=http://host.docker.internal:8005/v1` (restart warm agent after pull).
 ## Ports (default)
 
 - API: `8420`
