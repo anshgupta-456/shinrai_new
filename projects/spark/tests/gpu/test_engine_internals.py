@@ -287,6 +287,11 @@ def test_the_probe_measures_a_real_device() -> None:
     assert report.architecture in {"arm64", "amd64"}
     assert report.driver_version and not report.driver_version.startswith("mock")
     assert int(report.allocatable_bytes) > 0
+    assert report.hbm_used_bytes is not None
+    assert report.hbm_free_bytes is not None
+    assert int(report.hbm_used_bytes) + int(report.hbm_free_bytes) == int(
+        report.allocatable_bytes
+    )
 
     # Zero, and honestly so: NVML does not report achieved bandwidth, and the fallback used
     # to claim 273 GB/s it had never measured. The P0 spike fills this in with a benchmark.

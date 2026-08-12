@@ -65,6 +65,14 @@ class MemorySnapshot:
     oldest_lease_age: Millis
     captured_at_ns: Nanos
 
+    device_hbm: Mapping[str, Any] | None = None
+    """Optional NVML HBM observation attached by the engine SNAPSHOT path.
+
+    Keys when present: ``total_bytes``, ``used_bytes``, ``free_bytes``, ``provenance``.
+    Observability only — never feed into an allocator. ``None`` means the engine did not
+    measure (static probe / no GPU), not that HBM is zero.
+    """
+
     @property
     def headroom(self) -> Bytes:
         return Bytes(max(0, int(self.allocatable) - int(self.outstanding)))
@@ -80,7 +88,7 @@ class MemorySnapshot:
 
         Observability only — never feed this into an allocator.
         """
-        return {
+        body: dict[str, Any] = {
             "total": int(self.total),
             "reserve": int(self.reserve),
             "allocatable": int(self.allocatable),
@@ -98,6 +106,9 @@ class MemorySnapshot:
                 for name, usage in self.pools.items()
             },
         }
+        if self.device_hbm is not None:
+            body["device_hbm"] = dict(self.device_hbm)
+        return body
 
     @classmethod
     def from_wire(cls, payload: Mapping[str, Any]) -> MemorySnapshot:
@@ -116,6 +127,14 @@ class MemorySnapshot:
                 outstanding=Bytes(int(raw["outstanding"])),
                 leases=int(raw["leases"]),
             )
+        raw_hbm = payload.get("device_hbm")
+        device_hbm: Mapping[str, Any] | None
+        if raw_hbm is None:
+            device_hbm = None
+        elif isinstance(raw_hbm, Mapping):
+            device_hbm = dict(raw_hbm)
+        else:
+            raise ValueError("snapshot device_hbm must be an object when present")
         return cls(
             total=Bytes(int(payload["total"])),
             reserve=Bytes(int(payload["reserve"])),
@@ -126,6 +145,7 @@ class MemorySnapshot:
             tenants=int(payload["tenants"]),
             oldest_lease_age=Millis(int(payload["oldest_lease_age_ms"])),
             captured_at_ns=Nanos(int(payload["captured_at_ns"])),
+            device_hbm=device_hbm,
         )
 
 

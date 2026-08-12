@@ -433,6 +433,15 @@ def extract_ledger(body: dict[str, Any]) -> dict[str, Any]:
     budget = body.get("budget") or {}
     pools = (budget.get("pools") or {}) if isinstance(budget, dict) else {}
     kv_pool = pools.get("kv") or {}
+    accounting = body.get("accounting") or {}
+    gpu = body.get("gpu") or {}
+
+    def tagged_prov(key: str) -> str:
+        raw = res.get(key)
+        if isinstance(raw, dict):
+            return str(raw.get("provenance") or "UNAVAILABLE")
+        return "UNAVAILABLE"
+
     return {
         "spark_managed_capacity_bytes": resource_value(res.get("spark_managed_capacity_bytes")),
         "headroom_bytes": resource_value(res.get("headroom_bytes")),
@@ -441,9 +450,18 @@ def extract_ledger(body: dict[str, Any]) -> dict[str, Any]:
         "kv_available_bytes": resource_value(res.get("kv_available_bytes")),
         "weights_committed_bytes": resource_value(res.get("weights_committed_bytes")),
         "physical_hbm_bytes": resource_value(res.get("physical_hbm_bytes")),
-        "physical_hbm_provenance": (res.get("physical_hbm_bytes") or {}).get("provenance")
-        if isinstance(res.get("physical_hbm_bytes"), dict)
-        else "UNAVAILABLE",
+        "physical_hbm_provenance": tagged_prov("physical_hbm_bytes"),
+        "total_hbm_bytes": resource_value(res.get("total_hbm_bytes")),
+        "used_hbm_bytes": resource_value(res.get("used_hbm_bytes")),
+        "free_hbm_bytes": resource_value(res.get("free_hbm_bytes")),
+        "model_weight_bytes": resource_value(res.get("model_weight_bytes")),
+        "kv_cache_bytes": resource_value(res.get("kv_cache_bytes")),
+        "fragmentation_estimate_bytes": resource_value(res.get("fragmentation_estimate_bytes")),
+        "unaccounted_hbm_bytes": resource_value(res.get("unaccounted_hbm_bytes")),
+        "hardware_utilization": resource_value(res.get("hardware_utilization")),
+        "hardware_utilization_provenance": tagged_prov("hardware_utilization"),
+        "gpu_capability": gpu.get("capability"),
+        "accounting": accounting if isinstance(accounting, dict) else {},
         "budget_total_device_bytes": budget.get("total_device_bytes") if isinstance(budget, dict) else None,
         "budget_allocatable_bytes": budget.get("allocatable_bytes") if isinstance(budget, dict) else None,
         "budget_outstanding_bytes": budget.get("outstanding_bytes") if isinstance(budget, dict) else None,
@@ -1625,8 +1643,38 @@ def pinned_disrupted(before_models: list[dict[str, Any]], after_models: list[dic
     return False
 
 
-def compute_accounting_divergence(timeline: Timeline, start_snap: SparkSnap) -> dict[str, Any]:
-    """Compare Spark ledger growth vs host/RSS growth."""
+def hbm_accounting_table(snap: SparkSnap) -> dict[str, Any]:
+    """Side-by-side ledger vs NVML figures for acceptance reports."""
+    led = snap.ledger or {}
+    weights = int(led.get("weights_committed_bytes") or led.get("model_weight_bytes") or 0)
+    kv = int(led.get("kv_reserved_bytes") or led.get("kv_cache_bytes") or 0)
+    ledger_memory = int(led.get("budget_outstanding_bytes") or (weights + kv))
+    actual_nvml = led.get("used_hbm_bytes")
+    unaccounted = led.get("unaccounted_hbm_bytes")
+    if unaccounted is None and actual_nvml is not None:
+        unaccounted = int(actual_nvml) - ledger_memory
+    variance = None
+    variance_fail = False
+    if actual_nvml is not None and int(actual_nvml) > 0:
+        variance = abs(ledger_memory - int(actual_nvml)) / float(actual_nvml)
+        variance_fail = variance > 0.05
+    return {
+        "ledger_memory": ledger_memory,
+        "actual_nvml_memory": actual_nvml,
+        "kv_cache_memory": kv,
+        "model_weight_memory": weights,
+        "unaccounted_memory": unaccounted,
+        "fragmentation_estimate": led.get("fragmentation_estimate_bytes"),
+        "physical_hbm_provenance": led.get("physical_hbm_provenance"),
+        "variance_ratio": variance,
+        "variance_exceeds_5pct": variance_fail,
+    }
+
+
+def compute_accounting_divergence(
+    timeline: Timeline, start_snap: SparkSnap, end_snap: SparkSnap | None = None
+) -> dict[str, Any]:
+    """Compare Spark ledger growth vs host/RSS growth; NVML vs ledger when available."""
     start_out = int((start_snap.ledger or {}).get("budget_outstanding_bytes") or 0)
     start_host = int((start_snap.host_memory or {}).get("used") or 0)
     start_rss = int((start_snap.processes or {}).get("total_matched_rss_bytes") or 0)
@@ -1647,12 +1695,28 @@ def compute_accounting_divergence(timeline: Timeline, start_snap: SparkSnap) -> 
             divergence = True
             reason = "observed_memory_growth_exceeds_ledger_by_ratio"
     # weights_committed stays 0 while models ready → enforcement/accounting note
-    weights = int((start_snap.ledger or {}).get("weights_committed_bytes") or 0)
-    gap_notes = []
-    if weights == 0 and any(m.get("ready") for m in start_snap.models):
+    probe_snap = end_snap or start_snap
+    weights = int((probe_snap.ledger or {}).get("weights_committed_bytes") or 0)
+    gap_notes: list[str] = []
+    if weights == 0 and any(m.get("ready") for m in probe_snap.models):
         gap_notes.append(
             "RESOURCE-MANAGEMENT-ENFORCEMENT GAP: models ready but weights_committed_bytes=0 "
-            "(remote engine weights not reflected on control-plane ledger)"
+            "(WEIGHTS lease not reflected on control-plane ledger — renew/rebind failed)"
+        )
+        divergence = True
+        reason = reason or "weights_committed_zero_while_ready"
+    hbm_table = hbm_accounting_table(probe_snap)
+    if hbm_table.get("variance_exceeds_5pct"):
+        divergence = True
+        reason = reason or "ledger_vs_nvml_variance_exceeds_5pct"
+        gap_notes.append(
+            f"ACCOUNTING VARIANCE FAIL: |ledger-nvml|/nvml="
+            f"{hbm_table.get('variance_ratio'):.4f} > 0.05 "
+            f"(ledger={hbm_table['ledger_memory']} nvml={hbm_table['actual_nvml_memory']})"
+        )
+    elif hbm_table.get("actual_nvml_memory") is None:
+        gap_notes.append(
+            "physical_hbm/NVML used UNAVAILABLE on /v1/status — cannot prove H200 HBM accounting"
         )
     return {
         "spark_ledger_delta_bytes": ledger_delta,
@@ -1665,6 +1729,7 @@ def compute_accounting_divergence(timeline: Timeline, start_snap: SparkSnap) -> 
         "threshold_ratio": ACCOUNTING_DIVERGENCE_RATIO,
         "threshold_min_bytes": ACCOUNTING_DIVERGENCE_MIN_BYTES,
         "gap_notes": gap_notes,
+        "hbm_side_by_side": hbm_table,
         "unit": "bytes",
     }
 
@@ -1688,7 +1753,7 @@ def write_full_report(
     ledger_delta = max(0, timeline.peak_outstanding - start_out)
     kv_delta = max(0, timeline.peak_kv - start_kv)
     ledger_moved = kv_delta > 64 * 1024**2 or ledger_delta > 64 * 1024**2
-    accounting = compute_accounting_divergence(timeline, start_snap)
+    accounting = compute_accounting_divergence(timeline, start_snap, end_snap)
     (out_dir / "accounting-divergence.json").write_text(json.dumps(accounting, indent=2), encoding="utf-8")
 
     disrupted = pinned_disrupted(start_snap.models, end_snap.models)
@@ -1770,7 +1835,14 @@ def write_full_report(
     else:
         mem_mgmt = "FAIL"
 
-    if accounting["divergence"] and mem_mgmt == "PASS":
+    hbm_side = accounting.get("hbm_side_by_side") or {}
+    hard_acct_fail = accounting.get("reason") in {
+        "weights_committed_zero_while_ready",
+        "ledger_vs_nvml_variance_exceeds_5pct",
+    } or bool(hbm_side.get("variance_exceeds_5pct"))
+    if hard_acct_fail:
+        acct_verdict = "FAIL"
+    elif accounting["divergence"] and mem_mgmt == "PASS":
         acct_verdict = "CONDITIONAL"
     elif accounting["divergence"] and oom:
         acct_verdict = "FAIL"
@@ -1863,11 +1935,18 @@ def write_full_report(
         "measurement_host_is_client": MEASUREMENT_HOST_IS_CLIENT,
         "host_pressure_warned": host_warn,
         "enforce_host_physical_stop": ENFORCE_HOST_PHYSICAL_STOP,
-        "physical_hbm": "UNAVAILABLE"
-        if (start_snap.ledger or {}).get("physical_hbm_provenance") == "UNAVAILABLE"
-        or (start_snap.ledger or {}).get("physical_hbm_bytes") is None
-        else "AVAILABLE",
-        "physical_hbm_bytes": (start_snap.ledger or {}).get("physical_hbm_bytes"),
+        "physical_hbm": (
+            "AVAILABLE"
+            if (end_snap.ledger or {}).get("used_hbm_bytes") is not None
+            or (
+                (end_snap.ledger or {}).get("physical_hbm_provenance") not in (None, "UNAVAILABLE")
+                and (end_snap.ledger or {}).get("physical_hbm_bytes") is not None
+            )
+            else "UNAVAILABLE"
+        ),
+        "physical_hbm_bytes": (end_snap.ledger or {}).get("physical_hbm_bytes")
+        or (end_snap.ledger or {}).get("total_hbm_bytes"),
+        "hbm_side_by_side": hbm_side,
         "first_queueing": first_queue,
         "first_admission_rejection": first_reject,
         "first_tenant_throttle": first_tenant_throttle,
@@ -1910,7 +1989,8 @@ def write_full_report(
         f"({bytes_to_gb(spark_budget)} GB decimal, provenance=CONFIGURED); "
         f"budget.total_device_bytes={budget_total} ({bytes_to_gb(budget_total)} GB decimal). "
         "Live cutover uses TOTAL_DEVICE_BYTES≈144–150.7e9 (H200 measured HBM − CUDA/reserve carve), "
-        "not the base.toml 112e9 DGX default. physical_hbm_bytes=UNAVAILABLE (never invented). "
+        "not the base.toml 112e9 DGX default. physical HBM used/free come from engine NVML "
+        "via SNAPSHOT device_hbm when available (never invented on the control plane). "
         f"KV pool ceiling live=90e9 bytes; genius KV ≈ {KV_BYTES_PER_TOKEN} B/tok + {KV_SEQ_CONST_BYTES} B/seq."
     )
 
@@ -1996,7 +2076,27 @@ def write_full_report(
         f"Observed RSS delta:      {accounting['observed_rss_delta_bytes']} bytes",
         f"Divergence:              {accounting['divergence']}",
         "```",
+        "",
+        "### Ledger vs NVML (side-by-side)",
+        "",
+        "| metric | bytes |",
+        "|---|---:|",
     ]
+    hbm = accounting.get("hbm_side_by_side") or {}
+    for key in (
+        "ledger_memory",
+        "actual_nvml_memory",
+        "kv_cache_memory",
+        "model_weight_memory",
+        "unaccounted_memory",
+    ):
+        lines.append(f"| {key} | {hbm.get(key)} |")
+    if hbm.get("variance_ratio") is not None:
+        lines.append(
+            f"| variance_ratio | {hbm.get('variance_ratio'):.4f} "
+            f"(fail={hbm.get('variance_exceeds_5pct')}) |"
+        )
+    lines.append(f"| physical_hbm_provenance | {hbm.get('physical_hbm_provenance')} |")
     for note in accounting.get("gap_notes") or []:
         lines.append(f"- {note}")
     lines += [

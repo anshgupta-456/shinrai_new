@@ -274,6 +274,44 @@ class ResidencyMachine:
         self._observe(current, updated)
         return Ok(updated)
 
+    def rebind_lease(
+        self,
+        digest: ModelDigest,
+        lease: LeaseId,
+        *,
+        reason: str = "weight_lease_rebound",
+    ) -> Outcome[Record, IllegalTransition]:
+        """Replace the lease id on a memory-holding resident without changing state.
+
+        Used when a weights lease expired or was swept while residency stayed READY: the
+        manager re-reserves and must attach the new lease id. There is no READY→READY edge
+        on purpose (that would reset ``since_ns`` and break idle accounting), so lease
+        rebinding is an explicit, narrow operation.
+        """
+        current = self.record(digest)
+        if not current.holds_memory:
+            self._log.error(
+                "rebind_lease_refused_not_holding",
+                component=COMPONENT,
+                digest=digest,
+                state=current.state.value,
+            )
+            return Err(
+                IllegalTransition(
+                    digest=digest, from_state=current.state, to_state=current.state
+                )
+            )
+        updated = replace(current, lease=lease, reason=reason)
+        self._records[digest] = updated
+        self._log.warning(
+            "weight_lease_rebound",
+            component=COMPONENT,
+            digest=str(digest),
+            lease=str(lease),
+            reason=reason,
+        )
+        return Ok(updated)
+
     def forget(self, digest: ModelDigest) -> None:
         """Drop the record entirely, for a model removed from the registry.
 

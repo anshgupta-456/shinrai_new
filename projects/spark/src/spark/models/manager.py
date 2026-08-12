@@ -42,6 +42,7 @@ from spark.common.units import Bytes, Millis, Nanos
 from spark.health import probes
 from spark.interfaces.health import Probe, ProbeKind
 from spark.interfaces.memory import (
+    DenialReason,
     MemoryBudgetManager,
     PoolId,
     Reservation,
@@ -101,6 +102,11 @@ MODEL_PROMOTIONS: Final = metric_name("model", "promotions_total")
 MODEL_EVICTIONS: Final = metric_name("model", "evictions_total")
 MODEL_EVICTION_BLOCKED_INFLIGHT: Final = metric_name(
     "model", "eviction_blocked_inflight_total"
+)
+WEIGHT_LEASE_RENEWS: Final = metric_name("model", "weight_lease_renews_total")
+WEIGHT_LEASE_REBINDS: Final = metric_name("model", "weight_lease_rebinds_total")
+WEIGHT_ACCOUNTING_DIVERGENCE: Final = metric_name(
+    "model", "weight_accounting_divergence_total"
 )
 RECOVER_RELOADS: Final = metric_name("engine", "recover_reloads_total")
 """B2 request-path residency outcomes: already_ready | requested | ready | failed."""
@@ -163,6 +169,13 @@ class ManagerPolicy:
 
     `test_config_loader.py` asserts the deployment path turns it on, so the two defaults
     disagreeing is a stated arrangement with a test on it, not a drift."""
+
+    weights_lease_renewal_enabled: bool = False
+    """⚠ **Defaults off for the same FakeClock reason as ``eviction_enabled``.**
+
+    Deployment ``bootstrap`` turns this **on**. Without renewal, the engine sweeper expires
+    WEIGHTS leases after ``weights_lease_ttl`` while residency stays READY — operators then
+    see ``weights_committed_bytes=0`` with models pinned (the multidomain stress gap)."""
 
     engine_port_base: int = 8080
     """First ``--port`` handed to a non-null runner argv.
@@ -239,6 +252,7 @@ class ModelManager:
         self._started = False
         self._draining = False
         self._eviction_task: asyncio.Task[None] | None = None
+        self._weight_lease_task: asyncio.Task[None] | None = None
         self._next_engine_port = int(self._policy.engine_port_base)
 
     @property
@@ -269,11 +283,14 @@ class ModelManager:
         self._started = True
         if self._policy.eviction_enabled:
             self._eviction_task = asyncio.create_task(self._eviction_loop())
+        if self._policy.weights_lease_renewal_enabled:
+            self._weight_lease_task = asyncio.create_task(self._weight_lease_loop())
         self._log.info(
             "manager_started",
             component=COMPONENT,
             available=report.usable,
             rejected=len(report.rejections),
+            weights_lease_renewal=self._policy.weights_lease_renewal_enabled,
         )
         for raw_alias in self._policy.autoload_aliases:
             alias = ModelAlias(raw_alias)
@@ -300,6 +317,9 @@ class ModelManager:
         if self._eviction_task is not None:
             self._eviction_task.cancel()
             self._eviction_task = None
+        if self._weight_lease_task is not None:
+            self._weight_lease_task.cancel()
+            self._weight_lease_task = None
 
         for record in self._residency.resident():
             if record.state is ResidencyState.READY:
@@ -782,6 +802,127 @@ class ModelManager:
             except Exception as exc:
                 self._log.error("eviction_loop_error", component=COMPONENT, error=str(exc))
 
+    async def _weight_lease_loop(self) -> None:
+        """Renew WEIGHTS leases for residents that still hold memory.
+
+        The lease TTL is the only bound on a crashed mid-load reservation. Without this
+        tick, a healthy READY model loses its engine lease to the sweeper after
+        ``weights_lease_ttl`` and ``weights_committed_bytes`` silently drops to 0 while
+        GPU residency continues — the stress-validation gap.
+
+        Same lock-yield rule as eviction: if an operator action holds the lock, skip the
+        tick rather than queue behind it.
+        """
+        # Renew well inside the TTL. Cap by eviction_tick so we don't spin denser than
+        # other housekeeping; floor at 1s so a misconfigured 1ms tick cannot DOS renew.
+        tick = Millis(
+            max(
+                1_000,
+                min(int(self._policy.eviction_tick_ms), int(self._policy.weights_lease_ttl) // 3),
+            )
+        )
+        while True:
+            try:
+                await self._clock.sleep(tick)
+                if self._draining:
+                    break
+                if self._lock.locked():
+                    continue
+                await self._renew_weight_leases()
+            except asyncio.CancelledError:
+                break
+            except Exception as exc:
+                self._log.error("weight_lease_loop_error", component=COMPONENT, error=str(exc))
+
+    async def _renew_weight_leases(self) -> None:
+        """Renew or rebind every resident WEIGHTS lease; warn on ledger/residency drift."""
+        for record in self._residency.resident():
+            if record.lease is None:
+                self._metrics.counter(WEIGHT_ACCOUNTING_DIVERGENCE, {"reason": "missing_lease"}).inc()
+                self._log.warning(
+                    "weight_accounting_divergence",
+                    component=COMPONENT,
+                    digest=str(record.digest),
+                    state=record.state.value,
+                    detail="resident_holds_memory_without_lease",
+                )
+                continue
+            renewed = await self._memory.renew(record.lease)
+            if isinstance(renewed, Ok):
+                self._metrics.counter(WEIGHT_LEASE_RENEWS, {"result": "ok"}).inc()
+                continue
+            reason = renewed.error.reason
+            self._metrics.counter(
+                WEIGHT_LEASE_RENEWS, {"result": reason.value if hasattr(reason, "value") else str(reason)}
+            ).inc()
+            self._metrics.counter(
+                WEIGHT_ACCOUNTING_DIVERGENCE, {"reason": "renew_failed"}
+            ).inc()
+            self._log.warning(
+                "weight_accounting_divergence",
+                component=COMPONENT,
+                digest=str(record.digest),
+                state=record.state.value,
+                lease=str(record.lease),
+                denial=reason.value if hasattr(reason, "value") else str(reason),
+                detail="ledger_lease_missing_while_resident_ready",
+            )
+            if reason in {DenialReason.UNKNOWN_LEASE, DenialReason.LEASE_EXPIRED}:
+                await self._rebind_weight_lease(record.digest)
+
+    async def _rebind_weight_lease(self, digest: ModelDigest) -> None:
+        """Best-effort: re-reserve + commit declared weight bytes and attach the new lease."""
+        entry = self._registry.entry(digest)
+        if entry is None:
+            return
+        record = self._residency.record(digest)
+        if not record.holds_memory or record.state is not ResidencyState.READY:
+            return
+        requested = Bytes(entry.manifest.weight_bytes + PROCESS_FLOOR_BYTES)
+        reserved = await self._memory.try_reserve(
+            ReservationRequest(
+                tenant=_WEIGHTS_TENANT,
+                pool=PoolId.WEIGHTS,
+                requested=requested,
+                workload=WorkloadClass.MAINTENANCE,
+                ttl=self._policy.weights_lease_ttl,
+            )
+        )
+        if isinstance(reserved, Err):
+            self._log.error(
+                "weight_lease_rebind_denied",
+                component=COMPONENT,
+                digest=str(digest),
+                denial=reserved.error.reason.value,
+            )
+            return
+        lease = reserved.value
+        # Commit declared weights (not reserve+floor): matches the initial load settle path
+        # where actual_bytes ≈ weight_bytes and the floor was headroom, not charged residency.
+        actual = Bytes(entry.manifest.weight_bytes)
+        committed = await self._memory.commit(lease.lease, actual)
+        if isinstance(committed, Err):
+            await self._memory.release(lease.lease, zeroize=True)
+            self._log.error(
+                "weight_lease_rebind_commit_failed",
+                component=COMPONENT,
+                digest=str(digest),
+                quarantine=committed.error.reason.value,
+            )
+            return
+        rebound = self._residency.rebind_lease(digest, lease.lease, reason="weight_lease_rebound")
+        if isinstance(rebound, Err):
+            await self._memory.release(lease.lease, zeroize=True)
+            return
+        self._metrics.counter(WEIGHT_LEASE_REBINDS, {}).inc()
+        self._log.warning(
+            "weight_lease_rebound_ok",
+            component=COMPONENT,
+            digest=str(digest),
+            lease=str(lease.lease),
+            bytes=int(actual),
+        )
+
     # -- internals ---------------------------------------------------------------------
 
     def _allocate_engine_port(self) -> int:
@@ -1228,7 +1369,20 @@ class ModelManager:
         # The actual figure is committed either way. The ledger must track reality, not
         # permission: refusing to record an over-run would leave every later admission decision
         # wrong in the same direction as the one that caused this.
-        await self._memory.commit(lease.lease, loaded.actual_bytes)
+        committed = await self._memory.commit(lease.lease, loaded.actual_bytes)
+        if isinstance(committed, Err):
+            # Fail closed: READY with an uncommitted / unknown lease is the accounting gap
+            # that presented as weights_committed_bytes=0 under stress.
+            await self._memory.release(lease.lease, zeroize=True)
+            self._residency.transition(
+                digest,
+                ResidencyState.QUARANTINED,
+                reason=committed.error.reason.value,
+                lease=None,
+            )
+            return self._refuse(
+                digest, EnableFailure.QUARANTINED, committed.error.reason.value
+            )
 
         if findings:
             await self._memory.release(lease.lease, zeroize=True)
