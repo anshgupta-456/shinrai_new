@@ -107,6 +107,40 @@ def test_operator_confirmed_does_not_bypass_underfit():
     assert any(i.code == "feature_count_underfit" and i.severity == "error" for i in report.issues)
 
 
+def test_cv_circle_count_triggers_underfit_when_vlm_undercounts():
+    """The 32%-recall fix: deterministic CV detected 6 circles but the VLM modeled
+    one hole. Even with NO OCR callout, the CV signal must trip feature_count_underfit
+    so the operator reviews the missed pattern rather than shipping a 1-hole part."""
+    ir_dict = {
+        "units": "mm",
+        "entities": [{"kind": "rect", "id": "plate", "corner": [0, 0], "width": 200, "height": 200}],
+        "dimensions": [{"type": "diameter", "id": "d", "value": 14, "target": "h1"}],
+        "features": [{"kind": "hole", "id": "h1", "center": [100, 100], "diameter": 14}],
+        "ops": [{"kind": "extrude", "profile": "plate", "height": 10}],
+        "metadata": {"ocr_text": "200 200 Ø14", "cv_circle_count": 6},
+    }
+    parsed = parse_sketch_ir(ir_dict)
+    report = verify_sketch_ir(parsed.ir, ocr_text="200 200 Ø14")
+    assert not report.ok
+    assert any(i.code == "feature_count_underfit" for i in report.issues)
+
+
+def test_cv_circle_count_matching_model_does_not_false_alarm():
+    """A disk (outer profile ring + one hole) reads 2 circles on CV and 2 features on
+    the IR (1 circle entity + 1 hole) — the +1 slack keeps this quiet. No false alarm."""
+    ir_dict = {
+        "units": "mm",
+        "entities": [{"kind": "circle", "id": "disk", "center": [50, 50], "diameter": 100}],
+        "dimensions": [{"type": "diameter", "id": "d", "value": 20, "target": "h1"}],
+        "features": [{"kind": "hole", "id": "h1", "center": [50, 50], "diameter": 20}],
+        "ops": [{"kind": "extrude", "profile": "disk", "height": 5}],
+        "metadata": {"ocr_text": "Ø100 Ø20 t=5", "cv_circle_count": 2},
+    }
+    parsed = parse_sketch_ir(ir_dict)
+    report = verify_sketch_ir(parsed.ir, ocr_text="Ø100 Ø20 t=5")
+    assert not any(i.code == "feature_count_underfit" for i in report.issues)
+
+
 def test_operator_confirmed_does_not_bypass_multi_part():
     ir_dict = {
         "units": "mm",

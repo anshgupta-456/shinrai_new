@@ -148,3 +148,57 @@ def test_photo_input_blocks_feature_recognition(tmp_path):
 def test_null_recorder_writes_nothing_to_disk(tmp_path):
     _run(NullRecorder())
     assert not list(tmp_path.iterdir())
+
+
+def test_a_missing_opencv_is_reported_rather_than_silently_survived(tmp_path, monkeypatch):
+    """A dead CV lane must leave a mark in the trace.
+
+    Without OpenCV, circular features come from OCR callouts alone — a hole that
+    is drawn but not called out is unrecoverable. That is a real recall ceiling,
+    and it used to produce no signal whatsoever: the detectors returned
+    ``available=False`` and every consumer treated it as "no circles found",
+    which is what a hole-free drawing also looks like.
+    """
+    from engineering_parser import circles
+
+    monkeypatch.setattr(circles, "cv2", None)
+    monkeypatch.setattr(circles, "CV_IMPORT_ERROR", "ImportError: No module named 'cv2'")
+
+    rec = TraceRecorder(tmp_path, job_id="j1")
+    _run(rec)
+
+    entry = rec.trace.latest(StageId.FEATURE_RECOGNITION)
+    assert entry is not None
+    assert "opencv_missing" in [w.code for w in entry.warnings]
+    assert entry.output.summary["cv_backend_available"] is False
+
+
+def test_a_present_opencv_raises_no_warning(tmp_path, monkeypatch):
+    """The converse — the warning must not cry wolf on a correctly built image."""
+    from engineering_parser import circles, geometry_cv
+
+    monkeypatch.setattr(circles, "cv2", object())
+    monkeypatch.setattr(geometry_cv, "cv2", object())
+
+    rec = TraceRecorder(tmp_path, job_id="j1")
+    _run(rec)
+
+    entry = rec.trace.latest(StageId.FEATURE_RECOGNITION)
+    assert entry is not None
+    assert "opencv_missing" not in [w.code for w in entry.warnings]
+    assert entry.output.summary["cv_backend_available"] is True
+
+
+def test_missing_opencv_is_not_classified_as_an_infrastructure_outage():
+    """Load-bearing naming guard — do not "fix" this code to ``*_unavailable``.
+
+    ``is_infrastructure_code()`` treats that suffix as a failed dependency, and a
+    single infrastructure finding blanks the engineering root cause for the WHOLE
+    run (``_earliest_root_cause`` returns None, downstream findings demote to
+    CASCADE). Since OpenCV is currently absent on every deploy, renaming this
+    would suppress root-cause analysis on every job — and it would be wrong
+    anyway: the stage was not starved, only narrowed.
+    """
+    from factory_kernel.trace_report import is_infrastructure_code
+
+    assert not is_infrastructure_code("opencv_missing")

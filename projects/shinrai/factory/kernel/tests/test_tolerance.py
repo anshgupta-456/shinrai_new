@@ -11,7 +11,7 @@ FIXTURES = Path(__file__).parent / "fixtures"
 
 
 def test_plate_with_hole_tolerance_matches():
-    raw = json.loads((FIXTURES / "plate_with_hole.json").read_text())
+    raw = json.loads((FIXTURES / "plate_with_hole.json").read_text(encoding="utf-8"))
     result = parse_sketch_ir(raw)
     assert result.ok and result.ir is not None
 
@@ -26,7 +26,7 @@ def test_plate_with_hole_tolerance_matches():
 
 
 def test_unresolved_dimension_not_ok():
-    raw = json.loads((FIXTURES / "plate_with_hole.json").read_text())
+    raw = json.loads((FIXTURES / "plate_with_hole.json").read_text(encoding="utf-8"))
     raw["dimensions"].append({"type": "linear", "id": "bad", "value": 50, "target": "missing.w"})
     result = parse_sketch_ir(raw)
     assert result.ok and result.ir is not None

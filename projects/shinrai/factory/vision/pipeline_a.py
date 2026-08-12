@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from dispatch import DispatchResult, InputKind, classify_input
-from engineering_parser import DrawingParseResult, parse_drawing_pages
+from engineering_parser import DrawingParseResult, cv_backend_status, parse_drawing_pages
 from factory_kernel.cad_j_repair import repair_ir_from_verify
 from factory_kernel.constraint_graph import build_constraint_graph
 from factory_kernel.cad_workspace import build_cad_workspace
@@ -124,7 +124,12 @@ async def run_pipeline_a(
             "bend_detected": parse.bend is not None,
             "page_views": (parse.metadata or {}).get("pages") if isinstance(parse.metadata, dict) else None,
         })
-        st.set_output(detected_count=len(detected), part_family=parse.part_family.value)
+        cv_backend = cv_backend_status()
+        st.set_output(
+            detected_count=len(detected),
+            part_family=parse.part_family.value,
+            cv_backend_available=cv_backend.available,
+        )
         st.note(
             f"Deterministic parse of {len(selected_pages)} page(s) recognised "
             f"{len(detected)} dimensioned entities; part family = {parse.part_family.value}.",
@@ -142,6 +147,27 @@ async def run_pipeline_a(
                 en="Geometry could not be read deterministically; the VLM lane may be required.",
                 ja="幾何形状を決定論的に読み取れません。VLMレーンが必要な可能性があります。",
                 resolution="retry",
+            )
+
+        if not cv_backend.available:
+            # The code deliberately does NOT end in "_unavailable":
+            # trace_report.is_infrastructure_code() reads that suffix as a dead
+            # dependency, which would mark EVERY job on an OpenCV-less deploy
+            # "blocked by infrastructure" and blank out its real engineering root
+            # cause. That classification would also be wrong on the merits — a
+            # missing detector NARROWS this stage's recall, it does not starve it.
+            # The OCR lane still ran, so this stage's reading is still fair to judge.
+            st.warn(
+                "opencv_missing", severity="warn",
+                en=(
+                    "OpenCV is not installed, so the raster geometry lane cannot run — "
+                    "circular features are recovered from OCR callouts alone, and a hole "
+                    f"drawn without a callout cannot be found at all. ({cv_backend.detail})"
+                ),
+                ja=(
+                    "OpenCV が未インストールのため、ラスター幾何レーンを実行できません。"
+                    "円形フィーチャは OCR の寸法記載のみから復元され、記載のない穴は検出できません。"
+                ),
             )
 
     bend_meta = None

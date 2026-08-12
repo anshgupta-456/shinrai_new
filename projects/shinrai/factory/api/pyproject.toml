@@ -14,6 +14,13 @@ dependencies = [
   "fastapi==0.115.12",
   "httpx==0.28.1",
   "numpy>=1.26,<2",
+  # Deterministic circle/contour detection for the raster geometry lane
+  # (vision/engineering_parser/{circles,geometry_cv}.py). Headless = no GUI/X11
+  # deps; Apache-2.0; on-prem-clean, no runtime egress. Declared once in d817cc1
+  # and lost to the ad122ef file-restore — which is why the lane has been running
+  # without it, silently, ever since. Exact pin (supply-chain rule, no ranges);
+  # resolved and import-verified against the numpy pin above on Python 3.12.
+  "opencv-python-headless==4.11.0.86",
   "pillow>=10.0.0",
   # Local PDF→PNG fallback when the ingest render sidecar is unreachable
   # (dev hosts without Docker). Apache-2.0/BSD; the sidecar path stays primary.

@@ -16,6 +16,41 @@ from .part_family import PartFamily, classify_part_family
 from .preprocess import PreprocessResult, preprocess_page
 from .title_block import TitleBlockInfo, extract_title_block
 
+# Imported to PROBE the OpenCV backend, not to run it — `parse_drawing_page`
+# below still calls neither detector. The probe exists so the lane's absence is
+# stated rather than inferred.
+from . import circles as _circles
+from . import geometry_cv as _geometry_cv
+
+
+@dataclass(frozen=True)
+class CvBackendStatus:
+    """Whether the OpenCV raster lane *could* run, and why not when it could not."""
+
+    available: bool          # the wheel is importable
+    geometry_enabled: bool   # FACTORY_CV_GEOMETRY
+    detail: str              # the import error, or a present-and-usable note
+
+
+def cv_backend_status() -> CvBackendStatus:
+    """Report the OpenCV backend's state. Reports only — runs no detection.
+
+    ``circles`` and ``geometry_cv`` both degrade to ``available=False`` when
+    OpenCV is absent. That degradation is correct and deliberate, but it was
+    INVISIBLE: a deploy missing the wheel recovers circular features from OCR
+    callouts alone and emits no signal at all, so the failure mode looks exactly
+    like a drawing that genuinely has no holes. Callers surface this so the
+    absence lands in the Engineering Trace instead of being guessed at from a
+    suspiciously low feature count.
+    """
+    available = _circles.cv2 is not None and _geometry_cv.cv2 is not None
+    detail = _circles.CV_IMPORT_ERROR or _geometry_cv.CV_IMPORT_ERROR
+    return CvBackendStatus(
+        available=available,
+        geometry_enabled=_geometry_cv.ENABLED,
+        detail="opencv importable" if available else (detail or "opencv unavailable"),
+    )
+
 
 @dataclass
 class DrawingParseResult:
