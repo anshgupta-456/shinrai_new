@@ -1,8 +1,17 @@
-# SHINRAI — two one-commands (H200 AI plane + Laptop product plane)
+# SHINRAI command center — two steps
 
 Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
 
-## 1) H200 (Spark · models · OCR · ASR · ingest)
+## Order
+
+1. **STEP 1 — Spark / H200** (this box): turn on the AI plane  
+2. **STEP 2 — Laptop**: tunnel every H200 port + start Core / FE / Hermes / Factory  
+
+Do **not** start laptop product services on the H200. Do **not** expect Spark on the laptop GPU.
+
+---
+
+## STEP 1 — H200 / Spark
 
 SSH to the H200, then:
 
@@ -16,27 +25,34 @@ Optional:
 
 ```bash
 bash ops/shinrai-h200-up.sh --force          # restart even if healthy
-bash ops/shinrai-h200-up.sh --with-qwen      # pre-warm Factory VLM :8009 (optional)
+bash ops/shinrai-h200-up.sh --with-qwen      # pre-warm Factory VLM :8009
+bash ops/shinrai-h200-up.sh --with-12b       # pre-warm Gemma 12B vision :8005
 bash ops/shinrai-h200-up.sh --skip-ocr
 ```
 
-Starts / verifies:
+| Port | Service | Need |
+|---|---|---|
+| 8900 | Spark B1 (genius + embed + rerank) | REQUIRED |
+| 8910 | Genius OpenAI proxy | REQUIRED |
+| 8080/8081/8082 | Spark engines | REQUIRED |
+| 9010 | Unlimited-OCR | REQUIRED |
+| 8829 | PaddleOCR | REQUIRED |
+| 8209 | Ingest | WARM |
+| 8211 | ASR | WARM |
+| 8700 | SIL | REQUIRED |
+| 8210 | GBrain | REQUIRED |
+| 8801 | Hermes | REQUIRED |
+| 8009 | Qwen Factory VLM | **COLD OK** (auto-warm from laptop) |
+| 8005 | Gemma 12B QAT vision | **COLD OK** sidecar today (`FACTORY_12B_PLANE=sidecar`) — Spark-staged for later (`factory-vision-12b`) |
 
-| Port | Service |
-|---|---|
-| 8900 | Spark B1 (genius + embed + rerank) — **scheduler + KV (90GB)** |
-| 8910 | Genius OpenAI proxy |
-| 9010 | Unlimited-OCR (1 GPU) |
-| 8829 | PaddleOCR |
-| 8209 | Ingest |
-| 8211 | ASR |
-| 8009 | Qwen (optional pre-warm; otherwise auto-warmed from laptop) |
+Underlying: `ops/h200-server-bringup.sh` + `ops/h200-spark-b1-bringup.sh`.  
+Download 12B QAT (once): `bash ops/h200-download-gemma12b-qat-q4.sh`.  
+Stage for Spark (no enable): `bash ops/h200-stage-gemma12b-for-spark.sh`.  
+Later Spark cutover: `bash ops/h200-spark-enable-factory-vision-12b.sh` then laptop `FACTORY_12B_PLANE=spark`.
 
-Underlying: `ops/h200-server-bringup.sh` + `ops/h200-spark-b1-bringup.sh`.
+---
 
-## 2) Laptop (Core · FE · Hermes · GBrain · Factory)
-
-On Windows (this repo):
+## STEP 2 — Laptop (after STEP 1 is green)
 
 ```powershell
 cd "D:\Ansh Gupta\downloads\SHINRAI"
@@ -48,35 +64,26 @@ Starts / verifies:
 
 | Port | Service |
 |---|---|
-| tunnels | 8900 · 8910 · 8700 · 9010 · 8211 · 8209 · 8829 · **8009** |
-| 8098 | Qwen auto-warm agent |
+| tunnels | 8900 · 8910 · 8700 · 9010 · 8211 · 8209 · 8829 · **8009** · **8005** |
+| 8098 | VLM auto-warm agent (`/warm`, `/warm-12b`) |
 | 3001 | Core BE |
 | 3137 | Frontend |
-| 8801 | Hermes |
-| 8210 | GBrain |
+| 8801 | Hermes (local) |
+| 8210 | GBrain (local) |
 | 8420/8421/8422 | Factory CAD |
 
 Underlying: `ops/shinrai-stack-up.ps1`.
 
-## Qwen auto-warm
+---
 
-Qwen does **not** need to be running at bring-up.
+## VLM auto-warm (cold sidecars)
 
-When Factory Pipeline A misses confidence and Feature Recognition needs the VLM:
+Qwen / Gemma12B do **not** need to be running at STEP 1.
 
-1. Factory `POST http://host.docker.internal:8098/warm`
-2. Laptop agent SSHes to H200 → `bash ops/h200-start-qwen9b-8009.sh`
-3. Waits for tunneled `:8009/v1/models`, then extract continues
+When Factory needs them:
 
-Disable with `FACTORY_QWEN_AUTO_WARM=0`. Manual one-shot warm:
+1. Factory `POST http://host.docker.internal:8098/warm` or `/warm-12b`
+2. Laptop agent SSHes to H200 → start script
+3. Tunneled `:8009` / `:8005` become healthy
 
-```powershell
-powershell -ExecutionPolicy Bypass -File ops\shinrai-qwen-warm-agent.ps1 -Once
-```
-
-## Order
-
-1. **H200 first:** `bash ops/shinrai-h200-up.sh`
-2. **Laptop second:** `ops\shinrai-laptop-up.ps1`
-
-Product WS is never used. Plugin Runtime is not started.
+Disable Qwen warm with `FACTORY_QWEN_AUTO_WARM=0`. Disable 12B warm with `FACTORY_12B_AUTO_WARM=0`.

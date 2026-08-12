@@ -15,10 +15,11 @@ if (-not $H200Host) {
 $stack = Join-Path $PSScriptRoot "shinrai-stack-up.ps1"
 if (-not (Test-Path $stack)) { throw "missing $stack" }
 
-Write-Host "SHINRAI LAPTOP UP - one command" -ForegroundColor Cyan
-Write-Host "  tunnels + Core/FE/Hermes/GBrain + Factory CAD" -ForegroundColor DarkGray
-Write-Host "  Qwen auto-warm agent :8098 (starts H200 :8009 when VLM needed)" -ForegroundColor DarkGray
-Write-Host "  H200 first: bash ops/shinrai-h200-up.sh" -ForegroundColor DarkGray
+Write-Host "SHINRAI STEP 2 - LAPTOP UP" -ForegroundColor Cyan
+Write-Host "  [1] SSH tunnels to H200 (Spark/OCR/ASR + :8009/:8005)" -ForegroundColor DarkGray
+Write-Host "  [2] VLM auto-warm agent :8098 (/warm + /warm-12b)" -ForegroundColor DarkGray
+Write-Host "  [3] Core/FE/Hermes/GBrain + Factory CAD" -ForegroundColor DarkGray
+Write-Host "  Prerequisite: STEP 1 on H200 -> bash ops/shinrai-h200-up.sh" -ForegroundColor DarkGray
 Write-Host ""
 
 $argList = @()

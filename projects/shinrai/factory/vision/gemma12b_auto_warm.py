@@ -1,26 +1,29 @@
-"""Ensure Factory Gemma 12B vision (:8005) is warm — COLD-OK auto-start.
+"""Ensure Factory Gemma 12B vision is reachable — sidecar today, Spark later.
 
 Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
 
-Unlike Gemma 26B (warm_required — never cold-started from Factory), the doc's
-12B Factory vision model is an **optional** fast visual reader:
+Plane switch (FACTORY_12B_PLANE):
 
-  * Default = COLD (saves VRAM next to the always-warm 26B genius).
-  * When ``FACTORY_VISION_BACKEND=gemma12b`` (or model-pool first turn),
-    Factory POSTs the laptop warm agent ``/warm-12b`` which starts the
-    H200/WS sidecar on :8005 — same pattern as Qwen :8009.
+  * sidecar (default) — H200 llama-server :8005, COLD + auto-warm via
+    laptop agent POST /warm-12b. Temporary while H200 hosts the box.
+  * spark — Spark gateway alias factory-vision-12b / model id factory-vision
+    on FACTORY_12B_VISION_URL (usually :8900/v1). No auto-warm agent;
+    Spark owns residency. Stage+enable first:
+    ops/h200-stage-gemma12b-for-spark.sh then
+    ops/h200-spark-enable-factory-vision-12b.sh.
 
-Do NOT flip Spark ``warm12`` when ``max_llm_residents=1`` — that demotes genius.
-This path uses a dedicated llama-server sidecar (see
-``ops/h200-start-gemma12b-8005.sh`` / ``ops/ws-factory-vision-12b.sh``).
+Do NOT flip Spark warm12 under max_llm_residents=1 — that demotes genius.
+Use the auxiliary alias path above.
 """
 from __future__ import annotations
 
 import asyncio
 import os
-from typing import Any
+from typing import Any, Literal
 
 import httpx
+
+Plane = Literal["sidecar", "spark"]
 
 DEFAULT_WARM_URL = os.environ.get(
     "FACTORY_12B_AUTO_WARM_URL",
@@ -40,18 +43,38 @@ _warm_lock = asyncio.Lock()
 _last_warm: dict[str, Any] | None = None
 
 
+def plane() -> Plane:
+    raw = (os.environ.get("FACTORY_12B_PLANE") or "sidecar").strip().lower()
+    return "spark" if raw in ("spark", "gateway", "alias") else "sidecar"
+
+
 def auto_warm_enabled() -> bool:
+    if plane() == "spark":
+        return False
     return AUTO_WARM and bool(DEFAULT_WARM_URL)
 
 
 def gemma12b_base() -> str:
+    if plane() == "spark":
+        return (
+            os.environ.get("FACTORY_12B_VISION_URL")
+            or os.environ.get("FACTORY_SPARK_URL")
+            or os.environ.get("SHINRAI_SPARK_URL")
+            or "http://host.docker.internal:8900/v1"
+        ).rstrip("/")
     return (
         os.environ.get("FACTORY_12B_VISION_URL")
         or "http://host.docker.internal:8005/v1"
     ).rstrip("/")
 
 
+def gemma12b_model() -> str:
+    return os.environ.get("FACTORY_12B_VISION_MODEL") or "factory-vision"
+
+
 def residency_policy() -> str:
+    if plane() == "spark":
+        return "spark_warm_auxiliary"
     return "cold_ok_auto_warm"
 
 
@@ -96,10 +119,22 @@ def probe_gemma12b_sync(base_url: str | None = None) -> bool:
 
 
 async def ensure_gemma12b_warm(*, reason: str = "factory_12b_vlm") -> bool:
-    """Return True when Gemma 12B :8005 is reachable (auto-warm if cold)."""
+    """Return True when Gemma 12B is reachable.
+
+    Sidecar plane: auto-warm via :8098 /warm-12b when cold.
+    Spark plane: probe only (Spark owns load); never call the warm agent.
+    """
     global _last_warm
     if await probe_gemma12b():
         return True
+    if plane() == "spark":
+        print(
+            f"[factory] gemma12b spark plane cold/unreachable reason={reason} "
+            f"url={gemma12b_base()} — enable with "
+            "ops/h200-spark-enable-factory-vision-12b.sh",
+            flush=True,
+        )
+        return False
     if not auto_warm_enabled():
         print(
             f"[factory] gemma12b cold and auto-warm disabled reason={reason}",
@@ -143,10 +178,13 @@ def last_warm_status() -> dict[str, Any] | None:
 
 def residency_health_payload(*, warm: bool | None = None) -> dict[str, Any]:
     return {
+        "gemma12b_plane": plane(),
         "gemma12b_residency_policy": residency_policy(),
         "gemma12b_url": gemma12b_base(),
+        "gemma12b_model": gemma12b_model(),
         "gemma12b_residency": (
             "warm" if warm is True else ("cold" if warm is False else "unknown")
         ),
-        "gemma12b_auto_warm": AUTO_WARM,
+        "gemma12b_auto_warm": auto_warm_enabled(),
+        "gemma12b_spark_alias": "factory-vision-12b",
     }

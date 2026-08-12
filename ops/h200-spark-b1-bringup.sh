@@ -41,6 +41,14 @@ done
 if [[ -f models/qwen35-9b-vision/model.yaml ]]; then
   printf 'dummy\n' > models/qwen35-9b-vision/model.yaml.minisig
 fi
+# Stage Gemma 12B Spark plugin when QAT weights exist (does not enable / raise residents).
+REPO_ROOT="$(cd "$SPARK_ROOT/../.." && pwd)"
+if [[ -f "$REPO_ROOT/ops/h200-stage-gemma12b-for-spark.sh" ]]; then
+  bash "$REPO_ROOT/ops/h200-stage-gemma12b-for-spark.sh" \
+    || echo "WARN: gemma12b Spark stage skipped"
+elif [[ -f models/gemma-4-12b-it/model.yaml ]]; then
+  printf 'dummy\n' > models/gemma-4-12b-it/model.yaml.minisig
+fi
 
 echo "== stop prior spark / orphan engines =="
 pkill -f 'python -m spark_engine' 2>/dev/null || true

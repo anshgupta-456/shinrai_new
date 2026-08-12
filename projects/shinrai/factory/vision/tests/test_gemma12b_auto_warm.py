@@ -6,9 +6,21 @@ import asyncio
 import gemma12b_auto_warm as g12
 
 
-def test_policy_is_cold_ok():
+def test_plane_default_sidecar(monkeypatch):
+    monkeypatch.delenv("FACTORY_12B_PLANE", raising=False)
+    assert g12.plane() == "sidecar"
     assert g12.residency_policy() == "cold_ok_auto_warm"
-    assert g12.residency_health_payload(warm=False)["gemma12b_residency"] == "cold"
+
+
+def test_plane_spark_disables_auto_warm(monkeypatch):
+    monkeypatch.setenv("FACTORY_12B_PLANE", "spark")
+    monkeypatch.delenv("FACTORY_12B_VISION_URL", raising=False)
+    monkeypatch.delenv("FACTORY_SPARK_URL", raising=False)
+    monkeypatch.delenv("SHINRAI_SPARK_URL", raising=False)
+    assert g12.plane() == "spark"
+    assert g12.residency_policy() == "spark_warm_auxiliary"
+    assert g12.auto_warm_enabled() is False
+    assert "8900" in g12.gemma12b_base()
 
 
 def test_ensure_skips_when_already_warm(monkeypatch):
