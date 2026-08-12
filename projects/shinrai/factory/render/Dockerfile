@@ -10,4 +10,4 @@ WORKDIR /app
 COPY server.py ./server.py
 
 EXPOSE 8421
-CMD ["uvicorn", "server:app", "--host", "0.0.0.0", "--port", "8421"]
+CMD ["uvicorn", "server:app", "--host", "0.0.0.0", "--port", "8421", "--timeout-keep-alive", "75"]

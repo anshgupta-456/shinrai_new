@@ -19,6 +19,8 @@ class ModelSpec:
     model_env: str
     default_model: str
     eval_only: bool = False
+    # warm_required = product plane keeps it resident; cold_ok = may auto-warm.
+    residency: str = "warm_required"
 
 
 MODEL_POOL: dict[str, ModelSpec] = {
@@ -30,6 +32,7 @@ MODEL_POOL: dict[str, ModelSpec] = {
         default_url="http://127.0.0.1:8005/v1",
         model_env="FACTORY_12B_VISION_MODEL",
         default_model="factory-vision",
+        residency="cold_ok",  # eval / mutual-exclusion window — not product default
     ),
     "supernova7b": ModelSpec(
         key="supernova7b",
@@ -40,6 +43,7 @@ MODEL_POOL: dict[str, ModelSpec] = {
         model_env="FACTORY_SUPERNOVA_VL_MODEL",
         default_model="sensenova/SenseNova-Vision-7B-MoT",
         eval_only=True,
+        residency="cold_ok",
     ),
     "gemma26b": ModelSpec(
         key="gemma26b",
@@ -49,6 +53,7 @@ MODEL_POOL: dict[str, ModelSpec] = {
         default_url="http://127.0.0.1:8003/v1",
         model_env="FACTORY_VISION_MODEL",
         default_model="gemma-4-26b",
+        residency="warm_required",
     ),
 }
 

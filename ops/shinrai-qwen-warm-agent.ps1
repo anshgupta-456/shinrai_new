@@ -67,9 +67,19 @@ function Test-QwenHealthy {
   } catch { return $false }
 }
 
-function Ensure-QwenTunnel {
-  if (Test-Port 8009) { return $true }
-  Log "ensuring SSH LocalForward :8009 to $H200Host"
+function Test-Gemma12bHealthy {
+  try {
+    $r = Invoke-WebRequest -Uri "http://127.0.0.1:8005/v1/models" -UseBasicParsing -TimeoutSec 3
+    return ($r.StatusCode -ge 200 -and $r.StatusCode -lt 500)
+  } catch { return $false }
+}
+
+function Ensure-VisionTunnels {
+  # :8009 = Qwen; :8005 = Gemma 12B Factory vision sidecar
+  $need8009 = -not (Test-Port 8009)
+  $need8005 = -not (Test-Port 8005)
+  if (-not $need8009 -and -not $need8005) { return $true }
+  Log "ensuring SSH LocalForward :8009/:8005 to $H200Host"
   if (Test-Path $TunnelPidFile) {
     $old = Get-Content $TunnelPidFile -ErrorAction SilentlyContinue
     if ($old) { Stop-Process -Id ([int]$old) -Force -ErrorAction SilentlyContinue }
@@ -82,7 +92,8 @@ function Ensure-QwenTunnel {
     "-L", "8211:127.0.0.1:8211",
     "-L", "8209:127.0.0.1:8209",
     "-L", "8829:127.0.0.1:8829",
-    "-L", "8009:127.0.0.1:8009"
+    "-L", "8009:127.0.0.1:8009",
+    "-L", "8005:127.0.0.1:8005"
   )
   $sshArgs = @(
     "-o", "BatchMode=yes",
@@ -94,7 +105,71 @@ function Ensure-QwenTunnel {
   $p = Start-Process -FilePath "ssh" -ArgumentList $sshArgs -WindowStyle Hidden -PassThru
   Set-Content -Path $TunnelPidFile -Value $p.Id
   Start-Sleep -Seconds 2
-  return (Test-Port 8009)
+  return ((Test-Port 8009) -or (Test-Port 8005) -or (-not $need8009 -and -not $need8005))
+}
+
+function Ensure-QwenTunnel {
+  return (Ensure-VisionTunnels)
+}
+
+function Invoke-Warm12b {
+  $sw = [Diagnostics.Stopwatch]::StartNew()
+  if (Test-Gemma12bHealthy) {
+    return @{ ok = $true; already = $true; gemma12b_up = $true; elapsed_s = 0; detail = "already_warm" }
+  }
+
+  $lock12 = Join-Path $StateDir "gemma12b-warm.lock"
+  $lockTaken = $false
+  $fs = $null
+  try {
+    $fs = [IO.File]::Open($lock12, [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
+    $lockTaken = $true
+  } catch {
+    Log "gemma12b warm already in progress - waiting on peer"
+    $deadline = (Get-Date).AddSeconds($WarmTimeoutSec)
+    while ((Get-Date) -lt $deadline) {
+      if (Test-Gemma12bHealthy) {
+        return @{ ok = $true; already = $false; gemma12b_up = $true; elapsed_s = [int]$sw.Elapsed.TotalSeconds; detail = "peer_warmed" }
+      }
+      Start-Sleep -Seconds 3
+    }
+    return @{ ok = $false; already = $false; gemma12b_up = $false; elapsed_s = [int]$sw.Elapsed.TotalSeconds; detail = "peer_timeout" }
+  }
+
+  try {
+    if (Test-Gemma12bHealthy) {
+      return @{ ok = $true; already = $true; gemma12b_up = $true; elapsed_s = 0; detail = "already_warm" }
+    }
+    [void](Ensure-VisionTunnels)
+
+    Log "SSH warm-12b: $H200Host -> bash ops/h200-start-gemma12b-8005.sh"
+    $remote = "cd $H200Root && bash ops/h200-start-gemma12b-8005.sh"
+    $sshWarm = @(
+      "-o", "BatchMode=yes",
+      "-o", "ConnectTimeout=15",
+      $H200Host,
+      $remote
+    )
+    $p = Start-Process -FilePath "ssh" -ArgumentList $sshWarm `
+      -NoNewWindow -PassThru -Wait `
+      -RedirectStandardOutput (Join-Path $StateDir "gemma12b-warm-ssh.out") `
+      -RedirectStandardError (Join-Path $StateDir "gemma12b-warm-ssh.err")
+    Log ("SSH warm-12b exit=" + $p.ExitCode)
+
+    $deadline = (Get-Date).AddSeconds([Math]::Max(30, $WarmTimeoutSec - [int]$sw.Elapsed.TotalSeconds))
+    while ((Get-Date) -lt $deadline) {
+      if (Test-Gemma12bHealthy) {
+        Log ("Gemma12B :8005 healthy after " + [int]$sw.Elapsed.TotalSeconds + "s")
+        return @{ ok = $true; already = $false; gemma12b_up = $true; elapsed_s = [int]$sw.Elapsed.TotalSeconds; detail = "warmed" }
+      }
+      Start-Sleep -Seconds 3
+    }
+    Log "Gemma12B warm timed out"
+    return @{ ok = $false; already = $false; gemma12b_up = $false; elapsed_s = [int]$sw.Elapsed.TotalSeconds; detail = "timeout" }
+  } finally {
+    if ($lockTaken -and $fs) { $fs.Close(); $fs.Dispose() }
+    Remove-Item $lock12 -Force -ErrorAction SilentlyContinue
+  }
 }
 
 function Invoke-Warm {
@@ -229,11 +304,16 @@ try {
             ok = $true
             service = "shinrai-qwen-warm-agent"
             qwen_up = [bool](Test-QwenHealthy)
+            gemma12b_up = [bool](Test-Gemma12bHealthy)
             tunnel_8009 = [bool](Test-Port 8009)
+            tunnel_8005 = [bool](Test-Port 8005)
             h200 = $H200Host
           }
         } elseif ($method -eq "POST" -and $path -eq "/warm") {
           $bodyObj = Invoke-Warm
+          if (-not $bodyObj.ok) { $code = 503 }
+        } elseif ($method -eq "POST" -and ($path -eq "/warm-12b" -or $path -eq "/warm12b")) {
+          $bodyObj = Invoke-Warm12b
           if (-not $bodyObj.ok) { $code = 503 }
         } else {
           $code = 404

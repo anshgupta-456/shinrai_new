@@ -30,6 +30,8 @@ from extract_sketch import extract_sketch_ir, vision_backend
 from extract_eud import extract_sketch_ir_via_eud, factory_eud_enabled
 from factory_rag import build_gbrain_context, factory_rag_enabled
 from factory_conductor import FactoryExtractionPlan, plan_factory_extraction, resolve_worker_backend
+from gemma_residency import ensure_gemma_warm
+from gemma12b_auto_warm import ensure_gemma12b_warm
 from qwen_auto_warm import ensure_qwen9b_warm
 from factory_designer import (
     apply_designer_fusion,
@@ -878,12 +880,28 @@ async def run_factory_fugu_pipeline(
     # Pipeline A did not clear its confidence gate, so topology comes from the
     # model here. OCR still owns every printed number (TRUST law) — the trace
     # records the model's proposals as such.
-    # Auto-warm Qwen only when we actually need the VLM (not on Pipeline A hits).
+    # Model residency (not on Pipeline A hits):
+    #   Qwen9B / Gemma12B → COLD OK, auto-warm on demand
+    #   Gemma26          → WARM REQUIRED, probe only (never cold-start from Factory)
     if extract_backend in ("qwen9b", "qwen35", "qwen3.5", "qwen-9b"):
         warmed = await ensure_qwen9b_warm(reason="feature_recognition")
         if not warmed:
             print(
                 "[factory] qwen still cold after auto-warm — VLM may fail-soft",
+                flush=True,
+            )
+    elif extract_backend in ("gemma12b", "12b", "vision12b"):
+        warmed = await ensure_gemma12b_warm(reason="feature_recognition")
+        if not warmed:
+            print(
+                "[factory] gemma12b still cold after auto-warm — VLM may fail-soft",
+                flush=True,
+            )
+    elif extract_backend in ("gemma", "gemma26b", "production", "26b"):
+        if not await ensure_gemma_warm(reason="feature_recognition"):
+            print(
+                "[factory] gemma cold/unreachable — bring up genius (warm_required); "
+                "Pipeline A / OCR path remains fail-soft",
                 flush=True,
             )
 
@@ -931,15 +949,22 @@ async def run_factory_fugu_pipeline(
             and extract_backend not in ("qwen9b", "qwen35", "qwen3.5", "qwen-9b")
         )
         if not factory_eud_enabled() and not vision_result.ok and allow_gemma_fallback:
-            st.note(
-                f"Backend '{extract_backend}' returned no usable IR; retrying on gemma.",
-                ja=f"バックエンド「{extract_backend}」が有効なIRを返さなかったため gemma で再試行しました。",
-                kind="heuristic",
-            )
-            gemma_retry = await extract_sketch_ir(vision_input, backend="gemma")
-            if gemma_retry.ok or gemma_retry.ir is not None:
-                vision_result = gemma_retry
-                extract_backend = "gemma"
+            if not await ensure_gemma_warm(reason="gemma_fallback"):
+                st.note(
+                    f"Backend '{extract_backend}' failed; Gemma fallback skipped (cold/unreachable).",
+                    ja=f"バックエンド「{extract_backend}」失敗。Gemmaはコールドのためフォールバックしません。",
+                    kind="policy",
+                )
+            else:
+                st.note(
+                    f"Backend '{extract_backend}' returned no usable IR; retrying on gemma.",
+                    ja=f"バックエンド「{extract_backend}」が有効なIRを返さなかったため gemma で再試行しました。",
+                    kind="heuristic",
+                )
+                gemma_retry = await extract_sketch_ir(vision_input, backend="gemma")
+                if gemma_retry.ok or gemma_retry.ir is not None:
+                    vision_result = gemma_retry
+                    extract_backend = "gemma"
         elif (
             not factory_eud_enabled()
             and not vision_result.ok

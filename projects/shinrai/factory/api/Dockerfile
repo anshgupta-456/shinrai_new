@@ -22,4 +22,6 @@ ENV FACTORY_DATA_DIR=/data/jobs \
 EXPOSE 8420
 VOLUME ["/data/jobs"]
 
-CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8420", "--app-dir", "/app/api"]
+# timeout-keep-alive > default 5s — long extract/emit jobs reuse pooled sockets;
+# without this, browsers see intermittent disconnects mid-job (doc audit gap).
+CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8420", "--app-dir", "/app/api", "--timeout-keep-alive", "75"]

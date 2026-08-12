@@ -1444,6 +1444,22 @@ def health() -> dict[str, Any]:
             failed_recent += 1
         if job.readiness == JobReadiness.REVIEW_REQUIRED:
             review_required += 1
+    gemma_payload: dict[str, Any] = {}
+    try:
+        from gemma_residency import probe_gemma_sync, residency_health_payload
+        from gemma12b_auto_warm import probe_gemma12b_sync, residency_health_payload as g12_health
+
+        gemma_status = probe_gemma_sync(GENIUS_URL)
+        gemma_payload = residency_health_payload(gemma_status)
+        gemma_payload.update(g12_health(warm=probe_gemma12b_sync()))
+    except Exception:  # noqa: BLE001 — health must never fail closed on probe
+        gemma_payload = {
+            "gemma_residency_policy": "warm_required",
+            "gemma_residency": "unknown",
+            "gemma12b_residency_policy": "cold_ok_auto_warm",
+            "gemma12b_residency": "unknown",
+            "qwen_residency_policy": "cold_ok_auto_warm",
+        }
     return {
         "status": "ok",
         "mesh_enabled": FACTORY_MESH_ENABLED,
@@ -1461,6 +1477,7 @@ def health() -> dict[str, Any]:
         "active_jobs": active,
         "failed_jobs_24h": failed_recent,
         "review_required_jobs": review_required,
+        **gemma_payload,
     }
 
 

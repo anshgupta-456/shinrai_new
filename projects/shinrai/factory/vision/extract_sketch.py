@@ -621,6 +621,10 @@ async def extract_sketch_ir(
             qwen9b_url=resolve_vision_url(genius_url),
             model=resolve_vision_model(model),
         )
+    if backend in ("gemma12b", "12b", "vision12b"):
+        from gemma12b_auto_warm import ensure_gemma12b_warm
+
+        await ensure_gemma12b_warm(reason="extract_sketch_gemma12b")
 
     url = resolve_vision_url(genius_url) + "/chat/completions"
     model_name = resolve_vision_model(model)
