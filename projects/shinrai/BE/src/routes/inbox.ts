@@ -18,6 +18,11 @@ import {
     type ThreadOverview,
     type TriageBucket,
 } from "../lib/google/triage.ts";
+import { classifyThread } from "../lib/google/smartInbox.ts";
+import { buildBriefing } from "../lib/google/briefing.ts";
+import { summarizeConversation } from "../lib/google/conversation.ts";
+import { buildInboxHealth, buildInsights } from "../lib/google/inboxHealth.ts";
+import { buildThreadContext } from "../lib/google/threadContext.ts";
 import type { ShinraiHandle } from "../types/shinraiDb.d.ts";
 
 /** Defensive JSON-array parse of a persisted TEXT column. A malformed value must
@@ -91,12 +96,35 @@ export function inboxRouter(): Router {
         const uiLocale = parseUiLocale(req.query.locale ?? req.query.lang);
         const latestByThread = h.mapLatestMessageIdsForThreads(rows.map((t) => t.thread_id));
         const caches = h.getEmailAiCaches([...new Set(latestByThread.values())]);
+        // Smart buckets are DETERMINISTIC — no model call, no Gmail quota — so the
+        // list can carry them on every render instead of a second round trip.
+        const myAddress = h.getGoogleAccount()?.email ?? "";
+        const nowIso = new Date().toISOString();
         res.setHeader("Cache-Control", "no-store");
         res.json({
             threads: rows.map((t) => {
                 const messageId = latestByThread.get(t.thread_id);
                 const cache = messageId ? caches.get(messageId) : undefined;
                 const summaryMatches = cache ? overviewMatchesLocale(cache, uiLocale) : false;
+                const smart = classifyThread({
+                    thread: t,
+                    messages: h.listThreadMessages(t.thread_id),
+                    myAddress,
+                    cachedUrgency: cache?.urgency ?? null,
+                    nowIso,
+                });
+                let suggestedActions: string[] = [];
+                if (cache?.model_meta) {
+                    try {
+                        const meta = JSON.parse(cache.model_meta) as Record<string, unknown>;
+                        if (Array.isArray(meta.suggested_actions)) {
+                            suggestedActions = (meta.suggested_actions as unknown[])
+                                .filter((a): a is string => typeof a === "string" && a.trim().length > 0)
+                                .map((a) => a.trim().slice(0, 60))
+                                .slice(0, 3);
+                        }
+                    } catch { /* ignore malformed meta */ }
+                }
                 return {
                     thread_id: t.thread_id,
                     subject: t.subject,
@@ -105,6 +133,12 @@ export function inboxRouter(): Router {
                     date: t.last_message_at,
                     unread: t.unread > 0,
                     label_ids: jsonArr(t.labels),
+                    smart: {
+                        buckets: smart.buckets,
+                        primary: smart.primary,
+                        reasons: smart.reasons,
+                        ...(smart.follow_up ? { follow_up: smart.follow_up } : {}),
+                    },
                     ...(cache
                         ? {
                               triage: {
@@ -112,6 +146,7 @@ export function inboxRouter(): Router {
                                   urgency: cache.urgency,
                                   is_spam: cache.is_spam === 1,
                                   suggested_reply: cache.suggested_reply,
+                                  ...(suggestedActions.length > 0 ? { suggested_actions: suggestedActions } : {}),
                               },
                           }
                         : {}),
@@ -248,6 +283,243 @@ export function inboxRouter(): Router {
             res.json({ labels: await gmail.listLabels(tok.accessToken) });
         } catch (err) {
             upstream502(res, "listLabels", err);
+        }
+    });
+
+    /**
+     * E3 — batch AI classify: given an array of thread stubs, return urgency +
+     * suggested_actions for each. Uses the local cache-first strategy:
+     * - Already cached threads return immediately (zero model calls).
+     * - Uncached threads trigger on-demand summarizeThreadForReader (fast-lane E4B).
+     *   Capped at 10 uncached classifications per call to bound latency.
+     *
+     * Body: { threads: Array<{ thread_id: string }> }
+     * Response: { results: Array<{ thread_id, urgency, suggested_actions, from_cache }> }
+     *
+     * ADVISORY only — display data. Nothing executes here; replies still require
+     * mint → approve moat flow.
+     */
+    router.post("/inbox/threads/batch-classify", requireAuth, async (req, res) => {
+        const product = productOf(req, res);
+        if (!product) return;
+        const tenant = tenantOf(res);
+        const locale = parseUiLocale(req.query.locale ?? req.query.lang);
+
+        const body = req.body as { threads?: unknown };
+        if (!Array.isArray(body?.threads) || body.threads.length === 0) {
+            res.status(400).json({ error: "threads array required" });
+            return;
+        }
+
+        type ThreadStub = { thread_id: string };
+        const stubs: ThreadStub[] = (body.threads as unknown[])
+            .filter((t): t is ThreadStub => typeof t === "object" && t !== null && typeof (t as ThreadStub).thread_id === "string")
+            .slice(0, 20);
+
+        if (stubs.length === 0) {
+            res.status(400).json({ error: "no valid thread stubs" });
+            return;
+        }
+
+        const h = openNs(tenant, product);
+        const results: Array<{
+            thread_id: string;
+            urgency: string;
+            suggested_actions: string[];
+            from_cache: boolean;
+        }> = [];
+
+        let classifyCount = 0;
+        const MAX_CLASSIFY = 10;
+
+        for (const stub of stubs) {
+            const msgs = h.listThreadMessages(stub.thread_id);
+            const last = msgs.at(-1);
+            if (!last) continue;
+
+            const existing = h.getEmailAiCache(last.message_id);
+            if (existing) {
+                // Cache hit — read suggested_actions from model_meta
+                let suggestedActions: string[] = [];
+                try {
+                    const meta = JSON.parse(existing.model_meta || "{}") as Record<string, unknown>;
+                    if (Array.isArray(meta.suggested_actions)) {
+                        suggestedActions = (meta.suggested_actions as unknown[])
+                            .filter((a): a is string => typeof a === "string" && a.trim().length > 0)
+                            .map((a) => a.trim().slice(0, 60))
+                            .slice(0, 3);
+                    }
+                } catch { /* ignore */ }
+                results.push({
+                    thread_id: stub.thread_id,
+                    urgency: existing.urgency ?? "normal",
+                    suggested_actions: suggestedActions,
+                    from_cache: true,
+                });
+                continue;
+            }
+
+            // Cache miss — classify on-demand (bounded)
+            if (classifyCount >= MAX_CLASSIFY) continue;
+            classifyCount++;
+
+            try {
+                const overview = await summarizeThreadForReader(tenant, product, stub.thread_id, { locale });
+                if (overview) {
+                    results.push({
+                        thread_id: stub.thread_id,
+                        urgency: overview.urgency,
+                        suggested_actions: overview.suggested_actions ?? [],
+                        from_cache: false,
+                    });
+                }
+            } catch {
+                // Fail-soft: skip this thread, don't break the batch
+            }
+        }
+
+        res.set("Cache-Control", "no-store");
+        res.json({ results });
+    });
+
+    /**
+     * E4 — the morning briefing. FULLY DETERMINISTIC: counted off the synced
+     * store, zero model calls, zero Gmail quota, so it is safe to call on every
+     * page load. Every line carries the thread_ids it was counted from, which is
+     * what makes it verifiable rather than merely plausible.
+     *
+     * Reads the SYNCED store only — it deliberately does NOT reach Gmail. A
+     * briefing is about what we have already ingested and classified; going live
+     * would make the cheapest surface in the product the slowest.
+     */
+    router.get("/inbox/briefing", requireAuth, (req, res) => {
+        const product = productOf(req, res);
+        if (!product) return;
+        try {
+            const briefing = buildBriefing(tenantOf(res), product, {
+                locale: req.query.locale ?? req.query.lang,
+                limit: Number(req.query.limit) || 50,
+                ...(req.query.follow_up_days !== undefined
+                    ? { followUpAfterDays: Number(req.query.follow_up_days) }
+                    : {}),
+            });
+            res.set("Cache-Control", "no-store");
+            res.json(briefing);
+        } catch (err) {
+            // Never let a briefing failure take down the Email page.
+            // eslint-disable-next-line no-console
+            console.error("[inbox] briefing failed:", err);
+            res.status(500).json({ error: "briefing_failed" });
+        }
+    });
+
+    /**
+     * A4 — Inbox Health. FULLY DETERMINISTIC: every number is measured off the
+     * synced store, so it is safe on every render and structurally cannot lie.
+     * "Median reply time" is a measurement; a model asked for it would guess.
+     */
+    router.get("/inbox/health", requireAuth, (req, res) => {
+        const product = productOf(req, res);
+        if (!product) return;
+        try {
+            res.set("Cache-Control", "no-store");
+            res.json(
+                buildInboxHealth(tenantOf(res), product, {
+                    locale: req.query.locale ?? req.query.lang,
+                    limit: Number(req.query.limit) || 100,
+                }),
+            );
+        } catch (err) {
+            // eslint-disable-next-line no-console
+            console.error("[inbox] health failed:", err);
+            res.status(500).json({ error: "inbox_health_failed" });
+        }
+    });
+
+    /**
+     * A4 — AI Insights. Themes derived DETERMINISTICALLY from subject-token and
+     * participant overlap across the synced store. No model call: asking an LLM
+     * to "find themes" would invent plausible ones and cost a call per render.
+     * Every insight names the exact threads behind it.
+     */
+    router.get("/inbox/insights", requireAuth, (req, res) => {
+        const product = productOf(req, res);
+        if (!product) return;
+        try {
+            res.set("Cache-Control", "no-store");
+            res.json(
+                buildInsights(tenantOf(res), product, {
+                    locale: req.query.locale ?? req.query.lang,
+                    limit: Number(req.query.limit) || 100,
+                }),
+            );
+        } catch (err) {
+            // eslint-disable-next-line no-console
+            console.error("[inbox] insights failed:", err);
+            res.status(500).json({ error: "inbox_insights_failed" });
+        }
+    });
+
+    /**
+     * A5 — Related Context for one thread: the calendar event it belongs to, the
+     * PR it is about, who is involved, and the measured history with them.
+     * DETERMINISTIC joins over already-synced stores — no model, and crucially no
+     * live GitHub/Calendar call, so opening an email costs nothing.
+     */
+    router.get("/inbox/threads/:id/context", requireAuth, (req, res) => {
+        const product = productOf(req, res);
+        if (!product) return;
+        const threadId = String(req.params.id || "");
+        if (!threadId) {
+            res.status(400).json({ error: "thread_id required" });
+            return;
+        }
+        try {
+            const ctx = buildThreadContext(tenantOf(res), product, threadId);
+            if (ctx === null) {
+                res.status(404).json({ error: "thread_not_found" });
+                return;
+            }
+            res.set("Cache-Control", "no-store");
+            res.json(ctx);
+        } catch (err) {
+            // eslint-disable-next-line no-console
+            console.error("[inbox] thread context failed:", err);
+            res.status(500).json({ error: "thread_context_failed" });
+        }
+    });
+
+    /**
+     * E5 — whole-thread conversation summary (timeline · decisions · open
+     * questions · next action · people). The timeline and people list are read
+     * off the rows; the judgement fields come from the fast lane and are
+     * CITATION-VERIFIED — any claim citing a message that does not exist is
+     * dropped before it reaches the client (`grounded_on.dropped_uncited`).
+     *
+     * POST because it can trigger a model call (not a cacheable GET).
+     */
+    router.post("/inbox/threads/:id/conversation-summary", requireAuth, async (req, res) => {
+        const product = productOf(req, res);
+        if (!product) return;
+        const threadId = String(req.params.id || "");
+        if (!threadId) {
+            res.status(400).json({ error: "thread_id required" });
+            return;
+        }
+        try {
+            const summary = await summarizeConversation(tenantOf(res), product, threadId, {
+                locale: req.query.locale ?? req.query.lang,
+            });
+            if (summary === null) {
+                res.status(404).json({ error: "thread_not_found" });
+                return;
+            }
+            res.set("Cache-Control", "no-store");
+            res.json(summary);
+        } catch (err) {
+            // eslint-disable-next-line no-console
+            console.error("[inbox] conversation summary failed:", err);
+            res.status(500).json({ error: "conversation_summary_failed" });
         }
     });
 

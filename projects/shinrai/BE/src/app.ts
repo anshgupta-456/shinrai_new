@@ -17,6 +17,7 @@ import { calendarRouter } from "./routes/calendar.ts";
 import { chatsRouter } from "./routes/chats.ts";
 import { filesRouter } from "./routes/files.ts";
 import { inboxRouter } from "./routes/inbox.ts";
+import { actionsRouter } from "./routes/actions.ts";
 import { brainRouter } from "./routes/brain.ts";
 import { connectorsRouter } from "./routes/connectors.ts";
 import { ingestRouter } from "./routes/ingest.ts";
@@ -36,6 +37,9 @@ import { createRequire } from "node:module";
 
 // Dev accepts both localhost + 127.0.0.1 spellings; production sets CORS_ORIGIN.
 const DEFAULT_CORS_ORIGINS = ["http://localhost:3137", "http://127.0.0.1:3137"];
+// Sketch clarify round-trip (PATCH /factory/jobs/:id/ir) sends this; omitting it
+// from the preflight allow-list blocks "Generate design" cross-origin.
+const IDEMPOTENCY_HEADER = "x-idempotency-key";
 const BOOT_MARKER = "shinrai-be-p9";
 const require_ = createRequire(import.meta.url);
 const pkg = require_("../package.json");
@@ -54,7 +58,7 @@ function cors(allowedOrigins: string[]) {
         res.setHeader("Access-Control-Allow-Methods", "GET, POST, PATCH, DELETE, OPTIONS");
         res.setHeader(
             "Access-Control-Allow-Headers",
-            `Content-Type, Authorization, ${PRODUCT_HEADER}`,
+            `Content-Type, Authorization, ${PRODUCT_HEADER}, ${IDEMPOTENCY_HEADER}`,
         );
         if (req.method === "OPTIONS") {
             res.status(204).end();
@@ -102,6 +106,8 @@ export function buildApp(): express.Express {
     app.use("/agent", inboxRouter());
     app.use("/agent", brainRouter());
     app.use("/agent", connectorsRouter());
+    // A3 — the unified Action layer: one API consumed by every surface.
+    app.use("/agent", actionsRouter());
     app.use("/agent", ingestRouter());
     app.use("/agent", meetingsRouter());
     app.use("/agent", transcribeRouter());

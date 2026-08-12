@@ -35,7 +35,11 @@ export function googleOAuthConfig(): {
 }
 
 export function feOrigin(): string {
-    return process.env.CORS_ORIGIN || "http://127.0.0.1:3137";
+    // CORS_ORIGIN may carry a comma-separated allow-list (app.ts splits it for the
+    // CORS middleware). The OAuth callback needs ONE browser origin to redirect
+    // back to, so take the first entry — the joined string is not a valid URL.
+    const first = (process.env.CORS_ORIGIN || "").split(",")[0]?.trim();
+    return first || "http://127.0.0.1:3137";
 }
 
 /** All redirect URIs to register in GCP (active env + canonical pair). */

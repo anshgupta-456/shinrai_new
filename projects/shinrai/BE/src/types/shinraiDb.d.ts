@@ -301,6 +301,49 @@ export interface InboxMessageUpsert {
     labels?: string;
 }
 
+/**
+ * A3 — the persisted Action. JSON-bearing columns (`source_reference`,
+ * `evidence`) are TEXT so an Action reads whole without a join: every surface
+ * consumes the complete object, evidence included.
+ */
+export interface ActionRow {
+    tenant_id: string;
+    product: Product;
+    id: string;
+    title: string;
+    description: string;
+    action_type: string;
+    source: string;
+    source_connector: string;
+    source_reference: string; // JSON SourceReference
+    owner: string;
+    assignee: string;
+    priority: string;
+    deadline: string | null;
+    created_at: string;
+    updated_at: string;
+    status: string;
+    confidence: number;
+    evidence: string; // JSON ActionEvidence[]
+    reasoning: string;
+    suggested_by: string;
+    accepted_by: string | null;
+    completed_at: string | null;
+}
+
+/** Append-only lifecycle audit row. */
+export interface ActionEventRow {
+    tenant_id: string;
+    product: Product;
+    event_id: number;
+    action_id: string;
+    at: string;
+    from_status: string;
+    to_status: string;
+    actor: string;
+    note: string;
+}
+
 export interface CalendarCalRow {
     tenant_id: string;
     product: Product;
@@ -479,6 +522,23 @@ export interface ShinraiHandle {
     listCalendarEvents(fromIso: string, toIso: string): CalendarEventRow[];
     /** Substring search over event titles in this ns. */
     searchCalendarEventsByTitle(query: string, limit?: number): CalendarEventRow[];
+
+    // ── A3: unified Action layer ──────────────────────────────────────────────
+    /** Insert or MERGE. A human lifecycle decision always survives re-extraction. */
+    upsertAction(row: ActionRow): ActionRow;
+    getAction(id: string): ActionRow | null;
+    listActions(limit?: number): ActionRow[];
+    /** Lifecycle write + audit row in one transaction. Null when the id is unknown. */
+    setActionStatus(input: {
+        id: string;
+        to_status: string;
+        actor: string;
+        at: string;
+        note?: string;
+        accepted_by?: string | null;
+        completed_at?: string | null;
+    }): ActionRow | null;
+    listActionEvents(actionId: string, limit?: number): ActionEventRow[];
 
     upsertEmailAiCache(input: EmailAiCacheUpsert): EmailAiCacheRow;
     getEmailAiCache(messageId: string): EmailAiCacheRow | null;

@@ -13,7 +13,6 @@ import { Suspense, useCallback, useEffect, useMemo, useState, type ReactNode } f
 import { useApp } from "@/lib/app-context";
 import { ApprovalCard } from "@/components/approvals/ApprovalCard";
 import { ComposeModal, type ComposeSeed } from "@/components/email/ComposeModal";
-import { EmailReaderPane } from "@/components/email/EmailReaderPane";
 import type { EmailFolderId } from "@/components/email/FolderSidebar";
 import { FeatureUnavailablePage } from "@/components/ui/FeatureUnavailablePage";
 import { PageHeader } from "@/components/shell/PageHeader";
@@ -23,15 +22,17 @@ import { slugToProduct } from "@/lib/product-routes";
 import { useGoogleMailConnect } from "@/components/mail/MailProviderConnectCard";
 import { fetchMailProviderStatus } from "@/lib/mailProviders";
 import {
-    Inbox, Star, Send, FileText, Trash2, Tag, Sparkles,
-    Search, ChevronDown, Archive,
+    Inbox, Send, FileText, Trash2, Tag, Sparkles,
+    Search, ChevronDown,
 } from "lucide-react";
 import { SiGmail } from "react-icons/si";
 import {
     archiveInboxThread,
+    batchClassifyThreads,
     getInboxThread,
     getInboxTriage,
     listApprovals,
+    fetchInboxBriefing,
     listInboxLabels,
     listInboxThreads,
     markInboxThreadRead,
@@ -39,10 +40,24 @@ import {
     RateLimitedError,
     type ApprovalRow,
     type GmailLabel,
+    type InboxBriefing,
     type InboxThreadDetail,
     type InboxThreadSummary,
     type InboxTriage,
+    type SmartBucket,
+    listActions,
 } from "@/lib/coreClient";
+import { BucketChips, useInboxIntelligence } from "@/components/email/MissionControl";
+import { ConversationPane, ThreadContextCards, type ConversationSubject } from "@/components/email/ConversationPane";
+import { InsightsPane } from "@/components/email/InsightsPane";
+import {
+    setEmailBucket,
+    setEmailRailData,
+    clearEmailRailData,
+    useEmailBucket,
+    WORK_TO_SMART,
+    labelOf,
+} from "@/lib/email-view";
 
 const EMAIL_ACTIONS = new Set(["email_send_new_draft", "email_send_reply_draft"]);
 
@@ -240,6 +255,25 @@ function EmailPageInner() {
     const [activeLabel, setActiveLabel] = useState<string | null>(null);
     // E1 — real triage buckets for the hero chips (deterministic, fail-soft null).
     const [triage, setTriage] = useState<InboxTriage | null>(null);
+    // E4 — the grounded morning briefing + the smart-bucket filter it drives.
+    const [briefing, setBriefing] = useState<InboxBriefing | null>(null);
+    // A6 — the active bucket lives in the SIDEBAR rail (lib/email-view), so the
+    // page subscribes to it rather than owning a local filter.
+    const bucket = useEmailBucket();
+    // A4 — Mission Control: an insight can also scope the list, to the exact
+    // threads that insight was counted from.
+    const [insightFilter, setInsightFilter] = useState<string[] | null>(null);
+    const [insightAnchor, setInsightAnchor] = useState<string | null>(null);
+    const [openActionCount, setOpenActionCount] = useState(0);
+    // "Meetings" and "Tasks" are DERIVED sets, not classifications: a thread is in
+    // Meetings because triage extracted a calendar candidate from it, and in Tasks
+    // because it produced an Action. Both come from data already fetched.
+    const meetingThreadIds = useMemo(
+        () => briefing?.lines.find((l) => l.kind === "meetings")?.thread_ids ?? [],
+        [briefing],
+    );
+    const [actionThreadIds, setActionThreadIds] = useState<string[]>([]);
+
 
     const apiOpts = useMemo(
         () => (session ? { token: session.token, product: routeProduct, locale } : null),
@@ -371,6 +405,93 @@ function EmailPageInner() {
         };
     }, [apiOpts, blocked, connected]);
 
+    // E3 — fire batch-classify after threads load to enrich triage data (fire-and-forget).
+    useEffect(() => {
+        if (!apiOpts || !connected || threads.length === 0) return;
+        // Only classify threads that don't already have triage data
+        const uncached = threads.filter((t) => !t.triage).map((t) => t.thread_id);
+        if (uncached.length === 0) return;
+        let cancelled = false;
+        void batchClassifyThreads(apiOpts, uncached).then((results) => {
+            if (cancelled || results.length === 0) return;
+            const map = new Map(results.map((r) => [r.thread_id, r]));
+            setThreads((prev) =>
+                prev.map((t) => {
+                    const r = map.get(t.thread_id);
+                    if (!r || t.triage) return t;
+                    return {
+                        ...t,
+                        triage: {
+                            urgency: r.urgency,
+                            suggested_actions: r.suggested_actions,
+                        },
+                    };
+                }),
+            );
+        });
+        return () => { cancelled = true; };
+    }, [apiOpts, connected, threads.length]); // eslint-disable-line react-hooks/exhaustive-deps
+
+    // E4 — the briefing is DETERMINISTIC on the BE (no model call, no Gmail
+    // quota), so it is cheap to refetch whenever the thread set changes.
+    useEffect(() => {
+        if (!apiOpts || blocked || !connected) {
+            setBriefing(null);
+            return;
+        }
+        let cancelled = false;
+        void fetchInboxBriefing(apiOpts).then((b) => {
+            if (!cancelled) setBriefing(b);
+        });
+        return () => { cancelled = true; };
+    }, [apiOpts, blocked, connected, threads.length]); // eslint-disable-line react-hooks/exhaustive-deps
+
+    // A4 — deterministic health + insights (no model, no Gmail quota).
+    const { health, insights } = useInboxIntelligence(apiOpts, threads.length);
+
+    // Open-work count for the queue rail — a pure store read.
+    useEffect(() => {
+        if (!apiOpts || blocked || !connected) { setOpenActionCount(0); return; }
+        let cancelled = false;
+        void listActions(apiOpts, { status: ["suggested", "accepted", "scheduled"], limit: 200 })
+            .then((rows) => {
+                if (cancelled) return;
+                setOpenActionCount(rows.length);
+                setActionThreadIds([...new Set(rows.map((r) => r.source_reference.id))]);
+            });
+        return () => { cancelled = true; };
+    }, [apiOpts, blocked, connected, threads.length]);
+
+    // A6 — publish the rail's counts. The sidebar renders them WITHOUT issuing
+    // its own fetch (labels in particular cost real Gmail quota).
+    useEffect(() => {
+        if (!connected) {
+            clearEmailRailData();
+            return;
+        }
+        const c = briefing?.counts;
+        setEmailRailData({
+            counts: {
+                "needs-reply": c?.needs_reply ?? 0,
+                urgent: c?.urgent ?? 0,
+                "waiting-on": c?.waiting_on ?? 0,
+                approvals: c?.approvals ?? 0,
+                "team-updates": c?.team_updates ?? 0,
+                newsletters: c?.newsletters ?? 0,
+                fyi: c?.fyi ?? 0,
+                meetings: meetingThreadIds.length,
+                tasks: actionThreadIds.length,
+            },
+            unread: threads.filter((t) => t.unread).length,
+            total: threads.length,
+            labels: labels.map((l) => ({ id: l.id, name: l.name })),
+        });
+    }, [connected, briefing, threads, labels, meetingThreadIds, actionThreadIds]);
+
+    // Clear the rail when the Email page unmounts so a stale badge never
+    // outlives the page that produced it.
+    useEffect(() => () => clearEmailRailData(), []);
+
     useEffect(() => {
         const t = setInterval(() => void refreshPending(), 8000);
         return () => clearInterval(t);
@@ -463,9 +584,113 @@ function EmailPageInner() {
 
     // Preview sample content only before a mail provider is connected.
     const usingPreview = !connected;
+
+
+    // Greeting resolves after mount: the server has no clock for the user's
+    // timezone, and a mismatched greeting is a hydration error.
+    const [greeting, setGreeting] = useState("");
+    useEffect(() => {
+        const h = new Date().getHours();
+        setGreeting(h < 12 ? "Good morning" : h < 17 ? "Good afternoon" : "Good evening");
+    }, []);
+    // Name comes from the CONNECTED MAILBOX we already fetched — no JWT parsing,
+    // and it is empty rather than guessed when no mailbox is linked.
+    const displayName = useMemo(() => {
+        const mailbox = briefing?.grounded_on.mailbox ?? "";
+        const local = mailbox.split("@")[0] ?? "";
+        const word = local.split(/[.-_+]/)[0] ?? "";
+        return word ? word.charAt(0).toUpperCase() + word.slice(1) : "";
+    }, [briefing]);
+    const greetingTitle =
+        locale === "ja"
+            ? displayName ? `${displayName} さん、おかえりなさい。` : "おかえりなさい。"
+            : greeting
+              ? displayName ? `${greeting}, ${displayName}.` : `${greeting}.`
+              : "Welcome back.";
+
+    /** Subtitle composed from COUNTED facts only — no estimates, no invented
+     *  "~12 min to clear" figures. Silence when there is nothing to report. */
+    const headerSubtitle = useMemo(() => {
+        const needs = briefing?.counts.needs_reply ?? 0;
+        const due = openActionCount;
+        if (!connected) {
+            return locale === "ja"
+                ? "メールボックスを接続すると、実際の作業キューが表示されます。"
+                : "Connect a mailbox to see your real work queue.";
+        }
+        if (needs === 0 && due === 0) {
+            return locale === "ja"
+                ? "対応が必要な作業はありません。その他は仕分け済みです。"
+                : "Nothing needs you right now. Everything else is triaged and quiet.";
+        }
+        return locale === "ja"
+            ? `要返信 ${needs} 件・未処理の作業 ${due} 件。その他は仕分け済みです。`
+            : `${needs} awaiting your reply, ${due} open action${due === 1 ? "" : "s"}. Everything else is triaged and quiet.`;
+    }, [connected, briefing, openActionCount, locale]);
+
+    const bucketTitle = useMemo(() => {
+        const label = labelOf(bucket);
+        if (label) return labels.find((l) => l.id === label)?.name ?? label;
+        const titles: Record<string, { en: string; ja: string }> = {
+            "needs-reply": { en: "Needs Reply", ja: "要返信" },
+            urgent: { en: "Urgent", ja: "緊急" },
+            "waiting-on": { en: "Waiting On", ja: "返信待ち" },
+            approvals: { en: "Approvals", ja: "承認" },
+            meetings: { en: "Meetings", ja: "会議" },
+            tasks: { en: "Tasks", ja: "タスク" },
+            "team-updates": { en: "Team Updates", ja: "チーム更新" },
+            newsletters: { en: "Newsletters", ja: "ニュースレター" },
+            fyi: { en: "FYI", ja: "参考" },
+            unread: { en: "All Unread", ja: "未読すべて" },
+            all: { en: "All Threads", ja: "すべて" },
+            sent: { en: "Sent", ja: "送信済み" },
+            drafts: { en: "Drafts", ja: "下書き" },
+            archive: { en: "Archive", ja: "アーカイブ" },
+        };
+        const e = titles[bucket];
+        return e ? (locale === "ja" ? e.ja : e.en) : "Inbox";
+    }, [bucket, labels, locale]);
+
+    // Sort real threads by urgency: urgent first, then normal, then low.
+    // E4 — the smart-bucket chip filters BEFORE sorting. Buckets are multi-label,
+    // so "Urgent" shows every urgent thread, not only those whose primary is urgent.
+    const urgencyOrder: Record<string, number> = { urgent: 0, normal: 1, low: 2 };
+    const sortedThreads = useMemo(() => {
+        if (usingPreview) return threads;
+        let filtered = threads;
+        const smart = WORK_TO_SMART[bucket];
+        if (smart) {
+            filtered = filtered.filter((t) => t.smart?.buckets?.includes(smart as SmartBucket));
+        } else if (bucket === "meetings") {
+            // Not a thread classification — these are threads with an extracted
+            // calendar candidate, which the briefing already counted.
+            const ids = new Set(meetingThreadIds);
+            filtered = filtered.filter((t) => ids.has(t.thread_id));
+        } else if (bucket === "tasks") {
+            const ids = new Set(actionThreadIds);
+            filtered = filtered.filter((t) => ids.has(t.thread_id));
+        } else if (bucket === "unread") {
+            filtered = filtered.filter((t) => t.unread);
+        } else {
+            const label = labelOf(bucket);
+            if (label) filtered = filtered.filter((t) => (t.label_ids ?? []).includes(label));
+        }
+        // An insight scopes to the exact threads it was counted from — the claim
+        // and its evidence are the same object.
+        if (insightFilter) {
+            const set = new Set(insightFilter);
+            filtered = filtered.filter((t) => set.has(t.thread_id));
+        }
+        return [...filtered].sort((a, b) => {
+            const ua = urgencyOrder[a.triage?.urgency ?? "normal"] ?? 1;
+            const ub = urgencyOrder[b.triage?.urgency ?? "normal"] ?? 1;
+            return ua - ub;
+        });
+    }, [threads, usingPreview, bucket, insightFilter, meetingThreadIds, actionThreadIds]);
+
     const viewThreads: ViewThread[] = usingPreview
         ? SAMPLE_THREADS
-        : threads.map((t) => ({
+        : sortedThreads.map((t) => ({
               id: t.thread_id,
               initials: initialsOf(t.from),
               from: cleanName(t.from),
@@ -483,16 +708,42 @@ function EmailPageInner() {
         ? SAMPLE_THREADS.find((t) => t.id === previewSelectedId)
         : viewThreads.find((t) => t.id === selectedId);
     const readerMsg = thread?.messages?.[thread.messages.length - 1];
+    const conversationSubject: ConversationSubject | null = useMemo(() => {
+        if (!thread || !readerMsg) return null;
+        const real = threads.find((t) => t.thread_id === thread.thread_id);
+        const why = real?.smart?.reasons?.[real.smart.primary];
+        return {
+            threadId: thread.thread_id,
+            subject: thread.subject || "(no subject)",
+            from: cleanName(readerMsg.from),
+            email: readerMsg.from.match(/<([^>]+)>/)?.[1] ?? "",
+            initials: initialsOf(readerMsg.from),
+            dateLabel: shortTime(readerMsg.date, locale === "ja" ? "ja" : "en"),
+            ...(why ? { reason: why } : {}),
+            ...(readerMsg.attachments ? { attachments: readerMsg.attachments } : {}),
+            ...(readerMsg.body_text ? { bodyText: readerMsg.body_text } : {}),
+            ...(readerMsg.body_html ? { bodyHtml: readerMsg.body_html } : {}),
+        };
+    }, [thread, readerMsg, threads, locale]);
     const previewDetail = previewSelectedId ? SAMPLE_PREVIEW[previewSelectedId] : null;
-    const connectedSuggestChips =
-        thread?.overview?.suggested_reply?.trim()
-            ? [
-                  thread.overview.suggested_reply.trim().slice(0, 48) +
-                      (thread.overview.suggested_reply.trim().length > 48 ? "…" : ""),
-                  "Acknowledge",
-                  "Ask for more detail",
-              ]
-            : undefined;
+    // E3 — use AI-generated suggested_actions when available, fall back to suggested_reply chips.
+    const connectedSuggestChips = useMemo(() => {
+        if (!thread?.overview) return undefined;
+        // Prefer suggested_actions from the overview (AI-generated action labels)
+        if (thread.overview.suggested_actions && thread.overview.suggested_actions.length > 0) {
+            return thread.overview.suggested_actions.slice(0, 3);
+        }
+        // Fall back to suggested_reply + generic chips
+        if (thread.overview.suggested_reply?.trim()) {
+            const reply = thread.overview.suggested_reply.trim();
+            return [
+                reply.slice(0, 48) + (reply.length > 48 ? "…" : ""),
+                "Acknowledge",
+                "Ask for more detail",
+            ];
+        }
+        return undefined;
+    }, [thread?.overview]);
 
     // Hero chips. Sample keeps the preset's 4; real data uses the deterministic
     // triage buckets (E1) — "Auto-archived" is intentionally absent because
@@ -525,9 +776,9 @@ function EmailPageInner() {
             <PageJapanBackdrop />
         <div className="relative z-[1] mx-auto w-full max-w-[1600px] px-4 py-6 sm:px-6 lg:px-10">
             <PageHeader
-                eyebrow="Email · メール"
-                title={usingPreview ? "Inbox, quieted." : messages.email}
-                subtitle="Only what needs you today. Everything else is triaged, tagged, and waiting."
+                eyebrow={locale === "ja" ? "メール · 今日の全体像" : "Mail · メール · Day at a glance"}
+                title={usingPreview ? "Inbox, quieted." : greetingTitle}
+                subtitle={headerSubtitle}
                 right={
                     <div className="hidden shrink-0 flex-col items-end gap-1.5 md:flex">
                         <div className="flex flex-wrap items-center justify-end gap-2">
@@ -605,220 +856,144 @@ function EmailPageInner() {
                 </div>
             )}
 
-            <div className="grid grid-cols-12 gap-5">
-                {/* Folder rail */}
-                <aside className="col-span-12 lg:col-span-2">
-                    <div className="email-page-pane rounded-2xl p-3">
-                        <button
-                            type="button"
-                            onClick={() => openCompose()}
-                            className={`email-page-btn-primary mb-3 flex w-full items-center justify-center gap-2 rounded-xl py-2.5 text-sm font-semibold shadow-md ${EMAIL_HOVER} ${BTN_PRIMARY_HOVER}`}
-                        >
-                            <Sparkles className="h-4 w-4" /> {messages.compose ?? "Compose with AI"}
-                        </button>
-                        {!connected && (
-                            <button
-                                type="button"
-                                disabled={mailConnect.busy || !apiOpts}
-                                onClick={() => void mailConnect.connect()}
-                                className={`email-page-btn-outline mb-3 flex w-full items-center justify-center gap-2 rounded-xl py-2.5 text-sm font-medium disabled:opacity-60 ${EMAIL_HOVER} ${BTN_OUTLINE_HOVER}`}
-                            >
-                                <SiGmail className="h-4 w-4 shrink-0 text-[#EA4335]" />
-                                <span className="truncate">{messages.connectGoogleWorkspace}</span>
-                            </button>
-                        )}
-                        <NavItem icon={<Inbox className="h-4 w-4" />} label={messages.inboxFolder} count={usingPreview ? "12" : String(threads.length)} active={folder === "inbox"} onClick={() => handleFolderSelect("inbox")} />
-                        <NavItem icon={<Star className="h-4 w-4" />} label="Starred" />
-                        <NavItem icon={<Send className="h-4 w-4" />} label="Sent" active={folder === "sent"} onClick={() => handleFolderSelect("sent")} />
-                        <NavItem icon={<Archive className="h-4 w-4" />} label="Archive" />
-                        <NavItem icon={<FileText className="h-4 w-4" />} label="Drafts" active={folder === "drafts"} onClick={() => handleFolderSelect("drafts")} />
-                        <NavItem icon={<Trash2 className="h-4 w-4" />} label="Trash" active={folder === "trash"} onClick={() => handleFolderSelect("trash")} />
-                        {/* E2 — the mailbox's REAL labels; sample list only in preview. */}
-                        {(usingPreview ? SAMPLE_LABELS : labels).length > 0 && (
-                            <div className="mt-4 mb-1 px-2 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
-                                Labels
-                            </div>
-                        )}
-                        {usingPreview
-                            ? SAMPLE_LABELS.map((l) => (
-                                  <NavItem key={l.id} icon={<Tag className={`h-4 w-4 ${labelIconTone(l)}`} />} label={l.name} />
-                              ))
-                            : labels.map((l) => (
-                                  <NavItem
-                                      key={l.id}
-                                      icon={<Tag className={`h-4 w-4 ${labelIconTone(l)}`} />}
-                                      label={l.name}
-                                      active={activeLabel === l.id}
-                                      onClick={() => {
-                                          setActiveLabel((cur) => (cur === l.id ? null : l.id));
-                                          setSelectedId(null);
-                                          setThread(null);
-                                      }}
-                                  />
-                              ))}
-                    </div>
-                </aside>
-
-                {/* Inbox list */}
-                <section className="col-span-12 lg:col-span-5">
-                    <div className="email-page-pane rounded-2xl">
-                        <div className="email-page-pane-header flex items-center justify-between px-4 py-3">
+            {/* A6 — the two-column workspace: threads on the left, everything
+                SHINRAI knows on the right. The right column SWAPS: inbox-level
+                intelligence when nothing is open, conversation intelligence when
+                a thread is. Buckets live in the sidebar rail, not here. */}
+            <div className="grid grid-cols-12 gap-5 lg:gap-6">
+                {/* Thread list */}
+                <section className="col-span-12 lg:col-span-7">
+                    <div className="overflow-hidden rounded-2xl border border-slate-200/70 bg-white/85 shadow-sm backdrop-blur">
+                        <div className="flex items-center justify-between border-b border-slate-100 bg-white/80 px-5 py-3">
                             <div className="flex items-center gap-2 text-sm font-semibold text-slate-700">
-                                <Inbox className="h-4 w-4" /> {messages.inboxFolder}
-                                <span className="rounded-full bg-indigo-100 px-2 py-0.5 text-[11px] font-bold tabular-nums text-indigo-700">
-                                    {usingPreview ? "12" : threads.length}
+                                <Inbox className="h-4 w-4" /> {bucketTitle}
+                                <span className="rounded-full bg-indigo-50 px-1.5 text-[10px] text-indigo-600">
+                                    {viewThreads.length}
                                 </span>
                             </div>
-                            <div className={`flex items-center gap-2 text-xs text-slate-500 ${EMAIL_HOVER} rounded-lg px-2 py-1 hover:bg-slate-100 hover:text-slate-700`}>
-                                <Search className="h-3.5 w-3.5" />
-                                <span>Filter</span>
-                                <ChevronDown className="h-3.5 w-3.5" />
-                            </div>
+                            {!usingPreview && briefing?.grounded_on.mailbox && (
+                                <span className="truncate text-[11px] text-slate-400">
+                                    {briefing.grounded_on.mailbox}
+                                </span>
+                            )}
                         </div>
-                        <ul className="divide-y divide-slate-100">
+                        <ul className="max-h-[70vh] divide-y divide-slate-100 overflow-y-auto overscroll-contain lg:max-h-[calc(100vh-16rem)]">
                             {viewThreads.map((t) => {
                                 const activeId = usingPreview ? previewSelectedId : selectedId;
                                 const isActive = activeId === t.id;
+                                const real = usingPreview
+                                    ? undefined
+                                    : sortedThreads.find((rt) => rt.thread_id === t.id);
+                                const why = real?.smart?.reasons?.[real.smart.primary];
                                 return (
-                                    <li
-                                        key={t.id}
-                                        onClick={() => setSelectedId(t.id)}
-                                        data-active={isActive ? "true" : "false"}
-                                        className={`group flex gap-3 px-4 py-3 ${EMAIL_HOVER} ${THREAD_ROW_HOVER} ${isActive ? "bg-indigo-50/90" : ""}`}
-                                    >
-                                        <div className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-gradient-to-br from-indigo-100 to-rose-100 text-xs font-semibold text-indigo-900">
-                                            {t.initials}
-                                        </div>
-                                        <div className="min-w-0 flex-1">
-                                            <div className="flex items-center justify-between">
-                                                <span className={`truncate text-sm ${t.unread ? "font-semibold text-slate-900" : "text-slate-600"}`}>{t.from}</span>
-                                                <span className="text-[11px] text-slate-400">{t.time}</span>
+                                    <li key={t.id}>
+                                        <button
+                                            type="button"
+                                            onClick={() => setSelectedId(t.id)}
+                                            className={`flex w-full gap-3 px-5 py-3.5 text-left transition hover:bg-slate-50/70 ${isActive ? "bg-indigo-50/50" : ""}`}
+                                        >
+                                            <div className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-gradient-to-br from-indigo-100 to-rose-100 text-xs font-semibold text-indigo-900">
+                                                {t.initials}
                                             </div>
-                                            <div className={`truncate text-sm ${t.unread ? "text-slate-800" : "text-slate-600"}`}>{t.subject}</div>
-                                            <div className="mt-0.5 flex items-center gap-2">
-                                                {t.tag && (
-                                                    <span
-                                                        className={`rounded-md px-1.5 py-0.5 text-[10px] font-medium transition-all duration-200 ${t.tagColor} group-hover:ring-1 group-hover:ring-indigo-200`}
-                                                    >
-                                                        {t.tag}
+                                            <div className="min-w-0 flex-1">
+                                                <div className="flex items-center justify-between gap-2">
+                                                    <span className={`truncate text-sm ${t.unread ? "font-semibold text-slate-900" : "font-medium text-slate-600"}`}>
+                                                        {t.from}
                                                     </span>
+                                                    <span className="shrink-0 text-[11px] text-slate-400">{t.time}</span>
+                                                </div>
+                                                <div className={`truncate text-[15px] leading-6 ${t.unread ? "font-medium text-slate-900" : "text-slate-700"}`}>
+                                                    {t.subject}
+                                                </div>
+                                                <div className="mt-1 flex min-w-0 items-center gap-2">
+                                                    {!usingPreview && (
+                                                        <BucketChips
+                                                            buckets={real?.smart?.buckets}
+                                                            locale={locale === "ja" ? "ja" : "en"}
+                                                            max={1}
+                                                        />
+                                                    )}
+                                                    {usingPreview && t.tag && (
+                                                        <span className={`rounded-md px-1.5 py-0.5 text-[10px] font-medium ${t.tagColor}`}>
+                                                            {t.tag}
+                                                        </span>
+                                                    )}
+                                                    <span className="truncate text-[13px] text-slate-500">{t.preview}</span>
+                                                </div>
+                                                {/* "Why here" — the deterministic classifier own
+                                                    reason. Every row explains its own placement. */}
+                                                {why && (
+                                                    <div className="mt-1 truncate text-[11px] text-slate-400">
+                                                        <span className="font-medium text-slate-500">
+                                                            {locale === "ja" ? "理由: " : "Why here: "}
+                                                        </span>
+                                                        {why}
+                                                    </div>
                                                 )}
-                                                <span className="truncate text-xs text-slate-500">{t.preview}</span>
                                             </div>
-                                        </div>
+                                        </button>
                                     </li>
                                 );
                             })}
                             {viewThreads.length === 0 && (
-                                <li className="px-4 py-10 text-center text-sm text-slate-400">
-                                    {loading ? "…" : "Inbox zero."}
+                                <li className="px-5 py-10 text-center text-sm text-slate-400">
+                                    {loading
+                                        ? "…"
+                                        : locale === "ja"
+                                          ? "ここには何もありません。"
+                                          : "Nothing here. Quiet is good."}
                                 </li>
                             )}
                         </ul>
                     </div>
                 </section>
 
-                {/* Reader — mockup layout via EmailReaderPane */}
-                <section className="col-span-12 flex min-h-[min(720px,calc(100vh-10rem))] flex-col lg:col-span-5">
-                    {usingPreview && selectedViewThread && previewDetail ? (
-                        <EmailReaderPane
-                            subject={selectedViewThread.subject}
-                            from={previewDetail.from}
-                            dateLabel={previewDetail.dateLabel}
-                            initials={selectedViewThread.initials}
-                            tag={selectedViewThread.tag}
-                            tagColor={selectedViewThread.tagColor}
-                            needsReplyToday={previewDetail.needsReplyToday}
-                            overviewBullets={previewDetail.overview}
-                            bodyText={previewDetail.body}
-                            attachments={
-                                previewDetail.attachment
-                                    ? [
-                                          {
-                                              attachment_id: `${selectedViewThread.id}-att`,
-                                              filename: previewDetail.attachment.name,
-                                              mime_type: "application/pdf",
-                                              size: 219136,
-                                          },
-                                      ]
-                                    : []
-                            }
-                            suggestChips={previewDetail.chips}
-                            onReply={() => openCompose()}
-                            onForward={() => openCompose()}
-                            onSuggest={() => openCompose()}
-                        />
-                    ) : connected && thread && readerMsg ? (
-                        <EmailReaderPane
-                            subject={thread.subject || "(no subject)"}
-                            from={readerMsg.from}
-                            dateLabel={shortTime(readerMsg.date, locale === "ja" ? "ja" : "en")}
-                            initials={initialsOf(readerMsg.from)}
-                            tag={selectedViewThread?.tag}
-                            tagColor={selectedViewThread?.tagColor}
-                            needsReplyToday={
-                                triage?.threads[thread.thread_id] === "needs_reply" ||
-                                thread.overview?.urgency === "urgent"
-                            }
-                            overviewBullets={thread.overview?.bullets}
-                            bodyText={readerMsg.body_text}
-                            bodyHtml={readerMsg.body_html}
-                            attachments={readerMsg.attachments}
-                            suggestChips={connectedSuggestChips}
-                            loading={detailLoading}
-                            onReply={() =>
-                                openCompose(
-                                    replySeed(
-                                        thread.thread_id,
-                                        readerMsg.from,
-                                        thread.subject || "",
-                                        thread.overview?.suggested_reply ?? "",
-                                    ),
-                                )
-                            }
-                            onForward={() =>
-                                openCompose({
-                                    mode: "forward",
-                                    subject: thread.subject || "",
-                                    body: readerMsg.body_text || "",
-                                })
-                            }
-                            onArchive={() => void archiveThread(thread.thread_id)}
-                            onSuggest={(chip) => {
-                                const body =
-                                    chip === connectedSuggestChips?.[0] &&
-                                    thread.overview?.suggested_reply?.trim()
-                                        ? thread.overview.suggested_reply.trim()
-                                        : chip;
-                                openCompose(
-                                    replySeed(
-                                        thread.thread_id,
-                                        readerMsg.from,
-                                        thread.subject || "",
-                                        body,
-                                    ),
-                                );
-                            }}
-                        />
-                    ) : (
-                        <EmailReaderPane
-                            subject=""
-                            from=""
-                            dateLabel=""
-                            initials=""
-                            empty
-                            loading={detailLoading || (connected && !!selectedId && !thread && !detailError)}
-                            error={detailError}
-                            emptyTitle={
-                                connected && threads.length === 0
-                                    ? messages.mailInboxEmpty
-                                    : messages.selectThread
-                            }
-                            emptyHint={connected && threads.length > 0 ? messages.emailSelectHint : undefined}
-                            onReply={() => openCompose()}
-                            onForward={() => openCompose()}
-                        />
-                    )}
+                {/* Right column — swaps between inbox and conversation intelligence */}
+                <section className="col-span-12 lg:col-span-5">
+                    <div className="space-y-4">
+                        {!usingPreview && connected && conversationSubject ? (
+                            <>
+                                <ConversationPane
+                                    opts={apiOpts}
+                                    locale={locale === "ja" ? "ja" : "en"}
+                                    subject={conversationSubject}
+                                    onClose={() => { setSelectedId(null); setThread(null); }}
+                                    onReply={() =>
+                                        readerMsg && thread
+                                            ? openCompose(replySeed(thread.thread_id, readerMsg.from, thread.subject || "", ""))
+                                            : openCompose()
+                                    }
+                                    onForward={() =>
+                                        thread && readerMsg
+                                            ? openCompose({ mode: "forward", subject: thread.subject || "", body: readerMsg.body_text || "" })
+                                            : openCompose()
+                                    }
+                                    onArchive={() => { if (thread) void archiveThread(thread.thread_id); }}
+                                />
+                                <ThreadContextCards
+                                    opts={apiOpts}
+                                    locale={locale === "ja" ? "ja" : "en"}
+                                    subject={conversationSubject}
+                                />
+                            </>
+                        ) : (
+                            <InsightsPane
+                                opts={apiOpts}
+                                locale={locale === "ja" ? "ja" : "en"}
+                                bucketTitle={bucketTitle}
+                                health={health}
+                                briefing={briefing}
+                                insights={insights}
+                                activeInsight={insightAnchor}
+                                onInsightSelect={(ids: string[] | null, anchor: string | null) => {
+                                    setInsightFilter(ids);
+                                    setInsightAnchor(anchor);
+                                    setSelectedId(null);
+                                    setThread(null);
+                                }}
+                            />
+                        )}
+                    </div>
                 </section>
             </div>
 

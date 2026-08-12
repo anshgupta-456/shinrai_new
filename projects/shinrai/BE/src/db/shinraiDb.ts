@@ -33,6 +33,8 @@ import type {
     ApprovalDraftRow,
     ApprovalDraftStatus,
     CalendarCalRow,
+    ActionEventRow,
+    ActionRow,
     CalendarCalUpsert,
     CalendarEventRow,
     CalendarEventUpsert,
@@ -295,6 +297,59 @@ function ensureSchema(db: Database.Database): void {
             PRIMARY KEY (tenant_id, product, message_id)
         );
         CREATE INDEX IF NOT EXISTS email_ai_cache_ns_updated ON email_ai_cache (tenant_id, product, updated_at DESC);
+
+        /* ── A3: the unified Action layer ──────────────────────────────────────
+           ns-keyed like every other store, so Edu-Corp separation is the same
+           primitive here as everywhere else. The id column is the deterministic
+           actionKey (connector:kind:source_id:action_type), which makes
+           re-extraction idempotent: the same work merges instead of duplicating.
+           evidence and source_reference are JSON TEXT — an Action must be
+           readable without joining, because every surface consumes it whole. */
+        CREATE TABLE IF NOT EXISTS actions (
+            tenant_id        TEXT NOT NULL,
+            product          TEXT NOT NULL,
+            id               TEXT NOT NULL,
+            title            TEXT NOT NULL DEFAULT '',
+            description      TEXT NOT NULL DEFAULT '',
+            action_type      TEXT NOT NULL,
+            source           TEXT NOT NULL DEFAULT '',
+            source_connector TEXT NOT NULL,
+            source_reference TEXT NOT NULL DEFAULT '{}',
+            owner            TEXT NOT NULL DEFAULT '',
+            assignee         TEXT NOT NULL DEFAULT '',
+            priority         TEXT NOT NULL DEFAULT 'normal',
+            deadline         TEXT,
+            created_at       TEXT NOT NULL,
+            updated_at       TEXT NOT NULL,
+            status           TEXT NOT NULL DEFAULT 'suggested',
+            confidence       REAL NOT NULL DEFAULT 0,
+            evidence         TEXT NOT NULL DEFAULT '[]',
+            reasoning        TEXT NOT NULL DEFAULT '',
+            suggested_by     TEXT NOT NULL DEFAULT 'deterministic',
+            accepted_by      TEXT,
+            completed_at     TEXT,
+            PRIMARY KEY (tenant_id, product, id)
+        );
+        CREATE INDEX IF NOT EXISTS actions_ns_status
+            ON actions (tenant_id, product, status, updated_at DESC);
+        CREATE INDEX IF NOT EXISTS actions_ns_deadline
+            ON actions (tenant_id, product, deadline);
+
+        /* Append-only lifecycle history — the audit trail behind "who accepted
+           this, and when". Never updated, never deleted with the action. */
+        CREATE TABLE IF NOT EXISTS action_events (
+            tenant_id  TEXT NOT NULL,
+            product    TEXT NOT NULL,
+            event_id   INTEGER PRIMARY KEY AUTOINCREMENT,
+            action_id  TEXT NOT NULL,
+            at         TEXT NOT NULL,
+            from_status TEXT NOT NULL DEFAULT '',
+            to_status  TEXT NOT NULL DEFAULT '',
+            actor      TEXT NOT NULL DEFAULT '',
+            note       TEXT NOT NULL DEFAULT ''
+        );
+        CREATE INDEX IF NOT EXISTS action_events_ns_action
+            ON action_events (tenant_id, product, action_id, event_id DESC);
     `);
 
     // Additive: body_html for rich email rendering (HTML part from Gmail multipart or IMAP).
@@ -1194,6 +1249,141 @@ class Handle implements ShinraiHandle {
         const row = this.getEmailAiCache(input.message_id);
         if (row === null) throw new Error("upsertEmailAiCache: row vanished after write");
         return row;
+    }
+
+    /* ── A3: Action store ─────────────────────────────────────────────────── */
+
+    /**
+     * Insert or MERGE an Action. Merge, not overwrite: a human decision always
+     * wins over re-extraction. If the row is already accepted/scheduled/completed/
+     * dismissed, its status, accepted_by and completed_at are preserved while the
+     * freshly-extracted facts (title, deadline, evidence, priority) are refreshed.
+     * `created_at` is preserved so "since when has this been waiting" stays true.
+     */
+    upsertAction(row: ActionRow): ActionRow {
+        const existing = this.getAction(row.id);
+        const merged: ActionRow = existing
+            ? {
+                  ...row,
+                  created_at: existing.created_at,
+                  status: existing.status,
+                  accepted_by: existing.accepted_by,
+                  completed_at: existing.completed_at,
+              }
+            : row;
+        this.db
+            .prepare(
+                `INSERT INTO actions (
+                    tenant_id, product, id, title, description, action_type, source,
+                    source_connector, source_reference, owner, assignee, priority, deadline,
+                    created_at, updated_at, status, confidence, evidence, reasoning,
+                    suggested_by, accepted_by, completed_at
+                 ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                 ON CONFLICT (tenant_id, product, id) DO UPDATE SET
+                    title=excluded.title, description=excluded.description,
+                    action_type=excluded.action_type, source=excluded.source,
+                    source_connector=excluded.source_connector,
+                    source_reference=excluded.source_reference,
+                    owner=excluded.owner, assignee=excluded.assignee,
+                    priority=excluded.priority, deadline=excluded.deadline,
+                    updated_at=excluded.updated_at, confidence=excluded.confidence,
+                    evidence=excluded.evidence, reasoning=excluded.reasoning,
+                    suggested_by=excluded.suggested_by`,
+            )
+            .run(
+                ...this.ns,
+                merged.id,
+                merged.title,
+                merged.description,
+                merged.action_type,
+                merged.source,
+                merged.source_connector,
+                merged.source_reference,
+                merged.owner,
+                merged.assignee,
+                merged.priority,
+                merged.deadline,
+                merged.created_at,
+                merged.updated_at,
+                merged.status,
+                merged.confidence,
+                merged.evidence,
+                merged.reasoning,
+                merged.suggested_by,
+                merged.accepted_by,
+                merged.completed_at,
+            );
+        return this.getAction(merged.id) as ActionRow;
+    }
+
+    getAction(id: string): ActionRow | null {
+        return (this.db
+            .prepare(`SELECT * FROM actions WHERE tenant_id = ? AND product = ? AND id = ?`)
+            .get(...this.ns, id) ?? null) as ActionRow | null;
+    }
+
+    /** Newest-updated first. Filtering/sorting beyond this happens in the service. */
+    listActions(limit = 200): ActionRow[] {
+        return this.db
+            .prepare(
+                `SELECT * FROM actions WHERE tenant_id = ? AND product = ?
+                 ORDER BY updated_at DESC LIMIT ?`,
+            )
+            .all(...this.ns, Math.min(Math.max(limit, 1), 1000)) as ActionRow[];
+    }
+
+    /** Lifecycle write + audit row in ONE transaction — never one without the other. */
+    setActionStatus(input: {
+        id: string;
+        to_status: string;
+        actor: string;
+        at: string;
+        note?: string;
+        accepted_by?: string | null;
+        completed_at?: string | null;
+    }): ActionRow | null {
+        const tx = this.db.transaction(() => {
+            const current = this.getAction(input.id);
+            if (!current) return null;
+            this.db
+                .prepare(
+                    `UPDATE actions SET status = ?, updated_at = ?, accepted_by = ?, completed_at = ?
+                     WHERE tenant_id = ? AND product = ? AND id = ?`,
+                )
+                .run(
+                    input.to_status,
+                    input.at,
+                    input.accepted_by === undefined ? current.accepted_by : input.accepted_by,
+                    input.completed_at === undefined ? current.completed_at : input.completed_at,
+                    ...this.ns,
+                    input.id,
+                );
+            this.db
+                .prepare(
+                    `INSERT INTO action_events (tenant_id, product, action_id, at, from_status, to_status, actor, note)
+                     VALUES (?,?,?,?,?,?,?,?)`,
+                )
+                .run(
+                    ...this.ns,
+                    input.id,
+                    input.at,
+                    current.status,
+                    input.to_status,
+                    input.actor,
+                    input.note ?? "",
+                );
+            return this.getAction(input.id);
+        });
+        return tx();
+    }
+
+    listActionEvents(actionId: string, limit = 50): ActionEventRow[] {
+        return this.db
+            .prepare(
+                `SELECT * FROM action_events WHERE tenant_id = ? AND product = ? AND action_id = ?
+                 ORDER BY event_id DESC LIMIT ?`,
+            )
+            .all(...this.ns, actionId, Math.min(Math.max(limit, 1), 200)) as ActionEventRow[];
     }
 
     getEmailAiCache(messageId: string): EmailAiCacheRow | null {

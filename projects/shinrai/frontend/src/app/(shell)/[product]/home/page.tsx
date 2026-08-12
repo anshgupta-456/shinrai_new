@@ -14,6 +14,7 @@
  */
 import { useApp } from "@/lib/app-context";
 import { BriefingCard, briefingText, useConnectorData } from "@/components/connectors/ConnectorSurfaces";
+import { ActionCenter } from "@/components/actions/ActionSurfaces";
 import {
     listApprovals, listCalendarEvents, listChats, listFiles, listInboxThreads,
     type ApiOptions, type ApprovalRow, type CalendarEventSummary, type ChatRow,
@@ -356,6 +357,17 @@ export default function HomeOverview() {
                                     : "Nothing needs you right now."
                             }
                             onItemClick={(item) => goAssistant(briefingText(item, locale))}
+                        />
+
+                        {/* A3 — the unified Action layer. The SAME component the
+                            Email page and a future Task Center render: ordering,
+                            lifecycle and explainability all come from the shared
+                            service, so no surface re-decides what matters. */}
+                        <ActionCenter
+                            opts={connectorOpts}
+                            locale={locale === "ja" ? "ja" : "en"}
+                            limit={8}
+                            title={locale === "ja" ? "あなたの作業" : "Your work"}
                         />
 
                         <Panel title="Daily Ritual" icon={<Wind className="h-4 w-4 text-slate-500" />}>

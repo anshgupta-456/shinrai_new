@@ -7,7 +7,8 @@
  * same max-w-7xl column as the page. The sidebar itself lives in AppSidebar.tsx.
  */
 import Link from "next/link";
-import { Sun } from "lucide-react";
+import { useEffect, useState } from "react";
+import { PanelLeftClose, PanelLeftOpen, Sun } from "lucide-react";
 import { useApp } from "@/lib/app-context";
 import { PRODUCT_LOGO } from "@/lib/i18n";
 import { productPath } from "@/lib/product-routes";
@@ -19,20 +20,41 @@ import { useSidebar } from "@/components/shadcn/sidebar";
 
 export function TopBar() {
     const { messages, product } = useApp();
-    const { toggleSidebar } = useSidebar();
+    const { toggleSidebar, open, openMobile, isMobile } = useSidebar();
     const homeHref = productPath(product, "home");
+    const sidebarOpen = isMobile ? openMobile : open;
+
+    // Mac shows ⌘, everything else Ctrl. Resolved after mount so the server and
+    // the first client render agree (navigator is unavailable during SSR).
+    const [shortcutHint, setShortcutHint] = useState("Ctrl+B");
+    useEffect(() => {
+        if (/Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent)) {
+            setShortcutHint("⌘B");
+        }
+    }, []);
 
     return (
         <header className="relative z-40 flex h-[var(--shell-topbar-h)] shrink-0 items-center bg-transparent">
             <div className="mx-auto flex w-full max-w-[1600px] items-center gap-4 px-6 lg:px-10">
-                {/* Mobile: hamburger opens the sidebar drawer, compact wordmark */}
+                {/* The ONE sidebar toggle, at every breakpoint: on mobile it opens
+                    the drawer, on desktop it collapses the rail to icons. It was
+                    previously `md:hidden`, which left desktop with no way to
+                    collapse at all — the keyboard shortcut existed but was
+                    undiscoverable. The icon reflects the current state, and the
+                    title advertises ⌘B so the shortcut becomes learnable. */}
                 <button
                     type="button"
                     aria-label={messages.menu}
-                    className="shinrai-btn shinrai-btn-ghost shrink-0 px-2 md:hidden"
+                    aria-expanded={sidebarOpen}
+                    title={`${messages.menu} (${shortcutHint})`}
+                    className="shinrai-btn shinrai-btn-ghost shrink-0 px-2"
                     onClick={toggleSidebar}
                 >
-                    ☰
+                    {sidebarOpen ? (
+                        <PanelLeftClose className="h-4 w-4" />
+                    ) : (
+                        <PanelLeftOpen className="h-4 w-4" />
+                    )}
                 </button>
                 <Link href={homeHref} className="flex shrink-0 md:hidden">
                     <span className="font-display text-base font-semibold tracking-tight whitespace-nowrap">

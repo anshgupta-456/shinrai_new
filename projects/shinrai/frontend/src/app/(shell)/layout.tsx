@@ -11,6 +11,21 @@ import { useApp } from "@/lib/app-context";
 import { useRouter } from "next/navigation";
 import { useEffect, type CSSProperties } from "react";
 
+/**
+ * The sidebar provider WRITES `sidebar_state` on every toggle but nothing read it
+ * back, so a collapsed rail silently re-expanded on the next navigation. Reading
+ * it here makes the preference stick.
+ *
+ * Safe to read during render: this layout returns null until `session` hydrates
+ * from localStorage in an effect, so the subtree never renders on the server and
+ * there is no markup for the cookie value to disagree with.
+ */
+function readSidebarCookie(): boolean {
+    if (typeof document === "undefined") return true;
+    const m = document.cookie.match(/(?:^|;\s*)sidebar_state=(true|false)/);
+    return m ? m[1] === "true" : true;
+}
+
 export default function ShellLayout({ children }: { children: React.ReactNode }) {
     const { session } = useApp();
     const router = useRouter();
@@ -23,6 +38,7 @@ export default function ShellLayout({ children }: { children: React.ReactNode })
 
     return (
         <SidebarProvider
+            defaultOpen={readSidebarCookie()}
             className="h-screen overflow-hidden"
             style={{ "--sidebar-width": "16rem" } as CSSProperties}
         >

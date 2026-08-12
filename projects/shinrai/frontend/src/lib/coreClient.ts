@@ -1741,6 +1741,17 @@ export interface InboxThreadSummary {
     unread: boolean;
     /** Gmail label ids on the thread (E2) — resolve to names via listInboxLabels(). */
     label_ids?: string[];
+    /** AI triage data (E3) — present when the local cache has been populated. */
+    triage?: {
+        urgency: "urgent" | "normal" | "low";
+        summary?: string;
+        is_spam?: boolean;
+        suggested_reply?: string;
+        /** 2-3 short action chip labels for the reader pane. */
+        suggested_actions?: string[];
+    };
+    /** Deterministic smart-inbox buckets (E4) — always present on synced threads. */
+    smart?: SmartThreadInfo;
 }
 
 /** A mailbox label the user owns (Finance/Product/Ops/…). System labels are not returned. */
@@ -1778,6 +1789,8 @@ export interface InboxThreadOverview {
     locale?: "en" | "ja";
     /** Short reply suggestion from fast-lane triage (optional). */
     suggested_reply?: string;
+    /** 2-3 short action chip labels for the reader pane (optional). */
+    suggested_actions?: string[];
 }
 
 function inboxLocaleQuery(opts: ApiOptions): string {
@@ -2000,6 +2013,427 @@ export async function summarizeInboxThread(
     }
     const data = (await res.json()) as { overview: InboxThreadOverview };
     return data.overview;
+}
+
+export interface BatchClassifyResult {
+    thread_id: string;
+    urgency: "urgent" | "normal" | "low";
+    suggested_actions: string[];
+    from_cache: boolean;
+}
+
+/**
+ * E3 — batch AI classify: enriches thread list with urgency + suggested_actions.
+ * Cache-first on BE (zero model calls for cached threads). Fail-soft: returns []
+ * on any error so it never blocks inbox display.
+ */
+export async function batchClassifyThreads(
+    opts: ApiOptions,
+    threadIds: string[],
+): Promise<BatchClassifyResult[]> {
+    if (threadIds.length === 0) return [];
+    const q = inboxLocaleQuery(opts);
+    const res = await apiFetch(
+        `/agent/inbox/threads/batch-classify?${q}`,
+        {
+            method: "POST",
+            headers: { ...headers(opts), "Content-Type": "application/json" },
+            body: JSON.stringify({ threads: threadIds.map((id) => ({ thread_id: id })) }),
+            cache: "no-store",
+        },
+    ).catch(() => null);
+    if (!res || !res.ok) return [];
+    const data = (await res.json().catch(() => null)) as { results?: BatchClassifyResult[] } | null;
+    return data?.results ?? [];
+}
+
+/* ── E4/E5: smart inbox — buckets, briefing, conversation summary ──────────── */
+
+export type SmartBucket =
+    | "needs_reply"
+    | "waiting_on"
+    | "urgent"
+    | "approvals"
+    | "newsletters"
+    | "team_updates"
+    | "fyi";
+
+export interface SmartFollowUp {
+    thread_id: string;
+    subject: string;
+    counterpart: string;
+    days_waiting: number;
+    since: string;
+}
+
+/** Deterministic classification attached to every thread row (no model call). */
+export interface SmartThreadInfo {
+    buckets: SmartBucket[];
+    primary: SmartBucket;
+    /** Why each bucket fired — surfaced as the "why?" tooltip. */
+    reasons: Partial<Record<SmartBucket, string>>;
+    follow_up?: SmartFollowUp;
+}
+
+export interface BriefingLine {
+    kind: "unread" | "needs_reply" | "urgent" | "approvals" | "meetings" | "waiting_on" | "follow_up";
+    text: string;
+    count: number;
+    /** Evidence — the threads this line was counted from (one-click verification). */
+    thread_ids: string[];
+}
+
+export interface InboxBriefing {
+    generated_at: string;
+    locale: "en" | "ja";
+    scanned: number;
+    unread: number;
+    counts: Record<SmartBucket, number>;
+    lines: BriefingLine[];
+    follow_ups: SmartFollowUp[];
+    grounded_on: {
+        source: string;
+        threads: number;
+        ai_classified: number;
+        mailbox: string;
+    };
+}
+
+/**
+ * E4 — the morning briefing. Deterministic on the BE (no model call), so this is
+ * cheap enough to call on every mount. Fail-soft: null on any error, and the page
+ * simply renders without the strip rather than breaking.
+ */
+export async function fetchInboxBriefing(opts: ApiOptions): Promise<InboxBriefing | null> {
+    const res = await apiFetch(`/agent/inbox/briefing?${inboxLocaleQuery(opts)}`, {
+        headers: headers(opts),
+        cache: "no-store",
+    }).catch(() => null);
+    if (!res || !res.ok) return null;
+    return (await res.json().catch(() => null)) as InboxBriefing | null;
+}
+
+/* ── A4: Inbox Health + AI Insights (both deterministic on the BE) ────────── */
+
+export interface HealthMetric {
+    key:
+        | "blocking_others"
+        | "overdue_replies"
+        | "approvals"
+        | "waiting_on_others"
+        | "newsletters_hidden"
+        | "avg_reply_hours";
+    label: { en: string; ja: string };
+    /** -1 on `avg_reply_hours` means "not enough data" — never render it as 0. */
+    value: number;
+    thread_ids: string[];
+    negative: boolean;
+}
+
+export interface InboxHealth {
+    generated_at: string;
+    locale: "en" | "ja";
+    scanned: number;
+    score: number;
+    metrics: HealthMetric[];
+    grounded_on: { source: string; threads: number; mailbox: string };
+}
+
+export interface InboxInsight {
+    kind: "topic" | "person" | "bulk";
+    text: { en: string; ja: string };
+    thread_ids: string[];
+    anchor: string;
+}
+
+/** Measured, not guessed — safe on every render (no model, no Gmail quota). */
+export async function fetchInboxHealth(opts: ApiOptions): Promise<InboxHealth | null> {
+    const res = await apiFetch(`/agent/inbox/health?${inboxLocaleQuery(opts)}`, {
+        headers: headers(opts),
+        cache: "no-store",
+    }).catch(() => null);
+    if (!res || !res.ok) return null;
+    return (await res.json().catch(() => null)) as InboxHealth | null;
+}
+
+/** Deterministic thematic grouping; each insight names its own threads. */
+export async function fetchInboxInsights(opts: ApiOptions): Promise<InboxInsight[]> {
+    const res = await apiFetch(`/agent/inbox/insights?${inboxLocaleQuery(opts)}`, {
+        headers: headers(opts),
+        cache: "no-store",
+    }).catch(() => null);
+    if (!res || !res.ok) return [];
+    const data = (await res.json().catch(() => null)) as { insights?: InboxInsight[] } | null;
+    return data?.insights ?? [];
+}
+
+/* ── A5: Related Context for one thread ───────────────────────────────────── */
+
+export interface ContextPerson {
+    address: string;
+    name: string;
+    messages: number;
+    is_me: boolean;
+}
+
+export interface RelatedEvent {
+    event_id: string;
+    title: string;
+    starts_at: string;
+    ends_at: string;
+    location: string;
+    /** Which deterministic rule matched — shown so a surprising match can be judged. */
+    matched_by: "attendee" | "subject";
+    matched_on: string[];
+}
+
+export interface RelatedItem {
+    connector: string;
+    kind: string;
+    id: string;
+    title: string;
+    url?: string;
+    matched_by: "subject";
+    matched_on: string[];
+}
+
+export interface Relationship {
+    counterpart: string;
+    name: string;
+    emails: number;
+    meetings: number;
+    /** null = not enough data. Never render as 0. */
+    median_reply_hours: number | null;
+    last_contact: string | null;
+}
+
+export interface ThreadContext {
+    thread_id: string;
+    people: ContextPerson[];
+    related_events: RelatedEvent[];
+    related_items: RelatedItem[];
+    relationship: Relationship | null;
+    grounded_on: { source: string; threads_scanned: number; events_scanned: number };
+}
+
+/** Deterministic joins over synced stores — no model, no live connector call. */
+export async function fetchThreadContext(
+    opts: ApiOptions,
+    threadId: string,
+): Promise<ThreadContext | null> {
+    const res = await apiFetch(
+        `/agent/inbox/threads/${encodeURIComponent(threadId)}/context`,
+        { headers: headers(opts), cache: "no-store" },
+    ).catch(() => null);
+    if (!res || !res.ok) return null;
+    return (await res.json().catch(() => null)) as ThreadContext | null;
+}
+
+export interface CitedClaim {
+    text: string;
+    /** Message ids proving the claim. Never empty — uncited claims are dropped BE-side. */
+    evidence: string[];
+    evidence_n: number[];
+}
+
+export interface ConversationSummary {
+    thread_id: string;
+    subject: string;
+    locale: "en" | "ja";
+    message_count: number;
+    timeline: {
+        n: number;
+        message_id: string;
+        from: string;
+        is_me: boolean;
+        sent_at: string;
+        preview: string;
+    }[];
+    people: { address: string; messages: number; is_me: boolean }[];
+    summary: string;
+    decisions: CitedClaim[];
+    pending_questions: CitedClaim[];
+    next_action: (CitedClaim & { owner: string }) | null;
+    grounded_on: {
+        messages_analyzed: number;
+        messages_total: number;
+        truncated: boolean;
+        /** Claims the model made that failed citation checks and were withheld. */
+        dropped_uncited: number;
+    };
+}
+
+/**
+ * E5 — whole-thread summary (timeline · decisions · open questions · next action).
+ * Triggers a model call, so it is deliberately on-demand rather than automatic.
+ */
+export async function fetchConversationSummary(
+    opts: ApiOptions,
+    threadId: string,
+): Promise<ConversationSummary | null> {
+    const res = await apiFetch(
+        `/agent/inbox/threads/${encodeURIComponent(threadId)}/conversation-summary?${inboxLocaleQuery(opts)}`,
+        { method: "POST", headers: headers(opts), cache: "no-store" },
+    ).catch(() => null);
+    if (!res || !res.ok) return null;
+    return (await res.json().catch(() => null)) as ConversationSummary | null;
+}
+
+/* ── A3: the unified Action layer ──────────────────────────────────────────
+   ONE type, every surface. Home, Email, Brain and a future Task Center consume
+   `Action` and nothing else — no page ever learns what a Gmail thread or a
+   GitHub PR is. Adding a connector adds no field and changes no consumer. */
+
+export type ActionType =
+    | "reply"
+    | "review"
+    | "approve"
+    | "schedule"
+    | "attend"
+    | "follow_up"
+    | "complete_task"
+    | "read";
+
+export type ActionStatus = "suggested" | "accepted" | "scheduled" | "completed" | "dismissed";
+export type ActionPriority = "urgent" | "high" | "normal" | "low";
+
+export interface ActionEvidence {
+    kind: string;
+    ref: string;
+    /** Verbatim span from the source — never a paraphrase. */
+    quote?: string;
+    url?: string;
+}
+
+export interface Action {
+    id: string;
+    title: string;
+    description: string;
+    action_type: ActionType;
+    source: string;
+    source_connector: ConnectorId;
+    source_reference: { kind: string; id: string; url?: string };
+    owner: string;
+    assignee: string;
+    priority: ActionPriority;
+    /** null when the source stated no deadline. Never inferred. */
+    deadline: string | null;
+    created_at: string;
+    updated_at: string;
+    status: ActionStatus;
+    confidence: number;
+    /** Non-empty by BE contract — an Action without proof is never sent. */
+    evidence: ActionEvidence[];
+    /** One sentence naming the signal that produced this Action. */
+    reasoning: string;
+    suggested_by: "deterministic" | "llm";
+    accepted_by: string | null;
+    completed_at: string | null;
+}
+
+export interface ActionEventRow {
+    event_id: number;
+    action_id: string;
+    at: string;
+    from_status: string;
+    to_status: string;
+    actor: string;
+    note: string;
+}
+
+export interface ActionExtractResult {
+    actions: Action[];
+    /** Connectors that failed — shown so an absence can be explained, not hidden. */
+    failures: { connector: ConnectorId; detail: string }[];
+    stats: {
+        candidates: number;
+        deterministic: number;
+        llm: number;
+        reasoning_calls: number;
+        persisted: number;
+    };
+}
+
+export interface ActionFilter {
+    status?: ActionStatus[];
+    connector?: ConnectorId;
+    action_type?: ActionType;
+    priority?: ActionPriority;
+    q?: string;
+    limit?: number;
+}
+
+/**
+ * Read the shared Action store. Pure store read on the BE — no connector call
+ * and no model call — so this is safe on every render.
+ */
+export async function listActions(opts: ApiOptions, filter: ActionFilter = {}): Promise<Action[]> {
+    const p = new URLSearchParams();
+    if (filter.status?.length) p.set("status", filter.status.join(","));
+    if (filter.connector) p.set("connector", filter.connector);
+    if (filter.action_type) p.set("action_type", filter.action_type);
+    if (filter.priority) p.set("priority", filter.priority);
+    if (filter.q) p.set("q", filter.q);
+    p.set("limit", String(filter.limit ?? 100));
+    const res = await apiFetch(`/agent/actions?${p.toString()}`, {
+        headers: headers(opts),
+        cache: "no-store",
+    }).catch(() => null);
+    if (!res || !res.ok) return [];
+    const data = (await res.json().catch(() => null)) as { actions?: Action[] } | null;
+    return data?.actions ?? [];
+}
+
+/**
+ * Refresh from connectors. Explicit, never automatic on render: it touches
+ * connectors and (only with `allowLlm` AND a compositional passage) inference.
+ */
+export async function refreshActions(
+    opts: ApiOptions,
+    allowLlm = false,
+): Promise<ActionExtractResult | null> {
+    const res = await apiFetch(`/agent/actions/extract${allowLlm ? "?llm=1" : ""}`, {
+        method: "POST",
+        headers: headers(opts),
+        cache: "no-store",
+    }).catch(() => null);
+    if (!res || !res.ok) return null;
+    return (await res.json().catch(() => null)) as ActionExtractResult | null;
+}
+
+/**
+ * Record a human decision. RECORDS INTENT ONLY — accepting "Approve the PO"
+ * does not approve anything; real execution stays behind the approve-then-send
+ * moat. Returns null on a rejected transition so the caller can stay calm.
+ */
+export async function setActionStatus(
+    opts: ApiOptions,
+    id: string,
+    status: ActionStatus,
+    note?: string,
+): Promise<Action | null> {
+    const res = await apiFetch(`/agent/actions/${encodeURIComponent(id)}/status`, {
+        method: "POST",
+        headers: { ...headers(opts), "Content-Type": "application/json" },
+        body: JSON.stringify({ status, ...(note ? { note } : {}) }),
+        cache: "no-store",
+    }).catch(() => null);
+    if (!res || !res.ok) return null;
+    const data = (await res.json().catch(() => null)) as { action?: Action } | null;
+    return data?.action ?? null;
+}
+
+/** One Action plus its full lifecycle history — the audit view. */
+export async function getActionDetail(
+    opts: ApiOptions,
+    id: string,
+): Promise<{ action: Action; history: ActionEventRow[] } | null> {
+    const res = await apiFetch(`/agent/actions/${encodeURIComponent(id)}`, {
+        headers: headers(opts),
+        cache: "no-store",
+    }).catch(() => null);
+    if (!res || !res.ok) return null;
+    return (await res.json().catch(() => null)) as { action: Action; history: ActionEventRow[] } | null;
 }
 
 export interface CalendarEventSummary {

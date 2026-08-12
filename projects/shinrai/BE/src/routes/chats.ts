@@ -25,6 +25,8 @@ import {
 } from "../lib/agentRuntime.ts";
 import { groundInBrain } from "../lib/brainClient.ts";
 import { briefingBlock, getBriefingCached } from "../lib/connectors/briefing.ts";
+import { actionsBlock } from "../lib/actions/assistantBlock.ts";
+import { listActions as listOpenActions } from "../lib/actions/service.ts";
 import { episodicBlock, handoverBlock, workspaceBlock, maybeSummarize, recallSemantic } from "../lib/memory.ts";
 import { llmComplete } from "../lib/llm.ts";
 import { planTurn } from "../lib/conductor.ts";
@@ -321,6 +323,17 @@ export function chatsRouter(): Router {
         ]);
         const connectorCtx = briefing ? briefingBlock(briefing.items) : null;
 
+        // A3 — the Action layer's grounding. READ-ONLY from the store: extraction
+        // is never triggered by a chat turn (that would put connector latency on
+        // the user's critical path). Same fenced/UNTRUSTED path as every other
+        // context source below — one pipeline, one turn, one model.
+        let actionCtx: ReturnType<typeof actionsBlock> = null;
+        try {
+            actionCtx = actionsBlock(listOpenActions(tenantOf(res), product, { limit: 200 }));
+        } catch {
+            actionCtx = null; // grounding is additive; never break the turn
+        }
+
         // P8·8 episodic + P9 team (handovers + workspace facts M2 foundation).
         // All UNTRUSTED. The god-mode assistant benefits most from the cross-page workspace view.
         let episodic: ReturnType<typeof episodicBlock> = null;
@@ -379,7 +392,7 @@ export function chatsRouter(): Router {
                 // connectorCtx (A1/A2) travels the identical path as the other
                 // deterministic context blocks — one reasoning pipeline, and it
                 // inherits the same scanForThreats pass inside runChatTurn.
-                extraInstructions: [semantic?.block, episodic?.block, handovers?.block, workspace?.block, connectorCtx?.block, webGate(webEnabled), localeGate(turnLocale)].filter(Boolean).join("\n\n") || null,
+                extraInstructions: [semantic?.block, episodic?.block, handovers?.block, workspace?.block, connectorCtx?.block, actionCtx?.block, webGate(webEnabled), localeGate(turnLocale)].filter(Boolean).join("\n\n") || null,
                 // The IRONCLAD half of the gate: ride web_enabled into the run body
                 // so the runtime overlay refuses web tools fail-closed when off
                 // (the instruction gate above is probabilistic; this is the wall).

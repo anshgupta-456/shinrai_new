@@ -1252,7 +1252,10 @@ test("buildMessages: {ui_locale} token resolves to Japanese label for ja triage"
     const { buildMessages, TRIAGE_OVERVIEW_SIG } = await import("../../src/lib/prompts.ts");
     const msgs = buildMessages(TRIAGE_OVERVIEW_SIG, { Body: "test" }, "ja");
     assert.match(msgs[0]!.content, /Japanese \(日本語/);
-    assert.match(msgs[0]!.content, /Write ALL bullets in Japanese/);
+    // The directive now also covers suggested_actions — assert the locale rule
+    // itself rather than the exact sentence, so adding an output field to the
+    // signature does not break a test that is really about locale resolution.
+    assert.match(msgs[0]!.content, /Write ALL bullets[^.]*in Japanese/);
 });
 
 /* ── E1: deterministic triage buckets (no model call, no Gmail quota) ────────

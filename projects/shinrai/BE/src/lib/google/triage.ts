@@ -32,6 +32,8 @@ export interface TriageVerdict {
     urgency: "urgent" | "normal" | "low";
     is_spam: boolean;
     suggested_reply: string;
+    /** 2-3 short action chip labels for the reader pane (e.g. "Acknowledge", "Schedule a call"). */
+    suggested_actions: string[];
     /** P9·4 task 7 — present only when the email proposes a real event. */
     event_candidate?: unknown;
 }
@@ -93,6 +95,8 @@ export interface ThreadOverview {
     locale: UiLocale;
     /** Short courteous reply suggestion from triage (optional). */
     suggested_reply?: string;
+    /** 2-3 short action chip labels for the reader pane (optional). */
+    suggested_actions?: string[];
 }
 
 function validVerdict(v: unknown): TriageVerdict | null {
@@ -100,11 +104,18 @@ function validVerdict(v: unknown): TriageVerdict | null {
     const o = v as Record<string, unknown>;
     const urgency = o.urgency === "urgent" || o.urgency === "low" ? o.urgency : "normal";
     if (typeof o.summary !== "string" || o.summary.length === 0) return null;
+    const rawActions = Array.isArray(o.suggested_actions)
+        ? o.suggested_actions
+              .filter((a): a is string => typeof a === "string" && a.trim().length > 0)
+              .map((a) => a.trim().slice(0, 60))
+              .slice(0, 3)
+        : [];
     return {
         summary: o.summary.slice(0, 500),
         urgency,
         is_spam: o.is_spam === true,
         suggested_reply: typeof o.suggested_reply === "string" ? o.suggested_reply.slice(0, 1000) : "",
+        suggested_actions: rawActions,
         ...(o.event_candidate !== undefined && o.event_candidate !== null
             ? { event_candidate: o.event_candidate }
             : {}),
@@ -171,6 +182,14 @@ export function overviewFromCache(
         typeof cache.suggested_reply === "string" && cache.suggested_reply.trim().length > 0
             ? cache.suggested_reply.trim().slice(0, 1000)
             : undefined;
+    const rawActions = meta.suggested_actions;
+    const suggestedActions =
+        Array.isArray(rawActions)
+            ? rawActions
+                  .filter((a): a is string => typeof a === "string" && a.trim().length > 0)
+                  .map((a) => a.trim().slice(0, 60))
+                  .slice(0, 3)
+            : [];
     return {
         message_id: cache.message_id,
         bullets: bullets.length > 0 ? bullets.slice(0, 6) : [cache.summary.trim()],
@@ -178,6 +197,7 @@ export function overviewFromCache(
         is_spam: cache.is_spam === 1,
         locale,
         ...(suggested ? { suggested_reply: suggested } : {}),
+        ...(suggestedActions.length > 0 ? { suggested_actions: suggestedActions } : {}),
     };
 }
 
@@ -186,7 +206,7 @@ async function classifyOverview(
     fromAddr: string,
     body: string,
     locale: UiLocale,
-): Promise<{ bullets: string[]; urgency: "urgent" | "normal" | "low"; is_spam: boolean } | null> {
+): Promise<{ bullets: string[]; urgency: "urgent" | "normal" | "low"; is_spam: boolean; suggested_actions: string[] } | null> {
     const inputs = {
         From: fromAddr.slice(0, 200),
         Subject: subject.slice(0, 300),
@@ -197,11 +217,13 @@ async function classifyOverview(
     try {
         const o = JSON.parse(content || "{}");
         if (Array.isArray(o.bullets) && o.bullets.length) {
-            return { bullets: o.bullets.slice(0, 6).map(String), urgency: (o.urgency === "urgent" || o.urgency === "low" ? o.urgency : "normal"), is_spam: !!o.is_spam };
+            const actions = Array.isArray(o.suggested_actions)
+                ? o.suggested_actions.filter((a: unknown): a is string => typeof a === "string" && a.trim().length > 0).map((a: string) => a.trim().slice(0, 60)).slice(0, 3)
+                : [];
+            return { bullets: o.bullets.slice(0, 6).map(String), urgency: (o.urgency === "urgent" || o.urgency === "low" ? o.urgency : "normal"), is_spam: !!o.is_spam, suggested_actions: actions };
         }
     } catch {}
-    // legacy free-form fallback (same as before)
-    // fall back to legacy free-form (fail-soft)
+    // legacy free-form fallback (fail-soft)
     const legacy = await llmComplete(
         [
             {
@@ -209,7 +231,8 @@ async function classifyOverview(
                 content:
                     `Summarize this email for a busy professional. Respond ONLY with JSON ` +
                     `{"bullets":["2-4 short bullets — facts, times, action items"],` +
-                    `"urgency":"urgent|normal|low","is_spam":true|false}. ` +
+                    `"urgency":"urgent|normal|low","is_spam":true|false,` +
+                    `"suggested_actions":["2-3 short action chip labels"]}. ` +
                     `${summaryLocaleDirective(locale)}\n` +
                     `From: ${fromAddr.slice(0, 200)}\nSubject: ${subject.slice(0, 300)}\n` +
                     `${FENCE_OPEN}\n${body.slice(0, BODY_CAP)}\n${FENCE_CLOSE}`,
@@ -218,7 +241,7 @@ async function classifyOverview(
         { fast: true, json: true, maxTokens: 2048, temperature: 0, timeoutMs: GENIUS_TIMEOUT_MS },
     );
     try {
-        const o = JSON.parse(content) as Record<string, unknown>;
+        const o = JSON.parse(legacy) as Record<string, unknown>;
         const bullets = Array.isArray(o.bullets)
             ? o.bullets
                   .filter((b): b is string => typeof b === "string" && b.trim().length > 0)
@@ -228,7 +251,10 @@ async function classifyOverview(
         if (bullets.length === 0) return null;
         const urgency =
             o.urgency === "urgent" || o.urgency === "low" ? o.urgency : "normal";
-        return { bullets, urgency, is_spam: o.is_spam === true };
+        const actions = Array.isArray(o.suggested_actions)
+            ? o.suggested_actions.filter((a: unknown): a is string => typeof a === "string" && a.trim().length > 0).map((a: string) => a.trim().slice(0, 60)).slice(0, 3)
+            : [];
+        return { bullets, urgency, is_spam: o.is_spam === true, suggested_actions: actions };
     } catch {
         return null;
     }
@@ -276,6 +302,7 @@ export async function summarizeThreadForReader(
     const bullets = overview?.bullets ?? (verdict ? [verdict.summary] : []);
     const urgency = overview?.urgency ?? verdict?.urgency ?? "normal";
     const isSpam = overview?.is_spam ?? verdict?.is_spam ?? false;
+    const suggestedActions = overview?.suggested_actions ?? verdict?.suggested_actions ?? [];
     const candidate =
         verdict && !verdict.is_spam ? validCandidate(verdict.event_candidate) : null;
     const prevMeta = parseModelMeta(existing?.model_meta ?? "{}");
@@ -285,6 +312,7 @@ export async function summarizeThreadForReader(
         v: 2,
         output_locale: locale,
         overview_bullets: bullets,
+        ...(suggestedActions.length > 0 ? { suggested_actions: suggestedActions } : {}),
         ...(candidate ? { event_candidate: candidate } : {}),
     });
 
@@ -380,6 +408,7 @@ export async function triageInboxOnce(
                 model: geniusModel(),
                 v: 1,
                 output_locale: "en",
+                ...(verdict.suggested_actions?.length ? { suggested_actions: verdict.suggested_actions } : {}),
                 ...(candidate ? { event_candidate: candidate } : {}),
             }),
         });
