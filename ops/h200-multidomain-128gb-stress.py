@@ -33,7 +33,7 @@ hmac = __import__("hmac")
 
 PHYSICAL_CEILING_GB = float(os.environ.get("PHYSICAL_MEMORY_CEILING_GB", "128"))
 MAX_TOTAL = int(os.environ.get("MAX_TOTAL_CONCURRENCY", "16"))
-MODE = os.environ.get("HARNESS_MODE", "full")  # dry-run|prove-plane|concurrency|pressure|full
+MODE = os.environ.get("HARNESS_MODE", "full")  # dry-run|prove-plane|concurrency|pressure|full|ceiling
 INTENSITY = os.environ.get("WORKLOAD_INTENSITY", "HEAVY").upper()  # LIGHT|MEDIUM|HEAVY|PRESSURE
 
 CORE = os.environ.get("CORE_URL", "http://127.0.0.1:3001").rstrip("/")
@@ -66,12 +66,17 @@ ACCOUNTING_DIVERGENCE_MIN_BYTES = int(os.environ.get("ACCOUNTING_DIVERGENCE_MIN_
 # 90 GB KV pool ⇒ dozens of concurrent held streams needed to approach admission.
 SPARK_PRESSURE_CONCURRENCY = int(os.environ.get("SPARK_PRESSURE_CONCURRENCY", "128"))
 SPARK_HOLD_S = float(os.environ.get("SPARK_HOLD_S", "12"))
+# Ceiling mode: hold TCP open without draining SSE so dispatched slots stall and
+# queued admissions keep KV leases longer (until Spark request_timeout ~30s).
+HOLD_NO_CONSUME = os.environ.get("SPARK_HOLD_NO_CONSUME", "1" if os.environ.get("HARNESS_MODE") == "ceiling" else "0") == "1"
 ENABLE_SUSTAINED = os.environ.get("ENABLE_SUSTAINED", "0") == "1"
 # Skip long domain 4/8 baselines + heavy mixed matrix (already proven in prior concurrency run).
 SKIP_HEAVY_DOMAIN_RAMPS = os.environ.get("SKIP_HEAVY_DOMAIN_RAMPS", "0") == "1"
 # Genius measured (base.toml): 13440 B/tok + 120 MiB/seq — used only for planning notes.
 KV_BYTES_PER_TOKEN = int(os.environ.get("SPARK_KV_BYTES_PER_TOKEN", "13440"))
 KV_SEQ_CONST_BYTES = int(os.environ.get("SPARK_KV_SEQ_CONST_BYTES", str(125829120)))
+PINNED_ALIASES = ("genius", "embed", "rerank")
+WARM_ALIASES = ("factory-vlm",)
 
 CORP_TENANTS = [f"corp-stress-{i:03d}" for i in range(1, 9)]
 EDU_TENANTS = [f"edu-stress-{i:03d}" for i in range(1, 9)]
@@ -926,10 +931,13 @@ def run_spark_generate(
     events: EventLog | None = None,
     timeline: Timeline | None = None,
     workload_class: str = "interactive",
+    model: str = "genius",
+    hold_no_consume: bool | None = None,
 ) -> WorkRecord:
     """Real Spark gateway generate — reserves KV on the ledger while stream is held."""
     prof = PROFILES.get(intensity, profile())
     hold = float(hold_s if hold_s is not None else prof["hold_s"])
+    no_consume = HOLD_NO_CONSUME if hold_no_consume is None else hold_no_consume
     rec = WorkRecord(
         domain="spark-generate",
         tenant=tenant,
@@ -939,7 +947,7 @@ def run_spark_generate(
     )
     prompt = ("SHINRAI spark pressure. " * 2000)[: int(prof["prompt_chars"])]
     payload = {
-        "model": "genius",
+        "model": model,
         "prompt": prompt,
         "max_tokens": int(prof["max_tokens"]),
         "stream": True,
@@ -970,17 +978,22 @@ def run_spark_generate(
                 rec.spark_kv_reserved_during = led.get("kv_reserved_bytes")
             # Hold the connection so the KV lease stays outstanding.
             deadline = time.perf_counter() + hold
-            while time.perf_counter() < deadline:
-                line = resp.readline()
-                if not line:
-                    break
-                if rec.request_id is None and b"request_id" in line:
-                    try:
-                        chunk = json.loads(line.decode().removeprefix("data: ").strip())
-                        if isinstance(chunk, dict):
-                            rec.request_id = chunk.get("request_id")
-                    except Exception:
-                        pass
+            if no_consume:
+                # Do not drain SSE: TCP backpressure stalls decode; queued admits keep leases.
+                while time.perf_counter() < deadline:
+                    time.sleep(0.25)
+            else:
+                while time.perf_counter() < deadline:
+                    line = resp.readline()
+                    if not line:
+                        break
+                    if rec.request_id is None and b"request_id" in line:
+                        try:
+                            chunk = json.loads(line.decode().removeprefix("data: ").strip())
+                            if isinstance(chunk, dict):
+                                rec.request_id = chunk.get("request_id")
+                        except Exception:
+                            pass
             rec.taxonomy = "SUCCESS"
             rec.status = "done"
             rec.terminal_at = now_iso()
@@ -1008,6 +1021,7 @@ def run_spark_generate(
                     "timestamp": now_iso(),
                     "domain": "spark-generate",
                     "tenant": tenant,
+                    "model": model,
                     "http": exc.code,
                     "taxonomy": tax,
                     "body": body,
@@ -1025,6 +1039,67 @@ def run_spark_generate(
         rec.terminal_at = now_iso()
         rec.time_to_terminal_ms = (time.perf_counter() - t0) * 1000
         return rec
+
+
+def ensure_residents(out_dir: Path, timeline: Timeline, events: EventLog) -> dict[str, Any]:
+    """Best-effort promote PINNED + WARM aliases so weight residency is in play."""
+    before = snapshot_spark()
+    results: list[dict[str, Any]] = []
+    # embed / rerank via real APIs
+    results.append(asdict(run_spark_embed("LIGHT", "spark-stress-001", events)))
+    results.append(asdict(run_spark_rerank("LIGHT", "spark-stress-001", events)))
+    # genius + factory-vlm via short generate (factory may cold-promote)
+    for model in ("genius", "factory-vlm"):
+        rec = run_spark_generate(
+            intensity="LIGHT",
+            tenant="spark-stress-001",
+            hold_s=3.0,
+            events=events,
+            timeline=timeline,
+            workload_class="interactive",
+            model=model,
+            hold_no_consume=False,
+        )
+        results.append(asdict(rec))
+    after = snapshot_spark()
+    aliases = {m.get("alias"): m for m in after.models if m.get("alias")}
+    report = {
+        "name": "ensure-residents",
+        "before_aliases": before.models,
+        "after_aliases": after.models,
+        "weights_before": (before.ledger or {}).get("weights_committed_bytes"),
+        "weights_after": (after.ledger or {}).get("weights_committed_bytes"),
+        "ready": {
+            a: bool(aliases.get(a, {}).get("ready"))
+            for a in list(PINNED_ALIASES) + list(WARM_ALIASES)
+        },
+        "requests": results,
+        "isolation_ok": True,
+        "protective_admission_seen": False,
+        "admissions": sorted({r.get("admission") for r in results}),
+        "taxonomies": sorted({r.get("taxonomy") for r in results if r.get("taxonomy")}),
+        "corp_n": 0,
+        "edu_n": 0,
+        "fac_n": 0,
+        "spark_n": len(results),
+        "corporate": summarize_domain([]),
+        "education": summarize_domain([]),
+        "factory": summarize_domain([]),
+    }
+    # avoid fragile WorkRecord rebuild — summarize from dicts lightly
+    report["spark"] = {
+        "submitted": len(results),
+        "accepted": sum(1 for r in results if r.get("admission") == "ACCEPTED"),
+        "rejected": sum(1 for r in results if r.get("admission") in ("REJECTED", "RESOURCE_EXHAUSTED")),
+        "failed": sum(1 for r in results if r.get("admission") == "FAILED"),
+        "taxonomies": sorted({r.get("taxonomy") for r in results if r.get("taxonomy")}),
+    }
+    (out_dir / "ensure-residents.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
+    print(
+        f"[phase] ensure-residents ready={report['ready']} "
+        f"weights_after={bytes_to_gb(report['weights_after'])}GB"
+    )
+    return {"phase": report, "records": [], "isolation": {"ok": True, "checks": []}}
 
 
 def run_spark_embed(intensity: str, tenant: str, events: EventLog | None = None) -> WorkRecord:
@@ -1381,10 +1456,12 @@ def run_spark_pressure_wave(
                     timeline=timeline,
                     # bulk queue_depth=256 — needed to approach 90GB KV pool
                     workload_class="bulk",
+                    hold_no_consume=HOLD_NO_CONSUME,
                 )
             )
-            # Tiny stagger reduces fairness bucket collisions on a single API tenant.
-            time.sleep(0.02)
+            # Ceiling mode: fire as fast as possible so leases overlap inside request_timeout.
+            if not HOLD_NO_CONSUME:
+                time.sleep(0.02)
         for i in range(min(2, concurrency)):
             futs.append(pool.submit(run_spark_embed, "LIGHT", f"spark-stress-{(i % 8) + 1:03d}", events))
         for i in range(min(2, concurrency)):
@@ -2024,10 +2101,10 @@ def print_banner(out_dir: Path, report: dict[str, Any]) -> None:
 # ── main ────────────────────────────────────────────────────────────────────
 
 def main() -> int:
-    if MODE != "prove-plane" and not JWT_SECRET:
+    if MODE not in ("prove-plane", "ceiling") and not JWT_SECRET:
         print("ERROR: SUPABASE_JWT_SECRET not set", file=sys.stderr)
         return 2
-    if MODE not in ("prove-plane",) and not FACTORY_FIXTURES:
+    if MODE not in ("prove-plane", "ceiling") and not FACTORY_FIXTURES:
         print("ERROR: no Factory sketch fixtures", file=sys.stderr)
         return 2
 
@@ -2035,7 +2112,10 @@ def main() -> int:
     out_dir = ARTIFACTS_ROOT / ts
     out_dir.mkdir(parents=True, exist_ok=False)
     print(f"[harness] artifacts -> {out_dir}")
-    print(f"[harness] mode={MODE} intensity={INTENSITY} max_total={MAX_TOTAL} spark_pressure_n={SPARK_PRESSURE_CONCURRENCY}")
+    print(
+        f"[harness] mode={MODE} intensity={INTENSITY} max_total={MAX_TOTAL} "
+        f"spark_pressure_n={SPARK_PRESSURE_CONCURRENCY} hold_no_consume={HOLD_NO_CONSUME}"
+    )
 
     events = EventLog()
     timeline = Timeline(events)
@@ -2072,6 +2152,8 @@ def main() -> int:
         "accounting_divergence_ratio": ACCOUNTING_DIVERGENCE_RATIO,
         "kv_bytes_per_token": KV_BYTES_PER_TOKEN,
         "kv_seq_const_bytes": KV_SEQ_CONST_BYTES,
+        "hold_no_consume": HOLD_NO_CONSUME,
+        "physical_ceiling_gb": PHYSICAL_CEILING_GB,
         "core_url": CORE,
         "factory_url": FACTORY,
         "spark_url": SPARK,
@@ -2130,6 +2212,65 @@ def main() -> int:
             )
             phases.append(r)
             phases.append(run_recovery("recovery-after-prove", out_dir, timeline))
+        elif MODE == "ceiling":
+            # Push toward configured Spark budget / 128GB marketing ceiling with real
+            # concurrent generate + residency. Does not change Spark policy.
+            phases.append(ensure_residents(out_dir, timeline, events))
+            if JWT_SECRET and FACTORY_FIXTURES:
+                add_mixed("ceiling-mixed-2-2-2", 2, 2, 2, "MEDIUM", spark_n=4)
+            # Ramp concurrent bulk generates; planned KV aims at 90GB pool then beyond.
+            # PRESSURE ≈0.57 GB/session → 160 ≈ pool; 220+ should force memory_denied if leases hold.
+            for n, hold in (
+                (32, 25.0),
+                (64, 28.0),
+                (96, 28.0),
+                (128, 28.0),
+                (160, 28.0),
+                (192, 28.0),
+                (max(SPARK_PRESSURE_CONCURRENCY, 220), 28.0),
+                (256, 28.0),
+            ):
+                if stop_escalation:
+                    break
+                if timeline.oom_risk and ENFORCE_HOST_PHYSICAL_STOP:
+                    break
+                wave = run_spark_pressure_wave(
+                    f"ceiling-wave-n{n}",
+                    out_dir,
+                    intensity="PRESSURE",
+                    concurrency=n,
+                    timeline=timeline,
+                    events=events,
+                    hold_s=hold,
+                )
+                phases.append(wave)
+                kv_gb = bytes_to_gb(timeline.peak_kv) or 0
+                util = timeline.peak_kv_util
+                print(
+                    f"[ceiling] peak_kv_gb={kv_gb} kv_util={util:.3f} "
+                    f"bands={ {k:v for k,v in timeline.bands_reached.items() if v!='NOT_REACHED'} }"
+                )
+                if wave["phase"].get("protective_admission_seen"):
+                    stop_escalation = True
+                    print("[harness] protective memory/queue admission — stop ceiling escalation")
+                    phases.append(run_recovery("recovery-after-admission", out_dir, timeline))
+                    break
+                if util >= 0.75:
+                    phases.append(run_recovery(f"recovery-at-util-{n}", out_dir, timeline))
+            phases.append(run_recovery("recovery-after-ceiling", out_dir, timeline))
+            # Burst after drain
+            phases.append(
+                run_spark_pressure_wave(
+                    "ceiling-burst-n128",
+                    out_dir,
+                    intensity="PRESSURE",
+                    concurrency=min(128, max(SPARK_PRESSURE_CONCURRENCY, 128)),
+                    timeline=timeline,
+                    events=events,
+                    hold_s=20.0,
+                )
+            )
+            phases.append(run_recovery("recovery-after-ceiling-burst", out_dir, timeline))
         elif MODE == "dry-run":
             add_mixed("baseline-corporate", 1, 0, 0, "LIGHT")
             add_mixed("baseline-education", 0, 1, 0, "LIGHT")

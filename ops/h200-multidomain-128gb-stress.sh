@@ -9,7 +9,8 @@
 #   bash ops/h200-multidomain-128gb-stress.sh --dry-run
 #   bash ops/h200-multidomain-128gb-stress.sh --prove-plane
 #   bash ops/h200-multidomain-128gb-stress.sh --pressure
-#   WORKLOAD_INTENSITY=HEAVY SPARK_PRESSURE_CONCURRENCY=24 bash ops/h200-multidomain-128gb-stress.sh
+#   bash ops/h200-multidomain-128gb-stress.sh --ceiling
+#   WORKLOAD_INTENSITY=HEAVY SPARK_PRESSURE_CONCURRENCY=256 bash ops/h200-multidomain-128gb-stress.sh --ceiling
 #
 # Does NOT change Spark budget/residency/admission policy.
 # Does NOT force Linux OOM. Stops at protective admission, OOM risk, or max concurrency.
@@ -26,8 +27,9 @@ for arg in "$@"; do
     --prove-plane) MODE="prove-plane" ;;
     --pressure) MODE="pressure" ;;
     --concurrency) MODE="concurrency" ;;
+    --ceiling) MODE="ceiling" ;;
     --help|-h)
-      sed -n '1,25p' "$0"
+      sed -n '1,30p' "$0"
       exit 0
       ;;
   esac
@@ -74,15 +76,19 @@ export HARNESS_MODE="$MODE"
 export PYTHONUNBUFFERED="${PYTHONUNBUFFERED:-1}"
 export WORKLOAD_INTENSITY="${WORKLOAD_INTENSITY:-HEAVY}"
 export RESOURCE_SAMPLE_INTERVAL="${RESOURCE_SAMPLE_INTERVAL:-1}"
-export SPARK_PRESSURE_CONCURRENCY="${SPARK_PRESSURE_CONCURRENCY:-128}"
+export SPARK_PRESSURE_CONCURRENCY="${SPARK_PRESSURE_CONCURRENCY:-256}"
 export HARD_PHYSICAL_STOP_AVAILABLE_BYTES="${HARD_PHYSICAL_STOP_AVAILABLE_BYTES:-536870912}"
 export MEASUREMENT_HOST_IS_CLIENT="${MEASUREMENT_HOST_IS_CLIENT:-1}"
 export ENFORCE_HOST_PHYSICAL_STOP="${ENFORCE_HOST_PHYSICAL_STOP:-0}"
-export SPARK_HOLD_S="${SPARK_HOLD_S:-12}"
+export SPARK_HOLD_S="${SPARK_HOLD_S:-28}"
 export SPARK_REQ_TIMEOUT_S="${SPARK_REQ_TIMEOUT_S:-300}"
 export SKIP_HEAVY_DOMAIN_RAMPS="${SKIP_HEAVY_DOMAIN_RAMPS:-0}"
+if [[ "$MODE" == "ceiling" ]]; then
+  export SPARK_HOLD_NO_CONSUME="${SPARK_HOLD_NO_CONSUME:-1}"
+  export RESOURCE_SAMPLE_INTERVAL="${RESOURCE_SAMPLE_INTERVAL:-0.5}"
+fi
 
-if [[ "$MODE" != "prove-plane" && -z "${SUPABASE_JWT_SECRET:-}" ]]; then
+if [[ "$MODE" != "prove-plane" && "$MODE" != "ceiling" && -z "${SUPABASE_JWT_SECRET:-}" ]]; then
   echo "ERROR: SUPABASE_JWT_SECRET not set (needed to mint synthetic stress JWTs)." >&2
   echo "Export it or put it in $CUTOVER / $BE_ENV." >&2
   exit 2
