@@ -61,3 +61,7 @@ projects/shinrai/factory/eval/corpus/customer-golden/images/
 
 # Model signature artifacts
 *.minisig
+
+# Local Gemma 12B model symlinks
+projects/spark/models/gemma-4-12b-it/mmproj.gguf
+projects/spark/models/gemma-4-12b-it/weights.gguf
