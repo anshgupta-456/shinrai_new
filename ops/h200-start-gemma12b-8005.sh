@@ -1,5 +1,6 @@
-#!/usr/bin/env bash
-# Start Gemma 4 12B + mmproj on H200 loopback :8005 for Factory vision (gpurun).
+# Start Gemma 4 12B QAT + mmproj on H200 loopback :8005 for Factory vision (gpurun).
+# Latest Q4: unsloth/gemma-4-12B-it-qat-GGUF → gemma-4-12B-it-qat-UD-Q4_K_XL.gguf + mmproj-F16.
+# Download: bash ops/h200-download-gemma12b-qat-q4.sh
 # COLD sidecar — do NOT use Spark warm12 when max_llm_residents=1 (that demotes genius).
 # Run ON the H200: bash ops/h200-start-gemma12b-8005.sh
 #
@@ -9,10 +10,16 @@ set -euo pipefail
 LOG="${GEMMA12B_LOG:-$HOME/logs/gemma12b-factory-vision.log}"
 BIN="${GEMMA12B_BIN:-${QWEN9B_BIN:-$HOME/llamacpp/llama-server}}"
 LIBDIR="${GEMMA12B_LIBDIR:-${QWEN9B_LIBDIR:-$HOME/llamacpp}}"
-MODEL="${GEMMA12B_MODEL:-$HOME/models/gemma-4-12B-it/gemma-4-12B-it-Q4_K_M.gguf}"
-MMPROJ="${GEMMA12B_MMPROJ:-$HOME/models/gemma-4-12B-it/mmproj-gemma-4-12b-it-q4_0.gguf}"
+MODEL="${GEMMA12B_MODEL:-$HOME/ansh/models/gemma-4-12B-it/gemma-4-12B-it-qat-UD-Q4_K_XL.gguf}"
+MMPROJ="${GEMMA12B_MMPROJ:-$HOME/ansh/models/gemma-4-12B-it/mmproj-F16.gguf}"
 PORT="${GEMMA12B_PORT:-8005}"
 ALIAS="${GEMMA12B_ALIAS:-factory-vision}"
+
+# Fall back to older classic Q4_K_M if latest QAT UD-Q4 not present yet.
+if [[ ! -f "$MODEL" && -f "$HOME/ansh/models/gemma-4-12B-it/gemma-4-12B-it-Q4_K_M.gguf" ]]; then
+  echo "[h200-gemma12b] WARN: QAT UD-Q4_K_XL missing — falling back to classic Q4_K_M (needs mmproj for vision)"
+  MODEL="$HOME/ansh/models/gemma-4-12B-it/gemma-4-12B-it-Q4_K_M.gguf"
+fi
 
 mkdir -p "$(dirname "$LOG")"
 export LD_LIBRARY_PATH="${LIBDIR}:${LD_LIBRARY_PATH:-}"
