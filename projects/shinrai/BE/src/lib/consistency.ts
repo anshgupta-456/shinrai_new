@@ -17,8 +17,20 @@ import { openLocalChatStore } from "./localFirst/chats.ts";
 
 const GENIUS_TIMEOUT_MS = 120_000;
 const PASS_TEMPS = [0.3, 0.9];
+// One DISTINCT seed per pass (W0.2). This check works by sampling the same grade
+// twice and looking for disagreement, so the passes must stay independent. With a
+// process-wide SHINRAI_LLM_SEED pinned, both passes would otherwise inherit the
+// same seed — correlating them, and degrading to a silent no-op if the two
+// temperatures were ever equalised. Explicit per-pass seeds make the check both
+// reproducible AND genuinely independent; it is currently neither.
+const PASS_SEEDS = [10_007, 20_011];
 
-async function regrade(material: string, student: string, temperature: number): Promise<number | null> {
+async function regrade(
+    material: string,
+    student: string,
+    temperature: number,
+    seed: number,
+): Promise<number | null> {
     try {
         // Grading is correctness-critical → the GENIUS lane (fast:false), not the fast-lane.
         // Routes through the shared LLM client so the transport/policy lives in one place.
@@ -33,7 +45,7 @@ async function regrade(material: string, student: string, temperature: number): 
                         `\n\n----- MATERIAL -----\n${material.slice(0, 8000)}`,
                 },
             ],
-            { fast: false, json: true, maxTokens: 4096, temperature, timeoutMs: GENIUS_TIMEOUT_MS },
+            { fast: false, json: true, maxTokens: 4096, temperature, seed, timeoutMs: GENIUS_TIMEOUT_MS },
         );
         const m = /\{[\s\S]*\}/.exec(content);
         if (!m) return null;
@@ -61,7 +73,9 @@ export function checkGradingConsistency(opts: {
     const student = m[2];
     void (async () => {
         const scores = (
-            await Promise.all(PASS_TEMPS.map((t) => regrade(material, student, t)))
+            await Promise.all(
+                PASS_TEMPS.map((t, i) => regrade(material, student, t, PASS_SEEDS[i])),
+            )
         ).filter((s): s is number => s !== null);
         if (scores.length === 0) return;
         const agree = scores.every((s) => s === draftScore);

@@ -22,9 +22,22 @@ model:
   # SPEED: disable per-turn reasoning on the agentic genius call. The model reasons
   # first — on CPU, unbounded thinking means the turn never returns. enable_thinking
   # stays false here; web_research opts back INTO thinking per request (GPU only).
+  #
+  # SAMPLING (W0.2): this block is the ONLY place the agentic turn's sampling can be
+  # pinned. POST /v1/runs deliberately ignores sampling keys in its body — verified in
+  # gateway/platforms/api_server.py::_handle_runs, which reads only input /
+  # instructions / session_id / conversation_history / user_id / web_enabled — so
+  # setting temperature from Core's agentRuntime.ts would be a silent no-op. hermes
+  # merges this extra_body into the OpenAI request
+  # (agent/agent_init.py::_merge_custom_provider_extra_body).
+  #
+  # Substituted by mk-home.sh from SHINRAI_GENIUS_TEMPERATURE (default 0) and
+  # SHINRAI_GENIUS_SEED / SHINRAI_EVAL_SEED (omitted entirely when unset).
+  # CHANGING THESE REQUIRES REGENERATING THE HOMES (ops/ws-runtime-resync.sh).
   extra_body:
     chat_template_kwargs:
       enable_thinking: false
+__GENIUS_SAMPLING__
 
 agent:
   clarify_timeout: 240

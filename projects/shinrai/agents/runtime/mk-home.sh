@@ -31,6 +31,20 @@ API_PORT="${4:?api server port}"
 MODEL_NAME="${5:?model name}"
 CORE_INTERNAL_URL="${SHINRAI_CORE_INTERNAL_URL:-http://127.0.0.1:3001/internal/read}"
 
+# W0.2 sampling policy for the AGENTIC turn (the primary generation path).
+# Deterministic by default: this lane answers grounded questions and drafts
+# grading, where a resampled digit is a wrong answer. Fail CLOSED on a malformed
+# value — silently falling back to a different sampling regime than the operator
+# asked for is exactly the class of bug this wave exists to remove.
+GENIUS_TEMPERATURE="${SHINRAI_GENIUS_TEMPERATURE:-0}"
+GENIUS_SEED="${SHINRAI_GENIUS_SEED:-${SHINRAI_EVAL_SEED:-}}"
+[[ "$GENIUS_TEMPERATURE" =~ ^[0-9]+(\.[0-9]+)?$ ]] \
+  || die "SHINRAI_GENIUS_TEMPERATURE must be a non-negative number (got '$GENIUS_TEMPERATURE')"
+if [[ -n "$GENIUS_SEED" ]]; then
+  [[ "$GENIUS_SEED" =~ ^[0-9]+$ ]] \
+    || die "SHINRAI_GENIUS_SEED must be a non-negative integer (got '$GENIUS_SEED')"
+fi
+
 validate_home_path() {
   python3 - "$HOME_DIR" <<'PY'
 import os
@@ -199,6 +213,13 @@ while IFS= read -r line; do
   line="${line%$'\r'}"
   if [[ "$line" == "__PRODUCT_TOOLSETS__" ]]; then
     for ts in "${TOOLSET_LINES[@]}"; do printf '    - %s\n' "$ts" >> "$CONFIG_TMP"; done
+  elif [[ "$line" == "__GENIUS_SAMPLING__" ]]; then
+    # Expanded as whole LINES (not an inline substitution) so an unset seed emits
+    # no key at all — `seed:` with an empty value is not valid config.
+    printf '    temperature: %s\n' "$GENIUS_TEMPERATURE" >> "$CONFIG_TMP"
+    if [[ -n "$GENIUS_SEED" ]]; then
+      printf '    seed: %s\n' "$GENIUS_SEED" >> "$CONFIG_TMP"
+    fi
   else
     line="${line//__GENIUS_BASE_URL__/${GENIUS_URL}}"
     line="${line//__MODEL_NAME__/${MODEL_NAME}}"

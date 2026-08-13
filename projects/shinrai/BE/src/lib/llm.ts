@@ -22,6 +22,23 @@
  * (B1 max_llm_residents=1) and genius points at the authenticated :8910 OpenAI proxy.
  * All callers stay fail-soft — a thrown error means "skip this enrichment", never
  * "break the request".
+ *
+ * SAMPLING POLICY (W0.2 — docs/CORPORATE-RAG-V2-PIPELINE.md §W0.2)
+ * ----------------------------------------------------------------
+ * `temperature` DEFAULTS TO 0. Safe-by-default: a lane that wants fluency opts UP
+ * explicitly, rather than every correctness-critical lane having to remember to opt
+ * down. The previous default of 0.3 applied to extraction and grading — at 0.3 the
+ * sampler can flip a digit in a figure the model read correctly, which is a wrong
+ * answer for reasons unrelated to retrieval or reasoning.
+ *
+ *   temperature 0   — extraction, grounded answers, grading, classification, routing
+ *   temperature >0  — summaries, drafting, titles: fluency genuinely wants sampling
+ *
+ * `seed` pins the sampler. Set SHINRAI_LLM_SEED (or SHINRAI_EVAL_SEED) to make runs
+ * reproducible; without it, every measured delta between two eval runs contains
+ * sampling variance of unknown magnitude, which makes A/Bs uninterpretable rather
+ * than merely imprecise. Callers that DEPEND on independent samples (grading
+ * self-consistency) must pass their own distinct per-pass seed — see consistency.ts.
  */
 
 export interface LlmMessage {
@@ -35,7 +52,14 @@ export interface LlmOpts {
     /** Ask for `response_format: json_object` (load-bearing for the 26B; Qwopus honours it too). */
     json?: boolean;
     maxTokens?: number;
+    /** Sampling temperature. DEFAULT 0 — opt UP for fluency lanes (see the header). */
     temperature?: number;
+    /**
+     * Pin the sampler for this call. Defaults to SHINRAI_LLM_SEED / SHINRAI_EVAL_SEED
+     * when set. Pass an explicit value when a caller needs samples that are
+     * reproducible AND independent of each other (grading self-consistency).
+     */
+    seed?: number;
     timeoutMs?: number;
     /** Fast-lane only: enable Qwopus reasoning. Default OFF for utility calls. */
     thinking?: boolean;
@@ -81,6 +105,18 @@ export function fastlaneModel(): string {
     return process.env.SHINRAI_FASTLANE_MODEL?.trim() || "shinrai-fast";
 }
 
+/**
+ * The process-wide sampler seed, or null when unpinned (today's behavior).
+ * A non-integer or negative value is IGNORED rather than sent — a malformed seed
+ * silently changing sampling would be worse than no seed at all.
+ */
+export function defaultSeed(): number | null {
+    const raw = (process.env.SHINRAI_LLM_SEED ?? process.env.SHINRAI_EVAL_SEED ?? "").trim();
+    if (!raw) return null;
+    const n = Number(raw);
+    return Number.isInteger(n) && n >= 0 ? n : null;
+}
+
 function llmAuthHeaders(): Record<string, string> {
     const key =
         process.env.SHINRAI_GENIUS_API_KEY?.trim() ||
@@ -106,9 +142,12 @@ export async function llmComplete(messages: LlmMessage[], opts: LlmOpts = {}): P
     const body: Record<string, unknown> = {
         model,
         max_tokens: opts.maxTokens ?? 1024,
-        temperature: opts.temperature ?? 0.3,
+        // Deterministic by default — fluency lanes opt UP (see the header policy).
+        temperature: opts.temperature ?? 0,
         messages,
     };
+    const seed = opts.seed ?? defaultSeed();
+    if (seed !== null && seed !== undefined) body.seed = seed;
     if (opts.json) body.response_format = { type: "json_object" };
     if (useFast) {
         // Qwopus: thinking OFF by default for utility calls (speed). On the runtime
