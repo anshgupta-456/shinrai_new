@@ -31,6 +31,16 @@ from tqdm import tqdm
 
 from utils import Config, ShinraiClient, load_config, setup_logging
 
+
+class PipelineDegraded(RuntimeError):
+    """The query pipeline silently changed shape mid-run (see --require-rerank).
+
+    Deliberately NOT an ordinary question failure: the per-question handler
+    swallows exceptions so one bad question cannot end a 500-question run, but a
+    degraded pipeline invalidates every row after it and must stop the run.
+    """
+
+
 _RESULT_COLS = [
     "question_id", "dataset", "language", "question", "expected_answer", "expected_page",
     "predicted_answer",
@@ -179,6 +189,28 @@ def main() -> int:
     ap.add_argument("--only", default="", help="comma list of dataset keys")
     ap.add_argument("--limit", type=int, default=None, help="cap total questions (smoke run)")
     ap.add_argument("--resume", action="store_true", help="skip questions already in results.csv")
+    # ── pipeline-integrity gate (W0.5) ──────────────────────────────────────
+    # GBrain degrades HONESTLY when the rerank backend is unreachable: it falls
+    # back to RRF order and reports rerank_used=false rather than failing. That
+    # is correct behaviour for serving, and wrong for a benchmark — a run that
+    # silently switches pipelines mid-flight measures neither of them. This has
+    # already happened once: the rerank engine died ~40 min into a 500-question
+    # run and Spark never restarted it (its registry still reported the model
+    # resident), so the rows either side of that point are not comparable.
+    ap.add_argument("--require-rerank", action="store_true",
+                    help="abort if retrieval reports rerank_used=false (pipeline integrity)")
+    ap.add_argument("--require-rerank-tolerance", type=int, default=2, metavar="N",
+                    help="consecutive degraded questions allowed before aborting (default 2)")
+    # Infrastructure failure is the OTHER way a run silently becomes worthless.
+    # The rerank gate deliberately ignores errored questions (an errored question
+    # says nothing about whether the reranker is alive), which leaves a hole: when
+    # the tunnel/VPN drops, every remaining question fails fast and the run burns
+    # through the whole set writing error rows. Observed 2026-08-14: a VPN drop at
+    # question 19 produced 12 error rows in ~90s and would have consumed all 500.
+    # Errored questions are retried by --resume (already_done skips them), so
+    # aborting costs nothing and saves the run.
+    ap.add_argument("--max-consecutive-errors", type=int, default=5, metavar="N",
+                    help="abort after N consecutive errored questions (0 = never; default 5)")
     args = ap.parse_args()
 
     cfg = load_config(args.config)
@@ -216,6 +248,16 @@ def main() -> int:
     if not (append and debug_path.exists()):
         dwriter.writeheader()
     n_err = 0
+    require_rerank = bool(args.require_rerank)
+    rerank_tolerance = max(1, int(args.require_rerank_tolerance))
+    consec_degraded = 0
+    max_consec_errors = max(0, int(args.max_consecutive_errors))
+    consec_errors = 0
+    if require_rerank:
+        log.info("pipeline-integrity gate ON: abort after %d consecutive rerank_used=false",
+                 rerank_tolerance)
+    if max_consec_errors:
+        log.info("infra gate ON: abort after %d consecutive errored questions", max_consec_errors)
     try:
         for q in tqdm(pending, desc=f"eval[{mode}]", unit="q"):
             debug_rows: list[dict[str, Any]] = []
@@ -228,11 +270,48 @@ def main() -> int:
                             "error": f"crash:{exc}", "timestamp": datetime.now(timezone.utc).isoformat()})
             if row.get("error"):
                 n_err += 1
+                consec_errors += 1
+            else:
+                consec_errors = 0
             writer.writerow(row)
             for d in debug_rows:
                 dwriter.writerow(d)
             fh.flush()
             dfh.flush()
+
+            if max_consec_errors and consec_errors >= max_consec_errors:
+                raise PipelineDegraded(
+                    f"{consec_errors} consecutive questions errored — the stack is "
+                    f"unreachable (tunnel/VPN, core-be, or a backend), not the model "
+                    f"failing to answer. Last error: "
+                    f"{str(row.get('error'))[:160]}. Aborting; errored questions are "
+                    f"retried by --resume once the stack is back."
+                )
+
+            # Pipeline-integrity gate. Only judged on questions that actually
+            # retrieved: an errored or empty-result question says nothing about
+            # whether the reranker is alive. The row is written BEFORE the check
+            # so the degraded evidence is on disk when the run aborts.
+            if require_rerank and not row.get("error"):
+                if str(row.get("rerank_used", "")).strip().lower() in ("false", "0"):
+                    consec_degraded += 1
+                    log.warning(
+                        "rerank_used=false on %s (%d/%d consecutive)",
+                        row.get("question_id", "?"), consec_degraded, rerank_tolerance,
+                    )
+                    if consec_degraded >= rerank_tolerance:
+                        raise PipelineDegraded(
+                            f"retrieval reported rerank_used=false on {consec_degraded} "
+                            f"consecutive questions — the rerank backend is down and GBrain "
+                            f"is serving RRF order. Aborting rather than recording rows "
+                            f"measured on a different pipeline. Restore the rerank engine, "
+                            f"then re-run with --resume."
+                        )
+                else:
+                    consec_degraded = 0
+    except PipelineDegraded as exc:
+        log.error("PIPELINE INTEGRITY ABORT: %s", exc)
+        return 2
     finally:
         fh.close()
         dfh.close()
