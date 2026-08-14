@@ -72,8 +72,9 @@ _QCOLS = ["question_id", "document", "question", "expected_answer",
 # Chunker settings must match the ingest sidecar's defaults, or the computed gold
 # chunk indices will not line up with what GBrain stored. SHINRAI_INGEST_CHUNK_MAX_CHARS
 # / OVERLAP default to these; verified by reproducing the indexed count exactly.
-CHUNK_MAX_CHARS = 1000
-CHUNK_OVERLAP = 200
+import os
+CHUNK_MAX_CHARS = int(os.environ.get("SHINRAI_INGEST_CHUNK_MAX_CHARS", "1000"))
+CHUNK_OVERLAP = int(os.environ.get("SHINRAI_INGEST_CHUNK_OVERLAP", "200"))
 
 
 def _chunk_texts(path: Path) -> list[str]:
@@ -83,10 +84,15 @@ def _chunk_texts(path: Path) -> list[str]:
     carries the previous chunk's overlap tail) so a value is attributed to the
     chunk that actually contains it, not to its neighbour.
     """
-    from shinrai_ingest.chunker import chunk_text  # noqa: PLC0415
+    from shinrai_ingest.chunker import chunk_sections, _looks_like_table  # noqa: PLC0415
+    from shinrai_ingest.types import ParsedDocument, TextSegment  # noqa: PLC0415
 
     text = path.read_text(encoding="utf-8")
-    return [c.primary_content for c in chunk_text(text, CHUNK_MAX_CHARS, CHUNK_OVERLAP)]
+    # Same path the sidecar takes for a section-less document, so the computed
+    # boundaries include the never-split-a-table protection it now applies.
+    parsed = ParsedDocument(text=text,
+        segments=[TextSegment(kind="text", index=0, char_start=0, char_end=len(text))])
+    return [c.primary_content for c in chunk_sections(parsed, CHUNK_MAX_CHARS, CHUNK_OVERLAP)]
 
 
 def _facts(doc_idx: int) -> dict[str, dict[str, Any]]:
