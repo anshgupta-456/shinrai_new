@@ -67,6 +67,43 @@ function groundingKnobs(): { minScore?: number; expandParents: boolean } {
 
 /** The optional second UNTRUSTED block: each hit-section's reconstructed text.
  *  Same fence + never-instructions + citation rules as the sources block. */
+/**
+ * The chunk's OWN text, with the retrieval-overlap prefix removed.
+ *
+ * The ingest chunker builds `content` as `${previousChunkTail}\n\n${ownText}`.
+ * The 200-char tail exists to help recall and it is correct that it gets
+ * embedded. It is NOT correct that the model reads it, nor that a citation
+ * quotes it:
+ *
+ *   - measured 2026-08-15: 17.6% of the grounding context is text the model
+ *     already read in the previous excerpt;
+ *   - `char_start`/`char_end` describe the OWN span only, so a quote taken from
+ *     `content` can begin with words belonging to a different chunk —
+ *     `highlightQuote.ts` then fuzzy-matches them onto the wrong rectangle,
+ *     which is a direct hit on the TRUST moat (audit B3).
+ *
+ * The sidecar already emits the clean span as `primary_content`, but GBrain does
+ * not store it, so it is absent from a search result. It is recoverable exactly
+ * with no migration and no re-index: `content` exceeds the own-span by precisely
+ * the prefix length, so the own text is its last `char_end - char_start` chars.
+ *
+ * Fail-safe: a row with missing, zero, or inconsistent spans — or one whose
+ * boundary is not the chunker's `\n\n` join — falls back to `content` unchanged.
+ * Never worse than today.
+ */
+export function ownText(r: {
+    content?: string;
+    char_start?: number;
+    char_end?: number;
+}): string {
+    const content = r.content ?? "";
+    const span = (r.char_end ?? 0) - (r.char_start ?? 0);
+    if (span <= 0 || span >= content.length) return content;
+    const prefix = content.length - span;
+    if (prefix < 2 || content.slice(prefix - 2, prefix) !== "\n\n") return content;
+    return content.slice(prefix);
+}
+
 function buildSectionContextBlock(sections: SectionExpansion[]): string {
     const parts = sections.map((s) => {
         const label = s.section_path || s.heading || s.document_id;
@@ -203,6 +240,29 @@ export async function groundInBrain(
 
     // AnswerCitation is UNTOUCHED (Stage 6 contract) — section metadata never
     // enters a citation; it rides the context block only.
+/**
+ * The chunk's OWN text, with the retrieval-overlap prefix removed.
+ *
+ * The ingest chunker builds `content` as `${previousChunkTail}\n\n${ownText}` —
+ * the 200-char tail exists to help recall, and it is correct that it is embedded.
+ * It is NOT correct that the model reads it or that a citation quotes it:
+ *
+ *   - measured 2026-08-15, 17.6% of the grounding context is duplicated text
+ *     the model already read in the previous excerpt;
+ *   - `char_start`/`char_end` describe the OWN span only, so a quote taken from
+ *     `content` can begin with words that live in a different chunk — and
+ *     `highlightQuote.ts` then fuzzy-matches them onto the wrong rectangle,
+ *     which is a direct hit on the TRUST moat (audit B3).
+ *
+ * The sidecar already emits the clean span as `primary_content`, but it is not
+ * stored in GBrain, so it is not on a search result. It is recoverable exactly
+ * without a migration or re-index: `content` is longer than the own-span by
+ * precisely the prefix length, so the own text is its last `char_end - char_start`
+ * characters.
+ *
+ * Fail-safe: any row whose spans are missing, zero, or inconsistent with the
+ * content length falls back to `content` unchanged — never worse than today.
+ */
     const citations: AnswerCitation[] = results.map((r, i) => ({
         ref: i + 1,
         document_id: r.document_id,
@@ -217,7 +277,9 @@ export async function groundInBrain(
         ...(r.evidence_type === "table" && typeof r.table_index === "number"
             ? { table_index: r.table_index }
             : {}),
-        quote: r.content.slice(0, QUOTE_MAX_CHARS).trim(),
+        // OWN text only — a quote must never contain the previous chunk's words
+        // while char_start/char_end/bbox point at this chunk (audit B3).
+        quote: ownText(r).slice(0, QUOTE_MAX_CHARS).trim(),
     }));
 
     const lines = results.map((r, i) => {
@@ -231,7 +293,8 @@ export async function groundInBrain(
             typeof r.section_path === "string" && r.section_path.trim()
                 ? ` › ${r.section_path.trim()}`
                 : "";
-        return `[${i + 1}] ${title} (${where})${sec}\n${r.content.slice(0, EXCERPT_MAX_CHARS)}`;
+        // OWN text: ~18% of the grounding block was the previous excerpt repeated.
+        return `[${i + 1}] ${title} (${where})${sec}\n${ownText(r).slice(0, EXCERPT_MAX_CHARS)}`;
     });
     let contextBlock = [
         "",
