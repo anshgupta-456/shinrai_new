@@ -17,11 +17,19 @@ model:
   api_key: __GENIUS_API_KEY__
   context_length: 64000       # hermes MINIMUM (64K); keep it AT the floor so prompts
                               # compress sooner. Server -c must be >= this + max_tokens.
-                              # (Was 131072 for the GPU 26B; too large for CPU E4B.)
-  max_tokens: 1024            # CPU: bounded output (~1-2 min gen). Was 65536 (GPU).
-  # SPEED: disable per-turn reasoning on the agentic genius call. The model reasons
-  # first — on CPU, unbounded thinking means the turn never returns. enable_thinking
-  # stays false here; web_research opts back INTO thinking per request (GPU only).
+                              # ⚠ 2026-08-13: the H200 engine runs `-c 131072 -np 4`, and
+                              # llama.cpp DIVIDES -c across slots → n_ctx is 32768 PER SLOT
+                              # (verified via /props: n_ctx=32768, total_slots=4). This 64000
+                              # therefore over-declares real capacity 2x. Prompts stay well
+                              # under it today; the real fix is `-np 2` on the engine (→65536
+                              # per slot) since hermes refuses a context_length below 64K.
+  max_tokens: __GENIUS_MAX_TOKENS__
+  # PER-TURN REASONING on the agentic genius call — SHINRAI_GENIUS_THINKING.
+  # The old hardcoded `false` was a CPU concession (the model reasons first, and on
+  # CPU unbounded thinking means the turn never returns). On the H200 26B that value
+  # silently disabled CoT on the PRIMARY answering surface even though the engine
+  # defaults --reasoning-budget to -1 — i.e. the inference audit's §1.2 defect,
+  # surviving one layer above where the audit looked. Default is now ON.
   #
   # SAMPLING (W0.2): this block is the ONLY place the agentic turn's sampling can be
   # pinned. POST /v1/runs deliberately ignores sampling keys in its body — verified in
@@ -36,7 +44,7 @@ model:
   # CHANGING THESE REQUIRES REGENERATING THE HOMES (ops/ws-runtime-resync.sh).
   extra_body:
     chat_template_kwargs:
-      enable_thinking: false
+      enable_thinking: __GENIUS_THINKING__
 __GENIUS_SAMPLING__
 
 agent:

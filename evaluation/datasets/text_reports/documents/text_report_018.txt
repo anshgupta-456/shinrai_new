@@ -1,8 +1,10 @@
 VanArsdel Ltd.
 Segment Performance Review
-Fiscal Year 2023 - Q2
+Fiscal Year 2022 - Q1
 
 CONFIDENTIAL - INTERNAL DISTRIBUTION ONLY
+VanArsdel Ltd. - Segment Performance Review - FY2022 Q1
+
 Table of Contents
 
 1. Executive Summary
@@ -17,9 +19,11 @@ Table of Contents
 10. Customer and Pipeline Metrics
 11. Risk Factors
 12. Management Commentary
+VanArsdel Ltd. - Segment Performance Review - FY2022 Q1
+
 Executive Summary
 
-Consolidated revenue was 1,695.4 million USD for Q2 FY2023. Gross margin reached 46.6% and net
+Consolidated revenue was 1,695.4 million USD for Q1 FY2022. Gross margin reached 46.6% and net
 income was 307.2 million. Headcount: 4,092 employees.
 
 Management noted stable enterprise renewals, disciplined operating expense, and continued
@@ -27,9 +31,11 @@ investment in document automation and on-premises AI infrastructure.
 
 Regional performance remained balanced across Americas, EMEA, APAC, and Japan with no single
 geography exceeding forty percent of consolidated revenue during the period.
+VanArsdel Ltd. - Segment Performance Review - FY2022 Q1
+
 Financial Highlights (USD millions)
 
-Line Item           Q2       Prior Year
+Line Item           Q1       Prior Year
 ------------------  -------  ----------
 Net Revenue         1,695.4  1,542.9   
 Cost of Revenue     906.1    842.6     
@@ -37,6 +43,8 @@ Gross Profit        789.4    702.5
 Operating Expenses  335.1    318.3     
 EBITDA              454.3    399.8     
 Net Income          307.2    264.2     
+VanArsdel Ltd. - Segment Performance Review - FY2022 Q1
+
 Quarterly Revenue Trend
 
 Q1-Q4 revenue indices (normalized): Q1=108, Q2=87, Q3=112, Q4=87. Peak quarter revenue estimate:
@@ -44,6 +52,8 @@ Q1-Q4 revenue indices (normalized): Q1=108, Q2=87, Q3=112, Q4=87. Peak quarter r
 
 Seasonal uplift in Q4 reflected enterprise renewal cycles and public-sector budget releases. Q1
 remained the softest quarter due to calendar-year procurement delays.
+VanArsdel Ltd. - Segment Performance Review - FY2022 Q1
+
 Sales by Region
 
 Region    Revenue  YoY %  Share
@@ -52,6 +62,8 @@ Americas  309.0    6.3%   18.2%
 EMEA      351.4    1.7%   20.7%
 APAC      547.6    8.4%   32.3%
 Japan     487.4    11.1%  28.7%
+VanArsdel Ltd. - Segment Performance Review - FY2022 Q1
+
 Revenue Mix by Segment
 
 Enterprise: 26.1% of segment revenue.
@@ -61,6 +73,8 @@ Mid-Market: 26.0% of segment revenue.
 Public Sector: 18.1% of segment revenue.
 
 Partner: 29.8% of segment revenue.
+VanArsdel Ltd. - Segment Performance Review - FY2022 Q1
+
 Product Line Performance
 
 Product        Units  Revenue  GM%  
@@ -69,6 +83,8 @@ Enterprise     4,550  83.8     55.9%
 Mid-Market     8,992  454.7    36.0%
 Public Sector  4,838  48.6     60.3%
 Partner        1,701  52.8     61.3%
+VanArsdel Ltd. - Segment Performance Review - FY2022 Q1
+
 Operating Expense Detail
 
 Category             Amount  % Rev
@@ -77,6 +93,8 @@ Sales and Marketing  127.3   7.5%
 R and D              90.5    5.3% 
 G and A              117.3   6.9% 
 Total OpEx           335.1   19.8%
+VanArsdel Ltd. - Segment Performance Review - FY2022 Q1
+
 Balance Sheet Summary
 
 Line            USD mm 
@@ -88,6 +106,8 @@ PP and E net    1,245.6
 Total Assets    4,018.0
 Long-term Debt  1,125.0
 Total Equity    1,687.5
+VanArsdel Ltd. - Segment Performance Review - FY2022 Q1
+
 Cash Flow Statement
 
 Activity              USD mm
@@ -98,15 +118,19 @@ Financing Cash Flow   -79.4
 Net Change in Cash    245.1 
 
 Capex for the period: 82.5 million.
+VanArsdel Ltd. - Segment Performance Review - FY2022 Q1
+
 Management Commentary and Risk Factors
 
 FX volatility may affect EMEA and Japan results. Top-10 customers represent 28.0% of TTM
-revenue. Sales added 74 quota-carrying reps in Q2.
+revenue. Sales added 74 quota-carrying reps in Q1.
 
 Pipeline coverage ratio: Q+1=3.5x, Q+2=3.0x, Q+3=2.4x, Q+4=3.2x.
+VanArsdel Ltd. - Segment Performance Review - FY2022 Q1
+
 Executive Summary
 
-Consolidated revenue was 1,695.4 million USD for Q2 FY2023. Gross margin reached 46.6% and net
+Consolidated revenue was 1,695.4 million USD for Q1 FY2022. Gross margin reached 46.6% and net
 income was 307.2 million. Headcount: 4,092 employees.
 
 Management noted stable enterprise renewals, disciplined operating expense, and continued
@@ -114,9 +138,11 @@ investment in document automation and on-premises AI infrastructure.
 
 Regional performance remained balanced across Americas, EMEA, APAC, and Japan with no single
 geography exceeding forty percent of consolidated revenue during the period.
+VanArsdel Ltd. - Segment Performance Review - FY2022 Q1
+
 Financial Highlights (USD millions)
 
-Line Item           Q2       Prior Year
+Line Item           Q1       Prior Year
 ------------------  -------  ----------
 Net Revenue         1,695.4  1,542.9   
 Cost of Revenue     906.1    842.6     
@@ -124,38 +150,48 @@ Gross Profit        789.4    702.5
 Operating Expenses  335.1    318.3     
 EBITDA              454.3    399.8     
 Net Income          307.2    264.2     
+VanArsdel Ltd. - Segment Performance Review - FY2022 Q1
+
 Quarterly Revenue Trend
 
-Q1-Q4 revenue indices (normalized): Q1=90, Q2=117, Q3=90, Q4=93. Peak quarter revenue estimate:
+Q1-Q4 revenue indices (normalized): Q1=108, Q2=87, Q3=112, Q4=87. Peak quarter revenue estimate:
 1,831.1 million.
 
 Seasonal uplift in Q4 reflected enterprise renewal cycles and public-sector budget releases. Q1
 remained the softest quarter due to calendar-year procurement delays.
+VanArsdel Ltd. - Segment Performance Review - FY2022 Q1
+
 Sales by Region
 
 Region    Revenue  YoY %  Share
 --------  -------  -----  -----
-Americas  365.2    4.6%   21.5%
-EMEA      316.2    3.0%   18.7%
-APAC      535.4    1.4%   31.6%
-Japan     478.7    9.8%   28.2%
+Americas  309.0    6.3%   18.2%
+EMEA      351.4    1.7%   20.7%
+APAC      547.6    8.4%   32.3%
+Japan     487.4    11.1%  28.7%
+VanArsdel Ltd. - Segment Performance Review - FY2022 Q1
+
 Revenue Mix by Segment
 
-Enterprise: 32.0% of segment revenue.
+Enterprise: 26.1% of segment revenue.
 
-Mid-Market: 24.1% of segment revenue.
+Mid-Market: 26.0% of segment revenue.
 
-Public Sector: 18.9% of segment revenue.
+Public Sector: 18.1% of segment revenue.
 
-Partner: 24.9% of segment revenue.
+Partner: 29.8% of segment revenue.
+VanArsdel Ltd. - Segment Performance Review - FY2022 Q1
+
 Product Line Performance
 
 Product        Units  Revenue  GM%  
 -------------  -----  -------  -----
-Enterprise     8,383  590.8    44.0%
-Mid-Market     3,532  270.0    52.3%
-Public Sector  6,296  263.3    34.5%
-Partner        2,727  398.7    53.3%
+Enterprise     4,550  83.8     55.9%
+Mid-Market     8,992  454.7    36.0%
+Public Sector  4,838  48.6     60.3%
+Partner        1,701  52.8     61.3%
+VanArsdel Ltd. - Segment Performance Review - FY2022 Q1
+
 Operating Expense Detail
 
 Category             Amount  % Rev
@@ -164,36 +200,44 @@ Sales and Marketing  127.3   7.5%
 R and D              90.5    5.3% 
 G and A              117.3   6.9% 
 Total OpEx           335.1   19.8%
+VanArsdel Ltd. - Segment Performance Review - FY2022 Q1
+
 Balance Sheet Summary
 
 Line            USD mm 
 --------------  -------
-Cash            681.7  
-Receivables     833.1  
-Inventory       530.2  
-PP and E net    1,174.0
-Total Assets    3,787.0
-Long-term Debt  1,060.4
-Total Equity    1,590.6
+Cash            723.2  
+Receivables     884.0  
+Inventory       562.5  
+PP and E net    1,245.6
+Total Assets    4,018.0
+Long-term Debt  1,125.0
+Total Equity    1,687.5
+VanArsdel Ltd. - Segment Performance Review - FY2022 Q1
+
 Cash Flow Statement
 
 Activity              USD mm
 --------------------  ------
-Cash from Operations  376.3 
+Cash from Operations  407.1 
 Capital Expenditures  -82.5 
-Financing Cash Flow   -134.8
-Net Change in Cash    159.0 
+Financing Cash Flow   -79.4 
+Net Change in Cash    245.1 
 
 Capex for the period: 82.5 million.
+VanArsdel Ltd. - Segment Performance Review - FY2022 Q1
+
 Management Commentary and Risk Factors
 
-FX volatility may affect EMEA and Japan results. Top-10 customers represent 25.1% of TTM
-revenue. Sales added 13 quota-carrying reps in Q2.
+FX volatility may affect EMEA and Japan results. Top-10 customers represent 28.0% of TTM
+revenue. Sales added 74 quota-carrying reps in Q1.
 
-Pipeline coverage ratio: Q+1=1.3x, Q+2=1.3x, Q+3=3.2x, Q+4=3.1x.
+Pipeline coverage ratio: Q+1=3.5x, Q+2=3.0x, Q+3=2.4x, Q+4=3.2x.
+VanArsdel Ltd. - Segment Performance Review - FY2022 Q1
+
 Executive Summary
 
-Consolidated revenue was 1,695.4 million USD for Q2 FY2023. Gross margin reached 46.6% and net
+Consolidated revenue was 1,695.4 million USD for Q1 FY2022. Gross margin reached 46.6% and net
 income was 307.2 million. Headcount: 4,092 employees.
 
 Management noted stable enterprise renewals, disciplined operating expense, and continued
@@ -201,9 +245,11 @@ investment in document automation and on-premises AI infrastructure.
 
 Regional performance remained balanced across Americas, EMEA, APAC, and Japan with no single
 geography exceeding forty percent of consolidated revenue during the period.
+VanArsdel Ltd. - Segment Performance Review - FY2022 Q1
+
 Financial Highlights (USD millions)
 
-Line Item           Q2       Prior Year
+Line Item           Q1       Prior Year
 ------------------  -------  ----------
 Net Revenue         1,695.4  1,542.9   
 Cost of Revenue     906.1    842.6     
@@ -211,10 +257,12 @@ Gross Profit        789.4    702.5
 Operating Expenses  335.1    318.3     
 EBITDA              454.3    399.8     
 Net Income          307.2    264.2     
+VanArsdel Ltd. - Segment Performance Review - FY2022 Q1
+
 Quarterly Revenue Trend
 
-Q1-Q4 revenue indices (normalized): Q1=102, Q2=88, Q3=117, Q4=107. Peak quarter revenue
-estimate: 1,831.1 million.
+Q1-Q4 revenue indices (normalized): Q1=108, Q2=87, Q3=112, Q4=87. Peak quarter revenue estimate:
+1,831.1 million.
 
 Seasonal uplift in Q4 reflected enterprise renewal cycles and public-sector budget releases. Q1
 remained the softest quarter due to calendar-year procurement delays.

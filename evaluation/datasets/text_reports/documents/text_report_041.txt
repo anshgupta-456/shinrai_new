@@ -1,8 +1,10 @@
 Northwind Trading Co.
 Management Discussion & Analysis
-Fiscal Year 2022 - Q1
+Fiscal Year 2024 - Q3
 
 CONFIDENTIAL - INTERNAL DISTRIBUTION ONLY
+Northwind Trading Co. - Management Discussion & Analysis - FY2024 Q3
+
 Table of Contents
 
 1. Executive Summary
@@ -17,9 +19,11 @@ Table of Contents
 10. Customer and Pipeline Metrics
 11. Risk Factors
 12. Management Commentary
+Northwind Trading Co. - Management Discussion & Analysis - FY2024 Q3
+
 Executive Summary
 
-Consolidated revenue was 2,127.6 million USD for Q1 FY2022. Gross margin reached 42.1% and net
+Consolidated revenue was 2,127.6 million USD for Q3 FY2024. Gross margin reached 42.1% and net
 income was 310.4 million. Headcount: 4,816 employees.
 
 Management noted stable enterprise renewals, disciplined operating expense, and continued
@@ -27,9 +31,11 @@ investment in document automation and on-premises AI infrastructure.
 
 Regional performance remained balanced across Americas, EMEA, APAC, and Japan with no single
 geography exceeding forty percent of consolidated revenue during the period.
+Northwind Trading Co. - Management Discussion & Analysis - FY2024 Q3
+
 Financial Highlights (USD millions)
 
-Line Item           Q1       Prior Year
+Line Item           Q3       Prior Year
 ------------------  -------  ----------
 Net Revenue         2,127.6  1,936.1   
 Cost of Revenue     1,232.7  1,146.4   
@@ -37,6 +43,8 @@ Gross Profit        894.9    796.4
 Operating Expenses  485.5    461.3     
 EBITDA              409.3    360.2     
 Net Income          310.4    266.9     
+Northwind Trading Co. - Management Discussion & Analysis - FY2024 Q3
+
 Quarterly Revenue Trend
 
 Q1-Q4 revenue indices (normalized): Q1=119, Q2=107, Q3=99, Q4=85. Peak quarter revenue estimate:
@@ -44,6 +52,8 @@ Q1-Q4 revenue indices (normalized): Q1=119, Q2=107, Q3=99, Q4=85. Peak quarter r
 
 Seasonal uplift in Q4 reflected enterprise renewal cycles and public-sector budget releases. Q1
 remained the softest quarter due to calendar-year procurement delays.
+Northwind Trading Co. - Management Discussion & Analysis - FY2024 Q3
+
 Sales by Region
 
 Region    Revenue  YoY %  Share
@@ -52,6 +62,8 @@ Americas  533.3    8.3%   25.1%
 EMEA      576.6    -1.4%  27.1%
 APAC      351.0    11.3%  16.5%
 Japan     666.7    12.7%  31.3%
+Northwind Trading Co. - Management Discussion & Analysis - FY2024 Q3
+
 Revenue Mix by Segment
 
 Enterprise: 27.4% of segment revenue.
@@ -61,6 +73,8 @@ Mid-Market: 29.4% of segment revenue.
 Public Sector: 29.2% of segment revenue.
 
 Partner: 14.0% of segment revenue.
+Northwind Trading Co. - Management Discussion & Analysis - FY2024 Q3
+
 Product Line Performance
 
 Product        Units  Revenue  GM%  
@@ -69,6 +83,8 @@ Enterprise     6,778  460.1    50.2%
 Mid-Market     1,945  559.8    44.5%
 Public Sector  5,080  455.7    39.4%
 Partner        4,050  467.9    58.9%
+Northwind Trading Co. - Management Discussion & Analysis - FY2024 Q3
+
 Operating Expense Detail
 
 Category             Amount  % Rev
@@ -77,6 +93,8 @@ Sales and Marketing  184.5   8.7%
 R and D              131.1   6.2% 
 G and A              169.9   8.0% 
 Total OpEx           485.5   22.8%
+Northwind Trading Co. - Management Discussion & Analysis - FY2024 Q3
+
 Balance Sheet Summary
 
 Line            USD mm 
@@ -88,6 +106,8 @@ PP and E net    1,348.7
 Total Assets    4,350.6
 Long-term Debt  1,218.2
 Total Equity    1,827.3
+Northwind Trading Co. - Management Discussion & Analysis - FY2024 Q3
+
 Cash Flow Statement
 
 Activity              USD mm
@@ -98,15 +118,19 @@ Financing Cash Flow   -73.8
 Net Change in Cash    14.6  
 
 Capex for the period: 261.4 million.
+Northwind Trading Co. - Management Discussion & Analysis - FY2024 Q3
+
 Management Commentary and Risk Factors
 
 FX volatility may affect EMEA and Japan results. Top-10 customers represent 37.7% of TTM
-revenue. Sales added 22 quota-carrying reps in Q1.
+revenue. Sales added 22 quota-carrying reps in Q3.
 
 Pipeline coverage ratio: Q+1=3.4x, Q+2=2.0x, Q+3=1.4x, Q+4=1.9x.
+Northwind Trading Co. - Management Discussion & Analysis - FY2024 Q3
+
 Executive Summary
 
-Consolidated revenue was 2,127.6 million USD for Q1 FY2022. Gross margin reached 42.1% and net
+Consolidated revenue was 2,127.6 million USD for Q3 FY2024. Gross margin reached 42.1% and net
 income was 310.4 million. Headcount: 4,816 employees.
 
 Management noted stable enterprise renewals, disciplined operating expense, and continued
@@ -114,9 +138,11 @@ investment in document automation and on-premises AI infrastructure.
 
 Regional performance remained balanced across Americas, EMEA, APAC, and Japan with no single
 geography exceeding forty percent of consolidated revenue during the period.
+Northwind Trading Co. - Management Discussion & Analysis - FY2024 Q3
+
 Financial Highlights (USD millions)
 
-Line Item           Q1       Prior Year
+Line Item           Q3       Prior Year
 ------------------  -------  ----------
 Net Revenue         2,127.6  1,936.1   
 Cost of Revenue     1,232.7  1,146.4   
@@ -124,38 +150,48 @@ Gross Profit        894.9    796.4
 Operating Expenses  485.5    461.3     
 EBITDA              409.3    360.2     
 Net Income          310.4    266.9     
+Northwind Trading Co. - Management Discussion & Analysis - FY2024 Q3
+
 Quarterly Revenue Trend
 
-Q1-Q4 revenue indices (normalized): Q1=96, Q2=117, Q3=91, Q4=103. Peak quarter revenue estimate:
+Q1-Q4 revenue indices (normalized): Q1=119, Q2=107, Q3=99, Q4=85. Peak quarter revenue estimate:
 2,297.8 million.
 
 Seasonal uplift in Q4 reflected enterprise renewal cycles and public-sector budget releases. Q1
 remained the softest quarter due to calendar-year procurement delays.
+Northwind Trading Co. - Management Discussion & Analysis - FY2024 Q3
+
 Sales by Region
 
 Region    Revenue  YoY %  Share
 --------  -------  -----  -----
-Americas  410.5    1.0%   19.3%
-EMEA      642.9    1.7%   30.2%
-APAC      557.2    10.4%  26.2%
-Japan     517.0    11.9%  24.3%
+Americas  533.3    8.3%   25.1%
+EMEA      576.6    -1.4%  27.1%
+APAC      351.0    11.3%  16.5%
+Japan     666.7    12.7%  31.3%
+Northwind Trading Co. - Management Discussion & Analysis - FY2024 Q3
+
 Revenue Mix by Segment
 
-Enterprise: 22.7% of segment revenue.
+Enterprise: 27.4% of segment revenue.
 
-Mid-Market: 31.8% of segment revenue.
+Mid-Market: 29.4% of segment revenue.
 
-Public Sector: 24.5% of segment revenue.
+Public Sector: 29.2% of segment revenue.
 
-Partner: 21.1% of segment revenue.
+Partner: 14.0% of segment revenue.
+Northwind Trading Co. - Management Discussion & Analysis - FY2024 Q3
+
 Product Line Performance
 
 Product        Units  Revenue  GM%  
 -------------  -----  -------  -----
-Enterprise     8,830  343.3    33.0%
-Mid-Market     5,190  364.2    61.3%
-Public Sector  9,032  92.3     56.1%
-Partner        3,895  587.9    47.1%
+Enterprise     6,778  460.1    50.2%
+Mid-Market     1,945  559.8    44.5%
+Public Sector  5,080  455.7    39.4%
+Partner        4,050  467.9    58.9%
+Northwind Trading Co. - Management Discussion & Analysis - FY2024 Q3
+
 Operating Expense Detail
 
 Category             Amount  % Rev
@@ -164,36 +200,44 @@ Sales and Marketing  184.5   8.7%
 R and D              131.1   6.2% 
 G and A              169.9   8.0% 
 Total OpEx           485.5   22.8%
+Northwind Trading Co. - Management Discussion & Analysis - FY2024 Q3
+
 Balance Sheet Summary
 
 Line            USD mm 
 --------------  -------
-Cash            710.9  
-Receivables     868.8  
-Inventory       552.9  
-PP and E net    1,224.2
-Total Assets    3,949.2
-Long-term Debt  1,105.8
-Total Equity    1,658.7
+Cash            783.1  
+Receivables     957.1  
+Inventory       609.1  
+PP and E net    1,348.7
+Total Assets    4,350.6
+Long-term Debt  1,218.2
+Total Equity    1,827.3
+Northwind Trading Co. - Management Discussion & Analysis - FY2024 Q3
+
 Cash Flow Statement
 
 Activity              USD mm
 --------------------  ------
-Cash from Operations  363.0 
+Cash from Operations  349.8 
 Capital Expenditures  -261.4
-Financing Cash Flow   -123.0
-Net Change in Cash    -21.3 
+Financing Cash Flow   -73.8 
+Net Change in Cash    14.6  
 
 Capex for the period: 261.4 million.
+Northwind Trading Co. - Management Discussion & Analysis - FY2024 Q3
+
 Management Commentary and Risk Factors
 
-FX volatility may affect EMEA and Japan results. Top-10 customers represent 36.7% of TTM
-revenue. Sales added 37 quota-carrying reps in Q1.
+FX volatility may affect EMEA and Japan results. Top-10 customers represent 37.7% of TTM
+revenue. Sales added 22 quota-carrying reps in Q3.
 
-Pipeline coverage ratio: Q+1=2.5x, Q+2=1.5x, Q+3=2.6x, Q+4=1.9x.
+Pipeline coverage ratio: Q+1=3.4x, Q+2=2.0x, Q+3=1.4x, Q+4=1.9x.
+Northwind Trading Co. - Management Discussion & Analysis - FY2024 Q3
+
 Executive Summary
 
-Consolidated revenue was 2,127.6 million USD for Q1 FY2022. Gross margin reached 42.1% and net
+Consolidated revenue was 2,127.6 million USD for Q3 FY2024. Gross margin reached 42.1% and net
 income was 310.4 million. Headcount: 4,816 employees.
 
 Management noted stable enterprise renewals, disciplined operating expense, and continued
@@ -201,9 +245,11 @@ investment in document automation and on-premises AI infrastructure.
 
 Regional performance remained balanced across Americas, EMEA, APAC, and Japan with no single
 geography exceeding forty percent of consolidated revenue during the period.
+Northwind Trading Co. - Management Discussion & Analysis - FY2024 Q3
+
 Financial Highlights (USD millions)
 
-Line Item           Q1       Prior Year
+Line Item           Q3       Prior Year
 ------------------  -------  ----------
 Net Revenue         2,127.6  1,936.1   
 Cost of Revenue     1,232.7  1,146.4   
@@ -211,10 +257,12 @@ Gross Profit        894.9    796.4
 Operating Expenses  485.5    461.3     
 EBITDA              409.3    360.2     
 Net Income          310.4    266.9     
+Northwind Trading Co. - Management Discussion & Analysis - FY2024 Q3
+
 Quarterly Revenue Trend
 
-Q1-Q4 revenue indices (normalized): Q1=109, Q2=107, Q3=90, Q4=109. Peak quarter revenue
-estimate: 2,297.8 million.
+Q1-Q4 revenue indices (normalized): Q1=119, Q2=107, Q3=99, Q4=85. Peak quarter revenue estimate:
+2,297.8 million.
 
 Seasonal uplift in Q4 reflected enterprise renewal cycles and public-sector budget releases. Q1
 remained the softest quarter due to calendar-year procurement delays.

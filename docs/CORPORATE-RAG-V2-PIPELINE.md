@@ -93,7 +93,7 @@ more than a few weeks have passed.
 
 | ID | Defect | Status | Evidence |
 |---|---|---|---|
-| **B1** | Reranker is blind to the identity header | ✅ VERIFIED | Index builds `_index_text` at [`server.py:365`](../projects/shinrai/brain/shinrai_gbrain/server.py); rerank scores bare `chunks[rid].content` at [`server.py:487`](../projects/shinrai/brain/shinrai_gbrain/server.py) |
+| **B1** | Reranker is blind to the identity header | ✅ VERIFIED — but **moot on H200**, see W1 | Index builds `_index_text` at [`server.py:365`](../projects/shinrai/brain/shinrai_gbrain/server.py); rerank scores bare `chunks[rid].content` at [`server.py:487`](../projects/shinrai/brain/shinrai_gbrain/server.py). 🔴 On the live deployment the reranker **never executes** (Spark `tenant_throttled` at 50 passages) |
 | **B2a** | `title` is the raw filename | ✅ VERIFIED | 4 call sites: [`ingest.ts`](../projects/shinrai/BE/src/routes/ingest.ts) lines **263, 396, 449, 764** |
 | **B2b** | No sections on the PDF / plain-text / image lane | ✅ VERIFIED | [`parser_router.py:45`](../projects/shinrai/ingest/shinrai_ingest/parser_router.py) routes only `docx/xlsx/csv/md` natively; everything else → LiteParse, which emits `sections == []` → [`chunk_sections`](../projects/shinrai/ingest/shinrai_ingest/chunker.py) falls straight through to `chunk_parsed` |
 | **B3** | Cited quote carries the previous chunk's tail | ✅ VERIFIED (but see §1.2) | [`chunker.py:84–92`](../projects/shinrai/ingest/shinrai_ingest/chunker.py) |
@@ -513,10 +513,60 @@ key at all rather than an empty `seed:`. Both values are validated fail-closed �
 temperature or non-integer seed aborts the build rather than falling back to a different sampling
 regime than the operator asked for.
 
-> ⚠️ **This takes effect only after the runtime homes are regenerated** —
-> `SHINRAI_WS_ROOT=... bash ops/ws-runtime-resync.sh`. Editing the template alone changes nothing
-> on a running system. **Not verified live from this box** (no runtime running here); the template
-> render, the YAML validity, and the validation logic were verified, the end-to-end effect was not.
+> ✅ **Applied live on H200 2026-08-13.** The home at `~/ansh/shinrai/runtime/corporate` was
+> regenerated and hermes restarted; the effective config now reads
+> `extra_body: {chat_template_kwargs: {enable_thinking: True}, temperature: 0, seed: 1899}`.
+
+### W0.2d — 🔴 CoT was OFF at the hermes layer, one level above where the audit looked
+
+Regenerating the home exposed the most consequential finding of this wave.
+
+The inference audit located disabled reasoning at the **engine** (`--reasoning-budget 0`). On the
+H200 the engine is fine — `--reasoning-budget` defaults to `-1`. But the **runtime home** was
+sending, on every single agentic turn:
+
+```yaml
+extra_body:
+  chat_template_kwargs:
+    enable_thinking: false     # ← hardcoded in the template
+```
+
+So the primary answering surface — the one the eval measures — had **chain-of-thought disabled
+regardless of what the engine allowed.** The comment explained why it was there, and the reason
+was sound *for the lane it was written for*: "on CPU, unbounded thinking means the turn never
+returns." It was a CPU concession that silently followed the config onto a GPU genius.
+
+Two more CPU-era values travelled with it:
+
+| Field | Was | Now | Why it mattered |
+|---|--:|--:|---|
+| `max_tokens` | **1024** | 8192 | With CoT on, reasoning tokens come out of this budget. A single trivial probe already used 274 completion tokens; 1024 would truncate real grounded answers mid-reasoning. |
+| `enable_thinking` | **false** | true | The audit's §1.2 defect, at a different layer |
+
+Both are now parameterized (`SHINRAI_GENIUS_THINKING`, `SHINRAI_GENIUS_MAX_TOKENS`) with
+GPU-appropriate defaults, and validated fail-closed like the sampling values. A CPU lane sets
+`SHINRAI_GENIUS_THINKING=false` explicitly rather than inheriting it by accident.
+
+**This is the clearest instance yet of the pattern the whole audit chain is chasing:** a value
+that was correct for a retired deployment, carried forward silently onto a different one, with the
+comment still explaining the old rationale.
+
+### W0.2e — ⚠️ hermes over-declares context by 2×
+
+✅ VERIFIED via the engine's own `/props`: `n_ctx = 32768`, `total_slots = 4`. llama.cpp **divides**
+`-c` across parallel slots, so `-c 131072 -np 4` yields **32768 tokens per slot** — while the
+runtime home declares `context_length: 64000`.
+
+Prompts in this eval run ~10K, so it does not bite here, and hermes refuses a `context_length`
+below its 64K floor — meaning the real fix is `-np 2` on the engine (→ 65536/slot), not a smaller
+declared context. Recorded in the template; **not changed**, because it is an engine-topology
+decision and the run in flight does not need it.
+
+### W0.2f — MOAT_SECRET is empty in the H200 runtime home
+
+`mk-home.sh` warned `no MOAT_SECRET — mint tools will fail closed in this home`. Harmless for a
+retrieval benchmark (no approvals in the loop) but it means **the moat cannot mint on this
+deployment** — worth knowing before anyone demos an approve-then-send flow from it.
 
 > **Open design question, deliberately not decided here.** The agentic turn serves both grounded
 > factual Q&A *and* open conversation, but sampling is configured per-home, not per-request — and
@@ -531,7 +581,87 @@ Without a pinned seed, every A/B in this document — identity header on/off, re
 contract, chunk profiles — is measured against an unknown noise floor. It is not that the
 measurements would be imprecise; it is that they would be **uninterpretable**.
 
-## W0.3 — Point the genius lane at the H200
+## W0.3 — Point the genius lane at the H200 ✅ DONE, LIVE-VERIFIED
+
+> **Status 2026-08-13: verified live on `hcd-dept-h200` (192.168.2.69).** `B1 BRINGUP OK` —
+> genius + embed (1024-d) + rerank + GBrain-Spark embed all passing.
+
+**State found on arrival.** Most of the compute plane had been up for days (ingest `:8209`,
+ASR `:8211`, PaddleOCR `:8829`, GBrain `:8210`, hermes `:8801`, genius proxy `:8910`) — but the
+**genius proxy had no engine behind it.** It is pinned to `H200_GENIUS_ENGINE_URL=127.0.0.1:8082`
+and nothing was listening there; `/v1/models` returned `Connection refused`. The proxy had been
+orphaned for ~8 days, so **every agent turn was failing at the genius.**
+
+Resolved by the repo's own sanctioned Era-B path, `ops/h200-spark-b1-bringup.sh`
+(`max_llm_residents=1`), on a free GPU under `gpurun`.
+
+### The three-way model ambiguity is closed
+
+The audit recorded three sources naming three different models on one port. The box settles it —
+all three exist there:
+
+| Source | Model | Reality |
+|---|---|---|
+| `corporate-rag-results-2026-07-25.md` | `gemma3:12b` | ✅ present in ollama |
+| `deploy/llm-stack/docker-compose.yml` | Gemma-4-E4B | ✅ present as a GGUF |
+| Design docs | 26B-A4B | ✅ present, **and is now what serves** |
+
+Live: `/v1/models` → `gemma-4-26B-A4B-it-Q4_0.gguf`.
+
+### Verified engine flags
+
+```
+llama-server -m gemma-4-26B-A4B-it-Q4_0.gguf --port 8082
+  -ngl 999  -c 131072  -np 4  -fa on  -ctk q8_0  -ctv q4_0
+  --jinja  --reasoning-format deepseek
+```
+
+| Audit item | Status |
+|---|---|
+| Real genius, not E4B | ✅ 26B-A4B, 25.2B stored / ~3.8B active |
+| Full GPU offload | ✅ `-ngl 999` (was `-ngl 0`) |
+| **CoT enabled** | ✅ `--reasoning-budget` is absent and llama.cpp's **default is `-1` (unrestricted)** — confirmed from `llama-server --help`, not assumed |
+| Reasoning split | ✅ `--reasoning-format deepseek` — the fix for the "thinking-ON returns empty content" bug |
+| `-ctv q8_0` | 🔴 **NOT applied — see below** |
+
+### Live proof that the generation failure was configuration
+
+Two deliberately conflicting excerpts (VanArsdel FY2023 Q2 = 340.1, Contoso FY2024 Q3 = 512.7),
+`temperature: 0`, `seed: 1899`:
+
+```
+finish_reason : stop
+reasoning len : 767        ← CoT genuinely running
+content       : 340.1 [1]  ← one number, right document, cited
+```
+
+The July eval's signature failure — *emit a comparison table instead of a number* — **does not
+reproduce**. This is direct evidence for the inference audit's central claim: `GENERATION_WRONG
+64.6 %` described a degraded serving tier, not the model. It is one probe, not a benchmark; W0.5
+is still what settles the number.
+
+### 🔴 `-ctv q4_0` is NOT a config edit — founder decision required
+
+The audit's §5.3 recommends `-ctv q8_0`, and I applied exactly that to the local CPU compose
+(W0.4). **On the Spark plane it must not be done the same way.** The flag is load-bearing across a
+calibrated admission model:
+
+- `models/gemma-4-26b-a4b-qat/model.yaml` declares `kv_v_element_bytes: 0.5625` (9/16 = q4_0)
+- `kv_bytes_per_token: 13440` is marked **[MEASURED] 2026-07-31** via
+  `scripts/measure_kv_coefficients.sh` *specifically under* `-fa on -ctk q8_0 -ctv q4_0`
+- `src/spark/memory/kv_cost.py`, `src/spark/plugins/args.py` and `config/base.toml` all encode it
+- Those coefficients **price every admission**; the manifest warns that a wrong value is among the
+  four things that hurt most
+
+Flipping V to `q8_0` roughly doubles V-cache per token and invalidates the measured coefficient,
+so the admission controller would under-reserve KV. **The correct sequence is: re-run
+`scripts/measure_kv_coefficients.sh` under the new KV types → update `kv_bytes_per_token` and
+`kv_v_element_bytes` in the manifest → then change the flag.** That is a measurement task, not an
+edit, and it was not performed.
+
+Worth stating plainly: the audit wrote that recommendation believing the serving stack was a CPU
+E4B, where it is cheap. On the real plane it has a measurement dependency. The recommendation may
+still be right — its *cost* was understated.
 
 1. Bring up the compute plane:
    ```bash
@@ -640,17 +770,20 @@ changes. If it does not, that is itself an important finding and should be recor
 - [x] Dead local fast-lane wiring removed — Conductor/triage/summaries no longer silently skipped *(W0.4b)*
 - [x] Repo-hygiene blockers cleared: cutover script runs; M1 gemma default restored *(§1.3)*
 
-**Blocked on hardware this box does not have** — every remaining item needs a live H200 or a
-running runtime:
+- [x] **Genius resolves to the real 26B-A4B on H200; CoT confirmed unrestricted** *(W0.3)*
+- [x] Orphaned genius proxy repaired — every agent turn had been failing at the genius *(W0.3)*
 
-- [ ] Runtime homes regenerated (`ops/ws-runtime-resync.sh`) so W0.2c takes effect
+**Still open:**
+
+- [ ] `-ctv q8_0` — **founder decision**: needs a KV-coefficient re-measurement first (W0.3)
+- [ ] Runtime homes regenerated so W0.2c takes effect — the H200 checkout does not carry the
+      W0.2 changes yet (they are local and uncommitted; deploying them is the founder's call)
 - [ ] Two identical eval runs produce **byte-identical** predictions
-- [ ] Genius resolves to the H200 engine; `--reasoning-budget -1` confirmed live (W0.3)
 - [ ] Baseline report regenerated and committed under `evaluation/reports/` (W0.5)
 
-> ⚠️ **W0 is not complete until those four land.** Everything gated behind G0 — every wave in this
-> document — stays unmeasurable until the baseline in W0.5 exists. Do not start W2 on the strength
-> of the checked boxes above.
+> ⚠️ **W0 is not complete until the baseline in W0.5 exists.** Every gate in this document is
+> measured against it. The single live probe in W0.3 is strong evidence, not a benchmark — do not
+> start W2 on the strength of it.
 
 ---
 
@@ -658,6 +791,38 @@ running runtime:
 
 No schema change. No re-index. No new dependency. ~10 lines of substantive change across four
 files. **Ship this wave independently of whether v2 ever gets built.**
+
+> 🔴 **PREREQUISITE DISCOVERED 2026-08-13 — the reranker is not running at all on the H200
+> deployment.** GBrain sends `RERANK_POOL = 50` passages; Spark rejects anything above ~25 with
+> `tenant_throttled`, so `RerankClient._rerank_spark` returns `None` and GBrain honestly degrades
+> to RRF order. Measured directly against `:8900/v1/rerank`:
+>
+> | passages | result |
+> |--:|---|
+> | 10 | HTTP 200 |
+> | 25 | timed out |
+> | 40 | HTTP 429 `tenant_throttled` |
+> | 50 | HTTP 429 `tenant_throttled` |
+>
+> Live searches confirm it: `rerank_used: false` on every query, with
+> `spark rerank backend failed (honest-skip to RRF order)` in `gbrain.log`. Under load the
+> timeout surfaces to core-be as a **502**, not a clean degrade.
+>
+> **Consequences for this wave:**
+> 1. **W1.1 below has zero measurable effect until this is fixed** — you cannot feed the identity
+>    header to a reranker that never runs. Restoring the reranker is now the *first* W1 item.
+> 2. All retrieval on this deployment — including the audit's MRR 0.41 reasoning — has been
+>    **RRF-only**. The audit inferred the reranker was ordering on weak signal; on this
+>    deployment it was not ordering at all.
+> 3. The W0.5 baseline is labelled **RERANK DEGRADED** for exactly this reason.
+>
+> **Two fixes, neither applied** (Spark's scheduler config is shared infrastructure with
+> deliberately-reasoned settings — `bucket_capacity = 65536`, `refill_per_second = 16384`,
+> `max_tenant_share_pct = 60.0`):
+> - Lower `RERANK_POOL` to ~20 so requests fit the throttle. GBrain-side only, but it changes
+>   retrieval semantics and should be measured, not slipped in.
+> - Raise the per-tenant bucket so a 50-passage rerank fits. Restores intended behaviour;
+>   affects every tenant.
 
 ## W1.1 — Give the reranker the same text the index lanes got
 

@@ -1,8 +1,10 @@
 Humongous Insurance
 Quarterly Sales Report
-Fiscal Year 2022 - Q1
+Fiscal Year 2026 - Q1
 
 CONFIDENTIAL - INTERNAL DISTRIBUTION ONLY
+Humongous Insurance - Quarterly Sales Report - FY2026 Q1
+
 Table of Contents
 
 1. Executive Summary
@@ -17,9 +19,11 @@ Table of Contents
 10. Customer and Pipeline Metrics
 11. Risk Factors
 12. Management Commentary
+Humongous Insurance - Quarterly Sales Report - FY2026 Q1
+
 Executive Summary
 
-Consolidated revenue was 1,048.5 million USD for Q1 FY2022. Gross margin reached 47.9% and net
+Consolidated revenue was 1,048.5 million USD for Q1 FY2026. Gross margin reached 47.9% and net
 income was 221.8 million. Headcount: 3,773 employees.
 
 Management noted stable enterprise renewals, disciplined operating expense, and continued
@@ -27,6 +31,8 @@ investment in document automation and on-premises AI infrastructure.
 
 Regional performance remained balanced across Americas, EMEA, APAC, and Japan with no single
 geography exceeding forty percent of consolidated revenue during the period.
+Humongous Insurance - Quarterly Sales Report - FY2026 Q1
+
 Financial Highlights (USD millions)
 
 Line Item           Q1       Prior Year
@@ -37,6 +43,8 @@ Gross Profit        502.7    447.4
 Operating Expenses  200.7    190.7     
 EBITDA              302.0    265.7     
 Net Income          221.8    190.8     
+Humongous Insurance - Quarterly Sales Report - FY2026 Q1
+
 Quarterly Revenue Trend
 
 Q1-Q4 revenue indices (normalized): Q1=110, Q2=120, Q3=91, Q4=86. Peak quarter revenue estimate:
@@ -44,6 +52,8 @@ Q1-Q4 revenue indices (normalized): Q1=110, Q2=120, Q3=91, Q4=86. Peak quarter r
 
 Seasonal uplift in Q4 reflected enterprise renewal cycles and public-sector budget releases. Q1
 remained the softest quarter due to calendar-year procurement delays.
+Humongous Insurance - Quarterly Sales Report - FY2026 Q1
+
 Sales by Region
 
 Region    Revenue  YoY %  Share
@@ -52,6 +62,8 @@ Americas  278.2    12.2%  26.5%
 EMEA      229.1    8.8%   21.8%
 APAC      313.9    8.3%   29.9%
 Japan     227.3    -1.1%  21.7%
+Humongous Insurance - Quarterly Sales Report - FY2026 Q1
+
 Revenue Mix by Segment
 
 Enterprise: 21.3% of segment revenue.
@@ -61,6 +73,8 @@ Mid-Market: 19.7% of segment revenue.
 Public Sector: 20.2% of segment revenue.
 
 Partner: 38.8% of segment revenue.
+Humongous Insurance - Quarterly Sales Report - FY2026 Q1
+
 Product Line Performance
 
 Product        Units  Revenue  GM%  
@@ -69,6 +83,8 @@ Enterprise     3,060  239.8    45.7%
 Mid-Market     4,225  214.4    61.0%
 Public Sector  4,840  189.7    42.8%
 Partner        6,597  206.8    58.1%
+Humongous Insurance - Quarterly Sales Report - FY2026 Q1
+
 Operating Expense Detail
 
 Category             Amount  % Rev
@@ -77,6 +93,8 @@ Sales and Marketing  76.3    7.3%
 R and D              54.2    5.2% 
 G and A              70.3    6.7% 
 Total OpEx           200.7   19.1%
+Humongous Insurance - Quarterly Sales Report - FY2026 Q1
+
 Balance Sheet Summary
 
 Line            USD mm 
@@ -88,6 +106,8 @@ PP and E net    806.4
 Total Assets    2,601.1
 Long-term Debt  728.3  
 Total Equity    1,092.5
+Humongous Insurance - Quarterly Sales Report - FY2026 Q1
+
 Cash Flow Statement
 
 Activity              USD mm
@@ -98,15 +118,19 @@ Financing Cash Flow   -107.6
 Net Change in Cash    31.7  
 
 Capex for the period: 127.7 million.
+Humongous Insurance - Quarterly Sales Report - FY2026 Q1
+
 Management Commentary and Risk Factors
 
 FX volatility may affect EMEA and Japan results. Top-10 customers represent 25.2% of TTM
 revenue. Sales added 33 quota-carrying reps in Q1.
 
 Pipeline coverage ratio: Q+1=3.2x, Q+2=1.3x, Q+3=3.4x, Q+4=1.4x.
+Humongous Insurance - Quarterly Sales Report - FY2026 Q1
+
 Executive Summary
 
-Consolidated revenue was 1,048.5 million USD for Q1 FY2022. Gross margin reached 47.9% and net
+Consolidated revenue was 1,048.5 million USD for Q1 FY2026. Gross margin reached 47.9% and net
 income was 221.8 million. Headcount: 3,773 employees.
 
 Management noted stable enterprise renewals, disciplined operating expense, and continued
@@ -114,6 +138,8 @@ investment in document automation and on-premises AI infrastructure.
 
 Regional performance remained balanced across Americas, EMEA, APAC, and Japan with no single
 geography exceeding forty percent of consolidated revenue during the period.
+Humongous Insurance - Quarterly Sales Report - FY2026 Q1
+
 Financial Highlights (USD millions)
 
 Line Item           Q1       Prior Year
@@ -124,38 +150,48 @@ Gross Profit        502.7    447.4
 Operating Expenses  200.7    190.7     
 EBITDA              302.0    265.7     
 Net Income          221.8    190.8     
+Humongous Insurance - Quarterly Sales Report - FY2026 Q1
+
 Quarterly Revenue Trend
 
-Q1-Q4 revenue indices (normalized): Q1=120, Q2=89, Q3=118, Q4=88. Peak quarter revenue estimate:
+Q1-Q4 revenue indices (normalized): Q1=110, Q2=120, Q3=91, Q4=86. Peak quarter revenue estimate:
 1,132.3 million.
 
 Seasonal uplift in Q4 reflected enterprise renewal cycles and public-sector budget releases. Q1
 remained the softest quarter due to calendar-year procurement delays.
+Humongous Insurance - Quarterly Sales Report - FY2026 Q1
+
 Sales by Region
 
 Region    Revenue  YoY %  Share
 --------  -------  -----  -----
-Americas  219.1    3.0%   20.9%
-EMEA      230.3    13.9%  22.0%
-APAC      323.4    8.3%   30.8%
-Japan     275.7    9.9%   26.3%
+Americas  278.2    12.2%  26.5%
+EMEA      229.1    8.8%   21.8%
+APAC      313.9    8.3%   29.9%
+Japan     227.3    -1.1%  21.7%
+Humongous Insurance - Quarterly Sales Report - FY2026 Q1
+
 Revenue Mix by Segment
 
-Enterprise: 24.6% of segment revenue.
+Enterprise: 21.3% of segment revenue.
 
-Mid-Market: 25.7% of segment revenue.
+Mid-Market: 19.7% of segment revenue.
 
-Public Sector: 24.0% of segment revenue.
+Public Sector: 20.2% of segment revenue.
 
-Partner: 25.7% of segment revenue.
+Partner: 38.8% of segment revenue.
+Humongous Insurance - Quarterly Sales Report - FY2026 Q1
+
 Product Line Performance
 
 Product        Units  Revenue  GM%  
 -------------  -----  -------  -----
-Enterprise     4,180  74.6     57.3%
-Mid-Market     9,580  157.2    49.5%
-Public Sector  6,935  317.0    51.6%
-Partner        5,785  315.4    31.7%
+Enterprise     3,060  239.8    45.7%
+Mid-Market     4,225  214.4    61.0%
+Public Sector  4,840  189.7    42.8%
+Partner        6,597  206.8    58.1%
+Humongous Insurance - Quarterly Sales Report - FY2026 Q1
+
 Operating Expense Detail
 
 Category             Amount  % Rev
@@ -164,36 +200,44 @@ Sales and Marketing  76.3    7.3%
 R and D              54.2    5.2% 
 G and A              70.3    6.7% 
 Total OpEx           200.7   19.1%
+Humongous Insurance - Quarterly Sales Report - FY2026 Q1
+
 Balance Sheet Summary
 
 Line            USD mm 
 --------------  -------
-Cash            408.9  
-Receivables     499.8  
-Inventory       318.1  
-PP and E net    704.3  
-Total Assets    2,271.9
-Long-term Debt  636.1  
-Total Equity    954.2  
+Cash            468.2  
+Receivables     572.2  
+Inventory       364.2  
+PP and E net    806.4  
+Total Assets    2,601.1
+Long-term Debt  728.3  
+Total Equity    1,092.5
+Humongous Insurance - Quarterly Sales Report - FY2026 Q1
+
 Cash Flow Statement
 
 Activity              USD mm
 --------------------  ------
-Cash from Operations  309.5 
+Cash from Operations  266.9 
 Capital Expenditures  -127.7
-Financing Cash Flow   -97.5 
-Net Change in Cash    84.3  
+Financing Cash Flow   -107.6
+Net Change in Cash    31.7  
 
 Capex for the period: 127.7 million.
+Humongous Insurance - Quarterly Sales Report - FY2026 Q1
+
 Management Commentary and Risk Factors
 
-FX volatility may affect EMEA and Japan results. Top-10 customers represent 24.2% of TTM
-revenue. Sales added 64 quota-carrying reps in Q1.
+FX volatility may affect EMEA and Japan results. Top-10 customers represent 25.2% of TTM
+revenue. Sales added 33 quota-carrying reps in Q1.
 
-Pipeline coverage ratio: Q+1=1.2x, Q+2=3.0x, Q+3=2.1x, Q+4=1.8x.
+Pipeline coverage ratio: Q+1=3.2x, Q+2=1.3x, Q+3=3.4x, Q+4=1.4x.
+Humongous Insurance - Quarterly Sales Report - FY2026 Q1
+
 Executive Summary
 
-Consolidated revenue was 1,048.5 million USD for Q1 FY2022. Gross margin reached 47.9% and net
+Consolidated revenue was 1,048.5 million USD for Q1 FY2026. Gross margin reached 47.9% and net
 income was 221.8 million. Headcount: 3,773 employees.
 
 Management noted stable enterprise renewals, disciplined operating expense, and continued
@@ -201,6 +245,8 @@ investment in document automation and on-premises AI infrastructure.
 
 Regional performance remained balanced across Americas, EMEA, APAC, and Japan with no single
 geography exceeding forty percent of consolidated revenue during the period.
+Humongous Insurance - Quarterly Sales Report - FY2026 Q1
+
 Financial Highlights (USD millions)
 
 Line Item           Q1       Prior Year
@@ -211,9 +257,11 @@ Gross Profit        502.7    447.4
 Operating Expenses  200.7    190.7     
 EBITDA              302.0    265.7     
 Net Income          221.8    190.8     
+Humongous Insurance - Quarterly Sales Report - FY2026 Q1
+
 Quarterly Revenue Trend
 
-Q1-Q4 revenue indices (normalized): Q1=98, Q2=98, Q3=85, Q4=118. Peak quarter revenue estimate:
+Q1-Q4 revenue indices (normalized): Q1=110, Q2=120, Q3=91, Q4=86. Peak quarter revenue estimate:
 1,132.3 million.
 
 Seasonal uplift in Q4 reflected enterprise renewal cycles and public-sector budget releases. Q1
