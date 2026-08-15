@@ -1,8 +1,10 @@
 Contoso Manufacturing Ltd.
 Segment Performance Review
-Fiscal Year 2023 - Q2
+Fiscal Year 2024 - Q3
 
 CONFIDENTIAL - INTERNAL DISTRIBUTION ONLY
+Contoso Manufacturing Ltd. - Segment Performance Review - FY2024 Q3
+
 Table of Contents
 
 1. Executive Summary
@@ -17,9 +19,11 @@ Table of Contents
 10. Customer and Pipeline Metrics
 11. Risk Factors
 12. Management Commentary
+Contoso Manufacturing Ltd. - Segment Performance Review - FY2024 Q3
+
 Executive Summary
 
-Consolidated revenue was 1,078.6 million USD for Q2 FY2023. Gross margin reached 44.9% and net
+Consolidated revenue was 1,078.6 million USD for Q3 FY2024. Gross margin reached 44.9% and net
 income was 196.2 million. Headcount: 2,994 employees.
 
 Management noted stable enterprise renewals, disciplined operating expense, and continued
@@ -27,9 +31,11 @@ investment in document automation and on-premises AI infrastructure.
 
 Regional performance remained balanced across Americas, EMEA, APAC, and Japan with no single
 geography exceeding forty percent of consolidated revenue during the period.
+Contoso Manufacturing Ltd. - Segment Performance Review - FY2024 Q3
+
 Financial Highlights (USD millions)
 
-Line Item           Q2       Prior Year
+Line Item           Q3       Prior Year
 ------------------  -------  ----------
 Net Revenue         1,078.6  981.5     
 Cost of Revenue     594.7    553.0     
@@ -37,6 +43,8 @@ Gross Profit        484.0    430.7
 Operating Expenses  224.5    213.3     
 EBITDA              259.4    228.3     
 Net Income          196.2    168.7     
+Contoso Manufacturing Ltd. - Segment Performance Review - FY2024 Q3
+
 Quarterly Revenue Trend
 
 Q1-Q4 revenue indices (normalized): Q1=106, Q2=113, Q3=106, Q4=97. Peak quarter revenue
@@ -44,6 +52,8 @@ estimate: 1,164.9 million.
 
 Seasonal uplift in Q4 reflected enterprise renewal cycles and public-sector budget releases. Q1
 remained the softest quarter due to calendar-year procurement delays.
+Contoso Manufacturing Ltd. - Segment Performance Review - FY2024 Q3
+
 Sales by Region
 
 Region    Revenue  YoY %  Share
@@ -52,6 +62,8 @@ Americas  323.1    1.8%   30.0%
 EMEA      285.2    11.6%  26.4%
 APAC      230.8    10.4%  21.4%
 Japan     239.5    3.3%   22.2%
+Contoso Manufacturing Ltd. - Segment Performance Review - FY2024 Q3
+
 Revenue Mix by Segment
 
 Enterprise: 29.7% of segment revenue.
@@ -61,6 +73,8 @@ Mid-Market: 20.2% of segment revenue.
 Public Sector: 32.6% of segment revenue.
 
 Partner: 17.5% of segment revenue.
+Contoso Manufacturing Ltd. - Segment Performance Review - FY2024 Q3
+
 Product Line Performance
 
 Product        Units  Revenue  GM%  
@@ -69,6 +83,8 @@ Enterprise     4,275  323.4    33.8%
 Mid-Market     2,336  376.9    42.4%
 Public Sector  1,416  282.2    31.6%
 Partner        8,658  186.8    59.0%
+Contoso Manufacturing Ltd. - Segment Performance Review - FY2024 Q3
+
 Operating Expense Detail
 
 Category             Amount  % Rev
@@ -77,6 +93,8 @@ Sales and Marketing  85.3    7.9%
 R and D              60.6    5.6% 
 G and A              78.6    7.3% 
 Total OpEx           224.5   20.8%
+Contoso Manufacturing Ltd. - Segment Performance Review - FY2024 Q3
+
 Balance Sheet Summary
 
 Line            USD mm 
@@ -88,6 +106,8 @@ PP and E net    735.9
 Total Assets    2,373.9
 Long-term Debt  664.7  
 Total Equity    997.0  
+Contoso Manufacturing Ltd. - Segment Performance Review - FY2024 Q3
+
 Cash Flow Statement
 
 Activity              USD mm
@@ -98,15 +118,19 @@ Financing Cash Flow   -85.7
 Net Change in Cash    -179.4
 
 Capex for the period: 312.6 million.
+Contoso Manufacturing Ltd. - Segment Performance Review - FY2024 Q3
+
 Management Commentary and Risk Factors
 
 FX volatility may affect EMEA and Japan results. Top-10 customers represent 23.5% of TTM
-revenue. Sales added 61 quota-carrying reps in Q2.
+revenue. Sales added 61 quota-carrying reps in Q3.
 
 Pipeline coverage ratio: Q+1=2.2x, Q+2=1.7x, Q+3=1.8x, Q+4=2.9x.
+Contoso Manufacturing Ltd. - Segment Performance Review - FY2024 Q3
+
 Executive Summary
 
-Consolidated revenue was 1,078.6 million USD for Q2 FY2023. Gross margin reached 44.9% and net
+Consolidated revenue was 1,078.6 million USD for Q3 FY2024. Gross margin reached 44.9% and net
 income was 196.2 million. Headcount: 2,994 employees.
 
 Management noted stable enterprise renewals, disciplined operating expense, and continued
@@ -114,9 +138,11 @@ investment in document automation and on-premises AI infrastructure.
 
 Regional performance remained balanced across Americas, EMEA, APAC, and Japan with no single
 geography exceeding forty percent of consolidated revenue during the period.
+Contoso Manufacturing Ltd. - Segment Performance Review - FY2024 Q3
+
 Financial Highlights (USD millions)
 
-Line Item           Q2       Prior Year
+Line Item           Q3       Prior Year
 ------------------  -------  ----------
 Net Revenue         1,078.6  981.5     
 Cost of Revenue     594.7    553.0     
@@ -124,38 +150,48 @@ Gross Profit        484.0    430.7
 Operating Expenses  224.5    213.3     
 EBITDA              259.4    228.3     
 Net Income          196.2    168.7     
+Contoso Manufacturing Ltd. - Segment Performance Review - FY2024 Q3
+
 Quarterly Revenue Trend
 
-Q1-Q4 revenue indices (normalized): Q1=115, Q2=120, Q3=111, Q4=107. Peak quarter revenue
+Q1-Q4 revenue indices (normalized): Q1=106, Q2=113, Q3=106, Q4=97. Peak quarter revenue
 estimate: 1,164.9 million.
 
 Seasonal uplift in Q4 reflected enterprise renewal cycles and public-sector budget releases. Q1
 remained the softest quarter due to calendar-year procurement delays.
+Contoso Manufacturing Ltd. - Segment Performance Review - FY2024 Q3
+
 Sales by Region
 
 Region    Revenue  YoY %  Share
 --------  -------  -----  -----
-Americas  284.9    8.9%   26.4%
-EMEA      333.2    8.6%   30.9%
-APAC      223.8    10.2%  20.8%
-Japan     236.7    8.8%   21.9%
+Americas  323.1    1.8%   30.0%
+EMEA      285.2    11.6%  26.4%
+APAC      230.8    10.4%  21.4%
+Japan     239.5    3.3%   22.2%
+Contoso Manufacturing Ltd. - Segment Performance Review - FY2024 Q3
+
 Revenue Mix by Segment
 
-Enterprise: 28.1% of segment revenue.
+Enterprise: 29.7% of segment revenue.
 
-Mid-Market: 31.4% of segment revenue.
+Mid-Market: 20.2% of segment revenue.
 
-Public Sector: 23.5% of segment revenue.
+Public Sector: 32.6% of segment revenue.
 
-Partner: 17.1% of segment revenue.
+Partner: 17.5% of segment revenue.
+Contoso Manufacturing Ltd. - Segment Performance Review - FY2024 Q3
+
 Product Line Performance
 
 Product        Units  Revenue  GM%  
 -------------  -----  -------  -----
-Enterprise     1,277  210.7    42.9%
-Mid-Market     4,558  235.7    59.4%
-Public Sector  4,401  228.2    34.9%
-Partner        5,098  238.5    41.1%
+Enterprise     4,275  323.4    33.8%
+Mid-Market     2,336  376.9    42.4%
+Public Sector  1,416  282.2    31.6%
+Partner        8,658  186.8    59.0%
+Contoso Manufacturing Ltd. - Segment Performance Review - FY2024 Q3
+
 Operating Expense Detail
 
 Category             Amount  % Rev
@@ -164,36 +200,44 @@ Sales and Marketing  85.3    7.9%
 R and D              60.6    5.6% 
 G and A              78.6    7.3% 
 Total OpEx           224.5   20.8%
+Contoso Manufacturing Ltd. - Segment Performance Review - FY2024 Q3
+
 Balance Sheet Summary
 
 Line            USD mm 
 --------------  -------
-Cash            412.7  
-Receivables     504.4  
-Inventory       321.0  
-PP and E net    710.7  
-Total Assets    2,292.7
-Long-term Debt  642.0  
-Total Equity    962.9  
+Cash            427.3  
+Receivables     522.3  
+Inventory       332.3  
+PP and E net    735.9  
+Total Assets    2,373.9
+Long-term Debt  664.7  
+Total Equity    997.0  
+Contoso Manufacturing Ltd. - Segment Performance Review - FY2024 Q3
+
 Cash Flow Statement
 
 Activity              USD mm
 --------------------  ------
-Cash from Operations  223.5 
+Cash from Operations  218.9 
 Capital Expenditures  -312.6
-Financing Cash Flow   -81.5 
-Net Change in Cash    -170.6
+Financing Cash Flow   -85.7 
+Net Change in Cash    -179.4
 
 Capex for the period: 312.6 million.
+Contoso Manufacturing Ltd. - Segment Performance Review - FY2024 Q3
+
 Management Commentary and Risk Factors
 
-FX volatility may affect EMEA and Japan results. Top-10 customers represent 30.2% of TTM
-revenue. Sales added 44 quota-carrying reps in Q2.
+FX volatility may affect EMEA and Japan results. Top-10 customers represent 23.5% of TTM
+revenue. Sales added 61 quota-carrying reps in Q3.
 
-Pipeline coverage ratio: Q+1=1.8x, Q+2=3.4x, Q+3=1.9x, Q+4=1.7x.
+Pipeline coverage ratio: Q+1=2.2x, Q+2=1.7x, Q+3=1.8x, Q+4=2.9x.
+Contoso Manufacturing Ltd. - Segment Performance Review - FY2024 Q3
+
 Executive Summary
 
-Consolidated revenue was 1,078.6 million USD for Q2 FY2023. Gross margin reached 44.9% and net
+Consolidated revenue was 1,078.6 million USD for Q3 FY2024. Gross margin reached 44.9% and net
 income was 196.2 million. Headcount: 2,994 employees.
 
 Management noted stable enterprise renewals, disciplined operating expense, and continued
@@ -201,9 +245,11 @@ investment in document automation and on-premises AI infrastructure.
 
 Regional performance remained balanced across Americas, EMEA, APAC, and Japan with no single
 geography exceeding forty percent of consolidated revenue during the period.
+Contoso Manufacturing Ltd. - Segment Performance Review - FY2024 Q3
+
 Financial Highlights (USD millions)
 
-Line Item           Q2       Prior Year
+Line Item           Q3       Prior Year
 ------------------  -------  ----------
 Net Revenue         1,078.6  981.5     
 Cost of Revenue     594.7    553.0     
@@ -211,10 +257,12 @@ Gross Profit        484.0    430.7
 Operating Expenses  224.5    213.3     
 EBITDA              259.4    228.3     
 Net Income          196.2    168.7     
+Contoso Manufacturing Ltd. - Segment Performance Review - FY2024 Q3
+
 Quarterly Revenue Trend
 
-Q1-Q4 revenue indices (normalized): Q1=87, Q2=114, Q3=114, Q4=94. Peak quarter revenue estimate:
-1,164.9 million.
+Q1-Q4 revenue indices (normalized): Q1=106, Q2=113, Q3=106, Q4=97. Peak quarter revenue
+estimate: 1,164.9 million.
 
 Seasonal uplift in Q4 reflected enterprise renewal cycles and public-sector budget releases. Q1
 remained the softest quarter due to calendar-year procurement delays.

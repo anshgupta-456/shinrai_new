@@ -1,0 +1,83 @@
+[
+  {
+    "timestamp": "2026-08-12T17:04:38.513583+00:00",
+    "total_depth": 1,
+    "depths": {
+      "interactive": 0,
+      "bulk": 1,
+      "maintenance": 0
+    }
+  },
+  {
+    "timestamp": "2026-08-12T17:05:00.783997+00:00",
+    "total_depth": 1,
+    "depths": {
+      "interactive": 0,
+      "bulk": 1,
+      "maintenance": 0
+    }
+  },
+  {
+    "timestamp": "2026-08-12T17:10:01.872659+00:00",
+    "total_depth": 1,
+    "depths": {
+      "interactive": 0,
+      "bulk": 1,
+      "maintenance": 0
+    }
+  },
+  {
+    "timestamp": "2026-08-12T17:18:40.319010+00:00",
+    "total_depth": 4,
+    "depths": {
+      "interactive": 0,
+      "bulk": 4,
+      "maintenance": 0
+    }
+  },
+  {
+    "timestamp": "2026-08-12T17:18:59.854737+00:00",
+    "total_depth": 7,
+    "depths": {
+      "interactive": 0,
+      "bulk": 7,
+      "maintenance": 0
+    }
+  },
+  {
+    "timestamp": "2026-08-12T17:19:14.619069+00:00",
+    "total_depth": 7,
+    "depths": {
+      "interactive": 0,
+      "bulk": 7,
+      "maintenance": 0
+    }
+  },
+  {
+    "timestamp": "2026-08-12T17:19:17.194751+00:00",
+    "total_depth": 7,
+    "depths": {
+      "interactive": 0,
+      "bulk": 7,
+      "maintenance": 0
+    }
+  },
+  {
+    "timestamp": "2026-08-12T18:00:20.137998+00:00",
+    "total_depth": 1,
+    "depths": {
+      "interactive": 0,
+      "bulk": 1,
+      "maintenance": 0
+    }
+  },
+  {
+    "timestamp": "2026-08-12T18:11:52.598790+00:00",
+    "total_depth": 1,
+    "depths": {
+      "interactive": 0,
+      "bulk": 1,
+      "maintenance": 0
+    }
+  }
+]

@@ -1,8 +1,10 @@
 Blue Yonder Airlines
 Segment Performance Review
-Fiscal Year 2023 - Q2
+Fiscal Year 2026 - Q1
 
 CONFIDENTIAL - INTERNAL DISTRIBUTION ONLY
+Blue Yonder Airlines - Segment Performance Review - FY2026 Q1
+
 Table of Contents
 
 1. Executive Summary
@@ -17,9 +19,11 @@ Table of Contents
 10. Customer and Pipeline Metrics
 11. Risk Factors
 12. Management Commentary
+Blue Yonder Airlines - Segment Performance Review - FY2026 Q1
+
 Executive Summary
 
-Consolidated revenue was 4,057.6 million USD for Q2 FY2023. Gross margin reached 40.2% and net
+Consolidated revenue was 4,057.6 million USD for Q1 FY2026. Gross margin reached 40.2% and net
 income was 673.5 million. Headcount: 5,961 employees.
 
 Management noted stable enterprise renewals, disciplined operating expense, and continued
@@ -27,9 +31,11 @@ investment in document automation and on-premises AI infrastructure.
 
 Regional performance remained balanced across Americas, EMEA, APAC, and Japan with no single
 geography exceeding forty percent of consolidated revenue during the period.
+Blue Yonder Airlines - Segment Performance Review - FY2026 Q1
+
 Financial Highlights (USD millions)
 
-Line Item           Q2       Prior Year
+Line Item           Q1       Prior Year
 ------------------  -------  ----------
 Net Revenue         4,057.6  3,692.4   
 Cost of Revenue     2,426.8  2,257.0   
@@ -37,6 +43,8 @@ Gross Profit        1,630.7  1,451.3
 Operating Expenses  630.7    599.1     
 EBITDA              1,000.0  880.0     
 Net Income          673.5    579.2     
+Blue Yonder Airlines - Segment Performance Review - FY2026 Q1
+
 Quarterly Revenue Trend
 
 Q1-Q4 revenue indices (normalized): Q1=99, Q2=85, Q3=109, Q4=95. Peak quarter revenue estimate:
@@ -44,6 +52,8 @@ Q1-Q4 revenue indices (normalized): Q1=99, Q2=85, Q3=109, Q4=95. Peak quarter re
 
 Seasonal uplift in Q4 reflected enterprise renewal cycles and public-sector budget releases. Q1
 remained the softest quarter due to calendar-year procurement delays.
+Blue Yonder Airlines - Segment Performance Review - FY2026 Q1
+
 Sales by Region
 
 Region    Revenue  YoY %  Share
@@ -52,6 +62,8 @@ Americas  714.9    12.0%  17.6%
 EMEA      1,300.3  5.2%   32.0%
 APAC      856.0    4.3%   21.1%
 Japan     1,186.3  9.7%   29.2%
+Blue Yonder Airlines - Segment Performance Review - FY2026 Q1
+
 Revenue Mix by Segment
 
 Enterprise: 31.8% of segment revenue.
@@ -61,6 +73,8 @@ Mid-Market: 32.6% of segment revenue.
 Public Sector: 20.6% of segment revenue.
 
 Partner: 15.0% of segment revenue.
+Blue Yonder Airlines - Segment Performance Review - FY2026 Q1
+
 Product Line Performance
 
 Product        Units  Revenue  GM%  
@@ -69,6 +83,8 @@ Enterprise     5,913  750.9    30.4%
 Mid-Market     9,486  78.4     60.7%
 Public Sector  6,187  662.9    60.5%
 Partner        4,320  732.8    43.4%
+Blue Yonder Airlines - Segment Performance Review - FY2026 Q1
+
 Operating Expense Detail
 
 Category             Amount  % Rev
@@ -77,6 +93,8 @@ Sales and Marketing  239.7   5.9%
 R and D              170.3   4.2% 
 G and A              220.7   5.4% 
 Total OpEx           630.7   15.5%
+Blue Yonder Airlines - Segment Performance Review - FY2026 Q1
+
 Balance Sheet Summary
 
 Line            USD mm 
@@ -88,6 +106,8 @@ PP and E net    2,429.1
 Total Assets    7,835.8
 Long-term Debt  2,194.0
 Total Equity    3,291.0
+Blue Yonder Airlines - Segment Performance Review - FY2026 Q1
+
 Cash Flow Statement
 
 Activity              USD mm
@@ -98,15 +118,19 @@ Financing Cash Flow   -136.9
 Net Change in Cash    621.1 
 
 Capex for the period: 59.1 million.
+Blue Yonder Airlines - Segment Performance Review - FY2026 Q1
+
 Management Commentary and Risk Factors
 
 FX volatility may affect EMEA and Japan results. Top-10 customers represent 34.9% of TTM
-revenue. Sales added 50 quota-carrying reps in Q2.
+revenue. Sales added 50 quota-carrying reps in Q1.
 
 Pipeline coverage ratio: Q+1=1.3x, Q+2=3.5x, Q+3=3.3x, Q+4=2.8x.
+Blue Yonder Airlines - Segment Performance Review - FY2026 Q1
+
 Executive Summary
 
-Consolidated revenue was 4,057.6 million USD for Q2 FY2023. Gross margin reached 40.2% and net
+Consolidated revenue was 4,057.6 million USD for Q1 FY2026. Gross margin reached 40.2% and net
 income was 673.5 million. Headcount: 5,961 employees.
 
 Management noted stable enterprise renewals, disciplined operating expense, and continued
@@ -114,9 +138,11 @@ investment in document automation and on-premises AI infrastructure.
 
 Regional performance remained balanced across Americas, EMEA, APAC, and Japan with no single
 geography exceeding forty percent of consolidated revenue during the period.
+Blue Yonder Airlines - Segment Performance Review - FY2026 Q1
+
 Financial Highlights (USD millions)
 
-Line Item           Q2       Prior Year
+Line Item           Q1       Prior Year
 ------------------  -------  ----------
 Net Revenue         4,057.6  3,692.4   
 Cost of Revenue     2,426.8  2,257.0   
@@ -124,38 +150,48 @@ Gross Profit        1,630.7  1,451.3
 Operating Expenses  630.7    599.1     
 EBITDA              1,000.0  880.0     
 Net Income          673.5    579.2     
+Blue Yonder Airlines - Segment Performance Review - FY2026 Q1
+
 Quarterly Revenue Trend
 
-Q1-Q4 revenue indices (normalized): Q1=103, Q2=90, Q3=120, Q4=113. Peak quarter revenue
-estimate: 4,382.2 million.
+Q1-Q4 revenue indices (normalized): Q1=99, Q2=85, Q3=109, Q4=95. Peak quarter revenue estimate:
+4,382.2 million.
 
 Seasonal uplift in Q4 reflected enterprise renewal cycles and public-sector budget releases. Q1
 remained the softest quarter due to calendar-year procurement delays.
+Blue Yonder Airlines - Segment Performance Review - FY2026 Q1
+
 Sales by Region
 
 Region    Revenue  YoY %  Share
 --------  -------  -----  -----
-Americas  1,171.9  -1.2%  28.9%
-EMEA      1,154.8  7.7%   28.5%
-APAC      1,017.6  -0.2%  25.1%
-Japan     713.3    10.0%  17.6%
+Americas  714.9    12.0%  17.6%
+EMEA      1,300.3  5.2%   32.0%
+APAC      856.0    4.3%   21.1%
+Japan     1,186.3  9.7%   29.2%
+Blue Yonder Airlines - Segment Performance Review - FY2026 Q1
+
 Revenue Mix by Segment
 
-Enterprise: 29.1% of segment revenue.
+Enterprise: 31.8% of segment revenue.
 
-Mid-Market: 33.3% of segment revenue.
+Mid-Market: 32.6% of segment revenue.
 
-Public Sector: 20.4% of segment revenue.
+Public Sector: 20.6% of segment revenue.
 
-Partner: 17.1% of segment revenue.
+Partner: 15.0% of segment revenue.
+Blue Yonder Airlines - Segment Performance Review - FY2026 Q1
+
 Product Line Performance
 
 Product        Units  Revenue  GM%  
 -------------  -----  -------  -----
-Enterprise     9,605  763.7    34.3%
-Mid-Market     2,317  657.3    52.2%
-Public Sector  9,666  838.2    39.5%
-Partner        2,985  530.1    41.6%
+Enterprise     5,913  750.9    30.4%
+Mid-Market     9,486  78.4     60.7%
+Public Sector  6,187  662.9    60.5%
+Partner        4,320  732.8    43.4%
+Blue Yonder Airlines - Segment Performance Review - FY2026 Q1
+
 Operating Expense Detail
 
 Category             Amount  % Rev
@@ -164,36 +200,44 @@ Sales and Marketing  239.7   5.9%
 R and D              170.3   4.2% 
 G and A              220.7   5.4% 
 Total OpEx           630.7   15.5%
+Blue Yonder Airlines - Segment Performance Review - FY2026 Q1
+
 Balance Sheet Summary
 
 Line            USD mm 
 --------------  -------
-Cash            1,679.1
-Receivables     2,052.2
-Inventory       1,305.9
-PP and E net    2,891.7
-Total Assets    9,328.2
-Long-term Debt  2,611.9
-Total Equity    3,917.8
+Cash            1,410.4
+Receivables     1,723.9
+Inventory       1,097.0
+PP and E net    2,429.1
+Total Assets    7,835.8
+Long-term Debt  2,194.0
+Total Equity    3,291.0
+Blue Yonder Airlines - Segment Performance Review - FY2026 Q1
+
 Cash Flow Statement
 
 Activity              USD mm
 --------------------  ------
-Cash from Operations  895.2 
+Cash from Operations  817.2 
 Capital Expenditures  -59.1 
-Financing Cash Flow   -212.1
-Net Change in Cash    624.0 
+Financing Cash Flow   -136.9
+Net Change in Cash    621.1 
 
 Capex for the period: 59.1 million.
+Blue Yonder Airlines - Segment Performance Review - FY2026 Q1
+
 Management Commentary and Risk Factors
 
-FX volatility may affect EMEA and Japan results. Top-10 customers represent 30.8% of TTM
-revenue. Sales added 25 quota-carrying reps in Q2.
+FX volatility may affect EMEA and Japan results. Top-10 customers represent 34.9% of TTM
+revenue. Sales added 50 quota-carrying reps in Q1.
 
-Pipeline coverage ratio: Q+1=3.4x, Q+2=2.1x, Q+3=1.4x, Q+4=1.4x.
+Pipeline coverage ratio: Q+1=1.3x, Q+2=3.5x, Q+3=3.3x, Q+4=2.8x.
+Blue Yonder Airlines - Segment Performance Review - FY2026 Q1
+
 Executive Summary
 
-Consolidated revenue was 4,057.6 million USD for Q2 FY2023. Gross margin reached 40.2% and net
+Consolidated revenue was 4,057.6 million USD for Q1 FY2026. Gross margin reached 40.2% and net
 income was 673.5 million. Headcount: 5,961 employees.
 
 Management noted stable enterprise renewals, disciplined operating expense, and continued
@@ -201,9 +245,11 @@ investment in document automation and on-premises AI infrastructure.
 
 Regional performance remained balanced across Americas, EMEA, APAC, and Japan with no single
 geography exceeding forty percent of consolidated revenue during the period.
+Blue Yonder Airlines - Segment Performance Review - FY2026 Q1
+
 Financial Highlights (USD millions)
 
-Line Item           Q2       Prior Year
+Line Item           Q1       Prior Year
 ------------------  -------  ----------
 Net Revenue         4,057.6  3,692.4   
 Cost of Revenue     2,426.8  2,257.0   
@@ -211,10 +257,12 @@ Gross Profit        1,630.7  1,451.3
 Operating Expenses  630.7    599.1     
 EBITDA              1,000.0  880.0     
 Net Income          673.5    579.2     
+Blue Yonder Airlines - Segment Performance Review - FY2026 Q1
+
 Quarterly Revenue Trend
 
-Q1-Q4 revenue indices (normalized): Q1=112, Q2=119, Q3=106, Q4=116. Peak quarter revenue
-estimate: 4,382.2 million.
+Q1-Q4 revenue indices (normalized): Q1=99, Q2=85, Q3=109, Q4=95. Peak quarter revenue estimate:
+4,382.2 million.
 
 Seasonal uplift in Q4 reflected enterprise renewal cycles and public-sector budget releases. Q1
 remained the softest quarter due to calendar-year procurement delays.

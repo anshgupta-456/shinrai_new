@@ -3,6 +3,8 @@ Management Discussion & Analysis
 Fiscal Year 2024 - Q3
 
 CONFIDENTIAL - INTERNAL DISTRIBUTION ONLY
+Litware Inc. - Management Discussion & Analysis - FY2024 Q3
+
 Table of Contents
 
 1. Executive Summary
@@ -17,6 +19,8 @@ Table of Contents
 10. Customer and Pipeline Metrics
 11. Risk Factors
 12. Management Commentary
+Litware Inc. - Management Discussion & Analysis - FY2024 Q3
+
 Executive Summary
 
 Consolidated revenue was 2,996.0 million USD for Q3 FY2024. Gross margin reached 40.3% and net
@@ -27,6 +31,8 @@ investment in document automation and on-premises AI infrastructure.
 
 Regional performance remained balanced across Americas, EMEA, APAC, and Japan with no single
 geography exceeding forty percent of consolidated revenue during the period.
+Litware Inc. - Management Discussion & Analysis - FY2024 Q3
+
 Financial Highlights (USD millions)
 
 Line Item           Q3       Prior Year
@@ -37,6 +43,8 @@ Gross Profit        1,206.6  1,073.9
 Operating Expenses  471.5    447.9     
 EBITDA              735.1    646.9     
 Net Income          467.0    401.6     
+Litware Inc. - Management Discussion & Analysis - FY2024 Q3
+
 Quarterly Revenue Trend
 
 Q1-Q4 revenue indices (normalized): Q1=102, Q2=104, Q3=108, Q4=90. Peak quarter revenue
@@ -44,6 +52,8 @@ estimate: 3,235.7 million.
 
 Seasonal uplift in Q4 reflected enterprise renewal cycles and public-sector budget releases. Q1
 remained the softest quarter due to calendar-year procurement delays.
+Litware Inc. - Management Discussion & Analysis - FY2024 Q3
+
 Sales by Region
 
 Region    Revenue  YoY %  Share
@@ -52,6 +62,8 @@ Americas  879.7    -0.7%  29.4%
 EMEA      623.2    4.4%   20.8%
 APAC      635.9    1.3%   21.2%
 Japan     857.3    9.4%   28.6%
+Litware Inc. - Management Discussion & Analysis - FY2024 Q3
+
 Revenue Mix by Segment
 
 Enterprise: 18.5% of segment revenue.
@@ -61,6 +73,8 @@ Mid-Market: 22.9% of segment revenue.
 Public Sector: 34.2% of segment revenue.
 
 Partner: 24.3% of segment revenue.
+Litware Inc. - Management Discussion & Analysis - FY2024 Q3
+
 Product Line Performance
 
 Product        Units  Revenue  GM%  
@@ -69,6 +83,8 @@ Enterprise     4,404  391.4    28.7%
 Mid-Market     5,375  615.1    39.7%
 Public Sector  3,945  500.9    39.7%
 Partner        2,164  693.6    46.9%
+Litware Inc. - Management Discussion & Analysis - FY2024 Q3
+
 Operating Expense Detail
 
 Category             Amount  % Rev
@@ -77,6 +93,8 @@ Sales and Marketing  179.2   6.0%
 R and D              127.3   4.2% 
 G and A              165.0   5.5% 
 Total OpEx           471.5   15.7%
+Litware Inc. - Management Discussion & Analysis - FY2024 Q3
+
 Balance Sheet Summary
 
 Line            USD mm 
@@ -88,6 +106,8 @@ PP and E net    2,159.9
 Total Assets    6,967.3
 Long-term Debt  1,950.8
 Total Equity    2,926.3
+Litware Inc. - Management Discussion & Analysis - FY2024 Q3
+
 Cash Flow Statement
 
 Activity              USD mm
@@ -98,12 +118,16 @@ Financing Cash Flow   -193.3
 Net Change in Cash    105.7 
 
 Capex for the period: 225.9 million.
+Litware Inc. - Management Discussion & Analysis - FY2024 Q3
+
 Management Commentary and Risk Factors
 
 FX volatility may affect EMEA and Japan results. Top-10 customers represent 29.1% of TTM
 revenue. Sales added 18 quota-carrying reps in Q3.
 
 Pipeline coverage ratio: Q+1=1.4x, Q+2=1.2x, Q+3=3.1x, Q+4=3.1x.
+Litware Inc. - Management Discussion & Analysis - FY2024 Q3
+
 Executive Summary
 
 Consolidated revenue was 2,996.0 million USD for Q3 FY2024. Gross margin reached 40.3% and net
@@ -114,6 +138,8 @@ investment in document automation and on-premises AI infrastructure.
 
 Regional performance remained balanced across Americas, EMEA, APAC, and Japan with no single
 geography exceeding forty percent of consolidated revenue during the period.
+Litware Inc. - Management Discussion & Analysis - FY2024 Q3
+
 Financial Highlights (USD millions)
 
 Line Item           Q3       Prior Year
@@ -124,38 +150,48 @@ Gross Profit        1,206.6  1,073.9
 Operating Expenses  471.5    447.9     
 EBITDA              735.1    646.9     
 Net Income          467.0    401.6     
+Litware Inc. - Management Discussion & Analysis - FY2024 Q3
+
 Quarterly Revenue Trend
 
-Q1-Q4 revenue indices (normalized): Q1=94, Q2=116, Q3=105, Q4=93. Peak quarter revenue estimate:
-3,235.7 million.
+Q1-Q4 revenue indices (normalized): Q1=102, Q2=104, Q3=108, Q4=90. Peak quarter revenue
+estimate: 3,235.7 million.
 
 Seasonal uplift in Q4 reflected enterprise renewal cycles and public-sector budget releases. Q1
 remained the softest quarter due to calendar-year procurement delays.
+Litware Inc. - Management Discussion & Analysis - FY2024 Q3
+
 Sales by Region
 
 Region    Revenue  YoY %  Share
 --------  -------  -----  -----
-Americas  611.9    5.1%   20.4%
-EMEA      900.5    5.6%   30.1%
-APAC      628.0    0.6%   21.0%
-Japan     855.7    13.2%  28.6%
+Americas  879.7    -0.7%  29.4%
+EMEA      623.2    4.4%   20.8%
+APAC      635.9    1.3%   21.2%
+Japan     857.3    9.4%   28.6%
+Litware Inc. - Management Discussion & Analysis - FY2024 Q3
+
 Revenue Mix by Segment
 
-Enterprise: 32.4% of segment revenue.
+Enterprise: 18.5% of segment revenue.
 
-Mid-Market: 26.9% of segment revenue.
+Mid-Market: 22.9% of segment revenue.
 
-Public Sector: 15.8% of segment revenue.
+Public Sector: 34.2% of segment revenue.
 
-Partner: 24.9% of segment revenue.
+Partner: 24.3% of segment revenue.
+Litware Inc. - Management Discussion & Analysis - FY2024 Q3
+
 Product Line Performance
 
 Product        Units  Revenue  GM%  
 -------------  -----  -------  -----
-Enterprise     6,932  359.6    29.1%
-Mid-Market     6,163  805.4    46.3%
-Public Sector  7,990  893.1    42.1%
-Partner        8,690  40.9     46.5%
+Enterprise     4,404  391.4    28.7%
+Mid-Market     5,375  615.1    39.7%
+Public Sector  3,945  500.9    39.7%
+Partner        2,164  693.6    46.9%
+Litware Inc. - Management Discussion & Analysis - FY2024 Q3
+
 Operating Expense Detail
 
 Category             Amount  % Rev
@@ -164,33 +200,41 @@ Sales and Marketing  179.2   6.0%
 R and D              127.3   4.2% 
 G and A              165.0   5.5% 
 Total OpEx           471.5   15.7%
+Litware Inc. - Management Discussion & Analysis - FY2024 Q3
+
 Balance Sheet Summary
 
 Line            USD mm 
 --------------  -------
-Cash            1,140.9
-Receivables     1,394.5
-Inventory       887.4  
-PP and E net    1,964.9
-Total Assets    6,338.4
-Long-term Debt  1,774.8
-Total Equity    2,662.1
+Cash            1,254.1
+Receivables     1,532.8
+Inventory       975.4  
+PP and E net    2,159.9
+Total Assets    6,967.3
+Long-term Debt  1,950.8
+Total Equity    2,926.3
+Litware Inc. - Management Discussion & Analysis - FY2024 Q3
+
 Cash Flow Statement
 
 Activity              USD mm
 --------------------  ------
-Cash from Operations  517.8 
+Cash from Operations  524.8 
 Capital Expenditures  -225.9
-Financing Cash Flow   -161.6
-Net Change in Cash    130.3 
+Financing Cash Flow   -193.3
+Net Change in Cash    105.7 
 
 Capex for the period: 225.9 million.
+Litware Inc. - Management Discussion & Analysis - FY2024 Q3
+
 Management Commentary and Risk Factors
 
-FX volatility may affect EMEA and Japan results. Top-10 customers represent 26.0% of TTM
-revenue. Sales added 69 quota-carrying reps in Q3.
+FX volatility may affect EMEA and Japan results. Top-10 customers represent 29.1% of TTM
+revenue. Sales added 18 quota-carrying reps in Q3.
 
-Pipeline coverage ratio: Q+1=1.6x, Q+2=1.4x, Q+3=2.3x, Q+4=2.6x.
+Pipeline coverage ratio: Q+1=1.4x, Q+2=1.2x, Q+3=3.1x, Q+4=3.1x.
+Litware Inc. - Management Discussion & Analysis - FY2024 Q3
+
 Executive Summary
 
 Consolidated revenue was 2,996.0 million USD for Q3 FY2024. Gross margin reached 40.3% and net
@@ -201,6 +245,8 @@ investment in document automation and on-premises AI infrastructure.
 
 Regional performance remained balanced across Americas, EMEA, APAC, and Japan with no single
 geography exceeding forty percent of consolidated revenue during the period.
+Litware Inc. - Management Discussion & Analysis - FY2024 Q3
+
 Financial Highlights (USD millions)
 
 Line Item           Q3       Prior Year
@@ -211,10 +257,12 @@ Gross Profit        1,206.6  1,073.9
 Operating Expenses  471.5    447.9     
 EBITDA              735.1    646.9     
 Net Income          467.0    401.6     
+Litware Inc. - Management Discussion & Analysis - FY2024 Q3
+
 Quarterly Revenue Trend
 
-Q1-Q4 revenue indices (normalized): Q1=92, Q2=117, Q3=115, Q4=94. Peak quarter revenue estimate:
-3,235.7 million.
+Q1-Q4 revenue indices (normalized): Q1=102, Q2=104, Q3=108, Q4=90. Peak quarter revenue
+estimate: 3,235.7 million.
 
 Seasonal uplift in Q4 reflected enterprise renewal cycles and public-sector budget releases. Q1
 remained the softest quarter due to calendar-year procurement delays.

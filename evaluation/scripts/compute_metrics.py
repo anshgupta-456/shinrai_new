@@ -100,6 +100,26 @@ def _split(field: str) -> list[str]:
     return [x for x in (field or "").split("|") if x != ""]
 
 
+def _gold_chunk_ids(question_row: dict | None) -> set[str]:
+    """Chunk-level gold from a probe question's ``metadata`` JSON, or empty.
+
+    Tolerant by design: a malformed or absent metadata blob yields no chunk gold,
+    so the document-level metrics are computed exactly as before rather than the
+    whole run failing on one bad row.
+    """
+    if not question_row:
+        return set()
+    raw = (question_row.get("metadata") or "").strip()
+    if not raw:
+        return set()
+    try:
+        meta = json.loads(raw)
+    except (ValueError, TypeError):
+        return set()
+    ids = meta.get("gold_chunk_ids") if isinstance(meta, dict) else None
+    return {str(x) for x in ids if str(x).strip()} if isinstance(ids, list) else set()
+
+
 def ranked_docs(retrieved_document_ids: str) -> list[str]:
     """Chunk-level document_ids (rank order) → unique docs, first occurrence."""
     seen: set[str] = set()
@@ -175,6 +195,25 @@ def _pct(xs: list[float], p: float) -> float | None:
     return round(xs[idx], 2)
 
 
+def _load_questions_map(cfg: Config) -> dict[str, dict]:
+    """question_id -> the FULL question row, for chunk-level gold.
+
+    Deliberately not ``analysis.load_questions_map``: that one projects each row
+    down to {document, dataset, relevant_doc_ids} and drops ``metadata``, which is
+    exactly where the probe corpus carries its gold chunk ids. Reading the CSV
+    directly keeps every column.
+
+    Never fatal: a missing or unreadable questions file simply means no chunk
+    metrics, leaving document-level scoring untouched.
+    """
+    try:
+        path = cfg.path("paths.questions_csv")
+        with path.open(encoding="utf-8") as fh:
+            return {r["question_id"]: r for r in csv.DictReader(fh) if r.get("question_id")}
+    except Exception:  # noqa: BLE001
+        return {}
+
+
 def compute(rows: list[dict[str, Any]], cfg: Config, log) -> dict[str, Any]:
     normalize = bool(cfg.get("evaluation.answer.normalize_exact_match", True))
     f1_threshold = float(cfg.get("evaluation.answer.accuracy_f1_threshold", 0.5))
@@ -184,6 +223,7 @@ def compute(rows: list[dict[str, Any]], cfg: Config, log) -> dict[str, Any]:
     k_values = cfg.get("evaluation.retrieval_scoring.k_values", [5, 10])
     primary_k = int(cfg.get("evaluation.retrieval_scoring.primary_k", 5))
     percentiles = cfg.get("evaluation.latency.percentiles", [50, 95, 99])
+    questions_map = _load_questions_map(cfg)
     semantic = build_semantic_scorer(str(cfg.get("evaluation.answer.semantic_model", "")), log)
 
     # accumulate per scope: "overall" + each dataset
@@ -197,6 +237,14 @@ def compute(rows: list[dict[str, Any]], cfg: Config, log) -> dict[str, Any]:
         relevant = set(_split(r.get("relevant_file_ids", "")))
         ranked = ranked_docs(r.get("retrieved_document_ids", ""))
         cite_docs = set(_split(r.get("citation_document_ids", "")))
+        # CHUNK-LEVEL gold, when the question carries it (make_retrieval_probe.py).
+        # Document-level relevance saturates on a corpus where every question names
+        # its source document — the W0.5 baseline measured Recall@5 = 1.0000, which
+        # left W1.1/W1.3 unmeasurable. Chunk gold restores headroom AND lifts the
+        # precision@5 ceiling above 1/k by allowing several gold chunks per question.
+        # Absent -> nothing is emitted and document-level behaviour is unchanged.
+        gold_chunks = _gold_chunk_ids(questions_map.get(r.get("question_id", "")))
+        ranked_chunks = _split(r.get("retrieved_chunk_ids", ""))
 
         for s in scopes:
             counts[s]["n"] += 1
@@ -245,6 +293,18 @@ def compute(rows: list[dict[str, Any]], cfg: Config, log) -> dict[str, Any]:
                 if cite_docs:
                     counts[s]["n_citation"] += 1
                     acc[s]["citation_accuracy"].append(1.0 if (cite_docs & relevant) else 0.0)
+            # chunk-level retrieval — reported ALONGSIDE the document-level figures,
+            # never replacing them, so the two are directly comparable in one report.
+            if gold_chunks and ranked_chunks:
+                counts[s]["n_chunk_retrieval"] += 1
+                for k in k_values:
+                    acc[s][f"chunk_recall@{k}"].append(
+                        recall_at_k(ranked_chunks, gold_chunks, k))
+                acc[s][f"chunk_precision@{primary_k}"].append(
+                    precision_at_k(ranked_chunks, gold_chunks, primary_k))
+                acc[s]["chunk_mrr"].append(reciprocal_rank(ranked_chunks, gold_chunks))
+                acc[s]["chunk_hit_rate"].append(hit_rate(ranked_chunks, gold_chunks, primary_k))
+                acc[s]["n_gold_chunks"].append(float(len(gold_chunks)))
             # latency
             for key, col in (
                 ("avg_retrieval_latency_ms", "retrieval_latency_ms"),

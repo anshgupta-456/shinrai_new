@@ -1,0 +1,624 @@
+{
+  "timestamp": "2026-08-12T18:25:17.591377+00:00",
+  "spark": {
+    "ts": "2026-08-12T18:25:17.591377+00:00",
+    "host_memory": {
+      "provenance": "PSUTIL",
+      "total": 16483872768,
+      "available": 3086131200,
+      "used": 13397741568,
+      "MemFree": null,
+      "Cached": null,
+      "SwapTotal": 22026588160,
+      "SwapFree": 17361940480,
+      "unit": "bytes",
+      "percent": 81.3
+    },
+    "processes": {
+      "provenance": "PSUTIL",
+      "by_role": {
+        "spark": [],
+        "factory": [],
+        "ocr": [],
+        "gbrain": [],
+        "embed": [
+          {
+            "pid": 484,
+            "rss_bytes": 10010624,
+            "name": "ApplicationFrameHost.exe"
+          },
+          {
+            "pid": 1116,
+            "rss_bytes": 7032832,
+            "name": "msedgewebview2.exe"
+          },
+          {
+            "pid": 2312,
+            "rss_bytes": 15970304,
+            "name": "RuntimeBroker.exe"
+          },
+          {
+            "pid": 3664,
+            "rss_bytes": 3477504,
+            "name": "RuntimeBroker.exe"
+          },
+          {
+            "pid": 3812,
+            "rss_bytes": 22499328,
+            "name": "SpotifyWidgetProvider.exe"
+          },
+          {
+            "pid": 6096,
+            "rss_bytes": 3547136,
+            "name": "msedgewebview2.exe"
+          },
+          {
+            "pid": 6120,
+            "rss_bytes": 4796416,
+            "name": "RuntimeBroker.exe"
+          },
+          {
+            "pid": 6696,
+            "rss_bytes": 111587328,
+            "name": "msedgewebview2.exe"
+          },
+          {
+            "pid": 7576,
+            "rss_bytes": 39657472,
+            "name": "RuntimeBroker.exe"
+          },
+          {
+            "pid": 9520,
+            "rss_bytes": 12263424,
+            "name": "msedgewebview2.exe"
+          },
+          {
+            "pid": 9852,
+            "rss_bytes": 21336064,
+            "name": "WidgetService.exe"
+          },
+          {
+            "pid": 10152,
+            "rss_bytes": 27672576,
+            "name": "msedgewebview2.exe"
+          },
+          {
+            "pid": 11708,
+            "rss_bytes": 3649536,
+            "name": "msedgewebview2.exe"
+          },
+          {
+            "pid": 11720,
+            "rss_bytes": 21991424,
+            "name": "SDXHelper.exe"
+          },
+          {
+            "pid": 11916,
+            "rss_bytes": 46043136,
+            "name": "msedgewebview2.exe"
+          },
+          {
+            "pid": 12848,
+            "rss_bytes": 238022656,
+            "name": "WhatsApp.Root.exe"
+          },
+          {
+            "pid": 13604,
+            "rss_bytes": 46727168,
+            "name": "CrossDeviceService.exe"
+          },
+          {
+            "pid": 14280,
+            "rss_bytes": 53952512,
+            "name": "RuntimeBroker.exe"
+          },
+          {
+            "pid": 14540,
+            "rss_bytes": 32624640,
+            "name": "RuntimeBroker.exe"
+          },
+          {
+            "pid": 16064,
+            "rss_bytes": 43565056,
+            "name": "MicrosoftStartFeedProvider.exe"
+          },
+          {
+            "pid": 16768,
+            "rss_bytes": 9334784,
+            "name": "AppActions.exe"
+          },
+          {
+            "pid": 17068,
+            "rss_bytes": 61313024,
+            "name": "PhoneExperienceHost.exe"
+          },
+          {
+            "pid": 17580,
+            "rss_bytes": 22695936,
+            "name": "OpenConsole.exe"
+          },
+          {
+            "pid": 17988,
+            "rss_bytes": 4022272,
+            "name": "unsecapp.exe"
+          },
+          {
+            "pid": 19048,
+            "rss_bytes": 2772992,
+            "name": "msedgewebview2.exe"
+          },
+          {
+            "pid": 24624,
+            "rss_bytes": 21635072,
+            "name": "FileCoAuth.exe"
+          },
+          {
+            "pid": 25072,
+            "rss_bytes": 6594560,
+            "name": "UserOOBEBroker.exe"
+          },
+          {
+            "pid": 25468,
+            "rss_bytes": 14077952,
+            "name": "msedgewebview2.exe"
+          },
+          {
+            "pid": 29776,
+            "rss_bytes": 72404992,
+            "name": "WindowsTerminal.exe"
+          },
+          {
+            "pid": 30272,
+            "rss_bytes": 52707328,
+            "name": "msedgewebview2.exe"
+          },
+          {
+            "pid": 31304,
+            "rss_bytes": 16683008,
+            "name": "RuntimeBroker.exe"
+          },
+          {
+            "pid": 33992,
+            "rss_bytes": 2064384,
+            "name": "msedgewebview2.exe"
+          },
+          {
+            "pid": 34612,
+            "rss_bytes": 46190592,
+            "name": "msedgewebview2.exe"
+          },
+          {
+            "pid": 35180,
+            "rss_bytes": 2506752,
+            "name": "msedgewebview2.exe"
+          },
+          {
+            "pid": 36332,
+            "rss_bytes": 139218944,
+            "name": "msedgewebview2.exe"
+          },
+          {
+            "pid": 37904,
+            "rss_bytes": 19083264,
+            "name": "msedgewebview2.exe"
+          },
+          {
+            "pid": 37964,
+            "rss_bytes": 22892544,
+            "name": "msedgewebview2.exe"
+          },
+          {
+            "pid": 38060,
+            "rss_bytes": 82694144,
+            "name": "msedgewebview2.exe"
+          },
+          {
+            "pid": 38480,
+            "rss_bytes": 103194624,
+            "name": "msedgewebview2.exe"
+          }
+        ],
+        "rerank": [],
+        "core": [
+          {
+            "pid": 2156,
+            "rss_bytes": 1433600,
+            "name": "bash.exe"
+          },
+          {
+            "pid": 2936,
+            "rss_bytes": 239702016,
+            "name": "Code.exe"
+          },
+          {
+            "pid": 3036,
+            "rss_bytes": 54648832,
+            "name": "node.exe"
+          },
+          {
+            "pid": 6304,
+            "rss_bytes": 64946176,
+            "name": "Cursor.exe"
+          },
+          {
+            "pid": 9244,
+            "rss_bytes": 32718848,
+            "name": "Cursor.exe"
+          },
+          {
+            "pid": 9484,
+            "rss_bytes": 25624576,
+            "name": "node.exe"
+          },
+          {
+            "pid": 10444,
+            "rss_bytes": 29233152,
+            "name": "node.exe"
+          },
+          {
+            "pid": 12296,
+            "rss_bytes": 13299712,
+            "name": "claude.exe"
+          },
+          {
+            "pid": 14184,
+            "rss_bytes": 1294336,
+            "name": "bash.exe"
+          },
+          {
+            "pid": 15928,
+            "rss_bytes": 48300032,
+            "name": "Cursor.exe"
+          },
+          {
+            "pid": 16476,
+            "rss_bytes": 53018624,
+            "name": "node.exe"
+          },
+          {
+            "pid": 17032,
+            "rss_bytes": 20086784,
+            "name": "node.exe"
+          },
+          {
+            "pid": 17880,
+            "rss_bytes": 30089216,
+            "name": "node.exe"
+          },
+          {
+            "pid": 19760,
+            "rss_bytes": 34684928,
+            "name": "Cursor.exe"
+          },
+          {
+            "pid": 19884,
+            "rss_bytes": 118591488,
+            "name": "Code.exe"
+          },
+          {
+            "pid": 20840,
+            "rss_bytes": 13545472,
+            "name": "claude.exe"
+          },
+          {
+            "pid": 21000,
+            "rss_bytes": 13324288,
+            "name": "claude.exe"
+          },
+          {
+            "pid": 21972,
+            "rss_bytes": 1409024,
+            "name": "cmd.exe"
+          },
+          {
+            "pid": 22696,
+            "rss_bytes": 121425920,
+            "name": "Code.exe"
+          },
+          {
+            "pid": 23132,
+            "rss_bytes": 19333120,
+            "name": "node.exe"
+          },
+          {
+            "pid": 24336,
+            "rss_bytes": 27906048,
+            "name": "node.exe"
+          },
+          {
+            "pid": 26852,
+            "rss_bytes": 66072576,
+            "name": "Cursor.exe"
+          },
+          {
+            "pid": 27560,
+            "rss_bytes": 185708544,
+            "name": "Cursor.exe"
+          },
+          {
+            "pid": 29080,
+            "rss_bytes": 28504064,
+            "name": "Cursor.exe"
+          },
+          {
+            "pid": 32156,
+            "rss_bytes": 11173888,
+            "name": "OpenConsole.exe"
+          },
+          {
+            "pid": 34416,
+            "rss_bytes": 268398592,
+            "name": "Cursor.exe"
+          },
+          {
+            "pid": 35576,
+            "rss_bytes": 110669824,
+            "name": "Code.exe"
+          },
+          {
+            "pid": 35624,
+            "rss_bytes": 109940736,
+            "name": "Code.exe"
+          },
+          {
+            "pid": 36296,
+            "rss_bytes": 111738880,
+            "name": "Code.exe"
+          }
+        ]
+      },
+      "totals_bytes": {
+        "spark": 0,
+        "factory": 0,
+        "ocr": 0,
+        "gbrain": 0,
+        "embed": 1468514304,
+        "rerank": 0,
+        "core": 1856823296
+      },
+      "total_matched_rss_bytes": 3325337600,
+      "unit": "bytes"
+    },
+    "resources": {
+      "physical_hbm_bytes": {
+        "value": null,
+        "provenance": "UNAVAILABLE"
+      },
+      "spark_managed_capacity_bytes": {
+        "value": 144000000000,
+        "provenance": "CONFIGURED"
+      },
+      "external_reserved_capacity_bytes": {
+        "value": 0,
+        "provenance": "CONFIGURED"
+      },
+      "safety_reserve_bytes": {
+        "value": 6000000000,
+        "provenance": "CONFIGURED"
+      },
+      "headroom_bytes": {
+        "value": 144754820096,
+        "provenance": "SPARK-LEDGER"
+      },
+      "weights_committed_bytes": {
+        "value": 0,
+        "provenance": "SPARK-LEDGER"
+      },
+      "weights_available_bytes": {
+        "value": 144754820096,
+        "provenance": "SPARK-LEDGER"
+      },
+      "kv_capacity_bytes": {
+        "value": 90000000000,
+        "provenance": "SPARK-LEDGER"
+      },
+      "kv_reserved_bytes": {
+        "value": 0,
+        "provenance": "SPARK-LEDGER"
+      },
+      "kv_available_bytes": {
+        "value": 90000000000,
+        "provenance": "SPARK-LEDGER"
+      },
+      "hardware_utilization": {
+        "value": null,
+        "provenance": "UNAVAILABLE"
+      },
+      "note": "physical HBM and NVML utilization are never invented; admission uses configured Spark managed capacity + ledger"
+    },
+    "ledger": {
+      "spark_managed_capacity_bytes": 144000000000,
+      "headroom_bytes": 144754820096,
+      "kv_capacity_bytes": 90000000000,
+      "kv_reserved_bytes": 0,
+      "kv_available_bytes": 90000000000,
+      "weights_committed_bytes": 0,
+      "physical_hbm_bytes": null,
+      "physical_hbm_provenance": "UNAVAILABLE",
+      "budget_total_device_bytes": 150754820096,
+      "budget_allocatable_bytes": 144754820096,
+      "budget_outstanding_bytes": 0,
+      "budget_headroom_bytes": 144754820096,
+      "budget_utilisation": 0.0,
+      "kv_pool_ceiling_bytes": 90000000000,
+      "kv_pool_outstanding_bytes": 0,
+      "kv_pool_utilisation": 0.0,
+      "queues": {
+        "depths": {
+          "interactive": 0,
+          "bulk": 0,
+          "maintenance": 0
+        },
+        "total_depth": 0,
+        "workload_classes": [
+          "interactive",
+          "bulk",
+          "maintenance"
+        ]
+      },
+      "admission_possible": true,
+      "engine_state": "device_ready",
+      "ready": true
+    },
+    "budget": {
+      "capability": "ledger",
+      "total_device_bytes": 150754820096,
+      "reserve_bytes": 6000000000,
+      "allocatable_bytes": 144754820096,
+      "outstanding_bytes": 0,
+      "headroom_bytes": 144754820096,
+      "utilisation": 0.0,
+      "leases": 0,
+      "pools": {
+        "weights": {
+          "ceiling_bytes": 144754820096,
+          "outstanding_bytes": 0,
+          "headroom_bytes": 144754820096,
+          "utilisation": 0.0,
+          "leases": 0
+        },
+        "kv": {
+          "ceiling_bytes": 90000000000,
+          "outstanding_bytes": 0,
+          "headroom_bytes": 90000000000,
+          "utilisation": 0.0,
+          "leases": 0
+        },
+        "activation": {
+          "ceiling_bytes": 144754820096,
+          "outstanding_bytes": 0,
+          "headroom_bytes": 144754820096,
+          "utilisation": 0.0,
+          "leases": 0
+        },
+        "scratch": {
+          "ceiling_bytes": 144754820096,
+          "outstanding_bytes": 0,
+          "headroom_bytes": 144754820096,
+          "utilisation": 0.0,
+          "leases": 0
+        }
+      }
+    },
+    "queues": {
+      "depths": {
+        "interactive": 0,
+        "bulk": 0,
+        "maintenance": 0
+      },
+      "total_depth": 0,
+      "workload_classes": [
+        "interactive",
+        "bulk",
+        "maintenance"
+      ]
+    },
+    "aliases": [
+      {
+        "alias": "embed",
+        "digest": "sha256:b6a972d468a2219a4a317a792ab560eada9ed4465177d9f8d5afec856b903adf",
+        "bound": true
+      },
+      {
+        "alias": "genius",
+        "digest": "sha256:a63a89c355093f2558981acb97a1c419110fc7c514e4b45cebf58d2af0f200d5",
+        "bound": true
+      },
+      {
+        "alias": "rerank",
+        "digest": "sha256:e9f4c377df3800831a2e60f1c090616489d5d227f6a1b42f11da19f130e6bcca",
+        "bound": true
+      }
+    ],
+    "models": [
+      {
+        "alias": "genius",
+        "digest": "sha256:a63a89c355093f2558981acb97a1c419110fc7c514e4b45cebf58d2af0f200d5",
+        "state": "ready",
+        "ready": true,
+        "inflight": 0
+      },
+      {
+        "alias": "embed",
+        "digest": "sha256:b6a972d468a2219a4a317a792ab560eada9ed4465177d9f8d5afec856b903adf",
+        "state": "ready",
+        "ready": true,
+        "inflight": 0
+      },
+      {
+        "alias": "rerank",
+        "digest": "sha256:e9f4c377df3800831a2e60f1c090616489d5d227f6a1b42f11da19f130e6bcca",
+        "state": "ready",
+        "ready": true,
+        "inflight": 0
+      }
+    ],
+    "raw_error": null
+  },
+  "host_memory": {
+    "provenance": "PSUTIL",
+    "total": 16483872768,
+    "available": 3086131200,
+    "used": 13397741568,
+    "MemFree": null,
+    "Cached": null,
+    "SwapTotal": 22026588160,
+    "SwapFree": 17361940480,
+    "unit": "bytes",
+    "percent": 81.3
+  },
+  "processes": {
+    "provenance": "PSUTIL",
+    "total_matched_rss_bytes": 3325337600,
+    "totals_bytes": {
+      "spark": 0,
+      "factory": 0,
+      "ocr": 0,
+      "gbrain": 0,
+      "embed": 1468514304,
+      "rerank": 0,
+      "core": 1856823296
+    }
+  },
+  "jobs": {},
+  "queues": {
+    "depths": {
+      "interactive": 0,
+      "bulk": 0,
+      "maintenance": 0
+    },
+    "total_depth": 0,
+    "workload_classes": [
+      "interactive",
+      "bulk",
+      "maintenance"
+    ]
+  },
+  "residents": [
+    {
+      "alias": "genius",
+      "digest": "sha256:a63a89c355093f2558981acb97a1c419110fc7c514e4b45cebf58d2af0f200d5",
+      "state": "ready",
+      "ready": true,
+      "inflight": 0
+    },
+    {
+      "alias": "embed",
+      "digest": "sha256:b6a972d468a2219a4a317a792ab560eada9ed4465177d9f8d5afec856b903adf",
+      "state": "ready",
+      "ready": true,
+      "inflight": 0
+    },
+    {
+      "alias": "rerank",
+      "digest": "sha256:e9f4c377df3800831a2e60f1c090616489d5d227f6a1b42f11da19f130e6bcca",
+      "state": "ready",
+      "ready": true,
+      "inflight": 0
+    }
+  ],
+  "ledger_outstanding_bytes": 0,
+  "ledger_kv_reserved_bytes": 0,
+  "budget_utilisation": 0.0,
+  "kv_pool_utilisation": 0.0
+}

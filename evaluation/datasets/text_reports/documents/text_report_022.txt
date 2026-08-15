@@ -3,6 +3,8 @@ Investor Relations Pack
 Fiscal Year 2023 - Q2
 
 CONFIDENTIAL - INTERNAL DISTRIBUTION ONLY
+Contoso Manufacturing Ltd. - Investor Relations Pack - FY2023 Q2
+
 Table of Contents
 
 1. Executive Summary
@@ -17,6 +19,8 @@ Table of Contents
 10. Customer and Pipeline Metrics
 11. Risk Factors
 12. Management Commentary
+Contoso Manufacturing Ltd. - Investor Relations Pack - FY2023 Q2
+
 Executive Summary
 
 Consolidated revenue was 2,206.7 million USD for Q2 FY2023. Gross margin reached 39.8% and net
@@ -27,6 +31,8 @@ investment in document automation and on-premises AI infrastructure.
 
 Regional performance remained balanced across Americas, EMEA, APAC, and Japan with no single
 geography exceeding forty percent of consolidated revenue during the period.
+Contoso Manufacturing Ltd. - Investor Relations Pack - FY2023 Q2
+
 Financial Highlights (USD millions)
 
 Line Item           Q2       Prior Year
@@ -37,6 +43,8 @@ Gross Profit        878.6    782.0
 Operating Expenses  456.9    434.0     
 EBITDA              421.8    371.2     
 Net Income          326.0    280.3     
+Contoso Manufacturing Ltd. - Investor Relations Pack - FY2023 Q2
+
 Quarterly Revenue Trend
 
 Q1-Q4 revenue indices (normalized): Q1=116, Q2=119, Q3=111, Q4=116. Peak quarter revenue
@@ -44,6 +52,8 @@ estimate: 2,383.2 million.
 
 Seasonal uplift in Q4 reflected enterprise renewal cycles and public-sector budget releases. Q1
 remained the softest quarter due to calendar-year procurement delays.
+Contoso Manufacturing Ltd. - Investor Relations Pack - FY2023 Q2
+
 Sales by Region
 
 Region    Revenue  YoY %  Share
@@ -52,6 +62,8 @@ Americas  580.1    8.6%   26.3%
 EMEA      554.2    8.5%   25.1%
 APAC      502.9    -1.8%  22.8%
 Japan     569.5    9.2%   25.8%
+Contoso Manufacturing Ltd. - Investor Relations Pack - FY2023 Q2
+
 Revenue Mix by Segment
 
 Enterprise: 28.0% of segment revenue.
@@ -61,6 +73,8 @@ Mid-Market: 34.2% of segment revenue.
 Public Sector: 19.1% of segment revenue.
 
 Partner: 18.6% of segment revenue.
+Contoso Manufacturing Ltd. - Investor Relations Pack - FY2023 Q2
+
 Product Line Performance
 
 Product        Units  Revenue  GM%  
@@ -69,6 +83,8 @@ Enterprise     9,322  182.9    41.8%
 Mid-Market     5,039  368.4    46.6%
 Public Sector  3,849  319.1    31.5%
 Partner        3,254  651.3    30.9%
+Contoso Manufacturing Ltd. - Investor Relations Pack - FY2023 Q2
+
 Operating Expense Detail
 
 Category             Amount  % Rev
@@ -77,6 +93,8 @@ Sales and Marketing  173.6   7.9%
 R and D              123.4   5.6% 
 G and A              159.9   7.2% 
 Total OpEx           456.9   20.7%
+Contoso Manufacturing Ltd. - Investor Relations Pack - FY2023 Q2
+
 Balance Sheet Summary
 
 Line            USD mm 
@@ -88,6 +106,8 @@ PP and E net    1,599.0
 Total Assets    5,157.9
 Long-term Debt  1,444.2
 Total Equity    2,166.3
+Contoso Manufacturing Ltd. - Investor Relations Pack - FY2023 Q2
+
 Cash Flow Statement
 
 Activity              USD mm
@@ -98,12 +118,16 @@ Financing Cash Flow   -99.7
 Net Change in Cash    217.7 
 
 Capex for the period: 117.4 million.
+Contoso Manufacturing Ltd. - Investor Relations Pack - FY2023 Q2
+
 Management Commentary and Risk Factors
 
 FX volatility may affect EMEA and Japan results. Top-10 customers represent 34.5% of TTM
 revenue. Sales added 67 quota-carrying reps in Q2.
 
 Pipeline coverage ratio: Q+1=2.4x, Q+2=1.4x, Q+3=1.4x, Q+4=2.5x.
+Contoso Manufacturing Ltd. - Investor Relations Pack - FY2023 Q2
+
 Executive Summary
 
 Consolidated revenue was 2,206.7 million USD for Q2 FY2023. Gross margin reached 39.8% and net
@@ -114,6 +138,8 @@ investment in document automation and on-premises AI infrastructure.
 
 Regional performance remained balanced across Americas, EMEA, APAC, and Japan with no single
 geography exceeding forty percent of consolidated revenue during the period.
+Contoso Manufacturing Ltd. - Investor Relations Pack - FY2023 Q2
+
 Financial Highlights (USD millions)
 
 Line Item           Q2       Prior Year
@@ -124,38 +150,48 @@ Gross Profit        878.6    782.0
 Operating Expenses  456.9    434.0     
 EBITDA              421.8    371.2     
 Net Income          326.0    280.3     
+Contoso Manufacturing Ltd. - Investor Relations Pack - FY2023 Q2
+
 Quarterly Revenue Trend
 
-Q1-Q4 revenue indices (normalized): Q1=106, Q2=100, Q3=92, Q4=87. Peak quarter revenue estimate:
-2,383.2 million.
+Q1-Q4 revenue indices (normalized): Q1=116, Q2=119, Q3=111, Q4=116. Peak quarter revenue
+estimate: 2,383.2 million.
 
 Seasonal uplift in Q4 reflected enterprise renewal cycles and public-sector budget releases. Q1
 remained the softest quarter due to calendar-year procurement delays.
+Contoso Manufacturing Ltd. - Investor Relations Pack - FY2023 Q2
+
 Sales by Region
 
 Region    Revenue  YoY %  Share
 --------  -------  -----  -----
-Americas  496.3    -1.4%  22.5%
-EMEA      390.0    2.5%   17.7%
-APAC      616.8    3.0%   28.0%
-Japan     703.5    8.3%   31.9%
+Americas  580.1    8.6%   26.3%
+EMEA      554.2    8.5%   25.1%
+APAC      502.9    -1.8%  22.8%
+Japan     569.5    9.2%   25.8%
+Contoso Manufacturing Ltd. - Investor Relations Pack - FY2023 Q2
+
 Revenue Mix by Segment
 
-Enterprise: 24.7% of segment revenue.
+Enterprise: 28.0% of segment revenue.
 
-Mid-Market: 24.4% of segment revenue.
+Mid-Market: 34.2% of segment revenue.
 
-Public Sector: 18.6% of segment revenue.
+Public Sector: 19.1% of segment revenue.
 
-Partner: 32.3% of segment revenue.
+Partner: 18.6% of segment revenue.
+Contoso Manufacturing Ltd. - Investor Relations Pack - FY2023 Q2
+
 Product Line Performance
 
 Product        Units  Revenue  GM%  
 -------------  -----  -------  -----
-Enterprise     9,746  554.1    30.7%
-Mid-Market     5,165  297.4    59.5%
-Public Sector  3,819  488.3    43.3%
-Partner        2,157  630.5    61.2%
+Enterprise     9,322  182.9    41.8%
+Mid-Market     5,039  368.4    46.6%
+Public Sector  3,849  319.1    31.5%
+Partner        3,254  651.3    30.9%
+Contoso Manufacturing Ltd. - Investor Relations Pack - FY2023 Q2
+
 Operating Expense Detail
 
 Category             Amount  % Rev
@@ -164,33 +200,41 @@ Sales and Marketing  173.6   7.9%
 R and D              123.4   5.6% 
 G and A              159.9   7.2% 
 Total OpEx           456.9   20.7%
+Contoso Manufacturing Ltd. - Investor Relations Pack - FY2023 Q2
+
 Balance Sheet Summary
 
 Line            USD mm 
 --------------  -------
-Cash            791.9  
-Receivables     967.9  
-Inventory       616.0  
-PP and E net    1,363.9
-Total Assets    4,399.7
-Long-term Debt  1,231.9
-Total Equity    1,847.9
+Cash            928.4  
+Receivables     1,134.7
+Inventory       722.1  
+PP and E net    1,599.0
+Total Assets    5,157.9
+Long-term Debt  1,444.2
+Total Equity    2,166.3
+Contoso Manufacturing Ltd. - Investor Relations Pack - FY2023 Q2
+
 Cash Flow Statement
 
 Activity              USD mm
 --------------------  ------
-Cash from Operations  448.8 
+Cash from Operations  434.9 
 Capital Expenditures  -117.4
-Financing Cash Flow   -105.7
-Net Change in Cash    225.7 
+Financing Cash Flow   -99.7 
+Net Change in Cash    217.7 
 
 Capex for the period: 117.4 million.
+Contoso Manufacturing Ltd. - Investor Relations Pack - FY2023 Q2
+
 Management Commentary and Risk Factors
 
-FX volatility may affect EMEA and Japan results. Top-10 customers represent 30.5% of TTM
-revenue. Sales added 66 quota-carrying reps in Q2.
+FX volatility may affect EMEA and Japan results. Top-10 customers represent 34.5% of TTM
+revenue. Sales added 67 quota-carrying reps in Q2.
 
-Pipeline coverage ratio: Q+1=1.3x, Q+2=3.5x, Q+3=1.6x, Q+4=3.4x.
+Pipeline coverage ratio: Q+1=2.4x, Q+2=1.4x, Q+3=1.4x, Q+4=2.5x.
+Contoso Manufacturing Ltd. - Investor Relations Pack - FY2023 Q2
+
 Executive Summary
 
 Consolidated revenue was 2,206.7 million USD for Q2 FY2023. Gross margin reached 39.8% and net
@@ -201,6 +245,8 @@ investment in document automation and on-premises AI infrastructure.
 
 Regional performance remained balanced across Americas, EMEA, APAC, and Japan with no single
 geography exceeding forty percent of consolidated revenue during the period.
+Contoso Manufacturing Ltd. - Investor Relations Pack - FY2023 Q2
+
 Financial Highlights (USD millions)
 
 Line Item           Q2       Prior Year
@@ -211,10 +257,12 @@ Gross Profit        878.6    782.0
 Operating Expenses  456.9    434.0     
 EBITDA              421.8    371.2     
 Net Income          326.0    280.3     
+Contoso Manufacturing Ltd. - Investor Relations Pack - FY2023 Q2
+
 Quarterly Revenue Trend
 
-Q1-Q4 revenue indices (normalized): Q1=86, Q2=119, Q3=99, Q4=107. Peak quarter revenue estimate:
-2,383.2 million.
+Q1-Q4 revenue indices (normalized): Q1=116, Q2=119, Q3=111, Q4=116. Peak quarter revenue
+estimate: 2,383.2 million.
 
 Seasonal uplift in Q4 reflected enterprise renewal cycles and public-sector budget releases. Q1
 remained the softest quarter due to calendar-year procurement delays.

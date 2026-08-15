@@ -1,8 +1,10 @@
 Fourth Coffee Roasters
 Management Discussion & Analysis
-Fiscal Year 2024 - Q3
+Fiscal Year 2025 - Q4
 
 CONFIDENTIAL - INTERNAL DISTRIBUTION ONLY
+Fourth Coffee Roasters - Management Discussion & Analysis - FY2025 Q4
+
 Table of Contents
 
 1. Executive Summary
@@ -17,9 +19,11 @@ Table of Contents
 10. Customer and Pipeline Metrics
 11. Risk Factors
 12. Management Commentary
+Fourth Coffee Roasters - Management Discussion & Analysis - FY2025 Q4
+
 Executive Summary
 
-Consolidated revenue was 2,699.3 million USD for Q3 FY2024. Gross margin reached 45.1% and net
+Consolidated revenue was 2,699.3 million USD for Q4 FY2025. Gross margin reached 45.1% and net
 income was 510.2 million. Headcount: 3,301 employees.
 
 Management noted stable enterprise renewals, disciplined operating expense, and continued
@@ -27,9 +31,11 @@ investment in document automation and on-premises AI infrastructure.
 
 Regional performance remained balanced across Americas, EMEA, APAC, and Japan with no single
 geography exceeding forty percent of consolidated revenue during the period.
+Fourth Coffee Roasters - Management Discussion & Analysis - FY2025 Q4
+
 Financial Highlights (USD millions)
 
-Line Item           Q3       Prior Year
+Line Item           Q4       Prior Year
 ------------------  -------  ----------
 Net Revenue         2,699.3  2,456.4   
 Cost of Revenue     1,483.2  1,379.4   
@@ -37,6 +43,8 @@ Gross Profit        1,216.1  1,082.4
 Operating Expenses  555.2    527.5     
 EBITDA              660.9    581.6     
 Net Income          510.2    438.8     
+Fourth Coffee Roasters - Management Discussion & Analysis - FY2025 Q4
+
 Quarterly Revenue Trend
 
 Q1-Q4 revenue indices (normalized): Q1=87, Q2=100, Q3=118, Q4=94. Peak quarter revenue estimate:
@@ -44,6 +52,8 @@ Q1-Q4 revenue indices (normalized): Q1=87, Q2=100, Q3=118, Q4=94. Peak quarter r
 
 Seasonal uplift in Q4 reflected enterprise renewal cycles and public-sector budget releases. Q1
 remained the softest quarter due to calendar-year procurement delays.
+Fourth Coffee Roasters - Management Discussion & Analysis - FY2025 Q4
+
 Sales by Region
 
 Region    Revenue  YoY %  Share
@@ -52,6 +62,8 @@ Americas  887.1    12.6%  32.9%
 EMEA      644.9    11.5%  23.9%
 APAC      595.7    11.6%  22.1%
 Japan     571.6    7.6%   21.2%
+Fourth Coffee Roasters - Management Discussion & Analysis - FY2025 Q4
+
 Revenue Mix by Segment
 
 Enterprise: 26.5% of segment revenue.
@@ -61,6 +73,8 @@ Mid-Market: 18.7% of segment revenue.
 Public Sector: 23.3% of segment revenue.
 
 Partner: 31.4% of segment revenue.
+Fourth Coffee Roasters - Management Discussion & Analysis - FY2025 Q4
+
 Product Line Performance
 
 Product        Units  Revenue  GM%  
@@ -69,6 +83,8 @@ Enterprise     4,175  854.4    36.5%
 Mid-Market     6,367  250.8    45.6%
 Public Sector  4,799  939.9    47.6%
 Partner        3,532  620.0    47.0%
+Fourth Coffee Roasters - Management Discussion & Analysis - FY2025 Q4
+
 Operating Expense Detail
 
 Category             Amount  % Rev
@@ -77,6 +93,8 @@ Sales and Marketing  211.0   7.8%
 R and D              149.9   5.6% 
 G and A              194.3   7.2% 
 Total OpEx           555.2   20.6%
+Fourth Coffee Roasters - Management Discussion & Analysis - FY2025 Q4
+
 Balance Sheet Summary
 
 Line            USD mm 
@@ -88,6 +106,8 @@ PP and E net    1,548.0
 Total Assets    4,993.6
 Long-term Debt  1,398.2
 Total Equity    2,097.3
+Fourth Coffee Roasters - Management Discussion & Analysis - FY2025 Q4
+
 Cash Flow Statement
 
 Activity              USD mm
@@ -98,15 +118,19 @@ Financing Cash Flow   -212.1
 Net Change in Cash    316.7 
 
 Capex for the period: 142.9 million.
+Fourth Coffee Roasters - Management Discussion & Analysis - FY2025 Q4
+
 Management Commentary and Risk Factors
 
 FX volatility may affect EMEA and Japan results. Top-10 customers represent 30.8% of TTM
-revenue. Sales added 54 quota-carrying reps in Q3.
+revenue. Sales added 54 quota-carrying reps in Q4.
 
 Pipeline coverage ratio: Q+1=2.3x, Q+2=3.4x, Q+3=2.1x, Q+4=1.5x.
+Fourth Coffee Roasters - Management Discussion & Analysis - FY2025 Q4
+
 Executive Summary
 
-Consolidated revenue was 2,699.3 million USD for Q3 FY2024. Gross margin reached 45.1% and net
+Consolidated revenue was 2,699.3 million USD for Q4 FY2025. Gross margin reached 45.1% and net
 income was 510.2 million. Headcount: 3,301 employees.
 
 Management noted stable enterprise renewals, disciplined operating expense, and continued
@@ -114,9 +138,11 @@ investment in document automation and on-premises AI infrastructure.
 
 Regional performance remained balanced across Americas, EMEA, APAC, and Japan with no single
 geography exceeding forty percent of consolidated revenue during the period.
+Fourth Coffee Roasters - Management Discussion & Analysis - FY2025 Q4
+
 Financial Highlights (USD millions)
 
-Line Item           Q3       Prior Year
+Line Item           Q4       Prior Year
 ------------------  -------  ----------
 Net Revenue         2,699.3  2,456.4   
 Cost of Revenue     1,483.2  1,379.4   
@@ -124,38 +150,48 @@ Gross Profit        1,216.1  1,082.4
 Operating Expenses  555.2    527.5     
 EBITDA              660.9    581.6     
 Net Income          510.2    438.8     
+Fourth Coffee Roasters - Management Discussion & Analysis - FY2025 Q4
+
 Quarterly Revenue Trend
 
-Q1-Q4 revenue indices (normalized): Q1=119, Q2=116, Q3=112, Q4=93. Peak quarter revenue
-estimate: 2,915.3 million.
+Q1-Q4 revenue indices (normalized): Q1=87, Q2=100, Q3=118, Q4=94. Peak quarter revenue estimate:
+2,915.3 million.
 
 Seasonal uplift in Q4 reflected enterprise renewal cycles and public-sector budget releases. Q1
 remained the softest quarter due to calendar-year procurement delays.
+Fourth Coffee Roasters - Management Discussion & Analysis - FY2025 Q4
+
 Sales by Region
 
 Region    Revenue  YoY %  Share
 --------  -------  -----  -----
-Americas  656.3    13.3%  24.3%
-EMEA      801.0    10.7%  29.7%
-APAC      609.9    -0.8%  22.6%
-Japan     632.0    2.1%   23.4%
+Americas  887.1    12.6%  32.9%
+EMEA      644.9    11.5%  23.9%
+APAC      595.7    11.6%  22.1%
+Japan     571.6    7.6%   21.2%
+Fourth Coffee Roasters - Management Discussion & Analysis - FY2025 Q4
+
 Revenue Mix by Segment
 
-Enterprise: 33.1% of segment revenue.
+Enterprise: 26.5% of segment revenue.
 
-Mid-Market: 20.8% of segment revenue.
+Mid-Market: 18.7% of segment revenue.
 
-Public Sector: 25.6% of segment revenue.
+Public Sector: 23.3% of segment revenue.
 
-Partner: 20.4% of segment revenue.
+Partner: 31.4% of segment revenue.
+Fourth Coffee Roasters - Management Discussion & Analysis - FY2025 Q4
+
 Product Line Performance
 
 Product        Units  Revenue  GM%  
 -------------  -----  -------  -----
-Enterprise     4,414  328.6    31.2%
-Mid-Market     4,505  443.2    52.4%
-Public Sector  4,336  591.4    58.7%
-Partner        9,324  231.9    45.0%
+Enterprise     4,175  854.4    36.5%
+Mid-Market     6,367  250.8    45.6%
+Public Sector  4,799  939.9    47.6%
+Partner        3,532  620.0    47.0%
+Fourth Coffee Roasters - Management Discussion & Analysis - FY2025 Q4
+
 Operating Expense Detail
 
 Category             Amount  % Rev
@@ -164,36 +200,44 @@ Sales and Marketing  211.0   7.8%
 R and D              149.9   5.6% 
 G and A              194.3   7.2% 
 Total OpEx           555.2   20.6%
+Fourth Coffee Roasters - Management Discussion & Analysis - FY2025 Q4
+
 Balance Sheet Summary
 
 Line            USD mm 
 --------------  -------
-Cash            948.1  
-Receivables     1,158.8
-Inventory       737.4  
-PP and E net    1,632.9
-Total Assets    5,267.4
-Long-term Debt  1,474.9
-Total Equity    2,212.3
+Cash            898.8  
+Receivables     1,098.6
+Inventory       699.1  
+PP and E net    1,548.0
+Total Assets    4,993.6
+Long-term Debt  1,398.2
+Total Equity    2,097.3
+Fourth Coffee Roasters - Management Discussion & Analysis - FY2025 Q4
+
 Cash Flow Statement
 
 Activity              USD mm
 --------------------  ------
-Cash from Operations  701.9 
+Cash from Operations  671.7 
 Capital Expenditures  -142.9
-Financing Cash Flow   -199.9
-Net Change in Cash    359.2 
+Financing Cash Flow   -212.1
+Net Change in Cash    316.7 
 
 Capex for the period: 142.9 million.
+Fourth Coffee Roasters - Management Discussion & Analysis - FY2025 Q4
+
 Management Commentary and Risk Factors
 
-FX volatility may affect EMEA and Japan results. Top-10 customers represent 33.1% of TTM
-revenue. Sales added 74 quota-carrying reps in Q3.
+FX volatility may affect EMEA and Japan results. Top-10 customers represent 30.8% of TTM
+revenue. Sales added 54 quota-carrying reps in Q4.
 
-Pipeline coverage ratio: Q+1=1.4x, Q+2=3.4x, Q+3=2.4x, Q+4=1.9x.
+Pipeline coverage ratio: Q+1=2.3x, Q+2=3.4x, Q+3=2.1x, Q+4=1.5x.
+Fourth Coffee Roasters - Management Discussion & Analysis - FY2025 Q4
+
 Executive Summary
 
-Consolidated revenue was 2,699.3 million USD for Q3 FY2024. Gross margin reached 45.1% and net
+Consolidated revenue was 2,699.3 million USD for Q4 FY2025. Gross margin reached 45.1% and net
 income was 510.2 million. Headcount: 3,301 employees.
 
 Management noted stable enterprise renewals, disciplined operating expense, and continued
@@ -201,9 +245,11 @@ investment in document automation and on-premises AI infrastructure.
 
 Regional performance remained balanced across Americas, EMEA, APAC, and Japan with no single
 geography exceeding forty percent of consolidated revenue during the period.
+Fourth Coffee Roasters - Management Discussion & Analysis - FY2025 Q4
+
 Financial Highlights (USD millions)
 
-Line Item           Q3       Prior Year
+Line Item           Q4       Prior Year
 ------------------  -------  ----------
 Net Revenue         2,699.3  2,456.4   
 Cost of Revenue     1,483.2  1,379.4   
@@ -211,9 +257,11 @@ Gross Profit        1,216.1  1,082.4
 Operating Expenses  555.2    527.5     
 EBITDA              660.9    581.6     
 Net Income          510.2    438.8     
+Fourth Coffee Roasters - Management Discussion & Analysis - FY2025 Q4
+
 Quarterly Revenue Trend
 
-Q1-Q4 revenue indices (normalized): Q1=103, Q2=98, Q3=86, Q4=106. Peak quarter revenue estimate:
+Q1-Q4 revenue indices (normalized): Q1=87, Q2=100, Q3=118, Q4=94. Peak quarter revenue estimate:
 2,915.3 million.
 
 Seasonal uplift in Q4 reflected enterprise renewal cycles and public-sector budget releases. Q1

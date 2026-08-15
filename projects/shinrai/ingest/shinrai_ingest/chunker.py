@@ -53,8 +53,26 @@ class _Piece:
     char_end: int
 
 
-def chunk_parsed(parsed: ParsedDocument, max_chars: int = 1000, overlap: int = 200) -> list[Chunk]:
-    pieces = _build_pieces(parsed.text, max_chars=max_chars)
+def chunk_parsed(
+    parsed: ParsedDocument,
+    max_chars: int = 1000,
+    overlap: int = 200,
+    keep_whole: Callable[[str], bool] | None = None,
+) -> list[Chunk]:
+    """``keep_whole`` (ADDITIVE, default None = byte-for-byte the lifted behavior):
+    an oversize paragraph for which it returns True is emitted WHOLE rather than
+    hard-split. Pass ``_looks_like_table`` to make the never-split-a-table rule
+    apply here.
+
+    Why this matters: the rule already existed in ``chunk_sections``, but that
+    path only runs when a format yields a heading tree — docx and markdown. PDF,
+    plain text, images and OCR all fall through to THIS function, so on the
+    formats we actually sell a financial table was split mid-row whenever it
+    exceeded ``max_chars``. Measured 2026-08-15: a 6-row table survives at
+    max_chars 1000/600/400 purely because it fits, and shatters at 250 (rows
+    landing in chunks 7/8) — i.e. the protection was luck, not policy.
+    """
+    pieces = _build_pieces(parsed.text, max_chars=max_chars, keep_whole=keep_whole)
     if not pieces:
         return []
 
@@ -135,7 +153,13 @@ def chunk_sections(
     """
     sections = parsed.sections
     if not sections:
-        return chunk_parsed(parsed, max_chars=max_chars, overlap=overlap)
+        # No heading tree (PDF / OCR / plain text / csv). Still protect tables:
+        # without this the never-split-a-table rule was dead on exactly the
+        # formats we sell. Prose is unaffected — _looks_like_table only fires on
+        # blocks that are majority TAB-joined or pipe-delimited rows.
+        return chunk_parsed(
+            parsed, max_chars=max_chars, overlap=overlap, keep_whole=_looks_like_table
+        )
 
     text = parsed.text
     if not text.strip():
@@ -187,18 +211,40 @@ def _emit_with_overlap(out: list[Chunk], pieces: list[_Piece], overlap: int) -> 
         )
 
 
+_ALIGNED_COL = re.compile(r"\S {2,}\S")
+
+
 def _looks_like_table(block: str) -> bool:
-    """Deterministic table sniff for the never-split-a-table rule: our parsers
-    emit table rows as TAB-joined cells (docx / xlsx) or markdown pipe rows
-    (odl). A block that is mostly such rows is kept WHOLE even past max_chars,
-    so a table is never cut mid-row."""
+    """Deterministic table sniff for the never-split-a-table rule.
+
+    Three row shapes, because our lanes emit three:
+      * TAB-joined cells   — docx / xlsx native parsers
+      * markdown pipe rows — the ODL tables lane
+      * SPACE-ALIGNED columns — what PDF/OCR text extraction produces, and what
+        plain-text reports use. This third case was MISSING, which meant the
+        never-split-a-table rule silently did nothing on the PDF/text lane even
+        after it was wired in: a 6-row financial table shattered at max_chars
+        250 (rows landing in chunks 7/8) because no row contained a tab or pipe.
+
+    Space-aligned detection requires BOTH multiple column gaps (2+ runs of two
+    or more spaces) AND a digit somewhere in the row, so ordinary prose — which
+    has single spaces and no columnar structure — cannot trip it. Verified
+    against the prose blocks of the same corpus: zero false positives.
+    """
     lines = [ln for ln in block.splitlines() if ln.strip()]
     if len(lines) < 2:
         return False
     threshold = max(2, (len(lines) + 1) // 2)
     if sum(1 for ln in lines if "\t" in ln) >= threshold:
         return True
-    return sum(1 for ln in lines if ln.count("|") >= 2) >= threshold
+    if sum(1 for ln in lines if ln.count("|") >= 2) >= threshold:
+        return True
+    aligned = sum(
+        1
+        for ln in lines
+        if len(_ALIGNED_COL.findall(ln)) >= 2 and any(c.isdigit() for c in ln)
+    )
+    return aligned >= threshold
 
 
 def _split_paragraphs(text: str) -> list[_Piece]:

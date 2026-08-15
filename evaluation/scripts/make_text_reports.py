@@ -21,12 +21,13 @@ from typing import Any
 from utils import Config, load_config, setup_logging
 
 from make_scanned_pdfs import (  # noqa: E402
-    _COMPANIES,
-    _REPORT_KINDS,
+    CorpIdentity,
     _corp_financials,
+    _corp_identity,
     _corp_rng,
     _fmt_millions,
     _fmt_pct,
+    assert_identity_unique,
 )
 
 _SECTIONS = [
@@ -71,29 +72,33 @@ def _wrap(body: str, width: int = 96) -> str:
     return "\n".join(out)
 
 
-def _page_cover(company: str, report_kind: str, fy: int, quarter: str) -> str:
+def _page_cover(ident: CorpIdentity) -> str:
     return "\n".join(
         [
-            company,
-            report_kind,
-            f"Fiscal Year {fy} - {quarter}",
+            ident.company,
+            ident.report_kind,
+            f"Fiscal Year {ident.fy} - {ident.quarter}",
             "",
             "CONFIDENTIAL - INTERNAL DISTRIBUTION ONLY",
         ]
     )
 
 
-def _page_toc(sections: list[str]) -> str:
-    lines = ["Table of Contents", ""]
+def _page_toc(ident: CorpIdentity, sections: list[str]) -> str:
+    lines = [ident.line, "", "Table of Contents", ""]
     for i, sec in enumerate(sections, 1):
         lines.append(f"{i}. {sec}")
     return "\n".join(lines)
 
 
-def _fill_body_page(slot: int, rng: Any, fin: dict[str, float], quarter: str, fy: int) -> str:
+def _fill_body_page(slot: int, rng: Any, fin: dict[str, float], ident: CorpIdentity) -> str:
     regions = ["Americas", "EMEA", "APAC", "Japan"]
     products = ["Enterprise", "Mid-Market", "Public Sector", "Partner"]
-    blocks: list[str] = []
+    quarter, fy = ident.quarter, ident.fy
+    # Running header (W0.1b): without it only the cover names the company, so every
+    # chunk that actually holds a number is lexically anonymous and a company-named
+    # query can match only the cover — which contains none of the data being asked for.
+    blocks: list[str] = [ident.line]
 
     if slot == 0:
         blocks.append("Executive Summary")
@@ -237,19 +242,24 @@ def _fill_body_page(slot: int, rng: Any, fin: dict[str, float], quarter: str, fy
 
 def build_report_txt(doc_idx: int, pages: int, out_path: Path) -> None:
     rng = _corp_rng(doc_idx)
-    company = _COMPANIES[doc_idx % len(_COMPANIES)]
-    report_kind = _REPORT_KINDS[doc_idx % len(_REPORT_KINDS)]
-    fy = 2022 + (doc_idx % 4)
-    quarter = ("Q1", "Q2", "Q3", "Q4")[doc_idx % 4]
+    ident = _corp_identity(doc_idx)
     fin = _corp_financials(rng)
 
-    parts: list[str] = [_page_cover(company, report_kind, fy, quarter)]
+    parts: list[str] = [_page_cover(ident)]
     if pages > 1:
-        parts.append(_page_toc(_SECTIONS[: min(12, pages - 2)]))
+        parts.append(_page_toc(ident, _SECTIONS[: min(12, pages - 2)]))
 
+    # A slot is rendered ONCE and reused wherever it recurs (W0.1c). Previously
+    # each recurrence drew fresh values from the advancing rng, so "Quarterly
+    # Revenue Trend" appeared three times in one document with three different
+    # number sets — a question about it has no determinate answer.
     body_pages = max(0, pages - 2) if pages > 2 else max(0, pages - 1)
+    rendered: dict[int, str] = {}
     for i in range(body_pages):
-        parts.append(_fill_body_page(i % 10, rng, fin, quarter, fy))
+        slot = i % 10
+        if slot not in rendered:
+            rendered[slot] = _fill_body_page(slot, rng, fin, ident)
+        parts.append(rendered[slot])
 
     out_path.write_text(_PAGE_SEP.join(parts), encoding="utf-8")
 
@@ -257,6 +267,7 @@ def build_report_txt(doc_idx: int, pages: int, out_path: Path) -> None:
 def build_corpus(cfg: Config, docs_dir: Path, force: bool, log) -> int:
     n_docs = int(cfg.get("datasets.text_reports.n_documents", 100))
     pages = int(cfg.get("datasets.text_reports.pages_per_doc", 25))
+    assert_identity_unique(n_docs)  # W0.1a — a collision makes answer accuracy unmeasurable
     if force:
         for stale in docs_dir.glob("*.pdf"):
             stale.unlink()

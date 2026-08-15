@@ -1,13 +1,12 @@
 # Multi-Domain 128GB Unified-Memory Validation — Acceptance Note
 
 > Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社  
-> Date: 2026-08-12  
-> Harness: `ops/h200-multidomain-128gb-stress.sh` + `ops/h200-multidomain-128gb-stress.py`  
-> Primary artifacts: `artifacts/multidomain-128gb/20260811T190350Z/` (pressure)  
-> Prove-plane: `artifacts/multidomain-128gb/20260811T185846Z/`  
-> Prior concurrency-only run: `artifacts/multidomain-128gb/20260811T180527Z/` (ledger ≈0 — insufficient alone)
+> Updated: 2026-08-12  
+> Harness: `ops/h200-multidomain-128gb-stress.sh` + `.py`  
+> Ceiling-push artifacts: `artifacts/multidomain-128gb/20260812T170211Z/`  
+> Prior pressure: `20260811T190350Z/` · concurrency-only: `20260811T180527Z/`
 
-## Verdicts (separate)
+## Verdicts
 
 | Plane | Result |
 |-------|--------|
@@ -16,80 +15,68 @@
 | Accounting integrity | **CONDITIONAL** |
 | **OVERALL** | **CONDITIONAL GO** |
 
-## What changed vs the prior “PASS”
+## What you asked for vs what was measured
 
-The earlier multi-domain run proved Corporate+Education+Factory concurrency but **did not exercise the Spark memory ledger** (peak Spark usage ≈0, no queue/admission). This harness closes that gap by driving real `POST /v1/generate|embed|rerank` (bulk queue) with intensity profiles, while still running domain ingest/Factory jobs.
+Goal: push concurrent Corporate + Education + Factory + Spark inference toward **128GB**, observe queue/admission when overloaded, as a preview of Spark-server behavior.
 
-## Hardware / capacity discrepancy (measured, not “fixed”)
-
-| Quantity | Value | Unit / provenance |
-|----------|-------|-------------------|
-| Nominal marketing ceiling | 128 | GB (label) |
-| Client host MemTotal | 15.352 | GiB (PSUTIL laptop — **not** H200) |
-| Spark `spark_managed_capacity_bytes` | 144.0 | GB decimal (CONFIGURED) |
-| Spark `budget.total_device_bytes` | 150.755 | GB decimal (live) |
-| Spark KV pool ceiling | 90.0 | GB decimal (SPARK-LEDGER) |
-| Safety reserve | 6.0 | GB decimal (CONFIGURED) |
-| `physical_hbm_bytes` | UNAVAILABLE | never invented |
-
-**Why Spark can report ~144–150 GB while marketing says 128 GB:** live cutover configures `TOTAL_DEVICE_BYTES` from H200 measured HBM minus CUDA/reserve carve (see `projects/spark/config/base.toml` H200 comments). That is a **configured ledger budget**, not a claim that the laptop’s 15 GiB MemTotal is 128 GB. Client MemAvailable must not be treated as H200 HBM (`MEASUREMENT_HOST_IS_CLIENT=1`, host stop not enforced).
-
-## Spark ledger under real load (pressure run)
+### Ceiling-push run (`--ceiling`, hold-no-consume, up to **256** concurrent generates)
 
 | Metric | Measured |
 |--------|----------|
-| Peak outstanding | **15.375 GB** |
-| Peak KV reserved | **9.694 GB** |
-| Peak KV pool utilisation | **0.108 (10.8%)** |
-| Peak budget utilisation | ~0.106 |
-| Min headroom | **129.38 GB** |
-| First MEMORY_DENIED / RESOURCE_EXHAUSTED | **None** |
-| GPU-OS 75/85/93/97 bands | **NOT_REACHED** |
-| Page preemption | **NOT IMPLEMENTED** (code/docs) |
-| Recovery after waves | **drained=true**; probe ACCEPTED |
+| Spark configured budget | **144.0 GB** (ledger) / `budget.total` **150.8 GB** |
+| KV pool ceiling | **90.0 GB** |
+| Peak Spark accounted usage | **25.092 GB** |
+| Peak KV utilisation | **0.279 (27.9%)** |
+| Peak concurrent wave | **256** (all ACCEPTED) |
+| RESOURCE_EXHAUSTED / memory_denied | **NO** |
+| 75/85/93/97% GPU-OS bands | **NOT_REACHED** |
+| Preemption | **NOT IMPLEMENTED** |
+| Recovery after waves | **drained=true**, probe ACCEPTED |
+| Isolation | **PASS** |
+| factory-vlm resident | **False** (not promoted on this cutover) |
+| Control-plane weights_committed | **0** while genius/embed/rerank READY → **RESOURCE-MANAGEMENT-ENFORCEMENT GAP** |
 
-Wave ladder (all ACCEPTED until n128 partial connect failures):
+Wave ladder (peak KV is run-global max):
 
-| Wave | Concurrency | Peak KV |
-|------|-------------|---------|
-| medium | 16 | 1.676 GB |
-| heavy | 32 | 5.311 GB |
-| pressure | 48 | 8.554 GB |
-| pressure | 64 | 9.124 GB |
-| pressure | 96–128 | **9.694 GB (plateau)** |
+| Wave | Concurrent | Peak KV seen in run |
+|------|------------|---------------------|
+| n32 | 32 | 14.8 GB |
+| n64–n96 | 64–96 | 14.8 GB |
+| n128–n256 | 128–256 | **25.1 GB** |
 
-**Finding:** real `/v1/generate` **does** move the Spark KV ledger, but concurrent PRESSURE sessions plateau near ~10 GB KV (~17× ~0.57 GB/32k-session estimate) despite a 90 GB KV pool and up to 128 submits. Queue events were observed (3), but **memory-protective admission (`memory_denied`) was not reached**. Do **not** call 128GB memory-management boundary validated.
+### Why this did **not** fill 128GB
 
-Likely effective ceiling is scheduler/engine concurrency / lease lifetime under one API tenant — **not** invented; report as **NOT REACHED** for 75%+ watermarks.
+Honest limits of the **live** stack (not invented):
 
-## Accounting integrity
+1. **Genius `max_concurrent_sequences: 4`** — only a few sequences dispatch at once; others wait.
+2. **Spark `request_timeout_ms = 30000`** — queued work cannot hold leases forever; long waits cancel.
+3. **KV ledger plateau ~25GB** even at 256 concurrent admits — well below the 90GB KV pool and 128GB marketing ceiling.
+4. **Weights not reflected on control-plane ledger** (`weights_committed_bytes=0`) while PINNED models are READY — physical HBM on H200 is not visible as NVML from the laptop (`physical_hbm=UNAVAILABLE`).
+5. **Laptop MemTotal ≈ 15 GiB** is the measurement host, not H200 HBM — do not equate client RAM with appliance memory.
 
-- Timeline peak outstanding **15.37 GB** vs client host/RSS growth ≪ that (H200 remote) → no false ACCOUNTING_DIVERGENCE on laptop RSS.
-- Gap note: at times `weights_committed_bytes=0` while aliases later show READY → **RESOURCE-MANAGEMENT-ENFORCEMENT GAP** (control-plane weights lease vs remote engine) — CONDITIONAL, not patched during the run.
+So: concurrency and recovery work; **128GB fill + protective memory admission were NOT reached** on this cutover. On a future Spark server box, re-run with `--ceiling` **on the same host as Spark** (`MEASUREMENT_HOST_IS_CLIENT=0`) and ensure factory-vlm + weight ledger sync before claiming physical 128GB management.
 
-## Isolation
+## How Spark managed load (what we did see)
 
-Cross-tenant / cross-product checks **PASS** on pressure artifacts.
+- High concurrency was **accepted** (no cascade FAIL).
+- Some **queue events** recorded (9); no first “queue phase” name in banner because taxonomy stayed SUCCESS.
+- After each wave, **headroom recovered** and a light probe was ACCEPTED again.
+- No OOM, no Spark crash, no pinned eviction in this run.
 
-## Domain notes
+That is useful for Spark-server planning: the system prefers **accept + queue/dispatch throttle** over hard shed at the intensities this harness can sustain today.
 
-- Intensity matrix `2+2+2` LIGHT→PRESSURE completed with isolation PASS.
-- Factory `needs_clarify` remains a valid fail-closed CAD outcome.
-- `SKIP_HEAVY_DOMAIN_RAMPS=1` used for this pressure run; full 4/8 mixed matrix remains evidenced by `20260811T180527Z`.
-
-## Explicit non-claims
-
-Does not prove enterprise ACL, internet-scale QPS, SLA, answer correctness, GPU-OS watermark ladder, or page-level preemption. Physical HBM/NVML = UNAVAILABLE.
-
-## How to re-run
+## How to re-run (including on Spark server later)
 
 ```bash
-# Prove Spark ledger moves first
-bash ops/h200-multidomain-128gb-stress.sh --prove-plane
+# Ceiling push toward configured budget / concurrent overload behavior
+bash ops/h200-multidomain-128gb-stress.sh --ceiling
 
-# Pressure validation (default SPARK_PRESSURE_CONCURRENCY=128)
-SKIP_HEAVY_DOMAIN_RAMPS=1 bash ops/h200-multidomain-128gb-stress.sh --pressure
-
-# Full domain matrix + pressure
-bash ops/h200-multidomain-128gb-stress.sh
+# On the Spark machine itself (so host Mem* ≈ device host):
+MEASUREMENT_HOST_IS_CLIENT=0 ENFORCE_HOST_PHYSICAL_STOP=1 \
+  SPARK_PRESSURE_CONCURRENCY=256 \
+  bash ops/h200-multidomain-128gb-stress.sh --ceiling
 ```
+
+## Non-claims
+
+Does not prove enterprise ACL, SLA, answer correctness, page preemption, or that the full 128GB HBM is safely allocatable. Do not treat CONDITIONAL GO as “128GB memory manager validated.”

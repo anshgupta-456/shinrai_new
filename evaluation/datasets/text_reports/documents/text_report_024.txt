@@ -1,8 +1,10 @@
 Adventure Works Global
 Segment Performance Review
-Fiscal Year 2025 - Q4
+Fiscal Year 2023 - Q2
 
 CONFIDENTIAL - INTERNAL DISTRIBUTION ONLY
+Adventure Works Global - Segment Performance Review - FY2023 Q2
+
 Table of Contents
 
 1. Executive Summary
@@ -17,9 +19,11 @@ Table of Contents
 10. Customer and Pipeline Metrics
 11. Risk Factors
 12. Management Commentary
+Adventure Works Global - Segment Performance Review - FY2023 Q2
+
 Executive Summary
 
-Consolidated revenue was 3,869.0 million USD for Q4 FY2025. Gross margin reached 32.1% and net
+Consolidated revenue was 3,869.0 million USD for Q2 FY2023. Gross margin reached 32.1% and net
 income was 386.4 million. Headcount: 1,586 employees.
 
 Management noted stable enterprise renewals, disciplined operating expense, and continued
@@ -27,9 +31,11 @@ investment in document automation and on-premises AI infrastructure.
 
 Regional performance remained balanced across Americas, EMEA, APAC, and Japan with no single
 geography exceeding forty percent of consolidated revenue during the period.
+Adventure Works Global - Segment Performance Review - FY2023 Q2
+
 Financial Highlights (USD millions)
 
-Line Item           Q4       Prior Year
+Line Item           Q2       Prior Year
 ------------------  -------  ----------
 Net Revenue         3,869.0  3,520.8   
 Cost of Revenue     2,628.0  2,444.0   
@@ -37,6 +43,8 @@ Gross Profit        1,241.0  1,104.5
 Operating Expenses  682.1    648.0     
 EBITDA              558.9    491.8     
 Net Income          386.4    332.3     
+Adventure Works Global - Segment Performance Review - FY2023 Q2
+
 Quarterly Revenue Trend
 
 Q1-Q4 revenue indices (normalized): Q1=104, Q2=107, Q3=99, Q4=91. Peak quarter revenue estimate:
@@ -44,6 +52,8 @@ Q1-Q4 revenue indices (normalized): Q1=104, Q2=107, Q3=99, Q4=91. Peak quarter r
 
 Seasonal uplift in Q4 reflected enterprise renewal cycles and public-sector budget releases. Q1
 remained the softest quarter due to calendar-year procurement delays.
+Adventure Works Global - Segment Performance Review - FY2023 Q2
+
 Sales by Region
 
 Region    Revenue  YoY %  Share
@@ -52,6 +62,8 @@ Americas  751.5    -0.7%  19.4%
 EMEA      1,043.2  -0.8%  27.0%
 APAC      1,033.2  11.6%  26.7%
 Japan     1,041.1  2.7%   26.9%
+Adventure Works Global - Segment Performance Review - FY2023 Q2
+
 Revenue Mix by Segment
 
 Enterprise: 16.9% of segment revenue.
@@ -61,6 +73,8 @@ Mid-Market: 29.2% of segment revenue.
 Public Sector: 32.5% of segment revenue.
 
 Partner: 21.5% of segment revenue.
+Adventure Works Global - Segment Performance Review - FY2023 Q2
+
 Product Line Performance
 
 Product        Units  Revenue  GM%  
@@ -69,6 +83,8 @@ Enterprise     7,523  744.3    50.6%
 Mid-Market     5,926  531.2    30.1%
 Public Sector  4,876  1,073.7  33.9%
 Partner        3,196  1,066.5  47.1%
+Adventure Works Global - Segment Performance Review - FY2023 Q2
+
 Operating Expense Detail
 
 Category             Amount  % Rev
@@ -77,6 +93,8 @@ Sales and Marketing  259.2   6.7%
 R and D              184.2   4.8% 
 G and A              238.7   6.2% 
 Total OpEx           682.1   17.6%
+Adventure Works Global - Segment Performance Review - FY2023 Q2
+
 Balance Sheet Summary
 
 Line            USD mm 
@@ -88,6 +106,8 @@ PP and E net    2,495.4
 Total Assets    8,049.5
 Long-term Debt  2,253.9
 Total Equity    3,380.8
+Adventure Works Global - Segment Performance Review - FY2023 Q2
+
 Cash Flow Statement
 
 Activity              USD mm
@@ -98,15 +118,19 @@ Financing Cash Flow   -179.8
 Net Change in Cash    283.6 
 
 Capex for the period: 61.8 million.
+Adventure Works Global - Segment Performance Review - FY2023 Q2
+
 Management Commentary and Risk Factors
 
 FX volatility may affect EMEA and Japan results. Top-10 customers represent 24.9% of TTM
-revenue. Sales added 78 quota-carrying reps in Q4.
+revenue. Sales added 78 quota-carrying reps in Q2.
 
 Pipeline coverage ratio: Q+1=2.5x, Q+2=3.3x, Q+3=1.9x, Q+4=1.2x.
+Adventure Works Global - Segment Performance Review - FY2023 Q2
+
 Executive Summary
 
-Consolidated revenue was 3,869.0 million USD for Q4 FY2025. Gross margin reached 32.1% and net
+Consolidated revenue was 3,869.0 million USD for Q2 FY2023. Gross margin reached 32.1% and net
 income was 386.4 million. Headcount: 1,586 employees.
 
 Management noted stable enterprise renewals, disciplined operating expense, and continued
@@ -114,9 +138,11 @@ investment in document automation and on-premises AI infrastructure.
 
 Regional performance remained balanced across Americas, EMEA, APAC, and Japan with no single
 geography exceeding forty percent of consolidated revenue during the period.
+Adventure Works Global - Segment Performance Review - FY2023 Q2
+
 Financial Highlights (USD millions)
 
-Line Item           Q4       Prior Year
+Line Item           Q2       Prior Year
 ------------------  -------  ----------
 Net Revenue         3,869.0  3,520.8   
 Cost of Revenue     2,628.0  2,444.0   
@@ -124,38 +150,48 @@ Gross Profit        1,241.0  1,104.5
 Operating Expenses  682.1    648.0     
 EBITDA              558.9    491.8     
 Net Income          386.4    332.3     
+Adventure Works Global - Segment Performance Review - FY2023 Q2
+
 Quarterly Revenue Trend
 
-Q1-Q4 revenue indices (normalized): Q1=110, Q2=86, Q3=104, Q4=89. Peak quarter revenue estimate:
+Q1-Q4 revenue indices (normalized): Q1=104, Q2=107, Q3=99, Q4=91. Peak quarter revenue estimate:
 4,178.5 million.
 
 Seasonal uplift in Q4 reflected enterprise renewal cycles and public-sector budget releases. Q1
 remained the softest quarter due to calendar-year procurement delays.
+Adventure Works Global - Segment Performance Review - FY2023 Q2
+
 Sales by Region
 
 Region    Revenue  YoY %  Share
 --------  -------  -----  -----
-Americas  1,070.1  2.5%   27.7%
-EMEA      1,097.8  1.9%   28.4%
-APAC      1,023.3  11.6%  26.4%
-Japan     677.7    2.8%   17.5%
+Americas  751.5    -0.7%  19.4%
+EMEA      1,043.2  -0.8%  27.0%
+APAC      1,033.2  11.6%  26.7%
+Japan     1,041.1  2.7%   26.9%
+Adventure Works Global - Segment Performance Review - FY2023 Q2
+
 Revenue Mix by Segment
 
-Enterprise: 25.3% of segment revenue.
+Enterprise: 16.9% of segment revenue.
 
-Mid-Market: 28.5% of segment revenue.
+Mid-Market: 29.2% of segment revenue.
 
-Public Sector: 16.2% of segment revenue.
+Public Sector: 32.5% of segment revenue.
 
-Partner: 30.0% of segment revenue.
+Partner: 21.5% of segment revenue.
+Adventure Works Global - Segment Performance Review - FY2023 Q2
+
 Product Line Performance
 
 Product        Units  Revenue  GM%  
 -------------  -----  -------  -----
-Enterprise     5,754  1,087.9  49.3%
-Mid-Market     2,488  772.2    59.9%
-Public Sector  1,210  936.1    51.2%
-Partner        1,713  889.2    34.1%
+Enterprise     7,523  744.3    50.6%
+Mid-Market     5,926  531.2    30.1%
+Public Sector  4,876  1,073.7  33.9%
+Partner        3,196  1,066.5  47.1%
+Adventure Works Global - Segment Performance Review - FY2023 Q2
+
 Operating Expense Detail
 
 Category             Amount  % Rev
@@ -164,36 +200,44 @@ Sales and Marketing  259.2   6.7%
 R and D              184.2   4.8% 
 G and A              238.7   6.2% 
 Total OpEx           682.1   17.6%
+Adventure Works Global - Segment Performance Review - FY2023 Q2
+
 Balance Sheet Summary
 
 Line            USD mm 
 --------------  -------
-Cash            1,486.8
-Receivables     1,817.1
-Inventory       1,156.4
-PP and E net    2,560.5
-Total Assets    8,259.7
-Long-term Debt  2,312.7
-Total Equity    3,469.1
+Cash            1,448.9
+Receivables     1,770.9
+Inventory       1,126.9
+PP and E net    2,495.4
+Total Assets    8,049.5
+Long-term Debt  2,253.9
+Total Equity    3,380.8
+Adventure Works Global - Segment Performance Review - FY2023 Q2
+
 Cash Flow Statement
 
 Activity              USD mm
 --------------------  ------
-Cash from Operations  498.8 
+Cash from Operations  525.3 
 Capital Expenditures  -61.8 
-Financing Cash Flow   -101.9
-Net Change in Cash    335.1 
+Financing Cash Flow   -179.8
+Net Change in Cash    283.6 
 
 Capex for the period: 61.8 million.
+Adventure Works Global - Segment Performance Review - FY2023 Q2
+
 Management Commentary and Risk Factors
 
-FX volatility may affect EMEA and Japan results. Top-10 customers represent 30.5% of TTM
-revenue. Sales added 56 quota-carrying reps in Q4.
+FX volatility may affect EMEA and Japan results. Top-10 customers represent 24.9% of TTM
+revenue. Sales added 78 quota-carrying reps in Q2.
 
-Pipeline coverage ratio: Q+1=2.5x, Q+2=2.0x, Q+3=1.7x, Q+4=2.6x.
+Pipeline coverage ratio: Q+1=2.5x, Q+2=3.3x, Q+3=1.9x, Q+4=1.2x.
+Adventure Works Global - Segment Performance Review - FY2023 Q2
+
 Executive Summary
 
-Consolidated revenue was 3,869.0 million USD for Q4 FY2025. Gross margin reached 32.1% and net
+Consolidated revenue was 3,869.0 million USD for Q2 FY2023. Gross margin reached 32.1% and net
 income was 386.4 million. Headcount: 1,586 employees.
 
 Management noted stable enterprise renewals, disciplined operating expense, and continued
@@ -201,9 +245,11 @@ investment in document automation and on-premises AI infrastructure.
 
 Regional performance remained balanced across Americas, EMEA, APAC, and Japan with no single
 geography exceeding forty percent of consolidated revenue during the period.
+Adventure Works Global - Segment Performance Review - FY2023 Q2
+
 Financial Highlights (USD millions)
 
-Line Item           Q4       Prior Year
+Line Item           Q2       Prior Year
 ------------------  -------  ----------
 Net Revenue         3,869.0  3,520.8   
 Cost of Revenue     2,628.0  2,444.0   
@@ -211,9 +257,11 @@ Gross Profit        1,241.0  1,104.5
 Operating Expenses  682.1    648.0     
 EBITDA              558.9    491.8     
 Net Income          386.4    332.3     
+Adventure Works Global - Segment Performance Review - FY2023 Q2
+
 Quarterly Revenue Trend
 
-Q1-Q4 revenue indices (normalized): Q1=90, Q2=98, Q3=101, Q4=116. Peak quarter revenue estimate:
+Q1-Q4 revenue indices (normalized): Q1=104, Q2=107, Q3=99, Q4=91. Peak quarter revenue estimate:
 4,178.5 million.
 
 Seasonal uplift in Q4 reflected enterprise renewal cycles and public-sector budget releases. Q1

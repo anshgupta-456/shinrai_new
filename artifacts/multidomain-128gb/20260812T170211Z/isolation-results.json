@@ -1,0 +1,152 @@
+{
+  "ok": true,
+  "phases": [
+    {
+      "name": "ensure-residents",
+      "isolation": {
+        "ok": true,
+        "checks": []
+      }
+    },
+    {
+      "name": "ceiling-mixed-2-2-2",
+      "isolation": {
+        "ok": true,
+        "checks": [
+          {
+            "id": "factory_wall_factory-stress-002_vs_factory-stress-001",
+            "status": "pass",
+            "message": "404"
+          },
+          {
+            "id": "factory_wall_factory-stress-001_vs_factory-stress-002",
+            "status": "pass",
+            "message": "404"
+          },
+          {
+            "id": "file_cross_product",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "file_cross_tenant",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "file_cross_product",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "file_cross_tenant",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "file_cross_product",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "file_cross_tenant",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "file_cross_product",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "file_cross_tenant",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "isolation_summary",
+            "status": "pass",
+            "message": "no leaks observed"
+          }
+        ]
+      }
+    },
+    {
+      "name": "ceiling-wave-n32",
+      "isolation": {
+        "ok": true,
+        "checks": []
+      }
+    },
+    {
+      "name": "ceiling-wave-n64",
+      "isolation": {
+        "ok": true,
+        "checks": []
+      }
+    },
+    {
+      "name": "ceiling-wave-n96",
+      "isolation": {
+        "ok": true,
+        "checks": []
+      }
+    },
+    {
+      "name": "ceiling-wave-n128",
+      "isolation": {
+        "ok": true,
+        "checks": []
+      }
+    },
+    {
+      "name": "ceiling-wave-n160",
+      "isolation": {
+        "ok": true,
+        "checks": []
+      }
+    },
+    {
+      "name": "ceiling-wave-n192",
+      "isolation": {
+        "ok": true,
+        "checks": []
+      }
+    },
+    {
+      "name": "ceiling-wave-n256",
+      "isolation": {
+        "ok": true,
+        "checks": []
+      }
+    },
+    {
+      "name": "ceiling-wave-n256",
+      "isolation": {
+        "ok": true,
+        "checks": []
+      }
+    },
+    {
+      "name": "recovery-after-ceiling",
+      "isolation": {
+        "ok": true,
+        "checks": []
+      }
+    },
+    {
+      "name": "ceiling-burst-n128",
+      "isolation": {
+        "ok": true,
+        "checks": []
+      }
+    },
+    {
+      "name": "recovery-after-ceiling-burst",
+      "isolation": {
+        "ok": true,
+        "checks": []
+      }
+    }
+  ]
+}

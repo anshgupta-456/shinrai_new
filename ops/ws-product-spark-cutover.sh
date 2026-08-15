@@ -56,7 +56,6 @@ fi
 if ! grep -q '8910' "$OVR"; then
   die "$OVR missing genius OpenAI proxy :8910"
 fi
-<<<<<<< HEAD
 if grep -vE '^\s*#' "$OVR" | grep -qiE 'llm-genius|llm-qwopus|llm-qwen9b|llm-embed|llm-rerank'; then
   die "$OVR must not reference llm-stack service DNS (use host.docker.internal Spark/proxy)"
 fi
@@ -66,12 +65,6 @@ for key in SHINRAI_FASTLANE_URL SHINRAI_QWEN9B_DOC_URL FACTORY_QWEN9B_VL_URL FAC
 done
 grep -q 'FACTORY_VISION_BACKEND:.*gemma' "$OVR" || die "$OVR must default FACTORY_VISION_BACKEND to gemma under cutover"
 echo "[ok] override shape (spark embed/rerank + genius :8910 + M1 Qwen/FastLane blank)"
-=======
-if grep -qiE 'llm-genius|llm-qwopus|llm-embed|llm-rerank' "$OVR"; then
-  die "$OVR must not reference llm-stack service DNS (use host.docker.internal Spark/proxy)"
-fi
-echo "[ok] override shape (spark embed/rerank + genius :8910)"
->>>>>>> origin/server
 
 print_env() {
   if [[ -f "$ENV_FILE" ]]; then
@@ -103,7 +96,6 @@ case "$MODE" in
     export SHINRAI_SPARK_TOKEN="$TOKEN"
     export SHINRAI_SPARK_URL="${SHINRAI_SPARK_URL:-http://host.docker.internal:8900}"
     export SHINRAI_BE_GENIUS_URL="${SHINRAI_BE_GENIUS_URL:-http://host.docker.internal:8910/v1}"
-<<<<<<< HEAD
     # M1: scrub host-env leaks of Era A optional URLs unless explicitly re-enabled
     if [[ "${SHINRAI_CUTOVER_ENABLE_FASTLANE:-0}" != "1" ]]; then
       export SHINRAI_BE_FASTLANE_URL=""
@@ -119,8 +111,6 @@ case "$MODE" in
     if [[ -f "$ENV_FILE" ]]; then
       bash "$ROOT/ops/h200-spark-product-cutover-env.sh" --scrub "$ENV_FILE" || true
     fi
-=======
->>>>>>> origin/server
     echo "[up] docker compose -f $BASE -f $OVR up -d --force-recreate gbrain gbrain-factory core-be factory"
     docker compose -f "$BASE" -f "$OVR" up -d --force-recreate gbrain gbrain-factory core-be factory
     echo "WS_SPARK_CUTOVER_UP_OK"

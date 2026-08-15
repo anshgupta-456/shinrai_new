@@ -153,8 +153,14 @@ class DeviceReport:
     bandwidth_bytes_per_second: Bytes
     unified_memory_coherent: bool
 
+    hbm_used_bytes: Bytes | None = None
+    """NVML ``used`` when measured. ``None`` means not measured — never invent 0."""
+
+    hbm_free_bytes: Bytes | None = None
+    """NVML ``free`` when measured. ``None`` means not measured."""
+
     def to_payload(self) -> dict[str, Any]:
-        return {
+        body: dict[str, Any] = {
             "compute_capability": self.compute_capability,
             "architecture": self.architecture,
             "driver_version": self.driver_version,
@@ -163,9 +169,16 @@ class DeviceReport:
             "bandwidth_bytes_per_second": int(self.bandwidth_bytes_per_second),
             "unified_memory_coherent": self.unified_memory_coherent,
         }
+        if self.hbm_used_bytes is not None:
+            body["hbm_used_bytes"] = int(self.hbm_used_bytes)
+        if self.hbm_free_bytes is not None:
+            body["hbm_free_bytes"] = int(self.hbm_free_bytes)
+        return body
 
     @classmethod
     def from_payload(cls, payload: dict[str, Any]) -> DeviceReport:
+        used_raw = payload.get("hbm_used_bytes")
+        free_raw = payload.get("hbm_free_bytes")
         return cls(
             compute_capability=str(payload["compute_capability"]),
             architecture=str(payload["architecture"]),
@@ -174,6 +187,8 @@ class DeviceReport:
             allocatable_bytes=Bytes(int(payload["allocatable_bytes"])),
             bandwidth_bytes_per_second=Bytes(int(payload["bandwidth_bytes_per_second"])),
             unified_memory_coherent=bool(payload["unified_memory_coherent"]),
+            hbm_used_bytes=Bytes(int(used_raw)) if used_raw is not None else None,
+            hbm_free_bytes=Bytes(int(free_raw)) if free_raw is not None else None,
         )
 
 

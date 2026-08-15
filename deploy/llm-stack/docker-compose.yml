@@ -130,6 +130,31 @@
 #       ASR_COMPUTE_TYPE: "${ASR_COMPUTE_TYPE:-int8_float16}"
 #       ASR_MODEL_JA: "/models/asr/kotoba-whisper-v2.0-faster"
 #       ASR_MODEL_EN: "/models/asr/faster-whisper-large-v3-turbo-ct2"
+# ═══════════════════════════════════════════════════════════════════════════════
+#  ⚠ THIS IS THE **LOCAL CPU LANE**, NOT THE GENIUS.  (W0.4, 2026-08-13)
+# ═══════════════════════════════════════════════════════════════════════════════
+#  Everything ABOVE this line is the commented-out, retired Product WS GPU stack.
+#  The block BELOW is what actually runs on a laptop/desktop with no GPU, driven by
+#  start-shinrai.ps1. It serves **Gemma 4 E4B** — an EDGE model — under the alias
+#  `shinrai-genius`, entirely on CPU.
+#
+#  E4B IS NOT THE 26B-A4B GENIUS. The names collide and the collision is expensive:
+#    E4B  = ~4.5B *effective* parameters, edge-targeted, 128K trained context
+#    A4B  = 25.2B total, ~3.8B *active* per token (MoE), 256K trained context
+#  Both read as "4B". The MoE stores ~5x the knowledge and routes a slice of it per
+#  token — that is the entire point of the architecture, and swapping in E4B throws
+#  it away while the flags still look equivalent.
+#
+#  Under the current topology (no Product WS) the REAL genius is on H200, reached
+#  through the authenticated OpenAI proxy at :8910 — see
+#  docs/implementation/product-ws-to-spark-local-matrix.md. Point Core at it with
+#  SHINRAI_GENIUS_URL=http://127.0.0.1:8910/v1 and leave this stack down.
+#
+#  DO NOT quote eval numbers produced against this lane as system metrics without
+#  saying which model served them. The 2026-07-24 run (answer accuracy 31.3%) was
+#  attributed to "the genius" and was almost certainly this. See
+#  docs/INFERENCE-AND-GENERATION-AUDIT-2026-08-13.md §1.
+# ═══════════════════════════════════════════════════════════════════════════════
 name: shristyverse-llm-cpu
 
 services:
@@ -154,7 +179,7 @@ services:
       -np 1
       --kv-unified
       -ctk q8_0
-      -ctv q4_0
+      -ctv q8_0
       -b 2048
       -ub 512
       --cache-reuse 256
@@ -166,6 +191,18 @@ services:
       -tb 8
       --host 0.0.0.0
       --port 8080
+    # SAMPLING/PRECISION NOTES (W0.4):
+    #  -ctv q8_0  — was q4_0. 4-bit V-cache is the aggressive end, and this workload
+    #     ("recall an exact figure from ~10K tokens of near-identical financial
+    #     text") is the case most sensitive to KV precision loss. On a 4-bit ~4B
+    #     model it compounds: weight and KV quantization degrade the SAME capability
+    #     (precise long-range token recall). For a product whose promise is
+    #     citation-accurate numbers, V-cache is the wrong place to buy memory back.
+    #  --reasoning-budget 0 — CoT OFF. This is a DELIBERATE CPU concession, not the
+    #     doctrine: the model reasons first, and on CPU unbounded thinking means the
+    #     turn never returns. The H200 genius MUST run --reasoning-budget -1; do not
+    #     copy this value there. Disabled CoT is the single best explanation found
+    #     for the GENERATION_WRONG bucket in the 2026-07-24 eval.
 
   embed:
     image: ghcr.io/ggml-org/llama.cpp:server

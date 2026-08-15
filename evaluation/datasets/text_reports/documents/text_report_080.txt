@@ -3,6 +3,8 @@ Annual Financial Statement
 Fiscal Year 2025 - Q4
 
 CONFIDENTIAL - INTERNAL DISTRIBUTION ONLY
+The Phone Company - Annual Financial Statement - FY2025 Q4
+
 Table of Contents
 
 1. Executive Summary
@@ -17,6 +19,8 @@ Table of Contents
 10. Customer and Pipeline Metrics
 11. Risk Factors
 12. Management Commentary
+The Phone Company - Annual Financial Statement - FY2025 Q4
+
 Executive Summary
 
 Consolidated revenue was 3,342.9 million USD for Q4 FY2025. Gross margin reached 42.7% and net
@@ -27,6 +31,8 @@ investment in document automation and on-premises AI infrastructure.
 
 Regional performance remained balanced across Americas, EMEA, APAC, and Japan with no single
 geography exceeding forty percent of consolidated revenue during the period.
+The Phone Company - Annual Financial Statement - FY2025 Q4
+
 Financial Highlights (USD millions)
 
 Line Item           Q4       Prior Year
@@ -37,6 +43,8 @@ Gross Profit        1,428.0  1,270.9
 Operating Expenses  651.1    618.6     
 EBITDA              776.9    683.7     
 Net Income          508.4    437.2     
+The Phone Company - Annual Financial Statement - FY2025 Q4
+
 Quarterly Revenue Trend
 
 Q1-Q4 revenue indices (normalized): Q1=116, Q2=101, Q3=90, Q4=107. Peak quarter revenue
@@ -44,6 +52,8 @@ estimate: 3,610.3 million.
 
 Seasonal uplift in Q4 reflected enterprise renewal cycles and public-sector budget releases. Q1
 remained the softest quarter due to calendar-year procurement delays.
+The Phone Company - Annual Financial Statement - FY2025 Q4
+
 Sales by Region
 
 Region    Revenue  YoY %  Share
@@ -52,6 +62,8 @@ Americas  813.3    10.6%  24.3%
 EMEA      789.3    3.7%   23.6%
 APAC      821.1    -0.3%  24.6%
 Japan     919.3    7.4%   27.5%
+The Phone Company - Annual Financial Statement - FY2025 Q4
+
 Revenue Mix by Segment
 
 Enterprise: 23.9% of segment revenue.
@@ -61,6 +73,8 @@ Mid-Market: 29.5% of segment revenue.
 Public Sector: 15.9% of segment revenue.
 
 Partner: 30.7% of segment revenue.
+The Phone Company - Annual Financial Statement - FY2025 Q4
+
 Product Line Performance
 
 Product        Units  Revenue  GM%  
@@ -69,6 +83,8 @@ Enterprise     2,066  260.6    59.6%
 Mid-Market     8,871  413.7    55.7%
 Public Sector  6,183  719.8    36.8%
 Partner        6,933  353.7    45.6%
+The Phone Company - Annual Financial Statement - FY2025 Q4
+
 Operating Expense Detail
 
 Category             Amount  % Rev
@@ -77,6 +93,8 @@ Sales and Marketing  247.4   7.4%
 R and D              175.8   5.3% 
 G and A              227.9   6.8% 
 Total OpEx           651.1   19.5%
+The Phone Company - Annual Financial Statement - FY2025 Q4
+
 Balance Sheet Summary
 
 Line            USD mm 
@@ -88,6 +106,8 @@ PP and E net    2,323.6
 Total Assets    7,495.6
 Long-term Debt  2,098.8
 Total Equity    3,148.2
+The Phone Company - Annual Financial Statement - FY2025 Q4
+
 Cash Flow Statement
 
 Activity              USD mm
@@ -98,12 +118,16 @@ Financing Cash Flow   -211.2
 Net Change in Cash    145.5 
 
 Capex for the period: 277.0 million.
+The Phone Company - Annual Financial Statement - FY2025 Q4
+
 Management Commentary and Risk Factors
 
 FX volatility may affect EMEA and Japan results. Top-10 customers represent 23.9% of TTM
 revenue. Sales added 60 quota-carrying reps in Q4.
 
 Pipeline coverage ratio: Q+1=3.5x, Q+2=2.0x, Q+3=2.5x, Q+4=1.3x.
+The Phone Company - Annual Financial Statement - FY2025 Q4
+
 Executive Summary
 
 Consolidated revenue was 3,342.9 million USD for Q4 FY2025. Gross margin reached 42.7% and net
@@ -114,6 +138,8 @@ investment in document automation and on-premises AI infrastructure.
 
 Regional performance remained balanced across Americas, EMEA, APAC, and Japan with no single
 geography exceeding forty percent of consolidated revenue during the period.
+The Phone Company - Annual Financial Statement - FY2025 Q4
+
 Financial Highlights (USD millions)
 
 Line Item           Q4       Prior Year
@@ -124,38 +150,48 @@ Gross Profit        1,428.0  1,270.9
 Operating Expenses  651.1    618.6     
 EBITDA              776.9    683.7     
 Net Income          508.4    437.2     
+The Phone Company - Annual Financial Statement - FY2025 Q4
+
 Quarterly Revenue Trend
 
-Q1-Q4 revenue indices (normalized): Q1=96, Q2=115, Q3=103, Q4=96. Peak quarter revenue estimate:
-3,610.3 million.
+Q1-Q4 revenue indices (normalized): Q1=116, Q2=101, Q3=90, Q4=107. Peak quarter revenue
+estimate: 3,610.3 million.
 
 Seasonal uplift in Q4 reflected enterprise renewal cycles and public-sector budget releases. Q1
 remained the softest quarter due to calendar-year procurement delays.
+The Phone Company - Annual Financial Statement - FY2025 Q4
+
 Sales by Region
 
 Region    Revenue  YoY %  Share
 --------  -------  -----  -----
-Americas  829.8    1.0%   24.8%
-EMEA      1,083.1  5.8%   32.4%
-APAC      636.3    1.5%   19.0%
-Japan     793.6    11.9%  23.7%
+Americas  813.3    10.6%  24.3%
+EMEA      789.3    3.7%   23.6%
+APAC      821.1    -0.3%  24.6%
+Japan     919.3    7.4%   27.5%
+The Phone Company - Annual Financial Statement - FY2025 Q4
+
 Revenue Mix by Segment
 
-Enterprise: 15.9% of segment revenue.
+Enterprise: 23.9% of segment revenue.
 
-Mid-Market: 32.4% of segment revenue.
+Mid-Market: 29.5% of segment revenue.
 
-Public Sector: 20.7% of segment revenue.
+Public Sector: 15.9% of segment revenue.
 
-Partner: 30.9% of segment revenue.
+Partner: 30.7% of segment revenue.
+The Phone Company - Annual Financial Statement - FY2025 Q4
+
 Product Line Performance
 
 Product        Units  Revenue  GM%  
 -------------  -----  -------  -----
-Enterprise     7,716  846.4    33.8%
-Mid-Market     4,721  52.9     49.6%
-Public Sector  1,747  376.8    34.7%
-Partner        2,048  612.3    49.2%
+Enterprise     2,066  260.6    59.6%
+Mid-Market     8,871  413.7    55.7%
+Public Sector  6,183  719.8    36.8%
+Partner        6,933  353.7    45.6%
+The Phone Company - Annual Financial Statement - FY2025 Q4
+
 Operating Expense Detail
 
 Category             Amount  % Rev
@@ -164,33 +200,41 @@ Sales and Marketing  247.4   7.4%
 R and D              175.8   5.3% 
 G and A              227.9   6.8% 
 Total OpEx           651.1   19.5%
+The Phone Company - Annual Financial Statement - FY2025 Q4
+
 Balance Sheet Summary
 
 Line            USD mm 
 --------------  -------
-Cash            1,477.3
-Receivables     1,805.6
-Inventory       1,149.0
-PP and E net    2,544.2
-Total Assets    8,207.1
-Long-term Debt  2,298.0
-Total Equity    3,447.0
+Cash            1,349.2
+Receivables     1,649.0
+Inventory       1,049.4
+PP and E net    2,323.6
+Total Assets    7,495.6
+Long-term Debt  2,098.8
+Total Equity    3,148.2
+The Phone Company - Annual Financial Statement - FY2025 Q4
+
 Cash Flow Statement
 
 Activity              USD mm
 --------------------  ------
-Cash from Operations  649.1 
+Cash from Operations  633.7 
 Capital Expenditures  -277.0
-Financing Cash Flow   -199.1
-Net Change in Cash    173.0 
+Financing Cash Flow   -211.2
+Net Change in Cash    145.5 
 
 Capex for the period: 277.0 million.
+The Phone Company - Annual Financial Statement - FY2025 Q4
+
 Management Commentary and Risk Factors
 
-FX volatility may affect EMEA and Japan results. Top-10 customers represent 34.0% of TTM
-revenue. Sales added 45 quota-carrying reps in Q4.
+FX volatility may affect EMEA and Japan results. Top-10 customers represent 23.9% of TTM
+revenue. Sales added 60 quota-carrying reps in Q4.
 
-Pipeline coverage ratio: Q+1=3.2x, Q+2=1.4x, Q+3=1.8x, Q+4=2.8x.
+Pipeline coverage ratio: Q+1=3.5x, Q+2=2.0x, Q+3=2.5x, Q+4=1.3x.
+The Phone Company - Annual Financial Statement - FY2025 Q4
+
 Executive Summary
 
 Consolidated revenue was 3,342.9 million USD for Q4 FY2025. Gross margin reached 42.7% and net
@@ -201,6 +245,8 @@ investment in document automation and on-premises AI infrastructure.
 
 Regional performance remained balanced across Americas, EMEA, APAC, and Japan with no single
 geography exceeding forty percent of consolidated revenue during the period.
+The Phone Company - Annual Financial Statement - FY2025 Q4
+
 Financial Highlights (USD millions)
 
 Line Item           Q4       Prior Year
@@ -211,9 +257,11 @@ Gross Profit        1,428.0  1,270.9
 Operating Expenses  651.1    618.6     
 EBITDA              776.9    683.7     
 Net Income          508.4    437.2     
+The Phone Company - Annual Financial Statement - FY2025 Q4
+
 Quarterly Revenue Trend
 
-Q1-Q4 revenue indices (normalized): Q1=120, Q2=117, Q3=88, Q4=114. Peak quarter revenue
+Q1-Q4 revenue indices (normalized): Q1=116, Q2=101, Q3=90, Q4=107. Peak quarter revenue
 estimate: 3,610.3 million.
 
 Seasonal uplift in Q4 reflected enterprise renewal cycles and public-sector budget releases. Q1

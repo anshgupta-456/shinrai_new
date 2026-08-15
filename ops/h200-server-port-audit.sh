@@ -68,6 +68,10 @@ check 8700 "/health" "sil" "REQUIRED"
 check 8210 "/health" "gbrain" "REQUIRED"
 check 8801 "/health" "hermes-corp" "REQUIRED"
 
+# Factory VLM sidecars — COLD OK (laptop auto-warm / --with-qwen / --with-12b)
+check 8009 "/v1/models" "qwen9b-factory-vlm" "COLD-OK"
+check 8005 "/v1/models" "gemma12b-factory-vision" "COLD-OK"
+
 # NOT expected on H200 compute box (laptop product plane)
 check 8229 "/health" "UNUSED-not-paddle" "NONE"
 check 8220 "/health" "ws-embed-direct" "NONE"
@@ -81,7 +85,8 @@ echo "gpurun:"
 gpurun --status 2>/dev/null | head -12 || true
 echo
 echo "Listeners matching SHINRAI ports:"
-ss -ltn | grep -E ':(8900|8910|9010|8829|8211|8209|8080|8081|8082|8700|8229|8220|8210|8801|3001)\b' || true
+ss -ltn | grep -E ':(8900|8910|9010|8829|8211|8209|8080|8081|8082|8700|8229|8220|8210|8801|8009|8005|3001)\b' || true
 echo
-echo "ONE command bring-up: bash ops/h200-server-bringup.sh"
+echo "STEP 1 command center: bash ops/shinrai-h200-up.sh"
+echo "STEP 2 (laptop):       powershell -File ops/shinrai-laptop-up.ps1"
 echo "Matrix: docs/implementation/product-ws-to-spark-local-matrix.md"

@@ -340,11 +340,19 @@ def prepare_scanned_docs(cfg: Config, name: str, log) -> list[Question]:
         try:
             import make_scanned_pdfs  # noqa: PLC0415
 
+            # Dispatch MUST mirror make_scanned_pdfs.main(): it also branches on
+            # synthetic_style, whose default is corporate_report. Before W0.1 this
+            # path always built the Gutenberg book-page lane, so the corpus you got
+            # depended on which entry point ran — and the identity-uniqueness
+            # assertion in _build_corporate_reports was never reached from here.
             source = str(cfg.get("datasets.scanned_docs.source", "synthetic")).lower()
+            style = str(cfg.get("datasets.scanned_docs.synthetic_style", "corporate_report")).lower()
             if source == "custom":
                 make_scanned_pdfs._build_custom(cfg, docs_dir, force=False, log=log)
-            else:
+            elif style == "gutenberg":
                 make_scanned_pdfs._build_synthetic(cfg, docs_dir, force=False, log=log)
+            else:
+                make_scanned_pdfs._build_corporate_reports(cfg, docs_dir, force=False, log=log)
         except Exception as exc:  # noqa: BLE001
             log.error("scanned_docs build failed: %s (run make_scanned_pdfs.py manually)", exc)
         existing = [p for p in docs_dir.glob("*.pdf")]

@@ -1,8 +1,10 @@
 Wide World Importers
 Annual Financial Statement
-Fiscal Year 2023 - Q2
+Fiscal Year 2026 - Q1
 
 CONFIDENTIAL - INTERNAL DISTRIBUTION ONLY
+Wide World Importers - Annual Financial Statement - FY2026 Q1
+
 Table of Contents
 
 1. Executive Summary
@@ -17,9 +19,11 @@ Table of Contents
 10. Customer and Pipeline Metrics
 11. Risk Factors
 12. Management Commentary
+Wide World Importers - Annual Financial Statement - FY2026 Q1
+
 Executive Summary
 
-Consolidated revenue was 1,424.7 million USD for Q2 FY2023. Gross margin reached 37.9% and net
+Consolidated revenue was 1,424.7 million USD for Q1 FY2026. Gross margin reached 37.9% and net
 income was 200.3 million. Headcount: 8,274 employees.
 
 Management noted stable enterprise renewals, disciplined operating expense, and continued
@@ -27,9 +31,11 @@ investment in document automation and on-premises AI infrastructure.
 
 Regional performance remained balanced across Americas, EMEA, APAC, and Japan with no single
 geography exceeding forty percent of consolidated revenue during the period.
+Wide World Importers - Annual Financial Statement - FY2026 Q1
+
 Financial Highlights (USD millions)
 
-Line Item           Q2       Prior Year
+Line Item           Q1       Prior Year
 ------------------  -------  ----------
 Net Revenue         1,424.7  1,296.5   
 Cost of Revenue     884.2    822.3     
@@ -37,6 +43,8 @@ Gross Profit        540.5    481.1
 Operating Expenses  255.7    242.9     
 EBITDA              284.9    250.7     
 Net Income          200.3    172.3     
+Wide World Importers - Annual Financial Statement - FY2026 Q1
+
 Quarterly Revenue Trend
 
 Q1-Q4 revenue indices (normalized): Q1=85, Q2=100, Q3=105, Q4=88. Peak quarter revenue estimate:
@@ -44,6 +52,8 @@ Q1-Q4 revenue indices (normalized): Q1=85, Q2=100, Q3=105, Q4=88. Peak quarter r
 
 Seasonal uplift in Q4 reflected enterprise renewal cycles and public-sector budget releases. Q1
 remained the softest quarter due to calendar-year procurement delays.
+Wide World Importers - Annual Financial Statement - FY2026 Q1
+
 Sales by Region
 
 Region    Revenue  YoY %  Share
@@ -52,6 +62,8 @@ Americas  396.1    4.8%   27.8%
 EMEA      334.3    4.8%   23.5%
 APAC      351.5    -1.2%  24.7%
 Japan     342.8    9.0%   24.1%
+Wide World Importers - Annual Financial Statement - FY2026 Q1
+
 Revenue Mix by Segment
 
 Enterprise: 18.1% of segment revenue.
@@ -61,6 +73,8 @@ Mid-Market: 18.8% of segment revenue.
 Public Sector: 34.4% of segment revenue.
 
 Partner: 28.7% of segment revenue.
+Wide World Importers - Annual Financial Statement - FY2026 Q1
+
 Product Line Performance
 
 Product        Units  Revenue  GM%  
@@ -69,6 +83,8 @@ Enterprise     8,481  284.7    61.9%
 Mid-Market     2,454  443.0    50.8%
 Public Sector  5,244  280.9    43.7%
 Partner        6,142  218.7    41.4%
+Wide World Importers - Annual Financial Statement - FY2026 Q1
+
 Operating Expense Detail
 
 Category             Amount  % Rev
@@ -77,6 +93,8 @@ Sales and Marketing  97.2    6.8%
 R and D              69.0    4.8% 
 G and A              89.5    6.3% 
 Total OpEx           255.7   17.9%
+Wide World Importers - Annual Financial Statement - FY2026 Q1
+
 Balance Sheet Summary
 
 Line            USD mm 
@@ -88,6 +106,8 @@ PP and E net    1,086.5
 Total Assets    3,504.8
 Long-term Debt  981.3  
 Total Equity    1,472.0
+Wide World Importers - Annual Financial Statement - FY2026 Q1
+
 Cash Flow Statement
 
 Activity              USD mm
@@ -98,15 +118,19 @@ Financing Cash Flow   -87.8
 Net Change in Cash    -108.9
 
 Capex for the period: 247.4 million.
+Wide World Importers - Annual Financial Statement - FY2026 Q1
+
 Management Commentary and Risk Factors
 
 FX volatility may affect EMEA and Japan results. Top-10 customers represent 27.2% of TTM
-revenue. Sales added 62 quota-carrying reps in Q2.
+revenue. Sales added 62 quota-carrying reps in Q1.
 
 Pipeline coverage ratio: Q+1=1.7x, Q+2=2.7x, Q+3=3.2x, Q+4=3.4x.
+Wide World Importers - Annual Financial Statement - FY2026 Q1
+
 Executive Summary
 
-Consolidated revenue was 1,424.7 million USD for Q2 FY2023. Gross margin reached 37.9% and net
+Consolidated revenue was 1,424.7 million USD for Q1 FY2026. Gross margin reached 37.9% and net
 income was 200.3 million. Headcount: 8,274 employees.
 
 Management noted stable enterprise renewals, disciplined operating expense, and continued
@@ -114,9 +138,11 @@ investment in document automation and on-premises AI infrastructure.
 
 Regional performance remained balanced across Americas, EMEA, APAC, and Japan with no single
 geography exceeding forty percent of consolidated revenue during the period.
+Wide World Importers - Annual Financial Statement - FY2026 Q1
+
 Financial Highlights (USD millions)
 
-Line Item           Q2       Prior Year
+Line Item           Q1       Prior Year
 ------------------  -------  ----------
 Net Revenue         1,424.7  1,296.5   
 Cost of Revenue     884.2    822.3     
@@ -124,38 +150,48 @@ Gross Profit        540.5    481.1
 Operating Expenses  255.7    242.9     
 EBITDA              284.9    250.7     
 Net Income          200.3    172.3     
+Wide World Importers - Annual Financial Statement - FY2026 Q1
+
 Quarterly Revenue Trend
 
-Q1-Q4 revenue indices (normalized): Q1=93, Q2=118, Q3=114, Q4=101. Peak quarter revenue
-estimate: 1,538.7 million.
+Q1-Q4 revenue indices (normalized): Q1=85, Q2=100, Q3=105, Q4=88. Peak quarter revenue estimate:
+1,538.7 million.
 
 Seasonal uplift in Q4 reflected enterprise renewal cycles and public-sector budget releases. Q1
 remained the softest quarter due to calendar-year procurement delays.
+Wide World Importers - Annual Financial Statement - FY2026 Q1
+
 Sales by Region
 
 Region    Revenue  YoY %  Share
 --------  -------  -----  -----
-Americas  301.3    12.3%  21.2%
-EMEA      346.0    8.6%   24.3%
-APAC      419.1    11.1%  29.4%
-Japan     358.3    2.0%   25.1%
+Americas  396.1    4.8%   27.8%
+EMEA      334.3    4.8%   23.5%
+APAC      351.5    -1.2%  24.7%
+Japan     342.8    9.0%   24.1%
+Wide World Importers - Annual Financial Statement - FY2026 Q1
+
 Revenue Mix by Segment
 
-Enterprise: 22.1% of segment revenue.
+Enterprise: 18.1% of segment revenue.
 
-Mid-Market: 23.9% of segment revenue.
+Mid-Market: 18.8% of segment revenue.
 
-Public Sector: 22.3% of segment revenue.
+Public Sector: 34.4% of segment revenue.
 
-Partner: 31.7% of segment revenue.
+Partner: 28.7% of segment revenue.
+Wide World Importers - Annual Financial Statement - FY2026 Q1
+
 Product Line Performance
 
 Product        Units  Revenue  GM%  
 -------------  -----  -------  -----
-Enterprise     4,701  391.2    34.8%
-Mid-Market     3,801  111.0    50.6%
-Public Sector  8,999  235.6    32.0%
-Partner        8,800  171.9    55.3%
+Enterprise     8,481  284.7    61.9%
+Mid-Market     2,454  443.0    50.8%
+Public Sector  5,244  280.9    43.7%
+Partner        6,142  218.7    41.4%
+Wide World Importers - Annual Financial Statement - FY2026 Q1
+
 Operating Expense Detail
 
 Category             Amount  % Rev
@@ -164,36 +200,44 @@ Sales and Marketing  97.2    6.8%
 R and D              69.0    4.8% 
 G and A              89.5    6.3% 
 Total OpEx           255.7   17.9%
+Wide World Importers - Annual Financial Statement - FY2026 Q1
+
 Balance Sheet Summary
 
 Line            USD mm 
 --------------  -------
-Cash            499.0  
-Receivables     609.8  
-Inventory       388.1  
-PP and E net    859.3  
-Total Assets    2,772.0
-Long-term Debt  776.2  
-Total Equity    1,164.3
+Cash            630.9  
+Receivables     771.0  
+Inventory       490.7  
+PP and E net    1,086.5
+Total Assets    3,504.8
+Long-term Debt  981.3  
+Total Equity    1,472.0
+Wide World Importers - Annual Financial Statement - FY2026 Q1
+
 Cash Flow Statement
 
 Activity              USD mm
 --------------------  ------
-Cash from Operations  230.4 
+Cash from Operations  226.3 
 Capital Expenditures  -247.4
-Financing Cash Flow   -74.3 
-Net Change in Cash    -91.3 
+Financing Cash Flow   -87.8 
+Net Change in Cash    -108.9
 
 Capex for the period: 247.4 million.
+Wide World Importers - Annual Financial Statement - FY2026 Q1
+
 Management Commentary and Risk Factors
 
-FX volatility may affect EMEA and Japan results. Top-10 customers represent 22.5% of TTM
-revenue. Sales added 83 quota-carrying reps in Q2.
+FX volatility may affect EMEA and Japan results. Top-10 customers represent 27.2% of TTM
+revenue. Sales added 62 quota-carrying reps in Q1.
 
-Pipeline coverage ratio: Q+1=1.4x, Q+2=1.9x, Q+3=1.7x, Q+4=3.3x.
+Pipeline coverage ratio: Q+1=1.7x, Q+2=2.7x, Q+3=3.2x, Q+4=3.4x.
+Wide World Importers - Annual Financial Statement - FY2026 Q1
+
 Executive Summary
 
-Consolidated revenue was 1,424.7 million USD for Q2 FY2023. Gross margin reached 37.9% and net
+Consolidated revenue was 1,424.7 million USD for Q1 FY2026. Gross margin reached 37.9% and net
 income was 200.3 million. Headcount: 8,274 employees.
 
 Management noted stable enterprise renewals, disciplined operating expense, and continued
@@ -201,9 +245,11 @@ investment in document automation and on-premises AI infrastructure.
 
 Regional performance remained balanced across Americas, EMEA, APAC, and Japan with no single
 geography exceeding forty percent of consolidated revenue during the period.
+Wide World Importers - Annual Financial Statement - FY2026 Q1
+
 Financial Highlights (USD millions)
 
-Line Item           Q2       Prior Year
+Line Item           Q1       Prior Year
 ------------------  -------  ----------
 Net Revenue         1,424.7  1,296.5   
 Cost of Revenue     884.2    822.3     
@@ -211,10 +257,12 @@ Gross Profit        540.5    481.1
 Operating Expenses  255.7    242.9     
 EBITDA              284.9    250.7     
 Net Income          200.3    172.3     
+Wide World Importers - Annual Financial Statement - FY2026 Q1
+
 Quarterly Revenue Trend
 
-Q1-Q4 revenue indices (normalized): Q1=107, Q2=109, Q3=97, Q4=118. Peak quarter revenue
-estimate: 1,538.7 million.
+Q1-Q4 revenue indices (normalized): Q1=85, Q2=100, Q3=105, Q4=88. Peak quarter revenue estimate:
+1,538.7 million.
 
 Seasonal uplift in Q4 reflected enterprise renewal cycles and public-sector budget releases. Q1
 remained the softest quarter due to calendar-year procurement delays.

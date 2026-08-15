@@ -403,6 +403,9 @@ def build_runtime(settings: Settings) -> SparkRuntime:  # noqa: PLR0915 — the 
             max_non_llm_residents=settings.models.max_non_llm_residents,
             eviction_tick_ms=Millis(settings.models.eviction_tick_ms),
             eviction_enabled=settings.models.eviction_enabled,
+            # Always on in deployment: WEIGHTS leases must outlive weights_lease_ttl while
+            # models stay READY (multidomain stress saw weights_committed_bytes=0 otherwise).
+            weights_lease_renewal_enabled=True,
             autoload_aliases=tuple(str(a) for a in settings.models.autoload_aliases),
             reload_on_engine_recover=settings.models.reload_on_engine_recover,
         ),

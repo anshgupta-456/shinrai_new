@@ -1,8 +1,10 @@
 Adventure Works Global
 Annual Financial Statement
-Fiscal Year 2025 - Q4
+Fiscal Year 2024 - Q3
 
 CONFIDENTIAL - INTERNAL DISTRIBUTION ONLY
+Adventure Works Global - Annual Financial Statement - FY2024 Q3
+
 Table of Contents
 
 1. Executive Summary
@@ -17,9 +19,11 @@ Table of Contents
 10. Customer and Pipeline Metrics
 11. Risk Factors
 12. Management Commentary
+Adventure Works Global - Annual Financial Statement - FY2024 Q3
+
 Executive Summary
 
-Consolidated revenue was 1,326.1 million USD for Q4 FY2025. Gross margin reached 37.0% and net
+Consolidated revenue was 1,326.1 million USD for Q3 FY2024. Gross margin reached 37.0% and net
 income was 208.8 million. Headcount: 2,043 employees.
 
 Management noted stable enterprise renewals, disciplined operating expense, and continued
@@ -27,9 +31,11 @@ investment in document automation and on-premises AI infrastructure.
 
 Regional performance remained balanced across Americas, EMEA, APAC, and Japan with no single
 geography exceeding forty percent of consolidated revenue during the period.
+Adventure Works Global - Annual Financial Statement - FY2024 Q3
+
 Financial Highlights (USD millions)
 
-Line Item           Q4       Prior Year
+Line Item           Q3       Prior Year
 ------------------  -------  ----------
 Net Revenue         1,326.1  1,206.7   
 Cost of Revenue     835.6    777.1     
@@ -37,6 +43,8 @@ Gross Profit        490.5    436.5
 Operating Expenses  193.5    183.9     
 EBITDA              296.9    261.3     
 Net Income          208.8    179.6     
+Adventure Works Global - Annual Financial Statement - FY2024 Q3
+
 Quarterly Revenue Trend
 
 Q1-Q4 revenue indices (normalized): Q1=107, Q2=115, Q3=112, Q4=106. Peak quarter revenue
@@ -44,6 +52,8 @@ estimate: 1,432.2 million.
 
 Seasonal uplift in Q4 reflected enterprise renewal cycles and public-sector budget releases. Q1
 remained the softest quarter due to calendar-year procurement delays.
+Adventure Works Global - Annual Financial Statement - FY2024 Q3
+
 Sales by Region
 
 Region    Revenue  YoY %  Share
@@ -52,6 +62,8 @@ Americas  292.9    9.7%   22.1%
 EMEA      391.6    12.7%  29.5%
 APAC      231.5    12.3%  17.5%
 Japan     410.2    10.4%  30.9%
+Adventure Works Global - Annual Financial Statement - FY2024 Q3
+
 Revenue Mix by Segment
 
 Enterprise: 24.8% of segment revenue.
@@ -61,6 +73,8 @@ Mid-Market: 30.5% of segment revenue.
 Public Sector: 20.2% of segment revenue.
 
 Partner: 24.5% of segment revenue.
+Adventure Works Global - Annual Financial Statement - FY2024 Q3
+
 Product Line Performance
 
 Product        Units  Revenue  GM%  
@@ -69,6 +83,8 @@ Enterprise     8,379  133.8    42.5%
 Mid-Market     4,608  269.7    51.2%
 Public Sector  3,991  380.7    51.0%
 Partner        5,927  194.2    58.3%
+Adventure Works Global - Annual Financial Statement - FY2024 Q3
+
 Operating Expense Detail
 
 Category             Amount  % Rev
@@ -77,6 +93,8 @@ Sales and Marketing  73.5    5.5%
 R and D              52.3    3.9% 
 G and A              67.7    5.1% 
 Total OpEx           193.5   14.6%
+Adventure Works Global - Annual Financial Statement - FY2024 Q3
+
 Balance Sheet Summary
 
 Line            USD mm 
@@ -88,6 +106,8 @@ PP and E net    1,026.9
 Total Assets    3,312.7
 Long-term Debt  927.5  
 Total Equity    1,391.3
+Adventure Works Global - Annual Financial Statement - FY2024 Q3
+
 Cash Flow Statement
 
 Activity              USD mm
@@ -98,15 +118,19 @@ Financing Cash Flow   -102.2
 Net Change in Cash    -159.3
 
 Capex for the period: 288.6 million.
+Adventure Works Global - Annual Financial Statement - FY2024 Q3
+
 Management Commentary and Risk Factors
 
 FX volatility may affect EMEA and Japan results. Top-10 customers represent 34.3% of TTM
-revenue. Sales added 26 quota-carrying reps in Q4.
+revenue. Sales added 26 quota-carrying reps in Q3.
 
 Pipeline coverage ratio: Q+1=2.5x, Q+2=2.9x, Q+3=2.8x, Q+4=1.7x.
+Adventure Works Global - Annual Financial Statement - FY2024 Q3
+
 Executive Summary
 
-Consolidated revenue was 1,326.1 million USD for Q4 FY2025. Gross margin reached 37.0% and net
+Consolidated revenue was 1,326.1 million USD for Q3 FY2024. Gross margin reached 37.0% and net
 income was 208.8 million. Headcount: 2,043 employees.
 
 Management noted stable enterprise renewals, disciplined operating expense, and continued
@@ -114,9 +138,11 @@ investment in document automation and on-premises AI infrastructure.
 
 Regional performance remained balanced across Americas, EMEA, APAC, and Japan with no single
 geography exceeding forty percent of consolidated revenue during the period.
+Adventure Works Global - Annual Financial Statement - FY2024 Q3
+
 Financial Highlights (USD millions)
 
-Line Item           Q4       Prior Year
+Line Item           Q3       Prior Year
 ------------------  -------  ----------
 Net Revenue         1,326.1  1,206.7   
 Cost of Revenue     835.6    777.1     
@@ -124,38 +150,48 @@ Gross Profit        490.5    436.5
 Operating Expenses  193.5    183.9     
 EBITDA              296.9    261.3     
 Net Income          208.8    179.6     
+Adventure Works Global - Annual Financial Statement - FY2024 Q3
+
 Quarterly Revenue Trend
 
-Q1-Q4 revenue indices (normalized): Q1=98, Q2=88, Q3=87, Q4=91. Peak quarter revenue estimate:
-1,432.2 million.
+Q1-Q4 revenue indices (normalized): Q1=107, Q2=115, Q3=112, Q4=106. Peak quarter revenue
+estimate: 1,432.2 million.
 
 Seasonal uplift in Q4 reflected enterprise renewal cycles and public-sector budget releases. Q1
 remained the softest quarter due to calendar-year procurement delays.
+Adventure Works Global - Annual Financial Statement - FY2024 Q3
+
 Sales by Region
 
 Region    Revenue  YoY %  Share
 --------  -------  -----  -----
-Americas  363.0    13.8%  27.4%
-EMEA      321.8    -0.6%  24.3%
-APAC      241.3    12.9%  18.2%
-Japan     400.1    0.3%   30.2%
+Americas  292.9    9.7%   22.1%
+EMEA      391.6    12.7%  29.5%
+APAC      231.5    12.3%  17.5%
+Japan     410.2    10.4%  30.9%
+Adventure Works Global - Annual Financial Statement - FY2024 Q3
+
 Revenue Mix by Segment
 
-Enterprise: 23.7% of segment revenue.
+Enterprise: 24.8% of segment revenue.
 
-Mid-Market: 19.4% of segment revenue.
+Mid-Market: 30.5% of segment revenue.
 
-Public Sector: 27.8% of segment revenue.
+Public Sector: 20.2% of segment revenue.
 
-Partner: 29.1% of segment revenue.
+Partner: 24.5% of segment revenue.
+Adventure Works Global - Annual Financial Statement - FY2024 Q3
+
 Product Line Performance
 
 Product        Units  Revenue  GM%  
 -------------  -----  -------  -----
-Enterprise     1,760  108.1    45.0%
-Mid-Market     4,055  161.7    46.5%
-Public Sector  8,170  68.7     58.2%
-Partner        5,460  166.0    38.0%
+Enterprise     8,379  133.8    42.5%
+Mid-Market     4,608  269.7    51.2%
+Public Sector  3,991  380.7    51.0%
+Partner        5,927  194.2    58.3%
+Adventure Works Global - Annual Financial Statement - FY2024 Q3
+
 Operating Expense Detail
 
 Category             Amount  % Rev
@@ -164,36 +200,44 @@ Sales and Marketing  73.5    5.5%
 R and D              52.3    3.9% 
 G and A              67.7    5.1% 
 Total OpEx           193.5   14.6%
+Adventure Works Global - Annual Financial Statement - FY2024 Q3
+
 Balance Sheet Summary
 
 Line            USD mm 
 --------------  -------
-Cash            523.4  
-Receivables     639.7  
-Inventory       407.1  
-PP and E net    901.3  
-Total Assets    2,907.6
-Long-term Debt  814.1  
-Total Equity    1,221.2
+Cash            596.3  
+Receivables     728.8  
+Inventory       463.8  
+PP and E net    1,026.9
+Total Assets    3,312.7
+Long-term Debt  927.5  
+Total Equity    1,391.3
+Adventure Works Global - Annual Financial Statement - FY2024 Q3
+
 Cash Flow Statement
 
 Activity              USD mm
 --------------------  ------
-Cash from Operations  233.1 
+Cash from Operations  231.4 
 Capital Expenditures  -288.6
-Financing Cash Flow   -91.0 
-Net Change in Cash    -146.5
+Financing Cash Flow   -102.2
+Net Change in Cash    -159.3
 
 Capex for the period: 288.6 million.
+Adventure Works Global - Annual Financial Statement - FY2024 Q3
+
 Management Commentary and Risk Factors
 
-FX volatility may affect EMEA and Japan results. Top-10 customers represent 25.3% of TTM
-revenue. Sales added 51 quota-carrying reps in Q4.
+FX volatility may affect EMEA and Japan results. Top-10 customers represent 34.3% of TTM
+revenue. Sales added 26 quota-carrying reps in Q3.
 
-Pipeline coverage ratio: Q+1=2.3x, Q+2=3.1x, Q+3=1.6x, Q+4=2.7x.
+Pipeline coverage ratio: Q+1=2.5x, Q+2=2.9x, Q+3=2.8x, Q+4=1.7x.
+Adventure Works Global - Annual Financial Statement - FY2024 Q3
+
 Executive Summary
 
-Consolidated revenue was 1,326.1 million USD for Q4 FY2025. Gross margin reached 37.0% and net
+Consolidated revenue was 1,326.1 million USD for Q3 FY2024. Gross margin reached 37.0% and net
 income was 208.8 million. Headcount: 2,043 employees.
 
 Management noted stable enterprise renewals, disciplined operating expense, and continued
@@ -201,9 +245,11 @@ investment in document automation and on-premises AI infrastructure.
 
 Regional performance remained balanced across Americas, EMEA, APAC, and Japan with no single
 geography exceeding forty percent of consolidated revenue during the period.
+Adventure Works Global - Annual Financial Statement - FY2024 Q3
+
 Financial Highlights (USD millions)
 
-Line Item           Q4       Prior Year
+Line Item           Q3       Prior Year
 ------------------  -------  ----------
 Net Revenue         1,326.1  1,206.7   
 Cost of Revenue     835.6    777.1     
@@ -211,9 +257,11 @@ Gross Profit        490.5    436.5
 Operating Expenses  193.5    183.9     
 EBITDA              296.9    261.3     
 Net Income          208.8    179.6     
+Adventure Works Global - Annual Financial Statement - FY2024 Q3
+
 Quarterly Revenue Trend
 
-Q1-Q4 revenue indices (normalized): Q1=116, Q2=101, Q3=110, Q4=104. Peak quarter revenue
+Q1-Q4 revenue indices (normalized): Q1=107, Q2=115, Q3=112, Q4=106. Peak quarter revenue
 estimate: 1,432.2 million.
 
 Seasonal uplift in Q4 reflected enterprise renewal cycles and public-sector budget releases. Q1

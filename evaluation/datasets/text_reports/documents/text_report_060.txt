@@ -1,8 +1,10 @@
 The Phone Company
 Segment Performance Review
-Fiscal Year 2025 - Q4
+Fiscal Year 2024 - Q3
 
 CONFIDENTIAL - INTERNAL DISTRIBUTION ONLY
+The Phone Company - Segment Performance Review - FY2024 Q3
+
 Table of Contents
 
 1. Executive Summary
@@ -17,9 +19,11 @@ Table of Contents
 10. Customer and Pipeline Metrics
 11. Risk Factors
 12. Management Commentary
+The Phone Company - Segment Performance Review - FY2024 Q3
+
 Executive Summary
 
-Consolidated revenue was 3,673.2 million USD for Q4 FY2025. Gross margin reached 34.5% and net
+Consolidated revenue was 3,673.2 million USD for Q3 FY2024. Gross margin reached 34.5% and net
 income was 439.6 million. Headcount: 5,356 employees.
 
 Management noted stable enterprise renewals, disciplined operating expense, and continued
@@ -27,9 +31,11 @@ investment in document automation and on-premises AI infrastructure.
 
 Regional performance remained balanced across Americas, EMEA, APAC, and Japan with no single
 geography exceeding forty percent of consolidated revenue during the period.
+The Phone Company - Segment Performance Review - FY2024 Q3
+
 Financial Highlights (USD millions)
 
-Line Item           Q4       Prior Year
+Line Item           Q3       Prior Year
 ------------------  -------  ----------
 Net Revenue         3,673.2  3,342.6   
 Cost of Revenue     2,407.7  2,239.2   
@@ -37,6 +43,8 @@ Gross Profit        1,265.4  1,126.2
 Operating Expenses  660.1    627.1     
 EBITDA              605.4    532.7     
 Net Income          439.6    378.1     
+The Phone Company - Segment Performance Review - FY2024 Q3
+
 Quarterly Revenue Trend
 
 Q1-Q4 revenue indices (normalized): Q1=91, Q2=117, Q3=115, Q4=109. Peak quarter revenue
@@ -44,6 +52,8 @@ estimate: 3,967.0 million.
 
 Seasonal uplift in Q4 reflected enterprise renewal cycles and public-sector budget releases. Q1
 remained the softest quarter due to calendar-year procurement delays.
+The Phone Company - Segment Performance Review - FY2024 Q3
+
 Sales by Region
 
 Region    Revenue  YoY %  Share
@@ -52,6 +62,8 @@ Americas  1,147.2  3.3%   31.2%
 EMEA      656.5    5.9%   17.9%
 APAC      1,066.8  1.0%   29.0%
 Japan     802.6    9.3%   21.9%
+The Phone Company - Segment Performance Review - FY2024 Q3
+
 Revenue Mix by Segment
 
 Enterprise: 22.3% of segment revenue.
@@ -61,6 +73,8 @@ Mid-Market: 31.6% of segment revenue.
 Public Sector: 24.6% of segment revenue.
 
 Partner: 21.5% of segment revenue.
+The Phone Company - Segment Performance Review - FY2024 Q3
+
 Product Line Performance
 
 Product        Units  Revenue  GM%  
@@ -69,6 +83,8 @@ Enterprise     5,618  420.6    30.9%
 Mid-Market     7,397  724.7    53.9%
 Public Sector  6,391  1,091.8  55.3%
 Partner        7,718  1,210.0  40.1%
+The Phone Company - Segment Performance Review - FY2024 Q3
+
 Operating Expense Detail
 
 Category             Amount  % Rev
@@ -77,6 +93,8 @@ Sales and Marketing  250.8   6.8%
 R and D              178.2   4.9% 
 G and A              231.0   6.3% 
 Total OpEx           660.1   18.0%
+The Phone Company - Segment Performance Review - FY2024 Q3
+
 Balance Sheet Summary
 
 Line            USD mm 
@@ -88,6 +106,8 @@ PP and E net    2,824.3
 Total Assets    9,110.7
 Long-term Debt  2,551.0
 Total Equity    3,826.5
+The Phone Company - Segment Performance Review - FY2024 Q3
+
 Cash Flow Statement
 
 Activity              USD mm
@@ -98,15 +118,19 @@ Financing Cash Flow   -103.0
 Net Change in Cash    294.9 
 
 Capex for the period: 114.3 million.
+The Phone Company - Segment Performance Review - FY2024 Q3
+
 Management Commentary and Risk Factors
 
 FX volatility may affect EMEA and Japan results. Top-10 customers represent 31.2% of TTM
-revenue. Sales added 34 quota-carrying reps in Q4.
+revenue. Sales added 34 quota-carrying reps in Q3.
 
 Pipeline coverage ratio: Q+1=1.6x, Q+2=2.8x, Q+3=1.8x, Q+4=2.3x.
+The Phone Company - Segment Performance Review - FY2024 Q3
+
 Executive Summary
 
-Consolidated revenue was 3,673.2 million USD for Q4 FY2025. Gross margin reached 34.5% and net
+Consolidated revenue was 3,673.2 million USD for Q3 FY2024. Gross margin reached 34.5% and net
 income was 439.6 million. Headcount: 5,356 employees.
 
 Management noted stable enterprise renewals, disciplined operating expense, and continued
@@ -114,9 +138,11 @@ investment in document automation and on-premises AI infrastructure.
 
 Regional performance remained balanced across Americas, EMEA, APAC, and Japan with no single
 geography exceeding forty percent of consolidated revenue during the period.
+The Phone Company - Segment Performance Review - FY2024 Q3
+
 Financial Highlights (USD millions)
 
-Line Item           Q4       Prior Year
+Line Item           Q3       Prior Year
 ------------------  -------  ----------
 Net Revenue         3,673.2  3,342.6   
 Cost of Revenue     2,407.7  2,239.2   
@@ -124,38 +150,48 @@ Gross Profit        1,265.4  1,126.2
 Operating Expenses  660.1    627.1     
 EBITDA              605.4    532.7     
 Net Income          439.6    378.1     
+The Phone Company - Segment Performance Review - FY2024 Q3
+
 Quarterly Revenue Trend
 
-Q1-Q4 revenue indices (normalized): Q1=103, Q2=107, Q3=90, Q4=96. Peak quarter revenue estimate:
-3,967.0 million.
+Q1-Q4 revenue indices (normalized): Q1=91, Q2=117, Q3=115, Q4=109. Peak quarter revenue
+estimate: 3,967.0 million.
 
 Seasonal uplift in Q4 reflected enterprise renewal cycles and public-sector budget releases. Q1
 remained the softest quarter due to calendar-year procurement delays.
+The Phone Company - Segment Performance Review - FY2024 Q3
+
 Sales by Region
 
 Region    Revenue  YoY %  Share
 --------  -------  -----  -----
-Americas  924.5    5.3%   25.2%
-EMEA      804.9    1.9%   21.9%
-APAC      1,036.1  -1.5%  28.2%
-Japan     907.7    9.7%   24.7%
+Americas  1,147.2  3.3%   31.2%
+EMEA      656.5    5.9%   17.9%
+APAC      1,066.8  1.0%   29.0%
+Japan     802.6    9.3%   21.9%
+The Phone Company - Segment Performance Review - FY2024 Q3
+
 Revenue Mix by Segment
 
-Enterprise: 18.6% of segment revenue.
+Enterprise: 22.3% of segment revenue.
 
-Mid-Market: 21.5% of segment revenue.
+Mid-Market: 31.6% of segment revenue.
 
-Public Sector: 30.0% of segment revenue.
+Public Sector: 24.6% of segment revenue.
 
-Partner: 30.0% of segment revenue.
+Partner: 21.5% of segment revenue.
+The Phone Company - Segment Performance Review - FY2024 Q3
+
 Product Line Performance
 
 Product        Units  Revenue  GM%  
 -------------  -----  -------  -----
-Enterprise     8,607  863.4    29.8%
-Mid-Market     3,649  516.0    47.6%
-Public Sector  5,163  1,129.3  33.3%
-Partner        3,993  1,144.3  30.5%
+Enterprise     5,618  420.6    30.9%
+Mid-Market     7,397  724.7    53.9%
+Public Sector  6,391  1,091.8  55.3%
+Partner        7,718  1,210.0  40.1%
+The Phone Company - Segment Performance Review - FY2024 Q3
+
 Operating Expense Detail
 
 Category             Amount  % Rev
@@ -164,36 +200,44 @@ Sales and Marketing  250.8   6.8%
 R and D              178.2   4.9% 
 G and A              231.0   6.3% 
 Total OpEx           660.1   18.0%
+The Phone Company - Segment Performance Review - FY2024 Q3
+
 Balance Sheet Summary
 
 Line            USD mm 
 --------------  -------
-Cash            1,196.7
-Receivables     1,462.7
-Inventory       930.8  
-PP and E net    2,061.0
-Total Assets    6,648.5
-Long-term Debt  1,861.6
-Total Equity    2,792.4
+Cash            1,639.9
+Receivables     2,004.3
+Inventory       1,275.5
+PP and E net    2,824.3
+Total Assets    9,110.7
+Long-term Debt  2,551.0
+Total Equity    3,826.5
+The Phone Company - Segment Performance Review - FY2024 Q3
+
 Cash Flow Statement
 
 Activity              USD mm
 --------------------  ------
-Cash from Operations  535.9 
+Cash from Operations  512.2 
 Capital Expenditures  -114.3
-Financing Cash Flow   -182.9
-Net Change in Cash    238.7 
+Financing Cash Flow   -103.0
+Net Change in Cash    294.9 
 
 Capex for the period: 114.3 million.
+The Phone Company - Segment Performance Review - FY2024 Q3
+
 Management Commentary and Risk Factors
 
-FX volatility may affect EMEA and Japan results. Top-10 customers represent 22.1% of TTM
-revenue. Sales added 28 quota-carrying reps in Q4.
+FX volatility may affect EMEA and Japan results. Top-10 customers represent 31.2% of TTM
+revenue. Sales added 34 quota-carrying reps in Q3.
 
-Pipeline coverage ratio: Q+1=2.7x, Q+2=2.8x, Q+3=1.9x, Q+4=2.0x.
+Pipeline coverage ratio: Q+1=1.6x, Q+2=2.8x, Q+3=1.8x, Q+4=2.3x.
+The Phone Company - Segment Performance Review - FY2024 Q3
+
 Executive Summary
 
-Consolidated revenue was 3,673.2 million USD for Q4 FY2025. Gross margin reached 34.5% and net
+Consolidated revenue was 3,673.2 million USD for Q3 FY2024. Gross margin reached 34.5% and net
 income was 439.6 million. Headcount: 5,356 employees.
 
 Management noted stable enterprise renewals, disciplined operating expense, and continued
@@ -201,9 +245,11 @@ investment in document automation and on-premises AI infrastructure.
 
 Regional performance remained balanced across Americas, EMEA, APAC, and Japan with no single
 geography exceeding forty percent of consolidated revenue during the period.
+The Phone Company - Segment Performance Review - FY2024 Q3
+
 Financial Highlights (USD millions)
 
-Line Item           Q4       Prior Year
+Line Item           Q3       Prior Year
 ------------------  -------  ----------
 Net Revenue         3,673.2  3,342.6   
 Cost of Revenue     2,407.7  2,239.2   
@@ -211,9 +257,11 @@ Gross Profit        1,265.4  1,126.2
 Operating Expenses  660.1    627.1     
 EBITDA              605.4    532.7     
 Net Income          439.6    378.1     
+The Phone Company - Segment Performance Review - FY2024 Q3
+
 Quarterly Revenue Trend
 
-Q1-Q4 revenue indices (normalized): Q1=86, Q2=120, Q3=110, Q4=114. Peak quarter revenue
+Q1-Q4 revenue indices (normalized): Q1=91, Q2=117, Q3=115, Q4=109. Peak quarter revenue
 estimate: 3,967.0 million.
 
 Seasonal uplift in Q4 reflected enterprise renewal cycles and public-sector budget releases. Q1

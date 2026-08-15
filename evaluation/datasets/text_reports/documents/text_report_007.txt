@@ -1,8 +1,10 @@
 Litware Inc.
 Quarterly Sales Report
-Fiscal Year 2024 - Q3
+Fiscal Year 2022 - Q1
 
 CONFIDENTIAL - INTERNAL DISTRIBUTION ONLY
+Litware Inc. - Quarterly Sales Report - FY2022 Q1
+
 Table of Contents
 
 1. Executive Summary
@@ -17,9 +19,11 @@ Table of Contents
 10. Customer and Pipeline Metrics
 11. Risk Factors
 12. Management Commentary
+Litware Inc. - Quarterly Sales Report - FY2022 Q1
+
 Executive Summary
 
-Consolidated revenue was 3,728.1 million USD for Q3 FY2024. Gross margin reached 48.0% and net
+Consolidated revenue was 3,728.1 million USD for Q1 FY2022. Gross margin reached 48.0% and net
 income was 626.8 million. Headcount: 2,197 employees.
 
 Management noted stable enterprise renewals, disciplined operating expense, and continued
@@ -27,9 +31,11 @@ investment in document automation and on-premises AI infrastructure.
 
 Regional performance remained balanced across Americas, EMEA, APAC, and Japan with no single
 geography exceeding forty percent of consolidated revenue during the period.
+Litware Inc. - Quarterly Sales Report - FY2022 Q1
+
 Financial Highlights (USD millions)
 
-Line Item           Q3       Prior Year
+Line Item           Q1       Prior Year
 ------------------  -------  ----------
 Net Revenue         3,728.1  3,392.6   
 Cost of Revenue     1,939.2  1,803.5   
@@ -37,6 +43,8 @@ Gross Profit        1,788.9  1,592.1
 Operating Expenses  822.1    781.0     
 EBITDA              966.8    850.7     
 Net Income          626.8    539.0     
+Litware Inc. - Quarterly Sales Report - FY2022 Q1
+
 Quarterly Revenue Trend
 
 Q1-Q4 revenue indices (normalized): Q1=90, Q2=96, Q3=98, Q4=117. Peak quarter revenue estimate:
@@ -44,6 +52,8 @@ Q1-Q4 revenue indices (normalized): Q1=90, Q2=96, Q3=98, Q4=117. Peak quarter re
 
 Seasonal uplift in Q4 reflected enterprise renewal cycles and public-sector budget releases. Q1
 remained the softest quarter due to calendar-year procurement delays.
+Litware Inc. - Quarterly Sales Report - FY2022 Q1
+
 Sales by Region
 
 Region    Revenue  YoY %  Share
@@ -52,6 +62,8 @@ Americas  1,038.0  12.6%  27.8%
 EMEA      724.7    6.9%   19.4%
 APAC      855.6    0.2%   23.0%
 Japan     1,109.7  -0.1%  29.8%
+Litware Inc. - Quarterly Sales Report - FY2022 Q1
+
 Revenue Mix by Segment
 
 Enterprise: 30.4% of segment revenue.
@@ -61,6 +73,8 @@ Mid-Market: 30.6% of segment revenue.
 Public Sector: 18.0% of segment revenue.
 
 Partner: 21.1% of segment revenue.
+Litware Inc. - Quarterly Sales Report - FY2022 Q1
+
 Product Line Performance
 
 Product        Units  Revenue  GM%  
@@ -69,6 +83,8 @@ Enterprise     5,168  818.7    33.4%
 Mid-Market     8,185  364.4    60.2%
 Public Sector  2,676  662.0    29.3%
 Partner        3,270  460.7    37.9%
+Litware Inc. - Quarterly Sales Report - FY2022 Q1
+
 Operating Expense Detail
 
 Category             Amount  % Rev
@@ -77,6 +93,8 @@ Sales and Marketing  312.4   8.4%
 R and D              222.0   6.0% 
 G and A              287.7   7.7% 
 Total OpEx           822.1   22.1%
+Litware Inc. - Quarterly Sales Report - FY2022 Q1
+
 Balance Sheet Summary
 
 Line            USD mm 
@@ -88,6 +106,8 @@ PP and E net    2,561.4
 Total Assets    8,262.5
 Long-term Debt  2,313.5
 Total Equity    3,470.3
+Litware Inc. - Quarterly Sales Report - FY2022 Q1
+
 Cash Flow Statement
 
 Activity              USD mm
@@ -98,15 +118,19 @@ Financing Cash Flow   -279.1
 Net Change in Cash    323.1 
 
 Capex for the period: 97.3 million.
+Litware Inc. - Quarterly Sales Report - FY2022 Q1
+
 Management Commentary and Risk Factors
 
 FX volatility may affect EMEA and Japan results. Top-10 customers represent 33.7% of TTM
-revenue. Sales added 42 quota-carrying reps in Q3.
+revenue. Sales added 42 quota-carrying reps in Q1.
 
 Pipeline coverage ratio: Q+1=2.7x, Q+2=3.2x, Q+3=1.8x, Q+4=1.7x.
+Litware Inc. - Quarterly Sales Report - FY2022 Q1
+
 Executive Summary
 
-Consolidated revenue was 3,728.1 million USD for Q3 FY2024. Gross margin reached 48.0% and net
+Consolidated revenue was 3,728.1 million USD for Q1 FY2022. Gross margin reached 48.0% and net
 income was 626.8 million. Headcount: 2,197 employees.
 
 Management noted stable enterprise renewals, disciplined operating expense, and continued
@@ -114,9 +138,11 @@ investment in document automation and on-premises AI infrastructure.
 
 Regional performance remained balanced across Americas, EMEA, APAC, and Japan with no single
 geography exceeding forty percent of consolidated revenue during the period.
+Litware Inc. - Quarterly Sales Report - FY2022 Q1
+
 Financial Highlights (USD millions)
 
-Line Item           Q3       Prior Year
+Line Item           Q1       Prior Year
 ------------------  -------  ----------
 Net Revenue         3,728.1  3,392.6   
 Cost of Revenue     1,939.2  1,803.5   
@@ -124,38 +150,48 @@ Gross Profit        1,788.9  1,592.1
 Operating Expenses  822.1    781.0     
 EBITDA              966.8    850.7     
 Net Income          626.8    539.0     
+Litware Inc. - Quarterly Sales Report - FY2022 Q1
+
 Quarterly Revenue Trend
 
-Q1-Q4 revenue indices (normalized): Q1=105, Q2=114, Q3=89, Q4=100. Peak quarter revenue
-estimate: 4,026.3 million.
+Q1-Q4 revenue indices (normalized): Q1=90, Q2=96, Q3=98, Q4=117. Peak quarter revenue estimate:
+4,026.3 million.
 
 Seasonal uplift in Q4 reflected enterprise renewal cycles and public-sector budget releases. Q1
 remained the softest quarter due to calendar-year procurement delays.
+Litware Inc. - Quarterly Sales Report - FY2022 Q1
+
 Sales by Region
 
 Region    Revenue  YoY %  Share
 --------  -------  -----  -----
-Americas  1,175.8  13.1%  31.5%
-EMEA      732.0    5.4%   19.6%
-APAC      1,063.3  11.9%  28.5%
-Japan     757.0    8.1%   20.3%
+Americas  1,038.0  12.6%  27.8%
+EMEA      724.7    6.9%   19.4%
+APAC      855.6    0.2%   23.0%
+Japan     1,109.7  -0.1%  29.8%
+Litware Inc. - Quarterly Sales Report - FY2022 Q1
+
 Revenue Mix by Segment
 
-Enterprise: 22.8% of segment revenue.
+Enterprise: 30.4% of segment revenue.
 
-Mid-Market: 20.1% of segment revenue.
+Mid-Market: 30.6% of segment revenue.
 
-Public Sector: 37.5% of segment revenue.
+Public Sector: 18.0% of segment revenue.
 
-Partner: 19.6% of segment revenue.
+Partner: 21.1% of segment revenue.
+Litware Inc. - Quarterly Sales Report - FY2022 Q1
+
 Product Line Performance
 
 Product        Units  Revenue  GM%  
 -------------  -----  -------  -----
-Enterprise     5,745  748.6    45.9%
-Mid-Market     9,321  1,097.3  33.9%
-Public Sector  8,089  769.0    31.9%
-Partner        4,751  292.4    41.4%
+Enterprise     5,168  818.7    33.4%
+Mid-Market     8,185  364.4    60.2%
+Public Sector  2,676  662.0    29.3%
+Partner        3,270  460.7    37.9%
+Litware Inc. - Quarterly Sales Report - FY2022 Q1
+
 Operating Expense Detail
 
 Category             Amount  % Rev
@@ -164,36 +200,44 @@ Sales and Marketing  312.4   8.4%
 R and D              222.0   6.0% 
 G and A              287.7   7.7% 
 Total OpEx           822.1   22.1%
+Litware Inc. - Quarterly Sales Report - FY2022 Q1
+
 Balance Sheet Summary
 
 Line            USD mm 
 --------------  -------
-Cash            1,716.9
-Receivables     2,098.4
-Inventory       1,335.4
-PP and E net    2,956.9
-Total Assets    9,538.3
-Long-term Debt  2,670.7
-Total Equity    4,006.1
+Cash            1,487.3
+Receivables     1,817.8
+Inventory       1,156.8
+PP and E net    2,561.4
+Total Assets    8,262.5
+Long-term Debt  2,313.5
+Total Equity    3,470.3
+Litware Inc. - Quarterly Sales Report - FY2022 Q1
+
 Cash Flow Statement
 
 Activity              USD mm
 --------------------  ------
-Cash from Operations  718.6 
+Cash from Operations  699.5 
 Capital Expenditures  -97.3 
-Financing Cash Flow   -312.5
-Net Change in Cash    308.8 
+Financing Cash Flow   -279.1
+Net Change in Cash    323.1 
 
 Capex for the period: 97.3 million.
+Litware Inc. - Quarterly Sales Report - FY2022 Q1
+
 Management Commentary and Risk Factors
 
-FX volatility may affect EMEA and Japan results. Top-10 customers represent 27.5% of TTM
-revenue. Sales added 78 quota-carrying reps in Q3.
+FX volatility may affect EMEA and Japan results. Top-10 customers represent 33.7% of TTM
+revenue. Sales added 42 quota-carrying reps in Q1.
 
-Pipeline coverage ratio: Q+1=2.7x, Q+2=2.1x, Q+3=1.7x, Q+4=2.1x.
+Pipeline coverage ratio: Q+1=2.7x, Q+2=3.2x, Q+3=1.8x, Q+4=1.7x.
+Litware Inc. - Quarterly Sales Report - FY2022 Q1
+
 Executive Summary
 
-Consolidated revenue was 3,728.1 million USD for Q3 FY2024. Gross margin reached 48.0% and net
+Consolidated revenue was 3,728.1 million USD for Q1 FY2022. Gross margin reached 48.0% and net
 income was 626.8 million. Headcount: 2,197 employees.
 
 Management noted stable enterprise renewals, disciplined operating expense, and continued
@@ -201,9 +245,11 @@ investment in document automation and on-premises AI infrastructure.
 
 Regional performance remained balanced across Americas, EMEA, APAC, and Japan with no single
 geography exceeding forty percent of consolidated revenue during the period.
+Litware Inc. - Quarterly Sales Report - FY2022 Q1
+
 Financial Highlights (USD millions)
 
-Line Item           Q3       Prior Year
+Line Item           Q1       Prior Year
 ------------------  -------  ----------
 Net Revenue         3,728.1  3,392.6   
 Cost of Revenue     1,939.2  1,803.5   
@@ -211,10 +257,12 @@ Gross Profit        1,788.9  1,592.1
 Operating Expenses  822.1    781.0     
 EBITDA              966.8    850.7     
 Net Income          626.8    539.0     
+Litware Inc. - Quarterly Sales Report - FY2022 Q1
+
 Quarterly Revenue Trend
 
-Q1-Q4 revenue indices (normalized): Q1=90, Q2=115, Q3=101, Q4=114. Peak quarter revenue
-estimate: 4,026.3 million.
+Q1-Q4 revenue indices (normalized): Q1=90, Q2=96, Q3=98, Q4=117. Peak quarter revenue estimate:
+4,026.3 million.
 
 Seasonal uplift in Q4 reflected enterprise renewal cycles and public-sector budget releases. Q1
 remained the softest quarter due to calendar-year procurement delays.

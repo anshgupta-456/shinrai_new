@@ -67,6 +67,20 @@
         "engine_served_name": "qwen35-9b-vision",
         "notes": "Factory sketch VLM — Spark-bound; does not raise max_llm_residents; co-resident with B1 when weights pool allows"
       },
+      "factory_vision_12b": {
+        "alias": "factory-vision-12b",
+        "manifest": "gemma-4-12b-it",
+        "kind": "auxiliary",
+        "tier": "warm",
+        "idle_timeout_s": 600,
+        "engine_served_name": "factory-vision",
+        "plane_today": "h200_sidecar_:8005",
+        "plane_target": "spark_alias",
+        "stage": "ops/h200-stage-gemma12b-for-spark.sh",
+        "enable": "ops/h200-spark-enable-factory-vision-12b.sh",
+        "laptop_env": "FACTORY_12B_PLANE=sidecar|spark",
+        "notes": "QAT UD-Q4_K_XL + mmproj. Temporary sidecar until Spark auxiliary enable is proven; then FACTORY_12B_PLANE=spark"
+      },
       "mcp": "spark-vision"
     },
     "remote_mcp": [

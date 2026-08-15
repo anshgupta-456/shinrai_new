@@ -122,8 +122,9 @@ function Set-DotEnvValue([string]$Path, [string]$Key, [string]$Value) {
 }
 
 function Ensure-Tunnel {
-  # Always forward :8009 so Factory auto-warm can reach H200 Qwen when it starts.
-  $need = @(8900, 8910, 8700, 9010, 8211, 8209, 8829, 8009)
+  # Forward H200 AI plane + cold VLM ports (Qwen :8009, Gemma12B :8005).
+  # :8009/:8005 TCP can be up while remotes are still cold — that is expected.
+  $need = @(8900, 8910, 8700, 9010, 8211, 8209, 8829, 8009, 8005)
   $missing = @($need | Where-Object { -not (Test-Port $_) })
   if ($missing.Count -eq 0) {
     Write-Ok ("H200 tunnels already listening (" + ($need -join ", ") + ")")
@@ -134,6 +135,20 @@ function Ensure-Tunnel {
     $old = Get-Content $TunnelPidFile -ErrorAction SilentlyContinue
     if ($old) { Stop-Process -Id ([int]$old) -Force -ErrorAction SilentlyContinue }
   }
+  # Free leftover LocalForwards (e.g. ad-hoc :8005-only tunnel) so ExitOnForwardFailure succeeds.
+  foreach ($port in $need) {
+    try {
+      Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue |
+        Select-Object -ExpandProperty OwningProcess -Unique |
+        ForEach-Object {
+          $proc = Get-Process -Id $_ -ErrorAction SilentlyContinue
+          if ($proc -and $proc.ProcessName -match '^(ssh|ssh-agent)$') {
+            Stop-Process -Id $_ -Force -ErrorAction SilentlyContinue
+          }
+        }
+    } catch {}
+  }
+  Start-Sleep -Seconds 1
   $forwards = @(
     "-L", "8900:127.0.0.1:8900",
     "-L", "8910:127.0.0.1:8910",
@@ -142,7 +157,8 @@ function Ensure-Tunnel {
     "-L", "8211:127.0.0.1:8211",
     "-L", "8209:127.0.0.1:8209",
     "-L", "8829:127.0.0.1:8829",
-    "-L", "8009:127.0.0.1:8009"
+    "-L", "8009:127.0.0.1:8009",
+    "-L", "8005:127.0.0.1:8005"
   )
   $sshArgs = @(
     "-o", "BatchMode=yes",
@@ -154,33 +170,52 @@ function Ensure-Tunnel {
   $p = Start-Process -FilePath "ssh" -ArgumentList $sshArgs -WindowStyle Hidden -PassThru
   Set-Content -Path $TunnelPidFile -Value $p.Id
   Start-Sleep -Seconds 3
-  # :8009 TCP can be up while remote Qwen is still cold — that is expected.
   $coreNeed = @(8900, 8910, 8700, 9010, 8211, 8209, 8829)
   $still = @($coreNeed | Where-Object { -not (Test-Port $_) })
   if ($still.Count -gt 0) {
-    Write-Warn ("Tunnel incomplete - still closed: " + ($still -join ", ") + ". Is H200 AI plane warm?")
+    Write-Warn ("Tunnel incomplete - still closed: " + ($still -join ", ") + ". Is H200 STEP 1 up?")
   } else {
-    Write-Ok ("Tunnel up (pid=" + $p.Id + "; :8009 forward ready for auto-warm)")
+    Write-Ok ("Tunnel up (pid=" + $p.Id + "; :8009/:8005 ready for auto-warm)")
   }
 }
 
 function Ensure-QwenWarmAgent {
   if (-not (Test-Path $WarmAgentScript)) {
-    Write-Warn "missing ops/shinrai-qwen-warm-agent.ps1 - Factory cannot auto-warm Qwen"
+    Write-Warn "missing ops/shinrai-qwen-warm-agent.ps1 - Factory cannot auto-warm Qwen/12B"
     return
   }
+  $needRestart = $false
   if ((Test-Port 8098) -and (Test-Http "http://127.0.0.1:8098/health")) {
-    Write-Ok "Qwen auto-warm agent :8098"
+    try {
+      $h = (Invoke-WebRequest "http://127.0.0.1:8098/health" -UseBasicParsing -TimeoutSec 3).Content
+      if ($h -match "gemma12b_up") {
+        Write-Ok "VLM auto-warm agent :8098 (/warm + /warm-12b)"
+        return
+      }
+      Write-Step "Warm agent :8098 is stale (no warm-12b) - restarting"
+      $needRestart = $true
+    } catch {
+      Write-Step "Warm agent health unreadable - restarting"
+      $needRestart = $true
+    }
+  }
+  if (-not $needRestart -and (Test-Port 8098) -and (Test-Http "http://127.0.0.1:8098/health")) {
     return
   }
-  Write-Step "Starting Qwen auto-warm agent :8098"
+  Write-Step "Starting VLM auto-warm agent :8098"
   if (Test-Path $WarmAgentPidFile) {
     $old = Get-Content $WarmAgentPidFile -ErrorAction SilentlyContinue
     if ($old) { Stop-Process -Id ([int]$old) -Force -ErrorAction SilentlyContinue }
   }
+  try {
+    Get-NetTCPConnection -LocalPort 8098 -State Listen -ErrorAction SilentlyContinue |
+      Select-Object -ExpandProperty OwningProcess -Unique |
+      ForEach-Object { Stop-Process -Id $_ -Force -ErrorAction SilentlyContinue }
+  } catch {
+    # ignore cleanup races
+  }
   $log = Join-Path $StateDir "qwen-warm-agent.out.log"
   $err = Join-Path $StateDir "qwen-warm-agent.err.log"
-  # Quote -File path: repo roots often contain spaces ("Ansh Gupta").
   $argLine = "-NoProfile -ExecutionPolicy Bypass -File `"$WarmAgentScript`" -Listen -H200Host `"$H200Host`""
   $p = Start-Process -FilePath "powershell.exe" -ArgumentList $argLine `
     -WindowStyle Hidden -PassThru -RedirectStandardOutput $log -RedirectStandardError $err
@@ -188,11 +223,11 @@ function Ensure-QwenWarmAgent {
   for ($i = 0; $i -lt 20; $i++) {
     Start-Sleep -Milliseconds 500
     if (Test-Http "http://127.0.0.1:8098/health") {
-      Write-Ok ("Qwen auto-warm agent :8098 (pid=" + $p.Id + ")")
+      Write-Ok ("VLM auto-warm agent :8098 (pid=" + $p.Id + ")")
       return
     }
   }
-  Write-Warn ("Qwen warm agent not healthy yet - see " + $err)
+  Write-Warn ("VLM warm agent not healthy yet - see " + $err)
 }
 
 function Ensure-Core {
@@ -356,10 +391,21 @@ function Ensure-Factory {
   $env:FACTORY_QWEN9B_DOC_URL = "http://host.docker.internal:8009/v1"
   $env:FACTORY_QWEN_AUTO_WARM = "1"
   $env:FACTORY_QWEN_AUTO_WARM_URL = "http://host.docker.internal:8098"
+  # Gemma 12B: sidecar today (:8005), Spark alias later (FACTORY_12B_PLANE=spark).
+  $env:FACTORY_12B_PLANE = "sidecar"
+  $env:FACTORY_12B_VISION_URL = "http://host.docker.internal:8005/v1"
+  $env:FACTORY_12B_VISION_MODEL = "factory-vision"
+  $env:FACTORY_12B_AUTO_WARM = "1"
+  $env:FACTORY_12B_AUTO_WARM_URL = "http://host.docker.internal:8098"
   if (Test-Http "http://127.0.0.1:8009/v1/models") {
     Write-Step "Factory VLM = Qwen9B (already warm :8009)"
   } else {
     Write-Step "Factory VLM = Qwen9B (auto-warm via :8098 when Pipeline A needs VLM)"
+  }
+  if (Test-Http "http://127.0.0.1:8005/v1/models") {
+    Write-Step "Gemma12B vision :8005 already warm (tunnel)"
+  } else {
+    Write-Step "Gemma12B vision :8005 cold-ok (auto-warm via :8098 /warm-12b)"
   }
   if ($WithQwen) {
     Write-Step "WithQwen is deprecated - auto-warm is always enabled"
@@ -404,7 +450,7 @@ function Stop-Factory {
 
 function Show-Matrix {
   Write-Host ""
-  Write-Host "======== HEALTH MATRIX ========" -ForegroundColor Cyan
+  Write-Host "======== STEP 2 - LAPTOP HEALTH MATRIX ========" -ForegroundColor Cyan
   $rows = @(
     @{ n = "Core"; p = 3001; u = "http://127.0.0.1:3001/health"; opt = $false },
     # Next.js sometimes slow on first HTTP — TCP listen is enough for "up"
@@ -414,16 +460,17 @@ function Show-Matrix {
     @{ n = "Factory API"; p = 8420; u = "http://127.0.0.1:8420/health"; opt = $false },
     @{ n = "Factory render"; p = 8421; u = "http://127.0.0.1:8421/health"; opt = $false },
     @{ n = "Factory compile"; p = 8422; u = "http://127.0.0.1:8422/health"; opt = $false },
-    @{ n = "Spark"; p = 8900; u = "http://127.0.0.1:8900/health"; opt = $false },
-    @{ n = "Genius"; p = 8910; u = "http://127.0.0.1:8910/health"; opt = $false },
-    @{ n = "SIL"; p = 8700; u = "http://127.0.0.1:8700/health"; opt = $false },
+    @{ n = "Spark (tunnel)"; p = 8900; u = "http://127.0.0.1:8900/health"; opt = $false },
+    @{ n = "Genius (tunnel)"; p = 8910; u = "http://127.0.0.1:8910/health"; opt = $false },
+    @{ n = "SIL (tunnel)"; p = 8700; u = "http://127.0.0.1:8700/health"; opt = $false },
     # OCR may be cold if H200 skipped it — fail-soft for laptop matrix (ingest/Paddle still work)
-    @{ n = "OCR"; p = 9010; u = "http://127.0.0.1:9010/health"; opt = $true },
-    @{ n = "ASR"; p = 8211; u = "http://127.0.0.1:8211/health"; opt = $false },
-    @{ n = "Ingest"; p = 8209; u = "http://127.0.0.1:8209/health"; opt = $false },
-    @{ n = "Paddle"; p = 8829; u = $null; opt = $true },
-    @{ n = "Qwen warm agent"; p = 8098; u = "http://127.0.0.1:8098/health"; opt = $false },
-    @{ n = "Qwen VLM"; p = 8009; u = "http://127.0.0.1:8009/v1/models"; opt = $true }
+    @{ n = "OCR (tunnel)"; p = 9010; u = "http://127.0.0.1:9010/health"; opt = $true },
+    @{ n = "ASR (tunnel)"; p = 8211; u = "http://127.0.0.1:8211/health"; opt = $false },
+    @{ n = "Ingest (tunnel)"; p = 8209; u = "http://127.0.0.1:8209/health"; opt = $false },
+    @{ n = "Paddle (tunnel)"; p = 8829; u = $null; opt = $true },
+    @{ n = "VLM warm agent"; p = 8098; u = "http://127.0.0.1:8098/health"; opt = $false },
+    @{ n = "Qwen VLM"; p = 8009; u = "http://127.0.0.1:8009/v1/models"; opt = $true },
+    @{ n = "Gemma12B vision"; p = 8005; u = "http://127.0.0.1:8005/v1/models"; opt = $true }
   )
   $fail = 0
   foreach ($r in $rows) {
@@ -434,16 +481,16 @@ function Show-Matrix {
     if ($up) {
       Write-Ok ("{0,-16} :{1} UP" -f $r.n, $r.p)
     } elseif ($r.opt) {
-      Write-Warn ("{0,-16} :{1} DOWN (optional / fail-soft)" -f $r.n, $r.p)
+      Write-Warn ("{0,-16} :{1} DOWN (optional / cold-ok)" -f $r.n, $r.p)
     } else {
       Write-Bad ("{0,-16} :{1} DOWN" -f $r.n, $r.p)
       $fail++
     }
   }
   Write-Host ""
-  Write-Host "Spark scheduler + KV cache: managed on H200 by Spark (verify :8900)." -ForegroundColor DarkGray
-  Write-Host "Qwen :8009: auto-warmed by :8098 when Factory needs VLM (Pipeline A miss)." -ForegroundColor DarkGray
-  Write-Host "Product WS: unused. Plugin Runtime: not started." -ForegroundColor DarkGray
+  Write-Host "STEP 1 (H200): bash ops/shinrai-h200-up.sh --status" -ForegroundColor DarkGray
+  Write-Host "Spark scheduler + KV: on H200 (tunnel :8900)." -ForegroundColor DarkGray
+  Write-Host "Qwen :8009 / Gemma12B :8005: cold-ok; auto-warm via :8098 (/warm, /warm-12b)." -ForegroundColor DarkGray
   return $fail
 }
 

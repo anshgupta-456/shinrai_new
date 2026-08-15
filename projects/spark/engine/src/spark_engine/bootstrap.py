@@ -154,6 +154,7 @@ async def boot(
     clock: Clock | None = None,
     runner: ModelRunner | None = None,
     runner_factory: RunnerFactory | None = None,
+    device_probe: Callable[[], DeviceReport] | None = None,
     address: str | tuple[str, int] | None = None,
 ) -> None:
     """Bind and serve until cancelled.
@@ -161,11 +162,15 @@ async def boot(
     ``runner`` and ``runner_factory`` are alternatives: an already-built runner for tests and
     the fake engine, or a factory for production, where nothing can be built until a ``LOAD``
     frame names a model.
+
+    ``device_probe`` optionally re-reads NVML on each SNAPSHOT so used/free HBM stay current;
+    when omitted, SNAPSHOT may still publish handshake-cached used/free if the report has them.
     """
     handler = FrameHandler(
         budget,
         clock if clock is not None else SystemClock(),
         device=device,
+        device_probe=device_probe,
         runner=runner,
         runner_factory=runner_factory,
     )
@@ -245,6 +250,8 @@ async def main() -> None:
         device=device,
         clock=clock,
         runner_factory=_build_runner(clock),
+        # Live NVML on SNAPSHOT — control plane never imports pynvml; it only sees wire fields.
+        device_probe=probe.probe,
     )
 
 

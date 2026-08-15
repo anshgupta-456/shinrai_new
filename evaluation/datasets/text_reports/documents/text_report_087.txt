@@ -1,8 +1,10 @@
 Litware Inc.
 Operations Review
-Fiscal Year 2024 - Q3
+Fiscal Year 2026 - Q1
 
 CONFIDENTIAL - INTERNAL DISTRIBUTION ONLY
+Litware Inc. - Operations Review - FY2026 Q1
+
 Table of Contents
 
 1. Executive Summary
@@ -17,9 +19,11 @@ Table of Contents
 10. Customer and Pipeline Metrics
 11. Risk Factors
 12. Management Commentary
+Litware Inc. - Operations Review - FY2026 Q1
+
 Executive Summary
 
-Consolidated revenue was 834.2 million USD for Q3 FY2024. Gross margin reached 45.0% and net
+Consolidated revenue was 834.2 million USD for Q1 FY2026. Gross margin reached 45.0% and net
 income was 137.6 million. Headcount: 3,891 employees.
 
 Management noted stable enterprise renewals, disciplined operating expense, and continued
@@ -27,9 +31,11 @@ investment in document automation and on-premises AI infrastructure.
 
 Regional performance remained balanced across Americas, EMEA, APAC, and Japan with no single
 geography exceeding forty percent of consolidated revenue during the period.
+Litware Inc. - Operations Review - FY2026 Q1
+
 Financial Highlights (USD millions)
 
-Line Item           Q3     Prior Year
+Line Item           Q1     Prior Year
 ------------------  -----  ----------
 Net Revenue         834.2  759.2     
 Cost of Revenue     459.2  427.1     
@@ -37,6 +43,8 @@ Gross Profit        375.0  333.8
 Operating Expenses  167.6  159.2     
 EBITDA              207.4  182.5     
 Net Income          137.6  118.4     
+Litware Inc. - Operations Review - FY2026 Q1
+
 Quarterly Revenue Trend
 
 Q1-Q4 revenue indices (normalized): Q1=115, Q2=117, Q3=93, Q4=118. Peak quarter revenue
@@ -44,6 +52,8 @@ estimate: 901.0 million.
 
 Seasonal uplift in Q4 reflected enterprise renewal cycles and public-sector budget releases. Q1
 remained the softest quarter due to calendar-year procurement delays.
+Litware Inc. - Operations Review - FY2026 Q1
+
 Sales by Region
 
 Region    Revenue  YoY %  Share
@@ -52,6 +62,8 @@ Americas  231.9    5.2%   27.8%
 EMEA      161.8    6.1%   19.4%
 APAC      240.8    5.0%   28.9%
 Japan     199.7    5.4%   23.9%
+Litware Inc. - Operations Review - FY2026 Q1
+
 Revenue Mix by Segment
 
 Enterprise: 17.5% of segment revenue.
@@ -61,6 +73,8 @@ Mid-Market: 26.2% of segment revenue.
 Public Sector: 31.9% of segment revenue.
 
 Partner: 24.4% of segment revenue.
+Litware Inc. - Operations Review - FY2026 Q1
+
 Product Line Performance
 
 Product        Units  Revenue  GM%  
@@ -69,6 +83,8 @@ Enterprise     4,044  75.4     42.3%
 Mid-Market     8,568  273.6    58.5%
 Public Sector  1,786  151.4    43.1%
 Partner        7,444  195.9    46.9%
+Litware Inc. - Operations Review - FY2026 Q1
+
 Operating Expense Detail
 
 Category             Amount  % Rev
@@ -77,6 +93,8 @@ Sales and Marketing  63.7    7.6%
 R and D              45.3    5.4% 
 G and A              58.7    7.0% 
 Total OpEx           167.6   20.1%
+Litware Inc. - Operations Review - FY2026 Q1
+
 Balance Sheet Summary
 
 Line            USD mm 
@@ -88,6 +106,8 @@ PP and E net    583.8
 Total Assets    1,883.2
 Long-term Debt  527.3  
 Total Equity    790.9  
+Litware Inc. - Operations Review - FY2026 Q1
+
 Cash Flow Statement
 
 Activity              USD mm
@@ -98,15 +118,19 @@ Financing Cash Flow   -37.9
 Net Change in Cash    26.7  
 
 Capex for the period: 128.1 million.
+Litware Inc. - Operations Review - FY2026 Q1
+
 Management Commentary and Risk Factors
 
 FX volatility may affect EMEA and Japan results. Top-10 customers represent 26.6% of TTM
-revenue. Sales added 48 quota-carrying reps in Q3.
+revenue. Sales added 48 quota-carrying reps in Q1.
 
 Pipeline coverage ratio: Q+1=3.1x, Q+2=2.7x, Q+3=1.7x, Q+4=3.0x.
+Litware Inc. - Operations Review - FY2026 Q1
+
 Executive Summary
 
-Consolidated revenue was 834.2 million USD for Q3 FY2024. Gross margin reached 45.0% and net
+Consolidated revenue was 834.2 million USD for Q1 FY2026. Gross margin reached 45.0% and net
 income was 137.6 million. Headcount: 3,891 employees.
 
 Management noted stable enterprise renewals, disciplined operating expense, and continued
@@ -114,9 +138,11 @@ investment in document automation and on-premises AI infrastructure.
 
 Regional performance remained balanced across Americas, EMEA, APAC, and Japan with no single
 geography exceeding forty percent of consolidated revenue during the period.
+Litware Inc. - Operations Review - FY2026 Q1
+
 Financial Highlights (USD millions)
 
-Line Item           Q3     Prior Year
+Line Item           Q1     Prior Year
 ------------------  -----  ----------
 Net Revenue         834.2  759.2     
 Cost of Revenue     459.2  427.1     
@@ -124,38 +150,48 @@ Gross Profit        375.0  333.8
 Operating Expenses  167.6  159.2     
 EBITDA              207.4  182.5     
 Net Income          137.6  118.4     
+Litware Inc. - Operations Review - FY2026 Q1
+
 Quarterly Revenue Trend
 
-Q1-Q4 revenue indices (normalized): Q1=109, Q2=89, Q3=100, Q4=87. Peak quarter revenue estimate:
-901.0 million.
+Q1-Q4 revenue indices (normalized): Q1=115, Q2=117, Q3=93, Q4=118. Peak quarter revenue
+estimate: 901.0 million.
 
 Seasonal uplift in Q4 reflected enterprise renewal cycles and public-sector budget releases. Q1
 remained the softest quarter due to calendar-year procurement delays.
+Litware Inc. - Operations Review - FY2026 Q1
+
 Sales by Region
 
 Region    Revenue  YoY %  Share
 --------  -------  -----  -----
-Americas  264.6    4.8%   31.7%
-EMEA      276.8    2.1%   33.2%
-APAC      143.6    5.5%   17.2%
-Japan     149.2    7.1%   17.9%
+Americas  231.9    5.2%   27.8%
+EMEA      161.8    6.1%   19.4%
+APAC      240.8    5.0%   28.9%
+Japan     199.7    5.4%   23.9%
+Litware Inc. - Operations Review - FY2026 Q1
+
 Revenue Mix by Segment
 
-Enterprise: 27.7% of segment revenue.
+Enterprise: 17.5% of segment revenue.
 
-Mid-Market: 29.2% of segment revenue.
+Mid-Market: 26.2% of segment revenue.
 
-Public Sector: 20.7% of segment revenue.
+Public Sector: 31.9% of segment revenue.
 
-Partner: 22.4% of segment revenue.
+Partner: 24.4% of segment revenue.
+Litware Inc. - Operations Review - FY2026 Q1
+
 Product Line Performance
 
 Product        Units  Revenue  GM%  
 -------------  -----  -------  -----
-Enterprise     4,361  74.8     36.4%
-Mid-Market     2,494  102.2    60.5%
-Public Sector  9,566  145.9    55.3%
-Partner        7,347  185.9    29.1%
+Enterprise     4,044  75.4     42.3%
+Mid-Market     8,568  273.6    58.5%
+Public Sector  1,786  151.4    43.1%
+Partner        7,444  195.9    46.9%
+Litware Inc. - Operations Review - FY2026 Q1
+
 Operating Expense Detail
 
 Category             Amount  % Rev
@@ -164,36 +200,44 @@ Sales and Marketing  63.7    7.6%
 R and D              45.3    5.4% 
 G and A              58.7    7.0% 
 Total OpEx           167.6   20.1%
+Litware Inc. - Operations Review - FY2026 Q1
+
 Balance Sheet Summary
 
 Line            USD mm 
 --------------  -------
-Cash            307.0  
-Receivables     375.2  
-Inventory       238.8  
-PP and E net    528.8  
-Total Assets    1,705.7
-Long-term Debt  477.6  
-Total Equity    716.4  
+Cash            339.0  
+Receivables     414.3  
+Inventory       263.6  
+PP and E net    583.8  
+Total Assets    1,883.2
+Long-term Debt  527.3  
+Total Equity    790.9  
+Litware Inc. - Operations Review - FY2026 Q1
+
 Cash Flow Statement
 
 Activity              USD mm
 --------------------  ------
-Cash from Operations  176.0 
+Cash from Operations  192.6 
 Capital Expenditures  -128.1
-Financing Cash Flow   -67.7 
-Net Change in Cash    -19.8 
+Financing Cash Flow   -37.9 
+Net Change in Cash    26.7  
 
 Capex for the period: 128.1 million.
+Litware Inc. - Operations Review - FY2026 Q1
+
 Management Commentary and Risk Factors
 
-FX volatility may affect EMEA and Japan results. Top-10 customers represent 35.4% of TTM
-revenue. Sales added 56 quota-carrying reps in Q3.
+FX volatility may affect EMEA and Japan results. Top-10 customers represent 26.6% of TTM
+revenue. Sales added 48 quota-carrying reps in Q1.
 
-Pipeline coverage ratio: Q+1=2.9x, Q+2=2.2x, Q+3=1.7x, Q+4=2.8x.
+Pipeline coverage ratio: Q+1=3.1x, Q+2=2.7x, Q+3=1.7x, Q+4=3.0x.
+Litware Inc. - Operations Review - FY2026 Q1
+
 Executive Summary
 
-Consolidated revenue was 834.2 million USD for Q3 FY2024. Gross margin reached 45.0% and net
+Consolidated revenue was 834.2 million USD for Q1 FY2026. Gross margin reached 45.0% and net
 income was 137.6 million. Headcount: 3,891 employees.
 
 Management noted stable enterprise renewals, disciplined operating expense, and continued
@@ -201,9 +245,11 @@ investment in document automation and on-premises AI infrastructure.
 
 Regional performance remained balanced across Americas, EMEA, APAC, and Japan with no single
 geography exceeding forty percent of consolidated revenue during the period.
+Litware Inc. - Operations Review - FY2026 Q1
+
 Financial Highlights (USD millions)
 
-Line Item           Q3     Prior Year
+Line Item           Q1     Prior Year
 ------------------  -----  ----------
 Net Revenue         834.2  759.2     
 Cost of Revenue     459.2  427.1     
@@ -211,9 +257,11 @@ Gross Profit        375.0  333.8
 Operating Expenses  167.6  159.2     
 EBITDA              207.4  182.5     
 Net Income          137.6  118.4     
+Litware Inc. - Operations Review - FY2026 Q1
+
 Quarterly Revenue Trend
 
-Q1-Q4 revenue indices (normalized): Q1=114, Q2=120, Q3=116, Q4=115. Peak quarter revenue
+Q1-Q4 revenue indices (normalized): Q1=115, Q2=117, Q3=93, Q4=118. Peak quarter revenue
 estimate: 901.0 million.
 
 Seasonal uplift in Q4 reflected enterprise renewal cycles and public-sector budget releases. Q1

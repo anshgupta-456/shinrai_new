@@ -33,7 +33,7 @@ hmac = __import__("hmac")
 
 PHYSICAL_CEILING_GB = float(os.environ.get("PHYSICAL_MEMORY_CEILING_GB", "128"))
 MAX_TOTAL = int(os.environ.get("MAX_TOTAL_CONCURRENCY", "16"))
-MODE = os.environ.get("HARNESS_MODE", "full")  # dry-run|prove-plane|concurrency|pressure|full
+MODE = os.environ.get("HARNESS_MODE", "full")  # dry-run|prove-plane|concurrency|pressure|full|ceiling
 INTENSITY = os.environ.get("WORKLOAD_INTENSITY", "HEAVY").upper()  # LIGHT|MEDIUM|HEAVY|PRESSURE
 
 CORE = os.environ.get("CORE_URL", "http://127.0.0.1:3001").rstrip("/")
@@ -66,12 +66,17 @@ ACCOUNTING_DIVERGENCE_MIN_BYTES = int(os.environ.get("ACCOUNTING_DIVERGENCE_MIN_
 # 90 GB KV pool ⇒ dozens of concurrent held streams needed to approach admission.
 SPARK_PRESSURE_CONCURRENCY = int(os.environ.get("SPARK_PRESSURE_CONCURRENCY", "128"))
 SPARK_HOLD_S = float(os.environ.get("SPARK_HOLD_S", "12"))
+# Ceiling mode: hold TCP open without draining SSE so dispatched slots stall and
+# queued admissions keep KV leases longer (until Spark request_timeout ~30s).
+HOLD_NO_CONSUME = os.environ.get("SPARK_HOLD_NO_CONSUME", "1" if os.environ.get("HARNESS_MODE") == "ceiling" else "0") == "1"
 ENABLE_SUSTAINED = os.environ.get("ENABLE_SUSTAINED", "0") == "1"
 # Skip long domain 4/8 baselines + heavy mixed matrix (already proven in prior concurrency run).
 SKIP_HEAVY_DOMAIN_RAMPS = os.environ.get("SKIP_HEAVY_DOMAIN_RAMPS", "0") == "1"
 # Genius measured (base.toml): 13440 B/tok + 120 MiB/seq — used only for planning notes.
 KV_BYTES_PER_TOKEN = int(os.environ.get("SPARK_KV_BYTES_PER_TOKEN", "13440"))
 KV_SEQ_CONST_BYTES = int(os.environ.get("SPARK_KV_SEQ_CONST_BYTES", str(125829120)))
+PINNED_ALIASES = ("genius", "embed", "rerank")
+WARM_ALIASES = ("factory-vlm",)
 
 CORP_TENANTS = [f"corp-stress-{i:03d}" for i in range(1, 9)]
 EDU_TENANTS = [f"edu-stress-{i:03d}" for i in range(1, 9)]
@@ -428,6 +433,15 @@ def extract_ledger(body: dict[str, Any]) -> dict[str, Any]:
     budget = body.get("budget") or {}
     pools = (budget.get("pools") or {}) if isinstance(budget, dict) else {}
     kv_pool = pools.get("kv") or {}
+    accounting = body.get("accounting") or {}
+    gpu = body.get("gpu") or {}
+
+    def tagged_prov(key: str) -> str:
+        raw = res.get(key)
+        if isinstance(raw, dict):
+            return str(raw.get("provenance") or "UNAVAILABLE")
+        return "UNAVAILABLE"
+
     return {
         "spark_managed_capacity_bytes": resource_value(res.get("spark_managed_capacity_bytes")),
         "headroom_bytes": resource_value(res.get("headroom_bytes")),
@@ -436,9 +450,18 @@ def extract_ledger(body: dict[str, Any]) -> dict[str, Any]:
         "kv_available_bytes": resource_value(res.get("kv_available_bytes")),
         "weights_committed_bytes": resource_value(res.get("weights_committed_bytes")),
         "physical_hbm_bytes": resource_value(res.get("physical_hbm_bytes")),
-        "physical_hbm_provenance": (res.get("physical_hbm_bytes") or {}).get("provenance")
-        if isinstance(res.get("physical_hbm_bytes"), dict)
-        else "UNAVAILABLE",
+        "physical_hbm_provenance": tagged_prov("physical_hbm_bytes"),
+        "total_hbm_bytes": resource_value(res.get("total_hbm_bytes")),
+        "used_hbm_bytes": resource_value(res.get("used_hbm_bytes")),
+        "free_hbm_bytes": resource_value(res.get("free_hbm_bytes")),
+        "model_weight_bytes": resource_value(res.get("model_weight_bytes")),
+        "kv_cache_bytes": resource_value(res.get("kv_cache_bytes")),
+        "fragmentation_estimate_bytes": resource_value(res.get("fragmentation_estimate_bytes")),
+        "unaccounted_hbm_bytes": resource_value(res.get("unaccounted_hbm_bytes")),
+        "hardware_utilization": resource_value(res.get("hardware_utilization")),
+        "hardware_utilization_provenance": tagged_prov("hardware_utilization"),
+        "gpu_capability": gpu.get("capability"),
+        "accounting": accounting if isinstance(accounting, dict) else {},
         "budget_total_device_bytes": budget.get("total_device_bytes") if isinstance(budget, dict) else None,
         "budget_allocatable_bytes": budget.get("allocatable_bytes") if isinstance(budget, dict) else None,
         "budget_outstanding_bytes": budget.get("outstanding_bytes") if isinstance(budget, dict) else None,
@@ -926,10 +949,13 @@ def run_spark_generate(
     events: EventLog | None = None,
     timeline: Timeline | None = None,
     workload_class: str = "interactive",
+    model: str = "genius",
+    hold_no_consume: bool | None = None,
 ) -> WorkRecord:
     """Real Spark gateway generate — reserves KV on the ledger while stream is held."""
     prof = PROFILES.get(intensity, profile())
     hold = float(hold_s if hold_s is not None else prof["hold_s"])
+    no_consume = HOLD_NO_CONSUME if hold_no_consume is None else hold_no_consume
     rec = WorkRecord(
         domain="spark-generate",
         tenant=tenant,
@@ -939,7 +965,7 @@ def run_spark_generate(
     )
     prompt = ("SHINRAI spark pressure. " * 2000)[: int(prof["prompt_chars"])]
     payload = {
-        "model": "genius",
+        "model": model,
         "prompt": prompt,
         "max_tokens": int(prof["max_tokens"]),
         "stream": True,
@@ -970,17 +996,22 @@ def run_spark_generate(
                 rec.spark_kv_reserved_during = led.get("kv_reserved_bytes")
             # Hold the connection so the KV lease stays outstanding.
             deadline = time.perf_counter() + hold
-            while time.perf_counter() < deadline:
-                line = resp.readline()
-                if not line:
-                    break
-                if rec.request_id is None and b"request_id" in line:
-                    try:
-                        chunk = json.loads(line.decode().removeprefix("data: ").strip())
-                        if isinstance(chunk, dict):
-                            rec.request_id = chunk.get("request_id")
-                    except Exception:
-                        pass
+            if no_consume:
+                # Do not drain SSE: TCP backpressure stalls decode; queued admits keep leases.
+                while time.perf_counter() < deadline:
+                    time.sleep(0.25)
+            else:
+                while time.perf_counter() < deadline:
+                    line = resp.readline()
+                    if not line:
+                        break
+                    if rec.request_id is None and b"request_id" in line:
+                        try:
+                            chunk = json.loads(line.decode().removeprefix("data: ").strip())
+                            if isinstance(chunk, dict):
+                                rec.request_id = chunk.get("request_id")
+                        except Exception:
+                            pass
             rec.taxonomy = "SUCCESS"
             rec.status = "done"
             rec.terminal_at = now_iso()
@@ -1008,6 +1039,7 @@ def run_spark_generate(
                     "timestamp": now_iso(),
                     "domain": "spark-generate",
                     "tenant": tenant,
+                    "model": model,
                     "http": exc.code,
                     "taxonomy": tax,
                     "body": body,
@@ -1025,6 +1057,67 @@ def run_spark_generate(
         rec.terminal_at = now_iso()
         rec.time_to_terminal_ms = (time.perf_counter() - t0) * 1000
         return rec
+
+
+def ensure_residents(out_dir: Path, timeline: Timeline, events: EventLog) -> dict[str, Any]:
+    """Best-effort promote PINNED + WARM aliases so weight residency is in play."""
+    before = snapshot_spark()
+    results: list[dict[str, Any]] = []
+    # embed / rerank via real APIs
+    results.append(asdict(run_spark_embed("LIGHT", "spark-stress-001", events)))
+    results.append(asdict(run_spark_rerank("LIGHT", "spark-stress-001", events)))
+    # genius + factory-vlm via short generate (factory may cold-promote)
+    for model in ("genius", "factory-vlm"):
+        rec = run_spark_generate(
+            intensity="LIGHT",
+            tenant="spark-stress-001",
+            hold_s=3.0,
+            events=events,
+            timeline=timeline,
+            workload_class="interactive",
+            model=model,
+            hold_no_consume=False,
+        )
+        results.append(asdict(rec))
+    after = snapshot_spark()
+    aliases = {m.get("alias"): m for m in after.models if m.get("alias")}
+    report = {
+        "name": "ensure-residents",
+        "before_aliases": before.models,
+        "after_aliases": after.models,
+        "weights_before": (before.ledger or {}).get("weights_committed_bytes"),
+        "weights_after": (after.ledger or {}).get("weights_committed_bytes"),
+        "ready": {
+            a: bool(aliases.get(a, {}).get("ready"))
+            for a in list(PINNED_ALIASES) + list(WARM_ALIASES)
+        },
+        "requests": results,
+        "isolation_ok": True,
+        "protective_admission_seen": False,
+        "admissions": sorted({r.get("admission") for r in results}),
+        "taxonomies": sorted({r.get("taxonomy") for r in results if r.get("taxonomy")}),
+        "corp_n": 0,
+        "edu_n": 0,
+        "fac_n": 0,
+        "spark_n": len(results),
+        "corporate": summarize_domain([]),
+        "education": summarize_domain([]),
+        "factory": summarize_domain([]),
+    }
+    # avoid fragile WorkRecord rebuild — summarize from dicts lightly
+    report["spark"] = {
+        "submitted": len(results),
+        "accepted": sum(1 for r in results if r.get("admission") == "ACCEPTED"),
+        "rejected": sum(1 for r in results if r.get("admission") in ("REJECTED", "RESOURCE_EXHAUSTED")),
+        "failed": sum(1 for r in results if r.get("admission") == "FAILED"),
+        "taxonomies": sorted({r.get("taxonomy") for r in results if r.get("taxonomy")}),
+    }
+    (out_dir / "ensure-residents.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
+    print(
+        f"[phase] ensure-residents ready={report['ready']} "
+        f"weights_after={bytes_to_gb(report['weights_after'])}GB"
+    )
+    return {"phase": report, "records": [], "isolation": {"ok": True, "checks": []}}
 
 
 def run_spark_embed(intensity: str, tenant: str, events: EventLog | None = None) -> WorkRecord:
@@ -1381,10 +1474,12 @@ def run_spark_pressure_wave(
                     timeline=timeline,
                     # bulk queue_depth=256 — needed to approach 90GB KV pool
                     workload_class="bulk",
+                    hold_no_consume=HOLD_NO_CONSUME,
                 )
             )
-            # Tiny stagger reduces fairness bucket collisions on a single API tenant.
-            time.sleep(0.02)
+            # Ceiling mode: fire as fast as possible so leases overlap inside request_timeout.
+            if not HOLD_NO_CONSUME:
+                time.sleep(0.02)
         for i in range(min(2, concurrency)):
             futs.append(pool.submit(run_spark_embed, "LIGHT", f"spark-stress-{(i % 8) + 1:03d}", events))
         for i in range(min(2, concurrency)):
@@ -1548,8 +1643,38 @@ def pinned_disrupted(before_models: list[dict[str, Any]], after_models: list[dic
     return False
 
 
-def compute_accounting_divergence(timeline: Timeline, start_snap: SparkSnap) -> dict[str, Any]:
-    """Compare Spark ledger growth vs host/RSS growth."""
+def hbm_accounting_table(snap: SparkSnap) -> dict[str, Any]:
+    """Side-by-side ledger vs NVML figures for acceptance reports."""
+    led = snap.ledger or {}
+    weights = int(led.get("weights_committed_bytes") or led.get("model_weight_bytes") or 0)
+    kv = int(led.get("kv_reserved_bytes") or led.get("kv_cache_bytes") or 0)
+    ledger_memory = int(led.get("budget_outstanding_bytes") or (weights + kv))
+    actual_nvml = led.get("used_hbm_bytes")
+    unaccounted = led.get("unaccounted_hbm_bytes")
+    if unaccounted is None and actual_nvml is not None:
+        unaccounted = int(actual_nvml) - ledger_memory
+    variance = None
+    variance_fail = False
+    if actual_nvml is not None and int(actual_nvml) > 0:
+        variance = abs(ledger_memory - int(actual_nvml)) / float(actual_nvml)
+        variance_fail = variance > 0.05
+    return {
+        "ledger_memory": ledger_memory,
+        "actual_nvml_memory": actual_nvml,
+        "kv_cache_memory": kv,
+        "model_weight_memory": weights,
+        "unaccounted_memory": unaccounted,
+        "fragmentation_estimate": led.get("fragmentation_estimate_bytes"),
+        "physical_hbm_provenance": led.get("physical_hbm_provenance"),
+        "variance_ratio": variance,
+        "variance_exceeds_5pct": variance_fail,
+    }
+
+
+def compute_accounting_divergence(
+    timeline: Timeline, start_snap: SparkSnap, end_snap: SparkSnap | None = None
+) -> dict[str, Any]:
+    """Compare Spark ledger growth vs host/RSS growth; NVML vs ledger when available."""
     start_out = int((start_snap.ledger or {}).get("budget_outstanding_bytes") or 0)
     start_host = int((start_snap.host_memory or {}).get("used") or 0)
     start_rss = int((start_snap.processes or {}).get("total_matched_rss_bytes") or 0)
@@ -1570,12 +1695,28 @@ def compute_accounting_divergence(timeline: Timeline, start_snap: SparkSnap) -> 
             divergence = True
             reason = "observed_memory_growth_exceeds_ledger_by_ratio"
     # weights_committed stays 0 while models ready → enforcement/accounting note
-    weights = int((start_snap.ledger or {}).get("weights_committed_bytes") or 0)
-    gap_notes = []
-    if weights == 0 and any(m.get("ready") for m in start_snap.models):
+    probe_snap = end_snap or start_snap
+    weights = int((probe_snap.ledger or {}).get("weights_committed_bytes") or 0)
+    gap_notes: list[str] = []
+    if weights == 0 and any(m.get("ready") for m in probe_snap.models):
         gap_notes.append(
             "RESOURCE-MANAGEMENT-ENFORCEMENT GAP: models ready but weights_committed_bytes=0 "
-            "(remote engine weights not reflected on control-plane ledger)"
+            "(WEIGHTS lease not reflected on control-plane ledger — renew/rebind failed)"
+        )
+        divergence = True
+        reason = reason or "weights_committed_zero_while_ready"
+    hbm_table = hbm_accounting_table(probe_snap)
+    if hbm_table.get("variance_exceeds_5pct"):
+        divergence = True
+        reason = reason or "ledger_vs_nvml_variance_exceeds_5pct"
+        gap_notes.append(
+            f"ACCOUNTING VARIANCE FAIL: |ledger-nvml|/nvml="
+            f"{hbm_table.get('variance_ratio'):.4f} > 0.05 "
+            f"(ledger={hbm_table['ledger_memory']} nvml={hbm_table['actual_nvml_memory']})"
+        )
+    elif hbm_table.get("actual_nvml_memory") is None:
+        gap_notes.append(
+            "physical_hbm/NVML used UNAVAILABLE on /v1/status — cannot prove H200 HBM accounting"
         )
     return {
         "spark_ledger_delta_bytes": ledger_delta,
@@ -1588,6 +1729,7 @@ def compute_accounting_divergence(timeline: Timeline, start_snap: SparkSnap) -> 
         "threshold_ratio": ACCOUNTING_DIVERGENCE_RATIO,
         "threshold_min_bytes": ACCOUNTING_DIVERGENCE_MIN_BYTES,
         "gap_notes": gap_notes,
+        "hbm_side_by_side": hbm_table,
         "unit": "bytes",
     }
 
@@ -1611,7 +1753,7 @@ def write_full_report(
     ledger_delta = max(0, timeline.peak_outstanding - start_out)
     kv_delta = max(0, timeline.peak_kv - start_kv)
     ledger_moved = kv_delta > 64 * 1024**2 or ledger_delta > 64 * 1024**2
-    accounting = compute_accounting_divergence(timeline, start_snap)
+    accounting = compute_accounting_divergence(timeline, start_snap, end_snap)
     (out_dir / "accounting-divergence.json").write_text(json.dumps(accounting, indent=2), encoding="utf-8")
 
     disrupted = pinned_disrupted(start_snap.models, end_snap.models)
@@ -1693,7 +1835,14 @@ def write_full_report(
     else:
         mem_mgmt = "FAIL"
 
-    if accounting["divergence"] and mem_mgmt == "PASS":
+    hbm_side = accounting.get("hbm_side_by_side") or {}
+    hard_acct_fail = accounting.get("reason") in {
+        "weights_committed_zero_while_ready",
+        "ledger_vs_nvml_variance_exceeds_5pct",
+    } or bool(hbm_side.get("variance_exceeds_5pct"))
+    if hard_acct_fail:
+        acct_verdict = "FAIL"
+    elif accounting["divergence"] and mem_mgmt == "PASS":
         acct_verdict = "CONDITIONAL"
     elif accounting["divergence"] and oom:
         acct_verdict = "FAIL"
@@ -1786,11 +1935,18 @@ def write_full_report(
         "measurement_host_is_client": MEASUREMENT_HOST_IS_CLIENT,
         "host_pressure_warned": host_warn,
         "enforce_host_physical_stop": ENFORCE_HOST_PHYSICAL_STOP,
-        "physical_hbm": "UNAVAILABLE"
-        if (start_snap.ledger or {}).get("physical_hbm_provenance") == "UNAVAILABLE"
-        or (start_snap.ledger or {}).get("physical_hbm_bytes") is None
-        else "AVAILABLE",
-        "physical_hbm_bytes": (start_snap.ledger or {}).get("physical_hbm_bytes"),
+        "physical_hbm": (
+            "AVAILABLE"
+            if (end_snap.ledger or {}).get("used_hbm_bytes") is not None
+            or (
+                (end_snap.ledger or {}).get("physical_hbm_provenance") not in (None, "UNAVAILABLE")
+                and (end_snap.ledger or {}).get("physical_hbm_bytes") is not None
+            )
+            else "UNAVAILABLE"
+        ),
+        "physical_hbm_bytes": (end_snap.ledger or {}).get("physical_hbm_bytes")
+        or (end_snap.ledger or {}).get("total_hbm_bytes"),
+        "hbm_side_by_side": hbm_side,
         "first_queueing": first_queue,
         "first_admission_rejection": first_reject,
         "first_tenant_throttle": first_tenant_throttle,
@@ -1833,7 +1989,8 @@ def write_full_report(
         f"({bytes_to_gb(spark_budget)} GB decimal, provenance=CONFIGURED); "
         f"budget.total_device_bytes={budget_total} ({bytes_to_gb(budget_total)} GB decimal). "
         "Live cutover uses TOTAL_DEVICE_BYTES≈144–150.7e9 (H200 measured HBM − CUDA/reserve carve), "
-        "not the base.toml 112e9 DGX default. physical_hbm_bytes=UNAVAILABLE (never invented). "
+        "not the base.toml 112e9 DGX default. physical HBM used/free come from engine NVML "
+        "via SNAPSHOT device_hbm when available (never invented on the control plane). "
         f"KV pool ceiling live=90e9 bytes; genius KV ≈ {KV_BYTES_PER_TOKEN} B/tok + {KV_SEQ_CONST_BYTES} B/seq."
     )
 
@@ -1919,7 +2076,27 @@ def write_full_report(
         f"Observed RSS delta:      {accounting['observed_rss_delta_bytes']} bytes",
         f"Divergence:              {accounting['divergence']}",
         "```",
+        "",
+        "### Ledger vs NVML (side-by-side)",
+        "",
+        "| metric | bytes |",
+        "|---|---:|",
     ]
+    hbm = accounting.get("hbm_side_by_side") or {}
+    for key in (
+        "ledger_memory",
+        "actual_nvml_memory",
+        "kv_cache_memory",
+        "model_weight_memory",
+        "unaccounted_memory",
+    ):
+        lines.append(f"| {key} | {hbm.get(key)} |")
+    if hbm.get("variance_ratio") is not None:
+        lines.append(
+            f"| variance_ratio | {hbm.get('variance_ratio'):.4f} "
+            f"(fail={hbm.get('variance_exceeds_5pct')}) |"
+        )
+    lines.append(f"| physical_hbm_provenance | {hbm.get('physical_hbm_provenance')} |")
     for note in accounting.get("gap_notes") or []:
         lines.append(f"- {note}")
     lines += [
@@ -2024,10 +2201,10 @@ def print_banner(out_dir: Path, report: dict[str, Any]) -> None:
 # ── main ────────────────────────────────────────────────────────────────────
 
 def main() -> int:
-    if MODE != "prove-plane" and not JWT_SECRET:
+    if MODE not in ("prove-plane", "ceiling") and not JWT_SECRET:
         print("ERROR: SUPABASE_JWT_SECRET not set", file=sys.stderr)
         return 2
-    if MODE not in ("prove-plane",) and not FACTORY_FIXTURES:
+    if MODE not in ("prove-plane", "ceiling") and not FACTORY_FIXTURES:
         print("ERROR: no Factory sketch fixtures", file=sys.stderr)
         return 2
 
@@ -2035,7 +2212,10 @@ def main() -> int:
     out_dir = ARTIFACTS_ROOT / ts
     out_dir.mkdir(parents=True, exist_ok=False)
     print(f"[harness] artifacts -> {out_dir}")
-    print(f"[harness] mode={MODE} intensity={INTENSITY} max_total={MAX_TOTAL} spark_pressure_n={SPARK_PRESSURE_CONCURRENCY}")
+    print(
+        f"[harness] mode={MODE} intensity={INTENSITY} max_total={MAX_TOTAL} "
+        f"spark_pressure_n={SPARK_PRESSURE_CONCURRENCY} hold_no_consume={HOLD_NO_CONSUME}"
+    )
 
     events = EventLog()
     timeline = Timeline(events)
@@ -2072,6 +2252,8 @@ def main() -> int:
         "accounting_divergence_ratio": ACCOUNTING_DIVERGENCE_RATIO,
         "kv_bytes_per_token": KV_BYTES_PER_TOKEN,
         "kv_seq_const_bytes": KV_SEQ_CONST_BYTES,
+        "hold_no_consume": HOLD_NO_CONSUME,
+        "physical_ceiling_gb": PHYSICAL_CEILING_GB,
         "core_url": CORE,
         "factory_url": FACTORY,
         "spark_url": SPARK,
@@ -2130,6 +2312,65 @@ def main() -> int:
             )
             phases.append(r)
             phases.append(run_recovery("recovery-after-prove", out_dir, timeline))
+        elif MODE == "ceiling":
+            # Push toward configured Spark budget / 128GB marketing ceiling with real
+            # concurrent generate + residency. Does not change Spark policy.
+            phases.append(ensure_residents(out_dir, timeline, events))
+            if JWT_SECRET and FACTORY_FIXTURES:
+                add_mixed("ceiling-mixed-2-2-2", 2, 2, 2, "MEDIUM", spark_n=4)
+            # Ramp concurrent bulk generates; planned KV aims at 90GB pool then beyond.
+            # PRESSURE ≈0.57 GB/session → 160 ≈ pool; 220+ should force memory_denied if leases hold.
+            for n, hold in (
+                (32, 25.0),
+                (64, 28.0),
+                (96, 28.0),
+                (128, 28.0),
+                (160, 28.0),
+                (192, 28.0),
+                (max(SPARK_PRESSURE_CONCURRENCY, 220), 28.0),
+                (256, 28.0),
+            ):
+                if stop_escalation:
+                    break
+                if timeline.oom_risk and ENFORCE_HOST_PHYSICAL_STOP:
+                    break
+                wave = run_spark_pressure_wave(
+                    f"ceiling-wave-n{n}",
+                    out_dir,
+                    intensity="PRESSURE",
+                    concurrency=n,
+                    timeline=timeline,
+                    events=events,
+                    hold_s=hold,
+                )
+                phases.append(wave)
+                kv_gb = bytes_to_gb(timeline.peak_kv) or 0
+                util = timeline.peak_kv_util
+                print(
+                    f"[ceiling] peak_kv_gb={kv_gb} kv_util={util:.3f} "
+                    f"bands={ {k:v for k,v in timeline.bands_reached.items() if v!='NOT_REACHED'} }"
+                )
+                if wave["phase"].get("protective_admission_seen"):
+                    stop_escalation = True
+                    print("[harness] protective memory/queue admission — stop ceiling escalation")
+                    phases.append(run_recovery("recovery-after-admission", out_dir, timeline))
+                    break
+                if util >= 0.75:
+                    phases.append(run_recovery(f"recovery-at-util-{n}", out_dir, timeline))
+            phases.append(run_recovery("recovery-after-ceiling", out_dir, timeline))
+            # Burst after drain
+            phases.append(
+                run_spark_pressure_wave(
+                    "ceiling-burst-n128",
+                    out_dir,
+                    intensity="PRESSURE",
+                    concurrency=min(128, max(SPARK_PRESSURE_CONCURRENCY, 128)),
+                    timeline=timeline,
+                    events=events,
+                    hold_s=20.0,
+                )
+            )
+            phases.append(run_recovery("recovery-after-ceiling-burst", out_dir, timeline))
         elif MODE == "dry-run":
             add_mixed("baseline-corporate", 1, 0, 0, "LIGHT")
             add_mixed("baseline-education", 0, 1, 0, "LIGHT")
