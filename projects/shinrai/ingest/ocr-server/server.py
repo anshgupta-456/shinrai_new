@@ -69,17 +69,32 @@ _engine_locks: dict[str, threading.Lock] = {}
 _engines_guard = threading.Lock()
 
 
+# Angle classifier is optional quality. On some CPU/OneDNN Paddle builds it
+# hard-crashes mid-request with ``RuntimeError: could not execute a primitive``
+# (H200 2026-08-11) — LiteParse then surfaces "error decoding response body"
+# and single-page image ingest fails closed 422. Default OFF; opt in via env.
+USE_ANGLE_CLS = os.environ.get("SHINRAI_OCR_USE_ANGLE_CLS", "0").strip().lower() in (
+    "1",
+    "true",
+    "yes",
+    "on",
+)
+
+
 def _get_engine(paddle_lang: str):
     with _engines_guard:
         if paddle_lang not in _engines:
             from paddleocr import PaddleOCR  # heavy import deferred to first use
 
             logger.info(
-                "loading PaddleOCR lang=%s det_limit_side_len=%d", paddle_lang, DET_LIMIT_SIDE_LEN
+                "loading PaddleOCR lang=%s det_limit_side_len=%d use_angle_cls=%s",
+                paddle_lang,
+                DET_LIMIT_SIDE_LEN,
+                USE_ANGLE_CLS,
             )
             _engines[paddle_lang] = PaddleOCR(
                 lang=paddle_lang,
-                use_angle_cls=True,
+                use_angle_cls=USE_ANGLE_CLS,
                 det_limit_side_len=DET_LIMIT_SIDE_LEN,
                 det_limit_type="max",
                 show_log=False,
@@ -91,7 +106,9 @@ def _get_engine(paddle_lang: str):
 def _ocr_locked(paddle_lang: str, array):
     engine, lock = _get_engine(paddle_lang)
     with lock:  # serialize: the predictor holds mutable per-call state
-        return engine.ocr(array)
+        # cls=False when angle model is disabled — avoids the classifier path
+        # that OneDNN can crash on even if the engine was built with cls=True.
+        return engine.ocr(array, cls=USE_ANGLE_CLS)
 
 
 @asynccontextmanager

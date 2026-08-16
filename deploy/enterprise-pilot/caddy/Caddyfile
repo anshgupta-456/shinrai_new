@@ -1,0 +1,46 @@
+# SHINRAI enterprise pilot — Caddy
+# Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
+# Replace example.com. Public FE + API only.
+
+shinrai.example.com {
+	encode gzip
+	header {
+		Strict-Transport-Security "max-age=63072000; includeSubDomains"
+		X-Frame-Options DENY
+		X-Content-Type-Options nosniff
+		-Server
+	}
+	reverse_proxy 127.0.0.1:3137
+}
+
+shinrai-api.example.com {
+	encode gzip
+	header {
+		Strict-Transport-Security "max-age=63072000; includeSubDomains"
+		X-Frame-Options DENY
+		X-Content-Type-Options nosniff
+		-Server
+	}
+
+	handle /health {
+		reverse_proxy 127.0.0.1:3001
+	}
+
+	handle /agent/* {
+		reverse_proxy 127.0.0.1:3001 {
+			flush_interval -1
+			transport http {
+				read_timeout 600s
+				write_timeout 600s
+			}
+		}
+	}
+
+	handle {
+		reverse_proxy 127.0.0.1:3001 {
+			transport http {
+				read_timeout 120s
+			}
+		}
+	}
+}

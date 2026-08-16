@@ -1,0 +1,4 @@
+sudachipy>=0.6.8,<0.7
+sudachidict_core>=20240409
+pywin32>=306; sys_platform == "win32"
+keyring>=25.0; sys_platform == "linux"

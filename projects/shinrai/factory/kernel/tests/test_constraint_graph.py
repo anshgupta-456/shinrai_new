@@ -103,3 +103,37 @@ def test_shaft_graph_confidence():
     ir_dict, _ = ir_from_constraints(graph, ocr)
     assert ir_dict is not None
     assert any(op.get("kind") == "revolve" for op in ir_dict.get("ops") or [])
+
+
+def test_disk_flange_concentric_ir():
+    """SUS304-style flange: OD/PCD/bore circles + 6 bolt holes — not a flat 80×50 plate."""
+    ocr = (
+        "フランジ SUS304 "
+        "φ100 φ80 φ62 φ59 "
+        "6-φ9 P.C.D 80 60° "
+        "t=10"
+    )
+    graph = build_constraint_graph(ocr, part_family="disk")
+    ir_dict, conf = ir_from_constraints(graph, ocr)
+    assert ir_dict is not None
+    assert conf >= 0.5
+    ents = ir_dict["entities"]
+    assert ents[0]["kind"] == "circle"
+    assert ents[0]["id"] == "disk"
+    assert float(ents[0]["diameter"]) == 100.0
+    assert not any(e.get("kind") == "rect" for e in ents)
+    circles = [e for e in ents if e["kind"] == "circle"]
+    assert {float(c["diameter"]) for c in circles} >= {100.0, 80.0, 62.0} or {100.0, 80.0, 59.0}
+    feats = ir_dict["features"]
+    bolts = [f for f in feats if f["id"].startswith("h")]
+    assert len(bolts) == 6
+    assert all(abs(float(f["diameter"]) - 9.0) < 0.01 for f in bolts)
+    bore = next((f for f in feats if f["id"] == "bore"), None)
+    assert bore is not None
+    assert float(bore["diameter"]) in (59.0, 62.0)
+    extrude = next(op for op in ir_dict["ops"] if op["kind"] == "extrude")
+    assert float(extrude["height"]) == 10.0
+    assert extrude["profile"] == "disk"
+    parsed = parse_sketch_ir(ir_dict)
+    assert parsed.ir is not None
+    assert parsed.ir.entities[0].kind == "circle"

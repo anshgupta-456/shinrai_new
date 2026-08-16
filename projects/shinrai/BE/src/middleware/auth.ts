@@ -12,6 +12,7 @@
  */
 import type { NextFunction, Request, Response } from "express";
 import jwt, { type JwtPayload } from "jsonwebtoken";
+import { getDb } from "../db/shinraiDb.ts";
 import { currentProduct, InvalidProductError, type Product } from "../lib/product.ts";
 
 /**
@@ -125,6 +126,30 @@ export function requireAuth(req: Request, res: Response, next: NextFunction): vo
         res.status(401).json({ error: "unauthorized", message: "token missing subject" });
         return;
     }
+    // ── revocation: the token's auth_version must still be the principal's ─────────────
+    //
+    // Checked per request, against the row, because that is what makes a rotation
+    // effective without a deny-list: bumping the counter retires every outstanding token
+    // for that principal at once.
+    //
+    // Scoped to subjects that resolve to a real `users` row. A legacy dev token carries the
+    // tenant id as `sub` and matches no principal, so it keeps working — that escape hatch
+    // is gated by `SHINRAI_ALLOW_DEV_LOGIN` and documented above. A subject that IS a known
+    // principal gets no such latitude: unversioned, stale and forged all fail closed.
+    const principal = getDb().getUserById(sub);
+    if (principal) {
+        const claimed = payload.auth_version;
+        if (
+            principal.password_disabled ||
+            typeof claimed !== "number" ||
+            !Number.isInteger(claimed) ||
+            claimed !== principal.auth_version
+        ) {
+            res.status(401).json({ error: "unauthorized", message: "invalid or expired token" });
+            return;
+        }
+    }
+
     // tid takes precedence for the ns; fallback to sub keeps old dev tokens working.
     const tid = (typeof payload.tid === "string" && payload.tid.length > 0 ? payload.tid : sub) as string;
     const tokenProduct = payload.prd;

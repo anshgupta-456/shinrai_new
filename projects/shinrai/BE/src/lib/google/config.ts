@@ -4,7 +4,7 @@
  */
 
 import { getDb } from "../../db/shinraiDb.ts";
-import { openNs } from "../nsDb.ts";
+import { openCredentialStore } from "../localFirst/index.ts";
 import type { Product } from "../product.ts";
 
 export const GOOGLE_SCOPES = [
@@ -104,7 +104,7 @@ export function assertOutboundAllowed(tenantId: string, product: Product): void 
     if (!tenantId) {
         throw new Error("outbound not enabled: empty tenant (fail-closed)");
     }
-    if (!openNs(tenantId, product).getGoogleAccount()) {
+    if (!openCredentialStore(tenantId, product).getGoogleAccount()) {
         throw new Error(
             `outbound not enabled: no connected Google account for ${tenantId}/${product}`,
         );

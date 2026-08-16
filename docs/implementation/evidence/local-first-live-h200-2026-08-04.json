@@ -1,0 +1,64 @@
+{
+  "programme": "core-local-first-live-prove",
+  "generated_at": "2026-08-04T03:29:16.624Z",
+  "spark_url": "http://127.0.0.1:8900",
+  "ocr_url": "http://127.0.0.1:9010/v1/parse",
+  "data_root": "D:\\TEMP\\shinrai-lf-live-uocr-20260804085914",
+  "host": "DESKTOP-QKO35R0",
+  "checks": [
+    {
+      "name": "flag_on",
+      "ok": true,
+      "detail": "SHINRAI_LOCAL_FIRST=1"
+    },
+    {
+      "name": "spark_health",
+      "ok": true,
+      "detail": "status=ok"
+    },
+    {
+      "name": "ocr_not_spark_v1",
+      "ok": true,
+      "detail": "P5-C4 held"
+    },
+    {
+      "name": "live_ingest",
+      "ok": true,
+      "detail": "chunks=1 ocr=unlimited-ocr emb=spark-embed"
+    },
+    {
+      "name": "bytes_under_data_root",
+      "ok": true,
+      "detail": "workspace=ws_1aaca8793fcd315da348db17"
+    },
+    {
+      "name": "live_search",
+      "ok": true,
+      "detail": "hits=1 backend=spark-embed"
+    }
+  ],
+  "ok": true,
+  "topology": {
+    "spark_host": "192.168.2.69 via SSH -L 8900",
+    "unlimited_ocr": "baidu/Unlimited-OCR @ :9010 model_loaded=true (ops/h200-unlimited-ocr-bringup.sh)",
+    "paddle_ocr": ":8829 healthy (ops/h200-paddle-ocr-bringup.sh)",
+    "port_8229": "not in use — do not confuse with paddle :8829 or embed :8220",
+    "bytes_owner": "laptop SHINRAI_DATA_ROOT",
+    "fixture": "tests/fixtures/live-payment.png"
+  },
+  "ingest": {
+    "workspace_id": "ws_1aaca8793fcd315da348db17",
+    "chunks_indexed": 1,
+    "vectors_dim": 1024,
+    "extract": {
+      "backend": "unlimited-ocr",
+      "stub": false,
+      "not_spark_ocr": true
+    },
+    "embed": {
+      "backend": "spark-embed",
+      "stub": false,
+      "dim": 1024
+    }
+  }
+}

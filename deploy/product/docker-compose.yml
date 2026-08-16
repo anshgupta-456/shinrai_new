@@ -145,8 +145,28 @@ services:
       # Test/demo deployments can lock auth to the seeded account only.
       SHINRAI_DISABLE_SIGNUP: ${SHINRAI_DISABLE_SIGNUP:-0}
       SHINRAI_DEMO_ONLY_AUTH: ${SHINRAI_DEMO_ONLY_AUTH:-0}
+      # ── the password boundary ────────────────────────────────────────────
+      # The single principal permitted to hold a password session. On first boot
+      # every other account is disabled (password_disabled=1, auth_version=2) —
+      # including the demo credential above, so enabling that seed is not a way
+      # to opt out of the boundary.
+      #
+      # Required, with no default: a default operator address is a default
+      # account, which is the hole this closes. `:?` so a deploy that forgot it
+      # fails at compose time rather than booting with nobody able to log in.
+      SHINRAI_OPERATOR_BOOTSTRAP_EMAIL: ${SHINRAI_OPERATOR_BOOTSTRAP_EMAIL:?set SHINRAI_OPERATOR_BOOTSTRAP_EMAIL in ~/.shinrai/product.env}
+      # The PATH only — never the secret. Compose interpolates host paths into
+      # `docker inspect` output and the container environment; the password
+      # itself arrives as the read-only mount below, readable by this service
+      # and nothing else. ws-product-deploy.sh generates and validates it
+      # (regular file, 0600, non-empty) before we get here.
+      SHINRAI_OPERATOR_BOOTSTRAP_PASSWORD_FILE: /run/secrets/operator-password
     volumes:
       - be-data:/data
+      # Read-only, and mounted ONLY here. The FE never sees it, and neither does
+      # any sidecar: a bootstrap secret readable by a container that does not
+      # authenticate anyone is a secret with no reason to be there.
+      - ${SHINRAI_OPERATOR_BOOTSTRAP_PASSWORD_FILE:-/home/dev/.shinrai/operator-password}:/run/secrets/operator-password:ro
     depends_on:
       gbrain:
         condition: service_healthy

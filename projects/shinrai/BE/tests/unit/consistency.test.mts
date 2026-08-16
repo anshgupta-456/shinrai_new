@@ -85,10 +85,10 @@ function installFetch(responses: Array<() => Promise<Response> | Response>): {
 
 /** Flush microtasks + timers so the fire-and-forget IIFE settles. The IIFE does
  *  Promise.all(2 fetches) → filter → setApprovalMeta; with a mocked fetch this
- *  is all microtasks, but we also yield to the macrotask queue a few times to
- *  be robust against any setImmediate/await chains. */
+ *  is mostly microtasks, but we also drain the macrotask queue enough times to
+ *  cover Promise scheduling jitter under parallel node:test workers. */
 async function flush(): Promise<void> {
-    for (let n = 0; n < 12; n++) {
+    for (let n = 0; n < 32; n++) {
         await new Promise((r) => setImmediate(r));
     }
 }

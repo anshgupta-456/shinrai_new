@@ -19,7 +19,8 @@ const MAX_SOURCE_PREVIEW_PAGES = Number.parseInt(process.env.SHINRAI_FACTORY_SOU
 const SOURCE_PREVIEW_DPI = Number.parseInt(process.env.SHINRAI_FACTORY_SOURCE_PREVIEW_DPI || "300", 10);
 
 function factoryUrl(): string {
-    return (process.env.SHINRAI_FACTORY_URL || "http://factory:8420").replace(/\/+$/, "");
+    // Host-side default (:8420). Compose overrides to http://factory:8420 on shinrai-net.
+    return (process.env.SHINRAI_FACTORY_URL || "http://127.0.0.1:8420").replace(/\/+$/, "");
 }
 
 function ingestUrl(): string {

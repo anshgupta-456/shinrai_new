@@ -31,8 +31,12 @@ UNLIMITED_OCR_URL = os.environ.get(
     "FACTORY_UNLIMITED_OCR_URL", os.environ.get("SHINRAI_UNLIMITED_OCR_URL", "")
 ).strip().rstrip("/")
 UNLIMITED_OCR_TIMEOUT = float(os.environ.get("FACTORY_UNLIMITED_OCR_TIMEOUT", "300"))
-QWEN9B_DOC_URL = os.environ.get(
-    "FACTORY_QWEN9B_DOC_URL", os.environ.get("SHINRAI_QWEN9B_DOC_URL", DEFAULT_DOC_URL)
+# Prefer explicit env; never inherit a hard-coded llm-qwen9b DNS default.
+QWEN9B_DOC_URL = (
+    os.environ.get("FACTORY_QWEN9B_DOC_URL")
+    or os.environ.get("SHINRAI_QWEN9B_DOC_URL")
+    or DEFAULT_DOC_URL
+    or ""
 ).strip().rstrip("/")
 QWEN9B_DOC_MODEL = os.environ.get(
     "FACTORY_QWEN9B_DOC_MODEL", os.environ.get("SHINRAI_QWEN9B_DOC_MODEL", DEFAULT_MODEL)

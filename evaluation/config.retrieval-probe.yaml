@@ -1,0 +1,78 @@
+# Retrieval probe — content-only questions, chunk-level multi-gold.
+# Built by make_retrieval_probe.py to restore headroom the W0.5 baseline lacks
+# (Recall@5 was saturated at 1.0000 document-level). See
+# evaluation/reports/W05-BASELINE-2026-08-15.md section 3b.
+shinrai:
+  api_base: http://127.0.0.1:3001
+  auth:
+    email: user@shinrai.shristyverse.com
+    password: password123
+    product: corporate
+    dev_tenant_id: ${SHINRAI_EVAL_DEV_TENANT}
+  retrieval:
+    via: be_proxy
+    gbrain_url: http://127.0.0.1:8210
+    top_k: 8
+  timeouts_s:
+    request: 600
+    chat_turn: 300
+    login: 30
+  ingest:
+    async: false
+    concurrency: 1
+    poll_interval_s: 3
+    max_wait_s: 900
+evaluation:
+  mode: full
+  datasets:
+  - text_reports
+  limits:
+    max_questions_per_dataset: null
+    max_documents_per_dataset: null
+  answer:
+    normalize_exact_match: true
+    accuracy_f1_threshold: 0.5
+    numeric_tolerant: true
+    numeric_rel_tol: 0.01
+    numeric_abs_tol: 0.5
+    semantic_model: ''
+    max_answer_chars: 4000
+  ocr:
+    preflight: false
+    require_on_scanned: false
+  question_generation:
+    enabled: false
+    per_document: 5
+    via: openai
+    openai_base: http://127.0.0.1:11435/v1
+    openai_model: gemma3:12b
+    max_context_chars: 12000
+    temperature: 0.2
+    skip_existing: true
+datasets:
+  text_reports:
+    language: en
+    n_documents: 100
+    pages_per_doc: 25
+paths:
+  datasets_dir: evaluation/datasets
+  outputs_dir: evaluation/outputs
+  reports_dir: evaluation/reports
+  logs_dir: evaluation/logs
+  questions_csv: evaluation/questions_probe.csv
+  ingest_manifest: evaluation/outputs/ingest_manifest.csv
+  results_csv: evaluation/outputs/results_probe.csv
+  metrics_csv: evaluation/outputs/metrics_probe.csv
+  metrics_json: evaluation/outputs/metrics_probe.json
+  ocr_report_csv: evaluation/outputs/ocr_report.csv
+  retrieval_debug_csv: evaluation/outputs/retrieval_debug.csv
+  document_metrics_csv: evaluation/outputs/document_metrics.csv
+  failure_analysis_csv: evaluation/outputs/failure_analysis.csv
+  chunk_statistics_csv: evaluation/outputs/chunk_statistics.csv
+  status_taxonomy_csv: evaluation/outputs/status_taxonomy.csv
+  status_log_jsonl: evaluation/outputs/status_log.jsonl
+  ab_comparison_csv: evaluation/outputs/ab_comparison.csv
+  ab_comparison_md: evaluation/outputs/ab_comparison.md
+logging:
+  level: INFO
+  to_file: true

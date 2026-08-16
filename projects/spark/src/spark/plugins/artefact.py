@@ -17,13 +17,15 @@ from pathlib import Path
 from spark.common.errors import ConfigurationError
 
 _PREFERRED: str = "weights.gguf"
+_MMPROJ_PREFERRED: str = "mmproj.gguf"
 
 
 def resolve_model_artefact(locator: str) -> str:
     """Return the absolute path of the model file for ``-m`` / ``--model``.
 
     * File locator → used as-is (tests and explicit paths).
-    * Directory → ``weights.gguf`` if present, else exactly one ``*.gguf``.
+    * Directory → ``weights.gguf`` if present, else exactly one ``*.gguf``
+      that is not the mmproj filename.
     """
     path = Path(locator)
     if path.is_file():
@@ -37,7 +39,11 @@ def resolve_model_artefact(locator: str) -> str:
     if preferred.is_file():
         return str(preferred.resolve())
 
-    ggufs = sorted(p for p in path.glob("*.gguf") if p.is_file())
+    ggufs = sorted(
+        p
+        for p in path.glob("*.gguf")
+        if p.is_file() and p.name != _MMPROJ_PREFERRED and not p.name.startswith("mmproj")
+    )
     if len(ggufs) == 1:
         return str(ggufs[0].resolve())
     if not ggufs:
@@ -50,3 +56,38 @@ def resolve_model_artefact(locator: str) -> str:
         f"plugin directory {locator!r} has multiple *.gguf ({names}); "
         f"stage exactly one as {_PREFERRED}"
     )
+
+
+def resolve_mmproj_artefact(locator: str, mmproj_name: str) -> str:
+    """Return the absolute path of the multimodal projector file.
+
+    ``mmproj_name`` is a basename relative to the plugin directory (manifest
+    ``runtime.mmproj``). Absolute paths are refused — residency must not invent
+    filesystem locations outside the registered plugin tree.
+    """
+    raw = mmproj_name.replace("\\", "/")
+    if raw.startswith("/") or raw.startswith("../") or "/../" in raw or ":" in Path(mmproj_name).drive:
+        raise ConfigurationError(
+            f"mmproj must be a basename under the plugin directory, not {mmproj_name!r}"
+        )
+    name = Path(mmproj_name)
+    if name.is_absolute() or len(name.parts) != 1 or name.name != raw.split("/")[-1]:
+        raise ConfigurationError(
+            f"mmproj must be a basename under the plugin directory, not {mmproj_name!r}"
+        )
+    root = Path(locator)
+    if root.is_file():
+        root = root.parent
+    if not root.is_dir():
+        raise ConfigurationError(f"plugin locator is not a directory: {locator}")
+    candidate = root / name.name
+    if not candidate.is_file():
+        # Prefer staged mmproj.gguf symlink when the manifest still names the HF file.
+        preferred = root / _MMPROJ_PREFERRED
+        if preferred.is_file():
+            return str(preferred.resolve())
+        raise ConfigurationError(
+            f"mmproj not staged at {candidate} (or {_MMPROJ_PREFERRED}); "
+            "symlink the projector beside weights.gguf before enable"
+        )
+    return str(candidate.resolve())

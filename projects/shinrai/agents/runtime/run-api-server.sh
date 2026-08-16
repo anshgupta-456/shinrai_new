@@ -19,8 +19,17 @@ HOME_DIR="${1:?home dir (from mk-home.sh)}"
 HERE="$SCRIPT_DIR"
 HERMES_DIR="$(dirname "$HERE")/hermes"
 HERMES_VENV="${SHINRAI_HERMES_VENV:-$HERMES_DIR/.venv}"
-HERMES_PY="$HERMES_VENV/bin/python"
-[ -x "$HERMES_PY" ] || { echo "hermes venv missing at $HERMES_VENV — run ws-product-deploy.sh" >&2; exit 1; }
+# POSIX venv (Linux/macOS/WSL) or Windows Scripts/ layout
+if [[ -x "$HERMES_VENV/bin/python" ]]; then
+  HERMES_PY="$HERMES_VENV/bin/python"
+elif [[ -x "$HERMES_VENV/Scripts/python.exe" ]]; then
+  HERMES_PY="$HERMES_VENV/Scripts/python.exe"
+elif [[ -x "$HERMES_VENV/Scripts/python" ]]; then
+  HERMES_PY="$HERMES_VENV/Scripts/python"
+else
+  echo "hermes venv missing at $HERMES_VENV — create .venv under agents/hermes" >&2
+  exit 1
+fi
 
 [ -f "$HOME_DIR/config.yaml" ] || { echo "no config.yaml in $HOME_DIR — run mk-home.sh first" >&2; exit 1; }
 [ -f "$HOME_DIR/.env" ] || { echo "no .env in $HOME_DIR — run mk-home.sh first" >&2; exit 1; }

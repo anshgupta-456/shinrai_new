@@ -1,8 +1,10 @@
 Graphic Design Institute
 Operations Review
-Fiscal Year 2024 - Q3
+Fiscal Year 2026 - Q1
 
 CONFIDENTIAL - INTERNAL DISTRIBUTION ONLY
+Graphic Design Institute - Operations Review - FY2026 Q1
+
 Table of Contents
 
 1. Executive Summary
@@ -17,9 +19,11 @@ Table of Contents
 10. Customer and Pipeline Metrics
 11. Risk Factors
 12. Management Commentary
+Graphic Design Institute - Operations Review - FY2026 Q1
+
 Executive Summary
 
-Consolidated revenue was 1,675.0 million USD for Q3 FY2024. Gross margin reached 32.3% and net
+Consolidated revenue was 1,675.0 million USD for Q1 FY2026. Gross margin reached 32.3% and net
 income was 214.9 million. Headcount: 610 employees.
 
 Management noted stable enterprise renewals, disciplined operating expense, and continued
@@ -27,9 +31,11 @@ investment in document automation and on-premises AI infrastructure.
 
 Regional performance remained balanced across Americas, EMEA, APAC, and Japan with no single
 geography exceeding forty percent of consolidated revenue during the period.
+Graphic Design Institute - Operations Review - FY2026 Q1
+
 Financial Highlights (USD millions)
 
-Line Item           Q3       Prior Year
+Line Item           Q1       Prior Year
 ------------------  -------  ----------
 Net Revenue         1,675.0  1,524.2   
 Cost of Revenue     1,133.5  1,054.2   
@@ -37,6 +43,8 @@ Gross Profit        541.5    481.9
 Operating Expenses  259.0    246.1     
 EBITDA              282.5    248.6     
 Net Income          214.9    184.8     
+Graphic Design Institute - Operations Review - FY2026 Q1
+
 Quarterly Revenue Trend
 
 Q1-Q4 revenue indices (normalized): Q1=109, Q2=94, Q3=109, Q4=100. Peak quarter revenue
@@ -44,6 +52,8 @@ estimate: 1,809.0 million.
 
 Seasonal uplift in Q4 reflected enterprise renewal cycles and public-sector budget releases. Q1
 remained the softest quarter due to calendar-year procurement delays.
+Graphic Design Institute - Operations Review - FY2026 Q1
+
 Sales by Region
 
 Region    Revenue  YoY %  Share
@@ -52,6 +62,8 @@ Americas  403.8    -1.4%  24.1%
 EMEA      557.4    -0.2%  33.3%
 APAC      392.3    12.7%  23.4%
 Japan     321.5    13.8%  19.2%
+Graphic Design Institute - Operations Review - FY2026 Q1
+
 Revenue Mix by Segment
 
 Enterprise: 22.1% of segment revenue.
@@ -61,6 +73,8 @@ Mid-Market: 34.0% of segment revenue.
 Public Sector: 26.1% of segment revenue.
 
 Partner: 17.8% of segment revenue.
+Graphic Design Institute - Operations Review - FY2026 Q1
+
 Product Line Performance
 
 Product        Units  Revenue  GM%  
@@ -69,6 +83,8 @@ Enterprise     2,544  263.3    58.9%
 Mid-Market     8,972  332.2    60.0%
 Public Sector  5,280  216.4    34.1%
 Partner        4,529  418.9    54.1%
+Graphic Design Institute - Operations Review - FY2026 Q1
+
 Operating Expense Detail
 
 Category             Amount  % Rev
@@ -77,6 +93,8 @@ Sales and Marketing  98.4    5.9%
 R and D              69.9    4.2% 
 G and A              90.7    5.4% 
 Total OpEx           259.0   15.5%
+Graphic Design Institute - Operations Review - FY2026 Q1
+
 Balance Sheet Summary
 
 Line            USD mm 
@@ -88,6 +106,8 @@ PP and E net    956.6
 Total Assets    3,085.8
 Long-term Debt  864.0  
 Total Equity    1,296.0
+Graphic Design Institute - Operations Review - FY2026 Q1
+
 Cash Flow Statement
 
 Activity              USD mm
@@ -98,15 +118,19 @@ Financing Cash Flow   -70.9
 Net Change in Cash    -63.0 
 
 Capex for the period: 278.1 million.
+Graphic Design Institute - Operations Review - FY2026 Q1
+
 Management Commentary and Risk Factors
 
 FX volatility may affect EMEA and Japan results. Top-10 customers represent 22.6% of TTM
-revenue. Sales added 59 quota-carrying reps in Q3.
+revenue. Sales added 59 quota-carrying reps in Q1.
 
 Pipeline coverage ratio: Q+1=2.9x, Q+2=2.3x, Q+3=1.4x, Q+4=3.4x.
+Graphic Design Institute - Operations Review - FY2026 Q1
+
 Executive Summary
 
-Consolidated revenue was 1,675.0 million USD for Q3 FY2024. Gross margin reached 32.3% and net
+Consolidated revenue was 1,675.0 million USD for Q1 FY2026. Gross margin reached 32.3% and net
 income was 214.9 million. Headcount: 610 employees.
 
 Management noted stable enterprise renewals, disciplined operating expense, and continued
@@ -114,9 +138,11 @@ investment in document automation and on-premises AI infrastructure.
 
 Regional performance remained balanced across Americas, EMEA, APAC, and Japan with no single
 geography exceeding forty percent of consolidated revenue during the period.
+Graphic Design Institute - Operations Review - FY2026 Q1
+
 Financial Highlights (USD millions)
 
-Line Item           Q3       Prior Year
+Line Item           Q1       Prior Year
 ------------------  -------  ----------
 Net Revenue         1,675.0  1,524.2   
 Cost of Revenue     1,133.5  1,054.2   
@@ -124,38 +150,48 @@ Gross Profit        541.5    481.9
 Operating Expenses  259.0    246.1     
 EBITDA              282.5    248.6     
 Net Income          214.9    184.8     
+Graphic Design Institute - Operations Review - FY2026 Q1
+
 Quarterly Revenue Trend
 
-Q1-Q4 revenue indices (normalized): Q1=120, Q2=88, Q3=110, Q4=88. Peak quarter revenue estimate:
-1,809.0 million.
+Q1-Q4 revenue indices (normalized): Q1=109, Q2=94, Q3=109, Q4=100. Peak quarter revenue
+estimate: 1,809.0 million.
 
 Seasonal uplift in Q4 reflected enterprise renewal cycles and public-sector budget releases. Q1
 remained the softest quarter due to calendar-year procurement delays.
+Graphic Design Institute - Operations Review - FY2026 Q1
+
 Sales by Region
 
 Region    Revenue  YoY %  Share
 --------  -------  -----  -----
-Americas  481.2    6.1%   28.7%
-EMEA      293.8    -0.4%  17.5%
-APAC      371.0    9.6%   22.1%
-Japan     529.0    9.8%   31.6%
+Americas  403.8    -1.4%  24.1%
+EMEA      557.4    -0.2%  33.3%
+APAC      392.3    12.7%  23.4%
+Japan     321.5    13.8%  19.2%
+Graphic Design Institute - Operations Review - FY2026 Q1
+
 Revenue Mix by Segment
 
-Enterprise: 30.9% of segment revenue.
+Enterprise: 22.1% of segment revenue.
 
-Mid-Market: 34.4% of segment revenue.
+Mid-Market: 34.0% of segment revenue.
 
-Public Sector: 16.6% of segment revenue.
+Public Sector: 26.1% of segment revenue.
 
-Partner: 18.0% of segment revenue.
+Partner: 17.8% of segment revenue.
+Graphic Design Institute - Operations Review - FY2026 Q1
+
 Product Line Performance
 
 Product        Units  Revenue  GM%  
 -------------  -----  -------  -----
-Enterprise     5,996  582.1    57.9%
-Mid-Market     5,439  325.0    33.9%
-Public Sector  4,825  413.5    46.6%
-Partner        1,861  153.0    40.5%
+Enterprise     2,544  263.3    58.9%
+Mid-Market     8,972  332.2    60.0%
+Public Sector  5,280  216.4    34.1%
+Partner        4,529  418.9    54.1%
+Graphic Design Institute - Operations Review - FY2026 Q1
+
 Operating Expense Detail
 
 Category             Amount  % Rev
@@ -164,36 +200,44 @@ Sales and Marketing  98.4    5.9%
 R and D              69.9    4.2% 
 G and A              90.7    5.4% 
 Total OpEx           259.0   15.5%
+Graphic Design Institute - Operations Review - FY2026 Q1
+
 Balance Sheet Summary
 
 Line            USD mm 
 --------------  -------
-Cash            567.9  
-Receivables     694.1  
-Inventory       441.7  
-PP and E net    978.1  
-Total Assets    3,155.1
-Long-term Debt  883.4  
-Total Equity    1,325.1
+Cash            555.4  
+Receivables     678.9  
+Inventory       432.0  
+PP and E net    956.6  
+Total Assets    3,085.8
+Long-term Debt  864.0  
+Total Equity    1,296.0
+Graphic Design Institute - Operations Review - FY2026 Q1
+
 Cash Flow Statement
 
 Activity              USD mm
 --------------------  ------
-Cash from Operations  254.8 
+Cash from Operations  286.0 
 Capital Expenditures  -278.1
-Financing Cash Flow   -61.0 
-Net Change in Cash    -84.3 
+Financing Cash Flow   -70.9 
+Net Change in Cash    -63.0 
 
 Capex for the period: 278.1 million.
+Graphic Design Institute - Operations Review - FY2026 Q1
+
 Management Commentary and Risk Factors
 
-FX volatility may affect EMEA and Japan results. Top-10 customers represent 22.7% of TTM
-revenue. Sales added 27 quota-carrying reps in Q3.
+FX volatility may affect EMEA and Japan results. Top-10 customers represent 22.6% of TTM
+revenue. Sales added 59 quota-carrying reps in Q1.
 
-Pipeline coverage ratio: Q+1=2.7x, Q+2=3.1x, Q+3=1.3x, Q+4=1.6x.
+Pipeline coverage ratio: Q+1=2.9x, Q+2=2.3x, Q+3=1.4x, Q+4=3.4x.
+Graphic Design Institute - Operations Review - FY2026 Q1
+
 Executive Summary
 
-Consolidated revenue was 1,675.0 million USD for Q3 FY2024. Gross margin reached 32.3% and net
+Consolidated revenue was 1,675.0 million USD for Q1 FY2026. Gross margin reached 32.3% and net
 income was 214.9 million. Headcount: 610 employees.
 
 Management noted stable enterprise renewals, disciplined operating expense, and continued
@@ -201,9 +245,11 @@ investment in document automation and on-premises AI infrastructure.
 
 Regional performance remained balanced across Americas, EMEA, APAC, and Japan with no single
 geography exceeding forty percent of consolidated revenue during the period.
+Graphic Design Institute - Operations Review - FY2026 Q1
+
 Financial Highlights (USD millions)
 
-Line Item           Q3       Prior Year
+Line Item           Q1       Prior Year
 ------------------  -------  ----------
 Net Revenue         1,675.0  1,524.2   
 Cost of Revenue     1,133.5  1,054.2   
@@ -211,9 +257,11 @@ Gross Profit        541.5    481.9
 Operating Expenses  259.0    246.1     
 EBITDA              282.5    248.6     
 Net Income          214.9    184.8     
+Graphic Design Institute - Operations Review - FY2026 Q1
+
 Quarterly Revenue Trend
 
-Q1-Q4 revenue indices (normalized): Q1=112, Q2=98, Q3=113, Q4=109. Peak quarter revenue
+Q1-Q4 revenue indices (normalized): Q1=109, Q2=94, Q3=109, Q4=100. Peak quarter revenue
 estimate: 1,809.0 million.
 
 Seasonal uplift in Q4 reflected enterprise renewal cycles and public-sector budget releases. Q1

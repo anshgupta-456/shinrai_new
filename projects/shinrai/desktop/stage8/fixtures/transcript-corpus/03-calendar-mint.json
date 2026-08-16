@@ -1,0 +1,32 @@
+{
+  "id": "calendar_mint",
+  "message": "Schedule a meeting titled Gate Review",
+  "product": "corporate",
+  "plan": [
+    {
+      "name": "shinrai_create_event",
+      "args": {
+        "title": "Gate Review",
+        "start": "2026-08-03T10:00:00Z",
+        "end": "2026-08-03T10:30:00Z"
+      }
+    }
+  ],
+  "expected_status": "awaiting_approval",
+  "hermes_events": [
+    { "type": "run_started", "message": "Schedule a meeting titled Gate Review" },
+    {
+      "type": "tool_call",
+      "name": "shinrai_create_event",
+      "args": {
+        "title": "Gate Review",
+        "start": "2026-08-03T10:00:00Z",
+        "end": "2026-08-03T10:30:00Z"
+      }
+    },
+    { "type": "tool_result", "name": "shinrai_create_event", "ok": true, "mint": true },
+    { "type": "approval_draft", "action_kind": "calendar_create_event", "draft_id": "HERMES_ORACLE_DRAFT" },
+    { "type": "assistant_text", "kind": "awaiting_approval" },
+    { "type": "run_finished", "status": "awaiting_approval" }
+  ]
+}

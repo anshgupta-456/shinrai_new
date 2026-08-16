@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; style-src 'self'; script-src 'self'; img-src 'self' data:;"
+    />
+    <title>SHINRAI</title>
+    <link rel="stylesheet" href="./picker.css" />
+  </head>
+  <body>
+    <!-- Brand-first entrance (§ DESIGN-LANGUAGE) -->
+    <main id="picker" class="frame picker" data-view="picker">
+      <p class="eyebrow" data-i18n="eyebrow">Local workspace</p>
+      <h1 class="brand">SHINRAI</h1>
+      <p class="lede" data-i18n="picker_lede">
+        Choose a workspace. Corporate and Education stay separate.
+      </p>
+      <div class="pane">
+        <ul id="workspace-list" class="list" aria-label="Workspaces"></ul>
+        <p id="empty" class="empty" hidden data-i18n="empty">No workspaces yet.</p>
+      </div>
+      <p id="status" class="status" role="status"></p>
+    </main>
+
+    <!-- Product shell: topbar · rail · page surfaces -->
+    <section id="open" class="shell" data-view="open" hidden>
+      <header class="topbar">
+        <div class="topbar-brand brand">SHINRAI</div>
+        <div class="topbar-context" aria-live="polite">
+          <span id="open-product" class="product-chip"></span>
+          <span id="open-workspace" class="workspace-name"></span>
+        </div>
+        <div class="topbar-actions">
+          <button
+            type="button"
+            class="dock-launcher"
+            id="btn-dock"
+            aria-label="Open assistant dock"
+            aria-pressed="false"
+            hidden
+          >
+            <span class="hanko" aria-hidden="true">S</span>
+          </button>
+          <button type="button" class="btn btn-ghost" id="btn-locale" aria-label="Language">
+            JA
+          </button>
+          <button type="button" class="btn" id="btn-switch" data-i18n="switch">
+            Switch workspace
+          </button>
+        </div>
+      </header>
+
+      <div class="shell-body">
+        <nav id="rail" class="rail" aria-label="Product navigation"></nav>
+
+        <div class="content" id="content" data-page="assistant">
+          <header class="page-header">
+            <div class="page-header-row">
+              <h2 class="content-title" id="page-title">Assistant</h2>
+              <button type="button" class="btn btn-ghost" id="btn-page-refresh" hidden>
+                Refresh
+              </button>
+            </div>
+            <p class="content-lede" id="page-lede"></p>
+          </header>
+
+          <div class="brief" role="region" aria-label="Cockpit">
+            <section class="brief-card" data-brief="mine">
+              <h3 data-i18n="mine_h">What is mine</h3>
+              <p id="brief-mine"></p>
+            </section>
+            <section class="brief-card" data-brief="needs">
+              <h3 data-i18n="needs_h">What needs me</h3>
+              <p id="brief-needs"></p>
+            </section>
+            <section class="brief-card" data-brief="genius">
+              <h3 data-i18n="genius_h">What the genius can do</h3>
+              <p id="brief-genius"></p>
+            </section>
+          </div>
+
+          <div id="page-body" class="page-body" role="main"></div>
+          <p id="open-status" class="status" role="status"></p>
+        </div>
+
+        <!-- AssistantDock — page-scoped; never on Approvals / Assistant -->
+        <aside id="dock" class="dock" hidden aria-label="Assistant dock">
+          <header class="dock-header">
+            <button type="button" class="btn btn-ghost dock-continue" id="dock-continue" title="Continue in Assistant">
+              ↗
+            </button>
+            <span class="dock-title" id="dock-title">Dock</span>
+            <button type="button" class="btn btn-ghost" id="dock-wide" aria-pressed="false">Wide</button>
+            <button type="button" class="btn btn-ghost" id="dock-menu" aria-expanded="false" title="History">⋮</button>
+            <button type="button" class="btn btn-ghost" id="dock-close" aria-label="Close dock">×</button>
+          </header>
+          <div id="dock-history" class="dock-history" hidden></div>
+          <div id="dock-chips" class="dock-chips" role="group" aria-label="Suggestions"></div>
+          <div id="dock-turns" class="dock-turns"></div>
+          <form id="dock-composer" class="dock-composer" autocomplete="off">
+            <textarea
+              id="dock-input"
+              class="dock-input"
+              rows="1"
+              maxlength="4000"
+              placeholder="Ask…"
+            ></textarea>
+            <button type="submit" class="dock-send" aria-label="Send">↑</button>
+          </form>
+        </aside>
+      </div>
+    </section>
+
+    <script src="./dock.js"></script>
+    <script src="./picker.js"></script>
+  </body>
+</html>

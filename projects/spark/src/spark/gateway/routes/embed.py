@@ -38,8 +38,10 @@ from spark.common.cancel import CancelToken
 from spark.common.context import Deadline, RequestContext, WorkloadClass
 from spark.common.ids import ModelAlias, ModelDigest, RequestId, SessionId
 from spark.common.units import Nanos, Tokens
+from spark.gateway.cancel_watch import aiter_with_disconnect_watch
 from spark.gateway.dto.requests import EmbedRequest
 from spark.gateway.dto.responses import EmbedResponse, ErrorResponse
+from spark.gateway.residency import ensure_alias_ready
 from spark.interfaces.runner import EmbeddingResult, ExecuteKind, ExecuteRequest
 from spark.interfaces.scheduler import AdmissionOutcome, DecisionReason
 from spark.scheduler.request import build_scheduled_request
@@ -100,6 +102,16 @@ async def embed(request: Request, body: EmbedRequest) -> JSONResponse:
     sched_req = build_scheduled_request(ctx, exec_req, ModelAlias(body.model))
 
     future = deps.completions.register(request_id, body.model)
+    residency_err = await ensure_alias_ready(
+        manager=deps.model_manager_handle,
+        enabled=deps.request_path_residency,
+        alias=ModelAlias(body.model),
+        request_id=request_id,
+    )
+    if residency_err is not None:
+        deps.completions.cancel(request_id)
+        return residency_err
+
     decision = await deps.admission.evaluate(sched_req)
 
     # AdmissionController enqueues successful work and returns QUEUE (never ADMIT today),
@@ -107,7 +119,7 @@ async def embed(request: Request, body: EmbedRequest) -> JSONResponse:
     # with a request_id and zero vectors — the H200 P5 smoke failure mode.
     if decision.outcome in {AdmissionOutcome.ADMIT, AdmissionOutcome.QUEUE}:
         stream = await future
-        async for result in stream:
+        async for result in aiter_with_disconnect_watch(request, ctx.cancel, stream):
             if not isinstance(result, EmbeddingResult):
                 # The dispatcher for EMBED yields EmbeddingResult. Anything else means the
                 # registry resolved the wrong dispatcher, which is a wiring fault and not
@@ -124,6 +136,8 @@ async def embed(request: Request, body: EmbedRequest) -> JSONResponse:
                     tokens=sum(int(item.tokens) for item in result.embeddings),
                 ).model_dump(),
             )
+        if ctx.cancel.cancelled:
+            return _error(request_id, _THROTTLED, "spark.request.cancelled", "client_gone")
         return _error(request_id, _INTERNAL, "spark.dispatch.empty", "no result was produced")
 
     # Rejected. Discard the future, or a rejected request leaves an entry nothing will resolve

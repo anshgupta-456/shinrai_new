@@ -87,3 +87,47 @@ test("createSilRun fail-closed on HTTP error", async () => {
         SilUnavailable,
     );
 });
+
+test("createSilRun binds every SIL call to the caller's tenant×product", async () => {
+    // The shared SIL_INTEL_TOKEN authenticates Core, not a tenant. Without these
+    // headers any holder of it can read or cancel any run (SIL_REQUIRE_RUN_NS=1
+    // is the GA default and rejects unbound lookups).
+    const seen: Array<{ url: string; tenant?: string; product?: string }> = [];
+    const fetchImpl = (async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const h = new Headers(init?.headers);
+        seen.push({
+            url,
+            tenant: h.get("X-SIL-Tenant-Id") ?? undefined,
+            product: h.get("X-SIL-Product") ?? undefined,
+        });
+        if (url.endsWith("/intel/v1/runs")) {
+            return new Response(
+                JSON.stringify({ ok: true, run_id: "run-9", status: "completed" }),
+                { status: 200, headers: { "Content-Type": "application/json" } },
+            );
+        }
+        return new Response(JSON.stringify({ events: [] }), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+        });
+    }) as typeof fetch;
+
+    await createSilRun(
+        {
+            tenantId: "tenantA",
+            product: "corporate",
+            userId: "alice",
+            message: "hi",
+        },
+        { SIL_BASE_URL: "http://sil.test", SIL_INTEL_TOKEN: "t" },
+        fetchImpl,
+    );
+
+    assert.equal(seen.length, 2, "expected the create call and the events read");
+    for (const call of seen) {
+        assert.equal(call.tenant, "tenantA", `missing tenant on ${call.url}`);
+        assert.equal(call.product, "corporate", `missing product on ${call.url}`);
+    }
+    assert.ok(seen.some((c) => c.url.includes("/events")));
+});

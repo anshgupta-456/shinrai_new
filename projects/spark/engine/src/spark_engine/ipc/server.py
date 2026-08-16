@@ -35,6 +35,8 @@ from spark_engine.ipc.transport import serve as serve_frames
 Send = Callable[[Frame], Awaitable[None]]
 
 RunnerFactory = Callable[[LoadProfile], ModelRunner]
+DeviceProbeFn = Callable[[], DeviceReport]
+"""Optional live device re-probe for SNAPSHOT HBM used/free (NVML). Fail closed on raise."""
 """Builds the resident runner from the profile that first names a model.
 
 Synchronous on purpose: it only assembles an object. Everything slow — spawning the engine,
@@ -52,7 +54,13 @@ distinguish "the client is thinking" from "the client is gone" without a bound o
 """
 
 _BUDGET_KINDS: Final = frozenset(
-    {FrameKind.RESERVE, FrameKind.COMMIT, FrameKind.RELEASE, FrameKind.RENEW}
+    {
+        FrameKind.RESERVE,
+        FrameKind.COMMIT,
+        FrameKind.RELEASE,
+        FrameKind.RENEW,
+        FrameKind.SNAPSHOT,
+    }
 )
 
 
@@ -71,12 +79,14 @@ class FrameHandler:
         clock: Clock,
         *,
         device: DeviceReport | None = None,
+        device_probe: DeviceProbeFn | None = None,
         runner: ModelRunner | None = None,
         runner_factory: RunnerFactory | None = None,
     ) -> None:
         self._budget = budget
         self._clock = clock
         self._device = device
+        self._device_probe = device_probe
         self._runners: dict[str, ModelRunner] = {}
         self._runner_factory = runner_factory
         self._inflight: dict[str, CancelToken] = {}
@@ -135,6 +145,26 @@ class FrameHandler:
 
     async def _budget_call(self, frame: Frame, send: Send) -> None:
         payload = frame.payload
+        if frame.kind is FrameKind.SNAPSHOT:
+            snap_fn = getattr(self._budget, "snapshot", None)
+            if not callable(snap_fn):
+                await send(
+                    Frame(
+                        frame.correlation,
+                        FrameKind.ERROR,
+                        {"detail": "snapshot_unavailable"},
+                    )
+                )
+                return
+            snap = snap_fn()
+            to_wire = getattr(snap, "to_wire", None)
+            body = to_wire() if callable(to_wire) else _snapshot_payload(snap)
+            hbm = _device_hbm_payload(self._device_probe, self._device)
+            if hbm is not None:
+                body = {**body, "device_hbm": hbm}
+            await send(Frame(frame.correlation, FrameKind.RESULT, body))
+            return
+
         if frame.kind is FrameKind.RESERVE:
             outcome = await self._budget.try_reserve(
                 ReservationRequest(
@@ -435,6 +465,56 @@ def _load_profile(payload: dict[str, Any]) -> LoadProfile:
         kv_bytes_per_token=Bytes(int(payload.get("kv_bytes_per_token", 0))),
         kv_seq_const_bytes=Bytes(int(payload.get("kv_seq_const_bytes", 0))),
     )
+
+
+def _device_hbm_payload(
+    probe: DeviceProbeFn | None, cached: DeviceReport | None
+) -> dict[str, Any] | None:
+    """Attach NVML HBM used/free when measured. Never invent figures.
+
+    Prefer a live probe (SNAPSHOT freshness). Fall back to handshake-cached used/free
+    when present. Static/fake devices without used/free yield ``None`` → UNAVAILABLE.
+    """
+    report = cached
+    if probe is not None:
+        try:
+            report = probe()
+        except Exception:
+            # Fail closed: leave device_hbm absent rather than publish a stale lie.
+            report = cached
+    if report is None:
+        return None
+    if report.hbm_used_bytes is None or report.hbm_free_bytes is None:
+        return None
+    return {
+        "total_bytes": int(report.allocatable_bytes),
+        "used_bytes": int(report.hbm_used_bytes),
+        "free_bytes": int(report.hbm_free_bytes),
+        "provenance": "NVML",
+    }
+
+
+def _snapshot_payload(snap: Any) -> dict[str, Any]:
+    """Duck-typed SNAPSHOT body when the ledger object has no ``to_wire``."""
+    pools: dict[str, Any] = {}
+    for name, usage in getattr(snap, "pools", {}).items():
+        key = name.value if hasattr(name, "value") else str(name)
+        pools[key] = {
+            "ceiling": int(usage.ceiling),
+            "outstanding": int(usage.outstanding),
+            "leases": int(usage.leases),
+        }
+    return {
+        "total": int(snap.total),
+        "reserve": int(snap.reserve),
+        "allocatable": int(snap.allocatable),
+        "outstanding": int(snap.outstanding),
+        "leases": int(snap.leases),
+        "tenants": int(snap.tenants),
+        "oldest_lease_age_ms": int(snap.oldest_lease_age),
+        "captured_at_ns": int(snap.captured_at_ns),
+        "pools": pools,
+    }
 
 
 def _reserve_payload(outcome: Any) -> dict[str, Any]:

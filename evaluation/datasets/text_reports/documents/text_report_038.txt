@@ -3,6 +3,8 @@ Annual Financial Statement
 Fiscal Year 2023 - Q2
 
 CONFIDENTIAL - INTERNAL DISTRIBUTION ONLY
+VanArsdel Ltd. - Annual Financial Statement - FY2023 Q2
+
 Table of Contents
 
 1. Executive Summary
@@ -17,6 +19,8 @@ Table of Contents
 10. Customer and Pipeline Metrics
 11. Risk Factors
 12. Management Commentary
+VanArsdel Ltd. - Annual Financial Statement - FY2023 Q2
+
 Executive Summary
 
 Consolidated revenue was 2,034.9 million USD for Q2 FY2023. Gross margin reached 38.8% and net
@@ -27,6 +31,8 @@ investment in document automation and on-premises AI infrastructure.
 
 Regional performance remained balanced across Americas, EMEA, APAC, and Japan with no single
 geography exceeding forty percent of consolidated revenue during the period.
+VanArsdel Ltd. - Annual Financial Statement - FY2023 Q2
+
 Financial Highlights (USD millions)
 
 Line Item           Q2       Prior Year
@@ -37,6 +43,8 @@ Gross Profit        788.9    702.1
 Operating Expenses  388.0    368.6     
 EBITDA              400.9    352.8     
 Net Income          304.6    261.9     
+VanArsdel Ltd. - Annual Financial Statement - FY2023 Q2
+
 Quarterly Revenue Trend
 
 Q1-Q4 revenue indices (normalized): Q1=85, Q2=108, Q3=102, Q4=99. Peak quarter revenue estimate:
@@ -44,6 +52,8 @@ Q1-Q4 revenue indices (normalized): Q1=85, Q2=108, Q3=102, Q4=99. Peak quarter r
 
 Seasonal uplift in Q4 reflected enterprise renewal cycles and public-sector budget releases. Q1
 remained the softest quarter due to calendar-year procurement delays.
+VanArsdel Ltd. - Annual Financial Statement - FY2023 Q2
+
 Sales by Region
 
 Region    Revenue  YoY %  Share
@@ -52,6 +62,8 @@ Americas  598.1    11.4%  29.4%
 EMEA      665.1    11.4%  32.7%
 APAC      392.5    4.7%   19.3%
 Japan     379.2    3.5%   18.6%
+VanArsdel Ltd. - Annual Financial Statement - FY2023 Q2
+
 Revenue Mix by Segment
 
 Enterprise: 32.6% of segment revenue.
@@ -61,6 +73,8 @@ Mid-Market: 17.5% of segment revenue.
 Public Sector: 22.1% of segment revenue.
 
 Partner: 27.8% of segment revenue.
+VanArsdel Ltd. - Annual Financial Statement - FY2023 Q2
+
 Product Line Performance
 
 Product        Units  Revenue  GM%  
@@ -69,6 +83,8 @@ Enterprise     3,791  471.5    51.2%
 Mid-Market     8,069  496.7    55.9%
 Public Sector  7,221  484.6    42.9%
 Partner        5,029  439.6    39.0%
+VanArsdel Ltd. - Annual Financial Statement - FY2023 Q2
+
 Operating Expense Detail
 
 Category             Amount  % Rev
@@ -77,6 +93,8 @@ Sales and Marketing  147.4   7.2%
 R and D              104.8   5.1% 
 G and A              135.8   6.7% 
 Total OpEx           388.0   19.1%
+VanArsdel Ltd. - Annual Financial Statement - FY2023 Q2
+
 Balance Sheet Summary
 
 Line            USD mm 
@@ -88,6 +106,8 @@ PP and E net    1,416.3
 Total Assets    4,568.8
 Long-term Debt  1,279.3
 Total Equity    1,918.9
+VanArsdel Ltd. - Annual Financial Statement - FY2023 Q2
+
 Cash Flow Statement
 
 Activity              USD mm
@@ -98,12 +118,16 @@ Financing Cash Flow   -149.0
 Net Change in Cash    70.4  
 
 Capex for the period: 150.7 million.
+VanArsdel Ltd. - Annual Financial Statement - FY2023 Q2
+
 Management Commentary and Risk Factors
 
 FX volatility may affect EMEA and Japan results. Top-10 customers represent 35.2% of TTM
 revenue. Sales added 46 quota-carrying reps in Q2.
 
 Pipeline coverage ratio: Q+1=2.5x, Q+2=2.6x, Q+3=1.5x, Q+4=3.4x.
+VanArsdel Ltd. - Annual Financial Statement - FY2023 Q2
+
 Executive Summary
 
 Consolidated revenue was 2,034.9 million USD for Q2 FY2023. Gross margin reached 38.8% and net
@@ -114,6 +138,8 @@ investment in document automation and on-premises AI infrastructure.
 
 Regional performance remained balanced across Americas, EMEA, APAC, and Japan with no single
 geography exceeding forty percent of consolidated revenue during the period.
+VanArsdel Ltd. - Annual Financial Statement - FY2023 Q2
+
 Financial Highlights (USD millions)
 
 Line Item           Q2       Prior Year
@@ -124,38 +150,48 @@ Gross Profit        788.9    702.1
 Operating Expenses  388.0    368.6     
 EBITDA              400.9    352.8     
 Net Income          304.6    261.9     
+VanArsdel Ltd. - Annual Financial Statement - FY2023 Q2
+
 Quarterly Revenue Trend
 
-Q1-Q4 revenue indices (normalized): Q1=91, Q2=116, Q3=117, Q4=107. Peak quarter revenue
-estimate: 2,197.7 million.
+Q1-Q4 revenue indices (normalized): Q1=85, Q2=108, Q3=102, Q4=99. Peak quarter revenue estimate:
+2,197.7 million.
 
 Seasonal uplift in Q4 reflected enterprise renewal cycles and public-sector budget releases. Q1
 remained the softest quarter due to calendar-year procurement delays.
+VanArsdel Ltd. - Annual Financial Statement - FY2023 Q2
+
 Sales by Region
 
 Region    Revenue  YoY %  Share
 --------  -------  -----  -----
-Americas  595.6    4.8%   29.3%
-EMEA      553.7    14.0%  27.2%
-APAC      463.6    7.9%   22.8%
-Japan     422.0    1.8%   20.7%
+Americas  598.1    11.4%  29.4%
+EMEA      665.1    11.4%  32.7%
+APAC      392.5    4.7%   19.3%
+Japan     379.2    3.5%   18.6%
+VanArsdel Ltd. - Annual Financial Statement - FY2023 Q2
+
 Revenue Mix by Segment
 
-Enterprise: 29.3% of segment revenue.
+Enterprise: 32.6% of segment revenue.
 
-Mid-Market: 25.1% of segment revenue.
+Mid-Market: 17.5% of segment revenue.
 
-Public Sector: 16.7% of segment revenue.
+Public Sector: 22.1% of segment revenue.
 
-Partner: 28.9% of segment revenue.
+Partner: 27.8% of segment revenue.
+VanArsdel Ltd. - Annual Financial Statement - FY2023 Q2
+
 Product Line Performance
 
 Product        Units  Revenue  GM%  
 -------------  -----  -------  -----
-Enterprise     7,693  435.8    53.1%
-Mid-Market     1,812  340.3    59.4%
-Public Sector  6,122  278.1    59.6%
-Partner        6,489  231.1    47.8%
+Enterprise     3,791  471.5    51.2%
+Mid-Market     8,069  496.7    55.9%
+Public Sector  7,221  484.6    42.9%
+Partner        5,029  439.6    39.0%
+VanArsdel Ltd. - Annual Financial Statement - FY2023 Q2
+
 Operating Expense Detail
 
 Category             Amount  % Rev
@@ -164,33 +200,41 @@ Sales and Marketing  147.4   7.2%
 R and D              104.8   5.1% 
 G and A              135.8   6.7% 
 Total OpEx           388.0   19.1%
+VanArsdel Ltd. - Annual Financial Statement - FY2023 Q2
+
 Balance Sheet Summary
 
 Line            USD mm 
 --------------  -------
-Cash            770.6  
-Receivables     941.8  
-Inventory       599.3  
-PP and E net    1,327.1
-Total Assets    4,280.8
-Long-term Debt  1,198.6
-Total Equity    1,798.0
+Cash            822.4  
+Receivables     1,005.1
+Inventory       639.6  
+PP and E net    1,416.3
+Total Assets    4,568.8
+Long-term Debt  1,279.3
+Total Equity    1,918.9
+VanArsdel Ltd. - Annual Financial Statement - FY2023 Q2
+
 Cash Flow Statement
 
 Activity              USD mm
 --------------------  ------
-Cash from Operations  419.1 
+Cash from Operations  370.1 
 Capital Expenditures  -150.7
-Financing Cash Flow   -127.3
-Net Change in Cash    141.1 
+Financing Cash Flow   -149.0
+Net Change in Cash    70.4  
 
 Capex for the period: 150.7 million.
+VanArsdel Ltd. - Annual Financial Statement - FY2023 Q2
+
 Management Commentary and Risk Factors
 
-FX volatility may affect EMEA and Japan results. Top-10 customers represent 33.3% of TTM
-revenue. Sales added 35 quota-carrying reps in Q2.
+FX volatility may affect EMEA and Japan results. Top-10 customers represent 35.2% of TTM
+revenue. Sales added 46 quota-carrying reps in Q2.
 
-Pipeline coverage ratio: Q+1=3.2x, Q+2=2.3x, Q+3=2.8x, Q+4=2.3x.
+Pipeline coverage ratio: Q+1=2.5x, Q+2=2.6x, Q+3=1.5x, Q+4=3.4x.
+VanArsdel Ltd. - Annual Financial Statement - FY2023 Q2
+
 Executive Summary
 
 Consolidated revenue was 2,034.9 million USD for Q2 FY2023. Gross margin reached 38.8% and net
@@ -201,6 +245,8 @@ investment in document automation and on-premises AI infrastructure.
 
 Regional performance remained balanced across Americas, EMEA, APAC, and Japan with no single
 geography exceeding forty percent of consolidated revenue during the period.
+VanArsdel Ltd. - Annual Financial Statement - FY2023 Q2
+
 Financial Highlights (USD millions)
 
 Line Item           Q2       Prior Year
@@ -211,9 +257,11 @@ Gross Profit        788.9    702.1
 Operating Expenses  388.0    368.6     
 EBITDA              400.9    352.8     
 Net Income          304.6    261.9     
+VanArsdel Ltd. - Annual Financial Statement - FY2023 Q2
+
 Quarterly Revenue Trend
 
-Q1-Q4 revenue indices (normalized): Q1=96, Q2=94, Q3=112, Q4=87. Peak quarter revenue estimate:
+Q1-Q4 revenue indices (normalized): Q1=85, Q2=108, Q3=102, Q4=99. Peak quarter revenue estimate:
 2,197.7 million.
 
 Seasonal uplift in Q4 reflected enterprise renewal cycles and public-sector budget releases. Q1

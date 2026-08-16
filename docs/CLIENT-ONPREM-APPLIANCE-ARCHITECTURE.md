@@ -93,13 +93,13 @@ AI / VRAM plane
 CPU / product plane
   core-fe :3137
   core-be :3001
-      SHINRAI_GENIUS_URL=http://host.docker.internal:8090/v1
+      SHINRAI_GENIUS_URL=http://host.docker.internal:8003/v1
       SHINRAI_GENIUS_MODEL=shinrai-genius
-      SHINRAI_FASTLANE_URL=http://host.docker.internal:8090/v1
-      SHINRAI_FASTLANE_MODEL=sarkaar-basic
-  hermes runtimes :8801-:8804
-      base_url=http://127.0.0.1:8090/v1
-      default model=shinrai-genius or sarkaar-basic
+      SHINRAI_FASTLANE_URL=http://host.docker.internal:8004/v1
+      SHINRAI_FASTLANE_MODEL=shinrai-fast
+  hermes runtimes :8801-:8805
+      base_url=http://127.0.0.1:8003/v1
+      default model=shinrai-genius or shinrai-fast
   gbrain :8210
       namespace-gated knowledge store; embed/rerank remain model-plane calls
   ingest :8209, asr :8211, cloudflared ingress

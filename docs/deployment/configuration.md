@@ -17,19 +17,19 @@ carry the narrower per-service tables; this page is the cross-cutting index.
 | Port | Service | | Port | Service |
 |---|---|---|---|---|
 | 3137 | core-fe | | 8420 | factory API |
-| 3001 (compose) / 3051 (dev) | core-be | | 8421 | factory-render (OpenSCAD) |
+| 3001 | core-be | | 8421 | factory-render (OpenSCAD) |
 | 8210 | gbrain | | 8422 | factory-compile (CadQuery) |
 | 8212 | gbrain-factory | | 8801–8805 | hermes runtimes (default 8642) |
 | 8209 | ingest | | 8003 / 8004 / 8005 | genius / fast / factory-vision |
 | 8829 | ocr-server (PaddleOCR) | | 8220 / 8221 | llm-embed / llm-rerank |
-| 9010 / host 9011 | unlimited-ocr | | 8090 | AI gateway |
+| 9010 / host 9011 | unlimited-ocr | | 8090 | AI gateway (**legacy — do not wire**; use `:8003`) |
 | 8211 | asr | | 8230 | searxng |
 
 ## Core BE
 
 | Var | Default | Purpose |
 |---|---|---|
-| `PORT` | 3051 (compose sets 3001) | listen port |
+| `PORT` | 3001 | listen port |
 | **`SUPABASE_JWT_SECRET`** | — | HS256 JWT secret (≥32 chars); unset → all authed routes 401 |
 | **`SHINRAI_MOAT_SECRET`** | — | HMAC moat secret (≥32); also derives AES-256-GCM key for OAuth/IMAP vaults; unset → approve 403 |
 | **`SHINRAI_RUNTIME_SERVICE_KEY`** | — | `/internal/read` gate (≥32); unset → 503 |
@@ -39,8 +39,8 @@ carry the narrower per-service tables; this page is the cross-cutting index.
 | `SHINRAI_AGENT_RUNTIME_URL_<PRODUCT>` / `…_KEY_<PRODUCT>` | — | per-product hermes seam; unset → 503 (never a shared default) |
 | `SHINRAI_GENIUS_URL` / `SHINRAI_GENIUS_MODEL` | `http://127.0.0.1:8003/v1` / `shinrai-genius` | genius lane |
 | `SHINRAI_FASTLANE_URL` / `SHINRAI_FASTLANE_MODEL` | falls back to genius | fast lane |
-| `SHINRAI_INGEST_URL` / `SHINRAI_ASR_URL` / `SHINRAI_FACTORY_URL` | `:8209` / — / `http://factory:8420` | sidecars |
-| `SHINRAI_UNLIMITED_OCR_URL` | unset (fail-soft) | VLM doc lane |
+| `SHINRAI_INGEST_URL` / `SHINRAI_ASR_URL` / `SHINRAI_FACTORY_URL` | host `127.0.0.1:8209` / `:8211` / `:8420` (compose: service DNS) | sidecars |
+| `SHINRAI_UNLIMITED_OCR_URL` | unset (fail-soft) | VLM doc lane — WS host `:9011`, container `:9010` |
 | `SHINRAI_DOC_LANE` | `pixelrag` | `pixelrag` \| `qwen9b` \| `unlimited-ocr` \| `hybrid` |
 | `SHINRAI_SYNC_ENABLED` / `SHINRAI_SYNC_INTERVAL_S` | `1` / `180` | Gmail/Calendar/IMAP poller |
 | `GOOGLE_OAUTH_CLIENT_ID/_SECRET/_REDIRECT_URI` | unset | Corporate-only Google integration |
@@ -52,7 +52,7 @@ carry the narrower per-service tables; this page is the cross-cutting index.
 | Var | Purpose |
 |---|---|
 | `NEXT_PUBLIC_SHINRAI_API_BASE` | API origin override |
-| `CORE_API_PROXY_TARGET` (default `http://127.0.0.1:3051`) | `/agent/*` rewrite target |
+| `CORE_API_PROXY_TARGET` (default `http://127.0.0.1:3001`) | `/agent/*` rewrite target |
 | `NEXT_PUBLIC_SHINRAI_PRODUCT` | single-SKU pin (hides switcher) |
 | `NEXT_PUBLIC_SHINRAI_DEV_LOGIN` / `SHINRAI_ALLOW_DEV_LOGIN` | dev-login panel / route |
 | `NEXT_PUBLIC_SHINRAI_DISABLE_SIGNUP` / `NEXT_PUBLIC_SHINRAI_FACTORY_EVAL_PANEL` | UI gates |

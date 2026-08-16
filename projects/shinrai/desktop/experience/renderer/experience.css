@@ -1,0 +1,128 @@
+:root {
+  --exp-bg: #0f1419;
+  --exp-panel: #161c24;
+  --exp-line: #243041;
+  --exp-text: #e7eef7;
+  --exp-muted: #8b9bb0;
+  --exp-accent: #3d8bfd;
+  --exp-danger: #e35d6a;
+  --exp-ok: #3ecf8e;
+  font-family: "IBM Plex Sans", "Segoe UI", sans-serif;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  background: var(--exp-bg);
+  color: var(--exp-text);
+}
+
+.exp-root {
+  display: grid;
+  grid-template-columns: 280px 1fr 260px;
+  height: 100vh;
+}
+
+.exp-sidebar,
+.exp-rail,
+.exp-main {
+  border-right: 1px solid var(--exp-line);
+  background: var(--exp-panel);
+  min-height: 0;
+  overflow: auto;
+}
+
+.exp-rail {
+  border-right: 0;
+  border-left: 1px solid var(--exp-line);
+}
+
+.exp-side-head {
+  display: flex;
+  gap: 8px;
+  padding: 10px;
+  border-bottom: 1px solid var(--exp-line);
+}
+
+.exp-btn {
+  background: transparent;
+  color: var(--exp-text);
+  border: 1px solid var(--exp-line);
+  padding: 6px 10px;
+  cursor: pointer;
+}
+
+.exp-input {
+  flex: 1;
+  background: var(--exp-bg);
+  border: 1px solid var(--exp-line);
+  color: var(--exp-text);
+  padding: 6px 8px;
+}
+
+.exp-tree-row {
+  display: flex;
+  gap: 6px;
+  padding: 4px 10px;
+  cursor: pointer;
+  font-size: 13px;
+}
+
+.exp-tree-row[data-kind="file"] {
+  color: var(--exp-muted);
+}
+
+.exp-tabs {
+  display: flex;
+  gap: 4px;
+  padding: 8px;
+  border-bottom: 1px solid var(--exp-line);
+  overflow-x: auto;
+}
+
+.exp-tab {
+  border: 1px solid var(--exp-line);
+  padding: 4px 8px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.exp-tab[data-dirty="true"]::after {
+  content: " ●";
+  color: var(--exp-accent);
+}
+
+.exp-tab[data-pinned="true"] {
+  border-color: var(--exp-accent);
+}
+
+.exp-activity,
+.exp-notifications,
+.exp-history,
+.exp-editor-meta {
+  padding: 10px;
+  font-size: 12px;
+}
+
+.exp-item {
+  padding: 6px 0;
+  border-bottom: 1px solid var(--exp-line);
+}
+
+.exp-item[data-state="failed"] {
+  color: var(--exp-danger);
+}
+
+.exp-item[data-state="completed"] {
+  color: var(--exp-ok);
+}
+
+#exp-switcher-dlg {
+  background: var(--exp-panel);
+  color: var(--exp-text);
+  border: 1px solid var(--exp-line);
+  min-width: 360px;
+}

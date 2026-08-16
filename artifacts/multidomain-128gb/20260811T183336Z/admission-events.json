@@ -1,0 +1,236 @@
+[
+  {
+    "timestamp": "2026-08-11T18:53:02.973800+00:00",
+    "domain": "spark-generate",
+    "tenant": "spark-stress-003",
+    "http": 429,
+    "taxonomy": "ADMISSION_REJECTED",
+    "body": {
+      "code": "spark.request.rejected",
+      "message": "tenant_throttled",
+      "request_id": "01KZS2QFXSPPWWER9DRJ9B3HYF",
+      "retry_after_ms": null
+    },
+    "intensity": "HEAVY"
+  },
+  {
+    "timestamp": "2026-08-11T18:53:04.831991+00:00",
+    "domain": "spark-generate",
+    "tenant": "spark-stress-005",
+    "http": 429,
+    "taxonomy": "ADMISSION_REJECTED",
+    "body": {
+      "code": "spark.request.rejected",
+      "message": "tenant_throttled",
+      "request_id": "01KZS2QGZ73HZDT1KAFY43X8AF",
+      "retry_after_ms": null
+    },
+    "intensity": "HEAVY"
+  },
+  {
+    "timestamp": "2026-08-11T18:55:30.942055+00:00",
+    "domain": "spark-generate",
+    "tenant": "spark-stress-007",
+    "http": 429,
+    "taxonomy": "ADMISSION_REJECTED",
+    "body": {
+      "code": "spark.request.rejected",
+      "message": "tenant_throttled",
+      "request_id": "01KZS2W1T2FAF51TE9GFDPFE4S",
+      "retry_after_ms": null
+    },
+    "intensity": "HEAVY"
+  },
+  {
+    "timestamp": "2026-08-11T18:55:30.946214+00:00",
+    "domain": "spark-generate",
+    "tenant": "spark-stress-008",
+    "http": 429,
+    "taxonomy": "ADMISSION_REJECTED",
+    "body": {
+      "code": "spark.request.rejected",
+      "message": "tenant_throttled",
+      "request_id": "01KZS2W1T5C06BBC4RKJEKJJFJ",
+      "retry_after_ms": null
+    },
+    "intensity": "HEAVY"
+  },
+  {
+    "timestamp": "2026-08-11T18:55:30.949621+00:00",
+    "domain": "spark-generate",
+    "tenant": "spark-stress-003",
+    "http": 429,
+    "taxonomy": "ADMISSION_REJECTED",
+    "body": {
+      "code": "spark.request.rejected",
+      "message": "tenant_throttled",
+      "request_id": "01KZS2W1TNQD4JMNDX11HBNZVK",
+      "retry_after_ms": null
+    },
+    "intensity": "HEAVY"
+  },
+  {
+    "timestamp": "2026-08-11T18:55:30.950654+00:00",
+    "domain": "spark-generate",
+    "tenant": "spark-stress-007",
+    "http": 429,
+    "taxonomy": "ADMISSION_REJECTED",
+    "body": {
+      "code": "spark.request.rejected",
+      "message": "tenant_throttled",
+      "request_id": "01KZS2W1TS6T5H30SXQQ74JQHX",
+      "retry_after_ms": null
+    },
+    "intensity": "HEAVY"
+  },
+  {
+    "timestamp": "2026-08-11T18:55:30.952235+00:00",
+    "domain": "spark-generate",
+    "tenant": "spark-stress-005",
+    "http": 429,
+    "taxonomy": "ADMISSION_REJECTED",
+    "body": {
+      "code": "spark.request.rejected",
+      "message": "tenant_throttled",
+      "request_id": "01KZS2W1TRDBJYKH42MZHHYVKP",
+      "retry_after_ms": null
+    },
+    "intensity": "HEAVY"
+  },
+  {
+    "timestamp": "2026-08-11T18:55:30.953327+00:00",
+    "domain": "spark-generate",
+    "tenant": "spark-stress-004",
+    "http": 429,
+    "taxonomy": "ADMISSION_REJECTED",
+    "body": {
+      "code": "spark.request.rejected",
+      "message": "tenant_throttled",
+      "request_id": "01KZS2W1TQGDBZ0C20XSB6J45E",
+      "retry_after_ms": null
+    },
+    "intensity": "HEAVY"
+  },
+  {
+    "timestamp": "2026-08-11T18:55:30.954312+00:00",
+    "domain": "spark-generate",
+    "tenant": "spark-stress-001",
+    "http": 429,
+    "taxonomy": "ADMISSION_REJECTED",
+    "body": {
+      "code": "spark.request.rejected",
+      "message": "tenant_throttled",
+      "request_id": "01KZS2W1T5DGT2ZYWR31T9ZFZK",
+      "retry_after_ms": null
+    },
+    "intensity": "HEAVY"
+  },
+  {
+    "timestamp": "2026-08-11T18:55:30.956225+00:00",
+    "domain": "spark-generate",
+    "tenant": "spark-stress-006",
+    "http": 429,
+    "taxonomy": "ADMISSION_REJECTED",
+    "body": {
+      "code": "spark.request.rejected",
+      "message": "tenant_throttled",
+      "request_id": "01KZS2W1TRD9TVMJMRE0ZEMP7J",
+      "retry_after_ms": null
+    },
+    "intensity": "HEAVY"
+  },
+  {
+    "timestamp": "2026-08-11T18:55:30.957500+00:00",
+    "domain": "spark-generate",
+    "tenant": "spark-stress-002",
+    "http": 429,
+    "taxonomy": "ADMISSION_REJECTED",
+    "body": {
+      "code": "spark.request.rejected",
+      "message": "tenant_throttled",
+      "request_id": "01KZS2W1TGH4FXVMPVP38V0JH0",
+      "retry_after_ms": null
+    },
+    "intensity": "HEAVY"
+  },
+  {
+    "timestamp": "2026-08-11T18:55:30.960295+00:00",
+    "domain": "spark-generate",
+    "tenant": "spark-stress-008",
+    "http": 429,
+    "taxonomy": "ADMISSION_REJECTED",
+    "body": {
+      "code": "spark.request.rejected",
+      "message": "tenant_throttled",
+      "request_id": "01KZS2W1V2C8K8143DN5PH5YFZ",
+      "retry_after_ms": null
+    },
+    "intensity": "HEAVY"
+  },
+  {
+    "timestamp": "2026-08-11T18:55:31.136899+00:00",
+    "domain": "spark-embed",
+    "http": 429,
+    "body": {
+      "code": "spark.request.rejected",
+      "message": "tenant_throttled",
+      "request_id": "01KZS2W1W0HN4YRVNW1271GJFV",
+      "retry_after_ms": null
+    }
+  },
+  {
+    "timestamp": "2026-08-11T18:55:31.171415+00:00",
+    "domain": "spark-rerank",
+    "http": 429,
+    "body": {
+      "code": "spark.request.rejected",
+      "message": "tenant_throttled",
+      "request_id": "01KZS2W1W3GKAGA54R2Z1RE265",
+      "retry_after_ms": null
+    }
+  },
+  {
+    "timestamp": "2026-08-11T18:55:31.195620+00:00",
+    "domain": "spark-embed",
+    "http": 429,
+    "body": {
+      "code": "spark.request.rejected",
+      "message": "tenant_throttled",
+      "request_id": "01KZS2W1VTEW6TVMT90KT600VA",
+      "retry_after_ms": null
+    }
+  },
+  {
+    "timestamp": "2026-08-11T18:55:31.230415+00:00",
+    "domain": "spark-embed",
+    "http": 429,
+    "body": {
+      "code": "spark.request.rejected",
+      "message": "tenant_throttled",
+      "request_id": "01KZS2W1VPS1AW1H45WH6CE3C3",
+      "retry_after_ms": null
+    }
+  },
+  {
+    "timestamp": "2026-08-11T18:55:31.230626+00:00",
+    "domain": "spark-rerank",
+    "http": 429,
+    "body": {
+      "code": "spark.request.rejected",
+      "message": "tenant_throttled",
+      "request_id": "01KZS2W1W3PTW27779Z9RFPT45",
+      "retry_after_ms": null
+    }
+  },
+  {
+    "timestamp": "2026-08-11T18:55:31.293207+00:00",
+    "domain": "spark-embed",
+    "http": 429,
+    "body": {
+      "code": "spark.request.rejected",
+      "message": "tenant_throttled",
+      "request_id": "01KZS2W1W1YJR4RX32R7CH9GS6",
+      "retry_after_ms": null
+    }
+  }
+]

@@ -131,6 +131,10 @@ await check("invalid product / missing tenant → 422", async () => {
 });
 
 server.close();
+// Close the singleton before removing its directory. POSIX unlinks an open file happily,
+// so this was invisible on Linux; Windows refuses with EBUSY and the smoke died on teardown
+// after every assertion had already passed.
+getDb().close();
 rmSync(dir, { recursive: true, force: true });
 if (failures > 0) {
     console.error(`\ninternal-read.smoke: ${failures} FAILED`);

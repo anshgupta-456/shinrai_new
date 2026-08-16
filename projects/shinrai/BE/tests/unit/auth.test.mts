@@ -15,16 +15,33 @@
  *      /alg-confusion/missing-sub/missing-secret/weak-secret) → 401/400, never proceeds.
  *   bilingual: the ns tenant carries through regardless of payload language.
  *
- * Hermetic / deterministic: no real network/db/fs/subprocess. JWTs are minted in-test
- * with jsonwebtoken (the same primitive the source uses) against a synthetic secret;
- * Express req/res are lightweight fakes. process.env.SUPABASE_JWT_SECRET is saved and
- * restored per test so order can never leak. No reliance on wall-clock Date for assertions
- * (expiry is forged by minting an already-expired token, not by sleeping).
+ * Hermetic / deterministic: no real network/subprocess. JWTs are minted in-test with
+ * jsonwebtoken (the same primitive the source uses) against a synthetic secret; Express
+ * req/res are lightweight fakes. process.env.SUPABASE_JWT_SECRET is saved and restored per
+ * test so order can never leak. No reliance on wall-clock Date for assertions (expiry is
+ * forged by minting an already-expired token, not by sleeping).
+ *
+ * `requireAuth` DOES read the principal store, and that is deliberate: `auth_version` is
+ * re-checked against the row on every request, which is what lets a password rotation
+ * revoke every outstanding token without a deny-list. So this file points
+ * `SHINRAI_DB_PATH` at an empty temp database rather than claiming a purity it no longer
+ * has — and an empty store is exactly the right fixture here, because these tests are
+ * about claim plumbing for subjects that name no principal. The revocation behaviour
+ * itself is covered where the principals live, in
+ * `routes_auth_product_validation.test.mts`.
  */
 
-import { test, beforeEach, afterEach } from "node:test";
+import { test, beforeEach, afterEach, after } from "node:test";
 import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import jwt from "jsonwebtoken";
+
+const authTestDbDir = mkdtempSync(join(tmpdir(), "shinrai-mw-auth-"));
+process.env.SHINRAI_DB_PATH = join(authTestDbDir, "auth.db");
+delete process.env.SHINRAI_SEED_DEMO_USER;
+delete process.env.SHINRAI_OPERATOR_BOOTSTRAP_EMAIL;
 
 import {
     tenantOf,
@@ -908,4 +925,16 @@ test("GAP requireAuth: secret read is LAZY — minting then deleting the secret 
     requireAuth(req, asRes(res), next);
     assert.equal(next.calls, 0);
     assert.equal(res.statusCode, 401);
+});
+
+// The middleware opens the principal store to check `auth_version`; release it before the
+// temp directory goes, or Windows refuses the unlink with EBUSY on an open SQLite handle.
+after(async () => {
+    const { getDb } = await import("../../src/db/shinraiDb.ts");
+    try {
+        getDb().close();
+    } catch {
+        /* never opened */
+    }
+    rmSync(authTestDbDir, { recursive: true, force: true });
 });

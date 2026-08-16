@@ -21,11 +21,13 @@ from sil.dto.request import (
     IngressEnvelope,
     ModeFlags,
 )
+from sil.dto.run import RunState
 from sil.dto.session import SessionContext
 from sil.errors import ValidationError
 from sil.intent.classifier import classify
 from sil.intent.sanitize import assert_no_digest_fields, decision_to_public_dict
 from sil.intent.taxonomy import FORBIDDEN_DIGEST_KEYS
+from sil.ports.runstore import RunStorePort
 from sil.ports.spark import SparkClassifyPort
 
 
@@ -99,6 +101,44 @@ def handle_classify(
             "ok": False,
             "error": {"code": exc.code, "message": exc.message, "field": exc.field},
         }
+
+
+def require_run_ns() -> bool:
+    """When set, run lookups must carry tenant_id + product (fail-closed)."""
+    raw = (os.environ.get("SIL_REQUIRE_RUN_NS", "") or "").strip().lower()
+    return raw not in {"", "0", "false", "no", "off"}
+
+
+def resolve_run_for_ns(
+    store: RunStorePort,
+    run_id: str,
+    *,
+    tenant_id: str | None,
+    product: str | None,
+) -> RunState:
+    """Fetch a run, enforcing tenant×product when the caller supplies it.
+
+    The service token authenticates Core, not a tenant — so it alone must not
+    scope a run. A namespace mismatch is reported as not-found rather than
+    forbidden, so run existence does not leak across the Edu⟂Corp wall.
+
+    Namespace is optional by default because Core is the only caller today and
+    does its own claim binding; ``SIL_REQUIRE_RUN_NS=1`` makes it mandatory once
+    Core sends the headers.
+    """
+    ns_supplied = bool((tenant_id or "").strip() and (product or "").strip())
+    if not ns_supplied and require_run_ns():
+        raise ValidationError(
+            "sil.auth.unbound_run_ns",
+            "tenant_id and product are required for run lookup",
+            field="session",
+        )
+    state = store.get(run_id)
+    if state is None:
+        raise ValidationError("sil.run.not_found", "run not found", field="run_id")
+    if ns_supplied and (state.tenant_id != tenant_id or state.product != product):
+        raise ValidationError("sil.run.not_found", "run not found", field="run_id")
+    return state
 
 
 def _reject_nested_digests(obj: object) -> None:

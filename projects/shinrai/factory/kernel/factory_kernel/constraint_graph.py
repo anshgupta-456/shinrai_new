@@ -8,7 +8,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Any
 
-from factory_kernel.merge import parse_ocr_dimensions
+from factory_kernel.merge import harvest_sheet_thickness, parse_ocr_dimensions
 from factory_kernel.hole_pattern import parse_hole_pattern
 
 
@@ -290,6 +290,22 @@ def build_constraint_graph(
             unresolved.append("plate_dims_missing")
             confidence = 0.38
 
+    elif family in ("disk", "flange"):
+        profile = [d.value for d in dims if d.kind == "diameter" and d.value > 50]
+        if not profile:
+            profile = sorted({d.value for d in dims if d.kind == "diameter"}, reverse=True)[:1]
+        if profile:
+            confidence = 0.8
+            if any(d.kind == "thickness" for d in dims) or harvest_sheet_thickness(ocr_text or "") is not None:
+                confidence += 0.06
+            if expected_holes >= 2 and (hole_dias or hole_pattern.diameter):
+                confidence = min(1.0, confidence + 0.1)
+            if hole_pattern.pcd or len(profile) >= 2:
+                confidence = min(1.0, confidence + 0.04)
+        else:
+            unresolved.append("disk_diameter_missing")
+            confidence = 0.4
+
     elif family == "multi_part_sheet":
         unresolved.append("multi_part_selection_required")
         confidence = 0.25
@@ -308,14 +324,14 @@ def build_constraint_graph(
         confidence = max(0.2, confidence - 0.15)
 
     edges = _build_edges(nodes, ocr_text, expected_holes, linears)
-    if hole_pattern.count:
+    if hole_pattern.count and not hole_pattern.pcd and not hole_pattern.coordinates:
         if hole_pattern.cols > 1 and hole_pattern.pitch_x is None:
             unresolved.append("hole_pitch_x_missing")
         if hole_pattern.rows > 1 and hole_pattern.pitch_y is None:
             unresolved.append("hole_pitch_y_missing")
-        if hole_pattern.offset_x is None and not hole_pattern.centered_x and not hole_pattern.coordinates:
+        if hole_pattern.offset_x is None and not hole_pattern.centered_x:
             unresolved.append("hole_offset_x_missing")
-        if hole_pattern.offset_y is None and not hole_pattern.centered_y and not hole_pattern.coordinates:
+        if hole_pattern.offset_y is None and not hole_pattern.centered_y:
             unresolved.append("hole_offset_y_missing")
 
     return ConstraintGraph(

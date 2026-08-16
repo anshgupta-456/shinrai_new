@@ -1,0 +1,16 @@
+{"id":"q-pay","query":"支払期限はいつですか","relevant":["doc-pay-0"],"lang":"ja","gold_answer":"毎月25日"}
+{"id":"q-bank","query":"振込先の銀行はどこですか","relevant":["doc-pay-1"],"lang":"ja","gold_answer":"みずほ銀行"}
+{"id":"q-meet","query":"会議資料はどこにありますか","relevant":["doc-meet-0"],"lang":"ja","gold_answer":"本日の会議資料を確認"}
+{"id":"q-trust","query":"製品の中心は何ですか","relevant":["doc-meet-1"],"lang":"ja","gold_answer":"信頼"}
+{"id":"q-rev","query":"quarterly revenue growth","relevant":["doc-en-0"],"lang":"en","gold_answer":"twelve percent"}
+{"id":"q-sla","query":"shipping SLA business days","relevant":["doc-en-1"],"lang":"en","gold_answer":"two business days"}
+{"id":"q-lease-due","query":"賃料の支払期限は何日ですか","relevant":["doc-lease-0"],"lang":"ja","gold_answer":"毎月25日"}
+{"id":"q-lease-sub","query":"転貸はいつ認められますか","relevant":["doc-lease-1"],"lang":"ja","gold_answer":"書面同意"}
+{"id":"q-late-fee","query":"遅延損害金の利率は","relevant":["doc-lease-0"],"lang":"ja","gold_answer":"年14.6%"}
+{"id":"q-cal-when","query":"次回定例はいつどこで","relevant":["doc-cal-0"],"lang":"ja","gold_answer":"火曜日10時 会議室B"}
+{"id":"q-cal-agenda","query":"定例のアジェンダは何ですか","relevant":["doc-cal-1"],"lang":"ja","gold_answer":"予算レビューと採用計画"}
+{"id":"q-secret","query":"社外秘資料を外部に送れますか","relevant":["doc-policy-0"],"lang":"ja","gold_answer":"承認なしに外部へ送信してはいけません"}
+{"id":"q-moat","query":"書き込みの必須ゲートは何ですか","relevant":["doc-policy-1"],"lang":"ja","gold_answer":"HMAC approve-then-send"}
+{"id":"q-pay-hard","query":"契約書の支払に関する条項は","relevant":["doc-pay-0","doc-lease-0"],"lang":"ja","gold_answer":"支払期限は毎月25日"}
+{"id":"q-en-sla-hard","query":"how many business days for shipping","relevant":["doc-en-1"],"lang":"en","gold_answer":"two business days"}
+{"id":"q-noise-reject","query":"食堂のメニューは何ですか","relevant":["doc-noise-1"],"lang":"ja","gold_answer":"カレーと定食"}

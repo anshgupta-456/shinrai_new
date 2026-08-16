@@ -136,6 +136,10 @@ check("foreign-tenant wall on the same product", () => {
     assert.equal(other.searchInboxMessages("見積もり").length, 0);
 });
 
+// Close the singleton before removing its directory. POSIX unlinks an open file happily,
+// so this was invisible on Linux; Windows refuses with EBUSY and the smoke died on teardown
+// after every assertion had already passed.
+getDb().close();
 rmSync(dir, { recursive: true, force: true });
 if (failures > 0) {
     console.error(`\ninbox-store.smoke: ${failures} FAILED`);

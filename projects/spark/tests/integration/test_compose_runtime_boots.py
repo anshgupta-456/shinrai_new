@@ -95,10 +95,11 @@ async def test_the_deployment_is_live_but_not_ready_with_an_empty_registry(
 async def test_a_request_against_an_empty_registry_is_refused_honestly(
     deployed: Any,
 ) -> None:
-    """503 and ``no_route`` — not 429, and not a priced reservation against a guess.
+    """404 unknown alias — not 429, and not a priced reservation against a guess.
 
-    429 would tell the desktop it asked too often, which invites a faster retry against
-    a runtime whose problem the caller cannot fix.
+    B2 request-path residency fails closed before admission when the alias is unbound /
+    unknown. 429 would tell the desktop it asked too often, which invites a faster retry
+    against a runtime whose problem the caller cannot fix.
     """
     transport = ASGITransport(app=deployed.app)
     async with AsyncClient(transport=transport, base_url="http://spark") as client:
@@ -113,8 +114,10 @@ async def test_a_request_against_an_empty_registry_is_refused_honestly(
             },
         )
 
-    assert response.status_code == NOT_READY
-    assert response.json()["message"] == "no_route"
+    assert response.status_code == 404
+    body = response.json()
+    assert body["code"] == "MODEL_RESIDENCY_UNAVAILABLE"
+    assert "unknown" in body["message"]
     assert "X-Request-Id" in response.headers
 
 

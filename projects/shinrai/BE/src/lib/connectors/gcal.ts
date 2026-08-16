@@ -8,7 +8,7 @@
  */
 import { getGoogleAccessToken } from "../google/client.ts";
 import { listEvents } from "../google/calendar.ts";
-import { openNs } from "../nsDb.ts";
+import { openCredentialStore } from "../localFirst/index.ts";
 import {
     disconnectedStatus,
     type Connector,
@@ -35,7 +35,7 @@ export const gcalConnector: Connector = {
 
     async status(ctx: ConnectorContext): Promise<ConnectorStatus> {
         // Calendar rides the SAME Google grant as Gmail (one OAuth account row).
-        const account = openNs(ctx.tenant, ctx.product).getGoogleAccount();
+        const account = openCredentialStore(ctx.tenant, ctx.product).getGoogleAccount();
         if (!account) return disconnectedStatus(ID, NAME, [...CAPS]);
         return {
             id: ID,
@@ -49,7 +49,7 @@ export const gcalConnector: Connector = {
     },
 
     async signals(ctx: ConnectorContext): Promise<NormalizedSignal[]> {
-        const account = openNs(ctx.tenant, ctx.product).getGoogleAccount();
+        const account = openCredentialStore(ctx.tenant, ctx.product).getGoogleAccount();
         if (!account) return [];
         const tok = await getGoogleAccessToken(ctx.tenant, ctx.product);
         const { from, to } = todayWindow(new Date());

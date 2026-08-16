@@ -1008,6 +1008,51 @@ class APIServerAdapter(BasePlatformAdapter):
                 logger.debug("SessionDB unavailable for API server: %s", e)
         return self._session_db
 
+    @staticmethod
+    def _sessiondb_ephemeral_enabled() -> bool:
+        """SHINRAI P3: local-first homes may wipe state.db between turns."""
+        v = (os.environ.get("SHINRAI_SESSIONDB_EPHEMERAL") or "").strip().lower()
+        return v in ("1", "true", "yes", "on")
+
+    def _purge_after_stateless_run(self, session_id: Optional[str]) -> None:
+        """After a conversation_history-supplied /v1/runs turn, drop SessionDB residue.
+
+        Write-suppress (attach_session_db=False) already prevents create/append.
+        This best-effort purge covers any pre-existing row for the same session_id
+        and, when ``SHINRAI_SESSIONDB_EPHEMERAL=1``, unlinks ``state.db`` (+ WAL)
+        once no other runs are active — the P3 prove that multi-turn recall does
+        not depend on the server's SessionDB.
+        """
+        if session_id and self._session_db is not None:
+            try:
+                self._session_db.delete_session(str(session_id))
+            except Exception as exc:
+                logger.debug("stateless SessionDB session purge failed: %s", exc)
+
+        if not self._sessiondb_ephemeral_enabled():
+            return
+        if self._active_run_agents or self._active_run_tasks:
+            return
+
+        try:
+            from hermes_constants import get_hermes_home
+
+            path = get_hermes_home() / "state.db"
+            if self._session_db is not None:
+                try:
+                    self._session_db.close()
+                except Exception:
+                    pass
+                self._session_db = None
+            for candidate in (path, Path(f"{path}-wal"), Path(f"{path}-shm")):
+                try:
+                    if candidate.is_file():
+                        candidate.unlink()
+                except OSError as exc:
+                    logger.debug("ephemeral state.db unlink failed (%s): %s", candidate, exc)
+        except Exception as exc:
+            logger.debug("ephemeral SessionDB wipe failed: %s", exc)
+
     # ------------------------------------------------------------------
     # Agent creation helper
     # ------------------------------------------------------------------
@@ -1021,6 +1066,7 @@ class APIServerAdapter(BasePlatformAdapter):
         tool_start_callback=None,
         tool_complete_callback=None,
         gateway_session_key: Optional[str] = None,
+        attach_session_db: bool = True,
     ) -> Any:
         """
         Create an AIAgent instance using the gateway's runtime config.
@@ -1036,6 +1082,11 @@ class APIServerAdapter(BasePlatformAdapter):
         key is meant to persist across transcripts so long-term memory
         providers (e.g. Honcho) can scope their per-chat state correctly
         — matching the semantics of the native gateway's ``session_key``.
+
+        ``attach_session_db`` — SHINRAI local-first / P3: when the caller
+        supplies explicit ``conversation_history`` on ``POST /v1/runs``,
+        Core owns the transcript SoR (catalog.db). Pass False so this turn
+        neither hydrates from nor writes to SessionDB ``state.db``.
         """
         from run_agent import AIAgent
         from gateway.run import _resolve_runtime_agent_kwargs, _resolve_gateway_model, _load_gateway_config, GatewayRunner
@@ -1068,7 +1119,7 @@ class APIServerAdapter(BasePlatformAdapter):
             tool_progress_callback=tool_progress_callback,
             tool_start_callback=tool_start_callback,
             tool_complete_callback=tool_complete_callback,
-            session_db=self._ensure_session_db(),
+            session_db=self._ensure_session_db() if attach_session_db else None,
             fallback_model=fallback_model,
             reasoning_config=reasoning_config,
             gateway_session_key=gateway_session_key,
@@ -3624,10 +3675,10 @@ class APIServerAdapter(BasePlatformAdapter):
                     "error": kwargs.get("is_error", False),
                 })
                 # SHINRAI (VENDORED ADDITION — see VENDOR.md): when an
-                # allowlisted mint-only write tool returns an approval draft,
-                # push ONE additive `tool.result` frame carrying it to the
-                # Core BE (which persists the token byte-intact and surfaces
-                # the approval card). `tool.completed` above is untouched.
+                # allowlisted mint-only write tool returns an approval draft
+                # OR an unsigned ActionIntent (B6), push ONE additive
+                # `tool.result` frame to Core. Core either persists the
+                # token byte-intact or signs the intent locally.
                 # Parse failures are tolerated silently — a malformed result
                 # simply produces no draft frame (fail-closed).
                 if tool_name in _SHINRAI_MINT_TOOL_NAMES:
@@ -3640,17 +3691,23 @@ class APIServerAdapter(BasePlatformAdapter):
                             parsed = json.loads(result)
                         except ValueError:
                             parsed = None
-                        if (
-                            isinstance(parsed, dict)
-                            and parsed.get("__shinrai_approval_draft__") is True
-                        ):
-                            _push({
-                                "event": "tool.result",
-                                "run_id": run_id,
-                                "timestamp": ts,
-                                "tool": tool_name,
-                                "approval_draft": parsed,
-                            })
+                        if isinstance(parsed, dict):
+                            if parsed.get("__shinrai_approval_draft__") is True:
+                                _push({
+                                    "event": "tool.result",
+                                    "run_id": run_id,
+                                    "timestamp": ts,
+                                    "tool": tool_name,
+                                    "approval_draft": parsed,
+                                })
+                            elif parsed.get("__shinrai_action_intent__") is True:
+                                _push({
+                                    "event": "tool.result",
+                                    "run_id": run_id,
+                                    "timestamp": ts,
+                                    "tool": tool_name,
+                                    "action_intent": parsed,
+                                })
                 # SHINRAI (VENDORED ADDITION — P9·2 mesh): the agent_handover
                 # tool's marker result rides the same additive seam. The Core
                 # BE validates the page enum + bounds and mirrors the note
@@ -3720,9 +3777,14 @@ class APIServerAdapter(BasePlatformAdapter):
 
         # Accept explicit conversation_history from the request body.
         # Precedence: explicit conversation_history > previous_response_id.
+        # SHINRAI: an explicit empty list MUST suppress SessionDB hydrate
+        # (local-first Core sends [] on turn 1 so stale SessionDB cannot win).
         conversation_history: List[Dict[str, str]] = []
-        raw_history = body.get("conversation_history")
-        if raw_history:
+        history_provided = "conversation_history" in body
+        raw_history = body.get("conversation_history") if history_provided else None
+        if history_provided:
+            if raw_history is None:
+                raw_history = []
             if not isinstance(raw_history, list):
                 return web.json_response(
                     _openai_error("'conversation_history' must be an array of message objects"),
@@ -3739,7 +3801,7 @@ class APIServerAdapter(BasePlatformAdapter):
                 logger.debug("Both conversation_history and previous_response_id provided; using conversation_history")
 
         stored_session_id = None
-        if not conversation_history and previous_response_id:
+        if not conversation_history and not history_provided and previous_response_id:
             stored = self._response_store.get(previous_response_id)
             if stored:
                 conversation_history = list(stored.get("conversation_history", []))
@@ -3750,7 +3812,7 @@ class APIServerAdapter(BasePlatformAdapter):
         # When input is a multi-message array, extract all but the last
         # message as conversation history (the last becomes user_message).
         # Only fires when no explicit history was provided.
-        if not conversation_history and isinstance(raw_input, list) and len(raw_input) > 1:
+        if not conversation_history and not history_provided and isinstance(raw_input, list) and len(raw_input) > 1:
             for msg in raw_input[:-1]:
                 if isinstance(msg, dict) and msg.get("role") and msg.get("content"):
                     content = msg["content"]
@@ -3771,7 +3833,9 @@ class APIServerAdapter(BasePlatformAdapter):
         # never did — every turn ran with history=0 and the model forgot the
         # conversation. Hydrate the persisted transcript exactly like the chat
         # path; explicit conversation_history / previous_response_id still win.
-        if not conversation_history and body.get("session_id"):
+        # Explicit empty conversation_history (local-first turn 1) also wins —
+        # do not fall through to SessionDB when the key was present.
+        if not conversation_history and not history_provided and body.get("session_id"):
             try:
                 db = self._ensure_session_db()
                 if db is not None and db.get_session(session_id):
@@ -3828,6 +3892,9 @@ class APIServerAdapter(BasePlatformAdapter):
                     stream_delta_callback=_text_cb,
                     tool_progress_callback=event_cb,
                     gateway_session_key=gateway_session_key,
+                    # SHINRAI local-first / P3: explicit history ⇒ Core owns SoR;
+                    # do not write (or create) SessionDB rows for this turn.
+                    attach_session_db=not history_provided,
                 )
                 self._active_run_agents[run_id] = agent
 
@@ -4041,6 +4108,17 @@ class APIServerAdapter(BasePlatformAdapter):
                 self._active_run_agents.pop(run_id, None)
                 self._active_run_tasks.pop(run_id, None)
                 self._run_approval_sessions.pop(run_id, None)
+                # SHINRAI P3 / VENDOR #11h: explicit history ⇒ Core owns SoR;
+                # purge SessionDB residue (and optionally unlink state.db).
+                if history_provided:
+                    try:
+                        self._purge_after_stateless_run(session_id)
+                    except Exception:
+                        logger.debug(
+                            "stateless SessionDB purge after run %s failed",
+                            run_id,
+                            exc_info=True,
+                        )
 
         task = asyncio.create_task(_run_and_close())
         self._active_run_tasks[run_id] = task

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { useApp } from "@/lib/app-context";
 import { FontSizeControl } from "@/components/shell/FontSizeControl";
@@ -9,41 +9,81 @@ import { languageName } from "@/lib/localeNames";
 import { productPath } from "@/lib/product-routes";
 import { PRODUCT_LOGO, type Product } from "@/lib/i18n";
 
-type AuthMode = "signin" | "signup";
-
 const DEV_TENANT_BY_PRODUCT: Record<Product, string> = {
     corporate: "tenant-corp-0001",
     education: "tenant-edu-0001",
     factory: "tenant-factory-0001",
 };
 
+/**
+ * The products a password session can be minted for.
+ *
+ * Factory is absent because `POST /auth/login` refuses it with `invalid_product` — it is a
+ * standalone plane reached from an existing Core session via `/auth/factory/session`, not a
+ * third membership you sign into. Offering it here produced a 400 on click, which is the
+ * worst of both: the affordance implies it works and the error says otherwise.
+ */
+/**
+ * The products `POST /auth/login` mints a session for — all three.
+ *
+ * Factory included: its in-app cockpit authorises on `X-Shinrai-Product: factory`, so it
+ * needs a token carrying `prd: "factory"` exactly as the other two do. Nothing here is a
+ * special case, which is the point — Factory lands in its cockpit as directly as Corporate
+ * and Education land in theirs.
+ *
+ * The standalone Open Design workspace is a different destination reached at `/factory`
+ * (the launcher), and is unaffected by this list.
+ */
+const LOGIN_PRODUCTS: readonly Product[] = ["corporate", "education", "factory"];
+
+/**
+ * Whether to offer the dev tenant lane at all.
+ *
+ * Mirrors the server-side `SHINRAI_ALLOW_DEV_LOGIN` that actually gates `/api/dev-login`;
+ * this public flag is only the UI's view of it, so both must be set for the panel to work.
+ *
+ * It used to be `=== "1" || isLocalhost`, on the reasoning that a local FE has no backend
+ * so password login cannot work anyway. That stopped being true the moment the Core BE ran
+ * locally: the panel appeared, expanded itself, and every submission returned 403 from a
+ * route the deployment had deliberately switched off. A control that is visible only when
+ * it cannot work is worse than one that is absent — it reads as broken product rather than
+ * disabled feature.
+ *
+ * Deliberately NOT localhost-derived: "am I on a laptop" is not the same question as "has
+ * this deployment opened a no-password lane", and only the second one should reveal it.
+ */
+const DEV_LOGIN_ENABLED = process.env.NEXT_PUBLIC_SHINRAI_DEV_LOGIN === "1";
+
+/** Turn a failed auth response into something a person can read. */
+async function authErrorMessage(res: Response): Promise<string> {
+    try {
+        const body = (await res.json()) as { error?: string; message?: string };
+        return body.message || body.error || `auth failed (${res.status})`;
+    } catch {
+        return `auth failed (${res.status})`;
+    }
+}
+
 export default function LoginPage() {
     const { setSession, messages, locale, setLocale, product: preferredProduct } = useApp();
     const router = useRouter();
 
-    const [mode, setMode] = useState<AuthMode>("signin");
     const [email, setEmail] = useState("");
     const [password, setPassword] = useState("");
-    const [product, setProduct] = useState<Product>(preferredProduct);
+    // Never seed the form with a product login refuses. A returning visitor whose stored
+    // preference is `factory` would otherwise submit it — no pill looks selected, and the
+    // request comes back `invalid_product` for a choice they did not knowingly make.
+    const [product, setProduct] = useState<Product>(
+        LOGIN_PRODUCTS.includes(preferredProduct) ? preferredProduct : "corporate",
+    );
     const [error, setError] = useState<string | null>(null);
     const [busy, setBusy] = useState(false);
 
-    // Dev tenant form (ops escape hatch, kept for continuity with SHINRAI_ALLOW_DEV_LOGIN).
+    // Dev tenant form (ops escape hatch). Shown ONLY when the deployment says the lane is
+    // open — see DEV_LOGIN_ENABLED.
     const [showDev, setShowDev] = useState(false);
     const [devTenantId, setDevTenantId] = useState(DEV_TENANT_BY_PRODUCT[preferredProduct]);
     const [devProduct, setDevProduct] = useState<Product>(preferredProduct);
-    const signupDisabled = process.env.NEXT_PUBLIC_SHINRAI_DISABLE_SIGNUP === "1";
-
-    // Local preview aid: on localhost, always surface + expand the no-backend dev
-    // login (the backend at :3001 isn't running, so email/password can't work).
-    const [isLocalhost, setIsLocalhost] = useState(false);
-    useEffect(() => {
-        const h = window.location.hostname;
-        if (h === "localhost" || h === "127.0.0.1") {
-            setIsLocalhost(true);
-            setShowDev(true);
-        }
-    }, []);
 
     const selectProduct = (next: Product) => {
         setProduct(next);
@@ -55,7 +95,7 @@ export default function LoginPage() {
         if (process.env.NEXT_PUBLIC_SHINRAI_API_BASE) return process.env.NEXT_PUBLIC_SHINRAI_API_BASE;
         if (typeof window !== "undefined") {
             const h = window.location.hostname;
-            if (h === "localhost" || h === "127.0.0.1") return "http://127.0.0.1:3051";
+            if (h === "localhost" || h === "127.0.0.1") return "http://127.0.0.1:3001";
         }
         return "https://shinrai-api.shristyverse.com";
     })();
@@ -65,15 +105,17 @@ export default function LoginPage() {
         setBusy(true);
         setError(null);
         try {
-            const endpoint = mode === "signin" ? "/auth/login" : "/auth/signup";
-            const res = await fetch(`${authBase}${endpoint}`, {
+            const res = await fetch(`${authBase}/auth/login`, {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify({ email: email.trim(), password, product }),
             });
             if (!res.ok) {
-                const text = await res.text();
-                throw new Error(text || "auth failed");
+                // The BE answers failures as `{ error, message? }`. Rendering the raw body
+                // put literal JSON in front of the user — `{"error":"invalid_credentials"}`
+                // on a mistyped password. Read the field; fall back to the status only when
+                // the body is not the shape we expect.
+                throw new Error(await authErrorMessage(res));
             }
             const data = (await res.json()) as { token: string; tenantId: string; product: Product; displayName?: string };
             setSession({
@@ -180,31 +222,12 @@ export default function LoginPage() {
                     </div>
                 </div>
 
-                {/* Mode tabs */}
-                {!signupDisabled && (
-                <div className="login-mode-tabs mb-5 flex rounded-xl p-1">
-                    <button
-                        type="button"
-                        onClick={() => setMode("signin")}
-                        className={`login-mode-tab flex-1 rounded-lg py-1.5 text-sm font-medium transition ${
-                            mode === "signin" ? "login-mode-tab-active" : ""
-                        }`}
-                        aria-pressed={mode === "signin"}
-                    >
-                        {messages.signIn}
-                    </button>
-                    <button
-                        type="button"
-                        onClick={() => setMode("signup")}
-                        className={`login-mode-tab flex-1 rounded-lg py-1.5 text-sm font-medium transition ${
-                            mode === "signup" ? "login-mode-tab-active" : ""
-                        }`}
-                        aria-pressed={mode === "signup"}
-                    >
-                        {messages.signUp}
-                    </button>
-                </div>
-                )}
+                {/* No mode tabs: public signup is retired.
+                    `POST /auth/signup` is a fixed 410 on every path — accounts are
+                    provisioned by the operator bootstrap, not self-serve — so a Sign-up tab
+                    could only ever lead to an error. It used to be hidden behind
+                    NEXT_PUBLIC_SHINRAI_DISABLE_SIGNUP, which left an env var describing a
+                    choice that no longer exists and shipped a dead button by default. */}
 
                 <form onSubmit={submit} className="space-y-4">
                     <label className="login-label block text-sm">
@@ -229,7 +252,7 @@ export default function LoginPage() {
                             onChange={(e) => setPassword(e.target.value)}
                             placeholder="••••••••"
                             required
-                            autoComplete={mode === "signin" ? "current-password" : "new-password"}
+                            autoComplete="current-password"
                         />
                     </label>
 
@@ -237,9 +260,9 @@ export default function LoginPage() {
                     <div>
                         <div className="mb-1.5 text-sm font-medium text-[var(--fg)]">{messages.product}</div>
                         <div className="flex gap-2">
-                            <ProductPill p="corporate" label={messages.corporate} />
-                            <ProductPill p="education" label={messages.education} />
-                            <ProductPill p="factory" label={messages.factory} />
+                            {LOGIN_PRODUCTS.map((p) => (
+                                <ProductPill key={p} p={p} label={messages[p]} />
+                            ))}
                         </div>
                     </div>
 
@@ -255,15 +278,13 @@ export default function LoginPage() {
                                 <span className="shinrai-spinner" aria-hidden="true" />
                                 {messages.continue}
                             </span>
-                        ) : mode === "signin" ? (
-                            messages.signIn
                         ) : (
-                            messages.signUp
+                            messages.signIn
                         )}
                     </button>
                 </form>
 
-                {(process.env.NEXT_PUBLIC_SHINRAI_DEV_LOGIN === "1" || isLocalhost) && (
+                {DEV_LOGIN_ENABLED && (
                 <div className="mt-4 border-t border-[color-mix(in_srgb,var(--color-ink)_8%,transparent)] pt-3">
                     <button
                         type="button"

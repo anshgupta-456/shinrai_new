@@ -7,7 +7,10 @@
 #   source <(bash ops/ws-sil-ga-env.sh)      # export into current shell
 #
 # Core still opts into SIL via SIL_ORCHESTRATOR=1 + SIL_BASE_URL (P5-C7 matrix).
-# agent.tool_loop_v1 remains Hermes until Phase 6 mint parity — do not flip here.
+# Phase 6 exit: when SIL_ORCHESTRATOR=1, agent.tool_loop_v1 → SIL (matrix row "sil").
+# Era B cutover: also set SIL_SPARK_BASE_URL/:8900 via ops/h200-spark-product-cutover-env.sh
+# (M6). Do not flip SIL_ORCHESTRATOR=1 until :8700 is warm — prove:
+#   npx tsx ops/laptop-sil-m6-prove.ts
 set -euo pipefail
 
 STORE_DEFAULT="${SIL_DESKTOP_STORE:-$HOME/.shinrai/sil/runs.db}"
@@ -17,7 +20,7 @@ for arg in "$@"; do
   case "$arg" in
     --apply) APPLY=1 ;;
     -h|--help)
-      sed -n '2,12p' "$0"
+      sed -n '2,16p' "$0"
       exit 0
       ;;
   esac
@@ -35,12 +38,22 @@ SIL_DURABLE_PAYLOAD_MODE=metadata
 SIL_RUN_RETENTION_DAYS=30
 SIL_BIND_HOST=127.0.0.1
 SIL_BIND_PORT=8700
-# Core strangler (P5-C7) — enable when SIL sidecar is live:
+# Fail-closed run lookups: GET /runs/{id}, /events and /cancel must carry
+# X-SIL-Tenant-Id + X-SIL-Product. Core sends them (BE silClient.ts); the
+# service token authenticates Core, not a tenant, so it must not scope a run.
+SIL_REQUIRE_RUN_NS=1
+# Ingress rate limit (design §24) — above Spark admission, which protects the
+# GPU rather than SIL's own threads / RunStore / run slots.
+SIL_RATE_LIMIT=1
+# Spark native (Era B / M6) — mirror cutover token; NOT Genius OpenAI :8910
+# SIL_SPARK_BASE_URL=http://127.0.0.1:8900
+# SIL_SPARK_TOKEN=<same as SHINRAI_SPARK_TOKEN from spark-cutover.env>
+# Core strangler (P5-C7 / P6) — enable when SIL sidecar is live:
 # SIL_ORCHESTRATOR=1
 # SIL_BASE_URL=http://127.0.0.1:8700
 # SIL_INTEL_TOKEN=<from /tmp/sil_intel_token.txt or secrets>
-# Optional live C3:
-# SIL_PRODUCT_OCR_URL=http://127.0.0.1:9011/v1/parse
+# Product OCR (P5-C4) — prefer cutover SIL_PRODUCT_OCR_URL; WS compose :9011:
+# SIL_PRODUCT_OCR_URL=http://127.0.0.1:9010/v1/parse
 EOF
 }
 

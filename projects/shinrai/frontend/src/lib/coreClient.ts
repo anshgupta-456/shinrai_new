@@ -14,8 +14,8 @@ function resolveApiBase(): string {
     if (typeof window !== "undefined") {
         const h = window.location.hostname;
         if (h === "localhost" || h === "127.0.0.1") {
-            // Match next.config `CORE_API_PROXY_TARGET` default (local BE).
-            return "http://127.0.0.1:3051";
+            // Match next.config `CORE_API_PROXY_TARGET` default (product plane :3001).
+            return "http://127.0.0.1:3001";
         }
     }
     return "https://shinrai-api.shristyverse.com";
@@ -846,10 +846,18 @@ export async function waitForFactoryJob(
         }
         callbacks?.onProgress?.(job, elapsedMs);
         if (FACTORY_TERMINAL.has(job.status)) {
-            if (job.status === "failed") throw job;
+            // Return terminal jobs to the caller — including failed/clarify —
+            // so Sketch can show Review instead of a bogus "Upload failed".
             return job;
         }
         await new Promise((r) => setTimeout(r, 2000));
+    }
+    // Timed out while polling — try one last read before giving up.
+    try {
+        const last = await fetchFactoryJob(opts, jobId);
+        if (FACTORY_TERMINAL.has(last.status)) return last;
+    } catch {
+        /* fall through */
     }
     throw new Error("factory job timed out");
 }

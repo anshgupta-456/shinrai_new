@@ -1,0 +1,12 @@
+{
+  "id": "chat_simple",
+  "message": "こんにちは",
+  "product": "corporate",
+  "plan": [],
+  "expected_status": "ok",
+  "hermes_events": [
+    { "type": "run_started", "message": "こんにちは" },
+    { "type": "assistant_text", "kind": "final" },
+    { "type": "run_finished", "status": "ok" }
+  ]
+}

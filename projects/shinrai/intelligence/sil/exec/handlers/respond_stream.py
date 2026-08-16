@@ -14,11 +14,14 @@ def handle_respond_stream(ctx: HandlerContext) -> NodeResult:
     citation_map: dict[int, Any] = {}
     citation_sidecar: dict[int, Any] = {}
     drafts: list[dict[str, str]] = []
+    already_streamed = False
 
     for dep in ctx.node.deps:
         prev = ctx.node_outputs.get(dep) or {}
         if isinstance(prev.get("text"), str) and prev["text"]:
             text = str(prev["text"])
+        if prev.get("streamed_tokens"):
+            already_streamed = True
         cmap = prev.get("citation_map")
         if isinstance(cmap, dict):
             for k, v in cmap.items():
@@ -66,6 +69,7 @@ def handle_respond_stream(ctx: HandlerContext) -> NodeResult:
             approval_drafts=tuple(drafts),
             degraded_reasons=tuple(ctx.state.degraded_flags),
             status="completed",
+            already_streamed=already_streamed,
         )
     )
 

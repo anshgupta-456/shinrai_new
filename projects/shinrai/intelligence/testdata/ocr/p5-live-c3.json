@@ -1,0 +1,22 @@
+{
+  "attempted": true,
+  "spark_base_url_set": false,
+  "product_ocr_url_set": true,
+  "c1_genius_ok": false,
+  "c2_embed_rerank_ok": false,
+  "c3_product_ocr_ok": true,
+  "looks_like_null_probe": false,
+  "probes": {
+    "product_ocr": {
+      "ok": true,
+      "text_len": 97,
+      "not_spark_ocr": true,
+      "stub": false,
+      "transport": "multipart",
+      "fixture": "D:\\Ansh Gupta\\downloads\\SHINRAI\\projects\\shinrai\\intelligence\\testdata\\ocr\\p5_c3_fixture.png"
+    }
+  },
+  "ok": true,
+  "c3_only": true,
+  "provider_note": "product OCR contract or live Unlimited-OCR; ≠ Spark /v1/ocr (P5-C4)"
+}

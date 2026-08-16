@@ -1,8 +1,10 @@
 Humongous Insurance
 Management Discussion & Analysis
-Fiscal Year 2022 - Q1
+Fiscal Year 2025 - Q4
 
 CONFIDENTIAL - INTERNAL DISTRIBUTION ONLY
+Humongous Insurance - Management Discussion & Analysis - FY2025 Q4
+
 Table of Contents
 
 1. Executive Summary
@@ -17,9 +19,11 @@ Table of Contents
 10. Customer and Pipeline Metrics
 11. Risk Factors
 12. Management Commentary
+Humongous Insurance - Management Discussion & Analysis - FY2025 Q4
+
 Executive Summary
 
-Consolidated revenue was 1,123.1 million USD for Q1 FY2022. Gross margin reached 34.0% and net
+Consolidated revenue was 1,123.1 million USD for Q4 FY2025. Gross margin reached 34.0% and net
 income was 145.0 million. Headcount: 1,737 employees.
 
 Management noted stable enterprise renewals, disciplined operating expense, and continued
@@ -27,9 +31,11 @@ investment in document automation and on-premises AI infrastructure.
 
 Regional performance remained balanced across Americas, EMEA, APAC, and Japan with no single
 geography exceeding forty percent of consolidated revenue during the period.
+Humongous Insurance - Management Discussion & Analysis - FY2025 Q4
+
 Financial Highlights (USD millions)
 
-Line Item           Q1       Prior Year
+Line Item           Q4       Prior Year
 ------------------  -------  ----------
 Net Revenue         1,123.1  1,022.0   
 Cost of Revenue     740.8    689.0     
@@ -37,6 +43,8 @@ Gross Profit        382.2    340.2
 Operating Expenses  184.8    175.6     
 EBITDA              197.4    173.7     
 Net Income          145.0    124.7     
+Humongous Insurance - Management Discussion & Analysis - FY2025 Q4
+
 Quarterly Revenue Trend
 
 Q1-Q4 revenue indices (normalized): Q1=109, Q2=100, Q3=116, Q4=88. Peak quarter revenue
@@ -44,6 +52,8 @@ estimate: 1,212.9 million.
 
 Seasonal uplift in Q4 reflected enterprise renewal cycles and public-sector budget releases. Q1
 remained the softest quarter due to calendar-year procurement delays.
+Humongous Insurance - Management Discussion & Analysis - FY2025 Q4
+
 Sales by Region
 
 Region    Revenue  YoY %  Share
@@ -52,6 +62,8 @@ Americas  273.8    5.9%   24.4%
 EMEA      300.5    11.3%  26.8%
 APAC      341.9    13.5%  30.4%
 Japan     206.9    7.2%   18.4%
+Humongous Insurance - Management Discussion & Analysis - FY2025 Q4
+
 Revenue Mix by Segment
 
 Enterprise: 20.8% of segment revenue.
@@ -61,6 +73,8 @@ Mid-Market: 26.0% of segment revenue.
 Public Sector: 22.3% of segment revenue.
 
 Partner: 31.0% of segment revenue.
+Humongous Insurance - Management Discussion & Analysis - FY2025 Q4
+
 Product Line Performance
 
 Product        Units  Revenue  GM%  
@@ -69,6 +83,8 @@ Enterprise     4,138  71.8     28.3%
 Mid-Market     6,001  365.0    38.2%
 Public Sector  9,171  255.3    60.3%
 Partner        8,150  263.7    30.4%
+Humongous Insurance - Management Discussion & Analysis - FY2025 Q4
+
 Operating Expense Detail
 
 Category             Amount  % Rev
@@ -77,6 +93,8 @@ Sales and Marketing  70.2    6.3%
 R and D              49.9    4.4% 
 G and A              64.7    5.8% 
 Total OpEx           184.8   16.5%
+Humongous Insurance - Management Discussion & Analysis - FY2025 Q4
+
 Balance Sheet Summary
 
 Line            USD mm 
@@ -88,6 +106,8 @@ PP and E net    811.9
 Total Assets    2,618.9
 Long-term Debt  733.3  
 Total Equity    1,099.9
+Humongous Insurance - Management Discussion & Analysis - FY2025 Q4
+
 Cash Flow Statement
 
 Activity              USD mm
@@ -98,15 +118,19 @@ Financing Cash Flow   -61.2
 Net Change in Cash    5.2   
 
 Capex for the period: 113.8 million.
+Humongous Insurance - Management Discussion & Analysis - FY2025 Q4
+
 Management Commentary and Risk Factors
 
 FX volatility may affect EMEA and Japan results. Top-10 customers represent 22.9% of TTM
-revenue. Sales added 20 quota-carrying reps in Q1.
+revenue. Sales added 20 quota-carrying reps in Q4.
 
 Pipeline coverage ratio: Q+1=1.4x, Q+2=3.3x, Q+3=1.9x, Q+4=3.3x.
+Humongous Insurance - Management Discussion & Analysis - FY2025 Q4
+
 Executive Summary
 
-Consolidated revenue was 1,123.1 million USD for Q1 FY2022. Gross margin reached 34.0% and net
+Consolidated revenue was 1,123.1 million USD for Q4 FY2025. Gross margin reached 34.0% and net
 income was 145.0 million. Headcount: 1,737 employees.
 
 Management noted stable enterprise renewals, disciplined operating expense, and continued
@@ -114,9 +138,11 @@ investment in document automation and on-premises AI infrastructure.
 
 Regional performance remained balanced across Americas, EMEA, APAC, and Japan with no single
 geography exceeding forty percent of consolidated revenue during the period.
+Humongous Insurance - Management Discussion & Analysis - FY2025 Q4
+
 Financial Highlights (USD millions)
 
-Line Item           Q1       Prior Year
+Line Item           Q4       Prior Year
 ------------------  -------  ----------
 Net Revenue         1,123.1  1,022.0   
 Cost of Revenue     740.8    689.0     
@@ -124,38 +150,48 @@ Gross Profit        382.2    340.2
 Operating Expenses  184.8    175.6     
 EBITDA              197.4    173.7     
 Net Income          145.0    124.7     
+Humongous Insurance - Management Discussion & Analysis - FY2025 Q4
+
 Quarterly Revenue Trend
 
-Q1-Q4 revenue indices (normalized): Q1=88, Q2=90, Q3=103, Q4=102. Peak quarter revenue estimate:
-1,212.9 million.
+Q1-Q4 revenue indices (normalized): Q1=109, Q2=100, Q3=116, Q4=88. Peak quarter revenue
+estimate: 1,212.9 million.
 
 Seasonal uplift in Q4 reflected enterprise renewal cycles and public-sector budget releases. Q1
 remained the softest quarter due to calendar-year procurement delays.
+Humongous Insurance - Management Discussion & Analysis - FY2025 Q4
+
 Sales by Region
 
 Region    Revenue  YoY %  Share
 --------  -------  -----  -----
-Americas  320.9    6.8%   28.6%
-EMEA      301.3    2.5%   26.8%
-APAC      296.3    9.9%   26.4%
-Japan     204.6    0.1%   18.2%
+Americas  273.8    5.9%   24.4%
+EMEA      300.5    11.3%  26.8%
+APAC      341.9    13.5%  30.4%
+Japan     206.9    7.2%   18.4%
+Humongous Insurance - Management Discussion & Analysis - FY2025 Q4
+
 Revenue Mix by Segment
 
-Enterprise: 21.3% of segment revenue.
+Enterprise: 20.8% of segment revenue.
 
-Mid-Market: 19.5% of segment revenue.
+Mid-Market: 26.0% of segment revenue.
 
-Public Sector: 29.3% of segment revenue.
+Public Sector: 22.3% of segment revenue.
 
-Partner: 30.0% of segment revenue.
+Partner: 31.0% of segment revenue.
+Humongous Insurance - Management Discussion & Analysis - FY2025 Q4
+
 Product Line Performance
 
 Product        Units  Revenue  GM%  
 -------------  -----  -------  -----
-Enterprise     9,551  126.3    32.8%
-Mid-Market     3,265  268.5    31.6%
-Public Sector  4,369  200.6    52.6%
-Partner        9,083  346.4    42.0%
+Enterprise     4,138  71.8     28.3%
+Mid-Market     6,001  365.0    38.2%
+Public Sector  9,171  255.3    60.3%
+Partner        8,150  263.7    30.4%
+Humongous Insurance - Management Discussion & Analysis - FY2025 Q4
+
 Operating Expense Detail
 
 Category             Amount  % Rev
@@ -164,36 +200,44 @@ Sales and Marketing  70.2    6.3%
 R and D              49.9    4.4% 
 G and A              64.7    5.8% 
 Total OpEx           184.8   16.5%
+Humongous Insurance - Management Discussion & Analysis - FY2025 Q4
+
 Balance Sheet Summary
 
 Line            USD mm 
 --------------  -------
-Cash            403.9  
-Receivables     493.7  
-Inventory       314.1  
-PP and E net    695.6  
-Total Assets    2,243.9
-Long-term Debt  628.3  
-Total Equity    942.4  
+Cash            471.4  
+Receivables     576.2  
+Inventory       366.6  
+PP and E net    811.9  
+Total Assets    2,618.9
+Long-term Debt  733.3  
+Total Equity    1,099.9
+Humongous Insurance - Management Discussion & Analysis - FY2025 Q4
+
 Cash Flow Statement
 
 Activity              USD mm
 --------------------  ------
-Cash from Operations  187.0 
+Cash from Operations  180.2 
 Capital Expenditures  -113.8
-Financing Cash Flow   -39.2 
-Net Change in Cash    33.9  
+Financing Cash Flow   -61.2 
+Net Change in Cash    5.2   
 
 Capex for the period: 113.8 million.
+Humongous Insurance - Management Discussion & Analysis - FY2025 Q4
+
 Management Commentary and Risk Factors
 
-FX volatility may affect EMEA and Japan results. Top-10 customers represent 30.8% of TTM
-revenue. Sales added 64 quota-carrying reps in Q1.
+FX volatility may affect EMEA and Japan results. Top-10 customers represent 22.9% of TTM
+revenue. Sales added 20 quota-carrying reps in Q4.
 
-Pipeline coverage ratio: Q+1=2.7x, Q+2=3.0x, Q+3=3.2x, Q+4=2.4x.
+Pipeline coverage ratio: Q+1=1.4x, Q+2=3.3x, Q+3=1.9x, Q+4=3.3x.
+Humongous Insurance - Management Discussion & Analysis - FY2025 Q4
+
 Executive Summary
 
-Consolidated revenue was 1,123.1 million USD for Q1 FY2022. Gross margin reached 34.0% and net
+Consolidated revenue was 1,123.1 million USD for Q4 FY2025. Gross margin reached 34.0% and net
 income was 145.0 million. Headcount: 1,737 employees.
 
 Management noted stable enterprise renewals, disciplined operating expense, and continued
@@ -201,9 +245,11 @@ investment in document automation and on-premises AI infrastructure.
 
 Regional performance remained balanced across Americas, EMEA, APAC, and Japan with no single
 geography exceeding forty percent of consolidated revenue during the period.
+Humongous Insurance - Management Discussion & Analysis - FY2025 Q4
+
 Financial Highlights (USD millions)
 
-Line Item           Q1       Prior Year
+Line Item           Q4       Prior Year
 ------------------  -------  ----------
 Net Revenue         1,123.1  1,022.0   
 Cost of Revenue     740.8    689.0     
@@ -211,10 +257,12 @@ Gross Profit        382.2    340.2
 Operating Expenses  184.8    175.6     
 EBITDA              197.4    173.7     
 Net Income          145.0    124.7     
+Humongous Insurance - Management Discussion & Analysis - FY2025 Q4
+
 Quarterly Revenue Trend
 
-Q1-Q4 revenue indices (normalized): Q1=89, Q2=99, Q3=112, Q4=120. Peak quarter revenue estimate:
-1,212.9 million.
+Q1-Q4 revenue indices (normalized): Q1=109, Q2=100, Q3=116, Q4=88. Peak quarter revenue
+estimate: 1,212.9 million.
 
 Seasonal uplift in Q4 reflected enterprise renewal cycles and public-sector budget releases. Q1
 remained the softest quarter due to calendar-year procurement delays.

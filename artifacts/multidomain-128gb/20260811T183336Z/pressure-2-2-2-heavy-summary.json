@@ -1,0 +1,132 @@
+{
+  "name": "pressure-2-2-2-heavy",
+  "intensity": "HEAVY",
+  "corp_n": 2,
+  "edu_n": 2,
+  "fac_n": 2,
+  "spark_n": 2,
+  "corporate": {
+    "submitted": 2,
+    "accepted": 2,
+    "queued": 0,
+    "rejected": 0,
+    "failed": 0,
+    "timeout": 0,
+    "completed": 2,
+    "needs_clarify": 0,
+    "resource_exhausted": 0,
+    "admission_rejected": 0,
+    "p50_terminal_ms": 1385.0507000097423,
+    "p95_terminal_ms": 1627.2133400088933,
+    "max_terminal_ms": 1654.120300008799,
+    "p50_queue_ms": 0.0,
+    "p95_queue_ms": 0.0,
+    "taxonomies": [
+      "SUCCESS"
+    ]
+  },
+  "education": {
+    "submitted": 2,
+    "accepted": 2,
+    "queued": 0,
+    "rejected": 0,
+    "failed": 0,
+    "timeout": 0,
+    "completed": 2,
+    "needs_clarify": 0,
+    "resource_exhausted": 0,
+    "admission_rejected": 0,
+    "p50_terminal_ms": 1558.2102500047768,
+    "p95_terminal_ms": 1567.9703449990484,
+    "max_terminal_ms": 1569.054799998412,
+    "p50_queue_ms": 0.0,
+    "p95_queue_ms": 0.0,
+    "taxonomies": [
+      "SUCCESS"
+    ]
+  },
+  "factory": {
+    "submitted": 2,
+    "accepted": 2,
+    "queued": 0,
+    "rejected": 0,
+    "failed": 0,
+    "timeout": 0,
+    "completed": 2,
+    "needs_clarify": 2,
+    "resource_exhausted": 0,
+    "admission_rejected": 0,
+    "p50_terminal_ms": 11957.233000000997,
+    "p95_terminal_ms": 15220.406199999707,
+    "max_terminal_ms": 15582.980999999563,
+    "p50_queue_ms": null,
+    "p95_queue_ms": null,
+    "taxonomies": [
+      "CLARIFY"
+    ]
+  },
+  "spark": {
+    "submitted": 2,
+    "accepted": 2,
+    "queued": 0,
+    "rejected": 0,
+    "failed": 0,
+    "timeout": 0,
+    "completed": 2,
+    "needs_clarify": 0,
+    "resource_exhausted": 0,
+    "admission_rejected": 0,
+    "p50_terminal_ms": 21279.770500004815,
+    "p95_terminal_ms": 21340.860970001813,
+    "max_terminal_ms": 21347.64880000148,
+    "p50_queue_ms": null,
+    "p95_queue_ms": null,
+    "taxonomies": [
+      "SUCCESS"
+    ]
+  },
+  "isolation_ok": true,
+  "protective_admission_seen": false,
+  "admissions": [
+    "ACCEPTED"
+  ],
+  "taxonomies": [
+    "CLARIFY",
+    "SUCCESS"
+  ],
+  "spark_outstanding_bytes": 0,
+  "spark_kv_reserved_bytes": 0,
+  "budget_utilisation": 0.0,
+  "host_used_bytes": 14013890560,
+  "models_after": [
+    {
+      "alias": "factory-vlm",
+      "digest": "sha256:3eb7a273a57521bf839769883287906ea490135fdb5feecfd40cbb92b62d0af5",
+      "state": "ready",
+      "ready": true,
+      "inflight": 0
+    },
+    {
+      "alias": "genius",
+      "digest": "sha256:a63a89c355093f2558981acb97a1c419110fc7c514e4b45cebf58d2af0f200d5",
+      "state": "ready",
+      "ready": true,
+      "inflight": 0
+    },
+    {
+      "alias": "embed",
+      "digest": "sha256:b6a972d468a2219a4a317a792ab560eada9ed4465177d9f8d5afec856b903adf",
+      "state": "ready",
+      "ready": true,
+      "inflight": 0
+    },
+    {
+      "alias": "rerank",
+      "digest": "sha256:e9f4c377df3800831a2e60f1c090616489d5d227f6a1b42f11da19f130e6bcca",
+      "state": "ready",
+      "ready": true,
+      "inflight": 0
+    }
+  ],
+  "oom_risk_stop": false
+}

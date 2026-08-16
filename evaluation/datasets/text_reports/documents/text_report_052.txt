@@ -1,8 +1,10 @@
 Southridge Video
 Investor Relations Pack
-Fiscal Year 2025 - Q4
+Fiscal Year 2024 - Q3
 
 CONFIDENTIAL - INTERNAL DISTRIBUTION ONLY
+Southridge Video - Investor Relations Pack - FY2024 Q3
+
 Table of Contents
 
 1. Executive Summary
@@ -17,9 +19,11 @@ Table of Contents
 10. Customer and Pipeline Metrics
 11. Risk Factors
 12. Management Commentary
+Southridge Video - Investor Relations Pack - FY2024 Q3
+
 Executive Summary
 
-Consolidated revenue was 1,198.4 million USD for Q4 FY2025. Gross margin reached 47.2% and net
+Consolidated revenue was 1,198.4 million USD for Q3 FY2024. Gross margin reached 47.2% and net
 income was 260.6 million. Headcount: 1,442 employees.
 
 Management noted stable enterprise renewals, disciplined operating expense, and continued
@@ -27,9 +31,11 @@ investment in document automation and on-premises AI infrastructure.
 
 Regional performance remained balanced across Americas, EMEA, APAC, and Japan with no single
 geography exceeding forty percent of consolidated revenue during the period.
+Southridge Video - Investor Relations Pack - FY2024 Q3
+
 Financial Highlights (USD millions)
 
-Line Item           Q4       Prior Year
+Line Item           Q3       Prior Year
 ------------------  -------  ----------
 Net Revenue         1,198.4  1,090.6   
 Cost of Revenue     632.2    588.0     
@@ -37,6 +43,8 @@ Gross Profit        566.2    503.9
 Operating Expenses  201.4    191.3     
 EBITDA              364.8    321.0     
 Net Income          260.6    224.1     
+Southridge Video - Investor Relations Pack - FY2024 Q3
+
 Quarterly Revenue Trend
 
 Q1-Q4 revenue indices (normalized): Q1=92, Q2=98, Q3=116, Q4=94. Peak quarter revenue estimate:
@@ -44,6 +52,8 @@ Q1-Q4 revenue indices (normalized): Q1=92, Q2=98, Q3=116, Q4=94. Peak quarter re
 
 Seasonal uplift in Q4 reflected enterprise renewal cycles and public-sector budget releases. Q1
 remained the softest quarter due to calendar-year procurement delays.
+Southridge Video - Investor Relations Pack - FY2024 Q3
+
 Sales by Region
 
 Region    Revenue  YoY %  Share
@@ -52,6 +62,8 @@ Americas  264.2    0.7%   22.0%
 EMEA      304.3    7.2%   25.4%
 APAC      280.8    9.6%   23.4%
 Japan     349.1    10.3%  29.1%
+Southridge Video - Investor Relations Pack - FY2024 Q3
+
 Revenue Mix by Segment
 
 Enterprise: 27.2% of segment revenue.
@@ -61,6 +73,8 @@ Mid-Market: 22.1% of segment revenue.
 Public Sector: 20.3% of segment revenue.
 
 Partner: 30.4% of segment revenue.
+Southridge Video - Investor Relations Pack - FY2024 Q3
+
 Product Line Performance
 
 Product        Units  Revenue  GM%  
@@ -69,6 +83,8 @@ Enterprise     3,947  138.7    39.2%
 Mid-Market     4,313  384.6    34.3%
 Public Sector  8,331  139.1    38.6%
 Partner        2,448  170.6    48.6%
+Southridge Video - Investor Relations Pack - FY2024 Q3
+
 Operating Expense Detail
 
 Category             Amount  % Rev
@@ -77,6 +93,8 @@ Sales and Marketing  76.5    6.4%
 R and D              54.4    4.5% 
 G and A              70.5    5.9% 
 Total OpEx           201.4   16.8%
+Southridge Video - Investor Relations Pack - FY2024 Q3
+
 Balance Sheet Summary
 
 Line            USD mm 
@@ -88,6 +106,8 @@ PP and E net    763.4
 Total Assets    2,462.6
 Long-term Debt  689.5  
 Total Equity    1,034.3
+Southridge Video - Investor Relations Pack - FY2024 Q3
+
 Cash Flow Statement
 
 Activity              USD mm
@@ -98,15 +118,19 @@ Financing Cash Flow   -109.0
 Net Change in Cash    173.9 
 
 Capex for the period: 44.3 million.
+Southridge Video - Investor Relations Pack - FY2024 Q3
+
 Management Commentary and Risk Factors
 
 FX volatility may affect EMEA and Japan results. Top-10 customers represent 23.0% of TTM
-revenue. Sales added 68 quota-carrying reps in Q4.
+revenue. Sales added 68 quota-carrying reps in Q3.
 
 Pipeline coverage ratio: Q+1=2.9x, Q+2=3.1x, Q+3=2.1x, Q+4=3.2x.
+Southridge Video - Investor Relations Pack - FY2024 Q3
+
 Executive Summary
 
-Consolidated revenue was 1,198.4 million USD for Q4 FY2025. Gross margin reached 47.2% and net
+Consolidated revenue was 1,198.4 million USD for Q3 FY2024. Gross margin reached 47.2% and net
 income was 260.6 million. Headcount: 1,442 employees.
 
 Management noted stable enterprise renewals, disciplined operating expense, and continued
@@ -114,9 +138,11 @@ investment in document automation and on-premises AI infrastructure.
 
 Regional performance remained balanced across Americas, EMEA, APAC, and Japan with no single
 geography exceeding forty percent of consolidated revenue during the period.
+Southridge Video - Investor Relations Pack - FY2024 Q3
+
 Financial Highlights (USD millions)
 
-Line Item           Q4       Prior Year
+Line Item           Q3       Prior Year
 ------------------  -------  ----------
 Net Revenue         1,198.4  1,090.6   
 Cost of Revenue     632.2    588.0     
@@ -124,38 +150,48 @@ Gross Profit        566.2    503.9
 Operating Expenses  201.4    191.3     
 EBITDA              364.8    321.0     
 Net Income          260.6    224.1     
+Southridge Video - Investor Relations Pack - FY2024 Q3
+
 Quarterly Revenue Trend
 
-Q1-Q4 revenue indices (normalized): Q1=99, Q2=110, Q3=87, Q4=112. Peak quarter revenue estimate:
+Q1-Q4 revenue indices (normalized): Q1=92, Q2=98, Q3=116, Q4=94. Peak quarter revenue estimate:
 1,294.3 million.
 
 Seasonal uplift in Q4 reflected enterprise renewal cycles and public-sector budget releases. Q1
 remained the softest quarter due to calendar-year procurement delays.
+Southridge Video - Investor Relations Pack - FY2024 Q3
+
 Sales by Region
 
 Region    Revenue  YoY %  Share
 --------  -------  -----  -----
-Americas  336.9    3.4%   28.1%
-EMEA      322.2    12.9%  26.9%
-APAC      273.2    3.4%   22.8%
-Japan     266.1    11.9%  22.2%
+Americas  264.2    0.7%   22.0%
+EMEA      304.3    7.2%   25.4%
+APAC      280.8    9.6%   23.4%
+Japan     349.1    10.3%  29.1%
+Southridge Video - Investor Relations Pack - FY2024 Q3
+
 Revenue Mix by Segment
 
-Enterprise: 19.8% of segment revenue.
+Enterprise: 27.2% of segment revenue.
 
-Mid-Market: 32.1% of segment revenue.
+Mid-Market: 22.1% of segment revenue.
 
-Public Sector: 25.0% of segment revenue.
+Public Sector: 20.3% of segment revenue.
 
-Partner: 23.1% of segment revenue.
+Partner: 30.4% of segment revenue.
+Southridge Video - Investor Relations Pack - FY2024 Q3
+
 Product Line Performance
 
 Product        Units  Revenue  GM%  
 -------------  -----  -------  -----
-Enterprise     6,990  152.2    60.9%
-Mid-Market     5,622  173.9    49.3%
-Public Sector  4,566  232.4    30.9%
-Partner        4,266  385.1    36.8%
+Enterprise     3,947  138.7    39.2%
+Mid-Market     4,313  384.6    34.3%
+Public Sector  8,331  139.1    38.6%
+Partner        2,448  170.6    48.6%
+Southridge Video - Investor Relations Pack - FY2024 Q3
+
 Operating Expense Detail
 
 Category             Amount  % Rev
@@ -164,36 +200,44 @@ Sales and Marketing  76.5    6.4%
 R and D              54.4    4.5% 
 G and A              70.5    5.9% 
 Total OpEx           201.4   16.8%
+Southridge Video - Investor Relations Pack - FY2024 Q3
+
 Balance Sheet Summary
 
 Line            USD mm 
 --------------  -------
-Cash            455.3  
-Receivables     556.5  
-Inventory       354.1  
-PP and E net    784.2  
-Total Assets    2,529.6
-Long-term Debt  708.3  
-Total Equity    1,062.4
+Cash            443.3  
+Receivables     541.8  
+Inventory       344.8  
+PP and E net    763.4  
+Total Assets    2,462.6
+Long-term Debt  689.5  
+Total Equity    1,034.3
+Southridge Video - Investor Relations Pack - FY2024 Q3
+
 Cash Flow Statement
 
 Activity              USD mm
 --------------------  ------
-Cash from Operations  293.7 
+Cash from Operations  327.2 
 Capital Expenditures  -44.3 
-Financing Cash Flow   -125.1
-Net Change in Cash    124.3 
+Financing Cash Flow   -109.0
+Net Change in Cash    173.9 
 
 Capex for the period: 44.3 million.
+Southridge Video - Investor Relations Pack - FY2024 Q3
+
 Management Commentary and Risk Factors
 
-FX volatility may affect EMEA and Japan results. Top-10 customers represent 37.8% of TTM
-revenue. Sales added 13 quota-carrying reps in Q4.
+FX volatility may affect EMEA and Japan results. Top-10 customers represent 23.0% of TTM
+revenue. Sales added 68 quota-carrying reps in Q3.
 
-Pipeline coverage ratio: Q+1=2.6x, Q+2=2.3x, Q+3=3.4x, Q+4=3.1x.
+Pipeline coverage ratio: Q+1=2.9x, Q+2=3.1x, Q+3=2.1x, Q+4=3.2x.
+Southridge Video - Investor Relations Pack - FY2024 Q3
+
 Executive Summary
 
-Consolidated revenue was 1,198.4 million USD for Q4 FY2025. Gross margin reached 47.2% and net
+Consolidated revenue was 1,198.4 million USD for Q3 FY2024. Gross margin reached 47.2% and net
 income was 260.6 million. Headcount: 1,442 employees.
 
 Management noted stable enterprise renewals, disciplined operating expense, and continued
@@ -201,9 +245,11 @@ investment in document automation and on-premises AI infrastructure.
 
 Regional performance remained balanced across Americas, EMEA, APAC, and Japan with no single
 geography exceeding forty percent of consolidated revenue during the period.
+Southridge Video - Investor Relations Pack - FY2024 Q3
+
 Financial Highlights (USD millions)
 
-Line Item           Q4       Prior Year
+Line Item           Q3       Prior Year
 ------------------  -------  ----------
 Net Revenue         1,198.4  1,090.6   
 Cost of Revenue     632.2    588.0     
@@ -211,9 +257,11 @@ Gross Profit        566.2    503.9
 Operating Expenses  201.4    191.3     
 EBITDA              364.8    321.0     
 Net Income          260.6    224.1     
+Southridge Video - Investor Relations Pack - FY2024 Q3
+
 Quarterly Revenue Trend
 
-Q1-Q4 revenue indices (normalized): Q1=87, Q2=94, Q3=86, Q4=97. Peak quarter revenue estimate:
+Q1-Q4 revenue indices (normalized): Q1=92, Q2=98, Q3=116, Q4=94. Peak quarter revenue estimate:
 1,294.3 million.
 
 Seasonal uplift in Q4 reflected enterprise renewal cycles and public-sector budget releases. Q1

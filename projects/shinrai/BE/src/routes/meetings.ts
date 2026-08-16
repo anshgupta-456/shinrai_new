@@ -1,19 +1,19 @@
 /**
  * routes/meetings.ts — meeting audio → ASR sidecar → transcript records
- * (P9·1 slice 3). Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
+ * (P9·1 slice 3 + M5 TranscriptIR blob). Producer: SHRISTYVERSE G.K (JAPAN)
  *
  * POST /agent/meetings/:meeting_id/audio?filename=  body = RAW audio bytes.
  * 202 + a files row kind:'recording' meta{meeting_id,status:'transcribing'};
  * background: BE builds the sidecar multipart (ns from the VERIFIED principal),
- * then writes kind:'transcript' (meta: language/speakers/segments) and indexes
- * the transcript text into GBrain under the same ns (Node owns brain writes —
- * the sidecar never touches it). Failures land in meta.status='failed'.
- * The MeetingsView 8s poll surfaces status for free.
+ * then writes kind:'transcript' + TranscriptIR blob (meta: pointer + preview)
+ * and indexes the transcript text into GBrain under the same ns (Node owns
+ * brain writes — the sidecar never touches it). Failures land in
+ * meta.status='failed'. The MeetingsView 8s poll surfaces status for free.
+ * GET /agent/meetings/:id/transcript — dual-read blob or legacy inline.
  */
 import { randomUUID } from "node:crypto";
 import { raw, Router } from "express";
 import { productOf, requireAuth, tenantOf } from "../middleware/auth.ts";
-import { getDb } from "../db/shinraiDb.ts";
 import { openNs } from "../lib/nsDb.ts";
 import type { Product } from "../lib/product.ts";
 import { putBlob } from "../lib/blobStore.ts";
@@ -21,15 +21,36 @@ import { MEETING_AUDIO_EXT_SET, resolveMeetingAudioExt, extOfFilename } from "..
 import { warmPlaybackCache } from "../lib/audioPlayback.ts";
 import { brainBaseUrl, index } from "../lib/gbrainClient.ts";
 import { generateMeetingMinutes, type TranscriptSegment } from "../lib/meetingMinutes.ts";
+import {
+    buildTranscriptIR,
+    loadTranscriptIR,
+    persistTranscriptBlob,
+    segmentsFromTranscriptMeta,
+} from "../lib/meetingTranscript.ts";
 import { parseUiLocale } from "../lib/google/triage.ts";
+import { touchMeetingCatalog } from "../lib/meetingCatalog.ts";
+import {
+    isLocalFirst,
+    openLocalChatStore,
+    type LocalChatStore,
+} from "../lib/localFirst/index.ts";
 
 const MAX_UPLOAD_BYTES = 250 * 1024 * 1024;
 const ASR_TIMEOUT_MS = 30 * 60 * 1000;
 const BRAIN_TIMEOUT_MS = 120_000;
-const MAX_META_SEGMENTS = 800;
+
+type FilesHandle = LocalChatStore | ReturnType<typeof openNs>;
+
+function filesHandle(tenant: string, product: Product): FilesHandle {
+    if (isLocalFirst() && product !== "factory") {
+        return openLocalChatStore(tenant, product);
+    }
+    return openNs(tenant, product);
+}
 
 function asrUrl(): string {
-    return (process.env.SHINRAI_ASR_URL || "http://asr:8211").replace(/\/+$/, "");
+    // Host-side default (:8211). Compose overrides to http://asr:8211 on shinrai-net.
+    return (process.env.SHINRAI_ASR_URL || "http://127.0.0.1:8211").replace(/\/+$/, "");
 }
 
 interface AsrSegment {
@@ -64,7 +85,7 @@ async function transcribeJob(opts: {
     language?: "ja" | "en";
 }): Promise<void> {
     const { tenant, product, meetingId, recordingId, filename, bytes, language } = opts;
-    const h = openNs(tenant, product);
+    const h = filesHandle(tenant, product);
     const fail = (reason: string) => {
         try {
             const row = h.getFile(recordingId);
@@ -82,6 +103,13 @@ async function transcribeJob(opts: {
         } catch {
             /* status best-effort */
         }
+        touchMeetingCatalog({
+            tenant,
+            product,
+            meetingId,
+            status: "failed",
+            title: meetingId,
+        });
     };
     try {
         const form = new FormData();
@@ -122,49 +150,97 @@ async function transcribeJob(opts: {
                 }),
             });
         }
-        // transcript record (segments capped for meta sanity)
+        // TranscriptIR blob (full segments) + meta pointer/preview (architecture M1 additive)
         const transcriptId = `transcript_${randomUUID().replace(/-/g, "").slice(0, 18)}`;
+        const segments: TranscriptSegment[] = (out.segments || []).map((s) => ({
+            start: Number(s.start) || 0,
+            end: Number(s.end) || 0,
+            speaker: String(s.speaker || "UNKNOWN"),
+            text: String(s.text || ""),
+        }));
+        const ir = buildTranscriptIR({
+            meetingId,
+            language: out.language,
+            duration_s: out.duration_s,
+            diarization: out.diarization,
+            asr_model: out.model,
+            speakers: Array.isArray(out.speakers) ? out.speakers.map(String) : [],
+            segments,
+            full_text: out.text || "",
+        });
+        const transcriptMeta = persistTranscriptBlob(tenant, product, transcriptId, ir);
         h.insertFile({
             file_id: transcriptId,
             name: `transcript:${meetingId}`,
             kind: "transcript",
             folder: "/transcripts",
             size_bytes: out.text.length,
-            meta: JSON.stringify({
-                meeting_id: meetingId,
-                language: out.language,
-                model: out.model,
-                diarization: out.diarization,
-                speakers: out.speakers,
-                duration_s: out.duration_s,
-                segments: out.segments.slice(0, MAX_META_SEGMENTS),
-            }),
+            meta: JSON.stringify(transcriptMeta),
+        });
+
+        touchMeetingCatalog({
+            tenant,
+            product,
+            meetingId,
+            title: meetingId,
+            status: "transcribed",
+            has_transcript: true,
         });
 
         // Node-owned brain indexing (honest-skip; index() owns the base-off no-op)
         if (brainBaseUrl(product) !== null && out.text.trim()) {
-            // group segments into ~900-char chunks with timestamps preserved
-            const chunks: { index: number; content: string; page_start: number; page_end: number; char_start: number; char_end: number }[] = [];
+            // group segments into ~900-char chunks with timestamps/speakers preserved
+            const chunks: Record<string, unknown>[] = [];
             let buf = "";
             let charPos = 0;
-            for (const seg of out.segments) {
+            let chunkStart = 0;
+            let chunkEnd = 0;
+            let chunkSpeaker = "";
+            for (const seg of segments) {
                 const line = `[${seg.speaker} ${Math.floor(seg.start / 60)}:${String(Math.floor(seg.start % 60)).padStart(2, "0")}] ${seg.text}`;
                 if (buf.length + line.length > 900 && buf) {
-                    chunks.push({ index: chunks.length, content: buf, page_start: 1, page_end: 1, char_start: charPos - buf.length, char_end: charPos });
+                    chunks.push({
+                        index: chunks.length,
+                        content: buf,
+                        page_start: 1,
+                        page_end: 1,
+                        char_start: charPos - buf.length,
+                        char_end: charPos,
+                        t_start: chunkStart,
+                        t_end: chunkEnd,
+                        speaker: chunkSpeaker || null,
+                    });
                     buf = "";
+                    chunkSpeaker = "";
                 }
+                if (!buf) {
+                    chunkStart = seg.start;
+                    chunkSpeaker = seg.speaker;
+                }
+                chunkEnd = seg.end;
                 buf += (buf ? "\n" : "") + line;
                 charPos += line.length + 1;
             }
-            if (buf) chunks.push({ index: chunks.length, content: buf, page_start: 1, page_end: 1, char_start: charPos - buf.length, char_end: charPos });
-            // meetings lane was SILENT on a non-200 (only the catch warned); the
-            // "meetings" warnTag fires only in the catch (warnOnNon200 omitted).
+            if (buf) {
+                chunks.push({
+                    index: chunks.length,
+                    content: buf,
+                    page_start: 1,
+                    page_end: 1,
+                    char_start: charPos - buf.length,
+                    char_end: charPos,
+                    t_start: chunkStart,
+                    t_end: chunkEnd,
+                    speaker: chunkSpeaker || null,
+                });
+            }
             await index(
                 tenant,
                 product,
                 {
                     document_id: transcriptId,
                     title: `Meeting transcript ${meetingId}`,
+                    source_kind: "meeting_transcript",
                     chunks: chunks.slice(0, 400),
                 },
                 { warnTag: "meetings", keptNoun: "transcript kept", timeoutMs: BRAIN_TIMEOUT_MS },
@@ -179,15 +255,20 @@ async function transcribeJob(opts: {
     }
 }
 
-function transcriptForMeeting(h: ReturnType<ReturnType<typeof getDb>["open"]>, meetingId: string): {
-    segments: TranscriptSegment[];
-} | null {
+function transcriptRowForMeeting(
+    h: FilesHandle,
+    tenant: string,
+    product: Product,
+    meetingId: string,
+): { file_id: string; segments: TranscriptSegment[]; meta: Record<string, unknown> } | null {
     const rows = h.listFiles().filter((f) => f.kind === "transcript");
     for (const row of rows) {
         try {
-            const meta = JSON.parse(row.meta) as { meeting_id?: string; segments?: TranscriptSegment[] };
-            if (meta.meeting_id === meetingId && Array.isArray(meta.segments) && meta.segments.length > 0) {
-                return { segments: meta.segments };
+            const meta = JSON.parse(row.meta || "{}") as Record<string, unknown>;
+            if (meta.meeting_id !== meetingId) continue;
+            const segments = segmentsFromTranscriptMeta(tenant, product, meta);
+            if (segments && segments.length > 0) {
+                return { file_id: row.file_id, segments, meta };
             }
         } catch {
             /* skip malformed */
@@ -218,8 +299,8 @@ export function meetingsRouter(): Router {
                 (typeof (req.body as { title?: string })?.title === "string" &&
                     (req.body as { title: string }).title.trim()) ||
                 meetingId;
-            const h = openNs(tenant, product);
-            const found = transcriptForMeeting(h, meetingId);
+            const h = filesHandle(tenant, product);
+            const found = transcriptRowForMeeting(h, tenant, product, meetingId);
             if (!found) {
                 res.status(404).json({ error: "not_found", message: "transcript not ready" });
                 return;
@@ -241,6 +322,41 @@ export function meetingsRouter(): Router {
         },
     );
 
+    /** TranscriptIR (blob) or legacy inline segments — dual-read. */
+    router.get("/meetings/:meeting_id/transcript", requireAuth, (req, res) => {
+        const product = productOf(req, res);
+        if (product === null) return;
+        res.setHeader("Cache-Control", "no-store");
+        const tenant = tenantOf(res);
+        const meetingId = req.params.meeting_id.slice(0, 120);
+        const h = filesHandle(tenant, product);
+        const found = transcriptRowForMeeting(h, tenant, product, meetingId);
+        if (!found) {
+            res.status(404).json({ error: "not_found", message: "transcript not ready" });
+            return;
+        }
+        const ir = loadTranscriptIR(tenant, product, found.meta);
+        if (ir) {
+            res.json(ir);
+            return;
+        }
+        res.json({
+            schema_version: "shinrai.transcript_ir/v1",
+            meeting_id: meetingId,
+            run_id: null,
+            language: found.meta.language || "und",
+            duration_s: found.meta.duration_s || 0,
+            diarization: found.meta.diarization || "unavailable",
+            asr_model: found.meta.model || "unknown",
+            speaker_model: null,
+            speakers: found.meta.speakers || [],
+            segments: found.segments,
+            full_text: found.segments.map((s) => s.text).join("\n"),
+            speaker_overrides: {},
+            legacy_inline: true,
+        });
+    });
+
     router.post(
         "/meetings/:meeting_id/audio",
         requireAuth,
@@ -261,7 +377,7 @@ export function meetingsRouter(): Router {
                 res.status(400).json({ error: "bad_request", message: "audio bytes required" });
                 return;
             }
-            const h = openNs(tenant, product);
+            const h = filesHandle(tenant, product);
             const recordingId = `recording_${randomUUID().replace(/-/g, "").slice(0, 18)}`;
             const ext = resolveMeetingAudioExt(
                 filename,
@@ -295,6 +411,13 @@ export function meetingsRouter(): Router {
                     status: "transcribing",
                     ...(blobOk ? { blob_ext: ext } : {}),
                 }),
+            });
+            touchMeetingCatalog({
+                tenant,
+                product,
+                meetingId,
+                title: baseName.slice(0, 240) || meetingId,
+                status: "recording",
             });
             // fire-and-forget; the 8s poll watches meta.status
             void transcribeJob({ tenant, product, meetingId, recordingId, filename: storedFilename, bytes, language });

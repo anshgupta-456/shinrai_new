@@ -3,6 +3,8 @@ Quarterly Sales Report
 Fiscal Year 2022 - Q1
 
 CONFIDENTIAL - INTERNAL DISTRIBUTION ONLY
+Northwind Trading Co. - Quarterly Sales Report - FY2022 Q1
+
 Table of Contents
 
 1. Executive Summary
@@ -17,6 +19,8 @@ Table of Contents
 10. Customer and Pipeline Metrics
 11. Risk Factors
 12. Management Commentary
+Northwind Trading Co. - Quarterly Sales Report - FY2022 Q1
+
 Executive Summary
 
 Consolidated revenue was 1,324.1 million USD for Q1 FY2022. Gross margin reached 44.1% and net
@@ -27,6 +31,8 @@ investment in document automation and on-premises AI infrastructure.
 
 Regional performance remained balanced across Americas, EMEA, APAC, and Japan with no single
 geography exceeding forty percent of consolidated revenue during the period.
+Northwind Trading Co. - Quarterly Sales Report - FY2022 Q1
+
 Financial Highlights (USD millions)
 
 Line Item           Q1       Prior Year
@@ -37,6 +43,8 @@ Gross Profit        584.5    520.2
 Operating Expenses  213.2    202.5     
 EBITDA              371.3    326.7     
 Net Income          260.9    224.3     
+Northwind Trading Co. - Quarterly Sales Report - FY2022 Q1
+
 Quarterly Revenue Trend
 
 Q1-Q4 revenue indices (normalized): Q1=115, Q2=98, Q3=89, Q4=102. Peak quarter revenue estimate:
@@ -44,6 +52,8 @@ Q1-Q4 revenue indices (normalized): Q1=115, Q2=98, Q3=89, Q4=102. Peak quarter r
 
 Seasonal uplift in Q4 reflected enterprise renewal cycles and public-sector budget releases. Q1
 remained the softest quarter due to calendar-year procurement delays.
+Northwind Trading Co. - Quarterly Sales Report - FY2022 Q1
+
 Sales by Region
 
 Region    Revenue  YoY %  Share
@@ -52,6 +62,8 @@ Americas  355.9    13.0%  26.9%
 EMEA      252.7    4.3%   19.1%
 APAC      409.1    13.3%  30.9%
 Japan     306.4    -0.2%  23.1%
+Northwind Trading Co. - Quarterly Sales Report - FY2022 Q1
+
 Revenue Mix by Segment
 
 Enterprise: 22.3% of segment revenue.
@@ -61,6 +73,8 @@ Mid-Market: 25.5% of segment revenue.
 Public Sector: 23.5% of segment revenue.
 
 Partner: 28.7% of segment revenue.
+Northwind Trading Co. - Quarterly Sales Report - FY2022 Q1
+
 Product Line Performance
 
 Product        Units  Revenue  GM%  
@@ -69,6 +83,8 @@ Enterprise     5,322  46.2     44.3%
 Mid-Market     1,770  193.1    29.6%
 Public Sector  2,882  305.1    55.2%
 Partner        6,752  185.2    62.0%
+Northwind Trading Co. - Quarterly Sales Report - FY2022 Q1
+
 Operating Expense Detail
 
 Category             Amount  % Rev
@@ -77,6 +93,8 @@ Sales and Marketing  81.0    6.1%
 R and D              57.6    4.3% 
 G and A              74.6    5.6% 
 Total OpEx           213.2   16.1%
+Northwind Trading Co. - Quarterly Sales Report - FY2022 Q1
+
 Balance Sheet Summary
 
 Line            USD mm 
@@ -88,6 +106,8 @@ PP and E net    816.5
 Total Assets    2,633.8
 Long-term Debt  737.5  
 Total Equity    1,106.2
+Northwind Trading Co. - Quarterly Sales Report - FY2022 Q1
+
 Cash Flow Statement
 
 Activity              USD mm
@@ -98,12 +118,16 @@ Financing Cash Flow   -113.0
 Net Change in Cash    167.3 
 
 Capex for the period: 63.7 million.
+Northwind Trading Co. - Quarterly Sales Report - FY2022 Q1
+
 Management Commentary and Risk Factors
 
 FX volatility may affect EMEA and Japan results. Top-10 customers represent 31.6% of TTM
 revenue. Sales added 12 quota-carrying reps in Q1.
 
 Pipeline coverage ratio: Q+1=2.1x, Q+2=1.4x, Q+3=2.2x, Q+4=3.0x.
+Northwind Trading Co. - Quarterly Sales Report - FY2022 Q1
+
 Executive Summary
 
 Consolidated revenue was 1,324.1 million USD for Q1 FY2022. Gross margin reached 44.1% and net
@@ -114,6 +138,8 @@ investment in document automation and on-premises AI infrastructure.
 
 Regional performance remained balanced across Americas, EMEA, APAC, and Japan with no single
 geography exceeding forty percent of consolidated revenue during the period.
+Northwind Trading Co. - Quarterly Sales Report - FY2022 Q1
+
 Financial Highlights (USD millions)
 
 Line Item           Q1       Prior Year
@@ -124,38 +150,48 @@ Gross Profit        584.5    520.2
 Operating Expenses  213.2    202.5     
 EBITDA              371.3    326.7     
 Net Income          260.9    224.3     
+Northwind Trading Co. - Quarterly Sales Report - FY2022 Q1
+
 Quarterly Revenue Trend
 
-Q1-Q4 revenue indices (normalized): Q1=111, Q2=106, Q3=115, Q4=87. Peak quarter revenue
-estimate: 1,430.0 million.
+Q1-Q4 revenue indices (normalized): Q1=115, Q2=98, Q3=89, Q4=102. Peak quarter revenue estimate:
+1,430.0 million.
 
 Seasonal uplift in Q4 reflected enterprise renewal cycles and public-sector budget releases. Q1
 remained the softest quarter due to calendar-year procurement delays.
+Northwind Trading Co. - Quarterly Sales Report - FY2022 Q1
+
 Sales by Region
 
 Region    Revenue  YoY %  Share
 --------  -------  -----  -----
-Americas  324.9    8.9%   24.5%
-EMEA      325.2    7.4%   24.6%
-APAC      355.9    5.3%   26.9%
-Japan     318.1    9.2%   24.0%
+Americas  355.9    13.0%  26.9%
+EMEA      252.7    4.3%   19.1%
+APAC      409.1    13.3%  30.9%
+Japan     306.4    -0.2%  23.1%
+Northwind Trading Co. - Quarterly Sales Report - FY2022 Q1
+
 Revenue Mix by Segment
 
-Enterprise: 32.3% of segment revenue.
+Enterprise: 22.3% of segment revenue.
 
-Mid-Market: 32.8% of segment revenue.
+Mid-Market: 25.5% of segment revenue.
 
-Public Sector: 17.4% of segment revenue.
+Public Sector: 23.5% of segment revenue.
 
-Partner: 17.5% of segment revenue.
+Partner: 28.7% of segment revenue.
+Northwind Trading Co. - Quarterly Sales Report - FY2022 Q1
+
 Product Line Performance
 
 Product        Units  Revenue  GM%  
 -------------  -----  -------  -----
-Enterprise     1,729  248.1    39.5%
-Mid-Market     3,131  452.7    39.0%
-Public Sector  4,397  109.2    45.0%
-Partner        3,689  374.5    36.4%
+Enterprise     5,322  46.2     44.3%
+Mid-Market     1,770  193.1    29.6%
+Public Sector  2,882  305.1    55.2%
+Partner        6,752  185.2    62.0%
+Northwind Trading Co. - Quarterly Sales Report - FY2022 Q1
+
 Operating Expense Detail
 
 Category             Amount  % Rev
@@ -164,33 +200,41 @@ Sales and Marketing  81.0    6.1%
 R and D              57.6    4.3% 
 G and A              74.6    5.6% 
 Total OpEx           213.2   16.1%
+Northwind Trading Co. - Quarterly Sales Report - FY2022 Q1
+
 Balance Sheet Summary
 
 Line            USD mm 
 --------------  -------
-Cash            608.8  
-Receivables     744.0  
-Inventory       473.5  
-PP and E net    1,048.4
-Total Assets    3,382.0
-Long-term Debt  947.0  
-Total Equity    1,420.4
+Cash            474.1  
+Receivables     579.4  
+Inventory       368.7  
+PP and E net    816.5  
+Total Assets    2,633.8
+Long-term Debt  737.5  
+Total Equity    1,106.2
+Northwind Trading Co. - Quarterly Sales Report - FY2022 Q1
+
 Cash Flow Statement
 
 Activity              USD mm
 --------------------  ------
-Cash from Operations  305.3 
+Cash from Operations  344.0 
 Capital Expenditures  -63.7 
-Financing Cash Flow   -118.2
-Net Change in Cash    123.4 
+Financing Cash Flow   -113.0
+Net Change in Cash    167.3 
 
 Capex for the period: 63.7 million.
+Northwind Trading Co. - Quarterly Sales Report - FY2022 Q1
+
 Management Commentary and Risk Factors
 
-FX volatility may affect EMEA and Japan results. Top-10 customers represent 23.0% of TTM
-revenue. Sales added 27 quota-carrying reps in Q1.
+FX volatility may affect EMEA and Japan results. Top-10 customers represent 31.6% of TTM
+revenue. Sales added 12 quota-carrying reps in Q1.
 
-Pipeline coverage ratio: Q+1=2.8x, Q+2=2.4x, Q+3=1.4x, Q+4=2.5x.
+Pipeline coverage ratio: Q+1=2.1x, Q+2=1.4x, Q+3=2.2x, Q+4=3.0x.
+Northwind Trading Co. - Quarterly Sales Report - FY2022 Q1
+
 Executive Summary
 
 Consolidated revenue was 1,324.1 million USD for Q1 FY2022. Gross margin reached 44.1% and net
@@ -201,6 +245,8 @@ investment in document automation and on-premises AI infrastructure.
 
 Regional performance remained balanced across Americas, EMEA, APAC, and Japan with no single
 geography exceeding forty percent of consolidated revenue during the period.
+Northwind Trading Co. - Quarterly Sales Report - FY2022 Q1
+
 Financial Highlights (USD millions)
 
 Line Item           Q1       Prior Year
@@ -211,9 +257,11 @@ Gross Profit        584.5    520.2
 Operating Expenses  213.2    202.5     
 EBITDA              371.3    326.7     
 Net Income          260.9    224.3     
+Northwind Trading Co. - Quarterly Sales Report - FY2022 Q1
+
 Quarterly Revenue Trend
 
-Q1-Q4 revenue indices (normalized): Q1=86, Q2=99, Q3=94, Q4=103. Peak quarter revenue estimate:
+Q1-Q4 revenue indices (normalized): Q1=115, Q2=98, Q3=89, Q4=102. Peak quarter revenue estimate:
 1,430.0 million.
 
 Seasonal uplift in Q4 reflected enterprise renewal cycles and public-sector budget releases. Q1

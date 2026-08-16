@@ -38,10 +38,11 @@ from spark.common.context import Deadline, WorkloadClass
 from spark.common.errors import ConfigurationError
 from spark.common.ids import ComponentId, ModelAlias, ModelDigest, TenantId
 from spark.common.result import Err, Ok, Outcome
-from spark.common.units import Bytes, Millis
+from spark.common.units import Bytes, Millis, Nanos
 from spark.health import probes
 from spark.interfaces.health import Probe, ProbeKind
 from spark.interfaces.memory import (
+    DenialReason,
     MemoryBudgetManager,
     PoolId,
     Reservation,
@@ -60,7 +61,7 @@ from spark.interfaces.runner import LoadProfile, LoadResult, ModelRunner
 from spark.models.aliases import InMemoryAliasTable
 from spark.models.manifest import ModelManifest, RunnerKind
 from spark.models.reconcile import Finding, ReconcilePolicy, digest_disagreement, reconcile
-from spark.models.registry import PluginRegistry, RegistryEntry
+from spark.models.registry import DiscoveryReport, PluginRegistry, RegistryEntry
 from spark.models.residency import (
     InflightTracker,
     Record,
@@ -69,7 +70,7 @@ from spark.models.residency import (
     drain_report,
     quarantine_reason,
 )
-from spark.models.residency_policy import ResidencyPolicy, is_llm_resident
+from spark.models.residency_policy import EvictionCandidate, ResidencyPolicy, is_llm_resident
 from spark.observability.logging import get_logger
 from spark.observability.metrics import (
     O2_KV_OCCUPANCY_AT_LOAD_SUFFIX,
@@ -78,7 +79,7 @@ from spark.observability.metrics import (
     metric_name,
 )
 from spark.plugins.args import resolve_engine_argv
-from spark.plugins.artefact import resolve_model_artefact
+from spark.plugins.artefact import resolve_mmproj_artefact, resolve_model_artefact
 
 COMPONENT: Final = "models.manager"
 MANAGER_ID: Final = ComponentId(COMPONENT)
@@ -96,6 +97,19 @@ LOAD_SECONDS: Final = metric_name("plugins", O2_LOAD_SECONDS_SUFFIX)
 WEIGHT_BYTES: Final = metric_name("plugins", O2_WEIGHT_BYTES_SUFFIX)
 KV_OCCUPANCY_AT_LOAD: Final = metric_name("plugins", O2_KV_OCCUPANCY_AT_LOAD_SUFFIX)
 DRAINS: Final = metric_name("plugins", "drains_total")
+PROMOTIONS: Final = metric_name("plugins", "residency_promotions_total")
+MODEL_PROMOTIONS: Final = metric_name("model", "promotions_total")
+MODEL_EVICTIONS: Final = metric_name("model", "evictions_total")
+MODEL_EVICTION_BLOCKED_INFLIGHT: Final = metric_name(
+    "model", "eviction_blocked_inflight_total"
+)
+WEIGHT_LEASE_RENEWS: Final = metric_name("model", "weight_lease_renews_total")
+WEIGHT_LEASE_REBINDS: Final = metric_name("model", "weight_lease_rebinds_total")
+WEIGHT_ACCOUNTING_DIVERGENCE: Final = metric_name(
+    "model", "weight_accounting_divergence_total"
+)
+RECOVER_RELOADS: Final = metric_name("engine", "recover_reloads_total")
+"""B2 request-path residency outcomes: already_ready | requested | ready | failed."""
 
 _LOAD_BUCKETS: Final = (1.0, 5.0, 15.0, 30.0, 60.0, 120.0, 300.0)
 """Seconds. Reaches five minutes because loading a 15 GB model from a cold page cache is
@@ -156,6 +170,13 @@ class ManagerPolicy:
     `test_config_loader.py` asserts the deployment path turns it on, so the two defaults
     disagreeing is a stated arrangement with a test on it, not a drift."""
 
+    weights_lease_renewal_enabled: bool = False
+    """⚠ **Defaults off for the same FakeClock reason as ``eviction_enabled``.**
+
+    Deployment ``bootstrap`` turns this **on**. Without renewal, the engine sweeper expires
+    WEIGHTS leases after ``weights_lease_ttl`` while residency stays READY — operators then
+    see ``weights_committed_bytes=0`` with models pinned (the multidomain stress gap)."""
+
     engine_port_base: int = 8080
     """First ``--port`` handed to a non-null runner argv.
 
@@ -166,6 +187,13 @@ class ManagerPolicy:
 
     Named for the role rather than the engine: `test_no_model_specific_logic.py` forbids a
     model or engine family name anywhere in the control plane, and it caught this docstring."""
+
+    autoload_aliases: tuple[str, ...] = ()
+    """Boot-time promote for **already-bound** aliases only (never invent). Empty by default;
+    H200 B1 still uses admin flip; request-path ``ensure_ready`` remains the request seam."""
+
+    reload_on_engine_recover: bool = True
+    """Re-enable digests that were READY before an engine LOST→restart cycle."""
 
     def __post_init__(self) -> None:
         if self.weights_lease_ttl <= 0:
@@ -218,10 +246,13 @@ class ModelManager:
         self._log = logger if logger is not None else get_logger(COMPONENT)
         self._inflight = InflightTracker(metrics, clock)
         self._handles: dict[ModelDigest, RunnerHandle] = {}
+        self._recoverable: set[ModelDigest] = set()
+        self._pending_recover: set[ModelDigest] = set()
         self._lock = asyncio.Lock()
         self._started = False
         self._draining = False
         self._eviction_task: asyncio.Task[None] | None = None
+        self._weight_lease_task: asyncio.Task[None] | None = None
         self._next_engine_port = int(self._policy.engine_port_base)
 
     @property
@@ -241,11 +272,10 @@ class ModelManager:
     # -- lifecycle ---------------------------------------------------------------------
 
     async def start(self) -> None:
-        """Scan the mount. Deliberately does not enable anything.
+        """Scan the mount, then optionally promote configured bound aliases.
 
-        Autoloading on boot would make the set of resident models a function of directory
-        contents, so dropping a file on the mount would be enough to consume the device's
-        memory. What loads is a policy decision, and ``bootstrap`` makes it explicitly.
+        Autoload never invents aliases: each name must already resolve in the alias table
+        (operator/bring-up flip). Unknown aliases are logged and skipped.
         """
         if self._started:
             return
@@ -253,12 +283,28 @@ class ModelManager:
         self._started = True
         if self._policy.eviction_enabled:
             self._eviction_task = asyncio.create_task(self._eviction_loop())
+        if self._policy.weights_lease_renewal_enabled:
+            self._weight_lease_task = asyncio.create_task(self._weight_lease_loop())
         self._log.info(
             "manager_started",
             component=COMPONENT,
             available=report.usable,
             rejected=len(report.rejections),
+            weights_lease_renewal=self._policy.weights_lease_renewal_enabled,
         )
+        for raw_alias in self._policy.autoload_aliases:
+            alias = ModelAlias(raw_alias)
+            outcome = await self.ensure_ready(alias)
+            if isinstance(outcome, Err):
+                self._log.warning(
+                    "autoload_alias_skipped",
+                    component=COMPONENT,
+                    alias=raw_alias,
+                    code=outcome.error.code,
+                    failure=outcome.error.failure.value,
+                )
+            else:
+                self._log.info("autoload_alias_ready", component=COMPONENT, alias=raw_alias)
 
     async def stop(self, deadline: Deadline) -> None:
         """Drain and disable everything resident, within the deadline.
@@ -271,6 +317,9 @@ class ModelManager:
         if self._eviction_task is not None:
             self._eviction_task.cancel()
             self._eviction_task = None
+        if self._weight_lease_task is not None:
+            self._weight_lease_task.cancel()
+            self._weight_lease_task = None
 
         for record in self._residency.resident():
             if record.state is ResidencyState.READY:
@@ -281,6 +330,14 @@ class ModelManager:
         )
 
     # -- the model lifecycle -----------------------------------------------------------
+
+    async def rescan_registry(self) -> DiscoveryReport:
+        """Operator remount refresh: re-read plugins so a newly staged ``.minisig`` can
+        flip ``signed=True`` under ``AcceptUnsigned`` without a full process restart.
+
+        Does not enable, disable, or invent digests. Enable remains the load gate.
+        """
+        return await self._registry.scan()
 
     async def enable(self, digest: ModelDigest) -> Outcome[RunnerHandle, EnableError]:
         """Take a model from ``ABSENT`` to ``READY``, or refuse and leave nothing behind.
@@ -293,6 +350,181 @@ class ModelManager:
             if self._draining:
                 return self._refuse(digest, EnableFailure.SHUTTING_DOWN, "shutting_down")
             return await self._enable_locked(digest)
+
+    async def ensure_ready(self, alias: ModelAlias) -> Outcome[RunnerHandle, EnableError]:
+        """B2: request-path residency for a **bound** alias.
+
+        * Alias unknown → ``UNKNOWN_DIGEST`` / ``unknown_alias`` (never remapped).
+        * Digest already ``READY`` with a live handle → return it (no reload).
+        * Digest ``ABSENT`` → ``_enable_locked`` (single-flight via ``self._lock``).
+        * Other states (quarantined / failed / mid-load under lock) → refuse clearly.
+
+        Does **not** invent aliases. Bring-up still flips aliases; this only promotes the
+        digest an existing alias already names.
+        """
+        async with self._lock:
+            if self._draining:
+                return self._refuse(
+                    ModelDigest(""), EnableFailure.SHUTTING_DOWN, "shutting_down"
+                )
+            resolved = await self._aliases.resolve(alias)
+            if isinstance(resolved, Err):
+                self._metrics.counter(PROMOTIONS, {"outcome": "unknown_alias"}).inc()
+                self._metrics.counter(MODEL_PROMOTIONS, {"outcome": "unknown_alias"}).inc()
+                return self._refuse(
+                    ModelDigest(""), EnableFailure.UNKNOWN_DIGEST, "unknown_alias"
+                )
+            digest = resolved.value
+            record = self._residency.record(digest)
+            if record.can_serve:
+                handle = self._handles.get(digest)
+                if handle is not None and handle.fence == record.generation:
+                    self._metrics.counter(PROMOTIONS, {"outcome": "already_ready"}).inc()
+                    self._metrics.counter(MODEL_PROMOTIONS, {"outcome": "already_ready"}).inc()
+                    return Ok(handle)
+                self._metrics.counter(PROMOTIONS, {"outcome": "failed"}).inc()
+                self._metrics.counter(MODEL_PROMOTIONS, {"outcome": "failed"}).inc()
+                return self._refuse(digest, EnableFailure.LOAD_FAILED, "handle_missing")
+
+            if record.state is ResidencyState.QUARANTINED:
+                self._metrics.counter(PROMOTIONS, {"outcome": "failed"}).inc()
+                self._metrics.counter(MODEL_PROMOTIONS, {"outcome": "failed"}).inc()
+                return self._refuse(
+                    digest, EnableFailure.QUARANTINED, quarantine_reason(record.findings)
+                )
+
+            if record.state is not ResidencyState.ABSENT:
+                # Under the manager lock another enable cannot be mid-flight. Non-ABSENT
+                # non-READY means FAILED/DRAINING/etc. — refuse rather than force.
+                self._metrics.counter(PROMOTIONS, {"outcome": "failed"}).inc()
+                self._metrics.counter(MODEL_PROMOTIONS, {"outcome": "failed"}).inc()
+                return self._refuse(digest, EnableFailure.ALREADY_RESIDENT, record.state.value)
+
+            self._metrics.counter(PROMOTIONS, {"outcome": "requested"}).inc()
+            self._metrics.counter(MODEL_PROMOTIONS, {"outcome": "requested"}).inc()
+            self._log.info(
+                "residency_promotion_start",
+                component=COMPONENT,
+                alias=alias,
+                digest=digest,
+            )
+            enabled = await self._enable_locked(digest)
+            if isinstance(enabled, Err):
+                self._metrics.counter(PROMOTIONS, {"outcome": "failed"}).inc()
+                self._metrics.counter(MODEL_PROMOTIONS, {"outcome": "failed"}).inc()
+                self._log.warning(
+                    "residency_promotion_failed",
+                    component=COMPONENT,
+                    alias=alias,
+                    digest=digest,
+                    code=enabled.error.code,
+                    failure=enabled.error.failure.value,
+                )
+                return enabled
+            self._metrics.counter(PROMOTIONS, {"outcome": "ready"}).inc()
+            self._metrics.counter(MODEL_PROMOTIONS, {"outcome": "ready"}).inc()
+            self._log.info(
+                "residency_promotion_ready",
+                component=COMPONENT,
+                alias=alias,
+                digest=digest,
+            )
+            return enabled
+
+    async def note_engine_lost(self) -> tuple[ModelDigest, ...]:
+        """Snapshot READY digests and force them ABSENT after engine LOST.
+
+        Completions are failed by the composition root; this only resets residency so a
+        later ``recover_residents`` can re-enable through the normal load path. Plugin
+        registry clear (if any) happens outside — callers must re-scan before recover.
+
+        Withdrawal always goes ``READY → DRAINING → ABSENT`` (no illegal READY→ABSENT).
+        """
+        async with self._lock:
+            ready = tuple(
+                record.digest
+                for record in self._residency.records()
+                if record.state is ResidencyState.READY
+            )
+            pending = set(ready) | set(self._recoverable)
+            self._pending_recover = set(pending)
+            for digest in pending:
+                record = self._residency.record(digest)
+                if record.state is ResidencyState.ABSENT:
+                    self._handles.pop(digest, None)
+                    self._inflight.reset(digest)
+                    continue
+                if record.state is ResidencyState.READY:
+                    drained = self._residency.transition(
+                        digest,
+                        ResidencyState.DRAINING,
+                        reason="engine_lost",
+                        lease=record.lease,
+                    )
+                    if isinstance(drained, Err):
+                        self._log.error(
+                            "engine_lost_drain_refused",
+                            component=COMPONENT,
+                            digest=digest,
+                            error=str(drained.error),
+                        )
+                        continue
+                    record = drained.value
+                await self._release(record)
+                self._handles.pop(digest, None)
+                self._inflight.reset(digest)
+                self._recoverable.discard(digest)
+                absent = self._residency.transition(
+                    digest, ResidencyState.ABSENT, reason="engine_lost", lease=None
+                )
+                if isinstance(absent, Err):
+                    # Mid-load states may need FAILED first.
+                    self._residency.transition(
+                        digest, ResidencyState.FAILED, reason="engine_lost", lease=None
+                    )
+                    self._residency.transition(
+                        digest, ResidencyState.ABSENT, reason="engine_lost", lease=None
+                    )
+            self._log.warning(
+                "engine_lost_residency_reset",
+                component=COMPONENT,
+                digests=len(self._pending_recover),
+            )
+            return tuple(sorted(self._pending_recover))
+
+    async def recover_residents(self) -> dict[str, int]:
+        """Re-enable digests recorded by ``note_engine_lost`` (B7).
+
+        Does **not** resume interrupted inference requests. Unknown/missing registry
+        entries are counted as failed and left for the operator.
+        """
+        if not self._policy.reload_on_engine_recover:
+            self._log.info("recover_residents_skipped", component=COMPONENT, reason="flag_off")
+            return {"skipped": 1, "ready": 0, "failed": 0}
+
+        await self._registry.scan()
+        digests = tuple(sorted(self._pending_recover))
+        self._pending_recover.clear()
+        ready = 0
+        failed = 0
+        for digest in digests:
+            async with self._lock:
+                outcome = await self._enable_locked(digest)
+            if isinstance(outcome, Err):
+                failed += 1
+                self._metrics.counter(RECOVER_RELOADS, {"outcome": "failed"}).inc()
+                self._log.error(
+                    "recover_resident_failed",
+                    component=COMPONENT,
+                    digest=digest,
+                    code=outcome.error.code,
+                )
+            else:
+                ready += 1
+                self._recoverable.add(digest)
+                self._metrics.counter(RECOVER_RELOADS, {"outcome": "ready"}).inc()
+                self._log.info("recover_resident_ready", component=COMPONENT, digest=digest)
+        return {"skipped": 0, "ready": ready, "failed": failed}
 
     async def drain(self, digest: ModelDigest, deadline: Deadline) -> DrainReport:
         """Stop admitting, let in-flight work finish, report what did not.
@@ -350,6 +582,7 @@ class ModelManager:
             await self._release(record)
             self._handles.pop(digest, None)
             self._inflight.reset(digest)
+            self._recoverable.discard(digest)
             transition = self._residency.transition(
                 digest, ResidencyState.ABSENT, reason="disabled", lease=None
             )
@@ -554,6 +787,7 @@ class ModelManager:
                         last_idle_ns=self._inflight.last_idle_ns(record.digest),
                         since_ns=record.since_ns,
                         now_ns=now,
+                        minimum_residency=bool(entry.manifest.policy.minimum_residency),
                     ):
                         evict_candidates.append(record.digest)
 
@@ -561,11 +795,133 @@ class ModelManager:
                     grace = Deadline.after(self._clock, self._policy.evict_drain_grace)
                     await self.drain(digest, grace)
                     await self.disable(digest)
+                    self._metrics.counter(MODEL_EVICTIONS, {"reason": "idle_timeout"}).inc()
                     self._log.info("model_evicted", component=COMPONENT, digest=str(digest))
             except asyncio.CancelledError:
                 break
             except Exception as exc:
                 self._log.error("eviction_loop_error", component=COMPONENT, error=str(exc))
+
+    async def _weight_lease_loop(self) -> None:
+        """Renew WEIGHTS leases for residents that still hold memory.
+
+        The lease TTL is the only bound on a crashed mid-load reservation. Without this
+        tick, a healthy READY model loses its engine lease to the sweeper after
+        ``weights_lease_ttl`` and ``weights_committed_bytes`` silently drops to 0 while
+        GPU residency continues — the stress-validation gap.
+
+        Same lock-yield rule as eviction: if an operator action holds the lock, skip the
+        tick rather than queue behind it.
+        """
+        # Renew well inside the TTL. Cap by eviction_tick so we don't spin denser than
+        # other housekeeping; floor at 1s so a misconfigured 1ms tick cannot DOS renew.
+        tick = Millis(
+            max(
+                1_000,
+                min(int(self._policy.eviction_tick_ms), int(self._policy.weights_lease_ttl) // 3),
+            )
+        )
+        while True:
+            try:
+                await self._clock.sleep(tick)
+                if self._draining:
+                    break
+                if self._lock.locked():
+                    continue
+                await self._renew_weight_leases()
+            except asyncio.CancelledError:
+                break
+            except Exception as exc:
+                self._log.error("weight_lease_loop_error", component=COMPONENT, error=str(exc))
+
+    async def _renew_weight_leases(self) -> None:
+        """Renew or rebind every resident WEIGHTS lease; warn on ledger/residency drift."""
+        for record in self._residency.resident():
+            if record.lease is None:
+                self._metrics.counter(WEIGHT_ACCOUNTING_DIVERGENCE, {"reason": "missing_lease"}).inc()
+                self._log.warning(
+                    "weight_accounting_divergence",
+                    component=COMPONENT,
+                    digest=str(record.digest),
+                    state=record.state.value,
+                    detail="resident_holds_memory_without_lease",
+                )
+                continue
+            renewed = await self._memory.renew(record.lease)
+            if isinstance(renewed, Ok):
+                self._metrics.counter(WEIGHT_LEASE_RENEWS, {"result": "ok"}).inc()
+                continue
+            reason = renewed.error.reason
+            self._metrics.counter(
+                WEIGHT_LEASE_RENEWS, {"result": reason.value if hasattr(reason, "value") else str(reason)}
+            ).inc()
+            self._metrics.counter(
+                WEIGHT_ACCOUNTING_DIVERGENCE, {"reason": "renew_failed"}
+            ).inc()
+            self._log.warning(
+                "weight_accounting_divergence",
+                component=COMPONENT,
+                digest=str(record.digest),
+                state=record.state.value,
+                lease=str(record.lease),
+                denial=reason.value if hasattr(reason, "value") else str(reason),
+                detail="ledger_lease_missing_while_resident_ready",
+            )
+            if reason in {DenialReason.UNKNOWN_LEASE, DenialReason.LEASE_EXPIRED}:
+                await self._rebind_weight_lease(record.digest)
+
+    async def _rebind_weight_lease(self, digest: ModelDigest) -> None:
+        """Best-effort: re-reserve + commit declared weight bytes and attach the new lease."""
+        entry = self._registry.entry(digest)
+        if entry is None:
+            return
+        record = self._residency.record(digest)
+        if not record.holds_memory or record.state is not ResidencyState.READY:
+            return
+        requested = Bytes(entry.manifest.weight_bytes + PROCESS_FLOOR_BYTES)
+        reserved = await self._memory.try_reserve(
+            ReservationRequest(
+                tenant=_WEIGHTS_TENANT,
+                pool=PoolId.WEIGHTS,
+                requested=requested,
+                workload=WorkloadClass.MAINTENANCE,
+                ttl=self._policy.weights_lease_ttl,
+            )
+        )
+        if isinstance(reserved, Err):
+            self._log.error(
+                "weight_lease_rebind_denied",
+                component=COMPONENT,
+                digest=str(digest),
+                denial=reserved.error.reason.value,
+            )
+            return
+        lease = reserved.value
+        # Commit declared weights (not reserve+floor): matches the initial load settle path
+        # where actual_bytes ≈ weight_bytes and the floor was headroom, not charged residency.
+        actual = Bytes(entry.manifest.weight_bytes)
+        committed = await self._memory.commit(lease.lease, actual)
+        if isinstance(committed, Err):
+            await self._memory.release(lease.lease, zeroize=True)
+            self._log.error(
+                "weight_lease_rebind_commit_failed",
+                component=COMPONENT,
+                digest=str(digest),
+                quarantine=committed.error.reason.value,
+            )
+            return
+        rebound = self._residency.rebind_lease(digest, lease.lease, reason="weight_lease_rebound")
+        if isinstance(rebound, Err):
+            await self._memory.release(lease.lease, zeroize=True)
+            return
+        self._metrics.counter(WEIGHT_LEASE_REBINDS, {}).inc()
+        self._log.warning(
+            "weight_lease_rebound_ok",
+            component=COMPONENT,
+            digest=str(digest),
+            lease=str(lease.lease),
+            bytes=int(actual),
+        )
 
     # -- internals ---------------------------------------------------------------------
 
@@ -596,6 +952,9 @@ class ModelManager:
         invalid manifest.
         """
         entry = self._admit(digest)
+        if isinstance(entry, Err) and entry.error.failure is EnableFailure.CAPACITY_EXCEEDED:
+            await self._pressure_evict_for_slot(digest)
+            entry = self._admit(digest)
         if isinstance(entry, Err):
             return entry
 
@@ -605,6 +964,7 @@ class ModelManager:
         # the path; keep the directory so argv resolution stays a no-op tuple.
         model_path = entry.value.locator
         port: int | None = None
+        mmproj_path: str | None = None
         if manifest.runtime.runner is not RunnerKind.NULL:
             try:
                 model_path = resolve_model_artefact(entry.value.locator)
@@ -616,6 +976,13 @@ class ModelManager:
                 # INVALID_MANIFEST — widening that enum is the better fix and belongs to the
                 # `interfaces` owner, not to this call site.
                 return self._refuse(digest, EnableFailure.INVALID_MANIFEST, "artefact_missing")
+            if manifest.runtime.mmproj is not None:
+                try:
+                    mmproj_path = resolve_mmproj_artefact(
+                        entry.value.locator, manifest.runtime.mmproj
+                    )
+                except ConfigurationError:
+                    return self._refuse(digest, EnableFailure.INVALID_MANIFEST, "mmproj_missing")
             # Allocated only once the artefact is known to exist, so a doomed enable does not
             # consume a port number that the next one then skips.
             port = self._allocate_engine_port()
@@ -629,6 +996,9 @@ class ModelManager:
                 # to carry only `port`, so mypy matched it against `host: str` — and at runtime
                 # such a dict could legally have supplied `host=8080`.
                 port=port,
+                mmproj_path=mmproj_path,
+                served_name=manifest.runtime.served_name,
+                disable_thinking=bool(manifest.runtime.disable_thinking),
             )
         except ConfigurationError:
             return self._refuse(digest, EnableFailure.INVALID_MANIFEST, "argv_resolution_failed")
@@ -651,6 +1021,14 @@ class ModelManager:
                 )
 
         reservation = await self._reserve(digest, manifest)
+        if isinstance(reservation, Err) and reservation.error.failure is EnableFailure.NO_MEMORY:
+            needed = Bytes(int(manifest.weight_bytes) + PROCESS_FLOOR_BYTES)
+            await self._pressure_evict_for_weight(needed, exclude=digest)
+            # Failed reserve returned the digest to ABSENT; re-admit then retry once.
+            re_admitted = self._admit(digest)
+            if isinstance(re_admitted, Err):
+                return re_admitted
+            reservation = await self._reserve(digest, manifest)
         if isinstance(reservation, Err):
             return reservation
 
@@ -754,6 +1132,162 @@ class ModelManager:
                 non_llms += 1
         return llms, non_llms
 
+    def residency_resource_views(self) -> tuple[dict[str, object], ...]:
+        """Operator-facing residency rows for status (eviction eligibility, weight claim)."""
+        now = self._clock.now_ns()
+        views: list[dict[str, object]] = []
+        for record in self._residency.records():
+            entry = self._registry.entry(record.digest)
+            inflight = self._inflight.count(record.digest)
+            tier = entry.manifest.policy.tier if entry is not None else None
+            minimum = (
+                bool(entry.manifest.policy.minimum_residency) if entry is not None else False
+            )
+            blocked = None
+            if entry is not None:
+                blocked = ResidencyPolicy.eviction_blocked_reason(
+                    tier=entry.manifest.policy.tier,
+                    state=record.state,
+                    inflight_count=inflight,
+                    minimum_residency=minimum,
+                )
+            weight = (
+                int(entry.manifest.weight_bytes) + PROCESS_FLOOR_BYTES
+                if entry is not None
+                else None
+            )
+            last_idle = self._inflight.last_idle_ns(record.digest)
+            idle_start = last_idle if last_idle is not None else record.since_ns
+            views.append(
+                {
+                    "digest": str(record.digest),
+                    "state": record.state.value,
+                    "tier": tier.value if tier is not None else None,
+                    "residency_class": (
+                        entry.manifest.policy.residency_class.value if entry is not None else None
+                    ),
+                    "weight_bytes_with_floor": weight,
+                    "inflight": inflight,
+                    "idle_for_ns": max(0, int(now) - int(idle_start)),
+                    "eviction_priority": (
+                        int(entry.manifest.policy.eviction_priority) if entry is not None else None
+                    ),
+                    "load_priority": (
+                        int(entry.manifest.policy.load_priority) if entry is not None else None
+                    ),
+                    "minimum_residency": minimum,
+                    "eviction_eligible": blocked is None and record.state is ResidencyState.READY,
+                    "eviction_blocked_reason": blocked,
+                    "why_loaded": record.reason,
+                }
+            )
+        return tuple(views)
+
+    def _eviction_candidates(
+        self, *, exclude: ModelDigest
+    ) -> tuple[EvictionCandidate, ...]:
+        now = self._clock.now_ns()
+        out: list[EvictionCandidate] = []
+        for record in self._residency.records():
+            if record.digest == exclude or not record.holds_memory:
+                continue
+            entry = self._registry.entry(record.digest)
+            if entry is None:
+                continue
+            pol = entry.manifest.policy
+            inflight = self._inflight.count(record.digest)
+            if inflight > 0:
+                self._metrics.counter(
+                    MODEL_EVICTION_BLOCKED_INFLIGHT, {"digest": str(record.digest)[:24]}
+                ).inc()
+            last_idle = self._inflight.last_idle_ns(record.digest)
+            idle_start = last_idle if last_idle is not None else record.since_ns
+            out.append(
+                EvictionCandidate(
+                    digest=record.digest,
+                    tier=pol.tier,
+                    state=record.state,
+                    weight_bytes=Bytes(int(entry.manifest.weight_bytes) + PROCESS_FLOOR_BYTES),
+                    inflight_count=inflight,
+                    idle_duration_ns=Nanos(max(0, int(now) - int(idle_start))),
+                    eviction_priority=int(pol.eviction_priority),
+                    minimum_residency=bool(pol.minimum_residency),
+                )
+            )
+        return tuple(out)
+
+    async def _disable_unlocked(self, digest: ModelDigest, *, reason: str) -> bool:
+        """Release a resident while the manager lock is already held (pressure eviction)."""
+        record = self._residency.record(digest)
+        if record.state is ResidencyState.ABSENT:
+            return False
+        if record.state is ResidencyState.READY:
+            drained = self._residency.transition(
+                digest, ResidencyState.DRAINING, reason=reason, lease=record.lease
+            )
+            if isinstance(drained, Err):
+                return False
+            record = drained.value
+        await self._release(record)
+        self._handles.pop(digest, None)
+        self._inflight.reset(digest)
+        self._recoverable.discard(digest)
+        absent = self._residency.transition(
+            digest, ResidencyState.ABSENT, reason=reason, lease=None
+        )
+        if isinstance(absent, Err):
+            self._residency.transition(
+                digest, ResidencyState.FAILED, reason=reason, lease=None
+            )
+            self._residency.transition(
+                digest, ResidencyState.ABSENT, reason=reason, lease=None
+            )
+        self._metrics.counter(MODEL_EVICTIONS, {"reason": reason}).inc()
+        self._log.info(
+            "model_pressure_evicted",
+            component=COMPONENT,
+            digest=str(digest),
+            reason=reason,
+        )
+        return True
+
+    async def _pressure_evict_for_weight(
+        self, needed: Bytes, *, exclude: ModelDigest
+    ) -> tuple[ModelDigest, ...]:
+        """Evict idle eligible WARM/COLD residents until ``needed`` weight bytes are free."""
+        victims = ResidencyPolicy.pick_pressure_victims(
+            self._eviction_candidates(exclude=exclude),
+            needed_bytes=needed,
+        )
+        freed: list[ModelDigest] = []
+        for digest in victims:
+            if await self._disable_unlocked(digest, reason="pressure_weight"):
+                freed.append(digest)
+        return tuple(freed)
+
+    async def _pressure_evict_for_slot(self, incoming: ModelDigest) -> tuple[ModelDigest, ...]:
+        """Free one residency slot of the same class as ``incoming`` when possible."""
+        entry = self._registry.entry(incoming)
+        if entry is None:
+            return ()
+        want_llm = is_llm_resident(entry.manifest)
+        filtered: list[EvictionCandidate] = []
+        for cand in self._eviction_candidates(exclude=incoming):
+            other = self._registry.entry(cand.digest)
+            if other is None:
+                continue
+            if is_llm_resident(other.manifest) is want_llm:
+                filtered.append(cand)
+        victims = ResidencyPolicy.pick_pressure_victims(
+            tuple(filtered),
+            needed_bytes=Bytes(1),
+        )
+        freed: list[ModelDigest] = []
+        for digest in victims[:1]:
+            if await self._disable_unlocked(digest, reason="pressure_slot"):
+                freed.append(digest)
+        return tuple(freed)
+
     async def _reserve(
         self, digest: ModelDigest, manifest: ModelManifest
     ) -> Outcome[Reservation, EnableError]:
@@ -835,7 +1369,20 @@ class ModelManager:
         # The actual figure is committed either way. The ledger must track reality, not
         # permission: refusing to record an over-run would leave every later admission decision
         # wrong in the same direction as the one that caused this.
-        await self._memory.commit(lease.lease, loaded.actual_bytes)
+        committed = await self._memory.commit(lease.lease, loaded.actual_bytes)
+        if isinstance(committed, Err):
+            # Fail closed: READY with an uncommitted / unknown lease is the accounting gap
+            # that presented as weights_committed_bytes=0 under stress.
+            await self._memory.release(lease.lease, zeroize=True)
+            self._residency.transition(
+                digest,
+                ResidencyState.QUARANTINED,
+                reason=committed.error.reason.value,
+                lease=None,
+            )
+            return self._refuse(
+                digest, EnableFailure.QUARANTINED, committed.error.reason.value
+            )
 
         if findings:
             await self._memory.release(lease.lease, zeroize=True)
@@ -864,6 +1411,7 @@ class ModelManager:
             max_concurrent_sequences=int(manifest.policy.max_concurrent_sequences),
         )
         self._handles[digest] = handle
+        self._recoverable.add(digest)
         self._metrics.counter(ENABLES, {"outcome": "ready"}).inc()
         self._log.info(
             "model_ready",

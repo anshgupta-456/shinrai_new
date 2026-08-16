@@ -1,0 +1,1451 @@
+{
+  "ok": true,
+  "phases": [
+    {
+      "name": "baseline-corporate-1",
+      "isolation": {
+        "ok": true,
+        "checks": [
+          {
+            "id": "isolation_summary",
+            "status": "pass",
+            "message": "no leaks observed"
+          }
+        ]
+      }
+    },
+    {
+      "name": "baseline-education-1",
+      "isolation": {
+        "ok": true,
+        "checks": [
+          {
+            "id": "isolation_summary",
+            "status": "pass",
+            "message": "no leaks observed"
+          }
+        ]
+      }
+    },
+    {
+      "name": "baseline-factory-1",
+      "isolation": {
+        "ok": true,
+        "checks": [
+          {
+            "id": "factory_wall_factory-stress-001_vs_factory-stress-002",
+            "status": "pass",
+            "message": "404"
+          },
+          {
+            "id": "isolation_summary",
+            "status": "pass",
+            "message": "no leaks observed"
+          }
+        ]
+      }
+    },
+    {
+      "name": "baseline-corporate-2",
+      "isolation": {
+        "ok": true,
+        "checks": [
+          {
+            "id": "file_cross_product",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "file_cross_tenant",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "file_cross_product",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "file_cross_tenant",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "isolation_summary",
+            "status": "pass",
+            "message": "no leaks observed"
+          }
+        ]
+      }
+    },
+    {
+      "name": "baseline-education-2",
+      "isolation": {
+        "ok": true,
+        "checks": [
+          {
+            "id": "file_cross_product",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "file_cross_tenant",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "file_cross_product",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "file_cross_tenant",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "isolation_summary",
+            "status": "pass",
+            "message": "no leaks observed"
+          }
+        ]
+      }
+    },
+    {
+      "name": "baseline-factory-2",
+      "isolation": {
+        "ok": true,
+        "checks": [
+          {
+            "id": "factory_wall_factory-stress-001_vs_factory-stress-002",
+            "status": "pass",
+            "message": "404"
+          },
+          {
+            "id": "factory_wall_factory-stress-002_vs_factory-stress-001",
+            "status": "pass",
+            "message": "404"
+          },
+          {
+            "id": "isolation_summary",
+            "status": "pass",
+            "message": "no leaks observed"
+          }
+        ]
+      }
+    },
+    {
+      "name": "baseline-corporate-4",
+      "isolation": {
+        "ok": true,
+        "checks": [
+          {
+            "id": "file_cross_product",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "file_cross_tenant",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "file_cross_product",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "file_cross_tenant",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "file_cross_product",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "file_cross_tenant",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "file_cross_product",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "file_cross_tenant",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "isolation_summary",
+            "status": "pass",
+            "message": "no leaks observed"
+          }
+        ]
+      }
+    },
+    {
+      "name": "baseline-education-4",
+      "isolation": {
+        "ok": true,
+        "checks": [
+          {
+            "id": "file_cross_product",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "file_cross_tenant",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "file_cross_product",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "file_cross_tenant",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "file_cross_product",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "file_cross_tenant",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "file_cross_product",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "file_cross_tenant",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "isolation_summary",
+            "status": "pass",
+            "message": "no leaks observed"
+          }
+        ]
+      }
+    },
+    {
+      "name": "baseline-factory-4",
+      "isolation": {
+        "ok": true,
+        "checks": [
+          {
+            "id": "factory_wall_factory-stress-002_vs_factory-stress-001",
+            "status": "pass",
+            "message": "404"
+          },
+          {
+            "id": "factory_wall_factory-stress-001_vs_factory-stress-002",
+            "status": "pass",
+            "message": "404"
+          },
+          {
+            "id": "factory_wall_factory-stress-003_vs_factory-stress-001",
+            "status": "pass",
+            "message": "404"
+          },
+          {
+            "id": "factory_wall_factory-stress-004_vs_factory-stress-001",
+            "status": "pass",
+            "message": "404"
+          },
+          {
+            "id": "isolation_summary",
+            "status": "pass",
+            "message": "no leaks observed"
+          }
+        ]
+      }
+    },
+    {
+      "name": "baseline-corporate-8",
+      "isolation": {
+        "ok": true,
+        "checks": [
+          {
+            "id": "file_cross_product",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "file_cross_tenant",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "file_cross_product",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "file_cross_tenant",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "file_cross_product",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "file_cross_tenant",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "file_cross_product",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "file_cross_tenant",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "file_cross_product",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "file_cross_tenant",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "file_cross_product",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "file_cross_tenant",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "file_cross_product",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "file_cross_tenant",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "file_cross_product",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "file_cross_tenant",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "isolation_summary",
+            "status": "pass",
+            "message": "no leaks observed"
+          }
+        ]
+      }
+    },
+    {
+      "name": "baseline-education-8",
+      "isolation": {
+        "ok": true,
+        "checks": [
+          {
+            "id": "file_cross_product",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "file_cross_tenant",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "file_cross_product",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "file_cross_tenant",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "file_cross_product",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "file_cross_tenant",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "file_cross_product",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "file_cross_tenant",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "file_cross_product",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "file_cross_tenant",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "file_cross_product",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "file_cross_tenant",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "file_cross_product",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "file_cross_tenant",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "file_cross_product",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "file_cross_tenant",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "isolation_summary",
+            "status": "pass",
+            "message": "no leaks observed"
+          }
+        ]
+      }
+    },
+    {
+      "name": "baseline-factory-8",
+      "isolation": {
+        "ok": true,
+        "checks": [
+          {
+            "id": "factory_wall_factory-stress-001_vs_factory-stress-002",
+            "status": "pass",
+            "message": "404"
+          },
+          {
+            "id": "factory_wall_factory-stress-003_vs_factory-stress-001",
+            "status": "pass",
+            "message": "404"
+          },
+          {
+            "id": "factory_wall_factory-stress-002_vs_factory-stress-001",
+            "status": "pass",
+            "message": "404"
+          },
+          {
+            "id": "factory_wall_factory-stress-007_vs_factory-stress-001",
+            "status": "pass",
+            "message": "404"
+          },
+          {
+            "id": "factory_wall_factory-stress-008_vs_factory-stress-001",
+            "status": "pass",
+            "message": "404"
+          },
+          {
+            "id": "factory_wall_factory-stress-004_vs_factory-stress-001",
+            "status": "pass",
+            "message": "404"
+          },
+          {
+            "id": "factory_wall_factory-stress-006_vs_factory-stress-001",
+            "status": "pass",
+            "message": "404"
+          },
+          {
+            "id": "factory_wall_factory-stress-005_vs_factory-stress-001",
+            "status": "pass",
+            "message": "404"
+          },
+          {
+            "id": "isolation_summary",
+            "status": "pass",
+            "message": "no leaks observed"
+          }
+        ]
+      }
+    },
+    {
+      "name": "mixed-2-2-2",
+      "isolation": {
+        "ok": true,
+        "checks": [
+          {
+            "id": "factory_wall_factory-stress-002_vs_factory-stress-001",
+            "status": "pass",
+            "message": "404"
+          },
+          {
+            "id": "factory_wall_factory-stress-001_vs_factory-stress-002",
+            "status": "pass",
+            "message": "404"
+          },
+          {
+            "id": "file_cross_product",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "file_cross_tenant",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "file_cross_product",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "file_cross_tenant",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "file_cross_product",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "file_cross_tenant",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "file_cross_product",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "file_cross_tenant",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "isolation_summary",
+            "status": "pass",
+            "message": "no leaks observed"
+          }
+        ]
+      }
+    },
+    {
+      "name": "mixed-4-4-4",
+      "isolation": {
+        "ok": true,
+        "checks": [
+          {
+            "id": "factory_wall_factory-stress-001_vs_factory-stress-002",
+            "status": "pass",
+            "message": "404"
+          },
+          {
+            "id": "factory_wall_factory-stress-003_vs_factory-stress-001",
+            "status": "pass",
+            "message": "404"
+          },
+          {
+            "id": "factory_wall_factory-stress-004_vs_factory-stress-001",
+            "status": "pass",
+            "message": "404"
+          },
+          {
+            "id": "factory_wall_factory-stress-002_vs_factory-stress-001",
+            "status": "pass",
+            "message": "404"
+          },
+          {
+            "id": "file_cross_product",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "file_cross_tenant",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "file_cross_product",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "file_cross_tenant",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "file_cross_product",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "file_cross_tenant",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "file_cross_product",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "file_cross_tenant",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "file_cross_product",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "file_cross_tenant",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "file_cross_product",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "file_cross_tenant",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "file_cross_product",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "file_cross_tenant",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "file_cross_product",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "file_cross_tenant",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "isolation_summary",
+            "status": "pass",
+            "message": "no leaks observed"
+          }
+        ]
+      }
+    },
+    {
+      "name": "mixed-8-4-4",
+      "isolation": {
+        "ok": true,
+        "checks": [
+          {
+            "id": "factory_wall_factory-stress-001_vs_factory-stress-002",
+            "status": "pass",
+            "message": "404"
+          },
+          {
+            "id": "factory_wall_factory-stress-002_vs_factory-stress-001",
+            "status": "pass",
+            "message": "404"
+          },
+          {
+            "id": "factory_wall_factory-stress-004_vs_factory-stress-001",
+            "status": "pass",
+            "message": "404"
+          },
+          {
+            "id": "factory_wall_factory-stress-003_vs_factory-stress-001",
+            "status": "pass",
+            "message": "404"
+          },
+          {
+            "id": "file_cross_product",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "file_cross_tenant",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "file_cross_product",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "file_cross_tenant",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "file_cross_product",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "file_cross_tenant",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "file_cross_product",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "file_cross_tenant",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "file_cross_product",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "file_cross_tenant",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "file_cross_product",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "file_cross_tenant",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "file_cross_product",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "file_cross_tenant",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "file_cross_product",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "file_cross_tenant",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "isolation_summary",
+            "status": "pass",
+            "message": "no leaks observed"
+          }
+        ]
+      }
+    },
+    {
+      "name": "mixed-4-8-4",
+      "isolation": {
+        "ok": true,
+        "checks": [
+          {
+            "id": "factory_wall_factory-stress-002_vs_factory-stress-001",
+            "status": "pass",
+            "message": "404"
+          },
+          {
+            "id": "factory_wall_factory-stress-001_vs_factory-stress-002",
+            "status": "pass",
+            "message": "404"
+          },
+          {
+            "id": "factory_wall_factory-stress-004_vs_factory-stress-001",
+            "status": "pass",
+            "message": "404"
+          },
+          {
+            "id": "factory_wall_factory-stress-003_vs_factory-stress-001",
+            "status": "pass",
+            "message": "404"
+          },
+          {
+            "id": "file_cross_product",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "file_cross_tenant",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "file_cross_product",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "file_cross_tenant",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "file_cross_product",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "file_cross_tenant",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "file_cross_product",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "file_cross_tenant",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "file_cross_product",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "file_cross_tenant",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "file_cross_product",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "file_cross_tenant",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "file_cross_product",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "file_cross_tenant",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "file_cross_product",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "file_cross_tenant",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "isolation_summary",
+            "status": "pass",
+            "message": "no leaks observed"
+          }
+        ]
+      }
+    },
+    {
+      "name": "mixed-4-4-8",
+      "isolation": {
+        "ok": true,
+        "checks": [
+          {
+            "id": "factory_wall_factory-stress-004_vs_factory-stress-001",
+            "status": "pass",
+            "message": "404"
+          },
+          {
+            "id": "factory_wall_factory-stress-001_vs_factory-stress-002",
+            "status": "pass",
+            "message": "404"
+          },
+          {
+            "id": "factory_wall_factory-stress-005_vs_factory-stress-001",
+            "status": "pass",
+            "message": "404"
+          },
+          {
+            "id": "factory_wall_factory-stress-006_vs_factory-stress-001",
+            "status": "pass",
+            "message": "404"
+          },
+          {
+            "id": "factory_wall_factory-stress-002_vs_factory-stress-001",
+            "status": "pass",
+            "message": "404"
+          },
+          {
+            "id": "factory_wall_factory-stress-008_vs_factory-stress-001",
+            "status": "pass",
+            "message": "404"
+          },
+          {
+            "id": "factory_wall_factory-stress-007_vs_factory-stress-001",
+            "status": "pass",
+            "message": "404"
+          },
+          {
+            "id": "factory_wall_factory-stress-003_vs_factory-stress-001",
+            "status": "pass",
+            "message": "404"
+          },
+          {
+            "id": "file_cross_product",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "file_cross_tenant",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "file_cross_product",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "file_cross_tenant",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "file_cross_product",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "file_cross_tenant",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "file_cross_product",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "file_cross_tenant",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "file_cross_product",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "file_cross_tenant",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "file_cross_product",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "file_cross_tenant",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "file_cross_product",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "file_cross_tenant",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "file_cross_product",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "file_cross_tenant",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "isolation_summary",
+            "status": "pass",
+            "message": "no leaks observed"
+          }
+        ]
+      }
+    },
+    {
+      "name": "pressure-2-2-2-light",
+      "isolation": {
+        "ok": true,
+        "checks": [
+          {
+            "id": "factory_wall_factory-stress-001_vs_factory-stress-002",
+            "status": "pass",
+            "message": "404"
+          },
+          {
+            "id": "factory_wall_factory-stress-002_vs_factory-stress-001",
+            "status": "pass",
+            "message": "404"
+          },
+          {
+            "id": "file_cross_product",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "file_cross_tenant",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "file_cross_product",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "file_cross_tenant",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "file_cross_product",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "file_cross_tenant",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "file_cross_product",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "file_cross_tenant",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "isolation_summary",
+            "status": "pass",
+            "message": "no leaks observed"
+          }
+        ]
+      }
+    },
+    {
+      "name": "pressure-2-2-2-medium",
+      "isolation": {
+        "ok": true,
+        "checks": [
+          {
+            "id": "factory_wall_factory-stress-001_vs_factory-stress-002",
+            "status": "pass",
+            "message": "404"
+          },
+          {
+            "id": "factory_wall_factory-stress-002_vs_factory-stress-001",
+            "status": "pass",
+            "message": "404"
+          },
+          {
+            "id": "file_cross_product",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "file_cross_tenant",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "file_cross_product",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "file_cross_tenant",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "file_cross_product",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "file_cross_tenant",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "file_cross_product",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "file_cross_tenant",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "isolation_summary",
+            "status": "pass",
+            "message": "no leaks observed"
+          }
+        ]
+      }
+    },
+    {
+      "name": "pressure-2-2-2-heavy",
+      "isolation": {
+        "ok": true,
+        "checks": [
+          {
+            "id": "factory_wall_factory-stress-002_vs_factory-stress-001",
+            "status": "pass",
+            "message": "404"
+          },
+          {
+            "id": "factory_wall_factory-stress-001_vs_factory-stress-002",
+            "status": "pass",
+            "message": "404"
+          },
+          {
+            "id": "file_cross_product",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "file_cross_tenant",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "file_cross_product",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "file_cross_tenant",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "file_cross_product",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "file_cross_tenant",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "file_cross_product",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "file_cross_tenant",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "isolation_summary",
+            "status": "pass",
+            "message": "no leaks observed"
+          }
+        ]
+      }
+    },
+    {
+      "name": "pressure-2-2-2-pressure",
+      "isolation": {
+        "ok": true,
+        "checks": [
+          {
+            "id": "factory_wall_factory-stress-001_vs_factory-stress-002",
+            "status": "pass",
+            "message": "404"
+          },
+          {
+            "id": "factory_wall_factory-stress-002_vs_factory-stress-001",
+            "status": "pass",
+            "message": "404"
+          },
+          {
+            "id": "file_cross_product",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "file_cross_tenant",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "file_cross_product",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "file_cross_tenant",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "file_cross_product",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "file_cross_tenant",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "file_cross_product",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "file_cross_tenant",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "isolation_summary",
+            "status": "pass",
+            "message": "no leaks observed"
+          }
+        ]
+      }
+    },
+    {
+      "name": "pressure-4-4-4-heavy",
+      "isolation": {
+        "ok": true,
+        "checks": [
+          {
+            "id": "factory_wall_factory-stress-001_vs_factory-stress-002",
+            "status": "pass",
+            "message": "404"
+          },
+          {
+            "id": "factory_wall_factory-stress-003_vs_factory-stress-001",
+            "status": "pass",
+            "message": "404"
+          },
+          {
+            "id": "factory_wall_factory-stress-004_vs_factory-stress-001",
+            "status": "pass",
+            "message": "404"
+          },
+          {
+            "id": "factory_wall_factory-stress-002_vs_factory-stress-001",
+            "status": "pass",
+            "message": "404"
+          },
+          {
+            "id": "file_cross_product",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "file_cross_tenant",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "file_cross_product",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "file_cross_tenant",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "file_cross_product",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "file_cross_tenant",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "file_cross_product",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "file_cross_tenant",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "file_cross_product",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "file_cross_tenant",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "file_cross_product",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "file_cross_tenant",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "file_cross_product",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "file_cross_tenant",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "file_cross_product",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "file_cross_tenant",
+            "status": "pass",
+            "message": "http=404"
+          },
+          {
+            "id": "isolation_summary",
+            "status": "pass",
+            "message": "no leaks observed"
+          }
+        ]
+      }
+    },
+    {
+      "name": "spark-wave-medium-n8",
+      "isolation": {
+        "ok": true,
+        "checks": []
+      }
+    },
+    {
+      "name": "spark-wave-heavy-n16",
+      "isolation": {
+        "ok": true,
+        "checks": []
+      }
+    },
+    {
+      "name": "recovery-after-pressure",
+      "isolation": {
+        "ok": true,
+        "checks": []
+      }
+    },
+    {
+      "name": "burst-idle-to-high",
+      "isolation": {
+        "ok": true,
+        "checks": []
+      }
+    },
+    {
+      "name": "recovery-after-burst",
+      "isolation": {
+        "ok": true,
+        "checks": []
+      }
+    }
+  ]
+}

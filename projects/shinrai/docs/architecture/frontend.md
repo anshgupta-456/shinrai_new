@@ -58,7 +58,7 @@ All backend calls go through `src/lib/coreClient.ts` (~1697 lines). Endpoints hi
 | PageAgent | `ui/plan` (503 → `page_agent_disabled`) | DOM plan+execute lane |
 
 !!! info "API base resolution"
-    Prod `https://shinrai-api.shristyverse.com`; localhost `http://localhost:3001` (auth) / `:3051` (proxy); otherwise `NEXT_PUBLIC_SHINRAI_API_BASE`. `agentApiBase()` bypasses the Next rewrite for long uploads. Factory routes **always** target core-be directly.
+    Prod `https://shinrai-api.shristyverse.com`; localhost `http://localhost:3001`; otherwise `NEXT_PUBLIC_SHINRAI_API_BASE`. `agentApiBase()` bypasses the Next rewrite for long uploads. Factory routes **always** target core-be directly.
 
 ## Internal flow
 
@@ -106,7 +106,7 @@ graph LR
 | Env var | Scope | Purpose |
 | --- | --- | --- |
 | `NEXT_PUBLIC_SHINRAI_API_BASE` | client | API origin override |
-| `CORE_API_PROXY_TARGET` | server | Rewrite target for `/agent/*` and `/health` (default `http://127.0.0.1:3051`) |
+| `CORE_API_PROXY_TARGET` | server | Rewrite target for `/agent/*` and `/health` (default `http://127.0.0.1:3001`) |
 | `NEXT_PUBLIC_SHINRAI_DEV_LOGIN` | client | Show dev-login panel |
 | `SHINRAI_ALLOW_DEV_LOGIN` | server | Enable `/api/dev-login` route |
 | `SUPABASE_JWT_SECRET` | server | Dev-login JWT signing (shared with core-be) |
@@ -116,7 +116,7 @@ graph LR
 **Ports & scripts.** `npm run dev` → `next dev -p 3137`; `npm run build` → `next build` (output `standalone`); `npm start` → `next start -p 3137`. `npm run theme:build` compiles the Astryx theme; `npm run typecheck` runs `tsc --noEmit`; `npm run test:unit` runs the native node test runner over `tests/unit/*.test.mts`.
 
 !!! note "Security headers / CSP"
-    `next.config.ts` sets a strict CSP with a `connect-src` allow-list (API origin + localhost `3001`/`3051`), HSTS, `X-Frame-Options: DENY`, `Permissions-Policy: microphone=(self)` (for voice/dictation), `nosniff`, and `no-referrer`. `poweredByHeader` is `false` and `reactStrictMode` is on.
+    `next.config.ts` sets a strict CSP with a `connect-src` allow-list (API origin + localhost `3001`), HSTS, `X-Frame-Options: DENY`, `Permissions-Policy: microphone=(self)` (for voice/dictation), `nosniff`, and `no-referrer`. `poweredByHeader` is `false` and `reactStrictMode` is on.
 
 ## Key files
 

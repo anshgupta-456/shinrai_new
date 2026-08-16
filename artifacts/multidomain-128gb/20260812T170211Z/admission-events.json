@@ -1,0 +1,17 @@
+[
+  {
+    "timestamp": "2026-08-12T17:02:27.743888+00:00",
+    "domain": "spark-generate",
+    "tenant": "spark-stress-001",
+    "model": "factory-vlm",
+    "http": 404,
+    "taxonomy": "HTTP_4XX",
+    "body": {
+      "code": "MODEL_RESIDENCY_UNAVAILABLE",
+      "message": "unknown_digest:unknown_alias",
+      "request_id": "01KZVESRME85JNZ35WAB8J7G55",
+      "retry_after_ms": null
+    },
+    "intensity": "LIGHT"
+  }
+]

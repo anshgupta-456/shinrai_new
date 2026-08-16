@@ -680,6 +680,9 @@ def _resolve_named_custom_runtime(
             # Gate env key fallbacks on authoritative hosts (#28660)
             (os.getenv("OPENAI_API_KEY", "").strip()     if _da_is_openai_url else ""),
             (os.getenv("OPENROUTER_API_KEY", "").strip() if _da_is_openrouter  else ""),
+            # SHINRAI (VENDORED): Spark genius OpenAI proxy Bearer
+            (os.getenv("SHINRAI_GENIUS_API_KEY") or "").strip(),
+            (os.getenv("SHINRAI_SPARK_TOKEN") or "").strip(),
             # Bonus (#28660): derive `<VENDOR>_API_KEY` from the host so users
             # who set DEEPSEEK_API_KEY / GROQ_API_KEY / MISTRAL_API_KEY get the
             # intuitive match without configuring `custom_providers` first.
@@ -737,6 +740,9 @@ def _resolve_named_custom_runtime(
         # OPENAI_API_KEY to a local-llm endpoint leaks credentials (#28660).
         (os.getenv("OPENAI_API_KEY", "").strip()     if _cp_is_openai_url  else ""),
         (os.getenv("OPENROUTER_API_KEY", "").strip() if _cp_is_openrouter  else ""),
+        # SHINRAI (VENDORED): Spark genius OpenAI proxy Bearer
+        (os.getenv("SHINRAI_GENIUS_API_KEY") or "").strip(),
+        (os.getenv("SHINRAI_SPARK_TOKEN") or "").strip(),
         # Bonus (#28660): derive `<VENDOR>_API_KEY` from the host as a final
         # fallback when key_env wasn't set explicitly.
         _host_derived_api_key(base_url),
@@ -871,6 +877,13 @@ def _resolve_openrouter_runtime(
             (os.getenv("OLLAMA_API_KEY")     if _is_ollama_url                       else ""),
             (os.getenv("OPENAI_API_KEY")     if (_is_openai_url or _is_openai_azure) else ""),
             (os.getenv("OPENROUTER_API_KEY") if _is_openrouter_url                   else ""),
+            # SHINRAI (VENDORED): Spark/H200 genius OpenAI proxy (:8910) is a
+            # custom local endpoint that REQUIRES Bearer = SPARK token. Hermes
+            # #28660 correctly refuses to send OPENAI_API_KEY to non-openai.com
+            # hosts; honor SHINRAI_GENIUS_API_KEY / SHINRAI_SPARK_TOKEN instead
+            # of falling through to placeholder "no-key-required".
+            (os.getenv("SHINRAI_GENIUS_API_KEY") or "").strip(),
+            (os.getenv("SHINRAI_SPARK_TOKEN") or "").strip(),
             # Bonus (#28660): derive `<VENDOR>_API_KEY` from the host so users
             # who set DEEPSEEK_API_KEY / GROQ_API_KEY / MISTRAL_API_KEY get the
             # intuitive match. Helper returns "" for IPs/loopback and for env

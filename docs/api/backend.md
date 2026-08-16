@@ -9,8 +9,7 @@ tags:
 
 # Core backend API
 
-Route reference for core-be (`projects/shinrai/BE`, dev `http://localhost:3051`, compose
-`:3001`). Design rationale: [architecture/backend](../architecture/backend.md); operations:
+Route reference for core-be (`projects/shinrai/BE`, `http://localhost:3001`). Design rationale: [architecture/backend](../architecture/backend.md); operations:
 [services/backend](../services/backend.md).
 
 !!! info "Namespace rules (apply to every `/agent/*` route)"
@@ -54,7 +53,7 @@ Fixed-window rate limit: **10 requests/min/IP**. JWT minted rich:
 `SHINRAI_DEMO_ONLY_AUTH=1` restricts login to the demo email.
 
 ```bash
-curl -s http://localhost:3051/auth/login \
+curl -s http://localhost:3001/auth/login \
   -H 'Content-Type: application/json' \
   -d '{"email":"user@shinrai.shristyverse.com","password":"password123","product":"corporate"}'
 # → {"ok":true,"token":"<jwt>","tenantId":"tenant-corp-0001","product":"corporate","displayName":"..."}
@@ -88,7 +87,7 @@ select a cockpit persona (email→inbox, calendar, grading, exams); everything e
 `assistant`. Config failures pre-flight as plain **503** before the stream opens.
 
 ```bash
-curl -N http://localhost:3051/agent/chats/$CHAT_ID/turns \
+curl -N http://localhost:3001/agent/chats/$CHAT_ID/turns \
   -H "Authorization: Bearer $TOKEN" \
   -H 'X-Shinrai-Product: corporate' \
   -H 'Content-Type: application/json' \
@@ -128,7 +127,7 @@ reason); indeterminate throw → **500** and the draft **stays `approving`** (op
 fail-closed).
 
 ```bash
-curl -s http://localhost:3051/agent/approve \
+curl -s http://localhost:3001/agent/approve \
   -H "Authorization: Bearer $TOKEN" \
   -H 'X-Shinrai-Product: corporate' \
   -H 'Content-Type: application/json' \
@@ -227,7 +226,7 @@ data through the existing reasoning pipeline; there is no second model.
 | `POST /agent/transcribe?filename=` | synchronous dictation | **no persistence**; resp `{text, language}`; proxied to [services/asr](../services/asr.md) `:8211` |
 
 ```bash
-curl -s "http://localhost:3051/agent/ingest?filename=contract.pdf&async=1" \
+curl -s "http://localhost:3001/agent/ingest?filename=contract.pdf&async=1" \
   -H "Authorization: Bearer $TOKEN" \
   -H 'X-Shinrai-Product: corporate' \
   -H 'Content-Type: application/octet-stream' \

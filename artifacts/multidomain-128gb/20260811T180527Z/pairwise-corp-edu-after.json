@@ -1,0 +1,163 @@
+{
+  "ts": "2026-08-11T18:05:35.903982+00:00",
+  "host_memory": {
+    "provenance": "PSUTIL",
+    "total": 16483872768,
+    "available": 2152992768,
+    "used": 14330880000,
+    "percent": 86.9
+  },
+  "resources": {
+    "physical_hbm_bytes": {
+      "value": null,
+      "provenance": "UNAVAILABLE"
+    },
+    "spark_managed_capacity_bytes": {
+      "value": 144000000000,
+      "provenance": "CONFIGURED"
+    },
+    "external_reserved_capacity_bytes": {
+      "value": 0,
+      "provenance": "CONFIGURED"
+    },
+    "safety_reserve_bytes": {
+      "value": 6000000000,
+      "provenance": "CONFIGURED"
+    },
+    "headroom_bytes": {
+      "value": 144754820096,
+      "provenance": "SPARK-LEDGER"
+    },
+    "weights_committed_bytes": {
+      "value": 0,
+      "provenance": "SPARK-LEDGER"
+    },
+    "weights_available_bytes": {
+      "value": 144754820096,
+      "provenance": "SPARK-LEDGER"
+    },
+    "kv_capacity_bytes": {
+      "value": 90000000000,
+      "provenance": "SPARK-LEDGER"
+    },
+    "kv_reserved_bytes": {
+      "value": 0,
+      "provenance": "SPARK-LEDGER"
+    },
+    "kv_available_bytes": {
+      "value": 90000000000,
+      "provenance": "SPARK-LEDGER"
+    },
+    "hardware_utilization": {
+      "value": null,
+      "provenance": "UNAVAILABLE"
+    },
+    "note": "physical HBM and NVML utilization are never invented; admission uses configured Spark managed capacity + ledger"
+  },
+  "budget": {
+    "capability": "ledger",
+    "total_device_bytes": 150754820096,
+    "reserve_bytes": 6000000000,
+    "allocatable_bytes": 144754820096,
+    "outstanding_bytes": 0,
+    "headroom_bytes": 144754820096,
+    "utilisation": 0.0,
+    "leases": 0,
+    "pools": {
+      "weights": {
+        "ceiling_bytes": 144754820096,
+        "outstanding_bytes": 0,
+        "headroom_bytes": 144754820096,
+        "utilisation": 0.0,
+        "leases": 0
+      },
+      "kv": {
+        "ceiling_bytes": 90000000000,
+        "outstanding_bytes": 0,
+        "headroom_bytes": 90000000000,
+        "utilisation": 0.0,
+        "leases": 0
+      },
+      "activation": {
+        "ceiling_bytes": 144754820096,
+        "outstanding_bytes": 0,
+        "headroom_bytes": 144754820096,
+        "utilisation": 0.0,
+        "leases": 0
+      },
+      "scratch": {
+        "ceiling_bytes": 144754820096,
+        "outstanding_bytes": 0,
+        "headroom_bytes": 144754820096,
+        "utilisation": 0.0,
+        "leases": 0
+      }
+    }
+  },
+  "queues": {
+    "depths": {
+      "interactive": 0,
+      "bulk": 0,
+      "maintenance": 0
+    },
+    "total_depth": 0,
+    "workload_classes": [
+      "interactive",
+      "bulk",
+      "maintenance"
+    ]
+  },
+  "aliases": [
+    {
+      "alias": "embed",
+      "digest": "sha256:b6a972d468a2219a4a317a792ab560eada9ed4465177d9f8d5afec856b903adf",
+      "bound": true
+    },
+    {
+      "alias": "factory-vlm",
+      "digest": "sha256:3eb7a273a57521bf839769883287906ea490135fdb5feecfd40cbb92b62d0af5",
+      "bound": true
+    },
+    {
+      "alias": "genius",
+      "digest": "sha256:a63a89c355093f2558981acb97a1c419110fc7c514e4b45cebf58d2af0f200d5",
+      "bound": true
+    },
+    {
+      "alias": "rerank",
+      "digest": "sha256:e9f4c377df3800831a2e60f1c090616489d5d227f6a1b42f11da19f130e6bcca",
+      "bound": true
+    }
+  ],
+  "models": [
+    {
+      "alias": "factory-vlm",
+      "digest": "sha256:3eb7a273a57521bf839769883287906ea490135fdb5feecfd40cbb92b62d0af5",
+      "state": "ready",
+      "ready": true,
+      "inflight": 0
+    },
+    {
+      "alias": "genius",
+      "digest": "sha256:a63a89c355093f2558981acb97a1c419110fc7c514e4b45cebf58d2af0f200d5",
+      "state": "ready",
+      "ready": true,
+      "inflight": 0
+    },
+    {
+      "alias": "embed",
+      "digest": "sha256:b6a972d468a2219a4a317a792ab560eada9ed4465177d9f8d5afec856b903adf",
+      "state": "ready",
+      "ready": true,
+      "inflight": 0
+    },
+    {
+      "alias": "rerank",
+      "digest": "sha256:e9f4c377df3800831a2e60f1c090616489d5d227f6a1b42f11da19f130e6bcca",
+      "state": "ready",
+      "ready": true,
+      "inflight": 0
+    }
+  ],
+  "raw_error": null
+}

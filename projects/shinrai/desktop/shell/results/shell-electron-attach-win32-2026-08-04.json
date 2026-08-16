@@ -1,0 +1,63 @@
+{
+  "programme": "desktop-shell",
+  "gate": "electron_browserwindow_core_attach",
+  "os": "win32",
+  "electron": "33.4.11",
+  "generated_at": "2026-08-04T17:26:05.494Z",
+  "checks": [
+    {
+      "name": "renderer_boot_picker",
+      "ok": true,
+      "detail": "action=picker"
+    },
+    {
+      "name": "core_handle_present",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "core_mode_electron",
+      "ok": true,
+      "detail": "mode=electron"
+    },
+    {
+      "name": "core_ready_handler",
+      "ok": true,
+      "detail": "{\"type\":\"ready\",\"external\":true,\"installed\":true,\"hasHandler\":true,\"localFirst\":true,\"hasCredEnc\":true,\"hasMoat\":true,\"transport\":\"parentPort\"}"
+    },
+    {
+      "name": "ui_core_attached",
+      "ok": true,
+      "detail": "status=Core attached"
+    },
+    {
+      "name": "ipc_snapshot_core_attached",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "core_ping",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "core_mint_sole_signer",
+      "ok": true,
+      "detail": "{\"id\":\"r2\",\"type\":\"mint_result\",\"ok\":true,\"core_sign_refused\":true,\"minted\":true,\"draft_id\":\"draft_7ef02b3a72978088284e8121fd2a6824\",\"verify_ok\":true}"
+    },
+    {
+      "name": "close_clears_core",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "close_returns_picker",
+      "ok": true,
+      "detail": "action=picker"
+    }
+  ],
+  "ok": true,
+  "metrics": {
+    "check_count": 10
+  }
+}

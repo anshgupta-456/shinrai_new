@@ -1,0 +1,34 @@
+{
+  "programme": "core-local-first-live-prove",
+  "generated_at": "2026-08-04T02:58:00Z",
+  "target_host": "192.168.2.69",
+  "ssh_user": "anshgupta456ansh",
+  "ok": false,
+  "blocked": "network",
+  "checks": [
+    {
+      "name": "ssh_batchmode",
+      "ok": false,
+      "detail": "Connection timed out to 192.168.2.69:22 (2026-08-04 laptop)"
+    },
+    {
+      "name": "icmp_ping",
+      "ok": false,
+      "detail": "100% packet loss"
+    }
+  ],
+  "tooling_ready": {
+    "live_mjs": "projects/shinrai/BE/tests/local-first-ingest.live.mjs",
+    "ops_script": "ops/h200-local-first-live-prove.sh",
+    "npm": "cd projects/shinrai/BE && npm run test:local-first:live",
+    "hermetic_smoke": "npm run test:local-first (6/6 prior)"
+  },
+  "operator_resume": [
+    "From a network that can reach H200 (campus VPN / on-LAN): ssh anshgupta456ansh@192.168.2.69",
+    "Sync laptop localFirst + live.mjs + ops script into ~/ansh/shinrai/shinrai_new if missing",
+    "Ensure Spark :8900 ready and Unlimited-OCR at :9010/v1/parse (not Spark /v1/ocr)",
+    "On H200: bash ops/h200-local-first-live-prove.sh",
+    "Copy evidence JSON into docs/implementation/evidence/ and flip ok:true in platform-integration-progress.md"
+  ],
+  "notes": "Live prove requires real Unlimited-OCR + Spark embed; hermetic stubs are insufficient for this gate. Bytes land under SHINRAI_DATA_ROOT on the machine running the prove."
+}

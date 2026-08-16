@@ -15,15 +15,22 @@ TOL_MM = 0.05  # absolute tolerance for mm-scale sketches
 def _resolved_value(resolved: ResolvedModel, target: str, dim_type: str) -> float | None:
     if "." in target:
         eid, prop = target.split(".", 1)
+        if prop == "t":
+            return resolved.extrude_height
         for r in resolved.rects:
             if r.id == eid:
                 if prop == "w":
                     return r.width
                 if prop == "h":
                     return r.height
+                if prop == "t":
+                    return resolved.extrude_height
         return None
+    t = target.lower()
+    if "thickness" in t or t in ("t", "depth", "extrude", "height") or t.endswith(".t"):
+        return resolved.extrude_height
     for h in resolved.holes:
-        if h.id == target and dim_type == "diameter":
+        if h.id == target and dim_type in ("diameter", "linear", "radius"):
             return h.diameter
     for c in resolved.circles:
         if c.id == target:
@@ -45,6 +52,22 @@ def build_tolerance_report(ir: SketchIR) -> list[dict[str, Any]]:
         degraded = bool(ir.metadata.get("vision_degraded"))
 
     for dim in ir.dimensions:
+        dim_type = str(getattr(dim, "type", "") or "")
+        # Angular / semantic dims are review carriers — not hard geometry gates.
+        if dim_type == "dimension":
+            rows.append(
+                {
+                    "id": dim.id,
+                    "type": dim_type,
+                    "target": dim.target,
+                    "requested": dim.value,
+                    "resolved": None,
+                    "delta": None,
+                    "ok": True,
+                    "note": "non_geometry",
+                }
+            )
+            continue
         actual = _resolved_value(resolved, dim.target, dim.type)
         if actual is None:
             rows.append(
@@ -61,7 +84,16 @@ def build_tolerance_report(ir: SketchIR) -> list[dict[str, Any]]:
             )
             continue
         delta = abs(actual - dim.value)
-        ok = (not degraded) and delta <= TOL_MM
+        # Thickness labels often conflict (0.25 vs 0.5 vs preview height) — allow
+        # a looser relative band so they don't drown real Ø / edge mismatches.
+        target_l = str(dim.target or "").lower()
+        is_thickness = (
+            "thickness" in target_l
+            or target_l in ("t", "depth", "extrude")
+            or target_l.endswith(".t")
+        )
+        tol = max(TOL_MM, abs(dim.value) * 0.35) if is_thickness else TOL_MM
+        ok = (not degraded) and delta <= tol
         rows.append(
             {
                 "id": dim.id,

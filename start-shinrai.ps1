@@ -16,8 +16,33 @@
 
   Usage:   powershell -ExecutionPolicy Bypass -File .\start-shinrai.ps1
   Stop:    .\start-shinrai.ps1 -Stop
+
+  GENIUS LANE (W0.3). By default this starts the LOCAL CPU stack and serves
+  Gemma 4 E4B on :8003. That is an EDGE model, not the 26B-A4B genius — see the
+  banner in deploy/llm-stack/docker-compose.yml. To run against the real genius
+  on H200 instead (tunnel up, ops/h200-laptop-cutover-up.sh):
+
+      .\start-shinrai.ps1 -GeniusUrl http://127.0.0.1:8910/v1
+
+  A non-local -GeniusUrl SKIPS the local docker model stack entirely; embed and
+  rerank still come from wherever SHINRAI_EMBED_URL / SHINRAI_RERANK_URL point.
+
+  FAST LANE is OFF unless -FastlaneUrl is given. Nothing serves :8004 locally
+  (this compose has genius/embed/rerank only), and llm.ts treats an unset
+  fast-lane as "use the genius" — which is also the Spark cutover behaviour under
+  max_llm_residents=1. Wiring it to a dead port instead made every fast: true call
+  (Conductor plan, email triage, rolling summaries, query rewrite) fail and be
+  silently skipped by its fail-soft caller.
 #>
-param([switch]$Stop)
+param(
+  [switch]$Stop,
+  [string]$GeniusUrl  = $(if ($env:SHINRAI_GENIUS_URL) { $env:SHINRAI_GENIUS_URL } else { "http://127.0.0.1:8003/v1" }),
+  [string]$FastlaneUrl = $env:SHINRAI_FASTLANE_URL
+)
+
+# A genius on loopback :8003 is the local docker lane; anything else is remote
+# (H200 proxy, tunnel) and must not trigger a local model-stack start.
+$GeniusIsLocal = $GeniusUrl -match '^https?://(127\.0\.0\.1|localhost):8003(/|$)'
 
 $ErrorActionPreference = "Stop"
 $Repo = $PSScriptRoot
@@ -67,13 +92,18 @@ if (Test-Path $SecretsFile) {
 Write-Host "`n=== SHINRAI startup ($Repo) ===" -ForegroundColor Cyan
 
 # ── 1. LLM model stack (Docker, CPU) ─────────────────────────────────────────
-Write-Host "1) LLM model stack (docker)..."
-if (-not (Test-Health 8003)) {
-  docker compose -f "$Repo/deploy/llm-stack/docker-compose.yml" up -d | Out-Null
+if ($GeniusIsLocal) {
+  Write-Host "1) LLM model stack (docker, LOCAL CPU lane — Gemma 4 E4B, not the 26B genius)..."
+  if (-not (Test-Health 8003)) {
+    docker compose -f "$Repo/deploy/llm-stack/docker-compose.yml" up -d | Out-Null
+  }
+  Wait-Health 8003 "genius"  600 | Out-Null
+  Wait-Health 8220 "embed"   120 | Out-Null
+  Wait-Health 8221 "rerank"  120 | Out-Null
+} else {
+  Write-Host "1) LLM model stack: SKIPPED — genius is remote ($GeniusUrl)" -ForegroundColor Yellow
+  Write-Host "   (ensure the H200 tunnel is up: bash ops/h200-laptop-cutover-up.sh)"
 }
-Wait-Health 8003 "genius"  600 | Out-Null
-Wait-Health 8220 "embed"   120 | Out-Null
-Wait-Health 8221 "rerank"  120 | Out-Null
 
 # ── 2. GBrain (:8210) ────────────────────────────────────────────────────────
 Write-Host "2) GBrain (:8210)..."
@@ -100,7 +130,7 @@ $RtHome = "$ShinraiHome\runtime\corporate"
 if (-not (Test-Path "$RtHome\.env")) {
   Write-Host "   creating runtime home (needs git-bash 'bash' on PATH)..."
   bash "$Repo/projects/shinrai/agents/runtime/mk-home.sh" `
-    "$RtHome" corporate "http://127.0.0.1:8003/v1" 8801 $S.runtime_key $S.moat "" shinrai-genius | Out-Null
+    "$RtHome" corporate "$GeniusUrl" 8801 $S.runtime_key $S.moat "" shinrai-genius | Out-Null
 }
 # the runtime home's .env is the source of truth for the key + moat; core-be MUST match it
 $envLines = Get-Content "$RtHome\.env"
@@ -123,9 +153,11 @@ if (-not (Test-Health 3001)) {
     "`$env:SHINRAI_DB_PATH='$ShinraiHome\core-be.db';" +
     "`$env:SHINRAI_BRAIN_URL='http://127.0.0.1:8210';" +
     "`$env:SHINRAI_INGEST_URL='http://127.0.0.1:8209';" +
-    "`$env:SHINRAI_GENIUS_URL='http://127.0.0.1:8003/v1';" +
+    "`$env:SHINRAI_GENIUS_URL='$GeniusUrl';" +
     "`$env:SHINRAI_GENIUS_MODEL='shinrai-genius';" +
-    "`$env:SHINRAI_FASTLANE_URL='http://127.0.0.1:8004/v1';" +
+    # Fast lane only when explicitly supplied — an unset URL makes llm.ts route
+    # fast: true calls to the genius instead of failing against a dead port.
+    $(if ($FastlaneUrl) { "`$env:SHINRAI_FASTLANE_URL='$FastlaneUrl';" } else { "" }) +
     "`$env:SUPABASE_JWT_SECRET='$($S.jwt)';" +
     "`$env:SHINRAI_MOAT_SECRET='$RtMoat';" +
     "`$env:SHINRAI_AGENT_RUNTIME_URL_CORPORATE='http://127.0.0.1:8801';" +

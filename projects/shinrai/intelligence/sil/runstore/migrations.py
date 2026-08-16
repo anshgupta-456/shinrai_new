@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import sqlite3
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 _MIGRATIONS: dict[int, str] = {
     1: """
@@ -81,6 +81,24 @@ _MIGRATIONS: dict[int, str] = {
     CREATE INDEX IF NOT EXISTS idx_mem_sem_ns
       ON memory_semantic_facts(tenant_id, product);
     """,
+    # v3: append-only run event journal.
+    #
+    # Events used to live inside `runs.payload`, so every appended event rewrote
+    # the whole run row — O(n^2) JSON serialization + one commit per event over a
+    # growing blob (measured 0.37ms/event at 50 events, 3.43ms/event at 800).
+    # One INSERT per event makes it O(1); `runs.payload` no longer carries them.
+    3: """
+    CREATE TABLE IF NOT EXISTS run_events (
+      run_id TEXT NOT NULL,
+      seq INTEGER NOT NULL,
+      tenant_id TEXT NOT NULL,
+      product TEXT NOT NULL,
+      payload TEXT NOT NULL,
+      PRIMARY KEY (run_id, seq)
+    );
+    CREATE INDEX IF NOT EXISTS idx_run_events_ns
+      ON run_events(tenant_id, product);
+    """,
 }
 
 
@@ -128,6 +146,15 @@ def migrate_down_to(conn: sqlite3.Connection, target: int) -> int:
     if target >= current:
         return current
     # Drop newer tables first when stepping down.
+    if current >= 3 and target < 3:
+        conn.executescript("DROP TABLE IF EXISTS run_events;")
+        conn.execute(
+            "INSERT OR REPLACE INTO schema_meta(key, value) VALUES ('schema_version', '2')"
+        )
+        conn.commit()
+        current = 2
+        if target == 2:
+            return 2
     if current >= 2 and target < 2:
         conn.executescript(
             """

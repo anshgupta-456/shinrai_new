@@ -1,0 +1,14 @@
+{
+  "name": "@shinrai/desktop-stage3",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Stage 3 — process model, typed IPC, single-instance lock, startup/shutdown, F9 local arbiter",
+  "type": "module",
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "gate": "node scripts/run_stage3_gate.mjs"
+  },
+  "dependencies": {
+    "better-sqlite3-multiple-ciphers": "^11.10.0"
+  }
+}

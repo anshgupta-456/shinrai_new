@@ -18,6 +18,7 @@ from factory_kernel.ir import ValidationResult, parse_sketch_ir
 from factory_kernel.ir_from_constraints import ir_from_constraints
 from factory_kernel.merge import merge_sketch_ir
 from factory_kernel.qa_drawing import qa_drawing_parity
+from engineering_parser.cv_live import apply_cv_to_pipeline_ir
 from factory_kernel.stage_graph import (
     A_CONSTRAINT_GRAPH,
     A_OCR_PAYLOAD,
@@ -277,10 +278,52 @@ async def run_pipeline_a(
             parse=parse,
         )
 
-    # ── Dimension Assignment (OCR owns numbers) ───────────────────────────────
+    # ── Dimension Assignment (OCR owns numbers) + live OpenCV topology ────────
+    cv_meta: dict[str, Any] = {}
     with rec.stage(StageId.DIMENSION_ASSIGNMENT) as st:
         before_dims = len(ir_dict.get("dimensions") or [])
         ir_dict = merge_sketch_ir(ir_dict, payload)
+        # Live OpenCV lane: topology (outline / hole positions) × OCR millimetres.
+        # Was implemented + tested but never called from Pipeline A — wire it here.
+        cv_page = selected_pages[0] if selected_pages else image_path
+        # Prefer merge/ingest OCR for bolt callouts — PixelRAG can drop 「2×3-の6」.
+        from engineering_parser.cv_live import repair_disk_bolts_from_ocr
+        from factory_kernel.hole_pattern import parse_hole_pattern as _php
+
+        bolt_ocr = ocr_text or ""
+        meta_ocr = ""
+        if isinstance(ir_dict.get("metadata"), dict):
+            meta_ocr = str(ir_dict["metadata"].get("ocr_text") or "")
+        parts = [p for p in (bolt_ocr, meta_ocr) if str(p).strip()]
+        if parts:
+            # Always union OCR sources; pick the one that parses a hole pattern first.
+            best = max(parts, key=lambda t: (_php(t).count or 0, len(t)))
+            bolt_ocr = "\n".join(dict.fromkeys([best, *parts]))
+
+        family = str(parse.part_family.value if parse.part_family else "unknown")
+        if family in ("unknown", "") and _php(bolt_ocr).count >= 2:
+            family = "disk"
+
+        ir_dict, cv_meta, cv_boost = apply_cv_to_pipeline_ir(
+            ir_dict,
+            image_path=cv_page,
+            ocr_text=bolt_ocr,
+            part_family=family,
+        )
+        repaired, bolt_meta = repair_disk_bolts_from_ocr(
+            ir_dict, bolt_ocr, part_family=family
+        )
+        if bolt_meta.get("ocr_bolt_repair") and isinstance(repaired, dict):
+            ir_dict = repaired
+            cv_meta = {
+                **(cv_meta or {}),
+                **bolt_meta,
+                "cv_applied": True,
+                "cv_role": "ocr_pcd_bolts",
+            }
+            cv_boost = max(float(cv_boost or 0), 0.07)
+        if cv_boost:
+            conf = min(1.0, float(conf) + float(cv_boost))
         after_dims = [d for d in (ir_dict.get("dimensions") or []) if isinstance(d, dict)]
         ocr_bound = [d for d in after_dims if str(d.get("id") or "").startswith("ocr_")]
         st.set_input(refs=[A_OCR_PAYLOAD], dimensions_before=before_dims)
@@ -296,15 +339,33 @@ async def run_pipeline_a(
             ],
             "ocr_bound": len(ocr_bound),
             "derived": len(after_dims) - len(ocr_bound),
+            "cv": {
+                "live": bool(cv_meta.get("cv_live")),
+                "applied": bool(cv_meta.get("cv_applied")),
+                "role": cv_meta.get("cv_role"),
+                "holes": cv_meta.get("cv_hole_count"),
+                "outline": cv_meta.get("cv_outline_found"),
+                "corroborated": cv_meta.get("cv_corroborated"),
+            },
         })
         st.set_confidence(
             (len(ocr_bound) / len(after_dims)) if after_dims else 0.0,
             basis="share of dimensions bound to an OCR span (OCR owns numbers)",
         )
         st.set_ir(ir_dict)
-        st.set_output(dimensions=len(after_dims))
+        st.set_output(
+            dimensions=len(after_dims),
+            cv_applied=bool(cv_meta.get("cv_applied")),
+            cv_holes=cv_meta.get("cv_hole_count"),
+        )
         for d in ocr_bound:
             st.cite(kind="ocr_span", text=str(d.get("value") or ""), ref=f"dimension:{d.get('id')}")
+        if cv_meta.get("cv_applied"):
+            st.note(
+                f"OpenCV topology applied ({cv_meta.get('cv_role')}); "
+                f"holes={cv_meta.get('cv_hole_count')} outline={cv_meta.get('cv_outline_found')}.",
+                ja=f"OpenCV位相を適用（{cv_meta.get('cv_role')}）。",
+            )
 
     page_views = parse.metadata.get("pages") if isinstance(parse.metadata, dict) else None
     if isinstance(page_views, list):
@@ -330,6 +391,7 @@ async def run_pipeline_a(
                 "constraint_graph": graph.to_metadata(),
                 "source_pages_fused": len(selected_pages),
                 "cad_workspace": workspace.model_dump(),
+                **({k: v for k, v in (cv_meta or {}).items() if k.startswith("cv_")}),
             }
         )
 

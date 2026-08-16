@@ -1,0 +1,60 @@
+{
+  "docs": [
+    {
+      "docId": "doc-pay",
+      "projectId": "finance",
+      "chunks": [
+        "支払期限は毎月25日です。契約書第4条を参照。",
+        "振込先はみずほ銀行です。"
+      ]
+    },
+    {
+      "docId": "doc-meet",
+      "projectId": "general",
+      "chunks": [
+        "本日の会議資料を確認してください。",
+        "信頼は製品の中心です。"
+      ]
+    },
+    {
+      "docId": "doc-en",
+      "projectId": "general",
+      "chunks": [
+        "The quarterly revenue grew by twelve percent.",
+        "Shipping SLA is two business days."
+      ]
+    },
+    {
+      "docId": "doc-lease",
+      "projectId": "finance",
+      "chunks": [
+        "賃料の支払期限は毎月25日です。遅延損害金は年14.6%です。",
+        "転貸は貸主の書面同意がある場合に限り認められます。"
+      ]
+    },
+    {
+      "docId": "doc-cal",
+      "projectId": "general",
+      "chunks": [
+        "次回定例は火曜日10時、会議室Bです。",
+        "アジェンダは予算レビューと採用計画です。"
+      ]
+    },
+    {
+      "docId": "doc-policy",
+      "projectId": "general",
+      "chunks": [
+        "社外秘資料は承認なしに外部へ送信してはいけません。",
+        "HMAC approve-then-send が書き込みの必須ゲートです。"
+      ]
+    },
+    {
+      "docId": "doc-noise",
+      "projectId": "general",
+      "chunks": [
+        "今日の天気は晴れです。会議室の空調を確認してください。",
+        "食堂のメニューはカレーと定食です。支払は現金のみ。"
+      ]
+    }
+  ]
+}

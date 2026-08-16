@@ -59,7 +59,8 @@ function sliceFn(src, startMarker, endMarker) {
   return src.slice(i, j + endMarker.length);
 }
 
-const tsSrc = readFileSync(TS_PATH, "utf8");
+// Normalize CRLF (Windows checkout) so LF slice markers match shipped source.
+const tsSrc = readFileSync(TS_PATH, "utf8").replace(/\r\n/g, "\n");
 
 const kindsSrc = sliceFn(tsSrc, "export const APPROVAL_ACTION_KINDS", '"exam_publish",\n];');
 const classSrc = sliceFn(
@@ -146,6 +147,12 @@ import json
 function runPy(script, args, asBuffer) {
   const r = spawnSync("python3", ["-c", script, PY_PATH, ...args], {
     encoding: asBuffer ? "buffer" : "utf8",
+    // The child writes UTF-8 (the unicode-heavy parity cases are the whole
+    // point). Without this it inherits the console codec — cp1252 on Windows —
+    // and `sys.stdout.write` dies with UnicodeEncodeError, which surfaced as
+    // "python3 failed: status=1" and stopped the gate at 15/20. Affects only
+    // how the subprocess emits text; no signing or canonicalization changes.
+    env: { ...process.env, PYTHONIOENCODING: "utf-8", PYTHONUTF8: "1" },
   });
   if (r.status !== 0) {
     throw new Error(

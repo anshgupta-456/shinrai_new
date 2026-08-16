@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from sil.api.classify import authorize_intel
+from sil.api.classify import authorize_intel, resolve_run_for_ns
 from sil.errors import ValidationError
 from sil.ports.runstore import RunStorePort
 
@@ -13,12 +13,16 @@ def handle_run_events(
     auth_header: str | None,
     store: RunStorePort,
     after: int = 0,
+    tenant_id: str | None = None,
+    product: str | None = None,
 ) -> tuple[int, dict[str, object]]:
     try:
         authorize_intel(auth_header)
-        state = store.get(run_id)
-        if state is None:
-            raise ValidationError("sil.run.not_found", "run not found", field="run_id")
+        # This surface returns the full frame stream (token text, citations,
+        # approval drafts) — the ns check matters most here.
+        state = resolve_run_for_ns(
+            store, run_id, tenant_id=tenant_id, product=product
+        )
         events = state.events[after:]
         return 200, {
             "ok": True,

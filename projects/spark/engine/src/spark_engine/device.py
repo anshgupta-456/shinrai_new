@@ -101,6 +101,10 @@ class NvmlDeviceProbe:
             # it with a microbenchmark; until then it is not known.
             bandwidth_bytes_per_second=Bytes(0),
             unified_memory_coherent=_unified_memory_coherent(nvml, handle),
+            # Live HBM occupancy for operator telemetry (SNAPSHOT path). Never fabricate:
+            # these are NVML observations only.
+            hbm_used_bytes=Bytes(int(info.used)),
+            hbm_free_bytes=Bytes(int(info.free)),
         )
 
 

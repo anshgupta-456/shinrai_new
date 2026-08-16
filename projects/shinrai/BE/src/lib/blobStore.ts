@@ -6,15 +6,24 @@
  * so citation bboxes can be drawn over the real page. Paths are built from the
  * VERIFIED principal + a server-generated file_id — never from user input.
  */
-import { createReadStream, existsSync, mkdirSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import {
+    createReadStream,
+    existsSync,
+    mkdirSync,
+    readFileSync,
+    statSync,
+    unlinkSync,
+    writeFileSync,
+} from "node:fs";
 import { join, dirname } from "node:path";
 import { blobRootForProduct } from "./dbPaths.ts";
 
 const SAFE_ID = /^[a-z0-9_:-]{1,64}$/i;
 const SAFE_EXT = /^\.[a-z0-9]{1,8}$/i;
-// Tenant ids are minted by us (perUserTenant / seed constants): lowercase
-// alnum, dot, underscore, colon, hyphen. Defense-in-depth so a malformed/hostile
-// `tid` claim can never escape the blob root via `..` or an absolute segment.
+// Tenant ids are minted by us (the operator bootstrap and seed constants):
+// lowercase alnum, dot, underscore, colon, hyphen. Defense-in-depth so a
+// malformed/hostile `tid` claim can never escape the blob root via `..` or an
+// absolute segment.
 const SAFE_TENANT = /^[a-z0-9._:-]{1,128}$/i;
 
 function blobPath(tenant: string, product: string, fileId: string, ext: string): string {
@@ -57,6 +66,22 @@ export function blobInfo(
         const p = blobPath(tenant, product, fileId, ext);
         if (!existsSync(p)) return null;
         return { path: p, size: statSync(p).size };
+    } catch {
+        return null;
+    }
+}
+
+/** Read blob bytes (meetings TranscriptIR, etc.). null when missing/unsafe. */
+export function readBlob(
+    tenant: string,
+    product: string,
+    fileId: string,
+    ext: string,
+): Buffer | null {
+    try {
+        const info = blobInfo(tenant, product, fileId, ext);
+        if (!info) return null;
+        return readFileSync(info.path);
     } catch {
         return null;
     }

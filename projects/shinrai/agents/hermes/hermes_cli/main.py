@@ -386,8 +386,8 @@ def _apply_profile_override() -> None:
                 if name and name != "default":
                     profile_name = name
                     consume = 0  # don't strip anything from argv
-        except (UnicodeDecodeError, OSError):
-            pass  # corrupted file, skip
+        except (UnicodeDecodeError, OSError, RuntimeError):
+            pass  # corrupted file or missing Windows home env — skip sticky profile
 
     # 3. If we found a profile, resolve and set HERMES_HOME
     if profile_name is not None:

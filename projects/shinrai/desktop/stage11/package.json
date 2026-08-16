@@ -1,0 +1,14 @@
+{
+  "name": "@shinrai/desktop-stage11",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Stage 11 — offline capability table, sync, update, telemetry",
+  "type": "module",
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "gate": "node scripts/run_stage11_gate.mjs"
+  },
+  "dependencies": {
+    "better-sqlite3-multiple-ciphers": "^11.10.0"
+  }
+}

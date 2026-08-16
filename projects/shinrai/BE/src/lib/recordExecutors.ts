@@ -12,6 +12,7 @@ import { getDb } from "../db/shinraiDb.ts";
 import { openNs } from "../lib/nsDb.ts";
 import type { Product } from "./product.ts";
 import type { VerifiedApprovalPayload } from "./actionExecutors.ts";
+import { touchMeetingCatalog } from "./meetingCatalog.ts";
 
 function ctx(payload: VerifiedApprovalPayload): { tenantId: string; product: Product } {
     const tenantId = payload.tenant_id;
@@ -72,7 +73,26 @@ export function executeExamPublish(payload: VerifiedApprovalPayload): void {
 export function executeMeetingMinutesWriteback(payload: VerifiedApprovalPayload): void {
     const body = bodyOf(payload);
     if (!body.meeting_id) throw new Error("meeting_minutes_writeback requires meeting_id");
-    persistRecord(payload, "minutes", `minutes:${body.meeting_id}`, "/minutes");
+    const { tenantId, product } = ctx(payload);
+    const committed_at = new Date().toISOString();
+    const h = openNs(tenantId, product);
+    h.insertFile({
+        file_id: `minutes_${randomUUID().replace(/-/g, "").slice(0, 20)}`,
+        name: `minutes:${body.meeting_id}`,
+        kind: "minutes",
+        folder: "/minutes",
+        size_bytes: 0,
+        meta: JSON.stringify({ ...body, committed_at }),
+    });
+    touchMeetingCatalog({
+        tenant: tenantId,
+        product,
+        meetingId: body.meeting_id,
+        title: body.title || body.meeting_id,
+        status: "minutes_ready",
+        has_minutes: true,
+        has_transcript: true,
+    });
 }
 
 export function executeTaskCreate(payload: VerifiedApprovalPayload): void {

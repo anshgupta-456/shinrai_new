@@ -446,6 +446,10 @@ await check("oversized un-newlined SSE line → run_error{runtime_protocol}, fai
 server.close();
 fakeRuntime.close();
 fakeBrain.close();
+// Close the singleton before removing its directory. POSIX unlinks an open file happily,
+// so this was invisible on Linux; Windows refuses with EBUSY and the smoke died on teardown
+// after every assertion had already passed.
+getDb().close();
 rmSync(dir, { recursive: true, force: true });
 
 if (failures > 0) {

@@ -83,6 +83,14 @@ export interface UserRow {
     password_hash: string;
     display_name: string;
     created_at: string;
+
+    /** Revocation counter. Every JWT carries the value held at mint time; `requireAuth`
+     *  re-reads the row per request, so a bump invalidates every outstanding token. */
+    auth_version: number;
+
+    /** 1 once the account is retired. Retired rather than deleted so memberships and the
+     *  record of who had access survive; `verifyUserPassword` refuses it. */
+    password_disabled: number;
 }
 
 /** Mapping: one user may have membership in one or more (tenant, product) workspaces. */
@@ -547,8 +555,17 @@ export interface ShinraiDB {
     ensureDemoUser(): void;
     /** Lookup by email (for login). */
     getUserByEmail(email: string): UserRow | null;
-    /** Verify password for a user (returns the user row on success, null on bad creds or missing). */
+    /** Lookup by principal id (for per-request `auth_version` revocation checks). */
+    getUserById(userId: string): UserRow | null;
+    /** Verify password for a user (returns the user row on success, null on bad creds,
+     *  missing, or retired). */
     verifyUserPassword(email: string, password: string): UserRow | null;
+    /** The single principal permitted to hold a password session, or null when unconfigured. */
+    getActiveOperator(): UserRow | null;
+    /** Establish or replay the operator principal from the bounded secret file, and close the
+     *  password boundary against every other account. Idempotent by secret: replay preserves
+     *  `auth_version`, rotation increments it. */
+    provisionOperatorBootstrap(): void;
     /** All (tenant,product,role) memberships for a principal. */
     listUserMemberships(userId: string): UserTenantRow[];
     /** Grant a membership (for signup / bootstrap). */

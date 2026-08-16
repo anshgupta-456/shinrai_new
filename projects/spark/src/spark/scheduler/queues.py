@@ -95,5 +95,12 @@ class BoundedQueuePolicy:
                 return len(q)
         return 0
 
+    def depths(self) -> dict[str, int]:
+        """All queue depths for status/metrics. Keys are workload class names."""
+        return {wc.value: len(q) for wc, q in self._queues.items()}
+
+    def total_depth(self) -> int:
+        return sum(len(q) for q in self._queues.values())
+
 
 _: type[QueuePolicy] = BoundedQueuePolicy  # structural conformance check

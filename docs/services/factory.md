@@ -127,7 +127,7 @@ See [architecture/authentication](../architecture/authentication.md) for how the
 | Render (OpenSCAD) | `FACTORY_RENDER_URL` | `http://127.0.0.1:8421` | preview PNG + STL — [services/render](render.md) | yes (ready gate) |
 | Compile (CadQuery/OCCT) | `FACTORY_COMPILE_URL` | `http://127.0.0.1:8422` | STEP + DXF + metrics — [services/compile](compile.md) | gated by `FACTORY_COMPILE_ENABLED` |
 | Ingest OCR (PaddleOCR) | `FACTORY_INGEST_URL` | `http://127.0.0.1:8209` | OCR text + PDF page render — [services/ingest](ingest.md) | degrades (vision_degraded) |
-| VLM genius | `FACTORY_GENIUS_URL` | `http://127.0.0.1:8090/v1` (fallback `SHINRAI_GENIUS_URL`) | Gemma 4 vision extraction | skipped entirely when Pipeline A is confident |
+| VLM genius | `FACTORY_GENIUS_URL` | `http://127.0.0.1:8003/v1` (fallback `SHINRAI_GENIUS_URL`) | Gemma 4 vision extraction | skipped entirely when Pipeline A is confident |
 | Mesh (TRELLIS.2) | `FACTORY_MESH_URL` | unset (disabled) | GLB reference mesh | never blocks (fail-soft) |
 
 ## Configuration
@@ -140,7 +140,7 @@ See [architecture/authentication](../architecture/authentication.md) for how the
 | `FACTORY_COMPILE_URL` | `http://127.0.0.1:8422` | CadQuery/OCCT compile sidecar |
 | `FACTORY_COMPILE_ENABLED` | `1` | `0/false/no` disables STEP/DXF compilation |
 | `FACTORY_INGEST_URL` | `http://127.0.0.1:8209` | Ingest/PaddleOCR sidecar |
-| `FACTORY_GENIUS_URL` | `http://127.0.0.1:8090/v1` | Vision LLM endpoint (falls back to `SHINRAI_GENIUS_URL`) |
+| `FACTORY_GENIUS_URL` | `http://127.0.0.1:8003/v1` | Vision LLM endpoint (falls back to `SHINRAI_GENIUS_URL`) |
 | `FACTORY_VISION_MODEL` | `gemma-4-26b` | Production vision model id |
 | `FACTORY_VISION_BACKEND` | `gemma` | VLM backend selector (`factory_model_policy.py`) |
 | `FACTORY_MESH_URL` | unset | TRELLIS.2 mesh sidecar; empty = mesh disabled |

@@ -118,13 +118,21 @@ shinrai_reexec_clean_launcher() {
     SHINRAI_AI_BASE_URL SHINRAI_GENIUS_URL SHINRAI_FASTLANE_URL SHINRAI_SEARXNG_URL \
     SHINRAI_GENIUS_MODEL SHINRAI_FASTLANE_MODEL SHINRAI_RUNTIME_BIND_HOST \
     SHINRAI_CORE_INTERNAL_URL SHINRAI_DOCKER_HOST_GATEWAY SHINRAI_FASTLANE_PORT \
-    CLOUDFLARED_CREDENTIALS_FILE
+    CLOUDFLARED_CREDENTIALS_FILE \
+    USERPROFILE LOCALAPPDATA APPDATA HOMEDRIVE HOMEPATH SYSTEMROOT WINDIR COMPUTERNAME \
+    HERMES_HOME PYTHONPATH
   do
     value="${!name-}"
     [[ -n "$value" ]] && clean_env+=("$name=$value")
   done
 
-  exec -c /usr/bin/env "${clean_env[@]}" /bin/bash "$script" "$@" 9<<<"shinrai-clean-launcher-v1"
+  # Prefer env/bash on PATH (Git Bash / WSL / Linux); absolute /usr/bin paths break on some hosts.
+  local env_bin bash_bin
+  env_bin="$(command -v env || true)"
+  bash_bin="$(command -v bash || true)"
+  [[ -n "$env_bin" && -n "$bash_bin" ]] \
+    || { echo "ERROR: env/bash required for clean launcher reexec" >&2; return 1; }
+  exec -c "$env_bin" "${clean_env[@]}" "$bash_bin" "$script" "$@" 9<<<"shinrai-clean-launcher-v1"
 }
 
 # Parse the trusted dotenv as data, never shell code. Values are assigned

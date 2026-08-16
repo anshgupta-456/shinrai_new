@@ -16,7 +16,7 @@ from sil.config import DurablePayloadMode, SilConfig
 from sil.dto.run import NodeResult, NodeStatus, RunState, RunStatus
 from sil.errors import ValidationError
 from sil.runstore.migrations import SCHEMA_VERSION, apply_migrations
-from sil.runstore.privacy import sanitize_node_result
+from sil.runstore.privacy import sanitize_event, sanitize_node_result
 from sil.runstore.state import (
     InMemoryRunStore,
     _node_to_dict,
@@ -139,6 +139,23 @@ class DesktopSqliteRunStore(InMemoryRunStore):
                 state = run_state_from_durable(data)
                 if state.run_id:
                     self._runs[state.run_id] = state
+            # Schema v3 events live in their own table. Rows written before the
+            # migration still carry their events inside the run payload, so only
+            # replace the list when this run actually has journalled event rows.
+            events_by_run: dict[str, list[dict[str, Any]]] = {}
+            for run_id, payload in self._conn.execute(
+                "SELECT run_id, payload FROM run_events ORDER BY run_id ASC, seq ASC"
+            ):
+                try:
+                    parsed = json.loads(payload)
+                except json.JSONDecodeError:
+                    continue
+                if isinstance(parsed, dict):
+                    events_by_run.setdefault(str(run_id), []).append(parsed)
+            for run_id, events in events_by_run.items():
+                journalled = self._runs.get(run_id)
+                if journalled is not None:
+                    journalled.events = events
             for row in self._conn.execute(
                 "SELECT idempotency_key, payload FROM idem"
             ):
@@ -162,47 +179,70 @@ class DesktopSqliteRunStore(InMemoryRunStore):
                 "tenant_id and product are required for desktop store",
                 field="tenant_id",
             )
-        out = super().create(state)
-        self._persist(out)
-        return out
+        with self._lock:
+            out = super().create(state)
+            self._persist(out)
+            return out
 
     def save(self, state: RunState) -> None:
-        super().save(state)
-        self._persist(state)
+        with self._lock:
+            super().save(state)
+            self._persist(state)
 
     def append_event(self, run_id: str, event: dict[str, object]) -> None:
-        super().append_event(run_id, event)
-        run = self.get(run_id)
-        if run:
-            self._persist(run)
-
-    def append_node(self, run_id: str, result: NodeResult) -> None:
-        super().append_node(run_id, result)
-        run = self.get(run_id)
-        if run:
-            self._persist(run)
-            durable = sanitize_node_result(result, mode=self._payload_mode)
+        with self._lock:
+            super().append_event(run_id, event)
+            run = self._runs.get(run_id)
+            if run is None:
+                return
+            # One INSERT per event instead of rewriting the whole run payload.
+            seq = len(run.events) - 1
             self._conn.execute(
-                "INSERT OR REPLACE INTO idem("
-                "idempotency_key, tenant_id, product, run_id, payload"
+                "INSERT OR REPLACE INTO run_events("
+                "run_id, seq, tenant_id, product, payload"
                 ") VALUES (?, ?, ?, ?, ?)",
                 (
-                    durable.idempotency_key,
+                    run.run_id,
+                    seq,
                     run.tenant_id,
                     run.product,
-                    run.run_id,
-                    json.dumps(_node_to_dict(durable)),
+                    json.dumps(sanitize_event(dict(event), mode=self._payload_mode)),
                 ),
+            )
+            self._conn.execute(
+                "UPDATE runs SET status = ?, updated_at = ? WHERE run_id = ?",
+                (run.status, run.updated_at or _utc_now_iso(), run.run_id),
             )
             self._conn.commit()
 
-    def put_idempotency(self, idempotency_key: str, result: NodeResult) -> None:
-        super().put_idempotency(idempotency_key, result)
-        # Namespace from matching run if present in cache.
-        tenant_id = ""
-        product = ""
-        run_id = ""
+    def append_node(self, run_id: str, result: NodeResult) -> None:
         with self._lock:
+            super().append_node(run_id, result)
+            run = self._runs.get(run_id)
+            if run:
+                self._persist(run)
+                durable = sanitize_node_result(result, mode=self._payload_mode)
+                self._conn.execute(
+                    "INSERT OR REPLACE INTO idem("
+                    "idempotency_key, tenant_id, product, run_id, payload"
+                    ") VALUES (?, ?, ?, ?, ?)",
+                    (
+                        durable.idempotency_key,
+                        run.tenant_id,
+                        run.product,
+                        run.run_id,
+                        json.dumps(_node_to_dict(durable)),
+                    ),
+                )
+                self._conn.commit()
+
+    def put_idempotency(self, idempotency_key: str, result: NodeResult) -> None:
+        with self._lock:
+            super().put_idempotency(idempotency_key, result)
+            # Namespace from matching run if present in cache.
+            tenant_id = ""
+            product = ""
+            run_id = ""
             for run in self._runs.values():
                 if result.node_id in run.node_results or any(
                     n.idempotency_key == idempotency_key
@@ -212,20 +252,20 @@ class DesktopSqliteRunStore(InMemoryRunStore):
                     product = run.product
                     run_id = run.run_id
                     break
-        durable = sanitize_node_result(result, mode=self._payload_mode)
-        self._conn.execute(
-            "INSERT OR REPLACE INTO idem("
-            "idempotency_key, tenant_id, product, run_id, payload"
-            ") VALUES (?, ?, ?, ?, ?)",
-            (
-                idempotency_key,
-                tenant_id,
-                product,
-                run_id,
-                json.dumps(_node_to_dict(durable)),
-            ),
-        )
-        self._conn.commit()
+            durable = sanitize_node_result(result, mode=self._payload_mode)
+            self._conn.execute(
+                "INSERT OR REPLACE INTO idem("
+                "idempotency_key, tenant_id, product, run_id, payload"
+                ") VALUES (?, ?, ?, ?, ?)",
+                (
+                    idempotency_key,
+                    tenant_id,
+                    product,
+                    run_id,
+                    json.dumps(_node_to_dict(durable)),
+                ),
+            )
+            self._conn.commit()
 
     def get_for_ns(
         self,
@@ -253,6 +293,11 @@ class DesktopSqliteRunStore(InMemoryRunStore):
                 for (rid,) in rows:
                     if rid not in keep_ids:
                         self._conn.execute("DELETE FROM runs WHERE run_id = ?", (rid,))
+                        # Retention must reach the event journal too, or expired
+                        # run frames would outlive their run row.
+                        self._conn.execute(
+                            "DELETE FROM run_events WHERE run_id = ?", (rid,)
+                        )
                 # Rebuild idem from hot cache.
                 self._conn.execute("DELETE FROM idem")
                 for key, node in self._idem.items():
@@ -326,7 +371,11 @@ class DesktopSqliteRunStore(InMemoryRunStore):
             conn.close()
 
     def close(self) -> None:
-        self._conn.close()
+        with self._lock:
+            if getattr(self, "_closed", False):
+                return
+            self._conn.close()
+            self._closed = True
 
     def __enter__(self) -> DesktopSqliteRunStore:
         return self
@@ -346,22 +395,31 @@ class DesktopSqliteRunStore(InMemoryRunStore):
         }
 
     def _persist(self, state: RunState) -> None:
-        durable = _run_to_durable_dict(state, mode=self._payload_mode)
-        self._conn.execute(
-            "INSERT OR REPLACE INTO runs("
-            "run_id, tenant_id, product, status, created_at, updated_at, payload"
-            ") VALUES (?, ?, ?, ?, ?, ?, ?)",
-            (
-                state.run_id,
-                state.tenant_id,
-                state.product,
-                state.status,
-                state.created_at or _utc_now_iso(),
-                state.updated_at or _utc_now_iso(),
-                json.dumps(durable),
-            ),
-        )
-        self._conn.commit()
+        # Callers hold ``self._lock``; re-entering it here keeps the method safe
+        # standalone. The connection is shared across threads (check_same_thread=False),
+        # so every statement+commit pair must be serialized — sqlite3 raises
+        # InterfaceError / "cannot commit - no transaction is active" otherwise.
+        with self._lock:
+            # Events are journalled separately (schema v3) — keeping them out of
+            # this blob is what makes append_event O(1).
+            durable = _run_to_durable_dict(
+                state, mode=self._payload_mode, include_events=False
+            )
+            self._conn.execute(
+                "INSERT OR REPLACE INTO runs("
+                "run_id, tenant_id, product, status, created_at, updated_at, payload"
+                ") VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (
+                    state.run_id,
+                    state.tenant_id,
+                    state.product,
+                    state.status,
+                    state.created_at or _utc_now_iso(),
+                    state.updated_at or _utc_now_iso(),
+                    json.dumps(durable),
+                ),
+            )
+            self._conn.commit()
 
 
 __all__ = [

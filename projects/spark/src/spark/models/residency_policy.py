@@ -14,15 +14,43 @@ of those things — calls into here rather than growing the rules itself.
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from typing import Final
 
+from spark.common.ids import ModelDigest
 from spark.common.result import Err, Ok, Outcome
-from spark.common.units import Nanos
+from spark.common.units import Bytes, Nanos
+from spark.interfaces.model_manager import ResidencyState
 from spark.models.manifest import ModelManifest, ResidencyClass, ResidencyTier
 
 COMPONENT: Final = "models.residency_policy"
 
 _NANOS_PER_SECOND: Final = 1_000_000_000
+
+# States that must never be pressure-evicted mid-transition.
+_PROTECTED_STATES: Final = frozenset(
+    {
+        ResidencyState.LOADING,
+        ResidencyState.WARMING,
+        ResidencyState.DRAINING,
+        ResidencyState.RESERVED,
+        ResidencyState.VALIDATING,
+    }
+)
+
+
+@dataclass(frozen=True, slots=True)
+class EvictionCandidate:
+    """One resident considered for pressure eviction (demand make-room)."""
+
+    digest: ModelDigest
+    tier: ResidencyTier
+    state: ResidencyState
+    weight_bytes: Bytes
+    inflight_count: int
+    idle_duration_ns: Nanos
+    eviction_priority: int
+    minimum_residency: bool
 
 
 def is_llm_resident(manifest: ModelManifest) -> bool:
@@ -96,6 +124,7 @@ class ResidencyPolicy:
         last_idle_ns: Nanos | None,
         since_ns: Nanos,
         now_ns: Nanos,
+        minimum_residency: bool = False,
     ) -> bool:
         """Whether a resident model should be evicted now.
 
@@ -106,8 +135,14 @@ class ResidencyPolicy:
         ``last_idle_ns`` falls back to ``since_ns`` — the moment the model became resident —
         so a model that has never served a request still ages out. Without that fallback a
         ``WARM`` model nobody ever used would be the one thing that never left.
+
+        ``minimum_residency`` blocks automatic idle eviction the same way PINNED does, without
+        changing the declared tier (operator disable still works).
         """
         if tier is ResidencyTier.PINNED:
+            return False
+
+        if minimum_residency:
             return False
 
         if inflight_count > 0:
@@ -119,3 +154,67 @@ class ResidencyPolicy:
         idle_start = last_idle_ns if last_idle_ns is not None else since_ns
         idle_duration_ns = int(now_ns) - int(idle_start)
         return idle_duration_ns >= idle_timeout_s * _NANOS_PER_SECOND
+
+    @staticmethod
+    def eviction_blocked_reason(
+        *,
+        tier: ResidencyTier,
+        state: ResidencyState,
+        inflight_count: int,
+        minimum_residency: bool,
+    ) -> str | None:
+        """Why a resident must not be pressure-evicted, or ``None`` if eligible."""
+        if tier is ResidencyTier.PINNED:
+            return "pinned"
+        if minimum_residency:
+            return "minimum_residency"
+        if inflight_count > 0:
+            return "inflight"
+        if state in _PROTECTED_STATES:
+            return f"state_{state.value}"
+        if state is not ResidencyState.READY:
+            return f"state_{state.value}"
+        return None
+
+    @staticmethod
+    def pick_pressure_victims(
+        candidates: tuple[EvictionCandidate, ...],
+        *,
+        needed_bytes: Bytes,
+    ) -> tuple[ModelDigest, ...]:
+        """Select idle WARM/COLD residents to free at least ``needed_bytes`` of weights.
+
+        Ordering: lower ``eviction_priority`` first, then longer idle first. PINNED /
+        inflight / transitioning / ``minimum_residency`` are skipped (caller should have
+        filtered, but belt-and-suspenders).
+        """
+        needed = int(needed_bytes)
+        if needed <= 0:
+            return ()
+
+        eligible: list[EvictionCandidate] = []
+        for item in candidates:
+            blocked = ResidencyPolicy.eviction_blocked_reason(
+                tier=item.tier,
+                state=item.state,
+                inflight_count=item.inflight_count,
+                minimum_residency=item.minimum_residency,
+            )
+            if blocked is not None:
+                continue
+            if item.tier is ResidencyTier.PINNED:
+                continue
+            eligible.append(item)
+
+        eligible.sort(
+            key=lambda c: (int(c.eviction_priority), -int(c.idle_duration_ns), str(c.digest))
+        )
+
+        chosen: list[ModelDigest] = []
+        freed = 0
+        for item in eligible:
+            chosen.append(item.digest)
+            freed += int(item.weight_bytes)
+            if freed >= needed:
+                break
+        return tuple(chosen)

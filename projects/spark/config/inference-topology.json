@@ -1,0 +1,135 @@
+{
+  "apiVersion": "shinrai.inference/v1",
+  "kind": "InferenceTopology",
+  "authority": [
+    "docs/architecture/spark-stateless-compute.md",
+    "docs/architecture/desktop-runtime.md",
+    "docs/architecture/spark-architecture-revision-2026-07-27.md §7",
+    "feasibility B1",
+    "docs/implementation/platform-integration-spark-ocr-recommendation.md"
+  ],
+  "server": {
+    "role": "stateless GPU/CPU compute — request in, result out, never store user state",
+    "gateway": "http://127.0.0.1:8900",
+    "b1_pinned": {
+      "max_llm_residents": 1,
+      "aliases": [
+        {
+          "alias": "genius",
+          "manifest": "gemma-4-26b-a4b-qat",
+          "kind": "llm",
+          "modalities": ["text", "vision"],
+          "notes": "mmproj path field still a resolver gap; vision declared but wire carefully"
+        },
+        {
+          "alias": "embed",
+          "manifest": "bge-m3",
+          "kind": "auxiliary",
+          "idle_timeout_s": 0
+        },
+        {
+          "alias": "rerank",
+          "manifest": "bge-reranker-v2-m3",
+          "kind": "auxiliary",
+          "idle_timeout_s": 0
+        }
+      ]
+    },
+    "product_ocr": {
+      "service": "unlimited-ocr",
+      "env": "SIL_PRODUCT_OCR_URL",
+      "default_url": "http://127.0.0.1:9011/v1/parse",
+      "container_url": "http://shinrai-unlimited-ocr:9010/v1/parse",
+      "notes": "WS host publish is 9011→9010; sibling Hamro MCP owns WS host :9010. Container DNS uses :9010. Bare H200 process bind may use host :9010 — set SIL_PRODUCT_OCR_URL explicitly there.",
+      "owns_bbox_trust": true,
+      "not": "POST /v1/ocr on Spark gateway",
+      "policy": "P5-C4 — product OCR ≠ spark architectural OCR"
+    },
+    "spark_architectural_ocr": {
+      "endpoint": "POST /v1/ocr",
+      "role": "kind-cardinality / optional ops probe only",
+      "product_default": false
+    },
+    "asr": {
+      "class": "warm_or_sibling",
+      "env": "SHINRAI_ASR_URL",
+      "default_url": "http://127.0.0.1:8211",
+      "notes": "audio in → transcript out; persists nothing"
+    },
+    "vision": {
+      "primary": "genius mmproj when projector path is wired",
+      "factory_worker": {
+        "alias": "factory-vlm",
+        "manifest": "qwen35-9b-vision",
+        "kind": "auxiliary",
+        "tier": "warm",
+        "idle_timeout_s": 600,
+        "engine_served_name": "qwen35-9b-vision",
+        "notes": "Factory sketch VLM — Spark-bound; does not raise max_llm_residents; co-resident with B1 when weights pool allows"
+      },
+      "factory_vision_12b": {
+        "alias": "factory-vision-12b",
+        "manifest": "gemma-4-12b-it",
+        "kind": "auxiliary",
+        "tier": "warm",
+        "idle_timeout_s": 600,
+        "engine_served_name": "factory-vision",
+        "plane_today": "h200_sidecar_:8005",
+        "plane_target": "spark_alias",
+        "stage": "ops/h200-stage-gemma12b-for-spark.sh",
+        "enable": "ops/h200-spark-enable-factory-vision-12b.sh",
+        "laptop_env": "FACTORY_12B_PLANE=sidecar|spark",
+        "notes": "QAT UD-Q4_K_XL + mmproj. Temporary sidecar until Spark auxiliary enable is proven; then FACTORY_12B_PLANE=spark"
+      },
+      "mcp": "spark-vision"
+    },
+    "remote_mcp": [
+      "spark-embed",
+      "spark-rerank",
+      "spark-doc-parse",
+      "spark-vision",
+      "spark-transcribe",
+      "spark-cad",
+      "spark-websearch"
+    ],
+    "superseded_do_not_enable": [
+      "co-resident e4b + 12b + 26b",
+      "max_llm_residents > 1 without new OAD",
+      "Spark /v1/ocr as product document OCR",
+      "Qwopus as Spark residency law (WS product exception only)"
+    ]
+  },
+  "local": {
+    "role": "sole source of truth — permanent state, moat, orchestration, MCP broker",
+    "owns": [
+      "catalog.db",
+      "blobs",
+      "index.db",
+      "chat history",
+      "approvals",
+      "credentials",
+      "MOAT HMAC secret",
+      "MCP broker + policy + pins",
+      "8 local MCP servers"
+    ],
+    "local_mcp": [
+      "filesystem",
+      "workspace",
+      "git",
+      "retrieval",
+      "context",
+      "calendar",
+      "email",
+      "plugin-bridge"
+    ],
+    "forbidden_on_laptop": [
+      "genius weights",
+      "embed/rerank serving",
+      "Unlimited-OCR / Paddle / ODL JVM as required install",
+      "ASR serving as required path",
+      "Spark gateway process"
+    ],
+    "optional_offline_models_dir": "models/ (offline reranker/ASR degrade only — not primary path)",
+    "ingest_contract": "local guards + blob write → POST bytes to server extract/OCR → store chunks+bboxes locally → batch embed via spark-embed"
+  }
+}

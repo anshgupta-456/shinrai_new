@@ -2,18 +2,23 @@
  * server.ts — the BE bootstrap (listen).
  * Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
  *
- * Reads PORT from env (default 3051). Fail-closed: if SUPABASE_JWT_SECRET is
- * unset we still boot (so /health works for a probe) but every authed route
- * will 401 — the secret is validated lazily per request, never silently
- * defaulted.
+ * Reads PORT from env (default 3001 — product plane / brief §2). Fail-closed:
+ * if SUPABASE_JWT_SECRET is unset we still boot (so /health works for a probe)
+ * but every authed route will 401 — the secret is validated lazily per request,
+ * never silently defaulted.
  */
 import { readFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { buildApp, BOOT_MARKER } from "./app.ts";
 import { moatBootSelfTest } from "./lib/moat.ts";
+import { installDesktopMintFromEnv } from "./lib/desktopMintBoot.ts";
+import { isExternalMoatMint } from "./lib/actionIntent.ts";
 import { wireGoogleExecutors } from "./lib/wireGoogleExecutors.ts";
 import { wireRecordExecutors } from "./lib/wireRecordExecutors.ts";
 import { startSyncLoop } from "./lib/google/sync.ts";
+import { isWorkspaceRuntimeEnabled } from "./lib/workspace/flag.ts";
+import { recoverWorkspacesOnBoot } from "./lib/workspace/recovery.ts";
+import { getDb, getFactoryDb } from "./db/shinraiDb.ts";
 
 /** Load `projects/shinrai/BE/.env` for local dev (gitignored; never commit secrets). */
 function loadLocalEnv(): void {
@@ -39,7 +44,18 @@ function loadLocalEnv(): void {
 
 loadLocalEnv();
 
-const PORT = Number(process.env.PORT) || 3051;
+const PORT = Number(process.env.PORT) || 3001;
+
+// Desktop sole-signer: register mint handler from injected MOAT_SECRET before
+// self-test. EXTERNAL off → no-op (appliance Core first-sign path).
+if (isExternalMoatMint()) {
+    if (!installDesktopMintFromEnv()) {
+        // eslint-disable-next-line no-console
+        console.warn(
+            "[shinrai-be] WARNING: SHINRAI_MOAT_MINT_EXTERNAL=1 but mint handler not installed — mint fail-closed",
+        );
+    }
+}
 
 // Moat verifier self-test BEFORE listen — a broken verifier must crash the
 // boot, not come up healthy. Unset secret = warn; approve paths fail closed.
@@ -54,10 +70,28 @@ wireGoogleExecutors();
 wireRecordExecutors();
 startSyncLoop();
 
+// WR-1 boot recovery (only when Workspace Runtime flag is on).
+if (isWorkspaceRuntimeEnabled()) {
+    try {
+        getDb();
+        getFactoryDb();
+        recoverWorkspacesOnBoot();
+    } catch (err) {
+        // Fail closed for WR routes only — rest of Core still boots (brief §11).
+        // eslint-disable-next-line no-console
+        console.error("[workspace] boot recovery failed — workspace routes may 503:", err);
+        process.env.SHINRAI_WORKSPACE_RUNTIME_DEGRADED = "1";
+    }
+}
+
 const app = buildApp();
 app.listen(PORT, () => {
     // eslint-disable-next-line no-console
     console.log(`[shinrai-be] ${BOOT_MARKER} listening on :${PORT}`);
+    if (isWorkspaceRuntimeEnabled()) {
+        // eslint-disable-next-line no-console
+        console.log("[shinrai-be] Workspace Runtime (WR-1) ENABLED");
+    }
     if (!process.env.SUPABASE_JWT_SECRET) {
         // eslint-disable-next-line no-console
         console.warn(

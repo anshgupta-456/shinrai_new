@@ -28,6 +28,11 @@ import { Router, type Request, type Response } from "express";
 import { productOf, requireAuth, tenantOf } from "../middleware/auth.ts";
 import { getDb } from "../db/shinraiDb.ts";
 import { openNs } from "../lib/nsDb.ts";
+import {
+    isLocalFirst,
+    LocalFirstConfigError,
+    openLocalChatStore,
+} from "../lib/localFirst/index.ts";
 import { moatSecret, verifyApprovalToken } from "../lib/moat.ts";
 import {
     dispatchAction,
@@ -46,7 +51,19 @@ export function approvalsRouter(): Router {
         const product = productOf(req, res);
         if (product === null) return null;
         res.setHeader("Cache-Control", "no-store");
-        return { h: openNs(tenantOf(res), product), product };
+        const tenant = tenantOf(res);
+        if (isLocalFirst()) {
+            try {
+                return { h: openLocalChatStore(tenant, product), product };
+            } catch (err) {
+                if (err instanceof LocalFirstConfigError) {
+                    res.status(503).json({ error: err.code, message: err.message });
+                    return null;
+                }
+                throw err;
+            }
+        }
+        return { h: openNs(tenant, product), product };
     }
 
     function draftIdOf(req: Request, res: Response): string | null {

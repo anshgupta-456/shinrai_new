@@ -13,9 +13,11 @@ from pathlib import Path
 
 import httpx
 
+# Empty when unset — optional sidecar; callers fail-soft (no llm-qwen9b DNS spam).
+# Era A / product compose still injects FACTORY_QWEN9B_DOC_URL when the sidecar is warm.
 DEFAULT_DOC_URL = os.environ.get(
     "FACTORY_QWEN9B_DOC_URL",
-    os.environ.get("SHINRAI_QWEN9B_DOC_URL", "http://llm-qwen9b:8080/v1"),
+    os.environ.get("SHINRAI_QWEN9B_DOC_URL", ""),
 ).rstrip("/")
 DEFAULT_MODEL = os.environ.get("FACTORY_QWEN9B_DOC_MODEL", "qwen35-9b-vision")
 TIMEOUT_S = float(os.environ.get("FACTORY_QWEN9B_DOC_TIMEOUT", "300"))

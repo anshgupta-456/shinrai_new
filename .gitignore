@@ -18,6 +18,8 @@ research/
 reports/
 # WS-local secrets mirror (hf.token etc.) — never commit
 .shinrai/
+# Laptop Hermes runtime homes (Windows cutover) — never commit
+.shinrai-runtime/
 # local test output / datasets / screenshots
 output/
 # Playwright CLI logs / dumps
@@ -56,3 +58,10 @@ ai-test-data-*.zip
 *-20260720T063555Z-1-001.zip
 # labeling kit: stubs+protocol are tracked; raw customer page scans are not
 projects/shinrai/factory/eval/corpus/customer-golden/images/
+
+# Model signature artifacts
+*.minisig
+
+# Local Gemma 12B model symlinks
+projects/spark/models/gemma-4-12b-it/mmproj.gguf
+projects/spark/models/gemma-4-12b-it/weights.gguf

@@ -1,0 +1,364 @@
+{
+  "gate": "enterprise_pilot_stability",
+  "duration_min": 3,
+  "interval_sec": 20,
+  "rounds": 9,
+  "total_probes": 54,
+  "fail_probes": 0,
+  "fail_rate": 0,
+  "sil_pings": 1,
+  "sil_fail": 0,
+  "rss_mb_start": 54,
+  "rss_mb_end": 61,
+  "rss_growth": 0.12962962962962962,
+  "ok": true,
+  "samples": [
+    {
+      "ts": "2026-08-07T18:45:14.434Z",
+      "round": 1,
+      "rss_mb": 54,
+      "services": {
+        "core": {
+          "ok": true,
+          "status": 200,
+          "ms": 149
+        },
+        "fe": {
+          "ok": true,
+          "status": 200,
+          "ms": 2172
+        },
+        "gbrain": {
+          "ok": true,
+          "status": 200,
+          "ms": 8
+        },
+        "sil": {
+          "ok": true,
+          "status": 200,
+          "ms": 20
+        },
+        "hermes": {
+          "ok": true,
+          "status": 200,
+          "ms": 10
+        },
+        "ocr": {
+          "ok": true,
+          "status": 200,
+          "ms": 106
+        }
+      },
+      "sil": null
+    },
+    {
+      "ts": "2026-08-07T18:45:36.913Z",
+      "round": 2,
+      "rss_mb": 58,
+      "services": {
+        "core": {
+          "ok": true,
+          "status": 200,
+          "ms": 81
+        },
+        "fe": {
+          "ok": true,
+          "status": 200,
+          "ms": 186
+        },
+        "gbrain": {
+          "ok": true,
+          "status": 200,
+          "ms": 6
+        },
+        "sil": {
+          "ok": true,
+          "status": 200,
+          "ms": 18
+        },
+        "hermes": {
+          "ok": true,
+          "status": 200,
+          "ms": 6
+        },
+        "ocr": {
+          "ok": true,
+          "status": 200,
+          "ms": 120
+        }
+      },
+      "sil": null
+    },
+    {
+      "ts": "2026-08-07T18:45:57.334Z",
+      "round": 3,
+      "rss_mb": 59,
+      "services": {
+        "core": {
+          "ok": true,
+          "status": 200,
+          "ms": 77
+        },
+        "fe": {
+          "ok": true,
+          "status": 200,
+          "ms": 197
+        },
+        "gbrain": {
+          "ok": true,
+          "status": 200,
+          "ms": 7
+        },
+        "sil": {
+          "ok": true,
+          "status": 200,
+          "ms": 16
+        },
+        "hermes": {
+          "ok": true,
+          "status": 200,
+          "ms": 7
+        },
+        "ocr": {
+          "ok": true,
+          "status": 200,
+          "ms": 115
+        }
+      },
+      "sil": null
+    },
+    {
+      "ts": "2026-08-07T18:46:17.752Z",
+      "round": 4,
+      "rss_mb": 60,
+      "services": {
+        "core": {
+          "ok": true,
+          "status": 200,
+          "ms": 74
+        },
+        "fe": {
+          "ok": true,
+          "status": 200,
+          "ms": 192
+        },
+        "gbrain": {
+          "ok": true,
+          "status": 200,
+          "ms": 5
+        },
+        "sil": {
+          "ok": true,
+          "status": 200,
+          "ms": 14
+        },
+        "hermes": {
+          "ok": true,
+          "status": 200,
+          "ms": 5
+        },
+        "ocr": {
+          "ok": true,
+          "status": 200,
+          "ms": 112
+        }
+      },
+      "sil": null
+    },
+    {
+      "ts": "2026-08-07T18:46:38.170Z",
+      "round": 5,
+      "rss_mb": 60,
+      "services": {
+        "core": {
+          "ok": true,
+          "status": 200,
+          "ms": 72
+        },
+        "fe": {
+          "ok": true,
+          "status": 200,
+          "ms": 236
+        },
+        "gbrain": {
+          "ok": true,
+          "status": 200,
+          "ms": 6
+        },
+        "sil": {
+          "ok": true,
+          "status": 200,
+          "ms": 20
+        },
+        "hermes": {
+          "ok": true,
+          "status": 200,
+          "ms": 12
+        },
+        "ocr": {
+          "ok": true,
+          "status": 200,
+          "ms": 99
+        }
+      },
+      "sil": {
+        "skipped": false,
+        "ok": true,
+        "status": 200,
+        "run": "completed"
+      }
+    },
+    {
+      "ts": "2026-08-07T18:47:10.770Z",
+      "round": 6,
+      "rss_mb": 60,
+      "services": {
+        "core": {
+          "ok": true,
+          "status": 200,
+          "ms": 69
+        },
+        "fe": {
+          "ok": true,
+          "status": 200,
+          "ms": 263
+        },
+        "gbrain": {
+          "ok": true,
+          "status": 200,
+          "ms": 6
+        },
+        "sil": {
+          "ok": true,
+          "status": 200,
+          "ms": 16
+        },
+        "hermes": {
+          "ok": true,
+          "status": 200,
+          "ms": 8
+        },
+        "ocr": {
+          "ok": true,
+          "status": 200,
+          "ms": 118
+        }
+      },
+      "sil": null
+    },
+    {
+      "ts": "2026-08-07T18:47:31.252Z",
+      "round": 7,
+      "rss_mb": 61,
+      "services": {
+        "core": {
+          "ok": true,
+          "status": 200,
+          "ms": 70
+        },
+        "fe": {
+          "ok": true,
+          "status": 200,
+          "ms": 201
+        },
+        "gbrain": {
+          "ok": true,
+          "status": 200,
+          "ms": 6
+        },
+        "sil": {
+          "ok": true,
+          "status": 200,
+          "ms": 15
+        },
+        "hermes": {
+          "ok": true,
+          "status": 200,
+          "ms": 7
+        },
+        "ocr": {
+          "ok": true,
+          "status": 200,
+          "ms": 113
+        }
+      },
+      "sil": null
+    },
+    {
+      "ts": "2026-08-07T18:47:51.674Z",
+      "round": 8,
+      "rss_mb": 61,
+      "services": {
+        "core": {
+          "ok": true,
+          "status": 200,
+          "ms": 86
+        },
+        "fe": {
+          "ok": true,
+          "status": 200,
+          "ms": 218
+        },
+        "gbrain": {
+          "ok": true,
+          "status": 200,
+          "ms": 6
+        },
+        "sil": {
+          "ok": true,
+          "status": 200,
+          "ms": 25
+        },
+        "hermes": {
+          "ok": true,
+          "status": 200,
+          "ms": 7
+        },
+        "ocr": {
+          "ok": true,
+          "status": 200,
+          "ms": 119
+        }
+      },
+      "sil": null
+    },
+    {
+      "ts": "2026-08-07T18:48:12.141Z",
+      "round": 9,
+      "rss_mb": 61,
+      "services": {
+        "core": {
+          "ok": true,
+          "status": 200,
+          "ms": 71
+        },
+        "fe": {
+          "ok": true,
+          "status": 200,
+          "ms": 212
+        },
+        "gbrain": {
+          "ok": true,
+          "status": 200,
+          "ms": 6
+        },
+        "sil": {
+          "ok": true,
+          "status": 200,
+          "ms": 19
+        },
+        "hermes": {
+          "ok": true,
+          "status": 200,
+          "ms": 9
+        },
+        "ocr": {
+          "ok": true,
+          "status": 200,
+          "ms": 161
+        }
+      },
+      "sil": null
+    }
+  ]
+}

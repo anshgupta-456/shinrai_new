@@ -1,0 +1,30 @@
+{
+  "id": "edu_blocks_corp_email",
+  "message": "send email",
+  "product": "education",
+  "plan": [
+    {
+      "name": "shinrai_send_email",
+      "args": {
+        "to": "student@example.com",
+        "subject": "x",
+        "body": "y"
+      }
+    }
+  ],
+  "expected_status": "blocked_product",
+  "hermes_events": [
+    { "type": "run_started", "message": "send email" },
+    {
+      "type": "tool_call",
+      "name": "shinrai_send_email",
+      "args": {
+        "to": "student@example.com",
+        "subject": "x",
+        "body": "y"
+      }
+    },
+    { "type": "tool_result", "name": "shinrai_send_email", "ok": false, "mint": true },
+    { "type": "run_finished", "status": "blocked_product" }
+  ]
+}

@@ -155,6 +155,16 @@ class MemorySettings(_Frozen):
     misconfiguration masquerading as a capacity problem at runtime.
     """
 
+    external_reserved_bytes: NonNegativeInt = 0
+    """CONFIGURED bytes reserved for GPU work Spark does not manage (OCR, sibling jobs).
+
+    Reduces allocatable alongside ``reserve_bytes``. Default 0. Set when a service-owned
+    GPU process co-resides on the Spark device so admission stays inside the managed budget.
+    """
+
+    physical_hbm_bytes: PositiveInt | None = None
+    """Optional physical HBM size for status only. ``None`` = UNAVAILABLE (never invent NVML)."""
+
     @model_validator(mode="after")
     def _budget_fits(self) -> MemorySettings:
         """Every declared ceiling must fit inside the device, together.
@@ -174,6 +184,7 @@ class MemorySettings(_Frozen):
             "kv_pool": self.kv_pool_bytes,
             "weights_pool": self.weights_pool_bytes,
             "activation_pool": self.activation_pool_bytes,
+            "external_reserved": self.external_reserved_bytes or None,
         }
         committed = sum(value for value in declared.values() if value is not None)
         if committed > self.total_device_bytes:
@@ -188,8 +199,8 @@ class MemorySettings(_Frozen):
 
     @property
     def allocatable_bytes(self) -> int:
-        """What the budget manager may hand out. Total minus the untouchable reserve."""
-        return self.total_device_bytes - self.reserve_bytes
+        """What the budget manager may hand out. Total minus reserve and external carve-out."""
+        return self.total_device_bytes - self.reserve_bytes - self.external_reserved_bytes
 
     @property
     def unallocated_bytes(self) -> int:
@@ -201,7 +212,7 @@ class MemorySettings(_Frozen):
         how a deployment survives the first real measurement of activation high-water
         coming in above the estimate.
         """
-        claimed = self.reserve_bytes + self.kv_pool_bytes
+        claimed = self.reserve_bytes + self.kv_pool_bytes + self.external_reserved_bytes
         claimed += self.weights_pool_bytes or 0
         claimed += self.activation_pool_bytes or 0
         return self.total_device_bytes - claimed
@@ -260,8 +271,12 @@ class ModelSettings(_Frozen):
     """A manifest large enough to be a denial-of-service is refused unread."""
 
     autoload_aliases: tuple[ModelAlias, ...] = ()
-    """Empty in Phase 1: there is nothing to load, and a non-empty list would make a
-    successful boot depend on artifacts that do not exist yet."""
+    """Boot-time promote for **already-bound** aliases only (never invent unknown names).
+
+    Empty by default. H200 B1 still uses admin flip in bring-up; request-path
+    ``ensure_ready`` remains the request seam. Bound-but-ABSENT aliases listed here
+    are enabled during ``ModelManager.start`` after registry scan.
+    """
 
     max_llm_residents: PositiveInt = 1
     """B1's single-engine topology. Stated here rather than assumed in the manager so that a
@@ -279,6 +294,16 @@ class ModelSettings(_Frozen):
     default is off so that constructing one directly — a test path — reproduces Phase 2
     behaviour exactly. The disagreement is deliberate and `test_bootstrap_container.py` asserts
     this value reaches the manager, so it is a stated arrangement rather than a drift."""
+
+    request_path_residency: bool = True
+    """B2: when true, inference routes call ``ModelManager.ensure_ready(alias)`` before
+    admission so a bound but non-resident alias is promoted through the existing enable
+    path (single-flight under the manager lock). Unknown aliases still fail closed."""
+
+    reload_on_engine_recover: bool = True
+    """B7: after a supervised engine restart, re-enable digests that were READY before
+    the loss. Does **not** resume interrupted requests (WR sticky law). Set false to
+    require manual ``ops/h200-spark-reenable-aliases.sh``."""
 
 
 class PrivacySettings(_Frozen):

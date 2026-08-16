@@ -1,8 +1,10 @@
 Woodgrove Bank
 Segment Performance Review
-Fiscal Year 2025 - Q4
+Fiscal Year 2023 - Q2
 
 CONFIDENTIAL - INTERNAL DISTRIBUTION ONLY
+Woodgrove Bank - Segment Performance Review - FY2023 Q2
+
 Table of Contents
 
 1. Executive Summary
@@ -17,9 +19,11 @@ Table of Contents
 10. Customer and Pipeline Metrics
 11. Risk Factors
 12. Management Commentary
+Woodgrove Bank - Segment Performance Review - FY2023 Q2
+
 Executive Summary
 
-Consolidated revenue was 2,285.6 million USD for Q4 FY2025. Gross margin reached 44.5% and net
+Consolidated revenue was 2,285.6 million USD for Q2 FY2023. Gross margin reached 44.5% and net
 income was 389.6 million. Headcount: 3,370 employees.
 
 Management noted stable enterprise renewals, disciplined operating expense, and continued
@@ -27,9 +31,11 @@ investment in document automation and on-premises AI infrastructure.
 
 Regional performance remained balanced across Americas, EMEA, APAC, and Japan with no single
 geography exceeding forty percent of consolidated revenue during the period.
+Woodgrove Bank - Segment Performance Review - FY2023 Q2
+
 Financial Highlights (USD millions)
 
-Line Item           Q4       Prior Year
+Line Item           Q2       Prior Year
 ------------------  -------  ----------
 Net Revenue         2,285.6  2,079.9   
 Cost of Revenue     1,268.9  1,180.1   
@@ -37,6 +43,8 @@ Gross Profit        1,016.8  904.9
 Operating Expenses  434.7    413.0     
 EBITDA              582.1    512.2     
 Net Income          389.6    335.1     
+Woodgrove Bank - Segment Performance Review - FY2023 Q2
+
 Quarterly Revenue Trend
 
 Q1-Q4 revenue indices (normalized): Q1=102, Q2=106, Q3=116, Q4=98. Peak quarter revenue
@@ -44,6 +52,8 @@ estimate: 2,468.5 million.
 
 Seasonal uplift in Q4 reflected enterprise renewal cycles and public-sector budget releases. Q1
 remained the softest quarter due to calendar-year procurement delays.
+Woodgrove Bank - Segment Performance Review - FY2023 Q2
+
 Sales by Region
 
 Region    Revenue  YoY %  Share
@@ -52,6 +62,8 @@ Americas  431.0    9.8%   18.9%
 EMEA      411.3    3.9%   18.0%
 APAC      733.1    7.1%   32.1%
 Japan     710.2    5.4%   31.1%
+Woodgrove Bank - Segment Performance Review - FY2023 Q2
+
 Revenue Mix by Segment
 
 Enterprise: 27.4% of segment revenue.
@@ -61,6 +73,8 @@ Mid-Market: 28.7% of segment revenue.
 Public Sector: 21.5% of segment revenue.
 
 Partner: 22.4% of segment revenue.
+Woodgrove Bank - Segment Performance Review - FY2023 Q2
+
 Product Line Performance
 
 Product        Units  Revenue  GM%  
@@ -69,6 +83,8 @@ Enterprise     5,421  235.0    52.3%
 Mid-Market     6,077  751.5    42.9%
 Public Sector  5,319  385.1    51.3%
 Partner        5,585  111.2    29.5%
+Woodgrove Bank - Segment Performance Review - FY2023 Q2
+
 Operating Expense Detail
 
 Category             Amount  % Rev
@@ -77,6 +93,8 @@ Sales and Marketing  165.2   7.2%
 R and D              117.4   5.1% 
 G and A              152.1   6.7% 
 Total OpEx           434.7   19.0%
+Woodgrove Bank - Segment Performance Review - FY2023 Q2
+
 Balance Sheet Summary
 
 Line            USD mm 
@@ -88,6 +106,8 @@ PP and E net    1,574.1
 Total Assets    5,077.8
 Long-term Debt  1,421.8
 Total Equity    2,132.7
+Woodgrove Bank - Segment Performance Review - FY2023 Q2
+
 Cash Flow Statement
 
 Activity              USD mm
@@ -98,15 +118,19 @@ Financing Cash Flow   -131.2
 Net Change in Cash    165.9 
 
 Capex for the period: 157.3 million.
+Woodgrove Bank - Segment Performance Review - FY2023 Q2
+
 Management Commentary and Risk Factors
 
 FX volatility may affect EMEA and Japan results. Top-10 customers represent 26.0% of TTM
-revenue. Sales added 46 quota-carrying reps in Q4.
+revenue. Sales added 46 quota-carrying reps in Q2.
 
 Pipeline coverage ratio: Q+1=2.1x, Q+2=2.1x, Q+3=2.8x, Q+4=3.3x.
+Woodgrove Bank - Segment Performance Review - FY2023 Q2
+
 Executive Summary
 
-Consolidated revenue was 2,285.6 million USD for Q4 FY2025. Gross margin reached 44.5% and net
+Consolidated revenue was 2,285.6 million USD for Q2 FY2023. Gross margin reached 44.5% and net
 income was 389.6 million. Headcount: 3,370 employees.
 
 Management noted stable enterprise renewals, disciplined operating expense, and continued
@@ -114,9 +138,11 @@ investment in document automation and on-premises AI infrastructure.
 
 Regional performance remained balanced across Americas, EMEA, APAC, and Japan with no single
 geography exceeding forty percent of consolidated revenue during the period.
+Woodgrove Bank - Segment Performance Review - FY2023 Q2
+
 Financial Highlights (USD millions)
 
-Line Item           Q4       Prior Year
+Line Item           Q2       Prior Year
 ------------------  -------  ----------
 Net Revenue         2,285.6  2,079.9   
 Cost of Revenue     1,268.9  1,180.1   
@@ -124,38 +150,48 @@ Gross Profit        1,016.8  904.9
 Operating Expenses  434.7    413.0     
 EBITDA              582.1    512.2     
 Net Income          389.6    335.1     
+Woodgrove Bank - Segment Performance Review - FY2023 Q2
+
 Quarterly Revenue Trend
 
-Q1-Q4 revenue indices (normalized): Q1=90, Q2=117, Q3=118, Q4=90. Peak quarter revenue estimate:
-2,468.5 million.
+Q1-Q4 revenue indices (normalized): Q1=102, Q2=106, Q3=116, Q4=98. Peak quarter revenue
+estimate: 2,468.5 million.
 
 Seasonal uplift in Q4 reflected enterprise renewal cycles and public-sector budget releases. Q1
 remained the softest quarter due to calendar-year procurement delays.
+Woodgrove Bank - Segment Performance Review - FY2023 Q2
+
 Sales by Region
 
 Region    Revenue  YoY %  Share
 --------  -------  -----  -----
-Americas  708.1    4.4%   31.0%
-EMEA      433.9    2.7%   19.0%
-APAC      667.8    4.3%   29.2%
-Japan     475.9    11.7%  20.8%
+Americas  431.0    9.8%   18.9%
+EMEA      411.3    3.9%   18.0%
+APAC      733.1    7.1%   32.1%
+Japan     710.2    5.4%   31.1%
+Woodgrove Bank - Segment Performance Review - FY2023 Q2
+
 Revenue Mix by Segment
 
-Enterprise: 30.3% of segment revenue.
+Enterprise: 27.4% of segment revenue.
 
-Mid-Market: 33.0% of segment revenue.
+Mid-Market: 28.7% of segment revenue.
 
-Public Sector: 19.0% of segment revenue.
+Public Sector: 21.5% of segment revenue.
 
-Partner: 17.8% of segment revenue.
+Partner: 22.4% of segment revenue.
+Woodgrove Bank - Segment Performance Review - FY2023 Q2
+
 Product Line Performance
 
 Product        Units  Revenue  GM%  
 -------------  -----  -------  -----
-Enterprise     2,412  565.9    31.5%
-Mid-Market     2,196  552.9    51.3%
-Public Sector  6,019  205.0    40.5%
-Partner        3,478  594.4    30.2%
+Enterprise     5,421  235.0    52.3%
+Mid-Market     6,077  751.5    42.9%
+Public Sector  5,319  385.1    51.3%
+Partner        5,585  111.2    29.5%
+Woodgrove Bank - Segment Performance Review - FY2023 Q2
+
 Operating Expense Detail
 
 Category             Amount  % Rev
@@ -164,36 +200,44 @@ Sales and Marketing  165.2   7.2%
 R and D              117.4   5.1% 
 G and A              152.1   6.7% 
 Total OpEx           434.7   19.0%
+Woodgrove Bank - Segment Performance Review - FY2023 Q2
+
 Balance Sheet Summary
 
 Line            USD mm 
 --------------  -------
-Cash            783.1  
-Receivables     957.1  
-Inventory       609.0  
-PP and E net    1,348.6
-Total Assets    4,350.3
-Long-term Debt  1,218.1
-Total Equity    1,827.1
+Cash            914.0  
+Receivables     1,117.1
+Inventory       710.9  
+PP and E net    1,574.1
+Total Assets    5,077.8
+Long-term Debt  1,421.8
+Total Equity    2,132.7
+Woodgrove Bank - Segment Performance Review - FY2023 Q2
+
 Cash Flow Statement
 
 Activity              USD mm
 --------------------  ------
-Cash from Operations  523.3 
+Cash from Operations  454.4 
 Capital Expenditures  -157.3
-Financing Cash Flow   -102.2
-Net Change in Cash    263.8 
+Financing Cash Flow   -131.2
+Net Change in Cash    165.9 
 
 Capex for the period: 157.3 million.
+Woodgrove Bank - Segment Performance Review - FY2023 Q2
+
 Management Commentary and Risk Factors
 
-FX volatility may affect EMEA and Japan results. Top-10 customers represent 34.2% of TTM
-revenue. Sales added 67 quota-carrying reps in Q4.
+FX volatility may affect EMEA and Japan results. Top-10 customers represent 26.0% of TTM
+revenue. Sales added 46 quota-carrying reps in Q2.
 
-Pipeline coverage ratio: Q+1=2.7x, Q+2=2.0x, Q+3=1.8x, Q+4=2.1x.
+Pipeline coverage ratio: Q+1=2.1x, Q+2=2.1x, Q+3=2.8x, Q+4=3.3x.
+Woodgrove Bank - Segment Performance Review - FY2023 Q2
+
 Executive Summary
 
-Consolidated revenue was 2,285.6 million USD for Q4 FY2025. Gross margin reached 44.5% and net
+Consolidated revenue was 2,285.6 million USD for Q2 FY2023. Gross margin reached 44.5% and net
 income was 389.6 million. Headcount: 3,370 employees.
 
 Management noted stable enterprise renewals, disciplined operating expense, and continued
@@ -201,9 +245,11 @@ investment in document automation and on-premises AI infrastructure.
 
 Regional performance remained balanced across Americas, EMEA, APAC, and Japan with no single
 geography exceeding forty percent of consolidated revenue during the period.
+Woodgrove Bank - Segment Performance Review - FY2023 Q2
+
 Financial Highlights (USD millions)
 
-Line Item           Q4       Prior Year
+Line Item           Q2       Prior Year
 ------------------  -------  ----------
 Net Revenue         2,285.6  2,079.9   
 Cost of Revenue     1,268.9  1,180.1   
@@ -211,9 +257,11 @@ Gross Profit        1,016.8  904.9
 Operating Expenses  434.7    413.0     
 EBITDA              582.1    512.2     
 Net Income          389.6    335.1     
+Woodgrove Bank - Segment Performance Review - FY2023 Q2
+
 Quarterly Revenue Trend
 
-Q1-Q4 revenue indices (normalized): Q1=108, Q2=97, Q3=117, Q4=118. Peak quarter revenue
+Q1-Q4 revenue indices (normalized): Q1=102, Q2=106, Q3=116, Q4=98. Peak quarter revenue
 estimate: 2,468.5 million.
 
 Seasonal uplift in Q4 reflected enterprise renewal cycles and public-sector budget releases. Q1

@@ -3,6 +3,8 @@ Annual Financial Statement
 Fiscal Year 2023 - Q2
 
 CONFIDENTIAL - INTERNAL DISTRIBUTION ONLY
+Wide World Importers - Annual Financial Statement - FY2023 Q2
+
 Table of Contents
 
 1. Executive Summary
@@ -17,6 +19,8 @@ Table of Contents
 10. Customer and Pipeline Metrics
 11. Risk Factors
 12. Management Commentary
+Wide World Importers - Annual Financial Statement - FY2023 Q2
+
 Executive Summary
 
 Consolidated revenue was 1,629.5 million USD for Q2 FY2023. Gross margin reached 46.1% and net
@@ -27,6 +31,8 @@ investment in document automation and on-premises AI infrastructure.
 
 Regional performance remained balanced across Americas, EMEA, APAC, and Japan with no single
 geography exceeding forty percent of consolidated revenue during the period.
+Wide World Importers - Annual Financial Statement - FY2023 Q2
+
 Financial Highlights (USD millions)
 
 Line Item           Q2       Prior Year
@@ -37,6 +43,8 @@ Gross Profit        751.0    668.4
 Operating Expenses  310.2    294.7     
 EBITDA              440.8    387.9     
 Net Income          338.6    291.2     
+Wide World Importers - Annual Financial Statement - FY2023 Q2
+
 Quarterly Revenue Trend
 
 Q1-Q4 revenue indices (normalized): Q1=101, Q2=117, Q3=97, Q4=88. Peak quarter revenue estimate:
@@ -44,6 +52,8 @@ Q1-Q4 revenue indices (normalized): Q1=101, Q2=117, Q3=97, Q4=88. Peak quarter r
 
 Seasonal uplift in Q4 reflected enterprise renewal cycles and public-sector budget releases. Q1
 remained the softest quarter due to calendar-year procurement delays.
+Wide World Importers - Annual Financial Statement - FY2023 Q2
+
 Sales by Region
 
 Region    Revenue  YoY %  Share
@@ -52,6 +62,8 @@ Americas  330.8    -1.2%  20.3%
 EMEA      295.0    4.6%   18.1%
 APAC      533.5    -1.6%  32.7%
 Japan     470.1    12.4%  28.8%
+Wide World Importers - Annual Financial Statement - FY2023 Q2
+
 Revenue Mix by Segment
 
 Enterprise: 18.6% of segment revenue.
@@ -61,6 +73,8 @@ Mid-Market: 23.4% of segment revenue.
 Public Sector: 29.8% of segment revenue.
 
 Partner: 28.2% of segment revenue.
+Wide World Importers - Annual Financial Statement - FY2023 Q2
+
 Product Line Performance
 
 Product        Units  Revenue  GM%  
@@ -69,6 +83,8 @@ Enterprise     5,021  153.6    49.6%
 Mid-Market     5,742  534.7    47.5%
 Public Sector  7,023  516.3    52.6%
 Partner        9,221  76.0     44.0%
+Wide World Importers - Annual Financial Statement - FY2023 Q2
+
 Operating Expense Detail
 
 Category             Amount  % Rev
@@ -77,6 +93,8 @@ Sales and Marketing  117.9   7.2%
 R and D              83.8    5.1% 
 G and A              108.6   6.7% 
 Total OpEx           310.2   19.0%
+Wide World Importers - Annual Financial Statement - FY2023 Q2
+
 Balance Sheet Summary
 
 Line            USD mm 
@@ -88,6 +106,8 @@ PP and E net    1,236.0
 Total Assets    3,987.0
 Long-term Debt  1,116.4
 Total Equity    1,674.6
+Wide World Importers - Annual Financial Statement - FY2023 Q2
+
 Cash Flow Statement
 
 Activity              USD mm
@@ -98,12 +118,16 @@ Financing Cash Flow   -77.5
 Net Change in Cash    156.1 
 
 Capex for the period: 224.8 million.
+Wide World Importers - Annual Financial Statement - FY2023 Q2
+
 Management Commentary and Risk Factors
 
 FX volatility may affect EMEA and Japan results. Top-10 customers represent 24.5% of TTM
 revenue. Sales added 75 quota-carrying reps in Q2.
 
 Pipeline coverage ratio: Q+1=3.2x, Q+2=2.2x, Q+3=2.7x, Q+4=2.9x.
+Wide World Importers - Annual Financial Statement - FY2023 Q2
+
 Executive Summary
 
 Consolidated revenue was 1,629.5 million USD for Q2 FY2023. Gross margin reached 46.1% and net
@@ -114,6 +138,8 @@ investment in document automation and on-premises AI infrastructure.
 
 Regional performance remained balanced across Americas, EMEA, APAC, and Japan with no single
 geography exceeding forty percent of consolidated revenue during the period.
+Wide World Importers - Annual Financial Statement - FY2023 Q2
+
 Financial Highlights (USD millions)
 
 Line Item           Q2       Prior Year
@@ -124,38 +150,48 @@ Gross Profit        751.0    668.4
 Operating Expenses  310.2    294.7     
 EBITDA              440.8    387.9     
 Net Income          338.6    291.2     
+Wide World Importers - Annual Financial Statement - FY2023 Q2
+
 Quarterly Revenue Trend
 
-Q1-Q4 revenue indices (normalized): Q1=110, Q2=98, Q3=114, Q4=120. Peak quarter revenue
-estimate: 1,759.8 million.
+Q1-Q4 revenue indices (normalized): Q1=101, Q2=117, Q3=97, Q4=88. Peak quarter revenue estimate:
+1,759.8 million.
 
 Seasonal uplift in Q4 reflected enterprise renewal cycles and public-sector budget releases. Q1
 remained the softest quarter due to calendar-year procurement delays.
+Wide World Importers - Annual Financial Statement - FY2023 Q2
+
 Sales by Region
 
 Region    Revenue  YoY %  Share
 --------  -------  -----  -----
-Americas  457.8    6.3%   28.1%
-EMEA      508.1    1.5%   31.2%
-APAC      318.4    -1.6%  19.5%
-Japan     345.1    9.6%   21.2%
+Americas  330.8    -1.2%  20.3%
+EMEA      295.0    4.6%   18.1%
+APAC      533.5    -1.6%  32.7%
+Japan     470.1    12.4%  28.8%
+Wide World Importers - Annual Financial Statement - FY2023 Q2
+
 Revenue Mix by Segment
 
-Enterprise: 27.0% of segment revenue.
+Enterprise: 18.6% of segment revenue.
 
-Mid-Market: 20.4% of segment revenue.
+Mid-Market: 23.4% of segment revenue.
 
-Public Sector: 28.9% of segment revenue.
+Public Sector: 29.8% of segment revenue.
 
-Partner: 23.7% of segment revenue.
+Partner: 28.2% of segment revenue.
+Wide World Importers - Annual Financial Statement - FY2023 Q2
+
 Product Line Performance
 
 Product        Units  Revenue  GM%  
 -------------  -----  -------  -----
-Enterprise     2,150  152.3    59.7%
-Mid-Market     5,663  170.6    34.7%
-Public Sector  8,091  359.8    57.3%
-Partner        2,937  125.6    38.2%
+Enterprise     5,021  153.6    49.6%
+Mid-Market     5,742  534.7    47.5%
+Public Sector  7,023  516.3    52.6%
+Partner        9,221  76.0     44.0%
+Wide World Importers - Annual Financial Statement - FY2023 Q2
+
 Operating Expense Detail
 
 Category             Amount  % Rev
@@ -164,33 +200,41 @@ Sales and Marketing  117.9   7.2%
 R and D              83.8    5.1% 
 G and A              108.6   6.7% 
 Total OpEx           310.2   19.0%
+Wide World Importers - Annual Financial Statement - FY2023 Q2
+
 Balance Sheet Summary
 
 Line            USD mm 
 --------------  -------
-Cash            734.7  
-Receivables     898.0  
-Inventory       571.5  
-PP and E net    1,265.4
-Total Assets    4,081.9
-Long-term Debt  1,142.9
-Total Equity    1,714.4
+Cash            717.7  
+Receivables     877.1  
+Inventory       558.2  
+PP and E net    1,236.0
+Total Assets    3,987.0
+Long-term Debt  1,116.4
+Total Equity    1,674.6
+Wide World Importers - Annual Financial Statement - FY2023 Q2
+
 Cash Flow Statement
 
 Activity              USD mm
 --------------------  ------
-Cash from Operations  438.9 
+Cash from Operations  458.4 
 Capital Expenditures  -224.8
-Financing Cash Flow   -158.7
-Net Change in Cash    55.3  
+Financing Cash Flow   -77.5 
+Net Change in Cash    156.1 
 
 Capex for the period: 224.8 million.
+Wide World Importers - Annual Financial Statement - FY2023 Q2
+
 Management Commentary and Risk Factors
 
-FX volatility may affect EMEA and Japan results. Top-10 customers represent 24.4% of TTM
-revenue. Sales added 30 quota-carrying reps in Q2.
+FX volatility may affect EMEA and Japan results. Top-10 customers represent 24.5% of TTM
+revenue. Sales added 75 quota-carrying reps in Q2.
 
-Pipeline coverage ratio: Q+1=1.9x, Q+2=3.0x, Q+3=1.7x, Q+4=1.7x.
+Pipeline coverage ratio: Q+1=3.2x, Q+2=2.2x, Q+3=2.7x, Q+4=2.9x.
+Wide World Importers - Annual Financial Statement - FY2023 Q2
+
 Executive Summary
 
 Consolidated revenue was 1,629.5 million USD for Q2 FY2023. Gross margin reached 46.1% and net
@@ -201,6 +245,8 @@ investment in document automation and on-premises AI infrastructure.
 
 Regional performance remained balanced across Americas, EMEA, APAC, and Japan with no single
 geography exceeding forty percent of consolidated revenue during the period.
+Wide World Importers - Annual Financial Statement - FY2023 Q2
+
 Financial Highlights (USD millions)
 
 Line Item           Q2       Prior Year
@@ -211,9 +257,11 @@ Gross Profit        751.0    668.4
 Operating Expenses  310.2    294.7     
 EBITDA              440.8    387.9     
 Net Income          338.6    291.2     
+Wide World Importers - Annual Financial Statement - FY2023 Q2
+
 Quarterly Revenue Trend
 
-Q1-Q4 revenue indices (normalized): Q1=95, Q2=105, Q3=89, Q4=100. Peak quarter revenue estimate:
+Q1-Q4 revenue indices (normalized): Q1=101, Q2=117, Q3=97, Q4=88. Peak quarter revenue estimate:
 1,759.8 million.
 
 Seasonal uplift in Q4 reflected enterprise renewal cycles and public-sector budget releases. Q1
