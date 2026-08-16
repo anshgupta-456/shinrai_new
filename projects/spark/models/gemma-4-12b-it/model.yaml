@@ -1,0 +1,85 @@
+# Gemma 4 12B QAT — Factory vision worker (H200 sidecar today → Spark alias later).
+#
+# THE MANIFEST IS THE PLUGIN. Staging:
+#   bash ops/h200-stage-gemma12b-for-spark.sh
+# Temporary plane (now): llama-server sidecar :8005 (ops/h200-start-gemma12b-8005.sh)
+# Future plane: Spark alias factory-vision-12b (ops/h200-spark-enable-factory-vision-12b.sh)
+#   — requires Spark auxiliary/warm residency like factory-vlm; do NOT use max_llm_residents>1.
+#
+# Provenance (H200, 2026-08-12):
+#   $HOME/ansh/models/gemma-4-12B-it/gemma-4-12B-it-qat-UD-Q4_K_XL.gguf
+#     size: 6716356800
+#   $HOME/ansh/models/gemma-4-12B-it/mmproj-F16.gguf
+#     size: 175115840
+#
+# Spark residency alias (admin flip): factory-vision-12b
+# Engine OpenAI --alias / Factory model id: factory-vision
+#
+# Residency: auxiliary + warm — same class as factory-vlm / qwen35-9b-vision.
+# Does NOT consume max_llm_residents (genius remains the sole LLM).
+
+apiVersion: shinrai.model/v1
+kind: ModelPlugin
+
+metadata:
+  name: gemma-4-12b-it
+  version: "2026.08.12-qat-ud-q4-k-xl"
+  license: gemma-terms
+  producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
+
+runtime:
+  runner: llamacpp
+  runner_image: spark-engine:latest
+  min_abi: 1
+  arch: [amd64, arm64]
+  compute: [sm_90, sm_121]
+  mmproj: mmproj.gguf
+  served_name: factory-vision
+  disable_thinking: true
+
+capabilities:
+  modalities: [text, vision]
+  features: [chat, json_mode, streaming]
+  languages: [ja, en]
+  max_context: 16384
+  supports_chunked_prefill: true
+
+resources:
+  quantization: qat_ud_q4_k_xl
+  # [MEASURED] main GGUF + mmproj on H200 2026-08-12
+  weight_bytes: 6891472640
+  kv_bytes_per_token: 1024
+  kv_seq_const_bytes: 67108864
+  attention: iswa
+  cost_model: batch_working_set
+  activation_high_water_bytes: 2147483648
+  iswa:
+    global_layers: 8
+    local_layers: 40
+    n_kv_heads: 4
+    head_dim: 256
+    local_n_kv_heads: 8
+    local_head_dim: 128
+    window: 1024
+
+policy:
+  tier: warm
+  residency_class: auxiliary
+  idle_timeout_s: 600
+  eviction_priority: 55
+  load_priority: 75
+  minimum_residency: false
+  max_concurrent_sequences: 1
+  max_context_per_session: 16384
+  max_batch_width: 1
+  forbidden_flags:
+    - "--swa-full"
+
+health:
+  readiness_probe: generate_one_token
+  warmup_prompts: 0
+  slo_p95_first_token_ms: 2000
+
+privacy:
+  stateless: true
+  writable_paths: ["/dev/shm/spark"]

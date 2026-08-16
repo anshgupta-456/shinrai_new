@@ -194,21 +194,23 @@ export function authRouter(): Router {
         const db = getDb();
         const user = db.verifyUserPassword(email, password);
         if (!user) {
-            // Generic message — never distinguish "unknown user" from "wrong password".
+            // Generic — never distinguish unknown user from wrong password from retired.
             res.status(401).json({ error: "invalid_credentials" });
             return;
         }
 
-        const mem = resolveMembership(email, product);
-        if (!mem) {
-            res.status(403).json({ error: "no_membership", message: "user has no access to the requested product" });
+        const membership = db.listUserMemberships(user.user_id).find((m) => m.product === product);
+        if (!membership) {
+            res.status(403).json({ error: "no_membership" });
             return;
         }
 
+        // The session is bound to the principal's CURRENT auth_version, so rotating
+        // the operator password (or disabling the principal) retires this token.
         const token = mintAuthToken({
-            sub: mem.userId,
-            tid: mem.tenantId,
-            prd: mem.product,
+            sub: user.user_id,
+            tid: membership.tenant_id,
+            prd: product,
             role: "authenticated",
             email: user.email,
             auth_version: user.auth_version,
@@ -217,8 +219,8 @@ export function authRouter(): Router {
         res.json({
             ok: true,
             token,
-            tenantId: mem.tenantId,
-            product: mem.product,
+            tenantId: membership.tenant_id,
+            product,
             displayName: user.display_name || user.email,
         });
     });

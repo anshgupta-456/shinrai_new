@@ -15,8 +15,10 @@ from spark.common.cancel import CancelToken
 from spark.common.context import Deadline, RequestContext, WorkloadClass
 from spark.common.ids import ModelAlias, ModelDigest, RequestId, SessionId
 from spark.common.units import Nanos, Tokens
+from spark.gateway.cancel_watch import aiter_with_disconnect_watch
 from spark.gateway.dto.requests import OcrRequest
 from spark.gateway.dto.responses import ErrorResponse, OcrResponse
+from spark.gateway.residency import ensure_alias_ready
 from spark.interfaces.runner import Chunk, ExecuteKind, ExecuteRequest
 from spark.interfaces.scheduler import AdmissionOutcome, DecisionReason
 from spark.scheduler.request import build_scheduled_request
@@ -68,6 +70,16 @@ async def ocr(request: Request, body: OcrRequest) -> JSONResponse:
     sched_req = build_scheduled_request(ctx, exec_req, ModelAlias(body.model))
 
     future = deps.completions.register(request_id, body.model)
+    residency_err = await ensure_alias_ready(
+        manager=deps.model_manager_handle,
+        enabled=deps.request_path_residency,
+        alias=ModelAlias(body.model),
+        request_id=request_id,
+    )
+    if residency_err is not None:
+        deps.completions.cancel(request_id)
+        return residency_err
+
     decision = await deps.admission.evaluate(sched_req)
 
     # Same as /v1/generate: QUEUE means admitted-and-enqueued; await the completion.
@@ -75,13 +87,15 @@ async def ocr(request: Request, body: OcrRequest) -> JSONResponse:
         stream = await future
         parts: list[str] = []
         tokens = 0
-        async for result in stream:
+        async for result in aiter_with_disconnect_watch(request, ctx.cancel, stream):
             if not isinstance(result, Chunk):
                 return _error(
                     request_id, _INTERNAL, "spark.dispatch.mismatch", type(result).__name__
                 )
             parts.append(result.text)
             tokens += int(result.tokens)
+        if ctx.cancel.cancelled:
+            return _error(request_id, _THROTTLED, "spark.request.cancelled", "client_gone")
         if not parts:
             return _error(request_id, _INTERNAL, "spark.dispatch.empty", "no result was produced")
         return JSONResponse(

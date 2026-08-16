@@ -1,0 +1,49 @@
+{
+  "programme": "h200-server-port-audit",
+  "generated_at": "2026-08-04T03:36:00Z",
+  "host": "hcd-dept-h200",
+  "ok": true,
+  "plane": "Spark/compute server (not WS product plane)",
+  "required_live": [
+    {"port": 8900, "service": "spark-gateway", "status": "UP"},
+    {"port": 8080, "service": "embed llama-server", "status": "UP"},
+    {"port": 8081, "service": "rerank llama-server", "status": "UP"},
+    {"port": 8082, "service": "genius llama-server", "status": "UP"},
+    {"port": 9010, "service": "unlimited-ocr", "status": "UP", "model_loaded": true},
+    {"port": 8829, "service": "paddle-ocr-jpn", "status": "UP"}
+  ],
+  "warm_gaps": [
+    {
+      "port": 8209,
+      "service": "ingest-sidecar",
+      "status": "UP",
+      "bringup": "ops/h200-ingest-bringup.sh",
+      "notes": "brought up 2026-08-04; points SHINRAI_OCR_URL at :8829/ocr"
+    },
+    {
+      "port": 8211,
+      "service": "asr-whisper",
+      "status": "DOWN",
+      "blocker": "models not staged under ~/ansh/models/asr (need kotoba-whisper-v2.0-faster + faster-whisper-large-v3-turbo-ct2)",
+      "bringup": "ops/h200-asr-bringup.sh"
+    }
+  ],
+  "not_on_this_box": [
+    {"port": 8229, "note": "unused — do not confuse with paddle :8829"},
+    {"port": 8220, "note": "WS direct embed (Spark uses :8080 via gateway)"},
+    {"port": 8221, "note": "WS direct rerank"},
+    {"port": 8210, "note": "GBrain — Core/WS product plane"},
+    {"port": 3001, "note": "core-be"},
+    {"port": 3137, "note": "core-fe"},
+    {"port": 8801, "note": "Hermes corporate runtime"},
+    {"port": 8420, "note": "Factory API"}
+  ],
+  "audit_script": "ops/h200-server-port-audit.sh",
+  "bringups": [
+    "ops/h200-spark-b1-bringup.sh",
+    "ops/h200-unlimited-ocr-bringup.sh",
+    "ops/h200-paddle-ocr-bringup.sh",
+    "ops/h200-ingest-bringup.sh",
+    "ops/h200-asr-bringup.sh"
+  ]
+}

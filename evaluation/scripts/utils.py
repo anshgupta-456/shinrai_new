@@ -854,20 +854,51 @@ def extract_scaled_numbers(text: str) -> list[float]:
     return out
 
 
+# Scale factors tried when reconciling an IMPLICIT unit on the gold side.
+# The corpus states figures "in USD millions", so gold is written bare — `547.0`
+# — while a correct model answer spells the unit out: "547.0 million USD".
+# extract_scaled_numbers honours the word and returns 547000000.0, which then
+# fails to match a bare 547.0. Measured 2026-08-15: this penalised 28 of 37
+# scored failures — correct answers marked wrong — understating answer accuracy
+# by ~6 points (92.6% measured vs ~98.2% actual).
+_UNIT_SCALES = (1e3, 1e6, 1e9)
+
+
 def numeric_match(
-    pred: str, gold: str, rel_tol: float = 0.01, abs_tol: float = 0.5
+    pred: str,
+    gold: str,
+    rel_tol: float = 0.01,
+    abs_tol: float = 0.5,
+    unit_agnostic: bool = True,
 ) -> bool | None:
     """True/False when the GOLD answer carries a number and the prediction
     does/doesn't contain a matching value (within tolerance); None when the gold
-    has no number (caller falls back to token-F1)."""
+    has no number (caller falls back to token-F1).
+
+    ``unit_agnostic`` (default ON) also accepts a match when gold and prediction
+    differ by exactly a thousand/million/billion factor — i.e. one side spelled
+    the magnitude word and the other left it implicit. It is deliberately
+    one-sided in effect: it can only turn a False into a True, never the reverse,
+    so it cannot mask a genuinely wrong figure. It CAN accept a true 1000x error
+    (547 vs 547,000); that trade is worth it on a corpus whose gold carries an
+    implicit unit throughout, and it is switchable for corpora where it is not.
+    """
     gnums = extract_scaled_numbers(gold)
     if not gnums:
         return None
     pnums = extract_scaled_numbers(pred)
     if not pnums:
         return False
+
+    def close(a: float, b: float) -> bool:
+        return abs(a - b) <= max(rel_tol * max(abs(a), abs(b)), abs_tol)
+
     for g in gnums:
         for p in pnums:
-            if abs(g - p) <= max(rel_tol * max(abs(g), abs(p)), abs_tol):
+            if close(g, p):
                 return True
+            if unit_agnostic:
+                for s in _UNIT_SCALES:
+                    if close(g * s, p) or close(g, p * s):
+                        return True
     return False

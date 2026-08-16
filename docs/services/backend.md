@@ -31,7 +31,7 @@ npm run build    # tsc (typecheck-only compile; not needed to run)
 npm run seed     # node src/seed/seed-dev.mjs
 ```
 
-Port: `PORT` env, **default 3051** in dev; the compose deployment runs core-be on **3001**
+Port: `PORT` env, **default 3001**; the compose deployment also runs core-be on **3001**.
 (canonical port map). Entry: `src/server.ts` → `buildApp()` from `src/app.ts`. Boot marker
 `shinrai-be-p9` is returned by `GET /health`.
 
@@ -109,7 +109,7 @@ Env vars (grouped; all read from `src/`):
 
 | Group | Var | Notes |
 |---|---|---|
-| Core | `PORT` | default 3051 (compose: 3001) |
+| Core | `PORT` | default 3001 (compose: 3001) |
 | Core | `CORS_ORIGIN` | default `http://localhost:3137` |
 | Core | `SHINRAI_GIT_COMMIT` | surfaced by `/health` |
 | Core | `SHINRAI_DB_PATH` / `SHINRAI_FACTORY_DB_PATH` | the two planes (above) |
@@ -123,7 +123,7 @@ Env vars (grouped; all read from `src/`):
 | GBrain | `SHINRAI_MULTIQUERY` | default OFF (eval showed regression) |
 | Utility LLM | `SHINRAI_GENIUS_URL` (default `http://127.0.0.1:8003/v1`), `SHINRAI_GENIUS_MODEL` (`shinrai-genius`), `SHINRAI_FASTLANE_URL`, `SHINRAI_FASTLANE_MODEL` (`shinrai-fast`), `SHINRAI_CONDUCTOR` (default ON) | fast-lane falls back to genius |
 | Sidecars | `SHINRAI_INGEST_URL` (default `http://127.0.0.1:8209`), `SHINRAI_ASR_URL`, `SHINRAI_UNLIMITED_OCR_URL`, `SHINRAI_DOC_LANE`, `SHINRAI_DOCUMENT_INGEST_CONCURRENCY`, `SHINRAI_QWEN`, `SHINRAI_PIXELRAG_*` | doc/audio lanes |
-| Sidecars | `SHINRAI_FACTORY_URL` (default `http://factory:8420`), `SHINRAI_FACTORY_PROXY_TIMEOUT_MS`, `SHINRAI_FACTORY_READ_TIMEOUT_MS`, `SHINRAI_FACTORY_SOURCE_PREVIEW_PAGES` / `_DPI`, `SHINRAI_PAGE_AGENT` | factory proxy + page agent gate |
+| Sidecars | `SHINRAI_FACTORY_URL` (default `http://127.0.0.1:8420`; compose `http://factory:8420`), `SHINRAI_FACTORY_PROXY_TIMEOUT_MS`, `SHINRAI_FACTORY_READ_TIMEOUT_MS`, `SHINRAI_FACTORY_SOURCE_PREVIEW_PAGES` / `_DPI`, `SHINRAI_PAGE_AGENT` | factory proxy + page agent gate |
 | Google/sync | `GOOGLE_OAUTH_CLIENT_ID` / `_SECRET` / `_REDIRECT_URI`, `SHINRAI_API_PUBLIC_ORIGIN`, `SHINRAI_GMAIL_API_BASE`, `SHINRAI_GCAL_API_BASE`, `SHINRAI_DEFAULT_TZ`, `SHINRAI_SYNC_ENABLED`, `SHINRAI_SYNC_INTERVAL_S`, `SHINRAI_TRIAGE_ENABLED`, `SHINRAI_EXTRACTION_ENABLED` | scopes: `gmail.modify`, `calendar.events`, `openid`, `email` |
 
 ## Key files

@@ -16,8 +16,10 @@ from typing import Any
 from factory_kernel.ir import ClarifyItem, parse_sketch_ir
 
 # JA + EN dimension label patterns (hand-drawn sketches)
+# JA OCR often reads handwritten φ as の (hiragana no). Do NOT bare-match
+# leading "O/0 + digits" — that harvested part-number noise (AO770-08 → ø8).
 _RE_DIAMETER = re.compile(
-    r"(?:φ|Φ|ø|Ø|直径|DIA\.?|D\s*[=:]?\s*|[O0]\s+(?=\d))(\d+(?:\.\d+)?)\s*(mm|in|\"|″)?",
+    r"(?:φ|Φ|ø|Ø|の|直径|DIA\.?|D\s*[=:]\s*)(\d+(?:\.\d+)?)\s*(mm|in|\"|″)?",
     re.IGNORECASE,
 )
 _RE_RADIUS = re.compile(
@@ -488,20 +490,66 @@ def _apply_ocr_to_ir(
                 ]
             )
 
-    # Hole / circle diameters from φ labels — OCR owns the number (TRUST); prefer smallest plausible φ.
-    # Spacing numbers (e.g. 114 between hole groups) must NOT become hole diameters.
+    # Hole / circle diameters from φ labels — OCR owns the number (TRUST).
+    # Small φ (≤50) → holes; large φ (>50) → disk/flange outline circles.
     if diameters:
-        plausible = [d.value for d in diameters if 0.8 <= d.value <= 50.0]
-        # If OCR also has a plate-size triple like t×W×L, exclude those from φ candidates.
-        dval = min(plausible) if plausible else None
+        hole_vals = sorted({d.value for d in diameters if 0.8 <= d.value <= 50.0})
+        profile_vals = sorted({d.value for d in diameters if d.value > 50.0}, reverse=True)
+        circles = [e for e in entities if e.get("kind") == "circle"]
+        if profile_vals:
+            if not circles:
+                # Vision/Pipeline emitted a rect but OCR is diameter-dominant — promote to disk.
+                outer = profile_vals[0]
+                cx = cy = outer / 2.0
+                entities = [
+                    {"kind": "circle", "id": "disk", "center": [cx, cy], "diameter": outer},
+                    *[
+                        {
+                            "kind": "circle",
+                            "id": ("inner" if i == 0 else "core" if i == 1 else f"ring{i + 1}"),
+                            "center": [cx, cy],
+                            "diameter": dia,
+                        }
+                        for i, dia in enumerate(profile_vals[1:4])
+                    ],
+                ]
+                dimensions.append(
+                    {"type": "diameter", "id": "ocr_outer", "value": outer, "target": "outer"}
+                )
+                for i, dia in enumerate(profile_vals[1:4]):
+                    tid = "inner" if i == 0 else "core" if i == 1 else f"ring{i + 1}"
+                    dimensions.append(
+                        {"type": "diameter", "id": f"ocr_{tid}", "value": dia, "target": tid}
+                    )
+                # Retarget extrude to the disk profile when present.
+                for op in ops:
+                    if op.get("kind") == "extrude":
+                        op["profile"] = "disk"
+                circles = [e for e in entities if e.get("kind") == "circle"]
+            else:
+                for i, dia in enumerate(profile_vals):
+                    if i < len(circles):
+                        circles[i]["diameter"] = dia
+                        dimensions.append(
+                            {
+                                "type": "diameter",
+                                "id": f"ocr_circle_{i}",
+                                "value": dia,
+                                "target": circles[i].get("id") or ("outer" if i == 0 else f"ring{i}"),
+                            }
+                        )
+        dval = min(hole_vals) if hole_vals else None
         if dval is not None:
             holes = [f for f in features if f.get("kind") == "hole"]
             if holes:
-                holes[0]["diameter"] = dval
-                dimensions.append(
-                    {"type": "diameter", "id": "ocr_hole_d", "value": dval, "target": holes[0]["id"]}
-                )
-            elif rects:
+                # Prefer updating the smallest bolt hole, not a large center bore.
+                bolt = min(holes, key=lambda h: float(h.get("diameter") or 1e9))
+                if float(bolt.get("diameter") or 0) <= 50.0 or not profile_vals:
+                    bolt["diameter"] = dval
+                    dimensions.append(
+                        {"type": "diameter", "id": "ocr_hole_d", "value": dval, "target": bolt["id"]}
+                    )
+            elif rects and not circles:
                 # Vision missed the hole but OCR found φ — inject centred hole on first plate
                 r = rects[0]
                 try:
@@ -514,9 +562,9 @@ def _apply_ocr_to_ir(
                 dimensions.append(
                     {"type": "diameter", "id": "ocr_hole_d", "value": dval, "target": hid}
                 )
-            circles = [e for e in entities if e.get("kind") == "circle"]
-            if circles:
-                circles[0]["diameter"] = dval
+            elif circles and not holes:
+                # Lone small φ on a disk with no features yet — do not overwrite OD.
+                pass
 
     # Extrude height from sheet gauge / t= labels (never outline height).
     if sheet_t is not None and ops:

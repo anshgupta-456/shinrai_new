@@ -23,4 +23,4 @@ ENV FACTORY_COMPILE_DIR=/tmp/factory-compile \
 EXPOSE 8422
 VOLUME ["/tmp/factory-compile"]
 
-CMD ["uvicorn", "server:app", "--host", "0.0.0.0", "--port", "8422"]
+CMD ["uvicorn", "server:app", "--host", "0.0.0.0", "--port", "8422", "--timeout-keep-alive", "75"]

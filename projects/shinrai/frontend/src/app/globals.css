@@ -8100,7 +8100,10 @@ button {
   align-items: flex-start;
 }
 
-/* Sketch CAD pipeline progress dock (live stage during upload/sample) */
+/* Sketch CAD pipeline progress dock (live stage during upload/sample).
+   Portaled over the always-dark factory viewport while html stays
+   data-theme=light — the dock sets data-theme=dark on itself so tokens
+   resolve correctly, and we avoid invalid --color-surface / --color-text. */
 .sketch-pipeline-dock {
   position: fixed;
   bottom: calc(1rem + var(--sketch-page-agent-stack-h, 3.25rem));
@@ -8109,9 +8112,10 @@ button {
   width: min(22rem, calc(100vw - 2rem));
   min-height: 13.75rem;
   padding: 0.875rem 1rem;
-  box-shadow: var(--shadow-2);
-  border: 1px solid var(--color-border);
-  background: var(--color-surface);
+  box-shadow: var(--shadow-3);
+  border: 1px solid color-mix(in srgb, var(--accent) 42%, var(--line));
+  background: color-mix(in srgb, var(--surface) 92%, #0a0c10 8%);
+  color: var(--fg);
   transition: bottom 0.18s ease-out;
 }
 
@@ -8124,6 +8128,7 @@ button {
   width: 1.75rem;
   min-width: 1.75rem;
   flex-shrink: 0;
+  color: var(--fg);
 }
 
 .sketch-pipeline-dock-close-hidden {
@@ -8139,6 +8144,7 @@ button {
   min-height: 1.125rem;
   margin: 0 0 0.5rem;
   line-height: 1.35;
+  color: color-mix(in srgb, var(--fg) 78%, var(--color-muted));
 }
 
 .sketch-pipeline-extract-note {
@@ -8147,7 +8153,7 @@ button {
   min-height: 1.125rem;
   font-size: 0.6875rem;
   font-weight: 400;
-  color: var(--color-muted);
+  color: color-mix(in srgb, var(--fg) 70%, var(--color-muted));
   line-height: 1.35;
 }
 
@@ -8164,11 +8170,12 @@ button {
   font-weight: 600;
   margin: 0;
   line-height: 1.3;
+  color: var(--fg);
 }
 
 .sketch-pipeline-dock-source {
   font-size: 0.75rem;
-  color: var(--color-muted);
+  color: color-mix(in srgb, var(--fg) 72%, var(--color-muted));
   margin: 0.125rem 0 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -8185,13 +8192,13 @@ button {
 
 .sketch-pipeline-dock-elapsed {
   font-size: 0.8125rem;
-  color: var(--color-muted);
+  color: color-mix(in srgb, var(--fg) 80%, var(--color-muted));
   font-variant-numeric: tabular-nums;
 }
 
 .sketch-pipeline-dock-subtitle {
   font-size: 0.8125rem;
-  color: var(--color-muted);
+  color: color-mix(in srgb, var(--fg) 82%, var(--color-muted));
   margin: 0 0 0.625rem;
   line-height: 1.4;
 }
@@ -8210,27 +8217,28 @@ button {
   align-items: flex-start;
   gap: 0.5rem;
   font-size: 0.8125rem;
-  color: var(--color-muted);
+  /* Pending steps must stay readable on the dark CAD overlay (not ghost muted). */
+  color: color-mix(in srgb, var(--fg) 68%, var(--color-muted));
   line-height: 1.35;
 }
 
 .sketch-pipeline-step-done {
-  color: var(--color-text);
+  color: color-mix(in srgb, var(--fg) 90%, var(--color-muted));
 }
 
 .sketch-pipeline-step-active {
-  color: var(--color-text);
+  color: var(--fg);
   font-weight: 500;
 }
 
 .sketch-pipeline-step-active .sketch-pipeline-step-icon {
-  color: var(--color-accent, #3b82f6);
+  color: var(--accent);
   animation: sketch-pipeline-pulse 1.4s ease-in-out infinite;
 }
 
 @keyframes sketch-pipeline-pulse {
   0%, 100% { opacity: 1; }
-  50% { opacity: 0.45; }
+  50% { opacity: 0.55; }
 }
 
 .sketch-pipeline-step-icon {
@@ -8247,7 +8255,7 @@ button {
   display: block;
   font-size: 0.6875rem;
   font-weight: 400;
-  color: var(--color-muted);
+  color: color-mix(in srgb, var(--fg) 70%, var(--color-muted));
   margin-top: 0.125rem;
 }
 
@@ -8255,7 +8263,7 @@ button {
   margin: 0.375rem 0 0;
   min-height: 1rem;
   font-size: 0.75rem;
-  color: var(--color-danger, #dc2626);
+  color: color-mix(in srgb, var(--color-danger, #f87171) 85%, #fff);
   line-height: 1.35;
 }
 

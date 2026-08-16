@@ -1,0 +1,8 @@
+.venv/
+node_modules/
+results/*
+!results/.gitkeep
+!results/stage0-win32-*.json
+!results/stage0-darwin-*.json
+!results/stage0-linux-*.json
+*.log

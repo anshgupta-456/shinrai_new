@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>SHINRAI · Desktop Experience</title>
+    <link rel="stylesheet" href="./experience.css" />
+  </head>
+  <body>
+    <div id="exp-root" class="exp-root" data-role="presentation-only">
+      <aside class="exp-sidebar" id="exp-sidebar">
+        <header class="exp-side-head">
+          <button type="button" id="exp-switcher-btn" class="exp-btn">Workspaces</button>
+          <input id="exp-search" class="exp-input" type="search" placeholder="Quick search" />
+        </header>
+        <div id="exp-tree" class="exp-tree" role="tree"></div>
+      </aside>
+      <main class="exp-main">
+        <nav id="exp-tabs" class="exp-tabs" aria-label="Open tabs"></nav>
+        <section id="exp-editor-meta" class="exp-editor-meta">
+          <p>Editor engine is not part of Wave 3 — session metadata only.</p>
+        </section>
+        <section id="exp-activity" class="exp-activity" aria-label="Developer activity"></section>
+      </main>
+      <aside class="exp-rail" id="exp-rail">
+        <div id="exp-notifications" class="exp-notifications"></div>
+        <div id="exp-history" class="exp-history"></div>
+        <button type="button" id="exp-settings-btn" class="exp-btn">Settings</button>
+      </aside>
+    </div>
+    <dialog id="exp-switcher-dlg">
+      <input id="exp-switcher-q" class="exp-input" placeholder="Search workspaces" />
+      <ul id="exp-switcher-list"></ul>
+    </dialog>
+    <script type="module" src="./experience.js"></script>
+  </body>
+</html>

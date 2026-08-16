@@ -75,6 +75,28 @@ def test_hole_diameter_dimension_override() -> None:
     assert model.holes[0].diameter == 12
 
 
+def test_materialize_writes_labeled_circle_diameter() -> None:
+    from factory_kernel.resolve import materialize_dimensions
+
+    data = {
+        "units": "mm",
+        "entities": [
+            {"kind": "circle", "id": "outer_circle", "center": [0, 0], "diameter": 2},
+            {"kind": "circle", "id": "inner_circle", "center": [0, 0], "diameter": 62},
+        ],
+        "dimensions": [
+            {"type": "diameter", "id": "d1", "value": 100, "target": "outer_circle"},
+            {"type": "linear", "id": "t1", "value": 0.5, "target": "plate_thickness"},
+        ],
+        "features": [{"kind": "hole", "id": "h1", "center": [0, 0], "diameter": 2}],
+        "ops": [{"kind": "extrude", "profile": "outer_circle", "height": 0.75}],
+    }
+    out = materialize_dimensions(data)
+    by_id = {e["id"]: e for e in out["entities"]}
+    assert by_id["outer_circle"]["diameter"] == 100
+    assert out["ops"][0]["height"] == 0.5
+
+
 def test_annotations_round_trip() -> None:
     data = {
         "units": "mm",

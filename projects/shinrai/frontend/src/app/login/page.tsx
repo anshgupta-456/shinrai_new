@@ -9,17 +9,59 @@ import { languageName } from "@/lib/localeNames";
 import { productPath } from "@/lib/product-routes";
 import { PRODUCT_LOGO, type Product } from "@/lib/i18n";
 
-// Password login is the ONLY way in. Public self-serve account creation is
-// retired server-side (the endpoint answers a fixed 410), and the tenant-only
-// developer escape hatch is gone with it: requireAuth denies unscoped,
-// unversioned tokens, so a locally minted token authenticates nothing.
+/**
+ * The products `POST /auth/login` mints a session for — all three.
+ *
+ * Factory included: its in-app cockpit authorises on `X-Shinrai-Product: factory`, so it
+ * needs a token carrying `prd: "factory"` exactly as the other two do. Nothing here is a
+ * special case, which is the point — Factory lands in its cockpit as directly as Corporate
+ * and Education land in theirs. The operator bootstrap grants a membership per SKU, and
+ * `/auth/switch-product` is membership-bound, so all three resolve without provisioning.
+ *
+ * The standalone Open Design workspace is a different destination reached at `/factory`
+ * (the launcher), and is unaffected by this list.
+ */
+const LOGIN_PRODUCTS: readonly Product[] = ["corporate", "education", "factory"];
+
+/**
+ * Password sign-in is the ONLY lane on this page, and the only one the server accepts.
+ *
+ * The former no-password escape hatch minted a tenant-only session token in the browser.
+ * `requireAuth` no longer honours that shape: every token must be either a version-bound
+ * password session checked against the durable user row, or an explicitly product-scoped
+ * ops token. A browser-minted token authenticates nothing, so the panel could only ever
+ * produce a 401 — and a control that is visible but cannot work reads as broken product
+ * rather than disabled feature. Its API route and the token-signing library are both
+ * removed from this app, so the frontend now holds no signing key at all.
+ *
+ * Self-serve account creation is likewise gone: the server answers a fixed 410, accounts
+ * come from the operator bootstrap, and a mode tab could only lead to an error. It used to
+ * hide behind a public env flag, which left a variable describing a choice that no longer
+ * exists and shipped a dead button by default.
+ */
+
+/** Turn a failed auth response into something a person can read. */
+async function authErrorMessage(res: Response): Promise<string> {
+    try {
+        const body = (await res.json()) as { error?: string; message?: string };
+        return body.message || body.error || `auth failed (${res.status})`;
+    } catch {
+        return `auth failed (${res.status})`;
+    }
+}
+
 export default function LoginPage() {
     const { setSession, messages, locale, setLocale, product: preferredProduct } = useApp();
     const router = useRouter();
 
     const [email, setEmail] = useState("");
     const [password, setPassword] = useState("");
-    const [product, setProduct] = useState<Product>(preferredProduct);
+    // Never seed the form with a product login refuses. A returning visitor whose stored
+    // preference is `factory` would otherwise submit it — no pill looks selected, and the
+    // request comes back `invalid_product` for a choice they did not knowingly make.
+    const [product, setProduct] = useState<Product>(
+        LOGIN_PRODUCTS.includes(preferredProduct) ? preferredProduct : "corporate",
+    );
     const [error, setError] = useState<string | null>(null);
     const [busy, setBusy] = useState(false);
 
@@ -31,7 +73,7 @@ export default function LoginPage() {
         if (process.env.NEXT_PUBLIC_SHINRAI_API_BASE) return process.env.NEXT_PUBLIC_SHINRAI_API_BASE;
         if (typeof window !== "undefined") {
             const h = window.location.hostname;
-            if (h === "localhost" || h === "127.0.0.1") return "http://127.0.0.1:3051";
+            if (h === "localhost" || h === "127.0.0.1") return "http://127.0.0.1:3001";
         }
         return "https://shinrai-api.shristyverse.com";
     })();
@@ -47,8 +89,11 @@ export default function LoginPage() {
                 body: JSON.stringify({ email: email.trim(), password, product }),
             });
             if (!res.ok) {
-                const text = await res.text();
-                throw new Error(text || "auth failed");
+                // The BE answers failures as `{ error, message? }`. Rendering the raw body
+                // put literal JSON in front of the user — `{"error":"invalid_credentials"}`
+                // on a mistyped password. Read the field; fall back to the status only when
+                // the body is not the shape we expect.
+                throw new Error(await authErrorMessage(res));
             }
             const data = (await res.json()) as { token: string; tenantId: string; product: Product; displayName?: string };
             setSession({
@@ -128,6 +173,8 @@ export default function LoginPage() {
                     </div>
                 </div>
 
+                {/* No mode tabs by design — see the note at the top of this file. */}
+
                 <form onSubmit={submit} className="space-y-4">
                     <label className="login-label block text-sm">
                         <span className="mb-1.5 block font-medium">{messages.authEmail}</span>
@@ -159,9 +206,9 @@ export default function LoginPage() {
                     <div>
                         <div className="mb-1.5 text-sm font-medium text-[var(--fg)]">{messages.product}</div>
                         <div className="flex gap-2">
-                            <ProductPill p="corporate" label={messages.corporate} />
-                            <ProductPill p="education" label={messages.education} />
-                            <ProductPill p="factory" label={messages.factory} />
+                            {LOGIN_PRODUCTS.map((p) => (
+                                <ProductPill key={p} p={p} label={messages[p]} />
+                            ))}
                         </div>
                     </div>
 

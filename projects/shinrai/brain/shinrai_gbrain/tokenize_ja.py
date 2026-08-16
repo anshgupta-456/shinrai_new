@@ -16,6 +16,7 @@ slices — acceptable for a recall shadow, never load-bearing.
 """
 from __future__ import annotations
 
+import re
 import threading
 
 _SLICE_CHARS = 8000
@@ -62,6 +63,61 @@ def wakati_text(text: str) -> str:
     return " ".join(wakati(text))
 
 
+# Ubiquitous tokens carry no discriminating signal but consume the OR budget and
+# drag in every document in the namespace. BM25's IDF discounts them, yet with a
+# bare OR they still decide which 40 candidates the lane even SEES. English +
+# Japanese function words, plus the punctuation Sudachi emits as tokens.
+_STOPWORDS = frozenset({
+    "the", "a", "an", "of", "for", "in", "on", "at", "to", "from", "by", "with",
+    "and", "or", "is", "was", "are", "were", "be", "been", "it", "its", "this",
+    "that", "these", "those", "as", "what", "which", "who", "when", "where",
+    "how", "did", "do", "does", "reported", "report", "according",
+    "の", "は", "が", "を", "に", "へ", "と", "で", "も", "や", "から", "まで",
+    "です", "ます", "した", "する", "ある", "いる", "こと", "もの",
+    "?", "？", "。", "、", ".", ",", ":", "：", "!", "！", "(", ")", "（", "）",
+})
+
+_NUMERIC = re.compile(r"^[0-9][0-9,.\-]*$")
+
+
+def _query_tokens(query: str) -> list[str]:
+    """Discriminating query tokens, most-selective first.
+
+    Two problems this fixes (audit B7), both measured 2026-08-15 on a query whose
+    answer was never retrieved:
+
+      1. Sudachi normalises English to KATAKANA — "company" -> "カンパニー",
+         "of" -> "オブ" — so an English query term could not lexically match the
+         English text in the document. For a bilingual product where half the
+         queries are English, that silently disabled much of the lexical lane.
+         Raw ASCII runs from the ORIGINAL query are therefore added verbatim,
+         alongside the Sudachi output (which is still what JA needs).
+      2. A bare OR of every token let ubiquitous words decide the candidate set:
+         "which OR of OR headcount OR employees OR 6351" pulled in every
+         Executive Summary in the corpus while the one discriminating token —
+         the figure — carried equal weight. Stopwords are dropped and numerics
+         are ordered FIRST so they survive the token cap.
+    """
+    raw = [t.replace('"', '""') for t in wakati(query)]
+    # ASCII words straight from the query, un-normalised, so EN matches EN text.
+    raw += [w.replace('"', '""') for w in re.findall(r"[A-Za-z][A-Za-z'&.\-]*", query)]
+    # Numerics with separators stripped, matching how wakati stores them.
+    raw += [n.replace(",", "") for n in re.findall(r"\d[\d,]*\.?\d*", query)]
+
+    seen: set[str] = set()
+    numeric: list[str] = []
+    words: list[str] = []
+    for t in raw:
+        t = t.strip()
+        low = t.lower()
+        if not t or low in _STOPWORDS or low in seen:
+            continue
+        seen.add(low)
+        (numeric if _NUMERIC.match(t) else words).append(t)
+    # Most selective first: a figure identifies one document, a common noun does not.
+    return (numeric + words)[:_MAX_QUERY_TOKENS]
+
+
 def fts_match_query(query: str) -> str:
     """Build a SAFE FTS5 MATCH expression from a free-text query.
 
@@ -72,14 +128,5 @@ def fts_match_query(query: str) -> str:
     too strict for long natural-language questions).
     Returns "" when the query yields no tokens (caller skips BM25).
     """
-    seen: set[str] = set()
-    parts: list[str] = []
-    for t in wakati(query):
-        t = t.replace('"', '""')
-        if t in seen:
-            continue
-        seen.add(t)
-        parts.append(f'"{t}"')
-        if len(parts) >= _MAX_QUERY_TOKENS:
-            break
+    parts = [f'"{t}"' for t in _query_tokens(query)]
     return " OR ".join(parts)

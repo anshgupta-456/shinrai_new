@@ -127,6 +127,11 @@ by the [memory manager](#25-memory-management) and asserted in CI:
 | Large workspace, 500k chunks | **+ 576 MB mapped** | int8 vectors 512 MB + binary 64 MB, page-cache backed and evictable |
 | Hard ceiling before forced workspace unload | **1.6 GB** | excluding evictable mappings |
 
+Footprint targets are the **product plane** (Main · one Renderer · shinrai-core / index /
+ingest / plugin hosts). Chromium system utilities (Network, GPU, Storage, …) are tracked in
+fleet `total_rss` and the hard ceiling, but do **not** count against the 260 / 420 / 700 MB
+lines — otherwise a stock Electron helper would falsify §1.5 without a product leak.
+
 **Minimum machine:** 4 cores, 8 GB RAM, 10 GB free disk. **Recommended:** 8 cores, 16 GB, SSD.
 Publish this. A product whose data plane lives on the client and whose system requirements are
 unstated will be deployed onto 4 GB fleet laptops and blamed for it.

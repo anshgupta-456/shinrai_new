@@ -1,8 +1,10 @@
 Fabrikam Industries Inc.
 Management Discussion & Analysis
-Fiscal Year 2024 - Q3
+Fiscal Year 2023 - Q2
 
 CONFIDENTIAL - INTERNAL DISTRIBUTION ONLY
+Fabrikam Industries Inc. - Management Discussion & Analysis - FY2023 Q2
+
 Table of Contents
 
 1. Executive Summary
@@ -17,9 +19,11 @@ Table of Contents
 10. Customer and Pipeline Metrics
 11. Risk Factors
 12. Management Commentary
+Fabrikam Industries Inc. - Management Discussion & Analysis - FY2023 Q2
+
 Executive Summary
 
-Consolidated revenue was 2,017.6 million USD for Q3 FY2024. Gross margin reached 34.6% and net
+Consolidated revenue was 2,017.6 million USD for Q2 FY2023. Gross margin reached 34.6% and net
 income was 311.1 million. Headcount: 8,142 employees.
 
 Management noted stable enterprise renewals, disciplined operating expense, and continued
@@ -27,9 +31,11 @@ investment in document automation and on-premises AI infrastructure.
 
 Regional performance remained balanced across Americas, EMEA, APAC, and Japan with no single
 geography exceeding forty percent of consolidated revenue during the period.
+Fabrikam Industries Inc. - Management Discussion & Analysis - FY2023 Q2
+
 Financial Highlights (USD millions)
 
-Line Item           Q3       Prior Year
+Line Item           Q2       Prior Year
 ------------------  -------  ----------
 Net Revenue         2,017.6  1,836.0   
 Cost of Revenue     1,320.4  1,228.0   
@@ -37,6 +43,8 @@ Gross Profit        697.1    620.4
 Operating Expenses  275.3    261.5     
 EBITDA              421.9    371.2     
 Net Income          311.1    267.5     
+Fabrikam Industries Inc. - Management Discussion & Analysis - FY2023 Q2
+
 Quarterly Revenue Trend
 
 Q1-Q4 revenue indices (normalized): Q1=111, Q2=117, Q3=120, Q4=102. Peak quarter revenue
@@ -44,6 +52,8 @@ estimate: 2,179.0 million.
 
 Seasonal uplift in Q4 reflected enterprise renewal cycles and public-sector budget releases. Q1
 remained the softest quarter due to calendar-year procurement delays.
+Fabrikam Industries Inc. - Management Discussion & Analysis - FY2023 Q2
+
 Sales by Region
 
 Region    Revenue  YoY %  Share
@@ -52,6 +62,8 @@ Americas  576.7    0.3%   28.6%
 EMEA      602.9    6.7%   29.9%
 APAC      367.2    7.6%   18.2%
 Japan     470.7    7.3%   23.3%
+Fabrikam Industries Inc. - Management Discussion & Analysis - FY2023 Q2
+
 Revenue Mix by Segment
 
 Enterprise: 27.6% of segment revenue.
@@ -61,6 +73,8 @@ Mid-Market: 19.5% of segment revenue.
 Public Sector: 18.2% of segment revenue.
 
 Partner: 34.7% of segment revenue.
+Fabrikam Industries Inc. - Management Discussion & Analysis - FY2023 Q2
+
 Product Line Performance
 
 Product        Units  Revenue  GM%  
@@ -69,6 +83,8 @@ Enterprise     3,454  640.2    60.9%
 Mid-Market     2,520  599.2    44.9%
 Public Sector  1,818  406.4    28.6%
 Partner        3,678  166.3    42.0%
+Fabrikam Industries Inc. - Management Discussion & Analysis - FY2023 Q2
+
 Operating Expense Detail
 
 Category             Amount  % Rev
@@ -77,6 +93,8 @@ Sales and Marketing  104.6   5.2%
 R and D              74.3    3.7% 
 G and A              96.3    4.8% 
 Total OpEx           275.3   13.6%
+Fabrikam Industries Inc. - Management Discussion & Analysis - FY2023 Q2
+
 Balance Sheet Summary
 
 Line            USD mm 
@@ -88,6 +106,8 @@ PP and E net    1,153.0
 Total Assets    3,719.5
 Long-term Debt  1,041.5
 Total Equity    1,562.2
+Fabrikam Industries Inc. - Management Discussion & Analysis - FY2023 Q2
+
 Cash Flow Statement
 
 Activity              USD mm
@@ -98,15 +118,19 @@ Financing Cash Flow   -144.4
 Net Change in Cash    -140.7
 
 Capex for the period: 345.9 million.
+Fabrikam Industries Inc. - Management Discussion & Analysis - FY2023 Q2
+
 Management Commentary and Risk Factors
 
 FX volatility may affect EMEA and Japan results. Top-10 customers represent 30.9% of TTM
-revenue. Sales added 22 quota-carrying reps in Q3.
+revenue. Sales added 22 quota-carrying reps in Q2.
 
 Pipeline coverage ratio: Q+1=2.3x, Q+2=2.7x, Q+3=1.4x, Q+4=2.3x.
+Fabrikam Industries Inc. - Management Discussion & Analysis - FY2023 Q2
+
 Executive Summary
 
-Consolidated revenue was 2,017.6 million USD for Q3 FY2024. Gross margin reached 34.6% and net
+Consolidated revenue was 2,017.6 million USD for Q2 FY2023. Gross margin reached 34.6% and net
 income was 311.1 million. Headcount: 8,142 employees.
 
 Management noted stable enterprise renewals, disciplined operating expense, and continued
@@ -114,9 +138,11 @@ investment in document automation and on-premises AI infrastructure.
 
 Regional performance remained balanced across Americas, EMEA, APAC, and Japan with no single
 geography exceeding forty percent of consolidated revenue during the period.
+Fabrikam Industries Inc. - Management Discussion & Analysis - FY2023 Q2
+
 Financial Highlights (USD millions)
 
-Line Item           Q3       Prior Year
+Line Item           Q2       Prior Year
 ------------------  -------  ----------
 Net Revenue         2,017.6  1,836.0   
 Cost of Revenue     1,320.4  1,228.0   
@@ -124,38 +150,48 @@ Gross Profit        697.1    620.4
 Operating Expenses  275.3    261.5     
 EBITDA              421.9    371.2     
 Net Income          311.1    267.5     
+Fabrikam Industries Inc. - Management Discussion & Analysis - FY2023 Q2
+
 Quarterly Revenue Trend
 
-Q1-Q4 revenue indices (normalized): Q1=90, Q2=92, Q3=101, Q4=85. Peak quarter revenue estimate:
-2,179.0 million.
+Q1-Q4 revenue indices (normalized): Q1=111, Q2=117, Q3=120, Q4=102. Peak quarter revenue
+estimate: 2,179.0 million.
 
 Seasonal uplift in Q4 reflected enterprise renewal cycles and public-sector budget releases. Q1
 remained the softest quarter due to calendar-year procurement delays.
+Fabrikam Industries Inc. - Management Discussion & Analysis - FY2023 Q2
+
 Sales by Region
 
 Region    Revenue  YoY %  Share
 --------  -------  -----  -----
-Americas  495.6    -0.3%  24.6%
-EMEA      372.1    10.8%  18.4%
-APAC      580.7    12.9%  28.8%
-Japan     569.1    1.9%   28.2%
+Americas  576.7    0.3%   28.6%
+EMEA      602.9    6.7%   29.9%
+APAC      367.2    7.6%   18.2%
+Japan     470.7    7.3%   23.3%
+Fabrikam Industries Inc. - Management Discussion & Analysis - FY2023 Q2
+
 Revenue Mix by Segment
 
-Enterprise: 32.4% of segment revenue.
+Enterprise: 27.6% of segment revenue.
 
-Mid-Market: 17.8% of segment revenue.
+Mid-Market: 19.5% of segment revenue.
 
-Public Sector: 17.7% of segment revenue.
+Public Sector: 18.2% of segment revenue.
 
-Partner: 32.0% of segment revenue.
+Partner: 34.7% of segment revenue.
+Fabrikam Industries Inc. - Management Discussion & Analysis - FY2023 Q2
+
 Product Line Performance
 
 Product        Units  Revenue  GM%  
 -------------  -----  -------  -----
-Enterprise     9,725  447.9    29.2%
-Mid-Market     8,345  122.3    36.9%
-Public Sector  5,782  659.5    35.3%
-Partner        9,777  517.1    51.7%
+Enterprise     3,454  640.2    60.9%
+Mid-Market     2,520  599.2    44.9%
+Public Sector  1,818  406.4    28.6%
+Partner        3,678  166.3    42.0%
+Fabrikam Industries Inc. - Management Discussion & Analysis - FY2023 Q2
+
 Operating Expense Detail
 
 Category             Amount  % Rev
@@ -164,36 +200,44 @@ Sales and Marketing  104.6   5.2%
 R and D              74.3    3.7% 
 G and A              96.3    4.8% 
 Total OpEx           275.3   13.6%
+Fabrikam Industries Inc. - Management Discussion & Analysis - FY2023 Q2
+
 Balance Sheet Summary
 
 Line            USD mm 
 --------------  -------
-Cash            757.2  
-Receivables     925.4  
-Inventory       588.9  
-PP and E net    1,304.0
-Total Assets    4,206.5
-Long-term Debt  1,177.8
-Total Equity    1,766.7
+Cash            669.5  
+Receivables     818.3  
+Inventory       520.7  
+PP and E net    1,153.0
+Total Assets    3,719.5
+Long-term Debt  1,041.5
+Total Equity    1,562.2
+Fabrikam Industries Inc. - Management Discussion & Analysis - FY2023 Q2
+
 Cash Flow Statement
 
 Activity              USD mm
 --------------------  ------
-Cash from Operations  416.6 
+Cash from Operations  349.5 
 Capital Expenditures  -345.9
-Financing Cash Flow   -90.1 
-Net Change in Cash    -19.3 
+Financing Cash Flow   -144.4
+Net Change in Cash    -140.7
 
 Capex for the period: 345.9 million.
+Fabrikam Industries Inc. - Management Discussion & Analysis - FY2023 Q2
+
 Management Commentary and Risk Factors
 
-FX volatility may affect EMEA and Japan results. Top-10 customers represent 33.3% of TTM
-revenue. Sales added 21 quota-carrying reps in Q3.
+FX volatility may affect EMEA and Japan results. Top-10 customers represent 30.9% of TTM
+revenue. Sales added 22 quota-carrying reps in Q2.
 
-Pipeline coverage ratio: Q+1=1.7x, Q+2=1.4x, Q+3=2.6x, Q+4=1.8x.
+Pipeline coverage ratio: Q+1=2.3x, Q+2=2.7x, Q+3=1.4x, Q+4=2.3x.
+Fabrikam Industries Inc. - Management Discussion & Analysis - FY2023 Q2
+
 Executive Summary
 
-Consolidated revenue was 2,017.6 million USD for Q3 FY2024. Gross margin reached 34.6% and net
+Consolidated revenue was 2,017.6 million USD for Q2 FY2023. Gross margin reached 34.6% and net
 income was 311.1 million. Headcount: 8,142 employees.
 
 Management noted stable enterprise renewals, disciplined operating expense, and continued
@@ -201,9 +245,11 @@ investment in document automation and on-premises AI infrastructure.
 
 Regional performance remained balanced across Americas, EMEA, APAC, and Japan with no single
 geography exceeding forty percent of consolidated revenue during the period.
+Fabrikam Industries Inc. - Management Discussion & Analysis - FY2023 Q2
+
 Financial Highlights (USD millions)
 
-Line Item           Q3       Prior Year
+Line Item           Q2       Prior Year
 ------------------  -------  ----------
 Net Revenue         2,017.6  1,836.0   
 Cost of Revenue     1,320.4  1,228.0   
@@ -211,10 +257,12 @@ Gross Profit        697.1    620.4
 Operating Expenses  275.3    261.5     
 EBITDA              421.9    371.2     
 Net Income          311.1    267.5     
+Fabrikam Industries Inc. - Management Discussion & Analysis - FY2023 Q2
+
 Quarterly Revenue Trend
 
-Q1-Q4 revenue indices (normalized): Q1=104, Q2=98, Q3=97, Q4=120. Peak quarter revenue estimate:
-2,179.0 million.
+Q1-Q4 revenue indices (normalized): Q1=111, Q2=117, Q3=120, Q4=102. Peak quarter revenue
+estimate: 2,179.0 million.
 
 Seasonal uplift in Q4 reflected enterprise renewal cycles and public-sector budget releases. Q1
 remained the softest quarter due to calendar-year procurement delays.

@@ -1125,3 +1125,101 @@ async def test_random_swaps_and_cancellations(tmp_path: Path) -> None:
     # State machine must still be consistent, no deadlocks
     # We can stop safely
     await harness.manager.stop(Deadline.after(harness.clock, Millis(100)))
+
+
+# -- B2 request-path residency (ensure_ready) -----------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_ensure_ready_unknown_alias_fails_closed(tmp_path: Path) -> None:
+    harness = await build(tmp_path)
+    outcome = await harness.manager.ensure_ready(ModelAlias("not-bound"))
+    assert isinstance(outcome, Err)
+    assert outcome.error.failure is EnableFailure.UNKNOWN_DIGEST
+    assert outcome.error.code == "unknown_alias"
+    assert harness.runner.loads == 0
+
+
+@pytest.mark.asyncio
+async def test_ensure_ready_returns_resident_handle_without_reload(tmp_path: Path) -> None:
+    harness = await build(tmp_path)
+    unwrap(await harness.manager.swap(ALIAS, harness.digest))
+    loads = harness.runner.loads
+    handle = unwrap(await harness.manager.ensure_ready(ALIAS))
+    assert handle.digest == harness.digest
+    assert harness.runner.loads == loads
+
+
+@pytest.mark.asyncio
+async def test_ensure_ready_promotes_cold_bound_alias(tmp_path: Path) -> None:
+    harness = await build(tmp_path)
+    unwrap(await harness.manager.swap(ALIAS, harness.digest))
+    await harness.manager.drain(harness.digest, Deadline.after(harness.clock, Millis(5)))
+    await harness.manager.disable(harness.digest)
+    assert harness.state() is ResidencyState.ABSENT
+    loads = harness.runner.loads
+
+    handle = unwrap(await harness.manager.ensure_ready(ALIAS))
+
+    assert handle.digest == harness.digest
+    assert harness.state() is ResidencyState.READY
+    assert harness.runner.loads == loads + 1
+
+
+@pytest.mark.asyncio
+async def test_ensure_ready_single_flight_concurrent_cold_promote(tmp_path: Path) -> None:
+    harness = await build(tmp_path)
+    unwrap(await harness.manager.swap(ALIAS, harness.digest))
+    await harness.manager.drain(harness.digest, Deadline.after(harness.clock, Millis(5)))
+    await harness.manager.disable(harness.digest)
+    loads = harness.runner.loads
+
+    outcomes = await asyncio.gather(
+        harness.manager.ensure_ready(ALIAS),
+        harness.manager.ensure_ready(ALIAS),
+        harness.manager.ensure_ready(ALIAS),
+    )
+
+    assert all(isinstance(o, Ok) for o in outcomes)
+    assert harness.runner.loads == loads + 1
+    assert harness.state() is ResidencyState.READY
+
+
+@pytest.mark.asyncio
+async def test_ensure_ready_capacity_exhausted_when_llm_slot_full(tmp_path: Path) -> None:
+    harness = await build(tmp_path)
+    unwrap(await harness.manager.enable(harness.digest))
+
+    raw_second = manifests.valid_bytes().replace(b"name: shinrai-genius", b"name: shinrai-second")
+    directory = tmp_path / "second"
+    directory.mkdir(parents=True, exist_ok=True)
+    (directory / "model.yaml").write_bytes(raw_second)
+    (directory / "model.yaml.minisig").write_bytes(harness.signer.sign(raw_second))
+    (directory / "weights.gguf").write_bytes(b"")
+    await harness.registry.scan()
+    second_digest = compute_digest(raw_second)
+    cold = ModelAlias("cold-second")
+    unwrap(await harness.aliases.flip(cold, second_digest, fence=harness.aliases.fence(cold)))
+
+    outcome = await harness.manager.ensure_ready(cold)
+
+    assert isinstance(outcome, Err)
+    assert outcome.error.failure is EnableFailure.CAPACITY_EXCEEDED
+    assert harness.residency.record(second_digest).state is ResidencyState.ABSENT
+
+
+@pytest.mark.asyncio
+async def test_ensure_ready_promotion_failure_wakes_waiters(tmp_path: Path) -> None:
+    harness = await build(tmp_path, runner=runners.over_running(DIGEST, DECLARED, pct=6))
+    # Bind alias without enabling through swap (swap would also fail quarantine).
+    unwrap(await harness.aliases.flip(ALIAS, harness.digest, fence=harness.aliases.fence(ALIAS)))
+
+    outcomes = await asyncio.gather(
+        harness.manager.ensure_ready(ALIAS),
+        harness.manager.ensure_ready(ALIAS),
+    )
+
+    assert all(isinstance(o, Err) for o in outcomes)
+    assert all(o.error.failure is EnableFailure.QUARANTINED for o in outcomes)
+    assert harness.runner.loads == 1
+    assert harness.outstanding() == Bytes(0)

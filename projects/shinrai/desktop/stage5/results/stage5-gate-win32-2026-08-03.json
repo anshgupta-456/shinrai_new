@@ -1,0 +1,23 @@
+{
+  "programme": "phase6-stage5",
+  "gate": "retrieval_sudachi_fts_rrf_500k",
+  "os": "win32",
+  "generated_at": "2026-08-03T19:06:55.986Z",
+  "data_root": "D:\\Ansh Gupta\\downloads\\SHINRAI\\projects\\shinrai\\desktop\\stage5\\.tmp\\stage5-gate-1785784015985",
+  "budgets": {
+    "dense_500k_ms": 20,
+    "rrf_k": 60,
+    "w_dense": 0.7,
+    "w_bm25": 0.3
+  },
+  "checks": [
+    {
+      "name": "golden_fixture_present",
+      "ok": true,
+      "detail": "D:\\Ansh Gupta\\downloads\\SHINRAI\\projects\\shinrai\\desktop\\stage0\\fixtures\\ja_tokens.jsonl"
+    }
+  ],
+  "metrics": {},
+  "ok": false,
+  "error": "Error: sudachi_cli failed to start\n    at Timeout._onTimeout (file:///D:/Ansh%20Gupta/downloads/SHINRAI/projects/shinrai/desktop/stage5/src/sudachi.js:48:18)\n    at listOnTimeout (node:internal/timers:594:17)\n    at process.processTimers (node:internal/timers:529:7)"
+}

@@ -3,8 +3,7 @@
  * Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
  */
 import { Router, type Request, type Response } from "express";
-import { getDb } from "../db/shinraiDb.ts";
-import { openNs } from "../lib/nsDb.ts";
+import { openCredentialStore } from "../lib/localFirst/index.ts";
 import { productOf, requireAuth, tenantOf } from "../middleware/auth.ts";
 import type { Product } from "../lib/product.ts";
 import {
@@ -28,7 +27,7 @@ function handleFor(req: Request, res: Response) {
     const product = productOf(req, res);
     if (product === null) return null;
     res.setHeader("Cache-Control", "no-store");
-    return { h: openNs(tenantOf(res), product), product };
+    return { h: openCredentialStore(tenantOf(res), product), product };
 }
 
 export function oauthRouter(): Router {
@@ -118,7 +117,7 @@ export function oauthRouter(): Router {
                 return;
             }
             const email = await fetchGoogleEmail(tokens.access_token);
-            const h = openNs(state.tenant_id, product);
+            const h = openCredentialStore(state.tenant_id, product);
             h.upsertGoogleAccount({
                 email,
                 encrypted_refresh: encryptSecret(tokens.refresh_token),

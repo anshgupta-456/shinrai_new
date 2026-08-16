@@ -1,0 +1,14 @@
+{
+  "name": "@shinrai/desktop-stage8",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Stage 8 — agent orchestrator flag + Hermes transcript/mint parity",
+  "type": "module",
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "gate": "node scripts/run_stage8_gate.mjs"
+  },
+  "dependencies": {
+    "better-sqlite3-multiple-ciphers": "^11.10.0"
+  }
+}

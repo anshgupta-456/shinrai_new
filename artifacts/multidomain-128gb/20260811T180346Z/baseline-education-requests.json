@@ -1,0 +1,30 @@
+[
+  {
+    "domain": "education",
+    "tenant": "edu-stress-001",
+    "product": "education",
+    "submitted_at": "2026-08-11T18:03:47.655429+00:00",
+    "accepted_at": "2026-08-11T18:03:48.008432+00:00",
+    "first_status_at": "2026-08-11T18:03:48.008432+00:00",
+    "started_at": null,
+    "terminal_at": "2026-08-11T18:03:48.138167+00:00",
+    "admission": "ACCEPTED",
+    "status": "done",
+    "http_submit": 201,
+    "error": null,
+    "file_id": "file_baa1dd7ca85c45e9b31e",
+    "job_id": null,
+    "retrieval_ids": [
+      "file_dc9482be0029405fb580",
+      "file_baa1dd7ca85c45e9b31e"
+    ],
+    "retry_after": null,
+    "upload_ms": 352.33660000085365,
+    "ingest_ms": 352.33660000085365,
+    "query_ms": 129.3623999954434,
+    "queue_delay_ms": 0.0,
+    "time_to_first_status_ms": 352.33660000085365,
+    "time_to_terminal_ms": 481.69899999629706,
+    "factory_outcome": null
+  }
+]

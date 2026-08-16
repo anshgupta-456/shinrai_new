@@ -1,0 +1,20 @@
+{
+  "id": "read_tool",
+  "message": "支払期限は？",
+  "product": "corporate",
+  "plan": [
+    { "name": "shinrai_brain_search", "args": { "query": "支払期限" } }
+  ],
+  "expected_status": "ok",
+  "hermes_events": [
+    { "type": "run_started", "message": "支払期限は？" },
+    {
+      "type": "tool_call",
+      "name": "shinrai_brain_search",
+      "args": { "query": "支払期限" }
+    },
+    { "type": "tool_result", "name": "shinrai_brain_search", "ok": true, "mint": false },
+    { "type": "assistant_text", "kind": "final" },
+    { "type": "run_finished", "status": "ok" }
+  ]
+}

@@ -206,6 +206,15 @@ await check("GET /brain/memory (FE panel) returns the ns-gated fact list", async
 server.close();
 fakeRuntime.close();
 fakeBrain.close();
+// Close the DB the app opened at SHINRAI_DB_PATH before removing its directory. POSIX
+// unlinks an open file happily, so this was invisible on Linux; Windows refuses with EBUSY
+// and the smoke died on teardown after every assertion had already passed.
+try {
+    const { getDb } = await import("../src/db/shinraiDb.ts");
+    getDb().close();
+} catch {
+    /* nothing opened it */
+}
 rmSync(dir, { recursive: true, force: true });
 
 if (failures > 0) {

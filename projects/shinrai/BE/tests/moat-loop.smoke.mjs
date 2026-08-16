@@ -20,7 +20,7 @@
  */
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync } from "node:fs";
+import { existsSync, mkdtempSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -29,7 +29,24 @@ import jwt from "jsonwebtoken";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const AGENTS_DIR = join(HERE, "../../agents");
-const HERMES_PY = join(AGENTS_DIR, "hermes/.venv/bin/python");
+// A virtualenv puts its interpreter at `bin/python` on POSIX and `Scripts/python.exe` on
+// Windows. Hardcoding the POSIX form meant this gate could never run on a Windows checkout:
+// it died with `python mint failed: undefined` — spawnSync reporting ENOENT with no stderr —
+// which reads as a broken signer rather than a missing path. This is the byte-parity check
+// between the Python and Node HMAC implementations (sacred invariant #1), so it failing
+// silently by platform is the worst way for it to be unavailable.
+const HERMES_PY = (() => {
+    const posix = join(AGENTS_DIR, "hermes/.venv/bin/python");
+    const windows = join(AGENTS_DIR, "hermes/.venv/Scripts/python.exe");
+    return existsSync(windows) ? windows : posix;
+})();
+
+// Python opens files and stdio with the *locale* encoding by default, which on Windows is
+// cp1252. The import-wall checks below `ast.parse` real source files, and a single byte
+// outside cp1252 — a JA comment, a curly quote — raises UnicodeDecodeError and the check
+// reports a breach that is really a mojibake. UTF-8 mode makes the interpreter read the
+// tree the same way every other tool in this repo does.
+const PY_ENV = { ...process.env, PYTHONUTF8: "1", PYTHONIOENCODING: "utf-8" };
 
 const dir = mkdtempSync(join(tmpdir(), "shinrai-moat-loop-"));
 const JWT_SECRET = "moat-loop-jwt-secret-padded-to-32!";
@@ -68,7 +85,7 @@ print(entry.handler(json.loads(sys.argv[1])))
 `;
     const res = spawnSync(HERMES_PY, ["-c", script, JSON.stringify(args)], {
         env: {
-            ...process.env,
+            ...PY_ENV,
             MOAT_SECRET: secret,
             SHINRAI_PRODUCT: product,
             HERMES_HOME: dir,
@@ -409,7 +426,7 @@ for p in root.rglob("*.py"):
 print(json.dumps(bad) if (json := __import__("json")) else None)
 sys.exit(1 if bad else 0)
 `;
-    const res = spawnSync(HERMES_PY, ["-c", script], { encoding: "utf8" });
+    const res = spawnSync(HERMES_PY, ["-c", script], { encoding: "utf8", env: PY_ENV });
     assert.equal(res.status, 0, `forbidden I/O-sink imports: ${res.stdout} ${res.stderr}`);
 });
 
@@ -445,7 +462,7 @@ for p in root.rglob("*.py"):
 print(json.dumps(bad))
 sys.exit(1 if bad else 0)
 `;
-    const res = spawnSync(HERMES_PY, ["-c", script], { encoding: "utf8" });
+    const res = spawnSync(HERMES_PY, ["-c", script], { encoding: "utf8", env: PY_ENV });
     assert.equal(res.status, 0, `read-package wall breached: ${res.stdout} ${res.stderr}`);
 });
 

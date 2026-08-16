@@ -58,6 +58,10 @@ export type SilRunRequest = {
     message: string;
     locale?: string;
     authScopes?: string[];
+    /** Optional pin hint for WR-5 / SIL-X.1 — passed as mode_flags only (SIL may ignore). */
+    recipeId?: string;
+    /** Optional tool_ref hint for WR-6 Tool Runtime — mode_flags only (SIL may ignore). */
+    toolRef?: string;
 };
 
 export type SilRunResult = {
@@ -84,6 +88,7 @@ export async function createSilRun(
                 Authorization: `Bearer ${token(env)}`,
                 "Content-Type": "application/json",
                 Accept: "application/json",
+                ...silNsHeaders(req.tenantId, req.product),
             },
             body: JSON.stringify({
                 session: {
@@ -96,8 +101,12 @@ export async function createSilRun(
                     message: req.message,
                     locale: req.locale === "ja" ? "ja" : "en",
                     attachments: [],
-                    ui_surface: "chat",
-                    mode_flags: {},
+                    ui_surface: req.recipeId || req.toolRef ? "workspace" : "chat",
+                    mode_flags: {
+                        ...(req.recipeId ? { recipe_id: req.recipeId, recipe_pin: true } : {}),
+                        ...(req.recipeId || req.toolRef ? { workspace_runtime: true } : {}),
+                        ...(req.toolRef ? { tool_ref: req.toolRef, toolport: true } : {}),
+                    },
                     budget_hints: {},
                 },
             }),
@@ -116,7 +125,7 @@ export async function createSilRun(
             throw new SilUnavailable("SIL run missing run_id", { code: "sil.run.missing_id" });
         }
         // Fetch events for token text (SIL execute is sync; events are buffered).
-        const text = await collectSilText(runId, env, fetchImpl);
+        const text = await collectSilText(runId, env, fetchImpl, req.tenantId, req.product);
         return {
             runId,
             status: String(body.status || "completed"),
@@ -129,16 +138,34 @@ export async function createSilRun(
     }
 }
 
+/**
+ * Bind a SIL run lookup to the caller's namespace.
+ *
+ * The shared SIL_INTEL_TOKEN authenticates Core, not a tenant — without these
+ * headers any holder of it can read or cancel any run. Sent as headers, never
+ * query params, so tenant ids stay out of URLs and access logs. Required by SIL
+ * when SIL_REQUIRE_RUN_NS=1 (GA default).
+ */
+function silNsHeaders(tenantId: string, product: string): Record<string, string> {
+    return {
+        "X-SIL-Tenant-Id": tenantId,
+        "X-SIL-Product": product,
+    };
+}
+
 async function collectSilText(
     runId: string,
     env: NodeJS.ProcessEnv,
     fetchImpl: typeof fetch,
+    tenantId: string,
+    product: string,
 ): Promise<string> {
     const url = `${baseUrl(env)}/intel/v1/runs/${encodeURIComponent(runId)}/events`;
     const res = await fetchImpl(url, {
         headers: {
             Authorization: `Bearer ${token(env)}`,
             Accept: "application/json",
+            ...silNsHeaders(tenantId, product),
         },
     });
     if (!res.ok) return "";

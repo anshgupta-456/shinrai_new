@@ -1,0 +1,2552 @@
+[
+  {
+    "timestamp": "2026-08-11T18:30:03.372386+00:00",
+    "host": {
+      "provenance": "PSUTIL",
+      "total": 16483872768,
+      "available": 2634330112,
+      "used": 13849542656,
+      "MemFree": null,
+      "Cached": null,
+      "SwapTotal": 20840697856,
+      "SwapFree": 17757331456,
+      "unit": "bytes",
+      "percent": 84.0
+    },
+    "ledger": {
+      "spark_managed_capacity_bytes": 144000000000,
+      "headroom_bytes": 139074297632,
+      "kv_capacity_bytes": 90000000000,
+      "kv_reserved_bytes": 0,
+      "kv_available_bytes": 90000000000,
+      "weights_committed_bytes": 5680522464,
+      "physical_hbm_bytes": null,
+      "physical_hbm_provenance": "UNAVAILABLE",
+      "budget_total_device_bytes": 150754820096,
+      "budget_allocatable_bytes": 144754820096,
+      "budget_outstanding_bytes": 5680522464,
+      "budget_headroom_bytes": 139074297632,
+      "budget_utilisation": 0.03924237175820972,
+      "kv_pool_ceiling_bytes": 90000000000,
+      "kv_pool_outstanding_bytes": 0,
+      "kv_pool_utilisation": 0.0,
+      "queues": {
+        "depths": {
+          "interactive": 0,
+          "bulk": 0,
+          "maintenance": 0
+        },
+        "total_depth": 0,
+        "workload_classes": [
+          "interactive",
+          "bulk",
+          "maintenance"
+        ]
+      },
+      "admission_possible": true,
+      "engine_state": "device_ready",
+      "ready": true
+    },
+    "rss_total_bytes": 4517478400,
+    "unit": "bytes"
+  },
+  {
+    "timestamp": "2026-08-11T18:30:03.652851+00:00",
+    "host": {
+      "provenance": "PSUTIL",
+      "total": 16483872768,
+      "available": 2634711040,
+      "used": 13849161728,
+      "MemFree": null,
+      "Cached": null,
+      "SwapTotal": 20840697856,
+      "SwapFree": 17757331456,
+      "unit": "bytes",
+      "percent": 84.0
+    },
+    "ledger": {
+      "spark_managed_capacity_bytes": 144000000000,
+      "headroom_bytes": 139074297632,
+      "kv_capacity_bytes": 90000000000,
+      "kv_reserved_bytes": 0,
+      "kv_available_bytes": 90000000000,
+      "weights_committed_bytes": 5680522464,
+      "physical_hbm_bytes": null,
+      "physical_hbm_provenance": "UNAVAILABLE",
+      "budget_total_device_bytes": 150754820096,
+      "budget_allocatable_bytes": 144754820096,
+      "budget_outstanding_bytes": 5680522464,
+      "budget_headroom_bytes": 139074297632,
+      "budget_utilisation": 0.03924237175820972,
+      "kv_pool_ceiling_bytes": 90000000000,
+      "kv_pool_outstanding_bytes": 0,
+      "kv_pool_utilisation": 0.0,
+      "queues": {
+        "depths": {
+          "interactive": 0,
+          "bulk": 0,
+          "maintenance": 0
+        },
+        "total_depth": 0,
+        "workload_classes": [
+          "interactive",
+          "bulk",
+          "maintenance"
+        ]
+      },
+      "admission_possible": true,
+      "engine_state": "device_ready",
+      "ready": true
+    },
+    "rss_total_bytes": 4517396480,
+    "unit": "bytes"
+  },
+  {
+    "timestamp": "2026-08-11T18:30:22.131483+00:00",
+    "host": {
+      "provenance": "PSUTIL",
+      "total": 16483872768,
+      "available": 2474668032,
+      "used": 14009204736,
+      "MemFree": null,
+      "Cached": null,
+      "SwapTotal": 20840697856,
+      "SwapFree": 17825992704,
+      "unit": "bytes",
+      "percent": 85.0
+    },
+    "ledger": {
+      "spark_managed_capacity_bytes": 144000000000,
+      "headroom_bytes": 138299600672,
+      "kv_capacity_bytes": 90000000000,
+      "kv_reserved_bytes": 774696960,
+      "kv_available_bytes": 89225303040,
+      "weights_committed_bytes": 5680522464,
+      "physical_hbm_bytes": null,
+      "physical_hbm_provenance": "UNAVAILABLE",
+      "budget_total_device_bytes": 150754820096,
+      "budget_allocatable_bytes": 144754820096,
+      "budget_outstanding_bytes": 6455219424,
+      "budget_headroom_bytes": 138299600672,
+      "budget_utilisation": 0.04459415872797162,
+      "kv_pool_ceiling_bytes": 90000000000,
+      "kv_pool_outstanding_bytes": 774696960,
+      "kv_pool_utilisation": 0.008607744,
+      "queues": {
+        "depths": {
+          "interactive": 0,
+          "bulk": 0,
+          "maintenance": 0
+        },
+        "total_depth": 0,
+        "workload_classes": [
+          "interactive",
+          "bulk",
+          "maintenance"
+        ]
+      },
+      "admission_possible": true,
+      "engine_state": "device_ready",
+      "ready": true
+    },
+    "rss_total_bytes": 4485619712,
+    "unit": "bytes"
+  },
+  {
+    "timestamp": "2026-08-11T18:30:22.432855+00:00",
+    "host": {
+      "provenance": "PSUTIL",
+      "total": 16483872768,
+      "available": 2471567360,
+      "used": 14012305408,
+      "MemFree": null,
+      "Cached": null,
+      "SwapTotal": 20840697856,
+      "SwapFree": 17825992704,
+      "unit": "bytes",
+      "percent": 85.0
+    },
+    "ledger": {
+      "spark_managed_capacity_bytes": 144000000000,
+      "headroom_bytes": 138299600672,
+      "kv_capacity_bytes": 90000000000,
+      "kv_reserved_bytes": 774696960,
+      "kv_available_bytes": 89225303040,
+      "weights_committed_bytes": 5680522464,
+      "physical_hbm_bytes": null,
+      "physical_hbm_provenance": "UNAVAILABLE",
+      "budget_total_device_bytes": 150754820096,
+      "budget_allocatable_bytes": 144754820096,
+      "budget_outstanding_bytes": 6455219424,
+      "budget_headroom_bytes": 138299600672,
+      "budget_utilisation": 0.04459415872797162,
+      "kv_pool_ceiling_bytes": 90000000000,
+      "kv_pool_outstanding_bytes": 774696960,
+      "kv_pool_utilisation": 0.008607744,
+      "queues": {
+        "depths": {
+          "interactive": 0,
+          "bulk": 0,
+          "maintenance": 0
+        },
+        "total_depth": 0,
+        "workload_classes": [
+          "interactive",
+          "bulk",
+          "maintenance"
+        ]
+      },
+      "admission_possible": true,
+      "engine_state": "device_ready",
+      "ready": true
+    },
+    "rss_total_bytes": 4484800512,
+    "unit": "bytes"
+  },
+  {
+    "timestamp": "2026-08-11T18:30:23.197051+00:00",
+    "host": {
+      "provenance": "PSUTIL",
+      "total": 16483872768,
+      "available": 2472091648,
+      "used": 14011781120,
+      "MemFree": null,
+      "Cached": null,
+      "SwapTotal": 20840697856,
+      "SwapFree": 17825992704,
+      "unit": "bytes",
+      "percent": 85.0
+    },
+    "ledger": {
+      "spark_managed_capacity_bytes": 144000000000,
+      "headroom_bytes": 138299600672,
+      "kv_capacity_bytes": 90000000000,
+      "kv_reserved_bytes": 774696960,
+      "kv_available_bytes": 89225303040,
+      "weights_committed_bytes": 5680522464,
+      "physical_hbm_bytes": null,
+      "physical_hbm_provenance": "UNAVAILABLE",
+      "budget_total_device_bytes": 150754820096,
+      "budget_allocatable_bytes": 144754820096,
+      "budget_outstanding_bytes": 6455219424,
+      "budget_headroom_bytes": 138299600672,
+      "budget_utilisation": 0.04459415872797162,
+      "kv_pool_ceiling_bytes": 90000000000,
+      "kv_pool_outstanding_bytes": 774696960,
+      "kv_pool_utilisation": 0.008607744,
+      "queues": {
+        "depths": {
+          "interactive": 0,
+          "bulk": 0,
+          "maintenance": 0
+        },
+        "total_depth": 0,
+        "workload_classes": [
+          "interactive",
+          "bulk",
+          "maintenance"
+        ]
+      },
+      "admission_possible": true,
+      "engine_state": "device_ready",
+      "ready": true
+    },
+    "rss_total_bytes": 4484493312,
+    "unit": "bytes"
+  },
+  {
+    "timestamp": "2026-08-11T18:30:23.402517+00:00",
+    "host": {
+      "provenance": "PSUTIL",
+      "total": 16483872768,
+      "available": 2470486016,
+      "used": 14013386752,
+      "MemFree": null,
+      "Cached": null,
+      "SwapTotal": 20840697856,
+      "SwapFree": 17825992704,
+      "unit": "bytes",
+      "percent": 85.0
+    },
+    "ledger": {
+      "spark_managed_capacity_bytes": 144000000000,
+      "headroom_bytes": 138299600672,
+      "kv_capacity_bytes": 90000000000,
+      "kv_reserved_bytes": 774696960,
+      "kv_available_bytes": 89225303040,
+      "weights_committed_bytes": 5680522464,
+      "physical_hbm_bytes": null,
+      "physical_hbm_provenance": "UNAVAILABLE",
+      "budget_total_device_bytes": 150754820096,
+      "budget_allocatable_bytes": 144754820096,
+      "budget_outstanding_bytes": 6455219424,
+      "budget_headroom_bytes": 138299600672,
+      "budget_utilisation": 0.04459415872797162,
+      "kv_pool_ceiling_bytes": 90000000000,
+      "kv_pool_outstanding_bytes": 774696960,
+      "kv_pool_utilisation": 0.008607744,
+      "queues": {
+        "depths": {
+          "interactive": 0,
+          "bulk": 0,
+          "maintenance": 0
+        },
+        "total_depth": 0,
+        "workload_classes": [
+          "interactive",
+          "bulk",
+          "maintenance"
+        ]
+      },
+      "admission_possible": true,
+      "engine_state": "device_ready",
+      "ready": true
+    },
+    "rss_total_bytes": 4484558848,
+    "unit": "bytes"
+  },
+  {
+    "timestamp": "2026-08-11T18:30:23.512806+00:00",
+    "host": {
+      "provenance": "PSUTIL",
+      "total": 16483872768,
+      "available": 2408374272,
+      "used": 14075498496,
+      "MemFree": null,
+      "Cached": null,
+      "SwapTotal": 20840697856,
+      "SwapFree": 17829269504,
+      "unit": "bytes",
+      "percent": 85.4
+    },
+    "ledger": {
+      "spark_managed_capacity_bytes": 144000000000,
+      "headroom_bytes": 138299600672,
+      "kv_capacity_bytes": 90000000000,
+      "kv_reserved_bytes": 774696960,
+      "kv_available_bytes": 89225303040,
+      "weights_committed_bytes": 5680522464,
+      "physical_hbm_bytes": null,
+      "physical_hbm_provenance": "UNAVAILABLE",
+      "budget_total_device_bytes": 150754820096,
+      "budget_allocatable_bytes": 144754820096,
+      "budget_outstanding_bytes": 6455219424,
+      "budget_headroom_bytes": 138299600672,
+      "budget_utilisation": 0.04459415872797162,
+      "kv_pool_ceiling_bytes": 90000000000,
+      "kv_pool_outstanding_bytes": 774696960,
+      "kv_pool_utilisation": 0.008607744,
+      "queues": {
+        "depths": {
+          "interactive": 0,
+          "bulk": 0,
+          "maintenance": 0
+        },
+        "total_depth": 0,
+        "workload_classes": [
+          "interactive",
+          "bulk",
+          "maintenance"
+        ]
+      },
+      "admission_possible": true,
+      "engine_state": "device_ready",
+      "ready": true
+    },
+    "rss_total_bytes": 4472344576,
+    "unit": "bytes"
+  },
+  {
+    "timestamp": "2026-08-11T18:30:29.754953+00:00",
+    "host": {
+      "provenance": "PSUTIL",
+      "total": 16483872768,
+      "available": 2496155648,
+      "used": 13987717120,
+      "MemFree": null,
+      "Cached": null,
+      "SwapTotal": 20840697856,
+      "SwapFree": 17858465792,
+      "unit": "bytes",
+      "percent": 84.9
+    },
+    "ledger": {
+      "spark_managed_capacity_bytes": 144000000000,
+      "headroom_bytes": 139074297632,
+      "kv_capacity_bytes": 90000000000,
+      "kv_reserved_bytes": 0,
+      "kv_available_bytes": 90000000000,
+      "weights_committed_bytes": 5680522464,
+      "physical_hbm_bytes": null,
+      "physical_hbm_provenance": "UNAVAILABLE",
+      "budget_total_device_bytes": 150754820096,
+      "budget_allocatable_bytes": 144754820096,
+      "budget_outstanding_bytes": 5680522464,
+      "budget_headroom_bytes": 139074297632,
+      "budget_utilisation": 0.03924237175820972,
+      "kv_pool_ceiling_bytes": 90000000000,
+      "kv_pool_outstanding_bytes": 0,
+      "kv_pool_utilisation": 0.0,
+      "queues": {
+        "depths": {
+          "interactive": 0,
+          "bulk": 0,
+          "maintenance": 0
+        },
+        "total_depth": 0,
+        "workload_classes": [
+          "interactive",
+          "bulk",
+          "maintenance"
+        ]
+      },
+      "admission_possible": true,
+      "engine_state": "device_ready",
+      "ready": true
+    },
+    "rss_total_bytes": 4470792192,
+    "unit": "bytes"
+  },
+  {
+    "timestamp": "2026-08-11T18:30:30.027691+00:00",
+    "host": {
+      "provenance": "PSUTIL",
+      "total": 16483872768,
+      "available": 2496323584,
+      "used": 13987549184,
+      "MemFree": null,
+      "Cached": null,
+      "SwapTotal": 20840697856,
+      "SwapFree": 17858465792,
+      "unit": "bytes",
+      "percent": 84.9
+    },
+    "ledger": {
+      "spark_managed_capacity_bytes": 144000000000,
+      "headroom_bytes": 139074297632,
+      "kv_capacity_bytes": 90000000000,
+      "kv_reserved_bytes": 0,
+      "kv_available_bytes": 90000000000,
+      "weights_committed_bytes": 5680522464,
+      "physical_hbm_bytes": null,
+      "physical_hbm_provenance": "UNAVAILABLE",
+      "budget_total_device_bytes": 150754820096,
+      "budget_allocatable_bytes": 144754820096,
+      "budget_outstanding_bytes": 5680522464,
+      "budget_headroom_bytes": 139074297632,
+      "budget_utilisation": 0.03924237175820972,
+      "kv_pool_ceiling_bytes": 90000000000,
+      "kv_pool_outstanding_bytes": 0,
+      "kv_pool_utilisation": 0.0,
+      "queues": {
+        "depths": {
+          "interactive": 0,
+          "bulk": 0,
+          "maintenance": 0
+        },
+        "total_depth": 0,
+        "workload_classes": [
+          "interactive",
+          "bulk",
+          "maintenance"
+        ]
+      },
+      "admission_possible": true,
+      "engine_state": "device_ready",
+      "ready": true
+    },
+    "rss_total_bytes": 4470841344,
+    "unit": "bytes"
+  },
+  {
+    "timestamp": "2026-08-11T18:30:34.654802+00:00",
+    "host": {
+      "provenance": "PSUTIL",
+      "total": 16483872768,
+      "available": 2503024640,
+      "used": 13980848128,
+      "MemFree": null,
+      "Cached": null,
+      "SwapTotal": 20840697856,
+      "SwapFree": 17858465792,
+      "unit": "bytes",
+      "percent": 84.8
+    },
+    "ledger": {
+      "spark_managed_capacity_bytes": 144000000000,
+      "headroom_bytes": 139074297632,
+      "kv_capacity_bytes": 90000000000,
+      "kv_reserved_bytes": 0,
+      "kv_available_bytes": 90000000000,
+      "weights_committed_bytes": 5680522464,
+      "physical_hbm_bytes": null,
+      "physical_hbm_provenance": "UNAVAILABLE",
+      "budget_total_device_bytes": 150754820096,
+      "budget_allocatable_bytes": 144754820096,
+      "budget_outstanding_bytes": 5680522464,
+      "budget_headroom_bytes": 139074297632,
+      "budget_utilisation": 0.03924237175820972,
+      "kv_pool_ceiling_bytes": 90000000000,
+      "kv_pool_outstanding_bytes": 0,
+      "kv_pool_utilisation": 0.0,
+      "queues": {
+        "depths": {
+          "interactive": 0,
+          "bulk": 0,
+          "maintenance": 0
+        },
+        "total_depth": 0,
+        "workload_classes": [
+          "interactive",
+          "bulk",
+          "maintenance"
+        ]
+      },
+      "admission_possible": true,
+      "engine_state": "device_ready",
+      "ready": true
+    },
+    "rss_total_bytes": 4470468608,
+    "unit": "bytes"
+  },
+  {
+    "timestamp": "2026-08-11T18:30:35.888020+00:00",
+    "host": {
+      "provenance": "PSUTIL",
+      "total": 16483872768,
+      "available": 2497585152,
+      "used": 13986287616,
+      "MemFree": null,
+      "Cached": null,
+      "SwapTotal": 20840697856,
+      "SwapFree": 17858465792,
+      "unit": "bytes",
+      "percent": 84.8
+    },
+    "ledger": {
+      "spark_managed_capacity_bytes": 144000000000,
+      "headroom_bytes": 139074297632,
+      "kv_capacity_bytes": 90000000000,
+      "kv_reserved_bytes": 0,
+      "kv_available_bytes": 90000000000,
+      "weights_committed_bytes": 5680522464,
+      "physical_hbm_bytes": null,
+      "physical_hbm_provenance": "UNAVAILABLE",
+      "budget_total_device_bytes": 150754820096,
+      "budget_allocatable_bytes": 144754820096,
+      "budget_outstanding_bytes": 5680522464,
+      "budget_headroom_bytes": 139074297632,
+      "budget_utilisation": 0.03924237175820972,
+      "kv_pool_ceiling_bytes": 90000000000,
+      "kv_pool_outstanding_bytes": 0,
+      "kv_pool_utilisation": 0.0,
+      "queues": {
+        "depths": {
+          "interactive": 0,
+          "bulk": 0,
+          "maintenance": 0
+        },
+        "total_depth": 0,
+        "workload_classes": [
+          "interactive",
+          "bulk",
+          "maintenance"
+        ]
+      },
+      "admission_possible": true,
+      "engine_state": "device_ready",
+      "ready": true
+    },
+    "rss_total_bytes": 4471054336,
+    "unit": "bytes"
+  },
+  {
+    "timestamp": "2026-08-11T18:30:40.094900+00:00",
+    "host": {
+      "provenance": "PSUTIL",
+      "total": 16483872768,
+      "available": 2481070080,
+      "used": 14002802688,
+      "MemFree": null,
+      "Cached": null,
+      "SwapTotal": 20840697856,
+      "SwapFree": 17858465792,
+      "unit": "bytes",
+      "percent": 84.9
+    },
+    "ledger": {
+      "spark_managed_capacity_bytes": 144000000000,
+      "headroom_bytes": 139074297632,
+      "kv_capacity_bytes": 90000000000,
+      "kv_reserved_bytes": 0,
+      "kv_available_bytes": 90000000000,
+      "weights_committed_bytes": 5680522464,
+      "physical_hbm_bytes": null,
+      "physical_hbm_provenance": "UNAVAILABLE",
+      "budget_total_device_bytes": 150754820096,
+      "budget_allocatable_bytes": 144754820096,
+      "budget_outstanding_bytes": 5680522464,
+      "budget_headroom_bytes": 139074297632,
+      "budget_utilisation": 0.03924237175820972,
+      "kv_pool_ceiling_bytes": 90000000000,
+      "kv_pool_outstanding_bytes": 0,
+      "kv_pool_utilisation": 0.0,
+      "queues": {
+        "depths": {
+          "interactive": 0,
+          "bulk": 0,
+          "maintenance": 0
+        },
+        "total_depth": 0,
+        "workload_classes": [
+          "interactive",
+          "bulk",
+          "maintenance"
+        ]
+      },
+      "admission_possible": true,
+      "engine_state": "device_ready",
+      "ready": true
+    },
+    "rss_total_bytes": 4470927360,
+    "unit": "bytes"
+  },
+  {
+    "timestamp": "2026-08-11T18:30:42.782913+00:00",
+    "host": {
+      "provenance": "PSUTIL",
+      "total": 16483872768,
+      "available": 2448728064,
+      "used": 14035144704,
+      "MemFree": null,
+      "Cached": null,
+      "SwapTotal": 20840697856,
+      "SwapFree": 17858465792,
+      "unit": "bytes",
+      "percent": 85.1
+    },
+    "ledger": {
+      "spark_managed_capacity_bytes": 144000000000,
+      "headroom_bytes": 139074297632,
+      "kv_capacity_bytes": 90000000000,
+      "kv_reserved_bytes": 0,
+      "kv_available_bytes": 90000000000,
+      "weights_committed_bytes": 5680522464,
+      "physical_hbm_bytes": null,
+      "physical_hbm_provenance": "UNAVAILABLE",
+      "budget_total_device_bytes": 150754820096,
+      "budget_allocatable_bytes": 144754820096,
+      "budget_outstanding_bytes": 5680522464,
+      "budget_headroom_bytes": 139074297632,
+      "budget_utilisation": 0.03924237175820972,
+      "kv_pool_ceiling_bytes": 90000000000,
+      "kv_pool_outstanding_bytes": 0,
+      "kv_pool_utilisation": 0.0,
+      "queues": {
+        "depths": {
+          "interactive": 0,
+          "bulk": 0,
+          "maintenance": 0
+        },
+        "total_depth": 0,
+        "workload_classes": [
+          "interactive",
+          "bulk",
+          "maintenance"
+        ]
+      },
+      "admission_possible": true,
+      "engine_state": "device_ready",
+      "ready": true
+    },
+    "rss_total_bytes": 4470345728,
+    "unit": "bytes"
+  },
+  {
+    "timestamp": "2026-08-11T18:30:45.694446+00:00",
+    "host": {
+      "provenance": "PSUTIL",
+      "total": 16483872768,
+      "available": 2435747840,
+      "used": 14048124928,
+      "MemFree": null,
+      "Cached": null,
+      "SwapTotal": 20840697856,
+      "SwapFree": 17858465792,
+      "unit": "bytes",
+      "percent": 85.2
+    },
+    "ledger": {
+      "spark_managed_capacity_bytes": 144000000000,
+      "headroom_bytes": 139074297632,
+      "kv_capacity_bytes": 90000000000,
+      "kv_reserved_bytes": 0,
+      "kv_available_bytes": 90000000000,
+      "weights_committed_bytes": 5680522464,
+      "physical_hbm_bytes": null,
+      "physical_hbm_provenance": "UNAVAILABLE",
+      "budget_total_device_bytes": 150754820096,
+      "budget_allocatable_bytes": 144754820096,
+      "budget_outstanding_bytes": 5680522464,
+      "budget_headroom_bytes": 139074297632,
+      "budget_utilisation": 0.03924237175820972,
+      "kv_pool_ceiling_bytes": 90000000000,
+      "kv_pool_outstanding_bytes": 0,
+      "kv_pool_utilisation": 0.0,
+      "queues": {
+        "depths": {
+          "interactive": 0,
+          "bulk": 0,
+          "maintenance": 0
+        },
+        "total_depth": 0,
+        "workload_classes": [
+          "interactive",
+          "bulk",
+          "maintenance"
+        ]
+      },
+      "admission_possible": true,
+      "engine_state": "device_ready",
+      "ready": true
+    },
+    "rss_total_bytes": 4471603200,
+    "unit": "bytes"
+  },
+  {
+    "timestamp": "2026-08-11T18:30:48.714526+00:00",
+    "host": {
+      "provenance": "PSUTIL",
+      "total": 16483872768,
+      "available": 2421383168,
+      "used": 14062489600,
+      "MemFree": null,
+      "Cached": null,
+      "SwapTotal": 20840697856,
+      "SwapFree": 17862135808,
+      "unit": "bytes",
+      "percent": 85.3
+    },
+    "ledger": {
+      "spark_managed_capacity_bytes": 144000000000,
+      "headroom_bytes": 139074297632,
+      "kv_capacity_bytes": 90000000000,
+      "kv_reserved_bytes": 0,
+      "kv_available_bytes": 90000000000,
+      "weights_committed_bytes": 5680522464,
+      "physical_hbm_bytes": null,
+      "physical_hbm_provenance": "UNAVAILABLE",
+      "budget_total_device_bytes": 150754820096,
+      "budget_allocatable_bytes": 144754820096,
+      "budget_outstanding_bytes": 5680522464,
+      "budget_headroom_bytes": 139074297632,
+      "budget_utilisation": 0.03924237175820972,
+      "kv_pool_ceiling_bytes": 90000000000,
+      "kv_pool_outstanding_bytes": 0,
+      "kv_pool_utilisation": 0.0,
+      "queues": {
+        "depths": {
+          "interactive": 0,
+          "bulk": 0,
+          "maintenance": 0
+        },
+        "total_depth": 0,
+        "workload_classes": [
+          "interactive",
+          "bulk",
+          "maintenance"
+        ]
+      },
+      "admission_possible": true,
+      "engine_state": "device_ready",
+      "ready": true
+    },
+    "rss_total_bytes": 4470624256,
+    "unit": "bytes"
+  },
+  {
+    "timestamp": "2026-08-11T18:30:51.951461+00:00",
+    "host": {
+      "provenance": "PSUTIL",
+      "total": 16483872768,
+      "available": 2405371904,
+      "used": 14078500864,
+      "MemFree": null,
+      "Cached": null,
+      "SwapTotal": 20840697856,
+      "SwapFree": 17871179776,
+      "unit": "bytes",
+      "percent": 85.4
+    },
+    "ledger": {
+      "spark_managed_capacity_bytes": 144000000000,
+      "headroom_bytes": 139074297632,
+      "kv_capacity_bytes": 90000000000,
+      "kv_reserved_bytes": 0,
+      "kv_available_bytes": 90000000000,
+      "weights_committed_bytes": 5680522464,
+      "physical_hbm_bytes": null,
+      "physical_hbm_provenance": "UNAVAILABLE",
+      "budget_total_device_bytes": 150754820096,
+      "budget_allocatable_bytes": 144754820096,
+      "budget_outstanding_bytes": 5680522464,
+      "budget_headroom_bytes": 139074297632,
+      "budget_utilisation": 0.03924237175820972,
+      "kv_pool_ceiling_bytes": 90000000000,
+      "kv_pool_outstanding_bytes": 0,
+      "kv_pool_utilisation": 0.0,
+      "queues": {
+        "depths": {
+          "interactive": 0,
+          "bulk": 0,
+          "maintenance": 0
+        },
+        "total_depth": 0,
+        "workload_classes": [
+          "interactive",
+          "bulk",
+          "maintenance"
+        ]
+      },
+      "admission_possible": true,
+      "engine_state": "device_ready",
+      "ready": true
+    },
+    "rss_total_bytes": 4470747136,
+    "unit": "bytes"
+  },
+  {
+    "timestamp": "2026-08-11T18:30:56.934674+00:00",
+    "host": {
+      "provenance": "PSUTIL",
+      "total": 16483872768,
+      "available": 2456985600,
+      "used": 14026887168,
+      "MemFree": null,
+      "Cached": null,
+      "SwapTotal": 20840697856,
+      "SwapFree": 17871441920,
+      "unit": "bytes",
+      "percent": 85.1
+    },
+    "ledger": {
+      "spark_managed_capacity_bytes": 144000000000,
+      "headroom_bytes": 139074297632,
+      "kv_capacity_bytes": 90000000000,
+      "kv_reserved_bytes": 0,
+      "kv_available_bytes": 90000000000,
+      "weights_committed_bytes": 5680522464,
+      "physical_hbm_bytes": null,
+      "physical_hbm_provenance": "UNAVAILABLE",
+      "budget_total_device_bytes": 150754820096,
+      "budget_allocatable_bytes": 144754820096,
+      "budget_outstanding_bytes": 5680522464,
+      "budget_headroom_bytes": 139074297632,
+      "budget_utilisation": 0.03924237175820972,
+      "kv_pool_ceiling_bytes": 90000000000,
+      "kv_pool_outstanding_bytes": 0,
+      "kv_pool_utilisation": 0.0,
+      "queues": {
+        "depths": {
+          "interactive": 0,
+          "bulk": 0,
+          "maintenance": 0
+        },
+        "total_depth": 0,
+        "workload_classes": [
+          "interactive",
+          "bulk",
+          "maintenance"
+        ]
+      },
+      "admission_possible": true,
+      "engine_state": "device_ready",
+      "ready": true
+    },
+    "rss_total_bytes": 4474310656,
+    "unit": "bytes"
+  },
+  {
+    "timestamp": "2026-08-11T18:30:58.711204+00:00",
+    "host": {
+      "provenance": "PSUTIL",
+      "total": 16483872768,
+      "available": 2467729408,
+      "used": 14016143360,
+      "MemFree": null,
+      "Cached": null,
+      "SwapTotal": 20840697856,
+      "SwapFree": 17871572992,
+      "unit": "bytes",
+      "percent": 85.0
+    },
+    "ledger": {
+      "spark_managed_capacity_bytes": 144000000000,
+      "headroom_bytes": 139074297632,
+      "kv_capacity_bytes": 90000000000,
+      "kv_reserved_bytes": 0,
+      "kv_available_bytes": 90000000000,
+      "weights_committed_bytes": 5680522464,
+      "physical_hbm_bytes": null,
+      "physical_hbm_provenance": "UNAVAILABLE",
+      "budget_total_device_bytes": 150754820096,
+      "budget_allocatable_bytes": 144754820096,
+      "budget_outstanding_bytes": 5680522464,
+      "budget_headroom_bytes": 139074297632,
+      "budget_utilisation": 0.03924237175820972,
+      "kv_pool_ceiling_bytes": 90000000000,
+      "kv_pool_outstanding_bytes": 0,
+      "kv_pool_utilisation": 0.0,
+      "queues": {
+        "depths": {
+          "interactive": 0,
+          "bulk": 0,
+          "maintenance": 0
+        },
+        "total_depth": 0,
+        "workload_classes": [
+          "interactive",
+          "bulk",
+          "maintenance"
+        ]
+      },
+      "admission_possible": true,
+      "engine_state": "device_ready",
+      "ready": true
+    },
+    "rss_total_bytes": 4474691584,
+    "unit": "bytes"
+  },
+  {
+    "timestamp": "2026-08-11T18:31:06.880326+00:00",
+    "host": {
+      "provenance": "PSUTIL",
+      "total": 16483872768,
+      "available": 2488918016,
+      "used": 13994954752,
+      "MemFree": null,
+      "Cached": null,
+      "SwapTotal": 20840697856,
+      "SwapFree": 17876684800,
+      "unit": "bytes",
+      "percent": 84.9
+    },
+    "ledger": {
+      "spark_managed_capacity_bytes": 144000000000,
+      "headroom_bytes": 139074297632,
+      "kv_capacity_bytes": 90000000000,
+      "kv_reserved_bytes": 0,
+      "kv_available_bytes": 90000000000,
+      "weights_committed_bytes": 5680522464,
+      "physical_hbm_bytes": null,
+      "physical_hbm_provenance": "UNAVAILABLE",
+      "budget_total_device_bytes": 150754820096,
+      "budget_allocatable_bytes": 144754820096,
+      "budget_outstanding_bytes": 5680522464,
+      "budget_headroom_bytes": 139074297632,
+      "budget_utilisation": 0.03924237175820972,
+      "kv_pool_ceiling_bytes": 90000000000,
+      "kv_pool_outstanding_bytes": 0,
+      "kv_pool_utilisation": 0.0,
+      "queues": {
+        "depths": {
+          "interactive": 0,
+          "bulk": 0,
+          "maintenance": 0
+        },
+        "total_depth": 0,
+        "workload_classes": [
+          "interactive",
+          "bulk",
+          "maintenance"
+        ]
+      },
+      "admission_possible": true,
+      "engine_state": "device_ready",
+      "ready": true
+    },
+    "rss_total_bytes": 4481298432,
+    "unit": "bytes"
+  },
+  {
+    "timestamp": "2026-08-11T18:31:07.359459+00:00",
+    "host": {
+      "provenance": "PSUTIL",
+      "total": 16483872768,
+      "available": 2471690240,
+      "used": 14012182528,
+      "MemFree": null,
+      "Cached": null,
+      "SwapTotal": 20840697856,
+      "SwapFree": 17876684800,
+      "unit": "bytes",
+      "percent": 85.0
+    },
+    "ledger": {
+      "spark_managed_capacity_bytes": 144000000000,
+      "headroom_bytes": 139074297632,
+      "kv_capacity_bytes": 90000000000,
+      "kv_reserved_bytes": 0,
+      "kv_available_bytes": 90000000000,
+      "weights_committed_bytes": 5680522464,
+      "physical_hbm_bytes": null,
+      "physical_hbm_provenance": "UNAVAILABLE",
+      "budget_total_device_bytes": 150754820096,
+      "budget_allocatable_bytes": 144754820096,
+      "budget_outstanding_bytes": 5680522464,
+      "budget_headroom_bytes": 139074297632,
+      "budget_utilisation": 0.03924237175820972,
+      "kv_pool_ceiling_bytes": 90000000000,
+      "kv_pool_outstanding_bytes": 0,
+      "kv_pool_utilisation": 0.0,
+      "queues": {
+        "depths": {
+          "interactive": 0,
+          "bulk": 0,
+          "maintenance": 0
+        },
+        "total_depth": 0,
+        "workload_classes": [
+          "interactive",
+          "bulk",
+          "maintenance"
+        ]
+      },
+      "admission_possible": true,
+      "engine_state": "device_ready",
+      "ready": true
+    },
+    "rss_total_bytes": 4483395584,
+    "unit": "bytes"
+  },
+  {
+    "timestamp": "2026-08-11T18:31:15.241118+00:00",
+    "host": {
+      "provenance": "PSUTIL",
+      "total": 16483872768,
+      "available": 2320211968,
+      "used": 14163660800,
+      "MemFree": null,
+      "Cached": null,
+      "SwapTotal": 20840697856,
+      "SwapFree": 17996001280,
+      "unit": "bytes",
+      "percent": 85.9
+    },
+    "ledger": {
+      "spark_managed_capacity_bytes": 144000000000,
+      "headroom_bytes": 139074297632,
+      "kv_capacity_bytes": 90000000000,
+      "kv_reserved_bytes": 0,
+      "kv_available_bytes": 90000000000,
+      "weights_committed_bytes": 5680522464,
+      "physical_hbm_bytes": null,
+      "physical_hbm_provenance": "UNAVAILABLE",
+      "budget_total_device_bytes": 150754820096,
+      "budget_allocatable_bytes": 144754820096,
+      "budget_outstanding_bytes": 5680522464,
+      "budget_headroom_bytes": 139074297632,
+      "budget_utilisation": 0.03924237175820972,
+      "kv_pool_ceiling_bytes": 90000000000,
+      "kv_pool_outstanding_bytes": 0,
+      "kv_pool_utilisation": 0.0,
+      "queues": {
+        "depths": {
+          "interactive": 0,
+          "bulk": 0,
+          "maintenance": 0
+        },
+        "total_depth": 0,
+        "workload_classes": [
+          "interactive",
+          "bulk",
+          "maintenance"
+        ]
+      },
+      "admission_possible": true,
+      "engine_state": "device_ready",
+      "ready": true
+    },
+    "rss_total_bytes": 4492079104,
+    "unit": "bytes"
+  },
+  {
+    "timestamp": "2026-08-11T18:31:15.602986+00:00",
+    "host": {
+      "provenance": "PSUTIL",
+      "total": 16483872768,
+      "available": 2297098240,
+      "used": 14186774528,
+      "MemFree": null,
+      "Cached": null,
+      "SwapTotal": 20840697856,
+      "SwapFree": 17996001280,
+      "unit": "bytes",
+      "percent": 86.1
+    },
+    "ledger": {
+      "spark_managed_capacity_bytes": 144000000000,
+      "headroom_bytes": 139074297632,
+      "kv_capacity_bytes": 90000000000,
+      "kv_reserved_bytes": 0,
+      "kv_available_bytes": 90000000000,
+      "weights_committed_bytes": 5680522464,
+      "physical_hbm_bytes": null,
+      "physical_hbm_provenance": "UNAVAILABLE",
+      "budget_total_device_bytes": 150754820096,
+      "budget_allocatable_bytes": 144754820096,
+      "budget_outstanding_bytes": 5680522464,
+      "budget_headroom_bytes": 139074297632,
+      "budget_utilisation": 0.03924237175820972,
+      "kv_pool_ceiling_bytes": 90000000000,
+      "kv_pool_outstanding_bytes": 0,
+      "kv_pool_utilisation": 0.0,
+      "queues": {
+        "depths": {
+          "interactive": 0,
+          "bulk": 0,
+          "maintenance": 0
+        },
+        "total_depth": 0,
+        "workload_classes": [
+          "interactive",
+          "bulk",
+          "maintenance"
+        ]
+      },
+      "admission_possible": true,
+      "engine_state": "device_ready",
+      "ready": true
+    },
+    "rss_total_bytes": 4484030464,
+    "unit": "bytes"
+  },
+  {
+    "timestamp": "2026-08-11T18:31:21.263282+00:00",
+    "host": {
+      "provenance": "PSUTIL",
+      "total": 16483872768,
+      "available": 2270642176,
+      "used": 14213230592,
+      "MemFree": null,
+      "Cached": null,
+      "SwapTotal": 20840697856,
+      "SwapFree": 17996009472,
+      "unit": "bytes",
+      "percent": 86.2
+    },
+    "ledger": {
+      "spark_managed_capacity_bytes": 144000000000,
+      "headroom_bytes": 139074297632,
+      "kv_capacity_bytes": 90000000000,
+      "kv_reserved_bytes": 0,
+      "kv_available_bytes": 90000000000,
+      "weights_committed_bytes": 5680522464,
+      "physical_hbm_bytes": null,
+      "physical_hbm_provenance": "UNAVAILABLE",
+      "budget_total_device_bytes": 150754820096,
+      "budget_allocatable_bytes": 144754820096,
+      "budget_outstanding_bytes": 5680522464,
+      "budget_headroom_bytes": 139074297632,
+      "budget_utilisation": 0.03924237175820972,
+      "kv_pool_ceiling_bytes": 90000000000,
+      "kv_pool_outstanding_bytes": 0,
+      "kv_pool_utilisation": 0.0,
+      "queues": {
+        "depths": {
+          "interactive": 0,
+          "bulk": 0,
+          "maintenance": 0
+        },
+        "total_depth": 0,
+        "workload_classes": [
+          "interactive",
+          "bulk",
+          "maintenance"
+        ]
+      },
+      "admission_possible": true,
+      "engine_state": "device_ready",
+      "ready": true
+    },
+    "rss_total_bytes": 4481323008,
+    "unit": "bytes"
+  },
+  {
+    "timestamp": "2026-08-11T18:31:21.690568+00:00",
+    "host": {
+      "provenance": "PSUTIL",
+      "total": 16483872768,
+      "available": 2296819712,
+      "used": 14187053056,
+      "MemFree": null,
+      "Cached": null,
+      "SwapTotal": 20840697856,
+      "SwapFree": 17996009472,
+      "unit": "bytes",
+      "percent": 86.1
+    },
+    "ledger": {
+      "spark_managed_capacity_bytes": 144000000000,
+      "headroom_bytes": 139074297632,
+      "kv_capacity_bytes": 90000000000,
+      "kv_reserved_bytes": 0,
+      "kv_available_bytes": 90000000000,
+      "weights_committed_bytes": 5680522464,
+      "physical_hbm_bytes": null,
+      "physical_hbm_provenance": "UNAVAILABLE",
+      "budget_total_device_bytes": 150754820096,
+      "budget_allocatable_bytes": 144754820096,
+      "budget_outstanding_bytes": 5680522464,
+      "budget_headroom_bytes": 139074297632,
+      "budget_utilisation": 0.03924237175820972,
+      "kv_pool_ceiling_bytes": 90000000000,
+      "kv_pool_outstanding_bytes": 0,
+      "kv_pool_utilisation": 0.0,
+      "queues": {
+        "depths": {
+          "interactive": 0,
+          "bulk": 0,
+          "maintenance": 0
+        },
+        "total_depth": 0,
+        "workload_classes": [
+          "interactive",
+          "bulk",
+          "maintenance"
+        ]
+      },
+      "admission_possible": true,
+      "engine_state": "device_ready",
+      "ready": true
+    },
+    "rss_total_bytes": 4480692224,
+    "unit": "bytes"
+  },
+  {
+    "timestamp": "2026-08-11T18:31:27.041151+00:00",
+    "host": {
+      "provenance": "PSUTIL",
+      "total": 16483872768,
+      "available": 2258243584,
+      "used": 14225629184,
+      "MemFree": null,
+      "Cached": null,
+      "SwapTotal": 20840697856,
+      "SwapFree": 17996009472,
+      "unit": "bytes",
+      "percent": 86.3
+    },
+    "ledger": {
+      "spark_managed_capacity_bytes": 144000000000,
+      "headroom_bytes": 139074297632,
+      "kv_capacity_bytes": 90000000000,
+      "kv_reserved_bytes": 0,
+      "kv_available_bytes": 90000000000,
+      "weights_committed_bytes": 5680522464,
+      "physical_hbm_bytes": null,
+      "physical_hbm_provenance": "UNAVAILABLE",
+      "budget_total_device_bytes": 150754820096,
+      "budget_allocatable_bytes": 144754820096,
+      "budget_outstanding_bytes": 5680522464,
+      "budget_headroom_bytes": 139074297632,
+      "budget_utilisation": 0.03924237175820972,
+      "kv_pool_ceiling_bytes": 90000000000,
+      "kv_pool_outstanding_bytes": 0,
+      "kv_pool_utilisation": 0.0,
+      "queues": {
+        "depths": {
+          "interactive": 0,
+          "bulk": 0,
+          "maintenance": 0
+        },
+        "total_depth": 0,
+        "workload_classes": [
+          "interactive",
+          "bulk",
+          "maintenance"
+        ]
+      },
+      "admission_possible": true,
+      "engine_state": "device_ready",
+      "ready": true
+    },
+    "rss_total_bytes": 4488728576,
+    "unit": "bytes"
+  },
+  {
+    "timestamp": "2026-08-11T18:31:27.259854+00:00",
+    "host": {
+      "provenance": "PSUTIL",
+      "total": 16483872768,
+      "available": 2210381824,
+      "used": 14273490944,
+      "MemFree": null,
+      "Cached": null,
+      "SwapTotal": 20840697856,
+      "SwapFree": 17996009472,
+      "unit": "bytes",
+      "percent": 86.6
+    },
+    "ledger": {
+      "spark_managed_capacity_bytes": 144000000000,
+      "headroom_bytes": 139074297632,
+      "kv_capacity_bytes": 90000000000,
+      "kv_reserved_bytes": 0,
+      "kv_available_bytes": 90000000000,
+      "weights_committed_bytes": 5680522464,
+      "physical_hbm_bytes": null,
+      "physical_hbm_provenance": "UNAVAILABLE",
+      "budget_total_device_bytes": 150754820096,
+      "budget_allocatable_bytes": 144754820096,
+      "budget_outstanding_bytes": 5680522464,
+      "budget_headroom_bytes": 139074297632,
+      "budget_utilisation": 0.03924237175820972,
+      "kv_pool_ceiling_bytes": 90000000000,
+      "kv_pool_outstanding_bytes": 0,
+      "kv_pool_utilisation": 0.0,
+      "queues": {
+        "depths": {
+          "interactive": 0,
+          "bulk": 0,
+          "maintenance": 0
+        },
+        "total_depth": 0,
+        "workload_classes": [
+          "interactive",
+          "bulk",
+          "maintenance"
+        ]
+      },
+      "admission_possible": true,
+      "engine_state": "device_ready",
+      "ready": true
+    },
+    "rss_total_bytes": 4488286208,
+    "unit": "bytes"
+  },
+  {
+    "timestamp": "2026-08-11T18:31:32.499332+00:00",
+    "host": {
+      "provenance": "PSUTIL",
+      "total": 16483872768,
+      "available": 2260942848,
+      "used": 14222929920,
+      "MemFree": null,
+      "Cached": null,
+      "SwapTotal": 20840697856,
+      "SwapFree": 17996009472,
+      "unit": "bytes",
+      "percent": 86.3
+    },
+    "ledger": {
+      "spark_managed_capacity_bytes": 144000000000,
+      "headroom_bytes": 139074297632,
+      "kv_capacity_bytes": 90000000000,
+      "kv_reserved_bytes": 0,
+      "kv_available_bytes": 90000000000,
+      "weights_committed_bytes": 5680522464,
+      "physical_hbm_bytes": null,
+      "physical_hbm_provenance": "UNAVAILABLE",
+      "budget_total_device_bytes": 150754820096,
+      "budget_allocatable_bytes": 144754820096,
+      "budget_outstanding_bytes": 5680522464,
+      "budget_headroom_bytes": 139074297632,
+      "budget_utilisation": 0.03924237175820972,
+      "kv_pool_ceiling_bytes": 90000000000,
+      "kv_pool_outstanding_bytes": 0,
+      "kv_pool_utilisation": 0.0,
+      "queues": {
+        "depths": {
+          "interactive": 0,
+          "bulk": 0,
+          "maintenance": 0
+        },
+        "total_depth": 0,
+        "workload_classes": [
+          "interactive",
+          "bulk",
+          "maintenance"
+        ]
+      },
+      "admission_possible": true,
+      "engine_state": "device_ready",
+      "ready": true
+    },
+    "rss_total_bytes": 4488187904,
+    "unit": "bytes"
+  },
+  {
+    "timestamp": "2026-08-11T18:31:32.829211+00:00",
+    "host": {
+      "provenance": "PSUTIL",
+      "total": 16483872768,
+      "available": 2239094784,
+      "used": 14244777984,
+      "MemFree": null,
+      "Cached": null,
+      "SwapTotal": 20840697856,
+      "SwapFree": 17996009472,
+      "unit": "bytes",
+      "percent": 86.4
+    },
+    "ledger": {
+      "spark_managed_capacity_bytes": 144000000000,
+      "headroom_bytes": 139074297632,
+      "kv_capacity_bytes": 90000000000,
+      "kv_reserved_bytes": 0,
+      "kv_available_bytes": 90000000000,
+      "weights_committed_bytes": 5680522464,
+      "physical_hbm_bytes": null,
+      "physical_hbm_provenance": "UNAVAILABLE",
+      "budget_total_device_bytes": 150754820096,
+      "budget_allocatable_bytes": 144754820096,
+      "budget_outstanding_bytes": 5680522464,
+      "budget_headroom_bytes": 139074297632,
+      "budget_utilisation": 0.03924237175820972,
+      "kv_pool_ceiling_bytes": 90000000000,
+      "kv_pool_outstanding_bytes": 0,
+      "kv_pool_utilisation": 0.0,
+      "queues": {
+        "depths": {
+          "interactive": 0,
+          "bulk": 0,
+          "maintenance": 0
+        },
+        "total_depth": 0,
+        "workload_classes": [
+          "interactive",
+          "bulk",
+          "maintenance"
+        ]
+      },
+      "admission_possible": true,
+      "engine_state": "device_ready",
+      "ready": true
+    },
+    "rss_total_bytes": 4488196096,
+    "unit": "bytes"
+  },
+  {
+    "timestamp": "2026-08-11T18:31:40.341411+00:00",
+    "host": {
+      "provenance": "PSUTIL",
+      "total": 16483872768,
+      "available": 2296942592,
+      "used": 14186930176,
+      "MemFree": null,
+      "Cached": null,
+      "SwapTotal": 20840697856,
+      "SwapFree": 17998483457,
+      "unit": "bytes",
+      "percent": 86.1
+    },
+    "ledger": {
+      "spark_managed_capacity_bytes": 144000000000,
+      "headroom_bytes": 139074297632,
+      "kv_capacity_bytes": 90000000000,
+      "kv_reserved_bytes": 0,
+      "kv_available_bytes": 90000000000,
+      "weights_committed_bytes": 5680522464,
+      "physical_hbm_bytes": null,
+      "physical_hbm_provenance": "UNAVAILABLE",
+      "budget_total_device_bytes": 150754820096,
+      "budget_allocatable_bytes": 144754820096,
+      "budget_outstanding_bytes": 5680522464,
+      "budget_headroom_bytes": 139074297632,
+      "budget_utilisation": 0.03924237175820972,
+      "kv_pool_ceiling_bytes": 90000000000,
+      "kv_pool_outstanding_bytes": 0,
+      "kv_pool_utilisation": 0.0,
+      "queues": {
+        "depths": {
+          "interactive": 0,
+          "bulk": 0,
+          "maintenance": 0
+        },
+        "total_depth": 0,
+        "workload_classes": [
+          "interactive",
+          "bulk",
+          "maintenance"
+        ]
+      },
+      "admission_possible": true,
+      "engine_state": "device_ready",
+      "ready": true
+    },
+    "rss_total_bytes": 4488880128,
+    "unit": "bytes"
+  },
+  {
+    "timestamp": "2026-08-11T18:31:40.695960+00:00",
+    "host": {
+      "provenance": "PSUTIL",
+      "total": 16483872768,
+      "available": 2268135424,
+      "used": 14215737344,
+      "MemFree": null,
+      "Cached": null,
+      "SwapTotal": 20840697856,
+      "SwapFree": 17998483457,
+      "unit": "bytes",
+      "percent": 86.2
+    },
+    "ledger": {
+      "spark_managed_capacity_bytes": 144000000000,
+      "headroom_bytes": 139074297632,
+      "kv_capacity_bytes": 90000000000,
+      "kv_reserved_bytes": 0,
+      "kv_available_bytes": 90000000000,
+      "weights_committed_bytes": 5680522464,
+      "physical_hbm_bytes": null,
+      "physical_hbm_provenance": "UNAVAILABLE",
+      "budget_total_device_bytes": 150754820096,
+      "budget_allocatable_bytes": 144754820096,
+      "budget_outstanding_bytes": 5680522464,
+      "budget_headroom_bytes": 139074297632,
+      "budget_utilisation": 0.03924237175820972,
+      "kv_pool_ceiling_bytes": 90000000000,
+      "kv_pool_outstanding_bytes": 0,
+      "kv_pool_utilisation": 0.0,
+      "queues": {
+        "depths": {
+          "interactive": 0,
+          "bulk": 0,
+          "maintenance": 0
+        },
+        "total_depth": 0,
+        "workload_classes": [
+          "interactive",
+          "bulk",
+          "maintenance"
+        ]
+      },
+      "admission_possible": true,
+      "engine_state": "device_ready",
+      "ready": true
+    },
+    "rss_total_bytes": 4490129408,
+    "unit": "bytes"
+  },
+  {
+    "timestamp": "2026-08-11T18:31:47.279575+00:00",
+    "host": {
+      "provenance": "PSUTIL",
+      "total": 16483872768,
+      "available": 2020683776,
+      "used": 14463188992,
+      "MemFree": null,
+      "Cached": null,
+      "SwapTotal": 20840697856,
+      "SwapFree": 18162278400,
+      "unit": "bytes",
+      "percent": 87.7
+    },
+    "ledger": {
+      "spark_managed_capacity_bytes": 144000000000,
+      "headroom_bytes": 139074297632,
+      "kv_capacity_bytes": 90000000000,
+      "kv_reserved_bytes": 0,
+      "kv_available_bytes": 90000000000,
+      "weights_committed_bytes": 5680522464,
+      "physical_hbm_bytes": null,
+      "physical_hbm_provenance": "UNAVAILABLE",
+      "budget_total_device_bytes": 150754820096,
+      "budget_allocatable_bytes": 144754820096,
+      "budget_outstanding_bytes": 5680522464,
+      "budget_headroom_bytes": 139074297632,
+      "budget_utilisation": 0.03924237175820972,
+      "kv_pool_ceiling_bytes": 90000000000,
+      "kv_pool_outstanding_bytes": 0,
+      "kv_pool_utilisation": 0.0,
+      "queues": {
+        "depths": {
+          "interactive": 0,
+          "bulk": 0,
+          "maintenance": 0
+        },
+        "total_depth": 0,
+        "workload_classes": [
+          "interactive",
+          "bulk",
+          "maintenance"
+        ]
+      },
+      "admission_possible": true,
+      "engine_state": "device_ready",
+      "ready": true
+    },
+    "rss_total_bytes": 4487647232,
+    "unit": "bytes"
+  },
+  {
+    "timestamp": "2026-08-11T18:31:47.872066+00:00",
+    "host": {
+      "provenance": "PSUTIL",
+      "total": 16483872768,
+      "available": 1952251904,
+      "used": 14531620864,
+      "MemFree": null,
+      "Cached": null,
+      "SwapTotal": 20840697856,
+      "SwapFree": 18162278400,
+      "unit": "bytes",
+      "percent": 88.2
+    },
+    "ledger": {
+      "spark_managed_capacity_bytes": 144000000000,
+      "headroom_bytes": 139074297632,
+      "kv_capacity_bytes": 90000000000,
+      "kv_reserved_bytes": 0,
+      "kv_available_bytes": 90000000000,
+      "weights_committed_bytes": 5680522464,
+      "physical_hbm_bytes": null,
+      "physical_hbm_provenance": "UNAVAILABLE",
+      "budget_total_device_bytes": 150754820096,
+      "budget_allocatable_bytes": 144754820096,
+      "budget_outstanding_bytes": 5680522464,
+      "budget_headroom_bytes": 139074297632,
+      "budget_utilisation": 0.03924237175820972,
+      "kv_pool_ceiling_bytes": 90000000000,
+      "kv_pool_outstanding_bytes": 0,
+      "kv_pool_utilisation": 0.0,
+      "queues": {
+        "depths": {
+          "interactive": 0,
+          "bulk": 0,
+          "maintenance": 0
+        },
+        "total_depth": 0,
+        "workload_classes": [
+          "interactive",
+          "bulk",
+          "maintenance"
+        ]
+      },
+      "admission_possible": true,
+      "engine_state": "device_ready",
+      "ready": true
+    },
+    "rss_total_bytes": 4487589888,
+    "unit": "bytes"
+  },
+  {
+    "timestamp": "2026-08-11T18:31:54.768253+00:00",
+    "host": {
+      "provenance": "PSUTIL",
+      "total": 16483872768,
+      "available": 2063433728,
+      "used": 14420439040,
+      "MemFree": null,
+      "Cached": null,
+      "SwapTotal": 20840697856,
+      "SwapFree": 18162278400,
+      "unit": "bytes",
+      "percent": 87.5
+    },
+    "ledger": {
+      "spark_managed_capacity_bytes": 144000000000,
+      "headroom_bytes": 139074297632,
+      "kv_capacity_bytes": 90000000000,
+      "kv_reserved_bytes": 0,
+      "kv_available_bytes": 90000000000,
+      "weights_committed_bytes": 5680522464,
+      "physical_hbm_bytes": null,
+      "physical_hbm_provenance": "UNAVAILABLE",
+      "budget_total_device_bytes": 150754820096,
+      "budget_allocatable_bytes": 144754820096,
+      "budget_outstanding_bytes": 5680522464,
+      "budget_headroom_bytes": 139074297632,
+      "budget_utilisation": 0.03924237175820972,
+      "kv_pool_ceiling_bytes": 90000000000,
+      "kv_pool_outstanding_bytes": 0,
+      "kv_pool_utilisation": 0.0,
+      "queues": {
+        "depths": {
+          "interactive": 0,
+          "bulk": 0,
+          "maintenance": 0
+        },
+        "total_depth": 0,
+        "workload_classes": [
+          "interactive",
+          "bulk",
+          "maintenance"
+        ]
+      },
+      "admission_possible": true,
+      "engine_state": "device_ready",
+      "ready": true
+    },
+    "rss_total_bytes": 4483551232,
+    "unit": "bytes"
+  },
+  {
+    "timestamp": "2026-08-11T18:31:55.280076+00:00",
+    "host": {
+      "provenance": "PSUTIL",
+      "total": 16483872768,
+      "available": 2176929792,
+      "used": 14306942976,
+      "MemFree": null,
+      "Cached": null,
+      "SwapTotal": 20840697856,
+      "SwapFree": 18162278400,
+      "unit": "bytes",
+      "percent": 86.8
+    },
+    "ledger": {
+      "spark_managed_capacity_bytes": 144000000000,
+      "headroom_bytes": 139074297632,
+      "kv_capacity_bytes": 90000000000,
+      "kv_reserved_bytes": 0,
+      "kv_available_bytes": 90000000000,
+      "weights_committed_bytes": 5680522464,
+      "physical_hbm_bytes": null,
+      "physical_hbm_provenance": "UNAVAILABLE",
+      "budget_total_device_bytes": 150754820096,
+      "budget_allocatable_bytes": 144754820096,
+      "budget_outstanding_bytes": 5680522464,
+      "budget_headroom_bytes": 139074297632,
+      "budget_utilisation": 0.03924237175820972,
+      "kv_pool_ceiling_bytes": 90000000000,
+      "kv_pool_outstanding_bytes": 0,
+      "kv_pool_utilisation": 0.0,
+      "queues": {
+        "depths": {
+          "interactive": 0,
+          "bulk": 0,
+          "maintenance": 0
+        },
+        "total_depth": 0,
+        "workload_classes": [
+          "interactive",
+          "bulk",
+          "maintenance"
+        ]
+      },
+      "admission_possible": true,
+      "engine_state": "device_ready",
+      "ready": true
+    },
+    "rss_total_bytes": 4483837952,
+    "unit": "bytes"
+  },
+  {
+    "timestamp": "2026-08-11T18:32:00.014004+00:00",
+    "host": {
+      "provenance": "PSUTIL",
+      "total": 16483872768,
+      "available": 2090844160,
+      "used": 14393028608,
+      "MemFree": null,
+      "Cached": null,
+      "SwapTotal": 20840697856,
+      "SwapFree": 18162278400,
+      "unit": "bytes",
+      "percent": 87.3
+    },
+    "ledger": {
+      "spark_managed_capacity_bytes": 144000000000,
+      "headroom_bytes": 139074297632,
+      "kv_capacity_bytes": 90000000000,
+      "kv_reserved_bytes": 0,
+      "kv_available_bytes": 90000000000,
+      "weights_committed_bytes": 5680522464,
+      "physical_hbm_bytes": null,
+      "physical_hbm_provenance": "UNAVAILABLE",
+      "budget_total_device_bytes": 150754820096,
+      "budget_allocatable_bytes": 144754820096,
+      "budget_outstanding_bytes": 5680522464,
+      "budget_headroom_bytes": 139074297632,
+      "budget_utilisation": 0.03924237175820972,
+      "kv_pool_ceiling_bytes": 90000000000,
+      "kv_pool_outstanding_bytes": 0,
+      "kv_pool_utilisation": 0.0,
+      "queues": {
+        "depths": {
+          "interactive": 0,
+          "bulk": 0,
+          "maintenance": 0
+        },
+        "total_depth": 0,
+        "workload_classes": [
+          "interactive",
+          "bulk",
+          "maintenance"
+        ]
+      },
+      "admission_possible": true,
+      "engine_state": "device_ready",
+      "ready": true
+    },
+    "rss_total_bytes": 4486062080,
+    "unit": "bytes"
+  },
+  {
+    "timestamp": "2026-08-11T18:32:00.601083+00:00",
+    "host": {
+      "provenance": "PSUTIL",
+      "total": 16483872768,
+      "available": 2083270656,
+      "used": 14400602112,
+      "MemFree": null,
+      "Cached": null,
+      "SwapTotal": 20840697856,
+      "SwapFree": 18162278400,
+      "unit": "bytes",
+      "percent": 87.4
+    },
+    "ledger": {
+      "spark_managed_capacity_bytes": 144000000000,
+      "headroom_bytes": 139074297632,
+      "kv_capacity_bytes": 90000000000,
+      "kv_reserved_bytes": 0,
+      "kv_available_bytes": 90000000000,
+      "weights_committed_bytes": 5680522464,
+      "physical_hbm_bytes": null,
+      "physical_hbm_provenance": "UNAVAILABLE",
+      "budget_total_device_bytes": 150754820096,
+      "budget_allocatable_bytes": 144754820096,
+      "budget_outstanding_bytes": 5680522464,
+      "budget_headroom_bytes": 139074297632,
+      "budget_utilisation": 0.03924237175820972,
+      "kv_pool_ceiling_bytes": 90000000000,
+      "kv_pool_outstanding_bytes": 0,
+      "kv_pool_utilisation": 0.0,
+      "queues": {
+        "depths": {
+          "interactive": 0,
+          "bulk": 0,
+          "maintenance": 0
+        },
+        "total_depth": 0,
+        "workload_classes": [
+          "interactive",
+          "bulk",
+          "maintenance"
+        ]
+      },
+      "admission_possible": true,
+      "engine_state": "device_ready",
+      "ready": true
+    },
+    "rss_total_bytes": 4486664192,
+    "unit": "bytes"
+  },
+  {
+    "timestamp": "2026-08-11T18:32:04.914356+00:00",
+    "host": {
+      "provenance": "PSUTIL",
+      "total": 16483872768,
+      "available": 2125287424,
+      "used": 14358585344,
+      "MemFree": null,
+      "Cached": null,
+      "SwapTotal": 20840697856,
+      "SwapFree": 18162278400,
+      "unit": "bytes",
+      "percent": 87.1
+    },
+    "ledger": {
+      "spark_managed_capacity_bytes": 144000000000,
+      "headroom_bytes": 139074297632,
+      "kv_capacity_bytes": 90000000000,
+      "kv_reserved_bytes": 0,
+      "kv_available_bytes": 90000000000,
+      "weights_committed_bytes": 5680522464,
+      "physical_hbm_bytes": null,
+      "physical_hbm_provenance": "UNAVAILABLE",
+      "budget_total_device_bytes": 150754820096,
+      "budget_allocatable_bytes": 144754820096,
+      "budget_outstanding_bytes": 5680522464,
+      "budget_headroom_bytes": 139074297632,
+      "budget_utilisation": 0.03924237175820972,
+      "kv_pool_ceiling_bytes": 90000000000,
+      "kv_pool_outstanding_bytes": 0,
+      "kv_pool_utilisation": 0.0,
+      "queues": {
+        "depths": {
+          "interactive": 0,
+          "bulk": 0,
+          "maintenance": 0
+        },
+        "total_depth": 0,
+        "workload_classes": [
+          "interactive",
+          "bulk",
+          "maintenance"
+        ]
+      },
+      "admission_possible": true,
+      "engine_state": "device_ready",
+      "ready": true
+    },
+    "rss_total_bytes": 4487999488,
+    "unit": "bytes"
+  },
+  {
+    "timestamp": "2026-08-11T18:32:05.640188+00:00",
+    "host": {
+      "provenance": "PSUTIL",
+      "total": 16483872768,
+      "available": 2139455488,
+      "used": 14344417280,
+      "MemFree": null,
+      "Cached": null,
+      "SwapTotal": 20840697856,
+      "SwapFree": 18162278400,
+      "unit": "bytes",
+      "percent": 87.0
+    },
+    "ledger": {
+      "spark_managed_capacity_bytes": 144000000000,
+      "headroom_bytes": 139074297632,
+      "kv_capacity_bytes": 90000000000,
+      "kv_reserved_bytes": 0,
+      "kv_available_bytes": 90000000000,
+      "weights_committed_bytes": 5680522464,
+      "physical_hbm_bytes": null,
+      "physical_hbm_provenance": "UNAVAILABLE",
+      "budget_total_device_bytes": 150754820096,
+      "budget_allocatable_bytes": 144754820096,
+      "budget_outstanding_bytes": 5680522464,
+      "budget_headroom_bytes": 139074297632,
+      "budget_utilisation": 0.03924237175820972,
+      "kv_pool_ceiling_bytes": 90000000000,
+      "kv_pool_outstanding_bytes": 0,
+      "kv_pool_utilisation": 0.0,
+      "queues": {
+        "depths": {
+          "interactive": 0,
+          "bulk": 0,
+          "maintenance": 0
+        },
+        "total_depth": 0,
+        "workload_classes": [
+          "interactive",
+          "bulk",
+          "maintenance"
+        ]
+      },
+      "admission_possible": true,
+      "engine_state": "device_ready",
+      "ready": true
+    },
+    "rss_total_bytes": 4488290304,
+    "unit": "bytes"
+  },
+  {
+    "timestamp": "2026-08-11T18:32:09.711745+00:00",
+    "host": {
+      "provenance": "PSUTIL",
+      "total": 16483872768,
+      "available": 2118279168,
+      "used": 14365593600,
+      "MemFree": null,
+      "Cached": null,
+      "SwapTotal": 20840697856,
+      "SwapFree": 18162278400,
+      "unit": "bytes",
+      "percent": 87.1
+    },
+    "ledger": {
+      "spark_managed_capacity_bytes": 144000000000,
+      "headroom_bytes": 139074297632,
+      "kv_capacity_bytes": 90000000000,
+      "kv_reserved_bytes": 0,
+      "kv_available_bytes": 90000000000,
+      "weights_committed_bytes": 5680522464,
+      "physical_hbm_bytes": null,
+      "physical_hbm_provenance": "UNAVAILABLE",
+      "budget_total_device_bytes": 150754820096,
+      "budget_allocatable_bytes": 144754820096,
+      "budget_outstanding_bytes": 5680522464,
+      "budget_headroom_bytes": 139074297632,
+      "budget_utilisation": 0.03924237175820972,
+      "kv_pool_ceiling_bytes": 90000000000,
+      "kv_pool_outstanding_bytes": 0,
+      "kv_pool_utilisation": 0.0,
+      "queues": {
+        "depths": {
+          "interactive": 0,
+          "bulk": 0,
+          "maintenance": 0
+        },
+        "total_depth": 0,
+        "workload_classes": [
+          "interactive",
+          "bulk",
+          "maintenance"
+        ]
+      },
+      "admission_possible": true,
+      "engine_state": "device_ready",
+      "ready": true
+    },
+    "rss_total_bytes": 4485943296,
+    "unit": "bytes"
+  },
+  {
+    "timestamp": "2026-08-11T18:32:10.391691+00:00",
+    "host": {
+      "provenance": "PSUTIL",
+      "total": 16483872768,
+      "available": 2150817792,
+      "used": 14333054976,
+      "MemFree": null,
+      "Cached": null,
+      "SwapTotal": 20840697856,
+      "SwapFree": 18162278400,
+      "unit": "bytes",
+      "percent": 87.0
+    },
+    "ledger": {
+      "spark_managed_capacity_bytes": 144000000000,
+      "headroom_bytes": 139074297632,
+      "kv_capacity_bytes": 90000000000,
+      "kv_reserved_bytes": 0,
+      "kv_available_bytes": 90000000000,
+      "weights_committed_bytes": 5680522464,
+      "physical_hbm_bytes": null,
+      "physical_hbm_provenance": "UNAVAILABLE",
+      "budget_total_device_bytes": 150754820096,
+      "budget_allocatable_bytes": 144754820096,
+      "budget_outstanding_bytes": 5680522464,
+      "budget_headroom_bytes": 139074297632,
+      "budget_utilisation": 0.03924237175820972,
+      "kv_pool_ceiling_bytes": 90000000000,
+      "kv_pool_outstanding_bytes": 0,
+      "kv_pool_utilisation": 0.0,
+      "queues": {
+        "depths": {
+          "interactive": 0,
+          "bulk": 0,
+          "maintenance": 0
+        },
+        "total_depth": 0,
+        "workload_classes": [
+          "interactive",
+          "bulk",
+          "maintenance"
+        ]
+      },
+      "admission_possible": true,
+      "engine_state": "device_ready",
+      "ready": true
+    },
+    "rss_total_bytes": 4485615616,
+    "unit": "bytes"
+  },
+  {
+    "timestamp": "2026-08-11T18:32:14.457784+00:00",
+    "host": {
+      "provenance": "PSUTIL",
+      "total": 16483872768,
+      "available": 2141466624,
+      "used": 14342406144,
+      "MemFree": null,
+      "Cached": null,
+      "SwapTotal": 20840697856,
+      "SwapFree": 18162278400,
+      "unit": "bytes",
+      "percent": 87.0
+    },
+    "ledger": {
+      "spark_managed_capacity_bytes": 144000000000,
+      "headroom_bytes": 139074297632,
+      "kv_capacity_bytes": 90000000000,
+      "kv_reserved_bytes": 0,
+      "kv_available_bytes": 90000000000,
+      "weights_committed_bytes": 5680522464,
+      "physical_hbm_bytes": null,
+      "physical_hbm_provenance": "UNAVAILABLE",
+      "budget_total_device_bytes": 150754820096,
+      "budget_allocatable_bytes": 144754820096,
+      "budget_outstanding_bytes": 5680522464,
+      "budget_headroom_bytes": 139074297632,
+      "budget_utilisation": 0.03924237175820972,
+      "kv_pool_ceiling_bytes": 90000000000,
+      "kv_pool_outstanding_bytes": 0,
+      "kv_pool_utilisation": 0.0,
+      "queues": {
+        "depths": {
+          "interactive": 0,
+          "bulk": 0,
+          "maintenance": 0
+        },
+        "total_depth": 0,
+        "workload_classes": [
+          "interactive",
+          "bulk",
+          "maintenance"
+        ]
+      },
+      "admission_possible": true,
+      "engine_state": "device_ready",
+      "ready": true
+    },
+    "rss_total_bytes": 4486258688,
+    "unit": "bytes"
+  },
+  {
+    "timestamp": "2026-08-11T18:32:15.175849+00:00",
+    "host": {
+      "provenance": "PSUTIL",
+      "total": 16483872768,
+      "available": 2157768704,
+      "used": 14326104064,
+      "MemFree": null,
+      "Cached": null,
+      "SwapTotal": 20840697856,
+      "SwapFree": 18162278400,
+      "unit": "bytes",
+      "percent": 86.9
+    },
+    "ledger": {
+      "spark_managed_capacity_bytes": 144000000000,
+      "headroom_bytes": 139074297632,
+      "kv_capacity_bytes": 90000000000,
+      "kv_reserved_bytes": 0,
+      "kv_available_bytes": 90000000000,
+      "weights_committed_bytes": 5680522464,
+      "physical_hbm_bytes": null,
+      "physical_hbm_provenance": "UNAVAILABLE",
+      "budget_total_device_bytes": 150754820096,
+      "budget_allocatable_bytes": 144754820096,
+      "budget_outstanding_bytes": 5680522464,
+      "budget_headroom_bytes": 139074297632,
+      "budget_utilisation": 0.03924237175820972,
+      "kv_pool_ceiling_bytes": 90000000000,
+      "kv_pool_outstanding_bytes": 0,
+      "kv_pool_utilisation": 0.0,
+      "queues": {
+        "depths": {
+          "interactive": 0,
+          "bulk": 0,
+          "maintenance": 0
+        },
+        "total_depth": 0,
+        "workload_classes": [
+          "interactive",
+          "bulk",
+          "maintenance"
+        ]
+      },
+      "admission_possible": true,
+      "engine_state": "device_ready",
+      "ready": true
+    },
+    "rss_total_bytes": 4486496256,
+    "unit": "bytes"
+  },
+  {
+    "timestamp": "2026-08-11T18:32:19.480373+00:00",
+    "host": {
+      "provenance": "PSUTIL",
+      "total": 16483872768,
+      "available": 2142633984,
+      "used": 14341238784,
+      "MemFree": null,
+      "Cached": null,
+      "SwapTotal": 20840697856,
+      "SwapFree": 18162278400,
+      "unit": "bytes",
+      "percent": 87.0
+    },
+    "ledger": {
+      "spark_managed_capacity_bytes": 144000000000,
+      "headroom_bytes": 139074297632,
+      "kv_capacity_bytes": 90000000000,
+      "kv_reserved_bytes": 0,
+      "kv_available_bytes": 90000000000,
+      "weights_committed_bytes": 5680522464,
+      "physical_hbm_bytes": null,
+      "physical_hbm_provenance": "UNAVAILABLE",
+      "budget_total_device_bytes": 150754820096,
+      "budget_allocatable_bytes": 144754820096,
+      "budget_outstanding_bytes": 5680522464,
+      "budget_headroom_bytes": 139074297632,
+      "budget_utilisation": 0.03924237175820972,
+      "kv_pool_ceiling_bytes": 90000000000,
+      "kv_pool_outstanding_bytes": 0,
+      "kv_pool_utilisation": 0.0,
+      "queues": {
+        "depths": {
+          "interactive": 0,
+          "bulk": 0,
+          "maintenance": 0
+        },
+        "total_depth": 0,
+        "workload_classes": [
+          "interactive",
+          "bulk",
+          "maintenance"
+        ]
+      },
+      "admission_possible": true,
+      "engine_state": "device_ready",
+      "ready": true
+    },
+    "rss_total_bytes": 4486746112,
+    "unit": "bytes"
+  },
+  {
+    "timestamp": "2026-08-11T18:32:20.779380+00:00",
+    "host": {
+      "provenance": "PSUTIL",
+      "total": 16483872768,
+      "available": 2140295168,
+      "used": 14343577600,
+      "MemFree": null,
+      "Cached": null,
+      "SwapTotal": 20840697856,
+      "SwapFree": 18162278400,
+      "unit": "bytes",
+      "percent": 87.0
+    },
+    "ledger": {
+      "spark_managed_capacity_bytes": 144000000000,
+      "headroom_bytes": 139074297632,
+      "kv_capacity_bytes": 90000000000,
+      "kv_reserved_bytes": 0,
+      "kv_available_bytes": 90000000000,
+      "weights_committed_bytes": 5680522464,
+      "physical_hbm_bytes": null,
+      "physical_hbm_provenance": "UNAVAILABLE",
+      "budget_total_device_bytes": 150754820096,
+      "budget_allocatable_bytes": 144754820096,
+      "budget_outstanding_bytes": 5680522464,
+      "budget_headroom_bytes": 139074297632,
+      "budget_utilisation": 0.03924237175820972,
+      "kv_pool_ceiling_bytes": 90000000000,
+      "kv_pool_outstanding_bytes": 0,
+      "kv_pool_utilisation": 0.0,
+      "queues": {
+        "depths": {
+          "interactive": 0,
+          "bulk": 0,
+          "maintenance": 0
+        },
+        "total_depth": 0,
+        "workload_classes": [
+          "interactive",
+          "bulk",
+          "maintenance"
+        ]
+      },
+      "admission_possible": true,
+      "engine_state": "device_ready",
+      "ready": true
+    },
+    "rss_total_bytes": 4486676480,
+    "unit": "bytes"
+  },
+  {
+    "timestamp": "2026-08-11T18:32:25.889895+00:00",
+    "host": {
+      "provenance": "PSUTIL",
+      "total": 16483872768,
+      "available": 2165985280,
+      "used": 14317887488,
+      "MemFree": null,
+      "Cached": null,
+      "SwapTotal": 20840697856,
+      "SwapFree": 18162278400,
+      "unit": "bytes",
+      "percent": 86.9
+    },
+    "ledger": {
+      "spark_managed_capacity_bytes": 144000000000,
+      "headroom_bytes": 139074297632,
+      "kv_capacity_bytes": 90000000000,
+      "kv_reserved_bytes": 0,
+      "kv_available_bytes": 90000000000,
+      "weights_committed_bytes": 5680522464,
+      "physical_hbm_bytes": null,
+      "physical_hbm_provenance": "UNAVAILABLE",
+      "budget_total_device_bytes": 150754820096,
+      "budget_allocatable_bytes": 144754820096,
+      "budget_outstanding_bytes": 5680522464,
+      "budget_headroom_bytes": 139074297632,
+      "budget_utilisation": 0.03924237175820972,
+      "kv_pool_ceiling_bytes": 90000000000,
+      "kv_pool_outstanding_bytes": 0,
+      "kv_pool_utilisation": 0.0,
+      "queues": {
+        "depths": {
+          "interactive": 0,
+          "bulk": 0,
+          "maintenance": 0
+        },
+        "total_depth": 0,
+        "workload_classes": [
+          "interactive",
+          "bulk",
+          "maintenance"
+        ]
+      },
+      "admission_possible": true,
+      "engine_state": "device_ready",
+      "ready": true
+    },
+    "rss_total_bytes": 4485701632,
+    "unit": "bytes"
+  },
+  {
+    "timestamp": "2026-08-11T18:32:27.776841+00:00",
+    "host": {
+      "provenance": "PSUTIL",
+      "total": 16483872768,
+      "available": 2176114688,
+      "used": 14307758080,
+      "MemFree": null,
+      "Cached": null,
+      "SwapTotal": 20840697856,
+      "SwapFree": 18162278400,
+      "unit": "bytes",
+      "percent": 86.8
+    },
+    "ledger": {
+      "spark_managed_capacity_bytes": 144000000000,
+      "headroom_bytes": 139074297632,
+      "kv_capacity_bytes": 90000000000,
+      "kv_reserved_bytes": 0,
+      "kv_available_bytes": 90000000000,
+      "weights_committed_bytes": 5680522464,
+      "physical_hbm_bytes": null,
+      "physical_hbm_provenance": "UNAVAILABLE",
+      "budget_total_device_bytes": 150754820096,
+      "budget_allocatable_bytes": 144754820096,
+      "budget_outstanding_bytes": 5680522464,
+      "budget_headroom_bytes": 139074297632,
+      "budget_utilisation": 0.03924237175820972,
+      "kv_pool_ceiling_bytes": 90000000000,
+      "kv_pool_outstanding_bytes": 0,
+      "kv_pool_utilisation": 0.0,
+      "queues": {
+        "depths": {
+          "interactive": 0,
+          "bulk": 0,
+          "maintenance": 0
+        },
+        "total_depth": 0,
+        "workload_classes": [
+          "interactive",
+          "bulk",
+          "maintenance"
+        ]
+      },
+      "admission_possible": true,
+      "engine_state": "device_ready",
+      "ready": true
+    },
+    "rss_total_bytes": 4485275648,
+    "unit": "bytes"
+  },
+  {
+    "timestamp": "2026-08-11T18:32:32.830370+00:00",
+    "host": {
+      "provenance": "PSUTIL",
+      "total": 16483872768,
+      "available": 2156748800,
+      "used": 14327123968,
+      "MemFree": null,
+      "Cached": null,
+      "SwapTotal": 20840697856,
+      "SwapFree": 18162278400,
+      "unit": "bytes",
+      "percent": 86.9
+    },
+    "ledger": {
+      "spark_managed_capacity_bytes": 144000000000,
+      "headroom_bytes": 144754820096,
+      "kv_capacity_bytes": 90000000000,
+      "kv_reserved_bytes": 0,
+      "kv_available_bytes": 90000000000,
+      "weights_committed_bytes": 0,
+      "physical_hbm_bytes": null,
+      "physical_hbm_provenance": "UNAVAILABLE",
+      "budget_total_device_bytes": 150754820096,
+      "budget_allocatable_bytes": 144754820096,
+      "budget_outstanding_bytes": 0,
+      "budget_headroom_bytes": 144754820096,
+      "budget_utilisation": 0.0,
+      "kv_pool_ceiling_bytes": 90000000000,
+      "kv_pool_outstanding_bytes": 0,
+      "kv_pool_utilisation": 0.0,
+      "queues": {
+        "depths": {
+          "interactive": 0,
+          "bulk": 0,
+          "maintenance": 0
+        },
+        "total_depth": 0,
+        "workload_classes": [
+          "interactive",
+          "bulk",
+          "maintenance"
+        ]
+      },
+      "admission_possible": true,
+      "engine_state": "device_ready",
+      "ready": true
+    },
+    "rss_total_bytes": 4485545984,
+    "unit": "bytes"
+  },
+  {
+    "timestamp": "2026-08-11T18:32:33.895044+00:00",
+    "host": {
+      "provenance": "PSUTIL",
+      "total": 16483872768,
+      "available": 2030800896,
+      "used": 14453071872,
+      "MemFree": null,
+      "Cached": null,
+      "SwapTotal": 20840697856,
+      "SwapFree": 18162278400,
+      "unit": "bytes",
+      "percent": 87.7
+    },
+    "ledger": {
+      "spark_managed_capacity_bytes": 144000000000,
+      "headroom_bytes": 144754820096,
+      "kv_capacity_bytes": 90000000000,
+      "kv_reserved_bytes": 0,
+      "kv_available_bytes": 90000000000,
+      "weights_committed_bytes": 0,
+      "physical_hbm_bytes": null,
+      "physical_hbm_provenance": "UNAVAILABLE",
+      "budget_total_device_bytes": 150754820096,
+      "budget_allocatable_bytes": 144754820096,
+      "budget_outstanding_bytes": 0,
+      "budget_headroom_bytes": 144754820096,
+      "budget_utilisation": 0.0,
+      "kv_pool_ceiling_bytes": 90000000000,
+      "kv_pool_outstanding_bytes": 0,
+      "kv_pool_utilisation": 0.0,
+      "queues": {
+        "depths": {
+          "interactive": 0,
+          "bulk": 0,
+          "maintenance": 0
+        },
+        "total_depth": 0,
+        "workload_classes": [
+          "interactive",
+          "bulk",
+          "maintenance"
+        ]
+      },
+      "admission_possible": true,
+      "engine_state": "device_ready",
+      "ready": true
+    },
+    "rss_total_bytes": 4485521408,
+    "unit": "bytes"
+  },
+  {
+    "timestamp": "2026-08-11T18:32:39.101743+00:00",
+    "host": {
+      "provenance": "PSUTIL",
+      "total": 16483872768,
+      "available": 2090840064,
+      "used": 14393032704,
+      "MemFree": null,
+      "Cached": null,
+      "SwapTotal": 20840697856,
+      "SwapFree": 18156048384,
+      "unit": "bytes",
+      "percent": 87.3
+    },
+    "ledger": {
+      "spark_managed_capacity_bytes": 144000000000,
+      "headroom_bytes": 144754820096,
+      "kv_capacity_bytes": 90000000000,
+      "kv_reserved_bytes": 0,
+      "kv_available_bytes": 90000000000,
+      "weights_committed_bytes": 0,
+      "physical_hbm_bytes": null,
+      "physical_hbm_provenance": "UNAVAILABLE",
+      "budget_total_device_bytes": 150754820096,
+      "budget_allocatable_bytes": 144754820096,
+      "budget_outstanding_bytes": 0,
+      "budget_headroom_bytes": 144754820096,
+      "budget_utilisation": 0.0,
+      "kv_pool_ceiling_bytes": 90000000000,
+      "kv_pool_outstanding_bytes": 0,
+      "kv_pool_utilisation": 0.0,
+      "queues": {
+        "depths": {
+          "interactive": 0,
+          "bulk": 0,
+          "maintenance": 0
+        },
+        "total_depth": 0,
+        "workload_classes": [
+          "interactive",
+          "bulk",
+          "maintenance"
+        ]
+      },
+      "admission_possible": true,
+      "engine_state": "device_ready",
+      "ready": true
+    },
+    "rss_total_bytes": 4485779456,
+    "unit": "bytes"
+  },
+  {
+    "timestamp": "2026-08-11T18:32:39.802275+00:00",
+    "host": {
+      "provenance": "PSUTIL",
+      "total": 16483872768,
+      "available": 2074656768,
+      "used": 14409216000,
+      "MemFree": null,
+      "Cached": null,
+      "SwapTotal": 20840697856,
+      "SwapFree": 18156048384,
+      "unit": "bytes",
+      "percent": 87.4
+    },
+    "ledger": {
+      "spark_managed_capacity_bytes": 144000000000,
+      "headroom_bytes": 144754820096,
+      "kv_capacity_bytes": 90000000000,
+      "kv_reserved_bytes": 0,
+      "kv_available_bytes": 90000000000,
+      "weights_committed_bytes": 0,
+      "physical_hbm_bytes": null,
+      "physical_hbm_provenance": "UNAVAILABLE",
+      "budget_total_device_bytes": 150754820096,
+      "budget_allocatable_bytes": 144754820096,
+      "budget_outstanding_bytes": 0,
+      "budget_headroom_bytes": 144754820096,
+      "budget_utilisation": 0.0,
+      "kv_pool_ceiling_bytes": 90000000000,
+      "kv_pool_outstanding_bytes": 0,
+      "kv_pool_utilisation": 0.0,
+      "queues": {
+        "depths": {
+          "interactive": 0,
+          "bulk": 0,
+          "maintenance": 0
+        },
+        "total_depth": 0,
+        "workload_classes": [
+          "interactive",
+          "bulk",
+          "maintenance"
+        ]
+      },
+      "admission_possible": true,
+      "engine_state": "device_ready",
+      "ready": true
+    },
+    "rss_total_bytes": 4486930432,
+    "unit": "bytes"
+  }
+]

@@ -11,7 +11,8 @@ const MAX_DICTATION_BYTES = 10 * 1024 * 1024;
 const ASR_TIMEOUT_MS = 120_000;
 
 function asrUrl(): string {
-    return (process.env.SHINRAI_ASR_URL || "http://asr:8211").replace(/\/+$/, "");
+    // Host-side default (:8211). Compose overrides to http://asr:8211 on shinrai-net.
+    return (process.env.SHINRAI_ASR_URL || "http://127.0.0.1:8211").replace(/\/+$/, "");
 }
 
 export function transcribeRouter(): Router {

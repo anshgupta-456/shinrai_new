@@ -8,7 +8,8 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-from collections.abc import AsyncIterator, Callable
+import inspect
+from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -51,6 +52,7 @@ from spark.interfaces.scheduler import Cost, DispatchBudget
 from spark.memory.budget import BudgetPolicy, InMemoryBudgetManager
 from spark.memory.kv_cost import TwoTermKVCostModel
 from spark.memory.remote import RemoteBudgetClient
+from spark.memory.snapshot import MemorySnapshot
 from spark.models.aliases import InMemoryAliasTable
 from spark.models.manager import ManagerPolicy, ModelManager, RunnerFactory
 from spark.models.registry import FilesystemPluginSource, PluginRegistry
@@ -60,6 +62,7 @@ from spark.models.sources import OciPluginSource
 from spark.observability.decisions import StructlogDecisionLog
 from spark.observability.logging import get_logger
 from spark.observability.metrics import NullMetricsSink, PrometheusMetricsSink
+from spark.observability.status_report import StatusSources, build_status_report
 from spark.plugins.adapters.null import NullProfile, NullRunnerFactory
 from spark.plugins.adapters.remote import RemoteRunnerFactory
 from spark.scheduler.admission import AdmissionController
@@ -144,12 +147,18 @@ class _EngineLifecycleAdapter:
         self._clock = clock
         self._spawn_timeout = spawn_timeout
         self._configured_total = configured_total
-        self._on_lost: Callable[[], None] | None = None
+        self._on_lost: Callable[[], Awaitable[None]] | Callable[[], None] | None = None
+        self._on_recovered: Callable[[], Awaitable[None]] | None = None
         self._watch_task: asyncio.Task[None] | None = None
         self._running = False
 
-    def set_on_lost(self, on_lost: Callable[[], None]) -> None:
+    def set_on_lost(
+        self, on_lost: Callable[[], Awaitable[None]] | Callable[[], None]
+    ) -> None:
         self._on_lost = on_lost
+
+    def set_on_recovered(self, on_recovered: Callable[[], Awaitable[None]] | None) -> None:
+        self._on_recovered = on_recovered
 
     @property
     def component_id(self) -> ComponentId:
@@ -174,12 +183,16 @@ class _EngineLifecycleAdapter:
     async def _watch_loop(self) -> None:
         while self._running:
             if self._supervisor.state is EngineState.LOST:
-                if self._on_lost:
-                    self._on_lost()
+                if self._on_lost is not None:
+                    result = self._on_lost()
+                    if inspect.isawaitable(result):
+                        await result
                 try:
                     deadline = Deadline.after(self._clock, self._spawn_timeout)
                     report = await self._supervisor.restart(deadline)
                     self._supervisor.reconcile(report, self._configured_total)
+                    if self._on_recovered is not None:
+                        await self._on_recovered()
                 except Exception as exc:
                     get_logger("engine.adapter").error("engine_restart_failed", error=str(exc))
             await self._clock.sleep(Millis(100))
@@ -252,6 +265,12 @@ def build_runtime(settings: Settings) -> SparkRuntime:  # noqa: PLR0915 — the 
         activation_pool_bytes=(
             Bytes(settings.memory.activation_pool_bytes)
             if settings.memory.activation_pool_bytes is not None
+            else None
+        ),
+        external_reserved_bytes=Bytes(settings.memory.external_reserved_bytes),
+        physical_hbm_bytes=(
+            Bytes(settings.memory.physical_hbm_bytes)
+            if settings.memory.physical_hbm_bytes is not None
             else None
         ),
         lease_ttl=Millis(settings.memory.lease_ttl_ms),
@@ -384,6 +403,11 @@ def build_runtime(settings: Settings) -> SparkRuntime:  # noqa: PLR0915 — the 
             max_non_llm_residents=settings.models.max_non_llm_residents,
             eviction_tick_ms=Millis(settings.models.eviction_tick_ms),
             eviction_enabled=settings.models.eviction_enabled,
+            # Always on in deployment: WEIGHTS leases must outlive weights_lease_ttl while
+            # models stay READY (multidomain stress saw weights_committed_bytes=0 otherwise).
+            weights_lease_renewal_enabled=True,
+            autoload_aliases=tuple(str(a) for a in settings.models.autoload_aliases),
+            reload_on_engine_recover=settings.models.reload_on_engine_recover,
         ),
     )
     health_registry.register(model_manager)
@@ -437,6 +461,7 @@ def build_runtime(settings: Settings) -> SparkRuntime:  # noqa: PLR0915 — the 
         tick_interval_ms=Millis(settings.scheduler.tick_interval_ms),
         budget=budget,
         dispatchers=default_registry(),
+        inflight=model_manager.inflight,
     )
 
     # --- 6. Security & Identity ---
@@ -456,6 +481,59 @@ def build_runtime(settings: Settings) -> SparkRuntime:  # noqa: PLR0915 — the 
         identity_provider = MutualTlsIdentityProvider(ca_file)
 
     # --- 7. Gateway Dependencies & Application ---
+    def _memory_snapshot() -> MemorySnapshot | None:
+        snap_fn = getattr(memory_manager, "snapshot", None)
+        if snap_fn is None:
+            return None
+        try:
+            return snap_fn()
+        except Exception:  # noqa: BLE001 — status must not raise
+            return None
+
+    async def _status_refresh() -> None:
+        """Pull remote engine ledger into the sync snapshot cache before status build."""
+        refresh = getattr(memory_manager, "refresh_snapshot", None)
+        if not callable(refresh):
+            return
+        try:
+            await refresh()
+        except Exception:  # noqa: BLE001 — status must not raise
+            return
+
+    def _queue_depths() -> dict[str, int]:
+        depths_fn = getattr(queues, "depths", None)
+        if depths_fn is None:
+            return {}
+        return dict(depths_fn())
+
+    def _list_aliases() -> tuple[ModelAlias, ...]:
+        return alias_table.aliases()
+
+    def _alias_digest(alias: ModelAlias) -> str | None:
+        binding = alias_table.binding(alias)
+        return str(binding.digest) if binding is not None else None
+
+    def _resource_config() -> dict[str, object]:
+        return {
+            "physical_hbm_bytes": settings.memory.physical_hbm_bytes,
+            "spark_managed_capacity_bytes": settings.memory.total_device_bytes,
+            "external_reserved_capacity_bytes": settings.memory.external_reserved_bytes,
+            "safety_reserve_bytes": settings.memory.reserve_bytes,
+        }
+
+    status_sources = StatusSources(
+        engine_state=_get_engine_state,
+        memory_snapshot=_memory_snapshot,
+        queue_depths=_queue_depths,
+        pending_completions=completions.pending_count,
+        list_aliases=_list_aliases,
+        alias_digest=_alias_digest,
+        residency_records=model_manager.records,
+        request_path_residency=settings.models.request_path_residency,
+        resource_config=_resource_config,
+        residency_views=model_manager.residency_resource_views,
+    )
+
     deps = SparkDependencies(
         admission=admission,
         health_registry=health_registry,
@@ -465,11 +543,14 @@ def build_runtime(settings: Settings) -> SparkRuntime:  # noqa: PLR0915 — the 
         completions=completions,
         model_manager_handle=model_manager,
         engine_state=_get_engine_state,
+        status_builder=lambda: build_status_report(status_sources),
+        request_path_residency=settings.models.request_path_residency,
         admin_enabled=settings.security.admin_enabled,
         admin_requires_auth=settings.security.admin_requires_auth,
         max_body_bytes=settings.server.max_body_bytes,
         max_inflight=settings.server.max_inflight_requests,
         request_timeout_ms=settings.server.request_timeout_ms,
+        status_refresh=_status_refresh,
     )
 
     app = create_app(deps)
@@ -486,11 +567,21 @@ def build_runtime(settings: Settings) -> SparkRuntime:  # noqa: PLR0915 — the 
     remote_components: list[Component] = []
     if engine_adapter is not None:
 
-        def on_engine_lost() -> None:
+        async def on_engine_lost() -> None:
+            # Snapshot + reset residency before clearing the filesystem catalog so recover
+            # knows which digests to reload after re-scan.
+            clear_snap = getattr(memory_manager, "clear_snapshot", None)
+            if callable(clear_snap):
+                clear_snap()
+            await model_manager.note_engine_lost()
             plugin_registry.clear()
             completions.fail_all(EngineCrashError("engine crashed or restarted"))
 
+        async def on_engine_recovered() -> None:
+            await model_manager.recover_residents()
+
         engine_adapter.set_on_lost(on_engine_lost)
+        engine_adapter.set_on_recovered(on_engine_recovered)
         remote_components.append(engine_adapter)
 
     components = tuple(remote_components) + base_components

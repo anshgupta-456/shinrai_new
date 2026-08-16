@@ -26,6 +26,7 @@ import Database from "better-sqlite3";
 import { isProduct, type Product } from "../lib/product.ts";
 import { factoryDbPath } from "../lib/dbPaths.ts";
 import { ensureFactoryCaseSchema } from "../lib/factoryCaseSchema.ts";
+import { ensureWorkspaceSchema } from "../lib/workspace/schema.ts";
 import type {
     ApprovalDraftInsert,
     ChatSummaryRow,
@@ -614,6 +615,23 @@ function ensureSchema(db: Database.Database): void {
             PRIMARY KEY (tenant_id, product, run_id, seq)
         );
     `);
+    // ── the password boundary (additive migrations on `users`) ────────────────
+    //
+    // `auth_version` is the revocation counter. Every minted JWT carries the value
+    // the principal had at mint time and requireAuth re-reads the row on each
+    // request, so bumping it invalidates every outstanding token for that
+    // principal without a deny-list to maintain. Default 1 means a row written
+    // before this column existed is version 1, and the boundary migration in
+    // provisionOperatorBootstrap moves it to 2 — which is what retires any token
+    // minted against the pre-boundary schema.
+    //
+    // `password_disabled` retires an account without deleting it. Deleting would
+    // cascade its memberships and destroy the audit trail of who once had access;
+    // disabling keeps the row and makes verifyUserPassword refuse it.
+    //
+    // Column-existence is probed, not caught: swallowing the ALTER exception would
+    // also swallow a genuine schema fault (locked db, corrupt table) as "already
+    // applied", which is the failure you least want to be silent.
     const userColumns = new Set(
         (db.prepare(`PRAGMA table_info(users)`).all() as Array<{ name: string }>).map((column) => column.name),
     );
@@ -2026,6 +2044,8 @@ class ShinraiDatabase implements ShinraiDB {
         // if a second reader/WAL checkpoint ever contends.
         this.db.pragma("busy_timeout = 5000");
         ensureSchema(this.db);
+        // WR-1 additive tables (harmless when flag off; routes stay unmounted).
+        ensureWorkspaceSchema(this.db);
         if (plane === "factory") {
             ensureFactoryCaseSchema(this.db);
         }
@@ -2300,8 +2320,16 @@ class ShinraiDatabase implements ShinraiDB {
     }
 
     listUserMemberships(userId: string): UserTenantRow[] {
+        // Ordered, because login resolves a product to a tenant by taking the first
+        // match. Without an ORDER BY that is SQLite's row order, so a leftover
+        // membership under a different tenant could decide which workspace a
+        // principal lands in — silently, and differently after a vacuum. Sorting
+        // makes the answer a property of the data. (Found the hard way on the
+        // Factory split-tenant bug: a derived `tenant-fac-u-…` sorted ahead of
+        // `tenant-factory-0001`, so password login and the dev lane landed in
+        // different workspaces.)
         return this.coreProductRows(this.db
-            .prepare(`SELECT * FROM user_tenants WHERE user_id = ?`)
+            .prepare(`SELECT * FROM user_tenants WHERE user_id = ? ORDER BY product, tenant_id`)
             .all(userId) as Array<Omit<UserTenantRow, "product"> & { product: unknown }>);
     }
 

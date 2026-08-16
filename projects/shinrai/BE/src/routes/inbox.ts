@@ -5,6 +5,7 @@
 import { Router, type Request, type Response } from "express";
 import { getDb } from "../db/shinraiDb.ts";
 import { openNs } from "../lib/nsDb.ts";
+import { openCredentialStore, openMirrorStore, type MirrorStore } from "../lib/localFirst/index.ts";
 import { productOf, requireAuth, tenantOf } from "../middleware/auth.ts";
 import { getGoogleAccessToken, GoogleNotConnectedError } from "../lib/google/client.ts";
 import * as gmail from "../lib/google/gmail.ts";
@@ -90,7 +91,7 @@ export function inboxRouter(): Router {
         if (folder !== "inbox") return false;
         const product = productOf(req, res);
         if (product === null) return true; // response already sent
-        const h = openNs(tenantOf(res), product);
+        const h = openMirrorStore(tenantOf(res), product);
         const rows = h.listInboxThreads(max);
         if (rows.length === 0) return false;
         const uiLocale = parseUiLocale(req.query.locale ?? req.query.lang);
@@ -156,7 +157,7 @@ export function inboxRouter(): Router {
         return true;
     }
 
-    function threadOverview(h: ShinraiHandle, threadId: string, locale?: string) {
+    function threadOverview(h: MirrorStore, threadId: string, locale?: string) {
         const last = h.listThreadMessages(threadId).at(-1);
         if (!last) return undefined;
         const cache = h.getEmailAiCache(last.message_id);
@@ -173,7 +174,7 @@ export function inboxRouter(): Router {
     ): (gmail.InboxThreadDetail & { overview?: ThreadOverview }) | null {
         const product = productOf(req, res);
         if (product === null) return null;
-        const h = openNs(tenantOf(res), product);
+        const h = openMirrorStore(tenantOf(res), product);
         const t = h.getInboxThread(threadId);
         if (t === null) return null;
         const msgs = h.listThreadMessages(threadId);
@@ -254,7 +255,7 @@ export function inboxRouter(): Router {
         const tok = await access(req, res);
         if (!tok) return;
         try {
-            const me = openNs(tenantOf(res), product).getGoogleAccount()?.email ?? "";
+            const me = openCredentialStore(tenantOf(res), product).getGoogleAccount()?.email ?? "";
             const threads = await gmail.listThreads(tok.accessToken, max, folder);
             const counts: Record<TriageBucket, number> = { needs_reply: 0, waiting_on: 0, fyi: 0 };
             const buckets: Record<string, TriageBucket> = {};
@@ -533,7 +534,7 @@ export function inboxRouter(): Router {
     }
 
     function threadNeedsHtmlBackfill(threadId: string, tenant: string, product: NonNullable<ReturnType<typeof productOf>>): boolean {
-        const h = openNs(tenant, product);
+        const h = openMirrorStore(tenant, product);
         const msgs = h.listThreadMessages(threadId);
         return msgs.length > 0 && msgs.some((m) => !m.body_html?.trim());
     }
@@ -543,7 +544,7 @@ export function inboxRouter(): Router {
         const product = productOf(req, res);
         if (product === null) return;
         const tenant = tenantOf(res);
-        const h = openNs(tenant, product);
+        const h = openMirrorStore(tenant, product);
         const hasStore =
             h.getInboxThread(threadId) !== null && h.listThreadMessages(threadId).length > 0;
 
@@ -607,7 +608,7 @@ export function inboxRouter(): Router {
         res: Response,
         threadId: string,
         mutate: (tok: string) => Promise<void>,
-        storePatch?: (h: ShinraiHandle) => void,
+        storePatch?: (h: MirrorStore) => void,
     ): Promise<void> {
         const product = productOf(req, res);
         if (product === null) return;
@@ -616,7 +617,7 @@ export function inboxRouter(): Router {
         if (!tok) return;
         try {
             await mutate(tok.accessToken);
-            const h = openNs(tenant, product);
+            const h = openMirrorStore(tenant, product);
             if (storePatch) storePatch(h);
             res.setHeader("Cache-Control", "no-store");
             res.json({ ok: true });

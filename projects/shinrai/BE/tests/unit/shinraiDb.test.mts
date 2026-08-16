@@ -88,7 +88,16 @@ describe("getDb() singleton + dbPath() env resolution", () => {
         else process.env.SHINRAI_OPERATOR_BOOTSTRAP_EMAIL = savedBootstrapEmail;
         if (savedBootstrapPasswordFile === undefined) delete process.env.SHINRAI_OPERATOR_BOOTSTRAP_PASSWORD_FILE;
         else process.env.SHINRAI_OPERATOR_BOOTSTRAP_PASSWORD_FILE = savedBootstrapPasswordFile;
-        rmSync(tmp, { recursive: true, force: true });
+        // The getDb() singleton holds this SQLite file open for the life of the
+        // process and cannot be reset from out here. POSIX happily unlinks an open
+        // file so this succeeds on Linux; Windows refuses with EBUSY and would fail
+        // the whole suite on a teardown detail rather than on anything asserted.
+        // Best-effort, because the directory is under the OS temp root either way.
+        try {
+            rmSync(tmp, { recursive: true, force: true });
+        } catch {
+            /* still held by the singleton — the OS reclaims it */
+        }
     });
 
     it("constructs at SHINRAI_DB_PATH and returns a stable singleton", () => {
@@ -1229,13 +1238,24 @@ describe("ShinraiDatabase construction — explicit operator bootstrap", () => {
         delete process.env.SHINRAI_OPERATOR_BOOTSTRAP_EMAIL;
         delete process.env.SHINRAI_OPERATOR_BOOTSTRAP_PASSWORD_FILE;
         tmp = mkdtempSync(join(tmpdir(), "shinrai-seed-"));
+        delete process.env.SHINRAI_SEED_DEMO_USER;
     });
     afterEach(() => {
         if (savedBootstrapEmail === undefined) delete process.env.SHINRAI_OPERATOR_BOOTSTRAP_EMAIL;
         else process.env.SHINRAI_OPERATOR_BOOTSTRAP_EMAIL = savedBootstrapEmail;
         if (savedBootstrapPasswordFile === undefined) delete process.env.SHINRAI_OPERATOR_BOOTSTRAP_PASSWORD_FILE;
         else process.env.SHINRAI_OPERATOR_BOOTSTRAP_PASSWORD_FILE = savedBootstrapPasswordFile;
-        rmSync(tmp, { recursive: true, force: true });
+        // The getDb() singleton holds this SQLite file open for the life of the
+        // process and cannot be reset from out here. POSIX happily unlinks an open
+        // file so this succeeds on Linux; Windows refuses with EBUSY and would fail
+        // the whole suite on a teardown detail rather than on anything asserted.
+        // Best-effort, because the directory is under the OS temp root either way.
+        try {
+            rmSync(tmp, { recursive: true, force: true });
+        } catch {
+            /* still held by the singleton — the OS reclaims it */
+        }
+        delete process.env.SHINRAI_SEED_DEMO_USER;
     });
 
     it("does not create an account when the operator contract is absent", () => {

@@ -32,6 +32,7 @@ type Props = {
         holeDiameter: string;
         holeCenter: string;
         modePlate: string;
+        modeDisk: string;
         modeRevolve: string;
         modeExtrude: string;
         profileId: string;
@@ -41,6 +42,7 @@ type Props = {
         pointX: string;
         pointY: string;
         holesCount: string;
+        diameter: string;
     };
     onSubmit: (ir: Record<string, unknown>) => void;
     onSelectPart?: (partId: string) => void;
@@ -97,13 +99,24 @@ export function FactoryClarifyPanel({
             ? labels.modeRevolve
             : mode === "polygon_extrude"
               ? labels.modeExtrude
-              : labels.modePlate;
+              : mode === "disk"
+                ? labels.modeDisk
+                : labels.modePlate;
 
     const switchMode = (next: FactoryIrDraft["mode"]) => {
         setDraft((d) => {
             if (next === d.mode) return d;
             if (next === "plate") {
                 return { ...d, mode: "plate" };
+            }
+            if (next === "disk") {
+                const diameter = Math.max(d.diskDiameter, d.width, 10);
+                return {
+                    ...d,
+                    mode: "disk",
+                    diskDiameter: diameter,
+                    profileId: d.profileId && d.profileId !== "profile" ? d.profileId : "disk",
+                };
             }
             // Seed a simple half-profile from plate size when leaving flat-plate mode.
             const points =
@@ -133,6 +146,7 @@ export function FactoryClarifyPanel({
     };
 
     const isPolygon = mode === "polygon_revolve" || mode === "polygon_extrude";
+    const isDisk = mode === "disk";
     const requiresPartSelection =
         clarify.some((item) => item.code === "multi_part_drawing" || item.code === "part_selection_invalid") &&
         parts.length > 1;
@@ -153,6 +167,7 @@ export function FactoryClarifyPanel({
                         aria-label={modeLabel}
                     >
                         <option value="plate">{labels.modePlate}</option>
+                        <option value="disk">{labels.modeDisk}</option>
                         <option value="polygon_revolve">{labels.modeRevolve}</option>
                         <option value="polygon_extrude">{labels.modeExtrude}</option>
                     </select>
@@ -319,32 +334,53 @@ export function FactoryClarifyPanel({
                             <option value="in">in</option>
                         </select>
                     </label>
-                    <label className="factory-clarify-field">
-                        <span>{labels.width}</span>
-                        <input
-                            type="number"
-                            min={0.1}
-                            step={0.1}
-                            disabled={busy}
-                            value={draft.width}
-                            onChange={(e) =>
-                                setDraft((d) => ({ ...d, width: numPositive(e.target.value, d.width) }))
-                            }
-                        />
-                    </label>
-                    <label className="factory-clarify-field">
-                        <span>{labels.height}</span>
-                        <input
-                            type="number"
-                            min={0.1}
-                            step={0.1}
-                            disabled={busy}
-                            value={draft.height}
-                            onChange={(e) =>
-                                setDraft((d) => ({ ...d, height: numPositive(e.target.value, d.height) }))
-                            }
-                        />
-                    </label>
+                    {isDisk ? (
+                        <label className="factory-clarify-field">
+                            <span>{labels.diameter}</span>
+                            <input
+                                type="number"
+                                min={0.1}
+                                step={0.1}
+                                disabled={busy}
+                                value={draft.diskDiameter}
+                                onChange={(e) =>
+                                    setDraft((d) => {
+                                        const diskDiameter = numPositive(e.target.value, d.diskDiameter);
+                                        return { ...d, diskDiameter, width: diskDiameter, height: diskDiameter };
+                                    })
+                                }
+                            />
+                        </label>
+                    ) : (
+                        <>
+                            <label className="factory-clarify-field">
+                                <span>{labels.width}</span>
+                                <input
+                                    type="number"
+                                    min={0.1}
+                                    step={0.1}
+                                    disabled={busy}
+                                    value={draft.width}
+                                    onChange={(e) =>
+                                        setDraft((d) => ({ ...d, width: numPositive(e.target.value, d.width) }))
+                                    }
+                                />
+                            </label>
+                            <label className="factory-clarify-field">
+                                <span>{labels.height}</span>
+                                <input
+                                    type="number"
+                                    min={0.1}
+                                    step={0.1}
+                                    disabled={busy}
+                                    value={draft.height}
+                                    onChange={(e) =>
+                                        setDraft((d) => ({ ...d, height: numPositive(e.target.value, d.height) }))
+                                    }
+                                />
+                            </label>
+                        </>
+                    )}
                     <label className="factory-clarify-field">
                         <span>{labels.extrude}</span>
                         <input

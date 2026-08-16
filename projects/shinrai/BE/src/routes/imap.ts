@@ -14,17 +14,18 @@
  */
 import { Router, type Request, type Response } from "express";
 import { getDb } from "../db/shinraiDb.ts";
-import { openNs } from "../lib/nsDb.ts";
+import { openCredentialStore } from "../lib/localFirst/index.ts";
 import { productOf, requireAuth, tenantOf } from "../middleware/auth.ts";
 import { buildImapAccountConfig, ImapConfigError } from "../lib/imap/imapConfig.ts";
 import { testImapConnection, syncImapInboxOnce } from "../lib/imap/imapClient.ts";
 import { encryptSecret } from "../lib/google/tokenStore.ts";
+import { hasCredentialEncryption } from "../lib/cryptoKeys.ts";
 
 function handleFor(req: Request, res: Response) {
     const product = productOf(req, res);
     if (product === null) return null;
     res.setHeader("Cache-Control", "no-store");
-    return { h: openNs(tenantOf(res), product), product };
+    return { h: openCredentialStore(tenantOf(res), product), product };
 }
 
 export function imapRouter(): Router {
@@ -55,8 +56,8 @@ export function imapRouter(): Router {
         const ctx = handleFor(req, res);
         if (!ctx) return;
 
-        // SHINRAI_MOAT_SECRET is required to encrypt the password at rest.
-        if (!process.env.SHINRAI_MOAT_SECRET || process.env.SHINRAI_MOAT_SECRET.length < 32) {
+        // F11: SHINRAI_CRED_ENC_KEY (preferred) or legacy SHINRAI_MOAT_SECRET.
+        if (!hasCredentialEncryption()) {
             res.status(503).json({ error: "imap_unavailable", message: "credential encryption not configured" });
             return;
         }

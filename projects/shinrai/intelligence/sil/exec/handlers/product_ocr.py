@@ -148,7 +148,7 @@ def _call_product_ocr_multipart(
         f'Content-Disposition: form-data; name="file"; filename="{filename}"\r\n'
         f"Content-Type: {ctype}\r\n"
         f"\r\n"
-    ).encode("utf-8") + raw + f"\r\n--{boundary}--\r\n".encode("utf-8")
+    ).encode() + raw + f"\r\n--{boundary}--\r\n".encode()
     req = urllib.request.Request(
         endpoint,
         data=body,

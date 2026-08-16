@@ -1,8 +1,10 @@
 Contoso Manufacturing Ltd.
 Annual Financial Statement
-Fiscal Year 2023 - Q2
+Fiscal Year 2022 - Q1
 
 CONFIDENTIAL - INTERNAL DISTRIBUTION ONLY
+Contoso Manufacturing Ltd. - Annual Financial Statement - FY2022 Q1
+
 Table of Contents
 
 1. Executive Summary
@@ -17,9 +19,11 @@ Table of Contents
 10. Customer and Pipeline Metrics
 11. Risk Factors
 12. Management Commentary
+Contoso Manufacturing Ltd. - Annual Financial Statement - FY2022 Q1
+
 Executive Summary
 
-Consolidated revenue was 3,789.9 million USD for Q2 FY2023. Gross margin reached 43.0% and net
+Consolidated revenue was 3,789.9 million USD for Q1 FY2022. Gross margin reached 43.0% and net
 income was 610.8 million. Headcount: 6,396 employees.
 
 Management noted stable enterprise renewals, disciplined operating expense, and continued
@@ -27,9 +31,11 @@ investment in document automation and on-premises AI infrastructure.
 
 Regional performance remained balanced across Americas, EMEA, APAC, and Japan with no single
 geography exceeding forty percent of consolidated revenue during the period.
+Contoso Manufacturing Ltd. - Annual Financial Statement - FY2022 Q1
+
 Financial Highlights (USD millions)
 
-Line Item           Q2       Prior Year
+Line Item           Q1       Prior Year
 ------------------  -------  ----------
 Net Revenue         3,789.9  3,448.8   
 Cost of Revenue     2,161.0  2,009.8   
@@ -37,6 +43,8 @@ Gross Profit        1,628.9  1,449.7
 Operating Expenses  656.2    623.4     
 EBITDA              972.6    855.9     
 Net Income          610.8    525.3     
+Contoso Manufacturing Ltd. - Annual Financial Statement - FY2022 Q1
+
 Quarterly Revenue Trend
 
 Q1-Q4 revenue indices (normalized): Q1=90, Q2=118, Q3=115, Q4=95. Peak quarter revenue estimate:
@@ -44,6 +52,8 @@ Q1-Q4 revenue indices (normalized): Q1=90, Q2=118, Q3=115, Q4=95. Peak quarter r
 
 Seasonal uplift in Q4 reflected enterprise renewal cycles and public-sector budget releases. Q1
 remained the softest quarter due to calendar-year procurement delays.
+Contoso Manufacturing Ltd. - Annual Financial Statement - FY2022 Q1
+
 Sales by Region
 
 Region    Revenue  YoY %  Share
@@ -52,6 +62,8 @@ Americas  797.8    9.0%   21.1%
 EMEA      1,246.2  12.7%  32.9%
 APAC      964.6    9.1%   25.5%
 Japan     781.2    3.9%   20.6%
+Contoso Manufacturing Ltd. - Annual Financial Statement - FY2022 Q1
+
 Revenue Mix by Segment
 
 Enterprise: 19.1% of segment revenue.
@@ -61,6 +73,8 @@ Mid-Market: 33.5% of segment revenue.
 Public Sector: 24.4% of segment revenue.
 
 Partner: 23.0% of segment revenue.
+Contoso Manufacturing Ltd. - Annual Financial Statement - FY2022 Q1
+
 Product Line Performance
 
 Product        Units  Revenue  GM%  
@@ -69,6 +83,8 @@ Enterprise     5,031  131.7    38.1%
 Mid-Market     4,602  1,288.7  43.3%
 Public Sector  7,520  278.4    34.9%
 Partner        4,184  737.0    28.8%
+Contoso Manufacturing Ltd. - Annual Financial Statement - FY2022 Q1
+
 Operating Expense Detail
 
 Category             Amount  % Rev
@@ -77,6 +93,8 @@ Sales and Marketing  249.4   6.6%
 R and D              177.2   4.7% 
 G and A              229.7   6.1% 
 Total OpEx           656.2   17.3%
+Contoso Manufacturing Ltd. - Annual Financial Statement - FY2022 Q1
+
 Balance Sheet Summary
 
 Line            USD mm 
@@ -88,6 +106,8 @@ PP and E net    3,015.2
 Total Assets    9,726.4
 Long-term Debt  2,723.4
 Total Equity    4,085.1
+Contoso Manufacturing Ltd. - Annual Financial Statement - FY2022 Q1
+
 Cash Flow Statement
 
 Activity              USD mm
@@ -98,15 +118,19 @@ Financing Cash Flow   -199.5
 Net Change in Cash    545.7 
 
 Capex for the period: 85.4 million.
+Contoso Manufacturing Ltd. - Annual Financial Statement - FY2022 Q1
+
 Management Commentary and Risk Factors
 
 FX volatility may affect EMEA and Japan results. Top-10 customers represent 36.1% of TTM
-revenue. Sales added 29 quota-carrying reps in Q2.
+revenue. Sales added 29 quota-carrying reps in Q1.
 
 Pipeline coverage ratio: Q+1=2.8x, Q+2=1.4x, Q+3=3.5x, Q+4=1.8x.
+Contoso Manufacturing Ltd. - Annual Financial Statement - FY2022 Q1
+
 Executive Summary
 
-Consolidated revenue was 3,789.9 million USD for Q2 FY2023. Gross margin reached 43.0% and net
+Consolidated revenue was 3,789.9 million USD for Q1 FY2022. Gross margin reached 43.0% and net
 income was 610.8 million. Headcount: 6,396 employees.
 
 Management noted stable enterprise renewals, disciplined operating expense, and continued
@@ -114,9 +138,11 @@ investment in document automation and on-premises AI infrastructure.
 
 Regional performance remained balanced across Americas, EMEA, APAC, and Japan with no single
 geography exceeding forty percent of consolidated revenue during the period.
+Contoso Manufacturing Ltd. - Annual Financial Statement - FY2022 Q1
+
 Financial Highlights (USD millions)
 
-Line Item           Q2       Prior Year
+Line Item           Q1       Prior Year
 ------------------  -------  ----------
 Net Revenue         3,789.9  3,448.8   
 Cost of Revenue     2,161.0  2,009.8   
@@ -124,38 +150,48 @@ Gross Profit        1,628.9  1,449.7
 Operating Expenses  656.2    623.4     
 EBITDA              972.6    855.9     
 Net Income          610.8    525.3     
+Contoso Manufacturing Ltd. - Annual Financial Statement - FY2022 Q1
+
 Quarterly Revenue Trend
 
-Q1-Q4 revenue indices (normalized): Q1=94, Q2=86, Q3=112, Q4=104. Peak quarter revenue estimate:
+Q1-Q4 revenue indices (normalized): Q1=90, Q2=118, Q3=115, Q4=95. Peak quarter revenue estimate:
 4,093.1 million.
 
 Seasonal uplift in Q4 reflected enterprise renewal cycles and public-sector budget releases. Q1
 remained the softest quarter due to calendar-year procurement delays.
+Contoso Manufacturing Ltd. - Annual Financial Statement - FY2022 Q1
+
 Sales by Region
 
 Region    Revenue  YoY %  Share
 --------  -------  -----  -----
-Americas  772.4    4.6%   20.4%
-EMEA      999.2    0.3%   26.4%
-APAC      883.9    3.7%   23.3%
-Japan     1,134.5  9.3%   29.9%
+Americas  797.8    9.0%   21.1%
+EMEA      1,246.2  12.7%  32.9%
+APAC      964.6    9.1%   25.5%
+Japan     781.2    3.9%   20.6%
+Contoso Manufacturing Ltd. - Annual Financial Statement - FY2022 Q1
+
 Revenue Mix by Segment
 
-Enterprise: 27.6% of segment revenue.
+Enterprise: 19.1% of segment revenue.
 
-Mid-Market: 24.8% of segment revenue.
+Mid-Market: 33.5% of segment revenue.
 
-Public Sector: 28.7% of segment revenue.
+Public Sector: 24.4% of segment revenue.
 
-Partner: 18.9% of segment revenue.
+Partner: 23.0% of segment revenue.
+Contoso Manufacturing Ltd. - Annual Financial Statement - FY2022 Q1
+
 Product Line Performance
 
 Product        Units  Revenue  GM%  
 -------------  -----  -------  -----
-Enterprise     8,431  438.3    28.6%
-Mid-Market     8,118  747.7    47.9%
-Public Sector  1,555  1,237.6  47.2%
-Partner        1,941  266.6    53.4%
+Enterprise     5,031  131.7    38.1%
+Mid-Market     4,602  1,288.7  43.3%
+Public Sector  7,520  278.4    34.9%
+Partner        4,184  737.0    28.8%
+Contoso Manufacturing Ltd. - Annual Financial Statement - FY2022 Q1
+
 Operating Expense Detail
 
 Category             Amount  % Rev
@@ -164,36 +200,44 @@ Sales and Marketing  249.4   6.6%
 R and D              177.2   4.7% 
 G and A              229.7   6.1% 
 Total OpEx           656.2   17.3%
+Contoso Manufacturing Ltd. - Annual Financial Statement - FY2022 Q1
+
 Balance Sheet Summary
 
 Line            USD mm 
 --------------  -------
-Cash            1,458.5
-Receivables     1,782.7
-Inventory       1,134.4
-PP and E net    2,511.9
-Total Assets    8,103.0
-Long-term Debt  2,268.9
-Total Equity    3,403.3
+Cash            1,750.7
+Receivables     2,139.8
+Inventory       1,361.7
+PP and E net    3,015.2
+Total Assets    9,726.4
+Long-term Debt  2,723.4
+Total Equity    4,085.1
+Contoso Manufacturing Ltd. - Annual Financial Statement - FY2022 Q1
+
 Cash Flow Statement
 
 Activity              USD mm
 --------------------  ------
-Cash from Operations  698.5 
+Cash from Operations  830.5 
 Capital Expenditures  -85.4 
-Financing Cash Flow   -254.2
-Net Change in Cash    358.9 
+Financing Cash Flow   -199.5
+Net Change in Cash    545.7 
 
 Capex for the period: 85.4 million.
+Contoso Manufacturing Ltd. - Annual Financial Statement - FY2022 Q1
+
 Management Commentary and Risk Factors
 
-FX volatility may affect EMEA and Japan results. Top-10 customers represent 33.6% of TTM
-revenue. Sales added 35 quota-carrying reps in Q2.
+FX volatility may affect EMEA and Japan results. Top-10 customers represent 36.1% of TTM
+revenue. Sales added 29 quota-carrying reps in Q1.
 
-Pipeline coverage ratio: Q+1=2.4x, Q+2=2.3x, Q+3=2.8x, Q+4=3.4x.
+Pipeline coverage ratio: Q+1=2.8x, Q+2=1.4x, Q+3=3.5x, Q+4=1.8x.
+Contoso Manufacturing Ltd. - Annual Financial Statement - FY2022 Q1
+
 Executive Summary
 
-Consolidated revenue was 3,789.9 million USD for Q2 FY2023. Gross margin reached 43.0% and net
+Consolidated revenue was 3,789.9 million USD for Q1 FY2022. Gross margin reached 43.0% and net
 income was 610.8 million. Headcount: 6,396 employees.
 
 Management noted stable enterprise renewals, disciplined operating expense, and continued
@@ -201,9 +245,11 @@ investment in document automation and on-premises AI infrastructure.
 
 Regional performance remained balanced across Americas, EMEA, APAC, and Japan with no single
 geography exceeding forty percent of consolidated revenue during the period.
+Contoso Manufacturing Ltd. - Annual Financial Statement - FY2022 Q1
+
 Financial Highlights (USD millions)
 
-Line Item           Q2       Prior Year
+Line Item           Q1       Prior Year
 ------------------  -------  ----------
 Net Revenue         3,789.9  3,448.8   
 Cost of Revenue     2,161.0  2,009.8   
@@ -211,10 +257,12 @@ Gross Profit        1,628.9  1,449.7
 Operating Expenses  656.2    623.4     
 EBITDA              972.6    855.9     
 Net Income          610.8    525.3     
+Contoso Manufacturing Ltd. - Annual Financial Statement - FY2022 Q1
+
 Quarterly Revenue Trend
 
-Q1-Q4 revenue indices (normalized): Q1=93, Q2=107, Q3=116, Q4=107. Peak quarter revenue
-estimate: 4,093.1 million.
+Q1-Q4 revenue indices (normalized): Q1=90, Q2=118, Q3=115, Q4=95. Peak quarter revenue estimate:
+4,093.1 million.
 
 Seasonal uplift in Q4 reflected enterprise renewal cycles and public-sector budget releases. Q1
 remained the softest quarter due to calendar-year procurement delays.

@@ -1,0 +1,89 @@
+{
+  "name": "mixed-8-4-4",
+  "corp_n": 8,
+  "edu_n": 4,
+  "fac_n": 4,
+  "corporate": {
+    "submitted": 8,
+    "accepted": 8,
+    "queued": 0,
+    "rejected": 0,
+    "failed": 0,
+    "timeout": 0,
+    "completed": 8,
+    "needs_clarify": 0,
+    "p50_terminal_ms": 1323.7473999979557,
+    "p95_terminal_ms": 1505.2382450114237,
+    "max_terminal_ms": 1519.9856000108412,
+    "p50_queue_ms": 0.0,
+    "p95_queue_ms": 0.0
+  },
+  "education": {
+    "submitted": 4,
+    "accepted": 4,
+    "queued": 0,
+    "rejected": 0,
+    "failed": 0,
+    "timeout": 0,
+    "completed": 4,
+    "needs_clarify": 0,
+    "p50_terminal_ms": 1469.5484499898157,
+    "p95_terminal_ms": 1495.2080000031856,
+    "max_terminal_ms": 1496.1080000066431,
+    "p50_queue_ms": 0.0,
+    "p95_queue_ms": 0.0
+  },
+  "factory": {
+    "submitted": 4,
+    "accepted": 4,
+    "queued": 0,
+    "rejected": 0,
+    "failed": 0,
+    "timeout": 0,
+    "completed": 4,
+    "needs_clarify": 4,
+    "p50_terminal_ms": 9857.304249992012,
+    "p95_terminal_ms": 12821.087364987034,
+    "max_terminal_ms": 13166.988399985712,
+    "p50_queue_ms": null,
+    "p95_queue_ms": null
+  },
+  "isolation_ok": true,
+  "protective_admission_seen": false,
+  "admissions": [
+    "ACCEPTED"
+  ],
+  "spark_headroom_bytes": 144754820096,
+  "spark_managed_bytes": 144000000000,
+  "host_used_bytes": 14049898496,
+  "models_after": [
+    {
+      "alias": "factory-vlm",
+      "digest": "sha256:3eb7a273a57521bf839769883287906ea490135fdb5feecfd40cbb92b62d0af5",
+      "state": "ready",
+      "ready": true,
+      "inflight": 0
+    },
+    {
+      "alias": "genius",
+      "digest": "sha256:a63a89c355093f2558981acb97a1c419110fc7c514e4b45cebf58d2af0f200d5",
+      "state": "ready",
+      "ready": true,
+      "inflight": 0
+    },
+    {
+      "alias": "embed",
+      "digest": "sha256:b6a972d468a2219a4a317a792ab560eada9ed4465177d9f8d5afec856b903adf",
+      "state": "ready",
+      "ready": true,
+      "inflight": 0
+    },
+    {
+      "alias": "rerank",
+      "digest": "sha256:e9f4c377df3800831a2e60f1c090616489d5d227f6a1b42f11da19f130e6bcca",
+      "state": "ready",
+      "ready": true,
+      "inflight": 0
+    }
+  ]
+}

@@ -70,7 +70,11 @@ function sliceFn(src, startMarker, endMarker) {
   return src.slice(i, j + endMarker.length);
 }
 
-const tsSrc = readFileSync(TS_PATH, "utf8");
+// Normalise CRLF exactly as byte_parity_test.mjs does. Without it the `\n`-based
+// end markers below never match on a Windows checkout (`* text=auto eol=lf` is a
+// git-side rule; the working copy still lands CRLF), and slicing threw
+// "end marker not found". Line endings are irrelevant to the eval'd JS.
+const tsSrc = readFileSync(TS_PATH, "utf8").replace(/\r\n/g, "\n");
 
 const canonicalSrc = sliceFn(
   tsSrc,
@@ -125,6 +129,8 @@ sys.stdout.buffer.write(mod.canonical_json(payload).encode("utf-8"))
 `;
   const r = spawnSync("python3", ["-c", script, PY_PATH, JSON.stringify(payload)], {
     encoding: "buffer",
+    // UTF-8 out regardless of console codec (cp1252 on Windows breaks this).
+    env: { ...process.env, PYTHONIOENCODING: "utf-8", PYTHONUTF8: "1" },
   });
   if (r.status !== 0) {
     throw new Error(
@@ -150,6 +156,7 @@ except mod.NonStringScalarPayload:
 `;
   const r = spawnSync("python3", ["-c", script, PY_PATH, JSON.stringify(payload)], {
     encoding: "utf8",
+    env: { ...process.env, PYTHONIOENCODING: "utf-8", PYTHONUTF8: "1" },
   });
   if (r.status !== 0) {
     throw new Error(`python3 guard failed: ${(r.stderr || "").slice(0, 300)}`);

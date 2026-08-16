@@ -8,6 +8,7 @@ import os
 import subprocess
 import sys
 import time
+from contextlib import suppress
 from pathlib import Path
 from typing import Any
 
@@ -34,11 +35,22 @@ from tests.helpers.fake_spark import FakeSparkClient  # noqa: E402
 
 
 def _repo_root() -> Path:
-    # intelligence/ → shinrai/ → projects/ → repo
-    return Path(__file__).resolve().parents[3]
+    # scripts/ → intelligence/ → shinrai/ → projects/ → repo
+    # parents[] is relative to the *file*, so the repo root is parents[4], not [3].
+    # With [3] this resolved to projects/ and the spark-tree check looked for
+    # projects/projects/spark, never found it, and silently reported ok=skipped.
+    return Path(__file__).resolve().parents[4]
 
 
-def assert_spark_tree_clean() -> dict[str, Any]:
+def assert_spark_tree_clean(*, enabled: bool = True) -> dict[str, Any]:
+    """Spark-freeze check: the SIL programme must not modify the Spark tree.
+
+    ``enabled=False`` is for hermetic unit tests, which assert orchestration
+    behaviour and must not go red because a developer has unrelated uncommitted
+    work. CI (the script entrypoint) always runs the real check.
+    """
+    if not enabled:
+        return {"ok": True, "checked": False, "reason": "disabled_for_hermetic_test"}
     spark = _repo_root() / "projects" / "spark"
     if not spark.is_dir():
         return {"ok": True, "skipped": True, "reason": "projects/spark absent"}
@@ -65,6 +77,24 @@ def assert_spark_tree_clean() -> dict[str, Any]:
     }
 
 
+class _FirstTokenClockStore(InMemoryRunStore):
+    """RunStore that timestamps the first ``token`` frame, for real TTFT."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._t0: float | None = None
+        self.ttft_s: float | None = None
+
+    def mark_start(self, t0: float) -> None:
+        self._t0 = t0
+        self.ttft_s = None
+
+    def append_event(self, run_id: str, event: dict[str, object]) -> None:
+        super().append_event(run_id, event)
+        if self.ttft_s is None and self._t0 is not None and event.get("type") == "token":
+            self.ttft_s = time.perf_counter() - self._t0
+
+
 def _session(product: str = "corporate") -> SessionContext:
     return SessionContext("exit-tenant", product, "exit-user", ("chat:write", "tool:mint"))  # type: ignore[arg-type]
 
@@ -79,7 +109,12 @@ def _compile_and_run(
     retrieval: GBrainRetrievalAdapter | None = None,
     locale: str = "en",
 ) -> tuple[Any, float, float]:
-    """Return (run_state, ttft_s_proxy, e2e_s). TTFT proxy = time to first node_finished."""
+    """Return (run_state, ttft_s, e2e_s).
+
+    TTFT is now measured for real — wall clock to the first ``token`` frame —
+    because spark.generate streams deltas (design §16). It used to be the
+    meaningless proxy ``e2e / node_count``.
+    """
     req = analyze(
         IngressEnvelope(
             message=message,
@@ -95,7 +130,7 @@ def _compile_and_run(
     decision = classify(req)
     plan = plan_capabilities(decision, req, registry=CapabilityRegistry.load())
     dag = plan_workflow(plan, req, decision)
-    store = InMemoryRunStore()
+    store = _FirstTokenClockStore()
     state = store.create(fresh_state(f"exit-{dag.run_recipe_id}-{int(time.time() * 1000)}"))
     state.recipe_id = dag.run_recipe_id
     state.intent = decision.intent
@@ -115,11 +150,11 @@ def _compile_and_run(
         ]
     )
     t0 = time.perf_counter()
+    store.mark_start(t0)
     out = Executor(store=store, spark=spark_client, retrieval=retr).run(dag, state)
     e2e = time.perf_counter() - t0
-    # TTFT proxy: first node_finished event timestamp unavailable → use e2e/nodes heuristic
-    n_nodes = max(1, len(out.node_results))
-    ttft = e2e / n_nodes
+    # Recipes with no generate node (e.g. search) emit no token frame; report e2e.
+    ttft = store.ttft_s if store.ttft_s is not None else e2e
     return out, ttft, e2e
 
 
@@ -356,9 +391,9 @@ CASES = {
 }
 
 
-def run_exit_gate(*, live: bool = False) -> dict[str, Any]:
+def run_exit_gate(*, live: bool = False, check_tree: bool = True) -> dict[str, Any]:
     reset_metrics_for_tests()
-    spark_clean = assert_spark_tree_clean()
+    spark_clean = assert_spark_tree_clean(enabled=check_tree)
     selected = os.environ.get("SIL_EXIT_GATE_RECIPES", "").strip()
     names = (
         [n.strip() for n in selected.split(",") if n.strip()]
@@ -404,7 +439,17 @@ def run_exit_gate(*, live: bool = False) -> dict[str, Any]:
     return report
 
 
+def _force_utf8_stdout() -> None:
+    """Report text carries JA/EN + symbols; a cp1252 console would crash the gate."""
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if callable(reconfigure):
+            with suppress(Exception):
+                reconfigure(encoding="utf-8", errors="replace")
+
+
 def main(argv: list[str] | None = None) -> int:
+    _force_utf8_stdout()
     parser = argparse.ArgumentParser(description="P4-M10 SIL exit gate")
     parser.add_argument("--live", action="store_true", help="Note live Spark env (optional)")
     parser.add_argument("--json", action="store_true", help="JSON report on stdout")

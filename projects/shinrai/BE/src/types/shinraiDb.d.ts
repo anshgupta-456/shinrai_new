@@ -722,9 +722,11 @@ export interface ShinraiDB {
     close(): void;
 
     // ── global identity (auth, memory per-user) ───────────────────────────────
-    /** Provision the operator principal from the validated bootstrap env contract. */
+    /** Establish or replay the operator principal from the bounded secret file, and close the
+     *  password boundary against every other account. Idempotent by secret: replay preserves
+     *  `auth_version`, rotation increments it. */
     provisionOperatorBootstrap(): void;
-    /** The one currently active password-auth operator, or null if unprovisioned. */
+    /** The single principal permitted to hold a password session, or null when unconfigured. */
     getActiveOperator(): UserRow | null;
     /** Lookup by email (for login). */
     getUserByEmail(email: string): UserRow | null;

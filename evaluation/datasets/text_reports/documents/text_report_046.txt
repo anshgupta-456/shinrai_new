@@ -1,8 +1,10 @@
 Wide World Importers
 Investor Relations Pack
-Fiscal Year 2023 - Q2
+Fiscal Year 2024 - Q3
 
 CONFIDENTIAL - INTERNAL DISTRIBUTION ONLY
+Wide World Importers - Investor Relations Pack - FY2024 Q3
+
 Table of Contents
 
 1. Executive Summary
@@ -17,9 +19,11 @@ Table of Contents
 10. Customer and Pipeline Metrics
 11. Risk Factors
 12. Management Commentary
+Wide World Importers - Investor Relations Pack - FY2024 Q3
+
 Executive Summary
 
-Consolidated revenue was 1,702.8 million USD for Q2 FY2023. Gross margin reached 36.6% and net
+Consolidated revenue was 1,702.8 million USD for Q3 FY2024. Gross margin reached 36.6% and net
 income was 209.7 million. Headcount: 5,152 employees.
 
 Management noted stable enterprise renewals, disciplined operating expense, and continued
@@ -27,9 +31,11 @@ investment in document automation and on-premises AI infrastructure.
 
 Regional performance remained balanced across Americas, EMEA, APAC, and Japan with no single
 geography exceeding forty percent of consolidated revenue during the period.
+Wide World Importers - Investor Relations Pack - FY2024 Q3
+
 Financial Highlights (USD millions)
 
-Line Item           Q2       Prior Year
+Line Item           Q3       Prior Year
 ------------------  -------  ----------
 Net Revenue         1,702.8  1,549.5   
 Cost of Revenue     1,079.2  1,003.6   
@@ -37,6 +43,8 @@ Gross Profit        623.6    555.0
 Operating Expenses  330.3    313.8     
 EBITDA              293.3    258.1     
 Net Income          209.7    180.3     
+Wide World Importers - Investor Relations Pack - FY2024 Q3
+
 Quarterly Revenue Trend
 
 Q1-Q4 revenue indices (normalized): Q1=102, Q2=88, Q3=90, Q4=97. Peak quarter revenue estimate:
@@ -44,6 +52,8 @@ Q1-Q4 revenue indices (normalized): Q1=102, Q2=88, Q3=90, Q4=97. Peak quarter re
 
 Seasonal uplift in Q4 reflected enterprise renewal cycles and public-sector budget releases. Q1
 remained the softest quarter due to calendar-year procurement delays.
+Wide World Importers - Investor Relations Pack - FY2024 Q3
+
 Sales by Region
 
 Region    Revenue  YoY %  Share
@@ -52,6 +62,8 @@ Americas  350.3    8.6%   20.6%
 EMEA      414.5    8.4%   24.3%
 APAC      406.2    12.5%  23.9%
 Japan     531.9    4.6%   31.2%
+Wide World Importers - Investor Relations Pack - FY2024 Q3
+
 Revenue Mix by Segment
 
 Enterprise: 26.0% of segment revenue.
@@ -61,6 +73,8 @@ Mid-Market: 28.4% of segment revenue.
 Public Sector: 30.5% of segment revenue.
 
 Partner: 15.2% of segment revenue.
+Wide World Importers - Investor Relations Pack - FY2024 Q3
+
 Product Line Performance
 
 Product        Units  Revenue  GM%  
@@ -69,6 +83,8 @@ Enterprise     6,769  431.1    49.5%
 Mid-Market     9,226  479.5    54.9%
 Public Sector  6,334  213.7    28.4%
 Partner        7,110  240.4    55.8%
+Wide World Importers - Investor Relations Pack - FY2024 Q3
+
 Operating Expense Detail
 
 Category             Amount  % Rev
@@ -77,6 +93,8 @@ Sales and Marketing  125.5   7.4%
 R and D              89.2    5.2% 
 G and A              115.6   6.8% 
 Total OpEx           330.3   19.4%
+Wide World Importers - Investor Relations Pack - FY2024 Q3
+
 Balance Sheet Summary
 
 Line            USD mm 
@@ -88,6 +106,8 @@ PP and E net    1,242.6
 Total Assets    4,008.4
 Long-term Debt  1,122.4
 Total Equity    1,683.5
+Wide World Importers - Investor Relations Pack - FY2024 Q3
+
 Cash Flow Statement
 
 Activity              USD mm
@@ -98,15 +118,19 @@ Financing Cash Flow   -77.9
 Net Change in Cash    8.8   
 
 Capex for the period: 203.7 million.
+Wide World Importers - Investor Relations Pack - FY2024 Q3
+
 Management Commentary and Risk Factors
 
 FX volatility may affect EMEA and Japan results. Top-10 customers represent 36.3% of TTM
-revenue. Sales added 55 quota-carrying reps in Q2.
+revenue. Sales added 55 quota-carrying reps in Q3.
 
 Pipeline coverage ratio: Q+1=2.6x, Q+2=1.8x, Q+3=2.1x, Q+4=1.2x.
+Wide World Importers - Investor Relations Pack - FY2024 Q3
+
 Executive Summary
 
-Consolidated revenue was 1,702.8 million USD for Q2 FY2023. Gross margin reached 36.6% and net
+Consolidated revenue was 1,702.8 million USD for Q3 FY2024. Gross margin reached 36.6% and net
 income was 209.7 million. Headcount: 5,152 employees.
 
 Management noted stable enterprise renewals, disciplined operating expense, and continued
@@ -114,9 +138,11 @@ investment in document automation and on-premises AI infrastructure.
 
 Regional performance remained balanced across Americas, EMEA, APAC, and Japan with no single
 geography exceeding forty percent of consolidated revenue during the period.
+Wide World Importers - Investor Relations Pack - FY2024 Q3
+
 Financial Highlights (USD millions)
 
-Line Item           Q2       Prior Year
+Line Item           Q3       Prior Year
 ------------------  -------  ----------
 Net Revenue         1,702.8  1,549.5   
 Cost of Revenue     1,079.2  1,003.6   
@@ -124,38 +150,48 @@ Gross Profit        623.6    555.0
 Operating Expenses  330.3    313.8     
 EBITDA              293.3    258.1     
 Net Income          209.7    180.3     
+Wide World Importers - Investor Relations Pack - FY2024 Q3
+
 Quarterly Revenue Trend
 
-Q1-Q4 revenue indices (normalized): Q1=96, Q2=86, Q3=112, Q4=97. Peak quarter revenue estimate:
+Q1-Q4 revenue indices (normalized): Q1=102, Q2=88, Q3=90, Q4=97. Peak quarter revenue estimate:
 1,839.0 million.
 
 Seasonal uplift in Q4 reflected enterprise renewal cycles and public-sector budget releases. Q1
 remained the softest quarter due to calendar-year procurement delays.
+Wide World Importers - Investor Relations Pack - FY2024 Q3
+
 Sales by Region
 
 Region    Revenue  YoY %  Share
 --------  -------  -----  -----
-Americas  516.6    12.3%  30.3%
-EMEA      335.4    4.1%   19.7%
-APAC      469.4    -0.8%  27.6%
-Japan     381.4    10.6%  22.4%
+Americas  350.3    8.6%   20.6%
+EMEA      414.5    8.4%   24.3%
+APAC      406.2    12.5%  23.9%
+Japan     531.9    4.6%   31.2%
+Wide World Importers - Investor Relations Pack - FY2024 Q3
+
 Revenue Mix by Segment
 
-Enterprise: 27.1% of segment revenue.
+Enterprise: 26.0% of segment revenue.
 
-Mid-Market: 18.0% of segment revenue.
+Mid-Market: 28.4% of segment revenue.
 
-Public Sector: 33.8% of segment revenue.
+Public Sector: 30.5% of segment revenue.
 
-Partner: 21.1% of segment revenue.
+Partner: 15.2% of segment revenue.
+Wide World Importers - Investor Relations Pack - FY2024 Q3
+
 Product Line Performance
 
 Product        Units  Revenue  GM%  
 -------------  -----  -------  -----
-Enterprise     7,000  121.2    45.7%
-Mid-Market     5,798  354.8    44.2%
-Public Sector  7,500  46.7     48.0%
-Partner        4,232  58.3     51.4%
+Enterprise     6,769  431.1    49.5%
+Mid-Market     9,226  479.5    54.9%
+Public Sector  6,334  213.7    28.4%
+Partner        7,110  240.4    55.8%
+Wide World Importers - Investor Relations Pack - FY2024 Q3
+
 Operating Expense Detail
 
 Category             Amount  % Rev
@@ -164,36 +200,44 @@ Sales and Marketing  125.5   7.4%
 R and D              89.2    5.2% 
 G and A              115.6   6.8% 
 Total OpEx           330.3   19.4%
+Wide World Importers - Investor Relations Pack - FY2024 Q3
+
 Balance Sheet Summary
 
 Line            USD mm 
 --------------  -------
-Cash            678.1  
-Receivables     828.8  
-Inventory       527.4  
-PP and E net    1,167.9
-Total Assets    3,767.3
-Long-term Debt  1,054.8
-Total Equity    1,582.3
+Cash            721.5  
+Receivables     881.8  
+Inventory       561.2  
+PP and E net    1,242.6
+Total Assets    4,008.4
+Long-term Debt  1,122.4
+Total Equity    1,683.5
+Wide World Importers - Investor Relations Pack - FY2024 Q3
+
 Cash Flow Statement
 
 Activity              USD mm
 --------------------  ------
-Cash from Operations  239.9 
+Cash from Operations  290.4 
 Capital Expenditures  -203.7
-Financing Cash Flow   -43.4 
-Net Change in Cash    -7.3  
+Financing Cash Flow   -77.9 
+Net Change in Cash    8.8   
 
 Capex for the period: 203.7 million.
+Wide World Importers - Investor Relations Pack - FY2024 Q3
+
 Management Commentary and Risk Factors
 
-FX volatility may affect EMEA and Japan results. Top-10 customers represent 26.5% of TTM
-revenue. Sales added 21 quota-carrying reps in Q2.
+FX volatility may affect EMEA and Japan results. Top-10 customers represent 36.3% of TTM
+revenue. Sales added 55 quota-carrying reps in Q3.
 
-Pipeline coverage ratio: Q+1=2.0x, Q+2=1.9x, Q+3=3.0x, Q+4=1.5x.
+Pipeline coverage ratio: Q+1=2.6x, Q+2=1.8x, Q+3=2.1x, Q+4=1.2x.
+Wide World Importers - Investor Relations Pack - FY2024 Q3
+
 Executive Summary
 
-Consolidated revenue was 1,702.8 million USD for Q2 FY2023. Gross margin reached 36.6% and net
+Consolidated revenue was 1,702.8 million USD for Q3 FY2024. Gross margin reached 36.6% and net
 income was 209.7 million. Headcount: 5,152 employees.
 
 Management noted stable enterprise renewals, disciplined operating expense, and continued
@@ -201,9 +245,11 @@ investment in document automation and on-premises AI infrastructure.
 
 Regional performance remained balanced across Americas, EMEA, APAC, and Japan with no single
 geography exceeding forty percent of consolidated revenue during the period.
+Wide World Importers - Investor Relations Pack - FY2024 Q3
+
 Financial Highlights (USD millions)
 
-Line Item           Q2       Prior Year
+Line Item           Q3       Prior Year
 ------------------  -------  ----------
 Net Revenue         1,702.8  1,549.5   
 Cost of Revenue     1,079.2  1,003.6   
@@ -211,10 +257,12 @@ Gross Profit        623.6    555.0
 Operating Expenses  330.3    313.8     
 EBITDA              293.3    258.1     
 Net Income          209.7    180.3     
+Wide World Importers - Investor Relations Pack - FY2024 Q3
+
 Quarterly Revenue Trend
 
-Q1-Q4 revenue indices (normalized): Q1=99, Q2=112, Q3=113, Q4=104. Peak quarter revenue
-estimate: 1,839.0 million.
+Q1-Q4 revenue indices (normalized): Q1=102, Q2=88, Q3=90, Q4=97. Peak quarter revenue estimate:
+1,839.0 million.
 
 Seasonal uplift in Q4 reflected enterprise renewal cycles and public-sector budget releases. Q1
 remained the softest quarter due to calendar-year procurement delays.

@@ -18,6 +18,13 @@ def test_classify_photo_sparse():
     assert r.kind == InputKind.PHOTO
 
 
+def test_part_family_disk_flange():
+    assert classify_part_family("フランジ φ100 φ62 φ59 6-φ9 P.C.D 80 SUS304 t=10") == PartFamily.DISK
+    assert classify_part_family("flange ø100 ø80 6-ø11 60°") == PartFamily.DISK
+    # "flange" must not become sheet-metal bend anymore.
+    assert classify_part_family("flange plate bend") == PartFamily.DISK
+
+
 def test_part_family_plate():
     assert classify_part_family("120mm x 80mm 4-φ7 plate") == PartFamily.PLATE
 

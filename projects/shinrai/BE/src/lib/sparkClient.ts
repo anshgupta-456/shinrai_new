@@ -6,7 +6,9 @@
  * Spark Phase 3 is frozen — this adapter is the product-side wire only.
  *
  *   SHINRAI_SPARK_URL   — gateway base; unset → OFF
- *   SHINRAI_SPARK_TOKEN — optional Bearer (TokenIdentityProvider)
+ *   SHINRAI_SPARK_TOKEN — optional Bearer (TokenIdentityProvider) — single-tenant fallback
+ *   SHINRAI_SPARK_TOKEN_MAP — JSON coreTenantId→token (multi-tenant; see sparkIdentity.ts)
+ *   SHINRAI_SPARK_REQUIRE_MAP=1 — fail-closed if tenant missing from map
  *   SHINRAI_SPARK_TIMEOUT_MS — default 30000
  *   SHINRAI_SPARK_TLS_INSECURE — "1" only for local self-signed (never production)
  *
@@ -15,6 +17,24 @@
  * Note: Spark POST /v1/generate always streams SSE when admitted (body.stream is
  * ignored by the gateway). Non-streaming helpers aggregate SSE here.
  */
+import {
+    resolveSparkAuth,
+    sparkAuthConfigured,
+    coreSparkIdentityFromAuth,
+    describeSparkBinding,
+    type CoreSparkIdentity,
+    SparkIdentityError,
+} from "./sparkIdentity.ts";
+
+export {
+    resolveSparkAuth,
+    sparkAuthConfigured,
+    coreSparkIdentityFromAuth,
+    describeSparkBinding,
+    SparkIdentityError,
+};
+export type { CoreSparkIdentity };
+
 export class SparkUnavailable extends Error {
     readonly status?: number;
     readonly code?: string;
@@ -132,18 +152,23 @@ function timeoutMs(): number {
     return Number.isFinite(n) && n > 0 ? n : 30_000;
 }
 
-function authHeaders(): Record<string, string> {
-    const token = (process.env.SHINRAI_SPARK_TOKEN || "").trim();
+function authHeaders(identity?: CoreSparkIdentity): Record<string, string> {
     const h: Record<string, string> = {
         "Content-Type": "application/json",
         Accept: "application/json",
     };
+    if (identity) {
+        const bound = resolveSparkAuth(identity);
+        h.Authorization = `Bearer ${bound.token}`;
+        return h;
+    }
+    const token = (process.env.SHINRAI_SPARK_TOKEN || "").trim();
     if (token) h.Authorization = `Bearer ${token}`;
     return h;
 }
 
 function authMode(): SparkHealthReport["authentication"] {
-    return (process.env.SHINRAI_SPARK_TOKEN || "").trim() ? "bearer" : "none";
+    return sparkAuthConfigured() ? "bearer" : "none";
 }
 
 async function readErrorBody(res: Response): Promise<{
@@ -188,10 +213,13 @@ export async function mapSparkHttpError(res: Response): Promise<never> {
     });
 }
 
-async function sparkFetch(path: string, init?: RequestInit): Promise<Response> {
+type SparkFetchInit = RequestInit & { identity?: CoreSparkIdentity };
+
+async function sparkFetch(path: string, init?: SparkFetchInit): Promise<Response> {
     const base = baseUrl();
     if (!base) throw new SparkUnavailable("SHINRAI_SPARK_URL not configured");
-    const parent = init?.signal;
+    const { identity, ...rest } = init || {};
+    const parent = rest.signal;
     const timeout = AbortSignal.timeout(timeoutMs());
     const signal =
         parent && typeof AbortSignal.any === "function"
@@ -199,8 +227,11 @@ async function sparkFetch(path: string, init?: RequestInit): Promise<Response> {
             : parent ?? timeout;
     try {
         return await fetch(`${base}${path}`, {
-            ...init,
-            headers: { ...authHeaders(), ...(init?.headers as Record<string, string> | undefined) },
+            ...rest,
+            headers: {
+                ...authHeaders(identity),
+                ...(rest.headers as Record<string, string> | undefined),
+            },
             signal,
         });
     } catch (err) {
@@ -212,6 +243,15 @@ async function sparkFetch(path: string, init?: RequestInit): Promise<Response> {
         }
         throw new SparkUnavailable(`spark request failed: ${String(err)}`);
     }
+}
+
+function sessionFields(opts: {
+    identity?: CoreSparkIdentity;
+    session_id?: string;
+}): { session_id?: string } {
+    if (opts.session_id) return { session_id: opts.session_id };
+    if (opts.identity) return { session_id: resolveSparkAuth(opts.identity).sessionId };
+    return {};
 }
 
 export function sparkConfigured(): boolean {
@@ -300,16 +340,18 @@ export async function sparkEmbed(opts: {
     input: string;
     workload_class?: string;
     session_id?: string;
+    identity?: CoreSparkIdentity;
     signal?: AbortSignal;
 }): Promise<SparkEmbedResult> {
     const res = await sparkFetch("/v1/embed", {
         method: "POST",
         signal: opts.signal,
+        identity: opts.identity,
         body: JSON.stringify({
             model: opts.model,
             input: opts.input,
             workload_class: opts.workload_class ?? "interactive",
-            ...(opts.session_id ? { session_id: opts.session_id } : {}),
+            ...sessionFields(opts),
         }),
     });
     if (!res.ok) await mapSparkHttpError(res);
@@ -323,11 +365,16 @@ export async function sparkEmbed(opts: {
 export async function sparkEmbedMany(
     model: string,
     inputs: string[],
-    opts?: { signal?: AbortSignal },
+    opts?: { signal?: AbortSignal; identity?: CoreSparkIdentity },
 ): Promise<number[][]> {
     const out: number[][] = [];
     for (const input of inputs) {
-        const one = await sparkEmbed({ model, input: input || " ", signal: opts?.signal });
+        const one = await sparkEmbed({
+            model,
+            input: input || " ",
+            signal: opts?.signal,
+            identity: opts?.identity,
+        });
         out.push(one.embeddings[0]!);
     }
     return out;
@@ -342,6 +389,7 @@ export async function sparkEmbedOpenAICompat(opts: {
     model: string;
     input: string | string[];
     signal?: AbortSignal;
+    identity?: CoreSparkIdentity;
 }): Promise<{
     object: "list";
     data: Array<{ object: "embedding"; index: number; embedding: number[] }>;
@@ -351,7 +399,10 @@ export async function sparkEmbedOpenAICompat(opts: {
     if (texts.length === 0) {
         throw new SparkProductError("embed input must be non-empty", { httpStatus: 400 });
     }
-    const vectors = await sparkEmbedMany(opts.model, texts, { signal: opts.signal });
+    const vectors = await sparkEmbedMany(opts.model, texts, {
+        signal: opts.signal,
+        identity: opts.identity,
+    });
     return {
         object: "list",
         data: vectors.map((embedding, index) => ({
@@ -369,6 +420,7 @@ export async function sparkRerank(opts: {
     passages: string[];
     workload_class?: string;
     session_id?: string;
+    identity?: CoreSparkIdentity;
     signal?: AbortSignal;
 }): Promise<SparkRerankResult> {
     if (!opts.passages.length) {
@@ -377,12 +429,13 @@ export async function sparkRerank(opts: {
     const res = await sparkFetch("/v1/rerank", {
         method: "POST",
         signal: opts.signal,
+        identity: opts.identity,
         body: JSON.stringify({
             model: opts.model,
             query: opts.query,
             passages: opts.passages,
             workload_class: opts.workload_class ?? "interactive",
-            ...(opts.session_id ? { session_id: opts.session_id } : {}),
+            ...sessionFields(opts),
         }),
     });
     if (!res.ok) await mapSparkHttpError(res);
@@ -402,12 +455,14 @@ export async function sparkRerankDocuments(opts: {
     query: string;
     documents: string[];
     signal?: AbortSignal;
+    identity?: CoreSparkIdentity;
 }): Promise<SparkRerankResult> {
     return sparkRerank({
         model: opts.model,
         query: opts.query,
         passages: opts.documents,
         signal: opts.signal,
+        identity: opts.identity,
     });
 }
 
@@ -456,12 +511,14 @@ export async function* sparkGenerateStream(opts: {
     max_tokens?: number;
     workload_class?: string;
     session_id?: string;
+    identity?: CoreSparkIdentity;
     stop?: string[];
     signal?: AbortSignal;
 }): AsyncGenerator<SparkGenerateChunk> {
     const res = await sparkFetch("/v1/generate", {
         method: "POST",
         signal: opts.signal,
+        identity: opts.identity,
         headers: { Accept: "text/event-stream" },
         body: JSON.stringify({
             model: opts.model,
@@ -469,7 +526,7 @@ export async function* sparkGenerateStream(opts: {
             max_tokens: opts.max_tokens ?? 256,
             stream: true,
             workload_class: opts.workload_class ?? "interactive",
-            ...(opts.session_id ? { session_id: opts.session_id } : {}),
+            ...sessionFields(opts),
             ...(opts.stop ? { stop: opts.stop } : {}),
         }),
     });
@@ -493,6 +550,7 @@ export async function sparkGenerate(opts: {
     max_tokens?: number;
     workload_class?: string;
     session_id?: string;
+    identity?: CoreSparkIdentity;
     stop?: string[];
     signal?: AbortSignal;
 }): Promise<SparkGenerateResult> {
@@ -524,16 +582,18 @@ export async function sparkOcr(opts: {
     input: string;
     workload_class?: string;
     session_id?: string;
+    identity?: CoreSparkIdentity;
     signal?: AbortSignal;
 }): Promise<SparkOcrResult> {
     const res = await sparkFetch("/v1/ocr", {
         method: "POST",
         signal: opts.signal,
+        identity: opts.identity,
         body: JSON.stringify({
             model: opts.model,
             input: opts.input,
             workload_class: opts.workload_class ?? "interactive",
-            ...(opts.session_id ? { session_id: opts.session_id } : {}),
+            ...sessionFields(opts),
         }),
     });
     if (!res.ok) await mapSparkHttpError(res);

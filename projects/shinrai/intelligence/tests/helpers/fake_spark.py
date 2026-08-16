@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import threading
+from collections.abc import Callable
 from typing import Any
 
 from sil.spark_client import SparkClient
@@ -34,6 +36,8 @@ class FakeSparkClient(SparkClient):
         self.fail_rerank_status = 500
         self.fail_generate_mid_stream = False
         self.generate_text = "ok"
+        self.stream_delta_chars = 4
+        self.stream_prefix = "partial"
 
     def health(self) -> dict[str, Any]:
         return {"ok": True, "fake": True}
@@ -71,21 +75,38 @@ class FakeSparkClient(SparkClient):
         return RerankResult(request_id=f"rr-{meta.idempotency_key}", results=hits, tokens=1)
 
     def generate(
-        self, prompt: str, meta: SparkRequestMeta, *, max_tokens: int = 512
+        self,
+        prompt: str,
+        meta: SparkRequestMeta,
+        *,
+        max_tokens: int = 512,
+        on_delta: Callable[[str], None] | None = None,
+        cancel: threading.Event | None = None,
     ) -> GenerateResult:
         del max_tokens
         self.generate_calls += 1
         if self.fail_generate_mid_stream:
+            # Emit something first so the mid-stream path is genuinely mid-stream.
+            if on_delta is not None:
+                on_delta(self.stream_prefix)
             raise SparkError(
                 "stream cut",
                 http_status=502,
                 spark_code="generate_mid_stream",
                 request_id=f"gen-{meta.idempotency_key}",
             )
+        text = self.generate_text or prompt
+        if on_delta is not None:
+            # Chunk so hermetic runs exercise incremental delivery, not one blob.
+            width = max(1, self.stream_delta_chars)
+            for start in range(0, len(text), width):
+                if cancel is not None and cancel.is_set():
+                    break
+                on_delta(text[start : start + width])
         return GenerateResult(
             request_id=f"gen-{meta.idempotency_key}",
             model_alias=meta.alias,
-            text=self.generate_text or prompt,
+            text=text,
             tokens=4,
         )
 

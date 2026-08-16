@@ -37,6 +37,8 @@ METRIC_FAMILIES: Final = frozenset(
         # whether there is a process in front of it, and an incident needs to tell a dead
         # engine from a saturated one.
         "engine",
+        # C1 global residency / resource-management counters (promotions, pressure eviction).
+        "model",
     }
 )
 
@@ -169,6 +171,15 @@ class NullMetricsSink:
         del buckets
         _check_labels(name, labels)
         return _NO_OP
+
+    def render(self) -> tuple[bytes, str]:
+        """Empty Prometheus text so ``GET /metrics`` is never 501 when metrics are off.
+
+        B2: the gateway duck-types ``render``; without this, ``metrics_enabled=false``
+        returned ``Metrics rendering not supported by current sink`` and broke H200
+        observability under ``SPARK_ENV=development``.
+        """
+        return b"# spark metrics disabled (NullMetricsSink)\n", "text/plain; version=0.0.4; charset=utf-8"
 
 
 class PrometheusMetricsSink:

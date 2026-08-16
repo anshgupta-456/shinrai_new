@@ -6,7 +6,8 @@ Never claims C1 from null-probe filler. Writes a JSON evidence file that
 
 Usage:
   export SIL_SPARK_BASE_URL=http://127.0.0.1:8900
-  export SIL_PRODUCT_OCR_URL=http://127.0.0.1:9010/v1/parse   # optional M8
+  export SIL_PRODUCT_OCR_URL=http://127.0.0.1:9011/v1/parse   # optional M8 (WS host :9011→:9010)
+  # H200 bare bind may use :9010 — see ops/h200-unlimited-ocr-bringup.sh
   # optional: real PDF/PNG for Unlimited-OCR (else inline 1×1 PNG multipart)
   # export SIL_PRODUCT_OCR_FIXTURE=/path/to/fixture.png
   python scripts/ci_phase5_live_smoke.py --out /tmp/p5-live.json
@@ -61,9 +62,7 @@ def _looks_like_null_probe(text: str, *, min_chars: int) -> bool:
     if any(m in spaced for m in _NULL_PROBE_MARKERS):
         return True
     # Token-cycle fingerprint from spark.plugins.adapters.null.FILLER
-    if "sparknull" in low and "runnerok" in low:
-        return True
-    return False
+    return "sparknull" in low and "runnerok" in low
 
 
 def _meta(alias: str) -> SparkRequestMeta:
@@ -181,7 +180,7 @@ def probe_product_ocr(url: str) -> dict[str, Any]:
         f'Content-Disposition: form-data; name="file"; filename="{filename}"\r\n'
         f"Content-Type: {ctype}\r\n"
         f"\r\n"
-    ).encode("utf-8") + raw + f"\r\n--{boundary}--\r\n".encode("utf-8")
+    ).encode() + raw + f"\r\n--{boundary}--\r\n".encode()
 
     req = urllib.request.Request(
         url,

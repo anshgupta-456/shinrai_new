@@ -1,0 +1,290 @@
+{
+  "physical_ceiling_gb": 128.0,
+  "peak_host_used_gb": 13.621,
+  "host_memory_provenance": "PSUTIL",
+  "spark_runtime_budget_gb": 134.11,
+  "peak_spark_usage_gb": -0.703,
+  "min_headroom_gb": 134.813,
+  "first_queueing": null,
+  "first_admission_rejection": null,
+  "corporate_safe_concurrency": null,
+  "education_safe_concurrency": null,
+  "factory_safe_concurrency": null,
+  "max_safe_mixed_profile": null,
+  "cross_tenant_isolation": "PASS",
+  "cross_product_isolation": "PASS",
+  "oom": false,
+  "spark_crash": false,
+  "pinned_resident_disruption": false,
+  "starvation_notes": [],
+  "verdict": "CONDITIONAL GO",
+  "phases": [
+    {
+      "name": "baseline-corporate",
+      "corp_n": 1,
+      "edu_n": 0,
+      "fac_n": 0,
+      "corporate": {
+        "submitted": 1,
+        "accepted": 1,
+        "queued": 0,
+        "rejected": 0,
+        "failed": 0,
+        "timeout": 0,
+        "completed": 1,
+        "needs_clarify": 0,
+        "p50_terminal_ms": 599.5296000037342,
+        "p95_terminal_ms": 599.5296000037342,
+        "max_terminal_ms": 599.5296000037342,
+        "p50_queue_ms": 0.0,
+        "p95_queue_ms": 0.0
+      },
+      "education": {
+        "submitted": 0,
+        "accepted": 0,
+        "queued": 0,
+        "rejected": 0,
+        "failed": 0,
+        "timeout": 0,
+        "completed": 0,
+        "needs_clarify": 0,
+        "p50_terminal_ms": null,
+        "p95_terminal_ms": null,
+        "max_terminal_ms": null,
+        "p50_queue_ms": null,
+        "p95_queue_ms": null
+      },
+      "factory": {
+        "submitted": 0,
+        "accepted": 0,
+        "queued": 0,
+        "rejected": 0,
+        "failed": 0,
+        "timeout": 0,
+        "completed": 0,
+        "needs_clarify": 0,
+        "p50_terminal_ms": null,
+        "p95_terminal_ms": null,
+        "max_terminal_ms": null,
+        "p50_queue_ms": null,
+        "p95_queue_ms": null
+      },
+      "isolation_ok": true,
+      "protective_admission_seen": false,
+      "admissions": [
+        "ACCEPTED"
+      ],
+      "spark_headroom_bytes": 144754820096,
+      "spark_managed_bytes": 144000000000,
+      "host_used_bytes": 14517096448,
+      "models_after": [
+        {
+          "alias": "factory-vlm",
+          "digest": "sha256:3eb7a273a57521bf839769883287906ea490135fdb5feecfd40cbb92b62d0af5",
+          "state": "ready",
+          "ready": true,
+          "inflight": 0
+        },
+        {
+          "alias": "genius",
+          "digest": "sha256:a63a89c355093f2558981acb97a1c419110fc7c514e4b45cebf58d2af0f200d5",
+          "state": "ready",
+          "ready": true,
+          "inflight": 0
+        },
+        {
+          "alias": "embed",
+          "digest": "sha256:b6a972d468a2219a4a317a792ab560eada9ed4465177d9f8d5afec856b903adf",
+          "state": "ready",
+          "ready": true,
+          "inflight": 0
+        },
+        {
+          "alias": "rerank",
+          "digest": "sha256:e9f4c377df3800831a2e60f1c090616489d5d227f6a1b42f11da19f130e6bcca",
+          "state": "ready",
+          "ready": true,
+          "inflight": 0
+        }
+      ]
+    },
+    {
+      "name": "baseline-education",
+      "corp_n": 0,
+      "edu_n": 1,
+      "fac_n": 0,
+      "corporate": {
+        "submitted": 0,
+        "accepted": 0,
+        "queued": 0,
+        "rejected": 0,
+        "failed": 0,
+        "timeout": 0,
+        "completed": 0,
+        "needs_clarify": 0,
+        "p50_terminal_ms": null,
+        "p95_terminal_ms": null,
+        "max_terminal_ms": null,
+        "p50_queue_ms": null,
+        "p95_queue_ms": null
+      },
+      "education": {
+        "submitted": 1,
+        "accepted": 1,
+        "queued": 0,
+        "rejected": 0,
+        "failed": 0,
+        "timeout": 0,
+        "completed": 1,
+        "needs_clarify": 0,
+        "p50_terminal_ms": 481.69899999629706,
+        "p95_terminal_ms": 481.69899999629706,
+        "max_terminal_ms": 481.69899999629706,
+        "p50_queue_ms": 0.0,
+        "p95_queue_ms": 0.0
+      },
+      "factory": {
+        "submitted": 0,
+        "accepted": 0,
+        "queued": 0,
+        "rejected": 0,
+        "failed": 0,
+        "timeout": 0,
+        "completed": 0,
+        "needs_clarify": 0,
+        "p50_terminal_ms": null,
+        "p95_terminal_ms": null,
+        "max_terminal_ms": null,
+        "p50_queue_ms": null,
+        "p95_queue_ms": null
+      },
+      "isolation_ok": true,
+      "protective_admission_seen": false,
+      "admissions": [
+        "ACCEPTED"
+      ],
+      "spark_headroom_bytes": 144754820096,
+      "spark_managed_bytes": 144000000000,
+      "host_used_bytes": 14538072064,
+      "models_after": [
+        {
+          "alias": "factory-vlm",
+          "digest": "sha256:3eb7a273a57521bf839769883287906ea490135fdb5feecfd40cbb92b62d0af5",
+          "state": "ready",
+          "ready": true,
+          "inflight": 0
+        },
+        {
+          "alias": "genius",
+          "digest": "sha256:a63a89c355093f2558981acb97a1c419110fc7c514e4b45cebf58d2af0f200d5",
+          "state": "ready",
+          "ready": true,
+          "inflight": 0
+        },
+        {
+          "alias": "embed",
+          "digest": "sha256:b6a972d468a2219a4a317a792ab560eada9ed4465177d9f8d5afec856b903adf",
+          "state": "ready",
+          "ready": true,
+          "inflight": 0
+        },
+        {
+          "alias": "rerank",
+          "digest": "sha256:e9f4c377df3800831a2e60f1c090616489d5d227f6a1b42f11da19f130e6bcca",
+          "state": "ready",
+          "ready": true,
+          "inflight": 0
+        }
+      ]
+    },
+    {
+      "name": "baseline-factory",
+      "corp_n": 0,
+      "edu_n": 0,
+      "fac_n": 1,
+      "corporate": {
+        "submitted": 0,
+        "accepted": 0,
+        "queued": 0,
+        "rejected": 0,
+        "failed": 0,
+        "timeout": 0,
+        "completed": 0,
+        "needs_clarify": 0,
+        "p50_terminal_ms": null,
+        "p95_terminal_ms": null,
+        "max_terminal_ms": null,
+        "p50_queue_ms": null,
+        "p95_queue_ms": null
+      },
+      "education": {
+        "submitted": 0,
+        "accepted": 0,
+        "queued": 0,
+        "rejected": 0,
+        "failed": 0,
+        "timeout": 0,
+        "completed": 0,
+        "needs_clarify": 0,
+        "p50_terminal_ms": null,
+        "p95_terminal_ms": null,
+        "max_terminal_ms": null,
+        "p50_queue_ms": null,
+        "p95_queue_ms": null
+      },
+      "factory": {
+        "submitted": 1,
+        "accepted": 1,
+        "queued": 0,
+        "rejected": 0,
+        "failed": 0,
+        "timeout": 0,
+        "completed": 1,
+        "needs_clarify": 1,
+        "p50_terminal_ms": 6259.743500006152,
+        "p95_terminal_ms": 6259.743500006152,
+        "max_terminal_ms": 6259.743500006152,
+        "p50_queue_ms": null,
+        "p95_queue_ms": null
+      },
+      "isolation_ok": true,
+      "protective_admission_seen": false,
+      "admissions": [
+        "ACCEPTED"
+      ],
+      "spark_headroom_bytes": 144754820096,
+      "spark_managed_bytes": 144000000000,
+      "host_used_bytes": 14624301056,
+      "models_after": [
+        {
+          "alias": "factory-vlm",
+          "digest": "sha256:3eb7a273a57521bf839769883287906ea490135fdb5feecfd40cbb92b62d0af5",
+          "state": "ready",
+          "ready": true,
+          "inflight": 0
+        },
+        {
+          "alias": "genius",
+          "digest": "sha256:a63a89c355093f2558981acb97a1c419110fc7c514e4b45cebf58d2af0f200d5",
+          "state": "ready",
+          "ready": true,
+          "inflight": 0
+        },
+        {
+          "alias": "embed",
+          "digest": "sha256:b6a972d468a2219a4a317a792ab560eada9ed4465177d9f8d5afec856b903adf",
+          "state": "ready",
+          "ready": true,
+          "inflight": 0
+        },
+        {
+          "alias": "rerank",
+          "digest": "sha256:e9f4c377df3800831a2e60f1c090616489d5d227f6a1b42f11da19f130e6bcca",
+          "state": "ready",
+          "ready": true,
+          "inflight": 0
+        }
+      ]
+    }
+  ]
+}

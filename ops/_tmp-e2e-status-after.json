@@ -1,0 +1,110 @@
+{
+  "spark": {
+    "alive": true,
+    "engine_state": "device_ready",
+    "ready": true,
+    "admission_possible": true,
+    "request_path_residency": true
+  },
+  "gpu": {
+    "capability": "ledger_only",
+    "gpu_id": null,
+    "utilization": null,
+    "memory_used_bytes": null,
+    "memory_total_bytes": null,
+    "memory_free_bytes": null,
+    "temperature_c": null,
+    "note": "device NVML not exposed on Spark control plane; ledger figures only"
+  },
+  "budget": {
+    "capability": "unavailable",
+    "total_device_bytes": null,
+    "reserve_bytes": null,
+    "allocatable_bytes": null,
+    "outstanding_bytes": null,
+    "headroom_bytes": null,
+    "utilisation": null,
+    "leases": null,
+    "pools": null
+  },
+  "queues": {
+    "depths": {
+      "interactive": 0,
+      "bulk": 0,
+      "maintenance": 0
+    },
+    "total_depth": 0,
+    "workload_classes": [
+      "interactive",
+      "bulk",
+      "maintenance"
+    ]
+  },
+  "dispatch": {
+    "pending_completions": 0
+  },
+  "aliases": [
+    {
+      "alias": "embed",
+      "digest": "sha256:b6a972d468a2219a4a317a792ab560eada9ed4465177d9f8d5afec856b903adf",
+      "bound": true
+    },
+    {
+      "alias": "factory-vlm",
+      "digest": "sha256:9f4a5a32daf1f3d17f162e24c95018dd17d8c859616cf685e23dfab373c89210",
+      "bound": true
+    },
+    {
+      "alias": "genius",
+      "digest": "sha256:a63a89c355093f2558981acb97a1c419110fc7c514e4b45cebf58d2af0f200d5",
+      "bound": true
+    },
+    {
+      "alias": "rerank",
+      "digest": "sha256:e9f4c377df3800831a2e60f1c090616489d5d227f6a1b42f11da19f130e6bcca",
+      "bound": true
+    }
+  ],
+  "models": [
+    {
+      "digest": "sha256:9f4a5a32daf1f3d17f162e24c95018dd17d8c859616cf685e23dfab373c89210",
+      "state": "ready",
+      "ready": true,
+      "holds_memory": true,
+      "generation": 2,
+      "reason": "ready",
+      "since_ns": 4451170168304278,
+      "lease": "01KZH7YCSY5BP958GWEF8N8R1K"
+    },
+    {
+      "digest": "sha256:a63a89c355093f2558981acb97a1c419110fc7c514e4b45cebf58d2af0f200d5",
+      "state": "ready",
+      "ready": true,
+      "holds_memory": true,
+      "generation": 1,
+      "reason": "ready",
+      "since_ns": 4448668825929618,
+      "lease": "01KZH5HYZVCYX9888Q5GPR4BB7"
+    },
+    {
+      "digest": "sha256:b6a972d468a2219a4a317a792ab560eada9ed4465177d9f8d5afec856b903adf",
+      "state": "ready",
+      "ready": true,
+      "holds_memory": true,
+      "generation": 1,
+      "reason": "ready",
+      "since_ns": 4448663767745040,
+      "lease": "01KZH5HTD5BWZ3E92MSTV9TQXE"
+    },
+    {
+      "digest": "sha256:e9f4c377df3800831a2e60f1c090616489d5d227f6a1b42f11da19f130e6bcca",
+      "state": "ready",
+      "ready": true,
+      "holds_memory": true,
+      "generation": 1,
+      "reason": "ready",
+      "since_ns": 4448665598429281,
+      "lease": "01KZH5HX6J18SBX75K8GZK76ME"
+    }
+  ]
+}

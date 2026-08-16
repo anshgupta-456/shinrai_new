@@ -1,0 +1,152 @@
+# Factory CAD product plane only (:8420 API · :8421 render · :8422 compile).
+# Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
+#
+# Era B: stays on laptop/appliance CPU — NEVER moves into Spark.
+# Standalone so laptop cutover does not require full product .env secrets
+# (SUPABASE / cloudflared / runtime keys).
+#
+# Usage:
+#   bash ops/laptop-factory-cutover-up.sh --up
+#   docker compose -f deploy/product/docker-compose.factory-cad.yml up -d --build
+#
+# Rollback:
+#   bash ops/laptop-factory-cutover-up.sh --down
+#
+# LLM / VLM wiring (Era B):
+#   - QA / designer / conductor → H200 genius OpenAI proxy :8910 (Spark-resident;
+#     scheduler + KV cache owned by Spark on H200 — not configured in this file)
+#   - Factory VLM worker = Qwen3.5-9B :8009; auto-warm via laptop agent :8098
+#     when Pipeline A misses confidence (POST /warm → H200 start script)
+# Matrix: docs/implementation/product-ws-to-spark-local-matrix.md
+
+name: shinrai-factory-cad
+
+services:
+  factory-render:
+    build:
+      context: ../../projects/shinrai/factory/render
+    container_name: shinrai-factory-render
+    restart: unless-stopped
+    ports: ["127.0.0.1:8421:8421"]
+    volumes:
+      - factory-render-data:/tmp/factory-render
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8421/health')"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+
+  factory-compile:
+    build:
+      context: ../../projects/shinrai/factory/compile
+    container_name: shinrai-factory-compile
+    restart: unless-stopped
+    ports: ["127.0.0.1:8422:8422"]
+    volumes:
+      - factory-compile-data:/tmp/factory-compile
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8422/health')"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+
+  factory:
+    build:
+      context: ../../projects/shinrai/factory
+      dockerfile: api/Dockerfile
+    container_name: shinrai-factory
+    restart: unless-stopped
+    ports: ["127.0.0.1:8420:8420"]
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    environment:
+      FACTORY_RENDER_URL: http://factory-render:8421
+      FACTORY_COMPILE_URL: http://factory-compile:8422
+      FACTORY_COMPILE_ENABLED: ${FACTORY_COMPILE_ENABLED:-1}
+      FACTORY_VISION_TIMEOUT: ${FACTORY_VISION_TIMEOUT:-300}
+      FACTORY_DATA_DIR: /data/jobs
+      FACTORY_SAMPLES_DIR: /app/eval/corpus/handwritten-sketch
+
+      # Genius OpenAI proxy on H200 (tunneled) — Spark owns scheduler + KV for this plane
+      FACTORY_GENIUS_URL: ${SHINRAI_BE_GENIUS_URL:-http://host.docker.internal:8910/v1}
+      FACTORY_QA_URL: ${FACTORY_QA_URL:-http://host.docker.internal:8910/v1}
+      FACTORY_QA_MODEL: ${FACTORY_QA_MODEL:-shinrai-genius}
+      FACTORY_DESIGNER_URL: ${FACTORY_DESIGNER_URL:-http://host.docker.internal:8910/v1}
+      FACTORY_DESIGNER_MODEL: ${FACTORY_DESIGNER_MODEL:-shinrai-genius}
+      FACTORY_DESIGNER: ${FACTORY_DESIGNER:-1}
+      FACTORY_CONDUCTOR_URL: ${FACTORY_CONDUCTOR_URL:-http://host.docker.internal:8910/v1}
+      FACTORY_CONDUCTOR_MODEL: ${FACTORY_CONDUCTOR_MODEL:-shinrai-genius}
+      FACTORY_QA_REVERIFY: ${FACTORY_QA_REVERIFY:-1}
+      FACTORY_TASK_PLANNER: ${FACTORY_TASK_PLANNER:-1}
+      FACTORY_TASK_REVERIFY: ${FACTORY_TASK_REVERIFY:-1}
+      FACTORY_CAD_J: ${FACTORY_CAD_J:-1}
+
+      # Ingest / OCR (tunnel) — fail-soft if down
+      FACTORY_INGEST_URL: ${FACTORY_INGEST_URL:-http://host.docker.internal:8209}
+      FACTORY_UNLIMITED_OCR_URL: ${SHINRAI_UNLIMITED_OCR_URL:-http://host.docker.internal:9010}
+      FACTORY_UNLIMITED_OCR_TIMEOUT: ${FACTORY_UNLIMITED_OCR_TIMEOUT:-300}
+
+      # Factory VLM = Spark-managed Qwen3.5-9B (alias factory-vlm → :8083 + mmproj).
+      # Laptop reaches it via SSH LocalForward. Do NOT default to legacy :8009.
+      FACTORY_QWEN9B_VL_URL: ${FACTORY_QWEN9B_VL_URL:-http://host.docker.internal:8083/v1}
+      FACTORY_QWEN9B_DOC_URL: ${FACTORY_QWEN9B_DOC_URL:-}
+      FACTORY_QWEN9B_VL_MODEL: ${FACTORY_QWEN9B_VL_MODEL:-qwen35-9b-vision}
+      FACTORY_QWEN9B_DOC_MODEL: ${FACTORY_QWEN9B_DOC_MODEL:-qwen35-9b-vision}
+      FACTORY_QWEN_AUTO_WARM: ${FACTORY_QWEN_AUTO_WARM:-0}
+      FACTORY_QWEN_AUTO_WARM_URL: ${FACTORY_QWEN_AUTO_WARM_URL:-http://host.docker.internal:8098}
+      FACTORY_QWEN_AUTO_WARM_TIMEOUT: ${FACTORY_QWEN_AUTO_WARM_TIMEOUT:-360}
+      FACTORY_VISION_BACKEND: ${FACTORY_VISION_BACKEND:-qwen9b}
+      FACTORY_WORKER_DEFAULT: ${FACTORY_WORKER_DEFAULT:-qwen9b}
+      FACTORY_VLM_NO_GENIUS_FALLBACK: ${FACTORY_VLM_NO_GENIUS_FALLBACK:-1}
+      FACTORY_SPARK_URL: ${FACTORY_SPARK_URL:-http://host.docker.internal:8900}
+      SHINRAI_SPARK_URL: ${SHINRAI_SPARK_URL:-http://host.docker.internal:8900}
+      SHINRAI_SPARK_TOKEN: ${SHINRAI_SPARK_TOKEN:-}
+      FACTORY_VISION_THINKING: ${FACTORY_VISION_THINKING:-0}
+      FACTORY_VISION_MAX_TOKENS: ${FACTORY_VISION_MAX_TOKENS:-4096}
+
+      # Doc lane: PixelRAG = UOCR baseline + per-page Qwen fusion when warm
+      FACTORY_DOC_LANE: ${FACTORY_DOC_LANE:-pixelrag}
+      FACTORY_PIXELRAG_MAX_PAGES: ${FACTORY_PIXELRAG_MAX_PAGES:-20}
+      FACTORY_PIXELRAG_MAX_TOKENS: ${FACTORY_PIXELRAG_MAX_TOKENS:-8192}
+      FACTORY_PIXELRAG_CONCURRENCY: ${FACTORY_PIXELRAG_CONCURRENCY:-2}
+      FACTORY_PIXELRAG_TIMEOUT: ${FACTORY_PIXELRAG_TIMEOUT:-300}
+      FACTORY_PIXELRAG_COMPLEX_MAX_PAGES: ${FACTORY_PIXELRAG_COMPLEX_MAX_PAGES:-12}
+
+      # Pipeline A strangler
+      FACTORY_PIPELINE_MODE: ${FACTORY_PIPELINE_MODE:-pipeline_a}
+      FACTORY_PIPELINE_A_MIN_CONF: ${FACTORY_PIPELINE_A_MIN_CONF:-0.72}
+      FACTORY_PIPELINE_TIMEOUT: ${FACTORY_PIPELINE_TIMEOUT:-1800}
+      FACTORY_MAX_SKETCH_PAGES: ${FACTORY_MAX_SKETCH_PAGES:-20}
+      FACTORY_SKETCH_RENDER_DPI: ${FACTORY_SKETCH_RENDER_DPI:-200}
+      FACTORY_VERIFY_REDO: ${FACTORY_VERIFY_REDO:-0}
+      FACTORY_VERIFY_MAX_REDO: ${FACTORY_VERIFY_MAX_REDO:-0}
+
+      # Optional eval VLMs (fail-soft if unreachable)
+      FACTORY_ERNIE_VL_URL: ${FACTORY_ERNIE_VL_URL:-}
+      FACTORY_ERNIE_VL_MODEL: ${FACTORY_ERNIE_VL_MODEL:-baidu/ERNIE-4.5-VL-28B-A3B-Thinking}
+      FACTORY_GENIE_VL_URL: ${FACTORY_GENIE_VL_URL:-}
+      FACTORY_GENIE_VL_MODEL: ${FACTORY_GENIE_VL_MODEL:-}
+
+      FACTORY_MESH_URL: ${SHINRAI_FACTORY_MESH_URL:-}
+      OPENAI_API_KEY: ${SHINRAI_SPARK_TOKEN:-}
+      SHINRAI_GENIUS_API_KEY: ${SHINRAI_SPARK_TOKEN:-}
+    volumes:
+      - factory-jobs-data:/data/jobs
+    depends_on:
+      factory-render:
+        condition: service_started
+      factory-compile:
+        condition: service_started
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8420/health')"]
+      interval: 10s
+      timeout: 5s
+      retries: 18
+      start_period: 40s
+
+volumes:
+  factory-render-data:
+  factory-compile-data:
+  factory-jobs-data:

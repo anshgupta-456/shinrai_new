@@ -1,0 +1,16 @@
+{
+  "name": "@shinrai/desktop-stage7",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Stage 7 — desktop MOAT signer (shipped hmac) + RFC 8252 OAuth",
+  "type": "module",
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "gate": "node scripts/run_stage7_gate.mjs",
+    "gate:electron-core": "npx --prefix ../stage0 electron scripts/run_core_utility_electron.cjs",
+    "parity": "node ../../../moat/hmac/byte_parity_test.mjs"
+  },
+  "dependencies": {
+    "better-sqlite3-multiple-ciphers": "^11.10.0"
+  }
+}

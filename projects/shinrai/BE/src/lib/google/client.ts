@@ -4,7 +4,7 @@
  */
 import type { Product } from "../product.ts";
 import { getDb } from "../../db/shinraiDb.ts";
-import { openNs } from "../nsDb.ts";
+import { openCredentialStore } from "../localFirst/index.ts";
 import { decryptSecret } from "./tokenStore.ts";
 import { refreshAccessToken } from "./oauth.ts";
 
@@ -19,7 +19,7 @@ export async function getGoogleAccessToken(
     tenantId: string,
     product: Product,
 ): Promise<{ accessToken: string; email: string }> {
-    const handle = openNs(tenantId, product);
+    const handle = openCredentialStore(tenantId, product);
     const account = handle.getGoogleAccount();
     if (!account) throw new GoogleNotConnectedError();
     const refresh = decryptSecret(account.encrypted_refresh);

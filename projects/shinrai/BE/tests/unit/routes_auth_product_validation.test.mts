@@ -357,7 +357,18 @@ test("login rejects arbitrary products before stale memberships can mint a JWT",
         assert.equal(response.cacheControl, "no-store");
     }
 
-    assert.deepEqual(memberships(), before);
+    const factory = await postAuth(
+        "/auth/login",
+        { email: OPERATOR_EMAIL, password: OPERATOR_PASSWORD, product: "factory" },
+        2,
+    );
+    assert.equal(factory.status, 200);
+    assert.equal(factory.body.product, "factory");
+    // The canonical tenant, not the stale row — membership lookup is ordered, so this is a
+    // property of the data rather than of SQLite's row order.
+    assert.equal(factory.body.tenantId, "tenant-factory-0001");
+
+    assert.deepEqual(memberships(), before, "login must not mint or mutate a membership");
 });
 
 test("the operator holds exactly one membership per shipped SKU and can log in to each", async () => {

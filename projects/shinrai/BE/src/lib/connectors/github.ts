@@ -19,7 +19,7 @@
  * inference stays local.
  */
 import { decryptSecret } from "../google/tokenStore.ts";
-import { openNs } from "../nsDb.ts";
+import { openCredentialStore } from "../localFirst/index.ts";
 import {
     disconnectedStatus,
     type Connector,
@@ -79,7 +79,7 @@ export const githubConnector: Connector = {
     capabilities: [...CAPS],
 
     async status(ctx: ConnectorContext): Promise<ConnectorStatus> {
-        const account = openNs(ctx.tenant, ctx.product).getGithubAccount();
+        const account = openCredentialStore(ctx.tenant, ctx.product).getGithubAccount();
         if (!account) return disconnectedStatus(ID, NAME, [...CAPS]);
         return {
             id: ID,
@@ -94,7 +94,7 @@ export const githubConnector: Connector = {
     },
 
     async signals(ctx: ConnectorContext): Promise<NormalizedSignal[]> {
-        const account = openNs(ctx.tenant, ctx.product).getGithubAccount();
+        const account = openCredentialStore(ctx.tenant, ctx.product).getGithubAccount();
         if (!account) return [];
         const token = decryptSecret(account.encrypted_token);
         const cap = Math.min(ctx.limit ?? 20, 20);

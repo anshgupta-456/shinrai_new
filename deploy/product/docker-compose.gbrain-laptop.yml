@@ -1,0 +1,43 @@
+# Laptop-only GBrain (:8210) — no Core secrets / operator mounts required.
+# Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
+#
+# Usage:
+#   docker compose -f deploy/product/docker-compose.gbrain-laptop.yml \
+#     -f deploy/product/docker-compose.spark-cutover.yml up -d gbrain
+#
+# Embed/rerank via Spark tunnel (spark-cutover overlay).
+
+name: shinrai-gbrain-laptop
+
+services:
+  gbrain:
+    build:
+      context: ../../projects/shinrai/brain
+    container_name: shinrai-gbrain
+    restart: unless-stopped
+    ports: ["127.0.0.1:8210:8210"]
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    environment:
+      SHINRAI_GBRAIN_HOST: 0.0.0.0
+      SHINRAI_GBRAIN_PORT: "8210"
+      SHINRAI_GBRAIN_DATA: /data/gbrain
+      SHINRAI_EMBED_URL: ${SHINRAI_SPARK_EMBED_URL:-http://host.docker.internal:8900}
+      SHINRAI_EMBED_BACKEND: ${SHINRAI_EMBED_BACKEND:-spark}
+      SHINRAI_SPARK_EMBED_MODEL: ${SHINRAI_SPARK_EMBED_MODEL:-embed}
+      SHINRAI_RERANK_URL: ${SHINRAI_SPARK_RERANK_URL:-http://host.docker.internal:8900}
+      SHINRAI_RERANK_BACKEND: ${SHINRAI_RERANK_BACKEND:-spark}
+      SHINRAI_SPARK_RERANK_MODEL: ${SHINRAI_SPARK_RERANK_MODEL:-rerank}
+      SHINRAI_EMBED_TOKEN: ${SHINRAI_SPARK_TOKEN:-}
+      SHINRAI_SPARK_TOKEN: ${SHINRAI_SPARK_TOKEN:-}
+    volumes:
+      - gbrain-laptop-data:/data/gbrain
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8210/health')\""]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+
+volumes:
+  gbrain-laptop-data:

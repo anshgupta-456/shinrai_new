@@ -31,13 +31,13 @@ test("flag on → cutover matrix", () => {
     assert.equal(ownerForRecipe("rag.hybrid_v1", env), "sil");
     assert.equal(ownerForRecipe("ocr.extract_v1", env), "sil");
     assert.equal(ownerForRecipe("search.federated_v1", env), "sil");
-    assert.equal(ownerForRecipe("agent.tool_loop_v1", env), "hermes");
+    assert.equal(ownerForRecipe("agent.tool_loop_v1", env), "sil");
     assert.equal(ownerForRecipe("unknown.recipe", env), "hermes");
 });
 
 test("matrix table is complete for known recipes", () => {
     assert.equal(SIL_CUTOVER_MATRIX["chat.simple"], "sil");
-    assert.equal(SIL_CUTOVER_MATRIX["agent.tool_loop_v1"], "hermes");
+    assert.equal(SIL_CUTOVER_MATRIX["agent.tool_loop_v1"], "sil");
 });
 
 test("selectRecipe maps ground / tool-heavy", () => {

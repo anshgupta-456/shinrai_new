@@ -46,8 +46,35 @@ from shinrai_gbrain.tokenize_ja import fts_match_query, wakati_text
 
 logger = logging.getLogger("shinrai-gbrain")
 
-CANDIDATE_POOL = 40   # per lane (dense / bm25)
-RERANK_POOL = 50      # fused candidates handed to the reranker
+def _pool_env(name: str, default: int, lo: int, hi: int) -> int:
+    """Bounded int from env; a malformed value falls back to the default rather
+    than failing a search — pool SIZE is a tuning knob, never a correctness gate."""
+    try:
+        v = int(os.environ.get(name, "").strip())
+    except (TypeError, ValueError):
+        return default
+    return v if lo <= v <= hi else default
+
+
+CANDIDATE_POOL = _pool_env("SHINRAI_GBRAIN_CANDIDATE_POOL", 40, 5, 500)  # per lane (dense / bm25)
+# Fused candidates handed to the reranker.
+#
+# ⚠ SIZING IS THROTTLE-COUPLED ON SPARK (2026-08-13). Spark prices admission with
+# ``prefill_cost(n) = n + n²/1000`` against a 65536-unit per-tenant bucket — a
+# QUADRATIC curve, deliberately so a 200k prompt costs more than a hundred 2k
+# prompts. That is right for a generative prefill, but a reranker never prefills
+# its batch as one sequence: it scores N independent query/passage pairs. Billing
+# a 50-passage batch as one ~11.8k-token prompt costs 151,040 against a 65,536
+# bucket — ~13x its real linear cost — so EVERY rerank call was rejected with
+# ``tenant_throttled`` and GBrain silently degraded to RRF order.
+#
+# Measured curve at ~236 tokens/passage:  25→40,710 ok · 30→57,206 ok ·
+# 40→98,553 THROTTLED · 50→151,040 THROTTLED. Ceiling ≈ 7,610 prompt tokens.
+#
+# The real upstream fix is to price rerank linearly (it is not one attention
+# prefill); until that lands, keep the batch inside the curve. Default 50 is
+# preserved for non-Spark backends — Spark deployments set the env.
+RERANK_POOL = _pool_env("SHINRAI_GBRAIN_RERANK_POOL", 50, 5, 200)
 MAX_DOCUMENT_TEXT_CHARS = 200000  # /document/text cap (extracted-text preview path)
 
 # Document-identity header (retrieval signal, NEVER displayed). Chunks from

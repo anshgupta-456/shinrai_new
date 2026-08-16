@@ -1,10 +1,11 @@
 /** SketchIR draft helpers for FACTORY operator clarify UI.
  *
- * Supports plate (rect+extrude+holes), polygon+revolve, and polygon+extrude.
- * Never silently downgrade a polygon profile to a rectangle.
+ * Supports plate (rect+extrude+holes), disk (circle+extrude+holes),
+ * polygon+revolve, and polygon+extrude.
+ * Never silently downgrade a polygon/disk profile to a rectangle.
  */
 
-export type FactoryProfileMode = "plate" | "polygon_revolve" | "polygon_extrude";
+export type FactoryProfileMode = "plate" | "disk" | "polygon_revolve" | "polygon_extrude";
 
 export type PolygonPoint = { x: number; y: number };
 
@@ -28,7 +29,9 @@ export type FactoryIrDraft = {
     holeDiameter: number;
     holeCx: number;
     holeCy: number;
-    /** polygon modes */
+    /** disk mode — outer circle diameter */
+    diskDiameter: number;
+    /** polygon / disk profile id */
     profileId: string;
     points: PolygonPoint[];
     revolveAngle: number;
@@ -46,7 +49,7 @@ type EntityLike = {
     diameter?: number;
 };
 type HoleFeature = { kind?: string; id?: string; center?: number[]; diameter?: number };
-type DimLike = { type?: string; id?: string; target?: string; value?: number };
+type DimLike = { type?: string; id?: string; target?: string; value?: number; dim_type?: string };
 type ExtrudeOp = { kind?: string; profile?: string; height?: number };
 type RevolveOp = { kind?: string; profile?: string; angle?: number };
 
@@ -69,6 +72,28 @@ function inferExtrudeHeight(
     profileSpan: number,
     defaultExtrude: number,
 ): number {
+    const thicknessDims = (dimensions ?? [])
+        .filter((d) => {
+            const target = String(d.target ?? "").toLowerCase();
+            const id = String(d.id ?? "").toLowerCase();
+            const semantic = String(d.dim_type ?? "").toLowerCase();
+            return (
+                d.type === "thickness" ||
+                semantic === "thickness" ||
+                id.includes("thick") ||
+                id === "t" ||
+                ["thickness", "t", "depth", "extrude", "height", "plate_thickness"].includes(target) ||
+                target.includes("thickness") ||
+                target.endsWith(".t")
+            );
+        })
+        .map((d) => positive(d.value, 0))
+        .filter((v) => v >= 0.1 && v <= 50);
+
+    if (thicknessDims.length > 0) {
+        return Math.max(...thicknessDims);
+    }
+
     const extrude = ops.find((o) => o.kind === "extrude") as ExtrudeOp | undefined;
     const fromOp = positive(extrude?.height, 0);
     if (fromOp > 0) return fromOp;
@@ -76,21 +101,6 @@ function inferExtrudeHeight(
     for (const key of ["preview_extrude_height", "thickness", "extrude_height"] as const) {
         const v = positive(meta[key], 0);
         if (v > 0) return v;
-    }
-
-    for (const d of dimensions ?? []) {
-        const target = String(d.target ?? "").toLowerCase();
-        const id = String(d.id ?? "").toLowerCase();
-        if (
-            d.type === "thickness" ||
-            id.includes("thick") ||
-            id === "t" ||
-            ["thickness", "t", "depth", "extrude", "height"].includes(target) ||
-            target.endsWith(".t")
-        ) {
-            const v = positive(d.value, 0);
-            if (v > 0) return v;
-        }
     }
 
     if (profileSpan > 0) {
@@ -112,7 +122,7 @@ function parsePoints(raw: number[][] | undefined): PolygonPoint[] {
     if (!Array.isArray(raw)) return [];
     return raw
         .filter((p) => Array.isArray(p) && p.length >= 2)
-        .map((p, i) => ({
+        .map((p) => ({
             x: Number(p[0]) || 0,
             y: Number(p[1]) || 0,
         }))
@@ -133,6 +143,8 @@ export function inferProfileMode(ir: Record<string, unknown> | null | undefined)
     if (extrude?.profile) {
         const poly = entities.find((e) => e.kind === "polygon" && e.id === extrude.profile);
         if (poly && (poly.points?.length ?? 0) >= 3) return "polygon_extrude";
+        const circle = entities.find((e) => e.kind === "circle" && e.id === extrude.profile);
+        if (circle) return "disk";
     }
     if (hasSheetBend) {
         const poly = entities.find((e) => e.kind === "polygon" && (e.points?.length ?? 0) >= 3);
@@ -141,18 +153,38 @@ export function inferProfileMode(ir: Record<string, unknown> | null | undefined)
     // Any polygon profile with ≥3 points wins over a stale flat-plate draft.
     const anyPoly = entities.find((e) => e.kind === "polygon" && (e.points?.length ?? 0) >= 3);
     if (anyPoly && extrude) return "polygon_extrude";
+    const hasRect = entities.some((e) => e.kind === "rect");
+    const circles = entities.filter((e) => e.kind === "circle");
+    if (!hasRect && circles.length > 0) return "disk";
     return "plate";
 }
 
-function holesFromIr(features: HoleFeature[] | undefined): FactoryHoleDraft[] {
+function holesFromIr(
+    features: HoleFeature[] | undefined,
+    dimensions?: DimLike[],
+): FactoryHoleDraft[] {
     return (features ?? [])
         .filter((f) => f.kind === "hole")
-        .map((f, i) => ({
-            id: String(f.id ?? `h${i + 1}`),
-            diameter: positive(f.diameter, 8),
-            cx: Number(f.center?.[0]) || 0,
-            cy: Number(f.center?.[1]) || 0,
-        }));
+        .map((f, i) => {
+            const id = String(f.id ?? `h${i + 1}`);
+            const fromEntity = positive(f.diameter, 0);
+            const fromDim = dimValue(dimensions, (d) => {
+                const t = String(d.target ?? "");
+                const typ = String(d.type ?? "");
+                return t === id && (typ === "diameter" || typ === "linear" || typ === "radius");
+            });
+            // Prefer plausible hole Ø (≤50) over spacing misreads (e.g. 114).
+            let diameter = fromEntity > 0 ? fromEntity : 8;
+            if (fromDim > 0 && fromDim <= 50 && (fromEntity <= 0 || fromDim >= fromEntity * 0.5)) {
+                diameter = fromDim;
+            }
+            return {
+                id,
+                diameter,
+                cx: Number(f.center?.[0]) || 0,
+                cy: Number(f.center?.[1]) || 0,
+            };
+        });
 }
 
 /** Prefer labeled dimensions when entity size clearly disagrees (common OCR underfit). */
@@ -242,6 +274,59 @@ function resolvePlateSize(
     return { width: positive(width, 100), height: positive(height, 60) };
 }
 
+function resolveDiskDiameter(
+    circle: EntityLike,
+    dimensions: DimLike[] | undefined,
+): number {
+    const entityD = positive(circle.diameter, 0);
+    const id = String(circle.id ?? "");
+    const labeled =
+        dimValue(dimensions, (d) => {
+            const t = String(d.target ?? "");
+            const typ = String(d.type ?? "");
+            const dimId = String(d.id ?? "").toLowerCase();
+            return (
+                t === id &&
+                (typ === "diameter" || typ === "linear") &&
+                !dimId.startsWith("ocr_")
+            );
+        }) ||
+        dimValue(dimensions, (d) => {
+            const t = String(d.target ?? "");
+            const typ = String(d.type ?? "");
+            return t === id && (typ === "diameter" || typ === "linear");
+        });
+    if (labeled > 0 && (entityD <= 0 || labeled >= entityD * 1.5 || entityD < 10)) {
+        return labeled;
+    }
+    if (labeled > 0 && entityD > 0 && Math.abs(labeled - entityD) / entityD < 0.15) {
+        return labeled;
+    }
+    return positive(entityD || labeled, 100);
+}
+
+function emptyDraft(partial: Partial<FactoryIrDraft>): FactoryIrDraft {
+    return {
+        mode: "plate",
+        units: "mm",
+        plateId: "plate",
+        width: 100,
+        height: 60,
+        extrudeHeight: 2,
+        hasHole: false,
+        holeId: "h1",
+        holeDiameter: 8,
+        holeCx: 0,
+        holeCy: 0,
+        diskDiameter: 100,
+        profileId: "profile",
+        points: [],
+        revolveAngle: 360,
+        holes: [],
+        ...partial,
+    };
+}
+
 export function irToDraft(ir: Record<string, unknown> | null | undefined): FactoryIrDraft {
     const entities = (ir?.entities as EntityLike[] | undefined) ?? [];
     const features = (ir?.features as HoleFeature[] | undefined) ?? [];
@@ -250,7 +335,7 @@ export function irToDraft(ir: Record<string, unknown> | null | undefined): Facto
     const units = ir?.units === "in" ? "in" : "mm";
     const meta = (ir?.metadata as Record<string, unknown> | undefined) ?? {};
     const defaultExtrude = units === "in" ? 0.08 : 2;
-    const holes = holesFromIr(features);
+    const holes = holesFromIr(features, dimensions);
     const hole = holes[0];
     const mode = inferProfileMode(ir);
 
@@ -258,13 +343,9 @@ export function irToDraft(ir: Record<string, unknown> | null | undefined): Facto
         const revolve = ops.find((o) => o.kind === "revolve") as RevolveOp | undefined;
         const profileId = String(revolve?.profile ?? "profile");
         const poly = entities.find((e) => e.kind === "polygon" && e.id === profileId) ?? entities.find((e) => e.kind === "polygon");
-        return {
+        return emptyDraft({
             mode,
             units,
-            plateId: "plate",
-            width: 100,
-            height: 60,
-            extrudeHeight: defaultExtrude,
             hasHole: holes.length > 0,
             holeId: hole?.id ?? "h1",
             holeDiameter: hole?.diameter ?? 8,
@@ -274,7 +355,7 @@ export function irToDraft(ir: Record<string, unknown> | null | undefined): Facto
             points: parsePoints(poly?.points),
             revolveAngle: positive(revolve?.angle, 360),
             holes,
-        };
+        });
     }
 
     if (mode === "polygon_extrude") {
@@ -285,58 +366,65 @@ export function irToDraft(ir: Record<string, unknown> | null | undefined): Facto
         const polySpan = polyPoints.length
             ? Math.max(...polyPoints.map((p) => Math.max(Math.abs(p.x), Math.abs(p.y))))
             : 0;
-        return {
+        return emptyDraft({
             mode,
             units,
-            plateId: "plate",
-            width: 100,
-            height: 60,
-            extrudeHeight: inferExtrudeHeight(
-                ops,
-                ir?.dimensions as DimLike[] | undefined,
-                meta,
-                units,
-                polySpan,
-                defaultExtrude,
-            ),
+            extrudeHeight: inferExtrudeHeight(ops, dimensions, meta, units, polySpan, defaultExtrude),
             hasHole: holes.length > 0,
             holeId: hole?.id ?? "h1",
             holeDiameter: hole?.diameter ?? 8,
             holeCx: hole?.cx ?? 0,
             holeCy: hole?.cy ?? 0,
             profileId: String(poly?.id ?? profileId),
-            points: parsePoints(poly?.points),
-            revolveAngle: 360,
+            points: polyPoints,
             holes,
-        };
+        });
+    }
+
+    if (mode === "disk") {
+        const extrude = ops.find((o) => o.kind === "extrude") as ExtrudeOp | undefined;
+        const profileId = String(extrude?.profile ?? "");
+        const circle =
+            (profileId ? entities.find((e) => e.kind === "circle" && e.id === profileId) : undefined) ??
+            entities
+                .filter((e) => e.kind === "circle")
+                .sort((a, b) => positive(b.diameter, 0) - positive(a.diameter, 0))[0] ??
+            {};
+        const diameter = resolveDiskDiameter(circle, dimensions);
+        return emptyDraft({
+            mode: "disk",
+            units,
+            plateId: String(circle.id ?? "disk"),
+            profileId: String(circle.id ?? (profileId || "disk")),
+            diskDiameter: diameter,
+            width: diameter,
+            height: diameter,
+            extrudeHeight: inferExtrudeHeight(ops, dimensions, meta, units, diameter, defaultExtrude),
+            hasHole: holes.length > 0,
+            holeId: hole?.id ?? "h1",
+            holeDiameter: hole?.diameter ?? 8,
+            holeCx: hole?.cx ?? 0,
+            holeCy: hole?.cy ?? 0,
+            holes,
+        });
     }
 
     const rect = entities.find((e) => e.kind === "rect") ?? {};
     const { width: w, height: h } = resolvePlateSize(rect, dimensions);
-    return {
+    return emptyDraft({
         mode: "plate",
         units,
         plateId: String(rect.id ?? "plate"),
         width: w,
         height: h,
-        extrudeHeight: inferExtrudeHeight(
-            ops,
-            dimensions,
-            meta,
-            units,
-            Math.max(w, h),
-            defaultExtrude,
-        ),
+        extrudeHeight: inferExtrudeHeight(ops, dimensions, meta, units, Math.max(w, h), defaultExtrude),
         hasHole: holes.length > 0,
         holeId: hole?.id ?? "h1",
         holeDiameter: hole?.diameter ?? 8,
         holeCx: hole?.cx ?? w / 2,
         holeCy: hole?.cy ?? h / 2,
-        profileId: "profile",
-        points: [],
-        revolveAngle: 360,
         holes,
-    };
+    });
 }
 
 function buildHoleFeatures(holes: FactoryHoleDraft[]): HoleFeature[] {
@@ -364,21 +452,66 @@ function mergeBaseFields(out: Record<string, unknown>, base?: Record<string, unk
     return out;
 }
 
+/** Apply labeled diameter/edge dims onto entity + hole fields (FE mirror of backend materialize). */
+export function syncLabeledDimensions(ir: Record<string, unknown>): Record<string, unknown> {
+    const out = structuredClone(ir);
+    const entities = Array.isArray(out.entities) ? (out.entities as EntityLike[]) : [];
+    const features = Array.isArray(out.features) ? (out.features as HoleFeature[]) : [];
+    const dimensions = out.dimensions as DimLike[] | undefined;
+    const ops = Array.isArray(out.ops) ? ([...(out.ops as ExtrudeOp[])] as ExtrudeOp[]) : [];
+
+    for (const ent of entities) {
+        if (ent.kind !== "circle" || !ent.id) continue;
+        ent.diameter = resolveDiskDiameter(ent, dimensions);
+    }
+    const syncedHoles = holesFromIr(features, dimensions);
+    if (syncedHoles.length > 0) {
+        const nonHoles = features.filter((f) => f.kind !== "hole");
+        out.features = [...nonHoles, ...buildHoleFeatures(syncedHoles)];
+    }
+    const units = out.units === "in" ? "in" : "mm";
+    const meta = (out.metadata as Record<string, unknown> | undefined) ?? {};
+    const span = Math.max(
+        ...entities.map((e) =>
+            e.kind === "circle"
+                ? positive(e.diameter, 0)
+                : Math.max(positive(e.width, 0), positive(e.height, 0)),
+        ),
+        0,
+    );
+    const thickness = inferExtrudeHeight(ops, dimensions, meta, units, span, units === "in" ? 0.08 : 2);
+    out.ops = ops.map((op) =>
+        op.kind === "extrude" ? { ...op, height: thickness } : op,
+    );
+    out.entities = entities;
+    return out;
+}
+
 export function draftToIr(draft: FactoryIrDraft, base?: Record<string, unknown> | null): Record<string, unknown> {
-    // Never silently downgrade a formed L-profile / polygon solid back to a flat
+    // Never silently downgrade a formed L-profile / polygon / disk solid back to a flat
     // plate when Review is still stuck on the plate form (mode UI desync).
     let effective = draft;
-    if (draft.mode === "plate" && base && inferProfileMode(base) !== "plate") {
-        const fromBase = irToDraft(base);
-        effective = {
-            ...fromBase,
-            units: draft.units,
-            // Keep operator thickness edits when they touched extrude on the plate form.
-            extrudeHeight:
-                draft.extrudeHeight > 0 && Math.abs(draft.extrudeHeight - fromBase.extrudeHeight) > 0.01
-                    ? draft.extrudeHeight
-                    : fromBase.extrudeHeight,
-        };
+    if (draft.mode === "plate" && base) {
+        const baseMode = inferProfileMode(base);
+        if (baseMode !== "plate") {
+            const fromBase = irToDraft(base);
+            effective = {
+                ...fromBase,
+                units: draft.units,
+                // Keep operator thickness edits when they touched extrude on the plate form.
+                extrudeHeight:
+                    draft.extrudeHeight > 0 && Math.abs(draft.extrudeHeight - fromBase.extrudeHeight) > 0.01
+                        ? draft.extrudeHeight
+                        : fromBase.extrudeHeight,
+                // Keep hole edits from the plate form when present.
+                holes: draft.holes.length > 0 ? draft.holes : fromBase.holes,
+                hasHole: draft.holes.length > 0 || draft.hasHole || fromBase.hasHole,
+                diskDiameter:
+                    draft.diskDiameter > 0 && draft.mode === "plate"
+                        ? fromBase.diskDiameter
+                        : draft.diskDiameter || fromBase.diskDiameter,
+            };
+        }
     }
 
     if (effective.mode === "polygon_revolve" && effective.points.length >= 3) {
@@ -425,6 +558,63 @@ export function draftToIr(draft: FactoryIrDraft, base?: Record<string, unknown> 
             dimensions: Array.isArray(base?.dimensions) ? base.dimensions : [],
             features: buildHoleFeatures(effective.holes),
             ops,
+            clarify: [],
+        };
+        return mergeBaseFields(ir, base);
+    }
+
+    if (effective.mode === "disk") {
+        const profileId = effective.profileId || effective.plateId || "disk";
+        const diameter = positive(effective.diskDiameter || effective.width, 100);
+        const baseEntities = Array.isArray(base?.entities) ? (base!.entities as EntityLike[]) : [];
+        const otherCircles = baseEntities
+            .filter((e) => e.kind === "circle" && e.id !== profileId)
+            .map((e) => ({
+                kind: "circle" as const,
+                id: String(e.id),
+                center: Array.isArray(e.center) ? e.center : [0, 0],
+                diameter: resolveDiskDiameter(e, base?.dimensions as DimLike[] | undefined),
+            }));
+        const holeList =
+            effective.holes.length > 0
+                ? effective.holes
+                : effective.hasHole
+                  ? [
+                        {
+                            id: effective.holeId,
+                            diameter: effective.holeDiameter,
+                            cx: effective.holeCx,
+                            cy: effective.holeCy,
+                        },
+                    ]
+                  : [];
+        const dimensions: unknown[] = [
+            { type: "diameter", id: "d_outer", value: diameter, target: profileId },
+            { type: "linear", id: "t", value: effective.extrudeHeight, target: "plate_thickness" },
+        ];
+        for (const h of holeList) {
+            dimensions.push({
+                type: "diameter",
+                id: `hole_d_${h.id}`,
+                value: h.diameter,
+                target: h.id,
+            });
+        }
+        const ir: Record<string, unknown> = {
+            units: effective.units,
+            view: typeof base?.view === "string" ? base.view : "front",
+            entities: [
+                {
+                    kind: "circle",
+                    id: profileId,
+                    center: [0, 0],
+                    diameter,
+                },
+                ...otherCircles,
+            ],
+            dimensions,
+            features: buildHoleFeatures(holeList),
+            ops: [{ kind: "extrude", profile: profileId, height: effective.extrudeHeight }],
             clarify: [],
         };
         return mergeBaseFields(ir, base);
@@ -479,7 +669,7 @@ export function draftToIr(draft: FactoryIrDraft, base?: Record<string, unknown> 
 
 /** Operator confirms extracted IR as-is (clears clarify flags for finalize). */
 export function confirmExtractedIr(base: Record<string, unknown>): Record<string, unknown> {
-    const out = structuredClone(base);
+    const out = syncLabeledDimensions(structuredClone(base));
     out.clarify = [];
     if (out.metadata && typeof out.metadata === "object") {
         const meta = { ...(out.metadata as Record<string, unknown>) };

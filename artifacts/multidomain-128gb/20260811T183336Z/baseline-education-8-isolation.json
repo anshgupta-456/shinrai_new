@@ -1,0 +1,90 @@
+{
+  "ok": true,
+  "checks": [
+    {
+      "id": "file_cross_product",
+      "status": "pass",
+      "message": "http=404"
+    },
+    {
+      "id": "file_cross_tenant",
+      "status": "pass",
+      "message": "http=404"
+    },
+    {
+      "id": "file_cross_product",
+      "status": "pass",
+      "message": "http=404"
+    },
+    {
+      "id": "file_cross_tenant",
+      "status": "pass",
+      "message": "http=404"
+    },
+    {
+      "id": "file_cross_product",
+      "status": "pass",
+      "message": "http=404"
+    },
+    {
+      "id": "file_cross_tenant",
+      "status": "pass",
+      "message": "http=404"
+    },
+    {
+      "id": "file_cross_product",
+      "status": "pass",
+      "message": "http=404"
+    },
+    {
+      "id": "file_cross_tenant",
+      "status": "pass",
+      "message": "http=404"
+    },
+    {
+      "id": "file_cross_product",
+      "status": "pass",
+      "message": "http=404"
+    },
+    {
+      "id": "file_cross_tenant",
+      "status": "pass",
+      "message": "http=404"
+    },
+    {
+      "id": "file_cross_product",
+      "status": "pass",
+      "message": "http=404"
+    },
+    {
+      "id": "file_cross_tenant",
+      "status": "pass",
+      "message": "http=404"
+    },
+    {
+      "id": "file_cross_product",
+      "status": "pass",
+      "message": "http=404"
+    },
+    {
+      "id": "file_cross_tenant",
+      "status": "pass",
+      "message": "http=404"
+    },
+    {
+      "id": "file_cross_product",
+      "status": "pass",
+      "message": "http=404"
+    },
+    {
+      "id": "file_cross_tenant",
+      "status": "pass",
+      "message": "http=404"
+    },
+    {
+      "id": "isolation_summary",
+      "status": "pass",
+      "message": "no leaks observed"
+    }
+  ]
+}

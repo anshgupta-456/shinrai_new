@@ -27,7 +27,7 @@ Default port: **3137**. Rewrites `/agent/*` to the BE.
 
 | Service | Env | Purpose |
 |---------|-----|---------|
-| GBrain | `SHINRAI_BRAIN_URL=http://127.0.0.1:8212` | Brain search + grounding |
+| GBrain | `SHINRAI_BRAIN_URL=http://127.0.0.1:8210` | Brain search + grounding (corp/edu). Factory plane host publish is `:8212` → container `:8210`. |
 | Agent runtime | `SHINRAI_AGENT_RUNTIME_URL_*` | Live assistant turns |
 | LLM stack | compose in `deploy/` | Genius + fast-lane on WS |
 

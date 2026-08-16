@@ -37,6 +37,20 @@ def _outline_entity(
     """The part profile in mm, preferring the measured polygon over a bare rect."""
     outline = geom.outline
     assert outline is not None
+    # Near-circular outline (disk/flange) → circle entity, not a rect plate.
+    if getattr(outline, "is_circular", False) or (
+        abs(outline.aspect - 1.0) <= 0.12
+        and outline.corner_count >= 6
+        and not outline.is_rectangular
+    ):
+        od = max(float(width_mm), float(height_mm))
+        return {
+            "kind": "circle",
+            "id": "disk",
+            "center": [round(od / 2.0, 4), round(od / 2.0, 4)],
+            "diameter": round(od, 4),
+            "source": "cv",
+        }
     if outline.is_rectangular or len(outline.points) < 3:
         return {
             "kind": "rect",
@@ -44,6 +58,7 @@ def _outline_entity(
             "corner": [0.0, 0.0],
             "width": round(width_mm, 4),
             "height": round(height_mm, 4),
+            "source": "cv",
         }
 
     x0, y0, x1, y1 = outline.bbox
@@ -55,6 +70,7 @@ def _outline_entity(
             "corner": [0.0, 0.0],
             "width": round(width_mm, 4),
             "height": round(height_mm, 4),
+            "source": "cv",
         }
     # Page-normalised polygon → part-relative → millimetres. Y is flipped: raster
     # rows increase downward, CAD Y increases upward.
@@ -76,8 +92,9 @@ def _outline_entity(
             "corner": [0.0, 0.0],
             "width": round(width_mm, 4),
             "height": round(height_mm, 4),
+            "source": "cv",
         }
-    return {"kind": "polygon", "id": "plate", "points": deduped}
+    return {"kind": "polygon", "id": "plate", "points": deduped, "source": "cv"}
 
 
 def _hole_features(
@@ -170,6 +187,11 @@ def build_cv_ir(
         )
 
     entities = [_outline_entity(geom, w_mm, h_mm)]
+    is_disk = bool(entities and entities[0].get("kind") == "circle")
+    if is_disk:
+        # Square envelope for hole UV → mm (matches disk IR convention).
+        od = float(entities[0]["diameter"])
+        w_mm = h_mm = od
     features: list[dict[str, Any]] = []
     if geom.holes:
         if hole_diameter_mm and float(hole_diameter_mm) > 0:
@@ -190,14 +212,21 @@ def build_cv_ir(
                 }
             )
 
+    profile_id = "disk" if is_disk else "plate"
     ops: list[dict[str, Any]] = []
     if t_mm is not None:
-        ops.append({"kind": "extrude", "profile": "plate", "height": round(t_mm, 4)})
+        ops.append({"kind": "extrude", "profile": profile_id, "height": round(t_mm, 4)})
 
-    dimensions = [
-        {"type": "linear", "id": "w", "value": round(w_mm, 4), "target": "plate.w"},
-        {"type": "linear", "id": "h", "value": round(h_mm, 4), "target": "plate.h"},
-    ]
+    if is_disk:
+        dimensions = [
+            {"type": "diameter", "id": "d_outer", "value": round(w_mm, 4), "target": "outer"},
+            {"type": "diameter", "id": "d_disk", "value": round(w_mm, 4), "target": "disk"},
+        ]
+    else:
+        dimensions = [
+            {"type": "linear", "id": "w", "value": round(w_mm, 4), "target": "plate.w"},
+            {"type": "linear", "id": "h", "value": round(h_mm, 4), "target": "plate.h"},
+        ]
 
     return {
         "units": units,

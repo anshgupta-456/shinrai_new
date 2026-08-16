@@ -6,7 +6,7 @@ gating, the namespace-gated SQLite data plane, the **HMAC approve-then-send moat
 and proxies to every sidecar (GBrain, ingest, ASR, Factory, hermes runtimes).
 
 - **Stack:** Express + TypeScript ESM, run via `tsx` (no build step). Port `PORT`
-  (dev 3051; compose pins 3001).
+  (default **3001**; compose also pins 3001).
 - **Run:** `npm install && npm run dev` with `SHINRAI_DB_PATH` + `SUPABASE_JWT_SECRET`
   set (see `projects/shinrai/docs/LOCAL-DEV.md`).
 - **Boot:** `src/server.ts` → moat self-test (crashes if the verifier is broken) →

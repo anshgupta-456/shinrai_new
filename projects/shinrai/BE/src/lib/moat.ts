@@ -9,13 +9,16 @@
  * not enter tsc's check graph. The type surface is declared here and the boot
  * self-test proves the runtime actually matches it.
  *
- * The Core VERIFIES tokens the agent minted and NEVER re-signs (sacred
- * invariant #1). signApprovalToken is exposed ONLY for the boot self-test +
- * test harnesses, never for landing.
+ * The Core VERIFIES tokens at landing and NEVER re-signs a stored token
+ * (sacred invariant #1). signApprovalToken is used for: boot self-test, test
+ * harnesses, and B6 first-sign of unsigned Hermes ActionIntents (Hermes holds
+ * no MOAT_SECRET in that mode). Landing still verifies the stored token only.
  *
- * SHINRAI_MOAT_SECRET: per-deployment, same value as the runtime homes'
- * MOAT_SECRET. Unset → moatSecret() returns null and every approve path
- * fails closed (403), but the BE still boots so /health works.
+ * SHINRAI_MOAT_SECRET: per-deployment signing material. On the B6/Stage-7 path
+ * desktop injects HKDF(WDK,"moat-sign-v1") hex here — never on a shared remote
+ * Hermes home. Credential AES uses SHINRAI_CRED_ENC_KEY (F11) when set; see
+ * cryptoKeys.ts. Unset → moatSecret() returns null and every approve path fails
+ * closed (403), but the BE still boots so /health works.
  */
 import type { ApprovalActionKind } from "../../../moat/hmac/agentApprovals.types.ts";
 

@@ -138,15 +138,32 @@ services:
       GOOGLE_OAUTH_CLIENT_ID: ${GOOGLE_OAUTH_CLIENT_ID:-}
       GOOGLE_OAUTH_CLIENT_SECRET: ${GOOGLE_OAUTH_CLIENT_SECRET:-}
       GOOGLE_OAUTH_REDIRECT_URI: ${GOOGLE_OAUTH_REDIRECT_URI:-}
-      # Password auth is fail-closed without an operator-provisioned principal.
+      # ── the password boundary ────────────────────────────────────────────
+      # The single principal permitted to hold a password session. On first boot
+      # every other account is disabled (password_disabled=1, auth_version=2).
       # There is no committed demo credential and no public signup: the ONLY
-      # account is the one this contract provisions. Only the nonsecret
-      # in-container path enters the service environment — the secret itself
-      # arrives as a read-only bind, never as an env value or an image layer.
+      # account is the one this contract provisions.
+      #
+      # Required, with no default: a default operator address is a default
+      # account, which is the hole this closes. `:?` so a deploy that forgot it
+      # fails at compose time rather than booting with nobody able to log in.
       SHINRAI_OPERATOR_BOOTSTRAP_EMAIL: ${SHINRAI_OPERATOR_BOOTSTRAP_EMAIL:?set SHINRAI_OPERATOR_BOOTSTRAP_EMAIL in deploy/product/.env}
+      # The in-container PATH only — never the secret. Compose interpolates env
+      # values into `docker inspect`; the password itself arrives as the
+      # read-only bind below and never becomes an env value or an image layer.
       SHINRAI_OPERATOR_BOOTSTRAP_PASSWORD_FILE: /run/secrets/operator-bootstrap-password
     volumes:
       - be-data:/data
+      # Read-only, and mounted ONLY here. The FE never sees it, and neither does
+      # any sidecar: a bootstrap secret readable by a container that authenticates
+      # nobody is a secret with no reason to be there.
+      #
+      # Long-form with create_host_path:false ON PURPOSE. The short `src:dst:ro`
+      # form lets Docker silently create an empty DIRECTORY when the host path is
+      # missing — core-be would then boot, read a directory as a password file,
+      # and fail in a way that looks like a code bug. This makes a missing secret
+      # a startup error instead. For the same reason the source has no `:-`
+      # default: a fallback path reintroduces the default-account hole above.
       - type: bind
         source: ${SHINRAI_OPERATOR_BOOTSTRAP_PASSWORD_FILE:?set SHINRAI_OPERATOR_BOOTSTRAP_PASSWORD_FILE in deploy/product/.env}
         target: /run/secrets/operator-bootstrap-password

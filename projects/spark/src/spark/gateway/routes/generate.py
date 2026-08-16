@@ -14,8 +14,10 @@ from spark.common.cancel import CancelToken
 from spark.common.context import Deadline, RequestContext, WorkloadClass
 from spark.common.ids import ModelAlias, ModelDigest, RequestId, SessionId
 from spark.common.units import Nanos, Tokens
+from spark.gateway.cancel_watch import aiter_with_disconnect_watch
 from spark.gateway.dto.requests import GenerateRequest
 from spark.gateway.dto.responses import ErrorResponse, GenerateChunkSSE
+from spark.gateway.residency import ensure_alias_ready
 from spark.interfaces.runner import ExecuteKind, ExecuteRequest, RequiredCapabilities
 from spark.interfaces.scheduler import (
     AdmissionOutcome,
@@ -88,6 +90,17 @@ async def generate(request: Request, body: GenerateRequest) -> StreamingResponse
     )
 
     future = deps.completions.register(request_id, body.model)
+
+    residency_err = await ensure_alias_ready(
+        manager=deps.model_manager_handle,
+        enabled=deps.request_path_residency,
+        alias=ModelAlias(body.model),
+        request_id=request_id,
+    )
+    if residency_err is not None:
+        deps.completions.cancel(request_id)
+        return residency_err
+
     decision = await deps.admission.evaluate(sched_req)
 
     # AdmissionController enqueues successfully admitted work and returns QUEUE (never ADMIT
@@ -98,15 +111,20 @@ async def generate(request: Request, body: GenerateRequest) -> StreamingResponse
 
         async def event_generator() -> AsyncIterator[str]:
             chunks = await future
-            async for chunk in chunks:
-                sse = GenerateChunkSSE(
-                    request_id=str(request_id),
-                    sequence=chunk.sequence,
-                    text=chunk.text,
-                    tokens=int(chunk.tokens),
-                    finish_reason=chunk.finish.value if chunk.finish else None,
-                )
-                yield f"data: {sse.model_dump_json()}\n\n"
+
+            async def mapped() -> AsyncIterator[str]:
+                async for chunk in chunks:
+                    sse = GenerateChunkSSE(
+                        request_id=str(request_id),
+                        sequence=chunk.sequence,
+                        text=chunk.text,
+                        tokens=int(chunk.tokens),
+                        finish_reason=chunk.finish.value if chunk.finish else None,
+                    )
+                    yield f"data: {sse.model_dump_json()}\n\n"
+
+            async for line in aiter_with_disconnect_watch(request, ctx.cancel, mapped()):
+                yield line
 
         return StreamingResponse(event_generator(), media_type="text/event-stream")
 

@@ -1,0 +1,459 @@
+{
+  "programme": "live_enterprise_pilot",
+  "captured_at": "2026-08-07T17:17:51.251Z",
+  "host": {
+    "platform": "win32",
+    "node": "v22.14.0",
+    "cwd": "D:\\Ansh Gupta\\downloads\\SHINRAI\\projects\\shinrai\\BE"
+  },
+  "live_probes": {
+    "note": "Filled by outer runner / report — this harness is hermetic enterprise-flag simulation"
+  },
+  "flags": {
+    "SHINRAI_WORKSPACE_RUNTIME": true,
+    "SHINRAI_DEV_RUNTIME": true,
+    "SHINRAI_DEV_INTELLIGENCE": true,
+    "SHINRAI_DESKTOP_EXPERIENCE": true,
+    "SHINRAI_MEETING_INTELLIGENCE": true,
+    "SHINRAI_FACTORY_INTELLIGENCE": true,
+    "SHINRAI_BRAIN_INTELLIGENCE": true,
+    "SHINRAI_PLATFORM_INTEGRATION": true,
+    "SHINRAI_PLATFORM_VALIDATION": true,
+    "SHINRAI_EXTENSION_SDK": true,
+    "SHINRAI_LOCAL_FIRST": true
+  },
+  "forbidden_programmes_off": {
+    "SHINRAI_PLUGIN_RUNTIME": true,
+    "SHINRAI_MARKETPLACE": true
+  },
+  "config_ok": true,
+  "config_issues": [
+    {
+      "severity": "warn",
+      "code": "sil_url",
+      "message": "WR enabled without SIL_BASE_URL (expect degraded / fail-soft path)"
+    }
+  ],
+  "pilot_report": {
+    "phase": "6.6",
+    "ok": true,
+    "at": "2026-08-07T17:17:51.248Z",
+    "suites": [
+      {
+        "suite": "e2e",
+        "ok": true,
+        "passed": 7,
+        "failed": 0,
+        "skipped": 0,
+        "warned": 0,
+        "checks": [
+          {
+            "id": "e2e.developer_intelligence",
+            "suite": "e2e",
+            "status": "pass",
+            "message": "intents=21 primary=intent.dev.search",
+            "latency_ms": 16
+          },
+          {
+            "id": "e2e.meeting_intelligence",
+            "suite": "e2e",
+            "status": "pass",
+            "message": "recipes=5 selected=meeting.timeline_v1",
+            "latency_ms": 381
+          },
+          {
+            "id": "e2e.factory_intelligence",
+            "suite": "e2e",
+            "status": "pass",
+            "message": "recipes=5 selected=factory.qa_v1",
+            "latency_ms": 89
+          },
+          {
+            "id": "e2e.brain_intelligence",
+            "suite": "e2e",
+            "status": "pass",
+            "message": "recipes=5 hits=1 run_ok=true",
+            "detail": {
+              "knowledge_id": "kn_cd544a4e-3"
+            },
+            "latency_ms": 369
+          },
+          {
+            "id": "e2e.workspace_runtime",
+            "suite": "e2e",
+            "status": "pass",
+            "message": "WR flag on — pilot must use existing WR smokes for deep pipeline proof",
+            "detail": {
+              "note": "frozen; deep WR suite lives in test:workspace"
+            }
+          },
+          {
+            "id": "e2e.developer_runtime",
+            "suite": "e2e",
+            "status": "pass",
+            "message": "Dev Runtime flag on (nested under WR)"
+          },
+          {
+            "id": "e2e.platform_integration",
+            "suite": "e2e",
+            "status": "pass",
+            "message": "nav=developer→meetings→factory→brain config_ok=true",
+            "latency_ms": 91
+          }
+        ]
+      },
+      {
+        "suite": "cross_product",
+        "ok": true,
+        "passed": 9,
+        "failed": 0,
+        "skipped": 0,
+        "warned": 0,
+        "checks": [
+          {
+            "id": "cross.unified_navigation",
+            "suite": "cross_product",
+            "status": "pass",
+            "message": "developer:on → meetings:on → factory:on → brain:on"
+          },
+          {
+            "id": "cross.developer_brain",
+            "suite": "cross_product",
+            "status": "pass",
+            "message": "dev→brain"
+          },
+          {
+            "id": "cross.meeting_brain",
+            "suite": "cross_product",
+            "status": "pass",
+            "message": "meeting→brain"
+          },
+          {
+            "id": "cross.factory_brain",
+            "suite": "cross_product",
+            "status": "pass",
+            "message": "factory→brain"
+          },
+          {
+            "id": "cross.developer_meeting",
+            "suite": "cross_product",
+            "status": "pass",
+            "message": "dev→meeting reference linked"
+          },
+          {
+            "id": "cross.developer_factory",
+            "suite": "cross_product",
+            "status": "pass",
+            "message": "dev→factory reference linked"
+          },
+          {
+            "id": "cross.references_list",
+            "suite": "cross_product",
+            "status": "pass",
+            "message": "refs=5"
+          },
+          {
+            "id": "cross.unified_search",
+            "suite": "cross_product",
+            "status": "pass",
+            "message": "hits=2 modules=brain,omnisearch",
+            "latency_ms": 104
+          },
+          {
+            "id": "cross.shared_workspace_context",
+            "suite": "cross_product",
+            "status": "pass",
+            "message": "notification + activity recorded for shared context"
+          }
+        ]
+      },
+      {
+        "suite": "multi_user",
+        "ok": true,
+        "passed": 6,
+        "failed": 0,
+        "skipped": 0,
+        "warned": 1,
+        "checks": [
+          {
+            "id": "multi.tenant_isolation_notifications",
+            "suite": "multi_user",
+            "status": "pass",
+            "message": "notifications isolated"
+          },
+          {
+            "id": "multi.tenant_isolation_references",
+            "suite": "multi_user",
+            "status": "pass",
+            "message": "a=1 b=1"
+          },
+          {
+            "id": "multi.product_isolation_permissions",
+            "suite": "multi_user",
+            "status": "pass",
+            "message": "corp_grants=6 factory_grants=5"
+          },
+          {
+            "id": "multi.concurrent_users_workspaces",
+            "suite": "multi_user",
+            "status": "pass",
+            "message": "concurrent activity isolated",
+            "latency_ms": 0
+          },
+          {
+            "id": "multi.concurrent_pipelines",
+            "suite": "multi_user",
+            "status": "pass",
+            "message": "a_ok=true b_ok=true"
+          },
+          {
+            "id": "multi.workspace_isolation_posture",
+            "suite": "multi_user",
+            "status": "warn",
+            "message": "WR on — rely on WR ns tests for deep workspace isolation"
+          },
+          {
+            "id": "multi.permission_enforcement",
+            "suite": "multi_user",
+            "status": "pass",
+            "message": "permission matrix derived from flags+product (Phase 6.5)"
+          }
+        ]
+      },
+      {
+        "suite": "deployment",
+        "ok": true,
+        "passed": 7,
+        "failed": 0,
+        "skipped": 3,
+        "warned": 0,
+        "checks": [
+          {
+            "id": "deploy.config_base",
+            "suite": "deployment",
+            "status": "pass",
+            "message": "platform config ok"
+          },
+          {
+            "id": "deploy.profile_catalogue",
+            "suite": "deployment",
+            "status": "pass",
+            "message": "profiles=development,single_user,enterprise"
+          },
+          {
+            "id": "deploy.matched_profile",
+            "suite": "deployment",
+            "status": "pass",
+            "message": "matched=single_user score=5",
+            "detail": {
+              "profile_id": "single_user",
+              "score": 5
+            }
+          },
+          {
+            "id": "deploy.local_workstation",
+            "suite": "deployment",
+            "status": "pass",
+            "message": "LOCAL_FIRST + DATA_ROOT ready"
+          },
+          {
+            "id": "deploy.laptop_spark_server",
+            "suite": "deployment",
+            "status": "skip",
+            "message": "SHINRAI_SPARK_URL unset"
+          },
+          {
+            "id": "deploy.enterprise",
+            "suite": "deployment",
+            "status": "skip",
+            "message": "LOCAL_FIRST on — not enterprise topology"
+          },
+          {
+            "id": "deploy.gpu_appliance",
+            "suite": "deployment",
+            "status": "skip",
+            "message": "set SHINRAI_SPARK_URL and SHINRAI_BRAIN_URL for GPU appliance"
+          },
+          {
+            "id": "deploy.forbidden.SHINRAI_PLUGIN_RUNTIME",
+            "suite": "deployment",
+            "status": "pass",
+            "message": "SHINRAI_PLUGIN_RUNTIME off"
+          },
+          {
+            "id": "deploy.forbidden.SHINRAI_MARKETPLACE",
+            "suite": "deployment",
+            "status": "pass",
+            "message": "SHINRAI_MARKETPLACE off"
+          },
+          {
+            "id": "deploy.forbidden.SHINRAI_ENTERPRISE_EXTENSIONS",
+            "suite": "deployment",
+            "status": "pass",
+            "message": "SHINRAI_ENTERPRISE_EXTENSIONS off"
+          }
+        ]
+      },
+      {
+        "suite": "desktop",
+        "ok": true,
+        "passed": 1,
+        "failed": 0,
+        "skipped": 0,
+        "warned": 0,
+        "checks": [
+          {
+            "id": "e2e.desktop_experience",
+            "suite": "desktop",
+            "status": "pass",
+            "message": "Desktop Experience flag on — chrome consumes Core/WR SSE (frozen)"
+          }
+        ]
+      },
+      {
+        "suite": "fence",
+        "ok": true,
+        "passed": 2,
+        "failed": 0,
+        "skipped": 0,
+        "warned": 0,
+        "checks": [
+          {
+            "id": "fence.no_new_runtime",
+            "suite": "fence",
+            "status": "pass",
+            "message": "platformValidation package fence clean"
+          },
+          {
+            "id": "fence.no_plugin_marketplace",
+            "suite": "fence",
+            "status": "pass",
+            "message": "Phase 6.6 does not implement Plugin Runtime or Marketplace"
+          }
+        ]
+      }
+    ],
+    "summary": {
+      "passed": 32,
+      "failed": 0,
+      "skipped": 3,
+      "warned": 1,
+      "total": 36
+    }
+  },
+  "enterprise_topology_checks": [
+    {
+      "id": "deploy.config_base",
+      "suite": "deployment",
+      "status": "pass",
+      "message": "platform config ok"
+    },
+    {
+      "id": "deploy.profile_catalogue",
+      "suite": "deployment",
+      "status": "pass",
+      "message": "profiles=development,single_user,enterprise"
+    },
+    {
+      "id": "deploy.matched_profile",
+      "suite": "deployment",
+      "status": "pass",
+      "message": "matched=enterprise score=8",
+      "detail": {
+        "profile_id": "enterprise",
+        "score": 8
+      }
+    },
+    {
+      "id": "deploy.local_workstation",
+      "suite": "deployment",
+      "status": "skip",
+      "message": "not in local_first mode"
+    },
+    {
+      "id": "deploy.laptop_spark_server",
+      "suite": "deployment",
+      "status": "pass",
+      "message": "Spark URL set + brain plane available"
+    },
+    {
+      "id": "deploy.enterprise",
+      "suite": "deployment",
+      "status": "pass",
+      "message": "enterprise posture: local-first off, spark map required, WR off"
+    },
+    {
+      "id": "deploy.gpu_appliance",
+      "suite": "deployment",
+      "status": "pass",
+      "message": "Spark + GBrain URLs configured for appliance"
+    },
+    {
+      "id": "deploy.forbidden.SHINRAI_PLUGIN_RUNTIME",
+      "suite": "deployment",
+      "status": "pass",
+      "message": "SHINRAI_PLUGIN_RUNTIME off"
+    },
+    {
+      "id": "deploy.forbidden.SHINRAI_MARKETPLACE",
+      "suite": "deployment",
+      "status": "pass",
+      "message": "SHINRAI_MARKETPLACE off"
+    },
+    {
+      "id": "deploy.forbidden.SHINRAI_ENTERPRISE_EXTENSIONS",
+      "suite": "deployment",
+      "status": "pass",
+      "message": "SHINRAI_ENTERPRISE_EXTENSIONS off"
+    }
+  ],
+  "sdk_integrity": {
+    "no_internal_leak": true,
+    "no_extension_execution": true,
+    "plugin_runtime": false,
+    "marketplace": false
+  },
+  "performance": {
+    "harness_startup_ms": 305,
+    "full_pilot_wall_ms": 1317,
+    "rss_bytes_before": 48492544,
+    "rss_bytes_after": 77811712,
+    "heap_used_after": 14993616,
+    "check_latencies_ms": [
+      {
+        "id": "e2e.developer_intelligence",
+        "latency_ms": 16
+      },
+      {
+        "id": "e2e.meeting_intelligence",
+        "latency_ms": 381
+      },
+      {
+        "id": "e2e.factory_intelligence",
+        "latency_ms": 89
+      },
+      {
+        "id": "e2e.brain_intelligence",
+        "latency_ms": 369
+      },
+      {
+        "id": "e2e.platform_integration",
+        "latency_ms": 91
+      },
+      {
+        "id": "cross.unified_search",
+        "latency_ms": 104
+      },
+      {
+        "id": "multi.concurrent_users_workspaces",
+        "latency_ms": 0
+      }
+    ],
+    "max_check_latency_ms": 381,
+    "avg_check_latency_ms": 150
+  },
+  "recovery_posture": {
+    "auto_resume_inference": false,
+    "note": "WR doctrine: boot recovery never auto-resumes inference (SoR / checklist)"
+  }
+}

@@ -20,6 +20,12 @@ import { brainBaseUrl, index } from "../lib/gbrainClient.ts";
 import { qwen9bDocChunks } from "../lib/qwen9bDoc.ts";
 import { pixelragDocChunks } from "../lib/pixelragDoc.ts";
 import type { Product } from "../lib/product.ts";
+import {
+    isLocalFirst,
+    LocalFirstConfigError,
+    localIngest,
+    openLocalChatStore,
+} from "../lib/localFirst/index.ts";
 
 const MAX_UPLOAD_BYTES = 25 * 1024 * 1024;
 const SIDECAR_TIMEOUT_MS = 300_000;
@@ -98,7 +104,8 @@ function enqueueUnlimitedOcrEnrichment(job: QueuedDocumentJob): void {
 }
 
 function asrUrl(): string {
-    return (process.env.SHINRAI_ASR_URL || "http://asr:8211").replace(/\/+$/, "");
+    // Host-side default (:8211). Compose overrides to http://asr:8211 on shinrai-net.
+    return (process.env.SHINRAI_ASR_URL || "http://127.0.0.1:8211").replace(/\/+$/, "");
 }
 
 function sidecarUrl(): string {
@@ -527,6 +534,67 @@ export function ingestRouter(): Router {
                     message: `${earlyExt || "extensionless"} uploads are not supported`,
                 });
                 return;
+            }
+
+            // Local-first wedge: laptop owns blobs/index/vectors; OCR+embed are
+            // compute-only. Skip GBrain write and Core server blobStore put.
+            if (isLocalFirst()) {
+                const fileId = `file_${randomUUID().replace(/-/g, "").slice(0, 20)}`;
+                try {
+                    const result = await localIngest({
+                        tenant,
+                        product,
+                        bytes,
+                        filename,
+                        docId: fileId,
+                    });
+                    // File metadata SoR = workspace catalog.db (no Core dual-write).
+                    const h = openLocalChatStore(tenant, product);
+                    const file = h.insertFile({
+                        file_id: fileId,
+                        name: filename,
+                        kind,
+                        folder,
+                        size_bytes: bytes.length,
+                        meta: JSON.stringify({
+                            status: "done",
+                            local_first: true,
+                            local_workspace_id: result.workspace_id,
+                            content_hash: result.content_hash,
+                            blob_hash: result.blob_hash,
+                            blob_ext: earlyExt,
+                            chunks_indexed: result.chunks_indexed,
+                            vectors_dim: result.vectors_dim,
+                            extract_backend: result.extract.backend,
+                            embed_backend: result.embed.backend,
+                            not_spark_ocr: true,
+                            gbrain_written: false,
+                            server_blob_written: false,
+                        }),
+                    });
+                    res.status(201).json({
+                        file,
+                        chunks_indexed: result.chunks_indexed,
+                        local_first: true,
+                        workspace_id: result.workspace_id,
+                    });
+                    return;
+                } catch (err) {
+                    if (err instanceof LocalFirstConfigError) {
+                        res.status(503).json({
+                            error: "local_first_misconfigured",
+                            message: err.message,
+                        });
+                        return;
+                    }
+                    // eslint-disable-next-line no-console
+                    console.error("[ingest] local-first failed:", err);
+                    res.status(502).json({
+                        error: "local_first_ingest_failed",
+                        detail: err instanceof Error ? err.message.slice(0, 200) : "ingest error",
+                    });
+                    return;
+                }
             }
 
             if (req.query.async === "1") {

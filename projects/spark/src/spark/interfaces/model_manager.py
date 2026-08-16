@@ -192,6 +192,14 @@ class ModelAdmin(Protocol):
 
     async def rollback(self, alias: ModelAlias) -> Outcome[ModelDigest, EnableError]: ...
 
+    async def ensure_ready(self, alias: ModelAlias) -> Outcome[RunnerHandle, EnableError]:
+        """B2 request-path residency: resolve alias, promote if ABSENT, else refuse.
+
+        Single-flight under the manager lock — concurrent callers for the same cold alias
+        share one enable. Unknown aliases fail closed (never silently remapped).
+        """
+        ...
+
 
 class ResidencyController(Protocol):
     async def state(self, digest: ModelDigest) -> ResidencyState: ...

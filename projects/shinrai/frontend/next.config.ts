@@ -1,6 +1,6 @@
 import type { NextConfig } from "next";
 
-const beTarget = process.env.CORE_API_PROXY_TARGET ?? "http://127.0.0.1:3051";
+const beTarget = process.env.CORE_API_PROXY_TARGET ?? "http://127.0.0.1:3001";
 const apiBase = process.env.NEXT_PUBLIC_SHINRAI_API_BASE ?? "";
 const isDev = process.env.NODE_ENV !== "production";
 
@@ -20,8 +20,6 @@ const connectSrc = Array.from(
             "https://shinrai-api.shristyverse.com",
             "http://localhost:3001",
             "http://127.0.0.1:3001",
-            "http://localhost:3051",
-            "http://127.0.0.1:3051",
             originOf(beTarget),
             originOf(apiBase),
         ].filter(Boolean),

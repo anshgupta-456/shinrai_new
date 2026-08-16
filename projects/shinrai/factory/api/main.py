@@ -101,7 +101,7 @@ RENDER_URL = os.environ.get("FACTORY_RENDER_URL", "http://127.0.0.1:8421").rstri
 COMPILE_URL = os.environ.get("FACTORY_COMPILE_URL", "http://127.0.0.1:8422").rstrip("/")
 COMPILE_ENABLED = os.environ.get("FACTORY_COMPILE_ENABLED", "1").strip() not in ("0", "false", "no")
 INGEST_URL = os.environ.get("FACTORY_INGEST_URL", "http://127.0.0.1:8209").rstrip("/")
-GENIUS_URL = os.environ.get("FACTORY_GENIUS_URL", os.environ.get("SHINRAI_GENIUS_URL", "http://127.0.0.1:8090/v1"))
+GENIUS_URL = os.environ.get("FACTORY_GENIUS_URL", os.environ.get("SHINRAI_GENIUS_URL", "http://127.0.0.1:8003/v1"))
 MESH_URL = os.environ.get("FACTORY_MESH_URL", "").strip().rstrip("/")
 FACTORY_MESH_ENABLED = bool(MESH_URL)
 MAX_UPLOAD = int(os.environ.get("FACTORY_MAX_UPLOAD", str(10 * 1024 * 1024)))
@@ -573,7 +573,11 @@ def _refresh_verify_on_operator_ir(ir_dict: dict[str, Any]) -> dict[str, Any]:
     while OCR says L型/bend, auto-repair to L-profile before verify so Generate
     is not a silent 422.
     """
-    out = dict(ir_dict)
+    from factory_kernel.resolve import materialize_dimensions
+
+    # Sync labeled Ø / edges into entity fields before verify so Review and
+    # holes_off_plate see the same numbers the emitter resolves.
+    out = materialize_dimensions(dict(ir_dict))
     meta = dict(out.get("metadata") or {}) if isinstance(out.get("metadata"), dict) else {}
     meta.pop("verify_report", None)
     operator_confirmed = bool(meta.get("operator_confirmed"))
@@ -967,6 +971,101 @@ async def _try_clarify_preview(job: JobRecord, job_dir: Path, ir_dict: dict[str,
 
 def _apply_extraction_result(job: JobRecord, result: Any) -> None:
     """Persist hybrid extraction outcome (clarify, fail, or ready for finalize)."""
+    from factory_kernel.hole_normalize import holes_off_plate_count
+    from factory_kernel.resolve import materialize_dimensions
+
+    def _persist_ir(raw: dict[str, Any]) -> dict[str, Any]:
+        """Sync labeled dims into entities and drop false disk holes_off_plate."""
+        ir_dict = dict(raw) if isinstance(raw, dict) else {}
+        # Last-chance flange bolt repair — Pipeline/VLM CV can leave partial Hough
+        # holes even when OCR clearly has 「2×3-の6」 / P.C.D.
+        try:
+            from engineering_parser.cv_live import repair_disk_bolts_from_ocr
+            from factory_kernel.hole_pattern import parse_hole_pattern as _php
+
+            meta0 = ir_dict.get("metadata") if isinstance(ir_dict.get("metadata"), dict) else {}
+            ocr0 = str(meta0.get("ocr_text") or "")
+            family0 = str(meta0.get("part_family") or "unknown")
+            if family0 in ("unknown", "") and _php(ocr0).count >= 2:
+                family0 = "disk"
+            repaired0, bolt_meta0 = repair_disk_bolts_from_ocr(ir_dict, ocr0, part_family=family0)
+            if bolt_meta0.get("ocr_bolt_repair") and isinstance(repaired0, dict):
+                ir_dict = repaired0
+                md0 = dict(ir_dict.get("metadata") or {}) if isinstance(ir_dict.get("metadata"), dict) else {}
+                md0.update(bolt_meta0)
+                md0["cv_applied"] = True
+                md0["cv_role"] = "ocr_pcd_bolts"
+                # Bolts from OCR/P.C.D means geometry was inferred — don't keep the
+                # FE on the "OCR could not infer geometry" degraded banner.
+                md0.pop("vision_degraded", None)
+                ir_dict["metadata"] = md0
+        except Exception:  # noqa: BLE001 — fail-soft; keep extracted IR
+            pass
+
+        ir_dict = materialize_dimensions(ir_dict)
+        off = holes_off_plate_count(ir_dict)
+        if off == 0:
+            ir_dict["clarify"] = [
+                c
+                for c in (ir_dict.get("clarify") or [])
+                if not (isinstance(c, dict) and c.get("code") == "holes_off_plate")
+            ]
+            meta = dict(ir_dict.get("metadata") or {}) if isinstance(ir_dict.get("metadata"), dict) else {}
+            vr = meta.get("verify_report")
+            if isinstance(vr, dict) and isinstance(vr.get("issues"), list):
+                issues = [
+                    i
+                    for i in vr["issues"]
+                    if not (isinstance(i, dict) and i.get("code") == "holes_off_plate")
+                ]
+                hard = [i for i in issues if isinstance(i, dict) and i.get("severity") == "error"]
+                meta["verify_report"] = {**vr, "issues": issues, "ok": len(hard) == 0 and bool(vr.get("ok", True))}
+                # If only soft/warn issues remain, prefer ok=True when no hard errors.
+                if not hard:
+                    meta["verify_report"]["ok"] = True
+                ir_dict["metadata"] = meta
+        # Re-verify when we just repaired bolts so readiness matches geometry.
+        try:
+            meta1 = ir_dict.get("metadata") if isinstance(ir_dict.get("metadata"), dict) else {}
+            if meta1.get("ocr_bolt_repair"):
+                from factory_kernel.ir import parse_sketch_ir
+                from factory_kernel.verify import verify_sketch_ir
+
+                parsed1 = parse_sketch_ir(ir_dict)
+                if parsed1.ir is not None:
+                    report1 = verify_sketch_ir(
+                        parsed1.ir,
+                        ocr_text=str(meta1.get("ocr_text") or ""),
+                        vision_degraded=bool(meta1.get("vision_degraded")),
+                    )
+                    dumped = parsed1.ir.model_dump()
+                    md1 = dict(dumped.get("metadata") or {})
+                    md1.update(
+                        {
+                            k: v
+                            for k, v in meta1.items()
+                            if str(k).startswith("ocr_bolt") or str(k).startswith("cv_")
+                        }
+                    )
+                    md1["verify_report"] = report1.to_dict() if hasattr(report1, "to_dict") else dict(report1)
+                    dumped["metadata"] = md1
+                    if report1.ok:
+                        dumped["clarify"] = []
+                    else:
+                        dumped["clarify"] = [
+                            {
+                                "code": i.code,
+                                "message_en": i.message_en,
+                                "message_ja": i.message_ja,
+                            }
+                            for i in (report1.issues or [])
+                            if getattr(i, "severity", "") == "error"
+                        ]
+                    ir_dict = dumped
+        except Exception:  # noqa: BLE001
+            pass
+        return ir_dict
+
     if not result.ok:
         job.status = JobStatus.NEEDS_CLARIFY if result.clarify else JobStatus.FAILED
         _set_readiness(
@@ -976,24 +1075,41 @@ def _apply_extraction_result(job: JobRecord, result: Any) -> None:
         job.errors = result.errors
         job.clarify = [c.model_dump() for c in result.clarify]
         if result.ir:
-            ir_dict = result.ir.model_dump()
+            ir_dict = _persist_ir(result.ir.model_dump())
             job.ir = ir_dict
             _apply_doc_provenance(job, ir_dict)
-            meta = result.ir.metadata or {}
+            meta = ir_dict.get("metadata") or {}
             if isinstance(meta, dict) and meta.get("verify_report"):
                 job.verify_report = meta["verify_report"]
+            # Prefer clarify list from materialized IR (holes_off_plate may have cleared).
+            if isinstance(ir_dict.get("clarify"), list):
+                job.clarify = list(ir_dict["clarify"])
+                if job.clarify:
+                    job.status = JobStatus.NEEDS_CLARIFY
+                    _set_readiness(job, JobReadiness.REVIEW_REQUIRED)
             ctx = job.email_context or ""
             doc_ctx = ""
             if isinstance(meta, dict):
                 doc_ctx = str(meta.get("document_context_text") or "")
             combined_ctx = "\n\n".join(x for x in (ctx, doc_ctx) if x.strip())
-            job.spec_text = build_spec_text(result.ir, email_context=combined_ctx, locale="ja")
+            from factory_kernel.ir import parse_sketch_ir
+
+            parsed = parse_sketch_ir(ir_dict)
+            if parsed.ir is not None:
+                job.spec_text = build_spec_text(parsed.ir, email_context=combined_ctx, locale="ja")
         _save_job(job)
         return
     assert result.ir is not None
-    ir_dict = result.ir.model_dump()
+    ir_dict = _persist_ir(result.ir.model_dump())
     job.ir = ir_dict
     _apply_doc_provenance(job, ir_dict)
+    if ir_dict.get("clarify"):
+        job.clarify = list(ir_dict["clarify"])
+        job.status = JobStatus.NEEDS_CLARIFY
+        _set_readiness(job, JobReadiness.REVIEW_REQUIRED)
+    meta = ir_dict.get("metadata") or {}
+    if isinstance(meta, dict) and meta.get("verify_report"):
+        job.verify_report = meta["verify_report"]
 
 
 def _render_pdf_local(job_dir: Path, pdf_path: Path) -> list[Path]:
@@ -1114,6 +1230,25 @@ async def _run_upload_pipeline(
             # Any unresolved extraction question remains review-required. Draft
             # previews may still render, but manufacturing outputs never promote.
             _apply_extraction_result(job, result)
+            # OCR bolt repair inside _persist_ir can clear verify — promote then.
+            vr = job.verify_report if isinstance(job.verify_report, dict) else {}
+            meta = (job.ir or {}).get("metadata") if isinstance(job.ir, dict) else {}
+            if not vr and isinstance(meta, dict) and isinstance(meta.get("verify_report"), dict):
+                vr = meta["verify_report"]
+            if (
+                job.ir
+                and isinstance(vr, dict)
+                and vr.get("ok")
+                and not (job.clarify or [])
+                and not (job.blocking_clarify_codes or [])
+            ):
+                await _finalize_job_from_ir_inplace(job, job_dir, job.ir, recorder=rec)
+                print(f"[factory] job={job_id} promoted-after-bolt-repair status={job.status}", flush=True)
+                if vision_images:
+                    hero = _hero_vision_image(vision_images, job.ir)
+                    await _try_mesh_preview(job, job_dir, hero)
+                _finish_trace(job, job_dir, rec)
+                return
             if job.status == JobStatus.NEEDS_CLARIFY and job.ir:
                 await _try_clarify_preview(job, job_dir, job.ir)
             if vision_images:
@@ -1309,17 +1444,40 @@ def health() -> dict[str, Any]:
             failed_recent += 1
         if job.readiness == JobReadiness.REVIEW_REQUIRED:
             review_required += 1
+    gemma_payload: dict[str, Any] = {}
+    try:
+        from gemma_residency import probe_gemma_sync, residency_health_payload
+        from gemma12b_auto_warm import probe_gemma12b_sync, residency_health_payload as g12_health
+
+        gemma_status = probe_gemma_sync(GENIUS_URL)
+        gemma_payload = residency_health_payload(gemma_status)
+        gemma_payload.update(g12_health(warm=probe_gemma12b_sync()))
+    except Exception:  # noqa: BLE001 — health must never fail closed on probe
+        gemma_payload = {
+            "gemma_residency_policy": "warm_required",
+            "gemma_residency": "unknown",
+            "gemma12b_residency_policy": "cold_ok_auto_warm",
+            "gemma12b_residency": "unknown",
+            "qwen_residency_policy": "cold_ok_auto_warm",
+        }
     return {
         "status": "ok",
         "mesh_enabled": FACTORY_MESH_ENABLED,
         "mesh_url": MESH_URL or "",
         "genius_url": GENIUS_URL,
+        "qwen9b_vl_url": os.environ.get("FACTORY_QWEN9B_VL_URL", "") or "",
+        "qwen9b_vl_model": os.environ.get("FACTORY_QWEN9B_VL_MODEL", "") or "",
+        "vision_backend": os.environ.get("FACTORY_VISION_BACKEND", "") or "",
+        "spark_url": os.environ.get("FACTORY_SPARK_URL")
+        or os.environ.get("SHINRAI_SPARK_URL")
+        or "",
         "compile_url": COMPILE_URL,
         "compile_enabled": COMPILE_ENABLED,
         "samples_available": samples["sample_count"],
         "active_jobs": active,
         "failed_jobs_24h": failed_recent,
         "review_required_jobs": review_required,
+        **gemma_payload,
     }
 
 

@@ -1,0 +1,110 @@
+{
+  "programme": "phase6-stage4",
+  "gate": "ingest_2000_pages_three_kills",
+  "os": "win32",
+  "generated_at": "2026-08-04T09:06:35.635Z",
+  "data_root": "D:\\Ansh Gupta\\downloads\\SHINRAI\\projects\\shinrai\\desktop\\stage4\\.tmp\\stage4-gate-1785834395624",
+  "pages": 2000,
+  "kill_at": [
+    400,
+    900,
+    1400
+  ],
+  "checks": [
+    {
+      "name": "blob_aead_roundtrip",
+      "ok": true,
+      "detail": "96fe4a08d1cb"
+    },
+    {
+      "name": "blob_content_addressed_dedup",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "ingest_enqueued",
+      "ok": true,
+      "detail": "01KZ60CR8CDJ8EA56M80Q5HTKA"
+    },
+    {
+      "name": "kill_1_at_page",
+      "ok": true,
+      "detail": "page=400"
+    },
+    {
+      "name": "kill_2_at_page",
+      "ok": true,
+      "detail": "page=900"
+    },
+    {
+      "name": "kill_3_at_page",
+      "ok": true,
+      "detail": "page=1400"
+    },
+    {
+      "name": "three_kills",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "reclaim_after_kill",
+      "ok": true,
+      "detail": "fence=4"
+    },
+    {
+      "name": "f5_stale_fence_rejected",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "ingest_finished",
+      "ok": true,
+      "detail": "chunks=2000"
+    },
+    {
+      "name": "doc_state_ready",
+      "ok": true,
+      "detail": "ready"
+    },
+    {
+      "name": "chunk_count_2000",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "job_state_done",
+      "ok": true,
+      "detail": "done"
+    },
+    {
+      "name": "checkpoint_resumed",
+      "ok": true,
+      "detail": "{\"next_page\":2000,\"chunks_written\":2000}"
+    },
+    {
+      "name": "idempotent_job_dedup",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "watcher_detects_change",
+      "ok": true,
+      "detail": "changed=[\"D:\\\\Ansh Gupta\\\\downloads\\\\SHINRAI\\\\projects\\\\shinrai\\\\desktop\\\\stage4\\\\.tmp\\\\stage4-gate-1785834395624\\\\workspaces\\\\01KZ60CP2C397ARKN7M6WZ3TY3\\\\watched\\\\note.txt\"]"
+    },
+    {
+      "name": "watcher_detects_added",
+      "ok": true,
+      "detail": "added=[\"D:\\\\Ansh Gupta\\\\downloads\\\\SHINRAI\\\\projects\\\\shinrai\\\\desktop\\\\stage4\\\\.tmp\\\\stage4-gate-1785834395624\\\\workspaces\\\\01KZ60CP2C397ARKN7M6WZ3TY3\\\\watched\\\\new.txt\"]"
+    },
+    {
+      "name": "content_hash_stable",
+      "ok": true,
+      "detail": ""
+    }
+  ],
+  "metrics": {
+    "elapsed_ms": 3940.82,
+    "kills": 3
+  },
+  "ok": true
+}

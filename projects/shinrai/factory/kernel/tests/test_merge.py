@@ -212,6 +212,22 @@ def test_merge_injects_hole_when_ocr_has_phi_but_vision_missed() -> None:
     assert merged["features"][0]["center"] == [30.0, 20.0]
 
 
+def test_ja_ocr_phi_as_no_and_grid_callout() -> None:
+    """Handwritten φ often OCRs as の; 2×3-の6 is a 6-hole flange callout."""
+    from factory_kernel.hole_pattern import parse_hole_pattern
+
+    dims = parse_ocr_dimensions("落下防止フランジ ø90 の59 2×3-の6 SUS304")
+    dias = sorted(d.value for d in dims if d.kind == "diameter")
+    assert 6.0 in dias and 59.0 in dias and 90.0 in dias
+    # Must not harvest part-number noise like AO770-08 → ø8 via bare O/0.
+    assert 8.0 not in dias
+
+    pattern = parse_hole_pattern("2×3-の6 P.C.D 80")
+    assert pattern.count == 6
+    assert pattern.diameter == 6.0
+    assert pattern.pcd == 80.0
+
+
 def test_merge_sphc_not_height_as_extrude() -> None:
     vision = {
         "units": "mm",

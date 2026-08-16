@@ -77,6 +77,54 @@ if [[ "${SHINRAI_MOAT_SECRET:-}" == change-me-moat-secret-32bytes-minimum!! ]] |
   sed -i "s|^SHINRAI_MOAT_SECRET=.*|SHINRAI_MOAT_SECRET=${SHINRAI_MOAT_SECRET}|" "$ENV_FILE"
   log "generated SHINRAI_MOAT_SECRET"
 fi
+# ── operator bootstrap: the ONLY principal that may hold a password session ──
+#
+# Custody is a bounded file, not an env value. `product.env` and Compose carry only the
+# PATH; the secret itself never enters the environment of any process but core-be, which
+# receives it as a read-only mount. An env var would be visible in `docker inspect`, in
+# `ps` for anything sharing the namespace, and in every crash dump that serialises the
+# environment — none of which is true of a 0600 file.
+#
+# First deploy generates one. There is no default and no fallback credential: a BE that
+# cannot read this file refuses to boot rather than coming up with some other way in.
+OPERATOR_PASSWORD_FILE="${SHINRAI_OPERATOR_BOOTSTRAP_PASSWORD_FILE:-$(dirname "$ENV_FILE")/operator-password}"
+if [[ ! -f "$OPERATOR_PASSWORD_FILE" ]]; then
+  (umask 077 && gen_hex > "$OPERATOR_PASSWORD_FILE")
+  log "generated operator bootstrap password → $OPERATOR_PASSWORD_FILE (0600, print it once to hand over)"
+fi
+chmod 600 "$OPERATOR_PASSWORD_FILE" 2>/dev/null || true
+# Validated before anything mounts it. A symlink could be repointed at another file after
+# review, and a group- or world-readable secret is not a secret — both fail closed here
+# rather than at the first login attempt.
+[[ -L "$OPERATOR_PASSWORD_FILE" ]] && die "operator password file must be a regular file, not a symlink: $OPERATOR_PASSWORD_FILE"
+[[ -f "$OPERATOR_PASSWORD_FILE" ]] || die "operator password file missing: $OPERATOR_PASSWORD_FILE"
+[[ -s "$OPERATOR_PASSWORD_FILE" ]] || die "operator password file is empty: $OPERATOR_PASSWORD_FILE"
+OPERATOR_FILE_MODE="$(stat -c '%a' "$OPERATOR_PASSWORD_FILE" 2>/dev/null || echo 600)"
+if [[ "$OPERATOR_FILE_MODE" != "600" ]]; then
+  # The chmod above already ran, so reaching here means the mode did not stick. On ext4
+  # that is a genuinely group/world-readable secret. On a Windows mount (`/mnt/*`, drvfs)
+  # POSIX modes are emulated and chmod is a no-op — the file cannot be secured there at
+  # all, which is a worse answer, not a reason to skip the check.
+  die "operator password file is $OPERATOR_FILE_MODE, not 0600: $OPERATOR_PASSWORD_FILE
+  chmod already ran and did not take. If this path is under /mnt/ it is a Windows mount
+  where POSIX modes are not enforced — move the secret onto the WSL filesystem:
+      SHINRAI_OPERATOR_BOOTSTRAP_PASSWORD_FILE=/home/dev/.shinrai/operator-password"
+fi
+
+if [[ -z "${SHINRAI_OPERATOR_BOOTSTRAP_EMAIL:-}" ]]; then
+  die "SHINRAI_OPERATOR_BOOTSTRAP_EMAIL is unset in $ENV_FILE.
+  This is the operator identity that owns the deployment — there is no default, because a
+  default operator address is a default account. Set it, then re-run:
+      echo 'SHINRAI_OPERATOR_BOOTSTRAP_EMAIL=you@yourdomain' >> $ENV_FILE
+  On first boot every other account is disabled and this becomes the only password login."
+fi
+if ! grep -q '^SHINRAI_OPERATOR_BOOTSTRAP_PASSWORD_FILE=' "$ENV_FILE" 2>/dev/null; then
+  echo "SHINRAI_OPERATOR_BOOTSTRAP_PASSWORD_FILE=${OPERATOR_PASSWORD_FILE}" >> "$ENV_FILE"
+fi
+export SHINRAI_OPERATOR_BOOTSTRAP_EMAIL
+export SHINRAI_OPERATOR_BOOTSTRAP_PASSWORD_FILE="$OPERATOR_PASSWORD_FILE"
+log "operator bootstrap: ${SHINRAI_OPERATOR_BOOTSTRAP_EMAIL} (secret file $OPERATOR_PASSWORD_FILE, 0600)"
+
 if [[ -z "${SHINRAI_RUNTIME_SERVICE_KEY:-}" ]] || [[ "${SHINRAI_RUNTIME_SERVICE_KEY:-}" == change-me-* ]]; then
   SHINRAI_RUNTIME_SERVICE_KEY="$(gen_hex)"
   if grep -q '^SHINRAI_RUNTIME_SERVICE_KEY=' "$ENV_FILE"; then

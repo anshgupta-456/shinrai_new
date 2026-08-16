@@ -2,19 +2,21 @@
 
 Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
 
-THE MOAT, agent side. A write tool's ONLY effect is returning an HMAC-signed
-approval draft; the side effect physically cannot occur in this process (the
-artifact ships no smtp/imap/caldav/http-write surface — see VENDOR.md, and the
-mutation-proof gate AST-greps this package for I/O-sink imports).
+THE MOAT, agent side. A write tool's ONLY effect is returning either:
+  (A) an HMAC-signed approval draft (legacy / appliance — runtime holds MOAT_SECRET), or
+  (B) an unsigned ActionIntent when SHINRAI_MOAT_UNSIGNED_INTENT=1 (B6 wedge —
+      Core/desktop signs; runtime never holds the signing key).
+
+The side effect physically cannot occur in this process (the artifact ships no
+smtp/imap/caldav/http-write surface — see VENDOR.md, and the mutation-proof
+gate AST-greps this package for I/O-sink imports).
 
 Trust boundaries (sacred):
 - ``tenant_id`` comes from the run session contextvar the Core BE bound at
   POST /v1/runs (key-gated; the model NEVER controls it). Empty → fail closed.
 - ``product`` comes from the runtime home's process env (one home per product).
-- ``MOAT_SECRET`` is read here per call, never cached at import (a home
-  without the secret mints nothing — fail closed, not fail open).
-- Every mint SELF-VERIFIES before returning: a signer that produces a token
-  the verifier rejects must surface NOW, in the agent, not at landing.
+- ``MOAT_SECRET`` is read here per call only on path (A), never cached at import.
+- Path (A) SELF-VERIFIES before returning. Path (B) never touches the secret.
 """
 import json
 import os
@@ -25,9 +27,15 @@ from shinrai import moat_signer
 from tools.registry import registry, tool_error, tool_result
 
 DRAFT_MARKER = "__shinrai_approval_draft__"
+INTENT_MARKER = "__shinrai_action_intent__"
 # Core-owned default; the route re-checks expiry at landing via verify.
 EXPIRY_MINUTES = 15
 _VALID_PRODUCTS = ("corporate", "education")
+
+
+def _unsigned_intent_mode() -> bool:
+    v = (os.environ.get("SHINRAI_MOAT_UNSIGNED_INTENT") or "").strip().lower()
+    return v in ("1", "true", "yes")
 
 
 def _expires_at() -> str:
@@ -37,16 +45,10 @@ def _expires_at() -> str:
 
 
 def mint_draft(action_kind: str, title: str, summary: str, body_fields: dict) -> str:
-    """Build → sign → SELF-VERIFY → return the approval-draft tool result."""
+    """Build → (sign+self-verify | unsigned intent) → return tool result JSON."""
     if action_kind not in moat_signer.APPROVAL_ACTION_KINDS:
         # Defense in depth — the frozen union is also enforced at sign+verify.
         return tool_error(f"unknown action_kind: {action_kind}")
-
-    secret = os.environ.get("MOAT_SECRET", "")
-    if not secret:
-        return tool_error(
-            "approval minting unavailable: MOAT_SECRET not provisioned (fail-closed)"
-        )
 
     from gateway.session_context import get_session_env
 
@@ -75,6 +77,33 @@ def mint_draft(action_kind: str, title: str, summary: str, body_fields: dict) ->
         # string/bool leaves only); Core re-parses after verify.
         "body": json.dumps(body_fields or {}, ensure_ascii=False, sort_keys=True),
     }
+
+    # B6 wedge: emit unsigned ActionIntent — Core/desktop owns the signer.
+    if _unsigned_intent_mode():
+        return tool_result({
+            INTENT_MARKER: True,
+            "draft_id": draft_id,
+            "action_kind": action_kind,
+            "tenant_id": tenant_id,
+            "product": product,
+            "nonce": payload["nonce"],
+            "expires_at": payload["expires_at"],
+            "title": payload["title"],
+            "summary": payload["summary"],
+            "body": payload["body"],
+            "next_step": (
+                "Unsigned action intent created. SHINRAI will sign it locally "
+                "and wait for the human's explicit approval — nothing has been "
+                "sent or written. Do NOT retry."
+            ),
+        })
+
+    secret = os.environ.get("MOAT_SECRET", "")
+    if not secret:
+        return tool_error(
+            "approval minting unavailable: MOAT_SECRET not provisioned (fail-closed)"
+        )
+
     token = moat_signer.sign_approval_token(payload, secret)
     if moat_signer.verify_approval_token(token, secret) is None:
         return tool_error("approval minting failed self-verify (fail-closed)")

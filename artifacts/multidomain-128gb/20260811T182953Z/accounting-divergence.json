@@ -1,0 +1,13 @@
+{
+  "spark_ledger_delta_bytes": 774696960,
+  "observed_host_delta_bytes": 617156608,
+  "observed_rss_delta_bytes": 0,
+  "peak_outstanding_bytes": 6455219424,
+  "peak_kv_reserved_bytes": 774696960,
+  "divergence": false,
+  "reason": null,
+  "threshold_ratio": 3.0,
+  "threshold_min_bytes": 2147483648,
+  "gap_notes": [],
+  "unit": "bytes"
+}

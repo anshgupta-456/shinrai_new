@@ -28,6 +28,8 @@ class ResponseBuildInput:
     degraded_reasons: tuple[str, ...] = ()
     status: str = "completed"
     error: str | None = None
+    already_streamed: bool = False
+    """True when spark.generate already emitted incremental token frames."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -73,8 +75,9 @@ class ResponseBuilder:
                 ok=False,
             )
 
-        # Stream tokens (chunked for SSE parity; single chunk OK for offline).
-        if inp.text:
+        # When generate streamed deltas live, the client already has the text —
+        # re-emitting it here would duplicate the whole answer.
+        if inp.text and not inp.already_streamed:
             events.append(token_frame(text=inp.text, run_id=inp.run_id))
 
         verdict = verify_citations(

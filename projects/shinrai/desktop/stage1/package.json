@@ -1,0 +1,17 @@
+{
+  "name": "@shinrai/desktop-stage1",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Stage 1 — storage foundation (layout, stores, migration, backup/restore)",
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "gate": "node scripts/run_stage1_gate.mjs",
+    "test": "node --test tests/stage1_gate.test.mjs"
+  },
+  "dependencies": {
+    "better-sqlite3-multiple-ciphers": "^11.10.0"
+  }
+}

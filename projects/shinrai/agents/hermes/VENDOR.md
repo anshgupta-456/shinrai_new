@@ -121,6 +121,23 @@ security property may depend on hermes internals.
     had no in-context memory; the model either denied knowing or confabulated. Explicit
     history/previous_response_id still take precedence; `_flush_messages_to_session_db`'s
     `start_idx = len(conversation_history)` guarantees hydrated rows are never re-persisted.
+    Empty `conversation_history: []` (key present) also suppresses hydrate (local-first turn 1).
+11f. (2026-08-04 local-first / P3 SessionDB write-suppress) `api_server._create_agent` gains
+    `attach_session_db` (default True). `_handle_runs` passes `attach_session_db=False` whenever
+    the request body includes `conversation_history` (including `[]`). Agent gets `session_db=None`
+    → no `create_session` / `append_message` for that turn. Appliance path unchanged (no history
+    key → SessionDB hydrate+persist as before). Core local-first always sends the key.
+11h. (2026-08-04 local-first / P3 SessionDB ephemeral) After a history-supplied `/v1/runs` turn,
+    `_purge_after_stateless_run` best-effort `delete_session(session_id)`. When
+    `SHINRAI_SESSIONDB_EPHEMERAL=1` (mk-home writes this under `SHINRAI_LOCAL_FIRST=1`) and no
+    other runs are active, close SessionDB and unlink `$HERMES_HOME/state.db` (+ WAL/SHM).
+    Multi-turn recall then depends only on Core-supplied `conversation_history` (catalog SoR).
+11g. (2026-08-04 B6 ActionIntent wedge) Mint tools may emit unsigned `__shinrai_action_intent__`
+    when `SHINRAI_MOAT_UNSIGNED_INTENT=1` (`shinrai/tools/_mint.py` — no `MOAT_SECRET` read).
+    `api_server` tool.result pushes `action_intent` (parallel to `approval_draft`). Core first-signs
+    with `SHINRAI_MOAT_SECRET` (`BE/src/lib/actionIntent.ts`), persists, FE still sees
+    `approval_draft`. Landing verify unchanged (never re-sign). Appliance default: flag off →
+    Hermes still signs with home `MOAT_SECRET`.
 12. `pyproject.toml` — cloud extras removed (anthropic/exa/firecrawl/parallel-web/fal/edge-tts/
     bedrock/azure-identity/acp/computer-use/messaging-SDKs/…); `messaging` extra = aiohttp only
     (api_server's HTTP server); `hermes-acp` script dropped; py-modules/packages.find pruned.

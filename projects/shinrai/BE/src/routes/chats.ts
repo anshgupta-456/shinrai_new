@@ -40,6 +40,14 @@ import {
     selectRecipeForChatTurn,
     silOrchestratorEnabled,
 } from "../lib/silStrangler.ts";
+import {
+    isLocalFirst,
+    LocalFirstConfigError,
+    openLocalChatStore,
+    buildConversationHistory,
+    priorTurnsForHistory,
+    type LocalChatStore,
+} from "../lib/localFirst/index.ts";
 
 function webGate(enabled: boolean): string {
     if (enabled) {
@@ -169,13 +177,45 @@ function personaKeyForChat(chatId: string): string {
 export function chatsRouter(): Router {
     const router = Router();
 
-    /** Open a handle for the request's verified (tenant, product), or null if the
-     *  product header is bad (response already sent with 400). */
-    function handleFor(req: Request, res: Response) {
+    /** Chat transcript store: local catalog.db when SHINRAI_LOCAL_FIRST=1, else Core ns DB.
+     *  Runs/journal always stay on Core via openNs (separate B1 sub-slice). */
+    function handleFor(req: Request, res: Response): LocalChatStore | ReturnType<typeof openNs> | null {
         const product = productOf(req, res);
         if (product === null) return null;
         res.setHeader("Cache-Control", "no-store");
-        return openNs(tenantOf(res), product);
+        const tenant = tenantOf(res);
+        if (isLocalFirst()) {
+            try {
+                return openLocalChatStore(tenant, product);
+            } catch (err) {
+                if (err instanceof LocalFirstConfigError) {
+                    res.status(503).json({ error: err.code, message: err.message });
+                    return null;
+                }
+                throw err;
+            }
+        }
+        return openNs(tenant, product);
+    }
+
+    /** Runs journal handle — catalog.db when local-first, else Core shinrai.db. */
+    function coreHandleFor(req: Request, res: Response) {
+        const product = productOf(req, res);
+        if (product === null) return null;
+        res.setHeader("Cache-Control", "no-store");
+        const tenant = tenantOf(res);
+        if (isLocalFirst()) {
+            try {
+                return openLocalChatStore(tenant, product);
+            } catch (err) {
+                if (err instanceof LocalFirstConfigError) {
+                    res.status(503).json({ error: err.code, message: err.message });
+                    return null;
+                }
+                throw err;
+            }
+        }
+        return openNs(tenant, product);
     }
 
     // GET /agent/chats — list all chats in this ns (newest first).
@@ -379,8 +419,9 @@ export function chatsRouter(): Router {
         }
 
         // Transcript persistence (P8·7 slice 1): the user message lands before
-        // the run; the assistant message lands in onAssistantFinal. Isolated —
-        // a store failure must never block the turn.
+        // the run; the assistant message lands in onAssistantFinal.
+        // Local-first (B1): fail closed if the user turn cannot persist — durable-before-network.
+        // Core path: store failure is isolated so a DB blip never blocks the turn.
         let chatTitle = chat.title;
         try {
             h.appendTurn(chatId, { role: "user", content: message });
@@ -391,6 +432,30 @@ export function chatsRouter(): Router {
         } catch (err) {
             // eslint-disable-next-line no-console
             console.error("[chats] appendTurn(user) failed:", err);
+            if (isLocalFirst()) {
+                res.status(500).json({
+                    error: "local_chat_persist_failed",
+                    message: err instanceof Error ? err.message : "appendTurn failed",
+                });
+                return;
+            }
+        }
+
+        // B4 wedge: local-first supplies prior transcript explicitly so Hermes
+        // recall does not depend on SessionDB (history wins over SessionDB hydrate).
+        let conversationHistory:
+            | ReadonlyArray<{ role: "user" | "assistant"; content: string }>
+            | undefined;
+        if (isLocalFirst()) {
+            try {
+                const all = h.listTurns(chatId);
+                conversationHistory = buildConversationHistory(priorTurnsForHistory(all));
+            } catch (err) {
+                // eslint-disable-next-line no-console
+                console.error("[chats] local history build failed:", err);
+                res.status(500).json({ error: "local_chat_history_failed" });
+                return;
+            }
         }
 
         const emitter = sse(res);
@@ -464,6 +529,7 @@ export function chatsRouter(): Router {
                     // so the runtime overlay refuses web tools fail-closed when off
                     // (the instruction gate above is probabilistic; this is the wall).
                     webEnabled,
+                    conversationHistory,
                     onAssistantFinal: (content) => {
                         try {
                             h.appendTurn(chatId, {
@@ -608,9 +674,9 @@ export function chatsRouter(): Router {
 
     // ── durable runs (DURABLE-RUN-PLAN §4): survive a page change ──────────────
     // The newest active run for a chat — the FE asks on mount to decide whether to
-    // resume. ns-gated via handleFor (a foreign chat's run is invisible).
+    // resume. Local-first → catalog.db; else Core shinrai.db (ns-gated).
     router.get("/:chat_id/active-run", requireAuth, (req, res) => {
-        const h = handleFor(req, res);
+        const h = coreHandleFor(req, res);
         if (!h) return;
         const run = h.getActiveRunForChat(req.params.chat_id);
         res.json({
@@ -627,7 +693,7 @@ export function chatsRouter(): Router {
     // replayed frame is re-stamped with its RUN-LEVEL seq (the durable cursor, not
     // the per-connection emitter seq). ns-gated: unknown/foreign run_id → 404.
     router.get("/:chat_id/runs/:run_id/events", requireAuth, async (req, res) => {
-        const h = handleFor(req, res);
+        const h = coreHandleFor(req, res);
         if (!h) return;
         const runId = req.params.run_id;
         const run = h.getRun(runId);
@@ -701,7 +767,7 @@ export function chatsRouter(): Router {
     // then sees run.cancelled, journals it + flips runs.status). Tab-close does NOT
     // reach here — only a deliberate Stop cancels. ns-gated: foreign run_id → 404.
     router.post("/:chat_id/runs/:run_id/stop", requireAuth, async (req, res) => {
-        const h = handleFor(req, res);
+        const h = coreHandleFor(req, res);
         if (!h) return;
         const run = h.getRun(req.params.run_id);
         if (run === null || run.chat_id !== req.params.chat_id) {

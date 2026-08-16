@@ -1,0 +1,46 @@
+{
+  "programme": "phase6-stage0",
+  "os": "linux",
+  "host": "hcd-dept-h200",
+  "generated_at": "2026-08-03T14:10:00+00:00",
+  "go_no_go": {
+    "Q1_sqlcipher_wal_mmap": "GO — journal_mode=wal sealed=true (better-sqlite3-multiple-ciphers)",
+    "Q2_sudachi_python_baseline": "GO — python golden; native parity deferred to Stage 5",
+    "Q3_utilityProcess_MessagePort": "BLOCKED — headless H200: no xvfb/DISPLAY; Electron missing libasound.so.2 (no sudo)",
+    "Q4_os_keychain": "BLOCKED — no Secret Service / keyring backend on bare GPU box (not crypto fail)"
+  },
+  "results": [
+    {
+      "id": "Q1",
+      "os": "linux",
+      "driver": "better-sqlite3-multiple-ciphers",
+      "status": "pass",
+      "detail": "journal_mode=wal row={\"v\":\"shinrai-stage0\"} sealed=true"
+    },
+    {
+      "id": "Q2",
+      "os": "linux",
+      "status": "pass",
+      "detail": "compared=3 mismatches=0",
+      "mismatches": [],
+      "n": 3
+    },
+    {
+      "id": "Q3",
+      "os": "linux",
+      "status": "blocked",
+      "detail": "Electron failed to start: missing libasound.so.2; no DISPLAY/xvfb on headless H200 (no sudo to install)"
+    },
+    {
+      "id": "Q4",
+      "os": "linux",
+      "status": "blocked",
+      "detail": "no OS Secret Service / libsecret session on this host — re-run on desktop linux or founder-waive; not a Stage 0 architecture NO-GO"
+    }
+  ],
+  "notes": [
+    "Measured on hcd-dept-h200 under conda nodejs 25.8.2 / Python 3.13 — no sudo.",
+    "Q1+Q2 are sufficient to keep SQLCipher and Sudachi golden standing on linux.",
+    "Q3+Q4 require a desktop-class linux (or founder waive) before Stage 0 programme exit."
+  ]
+}
