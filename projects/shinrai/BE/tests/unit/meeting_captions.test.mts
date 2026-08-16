@@ -245,3 +245,67 @@ test("a broken VAD response does not silently disable captions", async () => {
     );
     delete process.env.SHINRAI_CAPTION_TICK_MS;
 });
+
+test("an unchanged partial is not re-emitted", async () => {
+    resetAudioSessionsForTests();
+    process.env.SHINRAI_CAPTION_TICK_MS = "40";
+    const em = recorder();
+    // The engine returns the SAME text every tick (a speaker pausing mid-sentence).
+    await withAsr(["I think we should"], async () => {
+        const loop = startCaptionLoop({ key: KEY, emitter: em as never });
+        for (let i = 0; i < 4; i += 1) {
+            feed();
+            await tick(55);
+        }
+        await loop.stop();
+    });
+    const partials = em.frames.filter((f) => f.type === "caption_partial");
+    assert.equal(partials.length, 1, `identical text must be sent once, got ${partials.length}`);
+    delete process.env.SHINRAI_CAPTION_TICK_MS;
+});
+
+test("audio spanning a segment boundary is carried into the next segment", async () => {
+    resetAudioSessionsForTests();
+    process.env.SHINRAI_CAPTION_TICK_MS = "40";
+    process.env.SHINRAI_CAPTION_SEGMENT_MAX_MS = "1"; // force a finalize every tick
+    process.env.SHINRAI_CAPTION_OVERLAP_MS = "600";
+    const em = recorder();
+    const sizes: number[] = [];
+    const real = globalThis.fetch;
+    process.env.SHINRAI_ASR_URL = "http://asr.test:8211";
+    delete process.env.SHINRAI_SPARK_URL;
+    delete process.env.SHINRAI_ASR_ENGINE;
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+        if (String(input).includes("/vad")) {
+            return new Response(
+                JSON.stringify({ has_speech: true, duration_s: 1, speech_s: 1, speech_ratio: 1, trailing_silence_s: 0, segments: [] }),
+                { status: 200, headers: { "Content-Type": "application/json" } },
+            );
+        }
+        // Record how much audio each window carried — after a finalize it must not
+        // restart from zero, or words spoken across the cut are lost.
+        const file = (init?.body as FormData).get("file") as Blob;
+        sizes.push(file.size);
+        return new Response(
+            JSON.stringify({ language: "en", model: "t", text: `w${sizes.length}`, segments: [{ start: 0, end: 1, text: `w${sizes.length}` }] }),
+            { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+    }) as typeof fetch;
+    try {
+        const loop = startCaptionLoop({ key: KEY, emitter: em as never });
+        for (let i = 0; i < 3; i += 1) {
+            feed(2);
+            await tick(55);
+        }
+        await loop.stop();
+    } finally {
+        globalThis.fetch = real;
+    }
+    assert.ok(sizes.length >= 2, "expected several windows");
+    // Window 2 follows a finalize; with overlap it must still carry prior audio
+    // (WAV header is 44 bytes, so anything above that is retained PCM).
+    assert.ok(sizes[1] > 44, `window after a boundary must retain overlap audio, got ${sizes[1]}`);
+    delete process.env.SHINRAI_CAPTION_TICK_MS;
+    delete process.env.SHINRAI_CAPTION_SEGMENT_MAX_MS;
+    delete process.env.SHINRAI_CAPTION_OVERLAP_MS;
+});

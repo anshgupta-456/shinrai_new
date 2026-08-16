@@ -21,7 +21,7 @@
 import { randomUUID } from "node:crypto";
 import type { SseEmitter } from "../events/emitter.ts";
 import { AsrUnavailable, detectSpeech, transcribeWindow } from "./asrClient.ts";
-import { pcmDurationSeconds, pcmFromMaybeWav, wavFromPcm } from "./pcmAudio.ts";
+import { PCM_BYTES_PER_SEC, pcmDurationSeconds, pcmFromMaybeWav, wavFromPcm } from "./pcmAudio.ts";
 import { drainSession, sessionStats, type AudioSessionKey } from "./meetingAudioSession.ts";
 import { openNs } from "./nsDb.ts";
 import type { Product } from "./product.ts";
@@ -43,6 +43,8 @@ function timings() {
         maxMs: num("SHINRAI_CAPTION_SEGMENT_MAX_MS", 15_000),
         /** Trailing silence that ends an utterance. Mirrors the sidecar VAD default. */
         vadSilenceS: num("SHINRAI_CAPTION_VAD_SILENCE_S", 0.7),
+        /** Audio carried past a segment boundary so words spanning the cut survive. */
+        overlapMs: num("SHINRAI_CAPTION_OVERLAP_MS", 600),
     };
 }
 
@@ -58,6 +60,12 @@ export interface CaptionLoopHandle {
     stop: () => Promise<void>;
 }
 
+/** The last `ms` of PCM from a buffer, for boundary overlap. */
+function tailPcm(pcm: Buffer, ms: number): Buffer {
+    const bytes = Math.min(pcm.length, Math.floor((PCM_BYTES_PER_SEC * ms) / 1000));
+    return bytes > 0 ? Buffer.from(pcm.subarray(pcm.length - bytes)) : Buffer.alloc(0);
+}
+
 function newSegmentId(): string {
     return `seg_${randomUUID().replace(/-/g, "").slice(0, 16)}`;
 }
@@ -69,7 +77,7 @@ function newSegmentId(): string {
 export function startCaptionLoop(opts: CaptionLoopOptions): CaptionLoopHandle {
     const { key, emitter } = opts;
     const now = opts.now ?? (() => Date.now());
-    const { tickMs, idleMs, maxMs, vadSilenceS } = timings();
+    const { tickMs, idleMs, maxMs, vadSilenceS, overlapMs } = timings();
 
     let stopped = false;
     let segmentId = newSegmentId();
@@ -124,7 +132,10 @@ export function startCaptionLoop(opts: CaptionLoopOptions): CaptionLoopHandle {
         segmentStartS = elapsedS;
         segmentOpenedAt = now();
         lastText = "";
-        segmentPcm = Buffer.alloc(0);
+        // Carry a short tail of audio into the NEXT segment. Speech that straddles
+        // the cut was being dropped ("We need to | finish the backend"), because a
+        // hard reset discards the words already spoken but not yet transcribed.
+        segmentPcm = overlapMs > 0 ? tailPcm(segmentPcm, overlapMs) : Buffer.alloc(0);
     }
 
     async function tick(): Promise<void> {
@@ -186,7 +197,16 @@ export function startCaptionLoop(opts: CaptionLoopOptions): CaptionLoopHandle {
             elapsedS = out.segments.length
                 ? out.segments[out.segments.length - 1].end
                 : elapsedS;
+            // Re-transcribing a growing window re-produces identical text while a
+            // speaker pauses. Emitting that again costs a frame and tells the UI
+            // nothing, so only a CHANGED partial goes on the wire.
+            const changed = text !== lastText;
             lastText = text;
+            if (!changed) {
+                if (speech !== null && speech.trailing_silence_s >= vadSilenceS) finalize(out.engine);
+                else if (now() - segmentOpenedAt > maxMs) finalize(out.engine);
+                return;
+            }
 
             emitter.emit({
                 type: "caption_partial",

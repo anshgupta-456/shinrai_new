@@ -14,7 +14,7 @@
  *                                   MalformedShinraiEvent on anything bad so a
  *                                   malformed frame can NEVER reach the FE.
  *
- * Coverage goals: every SWITCH branch of assertShinraiEvent (all 23 members +
+ * Coverage goals: every SWITCH branch of assertShinraiEvent (all 26 members +
  * default), the envelope-level checks (non-object, unknown type, seq/ts when
  * present), each required-field error path per member, the nested array
  * validators (agent_plan steps, agent_sources citations incl. evidence_type
@@ -108,13 +108,32 @@ const VALID: Record<ShinraiEventType, Record<string, unknown>> = {
     budget_exceeded: { type: "budget_exceeded", limit: 8192 },
     ui_control: { type: "ui_control", action: "refetch" },
     clarify_request: { type: "clarify_request", run_id: "r1", clarify_id: "cl1", question: "which?" },
+    // Meeting live captions. `segment_id` is load-bearing: without it the FE
+    // stacks a growing utterance as separate caption lines.
+    caption_partial: {
+        type: "caption_partial",
+        meeting_id: "m1",
+        segment_id: "seg_1",
+        text: "I think we should",
+        start_time: 0,
+        end_time: 2,
+    },
+    caption_final: {
+        type: "caption_final",
+        meeting_id: "m1",
+        segment_id: "seg_1",
+        text: "I think we should change the architecture.",
+        start_time: 0,
+        end_time: 5,
+    },
+    caption_status: { type: "caption_status", meeting_id: "m1", status: "degraded" },
 };
 
 // ─────────────────────────── SHINRAI_EVENT_TYPES ────────────────────────────
 
 test("SHINRAI_EVENT_TYPES — is the exhaustive, deduped, frozen-shaped mirror", () => {
-    // 23 documented members.
-    assert.equal(SHINRAI_EVENT_TYPES.length, 23);
+    // 26 documented members (23 + the three meeting caption frames).
+    assert.equal(SHINRAI_EVENT_TYPES.length, 26);
     // No duplicates.
     assert.equal(new Set(SHINRAI_EVENT_TYPES).size, SHINRAI_EVENT_TYPES.length);
     // Every entry is a non-empty string literal.
@@ -783,7 +802,11 @@ test("SHINRAI_EVENT_TYPES — preserves declaration order (append-only contract)
     assert.equal(SHINRAI_EVENT_TYPES[0], "run_started");
     assert.equal(SHINRAI_EVENT_TYPES[1], "run_finished");
     assert.equal(SHINRAI_EVENT_TYPES[2], "run_error");
-    assert.equal(SHINRAI_EVENT_TYPES[SHINRAI_EVENT_TYPES.length - 1], "clarify_request");
+    // clarify_request keeps its STABLE INDEX. Pinning it as "the last element"
+    // would make any legitimate append fail, which is the opposite of the
+    // append-only contract this test exists to protect.
+    assert.equal(SHINRAI_EVENT_TYPES[22], "clarify_request");
+    assert.equal(SHINRAI_EVENT_TYPES[SHINRAI_EVENT_TYPES.length - 1], "caption_status");
     // Every member of the runtime const has a happy-path frame in VALID and
     // round-trips through the guard (cross-check const ↔ guard ↔ table).
     for (const t of SHINRAI_EVENT_TYPES) {
