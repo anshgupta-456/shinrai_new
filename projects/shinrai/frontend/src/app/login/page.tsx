@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { useApp } from "@/lib/app-context";
 import { FontSizeControl } from "@/components/shell/FontSizeControl";
@@ -9,46 +9,22 @@ import { languageName } from "@/lib/localeNames";
 import { productPath } from "@/lib/product-routes";
 import { PRODUCT_LOGO, type Product } from "@/lib/i18n";
 
-type AuthMode = "signin" | "signup";
-
-const DEV_TENANT_BY_PRODUCT: Record<Product, string> = {
-    corporate: "tenant-corp-0001",
-    education: "tenant-edu-0001",
-    factory: "tenant-factory-0001",
-};
-
+// Password login is the ONLY way in. Public self-serve account creation is
+// retired server-side (the endpoint answers a fixed 410), and the tenant-only
+// developer escape hatch is gone with it: requireAuth denies unscoped,
+// unversioned tokens, so a locally minted token authenticates nothing.
 export default function LoginPage() {
     const { setSession, messages, locale, setLocale, product: preferredProduct } = useApp();
     const router = useRouter();
 
-    const [mode, setMode] = useState<AuthMode>("signin");
     const [email, setEmail] = useState("");
     const [password, setPassword] = useState("");
     const [product, setProduct] = useState<Product>(preferredProduct);
     const [error, setError] = useState<string | null>(null);
     const [busy, setBusy] = useState(false);
 
-    // Dev tenant form (ops escape hatch, kept for continuity with SHINRAI_ALLOW_DEV_LOGIN).
-    const [showDev, setShowDev] = useState(false);
-    const [devTenantId, setDevTenantId] = useState(DEV_TENANT_BY_PRODUCT[preferredProduct]);
-    const [devProduct, setDevProduct] = useState<Product>(preferredProduct);
-    const signupDisabled = process.env.NEXT_PUBLIC_SHINRAI_DISABLE_SIGNUP === "1";
-
-    // Local preview aid: on localhost, always surface + expand the no-backend dev
-    // login (the backend at :3001 isn't running, so email/password can't work).
-    const [isLocalhost, setIsLocalhost] = useState(false);
-    useEffect(() => {
-        const h = window.location.hostname;
-        if (h === "localhost" || h === "127.0.0.1") {
-            setIsLocalhost(true);
-            setShowDev(true);
-        }
-    }, []);
-
     const selectProduct = (next: Product) => {
         setProduct(next);
-        setDevProduct(next);
-        setDevTenantId(DEV_TENANT_BY_PRODUCT[next]);
     };
 
     const authBase = (() => {
@@ -65,8 +41,7 @@ export default function LoginPage() {
         setBusy(true);
         setError(null);
         try {
-            const endpoint = mode === "signin" ? "/auth/login" : "/auth/signup";
-            const res = await fetch(`${authBase}${endpoint}`, {
+            const res = await fetch(`${authBase}/auth/login`, {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify({ email: email.trim(), password, product }),
@@ -86,33 +61,6 @@ export default function LoginPage() {
             router.replace(productPath(data.product, "home"));
         } catch (err) {
             setError(err instanceof Error ? err.message : "login failed");
-        } finally {
-            setBusy(false);
-        }
-    };
-
-    const submitDev = async (e: React.FormEvent) => {
-        e.preventDefault();
-        setBusy(true);
-        setError(null);
-        try {
-            const res = await fetch("/api/dev-login", {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ tenantId: devTenantId, product: devProduct }),
-            });
-            if (!res.ok) throw new Error(await res.text());
-            const data = (await res.json()) as { token: string };
-            setSession({
-                token: data.token,
-                tenantId: devTenantId,
-                product: devProduct,
-                locale,
-                theme: "light",
-            });
-            router.replace(productPath(devProduct, "home"));
-        } catch (err) {
-            setError(err instanceof Error ? err.message : "dev login failed");
         } finally {
             setBusy(false);
         }
@@ -180,32 +128,6 @@ export default function LoginPage() {
                     </div>
                 </div>
 
-                {/* Mode tabs */}
-                {!signupDisabled && (
-                <div className="login-mode-tabs mb-5 flex rounded-xl p-1">
-                    <button
-                        type="button"
-                        onClick={() => setMode("signin")}
-                        className={`login-mode-tab flex-1 rounded-lg py-1.5 text-sm font-medium transition ${
-                            mode === "signin" ? "login-mode-tab-active" : ""
-                        }`}
-                        aria-pressed={mode === "signin"}
-                    >
-                        {messages.signIn}
-                    </button>
-                    <button
-                        type="button"
-                        onClick={() => setMode("signup")}
-                        className={`login-mode-tab flex-1 rounded-lg py-1.5 text-sm font-medium transition ${
-                            mode === "signup" ? "login-mode-tab-active" : ""
-                        }`}
-                        aria-pressed={mode === "signup"}
-                    >
-                        {messages.signUp}
-                    </button>
-                </div>
-                )}
-
                 <form onSubmit={submit} className="space-y-4">
                     <label className="login-label block text-sm">
                         <span className="mb-1.5 block font-medium">{messages.authEmail}</span>
@@ -229,7 +151,7 @@ export default function LoginPage() {
                             onChange={(e) => setPassword(e.target.value)}
                             placeholder="••••••••"
                             required
-                            autoComplete={mode === "signin" ? "current-password" : "new-password"}
+                            autoComplete="current-password"
                         />
                     </label>
 
@@ -255,55 +177,12 @@ export default function LoginPage() {
                                 <span className="shinrai-spinner" aria-hidden="true" />
                                 {messages.continue}
                             </span>
-                        ) : mode === "signin" ? (
-                            messages.signIn
                         ) : (
-                            messages.signUp
+                            messages.signIn
                         )}
                     </button>
                 </form>
 
-                {(process.env.NEXT_PUBLIC_SHINRAI_DEV_LOGIN === "1" || isLocalhost) && (
-                <div className="mt-4 border-t border-[color-mix(in_srgb,var(--color-ink)_8%,transparent)] pt-3">
-                    <button
-                        type="button"
-                        onClick={() => setShowDev((v) => !v)}
-                        className="w-full text-left text-xs text-[var(--color-muted)] underline-offset-2 hover:underline"
-                    >
-                        {messages.devLogin} {showDev ? "▾" : "▸"}
-                    </button>
-                    {showDev && (
-                        <form onSubmit={submitDev} className="login-dev-panel mt-3 space-y-3 rounded-xl border p-3">
-                            <label className="login-label block text-sm">
-                                <span className="mb-1 block text-xs font-medium">{messages.tenant}</span>
-                                <input
-                                    className="login-field shinrai-field w-full text-sm"
-                                    value={devTenantId}
-                                    onChange={(e) => setDevTenantId(e.target.value)}
-                                />
-                            </label>
-                            <label className="login-label block text-sm">
-                                <span className="mb-1 block text-xs font-medium">{messages.product}</span>
-                                <select
-                                    className="login-field shinrai-field w-full text-sm"
-                                    value={devProduct}
-                                    onChange={(e) => {
-                                        const next = e.target.value as Product;
-                                        selectProduct(next);
-                                    }}
-                                >
-                                    <option value="corporate">{messages.corporate}</option>
-                                    <option value="education">{messages.education}</option>
-                                    <option value="factory">{messages.factory}</option>
-                                </select>
-                            </label>
-                            <button type="submit" className="shinrai-btn shinrai-btn-primary w-full py-1.5 text-sm" disabled={busy}>
-                                {messages.continue}
-                            </button>
-                        </form>
-                    )}
-                </div>
-                )}
             </div>
         </main>
     );

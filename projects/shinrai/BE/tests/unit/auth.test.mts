@@ -43,6 +43,24 @@ import { PRODUCT_HEADER } from "../../src/lib/product.ts";
 const SECRET = "x".repeat(48); // a valid (>=32) secret for the happy paths
 const ALGO = "HS256" as const;
 
+function opsClaims(sub: string, product: "corporate" | "education" = "corporate") {
+    return {
+        sub,
+        scope: (product === "corporate" ? "shinrai:ops:corporate" : "shinrai:ops:education") as
+            | "shinrai:ops:corporate"
+            | "shinrai:ops:education",
+    };
+}
+
+function opsToken(
+    sub: string,
+    product: "corporate" | "education" = "corporate",
+    secret = SECRET,
+    options: jwt.SignOptions = {},
+): string {
+    return jwt.sign(opsClaims(sub, product), secret, { algorithm: ALGO, ...options });
+}
+
 /** A minimal Express-like Response capturing status/json and exposing locals. */
 interface FakeRes {
     locals: Record<string, unknown>;
@@ -109,7 +127,7 @@ test("tenantOf returns tenantId when present", () => {
     assert.equal(tenantOf(asRes(res)), "tenant-corp-0001");
 });
 
-test("tenantOf falls back to userId when tenantId is absent (legacy dev token)", () => {
+test("tenantOf falls back to userId when tenantId is absent (scoped ops token)", () => {
     const res = fakeRes({ userId: "tenant-edu-0001" });
     assert.equal(tenantOf(asRes(res)), "tenant-edu-0001");
 });
@@ -251,52 +269,86 @@ test("productOf re-throws non-InvalidProductError errors (does not swallow)", ()
 // requireAuth — happy paths
 // ===========================================================================
 
-test("requireAuth: valid token with tid sets userId=sub and tenantId=tid, calls next", () => {
-    const token = jwt.sign({ sub: "demo-user-0001", tid: "tenant-corp-0001" }, SECRET, { algorithm: ALGO });
-    const req = fakeReq({ authorization: `Bearer ${token}` });
+test("requireAuth: exact product-scoped ops token sets userId and tenantId from sub", () => {
+    const token = opsToken("tenant-corp-0001");
+    const req = fakeReq({ authorization: `Bearer ${token}`, [PRODUCT_HEADER]: "corporate" });
     const res = fakeRes();
     const next = nextSpy();
     requireAuth(req, asRes(res), next);
     assert.equal(next.calls, 1);
     assert.equal(res.statusCode, null);
-    assert.equal((res.locals as AuthedLocals).userId, "demo-user-0001");
+    assert.equal((res.locals as AuthedLocals).userId, "tenant-corp-0001");
     assert.equal((res.locals as AuthedLocals).tenantId, "tenant-corp-0001");
 });
 
-test("requireAuth: legacy token without tid falls back tenantId=sub", () => {
+test("requireAuth: every present invalid prd claim is rejected before next", () => {
+    // Values OUTSIDE the Product union. `factory` is a shipped SKU here, so it
+    // is NOT an invalid claim — a factory token instead fails the durable
+    // session check below, which is a different (and correct) rejection.
+    for (const prd of ["rogue", "", ["corporate"], null, { product: "corporate" }]) {
+        const token = jwt.sign({ sub: "u", tid: "t", prd }, SECRET, { algorithm: ALGO });
+        const res = fakeRes();
+        const next = nextSpy();
+        requireAuth(fakeReq({ authorization: `Bearer ${token}` }), asRes(res), next);
+        assert.equal(next.calls, 0);
+        assert.equal(res.statusCode, 401);
+        assert.match((res.body as { message: string }).message, /invalid product claim/);
+    }
+});
+
+test("requireAuth: a well-formed factory claim still needs a durable versioned session", () => {
+    const token = jwt.sign({ sub: "u", tid: "t", prd: "factory" }, SECRET, { algorithm: ALGO });
+    const res = fakeRes();
+    const next = nextSpy();
+    requireAuth(fakeReq({ authorization: `Bearer ${token}` }), asRes(res), next);
+    assert.equal(next.calls, 0);
+    assert.equal(res.statusCode, 401);
+    assert.match((res.body as { message: string }).message, /stale or invalid/);
+});
+
+test("requireAuth: existing rich token without auth_version is rejected", () => {
+    const token = jwt.sign({ sub: "legacy-user", tid: "legacy-tenant" }, SECRET, { algorithm: ALGO });
+    const res = fakeRes();
+    const next = nextSpy();
+    requireAuth(fakeReq({ authorization: `Bearer ${token}` }), asRes(res), next);
+    assert.equal(next.calls, 0);
+    assert.equal(res.statusCode, 401);
+    assert.match((res.body as { message: string }).message, /stale or invalid/);
+});
+
+test("requireAuth: unscoped sub-only token is rejected", () => {
     const token = jwt.sign({ sub: "tenant-edu-0001" }, SECRET, { algorithm: ALGO });
     const req = fakeReq({ authorization: `Bearer ${token}` });
     const res = fakeRes();
     const next = nextSpy();
     requireAuth(req, asRes(res), next);
-    assert.equal(next.calls, 1);
-    assert.equal((res.locals as AuthedLocals).userId, "tenant-edu-0001");
-    assert.equal((res.locals as AuthedLocals).tenantId, "tenant-edu-0001");
+    assert.equal(next.calls, 0);
+    assert.equal(res.statusCode, 401);
 });
 
-test("requireAuth: empty tid string falls back to sub for the ns", () => {
+test("requireAuth: empty tid cannot downgrade a rich token into ops compatibility", () => {
     const token = jwt.sign({ sub: "tenant-corp-0001", tid: "" }, SECRET, { algorithm: ALGO });
     const req = fakeReq({ authorization: `Bearer ${token}` });
     const res = fakeRes();
     const next = nextSpy();
     requireAuth(req, asRes(res), next);
-    assert.equal(next.calls, 1);
-    assert.equal((res.locals as AuthedLocals).tenantId, "tenant-corp-0001");
+    assert.equal(next.calls, 0);
+    assert.equal(res.statusCode, 401);
 });
 
-test("requireAuth: non-string tid is ignored, tenantId falls back to sub (fail-closed coercion)", () => {
+test("requireAuth: non-string tid is rejected instead of falling back to sub", () => {
     const token = jwt.sign({ sub: "tenant-corp-0001", tid: 9999 as unknown as string }, SECRET, { algorithm: ALGO });
     const req = fakeReq({ authorization: `Bearer ${token}` });
     const res = fakeRes();
     const next = nextSpy();
     requireAuth(req, asRes(res), next);
-    assert.equal(next.calls, 1);
-    assert.equal((res.locals as AuthedLocals).tenantId, "tenant-corp-0001");
+    assert.equal(next.calls, 0);
+    assert.equal(res.statusCode, 401);
 });
 
 test("requireAuth: bearer scheme is case-insensitive ('bearer ' lowercase accepted)", () => {
-    const token = jwt.sign({ sub: "u", tid: "t" }, SECRET, { algorithm: ALGO });
-    const req = fakeReq({ authorization: `bearer ${token}` });
+    const token = opsToken("u");
+    const req = fakeReq({ authorization: `bearer ${token}`, [PRODUCT_HEADER]: "corporate" });
     const res = fakeRes();
     const next = nextSpy();
     requireAuth(req, asRes(res), next);
@@ -308,8 +360,8 @@ test("requireAuth: single-trailing-space token is trimmed then accepted", () => 
     // bearer() does header.split(" ") → [scheme, token]; the second segment is the token,
     // then .trim() strips surrounding whitespace. A SINGLE separating space + trailing space
     // on the token still resolves to the real token → accepted.
-    const token = jwt.sign({ sub: "u", tid: "t" }, SECRET, { algorithm: ALGO });
-    const req = fakeReq({ authorization: `Bearer ${token} ` });
+    const token = opsToken("u");
+    const req = fakeReq({ authorization: `Bearer ${token} `, [PRODUCT_HEADER]: "corporate" });
     const res = fakeRes();
     const next = nextSpy();
     requireAuth(req, asRes(res), next);
@@ -322,7 +374,7 @@ test("requireAuth: single-trailing-space token is trimmed then accepted", () => 
 test("requireAuth: MULTIPLE spaces between scheme and token → 401 (empty 2nd segment, boundary)", () => {
     // split(" ") on "Bearer<space><space>TOKEN" yields ["Bearer","",TOKEN] → token destructure = ""
     // → falsy → null → 401. Documents the exact (non-RFC-lenient) parsing contract.
-    const token = jwt.sign({ sub: "u", tid: "t" }, SECRET, { algorithm: ALGO });
+    const token = opsToken("u");
     const req = fakeReq({ authorization: `Bearer  ${token}` });
     const res = fakeRes();
     const next = nextSpy();
@@ -331,14 +383,14 @@ test("requireAuth: MULTIPLE spaces between scheme and token → 401 (empty 2nd s
     assert.equal(res.statusCode, 401);
 });
 
-test("requireAuth: JA principal + JA tenant carry through (bilingual)", () => {
-    const token = jwt.sign({ sub: "ユーザー-001", tid: "テナント-法人-001" }, SECRET, { algorithm: ALGO });
-    const req = fakeReq({ authorization: `Bearer ${token}` });
+test("requireAuth: JA ops namespace carries through (bilingual)", () => {
+    const token = opsToken("テナント-法人-001");
+    const req = fakeReq({ authorization: `Bearer ${token}`, [PRODUCT_HEADER]: "corporate" });
     const res = fakeRes();
     const next = nextSpy();
     requireAuth(req, asRes(res), next);
     assert.equal(next.calls, 1);
-    assert.equal((res.locals as AuthedLocals).userId, "ユーザー-001");
+    assert.equal((res.locals as AuthedLocals).userId, "テナント-法人-001");
     assert.equal((res.locals as AuthedLocals).tenantId, "テナント-法人-001");
 });
 
@@ -346,9 +398,9 @@ test("requireAuth: JA principal + JA tenant carry through (bilingual)", () => {
 // requireAuth — invariant #3: tenant NEVER from body/query
 // ===========================================================================
 
-test("requireAuth: a body/query tenant is ignored — only the verified token sets ns", () => {
-    const token = jwt.sign({ sub: "real-principal", tid: "real-tenant" }, SECRET, { algorithm: ALGO });
-    const req = fakeReq({ authorization: `Bearer ${token}` }) as unknown as import("express").Request & {
+test("requireAuth: a body/query tenant is ignored — only the scoped token sets ns", () => {
+    const token = opsToken("real-tenant");
+    const req = fakeReq({ authorization: `Bearer ${token}`, [PRODUCT_HEADER]: "corporate" }) as unknown as import("express").Request & {
         body: unknown;
         query: unknown;
     };
@@ -360,7 +412,7 @@ test("requireAuth: a body/query tenant is ignored — only the verified token se
     requireAuth(req, asRes(res), next);
     assert.equal(next.calls, 1);
     assert.equal((res.locals as AuthedLocals).tenantId, "real-tenant");
-    assert.equal((res.locals as AuthedLocals).userId, "real-principal");
+    assert.equal((res.locals as AuthedLocals).userId, "real-tenant");
 });
 
 // ===========================================================================
@@ -542,8 +594,8 @@ test("requireAuth: too-short SUPABASE_JWT_SECRET (<32) → 401 (fail-closed)", (
 test("requireAuth: SUPABASE_JWT_SECRET of exactly 32 chars is accepted (boundary)", () => {
     const boundary = "z".repeat(32);
     process.env.SUPABASE_JWT_SECRET = boundary;
-    const token = jwt.sign({ sub: "u", tid: "t" }, boundary, { algorithm: ALGO });
-    const req = fakeReq({ authorization: `Bearer ${token}` });
+    const token = opsToken("u", "corporate", boundary);
+    const req = fakeReq({ authorization: `Bearer ${token}`, [PRODUCT_HEADER]: "corporate" });
     const res = fakeRes();
     const next = nextSpy();
     requireAuth(req, asRes(res), next);
@@ -579,18 +631,18 @@ test("requireAuth: does not write a 401 body twice / sets locals only on success
 // ===========================================================================
 
 test("mintAuthToken produces a token that requireAuth accepts round-trip", () => {
-    const token = mintAuthToken({ sub: "demo-user-0001", tid: "tenant-corp-0001", prd: "corporate" });
-    const req = fakeReq({ authorization: `Bearer ${token}` });
+    const token = mintAuthToken(opsClaims("tenant-corp-0001"));
+    const req = fakeReq({ authorization: `Bearer ${token}`, [PRODUCT_HEADER]: "corporate" });
     const res = fakeRes();
     const next = nextSpy();
     requireAuth(req, asRes(res), next);
     assert.equal(next.calls, 1);
-    assert.equal((res.locals as AuthedLocals).userId, "demo-user-0001");
+    assert.equal((res.locals as AuthedLocals).userId, "tenant-corp-0001");
     assert.equal((res.locals as AuthedLocals).tenantId, "tenant-corp-0001");
 });
 
 test("mintAuthToken signs HS256 with a 12h expiry (decoded exp ~ iat+12h)", () => {
-    const token = mintAuthToken({ sub: "u", tid: "t" });
+    const token = mintAuthToken(opsClaims("u"));
     const decoded = jwt.decode(token, { complete: true }) as {
         header: { alg: string };
         payload: { iat: number; exp: number };
@@ -601,9 +653,9 @@ test("mintAuthToken signs HS256 with a 12h expiry (decoded exp ~ iat+12h)", () =
     assert.equal(delta, 12 * 60 * 60);
 });
 
-test("mintAuthToken legacy (sub-only) token verifies with tenantId=sub", () => {
-    const token = mintAuthToken({ sub: "tenant-edu-0001" });
-    const req = fakeReq({ authorization: `Bearer ${token}` });
+test("mintAuthToken product-scoped ops token verifies with tenantId=sub", () => {
+    const token = mintAuthToken(opsClaims("tenant-edu-0001", "education"));
+    const req = fakeReq({ authorization: `Bearer ${token}`, [PRODUCT_HEADER]: "education" });
     const res = fakeRes();
     const next = nextSpy();
     requireAuth(req, asRes(res), next);
@@ -613,19 +665,19 @@ test("mintAuthToken legacy (sub-only) token verifies with tenantId=sub", () => {
 
 test("mintAuthToken throws when SUPABASE_JWT_SECRET is missing (fail-closed at mint time)", () => {
     delete process.env.SUPABASE_JWT_SECRET;
-    assert.throws(() => mintAuthToken({ sub: "u" }), /SUPABASE_JWT_SECRET is not set/);
+    assert.throws(() => mintAuthToken(opsClaims("u")), /SUPABASE_JWT_SECRET is not set/);
 });
 
 test("mintAuthToken throws when SUPABASE_JWT_SECRET is too short (fail-closed at mint time)", () => {
     process.env.SUPABASE_JWT_SECRET = "tooshort";
-    assert.throws(() => mintAuthToken({ sub: "u" }), /at least 32 characters/);
+    assert.throws(() => mintAuthToken(opsClaims("u")), /at least 32 characters/);
 });
 
 test("mintAuthToken: a token minted under secret A is rejected when verified under secret B", () => {
     const secretA = "a".repeat(40);
     const secretB = "b".repeat(40);
     process.env.SUPABASE_JWT_SECRET = secretA;
-    const token = mintAuthToken({ sub: "u", tid: "t" });
+    const token = mintAuthToken(opsClaims("u"));
     // Now rotate the secret — the old token must fail-closed.
     process.env.SUPABASE_JWT_SECRET = secretB;
     const req = fakeReq({ authorization: `Bearer ${token}` });
@@ -641,13 +693,13 @@ test("mintAuthToken: a token minted under secret A is rejected when verified und
 // ===========================================================================
 
 test("separation: corporate vs education tokens resolve to distinct tenantIds", () => {
-    const corp = mintAuthToken({ sub: "user-c", tid: "tenant-corp-0001" });
-    const edu = mintAuthToken({ sub: "user-e", tid: "tenant-edu-0001" });
+    const corp = mintAuthToken(opsClaims("tenant-corp-0001", "corporate"));
+    const edu = mintAuthToken(opsClaims("tenant-edu-0001", "education"));
 
     const rc = fakeRes();
-    requireAuth(fakeReq({ authorization: `Bearer ${corp}` }), asRes(rc), nextSpy());
+    requireAuth(fakeReq({ authorization: `Bearer ${corp}`, [PRODUCT_HEADER]: "corporate" }), asRes(rc), nextSpy());
     const re = fakeRes();
-    requireAuth(fakeReq({ authorization: `Bearer ${edu}` }), asRes(re), nextSpy());
+    requireAuth(fakeReq({ authorization: `Bearer ${edu}`, [PRODUCT_HEADER]: "education" }), asRes(re), nextSpy());
 
     assert.equal(tenantOf(asRes(rc)), "tenant-corp-0001");
     assert.equal(tenantOf(asRes(re)), "tenant-edu-0001");
@@ -739,8 +791,8 @@ test("GAP requireAuth: LEADING space before scheme (' Bearer <tok>') → 401 (fi
 });
 
 test("GAP requireAuth: UPPERCASE 'BEARER' scheme is accepted (case-insensitive)", () => {
-    const token = jwt.sign({ sub: "u", tid: "t" }, SECRET, { algorithm: ALGO });
-    const req = fakeReq({ authorization: `BEARER ${token}` });
+    const token = opsToken("u");
+    const req = fakeReq({ authorization: `BEARER ${token}`, [PRODUCT_HEADER]: "corporate" });
     const res = fakeRes();
     const next = nextSpy();
     requireAuth(req, asRes(res), next);
@@ -749,8 +801,8 @@ test("GAP requireAuth: UPPERCASE 'BEARER' scheme is accepted (case-insensitive)"
 });
 
 test("GAP requireAuth: MixedCase 'BeArEr' scheme is accepted (toLowerCase normalize)", () => {
-    const token = jwt.sign({ sub: "u", tid: "t" }, SECRET, { algorithm: ALGO });
-    const req = fakeReq({ authorization: `BeArEr ${token}` });
+    const token = opsToken("u");
+    const req = fakeReq({ authorization: `BeArEr ${token}`, [PRODUCT_HEADER]: "corporate" });
     const res = fakeRes();
     const next = nextSpy();
     requireAuth(req, asRes(res), next);
@@ -792,21 +844,19 @@ test("GAP requireAuth: object sub → 401 token missing subject", () => {
     assert.match((res.body as { message: string }).message, /token missing subject/);
 });
 
-// --- requireAuth: whitespace sub is length>0 → ACCEPTED (documents the contract honestly) ---
-test("GAP requireAuth: whitespace-only sub is non-empty so it is ACCEPTED (documents exact length>0 guard)", () => {
-    const token = jwt.sign({ sub: "   ", tid: "t" }, SECRET, { algorithm: ALGO });
-    const req = fakeReq({ authorization: `Bearer ${token}` });
+test("requireAuth: whitespace-only ops sub is rejected", () => {
+    const token = opsToken("   ");
+    const req = fakeReq({ authorization: `Bearer ${token}`, [PRODUCT_HEADER]: "corporate" });
     const res = fakeRes();
     const next = nextSpy();
     requireAuth(req, asRes(res), next);
-    // The source only checks length>0, not trimmed-length. This is the real behavior.
-    assert.equal(next.calls, 1);
-    assert.equal((res.locals as AuthedLocals).userId, "   ");
+    assert.equal(next.calls, 0);
+    assert.equal(res.statusCode, 401);
 });
 
 // --- INVARIANT #3 reinforced: the JWT `prd` claim must NOT bleed product into locals ---
-test("GAP invariant#3: a 'prd' claim in the token does NOT set any product on locals (product comes from header only)", () => {
-    const token = mintAuthToken({ sub: "u", tid: "t", prd: "education" });
+test("GAP invariant#3: ops scope does not set product on locals", () => {
+    const token = mintAuthToken(opsClaims("tenant-edu", "education"));
     const req = fakeReq({ authorization: `Bearer ${token}`, [PRODUCT_HEADER]: "education" });
     const res = fakeRes();
     const next = nextSpy();
@@ -814,14 +864,14 @@ test("GAP invariant#3: a 'prd' claim in the token does NOT set any product on lo
     assert.equal(next.calls, 1);
     // requireAuth must only set userId + tenantId; product is NEVER derived from the token.
     const loc = res.locals as Record<string, unknown>;
-    assert.equal(loc.userId, "u");
-    assert.equal(loc.tenantId, "t");
+    assert.equal(loc.userId, "tenant-edu");
+    assert.equal(loc.tenantId, "tenant-edu");
     assert.equal("product" in loc, false);
     assert.equal("prd" in loc, false);
 });
 
-test("requireAuth: rich token product must match X-Shinrai-Product", () => {
-    const token = mintAuthToken({ sub: "u", tid: "tenant-corp-0001", prd: "corporate" });
+test("requireAuth: ops token product scope must match X-Shinrai-Product", () => {
+    const token = mintAuthToken(opsClaims("tenant-corp-0001", "corporate"));
     const req = fakeReq({ authorization: `Bearer ${token}`, [PRODUCT_HEADER]: "education" });
     const res = fakeRes();
     const next = nextSpy();
@@ -834,10 +884,20 @@ test("requireAuth: rich token product must match X-Shinrai-Product", () => {
     });
 });
 
+test("requireAuth: scoped ops token requires a valid X-Shinrai-Product header", () => {
+    const token = mintAuthToken(opsClaims("tenant-corp-0001", "corporate"));
+    const res = fakeRes();
+    const next = nextSpy();
+    requireAuth(fakeReq({ authorization: `Bearer ${token}` }), asRes(res), next);
+    assert.equal(next.calls, 0);
+    assert.equal(res.statusCode, 400);
+    assert.equal((res.body as { error: string }).error, "invalid_product");
+});
+
 // --- requireAuth: next() must be called argument-LESS (an arg would route to Express error handler) ---
 test("GAP requireAuth: next() is invoked with NO arguments on success (not next(err))", () => {
-    const token = jwt.sign({ sub: "u", tid: "t" }, SECRET, { algorithm: ALGO });
-    const req = fakeReq({ authorization: `Bearer ${token}` });
+    const token = opsToken("u");
+    const req = fakeReq({ authorization: `Bearer ${token}`, [PRODUCT_HEADER]: "corporate" });
     const res = fakeRes();
     let lastArgs: unknown[] = ["sentinel"];
     const next = ((...args: unknown[]) => {
@@ -850,19 +910,19 @@ test("GAP requireAuth: next() is invoked with NO arguments on success (not next(
 // --- mintAuthToken: empty secret at MINT time (only missing+short were tested at mint) ---
 test("GAP mintAuthToken: empty SUPABASE_JWT_SECRET throws at mint time (fail-closed)", () => {
     process.env.SUPABASE_JWT_SECRET = "";
-    assert.throws(() => mintAuthToken({ sub: "u" }), /SUPABASE_JWT_SECRET is not set/);
+    assert.throws(() => mintAuthToken(opsClaims("u")), /SUPABASE_JWT_SECRET is not set/);
 });
 
 test("GAP mintAuthToken: exactly-31-char secret throws at mint time (below the 32 boundary)", () => {
     process.env.SUPABASE_JWT_SECRET = "y".repeat(31);
-    assert.throws(() => mintAuthToken({ sub: "u" }), /at least 32 characters/);
+    assert.throws(() => mintAuthToken(opsClaims("u")), /at least 32 characters/);
 });
 
 test("GAP mintAuthToken: exactly-32-char secret mints AND round-trips (boundary, mint side)", () => {
     const boundary = "q".repeat(32);
     process.env.SUPABASE_JWT_SECRET = boundary;
-    const token = mintAuthToken({ sub: "user-b", tid: "tenant-b" });
-    const req = fakeReq({ authorization: `Bearer ${token}` });
+    const token = mintAuthToken(opsClaims("tenant-b"));
+    const req = fakeReq({ authorization: `Bearer ${token}`, [PRODUCT_HEADER]: "corporate" });
     const res = fakeRes();
     const next = nextSpy();
     requireAuth(req, asRes(res), next);
@@ -871,26 +931,26 @@ test("GAP mintAuthToken: exactly-32-char secret mints AND round-trips (boundary,
 });
 
 // --- mintAuthToken: JA claims round-trip (bilingual at mint, not just at verify) ---
-test("GAP mintAuthToken: JA sub+tid claims mint and round-trip (bilingual mint)", () => {
-    const token = mintAuthToken({ sub: "ユーザー-法人-01", tid: "テナント-法人-0001" });
-    const req = fakeReq({ authorization: `Bearer ${token}` });
+test("GAP mintAuthToken: JA ops sub claims mint and round-trip (bilingual mint)", () => {
+    const token = mintAuthToken(opsClaims("テナント-法人-0001"));
+    const req = fakeReq({ authorization: `Bearer ${token}`, [PRODUCT_HEADER]: "corporate" });
     const res = fakeRes();
     const next = nextSpy();
     requireAuth(req, asRes(res), next);
     assert.equal(next.calls, 1);
-    assert.equal((res.locals as AuthedLocals).userId, "ユーザー-法人-01");
+    assert.equal((res.locals as AuthedLocals).userId, "テナント-法人-0001");
     assert.equal((res.locals as AuthedLocals).tenantId, "テナント-法人-0001");
 });
 
 // --- HMAC moat doctrine: the verified token is NEVER mutated/re-signed by requireAuth ---
 test("GAP moat: requireAuth never re-signs — the same token verifies identically twice (idempotent, read-only)", () => {
-    const token = mintAuthToken({ sub: "u", tid: "t" });
+    const token = mintAuthToken(opsClaims("t"));
     const auth = `Bearer ${token}`;
 
     const r1 = fakeRes();
-    requireAuth(fakeReq({ authorization: auth }), asRes(r1), nextSpy());
+    requireAuth(fakeReq({ authorization: auth, [PRODUCT_HEADER]: "corporate" }), asRes(r1), nextSpy());
     const r2 = fakeRes();
-    requireAuth(fakeReq({ authorization: auth }), asRes(r2), nextSpy());
+    requireAuth(fakeReq({ authorization: auth, [PRODUCT_HEADER]: "corporate" }), asRes(r2), nextSpy());
 
     // Same input token → same verified ns both times; the token string is untouched.
     assert.equal((r1.locals as AuthedLocals).tenantId, (r2.locals as AuthedLocals).tenantId);
@@ -900,7 +960,7 @@ test("GAP moat: requireAuth never re-signs — the same token verifies identical
 
 // --- requireAuth: secret rotation MID-FLIGHT (lazy read) — token minted, secret changed, then verified ---
 test("GAP requireAuth: secret read is LAZY — minting then deleting the secret makes verify 401 (no cached secret)", () => {
-    const token = jwt.sign({ sub: "u", tid: "t" }, SECRET, { algorithm: ALGO });
+    const token = opsToken("u");
     delete process.env.SUPABASE_JWT_SECRET; // secret gone at verify time
     const req = fakeReq({ authorization: `Bearer ${token}` });
     const res = fakeRes();

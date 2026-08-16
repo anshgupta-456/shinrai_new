@@ -187,6 +187,8 @@ export interface UserRow {
     password_hash: string;
     display_name: string;
     created_at: string;
+    auth_version: number;
+    password_disabled: number;
 }
 
 /** Mapping: one user may have membership in one or more (tenant, product) workspaces. */
@@ -720,15 +722,21 @@ export interface ShinraiDB {
     close(): void;
 
     // ── global identity (auth, memory per-user) ───────────────────────────────
-    /** Ensure the demo user + memberships exist (idempotent). Used at boot for password demo. */
-    ensureDemoUser(): void;
+    /** Provision the operator principal from the validated bootstrap env contract. */
+    provisionOperatorBootstrap(): void;
+    /** The one currently active password-auth operator, or null if unprovisioned. */
+    getActiveOperator(): UserRow | null;
     /** Lookup by email (for login). */
     getUserByEmail(email: string): UserRow | null;
+    /** Lookup by durable user id (for server-checked JWT session versions). */
+    getUserById(userId: string): UserRow | null;
     /** Verify password for a user (returns the user row on success, null on bad creds or missing). */
     verifyUserPassword(email: string, password: string): UserRow | null;
     /** All (tenant,product,role) memberships for a principal. */
     listUserMemberships(userId: string): UserTenantRow[];
-    /** Grant a membership (for signup / bootstrap). */
+    /** Exact current membership bound into a password-auth JWT. */
+    getUserMembership(userId: string, tenantId: string, product: Product): UserTenantRow | null;
+    /** Grant a membership for an operator-controlled provisioning workflow. */
     addUserMembership(userId: string, tenantId: string, product: Product, role?: string): void;
     /** Emails for users with membership in a tenant×product (cross-product handoff). */
 }

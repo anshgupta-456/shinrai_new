@@ -143,9 +143,17 @@ await new Promise((r) => server.on("listening", r));
 const bePort = server.address().port;
 const BE = `http://127.0.0.1:${bePort}`;
 
-const token = jwt.sign({ sub: "tenant-corp" }, JWT_SECRET, { algorithm: "HS256", expiresIn: "1h" });
+// Product-scoped ops tokens: unscoped sub-only tokens are denied by requireAuth,
+// and a scope is exact — a corporate token can never address education.
+const opsToken = (product) =>
+    jwt.sign({ sub: "tenant-corp", scope: `shinrai:ops:${product}` }, JWT_SECRET, { algorithm: "HS256", expiresIn: "1h" });
+const tokens = {
+    corporate: opsToken("corporate"),
+    education: opsToken("education"),
+    factory: opsToken("factory"),
+};
 const H = (product) => ({
-    Authorization: `Bearer ${token}`,
+    Authorization: `Bearer ${tokens[product] ?? opsToken("corporate")}`,
     "x-shinrai-product": product,
     "content-type": "application/json",
 });

@@ -87,21 +87,22 @@ if [[ -z "${SHINRAI_RUNTIME_SERVICE_KEY:-}" ]] || [[ "${SHINRAI_RUNTIME_SERVICE_
   log "generated SHINRAI_RUNTIME_SERVICE_KEY (runtime read channel)"
 fi
 export SHINRAI_RUNTIME_SERVICE_KEY
-if ! grep -q '^SHINRAI_ALLOW_DEV_LOGIN=' "$ENV_FILE" 2>/dev/null; then
-  echo "SHINRAI_ALLOW_DEV_LOGIN=0" >> "$ENV_FILE"
-  log "set SHINRAI_ALLOW_DEV_LOGIN=0 (dev login disabled by default)"
-fi
-if grep -q '^SHINRAI_DISABLE_SIGNUP=' "$ENV_FILE" 2>/dev/null; then
-  sed -i 's|^SHINRAI_DISABLE_SIGNUP=.*|SHINRAI_DISABLE_SIGNUP=1|' "$ENV_FILE"
-else
-  echo "SHINRAI_DISABLE_SIGNUP=1" >> "$ENV_FILE"
-fi
-if grep -q '^SHINRAI_DEMO_ONLY_AUTH=' "$ENV_FILE" 2>/dev/null; then
-  sed -i 's|^SHINRAI_DEMO_ONLY_AUTH=.*|SHINRAI_DEMO_ONLY_AUTH=1|' "$ENV_FILE"
-else
-  echo "SHINRAI_DEMO_ONLY_AUTH=1" >> "$ENV_FILE"
-fi
-log "auth: demo-only user@shinrai.shristyverse.com / password123 (signup disabled)"
+# ── operator bootstrap contract (the ONLY way an account exists) ────────────
+# There is no committed demo credential and no public signup. core-be provisions
+# exactly one password principal from these two values and fails closed without
+# them, so validate the whole contract here rather than letting the container
+# crash-loop. The secret is never echoed, never logged, and never enters an env
+# value — only its path travels, and compose binds it read-only.
+# shellcheck source=lib/ws-product-env.sh
+source "$REPO/ops/lib/ws-product-env.sh"
+[[ -n "${SHINRAI_OPERATOR_BOOTSTRAP_EMAIL:-}" ]] \
+  || die "SHINRAI_OPERATOR_BOOTSTRAP_EMAIL is required in $ENV_FILE (no default operator exists)"
+[[ -n "${SHINRAI_OPERATOR_BOOTSTRAP_PASSWORD_FILE:-}" ]] \
+  || die "SHINRAI_OPERATOR_BOOTSTRAP_PASSWORD_FILE is required in $ENV_FILE (0600 regular file, 11-256 chars)"
+shinrai_validate_bootstrap_secret "$SHINRAI_OPERATOR_BOOTSTRAP_PASSWORD_FILE" \
+  || die "operator bootstrap secret rejected: $SHINRAI_OPERATOR_BOOTSTRAP_PASSWORD_FILE"
+export SHINRAI_OPERATOR_BOOTSTRAP_EMAIL SHINRAI_OPERATOR_BOOTSTRAP_PASSWORD_FILE
+log "auth: operator bootstrap contract validated (secret not logged)"
 
 RUNTIME_PORT_CORPORATE="${RUNTIME_PORT_CORPORATE:-8801}"
 RUNTIME_PORT_EDUCATION="${RUNTIME_PORT_EDUCATION:-8802}"

@@ -132,9 +132,14 @@ const server = buildApp().listen(0, "127.0.0.1");
 await new Promise((r) => server.on("listening", r));
 const BE = `http://127.0.0.1:${server.address().port}`;
 
-const tokenFor = (sub) => jwt.sign({ sub }, JWT_SECRET, { algorithm: "HS256", expiresIn: "1h" });
+// Product-scoped ops token: unscoped sub-only tokens are denied by requireAuth.
+const tokenFor = (sub, product) => jwt.sign(
+    { sub, scope: `shinrai:ops:${product}` },
+    JWT_SECRET,
+    { algorithm: "HS256", expiresIn: "1h" },
+);
 const H = (product, sub = "tenant-corp") => ({
-    Authorization: `Bearer ${tokenFor(sub)}`,
+    Authorization: `Bearer ${tokenFor(sub, product)}`,
     "x-shinrai-product": product,
     "content-type": "application/json",
 });

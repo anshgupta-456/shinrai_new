@@ -1,14 +1,13 @@
 /**
- * routes/auth.ts — password login / signup for the default demo landing.
+ * routes/auth.ts — password login for the Core products.
  * Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
  *
- * This is Phase A of GA auth: a real email+password gate that replaces the
- * tenant-only dev login for public/demo use. The moat, ns walls, and every
- * store remain unchanged — the only thing that changed is *how* a principal
+ * This is Phase A of GA auth: a real email+password gate. The moat, ns walls,
+ * and every store remain unchanged — the only thing that changed is *how* a principal
  * proves they are allowed to act as a particular (tenant, product) pair.
  *
  * Sacred invariants preserved:
- * - Tenant (ns) always comes from the verified JWT (tid claim or legacy sub),
+ * - Tenant (ns) always comes from the verified JWT (password `tid` or scoped ops `sub`),
  *   never from the request body after login.
  * - Product is still carried by the X-Shinrai-Product header on every call and
  *   validated the same way.
@@ -17,52 +16,30 @@
  *
  * Flow:
  *   POST /auth/login  { email, password, product } → 200 { token, tenantId, product }
- *   POST /auth/signup { email, password, product, displayName? } → same as login (creates + grants)
+ *   POST /auth/signup → 410 fixed retirement response until invite/email verification exists
  *
  * The minted token is rich: { sub, tid, prd, role, exp, ... }
- * Legacy dev-login tokens (sub=tenant only) continue to work for ops.
+ * Rich tokens are version-bound and membership-checked. Separately scoped ops
+ * tokens cannot call switch-product or represent a password-auth user.
  *
  * After GA OIDC/SAML the same shape JWT will be issued by the IdP adapter.
  */
 
 import { Router, type Request, type Response } from "express";
-import bcrypt from "bcryptjs";
-import jwt, { type JwtPayload } from "jsonwebtoken";
-import DatabaseMod from "better-sqlite3";
 import { getDb } from "../db/shinraiDb.ts";
 import { currentProduct, InvalidProductError, isProduct, type Product } from "../lib/product.ts";
-import { perUserTenant } from "../lib/tenancy.ts";
-import { mintAuthToken } from "../middleware/auth.ts";
-
-const DatabaseCtor: any = DatabaseMod;
-
-function jwtSecret(): string {
-    const secret = process.env.SUPABASE_JWT_SECRET;
-    if (!secret || secret.length < 32) {
-        throw new Error("SUPABASE_JWT_SECRET is not set");
-    }
-    return secret;
-}
-
-function bearerIdentity(req: Request): { userId: string; email: string } | null {
-    const raw = req.headers.authorization;
-    if (!raw?.startsWith("Bearer ")) return null;
-    try {
-        const payload = jwt.verify(raw.slice(7), jwtSecret(), { algorithms: ["HS256"] }) as JwtPayload;
-        if (typeof payload.sub !== "string" || payload.sub.length === 0) return null;
-        const email =
-            typeof payload.email === "string" && payload.email.length > 0 ? payload.email : payload.sub;
-        return { userId: payload.sub, email };
-    } catch {
-        return null;
-    }
-}
+import {
+    mintAuthToken,
+    requireAuth,
+    tenantOf,
+    verifyPasswordSessionToken,
+} from "../middleware/auth.ts";
 
 /**
- * Dependency-free fixed-window rate limiter for the credential endpoints.
+ * Dependency-free fixed-window rate limiter for the credential endpoint.
  * On-prem single-node deployment → in-process Map is sufficient (no Redis).
  * Keyed by client IP; fail-open only on a missing IP (never blocks legit users),
- * fail-closed on the count. Protects against password-spray / signup-flood.
+ * fail-closed on the count. Protects the password-login endpoint from spray.
  */
 const RL_WINDOW_MS = 60_000;
 const RL_MAX = 10;
@@ -92,14 +69,33 @@ function rateLimited(req: Request, res: Response): boolean {
     return false;
 }
 
-const DEMO_EMAIL = "user@shinrai.shristyverse.com";
+const SIGNUP_RETIRED_RESPONSE = Object.freeze({
+    error: "signup_unavailable",
+    message: "public account creation is unavailable",
+});
+
+function requestedProduct(req: Request, bodyProduct: unknown): Product {
+    const bodySupplied = bodyProduct !== undefined;
+    const headerSupplied = Object.prototype.hasOwnProperty.call(req.headers, "x-shinrai-product");
+
+    if (bodySupplied && !isProduct(bodyProduct)) {
+        throw new InvalidProductError(bodyProduct);
+    }
+    if (headerSupplied) {
+        const headerProduct = currentProduct(req);
+        if (bodySupplied && headerProduct !== bodyProduct) {
+            throw new InvalidProductError({ body: bodyProduct, header: req.headers["x-shinrai-product"] });
+        }
+        return headerProduct;
+    }
+    if (bodySupplied) return bodyProduct;
+    return currentProduct(req);
+}
 
 export function authRouter(): Router {
     const router = Router();
-    const signupDisabled = process.env.SHINRAI_DISABLE_SIGNUP === "1";
-    const demoOnlyAuth = process.env.SHINRAI_DEMO_ONLY_AUTH === "1";
 
-    /** Validate the product header/body choice and map to the canonical demo tenant. */
+    /** Resolve the requested product to an existing membership. */
     function resolveMembership(email: string, product: Product): { userId: string; tenantId: string; product: Product } | null {
         const h = getDb();
         const user = h.getUserByEmail(email);
@@ -110,26 +106,78 @@ export function authRouter(): Router {
         return { userId: user.user_id, tenantId: match.tenant_id, product };
     }
 
+    // GET /auth/session — authoritative binding for protected operator-token
+    // files. General route auth runs first for product separation, then this
+    // endpoint additionally requires the current password-auth operator. A
+    // product-scoped ops token can never represent this human principal.
+    router.get(
+        "/session",
+        (_req, res, next) => {
+            res.setHeader("Cache-Control", "no-store");
+            next();
+        },
+        requireAuth,
+        (req, res) => {
+            const raw = req.headers.authorization;
+            const identity = raw?.startsWith("Bearer ") ? verifyPasswordSessionToken(raw.slice(7)) : null;
+            const activeOperator = getDb().getActiveOperator();
+            if (
+                !identity ||
+                !activeOperator ||
+                identity.sub !== activeOperator.user_id ||
+                identity.email !== activeOperator.email
+            ) {
+                res.status(403).json({
+                    error: "operator_session_required",
+                    message: "the current password-auth operator session is required",
+                });
+                return;
+            }
+            res.json({
+                ok: true,
+                principalId: identity.sub,
+                operatorEmail: identity.email,
+                tenantId: tenantOf(res),
+                product: currentProduct(req),
+            });
+        },
+    );
+
+    // GET /auth/factory/session — a narrow bridge for the standalone Factory
+    // gateway. Factory intentionally has no Core product namespace or data
+    // plane, so this validates the rich password session directly instead of
+    // accepting a caller-controlled product header. Only the active operator
+    // may cross this boundary; scoped ops tokens are rejected by the password
+    // session verifier.
+    router.get("/factory/session", (req, res) => {
+        res.setHeader("Cache-Control", "no-store");
+        const raw = req.headers.authorization;
+        const identity = raw?.startsWith("Bearer ") ? verifyPasswordSessionToken(raw.slice(7)) : null;
+        const activeOperator = getDb().getActiveOperator();
+        if (
+            !identity ||
+            !activeOperator ||
+            identity.sub !== activeOperator.user_id ||
+            identity.email !== activeOperator.email
+        ) {
+            res.status(401).json({ error: "factory_operator_session_required" });
+            return;
+        }
+        res.json({
+            ok: true,
+            principalId: identity.sub,
+            operatorEmail: identity.email,
+        });
+    });
+
     // POST /auth/login — the primary path for the new landing page.
     router.post("/login", (req, res) => {
+        res.setHeader("Cache-Control", "no-store");
         if (rateLimited(req, res)) return;
         const body = (req.body || {}) as { email?: string; password?: string; product?: string };
-        const email = (body.email || "").trim().toLowerCase();
-        const password = body.password || "";
-        if (!email || !password) {
-            res.status(400).json({ error: "bad_request", message: "email and password required" });
-            return;
-        }
-        if (demoOnlyAuth && email !== DEMO_EMAIL) {
-            res.status(401).json({ error: "invalid_credentials" });
-            return;
-        }
-
         let product: Product;
         try {
-            // Accept product in body for the login form (the FE sends the chosen cockpit).
-            // We still require the X-Shinrai-Product on subsequent calls; this just selects the membership.
-            product = (body.product as Product) || currentProduct(req);
+            product = requestedProduct(req, body.product);
         } catch (e) {
             if (e instanceof InvalidProductError) {
                 res.status(400).json({ error: "invalid_product", message: e.message });
@@ -137,7 +185,12 @@ export function authRouter(): Router {
             }
             throw e;
         }
-
+        const email = (body.email || "").trim().toLowerCase();
+        const password = body.password || "";
+        if (!email || !password) {
+            res.status(400).json({ error: "bad_request", message: "email and password required" });
+            return;
+        }
         const db = getDb();
         const user = db.verifyUserPassword(email, password);
         if (!user) {
@@ -158,9 +211,9 @@ export function authRouter(): Router {
             prd: mem.product,
             role: "authenticated",
             email: user.email,
+            auth_version: user.auth_version,
         });
 
-        res.setHeader("Cache-Control", "no-store");
         res.json({
             ok: true,
             token,
@@ -170,108 +223,18 @@ export function authRouter(): Router {
         });
     });
 
-    // POST /auth/signup — demo self-serve. Creates the user if unknown and grants
-    // membership to the chosen product (both demo tenants for convenience).
-    // In real GA this will be invite + IdP; here it lets visitors use their own
-    // email+pass against the shared demo workspace.
-    router.post("/signup", (req, res) => {
-        if (rateLimited(req, res)) return;
-        if (signupDisabled) {
-            res.setHeader("Cache-Control", "no-store");
-            res.status(403).json({ error: "signup_disabled", message: "signup is disabled for this deployment" });
-            return;
-        }
-
-        const body = (req.body || {}) as { email?: string; password?: string; product?: string; displayName?: string };
-        const email = (body.email || "").trim().toLowerCase();
-        const password = body.password || "";
-        if (!email || !password || password.length < 6) {
-            res.status(400).json({ error: "bad_request", message: "valid email and password (>=6 chars) required" });
-            return;
-        }
-
-        let product: Product;
-        try {
-            product = (body.product as Product) || currentProduct(req);
-        } catch (e) {
-            if (e instanceof InvalidProductError) {
-                res.status(400).json({ error: "invalid_product", message: e.message });
-                return;
-            }
-            throw e;
-        }
-
-        const db = getDb();
-        let user = db.getUserByEmail(email);
-        const now = new Date().toISOString();
-
-        if (!user) {
-            // New principal. For the demo we accept any email; the workspace data is the seeded demo set.
-            // In production tenants this would be replaced by IdP provisioning.
-            const userId = email; // stable, unique, human-readable for demo
-            const hash = bcrypt.hashSync(password, 10);
-            // Direct write to the global users table using a throwaway connection to the same SQLite file.
-            // This is the only write path for user creation in Phase A; the façade stays minimal.
-            const path = process.env.SHINRAI_DB_PATH || "./.dev-data/shinrai.db";
-            const raw = new DatabaseCtor(path);
-            try {
-                raw.prepare(
-                    `INSERT OR IGNORE INTO users (user_id, email, password_hash, display_name, created_at)
-                     VALUES (?, ?, ?, ?, ?)`,
-                ).run(userId, email, hash, body.displayName || email.split("@")[0], now);
-            } finally {
-                raw.close();
-            }
-            user = db.getUserByEmail(email);
-        }
-
-        if (!user) {
-            res.status(500).json({ error: "internal_error" });
-            return;
-        }
-
-        // Grant membership ONLY to the product the user signed up for — never
-        // both. A single principal holding corporate AND education membership
-        // weakens Edu⟂Corp separation (sacred invariant #3).
-        //
-        // SECURITY: each principal gets its OWN per-user tenant (NOT the shared
-        // demo tenant) so its connected Google mailbox/calendar is private to it
-        // and never visible to another login. resolveMembership() resolves this
-        // tenant for subsequent logins automatically (it reads the user's real
-        // memberships).
-        const tenantId = perUserTenant(email, product);
-        db.addUserMembership(user.user_id, tenantId, product);
-
-        // Auto-login on successful signup (the common happy path for a demo landing).
-        const mem = resolveMembership(email, product);
-        if (!mem) {
-            res.status(403).json({ error: "no_membership_after_signup" });
-            return;
-        }
-
-        const token = mintAuthToken({
-            sub: mem.userId,
-            tid: mem.tenantId,
-            prd: mem.product,
-            role: "authenticated",
-            email,
-        });
-
+    // Public self-signup is retired until an invite or verified-email flow exists.
+    // Keep this response constant so the endpoint cannot become an account oracle.
+    router.post("/signup", (_req, res) => {
         res.setHeader("Cache-Control", "no-store");
-        res.json({
-            ok: true,
-            token,
-            tenantId: mem.tenantId,
-            product: mem.product,
-            displayName: user.display_name || email,
-            created: true,
-        });
+        res.status(410).json(SIGNUP_RETIRED_RESPONSE);
     });
 
-    // POST /auth/switch-product — mint a fresh JWT for another product SKU.
-    // Auto-provisions per-user factory membership (demo) so profile switch works.
+    // POST /auth/switch-product — mint a fresh JWT for another Core product SKU.
     router.post("/switch-product", (req, res) => {
-        const identity = bearerIdentity(req);
+        res.setHeader("Cache-Control", "no-store");
+        const raw = req.headers.authorization;
+        const identity = raw?.startsWith("Bearer ") ? verifyPasswordSessionToken(raw.slice(7)) : null;
         if (!identity) {
             res.status(401).json({ error: "unauthorized" });
             return;
@@ -283,25 +246,23 @@ export function authRouter(): Router {
         }
         const product = body.product;
         const db = getDb();
-        const user = db.getUserByEmail(identity.email) ?? db.getUserByEmail(identity.userId);
-        if (!user) {
-            res.status(403).json({ error: "no_user" });
+        const membership = db.listUserMemberships(identity.sub).find((candidate) => candidate.product === product);
+        if (!membership) {
+            res.status(403).json({ error: "no_access" });
             return;
         }
-        const tenantId = perUserTenant(user.email, product);
-        db.addUserMembership(user.user_id, tenantId, product);
         const token = mintAuthToken({
-            sub: user.user_id,
-            tid: tenantId,
+            sub: identity.sub,
+            tid: membership.tenant_id,
             prd: product,
             role: "authenticated",
-            email: user.email,
+            email: identity.email,
+            auth_version: identity.auth_version,
         });
-        res.setHeader("Cache-Control", "no-store");
         res.json({
             ok: true,
             token,
-            tenantId,
+            tenantId: membership.tenant_id,
             product,
         });
     });

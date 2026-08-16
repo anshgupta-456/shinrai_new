@@ -189,10 +189,14 @@ before(async () => {
     assert.ok(operator, "operator bootstrap principal must exist");
     const raw = new Database(dbPath);
     try {
+        // A stale membership to a product outside the union, injected below the
+        // TypeScript boundary as an older deployment could have written it. It
+        // must never be enumerable and must never mint a JWT. (`factory` is NOT
+        // used here — it is a shipped SKU on this branch, covered positively.)
         raw.prepare(
             `INSERT INTO user_tenants (user_id, tenant_id, product, role, created_at)
              VALUES (?, ?, ?, ?, ?)`,
-        ).run(operator.user_id, "tenant-factory-stale", "factory", "member", new Date().toISOString());
+        ).run(operator.user_id, "tenant-rogue-stale", "rogue", "member", new Date().toISOString());
     } finally {
         raw.close();
     }
@@ -328,11 +332,20 @@ after(async () => {
     else process.env.SHINRAI_OPERATOR_BOOTSTRAP_PASSWORD_FILE = originalEnv.bootstrapPasswordFile;
 });
 
-test("login rejects retired and arbitrary products before stale memberships can mint a JWT", async () => {
+test("login rejects arbitrary products before stale memberships can mint a JWT", async () => {
     const before = memberships();
-    assert.equal(before.some((membership) => membership.product === "factory"), true);
+    // memberships() is a RAW on-disk read: the stale row is still physically
+    // present (enumeration filters, it never repairs)…
+    assert.equal(before.some((membership) => membership.product === "rogue"), true);
+    // …but the enumeration boundary must never hand it back.
+    const operator = getDb().getUserByEmail(OPERATOR_EMAIL);
+    assert.ok(operator);
+    assert.equal(
+        getDb().listUserMemberships(operator.user_id).some((membership) => membership.product as string === "rogue"),
+        false,
+    );
 
-    for (const [index, product] of ["factory", "rogue"].entries()) {
+    for (const [index, product] of ["rogue", "", "CORPORATE"].entries()) {
         const response = await postAuth(
             "/auth/login",
             { email: OPERATOR_EMAIL, password: OPERATOR_PASSWORD, product },
@@ -344,6 +357,70 @@ test("login rejects retired and arbitrary products before stale memberships can 
         assert.equal(response.cacheControl, "no-store");
     }
 
+    assert.deepEqual(memberships(), before);
+});
+
+test("the operator holds exactly one membership per shipped SKU and can log in to each", async () => {
+    // Factory is a Core-identity product on this branch: its data plane is
+    // separate, but the principal and membership live in the Core DB. Bootstrap
+    // must grant it, because switch-product is membership-bound and no longer
+    // auto-provisions — without this row the Factory cockpit is unreachable.
+    const rows = memberships();
+    const operator = getDb().getUserByEmail(OPERATOR_EMAIL);
+    assert.ok(operator);
+    assert.deepEqual(
+        getDb()
+            .listUserMemberships(operator.user_id)
+            .map((row) => [row.product as string, row.tenant_id])
+            .sort(),
+        [
+            ["corporate", "tenant-corp-0001"],
+            ["education", "tenant-edu-0001"],
+            ["factory", "tenant-factory-0001"],
+        ].sort(),
+    );
+
+    for (const [index, [product, tenantId]] of (
+        [
+            ["corporate", "tenant-corp-0001"],
+            ["education", "tenant-edu-0001"],
+            ["factory", "tenant-factory-0001"],
+        ] as const
+    ).entries()) {
+        const response = await postAuth(
+            "/auth/login",
+            { email: OPERATOR_EMAIL, password: OPERATOR_PASSWORD, product },
+            index + 61,
+        );
+        assert.equal(response.status, 200);
+        assert.equal(response.body.tenantId, tenantId);
+        assert.equal(response.body.product, product);
+        assert.equal(response.cacheControl, "no-store");
+
+        // The minted session is version-bound and survives requireAuth.
+        const decoded = jwt.verify(response.body.token as string, TEST_SECRET) as Record<string, unknown>;
+        assert.equal(decoded.prd, product);
+        assert.equal(decoded.tid, tenantId);
+        assert.equal(typeof decoded.auth_version, "number");
+    }
+
+    assert.deepEqual(memberships(), rows);
+});
+
+test("switch-product reaches every shipped SKU without provisioning anything new", async () => {
+    const before = memberships();
+    const token = operatorSessionToken("corporate");
+    for (const [index, [product, tenantId]] of (
+        [
+            ["education", "tenant-edu-0001"],
+            ["factory", "tenant-factory-0001"],
+        ] as const
+    ).entries()) {
+        const response = await postAuth("/auth/switch-product", { product }, index + 71, token);
+        assert.equal(response.status, 200);
+        assert.equal(response.body.product, product);
+        assert.equal(response.body.tenantId, tenantId);
+    }
     assert.deepEqual(memberships(), before);
 });
 
@@ -376,11 +453,11 @@ test("retired signup is response-equivalent and mutation-free for unknown/existi
     assert.deepEqual(databaseState(), before);
 });
 
-test("product switching rejects retired and arbitrary products without minting or mutating memberships", async () => {
+test("product switching rejects arbitrary products without minting or mutating memberships", async () => {
     const token = operatorSessionToken();
     const before = memberships();
 
-    for (const [index, product] of ["factory", "rogue"].entries()) {
+    for (const [index, product] of ["rogue", "", "CORPORATE"].entries()) {
         const response = await postAuth("/auth/switch-product", { product }, index + 21, token);
         assert.equal(response.status, 400);
         assert.equal(response.body.error, "invalid_product");
@@ -465,7 +542,7 @@ test("product switching is membership-bound and returns generic no-access withou
 test("login requires a valid matching body and X-Shinrai-Product before credentials or writes", async () => {
     const loginCases = [
         ["mismatch", "education"],
-        ["invalid", "factory"],
+        ["invalid", "rogue"],
         ["duplicate", "corporate, education"],
     ] as const;
     for (const [index, [, header]] of loginCases.entries()) {
@@ -631,7 +708,7 @@ test("every login failure path is no-store", async () => {
 
 test("switch-product rejects invalid, unversioned, stale, and forged originating sessions", async () => {
     const before = memberships();
-    for (const [index, prd] of ["factory", "rogue", ["corporate"], null, { product: "corporate" }].entries()) {
+    for (const [index, prd] of ["rogue", "", ["corporate"], null, { product: "corporate" }].entries()) {
         const token = operatorSessionToken("corporate", { prd });
         const response = await postAuth("/auth/switch-product", { product: "corporate" }, 51 + index, token);
         assert.equal(response.status, 401);
