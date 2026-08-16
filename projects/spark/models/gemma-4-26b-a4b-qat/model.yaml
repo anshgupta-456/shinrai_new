@@ -148,6 +148,11 @@ resources:
   # by nothing, so it will not catch it.
   kv_bytes_per_token: 13440
   kv_seq_const_bytes: 125829120
+  # [OAD-3] Production KV types (`-ctk q8_0 -ctv q4_0`). Geometry predicts 8320 B/token;
+  # measured linear term is 13440 — residual logged as a warning on load, never a refusal,
+  # until the unmodelled unified-cache allocation is explained (matched-pair sweep).
+  kv_k_element_bytes: 1.0625   # 17/16 — q8_0
+  kv_v_element_bytes: 0.5625   # 9/16  — q4_0
   # [ARCH] Interleaved sliding-window attention. `--swa-full` is forbidden below for exactly
   # this reason.
   attention: iswa
@@ -223,6 +228,12 @@ policy:
   # `-c` (total across slots) and `-np` (slot count) — `-c` = 32768 × 4 = 131072.
   max_concurrent_sequences: 4
   max_context_per_session: 32768
+  # [POLICY] MoE latency lever (Arch Rev C4 / GPU OS §1.4). Until the H200 knee sweep lands a
+  # measured value, this equals `max_concurrent_sequences` so the dispatch cap is active rather
+  # than `None` (which admitted unbounded width). Schema requires ≤ max_concurrent_sequences;
+  # admits() uses strict `<`, so width 4 is refused and the operational ceiling is 3-wide.
+  # Re-measure with a concurrent width sweep and raise only after the knee is known.
+  max_batch_width: 4
   forbidden_flags:
     # `--swa-full` promotes every local layer to a global one on an iSWA model, multiplying KV
     # by roughly six and making every budget computed from this manifest wrong in the

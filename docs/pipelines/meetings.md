@@ -14,6 +14,12 @@ last_updated: 2026-07-25
 !!! info "Corporate only"
     **`/corporate/meetings`** — record → CPU ASR → genius minutes → moat commit.
 
+!!! tip "Start here"
+    For the **normative system architecture** (orchestrator, IRs, artifact bus, migration), see
+    **[Meetings System Architecture](../architecture/meetings/index.md)**.
+    For a scannable operator workflow, see **[Meetings Workflow](meetings-workflow.md)**.
+    This page is the **as-built full reference** (API tables, audit notes, troubleshooting).
+
 !!! tip "Voice input elsewhere"
     Composer push-to-talk uses the **sync dictation** lane (`POST /agent/transcribe`, no persistence).
     See [Chat pipeline](chat.md#voice-input).
@@ -40,6 +46,7 @@ Throughout this doc, **Sources** blocks list the canonical implementation. Paths
 **Route mounting:** `projects/shinrai/BE/src/app.ts:106-107` mounts `meetingsRouter()` and `transcribeRouter()` under `/agent`.
 
 **Related docs:**
+- **[Meetings Workflow](meetings-workflow.md)** — operator workflow (start here)
 - [ASR sidecar operations](../services/asr.md)
 - [Backend API — meetings routes](../api/backend.md)
 - [Frontend architecture — meetings cockpit](../architecture/frontend.md)

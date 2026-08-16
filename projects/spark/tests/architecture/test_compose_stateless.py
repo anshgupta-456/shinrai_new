@@ -201,6 +201,36 @@ def test_dev_overlay_does_not_weaken_the_controls() -> None:
         assert service.get("privileged") is not True, f"{name} overlay must not grant privilege"
 
 
+def test_auditor_sidecar_is_observational_peer() -> None:
+    """S3-M11: spark-auditor exposes the existing auditor; it does not manage Spark."""
+    services = _services(_load(PRODUCTION_COMPOSE))
+    assert "spark-auditor" in services, "S3-M11 requires the spark-auditor compose service"
+    auditor = services["spark-auditor"]
+
+    assert auditor.get("depends_on") in (None, {}, []), (
+        "spark-auditor must not supervise Spark via depends_on"
+    )
+    entry = auditor.get("entrypoint") or auditor.get("command")
+    assert entry is not None
+    rendered = " ".join(str(part) for part in entry)
+    assert "spark.hostguard.sidecar" in rendered
+
+    # Host visibility: only the three LinuxHost pseudo-files, each :ro.
+    required = {
+        "/proc/meminfo:/host/proc/meminfo:ro",
+        "/proc/mounts:/host/proc/mounts:ro",
+        "/sys/power/state:/host/sys/power/state:ro",
+    }
+    mounts = set(auditor.get("volumes") or [])
+    assert required <= mounts, f"missing host-visibility mounts: {required - mounts}"
+    for mount in mounts:
+        assert mount.endswith(":ro") or mount.split(":")[0] in _tmpfs_backed_volumes(
+            _load(PRODUCTION_COMPOSE)
+        ), f"auditor mount must be read-only: {mount}"
+
+    assert "127.0.0.1:8903:8903" in [str(p) for p in auditor.get("ports", [])]
+
+
 # --------------------------------------------------------------------------------------
 # The environment each file declares must resolve to valid settings
 # --------------------------------------------------------------------------------------
@@ -232,7 +262,10 @@ def test_declared_environment_resolves_to_valid_settings(
         monkeypatch.delenv(name, raising=False)
 
     services = _services(_load(compose))
-    environment = _environment(next(iter(services.values())))
+    # The API service owns Spark settings. The auditor sidecar is observational and does
+    # not load spark.config (import boundary); skip it when selecting the env under test.
+    api = services.get("spark-api") or next(iter(services.values()))
+    environment = _environment(api)
     assert environment, f"{compose.name} must declare the environment it runs under"
 
     for key, value in environment.items():

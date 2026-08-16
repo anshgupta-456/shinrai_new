@@ -6,13 +6,13 @@ tags:
   - trust
   - on-prem
 date: 2026-07-25
-last_updated: 2026-07-25
+last_updated: 2026-08-02
 ---
 
 # SHINRAI Platform
 
 !!! info "Documentation status"
-    Site-wide review: **2026-07-25**. Live product:
+    Site-wide review: **2026-08-02**. Live product:
     [shinrai.shristyverse.com](https://shinrai.shristyverse.com).
 
 !!! abstract "SHINRAI (信頼 = TRUST)"
@@ -31,7 +31,7 @@ from *zero* to *productive* without tribal knowledge.
 |---|---|---|
 | **TRUST via citations** | Every answer traces to a **highlighted bbox rectangle** on the source document. | [GBrain](architecture/gbrain.md) · [Files/RAG pipeline](pipelines/files-rag.md) |
 | **The moat** | **HMAC approve-then-send** — the AI *drafts*; a human *approves* before anything sends. | [Authentication & Moat](architecture/authentication.md) |
-| **Meetings minutes** | Record → CPU ASR → genius minutes → moat commit (Corporate). | [Meetings pipeline](pipelines/meetings.md) |
+| **Meetings minutes** | Record → CPU ASR → genius minutes → moat commit (Corporate). | [System architecture (normative)](architecture/meetings/index.md) · [Workflow](pipelines/meetings-workflow.md) · [Reference](pipelines/meetings.md) |
 | **On-prem only** | All models + tenant data stay on the client's GPU. No cloud on tenant data. | [Deployment](architecture/deployment.md) |
 | **Edu ⊥ Corp separation** | Namespaces are PK-bound to `(tenant, product)`; memory can never bridge products. | [ADR-0005](adr/0005-edu-corp-namespace-separation.md) |
 | **Factory drawing → CAD** | Handwritten sketch → OCR + vision → **SketchIR** → OpenSCAD → 3D preview. | [Factory pipeline](pipelines/factory.md) |
@@ -69,7 +69,8 @@ Products are gated at runtime by `SHINRAI_ALLOWED_PRODUCTS` (backend) and
 
 -   :material-microphone: **Corporate meetings?**
 
-    Read the [Meetings pipeline](pipelines/meetings.md) (ASR → minutes → moat) and [ASR sidecar](services/asr.md).
+    Read the [Meetings workflow](pipelines/meetings-workflow.md) (ASR → minutes → moat) and [ASR sidecar](services/asr.md).
+    Deep API tables: [Meetings full reference](pipelines/meetings.md).
 
 -   :material-factory: **Working on Factory?**
 

@@ -443,7 +443,7 @@ Same `POST /agent/ingest` — audio extensions route to `audioIngestJob`:
 
 ### 9.2 Meetings pipeline overlap
 
-Meetings upload uses **`POST /agent/meetings/:id/audio`** — separate route but same ASR + GBrain index pattern. See [meetings pipeline](meetings.md).
+Meetings upload uses **`POST /agent/meetings/:id/audio`** — separate route but same ASR + GBrain index pattern. See [Meetings workflow](meetings-workflow.md) · [full reference](meetings.md).
 
 ---
 

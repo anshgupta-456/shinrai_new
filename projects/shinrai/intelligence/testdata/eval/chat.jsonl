@@ -1,0 +1,8 @@
+{"id": "chat-en-1", "suite": "chat", "locale": "en", "ui_surface": "chat", "message": "Hello, how are you?", "expect": {"intent": "chat", "recipe_id": "chat.simple"}}
+{"id": "chat-en-sum-1", "suite": "chat", "locale": "en", "ui_surface": "chat", "message": "Please summarize this thread", "expect": {"intent": "summarize", "recipe_id": "rag.hybrid_v1"}}
+{"id": "chat-en-code-1", "suite": "chat", "locale": "en", "ui_surface": "chat", "message": "Fix this:\n```python\ndef x():\n  pass\n```", "expect": {"intent": "code_assist", "recipe_id": "chat.simple"}}
+{"id": "chat-en-search-1", "suite": "chat", "locale": "en", "ui_surface": "search", "message": "find RFQ emails from Acme", "expect": {"intent": "search", "recipe_id": "search.federated_v1"}}
+{"id": "chat-en-doc-1", "suite": "chat", "locale": "en", "ui_surface": "doc", "message": "What is the due date?", "attachments": [{"mime_type": "application/pdf", "size": 1000, "doc_id": "d1"}], "expect": {"intent": "doc_qa", "recipe_id": "doc.qa_v1"}}
+{"id": "chat-ja-1", "suite": "chat", "locale": "ja", "ui_surface": "chat", "message": "こんにちは", "expect": {"intent": "chat", "recipe_id": "chat.simple"}}
+{"id": "chat-ja-sum-1", "suite": "chat", "locale": "ja", "ui_surface": "chat", "message": "このスレッドを要約して", "expect": {"intent": "summarize", "recipe_id": "rag.hybrid_v1"}}
+{"id": "chat-en-tool-surface-1", "suite": "chat", "locale": "en", "ui_surface": "email", "message": "Draft a reply", "expect": {"intent": "tool_turn", "recipe_id": "agent.tool_loop_v1"}}

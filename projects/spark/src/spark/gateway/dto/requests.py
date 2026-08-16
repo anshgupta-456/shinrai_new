@@ -52,3 +52,18 @@ class RerankRequest(BaseModel):
     passages: list[str] = Field(min_length=1)
     workload_class: str = "interactive"
     session_id: str | None = None
+
+
+class OcrRequest(BaseModel):
+    """One document (text stand-in) to extract from.
+
+    Architectural proof for S3-M12: product image/PDF OCR is out of scope. ``input`` is the
+    document content the transport frames; the route never invents a second batching mechanism.
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    model: str = Field(alias="model")
+    input: str
+    workload_class: str = "interactive"
+    session_id: str | None = None

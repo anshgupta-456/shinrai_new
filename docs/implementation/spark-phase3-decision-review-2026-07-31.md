@@ -11,16 +11,21 @@ last_updated: 2026-07-31
 |---|---|
 | Baseline | **Frozen at S3-M1 · S3-M2 · S3-M3 · S3-M4 · S3-M5 · S3-M6 · S3-M10** |
 | Gates | 897 CPU passed · Phase 2 GPU 7/7 · `mypy` clean (108) · `ruff` 0 · format clean (199) · **10/10** import-linter |
-| Decisions open | **1** — OAD-3. ~~OAD-6~~ ~~OAD-7~~ ~~OAD-9~~ ruled 2026-08-01 |
-| Documentation errors | **1** — the per-source signature-verification claim |
-| Status | **Superseded in part.** OAD-6, OAD-7 and OAD-9 were ruled and implemented on 2026-08-01; OAD-3 and the Appendix E correction remain open. Roadmap revised in [§7](#7-updated-implementation-roadmap) |
+| Decisions open | **0** — all ruled ([OAD closure](spark-phase3-oad-closure-2026-08-02.md)) |
+| Documentation errors | ~~per-source signature claim~~ struck; Appendix E applied 2026-08-02 |
+| Status | **Superseded.** OAD-6/7/9 ruled 2026-08-01; OAD-1…5, OAD-8 + Appendix E closed 2026-08-02 |
 
-!!! danger "This document recommends. It does not decide"
+!!! success "Rulings taken 2026-08-02"
+    This document originally **recommended**. Formal rulings and doc banners are in
+    [spark-phase3-oad-closure-2026-08-02.md](spark-phase3-oad-closure-2026-08-02.md).
+    Historical recommendation text below is retained.
+
+!!! danger "Historical note — this document originally recommended only"
     Two of the four decisions (OAD-7, OAD-9) propose amendments to
     [Architecture Revision §8.1](../architecture/spark-architecture-revision-2026-07-27.md#81-the-additive-fields),
     which is the **highest-authority document in the corpus**. A lower document cannot amend it,
     and this is a lower document. Each recommendation names the edit that would be required and
-    stops there.
+    stops there. **Those amendments are now applied** (2026-08-02).
 
 ---
 

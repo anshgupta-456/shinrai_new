@@ -1,0 +1,49 @@
+recipe_id: search.federated_v1
+version: "1"
+required_capabilities: [fts_search, spark.generate]
+default_generate_alias: genius
+nodes:
+  - node_id: fts
+    op: gbrain.search
+    deps: []
+    inputs:
+      mode: fts
+      message: "{{message}}"
+      locale: "{{locale}}"
+    budget: {}
+    degrade_alternate: null
+    idempotency_key_template: "{run_id}:fts"
+  - node_id: rerank
+    op: spark.rerank
+    deps: [fts]
+    inputs:
+      model_alias: rerank
+    budget: {}
+    degrade_alternate: skip_rerank
+    idempotency_key_template: "{run_id}:rerank"
+  - node_id: assemble
+    op: context.assemble
+    deps: [rerank]
+    inputs:
+      mode: search_results
+      locale: "{{locale}}"
+    budget: {}
+    degrade_alternate: null
+    idempotency_key_template: "{run_id}:assemble"
+  - node_id: generate
+    op: spark.generate
+    deps: [assemble]
+    inputs:
+      model_alias: "{{generate_alias}}"
+      stream: true
+    budget:
+      max_tokens: 2048
+    degrade_alternate: null
+    idempotency_key_template: "{run_id}:generate"
+  - node_id: respond
+    op: respond.stream
+    deps: [generate]
+    inputs: {}
+    budget: {}
+    degrade_alternate: null
+    idempotency_key_template: "{run_id}:respond"

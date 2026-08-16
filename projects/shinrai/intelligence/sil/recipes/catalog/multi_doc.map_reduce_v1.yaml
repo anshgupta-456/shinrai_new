@@ -1,0 +1,70 @@
+recipe_id: multi_doc.map_reduce_v1
+version: "1"
+required_capabilities: [rag.hybrid_retrieve, spark.generate]
+default_generate_alias: genius
+nodes:
+  - node_id: map_assemble
+    op: context.assemble
+    deps: []
+    inputs:
+      doc_ids: "{{doc_ids}}"
+      locale: "{{locale}}"
+      message: "{{message}}"
+      mode: map
+    budget: {}
+    degrade_alternate: null
+    idempotency_key_template: "{run_id}:map_assemble"
+  - node_id: map_embed
+    op: spark.embed
+    deps: [map_assemble]
+    inputs:
+      model_alias: embed
+    budget: {}
+    degrade_alternate: gbrain.lexical_only
+    idempotency_key_template: "{run_id}:map_embed"
+  - node_id: map_search
+    op: gbrain.search
+    deps: [map_embed]
+    inputs:
+      doc_ids: "{{doc_ids}}"
+      citation_required: true
+    budget: {}
+    degrade_alternate: gbrain.lexical_only
+    idempotency_key_template: "{run_id}:map_search"
+  - node_id: map_generate
+    op: spark.generate
+    deps: [map_search]
+    inputs:
+      model_alias: "{{generate_alias}}"
+      mode: per_doc_summary
+    budget:
+      max_tokens: 2048
+    degrade_alternate: null
+    idempotency_key_template: "{run_id}:map_generate"
+  - node_id: reduce_assemble
+    op: context.assemble
+    deps: [map_generate]
+    inputs:
+      mode: reduce
+      locale: "{{locale}}"
+    budget: {}
+    degrade_alternate: null
+    idempotency_key_template: "{run_id}:reduce_assemble"
+  - node_id: reduce_generate
+    op: spark.generate
+    deps: [reduce_assemble]
+    inputs:
+      model_alias: "{{generate_alias}}"
+      stream: true
+    budget:
+      max_tokens: 4096
+    degrade_alternate: null
+    idempotency_key_template: "{run_id}:reduce_generate"
+  - node_id: respond
+    op: respond.stream
+    deps: [reduce_generate]
+    inputs:
+      citation_required: true
+    budget: {}
+    degrade_alternate: null
+    idempotency_key_template: "{run_id}:respond"

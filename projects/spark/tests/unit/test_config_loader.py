@@ -133,9 +133,12 @@ def test_the_unknown_variable_check_does_not_echo_values(
 def test_reserved_variables_are_not_reported_as_typos(
     config_dir: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """SPARK_MODEL_ROOT is consumed by compose, not by this process."""
+    """Compose + engine-child vars are not API Settings fields."""
     monkeypatch.setenv("SPARK_MODEL_ROOT", "/models")
     monkeypatch.setenv("SPARK_CONFIG_DIR", str(config_dir))
+    monkeypatch.setenv("SPARK_ENGINE_ADDRESS", "unix:///tmp/spark-engine.sock")
+    monkeypatch.setenv("SPARK_ENGINE_RESERVE_BYTES", "6000000000")
+    monkeypatch.setenv("SPARK_ENGINE_KV_POOL_BYTES", "90000000000")
 
     settings = load_settings(config_dir=config_dir, environment="testing")
     assert settings.environment is Environment.TESTING

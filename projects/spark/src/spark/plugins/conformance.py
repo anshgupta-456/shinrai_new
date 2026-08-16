@@ -809,6 +809,219 @@ async def _rerank_release_is_idempotent(subject: Subject) -> None:
         )
 
 
+# -- OCR-specific checks ---------------------------------------------------------------------
+#
+# OCR is the one non-generative kind that returns through ``execute`` and ``Chunk``, because text
+# is what ``Chunk`` already describes — that is the S3-M12 claim, and these checks are what make
+# it a claim rather than an assertion. They are NOT ``GENERATE_CHECKS``: a token ceiling and a
+# mid-stream cancellation bound are statements about an incremental output, and an extraction is
+# produced whole in one forward pass. What OCR *does* owe, and generation also owes, is the shape
+# of the stream and the terminal reason — so those are restated here against an OCR request
+# rather than borrowed, since the generation versions drive a subject whose kind is GENERATE.
+
+
+async def _the_ocr_stream_is_well_formed(subject: Subject) -> None:
+    """Sequences from zero, exactly one terminal chunk, and it is last.
+
+    The OCR analogue of ``the_stream_is_well_formed``, and it is owed for the same reason: the
+    terminal chunk is the ABI's only completion signal, and without it a client cannot tell a
+    finished extraction from an engine that died mid-document.
+    """
+    runner = await subject.build()
+    _unwrap(await runner.load(_profile(subject)), "load")
+    chunks = await _drain(runner.execute(*_request(subject)))
+
+    if not chunks:
+        raise ConformanceViolationError("execute yielded nothing: a stream must end with a reason")
+    for index, chunk in enumerate(chunks):
+        if chunk.sequence != index:
+            raise ConformanceViolationError(
+                f"chunk {index} carries sequence {chunk.sequence}: sequences must count from 0"
+            )
+    finished = [chunk for chunk in chunks if chunk.finish is not None]
+    if len(finished) != 1:
+        raise ConformanceViolationError(
+            f"{len(finished)} chunks carry a finish reason; exactly one must"
+        )
+    if chunks[-1].finish is None:
+        raise ConformanceViolationError("the finish reason arrived before the last chunk")
+    await runner.release(_SESSION)
+
+
+async def _ocr_returns_text(subject: Subject) -> None:
+    """An extraction that extracted nothing is not a successful extraction.
+
+    A runner that completes with ``STOP`` and an empty body has told the caller the document
+    contained no text, which is a claim about the document. Distinguishing that from "the engine
+    answered nothing" is exactly what this kind exists to do.
+    """
+    runner = await subject.build()
+    _unwrap(await runner.load(_profile(subject)), "load")
+    chunks = await _drain(runner.execute(*_request(subject)))
+
+    if not "".join(chunk.text for chunk in chunks):
+        raise ConformanceViolationError("an OCR stream completed carrying no text at all")
+    await runner.release(_SESSION)
+
+
+async def _ocr_output_depends_on_the_input(subject: Subject) -> None:
+    """**The property a constant stub cannot fake.**
+
+    The embedding profile makes the same demand of vectors, and it matters more here: OCR output
+    is a plain string, so a runner returning a fixed banner satisfies every structural check
+    above while never consulting the model. Two different documents must extract differently, or
+    nothing in this suite is evidence that extraction happened.
+    """
+    runner = await subject.build()
+    _unwrap(await runner.load(_profile(subject)), "load")
+
+    first = await _drain(
+        runner.execute(*_request(subject, prompt="the first conformance document"))
+    )
+    second = await _drain(
+        runner.execute(
+            *_request(
+                subject,
+                prompt="an entirely different second document, longer than the first",
+                session=_SECOND_SESSION,
+            )
+        )
+    )
+
+    if "".join(c.text for c in first) == "".join(c.text for c in second):
+        raise ConformanceViolationError(
+            "two different documents extracted to identical text: the model is not being consulted"
+        )
+    await runner.release(_SESSION)
+    await runner.release(_SECOND_SESSION)
+
+
+async def _ocr_is_refused_before_load(subject: Subject) -> None:
+    """A runner holding no weights must refuse, not answer.
+
+    Answering would mean returning text from a model that is not resident — a fabricated
+    extraction rather than a failed one.
+
+    **Two shapes of refusal are accepted, and finding that out is what the socket suite was
+    for.** An in-process runner raises. A remote one cannot: the proxy converts an engine-side
+    error into a terminal chunk carrying ``FinishReason.ERROR``, which is what that member
+    exists for and is the same way ``CANCELLED`` and ``DEADLINE`` cross. Demanding an exception
+    would have made this check assert the *transport* rather than the ABI, and the remote
+    embedding and reranking runners would have been held to a contract their in-process peers
+    meet differently.
+
+    What is not negotiable is the part that matters: no text, and a terminal reason saying the
+    stream failed. A refusal that yielded prose would be indistinguishable from an extraction.
+    """
+    runner = await subject.build()
+    try:
+        chunks = await _drain(runner.execute(*_request(subject)))
+    except Exception:
+        return
+
+    if "".join(chunk.text for chunk in chunks):
+        raise ConformanceViolationError("execute() before load() returned text")
+    if not chunks or chunks[-1].finish is not FinishReason.ERROR:
+        last = chunks[-1].finish if chunks else None
+        raise ConformanceViolationError(
+            f"execute() before load() neither raised nor finished as {FinishReason.ERROR}: {last}"
+        )
+
+
+async def _a_pre_cancelled_ocr_request_does_no_work(subject: Subject) -> None:
+    """A cancel that arrived before dispatch is reported in the stream, not raised.
+
+    Reported rather than raised because this kind reuses ``Chunk``, and ``finish`` is the field
+    that exists to carry exactly this. A runner that reuses the type while raising instead has
+    taken the convenience of the generative surface without its contract, and the caller cannot
+    then tell a cancelled extraction from a dead engine.
+    """
+    runner = await subject.build()
+    _unwrap(await runner.load(_profile(subject)), "load")
+    chunks = await _drain(runner.execute(*_request(subject, cancel=CancelReason.CLIENT_GONE)))
+
+    if not chunks:
+        raise ConformanceViolationError("a cancelled stream ended without a reason")
+    if chunks[-1].finish is not FinishReason.CANCELLED:
+        raise ConformanceViolationError(f"a pre-cancelled request finished as {chunks[-1].finish}")
+    if sum(int(chunk.tokens) for chunk in chunks) > 0:
+        raise ConformanceViolationError("a pre-cancelled request still produced tokens")
+
+
+async def _an_expired_deadline_ends_an_ocr_stream(subject: Subject) -> None:
+    """An expired deadline ends the stream, and is distinguishable from a cancel.
+
+    Distinguishable because the operator responses differ: a deadline means the system is too
+    slow for the budget it was given, while a cancel means nobody is waiting. Reporting both as
+    ``CANCELLED`` hides a latency regression as client churn.
+    """
+    runner = await subject.build()
+    _unwrap(await runner.load(_profile(subject)), "load")
+    chunks = await _drain(runner.execute(*_request(subject, deadline=Deadline(at_ns=Nanos(0)))))
+
+    if not chunks:
+        raise ConformanceViolationError("an expired deadline ended the stream without a reason")
+    if chunks[-1].finish is not FinishReason.DEADLINE:
+        raise ConformanceViolationError(
+            f"an expired deadline finished as {chunks[-1].finish}, not {FinishReason.DEADLINE}"
+        )
+
+
+async def _ocr_stats_track_occupancy(subject: Subject) -> None:
+    """Occupancy rises when work is admitted and returns to zero when it is released."""
+    runner = await subject.build()
+    _unwrap(await runner.load(_profile(subject)), "load")
+
+    await _drain(runner.execute(*_request(subject)))
+    if int((await runner.stats()).kv_bytes_used) <= 0:
+        raise ConformanceViolationError("stats report no occupancy after an extraction")
+
+    await runner.release(_SESSION)
+    after = await runner.stats()
+    if int(after.kv_bytes_used) != 0 or after.active_sequences != 0:
+        raise ConformanceViolationError(
+            f"release left {int(after.kv_bytes_used)} bytes and "
+            f"{after.active_sequences} sequences outstanding"
+        )
+
+
+async def _ocr_release_is_idempotent(subject: Subject) -> None:
+    """Releasing twice frees once and does not raise."""
+    runner = await subject.build()
+    _unwrap(await runner.load(_profile(subject)), "load")
+    await _drain(runner.execute(*_request(subject)))
+
+    first = await runner.release(_SESSION)
+    second = await runner.release(_SESSION)
+
+    if int(first.freed_bytes) <= 0:
+        raise ConformanceViolationError("the first release freed nothing after an extraction")
+    if int(second.freed_bytes) != 0:
+        raise ConformanceViolationError(
+            f"the second release freed {int(second.freed_bytes)} bytes: double-counted"
+        )
+
+
+OCR_CHECKS: Final[tuple[Check, ...]] = (
+    Check("the_ocr_stream_is_well_formed", _the_ocr_stream_is_well_formed),
+    Check("ocr_returns_text", _ocr_returns_text),
+    Check("ocr_output_depends_on_the_input", _ocr_output_depends_on_the_input),
+    Check("ocr_is_refused_before_load", _ocr_is_refused_before_load),
+    Check("a_pre_cancelled_ocr_request_does_no_work", _a_pre_cancelled_ocr_request_does_no_work),
+    Check("an_expired_deadline_ends_an_ocr_stream", _an_expired_deadline_ends_an_ocr_stream),
+    Check("ocr_stats_track_occupancy", _ocr_stats_track_occupancy),
+    Check("ocr_release_is_idempotent", _ocr_release_is_idempotent),
+)
+"""Behaviours only a runner that extracts text can have.
+
+**Not a subset of** :data:`GENERATE_CHECKS`, though both drive ``execute``. What OCR shares with
+generation is the *shape* of the stream and the meaning of ``finish``; what it does not share is
+incrementality, so the token ceiling, the truncation reason and the mid-stream cancellation bound
+are absent — there are no decode steps to bound. What it adds is the one thing neither of the
+other profiles can ask: that the text out depends on the document in.
+"""
+
+
 RERANK_CHECKS: Final[tuple[Check, ...]] = (
     Check("the_rerank_result_is_well_formed", _the_rerank_result_is_well_formed),
     Check("rerank_refuses_empty_passages", _rerank_refuses_empty_passages),
@@ -881,6 +1094,16 @@ without anyone remembering to add it twice.
 RERANK_PROFILE: Final[tuple[Check, ...]] = UNIVERSAL_CHECKS + RERANK_CHECKS
 """The reranking contract: every universal obligation, plus the six that ranking adds."""
 
+OCR_PROFILE: Final[tuple[Check, ...]] = UNIVERSAL_CHECKS + OCR_CHECKS
+"""The extraction contract: every universal obligation, plus the eight that extracting adds.
+
+Its absence was a real gap rather than an oversight of documentation. OCR was the only one of the
+four kinds with no executable contract, and because it returns through ``execute`` it *looked*
+covered by :data:`CHECKS` while being unable to pass it — the runner raised on cancellation where
+``Chunk`` promises a terminal reason, and ignored the deadline entirely. Writing the profile is
+what surfaced both; they are fixed in ``spark_engine.ocr`` rather than accommodated here.
+"""
+
 CHECKS: Final[tuple[Check, ...]] = UNIVERSAL_CHECKS + GENERATE_CHECKS
 """The generation contract — **byte-identical to what it was before EMBED existed**.
 
@@ -927,6 +1150,13 @@ async def run_conformance(subject: Subject, checks: Sequence[Check] = CHECKS) ->
 _LEASE: Final = LeaseId("conformance-lease")
 _FOREIGN_DIGEST: Final = "sha256:" + "ff" * 32
 _SESSION: Final = SessionId("conformance-session")
+_SECOND_SESSION: Final = SessionId("conformance-session-2")
+"""A distinct session for the one check that runs two requests without releasing between them.
+
+Reusing ``_SESSION`` would have the second request overwrite the first's occupancy entry, so a
+runner that leaked the first sequence would still report a clean release and the check would pass
+on a defect it was not looking for anyway.
+"""
 
 
 def _profile(subject: Subject) -> LoadProfile:
@@ -944,11 +1174,18 @@ def _request(
     *,
     cancel: CancelReason | None = None,
     deadline: Deadline | None = None,
+    prompt: str = "conformance",
+    session: SessionId = _SESSION,
 ) -> tuple[ExecuteRequest, RequestContext]:
     """A request and its context. The prompt is fixed and meaningless.
 
-    Fixed because a conformance suite must not depend on what a model does with content:
-    the checks are about the shape of the stream, not its text.
+    Fixed because a conformance suite must not depend on what a model does with content: the
+    checks are about the shape of the stream, not its text.
+
+    ``prompt`` is overridable for the one check that is legitimately about content — an
+    extracting runner must produce *different* text for a different document, and there is no
+    way to ask that with a single fixed input. ``session`` likewise, so a check needing two live
+    sequences at once can keep their accounting apart.
     """
     token = CancelToken()
     if cancel is not None:
@@ -956,7 +1193,7 @@ def _request(
     ctx = RequestContext(
         request_id=RequestId("conformance"),
         tenant=TENANT,
-        session=_SESSION,
+        session=session,
         workload=WorkloadClass.MAINTENANCE,
         deadline=deadline if deadline is not None else Deadline.never(),
         received_at_ns=subject.clock.now_ns(),
@@ -965,8 +1202,8 @@ def _request(
     req = ExecuteRequest(
         kind=subject.kind,
         model=subject.declares.digest,
-        session=_SESSION,
-        prompt="conformance",
+        session=session,
+        prompt=prompt,
         est_prompt_tokens=subject.est_prompt_tokens,
         max_output_tokens=subject.max_output_tokens,
     )

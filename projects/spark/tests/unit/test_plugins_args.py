@@ -130,6 +130,47 @@ def test_vllm_keeps_the_prompt_out_of_its_own_logs() -> None:
     assert "--disable-log-requests" in argv
 
 
+def test_an_embeddings_kind_requests_pooling_cls() -> None:
+    """bge-m3 was trained with CLS pooling; any other pool is silently wrong."""
+    argv = resolve_engine_argv(
+        RunnerKind.EMBEDDINGS,
+        "/models/bge.gguf",
+        max_context_per_session=CONTEXT,
+        max_concurrent_sequences=SEQUENCES,
+    )
+    assert "--embedding" in argv
+    assert pairs(argv)["--pooling"] == "cls"
+
+
+def test_a_rerank_kind_requests_the_reranking_flag() -> None:
+    argv = resolve_engine_argv(
+        RunnerKind.RERANK,
+        "/models/rerank.gguf",
+        max_context_per_session=CONTEXT,
+        max_concurrent_sequences=SEQUENCES,
+    )
+    assert "--reranking" in argv
+
+
+def test_an_ocr_kind_requests_embedding_mode_for_encoder_weights() -> None:
+    """S3-M12 gate co-resides beside the LLM; staged weights are encoders (bge-m3 class).
+
+    Without ``--embedding`` llama-server aborts (H200 exit -6). OCR remains a distinct
+    ``RunnerKind`` / ``ExecuteKind`` — the flag is how the process loads, not what the kind is.
+    """
+    argv = resolve_engine_argv(
+        RunnerKind.OCR,
+        "/models/ocr.gguf",
+        max_context_per_session=CONTEXT,
+        max_concurrent_sequences=SEQUENCES,
+    )
+    assert pairs(argv)["-m"] == "/models/ocr.gguf"
+    assert "--embedding" in argv
+    assert pairs(argv)["--pooling"] == "cls"
+    assert "--reranking" not in argv
+    assert pairs(argv)["--host"] == "127.0.0.1"
+
+
 @pytest.mark.parametrize(
     "kind",
     [RunnerKind.CTRANSLATE2, RunnerKind.PYTORCH, RunnerKind.ONNX, RunnerKind.CUSTOM],

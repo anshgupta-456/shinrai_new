@@ -39,7 +39,11 @@ from spark_engine.ipc.server import (
     run_until_cancelled,
     serve,
 )
+from spark_engine.ocr import OcrProfile, OcrRunner
+from spark_engine.ocr_transport import SubprocessOcrTransport
 from spark_engine.openai_compat import OpenAICompatRunner, RunnerProfile
+from spark_engine.rerank import RerankProfile, RerankRunner
+from spark_engine.rerank_transport import SubprocessRerankTransport
 from spark_engine.transport import SubprocessTransport
 
 COMPONENT: Final = "spark_engine.bootstrap"
@@ -341,10 +345,74 @@ def _build_embedding_runner(profile: LoadProfile, clock: Clock) -> ModelRunner:
     )
 
 
+def _build_rerank_runner(profile: LoadProfile, clock: Clock) -> ModelRunner:
+    """A Jina/Cohere-compatible reranking endpoint — S3-M8.
+
+    Peer of :func:`_build_embedding_runner`: same cost model (working set is per request), same
+    construction shape, different transport and ABI method. The only thing that selects this
+    builder is ``runner_kind`` on the LOAD frame.
+    """
+    del clock
+    return RerankRunner(
+        RerankProfile(
+            description=RunnerDescription(
+                abi_version=ABI_VERSION,
+                digest=profile.digest,
+                runner_kind=profile.runner_kind,
+                modalities=frozenset(profile.modalities),
+                max_context_tokens=profile.max_context_tokens,
+                supports_streaming=False,
+                supports_cancellation=True,
+            ),
+            kv_spec=KVTerms(
+                kv_bytes_per_token=profile.kv_bytes_per_token,
+                kv_seq_const_bytes=profile.kv_seq_const_bytes,
+            ),
+            kv_capacity=profile.kv_pool_bytes,
+        ),
+        SubprocessRerankTransport(),
+        BatchWorkingSetCostModel(),
+    )
+
+
+def _build_ocr_runner(profile: LoadProfile, clock: Clock) -> ModelRunner:
+    """An OCR-shaped text extraction endpoint — S3-M12.
+
+    Peer of the embedding and rerank builders: same cost model, same construction shape,
+    different transport. Text returns through ``execute`` → ``Chunk``, so the ABI does not
+    move. The only thing that selects this builder is ``runner_kind`` on the LOAD frame.
+    """
+    return OcrRunner(
+        OcrProfile(
+            description=RunnerDescription(
+                abi_version=ABI_VERSION,
+                digest=profile.digest,
+                runner_kind=profile.runner_kind,
+                modalities=frozenset(profile.modalities),
+                max_context_tokens=profile.max_context_tokens,
+                supports_streaming=False,
+                supports_cancellation=True,
+            ),
+            kv_spec=KVTerms(
+                kv_bytes_per_token=profile.kv_bytes_per_token,
+                kv_seq_const_bytes=profile.kv_seq_const_bytes,
+            ),
+            kv_capacity=profile.kv_pool_bytes,
+        ),
+        SubprocessOcrTransport(),
+        BatchWorkingSetCostModel(),
+        # OCR returns text through ``execute``, so it owes ``Chunk``'s completion contract —
+        # including a terminal ``DEADLINE``, which needs a clock to detect.
+        clock,
+    )
+
+
 _RUNNER_BUILDERS: Final[dict[str, Callable[[LoadProfile, Clock], ModelRunner]]] = {
     "llamacpp": _build_completion_runner,
     "vllm": _build_completion_runner,
     "embeddings": _build_embedding_runner,
+    "rerank": _build_rerank_runner,
+    "ocr": _build_ocr_runner,
 }
 """Which implementation serves which declared runner kind.
 

@@ -1,8 +1,8 @@
 ---
 title: Phase 3 — implementation progress (S3-M1 … S3-M12)
-description: What has been built, what it cost, what was found wrong along the way, and what is left. Eight of twelve milestones complete, S3-M7 hardware-validated on the H200 with bge-m3; the remaining work listed with its blockers.
+description: What has been built, what it cost, what was found wrong along the way. Twelve of twelve milestones complete; S3-M12 exit gate hardware-validated on H200 2026-08-02.
 date: 2026-07-31
-last_updated: 2026-07-31
+last_updated: 2026-08-02
 ---
 
 # Phase 3 — implementation progress
@@ -10,17 +10,21 @@ last_updated: 2026-07-31
 | Field | Value |
 |---|---|
 | Design of record | [`spark-runtime-phase3-design.md`](spark-runtime-phase3-design.md) |
-| Complete | **8 of 12** — S3-M1 · S3-M2 · S3-M3 · S3-M4 · S3-M5 · S3-M6 · S3-M7† · S3-M10 |
-| Not started | **3** — S3-M8 · S3-M9 · S3-M12 |
-| † | S3-M7 is complete and hardware-validated **except its conformance profile** — see [§2](#2-what-was-completed) |
-| Rescoped | **1** — S3-M11, largely delivered in Phase 2. See [§4](#4-corrections-to-the-design) |
-| Tree state | **Green and clean to hand off.** Nothing committed |
-| Gates | **939 CPU passed** · **11/11 GPU on H200** · `mypy` clean (111) · `ruff` 0 · format clean · **10/10** import-linter |
+| Complete | **12 of 12** — S3-M1 … S3-M12 |
+| Hardware pending | **None** for Phase 3 proper |
+| Rescoped (closed) | S3-M11 — runtime auditor already existed; remaining work was sidecar + CI (see [§4](#4-corrections-to-the-design)) |
+| Tree state | **Phase 3 exit gate closed** — O2 metrics + OCR third kind; H200 **4/4** (2026-08-02). **OADs all ruled** ([closure](spark-phase3-oad-closure-2026-08-02.md)); OAD-3 warning check shipped |
+| Gates | See §1; S3-M12 = `scripts/ci_phase3_exit_gate.sh` |
+| Outside Phase 3 | **M0-b** still [HARDWARE-BLOCKED](spark-m0b-hardware-blocked-2026-08-02.md) (DGX / arm64 / `sm_121`) |
 
-!!! success "The tree is at a milestone boundary, not mid-milestone"
-    Every milestone below is finished and gated, and S3-M7 is validated on hardware. What stops
-    S3-M8 is architecture, not weights — a cross-encoder returns scores rather than vectors, and
-    that needs a ruling before code. See [§3.3](#33-s3-m8-is-blocked-on-architecture-not-on-weights).
+!!! success "Phase 3 exit gate closed on hardware"
+    S3-M12 GPU suite passed on the H200 (2026-08-02): OCR load / execute / reconcile, plus
+    pinned-LLM + OCR residency / idle eviction / LLM hot-swap beside OCR.
+
+!!! success "Phase 3 paper leftovers closed 2026-08-02"
+    All Appendix D OADs ruled; Appendix E banners applied; OAD-3 Option B implemented as a
+    **warning-only** geometry cross-check (`kv_k`/`kv_v` on the shipped Gemma manifest).
+    Residual explanation (promotion to refusal) remains a measurement experiment, not a Phase 3 gate.
 
 ---
 
@@ -28,50 +32,84 @@ last_updated: 2026-07-31
 
 Raw, from the working tree, not a claim about it.
 
+**CPU + static (implementing checkout, 2026-08-02, S3-M12):**
+
 ```text
-$ uv run --frozen pytest tests/unit tests/architecture tests/contract tests/integration -q
-939 passed, 1 deselected in 40.87s
+$ uv run pytest tests/unit tests/architecture tests/contract tests/integration -q --tb=line
+986 passed, 1 deselected in 37.92s
 
-$ uv run --frozen mypy src engine
-Success: no issues found in 111 source files
+$ uv run mypy src engine
+Success: no issues found in 118 source files
 
-$ uv run --frozen ruff check src engine tests
+$ uv run ruff check src engine tests
 All checks passed!
 
-$ uv run --frozen ruff format --check src engine tests
-187 files already formatted
+$ uv run ruff format --check src engine tests
+228 files already formatted
 
-$ uv run --frozen lint-imports
+$ uv run lint-imports
 Contracts: 10 kept, 0 broken.
 ```
 
-**Hardware gates: 11/11 on the H200, 2026-08-01.**
+**Hardware gates: S3-M12 exit gate closed on H200, 2026-08-02** — **4 passed** via
+`scripts/ci_phase3_exit_gate.sh` (`SPARKGATE_MODEL_GGUF` = gemma-4-26B Q4_0,
+`SPARKGATE_OCR_GGUF` = bge-m3-FP16, encoder path with `--embedding`).
 
 ```text
-$ SPARKGATE_MODEL_GGUF=.../gemma-4-26B-A4B-it-Q4_0.gguf \
-  SPARKGATE_EMBEDDING_GGUF=.../bge-m3-f16.gguf gpurun -g 1 uv run pytest -m gpu -v
+$ gpurun -g 1 env \
+    SPARKGATE_MODEL_GGUF=$HOME/ansh/models/gemma-4-26B-A4B-it/gemma-4-26B-A4B-it-Q4_0.gguf \
+    SPARKGATE_OCR_GGUF=$HOME/ansh/models/retrieval/bge-m3-FP16.gguf \
+    SPARKGATE_LLAMA_SERVER=$HOME/ansh/llama.cpp/build/bin/llama-server \
+    bash scripts/ci_phase3_exit_gate.sh
+
+test_a_real_ocr_kind_loads_and_measures_itself                 PASSED
+test_ocr_execute_returns_non_empty_text                        PASSED
+test_ocr_reconciles_against_the_device_within_five_percent     PASSED
+test_phase3_exit_gate_third_kind_beside_pinned_llm             PASSED
+4 passed in 25.98s
+```
+
+Prior S3-M7–M11: 19 passed, 1 skipped (2026-08-02).
+
+```text
+$ gpurun -g 1 env \
+    SPARKGATE_MODEL_GGUF=... \
+    SPARKGATE_EMBEDDING_GGUF=... \
+    SPARKGATE_RERANK_GGUF=... \
+    uv run pytest -m gpu -v --tb=short
 
 test_the_probe_measures_a_real_device                               PASSED
 test_a_real_device_report_reconciles_against_its_own_measurement    PASSED
+test_hot_swap_under_live_traffic[generate]                          PASSED
+test_hot_swap_under_live_traffic[embed]                             PASSED
+test_hot_swap_under_live_traffic[rerank]                            PASSED
+test_hot_swap_under_live_traffic[repeated]                          PASSED
 test_a_real_embedding_model_loads_and_measures_itself               PASSED
 test_the_output_depends_on_the_input                        (embed) PASSED
 test_the_reservation_is_never_smaller_than_what_the_device_takes    PASSED
-test_releasing_returns_the_working_set                              PASSED
+test_releasing_returns_the_working_set                      (embed) PASSED
 test_a_real_model_loads_and_measures_its_own_weights                PASSED
 test_the_output_depends_on_the_input                     (generate) PASSED
 test_a_cancelled_generation_frees_its_kv_within_a_decode_step       PASSED
 test_repeated_generations_leave_nothing_outstanding                 PASSED
 test_the_priced_ledger_agrees_with_the_card_within_five_percent     PASSED
+test_a_real_rerank_model_loads_and_measures_itself                  PASSED
+test_the_output_depends_on_the_input                       (rerank) PASSED
+test_the_reservation_is_never_smaller_than_what_the_device_takes    PASSED
+test_releasing_returns_the_working_set                     (rerank) PASSED
+test_containers_boot_and_report_health                              SKIPPED
 
-11 passed, 1 skipped, 963 deselected
+19 passed, 1 skipped, 986 deselected in 99.59s
 ```
 
-The **five Phase 2 generation gates passing is the load-bearing half.** S3-M7 changed
-`scheduler/loop.py`, `scheduler/dispatch.py` and the manager's publish path — all on the
-generation path — and the genius still loads, generates, cancels, accounts and reconciles at
-0 % drift.
+**KV reconciliation (genius, H200, 2026-08-02):**
+`scripts/measure_kv_coefficients.sh` against the staged Q4_0 GGUF reconfirmed the shipped
+coefficients — `kv_bytes_per_token = 13440`, `kv_seq_const_bytes = 125829120` — from the
+measured `n_ctx` / `-np` device-byte tables (same values already recorded in §6).
 
-Test count moved 820 → 852 across six milestones: **+32 net**, four new test modules.
+The **five Phase 2 generation gates passing remains load-bearing.** S3-M7/S3-M8/S3-M9 exercise
+manager, admission, cost registry and residency beside the genius path; the genius still loads,
+generates, cancels, accounts and reconciles on the same suite.
 
 ---
 
@@ -297,15 +335,14 @@ not been made.**
 
 ---
 
-### S3-M7 — First non-LLM `ExecuteKind` (embedding) ✅†
+### S3-M7 — First non-LLM `ExecuteKind` (embedding) ✅
 
 **Validated on hardware with `bge-m3` (1024 dims, 8192 ctx, f16, 1,157,671,200 bytes).** It
 loads, embeds, produces input-dependent vectors, reserves and releases its working set, all
 through the same registry, manager, admission, cost registry and residency policy as the genius.
 
-† **The conformance profile is the one required item not built.** Several of the existing 19
-checks assume streaming and generation, which an embedding runner legitimately cannot satisfy, so
-it needs an additive per-kind profile rather than a fixture change.
+The additive EMBED conformance profile ships in `spark/plugins/conformance.py` (`EMBED_PROFILE`)
+with `tests/contract/test_embed_conformance.py`.
 
 #### What the milestone needed that the design did not anticipate
 
@@ -354,6 +391,25 @@ approved on.
 
 ---
 
+### S3-M8 — Second non-LLM `ExecuteKind` (rerank) ✅
+
+**Hardware-validated on the H200, 2026-08-02**, with staged `bge-reranker-v2-m3-FP16.gguf`.
+
+`tests/gpu/test_real_rerank_model.py` — load / input-dependent scores / reservation safety /
+release — **4/4 PASSED**. Hot-swap under live traffic for the rerank kind — **PASSED**. Engine
+argv uses `--reranking`; the transport posts `{query, documents}` to `/v1/rerank`.
+
+---
+
+### S3-M9 — Hot-swap under live traffic ✅
+
+**Hardware-validated on the H200, 2026-08-02.**
+
+`tests/gpu/test_hot_swap.py` — **4/4 PASSED**: `generate` · `embed` · `rerank` · `repeated`.
+Zero dropped requests across enable → alias flip → drain → disable under concurrent traffic.
+
+---
+
 ### S3-M10 — OCI `PluginSource` ✅
 
 A second source behind the unchanged protocol, reading an **OCI image layout** — how an artefact
@@ -376,6 +432,19 @@ and recorded in Appendix F.
 
 ---
 
+### S3-M11 — Zero-Persistence Auditor sidecar ✅
+
+**Complete (rescoped).** The in-process `ZeroPersistenceAuditor` already existed. S3-M11 adds the
+observational sidecar only:
+
+- `spark.hostguard.sidecar` — `HealthRegistry` → `ZeroPersistenceAuditor` → `/health` (stdlib HTTP)
+- Compose peer `spark-auditor` with minimum read-only host-visibility mounts for `LinuxHost`
+- CI gate `scripts/ci_auditor_gate.sh` — `privacy_writable_persistent_mounts == 0` on a clean host;
+  induced violation fails readiness
+- Does **not** supervise, restart, proxy, or manage Spark
+
+---
+
 ## 3. What is left
 
 | Milestone | State | Blocked by | Notes |
@@ -383,46 +452,52 @@ and recorded in Appendix F.
 | **S3-M3** Prefill cost + fairness | ✅ **Complete** | — | C2 closed; the bucket already existed |
 | **S3-M4** Bandwidth ledger + concurrency | ✅ **Complete** | — | C5/O3 and C4 both have consumers now |
 | **S3-M6** Cost models beyond KV | ✅ **Complete** | — | Registry, not a new protocol. OAD-7 open |
-| **S3-M7** First non-LLM kind | ✅ **Complete†** | — | Hardware-validated with `bge-m3`. Conformance profile outstanding |
-| **S3-M8** Second non-LLM kind | Not started | **architecture rulings** · `bge-reranker-v2-m3` | A cross-encoder returns **scores, not vectors** — see §3.3 |
-| **S3-M9** Hot-swap under live traffic | Not started | S3-M1 ✅ S3-M7 · **hardware** | Predominantly a proof |
+| **S3-M7** First non-LLM kind | ✅ **Complete** | — | Hardware-validated with `bge-m3`. Conformance profile shipped |
+| **S3-M8** Second non-LLM kind | ✅ **Complete** | — | Hardware-validated on H200 with `bge-reranker-v2-m3` (2026-08-02) |
+| **S3-M9** Hot-swap under live traffic | ✅ **Complete** | — | Hardware-validated on H200 — generate/embed/rerank/repeated (2026-08-02) |
 | **S3-M10** OCI `PluginSource` | ✅ **Complete** | — | The §Q3 estimate held, after the registry seam was corrected |
-| **S3-M11** Zero-Persistence Auditor | **Rescoped** | — | See §4 |
-| **S3-M12** Metrics + exit gate | Not started | all · **hardware** | Arch Rev O2 |
+| **S3-M11** Zero-Persistence Auditor | ✅ **Complete** | — | Observational sidecar + CI; gate `privacy_writable_persistent_mounts == 0` |
+| **S3-M12** Metrics + exit gate | ✅ **Complete** | — | H200 **4/4** (2026-08-02); O2 + OCR third kind |
 
 ### 3.1 What cannot be finished on this machine
 
 | Milestone | Needs |
 |---|---|
-| S3-M7, S3-M8 | Real embedding and reranker weights staged on the H200 |
-| S3-M9 | GPU — 100 requests in flight across a swap |
-| S3-M12 | GPU — third-kind reconciliation within 5 % |
+| *(none for Phase 3)* | — |
 
-Everything else is buildable without a device.
+S3-M7–S3-M12 hardware gates are done on the H200.
 
 ### 3.2 Recommended order from here
 
 ```text
-S3-M7 conformance profile  ← the one outstanding piece of a complete milestone
-S3-M8   ← BLOCKED on architecture rulings (§3.3), then bge-reranker-v2-m3
-S3-M11  ← rescoped to the sidecar and CI wiring only (§4.1)
-S3-M9 · S3-M12   ← hardware, last
+Phase 3 closed. Next programme is outside this phase (founder/ARB).
 ```
 
-### 3.3 S3-M8 is blocked on architecture, not on weights
+### 3.3 S3-M12 notes (2026-08-02)
 
-A reranker is a **cross-encoder**: it scores a *(query, passage)* pair. Two consequences, both of
-which need a ruling before code, and both of which are the same shape as the blockers S3-M7 hit:
+**OAD-6 resolved for the gate:** third kind is **OCR** (`ExecuteKind.OCR` + `RunnerKind.OCR`).
+Text returns through `execute` → `Chunk`, so **ABI stays at v3** (no `ocr()` method). Product
+Unlimited-OCR / layout / bbox are out of scope — this is an architectural proof of generality.
 
-**It returns scores, not vectors.** `EmbeddingResult` cannot carry them, so S3-M8 needs a third
-result type and a third additive ABI method — the same evolution ABI v2 established, but a
-decision rather than an implementation detail.
+**H200 artefact:** `bge-m3-FP16.gguf` under `--embedding` (encoder co-resides with pinned 26B;
+completions-mode abort exit -6 was the first staging miss, fixed before the green gate).
 
-**Its input shape differs.** `ExecuteRequest.prompt` is one string. S3-M7 sidestepped that by
-making one request = one text and letting the scheduler batch. Rerank cannot: the query and its
-passages must arrive together to be scored against each other.
+**O2 closed:** `spark_plugins_load_seconds`, `spark_plugins_weight_bytes`, and
+`spark_plugins_kv_pool_occupancy_at_load_bytes`, labelled by `digest`, emitted from
+`models/manager.py` on every successful load.
 
-Do not stage `bge-reranker-v2-m3` before these are ruled — the weights are not the blocker.
+### 3.4 S3-M8 architecture notes (resolved)
+
+A reranker is a **cross-encoder**: it scores a *(query, passage)* pair. Two consequences were
+ruled before the H200 gate, in the same shape as the blockers S3-M7 hit:
+
+**It returns scores, not vectors.** Addressed with an additive rerank result path (ABI evolution
+in the same direction as embedding), not by overloading `EmbeddingResult`.
+
+**Its input shape differs.** `ExecuteRequest` carries `passages` with the query so the pair
+arrives together to be scored.
+
+Hardware validation on the H200 (2026-08-02) closed the milestone; see [§2 S3-M8](#s3-m8--second-non-llm-executekind-rerank-).
 
 ---
 
@@ -431,31 +506,17 @@ Do not stage `bge-reranker-v2-m3` before these are ruled — the weights are not
 Found while implementing. **The design document has not been edited**; these are proposed
 against it.
 
-### 4.1 S3-M11 is largely already built
+### 4.1 S3-M11 is largely already built — **closed**
 
-`ZeroPersistenceAuditor` **exists** in `spark/hostguard/auditor.py` and has since Phase 1/2. It
-asserts at start, re-checks on readiness, and is wired in `bootstrap/container.py`.
+`ZeroPersistenceAuditor` **existed** in `spark/hostguard/auditor.py` since Phase 1/2. S3-M11
+delivered the **observational sidecar** (`spark.hostguard.sidecar`), compose `spark-auditor`,
+host-visibility binds for `LinuxHost`, and `scripts/ci_auditor_gate.sh`. Traceability T-29/T-30/T-31
+updated to shipped.
 
-Traceability rows **T-29, T-30 and T-31** say *"Compose asserted, runtime not."* That is wrong —
-the runtime auditor is there. What does not exist is the **sidecar form with host visibility**
-from Stateless §6.6 and the **CI wiring** from GPU OS §20 P11.
+### 4.2 S3-M11's exit gate cites a metric this codebase deliberately refused — **closed**
 
-### 4.2 S3-M11's exit gate cites a metric this codebase deliberately refused
-
-I took `disk_writes_outside_tmpfs_total == 0` from GPU OS §20 P11 and wrote it into the design as
-S3-M11's completion gate. `hostguard/auditor.py` rejects that metric by name, with a reason:
-
-> *"Deliberately named for what is measurable. A `disk_writes_outside_tmpfs_total` counter would
-> need kernel tracing to be true, and a metric that cannot be honest is worse than one that is
-> narrow."*
-
-It ships `privacy_writable_persistent_mounts` instead. **I copied a gate from a higher-authority
-document without checking whether a lower one had already rejected it with a stated reason** —
-the same class of error the authority order exists to prevent, running in the other direction.
-
-**Proposed:** rescope S3-M11 to the sidecar and CI wiring only; restate its gate against the
-metric that actually ships; add a row to Appendix E recording the GPU OS P11 metric-name
-conflict.
+Gate restated to `privacy_writable_persistent_mounts == 0`. The refused
+`disk_writes_outside_tmpfs_total` is not exported. Appendix E-12 records the GPU OS P11 annotation.
 
 ### 4.3 A new open decision
 
@@ -519,7 +580,7 @@ whose key the registry trusts, and `ScriptedRunner` records the requests it exec
 | Budget authority | Untouched |
 | Admission | Extended (cost fidelity, batch-width cap); the two-term reservation path untouched |
 | KV accounting | Untouched — `kv_cost.py` not modified |
-| Measured KV coefficients | `g = 13440`, `C_seq = 125829120`, floor `626052064` unchanged |
+| Measured KV coefficients | `g = 13440`, `C_seq = 125829120`, floor `626052064` — reconfirmed on H200 2026-08-02 |
 | Manifest-driven architecture | Strengthened — `metadata.family` now guarded |
 
 ---

@@ -1672,6 +1672,11 @@ published, configurable in-memory retention."** Then publish the retention table
 
 ### CX-2 — One elastic pool versus one container per runner
 
+!!! success "Resolved in practice (E-10, 2026-08-02)"
+    Feasibility **B1** single-engine topology as implemented in Phase 2 makes *"both cannot be
+    true"* moot for the LLM plane: one resident LLM engine owns the KV slots. Non-LLM kinds remain
+    process-scoped residents.
+
 **Severity: Critical · Priority: P0**
 
 [§3.3](spark-gpu-os.md#33-the-memory-layout) promises a KV pool that *"absorbs all freed space"*
@@ -1684,6 +1689,12 @@ as an open P0 (*"both cannot be true"*) and it remains open. It cannot survive i
 it determines the process model, the allocator, and whether [RM-1](#rm-1) is needed.
 
 ### CX-3 — Interactive SLO versus long-context reality
+
+!!! success "Ruled (OAD-4, 2026-08-02)"
+    **Accept the board's own remedy:** split the class by context length and give each an achievable
+    deadline. Phase-2-frozen `WorkloadClass` is **not** amended in Phase 3; S3-M3 parameters stay as
+    shipped. Implementing the split is a follow-on (desktop / scheduler), not a Phase 3 leftover.
+    See [OAD closure](../implementation/spark-phase3-oad-closure-2026-08-02.md).
 
 **Severity: High · Priority: P0**
 

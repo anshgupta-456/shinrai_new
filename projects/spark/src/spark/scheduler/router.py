@@ -48,12 +48,26 @@ class CapabilityRouter:
         if handle is None:
             return Err(RoutingError(failure=RoutingFailure.NO_READY_RUNNER, alias=alias))
 
-        # Capability matching: if a capability provider is wired, check the
-        # manifest-derived capabilities. If not (Phase 1), skip — NullRunner
-        # has no real capabilities to check.
+        # Capability matching: if a capability provider is wired, check the manifest-derived
+        # capabilities. If none is wired at all (Phase 1), skip — `NullRunner` has no real
+        # capabilities to check, and that deployment made the choice explicitly by not supplying
+        # a provider.
         if self._get_capabilities is not None:
             declared = self._get_capabilities(digest)
-            if declared is not None and not satisfies(needs, declared):
+            if declared is None:
+                # **Fail closed.** A wired provider that cannot answer is not the same as no
+                # provider: it means a runner is resident whose manifest this process can no
+                # longer see, so there is nothing to check the request against. The earlier
+                # `declared is not None and ...` skipped the gate entirely in that case, which
+                # is reachable — `plugin_registry.clear()` runs on engine loss while runner
+                # handles outlive it — and it fails in the expensive direction: a vision or
+                # Japanese request routed to a model that never declared either.
+                #
+                # Reported as NO_READY_RUNNER rather than CAPABILITY_UNMET because no capability
+                # was found wanting; the model's declaration is missing, which is a statement
+                # about the deployment and not about the request.
+                return Err(RoutingError(failure=RoutingFailure.NO_READY_RUNNER, alias=alias))
+            if not satisfies(needs, declared):
                 return Err(RoutingError(failure=RoutingFailure.CAPABILITY_UNMET, alias=alias))
 
         return Ok(handle)

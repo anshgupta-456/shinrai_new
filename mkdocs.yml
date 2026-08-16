@@ -128,7 +128,7 @@ validation:
 
 copyright: >-
   Copyright &copy; 2026 SHRISTYVERSE G.K (Japan) / スリスティバース合同会社 —
-  documentation last reviewed 2026-07-25
+  documentation last reviewed 2026-08-02
 
 extra:
   status:
@@ -149,36 +149,93 @@ nav:
       - getting-started/terminology.md
       - getting-started/development-setup.md
   - Architecture:
-      - architecture/overall-system.md
-      - architecture/backend.md
-      - architecture/gbrain.md
-      - architecture/ingest.md
-      - architecture/factory.md
-      - architecture/vision.md
-      - architecture/cad.md
-      - architecture/agents.md
-      - architecture/frontend.md
-      - architecture/authentication.md
-      - architecture/deployment.md
-      - architecture/desktop-runtime.md
-      - architecture/spark-stateless-compute.md
-      - architecture/spark-gpu-os.md
-      - architecture/spark-p0-spike.md
-      - architecture/spark-architecture-review-2026-07-25.md
-      - architecture/spark-desktop-review-board-2026-07-26.md
-      - architecture/implementation-feasibility-review-2026-07-26.md
-      - architecture/spark-architecture-revision-2026-07-27.md
-      - architecture/spark-phase0-completion-2026-07-27.md
+      - SHINRAI platform:
+          - architecture/overall-system.md
+          - architecture/backend.md
+          - architecture/gbrain.md
+          - architecture/ingest.md
+          - architecture/factory.md
+          - Meetings system architecture:
+              - architecture/meetings/index.md
+              - architecture/meetings/layers.md
+              - architecture/meetings/orchestrator.md
+              - architecture/meetings/pipelines.md
+              - architecture/meetings/irs.md
+              - architecture/meetings/artifacts.md
+              - architecture/meetings/data-model.md
+              - architecture/meetings/apis.md
+              - architecture/meetings/operations.md
+              - architecture/meetings/ARCHITECTURE-REVIEW-GAPS.md
+              - architecture/meetings/ARCHITECTURE-REVIEW-BOARD.md
+              - architecture/meetings/P0-RESOLUTIONS.md
+              - architecture/meetings/NORMATIVE-AMENDMENTS-P0.md
+          - architecture/meetings.md
+          - architecture/vision.md
+          - architecture/cad.md
+          - architecture/agents.md
+          - architecture/frontend.md
+          - architecture/authentication.md
+          - architecture/deployment.md
+      - Spark runtime:
+          - architecture/desktop-runtime.md
+          - architecture/spark-stateless-compute.md
+          - architecture/spark-gpu-os.md
+          - architecture/spark-p0-spike.md
+          - architecture/spark-architecture-review-2026-07-25.md
+          - architecture/spark-desktop-review-board-2026-07-26.md
+          - architecture/implementation-feasibility-review-2026-07-26.md
+          - architecture/spark-architecture-revision-2026-07-27.md
+          - architecture/spark-phase0-completion-2026-07-27.md
+          - architecture/spark-phase2-baseline-2026-07-29.md
+          - architecture/sil-architecture-review-2026-08-02.md
+          - architecture/sil-architecture-review-board-2026-08-02.md
+          - architecture/sil-implementation-feasibility-review-2026-08-02.md
+          - architecture/sil-phase4-consolidated-issues-2026-08-02.md
+          - architecture/sil-phase4-exit-arb-2026-08-02.md
+          - architecture/sil-phase5-exit-arb-2026-08-02.md
+          - architecture/sil-phase5-entry-conditions-2026-08-02.md
+          - architecture/spark-foundation-status-checklist-2026-08-02.md
   - Implementation:
-      - implementation/spark-runtime-phase1.md
-      - implementation/spark-runtime-phase2.md
-      - implementation/spark-phase2-agent-brief.md
-      - implementation/spark-phase2-server-runbook.md
+      - Spark runtime:
+          - implementation/spark-m0-engine-selection.md
+          - implementation/spark-runtime-phase1.md
+          - implementation/spark-phase2-agent-brief.md
+          - implementation/spark-runtime-phase2.md
+          - implementation/spark-phase2-completion-agent-brief.md
+          - implementation/spark-runtime-phase2-completion.md
+          - implementation/spark-phase2-server-runbook.md
+          - implementation/spark-documentation-change-proposal-2026-07-31.md
+          - implementation/spark-phase3-sequence-conflict-2026-07-31.md
+          - implementation/spark-phase3-agent-brief.md
+          - implementation/spark-phase3-decision-review-2026-07-31.md
+          - implementation/spark-runtime-phase3-design.md
+          - implementation/spark-phase3-progress.md
+          - implementation/spark-phase3-oad-closure-2026-08-02.md
+          - implementation/spark-m0b-hardware-blocked-2026-08-02.md
+          - implementation/platform-integration-phase-audit-2026-08-02.md
+          - implementation/platform-integration-progress.md
+          - implementation/platform-integration-cd-pre-audit-2026-08-02.md
+          - implementation/platform-integration-cd-validation-report-2026-08-02.md
+          - implementation/platform-integration-embed-adapter-decision.md
+          - implementation/platform-integration-spark-ocr-recommendation.md
+          - implementation/spark-phase4-inference-orchestration-design.md
+          - implementation/spark-phase4-implementation-spec.md
+          - implementation/spark-phase4-progress.md
+          - implementation/spark-phase2-3-4-testing.md
+          - implementation/spark-phase5-design.md
+          - implementation/spark-phase5-implementation-spec.md
+          - implementation/spark-phase5-agent-brief.md
+          - implementation/spark-phase5-progress.md
+          - implementation/sil-sessiondb-retirement-path.md
+          - implementation/spark-future-roadmap-2026-08-02.md
+          - implementation/phase4_readiness_audit.md
   - Pipelines:
       - pipelines/files-rag.md
       - pipelines/rag.md
       - pipelines/ingest.md
-      - pipelines/meetings.md
+      - Meetings:
+          - Workflow: pipelines/meetings-workflow.md
+          - Full reference: pipelines/meetings.md
       - pipelines/factory.md
       - pipelines/vision.md
       - pipelines/cad.md
@@ -220,7 +277,6 @@ nav:
       - evaluation/vlm-comparison-2026-07-22.md
       - evaluation/experiments-2026-07-22.md
   - Planning:
-      - planning/session-2026-07-24-hitl-m2-live.md
       - planning/hitl-v2-design.md
       - planning/validation-status-2026-07-22.md
       - planning/decision-2026-07-22-vlm-adoption.md
@@ -255,4 +311,15 @@ nav:
       - adr/0007-engineering-trace-observability.md
       - adr/0008-dual-reasoning-comparator.md
       - adr/0009-engineering-review-orchestrator.md
+      - adr/0010-meetings-post-commit-verbatim-immutability.md
+      - adr/0011-meetings-mint-byte-identity.md
+      - adr/0012-meetings-dual-persistence-authority.md
+      - adr/0013-meetings-gbrain-document-fencing.md
+      - adr/0014-meetings-atomic-stage-commit.md
+      - adr/0015-meetings-speaker-override-invalidation.md
+      - adr/0016-meetings-degraded-provenance.md
+      - adr/0017-meetings-asr-job-fencing.md
+      - adr/0018-meetings-orchestrator-cardinality.md
+      - adr/0019-meetings-active-run-policy.md
+      - adr/0020-meetings-tenant-disk-quotas.md
   - Glossary: glossary.md

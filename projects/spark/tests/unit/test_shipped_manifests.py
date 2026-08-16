@@ -37,6 +37,8 @@ MODELS_DIR = Path(__file__).parent.parent.parent / "models"
 
 GENIUS = "gemma-4-26b-a4b-qat"
 PROBE = "null-probe"
+EMBED = "bge-m3"
+RERANK = "bge-reranker-v2-m3"
 
 
 def _parse(name: str) -> Outcome[ModelManifest, ManifestError]:
@@ -46,12 +48,12 @@ def _parse(name: str) -> Outcome[ModelManifest, ManifestError]:
 def test_the_models_directory_holds_exactly_the_expected_plugins() -> None:
     """One directory per model, each containing `model.yaml` — the layout an operator sees."""
     found = sorted(p.name for p in MODELS_DIR.iterdir() if p.is_dir())
-    assert found == [GENIUS, PROBE]
+    assert found == [EMBED, RERANK, GENIUS, PROBE]
     for name in found:
         assert (MODELS_DIR / name / "model.yaml").is_file()
 
 
-@pytest.mark.parametrize("name", [GENIUS, PROBE])
+@pytest.mark.parametrize("name", [GENIUS, PROBE, EMBED, RERANK])
 def test_every_shipped_manifest_parses(name: str) -> None:
     """The parser is the boundary where bytes an operator typed become numbers the budget
     manager trusts. A shipped manifest that does not survive it is not a plugin."""
@@ -324,3 +326,21 @@ def test_only_the_genius_can_serve_a_request_needing_vision_or_tools() -> None:
     assert Modality.VISION not in probe.modalities
     assert Feature.TOOLS in genius.features
     assert Feature.TOOLS not in probe.features
+
+
+def test_the_embedder_is_an_auxiliary_embeddings_runner() -> None:
+    """P5-C2: dense path is a real plugin, not a Core-only sidecar assumption."""
+    manifest = unwrap(_parse(EMBED))
+    assert manifest.runtime.runner is RunnerKind.EMBEDDINGS
+    assert Modality.EMBEDDING in manifest.capabilities.modalities
+    assert manifest.policy.residency_class.value == "auxiliary"
+    assert int(manifest.resources.weight_bytes) == 1_157_671_200
+    assert not manifest.streams  # EmbeddingRunner: supports_streaming=False
+
+
+def test_the_reranker_is_an_auxiliary_rerank_runner() -> None:
+    manifest = unwrap(_parse(RERANK))
+    assert manifest.runtime.runner is RunnerKind.RERANK
+    assert Modality.RERANK in manifest.capabilities.modalities
+    assert manifest.policy.residency_class.value == "auxiliary"
+    assert not manifest.streams

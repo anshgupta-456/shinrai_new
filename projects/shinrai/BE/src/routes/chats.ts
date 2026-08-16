@@ -30,6 +30,16 @@ import { listActions as listOpenActions } from "../lib/actions/service.ts";
 import { episodicBlock, handoverBlock, workspaceBlock, maybeSummarize, recallSemantic } from "../lib/memory.ts";
 import { llmComplete } from "../lib/llm.ts";
 import { planTurn } from "../lib/conductor.ts";
+import { runSilChatTurn, silConfigured, SilUnavailable } from "../lib/silClient.ts";
+import {
+    armTurn,
+    detectSearchIntent,
+    detectToolHeavyIntent,
+    DualOrchestratorError,
+    ownerForRecipe,
+    selectRecipeForChatTurn,
+    silOrchestratorEnabled,
+} from "../lib/silStrangler.ts";
 
 function webGate(enabled: boolean): string {
     if (enabled) {
@@ -293,15 +303,37 @@ export function chatsRouter(): Router {
         if (product === null) return;
         const personaKey = personaKeyForChat(chatId);
 
+        // P5-M4 / P5-C7: one turn → one orchestrator (OAD-P5-3 Ruled A).
+        const recipeId = selectRecipeForChatTurn({
+            message,
+            ground: plan.ground,
+            toolHeavy: detectToolHeavyIntent(message),
+            searchIntent: detectSearchIntent(message),
+        });
+        const owner = ownerForRecipe(recipeId);
+        const arm = armTurn(owner);
+        // eslint-disable-next-line no-console
+        console.log(
+            `[sil-strangler] recipe=${recipeId} owner=${owner} flag=${silOrchestratorEnabled()}`,
+        );
+
         // Pre-flight BEFORE the stream opens, so config failures stay plain
         // HTTP (fail-closed 503) and the FE can tell them from mid-run errors.
-        try {
-            runtimeFor(product);
-            loadPersona(personaKey);
-        } catch (err) {
-            const unavailable = err instanceof AgentRuntimeUnavailable;
-            res.status(unavailable ? 503 : 500).json({
-                error: unavailable ? "agent_runtime_unavailable" : "internal_error",
+        if (owner === "hermes") {
+            try {
+                runtimeFor(product);
+                loadPersona(personaKey);
+            } catch (err) {
+                const unavailable = err instanceof AgentRuntimeUnavailable;
+                res.status(unavailable ? 503 : 500).json({
+                    error: unavailable ? "agent_runtime_unavailable" : "internal_error",
+                });
+                return;
+            }
+        } else if (!silConfigured()) {
+            res.status(503).json({
+                error: "sil_unavailable",
+                message: "SIL_ORCHESTRATOR=1 but SIL_BASE_URL / SIL_INTEL_TOKEN unset",
             });
             return;
         }
@@ -379,49 +411,87 @@ export function chatsRouter(): Router {
             // The run drives + journals in the background (its lifecycle is now
             // decoupled from this socket — DURABLE-RUN-PLAN §2). We don't retain the
             // handle: disconnect no longer aborts, and explicit Stop hits the run by id.
-            runChatTurn({
-                product,
-                tenant: tenantOf(res),
-                chatId,
-                message,
-                personaKey,
-                emitter,
-                grounding,
-                // webGate + localeGate LAST so they're the most recent instructions
-                // the model reads (recency strengthens hard policy over earlier context).
-                // connectorCtx (A1/A2) travels the identical path as the other
-                // deterministic context blocks — one reasoning pipeline, and it
-                // inherits the same scanForThreats pass inside runChatTurn.
-                extraInstructions: [semantic?.block, episodic?.block, handovers?.block, workspace?.block, connectorCtx?.block, actionCtx?.block, webGate(webEnabled), localeGate(turnLocale)].filter(Boolean).join("\n\n") || null,
-                // The IRONCLAD half of the gate: ride web_enabled into the run body
-                // so the runtime overlay refuses web tools fail-closed when off
-                // (the instruction gate above is probabilistic; this is the wall).
-                webEnabled,
-                onAssistantFinal: (content) => {
-                    try {
-                        h.appendTurn(chatId, {
-                            role: "assistant",
-                            content,
-                            persona: personaKey,
-                            thinking: thinkingAcc,
+            if (owner === "sil") {
+                arm.startSil();
+                void runSilChatTurn({
+                    tenantId: tenantOf(res),
+                    product,
+                    userId: tenantOf(res),
+                    chatId,
+                    message,
+                    locale: turnLocale,
+                    emitter,
+                    onAssistantFinal: (content) => {
+                        try {
+                            h.appendTurn(chatId, {
+                                role: "assistant",
+                                content,
+                                persona: personaKey,
+                                thinking: thinkingAcc,
+                            });
+                        } catch (err) {
+                            // eslint-disable-next-line no-console
+                            console.error("[chats] appendTurn(assistant/sil) failed:", err);
+                        }
+                        h.upsertChat({
+                            chat_id: chatId,
+                            title: chatTitle,
+                            last_turn_preview: content.slice(0, 200),
                         });
-                    } catch (err) {
-                        // eslint-disable-next-line no-console
-                        console.error("[chats] appendTurn(assistant) failed:", err);
-                    }
-                    h.upsertChat({
-                        chat_id: chatId,
-                        title: chatTitle,
-                        last_turn_preview: content.slice(0, 200),
-                    });
-                    maybeSummarize(tenantOf(res), product, chatId);
-                },
-            });
+                        maybeSummarize(tenantOf(res), product, chatId);
+                    },
+                }).catch((err) => {
+                    // eslint-disable-next-line no-console
+                    console.error("[chats] SIL turn failed:", err);
+                });
+            } else {
+                arm.startHermes();
+                runChatTurn({
+                    product,
+                    tenant: tenantOf(res),
+                    chatId,
+                    message,
+                    personaKey,
+                    emitter,
+                    grounding,
+                    // webGate + localeGate LAST so they're the most recent instructions
+                    // the model reads (recency strengthens hard policy over earlier context).
+                    // connectorCtx (A1/A2) travels the identical path as the other
+                    // deterministic context blocks — one reasoning pipeline, and it
+                    // inherits the same scanForThreats pass inside runChatTurn.
+                    extraInstructions: [semantic?.block, episodic?.block, handovers?.block, workspace?.block, connectorCtx?.block, actionCtx?.block, webGate(webEnabled), localeGate(turnLocale)].filter(Boolean).join("\n\n") || null,
+                    // The IRONCLAD half of the gate: ride web_enabled into the run body
+                    // so the runtime overlay refuses web tools fail-closed when off
+                    // (the instruction gate above is probabilistic; this is the wall).
+                    webEnabled,
+                    onAssistantFinal: (content) => {
+                        try {
+                            h.appendTurn(chatId, {
+                                role: "assistant",
+                                content,
+                                persona: personaKey,
+                                thinking: thinkingAcc,
+                            });
+                        } catch (err) {
+                            // eslint-disable-next-line no-console
+                            console.error("[chats] appendTurn(assistant) failed:", err);
+                        }
+                        h.upsertChat({
+                            chat_id: chatId,
+                            title: chatTitle,
+                            last_turn_preview: content.slice(0, 200),
+                        });
+                        maybeSummarize(tenantOf(res), product, chatId);
+                    },
+                });
+            }
         } catch (err) {
             // Late failure after headers — terminal frame on the open stream.
+            const dual = err instanceof DualOrchestratorError;
+            const silDown = err instanceof SilUnavailable;
             emitter.emit({
                 type: "run_error",
-                code: "internal",
+                code: dual ? "dual_orchestrator" : silDown ? "sil_unavailable" : "internal",
                 message: err instanceof Error ? err.message : "internal error",
             });
             emitter.close();

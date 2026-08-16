@@ -1,0 +1,42 @@
+recipe_id: ocr.extract_v1
+version: "1"
+required_capabilities: [product.ocr, spark.generate]
+default_generate_alias: genius
+nodes:
+  - node_id: product_ocr
+    op: product.ocr
+    deps: []
+    inputs:
+      doc_ids: "{{doc_ids}}"
+      locale: "{{locale}}"
+    budget:
+      timeout_ms: 180000
+    degrade_alternate: null
+    idempotency_key_template: "{run_id}:product_ocr"
+  - node_id: assemble
+    op: context.assemble
+    deps: [product_ocr]
+    inputs:
+      locale: "{{locale}}"
+      message: "{{message}}"
+      mode: ocr_result
+    budget: {}
+    degrade_alternate: null
+    idempotency_key_template: "{run_id}:assemble"
+  - node_id: generate
+    op: spark.generate
+    deps: [assemble]
+    inputs:
+      model_alias: "{{generate_alias}}"
+      stream: true
+    budget:
+      max_tokens: 4096
+    degrade_alternate: null
+    idempotency_key_template: "{run_id}:generate"
+  - node_id: respond
+    op: respond.stream
+    deps: [generate]
+    inputs: {}
+    budget: {}
+    degrade_alternate: null
+    idempotency_key_template: "{run_id}:respond"

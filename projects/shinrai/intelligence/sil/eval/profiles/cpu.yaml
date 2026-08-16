@@ -1,0 +1,13 @@
+# P4-M9 CPU eval profile — deterministic doubles only; PR CI required.
+name: cpu
+description: Offline hermetic suite (FakeSpark / stub mint / rules intent). No live GPU.
+requires_live_spark: false
+include_citation_fail_counter: true
+suites:
+  - chat
+  - rag
+  - tool
+notes:
+  - Uses stub MintAdapter when SIL_TOOL_MINT_ENDPOINT is unset.
+  - Free-form DAG input must remain forbidden (OAD-P4-4).
+  - GPU / live Spark is out of scope for this profile.

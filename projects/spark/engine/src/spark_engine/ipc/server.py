@@ -57,11 +57,12 @@ _BUDGET_KINDS: Final = frozenset(
 
 
 class FrameHandler:
-    """Dispatches frames to the budget authority and the resident runner.
+    """Dispatches frames to the budget authority and resident runners.
 
-    Holds no state beyond the in-flight cancel table, so a restart loses nothing that
-    mattered — the ledger it delegates to is rebuilt from a fresh device probe, which is the
-    only ledger that could be correct after a restart.
+    Holds no durable state beyond the in-flight cancel table and the runners loaded into
+    this process. Multiple digests may be resident at once (genius + embed + rerank): a
+    single ``_runner`` slot refused the second ``LOAD`` with ``digest_mismatch`` because the
+    first model's runner compared digests and rejected the new profile.
     """
 
     def __init__(
@@ -76,29 +77,17 @@ class FrameHandler:
         self._budget = budget
         self._clock = clock
         self._device = device
-        self._runner = runner
+        self._runners: dict[str, ModelRunner] = {}
         self._runner_factory = runner_factory
         self._inflight: dict[str, CancelToken] = {}
-
-    """A factory is how the engine gets a runner it could not have built at boot.
-
-    The engine process starts before any model is known — it must serve ``RESERVE`` first,
-    because the manager reserves weight bytes and asks for a load second. So the runner cannot
-    exist at construction, and something has to build it when the ``LOAD`` frame finally names
-    a model. That is this callable.
-
-    Injected rather than imported, for the same reason the manager takes a ``RunnerFactory``:
-    the frame handler must not know whether it is driving a simulator or a subprocess.
-    """
+        if runner is not None:
+            # Tests bind a pre-built runner before any LOAD. Keyed empty until DESCRIBE /
+            # EXECUTE names a digest; ``_resolve_runner`` falls back to the sole entry.
+            self._runners[""] = runner
 
     def bind_runner(self, runner: ModelRunner) -> None:
-        """Attach the resident runner once it exists.
-
-        Separate from construction because the handler must serve ``RESERVE`` *before* any
-        model is loaded: the manager reserves weight bytes first and asks for a load second,
-        so there is nothing to bind until that reservation is granted.
-        """
-        self._runner = runner
+        """Attach a resident runner once it exists (test / late-bind path)."""
+        self._runners[""] = runner
 
     async def handle(self, frame: Frame, send: Send) -> None:
         """One frame. Never raises — a handler that raises kills the connection.
@@ -187,39 +176,53 @@ class FrameHandler:
     # -- the runner --------------------------------------------------------------------
 
     async def _runner_call(self, frame: Frame, send: Send) -> None:
-        # Bound to a local and tested inline rather than via a `needs_build` flag: mypy narrows
-        # `Optional` across a direct `is not None` test, not across an intermediate bool, so the
-        # flag form left the call below typed as a possible `None()` — a real "this could be
-        # None" report that had to be read as a false positive every time anyone ran the checker.
         factory = self._runner_factory
-        if frame.kind is FrameKind.LOAD and self._runner is None and factory is not None:
-            # Built here rather than at boot because only this frame names the model. A
-            # failure to build is reported as a load failure, not raised: the manager holds a
-            # weights reservation it has to roll back, and an exception would make that
-            # rollback the caller's problem on the one path where forgetting it leaks the
-            # entire allocation.
-            try:
-                self._runner = factory(_load_profile(frame.payload))
-            except Exception as exc:  # every build failure is one refusal, never a raise
-                await send(
-                    Frame(
-                        frame.correlation,
-                        FrameKind.ERROR,
-                        {"failure": LoadFailure.INTERNAL.value, "code": type(exc).__name__},
-                    )
-                )
-                return
-
-        runner = self._require_runner()
-
-        if frame.kind is FrameKind.DESCRIBE:
-            described = await runner.describe()
-            await send(Frame(frame.correlation, FrameKind.RESULT, _describe_payload(described)))
-            return
 
         if frame.kind is FrameKind.LOAD:
-            loaded = await runner.load(_load_profile(frame.payload))
+            profile = _load_profile(frame.payload)
+            key = str(profile.digest)
+            runner = self._runners.get(key)
+            created = False
+            # A pre-bound runner is registered under "" because nothing named a digest when it
+            # was attached. Adopt it here, exactly as `_resolve_runner` does for every other frame
+            # kind — the multi-runner rework added that fallback for DESCRIBE and EXECUTE and left
+            # LOAD reaching only for the digest key, so a handler built with `runner=` refused its
+            # own first LOAD with `no_runner_factory`.
+            pre_bound = runner is None and "" in self._runners
+            if pre_bound:
+                runner = self._runners[""]
+            if runner is None:
+                if factory is None:
+                    await send(
+                        Frame(
+                            frame.correlation,
+                            FrameKind.ERROR,
+                            {"failure": LoadFailure.INTERNAL.value, "code": "no_runner_factory"},
+                        )
+                    )
+                    return
+                try:
+                    runner = factory(profile)
+                except Exception as exc:  # every build failure is one refusal, never a raise
+                    await send(
+                        Frame(
+                            frame.correlation,
+                            FrameKind.ERROR,
+                            {"failure": LoadFailure.INTERNAL.value, "code": type(exc).__name__},
+                        )
+                    )
+                    return
+                self._runners[key] = runner
+                created = True
+
+            loaded = await runner.load(profile)
             if isinstance(loaded, Err):
+                if created:
+                    self._runners.pop(key, None)
+                # A pre-bound runner is deliberately NOT re-keyed on a refusal. The refusal that
+                # matters is `load_refuses_a_foreign_digest`, and filing the runner under the
+                # digest it just rejected would leave the handler claiming to serve a model it
+                # does not — and would strand the "" entry every other frame kind resolves by.
                 await send(
                     Frame(
                         frame.correlation,
@@ -228,6 +231,11 @@ class FrameHandler:
                     )
                 )
                 return
+            if pre_bound:
+                # Re-keyed only now that the runner has accepted this digest, so a second LOAD
+                # naming a different model builds its own rather than reusing this one.
+                self._runners.pop("", None)
+                self._runners[key] = runner
             await send(
                 Frame(
                     frame.correlation,
@@ -239,6 +247,13 @@ class FrameHandler:
                     },
                 )
             )
+            return
+
+        runner = self._resolve_runner(frame.payload)
+
+        if frame.kind is FrameKind.DESCRIBE:
+            described = await runner.describe()
+            await send(Frame(frame.correlation, FrameKind.RESULT, _describe_payload(described)))
             return
 
         if frame.kind is FrameKind.RELEASE_SESSION:
@@ -279,19 +294,13 @@ class FrameHandler:
         )
 
     async def _execute(self, frame: Frame, send: Send) -> None:
-        """Stream chunks for one generation, cancellable by correlation.
-
-        The cancel token is registered *before* the first chunk and removed in a ``finally``,
-        so a cancel arriving at any point finds its target and a completed stream leaves no
-        entry behind. The terminal ``RESULT`` is always sent, even after a cancel: the client
-        needs a completion signal, and an iterator that simply stops is indistinguishable
-        from a dead engine.
-        """
-        runner = self._require_runner()
+        """Serve GENERATE (streamed) or EMBED/RERANK (whole RESULT)."""
+        payload = frame.payload
+        runner = self._resolve_runner(payload)
+        kind = ExecuteKind(str(payload["kind"]))
         token = CancelToken()
         self._inflight[frame.correlation] = token
         try:
-            payload = frame.payload
             session = SessionId(str(payload["session"]))
             ctx = RequestContext(
                 request_id=RequestId(frame.correlation),
@@ -304,14 +313,51 @@ class FrameHandler:
                 attempt=0,
             )
             request = ExecuteRequest(
-                kind=ExecuteKind(str(payload["kind"])),
+                kind=kind,
                 model=ModelDigest(str(payload["model"])),
                 session=session,
                 prompt=str(payload["prompt"]),
                 est_prompt_tokens=Tokens(int(payload["est_prompt_tokens"])),
-                max_output_tokens=Tokens(int(payload["max_output_tokens"])),
+                max_output_tokens=Tokens(int(payload.get("max_output_tokens", 0))),
                 stop=tuple(str(item) for item in payload.get("stop", ())),
+                passages=tuple(str(item) for item in payload.get("passages", ())),
             )
+
+            if kind is ExecuteKind.EMBED:
+                result = await runner.embed(request, ctx)
+                await send(
+                    Frame(
+                        frame.correlation,
+                        FrameKind.RESULT,
+                        {
+                            "dimensions": result.dimensions,
+                            "embeddings": [
+                                {
+                                    "index": emb.index,
+                                    "vector": list(emb.vector),
+                                    "tokens": int(emb.tokens),
+                                }
+                                for emb in result.embeddings
+                            ],
+                        },
+                    )
+                )
+                return
+
+            if kind is ExecuteKind.RERANK:
+                result = await runner.rerank(request, ctx)
+                await send(
+                    Frame(
+                        frame.correlation,
+                        FrameKind.RESULT,
+                        {
+                            "tokens": int(result.tokens),
+                            "scores": [{"index": s.index, "score": s.score} for s in result.scores],
+                        },
+                    )
+                )
+                return
+
             async for chunk in runner.execute(request, ctx):
                 await send(
                     Frame(
@@ -332,19 +378,27 @@ class FrameHandler:
             self._inflight.pop(frame.correlation, None)
 
     def _cancel(self, correlation: str) -> None:
-        """Apply a cancel to a live generation. Unknown correlations are ignored.
-
-        Ignored rather than reported: the client cancels in a ``finally``, so a cancel for a
-        stream that already completed is the normal case and not an error.
-        """
+        """Apply a cancel to a live generation. Unknown correlations are ignored."""
         token = self._inflight.get(correlation)
         if token is not None:
             token.cancel(CancelReason.CLIENT_GONE)
 
-    def _require_runner(self) -> ModelRunner:
-        if self._runner is None:
+    def _resolve_runner(self, payload: dict[str, Any]) -> ModelRunner:
+        """Pick the runner for this frame.
+
+        Prefer an explicit digest (``model`` / ``digest``). Fall back to the sole resident
+        runner so single-model tests that never send a digest keep working.
+        """
+        key = str(payload.get("model") or payload.get("digest") or "")
+        if key and key in self._runners:
+            return self._runners[key]
+        if "" in self._runners and len(self._runners) == 1:
+            return self._runners[""]
+        if len(self._runners) == 1:
+            return next(iter(self._runners.values()))
+        if not self._runners:
             raise RuntimeError("no_runner_resident")
-        return self._runner
+        raise RuntimeError(f"no_runner_for_digest:{key or 'unspecified'}")
 
 
 def _execute_deadline(clock: Clock, payload: dict[str, Any]) -> Deadline:

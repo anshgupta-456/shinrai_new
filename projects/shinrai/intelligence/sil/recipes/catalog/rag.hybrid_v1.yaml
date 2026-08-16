@@ -1,0 +1,66 @@
+recipe_id: rag.hybrid_v1
+version: "1"
+required_capabilities: [rag.hybrid_retrieve, spark.generate]
+default_generate_alias: genius
+nodes:
+  - node_id: assemble_query
+    op: context.assemble
+    deps: []
+    inputs:
+      locale: "{{locale}}"
+      message: "{{message}}"
+      mode: query
+    budget: {}
+    degrade_alternate: null
+    idempotency_key_template: "{run_id}:assemble_query"
+  - node_id: embed
+    op: spark.embed
+    deps: [assemble_query]
+    inputs:
+      model_alias: embed
+    budget: {}
+    degrade_alternate: gbrain.lexical_only
+    idempotency_key_template: "{run_id}:embed"
+  - node_id: search
+    op: gbrain.search
+    deps: [embed]
+    inputs:
+      citation_required: true
+    budget: {}
+    degrade_alternate: gbrain.lexical_only
+    idempotency_key_template: "{run_id}:search"
+  - node_id: rerank
+    op: spark.rerank
+    deps: [search]
+    inputs:
+      model_alias: rerank
+    budget: {}
+    degrade_alternate: skip_rerank
+    idempotency_key_template: "{run_id}:rerank"
+  - node_id: assemble_prompt
+    op: context.assemble
+    deps: [rerank]
+    inputs:
+      mode: prompt
+      locale: "{{locale}}"
+    budget: {}
+    degrade_alternate: null
+    idempotency_key_template: "{run_id}:assemble_prompt"
+  - node_id: generate
+    op: spark.generate
+    deps: [assemble_prompt]
+    inputs:
+      model_alias: "{{generate_alias}}"
+      stream: true
+    budget:
+      max_tokens: 4096
+    degrade_alternate: null
+    idempotency_key_template: "{run_id}:generate"
+  - node_id: respond
+    op: respond.stream
+    deps: [generate]
+    inputs:
+      citation_required: true
+    budget: {}
+    degrade_alternate: null
+    idempotency_key_template: "{run_id}:respond"

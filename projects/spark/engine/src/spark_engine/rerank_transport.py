@@ -37,7 +37,7 @@ _WARMUP_PASSAGE: Final = "warmup passage"
 _RERANK_PATH: Final = "/v1/rerank"
 
 
-def scores_from_response(document: Any, expected_count: int) -> tuple[Score, ...]:  # noqa: PLR0912
+def scores_from_response(document: Any, expected_count: int) -> tuple[Score, ...]:
     if isinstance(document, (str, bytes)):
         import json  # noqa: PLC0415
 
@@ -57,16 +57,20 @@ def scores_from_response(document: Any, expected_count: int) -> tuple[Score, ...
         raise TransportError(f"engine returned {len(results)} scores for {expected_count} passages")
 
     indexed: list[Score | None] = [None] * expected_count
-    for position, row in enumerate(results):  # noqa: B007
+    for row in results:
         if not isinstance(row, dict):
             raise TransportError("rerank response row is not an object")
         index = row.get("index")
-        if index is None or not isinstance(index, int):
+        # `bool` is a subclass of `int`, so the isinstance test alone accepts `"index": true`
+        # as position 1. Excluded explicitly here and for the score below.
+        if not isinstance(index, int) or isinstance(index, bool):
             raise TransportError("rerank response row missing integer 'index'")
         if index < 0 or index >= expected_count:
             raise TransportError(f"engine returned out-of-bounds index {index}")
         score = row.get("relevance_score")
-        if score is None or not isinstance(score, (int, float)):
+        if not isinstance(score, (int, float)) or isinstance(score, bool):
+            # Without the bool exclusion `"relevance_score": true` becomes 1.0 — a maximal
+            # relevance invented from a field the server never meant as a number.
             raise TransportError("rerank response row missing numeric 'relevance_score'")
 
         if indexed[index] is not None:
@@ -74,11 +78,10 @@ def scores_from_response(document: Any, expected_count: int) -> tuple[Score, ...
 
         indexed[index] = Score(index=index, score=float(score))
 
-    for idx, s in enumerate(indexed):
-        if s is None:
-            raise TransportError(f"engine omitted score for index {idx}")
-
-    return tuple(s for s in indexed if s is not None)
+    # Every slot is filled by pigeonhole: the row count equals `expected_count`, every index is
+    # in range, and duplicates were refused. An "omitted score" pass over the list afterwards
+    # could never fire, so it is not written — the three checks above are the guarantee.
+    return tuple(score for score in indexed if score is not None)
 
 
 class SubprocessRerankTransport:
@@ -163,8 +166,10 @@ class SubprocessRerankTransport:
             raise TransportError("rerank() before a successful start()")
 
         try:
+            # llama.cpp Jina/OpenAI-compatible contract uses ``documents`` (DESIGN-V2 G4).
+            # ``texts`` is a TEI alias some builds accept; ``documents`` is the common path.
             response = await self._client.post(
-                _RERANK_PATH, json={"query": query, "texts": list(passages)}
+                _RERANK_PATH, json={"query": query, "documents": list(passages)}
             )
         except httpx.HTTPError as exc:
             raise TransportError(f"rerank request failed: {exc}") from exc

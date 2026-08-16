@@ -29,6 +29,7 @@ from spark.models.manifest import (
     ResidencyTier,
     RunnerKind,
     check_arch,
+    geometry_cross_check,
     validate_digest,
 )
 from tests.fixtures import manifests
@@ -543,6 +544,84 @@ def test_anything_that_is_not_a_sha256_digest_is_refused(digest: str) -> None:
     outcome = validate_digest(digest)
     assert is_err(outcome)
     assert outcome.error.code == ManifestCode.DIGEST_MALFORMED
+
+
+# --------------------------------------------------------------------------------------
+# OAD-3 — geometry cross-check (warning only)
+# --------------------------------------------------------------------------------------
+
+
+def test_single_type_geometry_matches_the_arch_rev_anchor() -> None:
+    """Arch Rev §8.3 verified exact: 10 * 8 * 128 * 2 * (17/16) = 21_760."""
+    manifest = _parse(
+        manifests.with_change(
+            resources={
+                "kv_element_bytes": 17 / 16,
+                "kv_bytes_per_token": 21_760,
+                "iswa": {
+                    "global_layers": 10,
+                    "local_layers": 52,
+                    "n_kv_heads": 8,
+                    "head_dim": 128,
+                    "window": 1024,
+                },
+            }
+        )
+    )
+    check = geometry_cross_check(manifest.resources)
+    assert check is not None
+    assert check.formula == "single_type"
+    assert check.predicted_bytes_per_token == pytest.approx(21_760.0)
+    assert check.residual_ratio == pytest.approx(0.0)
+
+
+def test_two_type_geometry_records_the_production_residual_without_refusing() -> None:
+    """5 * 2 * 512 * (17/16 + 9/16) = 8_320 vs 13_440 measured — warn, do not refuse."""
+    raw = manifests.with_change(
+        resources={
+            "kv_bytes_per_token": 13_440,
+            "kv_k_element_bytes": 17 / 16,
+            "kv_v_element_bytes": 9 / 16,
+            "iswa": {
+                "global_layers": 5,
+                "local_layers": 25,
+                "n_kv_heads": 2,
+                "head_dim": 512,
+                "window": 1024,
+            },
+        }
+    )
+    manifest = _parse(raw)  # must not refuse
+    check = geometry_cross_check(manifest.resources)
+    assert check is not None
+    assert check.formula == "two_type"
+    assert check.predicted_bytes_per_token == pytest.approx(8_320.0)
+    assert check.residual_ratio == pytest.approx((13_440 - 8_320) / 13_440)
+
+
+def test_partial_kv_element_pair_is_refused() -> None:
+    error = _refusal(manifests.with_change(resources={"kv_k_element_bytes": 17 / 16}))
+    assert error.code == ManifestCode.INCONSISTENT
+    assert error.field_path == "resources.kv_k_element_bytes"
+
+
+def test_mixing_single_and_two_type_element_fields_is_refused() -> None:
+    error = _refusal(
+        manifests.with_change(
+            resources={
+                "kv_element_bytes": 17 / 16,
+                "kv_k_element_bytes": 17 / 16,
+                "kv_v_element_bytes": 9 / 16,
+            }
+        )
+    )
+    assert error.code == ManifestCode.INCONSISTENT
+    assert error.field_path == "resources.kv_element_bytes"
+
+
+def test_geometry_check_is_skipped_when_element_sizes_are_absent() -> None:
+    manifest = _parse(manifests.valid_bytes())
+    assert geometry_cross_check(manifest.resources) is None
 
 
 # --------------------------------------------------------------------------------------

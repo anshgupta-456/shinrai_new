@@ -2,10 +2,15 @@
 title: Spark Architecture Revision — Gemma 4 int4, Phase 1 validation
 description: Validation of the completed Phase 1 foundation against the Gemma 4 (4-bit quantized) implementation decision. Subsystem-by-subsystem findings, an updated 128 GB resource budget, the revised residency policy, and the readiness assessment for Phase 2.
 date: 2026-07-27
-last_updated: 2026-07-27
+last_updated: 2026-08-02
 ---
 
 # Spark Architecture Revision — Gemma 4 int4, Phase 1 validation
+
+!!! note "Appendix E catch-up applied 2026-08-02"
+    OAD-3/5/7/9 and capacity clarifications from
+    [Phase 3 OAD closure](../implementation/spark-phase3-oad-closure-2026-08-02.md)
+    are annotated in §1, §6.4, §8.1 and §8.3. Historical Phase 1 gate numbers below are unchanged.
 
 !!! success "All six required items closed 2026-07-27 — §13 steps 1–6 complete"
     Gates after the fixes: **634 tests pass** (was 607), `mypy --strict` clean over `src`,
@@ -34,8 +39,12 @@ architecture was already built on.** [`spark-gpu-os.md` §1.2](spark-gpu-os.md#1
 selected Gemma 4 26B-A4B QAT int4 as the pinned brain and proved that BF16 does not fit the box at
 all. The KV measurement anchor compiled into
 [`memory/kv_cost.py`](../../projects/spark/src/spark/memory/kv_cost.py) — 21,760 bytes/token linear,
-115,964,416 bytes/sequence constant — is a live measurement of a 26B-A4B iSWA model at q4_0 with q8_0
-KV. The reference manifest in [`spark-gpu-os.md` §4.4](spark-gpu-os.md#44-the-model-plugin-abi) is a
+115,964,416 bytes/sequence constant — is a live measurement of a 26B-A4B iSWA model at q4_0 weights
+with **q8_0 for both K and V** (matched types). That is the arithmetic anchor, not the production
+serving config: production uses `-ctk q8_0 -ctv q4_0` and a weighed linear term of **13,440 B/token**
+([Phase 2 Completion §4.1](../implementation/spark-runtime-phase2-completion.md)). **Do not delete
+the anchor; do not change `kv_cost.py`** — admission sizes from the weighed manifest terms.
+The reference manifest in [`spark-gpu-os.md` §4.4](spark-gpu-os.md#44-the-model-plugin-abi) is a
 Gemma 4 manifest. Formalising Gemma 4 int4 as the target confirms the design; it does not perturb it.
 
 The runtime is genuinely model-agnostic, and this is machine-checked rather than asserted:
@@ -69,8 +78,10 @@ which will also block Phase 2's read-only model registry.
 [B1](implementation-feasibility-review-2026-07-26.md#b1-the-gpu-resource-manager-cannot-own-memory-it-does-not-allocate)
 collapses the LLM tier to one engine: the 4B fast lane leaves the GPU and the 12B warm tier is
 deleted. Committed memory drops from 38 GB of weights to 28.5 GB across every tier, and the KV pool
-grows from 55 GB to **64.5 GB available, 60 GB recommended** — roughly 72 concurrent 32k sessions
-against a 20–30 user target. The current `base.toml` figure of 110 GiB total is optimistic by about
+grows from 55 GB to **64.5 GB available, 60 GB recommended** — roughly **~105** concurrent 32k
+sessions against a 20–30 user target when sized from the production weighed linear term (the earlier
+~72 figure used the matched-q8_0 anchor). **Pool sizes stay unchanged** — only the derived capacity
+was understated. The current `base.toml` figure of 110 GiB total is optimistic by about
 9 GB against the documents' own budget, caused by converting a decimal-GB architecture figure into a
 GiB configuration value without restating which convention was in force.
 
@@ -391,7 +402,7 @@ a configuration change. Reclaim the slack into the pool once the spike reports.
 
 ### 6.4 Capacity under the recommended 60 GB pool
 
-Using the anchor terms — `n × 21,760 + 115,964,416` bytes per sequence:
+Using the **matched-q8_0 anchor** terms — `n × 21,760 + 115,964,416` bytes per sequence:
 
 | Context per session | Bytes/session | Concurrent sessions holding KV |
 |---:|---:|---:|
@@ -400,8 +411,13 @@ Using the anchor terms — `n × 21,760 + 115,964,416` bytes per sequence:
 | 100k | 2.292 GB | **26** |
 | 200k | 4.468 GB | **13** |
 
+!!! note "Production weighed term (E-2 / OAD-3)"
+    Production serving uses the weighed linear term **13,440 B/token** (not 21,760). At 32k that
+    yields roughly **~105** concurrent sessions on the same 60 GB pool. **Pool sizes are unchanged**
+    — only the derived capacity was understated when sized from the matched-q8_0 anchor alone.
+
 Against the sizing target of 20–30 active users at 32k, thirty sessions consume **24.9 GB — 41 % of
-the pool**. The eight-user worst case from [§1.2](spark-gpu-os.md#12-the-same-workload-quantized)
+the pool** (anchor arithmetic). The eight-user worst case from [§1.2](spark-gpu-os.md#12-the-same-workload-quantized)
 (200k + 100k + 50k + ~32k) is unchanged at roughly 9.2 GB, now 15 % of the pool.
 
 These figures match [§1.5](spark-gpu-os.md#15-capacity-envelope-what-hundreds-of-users-means) after
@@ -409,7 +425,8 @@ scaling from 55 GB to 60 GB, which is the cross-check that the cost model and th
 still agree.
 
 !!! warning "Capacity is not the binding constraint; bandwidth is"
-    The pool holds 72 sessions at 32k, and the machine sustains roughly **13 concurrent decoders**
+    The pool holds 72 sessions at 32k under the anchor (≈105 under the weighed term), and the
+    machine sustains roughly **13 concurrent decoders**
     at 50 ms inter-token latency. Sizing conversations from the KV table alone overstates the box by
     5×. This is why C5 (the bandwidth ledger, and the `RunnerStats` field that feeds it) is the most
     valuable of the non-required items.
@@ -486,8 +503,12 @@ The brief asked whether nine specific pieces of metadata should now be present. 
 |---|---|---|---|
 | `metadata.family` | string, same charset as `name` | Optional | Groups artifacts for eval-gating and incident scoping. **Never read on a decision path** — an architecture test must assert no module branches on it |
 | `runtime.tokenizer` | string | Optional | Names the tokenizer the artifact ships, so desktop context budgeting and server admission agree on what a token is |
-| `resources.kv_element_bytes` | rational, e.g. `17/16` for q8_0 | Optional | Makes `kv_bytes_per_token` recomputable from the ISWA geometry, which is the check the geometry block was declared for (C1) |
+| `resources.kv_element_bytes` | rational, e.g. `17/16` for q8_0 | Optional | Matched K/V type form for the §8.3 geometry cross-check (C1). Prefer `kv_k_element_bytes` / `kv_v_element_bytes` when types differ |
+| `resources.kv_k_element_bytes` / `resources.kv_v_element_bytes` | rational pair | Optional | Two-type form for production `-ctk`/`-ctv` asymmetry (OAD-3). Must be set together |
+| `resources.iswa.local_n_kv_heads` / `local_head_dim` | positive int | Optional | Sliding-layer geometry when it differs from global (OAD-5). Defaults to the unsuffixed global pair when omitted |
+| `resources.cost_model` | enum, registry-resolved | Optional | Selects which cost arithmetic prices the model (OAD-7). **Lookup, not a value-branch** — an architecture test asserts no module compares the enum by value on a decision path |
 | `policy.max_batch_width` | positive int | Optional | The MoE latency lever. Above it, per-stream latency degrades even though throughput improves (C4) |
+| `policy.residency_class` | enum | Optional, default `llm` | Which residency ceiling the model counts against (OAD-9). Default is fail-closed toward the LLM ceiling |
 
 ### 8.2 What must not be added
 
@@ -495,18 +516,29 @@ Stated as a boundary, because the pressure to cross it will recur:
 
 - **No field the scheduler branches on by value.** `family` is metadata; a `if family == …` is the
   first step to the model-specific logic `test_no_model_specific_logic.py` exists to prevent.
+  **Registry-resolved fields** (`runner`, `cost_model`, `residency_class`) are **not** "branched on
+  by value" in the §8.2 sense: they select an implementation by lookup, the same way `runner_kind`
+  already does.
 - **No `weights_path` or engine-specific tuning block.** `runner_image` plus the resolved argument
   set (R4) is the whole surface. A per-engine block makes the manifest a vLLM configuration file.
-- **No optional KV terms.** Both remain mandatory. A default is a guess about how much memory to
-  grant a process the runtime did not build.
+- **No optional KV cost terms.** Both `kv_bytes_per_token` and `kv_seq_const_bytes` remain mandatory.
+  A default is a guess about how much memory to grant a process the runtime did not build.
+  Optional `local_*` geometry and optional element-size fields are **not** KV cost terms.
 
 ### 8.3 Manifest validation additions
 
 | Rule | Why |
 |---|---|
-| If `kv_element_bytes` and `iswa` are both present, `2 × global_layers × n_kv_heads × head_dim × kv_element_bytes` must equal `kv_bytes_per_token` | Catches a transcribed coefficient. Verified exact for the anchor: 20,480 × 17/16 = 21,760 |
+| If element sizes and `iswa` are both present, recompute `global_layers × n_kv_heads × head_dim × (k + v)` (two-type) or `× 2 × kv_element_bytes` (single-type) and compare to `kv_bytes_per_token` | Catches a transcribed coefficient. **Warning only** when residual &gt; 1 % (OAD-3). **Never refuse** until the production residual is explained by a matched-pair quantization sweep |
 | `forbidden_flags` must be non-empty when `attention: iswa` | An iSWA model that does not forbid `--swa-full` is almost certainly an oversight, and the cost of the oversight is 6× |
 | `max_batch_width ≤ max_concurrent_sequences` when both present | Internal consistency |
+
+!!! warning "OAD-3 — residual is real"
+    The matched-q8_0 anchor satisfies the single-type form exactly (20,480 × 17/16 = 21,760).
+    Production Gemma (`-ctk q8_0 -ctv q4_0`) predicts **8,320** against weighed **13,440**.
+    The check logs that residual; admission continues to trust the weighed coefficient (AP-5).
+    Promotion to refusal requires the matched-pair experiment in
+    [OAD closure §2](../implementation/spark-phase3-oad-closure-2026-08-02.md#2-oad-3-promotion-condition-unchanged-from-decision-review).
 
 ---
 

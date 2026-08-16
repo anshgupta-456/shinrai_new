@@ -74,7 +74,7 @@ def resolve_engine_argv(
     max_context_per_session: int,
     max_concurrent_sequences: int,
     host: str = _LOOPBACK,
-    port: int = _DEFAULT_PORT,
+    port: int | None = None,
     kv_type_k: str = _KV_TYPE_K,
     kv_type_v: str = _KV_TYPE_V,
 ) -> tuple[str, ...]:
@@ -89,7 +89,13 @@ def resolve_engine_argv(
     projector path. ``capabilities.modalities`` can say ``vision`` while nothing can say where
     the projector lives, so a vision model resolves to a text-only invocation today. Closing it
     is a manifest-schema change, not a change here.
+
+    ``port`` accepts ``None`` for "this caller has no opinion", which is what lets the manager
+    pass the parameter unconditionally instead of splatting a ``dict`` that a type checker cannot
+    constrain to a single key.
     """
+    port = _DEFAULT_PORT if port is None else port
+
     if kind is RunnerKind.LLAMACPP:
         return (
             "llama-server",
@@ -150,6 +156,74 @@ def resolve_engine_argv(
         # a refusal: the load and residency paths have to be exercisable before an engine
         # exists, which is the whole reason the kind is a real manifest value.
         return ()
+
+    if kind is RunnerKind.EMBEDDINGS:
+        # OpenAI-compatible `/v1/embeddings`. `--pooling cls` is what bge-m3 was trained with;
+        # a different pool produces individually plausible and collectively useless vectors.
+        # Verified on the H200 2026-08-01 against this llama.cpp build.
+        return (
+            "llama-server",
+            "-m",
+            model_path,
+            "--embedding",
+            "--pooling",
+            "cls",
+            "--host",
+            host,
+            "--port",
+            str(port),
+            "-ngl",
+            _ALL_LAYERS,
+            "-c",
+            str(max_context_per_session * max_concurrent_sequences),
+            "-np",
+            str(max_concurrent_sequences),
+        )
+
+    if kind is RunnerKind.RERANK:
+        # Jina/Cohere-compatible `/v1/rerank`. Current llama.cpp spelling is ``--reranking``
+        # (``--rerank`` is not accepted on every build and leaves a chat server that never
+        # answers `/v1/rerank`, which presents as a readiness timeout). ``--reranking`` also
+        # implies the embedding+rank-pooling setup the classifier head needs.
+        return (
+            "llama-server",
+            "-m",
+            model_path,
+            "--reranking",
+            "--host",
+            host,
+            "--port",
+            str(port),
+            "-ngl",
+            _ALL_LAYERS,
+            "-c",
+            str(max_context_per_session * max_concurrent_sequences),
+            "-np",
+            str(max_concurrent_sequences),
+        )
+
+    if kind is RunnerKind.OCR:
+        # Architectural proof co-resides beside a pinned LLM, so the staged artefact is a small
+        # encoder (bge-m3 class). Encoders abort without ``--embedding`` (H200: exit -6). The
+        # transport projects ``/v1/embeddings`` into OCR-shaped text; this is not product OCR.
+        return (
+            "llama-server",
+            "-m",
+            model_path,
+            "--embedding",
+            "--pooling",
+            "cls",
+            "--host",
+            host,
+            "--port",
+            str(port),
+            "-ngl",
+            _ALL_LAYERS,
+            "-c",
+            str(max_context_per_session * max_concurrent_sequences),
+            "-np",
+            str(max_concurrent_sequences),
+        )
 
     # CTRANSLATE2, PYTORCH, ONNX and CUSTOM are declarable in a manifest but have no resolver.
     # Refused here, before any byte is reserved, rather than handed to a subprocess as a

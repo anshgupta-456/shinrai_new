@@ -46,6 +46,14 @@ RESERVED_ENV_VARS = frozenset(
         # Consumed by compose for volume interpolation, not by this process. Listed so
         # that its presence in the environment is not reported as a typo.
         "SPARK_MODEL_ROOT",
+        # Consumed by the engine child (``spark_engine``), not by API Settings.
+        # A shared shell / compose env often exports both planes together; forbidding
+        # these here made every REMOTE boot with stated H200 pools exit 78 before
+        # the supervisor could spawn the engine that actually reads them.
+        "SPARK_ENGINE_ADDRESS",
+        "SPARK_ENGINE_DEVICE",
+        "SPARK_ENGINE_RESERVE_BYTES",
+        "SPARK_ENGINE_KV_POOL_BYTES",
     }
 )
 

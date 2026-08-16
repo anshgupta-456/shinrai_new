@@ -1,0 +1,44 @@
+recipe_id: agent.tool_loop_v1
+version: "1"
+required_capabilities: [spark.generate]
+default_generate_alias: genius
+nodes:
+  - node_id: assemble
+    op: context.assemble
+    deps: []
+    inputs:
+      locale: "{{locale}}"
+      message: "{{message}}"
+      tool_allowlist: "{{tool_allowlist}}"
+    budget: {}
+    degrade_alternate: null
+    idempotency_key_template: "{run_id}:assemble"
+  - node_id: generate
+    op: spark.generate
+    deps: [assemble]
+    inputs:
+      model_alias: "{{generate_alias}}"
+      stream: true
+      tools: true
+    budget:
+      max_tokens: 4096
+      max_steps: 8
+    degrade_alternate: null
+    idempotency_key_template: "{run_id}:generate"
+  - node_id: tools
+    op: tool.invoke
+    deps: [generate]
+    inputs:
+      allowlist: "{{tool_allowlist}}"
+      mint_only: true
+    budget:
+      max_steps: 8
+    degrade_alternate: null
+    idempotency_key_template: "{run_id}:tools"
+  - node_id: respond
+    op: respond.stream
+    deps: [tools]
+    inputs: {}
+    budget: {}
+    degrade_alternate: null
+    idempotency_key_template: "{run_id}:respond"

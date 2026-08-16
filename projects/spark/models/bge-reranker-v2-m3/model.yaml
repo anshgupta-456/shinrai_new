@@ -1,0 +1,58 @@
+# bge-reranker-v2-m3 — product cross-encoder reranker (P5-C2 / S3-M8).
+#
+# THE MANIFEST IS THE PLUGIN. weight_bytes starts at the same size class as bge-m3 FP16
+# (1157671200). Measure the staged bge-reranker-v2-m3-FP16.gguf with `ls -l` on the box
+# before trusting a production load — a >5 % miss quarantines at reconcile.
+#
+# Operator staging: symlink the GGUF as weights.gguf in this directory before enable.
+# Sign at deploy time; do not commit *.minisig.
+
+apiVersion: shinrai.model/v1
+kind: ModelPlugin
+
+metadata:
+  name: bge-reranker-v2-m3
+  version: "2026.08.02"
+  license: apache-2.0
+  producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
+
+runtime:
+  runner: rerank
+  runner_image: spark-engine:latest
+  min_abi: 1
+  arch: [amd64, arm64]
+  compute: [sm_90, sm_121]
+
+capabilities:
+  modalities: [text, rerank]
+  # No streaming — RerankRunner reports supports_streaming=False (same as embeddings).
+  features: []
+  languages: [ja, en]
+  max_context: 8192
+  supports_chunked_prefill: false
+
+resources:
+  quantization: f16
+  # [MEASURED class] start from bge-m3 FP16 size; correct after `ls -l` on the staged artefact
+  weight_bytes: 1157671200
+  kv_bytes_per_token: 512
+  kv_seq_const_bytes: 33554432
+  attention: full
+  cost_model: batch_working_set
+  activation_high_water_bytes: 536870912
+
+policy:
+  tier: warm
+  residency_class: auxiliary
+  idle_timeout_s: 300
+  max_concurrent_sequences: 8
+  max_context_per_session: 8192
+
+health:
+  readiness_probe: embed_one_input
+  warmup_prompts: 1
+  slo_p95_first_token_ms: 300
+
+privacy:
+  stateless: true
+  writable_paths: ["/dev/shm/spark"]

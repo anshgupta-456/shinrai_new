@@ -1,0 +1,19 @@
+# P4-M9 GPU + live Spark profile — OPTIONAL; not required in PR CI.
+name: gpu_spark
+description: >
+  Optional live-Spark profile for H200 / workstation measurement.
+  Documented for operators; PR CI must use cpu.yaml instead.
+requires_live_spark: true
+include_citation_fail_counter: true
+suites:
+  - chat
+  - rag
+  - tool
+env:
+  SIL_EVAL_SPARK_BASE_URL: "required for live spark.execute calls"
+  SIL_EVAL_PROFILE: gpu_spark
+notes:
+  - Do not gate merges on this profile (GPU contention / flakiness — design risk).
+  - Same corpora as cpu; executor may bind live SparkClient when URL is set.
+  - Free-form LLM DAGs remain forbidden until post-baseline OAD-P4-4 gate.
+  - Record measured scores into testdata/eval/baselines.json profiles.gpu_spark after a green run.

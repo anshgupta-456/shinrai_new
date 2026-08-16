@@ -58,7 +58,7 @@ from spark.interfaces.model_manager import (
 )
 from spark.interfaces.runner import LoadProfile, LoadResult, ModelRunner
 from spark.models.aliases import InMemoryAliasTable
-from spark.models.manifest import ModelManifest
+from spark.models.manifest import ModelManifest, RunnerKind
 from spark.models.reconcile import Finding, ReconcilePolicy, digest_disagreement, reconcile
 from spark.models.registry import PluginRegistry, RegistryEntry
 from spark.models.residency import (
@@ -71,15 +71,30 @@ from spark.models.residency import (
 )
 from spark.models.residency_policy import ResidencyPolicy, is_llm_resident
 from spark.observability.logging import get_logger
-from spark.observability.metrics import metric_name
+from spark.observability.metrics import (
+    O2_KV_OCCUPANCY_AT_LOAD_SUFFIX,
+    O2_LOAD_SECONDS_SUFFIX,
+    O2_WEIGHT_BYTES_SUFFIX,
+    metric_name,
+)
 from spark.plugins.args import resolve_engine_argv
+from spark.plugins.artefact import resolve_model_artefact
 
 COMPONENT: Final = "models.manager"
 MANAGER_ID: Final = ComponentId(COMPONENT)
-PROCESS_FLOOR_BYTES: Final = 626_052_064
+PROCESS_FLOOR_BYTES: Final = 670_092_256
+"""Once-per-process engine floor reserved on every enable, on top of declared weights.
+
+The H200 phase-2 sweep (2026-07-31) measured **626052064** at ``-np ≥ 4`` and **670092256**
+at ``-np 1`` — the low-end allocator slack. Admission must cover the worst case: under-reserving
+by the 44 MiB gap is an over-commit that surfaces as an OOM under single-slot loads, not as a
+clean refusal. The np≥4 figure stays in the measurement reconstruction tests; this constant is
+the reservation floor."""
 
 ENABLES: Final = metric_name("plugins", "enables_total")
-LOAD_SECONDS: Final = metric_name("plugins", "load_seconds")
+LOAD_SECONDS: Final = metric_name("plugins", O2_LOAD_SECONDS_SUFFIX)
+WEIGHT_BYTES: Final = metric_name("plugins", O2_WEIGHT_BYTES_SUFFIX)
+KV_OCCUPANCY_AT_LOAD: Final = metric_name("plugins", O2_KV_OCCUPANCY_AT_LOAD_SUFFIX)
 DRAINS: Final = metric_name("plugins", "drains_total")
 
 _LOAD_BUCKETS: Final = (1.0, 5.0, 15.0, 30.0, 60.0, 120.0, 300.0)
@@ -141,6 +156,17 @@ class ManagerPolicy:
     `test_config_loader.py` asserts the deployment path turns it on, so the two defaults
     disagreeing is a stated arrangement with a test on it, not a drift."""
 
+    engine_port_base: int = 8080
+    """First ``--port`` handed to a non-null runner argv.
+
+    Every enable that starts an engine server needs a distinct loopback port. Without a
+    monotonic allocator, co-resident genius + embed + rerank all bind 8080 and the second
+    load fails as a readiness timeout — which presents as "model broken" rather than "port
+    collision". Tests that patch argv themselves are unaffected.
+
+    Named for the role rather than the engine: `test_no_model_specific_logic.py` forbids a
+    model or engine family name anywhere in the control plane, and it caught this docstring."""
+
     def __post_init__(self) -> None:
         if self.weights_lease_ttl <= 0:
             raise ConfigurationError("weights_lease_ttl must be positive")
@@ -154,6 +180,8 @@ class ManagerPolicy:
             raise ConfigurationError("max_llm_residents must be at least 1")
         if self.max_non_llm_residents < 0:
             raise ConfigurationError("max_non_llm_residents must not be negative")
+        if not (1 <= self.engine_port_base <= 65535):
+            raise ConfigurationError("engine_port_base must be a valid TCP port")
 
 
 class ModelManager:
@@ -194,6 +222,7 @@ class ModelManager:
         self._started = False
         self._draining = False
         self._eviction_task: asyncio.Task[None] | None = None
+        self._next_engine_port = int(self._policy.engine_port_base)
 
     @property
     def component_id(self) -> ComponentId:
@@ -540,24 +569,66 @@ class ModelManager:
 
     # -- internals ---------------------------------------------------------------------
 
-    async def _enable_locked(self, digest: ModelDigest) -> Outcome[RunnerHandle, EnableError]:
+    def _allocate_engine_port(self) -> int:
+        """Monotonic loopback port for the next non-null runner argv.
+
+        Held under ``_enable_locked``'s lock; not free-threaded. Ports are not recycled on
+        disable — 64k is enough for a process lifetime of operator enables.
+        """
+        port = self._next_engine_port
+        if port > 65535:
+            raise ConfigurationError("engine port allocator exhausted")
+        self._next_engine_port = port + 1
+        return port
+
+    async def _enable_locked(  # noqa: PLR0911 — each return is a refusal with its own cause
+        self, digest: ModelDigest
+    ) -> Outcome[RunnerHandle, EnableError]:
         """The five stages, in order, each free to abandon what the previous one acquired.
 
         Written as four calls rather than one long body because the stage boundaries *are* the
         rollback boundaries: `_reserve` owns the lease until `_publish` accepts it, and every
         early return in between releases it. Flattening them would make that ownership implicit.
+
+        The return count is the count of distinct refusals, which is the thing an operator reads
+        off the `code` field. Collapsing two of them to satisfy the linter would merge two causes
+        into one message — the exact conflation that made a missing artefact report itself as an
+        invalid manifest.
         """
         entry = self._admit(digest)
         if isinstance(entry, Err):
             return entry
 
         manifest = entry.value.manifest
+        # Registry locator is the plugin directory (holds model.yaml). Engines that take
+        # ``-m`` need the GGUF file — see ``resolve_model_artefact``. Null runners ignore
+        # the path; keep the directory so argv resolution stays a no-op tuple.
+        model_path = entry.value.locator
+        port: int | None = None
+        if manifest.runtime.runner is not RunnerKind.NULL:
+            try:
+                model_path = resolve_model_artefact(entry.value.locator)
+            except ConfigurationError:
+                # Reported separately from argv resolution because the operator's next move
+                # differs: the manifest is *valid* and the weights are simply not staged, and
+                # `argv_resolution_failed` sent them to re-read a document with nothing wrong
+                # with it. `EnableFailure` has no artefact member, so the failure class is still
+                # INVALID_MANIFEST — widening that enum is the better fix and belongs to the
+                # `interfaces` owner, not to this call site.
+                return self._refuse(digest, EnableFailure.INVALID_MANIFEST, "artefact_missing")
+            # Allocated only once the artefact is known to exist, so a doomed enable does not
+            # consume a port number that the next one then skips.
+            port = self._allocate_engine_port()
         try:
             engine_args = resolve_engine_argv(
                 manifest.runtime.runner,
-                entry.value.locator,
+                model_path,
                 max_context_per_session=int(manifest.policy.max_context_per_session),
                 max_concurrent_sequences=int(manifest.policy.max_concurrent_sequences),
+                # Explicit rather than a `**kwargs` splat. A `dict[str, int]` cannot be proven
+                # to carry only `port`, so mypy matched it against `host: str` — and at runtime
+                # such a dict could legally have supplied `host=8080`.
+                port=port,
             )
         except ConfigurationError:
             return self._refuse(digest, EnableFailure.INVALID_MANIFEST, "argv_resolution_failed")
@@ -745,9 +816,7 @@ class ModelManager:
             )
             return self._refuse(digest, EnableFailure.LOAD_FAILED, loaded.error.code)
 
-        self._metrics.histogram(LOAD_SECONDS, {}, _LOAD_BUCKETS).observe(
-            (self._clock.now_ns() - started_ns) / 1e9
-        )
+        self._emit_o2_load(digest, loaded.value, (self._clock.now_ns() - started_ns) / 1e9)
         return Ok((runner, loaded.value))
 
     async def _publish(
@@ -851,6 +920,33 @@ class ModelManager:
             code=code,
         )
         return Err(EnableError(failure=failure, code=code))
+
+    def _emit_o2_load(self, digest: ModelDigest, loaded: LoadResult, load_seconds: float) -> None:
+        """Arch Rev O2: load duration, weight bytes by digest, KV occupancy at load time.
+
+        Generic for every kind — the third kind's gate must not teach the manager about OCR.
+        ``digest`` is the residency label (not forbidden ``model_digest``). KV occupancy is
+        read only through the budget's optional ``snapshot`` observability surface; absence of
+        that method (a Protocol-only fake) reports zero rather than inventing a second ledger.
+        """
+        labels = {"digest": str(digest)}
+        self._metrics.histogram(LOAD_SECONDS, labels, _LOAD_BUCKETS).observe(load_seconds)
+        self._metrics.gauge(WEIGHT_BYTES, labels).set(int(loaded.actual_bytes))
+        self._metrics.gauge(KV_OCCUPANCY_AT_LOAD, labels).set(self._kv_occupancy_bytes())
+
+    def _kv_occupancy_bytes(self) -> float:
+        snap_fn = getattr(self._memory, "snapshot", None)
+        if not callable(snap_fn):
+            return 0.0
+        snap = snap_fn()
+        pools = getattr(snap, "pools", None)
+        if not isinstance(pools, dict):
+            return 0.0
+        usage = pools.get(PoolId.KV)
+        if usage is None:
+            return 0.0
+        outstanding = getattr(usage, "outstanding", 0)
+        return float(int(outstanding))
 
 
 _WEIGHTS_TENANT: Final = TenantId("spark.system")

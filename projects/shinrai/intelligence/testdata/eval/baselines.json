@@ -1,0 +1,38 @@
+{
+  "version": 1,
+  "description": "P4-M9 SIL eval baselines — CPU profile is CI-gated; gpu_spark optional.",
+  "min_scores": {
+    "intent_accuracy": 1.0,
+    "recipe_compile_rate": 1.0,
+    "citation_pass_rate": 1.0,
+    "tool_mint_rate": 1.0,
+    "overall_pass_rate": 1.0,
+    "free_form_blocked": 1.0,
+    "citation_fail_detected": 1.0
+  },
+  "profiles": {
+    "cpu": {
+      "scores": {
+        "intent_accuracy": 1.0,
+        "recipe_compile_rate": 1.0,
+        "citation_pass_rate": 1.0,
+        "tool_mint_rate": 1.0,
+        "overall_pass_rate": 1.0,
+        "free_form_blocked": 1.0,
+        "citation_fail_detected": 1.0
+      }
+    },
+    "gpu_spark": {
+      "scores": {
+        "intent_accuracy": 1.0,
+        "recipe_compile_rate": 1.0,
+        "citation_pass_rate": 1.0,
+        "tool_mint_rate": 1.0,
+        "overall_pass_rate": 1.0,
+        "free_form_blocked": 1.0,
+        "citation_fail_detected": 1.0
+      },
+      "notes": "Optional; refresh after first live Spark green run."
+    }
+  }
+}

@@ -1,0 +1,18 @@
+{
+  "session": {
+    "tenant_id": "tenant-c",
+    "product": "corporate",
+    "user_id": "user-3",
+    "auth_scopes": ["search:read"]
+  },
+  "ingress": {
+    "message": "find RFQ emails from Acme",
+    "locale": "EN",
+    "conversation_id": "omnisearch-1",
+    "attachments": [],
+    "ui_surface": "search",
+    "mode_flags": {"web_enabled": false, "ground_enabled": false},
+    "budget_hints": {"max_tokens": 512},
+    "prior_summary_pointer": null
+  }
+}

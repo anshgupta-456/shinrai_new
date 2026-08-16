@@ -15,8 +15,8 @@ last_updated: 2026-07-31
 | Inherits | Phase 2 complete — 820 CPU · 7 GPU (H200) · 19/19 conformance · `mypy` 173 files · `ruff` 0 · 10/10 import-linter |
 | Traceability | **Every milestone maps to a recorded deferral, gap or RECOMMENDED finding.** [§Traceability Matrix](#appendix-a--traceability-matrix) |
 | Architecture invented | **None.** [§Appendix A](#appendix-a--traceability-matrix) is the proof obligation |
-| Conflicts | **Not resolved here.** [§Appendix D — Open Architectural Decisions](#appendix-d--open-architectural-decisions) |
-| Documents modified | **None.** [§Appendix E](#appendix-e--documentation-changes-required-in-existing-documents) proposes edits for review |
+| Conflicts | **Resolved 2026-08-02.** [Appendix D](#appendix-d--open-architectural-decisions) + [OAD closure](spark-phase3-oad-closure-2026-08-02.md) |
+| Documents modified | **Yes (2026-08-02).** [Appendix E](#appendix-e--documentation-changes-required-in-existing-documents) applied via OAD closure |
 
 !!! danger "Read this before reading anything else"
     This document **proposes**. It does not decide. Eight conflicts between approved documents are
@@ -357,14 +357,14 @@ in references and never renamed** — [Appendix C](#appendix-c--milestone-graph)
 | | |
 |---|---|
 | **Objective** | Turn the zero-persistence claim into an enforced control |
-| **Motivation** | Stateless §6.6 specifies it as a service whose purpose is *"asserts read-only rootfs, tmpfs-only scratch, no volume mounts, content-free logs; **fails health if violated**"* — described there as *"the guarantee's enforcement"*. GPU OS §20 P11 makes it a phase with the gate `disk_writes_outside_tmpfs_total == 0`. Stateless §9 P1 makes it the **first** migration step. `tests/architecture/test_compose_stateless.py` asserts the compose shape; **nothing asserts the running system** |
-| **Design** | A sidecar with host visibility exposing `/health`, per Stateless §6.6. It asserts the four properties above and fails health on violation. The privacy metric `disk_writes_outside_tmpfs_total` is exported |
-| **Affected modules** | **new** service directory · `docker-compose.yml` (add sidecar; **no existing assertion weakened**) · `spark/observability/metrics.py` |
+| **Motivation** | Stateless §6.6 specifies it as a service whose purpose is *"asserts read-only rootfs, tmpfs-only scratch, no volume mounts, content-free logs; **fails health if violated**"* — described there as *"the guarantee's enforcement"*. GPU OS §20 P11 makes it a phase with privacy metrics in CI. Stateless §9 P1 makes it the **first** migration step. `tests/architecture/test_compose_stateless.py` asserts the compose shape |
+| **Design** | An **observational** sidecar with host visibility exposing `/health`, per Stateless §6.6. It instantiates the existing `HealthRegistry`, registers the existing `ZeroPersistenceAuditor`, and serves `/health`. It does **not** supervise, restart, proxy, or manage Spark. The completion-gate metric is `privacy_writable_persistent_mounts` (see [Appendix E](#appendix-e--open-architectural-decisions) / F-3: GPU OS P11's `disk_writes_outside_tmpfs_total` was refused in-tree) |
+| **Affected modules** | `spark/hostguard/sidecar.py` · `docker-compose.yml` (add sidecar; **no existing assertion weakened**) · CI `scripts/ci_auditor_gate.sh` |
 | **Dependencies** | None |
 | **Implementation order** | Any time; parallel |
-| **Acceptance criteria** | A deliberate write outside tmpfs turns health red · the metric reads 0 under a full test load · the auditor itself writes nothing |
-| **Tests required** | Integration: induced violation detected · integration: clean run stays green · `test_compose_stateless.py` still passes with the sidecar present |
-| **Completion gate** | GPU OS P11's gate: `disk_writes_outside_tmpfs_total == 0` under full eval load |
+| **Acceptance criteria** | A deliberate host violation turns sidecar health red · `privacy_writable_persistent_mounts == 0` on a compliant host · the auditor itself writes nothing durable · independent lifecycle from Spark |
+| **Tests required** | Integration: induced violation detected · integration: clean run stays green · lifecycle independence · `test_compose_stateless.py` still passes with the sidecar present · CI gate |
+| **Completion gate** | `privacy_writable_persistent_mounts == 0` under the CI auditor gate (compliant host) |
 | **Risk** | **LOW** |
 
 ---
@@ -693,9 +693,9 @@ document's own status is contradicted by a conflict in Appendix D.
 | T-26 | Hot-swap under live traffic | GPU OS | §20 P5 | *"Model swapped under live traffic, zero dropped requests"* | `swap`/`drain` exist, unproven | — | S3-M9 |
 | T-27 | OCI `PluginSource` | Runtime Phase 1 | §Q3 | *"a class and one line of `bootstrap/container.py`"* | Filesystem only | — | S3-M10 |
 | T-28 | OCI restated | Phase 2 Design | §21 | *"OCI plugin pull with cosign (Phase 5)"* | — | — | S3-M10 |
-| T-29 | Zero-Persistence Auditor | Stateless Compute | §6.6, §7 | *"fails health if violated … the guarantee's enforcement"* | Compose asserted, runtime not | — | S3-M11 |
-| T-30 | Auditor as a phase | GPU OS | §20 P11 | Gate: `disk_writes_outside_tmpfs_total == 0` | Unbuilt | — | S3-M11 |
-| T-31 | Auditor first | Stateless Compute | §9 P1 | *"Add the Zero-Persistence Auditor"* | Unbuilt | — | S3-M11 |
+| T-29 | Zero-Persistence Auditor | Stateless Compute | §6.6, §7 | *"fails health if violated … the guarantee's enforcement"* | **Runtime auditor + observational sidecar (S3-M11)** | — | S3-M11 ✅ |
+| T-30 | Auditor as a phase | GPU OS | §20 P11 | Gate renamed to `privacy_writable_persistent_mounts == 0` (see F-3) | **CI gate + sidecar** | — | S3-M11 ✅ |
+| T-31 | Auditor first | Stateless Compute | §9 P1 | *"Add the Zero-Persistence Auditor"* | **Shipped** (`hostguard/sidecar.py`, compose, CI) | — | S3-M11 ✅ |
 | T-32 | Load/residency metrics | Architecture Revision | §3.6 O2 | *"No metrics for model load duration, weight bytes by digest, or KV pool occupancy at load time"* | Absent | — | S3-M12 |
 | T-33 | C6 — reference manifest invalid | Architecture Revision | §3.6 C6 | *"The reference manifest in §4.4 would be refused … `min_abi: v1`"* | Schema correct; **document wrong** | **Documentation** | Appendix E |
 | T-34 † | KV anchor described as production measurement | Architecture Revision | §1 | *"is a live measurement of a 26B-A4B iSWA model at q4_0 with q8_0 KV"* | Contradicted by M5b | **Documentation (OAD-3)** | Appendix E |
@@ -806,9 +806,14 @@ graph LR
 
 ## Appendix D — Open Architectural Decisions
 
-**None of these is resolved here.** Three gate milestones.
+!!! success "All OADs ruled (2026-08-02)"
+    Formal rulings and Appendix E application:
+    [spark-phase3-oad-closure-2026-08-02.md](spark-phase3-oad-closure-2026-08-02.md).
+    Historical option text below is retained as the decision record.
 
-### OAD-1 — No unified sequence exists
+**Historical text — positions as of design freeze.** Three originally gated milestones.
+
+### OAD-1 — No unified sequence exists — **RESOLVED**
 
 | | |
 |---|---|
@@ -816,10 +821,10 @@ graph LR
 | **Positions** | Applied mechanically, the authority order selects **GPU OS §20** — the two highest-authority documents define no sequence at all (Arch Rev §13 is "migration steps 1–6"; the Feasibility Review's `P0/P1/P2` are **priority** labels). But GPU OS §20 predates the runtime phase designs: its `P1`, `P2` and `P5` describe work already shipped, and its `P2` requires paged allocation the engine cannot do |
 | **Affected implementation** | Milestone naming only. This document uses neutral `S3-M` identifiers precisely so no implementation depends on the ruling |
 | **Consequences** | Without a ruling, "Phase 3" and "P3" mean different things in different documents indefinitely; `P` is currently overloaded five ways across the corpus |
-| **Recommendation** | Rule on **sequence ownership** once. If GPU OS §20 is authoritative, annotate `P1`/`P2`/`P5` as partly delivered. If the runtime designs are, annotate GPU OS §20 as superseded **for sequencing only** |
+| **Ruling (2026-08-02)** | **Runtime phase designs own sequencing.** GPU OS §20 / Stateless §9 / Desktop §29 annotated as superseded **for sequencing only** |
 | **Documents needing review** | GPU OS §20 · Stateless §9 · Desktop §29 · Arch Rev §13 |
 
-### OAD-2 — GPU OS specifies an engine the runtime does not use
+### OAD-2 — GPU OS specifies an engine the runtime does not use — **RESOLVED**
 
 | | |
 |---|---|
@@ -827,80 +832,82 @@ graph LR
 | **Positions** | GPU OS is authority 3 and specifies paged KV. The Feasibility Review **anticipated this branch**: *"If vLLM does not build on GB10, the serving layer changes to llama.cpp — which … lacks PagedAttention and would materially change the KV and batching design."* The branch was taken; the runtime changed; **GPU OS was never annotated** |
 | **Affected implementation** | GPU OS `P2` is unbuildable as written · B7 is moot · B8 is satisfied by process-granularity residency instead · **no page-level preemption exists**, which is why S3-M3's admission-side fairness is load-bearing rather than optional |
 | **Consequences** | A reader following the authority order reads §3.2 as current and concludes paged KV is required. This is an **active** risk, not a latent one |
-| **Recommendation** | A **superseded-for-engine banner** on §3.2, §5 and §20 P2 pointing at Phase 2 Baseline §1; annotate B7 as moot. **Do not rewrite** — §14 ownership, §6 scheduler, §8 multi-tenancy, §9 MCP and §13 retrieval are engine-independent and remain authoritative. A banner preserves the record; a rewrite destroys it |
+| **Ruling (2026-08-02)** | **Superseded-for-engine banners** on §3.2, §5 and §20 P2 pointing at Phase 2 Baseline §1; B7 annotated moot; B8 satisfied by process residency. **Do not rewrite** engine-independent sections |
 | **Documents needing review** | GPU OS §3.2, §5, §20 · Feasibility Review B7, B8 |
 
-### OAD-3 — The §8.3 geometry rule cannot express this deployment
+### OAD-3 — The §8.3 geometry rule cannot express this deployment — **RESOLVED (Option B)**
 
 | | |
 |---|---|
 | **Conflicting documents** | Arch Rev §8.3 and §1 **versus** Phase 2 Completion §4.1 (measured) |
 | **Positions** | §8.3 mandates `2 × global_layers × n_kv_heads × head_dim × kv_element_bytes == kv_bytes_per_token`, verified against the anchor as `20,480 × 17/16 = 21,760`. **Two defects:** (a) the leading `2` folds K and V into one element size, so the rule cannot express `-ctk q8_0 -ctv q4_0`, which is what the resolver emits; (b) rewritten as `global × n_kv × head_dim × (k+v)` it yields **8,320** against **13,440** measured — the old geometry predicted 16,640, so the measurement matches neither |
-| **Affected implementation** | **S3-M2's cross-check.** As specified it would refuse the shipped, hardware-verified manifest. It has never fired only because `kv_element_bytes` — its own input — was never implemented |
-| **Consequences** | Until the residual is explained, **no KV coefficient for any future model may be computed on paper**; it must be weighed (AP-5). Also affects §1's anchor description (T-34) and §6.4's capacity figure (T-35) |
-| **Recommendation** | Adopt the **two-type** formula; ship the check as a **recorded warning, not a refusal**, with a stated condition for promotion — the residual must be explained first. Close the residual by sweeping `-c` at fixed `-np` across **matched** quantization pairs (q8_0/q8_0, q4_0/q4_0, f16/f16), which makes `kv_element_bytes` unambiguous and reveals whether the unmodelled term is per-element, per-layer or per-context-token |
+| **Affected implementation** | **S3-M2's cross-check.** As specified it would refuse the shipped, hardware-verified manifest |
+| **Ruling (2026-08-02)** | **Option B — warning only.** Two-type formula + optional `kv_k`/`kv_v` pair; residual logged; never refuse until residual explained. Implemented in `manifest.py` |
 | **Documents needing review** | Arch Rev §8.3, §1, §6.4 |
 
-### OAD-4 — CX-3: interactive SLO versus long-context reality
+### OAD-4 — CX-3: interactive SLO versus long-context reality — **RESOLVED**
 
 | | |
 |---|---|
 | **Conflicting documents** | Desktop Review Board §10 CX-3, marked **Critical, P0, open** |
 | **Positions** | *"Interactive chat carries a 1.2 s TTFT deadline. The same document's worst-case trace gives a 200k cold context 50–100 s. One class, two irreconcilable numbers."* |
 | **Affected implementation** | `WorkloadClass` and the SLO the scheduler enforces. **Touches S3-M3** — a prefill bucket enforcing an unachievable deadline enforces nothing |
-| **Consequences** | Either the SLO is routinely violated or long-context work is refused. Unresolved, S3-M3's parameters cannot be chosen defensibly |
-| **Recommendation** | ARB's own: *"Split the class by context length and give each an achievable deadline."* Requires a ruling on `WorkloadClass`, which is Phase-2-frozen — hence a decision, not a milestone |
+| **Ruling (2026-08-02)** | Accept ARB split-by-context-length. Phase-2-frozen `WorkloadClass` **not** amended in Phase 3; S3-M3 stays as shipped. Split implementation is a follow-on programme |
 | **Documents needing review** | ARB §10 CX-3 · GPU OS §22 · Arch Rev §11 |
 
-### OAD-5 — Unratified `iswa` geometry fields
+### OAD-5 — Unratified `iswa` geometry fields — **RESOLVED**
 
 | | |
 |---|---|
 | **Conflicting documents** | Arch Rev §8.1 (approved additive fields) **versus** the shipped Phase 2 manifest |
 | **Positions** | `local_n_kv_heads` and `local_head_dim` were added during M5b so the manifest could describe a model whose sliding and global layers differ in **both** kv-head count (8 vs 2) and head dimension (256 vs 512). §8.1 does not list them. The argument for: they are **geometry**, and §8.2's *"no optional KV terms"* scopes the two **cost** terms, which remain mandatory. That reading has not been reviewed |
 | **Affected implementation** | S3-M2 |
-| **Consequences** | If rejected, the shipped manifest reverts to describing a **uniform 62-layer, 8-head, 128-dim model against a 30-layer artefact** — a model that does not exist. **The revert therefore needs its own answer** |
-| **Recommendation** | Ratify into §8.1 as a fifth approved additive field |
+| **Ruling (2026-08-02)** | **Ratified** into Arch Rev §8.1 |
 | **Documents needing review** | Arch Rev §8.1, §8.2 |
 
-### OAD-6 — Which kind goes first
+### OAD-6 — Which kind goes first — **RESOLVED (S3-M12)**
 
 | | |
 |---|---|
 | **Conflicting documents** | None — an unmade decision, not a conflict |
 | **Positions** | `EMBED`, `RERANK`, `TRANSCRIBE` and `OCR` are all unclaimed. Embedding and rerank already run on the workstation and are the cheapest to host; OCR is the most valuable to Phase 4 and the hardest |
 | **Affected implementation** | S3-M7, S3-M8, and S3-M12's gate, which must use a kind **neither** used |
-| **Consequences** | None architecturally — the design is identical for any choice. **Deciding early costs nothing, which is the point** |
-| **Recommendation** | Embedding first (S3-M7), rerank second (S3-M8), leaving `TRANSCRIBE` or `OCR` for the gate |
+| **Ruling (2026-08-02)** | Embedding first (S3-M7), rerank second (S3-M8), **OCR** for the S3-M12 gate. OCR returns text via `execute` → `Chunk` — **no ABI bump**. Product OCR pipelines remain out of scope |
 | **Documents needing review** | None |
 
-### OAD-7 — `cost_model` is not an approved manifest field
+### OAD-7 — `cost_model` is not an approved manifest field — **RESOLVED**
 
 | | |
 |---|---|
 | **Conflicting documents** | Arch Rev §8.1 / §8.2 **versus** this document's S3-M6 |
 | **Positions** | S3-M6 requires the manifest to name a cost model. §8.1 does not approve such a field, and §8.2 forbids *"no field the scheduler branches on by value"*. The counter-argument: `runner_kind` is already such a field and is resolved by **lookup**, not by a branch — the same mechanism |
 | **Affected implementation** | S3-M6 |
-| **Consequences** | Without the field, the cost model must be inferred — which means a branch, which §8.2 forbids outright. **The alternative to approving the field is worse than the field** |
-| **Recommendation** | Approve `resources.cost_model` in §8.1, with an explicit note that it is resolved by registry lookup and that **an architecture test asserts no module branches on its value** |
+| **Ruling (2026-08-01)** | Approve `resources.cost_model` in §8.1; lookup-not-branch; architecture test asserts no value-branch. **Doc catch-up 2026-08-02** |
 | **Documents needing review** | Arch Rev §8.1, §8.2 |
 
-### OAD-8 — The desktop boundary
+### OAD-8 — The desktop boundary — **RESOLVED**
 
 | | |
 |---|---|
 | **Conflicting documents** | Stateless §9 (interleaves desktop and server moves in one sequence) **versus** Desktop Runtime §29 (a separate 13-stage programme with its own week-one spike) |
 | **Positions** | Stateless §9 reads as one programme; Desktop §29 reads as another. Neither says how they sequence relative to each other |
 | **Affected implementation** | Whether Phase 3 may depend on desktop code. **This document assumes it may not** |
-| **Consequences** | If the desktop is inside Phase 3, roughly half of §3's non-goals move in-scope and the phase roughly triples |
-| **Recommendation** | Confirm the desktop is a parallel programme. If not, Phase 3 must be re-scoped before S3-M1 begins |
+| **Ruling (2026-08-02)** | **Desktop is a parallel programme.** Phase 3 has no desktop dependency (confirmed by completion without one) |
 | **Documents needing review** | Stateless §9 · Desktop §29 · Arch Rev §15.1 |
 
----
+### OAD-9 — Residency classification — **RESOLVED**
+
+Ruled 2026-08-01 as explicit `policy.residency_class` (default `llm`). See decision review and Arch Rev §8.1 catch-up.
 
 ## Appendix E — Documentation changes required in existing documents
 
-**No *external* document has been modified.** Detail for C2/C3/C4/C5 is in the
+!!! success "Appendix E applied 2026-08-02"
+    External banners and Arch Rev catch-up are recorded in
+    [spark-phase3-oad-closure-2026-08-02.md](spark-phase3-oad-closure-2026-08-02.md).
+    The table below remains the checklist; rows E-1…E-12 are done except optional E-8.
+
+**Historical note:** when this appendix was written, no external document had been modified yet.
+Detail for C2/C3/C4/C5 is in the
 [documentation change proposal](spark-documentation-change-proposal-2026-07-31.md). Corrections to
 **this** document are applied in place and recorded in
 [Appendix F](#appendix-f--architecture-corrections).
@@ -936,6 +943,7 @@ graph LR
 | E-9 | Desktop Review Board | §10 CX-3 | Record the resolution once ruled | MEDIUM | OAD-4 |
 | E-10 | Desktop Review Board | §10 CX-2 | Note that *"both cannot be true"* is **resolved in practice** by B1's single-engine topology as implemented in Phase 2 | LOW | — |
 | E-11 | GPU OS §20 · Stateless §9 · Desktop §29 | — | Whichever sequence-ownership ruling OAD-1 produces, annotate the other two | MEDIUM | OAD-1 |
+| E-12 | GPU OS | §20 P11 · privacy metrics | **S3-M11 gate conflict.** P11 names `disk_writes_outside_tmpfs_total == 0`. The runtime ships `privacy_writable_persistent_mounts` and refuses the former by name (cannot be honest without kernel tracing). Annotate P11: Spark's gate is `privacy_writable_persistent_mounts == 0`; do not reintroduce the refused counter | **HIGH** — gate name | S3-M11 |
 
 ---
 
@@ -979,8 +987,8 @@ Not ABI or source concerns, listed so the register is complete:
 
 | Item | Finding | Where recorded |
 |---|---|---|
-| **S3-M11 exit gate** | The design took `disk_writes_outside_tmpfs_total == 0` from GPU OS §20 P11. `hostguard/auditor.py` **rejects that metric by name**: *"a metric that cannot be honest is worse than one that is narrow."* It ships `privacy_writable_persistent_mounts` | [Progress §4.2](spark-phase3-progress.md) |
-| **S3-M11 scope** | `ZeroPersistenceAuditor` already exists from Phase 1/2. Traceability rows T-29/T-30/T-31 say *"runtime not"* — incorrect | [Progress §4.1](spark-phase3-progress.md) |
+| **S3-M11 exit gate** | The design took `disk_writes_outside_tmpfs_total == 0` from GPU OS §20 P11. `hostguard/auditor.py` **rejects that metric by name**. Gate restated to `privacy_writable_persistent_mounts == 0`. **Implemented** (sidecar + CI). Appendix E-12 records the GPU OS annotation | this §S3-M11; Progress §4.2 |
+| **S3-M11 scope** | `ZeroPersistenceAuditor` already existed from Phase 1/2. Remaining work was the observational sidecar + host visibility + CI. **Complete** | Progress §4.1 |
 | **S3-M6 shape** | The design called for a new `CostModel` protocol above `KVCostModel`. `KVCostModel` *is* already that protocol; what was missing was a way for a manifest to select one. Implemented as a registry, not a second interface | [Progress §2](spark-phase3-progress.md) |
 | **Warm-up ownership** | `ModelManager` hardcoded `ExecuteKind.GENERATE` for every model — protocol knowledge in a generic component, invisible while one kind existed | F-1 correction; ruled with it |
 

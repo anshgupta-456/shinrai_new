@@ -1,0 +1,21 @@
+{"id": "en-chat-1", "locale": "en", "ui_surface": "chat", "message": "Hello, how are you?", "expect_intent": "chat"}
+{"id": "en-rag-1", "locale": "en", "ui_surface": "chat", "message": "Cite the contract payment terms from our knowledge base", "expect_intent": "rag_qa", "expect_ground": true}
+{"id": "en-doc-1", "locale": "en", "ui_surface": "doc", "message": "What is the due date?", "attachments": [{"mime_type": "application/pdf", "size": 1000, "doc_id": "d1"}], "expect_intent": "doc_qa"}
+{"id": "en-ocr-1", "locale": "en", "ui_surface": "ocr", "message": "Extract text from this scan", "attachments": [{"mime_type": "image/png", "size": 2000}], "expect_intent": "ocr_workflow"}
+{"id": "en-ocr-pdf-1", "locale": "en", "ui_surface": "chat", "message": "Extract text from this scan", "attachments": [{"mime_type": "application/pdf", "size": 1024, "doc_id": "doc-1"}], "expect_intent": "ocr_workflow"}
+{"id": "en-search-1", "locale": "en", "ui_surface": "search", "message": "find RFQ emails from Acme", "expect_intent": "search"}
+{"id": "en-sum-1", "locale": "en", "ui_surface": "chat", "message": "Please summarize this thread", "expect_intent": "summarize"}
+{"id": "en-code-1", "locale": "en", "ui_surface": "chat", "message": "Fix this:\n```python\ndef x():\n  pass\n```", "expect_intent": "code_assist"}
+{"id": "en-tool-1", "locale": "en", "ui_surface": "email", "message": "Draft a reply", "expect_intent": "tool_turn"}
+{"id": "en-plan-1", "locale": "en", "ui_surface": "chat", "message": "Make a multi-step plan then act", "expect_intent": "agent_plan"}
+{"id": "en-web-1", "locale": "en", "ui_surface": "chat", "message": "What is the latest news on LME copper prices today?", "expect_web": true}
+{"id": "ja-chat-1", "locale": "ja", "ui_surface": "chat", "message": "こんにちは", "expect_intent": "chat"}
+{"id": "ja-rag-1", "locale": "ja", "ui_surface": "chat", "message": "契約書の支払期限を出典付きで教えて", "expect_intent": "rag_qa", "expect_ground": true}
+{"id": "ja-doc-1", "locale": "ja", "ui_surface": "doc", "message": "この資料の要点は？", "attachments": [{"mime_type": "application/pdf", "size": 800, "doc_id": "ja-d1"}], "expect_intent": "doc_qa"}
+{"id": "ja-ocr-1", "locale": "ja", "ui_surface": "chat", "message": "このスキャンを読み取ってテキスト化して", "attachments": [{"mime_type": "image/jpeg", "size": 1200}], "expect_intent": "ocr_workflow"}
+{"id": "ja-search-1", "locale": "ja", "ui_surface": "search", "message": "Acmeの見積メールを探して", "expect_intent": "search"}
+{"id": "ja-sum-1", "locale": "ja", "ui_surface": "chat", "message": "このスレッドを要約して", "expect_intent": "summarize"}
+{"id": "ja-tool-1", "locale": "ja", "ui_surface": "calendar", "message": "会議の予定を入れて", "expect_intent": "tool_turn"}
+{"id": "ja-web-1", "locale": "ja", "ui_surface": "chat", "message": "今日のニュースと株価を調べて", "expect_web": true}
+{"id": "en-multi-1", "locale": "en", "ui_surface": "chat", "message": "Compare these documents", "attachments": [{"mime_type": "application/pdf", "size": 1, "doc_id": "a"}, {"mime_type": "application/pdf", "size": 1, "doc_id": "b"}], "expect_intent": "multi_doc_reason"}
+{"id": "en-brain-1", "locale": "en", "ui_surface": "brain", "message": "What do we know about Acme?", "expect_intent": "rag_qa"}
