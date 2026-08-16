@@ -20,6 +20,7 @@
  * plausible is worse than no note at all.
  */
 import { llmComplete } from "./llm.ts";
+import { seamComplete, type SeamNs } from "./inferenceSeam.ts";
 import type { Locale } from "./prompts.ts";
 import type {
     MeetingEventRow,
@@ -159,6 +160,8 @@ export interface BuildNotesInput {
     events: MeetingEventRow[];
     sharedFiles: Array<{ file_id: string; name: string; at_time: number | null }>;
     locale?: Locale;
+    /** Namespace for the Spark plane; absent → the lane this always used. */
+    ns?: SeamNs;
 }
 
 /**
@@ -197,13 +200,23 @@ export async function buildMeetingNotes(input: BuildNotesInput): Promise<Meeting
         text,
     ].join("\n");
 
-    const answer = await llmComplete(
-        [
-            { role: "system", content: ja ? SYSTEM_JA : SYSTEM_EN },
-            { role: "user", content: user },
-        ],
-        { timeoutMs: NOTES_TIMEOUT_MS, json: true, maxTokens: 4096 },
-    );
+    const notesMsgs = [
+        { role: "system" as const, content: ja ? SYSTEM_JA : SYSTEM_EN },
+        { role: "user" as const, content: user },
+    ];
+    const notesOpts = { timeoutMs: NOTES_TIMEOUT_MS, json: true, maxTokens: 4096 } as const;
+
+    const viaSeam = input.ns
+        ? await seamComplete({
+              surface: "meeting.notes",
+              messages: notesMsgs,
+              opts: { json: true, maxTokens: notesOpts.maxTokens },
+              tenantId: input.ns.tenantId,
+              ...(input.ns.product ? { product: input.ns.product } : {}),
+              ...(input.ns.userId ? { userId: input.ns.userId } : {}),
+          })
+        : null;
+    const answer = viaSeam?.ok ? viaSeam.text : await llmComplete(notesMsgs, notesOpts);
 
     const parsed = parseNotes(answer);
 

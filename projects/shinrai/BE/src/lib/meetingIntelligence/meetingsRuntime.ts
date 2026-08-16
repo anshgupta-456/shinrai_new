@@ -173,6 +173,13 @@ export async function runtimeGenerateMinutes(opts: {
     locale: Locale;
     template?: string;
     notes?: string;
+    /**
+     * Namespace forwarded to the minutes generator, which is the module that owns
+     * the seam decision. Passing it here — rather than reaching for the seam from
+     * inside `meetingIntelligence/` — is what keeps the executor's "NEVER calls
+     * Spark/SIL directly" fence true.
+     */
+    ns?: { tenantId: string; product?: Product; userId?: string };
 }): Promise<string> {
     return generateMeetingMinutes(opts);
 }

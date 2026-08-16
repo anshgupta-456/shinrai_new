@@ -11,6 +11,7 @@
  * Moat commit still flows through meeting_minutes_writeback (agent mint → approve).
  */
 import { llmComplete } from "./llm.ts";
+import { seamComplete, type SeamNs } from "./inferenceSeam.ts";
 import { MEETING_MINUTES_SIG, buildMessages, type Locale } from "./prompts.ts";
 
 export interface TranscriptSegment {
@@ -100,6 +101,13 @@ export async function generateMeetingMinutes(opts: {
     locale: Locale;
     template?: string;
     notes?: string;
+    /**
+     * Namespace for the Spark plane. Optional: without it the seam declines and
+     * minutes generate on the lane they always have. Minutes are the most
+     * correctness-critical JA surface we have (keigo, decisions, action owners),
+     * so this is gated separately from email — see SHINRAI_INFERENCE_SEAM_MEETINGS.
+     */
+    ns?: SeamNs;
 }): Promise<string> {
     let transcript = formatTranscriptForMinutes(opts.segments);
     if (opts.notes?.trim()) {
@@ -122,14 +130,26 @@ export async function generateMeetingMinutes(opts: {
         opts.locale,
     );
 
+    const minutesOpts = {
+        fast: false,
+        maxTokens: 4096,
+        temperature: 0.2,
+        timeoutMs: GENIUS_TIMEOUT_MS,
+    } as const;
+
     let raw = "";
     try {
-        raw = await llmComplete(msgs, {
-            fast: false,
-            maxTokens: 4096,
-            temperature: 0.2,
-            timeoutMs: GENIUS_TIMEOUT_MS,
-        });
+        const viaSeam = opts.ns
+            ? await seamComplete({
+                  surface: "meeting.minutes",
+                  messages: msgs,
+                  opts: { maxTokens: minutesOpts.maxTokens, temperature: minutesOpts.temperature },
+                  tenantId: opts.ns.tenantId,
+                  ...(opts.ns.product ? { product: opts.ns.product } : {}),
+                  ...(opts.ns.userId ? { userId: opts.ns.userId } : {}),
+              })
+            : null;
+        raw = viaSeam?.ok ? viaSeam.text : await llmComplete(msgs, minutesOpts);
     } catch (err) {
         return fallbackMinutes({
             meetingTitle: opts.meetingTitle,

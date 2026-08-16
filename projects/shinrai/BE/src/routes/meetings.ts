@@ -471,6 +471,9 @@ export function meetingsRouter(): Router {
         try {
             notes = await buildMeetingNotes({
                 meetingTitle: title,
+                // Namespace comes from the verified session, never the body — the
+                // seam binds Spark identity to exactly this (tenant, product).
+                ns: { tenantId: tenant, product, userId: principalOf(res) },
                 segments,
                 participants: h.listMeetingParticipants(meetingId),
                 events: h.listMeetingEvents(meetingId),
@@ -681,6 +684,7 @@ export function meetingsRouter(): Router {
                     locale,
                     template: template || undefined,
                     notes: notes || undefined,
+                    ns: { tenantId: tenant, product, userId: principalOf(res) },
                 });
                 res.json({ minutes_md, meeting_id: meetingId });
             } catch (err) {
