@@ -51,7 +51,7 @@ GET /agent/spark/status → configured=true, reachable=true, live=true
 LAPTOP_CUTOVER_PROVE_OK
 ```
 
-JWT for prove matched BE `.env` (`live-ingest-prove-jwt-secret-32chars!!`).
+JWT for prove matched BE `.env` (`<redacted: rotate and supply via environment>`).
 Hermes runtime key wired via process env (`SHINRAI_AGENT_RUNTIME_*_CORPORATE`); not committed.
 
 ## 4. Explicitly NOT done (still correct)

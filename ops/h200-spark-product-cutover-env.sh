@@ -34,7 +34,7 @@ GENIUS_OPENAI="${SHINRAI_GENIUS_URL:-http://127.0.0.1:8910/v1}"
 # Laptop+tunnel → H200 bare OCR :9010. WS compose publish remains :9011.
 OCR_HOST="${SIL_PRODUCT_OCR_URL:-http://127.0.0.1:9010/v1/parse}"
 ASR_HOST="${SHINRAI_ASR_URL:-http://127.0.0.1:8211}"
-CUTOVER_TOKEN="${SHINRAI_SPARK_TOKEN:-shinrai-h200-cutover-lab}"
+CUTOVER_TOKEN="${SHINRAI_SPARK_TOKEN:?set SHINRAI_SPARK_TOKEN in the environment}"
 OUT_FILE="${SHINRAI_SPARK_CUTOVER_ENV_FILE:-$HOME/.shinrai/spark-cutover.env}"
 APPLY=0
 SCRUB_FILE=""

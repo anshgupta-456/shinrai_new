@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Lab-only Factory VLM prove script (H200). Not a product gate.
 set -euo pipefail
-TOKEN="${SHINRAI_SPARK_TOKEN:-shinrai-h200-cutover-lab}"
+TOKEN="${SHINRAI_SPARK_TOKEN:?set SHINRAI_SPARK_TOKEN in the environment}"
 AH="Authorization: Bearer ${TOKEN}"
 
 pkill -f 'fv1.json' 2>/dev/null || true

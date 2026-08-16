@@ -5,7 +5,7 @@ import time
 import urllib.request
 
 SPARK = "http://127.0.0.1:8900"
-TOK = "shinrai-h200-cutover-lab"
+TOK = "<redacted: rotate and supply via environment>"
 
 
 def status():

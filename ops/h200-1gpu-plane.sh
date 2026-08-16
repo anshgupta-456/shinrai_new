@@ -26,7 +26,7 @@ SUPERVISOR_LOG="$LOG_DIR/h200-1gpu-plane.log"
 SPARK_LOG="$LOG_DIR/spark-1gpu.log"
 OCR_LOG="$LOG_DIR/unlimited-ocr-1gpu.log"
 TOKEN_FILE="${H200_SPARK_TOKEN_FILE:-$HOME/.shinrai/spark-dev-tokens.txt}"
-CUTOVER_TOKEN="${SHINRAI_SPARK_TOKEN:-shinrai-h200-cutover-lab}"
+CUTOVER_TOKEN="${SHINRAI_SPARK_TOKEN:?set SHINRAI_SPARK_TOKEN in the environment}"
 CUTOVER_TENANT="${H200_SPARK_CUTOVER_TENANT:-dev-tenant}"
 
 MODE=up

@@ -22,7 +22,7 @@ cd "$ROOT"
 BASE="deploy/product/docker-compose.yml"
 OVR="deploy/product/docker-compose.spark-cutover.yml"
 ENV_FILE="${SHINRAI_SPARK_CUTOVER_ENV_FILE:-$HOME/.shinrai/spark-cutover.env}"
-TOKEN="${SHINRAI_SPARK_TOKEN:-shinrai-h200-cutover-lab}"
+TOKEN="${SHINRAI_SPARK_TOKEN:?set SHINRAI_SPARK_TOKEN in the environment}"
 
 MODE=print
 for arg in "$@"; do

@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # KV / inflight / cancel probe for factory-vlm (lab).
 set -uo pipefail
-TOKEN=shinrai-h200-cutover-lab
+TOKEN="${SHINRAI_SPARK_TOKEN:?set SHINRAI_SPARK_TOKEN in the environment}"
 OUT=/tmp/factory-vlm-kv-cancel
 mkdir -p "$OUT"
 
 python3 - <<'PY'
 import json, time, urllib.request, threading, http.client
-TOKEN='shinrai-h200-cutover-lab'
+TOKEN="${SHINRAI_SPARK_TOKEN:?set SHINRAI_SPARK_TOKEN in the environment}"
 OUT='/tmp/factory-vlm-kv-cancel'
 DIGEST='sha256:9f4a5a32daf1f3d17f162e24c95018dd17d8c859616cf685e23dfab373c89210'
 

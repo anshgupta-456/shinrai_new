@@ -39,7 +39,7 @@ INTENSITY = os.environ.get("WORKLOAD_INTENSITY", "HEAVY").upper()  # LIGHT|MEDIU
 CORE = os.environ.get("CORE_URL", "http://127.0.0.1:3001").rstrip("/")
 FACTORY = os.environ.get("FACTORY_URL", "http://127.0.0.1:8420").rstrip("/")
 SPARK = os.environ.get("SPARK_URL", "http://127.0.0.1:8900").rstrip("/")
-SPARK_TOKEN = os.environ.get("SHINRAI_SPARK_TOKEN", "shinrai-h200-cutover-lab")
+SPARK_TOKEN = os.environ.get("SHINRAI_SPARK_TOKEN", "<redacted: rotate and supply via environment>")
 JWT_SECRET = os.environ.get("SUPABASE_JWT_SECRET", "")
 
 REPO = Path(os.environ.get("REPO_ROOT", Path(__file__).resolve().parents[1]))

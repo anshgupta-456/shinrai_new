@@ -23,8 +23,18 @@ const BE_ROOT = fileURLToPath(new URL("../projects/shinrai/BE/", import.meta.url
 const require = createRequire(join(BE_ROOT, "package.json"));
 const jwt = require("jsonwebtoken");
 
+/** Read a required secret from the environment. Fail-closed: these scripts used to
+ *  carry a literal fallback, which is how a live JWT signing secret reached the repo.
+ *  A missing value is now a startup error, never a silent default. */
+function requiredEnv(name: string): string {
+  const v = (process.env[name] ?? "").trim();
+  if (!v) throw new Error(`${name} is required (set it in the environment; no default exists)`);
+  return v;
+}
+
+
 const SPARK = (process.env.SHINRAI_SPARK_URL || "http://127.0.0.1:8900").replace(/\/+$/, "");
-const TOKEN = (process.env.SHINRAI_SPARK_TOKEN || "shinrai-h200-cutover-lab").trim();
+const TOKEN = (requiredEnv("SHINRAI_SPARK_TOKEN")).trim();
 const JWT_SECRET = "change-me-jwt-secret-min-32-chars-long!!";
 const MOAT = "change-me-moat-secret-32bytes-minimum!!";
 const PORT = Number(process.env.SHINRAI_AUTHED_PROVE_PORT || 3011);

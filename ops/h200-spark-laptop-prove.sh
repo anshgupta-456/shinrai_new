@@ -11,7 +11,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 SPARK="${SHINRAI_SPARK_URL:-http://127.0.0.1:8900}"
 OCR="${SIL_PRODUCT_OCR_URL:-http://127.0.0.1:9010/v1/parse}"
 ASR="${SHINRAI_ASR_URL:-http://127.0.0.1:8211}"
-TOKEN="${SHINRAI_SPARK_TOKEN:-shinrai-h200-cutover-lab}"
+TOKEN="${SHINRAI_SPARK_TOKEN:?set SHINRAI_SPARK_TOKEN in the environment}"
 export SHINRAI_SPARK_TOKEN="$TOKEN"
 AUTH_HDR=(-H "Authorization: Bearer ${TOKEN}")
 

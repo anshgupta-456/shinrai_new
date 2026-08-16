@@ -18,8 +18,18 @@ const jwt = require("jsonwebtoken");
 
 const CORE = (process.env.SHINRAI_CORE_URL || "http://127.0.0.1:3001").replace(/\/+$/, "");
 const BRAIN = (process.env.SHINRAI_BRAIN_URL || "http://127.0.0.1:8210").replace(/\/+$/, "");
-const JWT_SECRET = process.env.SUPABASE_JWT_SECRET || "live-ingest-prove-jwt-secret-32chars!!";
-const TOKEN = process.env.SHINRAI_SPARK_TOKEN || "shinrai-h200-cutover-lab";
+const JWT_SECRET = requiredEnv("SUPABASE_JWT_SECRET");
+const TOKEN = requiredEnv("SHINRAI_SPARK_TOKEN");
+
+/** Read a required secret from the environment. Fail-closed: these scripts used to
+ *  carry a literal fallback, which is how a live JWT signing secret reached the repo.
+ *  A missing value is now a startup error, never a silent default. */
+function requiredEnv(name: string): string {
+  const v = (process.env[name] ?? "").trim();
+  if (!v) throw new Error(`${name} is required (set it in the environment; no default exists)`);
+  return v;
+}
+
 const PHRASE = `live-ingest-e2e-${Date.now()}-ζ`;
 
 async function main(): Promise<void> {

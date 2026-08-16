@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Vision + warm + unknown-alias + KV/inflight probes for Factory VLM.
 set -uo pipefail
-TOKEN=shinrai-h200-cutover-lab
+TOKEN="${SHINRAI_SPARK_TOKEN:?set SHINRAI_SPARK_TOKEN in the environment}"
 AH=( -H "Authorization: Bearer $TOKEN" )
 OUT=/tmp/factory-vlm-vision-proof
 mkdir -p "$OUT"
@@ -22,7 +22,7 @@ echo "qwen_port=$QPORT"
 
 python3 - <<PY
 import base64, json, time, urllib.request, pathlib, os
-TOKEN='shinrai-h200-cutover-lab'
+TOKEN="${SHINRAI_SPARK_TOKEN:?set SHINRAI_SPARK_TOKEN in the environment}"
 OUT=pathlib.Path('$OUT')
 QPORT='$QPORT'
 SIMPLE=pathlib.Path('$SIMPLE')

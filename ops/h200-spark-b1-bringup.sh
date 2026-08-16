@@ -88,7 +88,7 @@ export SIL_SPARK_BASE_URL="$GATEWAY"
 # NOTE: do not use SPARK_* for this flag — Spark rejects unknown SPARK_ config keys.
 H200_SPARK_TOKEN_IDENTITY="${H200_SPARK_TOKEN_IDENTITY:-1}"
 TOKEN_FILE="${H200_SPARK_TOKEN_FILE:-$HOME/.shinrai/spark-dev-tokens.txt}"
-CUTOVER_TOKEN="${SHINRAI_SPARK_TOKEN:-shinrai-h200-cutover-lab}"
+CUTOVER_TOKEN="${SHINRAI_SPARK_TOKEN:?set SHINRAI_SPARK_TOKEN in the environment}"
 CUTOVER_TENANT="${H200_SPARK_CUTOVER_TENANT:-dev-tenant}"
 if [[ "$H200_SPARK_TOKEN_IDENTITY" == "1" ]]; then
   mkdir -p "$(dirname "$TOKEN_FILE")"
