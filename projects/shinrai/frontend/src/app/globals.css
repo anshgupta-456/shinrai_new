@@ -9235,6 +9235,15 @@ button {
     color: #334155;
   }
 
+  /* Terminal-but-empty: the pipeline finished and indexed nothing. Amber, not
+     the red of failed (nothing errored) and not the grey of queued (no work is
+     pending) — the file simply is not searchable. */
+  .kb-badge-unindexed {
+    border-color: #fde68a;
+    background: #fffbeb;
+    color: #92400e;
+  }
+
   .kb-hero-compact {
     min-height: auto;
   }

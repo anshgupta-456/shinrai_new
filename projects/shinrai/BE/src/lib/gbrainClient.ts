@@ -94,12 +94,12 @@ export interface IndexArgs {
 }
 
 /** Default per-endpoint timeouts (preserved per original call site). */
-const SEARCH_TIMEOUT_MS = 5000;
+const SEARCH_TIMEOUT_MS = Number(process.env.SHINRAI_BRAIN_SEARCH_TIMEOUT_MS) || 5000;
 const MEMORY_TIMEOUT_MS = 5000;
 const DOCUMENT_TEXT_TIMEOUT_MS = 15_000;
 const DELETE_TIMEOUT_MS = 15_000;
 const INDEX_TIMEOUT_MS = 120_000;
-const LIST_MEMORY_TIMEOUT_MS = 8000;
+const LIST_MEMORY_TIMEOUT_MS = Number(process.env.SHINRAI_BRAIN_SEARCH_TIMEOUT_MS) || 8000;
 /** Default retrieval breadth (search top_k, recall k). */
 export const TOP_K = 8;
 const DEFAULT_TOP_K = TOP_K;

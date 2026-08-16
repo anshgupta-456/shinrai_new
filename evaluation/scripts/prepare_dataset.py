@@ -39,7 +39,11 @@ from typing import Any, Iterable
 from utils import Config, Question, load_config, setup_logging
 
 _SAFE = re.compile(r"[^A-Za-z0-9._-]+")
-_DOC_EXTS = {".pdf", ".docx", ".pptx", ".xlsx", ".md", ".txt", ".csv", ".html", ".doc", ".ppt", ".xls"}
+_DOC_EXTS = {
+    ".pdf", ".docx", ".pptx", ".xlsx", ".md", ".txt", ".csv", ".html", ".doc", ".ppt", ".xls",
+    # handwritten / scanned image uploads (LiteParse + OCR lane)
+    ".png", ".jpg", ".jpeg", ".webp", ".tif", ".tiff",
+}
 _SEED = 1899  # reproducible distractor sampling
 
 

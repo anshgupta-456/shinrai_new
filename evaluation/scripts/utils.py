@@ -248,23 +248,28 @@ class ShinraiClient:
 
     # ── auth ────────────────────────────────────────────────────────────────
     def login(self) -> None:
-        """Email+password login (falls back to legacy dev-tenant login when a
-        dev_tenant_id is configured and the server allows it)."""
+        """Email+password login when credentials are present.
+
+        Legacy tenant-only login (``dev_tenant_id`` / ``SHINRAI_EVAL_DEV_TENANT``)
+        is used only when email+password are absent — Core production login
+        requires email+password and rejects tenant-only bodies with 400.
+        """
         dev_tenant = str(self.cfg.get("shinrai.auth.dev_tenant_id", "") or "").strip()
         email = str(self.cfg.get("shinrai.auth.email", "") or "").strip()
         password = str(self.cfg.get("shinrai.auth.password", "") or "")
 
         @self._retryer()
         def _do() -> dict[str, Any]:
-            if not dev_tenant and (not email or not password):
-                raise ConfigError(
-                    "set shinrai.auth.email + $SHINRAI_EVAL_PASSWORD (or a dev_tenant_id)"
-                )
-            if dev_tenant:
-                # Legacy dev login: tenant-only (server needs SHINRAI_ALLOW_DEV_LOGIN=1).
+            if email and password:
+                body = {"email": email, "password": password, "product": self.product}
+            elif dev_tenant:
+                # Legacy: server needs SHINRAI_ALLOW_DEV_LOGIN=1.
                 body = {"tenant_id": dev_tenant, "product": self.product}
             else:
-                body = {"email": email, "password": password, "product": self.product}
+                raise ConfigError(
+                    "set shinrai.auth.email + password (or a dev_tenant_id with "
+                    "SHINRAI_ALLOW_DEV_LOGIN=1)"
+                )
             r = self.session.post(
                 f"{self.api_base}/auth/login", json=body, timeout=self.timeout_login
             )
@@ -616,11 +621,16 @@ class ShinraiClient:
         base = str(self.cfg.get("evaluation.question_generation.openai_base",
                                 "http://127.0.0.1:8003/v1")).rstrip("/")
         model = str(self.cfg.get("evaluation.question_generation.openai_model", "shinrai-genius"))
+        api_key = str(self.cfg.get("evaluation.question_generation.openai_api_key", "") or "").strip()
 
         @self._retryer()
         def _do() -> requests.Response:
+            headers = {"Content-Type": "application/json"}
+            if api_key:
+                headers["Authorization"] = f"Bearer {api_key}"
             r = self.session.post(
                 f"{base}/chat/completions",
+                headers=headers,
                 json={
                     "model": model,
                     "messages": [

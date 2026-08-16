@@ -29,7 +29,10 @@ from tqdm import tqdm
 
 from utils import Config, IngestResult, ShinraiClient, load_config, setup_logging
 
-_DOC_EXTS = {".pdf", ".docx", ".pptx", ".xlsx", ".md", ".txt", ".csv", ".html", ".doc", ".ppt", ".xls"}
+_DOC_EXTS = {
+    ".pdf", ".docx", ".pptx", ".xlsx", ".md", ".txt", ".csv", ".html", ".doc", ".ppt", ".xls",
+    ".png", ".jpg", ".jpeg", ".webp", ".tif", ".tiff",
+}
 _MANIFEST_COLS = [
     "dataset", "dataset_doc_id", "file_id", "chunks_indexed", "status", "error",
     # OCR observability (improvement pass) — read by check_ocr.py.

@@ -1,0 +1,4 @@
+Handwritten RAG eval corpus (CC BY 4.0 / dataset cards):
+- HumynLabs/Handwritten-Computer-Science-Notes-Dataset (PDF notes)
+- ai-forever/school_notebooks_EN (handwritten notebook page images; some wrapped as PDF)
+GNHK was preferred but the public download host no longer serves the archive.

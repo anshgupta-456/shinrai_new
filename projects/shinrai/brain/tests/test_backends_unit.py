@@ -795,7 +795,42 @@ class TestEmbedSparkBackend:
         # Spark routes by alias — never send the HF id (BAAI/bge-m3) on this path.
         assert cap[0].post_calls[0][1]["model"] == "embed"
         assert cap[0].post_calls[1][1]["model"] == "embed"
+        # Retrieval must use bulk (not interactive) so chat queue_full cannot force BM25-only.
+        assert cap[0].post_calls[0][1]["workload_class"] == "bulk"
+        assert cap[0].post_calls[1][1]["workload_class"] == "bulk"
         np.testing.assert_allclose(np.linalg.norm(mat, axis=1), [1.0, 1.0], rtol=1e-6)
+
+    def test_spark_retrieval_workload_class_override(self, monkeypatch):
+        monkeypatch.setenv(backends.EMBED_BACKEND_ENV, "spark")
+        monkeypatch.setenv("SHINRAI_SPARK_RETRIEVAL_WORKLOAD_CLASS", "maintenance")
+        cap = []
+        install_client(
+            monkeypatch,
+            responses=[FakeResponse(json_data={"embeddings": [[1.0, 0.0]]})],
+            capture=cap,
+        )
+        EmbedClient("http://spark:8080", backend="spark").embed(["x"])
+        assert cap[0].post_calls[0][1]["workload_class"] == "maintenance"
+
+    def test_spark_embed_retries_transient_then_ok(self, monkeypatch):
+        monkeypatch.setenv(backends.EMBED_BACKEND_ENV, "spark")
+        monkeypatch.setenv("SHINRAI_SPARK_RETRIEVAL_ATTEMPTS", "3")
+        monkeypatch.setattr(backends.time, "sleep", lambda _s: None)
+        req = httpx.Request("POST", "http://spark:8900/v1/embed")
+        resp = httpx.Response(503, request=req, text='{"detail":"queue_full"}')
+        err = httpx.HTTPStatusError("503", request=req, response=resp)
+        cap = []
+        install_client(
+            monkeypatch,
+            responses=[
+                FakeResponse(status_error=err),
+                FakeResponse(json_data={"embeddings": [[1.0, 0.0]]}),
+            ],
+            capture=cap,
+        )
+        mat = EmbedClient("http://spark:8900", backend="spark").embed(["retry"])
+        assert mat.shape == (1, 2)
+        assert len(cap[0].post_calls) == 2
 
     def test_spark_sends_bearer_from_spark_token(self, monkeypatch):
         monkeypatch.setenv(backends.EMBED_BACKEND_ENV, "spark")
@@ -865,6 +900,27 @@ class TestRerankSparkBackend:
         assert body["passages"] == ["a", "b"]
         assert "documents" not in body
         assert "top_n" not in body  # Spark RerankRequest extra=forbid
+        assert body["workload_class"] == "bulk"
+
+    def test_spark_rerank_retries_transient_then_ok(self, monkeypatch):
+        monkeypatch.setenv(backends.RERANK_BACKEND_ENV, "spark")
+        monkeypatch.setenv("SHINRAI_SPARK_RETRIEVAL_ATTEMPTS", "3")
+        monkeypatch.setattr(backends.time, "sleep", lambda _s: None)
+        req = httpx.Request("POST", "http://spark:8900/v1/rerank")
+        resp = httpx.Response(503, request=req, text="queue_full")
+        err = httpx.HTTPStatusError("503", request=req, response=resp)
+        cap = []
+        install_client(
+            monkeypatch,
+            responses=[
+                FakeResponse(status_error=err),
+                FakeResponse(json_data={"results": [{"index": 0, "score": 0.8}]}),
+            ],
+            capture=cap,
+        )
+        out = RerankClient("http://spark:8900", backend="spark").rerank("q", ["a"], 1)
+        assert out == [(0, 0.8)]
+        assert len(cap[0].post_calls) == 2
 
     def test_spark_sends_bearer_from_spark_token(self, monkeypatch):
         monkeypatch.setenv(backends.RERANK_BACKEND_ENV, "spark")

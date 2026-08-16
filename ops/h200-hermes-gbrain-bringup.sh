@@ -176,6 +176,8 @@ start_gbrain() {
   export SHINRAI_EMBED_TOKEN="$TOKEN"
   export SHINRAI_SPARK_EMBED_MODEL="${SHINRAI_SPARK_EMBED_MODEL:-embed}"
   export SHINRAI_SPARK_RERANK_MODEL="${SHINRAI_SPARK_RERANK_MODEL:-rerank}"
+  # Keep retrieval off the interactive chat queue (queue_full → BM25-only degrade).
+  export SHINRAI_SPARK_RETRIEVAL_WORKLOAD_CLASS="${SHINRAI_SPARK_RETRIEVAL_WORKLOAD_CLASS:-bulk}"
 
   nohup "$GBRAIN_PY" -m uvicorn shinrai_gbrain.server:app \
     --host 127.0.0.1 --port "$GBRAIN_PORT" \

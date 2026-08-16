@@ -63,9 +63,29 @@ type CatId = "all" | "pdf" | "docx" | "txt" | "md" | "csv" | "image" | "ppt" | "
 import { HeroJapanBackdrop } from "@/components/shell/ShellPageBackdrop";
 type SortId = "newest" | "oldest" | "az" | "za" | "largest" | "smallest";
 
-type StatusFilter = "all" | "indexed" | "processing" | "failed" | "queued";
+type StatusFilter = "all" | "indexed" | "processing" | "failed" | "queued" | "unindexed";
 type DateFilter = "all" | "today" | "week" | "month";
-type BadgeKind = "indexed" | "processing" | "parsing" | "chunking" | "embedding" | "failed" | "queued";
+type BadgeKind =
+    | "indexed"
+    | "processing"
+    | "parsing"
+    | "chunking"
+    | "embedding"
+    | "transcribing"
+    | "failed"
+    | "queued"
+    | "unindexed";
+
+// Badges that mean "work is still coming". The Processing filter matches these;
+// `unindexed` is deliberately NOT one — its work is over.
+const IN_FLIGHT_BADGES = new Set<BadgeKind>([
+    "processing",
+    "parsing",
+    "chunking",
+    "embedding",
+    "transcribing",
+    "queued",
+]);
 
 const CATS: Array<{ id: CatId; en: string; ja: string; test: (ext: string, row: FileRow) => boolean }> = [
     { id: "all", en: "All types", ja: "すべて", test: () => true },
@@ -117,11 +137,29 @@ function ago(iso?: string, ja = false): string {
     if (days < 30) return ja ? `${days}日前` : `${days}d ago`;
     return new Date(iso).toLocaleDateString(ja ? "ja-JP" : "en-US", { month: "short", day: "numeric" });
 }
+// The sidecar has answered for this row: only a completed parse writes these.
+// The sync ingest lane records no `status` at all (routes/ingest.ts writes just
+// chunks_indexed/blob_ext/page_count/ocr_used/source_kind), so its finished rows
+// are identifiable only by that evidence — without this, a sync upload that
+// indexed nothing is indistinguishable from one whose job never ran.
+function hasParseEvidence(row: FileRow): boolean {
+    const m = metaOf(row);
+    return m.source_kind !== undefined || m.page_count !== undefined || m.ocr_used !== undefined;
+}
+// BE-written file statuses (routes/ingest.ts): processing · transcribing · done
+// · failed, plus null — either a metadata-only row no job picks up, or the sync
+// lane, which never writes one.
 function badgeOf(row: FileRow): BadgeKind {
     const s = statusOf(row);
     if (s === "failed") return "failed";
     if (s === "processing") return "processing";
+    if (s === "transcribing") return "transcribing";
     if ((chunksOf(row) ?? 0) > 0) return "indexed";
+    // Terminal with nothing indexed — parse succeeded but no chunk reached the
+    // brain (embed/GBrain down, or a document with no extractable text). This
+    // used to fall through to "queued", so a finished job showed a clock and
+    // the operator waited on work that was already over.
+    if (s === "done" || hasParseEvidence(row)) return "unindexed";
     return "queued";
 }
 function folderLabel(row: FileRow): string {
@@ -196,6 +234,11 @@ function StatusBadge({ row, ja }: { row: FileRow; ja: boolean }) {
             label: ja ? "埋め込み" : "Embedding",
             cls: "kb-badge-processing",
         },
+        transcribing: {
+            icon: <Loader2 className="h-3 w-3 animate-spin" aria-hidden />,
+            label: ja ? "文字起こし中" : "Transcribing",
+            cls: "kb-badge-processing",
+        },
         failed: {
             icon: <AlertCircle className="h-3 w-3" aria-hidden />,
             label: ja ? "失敗" : "Failed",
@@ -206,10 +249,25 @@ function StatusBadge({ row, ja }: { row: FileRow; ja: boolean }) {
             label: ja ? "待機中" : "Queued",
             cls: "kb-badge-queued",
         },
+        unindexed: {
+            icon: <AlertCircle className="h-3 w-3" aria-hidden />,
+            label: ja ? "未索引" : "Not indexed",
+            cls: "kb-badge-unindexed",
+        },
     };
     const b = map[kind];
+    // The empty terminal state is the one an operator cannot act on from the
+    // label alone, so it earns a tooltip that names the likely cause.
+    const title =
+        kind === "indexed" && chunks
+            ? `${chunks} chunks`
+            : kind === "unindexed"
+              ? ja
+                  ? "処理は完了しましたが、索引された内容がありません（検索対象外）"
+                  : "Processing finished but nothing was indexed — this file is not searchable"
+              : b.label;
     return (
-        <span className={`kb-status-badge ${b.cls}`} title={kind === "indexed" && chunks ? `${chunks} chunks` : b.label}>
+        <span className={`kb-status-badge ${b.cls}`} title={title}>
             {b.icon}
             {b.label}
         </span>
@@ -331,7 +389,7 @@ export function CorporateFilesKB({
             if (statusFilter !== "all") {
                 const badge = badgeOf(f);
                 if (statusFilter === "processing") {
-                    if (statusOf(f) !== "processing" && badge !== "queued") return false;
+                    if (!IN_FLIGHT_BADGES.has(badge)) return false;
                 } else if (badge !== statusFilter) {
                     return false;
                 }
@@ -873,6 +931,7 @@ export function CorporateFilesKB({
                             ["indexed", t("Indexed", "索引済み")],
                             ["processing", t("Processing", "処理中")],
                             ["failed", t("Failed", "失敗")],
+                            ["unindexed", t("Not indexed", "未索引")],
                             ["queued", t("Queued", "待機中")],
                         ]}
                     />
