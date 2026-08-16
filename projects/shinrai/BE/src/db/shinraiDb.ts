@@ -46,6 +46,14 @@ import type {
     EmailAiCacheUpsert,
     FileInsert,
     FileRow,
+    TranscriptSegmentInsert,
+    TranscriptSegmentRow,
+    MeetingParticipantInsert,
+    MeetingParticipantRow,
+    MeetingEventInsert,
+    MeetingEventRow,
+    MeetingSharedFileInsert,
+    MeetingSharedFileRow,
     GithubAccountRow,
     GithubAccountUpsert,
     GoogleAccountRow,
@@ -419,6 +427,92 @@ function ensureSchema(db: Database.Database): void {
         );
         CREATE INDEX IF NOT EXISTS runs_by_chat
             ON runs (tenant_id, product, chat_id, started_at DESC);
+        -- Meeting transcript: the CANONICAL meeting record (spec §23/§39). Only
+        -- FINAL caption segments land here; partials are ephemeral UI state and are
+        -- never persisted. Rows are the source of truth that meeting notes and the
+        -- context index are derived FROM — if the index is rebuilt, this survives.
+        CREATE TABLE IF NOT EXISTS meeting_transcript_segments (
+            tenant_id      TEXT NOT NULL,
+            product        TEXT NOT NULL,
+            meeting_id     TEXT NOT NULL,
+            segment_id     TEXT NOT NULL,
+            -- Diarization label ("S1"). NULL means genuinely unknown; the UI shows
+            -- "Speaker" rather than inventing an identity (§41 no fabrication).
+            speaker_id     TEXT,
+            -- Resolved SHINRAI participant, ONLY when the mapping is reliable (§20).
+            participant_id TEXT,
+            text           TEXT NOT NULL,
+            -- Seconds from meeting start, so a segment aligns to a recording.
+            start_time     REAL NOT NULL,
+            end_time       REAL NOT NULL,
+            confidence     REAL,
+            status         TEXT NOT NULL DEFAULT 'final'
+                               CHECK (status IN ('final')),
+            engine         TEXT NOT NULL DEFAULT '',
+            created_at     TEXT NOT NULL,
+            PRIMARY KEY (tenant_id, product, meeting_id, segment_id)
+        );
+        -- Reading a transcript is always "one meeting, in time order".
+        CREATE INDEX IF NOT EXISTS meeting_transcript_by_time
+            ON meeting_transcript_segments (tenant_id, product, meeting_id, start_time);
+
+        -- Meeting PRESENCE (spec §21/§26/§50). Attendance is recorded from observable
+        -- session lifecycle, never inferred from someone being mentioned in the
+        -- transcript. user_id is the SHINRAI identity when known; NULL means an
+        -- audio session we could not attribute, and it stays unknown.
+        CREATE TABLE IF NOT EXISTS meeting_participants (
+            tenant_id      TEXT NOT NULL,
+            product        TEXT NOT NULL,
+            meeting_id     TEXT NOT NULL,
+            participant_id TEXT NOT NULL,
+            user_id        TEXT,
+            display_name   TEXT NOT NULL DEFAULT '',
+            joined_at      TEXT NOT NULL,
+            left_at        TEXT,
+            PRIMARY KEY (tenant_id, product, meeting_id, participant_id)
+        );
+        CREATE INDEX IF NOT EXISTS meeting_participants_by_meeting
+            ON meeting_participants (tenant_id, product, meeting_id, joined_at);
+
+        -- Meeting EVENTS (§22). Only events we can actually observe are recorded —
+        -- nothing is fabricated. A caption session opening/closing IS a real
+        -- join/leave signal; a file share is an explicit user action.
+        CREATE TABLE IF NOT EXISTS meeting_events (
+            tenant_id      TEXT NOT NULL,
+            product        TEXT NOT NULL,
+            meeting_id     TEXT NOT NULL,
+            event_id       TEXT NOT NULL,
+            kind           TEXT NOT NULL
+                               CHECK (kind IN ('meeting_started','meeting_ended',
+                                               'participant_joined','participant_left',
+                                               'file_shared','link_shared')),
+            at             TEXT NOT NULL,
+            participant_id TEXT,
+            -- Small JSON payload (file_id, url, …). '' when the kind carries none.
+            payload        TEXT NOT NULL DEFAULT '',
+            PRIMARY KEY (tenant_id, product, meeting_id, event_id)
+        );
+        CREATE INDEX IF NOT EXISTS meeting_events_by_time
+            ON meeting_events (tenant_id, product, meeting_id, at);
+
+        -- Meeting ↔ FILE relationship (§32/§34/§36). The file itself stays in the
+        -- existing files document system - this table holds ONLY the relationship,
+        -- so a shared file is never duplicated and "what did we discuss when
+        -- architecture.pdf was shared" can be answered from shared_at.
+        CREATE TABLE IF NOT EXISTS meeting_shared_files (
+            tenant_id      TEXT NOT NULL,
+            product        TEXT NOT NULL,
+            meeting_id     TEXT NOT NULL,
+            file_id        TEXT NOT NULL,
+            participant_id TEXT,
+            shared_at      TEXT NOT NULL,
+            -- Seconds from meeting start: lets notes tie a file to the conversation.
+            at_time        REAL,
+            PRIMARY KEY (tenant_id, product, meeting_id, file_id)
+        );
+        CREATE INDEX IF NOT EXISTS meeting_shared_files_by_meeting
+            ON meeting_shared_files (tenant_id, product, meeting_id, shared_at);
+
         CREATE TABLE IF NOT EXISTS run_events (
             tenant_id   TEXT NOT NULL,
             product     TEXT NOT NULL,
@@ -651,6 +745,207 @@ class Handle implements ShinraiHandle {
                  ORDER BY seq ASC`,
             )
             .all(...this.ns, chatId) as TurnRow[];
+    }
+
+    // ── meeting presence, events, shared files ───────────────────────────────
+    /** Record or update presence. Idempotent per participant: re-joining updates
+     *  `left_at` back to NULL rather than creating a second attendance row. */
+    upsertMeetingParticipant(input: MeetingParticipantInsert): MeetingParticipantRow {
+        this.db
+            .prepare(
+                `INSERT INTO meeting_participants
+                     (tenant_id, product, meeting_id, participant_id, user_id, display_name, joined_at, left_at)
+                 VALUES (@tenant_id, @product, @meeting_id, @participant_id, @user_id, @display_name, @joined_at, @left_at)
+                 ON CONFLICT (tenant_id, product, meeting_id, participant_id) DO UPDATE SET
+                     left_at = excluded.left_at,
+                     user_id = COALESCE(excluded.user_id, meeting_participants.user_id),
+                     display_name = CASE WHEN excluded.display_name <> ''
+                                         THEN excluded.display_name
+                                         ELSE meeting_participants.display_name END`,
+            )
+            .run({
+                tenant_id: this.tenantId,
+                product: this.product,
+                meeting_id: input.meeting_id,
+                participant_id: input.participant_id,
+                user_id: input.user_id ?? null,
+                display_name: input.display_name ?? "",
+                joined_at: input.joined_at ?? new Date().toISOString(),
+                left_at: input.left_at ?? null,
+            });
+        const row = this.db
+            .prepare(
+                `SELECT * FROM meeting_participants
+                 WHERE tenant_id = ? AND product = ? AND meeting_id = ? AND participant_id = ?`,
+            )
+            .get(...this.ns, input.meeting_id, input.participant_id) as MeetingParticipantRow;
+        return row;
+    }
+
+    listMeetingParticipants(meetingId: string): MeetingParticipantRow[] {
+        return this.db
+            .prepare(
+                `SELECT * FROM meeting_participants
+                 WHERE tenant_id = ? AND product = ? AND meeting_id = ?
+                 ORDER BY joined_at ASC`,
+            )
+            .all(...this.ns, meetingId) as MeetingParticipantRow[];
+    }
+
+    recordMeetingEvent(input: MeetingEventInsert): MeetingEventRow {
+        this.db
+            .prepare(
+                `INSERT OR REPLACE INTO meeting_events
+                     (tenant_id, product, meeting_id, event_id, kind, at, participant_id, payload)
+                 VALUES (@tenant_id, @product, @meeting_id, @event_id, @kind, @at, @participant_id, @payload)`,
+            )
+            .run({
+                tenant_id: this.tenantId,
+                product: this.product,
+                meeting_id: input.meeting_id,
+                event_id: input.event_id,
+                kind: input.kind,
+                at: input.at ?? new Date().toISOString(),
+                participant_id: input.participant_id ?? null,
+                payload: input.payload ?? "",
+            });
+        return this.db
+            .prepare(
+                `SELECT * FROM meeting_events
+                 WHERE tenant_id = ? AND product = ? AND meeting_id = ? AND event_id = ?`,
+            )
+            .get(...this.ns, input.meeting_id, input.event_id) as MeetingEventRow;
+    }
+
+    listMeetingEvents(meetingId: string): MeetingEventRow[] {
+        return this.db
+            .prepare(
+                `SELECT * FROM meeting_events
+                 WHERE tenant_id = ? AND product = ? AND meeting_id = ?
+                 ORDER BY at ASC`,
+            )
+            .all(...this.ns, meetingId) as MeetingEventRow[];
+    }
+
+    /** Link an EXISTING file to a meeting. The file is never copied (§33). */
+    linkMeetingFile(input: MeetingSharedFileInsert): MeetingSharedFileRow {
+        this.db
+            .prepare(
+                `INSERT OR REPLACE INTO meeting_shared_files
+                     (tenant_id, product, meeting_id, file_id, participant_id, shared_at, at_time)
+                 VALUES (@tenant_id, @product, @meeting_id, @file_id, @participant_id, @shared_at, @at_time)`,
+            )
+            .run({
+                tenant_id: this.tenantId,
+                product: this.product,
+                meeting_id: input.meeting_id,
+                file_id: input.file_id,
+                participant_id: input.participant_id ?? null,
+                shared_at: input.shared_at ?? new Date().toISOString(),
+                at_time: input.at_time ?? null,
+            });
+        return this.db
+            .prepare(
+                `SELECT * FROM meeting_shared_files
+                 WHERE tenant_id = ? AND product = ? AND meeting_id = ? AND file_id = ?`,
+            )
+            .get(...this.ns, input.meeting_id, input.file_id) as MeetingSharedFileRow;
+    }
+
+    listMeetingSharedFiles(meetingId: string): MeetingSharedFileRow[] {
+        return this.db
+            .prepare(
+                `SELECT * FROM meeting_shared_files
+                 WHERE tenant_id = ? AND product = ? AND meeting_id = ?
+                 ORDER BY shared_at ASC`,
+            )
+            .all(...this.ns, meetingId) as MeetingSharedFileRow[];
+    }
+
+    /** Which meetings a file was shared in — answers "where did we discuss this?" */
+    listMeetingsForFile(fileId: string): MeetingSharedFileRow[] {
+        return this.db
+            .prepare(
+                `SELECT * FROM meeting_shared_files
+                 WHERE tenant_id = ? AND product = ? AND file_id = ?
+                 ORDER BY shared_at DESC`,
+            )
+            .all(...this.ns, fileId) as MeetingSharedFileRow[];
+    }
+
+    // ── meeting transcript (the canonical meeting record) ────────────────────
+    /**
+     * Append one FINAL transcript segment. Idempotent on `segment_id`: a caption
+     * loop that retries (or a reconnect that replays a final) must not duplicate a
+     * line, and the segment id is exactly the stable identity the wire already uses.
+     */
+    insertTranscriptSegment(input: TranscriptSegmentInsert): TranscriptSegmentRow {
+        this.db
+            .prepare(
+                `INSERT INTO meeting_transcript_segments
+                     (tenant_id, product, meeting_id, segment_id, speaker_id, participant_id,
+                      text, start_time, end_time, confidence, status, engine, created_at)
+                 VALUES (@tenant_id, @product, @meeting_id, @segment_id, @speaker_id, @participant_id,
+                         @text, @start_time, @end_time, @confidence, 'final', @engine, @created_at)
+                 ON CONFLICT (tenant_id, product, meeting_id, segment_id) DO UPDATE SET
+                     text = excluded.text,
+                     end_time = excluded.end_time,
+                     speaker_id = COALESCE(excluded.speaker_id, meeting_transcript_segments.speaker_id),
+                     participant_id = COALESCE(excluded.participant_id, meeting_transcript_segments.participant_id)`,
+            )
+            .run({
+                tenant_id: this.tenantId,
+                product: this.product,
+                meeting_id: input.meeting_id,
+                segment_id: input.segment_id,
+                speaker_id: input.speaker_id ?? null,
+                participant_id: input.participant_id ?? null,
+                text: input.text,
+                start_time: input.start_time,
+                end_time: input.end_time,
+                confidence: input.confidence ?? null,
+                engine: input.engine ?? "",
+                created_at: input.created_at ?? new Date().toISOString(),
+            });
+        const row = this.getTranscriptSegment(input.meeting_id, input.segment_id);
+        if (row === null) throw new Error("insertTranscriptSegment: row vanished after write");
+        return row;
+    }
+
+    getTranscriptSegment(meetingId: string, segmentId: string): TranscriptSegmentRow | null {
+        const row = this.db
+            .prepare(
+                `SELECT * FROM meeting_transcript_segments
+                 WHERE tenant_id = ? AND product = ? AND meeting_id = ? AND segment_id = ?`,
+            )
+            .get(...this.ns, meetingId, segmentId) as TranscriptSegmentRow | undefined;
+        return row ?? null;
+    }
+
+    /** One meeting's transcript in time order — the shape every reader wants. */
+    listTranscriptSegments(meetingId: string, limit = 5000): TranscriptSegmentRow[] {
+        return this.db
+            .prepare(
+                `SELECT * FROM meeting_transcript_segments
+                 WHERE tenant_id = ? AND product = ? AND meeting_id = ?
+                 ORDER BY start_time ASC
+                 LIMIT ?`,
+            )
+            .all(...this.ns, meetingId, limit) as TranscriptSegmentRow[];
+    }
+
+    /** Meetings that have transcript rows, most recent first. */
+    listTranscribedMeetings(limit = 200): Array<{ meeting_id: string; segments: number; last_at: string }> {
+        return this.db
+            .prepare(
+                `SELECT meeting_id, COUNT(*) AS segments, MAX(created_at) AS last_at
+                 FROM meeting_transcript_segments
+                 WHERE tenant_id = ? AND product = ?
+                 GROUP BY meeting_id
+                 ORDER BY last_at DESC
+                 LIMIT ?`,
+            )
+            .all(...this.ns, limit) as Array<{ meeting_id: string; segments: number; last_at: string }>;
     }
 
     // ── files ────────────────────────────────────────────────────────────────

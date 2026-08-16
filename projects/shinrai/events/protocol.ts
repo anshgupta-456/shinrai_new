@@ -360,6 +360,58 @@ export interface UiControlEvent extends ShinraiEventBase {
 /**
  * ShinraiEvent — the wire union. Discriminated on `type`. APPEND-ONLY.
  */
+// ─────────────────────────── meeting live captions ──────────────────────────
+
+/**
+ * EMIT: Core, repeatedly per speech segment while a meeting is being captioned.
+ * FE: renders ONE caption line per `segment_id`, replacing its text in place.
+ *
+ * The whole point of `segment_id` is that a growing utterance is one caption, not
+ * three: "I think we should" → "I think we should change" → the final sentence all
+ * carry the same id, and the FE must update rather than append. A partial is
+ * provisional by construction and NEVER becomes durable transcript or context.
+ */
+export interface CaptionPartialEvent extends ShinraiEventBase {
+    type: "caption_partial";
+    meeting_id: string;
+    segment_id: string;
+    text: string;
+    /** Seconds from meeting start — absolute, so the UI can align to a recording. */
+    start_time: number;
+    end_time: number;
+    /** Diarization label ("S1") when known. Absent means genuinely unknown — the
+     *  FE shows "Speaker" rather than inventing an identity. */
+    speaker?: string;
+}
+
+/**
+ * EMIT: Core once a speech segment is closed (VAD end-of-speech or session close).
+ * FE: freezes that caption line. Core: only a FINAL segment is persisted and only
+ * final text ever reaches the transcript or the context index.
+ */
+export interface CaptionFinalEvent extends ShinraiEventBase {
+    type: "caption_final";
+    meeting_id: string;
+    segment_id: string;
+    text: string;
+    start_time: number;
+    end_time: number;
+    speaker?: string;
+    /** Engine that produced it ("spark" | "sidecar") — observability, not behaviour. */
+    engine?: string;
+}
+
+/** EMIT: Core when captioning degrades (ASR saturated/unavailable). FE: shows
+ *  "Captioning temporarily unavailable" WITHOUT ending the meeting (§44). */
+export interface CaptionStatusEvent extends ShinraiEventBase {
+    type: "caption_status";
+    meeting_id: string;
+    /** "live" once captions flow again; "degraded" when the engine is refusing. */
+    status: "live" | "degraded";
+    /** Machine-readable reason on degrade (e.g. "asr_unavailable"). */
+    code?: string;
+}
+
 export type ShinraiEvent =
     // lifecycle
     | RunStartedEvent
@@ -393,7 +445,11 @@ export type ShinraiEvent =
     // ui control
     | UiControlEvent
     // agent mesh (P9·2)
-    | ClarifyRequestEvent;
+    | ClarifyRequestEvent
+    // meeting live captions
+    | CaptionPartialEvent
+    | CaptionFinalEvent
+    | CaptionStatusEvent;
 
 /** The `type` literal of every member — for narrowing helpers + validation. */
 export type ShinraiEventType = ShinraiEvent["type"];
@@ -428,6 +484,9 @@ export const SHINRAI_EVENT_TYPES = [
     "budget_exceeded",
     "ui_control",
     "clarify_request",
+    "caption_partial",
+    "caption_final",
+    "caption_status",
 ] as const satisfies readonly ShinraiEventType[];
 
 // ───────────────────────── the emitter-side guard ───────────────────────────
@@ -607,6 +666,21 @@ export function assertShinraiEvent(ev: unknown): asserts ev is ShinraiEvent {
             reqStr(ev, "run_id", t);
             reqStr(ev, "clarify_id", t);
             reqStr(ev, "question", t);
+            return;
+        // Captions: `segment_id` is the contract that makes a growing utterance ONE
+        // caption line, so a frame without it is malformed and must never ship —
+        // the FE would otherwise stack partials as separate captions.
+        case "caption_partial":
+        case "caption_final":
+            reqStr(ev, "meeting_id", t);
+            reqStr(ev, "segment_id", t);
+            reqStr(ev, "text", t);
+            reqNum(ev, "start_time", t);
+            reqNum(ev, "end_time", t);
+            return;
+        case "caption_status":
+            reqStr(ev, "meeting_id", t);
+            reqStr(ev, "status", t);
             return;
         default: {
             // Exhaustiveness: if a member is added to the union but not here,

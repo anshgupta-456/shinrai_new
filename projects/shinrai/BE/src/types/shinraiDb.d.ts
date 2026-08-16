@@ -21,6 +21,110 @@ export interface ChatRow {
     last_turn_preview: string;
 }
 
+/** Observed presence in a meeting (§21). Absence of `user_id` means we could not
+ *  attribute the session — it stays unknown rather than guessed. */
+export interface MeetingParticipantRow {
+    tenant_id: string;
+    product: Product;
+    meeting_id: string;
+    participant_id: string;
+    user_id: string | null;
+    display_name: string;
+    joined_at: string;
+    left_at: string | null;
+}
+export interface MeetingParticipantInsert {
+    meeting_id: string;
+    participant_id: string;
+    user_id?: string | null;
+    display_name?: string;
+    joined_at?: string;
+    left_at?: string | null;
+}
+
+/** An observable meeting event (§22) — never a fabricated one. */
+export type MeetingEventKind =
+    | "meeting_started"
+    | "meeting_ended"
+    | "participant_joined"
+    | "participant_left"
+    | "file_shared"
+    | "link_shared";
+export interface MeetingEventRow {
+    tenant_id: string;
+    product: Product;
+    meeting_id: string;
+    event_id: string;
+    kind: MeetingEventKind;
+    at: string;
+    participant_id: string | null;
+    payload: string;
+}
+export interface MeetingEventInsert {
+    meeting_id: string;
+    event_id: string;
+    kind: MeetingEventKind;
+    at?: string;
+    participant_id?: string | null;
+    payload?: string;
+}
+
+/** The meeting↔file RELATIONSHIP only — the file lives in `files` (§33/§34). */
+export interface MeetingSharedFileRow {
+    tenant_id: string;
+    product: Product;
+    meeting_id: string;
+    file_id: string;
+    participant_id: string | null;
+    shared_at: string;
+    at_time: number | null;
+}
+export interface MeetingSharedFileInsert {
+    meeting_id: string;
+    file_id: string;
+    participant_id?: string | null;
+    shared_at?: string;
+    at_time?: number | null;
+}
+
+/** One FINAL transcript segment — the canonical meeting record (spec §23).
+ *  Partial captions are never persisted, so every row here is stable text. */
+export interface TranscriptSegmentRow {
+    tenant_id: string;
+    product: Product;
+    meeting_id: string;
+    /** Stable id shared with the caption wire frames, so UI and store agree. */
+    segment_id: string;
+    /** Diarization label ("S1"); null when genuinely unknown — never invented. */
+    speaker_id: string | null;
+    /** Resolved SHINRAI participant; null unless the mapping is reliable. */
+    participant_id: string | null;
+    text: string;
+    /** Seconds from meeting start. */
+    start_time: number;
+    end_time: number;
+    confidence: number | null;
+    status: "final";
+    /** Which ASR engine produced it — observability only. */
+    engine: string;
+    created_at: string;
+}
+
+/** Fields a caller may set when appending a transcript segment (ns columns are
+ *  fixed by the handle and are NOT accepted). */
+export interface TranscriptSegmentInsert {
+    meeting_id: string;
+    segment_id: string;
+    text: string;
+    start_time: number;
+    end_time: number;
+    speaker_id?: string | null;
+    participant_id?: string | null;
+    confidence?: number | null;
+    engine?: string;
+    created_at?: string;
+}
+
 /** A persisted file row, always carrying its ns columns. */
 export interface FileRow {
     file_id: string;
@@ -443,6 +547,19 @@ export interface ShinraiHandle {
 
     // ── files ────────────────────────────────────────────────────────────────
     /** Insert a file IN THIS NS. Returns the inserted row. */
+    upsertMeetingParticipant(input: MeetingParticipantInsert): MeetingParticipantRow;
+    listMeetingParticipants(meetingId: string): MeetingParticipantRow[];
+    recordMeetingEvent(input: MeetingEventInsert): MeetingEventRow;
+    listMeetingEvents(meetingId: string): MeetingEventRow[];
+    linkMeetingFile(input: MeetingSharedFileInsert): MeetingSharedFileRow;
+    listMeetingSharedFiles(meetingId: string): MeetingSharedFileRow[];
+    listMeetingsForFile(fileId: string): MeetingSharedFileRow[];
+
+    insertTranscriptSegment(input: TranscriptSegmentInsert): TranscriptSegmentRow;
+    getTranscriptSegment(meetingId: string, segmentId: string): TranscriptSegmentRow | null;
+    listTranscriptSegments(meetingId: string, limit?: number): TranscriptSegmentRow[];
+    listTranscribedMeetings(limit?: number): Array<{ meeting_id: string; segments: number; last_at: string }>;
+
     insertFile(input: FileInsert): FileRow;
     /** All files in this ns, newest-created first. */
     listFiles(): FileRow[];
