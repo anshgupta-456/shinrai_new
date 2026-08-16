@@ -21,6 +21,7 @@ import { SiGooglecalendar } from "react-icons/si";
 import { ApprovalCard } from "@/components/approvals/ApprovalCard";
 import { Markdown } from "@/components/trace/Markdown";
 import { MeetingAudio, type MeetingAudioHandle, type MeetingAudioPendingAction, type MeetingRecordingState } from "@/components/meetings/MeetingAudio";
+import { LiveCaptions } from "@/components/meetings/LiveCaptions";
 import {
     MeetingsActivityFeed,
     MeetingsAiPipeline,
@@ -47,6 +48,7 @@ import {
 import { SkeletonThreadList } from "@/components/ui/Skeleton";
 import { useApp } from "@/lib/app-context";
 import {
+    agentApiBase,
     listApprovals,
     listCalendarEvents,
     listFiles,
@@ -804,6 +806,20 @@ export function MeetingsView({
                             />
                         )}
                     </>
+                )}
+
+                {/* Live captions for the meeting being captured. Audio goes up as
+                    PCM chunks and captions come back on the existing SSE; the
+                    recorder above is unaffected and keeps producing the archive. */}
+                {session?.token && (
+                    <LiveCaptions
+                        meetingId={captureMeeting.event_id}
+                        apiBase={agentApiBase()}
+                        token={session.token}
+                        product={product}
+                        locale={locale === "ja" ? "ja" : "en"}
+                        onFinal={() => syncFromBackend()}
+                    />
                 )}
 
                 <MeetingAudio
