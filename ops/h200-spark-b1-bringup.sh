@@ -14,6 +14,7 @@ set -euo pipefail
 
 SPARK_ROOT="${SPARK_ROOT:-$HOME/ansh/shinrai/shinrai_new/projects/spark}"
 GATEWAY="${SHINRAI_SPARK_BASE_URL:-http://127.0.0.1:8900}"
+# gpurun -g N is a GPU *count*, not a device index (see ops/h200-unlimited-ocr-bringup.sh).
 GPU_ID="${GPU_ID:-1}"
 GPURUN_BIN="${GPURUN_BIN:-$(command -v gpurun || true)}"
 cd "$SPARK_ROOT"
@@ -34,7 +35,17 @@ else
   PLAN_JSON="$(cd "$SPARK_ROOT" && uv run python scripts/role_plan.py --bindings "$BINDINGS" --registry "$SPARK_ROOT/models")" \
     || { echo "ERROR: role plan failed"; exit 1; }
 fi
-export SPARK_ROLE_PLAN="$PLAN_JSON"
+export SHINRAI_ROLE_PLAN="$PLAN_JSON"
+python3 -c 'import json, os, sys
+try:
+    plan = json.loads(os.environ["SHINRAI_ROLE_PLAN"])
+except json.JSONDecodeError as e:
+    sys.stderr.write("ERROR: SHINRAI_ROLE_PLAN is not JSON: %s\n" % e)
+    sys.exit(1)
+if not isinstance(plan, dict) or "steps" not in plan:
+    sys.stderr.write("ERROR: SHINRAI_ROLE_PLAN missing steps\n")
+    sys.exit(1)
+' || exit 1
 
 STAGE_WEIGHTS="${REPO_ROOT}/ops/h200-spark-stage-b1-weights.sh"
 if [[ -f "$STAGE_WEIGHTS" ]]; then
@@ -45,21 +56,22 @@ if [[ -f "$STAGE_WEIGHTS" ]]; then
 fi
 
 echo "== require staged weights for bound plugins =="
-while read -r plugin; do
-  [[ -n "$plugin" ]] || continue
-  w="models/${plugin}/weights.gguf"
-  [[ -e "$w" ]] || { echo "ERROR: missing weights for plugin ${plugin}: $SPARK_ROOT/$w"; exit 1; }
-  ls -l "$w"
-done < <(python3 -c '
+PLUGIN_LIST="$(python3 -c '
 import json, os
-plan = json.loads(os.environ["SPARK_ROLE_PLAN"])
+plan = json.loads(os.environ["SHINRAI_ROLE_PLAN"])
 seen = set()
 for step in plan["steps"]:
     p = step["plugin"]
     if p not in seen:
         seen.add(p)
         print(p)
-')
+')" || { echo "ERROR: SHINRAI_ROLE_PLAN is not JSON"; exit 1; }
+while read -r plugin; do
+  [[ -n "$plugin" ]] || continue
+  w="models/${plugin}/weights.gguf"
+  [[ -e "$w" ]] || { echo "ERROR: missing weights for plugin ${plugin}: $SPARK_ROOT/$w"; exit 1; }
+  ls -l "$w"
+done <<< "$PLUGIN_LIST"
 
 # Dev-only: AcceptUnsigned still needs a signature *file* present; missing .minisig
 # admits with signed=False and enable() refuses unsigned. Do not commit these.
@@ -68,16 +80,7 @@ echo "== stage dummy .minisig for AcceptUnsigned (REQUIRE_SIGNATURES=false) =="
 while read -r plugin; do
   [[ -n "$plugin" ]] || continue
   printf 'dummy\n' > "models/${plugin}/model.yaml.minisig"
-done < <(python3 -c '
-import json, os
-plan = json.loads(os.environ["SPARK_ROLE_PLAN"])
-seen = set()
-for step in plan["steps"]:
-    p = step["plugin"]
-    if p not in seen:
-        seen.add(p)
-        print(p)
-')
+done <<< "$PLUGIN_LIST"
 # Optional Factory VLM plugin (warm auxiliary) — only if operator already staged the dir.
 if [[ -f models/qwen35-9b-vision/model.yaml ]]; then
   printf 'dummy\n' > models/qwen35-9b-vision/model.yaml.minisig
@@ -227,17 +230,18 @@ enable_and_flip() {
 }
 
 # Order + digests from role plan (bindings.yaml); flip every alias per step.
-while read -r alias digest timeout; do
-  [[ -n "$alias" ]] || continue
-  enable_and_flip "$alias" "$digest" "$timeout" || exit 1
-done < <(python3 -c '
+FLIP_LIST="$(python3 -c '
 import json, os
-plan = json.loads(os.environ["SPARK_ROLE_PLAN"])
+plan = json.loads(os.environ["SHINRAI_ROLE_PLAN"])
 for step in plan["steps"]:
     timeout = "1200" if step["role"] == "genius" else "300"
     for alias in step["aliases"]:
         print(alias, step["digest"], timeout)
-')
+')" || { echo "ERROR: SHINRAI_ROLE_PLAN is not JSON"; exit 1; }
+while read -r alias digest timeout; do
+  [[ -n "$alias" ]] || continue
+  enable_and_flip "$alias" "$digest" "$timeout" || exit 1
+done <<< "$FLIP_LIST"
 
 echo "== architecture smoke =="
 bash "${REPO_ROOT:-$HOME/ansh/shinrai/shinrai_new}/ops/h200-platform-live-cutover-smoke.sh"

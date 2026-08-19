@@ -61,35 +61,47 @@ else
   PLAN_JSON="$(cd "$SPARK_ROOT" && uv run python scripts/role_plan.py --bindings "$BINDINGS" --registry "$SPARK_ROOT/models")" \
     || { echo "ERROR: role plan failed"; exit 1; }
 fi
-export SPARK_ROLE_PLAN="$PLAN_JSON"
+export SHINRAI_ROLE_PLAN="$PLAN_JSON"
+python3 -c 'import json, os, sys
+try:
+    plan = json.loads(os.environ["SHINRAI_ROLE_PLAN"])
+except json.JSONDecodeError as e:
+    sys.stderr.write("ERROR: SHINRAI_ROLE_PLAN is not JSON: %s\n" % e)
+    sys.exit(1)
+if not isinstance(plan, dict) or "steps" not in plan:
+    sys.stderr.write("ERROR: SHINRAI_ROLE_PLAN missing steps\n")
+    sys.exit(1)
+' || exit 1
 
 # Dev-only dummy signatures so AcceptUnsigned marks signed=True (not committed).
 echo "== ensure dummy .minisig =="
-while read -r plugin; do
-  [[ -n "$plugin" ]] || continue
-  printf 'dummy\n' > "$SPARK_ROOT/models/${plugin}/model.yaml.minisig"
-done < <(python3 -c '
+PLUGIN_LIST="$(python3 -c '
 import json, os
-plan = json.loads(os.environ["SPARK_ROLE_PLAN"])
+plan = json.loads(os.environ["SHINRAI_ROLE_PLAN"])
 seen = set()
 for step in plan["steps"]:
     p = step["plugin"]
     if p not in seen:
         seen.add(p)
         print(p)
-')
+')" || { echo "ERROR: SHINRAI_ROLE_PLAN is not JSON"; exit 1; }
+while read -r plugin; do
+  [[ -n "$plugin" ]] || continue
+  printf 'dummy\n' > "$SPARK_ROOT/models/${plugin}/model.yaml.minisig"
+done <<< "$PLUGIN_LIST"
 
-while read -r alias digest timeout; do
-  [[ -n "$alias" ]] || continue
-  enable_and_flip "$alias" "$digest" "$timeout" || exit 1
-done < <(python3 -c '
+FLIP_LIST="$(python3 -c '
 import json, os
-plan = json.loads(os.environ["SPARK_ROLE_PLAN"])
+plan = json.loads(os.environ["SHINRAI_ROLE_PLAN"])
 for step in plan["steps"]:
     timeout = "1200" if step["role"] == "genius" else "300"
     for alias in step["aliases"]:
         print(alias, step["digest"], timeout)
-')
+')" || { echo "ERROR: SHINRAI_ROLE_PLAN is not JSON"; exit 1; }
+while read -r alias digest timeout; do
+  [[ -n "$alias" ]] || continue
+  enable_and_flip "$alias" "$digest" "$timeout" || exit 1
+done <<< "$FLIP_LIST"
 
 echo "== probe embed =="
 curl -sS -m 120 -w "\nHTTP:%{http_code}\n" -X POST "$GATEWAY/v1/embed" \

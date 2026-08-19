@@ -4,6 +4,8 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
+import io
 import json
 import sys
 from pathlib import Path
@@ -18,7 +20,12 @@ def main() -> int:
     parser.add_argument("--registry", type=Path, required=True)
     args = parser.parse_args()
     raw = args.bindings.read_bytes()
-    outcome = build_role_plan(raw, args.registry)
+    leaked = io.StringIO()
+    with contextlib.redirect_stdout(leaked):
+        outcome = build_role_plan(raw, args.registry)
+    leftover = leaked.getvalue()
+    if leftover:
+        sys.stderr.write(leftover)
     if is_err(outcome):
         sys.stderr.write(f"{outcome.error.code}: {outcome.error.detail}\n")
         return 2

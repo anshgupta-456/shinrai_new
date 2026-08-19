@@ -83,14 +83,14 @@ case "$cmd" in
     run_role_bind_write --bindings "$BINDINGS" --role "$role" --plugin "$plugin" --stdout \
       > "$tmp" || exit 2
     PLAN="$(run_role_plan "$tmp")" || exit 2
-    export SPARK_ROLE_PLAN="$PLAN"
-    export SPARK_BIND_ROLE="$role"
+    export SHINRAI_ROLE_PLAN="$PLAN"
+    export SHINRAI_BIND_ROLE="$role"
 
     # Fail closed if the plan has no steps for this role (before any curl).
     filtered="$(python3 -c '
 import json, os
-plan = json.loads(os.environ["SPARK_ROLE_PLAN"])
-role = os.environ["SPARK_BIND_ROLE"]
+plan = json.loads(os.environ["SHINRAI_ROLE_PLAN"])
+role = os.environ["SHINRAI_BIND_ROLE"]
 steps = [s for s in plan["steps"] if s["role"] == role]
 if not steps:
     raise SystemExit(2)
