@@ -8,6 +8,9 @@ offline, guarded by the same pixel budget as every other rasterization site.
 Returns (png_bytes, page_width_pt, page_height_pt, page_count); coordinates
 stay in the top-left-origin point space that coords.py mandates for bboxes,
 so scaling a bbox onto the PNG is a pure ratio.
+
+Optional max_edge / jpeg is query-time vision only. Default PNG bytes and
+point-space dims stay unchanged for the overlay.
 """
 from __future__ import annotations
 
@@ -26,15 +29,57 @@ def _ext_of(filename: str) -> str:
     return filename[dot:].lower() if dot >= 0 else ""
 
 
-def render_page(data: bytes, filename: str, page: int, dpi: int | None = None) -> tuple[bytes, float, float, int]:
-    """Render 1-based ``page`` to PNG. 422 on bad input — never crashes."""
+def render_page(
+    data: bytes,
+    filename: str,
+    page: int,
+    dpi: int | None = None,
+    *,
+    max_edge: int = 0,
+    fmt: str = "png",
+    quality: int = 60,
+) -> tuple[bytes, float, float, int]:
+    """Render 1-based ``page``. 422 on bad input — never crashes."""
     ext = _ext_of(filename)
     if ext in IMAGE_EXTS:
-        return _render_image(data)
-    return _render_pdf(data, page, dpi or RENDER_DPI)
+        return _render_image(data, max_edge=max_edge, fmt=fmt, quality=quality)
+    return _render_pdf(
+        data, page, dpi or RENDER_DPI, max_edge=max_edge, fmt=fmt, quality=quality
+    )
 
 
-def _render_image(data: bytes) -> tuple[bytes, float, float, int]:
+def _normalize_fmt(fmt: str) -> str:
+    f = (fmt or "png").strip().lower()
+    if f in ("jpg", "jpeg"):
+        return "jpeg"
+    return "png"
+
+
+def _encode_rgb(img, fmt: str, quality: int) -> bytes:
+    rgb = img.convert("RGB") if getattr(img, "mode", "RGB") != "RGB" else img
+    out = io.BytesIO()
+    if _normalize_fmt(fmt) == "jpeg":
+        q = max(30, min(90, int(quality)))
+        rgb.save(out, format="JPEG", quality=q, optimize=True)
+    else:
+        rgb.save(out, format="PNG")
+    return out.getvalue()
+
+
+def _fit_edge(img, max_edge: int):
+    from PIL import Image
+
+    if max_edge <= 0:
+        return img
+    cap = max(64, min(2048, int(max_edge)))
+    fitted = img.copy()
+    fitted.thumbnail((cap, cap), Image.Resampling.LANCZOS)
+    return fitted
+
+
+def _render_image(
+    data: bytes, *, max_edge: int = 0, fmt: str = "png", quality: int = 60
+) -> tuple[bytes, float, float, int]:
     from PIL import Image
 
     try:
@@ -44,12 +89,19 @@ def _render_image(data: bytes) -> tuple[bytes, float, float, int]:
         raise GuardRejection(422, "unreadable image", "画像を読み込めません") from exc
     # image pixel == its own coordinate space; report pixels as "points"
     check_pixel_budget(img.width, img.height, 72.0)
-    out = io.BytesIO()
-    img.convert("RGB").save(out, format="PNG")
-    return out.getvalue(), float(img.width), float(img.height), 1
+    w, h = float(img.width), float(img.height)
+    return _encode_rgb(_fit_edge(img, max_edge), fmt, quality), w, h, 1
 
 
-def _render_pdf(data: bytes, page: int, dpi: int) -> tuple[bytes, float, float, int]:
+def _render_pdf(
+    data: bytes,
+    page: int,
+    dpi: int,
+    *,
+    max_edge: int = 0,
+    fmt: str = "png",
+    quality: int = 60,
+) -> tuple[bytes, float, float, int]:
     import pypdfium2 as pdfium
 
     try:
@@ -68,8 +120,6 @@ def _render_pdf(data: bytes, page: int, dpi: int) -> tuple[bytes, float, float, 
         check_pixel_budget(w_pt, h_pt, render_dpi)
         bitmap = p.render(scale=render_dpi / 72.0)
         pil = bitmap.to_pil()
-        out = io.BytesIO()
-        pil.save(out, format="PNG")
-        return out.getvalue(), w_pt, h_pt, count
+        return _encode_rgb(_fit_edge(pil, max_edge), fmt, quality), w_pt, h_pt, count
     finally:
         doc.close()

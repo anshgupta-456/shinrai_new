@@ -82,6 +82,7 @@ class ChunkRow:
     # table rows, and unstructured formats — identical behavior when absent.
     section_id: str | None = None
     section_path: str | None = None
+    source_kind: str | None = None
 
 
 @dataclass
@@ -527,7 +528,7 @@ class NsStore:
                 f"""SELECT c.id, c.chunk_id, c.document_id, d.title, c.chunk_index,
                            c.evidence_type, c.table_index, c.content, c.char_start,
                            c.char_end, c.page_start, c.page_end, c.bbox,
-                           c.section_id, c.section_path
+                           c.section_id, c.section_path, d.source_kind
                     FROM chunks c JOIN documents d ON d.document_id = c.document_id
                     WHERE c.id IN ({qmarks})""",
                 rowids,
@@ -549,6 +550,7 @@ class NsStore:
                 bbox=json.loads(r[12]) if r[12] is not None else None,
                 section_id=r[13],
                 section_path=r[14],
+                source_kind=r[15],
             )
         return out
 

@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import logging
 import os
+import time
 
 import httpx
 import numpy as np
@@ -44,6 +45,15 @@ RERANK_TIMEOUT_S = 30.0
 # one oversized table cell can't 500 the whole batch.
 EMBED_MAX_CHARS = 6000
 RERANK_MAX_CHARS = 4000
+# Spark admission: retrieval must NOT share the interactive chat queue.
+# A stuck/full interactive queue (chat/hermes storms) otherwise forces
+# dense_used=false / rerank_used=false even while embed+rerank engines are healthy.
+# Override: SHINRAI_SPARK_RETRIEVAL_WORKLOAD_CLASS=interactive|bulk|maintenance
+_SPARK_RETRIEVAL_WORKLOAD_DEFAULT = "bulk"
+# Brief retries for transient Spark admission (queue_full / 503 / timeout).
+# After retries: embed still raises; rerank still returns None (honest-skip).
+_SPARK_RETRIEVAL_ATTEMPTS = 3
+_SPARK_RETRIEVAL_RETRY_BACKOFF_S = 0.75
 
 
 class EmbedUnavailable(Exception):
@@ -64,6 +74,73 @@ def _embed_auth_headers() -> dict[str, str]:
     if not token:
         return {}
     return {"Authorization": f"Bearer {token}"}
+
+
+def _spark_retrieval_workload_class() -> str:
+    raw = (os.environ.get("SHINRAI_SPARK_RETRIEVAL_WORKLOAD_CLASS") or "").strip().lower()
+    if raw in ("interactive", "bulk", "maintenance"):
+        return raw
+    return _SPARK_RETRIEVAL_WORKLOAD_DEFAULT
+
+
+def _spark_attempts() -> int:
+    raw = (os.environ.get("SHINRAI_SPARK_RETRIEVAL_ATTEMPTS") or "").strip()
+    try:
+        n = int(raw) if raw else _SPARK_RETRIEVAL_ATTEMPTS
+    except ValueError:
+        n = _SPARK_RETRIEVAL_ATTEMPTS
+    return max(1, min(n, 5))
+
+
+def _is_transient_spark_failure(exc: BaseException) -> bool:
+    if isinstance(exc, (httpx.TimeoutException, httpx.TransportError)):
+        return True
+    if isinstance(exc, httpx.HTTPStatusError):
+        code = exc.response.status_code if exc.response is not None else 0
+        if code in (408, 425, 429, 502, 503, 504):
+            return True
+        try:
+            body = (exc.response.text or "").lower()
+        except Exception:  # noqa: BLE001
+            body = ""
+        if "queue_full" in body or "admission" in body or "lease_expired" in body:
+            return True
+    msg = str(exc).lower()
+    return any(tok in msg for tok in ("queue_full", "timed out", "timeout", "lease_expired"))
+
+
+def _spark_post_json(
+    client: httpx.Client,
+    url: str,
+    *,
+    json: dict,
+    headers: dict[str, str],
+    what: str,
+) -> httpx.Response:
+    """POST with short retries on Spark admission/timeouts; last error re-raised."""
+    attempts = _spark_attempts()
+    last: BaseException | None = None
+    for i in range(attempts):
+        try:
+            res = client.post(url, json=json, headers=headers)
+            res.raise_for_status()
+            return res
+        except Exception as exc:  # noqa: BLE001
+            last = exc
+            if i + 1 >= attempts or not _is_transient_spark_failure(exc):
+                raise
+            delay = _SPARK_RETRIEVAL_RETRY_BACKOFF_S * (i + 1)
+            logger.warning(
+                "spark %s transient failure (attempt %d/%d): %s; retry in %.2fs",
+                what,
+                i + 1,
+                attempts,
+                exc,
+                delay,
+            )
+            time.sleep(delay)
+    assert last is not None
+    raise last
 
 
 class EmbedClient:
@@ -130,16 +207,17 @@ class EmbedClient:
             with httpx.Client(timeout=EMBED_TIMEOUT_S) as client:
                 for raw in texts:
                     text = raw[:EMBED_MAX_CHARS] or " "
-                    res = client.post(
+                    res = _spark_post_json(
+                        client,
                         f"{self.base_url}/v1/embed",
                         json={
                             "model": spark_model,
                             "input": text,
-                            "workload_class": "interactive",
+                            "workload_class": _spark_retrieval_workload_class(),
                         },
                         headers=headers,
+                        what="embed",
                     )
-                    res.raise_for_status()
                     body = res.json()
                     embs = body.get("embeddings")
                     if not isinstance(embs, list) or not embs:
@@ -209,17 +287,18 @@ class RerankClient:
         headers = {"Content-Type": "application/json", **_embed_auth_headers()}
         try:
             with httpx.Client(timeout=RERANK_TIMEOUT_S) as client:
-                res = client.post(
+                res = _spark_post_json(
+                    client,
                     f"{self.base_url}/v1/rerank",
                     json={
                         "model": spark_model,
                         "query": query[:RERANK_MAX_CHARS],
                         "passages": [d[:RERANK_MAX_CHARS] for d in documents],
-                        "workload_class": "interactive",
+                        "workload_class": _spark_retrieval_workload_class(),
                     },
                     headers=headers,
+                    what="rerank",
                 )
-                res.raise_for_status()
                 body = res.json()
                 results = body.get("results")
                 return self._parse_rerank_results(results, len(documents), top_n)
