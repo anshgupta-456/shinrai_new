@@ -24,6 +24,7 @@ import {
     runtimeFor,
 } from "../lib/agentRuntime.ts";
 import { groundInBrain } from "../lib/brainClient.ts";
+import { loadOcrPageImages } from "../lib/ocrPageVision.ts";
 import { briefingBlock, getBriefingCached } from "../lib/connectors/briefing.ts";
 import { actionsBlock } from "../lib/actions/assistantBlock.ts";
 import { listActions as listOpenActions } from "../lib/actions/service.ts";
@@ -406,6 +407,20 @@ export function chatsRouter(): Router {
             actionCtx = null; // grounding is additive; never break the turn
         }
 
+        let pageImages: Awaited<ReturnType<typeof loadOcrPageImages>> = [];
+        if (grounding?.retrievalHits?.length) {
+            try {
+                pageImages = await loadOcrPageImages(
+                    tenantOf(res),
+                    product,
+                    grounding.retrievalHits,
+                );
+            } catch (err) {
+                // eslint-disable-next-line no-console
+                console.warn("[chats] OCR page vision skipped (text grounding still ships):", err);
+            }
+        }
+
         // P8·8 episodic + P9 team (handovers + workspace facts M2 foundation).
         // All UNTRUSTED. The god-mode assistant benefits most from the cross-page workspace view.
         let episodic: ReturnType<typeof episodicBlock> = null;
@@ -530,6 +545,7 @@ export function chatsRouter(): Router {
                     // (the instruction gate above is probabilistic; this is the wall).
                     webEnabled,
                     conversationHistory,
+                    pageImages: pageImages.length ? pageImages : undefined,
                     onAssistantFinal: (content) => {
                         try {
                             h.appendTurn(chatId, {

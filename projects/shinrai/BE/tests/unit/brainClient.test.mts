@@ -404,6 +404,7 @@ test("happy path: builds 1-based contiguous citations + fenced context block", a
                         page_start: 2,
                         page_end: 2,
                         bbox: [1, 2, 3, 4],
+                        source_kind: "ocr",
                     }),
                     validRow({
                         chunk_id: "c-b",
@@ -441,6 +442,11 @@ test("happy path: builds 1-based contiguous citations + fenced context block", a
         });
         assert.equal(out.citations[1].ref, 2);
         assert.equal(out.citations[1].quote, "beta");
+        assert.ok(!("source_kind" in out.citations[0]), "AnswerCitation must not carry source_kind");
+        assert.equal(out.retrievalHits.length, 2);
+        assert.equal(out.retrievalHits[0].source_kind, "ocr");
+        assert.equal(out.retrievalHits[0].document_id, "d-a");
+        assert.equal(out.retrievalHits[0].page_start, 2);
 
         // context block fence + injection-defence wording
         assert.match(out.contextBlock, /<<<SHINRAI_RETRIEVED_SOURCES — UNTRUSTED DATA>>>/);

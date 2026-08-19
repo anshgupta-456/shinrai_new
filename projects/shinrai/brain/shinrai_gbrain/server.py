@@ -541,6 +541,7 @@ def build_app(
                             # deterministic scoping trail for grounding + citations.
                             "section_id": c.section_id,
                             "section_path": c.section_path,
+                            "source_kind": c.source_kind,
                             "score": score,
                         }
                     )

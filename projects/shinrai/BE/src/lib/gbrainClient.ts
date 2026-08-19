@@ -44,6 +44,9 @@ export interface BrainResult {
      *  and the citation shape is UNCHANGED (these never enter AnswerCitation). */
     section_id?: string | null;
     section_path?: string | null;
+    /** Document ingest kind (`ocr` / `pdf` / `image` / …). Optional — older
+     *  GBrain rows omit it; never required by validResult and never a citation field. */
+    source_kind?: string | null;
 }
 
 /** One parent-section expansion row from /search (Stage 5 `expand_parents`):

@@ -65,8 +65,26 @@ def test_render_image_passthrough(client):
     Image.new("RGB", (64, 32), "white").save(buf, format="PNG")
     r = client.post("/render", files={"file": ("t.png", buf.getvalue(), "image/png")})
     assert r.status_code == 200
+    assert r.headers["content-type"] == "image/png"
     assert float(r.headers["x-page-width-pts"]) == 64.0
     assert r.headers["x-page-count"] == "1"
+
+
+def test_render_image_jpeg_max_edge_keeps_point_dims(client):
+    buf = io.BytesIO()
+    Image.new("RGB", (800, 400), "white").save(buf, format="PNG")
+    r = client.post(
+        "/render",
+        files={"file": ("t.png", buf.getvalue(), "image/png")},
+        data={"max_edge": "200", "format": "jpeg", "quality": "50"},
+    )
+    assert r.status_code == 200
+    assert r.headers["content-type"] == "image/jpeg"
+    assert float(r.headers["x-page-width-pts"]) == 800.0
+    assert float(r.headers["x-page-height-pts"]) == 400.0
+    img = Image.open(io.BytesIO(r.content))
+    assert img.format == "JPEG"
+    assert img.width == 200 and img.height == 100
 
 
 def test_render_garbage_422(client):

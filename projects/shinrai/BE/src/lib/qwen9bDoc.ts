@@ -2,12 +2,10 @@
  *  Fail-soft: any error → null (caller falls back to Unlimited-OCR or deterministic).
  *  Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社 */
 
-const DOC_SYSTEM = `You are a manufacturing document parser. Extract ALL readable content from the image(s)
-as clean Markdown. Preserve:
-- dimension callouts (φ, R, t=, mm, in), hole patterns (e.g. 4-ø7), part numbers
-- tables (use GitHub-flavored markdown tables)
-- title blocks, notes, material specs
-Do NOT invent text not visible. If a region is illegible, write [illegible].
+const DOC_SYSTEM = `You extract ALL readable content from document page image(s) as clean Markdown.
+Preserve handwriting, printed text, tables, charts (numbers and axis labels), notes, and manufacturing callouts (φ, R, t=, hole patterns, part numbers).
+Copy visible numbers verbatim. If a region is illegible, write [illegible] — never invent a rate or figure.
+Do NOT invent text not visible.
 Separate pages with a line containing only <PAGE> (one marker between each page).`;
 
 const DOC_USER =

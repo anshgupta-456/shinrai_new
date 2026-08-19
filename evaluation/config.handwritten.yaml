@@ -3,9 +3,16 @@
 #   - HumynLabs Handwritten CS Notes (CC BY 4.0) — PDF
 #   - ai-forever/school_notebooks_EN — JPG pages (+ some converted to PDF)
 #
+# Ingest lane: Core default SHINRAI_DOC_LANE=pixelrag (Unlimited-OCR + per-page
+# Qwen fusion). Query-time OCR vision: SHINRAI_OCR_PAGE_VISION (default on;
+# every page of each retrieved scan, SHINRAI_OCR_PAGE_VISION_MAX=0) — genius
+# reads the page images; citation rectangles stay ingest-owned.
+# After lane/vision changes, re-ingest with --force and start a CLEAN results.csv
+# (do not mix older degraded rows).
+#
 # Run from repo root / evaluation:
 #   python scripts/prepare_dataset.py --config config.handwritten.yaml
-#   python scripts/ingest_documents.py --config config.handwritten.yaml
+#   python scripts/ingest_documents.py --config config.handwritten.yaml --force
 #   python scripts/check_ocr.py --config config.handwritten.yaml
 #   python scripts/generate_questions.py --config config.handwritten.yaml --only custom --force
 #   python scripts/run_evaluation.py --config config.handwritten.yaml
@@ -56,6 +63,7 @@ evaluation:
   ocr:
     preflight: true
     require_on_scanned: false
+    ocr_doc_lanes: ["pixelrag", "unlimited-ocr", "qwen9b", "deterministic"]
   question_generation:
     enabled: true
     per_document: 3

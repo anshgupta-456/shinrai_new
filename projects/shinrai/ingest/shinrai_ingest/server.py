@@ -207,10 +207,27 @@ def build_app(
             dpi = int(str(form.get("dpi") or "150"))
         except ValueError:
             raise GuardRejection(422, "bad dpi", "dpi が不正です") from None
-        png, w_pt, h_pt, count = await run_in_threadpool(render_page, data, filename, page, dpi)
+        try:
+            max_edge = int(str(form.get("max_edge") or "0"))
+        except ValueError:
+            raise GuardRejection(422, "bad max_edge", "max_edge が不正です") from None
+        fmt = str(form.get("format") or "png").strip().lower()
+        if fmt in ("jpg", "jpeg"):
+            fmt = "jpeg"
+        else:
+            fmt = "png"
+        try:
+            quality = int(str(form.get("quality") or "60"))
+        except ValueError:
+            raise GuardRejection(422, "bad quality", "quality が不正です") from None
+        png, w_pt, h_pt, count = await run_in_threadpool(
+            lambda: render_page(
+                data, filename, page, dpi, max_edge=max_edge, fmt=fmt, quality=quality
+            )
+        )
         return Response(
             content=png,
-            media_type="image/png",
+            media_type="image/jpeg" if fmt == "jpeg" else "image/png",
             headers={
                 "X-Page-Width-Pts": f"{w_pt:.2f}",
                 "X-Page-Height-Pts": f"{h_pt:.2f}",

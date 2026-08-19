@@ -16,7 +16,7 @@ import { openNs } from "../lib/nsDb.ts";
 import { extOf, putBlob } from "../lib/blobStore.ts";
 import { MEETING_AUDIO_EXT_SET } from "../lib/audioFormats.ts";
 import { warmPlaybackCache } from "../lib/audioPlayback.ts";
-import { brainBaseUrl, index } from "../lib/gbrainClient.ts";
+import { brainBaseUrl, index, type IndexArgs } from "../lib/gbrainClient.ts";
 import { qwen9bDocChunks } from "../lib/qwen9bDoc.ts";
 import { pixelragDocChunks } from "../lib/pixelragDoc.ts";
 import type { Product } from "../lib/product.ts";
@@ -181,6 +181,33 @@ async function unlimitedOcrChunks(
         console.warn("[ingest] unlimited-ocr lane failed (deterministic fallback):", err);
         return null;
     }
+}
+
+/** GBrain documents.source_kind for later query-time OCR vision. PixelRAG
+ *  re-index must not drop this or search hits default to `text`. */
+function brainIndexSourceKind(parsed: {
+    source_kind?: unknown;
+    ocr_used?: unknown;
+}): string | undefined {
+    const kind =
+        typeof parsed.source_kind === "string" && parsed.source_kind.trim()
+            ? parsed.source_kind.trim().slice(0, 64)
+            : "";
+    if (parsed.ocr_used === true) {
+        const k = kind.toLowerCase();
+        if (k === "office" || k === "meeting_transcript") return kind;
+        if (k === "image" || k === "image_ocr" || k === "pdf_ocr" || k === "ocr") return kind;
+        return "ocr";
+    }
+    return kind || undefined;
+}
+
+function withBrainSourceKind(
+    args: IndexArgs,
+    parsed: { source_kind?: unknown; ocr_used?: unknown },
+): IndexArgs {
+    const source_kind = brainIndexSourceKind(parsed);
+    return source_kind ? { ...args, source_kind } : args;
 }
 
 async function audioIngestJob(opts: {
@@ -393,7 +420,10 @@ async function documentIngestJob(opts: {
                 const indexed = await index(
                     tenant,
                     product,
-                    { document_id: fileId, title: filename, chunks: idxChunks },
+                    withBrainSourceKind(
+                        { document_id: fileId, title: filename, chunks: idxChunks },
+                        parsed,
+                    ),
                     { warnTag: "ingest-proxy", warnOnNon200: true, timeoutMs: BRAIN_TIMEOUT_MS },
                 );
                 if (indexed) chunksIndexed = indexed.chunks_indexed;
@@ -443,10 +473,20 @@ async function enrichDocumentWithUnlimitedOcr(opts: QueuedDocumentJob): Promise<
         })
         .filter((chunk) => chunk.content.trim().length > 0);
     if (!idxChunks.length) return;
+    let prior: Record<string, unknown> = {};
+    try {
+        const existing = openNs(tenant, product).getFile(fileId);
+        if (existing) prior = JSON.parse(existing.meta || "{}") as Record<string, unknown>;
+    } catch {
+        prior = {};
+    }
     const indexed = await index(
         tenant,
         product,
-        { document_id: fileId, title: filename, chunks: idxChunks },
+        withBrainSourceKind(
+            { document_id: fileId, title: filename, chunks: idxChunks },
+            { source_kind: prior.source_kind, ocr_used: prior.ocr_used },
+        ),
         { warnTag: "ingest-unlimited-ocr", warnOnNon200: true, timeoutMs: BRAIN_TIMEOUT_MS },
     );
     if (!indexed) return;
@@ -761,7 +801,10 @@ export function ingestRouter(): Router {
                         const r = await index(
                             tenant,
                             product,
-                            { document_id: fileId, title: filename, chunks: idxChunks },
+                            withBrainSourceKind(
+                                { document_id: fileId, title: filename, chunks: idxChunks },
+                                parsed,
+                            ),
                             { warnTag: "ingest-proxy", warnOnNon200: true, timeoutMs: BRAIN_TIMEOUT_MS },
                         );
                         if (r) chunksIndexed = r.chunks_indexed;

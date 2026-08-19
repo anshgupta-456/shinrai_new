@@ -45,6 +45,14 @@ export interface BrainGrounding {
     citations: AnswerCitation[];
     /** The fenced UNTRUSTED context block, appended to persona instructions. */
     contextBlock: string;
+    /** Retrieval rows for query-time OCR page vision. Not citations — bbox TRUST
+     *  stays ingest-owned. Omitted kinds are filled later from the file row. */
+    retrievalHits: Array<{
+        document_id: string;
+        page_start: number;
+        source_kind?: string | null;
+        ref: number;
+    }>;
 }
 
 // ── Stage 6: document-first grounding knobs (per-call env read, like MULTIQUERY_ON) ──
@@ -314,5 +322,12 @@ export async function groundInBrain(
         contextBlock += "\n" + buildSectionContextBlock(sections);
     }
 
-    return { citations, contextBlock };
+    const retrievalHits = results.map((r, i) => ({
+        document_id: r.document_id,
+        page_start: r.page_start,
+        source_kind: typeof r.source_kind === "string" ? r.source_kind : null,
+        ref: i + 1,
+    }));
+
+    return { citations, contextBlock, retrievalHits };
 }

@@ -197,6 +197,7 @@ async function drive(opts: {
     streamChunks: string[];
     grounding?: any;
     extraInstructions?: string | null;
+    pageImages?: Array<{ ref: number; document_id: string; page: number; mime: string; b64: string }>;
     onAssistantFinal?: (c: string) => void;
     // extra routes (stop, approval, clarify) keyed by substring
     extraRoutes?: { sub: string; handler: Route }[];
@@ -224,6 +225,7 @@ async function drive(opts: {
         emitter: emitter as any,
         grounding: opts.grounding ?? null,
         extraInstructions: opts.extraInstructions ?? null,
+        pageImages: opts.pageImages,
         onAssistantFinal: opts.onAssistantFinal,
     });
     await handle.done;
@@ -468,6 +470,33 @@ test("runChatTurn uses the EDUCATION runtime + key when product=education (separ
     const submit = calls.find((c) => c.method === "POST" && c.url.endsWith("/v1/runs"));
     assert.match(submit!.url, /edu-runtime/);
     assert.equal(submit!.headers.Authorization, "Bearer edu-secret-key");
+});
+
+test("runChatTurn sends multimodal input when OCR page images are attached", async () => {
+    await drive({
+        message: "What was the unemployment rate?",
+        pageImages: [
+            { ref: 1, document_id: "file_scan", page: 1, mime: "image/png", b64: "AAA" },
+        ],
+        grounding: {
+            contextBlock: "<<<SHINRAI_RETRIEVED_SOURCES — UNTRUSTED DATA>>>\n[1] scan",
+            citations: [],
+        },
+        streamChunks: [dataLine({ event: "run.completed", output: "ok" })],
+    });
+    const submit = calls.find((c) => c.method === "POST" && c.url.endsWith("/v1/runs"));
+    assert.ok(submit);
+    const input = submit!.body.input;
+    assert.ok(Array.isArray(input), "OCR page vision must not send a plain string input");
+    const parts = input[0].content;
+    assert.equal(parts[0].type, "text");
+    assert.match(parts[0].text, /unemployment rate/);
+    const image = parts.find((p: { type: string }) => p.type === "image_url") as
+        | { type: "image_url"; image_url: { url: string } }
+        | undefined;
+    assert.ok(image);
+    assert.equal(image.image_url.url, "data:image/png;base64,AAA");
+    assert.match(submit!.body.instructions, /FULL SOURCE FILES/i);
 });
 
 test("runChatTurn folds grounding.contextBlock + extraInstructions into instructions", async () => {

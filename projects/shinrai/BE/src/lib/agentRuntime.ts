@@ -56,6 +56,7 @@ import { getDb } from "../db/shinraiDb.ts";
 import { openNs } from "../lib/nsDb.ts";
 import { isLocalFirst, openLocalChatStore } from "./localFirst/index.ts";
 import { verifyCitations } from "./citationLadder.ts";
+import { OCR_PAGE_VISION_INSTRUCTION, type OcrPageImage } from "./ocrPageVision.ts";
 
 /** Lightweight promptware / injection defense (adopted from hermes-agent 2026 patterns).
  * Scans tool results and injected memory/handover context for known threat markers.
@@ -299,6 +300,40 @@ setInterval(() => {
 
 export class ClarifyForbidden extends Error {}
 
+/** Hermes /v1/runs `input`: plain text, or one user message with page images. */
+function hermesRunInput(
+    message: string,
+    pageImages?: ReadonlyArray<OcrPageImage> | null,
+):
+    | string
+    | Array<{
+          role: "user";
+          content: Array<
+              | { type: "text"; text: string }
+              | { type: "image_url"; image_url: { url: string } }
+          >;
+      }> {
+    if (!pageImages?.length) return message;
+    return [
+        {
+            role: "user",
+            content: [
+                { type: "text", text: message },
+                ...pageImages.flatMap((img) => [
+                    {
+                        type: "text" as const,
+                        text: `[source ${img.ref} · page ${img.page} · ${img.document_id}]`,
+                    },
+                    {
+                        type: "image_url" as const,
+                        image_url: { url: `data:${img.mime};base64,${img.b64}` },
+                    },
+                ]),
+            ],
+        },
+    ];
+}
+
 /** Forward a clarify answer to the runtime — fail-closed on ns mismatch. */
 export async function answerClarify(opts: {
     tenant: string;
@@ -349,6 +384,9 @@ export function runChatTurn(opts: {
      * user message (that rides `input`).
      */
     conversationHistory?: ReadonlyArray<{ role: "user" | "assistant"; content: string }>;
+    /** Query-time scan-page PNGs (cap 2). Hermes multimodal input; citation
+     *  rectangles stay on ingest bboxes. Omit / empty → plain string input. */
+    pageImages?: ReadonlyArray<OcrPageImage> | null;
 }): TurnHandle {
     const {
         product,
@@ -361,6 +399,7 @@ export function runChatTurn(opts: {
         grounding,
         extraInstructions,
         conversationHistory,
+        pageImages,
     } = opts;
     if (extraInstructions) {
         const t = scanForThreats(extraInstructions);
@@ -517,11 +556,12 @@ export function runChatTurn(opts: {
             headers,
             signal: controller.signal,
             body: JSON.stringify({
-                input: message,
+                input: hermesRunInput(message, pageImages),
                 instructions: [
                     persona.system_message,
                     grounding?.contextBlock,
                     extraInstructions,
+                    pageImages?.length ? OCR_PAGE_VISION_INSTRUCTION : "",
                 ]
                     .filter(Boolean)
                     .join("\n"),

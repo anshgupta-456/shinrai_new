@@ -2,11 +2,11 @@
  *  Adapted from StarTrail-org/PixelRAG + baidu/Unlimited-OCR. On-prem only.
  *  Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社 */
 
-const SKILL = `You are a manufacturing document engineer with pixel-perfect reading ability.
-You receive ONE page image plus a verbatim OCR baseline for that page.
-Produce structured Markdown that reproduces the page faithfully for CAD/RFQ.
-Preserve dimensions (φ, ø, R, t=), tables, handwriting, crossed-out corrections, title blocks.
-Use markdown tables for tabular layout. Image wins over OCR on conflicts.
+const SKILL = `You read ONE page image plus a verbatim OCR baseline and produce structured Markdown.
+Reproduce the page faithfully: handwriting, printed text, charts, tables, title blocks, and manufacturing callouts (φ, ø, R, t=).
+Copy visible numbers, axis labels, and table cells verbatim. Image wins over OCR on conflicts.
+If a figure or rate is unreadable, write [illegible] — never invent a number.
+Preserve crossed-out corrections and margin notes. Use markdown tables for tabular layout.
 Do NOT invent text. Do NOT emit <PAGE> markers — one page only.`;
 
 function qwen9bDocBase(): string | null {
@@ -128,7 +128,7 @@ async function fusePageMarkdown(
     const prompt =
         `Synthesize page ${pageNum} of ${total}.\n\n` +
         `## OCR baseline (image wins on conflict)\n\n${ocrSlice || "[no OCR text]"}\n\n` +
-        "## Task\nOutput genius Markdown for this page only.";
+        "## Task\nOutput Markdown for this page only. Copy visible numbers verbatim; write [illegible] when a figure is unreadable.";
     const timeoutMs = Number.parseInt(process.env.SHINRAI_PIXELRAG_TIMEOUT_MS || "300000", 10);
     const maxTokens = Number.parseInt(process.env.SHINRAI_PIXELRAG_MAX_TOKENS || "8192", 10);
     try {
