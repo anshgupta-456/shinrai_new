@@ -121,7 +121,7 @@ Node Core-BE owns `gbrainClient.index()` and all brain writes.
 
 ---
 
-## 3. Big picture — who owns what
+## 3. Big picture — who owns what {#3-big-picture--who-owns-what}
 
 ```
 ┌─────────────┐     ┌──────────────────┐     ┌─────────────────┐
@@ -209,7 +209,7 @@ sequenceDiagram
 
 ---
 
-## 5. Write path — ingest
+## 5. Write path — ingest {#5-write-path--ingest}
 
 ### 5.1 Entry points
 
@@ -324,7 +324,7 @@ This is how TRUST survives VLM text swaps.
 
 ---
 
-## 6. Index path — GBrain storage
+## 6. Index path — GBrain storage {#6-index-path--gbrain-storage}
 
 **Service:** `projects/shinrai/brain/shinrai_gbrain/` (FastAPI)  
 **Ports:** `:8210` (corp/edu), `:8212` (`gbrain-factory`)
@@ -365,7 +365,7 @@ Dense search today is **brute-force cosine** over the ns embedding matrix (exact
 
 ---
 
-## 7. Read path — hybrid retrieval
+## 7. Read path — hybrid retrieval {#7-read-path--hybrid-retrieval}
 
 ### 7.1 `POST /search` algorithm (live code)
 
@@ -425,7 +425,7 @@ Same retriever; different consumers.
 
 ---
 
-## 8. Grounding — Core BE → genius
+## 8. Grounding — Core BE → genius {#8-grounding--core-be--genius}
 
 ### 8.1 When grounding runs
 
@@ -480,7 +480,7 @@ Retrieved text **cannot** mint approvals. HMAC approve-then-send tools remain mi
 
 ---
 
-## 9. TRUST citations — FE
+## 9. TRUST citations — FE {#9-trust-citations--fe}
 
 1. Early SSE `agent_sources` lists citations for the Sources panel.
 2. Click `[n]` / source row → load page via `GET /agent/files/:id/pages/:n`.
@@ -664,7 +664,7 @@ Synthetic raster baselines historically below the old **0.907** char-bigram bar;
 
 ---
 
-## 17. What is NOT done / default-off
+## 17. What is NOT done / default-off {#17-what-is-not-done--default-off}
 
 | Item | Status |
 |------|--------|

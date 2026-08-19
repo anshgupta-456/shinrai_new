@@ -141,7 +141,7 @@ Inherited from Factory / Files / GBrain, specialised for meetings:
 | **MP-18** | Single orchestrator writer | Meetings stage workers cardinality = 1 per Core DB until lease ADR ([ADR-0018](../../adr/0018-meetings-orchestrator-cardinality.md)) |
 
 !!! note "P0 review-board closure"
-    Critical bugs BUG-01…BUG-12 are closed by [ADR-0010…0020](../../adr/) + [P0-RESOLUTIONS](P0-RESOLUTIONS.md) + [NORMATIVE-AMENDMENTS-P0](NORMATIVE-AMENDMENTS-P0.md). Implement from those ADRs; do not re-open sealed verbatim reruns or agent mint without hash gates.
+    Critical bugs BUG-01…BUG-12 are closed by `adr/` + [P0-RESOLUTIONS](P0-RESOLUTIONS.md) + [NORMATIVE-AMENDMENTS-P0](NORMATIVE-AMENDMENTS-P0.md). Implement from those ADRs; do not re-open sealed verbatim reruns or agent mint without hash gates.
 
 ---
 

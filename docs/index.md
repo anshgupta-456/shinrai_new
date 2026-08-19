@@ -6,13 +6,13 @@ tags:
   - trust
   - on-prem
 date: 2026-07-25
-last_updated: 2026-08-02
+last_updated: 2026-08-20
 ---
 
 # SHINRAI Platform
 
 !!! info "Documentation status"
-    Site-wide review: **2026-08-02**. Live product:
+    Site-wide review: **2026-08-20**. Live product:
     [shinrai.shristyverse.com](https://shinrai.shristyverse.com).
 
 !!! abstract "SHINRAI (信頼 = TRUST)"
@@ -82,7 +82,15 @@ Products are gated at runtime by `SHINRAI_ALLOWED_PRODUCTS` (backend) and
 
 -   :material-file-document: **Document RAG & eval?**
 
-    [Files → Ingest → GBrain](pipelines/files-rag.md) · [Corporate RAG runbook](evaluation/corporate-rag-eval.md) · [Latest results (2026-07-25)](evaluation/corporate-rag-results-2026-07-25.md).
+    [RAG as built](RAG-SYSTEM-AS-BUILT.md) · [Corporate RAG v2](CORPORATE-RAG-V2-PIPELINE.md) · [Files → Ingest → GBrain](pipelines/files-rag.md) · [Corporate RAG runbook](evaluation/corporate-rag-eval.md).
+
+-   :material-book-open-variant: **Design records?**
+
+    Binding architecture, moat, ingest/GBrain plans, and Factory intake live under **Design records** in the sidebar. Start at [ARCHITECTURE.md](ARCHITECTURE.md) and [PRODUCT-DESIGN.md](PRODUCT-DESIGN.md).
+
+-   :material-puzzle: **Model roles & SKU packs?**
+
+    [Role / plugin / SKU pack design](superpowers/specs/2026-08-19-model-role-plugin-sku-pack-design.md) · [Slice A bind](superpowers/plans/2026-08-19-model-role-bind-slice-a.md) · [Slice B packs](superpowers/plans/2026-08-20-sku-pack-export-import-slice-b.md).
 
 </div>
 
@@ -109,6 +117,6 @@ graph LR
 !!! note "Source of truth"
     This documentation is generated from the code. Where the implementation was
     ambiguous, sections are marked **TODO – requires architectural clarification**
-    rather than guessed. The binding design records live under
-    [Design & Planning Records](getting-started/repository-overview.md#design-records)
-    (`docs/ARCHITECTURE.md`, `docs/DESIGN-V2-SYNTHESIS.md`, etc.).
+    rather than guessed. Binding design records are in the sidebar under
+    [Design records](getting-started/repository-overview.md#design-records)
+    ([ARCHITECTURE.md](ARCHITECTURE.md), [DESIGN-V2-SYNTHESIS.md](DESIGN-V2-SYNTHESIS.md), and related plans).

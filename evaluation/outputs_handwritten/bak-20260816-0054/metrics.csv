@@ -1,3 +1,0 @@
-scope,n,n_answer,n_retrieval,exact_match,token_f1,answer_accuracy,numeric_accuracy,semantic_similarity,recall@5,recall@10,precision@5,mrr,hit_rate,citation_accuracy,dense_used_rate,rerank_used_rate,degraded_rate,abstain_rate,avg_retrieval_latency_ms,avg_generation_latency_ms,avg_total_latency_ms,p95_total_latency_ms
-overall,60,60,60,0.0167,0.2528,0.4,0.75,,0.95,0.95,0.19,0.8972,0.95,1.0,0.2667,0.2167,0.7833,0.0,66238.7053,655.282,43704.8053,133266.64
-custom,60,60,60,0.0167,0.2528,0.4,0.75,,0.95,0.95,0.19,0.8972,0.95,1.0,0.2667,0.2167,0.7833,0.0,66238.7053,655.282,43704.8053,133266.64

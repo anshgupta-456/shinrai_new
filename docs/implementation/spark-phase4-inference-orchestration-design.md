@@ -1006,7 +1006,7 @@ Do **not** start free-form agent DAG synthesis before M9 baselines exist.
 
 ### 28.6 Open questions (design review required)
 
-#### OAD-P4-1 — SIL vs Hermes
+#### OAD-P4-1 — SIL vs Hermes {#oad-p4-1--sil-vs-hermes}
 
 | | |
 |---|---|
@@ -1015,7 +1015,7 @@ Do **not** start free-form agent DAG synthesis before M9 baselines exist.
 | **Options** | (A) SIL replaces Hermes loop · (B) SIL plans, Hermes executes tools · (C) Dual-run strangler |
 | **Recommendation** | **(C) strangler**: SIL owns recipes for RAG/OCR/search first; tool-heavy assistant turns keep Hermes until M7/M8 prove mint parity |
 
-#### OAD-P4-2 — GBrain peers vs Spark for embed/rerank
+#### OAD-P4-2 — GBrain peers vs Spark for embed/rerank {#oad-p4-2--gbrain-peers-vs-spark-for-embedrerank}
 
 | | |
 |---|---|
@@ -1023,7 +1023,7 @@ Do **not** start free-form agent DAG synthesis before M9 baselines exist.
 | **Impact** | Latency, admission coupling, deploy topology |
 | **Recommendation** | Adapter with dual backend; cut over after M5 + measured parity |
 
-#### OAD-P4-3 — Spark OCR vs product OCR
+#### OAD-P4-3 — Spark OCR vs product OCR {#oad-p4-3--spark-ocr-vs-product-ocr}
 
 | | |
 |---|---|
@@ -1031,14 +1031,14 @@ Do **not** start free-form agent DAG synthesis before M9 baselines exist.
 | **Impact** | User-visible quality; TRUST citations |
 | **Recommendation** | Product paths use ingest/Unlimited-OCR; Spark OCR reserved for kind-generality / experimental recipes until a real OCR model manifest ships |
 
-#### OAD-P4-4 — Static recipes vs LLM-planned DAGs
+#### OAD-P4-4 — Static recipes vs LLM-planned DAGs {#oad-p4-4--static-recipes-vs-llm-planned-dags}
 
 | | |
 |---|---|
 | **Question** | When may the planner emit free-form DAGs? |
 | **Recommendation** | After P4-M9 baselines; require schema validation + budget caps + eval gate |
 
-#### OAD-P4-5 — SIL implementation language
+#### OAD-P4-5 — SIL implementation language {#oad-p4-5--sil-implementation-language}
 
 | | |
 |---|---|

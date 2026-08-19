@@ -93,20 +93,20 @@ more than a few weeks have passed.
 
 | ID | Defect | Status | Evidence |
 |---|---|---|---|
-| **B1** | Reranker is blind to the identity header | ✅ VERIFIED — but **moot on H200**, see W1 | Index builds `_index_text` at [`server.py:365`](../projects/shinrai/brain/shinrai_gbrain/server.py); rerank scores bare `chunks[rid].content` at [`server.py:487`](../projects/shinrai/brain/shinrai_gbrain/server.py). 🔴 On the live deployment the reranker **never executes** (Spark `tenant_throttled` at 50 passages) |
-| **B2a** | `title` is the raw filename | ✅ VERIFIED | 4 call sites: [`ingest.ts`](../projects/shinrai/BE/src/routes/ingest.ts) lines **263, 396, 449, 764** |
-| **B2b** | No sections on the PDF / plain-text / image lane | ✅ VERIFIED | [`parser_router.py:45`](../projects/shinrai/ingest/shinrai_ingest/parser_router.py) routes only `docx/xlsx/csv/md` natively; everything else → LiteParse, which emits `sections == []` → [`chunk_sections`](../projects/shinrai/ingest/shinrai_ingest/chunker.py) falls straight through to `chunk_parsed` |
-| **B3** | Cited quote carries the previous chunk's tail | ✅ VERIFIED (but see §1.2) | [`chunker.py:84–92`](../projects/shinrai/ingest/shinrai_ingest/chunker.py) |
-| **B4** | Dedup only catches byte-identical chunks | ✅ VERIFIED | `_dedup_candidates` normalises whitespace and compares exact equality — [`server.py:252`](../projects/shinrai/brain/shinrai_gbrain/server.py) |
-| **B5** | No answer contract in the grounding fence | ✅ VERIFIED | Four citation-hygiene rules only — [`brainClient.ts:236–241`](../projects/shinrai/BE/src/lib/brainClient.ts) |
-| **B6** | Abstention built but off | ✅ VERIFIED | `min_score` optional, defaults `None` — [`server.py:442`](../projects/shinrai/brain/shinrai_gbrain/server.py) |
-| **B7** | BM25 query is a bare OR-join | ✅ VERIFIED | `fts_match_query` in [`tokenize_ja.py`](../projects/shinrai/brain/shinrai_gbrain/tokenize_ja.py) |
-| **B8** | Dense search full-scans the namespace | ✅ VERIFIED | `SELECT id, emb FROM chunks` + `np.vstack` per query — [`nsstore.py:490`](../projects/shinrai/brain/shinrai_gbrain/nsstore.py) |
-| **A1** | Eval corpus: 5 correct answers per question | ✅ VERIFIED — **not fixed** | `fy = 2022 + (doc_idx % 4)` at [`make_text_reports.py:242`](../evaluation/scripts/make_text_reports.py) |
-| **INF-1** | Genius alias serves a 4B CPU model, CoT off | ✅ VERIFIED | Active block of [`deploy/llm-stack/docker-compose.yml`](../deploy/llm-stack/docker-compose.yml): `name: shristyverse-llm-cpu`, `-ngl 0`, `--reasoning-budget 0`, `-ctv q4_0`, `--alias shinrai-genius` on `gemma-4-E4B-it-Q4_K_M.gguf`. `D:/models` contains only `gemma4-e4b/` and `retrieval/` |
-| **INF-2** | `temperature 0.3` on the correctness-critical lane | ✅ VERIFIED | [`llm.ts:109`](../projects/shinrai/BE/src/lib/llm.ts) |
-| **INF-3** | Agentic turn sets no sampling params at all | ✅ VERIFIED | [`agentRuntime.ts:521–524`](../projects/shinrai/BE/src/lib/agentRuntime.ts) passes only `instructions` + `input`. ⚠️ And it **cannot** — `/v1/runs` ignores sampling keys entirely (§W0.2) |
-| **INF-4** | Grounding sits mid-prompt; last instruction names tables/charts | ✅ VERIFIED | [`chats.ts:514`](../projects/shinrai/BE/src/routes/chats.ts) appends `webGate` + `localeGate` after the context blocks |
+| **B1** | Reranker is blind to the identity header | ✅ VERIFIED — but **moot on H200**, see W1 | Index builds `_index_text` at `projects/shinrai/brain/shinrai_gbrain/server.py`; rerank scores bare `chunks[rid].content` at `projects/shinrai/brain/shinrai_gbrain/server.py`. 🔴 On the live deployment the reranker **never executes** (Spark `tenant_throttled` at 50 passages) |
+| **B2a** | `title` is the raw filename | ✅ VERIFIED | 4 call sites: `projects/shinrai/BE/src/routes/ingest.ts` lines **263, 396, 449, 764** |
+| **B2b** | No sections on the PDF / plain-text / image lane | ✅ VERIFIED | `projects/shinrai/ingest/shinrai_ingest/parser_router.py` routes only `docx/xlsx/csv/md` natively; everything else → LiteParse, which emits `sections == []` → `projects/shinrai/ingest/shinrai_ingest/chunker.py` falls straight through to `chunk_parsed` |
+| **B3** | Cited quote carries the previous chunk's tail | ✅ VERIFIED (but see §1.2) | `projects/shinrai/ingest/shinrai_ingest/chunker.py` |
+| **B4** | Dedup only catches byte-identical chunks | ✅ VERIFIED | `_dedup_candidates` normalises whitespace and compares exact equality — `projects/shinrai/brain/shinrai_gbrain/server.py` |
+| **B5** | No answer contract in the grounding fence | ✅ VERIFIED | Four citation-hygiene rules only — `projects/shinrai/BE/src/lib/brainClient.ts` |
+| **B6** | Abstention built but off | ✅ VERIFIED | `min_score` optional, defaults `None` — `projects/shinrai/brain/shinrai_gbrain/server.py` |
+| **B7** | BM25 query is a bare OR-join | ✅ VERIFIED | `fts_match_query` in `projects/shinrai/brain/shinrai_gbrain/tokenize_ja.py` |
+| **B8** | Dense search full-scans the namespace | ✅ VERIFIED | `SELECT id, emb FROM chunks` + `np.vstack` per query — `projects/shinrai/brain/shinrai_gbrain/nsstore.py` |
+| **A1** | Eval corpus: 5 correct answers per question | ✅ VERIFIED — **not fixed** | `fy = 2022 + (doc_idx % 4)` at `evaluation/scripts/make_text_reports.py` |
+| **INF-1** | Genius alias serves a 4B CPU model, CoT off | ✅ VERIFIED | Active block of `deploy/llm-stack/docker-compose.yml`: `name: shristyverse-llm-cpu`, `-ngl 0`, `--reasoning-budget 0`, `-ctv q4_0`, `--alias shinrai-genius` on `gemma-4-E4B-it-Q4_K_M.gguf`. `D:/models` contains only `gemma4-e4b/` and `retrieval/` |
+| **INF-2** | `temperature 0.3` on the correctness-critical lane | ✅ VERIFIED | `projects/shinrai/BE/src/lib/llm.ts` |
+| **INF-3** | Agentic turn sets no sampling params at all | ✅ VERIFIED | `projects/shinrai/BE/src/lib/agentRuntime.ts` passes only `instructions` + `input`. ⚠️ And it **cannot** — `/v1/runs` ignores sampling keys entirely (§W0.2) |
+| **INF-4** | Grounding sits mid-prompt; last instruction names tables/charts | ✅ VERIFIED | `projects/shinrai/BE/src/routes/chats.ts` appends `webGate` + `localeGate` after the context blocks |
 
 ## 1.2 ⚠️ Corrections — two claims the code contradicts
 
@@ -115,30 +115,30 @@ These matter because they change the cost of two work items by an order of magni
 ### ⚠️ C1 — xlsx already produces sections
 
 The gap audit lists `parsers/xlsx.py ❌ no sections`. **False.**
-[`xlsx.py:90–102`](../projects/shinrai/ingest/shinrai_ingest/parsers/xlsx.py) builds one
+`projects/shinrai/ingest/shinrai_ingest/parsers/xlsx.py` builds one
 `Section` per worksheet (sheet title becomes `section_path`, exact char span, page = sheet
-number), and [`ingest/server.py:140`](../projects/shinrai/ingest/shinrai_ingest/server.py)
+number), and `projects/shinrai/ingest/shinrai_ingest/server.py`
 routes it through `chunk_sections`. Spreadsheets already carry structure and already get the
 identity header.
 
 **Consequence:** v2 §2.3's win on xlsx is real but **narrower than stated** — the gain is the
 *typed grid* (cells are currently flattened to tab-joined strings at
-[`xlsx.py:67`](../projects/shinrai/ingest/shinrai_ingest/parsers/xlsx.py)), not "structure
+`projects/shinrai/ingest/shinrai_ingest/parsers/xlsx.py`), not "structure
 where there was none." Re-scope the expectation accordingly.
 
 ### ⚠️ C2 — `content` and `retrieval_text` are already separated in the sidecar
 
 The v2 design presents `content` vs `retrieval_text` (§4.5) as a new architecture. In fact
-[`chunker.py`](../projects/shinrai/ingest/shinrai_ingest/chunker.py) already emits **both**
+`projects/shinrai/ingest/shinrai_ingest/chunker.py` already emits **both**
 fields, and its own docstring states the contract:
 
 > *"overlap chunks: `content` carries the previous tail, but `char_start`/`char_end`/
 > `primary_content` point at the CURRENT span only — embed `content`, display/cite
 > `primary_content`."*
 
-The sidecar returns both at [`ingest/server.py:166`](../projects/shinrai/ingest/shinrai_ingest/server.py)
+The sidecar returns both at `projects/shinrai/ingest/shinrai_ingest/server.py`
 and `:275`. **The BE never reads `primary_content` — zero references in the entire BE tree.**
-It forwards `o.content`, and [`brainClient.ts:220`](../projects/shinrai/BE/src/lib/brainClient.ts)
+It forwards `o.content`, and `projects/shinrai/BE/src/lib/brainClient.ts`
 slices the quote from that.
 
 **Consequence:** the TRUST-critical citation bug (B3) is a **two-line field-selection fix**
@@ -149,7 +149,7 @@ this document.
 
 | Item | Status |
 |---|---|
-| [`ops/ws-product-spark-cutover.sh`](../ops/ws-product-spark-cutover.sh) had **2 unresolved merge-conflict markers** | ✅ **RESOLVED.** The script was a bash parse error and could not run at all. Resolved to the HEAD (M1 env-hygiene) side; it now executes and passes its own gates. |
+| `ops/ws-product-spark-cutover.sh` had **2 unresolved merge-conflict markers** | ✅ **RESOLVED.** The script was a bash parse error and could not run at all. Resolved to the HEAD (M1 env-hygiene) side; it now executes and passes its own gates. |
 | [`implementation/product-ws-to-spark-local-matrix.md`](implementation/product-ws-to-spark-local-matrix.md) conflict markers | ✅ **RESOLVED** — HEAD side kept (the two 2026-08-05 cross-links). |
 | ⚠️ Merge also silently reverted a documented M1 default | ✅ **FIXED.** `docker-compose.spark-cutover.yml` had `FACTORY_VISION_BACKEND:-qwen9b`, but [`m1-env-hygiene-report`](implementation/m1-env-hygiene-report-2026-08-05.md) §35 specifies **gemma defaults** — and the restored script *asserts* it. Qwen9B is not Spark-resident under `max_llm_residents=1`, so the qwen9b default pointed Factory at an absent sidecar. Restored to `gemma`. |
 
@@ -157,7 +157,7 @@ this document.
 
 Stated because the rest of this document is one-sided by design.
 
-- **Namespace isolation** ([`nsstore.py:51`](../projects/shinrai/brain/shinrai_gbrain/nsstore.py))
+- **Namespace isolation** (`projects/shinrai/brain/shinrai_gbrain/nsstore.py`)
   — length-prefixed injective ns keys, engraving re-verified on every open, embedding-profile
   locked fail-closed. Separation by construction. **Treat any change here as a security change.**
 - **Honest degrade** — `dense_used` / `rerank_used` / `abstained` plumbed end-to-end; 503 at
@@ -167,7 +167,7 @@ Stated because the rest of this document is one-sided by design.
 - **Transactional `replace_document` + FTS delete-sync**, including the external-content
   ordering trap.
 - **The additive migration pattern** at
-  [`nsstore.py:280`](../projects/shinrai/brain/shinrai_gbrain/nsstore.py)
+  `projects/shinrai/brain/shinrai_gbrain/nsstore.py`
   (`_migrate_section_columns`) — **copy this pattern verbatim** for every schema change in W3.
 
 ---
@@ -181,9 +181,9 @@ The RTX 6000 Ada workstation is retired. There is no third plane. Authority:
 
 | Surface | Runs where | Wiring |
 |---|---|---|
-| **Genius LLM** | H200, behind authenticated OpenAI proxy `:8910` → Spark loopback engine | [`ops/h200-genius-openai-proxy.py`](../ops/h200-genius-openai-proxy.py); `SHINRAI_GENIUS_URL=http://127.0.0.1:8910/v1` |
+| **Genius LLM** | H200, behind authenticated OpenAI proxy `:8910` → Spark loopback engine | `ops/h200-genius-openai-proxy.py`; `SHINRAI_GENIUS_URL=http://127.0.0.1:8910/v1` |
 | **Fast lane** | **Collapsed into genius** — Spark law `max_llm_residents=1` | `SHINRAI_FASTLANE_URL` unset |
-| **Embed / rerank** | Spark `:8900`, aliases `embed` / `rerank` | Already implemented — [`backends.py`](../projects/shinrai/brain/shinrai_gbrain/backends.py), `SHINRAI_EMBED_BACKEND=spark` |
+| **Embed / rerank** | Spark `:8900`, aliases `embed` / `rerank` | Already implemented — `projects/shinrai/brain/shinrai_gbrain/backends.py`, `SHINRAI_EMBED_BACKEND=spark` |
 | **Unlimited-OCR** | H200 `:9010` | `SIL_PRODUCT_OCR_URL` |
 | **PaddleOCR-jpn** | H200 `:8829` (CPU) | LiteParse `ocr_server_url` |
 | **Ingest sidecar** | H200 `:8209`, or **local** under local-first | tunnel / local wedge |
@@ -200,12 +200,12 @@ instruction decomposes into three different actions in three different places:
    `--reasoning-budget 0`. Anything resolving that alias is being served a 4B on CPU with no
    chain-of-thought. **Retire or rename it** (§W0.4).
 2. **`--reasoning-budget -1` now belongs to the H200 engine launch**, not to this compose file.
-   It lives wherever [`ops/h200-1gpu-plane.sh`](../ops/h200-1gpu-plane.sh) starts `llama-server`
+   It lives wherever `ops/h200-1gpu-plane.sh` starts `llama-server`
    on the Spark side.
 3. **Sampling stays a BE fix.** ✅ VERIFIED: the `:8910` proxy is a body pass-through — it does
    not rewrite or inject sampling parameters. So `temperature` and `seed` land in
-   [`llm.ts`](../projects/shinrai/BE/src/lib/llm.ts) and
-   [`agentRuntime.ts`](../projects/shinrai/BE/src/lib/agentRuntime.ts), and reach the engine
+   `projects/shinrai/BE/src/lib/llm.ts` and
+   `projects/shinrai/BE/src/lib/agentRuntime.ts`, and reach the engine
    unmodified.
 
 ## 2.3 The topology's one gift to v2
@@ -224,11 +224,11 @@ ingest lane that is entirely acceptable — it is not on any interactive path. T
 ## 2.4 Two topology cautions
 
 - **Embedding-profile engraving is fail-closed.** `_ensure_embedding_profile_locked`
-  ([`nsstore.py`](../projects/shinrai/brain/shinrai_gbrain/nsstore.py)) engraves
+  (`projects/shinrai/brain/shinrai_gbrain/nsstore.py`) engraves
   `embedding_model` + `embedding_dim` per namespace and refuses to open on mismatch. Switching
   the embed lane from local bge-m3 to Spark **must** keep the same registered model identity and
   dim (1024), or every existing namespace fails closed and needs a full reindex. Verify against
-  [`embedding_registry.py`](../projects/shinrai/brain/shinrai_gbrain/embedding_registry.py)
+  `projects/shinrai/brain/shinrai_gbrain/embedding_registry.py`
   before flipping `SHINRAI_EMBED_BACKEND`.
 - **Retrieval latency is now network-bound.** The measured 658 ms mean retrieval on only ~800
   chunks was CPU embed + CPU rerank. On Spark it becomes a tunnel round-trip per query. Budget
@@ -280,7 +280,7 @@ Almost entirely configuration.
 ## W0.1 — Repair the eval corpus ✅ IMPLEMENTED
 
 > **Status 2026-08-13: built and verified.** Both generators now derive identity from one shared
-> `_corp_identity()` in [`make_scanned_pdfs.py`](../evaluation/scripts/make_scanned_pdfs.py), so
+> `_corp_identity()` in `evaluation/scripts/make_scanned_pdfs.py`, so
 > the text and scanned corpora cannot drift apart. Verified: `(company, FY, quarter)` unique over
 > 100 and 500 documents · 100/100 distinct keys materialised · company present on **every** page
 > of every document · no slot renders twice with different numbers · the uniqueness assertion
@@ -297,15 +297,15 @@ Almost entirely configuration.
 > Page **geometry** was confirmed correct (header → rule → content → footer, no overlap); the
 > rendered charts and true font sizes need `pip install -r evaluation/requirements.txt`.
 
-**Files:** [`evaluation/scripts/make_text_reports.py`](../evaluation/scripts/make_text_reports.py),
-[`evaluation/scripts/make_scanned_pdfs.py`](../evaluation/scripts/make_scanned_pdfs.py)
+**Files:** `evaluation/scripts/make_text_reports.py`,
+`evaluation/scripts/make_scanned_pdfs.py`
 
 Three independent defects, three independent fixes. All three are required — fixing one or two
 leaves the ceiling in place.
 
 ### (a) Make `(company, FY, quarter)` a unique key
 
-✅ VERIFIED current state — [`make_text_reports.py:240–243`](../evaluation/scripts/make_text_reports.py):
+✅ VERIFIED current state — `evaluation/scripts/make_text_reports.py`:
 
 ```python
 company     = _COMPANIES[doc_idx % len(_COMPANIES)]
@@ -349,8 +349,8 @@ FY2022 Q1 · FY2023 Q2 · FY2024 Q3 · FY2025 Q4 · FY2026 Q1.
 
 ### (b) Stamp identity on every page, not just the cover
 
-✅ VERIFIED: [`_page_cover`](../evaluation/scripts/make_text_reports.py) (line 74) writes the
-company name; [`_fill_body_page`](../evaluation/scripts/make_text_reports.py) (line 93) never
+✅ VERIFIED: `evaluation/scripts/make_text_reports.py` (line 74) writes the
+company name; `evaluation/scripts/make_text_reports.py` (line 93) never
 does. Of ~8 chunks per document, exactly one contains the company name — and it is the cover,
 which holds none of the financial data.
 
@@ -373,7 +373,7 @@ W3 lands, the in-page header is what carries it.
 
 ### (c) Stop documents contradicting themselves
 
-✅ VERIFIED — [`make_text_reports.py:250–252`](../evaluation/scripts/make_text_reports.py):
+✅ VERIFIED — `evaluation/scripts/make_text_reports.py`:
 
 ```python
 body_pages = max(0, pages - 2) if pages > 2 else max(0, pages - 1)
@@ -488,17 +488,17 @@ reproducible *and* genuinely independent. It was previously neither.
 nothing.**
 
 ✅ VERIFIED in the vendored runtime: `_handle_runs`
-([`gateway/platforms/api_server.py:3744`](../projects/shinrai/agents/hermes/gateway/platforms/api_server.py))
+(`projects/shinrai/agents/hermes/gateway/platforms/api_server.py`)
 reads only `input`, `instructions`, `previous_response_id`, `conversation_history`, `session_id`,
 plus the SHINRAI additions `user_id` and `web_enabled`. **Unknown body keys are silently
 discarded.** Any `temperature` or `seed` sent from Core would vanish without an error.
 
 The working seam is the runtime home config. hermes merges the custom provider's `extra_body`
 into the OpenAI request
-([`agent/agent_init.py::_merge_custom_provider_extra_body`](../projects/shinrai/agents/hermes/agent/agent_init.py)),
+(`projects/shinrai/agents/hermes/agent/agent_init.py`),
 so sampling is pinned in
-[`agents/runtime/home-template/config.yaml`](../projects/shinrai/agents/runtime/home-template/config.yaml)
-and substituted by [`mk-home.sh`](../projects/shinrai/agents/runtime/mk-home.sh):
+`projects/shinrai/agents/runtime/home-template/config.yaml`
+and substituted by `projects/shinrai/agents/runtime/mk-home.sh`:
 
 ```yaml
   extra_body:
@@ -691,11 +691,11 @@ citation-accurate numbers, 4-bit V-cache is the wrong place to buy memory back.
 >
 > ⚠️ **Reframed during implementation.** The inference audit guessed this compose was "a Windows
 > dev-box CPU config that got committed over the WS GPU stack" — i.e. an accident to delete.
-> It is not. [`start-shinrai.ps1`](../start-shinrai.ps1) actively drives it, and with the Product
+> It is not. `start-shinrai.ps1` actively drives it, and with the Product
 > WS retired, **a local CPU lane is a legitimate deployment target.** The defect was never that
 > the stack exists; it is that nothing distinguished it from the genius.
 
-[`deploy/llm-stack/docker-compose.yml`](../deploy/llm-stack/docker-compose.yml) currently binds
+`deploy/llm-stack/docker-compose.yml` currently binds
 `--alias shinrai-genius` to `gemma-4-E4B-it-Q4_K_M.gguf` on CPU with CoT off. Whatever resolves
 that alias gets a 4B edge model.
 
@@ -826,7 +826,7 @@ files. **Ship this wave independently of whether v2 ever gets built.**
 
 ## W1.1 — Give the reranker the same text the index lanes got
 
-**File:** [`brain/shinrai_gbrain/server.py`](../projects/shinrai/brain/shinrai_gbrain/server.py)
+**File:** `projects/shinrai/brain/shinrai_gbrain/server.py`
 
 ✅ VERIFIED asymmetry: line 365 indexes `_index_text(title, r)` into **both** dense and BM25;
 line 487 hands the reranker `chunks[rid].content` — bare body, no identity. The reranker
@@ -860,7 +860,7 @@ rr = rerank.rerank(
 ```
 
 ✅ VERIFIED feasible with **no schema change**: `fetch_chunks`
-([`nsstore.py:521`](../projects/shinrai/brain/shinrai_gbrain/nsstore.py)) already joins
+(`projects/shinrai/brain/shinrai_gbrain/nsstore.py`) already joins
 `documents.title` and selects `section_path`, so both fields are on `ChunkRow` at the call site.
 
 Keep the existing `SHINRAI_GBRAIN_IDENTITY_HEADER` flag governing both sides so index and rerank
@@ -870,8 +870,8 @@ can never drift apart, and so the A/B is one env var.
 
 ## W1.2 — Cite `primary_content`, not `content`
 
-**Files:** [`BE/src/routes/ingest.ts`](../projects/shinrai/BE/src/routes/ingest.ts),
-[`BE/src/lib/brainClient.ts`](../projects/shinrai/BE/src/lib/brainClient.ts)
+**Files:** `projects/shinrai/BE/src/routes/ingest.ts`,
+`projects/shinrai/BE/src/lib/brainClient.ts`
 
 ⚠️ Per correction **C2**: the sidecar already returns both fields; the BE drops
 `primary_content` on the floor and quotes `content`, which begins with up to 200 characters
@@ -900,7 +900,7 @@ test — it is a correctness property, not a tuning choice.
 
 ## W1.3 — Recover the wasted top_k slots
 
-**File:** [`brain/shinrai_gbrain/server.py`](../projects/shinrai/brain/shinrai_gbrain/server.py)
+**File:** `projects/shinrai/brain/shinrai_gbrain/server.py`
 
 ✅ VERIFIED: `_dedup_candidates` (line 252) suppresses only exact whitespace-normalised
 equality. The duplication the pipeline actually produces is the 200-char overlap tail, which is
@@ -931,9 +931,9 @@ abstention rate approximates the known-unanswerable fraction.
 
 ## W1.5 — Fix the prompt, three ways
 
-**Files:** [`BE/src/lib/brainClient.ts`](../projects/shinrai/BE/src/lib/brainClient.ts),
-[`BE/src/routes/chats.ts`](../projects/shinrai/BE/src/routes/chats.ts),
-[`BE/src/lib/agentRuntime.ts`](../projects/shinrai/BE/src/lib/agentRuntime.ts)
+**Files:** `projects/shinrai/BE/src/lib/brainClient.ts`,
+`projects/shinrai/BE/src/routes/chats.ts`,
+`projects/shinrai/BE/src/lib/agentRuntime.ts`
 
 ### (a) Add an answer contract
 
@@ -949,7 +949,7 @@ question and say so; decline rather than synthesise when no excerpt matches.
 
 ### (b) De-prime the locale gate
 
-✅ VERIFIED: `localeGate` ([`chats.ts:81`](../projects/shinrai/BE/src/routes/chats.ts)) is the
+✅ VERIFIED: `localeGate` (`projects/shinrai/BE/src/routes/chats.ts`) is the
 last thing the model reads, and it names **tables, column labels, chart titles, and viz arrays**
 — four formatting affordances in the highest-salience position in the prompt. The measured
 failure is the model emitting `{"kind":"table",…}` instead of a number.
@@ -1040,14 +1040,14 @@ Three properties that carry the whole design:
   model, not from a 30-char substring match.
 - **`reading_order` is explicit.** Multi-column PDFs and JA vertical text stop scrambling.
 
-**Reuse what exists.** [`types.py`](../projects/shinrai/ingest/shinrai_ingest/types.py) already
+**Reuse what exists.** `projects/shinrai/ingest/shinrai_ingest/types.py` already
 defines `Section`, `StructuredTable`, `LayoutRegion`, `TextSegment` with the coordinate law
 documented. `ir.py` should *build on* those, not duplicate them — `TableGrid` is
 `StructuredTable` plus `header_rows` / `row_bboxes` / `col_labels`.
 
 **Coordinate law is unchanged and binding:** every bbox is canonical PDF points, top-left
 origin, `[x0, y0, x1, y1]`, displayed-page space. All conversion stays in
-[`coords.py`](../projects/shinrai/ingest/shinrai_ingest/coords.py) and nowhere else.
+`projects/shinrai/ingest/shinrai_ingest/coords.py` and nowhere else.
 
 ## W2.2 — The router
 
@@ -1064,7 +1064,7 @@ def classify(data: bytes, filename: str) -> RouteDecision:
 This is the **M3 document router** named in
 [`DOCUMENT-RAG-EVOLUTION-PLAN.md`](DOCUMENT-RAG-EVOLUTION-PLAN.md), finally built with a typed
 output instead of an implicit branch. Extend
-[`parser_router.py`](../projects/shinrai/ingest/shinrai_ingest/parser_router.py) — its
+`projects/shinrai/ingest/shinrai_ingest/parser_router.py` — its
 extension-dispatch and **fail-closed-for-owned-formats** doctrine are correct and must survive.
 
 ## W2.3 — Lanes
@@ -1080,7 +1080,7 @@ extension-dispatch and **fail-closed-for-owned-formats** doctrine are correct an
 **xlsx is still the highest-value cheap lane.** For a numeric-table-dominant corpus,
 spreadsheets are the highest-fidelity source available: real headers, real cells, formulas
 resolved to values, merged cells expanded — no OCR, no layout model, no inference. Just reading
-the format properly. Today [`xlsx.py:67`](../projects/shinrai/ingest/shinrai_ingest/parsers/xlsx.py)
+the format properly. Today `projects/shinrai/ingest/shinrai_ingest/parsers/xlsx.py`
 throws that fidelity away by tab-joining cells into a string.
 
 ## W2.4 — Quality report
@@ -1136,7 +1136,7 @@ everything, which is wrong for all five; the measured 8 chunks/doc at ~1063 char
 financial report is ~3 pages of numbers per chunk.
 
 Prototype cheaply first: ✅ VERIFIED that
-[`ingest/server.py:55`](../projects/shinrai/ingest/shinrai_ingest/server.py) already reads
+`projects/shinrai/ingest/shinrai_ingest/server.py` already reads
 `SHINRAI_INGEST_CHUNK_MAX_CHARS` (clamped 120–4000). A single global sweep over that env var
 tells you the shape of the curve before you write per-profile code.
 
@@ -1156,7 +1156,7 @@ The planner consumes **blocks**, not characters:
    invoice.
 
 Rules 1 and 2 already exist in a text-shaped form —
-[`chunk_sections`](../projects/shinrai/ingest/shinrai_ingest/chunker.py) and
+`projects/shinrai/ingest/shinrai_ingest/chunker.py` and
 `_looks_like_table` (line 190). W3 replaces the heuristic sniff with the IR's typed `kind`,
 which is strictly better and removes a class of false positive.
 
@@ -1194,7 +1194,7 @@ Header replication in `retrieval_text` is what makes a bare number retrievable. 
 
 ## W3.4 — 🔴 The blocking obstacle nobody flagged
 
-✅ VERIFIED — [`nsstore.py:141`](../projects/shinrai/brain/shinrai_gbrain/nsstore.py):
+✅ VERIFIED — `projects/shinrai/brain/shinrai_gbrain/nsstore.py`:
 
 ```sql
 evidence_type TEXT NOT NULL CHECK (evidence_type IN ('chunk','table')),
@@ -1217,7 +1217,7 @@ original design. Two options:
 defensible.
 
 ⚠️ **Second-order effect either way:** ✅ VERIFIED at
-[`server.py:529`](../projects/shinrai/brain/shinrai_gbrain/server.py), `/search` excludes
+`projects/shinrai/brain/shinrai_gbrain/server.py`, `/search` excludes
 `evidence_type == "memory"` by default and returns everything else. Any new retrievable row is
 therefore **included by default** — the `retrievable` / `returnable` flags must be honoured in
 the query, not assumed.
@@ -1245,7 +1245,7 @@ All nullable, all additive — a pre-migration ns file behaves exactly as today.
 
 ## W3.6 — `sqlite-vec` ships **in this wave**, not later
 
-✅ VERIFIED: [`dense_top`](../projects/shinrai/brain/shinrai_gbrain/nsstore.py) (line 490) runs
+✅ VERIFIED: `projects/shinrai/brain/shinrai_gbrain/nsstore.py` (line 490) runs
 `SELECT id, emb FROM chunks WHERE emb IS NOT NULL`, materialises the full matrix with
 `np.vstack`, and dots it — **every query**. At 800 chunks that is fine. At 10⁵ chunks × 1024
 dims × 4 B it is a **400 MB read and rebuild per search**.
@@ -1259,7 +1259,7 @@ per namespace, so isolation-by-construction survives intact. That property is wo
 marginally better ANN implementation, and it is why an external vector DB stays rejected.
 
 Also raise `CANDIDATE_POOL` (currently 40 per lane,
-[`server.py:49`](../projects/shinrai/brain/shinrai_gbrain/server.py)) once L0 exists — 40 dense
+`projects/shinrai/brain/shinrai_gbrain/server.py`) once L0 exists — 40 dense
 candidates across a 10⁵-chunk corpus is a very narrow funnel.
 
 ## W3.7 — Overlap, fixed properly
@@ -1457,7 +1457,7 @@ Both indexes coexist for the same tenant with zero cross-contamination, and roll
 flip rather than a restore.
 
 > 🔴 **This is a security change, not a refactor.** ✅ VERIFIED: `ns_key`
-> ([`nsstore.py:51`](../projects/shinrai/brain/shinrai_gbrain/nsstore.py)) is the Edu⟂Corp
+> (`projects/shinrai/brain/shinrai_gbrain/nsstore.py`) is the Edu⟂Corp
 > separation primitive, and the length-prefixed construction exists specifically to make the
 > mapping injective. Requirements:
 >

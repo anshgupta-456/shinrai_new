@@ -38,7 +38,7 @@ Everything below exists to make that sentence defensible.
 
 M0 was specified as blocking and then skipped. M1–M9 were implemented against a placeholder runner
 that emits `FILLER = ("spark", "engine", "runner", "ok")`
-([engine/runner.py:53](../../projects/spark/engine/src/spark_engine/runner.py:53)), and the
+(`projects/spark/engine/src/spark_engine/runner.py`), and the
 [Phase 2 baseline](../architecture/spark-phase2-baseline-2026-07-29.md) declared the phase complete
 on that basis.
 
@@ -48,13 +48,13 @@ existing work M0's answer can invalidate:
 - **Safe under either engine.** The ABI, the process split, the IPC transport, the budget authority,
   the supervisor, the metrics. These are engine-agnostic by construction — the reason the design
   ordered them first.
-- **At risk.** [`plugins/args.py`](../../projects/spark/src/spark/plugins/args.py) already contains
+- **At risk.** `projects/spark/src/spark/plugins/args.py` already contains
   argv for both candidates, written without measurement. The llama.cpp branch omits every flag this
   project runs in production (`-ctk q8_0 -ctv q4_0`, `--jinja`, `--reasoning-format deepseek`,
   context and layer counts), and the vLLM branch has never booted. Treat both as sketches.
 - **Unmeasured.** `ANCHOR_KV_BYTES_PER_TOKEN = 21_760` and
   `ANCHOR_KV_SEQ_CONST_BYTES = 115_964_416`
-  ([kv_cost.py:38](../../projects/spark/src/spark/memory/kv_cost.py:38)) are solved values, not
+  (`projects/spark/src/spark/memory/kv_cost.py`) are solved values, not
   measurements. Q3 replaces them.
 
 ---
@@ -94,9 +94,9 @@ splits in two, and **only M0-a is runnable today**.
 ## 3.5. Reduced-scope plan — the H200 budget is not free
 
 `hcd-dept-h200` is metered (`gpurun`, ~90 GPU-h/week per
-[the cluster memory](../../projects/spark) — do not spend the full spike budget against it. Most of
+`projects/spark` — do not spend the full spike budget against it. Most of
 M0-a is already answered by prior work on this cluster and on the WS, recorded in
-[AGENTS.md](../../AGENTS.md) and the operator's H200 notes. Re-deriving it wastes metered GPU time on
+`AGENTS.md` and the operator's H200 notes. Re-deriving it wastes metered GPU time on
 answers that already exist.
 
 | Step | GPU time | Why |
@@ -118,7 +118,7 @@ reduced scope unless a finding forces the full version.
 
 Everything routes through one fact: **the Gemma 4 26B-A4B QAT artifact this project ships is
 GGUF + a separate `mmproj`**, because that is what
-[AGENTS.md](../../AGENTS.md) records running in production at `/mnt/d/models/gemma4-qat/`.
+`AGENTS.md` records running in production at `/mnt/d/models/gemma4-qat/`.
 
 That creates a fork the P0 spike states abstractly and which is concrete here:
 
@@ -135,7 +135,7 @@ loader that takes the weights and drops `mmproj` has answered "no" to the model 
 
 ## 5. What is already known — do not re-measure it
 
-Prior evidence from the workstation, recorded in [AGENTS.md](../../AGENTS.md). It is from an RTX
+Prior evidence from the workstation, recorded in `AGENTS.md`. It is from an RTX
 6000 Ada, so treat throughput as indicative and capability as established:
 
 - **llama.cpp consumes the artifact.** 26B-A4B QAT + `mmproj`, 256K context, ~145 tok/s, text and
@@ -245,7 +245,7 @@ E cmn  common_init_: failed to create context with model '…/gemma-4-E4B-it-Q4_
    demanded with FA now off, and refuses to start.
 
 **This is not a missing-FA-entirely problem. It is a missing-kernel-for-this-combo problem, and the
-build referenced in [the H200 memory](../../projects/spark) was compiled without
+build referenced in `projects/spark` was compiled without
 `GGML_CUDA_FA_ALL_QUANTS`** (`cmake -B build -DGGML_CUDA=ON -DCMAKE_CUDA_ARCHITECTURES=90`, no
 further flags) — exactly what this predicts.
 
@@ -382,7 +382,7 @@ Q5   SPECULATIVE DECODING
 
 ---
 
-## 8. The decision record — M4 is blocked on this section being filled in
+## 8. The decision record — M4 is blocked on this section being filled in {#8-the-decision-record--m4-is-blocked-on-this-section-being-filled-in}
 
 > **Engine:** llama.cpp — **DECIDED.** `RunnerKind.LLAMACPP`
 > **Version:** `build 207 (afeebe1)`, ggml 0.16.0, built with `GGML_CUDA_FA_ALL_QUANTS=ON`

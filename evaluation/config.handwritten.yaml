@@ -22,8 +22,8 @@
 shinrai:
   api_base: "http://127.0.0.1:3001"
   auth:
-    email: "user@shinrai.shristyverse.com"
-    password: "password123"
+    email: "demo@shinrai.local"
+    password: "${SHINRAI_EVAL_PASSWORD}"
     product: "corporate"
     # Optional legacy tenant-only login. Prefer email+password above — Core
     # rejects tenant-only bodies unless SHINRAI_ALLOW_DEV_LOGIN=1. When both

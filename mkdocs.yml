@@ -13,15 +13,9 @@ docs_dir: docs
 site_dir: site
 use_directory_urls: true
 
-# Historical design/planning records live at docs/ root (ARCHITECTURE.md,
-# DESIGN-V2-SYNTHESIS.md, …). They are source material for this site, reachable
-# via links, and intentionally not part of the curated navigation.
+# Snippets and includes are not pages. Every other markdown file under docs/
+# must appear in nav (mkdocs build --strict).
 not_in_nav: |
-  /*.md
-  !/index.md
-  !/glossary.md
-  !/RUNBOOK-STARTUP.md
-  !/RUNBOOK-MANUAL-STARTUP.md
   /_includes/**
 
 # Repo links (Forgejo on-prem is the remote of record; GitHub mirror shown here).
@@ -130,7 +124,7 @@ validation:
 
 copyright: >-
   Copyright &copy; 2026 SHRISTYVERSE G.K (Japan) / スリスティバース合同会社 —
-  documentation last reviewed 2026-08-02
+  documentation last reviewed 2026-08-20
 
 extra:
   status:
@@ -150,7 +144,50 @@ nav:
       - getting-started/architecture-overview.md
       - getting-started/terminology.md
       - Start the stack (manual + SSH): RUNBOOK-STARTUP.md
+      - Manual startup (Windows): RUNBOOK-MANUAL-STARTUP.md
       - getting-started/development-setup.md
+  - Design records:
+      - Binding:
+          - ARCHITECTURE.md
+          - DESIGN-V2-SYNTHESIS.md
+          - PRODUCT-DESIGN.md
+          - DESIGN-LANGUAGE.md
+          - ARCHITECTURE-PRODUCT-SPLIT.md
+          - CLIENT-ONPREM-APPLIANCE-ARCHITECTURE.md
+          - DECISIONS-2026-06-10.md
+          - PROJECT-OPERATING-MODEL.md
+          - AUTH-BOOTSTRAP.md
+      - Moat and agents:
+          - MOAT-IN-LOOP-PLAN.md
+          - ACTION-LAYER.md
+          - MEMORY-ARCHITECTURE.md
+          - HERMES-VENDOR-PLAN.md
+          - DURABLE-RUN-PLAN.md
+          - BACKEND-SERVICES-PLAN.md
+      - RAG:
+          - RAG-SYSTEM-AS-BUILT.md
+          - CORPORATE-RAG-V2-PIPELINE.md
+          - INGEST-PLAN.md
+          - GBRAIN-PLAN.md
+          - DOCUMENT-RAG-EVOLUTION-PLAN.md
+          - DOCUMENT-RAG-UPGRADE-PLAN-2026-08-13.md
+      - Email and meetings:
+          - EMAIL-CALENDAR-PLAN.md
+          - EMAIL-MISSION-CONTROL.md
+          - P8-GOOGLE-OAUTH-GCP.md
+          - P8-EMAIL-CALENDAR-UI-SPEC.md
+          - MEETING-CAPTIONS-AUDIT.md
+          - MEETING-INTELLIGENCE-HANDOFF.md
+      - Factory:
+          - FACTORY-INTAKE-ARCHITECTURE.md
+          - FACTORY-ROADMAP-2026-07-14.md
+          - FACTORY-PHASE-1-RESET.md
+          - FACTORY-BASELINE-DIFF-LEDGER.md
+      - Historical:
+          - WS-BEAST-PLAN.md
+          - ROADMAP-P9.md
+          - TOOL-GAPS-P9.md
+          - CODEBASE-AUDIT-2026-06-14.md
   - Architecture:
       - SHINRAI platform:
           - architecture/overall-system.md
@@ -226,6 +263,9 @@ nav:
               - architecture/sdk/spark-global-resource-management.md
               - architecture/sdk/h200-global-resource-management-acceptance.md
               - architecture/sdk/end-to-end-system-validation.md
+              - architecture/sdk/laptop-h200-infra-completion.md
+              - architecture/sdk/local-h200-final-acceptance.md
+              - architecture/sdk/multidomain-128gb-stress-acceptance.md
               - Extension ARB (Phase 7.0.5):
                   - architecture/sdk/arb/index.md
                   - architecture/sdk/arb/lifecycle.md
@@ -264,6 +304,7 @@ nav:
           - architecture/desktop-stage0-spike.md
           - architecture/sil-phase5-entry-conditions-2026-08-02.md
           - architecture/spark-foundation-status-checklist-2026-08-02.md
+          - architecture/oad-sil-x-workspace-agent-runtime-2026-08-06.md
   - Implementation:
       - Spark runtime:
           - implementation/spark-m0-engine-selection.md
@@ -284,6 +325,9 @@ nav:
           - implementation/platform-integration-phase-audit-2026-08-02.md
           - implementation/platform-integration-progress.md
           - implementation/era-b-cutover-status-2026-08-05.md
+          - implementation/era-b-complete-consistency-audit-2026-08-06.md
+          - implementation/cursor-wiring-brief.md
+          - implementation/product-ws-to-spark-local-matrix.md
           - implementation/multi-model-topology-audit-2026-08-05.md
           - implementation/m1-env-hygiene-report-2026-08-05.md
           - implementation/m2-factory-cad-report-2026-08-05.md
@@ -294,6 +338,12 @@ nav:
           - implementation/post-m6-repository-consistency-audit-2026-08-06.md
           - implementation/post-stop-sustainment-port-reaudit-2026-08-06.md
           - implementation/post-stop-sustainment-warm-live-sil-2026-08-06.md
+          - implementation/post-stop-sustainment-core-cutover-prove-2026-08-06.md
+          - implementation/post-stop-sustainment-hermes-factory-2026-08-06.md
+          - implementation/post-stop-sustainment-ingest-fe-smoke-2026-08-06.md
+          - implementation/sil-expansion-programme-blueprint-2026-08-06.md
+          - implementation/sil-x0-warm-live-2026-08-06.md
+          - implementation/sil-x1-stop-oad-gate-2026-08-06.md
           - implementation/platform-integration-cd-pre-audit-2026-08-02.md
           - implementation/platform-integration-cd-validation-report-2026-08-02.md
           - implementation/platform-integration-embed-adapter-decision.md
@@ -328,6 +378,8 @@ nav:
           - implementation/phase4_readiness_audit.md
   - Pipelines:
       - pipelines/files-rag.md
+      - RAG as built: RAG-SYSTEM-AS-BUILT.md
+      - Corporate RAG v2: CORPORATE-RAG-V2-PIPELINE.md
       - pipelines/rag.md
       - pipelines/ingest.md
       - Meetings:
@@ -365,6 +417,8 @@ nav:
   - Evaluation:
       - evaluation/corporate-rag-eval.md
       - evaluation/corporate-rag-results-2026-07-25.md
+      - evaluation/RAG-GAP-AUDIT-2026-08-13.md
+      - INFERENCE-AND-GENERATION-AUDIT-2026-08-13.md
       - evaluation/rag-retrieval-eval-fixes-2026-07-24.md
       - evaluation/benchmarks.md
       - evaluation/datasets.md
@@ -375,6 +429,7 @@ nav:
       - evaluation/experiments-2026-07-22.md
   - Planning:
       - planning/hitl-v2-design.md
+      - planning/session-2026-07-24-hitl-m2-live.md
       - planning/validation-status-2026-07-22.md
       - planning/decision-2026-07-22-vlm-adoption.md
       - planning/hitl-architecture.md
@@ -384,6 +439,11 @@ nav:
       - planning/factory-experiments.md
       - planning/cv-injection-architecture.md
       - planning/cv-consumption-strategy.md
+      - Model roles and SKU packs:
+          - superpowers/specs/2026-08-19-model-role-plugin-sku-pack-design.md
+          - superpowers/specs/2026-08-12-shinrai-command-center-design.md
+          - superpowers/plans/2026-08-19-model-role-bind-slice-a.md
+          - superpowers/plans/2026-08-20-sku-pack-export-import-slice-b.md
       - Living docs:
           - planning/experiment-log.md
           - planning/benchmark-history.md

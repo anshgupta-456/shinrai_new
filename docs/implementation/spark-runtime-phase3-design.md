@@ -335,7 +335,7 @@ in references and never renamed** — [Appendix C](#appendix-c--milestone-graph)
 
 ---
 
-### S3-M10 — OCI plugin source
+### S3-M10 — OCI plugin source {#s3-m10--oci-plugin-source}
 
 | | |
 |---|---|
@@ -358,7 +358,7 @@ in references and never renamed** — [Appendix C](#appendix-c--milestone-graph)
 |---|---|
 | **Objective** | Turn the zero-persistence claim into an enforced control |
 | **Motivation** | Stateless §6.6 specifies it as a service whose purpose is *"asserts read-only rootfs, tmpfs-only scratch, no volume mounts, content-free logs; **fails health if violated**"* — described there as *"the guarantee's enforcement"*. GPU OS §20 P11 makes it a phase with privacy metrics in CI. Stateless §9 P1 makes it the **first** migration step. `tests/architecture/test_compose_stateless.py` asserts the compose shape |
-| **Design** | An **observational** sidecar with host visibility exposing `/health`, per Stateless §6.6. It instantiates the existing `HealthRegistry`, registers the existing `ZeroPersistenceAuditor`, and serves `/health`. It does **not** supervise, restart, proxy, or manage Spark. The completion-gate metric is `privacy_writable_persistent_mounts` (see [Appendix E](#appendix-e--open-architectural-decisions) / F-3: GPU OS P11's `disk_writes_outside_tmpfs_total` was refused in-tree) |
+| **Design** | An **observational** sidecar with host visibility exposing `/health`, per Stateless §6.6. It instantiates the existing `HealthRegistry`, registers the existing `ZeroPersistenceAuditor`, and serves `/health`. It does **not** supervise, restart, proxy, or manage Spark. The completion-gate metric is `privacy_writable_persistent_mounts` (see [Appendix E](#appendix-d--open-architectural-decisions) / F-3: GPU OS P11's `disk_writes_outside_tmpfs_total` was refused in-tree) |
 | **Affected modules** | `spark/hostguard/sidecar.py` · `docker-compose.yml` (add sidecar; **no existing assertion weakened**) · CI `scripts/ci_auditor_gate.sh` |
 | **Dependencies** | None |
 | **Implementation order** | Any time; parallel |
@@ -439,7 +439,7 @@ See [Appendix B](#appendix-b--dependency-graph) and [Appendix C](#appendix-c--mi
     Caught at the S3-M7 implementation review, before code was written. See
     [Appendix F](#appendix-f--architecture-corrections) for the full record.
 
-### 9.1.1 ABI v1 → v2 — the evolution, and its bounds
+### 9.1.1 ABI v1 → v2 — the evolution, and its bounds {#911-abi-v1--v2--the-evolution-and-its-bounds}
 
 `ABI_VERSION` is **2**. Two additive methods and two additive types:
 
@@ -658,7 +658,7 @@ Carried out of Phase 3 **with a reason and a destination**.
 
 ---
 
-## Appendix A — Traceability matrix
+## Appendix A — Traceability matrix {#appendix-a--traceability-matrix}
 
 **Nothing appears in this roadmap unless it appears here.** `†` marks an item where the source
 document's own status is contradicted by a conflict in Appendix D.
@@ -724,7 +724,7 @@ document's own status is contradicted by a conflict in Appendix D.
 
 ---
 
-## Appendix B — Dependency graph
+## Appendix B — Dependency graph {#appendix-b--dependency-graph}
 
 ```mermaid
 graph LR
@@ -778,7 +778,7 @@ graph LR
 
 ---
 
-## Appendix C — Milestone graph
+## Appendix C — Milestone graph {#appendix-c--milestone-graph}
 
 **Existing `P` and `M` identifiers are preserved, never renamed.**
 
@@ -804,7 +804,7 @@ graph LR
 
 ---
 
-## Appendix D — Open Architectural Decisions
+## Appendix D — Open Architectural Decisions {#appendix-d--open-architectural-decisions}
 
 !!! success "All OADs ruled (2026-08-02)"
     Formal rulings and Appendix E application:
@@ -813,7 +813,7 @@ graph LR
 
 **Historical text — positions as of design freeze.** Three originally gated milestones.
 
-### OAD-1 — No unified sequence exists — **RESOLVED**
+### OAD-1 — No unified sequence exists — **RESOLVED** {#oad-1--no-unified-sequence-exists}
 
 | | |
 |---|---|
@@ -824,7 +824,7 @@ graph LR
 | **Ruling (2026-08-02)** | **Runtime phase designs own sequencing.** GPU OS §20 / Stateless §9 / Desktop §29 annotated as superseded **for sequencing only** |
 | **Documents needing review** | GPU OS §20 · Stateless §9 · Desktop §29 · Arch Rev §13 |
 
-### OAD-2 — GPU OS specifies an engine the runtime does not use — **RESOLVED**
+### OAD-2 — GPU OS specifies an engine the runtime does not use — **RESOLVED** {#oad-2--gpu-os-specifies-an-engine-the-runtime-does-not-use}
 
 | | |
 |---|---|
@@ -835,7 +835,7 @@ graph LR
 | **Ruling (2026-08-02)** | **Superseded-for-engine banners** on §3.2, §5 and §20 P2 pointing at Phase 2 Baseline §1; B7 annotated moot; B8 satisfied by process residency. **Do not rewrite** engine-independent sections |
 | **Documents needing review** | GPU OS §3.2, §5, §20 · Feasibility Review B7, B8 |
 
-### OAD-3 — The §8.3 geometry rule cannot express this deployment — **RESOLVED (Option B)**
+### OAD-3 — The §8.3 geometry rule cannot express this deployment — **RESOLVED (Option B)** {#oad-3--the-83-geometry-rule-cannot-express-this-deployment}
 
 | | |
 |---|---|
@@ -855,7 +855,7 @@ graph LR
 | **Ruling (2026-08-02)** | Accept ARB split-by-context-length. Phase-2-frozen `WorkloadClass` **not** amended in Phase 3; S3-M3 stays as shipped. Split implementation is a follow-on programme |
 | **Documents needing review** | ARB §10 CX-3 · GPU OS §22 · Arch Rev §11 |
 
-### OAD-5 — Unratified `iswa` geometry fields — **RESOLVED**
+### OAD-5 — Unratified `iswa` geometry fields — **RESOLVED** {#oad-5--unratified-iswa-geometry-fields}
 
 | | |
 |---|---|
@@ -865,7 +865,7 @@ graph LR
 | **Ruling (2026-08-02)** | **Ratified** into Arch Rev §8.1 |
 | **Documents needing review** | Arch Rev §8.1, §8.2 |
 
-### OAD-6 — Which kind goes first — **RESOLVED (S3-M12)**
+### OAD-6 — Which kind goes first — **RESOLVED (S3-M12)** {#oad-6--which-kind-goes-first}
 
 | | |
 |---|---|
@@ -875,7 +875,7 @@ graph LR
 | **Ruling (2026-08-02)** | Embedding first (S3-M7), rerank second (S3-M8), **OCR** for the S3-M12 gate. OCR returns text via `execute` → `Chunk` — **no ABI bump**. Product OCR pipelines remain out of scope |
 | **Documents needing review** | None |
 
-### OAD-7 — `cost_model` is not an approved manifest field — **RESOLVED**
+### OAD-7 — `cost_model` is not an approved manifest field — **RESOLVED** {#oad-7--cost_model-is-not-an-approved-manifest-field}
 
 | | |
 |---|---|
@@ -885,7 +885,7 @@ graph LR
 | **Ruling (2026-08-01)** | Approve `resources.cost_model` in §8.1; lookup-not-branch; architecture test asserts no value-branch. **Doc catch-up 2026-08-02** |
 | **Documents needing review** | Arch Rev §8.1, §8.2 |
 
-### OAD-8 — The desktop boundary — **RESOLVED**
+### OAD-8 — The desktop boundary — **RESOLVED** {#oad-8--the-desktop-boundary}
 
 | | |
 |---|---|
@@ -899,7 +899,7 @@ graph LR
 
 Ruled 2026-08-01 as explicit `policy.residency_class` (default `llm`). See decision review and Arch Rev §8.1 catch-up.
 
-## Appendix E — Documentation changes required in existing documents
+## Appendix E — Documentation changes required in existing documents {#appendix-e--documentation-changes-required-in-existing-documents}
 
 !!! success "Appendix E applied 2026-08-02"
     External banners and Arch Rev catch-up are recorded in
@@ -949,7 +949,7 @@ Detail for C2/C3/C4/C5 is in the
 
 ---
 
-## Appendix F — Architecture corrections
+## Appendix F — Architecture corrections {#appendix-f--architecture-corrections}
 
 Assumptions this document made that implementation disproved. Recorded rather than quietly edited,
 because **the pattern behind them matters more than either individual error**: each was a plausible

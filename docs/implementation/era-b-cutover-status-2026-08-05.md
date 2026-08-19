@@ -154,24 +154,24 @@ flowchart LR
 
 | Artifact | Role |
 |---|---|
-| [`ops/h200-server-bringup.sh`](../../ops/h200-server-bringup.sh) | ONE bringup: Spark B1 + OCR + Paddle + ingest + ASR + genius proxy |
-| [`ops/h200-server-teardown.sh`](../../ops/h200-server-teardown.sh) | Park GPU; `--all` stops CPU sidecars |
-| [`ops/h200-server-port-audit.sh`](../../ops/h200-server-port-audit.sh) | Port health incl. `:8910` |
-| [`ops/h200-spark-b1-bringup.sh`](../../ops/h200-spark-b1-bringup.sh) | Spark B1: `max_llm_residents=1`, token identity, enable genius/embed/rerank |
-| [`ops/h200-genius-openai-proxy.py`](../../ops/h200-genius-openai-proxy.py) + `.sh` | Bearer OpenAI `/v1/*` → Spark genius engine (Phase 3 ABI untouched) |
+| `ops/h200-server-bringup.sh` | ONE bringup: Spark B1 + OCR + Paddle + ingest + ASR + genius proxy |
+| `ops/h200-server-teardown.sh` | Park GPU; `--all` stops CPU sidecars |
+| `ops/h200-server-port-audit.sh` | Port health incl. `:8910` |
+| `ops/h200-spark-b1-bringup.sh` | Spark B1: `max_llm_residents=1`, token identity, enable genius/embed/rerank |
+| `ops/h200-genius-openai-proxy.py` + `.sh` | Bearer OpenAI `/v1/*` → Spark genius engine (Phase 3 ABI untouched) |
 
 ### 3.2 Laptop cutover
 
 | Artifact | Role |
 |---|---|
-| [`ops/h200-spark-laptop-tunnel.sh`](../../ops/h200-spark-laptop-tunnel.sh) | SSH LocalForward (incl. **8910**) |
-| [`ops/h200-laptop-cutover-up.sh`](../../ops/h200-laptop-cutover-up.sh) | Tunnel + cutover env recipe / `--prove` |
-| [`ops/h200-spark-product-cutover-env.sh`](../../ops/h200-spark-product-cutover-env.sh) | Env fragment: genius, Spark, OCR/ASR, Factory, **M1 hygiene empties**, **M6 `SIL_SPARK_*`** |
-| [`ops/h200-laptop-cutover-prove.ts`](../../ops/h200-laptop-cutover-prove.ts) | Spark auth + Core binding/status |
-| [`ops/h200-live-ingest-e2e-prove.ts`](../../ops/h200-live-ingest-e2e-prove.ts) | Core→ingest→GBrain→Spark |
-| [`ops/h200-fe-cutover-smoke.ts`](../../ops/h200-fe-cutover-smoke.ts) | FE-facing Core API smoke (no Next required) |
-| [`deploy/product/docker-compose.spark-cutover.yml`](../../deploy/product/docker-compose.spark-cutover.yml) | Opt-in retarget gbrain / core-be / factory (M1 blanks) |
-| [`ops/ws-product-spark-cutover.sh`](../../ops/ws-product-spark-cutover.sh) | validate / `--up` / `--down` |
+| `ops/h200-spark-laptop-tunnel.sh` | SSH LocalForward (incl. **8910**) |
+| `ops/h200-laptop-cutover-up.sh` | Tunnel + cutover env recipe / `--prove` |
+| `ops/h200-spark-product-cutover-env.sh` | Env fragment: genius, Spark, OCR/ASR, Factory, **M1 hygiene empties**, **M6 `SIL_SPARK_*`** |
+| `ops/h200-laptop-cutover-prove.ts` | Spark auth + Core binding/status |
+| `ops/h200-live-ingest-e2e-prove.ts` | Core→ingest→GBrain→Spark |
+| `ops/h200-fe-cutover-smoke.ts` | FE-facing Core API smoke (no Next required) |
+| `deploy/product/docker-compose.spark-cutover.yml` | Opt-in retarget gbrain / core-be / factory (M1 blanks) |
+| `ops/ws-product-spark-cutover.sh` | validate / `--up` / `--down` |
 
 ### 3.3 Programme M1–M6 ops (additive)
 
@@ -188,14 +188,14 @@ flowchart LR
 
 | Artifact | Role |
 |---|---|
-| [`projects/shinrai/BE/src/lib/llm.ts`](../../projects/shinrai/BE/src/lib/llm.ts) | Genius from Spark/proxy; Bearer; fast-lane falls back to genius |
-| [`projects/shinrai/BE/src/lib/silClient.ts`](../../projects/shinrai/BE/src/lib/silClient.ts) / [`silStrangler.ts`](../../projects/shinrai/BE/src/lib/silStrangler.ts) | Core→SIL seam; matrix incl. `agent.tool_loop_v1` → `sil` when flag on |
-| [`ops/ws-runtime-resync.sh`](../../ops/ws-runtime-resync.sh) | Derive genius from Spark; skip fast-lane if unset |
-| [`ops/laptop-hermes-cutover-up.sh`](../../ops/laptop-hermes-cutover-up.sh) | Windows Git Bash: mint corporate Hermes home + start `:8801` |
-| [`projects/shinrai/agents/runtime/mk-home.sh`](../../projects/shinrai/agents/runtime/mk-home.sh) | Windows path normalize; write genius `api_key` into config; `.env` keys |
-| [`projects/shinrai/agents/runtime/home-template/config.yaml`](../../projects/shinrai/agents/runtime/home-template/config.yaml) | `model.api_key: __GENIUS_API_KEY__` (required for `:8910` under Hermes #28660) |
-| [`hermes_cli/runtime_provider.py`](../../projects/shinrai/agents/hermes/hermes_cli/runtime_provider.py) | SHINRAI vendor: `SHINRAI_GENIUS_API_KEY` / `SHINRAI_SPARK_TOKEN` on custom endpoints |
-| [`ops/lib/ws-product-env.sh`](../../ops/lib/ws-product-env.sh) | Preserve Windows `USERPROFILE`/`LOCALAPPDATA` through clean launcher |
+| `projects/shinrai/BE/src/lib/llm.ts` | Genius from Spark/proxy; Bearer; fast-lane falls back to genius |
+| `projects/shinrai/BE/src/lib/silClient.ts` / `projects/shinrai/BE/src/lib/silStrangler.ts` | Core→SIL seam; matrix incl. `agent.tool_loop_v1` → `sil` when flag on |
+| `ops/ws-runtime-resync.sh` | Derive genius from Spark; skip fast-lane if unset |
+| `ops/laptop-hermes-cutover-up.sh` | Windows Git Bash: mint corporate Hermes home + start `:8801` |
+| `projects/shinrai/agents/runtime/mk-home.sh` | Windows path normalize; write genius `api_key` into config; `.env` keys |
+| `projects/shinrai/agents/runtime/home-template/config.yaml` | `model.api_key: __GENIUS_API_KEY__` (required for `:8910` under Hermes #28660) |
+| `projects/shinrai/agents/hermes/hermes_cli/runtime_provider.py` | SHINRAI vendor: `SHINRAI_GENIUS_API_KEY` / `SHINRAI_SPARK_TOKEN` on custom endpoints |
+| `ops/lib/ws-product-env.sh` | Preserve Windows `USERPROFILE`/`LOCALAPPDATA` through clean launcher |
 
 ### 3.5 Design / contract docs (authored or updated for cutover)
 
@@ -241,7 +241,7 @@ flowchart LR
 | M5 Meetings | `LAPTOP_MEETINGS_M5_PROVE_OK` | hermetic TranscriptIR + ASR doctrine |
 | M6 SIL wiring | `LAPTOP_SIL_M6_PROVE_OK` | fragment + matrix + recipes; live SIL soft |
 
-Evidence pointers: [platform-integration-progress](platform-integration-progress.md) · [evidence/](evidence/).
+Evidence pointers: [platform-integration-progress](platform-integration-progress.md) · `implementation/evidence/`.
 
 ---
 

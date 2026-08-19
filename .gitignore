@@ -49,6 +49,15 @@ projects/shinrai/agents/hermes/uv.lock
 # mkdocs build output (regenerate with: mkdocs build)
 site/
 
+# Ad-hoc local scratch (never product source)
+tmp/
+
+# Superpowers session ledger (briefs/reports; not shipped docs)
+.superpowers/sdd/
+
+# Handwritten eval backup dumps
+evaluation/outputs_handwritten/bak-*/
+
 # Corporate RAG eval — local run artifacts (regenerate on the WS)
 evaluation/outputs/*
 !evaluation/outputs/.gitkeep

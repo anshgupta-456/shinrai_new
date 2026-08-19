@@ -38,7 +38,7 @@ last_updated: 2026-08-02
 architecture was already built on.** [`spark-gpu-os.md` §1.2](spark-gpu-os.md#12-the-same-workload-quantized)
 selected Gemma 4 26B-A4B QAT int4 as the pinned brain and proved that BF16 does not fit the box at
 all. The KV measurement anchor compiled into
-[`memory/kv_cost.py`](../../projects/spark/src/spark/memory/kv_cost.py) — 21,760 bytes/token linear,
+`projects/spark/src/spark/memory/kv_cost.py` — 21,760 bytes/token linear,
 115,964,416 bytes/sequence constant — is a live measurement of a 26B-A4B iSWA model at q4_0 weights
 with **q8_0 for both K and V** (matched types). That is the arithmetic anchor, not the production
 serving config: production uses `-ctk q8_0 -ctv q4_0` and a weighed linear term of **13,440 B/token**
@@ -348,7 +348,7 @@ Validated as correct against the Gemma 4 decision and explicitly requiring no ch
 
 ---
 
-## 6. Updated resource budget — 128 GB
+## 6. Updated resource budget — 128 GB {#6-updated-resource-budget--128-gb}
 
 All figures in **decimal GB** (10⁹ bytes), matching the architecture documents. Configuration values
 are given in bytes so no conversion is performed twice.

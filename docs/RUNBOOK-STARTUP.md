@@ -14,7 +14,7 @@ last_updated: 2026-08-19
 > Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
 >
 > **This is the operator bring-up page.** Copy a block, run it in order, then
-> [verify](#7-verify--is-it-actually-up). Port-by-port detail lives in
+> [verify](#7-verify-is-it-actually-up). Port-by-port detail lives in
 > [`RUNBOOK-MANUAL-STARTUP.md`](RUNBOOK-MANUAL-STARTUP.md). Production day-2
 > ops live in [`deployment/production.md`](deployment/production.md).
 
@@ -69,7 +69,7 @@ demo identity `user@shinrai.shristyverse.com` is disabled. See
 
 ---
 
-## 1. Local Windows — manual full stack
+## 1. Local Windows — manual full stack {#1-local-windows--manual-full-stack}
 
 Repo: `D:\shinrai`. Each long-running service should get **its own PowerShell
 window** so logs stay visible and Ctrl-C only kills that piece.
@@ -116,7 +116,7 @@ normal. Do not copy those long timeouts onto a GPU host.
 
 Use this when Docker Desktop + Ollama are the model plane (no `D:\models`
 GGUFs). Full machine-specific notes:
-[`RUNBOOK-THIS-MACHINE.md`](RUNBOOK-THIS-MACHINE.md).
+`RUNBOOK-THIS-MACHINE.md`.
 
 ```powershell
 # 0. Docker Desktop running (wait for the whale). Ollama running:
@@ -233,7 +233,7 @@ Keep `frontend/.env.local` set.
 
 ---
 
-## 3. SSH — start the live stack on the workstation
+## 3. SSH — start the live stack on the workstation {#3-ssh--start-the-live-stack-on-the-workstation}
 
 The live product runs on **`shristyverse-win`** → WSL2 **Ubuntu-24.04**, user
 **`dev`**. Canonical checkout: `/home/dev/projects/shinrai-ws`.
@@ -300,7 +300,7 @@ bash ops/ws-product-smoke.sh          # verify only
 If step 5 dies with `[mk-home] ERROR: expected 5 nonsecret arguments and secret FDs 3, 4, 5`,
 the ops callers still use the old 8-argument form. Provision homes by hand
 ([§4 step 5](#step-5--hermes-agent-runtimes)) then continue from compose
-([§4 step 6](#step-6--product-plane)), or skip `mk-home` entirely when the
+([§4 step 6](#step-6-product-plane)), or skip `mk-home` entirely when the
 homes already exist and start the gateways with `run-api-server.sh`.
 
 ### 3.3 Get code onto the server (git pull hangs)
@@ -378,7 +378,7 @@ Live UI after this: <https://shinrai.shristyverse.com/login>
 
 ---
 
-## 4. SSH — generic Linux server, manual from zero
+## 4. SSH — generic Linux server, manual from zero {#4-ssh--generic-linux-server-manual-from-zero}
 
 Use this on a box that is **not** the canonical workstation. Ops scripts
 default to `/home/dev/projects/shinrai-ws` and `/mnt/d/models`; override paths
@@ -463,7 +463,7 @@ If you are **not** fronting the site with Cloudflare, point
 `CLOUDFLARED_CREDENTIALS_FILE` at any existing readable file and simply never
 start the `cloudflared` service.
 
-### Step 5 — hermes agent runtimes
+### Step 5 — hermes agent runtimes {#step-5--hermes-agent-runtimes}
 
 Build the venv **on native ext4**, not a `/mnt/d` drvfs mount:
 
@@ -495,8 +495,8 @@ fi
 ```
 
 Repeat for `education` (port **8802**) and `factory` (port **8805**).
-`3</dev/null` means “no key supplied — mint one”. To **keep** an existing key,
-pass it on FD 3: `3<<<"$RUNTIME_KEY_CORPORATE"`.
+`3` from `/dev/null` means “no key supplied — mint one”. To **keep** an existing
+key, pass it on FD 3: `3<<<"$RUNTIME_KEY_CORPORATE"`.
 
 Homes bind `0.0.0.0` by default so containerized `core-be` can reach them via
 `host.docker.internal`. For loopback-only, set
@@ -751,7 +751,7 @@ Secrets never enter git, chat, commits, or issue threads.
 ## Related pages
 
 - [`RUNBOOK-MANUAL-STARTUP.md`](RUNBOOK-MANUAL-STARTUP.md) — full port map
-- [`RUNBOOK-THIS-MACHINE.md`](RUNBOOK-THIS-MACHINE.md) — this Windows box, live-probed
+- `RUNBOOK-THIS-MACHINE.md` — this Windows box, live-probed
 - [`getting-started/development-setup.md`](getting-started/development-setup.md) — per-service dev loops
 - [`deployment/docker.md`](deployment/docker.md) — compose stacks
 - [`deployment/production.md`](deployment/production.md) — live-site operations

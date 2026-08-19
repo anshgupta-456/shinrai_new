@@ -391,7 +391,7 @@ approved on.
 
 ---
 
-### S3-M8 — Second non-LLM `ExecuteKind` (rerank) ✅
+### S3-M8 — Second non-LLM `ExecuteKind` (rerank) ✅ {#s3-m8--second-non-llm-executekind-rerank-}
 
 **Hardware-validated on the H200, 2026-08-02**, with staged `bge-reranker-v2-m3-FP16.gguf`.
 
