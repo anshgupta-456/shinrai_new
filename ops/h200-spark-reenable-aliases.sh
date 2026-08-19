@@ -4,8 +4,10 @@
 # ModelManager.recover_residents() reloads previously READY digests after a supervised
 # engine restart — this script remains for operator recover / cold boot / flag-off cases.
 # Does NOT enable e4b/warm12 (superseded multi-LLM — needs new OAD).
+# Digests and plugin dirs come from role_plan.py + bindings.yaml (no hardcoded plugins).
 set -euo pipefail
 SPARK_ROOT="${SPARK_ROOT:-$HOME/ansh/shinrai/shinrai_new/projects/spark}"
+REPO_ROOT="$(cd "$SPARK_ROOT/../.." && pwd)"
 ADMIN="${SPARK_ADMIN_URL:-http://127.0.0.1:8900}"
 GATEWAY="${SIL_SPARK_BASE_URL:-http://127.0.0.1:8900}"
 # Lab token from bringup (identity_mode=token). Override via SHINRAI_SPARK_TOKEN.
@@ -19,9 +21,6 @@ if [[ -n "${SHINRAI_SPARK_TOKEN:-}" ]]; then
   AUTH_HDR=(-H "Authorization: Bearer ${SHINRAI_SPARK_TOKEN}")
 fi
 
-digest_of() {
-  python3 -c "from pathlib import Path; import hashlib; print('sha256:'+hashlib.sha256(Path(r'''$1''').read_bytes()).hexdigest())"
-}
 enc() {
   python3 -c "import urllib.parse,sys; print(urllib.parse.quote(sys.argv[1], safe=''))" "$1"
 }
@@ -52,15 +51,45 @@ enable_and_flip() {
 
 curl -sf "${AUTH_HDR[@]}" "$GATEWAY/health/live" >/dev/null || { echo "gateway not live"; exit 1; }
 
+BINDINGS="${SHINRAI_MODEL_BINDINGS:-$REPO_ROOT/deploy/model-plane/bindings.yaml}"
+[[ -f "$BINDINGS" ]] || { echo "ERROR: bindings missing: $BINDINGS"; exit 1; }
+if [[ -x "$SPARK_ROOT/.venv/bin/python" ]]; then
+  SPARK_PY="$SPARK_ROOT/.venv/bin/python"
+  PLAN_JSON="$(cd "$SPARK_ROOT" && "$SPARK_PY" scripts/role_plan.py --bindings "$BINDINGS" --registry "$SPARK_ROOT/models")" \
+    || { echo "ERROR: role plan failed"; exit 1; }
+else
+  PLAN_JSON="$(cd "$SPARK_ROOT" && uv run python scripts/role_plan.py --bindings "$BINDINGS" --registry "$SPARK_ROOT/models")" \
+    || { echo "ERROR: role plan failed"; exit 1; }
+fi
+export SPARK_ROLE_PLAN="$PLAN_JSON"
+
 # Dev-only dummy signatures so AcceptUnsigned marks signed=True (not committed).
 echo "== ensure dummy .minisig =="
-for m in bge-m3 bge-reranker-v2-m3 gemma-4-26b-a4b-qat; do
-  printf 'dummy\n' > "$SPARK_ROOT/models/${m}/model.yaml.minisig"
-done
+while read -r plugin; do
+  [[ -n "$plugin" ]] || continue
+  printf 'dummy\n' > "$SPARK_ROOT/models/${plugin}/model.yaml.minisig"
+done < <(python3 -c '
+import json, os
+plan = json.loads(os.environ["SPARK_ROLE_PLAN"])
+seen = set()
+for step in plan["steps"]:
+    p = step["plugin"]
+    if p not in seen:
+        seen.add(p)
+        print(p)
+')
 
-enable_and_flip embed "$(digest_of "$SPARK_ROOT/models/bge-m3/model.yaml")" 300
-enable_and_flip rerank "$(digest_of "$SPARK_ROOT/models/bge-reranker-v2-m3/model.yaml")" 300
-enable_and_flip genius "$(digest_of "$SPARK_ROOT/models/gemma-4-26b-a4b-qat/model.yaml")" 1200
+while read -r alias digest timeout; do
+  [[ -n "$alias" ]] || continue
+  enable_and_flip "$alias" "$digest" "$timeout" || exit 1
+done < <(python3 -c '
+import json, os
+plan = json.loads(os.environ["SPARK_ROLE_PLAN"])
+for step in plan["steps"]:
+    timeout = "1200" if step["role"] == "genius" else "300"
+    for alias in step["aliases"]:
+        print(alias, step["digest"], timeout)
+')
 
 echo "== probe embed =="
 curl -sS -m 120 -w "\nHTTP:%{http_code}\n" -X POST "$GATEWAY/v1/embed" \

@@ -16,7 +16,7 @@ from pathlib import Path
 
 import pytest
 
-from spark.common.result import Outcome, is_ok, unwrap
+from spark.common.result import Outcome, is_err, is_ok, unwrap
 from spark.common.units import Tokens
 from spark.interfaces.plugin import ManifestError
 from spark.interfaces.runner import Feature, Modality
@@ -30,6 +30,7 @@ from spark.models.manifest import (
     ResidencyTier,
     RunnerKind,
 )
+from spark.models.roles import ProductRole, role_fits
 from spark.plugins.args import resolve_engine_argv
 
 PARSER = ManifestParser()
@@ -396,3 +397,24 @@ def test_the_reranker_is_an_auxiliary_rerank_runner() -> None:
     assert Modality.RERANK in manifest.capabilities.modalities
     assert manifest.policy.residency_class.value == "auxiliary"
     assert not manifest.streams
+
+
+def test_shipped_genius_fits_genius_role() -> None:
+    manifest = unwrap(_parse(GENIUS))
+    assert is_ok(role_fits(ProductRole.GENIUS, manifest))
+
+
+def test_shipped_embed_fits_embed_role() -> None:
+    manifest = unwrap(_parse(EMBED))
+    assert is_ok(role_fits(ProductRole.EMBED, manifest))
+
+
+def test_shipped_rerank_fits_rerank_role() -> None:
+    manifest = unwrap(_parse(RERANK))
+    assert is_ok(role_fits(ProductRole.RERANK, manifest))
+
+
+def test_shipped_factory_vlm_does_not_fit_genius() -> None:
+    manifest = unwrap(_parse(FACTORY_VLM))
+    outcome = role_fits(ProductRole.GENIUS, manifest)
+    assert is_err(outcome)

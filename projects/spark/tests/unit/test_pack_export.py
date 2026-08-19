@@ -1,0 +1,171 @@
+from __future__ import annotations
+
+from pathlib import Path
+
+from spark.common.result import unwrap
+from spark.models.pack_io import export_pack
+from spark.models.packs import parse_pack
+
+REPO = Path(__file__).resolve().parents[4]
+
+CORP_BINDINGS = b"""
+apiVersion: shinrai.bindings/v1
+kind: RoleBindings
+sku: corporate
+roles:
+  genius: plugin-genius
+  embed: plugin-embed
+  rerank: plugin-rerank
+"""
+
+FACTORY_BINDINGS = b"""
+apiVersion: shinrai.bindings/v1
+kind: RoleBindings
+sku: factory
+roles:
+  genius: plugin-genius
+  embed: plugin-embed
+  rerank: plugin-rerank
+  vision: plugin-vision
+"""
+
+CORP_PACK = b"""
+apiVersion: shinrai.pack/v1
+kind: SkuPack
+sku: corporate
+allowed_products: [corporate]
+roles: [genius, embed, rerank]
+exclude_plugins: [plugin-vision]
+"""
+
+EDU_PACK = b"""
+apiVersion: shinrai.pack/v1
+kind: SkuPack
+sku: education
+allowed_products: [education]
+roles: [genius, embed, rerank]
+plugins_from: corporate
+"""
+
+FACTORY_PACK = b"""
+apiVersion: shinrai.pack/v1
+kind: SkuPack
+sku: factory
+allowed_products: [factory]
+roles: [genius, embed, rerank, vision]
+sidecars: []
+exclude_plugins: []
+"""
+
+
+def _make_registry(root: Path, names: tuple[str, ...]) -> None:
+    for name in names:
+        plugin_dir = root / name
+        plugin_dir.mkdir(parents=True)
+        (plugin_dir / "model.yaml").write_text(f"n: {name}\n", encoding="utf-8")
+
+
+def test_corporate_export_copies_three_plugins_excludes_vision(tmp_path: Path) -> None:
+    registry = tmp_path / "registry"
+    packs_dir = tmp_path / "packs"
+    packs_dir.mkdir()
+    _make_registry(
+        registry,
+        ("plugin-genius", "plugin-embed", "plugin-rerank", "plugin-vision", "extra-vision"),
+    )
+    pack_path = packs_dir / "corporate.yaml"
+    pack_path.write_bytes(CORP_PACK)
+    bindings_path = tmp_path / "bindings.yaml"
+    bindings_path.write_bytes(CORP_BINDINGS)
+    dest = tmp_path / "out"
+
+    plan = unwrap(
+        export_pack(
+            pack_path=pack_path,
+            bindings_path=bindings_path,
+            packs_dir=packs_dir,
+            registry_root=registry,
+            dest=dest,
+        )
+    )
+    models = dest / "models"
+    assert sorted(p.name for p in models.iterdir()) == [
+        "plugin-embed",
+        "plugin-genius",
+        "plugin-rerank",
+    ]
+    assert not (models / "plugin-vision").exists()
+    assert not (models / "extra-vision").exists()
+    assert (dest / "pack.yaml").read_bytes() == CORP_PACK
+    overlay = dest / "overlay.env"
+    assert overlay.read_text(encoding="utf-8") == "SHINRAI_ALLOWED_PRODUCTS=corporate\n"
+    assert plan.plugins == ("plugin-genius", "plugin-embed", "plugin-rerank")
+
+
+def test_education_export_rewrites_bindings_sku(tmp_path: Path) -> None:
+    registry = tmp_path / "registry"
+    packs_dir = tmp_path / "packs"
+    packs_dir.mkdir()
+    _make_registry(registry, ("plugin-genius", "plugin-embed", "plugin-rerank", "plugin-vision"))
+    (packs_dir / "corporate.yaml").write_bytes(CORP_PACK)
+    pack_path = packs_dir / "education.yaml"
+    pack_path.write_bytes(EDU_PACK)
+    bindings_path = tmp_path / "bindings.yaml"
+    bindings_path.write_bytes(CORP_BINDINGS)
+    dest = tmp_path / "out"
+
+    plan = unwrap(
+        export_pack(
+            pack_path=pack_path,
+            bindings_path=bindings_path,
+            packs_dir=packs_dir,
+            registry_root=registry,
+            dest=dest,
+        )
+    )
+    assert plan.sku == "education"
+    assert sorted(p.name for p in (dest / "models").iterdir()) == [
+        "plugin-embed",
+        "plugin-genius",
+        "plugin-rerank",
+    ]
+    bindings_text = (dest / "bindings.yaml").read_text(encoding="utf-8")
+    assert "sku: education" in bindings_text
+    assert "plugin-vision" not in bindings_text
+
+
+def test_factory_export_includes_vision(tmp_path: Path) -> None:
+    registry = tmp_path / "registry"
+    packs_dir = tmp_path / "packs"
+    packs_dir.mkdir()
+    _make_registry(registry, ("plugin-genius", "plugin-embed", "plugin-rerank", "plugin-vision"))
+    pack_path = packs_dir / "factory.yaml"
+    pack_path.write_bytes(FACTORY_PACK)
+    bindings_path = tmp_path / "bindings.yaml"
+    bindings_path.write_bytes(FACTORY_BINDINGS)
+    dest = tmp_path / "out"
+
+    plan = unwrap(
+        export_pack(
+            pack_path=pack_path,
+            bindings_path=bindings_path,
+            packs_dir=packs_dir,
+            registry_root=registry,
+            dest=dest,
+        )
+    )
+    assert sorted(p.name for p in (dest / "models").iterdir()) == [
+        "plugin-embed",
+        "plugin-genius",
+        "plugin-rerank",
+        "plugin-vision",
+    ]
+    assert "plugin-vision" in plan.plugins
+
+
+def test_shipped_corporate_pack_parses() -> None:
+    path = REPO / "deploy" / "model-plane" / "packs" / "corporate.yaml"
+    pack = unwrap(parse_pack(path.read_bytes()))
+    assert pack.sku == "corporate"
+    assert "qwen35-9b-vision" in pack.exclude_plugins
+    assert "gemma-4-12b-it" in pack.exclude_plugins

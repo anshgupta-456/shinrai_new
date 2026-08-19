@@ -1,0 +1,7 @@
+apiVersion: shinrai.bindings/v1
+kind: RoleBindings
+sku: corporate
+roles:
+  genius: gemma-4-26b-a4b-qat
+  embed: bge-m3
+  rerank: bge-reranker-v2-m3

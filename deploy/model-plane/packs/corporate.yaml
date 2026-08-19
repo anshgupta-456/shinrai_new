@@ -1,0 +1,11 @@
+apiVersion: shinrai.pack/v1
+kind: SkuPack
+sku: corporate
+allowed_products: [corporate]
+roles: [genius, embed, rerank]
+sidecars: []
+exclude_plugins:
+  - qwen35-9b-vision
+  - gemma-4-12b-it
+  - gemma-4-e4b-it
+  - null-probe

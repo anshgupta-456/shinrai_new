@@ -1,0 +1,6 @@
+apiVersion: shinrai.pack/v1
+kind: SkuPack
+sku: education
+allowed_products: [education]
+roles: [genius, embed, rerank]
+plugins_from: corporate
