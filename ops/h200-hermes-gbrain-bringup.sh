@@ -143,7 +143,14 @@ start_hermes() {
 }
 
 start_gbrain() {
-  if listening "$GBRAIN_PORT" && http_ok "http://127.0.0.1:${GBRAIN_PORT}/health"; then
+  if [[ "${FORCE_GBRAIN_RESTART:-0}" == "1" ]]; then
+    if [[ -f "$GBRAIN_PID_FILE" ]]; then
+      kill "$(cat "$GBRAIN_PID_FILE")" 2>/dev/null || true
+      rm -f "$GBRAIN_PID_FILE"
+    fi
+    fuser -k "${GBRAIN_PORT}/tcp" 2>/dev/null || true
+    sleep 1
+  elif listening "$GBRAIN_PORT" && http_ok "http://127.0.0.1:${GBRAIN_PORT}/health"; then
     echo "[ok] GBrain already healthy on :${GBRAIN_PORT}"
     return 0
   fi
@@ -164,20 +171,32 @@ start_gbrain() {
   DATA_DIR="${SHINRAI_GBRAIN_DATA:-$HOME/.shinrai/gbrain-data}"
   mkdir -p "$DATA_DIR"
 
-  echo "[start] GBrain :${GBRAIN_PORT} (embed/rerank → Spark :8900)"
+  # Retrieval via: spark (gateway :8900, can stick) or direct llama-server
+  # engines (:8080 embed / :8081 rerank). Direct is the eval-stable path when
+  # Spark bulk pending_completions never drain (inflight=0).
+  GBRAIN_RETRIEVAL="${SHINRAI_GBRAIN_RETRIEVAL:-spark}"
   export SHINRAI_GBRAIN_HOST=127.0.0.1
   export SHINRAI_GBRAIN_PORT="$GBRAIN_PORT"
   export SHINRAI_GBRAIN_DATA="$DATA_DIR"
-  export SHINRAI_EMBED_URL=http://127.0.0.1:8900
-  export SHINRAI_EMBED_BACKEND=spark
-  export SHINRAI_RERANK_URL=http://127.0.0.1:8900
-  export SHINRAI_RERANK_BACKEND=spark
   export SHINRAI_SPARK_TOKEN="$TOKEN"
-  export SHINRAI_EMBED_TOKEN="$TOKEN"
   export SHINRAI_SPARK_EMBED_MODEL="${SHINRAI_SPARK_EMBED_MODEL:-embed}"
   export SHINRAI_SPARK_RERANK_MODEL="${SHINRAI_SPARK_RERANK_MODEL:-rerank}"
-  # Keep retrieval off the interactive chat queue (queue_full → BM25-only degrade).
   export SHINRAI_SPARK_RETRIEVAL_WORKLOAD_CLASS="${SHINRAI_SPARK_RETRIEVAL_WORKLOAD_CLASS:-bulk}"
+  if [[ "$GBRAIN_RETRIEVAL" == "direct" ]]; then
+    echo "[start] GBrain :${GBRAIN_PORT} (embed/rerank → llama-server :8080/:8081)"
+    export SHINRAI_EMBED_URL=http://127.0.0.1:8080
+    export SHINRAI_EMBED_BACKEND=openai
+    export SHINRAI_RERANK_URL=http://127.0.0.1:8081
+    export SHINRAI_RERANK_BACKEND=openai
+    unset SHINRAI_EMBED_TOKEN || true
+  else
+    echo "[start] GBrain :${GBRAIN_PORT} (embed/rerank → Spark :8900)"
+    export SHINRAI_EMBED_URL=http://127.0.0.1:8900
+    export SHINRAI_EMBED_BACKEND=spark
+    export SHINRAI_RERANK_URL=http://127.0.0.1:8900
+    export SHINRAI_RERANK_BACKEND=spark
+    export SHINRAI_EMBED_TOKEN="$TOKEN"
+  fi
 
   nohup "$GBRAIN_PY" -m uvicorn shinrai_gbrain.server:app \
     --host 127.0.0.1 --port "$GBRAIN_PORT" \

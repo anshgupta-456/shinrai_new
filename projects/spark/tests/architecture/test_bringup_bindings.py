@@ -29,6 +29,7 @@ def test_reenable_script_has_no_hardcoded_plugin_directories() -> None:
 def test_role_bind_script_does_not_export_spark_config_keys() -> None:
     text = BIND.read_text(encoding="utf-8")
     assert "role_plan.py" in text
+    assert "sidecar_bind_write.py" in text
     assert "SPARK_ROLE_PLAN" not in text
     assert "SPARK_BIND_ROLE" not in text
     assert "SHINRAI_ROLE_PLAN" in text

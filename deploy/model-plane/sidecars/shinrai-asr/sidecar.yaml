@@ -1,0 +1,28 @@
+# Meetings / dictation ASR sidecar (:8211). Not a Spark resident.
+#
+# THE MANIFEST IS THE PLUGIN. Weights stay on the GPU/CPU box.
+# Bind: bash ops/spark-role-bind.sh bind asr shinrai-asr
+# Not SKU-required. Bound in Corporate bindings.yaml. Pack copy: --with-asr
+
+apiVersion: shinrai.sidecar/v1
+kind: SidecarPlugin
+
+metadata:
+  name: shinrai-asr
+  version: "2026.06.17"
+  license: mit
+  producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
+
+runtime:
+  plane: sidecar
+  endpoint: /transcribe
+  default_url: http://127.0.0.1:8211
+  env: SHINRAI_ASR_URL
+
+capabilities:
+  modalities: [audio]
+  features: [transcribe]
+  languages: [ja, en]
+
+privacy:
+  stateless: true

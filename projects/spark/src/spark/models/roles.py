@@ -13,7 +13,7 @@ from typing import Final
 
 from spark.common.result import Err, Ok, Outcome
 from spark.interfaces.runner import Feature, Modality
-from spark.models.manifest import ModelManifest, RunnerKind
+from spark.models.manifest import ModelManifest, ResidencyClass, RunnerKind
 
 COMPONENT: Final = "models.roles"
 
@@ -24,6 +24,9 @@ class ProductRole(StrEnum):
     RERANK = "rerank"
     FASTLANE = "fastlane"
     VISION = "vision"
+    FACTORY_VISION_12B = "factory-vision-12b"
+    OCR = "ocr"
+    ASR = "asr"
 
 
 BOOT_ORDER: Final[tuple[ProductRole, ...]] = (
@@ -31,6 +34,7 @@ BOOT_ORDER: Final[tuple[ProductRole, ...]] = (
     ProductRole.RERANK,
     ProductRole.GENIUS,
     ProductRole.VISION,
+    ProductRole.FACTORY_VISION_12B,
     ProductRole.FASTLANE,
 )
 
@@ -57,7 +61,7 @@ class RoleFitError:
     detail: str
 
 
-def aliases_for(role: ProductRole) -> tuple[str, ...]:
+def aliases_for(role: ProductRole) -> tuple[str, ...]:  # noqa: PLR0911 — one return per role
     if role is ProductRole.GENIUS:
         return ("genius", "shinrai-genius")
     if role is ProductRole.EMBED:
@@ -68,7 +72,17 @@ def aliases_for(role: ProductRole) -> tuple[str, ...]:
         return ("shinrai-fast",)
     if role is ProductRole.VISION:
         return ("factory-vlm",)
+    if role is ProductRole.FACTORY_VISION_12B:
+        return ("factory-vision-12b", "factory-vision")
+    if role is ProductRole.OCR:
+        return ()
+    if role is ProductRole.ASR:
+        return ()
     raise RuntimeError(f"unhandled role {role}")
+
+
+def is_sidecar_role(role: ProductRole) -> bool:
+    return role in {ProductRole.OCR, ProductRole.ASR}
 
 
 def required_roles(sku: str) -> tuple[ProductRole, ...]:
@@ -97,6 +111,10 @@ def role_fits(  # noqa: PLR0911,PLR0912 — one return per refusal reason, by de
         for lang in ("ja", "en"):
             if lang not in langs:
                 return Err(RoleFitError(role, "missing_language", lang))
+        if manifest.policy.residency_class is not ResidencyClass.LLM:
+            return Err(
+                RoleFitError(role, "wrong_residency", manifest.policy.residency_class.value)
+            )
         return Ok(None)
 
     if role is ProductRole.EMBED:
@@ -120,6 +138,29 @@ def role_fits(  # noqa: PLR0911,PLR0912 — one return per refusal reason, by de
             return Err(RoleFitError(role, "missing_modality", "vision"))
         return Ok(None)
 
+    if role is ProductRole.FACTORY_VISION_12B:
+        if runner not in _GENIUS_RUNNERS:
+            return Err(
+                RoleFitError(
+                    role,
+                    "wrong_runner",
+                    f"factory-vision-12b requires llamacpp|vllm, got {runner}",
+                )
+            )
+        if Modality.VISION not in mods:
+            return Err(RoleFitError(role, "missing_modality", "vision"))
+        if Feature.CHAT not in feats:
+            return Err(RoleFitError(role, "missing_feature", Feature.CHAT.value))
+        if manifest.policy.residency_class is not ResidencyClass.AUXILIARY:
+            return Err(
+                RoleFitError(
+                    role,
+                    "wrong_residency",
+                    manifest.policy.residency_class.value,
+                )
+            )
+        return Ok(None)
+
     if role is ProductRole.FASTLANE:
         if runner not in _GENIUS_RUNNERS:
             return Err(
@@ -129,6 +170,17 @@ def role_fits(  # noqa: PLR0911,PLR0912 — one return per refusal reason, by de
             )
         if Feature.CHAT not in feats:
             return Err(RoleFitError(role, "missing_feature", Feature.CHAT.value))
+        if manifest.policy.residency_class is not ResidencyClass.AUXILIARY:
+            return Err(
+                RoleFitError(
+                    role,
+                    "wrong_residency",
+                    manifest.policy.residency_class.value,
+                )
+            )
         return Ok(None)
+
+    if role is ProductRole.OCR or role is ProductRole.ASR:
+        return Err(RoleFitError(role, "wrong_plane", "sidecar"))
 
     return Err(RoleFitError(role, "unknown_role", role.value))

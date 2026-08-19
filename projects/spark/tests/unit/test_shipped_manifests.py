@@ -418,3 +418,15 @@ def test_shipped_factory_vlm_does_not_fit_genius() -> None:
     manifest = unwrap(_parse(FACTORY_VLM))
     outcome = role_fits(ProductRole.GENIUS, manifest)
     assert is_err(outcome)
+
+
+def test_shipped_12b_fits_factory_vision_12b_role() -> None:
+    manifest = unwrap(_parse(MID))
+    assert is_ok(role_fits(ProductRole.FACTORY_VISION_12B, manifest))
+    assert is_err(role_fits(ProductRole.GENIUS, manifest))
+
+
+def test_shipped_e4b_fits_fastlane_not_genius() -> None:
+    manifest = unwrap(_parse(FAST))
+    assert is_ok(role_fits(ProductRole.FASTLANE, manifest))
+    assert is_err(role_fits(ProductRole.GENIUS, manifest))

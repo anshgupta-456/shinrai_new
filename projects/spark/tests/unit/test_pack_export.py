@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from spark.common.result import unwrap
+from spark.common.result import is_err, unwrap
 from spark.models.pack_io import export_pack
 from spark.models.packs import parse_pack
 
@@ -169,3 +169,57 @@ def test_shipped_corporate_pack_parses() -> None:
     assert pack.sku == "corporate"
     assert "qwen35-9b-vision" in pack.exclude_plugins
     assert "gemma-4-12b-it" in pack.exclude_plugins
+
+
+def test_with_ocr_copies_bound_sidecar_plugin(tmp_path: Path) -> None:
+    registry = tmp_path / "registry"
+    sidecars = tmp_path / "sidecars"
+    packs_dir = tmp_path / "packs"
+    packs_dir.mkdir()
+    _make_registry(registry, ("plugin-genius", "plugin-embed", "plugin-rerank"))
+    ocr_dir = sidecars / "plugin-ocr"
+    ocr_dir.mkdir(parents=True)
+    (ocr_dir / "sidecar.yaml").write_text("n: plugin-ocr\n", encoding="utf-8")
+    pack_path = packs_dir / "corporate.yaml"
+    pack_path.write_bytes(CORP_PACK)
+    bindings_path = tmp_path / "bindings.yaml"
+    bindings_path.write_bytes(
+        CORP_BINDINGS.replace(b"rerank: plugin-rerank", b"rerank: plugin-rerank\n  ocr: plugin-ocr")
+    )
+    dest = tmp_path / "out"
+    unwrap(
+        export_pack(
+            pack_path=pack_path,
+            bindings_path=bindings_path,
+            packs_dir=packs_dir,
+            registry_root=registry,
+            dest=dest,
+            sidecar_root=sidecars,
+            with_ocr=True,
+        )
+    )
+    assert (dest / "sidecars" / "plugin-ocr" / "sidecar.yaml").is_file()
+    assert not (dest / "models" / "plugin-ocr").exists()
+
+
+def test_with_ocr_without_binding_is_refused(tmp_path: Path) -> None:
+    registry = tmp_path / "registry"
+    packs_dir = tmp_path / "packs"
+    packs_dir.mkdir()
+    _make_registry(registry, ("plugin-genius", "plugin-embed", "plugin-rerank"))
+    pack_path = packs_dir / "corporate.yaml"
+    pack_path.write_bytes(CORP_PACK)
+    bindings_path = tmp_path / "bindings.yaml"
+    bindings_path.write_bytes(CORP_BINDINGS)
+    dest = tmp_path / "out"
+    outcome = export_pack(
+        pack_path=pack_path,
+        bindings_path=bindings_path,
+        packs_dir=packs_dir,
+        registry_root=registry,
+        dest=dest,
+        sidecar_root=tmp_path / "sidecars",
+        with_ocr=True,
+    )
+    assert is_err(outcome)
+    assert outcome.error.code == "missing_required_role"

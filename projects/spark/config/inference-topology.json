@@ -40,7 +40,9 @@
       "env": "SIL_PRODUCT_OCR_URL",
       "default_url": "http://127.0.0.1:9011/v1/parse",
       "container_url": "http://shinrai-unlimited-ocr:9010/v1/parse",
-      "notes": "WS host publish is 9011→9010; sibling Hamro MCP owns WS host :9010. Container DNS uses :9010. Bare H200 process bind may use host :9010 — set SIL_PRODUCT_OCR_URL explicitly there.",
+      "plugin": "deploy/model-plane/sidecars/unlimited-ocr",
+      "bind": "ops/spark-role-bind.sh bind ocr <plugin>",
+      "notes": "WS host publish is 9011→9010; sibling Hamro MCP owns WS host :9010. Container DNS uses :9010. Bare H200 process bind may use host :9010 — set SIL_PRODUCT_OCR_URL explicitly there. Optional bindable sidecar role (not SKU-required).",
       "owns_bbox_trust": true,
       "not": "POST /v1/ocr on Spark gateway",
       "policy": "P5-C4 — product OCR ≠ spark architectural OCR"
@@ -54,7 +56,9 @@
       "class": "warm_or_sibling",
       "env": "SHINRAI_ASR_URL",
       "default_url": "http://127.0.0.1:8211",
-      "notes": "audio in → transcript out; persists nothing"
+      "plugin": "deploy/model-plane/sidecars/shinrai-asr",
+      "bind": "ops/spark-role-bind.sh bind asr <plugin>",
+      "notes": "audio in → transcript out; persists nothing. Optional bindable sidecar role (not SKU-required)."
     },
     "vision": {
       "primary": "genius mmproj when projector path is wired",
@@ -78,8 +82,9 @@
         "plane_target": "spark_alias",
         "stage": "ops/h200-stage-gemma12b-for-spark.sh",
         "enable": "ops/h200-spark-enable-factory-vision-12b.sh",
+        "bind": "ops/spark-role-bind.sh bind factory-vision-12b <plugin>",
         "laptop_env": "FACTORY_12B_PLANE=sidecar|spark",
-        "notes": "QAT UD-Q4_K_XL + mmproj. Temporary sidecar until Spark auxiliary enable is proven; then FACTORY_12B_PLANE=spark"
+        "notes": "Optional bindable role (not SKU-required). QAT UD-Q4_K_XL + mmproj. Sidecar :8005 until Spark auxiliary enable; then FACTORY_12B_PLANE=spark"
       },
       "mcp": "spark-vision"
     },

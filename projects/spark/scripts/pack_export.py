@@ -19,13 +19,10 @@ def main() -> int:
     parser.add_argument("--packs-dir", type=Path, required=True)
     parser.add_argument("--registry", type=Path, required=True)
     parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--sidecar-registry", type=Path, default=None)
     parser.add_argument("--with-ocr", action="store_true")
     parser.add_argument("--with-asr", action="store_true")
     args = parser.parse_args()
-
-    if args.with_ocr or args.with_asr:
-        sys.stderr.write("sidecar_export_unsupported: --with-ocr/--with-asr\n")
-        return 2
 
     outcome = export_pack(
         pack_path=args.pack,
@@ -33,6 +30,9 @@ def main() -> int:
         packs_dir=args.packs_dir,
         registry_root=args.registry,
         dest=args.out,
+        sidecar_root=args.sidecar_registry,
+        with_ocr=args.with_ocr,
+        with_asr=args.with_asr,
     )
     if is_err(outcome):
         sys.stderr.write(f"{outcome.error.code}: {outcome.error.detail}\n")

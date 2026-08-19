@@ -40,6 +40,56 @@ def test_plan_orders_embed_rerank_then_genius(tmp_path: Path) -> None:
     assert plan.steps[0].digest.startswith("sha256:")
 
 
+def test_optional_factory_vision_12b_follows_genius(tmp_path: Path) -> None:
+    genius = manifests.VALID_MANIFEST.replace('runner: "null"', "runner: llamacpp")
+    genius = genius.replace("name: shinrai-genius-26b", "name: plugin-genius")
+    embed = manifests.EMBEDDING_MANIFEST.replace("name: shinrai-embed", "name: plugin-embed")
+    rerank = manifests.RERANK_MANIFEST.replace("name: shinrai-rerank", "name: plugin-rerank")
+    vision12 = manifests.VALID_MANIFEST.replace('runner: "null"', "runner: llamacpp")
+    vision12 = vision12.replace("name: shinrai-genius-26b", "name: plugin-12b")
+    vision12 = vision12.replace(
+        "features: [chat, tools, json_mode, streaming]", "features: [chat]"
+    )
+    vision12 = vision12.replace("tier: pinned", "tier: warm\n  residency_class: auxiliary")
+    vision12 = vision12.replace("idle_timeout_s: 0", "idle_timeout_s: 600")
+    _write_plugin(tmp_path, "plugin-genius", genius.encode())
+    _write_plugin(tmp_path, "plugin-embed", embed.encode())
+    _write_plugin(tmp_path, "plugin-rerank", rerank.encode())
+    _write_plugin(tmp_path, "plugin-12b", vision12.encode())
+    raw = BINDINGS.replace(
+        b"rerank: plugin-rerank",
+        b"rerank: plugin-rerank\n  factory-vision-12b: plugin-12b",
+    )
+    plan = unwrap(build_role_plan(raw, tmp_path))
+    assert [s.role for s in plan.steps] == [
+        ProductRole.EMBED,
+        ProductRole.RERANK,
+        ProductRole.GENIUS,
+        ProductRole.FACTORY_VISION_12B,
+    ]
+    assert plan.steps[3].aliases == ("factory-vision-12b", "factory-vision")
+
+
+def test_bound_ocr_does_not_enter_spark_plan(tmp_path: Path) -> None:
+    genius = manifests.VALID_MANIFEST.replace('runner: "null"', "runner: llamacpp")
+    genius = genius.replace("name: shinrai-genius-26b", "name: plugin-genius")
+    embed = manifests.EMBEDDING_MANIFEST.replace("name: shinrai-embed", "name: plugin-embed")
+    rerank = manifests.RERANK_MANIFEST.replace("name: shinrai-rerank", "name: plugin-rerank")
+    _write_plugin(tmp_path, "plugin-genius", genius.encode())
+    _write_plugin(tmp_path, "plugin-embed", embed.encode())
+    _write_plugin(tmp_path, "plugin-rerank", rerank.encode())
+    raw = BINDINGS.replace(
+        b"rerank: plugin-rerank",
+        b"rerank: plugin-rerank\n  ocr: plugin-ocr",
+    )
+    plan = unwrap(build_role_plan(raw, tmp_path))
+    assert [s.role for s in plan.steps] == [
+        ProductRole.EMBED,
+        ProductRole.RERANK,
+        ProductRole.GENIUS,
+    ]
+
+
 def test_missing_plugin_dir_fails(tmp_path: Path) -> None:
     outcome = build_role_plan(BINDINGS, tmp_path)
     assert is_err(outcome)

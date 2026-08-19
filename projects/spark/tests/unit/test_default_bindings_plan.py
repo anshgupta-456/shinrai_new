@@ -1,7 +1,7 @@
 from pathlib import Path
 
 from spark.common.result import unwrap
-from spark.models.bindings import build_role_plan
+from spark.models.bindings import build_role_plan, parse_bindings
 from spark.models.roles import ProductRole
 
 REPO = Path(__file__).resolve().parents[4]
@@ -16,3 +16,9 @@ def test_repo_corporate_bindings_plan_against_shipped_plugins() -> None:
     roles = [s.role for s in plan.steps]
     assert roles == [ProductRole.EMBED, ProductRole.RERANK, ProductRole.GENIUS]
     assert plan.steps[2].aliases == ("genius", "shinrai-genius")
+
+
+def test_repo_corporate_bindings_bind_ocr_and_asr_sidecars() -> None:
+    bindings = unwrap(parse_bindings(BINDINGS.read_bytes()))
+    assert bindings.roles[ProductRole.OCR] == "unlimited-ocr"
+    assert bindings.roles[ProductRole.ASR] == "shinrai-asr"

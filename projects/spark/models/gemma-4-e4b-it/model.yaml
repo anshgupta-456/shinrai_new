@@ -1,6 +1,8 @@
-# Gemma 4 E4B (effective ~4B MoE) — fast-lane chat plugin for multi-LLM H200 residency.
+# Gemma 4 E4B (effective ~4B MoE) — optional fast-lane plugin.
 #
 # THE MANIFEST IS THE PLUGIN. Staging: symlink the GGUF as weights.gguf before enable.
+# Role: fastlane (alias shinrai-fast). Auxiliary warm — does NOT consume max_llm_residents.
+# Not SKU-required. Not in default Corporate bindings. Packs exclude this directory.
 # KV coefficients are SOLVED starting points — re-measure with scripts/measure_kv_coefficients.sh
 # before trusting production admission on this artefact.
 
@@ -46,8 +48,9 @@ resources:
     window: 1024
 
 policy:
-  tier: pinned
-  idle_timeout_s: 0
+  tier: warm
+  residency_class: auxiliary
+  idle_timeout_s: 600
   max_concurrent_sequences: 4
   max_context_per_session: 16384
   max_batch_width: 4

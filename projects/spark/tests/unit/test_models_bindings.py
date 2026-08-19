@@ -95,3 +95,23 @@ def test_with_role_replaces_one_plugin() -> None:
     assert updated.roles[ProductRole.EMBED] == "plugin-embed"
     again = unwrap(parse_bindings(bindings_to_yaml(updated).encode()))
     assert again.roles[ProductRole.GENIUS] == "other-genius"
+
+
+def test_optional_factory_vision_12b_is_accepted_on_corporate() -> None:
+    raw = VALID.replace(
+        b"rerank: plugin-rerank",
+        b"rerank: plugin-rerank\n  factory-vision-12b: plugin-12b",
+    )
+    bindings = unwrap(parse_bindings(raw))
+    assert ProductRole.FACTORY_VISION_12B not in unwrap(parse_bindings(VALID)).roles
+    assert bindings.roles[ProductRole.FACTORY_VISION_12B] == "plugin-12b"
+
+
+def test_optional_ocr_and_asr_are_accepted_on_corporate() -> None:
+    raw = VALID.replace(
+        b"rerank: plugin-rerank",
+        b"rerank: plugin-rerank\n  ocr: plugin-ocr\n  asr: plugin-asr",
+    )
+    bindings = unwrap(parse_bindings(raw))
+    assert bindings.roles[ProductRole.OCR] == "plugin-ocr"
+    assert bindings.roles[ProductRole.ASR] == "plugin-asr"

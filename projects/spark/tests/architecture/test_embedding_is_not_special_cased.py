@@ -42,6 +42,11 @@ _MAY_REACH_FOR_A_KIND: Final = frozenset(
         # lets every other module stay ignorant. The same latitude `memory/cost.py` has for
         # naming cost-model kinds, and for the same reason.
         "scheduler/dispatch_registry.py",
+        # Product-role predicates. Naming a kind *here* is the bind contract —
+        # which role a plugin may fill — not a scheduler/runtime special case.
+        # Adding the next kind still does not teach memory, bootstrap, or the
+        # engine factory; it only extends role_fits.
+        "models/roles.py",
     }
 )
 

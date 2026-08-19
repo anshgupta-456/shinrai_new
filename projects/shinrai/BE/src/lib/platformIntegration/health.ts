@@ -3,6 +3,7 @@
  */
 
 import { sparkHealthReport } from "../sparkClient.ts";
+import { productSidecarHealth } from "../sidecarHealth.ts";
 import { brainAvailable } from "../gbrainClient.ts";
 import { listPlatformFlags } from "./flags.ts";
 import { validatePlatformConfig } from "./config.ts";
@@ -49,6 +50,21 @@ export async function buildHealthDashboard(
             detail: String((err as Error)?.message || err).slice(0, 200),
         });
     }
+
+    const sidecars = await productSidecarHealth(env);
+    const sidecarRow = (id: "ocr" | "asr", probe: (typeof sidecars)["ocr"]): void => {
+        components.push({
+            id,
+            status: !probe.configured ? "off" : probe.reachable ? "ok" : "error",
+            detail: !probe.configured
+                ? `${id} URL unset`
+                : probe.reachable
+                  ? `${probe.engine} reachable`
+                  : `${probe.engine} configured but unreachable`,
+        });
+    };
+    sidecarRow("ocr", sidecars.ocr);
+    sidecarRow("asr", sidecars.asr);
 
     components.push({
         id: "sil",

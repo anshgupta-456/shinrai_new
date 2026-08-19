@@ -67,6 +67,14 @@ run_role_bind_write() {
   fi
 }
 
+run_sidecar_bind_write() {
+  if [[ -x "$SPARK_ROOT/.venv/bin/python" ]]; then
+    (cd "$SPARK_ROOT" && "$SPARK_ROOT/.venv/bin/python" scripts/sidecar_bind_write.py "$@")
+  else
+    (cd "$SPARK_ROOT" && uv run python scripts/sidecar_bind_write.py "$@")
+  fi
+}
+
 cmd="${1:-}"
 case "$cmd" in
   status)
@@ -77,6 +85,15 @@ case "$cmd" in
     role="${2:?role}"
     plugin="${3:?plugin}"
     [[ -f "$BINDINGS" ]] || { echo "ERROR: bindings missing: $BINDINGS" >&2; exit 1; }
+    case "$role" in
+      ocr|asr)
+        SIDECARS="${SHINRAI_SIDECAR_REGISTRY:-$REPO_ROOT/deploy/model-plane/sidecars}"
+        run_sidecar_bind_write --bindings "$BINDINGS" --role "$role" --plugin "$plugin" \
+          --registry "$SIDECARS" || { echo "ERROR: sidecar bind failed for role=$role" >&2; exit 2; }
+        echo "OK sidecar bind $role → $plugin (Spark enable skipped)"
+        exit 0
+        ;;
+    esac
     tmp="$(mktemp)"
     trap 'rm -f "$tmp"' EXIT
     # Candidate bindings via with_role path (no ad-hoc YAML schema).
@@ -95,7 +112,9 @@ steps = [s for s in plan["steps"] if s["role"] == role]
 if not steps:
     raise SystemExit(2)
 for step in steps:
-    timeout = "1200" if step["role"] == "genius" else "300"
+    timeout = {"genius": "1200", "factory-vision-12b": "900", "vision": "900"}.get(
+        step["role"], "300"
+    )
     for alias in step["aliases"]:
         print(alias, step["digest"], timeout)
 ')" || { echo "ERROR: no plan steps for role=$role" >&2; exit 2; }

@@ -1,10 +1,13 @@
-# Gemma 4 12B QAT — Factory vision worker (H200 sidecar today → Spark alias later).
+# Gemma 4 12B QAT — Factory vision worker plugin.
 #
-# THE MANIFEST IS THE PLUGIN. Staging:
-#   bash ops/h200-stage-gemma12b-for-spark.sh
-# Temporary plane (now): llama-server sidecar :8005 (ops/h200-start-gemma12b-8005.sh)
-# Future plane: Spark alias factory-vision-12b (ops/h200-spark-enable-factory-vision-12b.sh)
-#   — requires Spark auxiliary/warm residency like factory-vlm; do NOT use max_llm_residents>1.
+# THE MANIFEST IS THE PLUGIN. Optional Spark role factory-vision-12b
+# (aliases factory-vision-12b + factory-vision). Not SKU-required; not in
+# default Corporate bindings or Factory pack roles. Bind:
+#   bash ops/spark-role-bind.sh bind factory-vision-12b gemma-4-12b-it
+# Staging: bash ops/h200-stage-gemma12b-for-spark.sh
+# Sidecar today: llama-server :8005 (ops/h200-start-gemma12b-8005.sh)
+# Spark enable: ops/h200-spark-enable-factory-vision-12b.sh
+#   — auxiliary/warm like factory-vlm; do NOT raise max_llm_residents.
 #
 # Provenance (H200, 2026-08-12):
 #   $HOME/ansh/models/gemma-4-12B-it/gemma-4-12B-it-qat-UD-Q4_K_XL.gguf

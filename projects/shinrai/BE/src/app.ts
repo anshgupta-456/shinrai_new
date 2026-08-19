@@ -34,6 +34,7 @@ import { drawingsRouter } from "./routes/drawings.ts";
 import { pageAgentRouter } from "./routes/pageAgent.ts";
 import { PRODUCT_HEADER } from "./lib/product.ts";
 import { sparkHealthReport } from "./lib/sparkClient.ts";
+import { productSidecarHealth } from "./lib/sidecarHealth.ts";
 import { sparkRouter } from "./routes/spark.ts";
 import { workspaceRouter } from "./routes/workspace.ts";
 import { isWorkspaceRuntimeEnabled } from "./lib/workspace/flag.ts";
@@ -105,10 +106,10 @@ export function buildApp(): express.Express {
     });
     app.use(express.json({ limit: "1mb" }));
 
-    // health — unauthenticated liveness (+ Spark plane report when configured).
+    // health — unauthenticated liveness (+ Spark plane + product OCR/ASR sidecars).
     app.get("/health", async (_req, res) => {
         res.setHeader("Cache-Control", "no-store");
-        const spark = await sparkHealthReport();
+        const [spark, sidecars] = await Promise.all([sparkHealthReport(), productSidecarHealth()]);
         res.json({
             service: "shinrai-core-be",
             version: VERSION,
@@ -117,6 +118,7 @@ export function buildApp(): express.Express {
             flags: flagSummary(),
             ...(process.env.SHINRAI_GIT_COMMIT ? { commit: process.env.SHINRAI_GIT_COMMIT } : {}),
             spark,
+            sidecars,
         });
     });
 

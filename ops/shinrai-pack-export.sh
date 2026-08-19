@@ -31,6 +31,7 @@ BINDINGS="${SHINRAI_MODEL_BINDINGS:-$REPO_ROOT/deploy/model-plane/bindings.yaml}
 PACKS="$REPO_ROOT/deploy/model-plane/packs"
 PACK="$PACKS/${SKU}.yaml"
 REGISTRY="${SHINRAI_MODEL_REGISTRY:-$SPARK_ROOT/models}"
+SIDECARS="${SHINRAI_SIDECAR_REGISTRY:-$REPO_ROOT/deploy/model-plane/sidecars}"
 
 [[ -f "$PACK" ]] || { echo "ERROR: pack missing: $PACK" >&2; exit 1; }
 [[ -f "$BINDINGS" ]] || { echo "ERROR: bindings missing: $BINDINGS" >&2; exit 1; }
@@ -48,5 +49,6 @@ run_pack_export \
   --bindings "$BINDINGS" \
   --packs-dir "$PACKS" \
   --registry "$REGISTRY" \
+  --sidecar-registry "$SIDECARS" \
   --out "$OUT" \
   "${EXTRA[@]+"${EXTRA[@]}"}"
