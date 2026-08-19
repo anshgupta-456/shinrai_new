@@ -114,7 +114,14 @@ function readOperatorBootstrapPassword(path: string): string {
     if (before.isSymbolicLink() || !before.isFile()) {
         throw new Error(`${OPERATOR_BOOTSTRAP_PASSWORD_FILE_ENV} must name a regular non-symlink file`);
     }
-    if ((before.mode & 0o777) !== 0o600) {
+    // POSIX mode bits are the deployed control (WS/H200 is Linux) and stay
+    // strict there. Windows has no POSIX mode: Node synthesises 0666 for any
+    // writable file and 0444 for a read-only one, so 0600 is unrepresentable
+    // and asserting it only makes local laptop bring-up impossible — it is not
+    // a control that can hold on this platform. Every other gate below (regular
+    // non-symlink file, size bounds, re-stat after open, content validation)
+    // still applies. Confine the file with an ACL on Windows.
+    if (process.platform !== "win32" && (before.mode & 0o777) !== 0o600) {
         throw new Error(`${OPERATOR_BOOTSTRAP_PASSWORD_FILE_ENV} mode must be exactly 0600`);
     }
     if (before.size === 0) {
@@ -128,9 +135,16 @@ function readOperatorBootstrapPassword(path: string): string {
 
     let descriptor: number | null = null;
     try {
-        descriptor = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+        // O_NOFOLLOW does not exist on Windows; `|| 0` keeps the POSIX flag
+        // intact everywhere it is defined.
+        descriptor = openSync(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
         const opened = fstatSync(descriptor);
-        if (!opened.isFile() || opened.dev !== before.dev || opened.ino !== before.ino || opened.size !== before.size) {
+        // Identity re-check: same file between lstat and open. On Windows
+        // `lstat` reports dev=0 while `fstat` reports the real volume id, so
+        // comparing dev there always fails; ino (the NTFS file index) and size
+        // do match and still prove identity. POSIX keeps the full triple.
+        const sameDevice = process.platform === "win32" || opened.dev === before.dev;
+        if (!opened.isFile() || !sameDevice || opened.ino !== before.ino || opened.size !== before.size) {
             throw new Error(`${OPERATOR_BOOTSTRAP_PASSWORD_FILE_ENV} changed during validation`);
         }
         const bytes = Buffer.alloc(opened.size);
@@ -2214,7 +2228,7 @@ class ShinraiDatabase implements ShinraiDB {
                         `${OPERATOR_BOOTSTRAP_EMAIL_ENV} handoff target already exists; refusing to re-enable a retired principal`,
                     );
                 }
-            } else if (migrationApplied && existing?.password_disabled !== 0) {
+            } else if (migrationApplied && existing !== null && existing.password_disabled !== 0) {
                 throw new Error(
                     `${OPERATOR_BOOTSTRAP_EMAIL_ENV} identifies a disabled pre-boundary principal; use a new operator email`,
                 );

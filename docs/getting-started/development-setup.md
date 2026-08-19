@@ -11,6 +11,11 @@ This page gets the **product shell** (backend + frontend) running locally. The
 model plane (genius, embed, rerank) and GPU services run on the workstation; for
 most product work you can point at a running GBrain or stub the AI calls.
 
+!!! tip "Bring the whole stack up"
+    For a copy-paste **manual start** (Windows) and **SSH start** (workstation or
+    a generic Linux GPU box), use
+    [Start the stack (manual + SSH)](../RUNBOOK-STARTUP.md).
+
 !!! note "Two-machine model"
     The canonical dev split is a **thin dev terminal** (edit, typecheck, unit tests,
     git) + the **workstation `shristyverse-win`** (RTX 6000 Ada 48 GB) that runs all

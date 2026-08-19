@@ -20,6 +20,8 @@ not_in_nav: |
   /*.md
   !/index.md
   !/glossary.md
+  !/RUNBOOK-STARTUP.md
+  !/RUNBOOK-MANUAL-STARTUP.md
   /_includes/**
 
 # Repo links (Forgejo on-prem is the remote of record; GitHub mirror shown here).
@@ -147,6 +149,7 @@ nav:
       - getting-started/repository-overview.md
       - getting-started/architecture-overview.md
       - getting-started/terminology.md
+      - Start the stack (manual + SSH): RUNBOOK-STARTUP.md
       - getting-started/development-setup.md
   - Architecture:
       - SHINRAI platform:
@@ -390,6 +393,7 @@ nav:
           - planning/tech-debt.md
           - planning/lessons-learned.md
   - Deployment:
+      - Start the stack (manual + SSH): RUNBOOK-STARTUP.md
       - deployment/docker.md
       - deployment/gpu.md
       - deployment/production.md

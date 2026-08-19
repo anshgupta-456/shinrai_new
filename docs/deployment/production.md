@@ -8,6 +8,9 @@ tags:
 
 # Production Runbook
 
+For first bring-up (manual steps, SSH, tunnels, stay-alive after logout) see
+[Start the stack (manual + SSH)](../RUNBOOK-STARTUP.md).
+
 Operating a live SHINRAI site: the reference deployment is the workstation
 (`shristyverse-win`, WSL2 Ubuntu-24.04) serving `shinrai.shristyverse.com`; client sites
 follow the appliance contract in `docs/CLIENT-ONPREM-APPLIANCE-ARCHITECTURE.md`.
