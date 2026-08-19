@@ -18,12 +18,12 @@
  * indistinguishable from a missing id (404-as-separation; we NEVER confirm
  * existence across the wall).
  */
-import { createHash } from "node:crypto";
-import { mkdirSync, readFileSync } from "node:fs";
-import { dirname } from "node:path";
+import { randomBytes, createHash } from "node:crypto";
+import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readSync } from "node:fs";
+import { dirname, isAbsolute } from "node:path";
 import bcrypt from "bcryptjs";
 import Database from "better-sqlite3";
-import type { Product } from "../lib/product.ts";
+import { isProduct, type Product } from "../lib/product.ts";
 import { factoryDbPath } from "../lib/dbPaths.ts";
 import { ensureFactoryCaseSchema } from "../lib/factoryCaseSchema.ts";
 import { ensureWorkspaceSchema } from "../lib/workspace/schema.ts";
@@ -34,6 +34,8 @@ import type {
     ApprovalDraftRow,
     ApprovalDraftStatus,
     CalendarCalRow,
+    ActionEventRow,
+    ActionRow,
     CalendarCalUpsert,
     CalendarEventRow,
     CalendarEventUpsert,
@@ -45,6 +47,14 @@ import type {
     EmailAiCacheUpsert,
     FileInsert,
     FileRow,
+    TranscriptSegmentInsert,
+    TranscriptSegmentRow,
+    MeetingParticipantInsert,
+    MeetingParticipantRow,
+    MeetingEventInsert,
+    MeetingEventRow,
+    MeetingSharedFileInsert,
+    MeetingSharedFileRow,
     GithubAccountRow,
     GithubAccountUpsert,
     GoogleAccountRow,
@@ -66,6 +76,99 @@ import type {
 } from "../types/shinraiDb.d.ts";
 
 const DEFAULT_DB_PATH = "./.dev-data/shinrai.db";
+const OPERATOR_BOOTSTRAP_EMAIL_ENV = "SHINRAI_OPERATOR_BOOTSTRAP_EMAIL";
+const OPERATOR_BOOTSTRAP_PASSWORD_FILE_ENV = "SHINRAI_OPERATOR_BOOTSTRAP_PASSWORD_FILE";
+// Demo operator access is intentionally limited to the deployed allowlist.
+// Keep this aligned with ops/lib/ws-product-env.sh.
+const OPERATOR_BOOTSTRAP_MIN_PASSWORD_LENGTH = 11;
+const OPERATOR_BOOTSTRAP_MAX_PASSWORD_LENGTH = 256;
+const OPERATOR_BOOTSTRAP_MAX_PATH_LENGTH = 4096;
+const PASSWORD_AUTH_BOUNDARY_MIGRATION = "2026-07-disable-pre-boundary-password-principals-v1";
+
+// Fixed noncredential hash used to make unknown-user login perform the same
+// bcrypt work as a known-user login. It contains no deployable password.
+const DUMMY_PASSWORD_HASH = "$2a$10$4p8.s9fSbqyHFwFzFsr2au4coIJyH9n61qCJ7IlVTFqvdep0HAOKy";
+
+function disabledPasswordHash(): string {
+    return bcrypt.hashSync(randomBytes(32).toString("base64url"), 10);
+}
+
+function normalizeOperatorEmail(raw: string): string {
+    const email = raw.trim().toLowerCase();
+    if (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+        throw new Error(`${OPERATOR_BOOTSTRAP_EMAIL_ENV} must be a valid email address`);
+    }
+    return email;
+}
+
+function operatorUserId(email: string): string {
+    return `operator-${createHash("sha256").update(email).digest("hex").slice(0, 24)}`;
+}
+
+function readOperatorBootstrapPassword(path: string): string {
+    if (!isAbsolute(path) || path.length > OPERATOR_BOOTSTRAP_MAX_PATH_LENGTH || path.includes("\0")) {
+        throw new Error(`${OPERATOR_BOOTSTRAP_PASSWORD_FILE_ENV} must be a bounded absolute path`);
+    }
+
+    const before = lstatSync(path);
+    if (before.isSymbolicLink() || !before.isFile()) {
+        throw new Error(`${OPERATOR_BOOTSTRAP_PASSWORD_FILE_ENV} must name a regular non-symlink file`);
+    }
+    // POSIX mode bits are the deployed control (WS/H200 is Linux) and stay
+    // strict there. Windows has no POSIX mode: Node synthesises 0666 for any
+    // writable file and 0444 for a read-only one, so 0600 is unrepresentable
+    // and asserting it only makes local laptop bring-up impossible — it is not
+    // a control that can hold on this platform. Every other gate below (regular
+    // non-symlink file, size bounds, re-stat after open, content validation)
+    // still applies. Confine the file with an ACL on Windows.
+    if (process.platform !== "win32" && (before.mode & 0o777) !== 0o600) {
+        throw new Error(`${OPERATOR_BOOTSTRAP_PASSWORD_FILE_ENV} mode must be exactly 0600`);
+    }
+    if (before.size === 0) {
+        throw new Error(`${OPERATOR_BOOTSTRAP_PASSWORD_FILE_ENV} must not be empty`);
+    }
+    if (before.size > OPERATOR_BOOTSTRAP_MAX_PASSWORD_LENGTH) {
+        throw new Error(
+            `${OPERATOR_BOOTSTRAP_PASSWORD_FILE_ENV} must be at most ${OPERATOR_BOOTSTRAP_MAX_PASSWORD_LENGTH} bytes`,
+        );
+    }
+
+    let descriptor: number | null = null;
+    try {
+        // O_NOFOLLOW does not exist on Windows; `|| 0` keeps the POSIX flag
+        // intact everywhere it is defined.
+        descriptor = openSync(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+        const opened = fstatSync(descriptor);
+        // Identity re-check: same file between lstat and open. On Windows
+        // `lstat` reports dev=0 while `fstat` reports the real volume id, so
+        // comparing dev there always fails; ino (the NTFS file index) and size
+        // do match and still prove identity. POSIX keeps the full triple.
+        const sameDevice = process.platform === "win32" || opened.dev === before.dev;
+        if (!opened.isFile() || !sameDevice || opened.ino !== before.ino || opened.size !== before.size) {
+            throw new Error(`${OPERATOR_BOOTSTRAP_PASSWORD_FILE_ENV} changed during validation`);
+        }
+        const bytes = Buffer.alloc(opened.size);
+        const bytesRead = readSync(descriptor, bytes, 0, bytes.length, 0);
+        if (bytesRead !== bytes.length) {
+            throw new Error(`${OPERATOR_BOOTSTRAP_PASSWORD_FILE_ENV} could not be read completely`);
+        }
+        const password = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+        if (password.length < OPERATOR_BOOTSTRAP_MIN_PASSWORD_LENGTH) {
+            throw new Error(
+                `${OPERATOR_BOOTSTRAP_PASSWORD_FILE_ENV} must contain at least ${OPERATOR_BOOTSTRAP_MIN_PASSWORD_LENGTH} characters`,
+            );
+        }
+        if (!/^[!-~]+$/.test(password)) {
+            throw new Error(`${OPERATOR_BOOTSTRAP_PASSWORD_FILE_ENV} must contain printable ASCII without whitespace`);
+        }
+        return password;
+    } catch (error) {
+        if (error instanceof Error) throw error;
+        throw new Error(`${OPERATOR_BOOTSTRAP_PASSWORD_FILE_ENV} could not be read`);
+    } finally {
+        if (descriptor !== null) closeSync(descriptor);
+    }
+}
 
 /** Resolve the DB file path from env (verify-state: read the live env, no bake). */
 function dbPath(): string {
@@ -296,6 +399,59 @@ function ensureSchema(db: Database.Database): void {
             PRIMARY KEY (tenant_id, product, message_id)
         );
         CREATE INDEX IF NOT EXISTS email_ai_cache_ns_updated ON email_ai_cache (tenant_id, product, updated_at DESC);
+
+        /* ── A3: the unified Action layer ──────────────────────────────────────
+           ns-keyed like every other store, so Edu-Corp separation is the same
+           primitive here as everywhere else. The id column is the deterministic
+           actionKey (connector:kind:source_id:action_type), which makes
+           re-extraction idempotent: the same work merges instead of duplicating.
+           evidence and source_reference are JSON TEXT — an Action must be
+           readable without joining, because every surface consumes it whole. */
+        CREATE TABLE IF NOT EXISTS actions (
+            tenant_id        TEXT NOT NULL,
+            product          TEXT NOT NULL,
+            id               TEXT NOT NULL,
+            title            TEXT NOT NULL DEFAULT '',
+            description      TEXT NOT NULL DEFAULT '',
+            action_type      TEXT NOT NULL,
+            source           TEXT NOT NULL DEFAULT '',
+            source_connector TEXT NOT NULL,
+            source_reference TEXT NOT NULL DEFAULT '{}',
+            owner            TEXT NOT NULL DEFAULT '',
+            assignee         TEXT NOT NULL DEFAULT '',
+            priority         TEXT NOT NULL DEFAULT 'normal',
+            deadline         TEXT,
+            created_at       TEXT NOT NULL,
+            updated_at       TEXT NOT NULL,
+            status           TEXT NOT NULL DEFAULT 'suggested',
+            confidence       REAL NOT NULL DEFAULT 0,
+            evidence         TEXT NOT NULL DEFAULT '[]',
+            reasoning        TEXT NOT NULL DEFAULT '',
+            suggested_by     TEXT NOT NULL DEFAULT 'deterministic',
+            accepted_by      TEXT,
+            completed_at     TEXT,
+            PRIMARY KEY (tenant_id, product, id)
+        );
+        CREATE INDEX IF NOT EXISTS actions_ns_status
+            ON actions (tenant_id, product, status, updated_at DESC);
+        CREATE INDEX IF NOT EXISTS actions_ns_deadline
+            ON actions (tenant_id, product, deadline);
+
+        /* Append-only lifecycle history — the audit trail behind "who accepted
+           this, and when". Never updated, never deleted with the action. */
+        CREATE TABLE IF NOT EXISTS action_events (
+            tenant_id  TEXT NOT NULL,
+            product    TEXT NOT NULL,
+            event_id   INTEGER PRIMARY KEY AUTOINCREMENT,
+            action_id  TEXT NOT NULL,
+            at         TEXT NOT NULL,
+            from_status TEXT NOT NULL DEFAULT '',
+            to_status  TEXT NOT NULL DEFAULT '',
+            actor      TEXT NOT NULL DEFAULT '',
+            note       TEXT NOT NULL DEFAULT ''
+        );
+        CREATE INDEX IF NOT EXISTS action_events_ns_action
+            ON action_events (tenant_id, product, action_id, event_id DESC);
     `);
 
     // Additive: body_html for rich email rendering (HTML part from Gmail multipart or IMAP).
@@ -314,7 +470,9 @@ function ensureSchema(db: Database.Database): void {
             email          TEXT UNIQUE NOT NULL,
             password_hash  TEXT NOT NULL,
             display_name   TEXT NOT NULL DEFAULT '',
-            created_at     TEXT NOT NULL
+            created_at     TEXT NOT NULL,
+            auth_version   INTEGER NOT NULL DEFAULT 1,
+            password_disabled INTEGER NOT NULL DEFAULT 0
         );
         CREATE TABLE IF NOT EXISTS user_tenants (
             user_id    TEXT NOT NULL,
@@ -323,6 +481,15 @@ function ensureSchema(db: Database.Database): void {
             role       TEXT NOT NULL DEFAULT 'member',
             created_at TEXT NOT NULL,
             PRIMARY KEY (user_id, tenant_id, product)
+        );
+        CREATE TABLE IF NOT EXISTS auth_boundary_migrations (
+            migration_id TEXT PRIMARY KEY,
+            applied_at   TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS operator_principal (
+            singleton_id INTEGER PRIMARY KEY CHECK (singleton_id = 1),
+            user_id      TEXT NOT NULL,
+            activated_at TEXT NOT NULL
         );
 
         CREATE TABLE IF NOT EXISTS agent_artifacts (
@@ -365,6 +532,92 @@ function ensureSchema(db: Database.Database): void {
         );
         CREATE INDEX IF NOT EXISTS runs_by_chat
             ON runs (tenant_id, product, chat_id, started_at DESC);
+        -- Meeting transcript: the CANONICAL meeting record (spec §23/§39). Only
+        -- FINAL caption segments land here; partials are ephemeral UI state and are
+        -- never persisted. Rows are the source of truth that meeting notes and the
+        -- context index are derived FROM — if the index is rebuilt, this survives.
+        CREATE TABLE IF NOT EXISTS meeting_transcript_segments (
+            tenant_id      TEXT NOT NULL,
+            product        TEXT NOT NULL,
+            meeting_id     TEXT NOT NULL,
+            segment_id     TEXT NOT NULL,
+            -- Diarization label ("S1"). NULL means genuinely unknown; the UI shows
+            -- "Speaker" rather than inventing an identity (§41 no fabrication).
+            speaker_id     TEXT,
+            -- Resolved SHINRAI participant, ONLY when the mapping is reliable (§20).
+            participant_id TEXT,
+            text           TEXT NOT NULL,
+            -- Seconds from meeting start, so a segment aligns to a recording.
+            start_time     REAL NOT NULL,
+            end_time       REAL NOT NULL,
+            confidence     REAL,
+            status         TEXT NOT NULL DEFAULT 'final'
+                               CHECK (status IN ('final')),
+            engine         TEXT NOT NULL DEFAULT '',
+            created_at     TEXT NOT NULL,
+            PRIMARY KEY (tenant_id, product, meeting_id, segment_id)
+        );
+        -- Reading a transcript is always "one meeting, in time order".
+        CREATE INDEX IF NOT EXISTS meeting_transcript_by_time
+            ON meeting_transcript_segments (tenant_id, product, meeting_id, start_time);
+
+        -- Meeting PRESENCE (spec §21/§26/§50). Attendance is recorded from observable
+        -- session lifecycle, never inferred from someone being mentioned in the
+        -- transcript. user_id is the SHINRAI identity when known; NULL means an
+        -- audio session we could not attribute, and it stays unknown.
+        CREATE TABLE IF NOT EXISTS meeting_participants (
+            tenant_id      TEXT NOT NULL,
+            product        TEXT NOT NULL,
+            meeting_id     TEXT NOT NULL,
+            participant_id TEXT NOT NULL,
+            user_id        TEXT,
+            display_name   TEXT NOT NULL DEFAULT '',
+            joined_at      TEXT NOT NULL,
+            left_at        TEXT,
+            PRIMARY KEY (tenant_id, product, meeting_id, participant_id)
+        );
+        CREATE INDEX IF NOT EXISTS meeting_participants_by_meeting
+            ON meeting_participants (tenant_id, product, meeting_id, joined_at);
+
+        -- Meeting EVENTS (§22). Only events we can actually observe are recorded —
+        -- nothing is fabricated. A caption session opening/closing IS a real
+        -- join/leave signal; a file share is an explicit user action.
+        CREATE TABLE IF NOT EXISTS meeting_events (
+            tenant_id      TEXT NOT NULL,
+            product        TEXT NOT NULL,
+            meeting_id     TEXT NOT NULL,
+            event_id       TEXT NOT NULL,
+            kind           TEXT NOT NULL
+                               CHECK (kind IN ('meeting_started','meeting_ended',
+                                               'participant_joined','participant_left',
+                                               'file_shared','link_shared')),
+            at             TEXT NOT NULL,
+            participant_id TEXT,
+            -- Small JSON payload (file_id, url, …). '' when the kind carries none.
+            payload        TEXT NOT NULL DEFAULT '',
+            PRIMARY KEY (tenant_id, product, meeting_id, event_id)
+        );
+        CREATE INDEX IF NOT EXISTS meeting_events_by_time
+            ON meeting_events (tenant_id, product, meeting_id, at);
+
+        -- Meeting ↔ FILE relationship (§32/§34/§36). The file itself stays in the
+        -- existing files document system - this table holds ONLY the relationship,
+        -- so a shared file is never duplicated and "what did we discuss when
+        -- architecture.pdf was shared" can be answered from shared_at.
+        CREATE TABLE IF NOT EXISTS meeting_shared_files (
+            tenant_id      TEXT NOT NULL,
+            product        TEXT NOT NULL,
+            meeting_id     TEXT NOT NULL,
+            file_id        TEXT NOT NULL,
+            participant_id TEXT,
+            shared_at      TEXT NOT NULL,
+            -- Seconds from meeting start: lets notes tie a file to the conversation.
+            at_time        REAL,
+            PRIMARY KEY (tenant_id, product, meeting_id, file_id)
+        );
+        CREATE INDEX IF NOT EXISTS meeting_shared_files_by_meeting
+            ON meeting_shared_files (tenant_id, product, meeting_id, shared_at);
+
         CREATE TABLE IF NOT EXISTS run_events (
             tenant_id   TEXT NOT NULL,
             product     TEXT NOT NULL,
@@ -376,27 +629,31 @@ function ensureSchema(db: Database.Database): void {
             PRIMARY KEY (tenant_id, product, run_id, seq)
         );
     `);
-
-    // ── the password boundary (additive migrations on `users`) ─────────────────────────
+    // ── the password boundary (additive migrations on `users`) ────────────────
     //
-    // `auth_version` is the revocation counter. Every minted JWT carries the value the
-    // principal had at mint time and `requireAuth` re-reads the row on each request, so
-    // bumping it invalidates every outstanding token for that principal without a
-    // deny-list to maintain. A default of 1 means a row written before this column
-    // existed is version 1, and the boundary migration below moves it to 2 — which is
-    // what retires any token minted against the pre-boundary schema.
-    try {
+    // `auth_version` is the revocation counter. Every minted JWT carries the value
+    // the principal had at mint time and requireAuth re-reads the row on each
+    // request, so bumping it invalidates every outstanding token for that
+    // principal without a deny-list to maintain. Default 1 means a row written
+    // before this column existed is version 1, and the boundary migration in
+    // provisionOperatorBootstrap moves it to 2 — which is what retires any token
+    // minted against the pre-boundary schema.
+    //
+    // `password_disabled` retires an account without deleting it. Deleting would
+    // cascade its memberships and destroy the audit trail of who once had access;
+    // disabling keeps the row and makes verifyUserPassword refuse it.
+    //
+    // Column-existence is probed, not caught: swallowing the ALTER exception would
+    // also swallow a genuine schema fault (locked db, corrupt table) as "already
+    // applied", which is the failure you least want to be silent.
+    const userColumns = new Set(
+        (db.prepare(`PRAGMA table_info(users)`).all() as Array<{ name: string }>).map((column) => column.name),
+    );
+    if (!userColumns.has("auth_version")) {
         db.exec(`ALTER TABLE users ADD COLUMN auth_version INTEGER NOT NULL DEFAULT 1`);
-    } catch {
-        /* column exists */
     }
-    // `password_disabled` retires an account without deleting it. Deleting would cascade
-    // its memberships and destroy the audit trail of who once had access; disabling keeps
-    // the row and makes `verifyUserPassword` refuse it.
-    try {
+    if (!userColumns.has("password_disabled")) {
         db.exec(`ALTER TABLE users ADD COLUMN password_disabled INTEGER NOT NULL DEFAULT 0`);
-    } catch {
-        /* column exists */
     }
 }
 
@@ -619,6 +876,207 @@ class Handle implements ShinraiHandle {
                  ORDER BY seq ASC`,
             )
             .all(...this.ns, chatId) as TurnRow[];
+    }
+
+    // ── meeting presence, events, shared files ───────────────────────────────
+    /** Record or update presence. Idempotent per participant: re-joining updates
+     *  `left_at` back to NULL rather than creating a second attendance row. */
+    upsertMeetingParticipant(input: MeetingParticipantInsert): MeetingParticipantRow {
+        this.db
+            .prepare(
+                `INSERT INTO meeting_participants
+                     (tenant_id, product, meeting_id, participant_id, user_id, display_name, joined_at, left_at)
+                 VALUES (@tenant_id, @product, @meeting_id, @participant_id, @user_id, @display_name, @joined_at, @left_at)
+                 ON CONFLICT (tenant_id, product, meeting_id, participant_id) DO UPDATE SET
+                     left_at = excluded.left_at,
+                     user_id = COALESCE(excluded.user_id, meeting_participants.user_id),
+                     display_name = CASE WHEN excluded.display_name <> ''
+                                         THEN excluded.display_name
+                                         ELSE meeting_participants.display_name END`,
+            )
+            .run({
+                tenant_id: this.tenantId,
+                product: this.product,
+                meeting_id: input.meeting_id,
+                participant_id: input.participant_id,
+                user_id: input.user_id ?? null,
+                display_name: input.display_name ?? "",
+                joined_at: input.joined_at ?? new Date().toISOString(),
+                left_at: input.left_at ?? null,
+            });
+        const row = this.db
+            .prepare(
+                `SELECT * FROM meeting_participants
+                 WHERE tenant_id = ? AND product = ? AND meeting_id = ? AND participant_id = ?`,
+            )
+            .get(...this.ns, input.meeting_id, input.participant_id) as MeetingParticipantRow;
+        return row;
+    }
+
+    listMeetingParticipants(meetingId: string): MeetingParticipantRow[] {
+        return this.db
+            .prepare(
+                `SELECT * FROM meeting_participants
+                 WHERE tenant_id = ? AND product = ? AND meeting_id = ?
+                 ORDER BY joined_at ASC`,
+            )
+            .all(...this.ns, meetingId) as MeetingParticipantRow[];
+    }
+
+    recordMeetingEvent(input: MeetingEventInsert): MeetingEventRow {
+        this.db
+            .prepare(
+                `INSERT OR REPLACE INTO meeting_events
+                     (tenant_id, product, meeting_id, event_id, kind, at, participant_id, payload)
+                 VALUES (@tenant_id, @product, @meeting_id, @event_id, @kind, @at, @participant_id, @payload)`,
+            )
+            .run({
+                tenant_id: this.tenantId,
+                product: this.product,
+                meeting_id: input.meeting_id,
+                event_id: input.event_id,
+                kind: input.kind,
+                at: input.at ?? new Date().toISOString(),
+                participant_id: input.participant_id ?? null,
+                payload: input.payload ?? "",
+            });
+        return this.db
+            .prepare(
+                `SELECT * FROM meeting_events
+                 WHERE tenant_id = ? AND product = ? AND meeting_id = ? AND event_id = ?`,
+            )
+            .get(...this.ns, input.meeting_id, input.event_id) as MeetingEventRow;
+    }
+
+    listMeetingEvents(meetingId: string): MeetingEventRow[] {
+        return this.db
+            .prepare(
+                `SELECT * FROM meeting_events
+                 WHERE tenant_id = ? AND product = ? AND meeting_id = ?
+                 ORDER BY at ASC`,
+            )
+            .all(...this.ns, meetingId) as MeetingEventRow[];
+    }
+
+    /** Link an EXISTING file to a meeting. The file is never copied (§33). */
+    linkMeetingFile(input: MeetingSharedFileInsert): MeetingSharedFileRow {
+        this.db
+            .prepare(
+                `INSERT OR REPLACE INTO meeting_shared_files
+                     (tenant_id, product, meeting_id, file_id, participant_id, shared_at, at_time)
+                 VALUES (@tenant_id, @product, @meeting_id, @file_id, @participant_id, @shared_at, @at_time)`,
+            )
+            .run({
+                tenant_id: this.tenantId,
+                product: this.product,
+                meeting_id: input.meeting_id,
+                file_id: input.file_id,
+                participant_id: input.participant_id ?? null,
+                shared_at: input.shared_at ?? new Date().toISOString(),
+                at_time: input.at_time ?? null,
+            });
+        return this.db
+            .prepare(
+                `SELECT * FROM meeting_shared_files
+                 WHERE tenant_id = ? AND product = ? AND meeting_id = ? AND file_id = ?`,
+            )
+            .get(...this.ns, input.meeting_id, input.file_id) as MeetingSharedFileRow;
+    }
+
+    listMeetingSharedFiles(meetingId: string): MeetingSharedFileRow[] {
+        return this.db
+            .prepare(
+                `SELECT * FROM meeting_shared_files
+                 WHERE tenant_id = ? AND product = ? AND meeting_id = ?
+                 ORDER BY shared_at ASC`,
+            )
+            .all(...this.ns, meetingId) as MeetingSharedFileRow[];
+    }
+
+    /** Which meetings a file was shared in — answers "where did we discuss this?" */
+    listMeetingsForFile(fileId: string): MeetingSharedFileRow[] {
+        return this.db
+            .prepare(
+                `SELECT * FROM meeting_shared_files
+                 WHERE tenant_id = ? AND product = ? AND file_id = ?
+                 ORDER BY shared_at DESC`,
+            )
+            .all(...this.ns, fileId) as MeetingSharedFileRow[];
+    }
+
+    // ── meeting transcript (the canonical meeting record) ────────────────────
+    /**
+     * Append one FINAL transcript segment. Idempotent on `segment_id`: a caption
+     * loop that retries (or a reconnect that replays a final) must not duplicate a
+     * line, and the segment id is exactly the stable identity the wire already uses.
+     */
+    insertTranscriptSegment(input: TranscriptSegmentInsert): TranscriptSegmentRow {
+        this.db
+            .prepare(
+                `INSERT INTO meeting_transcript_segments
+                     (tenant_id, product, meeting_id, segment_id, speaker_id, participant_id,
+                      text, start_time, end_time, confidence, status, engine, created_at)
+                 VALUES (@tenant_id, @product, @meeting_id, @segment_id, @speaker_id, @participant_id,
+                         @text, @start_time, @end_time, @confidence, 'final', @engine, @created_at)
+                 ON CONFLICT (tenant_id, product, meeting_id, segment_id) DO UPDATE SET
+                     text = excluded.text,
+                     end_time = excluded.end_time,
+                     speaker_id = COALESCE(excluded.speaker_id, meeting_transcript_segments.speaker_id),
+                     participant_id = COALESCE(excluded.participant_id, meeting_transcript_segments.participant_id)`,
+            )
+            .run({
+                tenant_id: this.tenantId,
+                product: this.product,
+                meeting_id: input.meeting_id,
+                segment_id: input.segment_id,
+                speaker_id: input.speaker_id ?? null,
+                participant_id: input.participant_id ?? null,
+                text: input.text,
+                start_time: input.start_time,
+                end_time: input.end_time,
+                confidence: input.confidence ?? null,
+                engine: input.engine ?? "",
+                created_at: input.created_at ?? new Date().toISOString(),
+            });
+        const row = this.getTranscriptSegment(input.meeting_id, input.segment_id);
+        if (row === null) throw new Error("insertTranscriptSegment: row vanished after write");
+        return row;
+    }
+
+    getTranscriptSegment(meetingId: string, segmentId: string): TranscriptSegmentRow | null {
+        const row = this.db
+            .prepare(
+                `SELECT * FROM meeting_transcript_segments
+                 WHERE tenant_id = ? AND product = ? AND meeting_id = ? AND segment_id = ?`,
+            )
+            .get(...this.ns, meetingId, segmentId) as TranscriptSegmentRow | undefined;
+        return row ?? null;
+    }
+
+    /** One meeting's transcript in time order — the shape every reader wants. */
+    listTranscriptSegments(meetingId: string, limit = 5000): TranscriptSegmentRow[] {
+        return this.db
+            .prepare(
+                `SELECT * FROM meeting_transcript_segments
+                 WHERE tenant_id = ? AND product = ? AND meeting_id = ?
+                 ORDER BY start_time ASC
+                 LIMIT ?`,
+            )
+            .all(...this.ns, meetingId, limit) as TranscriptSegmentRow[];
+    }
+
+    /** Meetings that have transcript rows, most recent first. */
+    listTranscribedMeetings(limit = 200): Array<{ meeting_id: string; segments: number; last_at: string }> {
+        return this.db
+            .prepare(
+                `SELECT meeting_id, COUNT(*) AS segments, MAX(created_at) AS last_at
+                 FROM meeting_transcript_segments
+                 WHERE tenant_id = ? AND product = ?
+                 GROUP BY meeting_id
+                 ORDER BY last_at DESC
+                 LIMIT ?`,
+            )
+            .all(...this.ns, limit) as Array<{ meeting_id: string; segments: number; last_at: string }>;
     }
 
     // ── files ────────────────────────────────────────────────────────────────
@@ -1219,6 +1677,141 @@ class Handle implements ShinraiHandle {
         return row;
     }
 
+    /* ── A3: Action store ─────────────────────────────────────────────────── */
+
+    /**
+     * Insert or MERGE an Action. Merge, not overwrite: a human decision always
+     * wins over re-extraction. If the row is already accepted/scheduled/completed/
+     * dismissed, its status, accepted_by and completed_at are preserved while the
+     * freshly-extracted facts (title, deadline, evidence, priority) are refreshed.
+     * `created_at` is preserved so "since when has this been waiting" stays true.
+     */
+    upsertAction(row: ActionRow): ActionRow {
+        const existing = this.getAction(row.id);
+        const merged: ActionRow = existing
+            ? {
+                  ...row,
+                  created_at: existing.created_at,
+                  status: existing.status,
+                  accepted_by: existing.accepted_by,
+                  completed_at: existing.completed_at,
+              }
+            : row;
+        this.db
+            .prepare(
+                `INSERT INTO actions (
+                    tenant_id, product, id, title, description, action_type, source,
+                    source_connector, source_reference, owner, assignee, priority, deadline,
+                    created_at, updated_at, status, confidence, evidence, reasoning,
+                    suggested_by, accepted_by, completed_at
+                 ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                 ON CONFLICT (tenant_id, product, id) DO UPDATE SET
+                    title=excluded.title, description=excluded.description,
+                    action_type=excluded.action_type, source=excluded.source,
+                    source_connector=excluded.source_connector,
+                    source_reference=excluded.source_reference,
+                    owner=excluded.owner, assignee=excluded.assignee,
+                    priority=excluded.priority, deadline=excluded.deadline,
+                    updated_at=excluded.updated_at, confidence=excluded.confidence,
+                    evidence=excluded.evidence, reasoning=excluded.reasoning,
+                    suggested_by=excluded.suggested_by`,
+            )
+            .run(
+                ...this.ns,
+                merged.id,
+                merged.title,
+                merged.description,
+                merged.action_type,
+                merged.source,
+                merged.source_connector,
+                merged.source_reference,
+                merged.owner,
+                merged.assignee,
+                merged.priority,
+                merged.deadline,
+                merged.created_at,
+                merged.updated_at,
+                merged.status,
+                merged.confidence,
+                merged.evidence,
+                merged.reasoning,
+                merged.suggested_by,
+                merged.accepted_by,
+                merged.completed_at,
+            );
+        return this.getAction(merged.id) as ActionRow;
+    }
+
+    getAction(id: string): ActionRow | null {
+        return (this.db
+            .prepare(`SELECT * FROM actions WHERE tenant_id = ? AND product = ? AND id = ?`)
+            .get(...this.ns, id) ?? null) as ActionRow | null;
+    }
+
+    /** Newest-updated first. Filtering/sorting beyond this happens in the service. */
+    listActions(limit = 200): ActionRow[] {
+        return this.db
+            .prepare(
+                `SELECT * FROM actions WHERE tenant_id = ? AND product = ?
+                 ORDER BY updated_at DESC LIMIT ?`,
+            )
+            .all(...this.ns, Math.min(Math.max(limit, 1), 1000)) as ActionRow[];
+    }
+
+    /** Lifecycle write + audit row in ONE transaction — never one without the other. */
+    setActionStatus(input: {
+        id: string;
+        to_status: string;
+        actor: string;
+        at: string;
+        note?: string;
+        accepted_by?: string | null;
+        completed_at?: string | null;
+    }): ActionRow | null {
+        const tx = this.db.transaction(() => {
+            const current = this.getAction(input.id);
+            if (!current) return null;
+            this.db
+                .prepare(
+                    `UPDATE actions SET status = ?, updated_at = ?, accepted_by = ?, completed_at = ?
+                     WHERE tenant_id = ? AND product = ? AND id = ?`,
+                )
+                .run(
+                    input.to_status,
+                    input.at,
+                    input.accepted_by === undefined ? current.accepted_by : input.accepted_by,
+                    input.completed_at === undefined ? current.completed_at : input.completed_at,
+                    ...this.ns,
+                    input.id,
+                );
+            this.db
+                .prepare(
+                    `INSERT INTO action_events (tenant_id, product, action_id, at, from_status, to_status, actor, note)
+                     VALUES (?,?,?,?,?,?,?,?)`,
+                )
+                .run(
+                    ...this.ns,
+                    input.id,
+                    input.at,
+                    current.status,
+                    input.to_status,
+                    input.actor,
+                    input.note ?? "",
+                );
+            return this.getAction(input.id);
+        });
+        return tx();
+    }
+
+    listActionEvents(actionId: string, limit = 50): ActionEventRow[] {
+        return this.db
+            .prepare(
+                `SELECT * FROM action_events WHERE tenant_id = ? AND product = ? AND action_id = ?
+                 ORDER BY event_id DESC LIMIT ?`,
+            )
+            .all(...this.ns, actionId, Math.min(Math.max(limit, 1), 200)) as ActionEventRow[];
+    }
+
     getEmailAiCache(messageId: string): EmailAiCacheRow | null {
         return (this.db
             .prepare(`SELECT * FROM email_ai_cache WHERE tenant_id = ? AND product = ? AND message_id = ?`)
@@ -1470,35 +2063,12 @@ class ShinraiDatabase implements ShinraiDB {
         if (plane === "factory") {
             ensureFactoryCaseSchema(this.db);
         }
-        // Exhibition/demo: seed the single demo principal (idempotent) — OPT-IN ONLY.
-        //
-        // This used to run unconditionally on every core boot, which meant every deployment
-        // carried a live account whose password is a literal in this file, holding memberships
-        // to corporate, education AND factory at once. `SHINRAI_DEMO_ONLY_AUTH` does not
-        // contain it: that flag restricts login TO this address, it does not lock it out.
-        //
-        // Default-off rather than default-on because the failure directions are not
-        // symmetric. Forgetting to set it costs an exhibition operator one env var and a
-        // restart; forgetting to unset it publishes a known credential into a tenant's
-        // deployment. The retirement this restores is the one the auth-boundary suite in
-        // `tests/unit/routes_auth_product_validation.test.mts` already asserts — that work
-        // (operator bootstrap + auth_version) is still absent from `src/`, so this flag is a
-        // containment measure and not a substitute for it.
-        if (plane === "core" && process.env.SHINRAI_SEED_DEMO_USER === "1") {
-            this.ensureDemoUser();
-        }
-        // The password boundary. Runs after any demo seeding above precisely so that the
-        // boundary migration inside it disables that account too: opting into the demo user
-        // must not be a way to opt out of the boundary.
+        // Apply the one-time public-password revocation and provision exactly
+        // one durable operator principal in one startup transaction. Identity is
+        // global and lives only in the Core plane; the Factory plane carries
+        // product data and never owns a password principal.
         if (plane === "core") {
             this.provisionOperatorBootstrap();
-        }
-        // Legacy: dev-login flag kept for ops escape hatch only (tenant-only tokens).
-        // Seeds the demo principal on its own now that the block above is opt-in, so the
-        // escape hatch keeps working for whoever sets it rather than silently having no
-        // account to log in as.
-        if (process.env.SHINRAI_ALLOW_DEV_LOGIN === "1" && this.plane === "core") {
-            this.ensureDemoUser();
         }
         // DURABLE-RUN lifecycle hygiene at boot (the adversarial-review must-fixes):
         // (1) reap orphaned 'active' runs — on a fresh boot the BE owns no in-process
@@ -1550,20 +2120,31 @@ class ShinraiDatabase implements ShinraiDB {
             .run(cutoff);
     }
 
+    /**
+     * Product columns predate the current product boundary and can contain stale
+     * rows injected by older deployments. Enumeration is a read boundary: omit
+     * invalid rows without mutating them, so repeated calls are idempotent and
+     * valid rows remain available while operators can quarantine the database.
+     */
+    private coreProductRows<T extends { product: unknown }>(rows: readonly T[]): Array<T & { product: Product }> {
+        return rows.filter((row): row is T & { product: Product } => isProduct(row.product));
+    }
+
     listGoogleAccountNamespaces(): { tenant_id: string; product: Product }[] {
         // BE-internal sync enumeration: ns KEYS only, never row data — the
-        // poller opens a proper ns handle per pair for everything else.
-        return this.db
+        // poller opens a proper ns handle per pair for everything else. Never
+        // cast stale database values back into the Product union.
+        return this.coreProductRows(this.db
             .prepare(`SELECT tenant_id, product FROM google_accounts ORDER BY tenant_id, product`)
-            .all() as { tenant_id: string; product: Product }[];
+            .all() as Array<{ tenant_id: string; product: unknown }>);
     }
 
     listImapAccountNamespaces(): { tenant_id: string; product: Product }[] {
         // BE-internal sync enumeration: ns KEYS only, never row data — the
         // poller opens a proper ns handle per pair for everything else.
-        return this.db
+        return this.coreProductRows(this.db
             .prepare(`SELECT tenant_id, product FROM imap_accounts ORDER BY tenant_id, product`)
-            .all() as { tenant_id: string; product: Product }[];
+            .all() as Array<{ tenant_id: string; product: unknown }>);
     }
 
     open(tenantId: string, product: Product): ShinraiHandle {
@@ -1590,44 +2171,144 @@ class ShinraiDatabase implements ShinraiDB {
     }
 
     // ── identity (global, above any ns) ────────────────────────────────────────
-    ensureDemoUser(): void {
+    /**
+     * Provision the sole password-auth bootstrap principal from operator-only
+     * email/path values. Both are required together; absent values mean no
+     * account creation. Email handoff accepts only a new principal, atomically
+     * revokes every prior enabled principal, and never re-enables a retired
+     * pre-boundary account. Only a real password change advances auth_version.
+     */
+    provisionOperatorBootstrap(): void {
+        const rawEmail = process.env[OPERATOR_BOOTSTRAP_EMAIL_ENV] ?? "";
+        const rawPasswordFile = process.env[OPERATOR_BOOTSTRAP_PASSWORD_FILE_ENV] ?? "";
+        const hasEmail = rawEmail.trim().length > 0;
+        const hasPasswordFile = rawPasswordFile.trim().length > 0;
+        if (hasEmail !== hasPasswordFile) {
+            throw new Error(
+                `${OPERATOR_BOOTSTRAP_EMAIL_ENV} and ${OPERATOR_BOOTSTRAP_PASSWORD_FILE_ENV} must be set together`,
+            );
+        }
+
+        // Validate the complete operator contract before mutating the durable
+        // migration marker, so a bad secret cannot leave a half-applied boundary.
+        const email = hasEmail ? normalizeOperatorEmail(rawEmail) : null;
+        const rawPassword = hasPasswordFile ? readOperatorBootstrapPassword(rawPasswordFile) : null;
         const now = new Date().toISOString();
-        const demoUserId = "demo-user-0001";
-        const demoEmail = "user@shinrai.shristyverse.com";
-        // Precomputed bcryptjs cost-10 hash of "password123" (see ops or one-off compute).
-        const demoHash = "$2b$10$HHae6TtjH.cWfVDsTook/e4YDTpPtDjeM5L3ucCeIQmUpxc3G6nFy";
-        const demoName = "Demo User";
+        const revokedHash = disabledPasswordHash();
+        const provision = this.db.transaction(() => {
+            const migrationApplied = Boolean(this.db
+                .prepare(`SELECT 1 FROM auth_boundary_migrations WHERE migration_id = ?`)
+                .get(PASSWORD_AUTH_BOUNDARY_MIGRATION));
+            if (!migrationApplied) {
+                this.db
+                    .prepare(
+                        `UPDATE users
+                         SET password_hash = ?, password_disabled = 1, auth_version = auth_version + 1
+                         WHERE password_disabled = 0`,
+                    )
+                    .run(revokedHash);
+                this.db
+                    .prepare(`INSERT INTO auth_boundary_migrations (migration_id, applied_at) VALUES (?, ?)`)
+                    .run(PASSWORD_AUTH_BOUNDARY_MIGRATION, now);
+            }
 
-        this.db
-            .prepare(
-                `INSERT OR IGNORE INTO users (user_id, email, password_hash, display_name, created_at)
-                 VALUES (?, ?, ?, ?, ?)`,
-            )
-            .run(demoUserId, demoEmail, demoHash, demoName, now);
+            if (email === null || rawPassword === null) return;
 
-        // Grant membership to the canonical demo tenant of each product.
-        //
-        // Factory used to get a derived per-user tenant (`tenant-fac-u-<hash>`) while
-        // Corporate and Education got fixed ids. That asymmetry split the Factory workspace
-        // in two: login resolves a product to a tenant by ordered lookup, and `tenant-fac-u-…`
-        // sorts ahead of `tenant-factory-0001`, so a password login and the dev-tenant lane
-        // landed in *different* Factory workspaces with different cases. Worse, this seeding
-        // runs on every boot, so it silently recreated the split tenant after it had been
-        // merged away. All three are fixed ids now, matching the operator bootstrap and the
-        // FE's dev-tenant map; the derivation helper is gone.
-        const tenants: Array<[string, Product]> = [
-            ["tenant-corp-0001", "corporate"],
-            ["tenant-edu-0001", "education"],
-            ["tenant-factory-0001", "factory"],
-        ];
-        for (const [tid, prd] of tenants) {
+            const state = this.db
+                .prepare(`SELECT user_id FROM operator_principal WHERE singleton_id = 1`)
+                .get() as { user_id: string } | undefined;
+            let existing = this.getUserByEmail(email);
+            if (state) {
+                const active = this.getUserById(state.user_id);
+                if (!active) {
+                    throw new Error("operator principal state references a missing user (fail-closed)");
+                }
+                if (existing && existing.user_id !== active.user_id) {
+                    throw new Error(
+                        `${OPERATOR_BOOTSTRAP_EMAIL_ENV} handoff target already exists; refusing to re-enable a retired principal`,
+                    );
+                }
+            } else if (migrationApplied && existing !== null && existing.password_disabled !== 0) {
+                throw new Error(
+                    `${OPERATOR_BOOTSTRAP_EMAIL_ENV} identifies a disabled pre-boundary principal; use a new operator email`,
+                );
+            }
+
+            const userId = existing?.user_id ?? operatorUserId(email);
             this.db
                 .prepare(
-                    `INSERT OR IGNORE INTO user_tenants (user_id, tenant_id, product, role, created_at)
-                     VALUES (?, ?, ?, 'member', ?)`,
+                    `UPDATE users
+                     SET password_hash = ?, password_disabled = 1, auth_version = auth_version + 1
+                     WHERE user_id <> ? AND password_disabled = 0`,
                 )
-                .run(demoUserId, tid, prd, now);
-        }
+                .run(revokedHash, userId);
+
+            existing = this.getUserByEmail(email);
+            const passwordUnchanged =
+                existing !== null &&
+                existing.password_disabled === 0 &&
+                bcrypt.compareSync(rawPassword, existing.password_hash);
+            const passwordHash = passwordUnchanged ? null : bcrypt.hashSync(rawPassword, 10);
+            if (!existing) {
+                this.db
+                    .prepare(
+                        `INSERT INTO users (
+                            user_id, email, password_hash, display_name, created_at, auth_version, password_disabled
+                         ) VALUES (?, ?, ?, ?, ?, 1, 0)`,
+                    )
+                    .run(userId, email, passwordHash, "Operator", now);
+            } else if (!passwordUnchanged) {
+                this.db
+                    .prepare(
+                        `UPDATE users
+                         SET password_hash = ?, password_disabled = 0, auth_version = auth_version + 1
+                         WHERE user_id = ?`,
+                    )
+                    .run(passwordHash, userId);
+            }
+
+            this.db
+                .prepare(
+                    `INSERT INTO operator_principal (singleton_id, user_id, activated_at)
+                     VALUES (1, ?, ?)
+                     ON CONFLICT(singleton_id) DO UPDATE SET
+                       user_id = excluded.user_id,
+                       activated_at = excluded.activated_at`,
+                )
+                .run(userId, now);
+
+            // One membership per shipped SKU. Factory is a Core product on this
+            // branch (its own data plane, but its identity lives here), so the
+            // operator must hold a factory membership or /auth/switch-product —
+            // which is membership-bound and no longer auto-provisions — would
+            // lock the Factory cockpit out.
+            for (const [tenantId, product] of [
+                ["tenant-corp-0001", "corporate"],
+                ["tenant-edu-0001", "education"],
+                ["tenant-factory-0001", "factory"],
+            ] as const) {
+                this.db
+                    .prepare(
+                        `INSERT OR IGNORE INTO user_tenants (user_id, tenant_id, product, role, created_at)
+                         VALUES (?, ?, ?, 'member', ?)`,
+                    )
+                    .run(userId, tenantId, product, now);
+            }
+        });
+        provision();
+    }
+
+    getActiveOperator(): UserRow | null {
+        return (
+            (this.db
+                .prepare(
+                    `SELECT u.*
+                     FROM operator_principal o
+                     JOIN users u ON u.user_id = o.user_id
+                     WHERE o.singleton_id = 1 AND u.password_disabled = 0`,
+                )
+                .get() as UserRow | undefined) ?? null
+        );
     }
 
     getUserByEmail(email: string): UserRow | null {
@@ -1638,154 +2319,50 @@ class ShinraiDatabase implements ShinraiDB {
         );
     }
 
-    verifyUserPassword(email: string, password: string): UserRow | null {
-        const user = this.getUserByEmail(email);
-        if (!user) return null;
-        // A retired account fails here rather than at the route, so every caller inherits
-        // the refusal. Checked BEFORE the hash compare: a disabled principal must be
-        // indistinguishable from a wrong password to the caller, and comparing first would
-        // leak "this password was right, the account is just off" through timing.
-        if (user.password_disabled) return null;
-        const ok = bcrypt.compareSync(password, user.password_hash);
-        return ok ? user : null;
-    }
-
-    /** The single principal permitted to hold a password session. */
     getUserById(userId: string): UserRow | null {
         return (
-            (this.db.prepare(`SELECT * FROM users WHERE user_id = ?`).get(userId) as
-                | UserRow
-                | undefined) ?? null
+            (this.db
+                .prepare(`SELECT * FROM users WHERE user_id = ?`)
+                .get(userId) as UserRow | undefined) ?? null
         );
     }
 
-    getActiveOperator(): UserRow | null {
-        const email = (process.env.SHINRAI_OPERATOR_BOOTSTRAP_EMAIL || "").trim().toLowerCase();
-        if (!email) return null;
-        const row = this.getUserByEmail(email);
-        return row && !row.password_disabled ? row : null;
-    }
-
-    /**
-     * Establish (or replay) the operator principal from the bounded secret file.
-     *
-     * Runs on every boot, and is idempotent by *secret*: replaying the same password leaves
-     * `auth_version` alone so a restart does not log the operator out, while a genuine
-     * rotation increments it and revokes every token minted against the old one. That
-     * distinction is the whole point — a bootstrap that always bumped would make restarts
-     * indistinguishable from a credential compromise response, and one that never bumped
-     * would leave a rotated-away password's sessions alive.
-     *
-     * The first run also closes the boundary: every account that existed before it is
-     * disabled and moved to `auth_version = 2`. Those principals were created under the
-     * pre-boundary scheme (public signup, the shared demo identity) and none of them can be
-     * re-enabled from here.
-     */
-    provisionOperatorBootstrap(): void {
-        const email = (process.env.SHINRAI_OPERATOR_BOOTSTRAP_EMAIL || "").trim().toLowerCase();
-        const file = (process.env.SHINRAI_OPERATOR_BOOTSTRAP_PASSWORD_FILE || "").trim();
-        if (!email || !file) return;
-
-        let secret: string;
-        try {
-            secret = readFileSync(file, "utf8").trim();
-        } catch {
-            // Fail closed and loud: a boot that cannot read the operator secret must not
-            // silently come up with no way in, nor fall back to any other credential.
-            throw new Error(
-                `SHINRAI_OPERATOR_BOOTSTRAP_PASSWORD_FILE is unreadable: ${file} (fail-closed)`,
-            );
-        }
-        if (secret.length === 0) {
-            throw new Error("operator bootstrap password file is empty (fail-closed)");
-        }
-
-        const now = new Date().toISOString();
-        const existing = this.getUserByEmail(email);
-
-        if (!existing) {
-            const userId = `operator-${createHash("sha256").update(email).digest("hex").slice(0, 24)}`;
-            this.db
-                .prepare(
-                    `INSERT INTO users (user_id, email, password_hash, display_name, created_at,
-                                        auth_version, password_disabled)
-                     VALUES (?, ?, ?, ?, ?, 1, 0)`,
-                )
-                .run(userId, email, bcrypt.hashSync(secret, 10), "Operator", now);
-            this.grantOperatorMemberships(userId, now);
-        } else {
-            const sameSecret = bcrypt.compareSync(secret, existing.password_hash);
-            if (sameSecret && !existing.password_disabled) {
-                // Replay. Memberships are re-asserted (INSERT OR IGNORE) in case a previous
-                // boot was interrupted between the user insert and the grants.
-                this.grantOperatorMemberships(existing.user_id, now);
-            } else {
-                this.db
-                    .prepare(
-                        `UPDATE users
-                            SET password_hash = ?, password_disabled = 0,
-                                auth_version = auth_version + 1
-                          WHERE user_id = ?`,
-                    )
-                    .run(bcrypt.hashSync(secret, 10), existing.user_id);
-                this.grantOperatorMemberships(existing.user_id, now);
-            }
-        }
-
-        // Close the boundary on everyone else. `auth_version = 2` rather than a bump so the
-        // outcome is the same whether the row predates the column (default 1) or not: any
-        // token a pre-boundary principal holds was minted without the claim at all, and
-        // `requireAuth` refuses an unversioned token outright.
-        this.db
-            .prepare(
-                `UPDATE users
-                    SET password_disabled = 1, auth_version = 2
-                  WHERE email <> ? AND password_disabled = 0`,
-            )
-            .run(email);
-    }
-
-    /**
-     * All three product planes.
-     *
-     * Factory is included by founder ruling: its in-app cockpit authorises on
-     * `X-Shinrai-Product: factory`, which needs a token carrying `prd: "factory"`, which in
-     * turn needs a membership here. `/auth/factory/session` remains a separate thing — it
-     * answers "is an operator present" for the standalone Open Design deployment, and does
-     * not depend on this row.
-     *
-     * The tenant ids are the canonical ones the FE and the dev-tenant allowlist already use.
-     * Keeping them aligned matters: login resolves a product to a tenant by lookup, so a
-     * second factory row under a different tenant would make which workspace you land in
-     * depend on row order.
-     */
-    private grantOperatorMemberships(userId: string, now: string): void {
-        const grants: Array<[string, Product]> = [
-            ["tenant-corp-0001", "corporate"],
-            ["tenant-edu-0001", "education"],
-            ["tenant-factory-0001", "factory"],
-        ];
-        for (const [tenantId, product] of grants) {
-            this.db
-                .prepare(
-                    `INSERT OR IGNORE INTO user_tenants (user_id, tenant_id, product, role, created_at)
-                     VALUES (?, ?, ?, 'owner', ?)`,
-                )
-                .run(userId, tenantId, product, now);
-        }
+    verifyUserPassword(email: string, password: string): UserRow | null {
+        const user = this.getUserByEmail(email);
+        const ok = bcrypt.compareSync(password, user?.password_hash ?? DUMMY_PASSWORD_HASH);
+        return user && user.password_disabled === 0 && ok ? user : null;
     }
 
     listUserMemberships(userId: string): UserTenantRow[] {
-        // Ordered, because login resolves a product to a tenant by taking the first match.
-        // Without an ORDER BY that is SQLite's row order, so a leftover membership under a
-        // different tenant could decide which workspace a principal lands in — silently, and
-        // differently after a vacuum. Sorting makes the answer a property of the data.
-        return this.db
+        // Ordered, because login resolves a product to a tenant by taking the first
+        // match. Without an ORDER BY that is SQLite's row order, so a leftover
+        // membership under a different tenant could decide which workspace a
+        // principal lands in — silently, and differently after a vacuum. Sorting
+        // makes the answer a property of the data. (Found the hard way on the
+        // Factory split-tenant bug: a derived `tenant-fac-u-…` sorted ahead of
+        // `tenant-factory-0001`, so password login and the dev lane landed in
+        // different workspaces.)
+        return this.coreProductRows(this.db
             .prepare(`SELECT * FROM user_tenants WHERE user_id = ? ORDER BY product, tenant_id`)
-            .all(userId) as UserTenantRow[];
+            .all(userId) as Array<Omit<UserTenantRow, "product"> & { product: unknown }>);
+    }
+
+    getUserMembership(userId: string, tenantId: string, product: Product): UserTenantRow | null {
+        if (!isProduct(product)) return null;
+        return (
+            (this.db
+                .prepare(
+                    `SELECT * FROM user_tenants
+                     WHERE user_id = ? AND tenant_id = ? AND product = ?`,
+                )
+                .get(userId, tenantId, product) as UserTenantRow | undefined) ?? null
+        );
     }
 
     addUserMembership(userId: string, tenantId: string, product: Product, role = "member"): void {
+        if (!isProduct(product)) {
+            throw new TypeError("invalid Core product for membership");
+        }
         const now = new Date().toISOString();
         this.db
             .prepare(

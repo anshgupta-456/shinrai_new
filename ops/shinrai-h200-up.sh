@@ -55,7 +55,7 @@ log() { printf '[h200-up] %s\n' "$*"; }
 [[ -f "$ROOT/ops/h200-server-bringup.sh" ]] || die "missing ops/h200-server-bringup.sh"
 [[ -f "$ROOT/ops/h200-server-port-audit.sh" ]] || die "missing ops/h200-server-port-audit.sh"
 
-TOK="${SHINRAI_SPARK_TOKEN:-shinrai-h200-cutover-lab}"
+TOK="${SHINRAI_SPARK_TOKEN:?set SHINRAI_SPARK_TOKEN in the environment}"
 if [[ -z "${SHINRAI_SPARK_TOKEN:-}" && -f "$HOME/.shinrai/spark-dev-tokens.txt" ]]; then
   TOK="$(awk -F: 'NF && $0 !~ /^#/ {print $1; exit}' "$HOME/.shinrai/spark-dev-tokens.txt" | tr -d '\r')"
 fi

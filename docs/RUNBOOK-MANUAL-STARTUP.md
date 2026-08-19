@@ -5,6 +5,9 @@
 > and the order the whole app comes up in. The one-command path is
 > `bash ops/ws-product-deploy.sh` (on the WS as user `dev`) — this doc is what
 > that script does, unrolled, so you can start/debug any piece alone.
+>
+> **SSH + copy-paste bring-up** (Windows, workstation, generic Linux, tunnels):
+> [`RUNBOOK-STARTUP.md`](RUNBOOK-STARTUP.md).
 
 ---
 

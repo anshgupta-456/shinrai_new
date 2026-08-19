@@ -12,6 +12,16 @@ research/
 # deploy/llm-stack/.env was committable before this rule)
 .env
 **/.env
+# …and every SUFFIXED variant. The bare-`.env` rule did not match `.env.local`,
+# `.env.bak-<ts>`, `.env.production` and friends, which is how a real
+# SUPABASE_JWT_SECRET reached a GitHub repo in frontend/.env.local. Only the
+# committable templates are re-admitted below.
+.env.*
+**/.env.*
+!.env.example
+!**/.env.example
+!.env.*.example
+!**/.env.*.example
 # local test cache
 .pytest-cache/
 **/node_modules/

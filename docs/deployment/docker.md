@@ -33,6 +33,9 @@ reference.
 
 ## Bring-up
 
+Full copy-paste order (models → hermes → compose → sidecars), including **SSH
+to the workstation** and tunnels: [Start the stack (manual + SSH)](../RUNBOOK-STARTUP.md).
+
 ```bash
 # one-time secrets
 cp deploy/product/.env.example deploy/product/.env

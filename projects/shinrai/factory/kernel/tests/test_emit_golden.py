@@ -17,11 +17,15 @@ FIXTURES = Path(__file__).parent / "fixtures"
     sorted(p.name for p in FIXTURES.glob("*.json")),
 )
 def test_emit_golden(name: str) -> None:
-    ir_data = json.loads((FIXTURES / name).read_text())
+    # encoding is EXPLICIT: the emitter writes UTF-8 (the header carries an em-dash,
+    # and JA part names reach these files), while `read_text()` would decode with the
+    # platform's ANSI codepage — cp1252 on Windows. That mismatch mangles every golden
+    # into a false failure off a UTF-8 locale, so the bug hides on Linux CI.
+    ir_data = json.loads((FIXTURES / name).read_text(encoding="utf-8"))
     result = parse_sketch_ir(ir_data)
     assert result.ok, result.errors
     scad = emit_openscad(result.ir)
-    golden = (FIXTURES / name.replace(".json", ".scad")).read_text()
+    golden = (FIXTURES / name.replace(".json", ".scad")).read_text(encoding="utf-8")
     assert scad == golden
 
 

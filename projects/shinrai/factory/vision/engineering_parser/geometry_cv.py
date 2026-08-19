@@ -36,12 +36,16 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+#: See ``circles.CV_IMPORT_ERROR`` — the absence is recorded, not just tolerated.
+CV_IMPORT_ERROR = ""
+
 try:
     import cv2
     import numpy as np
-except ImportError:  # pragma: no cover — additive; callers fall back to OCR/VLM
+except ImportError as exc:  # pragma: no cover — additive; callers fall back to OCR/VLM
     cv2 = None  # type: ignore[assignment]
     np = None  # type: ignore[assignment]
+    CV_IMPORT_ERROR = f"{type(exc).__name__}: {exc}"
 
 from .circles import DetectedCircle, detect_circles
 

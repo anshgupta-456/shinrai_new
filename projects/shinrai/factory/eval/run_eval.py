@@ -44,7 +44,7 @@ def _entity_dim(ir: dict, eid: str, prop: str) -> float | None:
 
 
 def eval_fixture(path: Path) -> tuple[bool, list[str]]:
-    data = json.loads(path.read_text())
+    data = json.loads(path.read_text(encoding="utf-8"))
     expected = data.pop("_expected", {})
     result = parse_sketch_ir(data)
     notes: list[str] = []

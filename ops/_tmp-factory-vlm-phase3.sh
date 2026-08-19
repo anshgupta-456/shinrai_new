@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -uo pipefail
-TOKEN="${SHINRAI_SPARK_TOKEN:-shinrai-h200-cutover-lab}"
+TOKEN="${SHINRAI_SPARK_TOKEN:?set SHINRAI_SPARK_TOKEN in the environment}"
 AH=( -H "Authorization: Bearer ${TOKEN}" )
 OUT=/tmp/factory-vlm-validate-phase3
 mkdir -p "$OUT"

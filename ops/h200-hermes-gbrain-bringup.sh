@@ -21,10 +21,10 @@ HERMES_PORT="${RUNTIME_PORT_CORPORATE:-8801}"
 GBRAIN_PORT="${SHINRAI_GBRAIN_PORT:-8210}"
 GENIUS_URL="${SHINRAI_GENIUS_URL:-http://127.0.0.1:8910/v1}"
 MODEL="${SHINRAI_GENIUS_MODEL:-shinrai-genius}"
-TOKEN="${SHINRAI_SPARK_TOKEN:-shinrai-h200-cutover-lab}"
+TOKEN="${SHINRAI_SPARK_TOKEN:?set SHINRAI_SPARK_TOKEN in the environment}"
 if [[ -z "${SHINRAI_SPARK_TOKEN:-}" && -f "$HOME/.shinrai/spark-dev-tokens.txt" ]]; then
   TOKEN="$(awk -F: 'NF && $0 !~ /^#/ {print $1; exit}' "$HOME/.shinrai/spark-dev-tokens.txt" | tr -d '\r')"
-  TOKEN="${TOKEN:-shinrai-h200-cutover-lab}"
+  TOKEN="${TOKEN:?set TOKEN in the environment}"
 fi
 
 RUNTIME_ROOT="${SHINRAI_RUNTIME_ROOT:-$HOME/.shinrai/runtime}"

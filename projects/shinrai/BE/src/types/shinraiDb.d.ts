@@ -21,6 +21,110 @@ export interface ChatRow {
     last_turn_preview: string;
 }
 
+/** Observed presence in a meeting (§21). Absence of `user_id` means we could not
+ *  attribute the session — it stays unknown rather than guessed. */
+export interface MeetingParticipantRow {
+    tenant_id: string;
+    product: Product;
+    meeting_id: string;
+    participant_id: string;
+    user_id: string | null;
+    display_name: string;
+    joined_at: string;
+    left_at: string | null;
+}
+export interface MeetingParticipantInsert {
+    meeting_id: string;
+    participant_id: string;
+    user_id?: string | null;
+    display_name?: string;
+    joined_at?: string;
+    left_at?: string | null;
+}
+
+/** An observable meeting event (§22) — never a fabricated one. */
+export type MeetingEventKind =
+    | "meeting_started"
+    | "meeting_ended"
+    | "participant_joined"
+    | "participant_left"
+    | "file_shared"
+    | "link_shared";
+export interface MeetingEventRow {
+    tenant_id: string;
+    product: Product;
+    meeting_id: string;
+    event_id: string;
+    kind: MeetingEventKind;
+    at: string;
+    participant_id: string | null;
+    payload: string;
+}
+export interface MeetingEventInsert {
+    meeting_id: string;
+    event_id: string;
+    kind: MeetingEventKind;
+    at?: string;
+    participant_id?: string | null;
+    payload?: string;
+}
+
+/** The meeting↔file RELATIONSHIP only — the file lives in `files` (§33/§34). */
+export interface MeetingSharedFileRow {
+    tenant_id: string;
+    product: Product;
+    meeting_id: string;
+    file_id: string;
+    participant_id: string | null;
+    shared_at: string;
+    at_time: number | null;
+}
+export interface MeetingSharedFileInsert {
+    meeting_id: string;
+    file_id: string;
+    participant_id?: string | null;
+    shared_at?: string;
+    at_time?: number | null;
+}
+
+/** One FINAL transcript segment — the canonical meeting record (spec §23).
+ *  Partial captions are never persisted, so every row here is stable text. */
+export interface TranscriptSegmentRow {
+    tenant_id: string;
+    product: Product;
+    meeting_id: string;
+    /** Stable id shared with the caption wire frames, so UI and store agree. */
+    segment_id: string;
+    /** Diarization label ("S1"); null when genuinely unknown — never invented. */
+    speaker_id: string | null;
+    /** Resolved SHINRAI participant; null unless the mapping is reliable. */
+    participant_id: string | null;
+    text: string;
+    /** Seconds from meeting start. */
+    start_time: number;
+    end_time: number;
+    confidence: number | null;
+    status: "final";
+    /** Which ASR engine produced it — observability only. */
+    engine: string;
+    created_at: string;
+}
+
+/** Fields a caller may set when appending a transcript segment (ns columns are
+ *  fixed by the handle and are NOT accepted). */
+export interface TranscriptSegmentInsert {
+    meeting_id: string;
+    segment_id: string;
+    text: string;
+    start_time: number;
+    end_time: number;
+    speaker_id?: string | null;
+    participant_id?: string | null;
+    confidence?: number | null;
+    engine?: string;
+    created_at?: string;
+}
+
 /** A persisted file row, always carrying its ns columns. */
 export interface FileRow {
     file_id: string;
@@ -83,13 +187,7 @@ export interface UserRow {
     password_hash: string;
     display_name: string;
     created_at: string;
-
-    /** Revocation counter. Every JWT carries the value held at mint time; `requireAuth`
-     *  re-reads the row per request, so a bump invalidates every outstanding token. */
     auth_version: number;
-
-    /** 1 once the account is retired. Retired rather than deleted so memberships and the
-     *  record of who had access survive; `verifyUserPassword` refuses it. */
     password_disabled: number;
 }
 
@@ -309,6 +407,49 @@ export interface InboxMessageUpsert {
     labels?: string;
 }
 
+/**
+ * A3 — the persisted Action. JSON-bearing columns (`source_reference`,
+ * `evidence`) are TEXT so an Action reads whole without a join: every surface
+ * consumes the complete object, evidence included.
+ */
+export interface ActionRow {
+    tenant_id: string;
+    product: Product;
+    id: string;
+    title: string;
+    description: string;
+    action_type: string;
+    source: string;
+    source_connector: string;
+    source_reference: string; // JSON SourceReference
+    owner: string;
+    assignee: string;
+    priority: string;
+    deadline: string | null;
+    created_at: string;
+    updated_at: string;
+    status: string;
+    confidence: number;
+    evidence: string; // JSON ActionEvidence[]
+    reasoning: string;
+    suggested_by: string;
+    accepted_by: string | null;
+    completed_at: string | null;
+}
+
+/** Append-only lifecycle audit row. */
+export interface ActionEventRow {
+    tenant_id: string;
+    product: Product;
+    event_id: number;
+    action_id: string;
+    at: string;
+    from_status: string;
+    to_status: string;
+    actor: string;
+    note: string;
+}
+
 export interface CalendarCalRow {
     tenant_id: string;
     product: Product;
@@ -408,6 +549,19 @@ export interface ShinraiHandle {
 
     // ── files ────────────────────────────────────────────────────────────────
     /** Insert a file IN THIS NS. Returns the inserted row. */
+    upsertMeetingParticipant(input: MeetingParticipantInsert): MeetingParticipantRow;
+    listMeetingParticipants(meetingId: string): MeetingParticipantRow[];
+    recordMeetingEvent(input: MeetingEventInsert): MeetingEventRow;
+    listMeetingEvents(meetingId: string): MeetingEventRow[];
+    linkMeetingFile(input: MeetingSharedFileInsert): MeetingSharedFileRow;
+    listMeetingSharedFiles(meetingId: string): MeetingSharedFileRow[];
+    listMeetingsForFile(fileId: string): MeetingSharedFileRow[];
+
+    insertTranscriptSegment(input: TranscriptSegmentInsert): TranscriptSegmentRow;
+    getTranscriptSegment(meetingId: string, segmentId: string): TranscriptSegmentRow | null;
+    listTranscriptSegments(meetingId: string, limit?: number): TranscriptSegmentRow[];
+    listTranscribedMeetings(limit?: number): Array<{ meeting_id: string; segments: number; last_at: string }>;
+
     insertFile(input: FileInsert): FileRow;
     /** All files in this ns, newest-created first. */
     listFiles(): FileRow[];
@@ -488,6 +642,23 @@ export interface ShinraiHandle {
     /** Substring search over event titles in this ns. */
     searchCalendarEventsByTitle(query: string, limit?: number): CalendarEventRow[];
 
+    // ── A3: unified Action layer ──────────────────────────────────────────────
+    /** Insert or MERGE. A human lifecycle decision always survives re-extraction. */
+    upsertAction(row: ActionRow): ActionRow;
+    getAction(id: string): ActionRow | null;
+    listActions(limit?: number): ActionRow[];
+    /** Lifecycle write + audit row in one transaction. Null when the id is unknown. */
+    setActionStatus(input: {
+        id: string;
+        to_status: string;
+        actor: string;
+        at: string;
+        note?: string;
+        accepted_by?: string | null;
+        completed_at?: string | null;
+    }): ActionRow | null;
+    listActionEvents(actionId: string, limit?: number): ActionEventRow[];
+
     upsertEmailAiCache(input: EmailAiCacheUpsert): EmailAiCacheRow;
     getEmailAiCache(messageId: string): EmailAiCacheRow | null;
     mapLatestMessageIdsForThreads(threadIds: string[]): Map<string, string>;
@@ -551,24 +722,23 @@ export interface ShinraiDB {
     close(): void;
 
     // ── global identity (auth, memory per-user) ───────────────────────────────
-    /** Ensure the demo user + memberships exist (idempotent). Used at boot for password demo. */
-    ensureDemoUser(): void;
-    /** Lookup by email (for login). */
-    getUserByEmail(email: string): UserRow | null;
-    /** Lookup by principal id (for per-request `auth_version` revocation checks). */
-    getUserById(userId: string): UserRow | null;
-    /** Verify password for a user (returns the user row on success, null on bad creds,
-     *  missing, or retired). */
-    verifyUserPassword(email: string, password: string): UserRow | null;
-    /** The single principal permitted to hold a password session, or null when unconfigured. */
-    getActiveOperator(): UserRow | null;
     /** Establish or replay the operator principal from the bounded secret file, and close the
      *  password boundary against every other account. Idempotent by secret: replay preserves
      *  `auth_version`, rotation increments it. */
     provisionOperatorBootstrap(): void;
+    /** The single principal permitted to hold a password session, or null when unconfigured. */
+    getActiveOperator(): UserRow | null;
+    /** Lookup by email (for login). */
+    getUserByEmail(email: string): UserRow | null;
+    /** Lookup by durable user id (for server-checked JWT session versions). */
+    getUserById(userId: string): UserRow | null;
+    /** Verify password for a user (returns the user row on success, null on bad creds or missing). */
+    verifyUserPassword(email: string, password: string): UserRow | null;
     /** All (tenant,product,role) memberships for a principal. */
     listUserMemberships(userId: string): UserTenantRow[];
-    /** Grant a membership (for signup / bootstrap). */
+    /** Exact current membership bound into a password-auth JWT. */
+    getUserMembership(userId: string, tenantId: string, product: Product): UserTenantRow | null;
+    /** Grant a membership for an operator-controlled provisioning workflow. */
     addUserMembership(userId: string, tenantId: string, product: Product, role?: string): void;
     /** Emails for users with membership in a tenant×product (cross-product handoff). */
 }

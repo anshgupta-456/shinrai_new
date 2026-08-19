@@ -147,10 +147,34 @@ if (-not (Test-Health 8801)) {
 
 # ── 5. core-be (:3001) ───────────────────────────────────────────────────────
 Write-Host "5) core-be (:3001)..."
+$BeDir = "$Repo\projects\shinrai\BE"
+$BeEnv = Join-Path $BeDir ".env"
+$BeDb = Join-Path $BeDir ".dev-data\shinrai.db"
+$OpEmail = $null
+$OpPasswordFile = Join-Path $ShinraiHome "operator-bootstrap-password"
+if (Test-Path $BeEnv) {
+  Get-Content $BeEnv | ForEach-Object {
+    if ($_ -match '^\s*SHINRAI_OPERATOR_BOOTSTRAP_EMAIL=(.*)$') { $OpEmail = $Matches[1].Trim().Trim('"') }
+    if ($_ -match '^\s*SHINRAI_OPERATOR_BOOTSTRAP_PASSWORD_FILE=(.*)$') { $OpPasswordFile = $Matches[1].Trim().Trim('"') }
+  }
+}
+if (-not $OpEmail) { $OpEmail = "demo@shinrai.local" }
+if (-not (Test-Path $OpPasswordFile)) {
+  throw "operator bootstrap password file missing: $OpPasswordFile (see docs/AUTH-BOOTSTRAP.md)"
+}
 if (-not (Test-Health 3001)) {
-  Start-Svc "shinrai-core-be" "$Repo\projects\shinrai\BE" (
+  Write-Host "   seeding Education + Factory QA fixtures (Corporate mailbox left intact)..."
+  $env:SHINRAI_DB_PATH = $BeDb
+  $env:SHINRAI_FACTORY_DB_PATH = Join-Path $BeDir ".dev-data\factory\shinrai.db"
+  Push-Location $BeDir
+  try { node --experimental-strip-types src/seed/seed-qa-workspace.mjs | Out-Host }
+  finally { Pop-Location }
+  Start-Svc "shinrai-core-be" $BeDir (
     "`$env:PORT='3001';" +
-    "`$env:SHINRAI_DB_PATH='$ShinraiHome\core-be.db';" +
+    "`$env:SHINRAI_DB_PATH='$BeDb';" +
+    "`$env:SHINRAI_FACTORY_DB_PATH='$BeDir\.dev-data\factory\shinrai.db';" +
+    "`$env:SHINRAI_OPERATOR_BOOTSTRAP_EMAIL='$OpEmail';" +
+    "`$env:SHINRAI_OPERATOR_BOOTSTRAP_PASSWORD_FILE='$OpPasswordFile';" +
     "`$env:SHINRAI_BRAIN_URL='http://127.0.0.1:8210';" +
     "`$env:SHINRAI_INGEST_URL='http://127.0.0.1:8209';" +
     "`$env:SHINRAI_GENIUS_URL='$GeniusUrl';" +
@@ -181,7 +205,8 @@ if (-not (Test-Health 3137)) {
 
 Write-Host "`n=== SHINRAI is starting ===" -ForegroundColor Green
 Write-Host "  Web UI : http://127.0.0.1:3137/login"
-Write-Host "  Login  : user@shinrai.shristyverse.com  /  password123"
+Write-Host "  Login  : $OpEmail  (password file: $OpPasswordFile)"
+Write-Host "  SKUs   : Corporate · Education · Factory — same operator, pick the product on /login"
 Write-Host "  API    : http://127.0.0.1:3001/health"
 Write-Host "`nNOTE: models run on CPU here — the Assistant works but is SLOW"
 Write-Host "      (search ~30-40s, generation minutes). For real speed, run the"

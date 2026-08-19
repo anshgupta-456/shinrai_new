@@ -234,7 +234,7 @@ function clarifyFailureNote(job: FactoryJob | null, locale: string, fallback: st
     }
     // vision_degraded + real bolt/disk geometry ≠ "OCR could not infer geometry"
     if ((meta as Record<string, unknown>).vision_degraded) {
-        if (meta.ocr_bolt_repair || irHasDrawableGeometry(job)) {
+        if ((meta as Record<string, unknown>).ocr_bolt_repair || irHasDrawableGeometry(job)) {
             return locale === "ja"
                 ? "ビジョン確信度が低めです — 外径・板厚・穴位置を確認してから Generate してください。"
                 : "Vision confidence is low — confirm OD, thickness, and hole layout, then Generate.";

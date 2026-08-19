@@ -49,7 +49,7 @@ except Exception as e:
 PY
 
 echo "== disable/enable clean VLM only =="
-TOKEN=shinrai-h200-cutover-lab
+TOKEN="${SHINRAI_SPARK_TOKEN:?set SHINRAI_SPARK_TOKEN in the environment}"
 DIGEST=sha256:9f4a5a32daf1f3d17f162e24c95018dd17d8c859616cf685e23dfab373c89210
 DENC=$(python3 -c "import urllib.parse; print(urllib.parse.quote('$DIGEST', safe=''))")
 # Kill ONLY the factory-vlm llama-server (8083), not B1
@@ -75,7 +75,7 @@ ps -eo pid,etime,cmd | grep -E '[l]lama-server'
 echo "== spark generate factory-vlm after clean reload =="
 python3 - <<'PY'
 import json, urllib.request, time
-TOKEN='shinrai-h200-cutover-lab'
+TOKEN="${SHINRAI_SPARK_TOKEN:?set SHINRAI_SPARK_TOKEN in the environment}"
 body=json.dumps({"model":"factory-vlm","prompt":"Say OK","max_tokens":8,"stream":False}).encode()
 req=urllib.request.Request(
     "http://127.0.0.1:8900/v1/generate",

@@ -13,7 +13,8 @@
  */
 import { randomUUID } from "node:crypto";
 import { raw, Router } from "express";
-import { productOf, requireAuth, tenantOf } from "../middleware/auth.ts";
+import { principalOf, productOf, requireAuth, tenantOf } from "../middleware/auth.ts";
+import { getDb } from "../db/shinraiDb.ts";
 import { openNs } from "../lib/nsDb.ts";
 import type { Product } from "../lib/product.ts";
 import { putBlob } from "../lib/blobStore.ts";
@@ -28,6 +29,17 @@ import {
     segmentsFromTranscriptMeta,
 } from "../lib/meetingTranscript.ts";
 import { parseUiLocale } from "../lib/google/triage.ts";
+import {
+    AudioSessionError,
+    closeSession,
+    ingestChunk,
+    sessionStats,
+    type AudioSessionKey,
+} from "../lib/meetingAudioSession.ts";
+import { startCaptionLoop } from "../lib/meetingCaptions.ts";
+import { buildMeetingNotes, notesToMarkdown, type MeetingNotes } from "../lib/meetingNotes.ts";
+import { indexMeeting } from "../lib/meetingContext.ts";
+import { sse } from "../events/emitter.ts";
 import { touchMeetingCatalog } from "../lib/meetingCatalog.ts";
 import {
     isLocalFirst,
@@ -36,6 +48,10 @@ import {
 } from "../lib/localFirst/index.ts";
 
 const MAX_UPLOAD_BYTES = 250 * 1024 * 1024;
+/** Live-caption chunks are ~100–500 ms of PCM; the express cap is a coarse outer
+ *  bound and meetingAudioSession applies the real (env-tunable) per-chunk ceiling. */
+const MAX_CHUNK_BYTES = 2 * 1024 * 1024;
+const SESSION_ID_RE = /^[A-Za-z0-9_-]{8,64}$/;
 const ASR_TIMEOUT_MS = 30 * 60 * 1000;
 const BRAIN_TIMEOUT_MS = 120_000;
 
@@ -277,8 +293,364 @@ function transcriptRowForMeeting(
     return null;
 }
 
+/**
+ * Build the live-audio session key from the VERIFIED principal + validated params.
+ * The tenant/product never come from the body (invariant #3), and the ids are
+ * charset-bounded so they cannot forge a registry key. Returns null after writing
+ * the error response — fail-closed like every other route helper here.
+ */
+function audioSessionKey(
+    req: Parameters<Parameters<Router["post"]>[1]>[0],
+    res: Parameters<Parameters<Router["post"]>[1]>[1],
+    tenant: string,
+    product: Product,
+): AudioSessionKey | null {
+    const sessionId = typeof req.query.session === "string" ? req.query.session.trim() : "";
+    if (!SESSION_ID_RE.test(sessionId)) {
+        res.status(400).json({
+            error: "bad_request",
+            message: "session must be 8-64 chars of [A-Za-z0-9_-]",
+        });
+        return null;
+    }
+    const meetingId = req.params.meeting_id.slice(0, 120);
+    if (!meetingId) {
+        res.status(400).json({ error: "bad_request", message: "meeting id required" });
+        return null;
+    }
+    return { tenant, product, meetingId, sessionId };
+}
+
 export function meetingsRouter(): Router {
     const router = Router();
+
+    // ── live captions, Phase 1: upstream audio transport ─────────────────────
+    // Upstream is POST chunks (SSE is server→client only, and SHINRAI has no
+    // WebSocket — introducing one purely for audio would add a second realtime
+    // system). Downstream captions ride the existing SseEmitter in a later phase.
+    router.post(
+        "/meetings/:meeting_id/audio/chunk",
+        requireAuth,
+        raw({ type: () => true, limit: MAX_CHUNK_BYTES }),
+        (req, res) => {
+            const product = productOf(req, res);
+            if (product === null) return;
+            res.setHeader("Cache-Control", "no-store");
+            const key = audioSessionKey(req, res, tenantOf(res), product);
+            if (key === null) return;
+
+            const seq = Number(req.query.seq);
+            const bytes = req.body as Buffer;
+            if (!Buffer.isBuffer(bytes)) {
+                res.status(400).json({ error: "bad_request", message: "audio bytes required" });
+                return;
+            }
+            try {
+                const result = ingestChunk(key, seq, bytes);
+                // Never log audio or its contents — only the accounting (§privacy).
+                res.status(202).json(result);
+            } catch (err) {
+                if (err instanceof AudioSessionError) {
+                    res.status(err.status).json({ error: err.code, message: err.message });
+                    return;
+                }
+                throw err;
+            }
+        },
+    );
+
+    // ── presence, events, shared files (Phases 6–7) ──────────────────────────
+
+    /** Observed presence + the event timeline + linked files for one meeting. */
+    router.get("/meetings/:meeting_id/overview", requireAuth, (req, res) => {
+        const product = productOf(req, res);
+        if (product === null) return;
+        res.setHeader("Cache-Control", "no-store");
+        const meetingId = req.params.meeting_id.slice(0, 120);
+        const h = openNs(tenantOf(res), product);
+        const shared = h.listMeetingSharedFiles(meetingId);
+        res.json({
+            meeting_id: meetingId,
+            participants: h.listMeetingParticipants(meetingId),
+            events: h.listMeetingEvents(meetingId),
+            shared_files: shared.map((s) => ({ ...s, name: h.getFile(s.file_id)?.name ?? s.file_id })),
+            transcript_segments: h.listTranscriptSegments(meetingId).length,
+        });
+    });
+
+    /**
+     * Link an EXISTING file to a meeting (§32/§33). The file is NOT copied — it
+     * already lives in the SHINRAI document system and keeps its own indexing.
+     * We record only the relationship, which is what makes "what did we discuss
+     * when architecture.pdf was shared" answerable.
+     */
+    router.post("/meetings/:meeting_id/files/:file_id/share", requireAuth, (req, res) => {
+        const product = productOf(req, res);
+        if (product === null) return;
+        res.setHeader("Cache-Control", "no-store");
+        const meetingId = req.params.meeting_id.slice(0, 120);
+        const fileId = req.params.file_id.slice(0, 120);
+        const h = openNs(tenantOf(res), product);
+        const file = h.getFile(fileId);
+        if (!file) {
+            // Fail closed: never invent a file relationship for something the ns
+            // does not actually hold.
+            res.status(404).json({ error: "not_found", message: "no such file in this namespace" });
+            return;
+        }
+        const atTime = Number(req.query.at_time);
+        const participantId =
+            typeof req.query.participant === "string" ? req.query.participant.slice(0, 120) : null;
+        const link = h.linkMeetingFile({
+            meeting_id: meetingId,
+            file_id: fileId,
+            participant_id: participantId,
+            at_time: Number.isFinite(atTime) ? atTime : null,
+        });
+        h.recordMeetingEvent({
+            meeting_id: meetingId,
+            event_id: `file_${fileId}`,
+            kind: "file_shared",
+            participant_id: participantId,
+            payload: JSON.stringify({ file_id: fileId, name: file.name }),
+        });
+        res.status(201).json({ shared: link, name: file.name });
+    });
+
+    /** Record a link shared in the meeting (§35). Stored, never fetched. */
+    router.post("/meetings/:meeting_id/links", requireAuth, (req, res) => {
+        const product = productOf(req, res);
+        if (product === null) return;
+        res.setHeader("Cache-Control", "no-store");
+        const meetingId = req.params.meeting_id.slice(0, 120);
+        const url = typeof (req.body as { url?: string })?.url === "string" ? (req.body as { url: string }).url.trim() : "";
+        if (!/^https?:\/\//i.test(url) || url.length > 2000) {
+            res.status(400).json({ error: "bad_request", message: "http(s) url required" });
+            return;
+        }
+        const at = Number((req.body as { at?: number })?.at);
+        const event = openNs(tenantOf(res), product).recordMeetingEvent({
+            meeting_id: meetingId,
+            event_id: `link_${Buffer.from(url).toString("base64url").slice(0, 40)}`,
+            kind: "link_shared",
+            payload: JSON.stringify({ url, at: Number.isFinite(at) ? at : undefined }),
+        });
+        res.status(201).json({ event });
+    });
+
+    // ── meeting notes (Phase 8) + context indexing (Phase 9) ─────────────────
+
+    /**
+     * Generate structured notes from the meeting's OWN evidence and index the
+     * meeting into the existing context system.
+     *
+     * Ordering is deliberate: notes are attempted first, but an indexing failure
+     * never rolls back notes and a notes failure never blocks indexing the
+     * transcript (§44). The transcript is already safe either way.
+     */
+    router.post("/meetings/:meeting_id/notes/build", requireAuth, async (req, res) => {
+        const product = productOf(req, res);
+        if (product === null) return;
+        res.setHeader("Cache-Control", "no-store");
+        const tenant = tenantOf(res);
+        const meetingId = req.params.meeting_id.slice(0, 120);
+        const locale = parseUiLocale(req.query.locale ?? req.query.lang);
+        const title =
+            (typeof req.query.title === "string" && req.query.title.trim()) || meetingId;
+
+        const h = openNs(tenant, product);
+        const segments = h.listTranscriptSegments(meetingId);
+        if (segments.length === 0) {
+            res.status(404).json({ error: "not_found", message: "no final transcript for this meeting" });
+            return;
+        }
+        const sharedRows = h.listMeetingSharedFiles(meetingId);
+
+        let notes: MeetingNotes | null = null;
+        let notesError: string | null = null;
+        try {
+            notes = await buildMeetingNotes({
+                meetingTitle: title,
+                // Namespace comes from the verified session, never the body — the
+                // seam binds Spark identity to exactly this (tenant, product).
+                ns: { tenantId: tenant, product, userId: principalOf(res) },
+                segments,
+                participants: h.listMeetingParticipants(meetingId),
+                events: h.listMeetingEvents(meetingId),
+                sharedFiles: sharedRows.map((s) => ({
+                    file_id: s.file_id,
+                    name: h.getFile(s.file_id)?.name ?? s.file_id,
+                    at_time: s.at_time,
+                })),
+                locale,
+            });
+            // Derived artefact → the existing document store, not a new one.
+            h.insertFile({
+                file_id: `meeting_notes_${meetingId}`.slice(0, 120),
+                name: `Meeting notes — ${title}`,
+                kind: "meeting_notes",
+                folder: "/meetings",
+                size_bytes: JSON.stringify(notes).length,
+                meta: JSON.stringify({ meeting_id: meetingId, notes }),
+            });
+        } catch (err) {
+            // Notes are derived; the meeting stays usable and this is retryable.
+            notesError = err instanceof Error ? err.message : "notes generation failed";
+            // eslint-disable-next-line no-console
+            console.error(`[meetings] notes build failed (${meetingId}):`, err);
+        }
+
+        let indexed = { transcript_chunks: 0, notes_chunks: 0, indexed: false };
+        try {
+            indexed = await indexMeeting({
+                tenant,
+                product,
+                meetingId,
+                meetingTitle: title,
+                segments,
+                notes,
+                sharedFiles: sharedRows,
+            });
+        } catch (err) {
+            // eslint-disable-next-line no-console
+            console.error(`[meetings] context indexing failed (${meetingId}):`, err);
+        }
+
+        res.json({
+            meeting_id: meetingId,
+            notes,
+            notes_error: notesError,
+            markdown: notes ? notesToMarkdown(title, notes) : null,
+            indexed,
+        });
+    });
+
+    /** Read previously generated notes (regenerate via the build route). */
+    router.get("/meetings/:meeting_id/notes", requireAuth, (req, res) => {
+        const product = productOf(req, res);
+        if (product === null) return;
+        res.setHeader("Cache-Control", "no-store");
+        const meetingId = req.params.meeting_id.slice(0, 120);
+        const row = openNs(tenantOf(res), product).getFile(`meeting_notes_${meetingId}`.slice(0, 120));
+        if (!row) {
+            res.status(404).json({ error: "not_found", message: "notes not generated yet" });
+            return;
+        }
+        try {
+            const meta = JSON.parse(row.meta) as { notes?: MeetingNotes };
+            res.json({ meeting_id: meetingId, notes: meta.notes ?? null });
+        } catch {
+            res.status(500).json({ error: "internal_error", message: "notes record unreadable" });
+        }
+    });
+
+    // The canonical transcript: final segments in time order. Separate from the
+    // context index by design — rebuilding the index never touches this (§29).
+    router.get("/meetings/:meeting_id/transcript", requireAuth, (req, res) => {
+        const product = productOf(req, res);
+        if (product === null) return;
+        res.setHeader("Cache-Control", "no-store");
+        const meetingId = req.params.meeting_id.slice(0, 120);
+        const segments = openNs(tenantOf(res), product).listTranscriptSegments(meetingId);
+        res.json({
+            meeting_id: meetingId,
+            segment_count: segments.length,
+            duration_s: segments.length ? segments[segments.length - 1].end_time : 0,
+            segments,
+        });
+    });
+
+    // Live captions ride the EXISTING SseEmitter — no second realtime system.
+    // The browser POSTs audio to the chunk route above and holds this stream open
+    // for partial/final captions keyed by a stable segment_id.
+    router.get("/meetings/:meeting_id/captions", requireAuth, (req, res) => {
+        const product = productOf(req, res);
+        if (product === null) return;
+        const key = audioSessionKey(req, res, tenantOf(res), product);
+        if (key === null) return;
+        const lang = req.query.lang;
+        const language = lang === "ja" || lang === "en" ? lang : undefined;
+
+        // Opening a caption stream IS an observable join, and closing it is an
+        // observable leave (§22) — these are recorded, never inferred from the
+        // transcript. The SHINRAI principal is the identity; when we cannot
+        // attribute a session it stays unknown rather than guessed.
+        const h = openNs(tenantOf(res), product);
+        const principal = principalOf(res);
+        try {
+            h.upsertMeetingParticipant({
+                meeting_id: key.meetingId,
+                participant_id: key.sessionId,
+                user_id: principal,
+                display_name: principal,
+                left_at: null,
+            });
+            h.recordMeetingEvent({
+                meeting_id: key.meetingId,
+                event_id: `join_${key.sessionId}`,
+                kind: "participant_joined",
+                participant_id: key.sessionId,
+            });
+        } catch (err) {
+            // Presence is valuable but must never block captioning.
+            // eslint-disable-next-line no-console
+            console.error("[meetings] presence join failed:", err);
+        }
+
+        const emitter = sse(res);
+        const loop = startCaptionLoop({ key, emitter, language });
+        // A closed socket ends captioning for THIS session only — the meeting and
+        // every other session keep running.
+        req.on("close", () => {
+            void loop.stop().finally(() => {
+                try {
+                    const leftAt = new Date().toISOString();
+                    h.upsertMeetingParticipant({
+                        meeting_id: key.meetingId,
+                        participant_id: key.sessionId,
+                        user_id: principal,
+                        left_at: leftAt,
+                    });
+                    h.recordMeetingEvent({
+                        meeting_id: key.meetingId,
+                        event_id: `leave_${key.sessionId}`,
+                        kind: "participant_left",
+                        at: leftAt,
+                        participant_id: key.sessionId,
+                    });
+                } catch {
+                    /* presence is best-effort on teardown */
+                }
+                emitter.close();
+            });
+        });
+    });
+
+    // Session accounting — lets a reconnecting client learn which sequence numbers
+    // the server actually holds instead of guessing what to retransmit.
+    router.get("/meetings/:meeting_id/audio/session", requireAuth, (req, res) => {
+        const product = productOf(req, res);
+        if (product === null) return;
+        res.setHeader("Cache-Control", "no-store");
+        const key = audioSessionKey(req, res, tenantOf(res), product);
+        if (key === null) return;
+        const stats = sessionStats(key);
+        if (!stats) {
+            res.status(404).json({ error: "not_found", message: "no such audio session" });
+            return;
+        }
+        res.json(stats);
+    });
+
+    // End a live session and release its buffered audio. Idempotent.
+    router.delete("/meetings/:meeting_id/audio/session", requireAuth, (req, res) => {
+        const product = productOf(req, res);
+        if (product === null) return;
+        res.setHeader("Cache-Control", "no-store");
+        const key = audioSessionKey(req, res, tenantOf(res), product);
+        if (key === null) return;
+        res.json({ closed: true, session: closeSession(key) });
+    });
 
     router.post(
         "/meetings/:meeting_id/minutes/generate",
@@ -312,6 +684,7 @@ export function meetingsRouter(): Router {
                     locale,
                     template: template || undefined,
                     notes: notes || undefined,
+                    ns: { tenantId: tenant, product, userId: principalOf(res) },
                 });
                 res.json({ minutes_md, meeting_id: meetingId });
             } catch (err) {

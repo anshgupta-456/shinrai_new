@@ -59,6 +59,10 @@ Products are gated at runtime by `SHINRAI_ALLOWED_PRODUCTS` (backend) and
 
     Read the [Introduction](getting-started/introduction.md) → [Repository Overview](getting-started/repository-overview.md) → [Architecture Overview](getting-started/architecture-overview.md).
 
+-   :material-play-network: **Starting the stack?**
+
+    [Manual startup + SSH](RUNBOOK-STARTUP.md) — local Windows, one service at a time, SSH to the workstation, tunnels.
+
 -   :material-source-branch: **Setting up locally?**
 
     Jump to [Development Setup](getting-started/development-setup.md).

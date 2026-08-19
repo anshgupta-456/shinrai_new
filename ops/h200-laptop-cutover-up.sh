@@ -30,7 +30,7 @@ for arg in "$@"; do
 done
 
 HOST="${H200_SSH_HOST:-anshgupta456ansh@192.168.2.69}"
-TOKEN="${SHINRAI_SPARK_TOKEN:-shinrai-h200-cutover-lab}"
+TOKEN="${SHINRAI_SPARK_TOKEN:?set SHINRAI_SPARK_TOKEN in the environment}"
 export SHINRAI_SPARK_TOKEN="$TOKEN"
 
 listening() {
@@ -138,7 +138,7 @@ if [[ "$PROVE" -eq 1 ]]; then
     exit 1
   fi
   export SHINRAI_SPARK_TOKEN="$TOKEN"
-  export SUPABASE_JWT_SECRET="${SUPABASE_JWT_SECRET:-live-ingest-prove-jwt-secret-32chars!!}"
+  export SUPABASE_JWT_SECRET="${SUPABASE_JWT_SECRET:?set SUPABASE_JWT_SECRET in the environment}"
   npx --yes tsx "$ROOT/ops/h200-laptop-cutover-prove.ts"
 fi
 

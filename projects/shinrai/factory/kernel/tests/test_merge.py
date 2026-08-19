@@ -1,13 +1,18 @@
 """Hybrid OCR + vision merge tests."""
+import os
+
 from factory_kernel.merge import (
     ensure_plate_extrude,
+    flag_fabricated_extrude,
     harvest_sheet_thickness,
     merge_sketch_ir,
     parse_ocr_dimensions,
+    resolve_authoritative_thickness,
     sanitize_plate_extrude,
 )
 from factory_kernel.resolve import resolve
 from factory_kernel.ir import parse_sketch_ir
+from factory_kernel.verify import verify_sketch_ir
 
 
 def test_ensure_plate_extrude_creates_from_thickness_dim() -> None:
@@ -42,6 +47,69 @@ def test_ensure_plate_extrude_no_thickness_no_fabrication() -> None:
     }
     ensure_plate_extrude(ir, ocr_text="")
     assert not [o for o in ir["ops"] if o.get("kind") == "extrude"]
+
+
+def _plate_with_extrude(height: float, ocr_text: str) -> dict:
+    return {
+        "units": "mm",
+        "entities": [{"kind": "rect", "id": "plate", "corner": [0, 0], "width": 120, "height": 60}],
+        "features": [], "dimensions": [], "ops": [{"kind": "extrude", "profile": "plate", "height": height}],
+        "metadata": {"ocr_text": ocr_text},
+    }
+
+
+def test_fabricated_extrude_flagged_when_thickness_absent_from_ocr() -> None:
+    """The Phase 3 defect: VLM invents a thickness on a drawing that never stated one
+    (2-D drawing, OCR has only outline dims). It must be flagged, not shipped ready."""
+    ir = _plate_with_extrude(1.0, ocr_text="249.57mm  270")  # 1.0 nowhere in OCR
+    flag_fabricated_extrude(ir, ocr_text="249.57mm  270")
+    assert ir["metadata"]["fabricated_dimensions"] == ["thickness"]
+    # and it becomes a HARD verify block (operator clarify), never ready
+    parsed = parse_sketch_ir(ir)
+    report = verify_sketch_ir(parsed.ir, ocr_text="249.57mm  270")
+    assert not report.ok
+    assert any(i.code == "synthetic_dimension" for i in report.issues)
+
+
+def test_real_thickness_in_ocr_not_flagged_even_if_garbled() -> None:
+    """A real t=15 that OCR garbled to '1-15' — the digits '15' survive, so it is a
+    reading, not a fabrication. Must NOT be flagged (no false-positive regression)."""
+    ir = _plate_with_extrude(15.0, ocr_text="60 mm  120mm  1-15")  # '15' present
+    flag_fabricated_extrude(ir, ocr_text="60 mm  120mm  1-15")
+    assert "fabricated_dimensions" not in ir["metadata"] or not ir["metadata"]["fabricated_dimensions"]
+
+
+def test_harvested_gauge_backs_thickness() -> None:
+    """An explicit sheet gauge (板厚 6) is authoritative even if the number is not
+    repeated elsewhere — resolve_authoritative_thickness sees it, so no flag."""
+    ir = _plate_with_extrude(6.0, ocr_text="板厚 6")
+    assert resolve_authoritative_thickness(ir, "板厚 6") == 6
+    flag_fabricated_extrude(ir, ocr_text="板厚 6")
+    assert not ir["metadata"].get("fabricated_dimensions")
+
+
+def test_formed_polygon_extrude_exempt() -> None:
+    """A formed profile's extrude height is bracket width, not a sheet gauge — exempt."""
+    ir = {
+        "units": "mm",
+        "entities": [{"kind": "polygon", "id": "lp", "points": [[0, 0], [50, 0], [50, 30]]}],
+        "features": [], "dimensions": [],
+        "ops": [{"kind": "extrude", "profile": "lp", "height": 40}],
+        "metadata": {"ocr_text": "no thickness here"},
+    }
+    flag_fabricated_extrude(ir, ocr_text="no thickness here")
+    assert not ir["metadata"].get("fabricated_dimensions")
+
+
+def test_fabrication_guard_env_disable() -> None:
+    """FACTORY_FABRICATION_GUARD=0 rolls the guard back cleanly."""
+    ir = _plate_with_extrude(1.0, ocr_text="249.57mm  270")
+    os.environ["FACTORY_FABRICATION_GUARD"] = "0"
+    try:
+        flag_fabricated_extrude(ir, ocr_text="249.57mm  270")
+        assert not ir["metadata"].get("fabricated_dimensions")
+    finally:
+        del os.environ["FACTORY_FABRICATION_GUARD"]
 
 
 def test_parse_ocr_phi_and_mm() -> None:

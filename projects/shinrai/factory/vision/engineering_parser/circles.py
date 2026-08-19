@@ -29,12 +29,19 @@ import os
 from dataclasses import dataclass, field
 from pathlib import Path
 
+#: Empty when OpenCV imported. Otherwise WHY it did not — kept so the degradation
+#: can be REPORTED (``engineering_parser.cv_backend_status``) rather than merely
+#: survived. Graceful degradation that says nothing is indistinguishable from a
+#: drawing with no holes in it.
+CV_IMPORT_ERROR = ""
+
 try:
     import cv2
     import numpy as np
-except ImportError:  # pragma: no cover — additive; pipeline falls back to the VLM
+except ImportError as exc:  # pragma: no cover — additive; pipeline falls back to the VLM
     cv2 = None  # type: ignore[assignment]
     np = None  # type: ignore[assignment]
+    CV_IMPORT_ERROR = f"{type(exc).__name__}: {exc}"
 
 
 def _frac(name: str, default: float) -> float:

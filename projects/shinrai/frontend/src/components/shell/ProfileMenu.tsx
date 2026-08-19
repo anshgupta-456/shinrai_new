@@ -81,13 +81,17 @@ export function ProfileMenu({ variant = "topbar" }: { variant?: "topbar" | "side
                     type="button"
                     aria-label={messages.account}
                     aria-expanded={open}
-                    className="flex w-full items-center gap-2 rounded-xl border border-white/10 bg-white/5 p-2 text-left transition hover:bg-white/10"
+                    // In the collapsed icon rail only the avatar survives; the
+                    // identity text and chevron would overflow a 3rem column.
+                    // `title` keeps the identity reachable on hover.
+                    title={`${session.tenantId} · ${productLabel}`}
+                    className="flex w-full items-center gap-2 rounded-xl border border-white/10 bg-white/5 p-2 text-left transition hover:bg-white/10 group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:border-transparent group-data-[collapsible=icon]:bg-transparent group-data-[collapsible=icon]:p-0"
                     onClick={() => setOpen((o) => !o)}
                 >
                     <span className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-white text-xs font-semibold text-indigo-900">
                         {initial}
                     </span>
-                    <span className="min-w-0 flex-1">
+                    <span className="min-w-0 flex-1 group-data-[collapsible=icon]:hidden">
                         <span className="block truncate text-sm font-medium text-white">
                             {session.tenantId}
                         </span>
@@ -97,7 +101,7 @@ export function ProfileMenu({ variant = "topbar" }: { variant?: "topbar" | "side
                         </span>
                     </span>
                     <ChevronDown
-                        className={`h-4 w-4 shrink-0 text-slate-400 transition ${open ? "rotate-180" : ""}`}
+                        className={`h-4 w-4 shrink-0 text-slate-400 transition group-data-[collapsible=icon]:hidden ${open ? "rotate-180" : ""}`}
                     />
                 </button>
             ) : (

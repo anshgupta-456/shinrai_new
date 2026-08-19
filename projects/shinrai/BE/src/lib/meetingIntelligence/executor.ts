@@ -171,6 +171,7 @@ async function runRecipe(
             meetingTitle: String(input.title || meetingId).slice(0, 200),
             segments: found.segments,
             locale: input.locale || "en",
+            ns: { tenantId: tenant, product },
         });
         return { minutes_md, meeting_id: meetingId, source: "meetings_runtime" };
     }

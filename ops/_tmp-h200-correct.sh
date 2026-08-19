@@ -3,7 +3,7 @@
 set -euo pipefail
 REPO_ROOT="${REPO_ROOT:-$HOME/ansh/shinrai/shinrai_new}"
 cd "$REPO_ROOT"
-export SHINRAI_SPARK_TOKEN="${SHINRAI_SPARK_TOKEN:-shinrai-h200-cutover-lab}"
+export SHINRAI_SPARK_TOKEN="${SHINRAI_SPARK_TOKEN:?set SHINRAI_SPARK_TOKEN in the environment}"
 export GPU_ID="${GPU_ID:-1}"
 
 echo "======== OCR :9010 ========"

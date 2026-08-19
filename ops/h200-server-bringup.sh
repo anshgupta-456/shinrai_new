@@ -56,7 +56,7 @@ spark_token() {
     tok="$(awk -F: 'NF && $0 !~ /^#/ {print $1; exit}' "$HOME/.shinrai/spark-dev-tokens.txt" | tr -d '\r')"
   fi
   if [[ -z "$tok" ]]; then
-    tok="shinrai-h200-cutover-lab"
+    tok="<redacted: rotate and supply via environment>"
   fi
   printf '%s' "$tok"
 }
