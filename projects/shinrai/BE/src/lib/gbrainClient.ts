@@ -47,6 +47,12 @@ export interface BrainResult {
     /** Document ingest kind (`ocr` / `pdf` / `image` / …). Optional — older
      *  GBrain rows omit it; never required by validResult and never a citation field. */
     source_kind?: string | null;
+    /** Clean cited span (Stage 1). Optional — pre-migration hits omit it. */
+    primary_content?: string | null;
+    /** Document identity card (Stage 4). Optional — never enters AnswerCitation. */
+    identity?: Record<string, unknown> | null;
+    /** Table-row / block metadata (Stage 5.2). Retrieval-only; never cited. */
+    meta?: Record<string, unknown> | null;
 }
 
 /** One parent-section expansion row from /search (Stage 5 `expand_parents`):
@@ -62,11 +68,31 @@ export interface SectionExpansion {
     truncated: boolean;
 }
 
+/** Surrounding table_row siblings from /search (neighbour expansion).
+ *  Sidecar only — never becomes an extra [n] citation. */
+export interface TableNeighbourRow {
+    row_index: number;
+    content: string;
+    hit: boolean;
+    /** 1-based [n] of the cited hit this row is (sidecar only). */
+    ref?: number;
+}
+
+export interface TableNeighbour {
+    document_id: string;
+    table_id: number;
+    section_path: string;
+    hit_refs: number[];
+    rows: TableNeighbourRow[];
+    truncated: boolean;
+}
+
 /** The richer grounding read: rows + optional parent-section expansions + the
  *  brain's honest abstention flag. Used by brainClient.groundInBrain only. */
 export interface GroundedSearch {
     results: BrainResult[];
     sections: SectionExpansion[];
+    tableNeighbours: TableNeighbour[];
     abstained: boolean;
 }
 
@@ -94,6 +120,10 @@ export interface IndexArgs {
     chunks: IndexChunk[];
     /** Optional — table-lane payload; carried through only when present. */
     tables?: unknown[];
+    /** Optional Stage-4 document identity card; GBrain sanitizes. */
+    identity?: unknown;
+    /** Optional W2.4 quality card; GBrain sanitizes. Never cited. */
+    quality?: unknown;
 }
 
 /** Default per-endpoint timeouts (preserved per original call site). */
@@ -162,6 +192,39 @@ function validExpansion(s: unknown): s is SectionExpansion {
         typeof o.section_id === "string" &&
         typeof o.section_path === "string" &&
         typeof o.content === "string"
+    );
+}
+
+function validNeighbourRow(r: unknown): r is TableNeighbourRow {
+    if (typeof r !== "object" || r === null) return false;
+    const o = r as Record<string, unknown>;
+    const refOk =
+        o.ref === undefined ||
+        (typeof o.ref === "number" && Number.isInteger(o.ref) && o.ref > 0);
+    return (
+        typeof o.row_index === "number" &&
+        Number.isInteger(o.row_index) &&
+        o.row_index >= 0 &&
+        typeof o.content === "string" &&
+        typeof o.hit === "boolean" &&
+        refOk
+    );
+}
+
+function validTableNeighbour(s: unknown): s is TableNeighbour {
+    if (typeof s !== "object" || s === null) return false;
+    const o = s as Record<string, unknown>;
+    return (
+        typeof o.document_id === "string" &&
+        typeof o.table_id === "number" &&
+        Number.isInteger(o.table_id) &&
+        o.table_id >= 0 &&
+        typeof o.section_path === "string" &&
+        Array.isArray(o.hit_refs) &&
+        o.hit_refs.every((n) => typeof n === "number" && Number.isInteger(n) && n > 0) &&
+        Array.isArray(o.rows) &&
+        o.rows.length > 0 &&
+        o.rows.every(validNeighbourRow)
     );
 }
 
@@ -323,7 +386,7 @@ export interface GroundedOpts {
  * returns the RICHER shape groundInBrain needs: the rows PLUS the optional
  * parent-section expansions (Stage 5 `expand_parents`) and the brain's honest
  * `abstained` flag. FAIL-SOFT: off / unreachable / non-200 / malformed →
- * `{ results: [], sections: [], abstained: true }` (turn proceeds ungrounded,
+ * `{ results: [], sections: [], tableNeighbours: [], abstained: true }` (turn proceeds ungrounded,
  * never throws). Opt-in knobs default OFF, so with no opts the request body is
  * byte-identical to the pre-Stage-6 `{ tenant_id, product, query, top_k }`.
  */
@@ -333,7 +396,7 @@ export async function searchGrounded(
     query: string,
     opts: GroundedOpts = {},
 ): Promise<GroundedSearch> {
-    const empty: GroundedSearch = { results: [], sections: [], abstained: true };
+    const empty: GroundedSearch = { results: [], sections: [], tableNeighbours: [], abstained: true };
     const topK = opts.topK ?? DEFAULT_TOP_K;
 
     if (isLocalFirst()) {
@@ -349,6 +412,7 @@ export async function searchGrounded(
             return {
                 results,
                 sections: [],
+                tableNeighbours: [],
                 abstained: results.length === 0 || local.abstained,
             };
         } catch {
@@ -379,6 +443,7 @@ export async function searchGrounded(
         const body = (await res.json()) as {
             results?: unknown;
             sections?: unknown;
+            table_neighbours?: unknown;
             abstained?: unknown;
         };
         if (!Array.isArray(body.results)) return empty;
@@ -388,9 +453,13 @@ export async function searchGrounded(
             return empty;
         }
         const sections = Array.isArray(body.sections) ? body.sections.filter(validExpansion) : [];
+        const tableNeighbours = Array.isArray(body.table_neighbours)
+            ? body.table_neighbours.filter(validTableNeighbour)
+            : [];
         return {
             results: body.results,
             sections,
+            tableNeighbours,
             abstained: body.abstained === true || body.results.length === 0,
         };
     } catch (err) {
@@ -447,6 +516,8 @@ export async function index(
     };
     if (args.source_kind !== undefined) payload.source_kind = args.source_kind;
     if (args.tables !== undefined) payload.tables = args.tables;
+    if (args.identity !== undefined) payload.identity = args.identity;
+    if (args.quality !== undefined) payload.quality = args.quality;
     try {
         const res = await fetch(`${base}/index`, {
             method: "POST",

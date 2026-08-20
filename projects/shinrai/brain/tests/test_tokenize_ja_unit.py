@@ -353,10 +353,11 @@ def test_fts_match_query_every_token_is_quoted_literal():
 
 def test_fts_match_query_doubles_embedded_quotes(monkeypatch):
     """An embedded double-quote is escaped by doubling so the literal stays closed."""
-    fake = _FakeTokenizer({'a"b': [_FakeMorpheme('a"b')]})
+    # Query is an EN stopword so the ASCII-from-query injector does not add extra terms.
+    fake = _FakeTokenizer({"the": [_FakeMorpheme('a"b')]})
     _install_mock(monkeypatch, fake)
     # token a"b  ->  "a""b"
-    assert fts_match_query('a"b') == '"a""b"'
+    assert fts_match_query("the") == '"a""b"'
 
 
 def test_fts_match_query_quote_only_token_becomes_doubled(monkeypatch):
@@ -368,11 +369,19 @@ def test_fts_match_query_quote_only_token_becomes_doubled(monkeypatch):
 
 def test_fts_match_query_dedup_is_order_preserving(monkeypatch):
     fake = _FakeTokenizer(
-        {"in": [_FakeMorpheme("a"), _FakeMorpheme("b"), _FakeMorpheme("a"), _FakeMorpheme("c"), _FakeMorpheme("b")]}
+        {
+            "the": [
+                _FakeMorpheme("x"),
+                _FakeMorpheme("y"),
+                _FakeMorpheme("x"),
+                _FakeMorpheme("z"),
+                _FakeMorpheme("y"),
+            ]
+        }
     )
     _install_mock(monkeypatch, fake)
     # First-occurrence order preserved; duplicates dropped.
-    assert fts_match_query("in") == '"a" OR "b" OR "c"'
+    assert fts_match_query("the") == '"x" OR "y" OR "z"'
 
 
 def test_fts_match_query_caps_at_max_query_tokens(monkeypatch):
@@ -418,9 +427,9 @@ def test_fts_match_query_no_token_input_never_crashes_real_engine():
 
 
 def test_fts_match_query_single_token(monkeypatch):
-    fake = _FakeTokenizer({"one": [_FakeMorpheme("solo")]})
+    fake = _FakeTokenizer({"the": [_FakeMorpheme("solo")]})
     _install_mock(monkeypatch, fake)
-    assert fts_match_query("one") == '"solo"'  # no joiner for a single literal
+    assert fts_match_query("the") == '"solo"'  # no joiner for a single literal
 
 
 def test_fts_match_query_real_ja_query_is_safe():
@@ -441,6 +450,59 @@ def test_fts_match_query_bilingual_query():
     assert "予算" in expr
     for piece in expr.split(" OR "):
         assert piece.startswith('"') and piece.endswith('"'), expr
+
+
+# --------------------------------------------------------------------------- #
+# W4.3 — FTS5 phrases for multi-token proper nouns                            #
+# --------------------------------------------------------------------------- #
+def _assert_quoted_or_join(expr: str) -> None:
+    assert expr
+    for piece in expr.split(" OR "):
+        assert piece.startswith('"') and piece.endswith('"'), expr
+        body = piece[1:-1]
+        assert '"' not in body.replace('""', ""), expr
+
+
+def test_fts_match_query_quotes_title_case_org_as_phrase():
+    """'Adventure Works Global' is one MATCH phrase, not three OR terms only."""
+    expr = fts_match_query("What was revenue for Adventure Works Global in Q4?")
+    _assert_quoted_or_join(expr)
+    span_toks = [t for t in wakati("Adventure Works Global") if t not in {".", ",", "?", "。", "、"}]
+    assert len(span_toks) >= 2
+    assert f'"{" ".join(span_toks)}"' in expr
+    assert '"adventure works global"' in expr.lower()
+    for stop in ('"what"', '"was"', '"for"', '"in"', '"the"'):
+        assert stop not in expr.lower(), expr
+    assert '"ホワット"' not in expr
+    assert '"フォー"' not in expr
+
+
+def test_fts_match_query_quotes_inc_entity_as_phrase():
+    expr = fts_match_query(
+        "How much cash from operations did VanArsdel Ltd. report in FY2023 Q2?"
+    )
+    _assert_quoted_or_join(expr)
+    assert '"vanarsdel ltd"' in expr.lower()
+    assert '"ハウ"' not in expr
+    assert '"フロム"' not in expr
+
+
+def test_fts_match_query_quotes_ja_kabushiki_as_phrase():
+    expr = fts_match_query("株式会社北風の2023年度の売上はいくら")
+    _assert_quoted_or_join(expr)
+    pieces = expr.split(" OR ")
+    assert any(
+        "株式会社" in p and "北風" in p and " " in p[1:-1]
+        for p in pieces
+    ), expr
+
+
+def test_fts_match_query_sentence_start_is_not_a_phrase():
+    """A Title-Case interrogative ('What was') must not become an FTS phrase."""
+    expr = fts_match_query("What was the headcount?")
+    _assert_quoted_or_join(expr)
+    assert '"what was"' not in expr.lower()
+    assert '"what was the"' not in expr.lower()
 
 
 # --------------------------------------------------------------------------- #
@@ -581,9 +643,9 @@ def test_fts_match_query_token_resembling_the_or_joiner_is_neutralized(monkeypat
     that LOOKS like the FTS5 OR operator can never become a real operator.
     """
     nasty = 'a" OR "b'  # if naively interpolated this becomes  "a" OR "b"  (two terms!)
-    fake = _FakeTokenizer({"q": [_FakeMorpheme(nasty)]})
+    fake = _FakeTokenizer({"the": [_FakeMorpheme(nasty)]})
     _install_mock(monkeypatch, fake)
-    expr = fts_match_query("q")
+    expr = fts_match_query("the")
     # Embedded quotes doubled AND ASCII lowercased -> ONE literal: "a"" or ""b"
     # (the operator-looking "OR" is neutralized twice over: lowercased + quote-doubled).
     assert expr == '"a"" or ""b"'
@@ -594,12 +656,15 @@ def test_fts_match_query_token_resembling_the_or_joiner_is_neutralized(monkeypat
 
 
 def test_fts_match_query_bare_operator_word_is_quoted(monkeypatch):
-    """The literal word 'OR' as a token must come out quoted (never a bare operator)."""
-    fake = _FakeTokenizer({"k": [_FakeMorpheme("OR"), _FakeMorpheme("near")]})
+    """An FTS5 operator-looking token must come out quoted (never a bare operator).
+
+    Bare ``OR`` is a stopword and is dropped entirely (safer than quoting it).
+    ``NEAR`` is still an FTS5 operator and must survive only as a quoted literal.
+    """
+    fake = _FakeTokenizer({"the": [_FakeMorpheme("NEAR"), _FakeMorpheme("XOR")]})
     _install_mock(monkeypatch, fake)
-    expr = fts_match_query("k")
-    # Lowercased + quoted; joined by the REAL operator.
-    assert expr == '"or" OR "near"'
+    expr = fts_match_query("the")
+    assert expr == '"near" OR "xor"'
 
 
 def test_fts_match_query_no_unquoted_fts_operators_real_engine():
@@ -616,16 +681,16 @@ def test_fts_match_query_no_unquoted_fts_operators_real_engine():
 
 def test_fts_match_query_token_with_or_substring_no_spaces(monkeypatch):
     """A token containing 'OR' without surrounding spaces also stays one literal."""
-    fake = _FakeTokenizer({"w": [_FakeMorpheme("corporate")]})
+    fake = _FakeTokenizer({"the": [_FakeMorpheme("corporate")]})
     _install_mock(monkeypatch, fake)
-    assert fts_match_query("w") == '"corporate"'
+    assert fts_match_query("the") == '"corporate"'
 
 
 def test_fts_match_query_two_tokens_exactly_one_joiner(monkeypatch):
-    fake = _FakeTokenizer({"p": [_FakeMorpheme("a"), _FakeMorpheme("b")]})
+    fake = _FakeTokenizer({"the": [_FakeMorpheme("x"), _FakeMorpheme("y")]})
     _install_mock(monkeypatch, fake)
-    expr = fts_match_query("p")
-    assert expr == '"a" OR "b"'
+    expr = fts_match_query("the")
+    assert expr == '"x" OR "y"'
     assert expr.count(" OR ") == 1
 
 

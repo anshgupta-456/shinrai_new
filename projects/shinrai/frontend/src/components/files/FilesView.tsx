@@ -18,6 +18,7 @@ import {
     listFiles,
     type FileRow,
 } from "@/lib/coreClient";
+import { qualityChip, parseFileQuality } from "@/lib/fileQuality";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 const PRODUCT_HEADER = "x-shinrai-product";
@@ -675,6 +676,19 @@ export function FilesView({
                                 {chunks !== null && chunks > 0 && (
                                     <span className="files-chunks-badge">{copy.indexedBadge(chunks)}</span>
                                 )}
+                                {(() => {
+                                    const chip = qualityChip(parseFileQuality(metaOf(r)), locale === "ja");
+                                    if (!chip) return null;
+                                    return (
+                                        <span
+                                            className="files-chunks-badge"
+                                            data-quality={chip.kind}
+                                            title={chip.label}
+                                        >
+                                            {chip.label}
+                                        </span>
+                                    );
+                                })()}
                                 {status === "processing" && (
                                     <span className="files-chunks-badge">{copy.processingBadge}</span>
                                 )}

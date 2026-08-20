@@ -12,7 +12,7 @@
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { groundInBrain } from "../../src/lib/brainClient.ts";
+import { citeText, excerptCue, groundInBrain, identityLabel } from "../../src/lib/brainClient.ts";
 
 const realFetch = globalThis.fetch;
 const realWarn = console.warn;
@@ -49,7 +49,7 @@ test("section_path is appended to the excerpt line when present", async () => {
     try {
         const out = await groundInBrain("t", "corporate", "q");
         assert.ok(out);
-        assert.match(out.contextBlock, /\[1\] Doc \(p\.1\) › 規程 › 第1条 目的\n本文です。/);
+        assert.match(out.contextBlock, /\[1\] Doc \(p\.1\) › 規程 › 第1条 目的 ‹chunk · rank 1\/1›\n本文です。/);
     } finally {
         teardown(fx);
     }
@@ -61,7 +61,7 @@ test("excerpt line is byte-identical to pre-Stage-6 when a row has no section", 
     try {
         const out = await groundInBrain("t", "corporate", "q");
         assert.ok(out);
-        assert.match(out.contextBlock, /\[1\] Doc \(p\.1\)\n本文です。/);
+        assert.match(out.contextBlock, /\[1\] Doc \(p\.1\) ‹chunk · rank 1\/1›\n本文です。/);
         assert.ok(!out.contextBlock.includes(" › "), "no section separator when absent");
     } finally {
         teardown(fx);
@@ -154,6 +154,88 @@ test("SHINRAI_BRAIN_PARENT_EXPANSION requests expansion and appends the section 
     }
 });
 
+test("identity card replaces the filename on the excerpt line", async () => {
+    process.env[BRAIN] = "http://brain:8210";
+    const fx = installFetch({
+        results: [row({
+            title: "text_report_064.txt",
+            page_start: 7,
+            page_end: 7,
+            section_path: "Cash Flow Statement",
+            content: "Cash from operations 340.1",
+            primary_content: "Cash from operations 340.1",
+            identity: {
+                issuer: "VanArsdel Ltd.",
+                title_text: "Investor Relations Pack",
+                period: { fy: 2023, quarter: "Q2" },
+            },
+        })],
+    });
+    try {
+        const out = await groundInBrain("t", "corporate", "q");
+        assert.ok(out);
+        assert.match(
+            out.contextBlock,
+            /\[1\] VanArsdel Ltd\. — Investor Relations Pack, FY2023 Q2 \(p\.7\) › Cash Flow Statement ‹chunk · rank 1\/1›\nCash from operations 340\.1/,
+        );
+        assert.ok(!out.contextBlock.includes("text_report_064"));
+        assert.equal(out.citations[0].quote, "Cash from operations 340.1");
+        assert.equal(out.citations[0].title, "text_report_064.txt");
+    } finally {
+        teardown(fx);
+    }
+});
+
+test("W6.1 identity-rich excerpt is one line: identity, section, compact cue", async () => {
+    process.env[BRAIN] = "http://brain:8210";
+    const fx = installFetch({
+        results: [row({
+            title: "text_report_064.txt",
+            page_start: 7,
+            page_end: 7,
+            section_path: "Cash Flow Statement",
+            content: "Cash from Operations     340.1",
+            primary_content: "Cash from Operations     340.1",
+            identity: {
+                issuer: "VanArsdel Ltd.",
+                title_text: "Investor Relations Pack",
+                period: { fy: 2023, quarter: "Q2" },
+            },
+            meta: { block_type: "table_row", numbers: ["340.1"] },
+        })],
+    });
+    try {
+        const out = await groundInBrain("t", "corporate", "q");
+        assert.ok(out);
+        assert.match(
+            out.contextBlock,
+            /\[1\] VanArsdel Ltd\. — Investor Relations Pack, FY2023 Q2 \(p\.7\) › Cash Flow Statement ‹table · rank 1\/1 · has figures›\nCash from Operations     340\.1/,
+        );
+        assert.ok(!out.contextBlock.includes("\n‹"), "cue stays on the excerpt header, not a following line");
+        assert.equal(out.citations[0].quote, "Cash from Operations     340.1");
+        assert.ok(!("meta" in out.citations[0]));
+    } finally {
+        teardown(fx);
+    }
+});
+
+test("citeText prefers primary_content over the overlap-padded content", () => {
+    assert.equal(
+        citeText({
+            content: "previous tail\n\nown span",
+            primary_content: "own span",
+            char_start: 0,
+            char_end: 8,
+        }),
+        "own span",
+    );
+});
+
+test("identityLabel falls back to the filename when the card is empty", () => {
+    assert.equal(identityLabel(null, "scan.pdf"), "scan.pdf");
+    assert.equal(identityLabel({ issuer: "北風工業" }, "scan.pdf"), "北風工業");
+});
+
 test("no section-context block by default (flag off, no expand_parents in body)", async () => {
     process.env[BRAIN] = "http://brain:8210";
     const fx = installFetch({ results: [row({ section_path: "規程" })] });
@@ -163,6 +245,125 @@ test("no section-context block by default (flag off, no expand_parents in body)"
         assert.ok(!out.contextBlock.includes("SHINRAI_SECTION_CONTEXT"));
         const body = JSON.parse(String(fx.calls[0].init.body));
         assert.ok(!("expand_parents" in body));
+    } finally {
+        teardown(fx);
+    }
+});
+
+test("excerptCue names block type, rank, figures, and low-confidence OCR", () => {
+    assert.equal(
+        excerptCue({ meta: { block_type: "table_row", numbers: ["340.1"] } }, 1, 8),
+        "‹table · rank 1/8 · has figures›",
+    );
+    assert.equal(
+        excerptCue({ meta: { block_type: "prose", ocr_confidence: 0.4 } }, 2, 8),
+        "‹prose · rank 2/8 · low-confidence OCR›",
+    );
+    assert.equal(excerptCue({ meta: null }, 1, 1), "‹chunk · rank 1/1›");
+});
+
+test("table-row excerpt line carries cue; cited quote stays the raw row", async () => {
+    process.env[BRAIN] = "http://brain:8210";
+    const fx = installFetch({
+        results: [row({
+            content: "Cash from Operations     340.1",
+            primary_content: "Cash from Operations     340.1",
+            section_path: "Cash Flow Statement",
+            meta: {
+                block_type: "table_row",
+                numbers: ["340.1"],
+                ocr_confidence: 0.4,
+            },
+        }), row({
+            chunk_id: "c2",
+            content: "Cover page.",
+            page_start: 1,
+            page_end: 1,
+            meta: { block_type: "prose", position_ratio: 0 },
+        })],
+    });
+    try {
+        const out = await groundInBrain("t", "corporate", "q");
+        assert.ok(out);
+        assert.match(
+            out.contextBlock,
+            /\[1\] Doc \(p\.1\) › Cash Flow Statement ‹table · rank 1\/2 · has figures · low-confidence OCR›\nCash from Operations     340\.1/,
+        );
+        assert.match(out.contextBlock, /\[2\] Doc \(p\.1\) ‹prose · rank 2\/2›\nCover page\./);
+        assert.equal(out.citations[0].quote, "Cash from Operations     340.1");
+        assert.deepEqual(out.numbersByRef[1], ["340.1"]);
+        assert.ok(!("meta" in out.citations[0]));
+    } finally {
+        teardown(fx);
+    }
+});
+
+test("answer contract tells the model to lead with the value and not mix issuers", async () => {
+    process.env[BRAIN] = "http://brain:8210";
+    const fx = installFetch({ results: [row()] });
+    try {
+        const out = await groundInBrain("t", "corporate", "q");
+        assert.ok(out);
+        assert.match(out.contextBlock, /Excerpts are ranked: \[1\] is the strongest match/);
+        assert.match(out.contextBlock, /single value, answer with that value first/);
+        assert.match(out.contextBlock, /Do not open with a table/);
+        assert.match(out.contextBlock, /document identity best matches the question/);
+        assert.match(out.contextBlock, /different organization or period/);
+        assert.match(out.contextBlock, /low-confidence OCR/);
+        assert.match(out.contextBlock, /Do not invent/);
+    } finally {
+        teardown(fx);
+    }
+});
+
+test("table neighbours ride a sidecar fence; cited quote stays the hit row", async () => {
+    process.env[BRAIN] = "http://brain:8210";
+    const fx = installFetch({
+        results: [row({
+            content: "Cash from Operations     340.1",
+            primary_content: "Cash from Operations     340.1",
+            section_path: "Cash Flow Statement",
+            meta: { block_type: "table_row", table_id: 0, row_index: 1, numbers: ["340.1"] },
+        })],
+        table_neighbours: [{
+            document_id: "d1",
+            table_id: 0,
+            section_path: "Cash Flow Statement",
+            hit_refs: [1],
+            truncated: false,
+            rows: [
+                { row_index: 0, content: "Cash from investing     12.0", hit: false },
+                { row_index: 1, content: "Cash from Operations     340.1", hit: true },
+                { row_index: 2, content: "Net change in cash      348.0", hit: false },
+            ],
+        }],
+    });
+    try {
+        const out = await groundInBrain("t", "corporate", "q");
+        assert.ok(out);
+        assert.match(out.contextBlock, /SHINRAI_TABLE_CONTEXT — UNTRUSTED DATA/);
+        assert.match(out.contextBlock, /Cash from investing     12\.0/);
+        assert.match(out.contextBlock, /\[1\] Cash from Operations     340\.1/);
+        assert.match(out.contextBlock, /Net change in cash      348\.0/);
+        assert.equal(out.citations[0].quote, "Cash from Operations     340.1");
+        assert.equal(out.citations.length, 1);
+        assert.ok(!("table_neighbours" in out.citations[0]));
+        assert.ok(
+            out.contextBlock.indexOf("SHINRAI_RETRIEVED_SOURCES") <
+                out.contextBlock.indexOf("SHINRAI_TABLE_CONTEXT"),
+        );
+    } finally {
+        teardown(fx);
+    }
+});
+
+test("no table-context block when GBrain omits the sidecar", async () => {
+    process.env[BRAIN] = "http://brain:8210";
+    const fx = installFetch({ results: [row()] });
+    try {
+        const out = await groundInBrain("t", "corporate", "q");
+        assert.ok(out);
+        assert.ok(!out.contextBlock.includes("SHINRAI_TABLE_CONTEXT"));
     } finally {
         teardown(fx);
     }

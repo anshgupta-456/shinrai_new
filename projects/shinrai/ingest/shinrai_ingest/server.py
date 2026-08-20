@@ -20,7 +20,10 @@ from fastapi.responses import JSONResponse
 
 from shinrai_ingest.adapters.odl_tables import OdlTableParser, append_table_sections
 from shinrai_ingest.adapters.unlimited_ocr import markdown_to_page_segments
+from shinrai_ingest.chunk_meta import annotate_chunks
+from shinrai_ingest.chunk_size import choose_chunk_size, overlap_for
 from shinrai_ingest.chunker import chunk_parsed, chunk_sections
+from shinrai_ingest.document_ir import build_document_ir
 from shinrai_ingest.guards import (
     GuardRejection,
     check_forbidden_extension,
@@ -28,10 +31,14 @@ from shinrai_ingest.guards import (
     check_zip_bomb,
     require_ns,
 )
+from shinrai_ingest.headings import detect_headings
+from shinrai_ingest.identity import extract_identity
+from shinrai_ingest.quality import build_quality_report, stamp_ocr_confidence
 from shinrai_ingest.interfaces import LayoutParser, NoLayout, TextParser
 from shinrai_ingest.parser_router import ParserRouter
-from shinrai_ingest.sections import assign_sections
-from shinrai_ingest.types import ParsedDocument
+from shinrai_ingest.sections import assign_sections, build_sections
+from shinrai_ingest.table_rows import expand_table_row_chunks
+from shinrai_ingest.types import ParsedDocument, Section
 
 logger = logging.getLogger("shinrai-ingest")
 
@@ -46,16 +53,52 @@ def _int_env(name: str, default: int, lo: int, hi: int) -> int:
     return max(lo, min(hi, v))
 
 
-# Chunk sizing is env-tunable for retrieval granularity. The 1000-char prose
-# default is coarse for DENSE TABULAR corpora (e.g. quarterly financial reports):
-# smaller chunks isolate a single fact/row, lifting recall + citation precision
-# and raising chunks/doc from ~8 toward the 20-40 the eval targets. Defaults are
-# UNCHANGED (no silent behavior shift) — a deployment sets these and re-ingests
-# to tune. OVERLAP is capped at half the chunk so a tail can never swallow the
-# whole previous chunk. (Content-level overlap is already carried in chunk
-# ``content``; ``char_start/char_end`` still track the clean primary span.)
+# Prose default stays 1000. Stage 5.3 routes tabular docs to 450 and
+# transcripts to 1500 unless SHINRAI_INGEST_CHUNK_MAX_CHARS is set (wins
+# globally) or SHINRAI_INGEST_CHUNK_ROUTER=0. OVERLAP is capped at half the
+# chosen chunk so a tail can never swallow the previous chunk.
 MAX_CHARS = _int_env("SHINRAI_INGEST_CHUNK_MAX_CHARS", 1000, 120, 4000)
 OVERLAP = _int_env("SHINRAI_INGEST_CHUNK_OVERLAP", 200, 0, MAX_CHARS // 2)
+# Heuristic headings for PDF/OCR/txt (audit B2b). Default ON: a miss is today's
+# empty-sections behavior; set SHINRAI_INGEST_HEURISTIC_HEADINGS=0 to disable.
+HEURISTIC_HEADINGS = os.environ.get("SHINRAI_INGEST_HEURISTIC_HEADINGS", "1") != "0"
+
+
+def _chunk_params(
+    text: str, filename: str = "", source_kind: str = ""
+) -> tuple[int, int, str, float]:
+    """Per-doc max_chars + overlap. Explicit env override still wins."""
+    max_chars, profile, ratio = choose_chunk_size(text, filename, source_kind)
+    return max_chars, overlap_for(max_chars, OVERLAP), profile, ratio
+
+
+def _sections_for(parsed: ParsedDocument) -> list[Section]:
+    """Native parser sections win; otherwise a conservative line sniff."""
+    if parsed.sections:
+        return list(parsed.sections)
+    if not HEURISTIC_HEADINGS:
+        return []
+    markers = detect_headings(parsed.text, parsed.segments)
+    if not markers:
+        return []
+    return build_sections(markers, len(parsed.text), parsed.segments)
+
+
+def _chunk_dict(c) -> dict:
+    row = {
+        "index": c.index,
+        "content": c.content,
+        "primary_content": c.primary_content,
+        "char_start": c.char_start,
+        "char_end": c.char_end,
+        "page_start": c.page_start,
+        "page_end": c.page_end,
+        "section_id": c.section_id,
+        "section_path": c.section_path,
+    }
+    if c.meta:
+        row["meta"] = c.meta
+    return row
 
 
 def _layout_parser_from_env() -> LayoutParser:
@@ -136,51 +179,93 @@ def build_app(
         # present (never across a heading, never split a table), else delegate
         # to chunk_parsed VERBATIM. Section char-ranges are in parsed.text
         # space; append_table_sections only APPENDS, so the (section-less)
-        # PDF/OCR lane is byte-for-byte unchanged.
+        # PDF/OCR lane is byte-for-byte unchanged when the sniff finds nothing.
+        # Stage 5.3: per-kind max_chars (tabular 450 / prose 1000 / transcript
+        # 1500). Tables still keep_whole — never split mid-row.
+        sections = _sections_for(parsed)
+        max_chars, overlap, profile, ratio = _chunk_params(
+            text, filename, parsed.source_kind
+        )
+        extra_bounds = None
+        if profile == "tabular":
+            extra_bounds = [
+                s.char_start
+                for s in parsed.segments
+                if s.kind == "page" and s.char_start > 0
+            ]
         chunks = chunk_sections(
-            ParsedDocument(text=text, segments=parsed.segments, sections=parsed.sections),
-            max_chars=MAX_CHARS,
-            overlap=OVERLAP,
+            ParsedDocument(text=text, segments=parsed.segments, sections=sections),
+            max_chars=max_chars,
+            overlap=overlap,
+            extra_bounds=extra_bounds,
         )
         # Tag chunks with their deterministic heading section (Stage 2). Now
         # EXACT: no chunk crosses a heading, so the by-start tag is unambiguous.
         # No-op when the format has no headings (section_id stays None).
-        assign_sections(chunks, parsed.sections)
+        assign_sections(chunks, sections)
+        chunks = expand_table_row_chunks(chunks)
+        identity = extract_identity(parsed.text, filename, parsed.segments)
+        chunks = annotate_chunks(
+            chunks,
+            identity,
+            source_kind=parsed.source_kind,
+            ocr_used=parsed.ocr_used,
+            page_segments=parsed.segments,
+            text=parsed.text,
+        )
+        quality = build_quality_report(
+            ocr_used=parsed.ocr_used,
+            page_count=parsed.page_count,
+            parser_meta=parsed.parser_meta,
+            chunks=chunks,
+            tables=tables,
+            page_segments=parsed.segments,
+            text=text,
+        )
+        stamp_ocr_confidence(chunks, quality, parser_meta=parsed.parser_meta)
+        document_ir = build_document_ir(
+            ParsedDocument(
+                text=text,
+                segments=parsed.segments,
+                sections=sections,
+                tables=tables,
+                page_count=parsed.page_count,
+                source_kind=parsed.source_kind,
+                ocr_used=parsed.ocr_used,
+            ),
+            identity=identity,
+            profile=profile,
+            tables=tables,
+        )
 
         logger.info(
             "ingest ok tenant=%s product=%s kind=%s pages=%s chunks=%d tables=%d regions=%d sections=%d",
             tenant_id, product, parsed.source_kind, parsed.page_count,
-            len(chunks), len(tables), len(parsed.layout_regions), len(parsed.sections),
+            len(chunks), len(tables), len(parsed.layout_regions), len(sections),
         )
         # FROZEN: source_kind + chunks[].{index,content}. Everything else is
         # additive — new data means NEW keys, never reshaped ones (Mutant F).
         # section_id/section_path (per chunk) + sections[] are Stage-2 additions.
+        # identity is Stage-4: document card, never injected into chunk content.
         return {
             "source_kind": parsed.source_kind,
             "page_count": parsed.page_count,
             "ocr_used": parsed.ocr_used,
-            "chunks": [
-                {
-                    "index": c.index,
-                    "content": c.content,
-                    "primary_content": c.primary_content,
-                    "char_start": c.char_start,
-                    "char_end": c.char_end,
-                    "page_start": c.page_start,
-                    "page_end": c.page_end,
-                    "section_id": c.section_id,
-                    "section_path": c.section_path,
-                }
-                for c in chunks
-            ],
+            "chunks": [_chunk_dict(c) for c in chunks],
             "tables": [t.to_dict() for t in tables],
             "regions": [r.to_dict() for r in parsed.layout_regions],
             "assets": [a.to_dict() for a in parsed.assets],
-            "sections": [s.to_dict() for s in parsed.sections],
-            "parser_meta": parsed.parser_meta,
+            "sections": [s.to_dict() for s in sections],
+            "parser_meta": {
+                **(parsed.parser_meta or {}),
+                "table_char_ratio": round(ratio, 4),
+                "chunk_profile": profile,
+                "chunk_max_chars": max_chars,
+            },
+            "identity": identity,
+            "quality": quality,
+            "document_ir": document_ir,
         }
-
-    @app.post("/render")
     async def render(request: Request):
         """One page → PNG for the FE bbox TRUST overlay (multipart file+page).
 
@@ -279,24 +364,49 @@ def build_app(
         if not isinstance(md, str) or not md.strip():
             return {"chunks": []}
         text, segs = markdown_to_page_segments(md)
-        chunks = chunk_parsed(
-            ParsedDocument(text=text, segments=segs),
-            max_chars=MAX_CHARS,
-            overlap=OVERLAP,
+        parsed_md = ParsedDocument(text=text, segments=segs)
+        sections = _sections_for(parsed_md)
+        filename = payload.get("filename") if isinstance(payload, dict) else ""
+        fname = filename if isinstance(filename, str) else "upload.md"
+        max_chars, overlap, _profile, _ratio = _chunk_params(text, fname, "text")
+        if sections:
+            chunks = chunk_sections(
+                ParsedDocument(text=text, segments=segs, sections=sections),
+                max_chars=max_chars,
+                overlap=overlap,
+            )
+            assign_sections(chunks, sections)
+        else:
+            chunks = chunk_parsed(
+                parsed_md,
+                max_chars=max_chars,
+                overlap=overlap,
+            )
+        chunks = expand_table_row_chunks(chunks)
+        identity = extract_identity(
+            text,
+            fname,
+            segs,
         )
+        chunks = annotate_chunks(
+            chunks,
+            identity,
+            source_kind="text",
+            page_segments=segs,
+            text=text,
+        )
+        quality = build_quality_report(
+            ocr_used=False,
+            page_count=len(segs) or None,
+            chunks=chunks,
+            page_segments=segs,
+            text=text,
+        )
+        stamp_ocr_confidence(chunks, quality)
         return {
-            "chunks": [
-                {
-                    "index": c.index,
-                    "content": c.content,
-                    "primary_content": c.primary_content,
-                    "char_start": c.char_start,
-                    "char_end": c.char_end,
-                    "page_start": c.page_start,
-                    "page_end": c.page_end,
-                }
-                for c in chunks
-            ]
+            "identity": identity,
+            "quality": quality,
+            "chunks": [_chunk_dict(c) for c in chunks],
         }
 
     return app

@@ -17,6 +17,10 @@ import { extOf, putBlob } from "../lib/blobStore.ts";
 import { MEETING_AUDIO_EXT_SET } from "../lib/audioFormats.ts";
 import { warmPlaybackCache } from "../lib/audioPlayback.ts";
 import { brainBaseUrl, index, type IndexArgs } from "../lib/gbrainClient.ts";
+import { toBrainIndexChunk } from "../lib/brainIndexChunk.ts";
+import { withContextualIndexArgs } from "../lib/contextualPrefix.ts";
+import { identityExcerptFromChunks, withIdentityIndexArgs } from "../lib/identityLlm.ts";
+import { TRANSCRIPT_CHUNK_MAX_CHARS } from "../lib/transcriptChunks.ts";
 import { qwen9bDocChunks } from "../lib/qwen9bDoc.ts";
 import { pixelragDocChunks } from "../lib/pixelragDoc.ts";
 import type { Product } from "../lib/product.ts";
@@ -58,6 +62,23 @@ const DOCUMENT_INGEST_CONCURRENCY = Math.max(
     1,
     Math.min(Number(process.env.SHINRAI_DOCUMENT_INGEST_CONCURRENCY) || 1, 4),
 );
+
+function mapBrainIndexChunks(
+    chunks: unknown[],
+    bboxFor?: (content: string, page: number) => number[] | null,
+): NonNullable<ReturnType<typeof toBrainIndexChunk>>[] {
+    const out: NonNullable<ReturnType<typeof toBrainIndexChunk>>[] = [];
+    for (const [i, chunk] of chunks.slice(0, MAX_INDEX_CHUNKS).entries()) {
+        const o = (chunk ?? {}) as Record<string, unknown>;
+        const content =
+            typeof o.text === "string" ? o.text : typeof o.content === "string" ? o.content : "";
+        const page = typeof o.page_start === "number" ? o.page_start : 1;
+        const bbox = bboxFor ? (content ? bboxFor(content, page) : null) : null;
+        const row = toBrainIndexChunk(o, i, bbox);
+        if (row) out.push(row);
+    }
+    return out;
+}
 
 // ONE ingest entry across modalities (the OmniParse pattern, natively):
 // audio routes to the on-prem ASR sidecar instead of the doc sidecar.
@@ -202,12 +223,42 @@ function brainIndexSourceKind(parsed: {
     return kind || undefined;
 }
 
+function sidecarIdentity(parsed: { identity?: unknown }): unknown | undefined {
+    const v = parsed.identity;
+    if (v && typeof v === "object" && !Array.isArray(v)) return v;
+    return undefined;
+}
+
+function sidecarQuality(parsed: { quality?: unknown }): unknown | undefined {
+    const v = parsed.quality;
+    if (v && typeof v === "object" && !Array.isArray(v)) return v;
+    return undefined;
+}
+
 function withBrainSourceKind(
     args: IndexArgs,
     parsed: { source_kind?: unknown; ocr_used?: unknown },
 ): IndexArgs {
     const source_kind = brainIndexSourceKind(parsed);
     return source_kind ? { ...args, source_kind } : args;
+}
+
+function withBrainIndexFields(
+    args: IndexArgs,
+    parsed: { source_kind?: unknown; ocr_used?: unknown; identity?: unknown; quality?: unknown },
+): IndexArgs {
+    const identity = sidecarIdentity(parsed);
+    const quality = sidecarQuality(parsed);
+    let next = args;
+    if (identity !== undefined) next = { ...next, identity };
+    if (quality !== undefined) next = { ...next, quality };
+    return withBrainSourceKind(next, parsed);
+}
+
+async function prepareIndexArgs(args: IndexArgs, filename: string): Promise<IndexArgs> {
+    const excerpt = identityExcerptFromChunks(args.chunks ?? []);
+    const withId = await withIdentityIndexArgs(args, excerpt, filename);
+    return withContextualIndexArgs(withId);
 }
 
 async function audioIngestJob(opts: {
@@ -272,7 +323,7 @@ async function audioIngestJob(opts: {
             let buf = "";
             for (const seg of out.segments) {
                 const line = `[${seg.speaker} ${Math.floor(seg.start / 60)}:${String(Math.floor(seg.start % 60)).padStart(2, "0")}] ${seg.text}`;
-                if (buf.length + line.length > 900 && buf) {
+                if (buf.length + line.length > TRANSCRIPT_CHUNK_MAX_CHARS && buf) {
                     chunks.push({ index: chunks.length, content: buf });
                     buf = "";
                 }
@@ -285,11 +336,11 @@ async function audioIngestJob(opts: {
             await index(
                 tenant,
                 product as Product,
-                {
+                await prepareIndexArgs({
                     document_id: fileId,
                     title: filename,
                     chunks: chunks.slice(0, MAX_INDEX_CHUNKS),
-                },
+                }, filename),
                 { warnTag: "ingest-audio", keptNoun: "transcript kept", timeoutMs: BRAIN_TIMEOUT_MS },
             );
         }
@@ -345,6 +396,8 @@ async function documentIngestJob(opts: {
             page_count?: unknown;
             ocr_used?: unknown;
             source_kind?: unknown;
+            identity?: unknown;
+            quality?: unknown;
         };
         const chunks = Array.isArray(parsed.chunks) ? parsed.chunks : [];
 
@@ -393,37 +446,22 @@ async function documentIngestJob(opts: {
         };
 
         let chunksIndexed = 0;
+        let identityForMeta = sidecarIdentity(parsed);
         if (brainBaseUrl(product) !== null && chunks.length > 0) {
-            const idxChunks = chunks
-                .slice(0, MAX_INDEX_CHUNKS)
-                .map((chunk, i) => {
-                    const o = (chunk ?? {}) as Record<string, unknown>;
-                    const content =
-                        typeof o.text === "string"
-                            ? o.text
-                            : typeof o.content === "string"
-                              ? o.content
-                              : "";
-                    const page = typeof o.page_start === "number" ? o.page_start : 1;
-                    return {
-                        index: i,
-                        content,
-                        char_start: typeof o.char_start === "number" ? o.char_start : 0,
-                        char_end: typeof o.char_end === "number" ? o.char_end : 0,
-                        page_start: page,
-                        page_end: typeof o.page_end === "number" ? o.page_end : page,
-                        bbox: content ? bboxFor(content, page) : null,
-                    };
-                })
-                .filter((chunk) => chunk.content.trim().length > 0);
+            const idxChunks = mapBrainIndexChunks(chunks, bboxFor);
             if (idxChunks.length > 0) {
-                const indexed = await index(
-                    tenant,
-                    product,
-                    withBrainSourceKind(
+                const indexArgs = await prepareIndexArgs(
+                    withBrainIndexFields(
                         { document_id: fileId, title: filename, chunks: idxChunks },
                         parsed,
                     ),
+                    filename,
+                );
+                identityForMeta = indexArgs.identity ?? identityForMeta;
+                const indexed = await index(
+                    tenant,
+                    product,
+                    indexArgs,
                     { warnTag: "ingest-proxy", warnOnNon200: true, timeoutMs: BRAIN_TIMEOUT_MS },
                 );
                 if (indexed) chunksIndexed = indexed.chunks_indexed;
@@ -436,6 +474,8 @@ async function documentIngestJob(opts: {
             ...(typeof parsed.page_count === "number" ? { page_count: parsed.page_count } : {}),
             ...(typeof parsed.ocr_used === "boolean" ? { ocr_used: parsed.ocr_used } : {}),
             ...(typeof parsed.source_kind === "string" ? { source_kind: parsed.source_kind } : {}),
+            ...(identityForMeta ? { identity: identityForMeta } : {}),
+            ...(sidecarQuality(parsed) ? { quality: sidecarQuality(parsed) } : {}),
         });
         enqueueUnlimitedOcrEnrichment(opts);
     } catch (err) {
@@ -454,24 +494,7 @@ async function enrichDocumentWithUnlimitedOcr(opts: QueuedDocumentJob): Promise<
     if (brainBaseUrl(product) === null) return;
     const chunks = await hybridDocChunks(bytes, filename);
     if (!chunks?.length) return;
-    const idxChunks = chunks
-        .slice(0, MAX_INDEX_CHUNKS)
-        .map((chunk, i) => {
-            const o = (chunk ?? {}) as Record<string, unknown>;
-            const content =
-                typeof o.text === "string" ? o.text : typeof o.content === "string" ? o.content : "";
-            const page = typeof o.page_start === "number" ? o.page_start : 1;
-            return {
-                index: i,
-                content,
-                char_start: typeof o.char_start === "number" ? o.char_start : 0,
-                char_end: typeof o.char_end === "number" ? o.char_end : 0,
-                page_start: page,
-                page_end: typeof o.page_end === "number" ? o.page_end : page,
-                bbox: null,
-            };
-        })
-        .filter((chunk) => chunk.content.trim().length > 0);
+    const idxChunks = mapBrainIndexChunks(chunks);
     if (!idxChunks.length) return;
     let prior: Record<string, unknown> = {};
     try {
@@ -480,13 +503,17 @@ async function enrichDocumentWithUnlimitedOcr(opts: QueuedDocumentJob): Promise<
     } catch {
         prior = {};
     }
+    const indexArgs = await prepareIndexArgs(
+        withBrainIndexFields(
+            { document_id: fileId, title: filename, chunks: idxChunks },
+            { source_kind: prior.source_kind, ocr_used: prior.ocr_used, identity: prior.identity, quality: prior.quality },
+        ),
+        filename,
+    );
     const indexed = await index(
         tenant,
         product,
-        withBrainSourceKind(
-            { document_id: fileId, title: filename, chunks: idxChunks },
-            { source_kind: prior.source_kind, ocr_used: prior.ocr_used },
-        ),
+        indexArgs,
         { warnTag: "ingest-unlimited-ocr", warnOnNon200: true, timeoutMs: BRAIN_TIMEOUT_MS },
     );
     if (!indexed) return;
@@ -677,6 +704,8 @@ export function ingestRouter(): Router {
                 page_count?: unknown;
                 ocr_used?: unknown;
                 source_kind?: unknown;
+                identity?: unknown;
+            quality?: unknown;
             };
             try {
                 const r = await fetch(`${sidecarUrl()}/ingest`, {
@@ -771,40 +800,22 @@ export function ingestRouter(): Router {
 
                 // 2. Node-owned brain indexing (honest-skip when grounding is off)
                 // pre-flight gate (index() also no-ops when grounding is off).
+                let identityForMeta = sidecarIdentity(parsed);
                 if (brainBaseUrl(product) !== null && chunks.length > 0) {
-                    const idxChunks = chunks
-                        .slice(0, MAX_INDEX_CHUNKS)
-                        .map((c, i) => {
-                            const o = (c ?? {}) as Record<string, unknown>;
-                            const content =
-                                typeof o.text === "string"
-                                    ? o.text
-                                    : typeof o.content === "string"
-                                      ? o.content
-                                      : "";
-                            // Anchors for the TRUST overlay: the page SPAN rides
-                            // through as-is; the bbox is the deterministic region
-                            // match above (extractor coordinates — coords.py law).
-                            const page = typeof o.page_start === "number" ? o.page_start : 1;
-                            return {
-                                index: i,
-                                content,
-                                char_start: typeof o.char_start === "number" ? o.char_start : 0,
-                                char_end: typeof o.char_end === "number" ? o.char_end : 0,
-                                page_start: page,
-                                page_end: typeof o.page_end === "number" ? o.page_end : page,
-                                bbox: content ? bboxFor(content, page) : null,
-                            };
-                        })
-                        .filter((c) => c.content.trim().length > 0);
+                    const idxChunks = mapBrainIndexChunks(chunks, bboxFor);
                     if (idxChunks.length > 0) {
-                        const r = await index(
-                            tenant,
-                            product,
-                            withBrainSourceKind(
+                        const indexArgs = await prepareIndexArgs(
+                            withBrainIndexFields(
                                 { document_id: fileId, title: filename, chunks: idxChunks },
                                 parsed,
                             ),
+                            filename,
+                        );
+                        identityForMeta = indexArgs.identity ?? identityForMeta;
+                        const r = await index(
+                            tenant,
+                            product,
+                            indexArgs,
                             { warnTag: "ingest-proxy", warnOnNon200: true, timeoutMs: BRAIN_TIMEOUT_MS },
                         );
                         if (r) chunksIndexed = r.chunks_indexed;
@@ -835,6 +846,8 @@ export function ingestRouter(): Router {
                         ...(typeof parsed.page_count === "number" ? { page_count: parsed.page_count } : {}),
                         ...(typeof parsed.ocr_used === "boolean" ? { ocr_used: parsed.ocr_used } : {}),
                         ...(typeof parsed.source_kind === "string" ? { source_kind: parsed.source_kind } : {}),
+                        ...(identityForMeta ? { identity: identityForMeta } : {}),
+                        ...(sidecarQuality(parsed) ? { quality: sidecarQuality(parsed) } : {}),
                     }),
                 });
                 res.status(201).json({ file, chunks_indexed: chunksIndexed });

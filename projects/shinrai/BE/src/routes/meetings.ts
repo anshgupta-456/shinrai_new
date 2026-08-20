@@ -21,6 +21,8 @@ import { putBlob } from "../lib/blobStore.ts";
 import { MEETING_AUDIO_EXT_SET, resolveMeetingAudioExt, extOfFilename } from "../lib/audioFormats.ts";
 import { warmPlaybackCache } from "../lib/audioPlayback.ts";
 import { brainBaseUrl, index } from "../lib/gbrainClient.ts";
+import { withContextualIndexArgs } from "../lib/contextualPrefix.ts";
+import { TRANSCRIPT_CHUNK_MAX_CHARS } from "../lib/transcriptChunks.ts";
 import { generateMeetingMinutes, type TranscriptSegment } from "../lib/meetingMinutes.ts";
 import {
     buildTranscriptIR,
@@ -205,7 +207,7 @@ async function transcribeJob(opts: {
 
         // Node-owned brain indexing (honest-skip; index() owns the base-off no-op)
         if (brainBaseUrl(product) !== null && out.text.trim()) {
-            // group segments into ~900-char chunks with timestamps/speakers preserved
+            // group segments into ~1500-char chunks (Stage 5.3; speech is low-density)
             const chunks: Record<string, unknown>[] = [];
             let buf = "";
             let charPos = 0;
@@ -214,7 +216,7 @@ async function transcribeJob(opts: {
             let chunkSpeaker = "";
             for (const seg of segments) {
                 const line = `[${seg.speaker} ${Math.floor(seg.start / 60)}:${String(Math.floor(seg.start % 60)).padStart(2, "0")}] ${seg.text}`;
-                if (buf.length + line.length > 900 && buf) {
+                if (buf.length + line.length > TRANSCRIPT_CHUNK_MAX_CHARS && buf) {
                     chunks.push({
                         index: chunks.length,
                         content: buf,
@@ -253,12 +255,12 @@ async function transcribeJob(opts: {
             await index(
                 tenant,
                 product,
-                {
+                await withContextualIndexArgs({
                     document_id: transcriptId,
                     title: `Meeting transcript ${meetingId}`,
                     source_kind: "meeting_transcript",
                     chunks: chunks.slice(0, 400),
-                },
+                }),
                 { warnTag: "meetings", keptNoun: "transcript kept", timeoutMs: BRAIN_TIMEOUT_MS },
             );
         }

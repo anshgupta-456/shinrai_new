@@ -46,6 +46,7 @@ import { parse as parseYaml } from "yaml";
 import type { Product } from "./product.ts";
 import { checkGradingConsistency } from "./consistency.ts";
 import type { BrainGrounding } from "./brainClient.ts";
+import { GROUNDED_TASK_DIRECTIVE } from "./turnGates.ts";
 import type { SseEmitter } from "../events/emitter.ts";
 import type { ApprovalActionKind } from "../../../moat/hmac/agentApprovals.types.ts";
 import {
@@ -562,6 +563,9 @@ export function runChatTurn(opts: {
                     grounding?.contextBlock,
                     extraInstructions,
                     pageImages?.length ? OCR_PAGE_VISION_INSTRUCTION : "",
+                    // W1.5c: last tokens re-point at the numbered excerpts so
+                    // recency is the task, not locale/viz affordances.
+                    grounding?.contextBlock ? GROUNDED_TASK_DIRECTIVE : "",
                 ]
                     .filter(Boolean)
                     .join("\n"),
@@ -856,7 +860,9 @@ ${note}` : ""),
                         const output = typeof ev.output === "string" ? ev.output : "";
                         const content = output.length > 0 ? output : streamedText;
                         if (grounding && grounding.citations.length > 0) {
-                            for (const v of verifyCitations(content, grounding.citations)) {
+                            for (const v of verifyCitations(content, grounding.citations, {
+                                numbersByRef: grounding.numbersByRef,
+                            })) {
                                 emitter.emit(v);
                             }
                         }

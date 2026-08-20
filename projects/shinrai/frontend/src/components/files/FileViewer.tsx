@@ -18,6 +18,7 @@ import { Markdown } from "@/components/trace/Markdown";
 import { SkeletonFilePage } from "@/components/ui/Skeleton";
 import { useApp } from "@/lib/app-context";
 import { productPath } from "@/lib/product-routes";
+import { parseFileQuality, qualityChip } from "@/lib/fileQuality";
 import {
     getFileContent,
     getFilePage,
@@ -135,6 +136,7 @@ export function FileViewer({ row, onClose }: { row: FileRow; onClose: () => void
     const chunksIndexed =
         typeof meta.chunks_indexed === "number" ? meta.chunks_indexed : 0;
     const pageCount = typeof meta.page_count === "number" ? meta.page_count : null;
+    const quality = qualityChip(parseFileQuality(meta), locale === "ja");
     const extractable =
         !renderable && !textual && !recordMd && (chunksIndexed > 0 || hasBlob);
     const previewable = (textual || extractable) && !recordMd;
@@ -255,6 +257,15 @@ export function FileViewer({ row, onClose }: { row: FileRow; onClose: () => void
                     <h2 className="files-viewer-title">{displayName(row)}</h2>
                     {chunksIndexed > 0 && (
                         <p className="files-viewer-indexed">{copy.indexedNote(chunksIndexed)}</p>
+                    )}
+                    {quality && (
+                        <p
+                            className="files-viewer-indexed"
+                            data-quality={quality.kind}
+                            title={quality.label}
+                        >
+                            {quality.label}
+                        </p>
                     )}
                 </div>
                 <div className="files-viewer-controls">

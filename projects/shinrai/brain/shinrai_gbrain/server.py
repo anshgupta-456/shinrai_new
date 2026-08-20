@@ -11,6 +11,7 @@ failures degrade HONESTLY (flags in the response, never silently).
 """
 from __future__ import annotations
 
+import json
 import logging
 import os
 
@@ -42,6 +43,7 @@ from shinrai_gbrain.nsstore import (
     SectionRow,
     graph_enabled,
 )
+from shinrai_gbrain.query_meta import apply_meta_scores, doc_first_enabled, doc_first_n, select_top_documents
 from shinrai_gbrain.tokenize_ja import fts_match_query, wakati_text
 
 logger = logging.getLogger("shinrai-gbrain")
@@ -75,6 +77,12 @@ CANDIDATE_POOL = _pool_env("SHINRAI_GBRAIN_CANDIDATE_POOL", 40, 5, 500)  # per l
 # prefill); until that lands, keep the batch inside the curve. Default 50 is
 # preserved for non-Spark backends — Spark deployments set the env.
 RERANK_POOL = _pool_env("SHINRAI_GBRAIN_RERANK_POOL", 50, 5, 200)
+# At most this many chunks from one document in a /search result (audit B4 /
+# Stage 6.3). 0 disables the cap. Default 3 so near-identical quarterly reports
+# cannot consume every top_k slot.
+PER_DOC_CAP = _pool_env("SHINRAI_GBRAIN_PER_DOC_CAP", 3, 0, 50)
+_NEAR_DUP_JACCARD = 0.85
+_OVERLAP_PREFIX_MIN = 40
 MAX_DOCUMENT_TEXT_CHARS = 200000  # /document/text cap (extracted-text preview path)
 
 # Document-identity header (retrieval signal, NEVER displayed). Chunks from
@@ -90,20 +98,272 @@ MAX_DOCUMENT_TEXT_CHARS = 200000  # /document/text cap (extracted-text preview p
 # its next ingest; mixed header/no-header vectors stay comparable (same bge-m3).
 IDENTITY_HEADER_ENABLED = os.environ.get("SHINRAI_GBRAIN_IDENTITY_HEADER", "1") != "0"
 _IDENTITY_HEADER_MAX = 200  # chars — keep the header from diluting the chunk body
+_IDENTITY_JSON_MAX = 4000
+_IDENTITY_STR_KEYS = ("doc_type", "issuer", "title_text", "lang", "source")
+_IDENTITY_FIELD_MAX = 200
+_META_JSON_MAX = 4000
+_META_ROW_LABEL_MAX = 500
+_META_BLOCK_TYPES = frozenset(
+    {"table", "table_row", "prose", "list", "kv", "heading", "caption", "boilerplate"}
+)
+_META_SOURCE_LANES = frozenset(
+    {"deterministic", "pixelrag", "unlimited-ocr", "qwen9b", "asr", "ocr"}
+)
+_META_STR_LISTS = {
+    "numbers": (32, 32),
+    "dates": (16, 32),
+    "currencies": (8, 16),
+    "units": (16, 32),
+    "entities": (16, 80),
+}
 
 
-def _index_text(title: str, row: ChunkRow) -> str:
-    """The text actually embedded + BM25-indexed for one chunk: a compact
-    ``title ▸ section trail`` header + the chunk content. Retrieval signal ONLY —
-    ``row.content`` (stored, returned, cited) is never modified. Disabled, or with
-    no title/section available, returns the bare content (pre-change behavior)."""
+def _period_label(ident: dict) -> str | None:
+    period = ident.get("period")
+    if not isinstance(period, dict):
+        return None
+    bits: list[str] = []
+    fy = period.get("fy")
+    if isinstance(fy, int) and not isinstance(fy, bool) and 1900 <= fy <= 2100:
+        bits.append(f"FY{fy}")
+        if ident.get("lang") == "ja":
+            bits.append(f"{fy}年度")
+    q = period.get("quarter")
+    if isinstance(q, str) and q.strip():
+        bits.append(q.strip()[:8])
+    if bits:
+        return " ".join(bits)
+    date = period.get("date")
+    if isinstance(date, str) and date.strip():
+        return date.strip()[:32]
+    return None
+
+
+def _optional_identity(v: object) -> dict | None:
+    """Fail-soft document identity card. Malformed → None (filename title remains)."""
+    if not isinstance(v, dict):
+        return None
+    out: dict = {}
+    for key in _IDENTITY_STR_KEYS:
+        s = v.get(key)
+        if isinstance(s, str) and s.strip():
+            out[key] = s.strip()[:_IDENTITY_FIELD_MAX]
+    period = v.get("period")
+    if isinstance(period, dict):
+        p: dict = {}
+        fy = period.get("fy")
+        if isinstance(fy, int) and not isinstance(fy, bool) and 1900 <= fy <= 2100:
+            p["fy"] = fy
+        q = period.get("quarter")
+        if isinstance(q, str) and q.strip():
+            p["quarter"] = q.strip()[:8]
+        d = period.get("date")
+        if isinstance(d, str) and d.strip():
+            p["date"] = d.strip()[:32]
+        if p:
+            out["period"] = p
+    conf = v.get("confidence")
+    if isinstance(conf, (int, float)) and not isinstance(conf, bool):
+        out["confidence"] = max(0.0, min(1.0, float(conf)))
+    dumped = json.dumps(out, ensure_ascii=False) if out else ""
+    if not dumped or len(dumped) > _IDENTITY_JSON_MAX:
+        return None
+    return out or None
+
+
+_QUALITY_JSON_MAX = 8000
+_QUALITY_WARN_MAX = 16
+_QUALITY_PAGE_CAP = 64
+_QUALITY_WARN_LEN = 80
+
+
+def _optional_int_list(v: object, cap: int = _QUALITY_PAGE_CAP) -> list[int]:
+    if not isinstance(v, list):
+        return []
+    out: list[int] = []
+    for x in v[:cap]:
+        if isinstance(x, int) and not isinstance(x, bool) and x >= 0:
+            out.append(x)
+    return out
+
+
+def _optional_quality(v: object) -> dict | None:
+    """Fail-soft document quality card. Malformed → None (index still proceeds)."""
+    if not isinstance(v, dict):
+        return None
+    out: dict = {}
+    if "ocr_used" in v:
+        out["ocr_used"] = v["ocr_used"] is True
+    for key in ("tables_detected", "tables_with_structure"):
+        n = v.get(key)
+        if isinstance(n, int) and not isinstance(n, bool) and n >= 0:
+            out[key] = min(n, 10_000)
+    for key in ("mean_confidence", "reading_order_confidence"):
+        n = v.get(key)
+        if isinstance(n, (int, float)) and not isinstance(n, bool):
+            out[key] = max(0.0, min(1.0, float(n)))
+    pages = _optional_int_list(v.get("low_confidence_pages"))
+    if pages:
+        out["low_confidence_pages"] = pages
+    empty = _optional_int_list(v.get("empty_pages"))
+    if empty:
+        out["empty_pages"] = empty
+    warns = v.get("warnings")
+    if isinstance(warns, list):
+        cleaned = [
+            s.strip()[:_QUALITY_WARN_LEN]
+            for s in warns[:_QUALITY_WARN_MAX]
+            if isinstance(s, str) and s.strip()
+        ]
+        if cleaned:
+            out["warnings"] = cleaned
+    dumped = json.dumps(out, ensure_ascii=False) if out else ""
+    if not dumped or len(dumped) > _QUALITY_JSON_MAX:
+        return None
+    return out or None
+
+
+def _optional_meta(v: object) -> dict | None:
+    """Fail-soft chunk meta. Known keys only; malformed / oversized → None."""
+    if not isinstance(v, dict):
+        return None
+    out: dict = {}
+    bt = v.get("block_type")
+    if isinstance(bt, str) and bt in _META_BLOCK_TYPES:
+        out["block_type"] = bt
+    rl = v.get("row_label")
+    if isinstance(rl, str) and rl.strip():
+        out["row_label"] = rl.strip()[:_META_ROW_LABEL_MAX]
+    for key, (max_n, max_len) in _META_STR_LISTS.items():
+        cleaned = _str_list(v.get(key), max_n, max_len)
+        if cleaned:
+            out[key] = cleaned
+    tid = v.get("table_id")
+    if isinstance(tid, int) and not isinstance(tid, bool) and tid >= 0:
+        out["table_id"] = tid
+    ri = v.get("row_index")
+    if isinstance(ri, int) and not isinstance(ri, bool) and ri >= 0:
+        out["row_index"] = ri
+    hl = v.get("heading_local")
+    if isinstance(hl, str) and hl.strip():
+        out["heading_local"] = hl.strip()[:200]
+    lang = v.get("lang")
+    if lang in ("ja", "en"):
+        out["lang"] = lang
+    lane = v.get("source_lane")
+    if isinstance(lane, str) and lane in _META_SOURCE_LANES:
+        out["source_lane"] = lane
+    pr = v.get("position_ratio")
+    if isinstance(pr, (int, float)) and not isinstance(pr, bool) and 0.0 <= float(pr) <= 1.0:
+        out["position_ratio"] = round(float(pr), 4)
+    ct = v.get("chunks_total")
+    if isinstance(ct, int) and not isinstance(ct, bool) and ct >= 1:
+        out["chunks_total"] = ct
+    dens = v.get("char_density")
+    if isinstance(dens, int) and not isinstance(dens, bool) and dens >= 0:
+        out["char_density"] = dens
+    conf = v.get("ocr_confidence")
+    if isinstance(conf, (int, float)) and not isinstance(conf, bool):
+        out["ocr_confidence"] = max(0.0, min(1.0, float(conf)))
+    dumped = json.dumps(out, ensure_ascii=False) if out else ""
+    if not dumped or len(dumped) > _META_JSON_MAX:
+        return None
+    return out
+
+
+def _str_list(v: object, max_n: int, max_len: int) -> list[str] | None:
+    if not isinstance(v, list):
+        return None
+    out: list[str] = []
+    for item in v[:max_n]:
+        if isinstance(item, str) and item.strip() and len(item) <= max_len:
+            out.append(item.strip())
+    return out or None
+
+
+_RETRIEVAL_PREFIX_MAX = 400
+
+
+def _row_label_text(row: ChunkRow) -> str:
+    meta = row.meta if isinstance(row.meta, dict) else None
+    if not meta:
+        return ""
+    rl = meta.get("row_label")
+    if isinstance(rl, str) and rl.strip():
+        return rl.strip()[:_META_ROW_LABEL_MAX]
+    return ""
+
+
+def _retrieval_prefix_text(row: ChunkRow) -> str:
+    raw = row.retrieval_prefix
+    if not isinstance(raw, str):
+        return ""
+    collapsed = " ".join(raw.split())
+    return collapsed[:_RETRIEVAL_PREFIX_MAX]
+
+
+def _join_retrieval_layers(*parts: str) -> str:
+    return "\n".join(p for p in parts if p)
+
+
+def _header_parts(title: str, row: ChunkRow, identity: dict | None) -> list[str]:
+    ident = identity if isinstance(identity, dict) else None
+    parts: list[str] = []
+    seen: set[str] = set()
+    if ident:
+        period = _period_label(ident)
+        for raw in (ident.get("issuer"), ident.get("title_text"), period):
+            if not isinstance(raw, str):
+                continue
+            p = raw.strip()
+            if p and p not in seen:
+                parts.append(p)
+                seen.add(p)
+    if not parts and title:
+        parts.append(title)
+        seen.add(title)
+    if row.section_path and row.section_path not in seen:
+        parts.append(row.section_path)
+    return parts
+
+
+def _compose_retrieval_text(title: str, row: ChunkRow, identity: dict | None = None) -> str:
+    """Build the dense/BM25/rerank string. Never mutates ``row.content``.
+
+    Table-row ``meta.row_label`` sits on its own line *below* the identity
+    header so a 200-char header cap cannot truncate column names. Stage 3.4
+    ``retrieval_prefix`` (LLM situating sentence) sits below the label and
+    above the body — retrieval only, never cited.
+    """
+    body = row.content
+    label = _row_label_text(row)
+    prefix = _retrieval_prefix_text(row)
     if not IDENTITY_HEADER_ENABLED:
-        return row.content
-    parts = [p for p in (title, row.section_path) if p]
+        return _join_retrieval_layers(label, prefix, body)
+    parts = _header_parts(title, row, identity)
     if not parts:
-        return row.content
+        return _join_retrieval_layers(label, prefix, body)
     header = " ▸ ".join(parts)[:_IDENTITY_HEADER_MAX]
-    return f"{header}\n{row.content}"
+    return _join_retrieval_layers(header, label, prefix, body)
+
+
+def _retrieval_text(title: str, row: ChunkRow, identity: dict | None = None) -> str:
+    """The ONE text used by dense, BM25, AND rerank.
+
+    Prefers the persisted ``retrieval_text`` column so every lane sees the same
+    string. Compact identity-card + section header + optional 3.4 prefix +
+    chunk body. Retrieval signal ONLY — ``row.content`` (stored, returned,
+    cited) is never modified.
+    """
+    if isinstance(row.retrieval_text, str) and row.retrieval_text.strip():
+        return row.retrieval_text
+    ident = identity if isinstance(identity, dict) else row.identity
+    return _compose_retrieval_text(title, row, ident if isinstance(ident, dict) else None)
+
+
+def _index_text(title: str, row: ChunkRow, identity: dict | None = None) -> str:
+    """Alias kept for tests and the /index embed+BM25 call sites."""
+    return _retrieval_text(title, row, identity)
 
 
 def _chunk_rows_from_payload(
@@ -145,6 +405,14 @@ def _chunk_rows_from_payload(
         sec_id = sec_id if isinstance(sec_id, str) and sec_id.strip() and len(sec_id) <= 256 else None
         sec_path = c.get("section_path")
         sec_path = sec_path[:2048] if isinstance(sec_path, str) and sec_path else None
+        primary = c.get("primary_content")
+        primary = primary[:MAX_CHUNK_CHARS] if isinstance(primary, str) and primary.strip() else None
+        raw_prefix = c.get("retrieval_prefix")
+        prefix = None
+        if isinstance(raw_prefix, str):
+            collapsed = " ".join(raw_prefix.split())
+            if collapsed:
+                prefix = collapsed[:_RETRIEVAL_PREFIX_MAX]
         rows.append(
             ChunkRow(
                 chunk_id=f"{document_id}:chunk:{idx}",
@@ -161,6 +429,9 @@ def _chunk_rows_from_payload(
                 bbox=[float(v) for v in c_bbox] if c_bbox_ok else None,
                 section_id=sec_id,
                 section_path=sec_path,
+                primary_content=primary,
+                meta=_optional_meta(c.get("meta")),
+                retrieval_prefix=prefix,
             )
         )
     if tables is None:
@@ -250,6 +521,8 @@ def _section_rows_from_payload(document_id: str, sections: object) -> list[Secti
 
 # ── Stage 5: section-aware retrieval helpers (all deterministic, no LLM) ──────
 MAX_SECTION_EXPANSION_CHARS = 8000  # parent-expansion text cap per section
+NEIGHBOUR_RADIUS = 2
+MAX_NEIGHBOUR_ROWS = 8
 
 
 def _require_section_scope(section_id: object, doc_filter: str | None) -> str | None:
@@ -267,8 +540,17 @@ def _require_section_scope(section_id: object, doc_filter: str | None) -> str | 
     return section_id
 
 
+# Stage 6.5: omitted body min_score drops non-positive rerank logits.
+# Live handwritten eval: rank-1 hits are typically +2…+7; tail junk is often
+# negative. RRF-degrade scores stay ~0.01, so a floor of 0.0 does not wipe the
+# honest-skip path. Spark 0–1 scores are a no-op at this floor.
+# Rollback: SHINRAI_GBRAIN_MIN_SCORE=off (or none/false). Body min_score wins.
+DEFAULT_MIN_SCORE = 0.0
+_MIN_SCORE_OFF = frozenset({"off", "none", "false", "no"})
+
+
 def _optional_min_score(v: object) -> float | None:
-    """Configurable evidence threshold; absent → no threshold (unchanged)."""
+    """Body min_score. Absent/null → None so the configured floor can apply."""
     if v is None:
         return None
     if isinstance(v, bool) or not isinstance(v, (int, float)):
@@ -276,20 +558,102 @@ def _optional_min_score(v: object) -> float | None:
     return float(v)
 
 
+def _configured_min_score() -> float | None:
+    """Env floor used when the request omits min_score. None = no filter."""
+    raw = os.environ.get("SHINRAI_GBRAIN_MIN_SCORE")
+    if raw is None:
+        return DEFAULT_MIN_SCORE
+    s = raw.strip().lower()
+    if s in _MIN_SCORE_OFF:
+        return None
+    if s == "":
+        return DEFAULT_MIN_SCORE
+    try:
+        return float(raw)
+    except ValueError:
+        return DEFAULT_MIN_SCORE
+
+
+def _token_jaccard(a: str, b: str) -> float:
+    sa, sb = set(a.split()), set(b.split())
+    if not sa or not sb:
+        return 0.0
+    return len(sa & sb) / len(sa | sb)
+
+
+def _shingle_jaccard(a: str, b: str, n: int = 8) -> float:
+    """Character n-gram Jaccard so JA (no spaces) still near-dup-matches."""
+    na, nb = " ".join(a.split()), " ".join(b.split())
+    if not na or not nb:
+        return 0.0
+
+    def grams(s: str) -> set[str]:
+        if len(s) < n:
+            return {s}
+        return {s[i : i + n] for i in range(len(s) - n + 1)}
+
+    ga, gb = grams(na), grams(nb)
+    return len(ga & gb) / len(ga | gb)
+
+
+def _is_overlap_neighbor(kept: str, candidate: str) -> bool:
+    """True when ``candidate`` is the chunker's overlap-padded successor of ``kept``.
+
+    Chunker contract: ``content = previous_tail + '\\n\\n' + own_text``.
+    """
+    prefix = candidate.split("\n\n", 1)[0]
+    return len(prefix) >= _OVERLAP_PREFIX_MIN and kept.endswith(prefix)
+
+
+def _is_near_duplicate(kept: str, candidate: str) -> bool:
+    if _is_overlap_neighbor(kept, candidate) or _is_overlap_neighbor(candidate, kept):
+        return True
+    return (
+        _token_jaccard(kept, candidate) >= _NEAR_DUP_JACCARD
+        or _shingle_jaccard(kept, candidate) >= _NEAR_DUP_JACCARD
+    )
+
+
 def _dedup_candidates(
     ordered: list[tuple[int, float]], chunks: dict
 ) -> list[tuple[int, float]]:
-    """Duplicate suppression: keep the highest-ranked of each set of chunks with
-    identical normalized content. Deterministic, order-preserving, conservative
-    (exact whitespace-normalized match only — never suppresses distinct prose,
-    so overlap chunks, which differ, are all retained)."""
+    """Keep the highest-ranked of exact, overlap-neighbor, and near-dup chunks.
+
+    Exact whitespace-normalized match never fired on the 200-char overlap the
+    chunker actually emits (audit B4). Overlap-prefix + Jaccard catch those
+    without collapsing distinct prose from the same document.
+    """
     kept: list[tuple[int, float]] = []
-    seen: set[str] = set()
+    seen_exact: set[str] = set()
+    kept_rows: list[tuple[str, str]] = []  # (document_id, body)
     for rid, score in ordered:
-        norm = " ".join(chunks[rid].content.split())
-        if norm in seen:
+        body = chunks[rid].content
+        doc = chunks[rid].document_id
+        norm = " ".join(body.split())
+        if norm in seen_exact:
             continue
-        seen.add(norm)
+        if any(prev_doc == doc and _is_near_duplicate(prev, body) for prev_doc, prev in kept_rows):
+            continue
+        seen_exact.add(norm)
+        kept_rows.append((doc, body))
+        kept.append((rid, score))
+    return kept
+
+
+def _cap_per_document(
+    ordered: list[tuple[int, float]], chunks: dict, cap: int
+) -> list[tuple[int, float]]:
+    """At most ``cap`` chunks per document_id, highest-ranked first. ``cap<=0`` is a no-op."""
+    if cap <= 0:
+        return list(ordered)
+    kept: list[tuple[int, float]] = []
+    counts: dict[str, int] = {}
+    for rid, score in ordered:
+        doc = chunks[rid].document_id
+        n = counts.get(doc, 0)
+        if n >= cap:
+            continue
+        counts[doc] = n + 1
         kept.append((rid, score))
     return kept
 
@@ -321,6 +685,117 @@ def _section_expansion(store, results: list[dict]) -> list[dict]:
                 "page_end": sec.page_end,
                 "content": text[:MAX_SECTION_EXPANSION_CHARS],
                 "truncated": len(text) > MAX_SECTION_EXPANSION_CHARS,
+            }
+        )
+    return out
+
+
+def _table_neighbours_enabled(body: dict) -> bool:
+    raw = body.get("expand_table_neighbours")
+    if raw is False:
+        return False
+    if raw is True:
+        return True
+    return os.environ.get("SHINRAI_GBRAIN_TABLE_NEIGHBOURS", "1") != "0"
+
+
+def _meta_nonneg_int(meta: object, key: str) -> int | None:
+    if not isinstance(meta, dict):
+        return None
+    v = meta.get(key)
+    if isinstance(v, int) and not isinstance(v, bool) and v >= 0:
+        return v
+    return None
+
+
+def _neighbour_row_indexes(
+    hit_indexes: set[int], available: list[int], radius: int, cap: int
+) -> list[int]:
+    wanted: set[int] = set()
+    for h in hit_indexes:
+        for i in range(h - radius, h + radius + 1):
+            wanted.add(i)
+    ordered = [i for i in available if i in wanted]
+    if len(ordered) <= cap:
+        return ordered
+    ranked = sorted(ordered, key=lambda i: (min(abs(i - h) for h in hit_indexes), i))
+    return sorted(ranked[:cap])
+
+
+def _table_neighbour_expansion(store, results: list[dict]) -> list[dict]:
+    """Surrounding table_row siblings for each hit. Additive — results/citations
+    unchanged. Fail-soft: missing table_id / empty table → skip that hit."""
+    groups: dict[tuple[str, int], dict] = {}
+    for ref, r in enumerate(results, start=1):
+        meta = r.get("meta")
+        if not isinstance(meta, dict) or meta.get("block_type") != "table_row":
+            continue
+        did = r.get("document_id")
+        tid = _meta_nonneg_int(meta, "table_id")
+        ri = _meta_nonneg_int(meta, "row_index")
+        if not isinstance(did, str) or not did or tid is None or ri is None:
+            continue
+        g = groups.setdefault(
+            (did, tid),
+            {
+                "document_id": did,
+                "table_id": tid,
+                "hit_indexes": set(),
+                "hit_refs": [],
+                "hit_pairs": [],
+                "best_row": None,
+            },
+        )
+        g["hit_indexes"].add(ri)
+        g["hit_refs"].append(ref)
+        g["hit_pairs"].append((ref, ri))
+        if g["best_row"] is None:
+            g["best_row"] = ri
+        path = r.get("section_path")
+        if isinstance(path, str) and path.strip() and "section_path" not in g:
+            g["section_path"] = path.strip()
+
+    out: list[dict] = []
+    for g in groups.values():
+        siblings = store.table_row_chunks(g["document_id"], g["table_id"])
+        by_index: dict[int, object] = {}
+        for row in siblings:
+            ri = _meta_nonneg_int(getattr(row, "meta", None), "row_index")
+            if ri is None or ri in by_index:
+                continue
+            by_index[ri] = row
+        if not by_index:
+            continue
+        keep = _neighbour_row_indexes(
+            {g["best_row"]}, sorted(by_index), NEIGHBOUR_RADIUS, MAX_NEIGHBOUR_ROWS
+        )
+        if not keep:
+            continue
+        ref_for: dict[int, int] = {}
+        for ref, ri in g["hit_pairs"]:
+            if ri not in ref_for:
+                ref_for[ri] = ref
+        rows = []
+        for ri in keep:
+            row = by_index[ri]
+            entry: dict = {
+                "row_index": ri,
+                "content": row.content,
+                "hit": ri in g["hit_indexes"],
+            }
+            if ri in ref_for:
+                entry["ref"] = ref_for[ri]
+            rows.append(entry)
+        available = sorted(by_index)
+        truncated = len(available) > len(keep)
+        out.append(
+            {
+                "document_id": g["document_id"],
+                "table_id": g["table_id"],
+                "section_path": g.get("section_path") or "",
+                "hit_refs": g["hit_refs"],
+                "rows": rows,
+                "truncated": truncated,
             }
         )
     return out
@@ -384,12 +859,18 @@ def build_app(
         source_kind = source_kind if isinstance(source_kind, str) and len(source_kind) <= 64 else "text"
         rows = _chunk_rows_from_payload(document_id, body.get("chunks"), body.get("tables"))
         sections = _section_rows_from_payload(document_id, body.get("sections"))
+        identity = _optional_identity(body.get("identity"))
+        quality = _optional_quality(body.get("quality"))
 
         def work() -> dict:
-            # The embed + BM25 input carries a document-identity header (title +
-            # section trail); the STORED content stays clean. Both lanes use the
-            # SAME augmented text so dense and lexical retrieval agree on identity.
-            index_texts = [_index_text(title, r) for r in rows]
+            # The embed + BM25 input carries a document-identity header (card +
+            # section trail) and an optional Stage 3.4 prefix; the STORED
+            # content stays clean. Persist the same string as retrieval_text so
+            # rerank cannot drift from the index.
+            for r in rows:
+                composed = _compose_retrieval_text(title, r, identity)
+                r.retrieval_text = composed if composed != r.content else None
+            index_texts = [r.retrieval_text if r.retrieval_text else r.content for r in rows]
             # Embed FIRST (slow, networked) — only a fully-embedded set ever
             # touches the store (no half-indexed documents, GBRAIN-PLAN §0).
             try:
@@ -405,7 +886,9 @@ def build_app(
             store = NsStore(tenant_id, product, base_dir=data_dir)
             try:
                 n = store.replace_document(
-                    document_id, title, source_kind, rows, embs, wakatis, sections
+                    document_id, title, source_kind, rows, embs, wakatis, sections,
+                    identity=identity,
+                    quality=quality,
                 )
             finally:
                 store.close()
@@ -464,9 +947,12 @@ def build_app(
         top_k = clamp_top_k(body.get("top_k"))
         doc_filter = body.get("document_id")
         doc_filter = require_doc_id(doc_filter) if doc_filter is not None else None
-        # Stage 5 knobs — all opt-in; absent → pre-Stage-5 behavior exactly.
+        # Stage 5 knobs. expand_parents stays opt-in. min_score: body value
+        # wins; omitted → Stage 6.5 configured floor (default 0.0).
         section_scope = _require_section_scope(body.get("section_id"), doc_filter)
         min_score = _optional_min_score(body.get("min_score"))
+        if min_score is None:
+            min_score = _configured_min_score()
         expand_parents = body.get("expand_parents") is True
         suppress_dupes = body.get("suppress_duplicates") is not False  # default ON
 
@@ -483,26 +969,51 @@ def build_app(
                     char_range = (sec.char_start, sec.char_end) if sec is not None else (1, 0)
 
                 dense_used = True
-                dense_ids: list[int] = []
+                qvec = None
                 try:
-                    qmat = embed.embed([query])
-                    qvec = qmat[0]
-                    dense_ids = [
-                        rid for rid, _ in store.dense_top(qvec, CANDIDATE_POOL, doc_filter, char_range)
-                    ]
+                    qvec = embed.embed([query])[0]
                 except EmbedUnavailable as exc:
                     dense_used = False
                     logger.warning("search degrade: dense lane skipped (embed down): %s", exc)
-                bm25_ids = [
-                    rid
-                    for rid, _ in store.bm25_top(
-                        fts_match_query(query), CANDIDATE_POOL, doc_filter, char_range
-                    )
-                ]
-                fused = rrf_fuse(dense_ids, bm25_ids, RERANK_POOL)
-                chunks = store.fetch_chunks([rid for rid, _ in fused])
 
-                ordered = [(rid, score) for rid, score in fused if rid in chunks]
+                def _candidates(document_ids: list[str] | None = None):
+                    dense_ids: list[int] = []
+                    if qvec is not None:
+                        dense_ids = [
+                            rid
+                            for rid, _ in store.dense_top(
+                                qvec,
+                                CANDIDATE_POOL,
+                                doc_filter,
+                                char_range,
+                                document_ids=document_ids,
+                            )
+                        ]
+                    bm25_ids = [
+                        rid
+                        for rid, _ in store.bm25_top(
+                            fts_match_query(query),
+                            CANDIDATE_POOL,
+                            doc_filter,
+                            char_range,
+                            document_ids=document_ids,
+                        )
+                    ]
+                    fused = rrf_fuse(dense_ids, bm25_ids, RERANK_POOL)
+                    ch = store.fetch_chunks([rid for rid, _ in fused])
+                    ord_ = [(rid, score) for rid, score in fused if rid in ch]
+                    return ord_, ch
+
+                ordered, chunks = _candidates()
+                # Stage 6.2: optional document-then-chunk pass. Default OFF.
+                # Explicit document_id already scopes the query — skip.
+                if doc_first_enabled() and doc_filter is None and ordered:
+                    picked = select_top_documents(ordered, chunks, query, doc_first_n())
+                    if picked:
+                        ordered2, chunks2 = _candidates(picked)
+                        if ordered2:
+                            ordered, chunks = ordered2, chunks2
+                            logger.debug("doc-first kept %d docs", len(picked))
                 # Duplicate suppression BEFORE rerank so the reranker never
                 # spends its budget on repeats.
                 if suppress_dupes:
@@ -511,10 +1022,20 @@ def build_app(
                 rerank_used = False
                 final: list[tuple[int, float]] = ordered[:top_k]
                 if ordered:
-                    rr = rerank.rerank(query, [chunks[rid].content for rid, _ in ordered], top_k)
+                    rr = rerank.rerank(
+                        query,
+                        [_retrieval_text(chunks[rid].title, chunks[rid]) for rid, _ in ordered],
+                        top_k,
+                    )
                     if rr is not None:
                         final = [(ordered[i][0], score) for i, score in rr]
                         rerank_used = True
+                # Stage 6.1 / 6.4: soft metadata boost AFTER rerank, BEFORE the
+                # per-doc cap, so a numeric row can displace a cover page and
+                # keep its slot. SHINRAI_GBRAIN_META_SCORE=0 disables.
+                final = apply_meta_scores(final, chunks, query)
+                if suppress_dupes:
+                    final = _cap_per_document(final, chunks, PER_DOC_CAP)
 
                 # Configurable evidence threshold → drives honest abstention.
                 if min_score is not None:
@@ -542,6 +1063,9 @@ def build_app(
                             "section_id": c.section_id,
                             "section_path": c.section_path,
                             "source_kind": c.source_kind,
+                            "primary_content": c.primary_content,
+                            "identity": c.identity,
+                            "meta": c.meta,
                             "score": score,
                         }
                     )
@@ -566,6 +1090,10 @@ def build_app(
                 }
                 if expand_parents:
                     resp["sections"] = _section_expansion(store, results)
+                if _table_neighbours_enabled(body) and results:
+                    neighbours = _table_neighbour_expansion(store, results)
+                    if neighbours:
+                        resp["table_neighbours"] = neighbours
                 return resp
             finally:
                 store.close()

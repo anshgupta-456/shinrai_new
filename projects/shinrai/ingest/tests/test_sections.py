@@ -194,11 +194,17 @@ def test_e2e_docx_response_carries_sections_and_chunk_tags():
     assert tagged.issubset(real_paths)
 
 
-def test_e2e_pdf_fallback_lane_is_sectionless_but_additive_keys_present():
-    """The LiteParse fallback lane (pdf) emits no sections — the additive keys
-    are still present and null, and the frozen contract holds."""
+def test_e2e_pdf_fallback_lane_keeps_additive_keys():
+    """PDF/LiteParse still carries additive section keys. Heuristic headings may
+    populate them when the page text looks like a title; they stay null when it
+    does not. Frozen contract is unchanged either way."""
     body = _post(build_app(), "ja.pdf", JA_PDF.read_bytes()).json()
-    assert body["sections"] == []
     for key in CONTRACT["frozen_top_level_keys"]:
         assert key in body
-    assert all(c["section_id"] is None and c["section_path"] is None for c in body["chunks"])
+    assert "sections" in body
+    for c in body["chunks"]:
+        assert "section_id" in c and "section_path" in c
+        for key in CONTRACT["frozen_chunk_keys"]:
+            assert key in c
+    for s in body["sections"]:
+        assert s["section_path"] and s["heading"]

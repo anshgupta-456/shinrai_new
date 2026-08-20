@@ -67,14 +67,30 @@ def wakati_text(text: str) -> str:
 # drag in every document in the namespace. BM25's IDF discounts them, yet with a
 # bare OR they still decide which 40 candidates the lane even SEES. English +
 # Japanese function words, plus the punctuation Sudachi emits as tokens.
+# Katakana readings are Sudachi Mode-C folds of the English stopwords (W4.3):
+# dropping only the Latin surface left "ホワット"/"フォー" in the MATCH string.
 _STOPWORDS = frozenset({
     "the", "a", "an", "of", "for", "in", "on", "at", "to", "from", "by", "with",
     "and", "or", "is", "was", "are", "were", "be", "been", "it", "its", "this",
     "that", "these", "those", "as", "what", "which", "who", "when", "where",
     "how", "did", "do", "does", "reported", "report", "according",
+    "ザ", "オブ", "フォー", "フロム", "アンド", "ウィズ", "ホワット", "ハウ",
+    "ディス", "ワー", "ビーン",
     "の", "は", "が", "を", "に", "へ", "と", "で", "も", "や", "から", "まで",
     "です", "ます", "した", "する", "ある", "いる", "こと", "もの",
     "?", "？", "。", "、", ".", ",", ":", "：", "!", "！", "(", ")", "（", "）",
+})
+
+# Consecutive Title-Case runs (Adventure Works Global) — legal-suffix names are
+# also picked up via query_meta. Interrogative openers are not org names.
+_TITLE_RUN = re.compile(
+    r"\b[A-Z][A-Za-z0-9&'’.\-]*(?:\s+[A-Z][A-Za-z0-9&'’.\-]+)+\b"
+)
+_TITLE_NOISE = frozenset({
+    "what", "how", "why", "when", "where", "who", "which", "whose",
+    "the", "this", "that", "these", "those", "a", "an", "and", "or",
+    "for", "in", "on", "at", "to", "from", "by", "with", "as", "is",
+    "was", "are", "were", "did", "do", "does", "be",
 })
 
 _NUMERIC = re.compile(r"^[0-9][0-9,.\-]*$")
@@ -118,15 +134,116 @@ def _query_tokens(query: str) -> list[str]:
     return (numeric + words)[:_MAX_QUERY_TOKENS]
 
 
+def _phrase_spans(query: str) -> list[str]:
+    """Org-name / Title-Case spans that should be FTS5 phrases (W4.3)."""
+    if not query or not query.strip():
+        return []
+    from . import query_meta as qm
+
+    found: list[str] = []
+    for ent in qm.extract_query_meta(query).get("entities") or []:
+        if isinstance(ent, str) and ent.strip():
+            found.append(ent.strip())
+    for rx in (qm._INC, qm._KK_AFTER, qm._KK_BEFORE):
+        for m in rx.finditer(query):
+            span = m.group(0).strip()
+            if span:
+                found.append(span)
+    for m in _TITLE_RUN.finditer(query):
+        raw = m.group(0).strip()
+        words = raw.split()
+        if not words:
+            continue
+        cleaned = [w.lower().strip(".,:;'+-") for w in words]
+        if all(w in _STOPWORDS or w in _TITLE_NOISE for w in cleaned):
+            continue
+        found.append(raw)
+
+    uniq: list[str] = []
+    seen: set[str] = set()
+    for span in sorted(found, key=lambda s: (-len(s), s.casefold())):
+        key = span.casefold()
+        if key in seen:
+            continue
+        if any(key != kept.casefold() and key in kept.casefold() for kept in uniq):
+            continue
+        seen.add(key)
+        uniq.append(span)
+    return uniq
+
+
+def _ascii_phrase_tokens(span: str) -> list[str]:
+    out: list[str] = []
+    seen: set[str] = set()
+    for w in re.findall(r"[A-Za-z][A-Za-z'&.\-]*", span):
+        t = w.lower().replace('"', '""').strip(".,:;")
+        if not t or t in _STOPWORDS or t in seen:
+            continue
+        seen.add(t)
+        out.append(t)
+    return out
+
+
+def _wakati_phrase_tokens(span: str) -> list[str]:
+    out: list[str] = []
+    seen: set[str] = set()
+    for w in wakati(span):
+        t = w.replace('"', '""').strip()
+        low = t.lower()
+        if not t or low in _STOPWORDS or low in seen:
+            continue
+        seen.add(low)
+        out.append(t)
+    return out
+
+
+def _fts_phrase_literals(query: str) -> list[str]:
+    """Quoted FTS5 phrases: ASCII run + wakati run, each 2+ tokens.
+
+    Sudachi folds many English proper nouns to katakana (Adventure → アドベンチャー)
+    while leaving others latin (works). The index shadow is that mixed sequence,
+    so the wakati phrase is what MATCHES; the ASCII phrase is fail-soft for
+    chunks whose shadow kept the latin surface.
+    """
+    literals: list[str] = []
+    seen: set[str] = set()
+    for span in _phrase_spans(query):
+        for tokens in (_ascii_phrase_tokens(span), _wakati_phrase_tokens(span)):
+            if len(tokens) < 2:
+                continue
+            lit = '"' + " ".join(tokens) + '"'
+            if lit in seen:
+                continue
+            seen.add(lit)
+            literals.append(lit)
+    return literals
+
+
 def fts_match_query(query: str) -> str:
     """Build a SAFE FTS5 MATCH expression from a free-text query.
 
-    Every token is double-quote-wrapped (embedded quotes doubled) so it can
-    only ever parse as a string literal — FTS5 operator/syntax injection is
-    structurally impossible. Tokens are deduped (order-preserving), capped,
-    and OR-joined: BM25 ranks chunks sharing ANY query term (an AND join is
-    too strict for long natural-language questions).
+    Every token / phrase is double-quote-wrapped (embedded quotes doubled) so
+    it can only ever parse as a string literal — FTS5 operator/syntax injection
+    is structurally impossible. Numerics first, then multi-token proper-noun
+    phrases (W4.3), then remaining unigrams. OR-joined and capped.
     Returns "" when the query yields no tokens (caller skips BM25).
     """
-    parts = [f'"{t}"' for t in _query_tokens(query)]
-    return " OR ".join(parts)
+    tokens = _query_tokens(query)
+    phrases = _fts_phrase_literals(query)
+    parts: list[str] = []
+    seen: set[str] = set()
+
+    def _add(piece: str) -> None:
+        if piece and piece not in seen:
+            seen.add(piece)
+            parts.append(piece)
+
+    for t in tokens:
+        if _NUMERIC.match(t):
+            _add(f'"{t}"')
+    for phrase in phrases:
+        _add(phrase)
+    for t in tokens:
+        if not _NUMERIC.match(t):
+            _add(f'"{t}"')
+    return " OR ".join(parts[:_MAX_QUERY_TOKENS])

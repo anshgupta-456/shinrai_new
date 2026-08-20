@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from typing import Callable, Sequence
+from typing import Callable, Iterable, Sequence
 
 from shinrai_ingest.types import ParsedDocument, TextSegment
 
@@ -40,6 +40,7 @@ class Chunk:
     # (preamble, appended tables, or a format with no headings).
     section_id: str | None = None
     section_path: str | None = None
+    meta: dict | None = None
 
     @property
     def token_count(self) -> int:
@@ -99,11 +100,10 @@ def chunk_parsed(
             )
         ]
         for i, (prev, cur) in enumerate(zip(pieces, pieces[1:]), start=1):
-            tail = prev.text[-overlap:]
             out.append(
                 Chunk(
                     index=i,
-                    content=f"{tail}\n\n{cur.text}",
+                    content=_overlap_content(prev.text, cur.text, overlap),
                     char_start=cur.char_start,
                     char_end=cur.char_end,
                     primary_content=cur.text,
@@ -132,7 +132,10 @@ def chunk_text(text: str, max_chars: int = 1000, overlap: int = 200) -> list[Chu
 
 
 def chunk_sections(
-    parsed: ParsedDocument, max_chars: int = 1000, overlap: int = 200
+    parsed: ParsedDocument,
+    max_chars: int = 1000,
+    overlap: int = 200,
+    extra_bounds: Iterable[int] | None = None,
 ) -> list[Chunk]:
     """Structure-aware chunking (Stage 3), layered ON TOP of ``chunk_parsed``.
 
@@ -142,7 +145,8 @@ def chunk_sections(
     - **Structured** → cut the text at every heading start into contiguous
       slices and chunk each slice on its own, so a chunk NEVER crosses a heading
       and its overlap tail NEVER bleeds across one (overlap resets per slice).
-      A table block is kept whole (``_looks_like_table``) — never split mid-row.
+      A table block is kept whole (``_keep_atomic``) — never split mid-row.
+      KV lines (``合計: 1,234``) stay one piece each and do not take overlap.
 
     Char offsets stay absolute into ``parsed.text``; page spans use the same
     ``_spans_to_pages`` mapping; ``content`` / ``primary_content`` / overlap
@@ -151,25 +155,24 @@ def chunk_sections(
     server) to keep chunker.py free of an import cycle with sections.py — and
     because no chunk crosses a heading, that by-start tag is now exact.
     """
-    sections = parsed.sections
-    if not sections:
-        # No heading tree (PDF / OCR / plain text / csv). Still protect tables:
-        # without this the never-split-a-table rule was dead on exactly the
-        # formats we sell. Prose is unaffected — _looks_like_table only fires on
-        # blocks that are majority TAB-joined or pipe-delimited rows.
-        return chunk_parsed(
-            parsed, max_chars=max_chars, overlap=overlap, keep_whole=_looks_like_table
-        )
-
     text = parsed.text
-    if not text.strip():
+    if not (text or "").strip():
         return []
     n = len(text)
-    bounds = sorted({0, n} | {s.char_start for s in sections if 0 < s.char_start < n})
+    sections = parsed.sections
+    cuts = {int(x) for x in (extra_bounds or []) if isinstance(x, (int, float)) and 0 < int(x) < n}
+    heading_cuts = {s.char_start for s in (sections or []) if 0 < s.char_start < n}
+    if not heading_cuts and not cuts:
+        # No heading tree and no page cuts (PDF / OCR / plain text / csv).
+        # Still protect tables + KV via keep_whole.
+        return chunk_parsed(
+            parsed, max_chars=max_chars, overlap=overlap, keep_whole=_keep_atomic
+        )
+    bounds = sorted({0, n} | heading_cuts | cuts)
 
     out: list[Chunk] = []
     for a, b in zip(bounds, bounds[1:]):
-        local = _build_pieces(text[a:b], max_chars, keep_whole=_looks_like_table)
+        local = _build_pieces(text[a:b], max_chars, keep_whole=_keep_atomic)
         pieces = [_Piece(p.text, p.char_start + a, p.char_end + a) for p in local]
         _emit_with_overlap(out, pieces, overlap)
 
@@ -203,15 +206,162 @@ def _emit_with_overlap(out: list[Chunk], pieces: list[_Piece], overlap: int) -> 
               char_end=first.char_end, primary_content=first.text)
     )
     for j, (prev, cur) in enumerate(zip(pieces, pieces[1:]), start=1):
-        tail = prev.text[-overlap:]
         out.append(
-            Chunk(index=base + j, content=f"{tail}\n\n{cur.text}",
-                  char_start=cur.char_start, char_end=cur.char_end,
-                  primary_content=cur.text)
+            Chunk(
+                index=base + j,
+                content=_overlap_content(prev.text, cur.text, overlap),
+                char_start=cur.char_start,
+                char_end=cur.char_end,
+                primary_content=cur.text,
+            )
         )
 
 
+def _overlap_content(prev: str, cur: str, overlap: int) -> str:
+    """Overlap is retrieval glue. A KV line stays the indexed unit — do not
+    prepend a prose tail onto ``合計: 1,234``."""
+    if overlap <= 0 or _looks_like_kv(cur):
+        return cur
+    tail = prev[-overlap:]
+    return f"{tail}\n\n{cur}"
+
+
 _ALIGNED_COL = re.compile(r"\S {2,}\S")
+# Same shape as chunk_meta: key ≤40 chars, colon, space, value. Times like
+# ``12:30`` do not match (no space after the colon).
+_KV = re.compile(r"^[^:\n]{1,40}[:：]\s+\S")
+_CAPTION = re.compile(
+    r"^(?:図|表)\s*[\d０-９]+(?:\s+\S.*)?$|"
+    r"^(?:Figure|Fig\.|Table|Caption)\s+\d+(?:[.:]\s*\S.*|\s+\S.*)?$",
+    re.IGNORECASE,
+)
+_PAGE_NUM_BLOCK = re.compile(
+    r"^(?:[-–—]\s*)?\d{1,3}(?:\s*[-–—])?$|"
+    r"^(?:page|ページ)\s*\d{1,4}(?:\s*(?:/|of|／)\s*\d{1,4})?$|"
+    r"^\d{1,4}\s*(?:/|of|／)\s*\d{1,4}$",
+    re.IGNORECASE,
+)
+
+
+def _column_starts(line: str) -> list[int]:
+    """Start offsets of cells split on 2+ spaces. Empty when the line is not columnar."""
+    stripped = line.rstrip()
+    parts = [p for p in re.split(r" {2,}", stripped.strip()) if p]
+    if len(parts) < 2:
+        return []
+    starts: list[int] = []
+    pos = 0
+    for p in parts:
+        idx = stripped.find(p, pos)
+        if idx < 0:
+            return []
+        starts.append(idx)
+        pos = idx + len(p)
+    return starts
+
+
+def _has_aligned_columns(lines: list[str], min_cols: int = 2, tolerance: int = 2) -> bool:
+    """True when ≥2 lines share a second-column start (OCR/LiteParse 2-col tables)."""
+    starts = [s for ln in lines if len(s := _column_starts(ln)) >= min_cols]
+    if len(starts) < 2:
+        return False
+    col1 = [s[1] for s in starts]
+    med = sorted(col1)[len(col1) // 2]
+    aligned = sum(1 for x in col1 if abs(x - med) <= tolerance)
+    return aligned >= max(2, (len(starts) + 1) // 2)
+
+
+def _kv_line(line: str) -> bool:
+    return bool(_KV.match(line.strip()))
+
+
+def _looks_like_kv(block: str) -> bool:
+    """True when the block is one KV line, or a majority of lines are KV.
+
+    W3.2: ``合計: 1,234`` stays an atomic retrieval unit — never packed into
+    surrounding prose, never hard-split through the value.
+    """
+    lines = [ln for ln in block.splitlines() if ln.strip()]
+    if not lines:
+        return False
+    n = sum(1 for ln in lines if _kv_line(ln))
+    if len(lines) == 1:
+        return n == 1
+    return n >= max(2, (len(lines) + 1) // 2)
+
+
+def _keep_atomic(block: str) -> bool:
+    return _looks_like_table(block) or _looks_like_kv(block) or _looks_like_caption(block)
+
+
+def _looks_like_caption(block: str) -> bool:
+    """Short figure/table caption. Must be the whole paragraph."""
+    lines = [ln.strip() for ln in (block or "").splitlines() if ln.strip()]
+    if len(lines) != 1 or len(lines[0]) > 120:
+        return False
+    return bool(_CAPTION.match(lines[0]))
+
+
+def _looks_like_boilerplate(block: str) -> bool:
+    """True when every non-empty line is a page-number / page-x-of-y marker.
+
+    Running headers are NOT dropped here — too easy to eat a real title.
+    """
+    lines = [ln.strip() for ln in (block or "").splitlines() if ln.strip()]
+    return bool(lines) and all(_PAGE_NUM_BLOCK.match(ln) for ln in lines)
+
+
+def _line_pieces(piece: _Piece) -> list[_Piece]:
+    """Non-empty lines as pieces; offsets stay absolute into the source."""
+    out: list[_Piece] = []
+    for m in re.finditer(r"[^\n]+", piece.text):
+        raw = m.group(0)
+        stripped = raw.strip()
+        if not stripped:
+            continue
+        lead = len(raw) - len(raw.lstrip())
+        start = piece.char_start + m.start() + lead
+        out.append(_Piece(stripped, start, start + len(stripped)))
+    return out or [piece]
+
+
+def _expand_kv_paragraphs(paragraphs: list[_Piece]) -> list[_Piece]:
+    """A majority-KV paragraph becomes one piece per line."""
+    out: list[_Piece] = []
+    for p in paragraphs:
+        if _looks_like_kv(p.text):
+            out.extend(_line_pieces(p))
+        else:
+            out.append(p)
+    return out
+
+
+def _glue_captions(paragraphs: list[_Piece]) -> list[_Piece]:
+    """Keep a caption with its following (or preceding) table. W3.2 rule 4."""
+    out: list[_Piece] = []
+    i = 0
+    while i < len(paragraphs):
+        p = paragraphs[i]
+        nxt = paragraphs[i + 1] if i + 1 < len(paragraphs) else None
+        if (
+            nxt is not None
+            and _looks_like_caption(p.text)
+            and _looks_like_table(nxt.text)
+        ):
+            out.append(_Piece(p.text + _PARA_JOIN + nxt.text, p.char_start, nxt.char_end))
+            i += 2
+            continue
+        if (
+            nxt is not None
+            and _looks_like_table(p.text)
+            and _looks_like_caption(nxt.text)
+        ):
+            out.append(_Piece(p.text + _PARA_JOIN + nxt.text, p.char_start, nxt.char_end))
+            i += 2
+            continue
+        out.append(p)
+        i += 1
+    return out
 
 
 def _looks_like_table(block: str) -> bool:
@@ -221,15 +371,9 @@ def _looks_like_table(block: str) -> bool:
       * TAB-joined cells   — docx / xlsx native parsers
       * markdown pipe rows — the ODL tables lane
       * SPACE-ALIGNED columns — what PDF/OCR text extraction produces, and what
-        plain-text reports use. This third case was MISSING, which meant the
-        never-split-a-table rule silently did nothing on the PDF/text lane even
-        after it was wired in: a 6-row financial table shattered at max_chars
-        250 (rows landing in chunks 7/8) because no row contained a tab or pipe.
-
-    Space-aligned detection requires BOTH multiple column gaps (2+ runs of two
-    or more spaces) AND a digit somewhere in the row, so ordinary prose — which
-    has single spaces and no columnar structure — cannot trip it. Verified
-    against the prose blocks of the same corpus: zero false positives.
+        plain-text reports use. Two-column finance tables (one gap of 2+ spaces)
+        are included when column starts agree across lines; a digit on a
+        majority of those aligned rows blocks ordinary prose.
     """
     lines = [ln for ln in block.splitlines() if ln.strip()]
     if len(lines) < 2:
@@ -239,12 +383,21 @@ def _looks_like_table(block: str) -> bool:
         return True
     if sum(1 for ln in lines if ln.count("|") >= 2) >= threshold:
         return True
-    aligned = sum(
+    three_col = sum(
         1
         for ln in lines
         if len(_ALIGNED_COL.findall(ln)) >= 2 and any(c.isdigit() for c in ln)
     )
-    return aligned >= threshold
+    if three_col >= threshold:
+        return True
+    if not _has_aligned_columns(lines):
+        return False
+    aligned = [ln for ln in lines if len(_column_starts(ln)) >= 2]
+    digit_rows = sum(1 for ln in aligned if any(c.isdigit() for c in ln))
+    # Header + one numeric row is the usual 2-line finance table. Require two
+    # digit rows only once there are three or more aligned lines.
+    need = 1 if len(aligned) <= 2 else min(2, (len(aligned) + 1) // 2)
+    return digit_rows >= need
 
 
 def _split_paragraphs(text: str) -> list[_Piece]:
@@ -322,14 +475,22 @@ def _build_pieces(
     keep_whole: Callable[[str], bool] | None = None,
 ) -> list[_Piece]:
     # keep_whole: an oversize paragraph for which this returns True is emitted
-    # WHOLE instead of hard-split (the never-split-a-table rule, Stage 3). The
-    # default None reproduces the original behavior exactly, so chunk_parsed is
-    # byte-for-byte unchanged.
-    paragraphs = _split_paragraphs(text)
+    # WHOLE instead of hard-split (never-split-a-table). KV lines are always
+    # atomic regardless of keep_whole (W3.2). Default None still hard-splits
+    # oversize prose and tables exactly as before.
+    paragraphs = _glue_captions(_expand_kv_paragraphs(_split_paragraphs(text)))
     out: list[_Piece] = []
     buf: _Piece | None = None
 
     for p in paragraphs:
+        if _looks_like_boilerplate(p.text):
+            continue
+        if _looks_like_kv(p.text):
+            if buf:
+                out.append(buf)
+                buf = None
+            out.append(p)
+            continue
         if len(p.text) > max_chars:
             if buf:
                 out.append(buf)

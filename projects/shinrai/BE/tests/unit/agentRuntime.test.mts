@@ -511,6 +511,33 @@ test("runChatTurn folds grounding.contextBlock + extraInstructions into instruct
     assert.match(submit!.body.instructions, /episodic memory block/);
 });
 
+test("grounded turn ends on GROUNDED TASK, after extraInstructions and OCR", async () => {
+    await drive({
+        grounding: { contextBlock: "<<UNTRUSTED>> source text", citations: [] },
+        extraInstructions: "----- UI LOCALE: EN (English) ----- ANSWER LANGUAGE",
+        pageImages: [{ ref: 1, document_id: "file_scan", page: 1, mime: "image/png", b64: "AAA" }],
+        streamChunks: [dataLine({ event: "run.completed", output: "ok" })],
+    });
+    const submit = calls.find((c) => c.method === "POST" && c.url.endsWith("/v1/runs"));
+    const text = submit!.body.instructions as string;
+    const taskAt = text.lastIndexOf("GROUNDED TASK");
+    const localeAt = text.lastIndexOf("UI LOCALE");
+    const ocrAt = text.lastIndexOf("FULL SOURCE FILES");
+    assert.ok(taskAt > localeAt, "GROUNDED TASK must follow the locale gate");
+    assert.ok(taskAt > ocrAt, "GROUNDED TASK must follow OCR vision");
+    assert.ok(text.trimEnd().endsWith("Do not invent."));
+});
+
+test("ungrounded turn does not append GROUNDED TASK", async () => {
+    await drive({
+        grounding: null,
+        extraInstructions: "----- UI LOCALE: EN (English) -----",
+        streamChunks: [dataLine({ event: "run.completed", output: "ok" })],
+    });
+    const submit = calls.find((c) => c.method === "POST" && c.url.endsWith("/v1/runs"));
+    assert.doesNotMatch(submit!.body.instructions, /GROUNDED TASK/);
+});
+
 test("runChatTurn drops empty/falsy instruction parts (filter(Boolean))", async () => {
     await drive({
         grounding: null,

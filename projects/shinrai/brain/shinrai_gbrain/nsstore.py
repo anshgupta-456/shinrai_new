@@ -42,10 +42,47 @@ DEFAULT_DATA_DIR = "./.dev-data/gbrain"
 # writer in THIS process holding the same connection pattern.
 _ns_locks: dict[str, threading.Lock] = {}
 _ns_locks_guard = threading.Lock()
+# Stage 6.2: IN (...) cap so a malformed document_ids list cannot balloon a query.
+_DOC_IDS_MAX = 16
 
 
 class NsIntegrityError(Exception):
     """The on-disk file's engraved ns does not match the requested ns."""
+
+
+def _json_object(raw: object) -> dict | None:
+    """Fail-soft JSON object (identity / chunk meta). Malformed → None."""
+    if not isinstance(raw, str) or not raw.strip():
+        return None
+    try:
+        parsed = json.loads(raw)
+    except json.JSONDecodeError:
+        return None
+    return parsed if isinstance(parsed, dict) else None
+
+
+def _normalized_doc_ids(
+    document_id: str | None,
+    document_ids: list[str] | None,
+) -> list[str] | None:
+    """None = unrestricted. [] = match nothing. else = ids to keep.
+
+    ``document_id`` wins when both are set (the /search body filter).
+    """
+    if document_id is not None:
+        return [document_id]
+    if document_ids is None:
+        return None
+    out: list[str] = []
+    seen: set[str] = set()
+    for did in document_ids:
+        if not isinstance(did, str) or not did.strip() or did in seen:
+            continue
+        seen.add(did)
+        out.append(did)
+        if len(out) >= _DOC_IDS_MAX:
+            break
+    return out
 
 
 def ns_key(tenant_id: str, product: str) -> str:
@@ -83,6 +120,18 @@ class ChunkRow:
     section_id: str | None = None
     section_path: str | None = None
     source_kind: str | None = None
+    # Stage 1: retrieval_text is what dense/BM25/rerank see; primary_content is
+    # the clean cited span. Both NULL on pre-migration rows → fall back to content.
+    retrieval_text: str | None = None
+    primary_content: str | None = None
+    # Stage 5.2: table-row / block metadata (row_label lives here, never in
+    # cited content). NULL on pre-migration rows.
+    meta: dict | None = None
+    # Copied from documents.identity at fetch (not a chunks column).
+    identity: dict | None = None
+    # Stage 3.4: ingest-time LLM situating sentence. Index-time only; baked
+    # into retrieval_text and never stored as its own column or cited.
+    retrieval_prefix: str | None = None
 
 
 @dataclass
@@ -132,7 +181,9 @@ CREATE TABLE IF NOT EXISTS documents (
     title       TEXT NOT NULL DEFAULT '',
     source_kind TEXT NOT NULL DEFAULT 'text',
     chunk_count INTEGER NOT NULL DEFAULT 0,
-    indexed_at  TEXT NOT NULL
+    indexed_at  TEXT NOT NULL,
+    identity    TEXT,
+    quality     TEXT
 );
 CREATE TABLE IF NOT EXISTS chunks (
     id            INTEGER PRIMARY KEY,
@@ -150,6 +201,9 @@ CREATE TABLE IF NOT EXISTS chunks (
     bbox          TEXT,
     section_id    TEXT,
     section_path  TEXT,
+    retrieval_text  TEXT,
+    primary_content TEXT,
+    meta          TEXT,
     emb           BLOB
 );
 CREATE INDEX IF NOT EXISTS chunks_by_doc ON chunks (document_id, chunk_index);
@@ -276,6 +330,7 @@ class NsStore:
             if graph_enabled():
                 self._conn.executescript(_GRAPH_SCHEMA)
             self._migrate_section_columns()
+            self._migrate_retrieval_columns()
             self._verify_engraving()
 
     def _migrate_section_columns(self) -> None:
@@ -294,6 +349,21 @@ class NsStore:
         self._conn.execute(
             "CREATE INDEX IF NOT EXISTS chunks_by_section ON chunks (document_id, section_id)"
         )
+
+    def _migrate_retrieval_columns(self) -> None:
+        """Additive Stage 1/4 columns. A pre-migration ns file already has
+        ``chunks``/``documents``, so CREATE TABLE IF NOT EXISTS skipped them.
+        Idempotent via PRAGMA. ``retrieval_text IS NULL`` → callers fall back
+        to ``content`` (today's behavior)."""
+        chunk_cols = {row[1] for row in self._conn.execute("PRAGMA table_info(chunks)").fetchall()}
+        for col in ("retrieval_text", "primary_content", "meta"):
+            if col not in chunk_cols:
+                self._conn.execute(f"ALTER TABLE chunks ADD COLUMN {col} TEXT")
+        doc_cols = {row[1] for row in self._conn.execute("PRAGMA table_info(documents)").fetchall()}
+        if "identity" not in doc_cols:
+            self._conn.execute("ALTER TABLE documents ADD COLUMN identity TEXT")
+        if "quality" not in doc_cols:
+            self._conn.execute("ALTER TABLE documents ADD COLUMN quality TEXT")
 
     # ── ns engraving (file-swap defense) ─────────────────────────────────────
     def _verify_engraving(self) -> None:
@@ -363,6 +433,8 @@ class NsStore:
         embeddings: np.ndarray | None,
         wakati_texts: list[str],
         sections: list[SectionRow] | None = None,
+        identity: dict | None = None,
+        quality: dict | None = None,
     ) -> int:
         """Transactional idempotent re-index: the old document's rows (and
         their FTS entries + section tree) vanish and the new set lands, or
@@ -370,7 +442,9 @@ class NsStore:
         without vectors is NOT allowed — the caller 503s honestly before
         reaching here). ``sections`` is additive (Stage 4): None/[] simply
         stores no section tree, and chunks keep whatever section_id they carry
-        (typically None) — pre-Stage-4 behavior exactly."""
+        (typically None) — pre-Stage-4 behavior exactly. ``identity`` is the
+        Stage-4 document card (JSON on ``documents``); None stores NULL.
+        ``quality`` is the W2.4 honesty card; None stores NULL."""
         if embeddings is None or embeddings.shape[0] != len(rows):
             raise ValueError("embeddings must row-align with chunks (honest-fail upstream)")
         if len(wakati_texts) != len(rows):
@@ -381,17 +455,25 @@ class NsStore:
             self._ensure_embedding_profile_locked(int(embeddings.shape[1]))
             self._delete_doc_rows(document_id)
             self._conn.execute(
-                "INSERT OR REPLACE INTO documents (document_id, title, source_kind, chunk_count, indexed_at)"
-                " VALUES (?, ?, ?, ?, ?)",
-                (document_id, title, source_kind, len(rows), _now()),
+                "INSERT OR REPLACE INTO documents (document_id, title, source_kind, chunk_count, indexed_at, identity, quality)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (
+                    document_id,
+                    title,
+                    source_kind,
+                    len(rows),
+                    _now(),
+                    json.dumps(identity, ensure_ascii=False) if identity else None,
+                    json.dumps(quality, ensure_ascii=False) if quality else None,
+                ),
             )
             for i, r in enumerate(rows):
                 emb_blob = np.ascontiguousarray(embeddings[i], dtype=np.float32).tobytes()
                 cur = self._conn.execute(
                     "INSERT INTO chunks (chunk_id, document_id, chunk_index, evidence_type,"
                     " table_index, content, wakati, char_start, char_end, page_start, page_end,"
-                    " bbox, section_id, section_path, emb)"
-                    " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    " bbox, section_id, section_path, retrieval_text, primary_content, meta, emb)"
+                    " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     (
                         r.chunk_id,
                         document_id,
@@ -407,6 +489,9 @@ class NsStore:
                         json.dumps(r.bbox) if r.bbox is not None else None,
                         r.section_id,
                         r.section_path,
+                        r.retrieval_text,
+                        r.primary_content,
+                        json.dumps(r.meta, ensure_ascii=False) if r.meta else None,
                         emb_blob,
                     ),
                 )
@@ -453,6 +538,15 @@ class NsStore:
         with self._lock, self._conn:
             return self._delete_doc_rows(document_id)
 
+    def document_quality(self, document_id: str) -> dict | None:
+        """W2.4 honesty card. Missing / malformed → None (fail-soft)."""
+        row = self._conn.execute(
+            "SELECT quality FROM documents WHERE document_id = ?", (document_id,)
+        ).fetchone()
+        if not row:
+            return None
+        return _json_object(row[0])
+
     # ── retrieval primitives ─────────────────────────────────────────────────
     def bm25_top(
         self,
@@ -460,21 +554,27 @@ class NsStore:
         limit: int,
         document_id: str | None = None,
         char_range: tuple[int, int] | None = None,
+        document_ids: list[str] | None = None,
     ) -> list[tuple[int, float]]:
         """(rowid, bm25_rank) best-first. bm25() is lower-is-better; we return
         it as-is — RRF consumes RANKS, never raw scores. ``char_range`` (Stage 5
         section scope) restricts to prose chunks whose char_start is in
         [lo, hi) — the section's nested span, so a parent scope includes its
-        subsections."""
+        subsections. ``document_ids`` (Stage 6.2) is an IN-list; empty → no hits.
+        """
         if not match_expr:
+            return []
+        ids = _normalized_doc_ids(document_id, document_ids)
+        if ids is not None and not ids:
             return []
         where = ["chunks_fts MATCH ?"]
         params: list = [match_expr]
-        need_join = document_id is not None or char_range is not None
+        need_join = ids is not None or char_range is not None
         joins = " JOIN chunks c ON c.id = f.rowid" if need_join else ""
-        if document_id is not None:
-            where.append("c.document_id = ?")
-            params.append(document_id)
+        if ids is not None:
+            qmarks = ",".join("?" for _ in ids)
+            where.append(f"c.document_id IN ({qmarks})")
+            params.extend(ids)
         if char_range is not None:
             where.append("c.evidence_type = 'chunk'")
             where.append("c.char_start >= ?")
@@ -494,15 +594,21 @@ class NsStore:
         limit: int,
         document_id: str | None = None,
         char_range: tuple[int, int] | None = None,
+        document_ids: list[str] | None = None,
     ) -> list[tuple[int, float]]:
         """(rowid, cosine) best-first via brute-force dot (vectors stored
         L2-normalized; the query vec is normalized by the caller). ``char_range``
-        (Stage 5 section scope) restricts to prose chunks in [lo, hi)."""
+        (Stage 5 section scope) restricts to prose chunks in [lo, hi).
+        ``document_ids`` (Stage 6.2) is an IN-list; empty → no hits."""
+        ids = _normalized_doc_ids(document_id, document_ids)
+        if ids is not None and not ids:
+            return []
         clauses = ["emb IS NOT NULL"]
         params: list = []
-        if document_id is not None:
-            clauses.append("document_id = ?")
-            params.append(document_id)
+        if ids is not None:
+            qmarks = ",".join("?" for _ in ids)
+            clauses.append(f"document_id IN ({qmarks})")
+            params.extend(ids)
         if char_range is not None:
             clauses.append("evidence_type = 'chunk'")
             clauses.append("char_start >= ?")
@@ -513,11 +619,11 @@ class NsStore:
             rows = self._conn.execute(sql, params).fetchall()
         if not rows:
             return []
-        ids = np.array([r[0] for r in rows], dtype=np.int64)
+        ids_arr = np.array([r[0] for r in rows], dtype=np.int64)
         mat = np.vstack([np.frombuffer(r[1], dtype=np.float32) for r in rows])
         sims = mat @ query_vec.astype(np.float32)
         order = np.argsort(-sims)[:limit]
-        return [(int(ids[i]), float(sims[i])) for i in order]
+        return [(int(ids_arr[i]), float(sims[i])) for i in order]
 
     def fetch_chunks(self, rowids: list[int]) -> dict[int, ChunkRow]:
         if not rowids:
@@ -528,13 +634,15 @@ class NsStore:
                 f"""SELECT c.id, c.chunk_id, c.document_id, d.title, c.chunk_index,
                            c.evidence_type, c.table_index, c.content, c.char_start,
                            c.char_end, c.page_start, c.page_end, c.bbox,
-                           c.section_id, c.section_path, d.source_kind
+                           c.section_id, c.section_path, d.source_kind,
+                           c.retrieval_text, c.primary_content, c.meta, d.identity
                     FROM chunks c JOIN documents d ON d.document_id = c.document_id
                     WHERE c.id IN ({qmarks})""",
                 rowids,
             ).fetchall()
         out: dict[int, ChunkRow] = {}
         for r in rows:
+            ident = _json_object(r[19])
             out[int(r[0])] = ChunkRow(
                 chunk_id=r[1],
                 document_id=r[2],
@@ -551,6 +659,10 @@ class NsStore:
                 section_id=r[13],
                 section_path=r[14],
                 source_kind=r[15],
+                retrieval_text=r[16],
+                primary_content=r[17],
+                meta=_json_object(r[18]),
+                identity=ident,
             )
         return out
 
@@ -632,6 +744,41 @@ class NsStore:
                 (document_id,),
             ).fetchall()
         return [r[0] for r in rows]
+
+    def table_row_chunks(self, document_id: str, table_id: int) -> list[ChunkRow]:
+        """Sibling ``table_row`` chunks for one table, ordered by ``row_index``.
+
+        Neighbour expansion only — cited ``content`` is the raw row. ns-confined
+        by construction (this file is one tenant×product).
+        """
+        with self._lock:
+            ids = [
+                int(r[0])
+                for r in self._conn.execute(
+                    "SELECT id FROM chunks WHERE document_id = ?",
+                    (document_id,),
+                ).fetchall()
+            ]
+        if not ids:
+            return []
+        by_id = self.fetch_chunks(ids)
+        out: list[ChunkRow] = []
+        for row in by_id.values():
+            meta = row.meta if isinstance(row.meta, dict) else None
+            if not meta or meta.get("block_type") != "table_row":
+                continue
+            tid = meta.get("table_id")
+            if tid != table_id:
+                continue
+            out.append(row)
+
+        def _row_index(row: ChunkRow) -> int:
+            meta = row.meta if isinstance(row.meta, dict) else {}
+            ri = meta.get("row_index")
+            return ri if isinstance(ri, int) and not isinstance(ri, bool) else 10**9
+
+        out.sort(key=lambda r: (_row_index(r), r.chunk_index))
+        return out
 
     def stats(self) -> dict:
         with self._lock:

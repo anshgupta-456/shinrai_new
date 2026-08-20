@@ -73,6 +73,10 @@ def test_docx_extracts_paragraphs_and_tables_in_order():
     assert doc.page_count == 1
     chunks = chunk_parsed(doc)
     assert chunks and all(c.page_start == 1 and c.page_end == 1 for c in chunks)
+    assert len(doc.tables) == 1
+    assert doc.tables[0].rows == [["項目", "金額"], ["売上", "1000"]]
+    assert doc.tables[0].col_labels == ["項目", "金額"]
+    assert doc.tables[0].markdown == ""
 
 
 def test_docx_unreadable_is_422():
@@ -112,6 +116,13 @@ def test_xlsx_each_sheet_is_a_page_with_correct_numbering():
     for c in chunks:
         covered.update(range(c.page_start, c.page_end + 1))
     assert covered == {1, 2}
+    assert len(doc.tables) == 2
+    assert doc.tables[0].rows[0] == ["月", "金額"]
+    assert doc.tables[0].rows[1] == ["1月", "100"]
+    assert doc.tables[0].col_labels == ["月", "金額"]
+    assert doc.tables[0].markdown == ""
+    assert doc.tables[1].page_number == 2
+    assert doc.tables[1].rows[1] == ["家賃", "50"]
 
 
 def test_xlsx_number_and_none_formatting():
@@ -129,6 +140,27 @@ def test_xlsx_number_and_none_formatting():
     assert "a\t\t3.5" in doc.text
     # only one data row survived
     assert doc.text.count("\n") <= 1  # sheet title line + one data row
+
+
+def test_xlsx_merged_cells_fill_the_typed_grid():
+    from openpyxl import Workbook
+
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "CF"
+    ws.append(["Activity", "USD mm"])
+    ws["A2"] = "Cash from Operations"
+    ws["B2"] = 340.1
+    ws["B3"] = 12.0
+    ws.merge_cells("A2:A3")
+    buf = io.BytesIO()
+    wb.save(buf)
+    doc = XlsxParser().parse(buf.getvalue(), "cf.xlsx")
+    assert doc.tables[0].rows[1][0] == "Cash from Operations"
+    assert doc.tables[0].rows[2][0] == "Cash from Operations"
+    assert doc.tables[0].rows[1][1] == "340.1"
+    assert "Cash from Operations\t340.1" in doc.text
+    assert "Cash from Operations\t12" in doc.text
 
 
 def test_xlsx_unreadable_is_422():

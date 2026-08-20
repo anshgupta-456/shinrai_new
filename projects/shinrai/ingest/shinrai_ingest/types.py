@@ -40,6 +40,9 @@ class StructuredTable:
     markdown: str = ""
     raw_text: str = ""
 
+    header_rows: list[list[str]] = field(default_factory=list)
+    col_labels: list[str] = field(default_factory=list)
+
     def to_dict(self) -> dict:
         return {
             "table_index": self.table_index,
@@ -48,6 +51,8 @@ class StructuredTable:
             "row_count": self.row_count,
             "column_count": self.column_count,
             "cells": self.rows,
+            "header_rows": self.header_rows,
+            "col_labels": self.col_labels,
             "markdown": self.markdown,
             "raw_text": self.raw_text,
         }

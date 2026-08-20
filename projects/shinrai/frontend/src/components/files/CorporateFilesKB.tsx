@@ -19,6 +19,7 @@ import {
 import { SkeletonFileList } from "@/components/ui/Skeleton";
 import { useApp } from "@/lib/app-context";
 import { deleteFile, ingestFileWithProgress, listFiles, pingHealth, type FileRow } from "@/lib/coreClient";
+import { parseFileQuality, qualityChip } from "@/lib/fileQuality";
 import { productPath } from "@/lib/product-routes";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
@@ -144,7 +145,7 @@ function ago(iso?: string, ja = false): string {
 // indexed nothing is indistinguishable from one whose job never ran.
 function hasParseEvidence(row: FileRow): boolean {
     const m = metaOf(row);
-    return m.source_kind !== undefined || m.page_count !== undefined || m.ocr_used !== undefined;
+    return m.source_kind !== undefined || m.page_count !== undefined || m.ocr_used !== undefined || m.quality !== undefined;
 }
 // BE-written file statuses (routes/ingest.ts): processing · transcribing · done
 // · failed, plus null — either a metadata-only row no job picks up, or the sync
@@ -1345,6 +1346,22 @@ function FileExplorerRow({
                                         {t("AI summary", "AI要約")}
                                     </span>
                                 )}
+                                {(() => {
+                                    const chip = qualityChip(parseFileQuality(row.meta), ja);
+                                    if (!chip) return null;
+                                    return (
+                                        <span
+                                            className={`rounded-md px-1.5 py-0.5 text-[10px] font-medium ${
+                                                chip.kind === "degraded"
+                                                    ? "bg-amber-50 text-amber-800"
+                                                    : "bg-slate-100 text-slate-600"
+                                            }`}
+                                            title={chip.label}
+                                        >
+                                            {chip.label}
+                                        </span>
+                                    );
+                                })()}
                             </span>
                             <span className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-xs text-slate-500">
                                 <span className="inline-flex items-center gap-1">

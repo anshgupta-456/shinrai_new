@@ -389,10 +389,9 @@ test("extractCitationRefs: many duplicates collapse to a single sorted unique se
 
 // ───────── verifyCitations: TRUST invariants + structural guarantees ─────────
 
-test("verifyCitations: TRUST — 'partial' verdict is NEVER emitted by the v1 binary verifier", () => {
-    // CitationVerification has three members (supported|partial|unsupported), but v1 is
-    // strictly binary: a marker is supported (known) or unsupported (unknown), never partial.
-    // Even when an upstream citation carries verification:"partial", v1 must NOT echo it.
+test("verifyCitations: TRUST — 'partial' is not echoed from citation.verification (existence check stays binary)", () => {
+    // Without numbersByRef the verifier stays binary: known marker → supported,
+    // unknown → unsupported. An upstream verification:"partial" must NOT leak.
     const out = verifyCitations("[1] [2] [9]", [
         mkCitation(1, { verification: "partial" }),
         mkCitation(2, { verification: "partial" }),
@@ -485,5 +484,45 @@ test("verifyCitations: file-only citation (bbox=null, evidence_type=chunk, no pa
     const out = verifyCitations("[1]", [
         mkCitation(1, { bbox: null, page_start: 0, page_end: 0 }),
     ]);
+    assert.equal(out[0].status, "supported");
+});
+
+// ───────── Stage 7.3: numeric claim vs cited chunk meta.numbers ─────────────
+test("verifyCitations: numeric claim matching cited meta.numbers stays supported", () => {
+    const out = verifyCitations("Cash from operations was 340.1 [1].", [mkCitation(1)], {
+        numbersByRef: { 1: ["340.1"] },
+    });
+    assert.deepEqual(out, [
+        { type: "citation_verification", ref: 1, status: "supported", trust_score: 1 },
+    ]);
+});
+
+test("verifyCitations: 1.8x cited against a 1.4 chunk is partial", () => {
+    const out = verifyCitations("The ratio is 1.8x [1].", [mkCitation(1)], {
+        numbersByRef: { 1: ["1.4"] },
+    });
+    assert.equal(out[0].status, "partial");
+    assert.equal(out[0].trust_score, 0.5);
+});
+
+test("verifyCitations: nearby citations do not steal each other's numbers", () => {
+    const out = verifyCitations("The ratio is 1.8x [1], not 1.4x [2].", [mkCitation(1), mkCitation(2)], {
+        numbersByRef: { 1: ["1.8"], 2: ["1.4"] },
+    });
+    assert.equal(out[0].status, "supported");
+    assert.equal(out[1].status, "supported");
+});
+
+test("verifyCitations: missing meta.numbers is fail-soft supported", () => {
+    const out = verifyCitations("Cash was 340.1 [1].", [mkCitation(1)], {
+        numbersByRef: { 1: [] },
+    });
+    assert.equal(out[0].status, "supported");
+});
+
+test("verifyCitations: qualitative claim with a numbered chunk stays supported", () => {
+    const out = verifyCitations("Operations improved [1].", [mkCitation(1)], {
+        numbersByRef: { 1: ["340.1"] },
+    });
     assert.equal(out[0].status, "supported");
 });
