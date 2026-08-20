@@ -91,7 +91,8 @@ export async function driveCalendarSuggestion(
         `[automated email→calendar suggestion]\n` +
         `An email appears to propose an event. If it is a genuine scheduling request, ` +
         `draft it with calendar_create_event for my approval — title/time/location ONLY ` +
-        `from the data below, never invented. If it is not genuine (newsletter, ad, ` +
+        `from the data below, never invented. Set attach_meet false unless the email is ` +
+        `explicitly a video/online meeting. If it is not genuine (newsletter, ad, ` +
         `auto-notice), briefly say no event is needed and do nothing else.\n` +
         `Candidate: ${JSON.stringify(candidate)}\n` +
         `From: ${email.from_addr.slice(0, 200)}\nSubject: ${email.subject.slice(0, 300)}\n` +

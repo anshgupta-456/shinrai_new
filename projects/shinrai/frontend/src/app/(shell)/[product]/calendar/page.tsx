@@ -33,6 +33,7 @@ import {
     listApprovals,
     listCalendarEventsWithStatus,
     type CalendarEventSummary,
+    isGoogleMeetUrl,
 } from "@/lib/coreClient";
 
 const CALENDAR_ACTIONS = new Set(["calendar_create_event", "calendar_update_event"]);
@@ -253,10 +254,9 @@ function CalendarPageInner() {
                         title: ev.title,
                         tone: TONES[i % TONES.length],
                         where: ev.location || undefined,
-                        icon:
-                            ev.attendees.length > 0 ? (
-                                <SiGooglemeet className="h-3 w-3 text-[#00897B]" />
-                            ) : undefined,
+                        icon: ev.meet_url ? (
+                            <SiGooglemeet className="h-3 w-3 text-[#00897B]" />
+                        ) : undefined,
                         ref: ev,
                     };
                 })
@@ -687,6 +687,18 @@ function CalendarPageInner() {
                                 </p>
                                 {selected.location ? (
                                     <p className="mt-1 text-xs text-slate-600">{selected.location}</p>
+                                ) : null}
+                                {selected.meet_url && isGoogleMeetUrl(selected.meet_url) ? (
+                                    <button
+                                        type="button"
+                                        className="mt-3 inline-flex items-center gap-1.5 rounded-md bg-[#00897B] px-3 py-1.5 text-xs font-medium text-white hover:bg-[#00796B]"
+                                        onClick={() =>
+                                            window.open(selected.meet_url, "_blank", "noopener,noreferrer")
+                                        }
+                                    >
+                                        <SiGooglemeet className="h-3.5 w-3.5" aria-hidden />
+                                        {messages.joinGoogleMeet}
+                                    </button>
                                 ) : null}
                             </div>
                             <button

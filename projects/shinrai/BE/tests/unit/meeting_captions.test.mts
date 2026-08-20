@@ -309,3 +309,24 @@ test("audio spanning a segment boundary is carried into the next segment", async
     delete process.env.SHINRAI_CAPTION_SEGMENT_MAX_MS;
     delete process.env.SHINRAI_CAPTION_OVERLAP_MS;
 });
+
+test("sourceSpeaker is the caption identity for this client's microphone", async () => {
+    resetAudioSessionsForTests();
+    process.env.SHINRAI_CAPTION_TICK_MS = "40";
+    const em = recorder();
+    await withAsr(["hello from the mic"], async () => {
+        const loop = startCaptionLoop({
+            key: KEY,
+            emitter: em as never,
+            sourceSpeaker: "Akaksha",
+        });
+        feed();
+        await tick(80);
+        await loop.stop();
+    });
+    const partial = em.frames.find((f) => f.type === "caption_partial") as { speaker?: string };
+    const final = em.frames.find((f) => f.type === "caption_final") as { speaker?: string };
+    assert.equal(partial?.speaker, "Akaksha");
+    assert.equal(final?.speaker, "Akaksha");
+    delete process.env.SHINRAI_CAPTION_TICK_MS;
+});

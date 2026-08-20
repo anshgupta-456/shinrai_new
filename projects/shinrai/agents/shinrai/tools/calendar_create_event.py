@@ -16,6 +16,10 @@ register_mint_tool(
         "location": {"type": "string", "description": "Location or meeting URL (optional)."},
         "attendees": {"type": "string", "description": "Attendee emails, comma-separated (optional)."},
         "notes": {"type": "string", "description": "Event description/notes (optional)."},
+        "attach_meet": {
+            "type": "string",
+            "description": "Set true (default) to attach a Google Meet video room. Set false for in-person-only events.",
+        },
     },
     required=["title", "starts_at", "ends_at"],
     title_of=lambda a: f"New event: {a.get('title', '')}",

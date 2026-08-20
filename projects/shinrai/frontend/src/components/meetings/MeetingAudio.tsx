@@ -4,6 +4,7 @@
 import { useApp } from "@/lib/app-context";
 import {
     generateMeetingMinutes,
+    patchMeetingSpeakers,
     postTurn,
     uploadMeetingAudio,
     upsertChat,
@@ -36,6 +37,33 @@ function metaOf(row: FileRow): Record<string, unknown> {
 
 function ts(sec: number): string {
     return `${Math.floor(sec / 60)}:${String(Math.floor(sec % 60)).padStart(2, "0")}`;
+}
+
+function speakerLabelsFromMeta(meta: Record<string, unknown>): Record<string, string> {
+    const raw = meta.speaker_overrides;
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
+    const out: Record<string, string> = {};
+    for (const [id, value] of Object.entries(raw as Record<string, unknown>)) {
+        if (!value || typeof value !== "object" || Array.isArray(value)) continue;
+        const name = (value as { display_name?: unknown }).display_name;
+        if (typeof name === "string" && name.trim()) out[id] = name.trim();
+    }
+    return out;
+}
+
+function speakerNameSuggestions(attendees: string[]): string[] {
+    const seen = new Set<string>();
+    const out: string[] = [];
+    for (const raw of attendees) {
+        const trimmed = raw.trim();
+        if (!trimmed) continue;
+        const n = trimmed.includes("@") ? (trimmed.split("@")[0] ?? "").trim() : trimmed;
+        const key = n.toLowerCase();
+        if (!n || seen.has(key)) continue;
+        seen.add(key);
+        out.push(n);
+    }
+    return out.slice(0, 24);
 }
 
 function pickRecorderMime(): { mime: string; ext: string } {
@@ -82,6 +110,7 @@ export const MeetingAudio = forwardRef<
         meetingId: string;
         meetingTitle: string;
         files: FileRow[];
+        attendees?: string[];
         onChanged: () => void | Promise<void>;
         onRecordingChange?: (active: boolean) => void;
         onRecordingStateChange?: (state: MeetingRecordingState) => void;
@@ -96,6 +125,7 @@ export const MeetingAudio = forwardRef<
         meetingId,
         meetingTitle,
         files,
+        attendees,
         onChanged,
         onRecordingChange,
         onRecordingStateChange,
@@ -343,6 +373,14 @@ export const MeetingAudio = forwardRef<
     const primaryMeta = primaryTranscript ? metaOf(primaryTranscript) : {};
     const segments = (primaryMeta.segments as TranscriptSegment[] | undefined) ?? [];
     const speakers = (primaryMeta.speakers as string[] | undefined) ?? [];
+    const speakerLabels = speakerLabelsFromMeta(primaryMeta);
+    const nameSuggestions = speakerNameSuggestions(attendees ?? []);
+
+    const commitSpeakerOverrides = (overrides: Record<string, string>) => {
+        void patchMeetingSpeakers(opts, meetingId, overrides)
+            .then(() => onChanged())
+            .catch(() => undefined);
+    };
 
     const generateMinutes = async () => {
         if (!primaryTranscript || generating) return;
@@ -624,6 +662,10 @@ export const MeetingAudio = forwardRef<
                                         ? String(metaOf(primaryRecording).blob_ext)
                                         : undefined
                                 }
+                                initialLabels={speakerLabels}
+                                nameSuggestions={nameSuggestions}
+                                labelsResetKey={primaryTranscript.file_id}
+                                onSpeakerOverrideCommit={commitSpeakerOverrides}
                             />
                         </details>
                     )}

@@ -10,6 +10,7 @@ import { resolveMeetingRecipe } from "./recipes.ts";
 import { beginPipeline, pushStage } from "./pipeline.ts";
 import { planMeetingRecovery } from "./recovery.ts";
 import { findTranscriptForMeeting, runtimeGenerateMinutes } from "./meetingsRuntime.ts";
+import { namedSegmentsForMinutes } from "../meetingSpeaker.ts";
 import { buildTimeline, buildTranscriptView, searchTranscript } from "./transcript.ts";
 import { extractActions, exportActions, listActions } from "./actions.ts";
 import {
@@ -169,7 +170,7 @@ async function runRecipe(
         if (!found) throw new Error("transcript_not_ready");
         const minutes_md = await runtimeGenerateMinutes({
             meetingTitle: String(input.title || meetingId).slice(0, 200),
-            segments: found.segments,
+            segments: namedSegmentsForMinutes(found.segments, found.ir?.speaker_overrides),
             locale: input.locale || "en",
             ns: { tenantId: tenant, product },
         });
