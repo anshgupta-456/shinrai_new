@@ -21,7 +21,7 @@ authority: single-source-of-truth
 > **Status:** **NORMATIVE** — engineers implement from this document; unresolved items are marked `OPEN` with an owner decision gate  
 > **SKU:** Corporate (`/corporate/meetings`)  
 > **Doctrine parents:** Factory Architecture · Engineering Orchestration (ADR-0007) · GBrain · Files/Ingest · ADR-0004 (HMAC moat) · ADR-0005 (Edu⟂Corp)  
-> **Companion operational docs (non-normative):** [Workflow](../../pipelines/meetings-workflow.md) · [Pipeline reference](../../pipelines/meetings.md) · [ASR service](../../services/asr.md)
+> **Companion operational docs (non-normative):** [SHINRAI Meet](../../meetings/SHINRAI-MEET.md) (GMeet companion / in-person) · [Workflow](../../pipelines/meetings-workflow.md) · [Pipeline reference](../../pipelines/meetings.md) · [ASR service](../../services/asr.md)
 
 !!! danger "Binding platform invariants (inherited — not renegotiable here)"
     1. **100 % on-prem** — no cloud ASR, LLM, embed, rerank, diarization, or hosted storage on tenant audio/minutes.  

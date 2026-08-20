@@ -23,4 +23,4 @@ date: 2026-08-02
     | VII APIs | [apis](meetings/apis.md) |
     | VIII Ops · Security · Testing · Future | [operations](meetings/operations.md) |
 
-Operator / API companions (non-normative): [Workflow](../pipelines/meetings-workflow.md) · [Pipeline reference](../pipelines/meetings.md).
+Operator / API companions (non-normative): **[SHINRAI Meet](../meetings/SHINRAI-MEET.md)** (GMeet companion / in-person, as built) · [Workflow](../pipelines/meetings-workflow.md) · [Pipeline reference](../pipelines/meetings.md).
