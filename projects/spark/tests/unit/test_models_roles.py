@@ -28,6 +28,13 @@ def test_genius_publishes_both_product_aliases() -> None:
     assert aliases_for(ProductRole.FASTLANE) == ("shinrai-fast",)
     assert aliases_for(ProductRole.OCR) == ()
     assert aliases_for(ProductRole.ASR) == ()
+    assert aliases_for(ProductRole.HERMES) == ()
+    assert aliases_for(ProductRole.INGEST) == ()
+    assert aliases_for(ProductRole.SEARCH) == ()
+    assert aliases_for(ProductRole.RENDER) == ()
+    assert aliases_for(ProductRole.COMPILE) == ()
+    assert aliases_for(ProductRole.HERMES_EDUCATION) == ()
+    assert aliases_for(ProductRole.HERMES_FACTORY) == ()
 
 
 def test_corporate_required_roles_are_embed_rerank_genius() -> None:
@@ -42,9 +49,23 @@ def test_corporate_required_roles_are_embed_rerank_genius() -> None:
     assert ProductRole.FACTORY_VISION_12B not in required_roles("factory")
     assert ProductRole.OCR not in required_roles("corporate")
     assert ProductRole.ASR not in required_roles("corporate")
+    assert ProductRole.HERMES not in required_roles("corporate")
+    assert ProductRole.INGEST not in required_roles("corporate")
+    assert ProductRole.SEARCH not in required_roles("corporate")
+    assert ProductRole.RENDER not in required_roles("corporate")
+    assert ProductRole.COMPILE not in required_roles("corporate")
+    assert ProductRole.HERMES_EDUCATION not in required_roles("corporate")
+    assert ProductRole.HERMES_FACTORY not in required_roles("corporate")
     assert ProductRole.FASTLANE not in required_roles("corporate")
     assert is_sidecar_role(ProductRole.OCR)
     assert is_sidecar_role(ProductRole.ASR)
+    assert is_sidecar_role(ProductRole.HERMES)
+    assert is_sidecar_role(ProductRole.INGEST)
+    assert is_sidecar_role(ProductRole.SEARCH)
+    assert is_sidecar_role(ProductRole.RENDER)
+    assert is_sidecar_role(ProductRole.COMPILE)
+    assert is_sidecar_role(ProductRole.HERMES_EDUCATION)
+    assert is_sidecar_role(ProductRole.HERMES_FACTORY)
     assert not is_sidecar_role(ProductRole.GENIUS)
 
 
@@ -124,5 +145,19 @@ def test_spark_manifest_cannot_fill_ocr_or_asr() -> None:
     manifest = unwrap(PARSER.parse(manifests.ocr_bytes()))
     ocr = role_fits(ProductRole.OCR, manifest)
     asr = role_fits(ProductRole.ASR, manifest)
+    hermes = role_fits(ProductRole.HERMES, manifest)
+    ingest = role_fits(ProductRole.INGEST, manifest)
+    search = role_fits(ProductRole.SEARCH, manifest)
+    render = role_fits(ProductRole.RENDER, manifest)
+    compile_ = role_fits(ProductRole.COMPILE, manifest)
+    hermes_edu = role_fits(ProductRole.HERMES_EDUCATION, manifest)
+    hermes_factory = role_fits(ProductRole.HERMES_FACTORY, manifest)
     assert is_err(ocr) and ocr.error.code == "wrong_plane"
     assert is_err(asr) and asr.error.code == "wrong_plane"
+    assert is_err(hermes) and hermes.error.code == "wrong_plane"
+    assert is_err(ingest) and ingest.error.code == "wrong_plane"
+    assert is_err(search) and search.error.code == "wrong_plane"
+    assert is_err(render) and render.error.code == "wrong_plane"
+    assert is_err(compile_) and compile_.error.code == "wrong_plane"
+    assert is_err(hermes_edu) and hermes_edu.error.code == "wrong_plane"
+    assert is_err(hermes_factory) and hermes_factory.error.code == "wrong_plane"

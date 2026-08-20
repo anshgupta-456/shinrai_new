@@ -1,0 +1,29 @@
+# Factory CadQuery compile sidecar (:8422). Not a Spark resident.
+#
+# THE MANIFEST IS THE PLUGIN. Factory API still calls FACTORY_COMPILE_URL /compile.
+# Temp artifacts stay under FACTORY_COMPILE_DIR, not this plugin folder.
+# Bind: bash ops/spark-role-bind.sh bind compile factory-compile
+# Not SKU-required. Pack copy: --with-compile or --with-all-sidecars
+
+apiVersion: shinrai.sidecar/v1
+kind: SidecarPlugin
+
+metadata:
+  name: factory-compile
+  version: "0.1.0"
+  license: proprietary
+  producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
+
+runtime:
+  plane: sidecar
+  endpoint: /compile
+  default_url: http://127.0.0.1:8422
+  env: FACTORY_COMPILE_URL
+
+capabilities:
+  modalities: [text]
+  features: [compile]
+  languages: [ja, en]
+
+privacy:
+  stateless: true

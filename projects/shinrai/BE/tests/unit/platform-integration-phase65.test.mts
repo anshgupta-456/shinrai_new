@@ -174,6 +174,28 @@ test("dashboard + health", async () => {
     const health = await buildHealthDashboard(product);
     assert.ok(health.components.some((c) => c.id === "core"));
     assert.ok(health.components.some((c) => c.id === "spark"));
+    assert.ok(health.components.some((c) => c.id === "ocr"));
+    assert.ok(health.components.some((c) => c.id === "asr"));
+    assert.ok(health.components.some((c) => c.id === "hermes"));
+    assert.ok(health.components.some((c) => c.id === "ingest"));
+    assert.ok(health.components.some((c) => c.id === "search"));
+    assert.ok(health.components.some((c) => c.id === "render"));
+    assert.ok(health.components.some((c) => c.id === "compile"));
+    assert.ok(health.components.some((c) => c.id === "hermes-education"));
+    assert.ok(health.components.some((c) => c.id === "hermes-factory"));
+});
+
+test("configured but unreachable sidecars are degraded, not overall error", async () => {
+    const env = { ...process.env };
+    delete env.SHINRAI_SPARK_URL;
+    env.SHINRAI_AGENT_RUNTIME_URL_EDUCATION = "http://127.0.0.1:1";
+    env.SHINRAI_AGENT_RUNTIME_URL_FACTORY = "http://127.0.0.1:1";
+    const health = await buildHealthDashboard(product, env);
+    const edu = health.components.find((c) => c.id === "hermes-education");
+    const factory = health.components.find((c) => c.id === "hermes-factory");
+    assert.equal(edu?.status, "degraded");
+    assert.equal(factory?.status, "degraded");
+    assert.equal(health.overall, "degraded");
 });
 
 test("performance + recovery + security", () => {

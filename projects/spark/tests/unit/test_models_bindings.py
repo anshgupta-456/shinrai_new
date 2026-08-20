@@ -108,10 +108,26 @@ def test_optional_factory_vision_12b_is_accepted_on_corporate() -> None:
 
 
 def test_optional_ocr_and_asr_are_accepted_on_corporate() -> None:
-    raw = VALID.replace(
-        b"rerank: plugin-rerank",
-        b"rerank: plugin-rerank\n  ocr: plugin-ocr\n  asr: plugin-asr",
+    extra = (
+        b"rerank: plugin-rerank\n"
+        b"  ocr: plugin-ocr\n"
+        b"  asr: plugin-asr\n"
+        b"  hermes: plugin-hermes\n"
+        b"  ingest: plugin-ingest\n"
+        b"  search: plugin-search\n"
+        b"  render: plugin-render\n"
+        b"  compile: plugin-compile\n"
+        b"  hermes-education: plugin-hermes-edu\n"
+        b"  hermes-factory: plugin-hermes-factory"
     )
+    raw = VALID.replace(b"rerank: plugin-rerank", extra)
     bindings = unwrap(parse_bindings(raw))
     assert bindings.roles[ProductRole.OCR] == "plugin-ocr"
     assert bindings.roles[ProductRole.ASR] == "plugin-asr"
+    assert bindings.roles[ProductRole.HERMES] == "plugin-hermes"
+    assert bindings.roles[ProductRole.INGEST] == "plugin-ingest"
+    assert bindings.roles[ProductRole.SEARCH] == "plugin-search"
+    assert bindings.roles[ProductRole.RENDER] == "plugin-render"
+    assert bindings.roles[ProductRole.COMPILE] == "plugin-compile"
+    assert bindings.roles[ProductRole.HERMES_EDUCATION] == "plugin-hermes-edu"
+    assert bindings.roles[ProductRole.HERMES_FACTORY] == "plugin-hermes-factory"

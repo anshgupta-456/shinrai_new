@@ -1,0 +1,30 @@
+# Doc-ingest sidecar (:8209). Not a Spark resident.
+#
+# THE MANIFEST IS THE PLUGIN. The process stays shinrai_ingest (LiteParse/ODL/Paddle).
+# Core still POSTs SHINRAI_INGEST_URL /ingest. NEVER embeds, NEVER writes GBrain.
+# Paddle :8829 stays a child of this sidecar, not its own role.
+# Bind: bash ops/spark-role-bind.sh bind ingest shinrai-ingest
+# Not SKU-required. Bound in Corporate bindings.yaml. Pack copy: --with-ingest
+
+apiVersion: shinrai.sidecar/v1
+kind: SidecarPlugin
+
+metadata:
+  name: shinrai-ingest
+  version: "0.1.0"
+  license: proprietary
+  producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
+
+runtime:
+  plane: sidecar
+  endpoint: /ingest
+  default_url: http://127.0.0.1:8209
+  env: SHINRAI_INGEST_URL
+
+capabilities:
+  modalities: [vision, text]
+  features: [ingest]
+  languages: [ja, en]
+
+privacy:
+  stateless: true

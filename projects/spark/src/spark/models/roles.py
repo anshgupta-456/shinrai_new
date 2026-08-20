@@ -27,6 +27,13 @@ class ProductRole(StrEnum):
     FACTORY_VISION_12B = "factory-vision-12b"
     OCR = "ocr"
     ASR = "asr"
+    HERMES = "hermes"
+    INGEST = "ingest"
+    SEARCH = "search"
+    RENDER = "render"
+    COMPILE = "compile"
+    HERMES_EDUCATION = "hermes-education"
+    HERMES_FACTORY = "hermes-factory"
 
 
 BOOT_ORDER: Final[tuple[ProductRole, ...]] = (
@@ -74,15 +81,23 @@ def aliases_for(role: ProductRole) -> tuple[str, ...]:  # noqa: PLR0911 — one 
         return ("factory-vlm",)
     if role is ProductRole.FACTORY_VISION_12B:
         return ("factory-vision-12b", "factory-vision")
-    if role is ProductRole.OCR:
-        return ()
-    if role is ProductRole.ASR:
+    if is_sidecar_role(role):
         return ()
     raise RuntimeError(f"unhandled role {role}")
 
 
 def is_sidecar_role(role: ProductRole) -> bool:
-    return role in {ProductRole.OCR, ProductRole.ASR}
+    return role in {
+        ProductRole.OCR,
+        ProductRole.ASR,
+        ProductRole.HERMES,
+        ProductRole.INGEST,
+        ProductRole.SEARCH,
+        ProductRole.RENDER,
+        ProductRole.COMPILE,
+        ProductRole.HERMES_EDUCATION,
+        ProductRole.HERMES_FACTORY,
+    }
 
 
 def required_roles(sku: str) -> tuple[ProductRole, ...]:
@@ -180,7 +195,7 @@ def role_fits(  # noqa: PLR0911,PLR0912 — one return per refusal reason, by de
             )
         return Ok(None)
 
-    if role is ProductRole.OCR or role is ProductRole.ASR:
+    if is_sidecar_role(role):
         return Err(RoleFitError(role, "wrong_plane", "sidecar"))
 
     return Err(RoleFitError(role, "unknown_role", role.value))

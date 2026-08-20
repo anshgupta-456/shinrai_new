@@ -86,6 +86,14 @@ services:
       SHINRAI_BRAIN_URL: http://gbrain:8210
       SHINRAI_FACTORY_BRAIN_URL: http://gbrain-factory:8210
       SHINRAI_INGEST_URL: http://ingest:8209
+      # Health probes only. Render/compile share this compose (same DNS as factory).
+      # SearXNG is a *separate* stack (`deploy/searxng`); do not default a URL or
+      # GET /health waits 2s when it is down (Files pingHealth). Opt in with
+      # SHINRAI_BE_SEARXNG_URL=http://host.docker.internal:8230. Hermes still uses
+      # host-loopback SEARXNG_URL from ws-product-deploy.
+      SEARXNG_URL: ${SHINRAI_BE_SEARXNG_URL:-}
+      FACTORY_RENDER_URL: http://factory-render:8421
+      FACTORY_COMPILE_URL: http://factory-compile:8422
       # Unlimited-OCR doc-processing MCP (baidu/Unlimited-OCR, GPU, on-prem) — the
       # doc lane for ALL 3 products via SHINRAI's OWN `unlimited-ocr` service
       # (below), reached by name. core-be owns /agent/ingest for every product,

@@ -2,6 +2,8 @@
  *  Adapted from StarTrail-org/PixelRAG + baidu/Unlimited-OCR. On-prem only.
  *  Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社 */
 
+import { productOcrBaseUrl } from "./localFirst/extract.ts";
+
 const SKILL = `You read ONE page image plus a verbatim OCR baseline and produce structured Markdown.
 Reproduce the page faithfully: handwriting, printed text, charts, tables, title blocks, and manufacturing callouts (φ, ø, R, t=).
 Copy visible numbers, axis labels, and table cells verbatim. Image wins over OCR on conflicts.
@@ -19,8 +21,7 @@ function qwen9bDocModel(): string {
 }
 
 function unlimitedOcrBase(): string | null {
-    const u = (process.env.SHINRAI_UNLIMITED_OCR_URL || "").trim().replace(/\/+$/, "");
-    return u || null;
+    return productOcrBaseUrl();
 }
 
 function mimeForFilename(filename: string): string {

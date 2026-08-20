@@ -1,4 +1,4 @@
-"""Sidecar plugins: product OCR/ASR stay off the Spark engine.
+"""Sidecar plugins: product HTTP services that stay off the Spark engine.
 
 A sidecar plugin is a drop-in folder with ``sidecar.yaml``. It never occupies a Spark
 alias and never counts against ``max_llm_residents``. Swap is still bind-by-role.
@@ -213,6 +213,19 @@ def parse_sidecar(  # noqa: PLR0911,PLR0912,PLR0915 — one return per schema re
     )
 
 
+SIDECAR_NEED: Final[dict[ProductRole, tuple[str, str, str]]] = {
+    ProductRole.OCR: ("/v1/parse", "parse", "vision"),
+    ProductRole.ASR: ("/transcribe", "transcribe", "audio"),
+    ProductRole.HERMES: ("/v1/runs", "runs", "text"),
+    ProductRole.HERMES_EDUCATION: ("/v1/runs", "runs", "text"),
+    ProductRole.HERMES_FACTORY: ("/v1/runs", "runs", "text"),
+    ProductRole.INGEST: ("/ingest", "ingest", "vision"),
+    ProductRole.SEARCH: ("/search", "search", "text"),
+    ProductRole.RENDER: ("/render", "render", "text"),
+    ProductRole.COMPILE: ("/compile", "compile", "text"),
+}
+
+
 def sidecar_fits(  # noqa: PLR0911 — one return per refusal reason, by design
     role: ProductRole, manifest: SidecarManifest
 ) -> Outcome[None, RoleFitError]:
@@ -224,20 +237,14 @@ def sidecar_fits(  # noqa: PLR0911 — one return per refusal reason, by design
     for lang in ("ja", "en"):
         if lang not in langs:
             return Err(RoleFitError(role, "missing_language", lang))
-    if role is ProductRole.OCR:
-        if manifest.runtime.endpoint != "/v1/parse":
-            return Err(RoleFitError(role, "wrong_endpoint", manifest.runtime.endpoint))
-        if "parse" not in feats:
-            return Err(RoleFitError(role, "missing_feature", "parse"))
-        if "vision" not in mods:
-            return Err(RoleFitError(role, "missing_modality", "vision"))
-        return Ok(None)
-    if role is ProductRole.ASR:
-        if manifest.runtime.endpoint != "/transcribe":
-            return Err(RoleFitError(role, "wrong_endpoint", manifest.runtime.endpoint))
-        if "transcribe" not in feats:
-            return Err(RoleFitError(role, "missing_feature", "transcribe"))
-        if "audio" not in mods:
-            return Err(RoleFitError(role, "missing_modality", "audio"))
-        return Ok(None)
-    return Err(RoleFitError(role, "unknown_role", role.value))
+    need = SIDECAR_NEED.get(role)
+    if need is None:
+        return Err(RoleFitError(role, "unknown_role", role.value))
+    endpoint, feature, modality = need
+    if manifest.runtime.endpoint != endpoint:
+        return Err(RoleFitError(role, "wrong_endpoint", manifest.runtime.endpoint))
+    if feature not in feats:
+        return Err(RoleFitError(role, "missing_feature", feature))
+    if modality not in mods:
+        return Err(RoleFitError(role, "missing_modality", modality))
+    return Ok(None)

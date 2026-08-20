@@ -143,9 +143,11 @@ cd D:\shinrai\projects\shinrai\frontend
 npm run dev
 ```
 
-**Assistant chat** also needs the hermes gateway on `:8801`. Point the runtime
-home at Ollama, then start it (do **not** delete the existing home — `mk-home.sh`
-cannot recreate it on Windows Python):
+**Assistant chat** also needs the hermes gateway on `:8801`. Hermes is a bindable
+sidecar plugin (`ops/spark-role-bind.sh bind hermes shinrai-hermes`), same class
+as OCR/ASR — Spark does not boot it, and chat is still Core → `:8801` → genius.
+Point the runtime home at Ollama, then start it (do **not** delete the existing
+home — `mk-home.sh` cannot recreate it on Windows Python):
 
 ```powershell
 # Edit %USERPROFILE%\.shinrai\runtime\corporate\config.yaml:
@@ -208,7 +210,11 @@ $env:SHINRAI_RERANK_URL = "http://127.0.0.1:8221"
 $env:SHINRAI_GBRAIN_DATA = "D:\shinrai\projects\shinrai\brain\.dev-data\gbrain"
 uv run uvicorn shinrai_gbrain.server:app --host 0.0.0.0 --port 8210
 
-# Ingest — :8209
+# Ingest — :8209 (sidecar plugin: ops/spark-role-bind.sh bind ingest shinrai-ingest)
+# Spark does not boot it. Core still POSTs SHINRAI_INGEST_URL /ingest.
+# Other bindable sidecars (also not Spark-booted): search shinrai-searxng :8230,
+# render factory-render :8421, compile factory-compile :8422,
+# hermes-education :8802, hermes-factory :8805.
 cd D:\shinrai\projects\shinrai\ingest
 uv sync
 uv run uvicorn shinrai_ingest.server:app --port 8209

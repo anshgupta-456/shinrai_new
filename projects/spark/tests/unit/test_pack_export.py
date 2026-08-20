@@ -223,3 +223,141 @@ def test_with_ocr_without_binding_is_refused(tmp_path: Path) -> None:
     )
     assert is_err(outcome)
     assert outcome.error.code == "missing_required_role"
+
+
+def test_with_hermes_copies_bound_sidecar_plugin(tmp_path: Path) -> None:
+    registry = tmp_path / "registry"
+    sidecars = tmp_path / "sidecars"
+    packs_dir = tmp_path / "packs"
+    packs_dir.mkdir()
+    _make_registry(registry, ("plugin-genius", "plugin-embed", "plugin-rerank"))
+    hermes_dir = sidecars / "plugin-hermes"
+    hermes_dir.mkdir(parents=True)
+    (hermes_dir / "sidecar.yaml").write_text("n: plugin-hermes\n", encoding="utf-8")
+    pack_path = packs_dir / "corporate.yaml"
+    pack_path.write_bytes(CORP_PACK)
+    bindings_path = tmp_path / "bindings.yaml"
+    bindings_path.write_bytes(
+        CORP_BINDINGS.replace(
+            b"rerank: plugin-rerank", b"rerank: plugin-rerank\n  hermes: plugin-hermes"
+        )
+    )
+    dest = tmp_path / "out"
+    unwrap(
+        export_pack(
+            pack_path=pack_path,
+            bindings_path=bindings_path,
+            packs_dir=packs_dir,
+            registry_root=registry,
+            dest=dest,
+            sidecar_root=sidecars,
+            with_hermes=True,
+        )
+    )
+    assert (dest / "sidecars" / "plugin-hermes" / "sidecar.yaml").is_file()
+    assert not (dest / "models" / "plugin-hermes").exists()
+
+
+def test_with_ingest_copies_bound_sidecar_plugin(tmp_path: Path) -> None:
+    registry = tmp_path / "registry"
+    sidecars = tmp_path / "sidecars"
+    packs_dir = tmp_path / "packs"
+    packs_dir.mkdir()
+    _make_registry(registry, ("plugin-genius", "plugin-embed", "plugin-rerank"))
+    ingest_dir = sidecars / "plugin-ingest"
+    ingest_dir.mkdir(parents=True)
+    (ingest_dir / "sidecar.yaml").write_text("n: plugin-ingest\n", encoding="utf-8")
+    pack_path = packs_dir / "corporate.yaml"
+    pack_path.write_bytes(CORP_PACK)
+    bindings_path = tmp_path / "bindings.yaml"
+    bindings_path.write_bytes(
+        CORP_BINDINGS.replace(
+            b"rerank: plugin-rerank", b"rerank: plugin-rerank\n  ingest: plugin-ingest"
+        )
+    )
+    dest = tmp_path / "out"
+    unwrap(
+        export_pack(
+            pack_path=pack_path,
+            bindings_path=bindings_path,
+            packs_dir=packs_dir,
+            registry_root=registry,
+            dest=dest,
+            sidecar_root=sidecars,
+            with_ingest=True,
+        )
+    )
+    assert (dest / "sidecars" / "plugin-ingest" / "sidecar.yaml").is_file()
+    assert not (dest / "models" / "plugin-ingest").exists()
+
+
+def test_with_search_copies_bound_sidecar_plugin(tmp_path: Path) -> None:
+    registry = tmp_path / "registry"
+    sidecars = tmp_path / "sidecars"
+    packs_dir = tmp_path / "packs"
+    packs_dir.mkdir()
+    _make_registry(registry, ("plugin-genius", "plugin-embed", "plugin-rerank"))
+    search_dir = sidecars / "plugin-search"
+    search_dir.mkdir(parents=True)
+    (search_dir / "sidecar.yaml").write_text("n: plugin-search\n", encoding="utf-8")
+    pack_path = packs_dir / "corporate.yaml"
+    pack_path.write_bytes(CORP_PACK)
+    bindings_path = tmp_path / "bindings.yaml"
+    bindings_path.write_bytes(
+        CORP_BINDINGS.replace(
+            b"rerank: plugin-rerank", b"rerank: plugin-rerank\n  search: plugin-search"
+        )
+    )
+    dest = tmp_path / "out"
+    unwrap(
+        export_pack(
+            pack_path=pack_path,
+            bindings_path=bindings_path,
+            packs_dir=packs_dir,
+            registry_root=registry,
+            dest=dest,
+            sidecar_root=sidecars,
+            with_search=True,
+        )
+    )
+    assert (dest / "sidecars" / "plugin-search" / "sidecar.yaml").is_file()
+    assert not (dest / "models" / "plugin-search").exists()
+
+
+def test_with_all_sidecars_copies_bound_sidecar_plugins(tmp_path: Path) -> None:
+    registry = tmp_path / "registry"
+    sidecars = tmp_path / "sidecars"
+    packs_dir = tmp_path / "packs"
+    packs_dir.mkdir()
+    _make_registry(registry, ("plugin-genius", "plugin-embed", "plugin-rerank"))
+    for name in ("plugin-ocr", "plugin-search", "plugin-hermes-edu"):
+        plugin_dir = sidecars / name
+        plugin_dir.mkdir(parents=True)
+        (plugin_dir / "sidecar.yaml").write_text(f"n: {name}\n", encoding="utf-8")
+    pack_path = packs_dir / "corporate.yaml"
+    pack_path.write_bytes(CORP_PACK)
+    bindings_path = tmp_path / "bindings.yaml"
+    bindings_path.write_bytes(
+        CORP_BINDINGS.replace(
+            b"rerank: plugin-rerank",
+            b"rerank: plugin-rerank\n"
+            b"  ocr: plugin-ocr\n"
+            b"  search: plugin-search\n"
+            b"  hermes-education: plugin-hermes-edu",
+        )
+    )
+    dest = tmp_path / "out"
+    unwrap(
+        export_pack(
+            pack_path=pack_path,
+            bindings_path=bindings_path,
+            packs_dir=packs_dir,
+            registry_root=registry,
+            dest=dest,
+            sidecar_root=sidecars,
+            with_all_sidecars=True,
+        )
+    )
+    assert (dest / "sidecars" / "plugin-ocr" / "sidecar.yaml").is_file()
+    assert (dest / "sidecars" / "plugin-search" / "sidecar.yaml").is_file()
+    assert (dest / "sidecars" / "plugin-hermes-edu" / "sidecar.yaml").is_file()

@@ -1,0 +1,31 @@
+# Corporate Hermes gateway sidecar (:8801). Not a Spark resident.
+#
+# THE MANIFEST IS THE PLUGIN. The process stays the existing hermes gateway.
+# Chat path is unchanged: Core → SHINRAI_AGENT_RUNTIME_URL_CORPORATE → POST /v1/runs.
+# SessionDB lives in HERMES_HOME (~/.shinrai/runtime/corporate), not this plugin folder.
+# Bind: bash ops/spark-role-bind.sh bind hermes shinrai-hermes
+# Not SKU-required. Bound in Corporate bindings.yaml. Pack copy: --with-hermes
+# Bring-up remains ops/h200-hermes-gbrain-bringup.sh (sidecar process).
+
+apiVersion: shinrai.sidecar/v1
+kind: SidecarPlugin
+
+metadata:
+  name: shinrai-hermes
+  version: "0.16.0"
+  license: mit
+  producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
+
+runtime:
+  plane: sidecar
+  endpoint: /v1/runs
+  default_url: http://127.0.0.1:8801
+  env: SHINRAI_AGENT_RUNTIME_URL_CORPORATE
+
+capabilities:
+  modalities: [text]
+  features: [runs]
+  languages: [ja, en]
+
+privacy:
+  stateless: true

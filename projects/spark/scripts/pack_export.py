@@ -22,6 +22,12 @@ def main() -> int:
     parser.add_argument("--sidecar-registry", type=Path, default=None)
     parser.add_argument("--with-ocr", action="store_true")
     parser.add_argument("--with-asr", action="store_true")
+    parser.add_argument("--with-hermes", action="store_true")
+    parser.add_argument("--with-ingest", action="store_true")
+    parser.add_argument("--with-search", action="store_true")
+    parser.add_argument("--with-render", action="store_true")
+    parser.add_argument("--with-compile", action="store_true")
+    parser.add_argument("--with-all-sidecars", action="store_true")
     args = parser.parse_args()
 
     outcome = export_pack(
@@ -33,6 +39,12 @@ def main() -> int:
         sidecar_root=args.sidecar_registry,
         with_ocr=args.with_ocr,
         with_asr=args.with_asr,
+        with_hermes=args.with_hermes,
+        with_ingest=args.with_ingest,
+        with_search=args.with_search,
+        with_render=args.with_render,
+        with_compile=args.with_compile,
+        with_all_sidecars=args.with_all_sidecars,
     )
     if is_err(outcome):
         sys.stderr.write(f"{outcome.error.code}: {outcome.error.detail}\n")

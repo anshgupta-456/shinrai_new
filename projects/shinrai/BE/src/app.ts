@@ -106,7 +106,7 @@ export function buildApp(): express.Express {
     });
     app.use(express.json({ limit: "1mb" }));
 
-    // health — unauthenticated liveness (+ Spark plane + product OCR/ASR sidecars).
+    // health — unauthenticated liveness (+ Spark plane + product sidecar probes).
     app.get("/health", async (_req, res) => {
         res.setHeader("Cache-Control", "no-store");
         const [spark, sidecars] = await Promise.all([sparkHealthReport(), productSidecarHealth()]);

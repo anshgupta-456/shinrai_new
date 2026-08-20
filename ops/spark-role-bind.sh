@@ -86,7 +86,7 @@ case "$cmd" in
     plugin="${3:?plugin}"
     [[ -f "$BINDINGS" ]] || { echo "ERROR: bindings missing: $BINDINGS" >&2; exit 1; }
     case "$role" in
-      ocr|asr)
+      ocr|asr|hermes|ingest|search|render|compile|hermes-education|hermes-factory)
         SIDECARS="${SHINRAI_SIDECAR_REGISTRY:-$REPO_ROOT/deploy/model-plane/sidecars}"
         run_sidecar_bind_write --bindings "$BINDINGS" --role "$role" --plugin "$plugin" \
           --registry "$SIDECARS" || { echo "ERROR: sidecar bind failed for role=$role" >&2; exit 2; }

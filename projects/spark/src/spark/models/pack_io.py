@@ -9,10 +9,10 @@ from pathlib import Path
 from spark.common.result import Err, Ok, Outcome, is_err
 from spark.models.bindings import RoleBindings, bindings_to_yaml, parse_bindings
 from spark.models.packs import PackError, PackPlan, load_pack, resolve_pack_plan
-from spark.models.roles import ProductRole
+from spark.models.roles import ProductRole, is_sidecar_role
 
 
-def export_pack(  # noqa: PLR0911,PLR0912 — one return per refusal, by design
+def export_pack(  # noqa: PLR0911,PLR0912,PLR0913 — one return per refusal, by design
     *,
     pack_path: Path,
     bindings_path: Path,
@@ -22,6 +22,12 @@ def export_pack(  # noqa: PLR0911,PLR0912 — one return per refusal, by design
     sidecar_root: Path | None = None,
     with_ocr: bool = False,
     with_asr: bool = False,
+    with_hermes: bool = False,
+    with_ingest: bool = False,
+    with_search: bool = False,
+    with_render: bool = False,
+    with_compile: bool = False,
+    with_all_sidecars: bool = False,
 ) -> Outcome[PackPlan, PackError]:
     if dest.exists() and any(dest.iterdir()):
         return Err(PackError("dest_not_empty", str(dest)))
@@ -58,26 +64,36 @@ def export_pack(  # noqa: PLR0911,PLR0912 — one return per refusal, by design
 
     sidecar_copies: list[tuple[str, Path]] = []
     dest_roles = dict(plan.roles)
-    if (with_ocr or with_asr) and sidecar_root is None:
-        return Err(PackError("invalid_entry", "sidecar_root"))
-    if with_ocr:
-        plugin = bindings.roles.get(ProductRole.OCR)
-        if plugin is None:
-            return Err(PackError("missing_required_role", ProductRole.OCR.value))
-        source = sidecar_root / plugin
-        if not source.is_dir():
-            return Err(PackError("plugin_missing", plugin))
-        sidecar_copies.append((plugin, source))
-        dest_roles[ProductRole.OCR] = plugin
-    if with_asr:
-        plugin = bindings.roles.get(ProductRole.ASR)
-        if plugin is None:
-            return Err(PackError("missing_required_role", ProductRole.ASR.value))
-        source = sidecar_root / plugin
-        if not source.is_dir():
-            return Err(PackError("plugin_missing", plugin))
-        sidecar_copies.append((plugin, source))
-        dest_roles[ProductRole.ASR] = plugin
+    sidecar_flags: tuple[tuple[bool, ProductRole], ...] = (
+        (with_ocr, ProductRole.OCR),
+        (with_asr, ProductRole.ASR),
+        (with_hermes, ProductRole.HERMES),
+        (with_ingest, ProductRole.INGEST),
+        (with_search, ProductRole.SEARCH),
+        (with_render, ProductRole.RENDER),
+        (with_compile, ProductRole.COMPILE),
+    )
+    to_copy: dict[ProductRole, str] = {}
+    if with_all_sidecars:
+        to_copy = {
+            role: plugin for role, plugin in bindings.roles.items() if is_sidecar_role(role)
+        }
+    if any(enabled for enabled, _ in sidecar_flags) or with_all_sidecars:
+        if sidecar_root is None:
+            return Err(PackError("invalid_entry", "sidecar_root"))
+        for enabled, role in sidecar_flags:
+            if not enabled:
+                continue
+            plugin = bindings.roles.get(role)
+            if plugin is None:
+                return Err(PackError("missing_required_role", role.value))
+            to_copy[role] = plugin
+        for role, plugin in to_copy.items():
+            source = sidecar_root / plugin
+            if not source.is_dir():
+                return Err(PackError("plugin_missing", plugin))
+            sidecar_copies.append((plugin, source))
+            dest_roles[role] = plugin
 
     dest.mkdir(parents=True, exist_ok=True)
     models_dir = dest / "models"

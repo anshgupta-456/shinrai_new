@@ -25,6 +25,7 @@ import {
     LocalFirstConfigError,
     localIngest,
     openLocalChatStore,
+    productOcrBaseUrl,
 } from "../lib/localFirst/index.ts";
 
 const MAX_UPLOAD_BYTES = 25 * 1024 * 1024;
@@ -116,8 +117,7 @@ function sidecarUrl(): string {
  *  Opt-in: unset → deterministic-only. The BE owns this HTTP call (the ingest
  *  sidecar is no-egress by doctrine D1). */
 function unlimitedOcrUrl(): string | null {
-    const u = (process.env.SHINRAI_UNLIMITED_OCR_URL || "").trim();
-    return u || null;
+    return productOcrBaseUrl();
 }
 
 /** When the Unlimited-OCR lane is configured, fetch structured markdown and

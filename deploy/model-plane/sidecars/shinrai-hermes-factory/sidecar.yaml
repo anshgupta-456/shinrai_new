@@ -1,0 +1,29 @@
+# Factory Hermes gateway sidecar (:8805). Not a Spark resident.
+#
+# Same process class as shinrai-hermes. Separate runtime home (Factory ⟂ Core).
+# Chat path stays Core → SHINRAI_AGENT_RUNTIME_URL_FACTORY → POST /v1/runs.
+# Bind: bash ops/spark-role-bind.sh bind hermes-factory shinrai-hermes-factory
+# Not SKU-required. Pack copy: --with-all-sidecars
+
+apiVersion: shinrai.sidecar/v1
+kind: SidecarPlugin
+
+metadata:
+  name: shinrai-hermes-factory
+  version: "0.16.0"
+  license: mit
+  producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
+
+runtime:
+  plane: sidecar
+  endpoint: /v1/runs
+  default_url: http://127.0.0.1:8805
+  env: SHINRAI_AGENT_RUNTIME_URL_FACTORY
+
+capabilities:
+  modalities: [text]
+  features: [runs]
+  languages: [ja, en]
+
+privacy:
+  stateless: true

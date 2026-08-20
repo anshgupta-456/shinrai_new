@@ -3,7 +3,7 @@
  */
 
 import { sparkHealthReport } from "../sparkClient.ts";
-import { productSidecarHealth } from "../sidecarHealth.ts";
+import { productSidecarHealth, type SidecarId, type SidecarProbe } from "../sidecarHealth.ts";
 import { brainAvailable } from "../gbrainClient.ts";
 import { listPlatformFlags } from "./flags.ts";
 import { validatePlatformConfig } from "./config.ts";
@@ -31,14 +31,14 @@ export async function buildHealthDashboard(
 
     try {
         const spark = await sparkHealthReport();
-        const ready = spark && (spark as { ready?: boolean }).ready === true;
+        const live = spark.live === true;
         const configured = !!env.SHINRAI_SPARK_URL;
         components.push({
             id: "spark",
-            status: !configured ? "off" : ready ? "ok" : "degraded",
+            status: !configured ? "off" : live ? "ok" : "degraded",
             detail: !configured
                 ? "SHINRAI_SPARK_URL unset"
-                : ready
+                : live
                   ? "Spark gateway ready"
                   : "Spark configured but not ready",
             meta: configured ? { report_keys: Object.keys(spark || {}) } : undefined,
@@ -52,10 +52,10 @@ export async function buildHealthDashboard(
     }
 
     const sidecars = await productSidecarHealth(env);
-    const sidecarRow = (id: "ocr" | "asr", probe: (typeof sidecars)["ocr"]): void => {
+    const sidecarRow = (id: SidecarId, probe: SidecarProbe): void => {
         components.push({
             id,
-            status: !probe.configured ? "off" : probe.reachable ? "ok" : "error",
+            status: !probe.configured ? "off" : probe.reachable ? "ok" : "degraded",
             detail: !probe.configured
                 ? `${id} URL unset`
                 : probe.reachable
@@ -63,8 +63,9 @@ export async function buildHealthDashboard(
                   : `${probe.engine} configured but unreachable`,
         });
     };
-    sidecarRow("ocr", sidecars.ocr);
-    sidecarRow("asr", sidecars.asr);
+    (Object.entries(sidecars) as [SidecarId, SidecarProbe][]).forEach(([id, probe]) => {
+        sidecarRow(id, probe);
+    });
 
     components.push({
         id: "sil",

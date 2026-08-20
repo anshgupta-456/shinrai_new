@@ -7,3 +7,10 @@ roles:
   rerank: bge-reranker-v2-m3
   ocr: unlimited-ocr
   asr: shinrai-asr
+  hermes: shinrai-hermes
+  ingest: shinrai-ingest
+  search: shinrai-searxng
+  render: factory-render
+  compile: factory-compile
+  hermes-education: shinrai-hermes-education
+  hermes-factory: shinrai-hermes-factory

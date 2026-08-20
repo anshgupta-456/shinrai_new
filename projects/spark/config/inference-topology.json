@@ -42,7 +42,7 @@
       "container_url": "http://shinrai-unlimited-ocr:9010/v1/parse",
       "plugin": "deploy/model-plane/sidecars/unlimited-ocr",
       "bind": "ops/spark-role-bind.sh bind ocr <plugin>",
-      "notes": "WS host publish is 9011→9010; sibling Hamro MCP owns WS host :9010. Container DNS uses :9010. Bare H200 process bind may use host :9010 — set SIL_PRODUCT_OCR_URL explicitly there. Optional bindable sidecar role (not SKU-required).",
+      "notes": "WS host publish is 9011→9010; sibling Hamro MCP owns WS host :9010. Container DNS uses :9010. Bare H200 process bind may use host :9010 — set SIL_PRODUCT_OCR_URL or SHINRAI_UNLIMITED_OCR_URL. Core ingest prefers SHINRAI_UNLIMITED_OCR_URL then SIL. Optional bindable sidecar role (not SKU-required).",
       "owns_bbox_trust": true,
       "not": "POST /v1/ocr on Spark gateway",
       "policy": "P5-C4 — product OCR ≠ spark architectural OCR"
@@ -59,6 +59,70 @@
       "plugin": "deploy/model-plane/sidecars/shinrai-asr",
       "bind": "ops/spark-role-bind.sh bind asr <plugin>",
       "notes": "audio in → transcript out; persists nothing. Optional bindable sidecar role (not SKU-required)."
+    },
+    "hermes": {
+      "class": "sidecar",
+      "env": "SHINRAI_AGENT_RUNTIME_URL_CORPORATE",
+      "default_url": "http://127.0.0.1:8801",
+      "endpoint": "POST /v1/runs",
+      "plugin": "deploy/model-plane/sidecars/shinrai-hermes",
+      "bind": "ops/spark-role-bind.sh bind hermes <plugin>",
+      "notes": "Agent gateway. Chat path stays Core → Hermes :8801 → genius. Not a Spark resident, not SKU-required. SessionDB stays in HERMES_HOME, not the plugin folder. Bring-up remains the existing hermes gateway."
+    },
+    "ingest": {
+      "class": "sidecar",
+      "env": "SHINRAI_INGEST_URL",
+      "default_url": "http://127.0.0.1:8209",
+      "endpoint": "POST /ingest",
+      "plugin": "deploy/model-plane/sidecars/shinrai-ingest",
+      "bind": "ops/spark-role-bind.sh bind ingest <plugin>",
+      "notes": "Doc parse sidecar. NEVER embeds, NEVER writes GBrain. Paddle :8829 stays a child of this process, not its own role. Optional bindable sidecar role (not SKU-required)."
+    },
+    "search": {
+      "class": "sidecar",
+      "env": "SEARXNG_URL",
+      "default_url": "http://127.0.0.1:8230",
+      "endpoint": "GET /search",
+      "health": "GET /healthz",
+      "plugin": "deploy/model-plane/sidecars/shinrai-searxng",
+      "bind": "ops/spark-role-bind.sh bind search <plugin>",
+      "notes": "On-prem SearXNG. Hermes web_research still uses SEARXNG_URL. Not a Spark resident, not SKU-required. AGPL process; plugin folder is a pointer only."
+    },
+    "render": {
+      "class": "sidecar",
+      "env": "FACTORY_RENDER_URL",
+      "default_url": "http://127.0.0.1:8421",
+      "endpoint": "POST /render",
+      "plugin": "deploy/model-plane/sidecars/factory-render",
+      "bind": "ops/spark-role-bind.sh bind render <plugin>",
+      "notes": "Factory OpenSCAD render. Artifacts stay under FACTORY_RENDER_DIR. Not a Spark resident, not SKU-required."
+    },
+    "compile": {
+      "class": "sidecar",
+      "env": "FACTORY_COMPILE_URL",
+      "default_url": "http://127.0.0.1:8422",
+      "endpoint": "POST /compile",
+      "plugin": "deploy/model-plane/sidecars/factory-compile",
+      "bind": "ops/spark-role-bind.sh bind compile <plugin>",
+      "notes": "Factory CadQuery compile. Artifacts stay under FACTORY_COMPILE_DIR. Not a Spark resident, not SKU-required."
+    },
+    "hermes_education": {
+      "class": "sidecar",
+      "env": "SHINRAI_AGENT_RUNTIME_URL_EDUCATION",
+      "default_url": "http://127.0.0.1:8802",
+      "endpoint": "POST /v1/runs",
+      "plugin": "deploy/model-plane/sidecars/shinrai-hermes-education",
+      "bind": "ops/spark-role-bind.sh bind hermes-education <plugin>",
+      "notes": "Same process class as shinrai-hermes; separate HERMES_HOME (Edu⟂Corp). Chat path stays Core → :8802 → genius. Not SKU-required."
+    },
+    "hermes_factory": {
+      "class": "sidecar",
+      "env": "SHINRAI_AGENT_RUNTIME_URL_FACTORY",
+      "default_url": "http://127.0.0.1:8805",
+      "endpoint": "POST /v1/runs",
+      "plugin": "deploy/model-plane/sidecars/shinrai-hermes-factory",
+      "bind": "ops/spark-role-bind.sh bind hermes-factory <plugin>",
+      "notes": "Same process class as shinrai-hermes; separate HERMES_HOME (Factory ⟂ Core). Chat path stays Core → :8805 → genius. Not SKU-required."
     },
     "vision": {
       "primary": "genius mmproj when projector path is wired",
