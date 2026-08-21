@@ -177,6 +177,15 @@ def resolve_engine_argv(
         # OpenAI-compatible `/v1/embeddings`. `--pooling cls` is what bge-m3 was trained with;
         # a different pool produces individually plausible and collectively useless vectors.
         # Verified on the H200 2026-08-01 against this llama.cpp build.
+        #
+        # `-b`/`-ub` are NOT optional here. An encoder is non-causal, so llama.cpp must hold the
+        # WHOLE sequence in one physical batch; without these the default `n_ubatch` (512) is the
+        # real input ceiling and a longer chunk returns 500 "input (N tokens) is too large to
+        # process. increase the physical batch size" — regardless of the declared `-c`. Measured
+        # on the H200 2026-08-22: 2500-char chunks embedded, 3000-char chunks (570 tokens) 500'd,
+        # which surfaced as GBrain's honest "embedding backend unavailable" and left every
+        # table-heavy document (one big table chunk) UNINDEXED. Batch = the per-session context,
+        # so the batch ceiling can never be lower than what the manifest promises.
         return (
             "llama-server",
             "-m",
@@ -194,6 +203,10 @@ def resolve_engine_argv(
             str(max_context_per_session * max_concurrent_sequences),
             "-np",
             str(max_concurrent_sequences),
+            "-b",
+            str(max_context_per_session),
+            "-ub",
+            str(max_context_per_session),
         )
 
     if kind is RunnerKind.RERANK:
@@ -201,6 +214,9 @@ def resolve_engine_argv(
         # (``--rerank`` is not accepted on every build and leaves a chat server that never
         # answers `/v1/rerank`, which presents as a readiness timeout). ``--reranking`` also
         # implies the embedding+rank-pooling setup the classifier head needs.
+        # `-b`/`-ub` for the same reason as the embeddings runner: the reranker is the same
+        # encoder class, so a long passage silently exceeds the 512-token default physical
+        # batch and 500s instead of being scored.
         return (
             "llama-server",
             "-m",
@@ -216,6 +232,10 @@ def resolve_engine_argv(
             str(max_context_per_session * max_concurrent_sequences),
             "-np",
             str(max_concurrent_sequences),
+            "-b",
+            str(max_context_per_session),
+            "-ub",
+            str(max_context_per_session),
         )
 
     if kind is RunnerKind.OCR:
