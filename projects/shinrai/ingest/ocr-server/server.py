@@ -25,7 +25,12 @@ import PIL.Image
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.concurrency import run_in_threadpool
 
-from formatting import format_paddle2_page, normalize_language
+from formatting import (
+    format_paddle2_page,
+    normalize_language,
+    pick_latin_result,
+    prefers_latin_engine,
+)
 from imageprep import fit_for_detector, rescale_items
 
 logger = logging.getLogger("shinrai-ocr")
@@ -61,8 +66,20 @@ PIL.Image.MAX_IMAGE_PIXELS = 50_000_000
 ALLOWED_PADDLE_LANGS = frozenset(
     os.environ.get("SHINRAI_OCR_LANGS", "japan,en").split(",")
 )
+# language="auto": OCR with the primary engine, then re-read with the Latin
+# engine when the page came back with no Japanese script (PaddleOCR-japan
+# transliterates Latin glyphs into kana/kanji lookalikes at high confidence —
+# formatting.prefers_latin_engine). Degrades to the primary engine alone when
+# the Latin model is not in the allowlist, so a JA-only deployment is
+# byte-identical to before.
+AUTO_PRIMARY_LANG = os.environ.get("SHINRAI_OCR_PRIMARY_LANG", "japan").strip().lower()
+AUTO_LATIN_LANG = os.environ.get("SHINRAI_OCR_LATIN_LANG", "en").strip().lower()
 
 _engines: dict[str, object] = {}
+# Engines whose models are absent (an offline box that never downloaded the
+# Latin pack): remember the failure so an auto page does not pay the load
+# timeout again on every request.
+_engines_unavailable: set[str] = set()
 # PaddleOCR predictors are NOT thread-safe — concurrent .ocr() on one engine
 # corrupts/leaks results across requests (cross-tenant). Serialize per engine.
 _engine_locks: dict[str, threading.Lock] = {}
@@ -129,6 +146,9 @@ app = FastAPI(lifespan=lifespan)
 @app.post("/ocr")
 async def ocr_endpoint(file: UploadFile = File(...), language: str = Form(default="en")):
     paddle_lang = normalize_language(language)
+    auto = paddle_lang == "auto"
+    if auto:
+        paddle_lang = AUTO_PRIMARY_LANG
     if paddle_lang not in ALLOWED_PADDLE_LANGS:
         # reject rather than let PaddleOCR download a model at runtime (egress)
         raise HTTPException(
@@ -158,8 +178,31 @@ async def ocr_endpoint(file: UploadFile = File(...), language: str = Form(defaul
         raise HTTPException(status_code=500, detail="OCR processing failed")
 
     page = raw[0] if isinstance(raw, list) and raw else raw
+    items = format_paddle2_page(page)
+
+    if (
+        auto
+        and AUTO_LATIN_LANG in ALLOWED_PADDLE_LANGS
+        and AUTO_LATIN_LANG not in _engines_unavailable
+        and prefers_latin_engine(items)
+    ):
+        try:
+            latin_raw = await run_in_threadpool(_ocr_locked, AUTO_LATIN_LANG, array)
+            latin_page = latin_raw[0] if isinstance(latin_raw, list) and latin_raw else latin_raw
+            items, used_latin = pick_latin_result(items, format_paddle2_page(latin_page))
+            logger.info(
+                "auto language: page has no JA script — %s engine %s",
+                AUTO_LATIN_LANG,
+                "kept" if used_latin else "discarded (poor coverage)",
+            )
+        except Exception:
+            # a missing/failed Latin model must never fail the page
+            _engines_unavailable.add(AUTO_LATIN_LANG)
+            logger.exception("auto language: %s pass failed — keeping %s",
+                             AUTO_LATIN_LANG, paddle_lang)
+
     # back to the CALLER's pixel space — Paddle reported in detector space
-    return {"results": rescale_items(format_paddle2_page(page), scale)}
+    return {"results": rescale_items(items, scale)}
 
 
 @app.get("/health")

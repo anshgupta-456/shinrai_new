@@ -30,6 +30,8 @@ source .venv/bin/activate
 "$UV" sync 2>/dev/null || "$UV" pip install -e .
 
 export SHINRAI_OCR_URL="$OCR_URL"
+# per-page engine choice; needs SHINRAI_OCR_LANGS=japan,en on :8829
+export SHINRAI_OCR_LANGUAGE="${SHINRAI_OCR_LANGUAGE:-auto}"
 export HF_HUB_OFFLINE=1
 
 pkill -f "uvicorn shinrai_ingest.server:app --host 127.0.0.1 --port ${PORT}" 2>/dev/null || true

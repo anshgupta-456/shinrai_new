@@ -45,7 +45,8 @@ def format_paddle2_page(page_result: Any) -> list[dict]:
 
 def normalize_language(language: str) -> str:
     """ISO 639-1 (the spec) → Paddle lang codes. Our deployment is JA-first;
-    unknown codes fall through verbatim (Paddle errors → 400 at the route)."""
+    ``auto`` is passed through for the route's two-engine selection; unknown
+    codes fall through verbatim (Paddle errors → 400 at the route)."""
     aliases = {
         "ja": "japan",
         "jpn": "japan",
@@ -55,3 +56,60 @@ def normalize_language(language: str) -> str:
         "ko": "korean",
     }
     return aliases.get(language.lower(), language.lower())
+
+
+# ── auto language selection ──────────────────────────────────────────────
+# PaddleOCR-japan does not read Latin text: it transliterates glyphs into
+# kana/kanji lookalikes ("macro avg" → "MaCrO コVB", "0.608" → "ō.608") and
+# still reports HIGH confidence, so confidence alone cannot pick the engine.
+# The reliable signal is the SCRIPT of what came back — a page the JA model
+# returned with essentially no kana/kanji was never Japanese.
+_CJK_RANGES = (
+    (0x3040, 0x30FF),  # hiragana + katakana
+    (0x3400, 0x4DBF),  # CJK unified ext A
+    (0x4E00, 0x9FFF),  # CJK unified
+    (0xF900, 0xFAFF),  # CJK compatibility ideographs
+    (0xFF66, 0xFF9F),  # halfwidth katakana
+)
+# A JA page is overwhelmingly kana/kanji; a Latin page mis-read by the JA
+# model still sprinkles a few lookalikes, hence a floor rather than zero.
+LATIN_PAGE_CJK_MAX = 0.05
+# The Latin engine must actually cover the page — a detector that finds far
+# less text than the JA pass is a failed read, not a better one.
+LATIN_MIN_COVERAGE = 0.6
+
+
+def _is_cjk(ch: str) -> bool:
+    code = ord(ch)
+    return any(lo <= code <= hi for lo, hi in _CJK_RANGES)
+
+
+def items_text_length(items: list[dict]) -> int:
+    """Total recognized characters, whitespace excluded."""
+    return sum(len("".join(str(i.get("text", "")).split())) for i in items)
+
+
+def cjk_ratio(items: list[dict]) -> float:
+    """Share of recognized non-space characters that are Japanese script."""
+    text = "".join("".join(str(i.get("text", "")).split()) for i in items)
+    if not text:
+        return 0.0
+    return sum(1 for ch in text if _is_cjk(ch)) / len(text)
+
+
+def prefers_latin_engine(items: list[dict]) -> bool:
+    """True when the JA pass returned a page that is not Japanese."""
+    if not items or not items_text_length(items):
+        return False
+    return cjk_ratio(items) < LATIN_PAGE_CJK_MAX
+
+
+def pick_latin_result(primary: list[dict], latin: list[dict]) -> tuple[list[dict], bool]:
+    """Keep the Latin read only when it covers the page. Returns (items, used_latin)."""
+    primary_len = items_text_length(primary)
+    latin_len = items_text_length(latin)
+    if not latin_len:
+        return primary, False
+    if primary_len and latin_len < primary_len * LATIN_MIN_COVERAGE:
+        return primary, False
+    return latin, True
