@@ -1191,8 +1191,17 @@ button {
     transition: transform var(--duration-fast) var(--ease-out-soft);
   }
 
-  .citation-ref:hover {
+  .citation-ref:hover:not(:disabled) {
     text-decoration: underline;
+  }
+
+  /* A chip whose source this turn does not carry is NOT clickable — say so.
+     Styled identically to a live one it reads as a broken link: the user
+     clicks and nothing opens, with no way to tell why. */
+  .citation-ref:disabled {
+    color: var(--color-muted);
+    cursor: default;
+    font-weight: 500;
   }
 
   .citation-ref--active {

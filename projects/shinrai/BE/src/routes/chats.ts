@@ -243,7 +243,24 @@ export function chatsRouter(): Router {
             res.status(404).json({ error: "not_found" });
             return;
         }
-        res.json({ turns: h.listTurns(req.params.chat_id) });
+        // Parse the stored TRUST chain here so the FE never sees raw JSON; a
+        // corrupt value degrades to "no chips", never a broken page.
+        const parseJsonArray = (raw: string): unknown[] => {
+            if (!raw) return [];
+            try {
+                const v: unknown = JSON.parse(raw);
+                return Array.isArray(v) ? v : [];
+            } catch {
+                return [];
+            }
+        };
+        res.json({
+            turns: h.listTurns(req.params.chat_id).map((t) => ({
+                ...t,
+                citations: parseJsonArray(t.citations),
+                verifications: parseJsonArray(t.verifications),
+            })),
+        });
     });
 
     // DELETE /agent/chats/:chat_id — delete; 404 if not in this ns (0 rows).
@@ -504,13 +521,22 @@ export function chatsRouter(): Router {
                     webEnabled,
                     conversationHistory,
                     pageImages: pageImages.length ? pageImages : undefined,
-                    onAssistantFinal: (content) => {
+                    onAssistantFinal: (content, trust) => {
                         try {
                             h.appendTurn(chatId, {
                                 role: "assistant",
                                 content,
                                 persona: personaKey,
                                 thinking: thinkingAcc,
+                                // The TRUST chain rides WITH the turn. Without it a
+                                // reloaded chat rebuilds citations: [], so every [n]
+                                // chip is disabled and clicking one does nothing.
+                                citations: trust?.citations.length
+                                    ? JSON.stringify(trust.citations)
+                                    : "",
+                                verifications: trust?.verifications.length
+                                    ? JSON.stringify(trust.verifications)
+                                    : "",
                             });
                         } catch (err) {
                             // eslint-disable-next-line no-console

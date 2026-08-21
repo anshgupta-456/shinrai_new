@@ -161,10 +161,12 @@ export function reduceTurnEvent(turn: TraceTurn, ev: AnyEvent): TraceTurn {
 }
 
 /** Drop back-to-back empty assistant rows (eval/runtime retries can persist twice). */
-export function dedupePersistedAssistantTurns(
-    rows: Array<{ role: string; content?: string | null; seq?: number; persona?: string | null }>,
-): typeof rows {
-    const out: typeof rows = [];
+export function dedupePersistedAssistantTurns<
+    T extends { role: string; content?: string | null; seq?: number; persona?: string | null },
+>(rows: T[]): T[] {
+    // Generic so the caller keeps every field it passed in — narrowing the rows
+    // here silently dropped the persisted citations on the way to hydration.
+    const out: T[] = [];
     for (const row of rows) {
         const prev = out[out.length - 1];
         if (

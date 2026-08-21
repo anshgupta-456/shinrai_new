@@ -158,6 +158,13 @@ export interface TurnRow {
     created_at: string;
     /** The model's reasoning — stored labelled, NEVER rendered raw in the UI. */
     thinking: string;
+    /** JSON AnswerCitation[] — the turn's resolved sources, '' when ungrounded.
+     *  Persisted so a [n] chip stays clickable after the chat is reloaded. */
+    citations: string;
+    /** JSON CitationVerification[] — the verdicts as computed AT TURN TIME.
+     *  Stored rather than recomputed: without the chunk numbers a rerun could
+     *  silently upgrade a `partial` to `supported`, which would overstate trust. */
+    verifications: string;
 }
 
 /** Episodic memory: one rolling budgeted summary per chat (P8·8 memory v1). */
@@ -206,6 +213,10 @@ export interface TurnInsert {
     persona?: string;
     created_at?: string;
     thinking?: string;
+    /** JSON AnswerCitation[] (see TurnRow.citations). */
+    citations?: string;
+    /** JSON CitationVerification[] (see TurnRow.verifications). */
+    verifications?: string;
 }
 
 export interface ChatUpsert {

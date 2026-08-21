@@ -291,6 +291,18 @@ function ensureSchema(db: Database.Database): void {
     } catch {
         /* column exists */
     }
+    // additive migration: chat_turns.citations / .verifications — the TRUST
+    // chain used to live ONLY in the SSE stream, so every [n] chip went dead
+    // the moment a chat was reloaded (the FE rebuilt history turns with
+    // citations: [], which disables the chip). Persist the turn's resolved
+    // sources and their verdicts so the bbox citation survives a refresh.
+    for (const col of ["citations", "verifications"]) {
+        try {
+            db.exec(`ALTER TABLE chat_turns ADD COLUMN ${col} TEXT NOT NULL DEFAULT ''`);
+        } catch {
+            /* column exists */
+        }
+    }
     // P9·4 task 1: the email/calendar READ plane — sync layer writes here,
     // agent read tools + the FE read from here. Same ns law as everything else.
     db.exec(`
@@ -804,12 +816,13 @@ class Handle implements ShinraiHandle {
         // better-sqlite3's serialized access.
         const row = this.db
             .prepare(
-                `INSERT INTO chat_turns (tenant_id, product, chat_id, seq, role, content, persona, created_at, thinking)
+                `INSERT INTO chat_turns (tenant_id, product, chat_id, seq, role, content, persona, created_at, thinking, citations, verifications)
                  SELECT @tenant_id, @product, @chat_id,
-                        COALESCE(MAX(seq), 0) + 1, @role, @content, @persona, @created_at, @thinking
+                        COALESCE(MAX(seq), 0) + 1, @role, @content, @persona, @created_at, @thinking,
+                        @citations, @verifications
                  FROM chat_turns
                  WHERE tenant_id = @tenant_id AND product = @product AND chat_id = @chat_id
-                 RETURNING tenant_id, product, chat_id, seq, role, content, persona, created_at, thinking`,
+                 RETURNING tenant_id, product, chat_id, seq, role, content, persona, created_at, thinking, citations, verifications`,
             )
             .get({
                 tenant_id: this.tenantId,
@@ -820,6 +833,8 @@ class Handle implements ShinraiHandle {
                 persona: input.persona ?? "",
                 created_at: input.created_at ?? new Date().toISOString(),
                 thinking: input.thinking ?? "",
+                citations: input.citations ?? "",
+                verifications: input.verifications ?? "",
             }) as TurnRow | undefined;
         if (!row) throw new Error("appendTurn: row vanished after write");
         return row;
@@ -870,7 +885,8 @@ class Handle implements ShinraiHandle {
     listTurns(chatId: string): TurnRow[] {
         return this.db
             .prepare(
-                `SELECT tenant_id, product, chat_id, seq, role, content, persona, created_at, thinking
+                `SELECT tenant_id, product, chat_id, seq, role, content, persona, created_at, thinking,
+                        citations, verifications
                  FROM chat_turns
                  WHERE tenant_id = ? AND product = ? AND chat_id = ?
                  ORDER BY seq ASC`,

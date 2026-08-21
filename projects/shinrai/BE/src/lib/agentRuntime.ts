@@ -57,6 +57,7 @@ import { getDb } from "../db/shinraiDb.ts";
 import { openNs } from "../lib/nsDb.ts";
 import { isLocalFirst, openLocalChatStore } from "./localFirst/index.ts";
 import { verifyCitations } from "./citationLadder.ts";
+import type { AnswerCitation, CitationVerificationEvent } from "../../../events/protocol.ts";
 import { OCR_PAGE_VISION_INSTRUCTION, type OcrPageImage } from "./ocrPageVision.ts";
 
 /** Lightweight promptware / injection defense (adopted from hermes-agent 2026 patterns).
@@ -364,7 +365,13 @@ export function runChatTurn(opts: {
     personaKey: string;
     emitter: SseEmitter;
     /** Called with the final assistant text (for store-side preview persistence). */
-    onAssistantFinal?: (content: string) => void;
+    /** Called once with the final answer AND the TRUST chain that backs it, so
+     *  the store can persist citations with the turn (they used to live only in
+     *  the SSE stream, which made every [n] chip dead after a reload). */
+    onAssistantFinal?: (
+        content: string,
+        trust?: { citations: AnswerCitation[]; verifications: CitationVerificationEvent[] },
+    ) => void;
     /** P4·7 groundInBrain result (already resolved, honest-skip upstream).
      *  contextBlock rides into the persona instructions (it carries its own
      *  UNTRUSTED fence); citations are emitted as `agent_sources` right after
@@ -859,13 +866,13 @@ ${note}` : ""),
                     case "run.completed": {
                         const output = typeof ev.output === "string" ? ev.output : "";
                         const content = output.length > 0 ? output : streamedText;
-                        if (grounding && grounding.citations.length > 0) {
-                            for (const v of verifyCitations(content, grounding.citations, {
-                                numbersByRef: grounding.numbersByRef,
-                            })) {
-                                emitter.emit(v);
-                            }
-                        }
+                        const verifications =
+                            grounding && grounding.citations.length > 0
+                                ? verifyCitations(content, grounding.citations, {
+                                      numbersByRef: grounding.numbersByRef,
+                                  })
+                                : [];
+                        for (const v of verifications) emitter.emit(v);
                         emitter.emit({
                             type: "message",
                             role: "assistant",
@@ -877,7 +884,12 @@ ${note}` : ""),
                         // is a DB write that can throw). Isolate it.
                         terminate({ type: "run_finished", run_id });
                         try {
-                            onAssistantFinal?.(content);
+                            onAssistantFinal?.(
+                                content,
+                                grounding && grounding.citations.length > 0
+                                    ? { citations: grounding.citations, verifications }
+                                    : undefined,
+                            );
                         } catch (cbErr) {
                             // eslint-disable-next-line no-console
                             console.warn(

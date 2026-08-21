@@ -1,6 +1,7 @@
 import { normalizeSuggestions, type AssistantSuggestion } from "./assistantSuggestions";
 import type { Product, Locale } from "./i18n";
 import { isJwtExpired } from "./sessionAuth";
+import type { AnswerCitation } from "@core-events";
 
 export type { AssistantSuggestion };
 
@@ -168,6 +169,10 @@ export interface TurnRow {
     content: string;
     persona: string;
     created_at: string;
+    /** The turn's resolved sources, persisted so [n] chips survive a reload. */
+    citations?: AnswerCitation[];
+    /** The verdicts as computed at turn time (never recomputed on read). */
+    verifications?: Array<{ ref: number; status: string; trust_score?: number }>;
 }
 
 export async function getChatTurns(opts: ApiOptions, chatId: string): Promise<TurnRow[]> {

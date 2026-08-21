@@ -24,7 +24,9 @@ import {
     upsertChat,
     type ChatRow,
     type FileRow,
+    type TurnRow,
 } from "@/lib/coreClient";
+import type { CitationVerification } from "@core-events";
 import { reduceTurnEvent, uiControlOf, dedupePersistedAssistantTurns, mergeResumeTurn } from "@/lib/turnReducer";
 import {
     BriefingCard,
@@ -61,6 +63,26 @@ function emptyTurn(id: string, role: "user" | "assistant", content = ""): TraceT
         citations: [],
         verifications: {},
         planSteps: [],
+    };
+}
+
+/** Persisted citations/verdicts → the same shape the SSE reducer produces. */
+function hydrateTrust(row: {
+    citations?: TurnRow["citations"];
+    verifications?: TurnRow["verifications"];
+}): Partial<TraceTurn> {
+    const citations = Array.isArray(row.citations) ? row.citations : [];
+    const verifications: TraceTurn["verifications"] = {};
+    const trustScores: Record<number, number> = {};
+    for (const v of row.verifications ?? []) {
+        if (typeof v?.ref !== "number" || typeof v?.status !== "string") continue;
+        verifications[v.ref] = v.status as CitationVerification;
+        if (typeof v.trust_score === "number") trustScores[v.ref] = v.trust_score;
+    }
+    return {
+        citations,
+        verifications,
+        ...(Object.keys(trustScores).length ? { trustScores } : {}),
     };
 }
 
@@ -260,6 +282,10 @@ export default function AssistantPage() {
                     rows.map((r) => ({
                         ...emptyTurn(`p_${r.seq}`, r.role as "user" | "assistant", r.content ?? ""),
                         persona: r.persona || undefined,
+                        // Restore the TRUST chain exactly as the live stream built it
+                        // (turnReducer: agent_sources + citation_verification). Without
+                        // this a reloaded [n] chip is `known: false` → disabled → dead.
+                        ...hydrateTrust(r),
                     })),
                 );
             } catch {

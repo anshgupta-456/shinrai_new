@@ -132,6 +132,10 @@ export class LocalChatStore {
             persona: row.persona ?? "",
             created_at: row.created_at,
             thinking: row.reasoning ?? "",
+            // The local-first workspace store has no TRUST columns yet, so a
+            // rehydrated turn carries no chips rather than pretending to.
+            citations: "",
+            verifications: "",
         };
     }
 
