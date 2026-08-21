@@ -152,7 +152,10 @@ export function FileViewer({ row, onClose }: { row: FileRow; onClose: () => void
     const extractable =
         !renderable && !textual && !recordMd && (chunksIndexed > 0 || hasBlob);
     const previewable = (textual || extractable) && !recordMd;
-    const hasExtractedView = !recordMd && !isImage && (chunksIndexed > 0 || textual || extractable);
+    // Images ARE extractable: a .jpg/.png goes through the OCR lane at ingest
+    // (source_kind "ocr"), so GBrain holds its text. Gate on real indexed
+    // chunks, so an image whose OCR found nothing still gets no tab.
+    const hasExtractedView = !recordMd && (chunksIndexed > 0 || textual || extractable);
     const showToggle = hasExtractedView && (renderable || previewable);
 
     const copy = useMemo(

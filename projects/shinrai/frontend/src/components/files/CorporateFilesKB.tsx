@@ -1190,6 +1190,7 @@ export function CorporateFilesKB({
             <Sheet open={preview !== null} onOpenChange={(open) => !open && setPreview(null)}>
                 <SheetContent
                     side="right"
+                    hideClose
                     overlayClassName="bg-slate-900/15"
                     className="flex w-full flex-col gap-0 border-slate-200 bg-white p-0 sm:max-w-3xl lg:max-w-[min(960px,92vw)]"
                 >
@@ -1198,7 +1199,7 @@ export function CorporateFilesKB({
                         <SheetDescription>{t("Document preview and extracted content", "文書プレビューと抽出コンテンツ")}</SheetDescription>
                     </SheetHeader>
                     {preview && (
-                        <div className="flex min-h-[70vh] flex-col pt-2">
+                        <div className="flex min-h-0 flex-1 flex-col pt-2">
                             <FileViewer row={preview} onClose={() => setPreview(null)} />
                         </div>
                     )}

@@ -5034,6 +5034,9 @@ button {
   .files-page-pdf {
     display: block;
     width: 100%;
+    /* fill the viewer body (a definite-height flex child), with a floor so a
+       short/auto-height container still gets a readable page */
+    height: 100%;
     min-height: min(70vh, 52rem);
     border: 1px solid var(--line);
     border-radius: 0.5rem;
