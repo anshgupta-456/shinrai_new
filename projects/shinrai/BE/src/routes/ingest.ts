@@ -16,14 +16,18 @@ import { openNs } from "../lib/nsDb.ts";
 import { extOf, putBlob } from "../lib/blobStore.ts";
 import { MEETING_AUDIO_EXT_SET } from "../lib/audioFormats.ts";
 import { warmPlaybackCache } from "../lib/audioPlayback.ts";
-import { brainBaseUrl, index, type IndexArgs } from "../lib/gbrainClient.ts";
+import { brainBaseUrl, documentText, index, type IndexArgs } from "../lib/gbrainClient.ts";
 import { toBrainIndexChunk } from "../lib/brainIndexChunk.ts";
 import { withContextualIndexArgs } from "../lib/contextualPrefix.ts";
 import { identityExcerptFromChunks, withIdentityIndexArgs } from "../lib/identityLlm.ts";
 import { TRANSCRIPT_CHUNK_MAX_CHARS } from "../lib/transcriptChunks.ts";
 import { qwen9bDocChunks } from "../lib/qwen9bDoc.ts";
 import { pixelragDocChunks } from "../lib/pixelragDoc.ts";
-import { enrichedChunksAreSafeToReplace, shouldVisionEnrich } from "../lib/visionEnrichment.ts";
+import {
+    chunkTextLength,
+    enrichedTextIsSafeToReplace,
+    shouldVisionEnrich,
+} from "../lib/visionEnrichment.ts";
 import type { Product } from "../lib/product.ts";
 import {
     isLocalFirst,
@@ -510,11 +514,13 @@ async function enrichDocumentWithUnlimitedOcr(opts: QueuedDocumentJob): Promise<
     if (!shouldVisionEnrich(filename, typeof prior.source_kind === "string" ? prior.source_kind : null)) {
         return;
     }
-    const priorCount = typeof prior.chunks_indexed === "number" ? prior.chunks_indexed : 0;
-    if (!enrichedChunksAreSafeToReplace(priorCount, idxChunks.length)) {
+    // Volume guard on the TEXT, not the chunk count — see visionEnrichment.ts.
+    const priorChars = (await documentText(tenant, product, fileId)).length;
+    const nextChars = chunkTextLength(idxChunks);
+    if (!enrichedTextIsSafeToReplace(priorChars, nextChars)) {
         // eslint-disable-next-line no-console
         console.warn(
-            `[ingest] skip vision enrich ${filename}: ${idxChunks.length} chunks would replace ${priorCount}`,
+            `[ingest] skip vision enrich ${filename}: ${nextChars}c would replace ${priorChars}c`,
         );
         return;
     }

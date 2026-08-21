@@ -26,10 +26,28 @@ export function shouldVisionEnrich(filename: string, sourceKind?: string | null)
     return VISION_ENRICH_EXTS.has(fileExtOf(filename));
 }
 
-/** Refuse a vision re-index that throws away a much larger sidecar parse. */
-export function enrichedChunksAreSafeToReplace(priorIndexed: number, nextCount: number): boolean {
-    if (!Number.isFinite(nextCount) || nextCount <= 0) return false;
-    if (!Number.isFinite(priorIndexed) || priorIndexed <= 0) return true;
-    if (priorIndexed >= 8 && nextCount * 3 < priorIndexed) return false;
-    return true;
+/**
+ * Refuse a vision re-index that throws away a much larger sidecar parse.
+ *
+ * Compare CHARACTERS, never chunk counts: chunk size is lane-dependent, so a
+ * count comparison mis-fires badly. A screenshot OCRs into ~17 one-line chunks
+ * while the vision lane returns the same page as 2 full markdown chunks — the
+ * count says "collapse!", the text says "same page, cleaner". Only a real loss
+ * of content (a long parse replaced by a fragment) is refused.
+ */
+export const ENRICH_MIN_PRIOR_CHARS = 1500;
+
+export function enrichedTextIsSafeToReplace(priorChars: number, nextChars: number): boolean {
+    if (!Number.isFinite(nextChars) || nextChars <= 0) return false;
+    if (!Number.isFinite(priorChars) || priorChars < ENRICH_MIN_PRIOR_CHARS) return true;
+    return nextChars * 3 >= priorChars;
+}
+
+/** Total characters across index-ready chunks (the volume the guard compares). */
+export function chunkTextLength(chunks: Array<{ content?: unknown }>): number {
+    let n = 0;
+    for (const c of chunks) {
+        if (typeof c?.content === "string") n += c.content.length;
+    }
+    return n;
 }
