@@ -23,6 +23,7 @@ import { identityExcerptFromChunks, withIdentityIndexArgs } from "../lib/identit
 import { TRANSCRIPT_CHUNK_MAX_CHARS } from "../lib/transcriptChunks.ts";
 import { qwen9bDocChunks } from "../lib/qwen9bDoc.ts";
 import { pixelragDocChunks } from "../lib/pixelragDoc.ts";
+import { enrichedChunksAreSafeToReplace, shouldVisionEnrich } from "../lib/visionEnrichment.ts";
 import type { Product } from "../lib/product.ts";
 import {
     isLocalFirst,
@@ -117,7 +118,8 @@ function drainDocumentIngestQueue(): void {
     }
 }
 
-function enqueueUnlimitedOcrEnrichment(job: QueuedDocumentJob): void {
+function enqueueUnlimitedOcrEnrichment(job: QueuedDocumentJob, sourceKind?: string | null): void {
+    if (!shouldVisionEnrich(job.filename, sourceKind)) return;
     unlimitedOcrChain = unlimitedOcrChain
         .catch(() => {
             /* keep the enrichment queue alive */
@@ -149,6 +151,7 @@ async function hybridDocChunks(
     bytes: Buffer,
     filename: string,
 ): Promise<unknown[] | null> {
+    if (!shouldVisionEnrich(filename)) return null;
     const side = sidecarUrl();
     const lane = (process.env.SHINRAI_DOC_LANE || "pixelrag").trim().toLowerCase();
     if (lane === "pixelrag") {
@@ -183,7 +186,7 @@ async function unlimitedOcrChunks(
             return null;
         }
         const pbody = (await pr.json()) as { markdown?: string };
-        const md = (pbody?.markdown || "").trim();
+        const md = (pbody?.markdown || "").trim().replace(/\[Non-Text\]/gi, "").replace(/\n{3,}/g, "\n\n").trim();
         if (!md) return null;
         const cr = await fetch(`${sidecarUrl()}/chunk-markdown`, {
             method: "POST",
@@ -477,7 +480,7 @@ async function documentIngestJob(opts: {
             ...(identityForMeta ? { identity: identityForMeta } : {}),
             ...(sidecarQuality(parsed) ? { quality: sidecarQuality(parsed) } : {}),
         });
-        enqueueUnlimitedOcrEnrichment(opts);
+        enqueueUnlimitedOcrEnrichment(opts, typeof parsed.source_kind === "string" ? parsed.source_kind : null);
     } catch (err) {
         // eslint-disable-next-line no-console
         console.error("[ingest-proxy] async document job failed:", err);
@@ -492,6 +495,7 @@ async function documentIngestJob(opts: {
 async function enrichDocumentWithUnlimitedOcr(opts: QueuedDocumentJob): Promise<void> {
     const { tenant, product, fileId, filename, bytes } = opts;
     if (brainBaseUrl(product) === null) return;
+    if (!shouldVisionEnrich(filename)) return;
     const chunks = await hybridDocChunks(bytes, filename);
     if (!chunks?.length) return;
     const idxChunks = mapBrainIndexChunks(chunks);
@@ -502,6 +506,17 @@ async function enrichDocumentWithUnlimitedOcr(opts: QueuedDocumentJob): Promise<
         if (existing) prior = JSON.parse(existing.meta || "{}") as Record<string, unknown>;
     } catch {
         prior = {};
+    }
+    if (!shouldVisionEnrich(filename, typeof prior.source_kind === "string" ? prior.source_kind : null)) {
+        return;
+    }
+    const priorCount = typeof prior.chunks_indexed === "number" ? prior.chunks_indexed : 0;
+    if (!enrichedChunksAreSafeToReplace(priorCount, idxChunks.length)) {
+        // eslint-disable-next-line no-console
+        console.warn(
+            `[ingest] skip vision enrich ${filename}: ${idxChunks.length} chunks would replace ${priorCount}`,
+        );
+        return;
     }
     const indexArgs = await prepareIndexArgs(
         withBrainIndexFields(

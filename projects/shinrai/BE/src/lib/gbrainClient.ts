@@ -580,7 +580,8 @@ export async function documentText(
             return "";
         }
         const body = (await res.json()) as { text?: unknown };
-        return typeof body.text === "string" ? body.text : "";
+        const text = typeof body.text === "string" ? body.text : "";
+        return text.replace(/\[Non-Text\]/gi, "").replace(/\n{3,}/g, "\n\n").trim();
     } catch (err) {
         // eslint-disable-next-line no-console
         console.warn("[files] brain /document/text failed (returning empty):", err);

@@ -14,6 +14,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 
 import numpy as np
 from fastapi import FastAPI, Request
@@ -84,6 +85,14 @@ PER_DOC_CAP = _pool_env("SHINRAI_GBRAIN_PER_DOC_CAP", 3, 0, 50)
 _NEAR_DUP_JACCARD = 0.85
 _OVERLAP_PREFIX_MIN = 40
 MAX_DOCUMENT_TEXT_CHARS = 200000  # /document/text cap (extracted-text preview path)
+_VISION_PLACEHOLDER = re.compile(r"\[Non-Text\]", re.IGNORECASE)
+
+
+def _clean_extracted_text(text: str) -> str:
+    """Drop vision-lane figure placeholders from the Files extracted preview."""
+    text = _VISION_PLACEHOLDER.sub("", text)
+    text = re.sub(r"\n{3,}", "\n\n", text)
+    return text.strip()
 
 # Document-identity header (retrieval signal, NEVER displayed). Chunks from
 # near-identical documents (e.g. 100 quarterly financial reports) embed to
@@ -921,7 +930,7 @@ def build_app(
                 store.close()
             if not contents:
                 return {"ok": True, "document_id": document_id, "text": "", "char_count": 0, "truncated": False}
-            text = "\n\n".join(contents)
+            text = _clean_extracted_text("\n\n".join(contents))
             truncated = len(text) > MAX_DOCUMENT_TEXT_CHARS
             if truncated:
                 text = text[:MAX_DOCUMENT_TEXT_CHARS]

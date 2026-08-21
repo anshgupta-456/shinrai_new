@@ -32,11 +32,17 @@ function mimeForFilename(filename: string): string {
     return "application/octet-stream";
 }
 
+function stripVisionPlaceholders(md: string): string {
+    return md.replace(/\[Non-Text\]/gi, "").replace(/\n{3,}/g, "\n\n").trim();
+}
+
 async function chunkMarkdown(sidecarUrl: string, md: string): Promise<unknown[] | null> {
+    const cleaned = stripVisionPlaceholders(md);
+    if (!cleaned) return null;
     const cr = await fetch(`${sidecarUrl}/chunk-markdown`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ markdown: md }),
+        body: JSON.stringify({ markdown: cleaned }),
         signal: AbortSignal.timeout(60_000),
     });
     if (!cr.ok) return null;
@@ -86,7 +92,10 @@ async function pageImagesForFile(
         }
         return out;
     }
-    return [{ mime: mimeForFilename(filename), b64: bytes.toString("base64") }];
+    if (["png", "jpg", "jpeg", "webp", "tif", "tiff", "gif", "bmp"].includes(ext)) {
+        return [{ mime: mimeForFilename(filename), b64: bytes.toString("base64") }];
+    }
+    return [];
 }
 
 function splitBaselinePages(md: string, pageCount: number): string[] {
@@ -179,6 +188,7 @@ export async function pixelragDocChunks(
     const side = sidecarUrl.replace(/\/+$/, "");
     try {
         const pages = await pageImagesForFile(side, bytes, filename);
+        if (!pages.length) return null;
         const baseline = await unlimitedOcrBaseline(bytes, filename);
         const slices = splitBaselinePages(baseline || "", pages.length);
         const fused: string[] = [];

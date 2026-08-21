@@ -114,6 +114,7 @@ def _clean_markdown(md: str) -> str:
     md = _REF_DET.sub("", md)
     md = _DET.sub("", md)
     md = md.replace("\\coloneqq", ":=").replace("\\eqqcolon", "=:")
+    md = re.sub(r"\[Non-Text\]", "", md, flags=re.IGNORECASE)
     # collapse the blank lines the tag removal can leave behind, per page block
     md = re.sub(r"[ \t]+\n", "\n", md)
     md = re.sub(r"\n{3,}", "\n\n", md)

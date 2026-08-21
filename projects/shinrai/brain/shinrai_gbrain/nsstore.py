@@ -732,18 +732,19 @@ class NsStore:
         return [r[0] for r in rows]
 
     def chunks_for_document(self, document_id: str) -> list[str]:
-        """The extracted-text spine for one document — every chunk's ``content``
-        ordered by ``char_start`` (the source reading order). Used by the
-        extracted-text path so non-rendered docs (docx/xlsx/office) preview as
-        the text GBrain already holds, instead of showing blank. ns-confined by
-        construction: there is no other tenant's data in this file."""
+        """The extracted-text spine for one document — clean ``primary_content``
+        when present (no overlap tail), else ``content``. Ordered by
+        ``char_start`` (source reading order). Used by the extracted-text path
+        so Files preview is the text GBrain already holds, not overlap mash.
+        ns-confined by construction: there is no other tenant's data here."""
         with self._lock:
             rows = self._conn.execute(
-                "SELECT content FROM chunks WHERE document_id = ?"
+                "SELECT COALESCE(NULLIF(trim(primary_content), ''), content)"
+                " FROM chunks WHERE document_id = ?"
                 " ORDER BY char_start, chunk_index",
                 (document_id,),
             ).fetchall()
-        return [r[0] for r in rows]
+        return [r[0] for r in rows if r[0]]
 
     def table_row_chunks(self, document_id: str, table_id: int) -> list[ChunkRow]:
         """Sibling ``table_row`` chunks for one table, ordered by ``row_index``.

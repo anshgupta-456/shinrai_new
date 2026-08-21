@@ -125,7 +125,7 @@ function Ensure-Tunnel {
   # Forward H200 AI plane + cold VLM ports (Qwen :8009, Gemma12B :8005).
   # :8009/:8005 TCP can be up while remotes are still cold — that is expected.
   # GBrain :8210 is H200-hosted (cutover) — must be forwarded or stack falls into local docker hang.
-  $need = @(8900, 8910, 8700, 9010, 8210, 8211, 8209, 8829, 8009, 8005)
+  $need = @(8900, 8910, 8082, 8700, 8801, 9010, 8210, 8211, 8209, 8829, 8009, 8005)
   $missing = @($need | Where-Object { -not (Test-Port $_) })
   if ($missing.Count -eq 0) {
     Write-Ok ("H200 tunnels already listening (" + ($need -join ", ") + ")")
@@ -153,7 +153,10 @@ function Ensure-Tunnel {
   $forwards = @(
     "-L", "8900:127.0.0.1:8900",
     "-L", "8910:127.0.0.1:8910",
+    "-L", "8082:127.0.0.1:8082",
+    "-L", "8083:127.0.0.1:8083",
     "-L", "8700:127.0.0.1:8700",
+    "-L", "8801:127.0.0.1:8801",
     "-L", "9010:127.0.0.1:9010",
     "-L", "8210:127.0.0.1:8210",
     "-L", "8211:127.0.0.1:8211",
@@ -172,7 +175,7 @@ function Ensure-Tunnel {
   $p = Start-Process -FilePath "ssh" -ArgumentList $sshArgs -WindowStyle Hidden -PassThru
   Set-Content -Path $TunnelPidFile -Value $p.Id
   Start-Sleep -Seconds 3
-  $coreNeed = @(8900, 8910, 8700, 9010, 8210, 8211, 8209, 8829)
+  $coreNeed = @(8900, 8910, 8700, 8801, 9010, 8210, 8211, 8209, 8829)
   $still = @($coreNeed | Where-Object { -not (Test-Port $_) })
   if ($still.Count -gt 0) {
     Write-Warn ("Tunnel incomplete - still closed: " + ($still -join ", ") + ". Is H200 STEP 1 up?")

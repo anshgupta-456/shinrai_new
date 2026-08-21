@@ -6,9 +6,9 @@
  * Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
  *
  * Two view modes (toggle in the header, default = Original):
- *  • Original — PDF/image → real rendered pages (sidecar /render via the BE,
- *    ns-gated) with page navigation; office/text → a FAITHFUL structured
- *    preview (paragraphs + real tables) via the sidecar /preview lane
+ *  • Original — PDF → stored bytes in the browser PDF viewer; images → sidecar
+ *    /render pages (ns-gated) with page navigation; office/text → a FAITHFUL
+ *    structured preview (paragraphs + real tables) via the sidecar /preview lane
  *    (python-docx/openpyxl/csv — NOT flat text).
  *  • Extracted text — the GBrain-extracted concatenated chunk text.
  * Records (minutes/grade/exam/transcript) → their payload from meta.
@@ -34,6 +34,15 @@ import { useEffect, useMemo, useRef, useState } from "react";
 const RENDERABLE = /\.(pdf|png|jpe?g|gif|webp|tiff?)$/i;
 const IMAGE = /\.(png|jpe?g|gif|webp|tiff?)$/i;
 const TEXTUAL = /\.(txt|md|csv|json|log)$/i;
+
+/** `blob_ext` is stored with a leading dot; filename fallback has one too. */
+function originalExt(row: FileRow, meta: Record<string, unknown>): string {
+    const fromMeta = typeof meta.blob_ext === "string" ? meta.blob_ext.trim() : "";
+    const fromName = row.name.includes(".") ? row.name.slice(row.name.lastIndexOf(".")) : "";
+    const raw = (fromMeta || fromName).toLowerCase();
+    if (!raw) return "";
+    return raw.startsWith(".") ? raw : `.${raw}`;
+}
 
 type ViewMode = "original" | "extracted";
 
@@ -118,14 +127,17 @@ export function FileViewer({ row, onClose }: { row: FileRow; onClose: () => void
     const [text, setText] = useState<string | null>(null);
     const [preview, setPreview] = useState<FilePreview | null>(null);
     const [extracted, setExtracted] = useState<string | null>(null);
+    const [pdfUrl, setPdfUrl] = useState<string | null>(null);
     const [unavailable, setUnavailable] = useState(false);
     const [mode, setMode] = useState<ViewMode>("original");
+    const [extractedGen, setExtractedGen] = useState(0);
     const urlRef = useRef<string | null>(null);
     const meta = metaOf(row);
-    const hasBlob = typeof meta.blob_ext === "string";
-    const blobExt = String(meta.blob_ext ?? "");
-    const renderable = hasBlob && RENDERABLE.test(blobExt);
-    const isImage = hasBlob && IMAGE.test(blobExt);
+    const blobExt = originalExt(row, meta);
+    const hasBlob = typeof meta.blob_ext === "string" && meta.blob_ext.length > 0;
+    const renderable = RENDERABLE.test(blobExt);
+    const isPdf = blobExt === ".pdf";
+    const isImage = IMAGE.test(blobExt);
     const textual = hasBlob && TEXTUAL.test(blobExt);
     const recordMd =
         typeof meta.minutes_md === "string"
@@ -174,7 +186,9 @@ export function FileViewer({ row, onClose }: { row: FileRow; onClose: () => void
         setText(null);
         setPreview(null);
         setExtracted(null);
+        setPdfUrl(null);
         setUnavailable(false);
+        setExtractedGen(0);
         setMode("original");
     }, [row.file_id]);
 
@@ -197,7 +211,23 @@ export function FileViewer({ row, onClose }: { row: FileRow; onClose: () => void
             };
         }
 
-        if (renderable) {
+        if (mode === "original" && isPdf && (hasBlob || renderable)) {
+            void getFileContent(opts, row.file_id).then((b) => {
+                if (cancelled) return;
+                if (!b) {
+                    setUnavailable(true);
+                    return;
+                }
+                const typed =
+                    b.type && b.type !== "application/octet-stream"
+                        ? b
+                        : new Blob([b], { type: "application/pdf" });
+                if (urlRef.current) URL.revokeObjectURL(urlRef.current);
+                const url = URL.createObjectURL(typed);
+                urlRef.current = url;
+                setPdfUrl(url);
+            });
+        } else if (renderable) {
             void getFilePage(opts, row.file_id, page).then((r) => {
                 if (cancelled || !r) {
                     if (r) URL.revokeObjectURL(r.url);
@@ -233,7 +263,7 @@ export function FileViewer({ row, onClose }: { row: FileRow; onClose: () => void
             cancelled = true;
         };
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [row.file_id, page, mode, renderable, previewable, textual, session?.token, product]);
+    }, [row.file_id, page, mode, extractedGen, renderable, previewable, textual, isPdf, hasBlob, session?.token, product]);
 
     useEffect(
         () => () => {
@@ -246,7 +276,7 @@ export function FileViewer({ row, onClose }: { row: FileRow; onClose: () => void
         mode === "original" &&
         !unavailable &&
         !recordMd &&
-        ((renderable && !img) || (previewable && preview === null && text === null));
+        ((isPdf && !pdfUrl) || (renderable && !isPdf && !img) || (previewable && preview === null && text === null));
     const loadingExtracted = mode === "extracted" && extracted === null && !unavailable;
     const totalPages = pageCount ?? img?.pageCount ?? 1;
 
@@ -294,6 +324,8 @@ export function FileViewer({ row, onClose }: { row: FileRow; onClose: () => void
                                 className={`files-view-tab ${mode === "extracted" ? "files-view-tab-active" : ""}`}
                                 onClick={() => {
                                     setUnavailable(false);
+                                    setExtracted(null);
+                                    setExtractedGen((n) => n + 1);
                                     setMode("extracted");
                                 }}
                             >
@@ -337,7 +369,14 @@ export function FileViewer({ row, onClose }: { row: FileRow; onClose: () => void
                 </div>
             </header>
             <div className="files-viewer-body min-h-0 flex-1 overflow-y-auto">
-                {mode === "original" && renderable && img && (
+                {mode === "original" && isPdf && pdfUrl && (
+                    <iframe
+                        src={pdfUrl}
+                        title={displayName(row)}
+                        className="files-page-pdf"
+                    />
+                )}
+                {mode === "original" && renderable && !isPdf && img && (
                     /* eslint-disable-next-line @next/next/no-img-element */
                     <img
                         src={img.url}
@@ -353,7 +392,7 @@ export function FileViewer({ row, onClose }: { row: FileRow; onClose: () => void
                 )}
                 {loadingOriginal && (
                     <div role="status" aria-live="polite" aria-label={copy.loadingOriginal}>
-                        <SkeletonFilePage pdf={renderable && !isImage} />
+                        <SkeletonFilePage pdf={(renderable || isPdf) && !isImage} />
                     </div>
                 )}
                 {mode === "extracted" && extracted !== null && (

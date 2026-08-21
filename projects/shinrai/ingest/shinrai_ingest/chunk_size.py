@@ -1,7 +1,7 @@
-"""Per-kind chunk size (Stage 5.3).
+"""Per-kind chunk size (Stage 5.3, opt-in).
 
-Prose stays 1000. Dense tabular docs route to 450 so a fact can live in its
-own chunk. Transcripts (low-density speech) go wider. An explicit
+Product default is the original ingest size: prose 1000 / overlap 200.
+The tabular-450 router stays behind ``SHINRAI_INGEST_CHUNK_ROUTER=1``.
 ``SHINRAI_INGEST_CHUNK_MAX_CHARS`` still wins for the whole document.
 """
 from __future__ import annotations
@@ -47,7 +47,7 @@ def choose_chunk_size(
     override = _explicit_int("SHINRAI_INGEST_CHUNK_MAX_CHARS", 120, 4000)
     if override is not None:
         return override, "override", ratio
-    if os.environ.get("SHINRAI_INGEST_CHUNK_ROUTER", "1") == "0":
+    if os.environ.get("SHINRAI_INGEST_CHUNK_ROUTER", "0") != "1":
         return PROSE_MAX, "prose", ratio
     ext = Path(filename or "").suffix.lower()
     kind = (source_kind or "").lower()

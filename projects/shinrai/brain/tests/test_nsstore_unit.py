@@ -77,6 +77,7 @@ def chunk_row(
     page_start=1,
     page_end=1,
     bbox=None,
+    primary_content=None,
 ) -> ChunkRow:
     return ChunkRow(
         chunk_id=chunk_id,
@@ -91,6 +92,7 @@ def chunk_row(
         page_start=page_start,
         page_end=page_end,
         bbox=bbox,
+        primary_content=primary_content,
     )
 
 
@@ -346,6 +348,23 @@ class TestReplaceDocument:
         n = _index_one(store, content="alpha JA 議事録")
         assert n == 1
         assert store.stats() == {"documents": 1, "chunks": 1}
+
+    def test_chunks_for_document_prefers_primary_over_overlap(self, store):
+        overlap = "tail from previous chunk\nJob Title : Business Development Manager"
+        primary = "Job Title : Business Development Manager"
+        rows = [
+            chunk_row(
+                chunk_id="c0",
+                content=overlap,
+                primary_content=primary,
+                char_start=0,
+                char_end=len(primary),
+            )
+        ]
+        store.replace_document(
+            "doc1", "Doc", "pdf", rows, np.vstack([unit(vec(1.0))]), ["job"]
+        )
+        assert store.chunks_for_document("doc1") == [primary]
 
     def test_bilingual_roundtrip(self, store):
         rows = [

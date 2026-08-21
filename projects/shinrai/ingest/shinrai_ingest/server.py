@@ -53,10 +53,10 @@ def _int_env(name: str, default: int, lo: int, hi: int) -> int:
     return max(lo, min(hi, v))
 
 
-# Prose default stays 1000. Stage 5.3 routes tabular docs to 450 and
-# transcripts to 1500 unless SHINRAI_INGEST_CHUNK_MAX_CHARS is set (wins
-# globally) or SHINRAI_INGEST_CHUNK_ROUTER=0. OVERLAP is capped at half the
-# chosen chunk so a tail can never swallow the previous chunk.
+# Product default is the original ingest size: 1000 chars, overlap 200.
+# Stage 5.3 tabular-450 / transcript-1500 routing is opt-in
+# (SHINRAI_INGEST_CHUNK_ROUTER=1). SHINRAI_INGEST_CHUNK_MAX_CHARS still wins
+# globally. OVERLAP is capped at half the chosen chunk.
 MAX_CHARS = _int_env("SHINRAI_INGEST_CHUNK_MAX_CHARS", 1000, 120, 4000)
 OVERLAP = _int_env("SHINRAI_INGEST_CHUNK_OVERLAP", 200, 0, MAX_CHARS // 2)
 # Heuristic headings for PDF/OCR/txt (audit B2b). Default ON: a miss is today's
@@ -180,8 +180,7 @@ def build_app(
         # to chunk_parsed VERBATIM. Section char-ranges are in parsed.text
         # space; append_table_sections only APPENDS, so the (section-less)
         # PDF/OCR lane is byte-for-byte unchanged when the sniff finds nothing.
-        # Stage 5.3: per-kind max_chars (tabular 450 / prose 1000 / transcript
-        # 1500). Tables still keep_whole — never split mid-row.
+        # Per-doc max_chars: default 1000/200; router is opt-in.
         sections = _sections_for(parsed)
         max_chars, overlap, profile, ratio = _chunk_params(
             text, filename, parsed.source_kind
@@ -266,6 +265,8 @@ def build_app(
             "quality": quality,
             "document_ir": document_ir,
         }
+
+    @app.post("/render")
     async def render(request: Request):
         """One page → PNG for the FE bbox TRUST overlay (multipart file+page).
 

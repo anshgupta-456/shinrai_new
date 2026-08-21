@@ -5031,6 +5031,15 @@ button {
     border: 1px solid var(--line);
   }
 
+  .files-page-pdf {
+    display: block;
+    width: 100%;
+    min-height: min(70vh, 52rem);
+    border: 1px solid var(--line);
+    border-radius: 0.5rem;
+    background: var(--bg);
+  }
+
   .files-office-preview {
     display: flex;
     flex-direction: column;
