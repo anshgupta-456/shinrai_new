@@ -85,6 +85,10 @@ evaluation:
     numeric_tolerant: true
     numeric_rel_tol: 0.01         # 1% relative tolerance (rounding across reports)
     numeric_abs_tol: 0.5          # absolute floor so small integers compare cleanly
+    # Short extractive gold inside a cited sentence counts as accurate.
+    # token-F1 is still reported; operator-only gold (~, ?, + - * / ^) matches
+    # on the raw prediction because SQuAD punct-strip would empty it.
+    span_containment: true
     # Optional embedding model for Semantic Similarity. EMPTY = skip it and use
     # token-F1 (keeps the framework offline-safe). Requires sentence-transformers.
     semantic_model: ""

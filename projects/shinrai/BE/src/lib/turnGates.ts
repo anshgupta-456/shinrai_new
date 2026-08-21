@@ -52,8 +52,10 @@ export const GROUNDED_TASK_DIRECTIVE = [
     "----- GROUNDED TASK -----",
     "Answer the user's question from the numbered excerpts in SHINRAI_RETRIEVED_SOURCES.",
     "[1] is the strongest match. Prefer it unless it plainly does not answer the question.",
-    "If the question asks for a single value, lead with that value in one sentence, then cite [n].",
-    "Do not open with a table or a shinrai-viz block.",
+        "If the question asks for a single value, lead with that value in one sentence, then cite [n].",
+        "Copy distinctive modifiers from the cited excerpt. Do not drop them.",
+        "If the question names a region, year, person, or entity, answer from the excerpt that names that same thing, even when it is not [1].",
+        "Do not open with a table or a shinrai-viz block.",
     "If no excerpt answers the question, say so plainly. Do not invent.",
 ].join(" ");
 

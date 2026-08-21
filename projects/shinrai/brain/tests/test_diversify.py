@@ -26,6 +26,16 @@ def test_exact_duplicate_still_dropped():
     assert [rid for rid, _ in kept] == [0, 2]
 
 
+def test_exact_duplicate_across_documents_is_kept():
+    """Re-ingest mints a new file_id; the leftover index row has the same
+    OCR bytes. Collapsing those hid the live document (handwritten Notes-16
+    hit@5=0 while the answer was copied from the orphan chunk)."""
+    body = "increment ++ increases the operand by 1. bitwise and or xor complement."
+    chunks = _chunks(("file_old", body), ("file_new", body))
+    kept = _dedup_candidates([(0, 1.8), (1, 1.7)], chunks)
+    assert [rid for rid, _ in kept] == [0, 1]
+
+
 def test_overlap_neighbor_of_kept_chunk_is_dropped():
     """Chunker contract: content = previous_tail + '\\n\\n' + own_text."""
     own = "Q2 revenue was 340.1 million USD according to the cash flow statement."

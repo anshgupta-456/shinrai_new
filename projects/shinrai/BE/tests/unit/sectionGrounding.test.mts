@@ -306,6 +306,8 @@ test("answer contract tells the model to lead with the value and not mix issuers
         assert.ok(out);
         assert.match(out.contextBlock, /Excerpts are ranked: \[1\] is the strongest match/);
         assert.match(out.contextBlock, /single value, answer with that value first/);
+        assert.match(out.contextBlock, /Copy distinctive modifiers/);
+        assert.match(out.contextBlock, /even when it is not \[1\]/);
         assert.match(out.contextBlock, /Do not open with a table/);
         assert.match(out.contextBlock, /document identity best matches the question/);
         assert.match(out.contextBlock, /different organization or period/);

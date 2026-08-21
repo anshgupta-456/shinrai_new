@@ -69,8 +69,8 @@ export interface BrainGrounding {
 //   - SHINRAI_BRAIN_MIN_SCORE=<float> → sent as min_score; the brain drops weak
 //     evidence and, if nothing clears the bar, returns empty → we ground on null
 //     (honest abstention — the model declines instead of guessing). Omit this
-//     BE knob to leave the request body unchanged: GBrain still applies its own
-//     Stage 6.5 floor (SHINRAI_GBRAIN_MIN_SCORE, default 0.0 on omitted min_score).
+//     BE knob to leave the request body unchanged. GBrain's own env floor
+//     (SHINRAI_GBRAIN_MIN_SCORE) is also default OFF.
 //   - SHINRAI_BRAIN_PARENT_EXPANSION=1 → ask for each hit-section's fuller text and
 //     append it as a second UNTRUSTED block (section-aware context, not isolated chunks).
 function groundingKnobs(): { minScore?: number; expandParents: boolean } {
@@ -408,6 +408,8 @@ export async function groundInBrain(
         "Do not cite a number that is not listed here.",
         "Excerpts are ranked: [1] is the strongest match. Prefer it unless it plainly does not answer the question.",
         "If the question asks for a single value, answer with that value first, in one sentence, then cite. Do not open with a table.",
+        "Copy distinctive modifiers from the cited excerpt. Do not drop them.",
+        "If the question names a region, year, person, or entity, answer from the excerpt that names that same thing, even when it is not [1].",
         "If excerpts disagree or CONFLICT, say so explicitly, give the value from the excerpt whose document identity best matches the question, and name the disagreement.",
         "If no excerpt answers the question, say so plainly. Do not assemble an answer from excerpts about a different organization or period.",
         "If an excerpt is marked low-confidence OCR, say the figure may be misread.",

@@ -9,8 +9,22 @@ pure stdlib, no network imports, compliant with the banned-deps guard.
 """
 from __future__ import annotations
 
+import re
+
 # Unlimited-OCR markdown uses <PAGE> markers between pages.
 _PAGE_SPLIT = "<PAGE>"
+
+# Handwritten ``?`` in ``(b > c) ? b : c`` is often read as ``2.``.
+_TERNARY_OCR = re.compile(
+    r"(\([^()]{0,48}[<>]=?[^()]{0,48}\))\s*2\.\s*([A-Za-z_]\w*)\s*:\s*([A-Za-z_]\w*)"
+)
+
+
+def repair_ocr_glyphs(text: str) -> str:
+    """Deterministic OCR substitutions. Geometry is unchanged (no bboxes here)."""
+    if not text:
+        return text
+    return _TERNARY_OCR.sub(r"\1 ? \2 : \3", text)
 
 
 def markdown_to_page_segments(md: str) -> tuple[str, list]:
@@ -32,13 +46,13 @@ def markdown_to_page_segments(md: str) -> tuple[str, list]:
         blocks = blocks[1:]
 
     if not blocks:
-        return md, []
+        return repair_ocr_glyphs(md), []
 
     text_parts: list[str] = []
     segments: list[TextSegment] = []
     pos = 0
     for i, block in enumerate(blocks):
-        body = block.strip("\n")
+        body = repair_ocr_glyphs(block.strip("\n"))
         if not body:
             continue
         # join pages with a blank line so the chunker's paragraph splitter works
@@ -53,7 +67,7 @@ def markdown_to_page_segments(md: str) -> tuple[str, list]:
     text = "".join(text_parts)
     if not segments:
         # No usable blocks → single page covering the whole text.
-        text = md.replace(_PAGE_SPLIT, "").strip()
+        text = repair_ocr_glyphs(md.replace(_PAGE_SPLIT, "").strip())
         if text:
             segments = [TextSegment(kind="page", index=0, char_start=0, char_end=len(text))]
     return text, segments

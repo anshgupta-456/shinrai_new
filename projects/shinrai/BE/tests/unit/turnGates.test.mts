@@ -45,6 +45,8 @@ test("groundedTaskDirective re-points at numbered excerpts and forbids opening v
     assert.match(d!, /GROUNDED TASK/);
     assert.match(d!, /SHINRAI_RETRIEVED_SOURCES/);
     assert.match(d!, /\[1\]/);
+    assert.match(d!, /Copy distinctive modifiers/);
+    assert.match(d!, /even when it is not \[1\]/);
     assert.match(d!, /Do not open with a table or a shinrai-viz block/i);
     assert.match(d!, /Do not invent/);
 });

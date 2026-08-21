@@ -1,0 +1,88 @@
+# Holdout eval for 25 newly added handwritten docs (2026-08-20).
+# Shares ingest_manifest with the original 20-doc run. Does NOT overwrite
+# the 56/60 baseline results.csv / metrics.json.
+#
+# Run from repo root:
+#   python evaluation/scripts/run_evaluation.py --config evaluation/config.handwritten.holdout.yaml
+#   python evaluation/scripts/compute_metrics.py --config evaluation/config.handwritten.holdout.yaml
+#   python evaluation/scripts/generate_report.py --config evaluation/config.handwritten.holdout.yaml
+
+shinrai:
+  api_base: "http://127.0.0.1:3001"
+  auth:
+    email: "demo@shinrai.local"
+    password: "${SHINRAI_EVAL_PASSWORD}"
+    product: "corporate"
+    dev_tenant_id: "${SHINRAI_EVAL_DEV_TENANT}"
+  retrieval:
+    via: "gbrain_direct"
+    gbrain_url: "http://127.0.0.1:8210"
+    top_k: 8
+  timeouts_s:
+    request: 900
+    chat_turn: 300
+    login: 30
+  ingest:
+    async: false
+    concurrency: 1
+    poll_interval_s: 3
+    max_wait_s: 1200
+
+evaluation:
+  mode: "full"
+  datasets:
+    - custom
+  limits:
+    max_questions_per_dataset: null
+    max_documents_per_dataset: null
+  answer:
+    normalize_exact_match: true
+    accuracy_f1_threshold: 0.5
+    numeric_tolerant: true
+    numeric_rel_tol: 0.01
+    numeric_abs_tol: 0.5
+    span_containment: true
+    semantic_model: ""
+    max_answer_chars: 4000
+  ocr:
+    preflight: true
+    require_on_scanned: false
+    ocr_doc_lanes: ["pixelrag", "unlimited-ocr", "qwen9b", "deterministic"]
+  question_generation:
+    enabled: false
+    per_document: 3
+    via: "openai"
+    openai_base: "http://127.0.0.1:8910/v1"
+    openai_model: "gemma-4-26B-A4B-it-Q4_0"
+    openai_api_key: "shinrai-h200-cutover-lab"
+    max_context_chars: 8000
+    temperature: 0.2
+    skip_existing: true
+
+datasets:
+  custom:
+    language: "en"
+
+paths:
+  datasets_dir: "evaluation/datasets"
+  outputs_dir: "evaluation/outputs_handwritten"
+  reports_dir: "evaluation/reports_holdout"
+  logs_dir: "evaluation/logs"
+  questions_csv: "evaluation/outputs_handwritten/questions_holdout.csv"
+  ingest_manifest: "evaluation/outputs_handwritten/ingest_manifest.csv"
+  results_csv: "evaluation/outputs_handwritten/results_holdout.csv"
+  metrics_csv: "evaluation/outputs_handwritten/metrics_holdout.csv"
+  metrics_json: "evaluation/outputs_handwritten/metrics_holdout.json"
+  ocr_report_csv: "evaluation/outputs_handwritten/ocr_report.csv"
+  retrieval_debug_csv: "evaluation/outputs_handwritten/retrieval_debug_holdout.csv"
+  document_metrics_csv: "evaluation/outputs_handwritten/document_metrics_holdout.csv"
+  failure_analysis_csv: "evaluation/outputs_handwritten/failure_analysis_holdout.csv"
+  chunk_statistics_csv: "evaluation/outputs_handwritten/chunk_statistics_holdout.csv"
+  status_taxonomy_csv: "evaluation/outputs_handwritten/status_taxonomy_holdout.csv"
+  status_log_jsonl: "evaluation/outputs_handwritten/status_log_holdout.jsonl"
+  ab_comparison_csv: "evaluation/outputs_handwritten/ab_comparison_holdout.csv"
+  ab_comparison_md: "evaluation/outputs_handwritten/ab_comparison_holdout.md"
+
+logging:
+  level: "INFO"
+  to_file: true

@@ -4,8 +4,9 @@ Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
 A PURE function of outputs/results.csv (+ config thresholds) — it makes no
 network calls. Metrics, overall and per-dataset:
 
-  Answer     : Exact Match · token-F1 · Answer Accuracy (F1≥threshold) ·
-               Semantic Similarity (optional, embedding cosine)
+  Answer     : Exact Match · token-F1 · Answer Accuracy (numeric match, gold
+               span in prediction, or F1≥threshold) · Semantic Similarity
+               (optional, embedding cosine)
   Retrieval  : Recall@5 · Recall@10 · Precision@5 · MRR · Hit Rate
                (document-level: chunks aggregated to their document_id)
   Citation   : Citation Accuracy (a cited document is a relevant document)
@@ -29,6 +30,8 @@ from utils import (
     _as_bool,
     clean_prediction,
     load_config,
+    gold_paraphrase_in_pred,
+    gold_span_in_pred,
     normalize_answer,
     numeric_match,
     setup_logging,
@@ -51,18 +54,25 @@ def score_answer(
     numeric_tolerant: bool = True,
     rel_tol: float = 0.01,
     abs_tol: float = 0.5,
+    span_containment: bool = True,
 ) -> dict[str, Any]:
     """The ONE answer-scoring authority (used by metrics AND failure analysis so
     they never disagree). Cleans leaked scaffolding, then decides accuracy:
       * numeric gold → numeric match drives it (word overlap can't rescue a wrong
         number, nor sink a right one buried in prose);
-      * non-numeric gold → token-F1 ≥ threshold.
+      * non-numeric gold → gold span contained in the prediction (cited sentence
+        around a short extractive span), else a long-gold content-word restatement,
+        else token-F1 ≥ threshold.
     Returns {pred_clean, f1, em_norm, numeric (True|False|None), accurate}."""
     pred_clean = clean_prediction(pred)
     f1 = token_f1(pred_clean, gold)
     num = numeric_match(pred_clean, gold, rel_tol, abs_tol) if numeric_tolerant else None
     if num is not None:
         accurate = bool(num)
+    elif span_containment and gold_span_in_pred(pred_clean, gold):
+        accurate = True
+    elif span_containment and gold_paraphrase_in_pred(pred_clean, gold):
+        accurate = True
     else:
         accurate = f1 >= f1_threshold
     return {
@@ -218,6 +228,7 @@ def compute(rows: list[dict[str, Any]], cfg: Config, log) -> dict[str, Any]:
     normalize = bool(cfg.get("evaluation.answer.normalize_exact_match", True))
     f1_threshold = float(cfg.get("evaluation.answer.accuracy_f1_threshold", 0.5))
     numeric_tolerant = bool(cfg.get("evaluation.answer.numeric_tolerant", True))
+    span_containment = bool(cfg.get("evaluation.answer.span_containment", True))
     rel_tol = float(cfg.get("evaluation.answer.numeric_rel_tol", 0.01))
     abs_tol = float(cfg.get("evaluation.answer.numeric_abs_tol", 0.5))
     k_values = cfg.get("evaluation.retrieval_scoring.k_values", [5, 10])
@@ -269,6 +280,7 @@ def compute(rows: list[dict[str, Any]], cfg: Config, log) -> dict[str, Any]:
                 sc = score_answer(
                     pred, gold, f1_threshold,
                     numeric_tolerant=numeric_tolerant, rel_tol=rel_tol, abs_tol=abs_tol,
+                    span_containment=span_containment,
                 )
                 acc[s]["exact_match"].append(
                     sc["em_norm"] if normalize else exact_match(sc["pred_clean"], gold, False)
@@ -318,7 +330,7 @@ def compute(rows: list[dict[str, Any]], cfg: Config, log) -> dict[str, Any]:
         "f1_threshold": f1_threshold, "k_values": k_values, "primary_k": primary_k,
         "percentiles": percentiles, "semantic_enabled": semantic is not None,
         "numeric_tolerant": numeric_tolerant, "numeric_rel_tol": rel_tol,
-        "numeric_abs_tol": abs_tol,
+        "numeric_abs_tol": abs_tol, "span_containment": span_containment,
     }}
     for s, metrics in acc.items():
         m: dict[str, Any] = {}
@@ -387,9 +399,15 @@ def write_analysis_outputs(cfg: Config, rows: list[dict[str, Any]], log) -> None
     hall = float(cfg.get("evaluation.failure_analysis.hallucination_max_f1", 0.2))
     normalize_dupes = bool(cfg.get("evaluation.chunk_analysis.normalize_duplicates", True))
     numeric_tolerant = bool(cfg.get("evaluation.answer.numeric_tolerant", True))
+    span_containment = bool(cfg.get("evaluation.answer.span_containment", True))
     rel_tol = float(cfg.get("evaluation.answer.numeric_rel_tol", 0.01))
     abs_tol = float(cfg.get("evaluation.answer.numeric_abs_tol", 0.5))
-    scorer = {"numeric_tolerant": numeric_tolerant, "rel_tol": rel_tol, "abs_tol": abs_tol}
+    scorer = {
+        "numeric_tolerant": numeric_tolerant,
+        "rel_tol": rel_tol,
+        "abs_tol": abs_tol,
+        "span_containment": span_containment,
+    }
 
     questions_map = analysis.load_questions_map(cfg.path("paths.questions_csv"))
     manifest_map = analysis.load_manifest_map(cfg.path("paths.ingest_manifest"))

@@ -540,12 +540,12 @@ def _require_section_scope(section_id: object, doc_filter: str | None) -> str | 
     return section_id
 
 
-# Stage 6.5: omitted body min_score drops non-positive rerank logits.
-# Live handwritten eval: rank-1 hits are typically +2…+7; tail junk is often
-# negative. RRF-degrade scores stay ~0.01, so a floor of 0.0 does not wipe the
-# honest-skip path. Spark 0–1 scores are a no-op at this floor.
-# Rollback: SHINRAI_GBRAIN_MIN_SCORE=off (or none/false). Body min_score wins.
-DEFAULT_MIN_SCORE = 0.0
+# Stage 6.5: optional min_score floor. DEFAULT OFF — a 0.0 floor emptied
+# retrieval when the query named an OCR-missed token (BECO / Camlin) even
+# though the gold page ranked first at a negative logit.
+# Opt-in: SHINRAI_GBRAIN_MIN_SCORE=0 (or another float). off/none/false/no
+# and unset/bogus → no filter. Body min_score still wins when sent.
+DEFAULT_MIN_SCORE = None
 _MIN_SCORE_OFF = frozenset({"off", "none", "false", "no"})
 
 
@@ -564,14 +564,12 @@ def _configured_min_score() -> float | None:
     if raw is None:
         return DEFAULT_MIN_SCORE
     s = raw.strip().lower()
-    if s in _MIN_SCORE_OFF:
+    if s in _MIN_SCORE_OFF or s == "":
         return None
-    if s == "":
-        return DEFAULT_MIN_SCORE
     try:
         return float(raw)
     except ValueError:
-        return DEFAULT_MIN_SCORE
+        return None
 
 
 def _token_jaccard(a: str, b: str) -> float:
@@ -617,24 +615,22 @@ def _is_near_duplicate(kept: str, candidate: str) -> bool:
 def _dedup_candidates(
     ordered: list[tuple[int, float]], chunks: dict
 ) -> list[tuple[int, float]]:
-    """Keep the highest-ranked of exact, overlap-neighbor, and near-dup chunks.
-
-    Exact whitespace-normalized match never fired on the 200-char overlap the
-    chunker actually emits (audit B4). Overlap-prefix + Jaccard catch those
-    without collapsing distinct prose from the same document.
+    """Keep the highest-ranked of exact, overlap-neighbor, and near-dup chunks
+    *within one document*. Identical OCR under two file_ids (re-ingest leftover)
+    must both survive — otherwise the live id is hidden and hit@5 is a miss.
     """
     kept: list[tuple[int, float]] = []
-    seen_exact: set[str] = set()
+    seen_exact: set[tuple[str, str]] = set()
     kept_rows: list[tuple[str, str]] = []  # (document_id, body)
     for rid, score in ordered:
         body = chunks[rid].content
         doc = chunks[rid].document_id
         norm = " ".join(body.split())
-        if norm in seen_exact:
+        if (doc, norm) in seen_exact:
             continue
         if any(prev_doc == doc and _is_near_duplicate(prev, body) for prev_doc, prev in kept_rows):
             continue
-        seen_exact.add(norm)
+        seen_exact.add((doc, norm))
         kept_rows.append((doc, body))
         kept.append((rid, score))
     return kept
@@ -948,7 +944,7 @@ def build_app(
         doc_filter = body.get("document_id")
         doc_filter = require_doc_id(doc_filter) if doc_filter is not None else None
         # Stage 5 knobs. expand_parents stays opt-in. min_score: body value
-        # wins; omitted → Stage 6.5 configured floor (default 0.0).
+        # wins; omitted → env floor (default OFF).
         section_scope = _require_section_scope(body.get("section_id"), doc_filter)
         min_score = _optional_min_score(body.get("min_score"))
         if min_score is None:

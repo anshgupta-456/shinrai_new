@@ -109,6 +109,29 @@ def _extract_json_array(text: str) -> list[dict[str, Any]]:
     return [d for d in data if isinstance(d, dict) and d.get("question")]
 
 
+_PUNCT_FOR_SPAN = re.compile(r"[^\w\s　-鿿가-힯]", re.UNICODE)
+
+
+def _answer_in_source(answer: str, source: str) -> bool:
+    """Reject QA whose gold span is not in the OCR text (cover logos, stale ids)."""
+    a = (answer or "").strip()
+    s = source or ""
+    if not a or not s:
+        return False
+    if a.lower() in s.lower():
+        return True
+    na = _PUNCT_FOR_SPAN.sub(" ", a.lower())
+    ns = _PUNCT_FOR_SPAN.sub(" ", s.lower())
+    na = " ".join(na.split())
+    ns = " ".join(ns.split())
+    if na and na in ns:
+        return True
+    ops = [ch for ch in a if ch in "+-*/^~?|&!%<>="]
+    if ops and not na:
+        return all(ch in s for ch in ops)
+    return False
+
+
 def generate_for_document(
     client: ShinraiClient, cfg: Config, dataset: str, doc_id: str, file_id: str, log
 ) -> list[Question]:
@@ -141,6 +164,9 @@ def generate_for_document(
         q = str(it.get("question") or "").strip()
         a = str(it.get("answer") or "").strip()
         if not q or not a:
+            continue
+        if not _answer_in_source(a, context):
+            log.warning("  %s: drop QA — answer not in OCR text: %s", doc_id, a[:80])
             continue
         page = it.get("page")
         out.append(
