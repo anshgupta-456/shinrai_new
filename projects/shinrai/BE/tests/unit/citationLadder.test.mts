@@ -526,3 +526,76 @@ test("verifyCitations: qualitative claim with a numbered chunk stays supported",
     });
     assert.equal(out[0].status, "supported");
 });
+
+// ═════════════════════ grouped markers: "[1, 2]" ════════════════════════════
+// The model groups refs in one bracket as readily as it repeats brackets. A
+// single-ref pattern saw NEITHER the marker nor the refs inside it, so a
+// grouped citation reached the user looking cited while the verifier had
+// checked nothing. Live example (corporate assistant, 2026-08-22):
+//   "...into structured CAD artifacts [1, 2]."
+
+test("extractCitationRefs: a grouped marker yields every ref it carries", () => {
+    assert.deepEqual(extractCitationRefs("hybrid drawing-to-CAD pipeline [1, 2]."), [1, 2]);
+});
+
+test("extractCitationRefs: grouped marker without spaces", () => {
+    assert.deepEqual(extractCitationRefs("uses the tables lane [3,4]."), [3, 4]);
+});
+
+test("extractCitationRefs: three or more refs in one marker", () => {
+    assert.deepEqual(extractCitationRefs("five components [1, 2, 10]."), [1, 2, 10]);
+});
+
+test("extractCitationRefs: grouped and repeated markers dedupe together", () => {
+    assert.deepEqual(extractCitationRefs("a [1, 2] b [2][3] c [1]"), [1, 2, 3]);
+});
+
+test("extractCitationRefs: a group containing an invalid ref is not a citation", () => {
+    // A group is all-or-nothing: one bad element means the bracket is prose.
+    assert.deepEqual(extractCitationRefs("bad [0, 2] ref"), []);
+});
+
+test("extractCitationRefs: a formatted number in brackets is not a citation group", () => {
+    // THE collision this rule exists for: "[1,000]" is a thousands-separated
+    // number, not refs 1 and 0. A lone [100] is still ref 100.
+    assert.deepEqual(extractCitationRefs("cost [1,000] and [12,500]"), []);
+    assert.deepEqual(extractCitationRefs("see [100]"), [100]);
+});
+
+test("extractCitationRefs: prose commas in brackets are not citations", () => {
+    assert.deepEqual(extractCitationRefs("see [note, 2] and [a,b]"), []);
+});
+
+test("verifyCitations: every ref in a grouped marker is verified", () => {
+    const out = verifyCitations("hybrid drawing-to-CAD pipeline [1, 2].", [
+        mkCitation(1),
+        mkCitation(2),
+    ]);
+    const byRef = Object.fromEntries(out.map((v) => [v.ref, v.status]));
+    assert.deepEqual(byRef, { 1: "supported", 2: "supported" });
+});
+
+test("verifyCitations: an unknown ref inside a group is still caught", () => {
+    const out = verifyCitations("claim [1, 9].", [mkCitation(1)]);
+    const byRef = Object.fromEntries(out.map((v) => [v.ref, v.status]));
+    assert.equal(byRef[1], "supported");
+    assert.equal(byRef[9], "unsupported");
+});
+
+test("verifyCitations: a number claimed next to a group is checked against BOTH sources", () => {
+    // "12%" sits in the window of ref 1 AND ref 2 — the group claims it of both.
+    const supported = verifyCitations("revenue rose 12% [1, 2].", [mkCitation(1), mkCitation(2)], {
+        numbersByRef: { 1: ["12"], 2: ["12"] },
+    });
+    assert.deepEqual(
+        Object.fromEntries(supported.map((v) => [v.ref, v.status])),
+        { 1: "supported", 2: "supported" },
+    );
+    const partial = verifyCitations("revenue rose 12% [1, 2].", [mkCitation(1), mkCitation(2)], {
+        numbersByRef: { 1: ["12"], 2: ["99"] },
+    });
+    assert.deepEqual(
+        Object.fromEntries(partial.map((v) => [v.ref, v.status])),
+        { 1: "supported", 2: "partial" },
+    );
+});

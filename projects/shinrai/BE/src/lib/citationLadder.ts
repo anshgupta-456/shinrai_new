@@ -12,7 +12,36 @@ import type {
     CitationVerificationEvent,
 } from "../../../events/protocol.ts";
 
-const REF_RE = /\[(\d+)\]/g;
+// A marker is ONE bracket carrying one or more comma-separated refs. The model
+// writes "[1, 2]" as readily as "[1][2]", and a single-ref pattern matched
+// neither the grouped form nor anything inside it — so a grouped citation was
+// invisible to this verifier: text that LOOKS cited while nothing was checked.
+// Keep in lockstep with the FE splitter (frontend trace/Markdown.tsx).
+const REF_MARKER_SRC = /\[\d+(?:\s*,\s*\d+)*\]/.source;
+const REF_RE = new RegExp(REF_MARKER_SRC, "g");
+const REF_MARKER_SPLIT_RE = new RegExp(`(${REF_MARKER_SRC})`);
+const REF_MARKER_ONLY_RE = new RegExp(`^${REF_MARKER_SRC}$`);
+
+/** Every ref carried by one marker: "[1]" → [1]; "[1, 2]" → [1, 2]. */
+export function refsInMarker(marker: string): number[] {
+    if (!REF_MARKER_ONLY_RE.test(marker)) return [];
+    const parts = marker.slice(1, -1).split(",").map((p) => p.trim());
+    if (parts.length === 1) {
+        // A lone [n] keeps its historical, permissive parse ([100], [007]).
+        const n = Number(parts[0]);
+        return Number.isInteger(n) && n > 0 ? [n] : [];
+    }
+    // A GROUP is stricter, because "[1,000]" is a formatted number in brackets,
+    // not a citation of refs 1 and 0. Real refs are small unpadded indices into
+    // agent_sources (top_k caps at 50), so every element must be 1..99 with no
+    // leading zero; anything else means the bracket is prose, not a citation.
+    const refs: number[] = [];
+    for (const raw of parts) {
+        if (!/^[1-9]\d?$/.test(raw)) return [];
+        refs.push(Number(raw));
+    }
+    return refs;
+}
 const NUM_RE = /(?<![A-Za-z0-9.])[-+]?\d{1,12}(?:,\d{3})*(?:\.\d+)?/g;
 const YEAR_RE = /^(?:19|20)\d{2}$/;
 
@@ -20,8 +49,7 @@ const YEAR_RE = /^(?:19|20)\d{2}$/;
 export function extractCitationRefs(answer: string): number[] {
     const seen = new Set<number>();
     for (const m of answer.matchAll(REF_RE)) {
-        const n = Number(m[1]);
-        if (Number.isInteger(n) && n > 0) seen.add(n);
+        for (const n of refsInMarker(m[0])) seen.add(n);
     }
     return [...seen].sort((a, b) => a - b);
 }
@@ -85,18 +113,19 @@ function numericStatus(
 }
 
 function numbersInWindow(answer: string, ref: number): string[] {
-    const parts = answer.split(/(\[\d+\])/);
+    const parts = answer.split(REF_MARKER_SPLIT_RE);
     let before = "";
     for (let i = 0; i < parts.length; i++) {
         const p = parts[i];
-        const m = /^\[(\d+)\]$/.exec(p);
-        if (m && Number(m[1]) === ref) {
+        // A grouped marker claims the same window for every ref it carries:
+        // "revenue rose 12% [1, 2]" is a 12% claim against BOTH sources.
+        if (refsInMarker(p).includes(ref)) {
             const afterRaw = parts[i + 1] ?? "";
-            const after = /^\[\d+\]$/.test(afterRaw) ? "" : afterRaw;
+            const after = REF_MARKER_ONLY_RE.test(afterRaw) ? "" : afterRaw;
             const window = extractNumbers(before).length > 0 ? before : before + after;
             return extractNumbers(window);
         }
-        before = /^\[\d+\]$/.test(p) ? "" : p;
+        before = REF_MARKER_ONLY_RE.test(p) ? "" : p;
     }
     return [];
 }
