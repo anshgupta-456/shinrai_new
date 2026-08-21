@@ -45,6 +45,29 @@ RERANK_TIMEOUT_S = 30.0
 # one oversized table cell can't 500 the whole batch.
 EMBED_MAX_CHARS = 6000
 RERANK_MAX_CHARS = 4000
+# ── long-input windowing ────────────────────────────────────────────────────
+# An encoder is non-causal: llama.cpp must hold the whole sequence in ONE
+# physical batch, so a text longer than the engine's batch cannot be "streamed
+# through" the way a decoder streams a long prompt — it is refused outright
+# (H200 2026-08-22: "input (N tokens) is too large to process"). Rather than
+# lose the tail to a truncation, a long text is split into windows that each
+# fit, embedded window by window, and pooled back into ONE vector.
+#
+# HONEST LIMIT: windows cannot attend to each other, so the pooled vector is an
+# APPROXIMATION of the vector the model would produce if it could see the whole
+# text at once — the standard long-document embedding trade, and strictly better
+# than dropping the tail. A text that fits in one window is byte-identical to
+# the pre-windowing behaviour: one window, pooling is the identity.
+#
+# Sized in CHARS, deliberately: the ceiling it must respect is the engine's
+# token batch (8192), and 6000 chars can never exceed that in any script we
+# serve — ~1.1k tokens of English, and even worst-case CJK (1 token/char) stays
+# under. So the window needs no tokenizer to stay safe.
+EMBED_WINDOW_CHARS = 6000
+# Bounded cost: 16 windows = 96k chars in one chunk, far beyond any chunk the
+# ingest chunker emits (1000 default; the widest table seen was 14k). Past this
+# the tail IS dropped, and we say so in the log rather than fan out unbounded.
+EMBED_MAX_WINDOWS = 16
 # Spark admission: retrieval must NOT share the interactive chat queue.
 # A stuck/full interactive queue (chat/hermes storms) otherwise forces
 # dense_used=false / rerank_used=false even while embed+rerank engines are healthy.
@@ -143,6 +166,54 @@ def _spark_post_json(
     raise last
 
 
+def split_embed_windows(
+    text: str,
+    window_chars: int = EMBED_WINDOW_CHARS,
+    max_windows: int = EMBED_MAX_WINDOWS,
+) -> list[str]:
+    """One text → the windows the engine can actually accept, in order.
+
+    A text that fits returns ``[text]`` unchanged — the overwhelming majority of
+    chunks, and the reason pooling is a no-op for them. Longer text is cut at the
+    last newline (then the last space) inside the window so a window boundary
+    lands between lines/words rather than mid-token; a script without spaces
+    (JA/ZH) simply falls back to the hard boundary, which is correct for it.
+    """
+    if not text or not text.strip():
+        # The engines reject an empty input; a single space is the existing
+        # sentinel and keeps the row count aligned with the caller's texts.
+        return [" "]
+    if len(text) <= window_chars:
+        return [text]
+
+    windows: list[str] = []
+    rest = text
+    while rest and len(windows) < max_windows:
+        if len(rest) <= window_chars:
+            windows.append(rest)
+            rest = ""
+            break
+        head = rest[:window_chars]
+        # Prefer a line break, then a space; only inside the back half of the
+        # window, so a boundary search can never produce a tiny window.
+        cut = head.rfind("\n")
+        if cut < window_chars // 2:
+            cut = head.rfind(" ")
+        if cut < window_chars // 2:
+            cut = window_chars
+        windows.append(rest[:cut])
+        rest = rest[cut:].lstrip()
+
+    if rest:
+        logger.warning(
+            "embed: text of %d chars exceeds %d windows of %d — tail dropped",
+            len(text),
+            max_windows,
+            window_chars,
+        )
+    return windows
+
+
 class EmbedClient:
     def __init__(self, base_url: str | None = None, backend: str | None = None):
         self.base_url = (base_url or os.environ.get(EMBED_URL_ENV, "")).rstrip("/")
@@ -157,19 +228,52 @@ class EmbedClient:
 
     def embed(self, texts: list[str]) -> np.ndarray:
         """L2-normalized float32 matrix, row-aligned with ``texts``. Raises
-        EmbedUnavailable on ANY failure (never returns a partial matrix)."""
+        EmbedUnavailable on ANY failure (never returns a partial matrix).
+
+        Texts longer than one engine window are embedded window by window and
+        pooled back into one row, so a long chunk is never refused and never
+        silently truncated (see EMBED_WINDOW_CHARS)."""
         if not self.configured:
             raise EmbedUnavailable("SHINRAI_EMBED_URL not configured")
         if not texts:
             raise EmbedUnavailable("embed texts must be non-empty")
+
+        # Flatten every text's windows into ONE backend call so batching (and
+        # the Spark admission class) is unchanged; regroup by span afterwards.
+        windows: list[str] = []
+        spans: list[tuple[int, int]] = []
+        for text in texts:
+            parts = split_embed_windows(text)
+            spans.append((len(windows), len(windows) + len(parts)))
+            windows.extend(parts)
+
         if self.backend == "spark":
-            vecs = self._embed_spark(texts)
+            vecs = self._embed_spark(windows)
         else:
-            vecs = self._embed_openai(texts)
+            vecs = self._embed_openai(windows)
+        if len(vecs) != len(windows):
+            raise EmbedUnavailable("embed backend returned the wrong number of vectors")
+
         mat = np.asarray(vecs, dtype=np.float32)
         norms = np.linalg.norm(mat, axis=1, keepdims=True)
         norms[norms == 0.0] = 1.0
-        return mat / norms
+        mat = mat / norms
+
+        # Pool each text's windows: mean weighted by window length, so a long
+        # window counts for more than a short tail. One window → the identity.
+        rows = np.empty((len(texts), mat.shape[1]), dtype=np.float32)
+        for i, (start, end) in enumerate(spans):
+            if end - start == 1:
+                rows[i] = mat[start]
+                continue
+            weights = np.asarray(
+                [max(len(w), 1) for w in windows[start:end]], dtype=np.float32
+            )
+            rows[i] = np.average(mat[start:end], axis=0, weights=weights)
+
+        norms = np.linalg.norm(rows, axis=1, keepdims=True)
+        norms[norms == 0.0] = 1.0
+        return rows / norms
 
     def _embed_openai(self, texts: list[str]) -> list[list[float]]:
         vecs: list[list[float]] = []
