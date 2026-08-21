@@ -2,6 +2,11 @@
  * calendar.ts — Google Calendar API adapter.
  * Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
  */
+import {
+    extractGoogleMeetUrl,
+    meetConferenceCreateRequest,
+    wantsMeetConference,
+} from "./meet.ts";
 
 export interface CalendarEventSummary {
     event_id: string;
@@ -12,6 +17,8 @@ export interface CalendarEventSummary {
     attendees: string[];
     description: string;
     status: string;
+    /** https://meet.google.com/… when the event has a Meet room; otherwise "". */
+    meet_url: string;
 }
 
 interface GoogleEvent {
@@ -20,6 +27,10 @@ interface GoogleEvent {
     summary?: string;
     description?: string;
     location?: string;
+    hangoutLink?: string;
+    conferenceData?: {
+        entryPoints?: Array<{ entryPointType?: string; uri?: string }>;
+    };
     start?: { dateTime?: string; date?: string };
     end?: { dateTime?: string; date?: string };
     attendees?: { email?: string }[];
@@ -28,7 +39,7 @@ interface GoogleEvent {
 // Test seam: the smoke points this at a local fake (never set in production).
 const GCAL_BASE = process.env.SHINRAI_GCAL_API_BASE || "https://www.googleapis.com";
 
-function mapEvent(ev: GoogleEvent): CalendarEventSummary {
+export function mapGoogleCalendarEvent(ev: GoogleEvent): CalendarEventSummary {
     return {
         event_id: ev.id,
         title: ev.summary ?? "(no title)",
@@ -38,6 +49,7 @@ function mapEvent(ev: GoogleEvent): CalendarEventSummary {
         attendees: (ev.attendees ?? []).map((a) => a.email ?? "").filter(Boolean),
         description: ev.description ?? "",
         status: ev.status ?? "confirmed",
+        meet_url: extractGoogleMeetUrl(ev) ?? "",
     };
 }
 
@@ -54,10 +66,11 @@ export async function listEvents(
     url.searchParams.set("singleEvents", "true");
     url.searchParams.set("orderBy", "startTime");
     url.searchParams.set("maxResults", "250");
+    url.searchParams.set("conferenceDataVersion", "1");
     const res = await fetch(url, { headers: { Authorization: `Bearer ${accessToken}` } });
     if (!res.ok) throw new Error(`Calendar listEvents failed: ${res.status}`);
     const data = (await res.json()) as { items?: GoogleEvent[] };
-    return (data.items ?? []).map(mapEvent);
+    return (data.items ?? []).map(mapGoogleCalendarEvent);
 }
 
 /** Google requires a zone when dateTime carries no offset (model-minted
@@ -79,8 +92,9 @@ export async function createEvent(
         attendees?: string;
         notes?: string;
         nonce?: string;
+        attach_meet?: string;
     },
-): Promise<{ event_id: string }> {
+): Promise<{ event_id: string; meet_url: string }> {
     const attendeeList = (args.attendees ?? "")
         .split(",")
         .map((s) => s.trim())
@@ -97,8 +111,13 @@ export async function createEvent(
     if (args.nonce) {
         body.extendedProperties = { private: { shinrai_nonce: args.nonce } };
     }
+    if (wantsMeetConference(args.attach_meet)) {
+        body.conferenceData = meetConferenceCreateRequest(args.nonce ?? args.title);
+    }
+    const createUrl = new URL(`${GCAL_BASE}/calendar/v3/calendars/primary/events`);
+    createUrl.searchParams.set("conferenceDataVersion", "1");
     const res = await fetch(
-        `${GCAL_BASE}/calendar/v3/calendars/primary/events`,
+        createUrl,
         {
             method: "POST",
             headers: {
@@ -113,7 +132,7 @@ export async function createEvent(
         throw new Error(`Calendar createEvent failed: ${res.status} ${text.slice(0, 200)}`);
     }
     const ev = (await res.json()) as GoogleEvent;
-    return { event_id: ev.id };
+    return { event_id: ev.id, meet_url: extractGoogleMeetUrl(ev) ?? "" };
 }
 
 export async function updateEvent(

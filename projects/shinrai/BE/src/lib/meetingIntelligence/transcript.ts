@@ -102,7 +102,8 @@ export function searchTranscript(
     const tokens = q.split(/\s+/).filter(Boolean);
     return found.segments
         .map((s) => {
-            const hay = `${s.speaker} ${s.text}`.toLowerCase();
+            const named = found.ir?.speaker_overrides?.[s.speaker]?.display_name?.trim() || "";
+            const hay = `${s.speaker} ${named} ${s.text}`.toLowerCase();
             let score = 0;
             if (hay.includes(q)) score += 5;
             for (const t of tokens) if (hay.includes(t)) score += 1;

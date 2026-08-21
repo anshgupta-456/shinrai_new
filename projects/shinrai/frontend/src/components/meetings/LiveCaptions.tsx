@@ -209,8 +209,11 @@ export function LiveCaptions({
                                     {ts(c.start_time)}
                                 </span>
                                 <span className="mr-2 text-sm font-medium">
-                                    {/* An unknown speaker stays generic — never a guessed name. */}
-                                    {c.speaker ?? t.speaker}:
+                                    {c.speaker
+                                        ? locale === "ja"
+                                            ? `${c.speaker} が話しています`
+                                            : `${c.speaker} is saying`
+                                        : `${t.speaker}:`}
                                 </span>
                                 <span>{c.text}</span>
                             </li>

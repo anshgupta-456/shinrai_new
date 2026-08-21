@@ -121,8 +121,8 @@ Engineering docs for this site live under `docs/` and build with [MkDocs Materia
 
 !!! tip "Already have mkdocs?"
     If `mkdocs --version` works, skip install and run **`mkdocs serve`** from the
-    repo root. Open **http://127.0.0.1:8000** — **Pipelines → Meetings → Workflow**
-    is the meetings guide.
+    repo root. Open **http://127.0.0.1:8000** — **Pipelines → Meetings → SHINRAI Meet**
+    is the GMeet companion / in-person guide; **Workflow** is the ASR → minutes pipeline.
 
 **Windows (recommended — isolated venv, Python 3.13):**
 

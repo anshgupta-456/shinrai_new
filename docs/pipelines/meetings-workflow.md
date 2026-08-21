@@ -15,7 +15,8 @@ last_updated: 2026-08-02
     **`/corporate/meetings`** — record → CPU ASR → genius minutes → moat commit.
 
 !!! abstract "Start here"
-    This page is the **operator workflow** (how meetings work end to end).
+    **Product truth (GMeet companion / in-person, as built):** [SHINRAI Meet](../meetings/SHINRAI-MEET.md).
+    This page is the **operator workflow** (record → ASR → minutes → moat).
     For the **normative engineering specification**, see
     **[Meetings System Architecture](../architecture/meetings/index.md)**.
     For API tables, audit notes, and troubleshooting, see
@@ -57,7 +58,7 @@ Layer 3 genius **audio-in** (optional future augment) is **not shipped** — CPU
 ┌─────────────────────────────────────────────────────────────────────────┐
 │ 2. SELECT MEETING                                                       │
 │    meeting_id = Google Calendar event_id OR "adhoc-workspace"           │
-│    MeetingsView shows KPI, workflow pipeline, pending approvals         │
+│    MeetingsView shows workflow pipeline, pending approvals (no KPI grid)│
 └─────────────────────────────────────────────────────────────────────────┘
                                     │
                                     ▼
@@ -83,7 +84,8 @@ Layer 3 genius **audio-in** (optional future augment) is **not shipped** — CPU
 ┌─────────────────────────────────────────────────────────────────────────┐
 │ 5. REVIEW TRANSCRIPT                                                    │
 │    SyncedTranscriptPanel: diarized lines, click-to-seek playback       │
-│    Speaker labels editable in session only (not saved to server)        │
+│    Name S1/S2 — PATCH /speakers (saved; used in minutes)               │
+│    Product truth: docs/meetings/SHINRAI-MEET.md                         │
 └─────────────────────────────────────────────────────────────────────────┘
                                     │
                                     ▼
@@ -161,7 +163,7 @@ sequenceDiagram
 
 | Component | Role |
 |-----------|------|
-| `MeetingsView.tsx` | Calendar picker, KPI grid, workflow pipeline bars, approval list |
+| `MeetingsView.tsx` | Calendar picker, Join Google Meet, workflow pipeline bars, approval list (KPI grid removed) |
 | `MeetingAudio.tsx` | Record/upload, generate minutes, transcript + preview |
 | `SyncedTranscriptPanel.tsx` | Diarized transcript, search, speaker chips, minutes preview |
 | `RecordingPlayer.tsx` | HTML5 audio + seek sync with transcript timestamps |
@@ -311,8 +313,8 @@ Large uploads bypass the Next.js proxy via `agentApiBase()` direct to API origin
 1. **Corporate-only UI** — no Education/Factory meetings page (mint tool allows corporate/education at agent layer only).
 2. **Generate auto-triggers mint** — no separate "Commit" button; every Generate fires the agent commit turn.
 3. **One primary recording/transcript per meeting** — UI uses `recordings[0]` / `transcripts[0]`.
-4. **No `committed_at` in meta** — KPI "completed today" uses file `created_at`.
-5. **Speaker renames** — session-only in browser, not persisted.
+4. **No `committed_at` in meta** — minutes file uses `created_at`. Meetings KPI grid was removed.
+5. **Speaker names** — persist via `PATCH /agent/meetings/:id/speakers` onto TranscriptIR (`speaker_overrides`). Cleared on new ASR ([ADR-0015](../adr/0015-meetings-speaker-override-invalidation.md)). Details: [SHINRAI Meet](../meetings/SHINRAI-MEET.md).
 6. **No full e2e CI smoke** — requires live ASR + genius on workstation.
 7. **Layer 3 genius audio-in** — queued, not implemented.
 
@@ -344,6 +346,7 @@ Agents / Moat
 
 ## Related docs
 
+- **[SHINRAI Meet](../meetings/SHINRAI-MEET.md)** — GMeet companion / in-person product truth
 - **[Meetings — full reference](meetings.md)** — API tables, limits, audit, troubleshooting
 - **[ASR sidecar](../services/asr.md)** — operations and models
 - **[Backend API — meetings routes](../api/backend.md)** — HTTP contract

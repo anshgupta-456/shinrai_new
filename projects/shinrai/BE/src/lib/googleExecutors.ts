@@ -97,6 +97,7 @@ export async function executeCalendarCreate(payload: VerifiedApprovalPayload): P
             attendees: body.attendees,
             notes: body.notes,
             nonce,
+            attach_meet: body.attach_meet,
         });
     });
 }

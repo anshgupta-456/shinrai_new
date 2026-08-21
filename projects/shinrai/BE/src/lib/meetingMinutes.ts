@@ -36,6 +36,17 @@ export function formatTranscriptForMinutes(segments: TranscriptSegment[]): strin
         .slice(0, TRANSCRIPT_CAP);
 }
 
+/** Rewrite diarization ids (S1) with operator-supplied names. Unmapped labels stay. */
+export function applySpeakerNames(
+    segments: TranscriptSegment[],
+    names: Record<string, string>,
+): TranscriptSegment[] {
+    return segments.map((s) => {
+        const mapped = names[s.speaker]?.trim();
+        return mapped ? { ...s, speaker: mapped } : s;
+    });
+}
+
 function localeLabel(locale: Locale): string {
     return locale === "ja" ? "Japanese (日本語), business 敬語" : "English";
 }

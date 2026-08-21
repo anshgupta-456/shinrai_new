@@ -9,6 +9,7 @@ import { createHash, randomUUID } from "node:crypto";
 import type { Product } from "./product.ts";
 import { putBlob, readBlob } from "./blobStore.ts";
 import type { TranscriptSegment } from "./meetingMinutes.ts";
+import { mergeSpeakerOverrides, type SpeakerOverrideMap } from "./meetingSpeaker.ts";
 
 export const TRANSCRIPT_IR_SCHEMA = "shinrai.transcript_ir/v1";
 export const TRANSCRIPT_BLOB_EXT = ".json";
@@ -47,6 +48,7 @@ export type TranscriptMeta = {
     transcript_blob_ext: typeof TRANSCRIPT_BLOB_EXT;
     transcript_content_hash: string;
     schema_version: typeof TRANSCRIPT_IR_SCHEMA;
+    speaker_overrides: Record<string, { display_name: string | null }>;
     /** Dual-read preview — full segments live in the blob. */
     segments: TranscriptSegment[];
 };
@@ -117,6 +119,7 @@ export function persistTranscriptBlob(
         transcript_blob_ext: TRANSCRIPT_BLOB_EXT,
         transcript_content_hash: hash,
         schema_version: TRANSCRIPT_IR_SCHEMA,
+        speaker_overrides: ir.speaker_overrides,
         segments: ir.segments.slice(0, META_PREVIEW_SEGMENTS).map((s) => ({
             start: s.start,
             end: s.end,
@@ -142,6 +145,9 @@ export function loadTranscriptIR(
     try {
         const parsed = JSON.parse(bytes.toString("utf8")) as TranscriptIR;
         if (!parsed || !Array.isArray(parsed.segments)) return null;
+        if (!parsed.speaker_overrides || typeof parsed.speaker_overrides !== "object") {
+            parsed.speaker_overrides = {};
+        }
         return parsed;
     } catch {
         return null;
@@ -167,4 +173,35 @@ export function segmentsFromTranscriptMeta(
         return meta.segments as TranscriptSegment[];
     }
     return null;
+}
+
+/** Write operator names onto TranscriptIR. Does not rewrite ASR `segments[].speaker`. */
+export function applySpeakerOverridesToIR(
+    ir: TranscriptIR,
+    overrides: SpeakerOverrideMap,
+): TranscriptIR {
+    const speaker_overrides: SpeakerOverrideMap = {};
+    for (const sp of ir.speakers) {
+        const name = overrides[sp]?.display_name?.trim() || null;
+        speaker_overrides[sp] = { display_name: name };
+    }
+    return { ...ir, speaker_overrides };
+}
+
+/**
+ * Persist a speaker-name PATCH onto the transcript blob. Returns null when there
+ * is no TranscriptIR (legacy inline meta cannot hold durable overrides).
+ */
+export function persistSpeakerOverrides(
+    tenant: string,
+    product: Product,
+    meta: Record<string, unknown>,
+    patch: unknown,
+): { ir: TranscriptIR; meta: TranscriptMeta } | null {
+    const ir = loadTranscriptIR(tenant, product, meta);
+    const blobId = typeof meta.transcript_blob === "string" ? meta.transcript_blob : "";
+    if (!ir || !blobId) return null;
+    const merged = mergeSpeakerOverrides(ir.speakers, ir.speaker_overrides, patch);
+    const next = applySpeakerOverridesToIR(ir, merged);
+    return { ir: next, meta: persistTranscriptBlob(tenant, product, blobId, next) };
 }

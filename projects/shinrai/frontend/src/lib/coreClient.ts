@@ -1541,6 +1541,23 @@ export async function generateMeetingMinutes(
     return (await res.json()) as { minutes_md: string; meeting_id: string };
 }
 
+export async function patchMeetingSpeakers(
+    opts: ApiOptions,
+    meetingId: string,
+    overrides: Record<string, string>,
+): Promise<{ meeting_id: string; speaker_overrides: Record<string, { display_name: string | null }> }> {
+    const res = await apiFetch(`/agent/meetings/${encodeURIComponent(meetingId)}/speakers`, {
+        method: "PATCH",
+        headers: headers(opts),
+        body: JSON.stringify({ overrides }),
+    });
+    if (!res.ok) throw new Error(`patchMeetingSpeakers ${res.status}`);
+    return (await res.json()) as {
+        meeting_id: string;
+        speaker_overrides: Record<string, { display_name: string | null }>;
+    };
+}
+
 export async function uploadMeetingAudio(
     opts: ApiOptions,
     meetingId: string,
@@ -2444,6 +2461,18 @@ export async function getActionDetail(
     return (await res.json().catch(() => null)) as { action: Action; history: ActionEventRow[] } | null;
 }
 
+export function isGoogleMeetUrl(raw: string): boolean {
+    try {
+        const u = new URL(raw.trim());
+        if (u.protocol !== "https:") return false;
+        if (u.username || u.password) return false;
+        const host = u.hostname.toLowerCase();
+        return host === "meet.google.com" || host === "stream.meet.google.com";
+    } catch {
+        return false;
+    }
+}
+
 export interface CalendarEventSummary {
     event_id: string;
     title: string;
@@ -2453,6 +2482,7 @@ export interface CalendarEventSummary {
     attendees: string[];
     description: string;
     status: string;
+    meet_url: string;
 }
 
 function normalizeCalendarEvent(
@@ -2465,6 +2495,7 @@ function normalizeCalendarEvent(
         : [];
     let description = typeof row.description === "string" ? row.description : "";
     let status = typeof row.status === "string" && row.status ? row.status : "confirmed";
+    let meetUrl = typeof row.meet_url === "string" ? row.meet_url : "";
 
     if (typeof row.meta === "string" && row.meta) {
         try {
@@ -2472,12 +2503,14 @@ function normalizeCalendarEvent(
                 attendees?: unknown;
                 description?: string;
                 status?: string;
+                meet_url?: string;
             };
             if (Array.isArray(meta.attendees)) {
                 attendees = meta.attendees.filter((v): v is string => typeof v === "string");
             }
             if (typeof meta.description === "string") description = meta.description;
             if (typeof meta.status === "string" && meta.status) status = meta.status;
+            if (typeof meta.meet_url === "string") meetUrl = meta.meet_url;
         } catch {
             /* ignore malformed meta */
         }
@@ -2492,6 +2525,7 @@ function normalizeCalendarEvent(
         attendees,
         description,
         status,
+        meet_url: isGoogleMeetUrl(meetUrl) ? meetUrl : "",
     };
 }
 

@@ -383,6 +383,7 @@ nav:
       - pipelines/rag.md
       - pipelines/ingest.md
       - Meetings:
+          - SHINRAI Meet (GMeet companion): meetings/SHINRAI-MEET.md
           - Workflow: pipelines/meetings-workflow.md
           - Full reference: pipelines/meetings.md
       - pipelines/factory.md

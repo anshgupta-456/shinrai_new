@@ -52,6 +52,8 @@ export interface CaptionLoopOptions {
     key: AudioSessionKey;
     emitter: SseEmitter;
     language?: "ja" | "en";
+    /** Authenticated name for THIS client's microphone — never a guessed identity. */
+    sourceSpeaker?: string;
     /** Test seam — defaults to real timers. */
     now?: () => number;
 }
@@ -76,6 +78,7 @@ function newSegmentId(): string {
  */
 export function startCaptionLoop(opts: CaptionLoopOptions): CaptionLoopHandle {
     const { key, emitter } = opts;
+    const sourceSpeaker = opts.sourceSpeaker?.trim() || "";
     const now = opts.now ?? (() => Date.now());
     const { tickMs, idleMs, maxMs, vadSilenceS, overlapMs } = timings();
 
@@ -100,6 +103,10 @@ export function startCaptionLoop(opts: CaptionLoopOptions): CaptionLoopHandle {
      *
      *  A store failure must not kill captioning (§44) — the meeting keeps running
      *  and the frame is still delivered; the loss is logged, not swallowed silently. */
+    function speakerLabel(asr?: string): string | undefined {
+        return sourceSpeaker || asr || undefined;
+    }
+
     function finalize(engine?: string): void {
         if (!lastText) return;
         try {
@@ -109,16 +116,16 @@ export function startCaptionLoop(opts: CaptionLoopOptions): CaptionLoopHandle {
                 text: lastText,
                 start_time: segmentStartS,
                 end_time: elapsedS,
-                // Diarization runs on the final transcript in a later phase; an
-                // unknown speaker stays unknown rather than being invented (§41).
-                speaker_id: null,
-                participant_id: null,
+                // This client's microphone is the signed-in principal when known.
+                speaker_id: speakerLabel() ?? null,
+                participant_id: key.sessionId,
                 engine: engine ?? "",
             });
         } catch (err) {
             // eslint-disable-next-line no-console
             console.error(`[captions] persist failed (${key.meetingId}/${segmentId}):`, err);
         }
+        const speaker = speakerLabel();
         emitter.emit({
             type: "caption_final",
             meeting_id: key.meetingId,
@@ -126,6 +133,7 @@ export function startCaptionLoop(opts: CaptionLoopOptions): CaptionLoopHandle {
             text: lastText,
             start_time: segmentStartS,
             end_time: elapsedS,
+            ...(speaker ? { speaker } : {}),
             ...(engine ? { engine } : {}),
         });
         segmentId = newSegmentId();
@@ -208,6 +216,7 @@ export function startCaptionLoop(opts: CaptionLoopOptions): CaptionLoopHandle {
                 return;
             }
 
+            const speaker = speakerLabel(out.segments[0]?.speaker);
             emitter.emit({
                 type: "caption_partial",
                 meeting_id: key.meetingId,
@@ -215,7 +224,7 @@ export function startCaptionLoop(opts: CaptionLoopOptions): CaptionLoopHandle {
                 text,
                 start_time: segmentStartS,
                 end_time: elapsedS,
-                ...(out.segments[0]?.speaker ? { speaker: out.segments[0].speaker } : {}),
+                ...(speaker ? { speaker } : {}),
             });
 
             // End of utterance, decided by VAD when we have it: enough trailing

@@ -10,6 +10,7 @@
  * brain writes — the sidecar never touches it). Failures land in
  * meta.status='failed'. The MeetingsView 8s poll surfaces status for free.
  * GET /agent/meetings/:id/transcript — dual-read blob or legacy inline.
+ * PATCH /agent/meetings/:id/speakers — persist S1→name map (does not rewrite ASR labels).
  */
 import { randomUUID } from "node:crypto";
 import { raw, Router } from "express";
@@ -24,9 +25,11 @@ import { brainBaseUrl, index } from "../lib/gbrainClient.ts";
 import { withContextualIndexArgs } from "../lib/contextualPrefix.ts";
 import { TRANSCRIPT_CHUNK_MAX_CHARS } from "../lib/transcriptChunks.ts";
 import { generateMeetingMinutes, type TranscriptSegment } from "../lib/meetingMinutes.ts";
+import { namedSegmentsForMinutes } from "../lib/meetingSpeaker.ts";
 import {
     buildTranscriptIR,
     loadTranscriptIR,
+    persistSpeakerOverrides,
     persistTranscriptBlob,
     segmentsFromTranscriptMeta,
 } from "../lib/meetingTranscript.ts";
@@ -39,6 +42,7 @@ import {
     type AudioSessionKey,
 } from "../lib/meetingAudioSession.ts";
 import { startCaptionLoop } from "../lib/meetingCaptions.ts";
+import { humanizeSpeakerName } from "../lib/meetingSpeaker.ts";
 import { buildMeetingNotes, notesToMarkdown, type MeetingNotes } from "../lib/meetingNotes.ts";
 import { indexMeeting } from "../lib/meetingContext.ts";
 import { sse } from "../events/emitter.ts";
@@ -295,6 +299,13 @@ function transcriptRowForMeeting(
     return null;
 }
 
+function rewriteFileMeta(h: FilesHandle, fileId: string, meta: Record<string, unknown>): void {
+    const row = h.getFile(fileId);
+    if (!row) return;
+    h.deleteFile(fileId);
+    h.insertFile({ ...row, meta: JSON.stringify(meta) });
+}
+
 /**
  * Build the live-audio session key from the VERIFIED principal + validated params.
  * The tenant/product never come from the body (invariant #3), and the ids are
@@ -321,6 +332,15 @@ function audioSessionKey(
         return null;
     }
     return { tenant, product, meetingId, sessionId };
+}
+
+function captionSourceSpeaker(userId: string): string | undefined {
+    try {
+        const user = getDb().getUserById(userId);
+        return humanizeSpeakerName(user?.display_name || user?.email || "") || undefined;
+    } catch {
+        return undefined;
+    }
 }
 
 export function meetingsRouter(): Router {
@@ -579,12 +599,13 @@ export function meetingsRouter(): Router {
         // attribute a session it stays unknown rather than guessed.
         const h = openNs(tenantOf(res), product);
         const principal = principalOf(res);
+        const sourceSpeaker = captionSourceSpeaker(principal);
         try {
             h.upsertMeetingParticipant({
                 meeting_id: key.meetingId,
                 participant_id: key.sessionId,
                 user_id: principal,
-                display_name: principal,
+                display_name: sourceSpeaker || principal,
                 left_at: null,
             });
             h.recordMeetingEvent({
@@ -600,7 +621,7 @@ export function meetingsRouter(): Router {
         }
 
         const emitter = sse(res);
-        const loop = startCaptionLoop({ key, emitter, language });
+        const loop = startCaptionLoop({ key, emitter, language, sourceSpeaker });
         // A closed socket ends captioning for THIS session only — the meeting and
         // every other session keep running.
         req.on("close", () => {
@@ -680,9 +701,10 @@ export function meetingsRouter(): Router {
                 return;
             }
             try {
+                const ir = loadTranscriptIR(tenant, product, found.meta);
                 const minutes_md = await generateMeetingMinutes({
                     meetingTitle: title.slice(0, 200),
-                    segments: found.segments,
+                    segments: namedSegmentsForMinutes(found.segments, ir?.speaker_overrides),
                     locale,
                     template: template || undefined,
                     notes: notes || undefined,
@@ -729,6 +751,36 @@ export function meetingsRouter(): Router {
             full_text: found.segments.map((s) => s.text).join("\n"),
             speaker_overrides: {},
             legacy_inline: true,
+        });
+    });
+
+    /** Operator S1→name map. Does not rewrite ASR labels; cleared on a new transcript. */
+    router.patch("/meetings/:meeting_id/speakers", requireAuth, (req, res) => {
+        const product = productOf(req, res);
+        if (product === null) return;
+        res.setHeader("Cache-Control", "no-store");
+        const tenant = tenantOf(res);
+        const meetingId = req.params.meeting_id.slice(0, 120);
+        const body = (req.body ?? {}) as { overrides?: unknown };
+        const h = filesHandle(tenant, product);
+        const found = transcriptRowForMeeting(h, tenant, product, meetingId);
+        if (!found) {
+            res.status(404).json({ error: "not_found", message: "transcript not ready" });
+            return;
+        }
+        const saved = persistSpeakerOverrides(tenant, product, found.meta, body.overrides ?? {});
+        if (!saved) {
+            res.status(409).json({
+                error: "transcript_ir_required",
+                message: "speaker names need a TranscriptIR blob; re-transcribe this meeting",
+            });
+            return;
+        }
+        rewriteFileMeta(h, found.file_id, saved.meta);
+        res.json({
+            meeting_id: meetingId,
+            speaker_overrides: saved.ir.speaker_overrides,
+            transcript_content_hash: saved.meta.transcript_content_hash,
         });
     });
 
