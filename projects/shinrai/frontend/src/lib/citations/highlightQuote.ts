@@ -3,10 +3,13 @@ let pdfjsLib: typeof import("pdfjs-dist") | null = null;
 export async function getPdfJs() {
     if (pdfjsLib) return pdfjsLib;
     pdfjsLib = await import("pdfjs-dist");
-    pdfjsLib.GlobalWorkerOptions.workerSrc = new URL(
-        "pdfjs-dist/build/pdf.worker.min.mjs",
-        import.meta.url,
-    ).toString();
+    // Served from public/ by scripts/sync-pdf-worker.mjs. The previous
+    // `new URL("pdfjs-dist/build/pdf.worker.min.mjs", import.meta.url)` did not
+    // survive the Next build — the bare specifier resolved to a path nothing
+    // serves (404), so the worker never started and EVERY getDocument() failed
+    // with "Failed to load PDF". A served absolute path cannot resolve to
+    // nothing, and the sync script keeps it matched to the installed version.
+    pdfjsLib.GlobalWorkerOptions.workerSrc = "/pdfjs/pdf.worker.min.mjs";
     return pdfjsLib;
 }
 

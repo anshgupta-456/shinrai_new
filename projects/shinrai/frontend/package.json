@@ -8,7 +8,10 @@
     "start": "next start -p 3137",
     "theme:build": "astryx theme build src/theme/shinrai.theme.ts -o src/theme/shinrai.theme.css",
     "typecheck": "tsc --noEmit",
-    "test:unit": "node --experimental-strip-types --test tests/unit/*.test.mts"
+    "test:unit": "node --experimental-strip-types --test tests/unit/*.test.mts",
+    "sync:pdf-worker": "node scripts/sync-pdf-worker.mjs",
+    "predev": "node scripts/sync-pdf-worker.mjs",
+    "prebuild": "node scripts/sync-pdf-worker.mjs"
   },
   "dependencies": {
     "@astryxdesign/core": "^0.1.1",
