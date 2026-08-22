@@ -60,7 +60,10 @@ const UPLOAD_STAGES_JA = ["アップロード", "抽出", "OCR", "チャンク�
 const PROCESS_STAGES_EN = ["Extracting", "OCR", "Chunking", "Embedding", "Indexing"];
 const PROCESS_STAGES_JA = ["抽出", "OCR", "チャンク化", "埋め込み", "索引中"];
 
-type CatId = "all" | "pdf" | "docx" | "txt" | "md" | "csv" | "image" | "ppt" | "xls";
+// Curated ids, plus `ext:<extension>` for anything uploaded that none of them
+// cover — the library should describe itself, not a fixed menu.
+type CuratedCatId = "all" | "pdf" | "docx" | "txt" | "md" | "csv" | "image" | "ppt" | "xls";
+type CatId = CuratedCatId | `ext:${string}`;
 import { HeroJapanBackdrop } from "@/components/shell/ShellPageBackdrop";
 type SortId = "newest" | "oldest" | "az" | "za" | "largest" | "smallest";
 
@@ -88,7 +91,7 @@ const IN_FLIGHT_BADGES = new Set<BadgeKind>([
     "queued",
 ]);
 
-const CATS: Array<{ id: CatId; en: string; ja: string; test: (ext: string, row: FileRow) => boolean }> = [
+const CATS: Array<{ id: CuratedCatId; en: string; ja: string; test: (ext: string, row: FileRow) => boolean }> = [
     { id: "all", en: "All types", ja: "すべて", test: () => true },
     { id: "pdf", en: "PDF", ja: "PDF", test: (e, r) => e === "pdf" || r.kind === "pdf" },
     { id: "docx", en: "Word", ja: "Word", test: (e) => /^(docx?|odt)$/.test(e) },
@@ -374,14 +377,45 @@ export function CorporateFilesKB({
         for (const c of CATS) m.set(c.id, 0);
         for (const f of files) {
             const e = extOf(f);
-            for (const c of CATS) if (c.id !== "all" && c.test(e, f)) m.set(c.id, (m.get(c.id) ?? 0) + 1);
+            let matched = false;
+            for (const c of CATS) {
+                if (c.id !== "all" && c.test(e, f)) {
+                    m.set(c.id, (m.get(c.id) ?? 0) + 1);
+                    matched = true;
+                }
+            }
+            // An extension no curated chip covers still deserves one, so an
+            // .epub or .zip is filterable the day it is uploaded.
+            if (!matched && e) {
+                const id: CatId = `ext:${e}`;
+                m.set(id, (m.get(id) ?? 0) + 1);
+            }
         }
         m.set("all", files.length);
         return m;
     }, [files]);
 
+    /** The chips to show: every type actually present, commonest first. */
+    const visibleCats = useMemo(() => {
+        const label = (id: CatId): { en: string; ja: string } => {
+            const curated = CATS.find((c) => c.id === id);
+            if (curated) return { en: curated.en, ja: curated.ja };
+            const e = String(id).slice(4);
+            return { en: e.toUpperCase(), ja: e.toUpperCase() };
+        };
+        const present = [...catCounts.entries()]
+            .filter(([id, n]) => id !== "all" && n > 0)
+            .sort((a, b) => b[1] - a[1] || String(a[0]).localeCompare(String(b[0])))
+            .map(([id, n]) => ({ id, n, ...label(id) }));
+        return [{ id: "all" as CatId, n: files.length, en: "All types", ja: "すべて" }, ...present];
+    }, [catCounts, files.length]);
+
     const shown = useMemo(() => {
-        const catDef = CATS.find((c) => c.id === cat) ?? CATS[0];
+        const catDef =
+            CATS.find((c) => c.id === cat) ??
+            (String(cat).startsWith("ext:")
+                ? { id: cat, en: "", ja: "", test: (e: string) => e === String(cat).slice(4) }
+                : CATS[0]);
         const q = query.trim().toLowerCase();
         let out = files.filter((f) => {
             if (!catDef.test(extOf(f), f)) return false;
@@ -958,9 +992,7 @@ export function CorporateFilesKB({
                         />
                     )}
                     <div className="hidden flex-wrap gap-1.5 lg:flex" role="tablist" aria-label={t("File type", "ファイル種別")}>
-                        {CATS.slice(0, 6).map((c) => {
-                            const n = catCounts.get(c.id) ?? 0;
-                            if (c.id !== "all" && n === 0) return null;
+                        {visibleCats.map((c) => {
                             const active = cat === c.id;
                             return (
                                 <button
