@@ -57,6 +57,23 @@ const RECENT_SEARCH_KEY = "shinrai.corp-files.recent-searches";
 
 const UPLOAD_STAGES_EN = ["Uploading", "Extracting", "OCR", "Chunking", "Embedding", "Indexed"] as const;
 const UPLOAD_STAGES_JA = ["アップロード", "抽出", "OCR", "チャンク化", "埋め込み", "索引完了"] as const;
+/** What the BE is actually doing, for the upload banner. */
+function stageLabel(badge: BadgeKind, ja: boolean): string | undefined {
+    switch (badge) {
+        case "parsing":
+            return ja ? "抽出中" : "Extracting text";
+        case "embedding":
+            return ja ? "索引中" : "Indexing";
+        case "transcribing":
+            return ja ? "文字起こし中" : "Transcribing";
+        case "processing":
+        case "queued":
+            return ja ? "処理中" : "Processing";
+        default:
+            return undefined;
+    }
+}
+
 const PROCESS_STAGES_EN = ["Extracting", "OCR", "Chunking", "Embedding", "Indexing"];
 const PROCESS_STAGES_JA = ["抽出", "OCR", "チャンク化", "埋め込み", "索引中"];
 
@@ -150,6 +167,16 @@ function hasParseEvidence(row: FileRow): boolean {
     const m = metaOf(row);
     return m.source_kind !== undefined || m.page_count !== undefined || m.ocr_used !== undefined || m.quality !== undefined;
 }
+/** True while the vision re-read is still running (see routes/ingest.ts).
+ *  Bounded so a stamp stranded by a restart cannot spin the UI forever. */
+const ENRICHING_MAX_AGE_MS = 5 * 60_000;
+function isEnrichingNow(row: FileRow): boolean {
+    const since = metaOf(row).enriching_since;
+    if (typeof since !== "string") return false;
+    const t = Date.parse(since);
+    return Number.isFinite(t) && Date.now() - t < ENRICHING_MAX_AGE_MS;
+}
+
 // BE-written file statuses (routes/ingest.ts): processing · transcribing · done
 // · failed, plus null — either a metadata-only row no job picks up, or the sync
 // lane, which never writes one.
@@ -157,6 +184,12 @@ function badgeOf(row: FileRow): BadgeKind {
     const s = statusOf(row);
     if (s === "failed") return "failed";
     if (s === "processing") return "processing";
+    if (s === "parsing") return "parsing";
+    if (s === "embedding") return "embedding";
+    // The vision re-read happens after "done" and is reported as a timestamp,
+    // not a status: a status would strand the row if the BE restarted mid-run.
+    // Recent means still working; anything older is a leftover and ignored.
+    if (isEnrichingNow(row)) return "embedding";
     if (s === "transcribing") return "transcribing";
     if ((chunksOf(row) ?? 0) > 0) return "indexed";
     // Terminal with nothing indexed — parse succeeded but no chunk reached the
@@ -311,7 +344,13 @@ export function CorporateFilesKB({
     const [error, setError] = useState<string | null>(null);
     const [apiError, setApiError] = useState<string | null>(null);
     const [apiOk, setApiOk] = useState<boolean | null>(null);
-    const [upload, setUpload] = useState<{ name: string; pct: number; stage: "uploading" | "processing" } | null>(null);
+    const [upload, setUpload] = useState<{
+        name: string;
+        pct: number;
+        stage: "uploading" | "processing";
+        /** The stage the BE is actually in (parsing / embedding / enriching). */
+        label?: string;
+    } | null>(null);
     const [stageIdx, setStageIdx] = useState(0);
     const [success, setSuccess] = useState<{ name: string; chunks: number } | null>(null);
     const fileInput = useRef<HTMLInputElement>(null);
@@ -577,18 +616,29 @@ export function CorporateFilesKB({
                 const r = await ingestFileWithProgress(opts, f, (pct) =>
                     setUpload({ name: f.name, pct, stage: "uploading" }),
                 );
-                if (r.processing || statusOf(r.file) === "processing") {
+                if (r.processing || IN_FLIGHT_BADGES.has(badgeOf(r.file))) {
                     setUpload({ name: f.name, pct: 100, stage: "processing" });
                     const deadline = Date.now() + 180_000;
                     while (Date.now() < deadline) {
-                        await new Promise((res) => window.setTimeout(res, 2000));
+                        // 1s: the BE moves through parsing -> embedding -> enriching,
+                        // and a 2s poll skipped straight past the short ones.
+                        await new Promise((res) => window.setTimeout(res, 1000));
                         const all = await listFiles(opts);
                         setFiles(all.filter((x) => !INTERNAL_KINDS.has(x.kind)));
                         const row = all.find((x) => x.file_id === r.file.file_id);
-                        if (row && statusOf(row) !== "processing") {
+                        if (!row) continue;
+                        const badge = badgeOf(row);
+                        if (!IN_FLIGHT_BADGES.has(badge)) {
                             setSuccess({ name: f.name, chunks: chunksOf(row) ?? r.chunks_indexed });
                             break;
                         }
+                        // name the stage the BE is really in
+                        setUpload({
+                            name: f.name,
+                            pct: 100,
+                            stage: "processing",
+                            label: stageLabel(badge, ja),
+                        });
                     }
                 } else {
                     setSuccess({ name: f.name, chunks: chunksOf(r.file) ?? r.chunks_indexed });
@@ -794,7 +844,7 @@ export function CorporateFilesKB({
                                 )}
                                 <span className="min-w-0 truncate">
                                     {upload.stage === "processing"
-                                        ? `${(ja ? PROCESS_STAGES_JA : PROCESS_STAGES_EN)[stageIdx % PROCESS_STAGES_EN.length]} · ${upload.name}`
+                                        ? `${upload.label ?? (ja ? PROCESS_STAGES_JA : PROCESS_STAGES_EN)[stageIdx % PROCESS_STAGES_EN.length]} · ${upload.name}`
                                         : `${t("Uploading", "アップロード中")} ${upload.name} · ${upload.pct}%`}
                                 </span>
                             </div>

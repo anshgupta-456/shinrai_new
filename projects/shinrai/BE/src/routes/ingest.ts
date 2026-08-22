@@ -384,6 +384,10 @@ async function documentIngestJob(opts: {
         });
     };
     try {
+        // Report the REAL stage as it happens. The Files banner used to rotate
+        // "Extracting / OCR / Chunking / Embedding" on a 1.4s timer regardless
+        // of what was running, so it never actually said what was happening.
+        updateRow({ status: "parsing", blob_ext: blobExt });
         const form = new FormData();
         form.set("tenant_id", tenant);
         form.set("product", product);
@@ -455,6 +459,8 @@ async function documentIngestJob(opts: {
         let chunksIndexed = 0;
         let identityForMeta = sidecarIdentity(parsed);
         if (brainBaseUrl(product) !== null && chunks.length > 0) {
+            // Embedding + indexing is the long pole on a big document.
+            updateRow({ status: "embedding", blob_ext: blobExt });
             const idxChunks = mapBrainIndexChunks(chunks, bboxFor);
             if (idxChunks.length > 0) {
                 const indexArgs = await prepareIndexArgs(
@@ -500,6 +506,40 @@ async function enrichDocumentWithUnlimitedOcr(opts: QueuedDocumentJob): Promise<
     const { tenant, product, fileId, filename, bytes } = opts;
     if (brainBaseUrl(product) === null) return;
     if (!shouldVisionEnrich(filename)) return;
+
+    // Enrichment runs AFTER the row reaches "done" and can take longer than the
+    // first pass, so the UI claims to have finished while the document is still
+    // changing. Surface it as a TIMESTAMP, never as a status:
+    //
+    //   status is terminal once set. Re-opening it to "enriching" strands the
+    //   row on any restart — the clearing `finally` simply never runs, and the
+    //   row spins forever. (Observed: a dev reload mid-enrichment left a file
+    //   stuck at "enriching" with no way back.) A timestamp needs no cleanup to
+    //   stay correct: a stranded one just ages out.
+    const stamp = (value: string | null) => {
+        try {
+            const h = openNs(tenant, product);
+            const row = h.getFile(fileId);
+            if (!row) return;
+            const meta = JSON.parse(row.meta || "{}") as Record<string, unknown>;
+            if (value) meta.enriching_since = value;
+            else delete meta.enriching_since;
+            h.deleteFile(fileId);
+            h.insertFile({ ...row, meta: JSON.stringify(meta) });
+        } catch {
+            /* a progress hint is never worth failing the enrichment for */
+        }
+    };
+    stamp(new Date().toISOString());
+    try {
+        await enrichInner(opts);
+    } finally {
+        stamp(null);
+    }
+}
+
+async function enrichInner(opts: QueuedDocumentJob): Promise<void> {
+    const { tenant, product, fileId, filename, bytes } = opts;
     const chunks = await hybridDocChunks(bytes, filename);
     if (!chunks?.length) return;
     const idxChunks = mapBrainIndexChunks(chunks);
