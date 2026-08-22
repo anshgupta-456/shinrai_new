@@ -11,10 +11,11 @@
   Checks three things a port scan cannot:
 
     1. HEALTH   — every service answers, tunnelled ones with their bearer token.
-    2. IDENTITY — :8210 is the H200 brain and not the EMPTY local container.
+    2. IDENTITY — :8210 is the H200 brain and not the local fallback container.
        This is the failure that has no symptom: the port is up, the BE is happy,
-       and every answer silently comes back ungrounded. A known document must
-       return a non-zero character count.
+       and every answer silently comes back ungrounded. Decided by WHICH PROCESS
+       owns the port (ssh tunnel vs Docker), which cannot go stale the way a
+       sentinel document can.
     3. GROUNDING — the retrieval path returns real chunks for a real query.
 
 .PARAMETER Quick
@@ -84,24 +85,33 @@ Probe "unlimited-ocr :9010" "http://127.0.0.1:9010/health"
 Probe "hermes :8801"        "http://127.0.0.1:8801/health"
 
 # ── identity: the failure with no symptom ────────────────────────────────────
+# WHICH PROCESS owns 8210 is the ground truth, not what any document contains.
+# An earlier version asked for a known document id and called a 0-char answer
+# "empty container" — then the user deleted that document and the check cried
+# wolf on a perfectly good brain. Ownership cannot go stale: the tunnel is ssh,
+# the fallback container is Docker.
 Say "BRAIN IDENTITY (the silent failure)"
-$knownDoc = "file_d8cc4bcf05584640ad9d"
+$owner = $null
 try {
-    $body = @{ tenant_id = "tenant-corp-0001"; product = "corporate"; document_id = $knownDoc } | ConvertTo-Json
-    $r = Invoke-RestMethod -Uri "http://127.0.0.1:8210/document/text" -Method Post -Body $body `
-        -ContentType "application/json" -TimeoutSec 30
-    if ($r.char_count -gt 0) {
-        Say ("  :8210 serves the H200 corpus ({0} chars) - correct" -f $r.char_count)
-    }
-    else {
-        Say "  :8210 returned 0 chars - THIS IS THE EMPTY LOCAL CONTAINER."
-        Say "     Every answer will come back ungrounded with no error."
-        Say "     Fix: docker stop shinrai-gbrain, then re-run ops/shinrai-stack-up.ps1 -Up"
-        $failures++
-    }
+    $conn = Get-NetTCPConnection -LocalPort 8210 -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($conn) { $owner = (Get-Process -Id $conn.OwningProcess -ErrorAction SilentlyContinue).ProcessName }
 }
-catch {
-    Say "  :8210 document/text FAILED - $($_.Exception.Message)"
+catch { }
+if ($owner -match "ssh") {
+    Say "  :8210 is the H200 brain (owned by the ssh tunnel) - correct"
+}
+elseif ($owner -match "docker|com.docker") {
+    Say "  :8210 is the LOCAL FALLBACK CONTAINER, not the H200 brain."
+    Say "     Answers will come back ungrounded with no error anywhere."
+    Say "     Fix: docker stop shinrai-gbrain, then ops/shinrai-stack-up.ps1 -Up"
+    $failures++
+}
+elseif ($owner) {
+    Say "  :8210 owned by an unexpected process ($owner) - check the tunnel"
+    $failures++
+}
+else {
+    Say "  :8210 has no listener - the tunnel is down"
     $failures++
 }
 
