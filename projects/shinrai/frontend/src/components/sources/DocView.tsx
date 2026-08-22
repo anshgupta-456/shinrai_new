@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useApp } from "@/lib/app-context";
-import { getFileContent } from "@/lib/coreClient";
+import { getFileContent, getFilePdf } from "@/lib/coreClient";
 import {
     clearHighlights,
     getPdfJs,
@@ -18,6 +18,12 @@ interface DocViewProps {
     quote?: string;
     fallbackPage?: number;
     className?: string;
+    /** "original" reads the stored bytes (PDFs). "converted" asks the BE for a
+     *  LibreOffice render, so an office document can use this same viewer. */
+    source?: "original" | "converted";
+    /** Called when the document cannot be loaded, so a caller can fall back to
+     *  another representation (Files degrades to the parsed preview). */
+    onLoadError?: () => void;
 }
 
 type QuoteEntry = { page?: number; quote: string };
@@ -42,6 +48,8 @@ export function DocView({
     quote,
     fallbackPage,
     className,
+    source = "original",
+    onLoadError,
 }: DocViewProps) {
     const { session, product, messages } = useApp();
     const containerRef = useRef<HTMLDivElement>(null);
@@ -328,11 +336,13 @@ export function DocView({
         setZoom(1.0);
         setNumPages(0);
 
-        void getFileContent({ token: session.token, product }, documentId).then(async (blob) => {
+        const load = source === "converted" ? getFilePdf : getFileContent;
+        void load({ token: session.token, product }, documentId).then(async (blob) => {
             if (cancelled) return;
             if (!blob) {
                 setError(messages.documentNotFound);
                 setLoading(false);
+                onLoadError?.();
                 return;
             }
 
@@ -371,6 +381,8 @@ export function DocView({
         };
     }, [
         documentId,
+        source,
+        onLoadError,
         session?.token,
         product,
         renderPDF,

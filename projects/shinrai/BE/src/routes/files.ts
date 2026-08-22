@@ -13,7 +13,22 @@ import { Readable } from "node:stream";
 import { productOf, requireAuth, tenantOf } from "../middleware/auth.ts";
 import { openNs } from "../lib/nsDb.ts";
 import type { FileRow } from "../types/shinraiDb.d.ts";
-import { blobInfo, blobStream, deleteBlob, MIME_BY_EXT } from "../lib/blobStore.ts";
+import { blobInfo, blobStream, deleteBlob, MIME_BY_EXT, putBlob, readBlob } from "../lib/blobStore.ts";
+
+// Formats worth converting for display. Mirrors ingest/shinrai_ingest/office_pdf.py
+// — PDFs are already PDFs and images render natively.
+const OFFICE_CONVERTIBLE = new Set([
+    ".pptx", ".ppt", ".odp",
+    ".docx", ".doc", ".odt", ".rtf",
+    ".xlsx", ".xls", ".ods", ".csv", ".tsv",
+]);
+// LibreOffice is fast on a normal deck (sub-second measured) but a huge
+// spreadsheet is not; the sidecar caps the child itself, this caps the wait.
+const OFFICE_PDF_TIMEOUT_MS = 240_000;
+
+function sidecarUrl(): string {
+    return (process.env.SHINRAI_INGEST_URL || "http://127.0.0.1:8209").replace(/\/+$/, "");
+}
 import { MEETING_AUDIO_EXT_SET } from "../lib/audioFormats.ts";
 import { ensurePlaybackMp3 } from "../lib/audioPlayback.ts";
 import { deleteDocument, documentText } from "../lib/gbrainClient.ts";
@@ -216,6 +231,109 @@ export function filesRouter(): Router {
         res.setHeader("Content-Security-Policy", "sandbox; default-src 'none'");
         res.setHeader("X-Content-Type-Options", "nosniff");
         blobStream(tenantOf(res), row.product, row.file_id, ext).pipe(res);
+    });
+
+    // GET /agent/files/:file_id/pdf — an office document AS IT LOOKS.
+    //
+    // Files renders PDFs with pdf.js. Office formats had no visual preview at
+    // all, only a reconstruction of headings/tables from the parse — which does
+    // not resemble the document. Converting through headless LibreOffice on the
+    // ingest sidecar lets the SAME viewer show a .pptx or .xlsx faithfully.
+    //
+    // The result is CACHED next to the original in the ns-gated blob store, so a
+    // deck converts once rather than on every open. Extraction is untouched: this
+    // is a display path only, and citation geometry still comes from ingest.
+    router.get("/:file_id/pdf", requireAuth, async (req, res) => {
+        const h = handleFor(req, res);
+        if (!h) return;
+        const row = h.getFile(req.params.file_id);
+        if (!row) {
+            res.status(404).json({ error: "not_found" });
+            return;
+        }
+        const tenant = tenantOf(res);
+        const ext = blobExtOf(row);
+        if (ext === null) {
+            res.status(404).json({ error: "not_found" });
+            return;
+        }
+
+        const serve = (bytes: Buffer) => {
+            res.setHeader("Content-Type", "application/pdf");
+            res.setHeader("Content-Length", String(bytes.length));
+            res.setHeader("Cache-Control", "no-store");
+            res.setHeader("Content-Security-Policy", "sandbox; default-src 'none'");
+            res.setHeader("X-Content-Type-Options", "nosniff");
+            Readable.from(bytes).pipe(res);
+        };
+
+        // Already a PDF — nothing to convert.
+        if (ext === ".pdf") {
+            const info = blobInfo(tenant, row.product, row.file_id, ext);
+            if (!info) {
+                res.status(404).json({ error: "not_found" });
+                return;
+            }
+            res.setHeader("Content-Type", "application/pdf");
+            res.setHeader("Content-Length", String(info.size));
+            res.setHeader("Cache-Control", "no-store");
+            res.setHeader("X-Content-Type-Options", "nosniff");
+            blobStream(tenant, row.product, row.file_id, ext).pipe(res);
+            return;
+        }
+
+        if (!OFFICE_CONVERTIBLE.has(ext)) {
+            res.status(415).json({ error: "not_convertible" });
+            return;
+        }
+
+        // Cached render from a previous open (same ns, derived id).
+        const cacheId = `${row.file_id}__pdf`;
+        const cached = readBlob(tenant, row.product, cacheId, ".pdf");
+        if (cached) {
+            serve(cached);
+            return;
+        }
+
+        const source = readBlob(tenant, row.product, row.file_id, ext);
+        if (!source) {
+            res.status(404).json({ error: "not_found" });
+            return;
+        }
+        try {
+            const form = new FormData();
+            form.set("file", new Blob([new Uint8Array(source)]), row.name);
+            const r = await fetch(`${sidecarUrl()}/convert-pdf`, {
+                method: "POST",
+                body: form,
+                signal: AbortSignal.timeout(OFFICE_PDF_TIMEOUT_MS),
+            });
+            if (!r.ok) {
+                // Honest degrade: the FE falls back to the reconstructed preview
+                // rather than showing a broken viewer.
+                // eslint-disable-next-line no-console
+                console.warn(`[files] office->pdf HTTP ${r.status} for ${row.file_id}`);
+                res.status(503).json({ error: "conversion_unavailable" });
+                return;
+            }
+            const pdf = Buffer.from(await r.arrayBuffer());
+            if (!pdf.subarray(0, 5).equals(Buffer.from("%PDF-"))) {
+                res.status(503).json({ error: "conversion_unavailable" });
+                return;
+            }
+            try {
+                putBlob(tenant, row.product, cacheId, ".pdf", pdf);
+            } catch (err) {
+                // A cache miss is not a failure — serve it anyway.
+                // eslint-disable-next-line no-console
+                console.warn("[files] could not cache converted pdf:", err);
+            }
+            serve(pdf);
+        } catch (err) {
+            // eslint-disable-next-line no-console
+            console.warn("[files] office->pdf failed:", err);
+            res.status(503).json({ error: "conversion_unavailable" });
+        }
     });
 
     // GET /agent/files/:file_id/text — the extracted text for non-rendered docs

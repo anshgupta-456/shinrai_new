@@ -2726,6 +2726,18 @@ export async function getFileAudioUrl(opts: ApiOptions, fileId: string): Promise
 }
 
 /** Fetch the stored original bytes (download / inline text preview). */
+/** An office document rendered to PDF for display (LibreOffice on the sidecar).
+ *  Null when the host has no converter — the caller falls back to the
+ *  reconstructed preview rather than showing a broken viewer. */
+export async function getFilePdf(opts: ApiOptions, fileId: string): Promise<Blob | null> {
+    const res = await apiFetch(`/agent/files/${encodeURIComponent(fileId)}/pdf`, {
+        headers: headers(opts),
+        cache: "no-store",
+    });
+    if (!res.ok) return null;
+    return res.blob();
+}
+
 export async function getFileContent(opts: ApiOptions, fileId: string): Promise<Blob | null> {
     const res = await apiFetch(`/agent/files/${encodeURIComponent(fileId)}/content`, {
         headers: headers(opts),

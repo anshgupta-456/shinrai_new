@@ -345,6 +345,50 @@ def build_app(
         )
         return {"ok": True, "preview_kind": preview_kind, "blocks": blocks}
 
+    @app.post("/convert-pdf")
+    async def convert_pdf(request: Request):
+        """Office bytes -> PDF bytes, so Files can show a .pptx as it really is.
+
+        Conversion ONLY: nothing is parsed, chunked, embedded or persisted here,
+        and citation geometry still comes from the normal ingest lane. Same
+        no-ns contract as /render — the BE only sends bytes it already
+        authorized from its own blob store.
+        """
+        from fastapi import Response
+
+        from shinrai_ingest.office_pdf import (
+            OfficeConvertError,
+            convert_to_pdf,
+            is_convertible,
+        )
+
+        form = await request.form()
+        upload = form.get("file")
+        if upload is None or isinstance(upload, str):
+            raise GuardRejection(422, "file is required", "file は必須です")
+        filename = upload.filename or "upload.bin"
+        data = await upload.read()
+        check_upload_size(data)
+        check_forbidden_extension(filename)
+        if not is_convertible(filename):
+            raise GuardRejection(
+                415,
+                "not a convertible office document",
+                "変換できない形式です",
+            )
+        try:
+            pdf = await run_in_threadpool(convert_to_pdf, data, filename)
+        except OfficeConvertError as exc:
+            # Honest 503: the caller falls back to the reconstructed preview
+            # rather than showing a broken viewer.
+            logger.warning("office->pdf failed for %s: %s", filename[:80], exc)
+            raise GuardRejection(
+                503,
+                f"conversion unavailable: {exc}",
+                "変換サービスを利用できません",
+            ) from None
+        return Response(content=pdf, media_type="application/pdf")
+
     @app.get("/health")
     def health():
         # trivial by design — never awaits parsing (C3); the wedge test holds this

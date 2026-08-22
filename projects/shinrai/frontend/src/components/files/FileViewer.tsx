@@ -30,11 +30,14 @@ import {
     type PageImage,
 } from "@/lib/coreClient";
 import Link from "next/link";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 const RENDERABLE = /\.(pdf|png|jpe?g|gif|webp|tiff?)$/i;
 const IMAGE = /\.(png|jpe?g|gif|webp|tiff?)$/i;
 const TEXTUAL = /\.(txt|md|csv|json|log)$/i;
+// Formats the ingest sidecar can render to PDF for a faithful preview. Mirrors
+// ingest/shinrai_ingest/office_pdf.py and routes/files.ts OFFICE_CONVERTIBLE.
+const OFFICE = /\.(pptx?|odp|docx?|odt|rtf|xlsx?|ods|csv|tsv)$/i;
 
 /** `blob_ext` is stored with a leading dot; filename fallback has one too. */
 function originalExt(row: FileRow, meta: Record<string, unknown>): string {
@@ -129,6 +132,12 @@ export function FileViewer({ row, onClose }: { row: FileRow; onClose: () => void
     const [preview, setPreview] = useState<FilePreview | null>(null);
     const [extracted, setExtracted] = useState<string | null>(null);
     const [unavailable, setUnavailable] = useState(false);
+    // Set when the converted-PDF fetch fails (no LibreOffice on the host, or a
+    // document it cannot read) so the viewer degrades to the parsed preview.
+    const [officeFailed, setOfficeFailed] = useState(false);
+    // Stable identity: DocView takes this in its loader effect deps, and a new
+    // closure every render would restart the fetch in a loop.
+    const onOfficeFailed = useCallback(() => setOfficeFailed(true), []);
     const [mode, setMode] = useState<ViewMode>("original");
     const [extractedGen, setExtractedGen] = useState(0);
     const urlRef = useRef<string | null>(null);
@@ -138,6 +147,10 @@ export function FileViewer({ row, onClose }: { row: FileRow; onClose: () => void
     const renderable = RENDERABLE.test(blobExt);
     const isPdf = blobExt === ".pdf";
     const isImage = IMAGE.test(blobExt);
+    // An office document is SHOWN as its LibreOffice render (same pdf.js viewer
+    // as PDFs). If the host has no converter the BE answers 503 and we fall
+    // back to the reconstructed preview rather than an empty frame.
+    const isOffice = hasBlob && !isPdf && OFFICE.test(blobExt);
     const textual = hasBlob && TEXTUAL.test(blobExt);
     const recordMd =
         typeof meta.minutes_md === "string"
@@ -190,6 +203,7 @@ export function FileViewer({ row, onClose }: { row: FileRow; onClose: () => void
         setPreview(null);
         setExtracted(null);
         setUnavailable(false);
+        setOfficeFailed(false);
         setExtractedGen(0);
         setMode("original");
     }, [row.file_id]);
@@ -375,7 +389,15 @@ export function FileViewer({ row, onClose }: { row: FileRow; onClose: () => void
                         className="files-page-image"
                     />
                 )}
-                {mode === "original" && previewable && preview && (
+                {mode === "original" && isOffice && !officeFailed && (
+                    <DocView
+                        documentId={row.file_id}
+                        source="converted"
+                        className="files-page-doc"
+                        onLoadError={onOfficeFailed}
+                    />
+                )}
+                {mode === "original" && previewable && preview && (!isOffice || officeFailed) && (
                     <OfficePreview preview={preview} />
                 )}
                 {mode === "original" && previewable && !preview && text !== null && (
