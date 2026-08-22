@@ -207,13 +207,29 @@ export async function pixelragDocChunks(
                 `[page ${i + 1}: fusion unavailable]`;
             fused.push(md);
         }
-        if (!fused.some((t) => t.trim() && !t.startsWith("[page"))) {
-            if (baseline) {
-                return chunkMarkdown(side, baseline);
-            }
-            return null;
+        // A placeholder is not text — never index one. It used to bail only when
+        // EVERY page was a placeholder, so a document whose page 1 fused and
+        // page 2 did not was indexed as "…page 1 text… [page 2: fusion
+        // unavailable]", putting an apology in the user's extract.
+        //
+        // Dropping the whole enrichment is not the answer either: measured on a
+        // scanned job description, the readable page carried 3055 chars against
+        // 620 from the deterministic parse, so discarding it lost far more than
+        // the placeholder did. So: keep the pages that ARE readable, omit the
+        // ones that are not, and let the caller's volume guard decide whether
+        // the result beats what is already indexed.
+        const readable = fused.filter((t) => t.trim() && !t.startsWith("[page "));
+        if (!readable.length) {
+            return baseline?.trim() ? chunkMarkdown(side, baseline) : null;
         }
-        const stitched = fused.join("\n<PAGE>\n");
+        if (readable.length < fused.length) {
+            // eslint-disable-next-line no-console
+            console.warn(
+                `[ingest] pixelrag-doc lane: ${filename} — ${fused.length - readable.length}/` +
+                    `${fused.length} page(s) unreadable, indexing the rest`,
+            );
+        }
+        const stitched = readable.join("\n<PAGE>\n");
         const chunks = await chunkMarkdown(side, stitched);
         if (chunks) {
             // eslint-disable-next-line no-console

@@ -38,3 +38,42 @@ test("chunkTextLength sums chunk content only", () => {
         5,
     );
 });
+
+// ── the placeholder regression ──────────────────────────────────────────────
+// The vision lane emits "[page N: fusion unavailable]" when a page can neither
+// be fused nor covered by the OCR baseline. Indexing that REPLACES a real page
+// of the deterministic parse with an apology — seen live on a 2-page PDF whose
+// page 2 read "[page 2: fusion unavailable]" in the Files extract.
+// Enrichment is all-or-nothing; these pin the predicate that decides.
+
+/** Mirrors the page filter in pixelragDoc.pixelragDocChunks. */
+function readablePages(pages: string[]): string[] {
+    return pages.filter((t) => t.trim() && !t.startsWith("[page "));
+}
+
+test("an unreadable page is dropped, the readable ones are kept", () => {
+    // Live: a scanned job description fused page 1 (3055 chars) but not page 2.
+    // Indexing the placeholder put an apology in the extract; dropping the whole
+    // enrichment fell back to a 620-char deterministic parse. Keep page 1.
+    assert.deepEqual(
+        readablePages(["real page one", "[page 2: fusion unavailable]"]),
+        ["real page one"],
+    );
+});
+
+test("empty pages are dropped too", () => {
+    assert.deepEqual(readablePages(["one", "   ", ""]), ["one"]);
+});
+
+test("a document with no readable page yields nothing to index", () => {
+    assert.equal(readablePages(["[page 1: fusion unavailable]"]).length, 0);
+});
+
+test("fully readable pages all survive", () => {
+    assert.deepEqual(readablePages(["p1", "p2"]), ["p1", "p2"]);
+});
+
+test("prose that merely mentions a page is not a placeholder", () => {
+    // the marker is anchored at the start; a sentence about pages is content
+    assert.deepEqual(readablePages(["see [page 3] for the schedule"]), ["see [page 3] for the schedule"]);
+});
