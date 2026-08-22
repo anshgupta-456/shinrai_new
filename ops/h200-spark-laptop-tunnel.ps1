@@ -29,6 +29,11 @@ $Forwards = @(
   "-L", "8083:127.0.0.1:8083",
   "-L", "8700:127.0.0.1:8700",
   "-L", "8801:127.0.0.1:8801",
+  # education + factory agent runtimes. Each product needs its OWN hermes
+  # home: hermes state (memory, skills, state.db) is process-global, so a
+  # shared runtime would breach Edu-Corp separation by construction.
+  "-L", "8802:127.0.0.1:8802",
+  "-L", "8805:127.0.0.1:8805",
   "-L", "9010:127.0.0.1:9010",
   "-L", "8210:127.0.0.1:8210",
   "-L", "8211:127.0.0.1:8211",

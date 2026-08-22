@@ -17,7 +17,20 @@ set -euo pipefail
 REPO_ROOT="${REPO_ROOT:-$HOME/ansh/shinrai/shinrai_new}"
 cd "$REPO_ROOT"
 
-HERMES_PORT="${RUNTIME_PORT_CORPORATE:-8801}"
+# One runtime per product: hermes state (memory, skills, state.db, cron) is
+# process-global, so sharing a home across products would breach Edu-Corp by
+# construction - see agents/runtime/mk-home.sh. Default stays corporate so the
+# existing invocation is unchanged.
+PRODUCT="${SHINRAI_RUNTIME_PRODUCT:-corporate}"
+case "$PRODUCT" in
+  corporate) DEFAULT_PORT=8801 ;;
+  education) DEFAULT_PORT=8802 ;;
+  factory)   DEFAULT_PORT=8805 ;;
+  *) echo "ERROR: unknown product '$PRODUCT' (corporate|education|factory)" >&2; exit 1 ;;
+esac
+PRODUCT_UPPER="$(printf '%s' "$PRODUCT" | tr '[:lower:]' '[:upper:]')"
+_PORT_VAR="RUNTIME_PORT_${PRODUCT_UPPER}"
+HERMES_PORT="${!_PORT_VAR:-$DEFAULT_PORT}"
 GBRAIN_PORT="${SHINRAI_GBRAIN_PORT:-8210}"
 GENIUS_URL="${SHINRAI_GENIUS_URL:-http://127.0.0.1:8910/v1}"
 MODEL="${SHINRAI_GENIUS_MODEL:-shinrai-genius}"
@@ -28,7 +41,7 @@ if [[ -z "${SHINRAI_SPARK_TOKEN:-}" && -f "$HOME/.shinrai/spark-dev-tokens.txt" 
 fi
 
 RUNTIME_ROOT="${SHINRAI_RUNTIME_ROOT:-$HOME/.shinrai/runtime}"
-HOME_DIR="$RUNTIME_ROOT/corporate"
+HOME_DIR="$RUNTIME_ROOT/$PRODUCT"
 MK="$REPO_ROOT/projects/shinrai/agents/runtime/mk-home.sh"
 HERMES_DIR="$REPO_ROOT/projects/shinrai/agents/hermes"
 BRAIN_DIR="$REPO_ROOT/projects/shinrai/brain"
@@ -37,11 +50,11 @@ mkdir -p "$LOG_DIR" "$RUNTIME_ROOT" "$HOME/.shinrai"
 chmod go-w "$RUNTIME_ROOT" "$HOME/.shinrai" 2>/dev/null || true
 umask 077
 
-HERMES_PID_FILE="${SHINRAI_HERMES_PID:-$HOME/.shinrai/hermes-corporate.pid}"
+HERMES_PID_FILE="${SHINRAI_HERMES_PID:-$HOME/.shinrai/hermes-$PRODUCT.pid}"
 GBRAIN_PID_FILE="${SHINRAI_GBRAIN_PID:-$HOME/.shinrai/gbrain.pid}"
-HERMES_LOG="${SHINRAI_HERMES_LOG:-$LOG_DIR/hermes-corporate.log}"
+HERMES_LOG="${SHINRAI_HERMES_LOG:-$LOG_DIR/hermes-$PRODUCT.log}"
 GBRAIN_LOG="${SHINRAI_GBRAIN_LOG:-$LOG_DIR/gbrain.log}"
-KEY_FILE="${SHINRAI_HERMES_KEY_FILE:-$HOME/.shinrai/runtime-key-corporate.txt}"
+KEY_FILE="${SHINRAI_HERMES_KEY_FILE:-$HOME/.shinrai/runtime-key-$PRODUCT.txt}"
 
 MODE=all
 for arg in "$@"; do
@@ -93,7 +106,7 @@ start_hermes() {
   echo "[mk-home] $HOME_DIR genius=$GENIUS_URL port=$HERMES_PORT"
   API_KEY_OUT="$(
     SHINRAI_RUNTIME_BIND_HOST="${SHINRAI_RUNTIME_BIND_HOST:-127.0.0.1}" \
-    bash "$MK" "$HOME_DIR" corporate "$GENIUS_URL" "$HERMES_PORT" "$MODEL" \
+    bash "$MK" "$HOME_DIR" "$PRODUCT" "$GENIUS_URL" "$HERMES_PORT" "$MODEL" \
       3<<<"${EXISTING_KEY}" 4<<<"" 5<<<""
   )"
   API_KEY_OUT="$(printf '%s' "$API_KEY_OUT" | tr -d '\r\n' | grep -oE '[0-9a-fA-F]{64}' | tail -n1)"
@@ -101,7 +114,7 @@ start_hermes() {
   umask 077
   printf '%s\n' "$API_KEY_OUT" >"$KEY_FILE"
   chmod 600 "$KEY_FILE" 2>/dev/null || true
-  echo "[key] wrote $KEY_FILE (laptop Core SHINRAI_AGENT_RUNTIME_KEY_CORPORATE)"
+  echo "[key] wrote $KEY_FILE (laptop Core SHINRAI_AGENT_RUNTIME_KEY_${PRODUCT_UPPER})"
 
   HERMES_PY="$HERMES_DIR/.venv/bin/python"
   UV_BIN="${UV:-$HOME/.local/bin/uv}"

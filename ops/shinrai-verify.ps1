@@ -82,7 +82,9 @@ Probe "gbrain :8210"        "http://127.0.0.1:8210/health"
 Probe "ingest :8209"        "http://127.0.0.1:8209/health"
 Probe "paddle-ocr :8829"    "http://127.0.0.1:8829/health"
 Probe "unlimited-ocr :9010" "http://127.0.0.1:9010/health"
-Probe "hermes :8801"        "http://127.0.0.1:8801/health"
+Probe "hermes-corp :8801"   "http://127.0.0.1:8801/health"
+Probe "hermes-edu :8802"    "http://127.0.0.1:8802/health"
+Probe "hermes-factory:8805" "http://127.0.0.1:8805/health"
 
 # ── identity: the failure with no symptom ────────────────────────────────────
 # WHICH PROCESS owns 8210 is the ground truth, not what any document contains.
