@@ -15,7 +15,6 @@
  * Everything else → a general facts card + "ask SHINRAI about it" deep link.
  */
 import { Markdown } from "@/components/trace/Markdown";
-import { DocView } from "@/components/sources/DocView";
 import { SkeletonFilePage } from "@/components/ui/Skeleton";
 import { useApp } from "@/lib/app-context";
 import { productPath } from "@/lib/product-routes";
@@ -23,6 +22,7 @@ import { parseFileQuality, qualityChip } from "@/lib/fileQuality";
 import {
     getFileContent,
     getFilePage,
+    getFilePdf,
     getFilePreview,
     getFileText,
     type FilePreview,
@@ -30,7 +30,7 @@ import {
     type PageImage,
 } from "@/lib/coreClient";
 import Link from "next/link";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 const RENDERABLE = /\.(pdf|png|jpe?g|gif|webp|tiff?)$/i;
 const IMAGE = /\.(png|jpe?g|gif|webp|tiff?)$/i;
@@ -131,13 +131,11 @@ export function FileViewer({ row, onClose }: { row: FileRow; onClose: () => void
     const [text, setText] = useState<string | null>(null);
     const [preview, setPreview] = useState<FilePreview | null>(null);
     const [extracted, setExtracted] = useState<string | null>(null);
+    const [pdfUrl, setPdfUrl] = useState<string | null>(null);
     const [unavailable, setUnavailable] = useState(false);
     // Set when the converted-PDF fetch fails (no LibreOffice on the host, or a
     // document it cannot read) so the viewer degrades to the parsed preview.
     const [officeFailed, setOfficeFailed] = useState(false);
-    // Stable identity: DocView takes this in its loader effect deps, and a new
-    // closure every render would restart the fetch in a loop.
-    const onOfficeFailed = useCallback(() => setOfficeFailed(true), []);
     const [mode, setMode] = useState<ViewMode>("original");
     const [extractedGen, setExtractedGen] = useState(0);
     const urlRef = useRef<string | null>(null);
@@ -202,6 +200,7 @@ export function FileViewer({ row, onClose }: { row: FileRow; onClose: () => void
         setText(null);
         setPreview(null);
         setExtracted(null);
+        setPdfUrl(null);
         setUnavailable(false);
         setOfficeFailed(false);
         setExtractedGen(0);
@@ -227,10 +226,29 @@ export function FileViewer({ row, onClose }: { row: FileRow; onClose: () => void
             };
         }
 
-        if (mode === "original" && isPdf) {
-            // DocView fetches and renders the PDF itself (pdf.js), and owns its
-            // own loading/error states — fetching the blob again here would
-            // download every PDF twice.
+        if (mode === "original" && (isPdf || isOffice)) {
+            // Both land in the browser's own PDF viewer: PDFs as stored, office
+            // documents as their LibreOffice render. One viewer, one set of
+            // controls (thumbnails, page nav, download, print).
+            const loadPdf = isPdf ? getFileContent : getFilePdf;
+            void loadPdf(opts, row.file_id).then((b) => {
+                if (cancelled) return;
+                if (!b) {
+                    // No converter on the host (503) → fall back to the parsed
+                    // preview; a missing PDF is simply unavailable.
+                    if (isOffice) setOfficeFailed(true);
+                    else setUnavailable(true);
+                    return;
+                }
+                const typed =
+                    b.type && b.type !== "application/octet-stream"
+                        ? b
+                        : new Blob([b], { type: "application/pdf" });
+                if (urlRef.current) URL.revokeObjectURL(urlRef.current);
+                const url = URL.createObjectURL(typed);
+                urlRef.current = url;
+                setPdfUrl(url);
+            });
         } else if (renderable) {
             void getFilePage(opts, row.file_id, page).then((r) => {
                 if (cancelled || !r) {
@@ -280,7 +298,9 @@ export function FileViewer({ row, onClose }: { row: FileRow; onClose: () => void
         mode === "original" &&
         !unavailable &&
         !recordMd &&
-        ((renderable && !isPdf && !img) || (previewable && preview === null && text === null));
+        (((isPdf || (isOffice && !officeFailed)) && !pdfUrl) ||
+            (renderable && !isPdf && !img) ||
+            (previewable && preview === null && text === null));
     const loadingExtracted = mode === "extracted" && extracted === null && !unavailable;
     const totalPages = pageCount ?? img?.pageCount ?? 1;
 
@@ -373,13 +393,16 @@ export function FileViewer({ row, onClose }: { row: FileRow; onClose: () => void
                 </div>
             </header>
             <div className="files-viewer-body min-h-0 flex-1 overflow-y-auto">
-                {mode === "original" && isPdf && (
-                    /* Our own pdf.js canvas, not the browser's PDF plugin: the
-                       native viewer ships a grey toolbar and grey page gutter we
-                       cannot restyle from outside the iframe, so a themed app
-                       ended at the document's edge. DocView is the same renderer
-                       the citation panel uses, so both surfaces agree. */
-                    <DocView documentId={row.file_id} className="files-page-doc" />
+                {mode === "original" && (isPdf || (isOffice && !officeFailed)) && pdfUrl && (
+                    /* The browser's built-in PDF viewer, by preference: it brings
+                       page thumbnails, a page box, zoom, rotate, download and
+                       print for free. Its chrome is grey and cannot be restyled
+                       from outside the iframe — that trade is deliberate. */
+                    <iframe
+                        src={pdfUrl}
+                        title={displayName(row)}
+                        className="files-page-pdf"
+                    />
                 )}
                 {mode === "original" && renderable && !isPdf && img && (
                     /* eslint-disable-next-line @next/next/no-img-element */
@@ -387,14 +410,6 @@ export function FileViewer({ row, onClose }: { row: FileRow; onClose: () => void
                         src={img.url}
                         alt={displayName(row)}
                         className="files-page-image"
-                    />
-                )}
-                {mode === "original" && isOffice && !officeFailed && (
-                    <DocView
-                        documentId={row.file_id}
-                        source="converted"
-                        className="files-page-doc"
-                        onLoadError={onOfficeFailed}
                     />
                 )}
                 {mode === "original" && previewable && preview && (!isOffice || officeFailed) && (
