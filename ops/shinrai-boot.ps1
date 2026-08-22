@@ -89,5 +89,17 @@ Say "delegating to shinrai-stack-up.ps1 -Up"
     ForEach-Object { Add-Content -Path $Log -Value $_ -Encoding utf8; Write-Host $_ }
 $code = $LASTEXITCODE
 
+# Prove it WORKS, not just that ports are open — an unattended boot has nobody
+# watching, so the evidence has to be written down. verify-latest.log is the
+# first thing to read if the app looks wrong after a restart.
+$verify = Join-Path $Repo "ops\shinrai-verify.ps1"
+if (Test-Path $verify) {
+    Say "running post-boot verification"
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $verify *>&1 |
+        ForEach-Object { Add-Content -Path $Log -Value $_ -Encoding utf8; Write-Host $_ }
+    $verifyCode = $LASTEXITCODE
+    if ($verifyCode -ne 0) { Say "WARN verification reported failures (see verify-latest.log)" }
+}
+
 Say "==== SHINRAI boot done (stack-up exit=$code) ===="
 exit $code
