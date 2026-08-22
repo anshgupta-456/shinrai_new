@@ -3,6 +3,7 @@
  *  Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社 */
 
 import { productOcrBaseUrl } from "./localFirst/extract.ts";
+import { htmlTablesToMarkdown } from "./htmlTableToMarkdown.ts";
 
 const SKILL = `You read ONE page image plus a verbatim OCR baseline and produce structured Markdown.
 Reproduce the page faithfully: handwriting, printed text, charts, tables, title blocks, and manufacturing callouts (φ, ø, R, t=).
@@ -33,7 +34,13 @@ function mimeForFilename(filename: string): string {
 }
 
 function stripVisionPlaceholders(md: string): string {
-    return md.replace(/\[Non-Text\]/gi, "").replace(/\n{3,}/g, "\n\n").trim();
+    // The vision lane returns tabular layout as real HTML. Keep the structure,
+    // drop the markup: raw <td> reaches Files as tag soup and pollutes the
+    // embedding with meaningless tokens (see htmlTableToMarkdown.ts).
+    return htmlTablesToMarkdown(md)
+        .replace(/\[Non-Text\]/gi, "")
+        .replace(/\n{3,}/g, "\n\n")
+        .trim();
 }
 
 async function chunkMarkdown(sidecarUrl: string, md: string): Promise<unknown[] | null> {
