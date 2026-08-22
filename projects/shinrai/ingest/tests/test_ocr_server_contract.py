@@ -104,6 +104,61 @@ def test_latin_page_read_by_the_ja_engine_is_detected():
     assert fmt.prefers_latin_engine(_JA_ENGINE_ON_LATIN) is True
 
 
+def test_a_mostly_latin_page_with_scattered_lookalikes_is_detected():
+    """THE regression: a dealer price list scored 0.0506 against a 0.05 gate.
+
+    Six thousandths kept the second pass from running, so the extract read
+    "エD-!" and "12円間" where the page says "HD-1" and blank. Items below are
+    verbatim from that page's JA-engine output (2026-08-22), so the ratio this
+    asserts is the real one, not an invented balance.
+    """
+    page = _items(
+        "Save",
+        "SuperPack",
+        "Tree",
+        "Save",
+        "GOLD",
+        "Earth",
+        "Dealer",
+        "price",
+        "list",
+        "W.e.f.",
+        "01-09-2025",
+        "HD",
+        "SUPER",
+        "PACK",
+        "DOOR",
+        "FRAME",
+        "MADE",
+        "UP",
+        "0F",
+        "WPC",
+        "PRODUCT",
+        "CODE",
+        "SIZE(MIM)",
+        "RATE",
+        "(RFT)",
+        "SEALING",
+        "DETAIL",
+        "321日",
+        "エD-!",
+        "75×50",
+        "100",
+        "12円間",
+        "50",
+        "321日",
+        "HD-2",
+        "100X63",
+        "176",
+        "12円町",
+        "100",
+        "331町",
+        "エロ-ク",
+    )
+    assert fmt.cjk_ratio(page) > 0.05, "fixture must exceed the old gate"
+    assert fmt.prefers_latin_engine(page) is True
+
+
 def test_a_real_japanese_page_keeps_the_ja_engine():
     assert fmt.prefers_latin_engine(_TRUE_JA_PAGE) is False
 

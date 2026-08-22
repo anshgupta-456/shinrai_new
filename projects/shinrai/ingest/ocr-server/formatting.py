@@ -71,9 +71,16 @@ _CJK_RANGES = (
     (0xF900, 0xFAFF),  # CJK compatibility ideographs
     (0xFF66, 0xFF9F),  # halfwidth katakana
 )
-# A JA page is overwhelmingly kana/kanji; a Latin page mis-read by the JA
-# model still sprinkles a few lookalikes, hence a floor rather than zero.
-LATIN_PAGE_CJK_MAX = 0.05
+# A JA page is overwhelmingly kana/kanji; a Latin page mis-read by the JA model
+# still sprinkles lookalikes, hence a floor rather than zero.
+#
+# 0.05 was far too tight. A real dealer price list came back 0.0506 — six
+# THOUSANDTHS over — so the second pass never ran and the user read "エD-!" and
+# "12円間" where the page says "HD-1" and blank. The ratio is a cheap hint, not
+# the decision: LATIN_MIN_COVERAGE below is what actually protects a Japanese
+# page, because the Latin engine cannot read kana and returns far less text,
+# which is rejected. So the hint can be generous.
+LATIN_PAGE_CJK_MAX = 0.30
 # The Latin engine must actually cover the page — a detector that finds far
 # less text than the JA pass is a failed read, not a better one.
 LATIN_MIN_COVERAGE = 0.6
