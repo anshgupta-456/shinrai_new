@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { FileDocViewer } from "@/components/files/FileDocViewer";
 import {
     Upload, FileImage, FolderOpen, Link2, Pencil, Layers, Play,
     Download, Box, FileCode2, Table2, Send, Sparkles, Languages, Activity,
@@ -1457,7 +1458,12 @@ export default function FactorySketchPage() {
                                 </div>
                             ) : sourceBlob ? (
                                 sourceKind === "pdf" ? (
-                                    <object data={sourceBlob} type="application/pdf" aria-label={messages.factorySourceSketch} className="h-[50vh] w-full" />
+                                    /* Our own pdf.js viewer, not <object type="application/pdf">:
+                                       that hands the file to the browser's PDF plugin, and this
+                                       app renders everything itself. */
+                                    <div className="h-[50vh] w-full">
+                                        <FileDocViewer url={sourceBlob} name={messages.factorySourceSketch} />
+                                    </div>
                                 ) : (
                                     /* eslint-disable-next-line @next/next/no-img-element */
                                     <img src={sourceBlob} alt={messages.factorySourceSketch} className="max-h-[60vh] w-full object-contain" />

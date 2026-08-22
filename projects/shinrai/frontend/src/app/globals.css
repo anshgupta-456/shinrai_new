@@ -5121,6 +5121,15 @@ button {
     background: color-mix(in srgb, var(--accent) 70%, transparent);
   }
 
+  .fdv-btn--text {
+    font-size: 0.85rem;
+  }
+
+  .fdv-scroll:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: -2px;
+  }
+
   .fdv-page-input {
     width: 2.75rem;
     height: 1.5rem;
@@ -5235,6 +5244,18 @@ button {
     border-radius: 0.25rem;
     box-shadow: 0 4px 16px rgb(15 22 51 / 0.18);
     background: #fff;
+  }
+
+  /* Print copy: built on demand, revealed only to the printer. No browser PDF
+     plugin is involved — the pages are our own re-rendered canvases. */
+  .fdv-print {
+    display: none;
+  }
+
+  .fdv-print-page {
+    display: block;
+    width: 100%;
+    height: auto;
   }
 
   .fdv-status {
@@ -9838,4 +9859,35 @@ button {
   .trace-empty-hint { color: var(--color-muted); font-size: 0.75rem; margin-top: 0.25rem; }
   .trace-empty-card { padding: 1.25rem; }
 
+}
+
+/* ── printing ────────────────────────────────────────────────────────────────
+   The document is printed from OUR rendered pages, never handed to a browser
+   PDF plugin. While printing, the app chrome is hidden and only .fdv-print is
+   laid out, one page per sheet. */
+@media print {
+  body > *:not(.fdv-print) {
+    display: none !important;
+  }
+
+  .fdv-print {
+    display: block !important;
+    margin: 0;
+    padding: 0;
+  }
+
+  .fdv-print-page {
+    break-after: page;
+    page-break-after: always;
+    max-width: 100%;
+  }
+
+  .fdv-print-page:last-child {
+    break-after: auto;
+    page-break-after: auto;
+  }
+
+  @page {
+    margin: 10mm;
+  }
 }

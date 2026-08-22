@@ -25,6 +25,8 @@ const ZOOM_MIN = 0.25;
 const ZOOM_MAX = 4;
 const ZOOM_STEPS = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4];
 const THUMB_WIDTH = 132;
+// Target page width in device px for the print copy (~150dpi on A4).
+const PRINT_TARGET_WIDTH = 1240;
 
 type Props = {
     /** Object URL for the PDF bytes (original, or a LibreOffice render). */
@@ -49,6 +51,34 @@ export function FileDocViewer({ url, name }: Props) {
     const [sidebar, setSidebar] = useState(true);
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState<string | null>(null);
+    const [printing, setPrinting] = useState(false);
+    // "width" is the default because it is what a reader wants on open, and it
+    // is what the browser viewer gave for free. A manual zoom clears it.
+    const [fit, setFit] = useState<"width" | "page" | null>("width");
+
+    /** Zoom that makes page 1 fit the scroll box, by width or entirely. */
+    const applyFit = useCallback(
+        async (mode: "width" | "page") => {
+            const doc = docRef.current;
+            const box = scrollRef.current;
+            if (!doc || !box) return;
+            const p = await doc.getPage(1);
+            const base = p.getViewport({ scale: 1, rotation });
+            const styles = getComputedStyle(box);
+            const padX = parseFloat(styles.paddingLeft) + parseFloat(styles.paddingRight);
+            const padY = parseFloat(styles.paddingTop) + parseFloat(styles.paddingBottom);
+            const availW = box.clientWidth - padX;
+            const availH = box.clientHeight - padY;
+            const next =
+                mode === "width"
+                    ? availW / base.width
+                    : Math.min(availW / base.width, availH / base.height);
+            if (Number.isFinite(next) && next > 0) {
+                setZoom(Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, next)));
+            }
+        },
+        [rotation],
+    );
 
     /** Draw every page at the current zoom/rotation into the scroll column. */
     const renderPages = useCallback(async () => {
@@ -148,6 +178,61 @@ export function FileDocViewer({ url, name }: Props) {
         if (docRef.current) void renderPages();
     }, [zoom, rotation, renderPages]);
 
+    // hold the fit as the pane resizes (sidebar toggle, window, drawer)
+    useEffect(() => {
+        if (!fit) return;
+        const box = scrollRef.current;
+        if (!box) return;
+        void applyFit(fit);
+        const ro = new ResizeObserver(() => void applyFit(fit));
+        ro.observe(box);
+        return () => ro.disconnect();
+    }, [fit, applyFit, numPages, sidebar]);
+
+    // keyboard: the viewer should work without touching the toolbar
+    useEffect(() => {
+        const el = scrollRef.current;
+        if (!el) return;
+        const onKey = (e: KeyboardEvent) => {
+            if (e.target instanceof HTMLInputElement) return;
+            const step = () => el.clientHeight * 0.9;
+            switch (e.key) {
+                case "ArrowRight":
+                case "PageDown":
+                    e.preventDefault();
+                    el.scrollBy({ top: step(), behavior: "smooth" });
+                    break;
+                case "ArrowLeft":
+                case "PageUp":
+                    e.preventDefault();
+                    el.scrollBy({ top: -step(), behavior: "smooth" });
+                    break;
+                case "Home":
+                    e.preventDefault();
+                    el.scrollTo({ top: 0, behavior: "smooth" });
+                    break;
+                case "End":
+                    e.preventDefault();
+                    el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
+                    break;
+                case "+":
+                case "=":
+                    e.preventDefault();
+                    stepZoom(1);
+                    break;
+                case "-":
+                    e.preventDefault();
+                    stepZoom(-1);
+                    break;
+                default:
+                    break;
+            }
+        };
+        el.addEventListener("keydown", onKey);
+        return () => el.removeEventListener("keydown", onKey);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [numPages]);
+
     // which page is in view
     useEffect(() => {
         const el = scrollRef.current;
@@ -183,6 +268,7 @@ export function FileDocViewer({ url, name }: Props) {
     }
 
     function stepZoom(dir: 1 | -1) {
+        setFit(null); // an explicit zoom wins until a fit is chosen again
         const i = ZOOM_STEPS.findIndex((z) => z >= zoom - 0.001);
         const next = ZOOM_STEPS[Math.min(ZOOM_STEPS.length - 1, Math.max(0, i + dir))];
         setZoom(Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, next ?? 1)));
@@ -197,26 +283,49 @@ export function FileDocViewer({ url, name }: Props) {
         a.remove();
     }
 
-    function print() {
-        // A hidden same-origin frame keeps the blob out of a new tab.
-        const frame = document.createElement("iframe");
-        frame.style.position = "fixed";
-        frame.style.right = "0";
-        frame.style.bottom = "0";
-        frame.style.width = "0";
-        frame.style.height = "0";
-        frame.style.border = "0";
-        frame.src = url;
-        frame.onload = () => {
-            try {
-                frame.contentWindow?.focus();
-                frame.contentWindow?.print();
-            } catch {
-                /* the browser refused; the download button still works */
+    /** Print WITHOUT handing the file to a browser PDF plugin.
+     *
+     *  Re-renders every page at print resolution into a hidden container that
+     *  only @media print reveals, then asks the browser to print this document.
+     *  Nothing external is involved: no plugin, no viewer, no new tab. The
+     *  re-render matters — the on-screen canvases are sized for the viewport,
+     *  and printing those would look soft on paper.
+     */
+    async function print() {
+        const doc = docRef.current;
+        if (!doc || printing) return;
+        setPrinting(true);
+        const host = document.createElement("div");
+        host.className = "fdv-print";
+        try {
+            for (let n = 1; n <= doc.numPages; n += 1) {
+                const p = await doc.getPage(n);
+                const base = p.getViewport({ scale: 1, rotation });
+                // ~150dpi against a nominal 96dpi CSS page, capped so a large
+                // document cannot exhaust memory building the print copy.
+                const scale = Math.min(2.5, Math.max(1.5, PRINT_TARGET_WIDTH / base.width));
+                const viewport = p.getViewport({ scale, rotation });
+                const canvas = document.createElement("canvas");
+                canvas.width = Math.floor(viewport.width);
+                canvas.height = Math.floor(viewport.height);
+                const ctx = canvas.getContext("2d");
+                if (!ctx) continue;
+                await p.render({ canvasContext: ctx, viewport }).promise;
+                const img = document.createElement("img");
+                img.className = "fdv-print-page";
+                img.src = canvas.toDataURL("image/png");
+                host.appendChild(img);
             }
-            window.setTimeout(() => frame.remove(), 60_000);
-        };
-        document.body.appendChild(frame);
+            document.body.appendChild(host);
+            // Let the images lay out before the print dialog snapshots the page.
+            await new Promise((r) => window.setTimeout(r, 50));
+            window.print();
+        } catch {
+            /* nothing to print; the download button still works */
+        } finally {
+            host.remove();
+            setPrinting(false);
+        }
     }
 
     function commitPageInput() {
@@ -272,6 +381,26 @@ export function FileDocViewer({ url, name }: Props) {
                     >
                         +
                     </button>
+                    <button
+                        type="button"
+                        className="fdv-btn fdv-btn--text"
+                        onClick={() => setFit("width")}
+                        aria-pressed={fit === "width"}
+                        aria-label={messages.fitWidth}
+                        title={messages.fitWidth}
+                    >
+                        ↔
+                    </button>
+                    <button
+                        type="button"
+                        className="fdv-btn fdv-btn--text"
+                        onClick={() => setFit("page")}
+                        aria-pressed={fit === "page"}
+                        aria-label={messages.fitPage}
+                        title={messages.fitPage}
+                    >
+                        ⤢
+                    </button>
                 </div>
                 <button
                     type="button"
@@ -284,14 +413,20 @@ export function FileDocViewer({ url, name }: Props) {
                 <button type="button" className="fdv-btn" onClick={download} aria-label={messages.download}>
                     ↓
                 </button>
-                <button type="button" className="fdv-btn" onClick={print} aria-label={messages.print}>
+                <button
+                    type="button"
+                    className="fdv-btn"
+                    onClick={() => void print()}
+                    disabled={printing || !numPages}
+                    aria-label={messages.print}
+                >
                     ⎙
                 </button>
             </div>
 
             <div className="fdv-body">
                 <aside className="fdv-sidebar" ref={thumbsRef} aria-label={messages.thumbnails} />
-                <div className="fdv-scroll" ref={scrollRef}>
+                <div className="fdv-scroll" ref={scrollRef} tabIndex={0} role="document" aria-label={name}>
                     {loading && <div className="fdv-status"><span className="doc-view-spinner" aria-hidden="true" /></div>}
                     {error && !loading && <div className="fdv-status"><p className="doc-view-error">{error}</p></div>}
                     <div className="fdv-pages" ref={pagesRef} />
