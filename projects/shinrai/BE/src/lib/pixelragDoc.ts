@@ -132,6 +132,37 @@ async function unlimitedOcrBaseline(bytes: Buffer, filename: string): Promise<st
     }
 }
 
+/** OCR ONE page image through Unlimited-OCR.
+ *
+ *  The whole-document baseline is not always per-page: a 2-page PDF came back
+ *  with a single <PAGE> marker, so page 2's slice was empty and its text never
+ *  reached the index — the deterministic lane had only 620 chars of it, and the
+ *  VLM fuser is cold. Handed that page as an image, the SAME OCR service
+ *  returns 2059 chars. So a page the baseline missed is read on its own rather
+ *  than written off.
+ */
+async function unlimitedOcrPage(b64: string, mime: string): Promise<string | null> {
+    const base = unlimitedOcrBase();
+    if (!base) return null;
+    try {
+        const bytes = Buffer.from(b64, "base64");
+        const form = new FormData();
+        form.set("file", new Blob([new Uint8Array(bytes)], { type: mime }), "page.png");
+        const r = await fetch(`${base}/v1/parse?filename=page.png`, {
+            method: "POST",
+            body: form,
+            signal: AbortSignal.timeout(300_000),
+        });
+        if (!r.ok) return null;
+        const body = (await r.json()) as { markdown?: string };
+        // strip the service's own page marker: this lane stitches its own
+        const md = (body.markdown || "").replace(/<PAGE>\s*/gi, "").trim();
+        return md || null;
+    } catch {
+        return null;
+    }
+}
+
 async function fusePageMarkdown(
     pageB64: string,
     mime: string,
@@ -204,7 +235,9 @@ export async function pixelragDocChunks(
             const md =
                 (await fusePageMarkdown(page.b64, page.mime, slices[i] || "", i + 1, pages.length)) ||
                 slices[i] ||
-                `[page ${i + 1}: fusion unavailable]`;
+                // the baseline skipped this page — read it on its own
+                (await unlimitedOcrPage(page.b64, page.mime)) ||
+                `[page ${i + 1}: unreadable]`;
             fused.push(md);
         }
         // A placeholder is not text — never index one. It used to bail only when
