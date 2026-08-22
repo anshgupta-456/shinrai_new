@@ -15,6 +15,7 @@
  * Everything else → a general facts card + "ask SHINRAI about it" deep link.
  */
 import { Markdown } from "@/components/trace/Markdown";
+import { DocView } from "@/components/sources/DocView";
 import { SkeletonFilePage } from "@/components/ui/Skeleton";
 import { useApp } from "@/lib/app-context";
 import { productPath } from "@/lib/product-routes";
@@ -127,7 +128,6 @@ export function FileViewer({ row, onClose }: { row: FileRow; onClose: () => void
     const [text, setText] = useState<string | null>(null);
     const [preview, setPreview] = useState<FilePreview | null>(null);
     const [extracted, setExtracted] = useState<string | null>(null);
-    const [pdfUrl, setPdfUrl] = useState<string | null>(null);
     const [unavailable, setUnavailable] = useState(false);
     const [mode, setMode] = useState<ViewMode>("original");
     const [extractedGen, setExtractedGen] = useState(0);
@@ -189,7 +189,6 @@ export function FileViewer({ row, onClose }: { row: FileRow; onClose: () => void
         setText(null);
         setPreview(null);
         setExtracted(null);
-        setPdfUrl(null);
         setUnavailable(false);
         setExtractedGen(0);
         setMode("original");
@@ -214,22 +213,10 @@ export function FileViewer({ row, onClose }: { row: FileRow; onClose: () => void
             };
         }
 
-        if (mode === "original" && isPdf && (hasBlob || renderable)) {
-            void getFileContent(opts, row.file_id).then((b) => {
-                if (cancelled) return;
-                if (!b) {
-                    setUnavailable(true);
-                    return;
-                }
-                const typed =
-                    b.type && b.type !== "application/octet-stream"
-                        ? b
-                        : new Blob([b], { type: "application/pdf" });
-                if (urlRef.current) URL.revokeObjectURL(urlRef.current);
-                const url = URL.createObjectURL(typed);
-                urlRef.current = url;
-                setPdfUrl(url);
-            });
+        if (mode === "original" && isPdf) {
+            // DocView fetches and renders the PDF itself (pdf.js), and owns its
+            // own loading/error states — fetching the blob again here would
+            // download every PDF twice.
         } else if (renderable) {
             void getFilePage(opts, row.file_id, page).then((r) => {
                 if (cancelled || !r) {
@@ -279,7 +266,7 @@ export function FileViewer({ row, onClose }: { row: FileRow; onClose: () => void
         mode === "original" &&
         !unavailable &&
         !recordMd &&
-        ((isPdf && !pdfUrl) || (renderable && !isPdf && !img) || (previewable && preview === null && text === null));
+        ((renderable && !isPdf && !img) || (previewable && preview === null && text === null));
     const loadingExtracted = mode === "extracted" && extracted === null && !unavailable;
     const totalPages = pageCount ?? img?.pageCount ?? 1;
 
@@ -372,12 +359,13 @@ export function FileViewer({ row, onClose }: { row: FileRow; onClose: () => void
                 </div>
             </header>
             <div className="files-viewer-body min-h-0 flex-1 overflow-y-auto">
-                {mode === "original" && isPdf && pdfUrl && (
-                    <iframe
-                        src={pdfUrl}
-                        title={displayName(row)}
-                        className="files-page-pdf"
-                    />
+                {mode === "original" && isPdf && (
+                    /* Our own pdf.js canvas, not the browser's PDF plugin: the
+                       native viewer ships a grey toolbar and grey page gutter we
+                       cannot restyle from outside the iframe, so a themed app
+                       ended at the document's edge. DocView is the same renderer
+                       the citation panel uses, so both surfaces agree. */
+                    <DocView documentId={row.file_id} className="files-page-doc" />
                 )}
                 {mode === "original" && renderable && !isPdf && img && (
                     /* eslint-disable-next-line @next/next/no-img-element */

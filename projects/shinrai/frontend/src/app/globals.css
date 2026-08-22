@@ -5040,6 +5040,38 @@ button {
     border: 1px solid var(--line);
   }
 
+  /* The document surface in Files. The browser's own PDF viewer paints a grey
+     toolbar and a grey page gutter that no page CSS can reach, so PDFs are
+     rendered by our pdf.js canvas (DocView) and dressed in the brand accent
+     instead — the viewer now ends in SHINRAI blue, not Chrome grey. */
+  .files-page-doc {
+    height: 100%;
+    min-height: min(70vh, 52rem);
+    border-color: color-mix(in srgb, var(--accent) 28%, var(--line));
+    background:
+      linear-gradient(
+        180deg,
+        color-mix(in srgb, var(--accent) 10%, transparent),
+        color-mix(in srgb, var(--accent) 4%, transparent)
+      ),
+      var(--bg);
+  }
+
+  .files-page-doc .doc-view-page-badge,
+  .files-page-doc .doc-view-zoom {
+    color: var(--accent);
+    border-color: color-mix(in srgb, var(--accent) 35%, transparent);
+    background: color-mix(in srgb, var(--accent) 12%, var(--glass-bg));
+  }
+
+  .files-page-doc .doc-view-zoom-btn {
+    color: var(--accent);
+  }
+
+  .files-page-doc .doc-view-zoom-btn:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--accent) 18%, transparent);
+  }
+
   .files-page-pdf {
     display: block;
     width: 100%;
