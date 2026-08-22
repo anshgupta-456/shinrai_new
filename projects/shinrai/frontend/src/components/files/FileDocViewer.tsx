@@ -149,7 +149,17 @@ export function FileDocViewer({ url, name }: Props) {
         void (async () => {
             try {
                 const pdfjs = await getPdfJs();
-                const doc = await pdfjs.getDocument({ url }).promise;
+                // Read the bytes HERE and hand pdf.js `data`, never `url`.
+                // pdf.js fetches a `url` from inside its Web Worker, and a
+                // blob: URL minted on the main thread is not retrievable there —
+                // it fails with "Unexpected server response (0)", which is what
+                // reached the user as "Failed to load PDF". The bytes are
+                // already local anyway, so this also avoids a second fetch.
+                const buf = await (await fetch(url)).arrayBuffer();
+                const doc = await pdfjs.getDocument({
+                    data: new Uint8Array(buf),
+                    useSystemFonts: true,
+                }).promise;
                 if (cancelled) return;
                 docRef.current = doc;
                 setNumPages(doc.numPages);
