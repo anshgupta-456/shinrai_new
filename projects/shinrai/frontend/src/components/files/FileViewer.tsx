@@ -31,6 +31,7 @@ import {
 } from "@/lib/coreClient";
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { FileDocViewer } from "@/components/files/FileDocViewer";
 
 const RENDERABLE = /\.(pdf|png|jpe?g|gif|webp|tiff?)$/i;
 const IMAGE = /\.(png|jpe?g|gif|webp|tiff?)$/i;
@@ -394,15 +395,11 @@ export function FileViewer({ row, onClose }: { row: FileRow; onClose: () => void
             </header>
             <div className="files-viewer-body min-h-0 flex-1 overflow-y-auto">
                 {mode === "original" && (isPdf || (isOffice && !officeFailed)) && pdfUrl && (
-                    /* The browser's built-in PDF viewer, by preference: it brings
-                       page thumbnails, a page box, zoom, rotate, download and
-                       print for free. Its chrome is grey and cannot be restyled
-                       from outside the iframe — that trade is deliberate. */
-                    <iframe
-                        src={pdfUrl}
-                        title={displayName(row)}
-                        className="files-page-pdf"
-                    />
+                    /* No browser PDF plugin: its chrome lives inside the iframe
+                       where our CSS cannot reach, so the app ended in Chrome
+                       grey. We draw the pages and keep the same controls —
+                       thumbnails, page box, zoom, rotate, download, print. */
+                    <FileDocViewer url={pdfUrl} name={displayName(row)} />
                 )}
                 {mode === "original" && renderable && !isPdf && img && (
                     /* eslint-disable-next-line @next/next/no-img-element */

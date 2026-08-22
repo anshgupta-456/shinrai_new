@@ -5040,16 +5040,208 @@ button {
     border: 1px solid var(--line);
   }
 
-  .files-page-pdf {
-    display: block;
-    width: 100%;
-    /* fill the viewer body (a definite-height flex child), with a floor so a
-       short/auto-height container still gets a readable page */
+  /* ── FileDocViewer: the document surface, rendered in-app ────────────────
+     No browser PDF plugin. Chrome's viewer paints its own grey toolbar, grey
+     sidebar and grey gutter INSIDE the iframe, where no page CSS can reach —
+     so the only way to have both the controls and the brand is to draw the
+     pages ourselves. Navy chrome + indigo accent, per the SHINRAI palette. */
+  .fdv {
+    display: flex;
+    flex-direction: column;
     height: 100%;
     min-height: min(70vh, 52rem);
+    overflow: hidden;
     border: 1px solid var(--line);
     border-radius: 0.5rem;
-    background: var(--bg);
+    background: var(--surface);
+  }
+
+  .fdv-toolbar {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0.4rem 0.6rem;
+    background: var(--color-navy);
+    color: #E8ECF8;
+    border-bottom: 1px solid color-mix(in srgb, var(--accent) 40%, var(--color-navy));
+  }
+
+  .fdv-title {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 0.8125rem;
+    font-weight: 500;
+    color: #E8ECF8;
+  }
+
+  .fdv-group {
+    display: flex;
+    align-items: center;
+    gap: 0.25rem;
+    padding: 0.125rem 0.25rem;
+    border-radius: 999px;
+    background: rgb(255 255 255 / 0.07);
+  }
+
+  .fdv-btn {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 1.75rem;
+    height: 1.75rem;
+    padding: 0 0.4rem;
+    border: none;
+    border-radius: 0.35rem;
+    background: transparent;
+    color: #E8ECF8;
+    font-size: 0.95rem;
+    line-height: 1;
+    cursor: pointer;
+    transition: background var(--duration-fast) var(--ease-out-soft);
+  }
+
+  .fdv-btn:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--accent) 55%, transparent);
+  }
+
+  .fdv-btn:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 1px;
+  }
+
+  .fdv-btn:disabled {
+    opacity: 0.4;
+    cursor: default;
+  }
+
+  .fdv-btn[aria-pressed="true"] {
+    background: color-mix(in srgb, var(--accent) 70%, transparent);
+  }
+
+  .fdv-page-input {
+    width: 2.75rem;
+    height: 1.5rem;
+    padding: 0 0.3rem;
+    text-align: center;
+    font-variant-numeric: tabular-nums;
+    font-size: 0.8125rem;
+    color: #E8ECF8;
+    background: rgb(0 0 0 / 0.25);
+    border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);
+    border-radius: 0.3rem;
+  }
+
+  .fdv-page-input:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 0;
+  }
+
+  .fdv-page-total,
+  .fdv-zoom-label {
+    font-size: 0.75rem;
+    font-variant-numeric: tabular-nums;
+    color: #C3CCE6;
+    min-width: 2.5rem;
+    text-align: center;
+  }
+
+  .fdv-body {
+    display: flex;
+    flex: 1;
+    min-height: 0;
+  }
+
+  .fdv-sidebar {
+    display: none;
+    flex-direction: column;
+    gap: 0.5rem;
+    width: 10.5rem;
+    padding: 0.75rem 0.5rem;
+    overflow-y: auto;
+    background: color-mix(in srgb, var(--color-navy) 96%, var(--accent));
+    border-right: 1px solid color-mix(in srgb, var(--accent) 30%, transparent);
+  }
+
+  .fdv--sidebar .fdv-sidebar {
+    display: flex;
+  }
+
+  .fdv-thumb {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 0.25rem;
+    padding: 0.3rem;
+    border: 2px solid transparent;
+    border-radius: 0.4rem;
+    background: transparent;
+    cursor: pointer;
+  }
+
+  .fdv-thumb canvas {
+    display: block;
+    width: 100%;
+    height: auto;
+    border-radius: 0.2rem;
+    box-shadow: 0 2px 6px rgb(0 0 0 / 0.35);
+  }
+
+  .fdv-thumb-label {
+    font-size: 0.6875rem;
+    color: #C3CCE6;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .fdv-thumb:hover {
+    border-color: color-mix(in srgb, var(--accent) 55%, transparent);
+  }
+
+  .fdv-thumb--active {
+    border-color: var(--accent);
+  }
+
+  .fdv-thumb--active .fdv-thumb-label {
+    color: #fff;
+    font-weight: 600;
+  }
+
+  /* The page gutter — this is the grey Chrome would have painted. */
+  .fdv-scroll {
+    position: relative;
+    flex: 1;
+    min-width: 0;
+    overflow: auto;
+    padding: 1rem;
+    background:
+      linear-gradient(
+        180deg,
+        color-mix(in srgb, var(--accent) 12%, var(--bg)),
+        color-mix(in srgb, var(--accent) 6%, var(--bg))
+      );
+  }
+
+  .fdv-pages {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 1rem;
+  }
+
+  .fdv-page canvas {
+    display: block;
+    border-radius: 0.25rem;
+    box-shadow: 0 4px 16px rgb(15 22 51 / 0.18);
+    background: #fff;
+  }
+
+  .fdv-status {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 2.5rem 0;
   }
 
   .files-office-preview {
