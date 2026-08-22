@@ -10,7 +10,8 @@
 #   REQUIRED: genius OpenAI proxy :8910 (product-plane Bearer shim → loopback engine)
 #   WARM:     ingest :8209 (CPU) · ASR :8211 (CPU; fail-soft if models missing)
 # Does NOT start laptop product plane (Core :3001, FE).
-# ALSO starts Hermes :8801 + GBrain :8210 on H200 (compute plane; laptop tunnels only).
+# ALSO starts per-product Hermes runtimes (corporate :8801, education :8802,
+# factory :8805) + GBrain :8210 on H200 (compute plane; laptop tunnels only).
 # Set SKIP_HERMES_GBRAIN=1 to leave those alone.
 #
 # Env:
@@ -192,10 +193,22 @@ else
 fi
 
 # --- Hermes + GBrain on H200 (laptop accesses via SSH tunnel only) ---
+#
+# ONE RUNTIME PER PRODUCT. Hermes keeps memory, skills, state.db and cron
+# process-global, so a shared runtime would breach Edu-Corp separation by
+# construction (agents/runtime/mk-home.sh). Core resolves each product with
+# SHINRAI_AGENT_RUNTIME_URL_<PRODUCT> and refuses to fall back, so a product
+# whose runtime is missing answers 503 rather than borrowing another's.
+# Corporate runs first and also brings up GBrain; the rest are hermes-only.
 if [[ "$SKIP_HERMES_GBRAIN" != "1" ]]; then
   need "$OPS/h200-hermes-gbrain-bringup.sh"
-  run_step "Hermes :8801 + GBrain :8210 (H200-hosted)" \
+  run_step "Hermes :8801 (corporate) + GBrain :8210 (H200-hosted)" \
     bash "$OPS/h200-hermes-gbrain-bringup.sh"
+  for _rt_product in education factory; do
+    run_step "Hermes $_rt_product runtime" \
+      env SHINRAI_RUNTIME_PRODUCT="$_rt_product" \
+      bash "$OPS/h200-hermes-gbrain-bringup.sh" --hermes-only
+  done
 else
   echo "[skip] hermes/gbrain (SKIP_HERMES_GBRAIN=1)"
 fi
