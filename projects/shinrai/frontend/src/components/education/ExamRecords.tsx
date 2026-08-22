@@ -13,6 +13,13 @@ import { SkeletonExamSourceList } from "@/components/ui/Skeleton";
 import { useApp } from "@/lib/app-context";
 import { ingestFile, listApprovals, listFiles, type ApprovalRow, type FileRow } from "@/lib/coreClient";
 import { useCallback, useEffect, useRef, useState } from "react";
+import {
+    answerOf,
+    choicesOf,
+    isCorrectOption,
+    parseExamQuestions,
+    type ExamQuestion,
+} from "@/lib/examQuestions";
 
 const SOURCE_KIND = "exam_source";
 
@@ -39,16 +46,6 @@ function t<K extends keyof typeof COPY>(key: K, locale: string): string {
     return locale === "ja" ? COPY[key].ja : COPY[key].en;
 }
 
-export interface ExamQuestion {
-    stem?: string;
-    question?: string;
-    choices?: string[];
-    options?: string[];
-    answer?: string;
-    correct?: string;
-    points?: number;
-}
-
 function metaOf(row: FileRow): Record<string, unknown> {
     try {
         return JSON.parse(row.meta || "{}") as Record<string, unknown>;
@@ -58,41 +55,8 @@ function metaOf(row: FileRow): Record<string, unknown> {
 }
 
 export function questionsOf(row: FileRow): ExamQuestion[] {
-    try {
-        const m = metaOf(row);
-        let raw = m.questions_json ?? m.questions ?? "[]";
-        if (typeof raw === "string") raw = JSON.parse(raw);
-        if (raw && !Array.isArray(raw) && typeof raw === "object") {
-            const o = raw as Record<string, unknown>;
-            raw = o.questions ?? o.items ?? [];
-        }
-        if (!Array.isArray(raw)) return [];
-        return raw.map((q) => (typeof q === "string" ? { stem: q } : (q as ExamQuestion)));
-    } catch {
-        return [];
-    }
-}
-
-function choicesOf(q: ExamQuestion): string[] {
-    if (Array.isArray(q.choices) && q.choices.length > 0) return q.choices;
-    if (Array.isArray(q.options) && q.options.length > 0) return q.options;
-    return [];
-}
-
-function answerOf(q: ExamQuestion): string | undefined {
-    return q.answer ?? q.correct;
-}
-
-function isCorrectOption(choice: string, index: number, q: ExamQuestion): boolean {
-    const ans = answerOf(q)?.trim();
-    if (!ans) return false;
-    const letter = String.fromCharCode(65 + index);
-    if (ans.toUpperCase() === letter) return true;
-    if (ans === String(index)) return true;
-    if (ans === choice.trim()) return true;
-    const prefixed = `${letter}. ${choice}`.trim();
-    if (ans === prefixed || ans.startsWith(`${letter}.`)) return true;
-    return false;
+    const m = metaOf(row);
+    return parseExamQuestions(m.questions_json ?? m.questions);
 }
 
 function sourceStatus(row: FileRow): "indexed" | "uploaded" {
@@ -436,6 +400,9 @@ export function ExamRecords({ selected }: { selected: FileRow | null }) {
                                         title: d.title,
                                         summary: d.summary,
                                         expires_at: d.expires_at,
+                                        body: d.body,
+                                        body_unavailable: d.body_unavailable,
+                                        meta: d.meta,
                                     }}
                                     onResolved={() => void refresh()}
                                 />

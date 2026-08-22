@@ -673,6 +673,9 @@ export function MeetingsView({
                                 title: d.title,
                                 summary: d.summary,
                                 expires_at: d.expires_at,
+                                body: d.body,
+                                body_unavailable: d.body_unavailable,
+                                meta: d.meta,
                             }}
                             onResolved={() => void refresh()}
                         />

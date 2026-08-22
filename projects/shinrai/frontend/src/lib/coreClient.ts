@@ -137,8 +137,14 @@ export interface ApprovalRow {
     status: string;
     created_at?: string;
     expires_at?: string;
-    /** Advisory JSON (e.g. grading consistency) — display only. */
+    /** Advisory JSON (grading consistency, evidence verdict) — display only. */
     meta?: string;
+    /** The SIGNED body of the draft, server-verified, for review before sealing.
+     *  The moat token itself never reaches the client. */
+    body?: Record<string, string>;
+    /** True when the body could not be verified — the card says so rather than
+     *  rendering an empty draft. */
+    body_unavailable?: boolean;
 }
 
 export async function listChats(opts: ApiOptions): Promise<ChatRow[]> {
@@ -2610,6 +2616,10 @@ export async function postTurn(
     message: string,
     onEvent: (ev: Record<string, unknown>) => void,
     webEnabled = false,
+    /** The cockpit's pinned document (a selected answer sheet / source), if any.
+     *  The BE validates it against the caller's namespace and scopes retrieval
+     *  to it; an id the namespace does not own is dropped, never honoured. */
+    documentId?: string | null,
 ): Promise<void> {
     const res = await apiFetch(`/agent/chats/${encodeURIComponent(chatId)}/turns`, {
         method: "POST",
@@ -2622,6 +2632,7 @@ export async function postTurn(
             message,
             web_enabled: webEnabled,
             locale: opts.locale === "ja" ? "ja" : "en",
+            ...(documentId ? { document_id: documentId } : {}),
         }),
         signal: opts.signal,
     });

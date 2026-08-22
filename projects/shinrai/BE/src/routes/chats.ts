@@ -320,6 +320,26 @@ export function chatsRouter(): Router {
         if (product === null) return;
         const personaKey = personaKeyForChat(chatId);
 
+        // E0.4 — the cockpit's PINNED document (Grading's selected answer sheet,
+        // Exams' selected source). Scopes grounding to that one document instead
+        // of letting it compete with the whole namespace. Validated against the
+        // run's own ns: an id this namespace does not own is DROPPED (grounding
+        // silently widens) rather than forwarded — the body never widens reach,
+        // exactly like `product` never comes from a body.
+        const pinnedRaw = body.document_id;
+        let pinnedDocumentId: string | undefined;
+        if (typeof pinnedRaw === "string" && pinnedRaw.trim().length > 0) {
+            const candidate = pinnedRaw.trim().slice(0, 128);
+            try {
+                if (openNs(tenantOf(res), product).getFile(candidate) !== null) {
+                    pinnedDocumentId = candidate;
+                }
+            } catch {
+                pinnedDocumentId = undefined; // never break a turn over a hint
+            }
+        }
+
+
         // P5-M4 / P5-C7: one turn → one orchestrator (OAD-P5-3 Ruled A).
         const recipeId = selectRecipeForChatTurn({
             message,
@@ -364,7 +384,9 @@ export function chatsRouter(): Router {
         // isolates every connector — a dead Gmail token cannot break a turn.
         const [grounding, semantic, workspace, briefing] = await Promise.all([
             plan.ground
-                ? groundInBrain(tenantOf(res), product, message)
+                ? groundInBrain(tenantOf(res), product, message, {
+                      ...(pinnedDocumentId ? { documentId: pinnedDocumentId } : {}),
+                  })
                 : Promise.resolve(null),
             recallSemantic(tenantOf(res), product, message),
             workspaceBlock(tenantOf(res), product),

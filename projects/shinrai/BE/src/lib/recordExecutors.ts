@@ -61,6 +61,9 @@ function persistRecord(
 export function executeGradingCommit(payload: VerifiedApprovalPayload): void {
     const body = bodyOf(payload);
     if (!body.submission_id) throw new Error("grading_commit requires submission_id");
+    // The whole body lands in meta, so `per_question_json` and `rubric_file_id`
+    // persist with the record — the gradesheet the teacher validated IS the
+    // record, not a score with the working thrown away.
     persistRecord(payload, "grade", `grade:${body.submission_id}`, "/grades");
 }
 

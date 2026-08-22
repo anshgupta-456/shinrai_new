@@ -207,13 +207,13 @@ done
 # Product-gated write toolsets (Edu⟂Corp at the allow-list level — a corporate
 # home never lists grading/exams toolsets and vice versa). All mint-only.
 if [[ "$PRODUCT" == "corporate" ]]; then
-  TOOLSET_LINES=(shinrai_inbox shinrai_inbox_read shinrai_calendar shinrai_calendar_read shinrai_meetings shinrai_files shinrai_brain shinrai_mesh shinrai_web_read)
+  TOOLSET_LINES=(shinrai_inbox shinrai_inbox_read shinrai_calendar shinrai_calendar_read shinrai_meetings shinrai_files shinrai_files_read shinrai_brain shinrai_mesh shinrai_web_read)
 elif [[ "$PRODUCT" == "factory" ]]; then
   # FACTORY: email intake (drawings/RFQ) + files + brain + web. No calendar/
   # meetings/grading/exams — those are other products' surfaces (separation).
   TOOLSET_LINES=(shinrai_inbox shinrai_inbox_read shinrai_files shinrai_brain shinrai_mesh shinrai_web_read)
 else
-  TOOLSET_LINES=(shinrai_files shinrai_brain shinrai_grading shinrai_exams shinrai_mesh shinrai_web_read)
+  TOOLSET_LINES=(shinrai_files shinrai_files_read shinrai_brain shinrai_grading shinrai_exams shinrai_mesh shinrai_web_read)
 fi
 while IFS= read -r line; do
   # Tolerate a CRLF-checked-out template (Windows git autocrlf): strip a trailing

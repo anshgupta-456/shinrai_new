@@ -319,6 +319,7 @@ async function retrieveMerged(
     tenant: string,
     product: Product,
     query: string,
+    documentId?: string,
 ): Promise<GroundedSearch> {
     const { minScore, expandParents } = groundingKnobs();
     const queries = await rewriteQueries(query);
@@ -330,11 +331,18 @@ async function retrieveMerged(
             timeoutMs: GROUND_SEARCH_TIMEOUT_MS,
             minScore,
             expandParents,
+            ...(documentId ? { documentId } : {}),
         });
     }
     // C1 multi-query (opt-in, default OFF, measured-harmful): rows-only + RRF
     // merge; parent expansion isn't defined across merged lists, so it's skipped.
-    const opts = { topK: TOP_K, timeoutMs: GROUND_SEARCH_TIMEOUT_MS, validate: "strict" as const, warnTag: "brain" };
+    const opts = {
+        topK: TOP_K,
+        timeoutMs: GROUND_SEARCH_TIMEOUT_MS,
+        validate: "strict" as const,
+        warnTag: "brain",
+        ...(documentId ? { documentId } : {}),
+    };
     const lists = await Promise.all(
         queries.map((q) => search(tenant, product, q, opts).catch(() => [] as BrainResult[])),
     );
@@ -355,11 +363,25 @@ export async function groundInBrain(
     tenant: string,
     product: Product,
     query: string,
+    /**
+     * `documentId` scopes retrieval to ONE document — the "doc-scoped when
+     * page-context pins a document" behaviour PRODUCT-DESIGN §3 specifies.
+     * The cockpits pass the selected file (an answer sheet, a rubric, an exam
+     * source) so a turn about *that* document retrieves from it instead of
+     * competing with every other document in the namespace. Omitted →
+     * namespace-wide, byte-identical to the previous behaviour.
+     */
+    opts: { documentId?: string } = {},
 ): Promise<BrainGrounding | null> {
     // C1: multi-query expansion + RRF merge (fail-soft to single-query). strict
     // validation (a malformed row drops the WHOLE grounding) + the `[brain] …` warn
     // prefix are preserved inside retrieveMerged → searchGrounded()/search().
-    const { results, sections, tableNeighbours } = await retrieveMerged(tenant, product, query);
+    const { results, sections, tableNeighbours } = await retrieveMerged(
+        tenant,
+        product,
+        query,
+        opts.documentId,
+    );
     // Honest abstention: nothing found, or nothing cleared min_score → ground on
     // null so the model declines instead of guessing (unchanged: empty → null).
     if (results.length === 0) return null;

@@ -388,21 +388,11 @@ export function GradingCockpit({ selected }: { selected: FileRow | null }) {
                 ) : (
                     <div className="stagger-in space-y-4">
                         {pending.map((d) => {
-                            let advisory: { consistency?: string; recheck_scores?: number[] } = {};
-                            try {
-                                advisory = JSON.parse(d.meta || "{}");
-                            } catch {
-                                /* display-only */
-                            }
+                            // The consistency + evidence verdicts render INSIDE the card
+                            // (ApprovalDetail) so they appear on /approvals too, not only
+                            // here. Duplicating the badge above the card showed it twice.
                             return (
                                 <div key={d.draft_id} className="grading-pending-wrap">
-                                    {advisory.consistency === "disagree" && (
-                                        <p className="approvals-consistency-badge">
-                                            ⚠ {messages.consistencyReview}
-                                            {Array.isArray(advisory.recheck_scores) &&
-                                                ` (${messages.consistencyRecheck}: ${advisory.recheck_scores.join("/")})`}
-                                        </p>
-                                    )}
                                     <ApprovalCard
                                         draft={{
                                             draft_id: d.draft_id,
@@ -410,6 +400,9 @@ export function GradingCockpit({ selected }: { selected: FileRow | null }) {
                                             title: d.title,
                                             summary: d.summary,
                                             expires_at: d.expires_at,
+                                            body: d.body,
+                                            body_unavailable: d.body_unavailable,
+                                            meta: d.meta,
                                         }}
                                         onResolved={() => void refresh()}
                                     />

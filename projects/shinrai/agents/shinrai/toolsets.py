@@ -36,8 +36,13 @@ SHINRAI_TOOLSETS: dict = {
         "includes": [],
     },
     "shinrai_brain": {
-        "description": "SHINRAI knowledge brain (read-only RAG; populated in P4·7)",
-        "tools": [],
+        # Populated at last (E0.3). `brain_search` is REGISTERED in the
+        # shinrai_read package — reads never live in this AST-walled mint
+        # package — but it belongs to this long-declared read-only toolset,
+        # which every product's home already carries. Listing it here is what
+        # turns that placeholder into a real capability.
+        "description": "SHINRAI knowledge brain (read-only RAG; hybrid retrieval with cited excerpts)",
+        "tools": ["brain_search"],
         "includes": [],
     },
     "shinrai_grading": {

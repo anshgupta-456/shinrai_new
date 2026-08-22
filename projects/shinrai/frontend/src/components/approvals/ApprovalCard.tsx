@@ -1,6 +1,7 @@
 "use client";
 
 import type { ApprovalActionKind } from "@core-events";
+import { ApprovalDetail } from "@/components/approvals/ApprovalDetail";
 import { HankoSeal } from "@/components/brand/HankoSeal";
 import { useApp } from "@/lib/app-context";
 import type { Messages } from "@/lib/i18n";
@@ -15,6 +16,12 @@ export interface ApprovalDraftView {
     title: string;
     summary: string;
     expires_at?: string;
+    /** The server-verified signed body — what the human is actually approving. */
+    body?: Record<string, string>;
+    /** Server could not verify the body; the card says so instead of showing nothing. */
+    body_unavailable?: boolean;
+    /** Advisory verdicts (evidence verification, self-consistency). Display only. */
+    meta?: string;
 }
 
 interface ApprovalCardProps {
@@ -255,6 +262,13 @@ export function ApprovalCard({ draft, onResolved }: ApprovalCardProps) {
                     <p className="whitespace-pre-wrap">{draft.summary}</p>
                 )}
             </div>
+            <ApprovalDetail
+                actionKind={draft.action_kind}
+                body={draft.body}
+                bodyUnavailable={draft.body_unavailable}
+                meta={draft.meta}
+                locale={locale}
+            />
             {error && (
                 <div className="approval-error" role="alert">
                     <p>{error.message}</p>

@@ -183,6 +183,7 @@ export default function GradingPage() {
             </div>
             <AssistantDock
                 page="grading"
+                documentId={selected?.file_id ?? null}
                 context={
                     selected
                         ? `Selected submission file_id: ${selected.file_id}, name: ${selected.name} (uploaded ${selected.created_at}). Its content is in the knowledge base.`

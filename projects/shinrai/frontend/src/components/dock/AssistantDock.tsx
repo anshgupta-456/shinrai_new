@@ -49,6 +49,11 @@ interface AssistantDockProps {
     /** Page-scoped context injected under the user's ask (selected thread,
      *  file, meeting…). Keep it short and factual. */
     context?: string | null;
+    /** The document this page has PINNED (a selected answer sheet, source,
+     *  file). Unlike `context` — which is prose the model may or may not act on
+     *  — this is a structured hint the BE uses to scope retrieval to that one
+     *  document. The BE validates it against the caller's namespace. */
+    documentId?: string | null;
     suggestions: DockSuggestion[];
 }
 
@@ -60,7 +65,7 @@ function newDockId(page: string): string {
     return `dock-${page}-${crypto.randomUUID().replace(/-/g, "").slice(0, 8)}`;
 }
 
-export function AssistantDock({ page, context, suggestions }: AssistantDockProps) {
+export function AssistantDock({ page, context, documentId, suggestions }: AssistantDockProps) {
     const { session, product, messages, locale } = useApp();
     const router = useRouter();
     const [open, setOpen] = useState(false);
@@ -197,11 +202,18 @@ export function AssistantDock({ page, context, suggestions }: AssistantDockProps
             : prompt;
         try {
             abortRef.current = new AbortController();
-            await postTurn({ ...opts, signal: abortRef.current.signal }, chatId, message, (ev) => {
-                setTurns((prev) =>
-                    prev.map((t) => (t.id === assistantId ? reduceTurnEvent(t, ev) : t)),
-                );
-            });
+            await postTurn(
+                { ...opts, signal: abortRef.current.signal },
+                chatId,
+                message,
+                (ev) => {
+                    setTurns((prev) =>
+                        prev.map((t) => (t.id === assistantId ? reduceTurnEvent(t, ev) : t)),
+                    );
+                },
+                false, // the dock has no globe; the BE's conductor may still auto-enable web
+                documentId,
+            );
             if (firstAsk) {
                 // distinguishable history entries (the assistant-page pattern)
                 await renameChat(opts, chatId, `✦ ${prompt.slice(0, 40)}`).catch(() => undefined);

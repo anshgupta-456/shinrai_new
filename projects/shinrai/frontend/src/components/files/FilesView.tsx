@@ -25,7 +25,20 @@ const PRODUCT_HEADER = "x-shinrai-product";
 
 /** Meeting/grading-internal artifacts — they live in their own cockpits, not the
  *  user's document library. Hidden from the general Files list (no kindFilter). */
-export const FILES_INTERNAL_KINDS = new Set(["recording", "transcript", "minutes", "submission"]);
+/** Rows that are RECORDS or workflow inputs, not documents the user filed here.
+ *  They own a cockpit (Grading, Exams, Meetings) and would otherwise appear in
+ *  Files as 0-byte pseudo-files like `grade:sub-1`. */
+export const FILES_INTERNAL_KINDS = new Set([
+    "recording",
+    "transcript",
+    "minutes",
+    "submission",
+    "grade",
+    "exam",
+    "exam_source",
+    "task",
+    "vault",
+]);
 
 type FileKindKey = "pdf" | "image" | "office" | "csv" | "text" | "record" | "generic";
 

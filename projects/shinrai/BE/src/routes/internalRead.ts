@@ -19,6 +19,7 @@
 import { timingSafeEqual } from "node:crypto";
 import { Router, type NextFunction, type Request, type Response } from "express";
 import { getDb } from "../db/shinraiDb.ts";
+import { documentText, search } from "../lib/gbrainClient.ts";
 import { openMirrorStore } from "../lib/localFirst/index.ts";
 import type { Product } from "../lib/product.ts";
 
@@ -120,6 +121,109 @@ export function internalReadRouter(): Router {
             return;
         }
         res.json({ events: handleOf(res).listCalendarEvents(from, to) });
+    });
+
+    // ── Documents (E0.1) ──────────────────────────────────────────────────
+    // Until this slice the channel carried inbox + calendar only, so a persona
+    // could mint a grade but never READ the answer sheet: `shinrai_brain`
+    // shipped `tools: []` ("pending P4-7", docs/architecture/agents.md) and
+    // Education inherited no read surface at all. These three routes are that
+    // surface, on the same fail-closed contract as everything above.
+    //
+    // Separation note: `getFile` is opened on the run-bound (tenant, product),
+    // so a foreign file_id is simply absent → 404-as-separation (ADR-0005),
+    // and the id never reaches GBrain.
+
+    router.get("/files", (req, res) => {
+        const limit = Math.min(Math.max(Number(req.query.limit) || 20, 1), 50);
+        const q = String(req.query.q ?? "").trim();
+        const kind = String(req.query.kind ?? "").trim();
+        const h = handleOf(res);
+        const rows = q.length > 0 ? h.searchFiles(q, limit) : h.listFiles();
+        const files = (kind.length > 0 ? rows.filter((f) => f.kind === kind) : rows)
+            .slice(0, limit)
+            .map((f) => ({
+                file_id: f.file_id,
+                name: f.name,
+                kind: f.kind,
+                folder: f.folder,
+                size_bytes: f.size_bytes,
+                created_at: f.created_at,
+            }));
+        res.json({ files, count: files.length });
+    });
+
+    router.get("/files/:id/text", async (req, res) => {
+        const h = handleOf(res);
+        const row = h.getFile(req.params.id);
+        if (row === null) {
+            res.status(404).json({ error: "not_found" });
+            return;
+        }
+        const { tenant, product } = res.locals.ns as { tenant: string; product: Product };
+        let full: string;
+        try {
+            // FAIL-SOFT by contract: documentText warns and returns "" when
+            // GBrain is down, so an unreadable document reads as empty rather
+            // than throwing — the tool layer turns that into an honest refusal.
+            full = await documentText(tenant, product, req.params.id);
+        } catch {
+            res.status(502).json({ error: "document_text_unavailable" });
+            return;
+        }
+        // Paged so a whole answer sheet is readable WITHOUT breaking the
+        // channel's ≤ BODY_CAP edge law — the tool walks `next_offset`.
+        const offset = Math.min(Math.max(Number(req.query.offset) || 0, 0), full.length);
+        const slice = full.slice(offset, offset + BODY_CAP);
+        const end = offset + slice.length;
+        res.json({
+            file_id: row.file_id,
+            name: row.name,
+            kind: row.kind,
+            text: slice,
+            offset,
+            next_offset: end < full.length ? end : null,
+            total_chars: full.length,
+        });
+    });
+
+    router.get("/brain/search", async (req, res) => {
+        const q = String(req.query.q ?? "").trim();
+        if (q.length === 0) {
+            res.status(422).json({ error: "q required" });
+            return;
+        }
+        const topK = Math.min(Math.max(Number(req.query.top_k) || 8, 1), 25);
+        const documentId = String(req.query.document_id ?? "").trim();
+        const { tenant, product } = res.locals.ns as { tenant: string; product: Product };
+        if (documentId.length > 0 && handleOf(res).getFile(documentId) === null) {
+            // Same 404-as-separation rule as /files/:id/text — a scope id the
+            // namespace does not own is never forwarded to GBrain.
+            res.status(404).json({ error: "not_found" });
+            return;
+        }
+        let results;
+        try {
+            results = await search(tenant, product, q, {
+                topK,
+                warnTag: "internal-read",
+                ...(documentId.length > 0 ? { documentId } : {}),
+            });
+        } catch {
+            res.status(502).json({ error: "brain_search_unavailable" });
+            return;
+        }
+        res.json({
+            results: results.map((r) => ({
+                chunk_id: r.chunk_id,
+                document_id: r.document_id,
+                title: r.title,
+                page_start: r.page_start,
+                page_end: r.page_end,
+                section_path: r.section_path ?? null,
+                content: cap(r.content),
+            })),
+        });
     });
 
     return router;

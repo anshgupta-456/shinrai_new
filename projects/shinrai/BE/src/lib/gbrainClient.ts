@@ -252,6 +252,14 @@ export interface SearchOpts {
      * silent on non-200, the proxy/omnisearch shape their own response). Default null.
      */
     warnTag?: string | null;
+    /**
+     * Scope retrieval to ONE document (GBrain `/search` `document_id`). Used by
+     * the runtime read channel's `brain_search` so an agent can search *inside*
+     * a specific submission/rubric instead of the whole namespace — the
+     * "doc-scoped when page-context pins a document" behaviour PRODUCT-DESIGN §3
+     * specifies. Omitted → namespace-wide, exactly as before.
+     */
+    documentId?: string;
 }
 
 /**
@@ -334,7 +342,15 @@ export async function search(
             method: "POST",
             headers: { "Content-Type": "application/json" },
             signal: AbortSignal.timeout(timeoutMs),
-            body: JSON.stringify({ tenant_id: tenant, product, query, top_k: topK }),
+            body: JSON.stringify({
+                tenant_id: tenant,
+                product,
+                query,
+                top_k: topK,
+                // Only send the key when scoping is requested — an explicit
+                // `document_id: null` is a 422 at GBrain's validator.
+                ...(opts.documentId ? { document_id: opts.documentId } : {}),
+            }),
         });
         if (!res.ok) {
             if (warnTag !== null) {

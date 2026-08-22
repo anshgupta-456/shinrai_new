@@ -173,6 +173,7 @@ export default function ExamsPage() {
             </div>
             <AssistantDock
                 page="exams"
+                documentId={selected?.file_id ?? null}
                 context={
                     selected
                         ? `Selected exam source: ${selected.name} (file_id ${selected.file_id}); its content is in the knowledge base.`

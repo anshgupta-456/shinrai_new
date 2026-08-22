@@ -11,6 +11,7 @@
  */
 import { getDb } from "../db/shinraiDb.ts";
 import type { Product } from "./product.ts";
+import { mergeApprovalMeta } from "./approvalMeta.ts";
 import { llmComplete } from "./llm.ts";
 import { isLocalFirst } from "./localFirst/config.ts";
 import { openLocalChatStore } from "./localFirst/chats.ts";
@@ -64,13 +65,23 @@ export function checkGradingConsistency(opts: {
     title: string;
     /** The turn's user message — carries the submissions + answer key. */
     material: string;
+    /**
+     * The draft's VERIFIED body (E1.6). The score and subject are read from here
+     * when available; the title regex below is only a fallback. Deriving facts by
+     * scraping a display string meant this check silently no-opped the moment
+     * `title_of` changed — a check that can disappear without failing is worse
+     * than no check.
+     */
+    body?: Record<string, string>;
 }): void {
-    const { tenant, product, draftId, title, material } = opts;
-    // the mint title convention: "Grade <score> for <student>"
+    const { tenant, product, draftId, title, material, body } = opts;
+    const bodyScore = body?.score !== undefined ? Number(body.score) : Number.NaN;
+    const bodySubject = (body?.submission_id ?? "").trim();
+    // Fallback only: the mint title convention "Grade <score> for <student>".
     const m = /Grade\s+(\d+)\s+for\s+(\S+)/i.exec(title);
-    if (!m || !material.trim()) return;
-    const draftScore = Number(m[1]);
-    const student = m[2];
+    const draftScore = Number.isFinite(bodyScore) ? bodyScore : m ? Number(m[1]) : Number.NaN;
+    const student = bodySubject || (m ? m[2] : "");
+    if (!Number.isFinite(draftScore) || !student || !material.trim()) return;
     void (async () => {
         const scores = (
             await Promise.all(
@@ -85,14 +96,14 @@ export function checkGradingConsistency(opts: {
             const h = isLocalFirst()
                 ? openLocalChatStore(tenant, product)
                 : getDb().open(tenant, product);
-            h.setApprovalMeta(
-                draftId,
-                JSON.stringify({
-                    consistency: agree ? "agree" : "disagree",
-                    draft_score: draftScore,
-                    recheck_scores: scores,
-                }),
-            );
+            // MERGE, never set: the evidence check (gradeEvidence.ts) writes the
+            // same meta column on the same draft, and a bare set would erase
+            // whichever verdict finished first.
+            mergeApprovalMeta(h, draftId, {
+                consistency: agree ? "agree" : "disagree",
+                draft_score: draftScore,
+                recheck_scores: scores,
+            });
         } catch (err) {
             // eslint-disable-next-line no-console
             console.warn("[consistency] meta write failed:", err);

@@ -149,12 +149,14 @@ def mint_probe(tool: str, tenant: str = "tenant-corp-0001") -> tuple[bool, str]:
         "grading_commit": {
             "submission_id": "sub-audit",
             "score": "7",
+            "per_question_json": '[{"question_id": "q1", "awarded": 7, "max": 10, "evidence_quote": "audit answer text"}]',
             "rubric_notes": "Needs work.",
         },
         "exam_publish": {
             "exam_id": "exam-audit",
             "audience": "class-audit",
             "title": "Audit Exam",
+            "questions_json": '[{"stem": "Audit question?", "answer": "Yes", "points": 1}]',
         },
     }
     args = args_by_tool.get(tool, {})

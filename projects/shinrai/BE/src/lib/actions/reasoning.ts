@@ -64,15 +64,28 @@ function norm(s: string): string {
     return s.replace(/\s+/g, " ").trim().toLowerCase();
 }
 
+/** Default evidence floor: below this a quote proves nothing in prose ("the",
+ *  "and" would always match). Callers over shorter-answer domains may lower it —
+ *  see MIN_QUOTE_CHARS_SHORT_ANSWER in lib/gradesheet.ts. */
+export const MIN_QUOTE_CHARS = 12;
+
 /**
  * Verify a model-supplied quote really occurs in the source. This is the whole
  * guard: the model may only point at words that exist.
+ *
+ * `minLength` exists because the floor is domain-dependent, not universal: 12
+ * chars is right for email prose, but a graded answer is legitimately short
+ * ("毎月25日です" is 7). Lowering it is a caller's explicit, documented choice —
+ * the *law* (a quote must literally occur) has one implementation, here.
  */
-export function quoteOccursIn(quote: unknown, sourceText: string): string | null {
+export function quoteOccursIn(
+    quote: unknown,
+    sourceText: string,
+    minLength: number = MIN_QUOTE_CHARS,
+): string | null {
     if (typeof quote !== "string") return null;
     const q = quote.replace(/\s+/g, " ").trim();
-    // Too short to be evidence of anything — "the", "and" would always match.
-    if (q.length < 12) return null;
+    if (q.length < minLength) return null;
     return norm(sourceText).includes(norm(q)) ? q.slice(0, QUOTE_CAP) : null;
 }
 

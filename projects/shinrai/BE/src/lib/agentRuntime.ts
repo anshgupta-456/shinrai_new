@@ -45,12 +45,15 @@ import { fileURLToPath } from "node:url";
 import { parse as parseYaml } from "yaml";
 import type { Product } from "./product.ts";
 import { checkGradingConsistency } from "./consistency.ts";
+import { checkGradeEvidence } from "./gradeEvidence.ts";
 import type { BrainGrounding } from "./brainClient.ts";
 import { GROUNDED_TASK_DIRECTIVE } from "./turnGates.ts";
 import type { SseEmitter } from "../events/emitter.ts";
 import type { ApprovalActionKind } from "../../../moat/hmac/agentApprovals.types.ts";
 import {
     APPROVAL_ACTION_KINDS,
+    moatSecret,
+    verifyApprovalToken,
 } from "./moat.ts";
 import { mintActionIntent } from "./actionIntent.ts";
 import { getDb } from "../db/shinraiDb.ts";
@@ -262,6 +265,33 @@ function validateApprovalDraft(raw: unknown): ValidatedDraft | null {
         token,
         expires_at,
     };
+}
+
+/**
+ * Read a minted draft's structured body for ADVISORY checks only (E1.2).
+ *
+ * Verified — but NEVER authorization. Landing still re-verifies in
+ * POST /agent/approve, which stays the only execution path, and Core never
+ * re-signs. Returns null on anything unverifiable, so a bad token simply means
+ * no advisory verdict; it will fail at landing on its own merits.
+ */
+function advisoryBodyOf(token: string): Record<string, string> | null {
+    const secret = moatSecret();
+    if (secret === null) return null;
+    const verdict = verifyApprovalToken(token, secret);
+    if (!verdict.ok || verdict.payload === undefined) return null;
+    const raw = verdict.payload["body"];
+    if (typeof raw !== "string") return null;
+    try {
+        const parsed = JSON.parse(raw) as Record<string, unknown>;
+        const out: Record<string, string> = {};
+        for (const [k, v] of Object.entries(parsed)) {
+            if (v !== undefined && v !== null) out[k] = String(v);
+        }
+        return out;
+    } catch {
+        return null;
+    }
 }
 
 /** Adapt SignedDraft → ValidatedDraft (same shape). */
@@ -826,13 +856,28 @@ ${note}` : ""),
                         // P9·3 advisory self-consistency on grading drafts
                         // (fire-and-forget; never blocks the stream)
                         if (draft.action_kind === "grading_commit") {
+                            // Both advisory checks read the VERIFIED body — the
+                            // score/subject/gradesheet come from the signed
+                            // payload, never from scraping a display string.
+                            const advisoryBody = advisoryBodyOf(draft.token);
                             checkGradingConsistency({
                                 tenant,
                                 product,
                                 draftId: draft.draft_id,
                                 title: draft.title,
                                 material: message,
+                                ...(advisoryBody !== null ? { body: advisoryBody } : {}),
                             });
+                            // E1.2: does every per-question quote actually occur
+                            // in the work the grade claims to assess?
+                            if (advisoryBody !== null) {
+                                checkGradeEvidence({
+                                    tenant,
+                                    product,
+                                    draftId: draft.draft_id,
+                                    body: advisoryBody,
+                                });
+                            }
                         }
                         break;
                     }

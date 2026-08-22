@@ -44,6 +44,34 @@ import type { ApprovalDraftStatus } from "../types/shinraiDb.d.ts";
 
 const STATUSES: readonly ApprovalDraftStatus[] = ["pending", "approving", "approved", "rejected"];
 
+/** Body-field cap for DISPLAY. Generous enough for a gradesheet or a question
+ *  paper, bounded so one enormous draft cannot bloat the approvals list. */
+const DISPLAY_FIELD_MAX = 20_000;
+
+/**
+ * The signed body of a draft, for display only (E1.5). Returns null when the
+ * token does not verify — a card must never render unverified content as if it
+ * were the decision. Never returns, logs, or echoes the token itself.
+ */
+function displayBodyOf(token: string, secret: string): Record<string, string> | null {
+    const verdict = verifyApprovalToken(token, secret);
+    if (!verdict.ok || verdict.payload === undefined) return null;
+    const raw = verdict.payload["body"];
+    if (typeof raw !== "string") return null;
+    try {
+        const parsed = JSON.parse(raw) as unknown;
+        if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+        const out: Record<string, string> = {};
+        for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+            if (v === undefined || v === null) continue;
+            out[k] = String(v).slice(0, DISPLAY_FIELD_MAX);
+        }
+        return out;
+    } catch {
+        return null;
+    }
+}
+
 export function approvalsRouter(): Router {
     const router = Router();
 
@@ -88,7 +116,27 @@ export function approvalsRouter(): Router {
             }
             status = rawStatus as ApprovalDraftStatus;
         }
-        const drafts = ctx.h.listDrafts(status).map(({ token: _token, ...meta }) => meta);
+        // E1.5 — expose the draft's structured BODY (never the token).
+        //
+        // A human cannot approve what they cannot see: an exam_publish card used
+        // to read "Publish exam ex-1 / To Class 3B" with not one question on it,
+        // and a grading_commit showed a score with no working. The body is the
+        // substance of the decision, so it belongs on the card.
+        //
+        // The TOKEN still never leaves — it is the authorization, and it stays
+        // server-side (P4·5). Verifying here is a READ: it proves the body we
+        // display is the body that was signed, so the card can never show one
+        // thing while the executor lands another. Landing re-verifies
+        // independently in POST /agent/approve, which remains the only
+        // execution path; nothing here authorizes anything.
+        const secret = moatSecret();
+        const drafts = ctx.h.listDrafts(status).map(({ token, ...meta }) => {
+            const body = secret === null ? null : displayBodyOf(token, secret);
+            // `body_unavailable` is honest UI state: the card must be able to say
+            // "this draft's contents could not be verified" rather than render an
+            // empty card that looks like an empty draft.
+            return body === null ? { ...meta, body_unavailable: true } : { ...meta, body };
+        });
         res.json({ approvals: drafts });
     });
 
