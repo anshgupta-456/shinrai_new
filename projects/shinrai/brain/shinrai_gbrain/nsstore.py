@@ -736,11 +736,20 @@ class NsStore:
         when present (no overlap tail), else ``content``. Ordered by
         ``char_start`` (source reading order). Used by the extracted-text path
         so Files preview is the text GBrain already holds, not overlap mash.
-        ns-confined by construction: there is no other tenant's data here."""
+        ns-confined by construction: there is no other tenant's data here.
+
+        ``table_row`` chunks are EXCLUDED. They are a retrieval projection of
+        their parent table, not new source text: ingest keeps the parent chunk
+        AND emits one child per row (table_rows.expand_table_row_chunks), and a
+        child's char span points INTO the parent. Concatenating both replayed
+        every row twice and the header once per row — on a small OCR'd table
+        that was half the extracted text, which is what the reader sees in
+        Files. Retrieval is untouched; only the human-readable spine changes."""
         with self._lock:
             rows = self._conn.execute(
                 "SELECT COALESCE(NULLIF(trim(primary_content), ''), content)"
                 " FROM chunks WHERE document_id = ?"
+                "   AND COALESCE(json_extract(meta, '$.block_type'), '') <> 'table_row'"
                 " ORDER BY char_start, chunk_index",
                 (document_id,),
             ).fetchall()

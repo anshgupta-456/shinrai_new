@@ -78,6 +78,7 @@ def chunk_row(
     page_end=1,
     bbox=None,
     primary_content=None,
+    meta=None,
 ) -> ChunkRow:
     return ChunkRow(
         chunk_id=chunk_id,
@@ -93,6 +94,7 @@ def chunk_row(
         page_end=page_end,
         bbox=bbox,
         primary_content=primary_content,
+        meta=meta,
     )
 
 
@@ -365,6 +367,63 @@ class TestReplaceDocument:
             "doc1", "Doc", "pdf", rows, np.vstack([unit(vec(1.0))]), ["job"]
         )
         assert store.chunks_for_document("doc1") == [primary]
+
+    def test_extracted_text_drops_derived_table_row_chunks(self, store):
+        """Row children are a retrieval projection of the parent, not new text.
+
+        Ingest keeps the parent table chunk AND emits one child per row, with the
+        child's char span pointing INTO the parent. Concatenating both replayed
+        every row twice and the header once per row — on a small OCR'd table that
+        was half of what the reader sees in the Files extract.
+        """
+        table = "name  score" + chr(10) + "alpha  1" + chr(10) + "beta   2"
+        rows = [
+            chunk_row(
+                chunk_id="c0",
+                content=table,
+                char_start=0,
+                char_end=len(table),
+                meta={"block_type": "table", "table_id": 0},
+            ),
+            chunk_row(
+                chunk_id="c1",
+                content="alpha  1",
+                char_start=12,
+                char_end=20,
+                meta={"block_type": "table_row", "table_id": 0, "row_index": 0},
+            ),
+            chunk_row(
+                chunk_id="c2",
+                content="beta   2",
+                char_start=21,
+                char_end=29,
+                meta={"block_type": "table_row", "table_id": 0, "row_index": 1},
+            ),
+        ]
+        store.replace_document(
+            "doc_tbl", "Doc", "pdf", rows,
+            np.vstack([unit(vec(1.0)), unit(vec(2.0)), unit(vec(3.0))]),
+            ["name", "alpha", "beta"],
+        )
+        # the parent survives; the two children do not reappear
+        assert store.chunks_for_document("doc_tbl") == [table]
+        # and they are still INDEXED — retrieval is untouched
+        assert store.stats()["chunks"] == 3
+
+    def test_extracted_text_keeps_chunks_without_meta(self, store):
+        """No meta at all must not be mistaken for a row child."""
+        rows = [
+            chunk_row(chunk_id="c0", content="plain prose", char_start=0, char_end=11),
+            chunk_row(
+                chunk_id="c1", content="a heading", char_start=12, char_end=21,
+                meta={"block_type": "heading"},
+            ),
+        ]
+        store.replace_document(
+            "doc_plain", "Doc", "pdf", rows,
+            np.vstack([unit(vec(1.0)), unit(vec(2.0))]), ["plain", "heading"],
+        )
+        assert store.chunks_for_document("doc_plain") == ["plain prose", "a heading"]
 
     def test_bilingual_roundtrip(self, store):
         rows = [
