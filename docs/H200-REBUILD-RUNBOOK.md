@@ -103,6 +103,43 @@ What re-ingestion does *not* restore is anything OCR'd before a pipeline fix —
 re-running today's pipeline on the same file yields today's (better) text, so this
 is a re-derivation rather than a restore.
 
+## 6b. Backing up and restoring the blob store
+
+The blob store is the ONE thing here with no second copy and nothing to rebuild
+it from. Source code is in GitHub, weights are re-downloadable, the index is
+derived from these bytes — so if they go, no re-ingest can help.
+
+`ops/shinrai-backup-data.ps1` archives the blobs plus a crash-consistent catalog
+snapshot. It runs on every logon via `ops/shinrai-boot.ps1`, and by hand:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File ops/shinrai-backup-data.ps1 -ToH200
+```
+
+Archives land in `%USERPROFILE%\.shinrai\backups\` (10 kept) and, with
+`-ToH200`, in `~/.shinrai/laptop-backups/` on the server — two failure domains.
+They are NOT in git: these are real documents carrying personal data.
+
+The catalog is captured with SQLite's online backup API, never a file copy. A
+copy of a live WAL-mode database is not a valid backup; measured on 2026-08-22
+the `-wal` was 5.7MB against a 2.2MB `.db`, so a naive copy would have missed
+most of the recent catalog.
+
+**To restore**, stop core-be, then unpack over `projects/shinrai/BE/.dev-data/`:
+
+```powershell
+Expand-Archive -Path <archive>.zip -DestinationPath <tmp>
+Copy-Item <tmp>\blobs      projects\shinrai\BE\.dev-data\ -Recurse -Force
+Copy-Item <tmp>\shinrai.db projects\shinrai\BE\.dev-data\ -Force
+```
+
+Delete any stale `shinrai.db-wal` / `-shm` beside it first: they belong to the
+replaced database and SQLite will otherwise try to apply them.
+
+The retrieval index is NOT in the archive and does not need to be — re-uploading
+the restored documents rebuilds it. Verified end to end on 2026-08-22: 210
+catalog rows, every referenced blob present, 220 files byte-identical to live.
+
 ## 7. What the laptop still needs
 
 The H200 half is only useful through the SSH tunnel:

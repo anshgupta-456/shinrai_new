@@ -101,5 +101,18 @@ if (Test-Path $verify) {
     if ($verifyCode -ne 0) { Say "WARN verification reported failures (see verify-latest.log)" }
 }
 
+# Back up the source data. The blob store is the one thing in this system with
+# no second copy and nothing to rebuild it from: code is in GitHub, weights are
+# re-downloadable, the retrieval index is derived FROM these bytes. Cheap enough
+# to do on every logon (a few MB, 10 kept), and the archive is verified readable
+# before it counts as one.
+$backup = Join-Path $Repo "ops\shinrai-backup-data.ps1"
+if (Test-Path $backup) {
+    Say "backing up the blob store + catalog"
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $backup -ToH200 *>&1 |
+        ForEach-Object { Add-Content -Path $Log -Value $_ -Encoding utf8; Write-Host $_ }
+    if ($LASTEXITCODE -ne 0) { Say "WARN data backup reported a problem (see above)" }
+}
+
 Say "==== SHINRAI boot done (stack-up exit=$code) ===="
 exit $code
