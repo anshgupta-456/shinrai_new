@@ -159,6 +159,13 @@ export function FileDocViewer({ url, name }: Props) {
                 const doc = await pdfjs.getDocument({
                     data: new Uint8Array(buf),
                     useSystemFonts: true,
+                    // CJK PDFs need these DATA files or the page renders blank:
+                    // the glyphs cannot be mapped without the character maps,
+                    // and non-embedded standard faces have nothing to draw with.
+                    // Served by scripts/sync-pdf-worker.mjs.
+                    cMapUrl: "/pdfjs/cmaps/",
+                    cMapPacked: true,
+                    standardFontDataUrl: "/pdfjs/standard_fonts/",
                 }).promise;
                 if (cancelled) return;
                 docRef.current = doc;

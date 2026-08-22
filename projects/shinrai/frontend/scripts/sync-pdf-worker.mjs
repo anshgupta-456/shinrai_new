@@ -13,7 +13,7 @@
  * pdf.js refuses to run a worker whose version differs from the API's, which
  * would turn a routine dependency bump into the same blank viewer.
  */
-import { copyFileSync, mkdirSync, readFileSync, existsSync } from "node:fs";
+import { copyFileSync, mkdirSync, readFileSync, readdirSync, existsSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -41,3 +41,23 @@ mkdirSync(publicDir, { recursive: true });
 const dest = join(publicDir, "pdf.worker.min.mjs");
 copyFileSync(src, dest);
 console.log(`[pdf-worker] pdfjs-dist ${version} → public/pdfjs/pdf.worker.min.mjs`);
+
+// CMaps and standard font data. Without these, pdf.js cannot map a CJK PDF's
+// glyphs: a Japanese document parses (1 page, 65 showText ops) and then renders
+// BLANK, with getTextContent() returning zero items. They are data files pdf.js
+// fetches by URL at render time, so they have to be served like the worker.
+for (const dir of ["cmaps", "standard_fonts"]) {
+    const from = join(dirname(pkgPath), dir);
+    if (!existsSync(from)) {
+        console.error(`[pdf-worker] missing ${from} — CJK documents may render blank`);
+        continue;
+    }
+    const to = join(publicDir, dir);
+    mkdirSync(to, { recursive: true });
+    let n = 0;
+    for (const f of readdirSync(from)) {
+        copyFileSync(join(from, f), join(to, f));
+        n += 1;
+    }
+    console.log(`[pdf-worker] ${n} ${dir} → public/pdfjs/${dir}/`);
+}
