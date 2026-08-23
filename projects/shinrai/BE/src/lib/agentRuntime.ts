@@ -168,8 +168,16 @@ export function runtimeFor(product: Product, opts?: { fast?: boolean }): Runtime
 interface Persona {
     key: string;
     system_message: string;
-    toolsets: string[];
 }
+
+/* A persona's `intended_toolsets:` is DELIBERATELY not read here.
+ *
+ * Tool availability comes from the runtime home's config.yaml, substituted per
+ * PRODUCT by agents/runtime/mk-home.sh, and POST /v1/runs has no per-run toolset
+ * parameter — the gateway resolves enabled_toolsets from that config alone. So a
+ * per-persona list could not be enforced from here without changing the vendored
+ * gateway. Parsing it into an unused field made it look like a second Edu⟂Corp
+ * boundary; it is documentation, and the YAML now says so (D-007). */
 
 const __dir = dirname(fileURLToPath(import.meta.url));
 /** agents/shinrai/personas/ relative to BE/src/lib/ (repo-pinned layout). */
@@ -194,7 +202,6 @@ export function loadPersona(key: string): Persona {
     const persona: Persona = {
         key,
         system_message: doc.system_message,
-        toolsets: Array.isArray(doc.toolsets) ? doc.toolsets.map(String) : [],
     };
     personaCache.set(key, persona);
     return persona;

@@ -13,7 +13,7 @@ with its **interest rate** — what it costs per month if left — because that,
 size, is what should drive repayment order. Debt taken deliberately is fine;
 debt taken silently is not. Add a row whenever a shortcut ships.
 
-Last updated: 2026-08-23 (E0–E4.1).
+Last updated: 2026-08-23 (E0–E4.1, D-006/D-007 repaid).
 
 | ID | Area | Debt | Why it was taken | Interest (cost of leaving it) | Repay | Effort |
 |----|------|------|------------------|-------------------------------|-------|-------:|
@@ -22,15 +22,16 @@ Last updated: 2026-08-23 (E0–E4.1).
 | **D-003** | Contract | **The FE re-implements the BE's gradesheet parser by hand**, mirroring aliases and the id fallback | The BE module cannot be imported into the FE package | **High — already realised once.** The two drifted, and a row whose quote was not found rendered clean (E-R05). A test now pins the alias contract, but two implementations still have to be edited together | share a parser, or have the BE send normalised items | ~1d |
 | **D-004** | Contract | **`isCorrectOption` exists twice** — `frontend/src/lib/examQuestions.ts` and `BE/src/lib/examPaper.ts::answerMatchesAChoice` | Same package boundary as D-003 | **Medium.** If they drift, the card either warns about a key the UI highlights, or stays silent about one it cannot. A test asserts agreement today | same fix as D-003 | ~0.5d |
 | **D-005** | Eval | **No test drives a real end-to-end grading turn.** Coverage is unit + contract + smoke; the one live probe is `ws-capability-verify` and it needs the WS | No GPU or live genius on the dev box | **High.** Everything is proven except the thing the product does. A wiring break between read → grade → mint → verify would pass every local gate | E4.2 corpus on the WS | ~1w |
-| **D-006** | Local-first | **`openNs`-vs-`openMirrorStore` has no lint or test guard.** Three instances were found by hand; the rest of the tree is unaudited | Found incidentally while building E0/E2 | **Medium-high.** The failure is always silent and always on the desktop plane, which is exactly where nobody is watching | a grep-based test asserting no lib outside routes calls `openNs` for a file row | ~0.5d |
-| **D-007** | Agents | **Persona `toolsets:` lists are parsed and never read** (E-002) | Inherited; the real gate is `mk-home.sh` | **Low-medium.** No security cost — the gate is real — but it is actively misleading: an engineer removing a toolset from a persona would believe they had changed the boundary | delete the field, or make `agentRuntime` send it | ~0.5d |
+| **D-006** | Local-first | **`openNs`-vs-`openMirrorStore` has no lint or test guard.** FIVE found; a mutation-proven source guard now fails on any new one (ingest.ts/meetings.ts exempted with reasons as E-012) | Found incidentally while building E0/E2 | **Medium-high.** The failure is always silent and always on the desktop plane, which is exactly where nobody is watching | a grep-based test asserting no lib outside routes calls `openNs` for a file row | ~0.5d |
+| ~~D-007~~ | Agents | ~~Persona toolsets parsed and never read~~ **REPAID 2026-08-23** (E-002) | Inherited; the real gate is `mk-home.sh` | **Low-medium.** No security cost — the gate is real — but it is actively misleading: an engineer removing a toolset from a persona would believe they had changed the boundary | delete the field, or make `agentRuntime` send it | ~0.5d |
 | **D-008** | Exams | **Structural validation only** — the paper is checked against itself, never against the source it was authored from | Answerability needs a model and a corpus; a check that is sometimes wrong is worse than an honest gap | **Low-medium.** Real but bounded: the deterministic checks catch the defects that actually ship (broken keys, duplicates) | plan E3.3 | ~1w |
 
 ## Repayment guidance
 
-**Repay first — highest interest, lowest effort:** D-006 and D-007. Roughly one
-engineer-day between them, and D-006 protects a whole deployment plane that
-currently fails silently.
+**Repaid 2026-08-23:** D-006 and D-007 — the two this section named first. Next
+up by the same rule (highest interest, lowest effort): D-003 and D-004 together.
+D-006's guard caught a fifth instance that had broken the terminal step of the
+moat loop on the desktop plane.
 
 **Repay because it blocks everything else:** D-001. Every remaining Education
 feature — gradebook, export, analytics, roster binding, re-grade history —
