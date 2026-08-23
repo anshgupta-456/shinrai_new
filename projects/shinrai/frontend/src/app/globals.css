@@ -4275,6 +4275,7 @@ button {
   .approval-exam-correct-tag { color: var(--accent); font-weight: 600; }
   .approval-exam-answer { font-size: 0.8125rem; }
   .approval-exam-points { font-size: 0.75rem; color: var(--color-muted); }
+  .approval-exam-issue { font-size: 0.75rem; font-weight: 500; color: var(--color-gold); }
 
   .approvals-audit-item {
     padding: 1rem 1.125rem;

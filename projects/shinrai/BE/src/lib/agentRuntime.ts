@@ -46,6 +46,8 @@ import { parse as parseYaml } from "yaml";
 import type { Product } from "./product.ts";
 import { checkGradingConsistency } from "./consistency.ts";
 import { checkGradeEvidence } from "./gradeEvidence.ts";
+import { mergeApprovalMeta } from "./approvalMeta.ts";
+import { parseExamPaper, verifyExamPaper } from "./examPaper.ts";
 import type { BrainGrounding } from "./brainClient.ts";
 import { GROUNDED_TASK_DIRECTIVE } from "./turnGates.ts";
 import type { SseEmitter } from "../events/emitter.ts";
@@ -877,6 +879,27 @@ ${note}` : ""),
                                     draftId: draft.draft_id,
                                     body: advisoryBody,
                                 });
+                            }
+                        }
+                        // E2.3 deterministic exam validation — a key that
+                        // matches no choice, a repeated question, a stem-less
+                        // item. No model, no network: pure properties of the
+                        // paper, surfaced before the teacher seals.
+                        if (draft.action_kind === "exam_publish") {
+                            const examBody = advisoryBodyOf(draft.token);
+                            if (examBody !== null) {
+                                try {
+                                    const verdict = verifyExamPaper(
+                                        parseExamPaper(examBody.questions_json),
+                                    );
+                                    const store = isLocalFirst()
+                                        ? openLocalChatStore(tenant, product)
+                                        : openNs(tenant, product);
+                                    mergeApprovalMeta(store, draft.draft_id, { paper: verdict });
+                                } catch (examErr) {
+                                    // eslint-disable-next-line no-console
+                                    console.warn("[exam-paper] validation skipped:", examErr);
+                                }
                             }
                         }
                         break;

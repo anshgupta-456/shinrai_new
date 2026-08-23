@@ -39,6 +39,20 @@ const COPY = {
     notes: { en: "Notes", ja: "メモ" },
     to: { en: "To", ja: "宛先" },
     subject: { en: "Subject", ja: "件名" },
+    paperIssues: {
+        en: "Problems found in this paper — review before publishing",
+        ja: "この問題用紙に不備があります。公開前に確認してください",
+    },
+    issue_no_stem: { en: "no question text", ja: "設問文がありません" },
+    issue_no_answer: { en: "no answer recorded", ja: "解答がありません" },
+    issue_answer_not_in_choices: {
+        en: "the recorded answer matches none of the choices",
+        ja: "解答が選択肢のいずれとも一致しません",
+    },
+    issue_single_choice: { en: "only one choice", ja: "選択肢が1つだけです" },
+    issue_duplicate_choices: { en: "duplicate choices", ja: "選択肢が重複しています" },
+    issue_duplicate_question: { en: "duplicates an earlier question", ja: "前の設問と重複しています" },
+    issue_bad_points: { en: "invalid points", ja: "配点が不正です" },
     examTitle: { en: "Title", ja: "タイトル" },
     audience: { en: "Audience", ja: "対象" },
     opens: { en: "Opens", ja: "開始" },
@@ -98,6 +112,13 @@ interface AdvisoryMeta {
         flagged?: { question_id: string; evidence: string }[];
         score_matches_items?: boolean | null;
         bounds_ok?: boolean;
+    };
+    /** E2.3 deterministic exam validation. */
+    paper?: {
+        questions?: number;
+        issues?: { index: number; code: string }[];
+        total_points?: number | null;
+        clean?: boolean;
     };
 }
 
@@ -428,12 +449,35 @@ function Gradesheet({
     );
 }
 
-function ExamPaper({ body, locale }: { body: Record<string, string>; locale: Locale }) {
+function ExamPaper({
+    body,
+    advisory,
+    locale,
+}: {
+    body: Record<string, string>;
+    advisory: AdvisoryMeta;
+    locale: Locale;
+}) {
     const questions = parseExamQuestions(body.questions_json);
+    const issues = advisory.paper?.issues ?? [];
+    // index → the problems found at that position on the paper.
+    const byIndex = new Map<number, string[]>();
+    for (const it of issues) {
+        byIndex.set(it.index, [...(byIndex.get(it.index) ?? []), it.code]);
+    }
+    const issueLabel = (code: string): string => {
+        const key = `issue_${code}` as keyof typeof COPY;
+        return key in COPY ? t(key, locale) : code;
+    };
     return (
         <div className="approval-detail">
             {/* title becomes the published record name (executeExamPublish), so the
                 teacher must see it before sealing. */}
+            {issues.length > 0 && (
+                <Banner tone="warn">
+                    ⚠ {t("paperIssues", locale)} ({issues.length})
+                </Banner>
+            )}
             {body.title && <Field label={t("examTitle", locale)} value={body.title} />}
             {body.audience && <Field label={t("audience", locale)} value={body.audience} />}
             {body.opens_at && <Field label={t("opens", locale)} value={body.opens_at} />}
@@ -446,6 +490,11 @@ function ExamPaper({ body, locale }: { body: Record<string, string>; locale: Loc
                     return (
                         <li key={i} className="approval-exam-item">
                             <p className="approval-exam-stem">{q.stem ?? q.question ?? ""}</p>
+                            {(byIndex.get(i + 1) ?? []).map((code) => (
+                                <p key={code} className="approval-exam-issue">
+                                    ⚠ {issueLabel(code)}
+                                </p>
+                            ))}
                             {choices.length > 0 && (
                                 <ul className="approval-exam-options" role="list">
                                     {choices.map((choice, j) => (
@@ -560,7 +609,7 @@ export function ApprovalDetail({
         );
     }
     if (actionKind === "exam_publish") {
-        return <ExamPaper body={body} locale={locale} />;
+        return <ExamPaper body={body} advisory={advisory} locale={locale} />;
     }
     return <GenericBody body={body} locale={locale} />;
 }
