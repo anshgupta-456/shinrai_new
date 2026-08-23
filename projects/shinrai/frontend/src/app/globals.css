@@ -4195,6 +4195,71 @@ button {
     color: var(--color-gold);
   }
 
+  /* Gradebook — the class view */
+  .gradebook-summary {
+    display: flex;
+    align-items: center;
+    gap: 1.25rem;
+    flex-wrap: wrap;
+  }
+  .gradebook-stat { display: flex; flex-direction: column; gap: 0.125rem; }
+  .gradebook-stat-label {
+    font-size: 0.6875rem;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--color-muted);
+  }
+  .gradebook-stat-value { font-size: 1.25rem; font-weight: 600; }
+  .gradebook-stat-of { font-size: 0.8125rem; font-weight: 400; color: var(--color-muted); }
+  .gradebook-export { margin-left: auto; }
+
+  .gradebook-duplicates {
+    border-radius: 0.5rem;
+    background: color-mix(in srgb, var(--color-gold) 12%, transparent);
+    padding: 0.375rem 0.625rem;
+    font-size: 0.8125rem;
+    font-weight: 500;
+    color: var(--color-gold);
+  }
+  .gradebook-duplicate-ids { font-weight: 400; }
+
+  /* A wide class must scroll INSIDE the table, never the page. */
+  .gradebook-scroll {
+    overflow-x: auto;
+    border: 1px solid var(--line);
+    border-radius: 0.5rem;
+  }
+  .gradebook-table { width: 100%; border-collapse: collapse; font-size: 0.8125rem; }
+  .gradebook-table th,
+  .gradebook-table td {
+    padding: 0.375rem 0.625rem;
+    text-align: right;
+    white-space: nowrap;
+    border-bottom: 1px solid var(--line);
+  }
+  .gradebook-table thead th {
+    font-weight: 600;
+    color: var(--color-muted);
+    position: sticky;
+    top: 0;
+    background: var(--bg);
+  }
+  .gradebook-th-student { text-align: left; font-weight: 500; }
+  .gradebook-th-max { color: var(--color-muted); font-weight: 400; }
+  .gradebook-cell-total { font-weight: 600; }
+  /* An ungraded cell must LOOK unlike a zero — it is not one. */
+  .gradebook-cell--blank { color: var(--color-muted); opacity: 0.55; }
+  .gradebook-row--attention {
+    background: color-mix(in srgb, var(--color-gold) 8%, transparent);
+  }
+  .gradebook-table tfoot th,
+  .gradebook-table tfoot td {
+    border-top: 1px solid var(--line);
+    border-bottom: none;
+    color: var(--color-muted);
+  }
+  .gradebook-note { font-size: 0.75rem; line-height: 1.5; color: var(--color-muted); }
+
   /* Batch review (E2.2) */
   .grading-batch-summary {
     border-radius: 0.5rem;

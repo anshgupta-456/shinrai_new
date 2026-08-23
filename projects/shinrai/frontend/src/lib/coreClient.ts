@@ -2610,6 +2610,60 @@ async function consumeSse(
     }
 }
 
+/** One student row of the class view (BE/src/lib/gradebook.ts). */
+export interface GradebookStudent {
+    submission_id: string;
+    record_id: string;
+    graded_at: string;
+    awarded: number;
+    max: number;
+    items: Record<string, number>;
+    max_by_question: Record<string, number>;
+}
+
+export interface GradebookQuestion {
+    question_id: string;
+    graded: number;
+    max: number;
+    mean: number;
+    full_marks: number;
+    zero_marks: number;
+}
+
+export interface Gradebook {
+    students: GradebookStudent[];
+    questions: GradebookQuestion[];
+    class_mean: number | null;
+    class_max: number;
+    duplicates: { submission_id: string; record_ids: string[] }[];
+    needs_attention: string[];
+}
+
+export async function getGradebook(opts: ApiOptions): Promise<Gradebook> {
+    const res = await apiFetch("/agent/gradebook", { headers: headers(opts), cache: "no-store" });
+    if (res.status === 401) notifyUnauthorized();
+    if (!res.ok) throw new Error(`gradebook ${res.status}`);
+    return (await res.json()) as Gradebook;
+}
+
+/** Fetch the CSV and hand it to the browser as a download.
+ *  Fetched rather than linked because the export needs the auth + product
+ *  headers, which a bare <a href> cannot carry. */
+export async function downloadGradebookCsv(opts: ApiOptions): Promise<void> {
+    const res = await apiFetch("/agent/gradebook.csv", { headers: headers(opts), cache: "no-store" });
+    if (res.status === 401) notifyUnauthorized();
+    if (!res.ok) throw new Error(`gradebook.csv ${res.status}`);
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "gradebook.csv";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+}
+
 export async function postTurn(
     opts: ApiOptions,
     chatId: string,

@@ -36,6 +36,7 @@ const EDU_NAV = [
     { segment: "assistant", key: "assistant" as const },
     { segment: "grading", key: "grading" as const },
     { segment: "exams", key: "exams" as const },
+    { segment: "gradebook", key: "gradebook" as const },
     { segment: "files", key: "files" as const },
     { segment: "brain", key: "brain" as const },
     { segment: "approvals", key: "approvals" as const },
