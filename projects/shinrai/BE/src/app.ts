@@ -16,6 +16,7 @@ import { clarifyRouter } from "./routes/clarify.ts";
 import { calendarRouter } from "./routes/calendar.ts";
 import { chatsRouter } from "./routes/chats.ts";
 import { filesRouter } from "./routes/files.ts";
+import { gradebookRouter } from "./routes/gradebook.ts";
 import { inboxRouter } from "./routes/inbox.ts";
 import { actionsRouter } from "./routes/actions.ts";
 import { brainRouter } from "./routes/brain.ts";
@@ -163,6 +164,7 @@ export function buildApp(): express.Express {
     app.use("/agent", omnisearchRouter());
     // THE MOAT's landing gate: /agent/approve · /agent/reject · /agent/approvals
     // (GET/POST only — both already in the CORS verb allow-list above).
+    app.use("/agent", gradebookRouter());
     app.use("/agent", approvalsRouter());
     app.use("/agent", clarifyRouter());
     app.use("/agent", factoryRouter());

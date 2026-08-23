@@ -33,7 +33,9 @@ up by the same rule: nothing cheap remains — what is left needs the WS or a de
 D-006's guard caught a fifth instance that had broken the terminal step of the
 moat loop on the desktop plane.
 
-**Repay because it blocks everything else:** D-001. Every remaining Education
+**D-001 partially defused 2026-08-23.** The VALUE it withheld — gradebook, per-question analytics, CSV export — is delivered by `lib/gradebook.ts`, which aggregates the landed records rather than waiting on tables. The debt itself stands (no student entity, no roster, no re-grade history, no rubric binding), but it no longer blocks a teacher from seeing their class.
+
+**Repay because it blocks the REST:** D-001. Every remaining Education
 feature — gradebook, export, analytics, roster binding, re-grade history —
 is waiting behind it. It is also the one that needs a founder decision (V1 vs
 V2 in `docs/EDUCATION-COMPLETION-PLAN.md` §5) rather than engineering time.
