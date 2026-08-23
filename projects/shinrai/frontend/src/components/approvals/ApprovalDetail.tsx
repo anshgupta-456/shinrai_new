@@ -22,6 +22,7 @@ import {
     choicesOf,
     isCorrectOption,
     parseExamQuestions,
+    type ExamQuestion,
 } from "@/lib/examQuestions";
 
 type Locale = string;
@@ -85,6 +86,10 @@ const COPY = {
     correctionsHint: {
         en: "Editing does not change this draft. Sending asks the grading agent to re-issue it with your numbers, and you approve that one.",
         ja: "編集してもこの下書きは変わりません。送信すると採点エージェントが修正後の内容で再作成し、それを承認します。",
+    },
+    examCorrectionsHint: {
+        en: "Editing does not change this draft. Sending asks the exam agent to re-issue the same paper with your answer key, and you approve that one.",
+        ja: "編集してもこの下書きは変わりません。送信すると試験エージェントが同じ問題用紙を修正後の解答で再作成し、それを承認します。",
     },
     resolveClarify: { en: "Your decision", ja: "先生の判断" },
     duplicateGrade: {
@@ -409,13 +414,36 @@ function ExamPaper({
     body,
     advisory,
     locale,
+    onCorrections,
 }: {
     body: Record<string, string>;
     advisory: AdvisoryMeta;
     locale: Locale;
+    onCorrections?: (prompt: string) => void;
 }) {
     const questions = parseExamQuestions(body.questions_json);
     const issues = advisory.paper?.issues ?? [];
+
+    // The same HITL loop grading got in E1.4, for the other Education write.
+    // examPaper.ts can now tell a teacher their answer key matches none of its
+    // choices — but until this, all they could do about it was reject the whole
+    // paper and ask again. Correcting the key is the fix for the most common
+    // finding, so that is what is editable. Local state only: this draft stays
+    // exactly as signed, and the corrected paper comes back as its own draft.
+    const [keys, setKeys] = useState<Record<number, string>>({});
+    const keyFor = (q: ExamQuestion, i: number): string => keys[i] ?? answerOf(q) ?? "";
+    const changed = questions.filter((q, i) => (keys[i] ?? "").trim() !== "" && keys[i] !== answerOf(q));
+
+    const buildExamCorrectionPrompt = (): string =>
+        [
+            `The teacher reviewed your exam draft ${body.exam_id ?? ""} and corrected the answer key.`,
+            "Re-issue exam_publish with the SAME questions and title — change nothing except these answers:",
+            ...changed.map((q, idx) => {
+                const i = questions.indexOf(q);
+                return `- Q${i + 1} (${(q.stem ?? q.question ?? "").slice(0, 60)}): answer is now ${keyFor(q, i)}`;
+            }),
+            "Every other question, choice, and point value must stay byte-identical.",
+        ].join("\n");
     // index → the problems found at that position on the paper.
     const byIndex = new Map<number, string[]>();
     for (const it of issues) {
@@ -490,10 +518,49 @@ function ExamPaper({
                                     {q.points} {t("points", locale)}
                                 </p>
                             )}
+                            {onCorrections && (
+                                <label className="approval-exam-key">
+                                    <span className="approval-exam-key-label">
+                                        {t("correctAnswer", locale)}
+                                    </span>
+                                    <input
+                                        type="text"
+                                        className="approval-exam-key-input"
+                                        aria-label={`Q${i + 1} ${t("correctAnswer", locale)}`}
+                                        value={keyFor(q, i)}
+                                        onChange={(e) =>
+                                            setKeys((prev) => ({ ...prev, [i]: e.target.value }))
+                                        }
+                                    />
+                                </label>
+                            )}
                         </li>
                     );
                 })}
             </ol>
+            {onCorrections && changed.length > 0 && (
+                <div className="approval-corrections">
+                    <p className="approval-corrections-head">
+                        <strong>{t("correctionsTitle", locale)}</strong>{" "}
+                        <span className="tabular">
+                            {changed.length} {t("changedCount", locale)}
+                        </span>
+                    </p>
+                    <p className="approval-corrections-hint">{t("examCorrectionsHint", locale)}</p>
+                    <div className="approval-corrections-actions">
+                        <button
+                            type="button"
+                            className="shinrai-btn shinrai-btn-primary"
+                            onClick={() => onCorrections(buildExamCorrectionPrompt())}
+                        >
+                            {t("sendCorrections", locale)}
+                        </button>
+                        <button type="button" className="shinrai-btn" onClick={() => setKeys({})}>
+                            {t("resetCorrections", locale)}
+                        </button>
+                    </div>
+                </div>
+            )}
             {body.notes && <p className="approval-detail-text">{body.notes}</p>}
         </div>
     );
@@ -565,7 +632,14 @@ export function ApprovalDetail({
         );
     }
     if (actionKind === "exam_publish") {
-        return <ExamPaper body={body} advisory={advisory} locale={locale} />;
+        return (
+            <ExamPaper
+                body={body}
+                advisory={advisory}
+                locale={locale}
+                onCorrections={onCorrections}
+            />
+        );
     }
     return <GenericBody body={body} locale={locale} />;
 }

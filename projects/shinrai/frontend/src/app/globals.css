@@ -4340,6 +4340,22 @@ button {
   .approval-exam-correct-tag { color: var(--accent); font-weight: 600; }
   .approval-exam-answer { font-size: 0.8125rem; }
   .approval-exam-points { font-size: 0.75rem; color: var(--color-muted); }
+  .approval-exam-key { display: flex; align-items: center; gap: 0.375rem; }
+  .approval-exam-key-label { font-size: 0.6875rem; color: var(--color-muted); }
+  .approval-exam-key-input {
+    border: 1px solid var(--line);
+    border-radius: 0.25rem;
+    background: var(--bg);
+    color: var(--fg);
+    padding: 0.0625rem 0.375rem;
+    font-size: 0.8125rem;
+    min-width: 6rem;
+  }
+  .approval-exam-key-input:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 1px;
+  }
+
   .approval-exam-issue { font-size: 0.75rem; font-weight: 500; color: var(--color-gold); }
 
   .approvals-audit-item {

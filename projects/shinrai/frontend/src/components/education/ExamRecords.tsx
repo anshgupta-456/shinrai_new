@@ -6,6 +6,7 @@
  * Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
  */
 import { ApprovalCard } from "@/components/approvals/ApprovalCard";
+import { dockAsk } from "@/components/dock/AssistantDock";
 import { displayName } from "@/components/files/FileViewer";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { NavIconExams } from "@/components/ui/NavIcons";
@@ -420,6 +421,10 @@ export function ExamRecords({ selected }: { selected: FileRow | null }) {
                                         meta: d.meta,
                                     }}
                                     onResolved={() => void refresh()}
+                                    // Corrections go to the exams page agent,
+                                    // which re-issues the paper as a fresh
+                                    // governed draft (mint -> ApprovalCard).
+                                    onCorrections={(prompt) => dockAsk("exams", prompt)}
                                 />
                             </div>
                         ))}
