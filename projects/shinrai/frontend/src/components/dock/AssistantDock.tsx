@@ -73,6 +73,8 @@ export function AssistantDock({ page, context, documentId, suggestions }: Assist
     const [menuOpen, setMenuOpen] = useState(false);
     const [history, setHistory] = useState<ChatRow[]>([]);
     const [turns, setTurns] = useState<TraceTurn[]>([]);
+    /** Which citation the reader has opened, if any — same shape the Assistant page uses. */
+    const [activeSource, setActiveSource] = useState<{ turnId: string; ref: number } | null>(null);
     const [input, setInput] = useState("");
     const [busy, setBusy] = useState(false);
     const abortRef = useRef<AbortController | null>(null);
@@ -163,6 +165,9 @@ export function AssistantDock({ page, context, documentId, suggestions }: Assist
         detachStream();
         setChatId(id);
         chatReady.current = true;
+        // An open citation belongs to a turn in the OTHER conversation; carrying
+        // it across would point the overlay at a turn that is no longer rendered.
+        setActiveSource(null);
         await hydrateTurns(id);
     };
 
@@ -171,6 +176,7 @@ export function AssistantDock({ page, context, documentId, suggestions }: Assist
         detachStream();
         setChatId(newDockId(page));
         setTurns([]);
+        setActiveSource(null);
         chatReady.current = false;
     };
 
@@ -371,8 +377,17 @@ export function AssistantDock({ page, context, documentId, suggestions }: Assist
                 ) : (
                     <AgentThread
                         turns={turns}
-                        activeSource={null}
-                        onCitationClick={() => undefined}
+                        activeSource={activeSource}
+                        // TRUST, in the dock. This was `() => undefined`, so every
+                        // [n] in a dock answer was a dead click and the bbox overlay
+                        // never opened — on Grading and Exams, where the dock IS the
+                        // workspace, the citation ladder simply did not exist. The
+                        // Assistant page has always done this; the dock just never did.
+                        onCitationClick={(turnId, ref) =>
+                            setActiveSource((prev) =>
+                                prev?.turnId === turnId && prev?.ref === ref ? null : { turnId, ref },
+                            )
+                        }
                         onDraftResolved={onDraftResolved}
                         onRetry={() => void ask(lastAsk.current)}
                     />
