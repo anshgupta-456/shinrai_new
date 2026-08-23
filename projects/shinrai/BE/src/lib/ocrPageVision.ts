@@ -11,7 +11,7 @@
  */
 import { execFile } from "node:child_process";
 import { openNs } from "./nsDb.ts";
-import { isLocalFirst, localFileBytes } from "./localFirst/index.ts";
+import { isLocalFirst, localFileBytes, openMirrorStore } from "./localFirst/index.ts";
 import { readBlob } from "./blobStore.ts";
 import type { Product } from "./product.ts";
 
@@ -212,9 +212,13 @@ export function enrichHitsFromFiles(
     product: Product,
     hits: OcrPageHit[],
 ): OcrPageHit[] {
-    let h: ReturnType<typeof openNs> | null = null;
+    // Local-first aware: under SHINRAI_LOCAL_FIRST the file row lives in the
+    // workspace catalog, not Core. openNs would find nothing there, leaving
+    // every hit un-enriched — and an un-enriched hit fails isOcrVisionSource,
+    // so page vision silently produced no images at all on the desktop plane.
+    let h: ReturnType<typeof openMirrorStore> | null = null;
     try {
-        h = openNs(tenant, product);
+        h = openMirrorStore(tenant, product);
     } catch {
         return hits;
     }
@@ -243,7 +247,11 @@ function loadDocumentBlob(
     hitPages: number,
 ): LoadedBlob | null {
     try {
-        const handle = openNs(tenant, product);
+        // Same local-first rule as enrichHitsFromFiles: the ROW must come from
+        // the branched store. This function already branches on isLocalFirst()
+        // for the BYTES below, but openNs returned null for the row first, so
+        // that branch was unreachable on the desktop plane.
+        const handle = openMirrorStore(tenant, product);
         const row = handle.getFile(documentId);
         if (!row) return null;
         const filename = row.name || `${documentId}.bin`;

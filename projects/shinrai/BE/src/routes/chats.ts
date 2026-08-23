@@ -424,6 +424,30 @@ export function chatsRouter(): Router {
             }
         }
 
+        // E2.4 — a PHOTOGRAPHED answer sheet OCR could not read produces no
+        // chunks, so no retrieval hits, so the block above loads nothing and
+        // the agent is blind to a page the genius can actually see. That is the
+        // JA-school case the whole feature exists for. When the teacher has
+        // PINNED a document and no image for it arrived, load its pages
+        // directly — the pin is an explicit human instruction to look at THIS
+        // document, which does not depend on retrieval having found it.
+        // TRUST is unchanged: the model reads the pixels, ingest still owns
+        // every citation rectangle.
+        if (
+            pinnedDocumentId &&
+            !pageImages.some((img) => img.document_id === pinnedDocumentId)
+        ) {
+            try {
+                const pinned = await loadOcrPageImages(tenantOf(res), product, [
+                    { document_id: pinnedDocumentId, page_start: 1 },
+                ]);
+                if (pinned.length) pageImages = [...pageImages, ...pinned];
+            } catch (err) {
+                // eslint-disable-next-line no-console
+                console.warn("[chats] pinned-document page vision skipped:", err);
+            }
+        }
+
         // P8·8 episodic + P9 team (handovers + workspace facts M2 foundation).
         // All UNTRUSTED. The god-mode assistant benefits most from the cross-page workspace view.
         let episodic: ReturnType<typeof episodicBlock> = null;
