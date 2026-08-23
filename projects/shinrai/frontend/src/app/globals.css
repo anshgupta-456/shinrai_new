@@ -4195,6 +4195,49 @@ button {
     color: var(--color-gold);
   }
 
+  /* Teacher corrections (E1.4) */
+  .approval-gradesheet-input {
+    width: 3.25rem;
+    border: 1px solid var(--line);
+    border-radius: 0.25rem;
+    background: var(--bg);
+    color: var(--fg);
+    padding: 0.0625rem 0.25rem;
+    text-align: right;
+    font-size: 0.875rem;
+    font-weight: 600;
+  }
+  .approval-gradesheet-input:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 1px;
+  }
+  .approval-gradesheet-note { display: flex; flex-direction: column; gap: 0.125rem; }
+  .approval-gradesheet-note-label { font-size: 0.6875rem; color: var(--color-muted); }
+  .approval-gradesheet-note-input {
+    border: 1px solid var(--line);
+    border-radius: 0.25rem;
+    background: var(--bg);
+    color: var(--fg);
+    padding: 0.1875rem 0.375rem;
+    font-size: 0.8125rem;
+  }
+  .approval-corrections {
+    display: flex;
+    flex-direction: column;
+    gap: 0.375rem;
+    border: 1px solid color-mix(in srgb, var(--accent) 40%, var(--line));
+    border-radius: 0.5rem;
+    background: color-mix(in srgb, var(--accent) 6%, transparent);
+    padding: 0.625rem 0.75rem;
+  }
+  .approval-corrections-head { font-size: 0.8125rem; }
+  .approval-corrections-hint {
+    font-size: 0.75rem;
+    line-height: 1.45;
+    color: var(--color-muted);
+  }
+  .approval-corrections-actions { display: flex; gap: 0.5rem; flex-wrap: wrap; }
+
   /* Exam paper */
   .approval-exam-list {
     display: flex;

@@ -6,6 +6,7 @@
  * Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
  */
 import { ApprovalCard } from "@/components/approvals/ApprovalCard";
+import { dockAsk } from "@/components/dock/AssistantDock";
 import { displayName } from "@/components/files/FileViewer";
 import { Markdown } from "@/components/trace/Markdown";
 import { EmptyState } from "@/components/ui/EmptyState";
@@ -405,6 +406,11 @@ export function GradingCockpit({ selected }: { selected: FileRow | null }) {
                                             meta: d.meta,
                                         }}
                                         onResolved={() => void refresh()}
+                                        // Hand the teacher's corrections to the grading
+                                        // page agent: it re-issues the sheet with these
+                                        // numbers as a fresh governed draft (mint →
+                                        // ApprovalCard), never a direct write.
+                                        onCorrections={(prompt) => dockAsk("grading", prompt)}
                                     />
                                 </div>
                             );

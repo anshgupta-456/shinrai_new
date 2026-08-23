@@ -27,6 +27,9 @@ export interface ApprovalDraftView {
 interface ApprovalCardProps {
     draft: ApprovalDraftView;
     onResolved: (draftId: string) => void;
+    /** Where the surface has a page agent that can act on teacher corrections
+     *  (the Grading cockpit). Omitted elsewhere so no dead button is shown. */
+    onCorrections?: (prompt: string) => void;
 }
 
 const ACTION_KIND_LABELS: Record<ApprovalActionKind, { en: string; ja: string }> = {
@@ -189,7 +192,7 @@ function ActionKindIcon({ kind }: { kind: ApprovalActionKind }) {
     return <>{icons[kind]}</>;
 }
 
-export function ApprovalCard({ draft, onResolved }: ApprovalCardProps) {
+export function ApprovalCard({ draft, onResolved, onCorrections }: ApprovalCardProps) {
     const { session, product, messages, locale } = useApp();
     const [busy, setBusy] = useState<"approve" | "reject" | null>(null);
     const [stamped, setStamped] = useState(false);
@@ -268,6 +271,7 @@ export function ApprovalCard({ draft, onResolved }: ApprovalCardProps) {
                 bodyUnavailable={draft.body_unavailable}
                 meta={draft.meta}
                 locale={locale}
+                onCorrections={onCorrections}
             />
             {error && (
                 <div className="approval-error" role="alert">

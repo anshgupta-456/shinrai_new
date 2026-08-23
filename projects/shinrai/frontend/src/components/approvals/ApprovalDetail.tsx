@@ -14,6 +14,7 @@
  * self-consistency) inform the human; they never gate, never auto-resolve, and
  * never substitute for the seal.
  */
+import { useMemo, useState } from "react";
 import { Markdown } from "@/components/trace/Markdown";
 import {
     answerOf,
@@ -61,6 +62,16 @@ const COPY = {
         en: "A second pass scored this differently — review manually.",
         ja: "再採点で結果が一致しませんでした。手動で確認してください。",
     },
+    correctionsTitle: { en: "Your corrections", ja: "修正内容" },
+    correctedTotal: { en: "Corrected total", ja: "修正後の合計" },
+    changedCount: { en: "changed", ja: "件修正" },
+    sendCorrections: { en: "Send corrections", ja: "修正を送る" },
+    resetCorrections: { en: "Reset", ja: "リセット" },
+    correctionsHint: {
+        en: "Editing does not change this draft. Sending asks the grading agent to re-issue it with your numbers, and you approve that one.",
+        ja: "編集してもこの下書きは変わりません。送信すると採点エージェントが修正後の内容で再作成し、それを承認します。",
+    },
+    resolveClarify: { en: "Your decision", ja: "先生の判断" },
     evidenceOk: { en: "Every item is evidenced", ja: "全設問に根拠あり" },
     evidenceReview: {
         en: "Some items are not evidenced by the submission — review before sealing",
@@ -189,15 +200,59 @@ function Gradesheet({
     body,
     advisory,
     locale,
+    onCorrections,
 }: {
     body: Record<string, string>;
     advisory: AdvisoryMeta;
     locale: Locale;
+    onCorrections?: (prompt: string) => void;
 }) {
-    const items = parseGradeItems(body.per_question_json);
+    const items = useMemo(() => parseGradeItems(body.per_question_json), [body.per_question_json]);
     const ev = advisory.evidence;
     // question_id → why it failed verification.
     const flagged = new Map((ev?.flagged ?? []).map((f) => [f.question_id, f.evidence]));
+
+    // THE HITL PIVOT (hitl-architecture.md): the teacher corrects the extraction
+    // rather than accepting or rejecting it whole. Edits live in local state and
+    // change NOTHING on the server — this draft stays exactly as signed. Sending
+    // asks the grading agent to re-issue the sheet with these numbers, which
+    // arrives as its own card to approve. The moat is untouched: no token is
+    // re-signed, and nothing lands that a human did not seal.
+    const [edits, setEdits] = useState<Record<string, string>>({});
+    const [notes, setNotes] = useState<Record<string, string>>({});
+
+    const editedAwarded = (item: GradeItem, qid: string): number => {
+        const raw = edits[qid];
+        if (raw === undefined || raw.trim() === "") return Number(item.awarded) || 0;
+        const n = Number(raw);
+        return Number.isFinite(n) ? n : Number(item.awarded) || 0;
+    };
+    const changed = items.filter((item, i) => {
+        const qid = item.question_id ?? `q${i + 1}`;
+        const e = edits[qid];
+        return (e !== undefined && e.trim() !== "" && Number(e) !== Number(item.awarded))
+            || (notes[qid] !== undefined && notes[qid].trim() !== "");
+    }).length;
+    const correctedTotal = items.reduce(
+        (sum, item, i) => sum + editedAwarded(item, item.question_id ?? `q${i + 1}`),
+        0,
+    );
+
+    /** An UNAMBIGUOUS instruction: exact ids, exact numbers, nothing to infer. */
+    const buildCorrectionPrompt = (): string => {
+        const lines = items.map((item, i) => {
+            const qid = item.question_id ?? `q${i + 1}`;
+            const note = notes[qid]?.trim();
+            return `- ${qid}: awarded ${editedAwarded(item, qid)} of ${String(item.max)}` +
+                (note ? ` — teacher note: ${note}` : "");
+        });
+        return [
+            `The teacher reviewed your grade draft for submission ${body.submission_id ?? ""} and corrected it.`,
+            "Re-issue grading_commit with EXACTLY these per-question awards — do not re-grade, do not change any number, and keep each item's existing evidence_quote:",
+            ...lines,
+            `Total score must be ${correctedTotal}.`,
+        ].join("\n");
+    };
 
     return (
         <div className="approval-detail">
@@ -246,7 +301,23 @@ function Gradesheet({
                                     <div className="approval-gradesheet-head">
                                         <span className="approval-gradesheet-qid tabular">{qid}</span>
                                         <span className="approval-gradesheet-score tabular">
-                                            {String(item.awarded ?? "–")} / {String(item.max ?? "–")}
+                                            {onCorrections ? (
+                                                <input
+                                                    type="number"
+                                                    className="approval-gradesheet-input tabular"
+                                                    aria-label={`${qid} ${t("awarded", locale)}`}
+                                                    min={0}
+                                                    max={Number(item.max) || undefined}
+                                                    value={edits[qid] ?? String(item.awarded ?? "")}
+                                                    onChange={(e) =>
+                                                        setEdits((prev) => ({ ...prev, [qid]: e.target.value }))
+                                                    }
+                                                />
+                                            ) : (
+                                                String(item.awarded ?? "–")
+                                            )}
+                                            {" / "}
+                                            {String(item.max ?? "–")}
                                         </span>
                                     </div>
                                     {item.prompt && (
@@ -268,6 +339,23 @@ function Gradesheet({
                                             ⚑ {item.clarify_code}
                                         </p>
                                     )}
+                                    {/* hitl-architecture §3: a clarify code is a WORK ITEM —
+                                        a question with an input — never a silent zero. */}
+                                    {onCorrections && (item.clarify_code || state) && (
+                                        <label className="approval-gradesheet-note">
+                                            <span className="approval-gradesheet-note-label">
+                                                {t("resolveClarify", locale)}
+                                            </span>
+                                            <input
+                                                type="text"
+                                                className="approval-gradesheet-note-input"
+                                                value={notes[qid] ?? ""}
+                                                onChange={(e) =>
+                                                    setNotes((prev) => ({ ...prev, [qid]: e.target.value }))
+                                                }
+                                            />
+                                        </label>
+                                    )}
                                     {state && (
                                         <p className="approval-gradesheet-flag">
                                             ⚠ {evidenceLabel(state, locale)}
@@ -277,6 +365,40 @@ function Gradesheet({
                             );
                         })}
                     </ul>
+                    {onCorrections && changed > 0 && (
+                        <div className="approval-corrections">
+                            <p className="approval-corrections-head">
+                                <strong>{t("correctionsTitle", locale)}</strong>{" "}
+                                <span className="tabular">
+                                    {changed} {t("changedCount", locale)}
+                                </span>
+                                {" · "}
+                                <span className="tabular">
+                                    {t("correctedTotal", locale)}: {correctedTotal}
+                                </span>
+                            </p>
+                            <p className="approval-corrections-hint">{t("correctionsHint", locale)}</p>
+                            <div className="approval-corrections-actions">
+                                <button
+                                    type="button"
+                                    className="shinrai-btn shinrai-btn-primary"
+                                    onClick={() => onCorrections(buildCorrectionPrompt())}
+                                >
+                                    {t("sendCorrections", locale)}
+                                </button>
+                                <button
+                                    type="button"
+                                    className="shinrai-btn"
+                                    onClick={() => {
+                                        setEdits({});
+                                        setNotes({});
+                                    }}
+                                >
+                                    {t("resetCorrections", locale)}
+                                </button>
+                            </div>
+                        </div>
+                    )}
                 </>
             )}
 
@@ -407,12 +529,16 @@ export function ApprovalDetail({
     bodyUnavailable,
     meta,
     locale,
+    onCorrections,
 }: {
     actionKind: string;
     body?: Record<string, string>;
     bodyUnavailable?: boolean;
     meta?: string;
     locale: Locale;
+    /** Present only where a page agent can receive corrections. Absent → the
+     *  sheet renders read-only rather than offering a button that goes nowhere. */
+    onCorrections?: (prompt: string) => void;
 }) {
     const advisory = parseAdvisoryMeta(meta);
 
@@ -424,7 +550,14 @@ export function ApprovalDetail({
         ) : null;
     }
     if (actionKind === "grading_commit") {
-        return <Gradesheet body={body} advisory={advisory} locale={locale} />;
+        return (
+            <Gradesheet
+                body={body}
+                advisory={advisory}
+                locale={locale}
+                onCorrections={onCorrections}
+            />
+        );
     }
     if (actionKind === "exam_publish") {
         return <ExamPaper body={body} locale={locale} />;
