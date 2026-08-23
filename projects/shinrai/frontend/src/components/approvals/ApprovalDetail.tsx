@@ -86,6 +86,10 @@ const COPY = {
         ja: "編集してもこの下書きは変わりません。送信すると採点エージェントが修正後の内容で再作成し、それを承認します。",
     },
     resolveClarify: { en: "Your decision", ja: "先生の判断" },
+    duplicateGrade: {
+        en: "Another pending grade already exists for this same submission — sealing both records two grades for one student.",
+        ja: "同じ提出物に対する採点がすでに保留中です。両方を承認すると1名に2つの成績が記録されます。",
+    },
     evidenceOk: { en: "Every item is evidenced", ja: "全設問に根拠あり" },
     evidenceReview: {
         en: "Some items are not evidenced by the submission — review before sealing",
@@ -112,6 +116,7 @@ interface AdvisoryMeta {
         flagged?: { question_id: string; evidence: string }[];
         score_matches_items?: boolean | null;
         bounds_ok?: boolean;
+        duplicate_of?: string[];
     };
     /** E2.3 deterministic exam validation. */
     paper?: {
@@ -277,6 +282,9 @@ function Gradesheet({
 
     return (
         <div className="approval-detail">
+            {Array.isArray(ev?.duplicate_of) && ev.duplicate_of.length > 0 && (
+                <Banner tone="warn">⚠ {t("duplicateGrade", locale)}</Banner>
+            )}
             {ev?.state === "unreadable" && <Banner tone="warn">⚠ {t("unreadable", locale)}</Banner>}
             {ev?.score_matches_items === false && (
                 <Banner tone="warn">⚠ {t("scoreMismatch", locale)}</Banner>

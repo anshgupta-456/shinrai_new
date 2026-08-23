@@ -18,6 +18,7 @@
  */
 import { getDb } from "../db/shinraiDb.ts";
 import { mergeApprovalMeta } from "./approvalMeta.ts";
+import { moatSecret, verifyApprovalToken } from "./moat.ts";
 import { documentText } from "./gbrainClient.ts";
 import { parseGradesheet, verifyGradesheet, type GradesheetVerdict } from "./gradesheet.ts";
 import { isLocalFirst } from "./localFirst/config.ts";
@@ -39,10 +40,44 @@ export interface GradeEvidenceMeta {
     bounds_ok?: boolean;
     score_matches_items?: boolean | null;
     clarify_codes?: string[];
+    /**
+     * Another PENDING grade draft already exists for this same submission.
+     *
+     * Approval drafts are BE-persisted, so a long session compressing an
+     * approval frame out of the model's context loses nothing real — the draft
+     * still exists and still lands. What it CAN cause is the model forgetting
+     * it already graded a sheet and minting a second time, which in a 30-sheet
+     * batch means one student silently gets two grades and the teacher seals
+     * whichever they happen to read. Detecting it here is deterministic and
+     * needs no model.
+     */
+    duplicate_of?: string[];
 }
 
 function handleFor(tenant: string, product: Product) {
     return isLocalFirst() ? openLocalChatStore(tenant, product) : getDb().open(tenant, product);
+}
+
+/**
+ * submission_id of a pending grading draft, from its VERIFIED body.
+ *
+ * Not from the title. The title happens to contain it today, but deriving a
+ * fact by scraping a display string is exactly what made the consistency check
+ * silently no-op when title_of changed (E1.6). Verifying is a read here — it
+ * never authorizes anything, and landing re-verifies independently.
+ */
+function submissionIdOf(token: string, secret: string): string | null {
+    const verdict = verifyApprovalToken(token, secret);
+    if (!verdict.ok || verdict.payload === undefined) return null;
+    const raw = verdict.payload["body"];
+    if (typeof raw !== "string") return null;
+    try {
+        const parsed = JSON.parse(raw) as Record<string, unknown>;
+        const id = parsed.submission_id;
+        return typeof id === "string" && id.trim() !== "" ? id.trim() : null;
+    } catch {
+        return null;
+    }
 }
 
 function metaFrom(submissionId: string, verdict: GradesheetVerdict): GradeEvidenceMeta {
@@ -100,7 +135,23 @@ export function checkGradeEvidence(opts: {
             );
         }
         try {
-            mergeApprovalMeta(handleFor(tenant, product), draftId, { evidence: meta });
+            const store = handleFor(tenant, product);
+            // Other PENDING drafts grading the SAME submission — read from the
+            // store, never from the model's recollection of what it minted.
+            const secret = moatSecret();
+            if (secret !== null) {
+                const dupes = store
+                    .listDrafts("pending")
+                    .filter(
+                        (d) =>
+                            d.draft_id !== draftId &&
+                            d.action_kind === "grading_commit" &&
+                            submissionIdOf(d.token, secret) === submissionId,
+                    )
+                    .map((d) => d.draft_id);
+                if (dupes.length > 0) meta.duplicate_of = dupes;
+            }
+            mergeApprovalMeta(store, draftId, { evidence: meta });
         } catch (err) {
             // eslint-disable-next-line no-console
             console.warn("[grade-evidence] meta write failed:", err);

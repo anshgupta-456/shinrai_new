@@ -28,7 +28,8 @@ export type AttentionReason =
     | "consistency"
     | "bounds"
     | "score_mismatch"
-    | "clarify";
+    | "clarify"
+    | "duplicate";
 
 interface AdvisoryShape {
     consistency?: string;
@@ -38,6 +39,7 @@ interface AdvisoryShape {
         bounds_ok?: boolean;
         score_matches_items?: boolean | null;
         clarify_codes?: string[];
+        duplicate_of?: string[];
     };
 }
 
@@ -64,6 +66,10 @@ export function attentionOf(meta: string | undefined): AttentionVerdict {
     const ev = a.evidence;
     const reasons: AttentionReason[] = [];
 
+    // A second grade for the same student outranks everything else: sealing
+    // both writes two records for one submission, and neither card says so
+    // on its own.
+    if (Array.isArray(ev?.duplicate_of) && ev.duplicate_of.length > 0) reasons.push("duplicate");
     if (ev?.state === "unreadable") reasons.push("unreadable");
     if (Array.isArray(ev?.flagged) && ev.flagged.length > 0) reasons.push("evidence");
     if (a.consistency === "disagree") reasons.push("consistency");
@@ -72,12 +78,13 @@ export function attentionOf(meta: string | undefined): AttentionVerdict {
     if (Array.isArray(ev?.clarify_codes) && ev.clarify_codes.length > 0) reasons.push("clarify");
 
     const worst: Record<AttentionReason, number> = {
-        unreadable: 0,
-        evidence: 1,
-        consistency: 2,
-        bounds: 3,
-        score_mismatch: 4,
-        clarify: 5,
+        duplicate: 0,
+        unreadable: 1,
+        evidence: 2,
+        consistency: 3,
+        bounds: 4,
+        score_mismatch: 5,
+        clarify: 6,
     };
     const rank = reasons.length === 0 ? 99 : Math.min(...reasons.map((r) => worst[r]));
     return { rank, reasons, clean: reasons.length === 0 };
