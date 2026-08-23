@@ -2,7 +2,7 @@
 title: SHINRAI RAG System — As-Built Reference
 description: Full narrative of what Corporate/Education document RAG actually does today — ingest, GBrain, grounding, TRUST citations, memory lane, evals, and gaps.
 date: 2026-08-13
-last_updated: 2026-08-13
+last_updated: 2026-08-23
 status: as-built
 ---
 
@@ -25,6 +25,22 @@ status: as-built
 | [DOCUMENT-RAG-EVOLUTION-PLAN.md](DOCUMENT-RAG-EVOLUTION-PLAN.md) | Document-first stages (sections, identity header, etc.) |
 | [evaluation/corporate-rag-results-2026-07-25.md](evaluation/corporate-rag-results-2026-07-25.md) | Latest measured Corporate RAG numbers |
 | `projects/shinrai/factory/docs/factory_rag_architecture_notes.md` | Factory past-job RAG (≠ Files GBrain) |
+| [RAG-WORKFLOW-TREE.md](RAG-WORKFLOW-TREE.md) | The same system as a stage-by-stage tree diagram |
+
+### What changed since 2026-08-13
+
+This file was written against the pre-Spark stack. Everything below is now folded in.
+
+| Date | Change | Where |
+|------|--------|-------|
+| 08-20 | **Spark backend seam wired for retrieval** — `SHINRAI_EMBED_BACKEND` / `SHINRAI_RERANK_BACKEND` = `spark`, workload-class admission, bounded retries | §6.4 |
+| 08-20 | **Core `/health` now reports the Spark plane + every product sidecar** | §8.6, §13 |
+| 08-20 | Ingest + GBrain **quality slices** (document quality card, per-chunk `ocr_confidence`) | §5.4, §6.2 |
+| 08-21 | **Handwritten eval corpus + holdout**, near-copy gold-span credit | §16.6 |
+| 08-22 | **Embed windowing + pooling** replaces tail truncation on long chunks | §6.2 |
+| 08-22 | **Per-page OCR engine choice** (`SHINRAI_OCR_LANGUAGE=auto`) — the JA model was transliterating Latin text at high confidence | §5.4 |
+| 08-22 | Vision enrichment gated on **text volume**, not chunk count; office chunks never overwritten | §5.5 |
+| 08-22 | Files shows the **real ingest stage**; office `/preview`; table rows no longer replayed in extracted text | §5.2, §5.4 |
 
 ---
 
@@ -36,6 +52,7 @@ status: as-built
 4. [End-to-end flow](#4-end-to-end-flow)
 5. [Write path — ingest](#5-write-path--ingest)
 6. [Index path — GBrain storage](#6-index-path--gbrain-storage)
+   - [6.4 Backend seam — llama.cpp or Spark](#64-backend-seam)
 7. [Read path — hybrid retrieval](#7-read-path--hybrid-retrieval)
 8. [Grounding — Core BE → genius](#8-grounding--core-be--genius)
 9. [TRUST citations — FE](#9-trust-citations--fe)
@@ -75,6 +92,8 @@ This is **not** “stuff random chunks into the prompt.” It is a measured hybr
 ### 2.1 On-prem only (invariant #4)
 
 Tenant document bytes never leave the appliance for cloud OCR/embed/LLM. All peers (`ingest`, `Unlimited-OCR`, `Qwen9B`, `bge-m3`, `reranker`, GBrain) are local containers/processes. Cloud search for *web* is a separate gated tool (`web_research`) and does not index tenant Files.
+
+**The Spark plane does not change this.** Spark is our own self-hosted GPU gateway (H200), reached on loopback or an SSH tunnel — it is a different *placement* of the same models, not a third-party model API. What the cutover changes is where embed / rerank / genius run and how they are admitted and accounted; what it does not change is that no tenant byte reaches a vendor endpoint. Treat a Spark URL pointing anywhere you do not operate as a violation, not a configuration.
 
 ### 2.2 TRUST law — who owns geometry
 
@@ -141,6 +160,13 @@ Node Core-BE owns `gbrainClient.index()` and all brain writes.
                     │ index + search  │     │ bge-m3   │  │ bge-rr   │
                     │ ns SQLite       │     │ :8220    │  │ :8221    │
                     └────────┬────────┘     └──────────┘  └──────────┘
+                             │              └─── EMBED_BACKEND / RERANK_BACKEND ───┐
+                             │                                                     │
+                             │                          ┌──────────────────────────▼──┐
+                             │                          │ Spark gateway :8900          │
+                             │                          │ /v1/embed · /v1/rerank       │
+                             │                          │ workload_class=bulk          │
+                             │                          └──────────────────────────────┘
                              │
                              ▼
                     ┌─────────────────┐
@@ -237,6 +263,10 @@ Implemented in `BE/src/routes/ingest.ts`:
 8. **GBrain `index()`** with content, spans, bbox, section_path.
 9. Respond `201 { file, chunks_indexed }`.
 
+The catalog row carries the **real stage** as it happens — `queued → parsing →
+embedding → done` (or `failed` + reason). Before 2026-08-22 the Files banner
+rotated stage names on a 1.4 s timer regardless of what was actually running.
+
 ### 5.3 Async path
 
 For large PDFs / contended GPU:
@@ -254,10 +284,28 @@ For large PDFs / contended GPU:
 |-------|------|
 | Parser router | `.docx` / `.xlsx` / `.csv` / `.md` native; PDF/images/pptx/unknown → **LiteParse 2.0.7** |
 | Tables | **ODL 2.4.7** JVM (direct child, timeout, heap/concurrency caps) |
-| OCR | **PaddleOCR-jpn** via `ocr_server_url` (`:8829`, `det_limit_side_len=2880`) when density gate ~150 chars/page fails |
+| OCR | **PaddleOCR** via `ocr_server_url` (`:8829`, `det_limit_side_len=2880`) when the density gate (~150 chars/page) fails. Engine is chosen **per page** — see below |
+| Quality | Document quality card (`ocr_used`, `mean_confidence`, `low_confidence_pages`, `empty_pages`, warnings) + per-chunk `ocr_confidence` |
 | Sections | Deterministic heading tree → `section_path` (`" › "` trail) |
 | Chunker | Chunk **within** sections; never split tables; fallback legacy chunker if no structure |
 | Guards | Pixel budget, zip-bomb prefix, product allowlist, concurrency semaphores |
+
+**Per-page OCR engine choice (2026-08-22).** The sidecar used to hardcode
+`ocr_language="ja"`, so every page went through PaddleOCR-japan — a model that does
+not read Latin text, it **transliterates it into kana lookalikes at high
+confidence**: `macro avg` → `MaCrO コVB`, `0.608` → `ō.608`, `recall` → `Fecall`.
+An English screenshot indexed as noise while reporting 0.856 mean confidence.
+
+`SHINRAI_OCR_LANGUAGE=auto` OCRs with the primary engine, then **re-reads with the
+Latin engine when the page came back without Japanese script**, keeping that result
+only if it covers the page:
+
+- The hint is `cjk_ratio < LATIN_PAGE_CJK_MAX` (**0.30**). It was 0.05 until a dealer
+  price list scored 0.0506 and never got the second pass (`エD-!` for `HD-1`).
+- What actually protects a Japanese page is `LATIN_MIN_COVERAGE` (**0.6**): a Latin
+  read returning far less text than the JA pass is a failed read, not a better one.
+- **The signal is SCRIPT, not confidence.** Missing Latin model → primary engine,
+  with a negative cache so it is not retried per page. A JA-only deployment is unchanged.
 
 **Auxiliary endpoints:**
 
@@ -265,7 +313,8 @@ For large PDFs / contended GPU:
 |----------|---------|
 | `POST /ingest` | Full parse contract |
 | `POST /chunk-markdown` | Markdown → page-spanned chunks (hybrid lanes) |
-| `POST /render` | PDF page → PNG (PixelRAG) |
+| `POST /render` | PDF page → PNG (PixelRAG, FE bbox overlay) |
+| `POST /preview` | Office/text bytes → structured blocks (paragraphs + real tables) — the faithful "original" view for docx/xlsx/pptx |
 | `GET /health` | Liveness |
 
 **Sidecar response contract (additive):**
@@ -308,6 +357,20 @@ else / qwen path
 | PixelRAG | render + OCR + Qwen9B `:8009` | Fused page markdown | No |
 | Paddle (in sidecar) | `:8829` | Text **and** regions | **Yes** |
 
+**Two guards added 2026-08-22, both learned from live regressions:**
+
+- **Never enrich office/text.** `shouldVisionEnrich()` refuses `source_kind` of
+  `office` / `text` / `meeting_transcript` — running Unlimited-OCR over a `.docx`
+  blob collapsed a 96-chunk parse into a handful of pages.
+- **Compare characters, never chunk counts.** A screenshot OCRs into ~17 one-line
+  chunks while the vision lane returns the same page as 2 full markdown chunks: the
+  count says "collapse!", the text says "same page, cleaner". The guard refuses a
+  swap only on real content loss — `next_chars × 3 < prior_chars`, and only when the
+  prior parse exceeded 1,500 chars.
+- Enrichment runs **after** the row reads `done`, so progress is surfaced as an
+  `enriching_since` **timestamp**, never a status — a status re-opened after a
+  terminal state strands the row forever on a restart.
+
 **The 26B genius does not OCR uploads.** It only reads retrieval excerpts at chat time.
 
 ### 5.6 Chunk → bbox binding (after hybrid swap)
@@ -342,12 +405,35 @@ This is how TRUST survives VLM text swaps.
 2. Map to rows:
    - Chunk: `chunk_id = "{document_id}:chunk:{index}"`, `evidence_type="chunk"`
    - Table: `chunk_id = "{document_id}:table:{ti}"`, `evidence_type="table"`
-3. **Embed FIRST** (bge-m3, batch). Embed down → **503, store untouched** (no half docs).
+3. **Embed FIRST** (bge-m3, batch 32). Embed down → **503, store untouched** (no half docs).
+   **Long inputs are windowed, not truncated (2026-08-22):** an encoder is
+   non-causal, so llama.cpp must hold the whole sequence in ONE physical batch and
+   refuses anything larger (`input (N tokens) is too large to process`). A text over
+   `EMBED_WINDOW_CHARS` (6,000) is split at the last newline/space inside the window,
+   embedded window by window (max 16), and **length-weighted mean-pooled back into one
+   L2-normalized vector**. Honest limit: windows cannot attend to each other, so the
+   pooled vector approximates the one the model would produce seeing everything at
+   once — the standard long-document trade, and strictly better than losing the tail.
+   A text that fits is byte-identical to the pre-windowing behavior (one window,
+   pooling is the identity).
 4. Sudachi Mode-C **wakati** per row for FTS shadow.
-5. Optional **identity header** for retrieval vectors/FTS (default ON):  
-   `title ▸ section_path\ncontent` (capped ~200 chars header).  
-   **Stored/cited `content` stays the raw chunk body** — header is for matching only.  
-   Disable: `SHINRAI_GBRAIN_IDENTITY_HEADER=0`.
+5. Compose **`retrieval_text`** — the ONE string dense, BM25 **and** rerank all see,
+   persisted alongside the chunk so the reranker can never drift from the index:
+
+   ```
+   <identity header>   issuer ▸ title_text ▸ period ▸ section_path   (cap 200 chars)
+   <row_label>         table column names, own line (a 200-char header cannot clip them)
+   <retrieval_prefix>  optional ingest-time situating sentence (default OFF)
+   <body>              the chunk content
+   ```
+
+   Rationale: ~100 near-identical quarterly reports embed to near-identical vectors,
+   so a generic query cannot select the right **document** (measured 69.7% "no
+   relevant chunk"). **Stored / returned / cited `content` is never modified** — the
+   header is a retrieval signal only, never displayed and never cited.
+   Disable: `SHINRAI_GBRAIN_IDENTITY_HEADER=0` (A/B or rollback).
+   Document `identity` and `quality` cards live on the `documents` row and feed
+   retrieval scoring (§7.1) — never the citation.
 6. `replace_document` one transaction: verify embedding profile → FTS delete-sync → delete old rows → insert docs/chunks (float32 L2-normalized emb BLOB, bbox JSON) → FTS insert.
 
 ### 6.3 Schemas (what actually runs)
@@ -362,6 +448,93 @@ This is how TRUST survives VLM text swaps.
 | `brain_nodes` / `brain_edges` | Graph DDL — only if `SHINRAI_GBRAIN_GRAPH=1` (**off** in production doctrine) |
 
 Dense search today is **brute-force cosine** over the ns embedding matrix (exact recall at SHINRAI scale; no ANN). Practical ceiling ~10⁵ chunks per ns before you need an escape hatch.
+
+### 6.4 Backend seam — llama.cpp or Spark {#64-backend-seam}
+
+GBrain's only two network dependencies (embed, rerank) each sit behind a two-way
+backend switch. **Nothing else in the retrieval path changes** — same
+`retrieval_text`, same RRF, same honesty flags, same ns files.
+
+| Env | Values | Default | Effect |
+|-----|--------|---------|--------|
+| `SHINRAI_EMBED_BACKEND` | `openai` / `spark` | `openai` | llama.cpp `POST /v1/embeddings` vs Spark `POST /v1/embed` |
+| `SHINRAI_RERANK_BACKEND` | `openai` / `spark` | `openai` | llama.cpp `POST /v1/rerank` vs Spark `POST /v1/rerank` |
+
+An unrecognised value falls back to `openai` rather than failing — the backend name
+is a deployment knob, never a correctness gate.
+
+#### ABI differences that actually bite
+
+| Concern | llama.cpp lane | Spark lane |
+|---------|----------------|------------|
+| Embed request | `{"input": […32 texts…]}` — batched | `{"model","input","workload_class"}` — **one text per call**, looped |
+| Embed response | `{"data":[{"embedding":[…]}]}` | `{"embeddings":[[…]]}` |
+| Rerank passages key | `documents` | **`passages`** |
+| Rerank `top_n` | accepted | **forbidden** — `RerankRequest` rejects extra fields; truncated client-side |
+| Model id | name (`shinrai-rerank`) | **alias** — `embed` / `rerank`, via `SHINRAI_SPARK_EMBED_MODEL` / `SHINRAI_SPARK_RERANK_MODEL` |
+| Auth | none | `Authorization: Bearer` from `SHINRAI_EMBED_TOKEN`, falling back to `SHINRAI_SPARK_TOKEN` |
+
+#### Admission, workload class, retries
+
+Spark queues and prices every request. Retrieval must **not** share the interactive
+chat queue: a full interactive queue (a hermes storm) would otherwise force
+`dense_used=false` / `rerank_used=false` while the embed and rerank engines are
+perfectly healthy.
+
+- Retrieval calls declare `workload_class`, default **`bulk`**
+  (`SHINRAI_SPARK_RETRIEVAL_WORKLOAD_CLASS` = `interactive` / `bulk` / `maintenance`).
+- Transient admission failures — `queue_full`, `lease_expired`, HTTP 408/425/429/502/503/504,
+  timeouts, transport errors — retry up to **3 times** (`SHINRAI_SPARK_RETRIEVAL_ATTEMPTS`,
+  clamped 1–5) with 0.75 s × attempt backoff.
+- **After retries the failure semantics are unchanged:** embed **raises**
+  (→ 503 at index, BM25-only at search); rerank returns **`None`** (→ RRF order stands).
+  A backend swap must never invent a new way for retrieval to fail silently.
+
+#### ⚠ The rerank-pool trap (measured 2026-08-13)
+
+Spark prices admission **quadratically**: `prefill_cost(n) = n + n²/1000` against a
+65,536-unit per-tenant bucket — deliberately, so one 200k prompt costs more than a
+hundred 2k prompts. That is right for a generative prefill. **A reranker never
+prefills its batch as one sequence** — it scores N independent query/passage pairs.
+
+Billing a 50-passage batch as a single ~11.8k-token prompt costs **151,040** against
+a 65,536 bucket (~13× its real linear cost), so **every** rerank call was rejected
+with `tenant_throttled` and GBrain degraded silently to RRF order.
+
+Measured at ~236 tokens/passage:
+
+| Rerank pool | Admission cost | Result |
+|------------:|---------------:|--------|
+| 25 | 40,710 | ok |
+| 30 | 57,206 | ok |
+| 40 | 98,553 | **throttled** |
+| 50 | 151,040 | **throttled** |
+
+Effective ceiling ≈ **7,610 prompt tokens**. The real fix is to price rerank linearly
+upstream; until then Spark deployments must lower `SHINRAI_GBRAIN_RERANK_POOL`
+(default 50 is preserved for non-Spark backends).
+
+#### Product-plane cutover
+
+`deploy/product/docker-compose.spark-cutover.yml` is **not** Spark runtime docker —
+it only retargets Core / GBrain / Factory URLs at an already-running plane:
+
+- `gbrain` + `gbrain-factory` → embed/rerank URL = gateway `:8900`, both backends
+  `spark`, aliases `embed` / `rerank`, token threaded from `SHINRAI_SPARK_TOKEN`.
+- `core-be` → `SHINRAI_SPARK_URL` `:8900`, and the **genius through an authenticated
+  OpenAI proxy on `:8910`** — not bare `/v1/generate` (see §8.6 for why).
+- Fast lane and Qwen9B collapse to **explicit empties** (Era B runs one LLM resident),
+  so nothing dials a sidecar that is normally absent.
+- Env fragment: `ops/h200-spark-product-cutover-env.sh` — `--apply` writes
+  `~/.shinrai/spark-cutover.env`, `--scrub` strips stale Era-A keys (`:8004`, `:8009`,
+  `llm-qwen9b`) that a bad merge has reintroduced before.
+
+**Rollback = omit the override file and recreate.** The ns SQLite files survive a
+backend switch **provided the embedding model and dimension are unchanged** — the
+`meta` engraving still rejects a mixed vector space, which is exactly the guard you
+want if someone points GBrain at a different embedder.
+
+---
 
 ---
 
@@ -379,7 +552,9 @@ Constants in `server.py`: `CANDIDATE_POOL=40`, `RERANK_POOL=50`, default `top_k=
 | 4. Dedup | Duplicate suppression **before** rerank (default ON) |
 | 5. Rerank | bge-reranker over fused contents → `top_k` |
 | 6. Filter | Optional `min_score` abstention; default excludes `evidence_type=="memory"` |
-| 7. Expand | Optional `expand_parents` → fuller section texts |
+| 7. Meta-score | Deterministic multipliers from the query's entities/dates vs the document `identity` and chunk `meta` (issuer ×1.10, period ×1.10, wants-number ×1.05, boilerplate ×0.90, cover-page numeric ×0.95, `ocr_confidence<0.6` ×0.90), then re-sort. Never a hard filter — `SHINRAI_GBRAIN_META_SCORE=0` disables |
+| 8. Per-doc cap | At most **3** chunks per `document_id` (`SHINRAI_GBRAIN_PER_DOC_CAP`, 0 = off) so near-identical reports cannot take every slot |
+| 9. Expand | Optional `expand_parents` → fuller section texts; **table-neighbour expansion is default ON** (±2 sibling rows, ≤8, hits marked, same `[n]`) |
 
 Response always includes honesty flags:
 
@@ -478,6 +653,58 @@ This is **deterministic reference support**, not semantic faithfulness (the mode
 
 Retrieved text **cannot** mint approvals. HMAC approve-then-send tools remain mint-only with tenant from session contextvar. RAG is a **read/data** class — it does not widen `ApprovalActionKind`.
 
+### 8.6 The Core-BE Spark seam — identity, health, and what does NOT cross it
+
+`BE/src/lib/sparkClient.ts` is the **only** BE→Spark HTTP seam. It talks to the public
+gateway (`GET /health`, `/health/live`, `/health/ready`; `POST /v1/generate`,
+`/v1/embed`, `/v1/rerank`, `/v1/ocr`) and never imports Spark internals — an
+architecture fence bans the intelligence trees from importing it directly, which is
+why the seam exists at all.
+
+**Identity** (`sparkIdentity.ts`) — Core JWTs are **not** Spark tokens:
+
+| Env | Role |
+|-----|------|
+| `SHINRAI_SPARK_TOKEN_MAP` | JSON `coreTenantId → token` (or `{token, spark_tenant}`) — multi-tenant |
+| `SHINRAI_SPARK_TOKEN` | Single service token — legacy / single-tenant fallback |
+| `SHINRAI_SPARK_REQUIRE_MAP=1` | **Fail-closed** when the tenant is missing from the map |
+
+`session_id` on Spark bodies is `core:{tenant}:{product}:{user}` — **correlation only,
+never authorization**. `GET /agent/spark/binding` proves the session→token binding for
+the verified principal **without ever returning the token**.
+
+**Inference seam** (`inferenceSeam.ts`). Email triage/overview and meeting
+minutes/notes may route through the gateway instead of posting straight at a
+llama-server, so those calls inherit admission control, the KV budget, per-tenant
+identity, and accounting. It handles two real gateway gaps rather than papering over
+them:
+
+1. **No chat template.** `/v1/generate` takes a raw `prompt` and forwards it to
+   llama.cpp `/v1/completions`, which applies no template — sending chat-shaped
+   messages through unchanged would hand Gemma an un-framed prompt and quietly cost
+   JA quality. The seam renders the template itself, and for an **unrecognised model
+   family it declines** rather than guessing.
+2. **No `response_format`.** Triage/overview need JSON, so the seam asks for JSON in
+   the prompt and then **verifies it parses**; unparseable output is a seam failure,
+   not a returned result — a malformed triage verdict is worse than a slower one.
+
+Every path returns a usable completion or `null`, and `null` means "use the lane you
+were using before". Nothing here may become a new way for an email to fail to triage.
+
+**What does not cross this seam:** the chat turn (still hermes → genius), document
+ingest OCR (still Unlimited-OCR / PixelRAG / Paddle), and anything that mints an
+approval — the moat is untouched by the platform migration.
+
+**Health.** `GET /health` on core-be (unauthenticated liveness) now returns a `spark`
+report — `configured` / `reachable` / `live` / `base_url` / `latency_ms` /
+`authentication` / `supported_endpoints` / `failure_reason` — alongside a `sidecars`
+map probing OCR, ASR, hermes × 3 (corporate / education / factory), ingest, SearXNG,
+and Factory render/compile. Each probe is fail-soft with a 2 s timeout and reports
+`off` (URL unset) / `ok` / `degraded` (configured but unreachable), so "we never
+configured it" is never confused with "it is down".
+
+---
+
 ---
 
 ## 9. TRUST citations — FE {#9-trust-citations--fe}
@@ -560,6 +787,21 @@ Same code paths for corp/edu; Factory is a **forked data plane** (see §18).
 | Paddle OCR | 8829 | Sidecar OCR API |
 | ASR | 8211 | Audio → transcript |
 
+### Spark plane (optional cutover — `docker-compose.spark-cutover.yml`)
+
+| Endpoint | Port | Role |
+|----------|------|------|
+| Spark gateway | 8900 | `/v1/embed`, `/v1/rerank`, `/v1/generate`, `/v1/ocr`, `/health*` |
+| Genius OpenAI proxy | 8910 | Authenticated chat-completions front for the genius (BE / hermes / Factory) |
+| Factory VLM alias | 8083 | Spark-managed `factory-vlm` (`FACTORY_QWEN9B_VL_URL`) |
+
+Under cutover the WS-local `llm-genius` / `llm-qwopus` / `llm-qwen9b` containers are
+**not** the live brain; the fast lane and Qwen9B doc lane are deliberately blanked
+(one LLM resident). `bash ops/ws-product-spark-cutover.sh` asserts that hygiene —
+a bad merge has reintroduced Era-A defaults before and failed the assertion.
+
+**Health at a glance:** `curl -s localhost:3001/health | jq ".spark, .sidecars"`.
+
 Config lives in WS `~/.shinrai/product.env` — **never in git**.
 
 **Long upload gotcha:** FE ingest must hit `NEXT_PUBLIC_SHINRAI_API_BASE` directly; the Next rewrite proxy drops multi-minute OCR with ECONNRESET.
@@ -591,8 +833,7 @@ Config lives in WS `~/.shinrai/product.env` — **never in git**.
 | `SHINRAI_EMBED_URL` | Embed peer | `:8220` |
 | `SHINRAI_RERANK_URL` | Rerank peer | `:8221` |
 | `SHINRAI_EMBED_MODEL` | Registry active model | `BAAI/bge-m3` |
-| `SHINRAI_EMBED_BACKEND` | `openai` \| `spark` | `openai` (llama.cpp OpenAI API) |
-| `SHINRAI_RERANK_BACKEND` | `openai` \| `spark` | `openai` |
+| `SHINRAI_EMBED_BACKEND` / `SHINRAI_RERANK_BACKEND` | Retrieval backend switch | `openai` — full contract in the **Spark plane** table below and §6.4 |
 | `SHINRAI_GBRAIN_IDENTITY_HEADER` | Retrieval identity prefix | `1` (set `0` to disable) |
 | `SHINRAI_GBRAIN_GRAPH` | Graph DDL | off |
 | `SHINRAI_MULTIQUERY` | Multi-query expansion | off (measured regress) |
@@ -600,6 +841,40 @@ Config lives in WS `~/.shinrai/product.env` — **never in git**.
 | `SHINRAI_BRAIN_PARENT_EXPANSION` | Section expand block | unset / opt-in |
 | `SHINRAI_BRAIN_SEARCH_TIMEOUT_MS` | Grounding timeout | ~5000 |
 | `SHINRAI_LOCAL_FIRST` | Laptop index instead of GBrain HTTP | off |
+| `SHINRAI_GBRAIN_CANDIDATE_POOL` | Per-lane pool before fusion | 40 (5–500) |
+| `SHINRAI_GBRAIN_RERANK_POOL` | Fused candidates into the reranker | 50 (5–200) — **lower to ~30 on Spark**, §6.4 |
+| `SHINRAI_GBRAIN_PER_DOC_CAP` | Max chunks per document in a result | 3 (0 = off) |
+| `SHINRAI_GBRAIN_META_SCORE` | Deterministic metadata score adjust | `1` (set `0` to disable) |
+| `SHINRAI_GBRAIN_TABLE_NEIGHBOURS` | Sibling table rows in context | `1` |
+| `SHINRAI_GBRAIN_DOC_FIRST` / `SHINRAI_BRAIN_DOC_FIRST` | Document-then-chunk pass | off |
+| `SHINRAI_GBRAIN_MIN_SCORE` | GBrain-side evidence floor | off (`off` / `none` / `false` / `no` / unset) |
+
+### Spark plane
+
+| Variable | Purpose | Default / notes |
+|----------|---------|-----------------|
+| `SHINRAI_EMBED_BACKEND` | `openai` / `spark` | `openai`; unknown value → `openai` |
+| `SHINRAI_RERANK_BACKEND` | `openai` / `spark` | `openai`; unknown value → `openai` |
+| `SHINRAI_SPARK_EMBED_MODEL` | Spark **alias**, not an HF id | `embed` |
+| `SHINRAI_SPARK_RERANK_MODEL` | Spark **alias** | `rerank` |
+| `SHINRAI_EMBED_TOKEN` | Bearer for embed / rerank | Falls back to `SHINRAI_SPARK_TOKEN` |
+| `SHINRAI_SPARK_RETRIEVAL_WORKLOAD_CLASS` | Admission queue for retrieval | `bulk` — never share the interactive queue |
+| `SHINRAI_SPARK_RETRIEVAL_ATTEMPTS` | Retries on transient admission failure | 3 (clamped 1–5), 0.75 s × attempt backoff |
+| `SHINRAI_SPARK_URL` | BE gateway base | Unset → Spark seam OFF |
+| `SHINRAI_SPARK_TOKEN` | Single-tenant bearer | — |
+| `SHINRAI_SPARK_TOKEN_MAP` | JSON coreTenant → token | Multi-tenant binding |
+| `SHINRAI_SPARK_REQUIRE_MAP` | Fail-closed on unmapped tenant | `1` to enforce |
+| `SHINRAI_SPARK_TIMEOUT_MS` | BE→Spark timeout | 30000 |
+| `SHINRAI_SPARK_TLS_INSECURE` | Local self-signed only | **Never production** |
+| `SHINRAI_SPARK_CUTOVER_ENV_FILE` | Written by the cutover env script | `~/.shinrai/spark-cutover.env` |
+
+### OCR engine
+
+| Variable | Purpose | Default / notes |
+|----------|---------|-----------------|
+| `SHINRAI_OCR_LANGUAGE` | Sidecar OCR language | `ja`; **`auto`** enables the Latin second pass (§5.4) |
+| `SHINRAI_OCR_LATIN_LANG` | Latin engine id | `en` |
+| `SHINRAI_TESSERACT_FALLBACK` / `_LANG` / `_TIMEOUT` | Fallback engine | Opt-in |
 
 ---
 
@@ -617,6 +892,12 @@ Config lives in WS `~/.shinrai/product.env` — **never in git**.
 | Zero hits / all below min_score | Honest abstain | `abstained: true` → `groundInBrain` null |
 | Unsupported extension | Reject | **415** |
 | Missing auth / wrong product | Reject | **401/403** |
+| **Spark admission throttles rerank** (`tenant_throttled`) | 3 retries, then RRF order kept | `rerank_used: false` — **silent quality loss**, see §6.4 |
+| **Spark admission throttles embed** (`queue_full`) | 3 retries, then embed raises | 503 at index / `dense_used: false` at search |
+| Spark tenant missing from `SHINRAI_SPARK_TOKEN_MAP` | Fail closed when `REQUIRE_MAP=1` | `SparkIdentityError` |
+| Spark gateway configured but not ready | Product keeps its legacy lanes | `/health` → `spark.status: degraded` |
+| Inference seam: unknown model family / unparseable JSON | Declines; caller uses the legacy `llmComplete` lane | Seam returns `null` |
+| Latin OCR model absent under `auto` | Primary engine result kept, negatively cached | Sidecar warn, not retried per page |
 
 Silent half-index and silent “fake dense” are explicitly forbidden.
 
@@ -662,6 +943,38 @@ Page-region TRUST signal miss@0 ≈ **3.7%** (historical). Official JDocQA bbox 
 
 Synthetic raster baselines historically below the old **0.907** char-bigram bar; threshold recalibration is founder-gated (INGEST-PLAN), not a silent code improvisation.
 
+### 16.6 Handwritten corpus (2026-08-20 → 08-21)
+
+`evaluation/outputs_handwritten/metrics.json`, n = 60, scanned handwritten notes
+through the full OCR + vision lane:
+
+| Metric | Value |
+|--------|------:|
+| Recall@5 / Recall@10 | **1.00** / **1.00** |
+| Hit rate | **1.00** |
+| MRR | **0.947** |
+| Citation accuracy | **1.00** |
+| Answer accuracy (numeric-tolerant) | **0.933** |
+| Numeric accuracy | **0.95** |
+| `dense_used` / `rerank_used` | **100% / 100%** |
+| Abstain / degraded rate | **0% / 0%** |
+| Retrieval latency p95 | **254 ms** |
+
+Exact Match (0.017) and token-F1 (0.353) are low **by construction** on this corpus —
+short gold spans scored against prose answers, which is precisely why
+`numeric_tolerant` and `span_containment` scoring exist beside them (`config.handwritten.yaml`).
+A **holdout** split (`config.handwritten.holdout.yaml`, `outputs_handwritten/*_holdout.csv`)
+was added 2026-08-21 so the tuned corpus cannot be mistaken for a generalization claim.
+
+### 16.7 Spark rerank admission (2026-08-13)
+
+Not a retrieval-quality number — a **capacity** number, and the reason a Spark
+deployment must retune `SHINRAI_GBRAIN_RERANK_POOL`. Full curve and root cause in §6.4:
+25 → ok · 30 → ok · 40 → throttled · 50 → throttled, at ~236 tokens/passage.
+
+The failure mode is what matters: throttled rerank is **invisible in the answer** and
+shows up only as `rerank_used: false`. Watch that flag after any platform change.
+
 ---
 
 ## 17. What is NOT done / default-off {#17-what-is-not-done--default-off}
@@ -677,7 +990,10 @@ Synthetic raster baselines historically below the old **0.907** char-bigram bar;
 | **VLM-owned bboxes** | Explicitly forbidden forever under TRUST law |
 | **GBrain LLM calls** | Never — generation stays in Core/hermes |
 | **Cloud OCR/embed on tenant docs** | Forbidden (invariant #4) |
-| **SIL `rag.hybrid_v1` Spark recipe** | Parallel/strangler capability path; live chat still primarily Hermes + `groundInBrain` |
+| **SIL `rag.hybrid_v1` Spark recipe** | Parallel / strangler capability path; live chat still primarily Hermes + `groundInBrain` |
+| **Spark retrieval backends** | **Implemented and wired** (§6.4), default `openai`; a deployment opts in per-plane via the cutover override |
+| **Spark for chat turns** | Not on this path — the chat turn stays hermes → genius; the gateway serves the genius through the `:8910` OpenAI proxy |
+| **`SHINRAI_OCR_LANGUAGE=auto`** | Implemented; sidecar default is still `ja`, H200 bring-ups default to `auto` with `japan,en` baked |
 
 ---
 
@@ -714,7 +1030,16 @@ Do not assume Factory sketch quality proves Files RAG, or vice versa. See factor
 | Ns store | `brain/shinrai_gbrain/nsstore.py` |
 | RRF | `brain/shinrai_gbrain/fusion.py` |
 | Sudachi / FTS query | `brain/shinrai_gbrain/tokenize_ja.py` |
-| Embed/rerank clients | `brain/shinrai_gbrain/backends.py` |
+| Embed/rerank clients (incl. Spark ABI, windowing, retries) | `brain/shinrai_gbrain/backends.py` |
+| Embedding registry / model engraving | `brain/shinrai_gbrain/embedding_registry.py` |
+| Query metadata scoring | `brain/shinrai_gbrain/query_meta.py` |
+| BE→Spark gateway seam | `BE/src/lib/sparkClient.ts` |
+| Core session → Spark token binding | `BE/src/lib/sparkIdentity.ts`, `BE/src/routes/spark.ts` |
+| Intelligence → Spark completion seam | `BE/src/lib/inferenceSeam.ts` |
+| Sidecar / Spark health probes | `BE/src/lib/sidecarHealth.ts`, `BE/src/lib/platformIntegration/health.ts` |
+| Vision-enrichment guards | `BE/src/lib/visionEnrichment.ts` |
+| OCR engine choice (JA / Latin) | `ingest/ocr-server/server.py`, `ingest/ocr-server/formatting.py` |
+| Spark cutover | `deploy/product/docker-compose.spark-cutover.yml`, `ops/h200-spark-product-cutover-env.sh`, `ops/ws-product-spark-cutover.sh` |
 | FE Files | `frontend/src/components/files/` |
 | FE TRUST | `frontend/src/components/trust/DocView.tsx`, `highlightQuote.ts` |
 | Compose | `deploy/product/docker-compose.yml`, `deploy/llm-stack/` |
@@ -732,6 +1057,9 @@ Do not assume Factory sketch quality proves Files RAG, or vice versa. See factor
 6. Separation: Education token must not read Corporate `file_id`.
 7. Kill embed briefly and search — expect BM25-only (`dense_used: false`), not a silent empty invent.
 8. Large PDF: use `?async=1` or direct API base from FE.
+9. **Under Spark cutover:** `curl -s localhost:3001/health | jq ".spark.live, .sidecars"` → `true` and no
+   `degraded` row; then run one grounded question and confirm **`rerank_used: true`** in the GBrain
+   response. A throttled reranker is invisible in the answer text (§6.4).
 
 ---
 
@@ -767,7 +1095,8 @@ GROUND
 |-------|-------|
 | Type | As-built reference (describes running system) |
 | Created | 2026-08-13 |
-| Supersedes | Nothing — complements `pipelines/files-rag.md` |
-| Update rule | When retrieval algorithm, TRUST law, ports, or default flags change, update this file in the same PR |
+| Last updated | 2026-08-23 — Spark backend seam (§6.4, §8.6), per-page OCR engine, embed windowing, vision-enrichment guards, handwritten eval |
+| Supersedes | Nothing — complements `pipelines/files-rag.md` and `RAG-WORKFLOW-TREE.md` |
+| Update rule | When retrieval algorithm, TRUST law, ports, backends, or default flags change, update this file in the same PR |
 
 *End of as-built RAG reference.*

@@ -6,10 +6,17 @@
  * the ns-gated files store (kind: grade | exam | minutes) with the structured
  * payload in `meta` — no new tables, no union widening, fully separable per ns.
  * The cockpits read these records back through the existing files routes.
+ *
+ * LOCAL-FIRST: the store MUST be the branched one. routes/files.ts and
+ * routes/ingest.ts both write and read file rows from the workspace catalog
+ * under SHINRAI_LOCAL_FIRST, so writing a landed record to Core instead put it
+ * where the cockpit does not look — the teacher sealed a grade, the moat landed
+ * it correctly, and nothing appeared. That is the terminal step of the whole
+ * approve-then-send loop failing silently, on the desktop plane only.
  */
 import { randomUUID } from "node:crypto";
 import { getDb } from "../db/shinraiDb.ts";
-import { openNs } from "../lib/nsDb.ts";
+import { openMirrorStore } from "../lib/localFirst/index.ts";
 import type { Product } from "./product.ts";
 import type { VerifiedApprovalPayload } from "./actionExecutors.ts";
 import { touchMeetingCatalog } from "./meetingCatalog.ts";
@@ -47,7 +54,7 @@ function persistRecord(
 ): void {
     const { tenantId, product } = ctx(payload);
     const body = bodyOf(payload);
-    const h = openNs(tenantId, product);
+    const h = openMirrorStore(tenantId, product);
     h.insertFile({
         file_id: `${kind}_${randomUUID().replace(/-/g, "").slice(0, 20)}`,
         name,
@@ -78,7 +85,7 @@ export function executeMeetingMinutesWriteback(payload: VerifiedApprovalPayload)
     if (!body.meeting_id) throw new Error("meeting_minutes_writeback requires meeting_id");
     const { tenantId, product } = ctx(payload);
     const committed_at = new Date().toISOString();
-    const h = openNs(tenantId, product);
+    const h = openMirrorStore(tenantId, product);
     h.insertFile({
         file_id: `minutes_${randomUUID().replace(/-/g, "").slice(0, 20)}`,
         name: `minutes:${body.meeting_id}`,

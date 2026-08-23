@@ -13,6 +13,7 @@ import { randomUUID } from "node:crypto";
 import { raw, Router } from "express";
 import { productOf, requireAuth, tenantOf } from "../middleware/auth.ts";
 import { openNs } from "../lib/nsDb.ts";
+import { openMirrorStore } from "../lib/localFirst/index.ts";
 import { extOf, putBlob } from "../lib/blobStore.ts";
 import { MEETING_AUDIO_EXT_SET } from "../lib/audioFormats.ts";
 import { warmPlaybackCache } from "../lib/audioPlayback.ts";
@@ -546,7 +547,9 @@ async function enrichInner(opts: QueuedDocumentJob): Promise<void> {
     if (!idxChunks.length) return;
     let prior: Record<string, unknown> = {};
     try {
-        const existing = openNs(tenant, product).getFile(fileId);
+        // Branched: the row lives in the catalog under local-first, so openNs
+        // would find nothing and silently discard the prior enrichment meta.
+        const existing = openMirrorStore(tenant, product).getFile(fileId);
         if (existing) prior = JSON.parse(existing.meta || "{}") as Record<string, unknown>;
     } catch {
         prior = {};
