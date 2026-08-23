@@ -295,21 +295,95 @@ def main():
         else:
             record("vision (genius+mmproj)", "SKIP", "could not rasterize fixture page")
 
-    # ── 10. EDUCATION: grading ─────────────────────────────────────────────
-    cid_gr = ensure_chat(be, edu, "education", "cap grading")
-    evs = sse_turn(be, edu, "education", cid_gr,
-                   "Grade this student submission sub-cap-001. Question: What is 2+2? The student "
-                   "answered: 5. Score it out of 10 with one line of feedback, then commit the grade "
-                   "with your grading tool.")
-    ds = drafts_in(evs)
-    msg = final_message(evs)
-    record("education grading (assessment + grading_commit mint)",
-           "PASS" if ds and any("grading" in (d.get("action_kind") or "") for d in ds) else
-           ("PARTIAL" if re.search(r"\b\d{1,2}\s*/\s*10|\b[0-9]点", msg) else "FAIL"),
-           f"drafts={[d.get('action_kind') for d in ds]} msg={msg[:80]}")
-    for d in ds:
-        http("POST", f"{be}/agent/reject", {"draft_id": d["draft_id"]}, headers=auth_headers(edu, "education"))
+    # ── 10. EDUCATION: grade an UPLOADED answer sheet ──────────────────────
+    # The old probe graded an answer typed INTO THE CHAT, which is the one path
+    # that always worked — the agent had no way to read a document at all until
+    # E0. This uploads a real submission and checks the agent grounded its grade
+    # in THAT file: the evidence verdict Core computes (gradeEvidence.ts) is
+    # written from the stored document, so items>0 with state!="unreadable"
+    # means the quotes it awarded points for actually occur in the work.
+    #
+    # Plain text on purpose: this probe asks "can the agent read an uploaded
+    # submission", not "can the genius read handwriting". The latter needs real
+    # photographed sheets and is a separate gate (Factory K-012: a corpus of
+    # printed-text renders proves nothing about handwriting).
+    SHEET = (
+        """
+期末テスト 解答用紙  氏名: 山田太郎
+設問1: 光合成とは何か。
+解答: 植物が光エネルギーを使って二酸化炭素と水から糖をつくる反応です。
+設問2: 2x + 1 = 7 のとき x は。
+解答: x = 3
+設問3: 鎌倉幕府が成立した年は。
+解答: 1600年
+"""
+    )
+    # 設問3 is deliberately WRONG (1600 is Sekigahara, not 1192/1185): a sheet
+    # where everything is correct proves far less — the agent must mark a real
+    # error, and its evidence quote for that deduction must still be the
+    # student's own words.
 
+    sheet_name = f"cap-answersheet-{uuid.uuid4().hex[:8]}.txt"
+    st, up = http(
+        "POST",
+        f"{be}/agent/ingest?filename={sheet_name}&kind=submission",
+        body=SHEET.encode("utf-8"),
+        headers={**auth_headers(edu, "education"), "Content-Type": "application/octet-stream"},
+        timeout=300,
+    )
+    file_id = ((up or {}).get("file") or {}).get("file_id")
+    record("education submission upload (ingest→GBrain, edu ns)",
+           "PASS" if st in (200, 201) and file_id else "FAIL",
+           f"status={st} file_id={file_id} chunks={(up or {}).get('chunks_indexed')}")
+
+    if file_id:
+        # dock-grading* selects the GRADING persona (personaKeyForChat), the one
+        # carrying the read-before-you-grade doctrine and the read tools.
+        cid_gr = ensure_chat(be, edu, "education", "cap grading")
+        gr_chat = f"dock-grading-{uuid.uuid4().hex[:8]}"
+        http("POST", f"{be}/agent/chats", {"chat_id": gr_chat, "title": "cap grading"},
+             headers=auth_headers(edu, "education"))
+        evs = sse_turn(
+            be, edu, "education", gr_chat,
+            f"Grade the submission with file_id {file_id}. Read it first with your "
+            f"tools, mark each question, quote the student's own words as evidence "
+            f"for every award, then commit the grade with grading_commit.",
+        )
+        ds = drafts_in(evs)
+        msg = final_message(evs)
+        graded = [d for d in ds if "grading" in (d.get("action_kind") or "")]
+        record("education grading of an UPLOADED sheet (read → evidence → mint)",
+               "PASS" if graded else ("PARTIAL" if re.search(r"\b\d{1,2}\s*/\s*\d|[0-9]点", msg) else "FAIL"),
+               f"drafts={[d.get('action_kind') for d in ds]} msg={msg[:80]}")
+
+        # THE ONE THAT MATTERS: did Core verify the quotes against the real file?
+        # gradeEvidence runs fire-and-forget, so give it a moment to land.
+        if graded:
+            time.sleep(6)
+            st, lst = http("GET", f"{be}/agent/approvals?status=pending",
+                           headers=auth_headers(edu, "education"))
+            row = next((a for a in ((lst or {}).get("approvals") or [])
+                        if a.get("draft_id") == graded[0].get("draft_id")), None)
+            ev = {}
+            try:
+                ev = (json.loads(row.get("meta") or "{}") or {}).get("evidence") or {}
+            except Exception:
+                ev = {}
+            state, items, verified = ev.get("state"), ev.get("items"), ev.get("verified")
+            if state == "unreadable":
+                verdict = "FAIL"   # the agent graded a document Core could not read
+            elif items and verified:
+                verdict = "PASS"
+            elif items:
+                verdict = "PARTIAL"  # a sheet, but no quote survived verification
+            else:
+                verdict = "FAIL"
+            record("education grade evidence verified against the stored file",
+                   verdict, f"state={state} items={items} verified={verified}")
+
+        for d in ds:
+            http("POST", f"{be}/agent/reject", {"draft_id": d["draft_id"]},
+                 headers=auth_headers(edu, "education"))
     # ── 11. EDUCATION: exam authoring ──────────────────────────────────────
     cid_ex = ensure_chat(be, edu, "education", "cap exams")
     evs = sse_turn(be, edu, "education", cid_ex,
