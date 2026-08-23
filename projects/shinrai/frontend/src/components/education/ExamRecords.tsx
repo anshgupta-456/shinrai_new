@@ -373,8 +373,23 @@ export function ExamRecords({ selected }: { selected: FileRow | null }) {
         return () => clearInterval(t);
     }, [refresh]);
 
+    /** file_ids the exam was authored from, as the agent recorded them. */
+    const sourceIdsOf = (row: FileRow): string[] => {
+        const raw = metaOf(row).source_file_ids;
+        return typeof raw === "string"
+            ? raw.split(",").map((id) => id.trim()).filter(Boolean)
+            : [];
+    };
+
     const filteredExams = exams.filter((e) => {
         if (!selected) return true;
+        // The RECORDED linkage first: exam_publish carries source_file_ids, so a
+        // selected source shows the exams actually authored from it.
+        const ids = sourceIdsOf(e);
+        if (ids.length > 0) return ids.includes(selected.file_id);
+        // Fallback for records minted before the field existed: match on text.
+        // Kept deliberately — dropping it would empty the panel for every exam
+        // published before E1.6 rather than degrade to the old behaviour.
         const title = examTitle(e).toLowerCase();
         const sourceName = displayName(selected).toLowerCase();
         return title.includes(sourceName) || e.name.includes(selected.file_id);

@@ -24,7 +24,7 @@
  */
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -192,6 +192,86 @@ check("the fields the Education cockpits depend on are really declared", () => {
             `${tool} must declare ${field} — the cockpit reads it`,
         );
     }
+});
+
+// ── 3. The INVERSE gap: a field minted but never read ───────────────────────
+// F2 was "read but not declared". Its mirror is "declared, told to the model,
+// and consumed by nobody" — which is how source_file_ids shipped: added to fix
+// the exam-to-source linkage, named in the exams persona, and never wired to a
+// reader, so the linkage it was meant to fix stayed broken while looking fixed.
+//
+// Not every declared field needs a consumer (notes, opens_at are for the human
+// on the card). The testable rule is narrower and exactly right: if a PERSONA
+// instructs the model to produce a field, something must read it.
+const PERSONAS = join(AGENTS, "shinrai", "personas");
+
+/**
+ * Code only — comments removed.
+ *
+ * Without this the check passes on a field that is merely NAMED in a comment,
+ * which is exactly how it first "passed": the mutation that deleted the real
+ * reader left a comment mentioning the field, and the search found that. A
+ * guard satisfied by prose is not a guard.
+ */
+function stripComments(src) {
+    return src.replace(/\/\*[\s\S]*?\*\//g, " ").replace(/\/\/[^\n]*/g, " ");
+}
+
+/** Every .ts/.tsx under a root, for a whole-tree name search. */
+function sourceFiles(root) {
+    const out = [];
+    const walk = (d) => {
+        for (const e of readdirSync(d, { withFileTypes: true })) {
+            const full = join(d, e.name);
+            if (e.isDirectory()) walk(full);
+            else if (/\.(ts|tsx)$/.test(e.name)) out.push(full);
+        }
+    };
+    walk(root);
+    return out;
+}
+
+check("a field a persona tells the model to send has a reader", () => {
+    const personas = readdirSync(PERSONAS)
+        .filter((f) => f.endsWith(".yaml"))
+        .map((f) => readFileSync(join(PERSONAS, f), "utf8"))
+        .join("|");
+
+    // A whole-tree name search, NOT a regex over a hand-listed set of files.
+    // The first version of this check guessed at consumers and at how they
+    // dereference the body, and produced two false positives immediately
+    // (body_text IS read, in the email executors; source_file_ids IS read, in
+    // ExamRecords). A guard that cries wolf gets deleted, so this asks the
+    // simplest question that cannot be wrong: does the name appear ANYWHERE a
+    // consumer could read it? A smell detector, not a proof.
+    const tree = [
+        ...sourceFiles(join(__dir, "..", "src")),
+        ...sourceFiles(join(__dir, "..", "..", "frontend", "src")),
+    ]
+        .map((f) => stripComments(readFileSync(f, "utf8")))
+        .join("|");
+
+    const orphans = [];
+    for (const [name, t] of Object.entries(tools)) {
+        for (const field of t.properties ?? []) {
+            // Only unambiguous tokens: "to" and "cc" occur in prose, so a
+            // substring test over personas would match every field.
+            if (!field.includes("_")) continue;
+            // `\\b` — in a TEMPLATE LITERAL `\b` is the backspace character,
+            // not a word boundary. Written the wrong way this regex matches
+            // nothing, every field is skipped by the `continue` above, and the
+            // whole check passes vacuously. It did, until a mutation caught it.
+            const word = new RegExp(`\\b${field}\\b`);
+            if (!word.test(personas)) continue;
+            if (!word.test(tree)) orphans.push(`${name}.${field}`);
+        }
+    }
+    assert.deepEqual(
+        orphans,
+        [],
+        "a persona tells the model to produce these, but nothing in BE/src or " +
+            "frontend/src ever mentions them: " + orphans.join(", "),
+    );
 });
 
 check("an exam cannot mint without its questions, nor a grade without its sheet", () => {
