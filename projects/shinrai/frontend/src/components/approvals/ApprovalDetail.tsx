@@ -61,6 +61,10 @@ const COPY = {
         ja: "再採点で結果が一致しませんでした。手動で確認してください。",
     },
     evidenceOk: { en: "Every item is evidenced", ja: "全設問に根拠あり" },
+    evidenceReview: {
+        en: "Some items are not evidenced by the submission — review before sealing",
+        ja: "答案で裏づけできない設問があります。確認してから承認してください",
+    },
     bodyUnavailable: {
         en: "This draft's contents could not be verified and are not shown.",
         ja: "この下書きの内容を検証できないため表示していません。",
@@ -107,18 +111,53 @@ interface GradeItem {
     clarify_code?: string;
 }
 
+/**
+ * Parse the gradesheet EXACTLY as the server does.
+ *
+ * SOURCE OF TRUTH: BE/src/lib/gradesheet.ts::parseGradesheet. The two must agree
+ * on every alias and on the question_id fallback, because the evidence verdict's
+ * `flagged` list is keyed by the id the SERVER resolved. If this parser derives a
+ * different id, `flagged.get(qid)` misses and a row whose quote was NOT found in
+ * the submission renders clean — the exact fabrication the evidence contract
+ * exists to catch. Change one side, change both.
+ */
 function parseGradeItems(raw: string | undefined): GradeItem[] {
     if (!raw) return [];
+    let value: unknown;
     try {
-        let value: unknown = JSON.parse(raw);
-        if (value && !Array.isArray(value) && typeof value === "object") {
-            const o = value as Record<string, unknown>;
-            value = o.items ?? o.questions ?? [];
-        }
-        return Array.isArray(value) ? (value as GradeItem[]) : [];
+        value = JSON.parse(raw);
     } catch {
         return [];
     }
+    if (value && !Array.isArray(value) && typeof value === "object") {
+        const o = value as Record<string, unknown>;
+        value = o.items ?? o.questions ?? o.per_question ?? [];
+    }
+    if (!Array.isArray(value)) return [];
+    const items: GradeItem[] = [];
+    for (const [i, row] of value.entries()) {
+        if (!row || typeof row !== "object" || Array.isArray(row)) continue;
+        const o = row as Record<string, unknown>;
+        const awarded = o.awarded ?? o.score ?? o.points;
+        const max = o.max ?? o.max_points ?? o.out_of;
+        // Mirrors the server: a row without usable numbers is not an item.
+        if (awarded === undefined || max === undefined) continue;
+        const id = o.question_id ?? o.id ?? o.question;
+        items.push({
+            question_id: typeof id === "string" && id.trim() !== "" ? id.trim() : `q${i + 1}`,
+            prompt: typeof o.prompt === "string" ? o.prompt : undefined,
+            awarded: awarded as number | string,
+            max: max as number | string,
+            evidence_quote: [o.evidence_quote, o.evidence, o.quote].find(
+                (v) => typeof v === "string" && v.trim() !== "",
+            ) as string | undefined,
+            rubric_criterion: [o.rubric_criterion, o.criterion].find(
+                (v) => typeof v === "string" && v.trim() !== "",
+            ) as string | undefined,
+            clarify_code: typeof o.clarify_code === "string" ? o.clarify_code : undefined,
+        });
+    }
+    return items;
 }
 
 function evidenceLabel(state: string, locale: Locale): string {
@@ -176,6 +215,17 @@ function Gradesheet({
             )}
             {ev?.state === "ok" && items.length > 0 && (
                 <Banner tone="ok">✓ {t("evidenceOk", locale)}</Banner>
+            )}
+            {/* "review" is the state that MATTERS — some item could not be
+                evidenced. Without this banner the only signal was a per-row ⚠,
+                which a row-level id mismatch could silently swallow. */}
+            {ev?.state === "review" && (
+                <Banner tone="warn">
+                    ⚠ {t("evidenceReview", locale)}
+                    {typeof ev.verified === "number" && typeof ev.items === "number"
+                        ? ` (${ev.verified}/${ev.items})`
+                        : ""}
+                </Banner>
             )}
 
             {items.length > 0 && (

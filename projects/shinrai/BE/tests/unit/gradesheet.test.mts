@@ -162,3 +162,29 @@ test("every item is classified — the sheet is never silently shortened", () =>
     assert.equal(v.items, 3);
     assert.equal(v.verified + v.flagged.length, 3);
 });
+
+test("the alias set the FE must mirror — divergence here silently hides a flag", () => {
+    // REGRESSION (review finding, 2026-08-23): ApprovalDetail.tsx re-implements
+    // this parse, and the evidence verdict is keyed by the id THIS parser
+    // resolves. If the two disagree on an alias or on the id fallback, a row
+    // whose quote was NOT found renders clean and the teacher seals a
+    // fabricated grade. Pin the contract both sides must satisfy.
+    const items = parseGradesheet(
+        JSON.stringify([
+            { id: "設問1", score: 2, out_of: 5, quote: "毎月25日です", criterion: "正確さ" },
+        ]),
+    );
+    assert.equal(items.length, 1);
+    assert.equal(items[0].question_id, "設問1", "id alias must resolve, not fall back to q1");
+    assert.equal(items[0].awarded, 2);
+    assert.equal(items[0].max, 5);
+    assert.equal(items[0].evidence_quote, "毎月25日です");
+    assert.equal(items[0].rubric_criterion, "正確さ");
+
+    // …and the flag lands on that same resolved id.
+    const v = verifyGradesheet(
+        parseGradesheet(JSON.stringify([{ id: "設問1", score: 2, out_of: 5, quote: "not in the work" }])),
+        SUBMISSION,
+    );
+    assert.deepEqual(v.flagged, [{ question_id: "設問1", evidence: "not_found" }]);
+});

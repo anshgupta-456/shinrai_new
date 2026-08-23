@@ -133,7 +133,15 @@ def _brain_search(query, document_id=None, top_k=8, **_kw) -> str:
             "title": fence(r.get("title", ""), cap=200, kind=_DOC),
             "page_start": r.get("page_start"),
             "page_end": r.get("page_end"),
-            "section_path": r.get("section_path"),
+            # section_path is the heading trail lifted FROM the document, so it is
+            # document content like any other and must be fenced. A .docx Heading-1
+            # paragraph becomes this string verbatim with no length or content
+            # filter, so an unfenced value would sit between the closed `title`
+            # fence and the open `excerpt` fence — precisely the position that
+            # reads as tool framing rather than as student data.
+            "section_path": fence(r["section_path"], cap=200, kind=_DOC)
+            if r.get("section_path")
+            else None,
             "excerpt": fence(r.get("content", ""), kind=_DOC),
         }
         for r in data.get("results", [])
