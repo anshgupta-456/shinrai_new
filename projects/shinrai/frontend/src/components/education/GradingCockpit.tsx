@@ -7,6 +7,8 @@
  */
 import { ApprovalCard } from "@/components/approvals/ApprovalCard";
 import { dockAsk } from "@/components/dock/AssistantDock";
+import { attentionOf, byAttention } from "@/lib/approvalAttention";
+import { approveDraft } from "@/lib/coreClient";
 import { displayName } from "@/components/files/FileViewer";
 import { Markdown } from "@/components/trace/Markdown";
 import { EmptyState } from "@/components/ui/EmptyState";
@@ -367,6 +369,35 @@ export function GradingCockpit({ selected }: { selected: FileRow | null }) {
         return () => clearInterval(t);
     }, [refresh]);
 
+    // E2.2 batch review. `clean` means "no advisory check came back negative",
+    // never "correct" — the machine cannot know that, and the copy says so.
+    const ordered = byAttention(pending);
+    const cleanRows = pending.filter((d) => attentionOf(d.meta).clean);
+    const needsAttention = pending.length - cleanRows.length;
+    const [sealingAll, setSealingAll] = useState(false);
+
+    /** Seal every draft nothing was flagged on. NOT a moat bypass: each one is
+     *  a separate POST /agent/approve with its own HMAC verification and
+     *  one-shot CAS. It is one gesture standing for N decisions the teacher
+     *  makes on a subset they have been shown — the flagged drafts are
+     *  deliberately excluded and stay individual. Sequential, not parallel, so
+     *  a mid-way failure leaves a coherent state and the rest still listed. */
+    const sealClean = async () => {
+        if (!session || sealingAll) return;
+        setSealingAll(true);
+        const opts = { token: session.token, product };
+        for (const d of cleanRows) {
+            try {
+                await approveDraft(opts, d.draft_id);
+            } catch {
+                // Leave it pending and keep going: one expired or already-
+                // resolved draft must not strand the rest of the class.
+            }
+        }
+        setSealingAll(false);
+        void refresh();
+    };
+
     const filteredGrades = grades.filter((g) => {
         if (!selected) return true;
         const m = parseGradeMeta(g);
@@ -388,7 +419,45 @@ export function GradingCockpit({ selected }: { selected: FileRow | null }) {
                     <p className="grading-empty-line">{messages.noPendingGrades}</p>
                 ) : (
                     <div className="stagger-in space-y-4">
-                        {pending.map((d) => {
+                        {/* E2.2 — a class of 30 arrives as 30 drafts. Rank by what the
+                            machine could not stand behind so the ones that need a human
+                            are not buried among the ones that do not. */}
+                        {needsAttention > 0 && (
+                            <p className="grading-batch-summary" role="note">
+                                ⚠ {needsAttention}
+                                {locale === "ja"
+                                    ? " 件は確認が必要です（先頭に表示）"
+                                    : " need review — shown first"}
+                                {cleanRows.length > 0 &&
+                                    (locale === "ja"
+                                        ? `・残り ${cleanRows.length} 件は指摘なし`
+                                        : ` · ${cleanRows.length} with nothing flagged`)}
+                            </p>
+                        )}
+                        {cleanRows.length > 1 && (
+                            <div className="grading-batch-actions">
+                                <button
+                                    type="button"
+                                    className="shinrai-btn"
+                                    disabled={sealingAll}
+                                    onClick={() => void sealClean()}
+                                >
+                                    {sealingAll
+                                        ? locale === "ja"
+                                            ? "承認中…"
+                                            : "Sealing…"
+                                        : locale === "ja"
+                                          ? `指摘なしの ${cleanRows.length} 件を承認`
+                                          : `Seal the ${cleanRows.length} with nothing flagged`}
+                                </button>
+                                <span className="grading-batch-note">
+                                    {locale === "ja"
+                                        ? "確認が必要な分は個別に残ります。"
+                                        : "Anything needing review is left for you individually."}
+                                </span>
+                            </div>
+                        )}
+                        {ordered.map((d) => {
                             // The consistency + evidence verdicts render INSIDE the card
                             // (ApprovalDetail) so they appear on /approvals too, not only
                             // here. Duplicating the badge above the card showed it twice.
