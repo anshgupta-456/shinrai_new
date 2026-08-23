@@ -20,6 +20,11 @@
  * a model, and never decides an outcome — the teacher does that at the seal.
  */
 import { quoteOccursIn } from "./actions/reasoning.ts";
+// ONE parser, shared with the cockpit (D-003): the evidence verdict below is
+// keyed by the id it resolves, so a second implementation could silently hide
+// a flag. Re-exported so existing importers of this module are unaffected.
+export { parseGradesheet, type GradeItem } from "../../../shared/educationContract.ts";
+import { parseGradesheet, type GradeItem } from "../../../shared/educationContract.ts";
 
 /**
  * Evidence floor for graded answers. Far below the Action layer's prose default
@@ -29,27 +34,7 @@ import { quoteOccursIn } from "./actions/reasoning.ts";
  */
 export const MIN_QUOTE_CHARS_SHORT_ANSWER = 4;
 
-/** One graded question — the unit the teacher reviews, edits, and accepts. */
-export interface GradeItem {
-    /** Stable id within the sheet ("q1", "設問3"). */
-    question_id: string;
-    /** The question as the model understood it (display + review aid). */
-    prompt?: string;
-    awarded: number;
-    max: number;
-    /** VERBATIM span from the submission justifying the award. */
-    evidence_quote?: string;
-    /** Which rubric criterion this item scored against. */
-    rubric_criterion?: string;
-    /** Model self-report; advisory only, never a gate. */
-    confidence?: number;
-    /**
-     * Why this item needs a human: "illegible", "no_rubric_criterion",
-     * "ambiguous_answer". Per hitl-architecture §3, a clarify code is a WORK
-     * ITEM (a question with an input), never a silent zero.
-     */
-    clarify_code?: string;
-}
+
 
 export type EvidenceState = "verified" | "not_found" | "too_short" | "absent";
 
@@ -73,65 +58,6 @@ export interface GradesheetVerdict {
     score_matches_items: boolean | null;
     /** Items carrying an explicit clarify_code. */
     clarify_codes: string[];
-}
-
-function num(v: unknown): number | null {
-    if (typeof v === "number" && Number.isFinite(v)) return v;
-    if (typeof v === "string" && v.trim() !== "") {
-        const n = Number(v);
-        if (Number.isFinite(n)) return n;
-    }
-    return null;
-}
-
-function str(v: unknown): string | undefined {
-    return typeof v === "string" && v.trim() !== "" ? v.trim() : undefined;
-}
-
-/**
- * Parse a `per_question_json` payload into items. FAIL-SOFT and lenient about
- * SHAPE (the model may nest under `items`/`questions`, or send a JSON string)
- * but STRICT about substance: a row without a usable question_id and numeric
- * awarded/max is not an item and is dropped. Returns [] on anything unusable —
- * an unparseable sheet must read as "no items", never as a passing sheet.
- */
-export function parseGradesheet(raw: unknown): GradeItem[] {
-    let value: unknown = raw;
-    if (typeof value === "string") {
-        try {
-            value = JSON.parse(value);
-        } catch {
-            return [];
-        }
-    }
-    if (value && !Array.isArray(value) && typeof value === "object") {
-        const o = value as Record<string, unknown>;
-        value = o.items ?? o.questions ?? o.per_question ?? [];
-    }
-    if (!Array.isArray(value)) return [];
-    const items: GradeItem[] = [];
-    for (const [i, row] of value.entries()) {
-        if (!row || typeof row !== "object" || Array.isArray(row)) continue;
-        const o = row as Record<string, unknown>;
-        const awarded = num(o.awarded ?? o.score ?? o.points);
-        const max = num(o.max ?? o.max_points ?? o.out_of);
-        if (awarded === null || max === null) continue;
-        items.push({
-            question_id: str(o.question_id) ?? str(o.id) ?? str(o.question) ?? `q${i + 1}`,
-            ...(str(o.prompt) ? { prompt: str(o.prompt) } : {}),
-            awarded,
-            max,
-            ...(str(o.evidence_quote ?? o.evidence ?? o.quote)
-                ? { evidence_quote: str(o.evidence_quote ?? o.evidence ?? o.quote) }
-                : {}),
-            ...(str(o.rubric_criterion ?? o.criterion)
-                ? { rubric_criterion: str(o.rubric_criterion ?? o.criterion) }
-                : {}),
-            ...(num(o.confidence) !== null ? { confidence: num(o.confidence) as number } : {}),
-            ...(str(o.clarify_code) ? { clarify_code: str(o.clarify_code) } : {}),
-        });
-    }
-    return items;
 }
 
 /**

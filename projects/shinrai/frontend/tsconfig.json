@@ -16,7 +16,8 @@
     "plugins": [{ "name": "next" }],
     "paths": {
       "@/*": ["./src/*"],
-      "@core-events": ["../events/protocol.ts"]
+      "@core-events": ["../events/protocol.ts"],
+      "@core-education": ["../shared/educationContract.ts"]
     }
   },
   "include": ["next-env.d.ts", "**/*.ts", "**/*.tsx", ".next/types/**/*.ts"],

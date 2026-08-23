@@ -15,19 +15,26 @@
  * it is deliberately not attempted here, because a check that is sometimes wrong
  * is worse than an honest gap.
  *
+ * The READING RULES — how a paper is parsed, and what counts as the recorded
+ * answer identifying a choice — are SHARED with the cockpit
+ * (shared/educationContract.ts, D-004). Stricter here and we would warn about a
+ * key the UI highlights; looser and a broken key would ship unflagged. One copy
+ * makes that disagreement impossible.
+ *
  * Advisory only: findings are shown to the teacher before they seal. Nothing
  * here blocks, and the human gate remains the only authority (ADR-0004).
  */
+import {
+    answerOf,
+    choicesOf,
+    isCorrectOption,
+    parseExamQuestions,
+    sameTextKey,
+    stemOf,
+    type ExamQuestion,
+} from "../../../shared/educationContract.ts";
 
-export interface ExamQuestion {
-    stem?: string;
-    question?: string;
-    choices?: unknown;
-    options?: unknown;
-    answer?: string;
-    correct?: string;
-    points?: number | string;
-}
+export type { ExamQuestion };
 
 export type ExamIssueCode =
     | "no_stem"
@@ -52,70 +59,12 @@ export interface ExamPaperVerdict {
     clean: boolean;
 }
 
-function text(v: unknown): string {
-    return typeof v === "string" ? v.trim() : "";
-}
-
-function choicesOf(q: ExamQuestion): string[] {
-    const raw = Array.isArray(q.choices) ? q.choices : Array.isArray(q.options) ? q.options : [];
-    return raw.map((c) => (typeof c === "string" ? c.trim() : String(c ?? "").trim()));
-}
-
-function answerOf(q: ExamQuestion): string {
-    return text(q.answer) || text(q.correct);
-}
-
-/**
- * Comparison key for "is this the same text?". Whitespace is REMOVED, not
- * collapsed: Japanese carries no inter-word spaces, so 「光合成とは何か。」 and
- * 「光合成とは 何か。」 are the same question and a collapse-to-one-space rule
- * would call them different. Removing it entirely also handles the English case,
- * where two stems that differ only by spacing are likewise the same question.
- */
-function sameTextKey(s: string): string {
-    return s.replace(/\s+/g, "").toLowerCase();
-}
-
-function stemOf(q: ExamQuestion): string {
-    return text(q.stem) || text(q.question);
-}
-
-/**
- * Does the recorded answer identify one of the choices?
- *
- * MIRRORS frontend/src/lib/examQuestions.ts::isCorrectOption — a letter (B), a
- * 0-based index, the choice text itself, or a "B. text" prefix. The two must
- * agree: if this is stricter, the card warns about a key the UI happily
- * highlights; if it is looser, a broken key ships unflagged.
- */
-function answerMatchesAChoice(answer: string, choices: string[]): boolean {
-    return choices.some((choice, i) => {
-        const letter = String.fromCharCode(65 + i);
-        if (answer.toUpperCase() === letter) return true;
-        if (answer === String(i)) return true;
-        if (answer === choice) return true;
-        const prefixed = `${letter}. ${choice}`.trim();
-        if (answer === prefixed || answer.startsWith(`${letter}.`)) return true;
-        return false;
-    });
-}
-
 /** Tolerant about shape, strict about substance — the parseGradesheet contract. */
-export function parseExamPaper(raw: unknown): ExamQuestion[] {
-    let value: unknown = raw;
-    if (typeof value === "string") {
-        try {
-            value = JSON.parse(value);
-        } catch {
-            return [];
-        }
-    }
-    if (value && !Array.isArray(value) && typeof value === "object") {
-        const o = value as Record<string, unknown>;
-        value = o.questions ?? o.items ?? [];
-    }
-    if (!Array.isArray(value)) return [];
-    return value.map((q) => (typeof q === "string" ? { stem: q } : (q as ExamQuestion)));
+export const parseExamPaper = parseExamQuestions;
+
+/** Does the recorded answer identify ANY of the choices? */
+function answerMatchesAChoice(q: ExamQuestion, choices: string[]): boolean {
+    return choices.some((choice, i) => isCorrectOption(choice, i, q));
 }
 
 export function verifyExamPaper(questions: ExamQuestion[]): ExamPaperVerdict {
@@ -128,7 +77,7 @@ export function verifyExamPaper(questions: ExamQuestion[]): ExamPaperVerdict {
         const index = i + 1;
         const stem = stemOf(q);
         const choices = choicesOf(q).filter((c) => c !== "");
-        const answer = answerOf(q);
+        const answer = answerOf(q) ?? "";
 
         if (!stem) issues.push({ index, code: "no_stem" });
 
@@ -136,14 +85,13 @@ export function verifyExamPaper(questions: ExamQuestion[]): ExamPaperVerdict {
         // twice on one paper is the defect, not its formatting.
         if (stem) {
             const key = sameTextKey(stem);
-            const first = seenStems.get(key);
-            if (first !== undefined) issues.push({ index, code: "duplicate_question" });
+            if (seenStems.has(key)) issues.push({ index, code: "duplicate_question" });
             else seenStems.set(key, index);
         }
 
         if (!answer) {
             issues.push({ index, code: "no_answer" });
-        } else if (choices.length > 0 && !answerMatchesAChoice(answer, choices)) {
+        } else if (choices.length > 0 && !answerMatchesAChoice(q, choices)) {
             // The one that matters most: a key pointing at nothing means the
             // question cannot be marked, and it is invisible on a read-through.
             issues.push({ index, code: "answer_not_in_choices" });

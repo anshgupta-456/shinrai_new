@@ -16,6 +16,7 @@
  */
 import { useMemo, useState } from "react";
 import { Markdown } from "@/components/trace/Markdown";
+import { parseGradesheet, type GradeItem } from "@core-education";
 import {
     answerOf,
     choicesOf,
@@ -139,64 +140,11 @@ export function parseAdvisoryMeta(raw: string | undefined): AdvisoryMeta {
     }
 }
 
-interface GradeItem {
-    question_id?: string;
-    prompt?: string;
-    awarded?: number | string;
-    max?: number | string;
-    evidence_quote?: string;
-    rubric_criterion?: string;
-    clarify_code?: string;
-}
-
-/**
- * Parse the gradesheet EXACTLY as the server does.
- *
- * SOURCE OF TRUTH: BE/src/lib/gradesheet.ts::parseGradesheet. The two must agree
- * on every alias and on the question_id fallback, because the evidence verdict's
- * `flagged` list is keyed by the id the SERVER resolved. If this parser derives a
- * different id, `flagged.get(qid)` misses and a row whose quote was NOT found in
- * the submission renders clean — the exact fabrication the evidence contract
- * exists to catch. Change one side, change both.
- */
-function parseGradeItems(raw: string | undefined): GradeItem[] {
-    if (!raw) return [];
-    let value: unknown;
-    try {
-        value = JSON.parse(raw);
-    } catch {
-        return [];
-    }
-    if (value && !Array.isArray(value) && typeof value === "object") {
-        const o = value as Record<string, unknown>;
-        value = o.items ?? o.questions ?? o.per_question ?? [];
-    }
-    if (!Array.isArray(value)) return [];
-    const items: GradeItem[] = [];
-    for (const [i, row] of value.entries()) {
-        if (!row || typeof row !== "object" || Array.isArray(row)) continue;
-        const o = row as Record<string, unknown>;
-        const awarded = o.awarded ?? o.score ?? o.points;
-        const max = o.max ?? o.max_points ?? o.out_of;
-        // Mirrors the server: a row without usable numbers is not an item.
-        if (awarded === undefined || max === undefined) continue;
-        const id = o.question_id ?? o.id ?? o.question;
-        items.push({
-            question_id: typeof id === "string" && id.trim() !== "" ? id.trim() : `q${i + 1}`,
-            prompt: typeof o.prompt === "string" ? o.prompt : undefined,
-            awarded: awarded as number | string,
-            max: max as number | string,
-            evidence_quote: [o.evidence_quote, o.evidence, o.quote].find(
-                (v) => typeof v === "string" && v.trim() !== "",
-            ) as string | undefined,
-            rubric_criterion: [o.rubric_criterion, o.criterion].find(
-                (v) => typeof v === "string" && v.trim() !== "",
-            ) as string | undefined,
-            clarify_code: typeof o.clarify_code === "string" ? o.clarify_code : undefined,
-        });
-    }
-    return items;
-}
+/* The gradesheet parser used to be re-implemented here, mirroring the server's
+ * aliases and id fallback by hand. The two drifted and a row whose quote was
+ * NOT found in the submission rendered clean (D-003). Both sides now read
+ * shared/educationContract.ts, so the id this renders is BY CONSTRUCTION the id
+ * the evidence verdict is keyed by. */
 
 function evidenceLabel(state: string, locale: Locale): string {
     if (state === "not_found") return t("notFound", locale);
@@ -233,7 +181,7 @@ function Gradesheet({
     locale: Locale;
     onCorrections?: (prompt: string) => void;
 }) {
-    const items = useMemo(() => parseGradeItems(body.per_question_json), [body.per_question_json]);
+    const items = useMemo(() => parseGradesheet(body.per_question_json), [body.per_question_json]);
     const ev = advisory.evidence;
     // question_id → why it failed verification.
     const flagged = new Map((ev?.flagged ?? []).map((f) => [f.question_id, f.evidence]));
