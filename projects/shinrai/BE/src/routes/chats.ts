@@ -331,7 +331,12 @@ export function chatsRouter(): Router {
         if (typeof pinnedRaw === "string" && pinnedRaw.trim().length > 0) {
             const candidate = pinnedRaw.trim().slice(0, 128);
             try {
-                if (openNs(tenantOf(res), product).getFile(candidate) !== null) {
+                // Use the ALREADY-BRANCHED handle, not openNs: under
+                // SHINRAI_LOCAL_FIRST the file row lives in the workspace
+                // catalog.db and Core's shinrai.db holds none, so validating
+                // against openNs would find nothing and silently drop every pin
+                // on the desktop plane — the feature dead with no log line.
+                if (h.getFile(candidate) !== null) {
                     pinnedDocumentId = candidate;
                 }
             } catch {

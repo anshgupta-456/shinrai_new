@@ -320,12 +320,9 @@ export default function ApprovalsPage() {
                                     /* REAL pending queue — the moat: 信 hanko seal + HMAC approve/reject */
                                     <div className="space-y-4 px-5 pb-5 pt-1">
                                         {rows.map((d, i) => {
-                                            let advisory: { consistency?: string; recheck_scores?: number[] } = {};
-                                            try {
-                                                advisory = JSON.parse(d.meta || "{}");
-                                            } catch {
-                                                /* display-only */
-                                            }
+                                            // The consistency verdict renders INSIDE the card now
+                                            // (ApprovalDetail), alongside the evidence verdict. Keeping
+                                            // this copy would show the same warning twice on this page.
                                             return (
                                                 <div
                                                     key={d.draft_id}
@@ -333,13 +330,6 @@ export default function ApprovalsPage() {
                                                         cardRefs.current[i] = el;
                                                     }}
                                                 >
-                                                    {advisory.consistency === "disagree" && (
-                                                        <p className="mb-2 inline-flex items-center gap-1 rounded-md bg-amber-50 px-2 py-0.5 text-[11px] font-medium text-amber-700">
-                                                            ⚠ {messages.consistencyReview}
-                                                            {Array.isArray(advisory.recheck_scores) &&
-                                                                ` (${messages.consistencyRecheck}: ${advisory.recheck_scores.join("/")})`}
-                                                        </p>
-                                                    )}
                                                     <ApprovalCard
                                                         draft={{
                                                             draft_id: d.draft_id,

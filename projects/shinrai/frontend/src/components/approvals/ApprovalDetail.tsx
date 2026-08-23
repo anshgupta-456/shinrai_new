@@ -38,6 +38,7 @@ const COPY = {
     notes: { en: "Notes", ja: "メモ" },
     to: { en: "To", ja: "宛先" },
     subject: { en: "Subject", ja: "件名" },
+    examTitle: { en: "Title", ja: "タイトル" },
     audience: { en: "Audience", ja: "対象" },
     opens: { en: "Opens", ja: "開始" },
     unverified: { en: "not evidenced", ja: "根拠なし" },
@@ -309,6 +310,9 @@ function ExamPaper({ body, locale }: { body: Record<string, string>; locale: Loc
     const questions = parseExamQuestions(body.questions_json);
     return (
         <div className="approval-detail">
+            {/* title becomes the published record name (executeExamPublish), so the
+                teacher must see it before sealing. */}
+            {body.title && <Field label={t("examTitle", locale)} value={body.title} />}
             {body.audience && <Field label={t("audience", locale)} value={body.audience} />}
             {body.opens_at && <Field label={t("opens", locale)} value={body.opens_at} />}
             <h4 className="approval-detail-heading">
@@ -335,6 +339,16 @@ function ExamPaper({ body, locale }: { body: Record<string, string>; locale: Loc
                                                 {String.fromCharCode(65 + j)}
                                             </span>{" "}
                                             {choice}
+                                            {isCorrectOption(choice, j, q) && (
+                                                // A VISIBLE marker, not styling. Which answer
+                                                // is keyed correct is the substance of the
+                                                // decision, so it must not depend on a CSS
+                                                // class being present.
+                                                <span className="approval-exam-correct-tag">
+                                                    {" ✓ "}
+                                                    {t("correctAnswer", locale)}
+                                                </span>
+                                            )}
                                         </li>
                                     ))}
                                 </ul>

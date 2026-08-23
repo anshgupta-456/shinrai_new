@@ -311,7 +311,14 @@ export async function search(
     if (isLocalFirst()) {
         try {
             const local = await localSearch(tenant, product, query, { topK });
-            const mapped = mapLocalHitsToBrainResults(local.results);
+            let mapped = mapLocalHitsToBrainResults(local.results);
+            // Doc-scoping must hold on BOTH planes. The local index has no
+            // document_id parameter, so scope by post-filter exactly as
+            // searchGrounded already does — otherwise a pinned document silently
+            // widens to namespace-wide on the desktop appliance.
+            if (opts.documentId !== undefined) {
+                mapped = mapped.filter((r) => r.document_id === opts.documentId);
+            }
             if (opts.validate === "strict" && !mapped.every(validResult)) {
                 if (warnTag !== null) {
                     // eslint-disable-next-line no-console

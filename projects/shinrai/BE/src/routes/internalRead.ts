@@ -139,7 +139,12 @@ export function internalReadRouter(): Router {
         const q = String(req.query.q ?? "").trim();
         const kind = String(req.query.kind ?? "").trim();
         const h = handleOf(res);
-        const rows = q.length > 0 ? h.searchFiles(q, limit) : h.listFiles();
+        // Filter by kind BEFORE limiting. searchFiles applies its limit in SQL,
+        // so limiting first and filtering after would return an empty page
+        // whenever the newest `limit` matches happen to be a different kind —
+        // "no submissions" when there are plenty. Over-fetch, then narrow.
+        const rows =
+            q.length > 0 ? h.searchFiles(q, kind.length > 0 ? 200 : limit) : h.listFiles();
         const files = (kind.length > 0 ? rows.filter((f) => f.kind === kind) : rows)
             .slice(0, limit)
             .map((f) => ({
@@ -174,7 +179,16 @@ export function internalReadRouter(): Router {
         // Paged so a whole answer sheet is readable WITHOUT breaking the
         // channel's ≤ BODY_CAP edge law — the tool walks `next_offset`.
         const offset = Math.min(Math.max(Number(req.query.offset) || 0, 0), full.length);
-        const slice = full.slice(offset, offset + BODY_CAP);
+        let sliceEnd = Math.min(offset + BODY_CAP, full.length);
+        // Never cut a surrogate pair in half: an emoji or a rare CJK ideograph
+        // straddling the boundary would emit a lone surrogate that JSON-encodes
+        // to U+FFFD, corrupting a character the agent may be asked to grade.
+        // Back off one unit so the pair starts the NEXT page instead.
+        if (sliceEnd < full.length) {
+            const code = full.charCodeAt(sliceEnd - 1);
+            if (code >= 0xd800 && code <= 0xdbff) sliceEnd -= 1;
+        }
+        const slice = full.slice(offset, sliceEnd);
         const end = offset + slice.length;
         res.json({
             file_id: row.file_id,

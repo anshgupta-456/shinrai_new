@@ -4101,6 +4101,121 @@ button {
     color: var(--color-gold);
   }
 
+  /* ── Approval detail (E1.5): the body you are actually approving ───────
+     Rendered inside every ApprovalCard. Tokens only — no literal colours —
+     so light/dark follow the theme like the rest of the shell. */
+  .approval-detail {
+    margin-top: 0.75rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.625rem;
+    border-top: 1px solid var(--line);
+    padding-top: 0.75rem;
+  }
+
+  .approval-detail-banner {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.375rem;
+    border-radius: 0.5rem;
+    padding: 0.375rem 0.625rem;
+    font-size: 0.8125rem;
+    font-weight: 500;
+    line-height: 1.45;
+  }
+  .approval-detail-banner--warn {
+    background: color-mix(in srgb, var(--color-gold) 14%, transparent);
+    color: var(--color-gold);
+  }
+  .approval-detail-banner--ok {
+    background: color-mix(in srgb, var(--accent) 12%, transparent);
+    color: var(--accent);
+  }
+
+  .approval-detail-heading {
+    font-size: 0.75rem;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--color-muted);
+  }
+  .approval-detail-block { display: flex; flex-direction: column; gap: 0.25rem; }
+  .approval-detail-text { font-size: 0.875rem; line-height: 1.55; white-space: pre-wrap; }
+  .approval-detail-total { font-size: 0.875rem; font-weight: 600; }
+
+  .approval-detail-field {
+    display: flex;
+    gap: 0.5rem;
+    align-items: baseline;
+    font-size: 0.8125rem;
+  }
+  .approval-detail-field-label {
+    min-width: 5.5rem;
+    color: var(--color-muted);
+  }
+  .approval-detail-field-value { flex: 1; word-break: break-word; }
+
+  /* Gradesheet */
+  .approval-gradesheet { display: flex; flex-direction: column; gap: 0.5rem; }
+  .approval-gradesheet-row {
+    border: 1px solid var(--line);
+    border-radius: 0.5rem;
+    padding: 0.5rem 0.625rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+  }
+  /* An unevidenced item must LOOK unevidenced, not merely carry a class. */
+  .approval-gradesheet-row--flagged {
+    border-color: color-mix(in srgb, var(--color-gold) 55%, var(--line));
+    background: color-mix(in srgb, var(--color-gold) 7%, transparent);
+  }
+  .approval-gradesheet-head {
+    display: flex;
+    justify-content: space-between;
+    gap: 0.75rem;
+    align-items: baseline;
+  }
+  .approval-gradesheet-qid { font-size: 0.75rem; color: var(--color-muted); }
+  .approval-gradesheet-score { font-size: 0.875rem; font-weight: 600; }
+  .approval-gradesheet-prompt { font-size: 0.8125rem; line-height: 1.5; }
+  .approval-gradesheet-criterion { font-size: 0.75rem; color: var(--color-muted); }
+  .approval-gradesheet-evidence {
+    margin: 0.125rem 0 0;
+    border-left: 2px solid var(--line);
+    padding-left: 0.5rem;
+    font-size: 0.8125rem;
+    line-height: 1.5;
+    color: var(--color-muted);
+  }
+  .approval-gradesheet-clarify,
+  .approval-gradesheet-flag {
+    font-size: 0.75rem;
+    font-weight: 500;
+    color: var(--color-gold);
+  }
+
+  /* Exam paper */
+  .approval-exam-list {
+    display: flex;
+    flex-direction: column;
+    gap: 0.625rem;
+    padding-left: 1.125rem;
+  }
+  .approval-exam-item { display: flex; flex-direction: column; gap: 0.25rem; }
+  .approval-exam-stem { font-size: 0.875rem; line-height: 1.5; }
+  .approval-exam-options {
+    display: flex;
+    flex-direction: column;
+    gap: 0.125rem;
+    font-size: 0.8125rem;
+  }
+  .approval-exam-option { color: var(--color-muted); }
+  .approval-exam-option--correct { color: var(--fg); font-weight: 600; }
+  .approval-exam-correct-tag { color: var(--accent); font-weight: 600; }
+  .approval-exam-answer { font-size: 0.8125rem; }
+  .approval-exam-points { font-size: 0.75rem; color: var(--color-muted); }
+
   .approvals-audit-item {
     padding: 1rem 1.125rem;
     font-size: 0.875rem;
