@@ -8,6 +8,7 @@ from factory_kernel.merge import (
     merge_sketch_ir,
     parse_ocr_dimensions,
     resolve_authoritative_thickness,
+    strip_markup,
     sanitize_plate_extrude,
 )
 from factory_kernel.resolve import resolve
@@ -248,3 +249,38 @@ def test_merge_sphc_not_height_as_extrude() -> None:
     merged = merge_sketch_ir(vision, ingest)
     assert merged["ops"][0]["height"] == 3.2
 
+
+
+# ── HTML table markup is layout, not dimensions ──────────────────────────────
+# The document lanes return the title block as an HTML table. Inside a tag,
+# rowspan="3" reads as 3" — three inches — and one such attribute flipped a
+# millimetre JA flange drawing to imperial across the whole spec.
+
+
+def test_html_attributes_are_not_inch_dimensions() -> None:
+    dims = parse_ocr_dimensions('<td rowspan="3" colspan="2">SUS304</td>')
+    assert not any(d.unit == "in" for d in dims)
+
+
+def test_table_markup_contributes_no_dimensions() -> None:
+    row = (
+        '<table><tr><td rowspan="3">-</td><td colspan="2">落下防止フランジ</td>'
+        '<td colspan="2">SUS304</td></tr></table>'
+    )
+    assert [d for d in parse_ocr_dimensions(row) if d.unit == "in"] == []
+
+
+def test_real_inch_callouts_still_parse() -> None:
+    dims = parse_ocr_dimensions('plate 12" x 8" t=0.5in')
+    assert any(d.kind == "linear" and d.value == 12 and d.unit == "in" for d in dims)
+    assert any(d.kind == "thickness" and d.value == 0.5 and d.unit == "in" for d in dims)
+
+
+def test_tolerance_callout_is_not_treated_as_markup() -> None:
+    # "<0.05" has no letter after "<", so it must survive the tag strip.
+    assert strip_markup("ø25 <0.05 flatness") == "ø25 <0.05 flatness"
+    assert any(d.kind == "diameter" and d.value == 25 for d in parse_ocr_dimensions("ø25 <0.05"))
+
+
+def test_strip_markup_keeps_cell_text() -> None:
+    assert "SUS304" in strip_markup('<td rowspan="3">SUS304</td>')

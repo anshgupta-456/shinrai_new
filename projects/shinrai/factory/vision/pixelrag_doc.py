@@ -30,7 +30,6 @@ SKILL_PATH = Path(__file__).resolve().parent / "skills" / "doc_genius_markdown.m
 UNLIMITED_OCR_URL = os.environ.get(
     "FACTORY_UNLIMITED_OCR_URL", os.environ.get("SHINRAI_UNLIMITED_OCR_URL", "")
 ).strip().rstrip("/")
-UNLIMITED_OCR_TIMEOUT = float(os.environ.get("FACTORY_UNLIMITED_OCR_TIMEOUT", "300"))
 # Prefer explicit env; never inherit a hard-coded llm-qwen9b DNS default.
 QWEN9B_DOC_URL = (
     os.environ.get("FACTORY_QWEN9B_DOC_URL")
@@ -86,24 +85,20 @@ def _vision_page_indices(ocr_slices: list[str], page_count: int) -> list[int]:
     return selected
 
 
-async def _unlimited_ocr_baseline(source: Path) -> str | None:
+async def _unlimited_ocr_baseline(
+    source: Path,
+    pages: list[Path] | None = None,
+) -> str | None:
+    """Verbatim OCR baseline for the whole document.
+
+    Unlimited-OCR reads page images; a PDF comes back 200 with empty markdown,
+    so ``pages`` (the rendered PNGs) carries the baseline in that case.
+    """
     if not UNLIMITED_OCR_URL:
         return None
-    data = source.read_bytes()
-    files = {"file": (source.name, data, "application/octet-stream")}
-    try:
-        async with httpx.AsyncClient(timeout=UNLIMITED_OCR_TIMEOUT) as client:
-            resp = await client.post(
-                f"{UNLIMITED_OCR_URL}/v1/parse",
-                params={"filename": source.name},
-                files=files,
-            )
-            if resp.status_code >= 400:
-                return None
-            md = str(resp.json().get("markdown") or "").strip()
-            return md or None
-    except Exception:
-        return None
+    from factory_ocr import unlimited_ocr_markdown
+
+    return await unlimited_ocr_markdown(source, vision_pages=pages)
 
 
 def _vision_user_content(page_path: Path, ocr_slice: str, page_num: int, total: int) -> list[dict]:
@@ -193,7 +188,7 @@ async def pixelrag_doc_markdown(
         return None, {}
 
     ocr_path = source if source.suffix.lower() == ".pdf" or not vision_pages else pages[0]
-    baseline = await _unlimited_ocr_baseline(ocr_path)
+    baseline = await _unlimited_ocr_baseline(ocr_path, pages)
     ocr_slices = _split_baseline_pages(baseline or "", len(pages))
 
     base_url = (doc_url or QWEN9B_DOC_URL).strip()

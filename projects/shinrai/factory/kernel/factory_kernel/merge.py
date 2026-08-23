@@ -209,10 +209,25 @@ def best_sheet_thickness(ocr_dims: list[OcrDimension], ocr_text: str = "") -> fl
     return None
 
 
+# HTML tag, e.g. `<td rowspan="3">`. A letter must follow `<` so a tolerance
+# callout like `<0.05` is never mistaken for markup.
+_HTML_TAG = re.compile(r"</?[A-Za-z][^>]*>")
+
+
+def strip_markup(text: str) -> str:
+    """Drop HTML tags, keep their text.
+
+    The document lanes return tables as HTML. Inside a tag, `rowspan="3"` reads
+    as `3"` — three inches — which silently flips a millimetre drawing to
+    imperial. Attributes are layout, never dimensions; cell text is both.
+    """
+    return _HTML_TAG.sub(" ", text or "")
+
+
 def parse_ocr_dimensions(text: str) -> list[OcrDimension]:
     """Extract labeled dimensions from ingest OCR text."""
     # European decimal comma → dot for numeric parsing
-    normalized = re.sub(r"(\d),(\d)", r"\1.\2", text)
+    normalized = re.sub(r"(\d),(\d)", r"\1.\2", strip_markup(text))
     dims: list[OcrDimension] = []
     seen: set[tuple[str, float]] = set()
 

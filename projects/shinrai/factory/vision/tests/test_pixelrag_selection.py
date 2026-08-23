@@ -27,7 +27,7 @@ def test_pixelrag_keeps_all_pages_but_fuses_only_selected_pages(tmp_path, monkey
     drawing = "図番 A-100 尺度 1:2 部品名称 bracket 120 mm 80 mm φ10 t=6"
     calls: list[int] = []
 
-    async def baseline(_source):
+    async def baseline(_source, _pages=None):
         return f"{cover}\n<PAGE>\n{drawing}"
 
     async def fuse(_page, _ocr, *, page_num, **_kwargs):

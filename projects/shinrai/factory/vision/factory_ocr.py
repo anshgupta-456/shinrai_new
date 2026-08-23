@@ -12,7 +12,7 @@ from typing import Any
 import httpx
 
 from factory_kernel.document_context import form_without_drawing_geometry, parse_document_context
-from factory_kernel.merge import parse_ocr_dimensions
+from factory_kernel.merge import parse_ocr_dimensions, strip_markup
 from factory_kernel.verify import _expected_feature_count, _count_labeled_parts, _SHEET_METAL_KEYWORDS
 
 DEFAULT_INGEST_URL = os.environ.get("FACTORY_INGEST_URL", "http://127.0.0.1:8209")
@@ -53,24 +53,50 @@ def markdown_page_count(markdown: str) -> int:
     return len(markers) if markers[0].start() == 0 else len(markers) + 1
 
 
-async def unlimited_ocr_markdown(image_path: Path) -> str | None:
-    if not UNLIMITED_OCR_URL:
-        return None
-    data = image_path.read_bytes()
-    files = {"file": (image_path.name, data, "application/octet-stream")}
+async def _unlimited_ocr_one(client: httpx.AsyncClient, path: Path) -> str | None:
     try:
-        async with httpx.AsyncClient(timeout=UNLIMITED_OCR_TIMEOUT) as client:
-            resp = await client.post(
-                f"{UNLIMITED_OCR_URL}/v1/parse",
-                params={"filename": image_path.name},
-                files=files,
-            )
-            if resp.status_code >= 400:
-                return None
-            md = str(resp.json().get("markdown") or "").strip()
-            return md or None
+        resp = await client.post(
+            f"{UNLIMITED_OCR_URL}/v1/parse",
+            params={"filename": path.name},
+            files={"file": (path.name, path.read_bytes(), "application/octet-stream")},
+        )
+        if resp.status_code >= 400:
+            return None
+        return str(resp.json().get("markdown") or "").strip() or None
     except Exception:
         return None
+
+
+def stitch_ocr_pages(parts: list[str | None]) -> str | None:
+    """Join per-page markdown under exactly one <PAGE> marker per page."""
+    bodies = [_PAGE_MARKER.sub("", part).strip() for part in parts if part and part.strip()]
+    bodies = [b for b in bodies if b]
+    if not bodies:
+        return None
+    return "\n".join(f"<PAGE>\n{body}" for body in bodies)
+
+
+async def unlimited_ocr_markdown(
+    image_path: Path,
+    *,
+    vision_pages: list[Path] | None = None,
+) -> str | None:
+    """Verbatim Unlimited-OCR markdown for a source document.
+
+    The service reads page images. Handed a PDF it answers 200 with an empty
+    markdown rather than an error, so a PDF whose pages this job already
+    rendered is read page by page instead of being silently dropped.
+    """
+    if not UNLIMITED_OCR_URL:
+        return None
+    async with httpx.AsyncClient(timeout=UNLIMITED_OCR_TIMEOUT) as client:
+        md = await _unlimited_ocr_one(client, image_path)
+        if md:
+            return md
+        pages = [page for page in (vision_pages or []) if page != image_path]
+        if not pages:
+            return None
+        return stitch_ocr_pages([await _unlimited_ocr_one(client, page) for page in pages])
 
 
 async def qwen9b_doc_markdown(image_path: Path, *, vision_pages: list[Path] | None = None) -> str | None:
@@ -125,7 +151,7 @@ async def hybrid_doc_markdown(
         md = await qwen9b_doc_markdown(image_path, vision_pages=vision_pages)
         if md:
             return md, "qwen9b"
-        md = await unlimited_ocr_markdown(image_path)
+        md = await unlimited_ocr_markdown(image_path, vision_pages=vision_pages)
         if md:
             return md, "unlimited-ocr"
         return None, ""
@@ -133,12 +159,12 @@ async def hybrid_doc_markdown(
         md = await qwen9b_doc_markdown(image_path, vision_pages=vision_pages)
         if md:
             return md, "qwen9b"
-        md = await unlimited_ocr_markdown(image_path)
+        md = await unlimited_ocr_markdown(image_path, vision_pages=vision_pages)
         if md:
             return md, "unlimited-ocr"
         return None, ""
     if lane == "unlimited-ocr":
-        md = await unlimited_ocr_markdown(image_path)
+        md = await unlimited_ocr_markdown(image_path, vision_pages=vision_pages)
         if md:
             return md, "unlimited-ocr"
         return None, ""
@@ -146,7 +172,7 @@ async def hybrid_doc_markdown(
     md = await qwen9b_doc_markdown(image_path, vision_pages=vision_pages)
     if md:
         return md, "qwen9b"
-    md = await unlimited_ocr_markdown(image_path)
+    md = await unlimited_ocr_markdown(image_path, vision_pages=vision_pages)
     if md:
         return md, "unlimited-ocr"
     return None, ""
@@ -259,19 +285,27 @@ def attach_document_context(
     return ir_dict
 
 
-_BARE_NUM = re.compile(r"(?<![\d.\-])(\d{2,4}(?:\.\d+)?)(?![\d.])")
+# A plate edge is a bare number. A number welded to a letter is a material grade
+# or a drawing number (SUS304, SPHC, Ａ0770), and a number behind ø/φ/の/R is a
+# diameter callout — none of those are outline dimensions. Reading "SUS304" as a
+# 304 mm edge is how a Ø100 flange became a 304×261 plate.
+_BARE_NUM = re.compile(
+    r"(?<![\d.\-A-Za-zＡ-Ｚａ-ｚ°øØΦφのR])(\d{2,4}(?:\.\d+)?)(?![\d.])"
+)
 _NOISE_LINE = re.compile(
     r"(年|月|日|時|分|TEL|FAX|No\.?|〒|\d{3}-\d{4}|数量|個|枚|見積|注文|株式会社|有限会社)",
     re.IGNORECASE,
 )
 _PLATE_LINEAR_MAX = 800.0
 _PLATE_LINEAR_MIN = 10.0
+# Above this a printed diameter is the part outline, below it a hole.
+_OUTLINE_DIAMETER_MIN = 50.0
 _SLOT_KEYWORDS = re.compile(r"長穴|スロット|slot|cutout|開口|抜き|window", re.IGNORECASE)
 
 
 def harvest_plate_dims(text: str) -> list[float]:
     vals: set[float] = set()
-    for line in (text or "").splitlines():
+    for line in strip_markup(text).splitlines():
         if _NOISE_LINE.search(line):
             continue
         for m in _BARE_NUM.finditer(line):
@@ -394,6 +428,58 @@ def stamp_drawing_complexity(ir: dict[str, Any], text: str) -> dict[str, Any]:
     return ir
 
 
+def _degraded_clarify() -> dict[str, str]:
+    return {
+        "code": "vision_degraded",
+        "message_en": "Automatic vision failed — geometry was inferred from OCR only. Review every dimension before generating.",
+        "message_ja": "ビジョン読取に失敗したため、OCRのみから形状を推定しました。生成前に全寸法を確認してください。",
+    }
+
+
+def _fallback_disk_ir(
+    text: str,
+    dims: list[Any],
+    *,
+    units: str,
+    thicknesses: list[float],
+) -> dict[str, Any] | None:
+    """OCR-only outline for a disk/flange drawing — a circle, never a rectangle.
+
+    The plate reconstruction below picks the two largest bare numbers as edges,
+    which on a round part turns a material grade and OCR noise into a rectangle.
+    A drawing the classifier reads as a flange gets its outline from the largest
+    printed diameter instead, and stays degraded so review still owns it.
+    """
+    outline = sorted(
+        {d.value for d in dims if d.kind == "diameter" and d.value > _OUTLINE_DIAMETER_MIN},
+        reverse=True,
+    )
+    if not outline:
+        # No printed diameter big enough to be an outline — say so rather than
+        # inventing a shape. The caller falls through to the clarify stub.
+        return None
+    outer = outline[0]
+    ir: dict[str, Any] = {
+        "units": units,
+        "view": "front",
+        "entities": [{"kind": "circle", "id": "disk", "center": [0, 0], "diameter": outer}],
+        "dimensions": [{"type": "diameter", "id": "ocr_od", "value": outer, "target": "disk"}],
+        "features": [],
+        "ops": [],
+        "metadata": {
+            "ocr_text": text[:4000],
+            "vision_degraded": True,
+            "fugu": True,
+            "part_family": "disk",
+            "ocr_outline_source": "ocr_diameter",
+        },
+        "clarify": [_degraded_clarify()],
+    }
+    if thicknesses:
+        ir["ops"].append({"kind": "extrude", "profile": "disk", "height": thicknesses[0]})
+    return stamp_drawing_complexity(ir, text)
+
+
 def fallback_ir_from_ocr(ingest_payload: dict[str, Any]) -> dict[str, Any] | None:
     text = ocr_text_from_ingest(ingest_payload)
     dims = parse_ocr_dimensions(text)
@@ -405,6 +491,12 @@ def fallback_ir_from_ocr(ingest_payload: dict[str, Any]) -> dict[str, Any] | Non
     )
     linears = sorted({d.value for d in dims if d.kind == "linear"}, reverse=True)
     thicknesses = [d.value for d in dims if d.kind == "thickness" and 0.1 <= d.value <= 100.0]
+
+    from engineering_parser.part_family import PartFamily, classify_part_family
+
+    if classify_part_family(text) is PartFamily.DISK:
+        return _fallback_disk_ir(text, dims, units=units, thicknesses=thicknesses)
+
     harvested = harvest_plate_dims(text)
     pair = _plausible_plate_pair(linears, harvested)
     if pair is None:
@@ -433,13 +525,7 @@ def fallback_ir_from_ocr(ingest_payload: dict[str, Any]) -> dict[str, Any] | Non
         )
     if thicknesses:
         ir["ops"].append({"kind": "extrude", "profile": "plate", "height": thicknesses[0]})
-    ir.setdefault("clarify", []).append(
-        {
-            "code": "vision_degraded",
-            "message_en": "Automatic vision failed — geometry was inferred from OCR only. Review every dimension before generating.",
-            "message_ja": "ビジョン読取に失敗したため、OCRのみから形状を推定しました。生成前に全寸法を確認してください。",
-        }
-    )
+    ir.setdefault("clarify", []).append(_degraded_clarify())
     return stamp_drawing_complexity(ir, text)
 
 
