@@ -283,7 +283,35 @@ def test_the_genius_context_arithmetic_matches_what_the_resolver_will_emit() -> 
     the product here means a manifest edit that breaks the arithmetic fails a test rather than
     silently giving each session a fraction of its declared context."""
     policy = unwrap(_parse(GENIUS)).policy
-    assert int(policy.max_context_per_session) * int(policy.max_concurrent_sequences) == 131_072
+    assert int(policy.max_context_per_session) * int(policy.max_concurrent_sequences) == 294_912
+
+
+# hermes refuses a `model.context_length` below this, so the runtime homes declare exactly it.
+_HERMES_MIN_CONTEXT = 64_000
+# mk-home.sh: SHINRAI_GENIUS_MAX_TOKENS default.
+_GENIUS_MAX_TOKENS = 8_192
+
+
+def test_a_slot_can_hold_the_declared_context_AND_the_generation() -> None:
+    """The per-slot ceiling, not the total, is what a conversation actually runs in.
+
+    This is the assertion whose absence let 32768/slot stand while the runtime homes declared
+    64000: the two numbers lived in different repositories and nothing compared them. A slot
+    must hold the prompt hermes will grow to its declared ceiling PLUS the tokens it is allowed
+    to generate — hermes compresses against `context_length` and knows nothing about `-np`.
+
+    It also fails the fix that was proposed for the old value: `-np 2` would have given 65536
+    per slot, which is still short of 72192. Halving concurrency AND remaining
+    under-provisioned is the outcome this test exists to make impossible to ship.
+    """
+    policy = unwrap(_parse(GENIUS)).policy
+    per_slot = int(policy.max_context_per_session)
+    required = _HERMES_MIN_CONTEXT + _GENIUS_MAX_TOKENS
+    assert per_slot >= required, (
+        f"a slot holds {per_slot} tokens but must hold {required} "
+        f"({_HERMES_MIN_CONTEXT} declared context + {_GENIUS_MAX_TOKENS} generation). "
+        "Raising SHINRAI_GENIUS_MAX_TOKENS without raising max_context_per_session lands here."
+    )
 
 
 # -- the probe, and the ways it must differ ------------------------------------------------

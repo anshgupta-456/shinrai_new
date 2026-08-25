@@ -149,6 +149,56 @@ FACTORY_UNLIMITED_OCR_URL=${SHINRAI_UNLIMITED_OCR_URL:-http://127.0.0.1:9010}
 # Bring-up: bash ops/laptop-factory-cutover-up.sh --up
 # Prove:     npx tsx ops/laptop-factory-cutover-prove.ts
 # Rollback:  bash ops/laptop-factory-cutover-up.sh --down
+# ── Moat + read channel — SHARED SECRETS, must MATCH the H200 runtime homes ──
+# Generated on the H200 by ops/h200-hermes-gbrain-bringup.sh and persisted 0600:
+#   ~/.shinrai/moat-secret.txt          → SHINRAI_MOAT_SECRET
+#   ~/.shinrai/runtime-service-key.txt  → SHINRAI_RUNTIME_SERVICE_KEY
+# Copy both onto this plane before starting Core. They are shared, not per-plane,
+# and a mismatch fails in a way that does not look like a config error:
+#   · moat      — Core VERIFIES the token hermes minted and never re-signs it, so
+#                 a different secret makes every approval fail signature check.
+#                 That reads as "the moat is broken", not "the variable is wrong".
+#   · read key  — Core's /internal/read authenticates the runtime with it; a
+#                 mismatch is a 401 and the agent silently loses its eyes, which
+#                 reads as "the model ignored the document".
+# Empty here on purpose: Core fails CLOSED on both, which is the right failure.
+SHINRAI_MOAT_SECRET=${SHINRAI_MOAT_SECRET:-}
+SHINRAI_RUNTIME_SERVICE_KEY=${SHINRAI_RUNTIME_SERVICE_KEY:-}
+# One runtime per product (Edu⟂Corp by construction). The laptop tunnel forwards
+# 8801/8802/8805; Core refuses to fall back, so a missing one answers 503.
+SHINRAI_AGENT_RUNTIME_URL_CORPORATE=${SHINRAI_AGENT_RUNTIME_URL_CORPORATE:-http://127.0.0.1:8801}
+SHINRAI_AGENT_RUNTIME_URL_EDUCATION=${SHINRAI_AGENT_RUNTIME_URL_EDUCATION:-http://127.0.0.1:8802}
+SHINRAI_AGENT_RUNTIME_URL_FACTORY=${SHINRAI_AGENT_RUNTIME_URL_FACTORY:-http://127.0.0.1:8805}
+# Per-product runtime API keys — H200 ~/.shinrai/runtime-key-<product>.txt
+SHINRAI_AGENT_RUNTIME_KEY_CORPORATE=${SHINRAI_AGENT_RUNTIME_KEY_CORPORATE:-}
+SHINRAI_AGENT_RUNTIME_KEY_EDUCATION=${SHINRAI_AGENT_RUNTIME_KEY_EDUCATION:-}
+SHINRAI_AGENT_RUNTIME_KEY_FACTORY=${SHINRAI_AGENT_RUNTIME_KEY_FACTORY:-}
+# ── Education routines + webhook ingress (E5.1 / E5.2) — DEFAULT OFF ─────────
+# Both run in Core BE on THIS plane, not on the H200. Left off deliberately: a
+# scheduler that starts agent turns, and a public ingress that accepts signed
+# payloads, are not capabilities a bring-up should hand you by default. Whatever
+# they cause is still only a MINTED DRAFT behind the moat — neither can land a
+# grade — but the human should choose to switch them on.
+#
+# Overnight pre-grade + reminder digest. Hours are LOCAL to the box running Core.
+# Verify: N pending approvals and ZERO committed grade records.
+# SHINRAI_ROUTINES_ENABLED=1
+# SHINRAI_ROUTINES_HOUR_START=1
+# SHINRAI_ROUTINES_HOUR_END=5
+# SHINRAI_ROUTINES_INTERVAL_S=1800
+# SHINRAI_ROUTINES_MAX_PER_RUN=20
+# SHINRAI_ROUTINES_MIN_AGE_MIN=30
+# SHINRAI_ROUTINES_STALE_DAYS=3
+#
+# Webhook ingress: POST /hooks/<route>, HMAC over "<x-shinrai-timestamp>.<raw body>".
+# The namespace is bound HERE and never read from the request body, so one leaked
+# route secret cannot become a cross-tenant write. Secret must be >= 32 chars; a
+# route missing any field stays 404. deliver_only runs no model.
+# SHINRAI_WEBHOOK_ROUTES=lms-submission
+# SHINRAI_WEBHOOK_SECRET_LMS_SUBMISSION=
+# SHINRAI_WEBHOOK_TENANT_LMS_SUBMISSION=
+# SHINRAI_WEBHOOK_PRODUCT_LMS_SUBMISSION=education
+# SHINRAI_WEBHOOK_MODE_LMS_SUBMISSION=deliver_only
 # Optional Qwen9B on H200 (example — leave commented until sidecar warm):
 # SHINRAI_QWEN9B_DOC_URL=http://127.0.0.1:8009/v1
 # FACTORY_QWEN9B_VL_URL=http://127.0.0.1:8009/v1

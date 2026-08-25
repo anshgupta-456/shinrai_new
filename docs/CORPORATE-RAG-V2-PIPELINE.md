@@ -558,9 +558,32 @@ comment still explaining the old rationale.
 runtime home declares `context_length: 64000`.
 
 Prompts in this eval run ~10K, so it does not bite here, and hermes refuses a `context_length`
-below its 64K floor — meaning the real fix is `-np 2` on the engine (→ 65536/slot), not a smaller
-declared context. Recorded in the template; **not changed**, because it is an engine-topology
+below its 64K floor. Recorded in the template; **not changed**, because it is an engine-topology
 decision and the run in flight does not need it.
+
+> ✅ **RESOLVED 2026-08-23 — and the fix proposed here was wrong twice.**
+>
+> This section originally concluded "the real fix is `-np 2` on the engine (→ 65536/slot)".
+> Neither half survives contact with the resolver:
+>
+> 1. **It was a false dilemma.** `-c` is not an input. `spark/plugins/args.py` emits
+>    `-c = max_context_per_session × max_concurrent_sequences`, so raising per-session context
+>    raises `-c` and leaves `-np` alone. Slots were never the currency for context. The framing
+>    came from reading the measured launch line `-c 131072 -np 4` as a setting rather than as a
+>    consequence of `32768 × 4`.
+> 2. **`-np 2` would not have cleared the floor anyway.** A slot must hold the declared context
+>    AND the generation: `64000 + SHINRAI_GENIUS_MAX_TOKENS (8192) = 72192`. The proposed
+>    65536/slot is 6656 short. It would have halved concurrency and stayed under-provisioned.
+>
+> Fixed at the source of truth — `projects/spark/models/gemma-4-26b-a4b-qat/model.yaml` now
+> declares `max_context_per_session: 73728` with `max_concurrent_sequences: 4`, so the resolver
+> emits `-c 294912 -np 4` = **73728 per slot**. Cost, from that manifest's own measured KV terms:
+> **+2.20 GB** (2.891 → 5.09 GB) against a 60 GB `kv_pool_bytes`. Concurrency unchanged at 4.
+>
+> The gap that let this stand: the two numbers lived in different repositories — the engine's
+> per-slot ceiling in `projects/spark`, hermes's declared ceiling in `projects/shinrai/agents` —
+> and nothing compared them. There is now a test that does
+> (`test_a_slot_can_hold_the_declared_context_AND_the_generation`).
 
 ### W0.2f — MOAT_SECRET is empty in the H200 runtime home
 

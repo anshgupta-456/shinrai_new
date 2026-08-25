@@ -42,6 +42,18 @@ GENIUS_ENGINE_LOCAL="${H200_GENIUS_ENGINE_LOCAL_PORT:-8082}"
 FACTORY_VLM_LOCAL="${H200_FACTORY_VLM_LOCAL_PORT:-8083}"
 SIL_LOCAL="${H200_SIL_LOCAL_PORT:-8700}"
 HERMES_LOCAL="${H200_HERMES_LOCAL_PORT:-8801}"
+# ONE RUNTIME PER PRODUCT (Edu⟂Corp by construction). Only corporate :8801 was
+# forwarded, so Core resolved SHINRAI_AGENT_RUNTIME_URL_EDUCATION → :8802 against
+# nothing and Education answered 503 — and Core refuses to fall back to another
+# product's runtime, correctly, so this presented as "Education is broken" rather
+# than as a missing tunnel.
+HERMES_EDU_LOCAL="${H200_HERMES_EDU_LOCAL_PORT:-8802}"
+HERMES_FACTORY_LOCAL="${H200_HERMES_FACTORY_LOCAL_PORT:-8805}"
+# REVERSE: H200 → laptop. Core owns /internal/read and runs on THIS plane, so the
+# agent's read tools (files_list / file_read / brain_search, E0) call back across
+# this one. Every other forward here is laptop → H200; this is the only hop that
+# goes the other way, which is why its absence was easy to miss.
+CORE_REMOTE="${H200_CORE_REMOTE_PORT:-3001}"
 OCR_LOCAL="${H200_OCR_LOCAL_PORT:-9010}"
 GBRAIN_LOCAL="${H200_GBRAIN_LOCAL_PORT:-8210}"
 ASR_LOCAL="${H200_ASR_LOCAL_PORT:-8211}"
@@ -82,6 +94,9 @@ SSH_OPTS=(
   -L "${FACTORY_VLM_LOCAL}:127.0.0.1:8083"
   -L "${SIL_LOCAL}:127.0.0.1:8700"
   -L "${HERMES_LOCAL}:127.0.0.1:8801"
+  -L "${HERMES_EDU_LOCAL}:127.0.0.1:8802"
+  -L "${HERMES_FACTORY_LOCAL}:127.0.0.1:8805"
+  -R "${CORE_REMOTE}:127.0.0.1:3001"
   -L "${OCR_LOCAL}:127.0.0.1:9010"
   -L "${GBRAIN_LOCAL}:127.0.0.1:8210"
   -L "${ASR_LOCAL}:127.0.0.1:8211"

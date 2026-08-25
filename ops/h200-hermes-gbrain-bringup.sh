@@ -56,6 +56,45 @@ HERMES_LOG="${SHINRAI_HERMES_LOG:-$LOG_DIR/hermes-$PRODUCT.log}"
 GBRAIN_LOG="${SHINRAI_GBRAIN_LOG:-$LOG_DIR/gbrain.log}"
 KEY_FILE="${SHINRAI_HERMES_KEY_FILE:-$HOME/.shinrai/runtime-key-$PRODUCT.txt}"
 
+# ── Moat + read-channel secrets (P4·5 moat / E0 read channel) ────────────────
+# These were passed to mk-home.sh as EMPTY on fd4 and fd5, and both failures are
+# silent, total, and invisible until someone tries the product:
+#   · no MOAT_SECRET → every mint tool fails closed. The agent cannot produce an
+#     approval draft AT ALL, so approve-then-send has nothing to approve. This
+#     is recorded as W0.2f in docs/CORPORATE-RAG-V2-PIPELINE.md ("the moat
+#     cannot mint on this deployment") and was left open.
+#   · no SERVICE_KEY → every READ tool fails closed (files_list / file_read /
+#     brain_search). mk-home.sh says so on stderr: "read tools will fail closed
+#     in this home". The agent cannot see a document — which is the whole of E0,
+#     and what the overnight grading routine's "read the sheet first" depends on.
+#
+# Generated once, persisted 0600, and REUSED on every bring-up. Regenerating the
+# moat secret on restart would invalidate every pending approval draft in the
+# database — the tokens are verified, never re-signed, so a rotated secret
+# retroactively destroys the queue rather than just affecting new work.
+MOAT_FILE="${SHINRAI_MOAT_SECRET_FILE:-$HOME/.shinrai/moat-secret.txt}"
+SERVICE_KEY_FILE="${SHINRAI_SERVICE_KEY_FILE:-$HOME/.shinrai/runtime-service-key.txt}"
+
+ensure_secret() {  # $1 = path, $2 = label — prints the secret on stdout
+  if [[ -s "$1" ]]; then tr -d '\r\n' <"$1"; return 0; fi
+  local _v
+  _v="$(openssl rand -hex 32)"
+  (umask 077; printf '%s\n' "$_v" >"$1")
+  chmod 600 "$1" 2>/dev/null || true
+  echo "[secret] generated $2 → $1 (copy to the product plane; they must MATCH)" >&2
+  printf '%s' "$_v"
+}
+
+MOAT_SECRET_VALUE="${SHINRAI_MOAT_SECRET:-$(ensure_secret "$MOAT_FILE" MOAT_SECRET)}"
+SERVICE_KEY_VALUE="${SHINRAI_RUNTIME_SERVICE_KEY:-$(ensure_secret "$SERVICE_KEY_FILE" SHINRAI_RUNTIME_SERVICE_KEY)}"
+
+# Core owns /internal/read and runs on the PRODUCT plane (the laptop), not here.
+# Reaching it from this box needs a REVERSE tunnel — ops/h200-spark-laptop-tunnel.sh
+# now opens `-R 3001`. Without that the read tools are registered and authenticated
+# but every call fails to connect; with no key at all they never even try. Two
+# different failures, both looking like "the agent ignored the document".
+export SHINRAI_CORE_INTERNAL_URL="${SHINRAI_CORE_INTERNAL_URL:-http://127.0.0.1:3001/internal/read}"
+
 MODE=all
 for arg in "$@"; do
   case "$arg" in
@@ -107,7 +146,7 @@ start_hermes() {
   API_KEY_OUT="$(
     SHINRAI_RUNTIME_BIND_HOST="${SHINRAI_RUNTIME_BIND_HOST:-127.0.0.1}" \
     bash "$MK" "$HOME_DIR" "$PRODUCT" "$GENIUS_URL" "$HERMES_PORT" "$MODEL" \
-      3<<<"${EXISTING_KEY}" 4<<<"" 5<<<""
+      3<<<"${EXISTING_KEY}" 4<<<"${MOAT_SECRET_VALUE}" 5<<<"${SERVICE_KEY_VALUE}"
   )"
   API_KEY_OUT="$(printf '%s' "$API_KEY_OUT" | tr -d '\r\n' | grep -oE '[0-9a-fA-F]{64}' | tail -n1)"
   [[ -n "$API_KEY_OUT" ]] || { echo "ERROR: mk-home printed empty API key" >&2; exit 1; }
