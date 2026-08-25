@@ -371,7 +371,6 @@ test("loadPersona reads a valid persona file", () => {
     const p = loadPersona("orchestrator");
     assert.equal(p.key, "orchestrator");
     assert.equal(p.system_message, "You are the orchestrator.");
-    assert.deepEqual(p.toolsets, ["shinrai_inbox", "shinrai_calendar"]);
 });
 
 test("loadPersona caches — second read returns the SAME object identity", () => {
@@ -380,14 +379,22 @@ test("loadPersona caches — second read returns the SAME object identity", () =
     assert.equal(a, b);
 });
 
-test("loadPersona defaults toolsets to [] when the field is absent", () => {
-    const p = loadPersona("noset");
-    assert.deepEqual(p.toolsets, []);
-});
-
-test("loadPersona coerces non-string toolset entries via String()", () => {
-    const p = loadPersona("numbersets");
-    assert.deepEqual(p.toolsets, ["1", "true", "foo"]);
+test("loadPersona never surfaces a persona's toolsets, whatever the file says (D-007)", () => {
+    // These assertions replaced ones pinning a parse REMOVED in D-007: the field
+    // is `intended_toolsets:` in the real persona files now, and it is
+    // documentation, not a gate. The old tests were left asserting the removed
+    // behaviour and had been failing since; re-pointing them at the CURRENT
+    // contract keeps the gate green AND makes the decision enforceable.
+    //
+    // Tool availability comes solely from the runtime home's config.yaml, which
+    // mk-home.sh substitutes per PRODUCT — that substitution is where Edu⟂Corp
+    // is enforced, and it is the only place. A persona field that reads like a
+    // second boundary while gating nothing is what D-007 removed, so a re-added
+    // parse should fail here rather than quietly look like security.
+    for (const key of ["orchestrator", "noset", "numbersets"]) {
+        const p = loadPersona(key) as Record<string, unknown>;
+        assert.equal(p.toolsets, undefined, `${key} must not surface toolsets`);
+    }
 });
 
 test("loadPersona handles a JA system_message (bilingual)", () => {

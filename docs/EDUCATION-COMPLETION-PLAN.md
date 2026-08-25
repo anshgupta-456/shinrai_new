@@ -42,8 +42,8 @@ highest-value decision in this plan is to apply the pivot Education has not had.
 | `ROADMAP-P9.md` P9·6.2 | "**Teacher corrects grading tone once → skill patched for next session.**" Gate: "correct rubric weighting in session 1; session 2 starts already knowing" | ❌ `background_review` vendored, disabled |
 | `ROADMAP-P9.md` P9·6.4 | **GA blocker:** memory/skills are per-**PRODUCT** `HERMES_HOME`, not per-tenant. Multi-tenant Education would leak one school's learned rubric into another's | ❌ Open |
 | `ROADMAP-P9.md` P9·7.1/7.5 | Vision toolset for "**Grading photographed handwritten answer sheets** (huge for JP schools)"; context engine pinning moat/TRUST frames for "**90-turn grading marathons**" | ❌ Both |
-| `ROADMAP.md` P10·A2/A4, B3 | Empty states for grading/exams; mobile collapse; `<EvidencePanel>` on the grading dock | ❌ All open |
-| `ROADMAP.md` P10·C3 | Knowledge-approval gate — ingested docs land PENDING until a human approves them into retrieval | ❌ Open (directly relevant to exam sources) |
+| `ROADMAP.md` P10·A2/A4, B3 | Empty states for grading/exams; mobile collapse; `<EvidencePanel>` on the grading dock | ⚠️ EmptyState shipped; ErrorState 2026-08-25; mobile collapse + dock citations already present |
+| `ROADMAP.md` P10·C3 | Knowledge-approval gate — ingested docs land PENDING until a human approves them into retrieval | ✅ Education `exam_source` 2026-08-25 (retrieval withhold, not a mint kind) |
 | `ADR-0005` | `SHINRAI_ALLOWED_PRODUCTS` "gates unlicensed SKUs" | ⚠️ **Documented but not implemented** — the string appears nowhere in `BE/src`. Same for `deploy/product/compose.education.yml` in `ARCHITECTURE-PRODUCT-SPLIT.md` |
 | `ACTION-LAYER.md` | A shipped, tested evidence contract: **no evidence → no Action**; `quoteOccursIn()` verbatim guard; confidence tiers; *"the model may direct attention, **it may never supply facts**"* | ✅ Built — **and grading does not use it** |
 | `planning/hitl-architecture.md` + `evaluation/hitl-benchmark.md` | Factory's adopted pivot: extract → **human reviews/corrects every element** → generate only from the validated representation. "Autonomy becomes a *degree*, not a binary outcome." Scored by **operator work removed** | ✅ For Factory. ❌ Education never got it |
@@ -71,12 +71,12 @@ highest-value decision in this plan is to apply the pivot Education has not had.
 | **F3** | HIGH | **No domain model.** No student, roster, class, rubric or exam entity exists. Grades are 0-byte `files` rows with JSON in `meta` (the P8·7 "no new tables" doctrine). No per-question scores, no aggregation, no export. | `BE/src/lib/recordExecutors.ts:43` [R] | Implied by PRODUCT-DESIGN's unmet "per-question" promise |
 | **F4** | HIGH | **The teacher seals blind.** `ApprovalCard` renders `title` + `summary` only — approving an exam shows zero questions. | `frontend/src/components/approvals/ApprovalCard.tsx:247` [R] | **Yes** — TOOL-GAPS #6 "doc suggest/edit bubbles → exam review UX" |
 | **F5** | HIGH | **Grading has no evidence contract** — while `ACTION-LAYER.md` ships a tested one next door. `rubric_notes` is free text; nothing verifies a quoted span occurs in the submission. A grade is exactly the artifact that must never be fabricated. | `ACTION-LAYER.md` §4 vs `agents/shinrai/tools/grading_commit.py` [R] | Pattern exists, unapplied |
-| **F6** | MED | **Desktop mint bridge repeats F2 + a key mismatch.** `payloadFor("exam_publish")` → `{exam_id}` only; `grading_commit` emits `student_id` but the executor requires `submission_id` → throws at landing. | `desktop/stage8/src/mintBridge.js:85` [R] | No |
+| **F6** | MED | ~~**Desktop mint bridge repeats F2 + a key mismatch.**~~ **CLOSED 2026-08-25.** `grading_commit` emits `submission_id` + gradesheet fields; `exam_publish` now also forwards `source_file_ids` (was dropped on the desktop path). | `desktop/stage8/src/mintBridge.js` | No |
 | **F7** | MED | **No test crosses the Python↔TS seam** — which is how F2 shipped green. Both executor suites hand-build the approval body and assert on a title the live path could not produce. | `BE/tests/record-executors.smoke.mjs:52` [R] | No |
-| **F8** | MED | `audience` is required by the tool but named in no prompt, persona or UI. | `agents/shinrai/tools/exam_publish.py:33` [V] | No |
-| **F9** | MED | **Record rows pollute Files.** `FILES_INTERNAL_KINDS` hides `submission` but not `grade`/`exam`/`exam_source`/`task`/`vault`. | `frontend/src/components/files/FilesView.tsx:28` [R] | No |
-| **F10** | MED | **Consistency check is string-coupled** — regexes score+student out of the mint *title*; change `title_of` and it silently no-ops. It also re-grades from the chat message, inheriting F1's blindness. | `BE/src/lib/consistency.ts:78` [R] | No |
-| **F11** | MED | **Exams inherits a known reliability defect.** P8·5 logged 26B exam tool-call variance; the two designed mitigations (tool_search schema diet, N-draft aggregation) are both unbuilt. | `ROADMAP-P9.md` P9·2.5, P9·3.3 | **Yes**, twice |
+| ~~**F8**~~ | MED | ~~`audience` is required by the tool but named in no prompt, persona or UI.~~ **CLOSED 2026-08-25.** Dropped from `required` (inventing a class to pass the gate was worse). Optional in the exams persona: pass only when the teacher named a class. ApprovalDetail still shows it when present. | `exam_publish.py` · `personas/exams.yaml` | No |
+| ~~**F9**~~ | MED | ~~**Record rows pollute Files.**~~ **CLOSED.** `FILES_INTERNAL_KINDS` hides recording/transcript/minutes/submission/grade/exam/exam_source/task/vault. | `FilesView.tsx` | No |
+| ~~**F10**~~ | MED | ~~**Consistency check is string-coupled** and re-grades the chat.~~ **CLOSED 2026-08-25.** Score/subject from the verified body (title regex is fallback). Material is the retrieved submission (+ rubric when bound); chat text only if extract is empty. | `consistency.ts` | No |
+| ~~F11~~ | MED | ~~**Exams inherits a known reliability defect.** P8·5 logged 26B exam tool-call variance; the two designed mitigations (tool_search schema diet, N-draft aggregation) are both unbuilt.~~ **CLOSED 2026-08-23 (E2.3)** — all three mitigations built; see §4 E2.3. **But note what P8·5 actually recorded.** The whole primary source is one parenthetical in `STATUS.md:519` — "exams tool-use variance (prompt tune)" — from the 2026-06-11 capability-verify run. No repro, no rate, no failed-call detail, and its own suggested remedy was a *prompt tune*, not either of the two mitigations later assigned to it in `ROADMAP-P9`. So the honest claim for E2.3 is "no regression, and three real defect classes now caught", NOT "the P8·5 variance is fixed" — nothing here can measure a defect that was never characterised. If it recurs, characterise it first. | `ROADMAP-P9.md` P9·2.5, P9·3.3 · `STATUS.md:519` | **Yes**, twice |
 | **F12** | LOW | Exam↔source linkage is string similarity, not a stored `source_file_id`. | `ExamRecords.tsx:412` [R] | No |
 | **F13** | LOW | **No Education eval.** The handwritten corpus logs in as `product: corporate` and measures generic RAG. The corpora were chosen at P9·3 and never fetched. | `evaluation/config.handwritten.yaml:29` [R] | **Yes** — P9·3.1 |
 
@@ -150,7 +150,7 @@ Nothing else in Education is trustworthy until this lands. Discharges the oldest
 | **E1.3** | Extend `grading_commit` with `per_question_json` + `rubric_file_id` — **declaring every field the cockpit reads** (the F2 lesson). Union stays frozen at 10 kinds. | frozen-union law |
 | **E1.4** | **Grading review UI**: the gradesheet as an editable table — per-question score input, evidence quote with its bbox citation, teacher override, `clarify_code` rendered as a question with an input (never a silent zero). Mint fires from the **validated** table. | hitl-architecture §3 |
 | **E1.5** | Surface the draft body through `listApprovals` and give `ApprovalCard` per-kind detail (exam → the questions; grade → the table). Fixes F4 for both kinds. | TOOL-GAPS #6 |
-| **E1.6** | `source_file_ids` on `exam_publish` (F12); prompt for `audience` or drop it from `required` (F8); hide record kinds from Files (F9); de-string the consistency check and re-grade from the *retrieved* submission (F10); fix the desktop bridge (F6). | — |
+| **E1.6** | ✅ **DONE 2026-08-25.** `source_file_ids` on `exam_publish` + ExamRecords reader; `audience` optional (never required, persona: only when the teacher named a class); record kinds hidden from Files; consistency reads the verified body and re-grades the retrieved submission/rubric (chat fallback); desktop `mintBridge` mirrors the Python schemas including `source_file_ids` (was dropping the linkage on the desktop mint path). | — |
 
 **Gate:** a teacher who never saw the chat can review and correct a full sheet from the cockpit alone, and the
 committed record equals what they validated — byte for byte.
@@ -160,26 +160,26 @@ committed record equals what they validated — byte for byte.
 | Task | What | P-ref |
 |---|---|---|
 | **E2.1** | **Batch grading via `delegate_task`** — one child per submission, each minting its own draft. Prereq: activate `thread_context` contextvar propagation (the GHSA-qg5c-hvr5-hjgr class bug) and verify children inherit interrupt. | **P9·2.2** (designed, unbuilt) |
-| **E2.2** | **Batch review screen** — 30 sheets, one page, sorted by confidence and consistency-disagreement, seal-all-with-exceptions. 30 individual ApprovalCards is not a UI. | P9·2.2 gate |
-| **E2.3** | **Exams N-draft aggregation** + `tool_search` schema diet — the two designed mitigations for the P8·5 exam variance. | **P9·2.5 + P9·3.3** |
-| **E2.4** | **Vision on photographed sheets** — wire the `vision` toolset to genius+mmproj. Note Factory's K-012 lesson: *"no genuine handwriting in any ground-truth corpus"* — validate on real photos, never synthetic renders. | **P9·7.1** |
-| **E2.5** | Context engine pinning `approval_draft` + TRUST frames as never-compress, for long grading sessions. | **P9·7.5** |
+| **E2.2** | ✅ **DONE 2026-08-25.** Compact batch table: flagged drafts stay full cards (sorted worst-first); clean drafts collapse to a score row and expand on review; seal-all-with-exceptions still one HMAC POST each. | P9·2.2 gate |
+| **E2.3** | ✅ **DONE 2026-08-23.** Three mitigations, not two. (a) *Deterministic validation* (`examPaper.ts`, shipped `94e7338b`) — a key matching no choice, a repeated question, a stem with no text. (b) *Schema diet* — tool_search was already live in `auto`, and because every generic platform tool is already in `_HERMES_CORE_TOOLS`, the deferrable set in a SHINRAI home was **exactly the 20 SHINRAI tools**; they are now pinned never-deferrable (VENDOR.md #13) with `ws-tool-audit.py --schemas` as the budget snapshot + guard. (c) *N-draft aggregation* (`examConsistency.ts`) — 3 passes ANSWER the paper without seeing the key, majority → advisory `key_disputed` / `unstable`. Read as N drafts of each ANSWER rather than N re-authorings: the teacher is reviewing a specific draft, and N papers with different questions cannot be aligned item-to-item. **Unmeasured** (E-015); debts D-009/D-010 recorded. **NOT done, and not doable today:** P9·2.5 also says "keep per-page personas on distinct minimal toolsets". There is no per-persona toolset mechanism — `POST /v1/runs` takes no toolset parameter and tool availability comes solely from the per-**PRODUCT** home `config.yaml` (that is D-007/E-002's finding, and why `toolsets:` in a persona was renamed `intended_toolsets:`). A real per-persona diet needs a vendored gateway change; the assistant persona is also Education god-mode, so it would need the full set regardless. Tracked as E-017. | **P9·2.5 + P9·3.3** |
+| **E2.4** | ✅ **WIRED 2026-08-25.** `vision` is on the home `api_server` toolsets; grading persona tells the model to `vision_analyze` attached photos. **Unvalidated on real handwriting** (E-004) — do not claim OCR+vision accuracy. | **P9·7.1** |
+| **E2.5** | ✅ **DONE 2026-08-25.** `shinrai.compression_pins` + additive prune hook (VENDOR.md #14): mint JSON and TRUST bbox citations are never summarised. | **P9·7.5** |
 
 ### E3 — The domain model (gated — see §5)
 
 | Task | What |
 |---|---|
-| **E3.1** | Ns-gated `students`, `rubrics`, `rubric_criteria`, `exams`, `exam_questions`, `grades`, `grade_items` — same `(tenant_id, product)` PK discipline; additive idempotent migration. **Extend `separation.smoke.mjs` in both directions with each table, before use.** |
-| **E3.2** | Roster import (CSV, JA 名簿 headers) + submission→student binding: OCR the name block, propose, **teacher confirms**. Never auto-bind a student to a grade. |
-| **E3.3** | Rubric authoring / promote-an-uploaded-rubric; grades reference `rubric_id`. Enables PRODUCT-DESIGN's "difficulty/coverage controls" for exams. |
-| **E3.4** | Repoint executors to real tables, keep the file-row write one release as fallback, backfill existing rows. |
-| **E3.5** | Gradebook: class × question matrix, distribution, outliers, CSV/xlsx export. |
+| **E3.1** | ✅ **DONE 2026-08-25.** Ns-gated `edu_students`, `edu_rubrics`, `edu_rubric_criteria`, `edu_exams`, `edu_exam_questions`, `edu_grades`, `edu_grade_items` — `(tenant_id, product)` PK; Core + local-first catalog. Separation smoke extended both directions + mutation-proof on `edu_grades`. |
+| **E3.2** | ✅ **API + UI 2026-08-25.** Roster CSV (JA 名簿 headers) + `proposeStudentsForName` + `POST /agent/grades/:id/bind` + grading-page roster panel and per-grade bind. A grade still lands with `student_id=''`; only the teacher bind writes it. **Not done:** OCR of the name block on a photographed sheet feeding propose (needs live vision, E-004). |
+| **E3.3** | ✅ **DONE 2026-08-25.** Authoring UI + promote-an-uploaded-file. `GET/POST /agent/rubrics`, `POST /agent/rubrics/promote`, teacher-confirm `POST /agent/grades/:id/bind-rubric`. Criteria are never invented: promote copies the file title only; the teacher types the points. A landed grade still has `rubric_id=''` until bind. |
+| **E3.4** | ✅ **DONE 2026-08-25.** Executors dual-write `edu_grades` / `edu_exams` on the same store as the file row. File-row fallback kept. Idempotent **backfill** of pre-table `files.kind=grade\|exam` rows on roster/grades/gradebook GET. |
+| **E3.5** | ✅ **DONE.** Gradebook prefers `edu_grades` when present, else files. CSV export unchanged. |
 
 ### E4 — Measurement (Education's missing hygiene layer)
 
 | Task | What | P-ref |
 |---|---|---|
-| **E4.1** | **The cross-boundary contract test** — the gap that let F2 ship. Drive the real Python handler, assert minted-body keys == declared `properties`, land through the executor, assert the cockpit reader finds every field it renders. One per mint tool; catches F2, F6, F8 by construction. | — |
+| **E4.1** | ✅ **DONE 2026-08-23.** `tests/mint-contract.smoke.mjs` drives the real Python mint handler, asserts minted-body keys == declared `properties`, and scans Core + ApprovalDetail consumers so a field nobody declared cannot be read. Skips (does not fail) when the hermes venv is absent. | — |
 | **E4.2** | **Education eval corpus using the already-licensed choices: JMMLU (CC-BY-SA) · IgakuQA · JGLUE.** Honour the negative list: **NIER 全国学力 reproduction is prohibited**, XFUND is NC, RIKEN-SAA is academic-only (**schema as design reference only**). Log in as `product: education`. | **P9·3.1** |
 | **E4.3** | **HITL metrics, not accuracy metrics** — per the Factory benchmark: edits-per-sheet, % items accepted untouched, score MAE vs the teacher's final, and **false-confidence rate** (a confident grade on an unread sheet — the failure that matters). Consistency-disagreement as a proxy signal. | **hitl-benchmark** |
 | **E4.4** | Upgrade `ws-capability-verify.py` probe #10 — it currently grades an answer **typed into the chat**, exactly the path that already works. Make it grade an uploaded file. | — |
@@ -189,8 +189,8 @@ committed record equals what they validated — byte for byte.
 
 | Task | What | P-ref |
 |---|---|---|
-| **E5.1** | Overnight batch pre-grade drafts + deadline reminders. Gate: *N pending approvals, **zero** committed writes.* | **P9·5.2** |
-| **E5.2** | Webhook route: **LMS submission → queue grading draft** (per-route HMAC, idempotency, constrained toolset). | **P9·5.3** |
+| **E5.1** | ✅ **DONE 2026-08-23.** `BE/src/lib/educationRoutines.ts` + `startEducationRoutinesLoop()` in the Google-sync-loop shape (env-gated `SHINRAI_ROUTINES_ENABLED=1`, overnight window, jittered, per-namespace, fail-soft, `unref`'d). Each eligible submission gets ONE ordinary agent turn; the agent mints, a human seals. Core never mints, signs, approves or dispatches an executor — **the gate holds by construction**. Idempotency comes from durable domain state (a landed grade, or ANY draft for that submission **including a rejected one** — a rejection is an answer, not an invitation to re-ask), so no job ledger and **no new table**: E3 stays gated. **Deadline reminders are AGE-based, not deadline-based** — D-001 means no submission carries a due date, so the digest reports what has been waiting more than N days, split into "not graded" vs "drafted, awaiting your seal". Once-a-day guard is durable (a dated marker in the chat itself, not in memory). | **P9·5.2** |
+| **E5.2** | ✅ **DONE 2026-08-23.** `BE/src/routes/hooks.ts` — `POST /hooks/:route`, mounted BEFORE `express.json` so HMAC covers the exact bytes signed. Per-route secret/tenant/product/mode from env; signature base `${timestamp}.${rawBody}` with a 300s skew window (a captured POST is not a licence); fixed-window rate limit; delivery-id cache; `deliver_only` zero-LLM default so standing a route up is never the same act as letting it drive the model. **The namespace is bound to the ROUTE, never read from the body** — mutation-proven in `hooks.smoke.mjs`. Replies 202 before driving the turn, because a grading turn takes minutes and an LMS retry storm of genius turns is a worse failure than a slow one; the duplicate checks make retries harmless. **"Constrained toolset per route" NOT built** — no mechanism exists (E-017); the persona, prompt and fencing are constrained, the toolset is not. | **P9·5.3** |
 | **E5.3** | `background_review` rubric learning — teacher corrects weighting once, session 2 starts knowing. **Blocked by P9·6.4**: memory/skills are per-**product** home, not per-tenant, so one school's learned rubric would leak into another's. Single-tenant homes only, or fix the tenancy seam first. | **P9·6.2 + 6.4** |
 
 ### E6 — UI polish (carry the P10 backlog; do it last)
@@ -198,6 +198,13 @@ committed record equals what they validated — byte for byte.
 P10·A2 empty/error states · A4 mobile collapse for the grading/exams panes · B3 `<EvidencePanel>` on the grading
 dock · C3 knowledge-approval gate for exam sources. These polish surfaces whose *content* is currently wrong —
 they belong after E1, not before.
+
+| Item | Status |
+|---|---|
+| **A2** | EmptyState already on no-submissions / no-sources. **ErrorState wired 2026-08-25** on those lists when fetch fails (previously looked empty). |
+| **A4** | Already: source/submission list `hidden lg:flex` when a file is selected; FileViewer close returns to the list. |
+| **B3** | Already: dock `AgentThread` opens `CitationFlyIn` + citation source strip (was a dead click; fixed earlier). |
+| **C3** | ✅ **DONE 2026-08-25 (Education exam sources).** `knowledge_status=pending` on ingest; grounding withholds those document_ids until `POST /agent/files/:id/knowledge-approve`. Not a mint kind. Pre-gate rows without the flag stay searchable. Corporate ungated. Vectors may already sit in GBrain; retrieval is what is gated. |
 
 ---
 

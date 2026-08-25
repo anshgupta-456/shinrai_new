@@ -104,6 +104,7 @@ function payloadFor(action_kind, args) {
         exam_id: String(args.exam_id || ""),
         title: String(args.title || ""),
         questions_json: String(args.questions_json || ""),
+        source_file_ids: String(args.source_file_ids || ""),
         audience: String(args.audience || ""),
         opens_at: String(args.opens_at || ""),
         notes: String(args.notes || ""),

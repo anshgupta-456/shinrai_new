@@ -9,10 +9,18 @@ import { ApprovalCard } from "@/components/approvals/ApprovalCard";
 import { dockAsk } from "@/components/dock/AssistantDock";
 import { displayName } from "@/components/files/FileViewer";
 import { EmptyState } from "@/components/ui/EmptyState";
+import { ErrorState } from "@/components/ui/ErrorState";
 import { NavIconExams } from "@/components/ui/NavIcons";
 import { SkeletonExamSourceList } from "@/components/ui/Skeleton";
 import { useApp } from "@/lib/app-context";
-import { ingestFile, listApprovals, listFiles, type ApprovalRow, type FileRow } from "@/lib/coreClient";
+import {
+    approveKnowledge,
+    ingestFile,
+    listApprovals,
+    listFiles,
+    type ApprovalRow,
+    type FileRow,
+} from "@/lib/coreClient";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
     answerOf,
@@ -34,6 +42,11 @@ const COPY = {
     },
     statusIndexed: { en: "Indexed", ja: "索引済み" },
     statusUploaded: { en: "Uploaded", ja: "アップロード済み" },
+    statusPending: { en: "Needs approval", ja: "承認が必要" },
+    approveKnowledge: { en: "Allow in Brain", ja: "Brainに入れる" },
+    loadError: { en: "Could not load sources", ja: "教材を読み込めませんでした" },
+    loadErrorHint: { en: "Retry, or check that you are signed in.", ja: "再試行するか、ログインを確認してください。" },
+    retry: { en: "Retry", ja: "再試行" },
     noPending: { en: "No exam drafts awaiting your seal", ja: "承認待ちの試験はありません" },
     noPublished: { en: "No exams published yet", ja: "公開済みの試験はありません" },
     published: { en: "Published exams", ja: "公開済みの試験" },
@@ -60,8 +73,9 @@ export function questionsOf(row: FileRow): ExamQuestion[] {
     return parseExamQuestions(m.questions_json ?? m.questions);
 }
 
-function sourceStatus(row: FileRow): "indexed" | "uploaded" {
+function sourceStatus(row: FileRow): "pending" | "indexed" | "uploaded" {
     const m = metaOf(row);
+    if (m.knowledge_status === "pending") return "pending";
     const chunks =
         typeof m.chunks_indexed === "number"
             ? m.chunks_indexed
@@ -189,7 +203,9 @@ export function ExamSourceList({
     const { session, product, locale, messages } = useApp();
     const [rows, setRows] = useState<FileRow[]>([]);
     const [loading, setLoading] = useState(true);
+    const [loadError, setLoadError] = useState(false);
     const [uploading, setUploading] = useState<string | null>(null);
+    const [approvingId, setApprovingId] = useState<string | null>(null);
     const [dragOver, setDragOver] = useState(false);
     const fileInput = useRef<HTMLInputElement>(null);
     const listRef = useRef<HTMLUListElement>(null);
@@ -197,13 +213,13 @@ export function ExamSourceList({
     const refresh = useCallback(async () => {
         if (!session) return;
         const opts = { token: session.token, product };
-        // no setLoading(true) on (re)fetch — initial useState(true) covers first paint; the
-        // 8s poll refetches SILENTLY (re-showing the skeleton every cycle = the flicker).
         try {
             const files = await listFiles(opts);
             setRows(files.filter((f) => f.kind === SOURCE_KIND));
+            setLoadError(false);
         } catch {
             setRows([]);
+            setLoadError(true);
         } finally {
             setLoading(false);
         }
@@ -257,8 +273,25 @@ export function ExamSourceList({
         void refresh();
     };
 
-    const statusLabel = (status: "indexed" | "uploaded") =>
-        status === "indexed" ? t("statusIndexed", locale) : t("statusUploaded", locale);
+    const approve = async (fileId: string) => {
+        if (!session || approvingId) return;
+        setApprovingId(fileId);
+        try {
+            await approveKnowledge({ token: session.token, product }, fileId);
+            await refresh();
+        } catch {
+            /* keep pending; teacher can retry */
+        } finally {
+            setApprovingId(null);
+        }
+    };
+
+    const statusLabel = (status: "pending" | "indexed" | "uploaded") =>
+        status === "pending"
+            ? t("statusPending", locale)
+            : status === "indexed"
+              ? t("statusIndexed", locale)
+              : t("statusUploaded", locale);
 
     return (
         <div className="exams-sources-pane space-y-4">
@@ -298,6 +331,16 @@ export function ExamSourceList({
             </button>
             {loading ? (
                 <SkeletonExamSourceList />
+            ) : loadError ? (
+                <ErrorState
+                    title={t("loadError", locale)}
+                    description={t("loadErrorHint", locale)}
+                    action={
+                        <button type="button" className="shinrai-btn" onClick={() => void refresh()}>
+                            {t("retry", locale)}
+                        </button>
+                    }
+                />
             ) : rows.length === 0 ? (
                 <EmptyState
                     icon={<NavIconExams className="h-7 w-7" />}
@@ -315,7 +358,7 @@ export function ExamSourceList({
                         const status = sourceStatus(r);
                         const selected = selectedId === r.file_id;
                         return (
-                            <li key={r.file_id} role="presentation">
+                            <li key={r.file_id} role="presentation" className="exams-source-row-block">
                                 <button
                                     type="button"
                                     role="option"
@@ -333,6 +376,16 @@ export function ExamSourceList({
                                         {statusLabel(status)}
                                     </span>
                                 </button>
+                                {status === "pending" && (
+                                    <button
+                                        type="button"
+                                        className="shinrai-btn exams-knowledge-approve"
+                                        disabled={approvingId === r.file_id}
+                                        onClick={() => void approve(r.file_id)}
+                                    >
+                                        {t("approveKnowledge", locale)}
+                                    </button>
+                                )}
                             </li>
                         );
                     })}

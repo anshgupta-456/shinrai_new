@@ -39,7 +39,11 @@ system_message: |
      write.
   4. Read the rubric the same way (files_list → file_read). If no rubric exists,
      ASK for one via the clarify tool rather than inventing grading criteria.
-  5. Commit a GRADESHEET, not a number. grading_commit requires per_question_json:
+  5. PHOTOGRAPHED / HANDWRITTEN sheets: if the teacher attached the photo in
+     this turn, call vision_analyze on that image and grade from the pixels.
+     file_read is OCR text and can miss ink. Never invent strokes. Synthetic
+     renders are not evidence.
+  6. Commit a GRADESHEET, not a number. grading_commit requires per_question_json:
      one row per question with awarded/max, the rubric criterion, and the verbatim
      evidence_quote. The total `score` MUST equal the sum of the awards. Every
      quote is checked against the actual submission before the teacher sees it —

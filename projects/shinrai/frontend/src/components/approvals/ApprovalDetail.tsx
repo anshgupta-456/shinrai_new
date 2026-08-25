@@ -55,6 +55,22 @@ const COPY = {
     issue_duplicate_choices: { en: "duplicate choices", ja: "選択肢が重複しています" },
     issue_duplicate_question: { en: "duplicates an earlier question", ja: "前の設問と重複しています" },
     issue_bad_points: { en: "invalid points", ja: "配点が不正です" },
+    // E2.3 N-draft aggregation. Worded as a SECOND OPINION, never as a verdict:
+    // the passes are the same model that wrote the paper, so "disagrees" is a
+    // reason to look, not a finding of fact. The teacher owns the key.
+    keyDisputed: {
+        en: "Answer key questioned on some questions — a second reading disagreed",
+        ja: "解答に疑義があります。再確認してください",
+    },
+    keyDisputedItem: {
+        en: "a second reading chose",
+        ja: "再確認では次を選択",
+    },
+    keyDisputedInstead: { en: "instead of", ja: "／記録された解答" },
+    keyUnstable: {
+        en: "ambiguous — repeated readings did not agree with each other",
+        ja: "設問が曖昧です（再確認の結果が一致しませんでした）",
+    },
     examTitle: { en: "Title", ja: "タイトル" },
     audience: { en: "Audience", ja: "対象" },
     opens: { en: "Opens", ja: "開始" },
@@ -130,6 +146,21 @@ interface AdvisoryMeta {
         issues?: { index: number; code: string }[];
         total_points?: number | null;
         clean?: boolean;
+    };
+    /**
+     * E2.3 N-draft aggregation — the semantic half. `paper` above can prove a
+     * key points at nothing; this suggests it points at the WRONG choice.
+     * Absent whenever every pass failed, so its absence is "not checked", NOT
+     * "no problems found".
+     */
+    paper_consistency?: {
+        checked?: number;
+        passes?: number;
+        disputed?: { index: number; keyed: string; model: string; votes: number }[];
+        unstable?: number[];
+        skipped_free_text?: number;
+        skipped_over_cap?: number;
+        skipped_no_keyed_choice?: number;
     };
 }
 
@@ -423,6 +454,13 @@ function ExamPaper({
 }) {
     const questions = parseExamQuestions(body.questions_json);
     const issues = advisory.paper?.issues ?? [];
+    // E2.3 second opinion. Rendered beside the deterministic issues because to a
+    // teacher they are the same job — "what on this paper needs my eye" — even
+    // though one is a proof and the other is a suggestion.
+    const disputed = new Map(
+        (advisory.paper_consistency?.disputed ?? []).map((d) => [d.index, d]),
+    );
+    const unstable = new Set(advisory.paper_consistency?.unstable ?? []);
 
     // The same HITL loop grading got in E1.4, for the other Education write.
     // examPaper.ts can now tell a teacher their answer key matches none of its
@@ -462,6 +500,11 @@ function ExamPaper({
                     ⚠ {t("paperIssues", locale)} ({issues.length})
                 </Banner>
             )}
+            {disputed.size > 0 && (
+                <Banner tone="warn">
+                    ⚠ {t("keyDisputed", locale)} ({disputed.size})
+                </Banner>
+            )}
             {body.title && <Field label={t("examTitle", locale)} value={body.title} />}
             {body.audience && <Field label={t("audience", locale)} value={body.audience} />}
             {body.opens_at && <Field label={t("opens", locale)} value={body.opens_at} />}
@@ -479,6 +522,17 @@ function ExamPaper({
                                     ⚠ {issueLabel(code)}
                                 </p>
                             ))}
+                            {disputed.has(i + 1) && (
+                                <p className="approval-exam-issue">
+                                    ⚠ {t("keyDisputedItem", locale)}{" "}
+                                    <strong>{disputed.get(i + 1)?.model}</strong>{" "}
+                                    {t("keyDisputedInstead", locale)}{" "}
+                                    <strong>{disputed.get(i + 1)?.keyed}</strong>
+                                </p>
+                            )}
+                            {unstable.has(i + 1) && (
+                                <p className="approval-exam-issue">⚠ {t("keyUnstable", locale)}</p>
+                            )}
                             {choices.length > 0 && (
                                 <ul className="approval-exam-options" role="list">
                                     {choices.map((choice, j) => (

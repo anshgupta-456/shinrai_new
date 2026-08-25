@@ -10,7 +10,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { attentionOf, byAttention } from "../../../frontend/src/lib/approvalAttention.ts";
+import {
+    attentionOf,
+    byAttention,
+    partitionBatch,
+    scoreFromDraftBody,
+} from "../../../frontend/src/lib/approvalAttention.ts";
 
 const meta = (o: unknown) => JSON.stringify(o);
 
@@ -90,4 +95,29 @@ test("clean means 'nothing we checked came back wrong', never 'correct'", () => 
     const v = attentionOf(meta({ evidence: { state: "ok", verified: 5, items: 5, flagged: [] } }));
     assert.equal(v.clean, true);
     assert.deepEqual(v.reasons, []);
+});
+
+test("partitionBatch splits flagged from clean and keeps attention order", () => {
+    const rows = [
+        { id: "clean-a", meta: undefined },
+        { id: "flagged", meta: meta({ evidence: { flagged: [{ question_id: "q1" }] } }) },
+        { id: "clean-b", meta: meta({ evidence: { state: "ok", flagged: [] } }) },
+        { id: "dupe", meta: meta({ evidence: { duplicate_of: ["x"] } }) },
+    ];
+    const { flagged, clean } = partitionBatch(rows);
+    assert.deepEqual(
+        flagged.map((r) => r.id),
+        ["dupe", "flagged"],
+    );
+    assert.deepEqual(
+        clean.map((r) => r.id),
+        ["clean-a", "clean-b"],
+    );
+});
+
+test("scoreFromDraftBody reads the sealed score and ignores empty", () => {
+    assert.equal(scoreFromDraftBody({ score: "12/20" }), "12/20");
+    assert.equal(scoreFromDraftBody({ score: "  " }), null);
+    assert.equal(scoreFromDraftBody({}), null);
+    assert.equal(scoreFromDraftBody(undefined), null);
 });

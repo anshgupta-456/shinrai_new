@@ -30,6 +30,8 @@ import {
     type TableNeighbourRow,
 } from "./gbrainClient.ts";
 import { llmComplete } from "./llm.ts";
+import { pendingKnowledgeIds, withholdPendingHits } from "./knowledgeGate.ts";
+import { openMirrorStore } from "./localFirst/index.ts";
 
 /** Per-excerpt clip inside the prompt block (the model sees enough to ground,
  *  the prompt stays bounded even at top_k=8 × table chunks). */
@@ -376,12 +378,26 @@ export async function groundInBrain(
     // C1: multi-query expansion + RRF merge (fail-soft to single-query). strict
     // validation (a malformed row drops the WHOLE grounding) + the `[brain] …` warn
     // prefix are preserved inside retrieveMerged → searchGrounded()/search().
-    const { results, sections, tableNeighbours } = await retrieveMerged(
+    const grounded = await retrieveMerged(
         tenant,
         product,
         query,
         opts.documentId,
     );
+    // P10·C3: exam sources the teacher has not approved stay out of the
+    // prompt even if GBrain already holds vectors. Fail-open (no withhold)
+    // if the file list cannot be read — never fail a turn on the gate itself.
+    let pending = new Set<string>();
+    if (product === "education") {
+        try {
+            pending = pendingKnowledgeIds(openMirrorStore(tenant, product).listFiles());
+        } catch {
+            pending = new Set();
+        }
+    }
+    const results = withholdPendingHits(grounded.results, pending);
+    const sections = withholdPendingHits(grounded.sections, pending);
+    const tableNeighbours = withholdPendingHits(grounded.tableNeighbours, pending);
     // Honest abstention: nothing found, or nothing cleared min_score → ground on
     // null so the model declines instead of guessing (unchanged: empty → null).
     if (results.length === 0) return null;

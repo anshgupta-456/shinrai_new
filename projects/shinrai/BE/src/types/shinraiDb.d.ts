@@ -8,6 +8,20 @@
  * accepts a tenant or product argument: those are baked in at `open()` time.
  */
 import type { Product } from "../lib/product.ts";
+import type {
+    EduCriterionInput,
+    EduExamInsert,
+    EduExamQuestionRow,
+    EduExamRow,
+    EduGradeInsert,
+    EduGradeItemRow,
+    EduGradeRow,
+    EduRubricCriterionRow,
+    EduRubricRow,
+    EduStudentInsert,
+    EduStudentRow,
+    RosterImportResult,
+} from "../lib/educationDomain.ts";
 
 /** A persisted chat row, always carrying its ns columns. */
 export interface ChatRow {
@@ -694,6 +708,38 @@ export interface ShinraiHandle {
     getRunEventsSince(runId: string, afterSeq: number): RunEventRow[];
     /** Count events for a run (per-run row-cap enforcement). */
     countRunEvents(runId: string): number;
+
+    // ── Education domain (E3) — IN THIS NS; student_id never auto-bound ───────
+    insertStudent(input: EduStudentInsert): EduStudentRow;
+    getStudent(studentId: string): EduStudentRow | null;
+    listStudents(): EduStudentRow[];
+    importRosterCsv(csv: string): RosterImportResult;
+    proposeStudentsForName(nameHint: string, limit?: number): EduStudentRow[];
+
+    insertGrade(input: EduGradeInsert): EduGradeRow;
+    getGrade(gradeId: string): EduGradeRow | null;
+    listGrades(): EduGradeRow[];
+    listGradeItems(gradeId: string): EduGradeItemRow[];
+    bindGradeStudent(gradeId: string, studentId: string): EduGradeRow | null;
+
+    insertExam(input: EduExamInsert): EduExamRow;
+    getExam(examId: string): EduExamRow | null;
+    listExams(): EduExamRow[];
+    listExamQuestions(examId: string): EduExamQuestionRow[];
+
+    insertRubric(input: { rubric_id?: string; title: string; source_file_id?: string }): EduRubricRow;
+    upsertRubric(input: {
+        rubric_id?: string;
+        title: string;
+        source_file_id?: string;
+        criteria?: readonly EduCriterionInput[];
+    }): EduRubricRow;
+    listRubrics(): EduRubricRow[];
+    listRubricCriteria(rubricId: string): EduRubricCriterionRow[];
+    promoteRubricFromFile(fileId: string): EduRubricRow | null;
+    bindGradeRubric(gradeId: string, rubricId: string): EduGradeRow | null;
+    /** Idempotent copy of pre-table grade/exam file rows into edu_* tables. */
+    backfillEducationRecords(): { grades: number; exams: number };
 }
 
 export interface RunRow {
@@ -729,6 +775,10 @@ export interface ShinraiDB {
     listGoogleAccountNamespaces(): { tenant_id: string; product: Product }[];
     /** ns KEYS of every connected IMAP account (BE-internal sync poller). */
     listImapAccountNamespaces(): { tenant_id: string; product: Product }[];
+    /** ns KEYS of every namespace that exists for one product, from memberships
+     *  (E5.1 routines — Education has no mailbox, so the account tables above
+     *  cannot enumerate it). BE-internal: keys only, never row data. */
+    listProductNamespaces(product: Product): { tenant_id: string; product: Product }[];
     /** Close the underlying database (tests/shutdown). */
     close(): void;
 

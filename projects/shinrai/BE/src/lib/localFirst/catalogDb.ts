@@ -7,6 +7,7 @@
 import Database from "better-sqlite3";
 import fs from "node:fs";
 import path from "node:path";
+import { ensureEducationSchema } from "../educationSchema.ts";
 
 export function ensureCatalogSchema(db: Database.Database): void {
     db.pragma("foreign_keys = ON");
@@ -229,10 +230,11 @@ export function ensureCatalogSchema(db: Database.Database): void {
     }
 
     db.prepare(
-        `INSERT INTO schema_meta (key, value) VALUES ('catalog_version', '8')
+        `INSERT INTO schema_meta (key, value) VALUES ('catalog_version', '9')
          ON CONFLICT(key) DO UPDATE SET value = excluded.value
          WHERE schema_meta.value < excluded.value`,
     ).run();
+    ensureEducationSchema(db);
 }
 
 export function openCatalogDb(catalogPath: string): Database.Database {

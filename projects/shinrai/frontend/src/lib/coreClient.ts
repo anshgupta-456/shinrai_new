@@ -234,6 +234,17 @@ export async function deleteFile(opts: ApiOptions, fileId: string): Promise<void
     if (!res.ok && res.status !== 404) throw new Error(`deleteFile ${res.status}`);
 }
 
+export async function approveKnowledge(opts: ApiOptions, fileId: string): Promise<FileRow> {
+    const res = await apiFetch(`/agent/files/${encodeURIComponent(fileId)}/knowledge-approve`, {
+        method: "POST",
+        headers: headers(opts),
+    });
+    if (res.status === 401) notifyUnauthorized();
+    if (!res.ok) throw new Error(`knowledge-approve ${res.status}`);
+    const data = (await res.json()) as { file: FileRow };
+    return data.file;
+}
+
 /** Direct API origin — bypasses the Next.js rewrite (long ingest/OCR uploads
  *  hang up the FE proxy with ECONNRESET → opaque "500 Internal Server Error"). */
 export function agentApiBase(): string {
@@ -2662,6 +2673,131 @@ export async function downloadGradebookCsv(opts: ApiOptions): Promise<void> {
     a.click();
     a.remove();
     URL.revokeObjectURL(url);
+}
+
+export interface RosterStudent {
+    student_id: string;
+    roster_name: string;
+    student_number: string;
+    class_name: string;
+    kana: string;
+}
+
+export interface DomainGrade {
+    grade_id: string;
+    submission_id: string;
+    student_id: string;
+    score: string;
+    rubric_id: string;
+    file_record_id: string;
+}
+
+export interface RubricCriterion {
+    criterion_id: string;
+    label: string;
+    max_points: string;
+    description: string;
+}
+
+export interface RubricRecord {
+    rubric_id: string;
+    title: string;
+    source_file_id: string;
+    criteria: RubricCriterion[];
+}
+
+export async function listRoster(opts: ApiOptions): Promise<RosterStudent[]> {
+    const res = await apiFetch("/agent/roster", { headers: headers(opts), cache: "no-store" });
+    if (res.status === 401) notifyUnauthorized();
+    if (!res.ok) throw new Error(`roster ${res.status}`);
+    const data = (await res.json()) as { students: RosterStudent[] };
+    return data.students ?? [];
+}
+
+export async function importRosterCsv(opts: ApiOptions, csv: string): Promise<{
+    inserted: number;
+    skipped_duplicates: number;
+    students: RosterStudent[];
+}> {
+    const res = await apiFetch("/agent/roster", {
+        method: "POST",
+        headers: headers(opts),
+        body: JSON.stringify({ csv }),
+    });
+    if (res.status === 401) notifyUnauthorized();
+    if (!res.ok) throw new Error(`roster import ${res.status}`);
+    return (await res.json()) as { inserted: number; skipped_duplicates: number; students: RosterStudent[] };
+}
+
+export async function listDomainGrades(opts: ApiOptions): Promise<DomainGrade[]> {
+    const res = await apiFetch("/agent/grades", { headers: headers(opts), cache: "no-store" });
+    if (res.status === 401) notifyUnauthorized();
+    if (!res.ok) throw new Error(`grades ${res.status}`);
+    const data = (await res.json()) as { grades: DomainGrade[] };
+    return data.grades ?? [];
+}
+
+export async function bindGradeStudent(
+    opts: ApiOptions,
+    gradeId: string,
+    studentId: string,
+): Promise<DomainGrade> {
+    const res = await apiFetch(`/agent/grades/${encodeURIComponent(gradeId)}/bind`, {
+        method: "POST",
+        headers: headers(opts),
+        body: JSON.stringify({ student_id: studentId }),
+    });
+    if (res.status === 401) notifyUnauthorized();
+    if (!res.ok) throw new Error(`bind ${res.status}`);
+    return (await res.json()) as DomainGrade;
+}
+
+export async function listRubrics(opts: ApiOptions): Promise<RubricRecord[]> {
+    const res = await apiFetch("/agent/rubrics", { headers: headers(opts), cache: "no-store" });
+    if (res.status === 401) notifyUnauthorized();
+    if (!res.ok) throw new Error(`rubrics ${res.status}`);
+    const data = (await res.json()) as { rubrics: RubricRecord[] };
+    return data.rubrics ?? [];
+}
+
+export async function upsertRubric(
+    opts: ApiOptions,
+    body: { title: string; rubric_id?: string; criteria: { label: string; max_points?: string }[] },
+): Promise<RubricRecord> {
+    const res = await apiFetch("/agent/rubrics", {
+        method: "POST",
+        headers: headers(opts),
+        body: JSON.stringify(body),
+    });
+    if (res.status === 401) notifyUnauthorized();
+    if (!res.ok) throw new Error(`rubric ${res.status}`);
+    return (await res.json()) as RubricRecord;
+}
+
+export async function promoteRubric(opts: ApiOptions, fileId: string): Promise<RubricRecord> {
+    const res = await apiFetch("/agent/rubrics/promote", {
+        method: "POST",
+        headers: headers(opts),
+        body: JSON.stringify({ file_id: fileId }),
+    });
+    if (res.status === 401) notifyUnauthorized();
+    if (!res.ok) throw new Error(`promote ${res.status}`);
+    return (await res.json()) as RubricRecord;
+}
+
+export async function bindGradeRubric(
+    opts: ApiOptions,
+    gradeId: string,
+    rubricId: string,
+): Promise<DomainGrade> {
+    const res = await apiFetch(`/agent/grades/${encodeURIComponent(gradeId)}/bind-rubric`, {
+        method: "POST",
+        headers: headers(opts),
+        body: JSON.stringify({ rubric_id: rubricId }),
+    });
+    if (res.status === 401) notifyUnauthorized();
+    if (!res.ok) throw new Error(`bind rubric ${res.status}`);
+    return (await res.json()) as DomainGrade;
 }
 
 export async function postTurn(

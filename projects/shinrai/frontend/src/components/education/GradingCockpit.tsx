@@ -7,15 +7,32 @@
  */
 import { ApprovalCard } from "@/components/approvals/ApprovalCard";
 import { dockAsk } from "@/components/dock/AssistantDock";
-import { attentionOf, byAttention } from "@/lib/approvalAttention";
-import { approveDraft } from "@/lib/coreClient";
+import { partitionBatch, scoreFromDraftBody } from "@/lib/approvalAttention";
 import { displayName } from "@/components/files/FileViewer";
 import { Markdown } from "@/components/trace/Markdown";
 import { EmptyState } from "@/components/ui/EmptyState";
+import { ErrorState } from "@/components/ui/ErrorState";
 import { SkeletonSubmissionList } from "@/components/ui/Skeleton";
 import { NavIconGrading } from "@/components/ui/NavIcons";
 import { useApp } from "@/lib/app-context";
-import { ingestFile, listApprovals, listFiles, type ApprovalRow, type FileRow } from "@/lib/coreClient";
+import {
+    approveDraft,
+    bindGradeStudent,
+    bindGradeRubric,
+    ingestFile,
+    listApprovals,
+    listDomainGrades,
+    listFiles,
+    listRoster,
+    listRubrics,
+    type ApprovalRow,
+    type DomainGrade,
+    type FileRow,
+    type RosterStudent,
+    type RubricRecord,
+} from "@/lib/coreClient";
+import { RosterPanel } from "@/components/education/RosterPanel";
+import { RubricPanel } from "@/components/education/RubricPanel";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 type SubmissionStatus = "ungraded" | "pending" | "graded";
@@ -37,12 +54,24 @@ const COPY = {
         en: "Upload answer sheets, then grade with the assistant.",
         ja: "答案をアップロードし、アシスタントで採点してください。",
     },
+    loadError: { en: "Could not load submissions", ja: "提出物を読み込めませんでした" },
+    loadErrorHint: { en: "Retry, or check that you are signed in.", ja: "再試行するか、ログインを確認してください。" },
+    retry: { en: "Retry", ja: "再試行" },
     statusUngraded: { en: "Ungraded", ja: "未採点" },
     statusPending: { en: "Pending approval", ja: "承認待ち" },
     statusGraded: { en: "Graded", ja: "採点済み" },
     feedback: { en: "Feedback", ja: "フィードバック" },
     rubric: { en: "Rubric breakdown", ja: "ルーブリック" },
     submissions: { en: "Submissions", ja: "提出物" },
+    review: { en: "Review", ja: "確認" },
+    hide: { en: "Hide", ja: "閉じる" },
+    nothingFlagged: { en: "Nothing flagged", ja: "指摘なし" },
+    bindStudent: { en: "Bind student", ja: "生徒を紐付け" },
+    unbound: { en: "Not on the roster", ja: "名簿未紐付け" },
+    chooseStudent: { en: "Choose a student…", ja: "生徒を選ぶ…" },
+    bindRubric: { en: "Bind rubric", ja: "ルーブリックを紐付け" },
+    noRubric: { en: "No rubric bound", ja: "ルーブリック未紐付け" },
+    chooseRubric: { en: "Choose a rubric…", ja: "ルーブリックを選ぶ…" },
 } as const;
 
 function t<K extends keyof typeof COPY>(key: K, locale: string): string {
@@ -116,15 +145,33 @@ function GradeRecordCard({
     row,
     locale,
     messages,
+    domain,
+    students,
+    rubrics,
+    onBind,
+    onBindRubric,
 }: {
     row: FileRow;
     locale: string;
     messages: { score: string };
+    domain: DomainGrade | null;
+    students: RosterStudent[];
+    rubrics: RubricRecord[];
+    onBind: (gradeId: string, studentId: string) => void;
+    onBindRubric: (gradeId: string, rubricId: string) => void;
 }) {
     const meta = parseGradeMeta(row);
     const score = displayScore(meta);
     const rubric = parseRubricCriteria(meta);
     const loc = locale === "ja" ? "ja-JP" : "en-US";
+    const bound = domain?.student_id
+        ? students.find((s) => s.student_id === domain.student_id)
+        : undefined;
+    const boundRubric = domain?.rubric_id
+        ? rubrics.find((r) => r.rubric_id === domain.rubric_id)
+        : undefined;
+    const [pick, setPick] = useState(domain?.student_id || "");
+    const [pickRubric, setPickRubric] = useState(domain?.rubric_id || "");
 
     return (
         <article className="grading-grade-record shinrai-card">
@@ -165,6 +212,73 @@ function GradeRecordCard({
                     />
                 </div>
             )}
+            {domain && (
+                <div className="roster-bind">
+                    {bound ? (
+                        <p className="roster-bound-name">{bound.roster_name}</p>
+                    ) : (
+                        <p className="roster-unbound">{t("unbound", locale)}</p>
+                    )}
+                    {students.length > 0 && (
+                        <div className="roster-bind-row">
+                            <select
+                                className="roster-bind-select"
+                                value={pick}
+                                aria-label={t("chooseStudent", locale)}
+                                onChange={(e) => setPick(e.target.value)}
+                            >
+                                <option value="">{t("chooseStudent", locale)}</option>
+                                {students.map((s) => (
+                                    <option key={s.student_id} value={s.student_id}>
+                                        {s.roster_name}
+                                        {s.class_name ? ` · ${s.class_name}` : ""}
+                                    </option>
+                                ))}
+                            </select>
+                            <button
+                                type="button"
+                                className="shinrai-btn"
+                                disabled={!pick || pick === domain.student_id}
+                                onClick={() => onBind(domain.grade_id, pick)}
+                            >
+                                {t("bindStudent", locale)}
+                            </button>
+                        </div>
+                    )}
+                    {rubrics.length > 0 && (
+                        <>
+                            {boundRubric ? (
+                                <p className="roster-bound-name">{boundRubric.title}</p>
+                            ) : (
+                                <p className="roster-unbound">{t("noRubric", locale)}</p>
+                            )}
+                            <div className="roster-bind-row">
+                                <select
+                                    className="roster-bind-select"
+                                    value={pickRubric}
+                                    aria-label={t("chooseRubric", locale)}
+                                    onChange={(e) => setPickRubric(e.target.value)}
+                                >
+                                    <option value="">{t("chooseRubric", locale)}</option>
+                                    {rubrics.map((r) => (
+                                        <option key={r.rubric_id} value={r.rubric_id}>
+                                            {r.title}
+                                        </option>
+                                    ))}
+                                </select>
+                                <button
+                                    type="button"
+                                    className="shinrai-btn"
+                                    disabled={!pickRubric || pickRubric === domain.rubric_id}
+                                    onClick={() => onBindRubric(domain.grade_id, pickRubric)}
+                                >
+                                    {t("bindRubric", locale)}
+                                </button>
+                            </div>
+                        </>
+                    )}
+                </div>
+            )}
             <footer className="grading-grade-record-date tabular">
                 {new Date(row.created_at).toLocaleString(loc, {
                     dateStyle: "medium",
@@ -187,6 +301,7 @@ export function SubmissionList({
     const [grades, setGrades] = useState<FileRow[]>([]);
     const [pending, setPending] = useState<ApprovalRow[]>([]);
     const [loading, setLoading] = useState(true);
+    const [loadError, setLoadError] = useState(false);
     const [uploading, setUploading] = useState<string | null>(null);
     const [dragOver, setDragOver] = useState(false);
     const fileInput = useRef<HTMLInputElement>(null);
@@ -208,10 +323,12 @@ export function SubmissionList({
             setRows(submissions);
             setGrades(gradeRows);
             setPending(pendingGrades);
+            setLoadError(false);
         } catch {
             setRows([]);
             setGrades([]);
             setPending([]);
+            setLoadError(true);
         } finally {
             setLoading(false);
         }
@@ -299,6 +416,16 @@ export function SubmissionList({
             </button>
             {loading ? (
                 <SkeletonSubmissionList />
+            ) : loadError ? (
+                <ErrorState
+                    title={t("loadError", locale)}
+                    description={t("loadErrorHint", locale)}
+                    action={
+                        <button type="button" className="shinrai-btn" onClick={() => void refresh()}>
+                            {t("retry", locale)}
+                        </button>
+                    }
+                />
             ) : rows.length === 0 ? (
                 <EmptyState
                     icon={<NavIconGrading className="h-7 w-7" />}
@@ -337,10 +464,26 @@ export function SubmissionList({
     );
 }
 
+function toDraftView(d: ApprovalRow) {
+    return {
+        draft_id: d.draft_id,
+        action_kind: d.action_kind as never,
+        title: d.title,
+        summary: d.summary,
+        expires_at: d.expires_at,
+        body: d.body,
+        body_unavailable: d.body_unavailable,
+        meta: d.meta,
+    };
+}
+
 export function GradingCockpit({ selected }: { selected: FileRow | null }) {
     const { session, product, messages, locale } = useApp();
     const [pending, setPending] = useState<ApprovalRow[]>([]);
     const [grades, setGrades] = useState<FileRow[]>([]);
+    const [domainGrades, setDomainGrades] = useState<DomainGrade[]>([]);
+    const [students, setStudents] = useState<RosterStudent[]>([]);
+    const [rubrics, setRubrics] = useState<RubricRecord[]>([]);
     const [loading, setLoading] = useState(true);
 
     const refresh = useCallback(async () => {
@@ -349,15 +492,24 @@ export function GradingCockpit({ selected }: { selected: FileRow | null }) {
         // no setLoading(true) on (re)fetch — the 8s poll must refetch SILENTLY; useState(true)
         // covers first paint. (re-showing the skeleton every poll cycle = flicker.)
         try {
-            const [approvals, files] = await Promise.all([
+            const [approvals, files, domain, roster, rubricList] = await Promise.all([
                 listApprovals(opts, "pending"),
                 listFiles(opts),
+                listDomainGrades(opts).catch(() => [] as DomainGrade[]),
+                listRoster(opts).catch(() => [] as RosterStudent[]),
+                listRubrics(opts).catch(() => [] as RubricRecord[]),
             ]);
             setPending(approvals.filter((a) => a.action_kind === "grading_commit"));
             setGrades(files.filter((f) => f.kind === "grade"));
+            setDomainGrades(domain);
+            setStudents(roster);
+            setRubrics(rubricList);
         } catch {
             setPending([]);
             setGrades([]);
+            setDomainGrades([]);
+            setStudents([]);
+            setRubrics([]);
         } finally {
             setLoading(false);
         }
@@ -371,10 +523,10 @@ export function GradingCockpit({ selected }: { selected: FileRow | null }) {
 
     // E2.2 batch review. `clean` means "no advisory check came back negative",
     // never "correct" — the machine cannot know that, and the copy says so.
-    const ordered = byAttention(pending);
-    const cleanRows = pending.filter((d) => attentionOf(d.meta).clean);
-    const needsAttention = pending.length - cleanRows.length;
+    const { flagged, clean: cleanRows } = partitionBatch(pending);
+    const needsAttention = flagged.length;
     const [sealingAll, setSealingAll] = useState(false);
+    const [openCleanId, setOpenCleanId] = useState<string | null>(null);
 
     /** Seal every draft nothing was flagged on. NOT a moat bypass: each one is
      *  a separate POST /agent/approve with its own HMAC verification and
@@ -410,6 +562,8 @@ export function GradingCockpit({ selected }: { selected: FileRow | null }) {
 
     return (
         <div className="grading-cockpit space-y-8">
+            <RosterPanel />
+            <RubricPanel />
             <section id="grading-pending-approvals" className="grading-cockpit-section">
                 <h2 className="grading-section-title font-display">{t("awaitingSeal", locale)}</h2>
                 <p className="grading-section-subline">{messages.pendingGrades}</p>
@@ -457,33 +611,75 @@ export function GradingCockpit({ selected }: { selected: FileRow | null }) {
                                 </span>
                             </div>
                         )}
-                        {ordered.map((d) => {
-                            // The consistency + evidence verdicts render INSIDE the card
-                            // (ApprovalDetail) so they appear on /approvals too, not only
-                            // here. Duplicating the badge above the card showed it twice.
-                            return (
-                                <div key={d.draft_id} className="grading-pending-wrap">
-                                    <ApprovalCard
-                                        draft={{
-                                            draft_id: d.draft_id,
-                                            action_kind: d.action_kind as never,
-                                            title: d.title,
-                                            summary: d.summary,
-                                            expires_at: d.expires_at,
-                                            body: d.body,
-                                            body_unavailable: d.body_unavailable,
-                                            meta: d.meta,
-                                        }}
-                                        onResolved={() => void refresh()}
-                                        // Hand the teacher's corrections to the grading
-                                        // page agent: it re-issues the sheet with these
-                                        // numbers as a fresh governed draft (mint →
-                                        // ApprovalCard), never a direct write.
-                                        onCorrections={(prompt) => dockAsk("grading", prompt)}
-                                    />
-                                </div>
-                            );
-                        })}
+                        {flagged.map((d) => (
+                            <div key={d.draft_id} className="grading-pending-wrap">
+                                <ApprovalCard
+                                    draft={toDraftView(d)}
+                                    onResolved={() => void refresh()}
+                                    onCorrections={(prompt) => dockAsk("grading", prompt)}
+                                />
+                            </div>
+                        ))}
+                        {cleanRows.length === 1 && flagged.length === 0 ? (
+                            <div className="grading-pending-wrap">
+                                <ApprovalCard
+                                    draft={toDraftView(cleanRows[0])}
+                                    onResolved={() => void refresh()}
+                                    onCorrections={(prompt) => dockAsk("grading", prompt)}
+                                />
+                            </div>
+                        ) : (
+                            cleanRows.length > 0 && (
+                            <div className="grading-batch-table-wrap">
+                                {cleanRows.length > 1 && (
+                                    <p className="grading-batch-table-caption">
+                                        {t("nothingFlagged", locale)} · {cleanRows.length}
+                                    </p>
+                                )}
+                                <ul className="grading-batch-table shinrai-card" role="list">
+                                    {cleanRows.map((d) => {
+                                        const open = openCleanId === d.draft_id;
+                                        const score = scoreFromDraftBody(d.body);
+                                        return (
+                                            <li key={d.draft_id} className="grading-batch-row-block">
+                                                <button
+                                                    type="button"
+                                                    className={`grading-batch-row${open ? " grading-batch-row-open" : ""}`}
+                                                    aria-expanded={open}
+                                                    onClick={() =>
+                                                        setOpenCleanId(open ? null : d.draft_id)
+                                                    }
+                                                >
+                                                    <span className="grading-batch-row-title truncate">
+                                                        {d.title}
+                                                    </span>
+                                                    {score && (
+                                                        <span className="grading-batch-row-score tabular">
+                                                            {score}
+                                                        </span>
+                                                    )}
+                                                    <span className="grading-batch-row-action">
+                                                        {open ? t("hide", locale) : t("review", locale)}
+                                                    </span>
+                                                </button>
+                                                {open && (
+                                                    <div className="grading-pending-wrap">
+                                                        <ApprovalCard
+                                                            draft={toDraftView(d)}
+                                                            onResolved={() => void refresh()}
+                                                            onCorrections={(prompt) =>
+                                                                dockAsk("grading", prompt)
+                                                            }
+                                                        />
+                                                    </div>
+                                                )}
+                                            </li>
+                                        );
+                                    })}
+                                </ul>
+                            </div>
+                            )
+                        )}
                     </div>
                 )}
             </section>
@@ -497,7 +693,36 @@ export function GradingCockpit({ selected }: { selected: FileRow | null }) {
                     <ul className="stagger-in space-y-3">
                         {filteredGrades.map((g) => (
                             <li key={g.file_id}>
-                                <GradeRecordCard row={g} locale={locale} messages={messages} />
+                                <GradeRecordCard
+                                    row={g}
+                                    locale={locale}
+                                    messages={messages}
+                                    domain={
+                                        domainGrades.find((d) => d.file_record_id === g.file_id) ??
+                                        domainGrades.find(
+                                            (d) => d.submission_id === parseGradeMeta(g).submission_id,
+                                        ) ??
+                                        null
+                                    }
+                                    students={students}
+                                    rubrics={rubrics}
+                                    onBind={(gradeId, studentId) => {
+                                        if (!session) return;
+                                        void bindGradeStudent(
+                                            { token: session.token, product },
+                                            gradeId,
+                                            studentId,
+                                        ).then(() => void refresh());
+                                    }}
+                                    onBindRubric={(gradeId, rubricId) => {
+                                        if (!session) return;
+                                        void bindGradeRubric(
+                                            { token: session.token, product },
+                                            gradeId,
+                                            rubricId,
+                                        ).then(() => void refresh());
+                                    }}
+                                />
                             </li>
                         ))}
                     </ul>

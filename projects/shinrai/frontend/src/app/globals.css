@@ -4260,6 +4260,46 @@ button {
   }
   .gradebook-note { font-size: 0.75rem; line-height: 1.5; color: var(--color-muted); }
 
+  .roster-panel { padding: 0.875rem 1rem; }
+  .roster-panel-header {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 0.75rem;
+  }
+  .roster-panel-hint { margin-top: 0.25rem; font-size: 0.75rem; color: var(--color-muted); }
+  .roster-panel-status { margin-top: 0.5rem; font-size: 0.75rem; color: var(--color-muted); }
+  .roster-list { margin-top: 0.5rem; max-height: 9rem; overflow-y: auto; }
+  .roster-row {
+    display: flex;
+    justify-content: space-between;
+    gap: 0.75rem;
+    padding: 0.25rem 0;
+    font-size: 0.8125rem;
+  }
+  .roster-meta { color: var(--color-muted); }
+  .roster-bind { margin-top: 0.75rem; }
+  .roster-bound-name { font-size: 0.875rem; font-weight: 500; }
+  .roster-unbound { font-size: 0.75rem; color: var(--color-muted); }
+  .roster-bind-row {
+    display: flex;
+    gap: 0.5rem;
+    margin-top: 0.375rem;
+    flex-wrap: wrap;
+  }
+  .roster-bind-select {
+    min-width: 10rem;
+    flex: 1;
+    border: 1px solid var(--line);
+    border-radius: 0.375rem;
+    background: var(--surface);
+    color: inherit;
+    padding: 0.375rem 0.5rem;
+    font-size: 0.8125rem;
+  }
+  .rubric-author { margin-top: 0.75rem; display: flex; flex-direction: column; gap: 0.375rem; }
+  .rubric-points-input { max-width: 5.5rem; flex: 0 0 5.5rem; }
+
   /* Batch review (E2.2) */
   .grading-batch-summary {
     border-radius: 0.5rem;
@@ -4276,6 +4316,31 @@ button {
     flex-wrap: wrap;
   }
   .grading-batch-note { font-size: 0.75rem; color: var(--color-muted); }
+  .grading-batch-table-caption {
+    margin-bottom: 0.375rem;
+    font-size: 0.75rem;
+    font-weight: 500;
+    color: var(--color-muted);
+  }
+  .grading-batch-table { overflow: hidden; padding: 0; }
+  .grading-batch-row-block + .grading-batch-row-block {
+    border-top: 1px solid var(--line);
+  }
+  .grading-batch-row {
+    display: flex;
+    width: 100%;
+    align-items: center;
+    gap: 0.75rem;
+    padding: 0.625rem 0.875rem;
+    text-align: left;
+    background: transparent;
+    color: inherit;
+  }
+  .grading-batch-row:hover { background: color-mix(in srgb, var(--accent) 6%, transparent); }
+  .grading-batch-row-open { background: color-mix(in srgb, var(--accent) 8%, transparent); }
+  .grading-batch-row-title { flex: 1; min-width: 0; font-size: 0.875rem; font-weight: 500; }
+  .grading-batch-row-score { font-size: 0.8125rem; font-weight: 600; }
+  .grading-batch-row-action { font-size: 0.75rem; color: var(--accent); }
 
   /* Teacher corrections (E1.4) */
   .approval-gradesheet-input {
@@ -4683,6 +4748,24 @@ button {
   .exams-status-chip--uploaded {
     background: color-mix(in srgb, var(--line) 35%, transparent);
     color: var(--color-muted);
+  }
+
+  .exams-status-chip--pending {
+    background: color-mix(in srgb, var(--color-gold) 16%, transparent);
+    color: var(--color-gold);
+  }
+
+  .exams-source-row-block {
+    display: flex;
+    flex-direction: column;
+    gap: 0.375rem;
+    padding-bottom: 0.5rem;
+  }
+
+  .exams-knowledge-approve {
+    align-self: flex-end;
+    margin: 0 0.75rem 0.5rem;
+    font-size: 0.75rem;
   }
 
   .exams-pending-wrap + .exams-pending-wrap {
@@ -10147,4 +10230,22 @@ button {
   @page {
     margin: 10mm;
   }
+}
+
+/* ── Education cockpit content row (grading · exams) ─────────────────────────
+   Keeps the two-pane workspace usable on a short viewport instead of letting
+   flex crush it to a sliver. It is deliberately PAIRED with `overflow-y-auto`
+   on the page root: a min-height without a page scroller is what pushed the
+   teacher's seal card below an unreachable fold in the first place — the moat's
+   own approve surface, present in the DOM and impossible to reach.
+
+   A real class rather than the Tailwind arbitrary value `lg:min-h-[34rem]`,
+   because this build never generated that rule. The class sat in the markup
+   looking applied and computed to nothing (verified in the browser: no matching
+   CSS rule, min-height resolved to the flex-derived height). An inert utility
+   is worse than none — it reads as a constraint that is not there. */
+@media (min-width: 1024px) {
+    .cockpit-content-row {
+        min-height: 34rem;
+    }
 }

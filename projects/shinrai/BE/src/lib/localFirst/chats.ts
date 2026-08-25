@@ -38,6 +38,33 @@ import type {
     TurnRow,
 } from "../../types/shinraiDb.d.ts";
 import type { Product } from "../product.ts";
+import {
+    backfillEducationFromFileRows as eduBackfillEducationFromFileRows,
+    bindGradeRubric as eduBindGradeRubric,
+    bindGradeStudent as eduBindGradeStudent,
+    getExam as eduGetExam,
+    getGrade as eduGetGrade,
+    getStudent as eduGetStudent,
+    importRosterCsv as eduImportRosterCsv,
+    insertExam as eduInsertExam,
+    insertGrade as eduInsertGrade,
+    insertRubric as eduInsertRubric,
+    insertStudent as eduInsertStudent,
+    listExamQuestions as eduListExamQuestions,
+    listExams as eduListExams,
+    listGradeItems as eduListGradeItems,
+    listGrades as eduListGrades,
+    listRubricCriteria as eduListRubricCriteria,
+    listRubrics as eduListRubrics,
+    listStudents as eduListStudents,
+    promoteRubricFromFileRow as eduPromoteRubricFromFileRow,
+    proposeStudentsForName as eduProposeStudentsForName,
+    upsertRubric as eduUpsertRubric,
+    type EduCriterionInput,
+    type EduExamInsert,
+    type EduGradeInsert,
+    type EduStudentInsert,
+} from "../educationDomain.ts";
 import { openCatalogDb } from "./catalogDb.ts";
 import { ensureWorkspace } from "./workspace.ts";
 
@@ -1451,6 +1478,79 @@ export class LocalChatStore {
             created_at: string;
             updated_at: string;
         }>;
+    }
+
+    // ── Education domain (E3) — same SQL as Core, ns baked into this store ──
+    private eduNs() {
+        return { db: this.db, tenantId: this.tenantId, product: this.product };
+    }
+    insertStudent(input: EduStudentInsert) {
+        return eduInsertStudent(this.eduNs(), input);
+    }
+    getStudent(studentId: string) {
+        return eduGetStudent(this.eduNs(), studentId);
+    }
+    listStudents() {
+        return eduListStudents(this.eduNs());
+    }
+    importRosterCsv(csv: string) {
+        return eduImportRosterCsv(this.eduNs(), csv);
+    }
+    proposeStudentsForName(nameHint: string, limit?: number) {
+        return eduProposeStudentsForName(this.eduNs(), nameHint, limit);
+    }
+    insertGrade(input: EduGradeInsert) {
+        return eduInsertGrade(this.eduNs(), input);
+    }
+    getGrade(gradeId: string) {
+        return eduGetGrade(this.eduNs(), gradeId);
+    }
+    listGrades() {
+        return eduListGrades(this.eduNs());
+    }
+    listGradeItems(gradeId: string) {
+        return eduListGradeItems(this.eduNs(), gradeId);
+    }
+    bindGradeStudent(gradeId: string, studentId: string) {
+        return eduBindGradeStudent(this.eduNs(), gradeId, studentId);
+    }
+    insertExam(input: EduExamInsert) {
+        return eduInsertExam(this.eduNs(), input);
+    }
+    getExam(examId: string) {
+        return eduGetExam(this.eduNs(), examId);
+    }
+    listExams() {
+        return eduListExams(this.eduNs());
+    }
+    listExamQuestions(examId: string) {
+        return eduListExamQuestions(this.eduNs(), examId);
+    }
+    insertRubric(input: { rubric_id?: string; title: string; source_file_id?: string }) {
+        return eduInsertRubric(this.eduNs(), input);
+    }
+    upsertRubric(input: {
+        rubric_id?: string;
+        title: string;
+        source_file_id?: string;
+        criteria?: readonly EduCriterionInput[];
+    }) {
+        return eduUpsertRubric(this.eduNs(), input);
+    }
+    listRubrics() {
+        return eduListRubrics(this.eduNs());
+    }
+    listRubricCriteria(rubricId: string) {
+        return eduListRubricCriteria(this.eduNs(), rubricId);
+    }
+    promoteRubricFromFile(fileId: string) {
+        return eduPromoteRubricFromFileRow(this.eduNs(), this.getFile(fileId));
+    }
+    bindGradeRubric(gradeId: string, rubricId: string) {
+        return eduBindGradeRubric(this.eduNs(), gradeId, rubricId);
+    }
+    backfillEducationRecords() {
+        return eduBackfillEducationFromFileRows(this.eduNs(), this.listFiles());
     }
 }
 

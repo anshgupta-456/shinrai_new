@@ -122,9 +122,64 @@ check("same tenant: education handle sees ONLY its edu rows (product clause)", (
     assert.equal(sharedEdu.getChat("shared-corp-chat-1"), null, "edu must not read the SAME tenant's corp chat");
     assert.equal(sharedEdu.getFile("shared-corp-file-1"), null, "edu must not read the SAME tenant's corp file");
 });
+check("E3 edu_students / edu_grades / edu_exams: same-tenant product wall, both directions", () => {
+    const stu = sharedEdu.insertStudent({ roster_name: "分離太郎" });
+    const grade = sharedEdu.insertGrade({
+        submission_id: "sep-sub-1",
+        score: "1/1",
+        items: [{ question_id: "q1", awarded: "1", max: "1" }],
+    });
+    sharedEdu.insertExam({
+        exam_id: "sep-exam-1",
+        title: "分離テスト",
+        questions: [{ question_id: "q1", prompt: "1+1", answer_key: "2" }],
+    });
+    // A corporate-ns row in the SAME tenant makes the product clause load-bearing.
+    sharedCorp.insertGrade({ submission_id: "corp-grade-should-not-leak", score: "0", items: [] });
+    assert.ok(sharedEdu.getStudent(stu.student_id), "edu must read its own student");
+    assert.equal(sharedEdu.listGrades().length, 1);
+    assert.equal(sharedEdu.listExams().length, 1);
+    assert.equal(sharedCorp.listStudents().length, 0, "corp must not list edu students");
+    assert.equal(sharedCorp.getStudent(stu.student_id), null);
+    assert.equal(sharedCorp.listGrades().length, 1, "corp sees only its own grade");
+    assert.equal(sharedCorp.listGradeItems(grade.grade_id).length, 0);
+    assert.equal(sharedCorp.getExam("sep-exam-1"), null);
+    assert.equal(sharedCorp.listExams().length, 0);
+});
 check("same tenant: cross-product delete changes 0 rows + victim survives", () => {
     assert.equal(sharedEdu.deleteChat("shared-corp-chat-1"), 0, "edu must not delete the same tenant's corp chat");
     assert.ok(sharedCorp.getChat("shared-corp-chat-1"), "shared-corp chat survives the cross-product delete");
+});
+
+// ── E5.1: the ns ENUMERATION the overnight routines drive from ─────────────
+// listProductNamespaces answers "whose Education workspace exists?", and the
+// routines loop opens a handle on every pair it returns and starts grading
+// turns there. If it ever returned a corporate pair, an Education routine would
+// run inside a Corporate namespace — a separation breach arriving through a
+// scheduler rather than a query. Non-vacuous both ways: each product must find
+// its own tenants AND none of the other's.
+db.addUserMembership("user-sep-corp", CORP_TENANT, "corporate");
+db.addUserMembership("user-sep-edu", EDU_TENANT, "education");
+db.addUserMembership("user-sep-shared", SHARED_TENANT, "corporate");
+db.addUserMembership("user-sep-shared", SHARED_TENANT, "education");
+
+check("listProductNamespaces('education') returns education pairs ONLY", () => {
+    const rows = db.listProductNamespaces("education");
+    assert.ok(rows.length > 0, "must find the seeded education namespaces");
+    assert.ok(rows.every((r) => r.product === "education"), "no corporate pair may appear");
+    const tenants = rows.map((r) => r.tenant_id);
+    assert.ok(tenants.includes(EDU_TENANT), "must include the education tenant");
+    assert.ok(tenants.includes(SHARED_TENANT), "must include the shared tenant's EDU side");
+    assert.ok(!tenants.includes(CORP_TENANT), "must not include a corporate-only tenant");
+});
+
+check("listProductNamespaces('corporate') is the mirror image", () => {
+    const rows = db.listProductNamespaces("corporate");
+    assert.ok(rows.length > 0, "must find the seeded corporate namespaces");
+    assert.ok(rows.every((r) => r.product === "corporate"), "no education pair may appear");
+    const tenants = rows.map((r) => r.tenant_id);
+    assert.ok(tenants.includes(CORP_TENANT));
+    assert.ok(!tenants.includes(EDU_TENANT), "must not include an education-only tenant");
 });
 
 db.close();
@@ -140,6 +195,8 @@ db.close();
 const leakDir = mkdtempSync(join(tmpdir(), "shinrai-leak-"));
 const leakPath = join(leakDir, "leak.db");
 const { db: ldb } = seed(leakPath);
+ldb.open(SHARED_TENANT, "education").insertGrade({ submission_id: "leak-edu", score: "1", items: [] });
+ldb.open(SHARED_TENANT, "corporate").insertGrade({ submission_id: "leak-corp", score: "1", items: [] });
 ldb.close();
 const conn = new Database(leakPath, { readonly: true });
 
@@ -166,6 +223,16 @@ check("mutation-proof (TENANT clause): drop ONLY tenant, one product leaks cross
     assert.ok(
         tenants.has(CORP_TENANT) && tenants.has(SHARED_TENANT),
         "dropping the tenant clause must leak BOTH tenants within one product (proves the clause is load-bearing)",
+    );
+});
+check("mutation-proof (PRODUCT clause) on edu_grades: drop product, same tenant leaks both SKUs", () => {
+    const rows = conn
+        .prepare("SELECT DISTINCT product FROM edu_grades WHERE tenant_id = ?")
+        .all(SHARED_TENANT);
+    const products = new Set(rows.map((r) => r.product));
+    assert.ok(
+        products.has("corporate") && products.has("education"),
+        "dropping the product clause on edu_grades must leak BOTH products within one tenant",
     );
 });
 

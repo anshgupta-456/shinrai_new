@@ -32,6 +32,7 @@ function sidecarUrl(): string {
 import { MEETING_AUDIO_EXT_SET } from "../lib/audioFormats.ts";
 import { ensurePlaybackMp3 } from "../lib/audioPlayback.ts";
 import { deleteDocument, documentText } from "../lib/gbrainClient.ts";
+import { needsKnowledgeApproval } from "../lib/knowledgeGate.ts";
 import {
     isLocalFirst,
     LocalFirstConfigError,
@@ -91,6 +92,32 @@ export function filesRouter(): Router {
             return;
         }
         res.json({ file: row });
+    });
+
+    // POST /agent/files/:file_id/knowledge-approve — teacher lets an exam
+    // source into retrieval. Not a mint kind. Education exam_source only.
+    router.post("/:file_id/knowledge-approve", requireAuth, (req, res) => {
+        const h = handleFor(req, res);
+        if (!h) return;
+        const product = productOf(req, res);
+        if (product === null) return;
+        const row = h.getFile(req.params.file_id);
+        if (!row || !needsKnowledgeApproval(product, row.kind)) {
+            res.status(404).json({ error: "not_found" });
+            return;
+        }
+        let meta: Record<string, unknown> = {};
+        try {
+            meta = JSON.parse(row.meta || "{}") as Record<string, unknown>;
+        } catch {
+            meta = {};
+        }
+        h.deleteFile(row.file_id);
+        const updated = h.insertFile({
+            ...row,
+            meta: JSON.stringify({ ...meta, knowledge_status: "approved" }),
+        });
+        res.json({ file: updated });
     });
 
     // GET /agent/files/:file_id/audio — browser-playable audio (transcodes QTA etc. to MP3).

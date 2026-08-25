@@ -12,6 +12,7 @@
 import { getDb } from "../db/shinraiDb.ts";
 import type { Product } from "./product.ts";
 import { mergeApprovalMeta } from "./approvalMeta.ts";
+import { documentText } from "./gbrainClient.ts";
 import { llmComplete } from "./llm.ts";
 import { isLocalFirst } from "./localFirst/config.ts";
 import { openLocalChatStore } from "./localFirst/chats.ts";
@@ -25,6 +26,32 @@ const PASS_TEMPS = [0.3, 0.9];
 // temperatures were ever equalised. Explicit per-pass seeds make the check both
 // reproducible AND genuinely independent; it is currently neither.
 const PASS_SEEDS = [10_007, 20_011];
+
+/**
+ * E1.6 / F10 — re-grade the stored submission (and rubric, when bound), not
+ * the chat turn. The user message used to be the material, so this check
+ * inherited F1's blindness: it scored whatever the teacher typed, not the
+ * sheet. Chat text is only a fallback when GBrain/local extract is empty.
+ */
+async function retrievedMaterial(
+    tenant: string,
+    product: Product,
+    body: Record<string, string> | undefined,
+): Promise<string> {
+    if (!body) return "";
+    const submissionId = (body.submission_id ?? "").trim();
+    const rubricId = (body.rubric_file_id ?? "").trim();
+    const parts: string[] = [];
+    if (submissionId) {
+        const text = (await documentText(tenant, product, submissionId)).trim();
+        if (text) parts.push(`----- SUBMISSION -----\n${text}`);
+    }
+    if (rubricId) {
+        const text = (await documentText(tenant, product, rubricId)).trim();
+        if (text) parts.push(`----- RUBRIC -----\n${text}`);
+    }
+    return parts.join("\n\n");
+}
 
 async function regrade(
     material: string,
@@ -63,7 +90,7 @@ export function checkGradingConsistency(opts: {
     product: Product;
     draftId: string;
     title: string;
-    /** The turn's user message — carries the submissions + answer key. */
+    /** Chat-turn fallback. Prefer the retrieved submission/rubric when present. */
     material: string;
     /**
      * The draft's VERIFIED body (E1.6). The score and subject are read from here
@@ -81,11 +108,15 @@ export function checkGradingConsistency(opts: {
     const m = /Grade\s+(\d+)\s+for\s+(\S+)/i.exec(title);
     const draftScore = Number.isFinite(bodyScore) ? bodyScore : m ? Number(m[1]) : Number.NaN;
     const student = bodySubject || (m ? m[2] : "");
-    if (!Number.isFinite(draftScore) || !student || !material.trim()) return;
+    if (!Number.isFinite(draftScore) || !student) return;
+    if (!material.trim() && !(body?.submission_id ?? "").trim()) return;
     void (async () => {
+        const retrieved = await retrievedMaterial(tenant, product, body);
+        const used = retrieved.trim() ? retrieved : material;
+        if (!used.trim()) return;
         const scores = (
             await Promise.all(
-                PASS_TEMPS.map((t, i) => regrade(material, student, t, PASS_SEEDS[i])),
+                PASS_TEMPS.map((t, i) => regrade(used, student, t, PASS_SEEDS[i])),
             )
         ).filter((s): s is number => s !== null);
         if (scores.length === 0) return;

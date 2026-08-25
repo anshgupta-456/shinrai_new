@@ -48,6 +48,7 @@ import { checkGradingConsistency } from "./consistency.ts";
 import { checkGradeEvidence } from "./gradeEvidence.ts";
 import { mergeApprovalMeta } from "./approvalMeta.ts";
 import { parseExamPaper, verifyExamPaper } from "./examPaper.ts";
+import { checkExamConsistency } from "./examConsistency.ts";
 import type { BrainGrounding } from "./brainClient.ts";
 import { GROUNDED_TASK_DIRECTIVE } from "./turnGates.ts";
 import type { SseEmitter } from "../events/emitter.ts";
@@ -55,6 +56,7 @@ import type { ApprovalActionKind } from "../../../moat/hmac/agentApprovals.types
 import {
     APPROVAL_ACTION_KINDS,
     moatSecret,
+    verifiedDraftBody,
     verifyApprovalToken,
 } from "./moat.ts";
 import { mintActionIntent } from "./actionIntent.ts";
@@ -285,22 +287,10 @@ function validateApprovalDraft(raw: unknown): ValidatedDraft | null {
  * no advisory verdict; it will fail at landing on its own merits.
  */
 function advisoryBodyOf(token: string): Record<string, string> | null {
-    const secret = moatSecret();
-    if (secret === null) return null;
-    const verdict = verifyApprovalToken(token, secret);
-    if (!verdict.ok || verdict.payload === undefined) return null;
-    const raw = verdict.payload["body"];
-    if (typeof raw !== "string") return null;
-    try {
-        const parsed = JSON.parse(raw) as Record<string, unknown>;
-        const out: Record<string, string> = {};
-        for (const [k, v] of Object.entries(parsed)) {
-            if (v !== undefined && v !== null) out[k] = String(v);
-        }
-        return out;
-    } catch {
-        return null;
-    }
+    // One reader of a signed body, shared with the approvals card and the
+    // Education routines (see moat.verifiedDraftBody). Untruncated here: the
+    // advisory checks parse the gradesheet and the paper out of it.
+    return verifiedDraftBody(token);
 }
 
 /** Adapt SignedDraft → ValidatedDraft (same shape). */
@@ -907,6 +897,19 @@ ${note}` : ""),
                                     // eslint-disable-next-line no-console
                                     console.warn("[exam-paper] validation skipped:", examErr);
                                 }
+                                // E2.3 N-draft aggregation — the semantic half of
+                                // the same gate. The deterministic pass above can
+                                // prove a key points at nothing; only this can
+                                // suggest the key points at the WRONG choice.
+                                // Fire-and-forget (three genius calls), outside
+                                // the try above so a deterministic failure never
+                                // suppresses it.
+                                checkExamConsistency({
+                                    tenant,
+                                    product,
+                                    draftId: draft.draft_id,
+                                    body: examBody,
+                                });
                             }
                         }
                         break;

@@ -192,6 +192,11 @@ await check("file text: own id → 200 paged shape; GBrain absent → empty, not
 });
 
 await check("file text: foreign ns id → 404-as-separation (never reaches GBrain)", async () => {
+    // Positive control in THE SAME check: a missing route 404s everyone, which
+    // used to make this assertion pass vacuously (E-010). Own-ns 200 first
+    // proves the text path exists; then foreign ids must still 404.
+    const own = await fetch(`${BE}/internal/read/files/edu-sub-1/text`, { headers: EDU() });
+    assert.equal(own.status, 200, "positive control: the text route must exist");
     const r = await fetch(`${BE}/internal/read/files/corp-doc-1/text`, { headers: EDU() });
     assert.equal(r.status, 404);
     const r2 = await fetch(`${BE}/internal/read/files/edu-sub-1/text`, { headers: H() });

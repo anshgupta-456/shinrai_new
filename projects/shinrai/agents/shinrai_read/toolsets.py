@@ -30,3 +30,19 @@ SHINRAI_READ_TOOLSETS: dict = {
         "includes": [],
     },
 }
+
+
+# The read half of the E2.3 never-defer pin — see the long rationale in
+# shinrai/toolsets.py. The agent's EYES matter here as much as the moat's mint
+# tools: a grading persona is instructed to read the rubric and the sheet before
+# it grades, and E0 exists because it previously could not read at all. Hiding
+# `file_read` behind a bridge would re-open that gap by a different route, and
+# a grade drafted from an unread sheet is the one output in this product that
+# damages a real person.
+#
+# DERIVED from the dict above, so a tool added there is pinned automatically.
+SHINRAI_READ_NEVER_DEFER: frozenset = frozenset(
+    tool
+    for toolset in SHINRAI_READ_TOOLSETS.values()
+    for tool in toolset.get("tools", ())
+)

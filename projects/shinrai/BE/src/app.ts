@@ -17,12 +17,14 @@ import { calendarRouter } from "./routes/calendar.ts";
 import { chatsRouter } from "./routes/chats.ts";
 import { filesRouter } from "./routes/files.ts";
 import { gradebookRouter } from "./routes/gradebook.ts";
+import { rosterRouter } from "./routes/roster.ts";
 import { inboxRouter } from "./routes/inbox.ts";
 import { actionsRouter } from "./routes/actions.ts";
 import { brainRouter } from "./routes/brain.ts";
 import { connectorsRouter } from "./routes/connectors.ts";
 import { ingestRouter } from "./routes/ingest.ts";
 import { internalReadRouter } from "./routes/internalRead.ts";
+import { hooksRouter } from "./routes/hooks.ts";
 import { meetingsRouter } from "./routes/meetings.ts";
 import { transcribeRouter } from "./routes/transcribe.ts";
 import { omnisearchRouter } from "./routes/omnisearch.ts";
@@ -105,6 +107,12 @@ export function buildApp(): express.Express {
         res.setHeader("Cache-Control", "no-store");
         next();
     });
+    // E5.2 webhook ingress — MOUNTED BEFORE express.json ON PURPOSE. HMAC is
+    // computed over the exact bytes the sender signed; once a JSON parser has
+    // consumed the stream those bytes are gone, and re-serialising the parsed
+    // object does not reproduce them. The router applies its own raw parser.
+    app.use("/hooks", hooksRouter());
+
     app.use(express.json({ limit: "1mb" }));
 
     // health — unauthenticated liveness (+ Spark plane + product sidecar probes).
@@ -165,6 +173,7 @@ export function buildApp(): express.Express {
     // THE MOAT's landing gate: /agent/approve · /agent/reject · /agent/approvals
     // (GET/POST only — both already in the CORS verb allow-list above).
     app.use("/agent", gradebookRouter());
+    app.use("/agent", rosterRouter());
     app.use("/agent", approvalsRouter());
     app.use("/agent", clarifyRouter());
     app.use("/agent", factoryRouter());

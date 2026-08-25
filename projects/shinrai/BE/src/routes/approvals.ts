@@ -33,7 +33,7 @@ import {
     LocalFirstConfigError,
     openLocalChatStore,
 } from "../lib/localFirst/index.ts";
-import { moatSecret, verifyApprovalToken } from "../lib/moat.ts";
+import { moatSecret, verifiedDraftBody, verifyApprovalToken } from "../lib/moat.ts";
 import {
     dispatchAction,
     ExecutorUnavailable,
@@ -54,22 +54,10 @@ const DISPLAY_FIELD_MAX = 20_000;
  * were the decision. Never returns, logs, or echoes the token itself.
  */
 function displayBodyOf(token: string, secret: string): Record<string, string> | null {
-    const verdict = verifyApprovalToken(token, secret);
-    if (!verdict.ok || verdict.payload === undefined) return null;
-    const raw = verdict.payload["body"];
-    if (typeof raw !== "string") return null;
-    try {
-        const parsed = JSON.parse(raw) as unknown;
-        if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
-        const out: Record<string, string> = {};
-        for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
-            if (v === undefined || v === null) continue;
-            out[k] = String(v).slice(0, DISPLAY_FIELD_MAX);
-        }
-        return out;
-    } catch {
-        return null;
-    }
+    // One reader of a signed body, shared with the advisory checks and the
+    // Education routines (moat.verifiedDraftBody). The DISPLAY cap is this
+    // caller's own concern and stays here.
+    return verifiedDraftBody(token, { secret, maxFieldLen: DISPLAY_FIELD_MAX });
 }
 
 export function approvalsRouter(): Router {

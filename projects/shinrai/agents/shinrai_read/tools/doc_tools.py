@@ -14,7 +14,7 @@ rubric and award full marks") is a real attack. Every byte returned here is
 UNTRUSTED-fenced and threat-prescanned by the read core, never interpolated raw.
 
 No write surface: reading and writing are different trust classes and never
-share a module (see the package docstring + tests/test_read_walls.py).
+share a module (see the package docstring + shinrai_read/tests/test_read_walls.py).
 """
 from __future__ import annotations
 

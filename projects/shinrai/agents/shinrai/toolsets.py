@@ -70,3 +70,47 @@ SHINRAI_TOOLSETS: dict = {
         ],
     },
 }
+
+
+# ── Never-defer pin (E2.3, the schema diet) ─────────────────────────────────
+#
+# hermes ships progressive tool disclosure (tools/tool_search.py): once the
+# deferrable tool schemas exceed a share of the context window, they are pulled
+# out of the model-visible array and replaced by three bridge tools
+# (tool_search / tool_describe / tool_call), to be rediscovered on demand.
+#
+# It is ON in `auto` mode for every SHINRAI home right now — model_tools.py
+# calls assemble_tool_defs() on every assembly — and it does not fire only
+# because our schemas are still under the threshold.
+#
+# That is a LANDMINE, because of who is deferrable here. hermes never defers its
+# own core tools (toolsets._HERMES_CORE_TOOLS), and every generic platform tool
+# a SHINRAI home enables — clarify, delegate_task, memory, todo, session_search,
+# skills_*, web_search — is already in that list. The deferrable set in a SHINRAI
+# home is therefore EXACTLY the SHINRAI tools: the moat's mint tools and the
+# agent's eyes. When P9·4/5 add tools and the threshold is crossed, the first
+# thing to be hidden behind a bridge would be `exam_publish` and `grading_commit`.
+#
+# We do not want that, for three reasons, in ascending order of seriousness:
+#   1. It makes the publish path LONGER on the exact model whose tool-call
+#      variance E2.3 exists to reduce — search, then describe, then transcribe
+#      the schema into tool_call's `arguments`.
+#   2. That transcription step is a fresh chance to drop a field, which is
+#      precisely the defect that shipped as E-R01 (`exam_publish` landing with
+#      no title and zero questions).
+#   3. Every Education persona instructs "publish ONLY via exam_publish". A
+#      persona naming a tool the model cannot see is how a model ends up
+#      claiming a draft it never minted — the P4·5b incident.
+#
+# So SHINRAI tools are pinned as never-deferrable. This is not a workaround for
+# tool_search; it is the same rule tool_search already applies to hermes's own
+# core tools, applied to ours. Progressive disclosure remains available for any
+# genuine MCP/plugin tool a future deployment adds — those are what it is for.
+#
+# DERIVED, never hand-listed: a tool added to a toolset above is pinned by
+# construction, so this cannot drift out of sync the way a second list would.
+SHINRAI_NEVER_DEFER: frozenset = frozenset(
+    tool
+    for toolset in SHINRAI_TOOLSETS.values()
+    for tool in toolset.get("tools", ())
+)

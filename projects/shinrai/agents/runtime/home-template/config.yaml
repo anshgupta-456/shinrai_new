@@ -17,12 +17,23 @@ model:
   api_key: __GENIUS_API_KEY__
   context_length: 64000       # hermes MINIMUM (64K); keep it AT the floor so prompts
                               # compress sooner. Server -c must be >= this + max_tokens.
-                              # ⚠ 2026-08-13: the H200 engine runs `-c 131072 -np 4`, and
-                              # llama.cpp DIVIDES -c across slots → n_ctx is 32768 PER SLOT
-                              # (verified via /props: n_ctx=32768, total_slots=4). This 64000
-                              # therefore over-declares real capacity 2x. Prompts stay well
-                              # under it today; the real fix is `-np 2` on the engine (→65536
-                              # per slot) since hermes refuses a context_length below 64K.
+                              # ✅ RESOLVED 2026-08-23. The 2026-08-13 note here said the H200
+                              # ran `-c 131072 -np 4` → 32768 PER SLOT, so this 64000
+                              # over-declared real capacity 2x, and proposed `-np 2` as the fix.
+                              # Both halves of that were wrong:
+                              #   · `-c` is DERIVED, not fixed. The Spark resolver multiplies
+                              #     max_context_per_session × max_concurrent_sequences, so
+                              #     context and slots were never in tension.
+                              #   · `-np 2` (→65536/slot) would STILL have been short: a slot
+                              #     must hold context AND generation, 64000 + 8192 = 72192.
+                              # Fixed at the source of truth instead —
+                              # projects/spark/models/gemma-4-26b-a4b-qat/model.yaml now sets
+                              # max_context_per_session: 73728 with max_concurrent_sequences: 4
+                              # → `-c 294912 -np 4`, i.e. 73728 per slot. This declaration is
+                              # now HONEST, and the four slots are intact.
+                              # ⚠ RAISING max_tokens BELOW REQUIRES RAISING THAT MANIFEST FIELD.
+                              # Pinned by test_shipped_manifests.py::
+                              # test_a_slot_can_hold_the_declared_context_AND_the_generation.
   max_tokens: __GENIUS_MAX_TOKENS__
   # PER-TURN REASONING on the agentic genius call — SHINRAI_GENIUS_THINKING.
   # The old hardcoded `false` was a CPU concession (the model reasons first, and on
@@ -60,8 +71,11 @@ auxiliary:
   compression:
     context_length: 64000
 
-# P9·2 delegate: per-child iteration budget (the 26B runs -np 2 — two
-# physical slots; children queue beyond that). Keep children SHORT.
+# P9·2 delegate: per-child iteration budget. Keep children SHORT.
+# ⚠ The "-np 2" this comment used to cite was the LEGACY Product-WS engine and
+# contradicted the note 40 lines above: the H200 engine runs `-c 131072 -np 4`,
+# i.e. FOUR physical slots at 32768 ctx each. Corrected 2026-08-23 — a stale
+# slot count is what sizes fan-out and concurrency decisions wrongly.
 delegation:
   max_iterations: 20
   max_turns: 90
@@ -80,7 +94,30 @@ platform_toolsets:
     - skills
     - todo
     - web
+    - vision
 __PRODUCT_TOOLSETS__
+
+# E2.3 — progressive tool disclosure (hermes tools/tool_search.py). DECLARED,
+# not inherited: with no `tools:` key at all this feature still runs, defaulting
+# to enabled=auto at a 10% threshold, because model_tools.py calls
+# assemble_tool_defs() on every assembly. Live-but-undeclared is exactly how a
+# schema regression ships unnoticed, so the setting is written down here.
+#
+# `auto` is KEPT, because the gate is right in principle: past some tool count a
+# model does better searching a catalog than reading every schema on every turn.
+# What was wrong was WHO would have been deferred. Every generic platform tool
+# listed above is already in hermes's never-defer core set, so the deferrable
+# set in a SHINRAI home was precisely the SHINRAI tools — the moat's mint tools
+# and the agent's eyes. Those are now pinned
+# (shinrai/toolsets.py::SHINRAI_NEVER_DEFER), which makes tool search a
+# structural no-op for what we ship today while leaving the mechanism ready for
+# genuine MCP/plugin tools a future deployment adds.
+#
+# Snapshot the schema budget per product with:  python3 ops/ws-tool-audit.py --schemas
+tools:
+  tool_search:
+    enabled: auto
+    threshold_pct: 10
 
 skills:
   # Agent-created skills go through the same security scan as hub installs

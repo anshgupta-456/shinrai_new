@@ -26,6 +26,34 @@ import Database from "better-sqlite3";
 import { isProduct, type Product } from "../lib/product.ts";
 import { factoryDbPath } from "../lib/dbPaths.ts";
 import { ensureFactoryCaseSchema } from "../lib/factoryCaseSchema.ts";
+import { ensureEducationSchema } from "../lib/educationSchema.ts";
+import {
+    backfillEducationFromFileRows as eduBackfillEducationFromFileRows,
+    bindGradeRubric as eduBindGradeRubric,
+    bindGradeStudent as eduBindGradeStudent,
+    getExam as eduGetExam,
+    getGrade as eduGetGrade,
+    getStudent as eduGetStudent,
+    importRosterCsv as eduImportRosterCsv,
+    insertExam as eduInsertExam,
+    insertGrade as eduInsertGrade,
+    insertRubric as eduInsertRubric,
+    insertStudent as eduInsertStudent,
+    listExamQuestions as eduListExamQuestions,
+    listExams as eduListExams,
+    listGradeItems as eduListGradeItems,
+    listGrades as eduListGrades,
+    listRubricCriteria as eduListRubricCriteria,
+    listRubrics as eduListRubrics,
+    listStudents as eduListStudents,
+    promoteRubricFromFileRow as eduPromoteRubricFromFileRow,
+    proposeStudentsForName as eduProposeStudentsForName,
+    upsertRubric as eduUpsertRubric,
+    type EduCriterionInput,
+    type EduExamInsert,
+    type EduGradeInsert,
+    type EduStudentInsert,
+} from "../lib/educationDomain.ts";
 import { ensureWorkspaceSchema } from "../lib/workspace/schema.ts";
 import type {
     ApprovalDraftInsert,
@@ -2054,6 +2082,79 @@ class Handle implements ShinraiHandle {
             .get(...this.ns, runId) as { n: number };
         return row.n;
     }
+
+    // ── Education domain (E3) ────────────────────────────────────────────────
+    private eduNs() {
+        return { db: this.db, tenantId: this.tenantId, product: this.product };
+    }
+    insertStudent(input: EduStudentInsert) {
+        return eduInsertStudent(this.eduNs(), input);
+    }
+    getStudent(studentId: string) {
+        return eduGetStudent(this.eduNs(), studentId);
+    }
+    listStudents() {
+        return eduListStudents(this.eduNs());
+    }
+    importRosterCsv(csv: string) {
+        return eduImportRosterCsv(this.eduNs(), csv);
+    }
+    proposeStudentsForName(nameHint: string, limit?: number) {
+        return eduProposeStudentsForName(this.eduNs(), nameHint, limit);
+    }
+    insertGrade(input: EduGradeInsert) {
+        return eduInsertGrade(this.eduNs(), input);
+    }
+    getGrade(gradeId: string) {
+        return eduGetGrade(this.eduNs(), gradeId);
+    }
+    listGrades() {
+        return eduListGrades(this.eduNs());
+    }
+    listGradeItems(gradeId: string) {
+        return eduListGradeItems(this.eduNs(), gradeId);
+    }
+    bindGradeStudent(gradeId: string, studentId: string) {
+        return eduBindGradeStudent(this.eduNs(), gradeId, studentId);
+    }
+    insertExam(input: EduExamInsert) {
+        return eduInsertExam(this.eduNs(), input);
+    }
+    getExam(examId: string) {
+        return eduGetExam(this.eduNs(), examId);
+    }
+    listExams() {
+        return eduListExams(this.eduNs());
+    }
+    listExamQuestions(examId: string) {
+        return eduListExamQuestions(this.eduNs(), examId);
+    }
+    insertRubric(input: { rubric_id?: string; title: string; source_file_id?: string }) {
+        return eduInsertRubric(this.eduNs(), input);
+    }
+    upsertRubric(input: {
+        rubric_id?: string;
+        title: string;
+        source_file_id?: string;
+        criteria?: readonly EduCriterionInput[];
+    }) {
+        return eduUpsertRubric(this.eduNs(), input);
+    }
+    listRubrics() {
+        return eduListRubrics(this.eduNs());
+    }
+    listRubricCriteria(rubricId: string) {
+        return eduListRubricCriteria(this.eduNs(), rubricId);
+    }
+    promoteRubricFromFile(fileId: string) {
+        return eduPromoteRubricFromFileRow(this.eduNs(), this.getFile(fileId));
+    }
+    bindGradeRubric(gradeId: string, rubricId: string) {
+        return eduBindGradeRubric(this.eduNs(), gradeId, rubricId);
+    }
+    backfillEducationRecords() {
+        return eduBackfillEducationFromFileRows(this.eduNs(), this.listFiles());
+    }
 }
 
 /** The concrete DB façade. */
@@ -2076,6 +2177,10 @@ class ShinraiDatabase implements ShinraiDB {
         ensureSchema(this.db);
         // WR-1 additive tables (harmless when flag off; routes stay unmounted).
         ensureWorkspaceSchema(this.db);
+        // E3 Education tables: Core is the SKU home. Also created on the factory
+        // plane so a shared Handle never hits "no such table" if a test opens
+        // the wrong plane — empty, unused, ns-gated the same way.
+        ensureEducationSchema(this.db);
         if (plane === "factory") {
             ensureFactoryCaseSchema(this.db);
         }
@@ -2153,6 +2258,24 @@ class ShinraiDatabase implements ShinraiDB {
         return this.coreProductRows(this.db
             .prepare(`SELECT tenant_id, product FROM google_accounts ORDER BY tenant_id, product`)
             .all() as Array<{ tenant_id: string; product: unknown }>);
+    }
+
+    /**
+     * Every namespace that exists for one product, from the membership table
+     * (E5.1). The Google/IMAP enumerations above only see namespaces with a
+     * connected mailbox; Education has none, so the overnight routines need the
+     * authoritative list of who actually has an Education workspace.
+     *
+     * BE-internal enumeration: ns KEYS only, never row data. The caller opens a
+     * proper ns handle per pair, so the SQL wall applies as everywhere else.
+     */
+    listProductNamespaces(product: Product): { tenant_id: string; product: Product }[] {
+        return this.coreProductRows(this.db
+            .prepare(
+                `SELECT DISTINCT tenant_id, product FROM user_tenants
+                  WHERE product = ? ORDER BY tenant_id`,
+            )
+            .all(product) as Array<{ tenant_id: string; product: unknown }>);
     }
 
     listImapAccountNamespaces(): { tenant_id: string; product: Product }[] {

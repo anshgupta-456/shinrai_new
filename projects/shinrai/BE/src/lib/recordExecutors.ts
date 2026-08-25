@@ -4,8 +4,10 @@
  *
  * v1 doctrine (P8·7): a landed education/meeting action persists a RECORD into
  * the ns-gated files store (kind: grade | exam | minutes) with the structured
- * payload in `meta` — no new tables, no union widening, fully separable per ns.
- * The cockpits read these records back through the existing files routes.
+ * payload in `meta`. E3 dual-writes the same payload into edu_grades / edu_exams
+ * on the SAME store (Core handle or local-first catalog) so the file-row stays
+ * the cockpit fallback for one release. student_id is never taken from the mint
+ * body — a grade lands unbound until the teacher confirms.
  *
  * LOCAL-FIRST: the store MUST be the branched one. routes/files.ts and
  * routes/ingest.ts both write and read file rows from the workspace catalog
@@ -15,11 +17,12 @@
  * approve-then-send loop failing silently, on the desktop plane only.
  */
 import { randomUUID } from "node:crypto";
-import { getDb } from "../db/shinraiDb.ts";
 import { openMirrorStore } from "../lib/localFirst/index.ts";
 import type { Product } from "./product.ts";
 import type { VerifiedApprovalPayload } from "./actionExecutors.ts";
 import { touchMeetingCatalog } from "./meetingCatalog.ts";
+import { gradeItemsFromMintBody, hasEducationStore } from "./educationDomain.ts";
+import type { FileRow } from "../types/shinraiDb.d.ts";
 
 function ctx(payload: VerifiedApprovalPayload): { tenantId: string; product: Product } {
     const tenantId = payload.tenant_id;
@@ -51,11 +54,11 @@ function persistRecord(
     kind: "grade" | "exam" | "minutes" | "task" | "vault",
     name: string,
     folder: string,
-): void {
+): FileRow {
     const { tenantId, product } = ctx(payload);
     const body = bodyOf(payload);
     const h = openMirrorStore(tenantId, product);
-    h.insertFile({
+    return h.insertFile({
         file_id: `${kind}_${randomUUID().replace(/-/g, "").slice(0, 20)}`,
         name,
         kind,
@@ -71,13 +74,38 @@ export function executeGradingCommit(payload: VerifiedApprovalPayload): void {
     // The whole body lands in meta, so `per_question_json` and `rubric_file_id`
     // persist with the record — the gradesheet the teacher validated IS the
     // record, not a score with the working thrown away.
-    persistRecord(payload, "grade", `grade:${body.submission_id}`, "/grades");
+    const file = persistRecord(payload, "grade", `grade:${body.submission_id}`, "/grades");
+    const { tenantId, product } = ctx(payload);
+    const store = openMirrorStore(tenantId, product);
+    if (hasEducationStore(store)) {
+        store.insertGrade({
+            submission_id: body.submission_id,
+            score: body.score ?? "",
+            rubric_file_id: body.rubric_file_id ?? "",
+            feedback_md: body.feedback_md ?? "",
+            rubric_notes: body.rubric_notes ?? "",
+            file_record_id: file.file_id,
+            items: gradeItemsFromMintBody(body.per_question_json),
+        });
+    }
 }
 
 export function executeExamPublish(payload: VerifiedApprovalPayload): void {
     const body = bodyOf(payload);
     if (!body.exam_id) throw new Error("exam_publish requires exam_id");
-    persistRecord(payload, "exam", body.title || `exam:${body.exam_id}`, "/exams");
+    const file = persistRecord(payload, "exam", body.title || `exam:${body.exam_id}`, "/exams");
+    const { tenantId, product } = ctx(payload);
+    const store = openMirrorStore(tenantId, product);
+    if (hasEducationStore(store)) {
+        store.insertExam({
+            exam_id: body.exam_id,
+            title: body.title || `exam:${body.exam_id}`,
+            audience: body.audience ?? "",
+            source_file_ids: body.source_file_ids ?? "",
+            questions_json: body.questions_json ?? "[]",
+            file_record_id: file.file_id,
+        });
+    }
 }
 
 export function executeMeetingMinutesWriteback(payload: VerifiedApprovalPayload): void {

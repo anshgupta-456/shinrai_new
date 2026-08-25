@@ -30,6 +30,7 @@ import {
     shouldVisionEnrich,
 } from "../lib/visionEnrichment.ts";
 import type { Product } from "../lib/product.ts";
+import { knowledgeIngestMeta, mergeKnowledgeMeta } from "../lib/knowledgeGate.ts";
 import {
     isLocalFirst,
     LocalFirstConfigError,
@@ -381,7 +382,7 @@ async function documentIngestJob(opts: {
             kind,
             folder,
             size_bytes: bytes.length,
-            meta: JSON.stringify(meta),
+            meta: JSON.stringify(mergeKnowledgeMeta(product, kind, row.meta, meta)),
         });
     };
     try {
@@ -701,6 +702,7 @@ export function ingestRouter(): Router {
                             not_spark_ocr: true,
                             gbrain_written: false,
                             server_blob_written: false,
+                            ...knowledgeIngestMeta(product, kind),
                         }),
                     });
                     res.status(201).json({
@@ -748,6 +750,7 @@ export function ingestRouter(): Router {
                     size_bytes: bytes.length,
                     meta: JSON.stringify({
                         status: "processing",
+                        ...knowledgeIngestMeta(product, kind),
                         ...(blobStored ? { blob_ext: ext } : {}),
                     }),
                 });
@@ -905,6 +908,7 @@ export function ingestRouter(): Router {
                     folder,
                     size_bytes: bytes.length,
                     meta: JSON.stringify({
+                        ...knowledgeIngestMeta(product, kind),
                         ...(chunksIndexed > 0 ? { chunks_indexed: chunksIndexed } : {}),
                         ...(blobStored ? { blob_ext: ext } : {}),
                         ...(typeof parsed.page_count === "number" ? { page_count: parsed.page_count } : {}),

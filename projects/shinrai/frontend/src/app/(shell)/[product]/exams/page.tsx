@@ -59,7 +59,12 @@ export default function ExamsPage() {
     }
 
     return (
-        <div className="flex h-full min-h-0 flex-col">
+        // Page scroller — same fix as the grading cockpit, and for the same
+        // reason: the shell is `h-screen overflow-hidden`, so a page that does
+        // not scroll strands everything below the fold. Exams matters as much
+        // as grading here, because the paper itself is what a teacher has to
+        // read all the way down before sealing it.
+        <div className="flex h-full min-h-0 flex-col overflow-y-auto">
             <PageHeader title={messages.educationExamsTitle} subtitle={messages.examsSubtitle} />
             <div className="page-cockpit-rail shrink-0">
                 <AgentBriefing
@@ -151,7 +156,7 @@ export default function ExamsPage() {
                     ]}
                 />
             </div>
-            <div className="exams-page-layout flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-4 md:px-5 lg:flex-row lg:gap-4 lg:overflow-hidden">
+            <div className="exams-page-layout cockpit-content-row flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-4 md:px-5 lg:flex-row lg:gap-4">
                 <section
                     className={`exams-page-sources min-h-0 lg:flex lg:min-w-0 lg:flex-col lg:overflow-y-auto ${
                         selected ? "hidden lg:flex lg:w-[30%]" : "lg:w-[44%]"

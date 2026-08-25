@@ -97,3 +97,19 @@ export function byAttention<T extends { meta?: string }>(rows: T[]): T[] {
         .sort((a, b) => a.v.rank - b.v.rank || a.i - b.i)
         .map((x) => x.row);
 }
+
+/** Split a class of drafts: flagged stay individual cards; clean can share one seal. */
+export function partitionBatch<T extends { meta?: string }>(rows: T[]): { flagged: T[]; clean: T[] } {
+    const flagged: T[] = [];
+    const clean: T[] = [];
+    for (const row of byAttention(rows)) {
+        if (attentionOf(row.meta).clean) clean.push(row);
+        else flagged.push(row);
+    }
+    return { flagged, clean };
+}
+
+export function scoreFromDraftBody(body?: Record<string, string> | null): string | null {
+    const score = typeof body?.score === "string" ? body.score.trim() : "";
+    return score || null;
+}
