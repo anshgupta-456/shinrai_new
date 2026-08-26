@@ -152,6 +152,95 @@ test("clarify codes are collected and deduped — the teacher's work queue", () 
     assert.equal(v.flagged.length, 3);
 });
 
+test("full marks on a hedge or truncated quote is flagged award_suspect", () => {
+    const hedge = verifyGradesheet(
+        [
+            {
+                question_id: "q1",
+                awarded: 4,
+                max: 4,
+                evidence_quote: "解答: たぶん 認知症",
+            },
+        ],
+        "解答: たぶん 認知症\n解答: 審査法",
+    );
+    assert.equal(hedge.verified, 0);
+    assert.deepEqual(hedge.flagged, [
+        { question_id: "q1", evidence: "award_suspect", quote: "解答: たぶん 認知症" },
+    ]);
+
+    // Same quote with PARTIAL credit is fine — the award matches the hedge.
+    const partial = verifyGradesheet(
+        [{ question_id: "q1", awarded: 2, max: 4, evidence_quote: "解答: たぶん 認知症" }],
+        "解答: たぶん 認知症",
+    );
+    assert.equal(partial.verified, 1);
+    assert.deepEqual(partial.flagged, []);
+
+    const truncated = verifyGradesheet(
+        [{ question_id: "q2", awarded: 5, max: 5, evidence_quote: "グルコース-..." }],
+        "解答: グルコース-...",
+    );
+    assert.equal(truncated.flagged[0]?.evidence, "award_suspect");
+});
+
+test("blank markers with marks awarded are blank_credit", () => {
+    const v = verifyGradesheet(
+        [{ question_id: "q1", awarded: 3, max: 5, evidence_quote: "解答: 未回答" }],
+        "解答: 未回答",
+    );
+    assert.deepEqual(v.flagged, [{ question_id: "q1", evidence: "blank_credit" }]);
+});
+
+test("marks on an unanswered/blank rubric item are blank_credit even with a real quote", () => {
+    // Live miss: hw-science-08-q5 awarded 4 by quoting the essay on a
+    // "was this area left blank?" item. Quote-occurrence cannot catch that —
+    // the award is the lie. Flag for the teacher; never rubber-stamp.
+    const submission =
+        "The author concludes that the widespread use of modern technology cannot be the main reason for health problems.";
+    const v = verifyGradesheet(
+        [
+            {
+                question_id: "hw-science-08-q5",
+                prompt: "Was question area left blank / unanswered?",
+                awarded: 4,
+                max: 4,
+                evidence_quote: "widespread use of modern technology",
+                rubric_criterion: "Blank → 0. This page has writing; do not award marks for a blank claim.",
+            },
+        ],
+        submission,
+    );
+    assert.deepEqual(v.flagged, [{ question_id: "hw-science-08-q5", evidence: "blank_credit" }]);
+    assert.equal(v.verified, 0);
+});
+
+test("an extractive item whose quote happens to contain 'blank' is still verified", () => {
+    const v = verifyGradesheet(
+        [
+            {
+                question_id: "q1",
+                prompt: "Does the student mention photosynthesis?",
+                awarded: 4,
+                max: 4,
+                evidence_quote: "fill in the blank with chlorophyll",
+            },
+        ],
+        "fill in the blank with chlorophyll",
+    );
+    assert.equal(v.verified, 1);
+    assert.deepEqual(v.flagged, []);
+});
+
+test("a clean full-credit quote is still verified", () => {
+    const v = verifyGradesheet(
+        [{ question_id: "q2", awarded: 5, max: 5, evidence_quote: "毎月25日です" }],
+        SUBMISSION,
+    );
+    assert.equal(v.verified, 1);
+    assert.deepEqual(v.flagged, []);
+});
+
 test("every item is classified — the sheet is never silently shortened", () => {
     const items = parseGradesheet(
         '[{"question_id":"q1","awarded":1,"max":1,"evidence_quote":"毎月25日です"},' +

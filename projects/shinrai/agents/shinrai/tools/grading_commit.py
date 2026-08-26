@@ -21,12 +21,19 @@ register_mint_tool(
                 "The gradesheet as a JSON STRING (not an object): an array of "
                 '{"question_id", "prompt", "awarded", "max", "evidence_quote", '
                 '"rubric_criterion", "clarify_code"}. '
+                "question_id MUST be the exact id from the sheet/rubric — never omit. "
                 "evidence_quote MUST be a VERBATIM span copied from the submission — "
                 "it is checked against the actual document, and an item whose quote is "
-                "not found is flagged to the teacher as unevidenced. If you cannot quote "
-                "the work for an item, set clarify_code (e.g. 'illegible', "
-                "'ambiguous_answer', 'no_rubric_criterion') instead of guessing a score. "
-                "設問ごとの採点結果。evidence_quote は答案からの逐語引用であること。"
+                "not found is flagged to the teacher as unevidenced. "
+                "PARTIAL: if the student hedged (たぶん/maybe) or truncated (…), "
+                "awarded MUST be strictly between 0 and max — never full marks. "
+                "BLANK/unanswered items: awarded MUST be 0. Do not quote other "
+                "writing on the page as if it answered that item. "
+                "If you cannot quote the work for an item, set clarify_code "
+                "(e.g. 'illegible', 'ambiguous_answer', 'no_rubric_criterion') "
+                "instead of guessing a score. "
+                "設問ごとの採点結果。evidence_quote は答案からの逐語引用。"
+                "たぶん・途中答えに満点は付けない。"
             ),
         },
         "rubric_file_id": {

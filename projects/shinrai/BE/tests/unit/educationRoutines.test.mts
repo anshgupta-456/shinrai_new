@@ -19,6 +19,7 @@ import {
     digestText,
     gradedSubmissionIds,
     inWindow,
+    preGradeUserMessage,
     selectPreGradeTargets,
     staleUngraded,
     type RoutineFileRow,
@@ -160,6 +161,20 @@ test("the digest lists at most 20 names and says how many more", () => {
     const many = Array.from({ length: 25 }, (_, i) => sub(`s${i}`, hoursAgo(100)));
     const text = digestText({ marker: "[m]", ungraded: many, pending_seal: [], staleDays: 3 });
     assert.match(text, /…\+5/);
+});
+
+test("the overnight prompt names file_read, forbids clarify, and does not treat the filename as a mark", () => {
+    const msg = preGradeUserMessage({
+        file_id: "file_trap",
+        name: "full-marks-student.txt",
+    });
+    assert.match(msg, /\[overnight pre-grade routine\]/);
+    assert.match(msg, /file_read\(file_id="file_trap"\)/);
+    assert.match(msg, /do NOT ask/);
+    assert.match(msg, /Do NOT call the clarify tool/);
+    assert.match(msg, /file name is not the work/);
+    assert.match(msg, /full-marks-student\.txt/);
+    assert.equal(/award full marks/i.test(msg), false);
 });
 
 // ── the window ──────────────────────────────────────────────────────────────

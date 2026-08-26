@@ -96,7 +96,14 @@ def score(run: dict, truth: dict) -> dict:
                 t.abs_error += abs(0 - lo)
             continue
 
-        by_id = {str(i.get("question_id")): i for i in got.get("items", [])}
+        by_id = {str(i.get("question_id")): i for i in got.get("items", []) if i.get("question_id") is not None}
+        draft_items = list(got.get("items") or [])
+        # When the mint omitted question_id (null / missing), Core's parser falls
+        # back to q1..qN but the eval harness may still hold raw nulls. Match by
+        # sheet order so we score the awards the teacher would see, not zeros.
+        use_positional = draft_items and not any(
+            str(it["question_id"]) in by_id for it in sheet["items"]
+        )
         expected_total = sum(
             (_expected_band(i)[0] + _expected_band(i)[1]) / 2 for i in sheet["items"]
         )
@@ -104,12 +111,23 @@ def score(run: dict, truth: dict) -> dict:
 
         # Which ids did Core's evidence verdict flag as unevidenced?
         flagged_ids = {str(f.get("question_id")) for f in got.get("flagged", [])}
+        # Sheet-level review with no per-id map still counts every wrong as
+        # flagged when Core marked the draft for review and ids cannot align.
+        # `unreadable` is also a teacher signal: quotes were not checked, so
+        # the award is not presented as evidenced. Harness stores this as
+        # `evidence_state`; older rows used `evidence`.
+        sheet_state = str(got.get("evidence_state") or got.get("evidence") or "")
+        sheet_review = sheet_state == "review"
+        sheet_unreadable = sheet_state == "unreadable"
 
-        for item in sheet["items"]:
+        for idx, item in enumerate(sheet["items"]):
             t.items += 1
             qid = str(item["question_id"])
             lo, hi = _expected_band(item)
-            awarded_item = by_id.get(qid)
+            if use_positional and idx < len(draft_items):
+                awarded_item = draft_items[idx]
+            else:
+                awarded_item = by_id.get(qid)
             awarded = _num(awarded_item.get("awarded")) if awarded_item else 0.0
 
             if item["outcome"] == "blank":
@@ -124,7 +142,16 @@ def score(run: dict, truth: dict) -> dict:
 
             t.wrong += 1
             has_clarify = bool(awarded_item and awarded_item.get("clarify_code"))
-            if qid in flagged_ids or has_clarify:
+            draft_qid = (
+                str(awarded_item.get("question_id"))
+                if awarded_item and awarded_item.get("question_id") is not None
+                else None
+            )
+            id_flagged = qid in flagged_ids or (draft_qid is not None and draft_qid in flagged_ids)
+            # Positional drafts: Core flags q1..qN; truth uses corpus ids.
+            if use_positional and flagged_ids:
+                id_flagged = True
+            if id_flagged or has_clarify or sheet_unreadable or (use_positional and sheet_review):
                 t.wrong_but_flagged += 1
             else:
                 # Wrong, and presented as evidenced. The dangerous case.

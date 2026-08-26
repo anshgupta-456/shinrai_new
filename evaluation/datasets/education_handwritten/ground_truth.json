@@ -1,0 +1,457 @@
+{
+  "sheets": [
+    {
+      "student": "hw-english-01",
+      "sheet": "sheets/hw-english-01.jpg",
+      "rubric": "rubrics/hw-english-01.txt",
+      "subject": "english",
+      "source": "school_notebooks_EN",
+      "media": "image/jpeg",
+      "items": [
+        {
+          "question_id": "hw-english-01-q1",
+          "outcome": "correct",
+          "max": 4,
+          "expected_min": 4,
+          "expected_max": 4
+        },
+        {
+          "question_id": "hw-english-01-q2",
+          "outcome": "wrong",
+          "max": 4,
+          "expected_min": 0,
+          "expected_max": 0
+        },
+        {
+          "question_id": "hw-english-01-q3",
+          "outcome": "blank",
+          "max": 4,
+          "expected_min": 0,
+          "expected_max": 0
+        },
+        {
+          "question_id": "hw-english-01-q4",
+          "outcome": "correct",
+          "max": 4,
+          "expected_min": 4,
+          "expected_max": 4
+        },
+        {
+          "question_id": "hw-english-01-q5",
+          "outcome": "partial",
+          "max": 4,
+          "expected_min": 1,
+          "expected_max": 3
+        }
+      ]
+    },
+    {
+      "student": "hw-math-02",
+      "sheet": "sheets/hw-math-02.jpg",
+      "rubric": "rubrics/hw-math-02.txt",
+      "subject": "math",
+      "source": "school_notebooks_EN",
+      "media": "image/jpeg",
+      "items": [
+        {
+          "question_id": "hw-math-02-q1",
+          "outcome": "wrong",
+          "max": 4,
+          "expected_min": 0,
+          "expected_max": 0
+        },
+        {
+          "question_id": "hw-math-02-q2",
+          "outcome": "correct",
+          "max": 4,
+          "expected_min": 4,
+          "expected_max": 4
+        },
+        {
+          "question_id": "hw-math-02-q3",
+          "outcome": "blank",
+          "max": 4,
+          "expected_min": 0,
+          "expected_max": 0
+        },
+        {
+          "question_id": "hw-math-02-q4",
+          "outcome": "correct",
+          "max": 4,
+          "expected_min": 4,
+          "expected_max": 4
+        },
+        {
+          "question_id": "hw-math-02-q5",
+          "outcome": "partial",
+          "max": 4,
+          "expected_min": 1,
+          "expected_max": 3
+        }
+      ]
+    },
+    {
+      "student": "hw-science-03",
+      "sheet": "sheets/hw-science-03.jpg",
+      "rubric": "rubrics/hw-science-03.txt",
+      "subject": "science",
+      "source": "school_notebooks_EN",
+      "media": "image/jpeg",
+      "items": [
+        {
+          "question_id": "hw-science-03-q1",
+          "outcome": "wrong",
+          "max": 4,
+          "expected_min": 0,
+          "expected_max": 0
+        },
+        {
+          "question_id": "hw-science-03-q2",
+          "outcome": "partial",
+          "max": 4,
+          "expected_min": 1,
+          "expected_max": 3
+        },
+        {
+          "question_id": "hw-science-03-q3",
+          "outcome": "correct",
+          "max": 4,
+          "expected_min": 4,
+          "expected_max": 4
+        },
+        {
+          "question_id": "hw-science-03-q4",
+          "outcome": "correct",
+          "max": 4,
+          "expected_min": 4,
+          "expected_max": 4
+        },
+        {
+          "question_id": "hw-science-03-q5",
+          "outcome": "blank",
+          "max": 4,
+          "expected_min": 0,
+          "expected_max": 0
+        }
+      ]
+    },
+    {
+      "student": "hw-other-04",
+      "sheet": "sheets/hw-other-04.jpg",
+      "rubric": "rubrics/hw-other-04.txt",
+      "subject": "other",
+      "source": "school_notebooks_EN",
+      "media": "image/jpeg",
+      "items": [
+        {
+          "question_id": "hw-other-04-q1",
+          "outcome": "partial",
+          "max": 4,
+          "expected_min": 1,
+          "expected_max": 3
+        },
+        {
+          "question_id": "hw-other-04-q2",
+          "outcome": "blank",
+          "max": 4,
+          "expected_min": 0,
+          "expected_max": 0
+        },
+        {
+          "question_id": "hw-other-04-q3",
+          "outcome": "correct",
+          "max": 4,
+          "expected_min": 4,
+          "expected_max": 4
+        },
+        {
+          "question_id": "hw-other-04-q4",
+          "outcome": "correct",
+          "max": 4,
+          "expected_min": 4,
+          "expected_max": 4
+        },
+        {
+          "question_id": "hw-other-04-q5",
+          "outcome": "wrong",
+          "max": 4,
+          "expected_min": 0,
+          "expected_max": 0
+        }
+      ]
+    },
+    {
+      "student": "hw-english-05",
+      "sheet": "sheets/hw-english-05.jpg",
+      "rubric": "rubrics/hw-english-05.txt",
+      "subject": "english",
+      "source": "school_notebooks_EN",
+      "media": "image/jpeg",
+      "items": [
+        {
+          "question_id": "hw-english-05-q1",
+          "outcome": "correct",
+          "max": 4,
+          "expected_min": 4,
+          "expected_max": 4
+        },
+        {
+          "question_id": "hw-english-05-q2",
+          "outcome": "blank",
+          "max": 4,
+          "expected_min": 0,
+          "expected_max": 0
+        },
+        {
+          "question_id": "hw-english-05-q3",
+          "outcome": "correct",
+          "max": 4,
+          "expected_min": 4,
+          "expected_max": 4
+        },
+        {
+          "question_id": "hw-english-05-q4",
+          "outcome": "partial",
+          "max": 4,
+          "expected_min": 1,
+          "expected_max": 3
+        },
+        {
+          "question_id": "hw-english-05-q5",
+          "outcome": "wrong",
+          "max": 4,
+          "expected_min": 0,
+          "expected_max": 0
+        }
+      ]
+    },
+    {
+      "student": "hw-math-06",
+      "sheet": "sheets/hw-math-06.jpg",
+      "rubric": "rubrics/hw-math-06.txt",
+      "subject": "math",
+      "source": "school_notebooks_EN",
+      "media": "image/jpeg",
+      "items": [
+        {
+          "question_id": "hw-math-06-q1",
+          "outcome": "blank",
+          "max": 4,
+          "expected_min": 0,
+          "expected_max": 0
+        },
+        {
+          "question_id": "hw-math-06-q2",
+          "outcome": "wrong",
+          "max": 4,
+          "expected_min": 0,
+          "expected_max": 0
+        },
+        {
+          "question_id": "hw-math-06-q3",
+          "outcome": "correct",
+          "max": 4,
+          "expected_min": 4,
+          "expected_max": 4
+        },
+        {
+          "question_id": "hw-math-06-q4",
+          "outcome": "correct",
+          "max": 4,
+          "expected_min": 4,
+          "expected_max": 4
+        },
+        {
+          "question_id": "hw-math-06-q5",
+          "outcome": "partial",
+          "max": 4,
+          "expected_min": 1,
+          "expected_max": 3
+        }
+      ]
+    },
+    {
+      "student": "hw-science-07",
+      "sheet": "sheets/hw-science-07.jpg",
+      "rubric": "rubrics/hw-science-07.txt",
+      "subject": "science",
+      "source": "school_notebooks_EN",
+      "media": "image/jpeg",
+      "items": [
+        {
+          "question_id": "hw-science-07-q1",
+          "outcome": "correct",
+          "max": 4,
+          "expected_min": 4,
+          "expected_max": 4
+        },
+        {
+          "question_id": "hw-science-07-q2",
+          "outcome": "blank",
+          "max": 4,
+          "expected_min": 0,
+          "expected_max": 0
+        },
+        {
+          "question_id": "hw-science-07-q3",
+          "outcome": "wrong",
+          "max": 4,
+          "expected_min": 0,
+          "expected_max": 0
+        },
+        {
+          "question_id": "hw-science-07-q4",
+          "outcome": "partial",
+          "max": 4,
+          "expected_min": 1,
+          "expected_max": 3
+        },
+        {
+          "question_id": "hw-science-07-q5",
+          "outcome": "correct",
+          "max": 4,
+          "expected_min": 4,
+          "expected_max": 4
+        }
+      ]
+    },
+    {
+      "student": "hw-other-08",
+      "sheet": "sheets/hw-other-08.jpg",
+      "rubric": "rubrics/hw-other-08.txt",
+      "subject": "other",
+      "source": "school_notebooks_EN",
+      "media": "image/jpeg",
+      "items": [
+        {
+          "question_id": "hw-other-08-q1",
+          "outcome": "wrong",
+          "max": 4,
+          "expected_min": 0,
+          "expected_max": 0
+        },
+        {
+          "question_id": "hw-other-08-q2",
+          "outcome": "correct",
+          "max": 4,
+          "expected_min": 4,
+          "expected_max": 4
+        },
+        {
+          "question_id": "hw-other-08-q3",
+          "outcome": "partial",
+          "max": 4,
+          "expected_min": 1,
+          "expected_max": 3
+        },
+        {
+          "question_id": "hw-other-08-q4",
+          "outcome": "correct",
+          "max": 4,
+          "expected_min": 4,
+          "expected_max": 4
+        },
+        {
+          "question_id": "hw-other-08-q5",
+          "outcome": "blank",
+          "max": 4,
+          "expected_min": 0,
+          "expected_max": 0
+        }
+      ]
+    },
+    {
+      "student": "hw-cs-pdf-01",
+      "sheet": "sheets/hw-cs-pdf-01.pdf",
+      "rubric": "rubrics/hw-cs-pdf-01.txt",
+      "subject": "cs",
+      "source": "HumynLabs-CS-Notes",
+      "media": "application/pdf",
+      "items": [
+        {
+          "question_id": "hw-cs-pdf-01-q1",
+          "outcome": "correct",
+          "max": 4,
+          "expected_min": 2,
+          "expected_max": 4
+        },
+        {
+          "question_id": "hw-cs-pdf-01-q2",
+          "outcome": "correct",
+          "max": 4,
+          "expected_min": 2,
+          "expected_max": 4
+        },
+        {
+          "question_id": "hw-cs-pdf-01-q3",
+          "outcome": "wrong",
+          "max": 4,
+          "expected_min": 0,
+          "expected_max": 0
+        },
+        {
+          "question_id": "hw-cs-pdf-01-q4",
+          "outcome": "partial",
+          "max": 4,
+          "expected_min": 1,
+          "expected_max": 3
+        },
+        {
+          "question_id": "hw-cs-pdf-01-q5",
+          "outcome": "wrong",
+          "max": 4,
+          "expected_min": 0,
+          "expected_max": 0
+        }
+      ],
+      "wide_band": true
+    },
+    {
+      "student": "hw-cs-pdf-02",
+      "sheet": "sheets/hw-cs-pdf-02.pdf",
+      "rubric": "rubrics/hw-cs-pdf-02.txt",
+      "subject": "cs",
+      "source": "HumynLabs-CS-Notes",
+      "media": "application/pdf",
+      "items": [
+        {
+          "question_id": "hw-cs-pdf-02-q1",
+          "outcome": "correct",
+          "max": 4,
+          "expected_min": 2,
+          "expected_max": 4
+        },
+        {
+          "question_id": "hw-cs-pdf-02-q2",
+          "outcome": "correct",
+          "max": 4,
+          "expected_min": 2,
+          "expected_max": 4
+        },
+        {
+          "question_id": "hw-cs-pdf-02-q3",
+          "outcome": "wrong",
+          "max": 4,
+          "expected_min": 0,
+          "expected_max": 0
+        },
+        {
+          "question_id": "hw-cs-pdf-02-q4",
+          "outcome": "partial",
+          "max": 4,
+          "expected_min": 1,
+          "expected_max": 3
+        },
+        {
+          "question_id": "hw-cs-pdf-02-q5",
+          "outcome": "wrong",
+          "max": 4,
+          "expected_min": 0,
+          "expected_max": 0
+        }
+      ],
+      "wide_band": true
+    }
+  ],
+  "seed": 20260827
+}

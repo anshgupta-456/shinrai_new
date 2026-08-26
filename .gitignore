@@ -55,6 +55,9 @@ tmp/
 # Superpowers session ledger (briefs/reports; not shipped docs)
 .superpowers/sdd/
 
+# SKU license pin written by pack import (site-local; never the repo)
+deploy/model-plane/overlay.env
+
 # Handwritten eval backup dumps
 evaluation/outputs_handwritten/bak-*/
 
@@ -67,6 +70,9 @@ evaluation/questions.csv
 evaluation/reports/
 # Hugging Face dataset cache (re-download via prepare_dataset.py)
 evaluation/datasets/**/hf/
+# Education E4.2 — fetched JMMLU/JGLUE + generated sheets (CC-BY-SA; do not commit)
+evaluation/datasets/education/
+evaluation/outputs_education/
 **/__pycache__/
 *.py[cod]
 

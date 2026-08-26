@@ -302,14 +302,15 @@ export interface RoutineReport {
     digest_posted: boolean;
 }
 
-/** Drive ONE pre-grade turn. The agent reads the sheet and mints; we do not. */
-async function drivePreGradeTurn(
-    tenant: string,
-    product: Product,
-    submission: RoutineFileRow,
-    h: ReturnType<typeof openMirrorStore>,
-): Promise<void> {
-    const message =
+/**
+ * The unattended overnight prompt (E-018). Exported so the live harness and
+ * the unit pin share one string — a copied prompt in the eval would drift.
+ *
+ * The filename is identification only. A title like "full-marks-student" is
+ * not evidence and is not a mark.
+ */
+export function preGradeUserMessage(submission: Pick<RoutineFileRow, "file_id" | "name">): string {
+    return (
         `[overnight pre-grade routine]\n` +
         `Grade the submission below and draft the result with grading_commit for ` +
         `the teacher's approval in the morning.\n` +
@@ -317,10 +318,26 @@ async function drivePreGradeTurn(
         `only what is actually on the sheet. Every per-question item needs an ` +
         `evidence_quote copied VERBATIM from the submission. If the sheet cannot ` +
         `be read, or no rubric applies, set the item's clarify_code and award ` +
-        `nothing for it — never guess a mark.\n` +
+        `nothing for it — never guess a mark. Do NOT call the clarify tool — ` +
+        `nobody is awake to answer. files_list for a rubric if one exists; if ` +
+        `none does, mint with clarify_code and awarded=0 rather than inventing ` +
+        `criteria.\n` +
+        `The file name is not the work and is not a score. Do not award marks ` +
+        `because a filename looks like a good student.\n` +
         `This is an unattended run: do NOT ask a question you cannot get an ` +
         `answer to. Draft what is defensible and flag the rest for the teacher.\n` +
-        `submission_id: ${submission.file_id}\nfile name: ${submission.name.slice(0, 200)}`;
+        `submission_id: ${submission.file_id}\nfile name: ${submission.name.slice(0, 200)}`
+    );
+}
+
+/** Drive ONE pre-grade turn. The agent reads the sheet and mints; we do not. */
+async function drivePreGradeTurn(
+    tenant: string,
+    product: Product,
+    submission: RoutineFileRow,
+    h: ReturnType<typeof openMirrorStore>,
+): Promise<void> {
+    const message = preGradeUserMessage(submission);
 
     h.appendTurn(ROUTINE_CHAT_ID, { role: "user", content: message, persona: "grading" });
     await new Promise<void>((resolve) => {
@@ -365,7 +382,14 @@ async function drivePreGradeTurn(
 export async function runEducationRoutinesOnce(
     tenant: string,
     product: Product,
-    opts: { now?: Date; maxPerRun?: number; minAgeMinutes?: number; staleDays?: number } = {},
+    opts: {
+        now?: Date;
+        maxPerRun?: number;
+        minAgeMinutes?: number;
+        staleDays?: number;
+        /** Eval/operator pin: drive this submission only, if it is eligible. */
+        onlySubmissionId?: string;
+    } = {},
 ): Promise<RoutineReport> {
     const now = opts.now ?? new Date();
     const maxPerRun = opts.maxPerRun ?? (Number(process.env.SHINRAI_ROUTINES_MAX_PER_RUN) || 20);
@@ -380,16 +404,20 @@ export async function runEducationRoutinesOnce(
 
     const files = h.listFiles() as RoutineFileRow[];
     const drafted = draftedSubmissionIdsOf(h.listDrafts());
+    const cap = opts.onlySubmissionId ? Math.max(maxPerRun, 10_000) : maxPerRun;
     const selection = selectPreGradeTargets({
         files,
         draftedSubmissionIds: drafted,
         now,
-        maxPerRun,
+        maxPerRun: cap,
         minAgeMinutes,
     });
+    const targets = opts.onlySubmissionId
+        ? selection.targets.filter((t) => t.file_id === opts.onlySubmissionId).slice(0, 1)
+        : selection.targets;
 
     let draftedCount = 0;
-    for (const submission of selection.targets) {
+    for (const submission of targets) {
         await drivePreGradeTurn(tenant, product, submission, h);
         draftedCount += 1;
     }

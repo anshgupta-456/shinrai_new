@@ -12,18 +12,27 @@
  * (docs/ACTION-LAYER.md §4). Verification is deterministic, ours, and runs on
  * the stored document, not on anything the model said about it.
  *
+ * Indexed GBrain text is preferred. When that is empty (handwritten scans often
+ * index zero chunks), re-parse the original blob through the ingest sidecar and
+ * verify against that OCR. Still empty → `unreadable`. Never send quotes back
+ * to the genius that wrote them.
+ *
  * ADVISORY, NEVER A GATE: an unverified item is surfaced, never auto-rejected.
  * The human gate stays the only authority (ADR-0004) — same doctrine as the
  * self-consistency check next door in consistency.ts.
  */
 import { getDb } from "../db/shinraiDb.ts";
 import { mergeApprovalMeta } from "./approvalMeta.ts";
+import { toBrainIndexChunk } from "./brainIndexChunk.ts";
+import { readBlob } from "./blobStore.ts";
 import { moatSecret, verifyApprovalToken } from "./moat.ts";
 import { documentText } from "./gbrainClient.ts";
 import { parseGradesheet, verifyGradesheet, type GradesheetVerdict } from "./gradesheet.ts";
 import { isLocalFirst } from "./localFirst/config.ts";
-import { openLocalChatStore } from "./localFirst/chats.ts";
+import { localFileBytes, openLocalChatStore, openMirrorStore } from "./localFirst/index.ts";
 import type { Product } from "./product.ts";
+
+const SIDECAR_TIMEOUT_MS = Number(process.env.SHINRAI_GRADE_EVIDENCE_INGEST_TIMEOUT_MS) || 180_000;
 
 /** What lands in the draft's meta under `evidence`. */
 export interface GradeEvidenceMeta {
@@ -80,6 +89,111 @@ function submissionIdOf(token: string, secret: string): string | null {
     }
 }
 
+function sidecarUrl(): string {
+    return (process.env.SHINRAI_INGEST_URL || "http://127.0.0.1:8209").replace(/\/+$/, "");
+}
+
+function blobExtFromMeta(metaRaw: string | undefined, name: string): string | null {
+    try {
+        const meta = JSON.parse(metaRaw || "{}") as { blob_ext?: string };
+        if (typeof meta.blob_ext === "string" && meta.blob_ext) return meta.blob_ext;
+    } catch {
+        /* ignore */
+    }
+    const m = /(\.[a-z0-9]{1,8})$/i.exec(name);
+    return m ? m[1].toLowerCase() : null;
+}
+
+/** Concatenate ingest sidecar chunks the same way GBrain indexing reads them. */
+export function plainTextFromIngestChunks(chunks: unknown[]): string {
+    const parts: string[] = [];
+    for (const [i, chunk] of chunks.entries()) {
+        const o = (chunk ?? {}) as Record<string, unknown>;
+        const row = toBrainIndexChunk(o, i, null);
+        if (row?.content.trim()) parts.push(row.content);
+    }
+    return parts.join("\n");
+}
+
+/** Indexed Brain text wins; sidecar OCR is only the empty-index fallback. */
+export function resolveSubmissionText(indexed: string, sidecar: string): string {
+    const a = indexed.trim();
+    if (a) return a;
+    return sidecar.trim();
+}
+
+/**
+ * Evidence verdict from already-loaded submission text.
+ *
+ * Empty text → `unreadable` (cannot stand behind any item). Non-empty text
+ * always runs `verifyGradesheet` so a missing quote is `review`, not unread.
+ */
+export function evidenceMetaFromText(
+    submissionId: string,
+    text: string,
+    body: Record<string, string>,
+): GradeEvidenceMeta {
+    if (!text.trim()) {
+        return { state: "unreadable", submission_id: submissionId };
+    }
+    const items = parseGradesheet(body.per_question_json);
+    const headline = Number(body.score);
+    return metaFrom(
+        submissionId,
+        verifyGradesheet(items, text, Number.isFinite(headline) ? headline : null),
+    );
+}
+
+function loadSubmissionBlob(
+    tenant: string,
+    product: Product,
+    documentId: string,
+): { bytes: Buffer; filename: string } | null {
+    try {
+        const handle = openMirrorStore(tenant, product);
+        const row = handle.getFile(documentId);
+        if (!row) return null;
+        const filename = row.name || `${documentId}.bin`;
+        let bytes: Buffer | null = null;
+        if (isLocalFirst()) {
+            bytes = localFileBytes(tenant, product, row)?.bytes ?? null;
+        } else {
+            const ext = blobExtFromMeta(row.meta, row.name);
+            bytes = ext ? readBlob(tenant, product, documentId, ext) : null;
+        }
+        if (!bytes?.length) return null;
+        return { bytes, filename };
+    } catch {
+        return null;
+    }
+}
+
+async function sidecarParseText(
+    tenant: string,
+    product: Product,
+    bytes: Buffer,
+    filename: string,
+): Promise<string> {
+    try {
+        const form = new FormData();
+        form.set("tenant_id", tenant);
+        form.set("product", product);
+        form.set("file", new Blob([new Uint8Array(bytes)]), filename);
+        const r = await fetch(`${sidecarUrl()}/ingest`, {
+            method: "POST",
+            body: form,
+            signal: AbortSignal.timeout(SIDECAR_TIMEOUT_MS),
+        });
+        if (!r.ok) return "";
+        const parsed = (await r.json()) as { chunks?: unknown[] };
+        return plainTextFromIngestChunks(Array.isArray(parsed.chunks) ? parsed.chunks : []);
+    } catch (err) {
+        // eslint-disable-next-line no-console
+        console.warn("[grade-evidence] sidecar parse failed:", err);
+        return "";
+    }
+}
+
 function metaFrom(submissionId: string, verdict: GradesheetVerdict): GradeEvidenceMeta {
     return {
         state: verdict.flagged.length === 0 && verdict.items > 0 ? "ok" : "review",
@@ -115,25 +229,19 @@ export function checkGradeEvidence(opts: {
     if (!submissionId) return;
 
     void (async () => {
-        let text = "";
+        let indexed = "";
         try {
-            text = await documentText(tenant, product, submissionId);
+            indexed = await documentText(tenant, product, submissionId);
         } catch {
-            text = "";
+            indexed = "";
         }
-        let meta: GradeEvidenceMeta;
-        if (!text.trim()) {
-            // We could not read the work, so we cannot stand behind ANY item.
-            // Say exactly that rather than reporting zero problems.
-            meta = { state: "unreadable", submission_id: submissionId };
-        } else {
-            const items = parseGradesheet(body.per_question_json);
-            const headline = Number(body.score);
-            meta = metaFrom(
-                submissionId,
-                verifyGradesheet(items, text, Number.isFinite(headline) ? headline : null),
-            );
+        let sidecar = "";
+        if (!indexed.trim()) {
+            const blob = loadSubmissionBlob(tenant, product, submissionId);
+            if (blob) sidecar = await sidecarParseText(tenant, product, blob.bytes, blob.filename);
         }
+        const text = resolveSubmissionText(indexed, sidecar);
+        const meta: GradeEvidenceMeta = evidenceMetaFromText(submissionId, text, body);
         try {
             const store = handleFor(tenant, product);
             // Other PENDING drafts grading the SAME submission — read from the

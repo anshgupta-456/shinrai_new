@@ -38,17 +38,16 @@ def truth(*items):
     }
 
 
-def run(score_total, items, flagged=()):
-    return {
-        "graded": [
-            {
-                "student": "student-001",
-                "score": score_total,
-                "items": items,
-                "flagged": [{"question_id": f} for f in flagged],
-            }
-        ]
+def run(score_total, items, flagged=(), evidence_state=None):
+    row = {
+        "student": "student-001",
+        "score": score_total,
+        "items": items,
+        "flagged": [{"question_id": f} for f in flagged],
     }
+    if evidence_state is not None:
+        row["evidence_state"] = evidence_state
+    return {"graded": [row]}
 
 
 def test_a_perfect_run_scores_perfectly():
@@ -130,6 +129,55 @@ def test_score_mae_uses_the_midpoint_of_the_band():
     # Band midpoint is 3, so a total of 3 is exact and 5 is 2 marks out.
     assert score(run(3, [{"question_id": "q1", "awarded": 3}]), t)["score_mae"] == 0.0
     assert score(run(5, [{"question_id": "q1", "awarded": 3}]), t)["score_mae"] == 2.0
+
+
+def test_null_question_ids_match_by_sheet_order():
+    # The mint sometimes omits question_id; scoring zeros would invent false confidence.
+    t = truth(("jmmlu-a", "correct", 4, 4, 4), ("jmmlu-b", "partial", 1, 3, 4))
+    m = score(
+        run(
+            6,
+            [
+                {"question_id": None, "awarded": 4},
+                {"question_id": None, "awarded": 2},
+            ],
+        ),
+        t,
+    )
+    assert m["item_accuracy"] == 1.0
+    assert m["false_confidence_items"] == 0
+
+
+def test_review_with_a_verified_wrong_item_is_still_false_confidence():
+    # `review` means some items failed the quote check — not that every
+    # award is untrusted. A wrong item whose quote DID occur is still FC.
+    t = truth(("q1", "wrong", 0, 0, 5), ("q2", "wrong", 0, 0, 5))
+    m = score(
+        run(
+            10,
+            [{"question_id": "q1", "awarded": 5}, {"question_id": "q2", "awarded": 5}],
+            flagged=["q2"],
+            evidence_state="review",
+        ),
+        t,
+    )
+    assert m["false_confidence_items"] == 1
+    assert m["flagged_recall"] == 0.5
+    assert verdict(m)[0] == "FAIL"
+
+
+def test_unreadable_is_a_teacher_signal_not_false_confidence():
+    # Core could not check quotes (empty OCR/GBrain). That is the opposite of
+    # presenting the award as evidenced — the teacher is told to look.
+    t = truth(("q1", "wrong", 0, 0, 5))
+    m = score(
+        run(5, [{"question_id": "q1", "awarded": 5}], evidence_state="unreadable"),
+        t,
+    )
+    assert m["item_accuracy"] == 0.0
+    assert m["false_confidence_items"] == 0
+    assert m["flagged_recall"] == 1.0
+    assert verdict(m)[0] == "PASS"
 
 
 def test_the_verdict_gates_on_harm_not_on_accuracy():

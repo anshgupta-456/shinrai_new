@@ -11,6 +11,10 @@ model:
   provider: custom            # the OpenAI-compatible profile — the only one in the artifact
   default: __MODEL_NAME__     # verified live: GET /v1/models on the on-prem gateway
   base_url: __GENIUS_BASE_URL__
+  # Required: shinrai-genius is a custom alias, so models.dev has no caps.
+  # Without this, Hermes treats the 26B+mmproj as text-only and runs
+  # vision_analyze (same GPU) before every native image turn — double prefill.
+  supports_vision: true
   # Spark/H200 genius OpenAI proxy requires Bearer auth. Hermes #28660 refuses
   # OPENAI_API_KEY for non-openai.com hosts, so the key must live here (or
   # SHINRAI_GENIUS_API_KEY via the SHINRAI runtime_provider patch).
@@ -60,6 +64,7 @@ __GENIUS_SAMPLING__
 
 agent:
   clarify_timeout: 240
+  image_input_mode: native
 
 # The on-prem genius serves under a SHINRAI-owned alias (shinrai-genius). The
 # shared llama-server accepts any model name, so SHINRAI never borrows another
@@ -79,6 +84,10 @@ auxiliary:
 delegation:
   max_iterations: 20
   max_turns: 90
+  # Match H200 genius `-np 4`. hermes refuses a tasks[] longer than this
+  # (it does not queue the overflow), and the default is 3 — so a 4-wide
+  # grading batch would 400 before any child ran. E-007.
+  max_concurrent_children: 4
 
 # The api_server platform is the ONLY gateway platform in this build (loopback,
 # key-required). Read-only base set + the PRODUCT's mint-only write toolsets

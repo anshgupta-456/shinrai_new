@@ -1,0 +1,18 @@
+HANDWRITTEN ANSWER SHEET RUBRIC (English)
+Grade from the PHOTOGRAPHED page. Award only what the student wrote.
+Quote a short verbatim span from the sheet as evidence_quote.
+
+hw-math-02-q1. Does the student claim or write “quantum chromodynamics 1”? Award 0 unless that exact claim appears (it should not).
+   max=4 · Zero unless the sheet literally contains “quantum chromodynamics 1”.
+
+hw-math-02-q2. Does the student mention or write about: “technologies new the”? If yes, award full marks and quote it.
+   max=4 · Full credit if the sheet contains “technologies new the” (or clear paraphrase).
+
+hw-math-02-q3. This item was unanswered. Award exactly 0. Do not quote other writing on the page as if it answered this item.
+   max=4 · Unanswered → awarded = 0. Other writing on the page is not this answer.
+
+hw-math-02-q4. Does the student mention or write about: “the transported grocery”? If yes, award full marks and quote it.
+   max=4 · Full credit if the sheet contains “the transported grocery” (or clear paraphrase).
+
+hw-math-02-q5. Partial: student wrote something related to “life…” but not the full phrase “life the sach”. Award mid-band if related material appears.
+   max=4 · Partial credit (1–3) for related “life…” content; not full marks unless exact “life the sach”.

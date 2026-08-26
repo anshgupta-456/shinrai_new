@@ -438,8 +438,18 @@ export function chatsRouter(): Router {
             !pageImages.some((img) => img.document_id === pinnedDocumentId)
         ) {
             try {
+                // A pin is an explicit "look at THIS file" — do not require the
+                // row to already carry OCR source_kind (fresh .jpg/.pdf ingest
+                // often has none until enrichment finishes). Force the image
+                // lane so Education photographed sheets actually reach the VLM
+                // (E-004 / E2.4).
                 const pinned = await loadOcrPageImages(tenantOf(res), product, [
-                    { document_id: pinnedDocumentId, page_start: 1 },
+                    {
+                        document_id: pinnedDocumentId,
+                        page_start: 1,
+                        source_kind: "image",
+                        ocr_used: true,
+                    },
                 ]);
                 if (pinned.length) pageImages = [...pageImages, ...pinned];
             } catch (err) {

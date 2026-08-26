@@ -78,6 +78,11 @@ const COPY = {
     notFound: { en: "quote not in the submission", ja: "答案に該当なし" },
     tooShort: { en: "quote too short to check", ja: "引用が短すぎます" },
     absent: { en: "no evidence given", ja: "根拠の記載なし" },
+    awardSuspect: {
+        en: "full marks on a hedge/partial quote — review the award",
+        ja: "部分・曖昧な引用に満点 — 配点を確認",
+    },
+    blankCredit: { en: "marks on a blank answer", ja: "空欄への加点" },
     unreadable: {
         en: "The submission could not be read, so no item could be checked against it.",
         ja: "答案を読み取れなかったため、根拠を照合できませんでした。",
@@ -186,6 +191,8 @@ function evidenceLabel(state: string, locale: Locale): string {
     if (state === "not_found") return t("notFound", locale);
     if (state === "too_short") return t("tooShort", locale);
     if (state === "absent") return t("absent", locale);
+    if (state === "award_suspect") return t("awardSuspect", locale);
+    if (state === "blank_credit") return t("blankCredit", locale);
     return t("unverified", locale);
 }
 

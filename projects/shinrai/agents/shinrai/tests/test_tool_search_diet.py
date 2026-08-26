@@ -202,6 +202,29 @@ def test_shipped_config_default_is_auto() -> None:
 
 
 def test_home_template_enables_vision_for_photographed_sheets() -> None:
-    """E2.4 — vision_analyze must be on the api_server allow-list, not only in hermes."""
+    """E2.4 — vision_analyze must be on the api_server allow-list, not only in hermes.
+
+    shinrai-genius is a custom alias, so models.dev has no caps. Without
+    ``supports_vision: true`` Hermes treats the 26B+mmproj as text-only and
+    runs vision_analyze on the same GPU before every native image turn
+    (double prefill). ``image_input_mode: native`` is the matching agent
+    routing pin.
+    """
     text = (_AGENTS / "runtime" / "home-template" / "config.yaml").read_text(encoding="utf-8")
     assert "    - vision\n" in text
+    assert "  supports_vision: true\n" in text
+    assert "  image_input_mode: native\n" in text
+    # E-007 / P9·2.2: hermes rejects a tasks[] longer than this cap.
+    # Default 3 would refuse a 4-wide batch even though the H200 genius is -np 4.
+    assert "  max_concurrent_children: 4\n" in text
+
+
+def test_grading_persona_forbids_vision_analyze_when_page_already_attached() -> None:
+    """Native fast-path vision_analyze re-attaches the page on the next API call."""
+    text = (_AGENTS / "shinrai" / "personas" / "grading.yaml").read_text(encoding="utf-8")
+    assert "NEVER call vision_analyze" in text
+    assert "double vision" in text
+    assert "Blank / 未回答" in text
+    assert "awarded = 0 only" in text
+    assert "MUST call delegate_task" in text
+    assert "one child per submission" in text

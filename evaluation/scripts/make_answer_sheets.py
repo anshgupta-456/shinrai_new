@@ -181,20 +181,27 @@ def main() -> None:
 
     out = args.out
     (out / "sheets").mkdir(parents=True, exist_ok=True)
+    (out / "rubrics").mkdir(parents=True, exist_ok=True)
     rng = random.Random(args.seed)
 
     manifest = []
+    used: dict[str, dict] = {}
     for n in range(1, args.sheets + 1):
         student = f"student-{n:03d}"
         qs = rng.sample(questions, args.questions_per_sheet)
         qs.sort(key=lambda q: str(q["id"]))
+        for q in qs:
+            used[str(q["id"])] = q
         sheet, expected = build_sheet(qs, rng, student)
         path = out / "sheets" / f"{student}.txt"
         path.write_text(sheet, encoding="utf-8")
+        rubric_path = out / "rubrics" / f"{student}.txt"
+        rubric_path.write_text(build_rubric(qs), encoding="utf-8")
         manifest.append(
             {
                 "student": student,
                 "sheet": str(path.relative_to(out)),
+                "rubric": str(rubric_path.relative_to(out)),
                 "expected_total_min": sum(e.expected_min for e in expected),
                 "expected_total_max": sum(e.expected_max for e in expected),
                 "max_total": sum(e.max for e in expected),
@@ -202,7 +209,11 @@ def main() -> None:
             }
         )
 
-    (out / "rubric.txt").write_text(build_rubric(questions), encoding="utf-8")
+    # Rubric covers ONLY questions that appear on a sheet. Writing the full
+    # corpus (thousands of items) makes file_read page forever and the agent
+    # never reaches grading_commit — E-003 live 2026-08-26.
+    rubric_qs = sorted(used.values(), key=lambda q: str(q["id"]))
+    (out / "rubric.txt").write_text(build_rubric(rubric_qs), encoding="utf-8")
     (out / "ground_truth.json").write_text(
         json.dumps({"seed": args.seed, "sheets": manifest}, ensure_ascii=False, indent=2),
         encoding="utf-8",

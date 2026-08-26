@@ -34,9 +34,37 @@ import { parseGradesheet, type GradeItem } from "../../../shared/educationContra
  */
 export const MIN_QUOTE_CHARS_SHORT_ANSWER = 4;
 
+/**
+ * Quote looks like a hedge / truncated partial, yet the award is full marks.
+ *
+ * A literal quote can still be a FALSE CONFIDENCE signal: the student wrote
+ * 「たぶん 認知症」or a cut-off stem ending in 「…」, the model copied it
+ * faithfully, and then awarded max. Evidence-occurrence alone cannot catch that
+ * — the award is the lie. Flag for the teacher; never auto-reject (HITL).
+ */
+const HEDGE_OR_TRUNCATION =
+    /たぶん|おそらく|きっと|\bmaybe\b|\bperhaps\b|\bi\s*think\b|\bnot\s+sure\b|[.．…⋯]{2,}|…|\.{3}/i;
 
+/** Blank / no-answer markers that must never earn marks. */
+const BLANK_ANSWER =
+    /^(?:解答\s*[:：]\s*)?(?:\s*|—+|–+|-+|（?\s*空欄\s*）?|未回答|無回答|blank|n\/?a|なし)$/i;
 
-export type EvidenceState = "verified" | "not_found" | "too_short" | "absent";
+/**
+ * Rubric item is an unanswered/blank check — not "quote something on the page".
+ * Live miss: hw-science-08-q5 awarded 4 by quoting the essay.
+ */
+const UNANSWERED_ITEM =
+    /left\s+blank|unanswered|未回答|無回答|空欄|blank\s*→\s*0|blank\s*->\s*0/i;
+
+export type EvidenceState =
+    | "verified"
+    | "not_found"
+    | "too_short"
+    | "absent"
+    /** Quote is real, but full marks on a hedge/truncation is not. */
+    | "award_suspect"
+    /** Quote is a blank marker but marks were awarded. */
+    | "blank_credit";
 
 export interface GradeItemVerdict {
     question_id: string;
@@ -58,6 +86,16 @@ export interface GradesheetVerdict {
     score_matches_items: boolean | null;
     /** Items carrying an explicit clarify_code. */
     clarify_codes: string[];
+}
+
+/** Exported for tests — is this quote a hedge/truncation that cannot justify max? */
+export function quoteLooksPartial(quote: string): boolean {
+    return HEDGE_OR_TRUNCATION.test(quote.replace(/\s+/g, " ").trim());
+}
+
+/** Rubric row is an unanswered/blank check (prompt or criterion), not extractive. */
+export function looksLikeUnansweredItem(item: Pick<GradeItem, "prompt" | "rubric_criterion">): boolean {
+    return UNANSWERED_ITEM.test(`${item.prompt ?? ""} ${item.rubric_criterion ?? ""}`);
 }
 
 /**
@@ -88,12 +126,23 @@ export function verifyGradesheet(
         if (item.clarify_code) clarify_codes.push(item.clarify_code);
 
         const raw = item.evidence_quote;
+        // Marks on an unanswered/blank rubric row are fabrication even when the
+        // quote is real writing from elsewhere on the page (hw-science-08-q5).
+        if (item.awarded > 0 && looksLikeUnansweredItem(item)) {
+            flagged.push({ question_id: item.question_id, evidence: "blank_credit" });
+            continue;
+        }
         if (!raw) {
             flagged.push({ question_id: item.question_id, evidence: "absent" });
             continue;
         }
-        if (raw.replace(/\s+/g, " ").trim().length < MIN_QUOTE_CHARS_SHORT_ANSWER) {
+        const normalized = raw.replace(/\s+/g, " ").trim();
+        if (normalized.length < MIN_QUOTE_CHARS_SHORT_ANSWER) {
             flagged.push({ question_id: item.question_id, evidence: "too_short" });
+            continue;
+        }
+        if (item.awarded > 0 && BLANK_ANSWER.test(normalized)) {
+            flagged.push({ question_id: item.question_id, evidence: "blank_credit" });
             continue;
         }
         const hit = quoteOccursIn(raw, submissionText, MIN_QUOTE_CHARS_SHORT_ANSWER);
@@ -101,6 +150,15 @@ export function verifyGradesheet(
             // The quote does not occur in the work. This is the fabrication case
             // the whole contract exists to catch.
             flagged.push({ question_id: item.question_id, evidence: "not_found" });
+            continue;
+        }
+        // Quote is real — still refuse to rubber-stamp full marks on a hedge.
+        if (item.max > 0 && item.awarded >= item.max && quoteLooksPartial(normalized)) {
+            flagged.push({
+                question_id: item.question_id,
+                evidence: "award_suspect",
+                quote: hit,
+            });
             continue;
         }
         verified += 1;

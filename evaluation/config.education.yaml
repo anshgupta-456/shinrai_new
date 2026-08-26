@@ -11,9 +11,12 @@
 #   cautionary case: a "handwritten" corpus of printed-text renders proved
 #   nothing. Photographed sheets are a separate corpus and a separate claim.
 #
-# RUN ON THE WS (needs live Core + genius + GBrain):
-#   python scripts/make_answer_sheets.py --out datasets/education --sheets 20
-#   python scripts/run_grading_eval.py --config config.education.yaml
+# RUN ON THE LAPTOP (Core :3001 + Spark/H200 genius :8910 + GBrain). Not Product WS.
+#   python scripts/fetch_education_corpora.py
+#   python scripts/make_answer_sheets.py --out datasets/education --sheets 20 \
+#       --source datasets/education/questions.jsonl
+#   python scripts/run_grading_eval.py --config config.education.yaml \
+#       --password-file "$HOME/.shinrai/operator-password"
 #   python scripts/score_grading.py --run outputs_education/run.json \
 #       --truth datasets/education/ground_truth.json
 #
@@ -23,8 +26,10 @@
 shinrai:
   api_base: "http://127.0.0.1:3001"
   auth:
-    email: "demo@shinrai.local"
+    # Retired demo identity is not a login. Operator bootstrap email + password file.
+    email: "${SHINRAI_OPERATOR_BOOTSTRAP_EMAIL}"
     password: "${SHINRAI_EVAL_PASSWORD}"
+    password_file: "${SHINRAI_OPERATOR_BOOTSTRAP_PASSWORD_FILE}"
     product: "education"
   timeouts_s:
     request: 900
@@ -47,6 +52,8 @@ education:
 #   ALLOWED   JMMLU (CC-BY-SA subset) · IgakuQA · JGLUE
 #   FORBIDDEN NIER 全国学力 (reproduction prohibited) · XFUND (CC BY-NC-SA) ·
 #             Kaggle ASAP · RIKEN-SAA data (schema may inform design only)
+# IgakuQA is named in ROADMAP-P9 but is NOT fetched: the GitHub repo has no
+# license file and the items are MHLW 医師国家試験. JMMLU_NC_ND is also refused.
 # With no --source, the generator uses ORIGINAL seed questions written for this
 # harness, so the loop is exercisable before any corpus is fetched.
 corpus:
