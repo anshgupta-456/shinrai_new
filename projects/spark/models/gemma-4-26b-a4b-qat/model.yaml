@@ -56,11 +56,16 @@ runtime:
   # Blackwell hardware has run this yet, and the CUDA toolkit's support for it is an open
   # M0-b question.
   compute: [sm_90, sm_121]
+  # [POLICY] Multimodal projector basename under the plugin dir (symlink to staged
+  # mmproj-F16.gguf). Without this, llama-server is text-only and returns
+  # "image input is not supported … provide the mmproj" — which blocked E-004.
+  # Stage on H200: ops/h200-download-gemma26b-mmproj.sh then
+  # ops/h200-stage-gemma26b-mmproj.sh (patches weight_bytes = main+mmproj).
+  mmproj: mmproj.gguf
 
 capabilities:
-  # [ARCH] Text and vision. The vision path needs `--mmproj`, and there is NO MANIFEST FIELD
-  # for a projector path yet — `plugins/args.py` documents this gap. So declaring `vision`
-  # here is honest about the model and currently unreachable through the resolver.
+  # [ARCH] Text and vision. Vision requires the staged `--mmproj` above; declaring
+  # `vision` without the projector on disk is a load refusal (mmproj_missing).
   modalities: [text, vision]
   features: [chat, tools, json_mode, streaming]
   languages: [ja, en]
@@ -73,23 +78,18 @@ resources:
   quantization: q4_0
   # [MEASURED] 2026-07-30, H200, from `gemma-4-26B-A4B-it-Q4_0.gguf` — reported by the
   # transport's own `measure_weights` during a real load and logged as
-  # `engine_started measured_bytes=14618145824`. **The first field in this manifest that is a
-  # measurement rather than a declaration.**
+  # `engine_started measured_bytes=14618145824`.
   #
-  # It replaced 15032385536, the solved anchor, which was 2.76 % high. That is *inside* the
-  # 5 % reconciliation tolerance — so it would have passed, silently, and the manifest would
-  # have gone on describing a model that does not exist by 414 MB. A near-miss inside
-  # tolerance is exactly how a guess survives review, which is why this number is now the
-  # artefact's and carries the command that produced it.
-  #
-  # Re-measure if the quantisation changes: a different quant is a different artefact — and
-  # "is this the same artefact" is only answerable if the digest is written down, so:
+  # ⚠ `measure_weights` sizes the MAIN GGUF only (`transport.py`). Do NOT add the
+  # mmproj (~1.19 GiB F16) into this field — main+mmproj drifts ~8% and quarantines
+  # past the 5 % reconcile gate. The projector is staged via `runtime.mmproj` and its
+  # VRAM sits in engine reserve / KV headroom (same pattern as a near-miss on 12B,
+  # where mmproj/main stayed under 5 %).
   #
   #   sha256(gemma-4-26B-A4B-it-Q4_0.gguf)
   #     = d208665ab1cd3a69f7a9a4bc59430e8448c8093d9b06334f566ac59d6d504a03
   #
-  # A comment rather than a field because the schema has no digest to check against; it makes
-  # the KV measurement below attributable to a specific file instead of to a filename.
+  # Re-measure if the main quantisation changes.
   weight_bytes: 14618145824
   # [MEASURED] 2026-07-31, H200, `scripts/measure_kv_coefficients.sh` under the production KV
   # quantization (-fa on -ctk q8_0 -ctv q4_0), `-np 1`, sweeping `-c` over

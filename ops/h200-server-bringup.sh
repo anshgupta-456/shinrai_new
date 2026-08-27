@@ -6,9 +6,11 @@
 #   bash ops/h200-server-bringup.sh
 #
 # Starts (skip-if-healthy unless FORCE_RESTART=1):
-#   REQUIRED: Spark B1 :8900 (GPU1) · Unlimited-OCR :9010 (GPU2) · PaddleOCR :8829 (CPU)
-#   REQUIRED: genius OpenAI proxy :8910 (product-plane Bearer shim → loopback engine)
-#   WARM:     ingest :8209 (CPU) · ASR :8211 (CPU; fail-soft if models missing)
+#   REQUIRED: Spark :8900 + Unlimited-OCR :9010 on ONE gpurun (via shinrai-h200-up → h200-1gpu-plane)
+#             when this script is called directly, Spark B1 and OCR are each `gpurun -g 1`
+#             — prefer ops/shinrai-h200-up.sh so they share a card.
+#   REQUIRED: genius OpenAI proxy :8910 (product-plane Bearer shim)
+#   WARM:     ingest :8209 (CPU) · ASR :8211 (CPU; fail-soft if models missing) · Paddle :8829 (CPU)
 # Does NOT start laptop product plane (Core :3001, FE).
 # ALSO starts per-product Hermes runtimes (corporate :8801, education :8802,
 # factory :8805) + GBrain :8210 on H200 (compute plane; laptop tunnels only).

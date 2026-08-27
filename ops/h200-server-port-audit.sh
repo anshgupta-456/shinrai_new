@@ -64,13 +64,15 @@ check 8211 "/health" "asr-whisper" "WARM"
 check 8209 "/health" "ingest-sidecar" "WARM"
 
 # H200-hosted agent/brain/intel (laptop accesses via SSH tunnel only)
-check 8700 "/health" "sil" "REQUIRED"
+check 8700 "/health" "sil" "WARM"
 check 8210 "/health" "gbrain" "REQUIRED"
 check 8801 "/health" "hermes-corp" "REQUIRED"
+check 8802 "/health" "hermes-edu" "REQUIRED"
+check 8805 "/health" "hermes-factory" "REQUIRED"
 
-# Factory VLM sidecars — COLD OK (laptop auto-warm / --with-qwen / --with-12b)
-check 8009 "/v1/models" "qwen9b-factory-vlm" "COLD-OK"
-check 8005 "/v1/models" "gemma12b-factory-vision" "COLD-OK"
+# Extra GPU sidecars — must stay DOWN on the 1-GPU plane
+check 8009 "/v1/models" "qwen9b-factory-vlm" "MUST-DOWN"
+check 8005 "/v1/models" "gemma12b-factory-vision" "MUST-DOWN"
 
 # NOT expected on H200 compute box (laptop product plane)
 check 8229 "/health" "UNUSED-not-paddle" "NONE"
