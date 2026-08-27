@@ -738,6 +738,8 @@ export interface ShinraiHandle {
     listRubricCriteria(rubricId: string): EduRubricCriterionRow[];
     promoteRubricFromFile(fileId: string): EduRubricRow | null;
     bindGradeRubric(gradeId: string, rubricId: string): EduGradeRow | null;
+    /** First claim of this (route, delivery) in this ns; false on replay. */
+    claimWebhookDelivery(routeId: string, deliveryId: string): boolean;
     /** Idempotent copy of pre-table grade/exam file rows into edu_* tables. */
     backfillEducationRecords(): { grades: number; exams: number };
 }

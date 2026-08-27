@@ -143,7 +143,7 @@ security property may depend on hermes internals.
     (api_server's HTTP server); `hermes-acp` script dropped; py-modules/packages.find pruned.
     `MANIFEST.in` grafts for optional catalogs dropped.
 13. (2026-08-23 E2.3 schema diet) `tools/tool_search.py::_core_tool_names()` — ADDITIVE: unions
-    `shinrai.toolsets.SHINRAI_NEVER_DEFER` + `shinrai_read.toolsets.SHINRAI_READ_NEVER_DEFER` into
+    `shinrai.mint_toolsets.SHINRAI_NEVER_DEFER` + `shinrai_read.toolsets.SHINRAI_READ_NEVER_DEFER` into
     the never-deferred set alongside `toolsets._HERMES_CORE_TOOLS`. Both imports are independent and
     defensive → absent overlay = vanilla hermes, unchanged. WHY: progressive disclosure is live in
     `auto` mode on every home (`model_tools.get_tool_definitions` → `assemble_tool_defs`), and every
@@ -153,7 +153,7 @@ security property may depend on hermes internals.
     `grading_commit` behind `tool_search`→`tool_describe`→`tool_call`, lengthening the mint path on
     the model whose tool-call variance E2.3 exists to reduce, and adding a schema-transcription step
     — the same class of defect as E-R01 (an exam landing with no title and zero questions). The union
-    never weakens hermes's own pin. Guarded by `shinrai/tests/test_tool_search_diet.py` (26 tests,
+    never weakens hermes's own pin. Guarded by `shinrai/tests/test_tool_search_diet.py` (29 tests,
     mutation-proven: dropping the pin fails 14) and by `ops/ws-tool-audit.py --schemas`, which
     reports the per-product schema budget and FAILS if any SHINRAI tool is classified deferrable.
     NOTE: the bridge itself is moat-SAFE — `agent/tool_executor.py` unwraps `tool_call` to the

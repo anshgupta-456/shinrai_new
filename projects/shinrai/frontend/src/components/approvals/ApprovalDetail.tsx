@@ -27,6 +27,12 @@ import {
 
 type Locale = string;
 
+export type GradeCorrectionItem = {
+    question_id: string;
+    awarded: number;
+    note?: string;
+};
+
 const COPY = {
     gradesheet: { en: "Gradesheet", ja: "採点内訳" },
     question: { en: "Question", ja: "設問" },
@@ -71,6 +77,18 @@ const COPY = {
         en: "ambiguous — repeated readings did not agree with each other",
         ja: "設問が曖昧です（再確認の結果が一致しませんでした）",
     },
+    sourceMissing: {
+        en: "Some keyed answers were not found in the source material — review before publishing",
+        ja: "出題元の教材に見当たらない解答があります。公開前に確認してください",
+    },
+    sourceUnreadable: {
+        en: "The source material could not be read, so keyed answers could not be checked against it.",
+        ja: "出題元の教材を読み取れなかったため、解答を照合できませんでした。",
+    },
+    sourceNotFoundItem: {
+        en: "keyed answer not found in the source material",
+        ja: "出題元の教材にこの解答が見当たりません",
+    },
     examTitle: { en: "Title", ja: "タイトル" },
     audience: { en: "Audience", ja: "対象" },
     opens: { en: "Opens", ja: "開始" },
@@ -104,9 +122,14 @@ const COPY = {
     changedCount: { en: "changed", ja: "件修正" },
     sendCorrections: { en: "Send corrections", ja: "修正を送る" },
     resetCorrections: { en: "Reset", ja: "リセット" },
+    sendingCorrections: { en: "Minting…", ja: "作成中…" },
+    correctionsFailed: {
+        en: "Could not mint the corrected grade.",
+        ja: "修正後の採点を作成できませんでした。",
+    },
     correctionsHint: {
-        en: "Editing does not change this draft. Sending asks the grading agent to re-issue it with your numbers, and you approve that one.",
-        ja: "編集してもこの下書きは変わりません。送信すると採点エージェントが修正後の内容で再作成し、それを承認します。",
+        en: "Editing does not change this draft. Sending mints a new grade card with your numbers. You still seal that one — nothing is committed until you approve.",
+        ja: "編集してもこの下書きは変わりません。送信すると修正後の配点で新しい採点カードが作られます。確定するのは承認したときだけです。",
     },
     examCorrectionsHint: {
         en: "Editing does not change this draft. Sending asks the exam agent to re-issue the same paper with your answer key, and you approve that one.",
@@ -167,6 +190,18 @@ interface AdvisoryMeta {
         skipped_over_cap?: number;
         skipped_no_keyed_choice?: number;
     };
+    /**
+     * E-006 source occurrence — keyed answer found in source_file_ids text.
+     * Not a claim of inference-answerability. Absent / no_source = not checked.
+     */
+    source?: {
+        state?: "ok" | "review" | "unreadable" | "no_source";
+        checked?: number;
+        verified?: number;
+        flagged?: { index: number; evidence: string }[];
+        skipped_too_short?: number;
+        skipped_unresolved_key?: number;
+    };
 }
 
 export function parseAdvisoryMeta(raw: string | undefined): AdvisoryMeta {
@@ -217,11 +252,13 @@ function Gradesheet({
     body,
     advisory,
     locale,
+    onApplyGradeCorrections,
     onCorrections,
 }: {
     body: Record<string, string>;
     advisory: AdvisoryMeta;
     locale: Locale;
+    onApplyGradeCorrections?: (items: GradeCorrectionItem[]) => void | Promise<void>;
     onCorrections?: (prompt: string) => void;
 }) {
     const items = useMemo(() => parseGradesheet(body.per_question_json), [body.per_question_json]);
@@ -232,11 +269,13 @@ function Gradesheet({
     // THE HITL PIVOT (hitl-architecture.md): the teacher corrects the extraction
     // rather than accepting or rejecting it whole. Edits live in local state and
     // change NOTHING on the server — this draft stays exactly as signed. Sending
-    // asks the grading agent to re-issue the sheet with these numbers, which
-    // arrives as its own card to approve. The moat is untouched: no token is
-    // re-signed, and nothing lands that a human did not seal.
+    // asks Core to mint a NEW grading_commit from these numbers (E-005). The
+    // teacher still seals; nothing lands until POST /agent/approve.
     const [edits, setEdits] = useState<Record<string, string>>({});
     const [notes, setNotes] = useState<Record<string, string>>({});
+    const [sending, setSending] = useState(false);
+    const [sendError, setSendError] = useState<string | null>(null);
+    const canEdit = Boolean(onApplyGradeCorrections ?? onCorrections);
 
     const editedAwarded = (item: GradeItem, qid: string): number => {
         const raw = edits[qid];
@@ -254,6 +293,26 @@ function Gradesheet({
         (sum, item, i) => sum + editedAwarded(item, item.question_id ?? `q${i + 1}`),
         0,
     );
+
+    /** Changed rows only — unspecified items keep their original award. */
+    const buildCorrectionItems = (): GradeCorrectionItem[] => {
+        const out: GradeCorrectionItem[] = [];
+        for (const [i, item] of items.entries()) {
+            const qid = item.question_id ?? `q${i + 1}`;
+            const e = edits[qid];
+            const note = notes[qid]?.trim();
+            const awardChanged =
+                e !== undefined && e.trim() !== "" && Number(e) !== Number(item.awarded);
+            if (!awardChanged && !note) continue;
+            const row: GradeCorrectionItem = {
+                question_id: qid,
+                awarded: editedAwarded(item, qid),
+            };
+            if (note) row.note = note;
+            out.push(row);
+        }
+        return out;
+    };
 
     /** An UNAMBIGUOUS instruction: exact ids, exact numbers, nothing to infer. */
     const buildCorrectionPrompt = (): string => {
@@ -321,7 +380,7 @@ function Gradesheet({
                                     <div className="approval-gradesheet-head">
                                         <span className="approval-gradesheet-qid tabular">{qid}</span>
                                         <span className="approval-gradesheet-score tabular">
-                                            {onCorrections ? (
+                                            {canEdit ? (
                                                 <input
                                                     type="number"
                                                     className="approval-gradesheet-input tabular"
@@ -361,7 +420,7 @@ function Gradesheet({
                                     )}
                                     {/* hitl-architecture §3: a clarify code is a WORK ITEM —
                                         a question with an input — never a silent zero. */}
-                                    {onCorrections && (item.clarify_code || state) && (
+                                    {canEdit && (item.clarify_code || state) && (
                                         <label className="approval-gradesheet-note">
                                             <span className="approval-gradesheet-note-label">
                                                 {t("resolveClarify", locale)}
@@ -385,7 +444,7 @@ function Gradesheet({
                             );
                         })}
                     </ul>
-                    {onCorrections && changed > 0 && (
+                    {canEdit && changed > 0 && (
                         <div className="approval-corrections">
                             <p className="approval-corrections-head">
                                 <strong>{t("correctionsTitle", locale)}</strong>{" "}
@@ -398,17 +457,38 @@ function Gradesheet({
                                 </span>
                             </p>
                             <p className="approval-corrections-hint">{t("correctionsHint", locale)}</p>
+                            {sendError && (
+                                <p className="approval-corrections-hint" role="alert">
+                                    {sendError}
+                                </p>
+                            )}
                             <div className="approval-corrections-actions">
                                 <button
                                     type="button"
                                     className="shinrai-btn shinrai-btn-primary"
-                                    onClick={() => onCorrections(buildCorrectionPrompt())}
+                                    disabled={sending}
+                                    onClick={() => {
+                                        if (onApplyGradeCorrections) {
+                                            const payload = buildCorrectionItems();
+                                            if (payload.length === 0) return;
+                                            setSending(true);
+                                            setSendError(null);
+                                            void Promise.resolve(onApplyGradeCorrections(payload))
+                                                .catch(() => {
+                                                    setSendError(t("correctionsFailed", locale));
+                                                })
+                                                .finally(() => setSending(false));
+                                            return;
+                                        }
+                                        onCorrections?.(buildCorrectionPrompt());
+                                    }}
                                 >
-                                    {t("sendCorrections", locale)}
+                                    {sending ? t("sendingCorrections", locale) : t("sendCorrections", locale)}
                                 </button>
                                 <button
                                     type="button"
                                     className="shinrai-btn"
+                                    disabled={sending}
                                     onClick={() => {
                                         setEdits({});
                                         setNotes({});
@@ -468,6 +548,9 @@ function ExamPaper({
         (advisory.paper_consistency?.disputed ?? []).map((d) => [d.index, d]),
     );
     const unstable = new Set(advisory.paper_consistency?.unstable ?? []);
+    const sourceFlags = new Map(
+        (advisory.source?.flagged ?? []).map((f) => [f.index, f.evidence]),
+    );
 
     // The same HITL loop grading got in E1.4, for the other Education write.
     // examPaper.ts can now tell a teacher their answer key matches none of its
@@ -512,6 +595,18 @@ function ExamPaper({
                     ⚠ {t("keyDisputed", locale)} ({disputed.size})
                 </Banner>
             )}
+            {advisory.source?.state === "unreadable" && (
+                <Banner tone="warn">⚠ {t("sourceUnreadable", locale)}</Banner>
+            )}
+            {advisory.source?.state === "review" && (
+                <Banner tone="warn">
+                    ⚠ {t("sourceMissing", locale)}
+                    {typeof advisory.source.verified === "number" &&
+                    typeof advisory.source.checked === "number"
+                        ? ` (${advisory.source.verified}/${advisory.source.checked})`
+                        : ""}
+                </Banner>
+            )}
             {body.title && <Field label={t("examTitle", locale)} value={body.title} />}
             {body.audience && <Field label={t("audience", locale)} value={body.audience} />}
             {body.opens_at && <Field label={t("opens", locale)} value={body.opens_at} />}
@@ -539,6 +634,11 @@ function ExamPaper({
                             )}
                             {unstable.has(i + 1) && (
                                 <p className="approval-exam-issue">⚠ {t("keyUnstable", locale)}</p>
+                            )}
+                            {sourceFlags.get(i + 1) === "source_not_found" && (
+                                <p className="approval-exam-issue">
+                                    ⚠ {t("sourceNotFoundItem", locale)}
+                                </p>
                             )}
                             {choices.length > 0 && (
                                 <ul className="approval-exam-options" role="list">
@@ -662,6 +762,7 @@ export function ApprovalDetail({
     bodyUnavailable,
     meta,
     locale,
+    onApplyGradeCorrections,
     onCorrections,
 }: {
     actionKind: string;
@@ -669,8 +770,9 @@ export function ApprovalDetail({
     bodyUnavailable?: boolean;
     meta?: string;
     locale: Locale;
-    /** Present only where a page agent can receive corrections. Absent → the
-     *  sheet renders read-only rather than offering a button that goes nowhere. */
+    onApplyGradeCorrections?: (items: GradeCorrectionItem[]) => void | Promise<void>;
+    /** Present only where a page agent can receive corrections (exams). Absent
+     *  and no onApplyGradeCorrections → the sheet renders read-only. */
     onCorrections?: (prompt: string) => void;
 }) {
     const advisory = parseAdvisoryMeta(meta);
@@ -688,6 +790,7 @@ export function ApprovalDetail({
                 body={body}
                 advisory={advisory}
                 locale={locale}
+                onApplyGradeCorrections={onApplyGradeCorrections}
                 onCorrections={onCorrections}
             />
         );

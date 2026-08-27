@@ -209,6 +209,26 @@ function metaFrom(submissionId: string, verdict: GradesheetVerdict): GradeEviden
     };
 }
 
+/** Indexed Brain text, with ingest-sidecar OCR as the empty-index fallback. */
+export async function filePlainText(
+    tenant: string,
+    product: Product,
+    fileId: string,
+): Promise<string> {
+    let indexed = "";
+    try {
+        indexed = await documentText(tenant, product, fileId);
+    } catch {
+        indexed = "";
+    }
+    let sidecar = "";
+    if (!indexed.trim()) {
+        const blob = loadSubmissionBlob(tenant, product, fileId);
+        if (blob) sidecar = await sidecarParseText(tenant, product, blob.bytes, blob.filename);
+    }
+    return resolveSubmissionText(indexed, sidecar);
+}
+
 /**
  * Fire-and-forget: attach an evidence verdict to a grading draft.
  *
@@ -229,18 +249,7 @@ export function checkGradeEvidence(opts: {
     if (!submissionId) return;
 
     void (async () => {
-        let indexed = "";
-        try {
-            indexed = await documentText(tenant, product, submissionId);
-        } catch {
-            indexed = "";
-        }
-        let sidecar = "";
-        if (!indexed.trim()) {
-            const blob = loadSubmissionBlob(tenant, product, submissionId);
-            if (blob) sidecar = await sidecarParseText(tenant, product, blob.bytes, blob.filename);
-        }
-        const text = resolveSubmissionText(indexed, sidecar);
+        const text = await filePlainText(tenant, product, submissionId);
         const meta: GradeEvidenceMeta = evidenceMetaFromText(submissionId, text, body);
         try {
             const store = handleFor(tenant, product);

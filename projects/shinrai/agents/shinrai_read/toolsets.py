@@ -33,7 +33,7 @@ SHINRAI_READ_TOOLSETS: dict = {
 
 
 # The read half of the E2.3 never-defer pin — see the long rationale in
-# shinrai/toolsets.py. The agent's EYES matter here as much as the moat's mint
+# shinrai/mint_toolsets.py. The agent's EYES matter here as much as the moat's mint
 # tools: a grading persona is instructed to read the rubric and the sheet before
 # it grades, and E0 exists because it previously could not read at all. Hiding
 # `file_read` behind a bridge would re-open that gap by a different route, and

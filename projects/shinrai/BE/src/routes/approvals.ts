@@ -21,12 +21,14 @@
  *
  * POST /agent/reject {draft_id} — same CAS, then 'rejected' (no verify needed:
  * rejection performs no side effect).
+ * POST /agent/approvals/:draft_id/correct — Education only. Teacher-edited
+ * awards remint a NEW pending grading_commit (E-005). Never re-signs the
+ * stored token; never auto-approves. Landing remains POST /agent/approve.
  * GET /agent/approvals[?status=] — list metadata; the token NEVER leaves Core
  * here (the FE approves by draft_id; only the agent stream carried the token).
  */
 import { Router, type Request, type Response } from "express";
 import { productOf, requireAuth, tenantOf } from "../middleware/auth.ts";
-import { getDb } from "../db/shinraiDb.ts";
 import { openNs } from "../lib/nsDb.ts";
 import {
     isLocalFirst,
@@ -39,6 +41,12 @@ import {
     ExecutorUnavailable,
     ExecutorPrecondition,
 } from "../lib/actionExecutors.ts";
+import { checkGradeEvidence } from "../lib/gradeEvidence.ts";
+import {
+    GradeCorrectionError,
+    mintCorrectedGradingCommit,
+    type GradeCorrection,
+} from "../lib/gradeCorrection.ts";
 import type { ApprovalActionKind } from "../../../moat/hmac/agentApprovals.types.ts";
 import type { ApprovalDraftStatus } from "../types/shinraiDb.d.ts";
 
@@ -221,5 +229,141 @@ export function approvalsRouter(): Router {
         res.json({ draft_id: draftId, outcome: "rejected" });
     });
 
+    // POST /agent/approvals/:draft_id/correct — teacher numbers → new pending
+    // grading_commit. CAS the old draft so two corrections cannot fork two
+    // live grades for one submission. Failures before insert release the claim.
+    router.post("/approvals/:draft_id/correct", requireAuth, (req, res) => {
+        const ctx = handleFor(req, res);
+        if (!ctx) return;
+        const { h, product } = ctx;
+        if (product !== "education") {
+            res.status(404).json({ error: "not_found" });
+            return;
+        }
+        const draftId = req.params.draft_id;
+        if (typeof draftId !== "string" || !/^draft_[0-9a-f]{32}$/.test(draftId)) {
+            res.status(400).json({ error: "invalid_draft_id" });
+            return;
+        }
+        let corrections: GradeCorrection[];
+        try {
+            corrections = parseCorrectionItems((req.body as { items?: unknown } | undefined)?.items);
+        } catch (err) {
+            const code = err instanceof GradeCorrectionError ? err.code : "empty_corrections";
+            res.status(400).json({ error: code });
+            return;
+        }
+
+        if (!h.claimDraft(draftId)) {
+            res.status(409).json({ error: "not_pending" });
+            return;
+        }
+        const draft = h.getDraft(draftId);
+        if (draft === null) {
+            res.status(500).json({ error: "internal_error" });
+            return;
+        }
+        if (draft.action_kind !== "grading_commit") {
+            h.releaseClaim(draftId);
+            res.status(400).json({ error: "wrong_kind" });
+            return;
+        }
+
+        const secret = moatSecret();
+        const verdict = secret === null ? { ok: false as const } : verifyApprovalToken(draft.token, secret);
+        if (!verdict.ok || !verdict.payload) {
+            h.resolveDraft(draftId, "rejected");
+            res.status(403).json({ error: "verification_failed" });
+            return;
+        }
+        const payload = verdict.payload;
+        if (
+            payload.tenant_id !== h.tenantId ||
+            payload.product !== product ||
+            payload.draft_id !== draftId
+        ) {
+            h.resolveDraft(draftId, "rejected");
+            res.status(403).json({ error: "namespace_mismatch" });
+            return;
+        }
+        const body = verifiedDraftBody(draft.token, { secret });
+        if (body === null) {
+            h.resolveDraft(draftId, "rejected");
+            res.status(403).json({ error: "verification_failed" });
+            return;
+        }
+
+        let signed;
+        try {
+            signed = mintCorrectedGradingCommit({
+                tenant: h.tenantId,
+                product,
+                body,
+                corrections,
+            });
+        } catch (err) {
+            h.releaseClaim(draftId);
+            if (err instanceof GradeCorrectionError) {
+                res.status(400).json({ error: err.code });
+                return;
+            }
+            res.status(503).json({ error: "mint_failed" });
+            return;
+        }
+
+        try {
+            h.insertDraft({
+                draft_id: signed.draft_id,
+                action_kind: signed.action_kind,
+                token: signed.token,
+                title: signed.title,
+                summary: signed.summary,
+                expires_at: signed.expires_at,
+            });
+        } catch (err) {
+            h.releaseClaim(draftId);
+            // eslint-disable-next-line no-console
+            console.error(`[approvals] corrected draft persist failed for ${draftId}:`, err);
+            res.status(500).json({ error: "persist_failed" });
+            return;
+        }
+
+        h.resolveDraft(draftId, "rejected");
+        const newBody = verifiedDraftBody(signed.token, { secret });
+        if (newBody) {
+            checkGradeEvidence({
+                tenant: h.tenantId,
+                product,
+                draftId: signed.draft_id,
+                body: newBody,
+            });
+        }
+        res.json({
+            draft_id: signed.draft_id,
+            superseded: draftId,
+            outcome: "corrected",
+        });
+    });
+
     return router;
+}
+
+function parseCorrectionItems(raw: unknown): GradeCorrection[] {
+    if (!Array.isArray(raw) || raw.length === 0) {
+        throw new GradeCorrectionError("empty_corrections", "items required");
+    }
+    const out: GradeCorrection[] = [];
+    for (const row of raw) {
+        if (!row || typeof row !== "object" || Array.isArray(row)) {
+            throw new GradeCorrectionError("invalid_awarded", "malformed item");
+        }
+        const o = row as Record<string, unknown>;
+        const question_id = typeof o.question_id === "string" ? o.question_id : "";
+        const awarded = typeof o.awarded === "number" ? o.awarded : Number(o.awarded);
+        const note = typeof o.note === "string" ? o.note : undefined;
+        const item: GradeCorrection = { question_id, awarded };
+        if (note !== undefined) item.note = note;
+        out.push(item);
+    }
+    return out;
 }

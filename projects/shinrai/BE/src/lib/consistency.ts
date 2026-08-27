@@ -13,7 +13,8 @@ import { getDb } from "../db/shinraiDb.ts";
 import type { Product } from "./product.ts";
 import { mergeApprovalMeta } from "./approvalMeta.ts";
 import { documentText } from "./gbrainClient.ts";
-import { llmComplete } from "./llm.ts";
+import { llmComplete, type LlmMessage, type LlmOpts } from "./llm.ts";
+import { seamComplete } from "./inferenceSeam.ts";
 import { isLocalFirst } from "./localFirst/config.ts";
 import { openLocalChatStore } from "./localFirst/chats.ts";
 
@@ -53,28 +54,61 @@ async function retrievedMaterial(
     return parts.join("\n\n");
 }
 
+async function completeVia(
+    msgs: LlmMessage[],
+    opts: LlmOpts,
+    tenant: string,
+    product: Product,
+): Promise<string> {
+    const viaSeam = await seamComplete({
+        surface: "grading.consistency",
+        messages: msgs,
+        opts: {
+            json: opts.json,
+            maxTokens: opts.maxTokens,
+            temperature: opts.temperature,
+            timeoutMs: opts.timeoutMs,
+        },
+        tenantId: tenant,
+        product,
+    });
+    if (viaSeam.ok) return viaSeam.text;
+    return llmComplete(msgs, opts);
+}
+
 async function regrade(
     material: string,
     student: string,
     temperature: number,
     seed: number,
+    tenant: string,
+    product: Product,
 ): Promise<number | null> {
     try {
         // Grading is correctness-critical → the GENIUS lane (fast:false), not the fast-lane.
-        // Routes through the shared LLM client so the transport/policy lives in one place.
-        const content = await llmComplete(
-            [
-                {
-                    role: "user",
-                    content:
-                        `Grade the submission of student "${student}" STRICTLY against the ` +
-                        `answer key in the material below. Award points ONLY for exactly ` +
-                        `correct answers. Respond ONLY {"student":"…","score":<int>,"max":<int>}.` +
-                        `\n\n----- MATERIAL -----\n${material.slice(0, 8000)}`,
-                },
-            ],
-            { fast: false, json: true, maxTokens: 4096, temperature, seed, timeoutMs: GENIUS_TIMEOUT_MS },
-        );
+        // Spark generate has no temperature/seed fields (extra=forbid); when the
+        // Education seam flag is on, independence is N concurrent admitted
+        // requests rather than N sampled temperatures. Unconfigured stays the
+        // legacy lane, which still sends both.
+        const msgs: LlmMessage[] = [
+            {
+                role: "user",
+                content:
+                    `Grade the submission of student "${student}" STRICTLY against the ` +
+                    `answer key in the material below. Award points ONLY for exactly ` +
+                    `correct answers. Respond ONLY {"student":"…","score":<int>,"max":<int>}.` +
+                    `\n\n----- MATERIAL -----\n${material.slice(0, 8000)}`,
+            },
+        ];
+        const opts: LlmOpts = {
+            fast: false,
+            json: true,
+            maxTokens: 4096,
+            temperature,
+            seed,
+            timeoutMs: GENIUS_TIMEOUT_MS,
+        };
+        const content = await completeVia(msgs, opts, tenant, product);
         const m = /\{[\s\S]*\}/.exec(content);
         if (!m) return null;
         const parsed = JSON.parse(m[0]) as { score?: unknown };
@@ -116,7 +150,7 @@ export function checkGradingConsistency(opts: {
         if (!used.trim()) return;
         const scores = (
             await Promise.all(
-                PASS_TEMPS.map((t, i) => regrade(used, student, t, PASS_SEEDS[i])),
+                PASS_TEMPS.map((t, i) => regrade(used, student, t, PASS_SEEDS[i], tenant, product)),
             )
         ).filter((s): s is number => s !== null);
         if (scores.length === 0) return;

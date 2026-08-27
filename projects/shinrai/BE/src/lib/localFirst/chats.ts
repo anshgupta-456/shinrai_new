@@ -42,6 +42,7 @@ import {
     backfillEducationFromFileRows as eduBackfillEducationFromFileRows,
     bindGradeRubric as eduBindGradeRubric,
     bindGradeStudent as eduBindGradeStudent,
+    claimWebhookDelivery as eduClaimWebhookDelivery,
     getExam as eduGetExam,
     getGrade as eduGetGrade,
     getStudent as eduGetStudent,
@@ -1548,6 +1549,9 @@ export class LocalChatStore {
     }
     bindGradeRubric(gradeId: string, rubricId: string) {
         return eduBindGradeRubric(this.eduNs(), gradeId, rubricId);
+    }
+    claimWebhookDelivery(routeId: string, deliveryId: string) {
+        return eduClaimWebhookDelivery(this.eduNs(), routeId, deliveryId);
     }
     backfillEducationRecords() {
         return eduBackfillEducationFromFileRows(this.eduNs(), this.listFiles());

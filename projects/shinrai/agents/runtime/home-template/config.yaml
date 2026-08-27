@@ -118,7 +118,7 @@ __PRODUCT_TOOLSETS__
 # listed above is already in hermes's never-defer core set, so the deferrable
 # set in a SHINRAI home was precisely the SHINRAI tools — the moat's mint tools
 # and the agent's eyes. Those are now pinned
-# (shinrai/toolsets.py::SHINRAI_NEVER_DEFER), which makes tool search a
+# (shinrai/mint_toolsets.py::SHINRAI_NEVER_DEFER), which makes tool search a
 # structural no-op for what we ship today while leaving the mechanism ready for
 # genuine MCP/plugin tools a future deployment adds.
 #

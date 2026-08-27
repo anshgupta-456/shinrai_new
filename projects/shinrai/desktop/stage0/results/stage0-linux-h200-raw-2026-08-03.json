@@ -1,0 +1,40 @@
+{
+  "programme": "phase6-stage0",
+  "os": "linux",
+  "generated_at": "2026-08-03T14:13:47.162437+00:00",
+  "go_no_go": {
+    "Q1_sqlcipher_wal_mmap": "GO — journal_mode=wal row={\"v\":\"shinrai-stage0\"} sealed=true",
+    "Q2_sudachi_python_baseline": "GO — python golden; native parity deferred to Stage 5",
+    "Q3_utilityProcess_MessagePort": "BLOCKED — no q3-electron-*.json — run npm run probe:ipc:electron (xvfb-run on headless)",
+    "Q4_os_keychain": "NO-GO — No recommended backend was available. Install a recommended 3rd party backend package; or, install the keyrings.alt pack"
+  },
+  "results": [
+    {
+      "id": "Q1",
+      "os": "linux",
+      "driver": "better-sqlite3-multiple-ciphers",
+      "status": "pass",
+      "detail": "journal_mode=wal row={\"v\":\"shinrai-stage0\"} sealed=true"
+    },
+    {
+      "id": "Q2",
+      "os": "linux",
+      "status": "pass",
+      "detail": "compared=3 mismatches=0",
+      "mismatches": [],
+      "n": 3
+    },
+    {
+      "id": "Q3",
+      "os": "linux",
+      "status": "blocked",
+      "detail": "no q3-electron-*.json — run npm run probe:ipc:electron (xvfb-run on headless)"
+    },
+    {
+      "id": "Q4",
+      "os": "linux",
+      "status": "fail",
+      "detail": "No recommended backend was available. Install a recommended 3rd party backend package; or, install the keyrings.alt package if you want to use the non-recommended backends. See https://pypi.org/project/keyring for details."
+    }
+  ]
+}

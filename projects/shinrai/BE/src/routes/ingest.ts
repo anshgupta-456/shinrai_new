@@ -12,7 +12,6 @@
 import { randomUUID } from "node:crypto";
 import { raw, Router } from "express";
 import { productOf, requireAuth, tenantOf } from "../middleware/auth.ts";
-import { openNs } from "../lib/nsDb.ts";
 import { openMirrorStore } from "../lib/localFirst/index.ts";
 import { extOf, putBlob } from "../lib/blobStore.ts";
 import { MEETING_AUDIO_EXT_SET } from "../lib/audioFormats.ts";
@@ -279,7 +278,7 @@ async function audioIngestJob(opts: {
     blobOk: boolean;
 }): Promise<void> {
     const { tenant, product, fileId, filename, bytes, blobOk } = opts;
-    const h = openNs(tenant, product as never);
+    const h = openMirrorStore(tenant, product as never);
     const setMeta = (meta: Record<string, unknown>) => {
         try {
             const row = h.getFile(fileId);
@@ -371,7 +370,7 @@ async function documentIngestJob(opts: {
     blobExt: string;
 }): Promise<void> {
     const { tenant, product, fileId, filename, kind, folder, bytes, blobExt } = opts;
-    const h = openNs(tenant, product);
+    const h = openMirrorStore(tenant, product);
     const updateRow = (meta: Record<string, unknown>) => {
         const row = h.getFile(fileId);
         if (!row) return;
@@ -520,7 +519,7 @@ async function enrichDocumentWithUnlimitedOcr(opts: QueuedDocumentJob): Promise<
     //   stay correct: a stranded one just ages out.
     const stamp = (value: string | null) => {
         try {
-            const h = openNs(tenant, product);
+            const h = openMirrorStore(tenant, product);
             const row = h.getFile(fileId);
             if (!row) return;
             const meta = JSON.parse(row.meta || "{}") as Record<string, unknown>;
@@ -548,8 +547,7 @@ async function enrichInner(opts: QueuedDocumentJob): Promise<void> {
     if (!idxChunks.length) return;
     let prior: Record<string, unknown> = {};
     try {
-        // Branched: the row lives in the catalog under local-first, so openNs
-        // would find nothing and silently discard the prior enrichment meta.
+        // Branched: the row lives in the catalog under local-first.
         const existing = openMirrorStore(tenant, product).getFile(fileId);
         if (existing) prior = JSON.parse(existing.meta || "{}") as Record<string, unknown>;
     } catch {
@@ -582,7 +580,7 @@ async function enrichInner(opts: QueuedDocumentJob): Promise<void> {
         { warnTag: "ingest-unlimited-ocr", warnOnNon200: true, timeoutMs: BRAIN_TIMEOUT_MS },
     );
     if (!indexed) return;
-    const h = openNs(tenant, product);
+    const h = openMirrorStore(tenant, product);
     const row = h.getFile(fileId);
     if (!row) return;
     let meta: Record<string, unknown> = {};
@@ -644,7 +642,7 @@ export function ingestRouter(): Router {
                 } catch {
                     /* transcript still lands; original just won't be replayable */
                 }
-                const h = openNs(tenant, product);
+                const h = openMirrorStore(tenant, product);
                 const file = h.insertFile({
                     file_id: fileId,
                     name: filename,
@@ -741,7 +739,7 @@ export function ingestRouter(): Router {
                     // eslint-disable-next-line no-console
                     console.warn("[ingest-proxy] blob store failed before async parse:", err);
                 }
-                const h = openNs(tenant, product);
+                const h = openMirrorStore(tenant, product);
                 const file = h.insertFile({
                     file_id: fileId,
                     name: filename,
@@ -900,7 +898,7 @@ export function ingestRouter(): Router {
                 }
 
                 // 4. metadata row (ns from the handle, as always)
-                const h = openNs(tenant, product);
+                const h = openMirrorStore(tenant, product);
                 const file = h.insertFile({
                     file_id: fileId,
                     name: filename,

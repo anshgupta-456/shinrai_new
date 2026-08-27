@@ -10,10 +10,9 @@
  * Everything checked here is a property of the paper itself — a key that points
  * at no choice, two identical questions, a question with no stem. These are
  * exactly the defects a teacher would otherwise catch by hand, one at a time,
- * after the exam was published. Judging whether a question is ANSWERABLE FROM
- * THE SOURCE is a different problem that needs a model and a corpus (plan E3.3);
- * it is deliberately not attempted here, because a check that is sometimes wrong
- * is worse than an honest gap.
+ * after the exam was published. Whether a keyed answer OCCURS in the source
+ * material is examSource.ts (E-006, quote-occurrence). Inference-answerability
+ * remains D-008 — a check that pretends to judge that is worse than an honest gap.
  *
  * The READING RULES — how a paper is parsed, and what counts as the recorded
  * answer identifying a choice — are SHARED with the cockpit

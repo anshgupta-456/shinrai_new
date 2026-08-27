@@ -10,9 +10,10 @@
  *   1. THE NAMESPACE COMES FROM THE ROUTE, NEVER THE BODY. A correctly-signed
  *      payload naming another tenant must not reach that tenant. One leaked
  *      route secret must not become a cross-tenant write.
- *   2. A REPLAY MUST NOT DOUBLE-GRADE. The delivery cache is in-process and
- *      says so; the durable guarantee is downstream in queueGradingDraft, so
- *      that is tested directly rather than through the cache.
+ *   2. A REPLAY MUST NOT DOUBLE-GRADE. `queueGradingDraft` is the durable
+ *      guarantee for grading_draft (already graded / already drafted).
+ *      deliver_only has no domain row, so its replay proof is the ns-gated
+ *      delivery ledger — including after `_resetHookState` (the restart case).
  */
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
@@ -24,6 +25,8 @@ const dir = mkdtempSync(join(tmpdir(), "shinrai-hooks-"));
 process.env.SHINRAI_DB_PATH = join(dir, "hooks.db");
 process.env.SUPABASE_JWT_SECRET = "a".repeat(48);
 process.env.SHINRAI_MOAT_SECRET = "m".repeat(48);
+delete process.env.SHINRAI_OPERATOR_BOOTSTRAP_EMAIL;
+delete process.env.SHINRAI_OPERATOR_BOOTSTRAP_PASSWORD_FILE;
 
 const SECRET = "s".repeat(48);
 const TENANT = "tenant-hook";
@@ -244,6 +247,20 @@ await check("a replayed delivery id is a no-op duplicate", async () => {
     const second = await post({ a: 1 }, { delivery: "dlv-1" });
     assert.equal(second.status, 200);
     assert.equal((await second.json()).status, "duplicate");
+});
+
+await check("a replay after in-memory reset is still duplicate (restart)", async () => {
+    configure("deliver_only");
+    const first = await post({ marker: "once-only-restart" }, { delivery: "dlv-restart" });
+    assert.equal(first.status, 202);
+    _resetHookState();
+    const second = await post({ marker: "once-only-restart" }, { delivery: "dlv-restart" });
+    assert.equal(second.status, 200);
+    assert.equal((await second.json()).status, "duplicate");
+    const hits = edu.listTurns("hook:lms-submission").filter((t) =>
+        String(t.content).includes("once-only-restart"),
+    );
+    assert.equal(hits.length, 1, "the payload must land exactly once");
 });
 
 await check("the rate limit trips and returns 429", async () => {

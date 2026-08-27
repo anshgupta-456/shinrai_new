@@ -40,28 +40,12 @@ const METHODS = FILE_METHODS.join("|");
 /**
  * Call sites that are CORRECT with openNs, with the reason.
  *
- * Keep this list short and justified. A new entry is a claim that the data in
- * question genuinely lives in Core on both planes — not a way to silence the test.
+ * Keep this list empty. A new entry is a claim that the file row genuinely
+ * lives in Core on both planes — not a way to silence the test. E-012 closed
+ * the ingest.ts / meetings.ts exemptions by routing file rows through
+ * openMirrorStore / filesHandle.
  */
-const ALLOWED: { file: string; why: string }[] = [
-    {
-        file: "routes/ingest.ts",
-        why:
-            "PRE-EXISTING and outside this workstream. Only ONE isLocalFirst() branch " +
-            "exists in the file (the upload write), so its status/meta helpers operate " +
-            "on Core while the row lives in the catalog — ingest status never updates " +
-            "on the desktop plane. This is the SHARED ingest spine for all three " +
-            "products and cannot be verified without the sidecar, so it is recorded " +
-            "as E-012 rather than changed blind. Exempting the FILE, not the pattern.",
-    },
-    {
-        file: "routes/meetings.ts",
-        why:
-            "PRE-EXISTING, same shape as ingest.ts and same reasoning: a Corporate " +
-            "surface, unverifiable here without ASR, tracked as E-012. Not Education's " +
-            "to fix in passing.",
-    },
-];
+const ALLOWED: { file: string; why: string }[] = [];
 
 function walk(dir: string): string[] {
     return readdirSync(dir).flatMap((entry) => {

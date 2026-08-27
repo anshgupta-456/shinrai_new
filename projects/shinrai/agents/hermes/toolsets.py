@@ -555,7 +555,7 @@ TOOLSETS = {
 # run-api-server.sh). Absent overlay → vanilla hermes, and the mint-only write
 # tools simply do not exist (fail-closed: no side-effect surface at all).
 try:
-    from shinrai.toolsets import SHINRAI_TOOLSETS as _SHINRAI_TOOLSETS
+    from shinrai.mint_toolsets import SHINRAI_TOOLSETS as _SHINRAI_TOOLSETS
     TOOLSETS.update(_SHINRAI_TOOLSETS)
 except ImportError:
     pass

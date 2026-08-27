@@ -49,6 +49,7 @@ import { checkGradeEvidence } from "./gradeEvidence.ts";
 import { mergeApprovalMeta } from "./approvalMeta.ts";
 import { parseExamPaper, verifyExamPaper } from "./examPaper.ts";
 import { checkExamConsistency } from "./examConsistency.ts";
+import { checkExamSource } from "./examSource.ts";
 import type { BrainGrounding } from "./brainClient.ts";
 import { GROUNDED_TASK_DIRECTIVE } from "./turnGates.ts";
 import type { SseEmitter } from "../events/emitter.ts";
@@ -905,6 +906,15 @@ ${note}` : ""),
                                 // the try above so a deterministic failure never
                                 // suppresses it.
                                 checkExamConsistency({
+                                    tenant,
+                                    product,
+                                    draftId: draft.draft_id,
+                                    body: examBody,
+                                });
+                                // E-006: does each keyed answer occur in the
+                                // source material? Quote-occurrence only —
+                                // not a claim of inference-answerability.
+                                checkExamSource({
                                     tenant,
                                     product,
                                     draftId: draft.draft_id,

@@ -26,6 +26,7 @@ import {
 } from "@/lib/coreClient";
 import { reduceTurnEvent } from "@/lib/turnReducer";
 import { dockContextBanner } from "@/lib/dockContextBanner";
+import { isDockPageChat } from "@/lib/hookChats";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 
@@ -113,9 +114,10 @@ export function AssistantDock({ page, context, documentId, suggestions }: Assist
     if (!session) return null;
     const opts = { token: session.token, product, locale };
 
-    /** legacy single chat (`dock-email`) stays visible + resumable */
-    const isPageChat = (c: ChatRow) =>
-        c.chat_id === `dock-${page}` || c.chat_id.startsWith(`dock-${page}-`);
+    /** legacy single chat (`dock-email`) stays visible + resumable.
+     *  hook:<route> records are deliberately excluded — E-019 surfaces them
+     *  as a read-only inbox, not a resumable dock thread. */
+    const isPageChat = (c: ChatRow) => isDockPageChat(c.chat_id, page);
 
     const hydrateTurns = async (id: string) => {
         try {

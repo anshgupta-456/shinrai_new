@@ -4269,6 +4269,42 @@ button {
   }
   .roster-panel-hint { margin-top: 0.25rem; font-size: 0.75rem; color: var(--color-muted); }
   .roster-panel-status { margin-top: 0.5rem; font-size: 0.75rem; color: var(--color-muted); }
+  .webhook-inbox-list { margin-top: 0.5rem; }
+  .webhook-inbox-item + .webhook-inbox-item { border-top: 1px solid var(--line); }
+  .webhook-inbox-row {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    width: 100%;
+    padding: 0.375rem 0;
+    text-align: left;
+    font-size: 0.8125rem;
+    background: transparent;
+    border: 0;
+    color: inherit;
+    cursor: pointer;
+  }
+  .webhook-inbox-route { font-weight: 500; }
+  .webhook-inbox-title { flex: 1; min-width: 0; color: var(--color-muted); }
+  .webhook-inbox-action { color: var(--color-muted); font-size: 0.75rem; }
+  .webhook-inbox-fence {
+    margin: 0.25rem 0 0.5rem;
+    font-size: 0.75rem;
+    color: var(--color-muted);
+  }
+  .webhook-inbox-payload {
+    margin: 0 0 0.75rem;
+    padding: 0.5rem 0.625rem;
+    max-height: 16rem;
+    overflow: auto;
+    white-space: pre-wrap;
+    word-break: break-word;
+    font-size: 0.75rem;
+    line-height: 1.45;
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 0.375rem;
+  }
   .roster-list { margin-top: 0.5rem; max-height: 9rem; overflow-y: auto; }
   .roster-row {
     display: flex;

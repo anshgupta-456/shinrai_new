@@ -1,6 +1,9 @@
-"""shinrai/toolsets.py — the SHINRAI toolset overlay (P4·5).
+"""shinrai/mint_toolsets.py — the SHINRAI mint toolset overlay (P4·5).
 
 Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
+
+Named `mint_toolsets` (not `toolsets`) so a bare `import toolsets` can only
+mean hermes — see education-known-issues E-016. Reachable as `shinrai.mint_toolsets`.
 
 Declares the shinrai_* toolsets composed into shinrai_god. Every write tool in
 them is MINT-ONLY: its sole effect is an HMAC `approval_draft` via the moat

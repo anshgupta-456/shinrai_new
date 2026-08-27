@@ -117,12 +117,10 @@ export function rateLimited(routeId: string, now: number): boolean {
 }
 
 /**
- * Delivery-id memory, per route. BEST-EFFORT AND SAID SO: it is in-process, so
- * a replay after a restart falls through. That is tolerable only because the
- * real idempotency is downstream and durable — `queueGradingDraft` refuses a
- * submission that is already graded or already drafted, whatever the delivery
- * id was. This cache exists to make the common replay cheap, not to be the
- * guarantee.
+ * Delivery-id memory, per route. A cheap first check for the common LMS
+ * retry in the same process. NOT the guarantee: `_resetHookState` wipes it,
+ * and a restart wipes it. The durable ledger is `claimWebhookDelivery` in
+ * ns-gated SQLite (`edu_webhook_deliveries`).
  */
 const deliveries = new Map<string, Set<string>>();
 
@@ -142,7 +140,7 @@ export function seenDelivery(routeId: string, deliveryId: string): boolean {
     return false;
 }
 
-/** Reset the in-memory state. Tests only. */
+/** Reset the in-memory rate/cache. Tests only. Does not wipe the SQLite ledger. */
 export function _resetHookState(): void {
     rateState.clear();
     deliveries.clear();
@@ -171,12 +169,8 @@ const RECORD_CAP = 4000;
  * influence a grading turn it has nothing to do with. `hook:<route>` keeps it
  * quarantined, and the UNTRUSTED fence travels with the text either way.
  *
- * NOT YET SURFACED IN THE UI, and worth being exact about: AssistantDock lists
- * only `dock-<page>` chats, so this row is durable and reachable through the
- * chats API but a teacher will not stumble on it. Recorded as E-019 rather than
- * described as "visible" — the deliberately quarantined name is what keeps it
- * out of the dock, so surfacing it is a UI decision, not an oversight to patch
- * by renaming.
+ * Surfaced read-only as WebhookInbox on the grading cockpit (E-019). It is
+ * not a dock thread: AssistantDock still lists only `dock-<page>` chats.
  */
 function recordDelivery(route: HookRoute, raw: Buffer): void {
     const h = openMirrorStore(route.tenant, route.product);
@@ -243,9 +237,23 @@ export function hooksRouter(): Router {
             const deliveryId =
                 req.header("x-shinrai-delivery-id") ??
                 (typeof body.delivery_id === "string" ? body.delivery_id : "");
-            if (deliveryId && seenDelivery(route.id, deliveryId)) {
-                res.status(200).json({ status: "duplicate", reason: "replay" });
-                return;
+            if (deliveryId) {
+                if (seenDelivery(route.id, deliveryId)) {
+                    res.status(200).json({ status: "duplicate", reason: "replay" });
+                    return;
+                }
+                try {
+                    const store = openMirrorStore(route.tenant, route.product);
+                    if (!store.claimWebhookDelivery(route.id, deliveryId)) {
+                        res.status(200).json({ status: "duplicate", reason: "replay" });
+                        return;
+                    }
+                } catch (err) {
+                    // eslint-disable-next-line no-console
+                    console.warn(`[hooks] ${route.id}: delivery claim failed:`, err);
+                    res.status(503).json({ error: "unavailable" });
+                    return;
+                }
             }
 
             // deliver_only: the zero-LLM mode. The event is RECORDED and

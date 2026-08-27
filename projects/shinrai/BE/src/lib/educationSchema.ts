@@ -109,5 +109,14 @@ export function ensureEducationSchema(db: Database.Database): void {
             seq              INTEGER NOT NULL DEFAULT 0,
             PRIMARY KEY (tenant_id, product, grade_id, question_id)
         );
+
+        CREATE TABLE IF NOT EXISTS edu_webhook_deliveries (
+            tenant_id    TEXT NOT NULL,
+            product      TEXT NOT NULL,
+            route_id     TEXT NOT NULL,
+            delivery_id  TEXT NOT NULL,
+            claimed_at   TEXT NOT NULL,
+            PRIMARY KEY (tenant_id, product, route_id, delivery_id)
+        );
     `);
 }

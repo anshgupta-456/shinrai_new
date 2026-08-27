@@ -38,6 +38,12 @@ process.env.SHINRAI_DB_PATH = ":memory:";
 process.env.SHINRAI_GENIUS_URL = "http://test-genius:9999/v1/";
 delete process.env.SHINRAI_GENIUS_MODEL;
 delete process.env.SHINRAI_FASTLANE_MODEL;
+// Seam off unless a test opts in: ambient SHINRAI_INFERENCE_SEAM* would
+// reroute these hermetic fetch mocks onto Spark.
+delete process.env.SHINRAI_INFERENCE_SEAM;
+delete process.env.SHINRAI_INFERENCE_SEAM_EDUCATION;
+delete process.env.SHINRAI_OPERATOR_BOOTSTRAP_EMAIL;
+delete process.env.SHINRAI_OPERATOR_BOOTSTRAP_PASSWORD_FILE;
 
 const { checkGradingConsistency } = await import("../../src/lib/consistency.ts");
 import type { ShinraiDB } from "../../src/types/shinraiDb.d.ts";

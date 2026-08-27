@@ -389,14 +389,16 @@ export function meetingsRouter(): Router {
         if (product === null) return;
         res.setHeader("Cache-Control", "no-store");
         const meetingId = req.params.meeting_id.slice(0, 120);
-        const h = openNs(tenantOf(res), product);
-        const shared = h.listMeetingSharedFiles(meetingId);
+        const tenant = tenantOf(res);
+        const ns = openNs(tenant, product);
+        const files = filesHandle(tenant, product);
+        const shared = ns.listMeetingSharedFiles(meetingId);
         res.json({
             meeting_id: meetingId,
-            participants: h.listMeetingParticipants(meetingId),
-            events: h.listMeetingEvents(meetingId),
-            shared_files: shared.map((s) => ({ ...s, name: h.getFile(s.file_id)?.name ?? s.file_id })),
-            transcript_segments: h.listTranscriptSegments(meetingId).length,
+            participants: ns.listMeetingParticipants(meetingId),
+            events: ns.listMeetingEvents(meetingId),
+            shared_files: shared.map((s) => ({ ...s, name: files.getFile(s.file_id)?.name ?? s.file_id })),
+            transcript_segments: ns.listTranscriptSegments(meetingId).length,
         });
     });
 
@@ -412,8 +414,9 @@ export function meetingsRouter(): Router {
         res.setHeader("Cache-Control", "no-store");
         const meetingId = req.params.meeting_id.slice(0, 120);
         const fileId = req.params.file_id.slice(0, 120);
-        const h = openNs(tenantOf(res), product);
-        const file = h.getFile(fileId);
+        const tenant = tenantOf(res);
+        const ns = openNs(tenant, product);
+        const file = filesHandle(tenant, product).getFile(fileId);
         if (!file) {
             // Fail closed: never invent a file relationship for something the ns
             // does not actually hold.
@@ -423,13 +426,13 @@ export function meetingsRouter(): Router {
         const atTime = Number(req.query.at_time);
         const participantId =
             typeof req.query.participant === "string" ? req.query.participant.slice(0, 120) : null;
-        const link = h.linkMeetingFile({
+        const link = ns.linkMeetingFile({
             meeting_id: meetingId,
             file_id: fileId,
             participant_id: participantId,
             at_time: Number.isFinite(atTime) ? atTime : null,
         });
-        h.recordMeetingEvent({
+        ns.recordMeetingEvent({
             meeting_id: meetingId,
             event_id: `file_${fileId}`,
             kind: "file_shared",
@@ -480,13 +483,14 @@ export function meetingsRouter(): Router {
         const title =
             (typeof req.query.title === "string" && req.query.title.trim()) || meetingId;
 
-        const h = openNs(tenant, product);
-        const segments = h.listTranscriptSegments(meetingId);
+        const ns = openNs(tenant, product);
+        const files = filesHandle(tenant, product);
+        const segments = ns.listTranscriptSegments(meetingId);
         if (segments.length === 0) {
             res.status(404).json({ error: "not_found", message: "no final transcript for this meeting" });
             return;
         }
-        const sharedRows = h.listMeetingSharedFiles(meetingId);
+        const sharedRows = ns.listMeetingSharedFiles(meetingId);
 
         let notes: MeetingNotes | null = null;
         let notesError: string | null = null;
@@ -497,17 +501,17 @@ export function meetingsRouter(): Router {
                 // seam binds Spark identity to exactly this (tenant, product).
                 ns: { tenantId: tenant, product, userId: principalOf(res) },
                 segments,
-                participants: h.listMeetingParticipants(meetingId),
-                events: h.listMeetingEvents(meetingId),
+                participants: ns.listMeetingParticipants(meetingId),
+                events: ns.listMeetingEvents(meetingId),
                 sharedFiles: sharedRows.map((s) => ({
                     file_id: s.file_id,
-                    name: h.getFile(s.file_id)?.name ?? s.file_id,
+                    name: files.getFile(s.file_id)?.name ?? s.file_id,
                     at_time: s.at_time,
                 })),
                 locale,
             });
             // Derived artefact → the existing document store, not a new one.
-            h.insertFile({
+            files.insertFile({
                 file_id: `meeting_notes_${meetingId}`.slice(0, 120),
                 name: `Meeting notes — ${title}`,
                 kind: "meeting_notes",
@@ -553,7 +557,7 @@ export function meetingsRouter(): Router {
         if (product === null) return;
         res.setHeader("Cache-Control", "no-store");
         const meetingId = req.params.meeting_id.slice(0, 120);
-        const row = openNs(tenantOf(res), product).getFile(`meeting_notes_${meetingId}`.slice(0, 120));
+        const row = filesHandle(tenantOf(res), product).getFile(`meeting_notes_${meetingId}`.slice(0, 120));
         if (!row) {
             res.status(404).json({ error: "not_found", message: "notes not generated yet" });
             return;
@@ -597,18 +601,18 @@ export function meetingsRouter(): Router {
         // observable leave (§22) — these are recorded, never inferred from the
         // transcript. The SHINRAI principal is the identity; when we cannot
         // attribute a session it stays unknown rather than guessed.
-        const h = openNs(tenantOf(res), product);
+        const ns = openNs(tenantOf(res), product);
         const principal = principalOf(res);
         const sourceSpeaker = captionSourceSpeaker(principal);
         try {
-            h.upsertMeetingParticipant({
+            ns.upsertMeetingParticipant({
                 meeting_id: key.meetingId,
                 participant_id: key.sessionId,
                 user_id: principal,
                 display_name: sourceSpeaker || principal,
                 left_at: null,
             });
-            h.recordMeetingEvent({
+            ns.recordMeetingEvent({
                 meeting_id: key.meetingId,
                 event_id: `join_${key.sessionId}`,
                 kind: "participant_joined",
@@ -628,13 +632,13 @@ export function meetingsRouter(): Router {
             void loop.stop().finally(() => {
                 try {
                     const leftAt = new Date().toISOString();
-                    h.upsertMeetingParticipant({
+                    ns.upsertMeetingParticipant({
                         meeting_id: key.meetingId,
                         participant_id: key.sessionId,
                         user_id: principal,
                         left_at: leftAt,
                     });
-                    h.recordMeetingEvent({
+                    ns.recordMeetingEvent({
                         meeting_id: key.meetingId,
                         event_id: `leave_${key.sessionId}`,
                         kind: "participant_left",

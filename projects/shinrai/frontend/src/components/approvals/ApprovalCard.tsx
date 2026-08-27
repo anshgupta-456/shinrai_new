@@ -1,7 +1,7 @@
 "use client";
 
 import type { ApprovalActionKind } from "@core-events";
-import { ApprovalDetail } from "@/components/approvals/ApprovalDetail";
+import { ApprovalDetail, type GradeCorrectionItem } from "@/components/approvals/ApprovalDetail";
 import { HankoSeal } from "@/components/brand/HankoSeal";
 import { useApp } from "@/lib/app-context";
 import type { Messages } from "@/lib/i18n";
@@ -27,8 +27,10 @@ export interface ApprovalDraftView {
 interface ApprovalCardProps {
     draft: ApprovalDraftView;
     onResolved: (draftId: string) => void;
+    /** Grading: Core remints from the teacher's table (E-005). */
+    onApplyGradeCorrections?: (items: GradeCorrectionItem[]) => void | Promise<void>;
     /** Where the surface has a page agent that can act on teacher corrections
-     *  (the Grading cockpit). Omitted elsewhere so no dead button is shown. */
+     *  (exams). Omitted elsewhere so no dead button is shown. */
     onCorrections?: (prompt: string) => void;
 }
 
@@ -192,7 +194,7 @@ function ActionKindIcon({ kind }: { kind: ApprovalActionKind }) {
     return <>{icons[kind]}</>;
 }
 
-export function ApprovalCard({ draft, onResolved, onCorrections }: ApprovalCardProps) {
+export function ApprovalCard({ draft, onResolved, onApplyGradeCorrections, onCorrections }: ApprovalCardProps) {
     const { session, product, messages, locale } = useApp();
     const [busy, setBusy] = useState<"approve" | "reject" | null>(null);
     const [stamped, setStamped] = useState(false);
@@ -271,6 +273,7 @@ export function ApprovalCard({ draft, onResolved, onCorrections }: ApprovalCardP
                 bodyUnavailable={draft.body_unavailable}
                 meta={draft.meta}
                 locale={locale}
+                onApplyGradeCorrections={onApplyGradeCorrections}
                 onCorrections={onCorrections}
             />
             {error && (

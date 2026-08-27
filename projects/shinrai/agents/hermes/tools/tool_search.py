@@ -155,7 +155,7 @@ def _core_tool_names() -> frozenset[str]:
 
     SHINRAI (VENDORED ADDITION — see VENDOR.md #13, E2.3): the SHINRAI overlay
     tools are pinned alongside hermes's own core tools. Rationale lives in
-    ``shinrai/toolsets.py::SHINRAI_NEVER_DEFER``; the short version is that
+    ``shinrai/mint_toolsets.py::SHINRAI_NEVER_DEFER``; the short version is that
     every generic platform tool a SHINRAI home enables is ALREADY core, so the
     deferrable set here is exactly the moat's mint tools and the agent's read
     tools — the two things that must never become a three-hop bridge dance on a
@@ -174,7 +174,7 @@ def _core_tool_names() -> frozenset[str]:
     except Exception:
         pass
     try:
-        from shinrai.toolsets import SHINRAI_NEVER_DEFER
+        from shinrai.mint_toolsets import SHINRAI_NEVER_DEFER
         names.update(SHINRAI_NEVER_DEFER)
     except Exception:
         pass

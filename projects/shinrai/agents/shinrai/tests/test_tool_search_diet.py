@@ -37,7 +37,7 @@ for _p in (str(_AGENTS / "hermes"), str(_AGENTS)):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
-from shinrai.toolsets import SHINRAI_NEVER_DEFER, SHINRAI_TOOLSETS  # noqa: E402
+from shinrai.mint_toolsets import SHINRAI_NEVER_DEFER, SHINRAI_TOOLSETS  # noqa: E402
 from shinrai_read.toolsets import (  # noqa: E402
     SHINRAI_READ_NEVER_DEFER,
     SHINRAI_READ_TOOLSETS,
@@ -100,24 +100,34 @@ def _hermes_toolsets():
 def toolsets_resolves_like_production(monkeypatch: pytest.MonkeyPatch):
     """Make a bare `import toolsets` mean HERMES's module, as it does live.
 
-    Two modules share the name `toolsets`: `hermes/toolsets.py` and the SHINRAI
-    overlay `shinrai/toolsets.py`. Which one a bare import finds depends on
-    sys.path order, and pytest puts the test file's package directory on the
-    path — so running this file alone resolved hermes's, while running
-    `pytest tests/` resolved the overlay's. `_core_tool_names()` swallows that
-    ImportError by design (absent overlay → vanilla hermes), so under the second
-    ordering it silently returned SHINRAI's 20 names and none of hermes's 48,
-    and the union assertion failed for a reason that does not exist in
-    production.
-
-    It does not exist in production because run-api-server.sh puts `agents/` and
-    `agents/hermes/` on PYTHONPATH and never `agents/shinrai/`, so the overlay is
-    only ever reachable as the qualified `shinrai.toolsets`.
-
-    Pinning sys.modules reproduces that resolution exactly, for every test here,
-    so the suite measures the pin rather than the invocation.
+    Production PYTHONPATH is `agents/` + `agents/hermes/` (never `agents/shinrai/`).
+    Pytest can put the overlay package directory on the path; pin sys.modules so
+    the diet tests measure the pin rather than the invocation. E-016 is the
+    stronger gate: the overlay must not occupy the filename `toolsets.py` at all.
     """
     monkeypatch.setitem(sys.modules, "toolsets", _hermes_toolsets())
+
+
+def test_overlay_cannot_shadow_hermes_toolsets(monkeypatch: pytest.MonkeyPatch) -> None:
+    """E-016: shinrai/toolsets.py made `import toolsets` path-order-dependent.
+
+    pytest tests/ from the overlay package put that directory first, so the
+    overlay won; `_core_tool_names()` swallowed the missing `_HERMES_CORE_TOOLS`
+    and the pin looked broken. The overlay must not occupy that top-level name,
+    even when its directory is prepended.
+    """
+    assert not (_AGENTS / "shinrai" / "toolsets.py").exists(), (
+        "agents/shinrai/toolsets.py shadows hermes on a bare `import toolsets`"
+    )
+    monkeypatch.syspath_prepend(str(_AGENTS / "hermes"))
+    monkeypatch.syspath_prepend(str(_AGENTS / "shinrai"))
+    monkeypatch.delitem(sys.modules, "toolsets", raising=False)
+    import importlib
+
+    mod = importlib.import_module("toolsets")
+    assert hasattr(mod, "_HERMES_CORE_TOOLS"), (
+        f"bare import toolsets resolved {getattr(mod, '__file__', '?')}, not hermes"
+    )
 
 
 def test_pin_still_unions_hermes_own_core_set() -> None:

@@ -795,6 +795,26 @@ export function proposeStudentsForName(h: EduNs, nameHint: string, limit = 5): E
     return [...exact, ...prefix].slice(0, Math.max(1, limit));
 }
 
+/**
+ * First claim of `(route, delivery)` in this ns wins. `INSERT OR IGNORE` is
+ * atomic, so a replay after restart still loses, and a concurrent twin in
+ * the same process cannot both insert. Empty ids are not a claim — the
+ * ingress already skips those.
+ */
+export function claimWebhookDelivery(h: EduNs, routeId: string, deliveryId: string): boolean {
+    const route = txt(routeId).trim();
+    const id = txt(deliveryId).trim();
+    if (!route || !id) return false;
+    const result = h.db
+        .prepare(
+            `INSERT OR IGNORE INTO edu_webhook_deliveries
+             (tenant_id, product, route_id, delivery_id, claimed_at)
+             VALUES (?, ?, ?, ?, ?)`,
+        )
+        .run(h.tenantId, h.product, route, id, new Date().toISOString());
+    return result.changes === 1;
+}
+
 /** Duck-type: Core handle and local-first catalog both grow these methods. */
 export function hasEducationStore(h: object): h is {
     insertGrade: (input: EduGradeInsert) => EduGradeRow;

@@ -22,7 +22,7 @@ Typed JMMLU/JGLUE sheets are generated locally (`evaluation/datasets/education/`
 | Batch `delegate_task` 4-wide | E-007 / E-R18 | **PASS** | 4 children overlapping (37â€“54s), 4 independent drafts, wall **149s** vs ~360s serial |
 | Exam `key_disputed` FAR | E-015 / E-R19 | **PASS** | Gold-correct 7-item paper, 3/3 passes, **FAR 0.0 (0/7)**, unstable **0**, draft rejected |
 
-Remaining live measurement: none on the Education eval register. Next open: **E-001 / E-012** (local-first `openNs`).
+Remaining live measurement: none on the Education eval register. **Education known-issues register is clear** as of 2026-08-27 (E-017 accepted; E-019/E-011 closed).
 
 ## Typed cohort (E4.2 / E-003)
 
@@ -110,11 +110,12 @@ Register: E-R19. This does not measure true-positive detection of a wrong key â€
 
 ## What is still open (Education)
 
-| ID | Sev | Why it is still open |
-|----|-----|----------------------|
-| E-001 / E-012 | S2 | Local-first `openNs` on shared ingest/meetings spines |
-| E-005 | S3 | Teacher corrections still round-trip through the model |
-| E-006 | S3 | Exam answerability from source is unchecked |
-| E-017 | S3 | Per-persona toolsets need a vendored gateway change |
+None on the Education known-issues register as of 2026-08-27.
+
+E-017 accepted (not built): per-persona toolsets need a vendored `POST /v1/runs` toolset parameter; VENDOR doctrine forbids that as a passing slice. Product-scoped homes remain the gate.
+E-019 closed: read-only LMS delivery inbox on grading; dock still excludes `hook:` chats.
+E-011 closed: Education-area ROADMAP-P9 checklist audited.
+E-016 closed 2026-08-27: overlay renamed `shinrai.mint_toolsets`; bare `import toolsets` cannot shadow hermes (`test_tool_search_diet.py` 29/29).
+E-020 closed 2026-08-27: `edu_webhook_deliveries` ledger; replay after `_resetHookState` still duplicate (`hooks.smoke`).
 
 Moat held on every live run: Core never auto-sealed a grade.

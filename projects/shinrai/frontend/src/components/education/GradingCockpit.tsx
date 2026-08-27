@@ -6,7 +6,6 @@
  * Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
  */
 import { ApprovalCard } from "@/components/approvals/ApprovalCard";
-import { dockAsk } from "@/components/dock/AssistantDock";
 import { partitionBatch, scoreFromDraftBody } from "@/lib/approvalAttention";
 import { displayName } from "@/components/files/FileViewer";
 import { Markdown } from "@/components/trace/Markdown";
@@ -19,6 +18,7 @@ import {
     approveDraft,
     bindGradeStudent,
     bindGradeRubric,
+    correctGradingDraft,
     ingestFile,
     listApprovals,
     listDomainGrades,
@@ -28,11 +28,13 @@ import {
     type ApprovalRow,
     type DomainGrade,
     type FileRow,
+    type GradeCorrectionItem,
     type RosterStudent,
     type RubricRecord,
 } from "@/lib/coreClient";
 import { RosterPanel } from "@/components/education/RosterPanel";
 import { RubricPanel } from "@/components/education/RubricPanel";
+import { WebhookInbox } from "@/components/education/WebhookInbox";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 type SubmissionStatus = "ungraded" | "pending" | "graded";
@@ -515,6 +517,12 @@ export function GradingCockpit({ selected }: { selected: FileRow | null }) {
         }
     }, [session?.token, product]); // eslint-disable-line react-hooks/exhaustive-deps -- primitive deps: stable refresh identity
 
+    const applyCorrections = (draftId: string) => async (items: GradeCorrectionItem[]) => {
+        if (!session) return;
+        await correctGradingDraft({ token: session.token, product }, draftId, items);
+        await refresh();
+    };
+
     useEffect(() => {
         void refresh();
         const t = setInterval(() => void refresh(), 8000);
@@ -564,6 +572,7 @@ export function GradingCockpit({ selected }: { selected: FileRow | null }) {
         <div className="grading-cockpit space-y-8">
             <RosterPanel />
             <RubricPanel />
+            <WebhookInbox />
             <section id="grading-pending-approvals" className="grading-cockpit-section">
                 <h2 className="grading-section-title font-display">{t("awaitingSeal", locale)}</h2>
                 <p className="grading-section-subline">{messages.pendingGrades}</p>
@@ -616,7 +625,7 @@ export function GradingCockpit({ selected }: { selected: FileRow | null }) {
                                 <ApprovalCard
                                     draft={toDraftView(d)}
                                     onResolved={() => void refresh()}
-                                    onCorrections={(prompt) => dockAsk("grading", prompt)}
+                                    onApplyGradeCorrections={applyCorrections(d.draft_id)}
                                 />
                             </div>
                         ))}
@@ -625,7 +634,7 @@ export function GradingCockpit({ selected }: { selected: FileRow | null }) {
                                 <ApprovalCard
                                     draft={toDraftView(cleanRows[0])}
                                     onResolved={() => void refresh()}
-                                    onCorrections={(prompt) => dockAsk("grading", prompt)}
+                                    onApplyGradeCorrections={applyCorrections(cleanRows[0].draft_id)}
                                 />
                             </div>
                         ) : (
@@ -667,9 +676,9 @@ export function GradingCockpit({ selected }: { selected: FileRow | null }) {
                                                         <ApprovalCard
                                                             draft={toDraftView(d)}
                                                             onResolved={() => void refresh()}
-                                                            onCorrections={(prompt) =>
-                                                                dockAsk("grading", prompt)
-                                                            }
+                                                            onApplyGradeCorrections={applyCorrections(
+                                                                d.draft_id,
+                                                            )}
                                                         />
                                                     </div>
                                                 )}

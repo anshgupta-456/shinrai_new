@@ -1649,6 +1649,31 @@ export async function rejectDraft(opts: ApiOptions, draftId: string): Promise<vo
     if (!res.ok) throw new Error(`reject ${res.status}`);
 }
 
+export type GradeCorrectionItem = {
+    question_id: string;
+    awarded: number;
+    note?: string;
+};
+
+/** Teacher-edited awards → Core mints a NEW pending grading_commit (E-005).
+ *  Does not land a grade; the teacher still seals. */
+export async function correctGradingDraft(
+    opts: ApiOptions,
+    draftId: string,
+    items: GradeCorrectionItem[],
+): Promise<{ draft_id: string; superseded: string }> {
+    const res = await apiFetch(`/agent/approvals/${encodeURIComponent(draftId)}/correct`, {
+        method: "POST",
+        headers: headers(opts),
+        body: JSON.stringify({ items }),
+    });
+    if (!res.ok) {
+        const body = await res.text();
+        throw new Error(`correct ${res.status}: ${body}`);
+    }
+    return (await res.json()) as { draft_id: string; superseded: string };
+}
+
 export interface GoogleStatus {
     connected: boolean;
     email?: string;

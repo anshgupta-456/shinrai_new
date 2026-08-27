@@ -22,6 +22,7 @@ import {
     seamComplete,
     seamEnabled,
     seamModel,
+    seamWorkloadClass,
     templateFor,
     type InferenceSurface,
 } from "../../src/lib/inferenceSeam.ts";
@@ -32,7 +33,15 @@ const SURFACES: InferenceSurface[] = [
     "email.overview",
     "meeting.minutes",
     "meeting.notes",
+    "exam.consistency",
+    "grading.consistency",
 ];
+
+const FAMILY_OFF = {
+    SHINRAI_INFERENCE_SEAM_EMAIL: undefined,
+    SHINRAI_INFERENCE_SEAM_MEETINGS: undefined,
+    SHINRAI_INFERENCE_SEAM_EDUCATION: undefined,
+} as const;
 
 function withEnv<T>(vars: Record<string, string | undefined>, fn: () => T): T {
     const saved = new Map<string, string | undefined>();
@@ -60,8 +69,7 @@ test("seamEnabled is fail-closed: global flag, surface flag AND a gateway, all t
         withEnv(
             {
                 SHINRAI_INFERENCE_SEAM: undefined,
-                SHINRAI_INFERENCE_SEAM_EMAIL: undefined,
-                SHINRAI_INFERENCE_SEAM_MEETINGS: undefined,
+                ...FAMILY_OFF,
                 SHINRAI_SPARK_URL: spark,
             },
             () => assert.equal(seamEnabled(surface), false, `${surface}: no flags`),
@@ -70,8 +78,7 @@ test("seamEnabled is fail-closed: global flag, surface flag AND a gateway, all t
         withEnv(
             {
                 SHINRAI_INFERENCE_SEAM: "1",
-                SHINRAI_INFERENCE_SEAM_EMAIL: undefined,
-                SHINRAI_INFERENCE_SEAM_MEETINGS: undefined,
+                ...FAMILY_OFF,
                 SHINRAI_SPARK_URL: spark,
             },
             () => assert.equal(seamEnabled(surface), false, `${surface}: global only`),
@@ -85,6 +92,7 @@ test("a surface flag does not open the OTHER family's surfaces", () => {
             SHINRAI_INFERENCE_SEAM: "1",
             SHINRAI_INFERENCE_SEAM_EMAIL: "1",
             SHINRAI_INFERENCE_SEAM_MEETINGS: undefined,
+            SHINRAI_INFERENCE_SEAM_EDUCATION: undefined,
             SHINRAI_SPARK_URL: "http://127.0.0.1:8900",
         },
         () => {
@@ -93,6 +101,25 @@ test("a surface flag does not open the OTHER family's surfaces", () => {
             // Minutes are correctness-critical JA — they need their own opt-in.
             assert.equal(seamEnabled("meeting.minutes"), false);
             assert.equal(seamEnabled("meeting.notes"), false);
+            // Education advisory checks are fire-and-forget; they must not
+            // ride the email flag onto the plane.
+            assert.equal(seamEnabled("exam.consistency"), false);
+            assert.equal(seamEnabled("grading.consistency"), false);
+        },
+    );
+    withEnv(
+        {
+            SHINRAI_INFERENCE_SEAM: "1",
+            SHINRAI_INFERENCE_SEAM_EMAIL: undefined,
+            SHINRAI_INFERENCE_SEAM_MEETINGS: undefined,
+            SHINRAI_INFERENCE_SEAM_EDUCATION: "1",
+            SHINRAI_SPARK_URL: "http://127.0.0.1:8900",
+        },
+        () => {
+            assert.equal(seamEnabled("exam.consistency"), true);
+            assert.equal(seamEnabled("grading.consistency"), true);
+            assert.equal(seamEnabled("email.triage"), false);
+            assert.equal(seamEnabled("meeting.minutes"), false);
         },
     );
 });
@@ -103,6 +130,7 @@ test("both flags set but NO gateway → still closed", () => {
             SHINRAI_INFERENCE_SEAM: "1",
             SHINRAI_INFERENCE_SEAM_EMAIL: "1",
             SHINRAI_INFERENCE_SEAM_MEETINGS: "1",
+            SHINRAI_INFERENCE_SEAM_EDUCATION: "1",
             SHINRAI_SPARK_URL: undefined,
         },
         () => {
@@ -229,13 +257,27 @@ test("extractJson rejects non-object JSON (a bare scalar is not a verdict)", () 
 
 // ── the fail-soft contract ───────────────────────────────────────────────────
 
+test("advisory education checks are bulk; user-waiting surfaces stay interactive", () => {
+    // Spark's classes are interactive / bulk / maintenance — there is no
+    // "batch". Fire-and-forget exam/grading passes must not share the
+    // interactive queue with triage and minutes (D-010).
+    assert.equal(seamWorkloadClass("exam.consistency"), "bulk");
+    assert.equal(seamWorkloadClass("grading.consistency"), "bulk");
+    assert.equal(seamWorkloadClass("email.triage"), "interactive");
+    assert.equal(seamWorkloadClass("email.overview"), "interactive");
+    assert.equal(seamWorkloadClass("meeting.minutes"), "interactive");
+    assert.equal(seamWorkloadClass("meeting.notes"), "interactive");
+});
+
 test("seamComplete resolves (never throws) when the plane is unconfigured", async () => {
-    const res = await withEnv(
-        { SHINRAI_INFERENCE_SEAM: undefined, SHINRAI_SPARK_URL: undefined },
-        () => seamComplete({ surface: "email.triage", messages: [{ role: "user", content: "x" }] }),
-    );
-    assert.equal(res.ok, false);
-    assert.equal(res.ok === false && res.reason, "unconfigured");
+    for (const surface of SURFACES) {
+        const res = await withEnv(
+            { SHINRAI_INFERENCE_SEAM: undefined, SHINRAI_SPARK_URL: undefined },
+            () => seamComplete({ surface, messages: [{ role: "user", content: "x" }] }),
+        );
+        assert.equal(res.ok, false, surface);
+        assert.equal(res.ok === false && res.reason, "unconfigured", surface);
+    }
 });
 
 test("seamComplete declines without a tenant rather than borrowing an identity", async () => {

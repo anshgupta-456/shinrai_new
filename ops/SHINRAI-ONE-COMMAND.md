@@ -21,6 +21,8 @@ bash ops/shinrai-h200-up.sh
 bash ops/shinrai-h200-up.sh --status
 ```
 
+Home copies of these scripts are **wrappers** (`bash ~/shinrai-h200-up.sh` execs the checkout). Do not keep a second implementation in `$HOME` — `ops/h200-install-home-wrappers.sh` is the installer. A stale `$HOME` copy computes `ROOT` as `/home` and does nothing useful.
+
 Optional:
 
 ```bash

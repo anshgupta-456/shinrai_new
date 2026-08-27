@@ -9,12 +9,13 @@
  *
  * WHAT THIS IS FOR
  * ----------------
- * Email triage/overview and meeting minutes/notes have always bottomed out in
- * `llmComplete()`, which posts to a llama-server `/chat/completions` directly. That
- * works, but it bypasses everything the Spark plane exists to provide: admission
- * control, the KV budget, per-tenant identity, and request accounting. This routes
- * those same calls through the gateway instead — and falls back to the legacy lane
- * whenever the plane is absent, declines the work, or answers unusably.
+ * Email triage/overview, meeting minutes/notes, and Education's advisory
+ * exam/grading consistency checks have always bottomed out in `llmComplete()`,
+ * which posts to a llama-server `/chat/completions` directly. That works, but it
+ * bypasses everything the Spark plane exists to provide: admission control, the
+ * KV budget, per-tenant identity, and request accounting. This routes those same
+ * calls through the gateway instead — and falls back to the legacy lane whenever
+ * the plane is absent, declines the work, or answers unusably.
  *
  * TWO GAPS IN THE GATEWAY, HANDLED HERE RATHER THAN PAPERED OVER
  * -------------------------------------------------------------
@@ -53,7 +54,12 @@ export type InferenceSurface =
     | "email.triage"
     | "email.overview"
     | "meeting.minutes"
-    | "meeting.notes";
+    | "meeting.notes"
+    | "exam.consistency"
+    | "grading.consistency";
+
+/** Spark WorkloadClass values the seam is allowed to send. */
+export type SeamWorkloadClass = "interactive" | "bulk";
 
 /**
  * The namespace a completion belongs to, threaded from the route that already
@@ -98,16 +104,37 @@ const ENABLE_ENV = "SHINRAI_INFERENCE_SEAM";
 
 /**
  * Per-surface opt-in, on top of the global flag. Email triage is cheap and
- * high-volume; meeting minutes is correctness-critical JA keigo and deserves its
- * own switch, so a deployment can put the first on the plane and hold the second
- * back until an eval says the templated path matches the chat-completions path.
+ * high-volume; meeting minutes is correctness-critical JA keigo; Education
+ * consistency is fire-and-forget advisory work. Each family has its own
+ * switch so a deployment can put one on the plane and hold the others back.
  */
 const SURFACE_ENV: Record<InferenceSurface, string> = {
     "email.triage": "SHINRAI_INFERENCE_SEAM_EMAIL",
     "email.overview": "SHINRAI_INFERENCE_SEAM_EMAIL",
     "meeting.minutes": "SHINRAI_INFERENCE_SEAM_MEETINGS",
     "meeting.notes": "SHINRAI_INFERENCE_SEAM_MEETINGS",
+    "exam.consistency": "SHINRAI_INFERENCE_SEAM_EDUCATION",
+    "grading.consistency": "SHINRAI_INFERENCE_SEAM_EDUCATION",
 };
+
+/**
+ * Scheduling class for a surface. User-waiting work (triage, minutes) stays
+ * interactive so a stress run cannot starve an inbox render. Fire-and-forget
+ * Education checks are bulk: Spark has no "batch" class, and putting 3 exam
+ * passes on interactive would be D-010 unfixed.
+ */
+export function seamWorkloadClass(surface: InferenceSurface): SeamWorkloadClass {
+    switch (surface) {
+        case "exam.consistency":
+        case "grading.consistency":
+            return "bulk";
+        case "email.triage":
+        case "email.overview":
+        case "meeting.minutes":
+        case "meeting.notes":
+            return "interactive";
+    }
+}
 
 function flagOn(name: string, env: NodeJS.ProcessEnv): boolean {
     return (env[name] || "").trim() === "1";
@@ -287,19 +314,21 @@ export async function seamComplete(req: SeamRequest): Promise<SeamResult> {
 
     const prompt = renderPrompt(template, messages);
 
+    const timeoutMs = req.opts?.timeoutMs;
+    const signal =
+        req.signal ??
+        (typeof timeoutMs === "number" && timeoutMs > 0 ? AbortSignal.timeout(timeoutMs) : undefined);
+
     let result: Awaited<ReturnType<typeof sparkGenerate>>;
     try {
         result = await sparkGenerate({
             model,
             prompt,
             max_tokens: req.opts?.maxTokens ?? 1024,
-            // These surfaces are user-waiting: triage blocks an inbox render, minutes
-            // block a preview. Interactive is the correct class; batch would let a
-            // stress run starve them.
-            workload_class: "interactive",
+            workload_class: seamWorkloadClass(req.surface),
             identity,
             stop: STOP[template],
-            ...(req.signal ? { signal: req.signal } : {}),
+            ...(signal ? { signal } : {}),
         });
     } catch (err) {
         const detail =
