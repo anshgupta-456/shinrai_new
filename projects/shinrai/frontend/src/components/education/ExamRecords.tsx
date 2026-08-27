@@ -14,7 +14,6 @@ import { NavIconExams } from "@/components/ui/NavIcons";
 import { SkeletonExamSourceList } from "@/components/ui/Skeleton";
 import { useApp } from "@/lib/app-context";
 import {
-    approveKnowledge,
     ingestFile,
     listApprovals,
     listFiles,
@@ -25,8 +24,13 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import {
     answerOf,
     choicesOf,
+    examPaperMixLine,
     isCorrectOption,
     parseExamQuestions,
+    pointsOf,
+    questionTypeClass,
+    questionTypeLabel,
+    questionTypeOf,
     type ExamQuestion,
 } from "@/lib/examQuestions";
 
@@ -37,13 +41,12 @@ const COPY = {
     sources: { en: "Source materials", ja: "教材" },
     noSources: { en: "No sources yet", ja: "教材がありません" },
     noSourcesHint: {
-        en: "Upload course materials, then draft questions with the assistant.",
-        ja: "教材をアップロードし、アシスタントで設問を作成してください。",
+        en: "Upload a chapter. A draft appears in Awaiting your seal for you to approve.",
+        ja: "教材をアップロードすると、承認待ちに試験ドラフトが現れます。",
     },
     statusIndexed: { en: "Indexed", ja: "索引済み" },
     statusUploaded: { en: "Uploaded", ja: "アップロード済み" },
-    statusPending: { en: "Needs approval", ja: "承認が必要" },
-    approveKnowledge: { en: "Allow in Brain", ja: "Brainに入れる" },
+    statusDrafting: { en: "Drafting", ja: "作成中" },
     loadError: { en: "Could not load sources", ja: "教材を読み込めませんでした" },
     loadErrorHint: { en: "Retry, or check that you are signed in.", ja: "再試行するか、ログインを確認してください。" },
     retry: { en: "Retry", ja: "再試行" },
@@ -73,9 +76,9 @@ export function questionsOf(row: FileRow): ExamQuestion[] {
     return parseExamQuestions(m.questions_json ?? m.questions);
 }
 
-function sourceStatus(row: FileRow): "pending" | "indexed" | "uploaded" {
+function sourceStatus(row: FileRow): "indexed" | "uploaded" | "drafting" {
     const m = metaOf(row);
-    if (m.knowledge_status === "pending") return "pending";
+    if (m.auto_exam === "queued" || m.auto_exam === "running") return "drafting";
     const chunks =
         typeof m.chunks_indexed === "number"
             ? m.chunks_indexed
@@ -102,6 +105,7 @@ function PublishedExamCard({
 }) {
     const qs = questionsOf(row);
     const loc = locale === "ja" ? "ja-JP" : "en-US";
+    const mixLine = examPaperMixLine(qs, locale);
     const countLabel = `${qs.length} ${messages.questionsCount}`;
 
     return (
@@ -111,6 +115,14 @@ function PublishedExamCard({
                     <h3 className="exams-record-title">{examTitle(row)}</h3>
                     <p className="exams-record-meta tabular">
                         {countLabel}
+                        {mixLine ? (
+                            <>
+                                <span className="exams-record-meta-sep" aria-hidden="true">
+                                    ·
+                                </span>
+                                {mixLine}
+                            </>
+                        ) : null}
                         <span className="exams-record-meta-sep" aria-hidden="true">
                             ·
                         </span>
@@ -132,6 +144,8 @@ function PublishedExamCard({
                     {qs.map((q, i) => {
                         const choices = choicesOf(q);
                         const stem = q.stem ?? q.question ?? "";
+                        const qType = questionTypeOf(q);
+                        const pts = pointsOf(q);
 
                         return (
                             <li key={i} className="exams-question-item">
@@ -179,11 +193,16 @@ function PublishedExamCard({
                                         {answerOf(q)}
                                     </p>
                                 )}
-                                {typeof q.points === "number" && (
-                                    <p className="exams-question-points tabular">
-                                        {q.points} {messages.points}
-                                    </p>
-                                )}
+                                <p className="exams-question-meta">
+                                    <span className={`exams-q-type exams-q-type--${questionTypeClass(qType)}`}>
+                                        {questionTypeLabel(qType, locale)}
+                                    </span>
+                                    {pts !== null && (
+                                        <span className="exams-question-points tabular">
+                                            {pts} {messages.points}
+                                        </span>
+                                    )}
+                                </p>
                             </li>
                         );
                     })}
@@ -205,7 +224,6 @@ export function ExamSourceList({
     const [loading, setLoading] = useState(true);
     const [loadError, setLoadError] = useState(false);
     const [uploading, setUploading] = useState<string | null>(null);
-    const [approvingId, setApprovingId] = useState<string | null>(null);
     const [dragOver, setDragOver] = useState(false);
     const fileInput = useRef<HTMLInputElement>(null);
     const listRef = useRef<HTMLUListElement>(null);
@@ -273,24 +291,11 @@ export function ExamSourceList({
         void refresh();
     };
 
-    const approve = async (fileId: string) => {
-        if (!session || approvingId) return;
-        setApprovingId(fileId);
-        try {
-            await approveKnowledge({ token: session.token, product }, fileId);
-            await refresh();
-        } catch {
-            /* keep pending; teacher can retry */
-        } finally {
-            setApprovingId(null);
-        }
-    };
-
-    const statusLabel = (status: "pending" | "indexed" | "uploaded") =>
-        status === "pending"
-            ? t("statusPending", locale)
-            : status === "indexed"
-              ? t("statusIndexed", locale)
+    const statusLabel = (status: "indexed" | "uploaded" | "drafting") =>
+        status === "indexed"
+            ? t("statusIndexed", locale)
+            : status === "drafting"
+              ? t("statusDrafting", locale)
               : t("statusUploaded", locale);
 
     return (
@@ -376,16 +381,6 @@ export function ExamSourceList({
                                         {statusLabel(status)}
                                     </span>
                                 </button>
-                                {status === "pending" && (
-                                    <button
-                                        type="button"
-                                        className="shinrai-btn exams-knowledge-approve"
-                                        disabled={approvingId === r.file_id}
-                                        onClick={() => void approve(r.file_id)}
-                                    >
-                                        {t("approveKnowledge", locale)}
-                                    </button>
-                                )}
                             </li>
                         );
                     })}

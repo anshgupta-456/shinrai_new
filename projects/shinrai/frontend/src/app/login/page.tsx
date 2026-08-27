@@ -7,6 +7,7 @@ import { FontSizeControl } from "@/components/shell/FontSizeControl";
 import { PageJapanBackdrop } from "@/components/shell/ShellPageBackdrop";
 import { languageName } from "@/lib/localeNames";
 import { productPath } from "@/lib/product-routes";
+import { loginProductsForPin } from "@/lib/productState";
 import { PRODUCT_LOGO, type Product } from "@/lib/i18n";
 
 /**
@@ -51,16 +52,18 @@ async function authErrorMessage(res: Response): Promise<string> {
 }
 
 export default function LoginPage() {
-    const { setSession, messages, locale, setLocale, product: preferredProduct } = useApp();
+    const { setSession, messages, locale, setLocale, product: preferredProduct, skuPin } = useApp();
     const router = useRouter();
+    const loginProducts = loginProductsForPin(skuPin, LOGIN_PRODUCTS);
 
     const [email, setEmail] = useState("");
     const [password, setPassword] = useState("");
     // Never seed the form with a product login refuses. A returning visitor whose stored
     // preference is `factory` would otherwise submit it — no pill looks selected, and the
     // request comes back `invalid_product` for a choice they did not knowingly make.
+    // A single-SKU pin hides the picker and always submits that product.
     const [product, setProduct] = useState<Product>(
-        LOGIN_PRODUCTS.includes(preferredProduct) ? preferredProduct : "corporate",
+        skuPin ?? (LOGIN_PRODUCTS.includes(preferredProduct) ? preferredProduct : "corporate"),
     );
     const [error, setError] = useState<string | null>(null);
     const [busy, setBusy] = useState(false);
@@ -86,7 +89,7 @@ export default function LoginPage() {
             const res = await fetch(`${authBase}/auth/login`, {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ email: email.trim(), password, product }),
+                body: JSON.stringify({ email: email.trim(), password, product: skuPin ?? product }),
             });
             if (!res.ok) {
                 // The BE answers failures as `{ error, message? }`. Rendering the raw body
@@ -202,15 +205,17 @@ export default function LoginPage() {
                         />
                     </label>
 
-                    {/* Product segmented (cockpit choice at login) */}
-                    <div>
-                        <div className="mb-1.5 text-sm font-medium text-[var(--fg)]">{messages.product}</div>
-                        <div className="flex gap-2">
-                            {LOGIN_PRODUCTS.map((p) => (
-                                <ProductPill key={p} p={p} label={messages[p]} />
-                            ))}
+                    {/* Product segmented — hidden when a single-SKU pin is baked into the FE. */}
+                    {skuPin === null && loginProducts.length > 1 ? (
+                        <div data-testid="login-product-picker">
+                            <div className="mb-1.5 text-sm font-medium text-[var(--fg)]">{messages.product}</div>
+                            <div className="flex gap-2">
+                                {loginProducts.map((p) => (
+                                    <ProductPill key={p} p={p} label={messages[p]} />
+                                ))}
+                            </div>
                         </div>
-                    </div>
+                    ) : null}
 
                     {error && (
                         <p className="rounded-lg border border-[color-mix(in_srgb,var(--color-danger)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-danger)_8%,transparent)] px-3 py-2 text-sm text-[var(--color-danger)]">

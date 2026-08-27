@@ -110,14 +110,39 @@ export function parseGradesheet(raw: unknown): GradeItem[] {
 
 // ── Exam paper ──────────────────────────────────────────────────────────────
 
+/** Display aliases only — papers may name any type; this is not an allow-list. */
+export const EXAM_QUESTION_TYPES = ["mcq", "short_answer", "true_false", "fill_blank"] as const;
+export type ExamQuestionType = (typeof EXAM_QUESTION_TYPES)[number];
+
+const EXAM_QUESTION_TYPE_SET = new Set<string>(EXAM_QUESTION_TYPES);
+
+const TRUE_FALSE_KEYS = new Set([
+    "true",
+    "false",
+    "t",
+    "f",
+    "yes",
+    "no",
+    "正しい",
+    "誤り",
+    "はい",
+    "いいえ",
+]);
+
 export interface ExamQuestion {
     stem?: string;
     question?: string;
+    /** Author-defined kind (`mcq`, `essay`, …). When absent, inferred from shape. */
+    type?: string;
     choices?: unknown;
     options?: unknown;
     answer?: string;
     correct?: string;
     points?: number | string;
+}
+
+export function isExamQuestionType(v: unknown): v is ExamQuestionType {
+    return typeof v === "string" && EXAM_QUESTION_TYPE_SET.has(v);
 }
 
 /** Parse a `questions_json` payload (string or already-parsed) into questions. */
@@ -149,6 +174,42 @@ export function answerOf(q: ExamQuestion): string | undefined {
 
 export function stemOf(q: ExamQuestion): string {
     return firstStr(q.stem, q.question) ?? "";
+}
+
+/** Usable numeric weightage, including the string `"4"` the model often emits. */
+export function pointsOf(q: ExamQuestion): number | null {
+    if (q.points === undefined || q.points === null || q.points === "") return null;
+    return num(q.points);
+}
+
+/**
+ * Declared type if the paper named one; otherwise inferred from shape so older
+ * papers without a type field still label. Inference is display-only — it is
+ * not an allow-list of kinds the author may use.
+ */
+export function questionTypeOf(q: ExamQuestion): string {
+    const declared = str(q.type);
+    if (declared) return declared;
+    const choices = choicesOf(q).filter((c) => c !== "");
+    const stem = stemOf(q);
+    if (choices.length === 2) {
+        const keys = choices.map(sameTextKey);
+        if (keys.every((k) => TRUE_FALSE_KEYS.has(k))) return "true_false";
+    }
+    if (choices.length >= 2) return "mcq";
+    if (/_{3,}|（\s*）|\(\s*\)|【\s*】/.test(stem) || /blank|空欄|fill.?in/i.test(stem)) {
+        return "fill_blank";
+    }
+    return "short_answer";
+}
+
+export function examTypeCounts(questions: ExamQuestion[]): Record<string, number> {
+    const counts: Record<string, number> = {};
+    for (const q of questions) {
+        const type = questionTypeOf(q);
+        counts[type] = (counts[type] ?? 0) + 1;
+    }
+    return counts;
 }
 
 /**

@@ -41,7 +41,18 @@ QWEN9B_DOC_MODEL = os.environ.get(
     "FACTORY_QWEN9B_DOC_MODEL", os.environ.get("SHINRAI_QWEN9B_DOC_MODEL", DEFAULT_MODEL)
 )
 MAX_TOKENS = int(os.environ.get("FACTORY_PIXELRAG_MAX_TOKENS", os.environ.get("SHINRAI_PIXELRAG_MAX_TOKENS", "8192")))
-PAGE_CONCURRENCY = max(1, int(os.environ.get("FACTORY_PIXELRAG_CONCURRENCY", "2")))
+
+
+def _page_concurrency() -> int:
+    raw = os.environ.get("FACTORY_PIXELRAG_CONCURRENCY") or os.environ.get("SHINRAI_AGENT_PARALLEL") or "8"
+    try:
+        n = int(raw)
+    except ValueError:
+        n = 8
+    return max(1, min(n, 16))
+
+
+PAGE_CONCURRENCY = _page_concurrency()
 FUSE_TIMEOUT = float(os.environ.get("FACTORY_PIXELRAG_TIMEOUT", str(TIMEOUT_S)))
 VISION_SCORE_MIN = float(os.environ.get("FACTORY_PIXELRAG_VISION_SCORE_MIN", "4"))
 VISION_TEXT_MIN_CHARS = max(0, int(os.environ.get("FACTORY_PIXELRAG_VISION_TEXT_MIN_CHARS", "80")))

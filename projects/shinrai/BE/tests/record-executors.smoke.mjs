@@ -58,6 +58,7 @@ check("grading_commit persists a grade record in the edu ns", () => {
     assert.equal(grades.length, 1);
     assert.equal(grades[0].submission_id, "sub-1");
     assert.equal(grades[0].student_id, "");
+    assert.equal(grades[0].file_record_id, rows[0].file_id);
     assert.equal(h.listGradeItems(grades[0].grade_id).length, 1);
     // separation: invisible from corporate
     const corp = getDb().open("tenant-rec", "corporate");
@@ -80,6 +81,7 @@ check("exam_publish persists an exam record", () => {
     const exams = h.listExams();
     assert.equal(exams.length, 1);
     assert.equal(exams[0].exam_id, "ex-1");
+    assert.equal(exams[0].file_record_id, rows[0].file_id);
     assert.ok(h.listExamQuestions("ex-1").length >= 1);
     assert.equal(getDb().open("tenant-rec", "corporate").listExams().length, 0);
 });

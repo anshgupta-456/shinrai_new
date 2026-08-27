@@ -721,3 +721,21 @@ test("file_id is unique across mixed-kind executor calls", () => {
     }
     assert.equal(ids.size, 30, "30 distinct file_ids across 3 kinds × 10");
 });
+
+test("executeGradingCommit lands a gradesheet with duplicate question_ids", () => {
+    const t = freshTenant();
+    const sheet = JSON.stringify([
+        { question_id: "q1", awarded: 1, max: 1, evidence_quote: "a" },
+        { question_id: "q1", awarded: 0, max: 1, evidence_quote: "b" },
+    ]);
+    executeGradingCommit(
+        payload("education", { submission_id: "sub-dup", per_question_json: sheet, score: "1/2" }, t),
+    );
+    assert.equal(records(t, "education", "grade").length, 1);
+    const items = getDb().open(t, "education").listGradeItems(
+        getDb().open(t, "education").listGrades()[0]!.grade_id,
+    );
+    assert.equal(items.length, 2);
+    assert.equal(items[0]?.question_id, "q1");
+    assert.equal(items[1]?.question_id, "q1#2");
+});

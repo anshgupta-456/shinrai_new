@@ -18,14 +18,16 @@
  *      surface means "safe to give to a class"; it has to be earned.
  *
  * The model call itself is not exercised here — `aggregate` is pure by design
- * precisely so the decision logic is testable without a genius (D-005 records
- * that no test drives a real end-to-end turn; that needs the WS).
+ * precisely so the decision logic is testable without a genius. The read → mint
+ * → evidence seam is `grading-turn.smoke.mjs` (D-005). A live genius turn still
+ * needs the WS (`ws-capability-verify`).
  */
 import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
     aggregate,
+    applyIndependentChecker,
     selectCheckable,
     type Checkable,
 } from "../../src/lib/examConsistency.ts";
@@ -177,4 +179,27 @@ test("skip counts survive into the verdict the teacher sees", () => {
     assert.equal(v.skipped_no_keyed_choice, 1);
     assert.equal(v.skipped_over_cap, 7);
     assert.equal(v.checked, 1);
+});
+
+test("an independent fast-lane vote against the key is flagged separately (D-009)", () => {
+    const base = aggregate(
+        [item(1, "B")],
+        [pass({ 1: "B" }), pass({ 1: "B" }), pass({ 1: "B" })],
+        NONE,
+    );
+    const v = applyIndependentChecker([item(1, "B")], base, pass({ 1: "A" }));
+    assert.deepEqual(v.disputed, [], "genius majority is unchanged");
+    assert.equal(v.independent_checked, 1);
+    assert.deepEqual(v.independent_disputed, [{ index: 1, keyed: "B", model: "A" }]);
+});
+
+test("independent checker agreement with the key adds no dispute (D-009)", () => {
+    const base = aggregate(
+        [item(1, "B")],
+        [pass({ 1: "B" }), pass({ 1: "B" }), pass({ 1: "B" })],
+        NONE,
+    );
+    const v = applyIndependentChecker([item(1, "B")], base, pass({ 1: "B" }));
+    assert.deepEqual(v.independent_disputed, []);
+    assert.equal(v.independent_checked, 1);
 });

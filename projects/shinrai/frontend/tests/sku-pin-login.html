@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>SHINRAI SKU pin — login picker contract</title>
+  <style>
+    body { font: 16px/1.4 system-ui, sans-serif; max-width: 40rem; margin: 2rem auto; padding: 0 1rem; }
+    h1 { font-size: 1.25rem; }
+    section { border: 1px solid #ccc; border-radius: 8px; padding: 1rem; margin: 1rem 0; }
+    .pills { display: flex; gap: 0.5rem; }
+    .pill { border: 1px solid #333; border-radius: 8px; padding: 0.4rem 0.8rem; }
+    .absent { color: #666; }
+  </style>
+</head>
+<body>
+  <h1>SKU pin login picker</h1>
+  <p>Mirrors <code>loginProductsForPin</code>: workstation shows three products; education pin hides the picker.</p>
+
+  <section data-testid="workstation-login">
+    <h2>Workstation (unset pin)</h2>
+    <div data-testid="login-product-picker" class="pills">
+      <span class="pill">Corporate</span>
+      <span class="pill">Education</span>
+      <span class="pill">Factory</span>
+    </div>
+  </section>
+
+  <section data-testid="education-pin-login">
+    <h2>Pinned <code>NEXT_PUBLIC_SHINRAI_PRODUCT=education</code></h2>
+    <p class="absent" data-testid="login-product-picker-absent">Product picker hidden — login always submits education.</p>
+  </section>
+</body>
+</html>

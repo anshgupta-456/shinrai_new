@@ -29,6 +29,11 @@ set -a
 source "$ENV_FILE"
 set +a
 
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=lib/ws-product-env.sh
+source "$SCRIPT_DIR/lib/ws-product-env.sh"
+shinrai_runtime_resync_products || { echo "hermes product list rejected" >&2; exit 1; }
+
 AI_GATEWAY_URL="${SHINRAI_AI_BASE_URL:-}"
 # Spark/H200 cutover: prefer SHINRAI_GENIUS_URL (:8910 proxy). Legacy WS default :8003.
 if [[ -z "${SHINRAI_GENIUS_URL:-}" && -n "${SHINRAI_SPARK_URL:-}" ]]; then
@@ -47,7 +52,13 @@ if [[ -n "${SHINRAI_SPARK_TOKEN:-}" ]]; then
   export OPENAI_API_KEY="${OPENAI_API_KEY:-$SHINRAI_SPARK_TOKEN}"
   export SHINRAI_GENIUS_API_KEY="${SHINRAI_GENIUS_API_KEY:-$SHINRAI_SPARK_TOKEN}"
 fi
-mkdir -p "$RUNTIME_ROOT"/{corporate,education,corporate-fast,education-fast,factory} "$RUNTIME_ROOT/logs"
+mkdir -p "$RUNTIME_ROOT/logs"
+for _product in "${SHINRAI_RUNTIME_PRODUCTS[@]}"; do
+  mkdir -p "$RUNTIME_ROOT/$_product"
+  if [[ "$_product" != "factory" ]]; then
+    mkdir -p "$RUNTIME_ROOT/${_product}-fast"
+  fi
+done
 
 sync_runtime() {
   local label="$1"
@@ -75,21 +86,25 @@ sync_runtime() {
   rm -f "$home/gateway.pid" "$home/gateway.lock"
 }
 
-sync_runtime corporate 8801 corporate "$GENIUS_URL" "$GENIUS_MODEL"
-sync_runtime education 8802 education "$GENIUS_URL" "$GENIUS_MODEL"
-sync_runtime factory 8805 factory "$GENIUS_URL" "$GENIUS_MODEL"
+for _product in "${SHINRAI_RUNTIME_PRODUCTS[@]}"; do
+  sync_runtime "$_product" "$(shinrai_runtime_port_for "$_product")" "$_product" "$GENIUS_URL" "$GENIUS_MODEL"
+done
 if [[ -n "$FASTLANE_URL" ]] && curl -fsS "${FASTLANE_URL%/}/models" >/dev/null 2>&1; then
-  sync_runtime corporate-fast 8803 corporate "$FASTLANE_URL" "$FASTLANE_MODEL"
-  sync_runtime education-fast 8804 education "$FASTLANE_URL" "$FASTLANE_MODEL"
+  for _product in "${SHINRAI_RUNTIME_PRODUCTS[@]}"; do
+    [[ "$_product" == "factory" ]] && continue
+    sync_runtime "${_product}-fast" "$(shinrai_runtime_port_for "${_product}-fast")" "$_product" "$FASTLANE_URL" "$FASTLANE_MODEL"
+  done
 else
   log "fast-lane skipped (unset or unreachable) — B1 collapse to genius @ ${GENIUS_URL}"
 fi
 
 log "starting gateways…"
-for label in corporate education factory corporate-fast education-fast; do
-  [[ -f "$RUNTIME_ROOT/$label/.env" ]] || continue
-  setsid nohup env SHINRAI_HERMES_VENV="$SHINRAI_HERMES_VENV" \
-    bash "$RUN_API" "$RUNTIME_ROOT/$label" >>"$RUNTIME_ROOT/logs/${label}.log" 2>&1 </dev/null &
+for _product in "${SHINRAI_RUNTIME_PRODUCTS[@]}"; do
+  for label in "$_product" "${_product}-fast"; do
+    [[ -f "$RUNTIME_ROOT/$label/.env" ]] || continue
+    setsid nohup env SHINRAI_HERMES_VENV="$SHINRAI_HERMES_VENV" \
+      bash "$RUN_API" "$RUNTIME_ROOT/$label" >>"$RUNTIME_ROOT/logs/${label}.log" 2>&1 </dev/null &
+  done
 done
 sleep 12
 
@@ -116,9 +131,11 @@ verify_auth() {
   fi
 }
 
-verify_auth corporate 8801 "$RUNTIME_KEY_CORPORATE"
-verify_auth education 8802 "$RUNTIME_KEY_EDUCATION"
-verify_auth factory 8805 "$RUNTIME_KEY_FACTORY"
+for _product in "${SHINRAI_RUNTIME_PRODUCTS[@]}"; do
+  _key_var="RUNTIME_KEY_$(printf '%s' "$_product" | tr '[:lower:]' '[:upper:]')"
+  eval "_key=\${${_key_var}:-}"
+  verify_auth "$_product" "$(shinrai_runtime_port_for "$_product")" "$_key"
+done
 
 HOST_GW="${SHINRAI_DOCKER_HOST_GATEWAY:-172.17.0.1}"
 if [[ "${SHINRAI_RUNTIME_BIND_HOST}" == "0.0.0.0" ]]; then
@@ -133,11 +150,12 @@ else
       log "bridged ${HOST_GW}:${port} → 127.0.0.1:${port}"
     fi
   }
-  ensure_bridge 8801
-  ensure_bridge 8802
-  ensure_bridge 8803
-  ensure_bridge 8804
-  ensure_bridge 8805
+  for _product in "${SHINRAI_RUNTIME_PRODUCTS[@]}"; do
+    ensure_bridge "$(shinrai_runtime_port_for "$_product")"
+    if [[ "$_product" != "factory" ]]; then
+      ensure_bridge "$(shinrai_runtime_port_for "${_product}-fast")"
+    fi
+  done
 fi
 
 log "restarting core-be to pick up runtime keys + OAuth env…"
@@ -152,4 +170,11 @@ else
   log "WARN: Google OAuth vars missing inside core-be — check $ENV_FILE and redeploy"
 fi
 
-log "done — corporate runtime key prefix: ${RUNTIME_KEY_CORPORATE:0:16}…"
+if (( ${#SHINRAI_RUNTIME_PRODUCTS[@]} > 0 )); then
+  _first="${SHINRAI_RUNTIME_PRODUCTS[0]}"
+  _key_var="RUNTIME_KEY_$(printf '%s' "$_first" | tr '[:lower:]' '[:upper:]')"
+  eval "_key=\${${_key_var}:-}"
+  log "done — ${_first} runtime key prefix: ${_key:0:16}…"
+else
+  log "done — no licensed hermes homes"
+fi

@@ -152,6 +152,12 @@ shinrai_validate_bootstrap_secret "$SHINRAI_OPERATOR_BOOTSTRAP_PASSWORD_FILE" \
 export SHINRAI_OPERATOR_BOOTSTRAP_EMAIL SHINRAI_OPERATOR_BOOTSTRAP_PASSWORD_FILE
 log "auth: operator bootstrap contract validated (secret not logged)"
 
+CLOUDFLARED_CONFIG_FILE="${CLOUDFLARED_CONFIG_FILE:-$(dirname "$ENV_FILE")/cloudflared-config.yml}"
+shinrai_render_cloudflared_config "$CLOUDFLARED_CONFIG_FILE" \
+  || die "cloudflared config render rejected"
+export CLOUDFLARED_CONFIG_FILE
+log "cloudflared config → $CLOUDFLARED_CONFIG_FILE"
+
 RUNTIME_PORT_CORPORATE="${RUNTIME_PORT_CORPORATE:-8801}"
 RUNTIME_PORT_EDUCATION="${RUNTIME_PORT_EDUCATION:-8802}"
 # Option B fast-lane runtimes (qwopus-orchestrated web-research turns).
@@ -242,7 +248,11 @@ if [[ "${SHINRAI_SKIP_QWOPUS:-}" != "1" ]]; then
 fi
 
 # ── hermes runtime homes + api_server processes ─────────────────────────────
-mkdir -p "$RUNTIME_ROOT"/{corporate,education} "$LOG_DIR"
+shinrai_hermes_deploy_products || die "hermes product list rejected"
+mkdir -p "$RUNTIME_ROOT" "$LOG_DIR"
+for _product in "${SHINRAI_HERMES_PRODUCTS[@]}"; do
+  mkdir -p "$RUNTIME_ROOT/$_product"
+done
 MK_HOME="$REPO/projects/shinrai/agents/runtime/mk-home.sh"
 RUN_API="$REPO/projects/shinrai/agents/runtime/run-api-server.sh"
 
@@ -319,11 +329,14 @@ else
   pkill -f "hermes_cli.main gateway" 2>/dev/null || true
 fi
 sleep 3
-rm -f "$RUNTIME_ROOT"/corporate/gateway.pid "$RUNTIME_ROOT"/corporate/gateway.lock \
-      "$RUNTIME_ROOT"/education/gateway.pid "$RUNTIME_ROOT"/education/gateway.lock 2>/dev/null || true
+for _product in "${SHINRAI_HERMES_PRODUCTS[@]}"; do
+  rm -f "$RUNTIME_ROOT/${_product}/gateway.pid" "$RUNTIME_ROOT/${_product}/gateway.lock" 2>/dev/null || true
+done
 
-start_runtime corporate "$RUNTIME_PORT_CORPORATE"
-start_runtime education "$RUNTIME_PORT_EDUCATION"
+for _product in "${SHINRAI_HERMES_PRODUCTS[@]}"; do
+  _port_var="RUNTIME_PORT_$(printf '%s' "$_product" | tr '[:lower:]' '[:upper:]')"
+  start_runtime "$_product" "${!_port_var}"
+done
 
 # Option B (founder 2026-06-15): fast-lane runtimes orchestrate web-research
 # turns (the BE routes web_enabled→fast; non-web stays on the genius). Same homes
@@ -331,8 +344,10 @@ start_runtime education "$RUNTIME_PORT_EDUCATION"
 # (the BE's runtimeFor falls back to the genius runtime → web turns still work).
 FASTLANE_CHAT_URL="${SHINRAI_FASTLANE_URL:-$AI_GATEWAY_URL}"
 if curl -fsS "${FASTLANE_CHAT_URL%/}/models" >/dev/null 2>&1; then
-  start_runtime corporate "$RUNTIME_PORT_CORPORATE_FAST" corporate-fast "$FASTLANE_CHAT_URL" "$FASTLANE_MODEL"
-  start_runtime education "$RUNTIME_PORT_EDUCATION_FAST" education-fast "$FASTLANE_CHAT_URL" "$FASTLANE_MODEL"
+  for _product in "${SHINRAI_HERMES_PRODUCTS[@]}"; do
+    _fast_var="RUNTIME_PORT_$(printf '%s' "$_product" | tr '[:lower:]' '[:upper:]')_FAST"
+    start_runtime "$_product" "${!_fast_var}" "${_product}-fast" "$FASTLANE_CHAT_URL" "$FASTLANE_MODEL"
+  done
 else
   log "fast lane ($FASTLANE_CHAT_URL) not reachable — skipping fast runtimes (web turns fall back to the genius)"
 fi
@@ -353,10 +368,12 @@ ensure_bridge() {
   setsid nohup socat "TCP-LISTEN:${port},bind=${HOST_GW},fork,reuseaddr" "TCP:127.0.0.1:${port}" >/dev/null 2>&1 < /dev/null &
   log "bridged ${HOST_GW}:${port} → 127.0.0.1:${port} (container reachability)"
 }
-ensure_bridge "$RUNTIME_PORT_CORPORATE"
-ensure_bridge "$RUNTIME_PORT_EDUCATION"
-ensure_bridge "$RUNTIME_PORT_CORPORATE_FAST"
-ensure_bridge "$RUNTIME_PORT_EDUCATION_FAST"
+for _product in "${SHINRAI_HERMES_PRODUCTS[@]}"; do
+  _port_var="RUNTIME_PORT_$(printf '%s' "$_product" | tr '[:lower:]' '[:upper:]')"
+  _fast_var="RUNTIME_PORT_$(printf '%s' "$_product" | tr '[:lower:]' '[:upper:]')_FAST"
+  ensure_bridge "${!_port_var}"
+  ensure_bridge "${!_fast_var}"
+done
 ensure_bridge "${SHINRAI_FASTLANE_PORT:-8004}"
 # Factory VLM eval lanes (127.0.0.1 bind) — factory container reaches via host.docker.internal.
 if [[ "${FACTORY_VISION_BACKEND:-gemma}" == "genie" ]]; then

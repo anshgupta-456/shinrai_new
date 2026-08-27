@@ -20,8 +20,13 @@ import { parseGradesheet, type GradeItem } from "@core-education";
 import {
     answerOf,
     choicesOf,
+    examPaperMixLine,
     isCorrectOption,
     parseExamQuestions,
+    pointsOf,
+    questionTypeClass,
+    questionTypeLabel,
+    questionTypeOf,
     type ExamQuestion,
 } from "@/lib/examQuestions";
 
@@ -88,6 +93,18 @@ const COPY = {
     sourceNotFoundItem: {
         en: "keyed answer not found in the source material",
         ja: "出題元の教材にこの解答が見当たりません",
+    },
+    stemNotInSourceItem: {
+        en: "this question does not appear to be about the source material",
+        ja: "この設問は出題元の教材と結びついていないようです",
+    },
+    independentDisputed: {
+        en: "A different on-prem model disagreed with the recorded key",
+        ja: "別モデルが出題の解答に同意しませんでした",
+    },
+    independentDisputedItem: {
+        en: "independent reading chose",
+        ja: "独立した確認では次を選択",
     },
     examTitle: { en: "Title", ja: "タイトル" },
     audience: { en: "Audience", ja: "対象" },
@@ -189,6 +206,8 @@ interface AdvisoryMeta {
         skipped_free_text?: number;
         skipped_over_cap?: number;
         skipped_no_keyed_choice?: number;
+        independent_checked?: number;
+        independent_disputed?: { index: number; keyed: string; model: string }[];
     };
     /**
      * E-006 source occurrence — keyed answer found in source_file_ids text.
@@ -420,7 +439,7 @@ function Gradesheet({
                                     )}
                                     {/* hitl-architecture §3: a clarify code is a WORK ITEM —
                                         a question with an input — never a silent zero. */}
-                                    {canEdit && (item.clarify_code || state) && (
+                                    {canEdit && item.clarify_code && (
                                         <label className="approval-gradesheet-note">
                                             <span className="approval-gradesheet-note-label">
                                                 {t("resolveClarify", locale)}
@@ -540,12 +559,16 @@ function ExamPaper({
     onCorrections?: (prompt: string) => void;
 }) {
     const questions = parseExamQuestions(body.questions_json);
+    const mixLine = examPaperMixLine(questions, locale);
     const issues = advisory.paper?.issues ?? [];
     // E2.3 second opinion. Rendered beside the deterministic issues because to a
     // teacher they are the same job — "what on this paper needs my eye" — even
     // though one is a proof and the other is a suggestion.
     const disputed = new Map(
         (advisory.paper_consistency?.disputed ?? []).map((d) => [d.index, d]),
+    );
+    const independentDisputed = new Map(
+        (advisory.paper_consistency?.independent_disputed ?? []).map((d) => [d.index, d]),
     );
     const unstable = new Set(advisory.paper_consistency?.unstable ?? []);
     const sourceFlags = new Map(
@@ -595,6 +618,11 @@ function ExamPaper({
                     ⚠ {t("keyDisputed", locale)} ({disputed.size})
                 </Banner>
             )}
+            {independentDisputed.size > 0 && (
+                <Banner tone="warn">
+                    ⚠ {t("independentDisputed", locale)} ({independentDisputed.size})
+                </Banner>
+            )}
             {advisory.source?.state === "unreadable" && (
                 <Banner tone="warn">⚠ {t("sourceUnreadable", locale)}</Banner>
             )}
@@ -613,9 +641,12 @@ function ExamPaper({
             <h4 className="approval-detail-heading">
                 {t("questions", locale)} ({questions.length})
             </h4>
+            {mixLine ? <p className="approval-exam-mix tabular">{mixLine}</p> : null}
             <ol className="approval-exam-list">
                 {questions.map((q, i) => {
                     const choices = choicesOf(q);
+                    const qType = questionTypeOf(q);
+                    const pts = pointsOf(q);
                     return (
                         <li key={i} className="approval-exam-item">
                             <p className="approval-exam-stem">{q.stem ?? q.question ?? ""}</p>
@@ -638,6 +669,19 @@ function ExamPaper({
                             {sourceFlags.get(i + 1) === "source_not_found" && (
                                 <p className="approval-exam-issue">
                                     ⚠ {t("sourceNotFoundItem", locale)}
+                                </p>
+                            )}
+                            {sourceFlags.get(i + 1) === "stem_not_in_source" && (
+                                <p className="approval-exam-issue">
+                                    ⚠ {t("stemNotInSourceItem", locale)}
+                                </p>
+                            )}
+                            {independentDisputed.has(i + 1) && (
+                                <p className="approval-exam-issue">
+                                    ⚠ {t("independentDisputedItem", locale)}{" "}
+                                    <strong>{independentDisputed.get(i + 1)?.model}</strong>{" "}
+                                    {t("keyDisputedInstead", locale)}{" "}
+                                    <strong>{independentDisputed.get(i + 1)?.keyed}</strong>
                                 </p>
                             )}
                             {choices.length > 0 && (
@@ -674,11 +718,16 @@ function ExamPaper({
                                     {t("correctAnswer", locale)}: {answerOf(q)}
                                 </p>
                             )}
-                            {typeof q.points === "number" && (
-                                <p className="approval-exam-points tabular">
-                                    {q.points} {t("points", locale)}
-                                </p>
-                            )}
+                            <p className="approval-exam-q-meta">
+                                <span className={`approval-exam-type approval-exam-type--${questionTypeClass(qType)}`}>
+                                    {questionTypeLabel(qType, locale)}
+                                </span>
+                                {pts !== null && (
+                                    <span className="approval-exam-points tabular">
+                                        {pts} {t("points", locale)}
+                                    </span>
+                                )}
+                            </p>
                             {onCorrections && (
                                 <label className="approval-exam-key">
                                     <span className="approval-exam-key-label">

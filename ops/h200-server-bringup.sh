@@ -6,9 +6,11 @@
 #   bash ops/h200-server-bringup.sh
 #
 # Starts (skip-if-healthy unless FORCE_RESTART=1):
-#   REQUIRED: Spark B1 :8900 (GPU1) · Unlimited-OCR :9010 (GPU2) · PaddleOCR :8829 (CPU)
-#   REQUIRED: genius OpenAI proxy :8910 (product-plane Bearer shim → loopback engine)
-#   WARM:     ingest :8209 (CPU) · ASR :8211 (CPU; fail-soft if models missing)
+#   REQUIRED: Spark :8900 + Unlimited-OCR :9010 on ONE gpurun (via shinrai-h200-up → h200-1gpu-plane)
+#             when this script is called directly, Spark B1 and OCR are each `gpurun -g 1`
+#             — prefer ops/shinrai-h200-up.sh so they share a card.
+#   REQUIRED: genius OpenAI proxy :8910 (product-plane Bearer shim)
+#   WARM:     ingest :8209 (CPU) · ASR :8211 (CPU; fail-soft if models missing) · Paddle :8829 (CPU)
 # Does NOT start laptop product plane (Core :3001, FE).
 # ALSO starts per-product Hermes runtimes (corporate :8801, education :8802,
 # factory :8805) + GBrain :8210 on H200 (compute plane; laptop tunnels only).
@@ -204,11 +206,19 @@ if [[ "$SKIP_HERMES_GBRAIN" != "1" ]]; then
   need "$OPS/h200-hermes-gbrain-bringup.sh"
   run_step "Hermes :8801 (corporate) + GBrain :8210 (H200-hosted)" \
     bash "$OPS/h200-hermes-gbrain-bringup.sh"
-  for _rt_product in education factory; do
-    run_step "Hermes $_rt_product runtime" \
-      env SHINRAI_RUNTIME_PRODUCT="$_rt_product" \
-      bash "$OPS/h200-hermes-gbrain-bringup.sh" --hermes-only
-  done
+  if [[ "${SHINRAI_HERMES_SKU_MUTEX:-1}" == "1" ]]; then
+    # One Hermes hot. Education/Factory stay cold until Core POSTs :8899/v1/runtime/warm.
+    need "$OPS/h200-hermes-sku-mutex.sh"
+    _mutex_sku="${SHINRAI_HERMES_SKU_DEFAULT:-corporate}"
+    run_step "Hermes SKU mutex (hot=${_mutex_sku}; siblings cold)" \
+      bash "$OPS/h200-hermes-sku-mutex.sh" warm "$_mutex_sku" --with-server
+  else
+    for _rt_product in education factory; do
+      run_step "Hermes $_rt_product runtime" \
+        env SHINRAI_RUNTIME_PRODUCT="$_rt_product" \
+        bash "$OPS/h200-hermes-gbrain-bringup.sh" --hermes-only
+    done
+  fi
 else
   echo "[skip] hermes/gbrain (SKIP_HERMES_GBRAIN=1)"
 fi

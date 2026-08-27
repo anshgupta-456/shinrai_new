@@ -10,7 +10,8 @@
 | `nginx/shinrai.conf` | TLS FE + API (SSE-safe) |
 | `caddy/Caddyfile` | Alternate RP |
 | `systemd/shinrai-h200-tunnel.service` | Tunnel unit |
-| `systemd/shinrai-hermes-corporate.service` | Hermes :8801 |
+| `systemd/shinrai-hermes-corporate.service` | Legacy Corporate :8801 example |
+| `ops/systemd/shinrai-hermes@.service` | Client-site per-SKU unit (`enable shinrai-hermes@education`) |
 
 ## Bring-up
 
@@ -26,7 +27,9 @@ docker compose -f deploy/product/docker-compose.yml \
   -f deploy/enterprise-pilot/docker-compose.era-b.yml \
   up -d
 
-# 4) Hermes (systemd or ops/ws-runtime-resync.sh)
+# 4) Hermes: bash ops/ws-runtime-resync.sh
+#    Client site long-running units: bash ops/ws-client-runtime-install.sh
+#    (education-only pin enables shinrai-hermes@education only)
 # 5) nginx/Caddy with TLS
 ```
 

@@ -1,8 +1,7 @@
 "use client";
 
 /**
- * GradingCockpit — submissions → AI grade draft (via the dock) → moat commit →
- * grade records (P8·7 slice 3).
+ * GradingCockpit — upload auto-drafts a grade → teacher seals → grade records.
  * Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
  */
 import { ApprovalCard } from "@/components/approvals/ApprovalCard";
@@ -19,25 +18,28 @@ import {
     bindGradeStudent,
     bindGradeRubric,
     correctGradingDraft,
+    autogradeSubmissions,
     ingestFile,
     listApprovals,
     listDomainGrades,
     listFiles,
     listRoster,
     listRubrics,
+    proposeRosterFromFile,
     type ApprovalRow,
     type DomainGrade,
     type FileRow,
     type GradeCorrectionItem,
     type RosterStudent,
     type RubricRecord,
+    type ApiOptions,
 } from "@/lib/coreClient";
+import { submissionStatus, type SubmissionStatus } from "@/lib/gradingStatus";
+import { rankRosterByHint } from "@/lib/rosterSuggest";
 import { RosterPanel } from "@/components/education/RosterPanel";
 import { RubricPanel } from "@/components/education/RubricPanel";
 import { WebhookInbox } from "@/components/education/WebhookInbox";
 import { useCallback, useEffect, useRef, useState } from "react";
-
-type SubmissionStatus = "ungraded" | "pending" | "graded";
 
 type GradeMeta = {
     submission_id?: string;
@@ -53,13 +55,18 @@ const COPY = {
     awaitingSeal: { en: "Awaiting your seal", ja: "印鑑をお待ちしています" },
     noSubmissions: { en: "No submissions yet", ja: "提出物はまだありません" },
     noSubmissionsHint: {
-        en: "Upload answer sheets, then grade with the assistant.",
-        ja: "答案をアップロードし、アシスタントで採点してください。",
+        en: "Drop answer sheets here. Grading starts automatically; you seal every grade.",
+        ja: "答案をドロップすると自動で採点します。成績の確定は印鑑です。",
+    },
+    uploadHint: {
+        en: "Drop answer sheets here — grading starts as soon as each file is in.",
+        ja: "答案をドロップすると、取り込み完了後に自動で採点ドラフトが始まります。",
     },
     loadError: { en: "Could not load submissions", ja: "提出物を読み込めませんでした" },
     loadErrorHint: { en: "Retry, or check that you are signed in.", ja: "再試行するか、ログインを確認してください。" },
     retry: { en: "Retry", ja: "再試行" },
     statusUngraded: { en: "Ungraded", ja: "未採点" },
+    statusGrading: { en: "Grading…", ja: "採点中" },
     statusPending: { en: "Pending approval", ja: "承認待ち" },
     statusGraded: { en: "Graded", ja: "採点済み" },
     feedback: { en: "Feedback", ja: "フィードバック" },
@@ -74,6 +81,7 @@ const COPY = {
     bindRubric: { en: "Bind rubric", ja: "ルーブリックを紐付け" },
     noRubric: { en: "No rubric bound", ja: "ルーブリック未紐付け" },
     chooseRubric: { en: "Choose a rubric…", ja: "ルーブリックを選ぶ…" },
+    fromNameBlock: { en: "From the name block", ja: "氏名欄から" },
 } as const;
 
 function t<K extends keyof typeof COPY>(key: K, locale: string): string {
@@ -87,27 +95,6 @@ function parseGradeMeta(row: FileRow): GradeMeta {
     } catch {
         return {};
     }
-}
-
-function submissionIdFromApproval(d: ApprovalRow): string | null {
-    try {
-        const m = JSON.parse(d.meta || "{}") as { submission_id?: string };
-        if (typeof m.submission_id === "string") return m.submission_id;
-    } catch {
-        /* display-only */
-    }
-    const match = /\bfor\s+(\S+)\s*$/i.exec(d.title);
-    return match?.[1] ?? null;
-}
-
-function submissionStatus(
-    fileId: string,
-    grades: FileRow[],
-    pending: ApprovalRow[],
-): SubmissionStatus {
-    if (grades.some((g) => parseGradeMeta(g).submission_id === fileId)) return "graded";
-    if (pending.some((p) => submissionIdFromApproval(p) === fileId)) return "pending";
-    return "ungraded";
 }
 
 function parseRubricCriteria(meta: GradeMeta): { criterion: string; points: string }[] {
@@ -150,6 +137,7 @@ function GradeRecordCard({
     domain,
     students,
     rubrics,
+    api,
     onBind,
     onBindRubric,
 }: {
@@ -159,13 +147,14 @@ function GradeRecordCard({
     domain: DomainGrade | null;
     students: RosterStudent[];
     rubrics: RubricRecord[];
+    api: ApiOptions | null;
     onBind: (gradeId: string, studentId: string) => void;
     onBindRubric: (gradeId: string, rubricId: string) => void;
 }) {
+    const loc = locale === "ja" ? "ja-JP" : "en-US";
     const meta = parseGradeMeta(row);
     const score = displayScore(meta);
     const rubric = parseRubricCriteria(meta);
-    const loc = locale === "ja" ? "ja-JP" : "en-US";
     const bound = domain?.student_id
         ? students.find((s) => s.student_id === domain.student_id)
         : undefined;
@@ -174,6 +163,34 @@ function GradeRecordCard({
         : undefined;
     const [pick, setPick] = useState(domain?.student_id || "");
     const [pickRubric, setPickRubric] = useState(domain?.rubric_id || "");
+    const [nameHint, setNameHint] = useState<string | null>(null);
+    const [suggestedIds, setSuggestedIds] = useState<string[]>([]);
+    const submissionId = domain?.submission_id || meta.submission_id || "";
+
+    useEffect(() => {
+        if (!api || !domain || domain.student_id || !submissionId) return;
+        let cancelled = false;
+        void proposeRosterFromFile(api, submissionId)
+            .then((out) => {
+                if (cancelled) return;
+                setNameHint(out.name_hint);
+                setSuggestedIds(out.students.map((s) => s.student_id));
+                if (!pick && out.students[0]?.student_id) {
+                    setPick(out.students[0].student_id);
+                }
+            })
+            .catch(() => {
+                if (cancelled) return;
+                setNameHint(null);
+                setSuggestedIds([]);
+            });
+        return () => {
+            cancelled = true;
+        };
+        // pick is intentionally omitted: a later teacher choice must not re-fetch and overwrite.
+    }, [api?.token, api?.product, domain?.grade_id, domain?.student_id, submissionId]); // eslint-disable-line react-hooks/exhaustive-deps
+
+    const ranked = rankRosterByHint(students, suggestedIds);
 
     return (
         <article className="grading-grade-record shinrai-card">
@@ -219,9 +236,12 @@ function GradeRecordCard({
                     {bound ? (
                         <p className="roster-bound-name">{bound.roster_name}</p>
                     ) : (
-                        <p className="roster-unbound">{t("unbound", locale)}</p>
+                        <p className="roster-unbound">
+                            {t("unbound", locale)}
+                            {nameHint ? ` · ${t("fromNameBlock", locale)}: ${nameHint}` : ""}
+                        </p>
                     )}
-                    {students.length > 0 && (
+                    {ranked.length > 0 && (
                         <div className="roster-bind-row">
                             <select
                                 className="roster-bind-select"
@@ -230,10 +250,13 @@ function GradeRecordCard({
                                 onChange={(e) => setPick(e.target.value)}
                             >
                                 <option value="">{t("chooseStudent", locale)}</option>
-                                {students.map((s) => (
+                                {ranked.map((s) => (
                                     <option key={s.student_id} value={s.student_id}>
                                         {s.roster_name}
                                         {s.class_name ? ` · ${s.class_name}` : ""}
+                                        {suggestedIds.includes(s.student_id)
+                                            ? ` · ${t("fromNameBlock", locale)}`
+                                            : ""}
                                     </option>
                                 ))}
                             </select>
@@ -312,7 +335,7 @@ export function SubmissionList({
     const refresh = useCallback(async () => {
         if (!session) return;
         const opts = { token: session.token, product };
-        // no setLoading(true) on (re)fetch — the 8s poll must refetch SILENTLY; useState(true)
+        // no setLoading(true) on (re)fetch — the poll must refetch SILENTLY; useState(true)
         // covers first paint. (re-showing the skeleton every poll cycle = flicker.)
         try {
             const [files, approvals] = await Promise.all([
@@ -326,6 +349,10 @@ export function SubmissionList({
             setGrades(gradeRows);
             setPending(pendingGrades);
             setLoadError(false);
+            if (selectedId) {
+                const fresh = submissions.find((s) => s.file_id === selectedId);
+                if (fresh) onSelect(fresh);
+            }
         } catch {
             setRows([]);
             setGrades([]);
@@ -334,13 +361,29 @@ export function SubmissionList({
         } finally {
             setLoading(false);
         }
-    }, [session?.token, product]); // eslint-disable-line react-hooks/exhaustive-deps -- primitive deps: stable refresh identity
+    }, [session?.token, product, selectedId, onSelect]); // eslint-disable-line react-hooks/exhaustive-deps -- primitive deps: stable refresh identity
 
     useEffect(() => {
         void refresh();
-        const t = setInterval(() => void refresh(), 8000);
+        const intervalMs = 2000;
+        const t = setInterval(() => void refresh(), intervalMs);
         return () => clearInterval(t);
     }, [refresh]);
+
+    useEffect(() => {
+        if (!session || product !== "education") return;
+        let cancelled = false;
+        void autogradeSubmissions({ token: session.token, product })
+            .then(() => {
+                if (!cancelled) void refresh();
+            })
+            .catch(() => {
+                /* ingest-hook still drafts; poll will surface them */
+            });
+        return () => {
+            cancelled = true;
+        };
+    }, [session?.token, product, refresh]); // eslint-disable-line react-hooks/exhaustive-deps
 
     useEffect(() => {
         const onKeyDown = (e: KeyboardEvent) => {
@@ -378,6 +421,7 @@ export function SubmissionList({
     const statusLabel = (status: SubmissionStatus) => {
         if (status === "graded") return t("statusGraded", locale);
         if (status === "pending") return t("statusPending", locale);
+        if (status === "grading") return t("statusGrading", locale);
         return t("statusUngraded", locale);
     };
 
@@ -403,7 +447,7 @@ export function SubmissionList({
                     void upload(e.dataTransfer.files);
                 }}
             >
-                {uploading ? `${messages.ingesting} ${uploading}…` : messages.dropFilesHint}
+                {uploading ? `${messages.ingesting} ${uploading}…` : t("uploadHint", locale)}
                 <input
                     ref={fileInput}
                     type="file"
@@ -437,7 +481,7 @@ export function SubmissionList({
             ) : (
                 <ul ref={listRef} className="grading-submission-list shinrai-card divide-y divide-[var(--line)]" role="list">
                     {rows.map((r) => {
-                        const status = submissionStatus(r.file_id, grades, pending);
+                        const status = submissionStatus(r, grades, pending);
                         const selected = selectedId === r.file_id;
                         return (
                             <li key={r.file_id} role="listitem">
@@ -525,7 +569,7 @@ export function GradingCockpit({ selected }: { selected: FileRow | null }) {
 
     useEffect(() => {
         void refresh();
-        const t = setInterval(() => void refresh(), 8000);
+        const t = setInterval(() => void refresh(), 2000);
         return () => clearInterval(t);
     }, [refresh]);
 
@@ -715,6 +759,7 @@ export function GradingCockpit({ selected }: { selected: FileRow | null }) {
                                     }
                                     students={students}
                                     rubrics={rubrics}
+                                    api={session ? { token: session.token, product } : null}
                                     onBind={(gradeId, studentId) => {
                                         if (!session) return;
                                         void bindGradeStudent(

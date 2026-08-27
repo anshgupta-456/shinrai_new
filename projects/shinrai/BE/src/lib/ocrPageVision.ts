@@ -299,7 +299,7 @@ async function renderPageFromBytes(
         if (buf.length > MAX_VISION_BYTES) {
             const shrunk = await shrinkVisionJpeg(buf);
             if (!shrunk) return null;
-            buf = shrunk;
+            buf = Buffer.from(shrunk);
             mime = "image/jpeg";
         }
         if (buf.length > MAX_VISION_BYTES) return null;

@@ -160,6 +160,18 @@ function txt(v: unknown): string {
     return v === undefined || v === null ? "" : String(v);
 }
 
+/** PK is (ns, grade_id, question_id). A model gradesheet often repeats "q1".
+ *  Landing must not UNIQUE-crash after the teacher already reviewed the card. */
+function uniquifyGradeItemIds(items: readonly EduGradeItemInput[]): EduGradeItemInput[] {
+    const seen = new Map<string, number>();
+    return items.map((item) => {
+        const base = txt(item.question_id).trim() || "q";
+        const n = (seen.get(base) ?? 0) + 1;
+        seen.set(base, n);
+        return n === 1 ? { ...item, question_id: base } : { ...item, question_id: `${base}#${n}` };
+    });
+}
+
 export function insertStudent(h: EduNs, input: EduStudentInsert): EduStudentRow {
     const name = input.roster_name.trim();
     if (!name) throw new Error("insertStudent requires roster_name");
@@ -208,7 +220,7 @@ export function listStudents(h: EduNs): EduStudentRow[] {
 }
 
 export function insertGrade(h: EduNs, input: EduGradeInsert): EduGradeRow {
-    const submission_id = input.submission_id.trim();
+    const submission_id = txt(input.submission_id);
     if (!submission_id) throw new Error("insertGrade requires submission_id");
     const grade_id = input.grade_id?.trim() || newId("grd");
     const created_at = input.created_at?.trim() || new Date().toISOString();
@@ -233,7 +245,7 @@ export function insertGrade(h: EduNs, input: EduGradeInsert): EduGradeRow {
             file_record_id: txt(input.file_record_id),
             created_at,
         });
-    const items = input.items ?? [];
+    const items = uniquifyGradeItemIds(input.items ?? []);
     const insItem = h.db.prepare(
         `INSERT INTO edu_grade_items
          (tenant_id, product, grade_id, question_id, prompt, awarded, max, evidence_quote,
@@ -793,6 +805,56 @@ export function proposeStudentsForName(h: EduNs, nameHint: string, limit = 5): E
         else if (name.startsWith(needle) || kana.startsWith(needle) || needle.startsWith(name)) prefix.push(s);
     }
     return [...exact, ...prefix].slice(0, Math.max(1, limit));
+}
+
+/**
+ * Labeled name block on a photographed / OCR'd sheet (D-001).
+ *
+ * Only a header label (氏名 / 名前 / なまえ / Name) counts. An essay that
+ * happens to contain the word 氏名, a filename, or an unlabeled first line
+ * is not a name. NEVER binds — proposeFromSheetText only returns candidates.
+ */
+const NAME_LABEL =
+    /^(?:生徒\s*)?(?:氏名|名前|なまえ|Name)\s*[：:＝=]?\s*(.+)$/iu;
+const LOOKS_LIKE_QUESTION = /^(?:q\s*\d+|問\s*\d+|\d+\s*[.．、]|解答\s*[：:])/i;
+const LOOKS_LIKE_SENTENCE = /[。．?？]|である|とは|について/;
+const LOOKS_LIKE_FILENAME = /\.(?:txt|pdf|png|jpe?g|md)$/i;
+const TRAILING_FIELD = /\s*(?:クラス|学年|出席番号|番号|No\.?|Class)\b.*$/iu;
+
+function cleanExtractedName(raw: string): string | null {
+    let s = raw.replace(/\s+/g, " ").trim();
+    s = s.replace(TRAILING_FIELD, "").trim();
+    if (!s || LOOKS_LIKE_SENTENCE.test(s) || LOOKS_LIKE_FILENAME.test(s)) return null;
+    if (s.length < 2 || s.length > 40) return null;
+    if (/^[\d\s]+$/.test(s)) return null;
+    return s;
+}
+
+export function extractNameBlock(text: string): string | null {
+    const lines = text.split(/\r?\n/).map((l) => l.trim()).filter((l) => l.length > 0);
+    const header: string[] = [];
+    for (const line of lines) {
+        if (LOOKS_LIKE_QUESTION.test(line)) break;
+        header.push(line);
+        if (header.length >= 12) break;
+    }
+    for (const line of header) {
+        const m = NAME_LABEL.exec(line);
+        if (!m) continue;
+        const name = cleanExtractedName(m[1] ?? "");
+        if (name) return name;
+    }
+    return null;
+}
+
+export function proposeFromSheetText(
+    h: { proposeStudentsForName: (nameHint: string, limit?: number) => EduStudentRow[] },
+    text: string,
+    limit = 5,
+): { name_hint: string | null; students: EduStudentRow[] } {
+    const name_hint = extractNameBlock(text);
+    if (!name_hint) return { name_hint: null, students: [] };
+    return { name_hint, students: h.proposeStudentsForName(name_hint, limit) };
 }
 
 /**

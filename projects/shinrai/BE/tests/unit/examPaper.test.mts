@@ -12,6 +12,11 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { parseExamPaper, verifyExamPaper } from "../../src/lib/examPaper.ts";
+import {
+    examTypeCounts,
+    pointsOf,
+    questionTypeOf,
+} from "../../../shared/educationContract.ts";
 
 const codes = (qs: Parameters<typeof verifyExamPaper>[0]) =>
     verifyExamPaper(qs).issues.map((i) => `${i.index}:${i.code}`);
@@ -107,4 +112,28 @@ test("every issue carries the position the teacher sees", () => {
         { index: 2, code: "answer_not_in_choices" },
         { index: 3, code: "no_stem" },
     ]);
+});
+
+test("question type is declared when present and inferred when omitted", () => {
+    assert.equal(
+        questionTypeOf({ type: "short_answer", stem: "Why?", choices: ["A", "B", "C", "D"] }),
+        "short_answer",
+        "declared type wins even if choices look like MCQ",
+    );
+    assert.equal(questionTypeOf({ type: "essay", stem: "Discuss." }), "essay");
+    assert.equal(questionTypeOf({ stem: "Pick", choices: ["alpha", "beta"] }), "mcq");
+    assert.equal(questionTypeOf({ stem: "T or F", choices: ["True", "False"] }), "true_false");
+    assert.equal(questionTypeOf({ stem: "Fill ____ the blank", answer: "in" }), "fill_blank");
+    assert.equal(questionTypeOf({ stem: "Explain photosynthesis.", answer: "sugar" }), "short_answer");
+    assert.equal(pointsOf({ points: "4" }), 4);
+    assert.equal(pointsOf({ points: 2 }), 2);
+    assert.equal(pointsOf({}), null);
+    assert.deepEqual(
+        examTypeCounts([
+            { type: "mcq", choices: ["a", "b"] },
+            { stem: "short", answer: "x" },
+            { type: "essay", stem: "Discuss." },
+        ]),
+        { mcq: 1, short_answer: 1, essay: 1 },
+    );
 });

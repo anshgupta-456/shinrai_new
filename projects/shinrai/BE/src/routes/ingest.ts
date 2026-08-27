@@ -30,9 +30,13 @@ import {
 } from "../lib/visionEnrichment.ts";
 import type { Product } from "../lib/product.ts";
 import { knowledgeIngestMeta, mergeKnowledgeMeta } from "../lib/knowledgeGate.ts";
+import { agentParallelism } from "../lib/agentParallelism.ts";
+import { maybeQueueExamDraft, maybeQueueSubmissionGrade } from "../lib/educationRoutines.ts";
+import { extractedTextFromChunks } from "../lib/extractedText.ts";
 import {
     isLocalFirst,
     LocalFirstConfigError,
+    localDocumentText,
     localIngest,
     openLocalChatStore,
     productOcrBaseUrl,
@@ -66,7 +70,7 @@ const SUPPORTED_DOCUMENT_EXTS = new Set([
 ]);
 const DOCUMENT_INGEST_CONCURRENCY = Math.max(
     1,
-    Math.min(Number(process.env.SHINRAI_DOCUMENT_INGEST_CONCURRENCY) || 1, 4),
+    Math.min(Number(process.env.SHINRAI_DOCUMENT_INGEST_CONCURRENCY) || agentParallelism(), 4),
 );
 
 function mapBrainIndexChunks(
@@ -481,9 +485,11 @@ async function documentIngestJob(opts: {
                 if (indexed) chunksIndexed = indexed.chunks_indexed;
             }
         }
+        const extracted = extractedTextFromChunks(chunks);
         updateRow({
             status: "done",
             ...(chunksIndexed > 0 ? { chunks_indexed: chunksIndexed } : {}),
+            ...(extracted ? { extracted_text: extracted } : {}),
             blob_ext: blobExt,
             ...(typeof parsed.page_count === "number" ? { page_count: parsed.page_count } : {}),
             ...(typeof parsed.ocr_used === "boolean" ? { ocr_used: parsed.ocr_used } : {}),
@@ -491,6 +497,8 @@ async function documentIngestJob(opts: {
             ...(identityForMeta ? { identity: identityForMeta } : {}),
             ...(sidecarQuality(parsed) ? { quality: sidecarQuality(parsed) } : {}),
         });
+        maybeQueueSubmissionGrade(tenant, product, kind, fileId);
+        maybeQueueExamDraft(tenant, product, kind, fileId);
         enqueueUnlimitedOcrEnrichment(opts, typeof parsed.source_kind === "string" ? parsed.source_kind : null);
     } catch (err) {
         // eslint-disable-next-line no-console
@@ -504,8 +512,7 @@ async function documentIngestJob(opts: {
 }
 
 async function enrichDocumentWithUnlimitedOcr(opts: QueuedDocumentJob): Promise<void> {
-    const { tenant, product, fileId, filename, bytes } = opts;
-    if (brainBaseUrl(product) === null) return;
+    const { filename } = opts;
     if (!shouldVisionEnrich(filename)) return;
 
     // Enrichment runs AFTER the row reaches "done" and can take longer than the
@@ -573,13 +580,16 @@ async function enrichInner(opts: QueuedDocumentJob): Promise<void> {
         ),
         filename,
     );
-    const indexed = await index(
-        tenant,
-        product,
-        indexArgs,
-        { warnTag: "ingest-unlimited-ocr", warnOnNon200: true, timeoutMs: BRAIN_TIMEOUT_MS },
-    );
-    if (!indexed) return;
+    const indexed =
+        brainBaseUrl(product) === null
+            ? null
+            : await index(
+                  tenant,
+                  product,
+                  indexArgs,
+                  { warnTag: "ingest-unlimited-ocr", warnOnNon200: true, timeoutMs: BRAIN_TIMEOUT_MS },
+              );
+    const extracted = extractedTextFromChunks(idxChunks);
     const h = openMirrorStore(tenant, product);
     const row = h.getFile(fileId);
     if (!row) return;
@@ -594,7 +604,8 @@ async function enrichInner(opts: QueuedDocumentJob): Promise<void> {
         ...row,
         meta: JSON.stringify({
             ...meta,
-            chunks_indexed: indexed.chunks_indexed,
+            ...(indexed ? { chunks_indexed: indexed.chunks_indexed } : {}),
+            ...(extracted ? { extracted_text: extracted } : {}),
             unlimited_ocr_enriched: true,
         }),
     });
@@ -678,6 +689,12 @@ export function ingestRouter(): Router {
                         filename,
                         docId: fileId,
                     });
+                    let extracted = "";
+                    try {
+                        extracted = localDocumentText(tenant, product, fileId).slice(0, 100_000);
+                    } catch {
+                        extracted = "";
+                    }
                     // File metadata SoR = workspace catalog.db (no Core dual-write).
                     const h = openLocalChatStore(tenant, product);
                     const file = h.insertFile({
@@ -694,6 +711,7 @@ export function ingestRouter(): Router {
                             blob_hash: result.blob_hash,
                             blob_ext: earlyExt,
                             chunks_indexed: result.chunks_indexed,
+                            ...(extracted.trim() ? { extracted_text: extracted.trim() } : {}),
                             vectors_dim: result.vectors_dim,
                             extract_backend: result.extract.backend,
                             embed_backend: result.embed.backend,
@@ -709,6 +727,8 @@ export function ingestRouter(): Router {
                         local_first: true,
                         workspace_id: result.workspace_id,
                     });
+                    maybeQueueSubmissionGrade(tenant, product, kind, fileId);
+                    maybeQueueExamDraft(tenant, product, kind, fileId);
                     return;
                 } catch (err) {
                     if (err instanceof LocalFirstConfigError) {
@@ -898,6 +918,7 @@ export function ingestRouter(): Router {
                 }
 
                 // 4. metadata row (ns from the handle, as always)
+                const extracted = extractedTextFromChunks(chunks);
                 const h = openMirrorStore(tenant, product);
                 const file = h.insertFile({
                     file_id: fileId,
@@ -908,6 +929,7 @@ export function ingestRouter(): Router {
                     meta: JSON.stringify({
                         ...knowledgeIngestMeta(product, kind),
                         ...(chunksIndexed > 0 ? { chunks_indexed: chunksIndexed } : {}),
+                        ...(extracted ? { extracted_text: extracted } : {}),
                         ...(blobStored ? { blob_ext: ext } : {}),
                         ...(typeof parsed.page_count === "number" ? { page_count: parsed.page_count } : {}),
                         ...(typeof parsed.ocr_used === "boolean" ? { ocr_used: parsed.ocr_used } : {}),
@@ -917,6 +939,8 @@ export function ingestRouter(): Router {
                     }),
                 });
                 res.status(201).json({ file, chunks_indexed: chunksIndexed });
+                maybeQueueSubmissionGrade(tenant, product, kind, fileId);
+                maybeQueueExamDraft(tenant, product, kind, fileId);
                 return;
             } catch (err) {
                 // eslint-disable-next-line no-console

@@ -44,6 +44,7 @@ import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parse as parseYaml } from "yaml";
 import type { Product } from "./product.ts";
+import { ensureHermesRuntime, HermesSkuWarmError } from "./hermesSkuWarm.ts";
 import { checkGradingConsistency } from "./consistency.ts";
 import { checkGradeEvidence } from "./gradeEvidence.ts";
 import { mergeApprovalMeta } from "./approvalMeta.ts";
@@ -67,6 +68,14 @@ import { isLocalFirst, openLocalChatStore } from "./localFirst/index.ts";
 import { verifyCitations } from "./citationLadder.ts";
 import type { AnswerCitation, CitationVerificationEvent } from "../../../events/protocol.ts";
 import { OCR_PAGE_VISION_INSTRUCTION, type OcrPageImage } from "./ocrPageVision.ts";
+import {
+    gpuBusyBackoffMs,
+    isRetryableGpuBusy,
+    parseRetryAfterMs,
+    peekResponseText,
+    sleepMs,
+    withGeniusRunSlot,
+} from "./agentParallelism.ts";
 
 /** Lightweight promptware / injection defense (adopted from hermes-agent 2026 patterns).
  * Scans tool results and injected memory/handover context for known threat markers.
@@ -133,6 +142,28 @@ class ProtocolError extends Error {
         super(message);
         this.name = "ProtocolError";
     }
+}
+
+const HERMES_ADMIT_ATTEMPTS = 12;
+
+/** POST /v1/runs; wait-and-retry when Hermes/Spark is at capacity (429/503). */
+async function admitHermesRun(
+    url: string,
+    headers: Record<string, string>,
+    body: string,
+    signal: AbortSignal,
+): Promise<Response> {
+    let last: Response | undefined;
+    for (let attempt = 0; attempt < HERMES_ADMIT_ATTEMPTS; attempt++) {
+        last = await fetch(url, { method: "POST", headers, signal, body });
+        if (last.status === 202) return last;
+        const peek = await peekResponseText(last);
+        if (!isRetryableGpuBusy(last.status, peek) || attempt + 1 >= HERMES_ADMIT_ATTEMPTS) {
+            return last;
+        }
+        await sleepMs(gpuBusyBackoffMs(attempt, parseRetryAfterMs(peek)), signal);
+    }
+    return last ?? fetch(url, { method: "POST", headers, signal, body });
 }
 
 interface RuntimeTarget {
@@ -584,16 +615,17 @@ export function runChatTurn(opts: {
     }
 
     const done = (async () => {
+        await withGeniusRunSlot(async () => {
+        await ensureHermesRuntime(product);
         // 1. Submit the run. The hermes session is keyed by the collision-free
         //    sessionKey (the sole in-hermes tenant boundary; see its docstring),
         //    so the runtime's SessionDB carries the conversation across turns
         //    without any cross-tenant resume risk.
         const sessionId = sessionKey(tenant, chatId);
-        const res = await fetch(`${target.baseUrl}/v1/runs`, {
-            method: "POST",
+        const res = await admitHermesRun(
+            `${target.baseUrl}/v1/runs`,
             headers,
-            signal: controller.signal,
-            body: JSON.stringify({
+            JSON.stringify({
                 input: hermesRunInput(message, pageImages),
                 instructions: [
                     persona.system_message,
@@ -623,7 +655,8 @@ export function runChatTurn(opts: {
                 // only when explicit; absent → runtime defaults to enabled.
                 ...(opts.webEnabled === undefined ? {} : { web_enabled: opts.webEnabled }),
             }),
-        });
+            controller.signal,
+        );
         if (res.status !== 202) {
             const body = await res.text().catch(() => "");
             throw new ProtocolError(`runtime rejected run: HTTP ${res.status} ${body.slice(0, 300)}`);
@@ -1019,6 +1052,7 @@ ${note}` : ""),
                 message: "agent runtime closed the stream without completing the run",
             });
         }
+        });
     })()
         .catch((err: unknown) => {
             const aborted = controller.signal.aborted;
@@ -1028,7 +1062,9 @@ ${note}` : ""),
                 ? "aborted"
                 : err instanceof ProtocolError
                   ? "runtime_protocol"
-                  : "runtime_unreachable";
+                  : err instanceof HermesSkuWarmError
+                    ? "agent_runtime_unavailable"
+                    : "runtime_unreachable";
             terminate({
                 type: "run_error",
                 run_id: runId ?? undefined,

@@ -64,13 +64,16 @@ check 8211 "/health" "asr-whisper" "WARM"
 check 8209 "/health" "ingest-sidecar" "WARM"
 
 # H200-hosted agent/brain/intel (laptop accesses via SSH tunnel only)
-check 8700 "/health" "sil" "REQUIRED"
+check 8700 "/health" "sil" "WARM"
 check 8210 "/health" "gbrain" "REQUIRED"
-check 8801 "/health" "hermes-corp" "REQUIRED"
+check 8899 "/health" "hermes-sku-warm" "WARM"
+check 8801 "/health" "hermes-corp" "COLD-OK"
+check 8802 "/health" "hermes-edu" "COLD-OK"
+check 8805 "/health" "hermes-factory" "COLD-OK"
 
-# Factory VLM sidecars — COLD OK (laptop auto-warm / --with-qwen / --with-12b)
-check 8009 "/v1/models" "qwen9b-factory-vlm" "COLD-OK"
-check 8005 "/v1/models" "gemma12b-factory-vision" "COLD-OK"
+# Extra GPU sidecars — must stay DOWN on the 1-GPU plane
+check 8009 "/v1/models" "qwen9b-factory-vlm" "MUST-DOWN"
+check 8005 "/v1/models" "gemma12b-factory-vision" "MUST-DOWN"
 
 # NOT expected on H200 compute box (laptop product plane)
 check 8229 "/health" "UNUSED-not-paddle" "NONE"
@@ -85,7 +88,7 @@ echo "gpurun:"
 gpurun --status 2>/dev/null | head -12 || true
 echo
 echo "Listeners matching SHINRAI ports:"
-ss -ltn | grep -E ':(8900|8910|9010|8829|8211|8209|8080|8081|8082|8700|8229|8220|8210|8801|8009|8005|3001)\b' || true
+ss -ltn | grep -E ':(8900|8910|9010|8829|8211|8209|8080|8081|8082|8700|8229|8220|8210|8801|8802|8805|8899|8009|8005|3001)\b' || true
 echo
 echo "STEP 1 command center: bash ops/shinrai-h200-up.sh"
 echo "STEP 2 (laptop):       powershell -File ops/shinrai-laptop-up.ps1"

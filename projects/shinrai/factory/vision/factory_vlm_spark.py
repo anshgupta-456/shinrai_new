@@ -15,6 +15,7 @@ Does not invent NVML telemetry or bypass Spark identity.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 from typing import Any
@@ -133,6 +134,22 @@ async def ensure_factory_vlm_ready(*, timeout_s: float = 120.0) -> tuple[bool, s
                     "stream": True,
                 },
             )
+            if gen.status_code in (429, 503):
+                # GPU/KV full — wait and retry; do not fail the factory job.
+                for attempt in range(6):
+                    await asyncio.sleep(min(8.0, 0.4 * (2**attempt)))
+                    gen = await client.post(
+                        f"{base}/v1/generate",
+                        headers=headers,
+                        json={
+                            "model": SPARK_ALIAS,
+                            "prompt": "OK",
+                            "max_tokens": 4,
+                            "stream": True,
+                        },
+                    )
+                    if gen.status_code not in (429, 503):
+                        break
             if gen.status_code >= 400:
                 return False, f"spark_ensure_http_{gen.status_code}:{gen.text[:240]}"
 

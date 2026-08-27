@@ -134,14 +134,17 @@ export default function ExamsPage() {
                             state: sourceCount > 0 ? "ready" : "waiting",
                         },
                         {
-                            label: locale === "ja" ? "Brain索引" : "Brain indexing",
+                            label: locale === "ja" ? "自動索引" : "Index (automatic)",
                             detail: messages.examsCommandSourcesDetail,
                             state: sourceCount > 0 ? "ready" : "waiting",
                         },
                         {
                             label: locale === "ja" ? "設問ドラフト" : "Question draft",
-                            detail: selected ? messages.examsCommandBlueprintSelectedDetail : messages.dockDraftQuestionsPrompt,
-                            state: selected ? "ready" : "waiting",
+                            detail:
+                                locale === "ja"
+                                    ? "アップロード後に自動作成。教師は印鑑だけ。"
+                                    : "Drafted automatically after upload. You only seal.",
+                            state: pendingExams > 0 || examCount > 0 ? "ready" : sourceCount > 0 ? "waiting" : "waiting",
                         },
                         {
                             label: locale === "ja" ? "公開承認" : "Publish approval",

@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# ws-genius-product-verify.sh — prove Corporate/Education/Factory all reach WS genius :8003.
+# ws-genius-product-verify.sh — prove licensed hermes homes can reach WS genius :8003.
+# Probes SHINRAI_PRODUCTS / SHINRAI_ALLOWED_PRODUCTS (workstation default: all three).
 set -euo pipefail
 
 REPO="${SHINRAI_WS_ROOT:-/home/dev/projects/shinrai-ws}"
@@ -37,19 +38,31 @@ echo "=== factory sidecar env ==="
 docker inspect shinrai-factory --format '{{range .Config.Env}}{{println .}}{{end}}' 2>/dev/null \
   | grep -E 'FACTORY_GENIUS|FACTORY_MESH' || echo "(factory not running)"
 
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+if [[ -f "$ENV_FILE" ]]; then
+  set -a
+  # shellcheck disable=SC1090
+  source "$ENV_FILE"
+  set +a
+fi
+# shellcheck source=lib/ws-product-env.sh
+source "$SCRIPT_DIR/lib/ws-product-env.sh"
+shinrai_runtime_resync_products || { echo "hermes product list rejected" >&2; exit 1; }
+
 echo ""
 echo "=== Agent runtimes (hermes → genius proxy) ==="
-for p in 8801 8802 8805; do
+for product in "${SHINRAI_RUNTIME_PRODUCTS[@]}"; do
+  p="$(shinrai_runtime_port_for "$product")"
   if curl -sf "http://127.0.0.1:${p}/health" >/dev/null 2>&1; then
-    printf '  OK  runtime :%s\n' "$p"
+    printf '  OK  runtime %s :%s\n' "$product" "$p"
   else
-    printf '  --  runtime :%s (not up)\n' "$p"
+    printf '  --  runtime %s :%s (not up)\n' "$product" "$p"
   fi
 done
 
 echo ""
 if [[ "$FAIL" -eq 0 ]]; then
-  echo "PASS — WS genius reachable; all products should route vision/agent via :8003"
+  echo "PASS — WS genius reachable; licensed runtimes should route vision/agent via :8003"
 else
   echo "FAIL — fix genius stack: bash ops/ws-llm-switch.sh product"
   exit 1

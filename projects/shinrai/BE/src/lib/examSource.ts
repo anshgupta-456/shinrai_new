@@ -21,7 +21,7 @@ import { openLocalChatStore } from "./localFirst/chats.ts";
 import { getDb } from "../db/shinraiDb.ts";
 import type { Product } from "./product.ts";
 
-export type ExamSourceEvidence = "source_not_found";
+export type ExamSourceEvidence = "source_not_found" | "stem_not_in_source";
 
 export interface ExamSourceVerdict {
     /** "ok" — every checkable key found · "review" — some key missing from
@@ -32,6 +32,8 @@ export interface ExamSourceVerdict {
     flagged: { index: number; evidence: ExamSourceEvidence }[];
     skipped_too_short: number;
     skipped_unresolved_key: number;
+    /** Stems whose content tokens do not appear in the source (D-008). */
+    stem_flagged: { index: number; evidence: "stem_not_in_source" }[];
 }
 
 export function parseSourceFileIds(raw: string | undefined | null): string[] {
@@ -69,6 +71,46 @@ function keyedContent(q: ExamQuestion):
     return { text: trimmed };
 }
 
+const EN_STOP = new Set([
+    "what", "which", "when", "where", "that", "this", "with", "from", "have",
+    "does", "will", "into", "about", "them", "then", "than", "your", "their",
+]);
+
+/** Content tokens used to ask "is this question about this source?" (D-008). */
+export function stemContentTokens(stem: string): string[] {
+    const tokens: string[] = [];
+    const kanji = stem.match(/[\u4e00-\u9fff]{2,}/g) ?? [];
+    tokens.push(...kanji);
+    const en = (stem.toLowerCase().match(/[a-z]{4,}/g) ?? []).filter((w) => !EN_STOP.has(w));
+    tokens.push(...en);
+    return [...new Set(tokens)];
+}
+
+export function stemGroundedInSource(stem: string, sourceText: string): boolean {
+    const tokens = stemContentTokens(stem);
+    if (tokens.length === 0) return true;
+    const hay = sourceText.toLowerCase();
+    const hits = tokens.filter((t) => hay.includes(t.toLowerCase()) || sourceText.includes(t));
+    const need = tokens.length >= 4 ? 2 : 1;
+    return hits.length >= need;
+}
+
+export function verifyExamStemGrounding(
+    questions: ExamQuestion[],
+    sourceText: string,
+): { flagged: { index: number; evidence: "stem_not_in_source" }[] } {
+    if (!sourceText.trim()) return { flagged: [] };
+    const flagged: { index: number; evidence: "stem_not_in_source" }[] = [];
+    questions.forEach((q, i) => {
+        const stem = (q.stem ?? q.question ?? "").trim();
+        if (!stem) return;
+        if (!stemGroundedInSource(stem, sourceText)) {
+            flagged.push({ index: i + 1, evidence: "stem_not_in_source" });
+        }
+    });
+    return { flagged };
+}
+
 export function verifyExamSource(questions: ExamQuestion[], sourceText: string): ExamSourceVerdict {
     if (!sourceText.trim()) {
         return {
@@ -78,6 +120,7 @@ export function verifyExamSource(questions: ExamQuestion[], sourceText: string):
             flagged: [],
             skipped_too_short: 0,
             skipped_unresolved_key: 0,
+            stem_flagged: [],
         };
     }
 
@@ -102,6 +145,9 @@ export function verifyExamSource(questions: ExamQuestion[], sourceText: string):
         }
     });
 
+    const stem = verifyExamStemGrounding(questions, sourceText);
+    flagged.push(...stem.flagged);
+
     return {
         state: flagged.length === 0 ? "ok" : "review",
         checked,
@@ -109,6 +155,7 @@ export function verifyExamSource(questions: ExamQuestion[], sourceText: string):
         flagged,
         skipped_too_short,
         skipped_unresolved_key,
+        stem_flagged: stem.flagged,
     };
 }
 

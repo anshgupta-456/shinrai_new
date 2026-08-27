@@ -224,9 +224,10 @@ def test_home_template_enables_vision_for_photographed_sheets() -> None:
     assert "    - vision\n" in text
     assert "  supports_vision: true\n" in text
     assert "  image_input_mode: native\n" in text
-    # E-007 / P9·2.2: hermes rejects a tasks[] longer than this cap.
-    # Default 3 would refuse a 4-wide batch even though the H200 genius is -np 4.
-    assert "  max_concurrent_children: 4\n" in text
+    # hermes rejects a tasks[] longer than this cap (no overflow queue).
+    # Matches Core SHINRAI_AGENT_PARALLEL default (8). Genius is `-np 1`;
+    # children overlap tool I/O, not extra GPU slots.
+    assert "  max_concurrent_children: 8\n" in text
 
 
 def test_grading_persona_forbids_vision_analyze_when_page_already_attached() -> None:

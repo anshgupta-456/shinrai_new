@@ -17,7 +17,7 @@ Education had no register until 2026-08-23, while Factory has carried one since
 July. That asymmetry — not any single bug — is why Education drifted: findings
 lived in commit messages, and a commit message is not a place anyone looks.
 
-Last updated: 2026-08-27 (D-010 repaid via inferenceSeam education surfaces; Education register cleared: E-019 webhook inbox, E-017 accepted, E-011 ROADMAP-P9 Education audit; earlier E-016/E-020/E-006/E-005/E-012/E-015).
+Last updated: 2026-08-27 (FE SKU pin; deploy+resync+bind-all hermes loops; D-001 name-block propose; D-005 grading-turn.smoke; D-010 inferenceSeam; Education register cleared).
 
 ## Open
 
@@ -75,3 +75,10 @@ None as of 2026-08-27. Struck rows below are the closed register, kept so a find
 | E-R25 | Agents | Per-persona toolsets need a vendored `/v1/runs` parameter | **Accepted, not built.** Product-scoped homes remain the gate; VENDOR doctrine forbids a passing-slice gateway change (E-017) |
 | E-R26 | UI | `deliver_only` records had no teacher-facing surface | Read-only `WebhookInbox` on grading; dock still excludes `hook:` chats (E-019) |
 | E-R28 | Exams | Exam/grading consistency bypassed Spark admission (`llmComplete` → `:8910`) | `exam.consistency` + `grading.consistency` on `inferenceSeam`; `SHINRAI_INFERENCE_SEAM_EDUCATION`; bulk class; fail-soft to `llmComplete`. Default off; no live GPU proof (D-010) |
+| E-R29 | Eval | No local test drove read → mint → evidence as one path (D-005) | `grading-turn.smoke.mjs` 5/5; `npm run test:grading-turn`. Live genius quality still `ws-capability-verify` |
+| E-R30 | Domain | Photographed-sheet name never fed roster propose | Labeled 氏名/名前/Name from stored/OCR text → `GET /agent/roster/propose-from-file`; teacher still binds. Unit 8/8, HTTP 4/4 (D-001 OCR half) |
+| E-R31 | SKU | Documented FE pin `NEXT_PUBLIC_SHINRAI_PRODUCT` was unread; login picker and profile switcher always showed all three SKUs | `parseSkuPin` + `app-context` force product; login hides picker; ProfileMenu hides switch; layout bounces other-SKU URLs. Unset = workstation. Baked at `core-fe` build ARG. Unit 7 new cases. |
+| E-R32 | SKU | `ws-product-deploy.sh` always minted Corporate + Education hermes homes | `shinrai_hermes_deploy_products` loops licensed Core homes; education-only skips Corporate mint/bridge. Factory stays off this launcher. Unknown SKU fail-closed. |
+| E-R33 | SKU | `ws-runtime-resync.sh` always minted Corporate + Education + Factory | `shinrai_runtime_resync_products` loops licensed homes including Factory. Education-only skips Corporate and Factory mint/verify/bridge. |
+| E-R34 | SKU | Bind-all reminted Corporate+Education+Factory before resync; restart fallback and genius-verify hardcoded those ports | Same `shinrai_runtime_resync_products` list. Education-only bind-all no longer evals a missing Factory key. |
+| E-R35 | SKU | Client-site hermes was WSL nohup + hardcoded Corporate systemd; cloudflared hostnames were committed literals | `shinrai-hermes@.service` + `ws-client-runtime-install.sh` enable licensed instances; `shinrai_render_cloudflared_config` substitutes per-site hosts. `ops/tests/deploy-products.test.mjs` 21/21. Not live-installed. |

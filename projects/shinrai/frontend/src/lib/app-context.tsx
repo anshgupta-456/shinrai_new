@@ -3,6 +3,7 @@
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { resetAuthBlock, setUnauthorizedHandler } from "./coreClient";
 import { catalogs, type Locale, type Messages, type Product } from "./i18n";
+import { effectiveSkuPin, prefsProductForPin, sessionCompatibleWithPin } from "./productState";
 import { isJwtExpired } from "./sessionAuth";
 import {
     applyTextScale,
@@ -27,10 +28,15 @@ export type StoredPrefs = Pick<SessionState, "locale" | "theme" | "product"> & {
     textScale: TextScaleLevel;
 };
 
+const SKU_PIN = effectiveSkuPin(
+    process.env.NEXT_PUBLIC_SHINRAI_PRODUCT,
+    process.env.NEXT_PUBLIC_SHINRAI_SKU_LOCKED,
+);
+
 const DEFAULT_PREFS: StoredPrefs = {
     locale: "en",
     theme: "light",
-    product: "corporate",
+    product: SKU_PIN ?? "corporate",
     textScale: DEFAULT_TEXT_SCALE_LEVEL,
 };
 
@@ -43,6 +49,8 @@ interface AppContextValue {
     setTheme: (t: ThemeMode) => void;
     product: Product;
     setProduct: (p: Product) => void;
+    /** Set when `NEXT_PUBLIC_SHINRAI_PRODUCT` pins a single SKU. Null on the workstation. */
+    skuPin: Product | null;
     textScale: TextScaleLevel;
     increaseTextScale: () => void;
     decreaseTextScale: () => void;
@@ -64,7 +72,12 @@ function readSession(): SessionState | null {
             sessionStorage.removeItem(SESSION_STORAGE_KEY);
             return null;
         }
-        return parsed;
+        const compatible = sessionCompatibleWithPin(parsed, SKU_PIN);
+        if (!compatible) {
+            sessionStorage.removeItem(SESSION_STORAGE_KEY);
+            return null;
+        }
+        return compatible;
     } catch {
         return null;
     }
@@ -79,12 +92,14 @@ function readPrefs(): StoredPrefs | null {
         return {
             locale: parsed.locale === "ja" ? "ja" : "en",
             theme: "light",
-            product:
+            product: prefsProductForPin(
                 parsed.product === "education"
                     ? "education"
                     : parsed.product === "factory"
                       ? "factory"
                       : "corporate",
+                SKU_PIN,
+            ),
             textScale: clampTextScaleLevel(parsed.textScale),
         };
     } catch {
@@ -147,10 +162,19 @@ export function AppProvider({ children }: { children: ReactNode }) {
     }, []);
 
     const setSession = (s: SessionState | null) => {
-        setSessionState(s);
-        if (s) {
-            sessionStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify({ ...s, theme: "light" }));
-            const next = { ...prefs, locale: s.locale, theme: "light" as const, product: s.product };
+        const nextSession = sessionCompatibleWithPin(s, SKU_PIN);
+        setSessionState(nextSession);
+        if (nextSession) {
+            sessionStorage.setItem(
+                SESSION_STORAGE_KEY,
+                JSON.stringify({ ...nextSession, theme: "light" }),
+            );
+            const next = {
+                ...prefs,
+                locale: nextSession.locale,
+                theme: "light" as const,
+                product: prefsProductForPin(nextSession.product, SKU_PIN),
+            };
             setPrefs(next);
             writePrefs(next);
             applyTheme("light");
@@ -162,7 +186,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
     const locale = session?.locale ?? prefs.locale;
     const theme: ThemeMode = "light";
-    const product = session?.product ?? prefs.product;
+    const product = prefsProductForPin(session?.product ?? prefs.product, SKU_PIN);
     const textScale = prefs.textScale;
 
     // <html lang> must track the locale: JA typography (:lang(ja) rules),
@@ -197,6 +221,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     };
 
     const setProduct = (p: Product) => {
+        if (SKU_PIN && p !== SKU_PIN) return;
         if (session) {
             setSession({ ...session, product: p });
             return;
@@ -228,6 +253,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
             setTheme,
             product,
             setProduct,
+            skuPin: SKU_PIN,
             textScale,
             increaseTextScale,
             decreaseTextScale,

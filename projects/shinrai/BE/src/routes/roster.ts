@@ -6,7 +6,9 @@
  *   GET  /agent/roster                         → students in this ns
  *   POST /agent/roster                         → { csv } import
  *   GET  /agent/roster/propose?name=           → candidates, never bound
+ *   GET  /agent/roster/propose-from-file?file_id= → OCR name block → candidates, never bound
  *   GET  /agent/grades                         → domain grades (backfills file rows)
+ *   POST /agent/grades/autograde               → queue ungraded submissions (draft only)
  *   POST /agent/grades/:gradeId/bind           → { student_id } teacher confirm
  *   POST /agent/grades/:gradeId/bind-rubric    → { rubric_id } teacher confirm
  *   GET  /agent/rubrics                        → rubrics + criteria
@@ -18,8 +20,10 @@
  */
 import { Router, type Request, type Response } from "express";
 import { productOf, requireAuth, tenantOf } from "../middleware/auth.ts";
+import { filePlainText } from "../lib/gradeEvidence.ts";
 import { openMirrorStore } from "../lib/localFirst/index.ts";
-import { hasEducationStore, parseCriterionInputs } from "../lib/educationDomain.ts";
+import { extractNameBlock, hasEducationStore, parseCriterionInputs } from "../lib/educationDomain.ts";
+import { enqueueUngradedSubmissions } from "../lib/educationRoutines.ts";
 
 const INTERNAL_FILE_KINDS = new Set(["grade", "exam", "submission"]);
 
@@ -77,11 +81,46 @@ export function rosterRouter(): Router {
         res.json({ students: store.proposeStudentsForName(name) });
     });
 
+    router.get("/roster/propose-from-file", requireAuth, async (req, res) => {
+        const store = eduStore(req, res);
+        if (store === null) return;
+        const fileId = typeof req.query.file_id === "string" ? req.query.file_id.trim() : "";
+        if (!fileId) {
+            res.status(400).json({ error: "file_id_required" });
+            return;
+        }
+        const file = store.getFile(fileId);
+        if (!file) {
+            res.status(404).json({ error: "not_found" });
+            return;
+        }
+        const product = productOf(req, res);
+        if (product === null) return;
+        const text = await filePlainText(tenantOf(res), product, fileId);
+        const name_hint = extractNameBlock(text);
+        res.json({
+            name_hint,
+            students: name_hint ? store.proposeStudentsForName(name_hint) : [],
+        });
+    });
+
     router.get("/grades", requireAuth, (req, res) => {
         const store = eduStore(req, res);
         if (store === null) return;
         store.backfillEducationRecords();
         res.json({ grades: store.listGrades() });
+    });
+
+    router.post("/grades/autograde", requireAuth, (req, res) => {
+        const product = productOf(req, res);
+        if (product === null) return;
+        res.setHeader("Cache-Control", "no-store");
+        if (product !== "education") {
+            res.status(404).json({ error: "not_found" });
+            return;
+        }
+        const queued = enqueueUngradedSubmissions(tenantOf(res), product);
+        res.status(202).json({ queued });
     });
 
     router.post("/grades/:gradeId/bind", requireAuth, (req, res) => {

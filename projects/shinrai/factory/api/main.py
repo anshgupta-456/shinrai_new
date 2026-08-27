@@ -106,6 +106,18 @@ MESH_URL = os.environ.get("FACTORY_MESH_URL", "").strip().rstrip("/")
 FACTORY_MESH_ENABLED = bool(MESH_URL)
 MAX_UPLOAD = int(os.environ.get("FACTORY_MAX_UPLOAD", str(10 * 1024 * 1024)))
 PIPELINE_TIMEOUT_S = float(os.environ.get("FACTORY_PIPELINE_TIMEOUT", "1800"))
+
+
+def _job_concurrency() -> int:
+    raw = os.environ.get("FACTORY_JOB_CONCURRENCY") or os.environ.get("SHINRAI_AGENT_PARALLEL") or "8"
+    try:
+        n = int(raw)
+    except ValueError:
+        n = 8
+    return max(1, min(n, 32))
+
+
+_JOB_SEM = asyncio.Semaphore(_job_concurrency())
 _PIXELRAG_MAX_PAGES = int(os.environ.get("FACTORY_PIXELRAG_MAX_PAGES", "20"))
 FACTORY_MAX_SKETCH_PAGES = int(
     os.environ.get("FACTORY_MAX_SKETCH_PAGES", str(_PIXELRAG_MAX_PAGES))
@@ -1186,6 +1198,16 @@ async def _run_upload_pipeline(
     selected_part_id: str | None = None,
 ) -> None:
     """Background: OCR + vision extract → verify/redo → finalize or clarify."""
+    async with _JOB_SEM:
+        await _run_upload_pipeline_unlocked(job_id, tenant_id, product, selected_part_id)
+
+
+async def _run_upload_pipeline_unlocked(
+    job_id: str,
+    tenant_id: str,
+    product: str,
+    selected_part_id: str | None = None,
+) -> None:
     job = _load_job(job_id)
     job_dir = _job_path(job_id)
     # A fresh upload starts a fresh Engineering Trace; re-extraction of the same

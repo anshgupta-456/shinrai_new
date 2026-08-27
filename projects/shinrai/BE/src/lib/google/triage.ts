@@ -14,6 +14,7 @@
  */
 import { getDb } from "../../db/shinraiDb.ts";
 import { openMirrorStore } from "../localFirst/index.ts";
+import { agentParallelism, runBounded } from "../agentParallelism.ts";
 import { driveCalendarSuggestion, validCandidate } from "./extraction.ts";
 import type { Product } from "../product.ts";
 import { geniusModel, llmComplete, type LlmMessage, type LlmOpts } from "../llm.ts";
@@ -426,11 +427,15 @@ export async function triageInboxOnce(
     cap = 4,
 ): Promise<{ triaged: number; skipped_cached: number; suggested: number }> {
     const h = openMirrorStore(tenantId, product);
-    let triaged = 0;
     let skippedCached = 0;
-    let suggested = 0;
+    const work: {
+        subject: string;
+        from_addr: string;
+        snippet: string;
+        last: { message_id: string; from_addr: string; body_text: string };
+    }[] = [];
     for (const t of h.listInboxThreads(20)) {
-        if (triaged >= cap) break;
+        if (work.length >= cap) break;
         const msgs = h.listThreadMessages(t.thread_id);
         const last = msgs.at(-1);
         if (!last) continue;
@@ -438,14 +443,31 @@ export async function triageInboxOnce(
             skippedCached += 1;
             continue;
         }
-        const verdict = await classify(t.subject, last.from_addr, last.body_text || t.snippet, "en", {
-            tenantId,
-            product,
+        work.push({
+            subject: t.subject,
+            from_addr: last.from_addr,
+            snippet: last.snippet || t.snippet,
+            last,
         });
-        if (verdict === null) continue; // honest skip — retried next tick
+    }
+
+    type Classified = (typeof work)[number] & {
+        verdict: NonNullable<Awaited<ReturnType<typeof classify>>>;
+        candidate: ReturnType<typeof validCandidate>;
+    };
+    const classified: (Classified | null)[] = work.map(() => null);
+    await runBounded(work, agentParallelism(), async (item, i) => {
+        const verdict = await classify(
+            item.subject,
+            item.last.from_addr,
+            item.last.body_text || item.snippet,
+            "en",
+            { tenantId, product },
+        );
+        if (verdict === null) return; // honest skip — retried next tick
         const candidate = !verdict.is_spam ? validCandidate(verdict.event_candidate) : null;
         h.upsertEmailAiCache({
-            message_id: last.message_id,
+            message_id: item.last.message_id,
             summary: verdict.summary,
             urgency: verdict.urgency,
             is_spam: verdict.is_spam ? 1 : 0,
@@ -458,23 +480,32 @@ export async function triageInboxOnce(
                 ...(candidate ? { event_candidate: candidate } : {}),
             }),
         });
-        triaged += 1;
-        // task 7: at most ONE suggestion turn per tick (genius load bound);
-        // the agent decides whether to mint — landing stays human-approved.
-        if (candidate !== null && suggested === 0 && process.env.SHINRAI_EXTRACTION_ENABLED !== "0") {
-            try {
-                await driveCalendarSuggestion(
-                    tenantId,
-                    product,
-                    { subject: t.subject, from_addr: last.from_addr, snippet: last.snippet || t.snippet },
-                    candidate,
-                );
-                suggested += 1;
-            } catch (err) {
-                // eslint-disable-next-line no-console
-                console.warn("[triage] suggestion drive failed (isolated):", err);
-            }
+        classified[i] = { ...item, verdict, candidate };
+    });
+    const landed = classified.filter((row): row is Classified => row !== null);
+
+    let suggested = 0;
+    // task 7: at most ONE suggestion turn per tick (genius load bound);
+    // the agent decides whether to mint — landing stays human-approved.
+    const suggestFrom = landed.find((row) => row.candidate !== null);
+    if (suggestFrom?.candidate && process.env.SHINRAI_EXTRACTION_ENABLED !== "0") {
+        try {
+            await driveCalendarSuggestion(
+                tenantId,
+                product,
+                {
+                    subject: suggestFrom.subject,
+                    from_addr: suggestFrom.from_addr,
+                    snippet: suggestFrom.snippet,
+                },
+                suggestFrom.candidate,
+                { sourceId: suggestFrom.last.message_id },
+            );
+            suggested = 1;
+        } catch (err) {
+            // eslint-disable-next-line no-console
+            console.warn("[triage] suggestion drive failed (isolated):", err);
         }
     }
-    return { triaged, skipped_cached: skippedCached, suggested };
+    return { triaged: landed.length, skipped_cached: skippedCached, suggested };
 }

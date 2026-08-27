@@ -21,23 +21,14 @@ model:
   api_key: __GENIUS_API_KEY__
   context_length: 64000       # hermes MINIMUM (64K); keep it AT the floor so prompts
                               # compress sooner. Server -c must be >= this + max_tokens.
-                              # ✅ RESOLVED 2026-08-23. The 2026-08-13 note here said the H200
-                              # ran `-c 131072 -np 4` → 32768 PER SLOT, so this 64000
-                              # over-declared real capacity 2x, and proposed `-np 2` as the fix.
-                              # Both halves of that were wrong:
-                              #   · `-c` is DERIVED, not fixed. The Spark resolver multiplies
-                              #     max_context_per_session × max_concurrent_sequences, so
-                              #     context and slots were never in tension.
-                              #   · `-np 2` (→65536/slot) would STILL have been short: a slot
-                              #     must hold context AND generation, 64000 + 8192 = 72192.
-                              # Fixed at the source of truth instead —
-                              # projects/spark/models/gemma-4-26b-a4b-qat/model.yaml now sets
-                              # max_context_per_session: 73728 with max_concurrent_sequences: 4
-                              # → `-c 294912 -np 4`, i.e. 73728 per slot. This declaration is
-                              # now HONEST, and the four slots are intact.
-                              # ⚠ RAISING max_tokens BELOW REQUIRES RAISING THAT MANIFEST FIELD.
-                              # Pinned by test_shipped_manifests.py::
+                              # 2026-08-27: Spark genius is ONE slot (`-np 1`) with the full
+                              # trained context: max_context_per_session 262144. This 64000
+                              # declaration stays at hermes's floor so prompts compress
+                              # sooner; the engine can hold far more. A slot must still hold
+                              # context AND generation (64000 + 8192 = 72192) — pinned by
+                              # test_shipped_manifests.py::
                               # test_a_slot_can_hold_the_declared_context_AND_the_generation.
+                              # ⚠ RAISING max_tokens BELOW REQUIRES RAISING THAT MANIFEST FIELD.
   max_tokens: __GENIUS_MAX_TOKENS__
   # PER-TURN REASONING on the agentic genius call — SHINRAI_GENIUS_THINKING.
   # The old hardcoded `false` was a CPU concession (the model reasons first, and on
@@ -77,17 +68,14 @@ auxiliary:
     context_length: 64000
 
 # P9·2 delegate: per-child iteration budget. Keep children SHORT.
-# ⚠ The "-np 2" this comment used to cite was the LEGACY Product-WS engine and
-# contradicted the note 40 lines above: the H200 engine runs `-c 131072 -np 4`,
-# i.e. FOUR physical slots at 32768 ctx each. Corrected 2026-08-23 — a stale
-# slot count is what sizes fan-out and concurrency decisions wrongly.
+# 2026-08-27: genius is `-np 1`. Children still overlap tool I/O (file_read /
+# HTTP) while generation queues on the one slot. hermes refuses a tasks[]
+# longer than this cap (no overflow queue). Default 3 would refuse an 8-wide
+# batch Core already fans out via SHINRAI_AGENT_PARALLEL (default 8).
 delegation:
   max_iterations: 20
   max_turns: 90
-  # Match H200 genius `-np 4`. hermes refuses a tasks[] longer than this
-  # (it does not queue the overflow), and the default is 3 — so a 4-wide
-  # grading batch would 400 before any child ran. E-007.
-  max_concurrent_children: 4
+  max_concurrent_children: 8
 
 # The api_server platform is the ONLY gateway platform in this build (loopback,
 # key-required). Read-only base set + the PRODUCT's mint-only write toolsets

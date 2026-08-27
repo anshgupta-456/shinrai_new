@@ -118,7 +118,7 @@ shinrai_reexec_clean_launcher() {
     SHINRAI_AI_BASE_URL SHINRAI_GENIUS_URL SHINRAI_FASTLANE_URL SHINRAI_SEARXNG_URL \
     SHINRAI_GENIUS_MODEL SHINRAI_FASTLANE_MODEL SHINRAI_RUNTIME_BIND_HOST \
     SHINRAI_CORE_INTERNAL_URL SHINRAI_DOCKER_HOST_GATEWAY SHINRAI_FASTLANE_PORT \
-    CLOUDFLARED_CREDENTIALS_FILE \
+    CLOUDFLARED_CREDENTIALS_FILE CLOUDFLARED_CONFIG_FILE \
     USERPROFILE LOCALAPPDATA APPDATA HOMEDRIVE HOMEPATH SYSTEMROOT WINDIR COMPUTERNAME \
     HERMES_HOME PYTHONPATH
   do
@@ -337,6 +337,7 @@ shinrai_core_compose() {
   shinrai_build_compose_child_env
   env -i "${SHINRAI_COMPOSE_CHILD_ENV[@]}" \
     "CLOUDFLARED_CREDENTIALS_FILE=${CLOUDFLARED_CREDENTIALS_FILE:-/home/dev/.shinrai/cloudflared-credentials.json}" \
+    "CLOUDFLARED_CONFIG_FILE=${CLOUDFLARED_CONFIG_FILE:-}" \
     docker compose --env-file "$env_file" -f "$compose_file" "$@"
 }
 
@@ -384,4 +385,148 @@ shinrai_build_runtime_child_env() {
   if [[ -n "${PLAYWRIGHT_BROWSERS_PATH:-}" ]]; then
     SHINRAI_RUNTIME_CHILD_ENV+=("PLAYWRIGHT_BROWSERS_PATH=${PLAYWRIGHT_BROWSERS_PATH}")
   fi
+}
+
+# Licensed SKU lists for deploy vs resync.
+# Unset SHINRAI_PRODUCTS and SHINRAI_ALLOWED_PRODUCTS = workstation default.
+# Unknown tokens fail closed. factory is a known SKU: Core deploy skips it;
+# ws-runtime-resync.sh includes it.
+shinrai_trim_ws() {
+  local s="$1"
+  s="${s#"${s%%[![:space:]]*}"}"
+  s="${s%"${s##*[![:space:]]}"}"
+  printf '%s' "$s"
+}
+
+shinrai_sku_list_raw() {
+  local trimmed
+  trimmed="$(shinrai_trim_ws "${SHINRAI_PRODUCTS-}")"
+  if [[ -n "$trimmed" ]]; then
+    printf '%s' "$trimmed"
+    return 0
+  fi
+  trimmed="$(shinrai_trim_ws "${SHINRAI_ALLOWED_PRODUCTS-}")"
+  printf '%s' "$trimmed"
+}
+
+# Sets SHINRAI_SKU_SEEN to a space-padded token list (corporate|education|factory).
+shinrai_parse_sku_seen() {
+  local raw="$1" token
+  SHINRAI_SKU_SEEN=" "
+  raw="${raw//,/ }"
+  for token in $raw; do
+    case "$token" in
+      corporate|education|factory)
+        if [[ "$SHINRAI_SKU_SEEN" != *" $token "* ]]; then
+          SHINRAI_SKU_SEEN+="$token "
+        fi
+        ;;
+      *)
+        shinrai_private_file_error \
+          "SHINRAI_PRODUCTS/SHINRAI_ALLOWED_PRODUCTS is misconfigured: unknown SKU ${token}"
+        return 1
+        ;;
+    esac
+  done
+}
+
+shinrai_hermes_deploy_products() {
+  local raw
+  SHINRAI_HERMES_PRODUCTS=()
+  raw="$(shinrai_sku_list_raw)"
+  if [[ -z "$raw" ]]; then
+    SHINRAI_HERMES_PRODUCTS=(corporate education)
+    return 0
+  fi
+  shinrai_parse_sku_seen "$raw" || return 1
+  [[ "$SHINRAI_SKU_SEEN" == *" corporate "* ]] && SHINRAI_HERMES_PRODUCTS+=(corporate)
+  [[ "$SHINRAI_SKU_SEEN" == *" education "* ]] && SHINRAI_HERMES_PRODUCTS+=(education)
+  return 0
+}
+
+shinrai_runtime_resync_products() {
+  local raw
+  SHINRAI_RUNTIME_PRODUCTS=()
+  raw="$(shinrai_sku_list_raw)"
+  if [[ -z "$raw" ]]; then
+    SHINRAI_RUNTIME_PRODUCTS=(corporate education factory)
+    return 0
+  fi
+  shinrai_parse_sku_seen "$raw" || return 1
+  [[ "$SHINRAI_SKU_SEEN" == *" corporate "* ]] && SHINRAI_RUNTIME_PRODUCTS+=(corporate)
+  [[ "$SHINRAI_SKU_SEEN" == *" education "* ]] && SHINRAI_RUNTIME_PRODUCTS+=(education)
+  [[ "$SHINRAI_SKU_SEEN" == *" factory "* ]] && SHINRAI_RUNTIME_PRODUCTS+=(factory)
+  return 0
+}
+
+shinrai_runtime_port_for() {
+  case "$1" in
+    corporate) printf '%s' "${RUNTIME_PORT_CORPORATE:-8801}" ;;
+    education) printf '%s' "${RUNTIME_PORT_EDUCATION:-8802}" ;;
+    factory) printf '%s' "${RUNTIME_PORT_FACTORY:-8805}" ;;
+    corporate-fast) printf '%s' "${RUNTIME_PORT_CORPORATE_FAST:-8803}" ;;
+    education-fast) printf '%s' "${RUNTIME_PORT_EDUCATION_FAST:-8804}" ;;
+    *) return 1 ;;
+  esac
+}
+
+# Client-site systemd instances (shinrai-hermes@<sku>). Same licensed list as resync.
+shinrai_client_runtime_units() {
+  local product
+  SHINRAI_CLIENT_RUNTIME_UNITS=()
+  shinrai_runtime_resync_products || return 1
+  for product in "${SHINRAI_RUNTIME_PRODUCTS[@]}"; do
+    SHINRAI_CLIENT_RUNTIME_UNITS+=("shinrai-hermes@${product}")
+  done
+}
+
+shinrai_cloudflared_public_host() {
+  local host
+  host="$(shinrai_trim_ws "${SHINRAI_PUBLIC_HOST:-}")"
+  printf '%s' "${host:-shinrai.shristyverse.com}"
+}
+
+shinrai_cloudflared_api_host() {
+  local host
+  host="$(shinrai_trim_ws "${SHINRAI_API_PUBLIC_HOST:-}")"
+  printf '%s' "${host:-shinrai-api.shristyverse.com}"
+}
+
+shinrai_cloudflared_tunnel_id() {
+  local id
+  id="$(shinrai_trim_ws "${CLOUDFLARED_TUNNEL_ID:-}")"
+  printf '%s' "${id:-63218949-4717-4551-a825-4b1932bca56a}"
+}
+
+shinrai_cloudflared_token_ok() {
+  [[ "$1" =~ ^[A-Za-z0-9._-]+$ ]]
+}
+
+# Writes a locally-managed cloudflared ingress file. In-container credentials
+# path stays /etc/cloudflared/credentials.json (compose bind-mount).
+shinrai_render_cloudflared_config() {
+  local out="${1:?cloudflared config path required}"
+  local fe api tunnel
+  fe="$(shinrai_cloudflared_public_host)"
+  api="$(shinrai_cloudflared_api_host)"
+  tunnel="$(shinrai_cloudflared_tunnel_id)"
+  shinrai_cloudflared_token_ok "$fe" \
+    || { shinrai_private_file_error "SHINRAI_PUBLIC_HOST is not a hostname: ${fe}"; return 1; }
+  shinrai_cloudflared_token_ok "$api" \
+    || { shinrai_private_file_error "SHINRAI_API_PUBLIC_HOST is not a hostname: ${api}"; return 1; }
+  shinrai_cloudflared_token_ok "$tunnel" \
+    || { shinrai_private_file_error "CLOUDFLARED_TUNNEL_ID is not a tunnel id: ${tunnel}"; return 1; }
+  umask 077
+  cat > "$out" <<EOF
+# generated by shinrai_render_cloudflared_config — do not edit by hand
+# Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
+tunnel: ${tunnel}
+credentials-file: /etc/cloudflared/credentials.json
+ingress:
+  - hostname: ${fe}
+    service: http://core-fe:3137
+  - hostname: ${api}
+    service: http://core-be:3001
+  - service: http_status:404
+EOF
 }

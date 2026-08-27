@@ -36,11 +36,29 @@ import { getDb } from "../db/shinraiDb.ts";
 import { openMirrorStore } from "./localFirst/index.ts";
 import { SseEmitter } from "../events/emitter.ts";
 import { runChatTurn } from "./agentRuntime.ts";
+import { agentParallelism, runBounded } from "./agentParallelism.ts";
+import { isolatedAgentChatId } from "./agentSessions.ts";
+import { hasEducationStore } from "./educationDomain.ts";
+import { parseSourceFileIds } from "./examSource.ts";
 import { verifiedDraftBody } from "./moat.ts";
 import type { Product } from "./product.ts";
 
 /** The provenance chat every routine writes into — never a silent action. */
 export const ROUTINE_CHAT_ID = "dock-grading";
+
+/** Exam auto-draft provenance on the Exams tab. Seal stays exam_publish. */
+export const ROUTINE_EXAM_CHAT_ID = "dock-exams";
+
+/** Hermes session for ONE unattended pre-grade. Must not be ROUTINE_CHAT_ID:
+ *  that shared session kept deleted-file turns, so later sheets went ungraded. */
+export function routineGradeChatId(fileId: string): string {
+    return isolatedAgentChatId("grading", fileId);
+}
+
+/** Hermes session for ONE unattended exam draft. Must not share dock-exams. */
+export function routineExamChatId(fileId: string): string {
+    return isolatedAgentChatId("exams", fileId);
+}
 
 const TURN_TIMEOUT_MS = 240_000;
 
@@ -74,7 +92,7 @@ function metaOf(raw: string): Record<string, unknown> {
 /**
  * submission_id → the id of the submission a grade record covers.
  *
- * MIRRORS the cockpit's rule (`GradingCockpit.submissionStatus`): a submission
+ * MIRRORS the cockpit's rule (`gradingStatus.submissionStatus`): a submission
  * is graded when some `kind: "grade"` row's `meta.submission_id` equals its
  * `file_id`. Two readings of "is this graded?" is exactly the D-003 defect, so
  * if that rule ever moves into the shared contract module, this follows it.
@@ -247,9 +265,41 @@ export function draftedSubmissionIdsOf(
     return out;
 }
 
+/** Source file_ids already covered by an exam_publish draft (any status). */
+export function draftedExamSourceIdsOf(
+    drafts: readonly { action_kind: string; token: string }[],
+): Set<string> {
+    const out = new Set<string>();
+    for (const d of drafts) {
+        if (d.action_kind !== "exam_publish") continue;
+        const body = verifiedDraftBody(d.token);
+        for (const id of parseSourceFileIds(body?.source_file_ids)) out.add(id);
+    }
+    return out;
+}
+
+/** Source file_ids already linked from a published exam record. */
+export function publishedExamSourceIds(
+    files: readonly RoutineFileRow[],
+    exams: readonly { source_file_ids?: string }[] = [],
+): Set<string> {
+    const out = new Set<string>();
+    for (const row of files) {
+        if (row.kind !== "exam") continue;
+        const ids = metaOf(row.meta).source_file_ids;
+        for (const id of parseSourceFileIds(typeof ids === "string" ? ids : "")) out.add(id);
+    }
+    for (const exam of exams) {
+        for (const id of parseSourceFileIds(exam.source_file_ids)) out.add(id);
+    }
+    return out;
+}
+
 export type QueueOutcome =
-    /** A grading turn was started; a draft will appear if the agent mints one. */
+    /** A grading turn ran AND minted a grading_commit (teacher still seals). */
     | { status: "queued"; submission_id: string }
+    /** Turn ran but the agent never minted — retryable, not a sealed grade. */
+    | { status: "no_mint"; submission_id: string }
     /** Already graded, or already drafted — the idempotent no-op. */
     | { status: "duplicate"; submission_id: string; reason: "graded" | "drafted" }
     /** No such submission in THIS namespace. */
@@ -290,6 +340,9 @@ export async function queueGradingDraft(
     }
     h.upsertChat({ chat_id: ROUTINE_CHAT_ID, title: "✦ grading" });
     await drivePreGradeTurn(tenant, product, submission, h);
+    if (!draftedSubmissionIdsOf(h.listDrafts()).has(submissionId)) {
+        return { status: "no_mint", submission_id: submissionId };
+    }
     return { status: "queued", submission_id: submissionId };
 }
 
@@ -303,29 +356,410 @@ export interface RoutineReport {
 }
 
 /**
- * The unattended overnight prompt (E-018). Exported so the live harness and
+ * After ingest of an Education submission, start a grade draft (teacher seals).
+ * Corporate/Factory and non-submission kinds are no-ops.
+ */
+export function shouldAutoGradeSubmission(product: Product, kind: string): boolean {
+    return product === "education" && kind === "submission";
+}
+
+function ingestStillRunning(meta: string | undefined): boolean {
+    const status = metaOf(meta ?? "{}").status;
+    return status === "processing" || status === "parsing" || status === "embedding";
+}
+
+function patchFileAutoGrade(
+    tenant: string,
+    product: Product,
+    fileId: string,
+    auto_grade: string,
+): void {
+    const h = openMirrorStore(tenant, product);
+    const row = h.getFile(fileId);
+    if (!row) return;
+    const meta = { ...metaOf(row.meta), auto_grade };
+    h.deleteFile(fileId);
+    h.insertFile({ ...row, meta: JSON.stringify(meta) });
+}
+
+type AutoGradeJob = { tenant: string; product: Product; fileId: string };
+const autoGradeQueue: AutoGradeJob[] = [];
+const autoGradeQueued = new Set<string>();
+let autoGradeRunning = 0;
+
+/** Same cap as Corporate ingest / Factory jobs. Genius is still one GPU slot. */
+export function autoGradeConcurrency(env: NodeJS.ProcessEnv = process.env): number {
+    return agentParallelism(env);
+}
+
+function autoGradeKey(job: AutoGradeJob): string {
+    return `${job.tenant}\0${job.product}\0${job.fileId}`;
+}
+
+function drainAutoGradeQueue(): void {
+    while (autoGradeRunning < autoGradeConcurrency()) {
+        const job = autoGradeQueue.shift();
+        if (!job) return;
+        autoGradeRunning += 1;
+        patchFileAutoGrade(job.tenant, job.product, job.fileId, "running");
+        void queueGradingDraft(job.tenant, job.product, job.fileId)
+            .then((outcome) => {
+                if (outcome.status === "queued" || outcome.status === "duplicate") {
+                    patchFileAutoGrade(job.tenant, job.product, job.fileId, "done");
+                } else {
+                    patchFileAutoGrade(job.tenant, job.product, job.fileId, "failed");
+                }
+            })
+            .catch((err) => {
+                // eslint-disable-next-line no-console
+                console.warn("[edu-autograde] queueGradingDraft failed:", err);
+                patchFileAutoGrade(job.tenant, job.product, job.fileId, "failed");
+            })
+            .finally(() => {
+                autoGradeQueued.delete(autoGradeKey(job));
+                autoGradeRunning = Math.max(0, autoGradeRunning - 1);
+                drainAutoGradeQueue();
+            });
+    }
+}
+
+/** After a submission ingest finishes: draft a grade. Teacher still seals. */
+export function maybeQueueSubmissionGrade(
+    tenant: string,
+    product: Product,
+    kind: string,
+    fileId: string,
+): boolean {
+    if (!shouldAutoGradeSubmission(product, kind) || !fileId) return false;
+    const job: AutoGradeJob = { tenant, product, fileId };
+    const key = autoGradeKey(job);
+    if (autoGradeQueued.has(key)) return false;
+    autoGradeQueued.add(key);
+    patchFileAutoGrade(tenant, product, fileId, "queued");
+    autoGradeQueue.push(job);
+    drainAutoGradeQueue();
+    return true;
+}
+
+/** Pure gate for the upload + backlog queues. Does not start a turn. */
+export function isSubmissionReadyToAutoGrade(
+    row: RoutineFileRow,
+    graded: Set<string>,
+    drafted: Set<string>,
+): boolean {
+    if (row.kind !== "submission") return false;
+    if (graded.has(row.file_id) || drafted.has(row.file_id)) return false;
+    if (ingestStillRunning(row.meta)) return false;
+    const meta = metaOf(row.meta);
+    if (meta.status === "failed") return false;
+    if (meta.auto_grade === "queued" || meta.auto_grade === "running") return false;
+    return true;
+}
+
+/** Pick up ungraded sheets already on disk (same bounded queue, same moat). */
+export function enqueueUngradedSubmissions(tenant: string, product: Product): number {
+    if (product !== "education") return 0;
+    const h = openMirrorStore(tenant, product);
+    const files = h.listFiles() as RoutineFileRow[];
+    const drafted = draftedSubmissionIdsOf(h.listDrafts());
+    const graded = gradedSubmissionIds(files);
+    let n = 0;
+    for (const row of files) {
+        if (!isSubmissionReadyToAutoGrade(row, graded, drafted)) continue;
+        if (maybeQueueSubmissionGrade(tenant, product, "submission", row.file_id)) n += 1;
+    }
+    return n;
+}
+
+export function shouldAutoDraftExam(product: Product, kind: string): boolean {
+    return product === "education" && kind === "exam_source";
+}
+
+function patchFileAutoExam(
+    tenant: string,
+    product: Product,
+    fileId: string,
+    auto_exam: string,
+): void {
+    const h = openMirrorStore(tenant, product);
+    const row = h.getFile(fileId);
+    if (!row) return;
+    const meta = { ...metaOf(row.meta), auto_exam };
+    h.deleteFile(fileId);
+    h.insertFile({ ...row, meta: JSON.stringify(meta) });
+}
+
+type AutoExamJob = { tenant: string; product: Product; fileId: string };
+const autoExamQueue: AutoExamJob[] = [];
+const autoExamQueued = new Set<string>();
+let autoExamRunning = 0;
+
+function autoExamKey(job: AutoExamJob): string {
+    return `${job.tenant}\0${job.product}\0${job.fileId}`;
+}
+
+export type QueueExamOutcome =
+    | { status: "queued"; source_file_id: string }
+    | { status: "no_mint"; source_file_id: string }
+    | { status: "duplicate"; source_file_id: string; reason: "drafted" | "published" }
+    | { status: "unknown_source"; source_file_id: string };
+
+export async function queueExamDraft(
+    tenant: string,
+    product: Product,
+    sourceFileId: string,
+): Promise<QueueExamOutcome> {
+    const h = openMirrorStore(tenant, product);
+    const files = h.listFiles() as RoutineFileRow[];
+    const source = files.find((f) => f.file_id === sourceFileId && f.kind === "exam_source");
+    if (source === undefined) {
+        return { status: "unknown_source", source_file_id: sourceFileId };
+    }
+    const exams = hasEducationStore(h) ? h.listExams() : [];
+    if (publishedExamSourceIds(files, exams).has(sourceFileId)) {
+        return { status: "duplicate", source_file_id: sourceFileId, reason: "published" };
+    }
+    if (draftedExamSourceIdsOf(h.listDrafts()).has(sourceFileId)) {
+        return { status: "duplicate", source_file_id: sourceFileId, reason: "drafted" };
+    }
+    h.upsertChat({ chat_id: ROUTINE_EXAM_CHAT_ID, title: "✦ exams" });
+    await driveExamDraftTurn(tenant, product, source, h);
+    if (!draftedExamSourceIdsOf(h.listDrafts()).has(sourceFileId)) {
+        return { status: "no_mint", source_file_id: sourceFileId };
+    }
+    return { status: "queued", source_file_id: sourceFileId };
+}
+
+function drainAutoExamQueue(): void {
+    while (autoExamRunning < autoGradeConcurrency()) {
+        const job = autoExamQueue.shift();
+        if (!job) return;
+        autoExamRunning += 1;
+        patchFileAutoExam(job.tenant, job.product, job.fileId, "running");
+        void queueExamDraft(job.tenant, job.product, job.fileId)
+            .then((outcome) => {
+                if (outcome.status === "queued" || outcome.status === "duplicate") {
+                    patchFileAutoExam(job.tenant, job.product, job.fileId, "done");
+                } else {
+                    patchFileAutoExam(job.tenant, job.product, job.fileId, "failed");
+                }
+            })
+            .catch((err) => {
+                // eslint-disable-next-line no-console
+                console.warn("[edu-autoexam] queueExamDraft failed:", err);
+                patchFileAutoExam(job.tenant, job.product, job.fileId, "failed");
+            })
+            .finally(() => {
+                autoExamQueued.delete(autoExamKey(job));
+                autoExamRunning = Math.max(0, autoExamRunning - 1);
+                drainAutoExamQueue();
+            });
+    }
+}
+
+/** After an exam-source ingest finishes: draft a paper. Teacher still seals. */
+export function maybeQueueExamDraft(
+    tenant: string,
+    product: Product,
+    kind: string,
+    fileId: string,
+): boolean {
+    if (!shouldAutoDraftExam(product, kind) || !fileId) return false;
+    const job: AutoExamJob = { tenant, product, fileId };
+    const key = autoExamKey(job);
+    if (autoExamQueued.has(key)) return false;
+    autoExamQueued.add(key);
+    patchFileAutoExam(tenant, product, fileId, "queued");
+    autoExamQueue.push(job);
+    drainAutoExamQueue();
+    return true;
+}
+
+export function isExamSourceReadyToAutoDraft(
+    row: RoutineFileRow,
+    drafted: Set<string>,
+    published: Set<string>,
+): boolean {
+    if (row.kind !== "exam_source") return false;
+    if (drafted.has(row.file_id) || published.has(row.file_id)) return false;
+    if (ingestStillRunning(row.meta)) return false;
+    const meta = metaOf(row.meta);
+    if (meta.status === "failed") return false;
+    if (meta.auto_exam === "queued" || meta.auto_exam === "running") return false;
+    return true;
+}
+
+/** Pick up exam sources that never got a paper (same moat, same GPU queue). */
+export function enqueueUnpublishedExamSources(tenant: string, product: Product): number {
+    if (product !== "education") return 0;
+    const h = openMirrorStore(tenant, product);
+    const files = h.listFiles() as RoutineFileRow[];
+    const drafted = draftedExamSourceIdsOf(h.listDrafts());
+    const exams = hasEducationStore(h) ? h.listExams() : [];
+    const published = publishedExamSourceIds(files, exams);
+    let n = 0;
+    for (const row of files) {
+        if (!isExamSourceReadyToAutoDraft(row, drafted, published)) continue;
+        if (maybeQueueExamDraft(tenant, product, "exam_source", row.file_id)) n += 1;
+    }
+    return n;
+}
+
+function enqueueExamDraftsForAllEducationNs(): void {
+    try {
+        for (const ns of getDb().listProductNamespaces("education")) {
+            try {
+                enqueueUnpublishedExamSources(ns.tenant_id, "education");
+            } catch (err) {
+                log(
+                    `${ns.tenant_id}: exam auto-draft pickup failed: ${(err as Error).message?.slice(0, 200)}`,
+                );
+            }
+        }
+    } catch (err) {
+        log(`exam auto-draft pickup skipped: ${(err as Error).message?.slice(0, 200)}`);
+    }
+}
+
+export function examDraftUserMessage(source: Pick<RoutineFileRow, "file_id" | "name">): string {
+    return (
+        `[exam-draft routine]\n` +
+        `Author an exam from the source below and mint exam_publish for the ` +
+        `teacher's seal on the Exams tab. Do not publish it yourself.\n` +
+        `READ IT FIRST: call file_read(file_id="${source.file_id}") and follow ` +
+        `next_offset until the file is fully read. You may brain_search with ` +
+        `document_id="${source.file_id}" for a topic inside THIS file only.\n` +
+        `Every question must be answerable FROM THIS SOURCE.\n` +
+        `PAPER SHAPE comes from the source (and any teacher spec in it): item ` +
+        `count, question types, and points/weightage. Do not invent a house mix, ` +
+        `a default count, or default marks. If the source does not specify a ` +
+        `paper, author from the material anyway.\n` +
+        `Every item in questions_json MUST include type (the kind of THAT item) ` +
+        `and numeric points (THAT item's weight). Put the paper in questions_json ` +
+        `as a JSON STRING array of {type, stem, choices?, answer, points}. ` +
+        `MCQ-style items carry choices; items without choices omit choices. ` +
+        `Free-response answers are VERBATIM spans copied from the source ` +
+        `(do not paraphrase keys).\n` +
+        `Pass source_file_ids="${source.file_id}". Use exam_id="ex-${source.file_id}". ` +
+        `Title the paper from the material. Omit audience unless the source names a class.\n` +
+        `Do NOT call the clarify tool. Do NOT call agent_handover. Nobody is awake.\n` +
+        `THIS TURN IS ONLY source_file_id=${source.file_id}. Ignore any earlier ` +
+        `chat about other file_ids — those sources may be gone.\n` +
+        `You MUST call exam_publish before you stop. A chat-only ` +
+        `"Blocked" / "Action Required" is a failed turn.\n` +
+        `source_file_id: ${source.file_id}\nfile name: ${source.name.slice(0, 200)}`
+    );
+}
+
+async function driveExamDraftTurn(
+    tenant: string,
+    product: Product,
+    source: RoutineFileRow,
+    h: ReturnType<typeof openMirrorStore>,
+): Promise<void> {
+    const message = examDraftUserMessage(source);
+    h.upsertChat({ chat_id: ROUTINE_EXAM_CHAT_ID, title: "✦ exams" });
+    h.appendTurn(ROUTINE_EXAM_CHAT_ID, { role: "user", content: message, persona: "exams" });
+    await new Promise<void>((resolve) => {
+        const timer = setTimeout(() => resolve(), TURN_TIMEOUT_MS);
+        const done = () => {
+            clearTimeout(timer);
+            resolve();
+        };
+        try {
+            runChatTurn({
+                product,
+                tenant,
+                chatId: routineExamChatId(source.file_id),
+                conversationHistory: [],
+                webEnabled: false,
+                message,
+                personaKey: "exams",
+                emitter: new SilentEmitter(done),
+                onAssistantFinal: (content) => {
+                    try {
+                        h.appendTurn(ROUTINE_EXAM_CHAT_ID, {
+                            role: "assistant",
+                            content,
+                            persona: "exams",
+                        });
+                    } catch {
+                        /* provenance is best-effort; any draft is already stored */
+                    }
+                },
+            });
+        } catch (err) {
+            // eslint-disable-next-line no-console
+            console.warn("[edu-routines] exam-draft turn failed to start:", err);
+            done();
+        }
+    });
+}
+
+/**
+ * The unattended pre-grade prompt (E-018). Exported so the live harness and
  * the unit pin share one string — a copied prompt in the eval would drift.
  *
  * The filename is identification only. A title like "full-marks-student" is
  * not evidence and is not a mark.
  */
-export function preGradeUserMessage(submission: Pick<RoutineFileRow, "file_id" | "name">): string {
+export function formatRubricForPreGrade(
+    rubrics: {
+        title: string;
+        source_file_id?: string;
+        criteria: { label: string; max_points: string }[];
+    }[],
+): string {
+    const rows = rubrics.slice(0, 6);
+    if (rows.length === 0) return "";
+    const lines = [
+        "RUBRIC (from the teacher's grading cockpit — not a filename):",
+        "Do not set no_rubric_criterion on items the rubric covers.",
+    ];
+    for (const r of rows) {
+        const src = r.source_file_id?.trim() ? ` source_file_id=${r.source_file_id.trim()}` : "";
+        lines.push(`- ${r.title.slice(0, 120)}${src}`);
+        for (const c of r.criteria.slice(0, 12)) {
+            const max = c.max_points.trim() ? ` max ${c.max_points.trim()}` : "";
+            lines.push(`  · ${c.label.slice(0, 160)}${max}`);
+        }
+    }
+    return lines.join("\n");
+}
+
+export function preGradeUserMessage(
+    submission: Pick<RoutineFileRow, "file_id" | "name">,
+    rubricBlock = "",
+): string {
+    const rubric =
+        rubricBlock.trim() !== ""
+            ? `${rubricBlock.trim()}\n`
+            : `files_list (no kind filter) for a rubric or answer-key file if one exists and use it. ` +
+              `If none does: still grade closed items whose correct answer is determined by the question ` +
+              `itself (arithmetic, MCQ). Use max=1 unless the sheet prints a max. Do ` +
+              `not invent a 5-point scale. Set clarify_code=no_rubric_criterion only ` +
+              `on open items you cannot score without a rubric, with awarded=0.\n`;
     return (
-        `[overnight pre-grade routine]\n` +
+        `[pre-grade routine]\n` +
         `Grade the submission below and draft the result with grading_commit for ` +
-        `the teacher's approval in the morning.\n` +
+        `the teacher's seal. Do not commit the grade yourself.\n` +
         `READ IT FIRST: call file_read(file_id="${submission.file_id}") and grade ` +
         `only what is actually on the sheet. Every per-question item needs an ` +
         `evidence_quote copied VERBATIM from the submission. If the sheet cannot ` +
-        `be read, or no rubric applies, set the item's clarify_code and award ` +
-        `nothing for it — never guess a mark. Do NOT call the clarify tool — ` +
-        `nobody is awake to answer. files_list for a rubric if one exists; if ` +
-        `none does, mint with clarify_code and awarded=0 rather than inventing ` +
-        `criteria.\n` +
+        `be read, set the item's clarify_code and award nothing for it — never ` +
+        `guess a mark. Do NOT call the clarify tool — nobody is awake to answer. ` +
+        rubric +
         `The file name is not the work and is not a score. Do not award marks ` +
         `because a filename looks like a good student.\n` +
         `This is an unattended run: do NOT ask a question you cannot get an ` +
         `answer to. Draft what is defensible and flag the rest for the teacher.\n` +
+        `THIS TURN IS ONLY submission_id=${submission.file_id}. Ignore any ` +
+        `earlier chat about other file_ids — those sheets may be gone.\n` +
+        `You MUST call grading_commit before you stop. A chat-only ` +
+        `"Blocked" / "Action Required" is a failed turn. No matching rubric ` +
+        `is not a stop: mint anyway. Closed items: score from the stem ` +
+        `(max=1 unless the sheet prints a max). Open items: awarded=0 with ` +
+        `clarify_code=no_rubric_criterion.\n` +
         `submission_id: ${submission.file_id}\nfile name: ${submission.name.slice(0, 200)}`
     );
 }
@@ -337,8 +771,21 @@ async function drivePreGradeTurn(
     submission: RoutineFileRow,
     h: ReturnType<typeof openMirrorStore>,
 ): Promise<void> {
-    const message = preGradeUserMessage(submission);
+    const rubricBlock = (() => {
+        if (!hasEducationStore(h)) return "";
+        const rubrics = h.listRubrics().map((r) => ({
+            title: r.title,
+            source_file_id: r.source_file_id,
+            criteria: h.listRubricCriteria(r.rubric_id).map((c) => ({
+                label: c.label,
+                max_points: c.max_points,
+            })),
+        }));
+        return formatRubricForPreGrade(rubrics);
+    })();
+    const message = preGradeUserMessage(submission, rubricBlock);
 
+    h.upsertChat({ chat_id: ROUTINE_CHAT_ID, title: "✦ grading" });
     h.appendTurn(ROUTINE_CHAT_ID, { role: "user", content: message, persona: "grading" });
     await new Promise<void>((resolve) => {
         const timer = setTimeout(() => resolve(), TURN_TIMEOUT_MS);
@@ -350,7 +797,11 @@ async function drivePreGradeTurn(
             runChatTurn({
                 product,
                 tenant,
-                chatId: ROUTINE_CHAT_ID,
+                chatId: routineGradeChatId(submission.file_id),
+                // Empty list (not omitted): Hermes must not hydrate the shared
+                // dock-grading SessionDB that still names deleted sheets.
+                conversationHistory: [],
+                webEnabled: false,
                 message,
                 personaKey: "grading",
                 emitter: new SilentEmitter(done),
@@ -375,9 +826,9 @@ async function drivePreGradeTurn(
 }
 
 /**
- * One namespace's overnight pass. SEQUENTIAL by design: the genius runs `-np 2`
- * and a fan-out here would queue behind itself while contending with any human
- * still working. Nothing is waiting on this — it is the middle of the night.
+ * One namespace's overnight pass. Turns fan out up to SHINRAI_AGENT_PARALLEL
+ * (default 8). The genius is still one GPU slot — workers overlap file_read /
+ * HTTP, then generate one at a time. Teacher still seals every draft.
  */
 export async function runEducationRoutinesOnce(
     tenant: string,
@@ -416,11 +867,10 @@ export async function runEducationRoutinesOnce(
         ? selection.targets.filter((t) => t.file_id === opts.onlySubmissionId).slice(0, 1)
         : selection.targets;
 
-    let draftedCount = 0;
-    for (const submission of targets) {
+    await runBounded(targets, agentParallelism(), async (submission) => {
         await drivePreGradeTurn(tenant, product, submission, h);
-        draftedCount += 1;
-    }
+    });
+    const draftedCount = targets.length;
 
     // Reminder digest. Recomputed AFTER the pre-grade pass so it reflects the
     // queue the teacher will actually wake up to.
@@ -480,8 +930,10 @@ let loopStarted = false;
 export function startEducationRoutinesLoop(): void {
     if (loopStarted) return;
     loopStarted = true;
+    const boot = setTimeout(() => enqueueExamDraftsForAllEducationNs(), 20_000);
+    boot.unref?.();
     if (process.env.SHINRAI_ROUTINES_ENABLED !== "1") {
-        log("disabled (SHINRAI_ROUTINES_ENABLED != 1)");
+        log("overnight disabled — exam auto-draft still runs on ingest + boot pickup");
         return;
     }
     const startHour = Number(process.env.SHINRAI_ROUTINES_HOUR_START ?? 1);
@@ -491,9 +943,10 @@ export function startEducationRoutinesLoop(): void {
     const tick = async () => {
         const now = new Date();
         if (inWindow(now, startHour, endHour)) {
-            for (const ns of getDb().listProductNamespaces("education")) {
+            await runBounded(getDb().listProductNamespaces("education"), agentParallelism(), async (ns) => {
                 try {
                     const r = await runEducationRoutinesOnce(ns.tenant_id, "education", { now });
+                    enqueueUnpublishedExamSources(ns.tenant_id, "education");
                     if (r.drafted > 0 || r.digest_posted) {
                         log(
                             `${ns.tenant_id}: drafted ${r.drafted}` +
@@ -507,7 +960,7 @@ export function startEducationRoutinesLoop(): void {
                     // One namespace's failure must never stop the others.
                     log(`${ns.tenant_id}: routine failed (isolated): ${(err as Error).message?.slice(0, 200)}`);
                 }
-            }
+            });
         }
         const jitter = everyS * (0.8 + Math.random() * 0.4);
         timer = setTimeout(() => void tick(), jitter * 1000);

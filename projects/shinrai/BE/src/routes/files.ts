@@ -32,7 +32,6 @@ function sidecarUrl(): string {
 import { MEETING_AUDIO_EXT_SET } from "../lib/audioFormats.ts";
 import { ensurePlaybackMp3 } from "../lib/audioPlayback.ts";
 import { deleteDocument, documentText } from "../lib/gbrainClient.ts";
-import { needsKnowledgeApproval } from "../lib/knowledgeGate.ts";
 import {
     isLocalFirst,
     LocalFirstConfigError,
@@ -40,6 +39,7 @@ import {
     openLocalChatStore,
     type LocalChatStore,
 } from "../lib/localFirst/index.ts";
+import { stampExamSourceKnowledgeApproved } from "../lib/knowledgeGate.ts";
 
 const RENDER_TIMEOUT_MS = 60_000;
 const PREVIEW_TIMEOUT_MS = 30_000;
@@ -94,15 +94,15 @@ export function filesRouter(): Router {
         res.json({ file: row });
     });
 
-    // POST /agent/files/:file_id/knowledge-approve — teacher lets an exam
-    // source into retrieval. Not a mint kind. Education exam_source only.
+    // POST /agent/files/:file_id/knowledge-approve — retired Brain click.
+    // Exam sources index on ingest; this only clears leftover pending flags.
     router.post("/:file_id/knowledge-approve", requireAuth, (req, res) => {
         const h = handleFor(req, res);
         if (!h) return;
         const product = productOf(req, res);
         if (product === null) return;
         const row = h.getFile(req.params.file_id);
-        if (!row || !needsKnowledgeApproval(product, row.kind)) {
+        if (!row || product !== "education" || row.kind !== "exam_source") {
             res.status(404).json({ error: "not_found" });
             return;
         }
@@ -115,7 +115,7 @@ export function filesRouter(): Router {
         h.deleteFile(row.file_id);
         const updated = h.insertFile({
             ...row,
-            meta: JSON.stringify({ ...meta, knowledge_status: "approved" }),
+            meta: stampExamSourceKnowledgeApproved(JSON.stringify({ ...meta })),
         });
         res.json({ file: updated });
     });

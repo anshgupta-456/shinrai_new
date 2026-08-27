@@ -163,3 +163,22 @@ test("backfill copies file-row grades once and never auto-binds a student", () =
     assert.equal(edu.listGradeItems(g.grade_id).length, 1);
     db.close();
 });
+
+test("insertGrade lands duplicate question_ids instead of throwing UNIQUE", () => {
+    const db = tmpDb();
+    const edu = db.open("t1", "education");
+    const g = edu.insertGrade({
+        submission_id: "file_dup",
+        score: "2/2",
+        items: [
+            { question_id: "q1", awarded: "1", max: "1", evidence_quote: "first" },
+            { question_id: "q1", awarded: "1", max: "1", evidence_quote: "second" },
+        ],
+    });
+    const items = edu.listGradeItems(g.grade_id);
+    assert.equal(items.length, 2);
+    assert.equal(items[0]?.question_id, "q1");
+    assert.equal(items[1]?.question_id, "q1#2");
+    assert.equal(items[1]?.evidence_quote, "second");
+    db.close();
+});

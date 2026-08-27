@@ -1,5 +1,5 @@
 /**
- * knowledgeGate.test.mts — exam sources stay out of retrieval until approved.
+ * knowledgeGate.test.mts — exam sources index into Brain without a second click.
  * Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
  */
 import assert from "node:assert/strict";
@@ -10,63 +10,59 @@ import {
     mergeKnowledgeMeta,
     needsKnowledgeApproval,
     pendingKnowledgeIds,
+    stampExamSourceKnowledgeApproved,
     withholdPendingHits,
 } from "../../src/lib/knowledgeGate.ts";
 
-test("only education exam_source is gated", () => {
-    assert.equal(needsKnowledgeApproval("education", "exam_source"), true);
-    assert.equal(needsKnowledgeApproval("education", "submission"), false);
-    assert.equal(needsKnowledgeApproval("education", "doc"), false);
-    assert.equal(needsKnowledgeApproval("corporate", "exam_source"), false);
-    assert.equal(needsKnowledgeApproval("corporate", "doc"), false);
-});
-
-test("ingest meta is pending only for the gated kind", () => {
+test("exam sources stamp approved on ingest — no Brain-page click", () => {
+    assert.equal(needsKnowledgeApproval("education", "exam_source"), false);
     assert.deepEqual(knowledgeIngestMeta("education", "exam_source"), {
-        knowledge_status: "pending",
+        knowledge_status: "approved",
     });
     assert.deepEqual(knowledgeIngestMeta("education", "submission"), {});
-    assert.deepEqual(knowledgeIngestMeta("corporate", "exam_source"), {});
 });
 
-test("absent knowledge_status is approved (grandfathered rows stay searchable)", () => {
+test("leftover pending flags are treated as approved so Brain search works", () => {
     assert.equal(knowledgeStatusOf(""), "approved");
     assert.equal(knowledgeStatusOf("{}"), "approved");
-    assert.equal(knowledgeStatusOf('{"knowledge_status":"pending"}'), "pending");
+    assert.equal(knowledgeStatusOf('{"knowledge_status":"pending"}'), "approved");
     assert.equal(knowledgeStatusOf('{"knowledge_status":"approved"}'), "approved");
-    assert.equal(knowledgeStatusOf("not-json"), "approved");
 });
 
-test("pending ids and withhold are ns-local to the file list given", () => {
+test("pending ids are empty even when old rows still say pending", () => {
     const pending = pendingKnowledgeIds([
         { file_id: "src-a", meta: '{"knowledge_status":"pending"}' },
         { file_id: "src-b", meta: "{}" },
-        { file_id: "src-c", meta: '{"knowledge_status":"approved"}' },
     ]);
-    assert.deepEqual([...pending], ["src-a"]);
+    assert.equal(pending.size, 0);
     const hits = withholdPendingHits(
         [
-            { document_id: "src-a", quote: "hidden" },
+            { document_id: "src-a", quote: "visible" },
             { document_id: "src-b", quote: "ok" },
         ],
         pending,
     );
-    assert.deepEqual(hits.map((h) => h.document_id), ["src-b"]);
+    assert.deepEqual(hits.map((h) => h.document_id), ["src-a", "src-b"]);
 });
 
-test("ingest status rewrites do not un-approve a teacher confirmation", () => {
+test("ingest status rewrites stamp leftover pending as approved", () => {
     const merged = mergeKnowledgeMeta(
-        "education",
-        "exam_source",
-        '{"knowledge_status":"approved","status":"done"}',
-        { status: "embedding", blob_ext: "pdf" },
-    );
-    assert.equal(merged.knowledge_status, "approved");
-    const stillPending = mergeKnowledgeMeta(
         "education",
         "exam_source",
         '{"knowledge_status":"pending"}',
         { status: "done" },
     );
-    assert.equal(stillPending.knowledge_status, "pending");
+    assert.equal(merged.knowledge_status, "approved");
+    assert.equal(merged.status, "done");
+});
+
+test("leftover pending meta is rewritten approved on disk", () => {
+    assert.equal(
+        stampExamSourceKnowledgeApproved('{"knowledge_status":"pending","chunks_indexed":3}'),
+        '{"knowledge_status":"approved","chunks_indexed":3}',
+    );
+    assert.equal(
+        stampExamSourceKnowledgeApproved('{"knowledge_status":"approved"}'),
+        '{"knowledge_status":"approved"}',
+    );
 });

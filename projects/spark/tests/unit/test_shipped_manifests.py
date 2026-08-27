@@ -281,9 +281,19 @@ def test_the_genius_is_pinned_and_therefore_never_idles_out() -> None:
 def test_the_genius_context_arithmetic_matches_what_the_resolver_will_emit() -> None:
     """`plugins/args.py` multiplies these into llama.cpp's `-c` (total across slots). Pinning
     the product here means a manifest edit that breaks the arithmetic fails a test rather than
-    silently giving each session a fraction of its declared context."""
-    policy = unwrap(_parse(GENIUS)).policy
-    assert int(policy.max_context_per_session) * int(policy.max_concurrent_sequences) == 294_912
+    silently giving each session a fraction of its declared context.
+
+    2026-08-27: one GPU slot (`-np 1`). The slot owns the full trained context
+    (`capabilities.max_context` = 262144). A second sequence would be a second slot.
+    """
+    manifest = unwrap(_parse(GENIUS))
+    policy = manifest.policy
+    per_session = int(policy.max_context_per_session)
+    slots = int(policy.max_concurrent_sequences)
+    assert slots == 1
+    assert int(policy.max_batch_width) == 1
+    assert per_session == int(manifest.capabilities.max_context) == 262_144
+    assert per_session * slots == 262_144
 
 
 # hermes refuses a `model.context_length` below this, so the runtime homes declare exactly it.

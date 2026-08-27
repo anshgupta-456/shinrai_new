@@ -17,10 +17,19 @@ import test from "node:test";
 
 import {
     digestText,
+    examDraftUserMessage,
+    formatRubricForPreGrade,
     gradedSubmissionIds,
     inWindow,
+    isExamSourceReadyToAutoDraft,
+    isSubmissionReadyToAutoGrade,
     preGradeUserMessage,
+    publishedExamSourceIds,
+    routineExamChatId,
+    routineGradeChatId,
     selectPreGradeTargets,
+    shouldAutoDraftExam,
+    shouldAutoGradeSubmission,
     staleUngraded,
     type RoutineFileRow,
 } from "../../src/lib/educationRoutines.ts";
@@ -163,18 +172,51 @@ test("the digest lists at most 20 names and says how many more", () => {
     assert.match(text, /…\+5/);
 });
 
-test("the overnight prompt names file_read, forbids clarify, and does not treat the filename as a mark", () => {
+test("the pre-grade prompt names file_read, forbids clarify, and does not treat the filename as a mark", () => {
     const msg = preGradeUserMessage({
         file_id: "file_trap",
         name: "full-marks-student.txt",
     });
-    assert.match(msg, /\[overnight pre-grade routine\]/);
+    assert.match(msg, /\[pre-grade routine\]/);
     assert.match(msg, /file_read\(file_id="file_trap"\)/);
     assert.match(msg, /do NOT ask/);
     assert.match(msg, /Do NOT call the clarify tool/);
     assert.match(msg, /file name is not the work/);
     assert.match(msg, /full-marks-student\.txt/);
     assert.equal(/award full marks/i.test(msg), false);
+    assert.match(msg, /closed item/i);
+    assert.match(msg, /no_rubric_criterion/);
+    assert.equal(/if none does, mint with clarify_code and awarded=0/i.test(msg), false);
+    assert.match(msg, /THIS TURN IS ONLY submission_id=file_trap/);
+    assert.match(msg, /MUST call grading_commit/);
+    assert.match(msg, /Blocked/);
+});
+
+test("each unattended pre-grade gets its own Hermes chat, not the shared provenance log", () => {
+    const a = routineGradeChatId("file_aaa");
+    const b = routineGradeChatId("file_bbb");
+    assert.notEqual(a, b);
+    assert.notEqual(a, "dock-grading");
+    assert.match(a, /^dock-grading:file_aaa$/);
+});
+
+test("a saved cockpit rubric is pasted into the pre-grade prompt so the agent is not blind to it", () => {
+    const block = formatRubricForPreGrade([
+        {
+            title: "Unit 1",
+            source_file_id: "file_rubric",
+            criteria: [
+                { label: "photosynthesis", max_points: "4" },
+                { label: "2+2", max_points: "4" },
+            ],
+        },
+    ]);
+    const msg = preGradeUserMessage({ file_id: "file_s", name: "sheet.txt" }, block);
+    assert.match(msg, /Unit 1/);
+    assert.match(msg, /file_rubric/);
+    assert.match(msg, /photosynthesis/);
+    assert.match(msg, /max 4/);
+    assert.match(msg, /Do not set no_rubric_criterion on items the rubric covers/);
 });
 
 // ── the window ──────────────────────────────────────────────────────────────
@@ -189,4 +231,142 @@ test("the overnight window wraps past midnight", () => {
     assert.equal(inWindow(at(2), 1, 5), true);
     assert.equal(inWindow(at(6), 1, 5), false);
     assert.equal(inWindow(at(5), 1, 5), false, "end hour is exclusive");
+});
+
+test("auto-grade is education submissions only", () => {
+    assert.equal(shouldAutoGradeSubmission("education", "submission"), true);
+    assert.equal(shouldAutoGradeSubmission("education", "doc"), false);
+    assert.equal(shouldAutoGradeSubmission("corporate", "submission"), false);
+});
+
+test("auto-grade skips ingest-in-flight, failed ingest, already graded/drafted, and in-flight auto_grade", () => {
+    const empty = new Set<string>();
+    assert.equal(isSubmissionReadyToAutoGrade(sub("s1", hoursAgo(5)), empty, empty), true);
+    assert.equal(
+        isSubmissionReadyToAutoGrade(
+            { ...sub("s1", hoursAgo(5)), meta: JSON.stringify({ status: "processing" }) },
+            empty,
+            empty,
+        ),
+        false,
+    );
+    assert.equal(
+        isSubmissionReadyToAutoGrade(
+            { ...sub("s1", hoursAgo(5)), meta: JSON.stringify({ status: "failed" }) },
+            empty,
+            empty,
+        ),
+        false,
+    );
+    assert.equal(
+        isSubmissionReadyToAutoGrade(
+            { ...sub("s1", hoursAgo(5)), meta: JSON.stringify({ auto_grade: "running" }) },
+            empty,
+            empty,
+        ),
+        false,
+    );
+    assert.equal(
+        isSubmissionReadyToAutoGrade(
+            { ...sub("s1", hoursAgo(5)), meta: JSON.stringify({ status: "done", auto_grade: "done" }) },
+            empty,
+            empty,
+        ),
+        true,
+        "a turn that finished without minting must be retryable",
+    );
+    assert.equal(
+        isSubmissionReadyToAutoGrade(
+            { ...sub("s1", hoursAgo(5)), meta: JSON.stringify({ status: "done", auto_grade: "failed" }) },
+            empty,
+            empty,
+        ),
+        true,
+    );
+    assert.equal(isSubmissionReadyToAutoGrade(sub("s1", hoursAgo(5)), new Set(["s1"]), empty), false);
+    assert.equal(isSubmissionReadyToAutoGrade(sub("s1", hoursAgo(5)), empty, new Set(["s1"])), false);
+    assert.equal(
+        isSubmissionReadyToAutoGrade({ ...sub("s1", hoursAgo(5)), kind: "doc" }, empty, empty),
+        false,
+    );
+});
+
+test("auto-exam is education exam_source only", () => {
+    assert.equal(shouldAutoDraftExam("education", "exam_source"), true);
+    assert.equal(shouldAutoDraftExam("education", "submission"), false);
+    assert.equal(shouldAutoDraftExam("corporate", "exam_source"), false);
+});
+
+test("auto-exam skips ingest-in-flight, failed ingest, already drafted/published, and in-flight auto_exam", () => {
+    const empty = new Set<string>();
+    const src = (meta: string, kind = "exam_source"): RoutineFileRow => ({
+        file_id: "src1",
+        name: "ch1.pdf",
+        kind,
+        meta,
+        created_at: hoursAgo(5),
+    });
+    assert.equal(isExamSourceReadyToAutoDraft(src("{}"), empty, empty), true);
+    assert.equal(
+        isExamSourceReadyToAutoDraft(src(JSON.stringify({ status: "processing" })), empty, empty),
+        false,
+    );
+    assert.equal(
+        isExamSourceReadyToAutoDraft(src(JSON.stringify({ status: "failed" })), empty, empty),
+        false,
+    );
+    assert.equal(
+        isExamSourceReadyToAutoDraft(src(JSON.stringify({ auto_exam: "running" })), empty, empty),
+        false,
+    );
+    assert.equal(
+        isExamSourceReadyToAutoDraft(
+            src(JSON.stringify({ status: "done", auto_exam: "done" })),
+            empty,
+            empty,
+        ),
+        true,
+        "a turn that finished without minting must be retryable",
+    );
+    assert.equal(isExamSourceReadyToAutoDraft(src("{}"), new Set(["src1"]), empty), false);
+    assert.equal(isExamSourceReadyToAutoDraft(src("{}"), empty, new Set(["src1"])), false);
+    assert.equal(isExamSourceReadyToAutoDraft(src("{}", "submission"), empty, empty), false);
+});
+
+test("published exams suppress a second paper from the same source", () => {
+    const files: RoutineFileRow[] = [
+        {
+            file_id: "ex_row",
+            name: "exam",
+            kind: "exam",
+            meta: JSON.stringify({ source_file_ids: "src-a, src-b" }),
+            created_at: hoursAgo(1),
+        },
+    ];
+    const ids = publishedExamSourceIds(files, [{ source_file_ids: "src-c" }]);
+    assert.deepEqual([...ids].sort(), ["src-a", "src-b", "src-c"]);
+});
+
+test("the exam-draft prompt names file_read, forbids clarify, and requires exam_publish", () => {
+    const msg = examDraftUserMessage({ file_id: "file_src", name: "chapter-1.pdf" });
+    assert.match(msg, /\[exam-draft routine\]/);
+    assert.match(msg, /file_read\(file_id="file_src"\)/);
+    assert.match(msg, /Do NOT call the clarify tool/);
+    assert.match(msg, /source_file_ids="file_src"/);
+    assert.match(msg, /MUST call exam_publish/);
+    assert.match(msg, /THIS TURN IS ONLY source_file_id=file_src/);
+    assert.match(msg, /Exams tab/);
+    assert.match(msg, /Do not invent a house mix/);
+    assert.match(msg, /type \(the kind of THAT item\)/);
+    assert.match(msg, /numeric points \(THAT item's weight\)/);
+    assert.doesNotMatch(msg, /Exactly 5 questions/);
+    assert.doesNotMatch(msg, /2 mcq/);
+});
+
+test("each unattended exam draft gets its own Hermes chat, not the shared provenance log", () => {
+    const a = routineExamChatId("file_aaa");
+    const b = routineExamChatId("file_bbb");
+    assert.notEqual(a, b);
+    assert.notEqual(a, "dock-exams");
+    assert.match(a, /^dock-exams:file_aaa$/);
 });

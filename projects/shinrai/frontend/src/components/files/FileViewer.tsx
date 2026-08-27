@@ -19,6 +19,7 @@ import { SkeletonFilePage } from "@/components/ui/Skeleton";
 import { useApp } from "@/lib/app-context";
 import { productPath } from "@/lib/product-routes";
 import { parseFileQuality, qualityChip } from "@/lib/fileQuality";
+import { fileHasExtractedView } from "@/lib/fileExtractedView";
 import {
     getFileContent,
     getFilePage,
@@ -158,16 +159,15 @@ export function FileViewer({ row, onClose }: { row: FileRow; onClose: () => void
               ? meta.feedback
               : null;
     const chunksIndexed =
-        typeof meta.chunks_indexed === "number" ? meta.chunks_indexed : 0;
+        typeof meta.chunks_indexed === "number"
+            ? meta.chunks_indexed
+            : Number(meta.chunks_indexed) || 0;
     const pageCount = typeof meta.page_count === "number" ? meta.page_count : null;
     const quality = qualityChip(parseFileQuality(meta), locale === "ja");
     const extractable =
         !renderable && !textual && !recordMd && (chunksIndexed > 0 || hasBlob);
     const previewable = (textual || extractable) && !recordMd;
-    // Images ARE extractable: a .jpg/.png goes through the OCR lane at ingest
-    // (source_kind "ocr"), so GBrain holds its text. Gate on real indexed
-    // chunks, so an image whose OCR found nothing still gets no tab.
-    const hasExtractedView = !recordMd && (chunksIndexed > 0 || textual || extractable);
+    const hasExtractedView = fileHasExtractedView(row);
     const showToggle = hasExtractedView && (renderable || previewable);
 
     const copy = useMemo(
@@ -218,8 +218,10 @@ export function FileViewer({ row, onClose }: { row: FileRow; onClose: () => void
                 if (cancelled) return;
                 if (t === null || t === "") {
                     setUnavailable(true);
+                    setExtracted(null);
                     return;
                 }
+                setUnavailable(false);
                 setExtracted(t.slice(0, 100_000));
             });
             return () => {
@@ -286,7 +288,7 @@ export function FileViewer({ row, onClose }: { row: FileRow; onClose: () => void
             cancelled = true;
         };
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [row.file_id, page, mode, extractedGen, renderable, previewable, textual, isPdf, hasBlob, session?.token, product]);
+    }, [row.file_id, row.meta, page, mode, extractedGen, renderable, previewable, textual, isPdf, hasBlob, session?.token, product]);
 
     useEffect(
         () => () => {

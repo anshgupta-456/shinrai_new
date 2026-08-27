@@ -106,6 +106,14 @@ function resolveApprovalError(raw: string, messages: Messages): ApprovalErrorVie
     return { kind: "text", message: messages.approvalGenericFailed };
 }
 
+function approveButtonLabel(kind: ApprovalActionKind, locale: string, messages: Messages): string {
+    // Email/calendar actually send. A grade or exam seal does not.
+    if (kind === "grading_commit" || kind === "exam_publish") {
+        return locale === "ja" ? "承認する" : "Approve";
+    }
+    return messages.approve;
+}
+
 function actionKindLabel(kind: ApprovalActionKind, locale: string): string {
     const row = ACTION_KIND_LABELS[kind];
     return locale === "ja" ? row.ja : row.en;
@@ -294,7 +302,7 @@ export function ApprovalCard({ draft, onResolved, onApplyGradeCorrections, onCor
                     type="button"
                     className="approval-approve-btn shinrai-btn shinrai-btn-primary"
                     disabled={busy !== null || stamped}
-                    aria-label={messages.approve}
+                    aria-label={approveButtonLabel(draft.action_kind, locale, messages)}
                     aria-busy={busy === "approve"}
                     data-shinrai-moat="approve"
                     onClick={() => void act("approve")}
@@ -307,7 +315,7 @@ export function ApprovalCard({ draft, onResolved, onApplyGradeCorrections, onCor
                     ) : (
                         <>
                             <HankoSeal size={16} />
-                            {messages.approve}
+                            {approveButtonLabel(draft.action_kind, locale, messages)}
                         </>
                     )}
                 </button>

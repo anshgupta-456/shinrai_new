@@ -29,10 +29,57 @@ import { parseGradesheet, type GradeItem } from "../../../shared/educationContra
 /**
  * Evidence floor for graded answers. Far below the Action layer's prose default
  * of 12 because a correct answer is often tiny — "毎月25日です" (7), "x = 3" (5).
- * Anything shorter than this cannot be checked meaningfully, so it is reported
- * `unverifiable` (a flag for the teacher), never `verified`.
+ * A one-digit / one-letter key ("5", "B") is still checkable when it occupies
+ * its own line (the student's answer), and is still too short when it only
+ * appears inside a larger number or the stem ("25", "Q2 2+2").
  */
 export const MIN_QUOTE_CHARS_SHORT_ANSWER = 4;
+
+function nfkc(s: string): string {
+    return s.normalize("NFKC");
+}
+
+/** Drop trailing punctuation so "5." still matches a quote of "5". */
+function stripTrail(s: string): string {
+    return s.replace(/[\s.。．!！?？)）\]】]+$/g, "").trim();
+}
+
+function compact(s: string): string {
+    return stripTrail(nfkc(s).replace(/\s+/g, " ").trim());
+}
+
+function blankNorm(s: string): string {
+    return compact(s).replace(/[\u2018\u2019\u02BC]/g, "'");
+}
+
+/** A keyed answer that is legitimately tiny: a number, a choice letter, yes/no, or x=3. */
+export function isShortKeyedAnswer(quote: string): boolean {
+    const q = compact(quote);
+    if (/^(?:-?\d+(?:\.\d+)?|[A-Ea-e]|[tf]|yes|no|true|false|はい|いいえ|○|×)$/i.test(q)) {
+        return true;
+    }
+    return /^[a-zA-Z]\s*=\s*-?\d+(?:\.\d+)?$/.test(q);
+}
+
+function escapeRe(s: string): string {
+    return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+/**
+ * Whole-line (or "Answer: N") hit for a short key. "5" / "5." on its own line
+ * is the student's answer; "5" inside "25" is not.
+ */
+export function shortAnswerLineHit(quote: string, source: string): string | null {
+    const q = compact(quote);
+    if (!isShortKeyedAnswer(q)) return null;
+    const labeled = new RegExp(`^(?:answer|ans|答え|解答)\\s*[:：]?\\s*${escapeRe(q)}$`, "i");
+    for (const raw of source.split(/\r?\n/)) {
+        const line = compact(raw);
+        if (!line) continue;
+        if (line === q || labeled.test(line)) return quote.replace(/\s+/g, " ").trim();
+    }
+    return null;
+}
 
 /**
  * Quote looks like a hedge / truncated partial, yet the award is full marks.
@@ -47,7 +94,7 @@ const HEDGE_OR_TRUNCATION =
 
 /** Blank / no-answer markers that must never earn marks. */
 const BLANK_ANSWER =
-    /^(?:解答\s*[:：]\s*)?(?:\s*|—+|–+|-+|（?\s*空欄\s*）?|未回答|無回答|blank|n\/?a|なし)$/i;
+    /^(?:解答\s*[:：]\s*)?(?:\s*|—+|–+|-+|（?\s*空欄\s*）?|未回答|無回答|blank|n\/?a|なし|i don['\u2019]t know|idk|わからない|分かりません|知りません)$/i;
 
 /**
  * Rubric item is an unanswered/blank check — not "quote something on the page".
@@ -138,10 +185,15 @@ export function verifyGradesheet(
         }
         const normalized = raw.replace(/\s+/g, " ").trim();
         if (normalized.length < MIN_QUOTE_CHARS_SHORT_ANSWER) {
+            const lineHit = shortAnswerLineHit(normalized, submissionText);
+            if (lineHit) {
+                verified += 1;
+                continue;
+            }
             flagged.push({ question_id: item.question_id, evidence: "too_short" });
             continue;
         }
-        if (item.awarded > 0 && BLANK_ANSWER.test(normalized)) {
+        if (item.awarded > 0 && BLANK_ANSWER.test(blankNorm(normalized))) {
             flagged.push({ question_id: item.question_id, evidence: "blank_credit" });
             continue;
         }

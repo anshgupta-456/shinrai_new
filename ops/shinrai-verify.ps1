@@ -44,7 +44,7 @@ function Get-EnvValue($name) {
 }
 
 $failures = 0
-function Probe($label, $url, $token) {
+function Probe($label, $url, $token, $optional) {
     $headers = @{}
     if ($token) { $headers["Authorization"] = "Bearer $token" }
     try {
@@ -53,6 +53,10 @@ function Probe($label, $url, $token) {
     }
     catch {
         $code = $_.Exception.Response.StatusCode.value__
+        if ($optional) {
+            Say ("  {0,-22} COLD ({1})" -f $label, $(if ($code) { $code } else { "no response" }))
+            return
+        }
         Say ("  {0,-22} FAIL ({1})" -f $label, $(if ($code) { $code } else { "no response" }))
         $script:failures++
     }
@@ -77,14 +81,15 @@ Probe "qwen-warm :8098"     "http://127.0.0.1:8098/health"
 Say "H200 (via tunnel)"
 Probe "spark :8900"         "http://127.0.0.1:8900/health/ready" $spark
 Probe "genius :8910"        "http://127.0.0.1:8910/v1/models" $genius
-Probe "sil :8700"           "http://127.0.0.1:8700/health" $sil
+Probe "sil :8700"           "http://127.0.0.1:8700/health" $sil $true
 Probe "gbrain :8210"        "http://127.0.0.1:8210/health"
 Probe "ingest :8209"        "http://127.0.0.1:8209/health"
 Probe "paddle-ocr :8829"    "http://127.0.0.1:8829/health"
 Probe "unlimited-ocr :9010" "http://127.0.0.1:9010/health"
-Probe "hermes-corp :8801"   "http://127.0.0.1:8801/health"
-Probe "hermes-edu :8802"    "http://127.0.0.1:8802/health"
-Probe "hermes-factory:8805" "http://127.0.0.1:8805/health"
+Probe "hermes-corp :8801"   "http://127.0.0.1:8801/health" "" $true
+Probe "hermes-edu :8802"    "http://127.0.0.1:8802/health" "" $true
+Probe "hermes-factory:8805" "http://127.0.0.1:8805/health" "" $true
+Probe "hermes-warm :8899"   "http://127.0.0.1:8899/health" "" $true
 
 # ── identity: the failure with no symptom ────────────────────────────────────
 # WHICH PROCESS owns 8210 is the ground truth, not what any document contains.

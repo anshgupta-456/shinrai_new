@@ -152,8 +152,11 @@ export default function GradingPage() {
                         },
                         {
                             label: locale === "ja" ? "AI採点ドラフト" : "AI grade draft",
-                            detail: selected ? messages.gradingCommandEvidenceSelectedDetail : messages.dockGradePromptGeneric,
-                            state: selected ? "ready" : "waiting",
+                            detail:
+                                locale === "ja"
+                                    ? "アップロードごとに採点ドラフトが始まります。確定は印鑑です。"
+                                    : "Each upload drafts a grade. The seal is still yours.",
+                            state: pendingGrades > 0 ? "attention" : submissionCount > 0 ? "ready" : "waiting",
                         },
                         {
                             label: locale === "ja" ? "教師承認" : "Teacher seal",

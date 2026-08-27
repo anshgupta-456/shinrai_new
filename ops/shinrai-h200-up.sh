@@ -1,24 +1,23 @@
 #!/usr/bin/env bash
-# shinrai-h200-up.sh — STEP 1 command center: Spark / H200 AI plane.
+# shinrai-h200-up.sh — STEP 1: H200 AI plane on ONE GPU.
 # Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
 #
 # Run ON the H200 (from shinrai checkout):
-#   bash ops/shinrai-h200-up.sh              # bring up required plane
-#   bash ops/shinrai-h200-up.sh --status     # health matrix only
+#   bash ops/shinrai-h200-up.sh              # Spark+OCR on 1 GPU + CPU sidecars + Hermes/GBrain
+#   bash ops/shinrai-h200-up.sh --status
 #   bash ops/shinrai-h200-up.sh --force      # restart even if healthy
-#   bash ops/shinrai-h200-up.sh --with-qwen  # also warm Factory Qwen :8009
-#   bash ops/shinrai-h200-up.sh --with-12b   # also warm Gemma 12B vision :8005
-#   bash ops/shinrai-h200-up.sh --skip-ocr
 #
-# REQUIRED (always):
-#   :8900 Spark B1 (genius + embed + rerank) · :8910 genius OpenAI proxy
-#   :9010 Unlimited-OCR · :8829 Paddle · :8209 ingest · :8211 ASR
-#   :8700 SIL · :8210 GBrain · :8801 Hermes (when bringup includes them)
+# ONE GPU. Qwen :8009 and Gemma12B :8005 stay off. Factory VLM = Pipeline A + genius :8910.
+# Extra-GPU sidecars require an explicit override:
+#   bash ops/shinrai-h200-up.sh --allow-extra-gpu --with-qwen
 #
-# COLD by default (laptop auto-warm / optional flags):
-#   :8009 Qwen3.5-9B Factory VLM · :8005 Gemma 4 12B QAT vision
+# REQUIRED:
+#   :8900 Spark (genius + embed + rerank) · :8910 genius OpenAI proxy
+#   :9010 Unlimited-OCR (same gpurun as Spark) · :8829 Paddle · :8209 ingest · :8211 ASR
+#   :8210 GBrain · Hermes SKU mutex (:8899 warm; only the active SKU hot on 8801/8802/8805)
 #
-# STEP 2 (laptop): powershell -File ops/shinrai-laptop-up.ps1
+# STEP 2 (laptop): powershell -File ops/shinrai-tunnel-up.ps1
+# STEP 3 (laptop): powershell -File ops/shinrai-laptop-up.ps1
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -28,6 +27,7 @@ FORCE=0
 WITH_QWEN=0
 WITH_12B=0
 SKIP_OCR=0
+ALLOW_EXTRA_GPU=0
 MODE=up
 
 for arg in "$@"; do
@@ -36,10 +36,11 @@ for arg in "$@"; do
     --force|-f) FORCE=1 ;;
     --with-qwen) WITH_QWEN=1 ;;
     --with-12b|--with-gemma12b) WITH_12B=1 ;;
+    --allow-extra-gpu) ALLOW_EXTRA_GPU=1 ;;
     --skip-ocr) SKIP_OCR=1 ;;
     --up) MODE=up ;;
     -h|--help)
-      sed -n '2,28p' "$0"
+      sed -n '2,22p' "$0"
       exit 0
       ;;
     *)
@@ -55,10 +56,11 @@ log() { printf '[h200-up] %s\n' "$*"; }
 [[ -f "$ROOT/ops/h200-server-bringup.sh" ]] || die "missing ops/h200-server-bringup.sh"
 [[ -f "$ROOT/ops/h200-server-port-audit.sh" ]] || die "missing ops/h200-server-port-audit.sh"
 
-TOK="${SHINRAI_SPARK_TOKEN:?set SHINRAI_SPARK_TOKEN in the environment}"
-if [[ -z "${SHINRAI_SPARK_TOKEN:-}" && -f "$HOME/.shinrai/spark-dev-tokens.txt" ]]; then
+TOK="${SHINRAI_SPARK_TOKEN:-}"
+if [[ -z "$TOK" && -f "$HOME/.shinrai/spark-dev-tokens.txt" ]]; then
   TOK="$(awk -F: 'NF && $0 !~ /^#/ {print $1; exit}' "$HOME/.shinrai/spark-dev-tokens.txt" | tr -d '\r')"
 fi
+[[ -n "$TOK" ]] || die "set SHINRAI_SPARK_TOKEN or ~/.shinrai/spark-dev-tokens.txt"
 export SHINRAI_SPARK_TOKEN="$TOK"
 
 _http_code() {
@@ -112,20 +114,36 @@ status_matrix() {
   _row 8829 "/health" "paddle-ocr-jpn" "REQUIRED" || fail=1
   _row 8209 "/health" "ingest-sidecar" "WARM" || true
   _row 8211 "/health" "asr-whisper" "WARM" || true
-  _row 8700 "/health" "sil" "REQUIRED" || fail=1
+  _row 8700 "/health" "sil" "WARM" || true
   _row 8210 "/health" "gbrain" "REQUIRED" || fail=1
-  _row 8801 "/health" "hermes-corp" "REQUIRED" || fail=1
-  echo "  --- cold sidecars (OK down until Factory needs them) ---"
-  _row 8009 "/v1/models" "qwen9b-factory-vlm" "COLD-OK" || true
-  _row 8005 "/v1/models" "gemma12b-factory-vision" "COLD-OK" || true
+  _row 8899 "/health" "hermes-sku-warm" "REQUIRED" || fail=1
+  _row 8801 "/health" "hermes-corp" "COLD-OK" || true
+  _row 8802 "/health" "hermes-edu" "COLD-OK" || true
+  _row 8805 "/health" "hermes-factory" "COLD-OK" || true
+  if ! curl -sf --max-time 3 http://127.0.0.1:8801/health >/dev/null 2>&1 \
+    && ! curl -sf --max-time 3 http://127.0.0.1:8802/health >/dev/null 2>&1 \
+    && ! curl -sf --max-time 3 http://127.0.0.1:8805/health >/dev/null 2>&1; then
+    log "STATUS: no Hermes SKU is hot (need one of :8801/:8802/:8805)"
+    fail=1
+  fi
+  echo "  --- extra GPU sidecars (must stay DOWN on 1-GPU plane) ---"
+  _row 8009 "/v1/models" "qwen9b-factory-vlm" "MUST-DOWN" || true
+  _row 8005 "/v1/models" "gemma12b-factory-vision" "MUST-DOWN" || true
   echo "  --------------------------------------------------------------"
+  if curl -fsS --max-time 2 http://127.0.0.1:8009/v1/models >/dev/null 2>&1 \
+    || curl -fsS --max-time 2 http://127.0.0.1:8005/v1/models >/dev/null 2>&1; then
+    log "STATUS: extra GPU sidecar is UP — 1-GPU plane violated"
+    fail=1
+  fi
   if command -v gpurun >/dev/null 2>&1; then
     echo
     gpurun --status 2>/dev/null | head -14 || true
   fi
   echo
-  echo "Spark residency: max_llm_residents=1 · KV ~90GB (B1)"
-  echo "STEP 2 (laptop): powershell -ExecutionPolicy Bypass -File ops/shinrai-laptop-up.ps1"
+  echo "Spark residency: max_llm_residents=1 · Spark+OCR share ONE gpurun"
+  echo "Hermes SKU mutex: one gateway hot; siblings cold until Core warms :8899"
+  echo "STEP 2 (laptop): powershell -ExecutionPolicy Bypass -File ops/shinrai-tunnel-up.ps1"
+  echo "STEP 3 (laptop): powershell -ExecutionPolicy Bypass -File ops/shinrai-laptop-up.ps1"
   if [[ "$fail" -ne 0 ]]; then
     echo
     log "STATUS: REQUIRED gaps — re-run: bash ops/shinrai-h200-up.sh"
@@ -141,6 +159,9 @@ status() {
 }
 
 warm_qwen() {
+  if [[ "$ALLOW_EXTRA_GPU" != "1" ]]; then
+    die "Qwen :8009 needs a second GPU. Refusing. Pass --allow-extra-gpu --with-qwen only if you mean it."
+  fi
   if curl -fsS --max-time 3 "http://127.0.0.1:8009/v1/models" >/dev/null 2>&1; then
     log "Qwen :8009 already warm"
     return 0
@@ -151,6 +172,9 @@ warm_qwen() {
 }
 
 warm_12b() {
+  if [[ "$ALLOW_EXTRA_GPU" != "1" ]]; then
+    die "Gemma12B :8005 needs a second GPU. Refusing. Pass --allow-extra-gpu --with-12b only if you mean it."
+  fi
   if curl -fsS --max-time 3 "http://127.0.0.1:8005/v1/models" >/dev/null 2>&1; then
     log "Gemma12B :8005 already warm"
     return 0
@@ -170,12 +194,26 @@ fi
 
 export FORCE_RESTART="$FORCE"
 export SKIP_OCR
-# Unlimited-OCR: 1 GPU (gpurun -g count), not 2
 export GPU_ID="${GPU_ID:-1}"
 
-log "STEP 1 — full H200 AI plane (Spark + OCR + ASR + ingest + paddle + agent/brain)"
-log "  FORCE_RESTART=$FORCE  SKIP_OCR=$SKIP_OCR  OCR_GPU_COUNT=$GPU_ID  WITH_QWEN=$WITH_QWEN  WITH_12B=$WITH_12B"
-bash "$ROOT/ops/h200-server-bringup.sh"
+if [[ "$WITH_QWEN" == "1" || "$WITH_12B" == "1" ]] && [[ "$ALLOW_EXTRA_GPU" != "1" ]]; then
+  die "--with-qwen / --with-12b start a second GPU. Default is 1 GPU. Pass --allow-extra-gpu if you really want that."
+fi
+
+log "STEP 1 — 1-GPU AI plane (Spark + OCR together) then CPU sidecars + Hermes/GBrain"
+log "  FORCE_RESTART=$FORCE  SKIP_OCR=$SKIP_OCR  ALLOW_EXTRA_GPU=$ALLOW_EXTRA_GPU"
+
+if [[ "$SKIP_OCR" == "1" ]]; then
+  log "SKIP_OCR=1 — Spark B1 only (still one gpurun), no Unlimited-OCR"
+  export SKIP_OCR=1
+  bash "$ROOT/ops/h200-server-bringup.sh"
+else
+  bash "$ROOT/ops/h200-1gpu-plane.sh"
+  export SKIP_SPARK=1
+  export SKIP_OCR=1
+  log "CPU remainder: paddle · ingest · ASR · genius proxy · Hermes ×3 · GBrain"
+  bash "$ROOT/ops/h200-server-bringup.sh"
+fi
 
 if [[ "$WITH_QWEN" == "1" ]]; then
   warm_qwen
@@ -190,4 +228,4 @@ if [[ -f "$ROOT/ops/h200-stage-gemma12b-for-spark.sh" ]]; then
 fi
 
 status_matrix || true
-log "H200 STEP 1 done — next: STEP 2 on laptop → ops/shinrai-laptop-up.ps1"
+log "H200 STEP 1 done — next: laptop tunnel then laptop-up"

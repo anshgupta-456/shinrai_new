@@ -20,7 +20,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 
 export function ProfileMenu({ variant = "topbar" }: { variant?: "topbar" | "sidebar" }) {
-    const { session, messages, product, setProduct, locale, setLocale, setSession } =
+    const { session, messages, product, setProduct, locale, setLocale, setSession, skuPin } =
         useApp();
     const router = useRouter();
     const [open, setOpen] = useState(false);
@@ -160,6 +160,7 @@ export function ProfileMenu({ variant = "topbar" }: { variant?: "topbar" | "side
                             ))}
                         </div>
                     </div>
+                    {skuPin === null ? (
                     <Row
                         onClick={() => {
                             void (async () => {
@@ -195,6 +196,7 @@ export function ProfileMenu({ variant = "topbar" }: { variant?: "topbar" | "side
                               ? messages.factory
                               : messages.corporate}
                     </Row>
+                    ) : null}
                     <hr className="border-[var(--line)]" />
                     <Row href={productPath(product, "settings")}>
                         <span aria-hidden>⚙</span>

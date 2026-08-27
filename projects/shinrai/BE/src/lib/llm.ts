@@ -41,6 +41,14 @@
  * self-consistency) must pass their own distinct per-pass seed — see consistency.ts.
  */
 
+import {
+    gpuBusyBackoffMs,
+    isRetryableGpuBusy,
+    parseRetryAfterMs,
+    peekResponseText,
+    sleepMs,
+} from "./agentParallelism.ts";
+
 export interface LlmMessage {
     role: "system" | "user" | "assistant";
     content: string;
@@ -155,13 +163,23 @@ export async function llmComplete(messages: LlmMessage[], opts: LlmOpts = {}): P
         body.chat_template_kwargs = { enable_thinking: opts.thinking === true };
     }
 
-    const res = await fetch(`${base}/chat/completions`, {
-        method: "POST",
-        headers: llmAuthHeaders(),
-        signal: AbortSignal.timeout(timeoutMs),
-        body: JSON.stringify(body),
-    });
-    if (!res.ok) throw new Error(`llm ${useFast ? "fastlane" : "genius"} ${res.status}`);
+    const signal = AbortSignal.timeout(timeoutMs);
+    let res: Response | undefined;
+    for (let attempt = 0; attempt < 8; attempt++) {
+        res = await fetch(`${base}/chat/completions`, {
+            method: "POST",
+            headers: llmAuthHeaders(),
+            signal,
+            body: JSON.stringify(body),
+        });
+        if (res.ok) break;
+        const peek = await peekResponseText(res);
+        if (!isRetryableGpuBusy(res.status, peek) || attempt + 1 >= 8) break;
+        await sleepMs(gpuBusyBackoffMs(attempt, parseRetryAfterMs(peek)), signal);
+    }
+    if (!res || !res.ok) {
+        throw new Error(`llm ${useFast ? "fastlane" : "genius"} ${res?.status ?? "failed"}`);
+    }
     const data = (await res.json()) as { choices?: { message?: { content?: string } }[] };
     return data.choices?.[0]?.message?.content ?? "";
 }

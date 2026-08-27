@@ -225,50 +225,31 @@ policy:
   # [POLICY] Zero = never idle out. The schema permits this only for a pinned model.
   idle_timeout_s: 0
   # [POLICY] Sized with the KV pool. `plugins/args.py` multiplies these into llama.cpp's
-  # `-c` (total across slots) and `-np` (slot count) — `-c` = 73728 × 4 = 294912.
+  # `-c` (total across slots) and `-np` (slot count).
   #
-  # ─── 2026-08-23: THE `-np 2` vs `-np 4` QUESTION, RESOLVED ──────────────────────────────
-  # This was 32768 × 4 = 131072, and two documents proposed dropping to `-np 2` to fix a real
-  # problem: hermes REFUSES a `model.context_length` below 64000, the runtime homes declare
-  # 64000, and 32768 per slot meant that declaration over-stated real capacity 2×. hermes
-  # therefore compressed prompts against a ceiling twice the one the engine could actually
-  # hold.
-  #
-  # BOTH HORNS OF THAT DILEMMA WERE WRONG.
-  #
-  # 1. It is a false dilemma. `-c` is DERIVED here, not fixed: the resolver multiplies
-  #    per-session context by slot count. Nothing ever required trading slots for context —
-  #    raising the per-session ceiling raises `-c` and leaves `-np` alone. The framing came
-  #    from reading a measured launch line (`-c 131072 -np 4`) as an input rather than an
-  #    output.
-  #
-  # 2. The proposed fix does not even clear the floor. `-np 2` was to give 65536 per slot,
-  #    but a slot must hold the context AND the generation: hermes's 64000 plus
-  #    SHINRAI_GENIUS_MAX_TOKENS (default 8192) = 72192. 65536 < 72192. It would have halved
-  #    concurrency and still under-provisioned, which is the worst available outcome.
+  # ─── 2026-08-27: ONE GPU SLOT ──────────────────────────────────────────────────────────
+  # Product ask: a single concurrent generation (`-np 1`) so Corporate / Education /
+  # Factory share one genius forward. App-level queues (auto-grade, ingest, mailbox
+  # sync, Factory sketch jobs) overlap I/O around that slot — they do not get a second
+  # sequence. `capabilities.max_context` is 262144 (n_ctx_train); the schema refuses a
+  # per-session ceiling above that, so the one slot owns the full trained context:
+  #     `-c` = 262144 × 1 = 262144
   #
   # THE INVARIANT, stated so it survives the next edit:
   #     max_context_per_session  ≥  hermes model.context_length + SHINRAI_GENIUS_MAX_TOKENS
   #                              =  64000 + 8192  =  72192
-  # 73728 is the smallest 1-KiB-aligned value that satisfies it (72 KiB), leaving 1536 tokens
-  # of slack — one ubatch. RAISING max_tokens WITHOUT RAISING THIS RE-BREAKS IT.
+  #     max_context_per_session  ≤  capabilities.max_context  =  262144
+  # RAISING max_tokens WITHOUT RAISING THIS RE-BREAKS IT.
   #
-  # WHAT IT COSTS, from this manifest's own measured terms:
-  #     g·c        13440 × 294912  = 3,963,617,280
-  #     C_seq·np   125829120 × 4   =   503,316,480
-  #     floor                      =   626,052,064
-  #                                  ───────────────
-  #     KV total                   = 5,092,985,824  (5.09 GB), against 2.891 GB at 4 × 32768
-  # A delta of +2.20 GB against a 60 GB `kv_pool_bytes`. Concurrency is untouched at 4 slots,
-  # so batch grading and delegate fan-out keep their width. There was never a trade to make.
-  max_concurrent_sequences: 4
-  max_context_per_session: 73728
-  # [POLICY] MoE latency lever (Arch Rev C4 / GPU OS §1.4). Until the H200 knee sweep lands a
-  # measured value, this equals `max_concurrent_sequences` so the dispatch cap is active rather
-  # than `None` (which admitted unbounded width). Schema requires ≤ max_concurrent_sequences;
-  # admits() uses strict `<`, so width 4 is refused and the operational ceiling is 3-wide.
-  # Re-measure with a concurrent width sweep and raise only after the knee is known.
-  max_batch_width: 4
+  # ─── 2026-08-23 (historical): this was 73728 × 4 = 294912. That width is retired. ────
+  # The 2026-08-23 write-up proved `-np 2` was a false dilemma against a 32768/slot
+  # under-declare. The floor (72192/slot) still holds; the width is now 1 by product
+  # policy, and the leftover KV goes into one conversation rather than four slots.
+  max_concurrent_sequences: 1
+  max_context_per_session: 262144
+  # [POLICY] MoE latency lever (Arch Rev C4 / GPU OS §1.4). Equals slot count so the
+  # dispatch cap is active rather than `None`. Schema requires ≤ max_concurrent_sequences.
+  max_batch_width: 1
   forbidden_flags:
     # `--swa-full` promotes every local layer to a global one on an iSWA model, multiplying KV
     # by roughly six and making every budget computed from this manifest wrong in the

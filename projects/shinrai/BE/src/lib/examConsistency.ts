@@ -52,7 +52,7 @@
  */
 import type { Product } from "./product.ts";
 import { mergeApprovalMeta } from "./approvalMeta.ts";
-import { llmComplete, type LlmMessage, type LlmOpts } from "./llm.ts";
+import { llmComplete, fastlaneUrl, type LlmMessage, type LlmOpts } from "./llm.ts";
 import { seamComplete } from "./inferenceSeam.ts";
 import { openNs } from "./nsDb.ts";
 import { isLocalFirst } from "./localFirst/config.ts";
@@ -105,6 +105,9 @@ export interface ExamConsistencyVerdict {
     disputed: { index: number; keyed: string; model: string; votes: number }[];
     /** 1-based positions where the passes did not agree with each other. */
     unstable: number[];
+    /** Fast-lane (different model) votes that disagree with the key. Absent if no fast-lane. */
+    independent_checked?: number;
+    independent_disputed?: { index: number; keyed: string; model: string }[];
 }
 
 /** A question we can cross-check: ≥2 choices and a key that identifies one. */
@@ -174,7 +177,13 @@ async function completeVia(
     opts: LlmOpts,
     tenant: string,
     product: Product,
+    lane: "genius" | "fastlane" = "genius",
 ): Promise<string> {
+    if (lane === "fastlane") {
+        // D-009: never fall back to genius — that would grade the model's own homework.
+        if (!fastlaneUrl()) return "";
+        return llmComplete(msgs, { ...opts, fast: true });
+    }
     const viaSeam = await seamComplete({
         surface: "exam.consistency",
         messages: msgs,
@@ -197,6 +206,7 @@ async function answerPass(
     seed: number,
     tenant: string,
     product: Product,
+    lane: "genius" | "fastlane" = "genius",
 ): Promise<Map<number, string>> {
     const out = new Map<number, string>();
     try {
@@ -224,14 +234,14 @@ async function answerPass(
             },
         ];
         const opts: LlmOpts = {
-            fast: false,
+            fast: lane === "fastlane",
             json: true,
             maxTokens: 4096,
             temperature,
             seed,
             timeoutMs: GENIUS_TIMEOUT_MS,
         };
-        const content = await completeVia(msgs, opts, tenant, product);
+        const content = await completeVia(msgs, opts, tenant, product, lane);
         const m = /\{[\s\S]*\}/.exec(content);
         if (!m) return out;
         const parsed = JSON.parse(m[0]) as { answers?: unknown };
@@ -311,6 +321,33 @@ export function aggregate(
     };
 }
 
+/**
+ * D-009: overlay a different-model (fast-lane) reading. Never mixed into the
+ * genius majority — that majority is still same-model self-consistency.
+ * Fast-lane disagreement is a separate advisory the teacher can see.
+ */
+export function applyIndependentChecker(
+    items: Checkable[],
+    verdict: ExamConsistencyVerdict,
+    independent: Map<number, string>,
+): ExamConsistencyVerdict {
+    const independent_disputed: { index: number; keyed: string; model: string }[] = [];
+    let independent_checked = 0;
+    for (const it of items) {
+        const letter = independent.get(it.index);
+        if (!letter) continue;
+        independent_checked += 1;
+        if (letter !== it.keyedLetter) {
+            independent_disputed.push({
+                index: it.index,
+                keyed: it.keyedLetter,
+                model: letter,
+            });
+        }
+    }
+    return { ...verdict, independent_checked, independent_disputed };
+}
+
 /** Fire-and-forget: attach an answer-key cross-check to an exam draft. */
 export function checkExamConsistency(opts: {
     tenant: string;
@@ -340,13 +377,25 @@ export function checkExamConsistency(opts: {
             no_keyed_choice: skipped.skipped_no_keyed_choice,
             over_cap: skipped.skipped_over_cap,
         });
+        let withIndependent = verdict;
+        if (fastlaneUrl()) {
+            const independent = await answerPass(
+                checkable,
+                0.2,
+                60_031,
+                tenant,
+                product,
+                "fastlane",
+            );
+            if (independent.size > 0) {
+                withIndependent = applyIndependentChecker(checkable, verdict, independent);
+            }
+        }
         try {
             const h = isLocalFirst()
                 ? openLocalChatStore(tenant, product)
                 : openNs(tenant, product);
-            // MERGE: the deterministic `paper` verdict lands on this same row,
-            // and a bare set would erase whichever finished second.
-            mergeApprovalMeta(h, draftId, { paper_consistency: verdict });
+            mergeApprovalMeta(h, draftId, { paper_consistency: withIndependent });
         } catch (err) {
             // eslint-disable-next-line no-console
             console.warn("[exam-consistency] meta write failed:", err);

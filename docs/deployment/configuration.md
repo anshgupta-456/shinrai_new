@@ -46,6 +46,10 @@ carry the narrower per-service tables; this page is the cross-cutting index.
 | `GOOGLE_OAUTH_CLIENT_ID/_SECRET/_REDIRECT_URI` | unset | Corporate-only Google integration |
 | `SHINRAI_ALLOW_DEV_LOGIN` / `SHINRAI_DISABLE_SIGNUP` / `SHINRAI_DEMO_ONLY_AUTH` | `0` | auth posture flags |
 | `SHINRAI_ALLOWED_PRODUCTS` | — | licensed SKUs; others → 403 |
+| `SHINRAI_PRODUCTS` | corporate education | hermes homes deploy/resync/bind-all mint; unset follows `SHINRAI_ALLOWED_PRODUCTS` |
+| `SHINRAI_PUBLIC_HOST` / `SHINRAI_API_PUBLIC_HOST` | shinrai.shristyverse.com / shinrai-api.shristyverse.com | cloudflared FE/API hostnames |
+| `CLOUDFLARED_TUNNEL_ID` | workstation tunnel UUID | locally-managed tunnel id |
+| `CLOUDFLARED_CONFIG_FILE` | `~/.shinrai/cloudflared-config.yml` after deploy | compose mount; unset → repo `cloudflared-config.yml` |
 
 ## Frontend
 
@@ -53,7 +57,7 @@ carry the narrower per-service tables; this page is the cross-cutting index.
 |---|---|
 | `NEXT_PUBLIC_SHINRAI_API_BASE` | API origin override |
 | `CORE_API_PROXY_TARGET` (default `http://127.0.0.1:3001`) | `/agent/*` rewrite target |
-| `NEXT_PUBLIC_SHINRAI_PRODUCT` | single-SKU pin (hides switcher) |
+| `NEXT_PUBLIC_SHINRAI_PRODUCT` | single-SKU pin (hides switcher). Baked at `core-fe` image build; unset/empty = workstation |
 | `NEXT_PUBLIC_SHINRAI_DEV_LOGIN` / `SHINRAI_ALLOW_DEV_LOGIN` | dev-login panel / route |
 | `NEXT_PUBLIC_SHINRAI_DISABLE_SIGNUP` / `NEXT_PUBLIC_SHINRAI_FACTORY_EVAL_PANEL` | UI gates |
 

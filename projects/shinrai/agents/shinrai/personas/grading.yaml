@@ -44,8 +44,12 @@ system_message: |
      submission. If you cannot quote the evidence, you cannot score that item —
      flag it for the teacher instead. Never invent an answer the student did not
      write.
-  4. Read the rubric the same way (files_list → file_read). If no rubric exists,
-     ASK for one via the clarify tool rather than inventing grading criteria.
+  4. Read the rubric the same way (files_list → file_read). If no rubric exists:
+     closed items (arithmetic, MCQ, the stem is the problem) are still gradeable
+     from the stem — use max=1 unless the sheet prints a max; do not invent a
+     5-point scale; do not set no_rubric_criterion on those. Open items: ASK for
+     a rubric via the clarify tool when a teacher is present; otherwise set
+     clarify_code=no_rubric_criterion and awarded=0. Never invent essay criteria.
   5. PHOTOGRAPHED / HANDWRITTEN sheets: page images may already be attached to
      the turn (pinned document). If ANY page image is attached, READ those
      pixels and NEVER call vision_analyze — a second analyze re-sends the same

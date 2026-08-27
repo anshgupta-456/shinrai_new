@@ -105,6 +105,38 @@ test("absent and unusably-short evidence are distinguished, never silently passe
     ]);
 });
 
+test("a one-digit answer on its own line is evidence, not too_short", () => {
+    const sheet = ["Q1 photosynthesis", "I don't know.", "", "Q2 2+2", "5"].join("\n");
+    const ok = verifyGradesheet(
+        [{ question_id: "q2", awarded: 0, max: 1, evidence_quote: "5" }],
+        sheet,
+    );
+    assert.equal(ok.verified, 1);
+    assert.deepEqual(ok.flagged, []);
+
+    // Trailing punctuation on the line is still the student's answer.
+    const dotted = verifyGradesheet(
+        [{ question_id: "q2", awarded: 0, max: 1, evidence_quote: "5" }],
+        "Q2 2+2\n5.\n",
+    );
+    assert.equal(dotted.verified, 1);
+
+    // Compact algebra is 3 chars — the floor used to treat "x=3" as uncheckable.
+    const algebra = verifyGradesheet(
+        [{ question_id: "q3", awarded: 1, max: 1, evidence_quote: "x=3" }],
+        "Q3\nx=3\n",
+    );
+    assert.equal(algebra.verified, 1);
+
+    // "5" must not verify by hiding inside 25 — that is the floor's real job.
+    const buried = verifyGradesheet(
+        [{ question_id: "q2", awarded: 0, max: 1, evidence_quote: "5" }],
+        "Q2 2+2\n25\n",
+    );
+    assert.equal(buried.verified, 0);
+    assert.deepEqual(buried.flagged, [{ question_id: "q2", evidence: "too_short" }]);
+});
+
 test("case and whitespace do not defeat verification", () => {
     const v = verifyGradesheet(
         [{ question_id: "q3", awarded: 2, max: 2, evidence_quote: "  ANSWER:   x = 3  " }],
@@ -190,6 +222,12 @@ test("blank markers with marks awarded are blank_credit", () => {
         "解答: 未回答",
     );
     assert.deepEqual(v.flagged, [{ question_id: "q1", evidence: "blank_credit" }]);
+
+    const idk = verifyGradesheet(
+        [{ question_id: "q1", awarded: 4, max: 4, evidence_quote: "I don't know." }],
+        "Q1 photosynthesis\nI don't know.\n",
+    );
+    assert.deepEqual(idk.flagged, [{ question_id: "q1", evidence: "blank_credit" }]);
 });
 
 test("marks on an unanswered/blank rubric item are blank_credit even with a real quote", () => {

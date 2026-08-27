@@ -22,7 +22,8 @@
  * /transcribe) are a DIFFERENT service and are NOT part of this client.
  */
 import type { Product } from "./product.ts";
-import { isLocalFirst, localSearch, localDocumentText, localDeleteDocument, openLocalChatStore } from "./localFirst/index.ts";
+import { isLocalFirst, localSearch, localDocumentText, localDeleteDocument, openLocalChatStore, openMirrorStore } from "./localFirst/index.ts";
+import { extractedTextFromMeta } from "./extractedText.ts";
 
 /** One ns-scoped search hit row, as GBrain /search returns it. */
 export interface BrainResult {
@@ -573,7 +574,18 @@ export async function index(
  * returns "" when grounding is off, unreachable, non-200, or the body has no
  * string text. Non-200 warns with the `[files] brain /document/text HTTP …`
  * prefix; the catch warns `[files] brain /document/text failed …`.
+ * When the brain is empty, fall back to sidecar/OCR text stored on the file row
+ * so image submissions still have an Extracted view.
  */
+function fileRowExtractedText(tenant: string, product: Product, documentId: string): string {
+    try {
+        const row = openMirrorStore(tenant, product).getFile(documentId);
+        return row ? extractedTextFromMeta(row.meta) : "";
+    } catch {
+        return "";
+    }
+}
+
 export async function documentText(
     tenant: string,
     product: Product,
@@ -581,15 +593,16 @@ export async function documentText(
 ): Promise<string> {
     if (isLocalFirst()) {
         try {
-            return localDocumentText(tenant, product, documentId);
+            const local = localDocumentText(tenant, product, documentId);
+            if (local.trim()) return local;
         } catch (err) {
             // eslint-disable-next-line no-console
             console.warn("[files] local /document/text failed (returning empty):", err);
-            return "";
         }
+        return fileRowExtractedText(tenant, product, documentId);
     }
     const base = brainBaseUrl(product);
-    if (base === null) return "";
+    if (base === null) return fileRowExtractedText(tenant, product, documentId);
     try {
         const res = await fetch(`${base}/document/text`, {
             method: "POST",
@@ -600,15 +613,16 @@ export async function documentText(
         if (!res.ok) {
             // eslint-disable-next-line no-console
             console.warn(`[files] brain /document/text HTTP ${res.status} — returning empty`);
-            return "";
+            return fileRowExtractedText(tenant, product, documentId);
         }
         const body = (await res.json()) as { text?: unknown };
         const text = typeof body.text === "string" ? body.text : "";
-        return text.replace(/\[Non-Text\]/gi, "").replace(/\n{3,}/g, "\n\n").trim();
+        const cleaned = text.replace(/\[Non-Text\]/gi, "").replace(/\n{3,}/g, "\n\n").trim();
+        return cleaned || fileRowExtractedText(tenant, product, documentId);
     } catch (err) {
         // eslint-disable-next-line no-console
         console.warn("[files] brain /document/text failed (returning empty):", err);
-        return "";
+        return fileRowExtractedText(tenant, product, documentId);
     }
 }
 

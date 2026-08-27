@@ -58,3 +58,23 @@ export function redirectProductForPath(product: Product, pathname: string): Prod
     if (owner === null || owner === product) return null;
     return owner;
 }
+
+/**
+ * Single-SKU bounce. Unset pin leaves the workstation switcher alone.
+ * Foreign exclusive pages (calendar on an Education pin) land on the licensed home,
+ * not on the unlicensed owner.
+ */
+export function pinnedShellRedirect(
+    urlProduct: Product | null,
+    pathname: string,
+    pin: Product | null,
+): { product: Product; segment: string } | null {
+    if (pin === null) return null;
+    const seg = pathSegment(pathname) ?? "home";
+    const owner = ownerProductForSegment(seg);
+    const segment = owner !== null && owner !== pin ? "home" : seg;
+    if (!urlProduct || urlProduct !== pin) {
+        return { product: pin, segment };
+    }
+    return null;
+}

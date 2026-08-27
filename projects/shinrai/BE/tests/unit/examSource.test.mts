@@ -129,3 +129,27 @@ test("every checkable item is classified — the sheet is never silently shorten
     assert.equal(v.flagged.length, 1);
     assert.equal(v.flagged[0].index, 2);
 });
+
+test("a stem whose content does not occur in the source is flagged (D-008)", () => {
+    const v = verifyExamSource(
+        [
+            {
+                stem: "フランス革命の原因は何か。",
+                choices: ["呼吸", "糖を作る反応"],
+                answer: "B",
+            },
+        ],
+        SOURCE,
+    );
+    assert.equal(v.state, "review");
+    assert.ok(v.stem_flagged.some((f) => f.evidence === "stem_not_in_source"));
+    assert.ok(v.flagged.some((f) => f.evidence === "stem_not_in_source"));
+});
+
+test("a stem grounded in the source is not stem-flagged (D-008)", () => {
+    const v = verifyExamSource(
+        [{ stem: "光合成とは何か。", choices: ["呼吸", "糖を作る反応"], answer: "B" }],
+        SOURCE,
+    );
+    assert.deepEqual(v.stem_flagged, []);
+});

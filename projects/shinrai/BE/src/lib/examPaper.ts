@@ -28,6 +28,7 @@ import {
     choicesOf,
     isCorrectOption,
     parseExamQuestions,
+    pointsOf,
     sameTextKey,
     stemOf,
     type ExamQuestion,
@@ -104,10 +105,10 @@ export function verifyExamPaper(questions: ExamQuestion[]): ExamPaperVerdict {
             }
         }
 
-        const p = typeof q.points === "number" ? q.points : Number(q.points);
-        if (q.points === undefined || q.points === null || q.points === "") {
+        const p = pointsOf(q);
+        if (p === null) {
             everyQuestionHasPoints = false;
-        } else if (!Number.isFinite(p) || p < 0) {
+        } else if (p < 0) {
             issues.push({ index, code: "bad_points" });
             everyQuestionHasPoints = false;
         } else {

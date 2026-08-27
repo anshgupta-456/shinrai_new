@@ -75,7 +75,7 @@ EMBED_MAX_WINDOWS = 16
 _SPARK_RETRIEVAL_WORKLOAD_DEFAULT = "bulk"
 # Brief retries for transient Spark admission (queue_full / 503 / timeout).
 # After retries: embed still raises; rerank still returns None (honest-skip).
-_SPARK_RETRIEVAL_ATTEMPTS = 3
+_SPARK_RETRIEVAL_ATTEMPTS = 8
 _SPARK_RETRIEVAL_RETRY_BACKOFF_S = 0.75
 
 
@@ -112,7 +112,7 @@ def _spark_attempts() -> int:
         n = int(raw) if raw else _SPARK_RETRIEVAL_ATTEMPTS
     except ValueError:
         n = _SPARK_RETRIEVAL_ATTEMPTS
-    return max(1, min(n, 5))
+    return max(1, min(n, 16))
 
 
 def _is_transient_spark_failure(exc: BaseException) -> bool:
@@ -152,7 +152,7 @@ def _spark_post_json(
             last = exc
             if i + 1 >= attempts or not _is_transient_spark_failure(exc):
                 raise
-            delay = _SPARK_RETRIEVAL_RETRY_BACKOFF_S * (i + 1)
+            delay = min(8.0, _SPARK_RETRIEVAL_RETRY_BACKOFF_S * (2**i))
             logger.warning(
                 "spark %s transient failure (attempt %d/%d): %s; retry in %.2fs",
                 what,

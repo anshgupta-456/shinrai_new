@@ -23,6 +23,7 @@ import {
     runChatTurn,
     runtimeFor,
 } from "../lib/agentRuntime.ts";
+import { ensureHermesRuntime, HermesSkuWarmError } from "../lib/hermesSkuWarm.ts";
 import { groundInBrain } from "../lib/brainClient.ts";
 import { localeGate, webGate } from "../lib/turnGates.ts";
 import { loadOcrPageImages } from "../lib/ocrPageVision.ts";
@@ -363,10 +364,12 @@ export function chatsRouter(): Router {
         // HTTP (fail-closed 503) and the FE can tell them from mid-run errors.
         if (owner === "hermes") {
             try {
+                await ensureHermesRuntime(product);
                 runtimeFor(product);
                 loadPersona(personaKey);
             } catch (err) {
-                const unavailable = err instanceof AgentRuntimeUnavailable;
+                const unavailable =
+                    err instanceof AgentRuntimeUnavailable || err instanceof HermesSkuWarmError;
                 res.status(unavailable ? 503 : 500).json({
                     error: unavailable ? "agent_runtime_unavailable" : "internal_error",
                 });

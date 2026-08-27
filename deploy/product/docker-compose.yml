@@ -315,6 +315,12 @@ services:
     build:
       context: ../..
       dockerfile: deploy/product/Dockerfile.fe
+      args:
+        # Baked at image build. Unset/empty = workstation (all three SKUs, switcher on).
+        # A single-SKU site sets education|corporate|factory and rebuilds core-fe.
+        # Not overlay.env (that file may only pin SHINRAI_ALLOWED_PRODUCTS).
+        NEXT_PUBLIC_SHINRAI_PRODUCT: ${NEXT_PUBLIC_SHINRAI_PRODUCT:-}
+        NEXT_PUBLIC_SHINRAI_SKU_LOCKED: ${NEXT_PUBLIC_SHINRAI_SKU_LOCKED:-}
     container_name: shinrai-core-fe
     restart: unless-stopped
     networks: [shinrai-net]
@@ -335,6 +341,6 @@ services:
     restart: unless-stopped
     networks: [shinrai-net]
     volumes:
-      - ./cloudflared-config.yml:/etc/cloudflared/config.yml:ro
+      - ${CLOUDFLARED_CONFIG_FILE:-./cloudflared-config.yml}:/etc/cloudflared/config.yml:ro
       - ${CLOUDFLARED_CREDENTIALS_FILE:?set CLOUDFLARED_CREDENTIALS_FILE in ~/.shinrai/product.env}:/etc/cloudflared/credentials.json:ro
     command: tunnel --no-autoupdate --config /etc/cloudflared/config.yml run

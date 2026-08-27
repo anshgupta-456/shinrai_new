@@ -1,8 +1,8 @@
 "use client";
 
 /**
- * FactoryEvalPanel — run Sketch pipeline on each PDF in the Factory Files library,
- * one-by-one, with persisted status (localStorage) for corpus QA.
+ * FactoryEvalPanel — run Sketch pipeline on PDFs in the Factory Files library,
+ * with bounded parallel jobs (default 8) and persisted status (localStorage).
  * Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
  */
 import {
@@ -16,6 +16,8 @@ import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 const STORAGE_KEY = "shinrai.factory.eval.v1";
+/** Matches Core SHINRAI_AGENT_PARALLEL default. Factory VLM is still one slot. */
+const EVAL_CONCURRENCY = 8;
 
 type ManifestSample = {
     id: string;
@@ -99,11 +101,14 @@ export function FactoryEvalPanel({ opts, locale, busy, labels, onJobComplete, se
     const [pdfRows, setPdfRows] = useState<FileRow[]>([]);
     const [manifest, setManifest] = useState<Map<string, string>>(new Map());
     const [evalMap, setEvalMap] = useState<Record<string, EvalRecord>>({});
-    const [queueIdx, setQueueIdx] = useState<number | null>(null);
+    const evalMapRef = useRef<Record<string, EvalRecord>>({});
+    const [runningIdx, setRunningIdx] = useState<Set<number>>(new Set());
     const cancelRef = useRef(false);
 
     useEffect(() => {
-        setEvalMap(loadEvalMap());
+        const loaded = loadEvalMap();
+        evalMapRef.current = loaded;
+        setEvalMap(loaded);
     }, []);
 
     useEffect(() => {
@@ -169,7 +174,9 @@ export function FactoryEvalPanel({ opts, locale, busy, labels, onJobComplete, se
         return s;
     }, [rows]);
 
-    const persist = useCallback((next: Record<string, EvalRecord>) => {
+    const persist = useCallback((fileId: string, record: EvalRecord) => {
+        const next = { ...evalMapRef.current, [fileId]: record };
+        evalMapRef.current = next;
         setEvalMap(next);
         saveEvalMap(next);
     }, []);
@@ -184,7 +191,7 @@ export function FactoryEvalPanel({ opts, locale, busy, labels, onJobComplete, se
                 status: "running",
                 updatedAt: new Date().toISOString(),
             };
-            persist({ ...loadEvalMap(), [row.file_id]: running });
+            persist(row.file_id, running);
             try {
                 const job = await createFactoryJobFromFile(opts, row.file_id, row.name);
                 const record: EvalRecord = {
@@ -197,7 +204,7 @@ export function FactoryEvalPanel({ opts, locale, busy, labels, onJobComplete, se
                     error: job.errors?.join("; "),
                     updatedAt: new Date().toISOString(),
                 };
-                persist({ ...loadEvalMap(), [row.file_id]: record });
+                persist(row.file_id, record);
                 onJobComplete(job, { filename: row.name, fileId: row.file_id });
                 return job;
             } catch (err) {
@@ -213,7 +220,7 @@ export function FactoryEvalPanel({ opts, locale, busy, labels, onJobComplete, se
                         error: body.errors?.join("; "),
                         updatedAt: new Date().toISOString(),
                     };
-                    persist({ ...loadEvalMap(), [row.file_id]: record });
+                    persist(row.file_id, record);
                     onJobComplete(body, { filename: row.name, fileId: row.file_id });
                     return body;
                 }
@@ -225,7 +232,7 @@ export function FactoryEvalPanel({ opts, locale, busy, labels, onJobComplete, se
                     error: err instanceof Error ? err.message : labels.failed,
                     updatedAt: new Date().toISOString(),
                 };
-                persist({ ...loadEvalMap(), [row.file_id]: record });
+                persist(row.file_id, record);
                 return null;
             }
         },
@@ -237,15 +244,31 @@ export function FactoryEvalPanel({ opts, locale, busy, labels, onJobComplete, se
             if (!indices.length || busy) return;
             cancelRef.current = false;
             setBusy(true);
-            for (let i = 0; i < indices.length; i += 1) {
-                if (cancelRef.current) break;
-                const idx = indices[i]!;
-                setQueueIdx(idx);
-                const row = pdfRows[idx];
-                if (!row) continue;
-                await runOne(row);
-            }
-            setQueueIdx(null);
+            let cursor = 0;
+            const width = Math.min(EVAL_CONCURRENCY, indices.length);
+            const workers = Array.from({ length: width }, async () => {
+                for (;;) {
+                    if (cancelRef.current) return;
+                    const i = cursor;
+                    cursor += 1;
+                    if (i >= indices.length) return;
+                    const idx = indices[i]!;
+                    setRunningIdx((prev) => {
+                        const next = new Set(prev);
+                        next.add(idx);
+                        return next;
+                    });
+                    const row = pdfRows[idx];
+                    if (row) await runOne(row);
+                    setRunningIdx((prev) => {
+                        const next = new Set(prev);
+                        next.delete(idx);
+                        return next;
+                    });
+                }
+            });
+            await Promise.all(workers);
+            setRunningIdx(new Set());
             setBusy(false);
         },
         [busy, pdfRows, runOne, setBusy],
@@ -378,7 +401,7 @@ export function FactoryEvalPanel({ opts, locale, busy, labels, onJobComplete, se
                                         {rows.map((r, idx) => (
                                             <tr
                                                 key={r.fileId}
-                                                className={queueIdx === idx ? "factory-eval-row-active" : ""}
+                                                className={runningIdx.has(idx) ? "factory-eval-row-active" : ""}
                                             >
                                                 <td>
                                                     <span className={`factory-eval-tier factory-eval-tier-${r.tier}`}>

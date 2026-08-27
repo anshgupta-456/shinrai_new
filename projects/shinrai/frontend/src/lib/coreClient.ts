@@ -2739,6 +2739,24 @@ export async function listRoster(opts: ApiOptions): Promise<RosterStudent[]> {
     return data.students ?? [];
 }
 
+export async function proposeRosterFromFile(
+    opts: ApiOptions,
+    fileId: string,
+): Promise<{ name_hint: string | null; students: RosterStudent[] }> {
+    const res = await apiFetch(
+        `/agent/roster/propose-from-file?file_id=${encodeURIComponent(fileId)}`,
+        { headers: headers(opts), cache: "no-store" },
+    );
+    if (res.status === 401) notifyUnauthorized();
+    if (res.status === 404) return { name_hint: null, students: [] };
+    if (!res.ok) throw new Error(`roster propose ${res.status}`);
+    const data = (await res.json()) as { name_hint?: string | null; students?: RosterStudent[] };
+    return {
+        name_hint: typeof data.name_hint === "string" ? data.name_hint : null,
+        students: data.students ?? [],
+    };
+}
+
 export async function importRosterCsv(opts: ApiOptions, csv: string): Promise<{
     inserted: number;
     skipped_duplicates: number;
@@ -2752,6 +2770,18 @@ export async function importRosterCsv(opts: ApiOptions, csv: string): Promise<{
     if (res.status === 401) notifyUnauthorized();
     if (!res.ok) throw new Error(`roster import ${res.status}`);
     return (await res.json()) as { inserted: number; skipped_duplicates: number; students: RosterStudent[] };
+}
+
+/** Queue ungraded Education submissions for a grade draft. Teacher still seals. */
+export async function autogradeSubmissions(opts: ApiOptions): Promise<{ queued: number }> {
+    const res = await apiFetch("/agent/grades/autograde", {
+        method: "POST",
+        headers: headers(opts),
+    });
+    if (res.status === 401) notifyUnauthorized();
+    if (!res.ok) throw new Error(`autograde ${res.status}`);
+    const data = (await res.json()) as { queued?: number };
+    return { queued: typeof data.queued === "number" ? data.queued : 0 };
 }
 
 export async function listDomainGrades(opts: ApiOptions): Promise<DomainGrade[]> {
