@@ -1,35 +1,58 @@
 #!/usr/bin/env bash
-# laptop-hermes-cutover-up.sh — mint corporate Hermes home + start gateway on laptop (Git Bash/WSL).
+# laptop-hermes-cutover-up.sh — mint a laptop Hermes home + start gateway (Git Bash/WSL).
 # Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
 #
 # Prerequisites: genius OpenAI proxy reachable (tunnel :8910), Core :3001 optional.
 #
 # Usage (Git Bash, repo root):
 #   bash ops/laptop-hermes-cutover-up.sh
-#   bash ops/laptop-hermes-cutover-up.sh --stop
+#   bash ops/laptop-hermes-cutover-up.sh --product=education
+#   bash ops/laptop-hermes-cutover-up.sh --product=education --stop
 #
 # Env:
 #   SHINRAI_GENIUS_URL   default http://127.0.0.1:8910/v1
 #   SHINRAI_SPARK_TOKEN  Bearer for genius proxy (also OPENAI_API_KEY)
 #   RUNTIME_PORT_CORPORATE default 8801
+#   RUNTIME_PORT_EDUCATION default 8802
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+PRODUCT=corporate
+STOP=0
+for arg in "$@"; do
+  case "$arg" in
+    --product=*) PRODUCT="${arg#*=}" ;;
+    --stop) STOP=1 ;;
+    -h|--help)
+      sed -n '2,22p' "$0"
+      exit 0
+      ;;
+  esac
+done
+case "$PRODUCT" in
+  corporate|education) ;;
+  *) echo "ERROR: --product must be corporate or education (got '$PRODUCT')" >&2; exit 1 ;;
+esac
+
 # Prefer repo-local home on Windows (avoids ACL traps under %USERPROFILE%\.shinrai\runtime).
 if [[ "$(uname -s 2>/dev/null || true)" == MINGW* ]] || [[ "$(uname -s 2>/dev/null || true)" == MSYS* ]]; then
   RUNTIME_ROOT="${SHINRAI_RUNTIME_ROOT:-$ROOT/.shinrai-runtime}"
 else
   RUNTIME_ROOT="${SHINRAI_RUNTIME_ROOT:-$HOME/.shinrai/runtime}"
 fi
-HOME_DIR="$RUNTIME_ROOT/corporate"
+HOME_DIR="$RUNTIME_ROOT/$PRODUCT"
 MK="$ROOT/projects/shinrai/agents/runtime/mk-home.sh"
 RUN="$ROOT/projects/shinrai/agents/runtime/run-api-server.sh"
-PORT="${RUNTIME_PORT_CORPORATE:-8801}"
+if [[ "$PRODUCT" == "education" ]]; then
+  PORT="${RUNTIME_PORT_EDUCATION:-8802}"
+else
+  PORT="${RUNTIME_PORT_CORPORATE:-8801}"
+fi
 GENIUS_URL="${SHINRAI_GENIUS_URL:-http://127.0.0.1:8910/v1}"
 MODEL="${SHINRAI_GENIUS_MODEL:-shinrai-genius}"
-PID_FILE="${SHINRAI_HERMES_PID:-$HOME/.shinrai/hermes-corporate.pid}"
-LOG_FILE="${SHINRAI_HERMES_LOG:-$HOME/.shinrai/hermes-corporate.log}"
-KEY_FILE="${SHINRAI_HERMES_KEY_FILE:-$HOME/.shinrai/runtime-key-corporate.txt}"
+PID_FILE="${SHINRAI_HERMES_PID:-$HOME/.shinrai/hermes-${PRODUCT}.pid}"
+LOG_FILE="${SHINRAI_HERMES_LOG:-$HOME/.shinrai/hermes-${PRODUCT}.log}"
+KEY_FILE="${SHINRAI_HERMES_KEY_FILE:-$HOME/.shinrai/runtime-key-${PRODUCT}.txt}"
 
 # Load cutover env if present (Windows: $USERPROFILE/.shinrai/spark-cutover.env)
 CUTOVER_ENV="${SHINRAI_SPARK_CUTOVER_ENV_FILE:-}"
@@ -46,26 +69,23 @@ if [[ -n "$CUTOVER_ENV" && -f "$CUTOVER_ENV" ]]; then
   source "$CUTOVER_ENV"
   set +a
   GENIUS_URL="${SHINRAI_GENIUS_URL:-$GENIUS_URL}"
+  if [[ "$PRODUCT" == "education" ]]; then
+    PORT="${RUNTIME_PORT_EDUCATION:-$PORT}"
+  else
+    PORT="${RUNTIME_PORT_CORPORATE:-$PORT}"
+  fi
 fi
 
-for arg in "$@"; do
-  case "$arg" in
-    --stop)
-      if [[ -f "$PID_FILE" ]]; then
-        kill "$(cat "$PID_FILE")" 2>/dev/null || true
-        rm -f "$PID_FILE"
-        echo "[laptop-hermes] stopped"
-      else
-        echo "[laptop-hermes] no pid file"
-      fi
-      exit 0
-      ;;
-    -h|--help)
-      sed -n '2,20p' "$0"
-      exit 0
-      ;;
-  esac
-done
+if [[ "$STOP" -eq 1 ]]; then
+  if [[ -f "$PID_FILE" ]]; then
+    kill "$(cat "$PID_FILE")" 2>/dev/null || true
+    rm -f "$PID_FILE"
+    echo "[laptop-hermes] stopped $PRODUCT"
+  else
+    echo "[laptop-hermes] no pid file for $PRODUCT"
+  fi
+  exit 0
+fi
 
 [[ -f "$MK" ]] || { echo "ERROR: missing $MK" >&2; exit 1; }
 [[ -f "$RUN" ]] || { echo "ERROR: missing $RUN" >&2; exit 1; }
@@ -91,7 +111,7 @@ export SHINRAI_GENIUS_URL="$GENIUS_URL"
   export SHINRAI_QWEN9B_DOC_URL=
   export FACTORY_QWEN9B_VL_URL=
   export FACTORY_QWEN9B_DOC_URL=
-# Clean launcher forbids ambient RUNTIME_PORT_* (must come from product.env on WS).
+# Clean launcher forbids ambient RUNTIME_PORT_* (ports come from flags / spark-cutover.env).
 unset RUNTIME_PORT_CORPORATE RUNTIME_PORT_EDUCATION \
   RUNTIME_PORT_CORPORATE_FAST RUNTIME_PORT_EDUCATION_FAST || true
 
@@ -117,17 +137,35 @@ else
 fi
 echo "[runtime] HOME_ABS=$HOME_ABS"
 
+be_env_val() {
+  local name="$1"
+  local envf="$ROOT/projects/shinrai/BE/.env"
+  [[ -f "$envf" ]] || return 0
+  grep -E "^${name}=" "$envf" | tail -n1 | cut -d= -f2- | tr -d '\r\n' || true
+}
+
 EXISTING_KEY=""
 if [[ -f "$KEY_FILE" ]]; then
   EXISTING_KEY="$(tr -d '\r\n' <"$KEY_FILE")"
 fi
+# Reuse Core's already-wired runtime key so mk-home cannot desync :8802 from BE .env.
+if [[ -z "$EXISTING_KEY" ]]; then
+  BE_KEY_NAME="SHINRAI_AGENT_RUNTIME_KEY_$(echo "$PRODUCT" | tr '[:lower:]' '[:upper:]')"
+  EXISTING_KEY="$(be_env_val "$BE_KEY_NAME")"
+fi
+EXISTING_MOAT="$(be_env_val SHINRAI_MOAT_SECRET)"
+EXISTING_SERVICE="$(be_env_val SHINRAI_RUNTIME_SERVICE_KEY)"
+if [[ -z "$EXISTING_SERVICE" ]]; then
+  echo "ERROR: SHINRAI_RUNTIME_SERVICE_KEY missing in projects/shinrai/BE/.env — read tools fail closed" >&2
+  exit 1
+fi
 
-echo "[mk-home] $HOME_ABS genius=$GENIUS_URL port=$PORT"
+echo "[mk-home] $HOME_ABS genius=$GENIUS_URL port=$PORT product=$PRODUCT"
 # FDs 3=api_key 4=moat 5=service — empty api_key mints new; moat omitted on local-first optional
 API_KEY_OUT="$(
   SHINRAI_RUNTIME_BIND_HOST="${SHINRAI_RUNTIME_BIND_HOST:-127.0.0.1}" \
-  bash "$MK" "$HOME_ABS" corporate "$GENIUS_URL" "$PORT" "$MODEL" \
-    3<<<"${EXISTING_KEY}" 4<<<"" 5<<<""
+  bash "$MK" "$HOME_ABS" "$PRODUCT" "$GENIUS_URL" "$PORT" "$MODEL" \
+    3<<<"${EXISTING_KEY}" 4<<<"${EXISTING_MOAT}" 5<<<"${EXISTING_SERVICE}"
 )"
 # mk-home must print only the key; tolerate accidental path noise by taking last 64 hex.
 API_KEY_OUT="$(printf '%s' "$API_KEY_OUT" | tr -d '\r\n' | grep -oE '[0-9a-fA-F]{64}' | tail -n1)"
@@ -186,8 +224,8 @@ fi
 
 echo
 echo "======== wire Core (restart Core after exporting) ========"
-echo "  export SHINRAI_AGENT_RUNTIME_URL_CORPORATE=http://127.0.0.1:${PORT}"
-echo "  export SHINRAI_AGENT_RUNTIME_KEY_CORPORATE=\$(cat $KEY_FILE)"
+echo "  export SHINRAI_AGENT_RUNTIME_URL_$(echo "$PRODUCT" | tr '[:lower:]' '[:upper:]')=http://127.0.0.1:${PORT}"
+echo "  export SHINRAI_AGENT_RUNTIME_KEY_$(echo "$PRODUCT" | tr '[:lower:]' '[:upper:]')=\$(cat $KEY_FILE)"
 echo "  # add same two lines to projects/shinrai/BE/.env then restart Core"
 echo "  # keyfile: $KEY_FILE (64 hex; do not commit)"
 echo

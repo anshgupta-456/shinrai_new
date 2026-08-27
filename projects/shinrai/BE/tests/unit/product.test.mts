@@ -16,9 +16,14 @@ import assert from "node:assert/strict";
 
 import {
     PRODUCT_HEADER,
+    ALLOWED_PRODUCTS_ENV,
     InvalidProductError,
+    UnlicensedProductError,
+    LicenseConfigError,
     isProduct,
     currentProduct,
+    licensedProducts,
+    requireLicensed,
     type Product,
 } from "../../src/lib/product.ts";
 
@@ -29,6 +34,19 @@ import {
 /** Build a minimal request-like object carrying a single header bag. */
 function reqWith(headers: Record<string, string | string[] | undefined>) {
     return { headers };
+}
+
+/** Pin `SHINRAI_ALLOWED_PRODUCTS` for one assertion, then restore. */
+function withAllowed(value: string | undefined, fn: () => void): void {
+    const prev = process.env[ALLOWED_PRODUCTS_ENV];
+    try {
+        if (value === undefined) delete process.env[ALLOWED_PRODUCTS_ENV];
+        else process.env[ALLOWED_PRODUCTS_ENV] = value;
+        fn();
+    } finally {
+        if (prev === undefined) delete process.env[ALLOWED_PRODUCTS_ENV];
+        else process.env[ALLOWED_PRODUCTS_ENV] = prev;
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -450,4 +468,119 @@ test("currentProduct does not bleed: a corporate req and an education req resolv
     // re-read in interleaved order — no shared mutable state
     assert.equal(currentProduct(eduReq), "education");
     assert.equal(currentProduct(corpReq), "corporate");
+});
+
+// ---------------------------------------------------------------------------
+// SKU license pin — SHINRAI_ALLOWED_PRODUCTS (ADR-0005 / E-008)
+// ---------------------------------------------------------------------------
+
+test("licensedProducts is every known SKU when the env is unset", () => {
+    withAllowed(undefined, () => {
+        const set = licensedProducts();
+        assert.equal(set.has("corporate"), true);
+        assert.equal(set.has("education"), true);
+        assert.equal(set.has("factory"), true);
+        assert.equal(set.size, 3);
+    });
+});
+
+test("licensedProducts is every known SKU when the env is empty or whitespace", () => {
+    withAllowed("", () => {
+        assert.equal(licensedProducts().size, 3);
+    });
+    withAllowed("   ", () => {
+        assert.equal(licensedProducts().size, 3);
+    });
+});
+
+test("licensedProducts accepts a CSV subset and trims tokens", () => {
+    withAllowed("corporate, education", () => {
+        const set = licensedProducts();
+        assert.equal(set.has("corporate"), true);
+        assert.equal(set.has("education"), true);
+        assert.equal(set.has("factory"), false);
+        assert.equal(set.size, 2);
+    });
+});
+
+test("licensedProducts of a single SKU is a singleton", () => {
+    withAllowed("education", () => {
+        const set = licensedProducts();
+        assert.equal(set.has("education"), true);
+        assert.equal(set.size, 1);
+    });
+});
+
+test("licensedProducts throws LicenseConfigError on an unknown token (no silent skip)", () => {
+    withAllowed("corporate,marketing", () => {
+        assert.throws(() => licensedProducts(), LicenseConfigError);
+    });
+    withAllowed("CORPORATE", () => {
+        assert.throws(() => licensedProducts(), LicenseConfigError);
+    });
+});
+
+test("LicenseConfigError names the env key and the unknown token", () => {
+    withAllowed("nope", () => {
+        assert.throws(() => licensedProducts(), (e: unknown) => {
+            assert.ok(e instanceof LicenseConfigError);
+            assert.match(e.message, new RegExp(ALLOWED_PRODUCTS_ENV));
+            assert.match(e.message, /nope/);
+            return true;
+        });
+    });
+});
+
+test("currentProduct still returns education when the env is unset", () => {
+    withAllowed(undefined, () => {
+        assert.equal(currentProduct(reqWith({ "x-shinrai-product": "education" })), "education");
+    });
+});
+
+test("currentProduct throws UnlicensedProductError for a real SKU this site is not licensed for", () => {
+    withAllowed("corporate", () => {
+        assert.equal(currentProduct(reqWith({ "x-shinrai-product": "corporate" })), "corporate");
+        assert.throws(
+            () => currentProduct(reqWith({ "x-shinrai-product": "education" })),
+            UnlicensedProductError,
+        );
+        assert.throws(
+            () => currentProduct(reqWith({ "x-shinrai-product": "factory" })),
+            UnlicensedProductError,
+        );
+    });
+});
+
+test("currentProduct still throws InvalidProductError (400) for an unknown name, even when licensed", () => {
+    withAllowed("corporate", () => {
+        assert.throws(
+            () => currentProduct(reqWith({ "x-shinrai-product": "marketing" })),
+            InvalidProductError,
+        );
+    });
+});
+
+test("UnlicensedProductError names the product and is not an InvalidProductError", () => {
+    const e = new UnlicensedProductError("education");
+    assert.ok(e instanceof Error);
+    assert.ok(e instanceof UnlicensedProductError);
+    assert.equal(e instanceof InvalidProductError, false);
+    assert.equal(e.product, "education");
+    assert.match(e.message, /education/);
+});
+
+test("requireLicensed is the body-only login pin — same 403 as the header path", () => {
+    withAllowed("corporate", () => {
+        assert.equal(requireLicensed("corporate"), "corporate");
+        assert.throws(() => requireLicensed("education"), UnlicensedProductError);
+    });
+});
+
+test("currentProduct throws LicenseConfigError when the env is garbage", () => {
+    withAllowed("corporatee", () => {
+        assert.throws(
+            () => currentProduct(reqWith({ "x-shinrai-product": "corporate" })),
+            LicenseConfigError,
+        );
+    });
 });

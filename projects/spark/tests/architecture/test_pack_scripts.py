@@ -14,3 +14,7 @@ def test_export_import_scripts_exist_and_call_python() -> None:
         assert "pack_export.py" in text or "pack_import.py" in text
         for token in FORBIDDEN_START:
             assert token not in text
+    assert "--overlay-only" in IMPORT.read_text(encoding="utf-8")
+    assert "--cutover-env" in IMPORT.read_text(encoding="utf-8")
+    assert "spark-cutover.env" in IMPORT.read_text(encoding="utf-8")
+    assert "product.env" not in IMPORT.read_text(encoding="utf-8")

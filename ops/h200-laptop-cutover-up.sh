@@ -7,12 +7,13 @@
 #
 # What it does:
 #   1) Starts (or verifies) SSH tunnel → H200 loopback (8900/8910/9010/8211/8209)
-#   2) Prints the cutover env fragment to source (genius :8910 + spark embed/rerank)
-#   3) Reminds how to start GBrain :8210 + Core :3001 + Hermes resync
-#   4) Optionally runs ops/h200-laptop-cutover-prove.ts when --prove
+#   2) Pulls pack overlay.env and --apply into ~/.shinrai/spark-cutover.env
+#   3) Prints the cutover env fragment (genius :8910 + spark embed/rerank + local-first)
+#   4) Reminds how to start GBrain :8210 + Core :3001 + laptop Hermes
+#   5) Optionally runs ops/h200-laptop-cutover-prove.ts when --prove
 #
 # Does NOT start H200 services (use bash ops/h200-server-bringup.sh on the server).
-# Does NOT start B1–B6 SessionDB/moat (use SHINRAI_LOCAL_FIRST on laptop for that).
+# Storage is laptop-local (SHINRAI_LOCAL_FIRST + SHINRAI_DATA_ROOT). Compute is H200.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -96,6 +97,26 @@ for port in 9010 8211 8209 8910; do
   fi
 done
 
+# Pack overlay.env lives next to Spark bindings on H200. Pull it so laptop Core
+# sources the same SKU pin (there is no Product WS product.env).
+LOCAL_OVERLAY="${SHINRAI_PACK_OVERLAY:-$ROOT/deploy/model-plane/overlay.env}"
+H200_OVERLAY_REL="${H200_OVERLAY_REL:-ansh/shinrai/shinrai_new/deploy/model-plane/overlay.env}"
+if ssh -o BatchMode=yes -o ConnectTimeout=8 "$HOST" "test -f \$HOME/$H200_OVERLAY_REL" 2>/dev/null; then
+  mkdir -p "$(dirname "$LOCAL_OVERLAY")"
+  if scp -o BatchMode=yes "$HOST:$H200_OVERLAY_REL" "$LOCAL_OVERLAY" 2>/dev/null; then
+    echo "[ok] pack overlay from H200 → $LOCAL_OVERLAY"
+  else
+    echo "[warn] could not scp H200 overlay.env — Core will allow all SKUs"
+  fi
+else
+  echo "[warn] H200 has no overlay.env yet (pack import) — Core allows all SKUs"
+fi
+
+echo
+echo "[apply] writing ~/.shinrai/spark-cutover.env (SKU pin + local-first + Spark URLs)"
+export SHINRAI_PACK_OVERLAY="$LOCAL_OVERLAY"
+bash "$ROOT/ops/h200-spark-product-cutover-env.sh" --apply
+
 echo
 echo "======== cutover env (source these) ========"
 SIL_PRODUCT_OCR_URL=http://127.0.0.1:9010/v1/parse \
@@ -107,24 +128,24 @@ echo "# Fast-lane collapsed — do NOT export SHINRAI_FASTLANE_URL"
 
 echo
 echo "======== start product plane (separate terminals) ========"
-echo "  # GBrain (spark backends)"
+echo "  # GBrain (spark backends) — retrieval compute is H200 :8900"
 echo "  cd projects/shinrai/brain && source .venv/bin/activate"
 echo "  export SHINRAI_EMBED_URL=http://127.0.0.1:8900 SHINRAI_EMBED_BACKEND=spark"
 echo "  export SHINRAI_RERANK_URL=http://127.0.0.1:8900 SHINRAI_RERANK_BACKEND=spark"
 echo "  export SHINRAI_SPARK_TOKEN=$TOKEN"
 echo "  uvicorn shinrai_gbrain.server:app --host 127.0.0.1 --port 8210"
 echo
-echo "  # Core BE"
+echo "  # Core BE — storage local, inference Spark/H200"
 echo "  cd projects/shinrai/BE"
-echo "  source <(SIL_PRODUCT_OCR_URL=http://127.0.0.1:9010/v1/parse bash ../../ops/h200-spark-product-cutover-env.sh | sed 's/^/export /')"
+echo "  set -a; source \$HOME/.shinrai/spark-cutover.env; set +a"
+echo "  export SHINRAI_LOCAL_FIRST=1"
+echo "  export SHINRAI_DATA_ROOT=\${SHINRAI_DATA_ROOT:-\$HOME/.shinrai/workspaces}"
 echo "  export SHINRAI_INGEST_URL=http://127.0.0.1:8209 SHINRAI_BRAIN_URL=http://127.0.0.1:8210"
 echo "  export PORT=3001"
 echo "  npx tsx src/server.ts"
 echo
-echo "  # Hermes runtimes (genius → :8910)"
-echo "  export SHINRAI_GENIUS_URL=http://127.0.0.1:8910/v1 SHINRAI_SPARK_TOKEN=$TOKEN"
-echo "  unset SHINRAI_FASTLANE_URL"
-echo "  bash ops/ws-runtime-resync.sh"
+echo "  # Hermes (genius → :8910). Do NOT use ops/ws-runtime-resync.sh (Product WS product.env)."
+echo "  bash ops/laptop-hermes-cutover-up.sh"
 
 if [[ "$PROVE" -eq 1 ]]; then
   echo

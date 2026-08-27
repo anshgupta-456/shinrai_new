@@ -1,5 +1,12 @@
 #!/usr/bin/env python3
-"""Import a SKU pack archive into a model registry (fail-closed, no server start)."""
+"""Import a SKU pack archive into a model registry (fail-closed, no server start).
+
+Full import copies plugins + bindings and writes overlay.env next to bindings
+(the H200/Spark pin). --cutover-env upserts SHINRAI_ALLOWED_PRODUCTS into the
+Spark cutover env (laptop Core: ~/.shinrai/spark-cutover.env). --overlay-only
+is the laptop path: pin Core from the same archive without copying weights.
+There is no Product WS on this path.
+"""
 
 from __future__ import annotations
 
@@ -17,12 +24,16 @@ def main() -> int:
     parser.add_argument("--archive", type=Path, required=True)
     parser.add_argument("--registry", type=Path, required=True)
     parser.add_argument("--bindings", type=Path, required=True)
+    parser.add_argument("--cutover-env", dest="cutover_env", type=Path, default=None)
+    parser.add_argument("--overlay-only", action="store_true")
     args = parser.parse_args()
 
     outcome = import_pack(
         archive=args.archive,
         registry_root=args.registry,
         bindings_path=args.bindings,
+        product_env_path=args.cutover_env,
+        overlay_only=args.overlay_only,
     )
     if is_err(outcome):
         sys.stderr.write(f"{outcome.error.code}: {outcome.error.detail}\n")

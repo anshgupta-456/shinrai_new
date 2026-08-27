@@ -46,10 +46,13 @@ function findBash() {
 const BASH = findBash();
 
 function bash(args, opts = {}) {
+  const env = { ...process.env, ...(opts.env || {}) };
+  if (!env.SHINRAI_SPARK_TOKEN) env.SHINRAI_SPARK_TOKEN = "hygiene-test-token";
   const r = spawnSync(BASH, args, {
     encoding: "utf8",
     cwd: repo,
     ...opts,
+    env,
   });
   if (r.error) throw r.error;
   return r;
@@ -73,10 +76,13 @@ test("cutover env fragment blanks FastLane and Qwen (no llm-qwen9b / :8004)", ()
   assert.match(out, /^SHINRAI_FASTLANE_URL=$/m);
   assert.match(out, /^SHINRAI_BE_FASTLANE_URL=$/m);
   assert.match(out, /^SHINRAI_QWEN9B_DOC_URL=$/m);
-  assert.match(out, /^FACTORY_QWEN9B_VL_URL=$/m);
+  assert.match(out, /^FACTORY_QWEN9B_VL_URL=http:\/\/127\.0\.0\.1:8083\/v1$/m);
   assert.match(out, /^FACTORY_QWEN9B_DOC_URL=$/m);
-  assert.match(out, /^FACTORY_VISION_BACKEND=gemma$/m);
-  assert.match(out, /^FACTORY_WORKER_DEFAULT=gemma$/m);
+  assert.match(out, /^FACTORY_VISION_BACKEND=qwen9b$/m);
+  assert.match(out, /^FACTORY_WORKER_DEFAULT=qwen9b$/m);
+  assert.match(out, /^FACTORY_GENIUS_URL=http:\/\/127\.0\.0\.1:8083\/v1$/m);
+  assert.match(out, /^SHINRAI_GENIUS_URL=http:\/\/127\.0\.0\.1:8910\/v1$/m);
+  assert.match(out, /^SHINRAI_ALLOWED_PRODUCTS=/m);
   assert.doesNotMatch(active, /llm-qwen9b/);
   assert.doesNotMatch(active, /:8004\//);
   assert.doesNotMatch(active, /:8009\//);
@@ -84,14 +90,15 @@ test("cutover env fragment blanks FastLane and Qwen (no llm-qwen9b / :8004)", ()
   assert.doesNotMatch(out, /^SHINRAI_QWEN9B_DOC_URL=.+/m);
 });
 
-test("cutover override blanks optional URLs and defaults vision to gemma", () => {
+test("cutover override defaults Factory vision to Qwen :8083", () => {
   const yml = readFileSync(override, "utf8");
   const active = activeLines(yml);
   assert.match(yml, /SHINRAI_FASTLANE_URL:/);
   assert.match(yml, /SHINRAI_QWEN9B_DOC_URL:/);
   assert.match(yml, /FACTORY_QWEN9B_VL_URL:/);
   assert.match(yml, /FACTORY_QWEN9B_DOC_URL:/);
-  assert.match(yml, /FACTORY_VISION_BACKEND:.*gemma/);
+  assert.match(yml, /FACTORY_VISION_BACKEND:.*qwen9b/);
+  assert.match(active, /8083/);
   assert.doesNotMatch(active, /llm-qwen9b/);
   assert.doesNotMatch(active, /llm-qwopus/);
   assert.doesNotMatch(active, /llm-genius/);
@@ -101,7 +108,7 @@ test("ws-product-spark-cutover validate passes M1 shape", () => {
   const r = bash([cutoverScript]);
   assert.equal(r.status, 0, r.stderr + r.stdout);
   assert.match(r.stdout, /WS_SPARK_CUTOVER_VALIDATE_OK/);
-  assert.match(r.stdout, /M1 Qwen\/FastLane blank/);
+  assert.match(r.stdout, /Factory Qwen :8083/);
 });
 
 test("--scrub removes stale FastLane/Qwen keys from env file", () => {
@@ -144,7 +151,8 @@ test("--apply merges hygiene empties into existing env file", () => {
   assert.doesNotMatch(activeLines(body), /:8004\//);
   assert.match(body, /^SHINRAI_FASTLANE_URL=$/m);
   assert.match(body, /^SHINRAI_QWEN9B_DOC_URL=$/m);
-  assert.match(body, /^FACTORY_VISION_BACKEND=gemma$/m);
+  assert.match(body, /^FACTORY_VISION_BACKEND=qwen9b$/m);
+  assert.match(body, /^SHINRAI_LOCAL_FIRST=1$/m);
 });
 
 test("BE qwen9bDoc and llm.ts treat empty optional URLs as disabled", () => {
@@ -184,4 +192,110 @@ test("M6 cutover fragment wires SIL_SPARK_* and keeps strangler opt-in", () => {
   assert.doesNotMatch(active, /^SIL_ORCHESTRATOR=1$/m);
   assert.doesNotMatch(active, /:8003\b/);
   assert.doesNotMatch(active, /llm-genius/);
+});
+
+test("cutover fragment emits SHINRAI_ALLOWED_PRODUCTS from pack overlay.env", () => {
+  const dir = mkdtempSync(join(tmpdir(), "sku-overlay-"));
+  tmpDirs.push(dir);
+  const overlay = join(dir, "overlay.env");
+  writeFileSync(overlay, "SHINRAI_ALLOWED_PRODUCTS=education\n");
+  const r = bash([envScript], {
+    env: { ...process.env, SHINRAI_PACK_OVERLAY: overlay },
+  });
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /^SHINRAI_ALLOWED_PRODUCTS=education$/m);
+});
+
+test("cutover overlay.env with a second key is refused", () => {
+  const dir = mkdtempSync(join(tmpdir(), "sku-overlay-bad-"));
+  tmpDirs.push(dir);
+  const overlay = join(dir, "overlay.env");
+  writeFileSync(overlay, "SHINRAI_ALLOWED_PRODUCTS=corporate\nSHINRAI_MOAT_SECRET=nope\n");
+  const r = bash([envScript], {
+    env: { ...process.env, SHINRAI_PACK_OVERLAY: overlay },
+  });
+  assert.notEqual(r.status, 0);
+  assert.match(r.stderr, /extra key/);
+});
+
+test("--apply upserts pack overlay into spark-cutover.env", () => {
+  const dir = mkdtempSync(join(tmpdir(), "sku-apply-"));
+  tmpDirs.push(dir);
+  const overlay = join(dir, "overlay.env");
+  const envFile = join(dir, "spark-cutover.env");
+  writeFileSync(overlay, "SHINRAI_ALLOWED_PRODUCTS=corporate\n");
+  writeFileSync(envFile, "SHINRAI_SPARK_URL=http://127.0.0.1:8900\n");
+  const r = bash([envScript, "--apply"], {
+    env: {
+      ...process.env,
+      SHINRAI_PACK_OVERLAY: overlay,
+      SHINRAI_SPARK_CUTOVER_ENV_FILE: envFile,
+      HOME: dir,
+    },
+  });
+  assert.equal(r.status, 0, r.stderr);
+  const body = readFileSync(envFile, "utf8");
+  assert.match(body, /^SHINRAI_ALLOWED_PRODUCTS=corporate$/m);
+  assert.match(body, /^SHINRAI_SPARK_URL=/m);
+});
+
+test("spark-cutover override passes SHINRAI_ALLOWED_PRODUCTS into core-be", () => {
+  const yml = readFileSync(override, "utf8");
+  assert.match(yml, /SHINRAI_ALLOWED_PRODUCTS:/);
+});
+
+test("base product compose defaults to Spark/H200 not Product WS GPU", () => {
+  const yml = readFileSync(join(repo, "deploy/product/docker-compose.yml"), "utf8");
+  const active = activeLines(yml);
+  assert.match(active, /host\.docker\.internal:8910/);
+  assert.match(active, /host\.docker\.internal:8900/);
+  assert.match(active, /SHINRAI_EMBED_BACKEND: spark/);
+  assert.doesNotMatch(active, /:8003\b/);
+  assert.doesNotMatch(active, /:8004\b/);
+  assert.doesNotMatch(active, /llm-genius/);
+  assert.doesNotMatch(active, /llm-qwopus/);
+  assert.doesNotMatch(active, /llm-embed/);
+  assert.doesNotMatch(active, /llm-qwen9b/);
+});
+
+test("product .env.example live values are Spark :8910 not WS :8003", () => {
+  const envEx = readFileSync(join(repo, "deploy/product/.env.example"), "utf8");
+  const active = activeLines(envEx);
+  assert.match(active, /host\.docker\.internal:8910/);
+  assert.doesNotMatch(active, /:8003\b/);
+  assert.doesNotMatch(active, /:8004\b/);
+  assert.doesNotMatch(active, /llm-genius/);
+});
+
+test("cutover --down stops Spark-cutover stack and does not recreate llm-stack", () => {
+  const sh = readFileSync(cutoverScript, "utf8");
+  assert.match(sh, /SPARK_CUTOVER_STOPPED/);
+  assert.doesNotMatch(sh, /WS_SPARK_CUTOVER_ROLLBACK/);
+  assert.doesNotMatch(sh, /rollback to llm-stack/);
+  assert.doesNotMatch(sh, /recreate without override/);
+});
+
+test("laptop hermes can start the education runtime on :8802", () => {
+  const sh = readFileSync(join(repo, "ops/laptop-hermes-cutover-up.sh"), "utf8");
+  assert.match(sh, /--product=education/);
+  assert.match(sh, /RUNTIME_PORT_EDUCATION:-8802/);
+  assert.match(sh, /bash "\$MK" "\$HOME_ABS" "\$PRODUCT"/);
+  assert.match(sh, /5<<<"\$\{EXISTING_SERVICE\}"/);
+  assert.doesNotMatch(sh, /bash "\$MK" "\$HOME_ABS" corporate /);
+  assert.doesNotMatch(sh, /4<<<"" 5<<<""/);
+});
+
+test("laptop cutover starts Hermes via laptop-hermes and applies spark-cutover.env", () => {
+  const sh = readFileSync(join(repo, "ops/h200-laptop-cutover-up.sh"), "utf8");
+  assert.match(sh, /laptop-hermes-cutover-up\.sh/);
+  assert.match(sh, /h200-spark-product-cutover-env\.sh["']? --apply/);
+  assert.match(sh, /SHINRAI_LOCAL_FIRST=1/);
+  assert.doesNotMatch(sh, /bash ops\/ws-runtime-resync\.sh/);
+});
+
+test("cutover fragment enables laptop local-first storage", () => {
+  const r = bash([envScript]);
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /^SHINRAI_LOCAL_FIRST=1$/m);
+  assert.match(r.stdout, /^SHINRAI_DATA_ROOT=.+\/\.shinrai\/workspaces$/m);
 });

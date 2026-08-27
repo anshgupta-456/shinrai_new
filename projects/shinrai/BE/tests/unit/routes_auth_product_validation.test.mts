@@ -371,6 +371,42 @@ test("login rejects arbitrary products before stale memberships can mint a JWT",
     assert.deepEqual(memberships(), before, "login must not mint or mutate a membership");
 });
 
+test("login to an unlicensed SKU is 403 even with valid credentials", async () => {
+    const prev = process.env.SHINRAI_ALLOWED_PRODUCTS;
+    process.env.SHINRAI_ALLOWED_PRODUCTS = "corporate";
+    try {
+        const bodyOnly = await postAuth(
+            "/auth/login",
+            { email: OPERATOR_EMAIL, password: OPERATOR_PASSWORD, product: "education" },
+            80,
+        );
+        assert.equal(bodyOnly.status, 403);
+        assert.equal(bodyOnly.body.error, "unlicensed_product");
+        assert.equal("token" in bodyOnly.body, false);
+
+        const withHeader = await postAuth(
+            "/auth/login",
+            { email: OPERATOR_EMAIL, password: OPERATOR_PASSWORD, product: "education" },
+            81,
+            undefined,
+            "education",
+        );
+        assert.equal(withHeader.status, 403);
+        assert.equal(withHeader.body.error, "unlicensed_product");
+
+        const licensed = await postAuth(
+            "/auth/login",
+            { email: OPERATOR_EMAIL, password: OPERATOR_PASSWORD, product: "corporate" },
+            82,
+        );
+        assert.equal(licensed.status, 200);
+        assert.equal(licensed.body.product, "corporate");
+    } finally {
+        if (prev === undefined) delete process.env.SHINRAI_ALLOWED_PRODUCTS;
+        else process.env.SHINRAI_ALLOWED_PRODUCTS = prev;
+    }
+});
+
 test("the operator holds exactly one membership per shipped SKU and can log in to each", async () => {
     // Factory is a Core-identity product on this branch: its data plane is
     // separate, but the principal and membership live in the Core DB. Bootstrap

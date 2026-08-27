@@ -11,6 +11,58 @@ from spark.models.bindings import RoleBindings, bindings_to_yaml, parse_bindings
 from spark.models.packs import PackError, PackPlan, load_pack, resolve_pack_plan
 from spark.models.roles import ProductRole, is_sidecar_role
 
+OVERLAY_FILENAME = "overlay.env"
+OVERLAY_KEY = "SHINRAI_ALLOWED_PRODUCTS"
+
+
+def overlay_line(products: tuple[str, ...]) -> str:
+    return f"{OVERLAY_KEY}={','.join(products)}\n"
+
+
+def parse_overlay_env(raw: str, expected: tuple[str, ...]) -> Outcome[str, PackError]:
+    """Exactly one assignment, matching the pack's allowed_products. Extra keys refuse."""
+    lines = [ln.strip() for ln in raw.splitlines() if ln.strip() and not ln.strip().startswith("#")]
+    if len(lines) != 1:
+        return Err(PackError("overlay_invalid", "expected exactly one assignment"))
+    key, sep, value = lines[0].partition("=")
+    if sep == "" or key.strip() != OVERLAY_KEY:
+        return Err(PackError("overlay_invalid", lines[0]))
+    tokens = tuple(part.strip() for part in value.split(",") if part.strip())
+    if tokens != expected:
+        return Err(PackError("overlay_mismatch", value.strip()))
+    return Ok(overlay_line(expected))
+
+
+def _read_archive_overlay(archive: Path, expected: tuple[str, ...]) -> Outcome[str, PackError]:
+    path = archive / OVERLAY_FILENAME
+    if not path.is_file():
+        return Err(PackError("overlay_missing", OVERLAY_FILENAME))
+    return parse_overlay_env(path.read_text(encoding="utf-8"), expected)
+
+
+def upsert_allowed_products(path: Path, line: str) -> Outcome[None, PackError]:
+    """Replace or append SHINRAI_ALLOWED_PRODUCTS. Never create the file. Never touch other keys."""
+    if path.is_symlink() or not path.is_file():
+        return Err(PackError("product_env_missing", str(path)))
+    existing = path.read_text(encoding="utf-8")
+    assignment = line if line.endswith("\n") else f"{line}\n"
+    prefix = f"{OVERLAY_KEY}="
+    out: list[str] = []
+    replaced = False
+    for raw_line in existing.splitlines(keepends=True):
+        stripped = raw_line.lstrip()
+        if stripped.startswith(prefix):
+            out.append(assignment)
+            replaced = True
+        else:
+            out.append(raw_line)
+    if not replaced:
+        if existing and not existing.endswith("\n"):
+            out.append("\n")
+        out.append(assignment)
+    path.write_text("".join(out), encoding="utf-8")
+    return Ok(None)
+
 
 def export_pack(  # noqa: PLR0911,PLR0912,PLR0913 — one return per refusal, by design
     *,
@@ -102,8 +154,7 @@ def export_pack(  # noqa: PLR0911,PLR0912,PLR0913 — one return per refusal, by
     (dest / "pack.yaml").write_bytes(pack_path.read_bytes())
     dest_bindings = RoleBindings(sku=pack.sku, roles=dest_roles)
     (dest / "bindings.yaml").write_text(bindings_to_yaml(dest_bindings), encoding="utf-8")
-    products = ",".join(pack.allowed_products)
-    (dest / "overlay.env").write_text(f"SHINRAI_ALLOWED_PRODUCTS={products}\n", encoding="utf-8")
+    (dest / OVERLAY_FILENAME).write_text(overlay_line(pack.allowed_products), encoding="utf-8")
 
     for plugin in plan.plugins:
         shutil.copytree(registry_root / plugin, models_dir / plugin)
@@ -122,18 +173,40 @@ def import_pack(  # noqa: PLR0911 — one return per refusal, by design
     archive: Path,
     registry_root: Path,
     bindings_path: Path,
+    product_env_path: Path | None = None,
+    overlay_only: bool = False,
 ) -> Outcome[PackPlan, PackError]:
     pack_path = archive / "pack.yaml"
     archive_bindings_path = archive / "bindings.yaml"
     if not pack_path.is_file():
         return Err(PackError("plugin_missing", "pack.yaml"))
-    if not archive_bindings_path.is_file():
+    if not overlay_only and not archive_bindings_path.is_file():
         return Err(PackError("plugin_missing", "bindings.yaml"))
 
     pack_outcome = load_pack(pack_path)
     if is_err(pack_outcome):
         return pack_outcome
     pack = pack_outcome.value
+
+    overlay_outcome = _read_archive_overlay(archive, pack.allowed_products)
+    if is_err(overlay_outcome):
+        return overlay_outcome
+    overlay = overlay_outcome.value
+
+    if overlay_only:
+        if product_env_path is None:
+            return Err(PackError("product_env_missing", "overlay_only"))
+        upsert = upsert_allowed_products(product_env_path, overlay)
+        if is_err(upsert):
+            return upsert
+        return Ok(
+            PackPlan(
+                sku=pack.sku,
+                allowed_products=pack.allowed_products,
+                plugins=(),
+                roles={},
+            )
+        )
 
     bindings_outcome = parse_bindings(archive_bindings_path.read_bytes())
     if is_err(bindings_outcome):
@@ -153,6 +226,11 @@ def import_pack(  # noqa: PLR0911 — one return per refusal, by design
         if not source.is_dir():
             return Err(PackError("plugin_missing", plugin))
 
+    if product_env_path is not None and (
+        product_env_path.is_symlink() or not product_env_path.is_file()
+    ):
+        return Err(PackError("product_env_missing", str(product_env_path)))
+
     registry_root.mkdir(parents=True, exist_ok=True)
     for plugin in plan.plugins:
         dest_plugin = registry_root / plugin
@@ -164,5 +242,11 @@ def import_pack(  # noqa: PLR0911 — one return per refusal, by design
     if bindings_path.exists():
         shutil.copy2(bindings_path, Path(str(bindings_path) + ".bak"))
     shutil.copy2(archive_bindings_path, bindings_path)
+    (bindings_path.parent / OVERLAY_FILENAME).write_text(overlay, encoding="utf-8")
+
+    if product_env_path is not None:
+        upsert = upsert_allowed_products(product_env_path, overlay)
+        if is_err(upsert):
+            return upsert
 
     return Ok(plan)

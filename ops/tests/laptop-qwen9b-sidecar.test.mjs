@@ -96,14 +96,15 @@ test("--enable-env / --disable-env round-trip on temp cutover file", () => {
   assert.equal(dis.status, 0, dis.stderr);
   body = readFileSync(envFile, "utf8");
   assert.match(body, /^SHINRAI_CUTOVER_ENABLE_QWEN=0$/m);
-  assert.match(body, /^FACTORY_QWEN9B_VL_URL=$/m);
-  assert.match(body, /^FACTORY_VISION_BACKEND=gemma$/m);
+  assert.match(body, /^FACTORY_QWEN9B_VL_URL=http:\/\/127\.0\.0\.1:8083\/v1$/m);
+  assert.match(body, /^FACTORY_VISION_BACKEND=qwen9b$/m);
 });
 
-test("factory-cad compose keeps Qwen URLs optional (empty default)", () => {
+test("factory-cad compose defaults Factory genius to Spark Qwen :8083", () => {
   const yml = readFileSync(factoryCompose, "utf8");
-  assert.match(yml, /FACTORY_QWEN9B_VL_URL: \$\{FACTORY_QWEN9B_VL_URL:-\}/);
-  assert.match(yml, /FACTORY_VISION_BACKEND: \$\{FACTORY_VISION_BACKEND:-gemma\}/);
+  assert.match(yml, /FACTORY_QWEN9B_VL_URL: \$\{FACTORY_QWEN9B_VL_URL:-http:\/\/host\.docker\.internal:8083\/v1\}/);
+  assert.match(yml, /FACTORY_VISION_BACKEND: \$\{FACTORY_VISION_BACKEND:-qwen9b\}/);
+  assert.match(yml, /FACTORY_GENIUS_URL:.*8083/);
 });
 
 test("Factory extract_sketch_qwen9b fails soft when URL unset", () => {

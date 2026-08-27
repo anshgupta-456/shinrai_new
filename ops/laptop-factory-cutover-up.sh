@@ -124,11 +124,20 @@ case "$MODE" in
       printf '%s' "$v"
     }
     export SHINRAI_BE_GENIUS_URL="$(rewrite_docker_host "$SHINRAI_BE_GENIUS_URL")"
-    export FACTORY_QA_URL="$(rewrite_docker_host "${FACTORY_QA_URL:-$SHINRAI_BE_GENIUS_URL}")"
-    export FACTORY_DESIGNER_URL="$(rewrite_docker_host "${FACTORY_DESIGNER_URL:-$SHINRAI_BE_GENIUS_URL}")"
-    export FACTORY_CONDUCTOR_URL="$(rewrite_docker_host "${FACTORY_CONDUCTOR_URL:-$SHINRAI_BE_GENIUS_URL}")"
+    FACTORY_VLM="$(rewrite_docker_host "${FACTORY_QWEN9B_VL_URL:-${SHINRAI_FACTORY_VISION_URL:-http://host.docker.internal:8083/v1}}")"
+    export FACTORY_QWEN9B_VL_URL="$FACTORY_VLM"
+    export FACTORY_GENIUS_URL="$(rewrite_docker_host "${FACTORY_GENIUS_URL:-$FACTORY_VLM}")"
+    export FACTORY_QA_URL="$(rewrite_docker_host "${FACTORY_QA_URL:-$FACTORY_VLM}")"
+    export FACTORY_DESIGNER_URL="$(rewrite_docker_host "${FACTORY_DESIGNER_URL:-$FACTORY_VLM}")"
+    export FACTORY_CONDUCTOR_URL="$(rewrite_docker_host "${FACTORY_CONDUCTOR_URL:-$FACTORY_VLM}")"
+    export FACTORY_QA_MODEL="${FACTORY_QA_MODEL:-qwen35-9b-vision}"
+    export FACTORY_DESIGNER_MODEL="${FACTORY_DESIGNER_MODEL:-qwen35-9b-vision}"
+    export FACTORY_CONDUCTOR_MODEL="${FACTORY_CONDUCTOR_MODEL:-qwen35-9b-vision}"
     export FACTORY_INGEST_URL="$(rewrite_docker_host "${FACTORY_INGEST_URL:-http://host.docker.internal:8209}")"
     export SHINRAI_UNLIMITED_OCR_URL="$(rewrite_docker_host "${SHINRAI_UNLIMITED_OCR_URL:-http://host.docker.internal:9010}")"
+    export FACTORY_VISION_BACKEND="${FACTORY_VISION_BACKEND:-qwen9b}"
+    export FACTORY_WORKER_DEFAULT="${FACTORY_WORKER_DEFAULT:-qwen9b}"
+    export FACTORY_VLM_NO_GENIUS_FALLBACK="${FACTORY_VLM_NO_GENIUS_FALLBACK:-1}"
     # Spark factory-vlm (H200 :8083 via tunnel) — default ON for laptop+H200 topology.
     # Legacy :8009 warm path only when SHINRAI_CUTOVER_LEGACY_QWEN8009=1.
     export SHINRAI_SPARK_URL="$(rewrite_docker_host "${SHINRAI_SPARK_URL:-http://host.docker.internal:8900}")"
@@ -147,14 +156,10 @@ case "$MODE" in
       export FACTORY_QWEN9B_VL_MODEL="${FACTORY_QWEN9B_VL_MODEL:-qwen35-9b-vision}"
       log "Spark factory-vlm VL=${FACTORY_QWEN9B_VL_URL} SPARK=${FACTORY_SPARK_URL}"
     fi
-    # Collapse gemma-default branch when Qwen was previously forced empty by M1.
     if [[ "${SHINRAI_CUTOVER_ENABLE_QWEN:-1}" == "0" ]]; then
-      export FACTORY_QWEN9B_VL_URL=""
-      export FACTORY_VISION_BACKEND="${FACTORY_VISION_BACKEND:-gemma}"
-      export FACTORY_WORKER_DEFAULT="${FACTORY_WORKER_DEFAULT:-gemma}"
-      log "Qwen forced off (SHINRAI_CUTOVER_ENABLE_QWEN=0)"
+      log "WARN SHINRAI_CUTOVER_ENABLE_QWEN=0 ignored for Factory genius (Qwen :8083 is required)"
     fi
-    log "FACTORY LLM → ${SHINRAI_BE_GENIUS_URL}"
+    log "FACTORY LLM → ${FACTORY_GENIUS_URL}"
     log "VISION_BACKEND=${FACTORY_VISION_BACKEND:-qwen9b}"
     log "building + starting factory-render factory-compile factory"
     "${COMPOSE[@]}" up -d --build factory-render factory-compile factory
@@ -170,9 +175,9 @@ case "$MODE" in
     prove
     # Confirm Factory reports Docker-reachable genius host (not container loopback)
     health="$(curl -fsS --max-time 5 "http://127.0.0.1:8420/health" || true)"
-    if echo "$health" | grep -q 'host.docker.internal:8910\|host.docker.internal:8003'; then
-      log "OK genius_url uses host.docker.internal"
-    elif echo "$health" | grep -q '127.0.0.1:8910\|127.0.0.1:8003'; then
+    if echo "$health" | grep -q 'host.docker.internal:8083'; then
+      log "OK genius_url uses host.docker.internal Qwen :8083"
+    elif echo "$health" | grep -q '127.0.0.1:8083'; then
       log "WARN genius_url still loopback inside container — QA/designer may fail until recreate"
     fi
     echo "LAPTOP_FACTORY_CAD_UP_OK"

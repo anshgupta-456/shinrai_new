@@ -216,9 +216,10 @@ Import:
 
 1. Copy plugin dirs into the Spark registry root.
 2. Install `bindings.yaml`.
-3. Do not start Qwen `:8009` or Gemma 12B `:8005`.
-4. Boot Spark from bindings (Slice A bring-up).
-5. If a required role cannot enable/flip → leave aliases unset, exit non-zero, `503 ai_model_missing` to Core. No cloud fallback.
+3. Require `overlay.env` and refuse if it does not match `pack.allowed_products` (one key only). Write it next to `bindings.yaml` (H200 pin). Laptop Core reads the same pin from `~/.shinrai/spark-cutover.env` (cutover `--apply` / `h200-laptop-cutover-up.sh` scp). `--overlay-only` upserts that file without copying weights. There is no Product WS `product.env` on this path.
+4. Do not start Qwen `:8009` or Gemma 12B `:8005`.
+5. Boot Spark from bindings (Slice A bring-up).
+6. If a required role cannot enable/flip → leave aliases unset, exit non-zero, `503 ai_model_missing` to Core. No cloud fallback.
 
 Export refuses to include any path under `exclude_plugins` even if it exists on the source box.
 

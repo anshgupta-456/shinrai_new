@@ -4,7 +4,7 @@ import shutil
 from pathlib import Path
 
 from spark.common.result import is_err, unwrap
-from spark.models.pack_io import export_pack, import_pack
+from spark.models.pack_io import OVERLAY_FILENAME, export_pack, import_pack, parse_overlay_env
 
 CORP_BINDINGS = b"""
 apiVersion: shinrai.bindings/v1
@@ -91,4 +91,111 @@ def test_import_round_trip_restores_three_plugins(tmp_path: Path) -> None:
     assert (reg2 / "plugin-rerank" / "model.yaml").is_file()
     assert (reg2 / "plugin-vision").exists() is False
     assert (reg2 / "bindings.yaml").is_file()
+    assert (reg2 / OVERLAY_FILENAME).read_text(encoding="utf-8") == "SHINRAI_ALLOWED_PRODUCTS=corporate\n"
     assert plan.plugins == ("plugin-genius", "plugin-embed", "plugin-rerank")
+
+
+def test_import_missing_overlay_fails_before_copy(tmp_path: Path) -> None:
+    archive = _export_corporate(tmp_path)
+    (archive / OVERLAY_FILENAME).unlink()
+    reg2 = tmp_path / "reg2"
+    reg2.mkdir()
+    outcome = import_pack(
+        archive=archive,
+        registry_root=reg2,
+        bindings_path=reg2 / "bindings.yaml",
+    )
+    assert is_err(outcome)
+    assert outcome.error.code == "overlay_missing"
+    assert not any(reg2.iterdir())
+
+
+def test_import_overlay_mismatch_fails_before_copy(tmp_path: Path) -> None:
+    archive = _export_corporate(tmp_path)
+    (archive / OVERLAY_FILENAME).write_text("SHINRAI_ALLOWED_PRODUCTS=education\n", encoding="utf-8")
+    reg2 = tmp_path / "reg2"
+    reg2.mkdir()
+    outcome = import_pack(
+        archive=archive,
+        registry_root=reg2,
+        bindings_path=reg2 / "bindings.yaml",
+    )
+    assert is_err(outcome)
+    assert outcome.error.code == "overlay_mismatch"
+    assert not any(reg2.iterdir())
+
+
+def test_import_overlay_refuses_extra_env_keys(tmp_path: Path) -> None:
+    archive = _export_corporate(tmp_path)
+    (archive / OVERLAY_FILENAME).write_text(
+        "SHINRAI_ALLOWED_PRODUCTS=corporate\nSHINRAI_MOAT_SECRET=nope\n",
+        encoding="utf-8",
+    )
+    outcome = import_pack(
+        archive=archive,
+        registry_root=tmp_path / "reg2",
+        bindings_path=tmp_path / "bindings.yaml",
+    )
+    assert is_err(outcome)
+    assert outcome.error.code == "overlay_invalid"
+
+
+def test_import_upserts_product_env_and_leaves_other_secrets(tmp_path: Path) -> None:
+    archive = _export_corporate(tmp_path)
+    product_env = tmp_path / "product.env"
+    product_env.write_text(
+        "SUPABASE_JWT_SECRET=keep-me-32-chars-minimum-ok\nSHINRAI_ALLOWED_PRODUCTS=education\n",
+        encoding="utf-8",
+    )
+    reg2 = tmp_path / "reg2"
+    unwrap(
+        import_pack(
+            archive=archive,
+            registry_root=reg2,
+            bindings_path=reg2 / "bindings.yaml",
+            product_env_path=product_env,
+        )
+    )
+    text = product_env.read_text(encoding="utf-8")
+    assert "SUPABASE_JWT_SECRET=keep-me-32-chars-minimum-ok" in text
+    assert "SHINRAI_ALLOWED_PRODUCTS=corporate" in text
+    assert "SHINRAI_ALLOWED_PRODUCTS=education" not in text
+
+
+def test_overlay_only_pins_core_without_copying_weights(tmp_path: Path) -> None:
+    archive = _export_corporate(tmp_path)
+    product_env = tmp_path / "product.env"
+    product_env.write_text("RUNTIME_KEY_CORPORATE=secret-key\n", encoding="utf-8")
+    reg2 = tmp_path / "reg2"
+    reg2.mkdir()
+    plan = unwrap(
+        import_pack(
+            archive=archive,
+            registry_root=reg2,
+            bindings_path=reg2 / "bindings.yaml",
+            product_env_path=product_env,
+            overlay_only=True,
+        )
+    )
+    assert plan.allowed_products == ("corporate",)
+    assert plan.plugins == ()
+    assert not any(reg2.iterdir())
+    assert "RUNTIME_KEY_CORPORATE=secret-key" in product_env.read_text(encoding="utf-8")
+    assert "SHINRAI_ALLOWED_PRODUCTS=corporate" in product_env.read_text(encoding="utf-8")
+
+
+def test_overlay_only_without_product_env_is_refused(tmp_path: Path) -> None:
+    archive = _export_corporate(tmp_path)
+    outcome = import_pack(
+        archive=archive,
+        registry_root=tmp_path / "reg2",
+        bindings_path=tmp_path / "bindings.yaml",
+        overlay_only=True,
+    )
+    assert is_err(outcome)
+    assert outcome.error.code == "product_env_missing"
+
+
+def test_parse_overlay_env_accepts_the_canonical_line() -> None:
+    outcome = parse_overlay_env("SHINRAI_ALLOWED_PRODUCTS=corporate\n", ("corporate",))
+    assert unwrap(outcome) == "SHINRAI_ALLOWED_PRODUCTS=corporate\n"

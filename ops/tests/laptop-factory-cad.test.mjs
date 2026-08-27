@@ -47,12 +47,12 @@ test("factory-cad compose exists and binds 8420/8421/8422", () => {
   assert.match(yml, /container_name: shinrai-factory$/m);
   assert.match(yml, /container_name: shinrai-factory-render$/m);
   assert.match(yml, /container_name: shinrai-factory-compile$/m);
-  assert.match(yml, /FACTORY_VISION_BACKEND:.*gemma/);
+  assert.match(yml, /FACTORY_VISION_BACKEND:.*qwen9b/);
   const active = activeLines(yml);
   assert.doesNotMatch(active, /llm-qwen9b/);
   assert.doesNotMatch(active, /llm-qwopus/);
   assert.doesNotMatch(active, /llm-genius/);
-  assert.match(active, /8910/);
+  assert.match(active, /8083/);
 });
 
 test("factory-cad compose is standalone (no product secret required vars)", () => {
@@ -72,7 +72,11 @@ test("bring-up script and prove script exist", () => {
 });
 
 test("cutover env exports SHINRAI_FACTORY_URL for Core", () => {
-  const r = spawnSync(findBash(), [cutoverEnv], { encoding: "utf8", cwd: repo });
+  const r = spawnSync(findBash(), [cutoverEnv], {
+    encoding: "utf8",
+    cwd: repo,
+    env: { ...process.env, SHINRAI_SPARK_TOKEN: process.env.SHINRAI_SPARK_TOKEN || "hygiene-test-token" },
+  });
   assert.equal(r.status, 0, r.stderr);
   assert.match(r.stdout, /^SHINRAI_FACTORY_URL=http:\/\/127\.0\.0\.1:8420$/m);
 });

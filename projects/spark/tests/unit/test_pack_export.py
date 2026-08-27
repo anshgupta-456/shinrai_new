@@ -132,6 +132,7 @@ def test_education_export_rewrites_bindings_sku(tmp_path: Path) -> None:
     bindings_text = (dest / "bindings.yaml").read_text(encoding="utf-8")
     assert "sku: education" in bindings_text
     assert "plugin-vision" not in bindings_text
+    assert (dest / "overlay.env").read_text(encoding="utf-8") == "SHINRAI_ALLOWED_PRODUCTS=education\n"
 
 
 def test_factory_export_includes_vision(tmp_path: Path) -> None:

@@ -12,11 +12,9 @@
 # Rollback:
 #   bash ops/laptop-factory-cutover-up.sh --down
 #
-# LLM / VLM wiring (Era B):
-#   - QA / designer / conductor → H200 genius OpenAI proxy :8910 (Spark-resident;
-#     scheduler + KV cache owned by Spark on H200 — not configured in this file)
-#   - Factory VLM worker = Qwen3.5-9B :8009; auto-warm via laptop agent :8098
-#     when Pipeline A misses confidence (POST /warm → H200 start script)
+# LLM / VLM wiring:
+#   Factory genius / QA / designer / conductor / vision = Spark Qwen :8083
+#   Corporate/Education genius stays H200 Gemma OpenAI proxy :8910
 # Matrix: docs/implementation/product-ws-to-spark-local-matrix.md
 
 name: shinrai-factory-cad
@@ -69,15 +67,15 @@ services:
       FACTORY_DATA_DIR: /data/jobs
       FACTORY_SAMPLES_DIR: /app/eval/corpus/handwritten-sketch
 
-      # Genius OpenAI proxy on H200 (tunneled) — Spark owns scheduler + KV for this plane
-      FACTORY_GENIUS_URL: ${SHINRAI_BE_GENIUS_URL:-http://host.docker.internal:8910/v1}
-      FACTORY_QA_URL: ${FACTORY_QA_URL:-http://host.docker.internal:8910/v1}
-      FACTORY_QA_MODEL: ${FACTORY_QA_MODEL:-shinrai-genius}
-      FACTORY_DESIGNER_URL: ${FACTORY_DESIGNER_URL:-http://host.docker.internal:8910/v1}
-      FACTORY_DESIGNER_MODEL: ${FACTORY_DESIGNER_MODEL:-shinrai-genius}
+      # Factory genius = Spark Qwen factory-vlm :8083 (not Gemma :8910)
+      FACTORY_GENIUS_URL: ${SHINRAI_FACTORY_VISION_URL:-http://host.docker.internal:8083/v1}
+      FACTORY_QA_URL: ${FACTORY_QA_URL:-http://host.docker.internal:8083/v1}
+      FACTORY_QA_MODEL: ${FACTORY_QA_MODEL:-qwen35-9b-vision}
+      FACTORY_DESIGNER_URL: ${FACTORY_DESIGNER_URL:-http://host.docker.internal:8083/v1}
+      FACTORY_DESIGNER_MODEL: ${FACTORY_DESIGNER_MODEL:-qwen35-9b-vision}
       FACTORY_DESIGNER: ${FACTORY_DESIGNER:-1}
-      FACTORY_CONDUCTOR_URL: ${FACTORY_CONDUCTOR_URL:-http://host.docker.internal:8910/v1}
-      FACTORY_CONDUCTOR_MODEL: ${FACTORY_CONDUCTOR_MODEL:-shinrai-genius}
+      FACTORY_CONDUCTOR_URL: ${FACTORY_CONDUCTOR_URL:-http://host.docker.internal:8083/v1}
+      FACTORY_CONDUCTOR_MODEL: ${FACTORY_CONDUCTOR_MODEL:-qwen35-9b-vision}
       FACTORY_QA_REVERIFY: ${FACTORY_QA_REVERIFY:-1}
       FACTORY_TASK_PLANNER: ${FACTORY_TASK_PLANNER:-1}
       FACTORY_TASK_REVERIFY: ${FACTORY_TASK_REVERIFY:-1}

@@ -27,10 +27,11 @@
 
 import { Router, type Request, type Response } from "express";
 import { getDb } from "../db/shinraiDb.ts";
-import { currentProduct, InvalidProductError, isProduct, type Product } from "../lib/product.ts";
+import { currentProduct, InvalidProductError, isProduct, requireLicensed, type Product } from "../lib/product.ts";
 import {
     mintAuthToken,
     requireAuth,
+    respondProductError,
     tenantOf,
     verifyPasswordSessionToken,
 } from "../middleware/auth.ts";
@@ -88,7 +89,7 @@ function requestedProduct(req: Request, bodyProduct: unknown): Product {
         }
         return headerProduct;
     }
-    if (bodySupplied) return bodyProduct;
+    if (bodySupplied) return requireLicensed(bodyProduct);
     return currentProduct(req);
 }
 
@@ -179,10 +180,7 @@ export function authRouter(): Router {
         try {
             product = requestedProduct(req, body.product);
         } catch (e) {
-            if (e instanceof InvalidProductError) {
-                res.status(400).json({ error: "invalid_product", message: e.message });
-                return;
-            }
+            if (respondProductError(res, e)) return;
             throw e;
         }
         const email = (body.email || "").trim().toLowerCase();

@@ -51,7 +51,7 @@ import {
     mintAuthToken,
     type AuthedLocals,
 } from "../../src/middleware/auth.ts";
-import { PRODUCT_HEADER } from "../../src/lib/product.ts";
+import { PRODUCT_HEADER, ALLOWED_PRODUCTS_ENV } from "../../src/lib/product.ts";
 
 // ---------------------------------------------------------------------------
 // Fakes & helpers
@@ -280,6 +280,39 @@ test("productOf re-throws non-InvalidProductError errors (does not swallow)", ()
     assert.throws(() => productOf(evilReq, asRes(res)), /boom-not-an-InvalidProductError/);
     // It must NOT have written a 400 for a non-product error.
     assert.equal(res.statusCode, null);
+});
+
+test("productOf returns null and writes 403 on a real SKU this site is not licensed for", () => {
+    const prev = process.env[ALLOWED_PRODUCTS_ENV];
+    process.env[ALLOWED_PRODUCTS_ENV] = "corporate";
+    try {
+        const req = fakeReq({ [PRODUCT_HEADER]: "education" });
+        const res = fakeRes();
+        assert.equal(productOf(req, asRes(res)), null);
+        assert.equal(res.statusCode, 403);
+        assert.equal((res.body as { error: string }).error, "unlicensed_product");
+        const licensed = fakeRes();
+        assert.equal(productOf(fakeReq({ [PRODUCT_HEADER]: "corporate" }), asRes(licensed)), "corporate");
+        assert.equal(licensed.statusCode, null);
+    } finally {
+        if (prev === undefined) delete process.env[ALLOWED_PRODUCTS_ENV];
+        else process.env[ALLOWED_PRODUCTS_ENV] = prev;
+    }
+});
+
+test("productOf writes 500 when SHINRAI_ALLOWED_PRODUCTS is a typo (fail-closed, not fail-open)", () => {
+    const prev = process.env[ALLOWED_PRODUCTS_ENV];
+    process.env[ALLOWED_PRODUCTS_ENV] = "corporatee";
+    try {
+        const req = fakeReq({ [PRODUCT_HEADER]: "corporate" });
+        const res = fakeRes();
+        assert.equal(productOf(req, asRes(res)), null);
+        assert.equal(res.statusCode, 500);
+        assert.equal((res.body as { error: string }).error, "license_misconfigured");
+    } finally {
+        if (prev === undefined) delete process.env[ALLOWED_PRODUCTS_ENV];
+        else process.env[ALLOWED_PRODUCTS_ENV] = prev;
+    }
 });
 
 // ===========================================================================
@@ -909,6 +942,24 @@ test("requireAuth: scoped ops token requires a valid X-Shinrai-Product header", 
     assert.equal(next.calls, 0);
     assert.equal(res.statusCode, 400);
     assert.equal((res.body as { error: string }).error, "invalid_product");
+});
+
+test("requireAuth: a matching education token is still 403 when education is unlicensed", () => {
+    const prev = process.env[ALLOWED_PRODUCTS_ENV];
+    process.env[ALLOWED_PRODUCTS_ENV] = "corporate";
+    try {
+        const token = mintAuthToken(opsClaims("tenant-edu", "education"));
+        const req = fakeReq({ authorization: `Bearer ${token}`, [PRODUCT_HEADER]: "education" });
+        const res = fakeRes();
+        const next = nextSpy();
+        requireAuth(req, asRes(res), next);
+        assert.equal(next.calls, 0);
+        assert.equal(res.statusCode, 403);
+        assert.equal((res.body as { error: string }).error, "unlicensed_product");
+    } finally {
+        if (prev === undefined) delete process.env[ALLOWED_PRODUCTS_ENV];
+        else process.env[ALLOWED_PRODUCTS_ENV] = prev;
+    }
 });
 
 // --- requireAuth: next() must be called argument-LESS (an arg would route to Express error handler) ---

@@ -30,7 +30,7 @@ compatibility views for existing scripts. Validate the contract with
    - **`deploy/product/compose.corporate.yml`** — sets `SHINRAI_AGENT_RUNTIME_URL_CORPORATE`/`RUNTIME_KEY_CORPORATE:?`, `SHINRAI_ALLOWED_PRODUCTS=corporate`, FE build arg `NEXT_PUBLIC_SHINRAI_PRODUCT=corporate`, `GOOGLE_OAUTH_*:?`.
    - **`deploy/product/compose.education.yml`** — education pair only, `SHINRAI_ALLOWED_PRODUCTS=education`, FE pin `education`, no Google env.
    - **`deploy/product/compose.dev.yml`** — both pairs, `SHINRAI_ALLOWED_PRODUCTS=corporate,education`, no FE pin (switcher stays). Ship: `docker compose -f docker-compose.yml -f compose.corporate.yml up -d`.
-2. **BE hardening (closes the real hole):** `SHINRAI_ALLOWED_PRODUCTS` enforced in `BE/src/lib/product.ts` `currentProduct()` → 403 for unlicensed product. Today nothing binds tenant/JWT to product; the 503 fail-closed in `agentRuntime.ts runtimeFor()` is incidental, not a policy.
+2. **BE hardening (closes the real hole):** `SHINRAI_ALLOWED_PRODUCTS` enforced in `BE/src/lib/product.ts` `currentProduct()` → 403 for unlicensed product. **Shipped 2026-08-26.** Unset/empty env keeps the workstation (all three SKUs). Login's body-only product path hits the same pin. JWT `prd` cross-check was already 403-on-mismatch; the license pin is the missing site-level gate. The pin is applied by Spark **pack import** (`overlay.env`), not by a second compose file.
 3. **FE pin:** `NEXT_PUBLIC_SHINRAI_PRODUCT` consumed in `frontend/src/lib/app-context.tsx` (force product, line ~81 default), `src/components/shell/AppChrome.tsx` (hide the header `<select name="product">` switcher), `src/app/login/page.tsx` (hide picker), `src/app/api/dev-login/route.ts` (refuse the other product). Dead routes of the other product remain in the bundle for v1 (acceptable; conditional exclusion is v2).
 4. **`ops/ws-product-deploy.sh`:** replace unconditional `start_runtime corporate; start_runtime education` with a `SHINRAI_PRODUCTS="${SHINRAI_PRODUCTS:-corporate education}"` loop; skip unused port/key minting.
 5. **Client-site runtime productization:** hermes runtime becomes a systemd unit (or container) wrapping the already-parameterized `agents/runtime/mk-home.sh <home> <product>` + `run-api-server.sh` — drop the WSL nohup/drvfs path for client sites.
@@ -40,7 +40,7 @@ compatibility views for existing scripts. Validate the contract with
 
 **Shared in dev:** today's full stack — one llm-stack, one BE/FE/GBrain/ingest, both runtimes on :8801/:8802, switcher enabled via `compose.dev.yml`.
 
-**Migration path (order matters):** (1) BE `SHINRAI_ALLOWED_PRODUCTS` guard → (2) FE pin env → (3) compose split into base+overlays → (4) deploy-script product list → (5) runtime systemd unit → (6) per-site secret minting + ingress parameterization. Steps 1–4 are non-breaking for the current dual-product workstation (dev overlay reproduces today exactly).
+**Migration path (order matters):** (1) BE `SHINRAI_ALLOWED_PRODUCTS` guard ✅ 2026-08-26 → (2) Spark pack `overlay.env` on H200 next to `bindings.yaml`; laptop Core via `spark-cutover.env` (cutover `--apply` / laptop-cutover-up scp) ✅ 2026-08-26 → (3) FE pin env → (4) deploy-script product list. There is no Product WS. Compose overlay YAMLs are not the license path.
 
 ### SHINRAI Corporate — client-site deployment
 

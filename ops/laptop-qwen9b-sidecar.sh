@@ -112,7 +112,7 @@ enable_env() {
 }
 
 disable_env() {
-  log "restoring M1 optional-off posture → $ENV_FILE"
+  log "Core PixelRAG Qwen doc off; Factory genius stays Spark Qwen :8083 → $ENV_FILE"
   if [[ -f "$ENV_FILE" ]]; then
     remove_env_keys
   fi
@@ -120,11 +120,12 @@ disable_env() {
   touch "$ENV_FILE"
   upsert_env SHINRAI_CUTOVER_ENABLE_QWEN 0
   upsert_env SHINRAI_QWEN9B_DOC_URL ""
-  upsert_env FACTORY_QWEN9B_VL_URL ""
   upsert_env FACTORY_QWEN9B_DOC_URL ""
-  upsert_env FACTORY_VISION_BACKEND gemma
-  upsert_env FACTORY_WORKER_DEFAULT gemma
-  log "disabled. Recreate Factory: bash ops/laptop-qwen9b-sidecar.sh --unwire-factory"
+  upsert_env FACTORY_QWEN9B_VL_URL "http://127.0.0.1:8083/v1"
+  upsert_env FACTORY_VISION_BACKEND qwen9b
+  upsert_env FACTORY_WORKER_DEFAULT qwen9b
+  upsert_env FACTORY_GENIUS_URL "http://127.0.0.1:8083/v1"
+  log "disabled :8009 sidecar. Factory remains Qwen factory-vlm :8083"
 }
 
 wire_factory() {
@@ -152,12 +153,12 @@ wire_factory() {
 
 unwire_factory() {
   export SHINRAI_CUTOVER_ENABLE_QWEN=0
-  export FACTORY_QWEN9B_VL_URL=""
   export FACTORY_QWEN9B_DOC_URL=""
   export SHINRAI_QWEN9B_DOC_URL=""
-  export FACTORY_VISION_BACKEND=gemma
-  export FACTORY_WORKER_DEFAULT=gemma
-  log "unwiring Factory CAD (Qwen off → gemma / Pipeline A)"
+  export FACTORY_QWEN9B_VL_URL="${FACTORY_QWEN9B_VL_URL:-http://host.docker.internal:8083/v1}"
+  export FACTORY_VISION_BACKEND=qwen9b
+  export FACTORY_WORKER_DEFAULT=qwen9b
+  log "unwiring :8009 sidecar — Factory genius stays Qwen :8083"
   bash "$ROOT/ops/laptop-factory-cutover-up.sh" --up
   echo "LAPTOP_QWEN9B_UNWIRE_FACTORY_OK"
 }

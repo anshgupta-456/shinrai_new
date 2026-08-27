@@ -27,6 +27,13 @@ fi
 REPO_ROOT="$(cd "$SPARK_ROOT/../.." && pwd)"
 BINDINGS="${SHINRAI_MODEL_BINDINGS:-$REPO_ROOT/deploy/model-plane/bindings.yaml}"
 [[ -f "$BINDINGS" ]] || { echo "ERROR: bindings missing: $BINDINGS"; exit 1; }
+OVERLAY="$(dirname "$BINDINGS")/overlay.env"
+if [[ -f "$OVERLAY" ]]; then
+  echo "== pack SKU overlay $OVERLAY =="
+  cat "$OVERLAY"
+else
+  echo "WARN: $OVERLAY missing — Core allows all SKUs until pack import writes overlay.env"
+fi
 if [[ -x "$SPARK_ROOT/.venv/bin/python" ]]; then
   SPARK_PY="$SPARK_ROOT/.venv/bin/python"
   PLAN_JSON="$(cd "$SPARK_ROOT" && "$SPARK_PY" scripts/role_plan.py --bindings "$BINDINGS" --registry "$SPARK_ROOT/models")" \

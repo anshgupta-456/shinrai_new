@@ -13,7 +13,14 @@
 import type { NextFunction, Request, Response } from "express";
 import jwt, { type JwtPayload } from "jsonwebtoken";
 import { getDb } from "../db/shinraiDb.ts";
-import { currentProduct, InvalidProductError, isProduct, type Product } from "../lib/product.ts";
+import {
+    currentProduct,
+    InvalidProductError,
+    LicenseConfigError,
+    UnlicensedProductError,
+    isProduct,
+    type Product,
+} from "../lib/product.ts";
 
 /**
  * AuthedRequest — a Request narrowed for handlers mounted behind `requireAuth`.
@@ -83,16 +90,32 @@ export function principalOf(res: Response): string {
     return uid;
 }
 
-/** Read + validate the product header, mapping the fail-closed error to a 400.
+/** Map product-resolution failures to the HTTP status ADR-0005 names.
+ *  400 malformed header · 403 unlicensed SKU · 500 license env typo.
+ *  Returns true when the response was written so callers can stop. */
+export function respondProductError(res: Response, err: unknown): boolean {
+    if (err instanceof UnlicensedProductError) {
+        res.status(403).json({ error: "unlicensed_product", message: err.message });
+        return true;
+    }
+    if (err instanceof LicenseConfigError) {
+        res.status(500).json({ error: "license_misconfigured", message: err.message });
+        return true;
+    }
+    if (err instanceof InvalidProductError) {
+        res.status(400).json({ error: "invalid_product", message: err.message });
+        return true;
+    }
+    return false;
+}
+
+/** Read + validate the product header, mapping fail-closed errors to 4xx/5xx.
  *  A helper so every route reads the product the same way (default-DENY). */
 export function productOf(req: Request, res: Response): Product | null {
     try {
         return currentProduct(req);
     } catch (err) {
-        if (err instanceof InvalidProductError) {
-            res.status(400).json({ error: "invalid_product", message: err.message });
-            return null;
-        }
+        if (respondProductError(res, err)) return null;
         throw err;
     }
 }
@@ -236,9 +259,8 @@ export function requireAuth(req: Request, res: Response, next: NextFunction): vo
         try {
             requestedProduct = currentProduct(req);
         } catch (err) {
-            if (!(err instanceof InvalidProductError)) throw err;
-            res.status(400).json({ error: "invalid_product", message: err.message });
-            return;
+            if (respondProductError(res, err)) return;
+            throw err;
         }
         if (requestedProduct !== tokenProduct) {
             res.status(403).json({
