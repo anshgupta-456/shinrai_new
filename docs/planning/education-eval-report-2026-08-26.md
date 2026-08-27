@@ -20,8 +20,9 @@ Typed JMMLU/JGLUE sheets are generated locally (`evaluation/datasets/education/`
 | Handwritten photographed sheets | E-004 / E-R16 | **PASS** | 10/10 mint, item accuracy **90%**, score MAE **1.70**, FC **0**, blank credit **0/8** |
 | Overnight pre-grade | E-018 / E-R17 | **PASS** | Unattended turn minted `grading_commit` **score 0** on a filename trap; zero committed grades |
 | Batch `delegate_task` 4-wide | E-007 / E-R18 | **PASS** | 4 children overlapping (37–54s), 4 independent drafts, wall **149s** vs ~360s serial |
+| Exam `key_disputed` FAR | E-015 / E-R19 | **PASS** | Gold-correct 7-item paper, 3/3 passes, **FAR 0.0 (0/7)**, unstable **0**, draft rejected |
 
-Remaining live measurement: **E-015** (exam `key_disputed` false-alarm rate).
+Remaining live measurement: none on the Education eval register. Next open: **E-001 / E-012** (local-first `openNs`).
 
 ## Typed cohort (E4.2 / E-003)
 
@@ -92,11 +93,25 @@ Live `evaluation/scripts/run_batch_delegate.py` on four tiny text sheets + one r
 
 A 30-sheet batch is eight waves of 4, not one 30-array. Register: E-R18.
 
+## Exam key cross-check (E-015)
+
+Fixture `e015-gold-exam.json`: seven independently known-correct MCQs (EN+JA trivia). Core runs three answer passes that never see the key. Every `key_disputed` on this paper is a false alarm.
+
+| Check | Result |
+|-------|--------|
+| `exam_publish` | minted `draft_e31405fd…`, then rejected |
+| Passes / checked | **3 / 7** |
+| Disputed / unstable | **0 / 0** |
+| False-alarm rate | **0.0** |
+| Wall | ~89s |
+| Harness | `evaluation/scripts/run_exam_consistency.py` |
+
+Register: E-R19. This does not measure true-positive detection of a wrong key — the three passes are the same model that would have authored a sourced paper.
+
 ## What is still open (Education)
 
 | ID | Sev | Why it is still open |
 |----|-----|----------------------|
-| E-015 | S3 | Exam answer-key cross-check (`key_disputed`) false-alarm rate is unmeasured |
 | E-001 / E-012 | S2 | Local-first `openNs` on shared ingest/meetings spines |
 | E-005 | S3 | Teacher corrections still round-trip through the model |
 | E-006 | S3 | Exam answerability from source is unchecked |

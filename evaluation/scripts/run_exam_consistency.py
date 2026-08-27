@@ -26,7 +26,8 @@ from score_exam_consistency import score, verdict
 FIXTURE = Path(__file__).resolve().parents[1] / "datasets" / "education_routines" / "e015-gold-exam.json"
 OUT_DIR = Path(__file__).resolve().parents[1] / "outputs_education"
 CHAT_ID = "dock-exams-e015"
-SETTLE_S = 180
+# Three genius passes can each take GENIUS_TIMEOUT_MS (120s) in Core.
+SETTLE_S = 480
 
 
 def parse_meta(row: dict) -> dict:
