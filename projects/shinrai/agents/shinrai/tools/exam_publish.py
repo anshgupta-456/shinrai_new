@@ -1,6 +1,7 @@
 """exam_publish — mint-only exam publication (shinrai_exams, Education ONLY).
 Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社"""
 import json
+import re
 
 from shinrai.tools._mint import register_mint_tool
 
@@ -33,7 +34,22 @@ def _question_count(raw) -> int:
 
 
 def _norm_key(s: str) -> str:
+    """Mirrors educationContract.ts::sameTextKey — whitespace REMOVED, not
+    collapsed, because Japanese carries no inter-word spaces."""
     return "".join(s.split()).lower()
+
+
+# THE BLANK RULE IS SHARED. This mirrors educationContract.ts::questionTypeOf
+# character for character, and both sides are pinned by
+# shared/exam-question-type-cases.json.
+#
+# It has drifted once already, and the drift was invisible: Python matched only
+# "___", so 「明治維新は（　）年に始まった。」 read as short_answer in the summary
+# on the approval card the teacher SEALS, and fill_blank on the published record
+# and the Exams tab. Two readings of one paper, disagreeing on the JA notation,
+# in a JA-first product. Change one of these and the fixture fails the other.
+_BLANK_MARK = re.compile(r"_{3,}|（\s*）|\(\s*\)|【\s*】")
+_BLANK_WORD = re.compile(r"blank|空欄|fill.?in", re.IGNORECASE)
 
 
 def _item_type(q: dict) -> str:
@@ -48,7 +64,7 @@ def _item_type(q: dict) -> str:
     if len(choices) >= 2:
         return "mcq"
     stem = str(q.get("stem") or q.get("question") or "")
-    if "___" in stem:
+    if _BLANK_MARK.search(stem) or _BLANK_WORD.search(stem):
         return "fill_blank"
     return "short_answer"
 

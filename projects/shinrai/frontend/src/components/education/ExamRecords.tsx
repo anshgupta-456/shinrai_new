@@ -446,7 +446,16 @@ export function ExamRecords({ selected }: { selected: FileRow | null }) {
 
     return (
         <div className="exams-cockpit space-y-8">
-            <section id="exams-pending-approvals" className="exams-cockpit-section">
+            {/* Focusable so the cockpit bar's attention pill moves FOCUS here,
+                not only the viewport — a keyboard user must land where a mouse
+                user is looking. */}
+            <section
+                id="exams-pending-approvals"
+                tabIndex={-1}
+                className={`exams-cockpit-section edu-seal-section${
+                    pending.length > 0 ? " edu-seal-section--active" : ""
+                }`}
+            >
                 <h2 className="exams-section-title font-display">{t("awaitingSeal", locale)}</h2>
                 <p className="exams-section-subline">{messages.pendingExams}</p>
                 {loading ? (

@@ -6,6 +6,13 @@
  * Gating the tab on GBrain `chunks_indexed` hid OCR text whenever indexing
  * failed or the selected row was a stale pre-index snapshot.
  */
+// Extension is REQUIRED here, unlike every other sibling import in src/lib.
+// Those are all `import type`, which type-stripping erases, so Node never
+// resolves them. `parseFileMeta` is a value: the import survives to runtime and
+// `node --test` cannot resolve an extensionless specifier. `tsc` then rejected
+// the extension (TS5097) until `allowImportingTsExtensions` was set in
+// tsconfig.json - see the note there. Duplicating parseFileMeta to dodge this
+// was the other option, and a second meta parser is exactly the D-003 defect.
 import { parseFileMeta } from "./fileQuality.ts";
 
 const IMAGE = /\.(png|jpe?g|gif|webp|tiff?)$/i;

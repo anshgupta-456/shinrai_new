@@ -9,14 +9,31 @@
  * cannot.
  */
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 
 import { parseExamPaper, verifyExamPaper } from "../../src/lib/examPaper.ts";
 import {
+    type ExamQuestion,
     examTypeCounts,
     pointsOf,
     questionTypeOf,
 } from "../../../shared/educationContract.ts";
+
+/**
+ * The Python half of this rule (agents/shinrai/tools/exam_publish.py::_item_type)
+ * writes the summary on the approval card the teacher SEALS. It drifted from
+ * questionTypeOf: it matched only "___", so every Japanese blank notation read
+ * as short_answer on the card and fill_blank on the published record. Both
+ * sides now assert against the same fixture; the Python half is pinned by
+ * agents/shinrai/tests/test_exam_question_type_parity.py.
+ */
+const typeCases = JSON.parse(
+    readFileSync(
+        new URL("../../../shared/exam-question-type-cases.json", import.meta.url),
+        "utf8",
+    ),
+) as { cases: { type: string; why: string; q: ExamQuestion }[] };
 
 const codes = (qs: Parameters<typeof verifyExamPaper>[0]) =>
     verifyExamPaper(qs).issues.map((i) => `${i.index}:${i.code}`);
@@ -136,4 +153,27 @@ test("question type is declared when present and inferred when omitted", () => {
         ]),
         { mcq: 1, short_answer: 1, essay: 1 },
     );
+});
+
+test("questionTypeOf agrees with the shared cross-language fixture", () => {
+    // A fixture that failed to load would make every case below vacuous.
+    assert.ok(typeCases.cases.length >= 20);
+    const kinds = new Set(typeCases.cases.map((c) => c.type));
+    for (const k of ["mcq", "true_false", "fill_blank", "short_answer"]) {
+        assert.ok(kinds.has(k), `fixture lost coverage of ${k}`);
+    }
+    for (const { q, type, why } of typeCases.cases) {
+        assert.equal(questionTypeOf(q), type, why);
+    }
+});
+
+test("the Japanese blank forms are the regression this pins", () => {
+    for (const stem of [
+        "明治維新は（　）年に始まった。",
+        "光合成は【　】で行われる。",
+        "空欄に適切な語を入れなさい。",
+        "The capital of Japan is (   ).",
+    ]) {
+        assert.equal(questionTypeOf({ stem }), "fill_blank", stem);
+    }
 });

@@ -90,3 +90,10 @@ projects/shinrai/factory/eval/corpus/customer-golden/images/
 # Local Gemma 12B model symlinks
 projects/spark/models/gemma-4-12b-it/mmproj.gguf
 projects/spark/models/gemma-4-12b-it/weights.gguf
+
+# Education handwritten eval corpus — large binary scans, transfer out-of-band
+evaluation/datasets/handwritten/
+evaluation/outputs_handwritten/
+evaluation/outputs_education_handwritten/
+# pre-run snapshot backups written by the eval harness
+*.pre-*

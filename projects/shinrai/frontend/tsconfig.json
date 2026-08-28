@@ -6,6 +6,14 @@
     "skipLibCheck": true,
     "strict": true,
     "noEmit": true,
+    // allowImportingTsExtensions: src/lib/fileExtractedView.ts imports a VALUE from a
+    // sibling (parseFileMeta), so unlike every other `import type` in src/lib the
+    // specifier survives type-stripping and must really resolve when tests run under
+    // `node --test`. Node needs the .ts extension there; without this flag tsc rejects
+    // that extension as TS5097 and the whole FE typecheck goes red. Permissive, not
+    // mandatory: extensionless imports everywhere else are unaffected. Requires
+    // noEmit, which is set above.
+    "allowImportingTsExtensions": true,
     "esModuleInterop": true,
     "module": "esnext",
     "moduleResolution": "bundler",

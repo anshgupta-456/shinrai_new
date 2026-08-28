@@ -268,7 +268,7 @@ async function sparkFetch(path: string, init?: SparkFetchInit): Promise<Response
         if (attempt + 1 >= SPARK_BUSY_ATTEMPTS) return res;
         const peek = await peekResponseText(res);
         if (!isRetryableGpuBusy(res.status, peek) || attempt + 1 >= SPARK_BUSY_ATTEMPTS) return res;
-        await sleepMs(gpuBusyBackoffMs(attempt, parseRetryAfterMs(peek)), parent);
+        await sleepMs(gpuBusyBackoffMs(attempt, parseRetryAfterMs(peek)), parent ?? undefined);
     }
     return sparkFetchOnce(path, init);
 }

@@ -30,7 +30,6 @@ import {
     type TableNeighbourRow,
 } from "./gbrainClient.ts";
 import { llmComplete } from "./llm.ts";
-import { pendingKnowledgeIds, withholdPendingHits } from "./knowledgeGate.ts";
 import { openMirrorStore } from "./localFirst/index.ts";
 
 /** Per-excerpt clip inside the prompt block (the model sees enough to ground,
@@ -384,20 +383,13 @@ export async function groundInBrain(
         query,
         opts.documentId,
     );
-    // P10·C3: exam sources the teacher has not approved stay out of the
-    // prompt even if GBrain already holds vectors. Fail-open (no withhold)
-    // if the file list cannot be read — never fail a turn on the gate itself.
-    let pending = new Set<string>();
-    if (product === "education") {
-        try {
-            pending = pendingKnowledgeIds(openMirrorStore(tenant, product).listFiles());
-        } catch {
-            pending = new Set();
-        }
-    }
-    const results = withholdPendingHits(grounded.results, pending);
-    const sections = withholdPendingHits(grounded.sections, pending);
-    const tableNeighbours = withholdPendingHits(grounded.tableNeighbours, pending);
+    // P10·C3's Brain-approval gate is RETIRED: exam sources index on ingest and
+    // `knowledgeStatusOf` is now the constant "approved" (knowledgeGate.ts). The
+    // withhold that used to live here read EVERY file row on EVERY Education
+    // grounded turn to build a set that is now always empty — a full table scan
+    // per turn, thrown away, under a comment describing a gate that no longer
+    // exists. Retiring a gate means removing its cost too.
+    const { results, sections, tableNeighbours } = grounded;
     // Honest abstention: nothing found, or nothing cleared min_score → ground on
     // null so the model declines instead of guessing (unchanged: empty → null).
     if (results.length === 0) return null;

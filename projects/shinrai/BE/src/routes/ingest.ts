@@ -512,7 +512,11 @@ async function documentIngestJob(opts: {
 }
 
 async function enrichDocumentWithUnlimitedOcr(opts: QueuedDocumentJob): Promise<void> {
-    const { filename } = opts;
+    // tenant/product/fileId are read by the `stamp` closure below. They were
+    // once dropped from this destructure while stamp still referenced them, so
+    // every stamp threw ReferenceError into its own swallowing catch and the
+    // progress hint silently never appeared. Keep them bound.
+    const { tenant, product, fileId, filename } = opts;
     if (!shouldVisionEnrich(filename)) return;
 
     // Enrichment runs AFTER the row reaches "done" and can take longer than the

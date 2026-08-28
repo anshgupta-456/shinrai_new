@@ -4609,8 +4609,10 @@ button {
   .grading-status-chip {
     flex-shrink: 0;
     border-radius: 9999px;
-    padding: 0.125rem 0.5rem;
-    font-size: 0.625rem;
+    padding: 0.15rem 0.5rem;
+    /* 0.625rem = 10px was below the size at which a status is scannable at a
+       glance, which is the only job this chip has. */
+    font-size: 0.6875rem;
     font-weight: 600;
     letter-spacing: 0.02em;
   }
@@ -4621,17 +4623,17 @@ button {
   }
 
   .grading-status-chip--pending {
-    color: var(--color-gold);
+    color: var(--edu-ink-gold);
     background: color-mix(in srgb, var(--color-gold) 14%, transparent);
   }
 
   .grading-status-chip--grading {
-    color: var(--color-gold);
+    color: var(--edu-ink-gold);
     background: color-mix(in srgb, var(--color-gold) 10%, transparent);
   }
 
   .grading-status-chip--graded {
-    color: var(--color-success);
+    color: var(--edu-ink-success);
     background: color-mix(in srgb, var(--color-success) 12%, transparent);
   }
 
@@ -9380,31 +9382,6 @@ button {
     gap: 0.5rem;
   }
 
-  .page-cockpit-scroll {
-    display: flex;
-    min-height: 0;
-    flex: 1;
-    flex-direction: column;
-    gap: 1rem;
-    overflow: auto;
-    padding: 1rem 1rem 1.25rem;
-    scroll-behavior: smooth;
-  }
-
-  .page-cockpit-rail {
-    display: flex;
-    flex-direction: column;
-    gap: 0.75rem;
-    padding: 0.875rem 1rem 0;
-  }
-
-  @media (min-width: 768px) {
-    .page-cockpit-scroll,
-    .page-cockpit-rail {
-      padding-inline: 1.25rem;
-    }
-  }
-
   .page-command-center {
     display: grid;
     gap: 0.75rem;
@@ -10313,4 +10290,245 @@ button {
     .cockpit-content-row {
         min-height: 34rem;
     }
+}
+
+/* ─────────────────────────────────────────────────────────────────────────────
+   EDUCATION COCKPIT — one bar, then the work.
+   Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
+
+   Grading and Exams stacked PageHeader + AgentBriefing + PageCommandCenter +
+   WorkflowRail — four blocks, the same two numbers in each, ~660px before the
+   first submission. The page was made to scroll to cope, which is exactly what
+   DESIGN-LANGUAGE §5b forbids, and it put the seal card below the fold: the
+   moat's own approve surface, unreachable without hunting.
+
+   `.edu-cockpit-bar` replaces all three sub-blocks with one row. Tokens only —
+   no new colours, shadows, fonts, or motion (§4 / §6).
+   ────────────────────────────────────────────────────────────────────────── */
+@layer components {
+  /* LEGIBLE GOLD AND GREEN, derived — not new colours (§6).
+     Measured on the real build: --color-gold and --color-success used as TEXT
+     on a light surface come out at 2.6–2.9 contrast. The grading status chips
+     ("Pending approval", "Graded") are the at-a-glance signal of this whole
+     page and they were sitting at 2.74 in the DEFAULT theme — well under the
+     4.5 AA needs. Dark mode was fine, which is exactly why it survived.
+
+     The hue is kept and pulled toward --fg until it reads. Because --fg flips
+     with the theme (ink on light, near-white on dark), one declaration darkens
+     on light and lightens on dark. Measured at 58%: gold 5.02 light / 6.54
+     dark, success 5.12 / 6.57. Tints and borders keep the PURE token, so the
+     colour language on the page is unchanged — only the text is readable. */
+  .edu-cockpit-bar,
+  .grading-status-chip,
+  .edu-seal-section {
+    --edu-ink-gold: color-mix(in srgb, var(--color-gold) 58%, var(--fg));
+    --edu-ink-success: color-mix(in srgb, var(--color-success) 58%, var(--fg));
+  }
+
+  .edu-cockpit-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.625rem 1.25rem;
+    padding: 0.625rem 1rem;
+    border-bottom: 1px solid var(--line);
+    background: var(--surface);
+  }
+
+  @media (min-width: 768px) {
+    .edu-cockpit-bar { padding-inline: 1.25rem; }
+  }
+
+  /* What is mine — quiet, factual, never competing with the attention pill. */
+  .edu-cockpit-stats {
+    display: flex;
+    min-width: 0;
+    flex: 1 1 auto;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0.375rem 1.25rem;
+  }
+
+  .edu-cockpit-stat {
+    display: flex;
+    align-items: baseline;
+    gap: 0.375rem;
+  }
+
+  .edu-cockpit-stat-value {
+    font-size: 1.0625rem;
+    font-weight: 650;
+    line-height: 1.1;
+    color: var(--fg);
+  }
+
+  .edu-cockpit-stat--accent .edu-cockpit-stat-value { color: var(--accent); }
+
+  .edu-cockpit-stat-label {
+    font-size: 0.75rem;
+    line-height: 1.2;
+    color: var(--color-muted);
+  }
+
+  .edu-cockpit-stat-skeleton-value { display: block; height: 1rem; width: 1.5rem; }
+  .edu-cockpit-stat-skeleton-label { display: block; height: 0.7rem; width: 4.5rem; }
+
+  /* What needs me — rendered ONLY when the count is real, so its presence is
+     the signal. Gold, because it is the same "a human must look" language the
+     status chips and approval issues already speak. */
+  .edu-cockpit-attention {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    flex-shrink: 0;
+    border-radius: 9999px;
+    border: 1px solid color-mix(in srgb, var(--color-gold) 40%, transparent);
+    background: color-mix(in srgb, var(--color-gold) 12%, transparent);
+    padding: 0.25rem 0.7rem 0.25rem 0.55rem;
+    font-size: 0.75rem;
+    font-weight: 600;
+    color: var(--edu-ink-gold);
+    transition:
+      background var(--duration-fast) var(--ease-out-soft),
+      border-color var(--duration-fast) var(--ease-out-soft);
+  }
+
+  .edu-cockpit-attention:hover {
+    background: color-mix(in srgb, var(--color-gold) 18%, transparent);
+    border-color: color-mix(in srgb, var(--color-gold) 60%, transparent);
+  }
+
+  .edu-cockpit-attention:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+
+  .edu-cockpit-attention-dot {
+    height: 0.4rem;
+    width: 0.4rem;
+    flex-shrink: 0;
+    border-radius: 9999px;
+    background: var(--color-gold);
+  }
+
+  .edu-cockpit-attention-count { font-size: 0.8125rem; font-weight: 700; }
+  .edu-cockpit-attention-label { font-weight: 500; }
+  .edu-cockpit-attention-arrow { opacity: 0.7; }
+
+  /* What can the genius do — verbs for THIS page (§3). */
+  .edu-cockpit-actions {
+    display: flex;
+    flex-shrink: 0;
+    flex-wrap: wrap;
+    gap: 0.375rem;
+  }
+
+  .edu-cockpit-action {
+    border-radius: 9999px;
+    border: 1px solid var(--line);
+    background: transparent;
+    padding: 0.25rem 0.7rem;
+    font-size: 0.75rem;
+    font-weight: 500;
+    color: var(--color-muted);
+    transition:
+      background var(--duration-fast) var(--ease-out-soft),
+      color var(--duration-fast) var(--ease-out-soft),
+      border-color var(--duration-fast) var(--ease-out-soft);
+  }
+
+  .edu-cockpit-action:hover {
+    border-color: color-mix(in srgb, var(--accent) 45%, transparent);
+    background: color-mix(in srgb, var(--accent) 7%, transparent);
+    color: var(--accent);
+  }
+
+  .edu-cockpit-action:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+
+  .edu-cockpit-action--primary {
+    border-color: color-mix(in srgb, var(--accent) 35%, transparent);
+    background: color-mix(in srgb, var(--accent) 9%, transparent);
+    color: var(--accent);
+  }
+
+  .edu-cockpit-action--primary:hover {
+    background: color-mix(in srgb, var(--accent) 15%, transparent);
+  }
+
+  /* ── Class setup: present, collapsed, never above the seal ───────────────── */
+  .edu-setup {
+    border: 1px solid var(--line);
+    border-radius: 0.75rem;
+    background: var(--surface);
+    padding: 0.75rem 0.875rem;
+  }
+
+  .edu-setup-head { margin-bottom: 0.5rem; }
+
+  .edu-setup-title {
+    font-size: 0.6875rem;
+    font-weight: 600;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    color: var(--color-muted);
+  }
+
+  .edu-setup-hint {
+    margin-top: 0.15rem;
+    font-size: 0.75rem;
+    color: var(--color-muted);
+  }
+
+  .edu-setup-tabs { display: flex; flex-wrap: wrap; gap: 0.375rem; }
+
+  .edu-setup-tab {
+    border-radius: 9999px;
+    border: 1px solid var(--line);
+    background: transparent;
+    padding: 0.2rem 0.65rem;
+    font-size: 0.75rem;
+    font-weight: 500;
+    color: var(--color-muted);
+    transition:
+      background var(--duration-fast) var(--ease-out-soft),
+      color var(--duration-fast) var(--ease-out-soft),
+      border-color var(--duration-fast) var(--ease-out-soft);
+  }
+
+  .edu-setup-tab:hover {
+    border-color: color-mix(in srgb, var(--accent) 40%, transparent);
+    color: var(--accent);
+  }
+
+  .edu-setup-tab:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+  .edu-setup-tab--active {
+    border-color: color-mix(in srgb, var(--accent) 45%, transparent);
+    background: color-mix(in srgb, var(--accent) 10%, transparent);
+    color: var(--accent);
+  }
+
+  .edu-setup-panel {
+    margin-top: 0.75rem;
+    padding-top: 0.75rem;
+    border-top: 1px solid var(--line);
+  }
+
+  /* ── The seal section, once it is actually the first thing you see ───────── */
+  .edu-seal-section:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 4px;
+    border-radius: 0.75rem;
+  }
+
+  /* A count worth acting on earns a left rule; zero pending stays plain, so the
+     page looks different when it needs you and when it does not. */
+  .edu-seal-section--active {
+    border-left: 3px solid var(--color-gold);
+    padding-left: 0.75rem;
+    margin-left: -0.75rem;
+  }
 }

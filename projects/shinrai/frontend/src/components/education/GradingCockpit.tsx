@@ -36,9 +36,7 @@ import {
 } from "@/lib/coreClient";
 import { submissionStatus, type SubmissionStatus } from "@/lib/gradingStatus";
 import { rankRosterByHint } from "@/lib/rosterSuggest";
-import { RosterPanel } from "@/components/education/RosterPanel";
-import { RubricPanel } from "@/components/education/RubricPanel";
-import { WebhookInbox } from "@/components/education/WebhookInbox";
+import { EducationSetupPanels } from "@/components/education/EducationSetupPanels";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 type GradeMeta = {
@@ -614,10 +612,19 @@ export function GradingCockpit({ selected }: { selected: FileRow | null }) {
 
     return (
         <div className="grading-cockpit space-y-8">
-            <RosterPanel />
-            <RubricPanel />
-            <WebhookInbox />
-            <section id="grading-pending-approvals" className="grading-cockpit-section">
+            {/* THE SEAL IS FIRST. It used to sit fourth, under the roster import,
+                the rubric author and the webhook inbox — three panels a teacher
+                touches once a term, stacked on top of the one thing only a human
+                can do. `tabIndex={-1}` lets the cockpit bar's attention pill move
+                FOCUS here, not just the viewport, so a keyboard user arrives
+                where a mouse user is looking. */}
+            <section
+                id="grading-pending-approvals"
+                tabIndex={-1}
+                className={`grading-cockpit-section edu-seal-section${
+                    pending.length > 0 ? " edu-seal-section--active" : ""
+                }`}
+            >
                 <h2 className="grading-section-title font-display">{t("awaitingSeal", locale)}</h2>
                 <p className="grading-section-subline">{messages.pendingGrades}</p>
                 {loading ? (
@@ -782,6 +789,7 @@ export function GradingCockpit({ selected }: { selected: FileRow | null }) {
                     </ul>
                 )}
             </section>
+            <EducationSetupPanels />
         </div>
     );
 }
