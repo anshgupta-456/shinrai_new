@@ -495,11 +495,27 @@ The one exception, and it is not a deployment at all: **§4.1's exam half** turn
 | 5.3 | HITL benchmark | ✅ instrumentation + report | One measured cohort (≥20 sheets), published with its SHA |
 | 5.4 | Doc-scoped grounding | ✅ closed | Optional Corporate-KB half (not Education's) |
 
-**Local gate state on this tree:** full BE `npm test` green — 2178 pass / 0 fail / 3 todo, plus
-every smoke (turn · moat-loop · record-executors · mint-contract · grading-turn · separation ·
-brain-grounding · citation-ladder · hooks · actions) · FE 519 tests, 0 fail · BE + FE typecheck
-clean · ops 35/35 (22 existing + 13 new) · Python eval scorers 25/25 · agents diet 29/29.
+**Local gate state on this tree (re-measured after the K-032 auth-boundary work):** full BE
+`npm test` green — **2178 pass / 0 fail / 3 todo**, plus every smoke (turn · moat-loop ·
+record-executors · mint-contract · grading-turn · separation · brain-grounding ·
+citation-ladder · hooks · actions) · FE **519 tests, 0 fail** · BE + FE typecheck clean ·
+Education unit suites **87/87** (vision · coverage · difficulty · answerability · rubric ·
+HITL · gradebook · gradesheet · gradeEvidence) · tenant-home ops **13/13** · Python eval
+scorers **25/25** · agents diet 29/29. Whole ops suite 86 pass / 1 fail / 22 POSIX-skipped —
+the single failure is the pre-existing `SHINRAI_SPARK_TOKEN` environment case, identical on a
+clean tree.
 
+> ⚠ **PREREQUISITE ADDED 2026-08-29 by the K-032 restore — check this before ANY live run.**
+> `ws-runtime-resync.sh` (the script §5.1's per-tenant homes are minted by, and the one every
+> deploy path funnels through) now loads `product.env` via
+> `shinrai_load_core_compose_contract`, which **fails closed** unless the file is exactly
+> `0600` with trusted parents AND `SHINRAI_OPERATOR_BOOTSTRAP_EMAIL`,
+> `SHINRAI_OPERATOR_BOOTSTRAP_PASSWORD_FILE`, and **all four** `RUNTIME_PORT_*` values are
+> present. This was the pre-2026-07-22 contract, so it is a restoration rather than a new
+> demand — but an env file written during the five weeks the check was missing may lack
+> `RUNTIME_PORT_CORPORATE_FAST` / `RUNTIME_PORT_EDUCATION_FAST` (both now in `.env.example`).
+> Verify the WS `~/.shinrai/product.env` carries them, or resync refuses before it mints
+> anything — which would look like Education's live gates failing for an unrelated reason.
 **Two things to carry into the live pass, because they are the ones that fail silently:**
 
 1. **§3.2 must be measured before it is trusted.** An unmeasured reader that reads *worse* looks
