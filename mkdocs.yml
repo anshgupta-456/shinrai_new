@@ -171,6 +171,7 @@ nav:
           - GBRAIN-PLAN.md
           - DOCUMENT-RAG-EVOLUTION-PLAN.md
           - DOCUMENT-RAG-UPGRADE-PLAN-2026-08-13.md
+          - RAG-WORKFLOW-TREE.md
       - Email and meetings:
           - EMAIL-CALENDAR-PLAN.md
           - EMAIL-MISSION-CONTROL.md
@@ -183,6 +184,8 @@ nav:
           - FACTORY-ROADMAP-2026-07-14.md
           - FACTORY-PHASE-1-RESET.md
           - FACTORY-BASELINE-DIFF-LEDGER.md
+      - Education:
+          - EDUCATION-COMPLETION-PLAN.md
       - Historical:
           - WS-BEAST-PLAN.md
           - ROADMAP-P9.md
@@ -426,6 +429,7 @@ nav:
       - evaluation/metrics.md
       - evaluation/ai-test-run.md
       - evaluation/hitl-benchmark.md
+      - evaluation/education-hitl-benchmark.md
       - evaluation/vlm-comparison-2026-07-22.md
       - evaluation/experiments-2026-07-22.md
   - Planning:
@@ -440,6 +444,9 @@ nav:
       - planning/factory-experiments.md
       - planning/cv-injection-architecture.md
       - planning/cv-consumption-strategy.md
+      - Education:
+          - planning/education-improvement-plan-2026-08-28.md
+          - planning/education-eval-report-2026-08-26.md
       - Model roles and SKU packs:
           - superpowers/specs/2026-08-19-model-role-plugin-sku-pack-design.md
           - superpowers/specs/2026-08-12-shinrai-command-center-design.md
@@ -452,6 +459,8 @@ nav:
           - planning/dataset-registry.md
           - planning/known-issues.md
           - planning/tech-debt.md
+          - planning/education-known-issues.md
+          - planning/education-tech-debt.md
           - planning/lessons-learned.md
   - Deployment:
       - Start the stack (manual + SSH): RUNBOOK-STARTUP.md
@@ -459,6 +468,7 @@ nav:
       - deployment/gpu.md
       - deployment/production.md
       - deployment/configuration.md
+      - H200 rebuild runbook: H200-REBUILD-RUNBOOK.md
       - Enterprise Pilot (Phase 7.0.7):
           - deployment/enterprise-pilot/index.md
           - deployment/enterprise-pilot/production-deployment-guide.md
