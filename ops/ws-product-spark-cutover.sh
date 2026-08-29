@@ -16,6 +16,16 @@
 # Matrix: docs/implementation/product-ws-to-spark-local-matrix.md
 set -euo pipefail
 
+# AUTH BOUNDARY — KNOWN GAP (K-032). This script launches core-be, so it is a
+# Core entry point, but it is NOT yet inside the boundary:
+#   * its Compose call bypasses shinrai_core_compose, because the env file here
+#     is the cutover OVERLAY (spark-cutover.env), not the validated product.env;
+#   * it therefore also has no clean-launcher re-exec.
+# Both are recorded as named exceptions in ops/tests/core-auth-boundary.test.mjs
+# (KNOWN_BYPASS), which fails if a NEW bypass appears and requires the list to
+# shrink as they are closed. Closing this one is a redesign of how the cutover
+# overlay relates to the Core contract — not a restore — and needs a live run.
+
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 

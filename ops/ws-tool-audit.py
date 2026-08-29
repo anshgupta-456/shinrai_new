@@ -23,6 +23,8 @@ import urllib.request
 import uuid
 from pathlib import Path
 
+from lib.operator_auth import OperatorAuthError, load_operator_sessions
+
 # The verdict glyphs below (✓ ✗ ○ ~) are UTF-8, and a Windows dev box defaults
 # stdout to cp1252 — the script died on its first SKIP line before printing any
 # result at all. The WS is Linux/UTF-8 and is unaffected either way; this only
@@ -116,8 +118,11 @@ print(json.dumps(out))
     return json.loads(r.stdout.strip().split("\n")[-1])
 
 
-def mint_probe(tool: str, tenant: str = "tenant-corp-0001") -> tuple[bool, str]:
+def mint_probe(tool: str, tenant: str | None = None) -> tuple[bool, str]:
     """Try minting via the real Python handler (fail-closed without full args OK)."""
+    # A per-run throwaway namespace, not a well-known demo tenant id from the
+    # retired dev-login lane — the probe must never touch a real namespace.
+    tenant = tenant or f"tool-audit-{uuid.uuid4().hex}"
     args_by_tool = {
         "email_send_reply_draft": {
             "thread_id": "t-audit",
@@ -238,24 +243,6 @@ def http(method, url, body=None, headers=None, timeout=30):
             return e.code, json.loads(e.read() or b"{}")
         except ValueError:
             return e.code, {"raw": e.read()[:200].decode("utf-8", "replace")}
-
-
-def login(fe: str, be: str, tenant: str, product: str) -> str | None:
-    email = os.environ.get("SHINRAI_AUDIT_EMAIL")
-    password = os.environ.get("SHINRAI_AUDIT_PASSWORD")
-    if email and password:
-        st, body = http(
-            "POST",
-            f"{be}/auth/login",
-            {"email": email, "password": password, "product": product},
-        )
-        if st == 200 and body.get("token"):
-            return body["token"]
-
-    st, body = http("POST", f"{fe}/api/dev-login", {"tenantId": tenant, "product": product})
-    if st == 200 and body.get("token"):
-        return body["token"]
-    return None
 
 
 def sse_turn(be: str, token: str, product: str, chat_id: str, message: str, timeout=300):
@@ -470,6 +457,9 @@ def main() -> int:
                     help="E2.3 schema-diet gate: per-product tool-schema budget + never-defer guard")
     ap.add_argument("--fe", default=os.environ.get("SHINRAI_FE", "https://shinrai.shristyverse.com"))
     ap.add_argument("--be", default=os.environ.get("SHINRAI_BE", "https://shinrai-api.shristyverse.com"))
+    ap.add_argument("--operator-email")
+    ap.add_argument("--operator-password-file")
+    ap.add_argument("--operator-token-file")
     args = ap.parse_args()
 
     print("=== SHINRAI TOOL AUDIT ===\n")
@@ -518,12 +508,26 @@ def main() -> int:
         return finish()
 
     be, fe = args.be.rstrip("/"), args.fe.rstrip("/")
-    corp = login(fe, be, "tenant-corp-0001", "corporate")
-    edu = login(fe, be, "tenant-edu-0001", "education")
-    record("login corporate", "PASS" if corp else "FAIL")
-    record("login education", "PASS" if edu else "FAIL")
-    if not corp:
+    # Operator sessions only: a password file or a 0600 token file, verified
+    # against Core, with the tenant binding returned by the server rather than
+    # assumed. The previous helper accepted a password from the ENVIRONMENT and
+    # otherwise fell back to a retired development route. (25779662^)
+    try:
+        sessions = load_operator_sessions(
+            http,
+            be,
+            ("corporate", "education"),
+            email=args.operator_email,
+            password_file=args.operator_password_file,
+            token_file=args.operator_token_file,
+        )
+    except OperatorAuthError as exc:
+        record("operator authentication input", "FAIL", str(exc))
         return finish()
+    corp = sessions["corporate"].token
+    edu = sessions["education"].token
+    record("login corporate", "PASS", f"tenant={sessions['corporate'].tenant_id}")
+    record("login education", "PASS", f"tenant={sessions['education'].tenant_id}")
 
     auth = lambda t, p: {"Authorization": f"Bearer {t}", "X-Shinrai-Product": p}
 

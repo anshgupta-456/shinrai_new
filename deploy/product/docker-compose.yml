@@ -152,17 +152,17 @@ services:
       # P9·4 sync poller (Gmail history delta + calendar window)
       SHINRAI_SYNC_ENABLED: ${SHINRAI_SYNC_ENABLED:-1}
       SHINRAI_SYNC_INTERVAL_S: ${SHINRAI_SYNC_INTERVAL_S:-180}
-      SHINRAI_AGENT_RUNTIME_URL_CORPORATE: http://host.docker.internal:${RUNTIME_PORT_CORPORATE:-8801}
+      SHINRAI_AGENT_RUNTIME_URL_CORPORATE: http://host.docker.internal:${RUNTIME_PORT_CORPORATE:?set RUNTIME_PORT_CORPORATE}
       SHINRAI_AGENT_RUNTIME_KEY_CORPORATE: ${RUNTIME_KEY_CORPORATE:?set RUNTIME_KEY_CORPORATE}
-      SHINRAI_AGENT_RUNTIME_URL_EDUCATION: http://host.docker.internal:${RUNTIME_PORT_EDUCATION:-8802}
+      SHINRAI_AGENT_RUNTIME_URL_EDUCATION: http://host.docker.internal:${RUNTIME_PORT_EDUCATION:?set RUNTIME_PORT_EDUCATION}
       SHINRAI_AGENT_RUNTIME_KEY_EDUCATION: ${RUNTIME_KEY_EDUCATION:?set RUNTIME_KEY_EDUCATION}
       # Option B fast lane (qwopus-orchestrated web-research turns). OPTIONAL — if the
       # key is unset the BE's runtimeFor() falls back to the genius runtime (graceful).
-      SHINRAI_AGENT_RUNTIME_URL_CORPORATE_FAST: http://host.docker.internal:${RUNTIME_PORT_CORPORATE_FAST:-8803}
+      SHINRAI_AGENT_RUNTIME_URL_CORPORATE_FAST: http://host.docker.internal:${RUNTIME_PORT_CORPORATE_FAST:?set RUNTIME_PORT_CORPORATE_FAST}
       SHINRAI_AGENT_RUNTIME_KEY_CORPORATE_FAST: ${RUNTIME_KEY_CORPORATE_FAST:-}
-      SHINRAI_AGENT_RUNTIME_URL_EDUCATION_FAST: http://host.docker.internal:${RUNTIME_PORT_EDUCATION_FAST:-8804}
+      SHINRAI_AGENT_RUNTIME_URL_EDUCATION_FAST: http://host.docker.internal:${RUNTIME_PORT_EDUCATION_FAST:?set RUNTIME_PORT_EDUCATION_FAST}
       SHINRAI_AGENT_RUNTIME_KEY_EDUCATION_FAST: ${RUNTIME_KEY_EDUCATION_FAST:-}
-      SHINRAI_AGENT_RUNTIME_URL_FACTORY: http://host.docker.internal:${RUNTIME_PORT_FACTORY:-8805}
+      SHINRAI_AGENT_RUNTIME_URL_FACTORY: http://host.docker.internal:${RUNTIME_PORT_FACTORY:?set RUNTIME_PORT_FACTORY}
       SHINRAI_AGENT_RUNTIME_KEY_FACTORY: ${RUNTIME_KEY_FACTORY:-${RUNTIME_KEY_CORPORATE:?set RUNTIME_KEY_CORPORATE}}
       GOOGLE_OAUTH_CLIENT_ID: ${GOOGLE_OAUTH_CLIENT_ID:-}
       GOOGLE_OAUTH_CLIENT_SECRET: ${GOOGLE_OAUTH_CLIENT_SECRET:-}
@@ -329,7 +329,10 @@ services:
       CORE_API_PROXY_TARGET: http://core-be:3001
       # Signup and dev-login are retired in code, not by flag: the login page
       # renders password sign-in only and the FE mints no tokens of its own.
-      SUPABASE_JWT_SECRET: ${SUPABASE_JWT_SECRET}
+      # The session signing secret is intentionally NOT passed to the FE: it is
+      # never read here (no jsonwebtoken dependency, no usage in src/). Core BE
+      # alone mints and validates sessions; handing a signing key to a container
+      # that does not need it is exposure with no function. (auth boundary)
       NODE_ENV: production
       PORT: "3137"
       HOSTNAME: "0.0.0.0"

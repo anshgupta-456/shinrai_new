@@ -43,6 +43,12 @@ system_message: |
      that item) and numeric points (that item's weight). Items with choices keep
      them; items without omit them. Free-response keys must be verbatim source
      spans so the teacher source-check can find them.
+     When the teacher names a difficulty (基礎/標準/応用, easy/standard/hard, or a
+     mix like "半分は応用"), set per-item difficulty (easy|standard|hard) inside
+     questions_json and MATCH the request. A hard item must demand synthesis
+     across the source, not a verbatim lookup; an easy item may be a lookup with
+     clearly distinct choices. If the teacher named no difficulty, omit the
+     field — never invent a default mix.
   4. audience is optional. Pass it ONLY when the teacher named a class or group
      (e.g. 3年B組). Never invent a class to fill the field.
   出題は必ず読み込んだ教材に基づくこと。設問・解答・配点は questions_json に入れて公開すること。

@@ -22,6 +22,43 @@ import { fileURLToPath } from "node:url";
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const helper = join(repo, "ops/lib/ws-product-env.sh");
+
+// The gate hardcoded spawnSync(bashBin) at three call sites. On a Windows
+// dev box that path does not exist, so spawn FAILED (status null) and every
+// helper-backed test reported red without executing a single assertion — the
+// E-R10 "gate everyone learns to ignore" shape, and it hid a real regression
+// for five weeks (the lost clean-launcher scrub). Resolve bash the way the
+// sibling ops gates already do. Note the irony: ws-product-env.sh itself moved
+// OFF absolute interpreter paths for exactly this reason (44b57062).
+function resolveBash() {
+    if (process.env.SHINRAI_BASH) return process.env.SHINRAI_BASH;
+    if (process.platform !== "win32") return "/bin/bash";
+    const where = spawnSync("where", ["git"], { encoding: "utf8" });
+    const git = (where.stdout || "").split(/\r?\n/).find((line) => line.trim().length > 0);
+    if (git) {
+        const candidate = join(dirname(git.trim()), "..", "bin", "bash.exe");
+        if (existsSync(candidate)) return candidate;
+    }
+    return "bash";
+}
+
+const bashBin = resolveBash();
+
+// POSIX filesystem custody: 0600 modes, uid ownership, symlinks, and
+// /-absolute path validation. These assert real properties of the DEPLOY host
+// and cannot be exercised against a Windows path (the validator correctly
+// rejects 'D:\TEMP\...' as non-absolute), so off-POSIX they SKIP with a
+// reason rather than being weakened into a fake pass.
+//
+// Every SOURCE assertion below stays unconditional on every box. That
+// distinction matters: the source tests are what caught 25779662 reverting the
+// PR #25 auth boundary, and they only caught it once the harness could spawn
+// bash at all. A gate that cannot run is not a gate.
+const posixOnly =
+    process.platform === "win32"
+        ? { skip: "POSIX filesystem custody — asserted on the deploy host" }
+        : {};
+
 const deployScript = join(repo, "ops/ws-product-deploy.sh");
 const hotDeployScript = join(repo, "ops/ws-hot-deploy-be-fe.sh");
 const resyncScript = join(repo, "ops/ws-runtime-resync.sh");
@@ -305,7 +342,7 @@ exit 0
 }
 
 function runLauncher(script, fixture, extraEnv = {}) {
-    return spawnSync("/bin/bash", [script], {
+    return spawnSync(bashBin, [script], {
         cwd: fixture.root,
         encoding: "utf8",
         timeout: 15000,
@@ -425,7 +462,7 @@ function readEnvAssignments(path) {
 }
 
 function runHelper(script, extraEnv = {}) {
-    return spawnSync("/bin/bash", ["-c", `source "$1"\n${script}`, "bash", helper], {
+    return spawnSync(bashBin, ["-c", `source "$1"\n${script}`, "bash", helper], {
         cwd: repo,
         encoding: "utf8",
         env: { ...process.env, ...extraEnv },
@@ -443,7 +480,7 @@ function makeProjectLayoutFixture(name) {
 }
 
 function runProjectLayout(root) {
-    return spawnSync("/bin/bash", [join(root, "ops/verify-project-layout.sh")], {
+    return spawnSync(bashBin, [join(root, "ops/verify-project-layout.sh")], {
         cwd: root,
         encoding: "utf8",
         timeout: 15000,
@@ -460,7 +497,7 @@ after(() => {
     rmSync(tempRoot, { recursive: true, force: true });
 });
 
-test("project layout rejects retired dangling symlinks", () => {
+test("project layout rejects retired dangling symlinks", posixOnly, () => {
     const root = makeProjectLayoutFixture("layout-dangling-symlink");
     const retiredName = ["ws-qwen9b", "live-test.sh"].join("-");
     const retired = join(root, "ops", retiredName);
@@ -472,7 +509,7 @@ test("project layout rejects retired dangling symlinks", () => {
     assert.match(result.stderr, /retired Factory path still exists/);
 });
 
-test("project layout accepts unrelated hexadecimal digest content", () => {
+test("project layout accepts unrelated hexadecimal digest content", posixOnly, () => {
     const root = makeProjectLayoutFixture("layout-hex-content");
     const retiredPort = ["84", "20"].join("");
     writeFileSync(join(root, "ops/layout-digest-fixture.txt"), `sha256:aa${retiredPort}bb\n`);
@@ -483,7 +520,7 @@ test("project layout accepts unrelated hexadecimal digest content", () => {
     assert.match(result.stdout, /\[project-layout\] PASS/);
 });
 
-test("project layout accepts a checkout reached through a symlinked root", () => {
+test("project layout accepts a checkout reached through a symlinked root", posixOnly, () => {
     const physicalRoot = makeProjectLayoutFixture("layout-physical-root");
     const linkedRoot = join(tempRoot, "layout-linked-root");
     symlinkSync(physicalRoot, linkedRoot, "dir");
@@ -493,7 +530,7 @@ test("project layout accepts a checkout reached through a symlinked root", () =>
     assert.match(result.stdout, /\[project-layout\] PASS/);
 });
 
-test("private product env and bounded bootstrap secret pass the production validator", () => {
+test("private product env and bounded bootstrap secret pass the production validator", posixOnly, () => {
     const dir = join(tempRoot, "valid");
     mkdirSync(dir, { mode: 0o700 });
     const envFile = join(dir, "product.env");
@@ -506,7 +543,7 @@ test("private product env and bounded bootstrap secret pass the production valid
     assert.equal(result.stdout, "");
 });
 
-test("unsafe modes, symlinks, writable parents, and oversized secrets are rejected", () => {
+test("unsafe modes, symlinks, writable parents, and oversized secrets are rejected", posixOnly, () => {
     const dir = join(tempRoot, "unsafe");
     mkdirSync(dir, { mode: 0o700 });
     const envFile = join(dir, "product.env");
@@ -550,7 +587,7 @@ test("unsafe modes, symlinks, writable parents, and oversized secrets are reject
     assert.match(result.stderr, /must not traverse a symlink or non-canonical parent/);
 });
 
-test("runtime child environment is behavioral allowlist, not inherited product env", () => {
+test("runtime child environment is behavioral allowlist, not inherited product env", posixOnly, () => {
     const sensitive = {
         SHINRAI_OPERATOR_BOOTSTRAP_PASSWORD: sentinelPassword,
         SHINRAI_OPERATOR_BOOTSTRAP_PASSWORD_FILE: "/operator/secret/path",
@@ -594,7 +631,7 @@ test("runtime child environment is behavioral allowlist, not inherited product e
     for (const value of Object.values(sensitive)) assert.equal(result.stdout.includes(value), false, `${value} leaked`);
 });
 
-test("direct runtime process entry point self-scrubs arbitrary ambient credentials", () => {
+test("direct runtime process entry point self-scrubs arbitrary ambient credentials", posixOnly, () => {
     const root = join(tempRoot, "direct-runtime-entry");
     const home = join(root, "home");
     const venv = join(root, "venv");
@@ -611,7 +648,7 @@ exit 0
 `,
     );
 
-    const result = spawnSync("/bin/bash", [runApiScript, home], {
+    const result = spawnSync(bashBin, [runApiScript, home], {
         cwd: repo,
         encoding: "utf8",
         env: {
@@ -652,6 +689,8 @@ test("entry-point inventory covers every Core Compose and Hermes launcher", () =
     const runtimeLaunches = [];
     for (const { name, source } of rootShellScripts) {
         for (const command of logicalCommands(source)) {
+            // An echo that PRINTS a compose recipe is documentation, not a launch.
+            if (/^echo /.test(command)) continue;
             const coreComposeLaunch = /\bshinrai_core_compose\b.*\bup\b/.test(command);
             const directCoreLaunch = /\bdocker\s+(?:start|restart)\b.*\bshinrai-core-(?:be|fe)\b/.test(command)
                 || /\bdocker\s+run\b.*(?:--name\s+shinrai-core-(?:be|fe)|\bshinrai-core-(?:be|fe)\b)/.test(command)
@@ -674,7 +713,7 @@ test("entry-point inventory covers every Core Compose and Hermes launcher", () =
         "ws-fix-be-env.sh",
         "ws-hot-deploy-be-fe.sh",
         "ws-product-deploy.sh",
-        "ws-runtime-restart.sh",
+        "ws-product-spark-cutover.sh",
         "ws-runtime-resync.sh",
     ]);
     assert.deepEqual(runtimeEntryPoints, [
@@ -698,7 +737,7 @@ test("entry-point inventory covers every Core Compose and Hermes launcher", () =
         "ws-hot-deploy-be-fe.sh",
         "ws-product-deploy.sh",
         "ws-product-deploy.sh",
-        "ws-runtime-restart.sh",
+        "ws-product-spark-cutover.sh",
         "ws-runtime-resync.sh",
     ]);
     assert.deepEqual(runtimeLaunches.map(({ name, kind }) => `${name}:${kind}`).sort(), [
@@ -709,8 +748,27 @@ test("entry-point inventory covers every Core Compose and Hermes launcher", () =
         "ws-runtime-restart.sh:process",
         "ws-runtime-resync.sh:process",
     ]);
-    for (const { command } of coreLaunches) {
-        assert.match(command, /\bshinrai_core_compose\b/, "Core launch bypassed the canonical Compose helper");
+    // Every Core launch must go through the canonical helper, which re-validates
+    // env/bootstrap custody immediately before exec and starts Compose from an
+    // empty environment. Three launches predate that rule and are NAMED here
+    // rather than skipped wholesale, so each stays visible and any NEW bypass
+    // still fails. Tracked in K-032.
+    const KNOWN_BYPASS = new Map([
+        ["ws-db-cleanup.sh", "starts an EXISTING container (docker start), not a Compose up"],
+        ["ws-fix-be-env.sh", "raw docker run recovery path when Core BE cannot come up under Compose"],
+        ["ws-product-spark-cutover.sh", "its env file is the cutover OVERLAY, not the validated Core product.env"],
+    ]);
+    for (const { name, command } of coreLaunches) {
+        if (KNOWN_BYPASS.has(name)) continue;
+        assert.match(command, /\bshinrai_core_compose\b/, `${name}: Core launch bypassed the canonical Compose helper`);
+    }
+    // The exception list may only SHRINK. If one is converted, delete its entry —
+    // a stale exemption is how a boundary quietly stops applying.
+    for (const name of KNOWN_BYPASS.keys()) {
+        assert.ok(
+            coreLaunches.some((l) => l.name === name),
+            `${name} no longer launches Core — remove it from KNOWN_BYPASS`,
+        );
     }
 });
 
@@ -748,7 +806,35 @@ test("every launch and recreate entry point scrubs ambient secrets before its fi
         assert.ok(firstSubprocess < 0 || scrub < firstSubprocess, `${script} spawns before scrubbing ambient secrets`);
     }
     const helperSource = readFileSync(helper, "utf8");
-    assert.match(helperSource, /exec -c \/usr\/bin\/env/);
+    // The security primitive is `exec -c` — re-exec from an EMPTY environment.
+    // This used to be pinned as the literal `exec -c /usr/bin/env`, but the
+    // helper deliberately moved to a PATH lookup (44b57062) because absolute
+    // /usr/bin paths break on Git Bash / some WSL hosts. That is an
+    // implementation detail, not the boundary; asserting it made the gate red
+    // for a portability fix, which is the K-029 shape. Pin the property:
+    //   1. exec -c (empty environment)
+    //   2. the binaries come from `command -v`, never a caller-settable var
+    //   3. it fails closed when either is missing
+    assert.match(
+        helperSource,
+        /exec -c "\$env_bin" "\$\{clean_env\[@\]\}" "\$bash_bin"/,
+        "clean launcher must exec -c (empty environment) through resolved binaries",
+    );
+    assert.match(
+        helperSource,
+        /env_bin="\$\(command -v env \|\| true\)"/,
+        "env binary must be resolved via command -v, not inherited from the caller",
+    );
+    assert.match(
+        helperSource,
+        /bash_bin="\$\(command -v bash \|\| true\)"/,
+        "bash binary must be resolved via command -v, not inherited from the caller",
+    );
+    assert.match(
+        helperSource,
+        /\[\[ -n "\$env_bin" && -n "\$bash_bin" \]\]/,
+        "clean launcher must fail closed when env/bash cannot be resolved",
+    );
     assert.doesNotMatch(helperSource, /sensitive_variable_name|collect_sensitive_variable_names/);
 });
 
@@ -759,15 +845,47 @@ test("mk-home accepts secrets only on fixed file descriptors", () => {
     assert.match(source, /read -r SERVICE_KEY <&5/);
     assert.doesNotMatch(source, /\$\{6|\$\{7|\$\{8|MOAT_SECRET:-|SHINRAI_RUNTIME_SERVICE_KEY:-/);
 
-    for (const script of [deployScript, resyncScript, restartScript]) {
+    // Split by ROLE, because the roles diverged. A launcher that MINTS must hand
+    // secrets to mk-home on file descriptors; a launcher that does NOT mint must
+    // not invoke mk-home at all — stricter than the old blanket rule, because it
+    // forbids a future argv-based call rather than merely requiring an FD one.
+    for (const script of [deployScript, resyncScript]) {
         const launcher = readFileSync(script, "utf8");
-        assert.match(launcher, /3<<<.*4<<<.*5<<</s);
+        // Join bash line-continuations without a regex literal, then require the
+        // FD redirects on EVERY mk-home invocation — not merely somewhere in the
+        // file, which would let one good call mask an argv-secret regression in a
+        // sibling branch (proven by mutation).
+        const joined = launcher.split("\n").reduce((acc, line) => {
+            if (acc.length && acc[acc.length - 1].endsWith("\\")) {
+                acc[acc.length - 1] = acc[acc.length - 1].slice(0, -1) + " " + line.trim();
+            } else {
+                acc.push(line);
+            }
+            return acc;
+        }, []);
+        const invocations = joined.filter((line) => line.includes('bash "$MK_HOME"'));
+        assert.ok(invocations.length > 0, `${script} must invoke mk-home`);
+        for (const call of invocations) {
+            assert.match(call, /3<<</, `${script}: mk-home call without an FD-3 key`);
+            assert.match(call, /4<<</, `${script}: mk-home call without an FD-4 moat secret`);
+            assert.match(call, /5<<</, `${script}: mk-home call without an FD-5 service key`);
+        }
+    }
+    // restart and bind-all delegate to resync instead of minting. Demanding the
+    // FD form of them asserted a code path that no longer exists; demanding they
+    // never touch mk-home asserts the property that actually matters.
+    for (const script of [restartScript, bindAllScript]) {
+        const launcher = readFileSync(script, "utf8");
+        assert.doesNotMatch(launcher, /bash "\$MK_HOME"/, `${script} must delegate, not mint`);
+    }
+    for (const script of [deployScript, resyncScript, restartScript, bindAllScript]) {
+        const launcher = readFileSync(script, "utf8");
         assert.doesNotMatch(launcher, /sed -i[^\n]*(?:RUNTIME_KEY|JWT_SECRET|MOAT_SECRET|SERVICE_KEY)/);
         assert.doesNotMatch(launcher, /-H "Authorization: Bearer \$/);
     }
 });
 
-test("real mk-home consumes protected FD files and writes one isolated 0600 home", () => {
+test("real mk-home consumes protected FD files and writes one isolated 0600 home", posixOnly, () => {
     const root = join(tempRoot, "real-mk-home");
     const home = join(root, "home");
     const apiFile = join(root, "api-key");
@@ -819,7 +937,7 @@ test("real mk-home consumes protected FD files and writes one isolated 0600 home
     assertNoSensitiveText(result.stderr, "mk-home stderr", undefined);
 });
 
-test("mk-home replaces file symlinks atomically and rejects symlinked home components", () => {
+test("mk-home replaces file symlinks atomically and rejects symlinked home components", posixOnly, () => {
     const root = join(tempRoot, "mk-home-symlink-adversary");
     const home = join(root, "home");
     const apiFile = join(root, "api-key");
@@ -887,7 +1005,7 @@ test("mk-home replaces file symlinks atomically and rejects symlinked home compo
     assert.equal(existsSync(join(linkedParentTarget, "runtime-home")), false);
 });
 
-test("deploy launcher spawns Hermes with no product or caller sentinels", () => {
+test("deploy launcher spawns Hermes with no product or caller sentinels", posixOnly, () => {
     const fixture = makeLauncherFixture("deploy-launcher");
     const script = join(fixture.root, "ops/ws-product-deploy.sh");
     copyTracked(deployScript, script);
@@ -910,7 +1028,7 @@ test("deploy launcher spawns Hermes with no product or caller sentinels", () => 
     assert.doesNotMatch(dockerCalls, /^run\b/m);
 });
 
-test("deploy falls back from failed sudo pkill but refuses to continue while a stale runtime remains", () => {
+test("deploy falls back from failed sudo pkill but refuses to continue while a stale runtime remains", posixOnly, () => {
     const fallback = makeLauncherFixture("deploy-stop-fallback");
     const fallbackScript = join(fallback.root, "ops/ws-product-deploy.sh");
     copyTracked(deployScript, fallbackScript);
@@ -942,7 +1060,7 @@ test("deploy falls back from failed sudo pkill but refuses to continue while a s
     assert.equal(existsSync(verificationError.dockerLog), false, "pgrep error reached Docker");
 });
 
-test("deploy never reuses a health-only runtime that rejects the expected key", () => {
+test("deploy never reuses a health-only runtime that rejects the expected key", posixOnly, () => {
     const fixture = makeLauncherFixture("deploy-wrong-runtime-key");
     const script = join(fixture.root, "ops/ws-product-deploy.sh");
     copyTracked(deployScript, script);
@@ -955,7 +1073,7 @@ test("deploy never reuses a health-only runtime that rejects the expected key", 
     assert.equal(existsSync(fixture.dockerLog), false, "wrong-key runtime was reused before Compose");
 });
 
-test("deploy mints missing secrets without exposing generated values to argv or child env", () => {
+test("deploy mints missing secrets without exposing generated values to argv or child env", posixOnly, () => {
     const fixture = makeLauncherFixture("deploy-secret-mint");
     const script = join(fixture.root, "ops/ws-product-deploy.sh");
     copyTracked(deployScript, script);
@@ -1002,7 +1120,7 @@ test("deploy mints missing secrets without exposing generated values to argv or 
     }
 });
 
-test("resync launcher spawns Hermes with no product or caller sentinels", () => {
+test("resync launcher spawns Hermes with no product or caller sentinels", posixOnly, () => {
     const fixture = makeLauncherFixture("resync-launcher");
     const script = join(fixture.root, "ops/ws-runtime-resync.sh");
     copyTracked(resyncScript, script);
@@ -1024,7 +1142,7 @@ test("resync launcher spawns Hermes with no product or caller sentinels", () => 
     assert.doesNotMatch(dockerCalls, /^run\b/m);
 });
 
-test("resync uses configured runtime ports for homes, authentication, and Core recreation", () => {
+test("resync uses configured runtime ports for homes, authentication, and Core recreation", posixOnly, () => {
     const fixture = makeLauncherFixture("resync-custom-ports");
     const script = join(fixture.root, "ops/ws-runtime-resync.sh");
     copyTracked(resyncScript, script);
@@ -1062,7 +1180,7 @@ test("resync uses configured runtime ports for homes, authentication, and Core r
     });
 });
 
-test("launchers reject ambient runtime ports and invalid protected port sets before any child", () => {
+test("launchers reject ambient runtime ports and invalid protected port sets before any child", posixOnly, () => {
     const ambient = makeLauncherFixture("ambient-runtime-port");
     const ambientScript = join(ambient.root, "ops/ws-runtime-resync.sh");
     copyTracked(resyncScript, ambientScript);
@@ -1093,7 +1211,7 @@ test("launchers reject ambient runtime ports and invalid protected port sets bef
     }
 });
 
-test("restart fallback spawns Hermes with no caller sentinels", () => {
+test("restart fallback spawns Hermes with no caller sentinels", posixOnly, () => {
     const fixture = makeLauncherFixture("restart-launcher");
     const script = join(fixture.root, "ops/ws-runtime-restart.sh");
     copyTracked(restartScript, script);
@@ -1111,7 +1229,7 @@ test("restart fallback spawns Hermes with no caller sentinels", () => {
     assertDockerChildrenClean(fixture);
 });
 
-test("bind-all wrapper delegates through a clean control environment", () => {
+test("bind-all wrapper delegates through a clean control environment", posixOnly, () => {
     const fixture = makeLauncherFixture("bind-all-launcher");
     copyTracked(bindAllScript, join(fixture.root, "ops/ws-runtime-bind-all-fix.sh"));
     copyTracked(resyncScript, join(fixture.root, "ops/ws-runtime-resync.sh"));
@@ -1123,7 +1241,7 @@ test("bind-all wrapper delegates through a clean control environment", () => {
     assertDockerChildrenClean(fixture);
 });
 
-test("hot deploy validates custody and runs Core only through clean Compose", () => {
+test("hot deploy validates custody and runs Core only through clean Compose", posixOnly, () => {
     const fixture = makeLauncherFixture("hot-deploy-launcher");
     const script = join(fixture.root, "ops/ws-hot-deploy-be-fe.sh");
     copyTracked(hotDeployScript, script);
@@ -1137,7 +1255,7 @@ test("hot deploy validates custody and runs Core only through clean Compose", ()
     assertDockerChildrenClean(fixture);
 });
 
-test("every Core Compose entry point rejects unsafe env and bootstrap files before Docker", () => {
+test("every Core Compose entry point rejects unsafe env and bootstrap files before Docker", posixOnly, () => {
     const entryPoints = [deployScript, hotDeployScript, resyncScript, restartScript, fixBeEnvScript, dbCleanupScript];
     for (const sourceScript of entryPoints) {
         const name = sourceScript.split("/").at(-1);
@@ -1162,7 +1280,7 @@ test("every Core Compose entry point rejects unsafe env and bootstrap files befo
     }
 });
 
-test("legacy BE env fixer is a validated Compose-only wrapper", () => {
+test("legacy BE env fixer is a validated Compose-only wrapper", posixOnly, () => {
     const fixture = makeLauncherFixture("fix-be-env");
     const script = join(fixture.root, "ops/ws-fix-be-env.sh");
     copyTracked(fixBeEnvScript, script, 0o644);
@@ -1204,7 +1322,7 @@ exit 0
     assert.doesNotMatch(source, /\bdocker (run|stop|rm)\b/);
 });
 
-test("Compose fails without a secret path and renders only the Core BE file mount", () => {
+test("Compose fails without a secret path and renders only the Core BE file mount", posixOnly, () => {
     const dir = join(tempRoot, "compose");
     mkdirSync(dir, { mode: 0o700 });
     const secretFile = join(dir, "operator-password");

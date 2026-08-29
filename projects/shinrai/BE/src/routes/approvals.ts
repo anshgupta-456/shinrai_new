@@ -42,6 +42,7 @@ import {
     ExecutorPrecondition,
 } from "../lib/actionExecutors.ts";
 import { checkGradeEvidence } from "../lib/gradeEvidence.ts";
+import { recordRubricAdjustments } from "../lib/rubricLearning.ts";
 import {
     GradeCorrectionError,
     mintCorrectedGradingCommit,
@@ -329,6 +330,17 @@ export function approvalsRouter(): Router {
         }
 
         h.resolveDraft(draftId, "rejected");
+        // §5.1 rubric learning: the correction the teacher just made IS the
+        // teaching signal — record it ns-gated so the NEXT grading session
+        // starts calibrated (P9·6.2). Fail-soft inside: learning never blocks
+        // the seal flow. Derived from the ORIGINAL body vs the corrections,
+        // the same pair the mint itself used.
+        recordRubricAdjustments({
+            tenant: h.tenantId,
+            product,
+            originalBody: body,
+            corrections,
+        });
         const newBody = verifiedDraftBody(signed.token, { secret });
         if (newBody) {
             checkGradeEvidence({

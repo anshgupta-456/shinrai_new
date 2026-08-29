@@ -36,14 +36,19 @@ const SIDECAR_TIMEOUT_MS = Number(process.env.SHINRAI_GRADE_EVIDENCE_INGEST_TIME
 
 /** What lands in the draft's meta under `evidence`. */
 export interface GradeEvidenceMeta {
-    /** "ok" — every item evidenced · "review" — some item was not · "unreadable"
-     *  — the submission itself could not be read, so nothing could be checked. */
-    state: "ok" | "review" | "unreadable";
+    /** "ok" — every item evidenced verbatim · "ok_near" — every item evidenced,
+     *  some only within the OCR-divergence budget (§3.1 tolerant tier; the
+     *  teacher inspects those spans) · "review" — some item was NOT evidenced ·
+     *  "unreadable" — the submission itself could not be read. */
+    state: "ok" | "ok_near" | "review" | "unreadable";
     submission_id: string;
     items?: number;
     verified?: number;
-    /** question_ids whose evidence did not check out, with the reason. */
-    flagged?: { question_id: string; evidence: string }[];
+    /** Items that matched within the OCR-divergence budget (§3.1). */
+    near?: number;
+    /** question_ids whose evidence did not check out, with the reason.
+     *  `near` rows also carry the best-matching submission span. */
+    flagged?: { question_id: string; evidence: string; near_span?: string }[];
     awarded_total?: number;
     max_total?: number;
     bounds_ok?: boolean;
@@ -195,12 +200,28 @@ async function sidecarParseText(
 }
 
 function metaFrom(submissionId: string, verdict: GradesheetVerdict): GradeEvidenceMeta {
+    // ok       — every item verbatim.
+    // ok_near  — every flag is the tolerant tier (§3.1): nothing unevidenced,
+    //            but the teacher should inspect the divergent spans.
+    // review   — at least one item is genuinely unevidenced (or the sheet is
+    //            empty — a score with no showable working).
+    const state: GradeEvidenceMeta["state"] =
+        verdict.items > 0 && verdict.flagged.length === 0
+            ? "ok"
+            : verdict.items > 0 && verdict.flagged.every((f) => f.evidence === "near")
+              ? "ok_near"
+              : "review";
     return {
-        state: verdict.flagged.length === 0 && verdict.items > 0 ? "ok" : "review",
+        state,
         submission_id: submissionId,
         items: verdict.items,
         verified: verdict.verified,
-        flagged: verdict.flagged.map((f) => ({ question_id: f.question_id, evidence: f.evidence })),
+        near: verdict.near,
+        flagged: verdict.flagged.map((f) => ({
+            question_id: f.question_id,
+            evidence: f.evidence,
+            ...(f.near_span ? { near_span: f.near_span } : {}),
+        })),
         awarded_total: verdict.awarded_total,
         max_total: verdict.max_total,
         bounds_ok: verdict.bounds_ok,

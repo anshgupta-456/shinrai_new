@@ -4194,6 +4194,19 @@ button {
     font-weight: 500;
     color: var(--color-gold);
   }
+  /* §3.1 tolerant tier: the submission's own span, shown beside the model's
+     quote so the teacher compares both strings in place. */
+  .approval-gradesheet-evidence--near {
+    border-left-style: dashed;
+    border-left-color: var(--color-gold);
+  }
+  .approval-gradesheet-near-label {
+    font-size: 0.6875rem;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--color-muted);
+  }
 
   /* Gradebook — the class view */
   .gradebook-summary {

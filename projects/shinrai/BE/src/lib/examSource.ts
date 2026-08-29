@@ -13,6 +13,7 @@
  */
 import { parseExamQuestions, choicesOf, answerOf, isCorrectOption, type ExamQuestion } from "../../../shared/educationContract.ts";
 import { quoteOccursIn } from "./actions/reasoning.ts";
+import { verifyExamDifficulty } from "./examDifficulty.ts";
 import { MIN_QUOTE_CHARS_SHORT_ANSWER } from "./gradesheet.ts";
 import { mergeApprovalMeta } from "./approvalMeta.ts";
 import { filePlainText } from "./gradeEvidence.ts";
@@ -179,6 +180,9 @@ export function checkExamSource(opts: {
         try {
             mergeApprovalMeta(handleFor(tenant, product), draftId, {
                 source: { state: "no_source" },
+                // Distractor similarity needs no source; answer-span stays
+                // null (unknown) rather than fabricating "not in source".
+                difficulty: verifyExamDifficulty(parseExamQuestions(body.questions_json), ""),
             });
         } catch (err) {
             // eslint-disable-next-line no-console
@@ -200,9 +204,14 @@ export function checkExamSource(opts: {
         const sourceText = parts.join("\n");
         const questions = parseExamQuestions(body.questions_json);
         const verdict = verifyExamSource(questions, sourceText);
+        // §5.2 difficulty proxy — rides the SAME loaded source text, so a
+        // declared target gets its answer-span signal for free. Advisory,
+        // deterministic, and `no_targets` when the paper declares none.
+        const difficulty = verifyExamDifficulty(questions, sourceText);
         try {
             mergeApprovalMeta(handleFor(tenant, product), draftId, {
                 source: { ...verdict, source_file_ids: ids },
+                difficulty,
             });
         } catch (err) {
             // eslint-disable-next-line no-console

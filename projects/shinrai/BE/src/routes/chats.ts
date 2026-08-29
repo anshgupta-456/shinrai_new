@@ -30,6 +30,8 @@ import { loadOcrPageImages } from "../lib/ocrPageVision.ts";
 import { briefingBlock, getBriefingCached } from "../lib/connectors/briefing.ts";
 import { actionsBlock } from "../lib/actions/assistantBlock.ts";
 import { listActions as listOpenActions } from "../lib/actions/service.ts";
+import { rubricGuidanceBlock } from "../lib/rubricLearning.ts";
+import { transcribeSheetPages, visionTranscriptBlock } from "../lib/educationVision.ts";
 import { episodicBlock, handoverBlock, workspaceBlock, maybeSummarize, recallSemantic } from "../lib/memory.ts";
 import { llmComplete } from "../lib/llm.ts";
 import { planTurn } from "../lib/conductor.ts";
@@ -365,7 +367,7 @@ export function chatsRouter(): Router {
         if (owner === "hermes") {
             try {
                 await ensureHermesRuntime(product);
-                runtimeFor(product);
+                runtimeFor(product, { tenant: tenantOf(res) });
                 loadPersona(personaKey);
             } catch (err) {
                 const unavailable =
@@ -413,6 +415,22 @@ export function chatsRouter(): Router {
             actionCtx = null; // grounding is additive; never break the turn
         }
 
+        // §5.1 rubric learning — the teacher's own past corrections (E-005,
+        // recorded ns-gated in edu_rubric_adjustments) calibrate the grading
+        // persona: "correct the weighting in session 1; session 2 starts
+        // already knowing" (P9·6.2). Tenant-scoped BY CONSTRUCTION — the table
+        // carries (tenant, product) in its PK, so one school's learned rubric
+        // can never surface in another's turn (the P9·6.4 wall, kept out of
+        // process-global hermes memory entirely). Grading persona only.
+        let rubricGuidance: ReturnType<typeof rubricGuidanceBlock> = null;
+        if (product === "education" && personaKey === "grading") {
+            try {
+                rubricGuidance = rubricGuidanceBlock(tenantOf(res), product);
+            } catch {
+                rubricGuidance = null; // calibration is additive; never break the turn
+            }
+        }
+
         let pageImages: Awaited<ReturnType<typeof loadOcrPageImages>> = [];
         if (grounding?.retrievalHits?.length) {
             try {
@@ -458,6 +476,25 @@ export function chatsRouter(): Router {
             } catch (err) {
                 // eslint-disable-next-line no-console
                 console.warn("[chats] pinned-document page vision skipped:", err);
+            }
+        }
+
+        // §3.2 — INDEPENDENT handwriting reader. The genius reads the pixels
+        // itself (supports_vision) and scored 90% / MAE 1.70 on E-004; the
+        // shared Spark VLM alias reads handwriting better. It TRANSCRIBES; the
+        // genius still grades (augment, never replace — the Qwopus doc→HTML
+        // decision). Education only, default OFF until the §3.2 cohort gate
+        // passes (>=95% item accuracy, MAE <=1.0). Advisory reading aid: not
+        // evidence, not a citation source, no bboxes — gradeEvidence still
+        // verifies against STORED document text (invariant 2).
+        let visionRead: ReturnType<typeof visionTranscriptBlock> = null;
+        if (product === "education" && pageImages.length) {
+            try {
+                visionRead = visionTranscriptBlock(await transcribeSheetPages(pageImages));
+            } catch (err) {
+                // eslint-disable-next-line no-console
+                console.warn("[chats] education vision read skipped (turn unchanged):", err);
+                visionRead = null;
             }
         }
 
@@ -578,7 +615,7 @@ export function chatsRouter(): Router {
                     // viz affordances stay in the persona (early). runChatTurn
                     // appends GROUNDED TASK after this when sources were retrieved,
                     // so the last tokens are the task, not chart titles.
-                    extraInstructions: [semantic?.block, episodic?.block, handovers?.block, workspace?.block, connectorCtx?.block, actionCtx?.block, webGate(webEnabled), localeGate(turnLocale)].filter(Boolean).join("\n\n") || null,
+                    extraInstructions: [semantic?.block, episodic?.block, handovers?.block, workspace?.block, rubricGuidance?.block, connectorCtx?.block, actionCtx?.block, visionRead?.block, webGate(webEnabled), localeGate(turnLocale)].filter(Boolean).join("\n\n") || null,
                     // The IRONCLAD half of the gate: ride web_enabled into the run body
                     // so the runtime overlay refuses web tools fail-closed when off
                     // (the instruction gate above is probabilistic; this is the wall).
@@ -632,6 +669,7 @@ export function chatsRouter(): Router {
         if (episodic) memItems.push({ kind: "episodic", preview: episodic.preview });
         if (handovers) memItems.push({ kind: "handover", preview: handovers.preview });
         if (workspace) memItems.push({ kind: "workspace", preview: workspace.preview });
+        if (rubricGuidance) memItems.push({ kind: "rubric", preview: rubricGuidance.preview });
         if (memItems.length) {
             emitter.emit({
                 type: "memories_used",
@@ -841,7 +879,9 @@ export function chatsRouter(): Router {
         const product = productOf(req, res);
         if (product === null) return;
         try {
-            const target = runtimeFor(product);
+            // Tenant-homed when configured — the stop must reach the SAME
+            // runtime the run started on (P9·6.4 per-tenant homes).
+            const target = runtimeFor(product, { tenant: tenantOf(res) });
             await fetch(`${target.baseUrl}/v1/runs/${run.hermes_run_id || run.run_id}/stop`, {
                 method: "POST",
                 headers: { Authorization: `Bearer ${target.key}` },

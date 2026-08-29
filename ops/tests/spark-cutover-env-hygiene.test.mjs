@@ -104,6 +104,59 @@ test("cutover override defaults Factory vision to Qwen :8083", () => {
   assert.doesNotMatch(active, /llm-genius/);
 });
 
+test("sketch VL lane is Spark-plane :8083 everywhere — never the :8009 sidecar", () => {
+  // Two planes serve the SAME model (qwen35-9b-vision) on different ports:
+  //   :8083 Spark-managed resident (alias factory-vlm)
+  //   :8009 WS-standalone llama-server (ops/ws-qwen9b-vision.sh, QWEN9B_PORT)
+  // ws-product-spark-cutover.sh draws the line: it BLANKS the two DOC lanes
+  // behind SHINRAI_CUTOVER_ENABLE_QWEN but PINS FACTORY_QWEN9B_VL_URL to :8083
+  // unconditionally, alongside GENIUS/QA/DESIGNER/CONDUCTOR. .env.example used
+  // to list the VL lane under the :8009 sidecar block, so an operator following
+  // it split one role across two servers. Pin the rule, not the prose.
+  const cutover = readFileSync(cutoverScript, "utf8");
+  assert.match(
+    cutover,
+    /export FACTORY_QWEN9B_VL_URL="\$\{FACTORY_QWEN9B_VL_URL:-http:\/\/host\.docker\.internal:8083\/v1\}"/,
+    "cutover must pin the VL lane to :8083",
+  );
+
+  // Every FACTORY_QWEN9B_VL_URL default/example in the tree is :8083.
+  for (const rel of [
+    "deploy/product/.env.example",
+    "deploy/product/docker-compose.yml",
+    "deploy/product/docker-compose.spark-cutover.yml",
+    "deploy/product/docker-compose.factory-cad.yml",
+  ]) {
+    const text = readFileSync(join(repo, rel), "utf8");
+    for (const line of text.split(/\r?\n/)) {
+      if (!line.includes("FACTORY_QWEN9B_VL_URL")) continue;
+      if (!/\d{4}/.test(line)) continue; // a bare passthrough carries no port
+      assert.ok(
+        line.includes("8083"),
+        `${rel}: FACTORY_QWEN9B_VL_URL must name :8083, got ${line.trim()}`,
+      );
+      assert.ok(
+        !line.includes("8009"),
+        `${rel}: FACTORY_QWEN9B_VL_URL must not name the :8009 sidecar, got ${line.trim()}`,
+      );
+    }
+  }
+});
+
+test("core-be vision URLs use host.docker.internal, never container loopback", () => {
+  // core-be is containerised: 127.0.0.1 there is the CONTAINER's loopback, not
+  // the host's engine. This is the documented fast-lane gotcha, and an example
+  // that carries it will be copied.
+  const envEx = readFileSync(join(repo, "deploy/product/.env.example"), "utf8");
+  for (const line of envEx.split(/\r?\n/)) {
+    if (!/_(VISION|VL|DOC)_URL=/.test(line)) continue;
+    assert.ok(
+      !line.includes("127.0.0.1"),
+      `core-be reads this — use host.docker.internal: ${line.trim()}`,
+    );
+  }
+});
+
 test("ws-product-spark-cutover validate passes M1 shape", () => {
   const r = bash([cutoverScript]);
   assert.equal(r.status, 0, r.stderr + r.stdout);

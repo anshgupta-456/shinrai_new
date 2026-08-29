@@ -50,6 +50,8 @@ import {
     insertExam as eduInsertExam,
     insertGrade as eduInsertGrade,
     insertRubric as eduInsertRubric,
+    insertRubricAdjustments as eduInsertRubricAdjustments,
+    listRecentRubricAdjustments as eduListRecentRubricAdjustments,
     insertStudent as eduInsertStudent,
     listExamQuestions as eduListExamQuestions,
     listExams as eduListExams,
@@ -64,6 +66,7 @@ import {
     type EduCriterionInput,
     type EduExamInsert,
     type EduGradeInsert,
+    type EduRubricAdjustmentInsert,
     type EduStudentInsert,
 } from "../educationDomain.ts";
 import { openCatalogDb } from "./catalogDb.ts";
@@ -564,6 +567,7 @@ export class LocalChatStore {
         summary: string;
         expires_at: string;
         created_at: string;
+        resolved_at: string;
         meta: string;
     }): ApprovalDraftRow {
         const status = (
@@ -582,6 +586,7 @@ export class LocalChatStore {
             summary: row.summary ?? "",
             expires_at: row.expires_at,
             created_at: row.created_at,
+            resolved_at: row.resolved_at ?? "",
             meta: row.meta ?? "",
         };
     }
@@ -629,7 +634,7 @@ export class LocalChatStore {
     getDraft(draftId: string): ApprovalDraftRow | null {
         const row = this.db
             .prepare(
-                `SELECT draft_id, action_kind, token, status, title, summary, expires_at, created_at, meta
+                `SELECT draft_id, action_kind, token, status, title, summary, expires_at, created_at, resolved_at, meta
                  FROM approvals WHERE draft_id = ?`,
             )
             .get(draftId) as
@@ -642,6 +647,7 @@ export class LocalChatStore {
                   summary: string;
                   expires_at: string;
                   created_at: string;
+                  resolved_at: string;
                   meta: string;
               }
             | undefined;
@@ -652,7 +658,7 @@ export class LocalChatStore {
         const rows = status
             ? (this.db
                   .prepare(
-                      `SELECT draft_id, action_kind, token, status, title, summary, expires_at, created_at, meta
+                      `SELECT draft_id, action_kind, token, status, title, summary, expires_at, created_at, resolved_at, meta
                        FROM approvals WHERE status = ? ORDER BY created_at DESC`,
                   )
                   .all(status) as Array<{
@@ -664,11 +670,12 @@ export class LocalChatStore {
                   summary: string;
                   expires_at: string;
                   created_at: string;
+                  resolved_at: string;
                   meta: string;
               }>)
             : (this.db
                   .prepare(
-                      `SELECT draft_id, action_kind, token, status, title, summary, expires_at, created_at, meta
+                      `SELECT draft_id, action_kind, token, status, title, summary, expires_at, created_at, resolved_at, meta
                        FROM approvals ORDER BY created_at DESC`,
                   )
                   .all() as Array<{
@@ -680,6 +687,7 @@ export class LocalChatStore {
                   summary: string;
                   expires_at: string;
                   created_at: string;
+                  resolved_at: string;
                   meta: string;
               }>);
         return rows.map((r) => this.asDraft(r));
@@ -687,8 +695,8 @@ export class LocalChatStore {
 
     resolveDraft(draftId: string, status: "approved" | "rejected"): ApprovalDraftRow | null {
         const info = this.db
-            .prepare(`UPDATE approvals SET status = ? WHERE draft_id = ?`)
-            .run(status, draftId);
+            .prepare(`UPDATE approvals SET status = ?, resolved_at = ? WHERE draft_id = ?`)
+            .run(status, new Date().toISOString(), draftId);
         if (info.changes === 0) return null;
         return this.getDraft(draftId);
     }
@@ -1526,6 +1534,12 @@ export class LocalChatStore {
     }
     listExamQuestions(examId: string) {
         return eduListExamQuestions(this.eduNs(), examId);
+    }
+    insertRubricAdjustments(rows: readonly EduRubricAdjustmentInsert[]) {
+        return eduInsertRubricAdjustments(this.eduNs(), rows);
+    }
+    listRecentRubricAdjustments(limit?: number) {
+        return eduListRecentRubricAdjustments(this.eduNs(), limit);
     }
     insertRubric(input: { rubric_id?: string; title: string; source_file_id?: string }) {
         return eduInsertRubric(this.eduNs(), input);

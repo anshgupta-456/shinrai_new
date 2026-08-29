@@ -1424,10 +1424,19 @@ describe("ShinraiDatabase construction — explicit operator bootstrap", () => {
         chmodSync(secret, 0o600);
         assert.throws(() => openDbAt(":memory:"), /encoded data was not valid|could not be read/);
 
-        setBootstrapPassword("x".repeat(32), secret);
-        chmodSync(secret, 0o644);
-        assert.throws(() => openDbAt(":memory:"), /mode must be exactly 0600/);
+        // POSIX mode bits are the deployed control and are asserted only where
+        // they exist. On win32 Node synthesises 0666/0444, so 0600 is
+        // unrepresentable and shinraiDb.ts deliberately skips the check there —
+        // asserting it anyway kept this gate red on every dev laptop, which is
+        // the E-R10 "gate everyone learns to ignore" shape (education
+        // known-issues, 2026-08-28). Green on the Linux WS is the control.
+        if (process.platform !== "win32") {
+            setBootstrapPassword("x".repeat(32), secret);
+            chmodSync(secret, 0o644);
+            assert.throws(() => openDbAt(":memory:"), /mode must be exactly 0600/);
+        }
 
+        setBootstrapPassword("x".repeat(32), secret);
         chmodSync(secret, 0o600);
         const link = join(tmp, "secret-link");
         symlinkSync(secret, link);

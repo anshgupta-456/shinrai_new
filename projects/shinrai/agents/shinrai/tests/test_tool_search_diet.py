@@ -27,6 +27,7 @@ happily with the pin deleted — the exact class of test that let E-R01 ship.
 """
 from __future__ import annotations
 
+import re
 import sys
 from pathlib import Path
 
@@ -225,9 +226,14 @@ def test_home_template_enables_vision_for_photographed_sheets() -> None:
     assert "  supports_vision: true\n" in text
     assert "  image_input_mode: native\n" in text
     # hermes rejects a tasks[] longer than this cap (no overflow queue).
-    # Matches Core SHINRAI_AGENT_PARALLEL default (8). Genius is `-np 1`;
-    # children overlap tool I/O, not extra GPU slots.
-    assert "  max_concurrent_children: 8\n" in text
+    # The cap is STAMPED by mk-home from SHINRAI_AGENT_PARALLEL — the same env
+    # Core's agentParallelism.ts reads (default 8, clamp [1,32]) — so the two
+    # sides cannot drift apart the way the hand-edited constant did (4 → 8;
+    # education-improvement-plan §4.3). Genius is `-np 1`; children overlap
+    # tool I/O, not extra GPU slots.
+    assert "  max_concurrent_children: __DELEGATION_MAX_CHILDREN__\n" in text
+    # No hardcoded number may reappear in the template — that is the drift.
+    assert not re.search(r"max_concurrent_children:\s*\d", text)
 
 
 def test_grading_persona_forbids_vision_analyze_when_page_already_attached() -> None:

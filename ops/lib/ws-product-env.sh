@@ -313,6 +313,11 @@ shinrai_build_compose_child_env() {
     "RUNTIME_PORT_EDUCATION=${RUNTIME_PORT_EDUCATION:?runtime ports not resolved}"
     "RUNTIME_PORT_CORPORATE_FAST=${RUNTIME_PORT_CORPORATE_FAST:?runtime ports not resolved}"
     "RUNTIME_PORT_EDUCATION_FAST=${RUNTIME_PORT_EDUCATION_FAST:?runtime ports not resolved}"
+    # Factory returned as a Core SKU AFTER the four ports above were made
+    # mandatory, so it is not in shinrai_resolve_runtime_ports' required set.
+    # Its default therefore lives HERE, inside the validated launcher — never in
+    # compose, where an unsanctioned `docker compose` could silently pick it up.
+    "RUNTIME_PORT_FACTORY=${RUNTIME_PORT_FACTORY:-8805}"
   )
   if [[ -n "${DOCKER_HOST:-}" ]]; then
     SHINRAI_COMPOSE_CHILD_ENV+=("DOCKER_HOST=${DOCKER_HOST}")
@@ -457,6 +462,127 @@ shinrai_runtime_resync_products() {
   [[ "$SHINRAI_SKU_SEEN" == *" education "* ]] && SHINRAI_RUNTIME_PRODUCTS+=(education)
   [[ "$SHINRAI_SKU_SEEN" == *" factory "* ]] && SHINRAI_RUNTIME_PRODUCTS+=(factory)
   return 0
+}
+
+# ── Per-tenant hermes homes (education-improvement-plan §5.1 / P9·6.4) ────────
+# Hermes memory, skills, and SessionDB are process-global per HERMES_HOME, so a
+# multi-tenant deployment isolates tenants by binding ONE home per tenant×product.
+# Core's resolver (BE/src/lib/agentRuntime.ts runtimeFor) reads the pair
+#   SHINRAI_AGENT_RUNTIME_URL_<PRODUCT>__T_<SLUG>
+#   SHINRAI_AGENT_RUNTIME_KEY_<PRODUCT>__T_<SLUG>
+# and this is the write side. Unset SHINRAI_RUNTIME_TENANTS => nothing is minted
+# and every turn keeps using the per-product home, byte-identical to today.
+
+# MUST mirror agentRuntime.ts `tenantEnvSlug` EXACTLY. The slug IS the contract
+# between minting here and resolving there; ops/tests pins it against the real
+# TypeScript function so the two cannot drift.
+shinrai_tenant_env_slug() {
+  local s
+  s="$(printf '%s' "${1-}" | tr '[:lower:]' '[:upper:]' | sed 's/[^A-Z0-9]/_/g')"
+  printf '%s' "${s:0:64}"
+}
+
+# Sets SHINRAI_RUNTIME_TENANT_LIST from SHINRAI_RUNTIME_TENANTS (comma/space).
+# Fails closed on a malformed id and — the property that matters — on two ids
+# that collapse to the SAME env slug. "school.a" and "school-a" both slug to
+# SCHOOL_A; minting both would silently put two tenants on ONE hermes home and
+# share their memory, which is the exact leak this feature exists to close.
+shinrai_runtime_tenants() {
+  local raw token slug seen=" "
+  SHINRAI_RUNTIME_TENANT_LIST=()
+  raw="$(shinrai_trim_ws "${SHINRAI_RUNTIME_TENANTS-}")"
+  [[ -z "$raw" ]] && return 0
+  raw="${raw//,/ }"
+  for token in $raw; do
+    if [[ ! "$token" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$ ]]; then
+      shinrai_private_file_error "SHINRAI_RUNTIME_TENANTS has an invalid tenant id: ${token}"
+      return 1
+    fi
+    slug="$(shinrai_tenant_env_slug "$token")"
+    if [[ "$seen" == *" $slug "* ]]; then
+      shinrai_private_file_error \
+        "SHINRAI_RUNTIME_TENANTS: '${token}' collides with an earlier tenant on env slug ${slug} — two tenants would share one hermes home"
+      return 1
+    fi
+    seen+="$slug "
+    SHINRAI_RUNTIME_TENANT_LIST+=("$token")
+  done
+  return 0
+}
+
+# Deterministic port for the Nth tenant×product home, so re-running resync
+# reuses the same home and the same port instead of renumbering everything.
+# Refuses to overlap the fixed product ports — a tenant home stealing :8802
+# would take the shared Education runtime down.
+#
+# CAVEAT, by design and worth knowing before you edit the list: the index is a
+# position in SHINRAI_RUNTIME_TENANTS, so REMOVING a tenant from the middle
+# shifts every tenant after it onto new ports and new home directories (their
+# memory stays behind in the old directory). APPEND new tenants; to retire one,
+# leave its slot or accept a full re-mint. Position-independent hashing was
+# rejected: it trades this visible, one-time cost for silent collisions.
+shinrai_tenant_runtime_port() {
+  local index="${1:?tenant home index required}"
+  local base="${SHINRAI_RUNTIME_TENANT_PORT_BASE:-8810}"
+  local port fixed
+  [[ "$base" =~ ^[0-9]+$ ]] \
+    || { shinrai_private_file_error "SHINRAI_RUNTIME_TENANT_PORT_BASE must be a decimal port"; return 1; }
+  port=$(( base + index ))
+  if (( port < 1024 || port > 65535 )); then
+    shinrai_private_file_error "tenant runtime port ${port} is out of range"
+    return 1
+  fi
+  for fixed in \
+    "${RUNTIME_PORT_CORPORATE:-8801}" "${RUNTIME_PORT_EDUCATION:-8802}" \
+    "${RUNTIME_PORT_CORPORATE_FAST:-8803}" "${RUNTIME_PORT_EDUCATION_FAST:-8804}" \
+    "${RUNTIME_PORT_FACTORY:-8805}"
+  do
+    if (( port == fixed )); then
+      shinrai_private_file_error \
+        "tenant runtime port ${port} collides with a shared product runtime port — raise SHINRAI_RUNTIME_TENANT_PORT_BASE"
+      return 1
+    fi
+  done
+  printf '%d' "$port"
+}
+
+# Home label (also the runtime directory name) for one tenant×product.
+shinrai_tenant_runtime_label() {
+  local product="${1:?product required}"
+  local tenant="${2:?tenant required}"
+  local slug
+  slug="$(shinrai_tenant_env_slug "$tenant" | tr '[:upper:]' '[:lower:]' | tr '_' '-')"
+  printf '%s-t-%s' "$product" "$slug"
+}
+
+# Compose can only pass an ENUMERATED environment to core-be (the auth-boundary
+# allowlist doctrine — widening it to env_file would hand the container every
+# secret in product.env). Per-tenant pairs are dynamic, so they arrive as a
+# generated, reviewable override naming each variable explicitly.
+# Writes nothing and returns 1 when there are no tenant homes, so the caller can
+# skip the override file entirely rather than mount an empty one.
+shinrai_render_tenant_runtime_compose() {
+  local out="${1:?override path required}"
+  local -n _pairs="${2:?pairs array name required}"
+  local entry name value
+  (( ${#_pairs[@]} > 0 )) || return 1
+  umask 077
+  {
+    printf '# generated by shinrai_render_tenant_runtime_compose — do not edit by hand\n'
+    printf '# Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社\n'
+    printf '# Per-tenant hermes homes (education-improvement-plan §5.1 / P9·6.4).\n'
+    printf '# Regenerated by ops/ws-runtime-resync.sh; every variable is named\n'
+    printf '# explicitly so core-be keeps its enumerated-environment boundary.\n'
+    printf 'services:\n'
+    printf '  core-be:\n'
+    printf '    environment:\n'
+    for entry in "${_pairs[@]}"; do
+      name="${entry%%=*}"
+      value="${entry#*=}"
+      printf '      %s: %s\n' "$name" "$value"
+    done
+  } > "$out"
+  chmod 600 "$out"
 }
 
 shinrai_runtime_port_for() {

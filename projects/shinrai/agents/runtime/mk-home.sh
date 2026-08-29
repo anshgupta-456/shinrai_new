@@ -188,6 +188,19 @@ fi
 
 case "$PRODUCT" in corporate|education|factory) ;; *) echo "invalid product: $PRODUCT" >&2; exit 1;; esac
 
+# Delegation cap = Core's batch width, from the SAME env var Core reads
+# (SHINRAI_AGENT_PARALLEL, default 8, clamp [1,32] — mirrors agentParallelism.ts
+# exactly). hermes hard-refuses a tasks[] longer than this cap (no overflow
+# queue), so if the two constants drift a full batch 400s before any child
+# runs; they drifted once already (4 → 8 by hand). SHINRAI_DELEGATION_MAX_CHILDREN
+# is the explicit override when the home cap must intentionally differ.
+DELEGATION_MAX_CHILDREN="${SHINRAI_DELEGATION_MAX_CHILDREN:-${SHINRAI_AGENT_PARALLEL:-8}}"
+if ! [[ "$DELEGATION_MAX_CHILDREN" =~ ^[0-9]+$ ]] || (( DELEGATION_MAX_CHILDREN < 1 )); then
+  DELEGATION_MAX_CHILDREN=8
+elif (( DELEGATION_MAX_CHILDREN > 32 )); then
+  DELEGATION_MAX_CHILDREN=32
+fi
+
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SHINRAI_DIR="$(dirname "$HERE")/shinrai"
 
@@ -234,6 +247,7 @@ while IFS= read -r line; do
     line="${line//__MODEL_NAME__/${MODEL_NAME}}"
     line="${line//__GENIUS_THINKING__/${GENIUS_THINKING}}"
     line="${line//__GENIUS_MAX_TOKENS__/${GENIUS_MAX_TOKENS}}"
+    line="${line//__DELEGATION_MAX_CHILDREN__/${DELEGATION_MAX_CHILDREN}}"
     # Genius proxy Bearer (Spark token). Empty → hermes may use no-key-required
     # for unauthenticated local llama-server; Spark cutover MUST supply a key.
     _GKEY="${SHINRAI_GENIUS_API_KEY:-${OPENAI_API_KEY:-${SHINRAI_SPARK_TOKEN:-}}}"

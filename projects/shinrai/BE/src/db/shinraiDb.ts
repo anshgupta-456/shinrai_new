@@ -39,6 +39,8 @@ import {
     insertExam as eduInsertExam,
     insertGrade as eduInsertGrade,
     insertRubric as eduInsertRubric,
+    insertRubricAdjustments as eduInsertRubricAdjustments,
+    listRecentRubricAdjustments as eduListRecentRubricAdjustments,
     insertStudent as eduInsertStudent,
     listExamQuestions as eduListExamQuestions,
     listExams as eduListExams,
@@ -53,6 +55,7 @@ import {
     type EduCriterionInput,
     type EduExamInsert,
     type EduGradeInsert,
+    type EduRubricAdjustmentInsert,
     type EduStudentInsert,
 } from "../lib/educationDomain.ts";
 import { ensureWorkspaceSchema } from "../lib/workspace/schema.ts";
@@ -290,6 +293,13 @@ function ensureSchema(db: Database.Database): void {
     // additive migration: approvals.meta (consistency verdicts etc. — P9·3)
     try {
         db.exec(`ALTER TABLE approvals ADD COLUMN meta TEXT NOT NULL DEFAULT ''`);
+    } catch {
+        /* column exists */
+    }
+    // additive migration: approvals.resolved_at — the seal timestamp the §5.3
+    // HITL benchmark needs (seconds-from-draft-to-seal was unmeasurable).
+    try {
+        db.exec(`ALTER TABLE approvals ADD COLUMN resolved_at TEXT NOT NULL DEFAULT ''`);
     } catch {
         /* column exists */
     }
@@ -1255,7 +1265,7 @@ class Handle implements ShinraiHandle {
         const row = this.db
             .prepare(
                 `SELECT draft_id, tenant_id, product, action_kind, token, status,
-                        title, summary, expires_at, created_at, meta
+                        title, summary, expires_at, created_at, resolved_at, meta
                  FROM approvals
                  WHERE tenant_id = ? AND product = ? AND draft_id = ?`,
             )
@@ -1265,7 +1275,7 @@ class Handle implements ShinraiHandle {
 
     listDrafts(status?: ApprovalDraftStatus): ApprovalDraftRow[] {
         const base = `SELECT draft_id, tenant_id, product, action_kind, token, status,
-                             title, summary, expires_at, created_at, meta
+                             title, summary, expires_at, created_at, resolved_at, meta
                       FROM approvals WHERE tenant_id = ? AND product = ?`;
         if (status) {
             return this.db
@@ -1280,10 +1290,10 @@ class Handle implements ShinraiHandle {
     resolveDraft(draftId: string, status: "approved" | "rejected"): ApprovalDraftRow | null {
         const info = this.db
             .prepare(
-                `UPDATE approvals SET status = ?
+                `UPDATE approvals SET status = ?, resolved_at = ?
                  WHERE tenant_id = ? AND product = ? AND draft_id = ?`,
             )
-            .run(status, ...this.ns, draftId);
+            .run(status, new Date().toISOString(), ...this.ns, draftId);
         if (info.changes === 0) return null;
         return this.getDraft(draftId);
     }
@@ -2129,6 +2139,12 @@ class Handle implements ShinraiHandle {
     }
     listExamQuestions(examId: string) {
         return eduListExamQuestions(this.eduNs(), examId);
+    }
+    insertRubricAdjustments(rows: readonly EduRubricAdjustmentInsert[]) {
+        return eduInsertRubricAdjustments(this.eduNs(), rows);
+    }
+    listRecentRubricAdjustments(limit?: number) {
+        return eduListRecentRubricAdjustments(this.eduNs(), limit);
     }
     insertRubric(input: { rubric_id?: string; title: string; source_file_id?: string }) {
         return eduInsertRubric(this.eduNs(), input);

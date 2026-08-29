@@ -877,6 +877,89 @@ export function claimWebhookDelivery(h: EduNs, routeId: string, deliveryId: stri
     return result.changes === 1;
 }
 
+export interface EduRubricAdjustmentRow {
+    adjustment_id: string;
+    tenant_id: string;
+    product: Product;
+    submission_id: string;
+    question_id: string;
+    rubric_criterion: string;
+    prompt: string;
+    before_awarded: string;
+    after_awarded: string;
+    max: string;
+    note: string;
+    created_at: string;
+}
+
+export interface EduRubricAdjustmentInsert {
+    submission_id?: string;
+    question_id: string;
+    rubric_criterion?: string;
+    prompt?: string;
+    before_awarded: string | number;
+    after_awarded: string | number;
+    max?: string | number;
+    note?: string;
+}
+
+/** §5.1 rubric learning — one row per teacher-corrected item (E-005 signal). */
+export function insertRubricAdjustments(
+    h: EduNs,
+    rows: readonly EduRubricAdjustmentInsert[],
+): EduRubricAdjustmentRow[] {
+    const created_at = new Date().toISOString();
+    const stmt = h.db.prepare(
+        `INSERT INTO edu_rubric_adjustments (adjustment_id, tenant_id, product, submission_id,
+            question_id, rubric_criterion, prompt, before_awarded, after_awarded, max, note, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    );
+    const out: EduRubricAdjustmentRow[] = [];
+    for (const row of rows) {
+        const adjustment_id = newId("radj");
+        stmt.run(
+            adjustment_id,
+            ...ns(h),
+            txt(row.submission_id),
+            txt(row.question_id),
+            txt(row.rubric_criterion),
+            txt(row.prompt).slice(0, 300),
+            txt(row.before_awarded),
+            txt(row.after_awarded),
+            txt(row.max),
+            txt(row.note).slice(0, 500),
+            created_at,
+        );
+        out.push({
+            adjustment_id,
+            tenant_id: h.tenantId,
+            product: h.product,
+            submission_id: txt(row.submission_id),
+            question_id: txt(row.question_id),
+            rubric_criterion: txt(row.rubric_criterion),
+            prompt: txt(row.prompt).slice(0, 300),
+            before_awarded: txt(row.before_awarded),
+            after_awarded: txt(row.after_awarded),
+            max: txt(row.max),
+            note: txt(row.note).slice(0, 500),
+            created_at,
+        });
+    }
+    return out;
+}
+
+export function listRecentRubricAdjustments(h: EduNs, limit = 20): EduRubricAdjustmentRow[] {
+    const n = Math.max(1, Math.min(100, Math.floor(limit) || 20));
+    return h.db
+        .prepare(
+            `SELECT adjustment_id, tenant_id, product, submission_id, question_id, rubric_criterion,
+                    prompt, before_awarded, after_awarded, max, note, created_at
+             FROM edu_rubric_adjustments WHERE tenant_id = ? AND product = ?
+             ORDER BY created_at DESC, adjustment_id DESC LIMIT ${n}`,
+        )
+        .all(...ns(h)) as EduRubricAdjustmentRow[];
+}
+
 /** Duck-type: Core handle and local-first catalog both grow these methods. */
 export function hasEducationStore(h: object): h is {
     insertGrade: (input: EduGradeInsert) => EduGradeRow;
@@ -905,6 +988,8 @@ export function hasEducationStore(h: object): h is {
     bindGradeRubric: (gradeId: string, rubricId: string) => EduGradeRow | null;
     getFile: (fileId: string) => { file_id: string; name: string; kind: string } | null;
     backfillEducationRecords: () => { grades: number; exams: number };
+    insertRubricAdjustments: (rows: readonly EduRubricAdjustmentInsert[]) => EduRubricAdjustmentRow[];
+    listRecentRubricAdjustments: (limit?: number) => EduRubricAdjustmentRow[];
 } {
     return typeof (h as { insertGrade?: unknown }).insertGrade === "function";
 }

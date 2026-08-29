@@ -17,19 +17,30 @@ Education had no register until 2026-08-23, while Factory has carried one since
 July. That asymmetry — not any single bug — is why Education drifted: findings
 lived in commit messages, and a commit message is not a place anyone looks.
 
-Last updated: 2026-08-28 (E-021..E-026 found and closed in one pass: two typecheck gates were RED on `e0f3115f`, the cross-language exam type rule had drifted onto the JA blank forms, the retired Brain gate was still scanning every file per turn, the cockpit chrome buried the seal, and the status chips failed contrast in the default theme).
+Last updated: 2026-08-29 (improvement-plan source pass: all three "standing red" gates closed — and two of them turned out to have been **green since 2026-08-28**, which is its own finding: a register that says RED when the gate passes teaches the next session to skip a working gate, the E-R10 shape pointing the other way).
+
+Previously 2026-08-28 (E-021..E-026 found and closed in one pass: two typecheck gates were RED on `e0f3115f`, the cross-language exam type rule had drifted onto the JA blank forms, the retired Brain gate was still scanning every file per turn, the cockpit chrome buried the seal, and the status chips failed contrast in the default theme).
 
 ## Open
 
 None as of 2026-08-28. Struck rows below are the closed register, kept so a finding is never deleted.
 
-Two gates outside Education are RED and are NOT Education's to close, recorded here only so
-the next Education session does not re-discover them: `core_product_scope.test.mts` (its
-6-file allowlist vs ~30 Core files that now legitimately mention "factory") and
-`factory_proxy_route.test.mts` (`next.config.ts` carries no `/factory/:path*` rewrite at all).
-`shinraiDb.test.mts:1429` also fails on Windows only, asserting the `0600` mode check that
-`shinraiDb.ts:153` deliberately skips on `win32` — green on the Linux WS, red on every dev
-laptop, which is the E-R10 "gate everyone learns to ignore" shape.
+~~Two gates outside Education are RED and are NOT Education's to close~~ **ALL THREE CLOSED
+2026-08-29** (improvement-plan §4.4 — "a red gate that stays red trains people to ignore red").
+
+* `core_product_scope.test.mts` and `factory_proxy_route.test.mts` were **already fixed by
+  Core on 2026-08-28** and this register had simply not been re-read: `known-issues.md`
+  K-029 re-based the scope gate on *module imports* through 5 named seams (widening the
+  allowlist was rejected as vacuous) and **inverted** the proxy gate into a regression guard,
+  and K-030 closed a Windows `path.sep` bug that had made one assertion permanently vacuous.
+  Verified here rather than taken on trust: both files run **7/7 green**, full FE suite
+  **519 tests, 0 fail**. The Education-side lesson is the register's own: a stale red entry
+  is itself the E-R10 shape — it teaches a session to skip a gate that now works.
+* `shinraiDb.test.mts:1429` — the 0600 mode assertion is now platform-guarded in the test,
+  mirroring the deliberate `win32` skip in `shinraiDb.ts` (the deployed POSIX control is
+  unchanged and still asserted on Linux); 171/171 green on Windows.
+
+No standing red gate remains in Education's view.
 
 | ID | Sev | Area | Issue | Evidence | Tracked by |
 |----|-----|------|-------|----------|-----------|

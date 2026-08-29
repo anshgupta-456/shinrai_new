@@ -17,8 +17,17 @@
 import { Router, type Request, type Response } from "express";
 import { productOf, requireAuth, tenantOf } from "../middleware/auth.ts";
 import { openMirrorStore } from "../lib/localFirst/index.ts";
+import { isLocalFirst } from "../lib/localFirst/config.ts";
+import { openLocalChatStore } from "../lib/localFirst/chats.ts";
+import { getDb } from "../db/shinraiDb.ts";
 import { hasEducationStore } from "../lib/educationDomain.ts";
-import { buildGradebook, gradebookCsv, type GradeRecordRow } from "../lib/gradebook.ts";
+import { computeEducationHitlReport } from "../lib/educationHitlReport.ts";
+import {
+    buildGradebook,
+    gradebookCsv,
+    gradebookRecordSource,
+    type GradeRecordRow,
+} from "../lib/gradebook.ts";
 
 function domainGradeRows(store: ReturnType<typeof openMirrorStore>): GradeRecordRow[] {
     if (!hasEducationStore(store)) return [];
@@ -65,21 +74,74 @@ export function gradebookRouter(): Router {
         if (hasEducationStore(store)) store.backfillEducationRecords();
         const fromDomain = domainGradeRows(store);
         const rows = fromDomain.length > 0 ? fromDomain : store.listFiles();
-        return buildGradebook(rows);
+        // D-001 needs "one release of live dual-write proven on a deployed SKU"
+        // before the file-row fallback can be dropped — but until now the two
+        // lanes were indistinguishable from outside, so the proof had nothing
+        // to read. Report which lane served this view. Additive and
+        // observational: it changes no row, and the fallback still works.
+        // `rows` is listFiles() on the fallback path — count the GRADE rows, not
+        // every file, or a namespace holding only submissions would report
+        // "file_rows" while serving an empty class.
+        const servedGrades = rows.filter((r) => r.kind === "grade").length;
+        const record_source = gradebookRecordSource(fromDomain.length, servedGrades);
+        return { gb: buildGradebook(rows), record_source };
     }
 
     router.get("/gradebook", requireAuth, (req, res) => {
-        const gb = viewFor(req, res);
-        if (gb === null) return;
-        res.json(gb);
+        const view = viewFor(req, res);
+        if (view === null) return;
+        res.json({ ...view.gb, record_source: view.record_source });
+    });
+
+    // §5.3 HITL benchmark — teacher-minutes per sheet, measured + modeled.
+    // Deterministic read over this namespace's drafts + grades + corrections;
+    // the number a school budgets against. Reporting only, gates nothing.
+    router.get("/gradebook/hitl", requireAuth, (req, res) => {
+        const product = productOf(req, res);
+        if (product === null) return;
+        res.setHeader("Cache-Control", "no-store");
+        // ONE handle carries drafts AND the edu tables on both planes (the
+        // Core ns handle and the local-first catalog store both bind them).
+        const store = isLocalFirst()
+            ? openLocalChatStore(tenantOf(res), product)
+            : getDb().open(tenantOf(res), product);
+        if (!hasEducationStore(store)) {
+            res.json(
+                computeEducationHitlReport({
+                    drafts: store.listDrafts(),
+                    grades: [],
+                    adjustments: [],
+                    adjustmentsWindow: 0,
+                }),
+            );
+            return;
+        }
+        const ADJUSTMENTS_WINDOW = 100;
+        res.json(
+            computeEducationHitlReport({
+                drafts: store.listDrafts(),
+                grades: store.listGrades().map((g) => ({
+                    grade_id: g.grade_id,
+                    submission_id: g.submission_id,
+                    items: store.listGradeItems(g.grade_id).length,
+                })),
+                adjustments: store.listRecentRubricAdjustments(ADJUSTMENTS_WINDOW),
+                adjustmentsWindow: ADJUSTMENTS_WINDOW,
+            }),
+        );
     });
 
     router.get("/gradebook.csv", requireAuth, (req, res) => {
-        const gb = viewFor(req, res);
-        if (gb === null) return;
+        const view = viewFor(req, res);
+        if (view === null) return;
         res.setHeader("Content-Type", "text/csv; charset=utf-8");
         res.setHeader("Content-Disposition", 'attachment; filename="gradebook.csv"');
-        res.send(gradebookCsv(gb));
+        // The CSV is a teacher's spreadsheet — the lane that served it is an
+        // ops fact, so it rides a header and never a phantom column. Not in
+        // Access-Control-Expose-Headers on purpose: no browser consumer needs
+        // it, and the D-001 harness reads `record_source` off the JSON route.
+        res.setHeader("X-Shinrai-Record-Source", view.record_source);
+        res.send(gradebookCsv(view.gb));
     });
 
     return router;

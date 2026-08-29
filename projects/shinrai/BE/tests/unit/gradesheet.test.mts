@@ -315,3 +315,83 @@ test("the alias set the FE must mirror — divergence here silently hides a flag
     );
     assert.deepEqual(v.flagged, [{ question_id: "設問1", evidence: "not_found" }]);
 });
+
+/* ------------------------------------------------------------------------- *
+ * §3.1 tolerant tier — near matches for OCR divergence, never for facts.
+ * ------------------------------------------------------------------------- */
+
+test("near: one-character CJK OCR divergence is near, not not_found", () => {
+    // The submission OCR read the chōonpu ー as the kanji 一 — the classic
+    // Paddle-vs-vision handwriting disagreement. The quote is real; the
+    // engines differ on one glyph.
+    const ocrSource = "答え: 植物が光エネルギ一を使って二酸化炭素と水から糖を作る反応です。";
+    const quote = "植物が光エネルギーを使って二酸化炭素と水から糖を作る反応です";
+    const [item] = parseGradesheet([{ question_id: "q1", awarded: 3, max: 5, evidence_quote: quote }]);
+    const v = verifyGradesheet([item], ocrSource);
+    assert.equal(v.near, 1);
+    assert.equal(v.verified, 0);
+    assert.equal(v.flagged.length, 1);
+    assert.equal(v.flagged[0].evidence, "near");
+    // The teacher sees what the submission actually reads at that span.
+    assert.ok(v.flagged[0].near_span?.includes("エネルギ一"));
+});
+
+test("near: digits are NEVER fuzzy — a different number is a different answer", () => {
+    // 25日 vs 26日 is one character apart, exactly like an OCR slip — but it is
+    // a different ANSWER. The digit guard must keep this not_found.
+    const [item] = parseGradesheet([
+        { question_id: "q1", awarded: 2, max: 2, evidence_quote: "毎月25日です" },
+    ]);
+    const v = verifyGradesheet([item], "答え: 毎月26日です。");
+    assert.equal(v.near, 0);
+    assert.deepEqual(v.flagged.map((f) => f.evidence), ["not_found"]);
+});
+
+test("near: EN token divergence (inserted word) matches via Jaccard", () => {
+    const quote = "photosynthesis converts light energy into chemical energy";
+    const source = "Answer: photosynthesis converts the light energy into chemical energy.";
+    const [item] = parseGradesheet([{ question_id: "q1", awarded: 3, max: 5, evidence_quote: quote }]);
+    const v = verifyGradesheet([item], source);
+    assert.equal(v.near, 1);
+    assert.equal(v.flagged[0].evidence, "near");
+});
+
+test("near: small edit-distance OCR garble matches via the edit fallback", () => {
+    const quote = "the boiling point of water is one hundred degrees";
+    const source = "The boiling point of watre is one hundred degrees, he wrote.";
+    const [item] = parseGradesheet([{ question_id: "q1", awarded: 4, max: 5, evidence_quote: quote }]);
+    const v = verifyGradesheet([item], source);
+    assert.equal(v.near, 1);
+    assert.equal(v.flagged[0].evidence, "near");
+});
+
+test("near: unrelated text stays not_found — the tier is not a loophole", () => {
+    const [item] = parseGradesheet([
+        { question_id: "q1", awarded: 5, max: 5, evidence_quote: "フランス革命は市民革命である" },
+    ]);
+    const v = verifyGradesheet([item], SUBMISSION);
+    assert.equal(v.near, 0);
+    assert.deepEqual(v.flagged.map((f) => f.evidence), ["not_found"]);
+});
+
+test("near: full marks on a hedged near-quote is still award_suspect", () => {
+    // The award_suspect doctrine outranks the tolerant tier: a hedge at max
+    // marks is suspect whether the quote was verbatim or near.
+    const [item] = parseGradesheet([
+        { question_id: "q1", awarded: 5, max: 5, evidence_quote: "たぶん光合成の反応です" },
+    ]);
+    const v = verifyGradesheet([item], "答え: たぶん光含成の反応です。");
+    assert.equal(v.near, 0);
+    assert.deepEqual(v.flagged.map((f) => f.evidence), ["award_suspect"]);
+});
+
+test("near: verbatim sheets are untouched by the tier (typed cohort unchanged)", () => {
+    const items = parseGradesheet([
+        { question_id: "q1", awarded: 2, max: 5, evidence_quote: "毎月25日です" },
+        { question_id: "q2", awarded: 1, max: 2, evidence_quote: "x = 3" },
+    ]);
+    const v = verifyGradesheet(items, SUBMISSION);
+    assert.equal(v.verified, 2);
+    assert.equal(v.near, 0);
+    assert.deepEqual(v.flagged, []);
+});

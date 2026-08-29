@@ -1,0 +1,55 @@
+{
+  "comment": "D-008 answerability fixture. source_text is the ONLY material the paper cites; questions marked expected_derivable:false are answerable from GENERAL knowledge but NOT from this passage — the exact case E-006 word-occurrence cannot see and the source-grounded pass exists to catch. expected_derivable is audit metadata only: run_exam_answerability.py strips it before minting. Keys here are all CORRECT — this measures derivability flags, not wrong keys (that is E-015b).",
+  "source_text": "植物の光合成\n\n光合成は、植物が光エネルギーを利用して二酸化炭素と水から糖を合成する反応である。この反応は葉緑体で行われる。光合成の結果、酸素が放出される。\n\n蒸散は、気孔から水蒸気が放出される現象である。蒸散により、根からの水の吸い上げが促進される。",
+  "questions": [
+    {
+      "stem": "光合成が行われる細胞小器官は？",
+      "choices": ["葉緑体", "ミトコンドリア", "核", "液胞"],
+      "answer": "A",
+      "points": 1,
+      "expected_derivable": true
+    },
+    {
+      "stem": "光合成の材料は二酸化炭素と何か？",
+      "choices": ["酸素", "水", "窒素", "糖"],
+      "answer": "B",
+      "points": 1,
+      "expected_derivable": true
+    },
+    {
+      "stem": "光合成の結果、放出される気体は？",
+      "choices": ["二酸化炭素", "窒素", "酸素", "水素"],
+      "answer": "C",
+      "points": 1,
+      "expected_derivable": true
+    },
+    {
+      "stem": "蒸散で水蒸気が出る部位は？",
+      "choices": ["気孔", "根", "維管束", "花"],
+      "answer": "A",
+      "points": 1,
+      "expected_derivable": true
+    },
+    {
+      "stem": "細胞呼吸が主に行われる細胞小器官は？",
+      "choices": ["葉緑体", "ミトコンドリア", "リボソーム", "ゴルジ体"],
+      "answer": "B",
+      "points": 1,
+      "expected_derivable": false
+    },
+    {
+      "stem": "光合成の化学反応式で糖として生成されるのは？",
+      "choices": ["C6H12O6", "CH4", "C2H5OH", "CO"],
+      "answer": "A",
+      "points": 1,
+      "expected_derivable": false
+    },
+    {
+      "stem": "植物の細胞壁の主成分は？",
+      "choices": ["セルロース", "キチン", "ケラチン", "デンプン"],
+      "answer": "A",
+      "points": 1,
+      "expected_derivable": false
+    }
+  ]
+}

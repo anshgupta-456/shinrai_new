@@ -8,6 +8,19 @@
 # Idempotent: safe to re-run after code updates.
 set -euo pipefail
 
+# ── AUTH BOUNDARY: scrub ambient secrets BEFORE the first subprocess ─────────
+# Added by b6db35cd "fix(auth): close second review boundaries" (2026-07-14) and
+# mechanically LOST from all seven launchers by 25779662 "Restore missing files
+# from feat/preset-ui-port" (2026-07-22) — the same restore K-029 records as
+# having dropped the /factory rewrite. core-auth-boundary has been correctly RED
+# ever since. Restored 2026-08-29 verbatim from 25779662^; do not inline-edit.
+SCRIPT_DIR="${BASH_SOURCE[0]%/*}"
+[[ "$SCRIPT_DIR" != "${BASH_SOURCE[0]}" ]] || SCRIPT_DIR=.
+# shellcheck source=ops/lib/ws-product-env.sh
+source "$SCRIPT_DIR/lib/ws-product-env.sh"
+shinrai_reexec_clean_launcher "${BASH_SOURCE[0]}" "$@"
+SCRIPT_DIR="$(cd -P -- "$SCRIPT_DIR" && pwd -P)"
+
 # CANONICAL checkout = /home/dev/projects/shinrai-ws (ext4). The old /mnt/d
 # default silently deployed a STALE checkout on 2026-06-12 (old images, old
 # runtime homes, runtimes without the clarify endpoint) — never default there.
@@ -58,8 +71,13 @@ if [[ ! -f "$ENV_FILE" ]]; then
   cp "$REPO/deploy/product/.env.example" "$ENV_FILE"
   chmod 600 "$ENV_FILE" 2>/dev/null || true
 fi
-# shellcheck disable=SC1090
-source "$ENV_FILE"
+# Auto-export mode plus a plain source exported EVERY value in product.env into
+# therefore into every child process it spawns. Load it as DATA instead:
+# assignments are literal, the export bit is cleared, and the file's custody
+# (0600, regular file, non-symlink, trusted parents), the operator contract,
+# and all four runtime ports are validated before anything else runs.
+# Restored from 25779662^ (auth boundary).
+shinrai_load_core_compose_contract "$ENV_FILE" || die "unsafe Core env/bootstrap contract rejected"
 # Compose interpolates this host path before container startup. Older WS env
 # files predate the variable, but the credential file already lives here.
 export CLOUDFLARED_CREDENTIALS_FILE="${CLOUDFLARED_CREDENTIALS_FILE:-/home/dev/.shinrai/cloudflared-credentials.json}"
@@ -69,12 +87,12 @@ gen_hex() { openssl rand -hex 32; }
 
 if [[ "${SUPABASE_JWT_SECRET:-}" == change-me-jwt-secret-min-32-chars ]] || [[ -z "${SUPABASE_JWT_SECRET:-}" ]]; then
   SUPABASE_JWT_SECRET="$(gen_hex)"
-  sed -i "s|^SUPABASE_JWT_SECRET=.*|SUPABASE_JWT_SECRET=${SUPABASE_JWT_SECRET}|" "$ENV_FILE"
+  shinrai_upsert_env_value "$ENV_FILE" SUPABASE_JWT_SECRET "$SUPABASE_JWT_SECRET" \n    || die "failed to persist SUPABASE_JWT_SECRET"
   log "generated SUPABASE_JWT_SECRET"
 fi
 if [[ "${SHINRAI_MOAT_SECRET:-}" == change-me-moat-secret-32bytes-minimum!! ]] || [[ -z "${SHINRAI_MOAT_SECRET:-}" ]]; then
   SHINRAI_MOAT_SECRET="$(gen_hex)"
-  sed -i "s|^SHINRAI_MOAT_SECRET=.*|SHINRAI_MOAT_SECRET=${SHINRAI_MOAT_SECRET}|" "$ENV_FILE"
+  shinrai_upsert_env_value "$ENV_FILE" SHINRAI_MOAT_SECRET "$SHINRAI_MOAT_SECRET" \n    || die "failed to persist SHINRAI_MOAT_SECRET"
   log "generated SHINRAI_MOAT_SECRET"
 fi
 # ── operator bootstrap: the ONLY principal that may hold a password session ──
@@ -128,7 +146,7 @@ log "operator bootstrap: ${SHINRAI_OPERATOR_BOOTSTRAP_EMAIL} (secret file $OPERA
 if [[ -z "${SHINRAI_RUNTIME_SERVICE_KEY:-}" ]] || [[ "${SHINRAI_RUNTIME_SERVICE_KEY:-}" == change-me-* ]]; then
   SHINRAI_RUNTIME_SERVICE_KEY="$(gen_hex)"
   if grep -q '^SHINRAI_RUNTIME_SERVICE_KEY=' "$ENV_FILE"; then
-    sed -i "s|^SHINRAI_RUNTIME_SERVICE_KEY=.*|SHINRAI_RUNTIME_SERVICE_KEY=${SHINRAI_RUNTIME_SERVICE_KEY}|" "$ENV_FILE"
+    shinrai_upsert_env_value "$ENV_FILE" SHINRAI_RUNTIME_SERVICE_KEY "$SHINRAI_RUNTIME_SERVICE_KEY" \n    || die "failed to persist SHINRAI_RUNTIME_SERVICE_KEY"
   else
     echo "SHINRAI_RUNTIME_SERVICE_KEY=${SHINRAI_RUNTIME_SERVICE_KEY}" >> "$ENV_FILE"
   fi
@@ -232,6 +250,14 @@ fi
 
 # research toolset backend (loopback searxng; deploy/searxng compose)
 export SEARXNG_URL="${SHINRAI_SEARXNG_URL:-http://127.0.0.1:8230}"
+
+# Behavioural allowlist for the hermes child (restored with the FD handoff
+# above). Only non-secret topology crosses into the runtime, even when product
+# credentials are exported in this shell.
+SHINRAI_FASTLANE_URL="${SHINRAI_FASTLANE_URL:-http://127.0.0.1:8004/v1}"
+SHINRAI_GENIUS_MODEL="${SHINRAI_GENIUS_MODEL:-shinrai-genius}"
+SHINRAI_FASTLANE_MODEL="${SHINRAI_FASTLANE_MODEL:-shinrai-fast}"
+shinrai_build_runtime_child_env
 # fast-lane synthesis endpoint (the Gemma E4B doc/vision llama-server on :8004;
 # web_research synthesizes cited answers here). Unset → web_research falls back
 # to returning sources for the agent to synthesize itself.
@@ -273,15 +299,15 @@ start_runtime() {
   mkdir -p "$home"
 
   if [[ -z "$key" ]]; then
-    key="$(bash "$MK_HOME" "$home" "$product" "$model_url" "$port" "" "$SHINRAI_MOAT_SECRET" "$SHINRAI_RUNTIME_SERVICE_KEY" "$model_name")"
-    if grep -q "^${key_var}=" "$ENV_FILE"; then
-      sed -i "s|^${key_var}=.*|${key_var}=${key}|" "$ENV_FILE"
-    else
-      echo "${key_var}=${key}" >> "$ENV_FILE"
-    fi
+    # mk-home has required EXACTLY 5 non-secret args + secrets on FDs 3/4/5
+    # since d5734852. 25779662 reverted this caller to the old 8-arg form, so
+    # every mint here has died on `expected 5 nonsecret arguments` since
+    # 2026-07-22. Restored from 25779662^: secrets on FDs, never in argv.
+    key="$(env -i "${SHINRAI_RUNTIME_CHILD_ENV[@]}"       "SHINRAI_RUNTIME_BIND_HOST=${SHINRAI_RUNTIME_BIND_HOST:-0.0.0.0}"       "SHINRAI_CORE_INTERNAL_URL=${SHINRAI_CORE_INTERNAL_URL:-http://127.0.0.1:3001/internal/read}"       bash "$MK_HOME" "$home" "$product" "$model_url" "$port" "$model_name"       3<<<"" 4<<<"${SHINRAI_MOAT_SECRET:-}" 5<<<"${SHINRAI_RUNTIME_SERVICE_KEY:-}")"
+    shinrai_upsert_env_value "$ENV_FILE" "$key_var" "$key"       || die "failed to persist $key_var"
     log "minted runtime key for $label → $key_var"
   else
-    bash "$MK_HOME" "$home" "$product" "$model_url" "$port" "$key" "$SHINRAI_MOAT_SECRET" "$SHINRAI_RUNTIME_SERVICE_KEY" "$model_name" >/dev/null
+    env -i "${SHINRAI_RUNTIME_CHILD_ENV[@]}"       "SHINRAI_RUNTIME_BIND_HOST=${SHINRAI_RUNTIME_BIND_HOST:-0.0.0.0}"       "SHINRAI_CORE_INTERNAL_URL=${SHINRAI_CORE_INTERNAL_URL:-http://127.0.0.1:3001/internal/read}"       bash "$MK_HOME" "$home" "$product" "$model_url" "$port" "$model_name"       3<<<"$key" 4<<<"${SHINRAI_MOAT_SECRET:-}" 5<<<"${SHINRAI_RUNTIME_SERVICE_KEY:-}" >/dev/null
   fi
 
   if curl -fsS "http://127.0.0.1:${port}/health" >/dev/null 2>&1; then
@@ -298,7 +324,13 @@ start_runtime() {
   rm -f "$home/gateway.pid" "$home/gateway.lock"
 
   log "starting hermes api_server ($label) on :$port (model=$model_name @ $model_url)…"
-  nohup env SHINRAI_HERMES_VENV="$HERMES_VENV" bash "$RUN_API" "$home" >>"$LOG_DIR/${label}.log" 2>&1 &
+  # The gateway inherits the SAME behavioural allowlist as every other hermes
+  # child: only non-secret topology crosses. The ad-hoc per-variable env form
+  # passed this shell's whole environment through (product credentials
+  # included) and set one variable on top. SHINRAI_HERMES_VENV is already IN
+  # the allowlist, so nothing is lost. Restored from 25779662^.
+  nohup env -i "${SHINRAI_RUNTIME_CHILD_ENV[@]}" \
+    bash "$RUN_API" "$home" >>"$LOG_DIR/${label}.log" 2>&1 &
   echo $! > "$RUNTIME_ROOT/${label}.pid"
   for _ in $(seq 1 60); do
     if curl -fsS "http://127.0.0.1:${port}/health" >/dev/null 2>&1; then
@@ -315,7 +347,8 @@ start_runtime() {
 # The gateways inherit the deploy shell's env, so SEARXNG_URL / SHINRAI_FASTLANE_URL
 # / SHINRAI_GENIUS_URL (the web_research lane) reach the runtime — matching the
 # manual restart path in ops/ws-runtime-restart.sh.
-set -a; source "$ENV_FILE"; set +a
+# Re-read after minting; loaded as data, validated, never exported.
+shinrai_load_core_compose_contract "$ENV_FILE" || die "unsafe Core env/bootstrap contract rejected"
 
 # ROOT-CAUSED 2026-06-15: start_runtime() has an "already healthy → return"
 # shortcut. On a code-only redeploy that left a STALE gateway alive running
@@ -385,15 +418,17 @@ fi
 
 # ── docker product stack ────────────────────────────────────────────────────
 log "building + starting product compose (gbrain, core-be, core-fe)…"
-docker compose --env-file "$ENV_FILE" -f "$REPO/deploy/product/docker-compose.yml" build
+# Through the canonical helper: it re-validates env/bootstrap custody right
+# before exec and starts Compose from an empty environment (auth boundary).
+shinrai_core_compose "$ENV_FILE" "$REPO/deploy/product/docker-compose.yml" build
 # ROOT-CAUSED 2026-06-12: the "stale image" incidents were the /mnt/d REPO
 # default above, not layer cache. FE keeps --no-cache per the standing Next
 # stale-bundle gotcha; BE builds normally.
-docker compose --env-file "$ENV_FILE" -f "$REPO/deploy/product/docker-compose.yml" build --no-cache core-fe
-docker compose --env-file "$ENV_FILE" -f "$REPO/deploy/product/docker-compose.yml" up -d
+shinrai_core_compose "$ENV_FILE" "$REPO/deploy/product/docker-compose.yml" build --no-cache core-fe
+shinrai_core_compose "$ENV_FILE" "$REPO/deploy/product/docker-compose.yml" up -d
 # Force-recreate core-be so GOOGLE_OAUTH_* / RUNTIME_KEY_* edits in product.env
 # reach the container (plain `up -d` can leave a stale env from an earlier boot).
-docker compose --env-file "$ENV_FILE" -f "$REPO/deploy/product/docker-compose.yml" up -d --force-recreate --no-deps core-be
+shinrai_core_compose "$ENV_FILE" "$REPO/deploy/product/docker-compose.yml" up -d --force-recreate --no-deps core-be
 
 # ── ingest sidecar (refresh if compose present) ─────────────────────────────
 if [[ -f "$REPO/projects/shinrai/ingest/docker-compose.yml" ]]; then

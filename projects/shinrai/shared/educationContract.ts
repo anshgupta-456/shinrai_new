@@ -139,6 +139,40 @@ export interface ExamQuestion {
     answer?: string;
     correct?: string;
     points?: number | string;
+    /** §5.2 author-declared difficulty target (easy|standard|hard, EN or JA).
+     *  Carried, never inferred — `difficultyOf` only normalizes spelling. */
+    difficulty?: string;
+}
+
+export type ExamDifficulty = "easy" | "standard" | "hard";
+
+const DIFFICULTY_ALIASES: Record<string, ExamDifficulty> = {
+    easy: "easy",
+    basic: "easy",
+    "基礎": "easy",
+    "易": "easy",
+    standard: "standard",
+    medium: "standard",
+    normal: "standard",
+    "標準": "standard",
+    "中": "standard",
+    hard: "hard",
+    difficult: "hard",
+    advanced: "hard",
+    "応用": "hard",
+    "発展": "hard",
+    "難": "hard",
+};
+
+/**
+ * Normalized author-declared difficulty, or null when absent/unrecognized.
+ * ONE rule for both sides (the E-024 lesson): the seal card and the server
+ * proxy check must read the same target from the same field.
+ */
+export function difficultyOf(q: ExamQuestion): ExamDifficulty | null {
+    const raw = str(q.difficulty)?.trim().toLowerCase();
+    if (!raw) return null;
+    return DIFFICULTY_ALIASES[raw] ?? DIFFICULTY_ALIASES[raw.normalize("NFKC")] ?? null;
 }
 
 export function isExamQuestionType(v: unknown): v is ExamQuestionType {

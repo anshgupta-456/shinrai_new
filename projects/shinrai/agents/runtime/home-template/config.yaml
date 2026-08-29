@@ -75,7 +75,11 @@ auxiliary:
 delegation:
   max_iterations: 20
   max_turns: 90
-  max_concurrent_children: 8
+  # Stamped by mk-home from SHINRAI_AGENT_PARALLEL (same default 8, same clamp
+  # [1,32] as Core's agentParallelism.ts) so the hermes refusal cap and the
+  # Core-side batch width cannot drift apart — they did once (4 → 8 by hand;
+  # education-improvement-plan §4.3). SHINRAI_DELEGATION_MAX_CHILDREN overrides.
+  max_concurrent_children: __DELEGATION_MAX_CHILDREN__
 
 # The api_server platform is the ONLY gateway platform in this build (loopback,
 # key-required). Read-only base set + the PRODUCT's mint-only write toolsets

@@ -626,6 +626,63 @@ export async function documentText(
     }
 }
 
+export interface DocumentSection {
+    section_id: string;
+    section_path: string;
+    heading: string;
+    level: number;
+    text: string;
+}
+
+/**
+ * documentSections — the deterministic section tree of one indexed document,
+ * with per-section text (§5.2 exam coverage). Fail-soft to `[]` on every
+ * failure path — an empty list means "no section data", which the caller must
+ * report as unchecked, never as full coverage. Local-first returns `[]`: the
+ * desktop plane has no GBrain section rows.
+ */
+export async function documentSections(
+    tenant: string,
+    product: Product,
+    documentId: string,
+): Promise<DocumentSection[]> {
+    if (isLocalFirst()) return [];
+    const base = brainBaseUrl(product);
+    if (base === null) return [];
+    try {
+        const res = await fetch(`${base}/document/sections`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            signal: AbortSignal.timeout(DOCUMENT_TEXT_TIMEOUT_MS),
+            body: JSON.stringify({ tenant_id: tenant, product, document_id: documentId }),
+        });
+        if (!res.ok) {
+            // eslint-disable-next-line no-console
+            console.warn(`[files] brain /document/sections HTTP ${res.status} — returning []`);
+            return [];
+        }
+        const body = (await res.json()) as { sections?: unknown };
+        if (!Array.isArray(body.sections)) return [];
+        const out: DocumentSection[] = [];
+        for (const raw of body.sections) {
+            const o = (raw ?? {}) as Record<string, unknown>;
+            if (typeof o.section_id !== "string" || typeof o.section_path !== "string") continue;
+            out.push({
+                section_id: o.section_id,
+                section_path: o.section_path,
+                heading: typeof o.heading === "string" ? o.heading : "",
+                level: typeof o.level === "number" ? o.level : 1,
+                text: typeof o.text === "string" ? o.text : "",
+            });
+        }
+        return out;
+    } catch (err) {
+        // eslint-disable-next-line no-console
+        console.warn("[files] brain /document/sections failed (returning []):", err);
+        return [];
+    }
+}
+
 /**
  * deleteDocument — un-index a deleted file from GBrain. FIRE-AND-FORGET and
  * NON-BLOCKING: returns void immediately, never awaited by the caller. A failure

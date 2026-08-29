@@ -48,6 +48,48 @@ test("a quote that occurs in sidecar OCR verifies as ok", () => {
     assert.equal(meta.items, 1);
 });
 
+test("§3.1: all flags near → ok_near, with the span for the teacher", () => {
+    // The vision quote and the Paddle OCR disagree on ONE glyph (ー vs 一).
+    const body = {
+        submission_id: "file_scan",
+        score: "3",
+        per_question_json: JSON.stringify([
+            {
+                question_id: "q1",
+                awarded: 3,
+                max: 5,
+                evidence_quote: "植物が光エネルギーを使って二酸化炭素と水から糖を作る反応です",
+            },
+        ]),
+    };
+    const ocr = "答え: 植物が光エネルギ一を使って二酸化炭素と水から糖を作る反応です。";
+    const meta = evidenceMetaFromText("file_scan", ocr, body);
+    assert.equal(meta.state, "ok_near");
+    assert.equal(meta.near, 1);
+    assert.equal(meta.flagged?.[0]?.evidence, "near");
+    assert.ok(meta.flagged?.[0]?.near_span?.includes("エネルギ一"));
+});
+
+test("§3.1: near mixed with a genuine not_found stays review", () => {
+    const body = {
+        submission_id: "file_scan",
+        score: "5",
+        per_question_json: JSON.stringify([
+            {
+                question_id: "q1",
+                awarded: 3,
+                max: 5,
+                evidence_quote: "植物が光エネルギーを使って二酸化炭素と水から糖を作る反応です",
+            },
+            { question_id: "q2", awarded: 2, max: 2, evidence_quote: "フランス革命は市民革命である" },
+        ]),
+    };
+    const ocr = "答え: 植物が光エネルギ一を使って二酸化炭素と水から糖を作る反応です。";
+    const meta = evidenceMetaFromText("file_scan", ocr, body);
+    assert.equal(meta.state, "review");
+    assert.equal(meta.near, 1);
+});
+
 test("a fabricated quote against recovered OCR is review, not unreadable", () => {
     const meta = evidenceMetaFromText("file_scan", "the student wrote nothing about gadgets", BODY);
     assert.equal(meta.state, "review");

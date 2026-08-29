@@ -78,6 +78,7 @@ export function ensureCatalogSchema(db: Database.Database): void {
       summary TEXT NOT NULL DEFAULT '',
       expires_at TEXT NOT NULL,
       created_at TEXT NOT NULL,
+      resolved_at TEXT NOT NULL DEFAULT '',
       meta TEXT NOT NULL DEFAULT ''
     );
     CREATE INDEX IF NOT EXISTS idx_approvals_status
@@ -224,6 +225,18 @@ export function ensureCatalogSchema(db: Database.Database): void {
     if (!turnCols.includes("persona")) {
         try {
             db.exec(`ALTER TABLE turns ADD COLUMN persona TEXT NOT NULL DEFAULT ''`);
+        } catch {
+            /* column exists */
+        }
+    }
+    // §5.3 HITL benchmark: the seal timestamp on local-first approvals. Its own
+    // guard — a catalog that already had `persona` must still gain this column.
+    const approvalCols = (
+        db.prepare(`PRAGMA table_info(approvals)`).all() as { name: string }[]
+    ).map((c) => c.name);
+    if (!approvalCols.includes("resolved_at")) {
+        try {
+            db.exec(`ALTER TABLE approvals ADD COLUMN resolved_at TEXT NOT NULL DEFAULT ''`);
         } catch {
             /* present */
         }

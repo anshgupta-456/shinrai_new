@@ -780,7 +780,7 @@ Same code paths for corp/edu; Factory is a **forked data plane** (see §18).
 |---------|------|------|
 | `llm-genius` | 8003 | Gemma 4 26B + mmproj (answers) |
 | `llm-qwopus` | 8004 | Conductor / fast lane |
-| Qwen9B vision | 8009 | PixelRAG / Factory worker |
+| Qwen9B vision | 8009 | PixelRAG + the DOC lanes (`SHINRAI_QWEN9B_DOC_URL`, `FACTORY_QWEN9B_DOC_URL`). **Not** the sketch VL lane — that is `FACTORY_QWEN9B_VL_URL` on the Spark plane :8083 below |
 | embed | 8220 | bge-m3 |
 | rerank | 8221 | bge-reranker-v2-m3 |
 | ingest | 8209 | Parse spine |

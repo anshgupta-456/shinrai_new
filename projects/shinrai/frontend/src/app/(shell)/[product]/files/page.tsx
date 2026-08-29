@@ -180,6 +180,14 @@ function FilesPageInner() {
                 </div>
                 <AssistantDock
                     page="files"
+                    /* §5.4 doc-scoped grounding: the viewer IS one document, so the
+                       turn retrieves from it instead of the whole namespace — the
+                       same E0.4 pin Grading/Exams already pass. BE ns-validates and
+                       drops an unowned id (never widens). Corporate's KB dock stays
+                       unpinned: its selection lives inside CorporateFilesKB, and a
+                       stale deep-link pin would silently NARROW retrieval — a wrong
+                       pin is worse than none. */
+                    documentId={selected.file_id}
                     context={`Selected file: ${selected.name} (kind: ${selected.kind}, ${selected.size_bytes} bytes, uploaded ${selected.created_at})`}
                     suggestions={[
                         education

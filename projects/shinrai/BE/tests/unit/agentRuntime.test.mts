@@ -325,6 +325,50 @@ test("runtimeFor is product-keyed — corp and edu resolve to DIFFERENT runtimes
     assert.notEqual(runtimeFor("corporate").key, runtimeFor("education").key);
 });
 
+// §5.1 / P9·6.4 — per-tenant runtime homes -----------------------------------
+
+test("runtimeFor: a configured tenant home WINS for that tenant, others untouched", () => {
+    process.env.SHINRAI_AGENT_RUNTIME_URL_EDUCATION__T_SCHOOL_A = "http://edu-school-a:9101/";
+    process.env.SHINRAI_AGENT_RUNTIME_KEY_EDUCATION__T_SCHOOL_A = "school-a-key";
+    try {
+        // Tenant slug covers case + punctuation: "school-a" → SCHOOL_A.
+        const a = runtimeFor("education", { tenant: "school-a" });
+        assert.equal(a.baseUrl, "http://edu-school-a:9101");
+        assert.equal(a.key, "school-a-key");
+        // An UNCONFIGURED tenant falls through to the product home — additive,
+        // byte-identical to single-tenant behaviour.
+        const b = runtimeFor("education", { tenant: "school-b" });
+        assert.equal(b.baseUrl, "http://edu-runtime:9000");
+        assert.equal(b.key, "edu-secret-key");
+        // No tenant at all → product home (existing callers unchanged).
+        assert.equal(runtimeFor("education").baseUrl, "http://edu-runtime:9000");
+    } finally {
+        delete process.env.SHINRAI_AGENT_RUNTIME_URL_EDUCATION__T_SCHOOL_A;
+        delete process.env.SHINRAI_AGENT_RUNTIME_KEY_EDUCATION__T_SCHOOL_A;
+    }
+});
+
+test("runtimeFor: memory isolation OUTRANKS the fast lane for tenant-homed traffic", () => {
+    process.env.SHINRAI_AGENT_RUNTIME_URL_EDUCATION__T_SCHOOL_A = "http://edu-school-a:9101";
+    process.env.SHINRAI_AGENT_RUNTIME_KEY_EDUCATION__T_SCHOOL_A = "school-a-key";
+    process.env.SHINRAI_AGENT_RUNTIME_URL_EDUCATION_FAST = "http://edu-fast:9200";
+    process.env.SHINRAI_AGENT_RUNTIME_KEY_EDUCATION_FAST = "fast-key";
+    try {
+        // A tenant-homed web turn must NOT ride the shared fast home — that
+        // would leak session memory across the tenant wall.
+        const t = runtimeFor("education", { tenant: "school-a", fast: true });
+        assert.equal(t.baseUrl, "http://edu-school-a:9101");
+        // A non-tenant-homed web turn still gets the fast lane.
+        const f = runtimeFor("education", { tenant: "school-b", fast: true });
+        assert.equal(f.baseUrl, "http://edu-fast:9200");
+    } finally {
+        delete process.env.SHINRAI_AGENT_RUNTIME_URL_EDUCATION__T_SCHOOL_A;
+        delete process.env.SHINRAI_AGENT_RUNTIME_KEY_EDUCATION__T_SCHOOL_A;
+        delete process.env.SHINRAI_AGENT_RUNTIME_URL_EDUCATION_FAST;
+        delete process.env.SHINRAI_AGENT_RUNTIME_KEY_EDUCATION_FAST;
+    }
+});
+
 test("runtimeFor THROWS AgentRuntimeUnavailable when URL is unset (fail-closed, no shared default)", () => {
     const savedUrl = process.env.SHINRAI_AGENT_RUNTIME_URL_CORPORATE;
     delete process.env.SHINRAI_AGENT_RUNTIME_URL_CORPORATE;

@@ -15,7 +15,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { buildGradebook, gradebookCsv, type GradeRecordRow } from "../../src/lib/gradebook.ts";
+import {
+    buildGradebook,
+    gradebookCsv,
+    gradebookRecordSource,
+    type GradeRecordRow,
+} from "../../src/lib/gradebook.ts";
 
 function rec(
     file_id: string,
@@ -148,4 +153,27 @@ test("an empty gradebook is empty, not a crash or a zero class", () => {
     assert.deepEqual(gb.questions, []);
     assert.equal(gb.class_mean, null, "no students means no mean — not 0");
     assert.ok(gradebookCsv(gb).includes("submission_id"));
+});
+
+// ── D-001: which lane served the class view ──────────────────────────────────
+// The gradebook prefers edu_grades and falls back to file rows, producing
+// IDENTICAL JSON either way — which is why "dual-write is proven live" had
+// nothing to read for a whole release. These pin the reporting rule.
+
+test("record source: any domain row means the domain table served the view", () => {
+    assert.equal(gradebookRecordSource(1, 1), "edu_grades");
+    assert.equal(gradebookRecordSource(5, 5), "edu_grades");
+    // Domain rows win even if the fallback would also have had rows.
+    assert.equal(gradebookRecordSource(1, 9), "edu_grades");
+});
+
+test("record source: grades served with no domain row are the fallback", () => {
+    assert.equal(gradebookRecordSource(0, 3), "file_rows");
+});
+
+test("record source: an EMPTY class is 'empty', never 'file_rows'", () => {
+    // The trap: a new namespace has no grades at all. Reporting "file_rows"
+    // there would read as evidence that edu_grades is not the read path, and
+    // would block D-001 on a namespace that has simply never been used.
+    assert.equal(gradebookRecordSource(0, 0), "empty");
 });

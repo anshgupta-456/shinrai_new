@@ -118,5 +118,27 @@ export function ensureEducationSchema(db: Database.Database): void {
             claimed_at   TEXT NOT NULL,
             PRIMARY KEY (tenant_id, product, route_id, delivery_id)
         );
+
+        -- §5.1 rubric learning: each teacher correction at the seal becomes a
+        -- durable adjustment record. Stored HERE — ns-gated, (tenant, product)
+        -- in the PK — precisely so the learned guidance can NEVER cross a
+        -- tenant wall the way process-global hermes memory would (P9-6.4).
+        CREATE TABLE IF NOT EXISTS edu_rubric_adjustments (
+            adjustment_id    TEXT NOT NULL,
+            tenant_id        TEXT NOT NULL,
+            product          TEXT NOT NULL,
+            submission_id    TEXT NOT NULL DEFAULT '',
+            question_id      TEXT NOT NULL DEFAULT '',
+            rubric_criterion TEXT NOT NULL DEFAULT '',
+            prompt           TEXT NOT NULL DEFAULT '',
+            before_awarded   TEXT NOT NULL DEFAULT '',
+            after_awarded    TEXT NOT NULL DEFAULT '',
+            max              TEXT NOT NULL DEFAULT '',
+            note             TEXT NOT NULL DEFAULT '',
+            created_at       TEXT NOT NULL,
+            PRIMARY KEY (tenant_id, product, adjustment_id)
+        );
+        CREATE INDEX IF NOT EXISTS edu_rubric_adjustments_recent
+            ON edu_rubric_adjustments (tenant_id, product, created_at DESC);
     `);
 }

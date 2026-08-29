@@ -67,6 +67,29 @@ export interface Gradebook {
     needs_attention: string[];
 }
 
+/**
+ * Which lane served the class view (D-001).
+ *
+ * `GET /agent/gradebook` prefers `edu_grades` and falls back to file rows, and
+ * the two produce identical JSON — so "dual-write works" was unobservable from
+ * outside, which is part of why the D-001 live proof never ran. This is the
+ * rule that makes it observable, kept here (not inline in the route) so it can
+ * be pinned by a test.
+ *
+ * Note `file_rows` vs `empty`: a namespace with no grades at all must NOT read
+ * as "serving from the fallback" — that would make an empty class look like
+ * evidence that the domain table is not being read.
+ */
+export type GradebookRecordSource = "edu_grades" | "file_rows" | "empty";
+
+export function gradebookRecordSource(
+    domainRowCount: number,
+    servedRowCount: number,
+): GradebookRecordSource {
+    if (domainRowCount > 0) return "edu_grades";
+    return servedRowCount > 0 ? "file_rows" : "empty";
+}
+
 function parseMeta(meta: string): Record<string, unknown> {
     try {
         const p = JSON.parse(meta || "{}") as unknown;

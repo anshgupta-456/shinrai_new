@@ -944,6 +944,53 @@ def build_app(
 
         return await run_in_threadpool(work)
 
+    @app.post("/document/sections")
+    async def document_sections(request: Request):
+        """The deterministic section tree of one document, with per-section text.
+
+        §5.2 exam coverage: Core attributes exam questions to source sections
+        ("3 of 7 sections untested") from the SAME section rows Stage 5/6
+        retrieval uses — no model, no new source of truth. Per-section text is
+        the chunks inside the section's NESTED char span (`chunks_in_range`),
+        capped per section. Empty for pre-migration / unstructured documents —
+        the caller must report that as "no sections", never as full coverage.
+        ns-gated EXACTLY like /document/text (defense-in-depth, fail-closed)."""
+        body = await _json_body(request)
+        tenant_id, product = require_ns(body.get("tenant_id"), body.get("product"))
+        document_id = require_doc_id(body.get("document_id"))
+
+        per_section_cap = 20_000
+
+        def work() -> dict:
+            store = NsStore(tenant_id, product, base_dir=data_dir)
+            try:
+                sections = store.sections_for_document(document_id)
+                out = []
+                for s in sections:
+                    contents = store.chunks_in_range(document_id, s.char_start, s.char_end)
+                    text = _clean_extracted_text("\n\n".join(contents)) if contents else ""
+                    truncated = len(text) > per_section_cap
+                    if truncated:
+                        text = text[:per_section_cap]
+                    out.append(
+                        {
+                            "section_id": s.section_id,
+                            "parent_id": s.parent_id,
+                            "level": s.level,
+                            "heading": s.heading,
+                            "section_path": s.section_path,
+                            "char_start": s.char_start,
+                            "char_end": s.char_end,
+                            "text": text,
+                            "truncated": truncated,
+                        }
+                    )
+            finally:
+                store.close()
+            return {"ok": True, "document_id": document_id, "sections": out}
+
+        return await run_in_threadpool(work)
+
     @app.post("/search")
     async def search(request: Request):
         body = await _json_body(request)

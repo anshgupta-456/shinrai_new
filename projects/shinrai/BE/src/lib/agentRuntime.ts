@@ -49,7 +49,9 @@ import { checkGradingConsistency } from "./consistency.ts";
 import { checkGradeEvidence } from "./gradeEvidence.ts";
 import { mergeApprovalMeta } from "./approvalMeta.ts";
 import { parseExamPaper, verifyExamPaper } from "./examPaper.ts";
+import { checkExamAnswerability } from "./examAnswerability.ts";
 import { checkExamConsistency } from "./examConsistency.ts";
+import { checkExamCoverage } from "./examCoverage.ts";
 import { checkExamSource } from "./examSource.ts";
 import type { BrainGrounding } from "./brainClient.ts";
 import { GROUNDED_TASK_DIRECTIVE } from "./turnGates.ts";
@@ -179,8 +181,37 @@ interface RuntimeTarget {
  * latency, and the genius stays full-depth for grading/exams/legal-JA (non-web).
  * GRACEFUL: if the fast runtime isn't configured, fall back to the genius runtime
  * (web turns still work, just slower) — the fast lane is additive, never required. */
-export function runtimeFor(product: Product, opts?: { fast?: boolean }): RuntimeTarget {
+/** Env-suffix for a per-tenant runtime home: uppercase, non-alphanumerics → `_`.
+ *  Exported for the unit test — the slug IS the contract between deploy-side
+ *  home minting and this resolver, so it must be pinned. */
+export function tenantEnvSlug(tenant: string): string {
+    return tenant.toUpperCase().replace(/[^A-Z0-9]/g, "_").slice(0, 64);
+}
+
+export function runtimeFor(
+    product: Product,
+    opts?: { fast?: boolean; tenant?: string },
+): RuntimeTarget {
     const suffix = product.toUpperCase();
+    // §5.1 / P9·6.4 — PER-TENANT runtime homes. Hermes memory/skills/SessionDB
+    // are process-global per HERMES_HOME, so a multi-tenant deployment isolates
+    // tenants by binding one home (one port) per tenant×product:
+    //   SHINRAI_AGENT_RUNTIME_URL_EDUCATION__T_<SLUG> / …_KEY_…__T_<SLUG>
+    // (mk-home already mints an arbitrary home-dir + port; this resolver is the
+    // read side). When a tenant home is configured it wins for EVERY turn of
+    // that tenant — memory isolation outranks the fast-lane optimization, so
+    // the fast lane is NOT consulted for tenant-homed traffic (a web turn on a
+    // shared fast home would leak session memory across the tenant wall).
+    // Unconfigured tenants fall through to the per-product home: additive,
+    // byte-identical to the previous behaviour on single-tenant deployments.
+    if (opts?.tenant) {
+        const t = tenantEnvSlug(opts.tenant);
+        const tUrl = process.env[`SHINRAI_AGENT_RUNTIME_URL_${suffix}__T_${t}`];
+        const tKey = process.env[`SHINRAI_AGENT_RUNTIME_KEY_${suffix}__T_${t}`];
+        if (tUrl && tKey) {
+            return { baseUrl: tUrl.replace(/\/+$/, ""), key: tKey };
+        }
+    }
     if (opts?.fast) {
         const fastUrl = process.env[`SHINRAI_AGENT_RUNTIME_URL_${suffix}_FAST`];
         const fastKey = process.env[`SHINRAI_AGENT_RUNTIME_KEY_${suffix}_FAST`];
@@ -484,7 +515,8 @@ export function runChatTurn(opts: {
     // 2026-07-02 memory bug). Chat continuity + JA-deep quality both require a
     // single per-product runtime; the fast lane stays for BE utility calls
     // (triage/summaries) via llm.ts, never for the conversational agent.
-    const target = runtimeFor(product); // throws AgentRuntimeUnavailable pre-stream
+    // Tenant-homed when configured (P9·6.4) — else the per-product runtime.
+    const target = runtimeFor(product, { tenant }); // throws AgentRuntimeUnavailable pre-stream
     const persona = loadPersona(personaKey);
 
     const controller = new AbortController();
@@ -947,7 +979,29 @@ ${note}` : ""),
                                 // E-006: does each keyed answer occur in the
                                 // source material? Quote-occurrence only —
                                 // not a claim of inference-answerability.
+                                // (Also carries the §5.2 difficulty proxy —
+                                // same loaded source text, one meta merge.)
                                 checkExamSource({
+                                    tenant,
+                                    product,
+                                    draftId: draft.draft_id,
+                                    body: examBody,
+                                });
+                                // §5.2 coverage matrix: which source sections
+                                // does the paper touch vs ignore? Deterministic
+                                // (GBrain section tree + the D-008 token law);
+                                // "3 of 7 sections untested" on the seal card.
+                                checkExamCoverage({
+                                    tenant,
+                                    product,
+                                    draftId: draft.draft_id,
+                                    body: examBody,
+                                });
+                                // D-008 closed: a SOURCE-GROUNDED pass sits the
+                                // paper from the sources alone — not_inferable
+                                // where the material cannot derive the answer.
+                                // One genius call, bulk class, fire-and-forget.
+                                checkExamAnswerability({
                                     tenant,
                                     product,
                                     draftId: draft.draft_id,

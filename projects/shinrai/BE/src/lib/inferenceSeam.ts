@@ -56,6 +56,7 @@ export type InferenceSurface =
     | "meeting.minutes"
     | "meeting.notes"
     | "exam.consistency"
+    | "exam.answerability"
     | "grading.consistency";
 
 /** Spark WorkloadClass values the seam is allowed to send. */
@@ -114,6 +115,7 @@ const SURFACE_ENV: Record<InferenceSurface, string> = {
     "meeting.minutes": "SHINRAI_INFERENCE_SEAM_MEETINGS",
     "meeting.notes": "SHINRAI_INFERENCE_SEAM_MEETINGS",
     "exam.consistency": "SHINRAI_INFERENCE_SEAM_EDUCATION",
+    "exam.answerability": "SHINRAI_INFERENCE_SEAM_EDUCATION",
     "grading.consistency": "SHINRAI_INFERENCE_SEAM_EDUCATION",
 };
 
@@ -126,6 +128,7 @@ const SURFACE_ENV: Record<InferenceSurface, string> = {
 export function seamWorkloadClass(surface: InferenceSurface): SeamWorkloadClass {
     switch (surface) {
         case "exam.consistency":
+        case "exam.answerability":
         case "grading.consistency":
             return "bulk";
         case "email.triage":

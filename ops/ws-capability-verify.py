@@ -31,6 +31,8 @@ import urllib.error
 import uuid
 from pathlib import Path
 
+from lib.operator_auth import OperatorAuthError, load_operator_sessions
+
 REPO = Path(__file__).resolve().parent.parent
 RESULTS = []
 TURN_TIMEOUT = 420
@@ -62,12 +64,6 @@ def http(method, url, body=None, headers=None, timeout=30, raw=False):
     except Exception as e:  # noqa: BLE001
         return 0, {"error": str(e)}
 
-
-def login(fe, tenant, product):
-    st, body = http("POST", f"{fe}/api/dev-login", {"tenantId": tenant, "product": product})
-    if st != 200 or "token" not in body:
-        return None
-    return body["token"]
 
 
 def auth_headers(token, product):
@@ -132,17 +128,36 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--fe", default="https://shinrai.shristyverse.com")
     ap.add_argument("--be", default="https://shinrai-api.shristyverse.com")
+    ap.add_argument("--operator-email")
+    ap.add_argument("--operator-password-file")
+    ap.add_argument("--operator-token-file")
     ap.add_argument("--skip-vision", action="store_true")
     args = ap.parse_args()
     fe, be = args.fe.rstrip("/"), args.be.rstrip("/")
 
     # ── 0. logins ───────────────────────────────────────────────────────────
-    corp = login(fe, "tenant-corp-0001", "corporate")
-    edu = login(fe, "tenant-edu-0001", "education")
-    record("login corporate", "PASS" if corp else "FAIL")
-    record("login education", "PASS" if edu else "FAIL")
-    if not corp or not edu:
+    # Previously posted to a retired development login route with hardcoded
+    # tenant identifiers. That route's file is asserted absent by the auth
+    # boundary gate, so this probe could not authenticate at all.
+    # Restored to the operator path: password file or a 0600 token file, tenant
+    # binding returned by Core, never assumed. (25779662^)
+    try:
+        sessions = load_operator_sessions(
+            http,
+            be,
+            ("corporate", "education"),
+            email=args.operator_email,
+            password_file=args.operator_password_file,
+            token_file=args.operator_token_file,
+        )
+    except OperatorAuthError as exc:
+        record("operator authentication input", "FAIL", str(exc))
         return finish()
+    corp = sessions["corporate"].token
+    corp_tenant = sessions["corporate"].tenant_id
+    edu = sessions["education"].token
+    record("login corporate", "PASS", f"tenant={sessions['corporate'].tenant_id}")
+    record("login education", "PASS", f"tenant={sessions['education'].tenant_id}")
 
     CH = lambda t=corp, p="corporate": auth_headers(t, p)  # noqa: E731
 
@@ -211,7 +226,7 @@ def main():
                     f"name=\"{name}\"\r\n\r\n{value}\r\n").encode()
         part = (f"--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; "
                 f"filename=\"{pdf.name}\"\r\nContent-Type: application/pdf\r\n\r\n").encode()
-        body = (form_field("tenant_id", "tenant-corp-0001") + form_field("product", "corporate")
+        body = (form_field("tenant_id", corp_tenant) + form_field("product", "corporate")
                 + part + pdf.read_bytes() + f"\r\n--{boundary}--\r\n".encode())
         st, resp = http("POST", "http://127.0.0.1:8209/ingest", body=body, headers={
             "Content-Type": f"multipart/form-data; boundary={boundary}",
@@ -229,7 +244,7 @@ def main():
                            "page_start": c.get("page_start", 1), "page_end": c.get("page_end", 1)}
                           for i, c in enumerate(chunks[:40]) if (c.get("text") or c.get("content"))]
             st, resp = http("POST", "http://127.0.0.1:8210/index", {
-                "tenant_id": "tenant-corp-0001", "product": "corporate",
+                "tenant_id": corp_tenant, "product": "corporate",
                 "document_id": doc_id, "title": "MHLW 広告規制索引C",
                 "chunks": idx_chunks}, timeout=300)
             record("brain index (ingest→GBrain)",

@@ -270,6 +270,9 @@ export interface ApprovalDraftRow {
     /** ISO-8601; mirrors the token payload (display only — verify re-checks). */
     expires_at: string;
     created_at: string;
+    /** ISO-8601 seal/reject time; '' while pending. §5.3 HITL benchmark —
+     *  seconds-from-draft-to-seal is teacher review time. */
+    resolved_at: string;
     /** Advisory JSON (consistency verdicts etc., P9·3) — display only. */
     meta: string;
 }

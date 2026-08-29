@@ -80,6 +80,25 @@ Register: E-R17.
 
 Hermes default `delegation.max_concurrent_children` is 3 and **refuses** a longer `tasks[]` (no overflow queue). The H200 genius is `-np 4`, so a 4-sheet batch would 400 before any child ran. Cap is now 4 in the home template.
 
+> **Correction 2026-08-29 (twice — read the second half).** The paragraph above ("cap is now 4 in
+> the home template", "the H200 genius is `-np 4`") describes a topology that no longer exists, and
+> the first correction written this day repeated its premise. Both are superseded:
+>
+> 1. The cap moved 4 → 8 by hand, and the registers kept teaching 4 — one week of drift.
+> 2. **The cap was never really the engine's slot count.** `test_tool_search_diet.py` documents the
+>    current design: the genius runs `-np 1`, children overlap **tool I/O**, and GPU turns serialize
+>    through admission. What the cap must agree with is **Core's batch width**
+>    (`SHINRAI_AGENT_PARALLEL`, `agentParallelism.ts`, default 8, clamp [1,32]) — because hermes
+>    hard-**refuses** a longer `tasks[]` with no overflow queue, so a mismatch 400s a whole batch
+>    before any child runs.
+>
+> **Closed by §4.3** of `education-improvement-plan-2026-08-28.md`: the template line is now the
+> placeholder `__DELEGATION_MAX_CHILDREN__` and `mk-home.sh` stamps it from the same env var Core
+> reads (same default, same clamp), so the two constants cannot drift again. The diet suite pins the
+> placeholder and forbids a hardcoded number reappearing. Deriving the cap from the **gateway's**
+> slot count — the fix this note originally proposed — was deliberately NOT done: `/v1/status` does
+> not expose `max_concurrent_sequences`, and engine slots are the wrong authority anyway.
+
 Live `evaluation/scripts/run_batch_delegate.py` on four tiny text sheets + one rubric:
 
 | Check | Result |

@@ -109,6 +109,32 @@ const COPY = {
     examTitle: { en: "Title", ja: "タイトル" },
     audience: { en: "Audience", ja: "対象" },
     opens: { en: "Opens", ja: "開始" },
+    coverageGaps: {
+        en: "Untested source sections",
+        ja: "出題されていない教材セクション",
+    },
+    coverageOk: {
+        en: "Every source section is tested",
+        ja: "全セクションから出題されています",
+    },
+    difficultyMismatch: {
+        en: "Declared difficulty contradicts the deterministic proxy — review the marked items",
+        ja: "指定難易度が機械判定と矛盾しています。該当設問を確認してください",
+    },
+    difficultyItem: { en: "declared", ja: "指定" },
+    difficultyReads: { en: "but reads as", ja: "が判定は" },
+    answerabilityReview: {
+        en: "Some questions may not be answerable from the source material — review the marked items",
+        ja: "教材だけでは解答を導けない可能性のある設問があります。確認してください",
+    },
+    notInferableItem: {
+        en: "the source alone may not be enough to derive this answer",
+        ja: "教材のみからは解答を導けない可能性",
+    },
+    sourceDisagreesItem: {
+        en: "answering from the source alone chose",
+        ja: "教材のみから解答すると次を選択",
+    },
     unverified: { en: "not evidenced", ja: "根拠なし" },
     notFound: { en: "quote not in the submission", ja: "答案に該当なし" },
     tooShort: { en: "quote too short to check", ja: "引用が短すぎます" },
@@ -158,6 +184,15 @@ const COPY = {
         ja: "同じ提出物に対する採点がすでに保留中です。両方を承認すると1名に2つの成績が記録されます。",
     },
     evidenceOk: { en: "Every item is evidenced", ja: "全設問に根拠あり" },
+    evidenceOkNear: {
+        en: "Every item matched — some with OCR divergence. Inspect the marked spans before sealing.",
+        ja: "全設問が一致しました（一部はOCRの読み違いを含む近似一致）。該当箇所を確認してから承認してください。",
+    },
+    nearMatch: {
+        en: "matched with OCR divergence — inspect the span",
+        ja: "OCRの読み違いを含む近似一致 — 記載箇所を確認",
+    },
+    nearSpanLabel: { en: "submission reads", ja: "答案の記載" },
     evidenceReview: {
         en: "Some items are not evidenced by the submission — review before sealing",
         ja: "答案で裏づけできない設問があります。確認してから承認してください",
@@ -177,10 +212,12 @@ interface AdvisoryMeta {
     consistency?: string;
     recheck_scores?: number[];
     evidence?: {
-        state?: "ok" | "review" | "unreadable";
+        state?: "ok" | "ok_near" | "review" | "unreadable";
         items?: number;
         verified?: number;
-        flagged?: { question_id: string; evidence: string }[];
+        /** §3.1 tolerant tier: items matched within the OCR-divergence budget. */
+        near?: number;
+        flagged?: { question_id: string; evidence: string; near_span?: string }[];
         score_matches_items?: boolean | null;
         bounds_ok?: boolean;
         duplicate_of?: string[];
@@ -221,6 +258,30 @@ interface AdvisoryMeta {
         skipped_too_short?: number;
         skipped_unresolved_key?: number;
     };
+    /** §5.2 coverage matrix — which source sections the paper touches. */
+    coverage?: {
+        state?: "ok" | "gaps" | "no_sections";
+        sections_total?: number;
+        sections_covered?: number;
+        uncovered?: string[];
+        uncovered_truncated?: boolean;
+        unattributed_questions?: number[];
+    };
+    /** §5.2 difficulty proxy — confident target/proxy contradictions only. */
+    difficulty?: {
+        state?: "ok" | "review" | "no_targets";
+        checked?: number;
+        flagged?: { index: number; target: string; proxy: string }[];
+        mix?: Record<string, number>;
+    };
+    /** D-008: source-grounded answerability — can the paper be sat from the
+     *  sources alone? Absent = not checked, NOT "no problems found". */
+    answerability?: {
+        state?: "ok" | "review" | "no_source";
+        checked?: number;
+        verified?: number;
+        flagged?: { index: number; evidence: string; source_choice?: string }[];
+    };
 }
 
 export function parseAdvisoryMeta(raw: string | undefined): AdvisoryMeta {
@@ -247,6 +308,7 @@ function evidenceLabel(state: string, locale: Locale): string {
     if (state === "absent") return t("absent", locale);
     if (state === "award_suspect") return t("awardSuspect", locale);
     if (state === "blank_credit") return t("blankCredit", locale);
+    if (state === "near") return t("nearMatch", locale);
     return t("unverified", locale);
 }
 
@@ -282,8 +344,9 @@ function Gradesheet({
 }) {
     const items = useMemo(() => parseGradesheet(body.per_question_json), [body.per_question_json]);
     const ev = advisory.evidence;
-    // question_id → why it failed verification.
-    const flagged = new Map((ev?.flagged ?? []).map((f) => [f.question_id, f.evidence]));
+    // question_id → the whole flag: why it failed verification, and for the §3.1
+    // tolerant tier the best-matching submission span the teacher inspects.
+    const flagged = new Map((ev?.flagged ?? []).map((f) => [f.question_id, f]));
 
     // THE HITL PIVOT (hitl-architecture.md): the teacher corrects the extraction
     // rather than accepting or rejecting it whole. Edits live in local state and
@@ -370,6 +433,16 @@ function Gradesheet({
             {ev?.state === "ok" && items.length > 0 && (
                 <Banner tone="ok">✓ {t("evidenceOk", locale)}</Banner>
             )}
+            {/* §3.1 tolerant tier: nothing is unevidenced, but some matches carry
+                OCR divergence — attention without alarm, spans marked per row. */}
+            {ev?.state === "ok_near" && items.length > 0 && (
+                <Banner tone="warn">
+                    ≈ {t("evidenceOkNear", locale)}
+                    {typeof ev.near === "number" && typeof ev.items === "number"
+                        ? ` (${ev.near}/${ev.items})`
+                        : ""}
+                </Banner>
+            )}
             {/* "review" is the state that MATTERS — some item could not be
                 evidenced. Without this banner the only signal was a per-row ⚠,
                 which a row-level id mismatch could silently swallow. */}
@@ -388,7 +461,8 @@ function Gradesheet({
                     <ul className="approval-gradesheet" role="list">
                         {items.map((item, i) => {
                             const qid = item.question_id ?? `q${i + 1}`;
-                            const state = flagged.get(qid);
+                            const flag = flagged.get(qid);
+                            const state = flag?.evidence;
                             return (
                                 <li
                                     key={qid}
@@ -456,8 +530,19 @@ function Gradesheet({
                                     )}
                                     {state && (
                                         <p className="approval-gradesheet-flag">
-                                            ⚠ {evidenceLabel(state, locale)}
+                                            {state === "near" ? "≈" : "⚠"} {evidenceLabel(state, locale)}
                                         </p>
+                                    )}
+                                    {/* §3.1: show BOTH strings — the model's quote is
+                                        already above; this is what the submission's
+                                        own text reads at the best-matching span. */}
+                                    {state === "near" && flag?.near_span && (
+                                        <blockquote className="approval-gradesheet-evidence approval-gradesheet-evidence--near">
+                                            <span className="approval-gradesheet-near-label">
+                                                {t("nearSpanLabel", locale)}:{" "}
+                                            </span>
+                                            {flag.near_span}
+                                        </blockquote>
                                     )}
                                 </li>
                             );
@@ -574,6 +659,12 @@ function ExamPaper({
     const sourceFlags = new Map(
         (advisory.source?.flagged ?? []).map((f) => [f.index, f.evidence]),
     );
+    const difficultyFlags = new Map(
+        (advisory.difficulty?.flagged ?? []).map((f) => [f.index, f]),
+    );
+    const answerabilityFlags = new Map(
+        (advisory.answerability?.flagged ?? []).map((f) => [f.index, f]),
+    );
 
     // The same HITL loop grading got in E1.4, for the other Education write.
     // examPaper.ts can now tell a teacher their answer key matches none of its
@@ -635,6 +726,37 @@ function ExamPaper({
                         : ""}
                 </Banner>
             )}
+            {/* §5.2 coverage matrix — untested source sections, by path. */}
+            {advisory.coverage?.state === "gaps" && (
+                <Banner tone="warn">
+                    ⚠ {t("coverageGaps", locale)} (
+                    {(advisory.coverage.sections_total ?? 0) -
+                        (advisory.coverage.sections_covered ?? 0)}
+                    /{advisory.coverage.sections_total ?? 0}):{" "}
+                    {(advisory.coverage.uncovered ?? []).join(" · ")}
+                    {advisory.coverage.uncovered_truncated ? " …" : ""}
+                </Banner>
+            )}
+            {advisory.coverage?.state === "ok" &&
+                (advisory.coverage.sections_total ?? 0) > 0 && (
+                    <Banner tone="ok">
+                        ✓ {t("coverageOk", locale)} ({advisory.coverage.sections_total})
+                    </Banner>
+                )}
+            {/* §5.2 difficulty proxy — only confident contradictions flag. */}
+            {advisory.difficulty?.state === "review" && (
+                <Banner tone="warn">
+                    ⚠ {t("difficultyMismatch", locale)} (
+                    {(advisory.difficulty.flagged ?? []).length})
+                </Banner>
+            )}
+            {/* D-008: source-grounded answerability. */}
+            {advisory.answerability?.state === "review" && (
+                <Banner tone="warn">
+                    ⚠ {t("answerabilityReview", locale)} (
+                    {(advisory.answerability.flagged ?? []).length})
+                </Banner>
+            )}
             {body.title && <Field label={t("examTitle", locale)} value={body.title} />}
             {body.audience && <Field label={t("audience", locale)} value={body.audience} />}
             {body.opens_at && <Field label={t("opens", locale)} value={body.opens_at} />}
@@ -674,6 +796,28 @@ function ExamPaper({
                             {sourceFlags.get(i + 1) === "stem_not_in_source" && (
                                 <p className="approval-exam-issue">
                                     ⚠ {t("stemNotInSourceItem", locale)}
+                                </p>
+                            )}
+                            {difficultyFlags.has(i + 1) && (
+                                <p className="approval-exam-issue">
+                                    ⚠ {t("difficultyItem", locale)}{" "}
+                                    <strong>{difficultyFlags.get(i + 1)?.target}</strong>{" "}
+                                    {t("difficultyReads", locale)}{" "}
+                                    <strong>{difficultyFlags.get(i + 1)?.proxy}</strong>
+                                </p>
+                            )}
+                            {answerabilityFlags.get(i + 1)?.evidence === "not_inferable" && (
+                                <p className="approval-exam-issue">
+                                    ⚠ {t("notInferableItem", locale)}
+                                </p>
+                            )}
+                            {answerabilityFlags.get(i + 1)?.evidence ===
+                                "source_answer_disagrees" && (
+                                <p className="approval-exam-issue">
+                                    ⚠ {t("sourceDisagreesItem", locale)}{" "}
+                                    <strong>
+                                        {answerabilityFlags.get(i + 1)?.source_choice ?? "?"}
+                                    </strong>
                                 </p>
                             )}
                             {independentDisputed.has(i + 1) && (
