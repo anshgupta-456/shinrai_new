@@ -157,6 +157,37 @@ test("core-be vision URLs use host.docker.internal, never container loopback", (
   }
 });
 
+test("env a BE module reads actually reaches the core-be container", () => {
+    // core-be gets an ENUMERATED environment (the auth-boundary allowlist), so a
+    // variable documented in .env.example but absent from compose is set by the
+    // operator and never seen by the code. That failure is SILENT: the feature
+    // simply stays off. Caught exactly this way on the §3.2 vision lane, whose
+    // cohort gate would then have measured the baseline twice while appearing to
+    // test the reader.
+    const compose = readFileSync(join(repo, 'deploy/product/docker-compose.yml'), 'utf8');
+    const modules = [
+        'projects/shinrai/BE/src/lib/educationVision.ts',
+        'projects/shinrai/BE/src/lib/qwen9bDoc.ts',
+        'projects/shinrai/BE/src/lib/pixelragDoc.ts',
+    ];
+    for (const rel of modules) {
+        const src = readFileSync(join(repo, rel), 'utf8');
+        const names = new Set();
+        const re = /process\.env\.([A-Z0-9_]+)/g;
+        let m;
+        while ((m = re.exec(src)) !== null) names.add(m[1]);
+        for (const name of names) {
+            // Spark/genius credentials are supplied by other blocks; only the
+            // module's OWN feature switches are this test's business.
+            if (!name.startsWith('SHINRAI_EDUCATION_VISION') && !name.startsWith('SHINRAI_QWEN9B')) continue;
+            assert.ok(
+                compose.includes(`${name}:`),
+                `${rel} reads ${name}, but compose never passes it to core-be — the setting would be silently ignored`,
+            );
+        }
+    }
+});
+
 test("ws-product-spark-cutover validate passes M1 shape", () => {
   const r = bash([cutoverScript]);
   assert.equal(r.status, 0, r.stderr + r.stdout);

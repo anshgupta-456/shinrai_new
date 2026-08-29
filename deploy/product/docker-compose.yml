@@ -125,6 +125,24 @@ services:
       # Unlimited-OCR → deterministic chunks. Opt-in: SHINRAI_CUTOVER_ENABLE_QWEN=1.
       SHINRAI_QWEN9B_DOC_URL: ${SHINRAI_QWEN9B_DOC_URL:-}
       SHINRAI_QWEN9B_DOC_MODEL: ${SHINRAI_QWEN9B_DOC_MODEL:-qwen35-9b-vision}
+      # Pre-existing gap found by the env-reaches-container gate: these three
+      # knobs were read by qwen9bDoc/pixelragDoc but never passed in, so setting
+      # them did nothing. Empty default preserves each module's own default.
+      SHINRAI_QWEN9B_DOC_MAX_PAGES: ${SHINRAI_QWEN9B_DOC_MAX_PAGES:-}
+      SHINRAI_QWEN9B_DOC_MAX_TOKENS: ${SHINRAI_QWEN9B_DOC_MAX_TOKENS:-}
+      SHINRAI_QWEN9B_DOC_TIMEOUT_MS: ${SHINRAI_QWEN9B_DOC_TIMEOUT_MS:-}
+      # Education independent handwriting reader (improvement-plan §3.2).
+      # core-be receives an ENUMERATED environment, so a value set only in
+      # product.env never reaches the container — the lane would silently stay
+      # off and a cohort run would measure the baseline twice while appearing
+      # to test the reader. Empty default = off, which is the §3.2 gate state.
+      SHINRAI_EDUCATION_VISION_URL: ${SHINRAI_EDUCATION_VISION_URL:-}
+      SHINRAI_EDUCATION_VISION_MODEL: ${SHINRAI_EDUCATION_VISION_MODEL:-}
+      SHINRAI_EDUCATION_VISION_API_KEY: ${SHINRAI_EDUCATION_VISION_API_KEY:-}
+      SHINRAI_EDUCATION_VISION_MAX_PAGES: ${SHINRAI_EDUCATION_VISION_MAX_PAGES:-}
+      SHINRAI_EDUCATION_VISION_TIMEOUT_MS: ${SHINRAI_EDUCATION_VISION_TIMEOUT_MS:-}
+      SHINRAI_EDUCATION_VISION_BUDGET_MS: ${SHINRAI_EDUCATION_VISION_BUDGET_MS:-}
+      SHINRAI_EDUCATION_VISION: ${SHINRAI_EDUCATION_VISION:-}
       # Doc lane: pixelrag (UOCR+per-page Qwen fusion) | qwen9b | unlimited-ocr | hybrid
       SHINRAI_DOC_LANE: ${SHINRAI_DOC_LANE:-pixelrag}
       SHINRAI_PIXELRAG_MAX_PAGES: ${SHINRAI_PIXELRAG_MAX_PAGES:-20}
