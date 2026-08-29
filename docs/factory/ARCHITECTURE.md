@@ -15,7 +15,7 @@ Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
 
 ## SketchIR v1 subset
 
-JSON Schema: [`sketchir-v1.schema.json`](sketchir-v1.schema.json)  
+JSON Schema: `projects/shinrai/factory/docs/sketchir-v1.schema.json` (kept beside the kernel that implements it, per `factory/kernel/README.md`)  
 Pydantic models: `kernel/factory_kernel/ir.py`
 
 ### Root fields

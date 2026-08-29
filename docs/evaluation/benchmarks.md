@@ -199,7 +199,7 @@ the honest number — the 14-drawing corpus flatters every model:
 | `eval/run_model_pool_eval.py` | Sequential model-pool gate on the complex corpus samples |
 | `eval/compare_vlm_benchmark.py` | Merges per-backend `ai_test_report*.json` → leaderboard JSON |
 
-Reference result docs: `projects/shinrai/factory/docs/factory_eval_results.md` and
+Reference result docs: `factory/factory_eval_results.md` and
 `docs/factory_benchmark_framework.md` (in the factory tree).
 
 ## Adjacent gates

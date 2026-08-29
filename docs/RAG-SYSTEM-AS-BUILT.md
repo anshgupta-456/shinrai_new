@@ -24,7 +24,7 @@ status: as-built
 | [INGEST-PLAN.md](INGEST-PLAN.md) · [GBRAIN-PLAN.md](GBRAIN-PLAN.md) | Original build specs (may lag code) |
 | [DOCUMENT-RAG-EVOLUTION-PLAN.md](DOCUMENT-RAG-EVOLUTION-PLAN.md) | Document-first stages (sections, identity header, etc.) |
 | [evaluation/corporate-rag-results-2026-07-25.md](evaluation/corporate-rag-results-2026-07-25.md) | Latest measured Corporate RAG numbers |
-| `projects/shinrai/factory/docs/factory_rag_architecture_notes.md` | Factory past-job RAG (≠ Files GBrain) |
+| `factory/factory_rag_architecture_notes.md` | Factory past-job RAG (≠ Files GBrain) |
 | [RAG-WORKFLOW-TREE.md](RAG-WORKFLOW-TREE.md) | The same system as a stage-by-stage tree diagram |
 
 ### What changed since 2026-08-13

@@ -184,6 +184,21 @@ nav:
           - FACTORY-ROADMAP-2026-07-14.md
           - FACTORY-PHASE-1-RESET.md
           - FACTORY-BASELINE-DIFF-LEDGER.md
+      - Factory engineering:
+          - factory/PRODUCT.md
+          - factory/ARCHITECTURE.md
+          - factory/ROADMAP.md
+          - factory/PIPELINE.md
+          - factory/PIPELINE-DEEPDIVE.md
+          - factory/EUD-PIPELINE.md
+          - factory/CV-DETECTION-PIPELINE.md
+          - factory/CAD-J-PLAN.md
+          - factory/CAD-IMPROVEMENT-PLAN-2026-08-28.md
+          - factory/GLOBAL-WORKSPACE-PLAN.md
+          - factory/factory_rag_architecture_notes.md
+          - factory/factory_benchmark_framework.md
+          - factory/factory_eval_results.md
+          - factory/MODEL-POOL-10-RESULTS.md
       - Education:
           - EDUCATION-COMPLETION-PLAN.md
       - Historical:

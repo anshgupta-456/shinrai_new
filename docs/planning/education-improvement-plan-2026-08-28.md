@@ -17,7 +17,7 @@ were found stale against code and are corrected in §2; a third, §4.4's "standi
 stale in the opposite direction during the build and is corrected there).
 Companions: `EDUCATION-COMPLETION-PLAN.md` (plan of record) · `education-eval-report-2026-08-26.md` ·
 `education-known-issues.md` · `education-tech-debt.md` ·
-`projects/shinrai/factory/docs/CAD-IMPROVEMENT-PLAN-2026-08-28.md` (shared Spark serving §7).
+`docs/factory/CAD-IMPROVEMENT-PLAN-2026-08-28.md` (shared Spark serving §7).
 
 ---
 
