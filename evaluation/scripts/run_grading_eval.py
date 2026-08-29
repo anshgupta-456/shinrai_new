@@ -37,6 +37,16 @@ import urllib.parse
 import urllib.request
 import uuid
 from pathlib import Path
+import sys
+
+# The docstring and output below carry the JA producer line and box glyphs; a
+# Windows dev box defaults stdout to cp1252 and dies before printing anything —
+# even --help. The WS is Linux/UTF-8 and is unaffected either way; this only
+# stops the harness being unrunnable on the box where it is edited.
+for _stream in (sys.stdout, sys.stderr):
+    if hasattr(_stream, "reconfigure"):
+        _stream.reconfigure(encoding="utf-8", errors="replace")
+
 
 _ENV = re.compile(r"\$\{([A-Z0-9_]+)\}")
 
