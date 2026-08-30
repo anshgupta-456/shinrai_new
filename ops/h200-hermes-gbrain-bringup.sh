@@ -34,11 +34,19 @@ HERMES_PORT="${!_PORT_VAR:-$DEFAULT_PORT}"
 GBRAIN_PORT="${SHINRAI_GBRAIN_PORT:-8210}"
 GENIUS_URL="${SHINRAI_GENIUS_URL:-http://127.0.0.1:8910/v1}"
 MODEL="${SHINRAI_GENIUS_MODEL:-shinrai-genius}"
-TOKEN="${SHINRAI_SPARK_TOKEN:?set SHINRAI_SPARK_TOKEN in the environment}"
-if [[ -z "${SHINRAI_SPARK_TOKEN:-}" && -f "$HOME/.shinrai/spark-dev-tokens.txt" ]]; then
+# The `:?` that used to be on the first line aborted the script whenever
+# SHINRAI_SPARK_TOKEN was unset, which made the spark-dev-tokens.txt fallback
+# below UNREACHABLE — dead code that could never run. That matters because the
+# SKU warm path invokes this script from the :8899 daemon, which has no
+# interactive environment and therefore no exported token: warming a cold SKU
+# failed with `set SHINRAI_SPARK_TOKEN in the environment` and Core surfaced it
+# as agent_runtime_unavailable. Resolve from env first, then the 0600 token
+# file, and fail closed only if BOTH are absent.
+TOKEN="${SHINRAI_SPARK_TOKEN:-}"
+if [[ -z "$TOKEN" && -f "$HOME/.shinrai/spark-dev-tokens.txt" ]]; then
   TOKEN="$(awk -F: 'NF && $0 !~ /^#/ {print $1; exit}' "$HOME/.shinrai/spark-dev-tokens.txt" | tr -d '\r')"
-  TOKEN="${TOKEN:?set TOKEN in the environment}"
 fi
+TOKEN="${TOKEN:?set SHINRAI_SPARK_TOKEN or provide ~/.shinrai/spark-dev-tokens.txt}"
 
 RUNTIME_ROOT="${SHINRAI_RUNTIME_ROOT:-$HOME/.shinrai/runtime}"
 HOME_DIR="$RUNTIME_ROOT/$PRODUCT"
