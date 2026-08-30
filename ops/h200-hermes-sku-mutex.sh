@@ -102,7 +102,12 @@ warm() {
     log "already hot $want :$(port_of "$want")"
   else
     log "warming $want :$(port_of "$want")"
-    env SHINRAI_RUNTIME_PRODUCT="$want" bash "$BRINGUP" --hermes-only
+    # Same descriptor discipline: the bringup (and the gateway it daemonises)
+    # must not inherit the mutex FD. The gateways happen to reassign fd 9 to
+    # their own state.db today, so this is belt-and-braces — but a spawn that
+    # inherits the mutex is exactly the failure fixed above, and relying on a
+    # child to overwrite the descriptor is not a guarantee.
+    env SHINRAI_RUNTIME_PRODUCT="$want" bash "$BRINGUP" --hermes-only 9>&-
   fi
   printf '%s\n' "$want" >"$RUNTIME_ROOT/.active-sku"
   chmod 600 "$RUNTIME_ROOT/.active-sku" 2>/dev/null || true
@@ -122,7 +127,15 @@ start_server() {
   fi
   [[ -n "$py" ]] || die "python3 required for hermes warm-server"
   mkdir -p "$HOME/.shinrai"
-  nohup "$py" "$WARM_PY" >"$LOG_DIR/hermes-sku-warm.log" 2>&1 &
+  # 9>&- is load-bearing: warm() holds the SKU mutex on FD 9 (exec 9>"$LOCK";
+  # flock 9). Without closing it here the warm server INHERITS that descriptor
+  # and, being long-lived, holds the flock forever. Every subsequent
+  # POST /v1/runtime/warm then blocks the full `flock -w 90`, the server's own
+  # 90s subprocess timeout fires first, and the caller gets 504 — the service
+  # deadlocking against a lock it is itself holding. Observed live 2026-08-30:
+  # PID of h200-hermes-warm-server.py had fd9 -> /tmp/shinrai-hermes-sku.lock,
+  # and Core's ensureHermesRuntime surfaced it as agent_runtime_unavailable.
+  nohup "$py" "$WARM_PY" 9>&- >"$LOG_DIR/hermes-sku-warm.log" 2>&1 &
   echo $! >"$HOME/.shinrai/hermes-sku-warm.pid"
   local i
   for i in $(seq 1 20); do
