@@ -72,6 +72,49 @@ function Test-Port([int]$P) {
   } catch { return $false }
 }
 
+# Ports that must ANSWER, not merely accept. Spark and the genius proxy are
+# REQUIRED on the H200 status matrix, so they are up whenever the plane is up.
+# The Hermes SKU ports are deliberately absent: the mutex keeps exactly one of
+# :8801/:8802/:8805 hot, so probing them would fail on the two cold ones.
+$LivePorts = @(8900, 8910)
+
+function Test-PortLive([int]$P, [string]$Path = "/health") {
+  # A local bind is NOT proof of a working tunnel. ssh -L keeps its listeners
+  # bound after its connection to the H200 dies, so the socket still accepts;
+  # ssh then fails to open the remote channel and closes it without sending a
+  # byte. Test-Port sees that accept and says yes.
+  #
+  # Observed 2026-08-30, right after an H200 teardown: the script announced
+  # 'Spark/genius already reachable' while every forwarded port returned 000
+  # and there was no ssh process left at all. Restarting the H200 drops the SSH
+  # session, so this is the normal state after every restart, not a rare race.
+  #
+  # Ask for an actual HTTP reply instead. Any status line proves the far end
+  # spoke: :8900 and :8910 answer 401 without a token, and that counts.
+  $c = $null
+  try {
+    $c = New-Object System.Net.Sockets.TcpClient
+    $iar = $c.BeginConnect("127.0.0.1", $P, $null, $null)
+    if (-not $iar.AsyncWaitHandle.WaitOne(600, $false)) { return $false }
+    $c.EndConnect($iar) | Out-Null
+    $stream = $c.GetStream()
+    $stream.ReadTimeout = 3000
+    $stream.WriteTimeout = 3000
+    # HTTP/1.0 so no Host header is required.
+    $req = [Text.Encoding]::ASCII.GetBytes("GET $Path HTTP/1.0`r`n`r`n")
+    $stream.Write($req, 0, $req.Length)
+    $stream.Flush()
+    $buf = New-Object byte[] 16
+    $n = $stream.Read($buf, 0, $buf.Length)
+    if ($n -le 0) { return $false }
+    return ([Text.Encoding]::ASCII.GetString($buf, 0, $n)).StartsWith("HTTP/")
+  } catch {
+    return $false
+  } finally {
+    if ($c) { $c.Close() }
+  }
+}
+
 function Stop-LocalAiDupes {
   # Laptop must not occupy H200-forwarded ports (Hermes / local GBrain docker).
   # Core :3001 stays — that is the reverse hop.
@@ -130,6 +173,15 @@ function Test-Plane {
   foreach ($p in $BindPorts) {
     if (-not (Test-Port $p)) {
       Write-Log "tunnel incomplete - :$p not forwarded"
+      return $false
+    }
+  }
+  # Bound is not the same as working: see Test-PortLive. Without this the
+  # script reports success on a tunnel whose SSH session died, and every
+  # agent turn then fails with agent_runtime_unavailable while this says OK.
+  foreach ($p in $LivePorts) {
+    if (-not (Test-PortLive $p)) {
+      Write-Log "tunnel bound but dead - :$p accepts locally and answers nothing"
       return $false
     }
   }

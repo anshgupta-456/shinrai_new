@@ -204,6 +204,52 @@ test("no .ps1 assigns a read-only PowerShell automatic variable", () => {
     }
 });
 
+test("the tunnel check requires an answer, not just a bound socket", () => {
+    // ssh -L holds its local listeners after its connection to the H200 dies:
+    // the socket still ACCEPTS, ssh fails to open the remote channel, and closes
+    // it without sending a byte. A connect-only probe reads that as healthy.
+    //
+    // Observed 2026-08-30 right after an H200 teardown -- the script printed
+    // "Spark/genius already reachable" while every forwarded port returned 000
+    // and no ssh process existed. Restarting the H200 drops the SSH session, so
+    // this is the state after EVERY restart, not a rare race.
+    const src = read("ops/h200-spark-laptop-tunnel.ps1");
+
+    // Strip comments before matching: the fix documents the old behaviour in
+    // prose, and a detector that reads its own explanation is worthless.
+    const code = src
+        .split(/\r?\n/)
+        .filter((l) => !l.trim().startsWith("#"))
+        .join("\n");
+
+    // A liveness probe must exist and must actually READ a reply. Connecting is
+    // exactly the thing that was already insufficient.
+    assert.match(code, /function Test-PortLive/, "a liveness probe must exist");
+    const probe = code.slice(code.indexOf("function Test-PortLive"));
+    const probeBody = probe.slice(0, probe.indexOf("\n}"));
+    assert.match(probeBody, /\.Read\(/, "the probe must read a reply, not just connect");
+    assert.match(probeBody, /StartsWith\("HTTP\//, "the reply must be an HTTP status line");
+
+    // And Test-Plane must run it, on top of the every-forward bind check.
+    const fn = code.slice(code.indexOf("function Test-Plane"));
+    const body = fn.slice(0, fn.indexOf("\n}"));
+    assert.match(body, /foreach \(\$p in \$BindPorts\)/, "every forward must still be checked");
+    assert.match(body, /foreach \(\$p in \$LivePorts\)/, "the plane must be probed for a real answer");
+    assert.match(body, /Test-PortLive \$p/, "Test-Plane must call the liveness probe");
+
+    // $LivePorts must hold always-up ports. The Hermes SKU ports are one-hot --
+    // the mutex keeps two of :8801/:8802/:8805 cold on purpose -- so probing one
+    // would fail whenever a different SKU is warm and rebuild the tunnel forever.
+    const live = /\$LivePorts\s*=\s*@\(([^)]*)\)/.exec(code);
+    assert.ok(live, "$LivePorts must be declared");
+    const ports = live[1].split(",").map((x) => Number(x.trim()));
+    assert.ok(ports.includes(8900) && ports.includes(8910), `expected Spark + genius: ${ports}`);
+    for (const oneHot of [8801, 8802, 8805]) {
+        assert.ok(!ports.includes(oneHot), `:${oneHot} is one-hot and must not be probed`);
+    }
+});
+
+
 test("web access is opt-in: the composer globe is the only thing that enables it", () => {
     // The 2026-07-02 "web is always/auto" directive was reversed. It used to read
     // `body.web_enabled === true || plan.web`, so a 4B classifier could put the
