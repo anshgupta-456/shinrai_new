@@ -1,4 +1,4 @@
-# SHINRAI MkDocs — local preview (Windows PowerShell)
+﻿# SHINRAI MkDocs — local preview (Windows PowerShell)
 # Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
 #
 # Usage (from repo root):

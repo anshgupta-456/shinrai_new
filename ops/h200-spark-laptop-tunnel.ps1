@@ -1,4 +1,4 @@
-#Requires -Version 5.1
+﻿#Requires -Version 5.1
 <#
 .SYNOPSIS
   SSH LocalForward laptop → H200 1-GPU AI plane + reverse Core :3001.

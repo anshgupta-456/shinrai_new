@@ -1,4 +1,4 @@
-#Requires -Version 5.1
+﻿#Requires -Version 5.1
 <#
 .SYNOPSIS
   Auto-warm agent for Factory Qwen VLM (:8009 on H200).

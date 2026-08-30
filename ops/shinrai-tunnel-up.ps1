@@ -1,4 +1,4 @@
-#Requires -Version 5.1
+﻿#Requires -Version 5.1
 <#
 .SYNOPSIS
   STEP 2 — SSH tunnel laptop ↔ H200 (1-GPU plane). Reconnects with -Watch.

@@ -12,7 +12,7 @@
  * H200 and no network, and they fail the moment someone reintroduces the shape.
  */
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -152,4 +152,54 @@ test("warm-on-demand is wired end to end, so no SKU is started by hand", () => {
     // And the bringup must start the daemon, so :8899 is never a manual step.
     const bringup = read("ops/h200-server-bringup.sh") + read("ops/shinrai-h200-up.sh");
     assert.match(bringup, /hermes-sku-mutex\.sh/, "bringup must start the SKU warm service");
+});
+
+test("every .ps1 carrying non-ASCII has a UTF-8 BOM", () => {
+    // Windows PowerShell 5.1 — still the default `powershell.exe` — reads a
+    // BOM-less file as ANSI. Non-ASCII then decodes to mojibake, and if those
+    // bytes land inside a string literal the file stops parsing entirely:
+    // start-shinrai.ps1 died with 'the string is missing the terminator' on
+    // -Stop while pwsh 7 and Parser::ParseFile both reported it perfectly
+    // valid. A BOM costs three bytes and removes the whole class.
+    const skip = /node_modules|[\/]\.venv[\/]|site-packages|worktrees/;
+    const walk = (dir) => readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
+        const full = join(dir, e.name);
+        if (skip.test(full)) return [];
+        return e.isDirectory() ? walk(full) : full.endsWith('.ps1') ? [full] : [];
+    });
+    const offenders = [];
+    for (const file of walk(repo)) {
+        const buf = readFileSync(file);
+        const hasBom = buf[0] === 0xef && buf[1] === 0xbb && buf[2] === 0xbf;
+        const body = hasBom ? buf.subarray(3) : buf;
+        const nonAscii = body.some((b) => b > 0x7f);
+        if (nonAscii && !hasBom) offenders.push(file.slice(repo.length + 1));
+    }
+    assert.deepEqual(offenders, [], `add a UTF-8 BOM: ${offenders.join(', ')}`);
+});
+
+test("no .ps1 assigns a read-only PowerShell automatic variable", () => {
+    // `$pid = ...` throws 'Cannot overwrite variable PID because it is read-only
+    // or constant' at RUNTIME, per iteration — start-shinrai.ps1's -Stop path
+    // therefore stopped nothing, and the BOM parse error had been hiding it.
+    const READONLY = ['pid', 'true', 'false', 'null', 'host', 'PSHOME', 'ExecutionContext'];
+    const skip = /node_modules|[\/]\.venv[\/]|site-packages|worktrees/;
+    const walk = (dir) => readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
+        const full = join(dir, e.name);
+        if (skip.test(full)) return [];
+        return e.isDirectory() ? walk(full) : full.endsWith('.ps1') ? [full] : [];
+    });
+    for (const file of walk(repo)) {
+        const lines = readFileSync(file, 'utf8').split(/\r?\n/);
+        lines.forEach((line, i) => {
+            if (line.trim().startsWith('#')) return;
+            for (const v of READONLY) {
+                const re = new RegExp(`\\$${v}\\s*=[^=]`, 'i');
+                assert.ok(
+                    !re.test(line),
+                    `${file.slice(repo.length + 1)}:${i + 1} assigns read-only $${v}`,
+                );
+            }
+        });
+    }
 });

@@ -1,4 +1,4 @@
-#Requires -Version 5.1
+﻿#Requires -Version 5.1
 <#
 .SYNOPSIS
   Logon bring-up for the SHINRAI laptop stack (survives reboots).

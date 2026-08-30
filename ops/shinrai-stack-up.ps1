@@ -1,4 +1,4 @@
-#Requires -Version 5.1
+﻿#Requires -Version 5.1
 <#
 .SYNOPSIS
   SHINRAI Laptop + H200 full stack bring-up (Era B).
