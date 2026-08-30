@@ -184,14 +184,24 @@ else
 fi
 
 # --- Genius OpenAI proxy (product-plane; Spark ABI untouched) ---
-if [[ "$SKIP_GENIUS_PROXY" != "1" && "$SKIP_SPARK" != "1" ]]; then
+# Gated ONLY on SKIP_GENIUS_PROXY. It used to also require SKIP_SPARK != 1,
+# which conflated two different things: SKIP_SPARK means "Spark is already
+# running, leave it alone" — it does not mean "do not start the proxy". The
+# proxy is a separate CPU-side Bearer shim with no GPU involvement.
+# The effect was that ops/shinrai-h200-up.sh, whose whole design is to start
+# Spark via the 1-GPU plane and then `export SKIP_SPARK=1` before calling this
+# script for the "CPU remainder: paddle · ingest · ASR · genius proxy · Hermes",
+# silently skipped the one thing it had just announced. Hermes then died on
+# "genius proxy not reachable at :8910" and the bringup aborted before Hermes
+# and GBrain — so the documented one-command path could never complete.
+if [[ "$SKIP_GENIUS_PROXY" != "1" ]]; then
   if curl -sf --max-time 3 "${AUTH_HDR[@]}" "http://127.0.0.1:8910/health" >/dev/null 2>&1; then
     echo "[skip] genius OpenAI proxy :8910 already healthy"
   else
     run_step "genius OpenAI proxy :8910" bash "$OPS/h200-genius-openai-proxy.sh" --background
   fi
 else
-  echo "[skip] genius OpenAI proxy (SKIP_GENIUS_PROXY=1 or SKIP_SPARK=1)"
+  echo "[skip] genius OpenAI proxy (SKIP_GENIUS_PROXY=1)"
 fi
 
 # --- Hermes + GBrain on H200 (laptop accesses via SSH tunnel only) ---

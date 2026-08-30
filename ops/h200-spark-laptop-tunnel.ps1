@@ -116,7 +116,23 @@ function Stop-Tunnel {
 }
 
 function Test-Plane {
-  return ((Test-Port 8900) -or (Test-Port 8910))
+  # Every forwarded port must be present, not just one of them.
+  #
+  # This used to be `(Test-Port 8900) -or (Test-Port 8910)`. Because ssh -L
+  # binds all of its local ports the instant it starts, a tunnel from an
+  # EARLIER run with a narrower forward list still satisfied that test — so
+  # the script reported 'already reachable' and never rebuilt. Observed live:
+  # :8900/:8910 forwarded while :8802 and :8805 were not, which made every
+  # Education and Factory turn fail with agent_runtime_unavailable even though
+  # the H200 gateways were healthy. Checking the whole set turns a silent
+  # partial tunnel into a rebuild.
+  foreach ($p in $BindPorts) {
+    if (-not (Test-Port $p)) {
+      Write-Log "tunnel incomplete - :$p not forwarded"
+      return $false
+    }
+  }
+  return $true
 }
 
 if ($Stop) {
