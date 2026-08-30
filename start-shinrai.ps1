@@ -1,4 +1,4 @@
-<#
+﻿<#
   start-shinrai.ps1 — bring up the full SHINRAI dev stack on Windows.
   Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
 
@@ -71,8 +71,12 @@ function Start-Svc($title, $workdir, $command) {
 if ($Stop) {
   Write-Host "Stopping SHINRAI host services (LLM containers left running)..." -ForegroundColor Yellow
   foreach ($p in 3137,3001,8801,8209,8210) {
-    $pid = (Get-NetTCPConnection -LocalPort $p -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1).OwningProcess
-    if ($pid) { Stop-Process -Id $pid -Force -ErrorAction SilentlyContinue; Write-Host "  stopped :$p (pid $pid)" }
+    # NOT $pid: that is a read-only PowerShell automatic variable (this process's
+    # own id), so assigning it throws "Cannot overwrite variable PID" on every
+    # port and -Stop stops nothing. The missing BOM used to hide this behind a
+    # parse error, so the script had two faults stacked.
+    $ownerPid = (Get-NetTCPConnection -LocalPort $p -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1).OwningProcess
+    if ($ownerPid) { Stop-Process -Id $ownerPid -Force -ErrorAction SilentlyContinue; Write-Host "  stopped :$p (pid $ownerPid)" }
   }
   Write-Host "Done. (To stop models: docker compose -f deploy/llm-stack/docker-compose.yml down)"
   return
