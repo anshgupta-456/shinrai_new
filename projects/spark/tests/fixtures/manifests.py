@@ -41,6 +41,23 @@ capabilities:
   languages: [ja, en]
   max_context: 262144
   supports_chunked_prefill: true
+  # Declaring chat obliges a framing: /v1/generate applies none, so a manifest
+  # that claims chat without one leaves a consumer guessing from the model name.
+  chat_template:
+    system_role: folded
+    user:
+      prefix: "<start_of_turn>user
+"
+      suffix: "<end_of_turn>
+"
+    assistant:
+      prefix: "<start_of_turn>model
+"
+      suffix: "<end_of_turn>
+"
+    generation_prefix: "<start_of_turn>model
+"
+    stop: ["<end_of_turn>"]
 
 resources:
   quantization: q4_0

@@ -47,6 +47,28 @@ capabilities:
   max_context: 16384
   supports_chunked_prefill: true
 
+  # ─── PROMPT FRAMING ──────────────────────────────────────────────────────────────────────
+  # [ARCH] Declared here because /v1/generate is a RAW completion surface that applies no
+  # template. This used to be a branch on the model's NAME in the Core BE
+  # (`if name contains "gemma" -> this framing`), which meant binding the genius role to a
+  # third family silently disabled every surface that crossed the seam. Strings, not a family
+  # label: a consumer concatenates prefix + content + suffix and never learns what it is
+  # talking to.
+  #
+  # [ARCH] This family has NO system turn. The upstream template folds the system prompt into
+  # the first user turn, and inventing a system turn puts a token sequence in front of the
+  # model that it never saw in training — output degrades rather than erroring, so the schema
+  # refuses `system:` alongside `system_role: folded` rather than letting it sit unused.
+  chat_template:
+    system_role: folded
+    user:
+      prefix: "<start_of_turn>user\n"
+      suffix: "<end_of_turn>\n"
+    assistant:
+      prefix: "<start_of_turn>model\n"
+      suffix: "<end_of_turn>\n"
+    generation_prefix: "<start_of_turn>model\n"
+    stop: ["<end_of_turn>"]
 resources:
   quantization: qat_ud_q4_k_xl
   # [MEASURED] main GGUF + mmproj on H200 2026-08-12

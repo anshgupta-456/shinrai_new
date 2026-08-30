@@ -291,6 +291,21 @@ export function sparkBaseUrl(): string | null {
 }
 
 /** GET /health/ready */
+/**
+ * Raw operator status. Exported because the alias rows carry each role's declared
+ * chat framing, and the seam needs it to render a prompt.
+ *
+ * Goes through sparkFetch so it inherits the Bearer token: /v1/status is 401 without
+ * one. A first attempt at this used a bare fetch, and the 401 surfaced as "no template
+ * declared" — which would have silently disabled every seam surface, the exact failure
+ * the manifest work exists to remove.
+ */
+export async function sparkStatus(signal?: AbortSignal): Promise<Record<string, unknown>> {
+    const res = await sparkFetch("/v1/status", { ...(signal ? { signal } : {}) });
+    if (!res.ok) await mapSparkHttpError(res);
+    return (await res.json()) as Record<string, unknown>;
+}
+
 export async function sparkHealth(signal?: AbortSignal): Promise<SparkHealth> {
     const res = await sparkFetch("/health/ready", { signal });
     if (!res.ok) await mapSparkHttpError(res);

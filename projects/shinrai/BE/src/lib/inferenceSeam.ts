@@ -38,6 +38,7 @@
  * Nothing in this module may become a new way for an email to fail to triage.
  */
 
+import { renderWithTemplate, templateForAlias } from "./chatTemplate.ts";
 import {
     sparkConfigured,
     sparkGenerate,
@@ -90,7 +91,7 @@ export type SeamSkipReason =
     | "disabled"
     | "unconfigured"
     | "no_tenant"
-    | "unknown_model_family"
+    | "no_template_declared"
     | "identity_error"
     | "gateway_error"
     | "empty_completion"
@@ -163,74 +164,10 @@ export function seamEnabled(
 
 // ── chat templates ───────────────────────────────────────────────────────────
 //
-// Rendered here because the gateway's completion path applies none. Keyed by model
-// FAMILY, not alias, so renaming an alias cannot silently change the framing.
-
-type TemplateName = "gemma" | "chatml";
-
-/**
- * Resolve a model reference to a template family, or null when unrecognised.
- *
- * Deliberately conservative: matching is on explicit family markers, and anything
- * unmatched declines rather than defaulting. A wrong template does not error — it
- * degrades output in a way no test would catch, which is the worst failure available
- * here, so "I do not know this model" must stay a first-class answer.
- */
-export function templateFor(model: string): TemplateName | null {
-    const m = model.trim().toLowerCase();
-    if (!m) return null;
-    // The topology's `genius` alias pins gemma-4-26b-a4b-qat.
-    if (m === "genius" || m.includes("gemma")) return "gemma";
-    if (m.includes("qwen") || m.includes("qwopus")) return "chatml";
-    return null;
-}
-
-/**
- * Gemma has NO system role. The upstream template folds a system prompt into the
- * first user turn; doing anything else (inventing a `<start_of_turn>system`) puts a
- * token sequence in front of the model that it never saw in training.
- */
-function renderGemma(messages: LlmMessage[]): string {
-    const systems = messages.filter((m) => m.role === "system").map((m) => m.content.trim());
-    const rest = messages.filter((m) => m.role !== "system");
-    const preamble = systems.filter(Boolean).join("\n\n");
-
-    let out = "";
-    let firstUser = true;
-    for (const msg of rest) {
-        if (msg.role === "user") {
-            const body = firstUser && preamble ? `${preamble}\n\n${msg.content}` : msg.content;
-            firstUser = false;
-            out += `<start_of_turn>user\n${body}<end_of_turn>\n`;
-        } else {
-            out += `<start_of_turn>model\n${msg.content}<end_of_turn>\n`;
-        }
-    }
-    // A system-only conversation still has to reach the model as a user turn.
-    if (rest.length === 0 && preamble) {
-        out += `<start_of_turn>user\n${preamble}<end_of_turn>\n`;
-    }
-    out += "<start_of_turn>model\n";
-    return out;
-}
-
-function renderChatml(messages: LlmMessage[]): string {
-    let out = "";
-    for (const msg of messages) {
-        out += `<|im_start|>${msg.role}\n${msg.content}<|im_end|>\n`;
-    }
-    out += "<|im_start|>assistant\n";
-    return out;
-}
-
-const STOP: Record<TemplateName, string[]> = {
-    gemma: ["<end_of_turn>"],
-    chatml: ["<|im_end|>"],
-};
-
-export function renderPrompt(template: TemplateName, messages: LlmMessage[]): string {
-    return template === "gemma" ? renderGemma(messages) : renderChatml(messages);
-}
+// The framing is DECLARED by the model manifest and published per alias on Spark's
+// /v1/status; see lib/chatTemplate.ts for why it stopped living here. What used to
+// be in this space was a branch on the model's NAME, which meant binding a role to
+// an unlisted family silently disabled every surface below rather than erroring.
 
 /**
  * The instruction that stands in for `response_format: json_object`.
@@ -290,9 +227,23 @@ export async function seamComplete(req: SeamRequest): Promise<SeamResult> {
     if (!tenantId) return { ok: false, reason: "no_tenant" };
 
     const model = seamModel();
-    const template = templateFor(model);
+    // The ROLE is what this surface knows. Which model serves it, and how that model
+    // wants a turn framed, are both answered by Spark from the manifest — so a swap in
+    // bindings.yaml needs no change here.
+    let template;
+    try {
+        template = await templateForAlias(model, req.signal);
+    } catch (err) {
+        return {
+            ok: false,
+            reason: "no_template_declared",
+            detail: err instanceof Error ? err.message : String(err),
+        };
+    }
     if (!template) {
-        return { ok: false, reason: "unknown_model_family", detail: model };
+        // Refuse rather than reach for a default. A wrong framing does not raise; it
+        // degrades output in a way no test would catch.
+        return { ok: false, reason: "no_template_declared", detail: model };
     }
 
     let identity: CoreSparkIdentity;
@@ -315,7 +266,7 @@ export async function seamComplete(req: SeamRequest): Promise<SeamResult> {
         ? [...req.messages, { role: "user" as const, content: JSON_DIRECTIVE }]
         : req.messages;
 
-    const prompt = renderPrompt(template, messages);
+    const prompt = renderWithTemplate(template, messages);
 
     const timeoutMs = req.opts?.timeoutMs;
     const signal =
@@ -330,7 +281,7 @@ export async function seamComplete(req: SeamRequest): Promise<SeamResult> {
             max_tokens: req.opts?.maxTokens ?? 1024,
             workload_class: seamWorkloadClass(req.surface),
             identity,
-            stop: STOP[template],
+            stop: template.stop ?? [],
             ...(signal ? { signal } : {}),
         });
     } catch (err) {

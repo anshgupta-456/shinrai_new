@@ -170,8 +170,8 @@ async function hybridDocChunks(
     if (lane === "unlimited-ocr") {
         return unlimitedOcrChunks(bytes, filename);
     }
-    const qwen = await qwen9bDocChunks(bytes, filename, side);
-    if (qwen?.length) return qwen;
+    const visionChunks = await qwen9bDocChunks(bytes, filename, side);
+    if (visionChunks?.length) return visionChunks;
     return unlimitedOcrChunks(bytes, filename);
 }
 

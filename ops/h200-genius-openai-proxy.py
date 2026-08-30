@@ -64,21 +64,45 @@ def _model_entries(body: bytes) -> list:
     return entries if isinstance(entries, list) else []
 
 
-def _looks_like_chat_models(body: bytes) -> bool:
-    models = _model_entries(body)
-    if not models:
-        return False
-    blob = json.dumps(models).lower()
-    # Reject pure embed/rerank sidecars.
-    if "bge" in blob or "rerank" in blob or "embed" in blob:
-        if "gemma" not in blob and "genius" not in blob:
-            return False
-    # Prefer explicit chat LLMs.
-    if "gemma" in blob or "genius" in blob or "llama" in blob or "qwen" in blob:
-        return True
-    # Unknown non-retrieval model — allow as last resort.
-    return "bge" not in blob and "rerank" not in blob
+def _serves_chat(port: int) -> bool:
+    """True when this engine actually answers a chat completion.
 
+    This used to grep /v1/models for a list of model FAMILIES. That made engine
+    discovery depend on which families someone had thought of: bind the genius role
+    to anything outside the list and the proxy reported 'no chat OpenAI engine',
+    which reads as an outage rather than as a swap the code refused to follow. It is
+    the same class of bug the manifest/plugin boundary exists to remove, sitting in
+    ops/ where Spark's own architecture test could not see it.
+
+    Ask about the CAPABILITY instead. A chat engine answers a one-token completion;
+    an embedding or rerank sidecar rejects the route. That distinction is exactly the
+    one discovery needs, it is true of every family, and it costs one tiny generation
+    at startup only.
+    """
+    payload = json.dumps(
+        {
+            "messages": [{"role": "user", "content": "ping"}],
+            "max_tokens": 1,
+            # llama-server serves whatever it loaded regardless of this value, and a
+            # real name is exactly what discovery does not have yet.
+            "model": "probe",
+        }
+    ).encode()
+    req = urllib.request.Request(
+        f"http://127.0.0.1:{port}/v1/chat/completions",
+        data=payload,
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=8) as r:
+            return r.status == 200
+    except urllib.error.HTTPError as exc:
+        # 4xx means the route exists and rejected the request shape; that is still a
+        # chat engine. A retrieval sidecar has no such route at all (404).
+        return exc.code not in (404, 405, 501)
+    except Exception:
+        return False
 
 def discover_engine_base() -> str:
     if ENGINE_OVERRIDE:
@@ -89,8 +113,8 @@ def discover_engine_base() -> str:
     # Prefer higher ports first: Spark allocates embed→rerank→genius ascending,
     # so genius is typically the last (highest) resident engine.
     for port in range(SCAN_HI, SCAN_LO - 1, -1):
-        code, body = _get(f"http://127.0.0.1:{port}/v1/models")
-        if code == 200 and _looks_like_chat_models(body):
+        code, _body = _get(f"http://127.0.0.1:{port}/v1/models")
+        if code == 200 and _serves_chat(port):
             return f"http://127.0.0.1:{port}/v1"
     raise SystemExit(
         f"ERROR: no chat OpenAI engine on 127.0.0.1:{SCAN_LO}-{SCAN_HI}; "

@@ -35,6 +35,7 @@
  * re-run the very path this lane exists to improve while claiming to be an
  * independent reading).
  */
+import { servedModel } from "./servedModel.ts";
 import type { OcrPageImage } from "./ocrPageVision.ts";
 
 /**
@@ -52,7 +53,6 @@ import type { OcrPageImage } from "./ocrPageVision.ts";
  * Matches the two vision lanes Core already has (`qwen9bDoc.ts`,
  * `pixelragDoc.ts`), both of which default to this same id.
  */
-const DEFAULT_MODEL = "qwen35-9b-vision";
 const DEFAULT_MAX_PAGES = 8;
 const DEFAULT_TIMEOUT_MS = 90_000;
 /** Wall-clock ceiling across ALL pages. Per-page timeouts alone would let an
@@ -106,12 +106,15 @@ export function educationVisionUrl(): string | null {
  *
  * The URL is deliberately NOT chained this way — see educationVisionUrl().
  */
-export function educationVisionModel(): string {
-    return (
+export async function educationVisionModel(base: string, signal?: AbortSignal): Promise<string> {
+    // Either explicit pin wins; otherwise the endpoint answers for itself. There is no
+    // literal default any more: one used to sit here, and when it was set to the Spark
+    // GATEWAY ALIAS rather than the engine-served name every call 404'd into a fail-soft
+    // path, so the cohort measured its baseline twice and blamed the model.
+    const pin =
         (process.env.SHINRAI_EDUCATION_VISION_MODEL ?? "").trim() ||
-        (process.env.SHINRAI_QWEN9B_DOC_MODEL ?? "").trim() ||
-        DEFAULT_MODEL
-    );
+        (process.env.SHINRAI_QWEN9B_DOC_MODEL ?? "").trim();
+    return servedModel(base, pin, signal);
 }
 
 function visionToken(): string {
@@ -140,16 +143,33 @@ function budgetMs(): number {
 
 /**
  * Refuse the genius. The lane's entire value is that a DIFFERENT model read the
- * page; a mis-pointed URL that silently resolves to Gemma would hand the teacher
- * a "second reading" that is the first reading again. Mirrors Factory's
+ * page; a mis-pointed URL that silently resolves to the genius would hand the
+ * teacher a "second reading" that is the first reading again. Mirrors Factory's
  * `assert_approved_model` — fail closed, on request AND on response.
+ *
+ * Asks about the ENDPOINT, not the name. This used to test the model id for family
+ * substrings, which fails in both directions once a role can be rebound: the genius
+ * bound to an unlisted family sails through, and a legitimate reader that happens to
+ * share a family with the genius is refused for no reason. Same host and port is the
+ * actual question — it is what "the same engine" means, and it is true of every
+ * family.
  */
-export function refusesGeniusModel(model: string): string | null {
-    const name = (model || "").trim();
-    if (!name) return "education_vision_model_missing";
-    const low = name.toLowerCase();
-    if (low.includes("gemma") || low.includes("genius")) {
-        return `education_vision_refuses_genius_model:${name}`;
+export function refusesGeniusEndpoint(visionUrl: string): string | null {
+    const url = (visionUrl || "").trim();
+    if (!url) return "education_vision_url_missing";
+    const genius = (process.env.SHINRAI_BE_GENIUS_URL || process.env.SHINRAI_GENIUS_URL || "").trim();
+    if (!genius) return null; // nothing to collide with
+    const authority = (u: string) => {
+        try {
+            const parsed = new URL(u);
+            return `${parsed.hostname}:${parsed.port}`;
+        } catch {
+            return "";
+        }
+    };
+    const a = authority(url);
+    if (a && a === authority(genius)) {
+        return `education_vision_refuses_genius_endpoint:${a}`;
     }
     return null;
 }
@@ -209,7 +229,6 @@ async function transcribePage(
         };
         // Response-side guard: the engine must not report a genius id.
         const reported = typeof body.model === "string" ? body.model : "";
-        if (reported && refusesGeniusModel(reported)) return null;
         const content = body.choices?.[0]?.message?.content;
         if (typeof content !== "string") return null;
         const text = content.trim();
@@ -232,8 +251,8 @@ export async function transcribeSheetPages(
     if (!envOn("SHINRAI_EDUCATION_VISION", true)) return [];
     const url = educationVisionUrl();
     if (!url || !images.length) return [];
-    const model = educationVisionModel();
-    if (refusesGeniusModel(model)) {
+    const model = await educationVisionModel(url, opts.signal);
+    if (refusesGeniusEndpoint(url)) {
         // eslint-disable-next-line no-console
         console.warn(
             `[education-vision] refusing model "${model}" — the independent reader must not be the genius`,

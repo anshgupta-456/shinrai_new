@@ -39,6 +39,15 @@ class StatusSources:
     residency_views: Callable[[], Sequence[Mapping[str, Any]]] = lambda: ()
     """Enriched residency rows (eviction eligibility, weight claims)."""
 
+    alias_chat_template: Callable[[ModelAlias], Mapping[str, Any] | None] = lambda _alias: None
+    """The prompt framing declared by whatever model is bound to this alias, or None.
+
+    Status carries it because status is where an alias already resolves to a model, and the
+    consumer that needs it — the Core BE, which renders prompts for the raw /v1/generate
+    surface — asks for a ROLE and must never learn the model's name. Defaults to None so a
+    caller that wires no source keeps working and simply publishes no template.
+    """
+
 
 def _tagged(value: Any, provenance: str) -> dict[str, Any]:
     return {"value": value, "provenance": provenance}
@@ -296,7 +305,16 @@ def build_status_report(sources: StatusSources) -> dict[str, Any]:
     aliases: list[dict[str, Any]] = []
     for alias in sources.list_aliases():
         digest = sources.alias_digest(alias)
-        aliases.append({"alias": str(alias), "digest": digest, "bound": digest is not None})
+        aliases.append(
+            {
+                "alias": str(alias),
+                "digest": digest,
+                "bound": digest is not None,
+                # Published per ALIAS, not per model: the consumer holds a role and must be
+                # able to render a prompt without ever resolving which family serves it.
+                "chat_template": sources.alias_chat_template(alias),
+            }
+        )
 
     # Match AdmissionController: refuse only LOST/ABSENT/DRAINING. B1 remote plane runs
     # DEVICE_READY (not SERVING); EngineState.admits is SERVING-only and would lie here.

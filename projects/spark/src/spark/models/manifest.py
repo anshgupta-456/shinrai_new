@@ -31,7 +31,7 @@ from enum import StrEnum
 from typing import Annotated, Any, Final, Literal, override
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 from yaml import YAMLError
 
 from spark.common.ids import ModelDigest
@@ -297,6 +297,80 @@ class Runtime(_Section):
         return value
 
 
+class SystemRole(StrEnum):
+    """Whether the model has a system turn, or folds the system prompt into the first user one.
+
+    Structural, not cosmetic. A model without a system turn that is handed one sees a token
+    sequence it never saw in training, and the result is degraded output rather than an error.
+    """
+
+    NATIVE = "native"
+    FOLDED = "folded"
+
+
+class Turn(_Section):
+    """How one conversational turn is framed for this model."""
+
+    prefix: str = ""
+    suffix: str = ""
+
+
+class ChatTemplate(_Section):
+    """The prompt framing a chat model expects, declared STRUCTURALLY.
+
+    Spark serves ``/v1/generate``, a raw completion surface that applies no template, so
+    something downstream has to know how a turn is framed. Until now that knowledge lived in
+    the Core BE as a branch on the model's NAME — a substring test per known family, with a
+    decline for anything unrecognised. Bind a role to a family outside that list and every
+    affected surface stopped working, silently, by taking the decline branch.
+
+    That is the same mistake the no-model-specific-logic test exists to prevent, one layer
+    downstream of where the test could see it. The fix is not a longer list of families; it is
+    to stop naming families at all.
+
+    So this section carries the STRINGS, not a family label. A consumer concatenates
+    ``prefix + content + suffix`` per turn and appends ``generation_prefix``; it never learns
+    which model it is talking to, and a new family is a manifest field rather than a code
+    change. Declaring a family LABEL here would merely have moved the lookup table into the
+    consumer and kept the branch alive.
+
+    ``system_role`` is separate because it is not a string but a STRUCTURAL fact: some models
+    have no system turn at all, and the upstream template folds the system prompt into the
+    first user turn. Inventing a system turn for such a model puts a token sequence in front of
+    it that it never saw in training — output degrades rather than erroring, which is the worst
+    failure available here.
+    """
+
+    user: Turn
+    assistant: Turn
+    system: Turn | None = None
+    """The system turn's framing, when the model HAS one. Omit for ``system_role=folded``."""
+
+    system_role: SystemRole
+    generation_prefix: str = ""
+    """Appended after the last turn to hand the floor to the model."""
+
+    stop: tuple[str, ...] = ()
+    """Sequences that end a generation. Empty means the model stops on its own EOS."""
+
+    @model_validator(mode="after")
+    def _system_turn_matches_role(self) -> "ChatTemplate":
+        if self.system_role is SystemRole.NATIVE and self.system is None:
+            raise _RefusalError(
+                "system_role=native requires a system turn framing",
+                code=ManifestCode.MISSING_FIELD,
+                path="capabilities.chat_template.system",
+            )
+        if self.system_role is SystemRole.FOLDED and self.system is not None:
+            raise _RefusalError(
+                "system_role=folded means the system prompt joins the first user turn; a "
+                "system framing would never be used",
+                code=ManifestCode.INCONSISTENT,
+                path="capabilities.chat_template.system",
+            )
+        return self
+
+
 class Capabilities(_Section):
     modalities: tuple[Modality, ...] = Field(min_length=1)
     features: tuple[Feature, ...] = ()
@@ -306,6 +380,10 @@ class Capabilities(_Section):
 
     max_context: Count
     supports_chunked_prefill: Flag
+
+    chat_template: ChatTemplate | None = None
+    """Required when ``features`` includes ``chat`` — see model_post_init. Absent for
+    embedding and rerank models, which are never prompted conversationally."""
 
     _dedupe = field_validator("modalities", "features", "languages")(_unique)
 
@@ -581,6 +659,20 @@ class ModelManifest(_Section):
                 "way to distinguish a mistyped KV coefficient from a different model",
                 code=ManifestCode.MISSING_FIELD,
                 path="resources.iswa",
+            )
+        if Feature.CHAT in self.capabilities.features and self.capabilities.chat_template is None:
+            raise _RefusalError(
+                "features includes chat but no chat_template is declared: /v1/generate applies "
+                "no framing, so a consumer would have to guess it from the model name — the "
+                "branch this field exists to delete",
+                code=ManifestCode.MISSING_FIELD,
+                path="capabilities.chat_template",
+            )
+        if Feature.CHAT not in self.capabilities.features and self.capabilities.chat_template is not None:
+            raise _RefusalError(
+                "chat_template is meaningless on a model that does not declare the chat feature",
+                code=ManifestCode.INCONSISTENT,
+                path="capabilities.chat_template",
             )
         if self.resources.attention is not Attention.ISWA and self.resources.iswa is not None:
             raise _RefusalError(

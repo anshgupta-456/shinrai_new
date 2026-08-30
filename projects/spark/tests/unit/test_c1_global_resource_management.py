@@ -58,6 +58,17 @@ def _aux_manifest(
         "languages": ["en"],
         "max_context": 1024,
         "supports_chunked_prefill": True,
+        # Declaring chat obliges a framing. The strings are arbitrary here — this
+        # fixture exercises budget and eviction, not prompting — but a manifest that
+        # claims chat without a template is exactly what the schema now refuses.
+        "chat_template": {
+            "system_role": "native",
+            "system": {"prefix": "<s>", "suffix": "</s>"},
+            "user": {"prefix": "<u>", "suffix": "</u>"},
+            "assistant": {"prefix": "<a>", "suffix": "</a>"},
+            "generation_prefix": "<a>",
+            "stop": ["</a>"],
+        },
     }
     doc["resources"] = {
         "quantization": "q4_0",

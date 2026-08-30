@@ -11,13 +11,18 @@ Separate pages with a line containing only <PAGE> (one marker between each page)
 const DOC_USER =
     "Convert this document page to structured Markdown for a CAD/RFQ pipeline.";
 
+import { servedModel } from "./servedModel.ts";
+
 function qwen9bDocBase(): string | null {
     const u = (process.env.SHINRAI_QWEN9B_DOC_URL || "").trim().replace(/\/+$/, "");
     return u || null;
 }
 
-function qwen9bDocModel(): string {
-    return (process.env.SHINRAI_QWEN9B_DOC_MODEL || "qwen35-9b-vision").trim();
+/** What the vision endpoint serves. Resolved from the endpoint, never assumed:
+ *  a literal default here is a guess that survives a model swap and 404s at request
+ *  time inside a fail-soft path, which is how the original wiring bug hid. */
+async function visionDocModel(base: string, signal?: AbortSignal): Promise<string> {
+    return servedModel(base, process.env.SHINRAI_QWEN9B_DOC_MODEL, signal);
 }
 
 function mimeForFilename(filename: string): string {
@@ -109,7 +114,7 @@ export async function qwen9bDocChunks(
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
-                model: qwen9bDocModel(),
+                model: await visionDocModel(apiBase),
                 messages: [
                     { role: "system", content: DOC_SYSTEM },
                     { role: "user", content },
