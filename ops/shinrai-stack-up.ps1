@@ -350,6 +350,10 @@ function Ensure-Factory {
   }
   $env:SHINRAI_BE_GENIUS_URL = "http://host.docker.internal:8910/v1"
   $env:SHINRAI_UNLIMITED_OCR_URL = "http://host.docker.internal:9010"
+  # Web backend lives on the H200 and reaches the laptop through the :8230
+  # tunnel forward. Core only PROBES it for the health surface - the actual
+  # searching is done by Hermes, on the H200, loopback-local to SearXNG.
+  $env:SHINRAI_BE_SEARXNG_URL = "http://host.docker.internal:8230"
   $env:FACTORY_INGEST_URL = "http://host.docker.internal:8209"
   $env:FACTORY_PIPELINE_MODE = "pipeline_a"
   $env:FACTORY_VISION_BACKEND = "genius"
@@ -420,7 +424,8 @@ function Show-Matrix {
     @{ n = "OCR (tunnel)"; p = 9010; u = "http://127.0.0.1:9010/health"; opt = $false },
     @{ n = "ASR (tunnel)"; p = 8211; u = "http://127.0.0.1:8211/health"; opt = $true },
     @{ n = "Ingest (tunnel)"; p = 8209; u = "http://127.0.0.1:8209/health"; opt = $false },
-    @{ n = "Paddle (tunnel)"; p = 8829; u = $null; opt = $true }
+    @{ n = "Paddle (tunnel)"; p = 8829; u = $null; opt = $true },
+    @{ n = "SearXNG (tunnel)"; p = 8230; u = "http://127.0.0.1:8230/healthz"; opt = $true }
   )
   $fail = 0
   foreach ($r in $rows) {

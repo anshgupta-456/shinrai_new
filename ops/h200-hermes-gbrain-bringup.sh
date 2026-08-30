@@ -144,6 +144,26 @@ start_hermes() {
   export SHINRAI_GENIUS_MODEL="$MODEL"
   unset SHINRAI_FASTLANE_URL SHINRAI_BE_FASTLANE_URL || true
 
+  # ── Web backend (SEARXNG_URL) ───────────────────────────────────────────────
+  # mk-home writes SEARXNG_URL into the home .env ONLY when it is set, and that
+  # single line is what lights up the hermes research toolset. Miss it and the
+  # composer globe becomes a lie: webGate() tells the model "WEB ACCESS: ENABLED"
+  # while web_research has no backend to call, so the turn answers from stale
+  # parametric memory instead of the live web — the worst of both worlds.
+  #
+  # Ensure the service FIRST, so a cold box and the :8899 SKU warm path both get
+  # a working backend without anyone starting it by hand. Fail-soft: if SearXNG
+  # cannot come up we leave SEARXNG_URL UNSET rather than pointing hermes at a
+  # dead port — an honest "no web backend" beats a hanging tool call.
+  SEARXNG_URL="${SHINRAI_SEARXNG_URL:-${SEARXNG_URL:-http://127.0.0.1:8230}}"
+  if bash "$REPO_ROOT/ops/h200-searxng-bringup.sh" >/dev/null 2>&1     || curl -sf --max-time 10 "${SEARXNG_URL%/}/search?q=ping&format=json" >/dev/null 2>&1; then
+    export SEARXNG_URL
+    echo "[web] SearXNG backend $SEARXNG_URL"
+  else
+    unset SEARXNG_URL || true
+    echo "[web] WARN: no SearXNG backend — web_research will report searxng_unconfigured" >&2
+  fi
+
   mkdir -p "$HOME_DIR"
   EXISTING_KEY=""
   if [[ -f "$KEY_FILE" ]]; then

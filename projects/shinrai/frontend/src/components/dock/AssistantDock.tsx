@@ -219,7 +219,10 @@ export function AssistantDock({ page, context, documentId, suggestions }: Assist
                         prev.map((t) => (t.id === assistantId ? reduceTurnEvent(t, ev) : t)),
                     );
                 },
-                false, // the dock has no globe; the BE's conductor may still auto-enable web
+                // The dock has no globe, so its turns never reach the web. This used
+                // to note that the conductor might auto-enable it anyway; that is no
+                // longer true — the globe is the sole authority, so false means off.
+                false,
                 documentId,
             );
             if (firstAsk) {

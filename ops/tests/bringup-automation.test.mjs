@@ -203,3 +203,89 @@ test("no .ps1 assigns a read-only PowerShell automatic variable", () => {
         });
     }
 });
+
+test("web access is opt-in: the composer globe is the only thing that enables it", () => {
+    // The 2026-07-02 "web is always/auto" directive was reversed. It used to read
+    // `body.web_enabled === true || plan.web`, so a 4B classifier could put the
+    // turn on the public internet for a query the operator never marked as a web
+    // query. Outbound network access is the one capability that must not be
+    // granted by inference — a wrong guess leaks the fact of the question, and on
+    // an on-prem deployment the operator's globe click IS the consent record.
+    const chats = read("projects/shinrai/BE/src/routes/chats.ts");
+    const line = chats
+        .split("\n")
+        .find((l) => /^\s*const webEnabled\s*=/.test(l));
+    assert.ok(line, "routes/chats.ts should still derive webEnabled once");
+    assert.equal(
+        line.trim(),
+        "const webEnabled = body.web_enabled === true;",
+        "webEnabled must come from the request body alone — no plan/heuristic OR",
+    );
+
+    // And the composer starts with the globe off, so nothing is enabled by default.
+    const page = read("projects/shinrai/frontend/src/app/(shell)/[product]/assistant/page.tsx");
+    assert.match(
+        page,
+        /const \[webEnabled, setWebEnabled\] = useState\(false\)/,
+        "the assistant composer must default the globe to OFF",
+    );
+    // The initial state is not enough on its own: openChat() and startNewChat()
+    // both re-seed the toggle on every chat switch, and they used to re-seed it
+    // to true. The mount default read as opt-in while the very first navigation
+    // silently turned web back on. Only the user's own toggle may raise it, and
+    // that one is a functional update (v => !v), never a literal true.
+    assert.ok(
+        !/setWebEnabled\(true\)/.test(page),
+        "nothing may force the globe ON — only the operator's toggle raises it",
+    );
+});
+
+test("the web backend is brought up automatically and reaches Hermes", () => {
+    // Hermes lights up its research toolset SOLELY on SEARXNG_URL, and mk-home
+    // writes that line only when the variable is set at bring-up time. Before
+    // this was wired, clicking the globe told the model "WEB ACCESS: ENABLED"
+    // while web_research had no backend — so it answered from stale parametric
+    // memory and looked like a hallucination rather than a missing service.
+    const bringup = read("ops/h200-searxng-bringup.sh");
+    assert.match(bringup, /format=json/, "health must be a real JSON search, not /healthz");
+
+    // The CPU sidecar pass must RUN it, so :8230 is never a manual step. Match
+    // the invocation, not the filename: the script is also named in a `need`
+    // existence check, and matching that let a mutation delete the actual call
+    // while the gate stayed green.
+    const serverSteps = read("ops/h200-server-bringup.sh")
+        .split(/\r?\n/)
+        .filter((l) => !l.trim().startsWith("#"));
+    assert.ok(
+        serverSteps.some((l) => /\bbash "\$OPS\/h200-searxng-bringup\.sh"/.test(l)),
+        "server bringup must actually run the SearXNG bringup, not merely require it",
+    );
+
+    // The Hermes bring-up must export SEARXNG_URL *before* mk-home runs, or the
+    // home .env is written without it and the toolset stays dark until someone
+    // recreates the home by hand. The :8899 SKU warm path goes through here too.
+    const hermes = read("ops/h200-hermes-gbrain-bringup.sh");
+    const code = hermes
+        .split("\n")
+        .filter((l) => !l.trim().startsWith("#"))
+        .join("\n");
+    const exportAt = code.indexOf("export SEARXNG_URL");
+    const mkHomeAt = code.indexOf('bash "$MK"');
+    assert.ok(exportAt > -1, "hermes bringup must export SEARXNG_URL");
+    assert.ok(mkHomeAt > -1, "hermes bringup must still call mk-home");
+    assert.ok(exportAt < mkHomeAt, "SEARXNG_URL must be exported before mk-home writes the home .env");
+
+    // mk-home is the single writer of that line — pin the contract it depends on.
+    assert.match(
+        read("projects/shinrai/agents/runtime/mk-home.sh"),
+        /SEARXNG_URL=\$\{SEARXNG_URL\}/,
+        "mk-home must persist SEARXNG_URL into the runtime home",
+    );
+
+    // Core probes it for the health surface, which needs the tunnel forward.
+    assert.match(
+        read("ops/h200-spark-laptop-tunnel.ps1"),
+        /"-L", "8230:127\.0\.0\.1:8230"/,
+        "tunnel must forward :8230",
+    );
+});

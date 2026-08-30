@@ -60,6 +60,7 @@ GBRAIN_LOCAL="${H200_GBRAIN_LOCAL_PORT:-8210}"
 ASR_LOCAL="${H200_ASR_LOCAL_PORT:-8211}"
 INGEST_LOCAL="${H200_INGEST_LOCAL_PORT:-8209}"
 PADDLE_LOCAL="${H200_PADDLE_LOCAL_PORT:-8829}"
+SEARXNG_LOCAL="${H200_SEARXNG_LOCAL_PORT:-8230}"
 PID_FILE="${H200_SPARK_TUNNEL_PID:-/tmp/h200-spark-tunnel.pid}"
 MODE=foreground
 
@@ -103,6 +104,7 @@ SSH_OPTS=(
   -L "${ASR_LOCAL}:127.0.0.1:8211"
   -L "${INGEST_LOCAL}:127.0.0.1:8209"
   -L "${PADDLE_LOCAL}:127.0.0.1:8829"
+  -L "${SEARXNG_LOCAL}:127.0.0.1:8230"
 )
 
 echo "[h200-spark-tunnel] ${HOST}"
@@ -116,6 +118,7 @@ echo "  localhost:${GBRAIN_LOCAL} → H200 127.0.0.1:8210 (GBrain)"
 echo "  localhost:${ASR_LOCAL} → H200 127.0.0.1:8211 (ASR)"
 echo "  localhost:${INGEST_LOCAL} → H200 127.0.0.1:8209 (ingest sidecar)"
 echo "  localhost:${PADDLE_LOCAL} → H200 127.0.0.1:8829 (PaddleOCR)"
+echo "  localhost:${SEARXNG_LOCAL} → H200 127.0.0.1:8230 (SearXNG web backend)"
 echo "NOTE: if an older tunnel is already up WITHOUT :8083, stop it and restart this script —"
 echo "      stale LocalForward sets omit Factory VLM and break laptop vision proofs."
 

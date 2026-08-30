@@ -24,6 +24,7 @@
 #   SKIP_PADDLE=1     — skip Paddle
 #   SKIP_INGEST=1     — skip ingest sidecar
 #   SKIP_ASR=1        — skip ASR
+#   SKIP_SEARXNG=1    — skip SearXNG :8230 (web_research then has no backend)
 #   SKIP_SMOKE=1      — skip platform live cutover smoke after Spark
 #   SHINRAI_SPARK_TOKEN / H200_SPARK_TOKEN_IDENTITY — passed through to B1 bringup
 set -euo pipefail
@@ -39,6 +40,7 @@ SKIP_OCR="${SKIP_OCR:-0}"
 SKIP_PADDLE="${SKIP_PADDLE:-0}"
 SKIP_INGEST="${SKIP_INGEST:-0}"
 SKIP_ASR="${SKIP_ASR:-0}"
+SKIP_SEARXNG="${SKIP_SEARXNG:-0}"
 SKIP_SMOKE="${SKIP_SMOKE:-0}"
 SKIP_HERMES_GBRAIN="${SKIP_HERMES_GBRAIN:-0}"
 
@@ -51,6 +53,7 @@ need "$OPS/h200-unlimited-ocr-bringup.sh"
 need "$OPS/h200-paddle-ocr-bringup.sh"
 need "$OPS/h200-ingest-bringup.sh"
 need "$OPS/h200-asr-bringup.sh"
+need "$OPS/h200-searxng-bringup.sh"
 need "$OPS/h200-server-port-audit.sh"
 
 spark_token() {
@@ -165,6 +168,21 @@ if [[ "$SKIP_ASR" != "1" ]]; then
   fi
 else
   echo "[skip] asr (SKIP_ASR=1)"
+fi
+
+# --- SearXNG :8230 (CPU, warm / fail-soft) ---
+# The only web backend in the artifact. Hermes lights up its research toolset
+# solely on SEARXNG_URL, so without this the assistant's globe button is a
+# no-op: the model is told web is enabled and then has nothing to call.
+# Fail-soft on purpose — a metasearch outage must not block the AI plane.
+if [[ "$SKIP_SEARXNG" != "1" ]]; then
+  if bash "$OPS/h200-searxng-bringup.sh"; then
+    echo "searxng OK"
+  else
+    echo "WARN: SearXNG :8230 not up — web_research will report no backend"
+  fi
+else
+  echo "[skip] searxng (SKIP_SEARXNG=1)"
 fi
 
 # --- Spark B1 (GPU1) — last / heaviest ---

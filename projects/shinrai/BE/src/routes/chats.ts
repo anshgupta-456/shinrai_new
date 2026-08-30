@@ -62,12 +62,13 @@ function parseTurnLocale(raw: unknown): "en" | "ja" {
 }
 
 /**
- * Web-intent auto-detect (founder directive 2026-07-02: "web should be always
- * enabled or auto-enabled whenever the query needs it"). Chat now defaults web
- * ON; this additionally rescues an explicit-OFF turn whose query CLEARLY needs
- * current/external info, so the assistant never dead-ends on "turn on the globe
- * and resend." web_research only ever sends the QUERY (never tenant data), and
- * all fetched content stays UNTRUSTED per the persona — so auto-enable is safe.
+ * Web-intent heuristic. SUPERSEDED as a gate: it no longer enables web on its own.
+ *
+ * The 2026-07-02 directive ("web should be always enabled or auto-enabled whenever
+ * the query needs it") was reversed — web is now strictly operator-controlled and
+ * defaults OFF. This function survives only as an INPUT to the conductor's plan,
+ * which still decides local GBrain grounding; the returned boolean never reaches
+ * the web gate. See the webEnabled assignment for the full rationale.
  */
 function detectWebIntent(message: string): boolean {
     const m = message.toLowerCase();
@@ -307,14 +308,27 @@ export function chatsRouter(): Router {
         // CONDUCTOR (Fugu-style): the E4B Worker plans the turn (web + grounding +
         // complexity) in one cheap call, upgrading the brittle keyword regexes to a
         // real classifier. Fail-soft — on any error it returns the regex heuristics.
-        // An explicit globe ON always forces web; the plan can only ADD web/ground.
+        // WEB IS STRICTLY OPERATOR-CONTROLLED (founder directive, supersedes the
+        // 2026-07-02 "web is always/auto" decision recorded in AGENTS.md).
+        //
+        // This used to be `body.web_enabled === true || plan.web`, so the conductor
+        // could turn outbound web ON for a turn the operator had left the globe OFF
+        // for. Outbound network access is the one capability a user should never get
+        // by inference: on an on-prem appliance "the box reached the internet" must
+        // be a decision someone made, not a classifier's guess about intent.
+        // Now: the globe is the ONLY thing that enables web. Default off.
+        //
+        // The conductor still runs — it plans GROUNDING (plan.ground), which is
+        // purely local GBrain retrieval and carries no egress. plan.web is retained
+        // in the log only, so a divergence between what the planner would have done
+        // and what the operator actually asked for stays observable.
         const heuristicWeb = detectWebIntent(message);
         const heuristicGround = shouldPreGroundInBrain(chatId, message);
         const plan = await planTurn(message, { web: heuristicWeb, ground: heuristicGround });
-        const webEnabled = body.web_enabled === true || plan.web;
+        const webEnabled = body.web_enabled === true;
         // eslint-disable-next-line no-console
         console.log(
-            `[conductor] plan source=${plan.source} web=${plan.web} ground=${plan.ground} complexity=${plan.complexity} (globe=${body.web_enabled === true})`,
+            `[conductor] plan source=${plan.source} web_suggested=${plan.web} ground=${plan.ground} complexity=${plan.complexity} — web_enabled=${webEnabled} (globe is the sole authority)`,
         );
         // FE chrome locale (EN/JA toggle) — drives all assistant answer language
         // (see localeGate + persona LANGUAGE POLICY).

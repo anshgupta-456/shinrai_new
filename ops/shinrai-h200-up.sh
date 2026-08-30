@@ -115,6 +115,7 @@ status_matrix() {
   _row 8209 "/health" "ingest-sidecar" "WARM" || true
   _row 8211 "/health" "asr-whisper" "WARM" || true
   _row 8700 "/health" "sil" "WARM" || true
+  _row 8230 "/healthz" "searxng-web" "WARM" || true
   _row 8210 "/health" "gbrain" "REQUIRED" || fail=1
   _row 8899 "/health" "hermes-sku-warm" "REQUIRED" || fail=1
   _row 8801 "/health" "hermes-corp" "COLD-OK" || true
@@ -211,7 +212,7 @@ else
   bash "$ROOT/ops/h200-1gpu-plane.sh"
   export SKIP_SPARK=1
   export SKIP_OCR=1
-  log "CPU remainder: paddle · ingest · ASR · genius proxy · Hermes ×3 · GBrain"
+  log "CPU remainder: paddle · ingest · ASR · SearXNG · genius proxy · Hermes ×3 · GBrain"
   bash "$ROOT/ops/h200-server-bringup.sh"
 fi
 

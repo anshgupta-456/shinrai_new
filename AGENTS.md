@@ -15,6 +15,41 @@
 
 ## 0. RESUME — where things stand
 
+> 🟢 **2026-08-30 WEB IS OPT-IN AND ACTUALLY WORKS — SearXNG :8230 live on the H200; the vendored web toolset gate leak CLOSED.**
+> **Founder directive REVERSES the 2026-07-02 "web is always/auto" decision:** the composer 🌐 globe is now the SOLE
+> authority for outbound web access, and it defaults **OFF**. `routes/chats.ts` reads `body.web_enabled === true` with no
+> `|| plan.web`; the conductor still plans local GBrain grounding, but its web signal no longer reaches the gate.
+> `detectWebIntent` survives only as an input to that plan. FE: `useState(false)` **and** both chat-switch re-seeds
+> (`openChat` / `startNewChat`) now set `false` — the mount default alone was not enough, the first navigation used to
+> turn web back on silently. AssistantDock has no globe and passes `false`.
+> **THE BACKEND DID NOT EXIST.** `SEARXNG_URL` gates the whole hermes research toolset and nothing on the H200 ever set
+> it, so an enabled turn was told "WEB ACCESS: ENABLED" and then answered from stale parametric memory — indistinguishable
+> from a working search. Now: `ops/h200-searxng-bringup.sh` (rootless **podman** — `docker info` fails for this account,
+> same reason llama.cpp is built from source) runs `searxng/searxng` on loopback **:8230**, health-checked by a real
+> `format=json` search (`/healthz` answers 200 with JSON disabled or every engine blocked). Wired into
+> `h200-server-bringup.sh` (fail-soft CPU sidecar) AND into `h200-hermes-gbrain-bringup.sh` **before mk-home**, so the
+> `:8899` SKU warm path configures it with no manual step — verified: all three homes carry
+> `SEARXNG_URL=http://127.0.0.1:8230`. Tunnels forward :8230; Core probes it via `SHINRAI_BE_SEARXNG_URL` for health only
+> (the searching happens on the H200, loopback-local).
+> 🔴 **SECURITY — the ironclad gate covered only ONE door.** `web_research` is SHINRAI's own tool and always checked
+> `web_disabled()`. The **vendored `web` toolset (`web_search` / `web_extract`) did not** — only the persona instruction
+> stood in front of it, which is probabilistic. Proven live: one globe-OFF run correctly refused `web_research` while the
+> next reached kubernetes.io through `web_search`. Inert for as long as no SearXNG existed; live the moment one did.
+> Closed additively in `agents/shinrai/runtime_hooks.py`: `_install_web_toolset_guard()` wraps every `web`-toolset handler
+> with the same fail-closed check, installed from the existing `configure_session_from_run_body` seam (**no new vendored
+> edit**), re-scanned every run (hermes discovers web plugins lazily — a one-shot latch leaves late arrivals unguarded),
+> and refusing through `tool_error` so a blocked call is an ERROR frame, not a result that merely reads like one.
+> 🔑 **Two measurement traps cost a cycle each, both worth remembering:** (1) the unit fake exposed `registry.get()`,
+> which `ToolRegistry` does not have — the guard's broad `except Exception` swallowed the AttributeError, so 12 green
+> tests sat on top of a completely ungated gateway. `test_fake_matches_the_real_registry_api` now compares the fake's
+> surface against the real class. (2) The live audit scored `tool.started` and then a non-error result as "reached the
+> web", so a correct refusal read as a leak. Only `tool.completed` **without** an error means the network was touched.
+> **GATES:** `ops/tests/bringup-automation.test.mjs` **10/10** (2 new, 7 mutations proven) · `test_web_gate.py` **13/13**
+> (5 new, 3 mutations proven, run under the H200 venv where the real `ToolRegistry` is importable) · BE + FE typecheck.
+> **LIVE PROOF** (`ops/h200-web-optin-prove.py`, education): globe OFF → `web_search` attempted, refused, answer tells the
+> operator to enable the toggle; globe ON → `web_search` succeeds, answers `1.37 (kubernetes.io/releases)`.
+
+
 > 🟢 **2026-07-14 FACTORY ACCEPTED MAINLINE ASSEMBLED; SOURCE-VERIFIED, DEPLOY GATE OPEN.**
 > The clean Factory baseline and independently accepted mail-intake, relational catalog, immutable routing-evidence,
 > and crash-atomic promotion slices are reconstructed in one linear candidate. Open Design remains an unmodified

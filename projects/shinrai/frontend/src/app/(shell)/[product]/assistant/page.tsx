@@ -189,10 +189,9 @@ export default function AssistantPage() {
     const [turns, setTurns] = useState<TraceTurn[]>([]);
     const [input, setInput] = useState("");
     const [busy, setBusy] = useState(false);
-    // Web access defaults ON (founder directive 2026-07-02: "web should be always
-    // enabled or auto-enabled whenever the query needs it"). The globe is now an
-    // opt-OUT for privacy; even when off, the BE auto-enables on clear web intent.
-    const [webEnabled, setWebEnabled] = useState(true);
+    // Default OFF: outbound web access is opt-in per turn. The operator clicks the
+    // globe to allow this turn to leave the box; nothing enables it on their behalf.
+    const [webEnabled, setWebEnabled] = useState(false);
     const abortRef = useRef<AbortController | null>(null);
     // DURABLE-RUN: the live run_id (from run_started) so Stop can cancel the run
     // SERVER-side — since runs now survive disconnect, a local abort alone would
@@ -274,7 +273,7 @@ export default function AssistantPage() {
             setChatId(id);
             setTurns([]);
             setActiveSource(null);
-            setWebEnabled(true); // web defaults ON (opt-out); BE also auto-enables on intent
+            setWebEnabled(false); // web is per-turn opt-in; never carry the globe across chats
             try {
                 const rows = dedupePersistedAssistantTurns(await getChatTurns(opts, id));
                 if (gen !== openChatGenRef.current) return;
@@ -380,7 +379,7 @@ export default function AssistantPage() {
         setHydrating(false);
         setTurns([]);
         setChatId(id);
-        setWebEnabled(true); // web defaults ON (opt-out); BE also auto-enables on intent
+        setWebEnabled(false); // web is per-turn opt-in; never carry the globe across chats
         setSuggestions(starterSuggestions(product, messages));
         void refreshChats();
     }, [refreshChats, session, product]); // eslint-disable-line react-hooks/exhaustive-deps
