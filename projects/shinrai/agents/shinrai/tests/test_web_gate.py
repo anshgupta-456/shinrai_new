@@ -22,6 +22,16 @@ from shinrai.runtime_hooks import (  # noqa: E402
     set_web_disabled,
 )
 
+def _read_agents_file(rel):
+    """Read a file under projects/shinrai/agents, reusing _AGENTS.
+
+    Built from _AGENTS rather than by walking pardir up to the repo root: the
+    first attempt counted four levels instead of five and produced
+    projects/projects/..., which failed the whole file instead of the check.
+    """
+    with open(os.path.join(_AGENTS, rel), encoding='utf-8') as fh:
+        return fh.read()
+
 _fails = 0
 
 
@@ -272,6 +282,89 @@ def test_fake_matches_the_real_registry_api():
     assert "registry.get(" not in src, "guard calls registry.get(), which ToolRegistry lacks"
 
 
+# -- Part D: web_extract must exist AND be gated -----------------------------
+
+def test_shinrai_web_extract_wins_and_is_gated():
+    """The vendored web_extract could never work here, and it was still offered.
+
+    It needs a provider whose supports_extract() is True; SearXNG -- our only
+    backend, and the only one on-prem doctrine allows -- is a metasearch
+    aggregator that does not fetch pages. Meanwhile web_research's own next_step
+    told the model to call it, so every grounded web turn was invited to make a
+    call that always failed (seen live on Education and Factory, 2026-08-30).
+
+    SHINRAI now registers web_extract over it, backed by the same guarded
+    _fetch_page deep-research already used. Two things must hold: ours must WIN
+    the registry, and because it lives in shinrai_web_read rather than the
+    vendored `web` toolset, the registry guard does NOT cover it -- so it has to
+    carry its own web_disabled() check, exactly like web_research.
+    """
+    # SOURCE assertion first, because the registry outcome alone does not pin
+    # this. Whichever module imports LAST is the one that needs permission to
+    # shadow: SHINRAI-first and the vendored registration is rejected for us;
+    # vendored-first and only override=True lets ours through. The live gateway
+    # is the second case, so dropping the flag would silently hand web_extract
+    # back to a provider that cannot fetch a page -- and a test that imports
+    # SHINRAI first would never notice.
+    src = _read_agents_file("shinrai_read/tools/web_tools.py")
+    reg = src[src.index('registry.register(' + chr(10) + '    name="web_extract"'):]
+    reg = reg[: reg.index(chr(10) + ')')]
+    assert "override=True" in reg, (
+        "the web_extract registration must pass override=True or the vendored "
+        "one wins whenever it imports first"
+    )
+    assert 'toolset="shinrai_web_read"' in reg, "web_extract must live in shinrai_web_read"
+
+    try:
+        import tools.web_tools  # noqa: F401  (vendored, registers first)
+        import shinrai_read.tools  # noqa: F401  (SHINRAI, registers over it)
+        from tools.registry import registry
+    except Exception as exc:
+        print(f"    (skipped runtime half: hermes tree unavailable: {exc})")
+        return
+
+    entry = registry.get_entry("web_extract")
+    assert entry is not None, "web_extract must be registered at all"
+    assert entry.toolset == "shinrai_web_read", (
+        f"the vendored web_extract won the registry (toolset={entry.toolset}); "
+        "it has no provider that can fetch a page"
+    )
+
+    # Its own gate, independent of _install_web_toolset_guard.
+    import shinrai.runtime_hooks as rh
+
+    rh.set_web_disabled(True)
+    try:
+        out = entry.handler({"urls": ["https://example.com/"]})
+    finally:
+        rh.set_web_disabled(False)
+    assert "OFF" in json.loads(out).get("error", ""), (
+        f"web_extract must refuse fail-closed when web is off, got {out!r}"
+    )
+
+
+def test_web_extract_never_reaches_a_private_address():
+    """A URL the model chose is untrusted input. SearXNG itself lives on
+    127.0.0.1:8230, so an unguarded extract would happily read loopback and any
+    other service on the box."""
+    try:
+        import tools.web_tools  # noqa: F401
+        import shinrai_read.tools  # noqa: F401
+        from tools.registry import registry
+    except Exception as exc:
+        print(f"    (skipped: hermes tree unavailable: {exc})")
+        return
+
+    import shinrai.runtime_hooks as rh
+
+    rh.set_web_disabled(False)
+    entry = registry.get_entry("web_extract")
+    out = entry.handler({"urls": ["http://127.0.0.1:8230/", "ftp://example.com/x"]})
+    blob = json.dumps(json.loads(out))
+    assert "blocked_not_public" in blob, f"loopback was not blocked: {blob[:200]}"
+    assert "rejected_scheme" in blob, f"non-http scheme was not rejected: {blob[:200]}"
+
+
 if __name__ == "__main__":
     print("test_web_gate:")
     check("explicit false disables", test_explicit_false_disables)
@@ -289,6 +382,8 @@ if __name__ == "__main__":
     check("guard never double-wraps", test_guard_never_double_wraps)
     check("guard catches a lazily registered tool", test_guard_catches_a_lazily_registered_tool)
     check("fake registry matches the real API", test_fake_matches_the_real_registry_api)
+    check("shinrai web_extract wins and is gated", test_shinrai_web_extract_wins_and_is_gated)
+    check("web_extract refuses private addresses", test_web_extract_never_reaches_a_private_address)
     if sys.version_info >= (3, 10):
         check("web_research refuses when OFF (no network)", test_web_research_refuses_when_disabled_without_network)
         check("web_research passes gate when ON", test_web_research_passes_gate_when_enabled)
