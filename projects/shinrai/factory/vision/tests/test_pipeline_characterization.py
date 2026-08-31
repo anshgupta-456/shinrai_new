@@ -52,14 +52,34 @@ _VLM_IR = {
 }
 
 
-def _run(monkeypatch, tmp_path: Path, *, vision_ok: bool):
+FLANGE_OCR = "FLANGE SS400  φ100  6-φ9  P.C.D 80  t=10"
+FLANGE_IR = {
+    "units": "mm",
+    "view": "front",
+    "entities": [{"id": "disk", "kind": "circle", "diameter": 100, "center": [0, 0]}],
+    "ops": [],
+    "features": [{"id": "h1", "kind": "hole", "diameter": 9, "center": [40, 0]}],
+    "dimensions": [],
+    "clarify": [],
+    "metadata": {},
+}
+
+
+def _run(monkeypatch, tmp_path: Path, *, vision_ok: bool, ocr=None, vlm_ir=None):
     """Drive the real function with only its OUTSIDE faked."""
 
+    text = ocr if ocr is not None else _OCR
+    payload = {
+        "chunks": [{"content": text, "page_start": 1, "page_end": 1}],
+        "regions": [],
+        "metadata": {"ocr_text": text},
+    }
+
     async def fake_ingest(*a, **k):
-        return copy.deepcopy(_PAYLOAD)
+        return copy.deepcopy(payload)
 
     async def fake_extract(*a, **k):
-        parsed = parse_sketch_ir(copy.deepcopy(_VLM_IR))
+        parsed = parse_sketch_ir(copy.deepcopy(vlm_ir if vlm_ir is not None else _VLM_IR))
         if vision_ok:
             return parsed
         return fp.ValidationResult(ok=False, errors=["vision_low_confidence"], ir=parsed.ir)
@@ -153,3 +173,32 @@ def test_both_branches_run_the_same_head_work(monkeypatch, tmp_path):
     for key in ("entities", "ops", "features", "verify_issues", "has_ocr_text"):
         assert main[key] == degraded[key], f"head diverged on {key}"
     assert set(_CV_KEYS) <= set(degraded["provenance"]), "degraded branch skipped CV"
+
+
+def test_the_pcd_bolt_salvage_still_places_every_bolt(monkeypatch, tmp_path):
+    """The path the original bug actually lived in.
+
+    The first version of this file did not reach it: its fixture had no circle entity
+    and no bolt pattern, so deleting the salvage entirely left all three tests green.
+    A net that cannot see the thing it was written to protect is not a net. This drawing
+    is a 6-bolt flange whose VLM reading found ONE hole — exactly the underfit the
+    salvage exists for, and exactly the "left origin holes" the file's comment names.
+    """
+    res = _run(monkeypatch, tmp_path, vision_ok=True, ocr=FLANGE_OCR, vlm_ir=FLANGE_IR)
+    assert res.ir is not None, res.errors
+    d = res.ir.model_dump()
+    holes = [f for f in (d.get("features") or []) if f.get("kind") == "hole"]
+    assert len(holes) == 6, f"OCR says 6-φ9 on a P.C.D; got {len(holes)}"
+    meta = d.get("metadata") or {}
+    assert meta.get("ocr_bolt_repair") is True
+    assert meta.get("ocr_bolt_count") == 6
+
+
+def test_the_bolt_salvage_runs_on_the_degraded_branch_too(monkeypatch, tmp_path):
+    """The whole point of §10: the degraded branch must not be a step short."""
+    res = _run(monkeypatch, tmp_path, vision_ok=False, ocr=FLANGE_OCR, vlm_ir=FLANGE_IR)
+    assert res.ir is not None, res.errors
+    d = res.ir.model_dump()
+    holes = [f for f in (d.get("features") or []) if f.get("kind") == "hole"]
+    assert len(holes) == 6, "a degraded VLM reading must still get its bolts placed"
+    assert (d.get("metadata") or {}).get("ocr_bolt_repair") is True

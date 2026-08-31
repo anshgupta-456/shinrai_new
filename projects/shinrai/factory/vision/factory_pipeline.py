@@ -1100,70 +1100,21 @@ async def run_factory_fugu_pipeline(
     if not vision_result.ok:
         if vision_result.ir is not None:
             merged = merge_sketch_ir(vision_result.ir.model_dump(), payload)
-            # Prefer merge/ingest OCR — PixelRAG markdown can drop 「2×3-の6」 callouts
-            # that the ingest chunk text still carries.
-            from factory_kernel.hole_pattern import parse_hole_pattern as _php
-
-            bolt_ocr = ocr_text or ""
-            meta_ocr = ""
-            if isinstance(merged.get("metadata"), dict):
-                meta_ocr = str(merged["metadata"].get("ocr_text") or "")
-            parts = [p for p in (bolt_ocr, meta_ocr) if str(p).strip()]
-            if parts:
-                best = max(parts, key=lambda t: (_php(t).count or 0, len(t)))
-                bolt_ocr = "\n".join(dict.fromkeys([best, *parts]))
-            family = str(plan.part_family or "unknown")
-            if family in ("unknown", "") and _php(bolt_ocr).count >= 2:
-                family = "disk"
-
-            # Degraded VLM still needs OCR/CV topology repair — previously this
-            # early-return skipped Dimension Assignment and left origin holes.
-            cv_page = None
-            if vision_images:
-                cv_page = next(
-                    (
-                        p
-                        for p in vision_images
-                        if p is not None
-                        and Path(p).suffix.lower() in {".png", ".jpg", ".jpeg", ".webp"}
-                    ),
-                    None,
-                )
-            merged, cv_meta, _cv_boost = apply_cv_to_pipeline_ir(
+            # A degraded VLM still needs the OCR/CV topology repair the main branch
+            # gets — previously this early-return skipped Dimension Assignment and left
+            # origin holes. Both branches now run the SAME head, so that divergence
+            # cannot come back by editing only one of them.
+            merged, cv_meta, _cv_boost, bolt_ocr = apply_cv_and_bolt_repair(
                 merged,
-                image_path=cv_page or image_path,
-                ocr_text=bolt_ocr,
-                part_family=family,
+                payload=payload,
+                ocr_text=ocr_text,
+                image_path=image_path,
+                vision_images=vision_images,
+                part_family_hint=str(plan.part_family or "unknown"),
             )
-            # Belt-and-suspenders: degraded VLM path must still get OCR P.C.D bolts
-            # even if OpenCV only recovered a partial Hough set.
-            from engineering_parser.cv_live import repair_disk_bolts_from_ocr
 
-            repaired, bolt_meta = repair_disk_bolts_from_ocr(
-                merged, bolt_ocr, part_family=family
-            )
-            if bolt_meta.get("ocr_bolt_repair") and isinstance(repaired, dict):
-                merged = repaired
-                cv_meta = {**(cv_meta or {}), **bolt_meta, "cv_applied": True, "cv_role": "ocr_pcd_bolts"}
-            md = dict(merged.get("metadata") or {}) if isinstance(merged.get("metadata"), dict) else {}
-            pmeta = payload.get("metadata") if isinstance(payload.get("metadata"), dict) else {}
-            for key in (
-                "cv_circle_count",
-                "cv_circles",
-                "cv_detect",
-                "cv_outline_circular",
-                "cv_outline_found",
-            ):
-                if key in pmeta and key not in md:
-                    md[key] = pmeta[key]
-            md.update(
-                {
-                    k: v
-                    for k, v in (cv_meta or {}).items()
-                    if str(k).startswith("cv_") or str(k).startswith("ocr_bolt")
-                }
-            )
-            merged["metadata"] = md
+            # Differs from the main branch deliberately: complexity is stamped from the
+            # bolt-preferred OCR here and from the plain OCR there.
             merged = stamp_drawing_complexity(merged, bolt_ocr or ocr_text)
 
             merged = _stamp_part_scope(merged, part_catalog, selected_part_id)
@@ -1230,60 +1181,19 @@ async def run_factory_fugu_pipeline(
                             basis="hole_normalize — midline redistribution",
                             impact="dimensional", reversible=True,
                         )
-        # CV was Pipeline-A-only; VLM fallback (most hard drawings) dropped it.
-        cv_page = None
-        if vision_images:
-            cv_page = next(
-                (
-                    p
-                    for p in vision_images
-                    if p is not None and Path(p).suffix.lower() in {".png", ".jpg", ".jpeg", ".webp"}
-                ),
-                None,
-            )
-        # Prefer merge/ingest OCR for bolt callouts when PixelRAG stripped them.
-        from engineering_parser.cv_live import repair_disk_bolts_from_ocr
-        from factory_kernel.hole_pattern import parse_hole_pattern as _php
-
-        bolt_ocr = ocr_text or ""
-        meta_ocr = ""
-        if isinstance(ir_merged.get("metadata"), dict):
-            meta_ocr = str(ir_merged["metadata"].get("ocr_text") or "")
-        parts = [p for p in (bolt_ocr, meta_ocr) if str(p).strip()]
-        if parts:
-            best = max(parts, key=lambda t: (_php(t).count or 0, len(t)))
-            bolt_ocr = "\n".join(dict.fromkeys([best, *parts]))
-        family = str(plan.part_family or "unknown")
-        if family in ("unknown", "") and _php(bolt_ocr).count >= 2:
-            family = "disk"
-        ir_merged, cv_meta, cv_boost = apply_cv_to_pipeline_ir(
+        # CV was Pipeline-A-only; VLM fallback (most hard drawings) dropped it. This is
+        # the same head the degraded branch runs — see apply_cv_and_bolt_repair.
+        ir_merged, cv_meta, cv_boost, bolt_ocr = apply_cv_and_bolt_repair(
             ir_merged,
-            image_path=cv_page or image_path,
-            ocr_text=bolt_ocr,
-            part_family=family,
+            payload=payload,
+            ocr_text=ocr_text,
+            image_path=image_path,
+            vision_images=vision_images,
+            part_family_hint=str(plan.part_family or "unknown"),
         )
-        repaired, bolt_meta = repair_disk_bolts_from_ocr(
-            ir_merged, bolt_ocr, part_family=family
-        )
-        if bolt_meta.get("ocr_bolt_repair") and isinstance(repaired, dict):
-            ir_merged = repaired
-            cv_meta = {**(cv_meta or {}), **bolt_meta, "cv_applied": True, "cv_role": "ocr_pcd_bolts"}
-            cv_boost = max(float(cv_boost or 0), 0.07)
-        # Carry payload CV honesty stamp into IR metadata.
-        md = dict(ir_merged.get("metadata") or {}) if isinstance(ir_merged.get("metadata"), dict) else {}
-        pmeta = payload.get("metadata") if isinstance(payload.get("metadata"), dict) else {}
-        for key in ("cv_circle_count", "cv_circles", "cv_detect", "cv_outline_circular", "cv_outline_found"):
-            if key in pmeta and key not in md:
-                md[key] = pmeta[key]
-        md.update(
-            {
-                k: v
-                for k, v in (cv_meta or {}).items()
-                if str(k).startswith("cv_") or str(k).startswith("ocr_bolt")
-            }
-        )
-        ir_merged["metadata"] = md
 
+        # Differs from the degraded branch deliberately: complexity is stamped from the
+        # plain OCR here and from the bolt-preferred OCR there.
         ir_pre = stamp_drawing_complexity(ir_merged, ocr_text)
         ir_pre = _stamp_part_scope(ir_pre, part_catalog, selected_part_id)
         pre_parsed = parse_sketch_ir(ir_pre)
@@ -1472,6 +1382,89 @@ async def run_factory_fugu_pipeline(
     ir_dict = _merge_soft_notes(ir_dict, soft_notes)
     ir_dict = _stamp_cad_j(ir_dict, ocr_text=ocr_text, plan=plan, skipped_vlm=pipeline_a_skipped_vlm)
     return parse_sketch_ir(ir_dict)
+
+
+def apply_cv_and_bolt_repair(
+    ir: dict[str, Any],
+    *,
+    payload: dict[str, Any],
+    ocr_text: str,
+    image_path: Path,
+    vision_images: list[Path] | None,
+    part_family_hint: str,
+) -> tuple[dict[str, Any], dict[str, Any], float, str]:
+    """The CV + bolt-repair head: choose the bolt OCR, resolve the family, run live CV,
+    salvage the P.C.D bolts, and carry the provenance onto the IR.
+
+    CADIMPROVEMENTPLAN §10. These sixty lines were written twice — once in the
+    degraded-VLM branch and once in the main branch — and the file's own comment says
+    what that cost the first time they fell out of step:
+
+        "Degraded VLM still needs OCR/CV topology repair — previously this
+         early-return skipped Dimension Assignment and left origin holes."
+
+    The two copies were byte-identical here, which is exactly why this is worth doing
+    now rather than after they diverge again: the next edit only has to land in one of
+    them to reintroduce that bug, and nothing about the call sites would show it.
+
+    Returns ``(ir, cv_meta, cv_boost, bolt_ocr)``. ``bolt_ocr`` comes back because the
+    callers keep using it afterwards — the degraded branch stamps drawing complexity
+    with it while the main branch stamps with the plain OCR, and that difference stays
+    at the call sites where it is visible rather than being hidden behind a flag.
+    """
+    from engineering_parser.cv_live import repair_disk_bolts_from_ocr
+    from factory_kernel.hole_pattern import parse_hole_pattern as _php
+
+    # Prefer whichever OCR text actually carries the bolt callouts: PixelRAG markdown
+    # can strip 2x3-no-6 style patterns that the ingest chunk text still holds.
+    bolt_ocr = ocr_text or ""
+    meta_ocr = ""
+    if isinstance(ir.get("metadata"), dict):
+        meta_ocr = str(ir["metadata"].get("ocr_text") or "")
+    parts = [p for p in (bolt_ocr, meta_ocr) if str(p).strip()]
+    if parts:
+        best = max(parts, key=lambda t: (_php(t).count or 0, len(t)))
+        bolt_ocr = "\n".join(dict.fromkeys([best, *parts]))
+
+    family = str(part_family_hint or "unknown")
+    if family in ("unknown", "") and _php(bolt_ocr).count >= 2:
+        family = "disk"
+
+    cv_page = None
+    if vision_images:
+        cv_page = next(
+            (
+                p
+                for p in vision_images
+                if p is not None and Path(p).suffix.lower() in {".png", ".jpg", ".jpeg", ".webp"}
+            ),
+            None,
+        )
+
+    ir, cv_meta, cv_boost = apply_cv_to_pipeline_ir(
+        ir,
+        image_path=cv_page or image_path,
+        ocr_text=bolt_ocr,
+        part_family=family,
+    )
+
+    # Belt and suspenders: OCR P.C.D bolts must land even when Hough only recovered a
+    # partial circle set.
+    repaired, bolt_meta = repair_disk_bolts_from_ocr(ir, bolt_ocr, part_family=family)
+    if bolt_meta.get("ocr_bolt_repair") and isinstance(repaired, dict):
+        ir = repaired
+        cv_meta = {**(cv_meta or {}), **bolt_meta, "cv_applied": True, "cv_role": "ocr_pcd_bolts"}
+        cv_boost = max(float(cv_boost or 0), 0.07)
+
+    # Carry the payload's CV honesty stamp into IR metadata without overwriting.
+    md = dict(ir.get("metadata") or {}) if isinstance(ir.get("metadata"), dict) else {}
+    pmeta = payload.get("metadata") if isinstance(payload.get("metadata"), dict) else {}
+    for key in ("cv_circle_count", "cv_circles", "cv_detect", "cv_outline_circular", "cv_outline_found"):
+        if key in pmeta and key not in md:
+            md[key] = pmeta[key]
+    md.update(cv_provenance(cv_meta))
+    ir["metadata"] = md
+    return ir, cv_meta, cv_boost, bolt_ocr
 
 
 def finalize_verified(
