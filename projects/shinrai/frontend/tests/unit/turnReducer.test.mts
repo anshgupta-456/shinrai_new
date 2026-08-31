@@ -21,6 +21,19 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { register } from "node:module";
 
+/** Assert an OPTIONAL field of a reduced turn is present, then hand it back narrowed.
+ *
+ * These reads are all `possibly undefined` and were all unchecked, because the FE
+ * `tsconfig.json` matched only `.ts` and `.tsx`, never `.mts`, so none of these
+ * test files were ever typechecked. Every one of them means "the reducer must have
+ * produced this", so saying it is both the fix and the better assertion: an absent
+ * field now fails with the field's name instead of `Cannot read properties of undefined`.
+ */
+function present<T>(value: T | undefined | null, what: string): T {
+    assert.ok(value !== undefined && value !== null, `expected ${what} on the reduced turn`);
+    return value;
+}
+
 register("./_alias-hook.mjs", import.meta.url);
 
 const { reduceTurnEvent, uiControlOf, dedupePersistedAssistantTurns, mergeResumeTurn } = await import("../../src/lib/turnReducer.ts");
@@ -218,7 +231,7 @@ test("citation_verification: numeric trust_score recorded; 0 boundary honoured",
         status: "supported",
         trust_score: 0,
     });
-    assert.equal(out.trustScores[3], 0);
+    assert.equal(present(out.trustScores, "trustScores")[3], 0);
 });
 
 test("citation_verification: trust_score=1 boundary recorded and merges", () => {
@@ -228,8 +241,8 @@ test("citation_verification: trust_score=1 boundary recorded and merges", () => 
         status: "supported",
         trust_score: 1,
     });
-    assert.equal(out.trustScores[1], 0.5);
-    assert.equal(out.trustScores[2], 1);
+    assert.equal(present(out.trustScores, "trustScores")[1], 0.5);
+    assert.equal(present(out.trustScores, "trustScores")[2], 1);
 });
 
 test("citation_verification: missing trust_score leaves trustScores undefined", () => {
@@ -390,7 +403,7 @@ test("agent_handover: non-string reason becomes undefined", () => {
         to_persona: "b",
         reason: 7,
     });
-    assert.equal(out.handover.reason, undefined);
+    assert.equal(present(out.handover, "handover").reason, undefined);
 });
 
 // ── agent_plan ──────────────────────────────────────────────────────────────
@@ -460,13 +473,13 @@ test("tool_call_start: appends to existing tools array", () => {
         baseTurn({ tools: [{ tool_id: "tc-0", name: "a", state: "done" }] }),
         { type: "tool_call_start", tool_id: "tc-1", name: "b" },
     );
-    assert.equal(out.tools.length, 2);
-    assert.equal(out.tools[1].tool_id, "tc-1");
+    assert.equal(present(out.tools, "tools").length, 2);
+    assert.equal(present(out.tools, "tools")[1].tool_id, "tc-1");
 });
 
 test("tool_call_start: missing name => empty-string name", () => {
     const out = reduceTurnEvent(baseTurn(), { type: "tool_call_start", tool_id: "tc-1" });
-    assert.equal(out.tools[0].name, "");
+    assert.equal(present(out.tools, "tools")[0].name, "");
 });
 
 test("tool_call_start: non-string tool_id fail-safe (same ref)", () => {
@@ -482,7 +495,7 @@ test("tool_progress: sets note on matching tool by tool_id", () => {
         baseTurn({ tools: [{ tool_id: "tc-1", name: "a", state: "running" }] }),
         { type: "tool_progress", tool_id: "tc-1", note: "fetching…" },
     );
-    assert.equal(out.tools[0].note, "fetching…");
+    assert.equal(present(out.tools, "tools")[0].note, "fetching…");
 });
 
 test("tool_progress: non-string note keeps existing note", () => {
@@ -490,7 +503,7 @@ test("tool_progress: non-string note keeps existing note", () => {
         baseTurn({ tools: [{ tool_id: "tc-1", name: "a", state: "running", note: "orig" }] }),
         { type: "tool_progress", tool_id: "tc-1", note: 7 },
     );
-    assert.equal(out.tools[0].note, "orig");
+    assert.equal(present(out.tools, "tools")[0].note, "orig");
 });
 
 test("tool_progress: no matching tool leaves rows intact (new array)", () => {
@@ -512,9 +525,9 @@ test("tool_call_done: ok!==false => state done; records elapsed_ms and summary->
         baseTurn({ tools: [{ tool_id: "tc-1", name: "a", state: "running" }] }),
         { type: "tool_call_done", tool_id: "tc-1", ok: true, elapsed_ms: 123, summary: "完了" },
     );
-    assert.equal(out.tools[0].state, "done");
-    assert.equal(out.tools[0].elapsed_ms, 123);
-    assert.equal(out.tools[0].note, "完了");
+    assert.equal(present(out.tools, "tools")[0].state, "done");
+    assert.equal(present(out.tools, "tools")[0].elapsed_ms, 123);
+    assert.equal(present(out.tools, "tools")[0].note, "完了");
 });
 
 test("tool_call_done: ok===false => state failed", () => {
@@ -522,7 +535,7 @@ test("tool_call_done: ok===false => state failed", () => {
         baseTurn({ tools: [{ tool_id: "tc-1", name: "a", state: "running" }] }),
         { type: "tool_call_done", tool_id: "tc-1", ok: false },
     );
-    assert.equal(out.tools[0].state, "failed");
+    assert.equal(present(out.tools, "tools")[0].state, "failed");
 });
 
 test("tool_call_done: ok undefined (omitted) => state done (only explicit false fails)", () => {
@@ -530,7 +543,7 @@ test("tool_call_done: ok undefined (omitted) => state done (only explicit false 
         baseTurn({ tools: [{ tool_id: "tc-1", name: "a", state: "running" }] }),
         { type: "tool_call_done", tool_id: "tc-1" },
     );
-    assert.equal(out.tools[0].state, "done");
+    assert.equal(present(out.tools, "tools")[0].state, "done");
 });
 
 test("tool_call_done: elapsed_ms=0 boundary recorded; non-number => undefined", () => {
@@ -538,12 +551,12 @@ test("tool_call_done: elapsed_ms=0 boundary recorded; non-number => undefined", 
         baseTurn({ tools: [{ tool_id: "tc-1", name: "a", state: "running" }] }),
         { type: "tool_call_done", tool_id: "tc-1", elapsed_ms: 0 },
     );
-    assert.equal(zero.tools[0].elapsed_ms, 0);
+    assert.equal(present(zero.tools, "tools")[0].elapsed_ms, 0);
     const bad = reduceTurnEvent(
         baseTurn({ tools: [{ tool_id: "tc-1", name: "a", state: "running" }] }),
         { type: "tool_call_done", tool_id: "tc-1", elapsed_ms: "9" },
     );
-    assert.equal(bad.tools[0].elapsed_ms, undefined);
+    assert.equal(present(bad.tools, "tools")[0].elapsed_ms, undefined);
 });
 
 test("tool_call_done: no summary keeps existing note", () => {
@@ -551,7 +564,7 @@ test("tool_call_done: no summary keeps existing note", () => {
         baseTurn({ tools: [{ tool_id: "tc-1", name: "a", state: "running", note: "keep" }] }),
         { type: "tool_call_done", tool_id: "tc-1" },
     );
-    assert.equal(out.tools[0].note, "keep");
+    assert.equal(present(out.tools, "tools")[0].note, "keep");
 });
 
 test("tool_call_done: only matching tool_id is changed", () => {
@@ -564,8 +577,8 @@ test("tool_call_done: only matching tool_id is changed", () => {
         }),
         { type: "tool_call_done", tool_id: "tc-2", ok: true },
     );
-    assert.equal(out.tools[0].state, "running");
-    assert.equal(out.tools[1].state, "done");
+    assert.equal(present(out.tools, "tools")[0].state, "running");
+    assert.equal(present(out.tools, "tools")[1].state, "done");
 });
 
 // ── clarify_request ──────────────────────────────────────────────────────────
@@ -594,7 +607,7 @@ test("clarify_request: non-array choices => undefined choices", () => {
         question: "q?",
         choices: "no",
     });
-    assert.equal(out.clarify.choices, undefined);
+    assert.equal(present(out.clarify, "clarify").choices, undefined);
 });
 
 test("clarify_request: missing any required string field fail-safe (same ref)", () => {
@@ -629,14 +642,14 @@ test("memories_used: numeric count with items", () => {
         count: 5,
         items: [{ kind: "episodic", preview: "前回の話" }],
     });
-    assert.equal(out.memories.count, 5);
-    assert.deepEqual(out.memories.items, [{ kind: "episodic", preview: "前回の話" }]);
+    assert.equal(present(out.memories, "memories").count, 5);
+    assert.deepEqual(present(out.memories, "memories").items, [{ kind: "episodic", preview: "前回の話" }]);
 });
 
 test("memories_used: count=0 boundary honoured; items undefined when not array", () => {
     const out = reduceTurnEvent(baseTurn(), { type: "memories_used", count: 0, items: "no" });
-    assert.equal(out.memories.count, 0);
-    assert.equal(out.memories.items, undefined);
+    assert.equal(present(out.memories, "memories").count, 0);
+    assert.equal(present(out.memories, "memories").items, undefined);
 });
 
 test("memories_used: non-number count fail-safe (same ref)", () => {
@@ -816,7 +829,7 @@ test("citation_verification: re-verifying same ref overwrites status and trust_s
         { type: "citation_verification", ref: 2, status: "supported", trust_score: 0.95 },
     );
     assert.equal(out.verifications[2], "supported");
-    assert.equal(out.trustScores[2], 0.95);
+    assert.equal(present(out.trustScores, "trustScores")[2], 0.95);
 });
 
 // citation_verification — JA status string preserved (bilingual; status is opaque to reducer).
@@ -878,7 +891,7 @@ test("agent_handover: empty-string to_persona becomes the persona (?? not ||)", 
         from_persona: "orchestrator",
         to_persona: "",
     });
-    assert.equal(out.handover.to, "");
+    assert.equal(present(out.handover, "handover").to, "");
     assert.equal(out.persona, "", "empty string is a valid value for ?? — persona becomes empty");
 });
 
@@ -902,7 +915,7 @@ test("agent_handover: JA reason carried byte-for-byte (bilingual)", () => {
         to_persona: "b",
         reason: "メール作成のため",
     });
-    assert.equal(out.handover.reason, "メール作成のため");
+    assert.equal(present(out.handover, "handover").reason, "メール作成のため");
 });
 
 // agent_plan_step — non-matching id returns a NEW planSteps array (map always allocates).
@@ -932,13 +945,13 @@ test("tool_call_start: JA tool name preserved byte-for-byte (bilingual)", () => 
         tool_id: "tc-1",
         name: "メール送信",
     });
-    assert.equal(out.tools[0].name, "メール送信");
+    assert.equal(present(out.tools, "tools")[0].name, "メール送信");
 });
 
 // tool_call_start — non-string name (number) => String()-coerced to "5".
 test("tool_call_start: numeric name is String-coerced (no fail-safe)", () => {
     const out = reduceTurnEvent(baseTurn(), { type: "tool_call_start", tool_id: "tc-1", name: 5 });
-    assert.equal(out.tools[0].name, "5");
+    assert.equal(present(out.tools, "tools")[0].name, "5");
 });
 
 // tool_progress — JA note preserved byte-for-byte.
@@ -947,7 +960,7 @@ test("tool_progress: JA note preserved byte-for-byte (bilingual)", () => {
         baseTurn({ tools: [{ tool_id: "tc-1", name: "a", state: "running" }] }),
         { type: "tool_progress", tool_id: "tc-1", note: "取得中…" },
     );
-    assert.equal(out.tools[0].note, "取得中…");
+    assert.equal(present(out.tools, "tools")[0].note, "取得中…");
 });
 
 // tool_progress — empty-string note REPLACES existing note (typeof "" === "string").
@@ -956,7 +969,7 @@ test("tool_progress: empty-string note replaces existing note", () => {
         baseTurn({ tools: [{ tool_id: "tc-1", name: "a", state: "running", note: "orig" }] }),
         { type: "tool_progress", tool_id: "tc-1", note: "" },
     );
-    assert.equal(out.tools[0].note, "");
+    assert.equal(present(out.tools, "tools")[0].note, "");
 });
 
 // tool_progress — does NOT mutate the matched tool row object (immutable update).
@@ -967,7 +980,7 @@ test("tool_progress: matched tool row is a new object (input row untouched)", ()
         tool_id: "tc-1",
         note: "n",
     });
-    assert.notEqual(out.tools[0], row, "matched row must be a fresh object");
+    assert.notEqual(present(out.tools, "tools")[0], row, "matched row must be a fresh object");
     assert.equal((row as any).note, undefined, "original row not mutated");
 });
 
@@ -977,9 +990,9 @@ test("tool_call_done: ok===false still records elapsed_ms and summary note", () 
         baseTurn({ tools: [{ tool_id: "tc-1", name: "a", state: "running" }] }),
         { type: "tool_call_done", tool_id: "tc-1", ok: false, elapsed_ms: 42, summary: "失敗理由" },
     );
-    assert.equal(out.tools[0].state, "failed");
-    assert.equal(out.tools[0].elapsed_ms, 42);
-    assert.equal(out.tools[0].note, "失敗理由");
+    assert.equal(present(out.tools, "tools")[0].state, "failed");
+    assert.equal(present(out.tools, "tools")[0].elapsed_ms, 42);
+    assert.equal(present(out.tools, "tools")[0].note, "失敗理由");
 });
 
 // tool_call_done — empty-string summary REPLACES existing note.
@@ -988,7 +1001,7 @@ test("tool_call_done: empty-string summary replaces existing note", () => {
         baseTurn({ tools: [{ tool_id: "tc-1", name: "a", state: "running", note: "keep" }] }),
         { type: "tool_call_done", tool_id: "tc-1", summary: "" },
     );
-    assert.equal(out.tools[0].note, "");
+    assert.equal(present(out.tools, "tools")[0].note, "");
 });
 
 // tool_call_done — does NOT mutate the matched tool row object (immutable update).
@@ -1013,8 +1026,8 @@ test("clarify_request: empty choices array is preserved (Array.isArray([]) is tr
         question: "確認しますか？",
         choices: [],
     });
-    assert.deepEqual(out.clarify.choices, []);
-    assert.equal(out.clarify.question, "確認しますか？");
+    assert.deepEqual(present(out.clarify, "clarify").choices, []);
+    assert.equal(present(out.clarify, "clarify").question, "確認しますか？");
 });
 
 // clarify_request — empty-string question still passes typeof guard (sets clarify).
@@ -1036,14 +1049,14 @@ test("memories_used: empty items array preserved; JA preview byte-for-byte", () 
         count: 2,
         items: [{ kind: "意味", preview: "前回の議事録" }],
     });
-    assert.equal(out.memories.count, 2);
-    assert.deepEqual(out.memories.items, [{ kind: "意味", preview: "前回の議事録" }]);
+    assert.equal(present(out.memories, "memories").count, 2);
+    assert.deepEqual(present(out.memories, "memories").items, [{ kind: "意味", preview: "前回の議事録" }]);
 });
 
 // memories_used — negative count is still a number => stored (no validation).
 test("memories_used: negative count stored (no clamp)", () => {
     const out = reduceTurnEvent(baseTurn(), { type: "memories_used", count: -1 });
-    assert.equal(out.memories.count, -1);
+    assert.equal(present(out.memories, "memories").count, -1);
 });
 
 // notices — three distinct notices accumulate in order across reductions.

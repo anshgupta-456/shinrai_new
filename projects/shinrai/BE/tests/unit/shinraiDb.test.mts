@@ -727,9 +727,9 @@ describe("ShinraiDB — stale product enumeration quarantine", () => {
         assert.deepEqual(db.listGoogleAccountNamespaces(), [{ tenant_id: "google-valid", product: EDU }]);
         assert.deepEqual(db.listImapAccountNamespaces(), [{ tenant_id: "imap-valid", product: CORP }]);
         // Repeated reads are idempotent filters, not a destructive repair path.
-        assert.equal(raw.prepare(`SELECT COUNT(*) AS count FROM user_tenants WHERE product = 'rogue'`).get()!.count, 1);
-        assert.equal(raw.prepare(`SELECT COUNT(*) AS count FROM google_accounts WHERE product = 'rogue'`).get()!.count, 1);
-        assert.equal(raw.prepare(`SELECT COUNT(*) AS count FROM imap_accounts WHERE product = 'rogue'`).get()!.count, 1);
+        assert.equal((raw.prepare(`SELECT COUNT(*) AS count FROM user_tenants WHERE product = 'rogue'`).get() as { count: number }).count, 1);
+        assert.equal((raw.prepare(`SELECT COUNT(*) AS count FROM google_accounts WHERE product = 'rogue'`).get() as { count: number }).count, 1);
+        assert.equal((raw.prepare(`SELECT COUNT(*) AS count FROM imap_accounts WHERE product = 'rogue'`).get() as { count: number }).count, 1);
     });
 
     it("keeps factory rows in enumeration — factory is a shipped Core-identity product", () => {

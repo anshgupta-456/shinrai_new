@@ -436,7 +436,7 @@ test("loadPersona never surfaces a persona's toolsets, whatever the file says (D
     // second boundary while gating nothing is what D-007 removed, so a re-added
     // parse should fail here rather than quietly look like security.
     for (const key of ["orchestrator", "noset", "numbersets"]) {
-        const p = loadPersona(key) as Record<string, unknown>;
+        const p = loadPersona(key) as unknown as Record<string, unknown>;
         assert.equal(p.toolsets, undefined, `${key} must not surface toolsets`);
     }
 });

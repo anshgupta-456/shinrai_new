@@ -16,6 +16,8 @@ import type {
     EduGradeInsert,
     EduGradeItemRow,
     EduGradeRow,
+    EduRubricAdjustmentInsert,
+    EduRubricAdjustmentRow,
     EduRubricCriterionRow,
     EduRubricRow,
     EduStudentInsert,
@@ -739,6 +741,13 @@ export interface ShinraiHandle {
     }): EduRubricRow;
     listRubrics(): EduRubricRow[];
     listRubricCriteria(rubricId: string): EduRubricCriterionRow[];
+    /** Rubric-learning adjustments. `class Handle` has implemented both since the
+     *  feature landed; this interface did not declare them, so every caller outside the
+     *  class saw a handle without them. Nothing failed at runtime — the methods are
+     *  there — which is why the drift survived: only a typechecker looking at a caller
+     *  would ever have said so, and the tests were not being typechecked. */
+    insertRubricAdjustments(rows: readonly EduRubricAdjustmentInsert[]): EduRubricAdjustmentRow[];
+    listRecentRubricAdjustments(limit?: number): EduRubricAdjustmentRow[];
     promoteRubricFromFile(fileId: string): EduRubricRow | null;
     bindGradeRubric(gradeId: string, rubricId: string): EduGradeRow | null;
     /** First claim of this (route, delivery) in this ns; false on replay. */

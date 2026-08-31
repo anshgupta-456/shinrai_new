@@ -105,10 +105,16 @@ export function gradebookRouter(): Router {
         const store = isLocalFirst()
             ? openLocalChatStore(tenantOf(res), product)
             : getDb().open(tenantOf(res), product);
+        // Read before narrowing: `hasEducationStore` is a RUNTIME shape check, and once
+        // every declared union member satisfies it the else branch types as `never` even
+        // though it is still reachable if a store fails to match its own type. Both
+        // branches want the same drafts, so hoisting costs nothing and keeps the fallback
+        // honest instead of reading a property off `never`.
+        const drafts = store.listDrafts();
         if (!hasEducationStore(store)) {
             res.json(
                 computeEducationHitlReport({
-                    drafts: store.listDrafts(),
+                    drafts,
                     grades: [],
                     adjustments: [],
                     adjustmentsWindow: 0,
@@ -119,7 +125,7 @@ export function gradebookRouter(): Router {
         const ADJUSTMENTS_WINDOW = 100;
         res.json(
             computeEducationHitlReport({
-                drafts: store.listDrafts(),
+                drafts,
                 grades: store.listGrades().map((g) => ({
                     grade_id: g.grade_id,
                     submission_id: g.submission_id,

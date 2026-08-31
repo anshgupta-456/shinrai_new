@@ -1,0 +1,29 @@
+{
+    // Typecheck the TESTS as well as the source.
+    //
+    // `tsconfig.json` includes only `src/**`, so a renamed or removed export broke test
+    // files while `npm run typecheck` stayed green — which is exactly what happened on
+    // 2026-08-30: two files died at import and forty test blocks silently stopped running
+    // while the gate reported success. A test tree that is not typechecked is a test tree
+    // that can rot invisibly between runs.
+    //
+    // Separate from `tsconfig.json` on purpose: that one is also the build graph, and the
+    // tests do not belong in it. `npm run typecheck` runs both.
+    "extends": "./tsconfig.json",
+    "include": [
+        "src/**/*.ts",
+        "../events/**/*.ts",
+        "../moat/hmac/agentApprovals.types.ts",
+        "tests/**/*.mts"
+    ],
+    "exclude": [
+        // The byte-parity oracle. `moat/hmac/agentApprovals.ts` is deliberately raw,
+        // un-annotated JS-in-a-.ts — the parity gate slices its BYTES and compares them
+        // against the Python signer, so annotating it to satisfy tsc would break sacred
+        // invariant #1. `src/lib/moat.ts` keeps it out of the build graph with a computed
+        // import specifier for the same reason; this test imports it directly, by design,
+        // because it is the test that proves the parity. Excluding the importer is what
+        // keeps the oracle out of the check graph — there is no other way in.
+        "tests/unit/moat_hmac.test.mts"
+    ]
+}

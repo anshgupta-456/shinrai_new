@@ -144,7 +144,9 @@ test("withIdentityIndexArgs never rewrites cited chunk content", async () => {
             complete: async () => '{"issuer":"VanArsdel Ltd.","title_text":"IR Pack"}',
         },
     );
-    assert.equal(out.identity?.issuer, "VanArsdel Ltd.");
+    // `identity` is whatever the model returned, so the module types it `unknown` on
+    // purpose. Reading a field in a test means naming the shape being asserted.
+    assert.equal((out.identity as { issuer?: string } | undefined)?.issuer, "VanArsdel Ltd.");
     assert.equal(out.title, "VanArsdel Ltd. — IR Pack");
     assert.equal(out.chunks[0].content, "合計: 1,234");
     assert.equal(chunks[0].content, "合計: 1,234");

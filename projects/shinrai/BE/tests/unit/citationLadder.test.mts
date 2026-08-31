@@ -236,15 +236,18 @@ test("verifyCitations: duplicate citation refs — last-write-wins map still res
     assert.equal(out[0].status, "supported");
 });
 
-test("verifyCitations: bbox=null citation still resolves supported (never gate on bbox)", () => {
-    // DESIGN-V2: bbox is nullable; a docx/table citation with bbox=null is fully valid.
-    const out = verifyCitations("see [1]", [mkCitation(1, { bbox: null })]);
+test("verifyCitations: a citation with no positional anchor still resolves supported", () => {
+    // This test used to pass `bbox: null`, from a shape `AnswerCitation` no longer has —
+    // the wire carries page span + quote, and the FE derives the overlay rectangle from
+    // those. The property being asserted is unchanged and still worth holding: resolution
+    // must never be gated on how precisely the evidence can be located on a page.
+    const out = verifyCitations("see [1]", [mkCitation(1, { page_start: 0, page_end: 0 })]);
     assert.equal(out[0].status, "supported");
 });
 
 test("verifyCitations: table-evidence citation resolves supported", () => {
     const out = verifyCitations("table [2]", [
-        mkCitation(2, { evidence_type: "table", table_index: 0, bbox: null }),
+        mkCitation(2, { evidence_type: "table", table_index: 0 }),
     ]);
     assert.equal(out[0].status, "supported");
 });
@@ -479,10 +482,10 @@ test("verifyCitations: TRUST — never emits 'supported' for a ref absent from c
     );
 });
 
-test("verifyCitations: file-only citation (bbox=null, evidence_type=chunk, no page) still resolves supported", () => {
-    // Graceful degradation: bbox→page→file-only. Never gate resolution on bbox/page.
+test("verifyCitations: file-only citation (evidence_type=chunk, no page) still resolves supported", () => {
+    // Graceful degradation: page → file-only. Never gate resolution on the page anchor.
     const out = verifyCitations("[1]", [
-        mkCitation(1, { bbox: null, page_start: 0, page_end: 0 }),
+        mkCitation(1, { page_start: 0, page_end: 0 }),
     ]);
     assert.equal(out[0].status, "supported");
 });

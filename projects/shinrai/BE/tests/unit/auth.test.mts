@@ -80,11 +80,24 @@ function opsToken(
 
 /** A minimal Express-like Response capturing status/json and exposing locals. */
 interface FakeRes {
+    /** Deliberately unshaped: several tests seed hostile values here (a numeric
+     *  `userId`, an object `tenantId`) to prove the guard refuses them, so this bag
+     *  must stay able to hold anything at all. `localsOf` reads it back. */
     locals: Record<string, unknown>;
     statusCode: number | null;
     body: unknown;
     status(code: number): FakeRes;
     json(payload: unknown): FakeRes;
+}
+
+/** Read back the two fields `requireAuth` writes.
+ *
+ * This was an inline `as AuthedLocals` at twenty call sites — one missing type wearing
+ * twenty casts, and a cast at every assertion is a cast that can outlive the field it
+ * names. `Partial` because most of these tests are asserting the opposite: that the
+ * guard refused and wrote nothing at all. */
+function localsOf(res: FakeRes): Partial<AuthedLocals> {
+    return res.locals as Partial<AuthedLocals>;
 }
 
 function fakeRes(locals: Record<string, unknown> = {}): FakeRes {
@@ -327,8 +340,8 @@ test("requireAuth: exact product-scoped ops token sets userId and tenantId from 
     requireAuth(req, asRes(res), next);
     assert.equal(next.calls, 1);
     assert.equal(res.statusCode, null);
-    assert.equal((res.locals as AuthedLocals).userId, "tenant-corp-0001");
-    assert.equal((res.locals as AuthedLocals).tenantId, "tenant-corp-0001");
+    assert.equal(localsOf(res).userId, "tenant-corp-0001");
+    assert.equal(localsOf(res).tenantId, "tenant-corp-0001");
 });
 
 test("requireAuth: every present invalid prd claim is rejected before next", () => {
@@ -403,7 +416,7 @@ test("requireAuth: bearer scheme is case-insensitive ('bearer ' lowercase accept
     const next = nextSpy();
     requireAuth(req, asRes(res), next);
     assert.equal(next.calls, 1);
-    assert.equal((res.locals as AuthedLocals).userId, "u");
+    assert.equal(localsOf(res).userId, "u");
 });
 
 test("requireAuth: single-trailing-space token is trimmed then accepted", () => {
@@ -418,7 +431,7 @@ test("requireAuth: single-trailing-space token is trimmed then accepted", () => 
     // NOTE on boundary: split(" ") on a single trailing space yields [scheme, token, ""];
     // destructuring takes [scheme, token] so the trailing "" is dropped → token survives → trimmed.
     assert.equal(next.calls, 1);
-    assert.equal((res.locals as AuthedLocals).userId, "u");
+    assert.equal(localsOf(res).userId, "u");
 });
 
 test("requireAuth: MULTIPLE spaces between scheme and token → 401 (empty 2nd segment, boundary)", () => {
@@ -440,8 +453,8 @@ test("requireAuth: JA ops namespace carries through (bilingual)", () => {
     const next = nextSpy();
     requireAuth(req, asRes(res), next);
     assert.equal(next.calls, 1);
-    assert.equal((res.locals as AuthedLocals).userId, "テナント-法人-001");
-    assert.equal((res.locals as AuthedLocals).tenantId, "テナント-法人-001");
+    assert.equal(localsOf(res).userId, "テナント-法人-001");
+    assert.equal(localsOf(res).tenantId, "テナント-法人-001");
 });
 
 // ===========================================================================
@@ -461,8 +474,8 @@ test("requireAuth: a body/query tenant is ignored — only the scoped token sets
     const next = nextSpy();
     requireAuth(req, asRes(res), next);
     assert.equal(next.calls, 1);
-    assert.equal((res.locals as AuthedLocals).tenantId, "real-tenant");
-    assert.equal((res.locals as AuthedLocals).userId, "real-tenant");
+    assert.equal(localsOf(res).tenantId, "real-tenant");
+    assert.equal(localsOf(res).userId, "real-tenant");
 });
 
 // ===========================================================================
@@ -650,7 +663,7 @@ test("requireAuth: SUPABASE_JWT_SECRET of exactly 32 chars is accepted (boundary
     const next = nextSpy();
     requireAuth(req, asRes(res), next);
     assert.equal(next.calls, 1);
-    assert.equal((res.locals as AuthedLocals).userId, "u");
+    assert.equal(localsOf(res).userId, "u");
 });
 
 test("requireAuth: a string-payload token (jwt.verify returns a string) → 401", () => {
@@ -687,8 +700,8 @@ test("mintAuthToken produces a token that requireAuth accepts round-trip", () =>
     const next = nextSpy();
     requireAuth(req, asRes(res), next);
     assert.equal(next.calls, 1);
-    assert.equal((res.locals as AuthedLocals).userId, "tenant-corp-0001");
-    assert.equal((res.locals as AuthedLocals).tenantId, "tenant-corp-0001");
+    assert.equal(localsOf(res).userId, "tenant-corp-0001");
+    assert.equal(localsOf(res).tenantId, "tenant-corp-0001");
 });
 
 test("mintAuthToken signs HS256 with a 12h expiry (decoded exp ~ iat+12h)", () => {
@@ -710,7 +723,7 @@ test("mintAuthToken product-scoped ops token verifies with tenantId=sub", () => 
     const next = nextSpy();
     requireAuth(req, asRes(res), next);
     assert.equal(next.calls, 1);
-    assert.equal((res.locals as AuthedLocals).tenantId, "tenant-edu-0001");
+    assert.equal(localsOf(res).tenantId, "tenant-edu-0001");
 });
 
 test("mintAuthToken throws when SUPABASE_JWT_SECRET is missing (fail-closed at mint time)", () => {
@@ -847,7 +860,7 @@ test("GAP requireAuth: UPPERCASE 'BEARER' scheme is accepted (case-insensitive)"
     const next = nextSpy();
     requireAuth(req, asRes(res), next);
     assert.equal(next.calls, 1);
-    assert.equal((res.locals as AuthedLocals).userId, "u");
+    assert.equal(localsOf(res).userId, "u");
 });
 
 test("GAP requireAuth: MixedCase 'BeArEr' scheme is accepted (toLowerCase normalize)", () => {
@@ -995,7 +1008,7 @@ test("GAP mintAuthToken: exactly-32-char secret mints AND round-trips (boundary,
     const next = nextSpy();
     requireAuth(req, asRes(res), next);
     assert.equal(next.calls, 1);
-    assert.equal((res.locals as AuthedLocals).tenantId, "tenant-b");
+    assert.equal(localsOf(res).tenantId, "tenant-b");
 });
 
 // --- mintAuthToken: JA claims round-trip (bilingual at mint, not just at verify) ---
@@ -1006,8 +1019,8 @@ test("GAP mintAuthToken: JA ops sub claims mint and round-trip (bilingual mint)"
     const next = nextSpy();
     requireAuth(req, asRes(res), next);
     assert.equal(next.calls, 1);
-    assert.equal((res.locals as AuthedLocals).userId, "テナント-法人-0001");
-    assert.equal((res.locals as AuthedLocals).tenantId, "テナント-法人-0001");
+    assert.equal(localsOf(res).userId, "テナント-法人-0001");
+    assert.equal(localsOf(res).tenantId, "テナント-法人-0001");
 });
 
 // --- HMAC moat doctrine: the verified token is NEVER mutated/re-signed by requireAuth ---
@@ -1021,8 +1034,8 @@ test("GAP moat: requireAuth never re-signs — the same token verifies identical
     requireAuth(fakeReq({ authorization: auth, [PRODUCT_HEADER]: "corporate" }), asRes(r2), nextSpy());
 
     // Same input token → same verified ns both times; the token string is untouched.
-    assert.equal((r1.locals as AuthedLocals).tenantId, (r2.locals as AuthedLocals).tenantId);
-    assert.equal((r1.locals as AuthedLocals).userId, (r2.locals as AuthedLocals).userId);
+    assert.equal(localsOf(r1).tenantId, localsOf(r2).tenantId);
+    assert.equal(localsOf(r1).userId, localsOf(r2).userId);
     assert.equal(auth, `Bearer ${token}`);
 });
 

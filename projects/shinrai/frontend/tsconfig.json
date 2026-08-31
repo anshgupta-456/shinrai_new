@@ -28,6 +28,10 @@
       "@core-education": ["../shared/educationContract.ts"]
     }
   },
-  "include": ["next-env.d.ts", "**/*.ts", "**/*.tsx", ".next/types/**/*.ts"],
+  // `**/*.mts` is here because it was NOT, and every test file in tests/unit is a
+  // .mts: the glob for .ts does not match it, so twenty-one test files sat outside the
+  // typechecker while `npm run typecheck` reported success. A renamed export could
+  // break them and only a full test RUN would say so.
+  "include": ["next-env.d.ts", "**/*.ts", "**/*.mts", "**/*.tsx", ".next/types/**/*.ts"],
   "exclude": ["node_modules"]
 }

@@ -118,6 +118,10 @@ test("promote a file to a rubric is idempotent and ns-gated", () => {
     });
     const a = edu.promoteRubricFromFile(file.file_id);
     const b = edu.promoteRubricFromFile(file.file_id);
+    // Both promotions must have produced a rubric; asserting it is the precondition
+    // the idempotency check below rests on, and `null` here is a distinct failure.
+    assert.ok(a);
+    assert.ok(b);
     assert.equal(a.rubric_id, b.rubric_id);
     assert.equal(a.source_file_id, file.file_id);
     assert.equal(corp.promoteRubricFromFile(file.file_id), null);

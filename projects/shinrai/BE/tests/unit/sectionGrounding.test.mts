@@ -291,7 +291,8 @@ test("table-row excerpt line carries cue; cited quote stays the raw row", async 
         );
         assert.match(out.contextBlock, /\[2\] Doc \(p\.1\) ‹prose · rank 2\/2›\nCover page\./);
         assert.equal(out.citations[0].quote, "Cash from Operations     340.1");
-        assert.deepEqual(out.numbersByRef[1], ["340.1"]);
+        assert.ok(out.numbersByRef, "a grounded answer must carry the per-ref numbers");
+    assert.deepEqual(out.numbersByRef[1], ["340.1"]);
         assert.ok(!("meta" in out.citations[0]));
     } finally {
         teardown(fx);

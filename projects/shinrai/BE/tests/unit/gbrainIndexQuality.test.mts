@@ -31,7 +31,7 @@ test("index POSTs quality when the sidecar supplied a card", async () => {
             mean_confidence: 0.41,
             warnings: ["ocr_used"],
         });
-        assert.equal(calls[0].body.chunks[0].content, "Cash from operations 340.1");
+        assert.equal((calls[0].body.chunks as Array<{ content: string }>)[0]!.content, "Cash from operations 340.1");
     } finally {
         globalThis.fetch = realFetch;
         delete process.env[BRAIN];
