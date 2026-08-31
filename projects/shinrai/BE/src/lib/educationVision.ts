@@ -154,6 +154,40 @@ function budgetMs(): number {
  * actual question — it is what "the same engine" means, and it is true of every
  * family.
  */
+/**
+ * The response half of the same refusal: whatever answered must not be the genius.
+ *
+ * The endpoint guard above catches a URL that IS the genius URL. It cannot catch a URL
+ * that merely reaches it — a proxy, a second alias, a gateway that routes this role to
+ * the genius model — and those are the mis-pointings nobody notices, because the lane
+ * keeps working and simply stops being a second reading.
+ *
+ * Still no family names: it asks the genius endpoint what IT serves and compares. That
+ * costs one cached request, and it cannot go stale against a swap the way a literal can.
+ *
+ * Fail CLOSED when a genius is configured but unreachable. "I could not tell" must not
+ * resolve to "probably fine" for a guard whose whole job is telling those apart, and the
+ * cost of refusing is only that the caller ships what it shipped before this lane existed.
+ */
+export async function refusesGeniusReportedModel(
+    reported: string,
+    signal?: AbortSignal,
+): Promise<string | null> {
+    const name = (reported || "").trim();
+    if (!name) return null; // an engine that reports nothing is not evidence either way
+    const genius = (process.env.SHINRAI_BE_GENIUS_URL || process.env.SHINRAI_GENIUS_URL || "").trim();
+    if (!genius) return null; // nothing to compare against — same as the endpoint guard
+    let geniusServes: string;
+    try {
+        geniusServes = await servedModel(genius, "", signal);
+    } catch {
+        return "education_vision_genius_identity_unknown";
+    }
+    return name.trim() === geniusServes.trim()
+        ? `education_vision_refuses_genius_model:${name}`
+        : null;
+}
+
 export function refusesGeniusEndpoint(visionUrl: string): string | null {
     const url = (visionUrl || "").trim();
     if (!url) return "education_vision_url_missing";
@@ -227,8 +261,12 @@ async function transcribePage(
             model?: unknown;
             choices?: Array<{ message?: { content?: unknown } }>;
         };
-        // Response-side guard: the engine must not report a genius id.
+        // Response-side guard: whatever actually answered must not be the genius. This
+        // was dropped when the request-side guard moved from names to endpoints, which
+        // left the lane with one door — and the door it kept is the one a proxy or a
+        // second alias walks straight past.
         const reported = typeof body.model === "string" ? body.model : "";
+        if (await refusesGeniusReportedModel(reported, opts.signal)) return null;
         const content = body.choices?.[0]?.message?.content;
         if (typeof content !== "string") return null;
         const text = content.trim();
@@ -251,14 +289,18 @@ export async function transcribeSheetPages(
     if (!envOn("SHINRAI_EDUCATION_VISION", true)) return [];
     const url = educationVisionUrl();
     if (!url || !images.length) return [];
-    const model = await educationVisionModel(url, opts.signal);
+    // Refuse BEFORE resolving the model: resolution asks the endpoint what it serves, and
+    // an endpoint we are about to refuse for being the genius is one we should not have
+    // called at all. The old name-based guard could not be ordered this way because it
+    // needed the model id first; the endpoint guard needs only the URL.
     if (refusesGeniusEndpoint(url)) {
         // eslint-disable-next-line no-console
         console.warn(
-            `[education-vision] refusing model "${model}" — the independent reader must not be the genius`,
+            `[education-vision] refusing ${url} — the independent reader must not be the genius`,
         );
         return [];
     }
+    const model = await educationVisionModel(url, opts.signal);
 
     const out: VisionPageTranscript[] = [];
     const planned = images.slice(0, maxPages());

@@ -18,15 +18,38 @@ import { test } from "node:test";
 
 import {
     extractJson,
-    renderPrompt,
     seamComplete,
     seamEnabled,
     seamModel,
     seamWorkloadClass,
-    templateFor,
     type InferenceSurface,
 } from "../../src/lib/inferenceSeam.ts";
+import {
+    clearTemplateCache,
+    renderWithTemplate,
+    type ChatTemplate,
+} from "../../src/lib/chatTemplate.ts";
 import type { LlmMessage } from "../../src/lib/llm.ts";
+
+// The two framings the shipped manifests declare, verbatim. They are DATA here for the
+// same reason they are data there: naming a family is the bug this whole change removed,
+// so a test that re-derived them from a family label would be re-introducing it.
+const FOLDED: ChatTemplate = {
+    system_role: "folded",
+    user: { prefix: "<start_of_turn>user\n", suffix: "<end_of_turn>\n" },
+    assistant: { prefix: "<start_of_turn>model\n", suffix: "<end_of_turn>\n" },
+    generation_prefix: "<start_of_turn>model\n",
+    stop: ["<end_of_turn>"],
+};
+
+const NATIVE: ChatTemplate = {
+    system_role: "native",
+    system: { prefix: "<|im_start|>system\n", suffix: "<|im_end|>\n" },
+    user: { prefix: "<|im_start|>user\n", suffix: "<|im_end|>\n" },
+    assistant: { prefix: "<|im_start|>assistant\n", suffix: "<|im_end|>\n" },
+    generation_prefix: "<|im_start|>assistant\n",
+    stop: ["<|im_end|>"],
+};
 
 const SURFACES: InferenceSurface[] = [
     "email.triage",
@@ -167,18 +190,25 @@ test("only \"1\" opens the gate; whitespace is tolerated, truthy-looking words a
 
 // ── template selection ───────────────────────────────────────────────────────
 
-test("templateFor recognises the pinned genius alias and the gemma family", () => {
-    for (const m of ["genius", "gemma-4-26b-a4b-qat", "GEMMA-4-12B-IT"]) {
-        assert.equal(templateFor(m), "gemma", m);
-    }
+test("a folded template never invents a system turn", () => {
+    // The replacement for the old name-based `templateFor`. There is no table to recognise
+    // a family with any more: the manifest declares the framing and Spark publishes it per
+    // alias, so the only thing left to pin is that the renderer honours what it is handed.
+    // `folded` is structural — a model with no system turn that is handed one sees tokens it
+    // never saw in training, and the output degrades rather than erroring.
+    const out = renderWithTemplate(FOLDED, [
+        { role: "system", content: "S" },
+        { role: "user", content: "U" },
+    ]);
+    assert.ok(!out.includes("system"), "a folded model has no system turn to emit");
 });
 
-test("templateFor returns null for anything unrecognised — it never guesses", () => {
-    // A wrong template does not error, it silently costs output quality. So the
-    // honest answer to an unknown model is "decline", not "probably chatml".
-    for (const m of ["", "   ", "llama-3", "mistral-7b", "some-new-model", "embed"]) {
-        assert.equal(templateFor(m), null, JSON.stringify(m));
-    }
+test("a native template emits the system turn it declares", () => {
+    const out = renderWithTemplate(NATIVE, [
+        { role: "system", content: "S" },
+        { role: "user", content: "U" },
+    ]);
+    assert.match(out, /<\|im_start\|>system\nS<\|im_end\|>/);
 });
 
 test("seamModel defaults to the topology's pinned alias", () => {
@@ -190,40 +220,40 @@ test("seamModel defaults to the topology's pinned alias", () => {
 
 // ── prompt rendering ─────────────────────────────────────────────────────────
 
-test("gemma: system is folded into the first user turn, not given a role of its own", () => {
-    // Gemma has no system role. Emitting `<start_of_turn>system` would put a token
+test("folded: the system prompt joins the first user turn, not a role of its own", () => {
+    // This family has no system role. Emitting `<start_of_turn>system` would put a token
     // sequence in front of the model that it never saw in training.
     const msgs: LlmMessage[] = [
         { role: "system", content: "You are terse." },
         { role: "user", content: "Summarise this." },
     ];
-    const out = renderPrompt("gemma", msgs);
+    const out = renderWithTemplate(FOLDED, msgs);
     assert.ok(!out.includes("<start_of_turn>system"), "must not invent a system turn");
     assert.match(out, /<start_of_turn>user\nYou are terse\.\n\nSummarise this\.<end_of_turn>/);
     assert.ok(out.endsWith("<start_of_turn>model\n"), "must end primed for the model turn");
 });
 
-test("gemma: multi-turn keeps assistant turns and folds system only ONCE", () => {
+test("folded: multi-turn keeps assistant turns and folds system only ONCE", () => {
     const msgs: LlmMessage[] = [
         { role: "system", content: "SYS" },
         { role: "user", content: "one" },
         { role: "assistant", content: "first" },
         { role: "user", content: "two" },
     ];
-    const out = renderPrompt("gemma", msgs);
+    const out = renderWithTemplate(FOLDED, msgs);
     assert.equal(out.match(/SYS/g)?.length, 1, "system folded exactly once");
     assert.match(out, /<start_of_turn>model\nfirst<end_of_turn>/);
     assert.match(out, /<start_of_turn>user\ntwo<end_of_turn>/);
 });
 
-test("gemma: a system-only conversation still reaches the model as a user turn", () => {
-    const out = renderPrompt("gemma", [{ role: "system", content: "ONLY" }]);
+test("folded: a system-only conversation still reaches the model as a user turn", () => {
+    const out = renderWithTemplate(FOLDED, [{ role: "system", content: "ONLY" }]);
     assert.match(out, /<start_of_turn>user\nONLY<end_of_turn>/);
     assert.ok(out.endsWith("<start_of_turn>model\n"));
 });
 
-test("chatml: every role is emitted verbatim and the assistant turn is primed", () => {
-    const out = renderPrompt("chatml", [
+test("native: every role is emitted verbatim and the assistant turn is primed", () => {
+    const out = renderWithTemplate(NATIVE, [
         { role: "system", content: "S" },
         { role: "user", content: "U" },
     ]);
@@ -299,13 +329,61 @@ test("seamComplete declines without a tenant rather than borrowing an identity",
     assert.equal(res.ok === false && res.reason, "no_tenant");
 });
 
-test("seamComplete declines an unknown model family BEFORE reaching the network", async () => {
+test("seamComplete declines when the role declares no framing, before generating", async () => {
+    // The replacement for "unknown model family". There is no family list to be unknown to
+    // any more: /v1/status either publishes a framing for this alias or it does not, and
+    // refusing beats rendering with a framing the model never saw — a wrong template does
+    // not raise, it quietly costs output quality, which no test downstream would catch.
+    const realFetch = globalThis.fetch;
+    clearTemplateCache();
+    let generated = false;
+    globalThis.fetch = (async (url: string | URL) => {
+        const u = String(url);
+        if (u.includes("/v1/status")) {
+            return new Response(
+                JSON.stringify({ aliases: [{ alias: "genius" }, { alias: "embed" }] }),
+                { status: 200, headers: { "content-type": "application/json" } },
+            );
+        }
+        generated = true;
+        throw new Error("must not generate without a declared framing");
+    }) as unknown as typeof fetch;
+    try {
+        const res = await withEnv(
+            {
+                SHINRAI_INFERENCE_SEAM: "1",
+                SHINRAI_INFERENCE_SEAM_MEETINGS: "1",
+                SHINRAI_SPARK_URL: "http://127.0.0.1:8900",
+                SHINRAI_SPARK_GENIUS_MODEL: "genius",
+            },
+            () =>
+                seamComplete({
+                    surface: "meeting.minutes",
+                    messages: [{ role: "user", content: "x" }],
+                    tenantId: "tenant-corp-0001",
+                }),
+        );
+        assert.equal(res.ok, false);
+        assert.equal(res.ok === false && res.reason, "no_template_declared");
+        assert.equal(generated, false, "nothing may be sent before the framing is known");
+    } finally {
+        globalThis.fetch = realFetch;
+        clearTemplateCache();
+    }
+});
+
+test("an unreachable plane is a gateway error, not an undeclared template", async () => {
+    // These two used to collapse into one reason, which sends an operator to the manifest
+    // hunting a missing field when the actual fault is that the gateway is down — the same
+    // two-planes-that-look-alike confusion this module was rewritten to remove.
+    clearTemplateCache();
     const res = await withEnv(
         {
             SHINRAI_INFERENCE_SEAM: "1",
             SHINRAI_INFERENCE_SEAM_MEETINGS: "1",
-            SHINRAI_SPARK_URL: "http://127.0.0.1:8900",
-            SHINRAI_SPARK_GENIUS_MODEL: "some-unreleased-model",
+            // Port 1 is reserved and refuses fast — no live dependency in this test.
+            SHINRAI_SPARK_URL: "http://127.0.0.1:1",
+            SHINRAI_SPARK_GENIUS_MODEL: "genius",
         },
         () =>
             seamComplete({
@@ -314,9 +392,9 @@ test("seamComplete declines an unknown model family BEFORE reaching the network"
                 tenantId: "tenant-corp-0001",
             }),
     );
+    clearTemplateCache();
     assert.equal(res.ok, false);
-    assert.equal(res.ok === false && res.reason, "unknown_model_family");
-    assert.equal(res.ok === false && res.detail, "some-unreleased-model");
+    assert.equal(res.ok === false && res.reason, "gateway_error");
 });
 
 test("a disabled surface reports `disabled`, not `unconfigured`, when a gateway exists", async () => {

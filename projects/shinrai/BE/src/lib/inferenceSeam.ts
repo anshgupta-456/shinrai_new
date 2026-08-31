@@ -234,6 +234,13 @@ export async function seamComplete(req: SeamRequest): Promise<SeamResult> {
     try {
         template = await templateForAlias(model, req.signal);
     } catch (err) {
+        // A plane that cannot be reached has not "declared no framing" — it has not been
+        // asked. Collapsing the two sends an operator to the manifest to look for a
+        // missing field when the actual fault is that the gateway is down, which is the
+        // same two-planes-that-look-alike confusion this module was rewritten to remove.
+        if (err instanceof SparkUnavailable || err instanceof SparkProductError) {
+            return { ok: false, reason: "gateway_error", detail: err.message };
+        }
         return {
             ok: false,
             reason: "no_template_declared",

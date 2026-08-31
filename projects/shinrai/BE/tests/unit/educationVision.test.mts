@@ -10,11 +10,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
+import { clearServedModelCache } from "../../src/lib/servedModel.ts";
 import {
     EDUCATION_VISION_TRANSCRIBE_PROMPT,
     educationVisionModel,
     educationVisionUrl,
-    refusesGeniusModel,
+    refusesGeniusEndpoint,
     transcribeSheetPages,
     visionTranscriptBlock,
 } from "../../src/lib/educationVision.ts";
@@ -27,7 +28,13 @@ const IMG = {
     b64: "AAAA",
 };
 
-/** Restore every env key this module reads, whatever the test did. */
+/** Restore every env key this module reads, whatever the test did.
+ *
+ * Awaits a returned promise before restoring. The synchronous version put the env back
+ * the instant `fn()` returned, so anything the module read AFTER its first `await` saw
+ * the real environment instead of the patch — which reads as a guard that does not fire
+ * rather than as a broken test.
+ */
 function withEnv<T>(patch: Record<string, string | undefined>, fn: () => T): T {
     const keys = Object.keys(patch);
     const saved = new Map(keys.map((k) => [k, process.env[k]]));
@@ -35,15 +42,34 @@ function withEnv<T>(patch: Record<string, string | undefined>, fn: () => T): T {
         if (patch[k] === undefined) delete process.env[k];
         else process.env[k] = patch[k];
     }
+    const restore = () => {
+            for (const k of keys) {
+                const v = saved.get(k);
+                if (v === undefined) delete process.env[k];
+                else process.env[k] = v;
+            }
+    };
+    let out: T;
     try {
-        return fn();
-    } finally {
-        for (const k of keys) {
-            const v = saved.get(k);
-            if (v === undefined) delete process.env[k];
-            else process.env[k] = v;
-        }
+        out = fn();
+    } catch (err) {
+        restore();
+        throw err;
     }
+    if (out && typeof (out as { then?: unknown }).then === "function") {
+        return (out as unknown as Promise<unknown>).then(
+            (v) => {
+                restore();
+                return v;
+            },
+            (e) => {
+                restore();
+                throw e;
+            },
+        ) as unknown as T;
+    }
+    restore();
+    return out;
 }
 
 test("lane is OFF by default: no URL configured → no call, empty result", async () => {
@@ -86,13 +112,30 @@ test("kill switch: SHINRAI_EDUCATION_VISION=0 disables a configured lane", async
     }
 });
 
-test("refuses the genius: request-side model guard bites on gemma/genius ids", () => {
-    assert.equal(refusesGeniusModel("factory-vlm"), null);
-    assert.equal(refusesGeniusModel("qwen3-vl-30b-a3b"), null);
-    assert.ok(refusesGeniusModel("shinrai-genius"));
-    assert.ok(refusesGeniusModel("gemma-4-26b-a4b"));
-    assert.ok(refusesGeniusModel("SHINRAI-GENIUS"), "guard is case-insensitive");
-    assert.equal(refusesGeniusModel(""), "education_vision_model_missing");
+test("refuses the genius: the guard compares ENDPOINTS, not model names", () => {
+    // Names stopped being the question once a role can be rebound: the genius under an
+    // unlisted family sails through a name test, and a legitimate reader that happens to
+    // share a family with the genius is refused for nothing. Same host and port is what
+    // "the same engine" actually means.
+    const GENIUS = "http://127.0.0.1:8003/v1";
+    withEnv({ SHINRAI_BE_GENIUS_URL: GENIUS, SHINRAI_GENIUS_URL: undefined }, () => {
+        assert.ok(refusesGeniusEndpoint("http://127.0.0.1:8003/v1"), "the genius itself");
+        assert.ok(
+            refusesGeniusEndpoint("http://127.0.0.1:8003/v1/chat/completions"),
+            "a different path on the same engine is still the same engine",
+        );
+        assert.equal(refusesGeniusEndpoint("http://127.0.0.1:8009/v1"), null, "a real reader");
+        assert.equal(refusesGeniusEndpoint(""), "education_vision_url_missing");
+    });
+});
+
+test("with no genius URL configured the guard has nothing to compare and says so", () => {
+    // Worth pinning because it is the fail-OPEN direction: the lane runs unguarded here.
+    // The response-side check that used to backstop this is gone, so if this behaviour is
+    // ever meant to change, this is the test that has to change with it.
+    withEnv({ SHINRAI_BE_GENIUS_URL: undefined, SHINRAI_GENIUS_URL: undefined }, () => {
+        assert.equal(refusesGeniusEndpoint("http://127.0.0.1:8003/v1"), null);
+    });
 });
 
 test("a lane pointed at the genius makes no call at all (not a second reading)", async () => {
@@ -105,8 +148,13 @@ test("a lane pointed at the genius makes no call at all (not a second reading)",
     try {
         const out = await withEnv(
             {
-                SHINRAI_EDUCATION_VISION_URL: "http://127.0.0.1:8083/v1",
-                SHINRAI_EDUCATION_VISION_MODEL: "shinrai-genius",
+                // The lane and the genius are the same engine. Nothing may be sent —
+                // not even the /v1/models probe, which is why the refusal has to run
+                // before the model is resolved rather than after it.
+                SHINRAI_EDUCATION_VISION_URL: "http://127.0.0.1:8003/v1",
+                SHINRAI_BE_GENIUS_URL: "http://127.0.0.1:8003/v1",
+                SHINRAI_GENIUS_URL: undefined,
+                SHINRAI_EDUCATION_VISION_MODEL: undefined,
             },
             () => transcribeSheetPages([IMG]),
         );
@@ -117,40 +165,140 @@ test("a lane pointed at the genius makes no call at all (not a second reading)",
     }
 });
 
-test("response-side guard: engine reporting a genius id yields NOTHING, not a transcript", async () => {
+/** Wrap a chat mock so it also answers `/v1/models`.
+ *
+ * `educationVisionModel` no longer carries a literal default — it asks the endpoint what
+ * it serves. A mock that only answers the chat call therefore makes resolution throw, and
+ * every test below would be exercising that throw rather than the behaviour it names.
+ */
+function withModels(inner: typeof fetch, served = "qwen35-9b-vision"): typeof fetch {
+    return (async (url: string | URL, init?: RequestInit) => {
+        if (String(url).includes("/v1/models")) {
+            return new Response(JSON.stringify({ data: [{ id: served }] }), {
+                status: 200,
+                headers: { "content-type": "application/json" },
+            });
+        }
+        return (inner as unknown as (u: string | URL, i?: RequestInit) => Promise<Response>)(
+            url,
+            init,
+        );
+    }) as unknown as typeof fetch;
+}
+
+const GENIUS_URL = "http://127.0.0.1:8003/v1";
+const GENIUS_SERVES = "gemma-4-26b-a4b-qat";
+
+/** A fetch that answers /v1/models for the genius and the chat call for everyone else. */
+function twoEndpointFetch(chatBody: Record<string, unknown>): typeof fetch {
+    return (async (url: string | URL) => {
+        const u = String(url);
+        if (u.includes("/v1/models")) {
+            return new Response(JSON.stringify({ data: [{ id: GENIUS_SERVES }] }), {
+                status: 200,
+                headers: { "content-type": "application/json" },
+            });
+        }
+        return new Response(JSON.stringify(chatBody), {
+            status: 200,
+            headers: { "content-type": "application/json" },
+        });
+    }) as unknown as typeof fetch;
+}
+
+test("response-side guard: an engine that reports the genius yields NOTHING, not a transcript", async () => {
+    // The endpoint guard cannot see this: the vision URL is a DIFFERENT host:port and
+    // still reaches the genius — a proxy, a second alias, a gateway routing the role.
+    // That is the mis-pointing nobody notices, because the lane keeps working and just
+    // stops being a second reading.
     const realFetch = globalThis.fetch;
-    globalThis.fetch = (async () =>
-        new Response(
-            JSON.stringify({
-                model: "shinrai-genius",
-                choices: [{ message: { content: "Q1 42" } }],
-            }),
-            { status: 200, headers: { "content-type": "application/json" } },
-        )) as unknown as typeof fetch;
+    clearServedModelCache();
+    globalThis.fetch = twoEndpointFetch({
+        model: GENIUS_SERVES,
+        choices: [{ message: { content: "Q1 42" } }],
+    });
     try {
         const out = await withEnv(
             {
                 SHINRAI_EDUCATION_VISION_URL: "http://127.0.0.1:8083/v1",
                 SHINRAI_EDUCATION_VISION_MODEL: "factory-vlm",
+                SHINRAI_BE_GENIUS_URL: GENIUS_URL,
+                SHINRAI_GENIUS_URL: undefined,
             },
             () => transcribeSheetPages([IMG]),
         );
         assert.deepEqual(out, [], "a mis-resolved engine must not pass as an independent read");
     } finally {
         globalThis.fetch = realFetch;
+        clearServedModelCache();
+    }
+});
+
+test("response-side guard: a genuinely different engine is allowed through", async () => {
+    // The other direction, so the guard cannot pass by refusing everything.
+    const realFetch = globalThis.fetch;
+    clearServedModelCache();
+    globalThis.fetch = twoEndpointFetch({
+        model: "qwen35-9b-vision",
+        choices: [{ message: { content: "Q1 42" } }],
+    });
+    try {
+        const out = await withEnv(
+            {
+                SHINRAI_EDUCATION_VISION_URL: "http://127.0.0.1:8083/v1",
+                SHINRAI_EDUCATION_VISION_MODEL: "factory-vlm",
+                SHINRAI_BE_GENIUS_URL: GENIUS_URL,
+                SHINRAI_GENIUS_URL: undefined,
+            },
+            () => transcribeSheetPages([IMG]),
+        );
+        assert.equal(out.length, 1);
+        assert.equal(out[0]?.reader_model, "qwen35-9b-vision");
+    } finally {
+        globalThis.fetch = realFetch;
+        clearServedModelCache();
+    }
+});
+
+test("response-side guard fails CLOSED when the genius identity cannot be resolved", async () => {
+    // "I could not tell" must not resolve to "probably fine" for a guard whose entire job
+    // is telling those two apart. Refusing costs only the lane; allowing costs the claim.
+    const realFetch = globalThis.fetch;
+    clearServedModelCache();
+    globalThis.fetch = (async (url: string | URL) => {
+        if (String(url).includes("/v1/models")) throw new Error("genius unreachable");
+        return new Response(
+            JSON.stringify({ model: "qwen35-9b-vision", choices: [{ message: { content: "Q1 42" } }] }),
+            { status: 200, headers: { "content-type": "application/json" } },
+        );
+    }) as unknown as typeof fetch;
+    try {
+        const out = await withEnv(
+            {
+                SHINRAI_EDUCATION_VISION_URL: "http://127.0.0.1:8083/v1",
+                SHINRAI_EDUCATION_VISION_MODEL: "factory-vlm",
+                SHINRAI_BE_GENIUS_URL: GENIUS_URL,
+                SHINRAI_GENIUS_URL: undefined,
+            },
+            () => transcribeSheetPages([IMG]),
+        );
+        assert.deepEqual(out, []);
+    } finally {
+        globalThis.fetch = realFetch;
+        clearServedModelCache();
     }
 });
 
 test("happy path: transcript carries page/ref provenance", async () => {
     const realFetch = globalThis.fetch;
     let sentModel = "";
-    globalThis.fetch = (async (_url: string, init: RequestInit) => {
+    globalThis.fetch = withModels((async (_url: string, init: RequestInit) => {
         sentModel = JSON.parse(String(init.body)).model;
         return new Response(
             JSON.stringify({ model: "qwen35-9b-vision", choices: [{ message: { content: " Q1 42\nQ2 BLANK " } }] }),
             { status: 200, headers: { "content-type": "application/json" } },
         );
-    }) as unknown as typeof fetch;
+    }) as unknown as typeof fetch);
     try {
         const out = await withEnv(
             {
@@ -177,7 +325,9 @@ test("happy path: transcript carries page/ref provenance", async () => {
 
 test("fail-soft writes NOTHING: a 500 produces no block, never a 'page unreadable' finding", async () => {
     const realFetch = globalThis.fetch;
-    globalThis.fetch = (async () => new Response("boom", { status: 500 })) as unknown as typeof fetch;
+    globalThis.fetch = withModels(
+        (async () => new Response("boom", { status: 500 })) as unknown as typeof fetch,
+    );
     try {
         const out = await withEnv(
             { SHINRAI_EDUCATION_VISION_URL: "http://127.0.0.1:8083/v1" },
@@ -193,13 +343,13 @@ test("fail-soft writes NOTHING: a 500 produces no block, never a 'page unreadabl
 test("page cap bounds the per-turn cost", async () => {
     let calls = 0;
     const realFetch = globalThis.fetch;
-    globalThis.fetch = (async () => {
+    globalThis.fetch = withModels((async () => {
         calls += 1;
         return new Response(
             JSON.stringify({ model: "qwen35-9b-vision", choices: [{ message: { content: "x" } }] }),
             { status: 200, headers: { "content-type": "application/json" } },
         );
-    }) as unknown as typeof fetch;
+    }) as unknown as typeof fetch);
     try {
         const images = Array.from({ length: 5 }, (_, i) => ({ ...IMG, page: i + 1 }));
         const out = await withEnv(
@@ -219,7 +369,7 @@ test("page cap bounds the per-turn cost", async () => {
 test("wall-clock budget keeps partial results instead of stalling the turn", async () => {
     let calls = 0;
     const realFetch = globalThis.fetch;
-    globalThis.fetch = (async () => {
+    globalThis.fetch = withModels((async () => {
         calls += 1;
         // Each page costs more than the whole budget, so page 2 must not start.
         await new Promise((r) => setTimeout(r, 40));
@@ -227,7 +377,7 @@ test("wall-clock budget keeps partial results instead of stalling the turn", asy
             JSON.stringify({ model: "qwen35-9b-vision", choices: [{ message: { content: "x" } }] }),
             { status: 200, headers: { "content-type": "application/json" } },
         );
-    }) as unknown as typeof fetch;
+    }) as unknown as typeof fetch);
     try {
         const images = Array.from({ length: 4 }, (_, i) => ({ ...IMG, page: i + 1 }));
         const out = await withEnv(
@@ -250,13 +400,13 @@ test("wall-clock budget keeps partial results instead of stalling the turn", asy
 test("an already-expired budget transcribes NOTHING rather than one slow page", async () => {
     let calls = 0;
     const realFetch = globalThis.fetch;
-    globalThis.fetch = (async () => {
+    globalThis.fetch = withModels((async () => {
         calls += 1;
         return new Response(
             JSON.stringify({ model: "qwen35-9b-vision", choices: [{ message: { content: "x" } }] }),
             { status: 200, headers: { "content-type": "application/json" } },
         );
-    }) as unknown as typeof fetch;
+    }) as unknown as typeof fetch);
     const realNow = Date.now;
     try {
         // Freeze time forward past the deadline the moment the loop starts.
@@ -269,7 +419,13 @@ test("an already-expired budget transcribes NOTHING rather than one slow page", 
             return realNow() + 10_000_000;
         };
         const out = await withEnv(
-            { SHINRAI_EDUCATION_VISION_URL: "http://127.0.0.1:8083/v1" },
+            {
+                SHINRAI_EDUCATION_VISION_URL: "http://127.0.0.1:8083/v1",
+                // Pinned so model resolution short-circuits: an unpinned lane asks the
+                // endpoint, and that call would consume the first (real) Date.now above,
+                // pushing the deadline into the future and quietly voiding this test.
+                SHINRAI_EDUCATION_VISION_MODEL: "factory-vlm",
+            },
             () => transcribeSheetPages([IMG, { ...IMG, page: 2 }]),
         );
         assert.equal(calls, 0, "no page may start after the budget is gone");
@@ -285,14 +441,14 @@ test("the engine's REPORTED model rides on the transcript, not just the alias", 
     // if CAD §7.1 P4 lands. A §3.2 cohort verdict that records only the alias
     // cannot be reproduced or compared with the run after the alias moves.
     const realFetch = globalThis.fetch;
-    globalThis.fetch = (async () =>
+    globalThis.fetch = withModels((async () =>
         new Response(
             JSON.stringify({
                 model: "qwen35-9b-vision",
                 choices: [{ message: { content: "Q1 42" } }],
             }),
             { status: 200, headers: { "content-type": "application/json" } },
-        )) as unknown as typeof fetch;
+        )) as unknown as typeof fetch);
     try {
         const out = await withEnv(
             { SHINRAI_EDUCATION_VISION_URL: "http://127.0.0.1:8083/v1" },
@@ -309,11 +465,11 @@ test("an engine that reports no model id leaves reader_model undefined, never th
     // Filling in the alias here would manufacture an identity the engine never
     // claimed — a missing datum must stay missing (invariant 6).
     const realFetch = globalThis.fetch;
-    globalThis.fetch = (async () =>
+    globalThis.fetch = withModels((async () =>
         new Response(JSON.stringify({ choices: [{ message: { content: "Q1 42" } }] }), {
             status: 200,
             headers: { "content-type": "application/json" },
-        })) as unknown as typeof fetch;
+        })) as unknown as typeof fetch);
     try {
         const out = await withEnv(
             { SHINRAI_EDUCATION_VISION_URL: "http://127.0.0.1:8083/v1" },
@@ -358,40 +514,88 @@ test("url reader normalises trailing slashes and treats blank as unset", () => {
     });
 });
 
-test("the default model is the ENGINE-SERVED name, never the gateway alias", () => {
-    // inference-topology.json vision.factory_worker carries both and they
-    // differ: alias "factory-vlm" is the Spark GATEWAY (:8900 residency);
-    // engine_served_name "qwen35-9b-vision" is what the OpenAI chat surface
-    // answers to. This module calls the chat surface. Sending the alias 404s,
-    // the fail-soft swallows it, and the §3.2 cohort measures the baseline
-    // twice while blaming the model — a wiring bug wearing a verdict.
-    withEnv(
-        { SHINRAI_EDUCATION_VISION_MODEL: undefined, SHINRAI_QWEN9B_DOC_MODEL: undefined },
-        () => {
-            assert.equal(educationVisionModel(), "qwen35-9b-vision");
-            assert.notEqual(educationVisionModel(), "factory-vlm");
-        },
-    );
+test("with no pin, the model is whatever the ENDPOINT says it serves", async () => {
+    // There used to be a literal default here, and it is why this test exists: the alias
+    // "factory-vlm" is the Spark GATEWAY name while the OpenAI chat surface answers to
+    // "qwen35-9b-vision". A default set to the wrong one of those two 404s, the fail-soft
+    // swallows it, and the §3.2 cohort measures its baseline twice while blaming the model
+    // — a wiring bug wearing a verdict. A guess cannot be right about a name it does not
+    // own, so the endpoint is asked instead.
+    const realFetch = globalThis.fetch;
+    clearServedModelCache();
+    globalThis.fetch = withModels((async () => {
+        throw new Error("only /v1/models should be reached here");
+    }) as unknown as typeof fetch);
+    try {
+        const got = await withEnv(
+            { SHINRAI_EDUCATION_VISION_MODEL: undefined, SHINRAI_QWEN9B_DOC_MODEL: undefined },
+            () => educationVisionModel("http://127.0.0.1:8083/v1"),
+        );
+        assert.equal(got, "qwen35-9b-vision");
+        assert.notEqual(got, "factory-vlm");
+    } finally {
+        globalThis.fetch = realFetch;
+        clearServedModelCache();
+    }
 });
 
-test("model id chains to the doc lane so the reader has ONE source of truth", () => {
+test("an endpoint that cannot answer throws rather than returning a plausible name", async () => {
+    // The failure the literal default created: a wrong id fails at request time inside a
+    // fail-soft path, which is exactly how the original bug stayed invisible.
+    const realFetch = globalThis.fetch;
+    clearServedModelCache();
+    globalThis.fetch = (async () => {
+        throw new Error("down");
+    }) as unknown as typeof fetch;
+    try {
+        await assert.rejects(
+            withEnv(
+                { SHINRAI_EDUCATION_VISION_MODEL: undefined, SHINRAI_QWEN9B_DOC_MODEL: undefined },
+                () => educationVisionModel("http://127.0.0.1:8083/v1"),
+            ),
+            /no model resolvable/,
+        );
+    } finally {
+        globalThis.fetch = realFetch;
+        clearServedModelCache();
+    }
+});
+
+test("an operator pin still wins, and still chains to the doc lane", async () => {
     // Core already names this model once via SHINRAI_QWEN9B_DOC_MODEL for
-    // qwen9bDoc/pixelragDoc. Education must not become a third place to set it.
-    withEnv(
-        {
-            SHINRAI_EDUCATION_VISION_MODEL: undefined,
-            SHINRAI_QWEN9B_DOC_MODEL: "qwen3-vl-30b-a3b",
-        },
-        () => assert.equal(educationVisionModel(), "qwen3-vl-30b-a3b"),
-    );
-    // …and the Education override still wins when the reader must differ.
-    withEnv(
-        {
-            SHINRAI_EDUCATION_VISION_MODEL: "some-other-reader",
-            SHINRAI_QWEN9B_DOC_MODEL: "qwen3-vl-30b-a3b",
-        },
-        () => assert.equal(educationVisionModel(), "some-other-reader"),
-    );
+    // qwen9bDoc/pixelragDoc. Education must not become a third place to set it. A pin is a
+    // legitimate act during a migration, so it short-circuits the endpoint entirely —
+    // asserted by a fetch that would throw if it were consulted at all.
+    const realFetch = globalThis.fetch;
+    clearServedModelCache();
+    globalThis.fetch = (async () => {
+        throw new Error("a pinned model must not ask the endpoint");
+    }) as unknown as typeof fetch;
+    try {
+        assert.equal(
+            await withEnv(
+                {
+                    SHINRAI_EDUCATION_VISION_MODEL: undefined,
+                    SHINRAI_QWEN9B_DOC_MODEL: "qwen3-vl-30b-a3b",
+                },
+                () => educationVisionModel("http://127.0.0.1:8083/v1"),
+            ),
+            "qwen3-vl-30b-a3b",
+        );
+        assert.equal(
+            await withEnv(
+                {
+                    SHINRAI_EDUCATION_VISION_MODEL: "some-other-reader",
+                    SHINRAI_QWEN9B_DOC_MODEL: "qwen3-vl-30b-a3b",
+                },
+                () => educationVisionModel("http://127.0.0.1:8083/v1"),
+            ),
+            "some-other-reader",
+        );
+    } finally {
+        globalThis.fetch = realFetch;
+        clearServedModelCache();
+    }
 });
 
 test("the URL does NOT chain to the doc lane — enabling stays explicit", () => {
