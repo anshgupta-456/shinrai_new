@@ -1178,19 +1178,13 @@ async def run_factory_fugu_pipeline(
                     ocr_text=ocr_text,
                     vision_degraded=degraded,
                 )
-                ir_dict = parsed.ir.model_dump()
-                ir_dict.setdefault("metadata", {})
-                if isinstance(ir_dict["metadata"], dict):
-                    ir_dict["metadata"]["verify_report"] = report.to_dict()
-                    ir_dict["metadata"]["ocr_text"] = ocr_text[:4000]
-                    if degraded:
-                        ir_dict["metadata"]["vision_degraded"] = True
-                    ir_dict["metadata"].update(
-                        {k: v for k, v in (cv_meta or {}).items() if str(k).startswith("cv_") or str(k).startswith("ocr_bolt")}
-                    )
-                if not report.ok:
-                    ir_dict = _clarify_from_verify(ir_dict, report.to_dict())
-                return parse_sketch_ir(ir_dict)
+                return finalize_verified(
+                    parsed.ir,
+                    report,
+                    ocr_text=ocr_text,
+                    vision_degraded=degraded,
+                    extra_meta=cv_provenance(cv_meta),
+                )
             return parsed
         ocr_ir = fallback_ir_from_ocr(payload)
         if ocr_ir is not None:
@@ -1198,14 +1192,10 @@ async def run_factory_fugu_pipeline(
             parsed = parse_sketch_ir(ocr_ir)
             if parsed.ir is not None:
                 report = verify_sketch_ir(parsed.ir, ocr_text=ocr_text, vision_degraded=True)
-                ir_dict = parsed.ir.model_dump()
-                ir_dict.setdefault("metadata", {})
-                if isinstance(ir_dict["metadata"], dict):
-                    ir_dict["metadata"]["verify_report"] = report.to_dict()
-                    ir_dict["metadata"]["ocr_text"] = ocr_text[:4000]
-                if not report.ok:
-                    ir_dict = _clarify_from_verify(ir_dict, report.to_dict())
-                return parse_sketch_ir(ir_dict)
+                # NOTE: verify is told the vision was degraded, but the marker was never
+                # stamped on the IR here the way the merged branch stamps it. Preserved
+                # as-is rather than quietly changed — see finalize_verified.
+                return finalize_verified(parsed.ir, report, ocr_text=ocr_text)
             return parsed
         stub = fallback_clarify_stub(payload, vision_result.errors)
         if stub is not None:
@@ -1352,13 +1342,12 @@ async def run_factory_fugu_pipeline(
     clarify_codes = [c.code for c in vision_result.ir.clarify] if vision_result.ir else []
     if is_blocking(clarify_codes):
         if vision_result.ir is not None:
-            ir_dict = vision_result.ir.model_dump()
             report = verify_sketch_ir(vision_result.ir, ocr_text=ocr_text)
-            ir_dict.setdefault("metadata", {})
-            if isinstance(ir_dict["metadata"], dict):
-                ir_dict["metadata"]["verify_report"] = report.to_dict()
-                ir_dict["metadata"]["ocr_text"] = ocr_text[:4000]
-            return parse_sketch_ir(ir_dict)
+            # apply_clarify=False: the IR already carries the blocking codes that routed
+            # it here, and re-deriving them from verify would duplicate them.
+            return finalize_verified(
+                vision_result.ir, report, ocr_text=ocr_text, apply_clarify=False
+            )
         return vision_result
 
     ir_dict = attach_document_context(
@@ -1401,31 +1390,34 @@ async def run_factory_fugu_pipeline(
         repairs: list[str] = []
 
         if not report.ok and report.part_family == "shaft":
-            shaft_ir = build_shaft_ir_from_ocr(ocr_text, units=ir_dict.get("units") or "mm")
-            if shaft_ir:
-                shaft_merged = merge_sketch_ir(shaft_ir, payload)
-                shaft_parsed = parse_sketch_ir(shaft_merged)
-                if shaft_parsed.ok and shaft_parsed.ir:
-                    shaft_report = verify_sketch_ir(shaft_parsed.ir, ocr_text=ocr_text)
-                    if shaft_report.ok or shaft_report.score > report.score:
-                        parsed = shaft_parsed
-                        ir_dict = parsed.ir.model_dump()
-                        report = shaft_report
-                        repairs.append("shaft_rebuild_from_ocr")
+            accepted = try_verified_repair(
+                build_shaft_ir_from_ocr(ocr_text, units=ir_dict.get("units") or "mm"),
+                current_report=report,
+                ocr_text=ocr_text,
+                payload=payload,
+            )
+            if accepted:
+                parsed, report, _ = accepted
+                ir_dict = parsed.ir.model_dump()
+                repairs.append("shaft_rebuild_from_ocr")
 
         # Flat plate on a bend/L-bracket drawing → try L-profile repair before clarify.
         if not report.ok and any(i.code == "bend_geometry" for i in report.issues):
             from factory_kernel.cad_j_repair import repair_ir_from_verify
 
-            repaired_dict = repair_ir_from_verify(ir_dict, ocr_text)
-            repaired_parsed = parse_sketch_ir(repaired_dict)
-            if repaired_parsed.ok and repaired_parsed.ir:
-                repaired_report = verify_sketch_ir(repaired_parsed.ir, ocr_text=ocr_text)
-                if repaired_report.ok or repaired_report.score > report.score:
-                    parsed = repaired_parsed
-                    ir_dict = parsed.ir.model_dump()
-                    report = repaired_report
-                    repairs.append("l_profile_repair")
+            # merge=False: the L-profile repair already returns a complete IR built
+            # from the merged one, so re-merging it against the payload would undo it.
+            accepted = try_verified_repair(
+                repair_ir_from_verify(ir_dict, ocr_text),
+                current_report=report,
+                ocr_text=ocr_text,
+                payload=payload,
+                merge=False,
+            )
+            if accepted:
+                parsed, report, _ = accepted
+                ir_dict = parsed.ir.model_dump()
+                repairs.append("l_profile_repair")
 
         st.set_input(refs=["sketch_ir", A_OCR_TEXT])
         st.set_understanding({
@@ -1480,6 +1472,88 @@ async def run_factory_fugu_pipeline(
     ir_dict = _merge_soft_notes(ir_dict, soft_notes)
     ir_dict = _stamp_cad_j(ir_dict, ocr_text=ocr_text, plan=plan, skipped_vlm=pipeline_a_skipped_vlm)
     return parse_sketch_ir(ir_dict)
+
+
+def finalize_verified(
+    ir: Any,
+    report: Any,
+    *,
+    ocr_text: str,
+    vision_degraded: bool = False,
+    extra_meta: dict[str, Any] | None = None,
+    apply_clarify: bool = True,
+) -> ValidationResult:
+    """Stamp a verify report onto an IR, raise clarify from its errors, and re-parse.
+
+    CADIMPROVEMENTPLAN §10. This tail was written out four times — the degraded-VLM
+    branch, the OCR-fallback branch, the blocking-clarify branch and the main branch —
+    and the copies had already drifted. The comment above the degraded branch records
+    the cost of that in the codebase's own words: *"previously this early-return skipped
+    Dimension Assignment and left origin holes."* A branch that re-implements the
+    sequence is a branch that can be one step short of it, and nothing about it looks
+    wrong at the call site.
+
+    The variations are arguments, so a reader can see the whole matrix in one place:
+
+    * ``vision_degraded`` — stamp the degraded marker (the merged degraded branch does,
+      the OCR fallback passes it to verify but historically did not stamp it).
+    * ``extra_meta``      — CV / bolt-repair provenance, merged branch only.
+    * ``apply_clarify``   — the blocking-clarify branch deliberately does NOT raise
+      clarify from verify: the IR already carries the blocking codes that sent it here,
+      and re-deriving them would double them up. Kept as a flag rather than "fixed",
+      because it is a real difference and not drift.
+    """
+    ir_dict = ir.model_dump()
+    ir_dict.setdefault("metadata", {})
+    if isinstance(ir_dict["metadata"], dict):
+        ir_dict["metadata"]["verify_report"] = report.to_dict()
+        ir_dict["metadata"]["ocr_text"] = ocr_text[:4000]
+        if vision_degraded:
+            ir_dict["metadata"]["vision_degraded"] = True
+        if extra_meta:
+            ir_dict["metadata"].update(extra_meta)
+    if apply_clarify and not report.ok:
+        ir_dict = _clarify_from_verify(ir_dict, report.to_dict())
+    return parse_sketch_ir(ir_dict)
+
+
+def cv_provenance(meta: dict[str, Any] | None) -> dict[str, Any]:
+    """The CV / OCR-bolt keys worth carrying onto an IR's metadata."""
+    return {
+        k: v
+        for k, v in (meta or {}).items()
+        if str(k).startswith("cv_") or str(k).startswith("ocr_bolt")
+    }
+
+
+def try_verified_repair(
+    candidate_ir: dict[str, Any] | None,
+    *,
+    current_report: Any,
+    ocr_text: str,
+    payload: dict[str, Any],
+    merge: bool = True,
+) -> tuple[Any, Any, bool] | None:
+    """Parse + verify a repair candidate; return it only if it verifies BETTER.
+
+    The shaft rebuild and the L-profile repair are the same four steps — build, merge,
+    parse, verify — with the same acceptance rule, written twice. The rule is the part
+    worth having in one place: a repair is accepted only when it *verifies* better, so a
+    repair can never lower the score it was invoked to raise.
+
+    Returns ``(parsed, report, True)`` on acceptance, otherwise ``None`` — the caller
+    keeps what it had.
+    """
+    if not candidate_ir:
+        return None
+    merged = merge_sketch_ir(candidate_ir, payload) if merge else candidate_ir
+    parsed = parse_sketch_ir(merged)
+    if not (parsed.ok and parsed.ir):
+        return None
+    report = verify_sketch_ir(parsed.ir, ocr_text=ocr_text)
+    if report.ok or report.score > current_report.score:
+        return parsed, report, True
+    return None
 
 
 def _merge_notes_result(result: ValidationResult, notes: list[dict[str, Any]]) -> ValidationResult:
