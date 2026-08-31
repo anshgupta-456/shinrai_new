@@ -48,6 +48,43 @@ def factory_eud_multipass_enabled() -> bool:
     return os.environ.get("FACTORY_EUD_MULTIPASS", "0") == "1"
 
 
+def assemble_feature_confidence(
+    entities: list[Any],
+) -> tuple[list[dict[str, Any]], float, str]:
+    """Per-feature confidences, the document minimum, and how that minimum was reached.
+
+    Pulled out of the assembly step because it was one inline expression carrying two
+    fail-closed bugs and no way to test either:
+
+        min(f["confidence"] for f in fc if f["confidence"])
+
+    ``if f["confidence"]`` is falsy for **0.0**, so a feature the model itself scored
+    zero — the strongest statement of doubt it can make — was excluded from the minimum
+    it should have set. One unreadable feature beside good ones reported the good number.
+    And ``e.get("confidence") or 0.0`` turned an OMITTED score into a claimed 0.0, so the
+    trace could not tell "the model said zero" from "the model said nothing".
+
+    Now: absent stays ``None`` (unknown) and floors the document at 0.0 without pretending
+    to be a reading; 0.0 counts in the minimum like any other value.
+    """
+    fc: list[dict[str, Any]] = []
+    for e in entities:
+        if isinstance(e, dict) and e.get("id"):
+            raw = e.get("confidence")
+            fc.append({
+                "feature": e.get("id"),
+                "confidence": float(raw) if isinstance(raw, (int, float)) else None,
+            })
+    if not fc:
+        return fc, 0.0, "no features scored"
+
+    unknown = [f["feature"] for f in fc if f["confidence"] is None]
+    known = [f["confidence"] for f in fc if f["confidence"] is not None]
+    if unknown:
+        return fc, 0.0, f"unknown confidence for {len(unknown)} feature(s): {', '.join(map(str, unknown[:5]))}"
+    return fc, min(known), "min per-feature confidence self-reported by the vision model"
+
+
 def _clip(t: str, n: int) -> str:
     t = (t or "").strip()
     return t if len(t) <= n else t[:n] + "\n…[truncated]"
@@ -181,14 +218,11 @@ async def extract_eud_multipass(
         "revision_notes": hand.get("revision_notes") or [],
     }
     # Per-feature confidence from the entities the geometry pass proposed.
-    fc = []
-    for e in topo.get("entities") or []:
-        if isinstance(e, dict) and e.get("id"):
-            fc.append({"feature": e.get("id"), "confidence": e.get("confidence") or 0.0})
+    fc, doc_conf, basis = assemble_feature_confidence(topo.get("entities") or [])
     assembled["feature_confidence"] = fc
     if fc:
-        assembled["confidence"] = min(f["confidence"] for f in fc if f["confidence"]) if any(
-            f["confidence"] for f in fc) else 0.0
+        assembled["confidence"] = doc_conf
+        assembled["confidence_basis"] = basis
     # If nothing came back at all, record an honest ambiguity.
     if not assembled["views"] and not (topo.get("entities")):
         assembled["ambiguities"] = [{

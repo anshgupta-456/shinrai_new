@@ -1054,20 +1054,40 @@ async def run_factory_fugu_pipeline(
                 c.get("code") for c in (vres_ir.get("clarify") or []) if isinstance(c, dict)
             ],
         })
-        low_conf = [d for d in detected if isinstance(d.get("confidence"), (int, float)) and d["confidence"] < 0.6]
-        st.set_confidence(
-            (min(
-                (d["confidence"] for d in detected if isinstance(d.get("confidence"), (int, float))),
-                default=None,
-            )),
-            basis="min per-feature confidence self-reported by the vision model (low-trust basis)",
-        )
+        # A feature with NO confidence is not a confident feature. Both filters here
+        # required `isinstance(..., (int, float))`, so an omitted score fell out of the
+        # low-confidence list AND out of the stage minimum — the least-known features
+        # were the ones the trace said nothing about. Unknown is reviewed like any other
+        # reading we cannot stand behind.
+        scored = [d for d in detected if isinstance(d.get("confidence"), (int, float))]
+        unscored = [d for d in detected if not isinstance(d.get("confidence"), (int, float))]
+        low_conf = [d for d in scored if d["confidence"] < 0.6]
+        if unscored:
+            stage_conf: float | None = 0.0
+            basis = (
+                f"{len(unscored)} of {len(detected)} feature(s) reported no confidence — "
+                "unknown floors the stage"
+            )
+        elif scored:
+            stage_conf = min(d["confidence"] for d in scored)
+            basis = "min per-feature confidence self-reported by the vision model (low-trust basis)"
+        else:
+            stage_conf = None
+            basis = "no features detected"
+        st.set_confidence(stage_conf, basis=basis)
         st.set_output(features=len(detected), ok=vision_result.ok)
         for d in low_conf:
             st.uncertain(
                 f"low_confidence_{d['type']}",
                 en=f"{d['type']} detected at {d['confidence']:.2f} confidence — carried as proposed.",
                 ja=f"{d['type']} を確信度 {d['confidence']:.2f} で検出しました（proposed として保持）。",
+                affected=[f"feature:{d.get('id')}"],
+            )
+        for d in unscored:
+            st.uncertain(
+                f"unknown_confidence_{d['type']}",
+                en=f"{d['type']} detected with NO confidence reported — carried as proposed, needs review.",
+                ja=f"{d['type']} は確信度の報告がないまま検出されました（proposed として保持、要確認）。",
                 affected=[f"feature:{d.get('id')}"],
             )
         if not vision_result.ok:

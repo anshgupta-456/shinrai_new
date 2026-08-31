@@ -372,6 +372,22 @@ def ensure_plate_extrude(data: dict[str, Any], *, ocr_text: str = "") -> dict[st
         return data
     if any(isinstance(e, dict) and e.get("kind") == "polygon" for e in entities):
         return data
+    # Never resolve a turned part into a flat plate. A shaft drawn as a side-view
+    # rectangle arrives here with no op, and extruding it by the OCR sheet gauge
+    # produces a plausible solid of the wrong FAMILY — every number in it real, the
+    # shape entirely wrong. The op-less shaft carries a `shaft_profile` clarify from
+    # the converter; that clarify is the correct outcome, not a plate.
+    meta_fam = data.get("metadata") if isinstance(data.get("metadata"), dict) else {}
+    # `eud_part_family` is the key the EUD converter actually writes; the other two are
+    # accepted so a future producer naming it plainly is covered without a second bug.
+    family = str(
+        meta_fam.get("eud_part_family")
+        or meta_fam.get("part_family")
+        or data.get("part_family")
+        or ""
+    ).strip().lower()
+    if "shaft" in family or "revolve" in family or "turned" in family:
+        return data
     rects = [e for e in entities if isinstance(e, dict) and e.get("kind") == "rect"]
     if not rects:
         return data

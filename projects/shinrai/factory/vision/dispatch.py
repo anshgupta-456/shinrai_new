@@ -47,6 +47,16 @@ def classify_input(
 
     if suffix in {".jpg", ".jpeg", ".webp"} and not _DRAWING_KEYWORDS.search(text):
         if _PHOTO_KEYWORDS.search(text) or len(text.strip()) < 40:
+            # Sparse text and NO text are different findings. A short OCR result is
+            # evidence about the page; an empty one usually means OCR has not run yet,
+            # and "we looked and found little" was being scored the same 0.85 as
+            # "we never looked" — on a .jpg engineering scan, the most common way to
+            # have no OCR text is to be classified before OCR, not to be a photograph.
+            # The verdict stands (routing is unchanged), but it stops claiming a
+            # confidence it has not earned.
+            if not text.strip():
+                signals.append("photo_extension_no_ocr_text")
+                return DispatchResult(kind=InputKind.PHOTO, confidence=0.3, signals=signals)
             signals.append("photo_extension_sparse_text")
             return DispatchResult(kind=InputKind.PHOTO, confidence=0.85, signals=signals)
 

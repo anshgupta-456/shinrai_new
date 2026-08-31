@@ -165,13 +165,24 @@ def _raw_near_sketchir(eud: EngineeringUnderstandingDocument) -> dict[str, Any]:
         if (dim.kind or "").strip().lower() in ("diameter", "dia", "d", "radius", "r")
         and dim.value and dim.value > 0 and not (dim.target or "").strip()
     ]
+    # `features` carries BOTH holes and semantic carriers (chamfer / counterbore /
+    # slot proposals, kind="feature"). The lone-φ fallback counted the whole list, so a
+    # drawing with one chamfer proposal and one untargeted φ handed the chamfer a
+    # diameter — a number read off the drawing attached to the wrong thing, which is
+    # worse than not reading it. Only holes take part in the count or the pairing.
+    _holes = [f for f in features if (f.get("kind") or "").strip().lower() == "hole"]
     for f in features:
         if f.get("diameter") or f.get("d"):
             continue
         fid = (f.get("id") or "").strip()
         dia = _dia_for(fid) if fid else None
-        # Fallback: exactly one hole + exactly one untargeted diameter reading → pair them.
-        if dia is None and len(features) == 1 and len(_unattached_dia) == 1:
+        # Fallback: exactly one HOLE + exactly one untargeted diameter reading → pair them.
+        if (
+            dia is None
+            and (f.get("kind") or "").strip().lower() == "hole"
+            and len(_holes) == 1
+            and len(_unattached_dia) == 1
+        ):
             dia = _unattached_dia[0]
         if dia is not None:
             f["diameter"] = dia
@@ -237,6 +248,24 @@ def _synthesize_ops(normalized: dict[str, Any], eud: EngineeringUnderstandingDoc
         poly = next((e for e in ents if e.get("kind") == "polygon"), None)
         if poly:
             normalized["ops"] = [{"kind": "revolve", "profile": poly.get("id"), "angle": 360}]
+            return
+        # A shaft is routinely drawn as a side-view RECTANGLE plus a φ list, and this
+        # returned op-less for that case. Downstream, ensure_plate_extrude then found a
+        # rect with no op and extruded it with whatever sheet gauge the OCR held — a
+        # wrong-FAMILY solid presented as a result, which no dimension check catches
+        # because every number in it was real. There is no half-profile to revolve
+        # without a decision only the operator can make, so say so.
+        normalized.setdefault("clarify", []).append({
+            "code": "shaft_profile",
+            "message_en": (
+                "This reads as a shaft but only a rectangular side view was found. "
+                "Confirm the revolve profile (or the part family) before CAD."
+            ),
+            "message_ja": (
+                "シャフトと読めますが、矩形の側面図しか見つかりません。"
+                "CAD の前に回転プロファイル（または部品ファミリ）を確認してください。"
+            ),
+        })
         return
 
     thickness = _thickness_value(eud)
@@ -315,11 +344,15 @@ def _clarify(eud: EngineeringUnderstandingDocument, normalized: dict[str, Any]) 
             amb.message_ja or "曖昧な領域の確認が必要です。")
 
     for fc in eud.feature_confidence:
-        if fc.confidence and fc.confidence < LOW_FEATURE_CONF:
+        # `if fc.confidence and ...` skipped 0.0, because 0.0 is falsy — the one reading
+        # the model flagged as worthless was the one that never asked for review. Unknown
+        # (None) is the same answer: we cannot say it was read, so it is reviewed.
+        if fc.confidence is None or fc.confidence < LOW_FEATURE_CONF:
+            shown = "unknown" if fc.confidence is None else f"{fc.confidence:.2f}"
             add(
                 f"low_confidence_{(fc.feature or 'feature').strip().lower().replace(' ', '_')}_note",
-                f"Low confidence reading feature '{fc.feature}' ({fc.confidence:.2f}) — please review.",
-                f"特徴『{fc.feature}』の読み取り信頼度が低い（{fc.confidence:.2f}）ため確認してください。",
+                f"Low confidence reading feature '{fc.feature}' ({shown}) — please review.",
+                f"特徴『{fc.feature}』の読み取り信頼度が低い（{shown}）ため確認してください。",
             )
 
     # A handwritten measurement change conflicts with the printed drawing → STOP

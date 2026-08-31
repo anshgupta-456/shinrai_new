@@ -150,7 +150,12 @@ class FeatureConfidence(BaseModel):
 
     model_config = ConfigDict(extra="ignore")
     feature: str = ""
-    confidence: float = Field(default=0.0, ge=0.0, le=1.0)
+    confidence: float | None = Field(default=None, ge=0.0, le=1.0)
+    """None = the model did not say. NOT the same as 0.0, and not the same as good.
+
+    It defaulted to 0.0, which made "unknown" and "certainly wrong" the same value and
+    reported unknown as a real reading of zero in the trace. Both must fail closed; only
+    one of them is something the model actually claimed."""
 
 
 class Ambiguity(BaseModel):
@@ -214,10 +219,18 @@ class EngineeringUnderstandingDocument(BaseModel):
     sources_used: dict[str, Any] = Field(default_factory=dict)
 
     def min_feature_confidence(self) -> float:
-        """Lowest per-feature confidence, or the global confidence if none tracked."""
+        """Lowest per-feature confidence, or the global confidence if none tracked.
+
+        Unknown counts as 0.0. A feature nobody scored cannot raise the floor of a
+        document's confidence, and treating it as absent would let one unread feature
+        sit inside a number that says everything was read.
+        """
         if not self.feature_confidence:
             return self.confidence
-        return min(fc.confidence for fc in self.feature_confidence)
+        return min(
+            (0.0 if fc.confidence is None else fc.confidence)
+            for fc in self.feature_confidence
+        )
 
 
 def parse_eud(data: Any) -> EngineeringUnderstandingDocument:
