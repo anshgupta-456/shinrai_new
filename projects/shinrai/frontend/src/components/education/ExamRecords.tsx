@@ -375,7 +375,21 @@ export function ExamSourceList({
                                 >
                                     <div className="min-w-0 flex-1">
                                         <p className="exams-source-name truncate">{displayName(r)}</p>
-                                        <p className="exams-source-id tabular truncate">{r.file_id}</p>
+                                        {/* Same trade as the grading list: the id alone filled this
+                                            line with characters that truncate to nothing useful.
+                                            When the chapter was uploaded is what tells an author
+                                            which material is current; the id stays as the key. */}
+                                        <p className="grading-submission-meta">
+                                            <span className="grading-submission-when">
+                                                {new Date(r.created_at).toLocaleString(
+                                                    locale === "ja" ? "ja-JP" : "en-US",
+                                                    { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" },
+                                                )}
+                                            </span>
+                                            <span className="exams-source-id grading-submission-id tabular truncate">
+                                                {r.file_id}
+                                            </span>
+                                        </p>
                                     </div>
                                     <span className={`exams-status-chip exams-status-chip--${status}`}>
                                         {statusLabel(status)}

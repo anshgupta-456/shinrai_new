@@ -10584,6 +10584,7 @@ button {
   [data-product="education"] h1,
   [data-product="education"] h2,
   [data-product="education"] .grading-section-title,
+  [data-product="education"] .exams-section-title,
   [data-product="education"] .page-header-title {
     font-family: var(--font-display);
     font-weight: 600;
@@ -10595,7 +10596,8 @@ button {
      is what makes JA UI read as machine-translated. */
   [data-product="education"]:lang(ja) h1,
   [data-product="education"]:lang(ja) h2,
-  [data-product="education"]:lang(ja) .grading-section-title {
+  [data-product="education"]:lang(ja) .grading-section-title,
+  [data-product="education"]:lang(ja) .exams-section-title {
     font-feature-settings: "palt" 1;
     letter-spacing: 0.02em;
   }
@@ -10611,12 +10613,14 @@ button {
      the rows beneath them, so a long pane had no landmark. The rule reads as a
      section mark without a heavier type size or another line of height. */
   [data-product="education"] .grading-section-title,
+  [data-product="education"] .exams-section-title,
   [data-product="education"] .edu-section-title {
     position: relative;
     padding-left: 0.7rem;
   }
 
   [data-product="education"] .grading-section-title::before,
+  [data-product="education"] .exams-section-title::before,
   [data-product="education"] .edu-section-title::before {
     content: "";
     position: absolute;

@@ -94,7 +94,11 @@ export default function ExamsPage() {
             <div className="exams-page-layout cockpit-content-row flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-4 md:px-5 lg:flex-row lg:gap-4 lg:overflow-hidden">
                 <section
                     className={`exams-page-sources min-h-0 lg:flex lg:min-w-0 lg:flex-col lg:overflow-y-auto ${
-                        selected ? "hidden lg:flex lg:w-[30%]" : "lg:w-[44%]"
+                        // 44% for a list of filenames, while the seal cards and the
+                        // published papers beside it wrapped in the remainder. Same
+                        // trade as the grading list: the list needs a filename and a
+                        // chip, the reading has no upper bound.
+                        selected ? "hidden lg:flex lg:w-[30%]" : "lg:w-[34%]"
                     }`}
                 >
                     <ExamSourceList selectedId={selected?.file_id ?? null} onSelect={setSelected} />
