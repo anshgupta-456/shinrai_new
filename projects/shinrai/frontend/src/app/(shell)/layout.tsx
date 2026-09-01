@@ -34,6 +34,22 @@ export default function ShellLayout({ children }: { children: React.ReactNode })
         if (!session) router.replace("/login");
     }, [session, router]);
 
+    /**
+     * The SKU also goes on <html>, not only on the content pane.
+     *
+     * The sidebar and topbar are siblings of `#shinrai-main`, so a scope set there
+     * themed the page and left the navigation in the other palette — the single most
+     * prominent chrome on screen, disagreeing with everything beside it. Theming is a
+     * property of the whole window, so it belongs on the root element.
+     */
+    useEffect(() => {
+        const el = document.documentElement;
+        if (session?.product) el.dataset.product = session.product;
+        return () => {
+            delete el.dataset.product;
+        };
+    }, [session?.product]);
+
     if (!session) return null;
 
     return (
@@ -52,7 +68,14 @@ export default function ShellLayout({ children }: { children: React.ReactNode })
             <AppSidebar />
             <div className="flex min-w-0 flex-1 flex-col bg-[var(--bg)]">
                 <TopBar />
-                <div id="shinrai-main" className="relative min-h-0 min-w-0 flex-1 overflow-hidden washi text-slate-800">
+                {/* data-product scopes per-SKU theming. Education re-points the design tokens
+   to the palette DESIGN-LANGUAGE §4 specifies; Corporate and Factory are
+   untouched, which matters because the Factory cockpit design is locked. */}
+                <div
+                    id="shinrai-main"
+                    data-product={session.product}
+                    className="relative min-h-0 min-w-0 flex-1 overflow-hidden washi text-slate-800"
+                >
                     <ShellPageBackdrop />
                     <div className="relative z-[1] h-full min-h-0">{children}</div>
                 </div>

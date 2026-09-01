@@ -76,7 +76,11 @@ export function AppSidebar() {
         // still fully usable.
         <Sidebar
             collapsible="icon"
-            className="border-r-0 bg-[#0f1633] text-slate-200 [&_[data-sidebar=sidebar]]:bg-[#0f1633]"
+            // `--color-navy` not a literal: the rail was pinned to #0f1633 in two places,
+            // which is the "no new colours outside the tokens" rule (§6) broken in the one
+            // component where it shows most. :root still resolves it to that exact value,
+            // so Corporate and Factory are byte-identical; Education re-points it to ink.
+            className="border-r-0 bg-[var(--color-navy)] text-[var(--color-navy-text)] [&_[data-sidebar=sidebar]]:bg-[var(--color-navy)]"
         >
             <SidebarHeader className="px-4 py-5 group-data-[collapsible=icon]:px-2">
                 <Link
@@ -125,7 +129,11 @@ export function AppSidebar() {
                                             // The tooltip is what keeps the collapsed rail
                                             // usable — it only renders when collapsed.
                                             tooltip={messages[item.key]}
-                                            className="h-10 rounded-lg text-slate-300 hover:bg-white/5 hover:text-white data-[active=true]:bg-indigo-600 data-[active=true]:font-semibold data-[active=true]:text-white data-[active=true]:shadow-[0_6px_20px_-6px_rgba(99,102,241,0.6)]"
+                                            // Tokens, not literals: `bg-indigo-600` and the rgba shadow pinned the active
+                                            // pill to indigo regardless of SKU, so the one element telling you
+                                            // where you are was the one element that ignored the theme. :root
+                                            // keeps the indigo for Corporate and Factory.
+                                            className="h-10 rounded-lg text-[var(--color-navy-text)] hover:bg-[var(--color-navy-hover)] hover:text-[var(--color-navy-text-active)] data-[active=true]:bg-[var(--color-navy-active)] data-[active=true]:font-semibold data-[active=true]:text-[var(--color-navy-text-active)] data-[active=true]:shadow-[0_6px_20px_-6px_color-mix(in_srgb,var(--color-navy-active)_60%,transparent)]"
                                         >
                                             <Link href={href}>
                                                 <NavIcon name={item.key} className="h-4 w-4 shrink-0" />

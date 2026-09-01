@@ -10545,3 +10545,236 @@ button {
     margin-left: -0.75rem;
   }
 }
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   EDUCATION — Japanese DESIGN, on the existing palette
+   Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
+
+   The colours here are the product's own, unchanged: this block declares no hue
+   of its own and reads only --accent, --line, --surface, --fg and --color-muted,
+   so Education stays on the same light theme as Corporate and Factory. What
+   changes is FORM — typography, rhythm, and the devices Japanese print design
+   uses to organise a page:
+
+     · 明朝 mincho for display type. Zen Old Mincho carries BOTH scripts, so a
+       bilingual heading keeps one face across the locale switch instead of
+       changing texture mid-product.
+     · the short vertical rule that marks a section in JA setting, instead of a
+       heavier heading — it costs no vertical space, which matters on pages
+       DESIGN-LANGUAGE §5b will not let scroll.
+     · 罫線 ruled ledgers with dotted leaders for the rubric, which is how a
+       marked score sheet is actually set, and which ties criterion to points
+       across a gap far better than two floating columns.
+     · 間 ma — the score, the one figure the page exists to produce, gets space
+       and a ruled frame rather than a bigger font alone.
+
+   Scoped to [data-product="education"]; Corporate and Factory are untouched.
+   ═══════════════════════════════════════════════════════════════════════════ */
+@layer components {
+  /* Display face for Education headings only; --font-fraunces stays the fallback. */
+  [data-product="education"] {
+    --font-display: "Zen Old Mincho", var(--font-fraunces), ui-serif, Georgia,
+      "Yu Mincho", "Hiragino Mincho ProN", serif;
+  }
+
+  [data-product="education"] h1,
+  [data-product="education"] h2,
+  [data-product="education"] .grading-section-title,
+  [data-product="education"] .page-header-title {
+    font-family: var(--font-display);
+    font-weight: 600;
+    letter-spacing: 0.005em;
+  }
+
+  /* §4's JA rules: palt closes the CJK sidebearings so a mincho heading sets
+     evenly, and no synthesised italic — Japanese type has none, and faking one
+     is what makes JA UI read as machine-translated. */
+  [data-product="education"]:lang(ja) h1,
+  [data-product="education"]:lang(ja) h2,
+  [data-product="education"]:lang(ja) .grading-section-title {
+    font-feature-settings: "palt" 1;
+    letter-spacing: 0.02em;
+  }
+
+  [data-product="education"]:lang(ja) em,
+  [data-product="education"]:lang(ja) i {
+    font-style: normal;
+    font-weight: 600;
+  }
+
+  /* ── section mark ───────────────────────────────────────────────────────
+     "Submissions" and "Committed grades" were 13px semibold — the same weight as
+     the rows beneath them, so a long pane had no landmark. The rule reads as a
+     section mark without a heavier type size or another line of height. */
+  [data-product="education"] .grading-section-title,
+  [data-product="education"] .edu-section-title {
+    position: relative;
+    padding-left: 0.7rem;
+  }
+
+  [data-product="education"] .grading-section-title::before,
+  [data-product="education"] .edu-section-title::before {
+    content: "";
+    position: absolute;
+    left: 0;
+    top: 0.18em;
+    bottom: 0.18em;
+    width: 3px;
+    border-radius: 1.5px;
+    background: linear-gradient(180deg,
+      var(--accent) 0%,
+      color-mix(in srgb, var(--accent) 25%, transparent) 100%);
+  }
+
+  /* ── the grade slip ─────────────────────────────────────────────────────
+     A committed grade is a RECORD — the thing a teacher sealed. It was a plain
+     stack: title, a small score floated right, two label-and-text blocks, a
+     date, with nothing saying which part was the finding. Now the card carries a
+     spine and the score sits in its own ruled block, so the eye lands on the
+     figure and reads the evidence underneath it. */
+  [data-product="education"] .grading-grade-record {
+    position: relative;
+    padding: 1.05rem 1.125rem 1.05rem 1.4rem;
+  }
+
+  [data-product="education"] .grading-grade-record::before {
+    content: "";
+    position: absolute;
+    left: 0;
+    top: 0.9rem;
+    bottom: 0.9rem;
+    width: 2px;
+    border-radius: 0 2px 2px 0;
+    background: color-mix(in srgb, var(--accent) 32%, transparent);
+  }
+
+  [data-product="education"] .grading-grade-record-header {
+    align-items: center;
+    gap: 1rem;
+  }
+
+  [data-product="education"] .grading-grade-record-title {
+    font-family: var(--font-display);
+    font-size: 1rem;
+    letter-spacing: 0.005em;
+  }
+
+  /* The score is the payload. A ruled block rather than a larger number alone:
+     size makes a figure loud, a frame makes it a RESULT. */
+  [data-product="education"] .grading-grade-score {
+    display: flex;
+    align-items: baseline;
+    justify-content: center;
+    min-width: 3.25rem;
+    padding: 0.3rem 0.6rem;
+    border: 1px solid color-mix(in srgb, var(--accent) 28%, transparent);
+    border-radius: 0.4rem;
+    background: color-mix(in srgb, var(--accent) 5%, transparent);
+    font-family: var(--font-display);
+    font-size: 1.5rem;
+    font-weight: 600;
+    letter-spacing: 0.01em;
+  }
+
+  /* ── ruled rubric ───────────────────────────────────────────────────────
+     Criterion and points were two columns with a gap, which on a wide card
+     leaves the eye to bridge several centimetres unaided. Dotted leaders are the
+     printed-score-sheet answer and cost nothing but a border. */
+  [data-product="education"] .grading-rubric-list {
+    gap: 0;
+  }
+
+  [data-product="education"] .grading-rubric-row {
+    gap: 0.5rem;
+    padding-block: 0.32rem;
+  }
+
+  [data-product="education"] .grading-rubric-row + .grading-rubric-row {
+    border-top: 1px dotted color-mix(in srgb, var(--line) 85%, transparent);
+  }
+
+  /* A "rubric row" is not always criterion + a number: the unattended-grading
+     path puts a whole sentence in the points slot. The base rule marks points
+     `flex-shrink: 0`, so a long value refused to give ground and drove itself
+     over the criterion beside it — caught on the real records, which is the only
+     place the long form appears. Criterion holds its width, the value takes the
+     rest and wraps. */
+  [data-product="education"] .grading-rubric-criterion {
+    flex: 0 0 auto;
+    max-width: 40%;
+    overflow-wrap: anywhere;
+  }
+
+  /* The base marks points `flex-shrink: 0`, which is correct for the numeric
+     score this column normally holds and immovable for the sentence it sometimes
+     holds. Rather than fight that with specificity, let the ROW wrap: a short
+     value stays on the criterion's line as a ledger entry, and a long one drops
+     to a full-width line beneath it, which is the shape a sentence wants anyway. */
+  [data-product="education"] .grading-rubric-row {
+    flex-wrap: wrap;
+  }
+
+  [data-product="education"] .grading-rubric-points {
+    min-width: 0;
+    max-width: 100%;
+    overflow-wrap: anywhere;
+    text-align: left;
+    font-family: var(--font-display);
+    font-size: 0.9375rem;
+  }
+
+  /* Labels sit closer to the run they introduce than to the block above, so the
+     grouping is carried by proximity rather than by another rule. */
+  [data-product="education"] .grading-rubric-heading,
+  [data-product="education"] .grading-feedback-heading {
+    margin-bottom: 0.5rem;
+    font-size: 0.65rem;
+    letter-spacing: 0.09em;
+  }
+
+  [data-product="education"] .grading-grade-feedback {
+    margin-top: 1rem;
+    padding-top: 0.85rem;
+  }
+
+  /* The date closes the record, so it is set apart from the reading rather than
+     stacked flush against it. */
+  [data-product="education"] .grading-grade-record-date {
+    margin-top: 1rem;
+    padding-top: 0.6rem;
+    border-top: 1px solid color-mix(in srgb, var(--line) 60%, transparent);
+    letter-spacing: 0.02em;
+  }
+
+  /* ── the cockpit band ───────────────────────────────────────────────────
+     The two figures a teacher scans get the display face, so the numbers read as
+     the page's own voice rather than as UI furniture. */
+  [data-product="education"] .edu-cockpit-stat-value {
+    font-family: var(--font-display);
+    font-size: 1.2rem;
+    font-weight: 600;
+    letter-spacing: 0.01em;
+  }
+
+  [data-product="education"] .edu-cockpit-stat-label {
+    letter-spacing: 0.03em;
+  }
+
+  /* The figure the page exists to move gets a tick beneath it — one mark, in the
+     accent already on the page, rather than a second colour. */
+  [data-product="education"] .edu-cockpit-stat--accent {
+    position: relative;
+  }
+
+  [data-product="education"] .edu-cockpit-stat--accent::after {
+    content: "";
+    position: absolute;
+    left: 0;
+    bottom: -0.28rem;
+    width: 1.1rem;
+    height: 2px;
+    border-radius: 1px;
+    background: var(--accent);
+    opacity: 0.7;
+  }
+}
