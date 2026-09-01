@@ -90,22 +90,54 @@ def _clip(t: str, n: int) -> str:
     return t if len(t) <= n else t[:n] + "\n…[truncated]"
 
 
+_SYS_SHARED = (
+    "You are a mechanical-drawing engineer reading an engineering drawing. "
+    "Answer ONLY the question asked at the end of this message, about the drawing "
+    "pages above. Output a single JSON object and nothing else — no prose, no markdown "
+    "fence. Never invent a number that is not written on the drawing; when something is "
+    "unreadable or absent, say so with a low confidence rather than guessing."
+)
+"""IDENTICAL for every pass, by design.
+
+The four passes used to carry four different system prompts AND put their varying
+instruction BEFORE the images, so the prompt diverged at token 0 and every pass
+re-encoded and re-prefilled the same pages: 4x the vision prefill per document with
+no prefix-cache reuse available to it at all.
+
+The shared system plus images-first ordering makes the whole expensive prefix —
+system + every page image — byte-identical across the four calls, which is the
+precondition for llama.cpp `--cache-reuse` to serve passes 2-4 from cache. The part
+that differs is the short instruction at the very end, where it costs nothing.
+"""
+
+
+def build_pass_parts(image_urls: list[str], instruction: str) -> list[dict[str, Any]]:
+    """User-message parts for one pass: pages FIRST, the pass instruction LAST.
+
+    Split out as a pure function because the property that matters here is not
+    visible in any response — it is that the PREFIX of this list is identical from
+    one pass to the next. That is exactly the kind of thing a well-meaning edit
+    reverts (moving the instruction back to the top reads more natural), so it is
+    asserted in tests rather than left to review.
+    """
+    parts: list[dict[str, Any]] = []
+    for i, url in enumerate(image_urls, 1):
+        parts.append({"type": "text", "text": f"Drawing page {i}"})
+        parts.append({"type": "image_url", "image_url": {"url": url}})
+    parts.append({"type": "text", "text": instruction})
+    return parts
+
+
 async def _pass(
     client: httpx.AsyncClient, url: str, model: str, *,
-    system: str, context: str, images: list[Path], max_tokens: int = _PASS_MAX_TOKENS,
+    instruction: str, image_urls: list[str], max_tokens: int = _PASS_MAX_TOKENS,
 ) -> dict[str, Any]:
     """One focused VLM call → parsed JSON (or {} on any failure)."""
-    parts: list[dict[str, Any]] = []
-    if context.strip():
-        parts.append({"type": "text", "text": context})
-    for i, p in enumerate(images, 1):
-        parts.append({"type": "text", "text": f"Drawing page {i}"})
-        parts.append({"type": "image_url", "image_url": {"url": _image_to_data_url(p)}})
     payload = {
         "model": model,
         "messages": [
-            {"role": "system", "content": system},
-            {"role": "user", "content": parts},
+            {"role": "system", "content": _SYS_SHARED},
+            {"role": "user", "content": build_pass_parts(image_urls, instruction)},
         ],
         "response_format": {"type": "json_object"},
         "reasoning_effort": "none",
@@ -125,16 +157,19 @@ async def _pass(
         return {}
 
 
-_SYS_VIEWS = (
-    "You are a mechanical-drawing engineer. Look at the drawing and identify ONLY the "
+# The four pass instructions. They are appended AFTER the images (see
+# build_pass_parts), so the role sentence each used to open with now lives once in
+# _SYS_SHARED instead of four times in four diverging system prompts.
+_ASK_VIEWS = (
+    "Identify ONLY the "
     "document type and the engineering views. Do NOT read dimensions yet. Output JSON: "
     '{"document_type": "...", "units": "mm|in|unknown", "views": [{"kind": "front|top|'
     'side|section|detail|isometric|dimension_sheet|unknown", "page": 1, "role": '
     '"primary_profile|auxiliary|dimensions|title_block", "description": "...", '
     '"confidence": 0.0}]}. JSON only.'
 )
-_SYS_GEOMETRY = (
-    "You are a mechanical-drawing engineer. Using the views identified below, describe "
+_ASK_GEOMETRY = (
+    "Using the views identified below, describe "
     "the PART FAMILY and the geometry TOPOLOGY only — shapes and how they relate, NOT "
     "measurements. Holes are entities with role 'hole'. Output JSON: {\"part_family\": "
     '"plate|bracket|shaft|disk|flange|sheet_metal_bend|unknown", "geometry": '
@@ -143,16 +178,16 @@ _SYS_GEOMETRY = (
     '"profile|hole|cutout|reference", "confidence": 0.0}], "relationships": ["..."]}}. '
     "JSON only."
 )
-_SYS_DIMS = (
-    "You are a mechanical-drawing engineer. Read EVERY printed dimension on the drawing "
+_ASK_DIMS = (
+    "Read EVERY printed dimension on the drawing "
     "and ATTACH each to an entity/feature id from the topology below. Use the OCR text as "
     "the authority for the NUMBERS. Mark source printed vs handwritten. Never invent a "
     "number that is not written. Output JSON: {\"dimensions\": [{\"raw\": \"Ø10\", "
     '"kind": "linear|diameter|radius|thickness|angle|chamfer", "value": 10, "target": '
     '"h1", "source": "printed|handwritten", "confidence": 0.0}]}. JSON only.'
 )
-_SYS_HAND = (
-    "You are a mechanical-drawing engineer. Read ONLY the handwritten/pen marks, "
+_ASK_HAND = (
+    "Read ONLY the handwritten/pen marks, "
     "annotations, and revisions. Turn each pen instruction into a structured operation "
     "(modify_dimension, mirror, chamfer, drill, bend, deburr, finish, ignore_revision, "
     "note). Keep the raw text. Output JSON: {\"handwritten_notes\": [{\"raw\": \"...\", "
@@ -186,24 +221,44 @@ async def extract_eud_multipass(
     if previous_page_context.strip():
         ref_ctx += f"\n## Previous page understanding:\n{_clip(previous_page_context, 2500)}"
 
+    # Encode each page ONCE for the whole document. This happened inside every pass,
+    # so a 4-page drawing was read off disk and base64-encoded sixteen times.
+    image_urls = [_image_to_data_url(pth) for pth in images]
+
     async with httpx.AsyncClient(timeout=TIMEOUT_S) as client:
-        views = await _pass(client, url, model_name, system=_SYS_VIEWS,
-                            context=f"Identify views + document type.{ref_ctx}", images=images)
+        views = await _pass(client, url, model_name, image_urls=image_urls,
+                            instruction=f"{_ASK_VIEWS}{ref_ctx}")
         topo_ctx = (
             f"Views identified: {views.get('views')}\n"
             f"Document type: {views.get('document_type')}{ref_ctx}"
         )
-        geometry = await _pass(client, url, model_name, system=_SYS_GEOMETRY,
-                              context=f"Describe part family + topology.\n{topo_ctx}", images=images)
+        geometry = await _pass(client, url, model_name, image_urls=image_urls,
+                               instruction=f"{_ASK_GEOMETRY}\n{topo_ctx}")
         topo = geometry.get("geometry") or {}
+        entity_ids = [
+            str(e.get("id"))
+            for e in (topo.get("entities") or [])
+            if isinstance(e, dict) and e.get("id")
+        ]
         dim_ctx = (
             f"Topology (attach dimensions to these ids): {topo.get('entities')}\n"
             f"## OCR extracted text (authoritative for numbers):\n{ocr}"
         )
-        dims = await _pass(client, url, model_name, system=_SYS_DIMS,
-                          context=f"Read + attach printed dimensions.\n{dim_ctx}", images=images)
-        hand = await _pass(client, url, model_name, system=_SYS_HAND,
-                          context="Read handwritten instructions, annotations, revisions.", images=images)
+        dims = await _pass(client, url, model_name, image_urls=image_urls,
+                           instruction=f"{_ASK_DIMS}\n{dim_ctx}")
+        # Pass 4 ran BLIND: no OCR text and no topology, while being asked to separate
+        # pen from print. "Printed vs handwritten" is a CONTRAST and it was handed only
+        # one side of it — the OCR IS the list of what is printed, so anything on the
+        # page absent from it is the pen. Withholding that made the hardest pass the
+        # least informed one.
+        hand_ctx = (
+            f"Entity ids from the topology (use as `target` when a pen mark refers to "
+            f"one): {entity_ids}\n"
+            f"## PRINTED text already extracted by OCR — anything on the page that is "
+            f"NOT here is handwritten. Do not repeat these as handwritten notes:\n{ocr}"
+        )
+        hand = await _pass(client, url, model_name, image_urls=image_urls,
+                           instruction=f"{_ASK_HAND}\n{hand_ctx}")
 
     # Pass 5 — DETERMINISTIC assembly (no VLM; TRUST-safe).
     assembled: dict[str, Any] = {
