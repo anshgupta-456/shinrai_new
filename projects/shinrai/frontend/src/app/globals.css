@@ -4257,7 +4257,11 @@ button {
     top: 0;
     background: var(--bg);
   }
-  .gradebook-th-student { text-align: left; font-weight: 500; }
+  /* `.gradebook-table th` above sets text-align:right for the numeric grid and
+     outranks a bare `.gradebook-th-student` (0,2,0 vs 0,1,0), so this declaration
+     was written, never applied, and the student column — the row LABEL — rendered
+     right-aligned against its own data. Qualified so it actually wins. */
+  .gradebook-table .gradebook-th-student { text-align: left; font-weight: 500; }
   .gradebook-th-max { color: var(--color-muted); font-weight: 400; }
   .gradebook-cell-total { font-weight: 600; }
   /* An ungraded cell must LOOK unlike a zero — it is not one. */
@@ -10776,5 +10780,165 @@ button {
     border-radius: 1px;
     background: var(--accent);
     opacity: 0.7;
+  }
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   EDUCATION — the gradebook, as a class record
+   Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
+
+   Same rule as the block above: no colour is declared here. The palette is the
+   product's own; what changes is the form of a table that is read, not browsed.
+
+   The page renders a 成績表 — a class record — and it was set as a generic data
+   grid: every column the same weight, the aggregate rows indistinguishable from
+   the students above them, and the duplicate warning (the one thing on the page
+   that asks the teacher to ACT) delivered as a run-on of comma-joined ids.
+   ═══════════════════════════════════════════════════════════════════════════ */
+@layer components {
+  /* ── the class figures ──────────────────────────────────────────────────
+     Two numbers summarise the cohort, so they are set in the display face like
+     every other figure that matters in Education, and marked with the section
+     rule the other pages use. */
+  [data-product="education"] .gradebook-summary {
+    align-items: baseline;
+    gap: 1.75rem;
+    padding-left: 0.7rem;
+    position: relative;
+  }
+
+  [data-product="education"] .gradebook-summary::before {
+    content: "";
+    position: absolute;
+    left: 0;
+    top: 0.15rem;
+    bottom: 0.15rem;
+    width: 3px;
+    border-radius: 1.5px;
+    background: linear-gradient(180deg,
+      var(--accent) 0%,
+      color-mix(in srgb, var(--accent) 25%, transparent) 100%);
+  }
+
+  [data-product="education"] .gradebook-stat-value {
+    font-family: var(--font-display);
+    font-size: 1.5rem;
+    letter-spacing: 0.01em;
+  }
+
+  [data-product="education"] .gradebook-stat-label {
+    letter-spacing: 0.06em;
+  }
+
+  /* ── the duplicate warning ──────────────────────────────────────────────
+     This is the only thing on a read-only page that asks for an action, and it
+     was a single paragraph ending in "(id, id, id, id)" — five ids run together
+     in a line a teacher has to parse character by character to know which
+     submission to go and reject.
+
+     Now the sentence leads and the ids sit under it as separate tokens, each one
+     readable on its own. And the text takes the derived gold the file already
+     defines for exactly this: pure --color-gold as TEXT measures 2.6-2.9 contrast
+     on a light surface, well under AA, which is documented a few hundred lines
+     above for the grading chips and applies here word for word. Same hue, pulled
+     toward --fg until it reads. */
+  [data-product="education"] .gradebook-duplicates {
+    --edu-ink-gold: color-mix(in srgb, var(--color-gold) 58%, var(--fg));
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0.3rem 0.5rem;
+    padding: 0.6rem 0.75rem;
+    border: 1px solid color-mix(in srgb, var(--color-gold) 35%, transparent);
+    color: var(--edu-ink-gold);
+    line-height: 1.5;
+  }
+
+  [data-product="education"] .gradebook-duplicate-ids {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.3rem;
+    flex-basis: 100%;
+    font-size: 0.75rem;
+    /* the parenthesis and commas the markup joins with are punctuation for a
+       sentence, not for a list; hide them and let the gap do the separating. */
+    word-spacing: 0.15rem;
+  }
+
+  /* ── the grid ───────────────────────────────────────────────────────────
+     A wide class scrolls horizontally, and when it does the student column is
+     the one thing that must not leave: a row of numbers with no name attached
+     is unreadable. Pinned, with a rule so it reads as a column edge rather than
+     as text floating over the grid. */
+  [data-product="education"] .gradebook-table .gradebook-th-student {
+    position: sticky;
+    left: 0;
+    z-index: 1;
+    background: var(--surface);
+    border-right: 1px solid var(--line);
+    max-width: 14rem;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  [data-product="education"] .gradebook-table thead th {
+    border-bottom: 2px solid color-mix(in srgb, var(--line) 140%, var(--fg) 8%);
+    font-size: 0.6875rem;
+    letter-spacing: 0.04em;
+    text-transform: none;
+  }
+
+  /* thead's student cell is sticky in BOTH axes, so it needs to outrank the
+     row headers it crosses over. */
+  [data-product="education"] .gradebook-table thead .gradebook-th-student {
+    z-index: 2;
+    background: var(--bg);
+  }
+
+  /* The total is what the row is FOR. A rule to its left separates the summary
+     from the per-question marks the way a ruled score sheet does, and the
+     display face matches every other headline figure in Education. */
+  [data-product="education"] .gradebook-table .gradebook-cell-total {
+    border-left: 1px solid var(--line);
+    font-family: var(--font-display);
+    font-size: 0.9375rem;
+  }
+
+  [data-product="education"] .gradebook-table thead th:last-child {
+    border-left: 1px solid var(--line);
+  }
+
+  /* ── the aggregates ─────────────────────────────────────────────────────
+     Mean and Graded are statements ABOUT the table, not more rows in it, and
+     they were set in the same weight as the students directly above — so the
+     last student read as a third summary line. A heavier rule closes the body
+     and the labels take the display face. */
+  [data-product="education"] .gradebook-table tfoot th,
+  [data-product="education"] .gradebook-table tfoot td {
+    padding-top: 0.55rem;
+    padding-bottom: 0.55rem;
+  }
+
+  [data-product="education"] .gradebook-table tfoot tr:first-child th,
+  [data-product="education"] .gradebook-table tfoot tr:first-child td {
+    border-top: 2px solid color-mix(in srgb, var(--line) 140%, var(--fg) 8%);
+  }
+
+  [data-product="education"] .gradebook-table tfoot .gradebook-th-student {
+    font-family: var(--font-display);
+    color: var(--fg);
+    background: var(--bg);
+  }
+
+  /* An ungraded cell is not a zero. The base already fades it; a centred dash
+     column-aligns the gaps so a sparsely graded question reads as a shape down
+     the column rather than as scattered punctuation. */
+  [data-product="education"] .gradebook-table .gradebook-cell--blank {
+    text-align: center;
+  }
+
+  [data-product="education"] .gradebook-note {
+    padding-left: 0.7rem;
+    border-left: 2px solid var(--line);
   }
 }
