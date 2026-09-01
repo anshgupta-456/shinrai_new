@@ -87,9 +87,25 @@ projects/shinrai/factory/eval/corpus/customer-golden/images/
 # Model signature artifacts
 *.minisig
 
-# Local Gemma 12B model symlinks
-projects/spark/models/gemma-4-12b-it/mmproj.gguf
-projects/spark/models/gemma-4-12b-it/weights.gguf
+# Staged model weights. A Spark model plugin is `model.yaml` plus the weights it
+# names, and the weights are staged next to it as a symlink into wherever that
+# box keeps its models — so the .gguf beside a manifest is per-MACHINE state and
+# never source.
+#
+# This was a per-model list, which meant each new plugin needed its own line and
+# the one nobody added showed up as untracked forever after
+# (gemma-4-26b-a4b-qat/mmproj.gguf, found 2026-09-01). A glob does not need
+# maintaining.
+projects/spark/models/*/*.gguf
+
+# NOTE: .gitignore does not untrack what is already tracked, and five of these
+# symlinks were committed before this rule existed:
+#   bge-m3/weights.gguf, bge-reranker-v2-m3/weights.gguf,
+#   gemma-4-26b-a4b-qat/weights.gguf, qwen35-9b-vision/{mmproj,weights}.gguf
+# Each points at an absolute path under one machine's home, so on any other clone
+# they are dangling and the model cannot load. Untracking them is a deploy-time
+# change (a pull would delete the live symlinks until they are re-staged), so it
+# is deliberately NOT done here — see the staging scripts in ops/.
 
 # Education handwritten eval corpus — large binary scans, transfer out-of-band
 evaluation/datasets/handwritten/
