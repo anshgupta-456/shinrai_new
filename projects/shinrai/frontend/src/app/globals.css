@@ -10942,3 +10942,43 @@ button {
     border-left: 2px solid var(--line);
   }
 }
+
+/* ── Education: the submission row ─────────────────────────────────────────
+   Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
+
+   No colour declared here either. The row carried a name and a 40-character id
+   that truncated to nothing legible, so the second line cost a line of height
+   and returned no information. It now carries the arrival time first — the fact
+   that tells a teacher which pile a sheet is in — with the id after it as the
+   key that matches the row to its gradebook record, kept but demoted. */
+@layer components {
+  [data-product="education"] .grading-submission-meta {
+    display: flex;
+    align-items: baseline;
+    gap: 0.45rem;
+    margin-top: 0.15rem;
+    min-width: 0;
+    font-size: 0.6875rem;
+    color: var(--color-muted);
+  }
+
+  [data-product="education"] .grading-submission-when {
+    flex-shrink: 0;
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* The id is reference, not reading: it takes what is left and gives way first. */
+  [data-product="education"] .grading-submission-meta .grading-submission-id {
+    margin-top: 0;
+    min-width: 0;
+    opacity: 0.75;
+  }
+
+  /* A separator only when both halves are present, so a row with no time does
+     not render a stray dot. */
+  [data-product="education"] .grading-submission-when + .grading-submission-id::before {
+    content: "·";
+    margin-right: 0.45rem;
+    opacity: 0.6;
+  }
+}

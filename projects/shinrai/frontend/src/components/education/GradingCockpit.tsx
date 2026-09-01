@@ -491,7 +491,22 @@ export function SubmissionList({
                                 >
                                     <div className="min-w-0 flex-1">
                                         <p className="grading-submission-name truncate">{displayName(r)}</p>
-                                        <p className="grading-submission-id tabular truncate">{r.file_id}</p>
+                                        {/* The id alone filled this line with 40 hex characters that
+                                            truncate to nothing useful. It stays — it is the key that
+                                            matches a row to its gradebook record — but WHEN the sheet
+                                            arrived is what tells a teacher which pile they are in, and
+                                            the row had no time on it at all. */}
+                                        <p className="grading-submission-meta">
+                                            <span className="grading-submission-when">
+                                                {new Date(r.created_at).toLocaleString(
+                                                    locale === "ja" ? "ja-JP" : "en-US",
+                                                    { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" },
+                                                )}
+                                            </span>
+                                            <span className="grading-submission-id tabular truncate">
+                                                {r.file_id}
+                                            </span>
+                                        </p>
                                     </div>
                                     <span
                                         className={`grading-status-chip grading-status-chip--${status}`}

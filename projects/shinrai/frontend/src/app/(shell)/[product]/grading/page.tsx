@@ -103,9 +103,14 @@ export default function GradingPage() {
                 ]}
             />
             <div className="cockpit-content-row flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-4 md:px-5 lg:flex-row lg:gap-4 lg:overflow-hidden">
+                {/* 44% went to a list of one-line rows while the cockpit beside it —
+                    the seal card, the rubric, the feedback a teacher actually reads —
+                    was squeezed into the remainder and wrapped. The list needs enough
+                    width for a filename and a status chip; the reading does not have
+                    an upper bound. 34% is the widest row content plus its chip. */}
                 <section
                     className={`min-h-0 lg:flex lg:min-w-0 lg:flex-col lg:overflow-y-auto ${
-                        selected ? "hidden lg:flex lg:w-[30%]" : "lg:w-[44%]"
+                        selected ? "hidden lg:flex lg:w-[30%]" : "lg:w-[34%]"
                     }`}
                 >
                     <SubmissionList selectedId={selected?.file_id ?? null} onSelect={setSelected} />
