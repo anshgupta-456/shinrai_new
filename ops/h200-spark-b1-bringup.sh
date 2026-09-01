@@ -76,8 +76,21 @@ for step in plan["steps"]:
 while read -r plugin; do
   [[ -n "$plugin" ]] || continue
   w="models/${plugin}/weights.gguf"
+  # -e FOLLOWS the link, so this already catches a dangling symlink as well as an
+  # absent one — which is the whole failure mode, since the weights are symlinks
+  # into the host model store and were briefly committed to git pointing at one
+  # machine's home directory.
   [[ -e "$w" ]] || { echo "ERROR: missing weights for plugin ${plugin}: $SPARK_ROOT/$w"; exit 1; }
   ls -l "$w"
+  # A manifest that declares runtime.mmproj is a VISION plugin, and a dangling
+  # projector does not fail the load — llama-server just comes up text-only and
+  # the first image request returns "image input is not supported". Checked here
+  # so it is caught at bring-up with the plugin named, not at request time.
+  if grep -qE '^[[:space:]]*mmproj:[[:space:]]*\S' "models/${plugin}/model.yaml" 2>/dev/null; then
+    m="models/${plugin}/mmproj.gguf"
+    [[ -e "$m" ]] || { echo "ERROR: ${plugin} declares runtime.mmproj but ${SPARK_ROOT}/${m} is missing or dangling"; exit 1; }
+    ls -l "$m"
+  fi
 done <<< "$PLUGIN_LIST"
 
 # Dev-only: AcceptUnsigned still needs a signature *file* present; missing .minisig
