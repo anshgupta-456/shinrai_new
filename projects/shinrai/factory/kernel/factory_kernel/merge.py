@@ -346,6 +346,7 @@ def sanitize_plate_extrude(data: dict[str, Any], *, ocr_text: str = "") -> dict[
                     "id": "ocr_thickness",
                     "value": float(op["height"]),
                     "target": "thickness",
+                    "source": "ocr_callout",
                 }
             )
 
@@ -514,10 +515,16 @@ def _apply_ocr_to_ir(
                 r["width"] = w
             if float(r.get("height", 0)) != h:
                 r["height"] = h
+            # `extent_guess`, and it must say so: these are the two LARGEST numbers on
+            # the sheet, assumed to be the outline. On a busy JA scan that was 991 and
+            # 911 for a part that is 495 x 660, and the resolver — which then only had
+            # the id to go on — let them beat the vision model's correct reading.
             dimensions.extend(
                 [
-                    {"type": "linear", "id": "ocr_w", "value": w, "target": f"{r['id']}.w"},
-                    {"type": "linear", "id": "ocr_h", "value": h, "target": f"{r['id']}.h"},
+                    {"type": "linear", "id": "ocr_w", "value": w, "target": f"{r['id']}.w",
+                     "source": "extent_guess"},
+                    {"type": "linear", "id": "ocr_h", "value": h, "target": f"{r['id']}.h",
+                     "source": "extent_guess"},
                 ]
             )
 
@@ -545,12 +552,14 @@ def _apply_ocr_to_ir(
                     ],
                 ]
                 dimensions.append(
-                    {"type": "diameter", "id": "ocr_outer", "value": outer, "target": "outer"}
+                    {"type": "diameter", "id": "ocr_outer", "value": outer, "target": "outer",
+                     "source": "ocr_callout"}
                 )
                 for i, dia in enumerate(profile_vals[1:4]):
                     tid = "inner" if i == 0 else "core" if i == 1 else f"ring{i + 1}"
                     dimensions.append(
-                        {"type": "diameter", "id": f"ocr_{tid}", "value": dia, "target": tid}
+                        {"type": "diameter", "id": f"ocr_{tid}", "value": dia, "target": tid,
+                         "source": "ocr_callout"}
                     )
                 # Retarget extrude to the disk profile when present.
                 for op in ops:
@@ -567,6 +576,7 @@ def _apply_ocr_to_ir(
                                 "id": f"ocr_circle_{i}",
                                 "value": dia,
                                 "target": circles[i].get("id") or ("outer" if i == 0 else f"ring{i}"),
+                                "source": "ocr_callout",
                             }
                         )
         dval = min(hole_vals) if hole_vals else None
@@ -578,7 +588,8 @@ def _apply_ocr_to_ir(
                 if float(bolt.get("diameter") or 0) <= 50.0 or not profile_vals:
                     bolt["diameter"] = dval
                     dimensions.append(
-                        {"type": "diameter", "id": "ocr_hole_d", "value": dval, "target": bolt["id"]}
+                        {"type": "diameter", "id": "ocr_hole_d", "value": dval, "target": bolt["id"],
+                         "source": "ocr_callout"}
                     )
             elif rects and not circles:
                 # Vision missed the hole but OCR found φ — inject centred hole on first plate
@@ -591,7 +602,8 @@ def _apply_ocr_to_ir(
                 hid = "h1"
                 features.append({"kind": "hole", "id": hid, "center": center, "diameter": dval})
                 dimensions.append(
-                    {"type": "diameter", "id": "ocr_hole_d", "value": dval, "target": hid}
+                    {"type": "diameter", "id": "ocr_hole_d", "value": dval, "target": hid,
+                     "source": "ocr_callout"}
                 )
             elif circles and not holes:
                 # Lone small φ on a disk with no features yet — do not overwrite OD.
@@ -616,6 +628,7 @@ def _apply_ocr_to_ir(
                         "id": "ocr_thickness",
                         "value": sheet_t,
                         "target": "thickness",
+                        "source": "ocr_callout",
                     }
                 )
 

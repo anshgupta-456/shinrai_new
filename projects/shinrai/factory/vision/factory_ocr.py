@@ -533,7 +533,8 @@ def _fallback_disk_ir(
         "units": units,
         "view": "front",
         "entities": [{"kind": "circle", "id": "disk", "center": [0, 0], "diameter": outer}],
-        "dimensions": [{"type": "diameter", "id": "ocr_od", "value": outer, "target": "disk"}],
+        "dimensions": [{"type": "diameter", "id": "ocr_od", "value": outer, "target": "disk",
+                        "source": "ocr_callout"}],
         "features": [],
         "ops": [],
         "metadata": {
@@ -577,8 +578,12 @@ def fallback_ir_from_ocr(ingest_payload: dict[str, Any]) -> dict[str, Any] | Non
         "view": "front",
         "entities": [{"kind": "rect", "id": "plate", "corner": [0, 0], "width": width, "height": height}],
         "dimensions": [
-            {"type": "linear", "id": "ocr_w", "value": width, "target": "plate.w"},
-            {"type": "linear", "id": "ocr_h", "value": height, "target": "plate.h"},
+            # `_plausible_plate_pair` picks the two largest plausible linears — an
+            # assumption about WHICH numbers are the outline, so: extent_guess.
+            {"type": "linear", "id": "ocr_w", "value": width, "target": "plate.w",
+             "source": "extent_guess"},
+            {"type": "linear", "id": "ocr_h", "value": height, "target": "plate.h",
+             "source": "extent_guess"},
         ],
         "features": [],
         "ops": [],

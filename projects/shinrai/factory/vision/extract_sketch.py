@@ -345,6 +345,12 @@ def _normalize_vision_ir(data: Any) -> Any:
             item["dim_type"] = existing or (raw_type if raw_type != "dimension" else "linear")
         item["id"] = str(item.get("id") or f"d{i + 1}")
         item["target"] = str(item.get("target") or "")
+        if item["type"] in ("linear", "diameter", "radius"):
+            # Provenance is stamped HERE, unconditionally, and never taken from the
+            # model. A model that wrote `"source": "ocr_callout"` on its own reading
+            # would be laundering a guess as evidence — the resolver ranks by this
+            # field, so the one thing it must never be is self-reported.
+            item["source"] = "vlm"
         dimensions_out.append(item)
     data["dimensions"] = dimensions_out
 

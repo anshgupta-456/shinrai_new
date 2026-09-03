@@ -253,31 +253,69 @@ def _apply_preview_solid(model: ResolvedModel, ir: SketchIR) -> None:
     model.preview_solidified = True
 
 
+# How much a dimension's number is worth when two of them disagree about one edge.
+# Higher wins. The ORDER is the finding of STL-RESCORE-2026-09-04: a number that was
+# READ off the sheet and bound to a target outranks a number that was ASSUMED to be
+# the outline because it was the biggest one around. `extent_guess` sits at the bottom
+# on purpose — it is the "two largest linears" heuristic from merge.py and
+# ir_from_constraints.py, and on a busy JA scan the two largest numbers were 991 and
+# 911 on a part that is 495 x 660. A rule that ranked by SIZE could not express that
+# the smaller reading was the better one; a rule that ranks by HOW the number was
+# obtained can.
+_EVIDENCE_RANK: dict[str | None, int] = {
+    "operator": 6,
+    "ocr_callout": 5,      # TRUST: a printed φ / W×H / t= that OCR actually read
+    "vlm": 5,              # a read callout the vision model bound to this target
+    "cv": 4,               # measured from pixels
+    "constraint_graph": 3, # solved from other read numbers
+    "extent_guess": 1,     # "the largest numbers on the sheet" — an assumption
+}
+_RANK_UNSTAMPED_LABELED = 2  # no `source`, a labeled id: better than a guess, worse than a read
+_RANK_EXTENT = _EVIDENCE_RANK["extent_guess"]
+
+
+def _evidence_rank(source: str | None, dim_id: str) -> int:
+    """Rank a candidate. Unstamped dimensions (older jobs, operator PATCHes, tests
+    built by hand) fall back to what the id can say, which is the pre-provenance
+    heuristic and nothing more: `ocr_w`/`ocr_h` were always the extent guess, any other
+    `ocr_*` was a parsed callout, and anything else was a labeled reading — which is
+    why an unstamped label must still outrank an unstamped guess."""
+    if source in _EVIDENCE_RANK:
+        return _EVIDENCE_RANK[source]
+    if dim_id in ("ocr_w", "ocr_h"):
+        return _RANK_EXTENT
+    if dim_id.startswith("ocr_"):
+        return _EVIDENCE_RANK["ocr_callout"]
+    return _RANK_UNSTAMPED_LABELED
+
+
 def _apply_dimensions(ir: SketchIR) -> None:
     """Apply dimension overrides to entities (mutates copy via rebuild — caller passes fresh IR).
 
-    When multiple dims target the same property (e.g. labeled ``w=360`` and
-    ``ocr_w=80``), prefer the larger credible plate edge and never let a later
-    OCR underfit silently overwrite a better labeled size.
+    When multiple dims target the same property, prefer the one with the STRONGER
+    EVIDENCE, and only among equals fall back to the older "larger credible edge"
+    tie-break. The previous rule preferred the larger number outright, which is the
+    wrong property: the extent guess is large by construction, so it won every time.
     """
     entity_map = {e.id: e for e in ir.entities}
     # Collect candidates per (entity_id, prop) then pick best.
-    rect_w: dict[str, list[tuple[float, str]]] = {}
-    rect_h: dict[str, list[tuple[float, str]]] = {}
-    circle_d: dict[str, list[tuple[float, str]]] = {}
+    rect_w: dict[str, list[tuple[float, str, str | None]]] = {}
+    rect_h: dict[str, list[tuple[float, str, str | None]]] = {}
+    circle_d: dict[str, list[tuple[float, str, str | None]]] = {}
     for dim in ir.dimensions:
         target = dim.target
         dim_id = str(getattr(dim, "id", "") or "")
         dim_type = str(getattr(dim, "type", "") or "")
+        source = getattr(dim, "source", None)
         if "." in target:
             eid, prop = target.split(".", 1)
             ent = entity_map.get(eid)
             if ent is None or not isinstance(ent, RectEntity):
                 continue
             if prop == "w":
-                rect_w.setdefault(eid, []).append((float(dim.value), dim_id))
+                rect_w.setdefault(eid, []).append((float(dim.value), dim_id, source))
             elif prop == "h":
-                rect_h.setdefault(eid, []).append((float(dim.value), dim_id))
+                rect_h.setdefault(eid, []).append((float(dim.value), dim_id, source))
         else:
             ent = entity_map.get(target)
             if ent is None:
@@ -292,26 +330,38 @@ def _apply_dimensions(ir: SketchIR) -> None:
                 val = float(dim.value)
                 if dim_type == "radius":
                     val = val * 2.0
-                circle_d.setdefault(target, []).append((val, dim_id))
+                circle_d.setdefault(target, []).append((val, dim_id, source))
 
-    def _pick_edge(cands: list[tuple[float, str]], current: float) -> float:
+    def _pick_edge(cands: list[tuple[float, str, str | None]], current: float) -> float:
         if not cands:
             return current
-        # Prefer non-ocr_ ids; among those, largest ≥10mm; else largest overall.
-        labeled = [v for v, i in cands if not i.startswith("ocr_")]
-        ocr_only = [v for v, i in cands if i.startswith("ocr_")]
-        # When a labeled dim agrees with the entity (±20%), keep it — do not let a
-        # larger noisy ocr_* sibling (common on multi-view sheets) overwrite.
-        if labeled and current > 0:
-            close = [v for v in labeled if abs(v - current) / current < 0.2]
+        ranked = [(_evidence_rank(src, i), v, i) for v, i, src in cands]
+        top = max(r for r, _, _ in ranked)
+        pool = [v for r, v, _ in ranked if r == top]
+        # Is the entity's CURRENT size itself the extent guess? merge and
+        # ir_from_constraints write the guess into the entity AND emit it as a
+        # candidate, so when it is, it appears here as an extent_guess equal to
+        # `current`. That is the one case where measuring the best evidence against
+        # the entity and refusing anything under 0.9x is not a guard but the bug: on
+        # the measured drawing `current` was 991 for that exact reason, and the 495
+        # the vision model had read was thrown out for being smaller than a guess.
+        entity_is_guess = any(
+            r == _RANK_EXTENT and abs(v - current) <= 1e-6 for r, v, _ in ranked
+        )
+        # Among the strongest evidence, one that agrees with the entity (±20 %) is
+        # kept over a larger sibling — a multi-view sheet often carries a bigger
+        # number for the same edge that belongs to another view.
+        if current > 0:
+            close = [v for v in pool if abs(v - current) / current < 0.2]
             if close:
                 return max(close)
-        pool = labeled or ocr_only
         best = max(pool)
-        # If current entity is tiny vs a labeled dim, take labeled.
-        if labeled and (current <= 0 or best >= current * 1.5 or current < 10):
-            return best
-        if best > 0 and (not labeled or best >= current * 0.9):
+        # Otherwise the strongest evidence wins outright when the entity has nothing
+        # independent to say (it is tiny, unset, or the guess itself). When the entity
+        # IS independent evidence — a vision-model topology — a lone much-smaller
+        # candidate is more often a detail callout mis-bound to the outline than a
+        # correction, and the entity is kept; §6 re-projection is the check on that.
+        if entity_is_guess or current <= 0 or current < 10 or best >= current * 0.9:
             return best
         return current
 

@@ -219,13 +219,17 @@ def build_cv_ir(
 
     if is_disk:
         dimensions = [
-            {"type": "diameter", "id": "d_outer", "value": round(w_mm, 4), "target": "outer"},
-            {"type": "diameter", "id": "d_disk", "value": round(w_mm, 4), "target": "disk"},
+            {"type": "diameter", "id": "d_outer", "value": round(w_mm, 4), "target": "outer",
+             "source": "cv"},
+            {"type": "diameter", "id": "d_disk", "value": round(w_mm, 4), "target": "disk",
+             "source": "cv"},
         ]
     else:
         dimensions = [
-            {"type": "linear", "id": "w", "value": round(w_mm, 4), "target": "plate.w"},
-            {"type": "linear", "id": "h", "value": round(h_mm, 4), "target": "plate.h"},
+            {"type": "linear", "id": "w", "value": round(w_mm, 4), "target": "plate.w",
+             "source": "cv"},
+            {"type": "linear", "id": "h", "value": round(h_mm, 4), "target": "plate.h",
+             "source": "cv"},
         ]
 
     return {

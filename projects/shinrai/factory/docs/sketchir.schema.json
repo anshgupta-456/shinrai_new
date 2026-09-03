@@ -184,6 +184,26 @@
             }
           ],
           "default": null
+        },
+        "source": {
+          "anyOf": [
+            {
+              "enum": [
+                "vlm",
+                "ocr_callout",
+                "extent_guess",
+                "cv",
+                "constraint_graph",
+                "operator"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Source"
         }
       },
       "required": [
@@ -358,6 +378,26 @@
             }
           ],
           "default": null
+        },
+        "source": {
+          "anyOf": [
+            {
+              "enum": [
+                "vlm",
+                "ocr_callout",
+                "extent_guess",
+                "cv",
+                "constraint_graph",
+                "operator"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Source"
         }
       },
       "required": [
@@ -688,6 +728,26 @@
             }
           ],
           "default": null
+        },
+        "source": {
+          "anyOf": [
+            {
+              "enum": [
+                "vlm",
+                "ocr_callout",
+                "extent_guess",
+                "cv",
+                "constraint_graph",
+                "operator"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Source"
         }
       },
       "required": [

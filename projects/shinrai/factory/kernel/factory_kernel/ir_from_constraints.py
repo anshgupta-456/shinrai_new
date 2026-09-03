@@ -45,8 +45,20 @@ def _units_from_graph(graph: ConstraintGraph) -> str:
     return "mm"
 
 
-def _plate_dims(graph: ConstraintGraph, ocr_text: str) -> tuple[float, float, float, bool] | None:
-    """Resolve plate width, height, thickness from OCR + constraint graph."""
+def _plate_dims(
+    graph: ConstraintGraph, ocr_text: str
+) -> tuple[float, float, float, bool, str] | None:
+    """Resolve plate width, height, thickness from OCR + constraint graph.
+
+    The fifth element is HOW the span was obtained, because the two paths below are not
+    the same kind of evidence and the resolver has to be able to tell them apart:
+
+    * an explicit ``W×H`` callout in the OCR text is a printed statement of the outline
+      (``ocr_callout``);
+    * the fallback takes the two LARGEST linears on the sheet and assumes they are the
+      outline (``extent_guess``). That assumption is exactly what put 991 x 911 on a
+      495 x 660 part — the two largest numbers were somewhere else on the drawing.
+    """
     gauge = harvest_sheet_thickness(ocr_text or "")
     m = _RE_WXH.search(ocr_text or "")
     if m:
@@ -61,7 +73,7 @@ def _plate_dims(graph: ConstraintGraph, ocr_text: str) -> tuple[float, float, fl
                 thickness = float(graph_t)
             else:
                 thickness = min(max(min(w, h) * 0.02, 1.0), 12.0)
-            return w, h, thickness, gauge is None and graph_t is None
+            return w, h, thickness, gauge is None and graph_t is None, "ocr_callout"
 
     thickness = gauge if gauge is not None else graph.thickness()
     linears = graph.linear_values()
@@ -74,14 +86,14 @@ def _plate_dims(graph: ConstraintGraph, ocr_text: str) -> tuple[float, float, fl
     w, h = linears[0], linears[1]
     if thickness is None or float(thickness) > 50.0:
         thickness = gauge if gauge is not None else min(max(min(w, h) * 0.02, 1.0), 12.0)
-    return w, h, float(thickness), gauge is None and graph.thickness() is None
+    return w, h, float(thickness), gauge is None and graph.thickness() is None, "extent_guess"
 
 
 def _plate_ir_from_graph(graph: ConstraintGraph, ocr_text: str) -> dict[str, Any] | None:
     dims = _plate_dims(graph, ocr_text)
     if dims is None:
         return None
-    w, h, thickness, synthetic_thickness = dims
+    w, h, thickness, synthetic_thickness, span_source = dims
 
     features: list[dict[str, Any]] = []
     clarify: list[dict[str, str]] = []
@@ -121,8 +133,8 @@ def _plate_ir_from_graph(graph: ConstraintGraph, ocr_text: str) -> dict[str, Any
             {"kind": "rect", "id": "plate", "corner": [0.0, 0.0], "width": w, "height": h},
         ],
         "dimensions": [
-            {"type": "linear", "id": "d_w", "value": w, "target": "plate.w"},
-            {"type": "linear", "id": "d_h", "value": h, "target": "plate.h"},
+            {"type": "linear", "id": "d_w", "value": w, "target": "plate.w", "source": span_source},
+            {"type": "linear", "id": "d_h", "value": h, "target": "plate.h", "source": span_source},
         ],
         "features": features,
         "ops": [{"kind": "extrude", "profile": "plate", "height": thickness}],

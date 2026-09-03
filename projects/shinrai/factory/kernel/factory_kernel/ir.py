@@ -152,12 +152,38 @@ class Tolerance(BaseModel):
         return self
 
 
+# ── dimension provenance ──────────────────────────────────────────────────────
+# Where a geometric dimension's NUMBER came from, stamped by the pipeline stage that
+# produced it — never accepted from a model. This exists because of a measured defect
+# (STL-RESCORE-2026-09-04): the resolver had to choose between a labeled `w=495` and an
+# `ocr_w=991` for the same edge and chose 991, because the only provenance it had was
+# the id string and the only rule it could build on that was "prefer the larger". The
+# customer's part was 495. The 991 was "the largest number anywhere on the sheet" —
+# `merge.py` and `ir_from_constraints.py` both synthesise a plate span that way — so a
+# size-preferring rule will pick that guess over a read callout every time, by
+# construction. The rule needs to know HOW a number was obtained, and an id cannot say.
+#
+# TRUST: this field is written by `_normalize_vision_ir`, `merge`, `ir_from_constraints`
+# and friends. A model that emits `source` in its own JSON is overwritten at ingest,
+# because a model asserting that its guess is OCR evidence is a guess laundered as
+# evidence — exactly what the field is meant to make impossible.
+DimensionSource = Literal[
+    "vlm",              # read off the page by the vision model and bound to a target
+    "ocr_callout",      # a specific printed callout (φ, W×H, t=) parsed from OCR text
+    "extent_guess",     # the two largest linears on the sheet, assumed to be the outline
+    "cv",               # measured from pixels by the deterministic CV lane
+    "constraint_graph", # solved from other dimensions by the constraint graph
+    "operator",         # typed or confirmed by a human in review
+]
+
+
 class LinearDimension(BaseModel):
     type: Literal["linear"] = "linear"
     id: str
     value: float = Field(gt=0)
     target: str  # e.g. "e1.w", "e1.h"
     tolerance: Tolerance | None = None
+    source: DimensionSource | None = None
 
 
 class DiameterDimension(BaseModel):
@@ -166,6 +192,7 @@ class DiameterDimension(BaseModel):
     value: float = Field(gt=0)
     target: str
     tolerance: Tolerance | None = None
+    source: DimensionSource | None = None
 
 
 class RadiusDimension(BaseModel):
@@ -174,6 +201,7 @@ class RadiusDimension(BaseModel):
     value: float = Field(gt=0)
     target: str
     tolerance: Tolerance | None = None
+    source: DimensionSource | None = None
 
 
 # Engineering dimension semantics beyond the core three. The deterministic
