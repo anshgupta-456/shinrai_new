@@ -25,6 +25,16 @@ def _resolved_value(resolved: ResolvedModel, target: str, dim_type: str) -> floa
                     return r.height
                 if prop == "t":
                     return resolved.extrude_height
+        # `hN.center.x` / `hN.center.y` — the hole-position callouts the vision lane
+        # binds. Found on the first HEAD re-score (2026-09-04): once the resolver put
+        # the right plate on complex_drawing_1, the job STILL fell to
+        # `dimension_mismatch: 10 dimension(s)` — its ten hole-centre callouts, every
+        # one equal to its hole, each returning None here and counted as a hard
+        # mismatch. A drawing that dimensions its holes was NO-CAD by construction.
+        if prop in ("center.x", "center.y", "cx", "cy", "x", "y"):
+            for h in resolved.holes:
+                if h.id == eid:
+                    return h.cx if prop in ("center.x", "cx", "x") else h.cy
         return None
     t = target.lower()
     if "thickness" in t or t in ("t", "depth", "extrude", "height") or t.endswith(".t"):
