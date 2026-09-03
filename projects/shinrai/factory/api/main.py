@@ -220,6 +220,11 @@ _QUOTE_CRITICAL_CODES = frozenset(
         "qa_unavailable",
         "emit_failed",
         "source_pages_unread",
+        # §6 — the solid did not match the drawing when projected back into its views.
+        # Quote-critical by construction: it is the only gate that checks the SHAPE,
+        # and it is the one a wrong-but-plausible solid fails while every numeric gate
+        # passes. operator_confirmed does not soften it (see verify_sketch_ir).
+        "reprojection_mismatch",
     }
 )
 
@@ -369,6 +374,43 @@ def _mutation_nonce(supplied: str | None, payload: Any) -> str:
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
+def log(message: str) -> None:
+    """Print a pipeline log line that can NEVER kill the job it is describing.
+
+    A Japanese customer drawing —
+    ``272-260701-4201-HX-CAD-272_坪井電機工業　株式会社_64280001_0001.pdf`` — failed the whole
+    pipeline with ``'charmap' codec can't encode characters in position 95-105``. Nothing was
+    wrong with the drawing or the extraction: the job died at the LOG LINE that announced it,
+    because the process stdout was a Windows cp1252 console and the filename is not
+    representable there.
+
+    That is the worst shape a bug can have. The observability killed the work it existed to
+    observe, and it did so for exactly the documents this product is FOR — a JA-first
+    pipeline whose sources are Japanese filenames and Japanese title blocks.
+
+    Two defences, because either alone is a thin reed:
+
+    * the process should run UTF-8 (``PYTHONIOENCODING``/``-X utf8``), which is a deployment
+      concern and therefore not guaranteed at the call site;
+    * a log line must degrade to a lossy one rather than raise. Hence the fallback: encode to
+      the stream's own charset, replacing what will not fit. A ``?`` in a console line costs
+      nothing; losing the job costs the customer.
+
+    Any exception at all is swallowed. There is no failure of printing that is worth more
+    than the pipeline run.
+    """
+    try:
+        print(message, flush=True)
+    except UnicodeEncodeError:
+        try:
+            encoding = getattr(sys.stdout, "encoding", None) or "ascii"
+            print(message.encode(encoding, "replace").decode(encoding), flush=True)
+        except Exception:  # noqa: BLE001 — logging must never raise
+            pass
+    except Exception:  # noqa: BLE001 — logging must never raise
+        pass
+
+
 def _input_fingerprint(job: JobRecord, job_dir: Path) -> str:
     """Identity of this run's inputs — source bytes + part selection + the config
     that steers extraction. Two runs with the same fingerprint should be
@@ -441,7 +483,7 @@ def _finish_trace(job: JobRecord, job_dir: Path, rec: TraceRecorder) -> None:
             ir_lookup=lambda sha: load_ir_blob(job_dir, sha),
         )
     except Exception as exc:  # noqa: BLE001
-        print(f"[factory] job={job.id} trace report failed: {exc}", flush=True)
+        log(f"[factory] job={job.id} trace report failed: {exc}")
 
     # Dual-path (ADR-0008): read the drawing independently, compare, score capability.
     # Same best-effort contract — observability only, never touches job state.
@@ -459,14 +501,13 @@ def _finish_trace(job: JobRecord, job_dir: Path, rec: TraceRecorder) -> None:
         save_dual_path(job_dir, dual)
         if dual.ran:
             owner = dual.comparison.earliest_owner()
-            print(
+            log(
                 f"[factory] job={job.id} dual-path coverage={dual.comparison.coverage.summary()} "
                 f"divergences={len(dual.comparison.divergences)} "
                 f"owner={owner.value if owner else 'none'}",
-                flush=True,
             )
     except Exception as exc:  # noqa: BLE001
-        print(f"[factory] job={job.id} dual-path failed: {exc}", flush=True)
+        log(f"[factory] job={job.id} dual-path failed: {exc}")
         dual = None
 
     # Engineering Review (ADR-0009): the post-processing auditor. It runs LAST
@@ -486,15 +527,14 @@ def _finish_trace(job: JobRecord, job_dir: Path, rec: TraceRecorder) -> None:
         )
         save_review(job_dir, review)
         if review.ran:
-            print(
+            log(
                 f"[factory] job={job.id} engineering-review trust="
                 f"{review.summary.engineering_trust:.2f} risk={review.risk.band.value} "
                 f"root={review.root_cause.stage.value if review.root_cause.stage else 'none'} "
                 f"blocking={len(review.blocking_violations())}",
-                flush=True,
             )
     except Exception as exc:  # noqa: BLE001
-        print(f"[factory] job={job.id} engineering-review failed: {exc}", flush=True)
+        log(f"[factory] job={job.id} engineering-review failed: {exc}")
 
     rec.finish()
 
@@ -550,14 +590,14 @@ async def _try_mesh_preview(job: JobRecord, job_dir: Path, vision_image: Path | 
     if result.get("ok"):
         job.mesh_available = True
         job.errors = [e for e in (job.errors or []) if not e.startswith("mesh_preview_")]
-        print(f"[factory] job={job.id} mesh preview OK ({glb_path.stat().st_size} bytes)", flush=True)
+        log(f"[factory] job={job.id} mesh preview OK ({glb_path.stat().st_size} bytes)")
     else:
         job.mesh_available = False
         note = str(result.get("stderr") or "mesh_preview_failed")
         job.errors = list(job.errors or [])
         if not any(e.startswith("mesh_preview_") for e in job.errors):
             job.errors.append(note if note.startswith("mesh_preview_") else f"mesh_preview_unavailable: {note}")
-        print(f"[factory] job={job.id} mesh skipped: {note[:120]}", flush=True)
+        log(f"[factory] job={job.id} mesh skipped: {note[:120]}")
     _save_job(job)
 
 
@@ -1174,7 +1214,7 @@ async def _render_pdf_pages_for_job(job_dir: Path, pdf_path: Path) -> list[Path]
                 if page >= page_count:
                     break
     except (httpx.ConnectError, httpx.ConnectTimeout, httpx.ReadError):
-        print(f"[factory] ingest render unreachable ({INGEST_URL}) — local pypdfium2 fallback", flush=True)
+        log(f"[factory] ingest render unreachable ({INGEST_URL}) — local pypdfium2 fallback")
         return _render_pdf_local(job_dir, pdf_path)
     return paths
 
@@ -1216,9 +1256,8 @@ async def _run_upload_pipeline_unlocked(
     rec = _job_recorder(job, job_dir, fresh=True)
     try:
         document_path, vision_images = await _image_paths_for_job(job_dir, job.source_filename)
-        print(
+        log(
             f"[factory] job={job_id} extract start source={document_path.name} vision_pages={len(vision_images)}",
-            flush=True,
         )
         result = await asyncio.wait_for(
             run_factory_fugu_pipeline(
@@ -1233,7 +1272,7 @@ async def _run_upload_pipeline_unlocked(
             ),
             timeout=PIPELINE_TIMEOUT_S,
         )
-        print(f"[factory] job={job_id} extract done ok={result.ok}", flush=True)
+        log(f"[factory] job={job_id} extract done ok={result.ok}")
         if result.ir:
             ir_dict = result.ir.model_dump()
             _apply_doc_provenance(job, ir_dict)
@@ -1242,10 +1281,9 @@ async def _run_upload_pipeline_unlocked(
                 job.verify_report = meta["verify_report"]
             fugu = meta.get("fugu") if isinstance(meta, dict) else {}
             if isinstance(fugu, dict) and fugu.get("doc_lane"):
-                print(
+                log(
                     f"[factory] job={job_id} doc_lane={fugu.get('doc_lane')} "
                     f"pages={job.doc_pages} chars={job.doc_chars}",
-                    flush=True,
                 )
             _save_job(job)
         if not result.ok:
@@ -1265,7 +1303,7 @@ async def _run_upload_pipeline_unlocked(
                 and not (job.blocking_clarify_codes or [])
             ):
                 await _finalize_job_from_ir_inplace(job, job_dir, job.ir, recorder=rec)
-                print(f"[factory] job={job_id} promoted-after-bolt-repair status={job.status}", flush=True)
+                log(f"[factory] job={job_id} promoted-after-bolt-repair status={job.status}")
                 if vision_images:
                     hero = _hero_vision_image(vision_images, job.ir)
                     await _try_mesh_preview(job, job_dir, hero)
@@ -1279,7 +1317,7 @@ async def _run_upload_pipeline_unlocked(
             _finish_trace(job, job_dir, rec)
             return
         await _finalize_job_from_ir_inplace(job, job_dir, result.ir.model_dump(), recorder=rec)
-        print(f"[factory] job={job_id} finalized status={job.status}", flush=True)
+        log(f"[factory] job={job_id} finalized status={job.status}")
         if vision_images:
             hero = _hero_vision_image(vision_images, job.ir)
             await _try_mesh_preview(job, job_dir, hero)
@@ -1289,14 +1327,14 @@ async def _run_upload_pipeline_unlocked(
         job.errors = [f"pipeline_timeout: exceeded {PIPELINE_TIMEOUT_S:.0f}s"]
         _save_job(job)
         _finish_trace(job, job_dir, rec)
-        print(f"[factory] job={job_id} timeout after {PIPELINE_TIMEOUT_S:.0f}s", flush=True)
+        log(f"[factory] job={job_id} timeout after {PIPELINE_TIMEOUT_S:.0f}s")
     except Exception as exc:  # noqa: BLE001
         job.status = JobStatus.FAILED
         _set_readiness(job, JobReadiness.DRAFT)
         job.errors = [f"pipeline_failed: {exc}"]
         _save_job(job)
         _finish_trace(job, job_dir, rec)
-        print(f"[factory] job={job_id} failed: {exc}", flush=True)
+        log(f"[factory] job={job_id} failed: {exc}")
 
 
 def _job_path(job_id: str) -> Path:
@@ -1369,7 +1407,7 @@ def _fail_orphaned_jobs() -> int:
 def startup_cleanup() -> None:
     marked = _fail_orphaned_jobs()
     if marked:
-        print(f"[factory] marked {marked} orphaned in-flight jobs as failed", flush=True)
+        log(f"[factory] marked {marked} orphaned in-flight jobs as failed")
 
 
 _OPENSCAD_BIN = os.environ.get("FACTORY_OPENSCAD_BIN", "")
@@ -1430,7 +1468,7 @@ async def _render_scad(scad: str, *, include_stl: bool = False) -> dict[str, Any
         # Render sidecar unreachable → local OpenSCAD STL fallback (no Docker).
         stl = _render_scad_local(scad) if include_stl else None
         if stl is not None:
-            print("[factory] render sidecar unreachable — local OpenSCAD STL fallback", flush=True)
+            log("[factory] render sidecar unreachable — local OpenSCAD STL fallback")
             return {"job_id": None, "stl_path": "local", "stl_bytes": stl}
         raise
 
@@ -1599,6 +1637,36 @@ async def create_job_from_sample(
     return await _finalize_job_from_ir(job, job_dir, ir_dict)
 
 
+async def prewarm_factory_vlm() -> str:
+    """§7.3.1 — start the VLM alias load at INTAKE, not on the first job's request path.
+
+    Today ``ensure_factory_vlm_ready`` runs inside extraction: the alias load (~10-25 s of
+    probe-and-backoff) happens with the pipeline already waiting on it, so the operator
+    pays it serialised in front of the work. Fired here, it overlaps the OCR/ingest phase
+    that has to run first anyway, and by the time extraction wants the model it is warm.
+
+    Fire-and-forget, and deliberately so:
+
+    * it must never fail an upload. A cold VLM is a slow job, not a rejected one, and
+      extraction still calls the real ``ensure_factory_vlm_ready`` — this is a head start,
+      not a substitute for the check;
+    * it must never block the 202. The upload response is what tells the FE the job
+      exists, and holding it for a model load would trade the exact latency we are
+      removing for a worse one.
+
+    Returns a short reason string for the log, never raises.
+    """
+    try:
+        from factory_vlm_spark import ensure_factory_vlm_ready
+    except Exception:  # noqa: BLE001 — no Spark plane configured; nothing to warm
+        return "prewarm_unavailable"
+    try:
+        ready, reason = await ensure_factory_vlm_ready()
+        return f"prewarm_{'ready' if ready else 'cold'}:{reason}"
+    except Exception as exc:  # noqa: BLE001 — a warm attempt never costs the upload
+        return f"prewarm_failed:{type(exc).__name__}"
+
+
 @app.post("/jobs")
 async def create_job(
     background_tasks: BackgroundTasks,
@@ -1633,6 +1701,9 @@ async def create_job(
 
     job.status = JobStatus.EXTRACTING
     _save_job(job)
+    # §7.3.1 — queued BEFORE the pipeline so the alias load overlaps OCR/ingest instead
+    # of serialising in front of extraction.
+    background_tasks.add_task(prewarm_factory_vlm)
     background_tasks.add_task(_run_upload_pipeline, job_id, x_shinrai_tenant, x_shinrai_product)
     return JSONResponse(status_code=202, content=job.model_dump())
 

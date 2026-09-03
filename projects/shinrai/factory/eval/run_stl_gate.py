@@ -1,0 +1,193 @@
+"""Run a folder of (drawing, ground-truth STL) pairs through the live pipeline and score it.
+
+Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
+
+THE POINT. A customer who sends a drawing AND the STL they machined from it has given us a
+graded exam with the answers attached. This runs the exam: upload each drawing, wait for
+the job, pull the STL we produced, and score it against theirs with
+``stl_ground_truth.compare``.
+
+    python eval/run_stl_gate.py --pairs <folder>
+
+The folder is matched BY FILE STEM — ``bracket.pdf`` is scored against ``bracket.stl``.
+Anything without a partner is reported as unpaired rather than skipped silently, because a
+corpus that quietly drops half its cases reports a pass rate for a set nobody chose.
+
+WHAT A ROW MEANS. ``PASS`` is bbox and volume within tolerance. Everything else is a real
+difference and the finding says which kind: wrong size, wrong aspect, right envelope with
+the wrong amount of material (a missing cut or hole pattern), or a permuted orientation.
+A job that never produced a solid at all is ``NO-CAD`` and carries the pipeline's own
+clarify codes, which is usually the more actionable failure.
+
+HONEST BOUNDS. Bbox+volume agreement is not proof of identity — two different solids can
+share both. This is a screening gate: decisive when it fails, provisional when it passes.
+Treat a green row as "not yet distinguished" and reach for the §6 silhouette check before
+calling a part correct.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+import time
+from pathlib import Path
+
+import httpx
+
+_EVAL = Path(__file__).resolve().parent
+if str(_EVAL) not in sys.path:
+    sys.path.insert(0, str(_EVAL))
+
+from stl_ground_truth import compare, metrics  # noqa: E402
+
+DRAWING_SUFFIXES = (".pdf", ".png", ".jpg", ".jpeg", ".tif", ".tiff")
+TERMINAL = {"ready", "failed", "needs_clarify"}
+
+
+def find_pairs(folder: Path) -> tuple[list[tuple[Path, Path]], list[Path]]:
+    """``(pairs, unpaired)`` matched by file stem, case-insensitively."""
+    stls = {p.stem.lower(): p for p in folder.rglob("*.stl")}
+    pairs: list[tuple[Path, Path]] = []
+    unpaired: list[Path] = []
+    seen: set[str] = set()
+    for drawing in sorted(folder.rglob("*")):
+        if drawing.suffix.lower() not in DRAWING_SUFFIXES:
+            continue
+        stl = stls.get(drawing.stem.lower())
+        if stl is None:
+            unpaired.append(drawing)
+        else:
+            pairs.append((drawing, stl))
+            seen.add(drawing.stem.lower())
+    unpaired += [p for stem, p in sorted(stls.items()) if stem not in seen]
+    return pairs, unpaired
+
+
+def run_one(
+    client: httpx.Client, drawing: Path, truth: Path, *, api: str, tenant: str,
+    tol: float, timeout_s: float, out_dir: Path,
+) -> dict:
+    row: dict = {"drawing": drawing.name, "truth": truth.name}
+    t0 = time.time()
+    try:
+        resp = client.post(
+            f"{api}/jobs",
+            headers={"x-shinrai-tenant": tenant},
+            files={"file": (drawing.name, drawing.read_bytes(), "application/octet-stream")},
+            timeout=120.0,
+        )
+        resp.raise_for_status()
+        job_id = resp.json()["id"]
+    except Exception as exc:  # noqa: BLE001 — one bad pair never stops the sweep
+        row.update(verdict="UPLOAD-FAIL", detail=f"{type(exc).__name__}: {exc}"[:160])
+        return row
+    row["job"] = job_id
+
+    status = "extracting"
+    while time.time() - t0 < timeout_s:
+        try:
+            job = client.get(
+                f"{api}/jobs/{job_id}", headers={"x-shinrai-tenant": tenant}, timeout=30.0
+            ).json()
+        except Exception:  # noqa: BLE001 — a poll blip is not a job failure
+            time.sleep(5)
+            continue
+        status = str(job.get("status") or "")
+        if status in TERMINAL:
+            break
+        time.sleep(5)
+    row["status"] = status
+    row["seconds"] = round(time.time() - t0, 1)
+    row["clarify"] = [c.get("code") for c in (job.get("clarify") or []) if isinstance(c, dict)]
+
+    try:
+        stl = client.get(
+            f"{api}/jobs/{job_id}/stl", headers={"x-shinrai-tenant": tenant}, timeout=120.0
+        )
+        stl.raise_for_status()
+        ours_path = out_dir / f"{drawing.stem}.ours.stl"
+        ours_path.write_bytes(stl.content)
+    except Exception:  # noqa: BLE001
+        row.update(verdict="NO-CAD", detail="the pipeline produced no solid")
+        return row
+
+    try:
+        result = compare(metrics(ours_path), metrics(truth), tol=tol)
+    except Exception as exc:  # noqa: BLE001 — a malformed STL is a finding, not a crash
+        row.update(verdict="SCORE-FAIL", detail=f"{type(exc).__name__}: {exc}"[:160])
+        return row
+
+    row.update(
+        verdict="PASS" if result["pass"] else "FAIL",
+        ours_mm=result["ours"]["bounds_mm"],
+        truth_mm=result["truth"]["bounds_mm"],
+        dim_err_pct=result["dim_error_pct"],
+        vol_err_pct=result["volume_error_pct"],
+        detail=result["findings"][0],
+    )
+    return row
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description="Score a folder of drawing+STL pairs")
+    ap.add_argument("--pairs", type=Path, required=True, help="folder of <name>.pdf + <name>.stl")
+    ap.add_argument("--api", default="http://127.0.0.1:8420", help="Factory API base")
+    ap.add_argument("--tenant", default="stl-gate")
+    ap.add_argument("--tol", type=float, default=0.02, help="relative tolerance (default 2%%)")
+    ap.add_argument("--timeout", type=float, default=900.0, help="per-drawing seconds")
+    ap.add_argument("--out", type=Path, default=None, help="where to write our STLs + report")
+    args = ap.parse_args(argv)
+
+    folder = args.pairs
+    if not folder.is_dir():
+        print(f"not a folder: {folder}")
+        return 2
+    out_dir = args.out or (folder / "_gate_out")
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    pairs, unpaired = find_pairs(folder)
+    if not pairs:
+        print(f"no <name>.pdf + <name>.stl pairs found under {folder}")
+        for p in unpaired[:10]:
+            print(f"  unpaired: {p.name}")
+        return 2
+
+    print(f"{len(pairs)} pair(s) from {folder}")
+    for p in unpaired:
+        print(f"  UNPAIRED (skipped): {p.name}")
+    print()
+
+    rows: list[dict] = []
+    with httpx.Client() as client:
+        for drawing, truth in pairs:
+            row = run_one(
+                client, drawing, truth, api=args.api.rstrip("/"), tenant=args.tenant,
+                tol=args.tol, timeout_s=args.timeout, out_dir=out_dir,
+            )
+            rows.append(row)
+            print(
+                f"  {row['verdict']:<11} {row['drawing'][:40]:<40} "
+                f"{row.get('seconds', '?')}s  {row.get('detail', '')[:70]}"
+            )
+
+    passed = sum(1 for r in rows if r["verdict"] == "PASS")
+    print()
+    print(f"=== {passed}/{len(rows)} matched the ground truth (tol {args.tol * 100:.0f}%) ===")
+    for r in rows:
+        if r["verdict"] in ("PASS",):
+            continue
+        print(f"  {r['drawing']}: {r['verdict']} — {r.get('detail', '')}")
+        if r.get("ours_mm"):
+            print(f"      ours {r['ours_mm']} vs truth {r['truth_mm']} mm")
+        if r.get("clarify"):
+            print(f"      clarify: {r['clarify']}")
+
+    report = out_dir / "stl_gate_report.json"
+    report.write_text(json.dumps({"tolerance": args.tol, "rows": rows}, indent=2), encoding="utf-8")
+    print(f"\nreport: {report}")
+    print("NOTE: bbox+volume agreement screens, it does not prove identity.")
+    return 0 if passed == len(rows) else 1
+
+
+if __name__ == "__main__":  # pragma: no cover
+    raise SystemExit(main())
