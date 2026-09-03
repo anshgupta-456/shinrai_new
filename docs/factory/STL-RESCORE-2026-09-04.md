@@ -1,0 +1,101 @@
+# STL ground-truth re-score on HEAD `ecb731d3` — 2026-09-04
+
+Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
+
+Re-run of the 2026-09-03 run-4 measurement, on the committed and pushed HEAD, with the
+same corpus (`D:\stl`, 5 drawing+STL pairs) and the same sampling config — `ATTEMPTS=3`,
+`freq_penalty=0.15`, `dim_budget=12`, seeds `1000+attempt`, all repo defaults, so the
+knobs did not have to be re-set to reproduce run 4.
+
+Services: genius `:8003` and Qwen3.5-9B VLM `:8009` on the GPU box (192.168.2.69),
+PaddleOCR-jpn `:8829`, local ingest `:8209`, gbrain `:8210`, factory API `:8420`
+restarted on HEAD. Unlimited-OCR `:9010` was down, as in run 4.
+
+Raw evidence: `scratchpad/rescore/pairs/<name>/` — inputs, job record, every recorded IR
+stage, OCR text, repair status, log excerpt, score.
+
+## Result: still 0/5. The score did not move; the DIAGNOSIS did.
+
+| Pair | Extracted | STL truth | JSON repair? | Vision issue? | Final |
+|---|---|---|---|---|---|
+| complex_drawing_1 | w 495 · h 660 · t 6 — **all three exact** | 495 × 660 × 6 | **yes** (`fix_brackets`) | **no** | NO-CAD `dimension_mismatch` |
+| complex_drawing_2 | nothing — no entities | 600 × 480 × 15 | no | **yes** | NO-CAD `multi_part_drawing`, `no_entities` |
+| easy_drawing_1 | 72 × 54, **t 8 exact**, 153 features | 186 × 80 × 8 | **yes** (`largest_json_span`, `fix_brackets`) | **partly** — outline wrong, feature count runaway | NO-CAD `holes_off_plate` |
+| normaldrawing_1 | **w 1150 exact**, h 765, t 32 | 1150 × 600 × 191 | no | **partly** — width exact, height/thickness wrong | NO-CAD `dimension_mismatch` |
+| normaldrawing_2 | 20 × 20, t 2 | 220 × 761.6 × 19.2 | no | **yes** — 97 % off | FAIL wrong size |
+
+The bracket bug reproduced exactly as recorded, on the same drawing, and the repair fired
+(`[factory] vision JSON repaired via fix_brackets`). It is no longer costing us readings.
+It was never the only thing standing between this corpus and a solid.
+
+## The headline finding: on `complex_drawing_1` the pipeline HAD the right answer and discarded it
+
+Its own final IR carries both of these, targeting the same field:
+
+    w      495.0 -> plate.w        <- correct, matches the customer's STL exactly
+    h      660.0 -> plate.h        <- correct
+    t        6.0 -> plate.t        <- correct
+    ocr_w  991.0 -> plate.w        <- OCR misread
+    ocr_h  911.0 -> plate.h        <- OCR misread
+
+and resolves the plate to **991 × 911**. Then `dimension_mismatch` fires — because ten
+dimensions disagree with the geometry the resolver just chose over them. The part was read
+correctly, and the pipeline reported that correct reading as a defect.
+
+**This refutes the "outline doubling / chain-sum" hypothesis** recorded on 2026-09-03.
+That reading rested on 991/495 = 2.002×, but 911/660 = 1.38×, so no single doubling
+explains both. The real source is `metadata.source: constraint_graph` — Pipeline A built
+a 991 × 911 plate from the OCR text (`991` and `0911` appear verbatim in the OCR dump of
+this rotated JA scan), and the VLM's correct reading lost to it downstream.
+
+## Root cause, confirmed by executing the code rather than reading it
+
+`kernel/factory_kernel/resolve.py::_apply_dimensions::_pick_edge`. Its docstring says it
+exists so that a *later OCR underfit* cannot overwrite a better labeled size — a real bug,
+correctly fixed. But the rule it implements is **"prefer the larger"**, and that is not
+the same property. A labeled dimension SMALLER than the entity's current value can
+essentially never win: it must clear `best >= current * 1.5` or `best >= current * 0.9`.
+
+Exercised directly on the candidate sets this run produced:
+
+| candidates | entity | picked | truth | |
+|---|---|---|---|---|
+| labeled 495 vs `ocr_w` 991 | 991 | **991** | 495 | WRONG |
+| labeled 660 vs `ocr_h` 911 | 911 | **911** | 660 | WRONG |
+| labeled 1150 vs `ocr_w` 57 | 57 | **1150** | 1150 | ok |
+| labeled 765 vs `ocr_h` 50 | 50 | **765** | 600 | wrong (for another reason) |
+
+The guard works when OCR under-reads and fails when OCR over-reads, which is exactly the
+asymmetry a "bigger is righter" heuristic produces. `normaldrawing_1` is the same rule
+getting the right answer, which is why this was not visible before a corpus with both.
+
+## Corrected failure classification
+
+Not "the VLM cannot read drawings":
+
+* **1/5 pure pipeline defect** — `complex_drawing_1`: extraction exact, resolver overrode it.
+* **1/5 partial** — `normaldrawing_1`: width exact, height and thickness wrong.
+* **3/5 genuine extraction problems** — `complex_drawing_2` (no entities at all),
+  `easy_drawing_1` (outline wrong, 153 features), `normaldrawing_2` (97 % off).
+
+Thickness is read correctly wherever it is read at all (6, 8 exact), which is consistent
+with run 4's finding and is not a coincidence worth ignoring: the thickness lane is the
+one with a dedicated harvest path.
+
+## Evidence gap to close before the next run
+
+**The raw pre-repair model bytes are not persisted.** `json_repair.txt` records that a
+repair ran and which rules fired, and `ir_stage0` is the earliest parsed IR, but the exact
+broken text is gone. For a lane whose headline bug was one character, that is the wrong
+thing not to keep. One-line fix, before the next measurement.
+
+## What this says about the next step
+
+`_pick_edge` is a contained fix with a real regression risk in both directions, and it
+needs the golden corpus to land safely — it is the rule that protects `normaldrawing_1`.
+It should not be changed by intuition.
+
+It is also precisely what §6 re-projection would have caught: a 991 × 911 plate does not
+project onto a 495 × 660 drawing at any IoU. `verify_report.reprojection` was **null** on
+every one of these five jobs — the check exists, is tested, and is not wired into this
+path. That is §10's work, and this run is the argument for doing it.
