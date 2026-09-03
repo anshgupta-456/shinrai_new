@@ -139,12 +139,44 @@ def _get_engine(paddle_lang: str):
         return _engines[paddle_lang], _engine_locks[paddle_lang]
 
 
+#: The OneDNN failure that poisons a predictor. Measured on H200 (2026-09-04): the
+#: `japan` engine threw this once at 19:13 the previous evening, after a run of 200s,
+#: and then failed 12 of its next 21 requests — page-dependent, deterministic per
+#: page, while the separately cached `en` engine stayed healthy. The process had been
+#: up since 18:12; nothing about the pages had changed. A predictor that has thrown
+#: this is not trusted again: it is evicted and rebuilt.
+_POISON_MARKER = "could not execute a primitive"
+
+
+def _evict_engine(paddle_lang: str) -> None:
+    with _engines_guard:
+        _engines.pop(paddle_lang, None)
+        _engine_locks.pop(paddle_lang, None)
+
+
 def _ocr_locked(paddle_lang: str, array):
+    """One OCR call on the cached engine — rebuilt and retried ONCE if it is poisoned.
+
+    A single retry, not a loop: if a freshly built engine fails the same way on the
+    same page, the page (or the build) is the problem and the caller gets the error.
+    """
     engine, lock = _get_engine(paddle_lang)
-    with lock:  # serialize: the predictor holds mutable per-call state
-        # cls=False when angle model is disabled — avoids the classifier path
-        # that OneDNN can crash on even if the engine was built with cls=True.
-        return engine.ocr(array, cls=USE_ANGLE_CLS)
+    try:
+        with lock:  # serialize: the predictor holds mutable per-call state
+            # cls=False when angle model is disabled — avoids the classifier path
+            # that OneDNN can crash on even if the engine was built with cls=True.
+            return engine.ocr(array, cls=USE_ANGLE_CLS)
+    except RuntimeError as exc:
+        if _POISON_MARKER not in str(exc):
+            raise
+        logger.warning(
+            "PaddleOCR lang=%s threw %r — evicting the engine and retrying once on a fresh one",
+            paddle_lang, _POISON_MARKER,
+        )
+        _evict_engine(paddle_lang)
+        engine, lock = _get_engine(paddle_lang)
+        with lock:
+            return engine.ocr(array, cls=USE_ANGLE_CLS)
 
 
 @asynccontextmanager
