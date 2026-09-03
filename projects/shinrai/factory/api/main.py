@@ -611,7 +611,32 @@ def _ocr_text_from_ir_meta(meta: dict[str, Any] | None) -> str:
     return ""
 
 
-def _refresh_verify_on_operator_ir(ir_dict: dict[str, Any]) -> dict[str, Any]:
+def cv_page_for_job(job_dir: Path, source_filename: str | None) -> Path | None:
+    """The raster §6 compares against, for a job whose pages are ALREADY rendered.
+
+    The synchronous twin of ``_image_paths_for_job``: it never renders, because it is
+    called from sync paths after the pipeline has run. A PDF's drawing lives in its
+    rendered ``<stem>-page1.png``; an image upload is its own page; nothing found →
+    ``None`` → "not checked".
+    """
+    try:
+        source = job_dir / (source_filename or "")
+        if source_filename and source.is_file():
+            if source.suffix.lower() == ".pdf":
+                page = job_dir / f"{source.stem}-page1.png"
+                return page if page.is_file() else None
+            return source
+        for path in sorted(job_dir.iterdir()):
+            if path.suffix.lower() in {".png", ".jpg", ".jpeg", ".webp"}:
+                return path
+    except Exception:  # noqa: BLE001 — a page we cannot find is "not checked"
+        return None
+    return None
+
+
+def _refresh_verify_on_operator_ir(
+    ir_dict: dict[str, Any], *, cv_page: Path | None = None
+) -> dict[str, Any]:
     """Re-run verify on operator-submitted IR; never trust a stale verify_report.
 
     Generate design PATCHes used to merge the previous failed verify_report into
@@ -626,10 +651,12 @@ def _refresh_verify_on_operator_ir(ir_dict: dict[str, Any]) -> dict[str, Any]:
     is not a silent 422.
     """
     from factory_kernel.resolve import materialize_dimensions
+    from reprojection_masks import edge_scorer_for
 
     # Sync labeled Ø / edges into entity fields before verify so Review and
-    # holes_off_plate see the same numbers the emitter resolves.
-    out = materialize_dimensions(dict(ir_dict))
+    # holes_off_plate see the same numbers the emitter resolves. This is a COMMIT
+    # point, so the ink may arbitrate here (FACTORY_EDGE_SCORER) before it is stored.
+    out = materialize_dimensions(dict(ir_dict), view_scorer=edge_scorer_for(cv_page))
     meta = dict(out.get("metadata") or {}) if isinstance(out.get("metadata"), dict) else {}
     meta.pop("verify_report", None)
     operator_confirmed = bool(meta.get("operator_confirmed"))
@@ -675,8 +702,11 @@ def _refresh_verify_on_operator_ir(ir_dict: dict[str, Any]) -> dict[str, Any]:
     parsed = parse_sketch_ir(out)
     if not parsed.ok or parsed.ir is None:
         return out
-    report = verify_sketch_ir(
+    from factory_pipeline import verify_with_reprojection
+
+    report = verify_with_reprojection(
         parsed.ir,
+        cv_page=cv_page,
         ocr_text=ocr_text,
         vision_degraded=bool(meta.get("vision_degraded")),
         operator_confirmed=operator_confirmed,
@@ -754,8 +784,17 @@ async def _finalize_job_from_ir_inplace(
     rec = recorder or _job_recorder(job, job_dir)
     _set_readiness(job, JobReadiness.DRAFT)
     job.artifact_state = {}
-    # Operator clarify / Generate design always re-verifies the submitted IR.
-    ir_dict = _refresh_verify_on_operator_ir(ir_dict)
+    # A dimension the operator changed or added is theirs; one they round-tripped
+    # untouched keeps the machine's provenance. Decided by diff against the stored
+    # job, never by blanket — see stamp_operator_dimension_edits.
+    from factory_kernel.engineering_ir import stamp_operator_dimension_edits
+
+    ir_dict = stamp_operator_dimension_edits(ir_dict, job.ir if isinstance(job.ir, dict) else None)
+    # Operator clarify / Generate design always re-verifies the submitted IR — against
+    # the drawing's ink too (§6), on the page the pipeline already rendered.
+    ir_dict = _refresh_verify_on_operator_ir(
+        ir_dict, cv_page=cv_page_for_job(job_dir, job.source_filename)
+    )
     result = parse_sketch_ir(ir_dict)
     # HITL: once the operator validated every element, force CAD generation as long
     # as the geometry is emittable — parse_sketch_ir returns ok=False for ANY review
@@ -1025,6 +1064,10 @@ def _apply_extraction_result(job: JobRecord, result: Any) -> None:
     """Persist hybrid extraction outcome (clarify, fail, or ready for finalize)."""
     from factory_kernel.hole_normalize import holes_off_plate_count
     from factory_kernel.resolve import materialize_dimensions
+    from factory_pipeline import verify_with_reprojection
+    from reprojection_masks import edge_scorer_for
+
+    cv_page = cv_page_for_job(_job_path(job.id), job.source_filename)
 
     def _persist_ir(raw: dict[str, Any]) -> dict[str, Any]:
         """Sync labeled dims into entities and drop false disk holes_off_plate."""
@@ -1054,7 +1097,7 @@ def _apply_extraction_result(job: JobRecord, result: Any) -> None:
         except Exception:  # noqa: BLE001 — fail-soft; keep extracted IR
             pass
 
-        ir_dict = materialize_dimensions(ir_dict)
+        ir_dict = materialize_dimensions(ir_dict, view_scorer=edge_scorer_for(cv_page))
         off = holes_off_plate_count(ir_dict)
         if off == 0:
             ir_dict["clarify"] = [
@@ -1081,12 +1124,11 @@ def _apply_extraction_result(job: JobRecord, result: Any) -> None:
             meta1 = ir_dict.get("metadata") if isinstance(ir_dict.get("metadata"), dict) else {}
             if meta1.get("ocr_bolt_repair"):
                 from factory_kernel.ir import parse_sketch_ir
-                from factory_kernel.verify import verify_sketch_ir
-
                 parsed1 = parse_sketch_ir(ir_dict)
                 if parsed1.ir is not None:
-                    report1 = verify_sketch_ir(
+                    report1 = verify_with_reprojection(
                         parsed1.ir,
+                        cv_page=cv_page,
                         ocr_text=str(meta1.get("ocr_text") or ""),
                         vision_degraded=bool(meta1.get("vision_degraded")),
                     )

@@ -4,8 +4,9 @@ Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
 """
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Callable
 
 from factory_kernel.ir import (
     CircleEntity,
@@ -282,21 +283,81 @@ def _evidence_rank(source: str | None, dim_id: str) -> int:
     why an unstamped label must still outrank an unstamped guess."""
     if source in _EVIDENCE_RANK:
         return _EVIDENCE_RANK[source]
-    if dim_id in ("ocr_w", "ocr_h"):
-        return _RANK_EXTENT
     if dim_id.startswith("ocr_"):
-        return _EVIDENCE_RANK["ocr_callout"]
+        # UNSTAMPED `ocr_*` — an older job or a hand-built IR. The first draft ranked
+        # these as read callouts (5), above an unstamped label (2), and on the
+        # documented underfit shape (outer circle Ø2, d1=100, ocr_d1=9) a Ø100 disk
+        # resolved to Ø9. Unstamped means the id is all we have, and the pre-provenance
+        # rule was always "labeled preferred": every unstamped ocr_* ranks as a guess.
+        # A STAMPED `ocr_callout` still outranks an unstamped label — the producers
+        # stamp now, so this branch is only ever legacy data.
+        return _RANK_EXTENT
     return _RANK_UNSTAMPED_LABELED
 
 
-def _apply_dimensions(ir: SketchIR) -> None:
+ViewScorer = Callable[[SketchIR], float]
+_SCORER_MAX_CALLS = int(os.environ.get("FACTORY_EDGE_SCORER_MAX_CALLS", "8"))
+
+
+def _candidate_with_edge(ir: SketchIR, eid: str, prop: str, value: float) -> SketchIR:
+    """This IR with ONE edge decided: the entity set to ``value`` and every dimension
+    that competes for that edge removed, so resolving the copy keeps the decision."""
+    cand = ir.model_copy(deep=True)
+    for ent in cand.entities:
+        if ent.id == eid and isinstance(ent, RectEntity):
+            if prop == "w":
+                ent.width = value
+            elif prop == "h":
+                ent.height = value
+        elif ent.id == eid and isinstance(ent, CircleEntity) and prop == "d":
+            ent.diameter = value
+    target = f"{eid}.{prop}" if prop in ("w", "h") else eid
+    cand.dimensions = [d for d in cand.dimensions if d.target != target]
+    return cand
+
+
+def _arbitrate_by_ink(
+    ir: SketchIR, eid: str, prop: str, options: list[float],
+    scorer: ViewScorer | None, budget: dict[str, int],
+) -> float | None:
+    """Ask the drawing which of ``options`` it is. ``None`` means "no opinion".
+
+    §6 / §10: re-projection BEFORE the edge is committed. Consulted only where the
+    evidence rule is already guessing — never where provenance decides, because the
+    resolver must not become a search over the ink for whatever fits. Fail-soft: a
+    scorer that raises, runs out of budget, or cannot separate the options leaves the
+    deterministic answer in place.
+    """
+    if scorer is None or len(set(options)) < 2:
+        return None
+    if budget["calls"] + len(options) > _SCORER_MAX_CALLS:
+        return None
+    try:
+        scored = []
+        for value in options:
+            budget["calls"] += 1
+            scored.append((scorer(_candidate_with_edge(ir, eid, prop, value)), value))
+    except Exception:  # noqa: BLE001 — the ink's opinion is advisory
+        return None
+    best_iou, best_value = max(scored)
+    # A tie is not an opinion.
+    if sum(1 for iou, _ in scored if abs(iou - best_iou) < 1e-9) > 1:
+        return None
+    return best_value
+
+
+def _apply_dimensions(ir: SketchIR, view_scorer: ViewScorer | None = None) -> None:
     """Apply dimension overrides to entities (mutates copy via rebuild — caller passes fresh IR).
 
     When multiple dims target the same property, prefer the one with the STRONGER
     EVIDENCE, and only among equals fall back to the older "larger credible edge"
     tie-break. The previous rule preferred the larger number outright, which is the
     wrong property: the extent guess is large by construction, so it won every time.
+
+    ``view_scorer`` (§6 / §10) lets the drawing's own ink arbitrate the two places the
+    rule is still guessing; ``None`` leaves it byte-for-byte deterministic.
     """
+    budget = {"calls": 0}
     entity_map = {e.id: e for e in ir.entities}
     # Collect candidates per (entity_id, prop) then pick best.
     rect_w: dict[str, list[tuple[float, str, str | None]]] = {}
@@ -332,7 +393,10 @@ def _apply_dimensions(ir: SketchIR) -> None:
                     val = val * 2.0
                 circle_d.setdefault(target, []).append((val, dim_id, source))
 
-    def _pick_edge(cands: list[tuple[float, str, str | None]], current: float) -> float:
+    def _pick_edge(
+        cands: list[tuple[float, str, str | None]], current: float,
+        *, eid: str = "", prop: str = "",
+    ) -> float:
         if not cands:
             return current
         ranked = [(_evidence_rank(src, i), v, i) for v, i, src in cands]
@@ -351,32 +415,49 @@ def _apply_dimensions(ir: SketchIR) -> None:
         # Among the strongest evidence, one that agrees with the entity (±20 %) is
         # kept over a larger sibling — a multi-view sheet often carries a bigger
         # number for the same edge that belongs to another view.
+        if top >= _EVIDENCE_RANK["operator"]:
+            # A number a human typed is the decision, not a candidate. The guard
+            # below reasons about MACHINE readings; applying it here refused an
+            # operator's 495 for being smaller than the 991 they had just corrected —
+            # the guess was gone from the candidate list, so nothing could tell the
+            # rule that the entity it was defending was the thing being overruled.
+            return max(pool)
         if current > 0:
             close = [v for v in pool if abs(v - current) / current < 0.2]
             if close:
                 return max(close)
         best = max(pool)
+        distinct = sorted(set(pool))
+        if len(distinct) > 1:
+            # Equal evidence, different numbers, none agreeing with the entity: the
+            # rule's tie-break is "larger". This is the first place the ink may know
+            # better — ask, and only overrule when it has an opinion.
+            by_ink = _arbitrate_by_ink(ir, eid, prop, distinct, view_scorer, budget)
+            if by_ink is not None:
+                return by_ink
         # Otherwise the strongest evidence wins outright when the entity has nothing
         # independent to say (it is tiny, unset, or the guess itself). When the entity
         # IS independent evidence — a vision-model topology — a lone much-smaller
         # candidate is more often a detail callout mis-bound to the outline than a
-        # correction, and the entity is kept; §6 re-projection is the check on that.
+        # correction, and the entity is kept; §6 re-projection is the check on that —
+        # and this is the second place it is asked, before the edge is committed.
         if entity_is_guess or current <= 0 or current < 10 or best >= current * 0.9:
             return best
-        return current
+        by_ink = _arbitrate_by_ink(ir, eid, prop, [current, best], view_scorer, budget)
+        return by_ink if by_ink is not None else current
 
     for eid, cands in rect_w.items():
         ent = entity_map.get(eid)
         if isinstance(ent, RectEntity):
-            ent.width = _pick_edge(cands, float(ent.width))
+            ent.width = _pick_edge(cands, float(ent.width), eid=eid, prop="w")
     for eid, cands in rect_h.items():
         ent = entity_map.get(eid)
         if isinstance(ent, RectEntity):
-            ent.height = _pick_edge(cands, float(ent.height))
+            ent.height = _pick_edge(cands, float(ent.height), eid=eid, prop="h")
     for eid, cands in circle_d.items():
         ent = entity_map.get(eid)
         if isinstance(ent, CircleEntity):
-            ent.diameter = _pick_edge(cands, float(ent.diameter))
+            ent.diameter = _pick_edge(cands, float(ent.diameter), eid=eid, prop="d")
 
 
 def _thickness_dim_values(ir: SketchIR) -> list[float]:
@@ -416,13 +497,18 @@ def _apply_thickness_to_extrude(ir: SketchIR) -> None:
             ir.ops[i] = ExtrudeOp(kind="extrude", profile=op.profile, height=best)
 
 
-def materialize_dimensions(data: dict[str, Any]) -> dict[str, Any]:
+def materialize_dimensions(
+    data: dict[str, Any], *, view_scorer: ViewScorer | None = None
+) -> dict[str, Any]:
     """Write labeled dimension overrides back into entity/feature/op fields.
 
     ``resolve()`` applies dims only in-memory for emit. The stored job IR often
     still carries underfit sizes (e.g. outer_circle Ø2 while d1=100), so Review
     forms and holes_off_plate gates see the wrong numbers. Call this before
     persisting IR after extract / operator PATCH.
+
+    This is the COMMIT point — what it writes is what the job carries — so it is where
+    the drawing's ink gets to arbitrate (``view_scorer``) before an edge is persisted.
     """
     if not isinstance(data, dict):
         return data
@@ -436,7 +522,7 @@ def materialize_dimensions(data: dict[str, Any]) -> dict[str, Any]:
             ocr_blob = str(meta.get("ocr_text") or "")
         sanitize_plate_extrude(blob, ocr_text=ocr_blob)
         working = SketchIRModel.model_validate(blob)
-        _apply_dimensions(working)
+        _apply_dimensions(working, view_scorer)
         _apply_thickness_to_extrude(working)
         out = working.model_dump()
         # Preserve metadata keys the pydantic dump may reshape, then re-attach
@@ -452,8 +538,13 @@ def materialize_dimensions(data: dict[str, Any]) -> dict[str, Any]:
         return data
 
 
-def resolve(ir: SketchIR) -> ResolvedModel:
-    """Build a resolved numeric model from validated SketchIR."""
+def resolve(ir: SketchIR, *, view_scorer: ViewScorer | None = None) -> ResolvedModel:
+    """Build a resolved numeric model from validated SketchIR.
+
+    ``view_scorer`` (§6 / §10) lets the drawing's ink arbitrate where the dimension
+    rule is guessing. ``None`` — the default, and what every emitter passes — keeps this
+    exactly as deterministic as it was.
+    """
     # Work on a copy so dimension application does not mutate caller state
     data = ir.model_dump()
     # Clamp flat-plate extrude that equals outline W/H (Height:340 → cube bug).
@@ -465,7 +556,7 @@ def resolve(ir: SketchIR) -> ResolvedModel:
     from factory_kernel.ir import SketchIR as SketchIRModel
 
     working = SketchIRModel.model_validate(data)
-    _apply_dimensions(working)
+    _apply_dimensions(working, view_scorer)
 
     model = ResolvedModel(units=working.units.value)
 

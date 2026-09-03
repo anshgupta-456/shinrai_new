@@ -159,3 +159,89 @@ def test_two_labeled_candidates_do_not_silently_pick_the_smaller() -> None:
         )
     )
     assert rect.width == 360.0
+
+
+# ── the rule stated on provenance alone, with no id convention to lean on ──────────
+
+def test_the_stamped_source_decides_not_the_size() -> None:
+    """Neither id starts with ocr_, so only `source` can separate them. A printed
+    callout at 240 must beat an extent guess at 991 even though it is a quarter of it."""
+    rect = _resolved_plate(
+        _plate(
+            991.0,
+            911.0,
+            [
+                {"type": "linear", "id": "d1", "value": 240.0, "target": "plate.w",
+                 "source": "ocr_callout"},
+                {"type": "linear", "id": "d2", "value": 991.0, "target": "plate.w",
+                 "source": "extent_guess"},
+            ],
+        )
+    )
+    assert rect.width == 240.0
+
+
+def test_an_operator_correction_outranks_every_machine_reading() -> None:
+    rect = _resolved_plate(
+        _plate(
+            991.0,
+            911.0,
+            [
+                {"type": "linear", "id": "ocr_w", "value": 991.0, "target": "plate.w",
+                 "source": "extent_guess"},
+                {"type": "linear", "id": "d2", "value": 660.0, "target": "plate.w",
+                 "source": "ocr_callout"},
+                {"type": "linear", "id": "user_1", "value": 495.0, "target": "plate.w",
+                 "source": "operator"},
+            ],
+        )
+    )
+    assert rect.width == 495.0
+
+
+def test_a_vision_plate_is_not_shrunk_by_a_lone_much_smaller_callout() -> None:
+    """The guard that survives: when the entity is NOT the extent guess — a vision
+    topology said 360 — a single far-smaller labeled dim is more often a detail callout
+    mis-bound to the outline than a correction, and the entity is kept. §6
+    re-projection, not this rule, is the check on that."""
+    rect = _resolved_plate(
+        _plate(
+            360.0,
+            120.0,
+            [
+                {"type": "linear", "id": "w", "value": 80.0, "target": "plate.w", "source": "vlm"},
+            ],
+        )
+    )
+    assert rect.width == 360.0
+
+
+# ── unstamped fallback must not invert on circles (found by the design review) ────
+
+def test_an_unstamped_labeled_diameter_beats_an_unstamped_ocr_sibling() -> None:
+    """The first draft of the provenance fallback ranked ANY unstamped `ocr_*` id as a
+    read callout (5) and an unstamped labeled id at 2 — so on an older job an
+    `ocr_d1`=9 beat `d1`=100 and a Ø100 disk resolved to Ø9. Unstamped means the id is
+    all we have, and the pre-provenance rule was always "labeled preferred"."""
+    # Ø2 is the documented underfit shape ("outer_circle Ø2 while d1=100"): with a
+    # tiny entity the size guard steps aside and the rank table alone decides.
+    parsed = parse_sketch_ir({
+        "units": "mm",
+        "entities": [{"kind": "circle", "id": "disk", "center": [0, 0], "diameter": 2.0}],
+        "dimensions": [
+            {"type": "diameter", "id": "d1", "value": 100.0, "target": "disk"},
+            {"type": "diameter", "id": "ocr_d1", "value": 9.0, "target": "disk"},
+        ],
+    })
+    assert parsed.ir is not None, parsed.errors
+    assert resolve(parsed.ir).circles[0].diameter == 100.0
+
+
+def test_the_unstamped_rank_table_prefers_labeled_over_any_ocr_id() -> None:
+    from factory_kernel.resolve import _evidence_rank
+
+    assert _evidence_rank(None, "d1") > _evidence_rank(None, "ocr_d1")
+    assert _evidence_rank(None, "w") > _evidence_rank(None, "ocr_w")
+    assert _evidence_rank(None, "ocr_d1") == _evidence_rank(None, "ocr_w")
+    # A STAMPED read callout still outranks an unstamped label — that is the point.
+    assert _evidence_rank("ocr_callout", "ocr_d1") > _evidence_rank(None, "d1")

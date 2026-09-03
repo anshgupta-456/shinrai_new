@@ -1,0 +1,156 @@
+"""The drawing's own ink, in the shape ``reproject.score_views`` wants to compare against.
+
+Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
+
+WHY THIS EXISTS (§6 / §10, STL-RESCORE-2026-09-04). The re-projection check was complete,
+tested, and never wired: ``score_views`` needs a boolean mask of the page's ink per view,
+"already fitted to their own ink bounds", and nothing in the tree produced one. So
+``verify_report.reprojection`` was ``null`` on every one of the five re-scored jobs, and a
+991 x 911 plate sailed through every numeric gate on a drawing of a 495 x 660 part. A
+silhouette comparison would have refused it at any threshold — the aspect is wrong.
+
+WHAT THIS DOES, and the one deliberate limit. ``geometry_cv.detect_part_outline`` already
+finds the largest closed non-frame contour on the page as a normalised polygon. That
+polygon is wrapped as a ``Silhouette`` and pushed through ``reproject.rasterize`` — the
+SAME fitting the model's projection gets, centred and scaled by the larger span, aspect
+preserved — so the two masks are comparable by construction rather than by two agreeing
+implementations. Only the FRONT view is produced. ``view_segment`` refuses, on purpose,
+to say which of the other regions is top and which is side (first- and third-angle put
+them on opposite sides and the sheet does not always say), and ``score_views`` treats a
+mis-named view as a hard failure, not a skip. One honest view beats three guessed ones.
+
+TRUST. The mask is pixels, deterministically thresholded — no model touches it. It is
+compared against the solid, never used to build one; a mismatch is evidence that
+something upstream is wrong, not a correction.
+
+NO MASK IS NOT A FAIL. When OpenCV is absent, the page cannot be read, or no outline
+survives the frame/noise rejection, every function here returns ``None``, and the caller
+passes ``reprojection=None`` to verify — "not checked", which the readiness gate can tell
+from "checked and matched". An EMPTY report would read as a failure (``ReprojectionReport.ok``
+is False for no scores, by design), which is the trap this file exists to keep callers out
+of.
+"""
+from __future__ import annotations
+
+import os
+from functools import lru_cache
+from pathlib import Path
+from typing import Callable
+
+from factory_kernel.ir import SketchIR
+from factory_kernel.reproject import (
+    ReprojectionReport,
+    Silhouette,
+    mask_iou,
+    project,
+    rasterize,
+    score_views,
+)
+from factory_kernel.resolve import resolve
+
+MASK_SIZE = int(os.environ.get("FACTORY_REPROJECTION_MASK_SIZE", "96"))
+
+Mask = list[list[bool]]
+
+
+def _front_mask_uncached(image_path: str, size: int) -> Mask | None:
+    from engineering_parser.geometry_cv import detect_part_outline
+
+    outline, _rejected, _notes = detect_part_outline(Path(image_path))
+    if outline is None or len(outline.points) < 3:
+        return None
+    # `points` are normalised by page WIDTH and HEIGHT separately, so on a 1600 x 1200
+    # page a 495 x 660 part reads as 0.31 x 0.55 — the page's aspect distorts the
+    # part's, and a silhouette check is a check of exactly that aspect. Recover the
+    # per-axis scale from the two bboxes the detector already computed (pixels over
+    # normalised) rather than reading the image a second time.
+    bx0, by0, bx1, by1 = outline.bbox
+    px0, py0, px1, py1 = outline.px_bbox
+    if bx1 - bx0 <= 0 or by1 - by0 <= 0:
+        return None
+    sx = (px1 - px0) / (bx1 - bx0)
+    sy = (py1 - py0) / (by1 - by0)
+    # Page polygons are image coordinates (y grows DOWN); the model's projection is
+    # y-up. Flip once here so both sides of the comparison share a handedness — the
+    # fit is translation-invariant, so only the orientation matters, and getting it
+    # backwards mirrors every asymmetric part into a false mismatch.
+    pts = [(float(x) * sx, -float(y) * sy) for x, y in outline.points]
+    return rasterize(Silhouette(view="front", outer=pts), size=size)
+
+
+@lru_cache(maxsize=64)
+def _front_mask_cached(image_path: str, mtime_ns: int, size: int) -> Mask | None:
+    return _front_mask_uncached(image_path, size)
+
+
+def front_mask_from_page(image_path: Path | None, *, size: int = MASK_SIZE) -> Mask | None:
+    """The page's part outline as a fitted boolean mask, or ``None`` if it cannot be read.
+
+    Cached per (path, mtime): one job asks for this from several verify sites and the
+    resolver's scorer, and the CV pass is the expensive part.
+    """
+    if image_path is None:
+        return None
+    try:
+        p = Path(image_path)
+        if not p.is_file():
+            return None
+        return _front_mask_cached(str(p), p.stat().st_mtime_ns, size)
+    except Exception:  # noqa: BLE001 — a mask we cannot build is "not checked"
+        return None
+
+
+def score_front(ir: SketchIR, mask: Mask) -> float:
+    """IoU of the resolved solid's front silhouette against the page mask."""
+    model = resolve(ir)
+    silhouette = project(model, "front")
+    if silhouette is None:
+        return 0.0
+    return mask_iou(rasterize(silhouette, size=len(mask)), mask)
+
+
+def reprojection_report(ir: SketchIR, image_path: Path | None) -> ReprojectionReport | None:
+    """The §6 report for verify, or ``None`` when the page yields no mask."""
+    mask = front_mask_from_page(image_path)
+    if mask is None:
+        return None
+    try:
+        return score_views(resolve(ir), {"front": mask})
+    except Exception:  # noqa: BLE001 — an unprojectable model is reported, not raised
+        return None
+
+
+def edge_scorer_enabled() -> bool:
+    """Whether the RESOLVER may consult the ink (``FACTORY_EDGE_SCORER=1``).
+
+    Off by default, deliberately, and separately from the verify-side report which is
+    always produced. The report only describes; the scorer changes STORED plate sizes
+    through ``materialize_dimensions``. On the measured corpus the CV outline of one
+    drawing was 13-cornered at aspect 0.83 against a true 0.75 — a mask of that quality
+    must earn the right to overrule a deterministic rule, and the way it earns it is
+    the re-score with this on and off, not a default.
+    """
+    return os.environ.get("FACTORY_EDGE_SCORER", "0").strip().lower() in ("1", "true", "on", "yes")
+
+
+def edge_scorer_for(image_path: Path | None) -> Callable[[SketchIR], float] | None:
+    """The scorer the commit points pass to ``materialize_dimensions``, or ``None``."""
+    return build_view_scorer(image_path) if edge_scorer_enabled() else None
+
+
+def build_view_scorer(image_path: Path | None) -> Callable[[SketchIR], float] | None:
+    """A scorer for ``resolve(view_scorer=...)``: higher is a better match to the ink.
+
+    ``None`` when there is no mask, so the resolver stays exactly as deterministic as it
+    was. The scorer resolves its candidate WITHOUT a scorer of its own — the seam is
+    consulted while an edge is being chosen, and the candidate's other edges are taken
+    as they stand.
+    """
+    mask = front_mask_from_page(image_path)
+    if mask is None:
+        return None
+
+    def scorer(candidate: SketchIR) -> float:
+        return score_front(candidate, mask)
+
+    return scorer

@@ -199,7 +199,10 @@ def _report_for(doc: dict, source_doc: dict):
     return ir, score_views(model, {"front": _mask(source_doc)})
 
 
-def test_a_mismatch_is_a_hard_verify_error() -> None:
+def test_a_mismatch_is_a_hard_verify_error(monkeypatch) -> None:
+    """The HARD-mode contract. The default is advisory until MIN_VIEW_IOU is calibrated
+    (see test_reprojection_gate_mode.py); this pins what the gate does once it is."""
+    monkeypatch.setenv("FACTORY_REPROJECTION_GATE", "hard")
     disc = {
         "entities": [{"kind": "circle", "id": "d", "center": [50, 30], "diameter": 100}],
         "ops": [{"kind": "extrude", "profile": "d", "height": 10}],
@@ -211,8 +214,9 @@ def test_a_mismatch_is_a_hard_verify_error() -> None:
     assert verified.ok is False
 
 
-def test_operator_confirmed_does_not_soften_a_shape_mismatch() -> None:
+def test_operator_confirmed_does_not_soften_a_shape_mismatch(monkeypatch) -> None:
     """A human confirming the numbers is not a human confirming the shape."""
+    monkeypatch.setenv("FACTORY_REPROJECTION_GATE", "hard")
     disc = {
         "entities": [{"kind": "circle", "id": "d", "center": [50, 30], "diameter": 100}],
         "ops": [{"kind": "extrude", "profile": "d", "height": 10}],

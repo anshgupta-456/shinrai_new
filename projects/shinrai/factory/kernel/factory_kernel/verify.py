@@ -14,6 +14,40 @@ from factory_kernel.emit_cadquery import emit_cadquery
 from factory_kernel.emit_dxf import emit_dxf
 from factory_kernel.feature_datums import datum_clarify
 from factory_kernel.reproject import ReprojectionReport
+
+
+def reprojection_gate_mode() -> str:
+    """``advisory`` (default) or ``hard``.
+
+    §6's threshold (``MIN_VIEW_IOU`` = 0.85) is a starting point chosen against one
+    near-miss, not a measurement, and the plan's own instruction is to calibrate it on
+    the corpus before quoting a pass rate from it. Until that calibration exists the
+    check RUNS and is RECORDED on every job — ``verify_report.reprojection`` stops being
+    null — but a mismatch is a warning the operator sees, not a block. Flipping this to
+    ``hard`` is the calibration's decision, made once, with the IoU distribution in hand;
+    it must never be the default of an unmeasured number.
+    """
+    import os
+
+    mode = os.environ.get("FACTORY_REPROJECTION_GATE", "advisory").strip().lower()
+    return "hard" if mode in ("hard", "block", "error", "1", "true") else "advisory"
+
+
+def reprojection_severity(hard: str) -> str:
+    return hard if reprojection_gate_mode() == "hard" else "warn"
+
+
+def reprojection_issue_code() -> str:
+    """``reprojection_mismatch`` when the gate is hard; ``reprojection_mismatch_advisory``
+    while it is calibrating.
+
+    Two codes, not one with two severities, because two consumers key on the CODE
+    alone: ``_QUOTE_CRITICAL_CODES`` in the API (membership blocks quoting regardless
+    of severity — that is its job) and ``clarify_policy.is_hard`` (an unknown code is
+    hard, fail-closed). An advisory finding must be visible to the operator and
+    invisible to both of those, and only a distinct code achieves that.
+    """
+    return "reprojection_mismatch" if reprojection_gate_mode() == "hard" else "reprojection_mismatch_advisory"
 from factory_kernel.ir import (
     REALIZED_FEATURE_TYPES,
     STRUCTURAL_FEATURE_TYPES,
@@ -694,7 +728,7 @@ def verify_sketch_ir(
             )
             issues.append(
                 VerifyIssue(
-                    code="reprojection_mismatch",
+                    code=reprojection_issue_code(),
                     message_en=(
                         "The generated solid does not match the drawing when projected "
                         f"back into its views ({detail}). The numbers agree; the shape "
@@ -704,7 +738,7 @@ def verify_sketch_ir(
                         "生成された立体を図面のビューへ投影し直したところ、形状が一致しません"
                         f"（{detail}）。寸法は一致していますが、形状が異なります。"
                     ),
-                    severity=hard,
+                    severity=reprojection_severity(hard),
                 )
             )
 

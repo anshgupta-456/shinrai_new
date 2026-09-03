@@ -227,6 +227,26 @@ def _stamp_cv_circles(payload: dict[str, Any], image_path: Path) -> None:
         ]
 
 
+def verify_with_reprojection(ir: Any, *, cv_page: Path | None = None, **kw: Any) -> Any:
+    """``verify_sketch_ir`` with the §6 re-projection report attached when the page can
+    be read — the ONE place every verify site goes through, so the check cannot be
+    present on one branch and absent on another (the drift §10 exists to end).
+
+    No page, no OpenCV, no outline → ``reprojection=None`` ("not checked"). Never an
+    empty report: ``ReprojectionReport.ok`` is False for no scores, and passing that
+    would fail every job on a page the detector simply could not read.
+    """
+    report = None
+    if cv_page is not None:
+        try:
+            from reprojection_masks import reprojection_report
+
+            report = reprojection_report(ir, cv_page)
+        except Exception:  # noqa: BLE001 — a mask we cannot build is "not checked"
+            report = None
+    return verify_sketch_ir(ir, reprojection=report, **kw)
+
+
 def _cv_detect_page(image_path: Path, vision_images: list[Path] | None) -> Path:
     """The raster the detector should read.
 
@@ -498,6 +518,7 @@ async def _finalize_pipeline_a(
     doc_markdown: str = "",
     part_catalog: list[dict[str, Any]] | None = None,
     selected_part_id: str | None = None,
+    cv_page: Path | None = None,
 ) -> ValidationResult | None:
     """Return finalized ValidationResult when Pipeline A skips VLM; else None."""
     if not pa.skipped_vlm or pa.validation.ir is None:
@@ -529,7 +550,9 @@ async def _finalize_pipeline_a(
     if parsed_pa.ir is None:
         return parsed_pa
 
-    report = verify_sketch_ir(parsed_pa.ir, ocr_text=ocr_text, vision_degraded=False)
+    report = verify_with_reprojection(
+        parsed_pa.ir, cv_page=cv_page, ocr_text=ocr_text, vision_degraded=False
+    )
     ir_dict = parsed_pa.ir.model_dump()
     ir_dict = _stamp_part_scope(ir_dict, part_catalog, selected_part_id)
     ir_dict.setdefault("metadata", {})
@@ -622,6 +645,9 @@ async def _run_factory_fugu_pipeline(
     selected_part_id: str | None,
     rec: TraceRecorder,
 ) -> ValidationResult:
+    # The raster §6 compares the solid against. Chosen once; the mask itself is built
+    # lazily, and only after the gates below have decided there is a part to check.
+    cv_page: Path | None = _cv_detect_page(image_path, vision_images)
     ocr_path = ocr_source_path(image_path, vision_images)
     ingest_error: str | None = None
     payload: dict[str, Any] = {"chunks": [], "regions": []}
@@ -993,6 +1019,7 @@ async def _run_factory_fugu_pipeline(
         ready = await _finalize_pipeline_a(
             pa,
             image_path,
+            cv_page=cv_page,
             ocr_text=ocr_text,
             payload=payload,
             worker=worker,
@@ -1023,6 +1050,7 @@ async def _run_factory_fugu_pipeline(
             ready = await _finalize_pipeline_a(
                 pa,
                 image_path,
+                cv_page=cv_page,
                 ocr_text=ocr_text,
                 payload=payload,
                 worker=worker,
@@ -1243,8 +1271,9 @@ async def _run_factory_fugu_pipeline(
                     isinstance(merged.get("metadata"), dict)
                     and merged["metadata"].get("vision_degraded")
                 ) or any(e.startswith("vision_") for e in (vision_result.errors or []))
-                report = verify_sketch_ir(
+                report = verify_with_reprojection(
                     parsed.ir,
+                    cv_page=cv_page,
                     ocr_text=ocr_text,
                     vision_degraded=degraded,
                 )
@@ -1261,7 +1290,9 @@ async def _run_factory_fugu_pipeline(
             ocr_ir = _stamp_part_scope(ocr_ir, part_catalog, selected_part_id)
             parsed = parse_sketch_ir(ocr_ir)
             if parsed.ir is not None:
-                report = verify_sketch_ir(parsed.ir, ocr_text=ocr_text, vision_degraded=True)
+                report = verify_with_reprojection(
+                    parsed.ir, cv_page=cv_page, ocr_text=ocr_text, vision_degraded=True
+                )
                 # NOTE: verify is told the vision was degraded, but the marker was never
                 # stamped on the IR here the way the merged branch stamps it. Preserved
                 # as-is rather than quietly changed — see finalize_verified.
@@ -1371,7 +1402,7 @@ async def _run_factory_fugu_pipeline(
     clarify_codes = [c.code for c in vision_result.ir.clarify] if vision_result.ir else []
     if is_blocking(clarify_codes):
         if vision_result.ir is not None:
-            report = verify_sketch_ir(vision_result.ir, ocr_text=ocr_text)
+            report = verify_with_reprojection(vision_result.ir, cv_page=cv_page, ocr_text=ocr_text)
             # apply_clarify=False: the IR already carries the blocking codes that routed
             # it here, and re-deriving them from verify would duplicate them.
             return finalize_verified(
@@ -1414,7 +1445,9 @@ async def _run_factory_fugu_pipeline(
 
     # ── Mechanical Review (verify · targeted repair) ──────────────────────────
     with rec.stage(StageId.MECHANICAL_REVIEW) as st:
-        report = verify_sketch_ir(parsed.ir, ocr_text=ocr_text, vision_degraded=False)
+        report = verify_with_reprojection(
+            parsed.ir, cv_page=cv_page, ocr_text=ocr_text, vision_degraded=False
+        )
         first_score = report.score
         repairs: list[str] = []
 
@@ -1424,6 +1457,7 @@ async def _run_factory_fugu_pipeline(
                 current_report=report,
                 ocr_text=ocr_text,
                 payload=payload,
+                cv_page=cv_page,
             )
             if accepted:
                 parsed, report, _ = accepted
@@ -1442,6 +1476,7 @@ async def _run_factory_fugu_pipeline(
                 ocr_text=ocr_text,
                 payload=payload,
                 merge=False,
+                cv_page=cv_page,
             )
             if accepted:
                 parsed, report, _ = accepted
@@ -1645,6 +1680,7 @@ def try_verified_repair(
     ocr_text: str,
     payload: dict[str, Any],
     merge: bool = True,
+    cv_page: Path | None = None,
 ) -> tuple[Any, Any, bool] | None:
     """Parse + verify a repair candidate; return it only if it verifies BETTER.
 
@@ -1662,7 +1698,7 @@ def try_verified_repair(
     parsed = parse_sketch_ir(merged)
     if not (parsed.ok and parsed.ir):
         return None
-    report = verify_sketch_ir(parsed.ir, ocr_text=ocr_text)
+    report = verify_with_reprojection(parsed.ir, cv_page=cv_page, ocr_text=ocr_text)
     if report.ok or report.score > current_report.score:
         return parsed, report, True
     return None

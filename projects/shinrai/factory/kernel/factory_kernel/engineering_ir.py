@@ -210,6 +210,18 @@ def transition(
         collection, idx = _find_ir_item(envelope, element)
         before = copy.deepcopy(collection[idx])
         merged = {**collection[idx], **value}
+        changed = any(collection[idx].get(k) != v for k, v in value.items() if k != "source")
+        if element.get("collection") == "dimensions" and changed:
+            # A number a human typed outranks every machine reading — that is what
+            # `operator` at the top of _EVIDENCE_RANK means, and it is only true if
+            # the write path says so. Without this, an operator correcting ocr_w from
+            # 991 to 495 kept `extent_guess`, ranked 1, lost to every sibling, and the
+            # resolved width came back as the value the human had just overwritten.
+            # Only when something actually changed: a whole-row payload on a verify
+            # click must not launder an unedited machine reading into human authority.
+            merged["source"] = "operator"
+        elif element.get("collection") == "dimensions":
+            merged["source"] = collection[idx].get("source")
         collection[idx] = merged
 
     event = {
@@ -242,6 +254,11 @@ def add_element(
     items = envelope["sketch_ir"].setdefault(collection, [])
     if not item.get("id") and collection != "ops":
         item = {**item, "id": f"user_{len(items) + 1}"}
+    if collection == "dimensions":
+        # Stamped here, overwriting whatever the client sent, for the same reason
+        # `_normalize_vision_ir` overwrites a model-supplied source: provenance is
+        # asserted by the path that knows, never by the payload.
+        item = {**item, "source": "operator"}
     items.append(item)
     key = _element_key(collection, item, len(items) - 1)
     ts = _now()
@@ -303,3 +320,52 @@ def validated_projection(envelope: dict[str, Any]) -> dict[str, Any]:
                 kept.append(item)
         ir[collection] = kept
     return ir
+
+
+_GEOMETRIC_DIM_TYPES = ("linear", "diameter", "radius")
+
+
+def stamp_operator_dimension_edits(
+    submitted: dict[str, Any], stored: dict[str, Any] | None
+) -> dict[str, Any]:
+    """Provenance for a WHOLE-IR operator submission, decided by diff, never by blanket.
+
+    The Review form PATCHes the entire IR back. Most of its dimensions are the machine's,
+    round-tripped unchanged and often without their `source` (the client has no reason
+    to carry it). Stamping all of them `operator` would launder every machine guess into
+    human authority; stamping none leaves a real correction at the bottom of the rank
+    table, which is the measured defect. So, per dimension id against the stored job:
+
+    * unchanged  → the stored provenance is RESTORED (the client may have dropped it);
+    * value changed, or not in the stored IR at all → `operator`.
+
+    With no stored IR to diff against nothing is stamped: absence of evidence is not
+    evidence of a human edit.
+    """
+    out = dict(submitted)
+    dims = list(out.get("dimensions") or [])
+    if stored is None or not isinstance(stored, dict):
+        out["dimensions"] = dims
+        return out
+    before = {
+        str(d.get("id")): d
+        for d in (stored.get("dimensions") or [])
+        if isinstance(d, dict) and d.get("id")
+    }
+    stamped: list[dict[str, Any]] = []
+    for d in dims:
+        if not isinstance(d, dict) or str(d.get("type")) not in _GEOMETRIC_DIM_TYPES:
+            stamped.append(d)
+            continue
+        prev = before.get(str(d.get("id")))
+        item = dict(d)
+        if prev is None:
+            item["source"] = "operator"
+        else:
+            same = all(
+                prev.get(k) == item.get(k) for k in ("value", "target", "type")
+            )
+            item["source"] = prev.get("source") if same else "operator"
+        stamped.append(item)
+    out["dimensions"] = stamped
+    return out

@@ -38,6 +38,8 @@ _SOFT_STEMS: tuple[str, ...] = (
     "tolerance",
     "feature_detail",
     "note",           # *_note advisory annotations
+    "advisory",       # *_advisory — a check that runs and reports but is not yet a gate
+                      # (reprojection_mismatch_advisory while MIN_VIEW_IOU calibrates)
 )
 
 
