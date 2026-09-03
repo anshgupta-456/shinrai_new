@@ -27,6 +27,77 @@ DEFAULT_QWEN9B_MODEL = os.environ.get("FACTORY_QWEN9B_VL_MODEL", "qwen35-9b-visi
 TIMEOUT_S = float(os.environ.get("FACTORY_QWEN9B_VL_TIMEOUT", "240"))
 MAX_OUTPUT_TOKENS = int(os.environ.get("FACTORY_QWEN9B_VL_MAX_TOKENS", "4096"))
 
+# ── The runaway-dimension fix (measured 2026-09-03 on a real customer drawing) ──
+#
+# On a busy sheet this model reads the part CORRECTLY and then cannot stop. Measured on
+# a 495 x 660 x 6 base plate with ~100 dimension callouts: the first 200 tokens are
+# right (`{"kind":"rect","width":495,"height":660}` — exactly the customer's ground-truth
+# STL), and then it enumerates dimension entries forever — d114, d115, d116 ... — until
+# the context is full. At a 40 960-token window it produced 24 576 completion tokens and
+# 49 456 characters WITHOUT ever closing the JSON. The caller saw only
+# `qwen9b_vision_truncated: token budget exhausted before JSON`, so a perfect reading was
+# reported as a vision failure and the job fell back to OCR-only.
+#
+# It is not a budget problem, and raising max_tokens makes it worse rather than better:
+# it is a degenerate repetition loop, and the loop has no natural end. Two changes
+# together, because neither is sufficient alone:
+#
+#   1. A DIMENSION BUDGET in the prompt. The IR does not need every number on the sheet —
+#      it needs the overall size, the thickness, and enough to place the features. Asking
+#      for 100 dimensions and getting a loop is asking for the loop.
+#   2. A LIGHT FREQUENCY PENALTY. The budget alone still produced malformed JSON; the
+#      penalty is what actually breaks the token-level repetition.
+#
+# The penalty must stay SMALL. At 0.5 the loop stops but the model starts suppressing the
+# quote character itself — `{ type: linear, id: d1 }` with unquoted keys — because `"` is
+# by far the most repeated token in JSON. That is a valid-looking answer that no parser
+# accepts, which is worse than a truncation because it looks like a model problem rather
+# than a sampling one. 0.15 breaks the loop and leaves the quotes alone.
+#
+# Measured, same drawing, same image:
+#   no change              124 s, finish=length, 24 576 tok, JSON never closed
+#   freq 0.5 only            8 s, finish=stop,      839 tok, unquoted keys, unparseable
+#   budget only              8 s, finish=stop,    1 036 tok, still unparseable
+#   budget + freq 0.15       8 s, finish=stop,      978 tok, VALID, entities (495, 660) OK
+#
+# Both knobs are env-tunable: set FACTORY_QWEN9B_VL_FREQ_PENALTY=0 and
+# FACTORY_QWEN9B_VL_DIM_BUDGET=0 to restore the previous behaviour exactly.
+# One more measured fact, and the reason the two knobs above are not the whole fix:
+# JSON VALIDITY IS LEFT TO CHANCE. `response_format: {"type": "json_object"}` is NOT
+# enforcing a grammar on this build — if it were, the unquoted keys seen at
+# frequency_penalty 0.5 would have been impossible to emit. So the model is merely being
+# ASKED for JSON, and at temperature 0.1 it usually complies and occasionally does not:
+# four identical requests returned four valid documents, and the run before them died on
+# `Expecting ',' delimiter: line 5 column 84`. Same payload, same image.
+#
+# Until a real GBNF grammar is wired, one bad sample must not cost the drawing. Retry —
+# but a retry at a FIXED seed re-draws the same tokens and is not a retry at all, so each
+# attempt varies the seed. Truncation is retried too: it is the same class of event (the
+# sampler wandered) and the budget prompt makes a second attempt genuinely likely to land.
+ATTEMPTS = int(os.environ.get("FACTORY_QWEN9B_VL_ATTEMPTS", "3"))
+FREQUENCY_PENALTY = float(os.environ.get("FACTORY_QWEN9B_VL_FREQ_PENALTY", "0.15"))
+DIM_BUDGET = int(os.environ.get("FACTORY_QWEN9B_VL_DIM_BUDGET", "12"))
+FEATURE_BUDGET = int(os.environ.get("FACTORY_QWEN9B_VL_FEATURE_BUDGET", "20"))
+
+
+def budgeted_user_prompt(base: str) -> str:
+    """The extraction ask, with an explicit output budget.
+
+    Phrased as a BUDGET rather than a prohibition because the model obeys a count and
+    argues with a "do not". The ordering matters too: naming overall-size and thickness
+    FIRST means the tokens that decide the part's family and scale are spent before any
+    budget can run out, so even a truncated answer carries the numbers that matter most.
+    """
+    if DIM_BUDGET <= 0:
+        return base
+    return (
+        f"{base}\n\nBUDGET (hard): emit AT MOST {DIM_BUDGET} dimensions[] entries and "
+        f"AT MOST {FEATURE_BUDGET} features[]. Give the OVERALL width, the OVERALL height "
+        "and the THICKNESS first, then only the dimensions needed to place features. Do "
+        "NOT enumerate every dimension printed on the sheet. Close the JSON properly."
+    )
+
+
 
 async def extract_sketch_ir_qwen9b(
     image_path: Path | list[Path],
@@ -84,49 +155,73 @@ async def extract_sketch_ir_qwen9b(
         "model": model_name,
         "messages": [
             {"role": "system", "content": SYSTEM_PROMPT},
-            {"role": "user", "content": _vision_content(USER_PROMPT, image_path)},
+            {"role": "user", "content": _vision_content(budgeted_user_prompt(USER_PROMPT), image_path)},
         ],
         "response_format": {"type": "json_object"},
         "reasoning_effort": "none",
         "temperature": 0.1,
         "max_tokens": MAX_OUTPUT_TOKENS,
         "chat_template_kwargs": {"enable_thinking": False},
+        # See the FREQUENCY_PENALTY note above — this is what stops the loop.
+        **({"frequency_penalty": FREQUENCY_PENALTY} if FREQUENCY_PENALTY > 0 else {}),
         **_stability_kwargs(),
     }
 
     headers = openai_auth_headers()
-    try:
-        async with httpx.AsyncClient(timeout=TIMEOUT_S) as client:
-            resp = await client.post(url, headers=headers or None, json=payload)
-            resp.raise_for_status()
-            body = resp.json()
-    except httpx.HTTPStatusError as exc:
-        paths = _as_image_paths(image_path)
-        if len(paths) > 1:
-            return await extract_sketch_ir_qwen9b(paths[0], qwen9b_url=qwen9b_url, model=model)
-        detail = exc.response.text[:500] if exc.response is not None else str(exc)
-        return ValidationResult(ok=False, errors=[f"qwen9b_vision_failed: {exc.response.status_code} {detail}"])
-    except Exception as exc:  # noqa: BLE001
-        return ValidationResult(ok=False, errors=[f"qwen9b_vision_failed: {exc}"])
+    last_error = "qwen9b_vision_failed: no attempt was made"
 
-    identity_err = assert_response_model(body if isinstance(body, dict) else {}, model_name)
-    if identity_err:
-        return ValidationResult(ok=False, errors=[identity_err])
-
-    choice = body["choices"][0]
-    finish_reason = choice.get("finish_reason")
-    content = _extract_assistant_text(choice.get("message", {}))
-
-    try:
-        if not content:
-            return ValidationResult(ok=False, errors=["qwen9b_vision_parse_failed: empty model response"])
-        data = _normalize_vision_ir(_parse_json_content(content))
-    except Exception as exc:  # noqa: BLE001
-        if finish_reason == "length":
+    for attempt in range(max(1, ATTEMPTS)):
+        attempt_payload = dict(payload)
+        if attempt:
+            # A retry must actually re-sample. Same seed, same tokens, same broken JSON.
+            attempt_payload["seed"] = 1000 + attempt
+        try:
+            async with httpx.AsyncClient(timeout=TIMEOUT_S) as client:
+                resp = await client.post(url, headers=headers or None, json=attempt_payload)
+                resp.raise_for_status()
+                body = resp.json()
+        except httpx.HTTPStatusError as exc:
+            paths = _as_image_paths(image_path)
+            if len(paths) > 1:
+                return await extract_sketch_ir_qwen9b(paths[0], qwen9b_url=qwen9b_url, model=model)
+            detail = exc.response.text[:500] if exc.response is not None else str(exc)
+            # A transport/HTTP failure is not a sampling problem — retrying an HTTP 400
+            # with a new seed just asks the same wrong question again.
             return ValidationResult(
                 ok=False,
-                errors=["qwen9b_vision_truncated: token budget exhausted before JSON"],
+                errors=[f"qwen9b_vision_failed: {exc.response.status_code} {detail}"],
             )
-        return ValidationResult(ok=False, errors=[f"qwen9b_vision_parse_failed: {exc}"])
+        except Exception as exc:  # noqa: BLE001
+            return ValidationResult(ok=False, errors=[f"qwen9b_vision_failed: {exc}"])
 
-    return parse_sketch_ir(data)
+        identity_err = assert_response_model(body if isinstance(body, dict) else {}, model_name)
+        if identity_err:
+            # Serving the wrong model is a deployment fault; another sample cannot fix it.
+            return ValidationResult(ok=False, errors=[identity_err])
+
+        choice = body["choices"][0]
+        finish_reason = choice.get("finish_reason")
+        content = _extract_assistant_text(choice.get("message", {}))
+
+        try:
+            if not content:
+                raise ValueError("empty model response")
+            data = _normalize_vision_ir(_parse_json_content(content))
+        except Exception as exc:  # noqa: BLE001 — a bad sample is retryable
+            last_error = (
+                "qwen9b_vision_truncated: token budget exhausted before JSON"
+                if finish_reason == "length"
+                else f"qwen9b_vision_parse_failed: {exc}"
+            )
+            print(
+                f"[factory] qwen9b attempt {attempt + 1}/{max(1, ATTEMPTS)} unusable: "
+                f"{last_error[:120]}",
+                flush=True,
+            )
+            continue
+
+        return parse_sketch_ir(data)
+
+    # Every attempt produced something unparseable. Report the LAST reason rather than a
+    # generic failure: "truncated" and "malformed" send an operator to different places.
+    return ValidationResult(ok=False, errors=[f"{last_error} (after {max(1, ATTEMPTS)} attempts)"])

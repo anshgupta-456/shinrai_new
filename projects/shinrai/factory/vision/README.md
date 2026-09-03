@@ -6,7 +6,9 @@ System prompt lives in `vision/extract_sketch.py` (`SYSTEM_PROMPT`).
 
 ## Output contract
 
-Must validate against `docs/sketchir-v1.schema.json` before kernel emit.
+Must validate against `docs/sketchir.schema.json` before kernel emit. That document is
+GENERATED from `kernel/factory_kernel/ir.py` (§3.6) — regenerate with
+`python -m factory_kernel.schema_export`, never hand-edit it.
 
 ## Clarify codes (fail-closed)
 

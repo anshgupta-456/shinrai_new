@@ -192,21 +192,29 @@ def _extract_assistant_text(message: dict[str, Any]) -> str:
 
 
 def _parse_json_content(raw: str) -> dict[str, Any]:
-    text = raw.strip()
-    if text.startswith("```"):
-        lines = text.splitlines()
-        lines = lines[1:]
-        if lines and lines[-1].strip() == "```":
-            lines = lines[:-1]
-        text = "\n".join(lines).strip()
-    try:
-        return json.loads(text)
-    except json.JSONDecodeError:
-        start = text.find("{")
-        end = text.rfind("}")
-        if start >= 0 and end > start:
-            return json.loads(text[start : end + 1])
-        raise
+    """Parse the model's answer, repairing SYNTAX (never content) when it has to.
+
+    Measured 2026-09-03: the vision lane scored 0/5 against customer ground-truth STLs
+    and not one failure was a reading failure. On one drawing the model emitted
+    ``"width": 495, "height": 660 ]`` — the right part (its STL is 495 x 660 x 6) closed
+    with the WRONG BRACKET, at the same byte on every retry with every seed.
+
+    The old body found the outermost ``{…}`` span, which cannot help when the damage is
+    INSIDE that span — so a correct extraction was discarded over one character, and
+    reported to the operator as a vision failure.
+
+    ``repair_json`` fixes structure only and reports which stages it used, so a repaired
+    document stays visible as evidence about the model instead of becoming a silent
+    success. Values are never invented: the numbers still belong to OCR (invariant #2).
+    """
+    from json_repair import repair_json
+
+    data, stages = repair_json(raw)
+    if stages:
+        print(f"[factory] vision JSON repaired via {', '.join(stages)}", flush=True)
+    if not isinstance(data, dict):
+        raise ValueError(f"model returned {type(data).__name__}, not a JSON object")
+    return data
 
 
 # Vision models emit near-SketchIR JSON with loose conventions: entities/ops

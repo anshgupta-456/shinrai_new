@@ -7,7 +7,7 @@ from __future__ import annotations
 import os
 import re
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 from factory_kernel.clarify_policy import is_blocking, is_soft
 from factory_kernel.document_context import score_page_for_drawing
@@ -43,6 +43,8 @@ from engineering_parser.cv_live import apply_cv_to_pipeline_ir
 from engineering_parser.cv_stamp import stamp_cv_circles
 from factory_ocr import (
     attach_document_context,
+    ingest_read_is_empty,
+    ocr_pages_direct,
     enrich_payload_with_doc_md,
     hybrid_doc_markdown,
     markdown_page_count,
@@ -109,6 +111,73 @@ _PROCESS_BY_FAMILY = {
     "l_profile": "sheet_metal_formed",
     "sheet_metal_bend": "sheet_metal_formed",
 }
+
+
+# Backends served by the factory-vlm / Qwen lane. They never fall back to the genius:
+# the whole point of that lane is that a tenant drawing stays on the small model.
+_QWEN_VLM_BACKENDS = frozenset({"qwen9b", "qwen35", "qwen3.5", "qwen-9b"})
+
+
+class FallbackDecision(NamedTuple):
+    """Whether a failed vision extract may be retried on the genius, and why not."""
+
+    retry: bool
+    reason: str
+    message_en: str
+    message_ja: str
+    kind: str  # trace note kind
+
+
+def vlm_fallback_decision(
+    *, backend: str, vision_ok: bool, genius_disabled: bool
+) -> FallbackDecision:
+    """The one place that decides whether a failed extract is retried on gemma.
+
+    §3.6. This used to read ``if not factory_eud_enabled() and not vision_result.ok
+    and allow_gemma_fallback``, so the retry existed ONLY on the one-shot lane. The
+    EUD lane is the preferred lane and the one we are moving traffic to, and it was
+    the lane with the weaker failure behaviour — a policy nobody chose, produced by
+    a condition that grew a clause. Which lane extracted is not a fact about whether
+    a retry is allowed, so it is not an input here.
+
+    Pure, and separated from ``ensure_gemma_warm``: policy first, then reachability.
+    A retry the policy forbids must never probe the genius at all, and a retry the
+    policy allows must still be skipped if the genius is cold — two different noes
+    that the old single boolean could not tell apart in the trace.
+    """
+    b = (backend or "").strip().lower()
+    if vision_ok:
+        return FallbackDecision(False, "vision_ok", "", "", "policy")
+    if b in _QWEN_VLM_BACKENDS:
+        return FallbackDecision(
+            False, "qwen_lane_no_genius",
+            "factory-vlm / Qwen failed — this lane does not fall back to Genius"
+            + (" (FACTORY_VLM_NO_GENIUS_FALLBACK)." if genius_disabled else "."),
+            "factory-vlm / Qwen が失敗。このレーンは Genius にフォールバックしません。",
+            "policy",
+        )
+    if genius_disabled:
+        return FallbackDecision(
+            False, "genius_fallback_disabled",
+            f"Backend '{backend}' failed; Genius fallback disabled "
+            "(FACTORY_VLM_NO_GENIUS_FALLBACK).",
+            f"バックエンド「{backend}」が失敗。Genius フォールバックは無効です。",
+            "policy",
+        )
+    if b not in _EVAL_VLM_BACKENDS:
+        return FallbackDecision(
+            False, "backend_not_eligible",
+            f"Backend '{backend}' failed; it is not an eval VLM lane, so there is "
+            "nothing to fall back FROM.",
+            f"バックエンド「{backend}」が失敗。評価用VLMレーンではないためフォールバックしません。",
+            "policy",
+        )
+    return FallbackDecision(
+        True, "retry_on_gemma",
+        f"Backend '{backend}' returned no usable IR; retrying on gemma.",
+        f"バックエンド「{backend}」が有効なIRを返さなかったため gemma で再試行しました。",
+        "heuristic",
+    )
 
 
 def _process_for_family(family: str) -> str:
@@ -546,6 +615,28 @@ async def run_factory_fugu_pipeline(
         # Ingest-first. PixelRAG/Qwen doc fusion is DEFERRED until Pipeline A
         # misses its confidence gate (or OCR is too sparse to even try A).
         ocr_text = ocr_text_from_ingest(payload)
+
+        # RESCUE (2026-09-03): the sidecar can come back with nothing on a SCAN even
+        # though the OCR service reads it perfectly well. Measured on a real customer
+        # sheet: 30 items direct (1150, 551, R576, 475, Ø13, Ø10, 3.2t) versus six
+        # chunks and five characters through the sidecar, which calls the same endpoint,
+        # logs 200, and loses the result inside its vendored parser.
+        #
+        # Without this the run blocks at `source_pages_unread` below and the drawing is
+        # reported as having no geometry — the pipeline never reaches the doc lane that
+        # could have rescued it. So ask the OCR service directly, once, before that
+        # verdict is taken. Fail-soft: no endpoint configured, or any error, and the
+        # empty read stands exactly as before.
+        if ingest_read_is_empty(payload):
+            direct = await ocr_pages_direct(vision_images or [image_path])
+            if direct.strip():
+                print(
+                    f"[factory] direct OCR rescue: {len(direct)} chars "
+                    f"({len(vision_images or [image_path])} page(s))",
+                    flush=True,
+                )
+                payload = enrich_payload_with_doc_md(payload, direct, "direct_ocr")
+                ocr_text = ocr_text_from_ingest(payload)
         payload = stamp_cv_circles(payload, image_path, vision_images=vision_images)
         uocr_md: str | None = None
         doc_lane: str | None = None
@@ -965,12 +1056,14 @@ async def run_factory_fugu_pipeline(
             backend=extract_backend,
             vision_pages=len(pages) if pages else 1,
         )
+        # Declared for both lanes: the §3.6 retry re-runs whichever lane extracted,
+        # and the EUD retry needs the same reference context the first attempt had.
+        gbrain_ctx = ""
         if factory_eud_enabled():
             # Understand-first EUD front-end (gated). Returns the same ValidationResult
             # as extract_sketch_ir; OCR remains authoritative for printed numbers.
             # Factory RAG (gated): retrieve similar PAST jobs and pass them as
             # gbrain_context — REFERENCE ONLY (never measurements for this drawing).
-            gbrain_ctx = ""
             if factory_rag_enabled():
                 try:
                     gbrain_ctx = build_gbrain_context(
@@ -995,12 +1088,18 @@ async def run_factory_fugu_pipeline(
         # H200 factory-vlm path must never silently fall back to Genius/Gemma.
         from factory_vlm_spark import no_genius_fallback
 
-        allow_gemma_fallback = (
-            extract_backend in _EVAL_VLM_BACKENDS
-            and not no_genius_fallback()
-            and extract_backend not in ("qwen9b", "qwen35", "qwen3.5", "qwen-9b")
+        # §3.6 — one policy, both lanes. The retry used to be spelled inline with a
+        # `not factory_eud_enabled()` clause, which made the PREFERRED lane the one
+        # without a fallback. Decide first (pure), probe warmth second, and retry on
+        # whichever lane extracted, so the two lanes cannot drift apart again.
+        fb = vlm_fallback_decision(
+            backend=extract_backend,
+            vision_ok=vision_result.ok,
+            genius_disabled=no_genius_fallback(),
         )
-        if not factory_eud_enabled() and not vision_result.ok and allow_gemma_fallback:
+        if fb.message_en:
+            st.note(fb.message_en, ja=fb.message_ja, kind=fb.kind)
+        if fb.retry:
             if not await ensure_gemma_warm(reason="gemma_fallback"):
                 st.note(
                     f"Backend '{extract_backend}' failed; Gemma fallback skipped (cold/unreachable).",
@@ -1008,26 +1107,16 @@ async def run_factory_fugu_pipeline(
                     kind="policy",
                 )
             else:
-                st.note(
-                    f"Backend '{extract_backend}' returned no usable IR; retrying on gemma.",
-                    ja=f"バックエンド「{extract_backend}」が有効なIRを返さなかったため gemma で再試行しました。",
-                    kind="heuristic",
-                )
-                gemma_retry = await extract_sketch_ir(vision_input, backend="gemma")
+                if factory_eud_enabled():
+                    gemma_retry = await extract_sketch_ir_via_eud(
+                        vision_input, ocr_markdown=ocr_text, gbrain_context=gbrain_ctx,
+                        backend="gemma",
+                    )
+                else:
+                    gemma_retry = await extract_sketch_ir(vision_input, backend="gemma")
                 if gemma_retry.ok or gemma_retry.ir is not None:
                     vision_result = gemma_retry
                     extract_backend = "gemma"
-        elif (
-            not factory_eud_enabled()
-            and not vision_result.ok
-            and extract_backend in ("qwen9b", "qwen35", "qwen3.5", "qwen-9b")
-            and no_genius_fallback()
-        ):
-            st.note(
-                "factory-vlm / Qwen failed — Genius fallback disabled (FACTORY_VLM_NO_GENIUS_FALLBACK).",
-                ja="factory-vlm / Qwen が失敗。Genius フォールバックは無効です。",
-                kind="policy",
-            )
 
         st.set_model(backend=extract_backend, prompt_version=lane)
         vres_ir = vision_result.ir.model_dump() if vision_result.ir is not None else {}

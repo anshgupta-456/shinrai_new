@@ -127,11 +127,20 @@ def _ocr_server_text(
     *,
     ocr_url: str,
     language: str = "en",
+    orientations: str = "",
 ) -> str:
+    """``orientations`` requests the §3.2 multi-angle detection sweep ("0,90,270").
+
+    Empty keeps the server's own default, which is upright-only — so a run without the
+    flag measures exactly what this gate measured before, and the two numbers are
+    comparable. The sweep is a per-request opt-in precisely so this eval can A/B it.
+    """
     url = ocr_url.rstrip("/") + "/ocr"
     data = image_path.read_bytes()
     files = {"file": (image_path.name, data, "application/octet-stream")}
     form = {"language": language}
+    if orientations.strip():
+        form["orientations"] = orientations.strip()
     with httpx.Client(timeout=120.0) as client:
         resp = client.post(url, data=form, files=files)
         resp.raise_for_status()
@@ -309,6 +318,7 @@ def eval_trocr_val(
     ocr_url: str,
     limit: int | None = None,
     min_pass_rate: float = 0.0,
+    orientations: str = "",
 ) -> tuple[int, int, list[str], bool]:
     """Verify Paddle OCR reads Zenodo TrOCR val dimension crops (direct OCR lane)."""
     img_dir = val_dir / "data" / "dataset" / "val" / "images"
@@ -334,7 +344,9 @@ def eval_trocr_val(
             continue
         want = lbl_path.read_text(encoding="utf-8").strip()
         try:
-            text = _ocr_server_text(img_path, ocr_url=ocr_url, language="en")
+            text = _ocr_server_text(
+                img_path, ocr_url=ocr_url, language="en", orientations=orientations
+            )
         except Exception as exc:  # noqa: BLE001
             failures.append(f"{img_path.name}: ocr_failed: {exc}")
             continue
@@ -452,12 +464,17 @@ async def run_handwritten_eval(args: argparse.Namespace) -> int:
         trocr_root = Path(args.trocr_val)
         ocr_url = args.ocr_url or os.environ.get("FACTORY_OCR_URL", "http://127.0.0.1:8829")
         min_rate = float(os.environ.get("FACTORY_TROCR_MIN_PASS", "0.10"))
-        print(f"=== trocr-engineering val (limit={args.trocr_limit}, min_pass={min_rate:.0%}) ===")
+        sweep = args.trocr_orientations or os.environ.get("FACTORY_TROCR_ORIENTATIONS", "")
+        print(
+            f"=== trocr-engineering val (limit={args.trocr_limit}, "
+            f"min_pass={min_rate:.0%}, orientations={sweep or 'server default'}) ==="
+        )
         passed, total, fails, gate_ok = eval_trocr_val(
             trocr_root,
             ocr_url=ocr_url,
             limit=args.trocr_limit,
             min_pass_rate=min_rate,
+            orientations=sweep,
         )
         print(f"  trocr val OCR: {passed}/{total} passed ({(passed/total*100 if total else 0):.1f}%)")
         for f in fails[:15]:
@@ -498,6 +515,15 @@ def main() -> int:
         help="Zenodo TrOCR val extract path",
     )
     parser.add_argument("--trocr-limit", type=int, default=int(os.environ.get("FACTORY_TROCR_LIMIT", "50")))
+    parser.add_argument(
+        "--trocr-orientations",
+        default=None,
+        help=(
+            "§3.2 detection sweep for the val gate, e.g. \"0,90,270\". Empty uses the "
+            "OCR server default (upright only), so the run stays comparable with the "
+            "14%% (7/50) baseline this gate was measured at."
+        ),
+    )
     args = parser.parse_args()
     return asyncio.run(run_handwritten_eval(args))
 

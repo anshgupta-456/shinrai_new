@@ -26,6 +26,34 @@ QWEN9B_DOC_URL = os.environ.get(
 ).strip().rstrip("/")
 QWEN9B_DOC_TIMEOUT = float(os.environ.get("FACTORY_QWEN9B_DOC_TIMEOUT", "300"))
 DOC_LANE = os.environ.get("FACTORY_DOC_LANE", "pixelrag").strip().lower()
+
+#: Direct detection-OCR endpoint (OCR_API_SPEC: text + bbox), used as a LAST RESORT when
+#: the ingest sidecar comes back with nothing readable.
+#:
+#: WHY THIS EXISTS. A scanned drawing has no embedded text, so everything downstream
+#: depends on OCR. Measured 2026-09-03 on a real customer sheet: the OCR server reads it
+#: fine on its own — 30 items including 1150, 551, R576, 475, Ø13, Ø10, 3.2t — while the
+#: same page through the ingest sidecar returned SIX CHUNKS AND FIVE CHARACTERS. The
+#: sidecar calls the endpoint (200 OK in its access log) and drops the result somewhere
+#: inside LiteParse's own client.
+#:
+#: The pipeline then blocks at `source_pages_unread` before it can even try the doc lane,
+#: so a perfectly readable drawing becomes "no entities". Rather than reach into a vendored
+#: parser, the factory asks the OCR service itself — the same service, the same contract,
+#: one hop shorter. Empty by default: unset it and behaviour is exactly as before.
+DIRECT_OCR_URL = os.environ.get(
+    "FACTORY_DIRECT_OCR_URL", os.environ.get("SHINRAI_OCR_URL", "")
+).strip().rstrip("/")
+DIRECT_OCR_LANGUAGE = os.environ.get("FACTORY_DIRECT_OCR_LANGUAGE", "japan").strip()
+#: Below this many characters the ingest read is treated as "nothing usable". A drawing
+#: whose sidecar read is a handful of whitespace is not a drawing with little text; it is
+#: a drawing that was not read.
+DIRECT_OCR_MIN_CHARS = int(os.environ.get("FACTORY_DIRECT_OCR_MIN_CHARS", "20"))
+#: Quarter turns for the §3.2 sweep — a drawing dimensions its vertical extents with
+#: vertical text, and an upright-only pass misses those callouts entirely. Measured on the
+#: same sheet: upright found 7 of 11 target dimensions, the sweep found 9 (it recovered
+#: 550, 215 and 200, the three vertical ones).
+DIRECT_OCR_ORIENTATIONS = os.environ.get("FACTORY_DIRECT_OCR_ORIENTATIONS", "0,90,270").strip()
 _PAGE_MARKER = re.compile(r"<PAGE>\s*", re.IGNORECASE)
 
 
@@ -193,6 +221,48 @@ async def ingest_sketch(
         resp = await client.post(url, data=form, files=files)
         resp.raise_for_status()
         return resp.json()
+
+
+async def direct_ocr_text(image_path: Path) -> str:
+    """Read a page straight from the detection-OCR service. "" on any failure.
+
+    Fail-soft by construction: this is a rescue path, and a rescue that can raise turns a
+    degraded job into a failed one. The caller keeps whatever it already had.
+    """
+    if not DIRECT_OCR_URL:
+        return ""
+    url = DIRECT_OCR_URL if DIRECT_OCR_URL.endswith("/ocr") else DIRECT_OCR_URL + "/ocr"
+    try:
+        async with httpx.AsyncClient(timeout=INGEST_TIMEOUT) as client:
+            form = {"language": DIRECT_OCR_LANGUAGE}
+            if DIRECT_OCR_ORIENTATIONS:
+                form["orientations"] = DIRECT_OCR_ORIENTATIONS
+            resp = await client.post(
+                url,
+                data=form,
+                files={"file": (image_path.name, image_path.read_bytes(), "application/octet-stream")},
+            )
+            if resp.status_code >= 400:
+                return ""
+            items = resp.json().get("results") or []
+    except Exception:  # noqa: BLE001 — a rescue never costs the job
+        return ""
+    return "\n".join(str(i.get("text") or "") for i in items if i.get("text"))
+
+
+async def ocr_pages_direct(pages: list[Path]) -> str:
+    """Direct OCR over every page, joined with the page markers the lanes already use."""
+    out: list[str] = []
+    for page in pages:
+        text = await direct_ocr_text(page)
+        if text.strip():
+            out.append(text)
+    return ("\n<PAGE>\n".join(out)).strip()
+
+
+def ingest_read_is_empty(payload: dict[str, Any]) -> bool:
+    """True when the sidecar returned nothing a pipeline could work from."""
+    return len(ocr_text_from_ingest(payload).strip()) < DIRECT_OCR_MIN_CHARS
 
 
 def enrich_payload_with_doc_md(payload: dict[str, Any], markdown: str, lane: str) -> dict[str, Any]:
