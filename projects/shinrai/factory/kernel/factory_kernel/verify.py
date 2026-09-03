@@ -12,6 +12,8 @@ from typing import Any, Literal
 from factory_kernel.emit_openscad import emit_openscad
 from factory_kernel.emit_cadquery import emit_cadquery
 from factory_kernel.emit_dxf import emit_dxf
+from factory_kernel.feature_datums import datum_clarify
+from factory_kernel.reproject import ReprojectionReport
 from factory_kernel.ir import (
     REALIZED_FEATURE_TYPES,
     STRUCTURAL_FEATURE_TYPES,
@@ -56,12 +58,17 @@ class VerifyReport:
     part_family: PartFamily
     issues: list[VerifyIssue] = field(default_factory=list)
     score: float = 1.0  # 0..1 higher is better
+    #: §6 — the visual closure. ``None`` means the solid was never projected back into
+    #: the drawing's views, which is different from "projected and matched"; the
+    #: readiness gate must be able to tell those apart.
+    reprojection: dict[str, Any] | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
             "ok": self.ok,
             "part_family": self.part_family,
             "score": self.score,
+            "reprojection": self.reprojection,
             "issues": [
                 {
                     "code": i.code,
@@ -305,12 +312,19 @@ def verify_sketch_ir(
     ocr_text: str = "",
     vision_degraded: bool = False,
     operator_confirmed: bool = False,
+    reprojection: "ReprojectionReport | None" = None,
 ) -> VerifyReport:
     """Run deterministic gates; fail-closed on topology mismatch.
 
     ``operator_confirmed`` records that a human reviewed the extracted fields; it
     never authorizes missing geometry. Quote-critical topology, feature, degraded
     vision, and ambiguity gates remain hard errors.
+
+    ``reprojection`` (§6) is the visual closure: the solid rendered back into the views
+    it came from and compared with the drawing. It is a HARD error when it fails, and
+    ``operator_confirmed`` does not soften it — a human confirming the numbers is not a
+    human confirming the SHAPE, and the whole reason this gate exists is that a
+    wrong-but-plausible solid has numbers that agree.
     """
     issues: list[VerifyIssue] = []
     family = infer_part_family(ocr_text, ir)
@@ -644,7 +658,63 @@ def verify_sketch_ir(
             )
         )
 
+    # §4.2 — and say WHICH datum is missing. "unrealized_feature: counterbore" sends
+    # an operator back to the drawing to work out which of three numbers we mean; the
+    # codes below name the one. Only for features that are unrealized, so a feature the
+    # emitter DID build is never re-litigated, and only once per code per part.
+    seen_datum_codes: set[str] = set()
+    for feat in unrealized:
+        ftype = (getattr(feat, "feature_type", "") or "").strip().lower()
+        params = getattr(feat, "params", None) or {}
+        for item in datum_clarify(ftype, str(getattr(feat, "id", "?")), params):
+            if item.code in seen_datum_codes:
+                continue
+            seen_datum_codes.add(item.code)
+            issues.append(
+                VerifyIssue(
+                    code=item.code,
+                    message_en=item.message_en,
+                    message_ja=item.message_ja,
+                    # An advisory: the hard block already came from the
+                    # unrealized_feature gate above when the feature is structural.
+                    # Raising it twice would double-count the score.
+                    severity="warn",
+                )
+            )
+
+    reprojection_dict = None
+    if reprojection is not None:
+        reprojection_dict = reprojection.to_dict()
+        if not reprojection.ok:
+            failed = [s for s in reprojection.scores if not s.ok]
+            detail = (
+                ", ".join(f"{s.view} IoU {s.iou:.2f}" for s in failed)
+                or reprojection.note
+                or "no view could be compared"
+            )
+            issues.append(
+                VerifyIssue(
+                    code="reprojection_mismatch",
+                    message_en=(
+                        "The generated solid does not match the drawing when projected "
+                        f"back into its views ({detail}). The numbers agree; the shape "
+                        "does not."
+                    ),
+                    message_ja=(
+                        "生成された立体を図面のビューへ投影し直したところ、形状が一致しません"
+                        f"（{detail}）。寸法は一致していますが、形状が異なります。"
+                    ),
+                    severity=hard,
+                )
+            )
+
     errors = [i for i in issues if i.severity == "error"]
     score = max(0.0, 1.0 - 0.25 * len(errors) - 0.1 * len(issues))
 
-    return VerifyReport(ok=len(errors) == 0, part_family=family, issues=issues, score=score)
+    return VerifyReport(
+        ok=len(errors) == 0,
+        part_family=family,
+        issues=issues,
+        score=score,
+        reprojection=reprojection_dict,
+    )

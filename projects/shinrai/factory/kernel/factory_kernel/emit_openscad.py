@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import math
 
+from factory_kernel.emit_support import OpPlan, UnsupportedOp, plan_ops
 from factory_kernel.ir import SketchIR
 from factory_kernel.resolve import ResolvedModel, resolve
 
@@ -50,6 +51,90 @@ def _openscad_semantic_features(lines: list[str], features: list, extrude_hn: st
                 )
         except (KeyError, TypeError, ValueError):
             continue
+
+
+
+def _profile_statement(model: ResolvedModel, pid: str) -> str | None:
+    """The 2D statement that draws profile ``pid``, or None if it names no geometry.
+
+    One place that knows how each profile family draws itself, so a path profile
+    cannot be supported in the base solid and quietly missing from an added boss.
+    """
+    for r in model.rects:
+        if r.id == pid:
+            return (
+                f"translate([{_var_name('x', pid)}, {_var_name('y', pid)}, 0]) "
+                f"square([{_var_name('width', pid)}, {_var_name('height', pid)}], center=false);"
+            )
+    for c in model.circles:
+        if c.id == pid:
+            return (
+                f"translate([{_var_name('cx', pid)}, {_var_name('cy', pid)}, 0]) "
+                f"circle(d={_var_name('diameter', pid)});"
+            )
+    for poly in model.polygons:
+        if poly.id == pid:
+            pts = ", ".join(f"[{_fmt_num(x)}, {_fmt_num(y)}]" for x, y in poly.points)
+            return f"polygon(points=[{pts}]);"
+    for path in model.paths:
+        if path.id == pid:
+            pts = ", ".join(f"[{_fmt_num(x)}, {_fmt_num(y)}]" for x, y in path.points)
+            return f"polygon(points=[{pts}]);"
+    return None
+
+
+def _emit_op_modules(lines: list[str], model: ResolvedModel, plan: OpPlan) -> list[str]:
+    """One module per non-base op. Returns the module names, in IR order.
+
+    Booleans are ordered, so the names come back in the order the document stated
+    them; reordering here would build a different part from the same IR.
+    """
+    names: list[str] = []
+    for i, op in enumerate([*plan.adds, *plan.cuts]):
+        body = _profile_statement(model, op.profile)
+        if body is None:
+            raise UnsupportedOp(
+                "openscad", op.kind, f"profile {op.profile!r} resolved to no geometry"
+            )
+        name = f"op_{i}_{op.mode}"
+        lines.append(f"module {name}() {{  // {op.kind} on {op.profile}")
+        if op.kind == "revolve":
+            lines.append(f"  rotate_extrude(angle={_fmt_num(op.angle or 360.0)}) {body}")
+        else:
+            lines.append(f"  linear_extrude(height={_fmt_num(op.height or 0.0)}) {body}")
+        lines.append("}")
+        lines.append("")
+        names.append(name)
+    return names
+
+
+
+def _compose(plan: OpPlan, op_names: list[str], cut_bodies: list[str]) -> list[str]:
+    """The boolean chain: union(base, adds…) minus (cuts…, holes, cutouts, features).
+
+    Called ONLY when the document has more than one op. A v1 part still takes the
+    original ``part();`` / ``difference() { part(); … }`` lines verbatim, which is what
+    keeps the existing goldens byte-identical rather than merely equivalent.
+    """
+    add_names = op_names[: len(plan.adds)]
+    cut_names = op_names[len(plan.adds):]
+    out: list[str] = []
+    solid = ["  part();"] + [f"  {name}();" for name in add_names]
+    if not cut_names and not cut_bodies:
+        if len(solid) == 1:
+            return ["part();"]
+        return ["union() {", *solid, "}"]
+    out.append("difference() {")
+    if len(solid) == 1:
+        out.append("  part();")
+    else:
+        out.append("  union() {")
+        out.extend(f"  {line}" for line in solid)
+        out.append("  }")
+    out.extend(f"  {name}();" for name in cut_names)
+    out.extend(cut_bodies)
+    out.append("}")
+    return out
 
 
 def _var_name(prefix: str, eid: str) -> str:
@@ -193,6 +278,18 @@ def emit_openscad(ir: SketchIR, *, preview_fn: int = 32) -> str:
             lines.append("}")
             lines.append("")
 
+    # §4.1 — a v2 edge loop, already flattened by resolve(). It reaches OpenSCAD as a
+    # polygon because OpenSCAD has no arcs; the STEP lane keeps the arc as an arc
+    # (emit_cadquery), so the manufacturing truth is never the tessellation.
+    for pth in model.paths:
+        if model.extrude_profile == pth.id:
+            profile_module = pth.id
+            pts = ", ".join(f"[{_fmt_num(x)}, {_fmt_num(y)}]" for x, y in pth.points)
+            lines.append(f"module profile_{pth.id}() {{")
+            lines.append(f"  polygon(points=[{pts}]);")
+            lines.append("}")
+            lines.append("")
+
     if var_lines:
         lines.extend(var_lines)
         lines.append("")
@@ -227,18 +324,37 @@ def emit_openscad(ir: SketchIR, *, preview_fn: int = 32) -> str:
             )
         lines.append("")
 
+    # §4.3 — split the ordered op list into base / adds / cuts. For a v1 document
+    # this is (base, (), ()) and every branch below runs exactly as it did before.
+    plan = plan_ops(model, emitter="openscad")
+
     if model.revolve_profile and model.revolve_angle is not None:
         pid = model.revolve_profile
         poly = next((p for p in model.polygons if p.id == pid), None)
-        if poly:
-            pts = ", ".join(f"[{_fmt_num(x)}, {_fmt_num(y)}]" for x, y in poly.points)
-            ang = _fmt_num(model.revolve_angle)
-            lines.append(f"module part() {{")
-            lines.append(f"  rotate_extrude(angle={ang}) polygon(points=[{pts}]);")
-            lines.append("}")
-            lines.append("")
+        # §4.1 — a path half-profile (a stepped shaft) revolves too. It reaches
+        # OpenSCAD flattened, because OpenSCAD has no arcs; the STEP lane keeps the
+        # shoulder fillets as arcs.
+        rpath = next((p for p in model.paths if p.id == pid), None)
+        points = poly.points if poly is not None else (rpath.points if rpath else None)
+        if points is None:
+            raise UnsupportedOp(
+                "openscad",
+                "revolve",
+                f"profile {pid!r} is neither a polygon nor a path — a revolve needs a "
+                "half-profile",
+            )
+        pts = ", ".join(f"[{_fmt_num(x)}, {_fmt_num(y)}]" for x, y in points)
+        ang = _fmt_num(model.revolve_angle)
+        lines.append("module part() {")
+        lines.append(f"  rotate_extrude(angle={ang}) polygon(points=[{pts}]);")
+        lines.append("}")
+        lines.append("")
+        if plan.is_single_op:
             lines.append("part();")
-            return "\n".join(lines) + "\n"
+        else:
+            op_names = _emit_op_modules(lines, model, plan)
+            lines.extend(_compose(plan, op_names, cut_bodies=[]))
+        return "\n".join(lines) + "\n"
 
     if model.extrude_profile and model.extrude_height is not None:
         pid = model.extrude_profile
@@ -270,27 +386,35 @@ def emit_openscad(ir: SketchIR, *, preview_fn: int = 32) -> str:
         lines.append("}")
         lines.append("")
         realized_sf = [sf for sf in model.semantic_features if getattr(sf, "realized", False)]
-        if model.holes or model.cutouts or realized_sf:
-            extrude_hn = _var_name("extrude_h", pid)
-            lines.append("difference() {")
-            lines.append("  part();")
-            for h in model.holes:
-                hdn = _var_name("hole_d", h.id)
-                cxn, cyn = _var_name("hcx", h.id), _var_name("hcy", h.id)
-                lines.append(
-                    f"  translate([{cxn}, {cyn}, -1]) cylinder(h={extrude_hn}+2, d={hdn}, center=false);"
-                )
-            for c in model.cutouts:
-                cwn = _var_name("cut_w", c.id)
-                chn = _var_name("cut_h", c.id)
-                cxn, cyn = _var_name("cut_x", c.id), _var_name("cut_y", c.id)
-                lines.append(
-                    f"  translate([{cxn}, {cyn}, -1]) cube([{cwn}, {chn}, {extrude_hn}+2], center=false);"
-                )
-            _openscad_semantic_features(lines, realized_sf, extrude_hn)
-            lines.append("}")
+        extrude_hn = _var_name("extrude_h", pid)
+        cut_bodies: list[str] = []
+        for h in model.holes:
+            hdn = _var_name("hole_d", h.id)
+            cxn, cyn = _var_name("hcx", h.id), _var_name("hcy", h.id)
+            cut_bodies.append(
+                f"  translate([{cxn}, {cyn}, -1]) cylinder(h={extrude_hn}+2, d={hdn}, center=false);"
+            )
+        for c in model.cutouts:
+            cwn = _var_name("cut_w", c.id)
+            chn = _var_name("cut_h", c.id)
+            cxn, cyn = _var_name("cut_x", c.id), _var_name("cut_y", c.id)
+            cut_bodies.append(
+                f"  translate([{cxn}, {cyn}, -1]) cube([{cwn}, {chn}, {extrude_hn}+2], center=false);"
+            )
+        _openscad_semantic_features(cut_bodies, realized_sf, extrude_hn)
+
+        if plan.is_single_op:
+            # The v1 path, unchanged — the existing goldens are byte-identical here.
+            if cut_bodies:
+                lines.append("difference() {")
+                lines.append("  part();")
+                lines.extend(cut_bodies)
+                lines.append("}")
+            else:
+                lines.append("part();")
         else:
-            lines.append("part();")
+            op_names = _emit_op_modules(lines, model, plan)
+            lines.extend(_compose(plan, op_names, cut_bodies))
     else:
         # 2D only
         if profile_module:

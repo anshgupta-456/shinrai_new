@@ -16,9 +16,22 @@ class Units(str, Enum):
 
 
 class View(str, Enum):
+    """Drawing-view kinds.
+
+    v2 (§4.5) adds the four that a real sheet carries and v1 collapsed to UNKNOWN.
+    That collapse was not cosmetic: a SECTION is the only view that shows a blind
+    depth or a counterbore floor, and a DETAIL is where the small features are
+    dimensioned. Calling them "unknown" threw away the one label that says which
+    view to believe about internal geometry.
+    """
+
     FRONT = "front"
     TOP = "top"
     SIDE = "side"
+    SECTION = "section"
+    DETAIL = "detail"
+    AUX = "aux"
+    ISOMETRIC = "isometric"
     UNKNOWN = "unknown"
 
 
@@ -46,6 +59,51 @@ class PolygonEntity(BaseModel):
     points: list[Vec2] = Field(min_length=3)
 
 
+class LineSegment(BaseModel):
+    """A straight run to ``to``. The start is the previous segment's end."""
+
+    kind: Literal["line"] = "line"
+    to: Vec2
+
+
+class ArcSegment(BaseModel):
+    """A circular arc to ``to`` of the given radius.
+
+    ``sweep`` is the direction of travel and ``large`` selects which of the two arcs
+    of that radius is meant — the same two bits SVG needs, for the same reason: a
+    start point, an end point and a radius describe up to four arcs, and picking one
+    by convention would silently model a different part than the drawing shows.
+    """
+
+    kind: Literal["arc"] = "arc"
+    to: Vec2
+    radius: float = Field(gt=0)
+    sweep: Literal["cw", "ccw"] = "ccw"
+    large: bool = False
+
+
+PathSegment = Annotated[Union[LineSegment, ArcSegment], Field(discriminator="kind")]
+
+
+class PathEntity(BaseModel):
+    """A profile as an edge loop — §4.1, the representation ceiling lifted.
+
+    v1 could say ``rect``, ``circle`` or ``polygon``. A stepped shaft's half-profile,
+    an L-plate, a slotted outline and a filleted corner are none of those, so parts
+    that are ordinary on a shop floor were UNREPRESENTABLE: no model upgrade could
+    have fixed them, because there was nowhere to put the answer.
+
+    ``rect``/``circle``/``polygon`` remain — they are sugar for the common cases and
+    every existing document keeps parsing unchanged.
+    """
+
+    kind: Literal["path"] = "path"
+    id: str
+    start: Vec2 = Field(default=[0.0, 0.0])
+    closed: bool = True
+    segments: list[PathSegment] = Field(min_length=1)
+
+
 class LineEntity(BaseModel):
     kind: Literal["line"] = "line"
     id: str
@@ -63,9 +121,35 @@ class ArcEntity(BaseModel):
 
 
 Entity = Annotated[
-    Union[RectEntity, CircleEntity, PolygonEntity, LineEntity, ArcEntity],
+    Union[RectEntity, CircleEntity, PolygonEntity, PathEntity, LineEntity, ArcEntity],
     Field(discriminator="kind"),
 ]
+
+
+class Tolerance(BaseModel):
+    """A dimension's permitted deviation — §4.4.
+
+    Either a numeric band (``+0.1 / -0.05``, and ``±0.1`` is that band with both
+    fields set) or an ISO fit class (``H7``). Carried, never invented: an absent
+    tolerance is absent, not "general tolerance assumed", because a tolerance the
+    pipeline supplied is a manufacturing instruction nobody on the drawing wrote.
+
+    It does not move geometry. The nominal value is still the number the solid is
+    built from; the band travels with it so the quote, the inspection sheet and the
+    operator's review see what the drawing actually demanded.
+    """
+
+    model_config = ConfigDict(extra="allow")
+    plus: float | None = None
+    minus: float | None = None
+    fit: str | None = None
+    note: str = ""
+
+    @model_validator(mode="after")
+    def at_least_one_term(self) -> Tolerance:
+        if self.plus is None and self.minus is None and not (self.fit or "").strip():
+            raise ValueError("tolerance carries neither a band nor a fit class")
+        return self
 
 
 class LinearDimension(BaseModel):
@@ -73,6 +157,7 @@ class LinearDimension(BaseModel):
     id: str
     value: float = Field(gt=0)
     target: str  # e.g. "e1.w", "e1.h"
+    tolerance: Tolerance | None = None
 
 
 class DiameterDimension(BaseModel):
@@ -80,6 +165,7 @@ class DiameterDimension(BaseModel):
     id: str
     value: float = Field(gt=0)
     target: str
+    tolerance: Tolerance | None = None
 
 
 class RadiusDimension(BaseModel):
@@ -87,6 +173,7 @@ class RadiusDimension(BaseModel):
     id: str
     value: float = Field(gt=0)
     target: str
+    tolerance: Tolerance | None = None
 
 
 # Engineering dimension semantics beyond the core three. The deterministic
@@ -96,12 +183,14 @@ class RadiusDimension(BaseModel):
 # dropped or silently reclassified as a generic linear number.
 SEMANTIC_DIMENSION_TYPES = (
     "angular",
+    "angle",                 # v2 §4.4 — the word the drawing and the prompt use
     "thickness",
     "depth",
     "offset",
     "center_distance",
     "pitch",
     "bolt_circle_diameter",
+    "pcd",                   # v2 §4.4 — the callout as it is written on JIS sheets
     "chamfer",
 )
 
@@ -123,6 +212,7 @@ class SemanticDimension(BaseModel):
     source: str | None = None        # ocr | vlm | cv | merge | operator
     status: str = "proposed"         # proposed | verified | modified | rejected | added
     linked_ocr: list[str] = Field(default_factory=list)
+    tolerance: Tolerance | None = None
 
 
 Dimension = Annotated[
@@ -238,16 +328,30 @@ Feature = Annotated[
 ]
 
 
+#: How an op combines with the solid built so far — §4.3.
+#:
+#: v1 had ONE primary op and no boolean at all, so a pocket, a counterbored step or a
+#: cut-out well was not "hard to express", it was inexpressible: the IR could name one
+#: extrude and the emitters read exactly one. ``add``/``cut`` plus an ORDERED op list
+#: is the whole feature-tree idea, and it is what CadQuery and OpenSCAD both already
+#: want — ``union``/``difference``, in sequence.
+#:
+#: Default ``add`` so every v1 document means exactly what it meant before.
+OpMode = Literal["add", "cut"]
+
+
 class ExtrudeOp(BaseModel):
     kind: Literal["extrude"] = "extrude"
     profile: str
     height: float = Field(gt=0)
+    op: OpMode = "add"
 
 
 class RevolveOp(BaseModel):
     kind: Literal["revolve"] = "revolve"
     profile: str
     angle: float = Field(default=360.0, gt=0, le=360)
+    op: OpMode = "add"
 
 
 class SheetBendOp(BaseModel):
@@ -329,6 +433,27 @@ class SourceView(BaseModel):
     entity_ids: list[str] = Field(default_factory=list)
 
 
+class ViewCorrespondence(BaseModel):
+    """The same feature, seen in two views — §4.5.
+
+    ``a`` and ``b`` are ``"<view_id>/<entity_or_feature_id>"``. This is the binding
+    the cross-view solver needs: the front view supplies a profile, the side view
+    supplies its depth, and without a statement that the two are the SAME thing the
+    two readings are just two numbers on one sheet.
+
+    Advisory and HITL, like ``Relationship``: a correspondence is evidence for the
+    solver, never a licence to average two disagreeing dimensions.
+    """
+
+    model_config = ConfigDict(extra="allow")
+    a: str
+    b: str
+    note: str = ""
+    confidence: float | None = Field(default=None, ge=0, le=1)
+    source: str | None = None
+    status: str = "proposed"
+
+
 RELATIONSHIP_TYPES = (
     "concentric",
     "tangent",
@@ -378,7 +503,14 @@ class Manufacturing(BaseModel):
     general_notes: list[str] = Field(default_factory=list)
 
 
+#: Bumped when the IR gains constructs older readers cannot build. v1 documents omit
+#: it and validate unchanged — every v2 addition is additive with a v1-shaped default,
+#: which is the property the §4 goldens exist to hold.
+SKETCH_IR_SCHEMA_VERSION = 2
+
+
 class SketchIR(BaseModel):
+    schema_version: int = SKETCH_IR_SCHEMA_VERSION
     units: Units = Units.MM
     view: View = View.FRONT
     entities: list[Entity] = Field(default_factory=list)
@@ -391,6 +523,7 @@ class SketchIR(BaseModel):
     parts: list[PartCandidate] = Field(default_factory=list)
     selected_part_id: str | None = None
     views: list[SourceView] = Field(default_factory=list)
+    correspondences: list[ViewCorrespondence] = Field(default_factory=list)
     clarify: list[ClarifyItem] = Field(default_factory=list)
     metadata: dict[str, Any] = Field(default_factory=dict)
 
@@ -422,6 +555,24 @@ class SketchIR(BaseModel):
             missing = set(view.entity_ids) - ids
             if missing:
                 raise ValueError(f"view {view.id!r} references missing entities: {sorted(missing)}")
+        # §4.3 — a cut needs something to cut FROM. An op list that opens with a cut
+        # is not a part with a hole in it; it is a hole, and every emitter would have
+        # to invent the stock it was cut out of. Caught here rather than in three
+        # emitters, because "the first op is a cut" is a fact about the document.
+        if self.ops and getattr(self.ops[0], "op", "add") == "cut":
+            raise ValueError("the first op is a cut: there is no solid to subtract from")
+        view_ids = {v.id for v in self.views}
+        for corr in self.correspondences:
+            for side in (corr.a, corr.b):
+                if "/" not in side:
+                    raise ValueError(
+                        f"correspondence {side!r} must be '<view_id>/<entity_id>'"
+                    )
+                vid, _, member = side.partition("/")
+                if view_ids and vid not in view_ids:
+                    raise ValueError(f"correspondence {side!r} names unknown view {vid!r}")
+                if member not in ids and member not in {f.id for f in self.features}:
+                    raise ValueError(f"correspondence {side!r} names unknown member {member!r}")
         return self
 
     def entity_by_id(self, eid: str) -> Entity | None:

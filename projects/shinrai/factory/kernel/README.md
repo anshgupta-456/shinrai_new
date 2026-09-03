@@ -5,7 +5,7 @@ reproducible. This is the trust anchor of the Factory pipeline.
 
 | Module | Role |
 |---|---|
-| `ir.py` | **SketchIR** (Pydantic v2) — the canonical IR; `parse_sketch_ir` is the fail-closed gate. Schema: `../docs/sketchir-v1.schema.json` |
+| `ir.py` | **SketchIR** (Pydantic v2) — the canonical IR; `parse_sketch_ir` is the fail-closed gate. Schema: `../docs/sketchir.schema.json` (GENERATED — `python -m factory_kernel.schema_export`) |
 | `resolve.py` | SketchIR → `ResolvedModel` (numeric geometry, dimension overrides, plate-extrude sanitation, preview solidification) |
 | `merge.py` | vision + OCR merge — **OCR numbers win**; sheet-thickness harvest; φ-hole injection |
 | `verify.py` | `verify_sketch_ir` → `VerifyReport` — part-family topology gate; `build_shaft_ir_from_ocr` |

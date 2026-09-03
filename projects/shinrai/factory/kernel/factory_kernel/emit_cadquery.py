@@ -5,9 +5,68 @@ Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
 """
 from __future__ import annotations
 
-from factory_kernel.ir import SketchIR
-from factory_kernel.resolve import resolve
+from factory_kernel.emit_support import UnsupportedOp, plan_ops
+from factory_kernel.ir import ArcSegment, LineSegment, PathEntity, SketchIR
+from factory_kernel.paths import arc_midpoint
+from factory_kernel.resolve import ResolvedModel, ResolvedOp, resolve
 
+
+# The STEP prelude the generated script carries.
+#
+# §3.6. AP242 is not an argument to CadQuery's exporter — ``export(..., schema=
+# 'AP242')`` raises TypeError, and the emitter caught that and re-exported without
+# it. The fallback was silent and unconditional, so the schema kwarg had never once
+# taken effect: every STEP this pipeline has produced said AP242 in the plan and
+# AP214 in the file. The schema is an OCCT STATIC, set before the writer exists.
+#
+# Asking is not writing, so the script reads FILE_SCHEMA back out of the file it
+# just wrote and reports what is ACTUALLY there. A downstream gate that trusts our
+# intent instead of the header is the same bug one layer up.
+STEP_PRELUDE = [
+    "AP242_SCHEMA = 'AP242'",
+    "",
+    "",
+    "def request_ap242() -> str:",
+    "    \"\"\"Ask OCCT for AP242. Returns how the request landed, never whether it took.\"\"\"",
+    "    try:",
+    "        from OCP.Interface import Interface_Static",
+    "    except ImportError:",
+    "        Interface_Static = None",
+    "    if Interface_Static is not None:",
+    "        for name in ('SetCVal_s', 'SetCVal'):",
+    "            setter = getattr(Interface_Static, name, None)",
+    "            if setter is not None:",
+    "                setter('write.step.schema', AP242_SCHEMA)",
+    "                return 'requested'",
+    "    try:",
+    "        from OCC.Core.Interface import Interface_Static_SetCVal",
+    "    except ImportError:",
+    "        return 'unavailable'",
+    "    Interface_Static_SetCVal('write.step.schema', AP242_SCHEMA)",
+    "    return 'requested'",
+    "",
+    "",
+    "def step_schema_of(path: str) -> str:",
+    "    \"\"\"The schema the FILE declares. Asking is not writing, so we read it back.\"\"\"",
+    "    try:",
+    "        with open(path, 'r', encoding='utf-8', errors='ignore') as fh:",
+    "            head = fh.read(4096)",
+    "    except OSError:",
+    "        return ''",
+    r'''    m = re.search(r"FILE_SCHEMA\s*\(\s*\(\s*'([^']+)'", head)''',
+    "    return m.group(1) if m else ''",
+]
+
+STEP_PRELUDE_SOURCE = "\n".join(STEP_PRELUDE)
+
+# What the generated script writes into OUT_METRICS. ``ap242`` is derived from the
+# header that was read back, not from the request that was made.
+AP242_METRICS = (
+    "'volume_mm3': solid.Volume(), "
+    "'bounds_mm': [bbox.xlen, bbox.ylen, bbox.zlen], "
+    "'step_schema': step_schema, "
+    "'ap242': 'AP242' in (step_schema or '').upper()"
+)
 
 def _var_name(prefix: str, eid: str) -> str:
     safe = "".join(c if c.isalnum() else "_" for c in eid)
@@ -67,6 +126,72 @@ def _emit_semantic_features(lines: list[str], model, pcx: str, pcy: str, ehn: st
         lines.append("        pass")
 
 
+def _path_wire_expr(path: PathEntity, plane: str = "XY") -> str:
+    """A CadQuery wire for a v2 edge loop, with its arcs kept as ARCS (§4.1).
+
+    OpenSCAD gets the flattened polyline because OpenSCAD has no arcs. This lane must
+    not: the STEP file is the manufacturing truth, and a 6°-per-chord tessellation of a
+    fillet is a part with thirty flats where the drawing shows one curve — it measures
+    almost right, machines wrong, and looks perfect in every preview.
+
+    ``threePointArc`` through the EXACT arc midpoint reproduces the same circle for all
+    four sweep/large combinations, which ``radiusArc`` (sagitta-signed) does not.
+    """
+    cursor = (float(path.start[0]), float(path.start[1]))
+    parts = [f"cq.Workplane('{plane}').moveTo({_fmt_num(cursor[0])}, {_fmt_num(cursor[1])})"]
+    for seg in path.segments:
+        end = (float(seg.to[0]), float(seg.to[1]))
+        if isinstance(seg, LineSegment):
+            parts.append(f".lineTo({_fmt_num(end[0])}, {_fmt_num(end[1])})")
+        elif isinstance(seg, ArcSegment):
+            mx, my = arc_midpoint(cursor, seg)
+            parts.append(
+                f".threePointArc(({_fmt_num(mx)}, {_fmt_num(my)}), "
+                f"({_fmt_num(end[0])}, {_fmt_num(end[1])}))"
+            )
+        else:  # pragma: no cover — the discriminated union admits nothing else
+            raise UnsupportedOp("cadquery", "path", f"unknown segment {seg!r}")
+        cursor = end
+    if path.closed:
+        parts.append(".close()")
+    return "".join(parts)
+
+
+def _op_solid_expr(ir: SketchIR, model: ResolvedModel, op: ResolvedOp) -> str:
+    """A standalone CadQuery expression for one non-base op's solid (§4.3)."""
+    pid = op.profile
+    rect = next((r for r in model.rects if r.id == pid), None)
+    circle = next((c for c in model.circles if c.id == pid), None)
+    poly = next((p for p in model.polygons if p.id == pid), None)
+    path = next((e for e in ir.entities if e.id == pid and isinstance(e, PathEntity)), None)
+
+    if rect is not None:
+        wire = (
+            f"cq.Workplane('XY').center({_fmt_num(rect.x)} + {_fmt_num(rect.width)} / 2, "
+            f"{_fmt_num(rect.y)} + {_fmt_num(rect.height)} / 2)"
+            f".rect({_fmt_num(rect.width)}, {_fmt_num(rect.height)})"
+        )
+    elif circle is not None:
+        wire = (
+            f"cq.Workplane('XY').center({_fmt_num(circle.cx)}, {_fmt_num(circle.cy)})"
+            f".circle({_fmt_num(circle.diameter)} / 2)"
+        )
+    elif poly is not None:
+        wire = f"cq.Workplane('XY').polyline(_poly_{poly.id}).close()"
+    elif path is not None:
+        wire = _path_wire_expr(path)
+    else:
+        raise UnsupportedOp(
+            "cadquery", op.kind, f"profile {pid!r} resolved to no geometry"
+        )
+
+    if op.kind == "revolve":
+        return f"{wire}.revolve({_fmt_num(op.angle or 360.0)}, (0, 0, 0), (0, 1, 0))"
+    if op.kind == "extrude":
+        return f"{wire}.extrude({_fmt_num(op.height or 0.0)})"
+    raise UnsupportedOp("cadquery", op.kind, "not an extrude or a revolve")
+
+
 def emit_cadquery(ir: SketchIR) -> str:
     """Generate parametric CadQuery Python source from SketchIR."""
     model = resolve(ir)
@@ -76,10 +201,13 @@ def emit_cadquery(ir: SketchIR) -> str:
         "",
         "import os",
         "import json",
+        "import re",
         "",
         "import cadquery as cq",
         "",
         f"# units: {model.units}",
+        "",
+        *STEP_PRELUDE,
         "",
     ]
 
@@ -139,6 +267,8 @@ def emit_cadquery(ir: SketchIR) -> str:
         )
 
     lines.extend(["", "", "def build() -> cq.Workplane:", '    """Build the solid from parametric variables above."""'])
+
+    plan = plan_ops(model, emitter="cadquery")
 
     bend = next((op for op in ir.ops if op.kind == "sheet_bend"), None)
     loft = next((op for op in ir.ops if op.kind == "loft"), None)
@@ -200,12 +330,37 @@ def emit_cadquery(ir: SketchIR) -> str:
             )
 
     if model.revolve_profile and model.revolve_angle is not None:
+        # §4.1 — a stepped shaft's half-profile is a PATH, because a polygon cannot
+        # carry the shoulder fillets. Before this the branch looked only for a polygon,
+        # so a path profile fell through to "no extrude or revolve op in SketchIR": a
+        # shaft the IR described perfectly and the emitter dropped on the floor.
         poly = next((p for p in model.polygons if p.id == model.revolve_profile), None)
-        if poly:
-            ang = _fmt_num(model.revolve_angle)
+        revolve_path = next(
+            (
+                e for e in ir.entities
+                if e.id == model.revolve_profile and isinstance(e, PathEntity)
+            ),
+            None,
+        )
+        if poly is None and revolve_path is None:
+            raise UnsupportedOp(
+                "cadquery",
+                "revolve",
+                f"profile {model.revolve_profile!r} is neither a polygon nor a path — "
+                "a revolve needs a half-profile",
+            )
+        ang = _fmt_num(model.revolve_angle)
+        if revolve_path is not None:
+            lines.append(f"    wire = {_path_wire_expr(revolve_path, 'XZ')}")
+        else:
             lines.append(f"    pts = _poly_{poly.id}")
             lines.append("    wire = cq.Workplane('XZ').polyline(pts).close()")
-            lines.append(f"    return wire.revolve({ang}, (0, 0, 0), (0, 1, 0))")
+        lines.append(f"    part = wire.revolve({ang}, (0, 0, 0), (0, 1, 0))")
+        for op in plan.adds:
+            lines.append(f"    part = part.union({_op_solid_expr(ir, model, op)})")
+        for op in plan.cuts:
+            lines.append(f"    part = part.cut({_op_solid_expr(ir, model, op)})")
+        lines.append("    return part")
 
     if model.extrude_profile and model.extrude_height is not None:
         pid = model.extrude_profile
@@ -214,6 +369,9 @@ def emit_cadquery(ir: SketchIR) -> str:
         rect = next((r for r in model.rects if r.id == pid), None)
         circle = next((c for c in model.circles if c.id == pid), None)
         poly = next((p for p in model.polygons if p.id == pid), None)
+        path_ent = next(
+            (e for e in ir.entities if e.id == pid and isinstance(e, PathEntity)), None
+        )
         if rect:
             wn = _var_name("width", rect.id)
             hn = _var_name("height", rect.id)
@@ -235,6 +393,9 @@ def emit_cadquery(ir: SketchIR) -> str:
             pcx, pcy = cxn, cyn
         elif poly:
             lines.append(f"    part = cq.Workplane('XY').polyline(_poly_{poly.id}).close().extrude({ehn})")
+            pcx, pcy = "0", "0"
+        elif path_ent is not None:
+            lines.append(f"    part = {_path_wire_expr(path_ent)}.extrude({ehn})")
             pcx, pcy = "0", "0"
         else:
             lines.append("    raise RuntimeError('extrude profile not resolved')")
@@ -262,6 +423,12 @@ def emit_cadquery(ir: SketchIR) -> str:
         # (e.g. bigger than the plate) is skipped rather than failing the whole solid;
         # verify.py still flags any feature that did not make it into geometry.
         _emit_semantic_features(lines, model, pcx, pcy, ehn)
+        # §4.3 — the rest of the ordered feature tree. Empty for every v1 document,
+        # so the generated script for a single-op part is unchanged.
+        for op in plan.adds:
+            lines.append(f"    part = part.union({_op_solid_expr(ir, model, op)})")
+        for op in plan.cuts:
+            lines.append(f"    part = part.cut({_op_solid_expr(ir, model, op)})")
         lines.append("    return part")
 
     lines.append("    raise RuntimeError('no extrude or revolve op in SketchIR')")
@@ -271,10 +438,9 @@ def emit_cadquery(ir: SketchIR) -> str:
             "",
             "result = build()",
             'out_step = os.environ.get("OUT_STEP", "model.step")',
-            "try:",
-            "    cq.exporters.export(result, out_step, exportType='STEP', schema='AP242')",
-            "except TypeError:",
-            "    cq.exporters.export(result, out_step, exportType='STEP')",
+            "request_ap242()",
+            "cq.exporters.export(result, out_step, exportType='STEP')",
+            "step_schema = step_schema_of(out_step)",
             'out_dxf = os.environ.get("OUT_DXF")',
             "if out_dxf:",
             "    try:",
@@ -287,7 +453,7 @@ def emit_cadquery(ir: SketchIR) -> str:
             "    solid = result.val()",
             "    bbox = solid.BoundingBox()",
             "    with open(out_metrics, 'w', encoding='utf-8') as fh:",
-            "        json.dump({'volume_mm3': solid.Volume(), 'bounds_mm': [bbox.xlen, bbox.ylen, bbox.zlen]}, fh)",
+            "        json.dump({" + AP242_METRICS + "}, fh)",
             "",
         ]
     )

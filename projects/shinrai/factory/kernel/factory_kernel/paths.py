@@ -1,0 +1,178 @@
+"""Flattening a v2 ``PathEntity`` edge loop into points.
+
+Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
+
+§4.1. A path is the representation; a polygon is what every downstream consumer
+already speaks — OpenSCAD's ``polygon()``, the span/extent maths in ``resolve``, the
+DXF profile, the re-projection comparator. One flattener, used by all of them, so a
+part cannot be one shape in the preview and another in the STEP.
+
+ARCS ARE APPROXIMATED HERE AND ONLY HERE. CadQuery gets the arc as an arc — it has
+exact B-Rep circular edges and the STEP file is the manufacturing truth, so nothing
+is discretised on the path that leads to a machine. This module serves the consumers
+that need a polyline, and it says so: an approximation that leaks into the STEP would
+be a part whose curves are 32 tiny facets, which is a different part.
+
+The tessellation is deterministic — a fixed angular step, not an adaptive tolerance —
+because a golden that changes when the arc radius changes is a golden nobody can use.
+"""
+from __future__ import annotations
+
+import math
+
+from factory_kernel.ir import ArcSegment, LineSegment, PathEntity
+
+#: Degrees of arc per chord. 6° gives ≤0.14 % sagitta error, which is well under the
+#: line width of any preview and far under the tolerance of any drawing. Fixed rather
+#: than adaptive so the same path always flattens to the same points.
+ARC_STEP_DEG = 6.0
+
+
+class PathGeometryError(ValueError):
+    """A path that does not describe a curve — never silently repaired."""
+
+
+def arc_centre(
+    start: tuple[float, float],
+    end: tuple[float, float],
+    radius: float,
+    *,
+    sweep: str,
+    large: bool,
+) -> tuple[float, float]:
+    """The centre of the circle through ``start`` and ``end`` at ``radius``.
+
+    Two points and a radius admit two centres; ``sweep`` and ``large`` pick one, the
+    same two bits SVG uses. A radius smaller than half the chord admits none, and that
+    is a reading error rather than a geometry to nudge — an arc silently grown to fit
+    is a fillet the drawing never called for, so it raises.
+    """
+    (x0, y0), (x1, y1) = start, end
+    dx, dy = x1 - x0, y1 - y0
+    chord = math.hypot(dx, dy)
+    if chord == 0:
+        raise PathGeometryError("arc start and end coincide — no unique circle")
+    half = chord / 2.0
+    if radius < half - 1e-9:
+        raise PathGeometryError(
+            f"arc radius {radius} cannot span a chord of {chord:.4f}"
+        )
+    # distance from the chord midpoint to the centre
+    offset = math.sqrt(max(0.0, radius * radius - half * half))
+    mx, my = (x0 + x1) / 2.0, (y0 + y1) / 2.0
+    # unit normal to the chord
+    nx, ny = -dy / chord, dx / chord
+    # Of the two candidate centres, which one gives the requested sweep+size is a
+    # single sign; it flips with each of the two bits, so their XOR chooses it.
+    sign = 1.0 if (sweep == "ccw") != bool(large) else -1.0
+    return mx + sign * offset * nx, my + sign * offset * ny
+
+
+def arc_points(
+    start: tuple[float, float],
+    segment: ArcSegment,
+    *,
+    step_deg: float = ARC_STEP_DEG,
+) -> list[tuple[float, float]]:
+    """Points along the arc, EXCLUDING ``start`` and INCLUDING the end point."""
+    end = (float(segment.to[0]), float(segment.to[1]))
+    cx, cy = arc_centre(
+        start, end, float(segment.radius), sweep=segment.sweep, large=segment.large
+    )
+    a0 = math.atan2(start[1] - cy, start[0] - cx)
+    a1 = math.atan2(end[1] - cy, end[0] - cx)
+    sweep_angle = a1 - a0
+    if segment.sweep == "ccw":
+        while sweep_angle <= 0:
+            sweep_angle += 2 * math.pi
+    else:
+        while sweep_angle >= 0:
+            sweep_angle -= 2 * math.pi
+    steps = max(1, int(math.ceil(abs(sweep_angle) / math.radians(step_deg))))
+    r = float(segment.radius)
+    out: list[tuple[float, float]] = []
+    for i in range(1, steps + 1):
+        a = a0 + sweep_angle * (i / steps)
+        out.append((cx + r * math.cos(a), cy + r * math.sin(a)))
+    # land exactly on the stated end point rather than on a rounded reconstruction
+    out[-1] = end
+    return out
+
+
+def arc_midpoint(
+    start: tuple[float, float], segment: ArcSegment
+) -> tuple[float, float]:
+    """The EXACT point halfway along the arc.
+
+    Not a tessellation sample — it is computed from the centre, so a three-point arc
+    reconstructed through it is the same circle, not an approximation of one. That is
+    what lets the CadQuery lane carry a v2 arc as a real B-Rep circular edge for every
+    sweep/large combination, while OpenSCAD (which has no arcs) takes the polyline.
+    """
+    end = (float(segment.to[0]), float(segment.to[1]))
+    cx, cy = arc_centre(
+        start, end, float(segment.radius), sweep=segment.sweep, large=segment.large
+    )
+    a0 = math.atan2(start[1] - cy, start[0] - cx)
+    a1 = math.atan2(end[1] - cy, end[0] - cx)
+    sweep_angle = a1 - a0
+    if segment.sweep == "ccw":
+        while sweep_angle <= 0:
+            sweep_angle += 2 * math.pi
+    else:
+        while sweep_angle >= 0:
+            sweep_angle -= 2 * math.pi
+    a = a0 + sweep_angle / 2.0
+    r = float(segment.radius)
+    return cx + r * math.cos(a), cy + r * math.sin(a)
+
+
+def path_points(
+    path: PathEntity, *, step_deg: float = ARC_STEP_DEG
+) -> list[tuple[float, float]]:
+    """The path as a polyline, starting at ``path.start``.
+
+    A closed path does NOT repeat its first point at the end: ``polygon()`` and every
+    consumer here treats the loop as implicit, and a duplicated vertex shows up as a
+    zero-length edge in the DXF and as a degenerate face in the mesh.
+    """
+    pts: list[tuple[float, float]] = [(float(path.start[0]), float(path.start[1]))]
+    for seg in path.segments:
+        if isinstance(seg, LineSegment):
+            pts.append((float(seg.to[0]), float(seg.to[1])))
+        elif isinstance(seg, ArcSegment):
+            pts.extend(arc_points(pts[-1], seg, step_deg=step_deg))
+        else:  # pragma: no cover — the discriminated union admits nothing else
+            raise PathGeometryError(f"unknown path segment: {seg!r}")
+    if path.closed and len(pts) > 1 and _close_enough(pts[0], pts[-1]):
+        pts.pop()
+    return pts
+
+
+def path_is_closed_geometrically(path: PathEntity) -> bool:
+    """Whether the loop actually returns to its start, whatever ``closed`` claims.
+
+    ``closed=True`` on a path whose last point is somewhere else is a contradiction
+    the emitters must not resolve on their own: OpenSCAD would silently close it with
+    a straight edge the drawing never showed, and the resulting part would be wrong in
+    a way that renders perfectly.
+    """
+    pts = path_points(path)
+    if not path.closed:
+        return False
+    if len(pts) < 3:
+        return False
+    last = (float(path.segments[-1].to[0]), float(path.segments[-1].to[1]))
+    return _close_enough(pts[0], last)
+
+
+def path_extent(path: PathEntity) -> tuple[float, float, float, float]:
+    """``(min_x, min_y, max_x, max_y)`` of the flattened path."""
+    pts = path_points(path)
+    xs = [p[0] for p in pts]
+    ys = [p[1] for p in pts]
+    return min(xs), min(ys), max(xs), max(ys)
+
+
+def _close_enough(a: tuple[float, float], b: tuple[float, float], eps: float = 1e-6) -> bool:
+    return abs(a[0] - b[0]) <= eps and abs(a[1] - b[1]) <= eps

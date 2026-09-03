@@ -11,6 +11,7 @@ from factory_kernel.ir import (
     CircleEntity,
     ExtrudeOp,
     HoleFeature,
+    PathEntity,
     REALIZED_FEATURE_TYPES,
     RectCutoutFeature,
     RectEntity,
@@ -18,6 +19,7 @@ from factory_kernel.ir import (
     SketchIR,
     PolygonEntity,
 )
+from factory_kernel.paths import path_extent, path_points
 from factory_kernel.merge import harvest_sheet_thickness, sanitize_plate_extrude
 
 
@@ -42,6 +44,41 @@ class ResolvedCircle:
 class ResolvedPolygon:
     id: str
     points: list[tuple[float, float]]
+
+
+@dataclass
+class ResolvedPath:
+    """A v2 edge-loop profile, flattened once (§4.1).
+
+    Kept separate from ``polygons`` rather than folded into it, because the two mean
+    different things to the guards below: a polygon is a profile the extractor stated
+    vertex by vertex, while a path may carry arcs, and ``closed`` records whether the
+    loop the drawing showed actually closes. Flattening it into the polygon list would
+    make an open path look like a closed outline and silently gain an edge.
+    """
+
+    id: str
+    points: list[tuple[float, float]]
+    closed: bool
+
+
+@dataclass
+class ResolvedOp:
+    """One entry of the ordered feature tree (§4.3).
+
+    ``mode`` is ``add`` or ``cut``. v1 had one primary op and the emitters read
+    exactly one, so a pocket or a cut-out well was not merely awkward — there was
+    nowhere in the IR to say it. The list is ORDERED because booleans are: cutting
+    then adding is a different part from adding then cutting.
+    """
+
+    kind: str
+    profile: str
+    mode: str
+    height: float | None = None
+    angle: float | None = None
+    top_profile: str | None = None
+    thickness: float | None = None
 
 
 @dataclass
@@ -120,6 +157,12 @@ class ResolvedModel:
     holes: list[ResolvedHole] = field(default_factory=list)
     cutouts: list[ResolvedRectCutout] = field(default_factory=list)
     semantic_features: list[ResolvedSemanticFeature] = field(default_factory=list)
+    paths: list[ResolvedPath] = field(default_factory=list)
+    #: The ordered op list (§4.3). The ``extrude_*``/``revolve_*`` fields below remain
+    #: the BASE solid, unchanged in meaning and in how they are picked, so every v1
+    #: document and every existing consumer behaves exactly as before; ``ops`` is what
+    #: a multi-op v2 part needs and it is empty for a v1 one.
+    ops: list[ResolvedOp] = field(default_factory=list)
     extrude_profile: str | None = None
     extrude_height: float | None = None
     revolve_profile: str | None = None
@@ -128,8 +171,14 @@ class ResolvedModel:
 
 
 def _primary_profile_id(ir: SketchIR) -> str | None:
-    """Pick the main 2D profile entity for preview extrude."""
-    for kind in ("rect", "polygon", "circle"):
+    """Pick the main 2D profile entity for preview extrude.
+
+    ``path`` is checked LAST rather than first, deliberately. A v1 document that also
+    happens to carry a path (an outline the extractor traced beside the rect it also
+    proposed) must keep choosing the rect it chose before v2 existed; a genuinely
+    path-only part has no rect/polygon/circle to find, so it still lands here.
+    """
+    for kind in ("rect", "polygon", "circle", "path"):
         for ent in ir.entities:
             if ent.kind == kind:
                 return ent.id
@@ -153,6 +202,9 @@ def _profile_span(ir: SketchIR, profile_id: str | None) -> float | None:
         if not xs or not ys:
             return None
         return min(max(xs) - min(xs), max(ys) - min(ys))
+    if isinstance(ent, PathEntity):
+        min_x, min_y, max_x, max_y = path_extent(ent)
+        return min(max_x - min_x, max_y - min_y)
     return None
 
 
@@ -394,6 +446,10 @@ def resolve(ir: SketchIR) -> ResolvedModel:
                     points=[(float(p[0]), float(p[1])) for p in ent.points],
                 )
             )
+        elif isinstance(ent, PathEntity):
+            model.paths.append(
+                ResolvedPath(id=ent.id, points=path_points(ent), closed=bool(ent.closed))
+            )
 
     for feat in working.features:
         if isinstance(feat, HoleFeature):
@@ -440,10 +496,35 @@ def resolve(ir: SketchIR) -> ResolvedModel:
             )
 
     for op in working.ops:
-        if op.kind == "extrude":
+        mode = str(getattr(op, "op", "add") or "add")
+        model.ops.append(
+            ResolvedOp(
+                kind=op.kind,
+                profile=op.profile,
+                mode=mode,
+                height=float(getattr(op, "height", 0) or 0) or None,
+                angle=float(getattr(op, "angle", 0) or 0) or None,
+                top_profile=getattr(op, "top_profile", None),
+                thickness=float(getattr(op, "thickness", 0) or 0) or None,
+            )
+        )
+        # The BASE solid — the one everything else adds to or cuts from.
+        #
+        # BEHAVIOUR CHANGE, and a deliberate one. Before v2 this assigned on every
+        # pass, so with two extrudes the LAST one silently became the part. That was
+        # not a decision; it was what a loop with no condition does, and it was
+        # invisible because v1 documents carry one op. §4.3 makes the list ORDERED,
+        # and in an ordered feature tree the first op is the stock and the rest are
+        # operations on it — last-wins would build the part out of its own boss.
+        #
+        # For every single-op document, first and last are the same op, so nothing
+        # that exists today changes. The emit goldens are the evidence.
+        if mode == "cut":
+            continue
+        if op.kind == "extrude" and model.extrude_profile is None:
             model.extrude_profile = op.profile
             model.extrude_height = float(op.height)
-        elif op.kind == "revolve":
+        elif op.kind == "revolve" and model.revolve_profile is None:
             model.revolve_profile = op.profile
             model.revolve_angle = float(op.angle)
 
@@ -458,7 +539,7 @@ def _normalize_plate_extrude_vs_outline(
     model: ResolvedModel, ir: SketchIR, ocr_text: str = ""
 ) -> None:
     """If flat-plate extrude ≈ plate W or H, rewrite to sheet gauge."""
-    if model.polygons or model.revolve_profile:
+    if model.polygons or model.paths or model.revolve_profile:
         return
     if any(getattr(op, "kind", None) == "sheet_bend" for op in ir.ops):
         return

@@ -1,0 +1,1698 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://shristyverse.com/schemas/factory/sketchir.json",
+  "x-generated-from": "factory_kernel.ir.SketchIR",
+  "x-generated-by": "python -m factory_kernel.schema_export",
+  "x-do-not-edit": "Generated from ir.py. Edit the Pydantic model and regenerate — a hand-edit here reintroduces the drift this file exists to close.",
+  "$defs": {
+    "ArcEntity": {
+      "properties": {
+        "kind": {
+          "const": "arc",
+          "default": "arc",
+          "title": "Kind",
+          "type": "string"
+        },
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "center": {
+          "items": {
+            "type": "number"
+          },
+          "maxItems": 2,
+          "minItems": 2,
+          "title": "Center",
+          "type": "array"
+        },
+        "radius": {
+          "exclusiveMinimum": 0,
+          "title": "Radius",
+          "type": "number"
+        },
+        "start_angle": {
+          "title": "Start Angle",
+          "type": "number"
+        },
+        "end_angle": {
+          "title": "End Angle",
+          "type": "number"
+        }
+      },
+      "required": [
+        "id",
+        "center",
+        "radius",
+        "start_angle",
+        "end_angle"
+      ],
+      "title": "ArcEntity",
+      "type": "object"
+    },
+    "ArcSegment": {
+      "description": "A circular arc to ``to`` of the given radius.\n\n``sweep`` is the direction of travel and ``large`` selects which of the two arcs\nof that radius is meant — the same two bits SVG needs, for the same reason: a\nstart point, an end point and a radius describe up to four arcs, and picking one\nby convention would silently model a different part than the drawing shows.",
+      "properties": {
+        "kind": {
+          "const": "arc",
+          "default": "arc",
+          "title": "Kind",
+          "type": "string"
+        },
+        "to": {
+          "items": {
+            "type": "number"
+          },
+          "maxItems": 2,
+          "minItems": 2,
+          "title": "To",
+          "type": "array"
+        },
+        "radius": {
+          "exclusiveMinimum": 0,
+          "title": "Radius",
+          "type": "number"
+        },
+        "sweep": {
+          "default": "ccw",
+          "enum": [
+            "cw",
+            "ccw"
+          ],
+          "title": "Sweep",
+          "type": "string"
+        },
+        "large": {
+          "default": false,
+          "title": "Large",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "to",
+        "radius"
+      ],
+      "title": "ArcSegment",
+      "type": "object"
+    },
+    "CircleEntity": {
+      "properties": {
+        "kind": {
+          "const": "circle",
+          "default": "circle",
+          "title": "Kind",
+          "type": "string"
+        },
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "center": {
+          "items": {
+            "type": "number"
+          },
+          "maxItems": 2,
+          "minItems": 2,
+          "title": "Center",
+          "type": "array"
+        },
+        "diameter": {
+          "exclusiveMinimum": 0,
+          "title": "Diameter",
+          "type": "number"
+        }
+      },
+      "required": [
+        "id",
+        "center",
+        "diameter"
+      ],
+      "title": "CircleEntity",
+      "type": "object"
+    },
+    "ClarifyItem": {
+      "properties": {
+        "code": {
+          "title": "Code",
+          "type": "string"
+        },
+        "message_en": {
+          "title": "Message En",
+          "type": "string"
+        },
+        "message_ja": {
+          "default": "",
+          "title": "Message Ja",
+          "type": "string"
+        }
+      },
+      "required": [
+        "code",
+        "message_en"
+      ],
+      "title": "ClarifyItem",
+      "type": "object"
+    },
+    "DiameterDimension": {
+      "properties": {
+        "type": {
+          "const": "diameter",
+          "default": "diameter",
+          "title": "Type",
+          "type": "string"
+        },
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "value": {
+          "exclusiveMinimum": 0,
+          "title": "Value",
+          "type": "number"
+        },
+        "target": {
+          "title": "Target",
+          "type": "string"
+        },
+        "tolerance": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Tolerance"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "id",
+        "value",
+        "target"
+      ],
+      "title": "DiameterDimension",
+      "type": "object"
+    },
+    "ExtrudeOp": {
+      "properties": {
+        "kind": {
+          "const": "extrude",
+          "default": "extrude",
+          "title": "Kind",
+          "type": "string"
+        },
+        "profile": {
+          "title": "Profile",
+          "type": "string"
+        },
+        "height": {
+          "exclusiveMinimum": 0,
+          "title": "Height",
+          "type": "number"
+        },
+        "op": {
+          "default": "add",
+          "enum": [
+            "add",
+            "cut"
+          ],
+          "title": "Op",
+          "type": "string"
+        }
+      },
+      "required": [
+        "profile",
+        "height"
+      ],
+      "title": "ExtrudeOp",
+      "type": "object"
+    },
+    "HoleFeature": {
+      "properties": {
+        "kind": {
+          "const": "hole",
+          "default": "hole",
+          "title": "Kind",
+          "type": "string"
+        },
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "center": {
+          "items": {
+            "type": "number"
+          },
+          "maxItems": 2,
+          "minItems": 2,
+          "title": "Center",
+          "type": "array"
+        },
+        "diameter": {
+          "exclusiveMinimum": 0,
+          "title": "Diameter",
+          "type": "number"
+        }
+      },
+      "required": [
+        "id",
+        "center",
+        "diameter"
+      ],
+      "title": "HoleFeature",
+      "type": "object"
+    },
+    "LineEntity": {
+      "properties": {
+        "kind": {
+          "const": "line",
+          "default": "line",
+          "title": "Kind",
+          "type": "string"
+        },
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "start": {
+          "items": {
+            "type": "number"
+          },
+          "maxItems": 2,
+          "minItems": 2,
+          "title": "Start",
+          "type": "array"
+        },
+        "end": {
+          "items": {
+            "type": "number"
+          },
+          "maxItems": 2,
+          "minItems": 2,
+          "title": "End",
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "start",
+        "end"
+      ],
+      "title": "LineEntity",
+      "type": "object"
+    },
+    "LineSegment": {
+      "description": "A straight run to ``to``. The start is the previous segment's end.",
+      "properties": {
+        "kind": {
+          "const": "line",
+          "default": "line",
+          "title": "Kind",
+          "type": "string"
+        },
+        "to": {
+          "items": {
+            "type": "number"
+          },
+          "maxItems": 2,
+          "minItems": 2,
+          "title": "To",
+          "type": "array"
+        }
+      },
+      "required": [
+        "to"
+      ],
+      "title": "LineSegment",
+      "type": "object"
+    },
+    "LinearDimension": {
+      "properties": {
+        "type": {
+          "const": "linear",
+          "default": "linear",
+          "title": "Type",
+          "type": "string"
+        },
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "value": {
+          "exclusiveMinimum": 0,
+          "title": "Value",
+          "type": "number"
+        },
+        "target": {
+          "title": "Target",
+          "type": "string"
+        },
+        "tolerance": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Tolerance"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "id",
+        "value",
+        "target"
+      ],
+      "title": "LinearDimension",
+      "type": "object"
+    },
+    "LoftOp": {
+      "description": "Loft between closed profiles for a hopper/transition solid.",
+      "properties": {
+        "kind": {
+          "const": "loft",
+          "default": "loft",
+          "title": "Kind",
+          "type": "string"
+        },
+        "profile": {
+          "title": "Profile",
+          "type": "string"
+        },
+        "top_profile": {
+          "title": "Top Profile",
+          "type": "string"
+        },
+        "height": {
+          "exclusiveMinimum": 0,
+          "title": "Height",
+          "type": "number"
+        },
+        "thickness": {
+          "exclusiveMinimum": 0,
+          "title": "Thickness",
+          "type": "number"
+        }
+      },
+      "required": [
+        "profile",
+        "top_profile",
+        "height",
+        "thickness"
+      ],
+      "title": "LoftOp",
+      "type": "object"
+    },
+    "Manufacturing": {
+      "additionalProperties": true,
+      "description": "Typed manufacturing metadata promoted out of the loose ``metadata`` dict:\nmaterial, units, surface finish, tolerance, GD&T, heat treatment, thread\nspecs, revision, part number, general notes. Additive — extraction/merge fill\nit and the loose ``metadata`` mirror is kept for backward compatibility.",
+      "properties": {
+        "material": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Material"
+        },
+        "units": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Units"
+        },
+        "surface_finish": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Surface Finish"
+        },
+        "tolerance": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Tolerance"
+        },
+        "gdt": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Gdt",
+          "type": "array"
+        },
+        "heat_treatment": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Heat Treatment"
+        },
+        "thread_specs": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Thread Specs",
+          "type": "array"
+        },
+        "revision": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Revision"
+        },
+        "part_number": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Part Number"
+        },
+        "general_notes": {
+          "items": {
+            "type": "string"
+          },
+          "title": "General Notes",
+          "type": "array"
+        }
+      },
+      "title": "Manufacturing",
+      "type": "object"
+    },
+    "PartCandidate": {
+      "description": "One labeled manufacturable part discovered on a source sheet.",
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "label": {
+          "title": "Label",
+          "type": "string"
+        },
+        "page": {
+          "default": 1,
+          "minimum": 1,
+          "title": "Page",
+          "type": "integer"
+        },
+        "bbox": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "number"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Bbox"
+        },
+        "ocr_excerpt": {
+          "default": "",
+          "title": "Ocr Excerpt",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "label"
+      ],
+      "title": "PartCandidate",
+      "type": "object"
+    },
+    "PathEntity": {
+      "description": "A profile as an edge loop — §4.1, the representation ceiling lifted.\n\nv1 could say ``rect``, ``circle`` or ``polygon``. A stepped shaft's half-profile,\nan L-plate, a slotted outline and a filleted corner are none of those, so parts\nthat are ordinary on a shop floor were UNREPRESENTABLE: no model upgrade could\nhave fixed them, because there was nowhere to put the answer.\n\n``rect``/``circle``/``polygon`` remain — they are sugar for the common cases and\nevery existing document keeps parsing unchanged.",
+      "properties": {
+        "kind": {
+          "const": "path",
+          "default": "path",
+          "title": "Kind",
+          "type": "string"
+        },
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "start": {
+          "default": [
+            0.0,
+            0.0
+          ],
+          "items": {
+            "type": "number"
+          },
+          "maxItems": 2,
+          "minItems": 2,
+          "title": "Start",
+          "type": "array"
+        },
+        "closed": {
+          "default": true,
+          "title": "Closed",
+          "type": "boolean"
+        },
+        "segments": {
+          "items": {
+            "discriminator": {
+              "mapping": {
+                "arc": "#/$defs/ArcSegment",
+                "line": "#/$defs/LineSegment"
+              },
+              "propertyName": "kind"
+            },
+            "oneOf": [
+              {
+                "$ref": "#/$defs/LineSegment"
+              },
+              {
+                "$ref": "#/$defs/ArcSegment"
+              }
+            ]
+          },
+          "minItems": 1,
+          "title": "Segments",
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "segments"
+      ],
+      "title": "PathEntity",
+      "type": "object"
+    },
+    "PolygonEntity": {
+      "properties": {
+        "kind": {
+          "const": "polygon",
+          "default": "polygon",
+          "title": "Kind",
+          "type": "string"
+        },
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "points": {
+          "items": {
+            "items": {
+              "type": "number"
+            },
+            "maxItems": 2,
+            "minItems": 2,
+            "type": "array"
+          },
+          "minItems": 3,
+          "title": "Points",
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "points"
+      ],
+      "title": "PolygonEntity",
+      "type": "object"
+    },
+    "RadiusDimension": {
+      "properties": {
+        "type": {
+          "const": "radius",
+          "default": "radius",
+          "title": "Type",
+          "type": "string"
+        },
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "value": {
+          "exclusiveMinimum": 0,
+          "title": "Value",
+          "type": "number"
+        },
+        "target": {
+          "title": "Target",
+          "type": "string"
+        },
+        "tolerance": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Tolerance"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "id",
+        "value",
+        "target"
+      ],
+      "title": "RadiusDimension",
+      "type": "object"
+    },
+    "RectCutoutFeature": {
+      "description": "Rectangular through-cut (window/slot) subtracted from the plate profile.",
+      "properties": {
+        "kind": {
+          "const": "rect_cutout",
+          "default": "rect_cutout",
+          "title": "Kind",
+          "type": "string"
+        },
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "corner": {
+          "default": [
+            0.0,
+            0.0
+          ],
+          "items": {
+            "type": "number"
+          },
+          "maxItems": 2,
+          "minItems": 2,
+          "title": "Corner",
+          "type": "array"
+        },
+        "width": {
+          "exclusiveMinimum": 0,
+          "title": "Width",
+          "type": "number"
+        },
+        "height": {
+          "exclusiveMinimum": 0,
+          "title": "Height",
+          "type": "number"
+        }
+      },
+      "required": [
+        "id",
+        "width",
+        "height"
+      ],
+      "title": "RectCutoutFeature",
+      "type": "object"
+    },
+    "RectEntity": {
+      "properties": {
+        "kind": {
+          "const": "rect",
+          "default": "rect",
+          "title": "Kind",
+          "type": "string"
+        },
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "corner": {
+          "default": [
+            0.0,
+            0.0
+          ],
+          "items": {
+            "type": "number"
+          },
+          "maxItems": 2,
+          "minItems": 2,
+          "title": "Corner",
+          "type": "array"
+        },
+        "width": {
+          "exclusiveMinimum": 0,
+          "title": "Width",
+          "type": "number"
+        },
+        "height": {
+          "exclusiveMinimum": 0,
+          "title": "Height",
+          "type": "number"
+        }
+      },
+      "required": [
+        "id",
+        "width",
+        "height"
+      ],
+      "title": "RectEntity",
+      "type": "object"
+    },
+    "Relationship": {
+      "additionalProperties": true,
+      "description": "A detected geometric/engineering relationship between entities/features\n(concentric, tangent, parallel, symmetric, …). Advisory + HITL — carried so\nsymmetry/concentricity survive extraction; never a hard geometry gate.",
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "type": {
+          "title": "Type",
+          "type": "string"
+        },
+        "members": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Members",
+          "type": "array"
+        },
+        "note": {
+          "default": "",
+          "title": "Note",
+          "type": "string"
+        },
+        "bbox": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "number"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Bbox"
+        },
+        "confidence": {
+          "anyOf": [
+            {
+              "maximum": 1,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Confidence"
+        },
+        "source": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Source"
+        },
+        "status": {
+          "default": "proposed",
+          "title": "Status",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "type"
+      ],
+      "title": "Relationship",
+      "type": "object"
+    },
+    "RevolveOp": {
+      "properties": {
+        "kind": {
+          "const": "revolve",
+          "default": "revolve",
+          "title": "Kind",
+          "type": "string"
+        },
+        "profile": {
+          "title": "Profile",
+          "type": "string"
+        },
+        "angle": {
+          "default": 360.0,
+          "exclusiveMinimum": 0,
+          "maximum": 360,
+          "title": "Angle",
+          "type": "number"
+        },
+        "op": {
+          "default": "add",
+          "enum": [
+            "add",
+            "cut"
+          ],
+          "title": "Op",
+          "type": "string"
+        }
+      },
+      "required": [
+        "profile"
+      ],
+      "title": "RevolveOp",
+      "type": "object"
+    },
+    "SemanticDimension": {
+      "additionalProperties": true,
+      "description": "Open dimension carrier. ``dim_type`` names the semantic kind; ``value`` is\nthe read number (never fabricated). Carried through the pipeline for review\nand manufacturing context; unresolved by the geometry emitter by design.",
+      "properties": {
+        "type": {
+          "const": "dimension",
+          "default": "dimension",
+          "title": "Type",
+          "type": "string"
+        },
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "dim_type": {
+          "title": "Dim Type",
+          "type": "string"
+        },
+        "value": {
+          "title": "Value",
+          "type": "number"
+        },
+        "target": {
+          "default": "",
+          "title": "Target",
+          "type": "string"
+        },
+        "unit": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Unit"
+        },
+        "bbox": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "number"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Bbox"
+        },
+        "confidence": {
+          "anyOf": [
+            {
+              "maximum": 1,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Confidence"
+        },
+        "source": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Source"
+        },
+        "status": {
+          "default": "proposed",
+          "title": "Status",
+          "type": "string"
+        },
+        "linked_ocr": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Linked Ocr",
+          "type": "array"
+        },
+        "tolerance": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Tolerance"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "id",
+        "dim_type",
+        "value"
+      ],
+      "title": "SemanticDimension",
+      "type": "object"
+    },
+    "SemanticFeature": {
+      "additionalProperties": true,
+      "description": "Open engineering-feature carrier for the full manufacturing vocabulary.\n\n``feature_type`` names the semantic feature (chamfer, counterbore, slot,\nthread, bolt_circle, …). ``params`` holds feature-specific values read from\nthe drawing (e.g. cbore diameter/depth, chamfer distance/angle, thread spec).\nHITL fields (confidence/source/status/bbox/linked_*) travel with the feature\nso the review envelope and manufacturing view are populated directly.",
+      "properties": {
+        "kind": {
+          "const": "feature",
+          "default": "feature",
+          "title": "Kind",
+          "type": "string"
+        },
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "feature_type": {
+          "title": "Feature Type",
+          "type": "string"
+        },
+        "center": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "number"
+              },
+              "maxItems": 2,
+              "minItems": 2,
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Center"
+        },
+        "params": {
+          "additionalProperties": true,
+          "title": "Params",
+          "type": "object"
+        },
+        "bbox": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "number"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Bbox"
+        },
+        "confidence": {
+          "anyOf": [
+            {
+              "maximum": 1,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Confidence"
+        },
+        "source": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Source"
+        },
+        "status": {
+          "default": "proposed",
+          "title": "Status",
+          "type": "string"
+        },
+        "linked_dimensions": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Linked Dimensions",
+          "type": "array"
+        },
+        "linked_ocr": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Linked Ocr",
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "feature_type"
+      ],
+      "title": "SemanticFeature",
+      "type": "object"
+    },
+    "SheetBendOp": {
+      "description": "One formed sheet-metal bend with evidence-backed dimensions.",
+      "properties": {
+        "kind": {
+          "const": "sheet_bend",
+          "default": "sheet_bend",
+          "title": "Kind",
+          "type": "string"
+        },
+        "profile": {
+          "title": "Profile",
+          "type": "string"
+        },
+        "angle_deg": {
+          "default": 90.0,
+          "exclusiveMinimum": 0,
+          "maximum": 180,
+          "title": "Angle Deg",
+          "type": "number"
+        },
+        "radius": {
+          "default": 1.0,
+          "exclusiveMinimum": 0,
+          "title": "Radius",
+          "type": "number"
+        },
+        "axis": {
+          "default": "edge_0",
+          "title": "Axis",
+          "type": "string"
+        },
+        "thickness": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Thickness"
+        },
+        "length": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Length"
+        },
+        "leg_a": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Leg A"
+        },
+        "leg_b": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Leg B"
+        }
+      },
+      "required": [
+        "profile"
+      ],
+      "title": "SheetBendOp",
+      "type": "object"
+    },
+    "SheetTrayOp": {
+      "description": "Open sheet tray with a bottom and four formed flanges.",
+      "properties": {
+        "kind": {
+          "const": "sheet_tray",
+          "default": "sheet_tray",
+          "title": "Kind",
+          "type": "string"
+        },
+        "profile": {
+          "title": "Profile",
+          "type": "string"
+        },
+        "wall_height": {
+          "exclusiveMinimum": 0,
+          "title": "Wall Height",
+          "type": "number"
+        },
+        "thickness": {
+          "exclusiveMinimum": 0,
+          "title": "Thickness",
+          "type": "number"
+        },
+        "radius": {
+          "default": 1.0,
+          "exclusiveMinimum": 0,
+          "title": "Radius",
+          "type": "number"
+        }
+      },
+      "required": [
+        "profile",
+        "wall_height",
+        "thickness"
+      ],
+      "title": "SheetTrayOp",
+      "type": "object"
+    },
+    "SketchAnnotation": {
+      "description": "Non-geometry text layer — handwriting, title-block notes, red-pen corrections (P4).",
+      "properties": {
+        "kind": {
+          "enum": [
+            "note",
+            "correction",
+            "qty",
+            "material",
+            "finish",
+            "other"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "text": {
+          "minLength": 1,
+          "title": "Text",
+          "type": "string"
+        },
+        "bbox": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "number"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Bbox"
+        },
+        "confidence": {
+          "anyOf": [
+            {
+              "maximum": 1,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Confidence"
+        },
+        "supersedes": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Supersedes"
+        }
+      },
+      "required": [
+        "kind",
+        "text"
+      ],
+      "title": "SketchAnnotation",
+      "type": "object"
+    },
+    "SourceView": {
+      "description": "Drawing-view provenance used for cross-view constraint fusion.",
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/View",
+          "default": "unknown"
+        },
+        "page": {
+          "default": 1,
+          "minimum": 1,
+          "title": "Page",
+          "type": "integer"
+        },
+        "bbox": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "number"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Bbox"
+        },
+        "entity_ids": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Entity Ids",
+          "type": "array"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "title": "SourceView",
+      "type": "object"
+    },
+    "Tolerance": {
+      "additionalProperties": true,
+      "description": "A dimension's permitted deviation — §4.4.\n\nEither a numeric band (``+0.1 / -0.05``, and ``±0.1`` is that band with both\nfields set) or an ISO fit class (``H7``). Carried, never invented: an absent\ntolerance is absent, not \"general tolerance assumed\", because a tolerance the\npipeline supplied is a manufacturing instruction nobody on the drawing wrote.\n\nIt does not move geometry. The nominal value is still the number the solid is\nbuilt from; the band travels with it so the quote, the inspection sheet and the\noperator's review see what the drawing actually demanded.",
+      "properties": {
+        "plus": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Plus"
+        },
+        "minus": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Minus"
+        },
+        "fit": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Fit"
+        },
+        "note": {
+          "default": "",
+          "title": "Note",
+          "type": "string"
+        }
+      },
+      "title": "Tolerance",
+      "type": "object"
+    },
+    "Units": {
+      "enum": [
+        "mm",
+        "in"
+      ],
+      "title": "Units",
+      "type": "string"
+    },
+    "View": {
+      "description": "Drawing-view kinds.\n\nv2 (§4.5) adds the four that a real sheet carries and v1 collapsed to UNKNOWN.\nThat collapse was not cosmetic: a SECTION is the only view that shows a blind\ndepth or a counterbore floor, and a DETAIL is where the small features are\ndimensioned. Calling them \"unknown\" threw away the one label that says which\nview to believe about internal geometry.",
+      "enum": [
+        "front",
+        "top",
+        "side",
+        "section",
+        "detail",
+        "aux",
+        "isometric",
+        "unknown"
+      ],
+      "title": "View",
+      "type": "string"
+    },
+    "ViewCorrespondence": {
+      "additionalProperties": true,
+      "description": "The same feature, seen in two views — §4.5.\n\n``a`` and ``b`` are ``\"<view_id>/<entity_or_feature_id>\"``. This is the binding\nthe cross-view solver needs: the front view supplies a profile, the side view\nsupplies its depth, and without a statement that the two are the SAME thing the\ntwo readings are just two numbers on one sheet.\n\nAdvisory and HITL, like ``Relationship``: a correspondence is evidence for the\nsolver, never a licence to average two disagreeing dimensions.",
+      "properties": {
+        "a": {
+          "title": "A",
+          "type": "string"
+        },
+        "b": {
+          "title": "B",
+          "type": "string"
+        },
+        "note": {
+          "default": "",
+          "title": "Note",
+          "type": "string"
+        },
+        "confidence": {
+          "anyOf": [
+            {
+              "maximum": 1,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Confidence"
+        },
+        "source": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Source"
+        },
+        "status": {
+          "default": "proposed",
+          "title": "Status",
+          "type": "string"
+        }
+      },
+      "required": [
+        "a",
+        "b"
+      ],
+      "title": "ViewCorrespondence",
+      "type": "object"
+    }
+  },
+  "properties": {
+    "schema_version": {
+      "default": 2,
+      "title": "Schema Version",
+      "type": "integer"
+    },
+    "units": {
+      "$ref": "#/$defs/Units",
+      "default": "mm"
+    },
+    "view": {
+      "$ref": "#/$defs/View",
+      "default": "front"
+    },
+    "entities": {
+      "items": {
+        "discriminator": {
+          "mapping": {
+            "arc": "#/$defs/ArcEntity",
+            "circle": "#/$defs/CircleEntity",
+            "line": "#/$defs/LineEntity",
+            "path": "#/$defs/PathEntity",
+            "polygon": "#/$defs/PolygonEntity",
+            "rect": "#/$defs/RectEntity"
+          },
+          "propertyName": "kind"
+        },
+        "oneOf": [
+          {
+            "$ref": "#/$defs/RectEntity"
+          },
+          {
+            "$ref": "#/$defs/CircleEntity"
+          },
+          {
+            "$ref": "#/$defs/PolygonEntity"
+          },
+          {
+            "$ref": "#/$defs/PathEntity"
+          },
+          {
+            "$ref": "#/$defs/LineEntity"
+          },
+          {
+            "$ref": "#/$defs/ArcEntity"
+          }
+        ]
+      },
+      "title": "Entities",
+      "type": "array"
+    },
+    "dimensions": {
+      "items": {
+        "discriminator": {
+          "mapping": {
+            "diameter": "#/$defs/DiameterDimension",
+            "dimension": "#/$defs/SemanticDimension",
+            "linear": "#/$defs/LinearDimension",
+            "radius": "#/$defs/RadiusDimension"
+          },
+          "propertyName": "type"
+        },
+        "oneOf": [
+          {
+            "$ref": "#/$defs/LinearDimension"
+          },
+          {
+            "$ref": "#/$defs/DiameterDimension"
+          },
+          {
+            "$ref": "#/$defs/RadiusDimension"
+          },
+          {
+            "$ref": "#/$defs/SemanticDimension"
+          }
+        ]
+      },
+      "title": "Dimensions",
+      "type": "array"
+    },
+    "features": {
+      "items": {
+        "discriminator": {
+          "mapping": {
+            "feature": "#/$defs/SemanticFeature",
+            "hole": "#/$defs/HoleFeature",
+            "rect_cutout": "#/$defs/RectCutoutFeature"
+          },
+          "propertyName": "kind"
+        },
+        "oneOf": [
+          {
+            "$ref": "#/$defs/HoleFeature"
+          },
+          {
+            "$ref": "#/$defs/RectCutoutFeature"
+          },
+          {
+            "$ref": "#/$defs/SemanticFeature"
+          }
+        ]
+      },
+      "title": "Features",
+      "type": "array"
+    },
+    "relationships": {
+      "items": {
+        "$ref": "#/$defs/Relationship"
+      },
+      "title": "Relationships",
+      "type": "array"
+    },
+    "ops": {
+      "items": {
+        "discriminator": {
+          "mapping": {
+            "extrude": "#/$defs/ExtrudeOp",
+            "loft": "#/$defs/LoftOp",
+            "revolve": "#/$defs/RevolveOp",
+            "sheet_bend": "#/$defs/SheetBendOp",
+            "sheet_tray": "#/$defs/SheetTrayOp"
+          },
+          "propertyName": "kind"
+        },
+        "oneOf": [
+          {
+            "$ref": "#/$defs/ExtrudeOp"
+          },
+          {
+            "$ref": "#/$defs/RevolveOp"
+          },
+          {
+            "$ref": "#/$defs/SheetBendOp"
+          },
+          {
+            "$ref": "#/$defs/LoftOp"
+          },
+          {
+            "$ref": "#/$defs/SheetTrayOp"
+          }
+        ]
+      },
+      "title": "Ops",
+      "type": "array"
+    },
+    "annotations": {
+      "items": {
+        "$ref": "#/$defs/SketchAnnotation"
+      },
+      "title": "Annotations",
+      "type": "array"
+    },
+    "manufacturing": {
+      "$ref": "#/$defs/Manufacturing"
+    },
+    "parts": {
+      "items": {
+        "$ref": "#/$defs/PartCandidate"
+      },
+      "title": "Parts",
+      "type": "array"
+    },
+    "selected_part_id": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Selected Part Id"
+    },
+    "views": {
+      "items": {
+        "$ref": "#/$defs/SourceView"
+      },
+      "title": "Views",
+      "type": "array"
+    },
+    "correspondences": {
+      "items": {
+        "$ref": "#/$defs/ViewCorrespondence"
+      },
+      "title": "Correspondences",
+      "type": "array"
+    },
+    "clarify": {
+      "items": {
+        "$ref": "#/$defs/ClarifyItem"
+      },
+      "title": "Clarify",
+      "type": "array"
+    },
+    "metadata": {
+      "additionalProperties": true,
+      "title": "Metadata",
+      "type": "object"
+    }
+  },
+  "title": "SketchIR",
+  "type": "object"
+}
