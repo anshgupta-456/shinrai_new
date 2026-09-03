@@ -32,6 +32,12 @@ from formatting import (
     prefers_latin_engine,
 )
 from imageprep import fit_for_detector, rescale_items
+from orientation import (
+    merge_orientation_reads,
+    parse_orientations,
+    rotate_ccw,
+    unrotate_items,
+)
 
 logger = logging.getLogger("shinrai-ocr")
 
@@ -90,6 +96,19 @@ _engines_guard = threading.Lock()
 # hard-crashes mid-request with ``RuntimeError: could not execute a primitive``
 # (H200 2026-08-11) — LiteParse then surfaces "error decoding response body"
 # and single-page image ingest fails closed 422. Default OFF; opt in via env.
+# Extra DETECTION passes on quarter-turned copies of the page, folded back into one
+# item list (orientation.py). Engineering drawings dimension their vertical extents
+# with vertical text and rotated callouts read at 14% (7/50) on the real crop val set
+# — CADIMPROVEMENTPLAN §3.2. This is the deterministic alternative to the angle
+# classifier below: it fixes DETECTION (the callout the detector never found) rather
+# than classifying a line that was already found, and it cannot hit the OneDNN crash.
+#
+# DEFAULT OFF, and off is a real default, not a shrug: each extra angle is another
+# full detector pass over the page, so a 3-angle sweep triples OCR wall-clock for
+# every consumer of this one server — including the ones (Education scans, corporate
+# ingest) whose text is upright and who would pay the whole cost for nothing. The
+# Factory drawing lane asks for the sweep per request instead.
+ORIENTATIONS = parse_orientations(os.environ.get("SHINRAI_OCR_ORIENTATIONS", "0"))
 USE_ANGLE_CLS = os.environ.get("SHINRAI_OCR_USE_ANGLE_CLS", "0").strip().lower() in (
     "1",
     "true",
@@ -144,7 +163,11 @@ app = FastAPI(lifespan=lifespan)
 
 
 @app.post("/ocr")
-async def ocr_endpoint(file: UploadFile = File(...), language: str = Form(default="en")):
+async def ocr_endpoint(
+    file: UploadFile = File(...),
+    language: str = Form(default="en"),
+    orientations: str = Form(default=""),
+):
     paddle_lang = normalize_language(language)
     auto = paddle_lang == "auto"
     if auto:
@@ -171,6 +194,10 @@ async def ocr_endpoint(file: UploadFile = File(...), language: str = Form(defaul
     except Exception as e:
         raise HTTPException(status_code=400, detail=f"invalid image: {e}")
 
+    # Per-request sweep wins over the server default, so the Factory drawing lane can
+    # pay for rotated detection without charging every other consumer for it.
+    angles = parse_orientations(orientations) if orientations.strip() else ORIENTATIONS
+
     try:
         raw = await run_in_threadpool(_ocr_locked, paddle_lang, array)
     except Exception:
@@ -179,6 +206,30 @@ async def ocr_endpoint(file: UploadFile = File(...), language: str = Form(defaul
 
     page = raw[0] if isinstance(raw, list) and raw else raw
     items = format_paddle2_page(page)
+
+    if len(angles) > 1:
+        # The rotated passes are additive and individually fail-soft: one angle that
+        # errors must not lose the upright read we already have. Coordinates come back
+        # in DETECTOR space (fitted), which is what unrotate_items is given and what
+        # rescale_items below still expects — the two mappings compose in that order.
+        sweeps = [items]
+        for angle in angles[1:]:
+            try:
+                turned = np.array(rotate_ccw(fitted, angle))
+                turned_raw = await run_in_threadpool(_ocr_locked, paddle_lang, turned)
+                turned_page = turned_raw[0] if isinstance(turned_raw, list) and turned_raw else turned_raw
+                sweeps.append(
+                    unrotate_items(
+                        format_paddle2_page(turned_page),
+                        angle,
+                        width=fitted.width,
+                        height=fitted.height,
+                    )
+                )
+            except Exception:
+                logger.exception("orientation %d pass failed — keeping the others", angle)
+        items = merge_orientation_reads(sweeps)
+        logger.info("orientation sweep %s -> %d items", angles, len(items))
 
     if (
         auto
