@@ -25,6 +25,7 @@ from extract_sketch import (
     _extract_assistant_text,
     _image_to_data_url,
     _parse_json_content,
+    parse_model_json_recorded,
     _stability_kwargs,
     _thinking_kwargs,
 )
@@ -149,10 +150,14 @@ async def qa_reverify(
             resp = await client.post(url, json=payload)
             resp.raise_for_status()
             body = resp.json()
-        content = _extract_assistant_text(body["choices"][0]["message"])
+        choice = body["choices"][0]
+        content = _extract_assistant_text(choice["message"])
         if not content:
             return []
-        data = _parse_json_content(content)
+        data = parse_model_json_recorded(
+            content, lane="qa_reverify", model=model_name, url=url,
+            finish_reason=choice.get("finish_reason"), pages=len(images),
+        )
     except (httpx.HTTPError, json.JSONDecodeError, KeyError, ValueError):
         return []
     except Exception:  # noqa: BLE001 — QA must never break the pipeline

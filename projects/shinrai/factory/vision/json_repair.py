@@ -156,16 +156,19 @@ _STAGES = (
 )
 
 
-def repair_json(raw: str) -> tuple[dict[str, Any], list[str]]:
-    """``(parsed, stages_applied)``. Strict parse first; repair only if it fails.
+def repair_json_detailed(raw: str) -> tuple[Any, list[str], str]:
+    """``(parsed, stages_applied, text_that_parsed)``. Strict parse first; repair only if
+    it fails.
 
     The stage list is returned rather than logged so the caller can record WHAT was
-    repaired. A document that needed ``fix_brackets`` is evidence about the model, and a
-    silent repair would hide the very defect that motivated this file.
+    repaired, and the text that finally parsed is returned so the caller can record what
+    the pipeline actually consumed. A document that needed ``fix_brackets`` is evidence
+    about the model, and a silent repair would hide the very defect that motivated this
+    file.
     """
     text = raw.strip()
     try:
-        return json.loads(text), []
+        return json.loads(text), [], text
     except json.JSONDecodeError:
         pass
 
@@ -176,10 +179,17 @@ def repair_json(raw: str) -> tuple[dict[str, Any], list[str]]:
             applied.append(name)
             text = candidate
         try:
-            return json.loads(text), applied
+            return json.loads(text), applied, text
         except json.JSONDecodeError:
             continue
 
     raise JsonRepairError(
         f"unrepairable after {', '.join(applied) or 'no'} stage(s): {text[:160]!r}"
     )
+
+
+def repair_json(raw: str) -> tuple[dict[str, Any], list[str]]:
+    """``(parsed, stages_applied)`` — the original surface, kept for callers that do not
+    record."""
+    data, stages, _ = repair_json_detailed(raw)
+    return data, stages

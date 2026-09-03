@@ -92,7 +92,7 @@ def test_the_handwriting_instruction_is_built_with_ocr_and_topology(monkeypatch)
     """
     seen: list[str] = []
 
-    async def fake_pass(client, url, model, *, instruction, image_urls, max_tokens=None):
+    async def fake_pass(client, url, model, *, instruction, image_urls, max_tokens=None, pass_name=""):
         seen.append(instruction)
         if "topology" in instruction.lower() and "part family" in instruction.lower():
             return {"geometry": {"entities": [{"id": "plate"}, {"id": "h1"}]}}
@@ -122,7 +122,7 @@ def test_pages_are_encoded_once_per_document_not_once_per_pass(monkeypatch):
         calls["n"] += 1
         return "data:image/png;base64,X"
 
-    async def fake_pass(client, url, model, *, instruction, image_urls, max_tokens=None):
+    async def fake_pass(client, url, model, *, instruction, image_urls, max_tokens=None, pass_name=""):
         return {}
 
     monkeypatch.setattr(mp, "_pass", fake_pass)

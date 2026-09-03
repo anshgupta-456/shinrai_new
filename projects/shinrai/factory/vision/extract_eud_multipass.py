@@ -34,6 +34,7 @@ from extract_sketch import (
     _extract_assistant_text,
     _image_to_data_url,
     _parse_json_content,
+    parse_model_json_recorded,
     _stability_kwargs,
     _thinking_kwargs,
     resolve_vision_model,
@@ -131,8 +132,13 @@ def build_pass_parts(image_urls: list[str], instruction: str) -> list[dict[str, 
 async def _pass(
     client: httpx.AsyncClient, url: str, model: str, *,
     instruction: str, image_urls: list[str], max_tokens: int = _PASS_MAX_TOKENS,
+    pass_name: str = "",
 ) -> dict[str, Any]:
-    """One focused VLM call → parsed JSON (or {} on any failure)."""
+    """One focused VLM call → parsed JSON (or {} on any failure).
+
+    ``pass_name`` exists so the recorded raw answer can say WHICH of the four passes it
+    belongs to — inside this function nothing else does.
+    """
     payload = {
         "model": model,
         "messages": [
@@ -150,8 +156,13 @@ async def _pass(
         resp = await client.post(url, json=payload)
         resp.raise_for_status()
         body = resp.json()
-        content = _extract_assistant_text(body["choices"][0].get("message", {}))
-        data = _parse_json_content(content)
+        choice = body["choices"][0]
+        content = _extract_assistant_text(choice.get("message", {}))
+        data = parse_model_json_recorded(
+            content, lane="eud_multipass", model=model, url=url,
+            finish_reason=choice.get("finish_reason"), pass_name=pass_name or None,
+            pages=len(image_urls),
+        )
         return data if isinstance(data, dict) else {}
     except Exception:  # noqa: BLE001 — fail-soft; the piece is just empty
         return {}
@@ -227,13 +238,13 @@ async def extract_eud_multipass(
 
     async with httpx.AsyncClient(timeout=TIMEOUT_S) as client:
         views = await _pass(client, url, model_name, image_urls=image_urls,
-                            instruction=f"{_ASK_VIEWS}{ref_ctx}")
+                            instruction=f"{_ASK_VIEWS}{ref_ctx}", pass_name="views")
         topo_ctx = (
             f"Views identified: {views.get('views')}\n"
             f"Document type: {views.get('document_type')}{ref_ctx}"
         )
         geometry = await _pass(client, url, model_name, image_urls=image_urls,
-                               instruction=f"{_ASK_GEOMETRY}\n{topo_ctx}")
+                               instruction=f"{_ASK_GEOMETRY}\n{topo_ctx}", pass_name="geometry")
         topo = geometry.get("geometry") or {}
         entity_ids = [
             str(e.get("id"))
@@ -245,7 +256,7 @@ async def extract_eud_multipass(
             f"## OCR extracted text (authoritative for numbers):\n{ocr}"
         )
         dims = await _pass(client, url, model_name, image_urls=image_urls,
-                           instruction=f"{_ASK_DIMS}\n{dim_ctx}")
+                           instruction=f"{_ASK_DIMS}\n{dim_ctx}", pass_name="dimensions")
         # Pass 4 ran BLIND: no OCR text and no topology, while being asked to separate
         # pen from print. "Printed vs handwritten" is a CONTRAST and it was handed only
         # one side of it — the OCR IS the list of what is printed, so anything on the
@@ -258,7 +269,7 @@ async def extract_eud_multipass(
             f"NOT here is handwritten. Do not repeat these as handwritten notes:\n{ocr}"
         )
         hand = await _pass(client, url, model_name, image_urls=image_urls,
-                           instruction=f"{_ASK_HAND}\n{hand_ctx}")
+                           instruction=f"{_ASK_HAND}\n{hand_ctx}", pass_name="handwriting")
 
     # Pass 5 — DETERMINISTIC assembly (no VLM; TRUST-safe).
     assembled: dict[str, Any] = {

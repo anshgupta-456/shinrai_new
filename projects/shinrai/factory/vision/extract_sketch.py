@@ -191,6 +191,9 @@ def _extract_assistant_text(message: dict[str, Any]) -> str:
     return str(message.get("reasoning_content") or "").strip()
 
 
+from extraction_record import parse_model_json_recorded  # noqa: E402 — re-exported to the lanes
+
+
 def _parse_json_content(raw: str) -> dict[str, Any]:
     """Parse the model's answer, repairing SYNTAX (never content) when it has to.
 
@@ -203,18 +206,12 @@ def _parse_json_content(raw: str) -> dict[str, Any]:
     INSIDE that span — so a correct extraction was discarded over one character, and
     reported to the operator as a vision failure.
 
-    ``repair_json`` fixes structure only and reports which stages it used, so a repaired
-    document stays visible as evidence about the model instead of becoming a silent
-    success. Values are never invented: the numbers still belong to OCR (invariant #2).
+    This is the unattributed surface, kept for callers that have no lane identity (the
+    eval harnesses, tests). The lanes themselves call ``parse_model_json_recorded`` with
+    their lane/model/attempt/seed so the raw bytes are retained per attempt — the second
+    half of the same finding: when it came time to show the broken byte, it was gone.
     """
-    from json_repair import repair_json
-
-    data, stages = repair_json(raw)
-    if stages:
-        print(f"[factory] vision JSON repaired via {', '.join(stages)}", flush=True)
-    if not isinstance(data, dict):
-        raise ValueError(f"model returned {type(data).__name__}, not a JSON object")
-    return data
+    return parse_model_json_recorded(raw)
 
 
 # Vision models emit near-SketchIR JSON with loose conventions: entities/ops
@@ -697,7 +694,12 @@ async def extract_sketch_ir(
     try:
         if not content:
             return ValidationResult(ok=False, errors=["vision_parse_failed: empty model response"])
-        data = _normalize_vision_ir(_parse_json_content(content))
+        data = _normalize_vision_ir(
+            parse_model_json_recorded(
+                content, lane="one_shot_vlm", model=model_name, url=url,
+                finish_reason=finish_reason, pages=len(_as_image_paths(image_path)),
+            )
+        )
     except Exception as exc:  # noqa: BLE001
         if finish_reason == "length":
             return ValidationResult(
@@ -787,10 +789,17 @@ async def extract_sketch_ir_redo(
         return ValidationResult(ok=False, errors=[f"vision_redo_failed: {exc}"])
 
     try:
-        content = _extract_assistant_text(body["choices"][0]["message"])
+        choice = body["choices"][0]
+        content = _extract_assistant_text(choice["message"])
         if not content:
             return ValidationResult(ok=False, errors=["vision_redo_failed: empty model response"])
-        data = _normalize_vision_ir(_parse_json_content(content))
+        data = _normalize_vision_ir(
+            parse_model_json_recorded(
+                content, lane="vlm_redo", model=model_name, url=url,
+                finish_reason=choice.get("finish_reason"),
+                pages=len(_as_image_paths(image_path)),
+            )
+        )
     except Exception as exc:  # noqa: BLE001
         return ValidationResult(ok=False, errors=[f"vision_redo_parse_failed: {exc}"])
 

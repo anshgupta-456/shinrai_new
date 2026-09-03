@@ -25,6 +25,7 @@ from extract_sketch import (
     _extract_assistant_text,
     _normalize_vision_ir,
     _parse_json_content,
+    parse_model_json_recorded,
     _stability_kwargs,
     _vision_content,
 )
@@ -102,7 +103,12 @@ async def extract_sketch_ir_genie(
     try:
         if not content:
             return ValidationResult(ok=False, errors=["genie_vision_parse_failed: empty model response"])
-        data = _normalize_vision_ir(_parse_json_content(content))
+        data = _normalize_vision_ir(
+            parse_model_json_recorded(
+                content, lane="genie", model=model_name, url=url,
+                finish_reason=finish_reason, pages=len(paths),
+            )
+        )
     except Exception as exc:  # noqa: BLE001
         if finish_reason == "length":
             paths = _as_image_paths(image_path)

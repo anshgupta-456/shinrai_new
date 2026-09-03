@@ -25,6 +25,7 @@ from factory_kernel.stage_graph import (
 from factory_kernel.trace import NextAction, StageId, StageStatus
 from factory_kernel.trace_store import NullRecorder, TraceRecorder
 from factory_kernel.verify import build_shaft_ir_from_ocr, verify_sketch_ir
+from extraction_record import recording
 
 from extract_sketch import extract_sketch_ir, vision_backend
 from extract_eud import extract_sketch_ir_via_eud, factory_eud_enabled
@@ -590,8 +591,37 @@ async def run_factory_fugu_pipeline(
     ``recorder`` receives an Engineering Trace entry per stage (ADR-0007). It is
     write-only: no gate below reads it, so tracing on and tracing off produce
     identical geometry.
+
+    The raw model answers of every extraction lane called from here are retained under
+    the same job dir (``extraction_record``) for as long as this runs. The NullRecorder
+    has no job dir, so ``FACTORY_TRACE=0`` switches that off too — one kill switch, not
+    two.
     """
     rec = recorder or NullRecorder()
+    with recording(getattr(rec, "job_dir", None)):
+        return await _run_factory_fugu_pipeline(
+            image_path,
+            tenant_id=tenant_id,
+            product=product,
+            ingest_url=ingest_url,
+            vision_images=vision_images,
+            source_name=source_name,
+            selected_part_id=selected_part_id,
+            rec=rec,
+        )
+
+
+async def _run_factory_fugu_pipeline(
+    image_path: Path,
+    *,
+    tenant_id: str,
+    product: str,
+    ingest_url: str | None,
+    vision_images: list[Path] | None,
+    source_name: str,
+    selected_part_id: str | None,
+    rec: TraceRecorder,
+) -> ValidationResult:
     ocr_path = ocr_source_path(image_path, vision_images)
     ingest_error: str | None = None
     payload: dict[str, Any] = {"chunks": [], "regions": []}

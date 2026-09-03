@@ -41,6 +41,7 @@ from extract_sketch import (
     _extract_assistant_text,
     _image_to_data_url,
     _parse_json_content,
+    parse_model_json_recorded,
     _stability_kwargs,
     _thinking_kwargs,
     resolve_vision_url,
@@ -232,7 +233,10 @@ async def extract_eud(
             })
             eud.sources_used = {**sources_used, "finish_reason": finish_reason}
             return eud
-        data = _parse_json_content(content)
+        data = parse_model_json_recorded(
+            content, lane="eud", model=model_name, url=url, finish_reason=finish_reason,
+            pages=len(_as_image_paths(image_path)),
+        )
     except Exception as exc:  # noqa: BLE001
         eud = parse_eud({
             "confidence": 0.0,

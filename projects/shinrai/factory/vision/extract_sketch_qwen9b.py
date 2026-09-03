@@ -17,6 +17,7 @@ from extract_sketch import (
     _extract_assistant_text,
     _normalize_vision_ir,
     _parse_json_content,
+    parse_model_json_recorded,
     _stability_kwargs,
     _vision_content,
 )
@@ -206,7 +207,16 @@ async def extract_sketch_ir_qwen9b(
         try:
             if not content:
                 raise ValueError("empty model response")
-            data = _normalize_vision_ir(_parse_json_content(content))
+            data = _normalize_vision_ir(
+                parse_model_json_recorded(
+                    content, lane="qwen9b", model=model_name, url=url,
+                    attempt=attempt,
+                    # As SENT: attempt 0 carries no seed, and the record says none.
+                    seed=attempt_payload.get("seed"),
+                    finish_reason=finish_reason,
+                    pages=len(_as_image_paths(image_path)),
+                )
+            )
         except Exception as exc:  # noqa: BLE001 — a bad sample is retryable
             last_error = (
                 "qwen9b_vision_truncated: token budget exhausted before JSON"
