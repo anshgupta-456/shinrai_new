@@ -173,9 +173,13 @@ async def extract_sketch_ir_qwen9b(
 
     for attempt in range(max(1, ATTEMPTS)):
         attempt_payload = dict(payload)
-        if attempt:
-            # A retry must actually re-sample. Same seed, same tokens, same broken JSON.
-            attempt_payload["seed"] = 1000 + attempt
+        # Every attempt carries an explicit seed, attempt 0 included. Measured on the
+        # 2026-09-04 re-score: with attempt 0 unseeded, three passes over one drawing
+        # read its holes three different ways at temperature 0.1, so no two passes
+        # were comparable and a pipeline change could not be told from sampling
+        # noise. A retry still re-samples — the seed advances with the attempt —
+        # and the recorded seed is now exactly what was sent, on every attempt.
+        attempt_payload["seed"] = 1000 + attempt
         try:
             async with httpx.AsyncClient(timeout=TIMEOUT_S) as client:
                 resp = await client.post(url, headers=headers or None, json=attempt_payload)
@@ -211,7 +215,7 @@ async def extract_sketch_ir_qwen9b(
                 parse_model_json_recorded(
                     content, lane="qwen9b", model=model_name, url=url,
                     attempt=attempt,
-                    # As SENT: attempt 0 carries no seed, and the record says none.
+                    # As SENT — never reconstructed. Every attempt now carries one.
                     seed=attempt_payload.get("seed"),
                     finish_reason=finish_reason,
                     pages=len(_as_image_paths(image_path)),

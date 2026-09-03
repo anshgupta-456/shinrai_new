@@ -102,9 +102,13 @@ def test_identical_retries_share_one_blob_but_keep_their_own_attempts(tmp_path: 
     assert [e["seed"] for e in events] == [None, 1001, 1002]
 
 
-def test_attempt_zero_carries_no_seed_because_none_was_sent(tmp_path: Path) -> None:
+def test_a_caller_that_sends_no_seed_is_recorded_with_none(tmp_path: Path) -> None:
+    """The record says what was SENT and never invents a seed. (The Qwen9B lane now
+    seeds every attempt, attempt 0 included — measured 2026-09-04, an unseeded first
+    attempt made no two passes over one drawing comparable; lanes that still send
+    none are recorded with none.)"""
     with xr.recording(tmp_path):
-        xr.parse_model_json_recorded(CLEAN, lane="qwen9b", attempt=0)
+        xr.parse_model_json_recorded(CLEAN, lane="one_shot_vlm", attempt=0)
     (event,) = _extraction_events(tmp_path)
     assert event["seed"] is None
 
