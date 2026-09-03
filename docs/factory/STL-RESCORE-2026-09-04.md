@@ -99,3 +99,49 @@ It is also precisely what §6 re-projection would have caught: a 991 × 911 plat
 project onto a 495 × 660 drawing at any IoU. `verify_report.reprojection` was **null** on
 every one of these five jobs — the check exists, is tested, and is not wired into this
 path. That is §10's work, and this run is the argument for doing it.
+
+---
+
+## Addendum — 2026-09-04: what shipped after the re-score
+
+In the founder's order, each verified against the corpus evidence above and gated on
+the three suites (kernel 524 · vision 257 · api/eval 45, each with only its one
+pre-existing failure).
+
+1. **Resolver** (`84d10a8e` tests → `3a01593c` fix → operator stamp + `ocr_d1` fix in
+   the §10 commit). Geometric dimensions carry `source`; `_pick_edge` ranks by it.
+   The regression pair (495 must beat 991; 1150 must keep beating 57) is 5/5. Operator
+   provenance is stamped on all three HITL write paths, by diff, never by blanket. The
+   design review found and I closed a regression in the unstamped fallback (Ø100 → Ø9).
+2. **Raw VLM persistence** (`43fd1738`). Every attempt: raw, repaired, rules, parsed,
+   seed/attempt as sent, model/lane/pass. `<job_dir>/trace/extractions/`, no route.
+3. **§10 re-projection spine.** `verify_report.reprojection` is non-null wherever the
+   page can be read. Front view only, by design. One funnel for all eight verify sites.
+   Gate is **advisory by default** (`FACTORY_REPROJECTION_GATE=hard` to block) because
+   `MIN_VIEW_IOU` is uncalibrated. The resolver-side scorer exists, is fed, and is
+   **off by default** (`FACTORY_EDGE_SCORER=1`).
+
+**Found by the new check on its first run:** `merge.py` assigns the larger of "the two
+largest linears" to WIDTH — parts are assumed wider than tall — and overwrites the
+entity. A dimension-less 495 × 660 IR became 660 × 495 and scored IoU 0.60. Pinned in
+`test_pipeline_reprojection.py`; the merge fix is a separate change.
+
+**Known limit:** the silhouette check is scale-invariant. Aspect and shape, not scale.
+
+### Next: the re-score, twice
+
+The GPU box (`192.168.2.69`) went unreachable from this laptop during the session —
+every port, including CPU-side PaddleOCR — so the re-score could not be run on HEAD.
+When it is back, run `eval/run_stl_gate.py` on the five pairs **twice**:
+
+    FACTORY_EDGE_SCORER=0   # scorer off — the report describes, nothing arbitrates
+    FACTORY_EDGE_SCORER=1   # scorer on  — the ink arbitrates the two guessing branches
+
+and compare per pair: resolved plate, `verify_report.reprojection.min_iou`, and which
+branch (if any) the scorer changed. That gives the IoU distribution `MIN_VIEW_IOU` has to
+be calibrated from, and the mask-quality evidence that decides whether the scorer earns
+its default. Only after that: flip the gate to `hard`, and only at a threshold the
+distribution supports — not 0.85 → 0.9 by intuition.
+
+GPU note for that run: only the Qwen3.5-9B VLM on `:8009` is needed. The 26B genius on
+`:8003` is optional for Factory (`FACTORY_QA_REQUIRED=0`) and can be released.
