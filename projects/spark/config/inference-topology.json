@@ -18,7 +18,10 @@
           "alias": "genius",
           "manifest": "gemma-4-26b-a4b-qat",
           "kind": "llm",
-          "modalities": ["text", "vision"],
+          "modalities": [
+            "text",
+            "vision"
+          ],
           "notes": "mmproj path field still a resolver gap; vision declared but wire carefully"
         },
         {
@@ -135,22 +138,44 @@
         "engine_served_name": "qwen35-9b-vision",
         "notes": "Factory sketch VLM — Spark-bound; does not raise max_llm_residents; co-resident with B1 when weights pool allows"
       },
-      "factory_vision_12b": {
-        "alias": "factory-vision-12b",
-        "manifest": "gemma-4-12b-it",
+      "mcp": "spark-vision",
+      "factory_worker_next": {
+        "alias": "factory-vlm",
+        "manifest": "qwen3-vl-30b-a3b",
         "kind": "auxiliary",
         "tier": "warm",
-        "idle_timeout_s": 600,
-        "engine_served_name": "factory-vision",
-        "plane_today": "h200_sidecar_:8005",
-        "plane_target": "spark_alias",
-        "stage": "ops/h200-stage-gemma12b-for-spark.sh",
-        "enable": "ops/h200-spark-enable-factory-vision-12b.sh",
-        "bind": "ops/spark-role-bind.sh bind factory-vision-12b <plugin>",
-        "laptop_env": "FACTORY_12B_PLANE=sidecar|spark",
-        "notes": "Optional bindable role (not SKU-required). QAT UD-Q4_K_XL + mmproj. Sidecar :8005 until Spark auxiliary enable; then FACTORY_12B_PLANE=spark"
+        "idle_timeout_s": 14400,
+        "engine_served_name": "qwen3-vl-30b-a3b",
+        "status": "declared_not_enablable",
+        "blocked_on": [
+          "artefact sha256 + size for the GGUF and the mmproj, staged on the Spark box",
+          "two-term KV sweep at the production flags (-ctk q8_0 -ctv q4_0), ON the Spark box",
+          "weight_bytes measured as the sum of the staged files"
+        ],
+        "notes": "CADIMPROVEMENTPLAN 7.1. Apache-2.0; MoE ~3B active, which is the number that matters on a ~273 GB/s box (a DENSE 32B decodes at ~8-12 tok/s there - do not ship one). The manifest ships with every unmeasured field labelled [UNMEASURED]; admission prices a load from those fields, so binding this alias before the sweep would over- or under-reserve silently. qwen35-9b-vision stays the live fallback lane."
       },
-      "mcp": "spark-vision"
+      "factory_vision_12b_retired": {
+        "status": "retired",
+        "was_alias": "factory-vision-12b",
+        "was_plane": "h200_sidecar_:8005",
+        "retired_by": "CADIMPROVEMENTPLAN20260828 7.1",
+        "reason": "All factory vision roles are Spark aliases. This role's live plane was an H200 sidecar on :8005 reached over an SSH tunnel - a second budget authority for the same GPU, and a vision-critical hop no gateway could see or admit. Bind it as a Spark alias or drop the role; it is dropped. gemma-4-12b-it remains a shipped manifest for the mid-tier chat role, which is a different job."
+      },
+      "serving_discipline": {
+        "prefill_cache": "--cache-reuse plus the shared-prefix restructure in extract_eud_multipass: the four EUD passes and all best-of-N samples send one identical system+images prefix, so the vision prefill is paid once per document rather than once per pass.",
+        "micro_batch": "-ub ~512 on the VLM server. A 10K-token vision prefill otherwise monopolises the GPU for seconds and stalls genius decode mid-sentence; chunking interleaves them.",
+        "extraction_context_cap": 32768,
+        "max_concurrent_extractions": 2,
+        "prewarm": "Fire the readiness probe at INTAKE (drawing upload / case creation), not on the first job's request path - the alias load then hides under OCR/ingest instead of serialising in front of extraction.",
+        "unload_policy": "unload-on-memory-pressure via the budget manager's reservation machinery; idle_timeout_s is the fallback, not the policy.",
+        "mmap": "Serve weights via mmap (never --no-mmap). On unified memory an unloaded model's pages stay in the page cache while free RAM exists, so a reload after idle is seconds rather than an NVMe re-read.",
+        "admission": "A VLM load passes through a reservation that can FAIL CLOSED. It must be impossible for an alias load to pressure genius weights or live chat KV. A factory job that cannot be admitted QUEUES (with its position surfaced to the FE) rather than spending its own retry budget in the readiness probe's 429/503 backoff.",
+        "latency_gauges": [
+          "time_to_first_token_ms",
+          "decode_tokens_per_second",
+          "queue_depth"
+        ]
+      }
     },
     "remote_mcp": [
       "spark-embed",

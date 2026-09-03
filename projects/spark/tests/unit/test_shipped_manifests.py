@@ -45,8 +45,11 @@ MID = "gemma-4-12b-it"
 FAST = "gemma-4-e4b-it"
 # Factory sketch VLM — Spark-bound auxiliary (2026-08-08).
 FACTORY_VLM = "qwen35-9b-vision"
+# CADIMPROVEMENTPLAN §7.1 — the drawing-lane upgrade. Present as a document, NOT enablable:
+# its numbers are unmeasured and it says so. See test_the_unstaged_vlm_* below.
+FACTORY_VLM_NEXT = "qwen3-vl-30b-a3b"
 
-SHIPPED = sorted([EMBED, RERANK, MID, FAST, GENIUS, PROBE, FACTORY_VLM])
+SHIPPED = sorted([EMBED, RERANK, MID, FAST, GENIUS, PROBE, FACTORY_VLM, FACTORY_VLM_NEXT])
 
 
 def _parse(name: str) -> Outcome[ModelManifest, ManifestError]:
@@ -468,3 +471,55 @@ def test_shipped_e4b_fits_fastlane_not_genius() -> None:
     manifest = unwrap(_parse(FAST))
     assert is_ok(role_fits(ProductRole.FASTLANE, manifest))
     assert is_err(role_fits(ProductRole.GENIUS, manifest))
+
+
+# ── §7.1 the drawing-lane upgrade, shipped as a document and not as a live alias ──
+
+
+def test_the_unstaged_vlm_parses_like_any_other_plugin() -> None:
+    """It has to be a real manifest, or "we will stage it later" is untestable prose."""
+    manifest = unwrap(_parse(FACTORY_VLM_NEXT))
+    assert manifest.metadata.name == FACTORY_VLM_NEXT
+    assert manifest.metadata.license == "apache-2.0", "the licence gate is the first gate"
+    assert Modality.VISION in manifest.capabilities.modalities
+
+
+def test_the_unstaged_vlm_labels_every_number_nobody_measured() -> None:
+    """The plan forbids carrying numbers measured on other hardware into a manifest.
+
+    Admission PRICES a load from these fields. A guess here does not fail loudly — it
+    over- or under-reserves, and the failure surfaces as the genius being pressured, or
+    as a load that fits and then OOMs mid-prefill. The blank is the honest state, and the
+    label is what keeps it from being read as a measurement.
+    """
+    text = (MODELS_DIR / FACTORY_VLM_NEXT / "model.yaml").read_text(encoding="utf-8")
+    assert "[UNMEASURED]" in text
+    assert "kv_bytes_per_token" in text
+    assert "staged" in text.lower(), "the staging procedure travels with the manifest"
+
+
+def test_the_unstaged_vlm_does_not_raise_the_llm_resident_count() -> None:
+    """Auxiliary + warm: the genius stays the sole LLM (§7.3.6)."""
+    manifest = unwrap(_parse(FACTORY_VLM_NEXT))
+    assert manifest.policy.tier is ResidencyTier.WARM
+    assert manifest.policy.load_priority < unwrap(_parse(GENIUS)).policy.load_priority
+
+
+def test_the_unstaged_vlm_forbids_the_flag_that_defeats_page_cache_reloads() -> None:
+    """§7.3.3 — on unified memory an unloaded model's pages stay in the page cache, so a
+    "cold" reload is seconds rather than an NVMe re-read. --no-mmap throws that away."""
+    manifest = unwrap(_parse(FACTORY_VLM_NEXT))
+    assert "--no-mmap" in manifest.policy.forbidden_flags
+
+
+def test_the_unstaged_vlm_bounds_concurrent_extraction() -> None:
+    """§7.3.4 — the actual chat-lag mechanism is a vision prefill monopolising the GPU."""
+    manifest = unwrap(_parse(FACTORY_VLM_NEXT))
+    assert manifest.policy.max_concurrent_sequences <= 2
+
+
+def test_the_unstaged_vlm_does_not_re_cold_over_a_lunch_break() -> None:
+    """§7.3.2 — the timer is the fallback, not the policy."""
+    manifest = unwrap(_parse(FACTORY_VLM_NEXT))
+    current = unwrap(_parse(FACTORY_VLM))
+    assert manifest.policy.idle_timeout_s > current.policy.idle_timeout_s
