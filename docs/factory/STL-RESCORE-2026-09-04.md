@@ -145,3 +145,75 @@ distribution supports — not 0.85 → 0.9 by intuition.
 
 GPU note for that run: only the Qwen3.5-9B VLM on `:8009` is needed. The 26B genius on
 `:8003` is optional for Factory (`FACTORY_QA_REQUIRED=0`) and can be released.
+
+---
+
+## Addendum — 2026-09-04 (later): the re-score ran, three times
+
+The box came back. Three passes on HEAD, five pairs each, API restarted from the tree
+before each so every pass ran exactly the code it claims:
+
+| pass | config | score | what it isolates |
+|---|---|---|---|
+| A | scorer off | 0/5 | the shipped resolver + §6 report |
+| B | `FACTORY_EDGE_SCORER=1` | 0/5 | whether the ink ever arbitrates |
+| C | A + hole-centre fix (`b8e3b0ff`) | 0/5 | the verify defect the first pass exposed |
+
+**The score did not move. Everything under it did.**
+
+**The resolver fix holds on the real drawing.** `complex_drawing_1` resolves to
+**495 × 660** in all three passes (`vlm` beats `extent_guess`); it was 991 × 911 before.
+
+**§6 is live and it separates.** Front-view IoU on readable pages: the *correct* plate on
+`complex_1` scores **0.78** (its CV outline is 13-cornered at aspect 0.83 against a true
+0.75 — the mask, not the part, caps it); the wrong plates score **0.24** (`easy_1`, 72×54
+vs 186×80), **0.59** (`normal_1`, 1150×765 vs 1150×600) and **0.62** (`normal_2`, 110×110
+vs 220×761.6). On this sample a hard 0.85 would reject the one correct answer; the
+advisory default was right, and a threshold near 0.7 is what the distribution suggests
+— from n=4, which is not enough to flip the gate on.
+
+**The scorer changed the resolved plate on 0/5.** Provenance decided every edge; the ink
+was never asked. Off-by-default cost nothing and would have gained nothing here.
+
+**Two blockers found and one closed.** (1) `tolerance._resolved_value` could not resolve
+`hN.center.x/y`, so the ten *correct* hole-position callouts on `complex_1` were ten hard
+`dimension_mismatch`es — any drawing that dimensions its holes was NO-CAD by
+construction. Fixed test-first (`3f65be63` → `b8e3b0ff`), 528 kernel. (2) After that fix
+pass C's `complex_1` still fails — because that run's VLM enumerated **152 holes** in a
+4 × 38 grid stepping 20 mm to y = 760 on a 660-tall plate (pass A read 5). The runaway
+loop pathology, ignoring `FEATURE_BUDGET=20`, which is a prompt instruction and not a
+cap. Flagged, not fixed tonight: a deterministic post-cap belongs with the extraction
+work.
+
+**Passes were not comparable, and now they are.** Attempt 0 sent no seed, so three passes
+read one drawing's holes three ways at temperature 0.1. Every Qwen9B attempt now carries
+`seed = 1000 + attempt`, recorded as sent.
+
+**`normaldrawing_2` was infrastructure.** Its zero-page reads in A and B are a PaddleOCR
+`japan` engine on the box throwing `RuntimeError: could not execute a primitive` in the
+text detector — first at 19:13 the previous evening after a run of 200s, 24 times since,
+12 of its last 21 requests, intermittent per request (pass C got through), while the
+separately cached `en` engine answered the same page. A cached predictor that broke once
+and stayed broken. `0b6bd727` evicts such an engine and retries once (5 tests). Deploying
+it means patching the box's checkout — a different fork, on Ansh's branch, with
+`server.py` locally modified — and restarting his process. The patch is at
+`/tmp/ocr-evict.patch` on the box and dry-run-applies cleanly; the action itself was
+declined by the auto-mode classifier and is left for a human.
+
+### Honest state per pair
+
+| pair | resolved | §6 IoU | what stands in front |
+|---|---|---|---|
+| complex_1 | **495 × 660 × 6 — correct** | 0.78 | runaway hole enumeration (152 holes) |
+| complex_2 | nothing | — | `multi_part_drawing`, no entities — extraction |
+| easy_1 | 72 × 54 (wrong) | 0.24 | extraction; §6 flags it correctly |
+| normal_1 | 1150 × 765 (height wrong) | 0.59 | extraction; §6 flags it correctly |
+| normal_2 | intermittent OCR; 110 × 110 when read | 0.62 | box-side OCR engine, then extraction |
+
+### Next
+
+1. Deploy the OCR eviction on the box (human decision) and rerun `normal_2`.
+2. Re-run the five with seeded attempts so passes are comparable; two runs of the same
+   config should now be byte-identical per drawing — verify that first.
+3. Cap runaway feature enumeration deterministically (extraction-side; not tonight).
+4. With ≥10 readable pages scored, calibrate `MIN_VIEW_IOU` from the distribution.
