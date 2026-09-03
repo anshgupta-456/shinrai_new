@@ -131,9 +131,10 @@ def _shape(res):
 
 
 _CV_KEYS = [
-    "cv_applied", "cv_circle_count", "cv_circles", "cv_detect", "cv_geometry_available",
-    "cv_hole_count", "cv_live", "cv_notes", "cv_outline_aspect", "cv_outline_circular",
-    "cv_outline_corners", "cv_outline_found", "cv_outline_rectangular", "cv_raw_circle_count",
+    "cv_applied", "cv_circle_count", "cv_circles", "cv_corroborated", "cv_detect",
+    "cv_geometry_available", "cv_hole_count", "cv_live", "cv_notes", "cv_outline_aspect",
+    "cv_outline_circular", "cv_outline_corners", "cv_outline_found", "cv_outline_rectangular",
+    "cv_raw_circle_count",
 ]
 
 _COMMON = {
