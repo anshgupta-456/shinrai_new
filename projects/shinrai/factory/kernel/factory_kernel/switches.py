@@ -45,6 +45,7 @@ ALLOWED_SWITCHES: frozenset[str] = frozenset(
         "FACTORY_INK_HOLES",
         "FACTORY_SIDE_VIEW_DEPTH",
         "FACTORY_PART_CROPS",
+        "FACTORY_BEST_OF_N",
         "FACTORY_EUD",
         "FACTORY_EUD_MULTIPASS",
         "FACTORY_REPROJECTION_GATE",

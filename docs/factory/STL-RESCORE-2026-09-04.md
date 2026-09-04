@@ -642,3 +642,31 @@ narrower than half the sheet.
 convention; a marker inside a balloon on a leader is farther), and whether two parts'
 dimension rows interleave closely enough for growth to join the wrong one — the join
 tolerance is 3 % of the page. `metadata.part_catalog` on the job carries the bboxes.
+
+---
+
+## Addendum — 2026-09-05 (twelfth): best-of-N, wired — the silhouette picks
+
+**The lever the plan called "Gemini-class on a narrow domain".** `kernel/best_of_n.py` was
+complete, tested and had no caller. It now has one: `factory_pipeline.sample_best_of_n`,
+on the extraction seam after the first proposal has been expanded and capped. With
+`FACTORY_BEST_OF_N = n > 1` the one-shot lane is asked for `n − 1` further proposals at
+distinct seed offsets (`extract_sketch_ir(seed_offset=k)` → the Qwen lane sends
+`1000 + 100 k + attempt`, recorded as sent; offset 0 is the lane's original seeds), each
+goes through the same pattern expansion and cap, each is scored against the page's
+silhouette mask — the exact outline from a vector PDF or the thick-line face, via the same
+sidecar §6 uses — and `select_best` chooses under its total order: verifies, then IoU,
+then the first. `never_worse_than_first` is asserted on every selection; if it ever fails,
+the first is kept and the log says so. No mask, no sampling: without the ink there is
+nothing deterministic to choose by and the calls would be spent for nothing. EUD does not
+sample (its four passes are its sampling). `metadata.best_of_n` records n, the winner, the
+reason and every IoU. Default 1 (off): each extra proposal is one more VLM call.
+
+**Gates.** kernel 617 / 1 (pre-existing); vision 364 / 1 (pre-existing), `numpy<2`
+overlay; api 10 / 0. New: 5 best-of-N (a transposed first proposal loses to the right
+one by silhouette; ties and worse proposals keep the first; no mask → no sampling; a
+failing sampler is a missing proposal; through the real pipeline N=3 calls the extractor
+at offsets 0, 1, 2 and the winner's metadata says so) + 1 seed-offset test on the lane.
+
+**Not measured.** Whether the 9B's proposals at temperature 0.1 differ enough across
+seeds for a second draw to be worth a call — the `ious` list on every job will say.

@@ -250,6 +250,97 @@ def verify_with_reprojection(ir: Any, *, cv_page: Path | None = None, **kw: Any)
     return verify_sketch_ir(ir, reprojection=report, **kw)
 
 
+def best_of_n_count() -> int:
+    """How many VLM proposals to sample per drawing (``FACTORY_BEST_OF_N``); 1 = off."""
+    from factory_kernel.switches import switch
+
+    try:
+        return max(1, min(8, int(switch("FACTORY_BEST_OF_N", "1"))))
+    except (TypeError, ValueError):
+        return 1
+
+
+async def sample_best_of_n(
+    first: ValidationResult,
+    sampler: Any,
+    *,
+    n: int,
+    cv_page: Path | None,
+    ocr_text: str,
+    stage: Any = None,
+) -> ValidationResult:
+    """§6 best-of-N on the extraction seam: ``n - 1`` further proposals from ``sampler``
+    (``await sampler(seed_offset)`` → ``ValidationResult``), each put through the same
+    pattern expansion and cap as the first, scored against the page's silhouette mask,
+    and chosen by ``best_of_n.select_best`` — a total order under which the greedy first
+    proposal is never beaten by a worse one. No mask, no sampling: without the ink there
+    is nothing deterministic to choose by, and the calls would be spent for nothing.
+    Never raises; a sampler failure is a missing proposal, not a failed job."""
+    if n <= 1 or first.ir is None:
+        return first
+    from factory_kernel.best_of_n import Candidate, never_worse_than_first, select_best
+    from reprojection_masks import front_mask_from_page, score_front
+
+    mask = front_mask_from_page(cv_page)
+    if mask is None:
+        if stage is not None:
+            try:
+                stage.note("best-of-N skipped: no silhouette mask for this page", ja="ベストオブNをスキップ（マスクなし）。")
+            except Exception:  # noqa: BLE001
+                pass
+        return first
+
+    results: list[ValidationResult] = [first]
+    for k in range(1, n):
+        try:
+            extra = await sampler(k)
+        except Exception as exc:  # noqa: BLE001 — a missing proposal, never a failed job
+            print(f"[factory] best-of-N proposal {k} failed: {exc}", flush=True)
+            continue
+        if extra is None or extra.ir is None:
+            continue
+        results.append(cap_vision_result(expand_pattern_result(extra), ocr_text=ocr_text))
+
+    candidates: list[Candidate] = []
+    for i, r in enumerate(results):
+        assert r.ir is not None
+        codes = [c.code for c in (r.ir.clarify or [])]
+        try:
+            iou: float | None = float(score_front(r.ir, mask))
+        except Exception:  # noqa: BLE001 — an unprojectable proposal scores nothing
+            iou = None
+        candidates.append(Candidate(
+            ir=r.ir.model_dump(), verify_ok=not is_blocking(codes),
+            reprojection_iou=iou, label=f"proposal {i}",
+        ))
+    selection = select_best(candidates)
+    if not never_worse_than_first(selection, candidates):
+        # The property the module states; if it ever fails, keep the first and say so.
+        print("[factory] best-of-N: selector would have returned a worse proposal; kept the first", flush=True)
+        return first
+    ious = [c.reprojection_iou for c in candidates]
+    summary = f"n={len(candidates)} chosen={selection.index} ({selection.reason}); ious={ious}"
+    print(f"[factory] best-of-N: {summary}", flush=True)
+    if stage is not None:
+        try:
+            stage.note(f"best-of-N: {summary}", ja=f"ベストオブN: {len(candidates)}案から{selection.index}番を採用。")
+        except Exception:  # noqa: BLE001
+            pass
+    winner = results[selection.index]
+    assert winner.ir is not None
+    ir_dict = winner.ir.model_dump()
+    meta = dict(ir_dict.get("metadata") or {}) if isinstance(ir_dict.get("metadata"), dict) else {}
+    meta["best_of_n"] = {
+        "n": len(candidates), "chosen": selection.index, "reason": selection.reason,
+        "ious": ious, "verify_ok": [c.verify_ok for c in candidates],
+    }
+    ir_dict["metadata"] = meta
+    parsed = parse_sketch_ir(ir_dict)
+    if parsed.ir is None:
+        return winner
+    return ValidationResult(ok=winner.ok, ir=parsed.ir, errors=list(winner.errors), clarify=parsed.clarify)
+
+
 def expand_pattern_result(result: ValidationResult, *, stage: Any = None) -> ValidationResult:
     """§4.2 — a ``bolt_circle`` / ``hole_array`` the model stated as ONE feature becomes
     its holes, deterministically, from the numbers it read (``hole_pattern
@@ -1337,6 +1428,21 @@ async def _run_factory_fugu_pipeline(
         # and verify's answer to it was NO-CAD for a plate that had been read correctly.
         vision_result = expand_pattern_result(vision_result, stage=st)
         vision_result = cap_vision_result(vision_result, ocr_text=ocr_text, stage=st)
+
+        # §6 best-of-N: more proposals from the SAME lane, the silhouette picks. Only the
+        # one-shot lane samples (EUD is a four-pass read whose passes are its sampling).
+        n_proposals = best_of_n_count()
+        if n_proposals > 1 and not factory_eud_enabled() and vision_result.ir is not None:
+            _backend_for_samples = extract_backend
+
+            async def _sample(seed_offset: int) -> ValidationResult:
+                return await extract_sketch_ir(
+                    extract_input, backend=_backend_for_samples, seed_offset=seed_offset
+                )
+
+            vision_result = await sample_best_of_n(
+                vision_result, _sample, n=n_proposals, cv_page=cv_page, ocr_text=ocr_text, stage=st,
+            )
 
         st.set_model(backend=extract_backend, prompt_version=lane)
         vres_ir = vision_result.ir.model_dump() if vision_result.ir is not None else {}

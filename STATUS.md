@@ -9,8 +9,9 @@ Built this day, source-verified, each gated + recorded per job, none measured on
 feature cap · JSON-schema grammar on the VLM · merge orientation · per-view crops (off) · extent bound by
 dimension bands · callout re-read reader (off) · v2 taught to the model + pattern expansion · exact ink from
 vector PDFs · raster ink lane (thick-line faces → outline polygon, dimension lines → spans + mm/px, holes at
-scale, side-view depth) · multi-part sheets located and cropped · per-job switch overrides + `eval/phase0_ab.py`.
-Gates: kernel 617/1 (pre-existing), vision 358/1 (pre-existing), api 10/0, eval 42/0.
+scale, side-view depth) · multi-part sheets located and cropped · best-of-N by silhouette (off) · per-job switch
+overrides + `eval/phase0_ab.py`.
+Gates: kernel 617/1 (pre-existing), vision 364/1 (pre-existing), api 10/0, eval 42/0.
 **NEXT:** on the box, `FACTORY_ALLOW_SWITCH_OVERRIDES=1` on the API, then
 `python projects/shinrai/factory/eval/phase0_ab.py --pairs <stl folder> --jobs-dir <FACTORY_DATA_DIR>` — the
 report reads the records (grammar enforced? crops? binding? IoU distribution) and decides every default.

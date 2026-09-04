@@ -328,6 +328,9 @@ services:
       # Multi-part sheets (part_crops.py): each ① part located from its marker and the ink;
       # a selected part is cropped and every lane reads the crop.
       FACTORY_PART_CROPS: ${FACTORY_PART_CROPS:-1}
+      # Best-of-N (§6): N VLM proposals per drawing, the §6 silhouette picks, never worse than
+      # the first. 1 = off. Each extra proposal is one more VLM call.
+      FACTORY_BEST_OF_N: ${FACTORY_BEST_OF_N:-1}
       # Per-job switch overrides via the x-factory-switches upload header (A/B runs,
       # eval/phase0_ab.py). OFF in production: the API refuses the header with 403.
       FACTORY_ALLOW_SWITCH_OVERRIDES: ${FACTORY_ALLOW_SWITCH_OVERRIDES:-0}

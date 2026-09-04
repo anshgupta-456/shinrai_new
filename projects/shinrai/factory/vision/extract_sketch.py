@@ -673,8 +673,13 @@ async def extract_sketch_ir(
     genius_url: str | None = None,
     model: str | None = None,
     backend: str | None = None,
+    seed_offset: int = 0,
 ) -> ValidationResult:
-    """Call on-prem vision Worker VLM; validate SketchIR fail-closed."""
+    """Call on-prem vision Worker VLM; validate SketchIR fail-closed.
+
+    ``seed_offset`` (best-of-N) moves the sampling seeds so a second proposal is a
+    genuinely different draw; 0 is the greedy first proposal, byte-for-byte as before.
+    """
     backend = (backend or vision_backend()).strip().lower()
     if backend in ("ernie", "ernie-vl", "ernie4.5"):
         from extract_sketch_ernie import extract_sketch_ir_ernie
@@ -699,6 +704,7 @@ async def extract_sketch_ir(
             image_path,
             qwen9b_url=resolve_vision_url(genius_url),
             model=resolve_vision_model(model),
+            seed_offset=seed_offset,
         )
     if backend in ("gemma12b", "12b", "vision12b"):
         from gemma12b_auto_warm import ensure_gemma12b_warm

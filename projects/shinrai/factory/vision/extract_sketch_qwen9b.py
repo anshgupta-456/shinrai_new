@@ -136,8 +136,14 @@ async def extract_sketch_ir_qwen9b(
     *,
     qwen9b_url: str | None = None,
     model: str | None = None,
+    seed_offset: int = 0,
 ) -> ValidationResult:
-    """Call Spark-managed Qwen3.5-9B vision (factory-vlm) for SketchIR JSON."""
+    """Call Spark-managed Qwen3.5-9B vision (factory-vlm) for SketchIR JSON.
+
+    ``seed_offset`` (best-of-N): proposal k uses seeds ``1000 + 100 k + attempt``, so
+    every proposal's retries stay comparable across passes and no two proposals share a
+    seed. Offset 0 is exactly the seeds the lane has always sent.
+    """
     from factory_vlm_spark import (
         assert_approved_model,
         assert_response_model,
@@ -211,7 +217,7 @@ async def extract_sketch_ir_qwen9b(
         # were comparable and a pipeline change could not be told from sampling
         # noise. A retry still re-samples — the seed advances with the attempt —
         # and the recorded seed is now exactly what was sent, on every attempt.
-        attempt_payload["seed"] = 1000 + attempt
+        attempt_payload["seed"] = 1000 + 100 * max(0, int(seed_offset)) + attempt
 
         body: dict[str, Any] | None = None
         # At most ONE re-send per attempt: a server that refuses the grammar is told
@@ -239,7 +245,7 @@ async def extract_sketch_ir_qwen9b(
                     continue
                 paths = _as_image_paths(image_path)
                 if len(paths) > 1:
-                    return await extract_sketch_ir_qwen9b(paths[0], qwen9b_url=qwen9b_url, model=model)
+                    return await extract_sketch_ir_qwen9b(paths[0], qwen9b_url=qwen9b_url, model=model, seed_offset=seed_offset)
                 # A transport/HTTP failure is not a sampling problem — retrying an HTTP
                 # 400 with a new seed just asks the same wrong question again.
                 return ValidationResult(

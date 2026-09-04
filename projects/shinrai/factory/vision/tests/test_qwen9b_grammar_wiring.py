@@ -201,3 +201,13 @@ def test_a_bad_sample_still_retries_with_the_next_seed(wired):
     res = _run(wired)
     assert res.ir is not None, res.errors
     assert [c["seed"] for c in _FakeClient.calls] == [1000, 1001]
+
+
+def test_a_seed_offset_moves_every_seed_of_the_proposal(wired):
+    _FakeClient.script = [(200, _chat_body(GOOD))]
+    asyncio.run(lane.extract_sketch_ir_qwen9b(wired, qwen9b_url=URL, seed_offset=2))
+    assert _FakeClient.calls[0]["seed"] == 1200, "proposal 2, attempt 0"
+    _FakeClient.calls = []
+    _FakeClient.script = [(200, _chat_body(GOOD))]
+    asyncio.run(lane.extract_sketch_ir_qwen9b(wired, qwen9b_url=URL))
+    assert _FakeClient.calls[0]["seed"] == 1000, "offset 0 is the lane's original seed"
