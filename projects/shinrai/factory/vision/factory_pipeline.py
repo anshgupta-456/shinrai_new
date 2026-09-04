@@ -11,6 +11,7 @@ from typing import Any, NamedTuple
 
 from factory_kernel.clarify_policy import is_blocking, is_soft
 from factory_kernel.document_context import score_page_for_drawing
+from factory_kernel.feature_cap import cap_features
 from factory_kernel.hole_normalize import normalize_holes_in_plate
 from factory_kernel.ir import ValidationResult, parse_sketch_ir
 from factory_kernel.merge import merge_sketch_ir
@@ -70,6 +71,8 @@ from drawing_task_plan import (
 from pipeline_a import PipelineAResult, run_pipeline_a, should_run_pipeline_a
 from qa_review import qa_enabled, qa_reverify
 from task_reverify import brief_task_reverify_with_qa
+from view_crops import build_view_crops, view_crops_enabled, with_view_crops
+from part_crops import crop_part, locate_catalog_on_page, part_crops_enabled, shift_regions, units_per_px_for
 from cad_j_planner import (
     attach_cad_j_metadata,
     build_cad_j_output,
@@ -245,6 +248,91 @@ def verify_with_reprojection(ir: Any, *, cv_page: Path | None = None, **kw: Any)
         except Exception:  # noqa: BLE001 — a mask we cannot build is "not checked"
             report = None
     return verify_sketch_ir(ir, reprojection=report, **kw)
+
+
+def expand_pattern_result(result: ValidationResult, *, stage: Any = None) -> ValidationResult:
+    """§4.2 — a ``bolt_circle`` / ``hole_array`` the model stated as ONE feature becomes
+    its holes, deterministically, from the numbers it read (``hole_pattern
+    .expand_pattern_features``). Runs BEFORE the cap so the cap counts the placed holes
+    against the sheet's callouts like any others. Never raises; a no-op returns the same
+    result object."""
+    if result.ir is None:
+        return result
+    try:
+        from factory_kernel.hole_pattern import expand_pattern_features
+
+        expanded, notes = expand_pattern_features(result.ir.model_dump())
+    except Exception as exc:  # noqa: BLE001
+        print(f"[factory] pattern expansion skipped: {exc}", flush=True)
+        return result
+    if expanded is None or not notes or not any(":expanded=" in n for n in notes):
+        return result
+    parsed = parse_sketch_ir(expanded)
+    if parsed.ir is None:
+        return result
+    print(f"[factory] pattern expansion: {', '.join(notes)}", flush=True)
+    if stage is not None:
+        try:
+            stage.note(f"pattern expansion: {', '.join(notes)}", ja="パターン注記から穴を配置しました。")
+        except Exception:  # noqa: BLE001
+            pass
+    return ValidationResult(
+        ok=result.ok and parsed.ok, ir=parsed.ir,
+        errors=[*result.errors, *parsed.errors], clarify=parsed.clarify,
+    )
+
+
+def cap_vision_result(
+    result: ValidationResult, *, ocr_text: str, stage: Any = None
+) -> ValidationResult:
+    """The deterministic cap on what the model enumerated, applied to the extraction
+    result before anything merges it — ``factory_kernel.feature_cap``.
+
+    Sits on the ONE seam every vision lane returns through (one-shot, EUD, the Gemma
+    retry), so a runaway is bounded the same way whichever lane produced it. Pipeline A's
+    own IR is not capped: its holes are PLACED from callouts, not enumerated.
+
+    Never raises, and never makes a job worse: an IR the cap cannot re-parse keeps the
+    original, and a no-op returns the same result object. ``ok`` follows the lane's own
+    contract — ``parse_sketch_ir`` says a document with a clarify is not ``ok`` — so a
+    capped reading takes the same head a reading with a model clarify already takes.
+    """
+    if result.ir is None:
+        return result
+    try:
+        capped, report = cap_features(result.ir.model_dump(), ocr_text=ocr_text)
+    except Exception as exc:  # noqa: BLE001 — the cap is a guard, not a gate
+        print(f"[factory] feature cap skipped: {exc}", flush=True)
+        return result
+    if not report.applied:
+        return result
+    parsed = parse_sketch_ir(capped)
+    if parsed.ir is None:
+        print(f"[factory] feature cap produced an unparseable IR, kept the original: {parsed.errors[:1]}", flush=True)
+        return result
+    summary = (
+        f"holes {report.holes_before}->{report.holes_after} (sheet supports "
+        f"{report.expected_holes}); dropped duplicates={report.dropped_duplicates} "
+        f"outside={report.dropped_outside} overrun={report.dropped_overrun} "
+        f"features={report.dropped_features_overrun}"
+    )
+    print(f"[factory] feature cap applied: {summary}", flush=True)
+    if stage is not None:
+        try:
+            stage.warn(
+                "feature_cap",
+                severity="warn",
+                en=f"Feature cap applied — {summary}.",
+                ja=f"フィーチャ上限を適用 — {summary}。",
+            )
+        except Exception:  # noqa: BLE001 — observability never blocks the job
+            pass
+    return ValidationResult(
+        ok=result.ok and parsed.ok,
+        ir=parsed.ir,
+        errors=[*result.errors, *parsed.errors],
+        clarify=parsed.clarify,
+    )
 
 
 def _cv_detect_page(image_path: Path, vision_images: list[Path] | None) -> Path:
@@ -827,6 +915,54 @@ async def _run_factory_fugu_pipeline(
                         },
                     }
 
+            # Multi-part sheets: locate every ① part on its page from the markers and the
+            # ink, and when one is selected, read ITS region — the crop becomes the page
+            # for every lane (Pipeline A's faces, lines and holes, the extractor, CV, §6).
+            if part_catalog and vision_images and part_crops_enabled() and not invalid_part_selection:
+                page_index = 0
+                if selected_part_id:
+                    chosen = next((p for p in part_catalog if p.get("id") == selected_part_id), None)
+                    page_index = max(0, min(len(vision_images) - 1, int((chosen or {}).get("page") or 1) - 1))
+                upp = units_per_px_for(image_path)
+                part_catalog, locate_notes = locate_catalog_on_page(
+                    part_catalog, vision_images[page_index], payload.get("regions") or [],
+                    units_per_px=upp, page=page_index + 1,
+                )
+                st.note(f"parts located: {', '.join(locate_notes[:6])}", ja="部品の位置を特定しました。")
+                if selected_part_id:
+                    chosen = next((p for p in part_catalog if p.get("id") == selected_part_id), None)
+                    bbox = (chosen or {}).get("bbox")
+                    cropped = crop_part(
+                        vision_images[page_index], tuple(bbox), part_id=selected_part_id
+                    ) if bbox else None
+                    if cropped is not None:
+                        crop_path, origin_px, crop_px = cropped
+                        vision_images = [crop_path]
+                        cv_page = crop_path
+                        page_count = 1
+                        payload = {
+                            **payload,
+                            "regions": shift_regions(
+                                payload.get("regions") or [], origin_px, crop_px,
+                                units_per_px=upp, page=page_index + 1,
+                            ),
+                        }
+                        _stamp_cv_circles(payload, crop_path)
+                        st.note(
+                            f"selected part {selected_part_id} cropped to {crop_px[0]}x{crop_px[1]} px "
+                            f"at {origin_px}; every lane reads the crop",
+                            ja=f"選択部品 {selected_part_id} の領域を切り出しました。",
+                        )
+                    else:
+                        st.note(
+                            f"selected part {selected_part_id} has no located region; reading the whole page",
+                            ja="選択部品の領域が特定できないため、ページ全体を読みます。",
+                        )
+                payload = {
+                    **payload,
+                    "metadata": {**(payload.get("metadata") or {}), "part_catalog": part_catalog},
+                }
+
             if page_count > 1 and designer_enabled() and not multi_part_block:
                 brief = await plan_manufacturing_brief(
                     ocr_text, page_count=page_count, source_name=source_name or image_path.name
@@ -1075,6 +1211,19 @@ async def _run_factory_fugu_pipeline(
         pages = _vision_pages(vision_images, plan, ocr_text=ocr_text)
     vision_input: Path | list[Path] = pages if pages else image_path
 
+    # §5.2 per-view crops (gated, FACTORY_VIEW_CROPS): the EXTRACTOR sees every page and
+    # then every view at native resolution. Everything else — CV, the re-projection
+    # mask, reverify, the part catalog — keeps reading `vision_input`, the pages alone.
+    view_crops: list[Any] = []
+    crop_notes: list[str] = []
+    if pages and view_crops_enabled():
+        job_dir = getattr(rec, "job_dir", None)
+        crops_dir = (Path(job_dir) if job_dir else Path(pages[0]).parent) / "view-crops"
+        view_crops, crop_notes = build_view_crops(pages, out_dir=crops_dir)
+    extract_input: Path | list[Path] = (
+        with_view_crops(pages, view_crops) if view_crops else vision_input
+    )
+
     extract_backend = _extraction_backend(worker)
 
     # ── Feature Recognition (VLM / EUD lane) ──────────────────────────────────
@@ -1113,7 +1262,14 @@ async def _run_factory_fugu_pipeline(
             lane=lane,
             backend=extract_backend,
             vision_pages=len(pages) if pages else 1,
+            view_crops=len(view_crops),
         )
+        if view_crops or crop_notes:
+            st.note(
+                f"view crops: {len(view_crops)} ({', '.join(crop_notes[:8])})",
+                ja=f"ビュー切り出し: {len(view_crops)}件",
+                kind="derivation",
+            )
         # Declared for both lanes: the §3.6 retry re-runs whichever lane extracted,
         # and the EUD retry needs the same reference context the first attempt had.
         gbrain_ctx = ""
@@ -1138,11 +1294,11 @@ async def _run_factory_fugu_pipeline(
                     basis="factory_rag", impact="cosmetic", reversible=True,
                 )
             vision_result = await extract_sketch_ir_via_eud(
-                vision_input, ocr_markdown=ocr_text, gbrain_context=gbrain_ctx,
+                extract_input, ocr_markdown=ocr_text, gbrain_context=gbrain_ctx,
                 backend=extract_backend,
             )
         else:
-            vision_result = await extract_sketch_ir(vision_input, backend=extract_backend)
+            vision_result = await extract_sketch_ir(extract_input, backend=extract_backend)
         # H200 factory-vlm path must never silently fall back to Genius/Gemma.
         from factory_vlm_spark import no_genius_fallback
 
@@ -1167,14 +1323,20 @@ async def _run_factory_fugu_pipeline(
             else:
                 if factory_eud_enabled():
                     gemma_retry = await extract_sketch_ir_via_eud(
-                        vision_input, ocr_markdown=ocr_text, gbrain_context=gbrain_ctx,
+                        extract_input, ocr_markdown=ocr_text, gbrain_context=gbrain_ctx,
                         backend="gemma",
                     )
                 else:
-                    gemma_retry = await extract_sketch_ir(vision_input, backend="gemma")
+                    gemma_retry = await extract_sketch_ir(extract_input, backend="gemma")
                 if gemma_retry.ok or gemma_retry.ir is not None:
                     vision_result = gemma_retry
                     extract_backend = "gemma"
+
+        # Bound the enumeration to the sheet BEFORE anything downstream reads it — the
+        # 152-hole runaway (STL-RESCORE-2026-09-04) reached merge, CV and verify intact,
+        # and verify's answer to it was NO-CAD for a plate that had been read correctly.
+        vision_result = expand_pattern_result(vision_result, stage=st)
+        vision_result = cap_vision_result(vision_result, ocr_text=ocr_text, stage=st)
 
         st.set_model(backend=extract_backend, prompt_version=lane)
         vres_ir = vision_result.ir.model_dump() if vision_result.ir is not None else {}

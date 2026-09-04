@@ -172,3 +172,147 @@ def solve_hole_centers(
         return [], ["hole_pattern_outside"]
     return centers, []
 
+
+
+# ── §4.2 patterns as patterns: a model-emitted bolt_circle / hole_array → holes ──────
+#
+# The prompt asks the model to state a repeated hole set as ONE feature with what the
+# sheet prints (count + P.C.D, or rows/cols + pitch), instead of enumerating N holes —
+# which is where the 152-hole runaway came from. Something has to turn that feature back
+# into holes, deterministically, from the numbers the model read and nothing else. This
+# does, with the same refusals ``solve_hole_centers`` already makes: a grid without a
+# pitch, a circle that does not fit the outline, are notes, not inventions.
+#
+# It expands only when the model did NOT also enumerate the holes (fewer holes than the
+# pattern's count): a model that emitted both the pattern and its holes has already
+# said where they are, and adding a second set on top would be the duplicate the label
+# on the pattern forbids.
+
+PATTERN_FEATURE_TYPES = frozenset({"bolt_circle", "hole_array", "pattern"})
+
+
+def _num(v: object) -> float | None:
+    try:
+        f = float(v)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return None
+    return f if math.isfinite(f) else None
+
+
+def _profile_frame(ir: dict) -> tuple[str, float, float, float, float] | None:
+    """``(kind, x0, y0, w, h)`` of the BASE profile (the first add-op's entity, else the
+    first entity): the frame a pattern is placed in. A path/polygon uses its bbox."""
+    entities = [e for e in (ir.get("entities") or []) if isinstance(e, dict)]
+    if not entities:
+        return None
+    ops = [o for o in (ir.get("ops") or []) if isinstance(o, dict)]
+    base_id = next((str(o.get("profile")) for o in ops if str(o.get("op") or "add") == "add"), None)
+    base = next((e for e in entities if str(e.get("id")) == base_id), entities[0])
+    kind = str(base.get("kind") or "")
+    if kind == "rect":
+        w, h = _num(base.get("width")), _num(base.get("height"))
+        c = base.get("corner") or [0.0, 0.0]
+        if w and h and w > 0 and h > 0:
+            return "rect", float(c[0]), float(c[1]), w, h
+        return None
+    if kind == "circle":
+        d = _num(base.get("diameter"))
+        c = base.get("center") or [0.0, 0.0]
+        if d and d > 0:
+            return "circle", float(c[0]) - d / 2, float(c[1]) - d / 2, d, d
+        return None
+    pts: list[tuple[float, float]] = []
+    if kind == "path":
+        s = base.get("start") or [0.0, 0.0]
+        pts.append((float(s[0]), float(s[1])))
+        for seg in base.get("segments") or []:
+            to = seg.get("to") if isinstance(seg, dict) else None
+            if isinstance(to, (list, tuple)) and len(to) >= 2:
+                pts.append((float(to[0]), float(to[1])))
+    elif kind == "polygon":
+        for p in base.get("points") or []:
+            if isinstance(p, (list, tuple)) and len(p) >= 2:
+                pts.append((float(p[0]), float(p[1])))
+    if len(pts) < 3:
+        return None
+    xs, ys = [p[0] for p in pts], [p[1] for p in pts]
+    return kind, min(xs), min(ys), max(xs) - min(xs), max(ys) - min(ys)
+
+
+def expand_pattern_features(ir: dict) -> tuple[dict, list[str]]:
+    """Return ``(ir, notes)``; the SAME ``ir`` object when nothing expanded."""
+    feats = [f for f in (ir.get("features") or []) if isinstance(f, dict)]
+    patterns = [
+        f for f in feats
+        if str(f.get("kind")) == "feature"
+        and str(f.get("feature_type") or "").lower() in PATTERN_FEATURE_TYPES
+    ]
+    if not patterns:
+        return ir, []
+    holes = [f for f in feats if str(f.get("kind")) == "hole"]
+    frame = _profile_frame(ir)
+    notes: list[str] = []
+    added: list[dict] = []
+    for p in patterns:
+        pid = str(p.get("id") or "pattern")
+        params = p.get("params") if isinstance(p.get("params"), dict) else {}
+        count = int(_num(params.get("count") or params.get("pattern_count")) or 0)
+        dia = _num(params.get("hole_dia") or params.get("diameter") or params.get("hole_diameter"))
+        rows = int(_num(params.get("rows")) or 1)
+        cols = int(_num(params.get("cols")) or 0)
+        if count <= 0 and rows * cols > 0:
+            count = rows * cols
+        if count < 2 or not dia or dia <= 0:
+            notes.append(f"{pid}:missing_count_or_diameter")
+            continue
+        if len(holes) + len(added) >= count:
+            notes.append(f"{pid}:already_enumerated")
+            continue
+        if frame is None:
+            notes.append(f"{pid}:no_profile_frame")
+            continue
+        kind, x0, y0, w, h = frame
+        pcd = _num(params.get("pcd") or params.get("pattern_pcd") or params.get("bolt_circle_diameter"))
+        centers: list[tuple[float, float]]
+        if pcd and pcd > 0:
+            c = p.get("center") if isinstance(p.get("center"), (list, tuple)) and len(p.get("center")) >= 2 else None
+            cx, cy = (float(c[0]), float(c[1])) if c else (x0 + w / 2, y0 + h / 2)
+            start = math.radians(_num(params.get("start_angle")) or 0.0)
+            r = pcd / 2
+            centers = [
+                (cx + r * math.cos(start + 2 * math.pi * i / count),
+                 cy + r * math.sin(start + 2 * math.pi * i / count))
+                for i in range(count)
+            ]
+            hr = dia / 2
+            if kind == "circle":
+                fits = r + hr <= w / 2 + 1e-6
+            else:
+                fits = all(x0 <= x - hr and x + hr <= x0 + w and y0 <= y - hr and y + hr <= y0 + h for x, y in centers)
+            if not fits:
+                notes.append(f"{pid}:bolt_circle_outside")
+                continue
+        else:
+            pat = HolePattern(
+                diameter=dia, count=count, rows=max(1, rows), cols=cols or count,
+                pitch_x=_num(params.get("pitch_x") or params.get("pitch")),
+                pitch_y=_num(params.get("pitch_y")),
+                offset_x=_num(params.get("offset_x")), offset_y=_num(params.get("offset_y")),
+                centered_x=bool(params.get("centered_x")), centered_y=bool(params.get("centered_y")),
+            )
+            local, unresolved = solve_hole_centers(pat, width=w, height=h)
+            if unresolved or not local:
+                notes.append(f"{pid}:{unresolved[0] if unresolved else 'unplaceable'}")
+                continue
+            centers = [(x0 + x, y0 + y) for x, y in local]
+        for i, (x, y) in enumerate(centers, start=1):
+            added.append({"kind": "hole", "id": f"{pid}_h{i}", "center": [round(x, 3), round(y, 3)], "diameter": dia})
+        notes.append(f"{pid}:expanded={len(centers)}")
+    if not added:
+        return ir, notes
+    out = dict(ir)
+    out["features"] = [*feats, *added]
+    meta = dict(out.get("metadata") or {}) if isinstance(out.get("metadata"), dict) else {}
+    meta["pattern_expansion"] = {"added": len(added), "notes": notes}
+    out["metadata"] = meta
+    return out, notes

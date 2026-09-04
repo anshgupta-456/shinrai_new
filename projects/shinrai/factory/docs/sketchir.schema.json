@@ -192,6 +192,8 @@
                 "vlm",
                 "ocr_callout",
                 "extent_guess",
+                "ocr_positioned",
+                "ink_span",
                 "cv",
                 "constraint_graph",
                 "operator"
@@ -386,6 +388,8 @@
                 "vlm",
                 "ocr_callout",
                 "extent_guess",
+                "ocr_positioned",
+                "ink_span",
                 "cv",
                 "constraint_graph",
                 "operator"
@@ -736,6 +740,8 @@
                 "vlm",
                 "ocr_callout",
                 "extent_guess",
+                "ocr_positioned",
+                "ink_span",
                 "cv",
                 "constraint_graph",
                 "operator"

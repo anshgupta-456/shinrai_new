@@ -44,7 +44,7 @@ import contextvars
 import hashlib
 import json
 from pathlib import Path
-from typing import Any, Iterator
+from typing import Any, Callable, Iterator
 
 from factory_kernel.trace_store import append_event, trace_dir
 from json_repair import repair_json_detailed
@@ -93,12 +93,20 @@ def record_extraction(
     repair_stages: list[str] | None = None,
     parsed: dict[str, Any] | None = None,
     parse_error: str | None = None,
+    grammar: str | None = None,
+    schema_violations: list[str] | None = None,
+    crops: int | None = None,
 ) -> str | None:
     """Persist one attempt. Returns the raw sha, or ``None`` when nothing was written.
 
     Never raises. A blob that already exists (an identical retry) is not rewritten; the
     event line is always appended, because the attempt happened even if its bytes did not
     change.
+
+    ``grammar`` is the response_format mode the attempt was SENT with (``json_schema``,
+    ``json_object``, ``json_object_fallback``, ``off``); ``schema_violations`` is where the
+    parsed answer departs from that schema. Together they say whether the server enforced
+    the grammar — a non-empty list on a ``json_schema`` attempt means it did not.
     """
     job_dir = _SINK.get()
     if job_dir is None:
@@ -121,6 +129,8 @@ def record_extraction(
                 "repair_stages": list(repair_stages or []),
                 "parsed": parsed,
                 "parse_error": parse_error,
+                "grammar": grammar,
+                "schema_violations": list(schema_violations or []),
             }
             tmp = path.with_suffix(".json.tmp")
             tmp.write_text(json.dumps(blob, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -137,12 +147,16 @@ def record_extraction(
                 "seed": seed,
                 "finish_reason": finish_reason,
                 "pages": pages,
+                # §5.2 per-view crops the attempt saw after its pages (None = not counted).
+                "crops": crops,
                 "raw_sha256": sha,
                 "raw_chars": len(raw),
                 "truncated": truncated,
                 "repair_stages": list(repair_stages or []),
                 "parse_ok": parse_error is None and parsed is not None,
                 "parse_error": parse_error,
+                "grammar": grammar,
+                "schema_violations": list(schema_violations or []),
             },
         )
         return sha
@@ -161,6 +175,9 @@ def parse_model_json_recorded(
     finish_reason: str | None = None,
     pass_name: str | None = None,
     pages: int | None = None,
+    grammar: str | None = None,
+    conformance: Callable[[dict[str, Any]], list[str]] | None = None,
+    crops: int | None = None,
 ) -> dict[str, Any]:
     """Parse the model's answer — repairing SYNTAX, never content — and record the attempt.
 
@@ -168,14 +185,18 @@ def parse_model_json_recorded(
     re-raised unchanged after recording, so every caller's existing error handling keeps
     its meaning. Values are never invented: the numbers still belong to OCR (invariant #2),
     and the record is evidence about the model, not an input to anything.
+
+    ``conformance`` (optional) scores the PARSED answer against the grammar the attempt
+    was sent with; its result is recorded, never acted on — a document that violates the
+    schema still goes on to the normaliser exactly as before.
     """
     try:
         data, stages, repaired = repair_json_detailed(raw)
     except Exception as exc:
         record_extraction(
             lane=lane, raw=raw, model=model, url=url, attempt=attempt, seed=seed,
-            finish_reason=finish_reason, pass_name=pass_name, pages=pages,
-            parse_error=f"{type(exc).__name__}: {exc}",
+            finish_reason=finish_reason, pass_name=pass_name, pages=pages, crops=crops,
+            parse_error=f"{type(exc).__name__}: {exc}", grammar=grammar,
         )
         raise
     if stages:
@@ -184,13 +205,20 @@ def parse_model_json_recorded(
         err = f"model returned {type(data).__name__}, not a JSON object"
         record_extraction(
             lane=lane, raw=raw, model=model, url=url, attempt=attempt, seed=seed,
-            finish_reason=finish_reason, pass_name=pass_name, pages=pages,
-            repaired=repaired, repair_stages=stages, parse_error=err,
+            finish_reason=finish_reason, pass_name=pass_name, pages=pages, crops=crops,
+            repaired=repaired, repair_stages=stages, parse_error=err, grammar=grammar,
         )
         raise ValueError(err)
+    violations: list[str] = []
+    if conformance is not None:
+        try:
+            violations = list(conformance(data))
+        except Exception:  # noqa: BLE001 — a scorer bug must not cost the reading
+            violations = ["conformance_check_failed"]
     record_extraction(
         lane=lane, raw=raw, model=model, url=url, attempt=attempt, seed=seed,
-        finish_reason=finish_reason, pass_name=pass_name, pages=pages,
+        finish_reason=finish_reason, pass_name=pass_name, pages=pages, crops=crops,
         repaired=repaired, repair_stages=stages, parsed=data,
+        grammar=grammar, schema_violations=violations,
     )
     return data

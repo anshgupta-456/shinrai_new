@@ -284,3 +284,61 @@ def test_tolerance_callout_is_not_treated_as_markup() -> None:
 
 def test_strip_markup_keeps_cell_text() -> None:
     assert "SUS304" in strip_markup('<td rowspan="3">SUS304</td>')
+
+
+# ── the extent pair is oriented by the entity, not by "wider than tall" ──────
+# STL-RESCORE-2026-09-04: a dimension-less 495 x 660 IR became 660 x 495 in merge.
+
+
+def _extent_payload(text: str) -> dict:
+    return {"chunks": [{"content": text, "page_start": 1, "page_end": 1}], "regions": [], "metadata": {}}
+
+
+def _rect_ir(width, height) -> dict:
+    ent = {"id": "plate", "kind": "rect", "corner": [0, 0]}
+    if width is not None:
+        ent["width"] = width
+    if height is not None:
+        ent["height"] = height
+    return {
+        "units": "mm", "view": "front", "entities": [ent], "dimensions": [], "features": [],
+        "ops": [{"kind": "extrude", "profile": "plate", "height": 6}],
+    }
+
+
+def _plate_and_guess(merged: dict) -> tuple[tuple[float, float], dict]:
+    plate = merged["entities"][0]
+    guess = {d["id"]: d for d in merged["dimensions"] if d.get("source") == "extent_guess"}
+    return (float(plate["width"]), float(plate["height"])), guess
+
+
+def test_extent_pair_keeps_a_taller_than_wide_plate_oriented() -> None:
+    merged = merge_sketch_ir(_rect_ir(495, 660), _extent_payload("BASE PLATE SS400 495 x 660 t6"))
+    (w, h), guess = _plate_and_guess(merged)
+    assert (w, h) == (495.0, 660.0), "the larger linear is the HEIGHT of a portrait plate"
+    assert guess["ocr_w"]["value"] == 495.0 and guess["ocr_w"]["target"] == "plate.w"
+    assert guess["ocr_h"]["value"] == 660.0 and guess["ocr_h"]["target"] == "plate.h"
+
+
+def test_extent_pair_matching_numbers_follow_the_entity_either_way() -> None:
+    merged = merge_sketch_ir(_rect_ir(660, 495), _extent_payload("495 x 660 t6"))
+    (w, h), _ = _plate_and_guess(merged)
+    assert (w, h) == (660.0, 495.0)
+
+
+def test_extent_pair_unmatched_follows_the_entity_aspect() -> None:
+    # The complex_1 shape: the model drew 495 x 660, OCR read 991 and 0911 off a rotated scan.
+    (w, h), _ = _plate_and_guess(merge_sketch_ir(_rect_ir(495, 660), _extent_payload("991 x 911")))
+    assert (w, h) == (911.0, 991.0), "portrait entity → the larger guess is the height"
+    (w, h), _ = _plate_and_guess(merge_sketch_ir(_rect_ir(660, 495), _extent_payload("991 x 911")))
+    assert (w, h) == (991.0, 911.0), "landscape entity → the larger guess is the width"
+
+
+def test_extent_pair_without_entity_size_keeps_larger_to_width() -> None:
+    (w, h), _ = _plate_and_guess(merge_sketch_ir(_rect_ir(None, None), _extent_payload("495 x 660 t6")))
+    assert (w, h) == (660.0, 495.0), "nothing to orient by: the old rule stands"
+
+
+def test_extent_pair_square_entity_keeps_larger_to_width() -> None:
+    (w, h), _ = _plate_and_guess(merge_sketch_ir(_rect_ir(100, 100), _extent_payload("200 x 120")))
+    assert (w, h) == (200.0, 120.0)

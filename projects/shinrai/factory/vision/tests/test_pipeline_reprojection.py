@@ -137,28 +137,28 @@ def test_an_unreadable_page_leaves_the_report_null_not_failed(monkeypatch, tmp_p
     assert not any(str(i.get("code", "")).startswith("reprojection") for i in report.get("issues") or [])
 
 
-def test_merge_transposes_a_dimensionless_plate_and_reprojection_catches_it(
+def test_merge_orients_a_dimensionless_plate_to_the_drawn_entity(
     monkeypatch, tmp_path: Path
 ) -> None:
-    """A defect this check found on its first end-to-end run, pinned so it stays visible.
+    """The defect this check found on its first end-to-end run, now closed.
 
-    `merge.py` synthesises the plate span from "the two largest distinct linears" and
-    assigns width = the LARGER one — an assumption that parts are wider than tall — then
-    overwrites the entity in place. On a 495 x 660 drawing whose vision IR carries no
-    dimensions, the correct 495 x 660 entity becomes 660 x 495: same area, same two
-    numbers, and every numeric gate passes it. The silhouette does not — the CV outline
-    aspect is 0.75 and the solid's is 1.33. This is what `reprojection: null` was hiding.
+    `merge.py` used to synthesise the plate span from "the two largest distinct linears"
+    and assign width = the LARGER one — an assumption that parts are wider than tall —
+    then overwrite the entity in place. On a 495 x 660 drawing whose vision IR carries
+    no dimensions, the correct 495 x 660 entity became 660 x 495: same area, same two
+    numbers, every numeric gate green. The silhouette did not agree — CV outline aspect
+    0.75, solid 1.33 — which is what `reprojection: null` had been hiding.
 
-    The fix belongs in merge (orient the pair to the drawn aspect, do not overwrite a
-    vision entity) and is a separate change; until then this test is the record.
+    `merge._orient_extent_pair` now orients the pair by the entity the model drew. The
+    plate keeps its orientation and the silhouette check, the one that caught this,
+    passes it.
     """
     img = _sheet(tmp_path, 495, 660)
     res = _run(monkeypatch, img, _vlm_ir(495, 660, with_dims=False))
     d = res.ir.model_dump()
     plate = d["entities"][0]
-    assert (plate["width"], plate["height"]) == (660.0, 495.0), "merge transposed the plate"
+    assert (plate["width"], plate["height"]) == (495.0, 660.0), "merge transposed the plate"
     report = _report(res)
     rp = report["reprojection"]
-    assert rp is not None and rp["ok"] is False
-    assert rp["min_iou"] < 0.85
-    assert "reprojection_mismatch_advisory" in {i.get("code") for i in report.get("issues") or []}
+    assert rp is not None and rp["ok"] is True, rp
+    assert "reprojection_mismatch_advisory" not in {i.get("code") for i in report.get("issues") or []}

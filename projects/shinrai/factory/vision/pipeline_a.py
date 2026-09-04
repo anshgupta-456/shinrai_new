@@ -9,10 +9,24 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from callout_reread import apply_callout_reread, callout_reread_enabled
 from dispatch import DispatchResult, InputKind, classify_input
 from engineering_parser import DrawingParseResult, cv_backend_status, parse_drawing_pages
+from engineering_parser.ink_dimensions import detect_dimension_lines, ink_dimensions_enabled
+from engineering_parser.ink_faces import ink_faces_enabled, part_face
 from factory_kernel.cad_j_repair import repair_ir_from_verify
 from factory_kernel.constraint_graph import build_constraint_graph
+from factory_kernel.dimension_binding import ExtentBinding, Span, bind_plate_extent, positioned_linears
+from factory_kernel.ink_holes import InkHolePx, InkHoles, holes_from_ink
+from factory_kernel.switches import switch_on
+from vector_pdf import (
+    VectorPage,
+    extract_vector_page,
+    vector_outline,
+    vector_pdf_enabled,
+    vector_regions,
+    write_outline_sidecar,
+)
 from factory_kernel.cad_workspace import build_cad_workspace
 from factory_kernel.ir import ValidationResult, parse_sketch_ir
 from factory_kernel.ir_from_constraints import ir_from_constraints
@@ -43,6 +57,161 @@ class PipelineAResult:
     skipped_vlm: bool = False
 
 
+def _units_per_px(image_path: Path) -> float:
+    """Region bbox units per rendered pixel: PDF points at the render DPI, else pixels."""
+    if Path(image_path).suffix.lower() != ".pdf":
+        return 1.0
+    try:
+        dpi = float(os.environ.get("FACTORY_SKETCH_RENDER_DPI", "200"))
+    except (TypeError, ValueError):
+        dpi = 200.0
+    return 72.0 / dpi if dpi > 0 else 1.0
+
+
+def extent_binding_enabled() -> bool:
+    return switch_on("FACTORY_EXTENT_BINDING", default=True)
+
+
+def _vector_page_for(image_path: Path) -> VectorPage | None:
+    """Page 1 of a vector PDF as exact ink, or None (not a PDF, disabled, a scan)."""
+    if not vector_pdf_enabled() or Path(image_path).suffix.lower() != ".pdf":
+        return None
+    vp = extract_vector_page(image_path, 0)
+    if vp is None or not vp.is_drawing:
+        return None
+    return vp
+
+
+def ink_holes_enabled() -> bool:
+    return switch_on("FACTORY_INK_HOLES", default=True)
+
+
+def _extent_binding_hint(
+    pages: list[Path], image_path: Path, parse: DrawingParseResult,
+    vector: VectorPage | None = None,
+    ocr_text: str = "",
+) -> tuple[ExtentBinding | None, InkHoles | None]:
+    """``(extent binding, ink holes)`` for page 1 — the ink lane's evidence for the plate.
+
+    The outline is the vector PDF's exact ink when there is one, else the face the
+    THICK strokes enclose, else the raster contour; whichever it is, it is left beside
+    the rendered page for the §6 mask. Dimension lines bind numbers to spans and give a
+    scale; the face's circular holes become holes at that scale. ``(None, None)``
+    whenever the page cannot be read: the caller keeps the old guess."""
+    if not extent_binding_enabled() or not pages:
+        return None, None
+    page = Path(pages[0])
+    if page.suffix.lower() == ".pdf" or not page.is_file():
+        return None, None
+    try:
+        from PIL import Image
+
+        outline_bbox = None
+        outline_px: tuple[float, float] | None = None
+        face = None
+        if vector is not None:
+            bbox, polygon, _notes = vector_outline(vector)
+            if bbox is not None and polygon is not None:
+                outline_bbox = bbox
+                write_outline_sidecar(page, polygon, bbox, (vector.width_pt, vector.height_pt))
+        if outline_bbox is None and ink_faces_enabled():
+            # The raster ink lane: the face the THICK lines enclose, as a clean polygon.
+            face, _face_notes = part_face(page)
+            if face is not None:
+                outline_bbox = face.bbox
+                # A dimension measures to the stroke's centreline; the face is its inner
+                # edge. Measure the part where the draughtsman did.
+                outline_px = face.centerline_px_extent
+                write_outline_sidecar(
+                    page, face.polygon, face.bbox,
+                    (float(face.page_px[0]), float(face.page_px[1])), source="ink_faces",
+                )
+        if outline_bbox is None:
+            from engineering_parser.geometry_cv import detect_part_outline
+
+            outline, _rejected, _notes = detect_part_outline(page)
+            if outline is None:
+                return None, None
+            outline_bbox = outline.bbox
+        with Image.open(page) as im:
+            page_px = im.size
+        linears = positioned_linears(
+            parse.dimensions or [], page_px, units_per_px=_units_per_px(image_path)
+        )
+        # Slice two of the ink lane: the dimension lines, so a number is bound to the
+        # span it measures and the outline's pixel extent gets a scale.
+        spans: list[Span] = []
+        if ink_dimensions_enabled():
+            lines, _line_notes = detect_dimension_lines(page)
+            spans = [Span(axis=l.axis, start=l.start, end=l.end, span_px=l.span_px) for l in lines]
+        if outline_px is None:
+            outline_px = (
+                (outline_bbox[2] - outline_bbox[0]) * page_px[0],
+                (outline_bbox[3] - outline_bbox[1]) * page_px[1],
+            )
+        # The view sharing the primary's rows is the side view; the thick ink inside it
+        # is the part's depth as drawn. Bound like the extent: a span across it, or the
+        # scale over its pixels.
+        side_extent = side_px = None
+        if side_view_depth_enabled():
+            side = _side_view_extent(page, outline_bbox)
+            if side is not None:
+                side_extent, side_px = side
+        binding = bind_plate_extent(
+            outline_bbox, linears, page=1, spans=spans, outline_px=outline_px,
+            side_extent=side_extent, side_px=side_px,
+        )
+
+        # Slice three: the holes the sheet DREW, at that scale. A scale from the
+        # dimension lines is preferred; failing that, the bound extent over the
+        # outline's pixels is one — the same measurement from the other end.
+        holes: InkHoles | None = None
+        if face is not None and ink_holes_enabled():
+            px_per_mm: float | None = binding.scale.px_per_mm if binding.scale else None
+            if not px_per_mm:
+                if binding.width is not None and binding.width.value > 0:
+                    px_per_mm = outline_px[0] / binding.width.value
+                elif binding.height is not None and binding.height.value > 0:
+                    px_per_mm = outline_px[1] / binding.height.value
+            holes = holes_from_ink(
+                [InkHolePx(h.center, h.radius_px, h.circularity) for h in face.holes],
+                frame_px=face.centerline_px_bbox,
+                page_px=(float(page_px[0]), float(page_px[1])),
+                px_per_mm=px_per_mm,
+                stroke_px=face.stroke_px,
+                ocr_text=ocr_text,
+            )
+        return binding, holes
+    except Exception:  # noqa: BLE001 — a hint, never a gate
+        return None, None
+
+
+def side_view_depth_enabled() -> bool:
+    return switch_on("FACTORY_SIDE_VIEW_DEPTH", default=True)
+
+
+def _side_view_extent(page: Path, primary: tuple[float, float, float, float]):
+    """The thick-ink extent of the view that shares the primary's rows and sits beside
+    it — the side view — as ``(normalised bbox, pixel extent)``, or None."""
+    from engineering_parser.ink_faces import thick_extent_within
+    from engineering_parser.view_segment import segment_views
+
+    regions, _notes = segment_views(page)
+    px0, py0, px1, py1 = primary
+    best = None
+    for r in regions:
+        bx0, by0, bx1, by1 = r.bbox
+        if r.role != "horizontal":
+            continue
+        if bx1 <= px0 or bx0 >= px1:  # beside the primary, not over it
+            gap = min(abs(bx0 - px1), abs(px0 - bx1))
+            if best is None or gap < best[0]:
+                best = (gap, r.bbox)
+    if best is None:
+        return None
+    return thick_extent_within(page, best[1])
+
+
 def pipeline_mode() -> str:
     return PIPELINE_MODE
 
@@ -67,6 +236,12 @@ async def run_pipeline_a(
     """
     rec = recorder or NullRecorder()
     regions = list(payload.get("regions") or [])
+    # A vector PDF's own text runs are positioned regions with no OCR in the loop; they
+    # stand in only when the ingest supplied none, so a lane that already positioned
+    # its text is never second-guessed.
+    vector = _vector_page_for(image_path)
+    if vector is not None and not regions and vector.texts:
+        regions = vector_regions(vector)
     dispatch = classify_input(
         image_path,
         ocr_text=ocr_text,
@@ -105,6 +280,16 @@ async def run_pipeline_a(
     # ── Feature Recognition (deterministic lane) ──────────────────────────────
     with rec.stage(StageId.FEATURE_RECOGNITION) as st:
         parse = parse_drawing_pages(selected_pages, ocr_text, regions=regions)
+        if callout_reread_enabled():
+            # §3.2 — a full-resolution second look at page 1's unresolved callouts.
+            reread_notes = apply_callout_reread(
+                parse, page=Path(selected_pages[0]), regions=regions,
+                ocr_text=ocr_text, units_per_px=_units_per_px(image_path),
+            )
+            st.note(
+                f"callout re-read: {', '.join(reread_notes[:8])}",
+                ja="寸法注記の再読込を実行しました。",
+            )
         detected = [
             {
                 "type": str(getattr(d, "kind", "") or "dimension"),
@@ -171,6 +356,14 @@ async def run_pipeline_a(
                 ),
             )
 
+    # The ink lane's evidence for the plate — outline, bound extent, scale, drawn holes —
+    # computed BEFORE the constraint stage, because a pattern the text cannot place but
+    # the sheet drew must not block CAD planning on a missing pitch.
+    positioned, ink_holes = _extent_binding_hint(
+        selected_pages, image_path, parse, vector=vector, ocr_text=ocr_text
+    )
+    drawn_holes = len(ink_holes.features) if ink_holes is not None else 0
+
     bend_meta = None
     if parse.bend is not None:
         bend_meta = {
@@ -188,6 +381,7 @@ async def run_pipeline_a(
             part_family=parse.part_family.value,
             bend=bend_meta,
             parsed_dimensions=parse.dimensions,
+            drawn_holes=drawn_holes,
         )
         st.set_input(refs=[A_OCR_TEXT], part_family=parse.part_family.value, bend=bend_meta)
         st.set_understanding({
@@ -269,8 +463,28 @@ async def run_pipeline_a(
 
     # ── Base Feature ──────────────────────────────────────────────────────────
     with rec.stage(StageId.BASE_FEATURE) as st:
-        ir_dict, conf = ir_from_constraints(graph, ocr_text)
+        # The plate extent read by WHERE the numbers sit (dimension_binding) — the
+        # answer to 991 x 911 on a 495 x 660 part — and the holes the sheet drew, both
+        # computed above the constraint stage. None keeps the largest-linears guess.
+        ir_dict, conf = ir_from_constraints(graph, ocr_text, positioned=positioned, ink_holes=ink_holes)
         st.set_input(refs=[A_CONSTRAINT_GRAPH, A_OCR_TEXT])
+        if vector is not None and isinstance(ir_dict, dict):
+            meta = ir_dict.setdefault("metadata", {})
+            if isinstance(meta, dict):
+                meta["vector_pdf"] = {
+                    "segments": len(vector.segments),
+                    "texts": len(vector.texts),
+                    "notes": list(vector.notes),
+                }
+        if positioned is not None:
+            st.note(
+                "plate extent binding: "
+                + (f"width={positioned.width.value} ({positioned.width.side})" if positioned.width else "width=unbound")
+                + ", "
+                + (f"height={positioned.height.value} ({positioned.height.side})" if positioned.height else "height=unbound")
+                + f"; {', '.join(positioned.notes)}",
+                ja="外形寸法を寸法記入位置から結び付けました。",
+            )
         if ir_dict is None:
             st.set_status(StageStatus.FAIL)
             st.set_next_action(NextAction.ESCALATE)

@@ -223,8 +223,15 @@ def build_constraint_graph(
     part_family: str = "unknown",
     bend: dict[str, Any] | None = None,
     parsed_dimensions: list[Any] | None = None,
+    drawn_holes: int = 0,
 ) -> ConstraintGraph:
-    """Build a constraint graph from OCR labels and parse metadata."""
+    """Build a constraint graph from OCR labels and parse metadata.
+
+    ``drawn_holes`` is how many holes the ink lane placed from the sheet's own drawing
+    (``ink_holes``). A pattern the TEXT cannot place — no pitch, no offset — is not
+    unresolved when the sheet drew it; those codes are replaced by a note, and CAD
+    planning is not blocked on a number the draughtsman never wrote.
+    """
     dims = parse_ocr_dimensions(ocr_text)
     source_dims = parsed_dimensions if parsed_dimensions is not None else dims
     nodes = [
@@ -324,7 +331,8 @@ def build_constraint_graph(
         confidence = max(0.2, confidence - 0.15)
 
     edges = _build_edges(nodes, ocr_text, expected_holes, linears)
-    if hole_pattern.count and not hole_pattern.pcd and not hole_pattern.coordinates:
+    placed_by_ink = drawn_holes >= 1
+    if hole_pattern.count and not hole_pattern.pcd and not hole_pattern.coordinates and not placed_by_ink:
         if hole_pattern.cols > 1 and hole_pattern.pitch_x is None:
             unresolved.append("hole_pitch_x_missing")
         if hole_pattern.rows > 1 and hole_pattern.pitch_y is None:
@@ -343,6 +351,7 @@ def build_constraint_graph(
         expected_hole_count=expected_holes,
         metadata={
             **({"bend": bend} if bend else {}),
+            **({"hole_positions_from_ink": drawn_holes} if placed_by_ink else {}),
             "hole_pattern": {
                 "diameter": hole_pattern.diameter,
                 "count": hole_pattern.count,

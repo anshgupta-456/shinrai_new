@@ -171,6 +171,8 @@ DimensionSource = Literal[
     "vlm",              # read off the page by the vision model and bound to a target
     "ocr_callout",      # a specific printed callout (φ, W×H, t=) parsed from OCR text
     "extent_guess",     # the two largest linears on the sheet, assumed to be the outline
+    "ocr_positioned",   # an OCR number sitting in the outline's dimension band (dimension_binding)
+    "ink_span",         # an OCR number ON the dimension line whose ends are the outline's edges
     "cv",               # measured from pixels by the deterministic CV lane
     "constraint_graph", # solved from other dimensions by the constraint graph
     "operator",         # typed or confirmed by a human in review

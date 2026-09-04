@@ -4,6 +4,7 @@ Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
 """
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from typing import Any, Callable
 
@@ -119,8 +120,23 @@ def _match_region(dim: OcrDimension, regions: list[dict[str, Any]]) -> dict[str,
     if not regions or not dim.source:
         return None
     needle = dim.source.strip()[:12]
+    if not needle:
+        return None
+    # Digit-bounded on both sides: a plain substring test bound the feature dimension
+    # "60" to the region that read "660", and a wrong bbox is worse than none.
+    exact = re.compile(r"(?<![0-9.])" + re.escape(needle) + r"(?![0-9.])")
     for reg in regions:
         text = str(reg.get("text") or reg.get("content") or "")
-        if needle and needle in text:
+        if exact.search(text):
+            return reg
+    # The OCR text and the regions need not spell a callout the same way ("495 mm" in
+    # the page text, "495" in the run a vector PDF positions). Fall back to the number.
+    number = re.match(r"\s*([0-9]+(?:\.[0-9]+)?)", needle)
+    if number is None:
+        return None
+    token = re.compile(r"(?<![0-9.])" + re.escape(number.group(1)) + r"(?![0-9.])")
+    for reg in regions:
+        text = str(reg.get("text") or reg.get("content") or "")
+        if token.search(text):
             return reg
     return None

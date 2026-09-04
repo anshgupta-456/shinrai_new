@@ -53,7 +53,31 @@ MASK_SIZE = int(os.environ.get("FACTORY_REPROJECTION_MASK_SIZE", "96"))
 Mask = list[list[bool]]
 
 
+def _sidecar_mask(image_path: str, size: int) -> Mask | None:
+    """The EXACT outline a vector PDF left beside the rendered page (``vector_pdf``),
+    in the same handedness the raster branch below produces. The sidecar's polygon is
+    normalised, so it is un-normalised by the page's point size — the fit is
+    scale-invariant, and points preserve the part's aspect the way pixels do."""
+    from vector_pdf import read_outline_sidecar
+
+    data = read_outline_sidecar(Path(image_path))
+    if not data:
+        return None
+    try:
+        page_w, page_h = (float(v) for v in data.get("page_pt") or (1.0, 1.0))
+        pts = [(float(x) * page_w, -float(y) * page_h) for x, y in data["polygon"]]
+    except (TypeError, ValueError):
+        return None
+    if len(pts) < 3 or page_w <= 0 or page_h <= 0:
+        return None
+    return rasterize(Silhouette(view="front", outer=pts), size=size)
+
+
 def _front_mask_uncached(image_path: str, size: int) -> Mask | None:
+    exact = _sidecar_mask(image_path, size)
+    if exact is not None:
+        return exact
+
     from engineering_parser.geometry_cv import detect_part_outline
 
     outline, _rejected, _notes = detect_part_outline(Path(image_path))
@@ -130,7 +154,9 @@ def edge_scorer_enabled() -> bool:
     must earn the right to overrule a deterministic rule, and the way it earns it is
     the re-score with this on and off, not a default.
     """
-    return os.environ.get("FACTORY_EDGE_SCORER", "0").strip().lower() in ("1", "true", "on", "yes")
+    from factory_kernel.switches import switch_on
+
+    return switch_on("FACTORY_EDGE_SCORER", default=False)
 
 
 def edge_scorer_for(image_path: Path | None) -> Callable[[SketchIR], float] | None:

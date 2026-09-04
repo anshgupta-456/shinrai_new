@@ -46,7 +46,9 @@ _OCR_MAX = int(os.environ.get("FACTORY_EUD_OCR_MAX_CHARS", "8000"))
 
 
 def factory_eud_multipass_enabled() -> bool:
-    return os.environ.get("FACTORY_EUD_MULTIPASS", "0") == "1"
+    from factory_kernel.switches import switch_on
+
+    return switch_on("FACTORY_EUD_MULTIPASS", default=False)
 
 
 def assemble_feature_confidence(
@@ -112,7 +114,9 @@ that differs is the short instruction at the very end, where it costs nothing.
 """
 
 
-def build_pass_parts(image_urls: list[str], instruction: str) -> list[dict[str, Any]]:
+def build_pass_parts(
+    image_urls: list[str], instruction: str, labels: list[str] | None = None
+) -> list[dict[str, Any]]:
     """User-message parts for one pass: pages FIRST, the pass instruction LAST.
 
     Split out as a pure function because the property that matters here is not
@@ -120,10 +124,19 @@ def build_pass_parts(image_urls: list[str], instruction: str) -> list[dict[str, 
     one pass to the next. That is exactly the kind of thing a well-meaning edit
     reverts (moving the instruction back to the top reads more natural), so it is
     asserted in tests rather than left to review.
+
+    ``labels`` (one per image, from ``view_crops.image_labels``) lets a per-view crop
+    announce itself; absent, every image is a numbered page as before. The labels are
+    a function of the image list alone, so the prefix stays identical across passes.
     """
     parts: list[dict[str, Any]] = []
-    for i, url in enumerate(image_urls, 1):
-        parts.append({"type": "text", "text": f"Drawing page {i}"})
+    names = (
+        list(labels)
+        if labels is not None and len(labels) == len(image_urls)
+        else [f"Drawing page {i}" for i in range(1, len(image_urls) + 1)]
+    )
+    for name, url in zip(names, image_urls):
+        parts.append({"type": "text", "text": name})
         parts.append({"type": "image_url", "image_url": {"url": url}})
     parts.append({"type": "text", "text": instruction})
     return parts
@@ -133,6 +146,7 @@ async def _pass(
     client: httpx.AsyncClient, url: str, model: str, *,
     instruction: str, image_urls: list[str], max_tokens: int = _PASS_MAX_TOKENS,
     pass_name: str = "",
+    labels: list[str] | None = None,
 ) -> dict[str, Any]:
     """One focused VLM call → parsed JSON (or {} on any failure).
 
@@ -143,7 +157,7 @@ async def _pass(
         "model": model,
         "messages": [
             {"role": "system", "content": _SYS_SHARED},
-            {"role": "user", "content": build_pass_parts(image_urls, instruction)},
+            {"role": "user", "content": build_pass_parts(image_urls, instruction, labels=labels)},
         ],
         "response_format": {"type": "json_object"},
         "reasoning_effort": "none",
@@ -235,15 +249,22 @@ async def extract_eud_multipass(
     # Encode each page ONCE for the whole document. This happened inside every pass,
     # so a 4-page drawing was read off disk and base64-encoded sixteen times.
     image_urls = [_image_to_data_url(pth) for pth in images]
+    # §5.2: only when a per-view crop is among the images does a label list travel with
+    # the passes; plain pages keep the numbered default, byte-identical to before.
+    from view_crops import count_view_crops, image_labels
+
+    pass_kw: dict[str, Any] = (
+        {"labels": image_labels(images)} if count_view_crops(images) else {}
+    )
 
     async with httpx.AsyncClient(timeout=TIMEOUT_S) as client:
-        views = await _pass(client, url, model_name, image_urls=image_urls,
+        views = await _pass(client, url, model_name, image_urls=image_urls, **pass_kw,
                             instruction=f"{_ASK_VIEWS}{ref_ctx}", pass_name="views")
         topo_ctx = (
             f"Views identified: {views.get('views')}\n"
             f"Document type: {views.get('document_type')}{ref_ctx}"
         )
-        geometry = await _pass(client, url, model_name, image_urls=image_urls,
+        geometry = await _pass(client, url, model_name, image_urls=image_urls, **pass_kw,
                                instruction=f"{_ASK_GEOMETRY}\n{topo_ctx}", pass_name="geometry")
         topo = geometry.get("geometry") or {}
         entity_ids = [
@@ -255,7 +276,7 @@ async def extract_eud_multipass(
             f"Topology (attach dimensions to these ids): {topo.get('entities')}\n"
             f"## OCR extracted text (authoritative for numbers):\n{ocr}"
         )
-        dims = await _pass(client, url, model_name, image_urls=image_urls,
+        dims = await _pass(client, url, model_name, image_urls=image_urls, **pass_kw,
                            instruction=f"{_ASK_DIMS}\n{dim_ctx}", pass_name="dimensions")
         # Pass 4 ran BLIND: no OCR text and no topology, while being asked to separate
         # pen from print. "Printed vs handwritten" is a CONTRAST and it was handed only
@@ -268,7 +289,7 @@ async def extract_eud_multipass(
             f"## PRINTED text already extracted by OCR — anything on the page that is "
             f"NOT here is handwritten. Do not repeat these as handwritten notes:\n{ocr}"
         )
-        hand = await _pass(client, url, model_name, image_urls=image_urls,
+        hand = await _pass(client, url, model_name, image_urls=image_urls, **pass_kw,
                            instruction=f"{_ASK_HAND}\n{hand_ctx}", pass_name="handwriting")
 
     # Pass 5 — DETERMINISTIC assembly (no VLM; TRUST-safe).

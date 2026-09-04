@@ -480,6 +480,41 @@ def flag_fabricated_extrude(data: dict[str, Any], *, ocr_text: str = "") -> dict
     return data
 
 
+def _orient_extent_pair(
+    larger: float, smaller: float, rect: dict[str, Any]
+) -> tuple[float, float]:
+    """``(width, height)`` for the two largest OCR linears, oriented by the entity the
+    vision model DREW rather than by the assumption that parts are wider than tall.
+
+    Found by the §6 re-projection check on its first end-to-end run (STL-RESCORE
+    2026-09-04): a 495 x 660 plate whose IR carried no dimensions came out 660 x 495 —
+    same area, same two numbers, every numeric gate green, silhouette aspect 1.33 against
+    a drawn 0.75. The rule here was "the larger is the width", and a plate is not.
+
+    Three cases, in order. The OCR pair MATCHES the entity's pair (either order, 2 %):
+    keep the entity's orientation — the numbers agree and the only question was which
+    is which. The pair does not match but the entity is TALLER than wide: the larger
+    number is the height, because whatever OCR misread, the model saw a portrait part.
+    No entity size at all (a bare OCR fallback, an older job): the old rule, because there
+    is nothing to orient by and landscape is the common case.
+    """
+    try:
+        ew, eh = float(rect.get("width") or 0), float(rect.get("height") or 0)
+    except (TypeError, ValueError):
+        return larger, smaller
+    if ew > 0 and eh > 0:
+        def _close(a: float, b: float) -> bool:
+            return abs(a - b) <= 0.02 * max(a, b)
+
+        if _close(ew, larger) and _close(eh, smaller):
+            return larger, smaller
+        if _close(ew, smaller) and _close(eh, larger):
+            return smaller, larger
+        if eh > ew:
+            return smaller, larger
+    return larger, smaller
+
+
 def _apply_ocr_to_ir(
     data: dict[str, Any],
     ocr_dims: list[OcrDimension],
@@ -504,13 +539,14 @@ def _apply_ocr_to_ir(
     # Prefer SPHC/Nt / small t= — never apply Height:340 as extrude.
     sheet_t = best_sheet_thickness(ocr_dims, ocr_text)
 
-    # Rect width/height from two largest distinct linears (common plate sketches)
+    # Rect width/height from two largest distinct linears (common plate sketches),
+    # oriented by the entity the model drew — see _orient_extent_pair.
     rects = [e for e in entities if e.get("kind") == "rect"]
     if rects and len(linears) >= 2:
         r = rects[0]
         vals = sorted({d.value for d in linears}, reverse=True)
         if len(vals) >= 2:
-            w, h = vals[0], vals[1]
+            w, h = _orient_extent_pair(vals[0], vals[1], r)
             if float(r.get("width", 0)) != w:
                 r["width"] = w
             if float(r.get("height", 0)) != h:

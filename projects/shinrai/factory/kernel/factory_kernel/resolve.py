@@ -267,6 +267,8 @@ _EVIDENCE_RANK: dict[str | None, int] = {
     "operator": 6,
     "ocr_callout": 5,      # TRUST: a printed φ / W×H / t= that OCR actually read
     "vlm": 5,              # a read callout the vision model bound to this target
+    "ink_span": 5,         # a number ON the dimension line whose ends are the outline's edges
+    "ocr_positioned": 4,   # an OCR number sitting in the outline's dimension band (dimension_binding)
     "cv": 4,               # measured from pixels
     "constraint_graph": 3, # solved from other read numbers
     "extent_guess": 1,     # "the largest numbers on the sheet" — an assumption
@@ -484,17 +486,54 @@ def _thickness_dim_values(ir: SketchIR) -> list[float]:
     return vals
 
 
+#: A thickness stamped with one of these sources is the part's depth as DRAWN or as a
+#: human typed it — not a sheet gauge — and is not subject to the ≤ 50 mm gauge filter.
+_DEPTH_SOURCES = ("operator", "ink_span", "cv")
+
+
+def _stamped_thickness(ir: SketchIR) -> float | None:
+    """The best stamped depth dimension, or None. ``operator`` beats ``ink_span`` beats
+    ``cv`` by the usual rank; the largest wins a tie."""
+    best: tuple[int, float] | None = None
+    for dim in ir.dimensions:
+        target = str(getattr(dim, "target", "") or "").lower()
+        source = getattr(dim, "source", None)
+        if source not in _DEPTH_SOURCES:
+            continue
+        if not (target in ("t", "thickness", "depth") or target.endswith(".t")):
+            continue
+        try:
+            val = float(dim.value)
+        except (TypeError, ValueError):
+            continue
+        if val <= 0:
+            continue
+        key = (_EVIDENCE_RANK.get(source, 0), val)
+        if best is None or key > best:
+            best = key
+    return best[1] if best else None
+
+
 def _apply_thickness_to_extrude(ir: SketchIR) -> None:
-    """Bind plate_thickness / t labels onto extrude height when credible."""
-    vals = _thickness_dim_values(ir)
-    if not vals:
-        return
-    # Prefer the largest sheet-gauge candidate; conflicting OCR pairs (0.25 vs 0.5)
-    # should not leave the solid on an unrelated preview height.
-    best = max(vals)
+    """Bind plate_thickness / t labels onto extrude height when credible.
+
+    A stamped depth (the side view's span, or the operator) wins outright and is not
+    gauge-filtered: a 191 mm block is 191 mm deep however many ``t=`` misreads the OCR
+    carries. Only ADD extrudes take the thickness — a cut's depth is its own number —
+    and the op is preserved, which the old rebuild silently reset to add."""
+    stamped = _stamped_thickness(ir)
+    if stamped is not None:
+        best = stamped
+    else:
+        vals = _thickness_dim_values(ir)
+        if not vals:
+            return
+        # Prefer the largest sheet-gauge candidate; conflicting OCR pairs (0.25 vs 0.5)
+        # should not leave the solid on an unrelated preview height.
+        best = max(vals)
     for i, op in enumerate(ir.ops):
-        if isinstance(op, ExtrudeOp):
-            ir.ops[i] = ExtrudeOp(kind="extrude", profile=op.profile, height=best)
+        if isinstance(op, ExtrudeOp) and getattr(op, "op", "add") == "add":
+            ir.ops[i] = op.model_copy(update={"height": best})
 
 
 def materialize_dimensions(

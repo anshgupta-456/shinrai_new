@@ -69,6 +69,10 @@ _HARD_CODES: frozenset[str] = frozenset(
         "hole_offset_y_missing",
         "hole_pattern_outside",
         "source_pages_unread",
+        # feature_cap: the model enumerated more than the sheet supports and the
+        # surplus was dropped — what remains is a best-supported subset, not a reading.
+        "hole_count_overrun",
+        "feature_count_overrun",
     }
 )
 

@@ -134,8 +134,11 @@ def _vision_content(
         title_block=title_block,
         revision_notes=revision_notes,
     )
-    for i, path in enumerate(_as_image_paths(image_path), start=1):
-        parts.append({"type": "text", "text": f"Drawing page {i}"})
+    from view_crops import image_labels
+
+    paths = _as_image_paths(image_path)
+    for label, path in zip(image_labels(paths), paths):
+        parts.append({"type": "text", "text": label})
         parts.append({"type": "image_url", "image_url": {"url": _image_to_data_url(path)}})
     parts.append({
         "type": "text",
@@ -269,7 +272,9 @@ def factory_eud_enabled() -> bool:
     Default OFF — the proven ``extract_sketch_ir`` one-shot path stays the default
     until the EUD front-end is measured on the tier corpus.
     """
-    return os.environ.get("FACTORY_EUD", "0") == "1"
+    from factory_kernel.switches import switch_on
+
+    return switch_on("FACTORY_EUD", default=False)
 
 
 async def extract_sketch_ir_via_eud(

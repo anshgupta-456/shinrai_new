@@ -5,9 +5,12 @@ Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
 from __future__ import annotations
 
 import re
+from dataclasses import dataclass
 from typing import Any
 
 from factory_kernel.constraint_graph import ConstraintGraph
+from factory_kernel.dimension_binding import ExtentBinding
+from factory_kernel.ink_holes import InkHoles
 from factory_kernel.hole_pattern import parse_hole_pattern, solve_hole_centers
 from factory_kernel.merge import harvest_sheet_thickness, parse_ocr_dimensions
 from factory_kernel.verify import build_shaft_ir_from_ocr
@@ -45,35 +48,91 @@ def _units_from_graph(graph: ConstraintGraph) -> str:
     return "mm"
 
 
+_HOLE_MARK_AFTER_WXH = re.compile(r"^\s*[-－]?\s*[øØΦφのM]")
+
+
+def _wxh_callout(ocr_text: str) -> tuple[float, float] | None:
+    """The first printed ``W×H`` that is an OUTLINE statement.
+
+    ``2x3-φ6`` is a hole grid, and ``_RE_WXH`` matches its ``2x3``: before this guard a
+    sheet whose first ``x`` was a grid callout became a 2 x 3 mm plate. A match followed
+    by a diameter or thread mark is a pattern, never an extent.
+    """
+    text = ocr_text or ""
+    for m in _RE_WXH.finditer(text):
+        if _HOLE_MARK_AFTER_WXH.match(text[m.end():m.end() + 4]):
+            continue
+        w, h = float(m.group(1)), float(m.group(2))
+        if w > 0 and h > 0:
+            return w, h
+    return None
+
+
+@dataclass(frozen=True)
+class PlateDims:
+    w: float
+    h: float
+    thickness: float
+    synthetic_thickness: bool
+    w_source: str
+    h_source: str
+    #: ``sheet_gauge`` (a t= / material gauge from the text), ``ink_span`` / ``cv`` (the
+    #: side view's depth, bound or measured), ``estimate`` (nothing read; a preview value).
+    t_source: str = "sheet_gauge"
+    #: ``(gauge, side_view)`` when the text's gauge and the drawn depth disagree.
+    thickness_conflict: tuple[float, float] | None = None
+
+
+def _with_depth(dims: PlateDims, positioned: ExtentBinding | None) -> PlateDims:
+    """The side view's depth is the part's thickness. A ``t=`` gauge that disagrees
+    with it is recorded for review — a block's stock gauge and its machined thickness
+    are two different numbers, and the drawing of the part is the one being quoted."""
+    depth = positioned.depth if positioned is not None else None
+    if depth is None or depth.value <= 0:
+        return dims
+    conflict = None
+    if not dims.synthetic_thickness and abs(dims.thickness - depth.value) > 0.10 * max(dims.thickness, depth.value):
+        conflict = (float(dims.thickness), float(depth.value))
+    return PlateDims(
+        dims.w, dims.h, float(depth.value), False, dims.w_source, dims.h_source,
+        t_source=depth.source, thickness_conflict=conflict,
+    )
+
+
 def _plate_dims(
-    graph: ConstraintGraph, ocr_text: str
-) -> tuple[float, float, float, bool, str] | None:
+    graph: ConstraintGraph, ocr_text: str, positioned: ExtentBinding | None = None
+) -> PlateDims | None:
     """Resolve plate width, height, thickness from OCR + constraint graph.
 
-    The fifth element is HOW the span was obtained, because the two paths below are not
-    the same kind of evidence and the resolver has to be able to tell them apart:
+    Each axis records HOW its number was obtained, because the paths are not the same
+    kind of evidence and the resolver has to be able to tell them apart:
 
     * an explicit ``W×H`` callout in the OCR text is a printed statement of the outline
       (``ocr_callout``);
+    * a number that sits in the outline's dimension band on the page — above/below it
+      for the width, beside it for the height — is a positioned reading
+      (``ocr_positioned``, ``dimension_binding``);
     * the fallback takes the two LARGEST linears on the sheet and assumes they are the
       outline (``extent_guess``). That assumption is exactly what put 991 x 911 on a
       495 x 660 part — the two largest numbers were somewhere else on the drawing.
     """
     gauge = harvest_sheet_thickness(ocr_text or "")
-    m = _RE_WXH.search(ocr_text or "")
-    if m:
-        w, h = float(m.group(1)), float(m.group(2))
-        if w > 0 and h > 0:
-            # Prefer title-block gauge; never use 10% of outline as "thickness" when
-            # that yields a near-cube (e.g. 490×340 → t=34).
-            graph_t = graph.thickness()
-            if gauge is not None:
-                thickness = gauge
-            elif graph_t is not None and 0.2 <= float(graph_t) <= 50.0:
-                thickness = float(graph_t)
-            else:
-                thickness = min(max(min(w, h) * 0.02, 1.0), 12.0)
-            return w, h, thickness, gauge is None and graph_t is None, "ocr_callout"
+    wxh = _wxh_callout(ocr_text)
+    if wxh is not None:
+        w, h = wxh
+        # Prefer title-block gauge; never use 10% of outline as "thickness" when
+        # that yields a near-cube (e.g. 490×340 → t=34).
+        graph_t = graph.thickness()
+        if gauge is not None:
+            thickness = gauge
+        elif graph_t is not None and 0.2 <= float(graph_t) <= 50.0:
+            thickness = float(graph_t)
+        else:
+            thickness = min(max(min(w, h) * 0.02, 1.0), 12.0)
+        return _with_depth(
+            PlateDims(w, h, thickness, gauge is None and graph_t is None, "ocr_callout", "ocr_callout"),
+            positioned,
+        )
 
     thickness = gauge if gauge is not None else graph.thickness()
     linears = graph.linear_values()
@@ -81,22 +140,43 @@ def _plate_dims(
         linears = [v for v in linears if abs(v - float(thickness)) > 0.01]
         if float(thickness) > 50.0:
             thickness = gauge
-    if len(linears) < 2:
+
+    w = h = None
+    w_source = h_source = "extent_guess"
+    if positioned is not None:
+        if positioned.width is not None:
+            w, w_source = positioned.width.value, positioned.width.source
+        if positioned.height is not None:
+            h, h_source = positioned.height.value, positioned.height.source
+    remaining = [v for v in linears if v not in (w, h)]
+    if w is None and remaining:
+        w = remaining.pop(0)
+    if h is None and remaining:
+        h = remaining.pop(0)
+    if w is None or h is None:
         return None
-    w, h = linears[0], linears[1]
     if thickness is None or float(thickness) > 50.0:
         thickness = gauge if gauge is not None else min(max(min(w, h) * 0.02, 1.0), 12.0)
-    return w, h, float(thickness), gauge is None and graph.thickness() is None, "extent_guess"
+    return _with_depth(
+        PlateDims(w, h, float(thickness), gauge is None and graph.thickness() is None, w_source, h_source),
+        positioned,
+    )
 
 
-def _plate_ir_from_graph(graph: ConstraintGraph, ocr_text: str) -> dict[str, Any] | None:
-    dims = _plate_dims(graph, ocr_text)
+def _plate_ir_from_graph(
+    graph: ConstraintGraph,
+    ocr_text: str,
+    positioned: ExtentBinding | None = None,
+    ink_holes: InkHoles | None = None,
+) -> dict[str, Any] | None:
+    dims = _plate_dims(graph, ocr_text, positioned)
     if dims is None:
         return None
-    w, h, thickness, synthetic_thickness, span_source = dims
+    w, h, thickness, synthetic_thickness = dims.w, dims.h, dims.thickness, dims.synthetic_thickness
 
     features: list[dict[str, Any]] = []
     clarify: list[dict[str, str]] = []
+    hole_meta: dict[str, Any] = {}
     pattern = parse_hole_pattern(ocr_text)
     centers, unresolved = solve_hole_centers(pattern, width=w, height=h)
     if centers and pattern.diameter:
@@ -109,6 +189,31 @@ def _plate_ir_from_graph(graph: ConstraintGraph, ocr_text: str) -> dict[str, Any
             }
             for i, (cx, cy) in enumerate(centers)
         ]
+        if ink_holes is not None and ink_holes.features and len(ink_holes.features) != len(centers):
+            hole_meta = {"ink_holes": ink_holes.to_dict(), "placed_from": "callout_pattern",
+                         "ink_disagrees": f"ink={len(ink_holes.features)} pattern={len(centers)}"}
+    elif ink_holes is not None and ink_holes.features:
+        # The sheet DREW the holes rather than tabulating them: positions from the ink at
+        # the dimension lines' scale (source cv), diameters from the printed φ where the
+        # ink agrees with it. Inside the outline by construction (ink_holes checks).
+        features = [
+            {k: v for k, v in f.items() if k in ("kind", "id", "center", "diameter")}
+            for f in ink_holes.features
+        ]
+        hole_meta = {"ink_holes": ink_holes.to_dict(), "placed_from": "ink"}
+        if any(n.startswith("count_mismatch") for n in ink_holes.notes):
+            clarify.append(
+                {
+                    "code": "hole_count_mismatch_note",
+                    "message_en": (
+                        f"The drawing shows {len(features)} hole(s) but the callout says "
+                        f"{ink_holes.callout_count}. Confirm the hole count."
+                    ),
+                    "message_ja": (
+                        f"図面上の穴は{len(features)}個ですが、注記は{ink_holes.callout_count}個です。穴数を確認してください。"
+                    ),
+                }
+            )
     elif graph.expected_hole_count:
         clarify.append(
             {
@@ -126,6 +231,22 @@ def _plate_ir_from_graph(graph: ConstraintGraph, ocr_text: str) -> dict[str, Any
             }
         )
 
+    if dims.thickness_conflict is not None:
+        gauge_t, side_t = dims.thickness_conflict
+        clarify.append(
+            {
+                "code": "material_thickness_conflict",
+                "message_en": (
+                    f"The text gives a thickness of {gauge_t:g} mm but the side view is drawn "
+                    f"{side_t:g} mm deep; the drawn depth was used. Confirm the thickness."
+                ),
+                "message_ja": (
+                    f"注記の板厚は{gauge_t:g} mmですが、側面図の奥行きは{side_t:g} mmです。"
+                    "図面の奥行きを採用しました。板厚を確認してください。"
+                ),
+            }
+        )
+
     ir: dict[str, Any] = {
         "units": _units_from_graph(graph),
         "view": "front",
@@ -133,8 +254,8 @@ def _plate_ir_from_graph(graph: ConstraintGraph, ocr_text: str) -> dict[str, Any
             {"kind": "rect", "id": "plate", "corner": [0.0, 0.0], "width": w, "height": h},
         ],
         "dimensions": [
-            {"type": "linear", "id": "d_w", "value": w, "target": "plate.w", "source": span_source},
-            {"type": "linear", "id": "d_h", "value": h, "target": "plate.h", "source": span_source},
+            {"type": "linear", "id": "d_w", "value": w, "target": "plate.w", "source": dims.w_source},
+            {"type": "linear", "id": "d_h", "value": h, "target": "plate.h", "source": dims.h_source},
         ],
         "features": features,
         "ops": [{"kind": "extrude", "profile": "plate", "height": thickness}],
@@ -145,8 +266,18 @@ def _plate_ir_from_graph(graph: ConstraintGraph, ocr_text: str) -> dict[str, Any
             "hole_pattern_evidence": pattern.evidence,
             "hole_pattern_unresolved": unresolved,
             "fabricated_dimensions": ["thickness"] if synthetic_thickness else [],
+            "thickness_source": dims.t_source,
+            **({"thickness_conflict": list(dims.thickness_conflict)} if dims.thickness_conflict else {}),
+            **({"extent_binding": positioned.to_dict()} if positioned is not None else {}),
+            **hole_meta,
         },
     }
+    if dims.t_source in ("ink_span", "cv"):
+        # The drawn depth travels as a stamped dimension so the resolver keeps it over
+        # an unstamped gauge reading (see resolve._thickness_candidates).
+        ir["dimensions"].append(
+            {"type": "linear", "id": "d_t", "value": thickness, "target": "thickness", "source": dims.t_source}
+        )
     if pattern.diameter and features:
         ir["dimensions"].append(
             {
@@ -154,6 +285,7 @@ def _plate_ir_from_graph(graph: ConstraintGraph, ocr_text: str) -> dict[str, Any
                 "id": "d_hole",
                 "value": pattern.diameter,
                 "target": features[0]["id"],
+                "source": "ocr_callout",
             }
         )
     return ir
@@ -512,8 +644,17 @@ def _tray_ir_from_graph(graph: ConstraintGraph, ocr_text: str) -> dict[str, Any]
 def ir_from_constraints(
     graph: ConstraintGraph,
     ocr_text: str,
+    *,
+    positioned: ExtentBinding | None = None,
+    ink_holes: InkHoles | None = None,
 ) -> tuple[dict[str, Any] | None, float]:
-    """Build SketchIR dict from constraint graph; return (ir, confidence)."""
+    """Build SketchIR dict from constraint graph; return (ir, confidence).
+
+    ``positioned`` (``dimension_binding``) is the plate extent read by WHERE the
+    numbers sit on the page; plates use it before the largest-linears guess.
+    ``ink_holes`` (``ink_holes``) are the holes the sheet drew, at the scale the
+    dimension lines gave; plates use them when the text cannot place the pattern.
+    """
     family = graph.part_family
     bend_meta = graph.metadata.get("bend")
 
@@ -578,7 +719,7 @@ def ir_from_constraints(
                 disk["metadata"]["pipeline_a"] = True
                 disk["metadata"]["confidence"] = graph.confidence
                 return disk, graph.confidence
-        ir = _plate_ir_from_graph(graph, ocr_text)
+        ir = _plate_ir_from_graph(graph, ocr_text, positioned, ink_holes)
         if ir:
             ir.setdefault("metadata", {})
             ir["metadata"]["pipeline_a"] = True

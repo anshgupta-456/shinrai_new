@@ -22,6 +22,14 @@ from extract_sketch import (
     _vision_content,
 )
 from factory_kernel.ir import ValidationResult, parse_sketch_ir
+from sketchir_grammar import (
+    extraction_json_schema,
+    grammar_mode,
+    is_schema_rejection,
+    response_format_for,
+    violations,
+)
+from view_crops import count_view_crops
 
 DEFAULT_QWEN9B_URL = os.environ.get("FACTORY_QWEN9B_VL_URL", "")
 DEFAULT_QWEN9B_MODEL = os.environ.get("FACTORY_QWEN9B_VL_MODEL", "qwen35-9b-vision")
@@ -71,7 +79,15 @@ MAX_OUTPUT_TOKENS = int(os.environ.get("FACTORY_QWEN9B_VL_MAX_TOKENS", "4096"))
 # four identical requests returned four valid documents, and the run before them died on
 # `Expecting ',' delimiter: line 5 column 84`. Same payload, same image.
 #
-# Until a real GBNF grammar is wired, one bad sample must not cost the drawing. Retry —
+# THE GRAMMAR (sketchir_grammar.py). The budgets above are the prompt's ask; the grammar
+# is the same numbers as a constraint the sampler cannot exceed: `response_format`
+# `json_schema` with `maxItems` on every array, compiled to GBNF by llama.cpp. The
+# 2026-09-04 re-score (pass C, complex_1) showed the ask alone is not enough — 152 holes
+# against a FEATURE_BUDGET of 20. Whether the server actually enforced it is recorded on
+# every attempt (`schema_violations` in the extraction record); a build that rejects the
+# schema outright is downgraded ONCE to the old ask and re-sent on the same attempt.
+#
+# Until a grammar is proven in force, one bad sample must not cost the drawing. Retry —
 # but a retry at a FIXED seed re-draws the same tokens and is not a retry at all, so each
 # attempt varies the seed. Truncation is retried too: it is the same class of event (the
 # sampler wandered) and the budget prompt makes a second attempt genuinely likely to land.
@@ -98,6 +114,21 @@ def budgeted_user_prompt(base: str) -> str:
         "NOT enumerate every dimension printed on the sheet. Close the JSON properly."
     )
 
+
+def grammar_payload_fields() -> tuple[str, dict[str, Any] | None, dict[str, Any]]:
+    """``(mode, schema, response_format fields)`` for this lane's request.
+
+    One place, so the payload the lane sends and the schema the record is scored against
+    are the same object. ``off`` sends no ``response_format`` at all.
+    """
+    mode = grammar_mode()
+    schema = (
+        extraction_json_schema(dim_budget=DIM_BUDGET, feature_budget=FEATURE_BUDGET)
+        if mode == "json_schema"
+        else None
+    )
+    rf = response_format_for(mode, schema)
+    return mode, schema, ({"response_format": rf} if rf is not None else {})
 
 
 async def extract_sketch_ir_qwen9b(
@@ -152,13 +183,14 @@ async def extract_sketch_ir_qwen9b(
         pass
     url = base + "/chat/completions"
 
+    grammar, schema, rf_fields = grammar_payload_fields()
     payload: dict[str, Any] = {
         "model": model_name,
         "messages": [
             {"role": "system", "content": SYSTEM_PROMPT},
             {"role": "user", "content": _vision_content(budgeted_user_prompt(USER_PROMPT), image_path)},
         ],
-        "response_format": {"type": "json_object"},
+        **rf_fields,
         "reasoning_effort": "none",
         "temperature": 0.1,
         "max_tokens": MAX_OUTPUT_TOKENS,
@@ -180,24 +212,44 @@ async def extract_sketch_ir_qwen9b(
         # noise. A retry still re-samples — the seed advances with the attempt —
         # and the recorded seed is now exactly what was sent, on every attempt.
         attempt_payload["seed"] = 1000 + attempt
-        try:
-            async with httpx.AsyncClient(timeout=TIMEOUT_S) as client:
-                resp = await client.post(url, headers=headers or None, json=attempt_payload)
-                resp.raise_for_status()
-                body = resp.json()
-        except httpx.HTTPStatusError as exc:
-            paths = _as_image_paths(image_path)
-            if len(paths) > 1:
-                return await extract_sketch_ir_qwen9b(paths[0], qwen9b_url=qwen9b_url, model=model)
-            detail = exc.response.text[:500] if exc.response is not None else str(exc)
-            # A transport/HTTP failure is not a sampling problem — retrying an HTTP 400
-            # with a new seed just asks the same wrong question again.
-            return ValidationResult(
-                ok=False,
-                errors=[f"qwen9b_vision_failed: {exc.response.status_code} {detail}"],
-            )
-        except Exception as exc:  # noqa: BLE001
-            return ValidationResult(ok=False, errors=[f"qwen9b_vision_failed: {exc}"])
+
+        body: dict[str, Any] | None = None
+        # At most ONE re-send per attempt: a server that refuses the grammar is told
+        # again without it, on the same seed. A refusal is not a sample and must not
+        # spend one of the drawing's attempts.
+        for send in range(2):
+            try:
+                async with httpx.AsyncClient(timeout=TIMEOUT_S) as client:
+                    resp = await client.post(url, headers=headers or None, json=attempt_payload)
+                    resp.raise_for_status()
+                    body = resp.json()
+                break
+            except httpx.HTTPStatusError as exc:
+                status = exc.response.status_code if exc.response is not None else 0
+                detail = exc.response.text[:500] if exc.response is not None else str(exc)
+                if schema is not None and send == 0 and is_schema_rejection(status, detail):
+                    print(
+                        f"[factory] qwen9b grammar rejected by the server ({status}): "
+                        f"{detail[:160]!r} — re-sending attempt {attempt + 1} as json_object",
+                        flush=True,
+                    )
+                    grammar, schema = "json_object_fallback", None
+                    payload["response_format"] = response_format_for("json_object", None)
+                    attempt_payload["response_format"] = payload["response_format"]
+                    continue
+                paths = _as_image_paths(image_path)
+                if len(paths) > 1:
+                    return await extract_sketch_ir_qwen9b(paths[0], qwen9b_url=qwen9b_url, model=model)
+                # A transport/HTTP failure is not a sampling problem — retrying an HTTP
+                # 400 with a new seed just asks the same wrong question again.
+                return ValidationResult(
+                    ok=False,
+                    errors=[f"qwen9b_vision_failed: {status} {detail}"],
+                )
+            except Exception as exc:  # noqa: BLE001
+                return ValidationResult(ok=False, errors=[f"qwen9b_vision_failed: {exc}"])
+        if body is None:
+            return ValidationResult(ok=False, errors=["qwen9b_vision_failed: no response body"])
 
         identity_err = assert_response_model(body if isinstance(body, dict) else {}, model_name)
         if identity_err:
@@ -211,16 +263,31 @@ async def extract_sketch_ir_qwen9b(
         try:
             if not content:
                 raise ValueError("empty model response")
-            data = _normalize_vision_ir(
-                parse_model_json_recorded(
-                    content, lane="qwen9b", model=model_name, url=url,
-                    attempt=attempt,
-                    # As SENT — never reconstructed. Every attempt now carries one.
-                    seed=attempt_payload.get("seed"),
-                    finish_reason=finish_reason,
-                    pages=len(_as_image_paths(image_path)),
-                )
+            _paths = _as_image_paths(image_path)
+            _crops = count_view_crops(_paths)
+            raw_doc = parse_model_json_recorded(
+                content, lane="qwen9b", model=model_name, url=url,
+                attempt=attempt,
+                # As SENT — never reconstructed. Every attempt now carries one.
+                seed=attempt_payload.get("seed"),
+                finish_reason=finish_reason,
+                pages=len(_paths) - _crops,
+                crops=_crops,
+                grammar=grammar,
+                conformance=(lambda d, s=schema: violations(s, d)) if schema is not None else None,
             )
+            if schema is not None:
+                bad = violations(schema, raw_doc)
+                if bad:
+                    # The answer does not have the shape the grammar would have forced,
+                    # so the server did not sample under it. Said once, loudly: every
+                    # bracket bug after this line is a serving fact, not a model one.
+                    print(
+                        f"[factory] qwen9b grammar NOT enforced by the server: "
+                        f"{len(bad)} violation(s), first {bad[0]!r}",
+                        flush=True,
+                    )
+            data = _normalize_vision_ir(raw_doc)
         except Exception as exc:  # noqa: BLE001 — a bad sample is retryable
             last_error = (
                 "qwen9b_vision_truncated: token budget exhausted before JSON"

@@ -65,14 +65,16 @@ def find_pairs(folder: Path) -> tuple[list[tuple[Path, Path]], list[Path]]:
 
 def run_one(
     client: httpx.Client, drawing: Path, truth: Path, *, api: str, tenant: str,
-    tol: float, timeout_s: float, out_dir: Path,
+    tol: float, timeout_s: float, out_dir: Path, extra_headers: dict[str, str] | None = None,
 ) -> dict:
+    """``extra_headers`` rides on the upload only — ``x-factory-switches`` for an A/B
+    config (phase0_ab.py); the API refuses it unless overrides are enabled there."""
     row: dict = {"drawing": drawing.name, "truth": truth.name}
     t0 = time.time()
     try:
         resp = client.post(
             f"{api}/jobs",
-            headers={"x-shinrai-tenant": tenant},
+            headers={"x-shinrai-tenant": tenant, **(extra_headers or {})},
             files={"file": (drawing.name, drawing.read_bytes(), "application/octet-stream")},
             timeout=120.0,
         )

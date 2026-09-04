@@ -67,3 +67,118 @@ def select_part_text(text: str, part_id: str) -> str | None:
         segment for segment in (globals_, f"SELECTED PART: {chosen['label']}", chosen["ocr_excerpt"]) if segment
     )
 
+
+
+# ── locating the parts on the page ─────────────────────────────────────────
+#
+# The catalog above is TEXT: it knows there is a ① and a ② and what the sheet says
+# about each. It does not know where they are drawn, so a selected part was scoped by
+# its OCR excerpt while every image lane kept reading the whole sheet — which is how a
+# two-part sheet came back "multi_part_drawing, no entities". The ink lane clusters the
+# page's ink into view regions and the OCR regions position every marker; each ink
+# region belongs to the nearest marker, and a part's bbox is the union of its regions.
+
+_LABEL_TOKEN = re.compile(r"^\s*(?:\(?\s*)?(?P<label>[①②③④⑤⑥⑦⑧⑨⑩]|\d{1,2})\s*[.)、:：\-]?\s*")
+
+
+def _label_of(part: dict[str, Any]) -> str:
+    """The bare label a marker region would start with: ``①`` or ``2``."""
+    raw = str(part.get("label") or "").strip()
+    m = _LABEL_TOKEN.match(raw)
+    return m.group("label") if m else raw[:1]
+
+
+def _matches_label(text: str, label: str) -> bool:
+    m = _LABEL_TOKEN.match(text or "")
+    if not m:
+        return False
+    got = m.group("label")
+    if got == label:
+        return True
+    # ② as text, or "2" — the circled digits map to their index.
+    if got in _CIRCLED and label.isdigit():
+        return str(_CIRCLED.index(got) + 1) == label
+    if label in _CIRCLED and got.isdigit():
+        return str(_CIRCLED.index(label) + 1) == got
+    return False
+
+
+def _union(a: tuple[float, float, float, float], b: tuple[float, float, float, float]) -> tuple[float, float, float, float]:
+    return (min(a[0], b[0]), min(a[1], b[1]), max(a[2], b[2]), max(a[3], b[3]))
+
+
+def _distance(point: tuple[float, float], box: tuple[float, float, float, float]) -> float:
+    px, py = point
+    dx = max(box[0] - px, 0.0, px - box[2])
+    dy = max(box[1] - py, 0.0, py - box[3])
+    return (dx * dx + dy * dy) ** 0.5
+
+
+def locate_parts(
+    catalog: list[dict[str, Any]],
+    markers: list[tuple[str, tuple[float, float, float, float]]],
+    ink_regions: list[tuple[float, float, float, float]],
+    *,
+    page: int = 1,
+    pad: float = 0.02,
+    max_reach: float = 0.35,
+) -> list[dict[str, Any]]:
+    """Give each catalog entry on ``page`` a normalised ``bbox`` from the ink.
+
+    ``markers``: ``(text, bbox)`` for every positioned text region on the page;
+    ``ink_regions``: the page's ink clusters (``view_segment``). A region joins the
+    marker it is nearest to, within ``max_reach`` of the page; a part with no ink near
+    its marker keeps ``bbox: None`` and stays a text-only entry. Never raises.
+    """
+    out = [dict(p) for p in catalog]
+    on_page = [p for p in out if int(p.get("page") or 1) == page]
+    if not on_page or not markers:
+        return out
+    anchors: dict[str, tuple[float, float, float, float]] = {}
+    for p in on_page:
+        label = _label_of(p)
+        for text, box in markers:
+            if _matches_label(text, label):
+                anchors[p["id"]] = box
+                break
+    if not anchors:
+        return out
+    assigned: dict[str, tuple[float, float, float, float]] = {pid: box for pid, box in anchors.items()}
+    pending: list[tuple[float, float, float, float]] = []
+    for region in ink_regions:
+        best: tuple[float, str] | None = None
+        for pid, box in anchors.items():
+            centre = ((box[0] + box[2]) / 2.0, (box[1] + box[3]) / 2.0)
+            d = _distance(centre, region)
+            if best is None or d < best[0]:
+                best = (d, pid)
+        if best is None or best[0] > max_reach:
+            pending.append(region)
+            continue
+        assigned[best[1]] = _union(assigned[best[1]], region)
+    # Growth: ink that touches a part's region belongs to it — a tall part's lower
+    # dimension row is far from the marker and adjacent to the part. Until stable.
+    touch = 0.03
+    changed = True
+    while changed and pending:
+        changed = False
+        for region in list(pending):
+            for pid, box in assigned.items():
+                if _distance(((region[0] + region[2]) / 2.0, (region[1] + region[3]) / 2.0), box) <= touch or (
+                    region[0] - touch <= box[2] and region[2] + touch >= box[0]
+                    and region[1] - touch <= box[3] and region[3] + touch >= box[1]
+                ):
+                    assigned[pid] = _union(box, region)
+                    pending.remove(region)
+                    changed = True
+                    break
+    for p in on_page:
+        box = assigned.get(p["id"])
+        if box is None:
+            continue
+        x0, y0, x1, y1 = box
+        p["bbox"] = [
+            round(max(0.0, x0 - pad), 4), round(max(0.0, y0 - pad), 4),
+            round(min(1.0, x1 + pad), 4), round(min(1.0, y1 + pad), 4),
+        ]
+    return out

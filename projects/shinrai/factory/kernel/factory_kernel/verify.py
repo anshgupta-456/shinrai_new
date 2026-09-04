@@ -29,7 +29,9 @@ def reprojection_gate_mode() -> str:
     """
     import os
 
-    mode = os.environ.get("FACTORY_REPROJECTION_GATE", "advisory").strip().lower()
+    from factory_kernel.switches import switch
+
+    mode = switch("FACTORY_REPROJECTION_GATE", "advisory").strip().lower()
     return "hard" if mode in ("hard", "block", "error", "1", "true") else "advisory"
 
 

@@ -39,6 +39,7 @@ from factory_kernel import engineering_ir as eir
 from factory_kernel.clarify_policy import is_blocking, is_hard
 from factory_kernel.emit_cadquery import emit_cadquery
 from factory_kernel.emit_dxf import emit_dxf
+from factory_kernel.switches import override_switches, parse_switch_header, switch_overrides_allowed
 from factory_kernel.emit_openscad import emit_openscad
 from factory_kernel.instruct import plan_instruction
 from factory_kernel.ir import parse_sketch_ir
@@ -183,6 +184,9 @@ class JobRecord(BaseModel):
     parent_job_id: str | None = None
     mutation_nonce: str | None = None
     mutation_state: str | None = None
+    # Per-job switch overrides (factory_kernel.switches) — the A/B config this job ran
+    # under, carried on the record so a result is never joined to its config by a log line.
+    switches: dict[str, str] | None = None
 
     @computed_field
     @property
@@ -1296,6 +1300,20 @@ async def _run_upload_pipeline_unlocked(
     # job (part selection, split) starts a new run rather than appending to the
     # previous one, because the input fingerprint changed.
     rec = _job_recorder(job, job_dir, fresh=True)
+    # The job's own A/B config, for exactly this run — see factory_kernel.switches.
+    with override_switches(job.switches):
+        await _run_upload_pipeline_switched(job, job_dir, rec, tenant_id, product, selected_part_id)
+
+
+async def _run_upload_pipeline_switched(
+    job: JobRecord,
+    job_dir: Path,
+    rec: Any,
+    tenant_id: str,
+    product: str,
+    selected_part_id: str | None,
+) -> None:
+    job_id = job.id
     try:
         document_path, vision_images = await _image_paths_for_job(job_dir, job.source_filename)
         log(
@@ -1709,14 +1727,32 @@ async def prewarm_factory_vlm() -> str:
         return f"prewarm_failed:{type(exc).__name__}"
 
 
+def _switches_from_header(raw: str | None) -> dict[str, str] | None:
+    """The job's switch overrides, or a refusal. Fail closed on purpose: an A/B run that
+    quietly fell back to the default config would report a difference never tested."""
+    if raw is None or not raw.strip():
+        return None
+    if not switch_overrides_allowed():
+        raise HTTPException(
+            status_code=403,
+            detail="switch overrides are disabled on this API (FACTORY_ALLOW_SWITCH_OVERRIDES=1 to enable)",
+        )
+    mapping, rejected = parse_switch_header(raw)
+    if rejected:
+        raise HTTPException(status_code=400, detail=f"unknown or malformed switches: {rejected}")
+    return mapping or None
+
+
 @app.post("/jobs")
 async def create_job(
     background_tasks: BackgroundTasks,
     file: UploadFile = File(...),
     x_shinrai_tenant: str = Header(default="factory-local"),
     x_shinrai_product: str = Header(default="factory"),
+    x_factory_switches: str | None = Header(default=None),
 ) -> JSONResponse:
     """Upload sketch — returns 202 immediately; pipeline runs in background."""
+    switches = _switches_from_header(x_factory_switches)
     job_id = uuid.uuid4().hex
     job_dir = _job_path(job_id)
     job_dir.mkdir(parents=True, exist_ok=True)
@@ -1728,6 +1764,7 @@ async def create_job(
         updated_at=datetime.now(timezone.utc).isoformat(),
         source_filename=file.filename,
         tenant_id=x_shinrai_tenant,
+        switches=switches,
     )
     _save_job(job)
 

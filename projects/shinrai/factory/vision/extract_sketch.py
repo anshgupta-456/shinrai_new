@@ -160,9 +160,14 @@ def _as_image_paths(image_path: Path | list[Path]) -> list[Path]:
 
 
 def _vision_content(prompt: str, image_path: Path | list[Path]) -> list[dict[str, Any]]:
+    from view_crops import image_labels
+
     parts: list[dict[str, Any]] = [{"type": "text", "text": prompt}]
-    for i, path in enumerate(_as_image_paths(image_path), start=1):
-        parts.append({"type": "text", "text": f"Drawing page {i}"})
+    paths = _as_image_paths(image_path)
+    # Pages are numbered among themselves; a per-view crop (§5.2) announces itself as a
+    # zoomed region of the same sheet, so the model never reads it as a second part.
+    for label, path in zip(image_labels(paths), paths):
+        parts.append({"type": "text", "text": label})
         parts.append({"type": "image_url", "image_url": {"url": _image_to_data_url(path)}})
     return parts
 
@@ -232,7 +237,53 @@ _ENTITY_KIND_ALIASES = {
     "circle": "circle", "disk": "circle", "round": "circle", "hole": "circle",
     "polygon": "polygon", "poly": "polygon", "triangle": "polygon",
     "line": "line", "arc": "arc",
+    # §4.1 — a profile as an edge loop. Absent from this table the normaliser dropped
+    # every path the model emitted, silently, so v2 could be taught and never arrive.
+    "path": "path", "profile": "path", "loop": "path", "outline": "path",
 }
+
+
+def _coerce_path(item: dict[str, Any]) -> dict[str, Any] | None:
+    """A model-emitted path → the strict ``PathEntity`` shape, or None if no segment
+    survives. Segments are coerced, never invented: an arc without a radius is dropped,
+    a segment without an endpoint is dropped, and a path with nothing left is not a path."""
+    segments: list[dict[str, Any]] = []
+    for s in item.get("segments") or []:
+        if not isinstance(s, dict):
+            continue
+        kind = str(s.get("kind") or s.get("type") or "line").strip().lower()
+        to = s.get("to") if s.get("to") is not None else (s.get("end") or s.get("point"))
+        if not isinstance(to, (list, tuple)) or len(to) < 2:
+            continue
+        try:
+            to_xy = [float(to[0]), float(to[1])]
+        except (TypeError, ValueError):
+            continue
+        if kind == "arc":
+            try:
+                radius = float(s.get("radius") or s.get("r") or 0)
+            except (TypeError, ValueError):
+                radius = 0.0
+            if radius <= 0:
+                continue
+            sweep = str(s.get("sweep") or s.get("dir") or "ccw").strip().lower()
+            segments.append({
+                "kind": "arc", "to": to_xy, "radius": radius,
+                "sweep": "cw" if sweep in ("cw", "clockwise") else "ccw",
+                "large": bool(s.get("large", False)),
+            })
+        else:
+            segments.append({"kind": "line", "to": to_xy})
+    if not segments:
+        return None
+    start = item.get("start")
+    try:
+        start_xy = [float(start[0]), float(start[1])] if isinstance(start, (list, tuple)) else [0.0, 0.0]
+    except (TypeError, ValueError, IndexError):
+        start_xy = [0.0, 0.0]
+    out = {k: v for k, v in item.items() if k not in ("segments", "start", "closed", "points")}
+    out.update({"kind": "path", "start": start_xy, "closed": bool(item.get("closed", True)), "segments": segments})
+    return out
 _EXTRUDE_ALIASES = {"extrude": "extrude", "linear_extrude": "extrude", "extrusion": "extrude"}
 _REVOLVE_ALIASES = {"revolve": "revolve", "rotate_extrude": "revolve", "rotation": "revolve"}
 
@@ -240,6 +291,16 @@ _REVOLVE_ALIASES = {"revolve": "revolve", "rotate_extrude": "revolve", "rotation
 def _coerce_kind(obj: dict[str, Any], aliases: dict[str, str]) -> str | None:
     raw = obj.get("kind") or obj.get("type") or ""
     return aliases.get(str(raw).strip().lower())
+
+
+_CUT_WORDS = {"cut", "subtract", "difference", "remove", "pocket", "through"}
+
+
+def _coerce_op_mode(op: dict[str, Any]) -> str:
+    """§4.3 ``op: add|cut``. Anything the model says that means "take material away"
+    is a cut; everything else, including silence, is an add — the v1 meaning."""
+    raw = str(op.get("op") or op.get("mode") or op.get("boolean") or "add").strip().lower()
+    return "cut" if raw in _CUT_WORDS else "add"
 
 
 def _coerce_rect_points(item: dict[str, Any]) -> None:
@@ -289,6 +350,11 @@ def _normalize_vision_ir(data: Any) -> Any:
         if kind == "rect":
             _coerce_rect_points(item)
             rects.append(item)
+        elif kind == "path":
+            coerced = _coerce_path(item)
+            if coerced is None:
+                continue
+            item = coerced
         elif kind == "arc":
             # Corner-radius callouts (8-R1, 4-R2) often arrive as bare arcs without
             # sweep angles. Such an arc is not a drawable entity — but it IS a
@@ -525,6 +591,7 @@ def _normalize_vision_ir(data: Any) -> Any:
             item["kind"] = "revolve"
             item["profile"] = str(item.get("profile") or item.get("target") or item.get("entity") or "")
             item["angle"] = float(item.get("angle", 360))
+            item["op"] = _coerce_op_mode(item)
             if item["profile"]:
                 ops_out.append(item)
             continue
@@ -537,6 +604,7 @@ def _normalize_vision_ir(data: Any) -> Any:
         if height is None:
             continue
         item["height"] = height
+        item["op"] = _coerce_op_mode(item)
         ops_out.append(item)
     data["ops"] = ops_out
 
@@ -694,10 +762,14 @@ async def extract_sketch_ir(
     try:
         if not content:
             return ValidationResult(ok=False, errors=["vision_parse_failed: empty model response"])
+        from view_crops import count_view_crops
+
+        _paths = _as_image_paths(image_path)
+        _crops = count_view_crops(_paths)
         data = _normalize_vision_ir(
             parse_model_json_recorded(
                 content, lane="one_shot_vlm", model=model_name, url=url,
-                finish_reason=finish_reason, pages=len(_as_image_paths(image_path)),
+                finish_reason=finish_reason, pages=len(_paths) - _crops, crops=_crops,
             )
         )
     except Exception as exc:  # noqa: BLE001

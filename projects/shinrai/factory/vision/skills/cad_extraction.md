@@ -35,7 +35,8 @@ you do NOT invent numbers — you read the drawing and structure what is drawn.
   "manufacturing": { material, units, surface_finish, tolerance, gdt:[],
                      heat_treatment, thread_specs:[], revision, part_number,
                      general_notes:[] },                              // NEW — null/[] if unknown
-  "ops":           [ {kind:"extrude", profile, height} | {kind:"revolve", profile, angle} ],
+  "ops":           [ {kind:"extrude", profile, height, op:"add"|"cut"} | {kind:"revolve", profile, angle, op} ],
+                   // ORDERED — the first op is the base solid (always "add"); later ops add or cut
   "clarify":       [ {code, message_en, message_ja} ]
 }
 ```
@@ -44,6 +45,27 @@ Entity shapes:
 - `circle`:  {id, kind:"circle", center:[x,y], diameter}
 - `polygon`: {id, kind:"polygon", points:[[x,y],...]}
 - `arc`:     {id, kind:"arc", center:[x,y], radius, start_angle, end_angle}
+- `path`:    {id, kind:"path", start:[x,y], closed:true,
+              segments:[ {kind:"line", to:[x,y]} | {kind:"arc", to:[x,y], radius, sweep:"cw"|"ccw"} ]}
+             — an outline as an edge loop, for what rect/circle/polygon cannot say (see v2 below).
+
+### SketchIR v2 — when v1 cannot say it (use these, do not force a rect)
+1. **`path` outlines.** An L-plate, a stepped shaft's half-profile, a slotted or filleted
+   outline, a bracket: emit ONE `path` entity walking the outline from `start`, each
+   segment a `line` to its next corner or an `arc` to the next point with its `radius`
+   (a filleted corner is an arc). Read the corner coordinates from the chained
+   dimensions; never invent a corner the drawing does not dimension.
+2. **Ordered ops with `op`.** `ops[]` is a FEATURE TREE: the first op is the base solid
+   and is always `"op":"add"`; a pocket, a window, a through-cutout is a second entity
+   (its own rect/circle/path) with an op `"op":"cut"` and its depth as `height`
+   (through = the base thickness). A boss is a second `"add"`. Never open with a cut.
+3. **Patterns as patterns.** When the sheet gives a COUNT plus a P.C.D or a pitch
+   (`8-φ9 P.C.D 190`, `2x3-φ6 P40`), emit ONE feature — `bolt_circle`
+   `{count, pcd, hole_dia, start_angle}` or `hole_array` `{rows, cols, pitch_x, pitch_y,
+   hole_dia, offset_x, offset_y}` — and do NOT also enumerate its holes. The kernel
+   places them deterministically. Enumerate individual `hole` features only for holes
+   that are dimensioned individually. A pattern you cannot place (no pitch, no P.C.D)
+   is still ONE feature with what you read, plus a `hole_position` clarify.
 
 ### Detect-first, then classify (feature recognition)
 List the engineering entities you SEE, THEN attach dimensions/params. Recognize the
@@ -201,4 +223,26 @@ Stepped shaft, ø80→ø40, L=170 (relationships/manufacturing may be [] / null)
  "relationships":[],
  "manufacturing":{"material":null,"units":"mm","surface_finish":null,"tolerance":null,"gdt":[],"heat_treatment":null,"thread_specs":[],"revision":null,"part_number":null,"general_notes":[]},
  "ops":[{"kind":"revolve","profile":"prof","angle":360}]}
+```
+L-bracket as a v2 feature tree: a `path` outline (120 wide, 80 tall, 30 mm legs), a
+through window cut by a second entity, and a 3-hole row stated as ONE `hole_array`
+(never as three holes when the sheet says `3-φ6.6 P30`):
+```
+{"units":"mm","view":"front",
+ "entities":[{"id":"outline","kind":"path","start":[0,0],"closed":true,
+              "segments":[{"kind":"line","to":[120,0]},{"kind":"line","to":[120,30]},
+                          {"kind":"line","to":[30,30]},{"kind":"line","to":[30,80]},
+                          {"kind":"line","to":[0,80]}]},
+             {"id":"window","kind":"rect","corner":[45,8],"width":40,"height":14}],
+ "dimensions":[{"type":"linear","id":"w","value":120,"target":"outline"},
+               {"type":"linear","id":"h","value":80,"target":"outline"},
+               {"type":"linear","id":"leg","value":30,"target":"outline"},
+               {"type":"diameter","id":"d1","value":6.6,"target":"ha1"}],
+ "features":[{"kind":"feature","id":"ha1","feature_type":"hole_array","center":null,
+              "params":{"rows":1,"cols":3,"pitch_x":30,"hole_dia":6.6,"offset_x":15,"offset_y":15},
+              "bbox":[0.10,0.70,0.55,0.80],"confidence":0.7,"linked_dimensions":["d1"],"linked_ocr":["3-φ6.6 P30"]}],
+ "relationships":[],
+ "manufacturing":{"material":"SS400","units":"mm","surface_finish":null,"tolerance":null,"gdt":[],"heat_treatment":null,"thread_specs":[],"revision":null,"part_number":null,"general_notes":[]},
+ "ops":[{"kind":"extrude","profile":"outline","height":6,"op":"add"},
+        {"kind":"extrude","profile":"window","height":6,"op":"cut"}]}
 ```

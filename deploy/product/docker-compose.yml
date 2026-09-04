@@ -294,6 +294,49 @@ services:
       FACTORY_QWEN9B_VL_MODEL: ${FACTORY_QWEN9B_VL_MODEL:-qwen35-9b-vision}
       FACTORY_QWEN9B_DOC_URL: ${FACTORY_QWEN9B_DOC_URL:-}
       FACTORY_QWEN9B_DOC_MODEL: ${FACTORY_QWEN9B_DOC_MODEL:-qwen35-9b-vision}
+      # json_schema = the extraction grammar (llama.cpp GBNF, arrays bounded by the prompt
+      # budgets); json_object = the old unenforced ask; off = no response_format. A server
+      # that rejects the schema is re-sent json_object on the same attempt automatically.
+      FACTORY_VLM_JSON_SCHEMA: ${FACTORY_VLM_JSON_SCHEMA:-json_schema}
+      # Deterministic post-parse cap on model-enumerated features (feature_cap.py); when
+      # the sheet carries no hole callout this is the ceiling. Defaults to the prompt budget.
+      FACTORY_FEATURE_CAP_MAX: ${FACTORY_FEATURE_CAP_MAX:-20}
+      # §5.2 per-view crops for the VLM (view_crops.py): pages first, then each view at
+      # native resolution. OFF until the STL re-score measures it — run twice, 0 and 1.
+      FACTORY_VIEW_CROPS: ${FACTORY_VIEW_CROPS:-0}
+      FACTORY_VIEW_CROPS_MAX: ${FACTORY_VIEW_CROPS_MAX:-4}
+      # Pipeline A reads the plate's W/H from the OCR regions sitting in the outline's
+      # dimension bands (dimension_binding.py) before falling back to the largest linears.
+      FACTORY_EXTENT_BINDING: ${FACTORY_EXTENT_BINDING:-1}
+      # §3.2 full-resolution re-read of unresolved callouts through the direct OCR service
+      # (callout_reread.py). OFF until the 50-crop gate is run against this build.
+      FACTORY_CALLOUT_REREAD: ${FACTORY_CALLOUT_REREAD:-0}
+      # Exact ink from vector PDFs (vector_pdf.py): the outline for extent binding and the
+      # §6 mask, and positioned text runs when the ingest supplied no regions.
+      FACTORY_VECTOR_PDF: ${FACTORY_VECTOR_PDF:-1}
+      # Raster ink lane (ink_faces.py): the outline as the face the THICK lines enclose,
+      # for the extent binder and the §6 mask on scans. Falls back to the contour lane.
+      FACTORY_INK_FACES: ${FACTORY_INK_FACES:-1}
+      # Raster ink lane slice two (ink_dimensions.py): dimension lines by their extension
+      # lines; a number bound to the span it measures, and mm/px for the outline.
+      FACTORY_INK_DIMENSIONS: ${FACTORY_INK_DIMENSIONS:-1}
+      # Raster ink lane slice three (ink_holes.py): the holes the sheet drew, placed at the
+      # dimension lines' scale when the text cannot place the pattern.
+      FACTORY_INK_HOLES: ${FACTORY_INK_HOLES:-1}
+      # The side view's drawn depth is the part's thickness (a 191 mm block, not a t=32 misread).
+      FACTORY_SIDE_VIEW_DEPTH: ${FACTORY_SIDE_VIEW_DEPTH:-1}
+      # Multi-part sheets (part_crops.py): each ① part located from its marker and the ink;
+      # a selected part is cropped and every lane reads the crop.
+      FACTORY_PART_CROPS: ${FACTORY_PART_CROPS:-1}
+      # Per-job switch overrides via the x-factory-switches upload header (A/B runs,
+      # eval/phase0_ab.py). OFF in production: the API refuses the header with 403.
+      FACTORY_ALLOW_SWITCH_OVERRIDES: ${FACTORY_ALLOW_SWITCH_OVERRIDES:-0}
+      # Spark gateway — required to cold-promote alias factory-vlm before :8083 calls.
+      FACTORY_SPARK_URL: ${FACTORY_SPARK_URL:-http://host.docker.internal:8900}
+      SHINRAI_SPARK_URL: ${SHINRAI_SPARK_URL:-http://host.docker.internal:8900}
+      SHINRAI_SPARK_TOKEN: ${SHINRAI_SPARK_TOKEN:-}
+      OPENAI_API_KEY: ${SHINRAI_SPARK_TOKEN:-}
+      FACTORY_VLM_ENSURE_TIMEOUT: ${FACTORY_VLM_ENSURE_TIMEOUT:-600}
       # pixelrag = UOCR baseline + per-page Qwen9B fusion (default Factory doc lane)
       FACTORY_DOC_LANE: ${FACTORY_DOC_LANE:-pixelrag}
       FACTORY_PIXELRAG_MAX_PAGES: ${FACTORY_PIXELRAG_MAX_PAGES:-20}

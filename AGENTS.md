@@ -15,6 +15,31 @@
 
 ## 0. RESUME — where things stand
 
+> 🟢 **2026-09-05 FACTORY CAD: EVIDENCE-FIRST INK LANE BUILT; EVERY RECORDED CORPUS FAILURE REPLAYS CORRECTLY; THE BOX RUN DECIDES THE DEFAULTS.**
+> The 2026-09-04 re-score was 0/5 on the customer drawing+STL pairs (`STL-RESCORE-2026-09-04.md`). Each failure now has
+> a deterministic, gated, per-job-recorded answer, built and unit/end-to-end tested on synthetic sheets (the GPU box was
+> unreachable all day, so nothing here is measured on real drawings — the plan says so where it applies):
+> **feature cap** (`kernel/feature_cap.py`: duplicates · off-outline · overrun vs `n-φ` callouts → the 152-hole runaway is 5)
+> · **grammar** (`vision/sketchir_grammar.py`: `response_format json_schema` bounded arrays; every attempt records `grammar`
+> + `schema_violations`, so "enforced / refused / ignored" is a fact in the trace) · **merge orientation** (`_orient_extent_pair`:
+> no 660×495 transposition) · **per-view crops** (`view_crops.py`, OFF) · **extent by position** (`kernel/dimension_binding.py`:
+> width/height from the outline's dimension BANDS, then from DIMENSION LINES — `ink_span`, rank 5 — with mm/px; the 991×911
+> guess is impossible by construction) · **callout re-read reader** (`callout_reread.py`, OFF) · **v2 taught** (paths, add/cut tree,
+> patterns as ONE feature + `hole_pattern.expand_pattern_features`) · **vector PDFs** (`vector_pdf.py`: exact segments, text runs
+> as regions, outline sidecar for the §6 mask) · **raster ink lane** (`ink_faces.py`: the outline = the face the THICK lines
+> enclose — JIS line weight as a filter; `ink_dimensions.py`: dimension lines by extension lines → spans; `ink_holes.py`: drawn
+> holes at scale; side-view depth = thickness, a `t=` that disagrees is a soft clarify) · **multi-part** (`part_catalog.locate_parts`
+> + `part_crops.py`: each ① part located from its marker + ink; a selected part is CROPPED and every lane reads the crop) ·
+> **per-job switches** (`kernel/switches.py` + `x-factory-switches` header, 403 unless `FACTORY_ALLOW_SWITCH_OVERRIDES=1`) ·
+> **`eval/phase0_ab.py`** (the STL gate under crops×EUD configs, verdicts read from the records, IoU distribution → `MIN_VIEW_IOU`).
+> Evidence ranks now: operator 6 › ocr_callout = vlm = ink_span 5 › ocr_positioned = cv 4 › constraint_graph 3 › guess 1.
+> Found and closed on the way: `2x3-φ6` read as a 2×3 plate; substring region match binding `60` to `660`; Otsu-after-blur
+> keeping 1-px lines as thick; `_apply_thickness_to_extrude` resetting a v2 cut to add; glyph counters as holes.
+> **GATES:** kernel 617/1 · vision 358/1 (both pre-existing) · api 10/0 · eval 42/0 · `git diff --check` clean.
+> **NEXT = Phase 0 on the box** (`CAD-ARCHITECTURE-PLAN-2026-09-05.md` §4): deploy the OCR eviction, run `phase0_ab.py`
+> four ways, read the records, verify 10 goldens, get 15–20 more STL pairs. Flip defaults only on those numbers.
+> 🔑 Working rule confirmed this session: no multi-agent workflows in this repo (token cost); the repo's own gates are the check.
+
 > 🟢 **2026-08-30 WEB IS OPT-IN AND ACTUALLY WORKS — SearXNG :8230 live on the H200; the vendored web toolset gate leak CLOSED.**
 > **Founder directive REVERSES the 2026-07-02 "web is always/auto" decision:** the composer 🌐 globe is now the SOLE
 > authority for outbound web access, and it defaults **OFF**. `routes/chats.ts` reads `body.web_enabled === true` with no
