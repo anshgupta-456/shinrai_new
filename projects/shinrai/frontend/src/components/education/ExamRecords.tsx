@@ -21,6 +21,7 @@ import {
     type FileRow,
 } from "@/lib/coreClient";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { EducationUploadZone } from "@/components/education/EducationUploadZone";
 import {
     answerOf,
     choicesOf,
@@ -149,60 +150,67 @@ function PublishedExamCard({
 
                         return (
                             <li key={i} className="exams-question-item">
-                                <div className="exams-question-stem-wrap">
-                                    <span className="exams-question-num tabular" aria-hidden="true">
-                                        {i + 1}
-                                    </span>
-                                    <p className="exams-question-stem">
-                                        <span className="sr-only">
-                                            {t("question", locale)} {i + 1}.{" "}
+                                <details className="exams-question-details" open={i < 2}>
+                                    <summary className="exams-question-summary">
+                                        <span className="exams-question-num tabular" aria-hidden="true">
+                                            {i + 1}
                                         </span>
-                                        {stem}
-                                    </p>
-                                </div>
-                                {choices.length > 0 && (
-                                    <ul className="exams-option-list" role="list">
-                                        {choices.map((choice, j) => {
-                                            const letter = String.fromCharCode(65 + j);
-                                            const correct = isCorrectOption(choice, j, q);
-                                            return (
-                                                <li
-                                                    key={j}
-                                                    className={`exams-option-row ${
-                                                        correct ? "exams-option-row-correct" : ""
-                                                    }`}
-                                                    aria-current={correct ? "true" : undefined}
-                                                >
-                                                    <span className="exams-option-letter tabular" aria-hidden="true">
-                                                        {letter}
-                                                    </span>
-                                                    <span className="exams-option-text">{choice}</span>
-                                                    {correct && (
-                                                        <span className="exams-option-correct">
-                                                            {t("correctAnswer", locale)}
-                                                        </span>
-                                                    )}
-                                                </li>
-                                            );
-                                        })}
-                                    </ul>
-                                )}
-                                {choices.length === 0 && answerOf(q) && (
-                                    <p className="exams-answer-inline">
-                                        <span className="exams-answer-label">{t("correctAnswer", locale)}:</span>{" "}
-                                        {answerOf(q)}
-                                    </p>
-                                )}
-                                <p className="exams-question-meta">
-                                    <span className={`exams-q-type exams-q-type--${questionTypeClass(qType)}`}>
-                                        {questionTypeLabel(qType, locale)}
-                                    </span>
-                                    {pts !== null && (
-                                        <span className="exams-question-points tabular">
-                                            {pts} {messages.points}
+                                        <span className="exams-question-summary-stem">
+                                            <span className="sr-only">
+                                                {t("question", locale)} {i + 1}.{" "}
+                                            </span>
+                                            {stem}
                                         </span>
-                                    )}
-                                </p>
+                                        <span className={`exams-q-type exams-q-type--${questionTypeClass(qType)}`}>
+                                            {questionTypeLabel(qType, locale)}
+                                        </span>
+                                        {pts !== null && (
+                                            <span className="exams-question-points tabular">
+                                                {pts} {messages.points}
+                                            </span>
+                                        )}
+                                    </summary>
+                                    <div className="exams-question-body">
+                                        {choices.length > 0 && (
+                                            <ul className="exams-option-list" role="list">
+                                                {choices.map((choice, j) => {
+                                                    const letter = String.fromCharCode(65 + j);
+                                                    const correct = isCorrectOption(choice, j, q);
+                                                    return (
+                                                        <li
+                                                            key={j}
+                                                            className={`exams-option-row ${
+                                                                correct ? "exams-option-row-correct" : ""
+                                                            }`}
+                                                            aria-current={correct ? "true" : undefined}
+                                                        >
+                                                            <span
+                                                                className="exams-option-letter tabular"
+                                                                aria-hidden="true"
+                                                            >
+                                                                {letter}
+                                                            </span>
+                                                            <span className="exams-option-text">{choice}</span>
+                                                            {correct && (
+                                                                <span className="exams-option-correct">
+                                                                    {t("correctAnswer", locale)}
+                                                                </span>
+                                                            )}
+                                                        </li>
+                                                    );
+                                                })}
+                                            </ul>
+                                        )}
+                                        {choices.length === 0 && answerOf(q) && (
+                                            <p className="exams-answer-inline">
+                                                <span className="exams-answer-label">
+                                                    {t("correctAnswer", locale)}:
+                                                </span>{" "}
+                                                {answerOf(q)}
+                                            </p>
+                                        )}
+                                    </div>
+                                </details>
                             </li>
                         );
                     })}
@@ -245,7 +253,10 @@ export function ExamSourceList({
 
     useEffect(() => {
         void refresh();
-        const t = setInterval(() => void refresh(), 8000);
+        const t = setInterval(() => {
+            if (typeof document !== "undefined" && document.hidden) return;
+            void refresh();
+        }, 8000);
         return () => clearInterval(t);
     }, [refresh]);
 
@@ -302,14 +313,13 @@ export function ExamSourceList({
         <div className="exams-sources-pane space-y-4">
             <h2 className="exams-section-title font-display">{t("sources", locale)}</h2>
             <p className="exams-section-subline">{messages.examSourcesHint}</p>
-            <button
-                type="button"
-                className={`exams-upload-zone shinrai-card w-full border-2 border-dashed p-5 text-center text-sm transition ${
-                    dragOver
-                        ? "exams-upload-zone-active"
-                        : "border-[var(--line)] text-[var(--color-muted)]"
-                }`}
-                onClick={() => fileInput.current?.click()}
+            <EducationUploadZone
+                dragOver={dragOver}
+                uploading={uploading}
+                hint={messages.dropFilesHint}
+                busyPrefix={messages.ingesting}
+                ariaLabel={messages.uploadFiles}
+                inputRef={fileInput}
                 onDragOver={(e) => {
                     e.preventDefault();
                     setDragOver(true);
@@ -320,20 +330,9 @@ export function ExamSourceList({
                     setDragOver(false);
                     void upload(e.dataTransfer.files);
                 }}
-            >
-                {uploading ? `${messages.ingesting} ${uploading}…` : messages.dropFilesHint}
-                <input
-                    ref={fileInput}
-                    type="file"
-                    multiple
-                    hidden
-                    aria-label={messages.uploadFiles}
-                    onChange={(e) => {
-                        if (e.target.files) void upload(e.target.files);
-                        e.target.value = "";
-                    }}
-                />
-            </button>
+                onPick={() => fileInput.current?.click()}
+                onFiles={(files) => void upload(files)}
+            />
             {loading ? (
                 <SkeletonExamSourceList />
             ) : loadError ? (
@@ -432,7 +431,10 @@ export function ExamRecords({ selected }: { selected: FileRow | null }) {
 
     useEffect(() => {
         void refresh();
-        const t = setInterval(() => void refresh(), 8000);
+        const t = setInterval(() => {
+            if (typeof document !== "undefined" && document.hidden) return;
+            void refresh();
+        }, 8000);
         return () => clearInterval(t);
     }, [refresh]);
 

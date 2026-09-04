@@ -1,63 +1,38 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { AssistantDock } from "@/components/dock/AssistantDock";
 import { EducationCockpitBar } from "@/components/education/EducationCockpitBar";
+import { EducationKeyboardStrip } from "@/components/education/EducationKeyboardStrip";
+import {
+    EducationMobilePaneSwitcher,
+    type EducationMobilePane,
+} from "@/components/education/EducationMobilePaneSwitcher";
 import { ExamRecords, ExamSourceList } from "@/components/education/ExamRecords";
+import { useEducationPulse } from "@/components/education/useEducationPulse";
 import { FileViewer } from "@/components/files/FileViewer";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { FeatureUnavailablePage } from "@/components/ui/FeatureUnavailablePage";
 import { useApp } from "@/lib/app-context";
 import { useProductSegmentGuard } from "@/lib/useProductSegmentGuard";
-import { listApprovals, listFiles, type FileRow } from "@/lib/coreClient";
+import { type FileRow } from "@/lib/coreClient";
 
 export default function ExamsPage() {
     const blocked = useProductSegmentGuard("education");
     const { messages, session, product, locale } = useApp();
     const [selected, setSelected] = useState<FileRow | null>(null);
-    const [sourceCount, setSourceCount] = useState(0);
-    const [examCount, setExamCount] = useState(0);
-    const [pendingExams, setPendingExams] = useState(0);
-    const [loading, setLoading] = useState(true);
-
-    const refreshPulse = useCallback(async () => {
-        if (!session || blocked) return;
-        // NO setLoading(true) on (re)fetch: the useState(true) initial shows the skeleton once;
-        // the 8s poll must refetch SILENTLY or it re-shows the skeleton every cycle = flicker.
-        const opts = { token: session.token, product };
-        try {
-            const [files, approvals] = await Promise.all([
-                listFiles(opts),
-                listApprovals(opts, "pending"),
-            ]);
-            setSourceCount(files.filter((f) => f.kind === "exam_source").length);
-            setExamCount(files.filter((f) => f.kind === "exam").length);
-            setPendingExams(approvals.filter((a) => a.action_kind === "exam_publish").length);
-        } catch {
-            setSourceCount(0);
-            setExamCount(0);
-            setPendingExams(0);
-        } finally {
-            setLoading(false);
-        }
-    }, [session?.token, product, blocked]); // eslint-disable-line react-hooks/exhaustive-deps -- primitive deps: stable refresh identity
+    const [mobilePane, setMobilePane] = useState<EducationMobilePane>("list");
+    const { sources, exams, pendingExams, loading } = useEducationPulse();
 
     useEffect(() => {
-        void refreshPulse();
-        const t = setInterval(() => void refreshPulse(), 8000);
-        return () => clearInterval(t);
-    }, [refreshPulse]);
+        if (selected) setMobilePane("preview");
+    }, [selected?.file_id]);
 
     if (blocked) {
         return <FeatureUnavailablePage />;
     }
 
     return (
-        // §5b: the frame owns the height; each pane scrolls itself. See the note
-        // on the grading page — the page-level scroller and the ~660px of
-        // briefing/command-centre/workflow-rail preamble that forced it are both
-        // gone, and the paper a teacher must read to the bottom before sealing
-        // now scrolls in its OWN pane instead of dragging the whole page.
         <div className="flex h-full min-h-0 flex-col">
             <PageHeader
                 title={messages.educationExamsTitle}
@@ -70,11 +45,11 @@ export default function ExamsPage() {
                 stats={[
                     {
                         label: locale === "ja" ? "教材" : "sources",
-                        value: sourceCount,
+                        value: sources,
                     },
                     {
                         label: locale === "ja" ? "公開済み" : "published",
-                        value: examCount,
+                        value: exams,
                     },
                 ]}
                 attention={{
@@ -91,35 +66,46 @@ export default function ExamsPage() {
                     { label: messages.dockPublishExam, prompt: messages.dockPublishExamPrompt },
                 ]}
             />
-            <div className="exams-page-layout cockpit-content-row flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-4 md:px-5 lg:flex-row lg:gap-4 lg:overflow-hidden">
+            <EducationMobilePaneSwitcher
+                pane={mobilePane}
+                onPaneChange={setMobilePane}
+                locale={locale}
+                hasPreview={Boolean(selected)}
+            />
+            <div className="edu-workspace edu-workspace--exams flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-4 md:px-5 lg:flex-row lg:gap-4 lg:overflow-hidden">
                 <section
-                    className={`exams-page-sources min-h-0 lg:flex lg:min-w-0 lg:flex-col lg:overflow-y-auto ${
-                        // 44% for a list of filenames, while the seal cards and the
-                        // published papers beside it wrapped in the remainder. Same
-                        // trade as the grading list: the list needs a filename and a
-                        // chip, the reading has no upper bound.
-                        selected ? "hidden lg:flex lg:w-[30%]" : "lg:w-[34%]"
-                    }`}
+                    className={`edu-pane exams-page-sources min-h-0 lg:flex lg:min-w-0 lg:flex-col lg:overflow-y-auto ${
+                        mobilePane === "list" ? "flex" : "hidden lg:flex"
+                    } ${selected ? "lg:w-[30%]" : "lg:w-[34%]"}`}
                 >
                     <ExamSourceList selectedId={selected?.file_id ?? null} onSelect={setSelected} />
                 </section>
                 {selected && (
-                    <section className="exams-page-viewer flex min-h-0 min-w-0 flex-1 flex-col lg:w-[34%]">
+                    <section
+                        className={`edu-pane exams-page-viewer flex min-h-0 min-w-0 flex-1 flex-col lg:w-[34%] ${
+                            mobilePane === "preview" ? "flex" : "hidden lg:flex"
+                        }`}
+                    >
                         <FileViewer row={selected} onClose={() => setSelected(null)} />
                     </section>
                 )}
-                <section className="exams-page-records min-h-0 min-w-0 flex-1 overflow-y-auto">
+                <section
+                    className={`edu-pane exams-page-records min-h-0 min-w-0 flex-1 overflow-y-auto ${
+                        mobilePane === "review" ? "block" : "hidden lg:block"
+                    }`}
+                >
                     <ExamRecords selected={selected} />
                 </section>
             </div>
+            <EducationKeyboardStrip locale={locale} variant="seal" />
             <AssistantDock
                 page="exams"
                 documentId={selected?.file_id ?? null}
                 context={
                     selected
                         ? `Selected exam source: ${selected.name} (file_id ${selected.file_id}); its content is in the knowledge base.`
-                        : sourceCount > 0
-                          ? `${sourceCount} exam sources uploaded; ${examCount} published exams; ${pendingExams} drafts awaiting approval.`
+                        : sources > 0
+                          ? `${sources} exam sources uploaded; ${exams} published exams; ${pendingExams} drafts awaiting approval.`
                           : null
                 }
                 suggestions={[

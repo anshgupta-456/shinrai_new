@@ -130,7 +130,18 @@ def export_pack(  # noqa: PLR0911,PLR0912,PLR0913 — one return per refusal, by
         to_copy = {
             role: plugin for role, plugin in bindings.roles.items() if is_sidecar_role(role)
         }
-    if any(enabled for enabled, _ in sidecar_flags) or with_all_sidecars:
+    for name in pack.sidecars:
+        try:
+            role = ProductRole(name)
+        except ValueError:
+            return Err(PackError("unknown_role", name))
+        if not is_sidecar_role(role):
+            return Err(PackError("invalid_entry", name))
+        plugin = bindings.roles.get(role)
+        if plugin is None:
+            return Err(PackError("missing_required_role", role.value))
+        to_copy[role] = plugin
+    if any(enabled for enabled, _ in sidecar_flags) or with_all_sidecars or pack.sidecars:
         if sidecar_root is None:
             return Err(PackError("invalid_entry", "sidecar_root"))
         for enabled, role in sidecar_flags:
@@ -168,13 +179,14 @@ def export_pack(  # noqa: PLR0911,PLR0912,PLR0913 — one return per refusal, by
     return Ok(plan)
 
 
-def import_pack(  # noqa: PLR0911 — one return per refusal, by design
+def import_pack(  # noqa: PLR0911,PLR0912 — one return per refusal, by design
     *,
     archive: Path,
     registry_root: Path,
     bindings_path: Path,
     product_env_path: Path | None = None,
     overlay_only: bool = False,
+    sidecar_root: Path | None = None,
 ) -> Outcome[PackPlan, PackError]:
     pack_path = archive / "pack.yaml"
     archive_bindings_path = archive / "bindings.yaml"
@@ -226,6 +238,29 @@ def import_pack(  # noqa: PLR0911 — one return per refusal, by design
         if not source.is_dir():
             return Err(PackError("plugin_missing", plugin))
 
+    sidecar_plugins = tuple(
+        plugin for role, plugin in bindings.roles.items() if is_sidecar_role(role)
+    )
+    # Dedupe while preserving order (same plugin may fill one role only today).
+    seen_sidecars: set[str] = set()
+    sidecar_plugins_unique: list[str] = []
+    for plugin in sidecar_plugins:
+        if plugin in seen_sidecars:
+            continue
+        seen_sidecars.add(plugin)
+        sidecar_plugins_unique.append(plugin)
+
+    archive_sidecars = archive / "sidecars"
+    if sidecar_plugins_unique:
+        if sidecar_root is None:
+            return Err(PackError("invalid_entry", "sidecar_root"))
+        if not archive_sidecars.is_dir():
+            return Err(PackError("plugin_missing", "sidecars"))
+        for plugin in sidecar_plugins_unique:
+            source = archive_sidecars / plugin
+            if not source.is_dir():
+                return Err(PackError("plugin_missing", plugin))
+
     if product_env_path is not None and (
         product_env_path.is_symlink() or not product_env_path.is_file()
     ):
@@ -237,6 +272,15 @@ def import_pack(  # noqa: PLR0911 — one return per refusal, by design
         if dest_plugin.exists():
             return Err(PackError("dest_not_empty", plugin))
         shutil.copytree(models_dir / plugin, dest_plugin)
+
+    if sidecar_plugins_unique:
+        assert sidecar_root is not None  # guarded above
+        sidecar_root.mkdir(parents=True, exist_ok=True)
+        for plugin in sidecar_plugins_unique:
+            dest_plugin = sidecar_root / plugin
+            if dest_plugin.exists():
+                return Err(PackError("dest_not_empty", plugin))
+            shutil.copytree(archive_sidecars / plugin, dest_plugin)
 
     bindings_path.parent.mkdir(parents=True, exist_ok=True)
     if bindings_path.exists():

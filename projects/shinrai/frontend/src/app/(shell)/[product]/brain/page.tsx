@@ -26,6 +26,7 @@
  * so the whole design is visible — mirroring email/page.tsx's usingSample.
  */
 import { CitationDocPanel } from "@/components/sources/CitationDocPanel";
+import { EducationBrainPrompts } from "@/components/education/EducationBrainPrompts";
 import { useApp } from "@/lib/app-context";
 import { ConnectorRail, useConnectorData } from "@/components/connectors/ConnectorSurfaces";
 import { listMemoryFacts, type BrainSearchResult, type MemoryFact } from "@/lib/coreClient";
@@ -205,16 +206,33 @@ function BrainPageInner() {
           ];
 
     const memSample = !facts || facts.length === 0;
+    const education = product === "education";
 
     return (
         // The shell's #shinrai-main is overflow-hidden — the page owns its scroll.
-        <div className="relative h-full overflow-y-auto text-slate-800">
+        <div
+            className={`relative h-full overflow-y-auto text-slate-800${
+                education ? " edu-workspace edu-brain-page" : ""
+            }`}
+        >
             <PageJapanBackdrop />
         <div className="relative z-[1] mx-auto w-full max-w-[1600px] px-4 py-6 sm:px-6 lg:px-10">
             <PageHeader
                 eyebrow="Brain · 記憶"
-                title="Ask your second brain"
-                subtitle="Search company documents, mail, meetings, and durable memory — every answer cites its source."
+                title={
+                    education
+                        ? locale === "ja"
+                            ? "教材と方針を検索"
+                            : "Search materials & policy"
+                        : "Ask your second brain"
+                }
+                subtitle={
+                    education
+                        ? locale === "ja"
+                            ? "アップロードした教材・ルーブリック・方針を検索し、出典付きで回答します。"
+                            : "Search uploaded materials, rubrics, and policy — every answer cites its source."
+                        : "Search company documents, mail, meetings, and durable memory — every answer cites its source."
+                }
                 accent={
                     <div className="mt-5 max-w-2xl">
                         <form
@@ -252,6 +270,16 @@ function BrainPageInner() {
                     </div>
                 }
             />
+
+            {education && (
+                <EducationBrainPrompts
+                    locale={locale}
+                    onSelect={(q) => {
+                        setQuery(q);
+                        void runSearch(q);
+                    }}
+                />
+            )}
 
             <div className="grid grid-cols-12 gap-5">
                 <main className="col-span-12 space-y-4 lg:col-span-8">

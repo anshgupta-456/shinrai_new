@@ -5,6 +5,7 @@ roles:
   genius: gemma-4-26b-a4b-qat
   embed: bge-m3
   rerank: bge-reranker-v2-m3
+  vision: qwen35-9b-vision
   ocr: unlimited-ocr
   asr: shinrai-asr
   hermes: shinrai-hermes

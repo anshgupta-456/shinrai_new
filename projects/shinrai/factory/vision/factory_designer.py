@@ -244,8 +244,22 @@ async def plan_manufacturing_brief(
         "reasoning_effort": "none",
     }
     try:
+        from qwen_auto_warm import spark_managed_vlm_url
+        from factory_vlm_spark import ensure_factory_vlm_ready, openai_auth_headers
+
+        if spark_managed_vlm_url(DEFAULT_DESIGNER_URL):
+            ready, _detail = await ensure_factory_vlm_ready()
+            if not ready:
+                return fallback
+        auth_headers = (
+            openai_auth_headers() if spark_managed_vlm_url(DEFAULT_DESIGNER_URL) else {}
+        )
         async with httpx.AsyncClient(timeout=DESIGNER_TIMEOUT) as client:
-            resp = await client.post(f"{DEFAULT_DESIGNER_URL}/chat/completions", json=payload)
+            resp = await client.post(
+                f"{DEFAULT_DESIGNER_URL}/chat/completions",
+                headers=auth_headers or None,
+                json=payload,
+            )
             resp.raise_for_status()
             content = resp.json()["choices"][0]["message"].get("content") or "{}"
         parsed = json.loads(content)

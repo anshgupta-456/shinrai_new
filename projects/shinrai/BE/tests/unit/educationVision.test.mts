@@ -112,6 +112,32 @@ test("kill switch: SHINRAI_EDUCATION_VISION=0 disables a configured lane", async
     }
 });
 
+test(":8083 without Spark gateway cannot cold-promote — lane fail-softs empty", async () => {
+    // Same hole Factory hit: probing the engine port alone never starts an idle
+    // factory-vlm. Without SHINRAI_SPARK_URL the lane must not pretend to read.
+    let chatCalled = false;
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = (async (url: string | URL) => {
+        if (String(url).includes("/chat/completions")) chatCalled = true;
+        throw new Error(`unexpected fetch ${url}`);
+    }) as typeof fetch;
+    try {
+        const out = await withEnv(
+            {
+                SHINRAI_EDUCATION_VISION_URL: "http://127.0.0.1:8083/v1",
+                SHINRAI_EDUCATION_VISION_MODEL: "qwen35-9b-vision",
+                SHINRAI_SPARK_URL: undefined,
+                SHINRAI_SPARK_TOKEN: undefined,
+            },
+            () => transcribeSheetPages([IMG]),
+        );
+        assert.deepEqual(out, []);
+        assert.equal(chatCalled, false);
+    } finally {
+        globalThis.fetch = realFetch;
+    }
+});
+
 test("refuses the genius: the guard compares ENDPOINTS, not model names", () => {
     // Names stopped being the question once a role can be rebound: the genius under an
     // unlisted family sails through a name test, and a legitimate reader that happens to
@@ -165,15 +191,34 @@ test("a lane pointed at the genius makes no call at all (not a second reading)",
     }
 });
 
-/** Wrap a chat mock so it also answers `/v1/models`.
+/**
+ * Wrap a chat mock so it also answers `/v1/models` and Spark `/v1/status`.
  *
- * `educationVisionModel` no longer carries a literal default — it asks the endpoint what
- * it serves. A mock that only answers the chat call therefore makes resolution throw, and
- * every test below would be exercising that throw rather than the behaviour it names.
+ * `educationVisionModel` asks the endpoint what it serves. Spark-managed :8083
+ * also requires a gateway promote before chat — without a ready `/v1/status`
+ * mock the lane fail-softs empty and the chat mock never runs.
  */
+const SPARK_READY_STATUS = {
+    aliases: [{ alias: "factory-vlm", digest: "d1", bound: true }],
+    models: [{ digest: "d1", state: "ready", ready: true }],
+};
+
+/** Env required whenever the vision URL is the Spark engine port (:8083). */
+const SPARK_ENV = {
+    SHINRAI_SPARK_URL: "http://127.0.0.1:8900",
+    SHINRAI_SPARK_TOKEN: "test-spark-token",
+} as const;
+
 function withModels(inner: typeof fetch, served = "qwen35-9b-vision"): typeof fetch {
     return (async (url: string | URL, init?: RequestInit) => {
-        if (String(url).includes("/v1/models")) {
+        const u = String(url);
+        if (u.includes("/v1/status")) {
+            return new Response(JSON.stringify(SPARK_READY_STATUS), {
+                status: 200,
+                headers: { "content-type": "application/json" },
+            });
+        }
+        if (u.includes("/v1/models")) {
             return new Response(JSON.stringify({ data: [{ id: served }] }), {
                 status: 200,
                 headers: { "content-type": "application/json" },
@@ -189,10 +234,16 @@ function withModels(inner: typeof fetch, served = "qwen35-9b-vision"): typeof fe
 const GENIUS_URL = "http://127.0.0.1:8003/v1";
 const GENIUS_SERVES = "gemma-4-26b-a4b-qat";
 
-/** A fetch that answers /v1/models for the genius and the chat call for everyone else. */
+/** A fetch that answers Spark status, genius /v1/models, and the chat call. */
 function twoEndpointFetch(chatBody: Record<string, unknown>): typeof fetch {
     return (async (url: string | URL) => {
         const u = String(url);
+        if (u.includes("/v1/status")) {
+            return new Response(JSON.stringify(SPARK_READY_STATUS), {
+                status: 200,
+                headers: { "content-type": "application/json" },
+            });
+        }
         if (u.includes("/v1/models")) {
             return new Response(JSON.stringify({ data: [{ id: GENIUS_SERVES }] }), {
                 status: 200,
@@ -220,6 +271,7 @@ test("response-side guard: an engine that reports the genius yields NOTHING, not
     try {
         const out = await withEnv(
             {
+                ...SPARK_ENV,
                 SHINRAI_EDUCATION_VISION_URL: "http://127.0.0.1:8083/v1",
                 SHINRAI_EDUCATION_VISION_MODEL: "factory-vlm",
                 SHINRAI_BE_GENIUS_URL: GENIUS_URL,
@@ -245,6 +297,7 @@ test("response-side guard: a genuinely different engine is allowed through", asy
     try {
         const out = await withEnv(
             {
+                ...SPARK_ENV,
                 SHINRAI_EDUCATION_VISION_URL: "http://127.0.0.1:8083/v1",
                 SHINRAI_EDUCATION_VISION_MODEL: "factory-vlm",
                 SHINRAI_BE_GENIUS_URL: GENIUS_URL,
@@ -266,7 +319,14 @@ test("response-side guard fails CLOSED when the genius identity cannot be resolv
     const realFetch = globalThis.fetch;
     clearServedModelCache();
     globalThis.fetch = (async (url: string | URL) => {
-        if (String(url).includes("/v1/models")) throw new Error("genius unreachable");
+        const u = String(url);
+        if (u.includes("/v1/status")) {
+            return new Response(JSON.stringify(SPARK_READY_STATUS), {
+                status: 200,
+                headers: { "content-type": "application/json" },
+            });
+        }
+        if (u.includes("/v1/models")) throw new Error("genius unreachable");
         return new Response(
             JSON.stringify({ model: "qwen35-9b-vision", choices: [{ message: { content: "Q1 42" } }] }),
             { status: 200, headers: { "content-type": "application/json" } },
@@ -275,6 +335,7 @@ test("response-side guard fails CLOSED when the genius identity cannot be resolv
     try {
         const out = await withEnv(
             {
+                ...SPARK_ENV,
                 SHINRAI_EDUCATION_VISION_URL: "http://127.0.0.1:8083/v1",
                 SHINRAI_EDUCATION_VISION_MODEL: "factory-vlm",
                 SHINRAI_BE_GENIUS_URL: GENIUS_URL,
@@ -302,6 +363,7 @@ test("happy path: transcript carries page/ref provenance", async () => {
     try {
         const out = await withEnv(
             {
+                ...SPARK_ENV,
                 SHINRAI_EDUCATION_VISION_URL: "http://127.0.0.1:8083/v1/",
                 SHINRAI_EDUCATION_VISION_MODEL: undefined,
                 SHINRAI_QWEN9B_DOC_MODEL: undefined,
@@ -330,7 +392,7 @@ test("fail-soft writes NOTHING: a 500 produces no block, never a 'page unreadabl
     );
     try {
         const out = await withEnv(
-            { SHINRAI_EDUCATION_VISION_URL: "http://127.0.0.1:8083/v1" },
+            { ...SPARK_ENV, SHINRAI_EDUCATION_VISION_URL: "http://127.0.0.1:8083/v1" },
             () => transcribeSheetPages([IMG]),
         );
         assert.deepEqual(out, []);
@@ -354,6 +416,7 @@ test("page cap bounds the per-turn cost", async () => {
         const images = Array.from({ length: 5 }, (_, i) => ({ ...IMG, page: i + 1 }));
         const out = await withEnv(
             {
+                ...SPARK_ENV,
                 SHINRAI_EDUCATION_VISION_URL: "http://127.0.0.1:8083/v1",
                 SHINRAI_EDUCATION_VISION_MAX_PAGES: "2",
             },
@@ -382,6 +445,7 @@ test("wall-clock budget keeps partial results instead of stalling the turn", asy
         const images = Array.from({ length: 4 }, (_, i) => ({ ...IMG, page: i + 1 }));
         const out = await withEnv(
             {
+                ...SPARK_ENV,
                 SHINRAI_EDUCATION_VISION_URL: "http://127.0.0.1:8083/v1",
                 SHINRAI_EDUCATION_VISION_BUDGET_MS: "5000",
             },
@@ -420,6 +484,7 @@ test("an already-expired budget transcribes NOTHING rather than one slow page", 
         };
         const out = await withEnv(
             {
+                ...SPARK_ENV,
                 SHINRAI_EDUCATION_VISION_URL: "http://127.0.0.1:8083/v1",
                 // Pinned so model resolution short-circuits: an unpinned lane asks the
                 // endpoint, and that call would consume the first (real) Date.now above,
@@ -451,7 +516,7 @@ test("the engine's REPORTED model rides on the transcript, not just the alias", 
         )) as unknown as typeof fetch);
     try {
         const out = await withEnv(
-            { SHINRAI_EDUCATION_VISION_URL: "http://127.0.0.1:8083/v1" },
+            { ...SPARK_ENV, SHINRAI_EDUCATION_VISION_URL: "http://127.0.0.1:8083/v1" },
             () => transcribeSheetPages([IMG]),
         );
         assert.equal(out.length, 1);
@@ -472,7 +537,7 @@ test("an engine that reports no model id leaves reader_model undefined, never th
         })) as unknown as typeof fetch);
     try {
         const out = await withEnv(
-            { SHINRAI_EDUCATION_VISION_URL: "http://127.0.0.1:8083/v1" },
+            { ...SPARK_ENV, SHINRAI_EDUCATION_VISION_URL: "http://127.0.0.1:8083/v1" },
             () => transcribeSheetPages([IMG]),
         );
         assert.equal(out.length, 1);

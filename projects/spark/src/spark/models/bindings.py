@@ -116,6 +116,8 @@ def build_role_plan(raw: bytes, registry_root: Path) -> Outcome[RolePlan, Bindin
         if not manifest_path.is_file():
             return Err(BindingsError("plugin_missing", str(manifest_path)))
         file_bytes = manifest_path.read_bytes()
+        if b"[UNMEASURED]" in file_bytes:
+            return Err(BindingsError("plugin_unmeasured", plugin))
         manifest_outcome = PARSER.parse(file_bytes)
         if isinstance(manifest_outcome, Err):
             return Err(BindingsError("manifest_invalid", manifest_outcome.error.code))

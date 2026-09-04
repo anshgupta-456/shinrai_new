@@ -10986,3 +10986,774 @@ button {
     opacity: 0.6;
   }
 }
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   EDUCATION ELEVATION — interactive workspace (palette unchanged)
+   Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
+   Blue + white only; motion entrance-only per DESIGN-LANGUAGE §4.
+   ═══════════════════════════════════════════════════════════════════════════ */
+@layer components {
+  [data-product="education"] .edu-workspace {
+    background:
+      radial-gradient(ellipse 90% 55% at 100% 0%,
+        color-mix(in srgb, var(--accent) 7%, transparent),
+        transparent 55%),
+      radial-gradient(ellipse 70% 45% at 0% 100%,
+        color-mix(in srgb, var(--accent) 4%, transparent),
+        transparent 50%),
+      var(--bg);
+  }
+
+  [data-product="education"] .edu-pane {
+    border-radius: 0.875rem;
+    border: 1px solid color-mix(in srgb, var(--accent) 10%, var(--line));
+    background: var(--glass-bg-strong);
+    box-shadow: var(--shadow-1);
+    padding: 1rem 1.05rem;
+    backdrop-filter: blur(var(--glass-blur));
+    -webkit-backdrop-filter: blur(var(--glass-blur));
+    transition:
+      box-shadow var(--duration-base) var(--ease-out-soft),
+      border-color var(--duration-base) var(--ease-out-soft);
+  }
+
+  @media (min-width: 1024px) {
+    [data-product="education"] .edu-pane:hover {
+      box-shadow: var(--shadow-2);
+      border-color: color-mix(in srgb, var(--accent) 18%, var(--line));
+    }
+  }
+
+  /* Cockpit band — glass strip with page glyph */
+  [data-product="education"] .edu-cockpit-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.625rem 1rem;
+    padding: 0.75rem 1rem;
+    border-bottom: 1px solid color-mix(in srgb, var(--accent) 14%, var(--line));
+    background: linear-gradient(
+      105deg,
+      color-mix(in srgb, var(--accent) 6%, var(--surface)) 0%,
+      var(--surface) 42%,
+      color-mix(in srgb, var(--accent) 3%, var(--surface)) 100%
+    );
+    box-shadow: var(--shadow-1);
+  }
+
+  @media (min-width: 768px) {
+    [data-product="education"] .edu-cockpit-bar { padding-inline: 1.25rem; }
+  }
+
+  [data-product="education"] .edu-cockpit-bar-leading {
+    display: none;
+  }
+
+  @media (min-width: 640px) {
+    [data-product="education"] .edu-cockpit-bar-leading {
+      display: flex;
+      align-items: center;
+      flex-shrink: 0;
+    }
+  }
+
+  [data-product="education"] .edu-cockpit-page-icon {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 2rem;
+    height: 2rem;
+    border-radius: 0.55rem;
+    background: color-mix(in srgb, var(--accent) 12%, transparent);
+    color: var(--accent);
+    border: 1px solid color-mix(in srgb, var(--accent) 22%, transparent);
+  }
+
+  [data-product="education"] .edu-cockpit-stats {
+    display: flex;
+    min-width: 0;
+    flex: 1 1 auto;
+    flex-wrap: wrap;
+    align-items: stretch;
+    gap: 0.5rem;
+  }
+
+  [data-product="education"] .edu-cockpit-stat-tile {
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    gap: 0.15rem;
+    min-width: 4.5rem;
+    padding: 0.45rem 0.75rem;
+    border-radius: 0.65rem;
+    border: 1px solid color-mix(in srgb, var(--accent) 12%, var(--line));
+    background: color-mix(in srgb, var(--accent) 4%, var(--surface));
+    transition:
+      transform var(--duration-fast) var(--ease-out-soft),
+      border-color var(--duration-fast) var(--ease-out-soft),
+      background var(--duration-fast) var(--ease-out-soft);
+  }
+
+  [data-product="education"] .edu-cockpit-stat-tile:hover {
+    transform: translateY(-1px);
+    border-color: color-mix(in srgb, var(--accent) 28%, var(--line));
+    background: color-mix(in srgb, var(--accent) 8%, var(--surface));
+  }
+
+  [data-product="education"] .edu-cockpit-stat-tile--accent {
+    border-color: color-mix(in srgb, var(--accent) 35%, var(--line));
+    background: color-mix(in srgb, var(--accent) 10%, var(--surface));
+  }
+
+  [data-product="education"] .edu-cockpit-stat-tile--skeleton {
+    min-height: 2.75rem;
+  }
+
+  [data-product="education"] .edu-cockpit-action-icon {
+    width: 0.85rem;
+    height: 0.85rem;
+    flex-shrink: 0;
+    opacity: 0.85;
+  }
+
+  [data-product="education"] .edu-cockpit-action {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+  }
+
+  [data-product="education"] .edu-cockpit-attention-dot {
+    animation: edu-attention-pulse 2s var(--ease-out-soft) infinite;
+  }
+
+  @keyframes edu-attention-pulse {
+    0%, 100% { opacity: 1; transform: scale(1); }
+    50% { opacity: 0.55; transform: scale(0.92); }
+  }
+
+  /* Upload zone */
+  [data-product="education"] .edu-upload-zone {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 0.45rem;
+    padding: 1.35rem 1rem;
+    border-color: color-mix(in srgb, var(--accent) 22%, var(--line));
+    color: var(--color-muted);
+    cursor: pointer;
+    transition:
+      border-color var(--duration-base) var(--ease-out-soft),
+      background var(--duration-base) var(--ease-out-soft),
+      transform var(--duration-fast) var(--ease-out-soft);
+  }
+
+  [data-product="education"] .edu-upload-zone:hover {
+    border-color: color-mix(in srgb, var(--accent) 40%, var(--line));
+    background: color-mix(in srgb, var(--accent) 5%, var(--surface));
+    transform: translateY(-1px);
+  }
+
+  [data-product="education"] .edu-upload-zone--active,
+  [data-product="education"] .edu-upload-zone--active:hover {
+    border-color: var(--accent);
+    background: color-mix(in srgb, var(--accent) 9%, var(--surface));
+    transform: scale(1.01);
+  }
+
+  [data-product="education"] .edu-upload-zone-icon {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 2.75rem;
+    height: 2.75rem;
+    border-radius: 9999px;
+    background: color-mix(in srgb, var(--accent) 11%, transparent);
+    color: var(--accent);
+    transition: background var(--duration-fast) var(--ease-out-soft);
+  }
+
+  [data-product="education"] .edu-upload-zone--active .edu-upload-zone-icon {
+    background: color-mix(in srgb, var(--accent) 20%, transparent);
+  }
+
+  [data-product="education"] .edu-upload-zone-label {
+    font-size: 0.875rem;
+    font-weight: 500;
+    color: var(--fg);
+    max-width: 22rem;
+    line-height: 1.45;
+  }
+
+  [data-product="education"] .edu-upload-zone-hint {
+    font-size: 0.6875rem;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--color-muted);
+  }
+
+  /* List row micro-interaction */
+  [data-product="education"] .grading-submission-row,
+  [data-product="education"] .exams-source-row {
+    transition:
+      background var(--duration-fast) var(--ease-out-soft),
+      transform var(--duration-fast) var(--ease-out-soft),
+      box-shadow var(--duration-fast) var(--ease-out-soft);
+  }
+
+  [data-product="education"] .grading-submission-row:hover,
+  [data-product="education"] .exams-source-row:hover {
+    transform: translateX(3px);
+    background: color-mix(in srgb, var(--accent) 5%, transparent);
+  }
+
+  [data-product="education"] .grading-submission-row-selected,
+  [data-product="education"] .exams-source-row-selected {
+    background: color-mix(in srgb, var(--accent) 9%, transparent);
+    box-shadow: inset 3px 0 0 var(--accent);
+  }
+
+  /* Seal section — the moat surface */
+  [data-product="education"] .edu-seal-section--active {
+    border-radius: 0.75rem;
+    padding: 1rem 1rem 1rem 0.85rem;
+    margin-left: 0;
+    background: color-mix(in srgb, var(--color-gold) 5%, var(--surface));
+    border: 1px solid color-mix(in srgb, var(--color-gold) 22%, var(--line));
+    animation: edu-seal-enter var(--duration-slow) var(--ease-out-soft);
+  }
+
+  @keyframes edu-seal-enter {
+    from { opacity: 0; transform: translateY(6px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+
+  /* Education home */
+  [data-product="education"] .edu-home-page {
+    position: relative;
+    height: 100%;
+    min-height: 0;
+    overflow-y: auto;
+    background: var(--bg);
+  }
+
+  [data-product="education"] .edu-home-page-ambient {
+    pointer-events: none;
+    position: absolute;
+    inset: 0;
+    background:
+      radial-gradient(ellipse 70% 50% at 90% 5%,
+        color-mix(in srgb, var(--accent) 10%, transparent),
+        transparent 55%),
+      radial-gradient(ellipse 55% 40% at 5% 95%,
+        color-mix(in srgb, var(--accent) 6%, transparent),
+        transparent 50%);
+  }
+
+  [data-product="education"] .edu-home-page-inner {
+    position: relative;
+    z-index: 1;
+    max-width: 56rem;
+    margin: 0 auto;
+    padding: 1.25rem 1rem 2rem;
+    display: flex;
+    flex-direction: column;
+    gap: 1.25rem;
+  }
+
+  @media (min-width: 768px) {
+    [data-product="education"] .edu-home-page-inner {
+      padding: 1.5rem 1.25rem 2.5rem;
+    }
+  }
+
+  [data-product="education"] .edu-home-hero {
+    padding: 1.35rem 1.5rem;
+    border-color: color-mix(in srgb, var(--accent) 14%, var(--line));
+    background: linear-gradient(
+      135deg,
+      color-mix(in srgb, var(--accent) 5%, var(--surface)),
+      var(--surface)
+    );
+  }
+
+  [data-product="education"] .edu-home-hero-date {
+    margin: 0;
+    font-size: 0.6875rem;
+    font-weight: 600;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--color-muted);
+  }
+
+  [data-product="education"] .edu-home-hero-title {
+    margin: 0.35rem 0 0;
+    font-family: var(--font-display);
+    font-size: 1.65rem;
+    font-weight: 600;
+    line-height: 1.25;
+    color: var(--fg);
+  }
+
+  [data-product="education"] .edu-home-hero-name {
+    color: var(--accent);
+  }
+
+  [data-product="education"] .edu-home-hero-sub {
+    margin: 0.5rem 0 0;
+    font-size: 0.875rem;
+    line-height: 1.55;
+    color: var(--color-muted);
+  }
+
+  [data-product="education"] .edu-home-hub-header {
+    margin-bottom: 0.85rem;
+  }
+
+  [data-product="education"] .edu-home-hub-kicker {
+    margin: 0;
+    font-size: 0.6875rem;
+    font-weight: 600;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--accent);
+  }
+
+  [data-product="education"] .edu-home-hub-title {
+    margin: 0.25rem 0 0;
+    font-family: var(--font-display);
+    font-size: 1.25rem;
+    font-weight: 600;
+    color: var(--fg);
+  }
+
+  [data-product="education"] .edu-home-hub-subtitle {
+    margin: 0.35rem 0 0;
+    font-size: 0.8125rem;
+    color: var(--color-muted);
+    line-height: 1.5;
+  }
+
+  [data-product="education"] .edu-home-hub-grid {
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: 0.65rem;
+  }
+
+  @media (min-width: 640px) {
+    [data-product="education"] .edu-home-hub-grid {
+      grid-template-columns: repeat(2, 1fr);
+    }
+  }
+
+  [data-product="education"] .edu-home-hub-card {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.75rem;
+    padding: 0.9rem 1rem;
+    border-radius: 0.8rem;
+    border: 1px solid color-mix(in srgb, var(--accent) 12%, var(--line));
+    background: var(--surface);
+    box-shadow: var(--shadow-1);
+    text-decoration: none;
+    color: inherit;
+    transition:
+      transform var(--duration-fast) var(--ease-out-soft),
+      box-shadow var(--duration-base) var(--ease-out-soft),
+      border-color var(--duration-base) var(--ease-out-soft);
+  }
+
+  [data-product="education"] .edu-home-hub-card:hover {
+    transform: translateY(-2px);
+    box-shadow: var(--shadow-2);
+    border-color: color-mix(in srgb, var(--accent) 30%, var(--line));
+  }
+
+  [data-product="education"] .edu-home-hub-card--accent {
+    border-color: color-mix(in srgb, var(--accent) 28%, var(--line));
+    background: linear-gradient(
+      135deg,
+      color-mix(in srgb, var(--accent) 8%, var(--surface)),
+      var(--surface)
+    );
+  }
+
+  [data-product="education"] .edu-home-hub-card-icon {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    width: 2.25rem;
+    height: 2.25rem;
+    border-radius: 0.55rem;
+    background: color-mix(in srgb, var(--accent) 12%, transparent);
+    color: var(--accent);
+  }
+
+  [data-product="education"] .edu-home-hub-card-body {
+    display: flex;
+    flex-direction: column;
+    gap: 0.15rem;
+    min-width: 0;
+    flex: 1;
+  }
+
+  [data-product="education"] .edu-home-hub-card-title {
+    font-family: var(--font-display);
+    font-size: 0.9375rem;
+    font-weight: 600;
+    color: var(--fg);
+  }
+
+  [data-product="education"] .edu-home-hub-card-desc {
+    font-size: 0.75rem;
+    line-height: 1.4;
+    color: var(--color-muted);
+  }
+
+  [data-product="education"] .edu-home-hub-card-badge {
+    flex-shrink: 0;
+    align-self: flex-start;
+    padding: 0.15rem 0.5rem;
+    border-radius: 9999px;
+    font-size: 0.6875rem;
+    font-weight: 600;
+    background: color-mix(in srgb, var(--color-gold) 14%, transparent);
+    color: var(--edu-ink-gold, var(--color-gold));
+    border: 1px solid color-mix(in srgb, var(--color-gold) 30%, transparent);
+  }
+
+  [data-product="education"] .edu-home-briefing {
+    margin-top: 0.25rem;
+  }
+
+  [data-product="education"] .edu-setup {
+    border-color: color-mix(in srgb, var(--accent) 12%, var(--line));
+    background: color-mix(in srgb, var(--accent) 3%, var(--surface));
+  }
+
+  /* Seal banner — home urgent CTA */
+  [data-product="education"] .edu-seal-banner {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    padding: 0.75rem 1rem;
+    margin-bottom: 0.75rem;
+    border-radius: 0.75rem;
+    border: 1px solid color-mix(in srgb, var(--color-gold) 35%, var(--line));
+    background: linear-gradient(
+      105deg,
+      color-mix(in srgb, var(--color-gold) 10%, var(--surface)),
+      var(--surface)
+    );
+    text-decoration: none;
+    color: inherit;
+    transition:
+      transform var(--duration-fast) var(--ease-out-soft),
+      box-shadow var(--duration-base) var(--ease-out-soft);
+  }
+
+  [data-product="education"] .edu-seal-banner:hover {
+    transform: translateY(-1px);
+    box-shadow: var(--shadow-2);
+  }
+
+  [data-product="education"] .edu-seal-banner-icon {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 2rem;
+    height: 2rem;
+    border-radius: 9999px;
+    background: color-mix(in srgb, var(--color-gold) 18%, transparent);
+    color: var(--edu-ink-gold, var(--color-gold));
+  }
+
+  [data-product="education"] .edu-seal-banner-body {
+    display: flex;
+    flex-direction: column;
+    gap: 0.1rem;
+    min-width: 0;
+    flex: 1;
+  }
+
+  [data-product="education"] .edu-seal-banner-title {
+    font-family: var(--font-display);
+    font-size: 0.875rem;
+    font-weight: 600;
+    color: var(--fg);
+  }
+
+  [data-product="education"] .edu-seal-banner-detail {
+    font-size: 0.75rem;
+    color: var(--color-muted);
+  }
+
+  [data-product="education"] .edu-seal-banner-count {
+    flex-shrink: 0;
+    min-width: 1.75rem;
+    padding: 0.2rem 0.55rem;
+    border-radius: 9999px;
+    font-size: 0.8125rem;
+    font-weight: 700;
+    text-align: center;
+    background: color-mix(in srgb, var(--color-gold) 20%, transparent);
+    color: var(--edu-ink-gold, var(--color-gold));
+    border: 1px solid color-mix(in srgb, var(--color-gold) 35%, transparent);
+  }
+
+  /* Home stats strip */
+  [data-product="education"] .edu-home-stats {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 0.5rem;
+    margin-bottom: 0.85rem;
+  }
+
+  @media (min-width: 640px) {
+    [data-product="education"] .edu-home-stats {
+      grid-template-columns: repeat(4, 1fr);
+    }
+  }
+
+  [data-product="education"] .edu-home-stat-tile {
+    display: flex;
+    flex-direction: column;
+    gap: 0.1rem;
+    padding: 0.65rem 0.75rem;
+    border-radius: 0.65rem;
+    border: 1px solid color-mix(in srgb, var(--accent) 12%, var(--line));
+    background: var(--surface);
+    box-shadow: var(--shadow-1);
+  }
+
+  [data-product="education"] .edu-home-stat-tile--skeleton {
+    opacity: 0.65;
+  }
+
+  [data-product="education"] .edu-home-stat-value {
+    font-family: var(--font-display);
+    font-size: 1.35rem;
+    font-weight: 600;
+    color: var(--accent);
+    line-height: 1.1;
+  }
+
+  [data-product="education"] .edu-home-stat-label {
+    font-size: 0.6875rem;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--color-muted);
+  }
+
+  /* Mobile pane switcher */
+  [data-product="education"] .edu-mobile-pane-switcher {
+    display: flex;
+    gap: 0.35rem;
+    padding: 0.35rem 1rem 0;
+    border-bottom: 1px solid color-mix(in srgb, var(--accent) 10%, var(--line));
+    background: color-mix(in srgb, var(--accent) 3%, var(--surface));
+  }
+
+  [data-product="education"] .edu-mobile-pane-tab {
+    flex: 1;
+    padding: 0.45rem 0.5rem;
+    border: none;
+    border-radius: 0.5rem 0.5rem 0 0;
+    background: transparent;
+    font-size: 0.8125rem;
+    font-weight: 600;
+    color: var(--color-muted);
+    cursor: pointer;
+    transition:
+      background var(--duration-fast) var(--ease-out-soft),
+      color var(--duration-fast) var(--ease-out-soft);
+  }
+
+  [data-product="education"] .edu-mobile-pane-tab:disabled {
+    opacity: 0.4;
+    cursor: not-allowed;
+  }
+
+  [data-product="education"] .edu-mobile-pane-tab--active {
+    background: var(--surface);
+    color: var(--accent);
+    box-shadow: var(--shadow-1);
+  }
+
+  /* Keyboard hints */
+  [data-product="education"] .edu-keyboard-strip {
+    display: none;
+    align-items: center;
+    gap: 0.35rem;
+    padding: 0.35rem 1rem;
+    border-top: 1px solid color-mix(in srgb, var(--accent) 8%, var(--line));
+    background: color-mix(in srgb, var(--accent) 2%, var(--surface));
+    font-size: 0.6875rem;
+    color: var(--color-muted);
+  }
+
+  @media (min-width: 768px) {
+    [data-product="education"] .edu-keyboard-strip {
+      display: flex;
+    }
+  }
+
+  [data-product="education"] .edu-keyboard-strip-label {
+    font-weight: 600;
+    margin-right: 0.25rem;
+    color: var(--fg);
+  }
+
+  [data-product="education"] .edu-kbd {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 1.35rem;
+    padding: 0.1rem 0.35rem;
+    border-radius: 0.3rem;
+    border: 1px solid color-mix(in srgb, var(--accent) 18%, var(--line));
+    background: var(--surface);
+    font-family: ui-monospace, monospace;
+    font-size: 0.625rem;
+    font-weight: 600;
+    color: var(--fg);
+  }
+
+  [data-product="education"] .edu-keyboard-strip-hint {
+    margin-right: 0.15rem;
+  }
+
+  [data-product="education"] .edu-keyboard-strip-sep {
+    opacity: 0.45;
+    margin: 0 0.15rem;
+  }
+
+  /* Brain prompts */
+  [data-product="education"] .edu-brain-prompts {
+    margin-bottom: 1.25rem;
+    padding: 0.85rem 1rem;
+    border-radius: 0.75rem;
+    border: 1px solid color-mix(in srgb, var(--accent) 12%, var(--line));
+    background: var(--glass-bg-strong);
+    box-shadow: var(--shadow-1);
+  }
+
+  [data-product="education"] .edu-brain-prompts-title {
+    margin: 0 0 0.65rem;
+    font-family: var(--font-display);
+    font-size: 0.9375rem;
+    font-weight: 600;
+    color: var(--fg);
+  }
+
+  [data-product="education"] .edu-brain-prompts-grid {
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: 0.45rem;
+  }
+
+  @media (min-width: 640px) {
+    [data-product="education"] .edu-brain-prompts-grid {
+      grid-template-columns: repeat(2, 1fr);
+    }
+  }
+
+  [data-product="education"] .edu-brain-prompt-chip {
+    display: flex;
+    flex-direction: column;
+    gap: 0.2rem;
+    padding: 0.65rem 0.75rem;
+    border-radius: 0.6rem;
+    border: 1px solid color-mix(in srgb, var(--accent) 10%, var(--line));
+    background: var(--surface);
+    text-align: left;
+    cursor: pointer;
+    transition:
+      transform var(--duration-fast) var(--ease-out-soft),
+      border-color var(--duration-fast) var(--ease-out-soft),
+      box-shadow var(--duration-base) var(--ease-out-soft);
+  }
+
+  [data-product="education"] .edu-brain-prompt-chip:hover {
+    transform: translateY(-1px);
+    border-color: color-mix(in srgb, var(--accent) 28%, var(--line));
+    box-shadow: var(--shadow-1);
+  }
+
+  [data-product="education"] .edu-brain-prompt-chip-label {
+    font-size: 0.6875rem;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--accent);
+  }
+
+  [data-product="education"] .edu-brain-prompt-chip-query {
+    font-size: 0.8125rem;
+    line-height: 1.4;
+    color: var(--fg);
+  }
+
+  /* Collapsible exam questions */
+  [data-product="education"] .exams-question-details {
+    border-radius: 0.55rem;
+    border: 1px solid color-mix(in srgb, var(--accent) 8%, var(--line));
+    background: color-mix(in srgb, var(--accent) 2%, var(--surface));
+    overflow: hidden;
+  }
+
+  [data-product="education"] .exams-question-summary {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    gap: 0.45rem 0.65rem;
+    padding: 0.65rem 0.75rem;
+    cursor: pointer;
+    list-style: none;
+  }
+
+  [data-product="education"] .exams-question-summary::-webkit-details-marker {
+    display: none;
+  }
+
+  [data-product="education"] .exams-question-summary-stem {
+    flex: 1 1 12rem;
+    min-width: 0;
+    font-size: 0.875rem;
+    line-height: 1.45;
+    color: var(--fg);
+  }
+
+  [data-product="education"] .exams-question-body {
+    padding: 0 0.75rem 0.75rem;
+    border-top: 1px solid color-mix(in srgb, var(--accent) 6%, var(--line));
+  }
+
+  [data-product="education"] .exams-question-details[open] .exams-question-summary {
+    border-bottom: 1px solid color-mix(in srgb, var(--accent) 6%, var(--line));
+    margin-bottom: 0.5rem;
+  }
+
+  /* Education-themed files / approvals pages — accent overrides */
+  [data-product="education"] .edu-files-page .bg-indigo-600,
+  [data-product="education"] .edu-brain-page .bg-indigo-600 {
+    background-color: var(--accent) !important;
+  }
+
+  [data-product="education"] .edu-files-page .hover\:bg-indigo-700:hover,
+  [data-product="education"] .edu-brain-page .hover\:bg-indigo-700:hover {
+    background-color: color-mix(in srgb, var(--accent) 88%, black) !important;
+  }
+
+  [data-product="education"] .edu-files-page .text-indigo-500,
+  [data-product="education"] .edu-files-page .text-indigo-600,
+  [data-product="education"] .edu-brain-page .text-indigo-500 {
+    color: var(--accent) !important;
+  }
+
+  [data-product="education"] .edu-approvals-page .text-indigo-600 {
+    color: var(--accent) !important;
+  }
+}

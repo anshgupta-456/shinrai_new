@@ -27,9 +27,10 @@
 #   1. stage GGUF + mmproj beside this file; record sha256 + size under `artefacts`
 #   2. sweep KV at the production flags; record kv_bytes_per_token + kv_seq_const_bytes
 #   3. measure weight_bytes as the sum of the staged files
-#   4. only then: ops/spark-role-bind.sh bind factory-vlm <plugin>
+#   4. only then: ops/spark-role-bind.sh bind vision <plugin>
 #
 # Spark residency alias (admin flip): factory-vlm
+# Role name for bind/status: vision (aliases_for → factory-vlm)
 # Engine OpenAI --alias (Factory client model id): qwen3-vl-30b-a3b
 #
 # Residency: auxiliary + warm. Does NOT consume max_llm_residents (genius remains the sole

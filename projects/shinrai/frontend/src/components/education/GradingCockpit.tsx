@@ -37,6 +37,7 @@ import {
 import { submissionStatus, type SubmissionStatus } from "@/lib/gradingStatus";
 import { rankRosterByHint } from "@/lib/rosterSuggest";
 import { EducationSetupPanels } from "@/components/education/EducationSetupPanels";
+import { EducationUploadZone } from "@/components/education/EducationUploadZone";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 type GradeMeta = {
@@ -329,6 +330,14 @@ export function SubmissionList({
     const [dragOver, setDragOver] = useState(false);
     const fileInput = useRef<HTMLInputElement>(null);
     const listRef = useRef<HTMLUListElement>(null);
+    const selectedIdRef = useRef(selectedId);
+    const onSelectRef = useRef(onSelect);
+    const selectedSyncRef = useRef<{ id: string; fingerprint: string } | null>(null);
+
+    selectedIdRef.current = selectedId;
+    onSelectRef.current = onSelect;
+
+    const rowFingerprint = (row: FileRow) => `${row.created_at}|${row.meta}|${row.size_bytes}`;
 
     const refresh = useCallback(async () => {
         if (!session) return;
@@ -347,9 +356,17 @@ export function SubmissionList({
             setGrades(gradeRows);
             setPending(pendingGrades);
             setLoadError(false);
-            if (selectedId) {
-                const fresh = submissions.find((s) => s.file_id === selectedId);
-                if (fresh) onSelect(fresh);
+            const sid = selectedIdRef.current;
+            if (sid) {
+                const fresh = submissions.find((s) => s.file_id === sid);
+                if (fresh) {
+                    const prev = selectedSyncRef.current;
+                    const fingerprint = rowFingerprint(fresh);
+                    if (!prev || prev.id !== fresh.file_id || prev.fingerprint !== fingerprint) {
+                        selectedSyncRef.current = { id: fresh.file_id, fingerprint };
+                        onSelectRef.current(fresh);
+                    }
+                }
             }
         } catch {
             setRows([]);
@@ -359,12 +376,15 @@ export function SubmissionList({
         } finally {
             setLoading(false);
         }
-    }, [session?.token, product, selectedId, onSelect]); // eslint-disable-line react-hooks/exhaustive-deps -- primitive deps: stable refresh identity
+    }, [session?.token, product]); // eslint-disable-line react-hooks/exhaustive-deps -- stable poll identity
 
     useEffect(() => {
         void refresh();
-        const intervalMs = 2000;
-        const t = setInterval(() => void refresh(), intervalMs);
+        const intervalMs = 8000;
+        const t = setInterval(() => {
+            if (typeof document !== "undefined" && document.hidden) return;
+            void refresh();
+        }, intervalMs);
         return () => clearInterval(t);
     }, [refresh]);
 
@@ -381,7 +401,7 @@ export function SubmissionList({
         return () => {
             cancelled = true;
         };
-    }, [session?.token, product, refresh]); // eslint-disable-line react-hooks/exhaustive-deps
+    }, [session?.token, product]); // eslint-disable-line react-hooks/exhaustive-deps -- mount-once autograde sweep
 
     useEffect(() => {
         const onKeyDown = (e: KeyboardEvent) => {
@@ -426,14 +446,13 @@ export function SubmissionList({
     return (
         <div className="grading-submissions-pane space-y-4">
             <h2 className="grading-section-title font-display">{t("submissions", locale)}</h2>
-            <button
-                type="button"
-                className={`grading-upload-zone shinrai-card w-full border-2 border-dashed p-5 text-center text-sm transition ${
-                    dragOver
-                        ? "grading-upload-zone-active"
-                        : "border-[var(--line)] text-[var(--color-muted)]"
-                }`}
-                onClick={() => fileInput.current?.click()}
+            <EducationUploadZone
+                dragOver={dragOver}
+                uploading={uploading}
+                hint={t("uploadHint", locale)}
+                busyPrefix={messages.ingesting}
+                ariaLabel={messages.uploadFiles}
+                inputRef={fileInput}
                 onDragOver={(e) => {
                     e.preventDefault();
                     setDragOver(true);
@@ -444,20 +463,9 @@ export function SubmissionList({
                     setDragOver(false);
                     void upload(e.dataTransfer.files);
                 }}
-            >
-                {uploading ? `${messages.ingesting} ${uploading}…` : t("uploadHint", locale)}
-                <input
-                    ref={fileInput}
-                    type="file"
-                    multiple
-                    hidden
-                    aria-label={messages.uploadFiles}
-                    onChange={(e) => {
-                        if (e.target.files) void upload(e.target.files);
-                        e.target.value = "";
-                    }}
-                />
-            </button>
+                onPick={() => fileInput.current?.click()}
+                onFiles={(files) => void upload(files)}
+            />
             {loading ? (
                 <SkeletonSubmissionList />
             ) : loadError ? (
@@ -582,7 +590,10 @@ export function GradingCockpit({ selected }: { selected: FileRow | null }) {
 
     useEffect(() => {
         void refresh();
-        const t = setInterval(() => void refresh(), 2000);
+        const t = setInterval(() => {
+            if (typeof document !== "undefined" && document.hidden) return;
+            void refresh();
+        }, 8000);
         return () => clearInterval(t);
     }, [refresh]);
 

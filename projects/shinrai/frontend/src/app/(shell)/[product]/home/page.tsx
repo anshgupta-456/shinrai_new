@@ -30,6 +30,7 @@ import {
 import { SiGmail, SiGooglecalendar, SiNotion, SiGoogledrive } from "react-icons/si";
 import { BG_JAPAN_URL } from "@/lib/brandAssets";
 import { HeroJapanBackdrop } from "@/components/shell/ShellPageBackdrop";
+import { EducationHomePage } from "@/components/education/EducationHomePage";
 
 const BG = BG_JAPAN_URL;
 
@@ -119,7 +120,8 @@ function fromName(from: string): string {
 
 export default function HomeOverview() {
     const { session, product, locale } = useApp();
-    const connectorOpts = session ? { token: session.token, product, locale } : null;
+    const connectorOpts =
+        session && product !== "education" ? { token: session.token, product, locale } : null;
     // A1 — the normalized briefing/connector abstraction (fail-soft).
     const {
         briefing,
@@ -144,7 +146,7 @@ export default function HomeOverview() {
     const hasMail = product !== "education";
 
     const load = useCallback(async () => {
-        if (!session) return;
+        if (!session || product === "education") return;
         const opts: ApiOptions = { token: session.token, product, locale };
         const now = new Date();
         const start = new Date(now.getFullYear(), now.getMonth(), now.getDate()).toISOString();
@@ -248,6 +250,10 @@ export default function HomeOverview() {
     const nameView = hasData && name ? name : "Hiroshi";
     const ring = hasData ? { pct, completed, total: events.length + approvals.length } : { pct: 33, completed: 4, total: 12 };
     const overdueBadge = hasData ? overdue || approvals.length : 3;
+
+    if (product === "education") {
+        return <EducationHomePage />;
+    }
 
     return (
         <div className="relative h-full overflow-y-auto text-slate-800">

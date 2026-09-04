@@ -22,8 +22,10 @@
 #   - SIL sidecar :8700 OPTIONAL OFF — Spark native :8900 + product OCR; Core
 #     strangler stays Hermes until SIL_ORCHESTRATOR=1 is set explicitly
 #
-# Optional (M3 — Core PixelRAG Qwen doc only; Factory already uses :8083):
+# Optional (M3 — Core PixelRAG / Education handwriting Qwen doc on :8083):
 #   SHINRAI_QWEN9B_DOC_URL / FACTORY_QWEN9B_DOC_URL
+#   SHINRAI_EDUCATION_VISION_URL=http://127.0.0.1:8083/v1  (DEFAULT OFF until §3.2 gate)
+#   Both Core lanes cold-promote alias factory-vlm via SHINRAI_SPARK_URL before chat.
 #   SHINRAI_FASTLANE_URL / SHINRAI_BE_FASTLANE_URL  (requires founder gate / new OAD for Spark co-resident)
 # Optional (M6 — SIL laptop bring-up):
 #   bash ops/ws-sil-ga-env.sh → sil.env; then uncomment SIL_ORCHESTRATOR + SIL_BASE_URL
@@ -141,6 +143,7 @@ fragment() {
 # Matrix: docs/implementation/product-ws-to-spark-local-matrix.md
 # Audit M1: docs/implementation/multi-model-topology-audit-2026-08-05.md
 SHINRAI_SPARK_URL=${GATEWAY}
+FACTORY_SPARK_URL=${GATEWAY}
 SHINRAI_SPARK_EMBED_MODEL=embed
 SHINRAI_SPARK_RERANK_MODEL=rerank
 # Must match H200 ~/.shinrai/spark-dev-tokens.txt when H200_SPARK_TOKEN_IDENTITY=1
@@ -256,9 +259,13 @@ SHINRAI_AGENT_RUNTIME_KEY_FACTORY=${SHINRAI_AGENT_RUNTIME_KEY_FACTORY:-}
 # SHINRAI_WEBHOOK_TENANT_LMS_SUBMISSION=
 # SHINRAI_WEBHOOK_PRODUCT_LMS_SUBMISSION=education
 # SHINRAI_WEBHOOK_MODE_LMS_SUBMISSION=deliver_only
-# Optional Core PixelRAG Qwen doc (leave commented; Factory genius is already :8083):
-# SHINRAI_QWEN9B_DOC_URL=http://127.0.0.1:8009/v1
-# FACTORY_QWEN9B_DOC_URL=http://127.0.0.1:8009/v1
+# Optional Core PixelRAG / Education handwriting on Spark VLM (leave commented;
+# DEFAULT OFF for Education until §3.2 gate). When enabling on :8083, Core cold-
+# promotes factory-vlm via SHINRAI_SPARK_URL before OpenAI chat:
+# SHINRAI_QWEN9B_DOC_URL=http://127.0.0.1:8083/v1
+# SHINRAI_EDUCATION_VISION_URL=http://127.0.0.1:8083/v1
+# FACTORY_QWEN9B_DOC_URL=http://127.0.0.1:8083/v1
+# Legacy sidecar (no Spark promote): http://127.0.0.1:8009/v1
 # Laptop storage (catalog / blobs / chats) — not Product WS disk.
 SHINRAI_LOCAL_FIRST=${SHINRAI_LOCAL_FIRST:-1}
 SHINRAI_DATA_ROOT=${SHINRAI_DATA_ROOT:-${HOME}/.shinrai/workspaces}

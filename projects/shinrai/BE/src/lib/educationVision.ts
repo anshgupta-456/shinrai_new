@@ -37,6 +37,11 @@
  */
 import { servedModel } from "./servedModel.ts";
 import type { OcrPageImage } from "./ocrPageVision.ts";
+import {
+    ensureFactoryVlmReady,
+    sparkManagedOpenAiUrl,
+    sparkOpenAiAuthHeaders,
+} from "./sparkAliasEnsure.ts";
 
 /**
  * THE NAME SENT ON THE WIRE IS THE ENGINE'S, NOT THE GATEWAY'S ALIAS.
@@ -117,13 +122,12 @@ export async function educationVisionModel(base: string, signal?: AbortSignal): 
     return servedModel(base, pin, signal);
 }
 
-function visionToken(): string {
-    return (
-        process.env.SHINRAI_EDUCATION_VISION_API_KEY ||
-        process.env.SHINRAI_SPARK_TOKEN ||
-        process.env.SHINRAI_GENIUS_API_KEY ||
-        ""
-    ).trim();
+function visionAuthHeaders(): Record<string, string> {
+    // Prefer the Education-specific key; fall back to the shared Spark token
+    // helpers used by every :8083 OpenAI surface.
+    const edu = (process.env.SHINRAI_EDUCATION_VISION_API_KEY || "").trim();
+    if (edu) return { Authorization: `Bearer ${edu}` };
+    return sparkOpenAiAuthHeaders();
 }
 
 function maxPages(): number {
@@ -226,9 +230,10 @@ async function transcribePage(
     opts: { url: string; model: string; signal?: AbortSignal },
 ): Promise<{ text: string; reported: string } | null> {
     try {
-        const headers: Record<string, string> = { "Content-Type": "application/json" };
-        const token = visionToken();
-        if (token) headers.Authorization = `Bearer ${token}`;
+        const headers: Record<string, string> = {
+            "Content-Type": "application/json",
+            ...visionAuthHeaders(),
+        };
         // Combine, never replace: a caller-supplied signal must not silently
         // remove the per-page timeout and let one page hang for the whole
         // budget.
@@ -299,6 +304,19 @@ export async function transcribeSheetPages(
             `[education-vision] refusing ${url} — the independent reader must not be the genius`,
         );
         return [];
+    }
+    // Same cold-start hole Factory hit: OpenAI :8083 cannot promote factory-vlm;
+    // Spark gateway must run ensure_alias_ready first. Fail-soft → [] (lane off).
+    if (sparkManagedOpenAiUrl(url)) {
+        const { ok, detail } = await ensureFactoryVlmReady({
+            openaiUrl: url,
+            signal: opts.signal,
+        });
+        if (!ok) {
+            // eslint-disable-next-line no-console
+            console.warn(`[education-vision] spark factory-vlm not ready (${detail}) — skipping`);
+            return [];
+        }
     }
     const model = await educationVisionModel(url, opts.signal);
 

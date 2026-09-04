@@ -88,7 +88,7 @@ export default function GradebookPage() {
     return (
         <div className="flex h-full min-h-0 flex-col">
             <PageHeader title={t("title")} subtitle={t("subtitle")} />
-            <div className="min-h-0 flex-1 overflow-y-auto p-4 md:px-5">
+            <div className="edu-workspace min-h-0 flex-1 overflow-y-auto p-4 md:px-5">
                 {loading ? (
                     <SkeletonSubmissionList count={3} />
                 ) : !gb || gb.students.length === 0 ? (
@@ -98,7 +98,7 @@ export default function GradebookPage() {
                         description={t("emptyHint")}
                     />
                 ) : (
-                    <div className="gradebook space-y-4">
+                    <div className="edu-pane gradebook space-y-4">
                         <div className="gradebook-summary">
                             <span className="gradebook-stat">
                                 <span className="gradebook-stat-label">{t("students")}</span>

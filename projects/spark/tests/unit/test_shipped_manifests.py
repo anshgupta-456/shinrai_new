@@ -523,3 +523,22 @@ def test_the_unstaged_vlm_does_not_re_cold_over_a_lunch_break() -> None:
     manifest = unwrap(_parse(FACTORY_VLM_NEXT))
     current = unwrap(_parse(FACTORY_VLM))
     assert manifest.policy.idle_timeout_s > current.policy.idle_timeout_s
+
+
+def test_the_unstaged_vlm_cannot_be_bound_into_a_role_plan() -> None:
+    """Topology says declared_not_enablable; the role plan must refuse, not only the docs."""
+    from spark.models.bindings import build_role_plan
+
+    raw = f"""
+apiVersion: shinrai.bindings/v1
+kind: RoleBindings
+sku: factory
+roles:
+  genius: {GENIUS}
+  embed: {EMBED}
+  rerank: {RERANK}
+  vision: {FACTORY_VLM_NEXT}
+""".encode()
+    outcome = build_role_plan(raw, MODELS_DIR)
+    assert is_err(outcome)
+    assert outcome.error.code == "plugin_unmeasured"

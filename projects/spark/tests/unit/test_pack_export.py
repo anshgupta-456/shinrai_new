@@ -325,6 +325,37 @@ def test_with_search_copies_bound_sidecar_plugin(tmp_path: Path) -> None:
     assert not (dest / "models" / "plugin-search").exists()
 
 
+def test_pack_sidecars_field_copies_bound_sidecar_without_cli_flag(tmp_path: Path) -> None:
+    registry = tmp_path / "registry"
+    sidecars = tmp_path / "sidecars"
+    packs_dir = tmp_path / "packs"
+    packs_dir.mkdir()
+    _make_registry(registry, ("plugin-genius", "plugin-embed", "plugin-rerank"))
+    ocr_dir = sidecars / "plugin-ocr"
+    ocr_dir.mkdir(parents=True)
+    (ocr_dir / "sidecar.yaml").write_text("n: plugin-ocr\n", encoding="utf-8")
+    pack_path = packs_dir / "corporate.yaml"
+    pack_path.write_bytes(
+        CORP_PACK.replace(b"exclude_plugins: [plugin-vision]", b"sidecars: [ocr]\nexclude_plugins: [plugin-vision]")
+    )
+    bindings_path = tmp_path / "bindings.yaml"
+    bindings_path.write_bytes(
+        CORP_BINDINGS.replace(b"rerank: plugin-rerank", b"rerank: plugin-rerank\n  ocr: plugin-ocr")
+    )
+    dest = tmp_path / "out"
+    unwrap(
+        export_pack(
+            pack_path=pack_path,
+            bindings_path=bindings_path,
+            packs_dir=packs_dir,
+            registry_root=registry,
+            dest=dest,
+            sidecar_root=sidecars,
+        )
+    )
+    assert (dest / "sidecars" / "plugin-ocr" / "sidecar.yaml").is_file()
+
+
 def test_with_all_sidecars_copies_bound_sidecar_plugins(tmp_path: Path) -> None:
     registry = tmp_path / "registry"
     sidecars = tmp_path / "sidecars"

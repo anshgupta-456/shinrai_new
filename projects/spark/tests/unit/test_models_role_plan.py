@@ -120,3 +120,29 @@ def test_capability_mismatch_fails_before_digest_use(tmp_path: Path) -> None:
     outcome = build_role_plan(BINDINGS, tmp_path)
     assert is_err(outcome)
     assert outcome.error.code == "role_unfit"
+
+
+def test_unmeasured_manifest_cannot_enter_the_role_plan(tmp_path: Path) -> None:
+    """Admission prices loads from weight/KV fields — guessed numbers must not bind."""
+    genius = manifests.VALID_MANIFEST.replace('runner: "null"', "runner: llamacpp")
+    genius = genius.replace("name: shinrai-genius-26b", "name: plugin-genius")
+    embed = manifests.EMBEDDING_MANIFEST.replace("name: shinrai-embed", "name: plugin-embed")
+    rerank = manifests.RERANK_MANIFEST.replace("name: shinrai-rerank", "name: plugin-rerank")
+    # Start from a known-good vision plugin and flip MEASURED → UNMEASURED.
+    shipped = (
+        Path(__file__).resolve().parents[2] / "models" / "qwen35-9b-vision" / "model.yaml"
+    ).read_text(encoding="utf-8")
+    vision = shipped.replace("name: qwen35-9b-vision", "name: plugin-vision")
+    vision = vision.replace("[MEASURED]", "[UNMEASURED]")
+    vision = vision.replace("[SOLVED]", "[UNMEASURED]")
+    _write_plugin(tmp_path, "plugin-genius", genius.encode())
+    _write_plugin(tmp_path, "plugin-embed", embed.encode())
+    _write_plugin(tmp_path, "plugin-rerank", rerank.encode())
+    _write_plugin(tmp_path, "plugin-vision", vision.encode())
+    raw = BINDINGS.replace(
+        b"rerank: plugin-rerank",
+        b"rerank: plugin-rerank\n  vision: plugin-vision",
+    )
+    outcome = build_role_plan(raw, tmp_path)
+    assert is_err(outcome)
+    assert outcome.error.code == "plugin_unmeasured"

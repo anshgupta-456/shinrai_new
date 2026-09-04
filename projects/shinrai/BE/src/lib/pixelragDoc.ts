@@ -13,6 +13,11 @@ Preserve crossed-out corrections and margin notes. Use markdown tables for tabul
 Do NOT invent text. Do NOT emit <PAGE> markers — one page only.`;
 
 import { servedModel } from "./servedModel.ts";
+import {
+    ensureFactoryVlmReady,
+    sparkManagedOpenAiUrl,
+    sparkOpenAiAuthHeaders,
+} from "./sparkAliasEnsure.ts";
 
 function qwen9bDocBase(): string | null {
     const u = (process.env.SHINRAI_QWEN9B_DOC_URL || "").trim().replace(/\/+$/, "");
@@ -187,7 +192,10 @@ async function fusePageMarkdown(
     try {
         const pr = await fetch(`${apiBase}/chat/completions`, {
             method: "POST",
-            headers: { "Content-Type": "application/json" },
+            headers: {
+                "Content-Type": "application/json",
+                ...(sparkManagedOpenAiUrl(apiBase) ? sparkOpenAiAuthHeaders() : {}),
+            },
             body: JSON.stringify({
                 model: await visionDocModel(apiBase),
                 messages: [
@@ -230,6 +238,15 @@ export async function pixelragDocChunks(
 ): Promise<unknown[] | null> {
     const side = sidecarUrl.replace(/\/+$/, "");
     try {
+        const visionBase = qwen9bDocBase();
+        if (visionBase && sparkManagedOpenAiUrl(visionBase)) {
+            const { ok, detail } = await ensureFactoryVlmReady({ openaiUrl: visionBase });
+            if (!ok) {
+                // eslint-disable-next-line no-console
+                console.warn(`[ingest] pixelrag-doc spark factory-vlm not ready (${detail})`);
+                return null;
+            }
+        }
         const pages = await pageImagesForFile(side, bytes, filename);
         if (!pages.length) return null;
         const baseline = await unlimitedOcrBaseline(bytes, filename);

@@ -110,6 +110,19 @@ async def qa_reverify(
     url = (genius_url or DEFAULT_QA_URL).rstrip("/") + "/chat/completions"
     model_name = model or DEFAULT_QA_MODEL
 
+    try:
+        from qwen_auto_warm import spark_managed_vlm_url
+        from factory_vlm_spark import ensure_factory_vlm_ready, openai_auth_headers
+
+        base = (genius_url or DEFAULT_QA_URL).rstrip("/")
+        if spark_managed_vlm_url(base):
+            ready, _detail = await ensure_factory_vlm_ready()
+            if not ready:
+                return []
+        auth_headers = openai_auth_headers() if spark_managed_vlm_url(base) else {}
+    except Exception:  # noqa: BLE001 — QA must never break the pipeline
+        auth_headers = {}
+
     images = image_path if isinstance(image_path, list) else [image_path]
     images = [p for p in images if Path(p).exists()][:4]
     if not images:
@@ -147,7 +160,7 @@ async def qa_reverify(
 
     try:
         async with httpx.AsyncClient(timeout=TIMEOUT_S) as client:
-            resp = await client.post(url, json=payload)
+            resp = await client.post(url, headers=auth_headers or None, json=payload)
             resp.raise_for_status()
             body = resp.json()
         choice = body["choices"][0]

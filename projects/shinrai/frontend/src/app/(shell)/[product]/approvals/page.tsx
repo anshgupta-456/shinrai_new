@@ -161,17 +161,30 @@ export default function ApprovalsPage() {
         { key: "rejected", label: messages.approvalsTabRejected },
     ];
 
-    const subtitle =
-        "Requests come in from mail, docs, and workflows — each packaged with the rationale, budget, and owner in one calm view.";
+    const subtitle = education
+        ? locale === "ja"
+            ? "採点と試験の確定は、印鑑で承認してから記録に残ります。"
+            : "Grades and exams become official records only after you seal them."
+        : "Requests come in from mail, docs, and workflows — each packaged with the rationale, budget, and owner in one calm view.";
+
+    const title = education
+        ? locale === "ja"
+            ? "印鑑で確定する"
+            : "Seal to commit"
+        : "Decide, with the context in front of you";
 
     return (
         // The shell's #shinrai-main is overflow-hidden — the page owns its scroll.
-        <div className="relative h-full overflow-y-auto text-slate-800">
+        <div
+            className={`relative h-full overflow-y-auto text-slate-800${
+                education ? " edu-workspace edu-approvals-page" : ""
+            }`}
+        >
             <PageJapanBackdrop />
         <div className="relative z-[1] mx-auto w-full max-w-[1600px] px-4 py-6 sm:px-6 lg:px-10">
             <PageHeader
                 eyebrow={`${messages.approvals} · 承認`}
-                title="Decide, with the context in front of you"
+                title={title}
                 subtitle={subtitle}
                 right={
                     <div className="hidden shrink-0 items-center gap-3 md:flex">

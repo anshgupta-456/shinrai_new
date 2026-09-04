@@ -39,13 +39,14 @@ def qwen_vl_base() -> str:
 
 
 def spark_managed_vlm_url(base_url: str | None = None) -> bool:
-    """True when VLM URL is Spark-managed (:8083) or Spark URL is configured."""
+    """True when VLM OpenAI URL is the Spark engine port (:8083).
+
+    Presence of ``SHINRAI_SPARK_URL`` alone is NOT enough — Core always has a
+    Spark gateway URL for embed/rerank, and that must not force the Factory VLM
+    warm path onto a legacy :8009 sidecar.
+    """
     base = (base_url or qwen_vl_base()).lower()
-    if ":8083" in base:
-        return True
-    if os.environ.get("FACTORY_SPARK_URL") or os.environ.get("SHINRAI_SPARK_URL"):
-        return True
-    return False
+    return ":8083" in base
 
 
 async def probe_qwen9b(base_url: str | None = None) -> bool:
@@ -70,14 +71,28 @@ async def probe_qwen9b(base_url: str | None = None) -> bool:
 
 
 async def ensure_qwen9b_warm(*, reason: str = "factory_vlm") -> bool:
-    """Return True when Qwen is reachable (legacy :8009 warm agent only).
+    """Return True when the Factory VLM is reachable and ready to serve.
 
-    Spark-managed Factory VLM (:8083 / alias factory-vlm) skips the :8009 warm
-    agent — residency is owned by Spark. Fail-soft if warm agent is down.
+    Spark-managed path (:8083 / alias factory-vlm): promote via Spark gateway
+    ``ensure_factory_vlm_ready`` — probing :8083 alone cannot cold-start an
+    idle-evicted alias. Legacy :8009 path still uses the laptop warm agent.
     """
     global _last_warm
     if spark_managed_vlm_url():
-        return await probe_qwen9b()
+        try:
+            from factory_vlm_spark import ensure_factory_vlm_ready
+
+            ready, detail = await ensure_factory_vlm_ready()
+            _last_warm = {"ok": ready, "detail": detail, "reason": reason, "path": "spark"}
+            print(
+                f"[factory] qwen spark-promote reason={reason} ready={ready} detail={detail}",
+                flush=True,
+            )
+            return ready
+        except Exception as exc:  # noqa: BLE001 — fail-soft
+            _last_warm = {"ok": False, "error": str(exc), "reason": reason, "path": "spark"}
+            print(f"[factory] qwen spark-promote failed: {exc}", flush=True)
+            return False
     if await probe_qwen9b():
         return True
     if not auto_warm_enabled():

@@ -3,7 +3,8 @@
 # Fail-closed import only: never starts Spark or inference servers; never curls model ports.
 #
 # Full import (H200): plugins + bindings.yaml + overlay.env next to bindings
-# (the pack pin on the inference plane).
+# (the pack pin on the inference plane). Sidecar plugins under archive/sidecars/
+# land in SHINRAI_SIDECAR_REGISTRY (default deploy/model-plane/sidecars).
 # --overlay-only (laptop Core): upsert SHINRAI_ALLOWED_PRODUCTS into the Spark
 # cutover env — ~/.shinrai/spark-cutover.env — no weights. There is no Product WS.
 # --cutover-env overrides the cutover env path (tests / unusual layouts).
@@ -34,6 +35,7 @@ done
 
 BINDINGS="${SHINRAI_MODEL_BINDINGS:-$REPO_ROOT/deploy/model-plane/bindings.yaml}"
 REGISTRY="${SHINRAI_MODEL_REGISTRY:-$SPARK_ROOT/models}"
+SIDECARS="${SHINRAI_SIDECAR_REGISTRY:-$REPO_ROOT/deploy/model-plane/sidecars}"
 
 [[ -d "$ARCHIVE" ]] || { echo "ERROR: archive missing: $ARCHIVE" >&2; exit 1; }
 
@@ -59,6 +61,7 @@ ARGS=(
   --archive "$ARCHIVE"
   --registry "$REGISTRY"
   --bindings "$BINDINGS"
+  --sidecar-registry "$SIDECARS"
 )
 if [[ -n "$CUTOVER_ENV" ]]; then
   ARGS+=(--cutover-env "$CUTOVER_ENV")

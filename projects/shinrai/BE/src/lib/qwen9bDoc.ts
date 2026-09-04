@@ -12,6 +12,11 @@ const DOC_USER =
     "Convert this document page to structured Markdown for a CAD/RFQ pipeline.";
 
 import { servedModel } from "./servedModel.ts";
+import {
+    ensureFactoryVlmReady,
+    sparkManagedOpenAiUrl,
+    sparkOpenAiAuthHeaders,
+} from "./sparkAliasEnsure.ts";
 
 function qwen9bDocBase(): string | null {
     const u = (process.env.SHINRAI_QWEN9B_DOC_URL || "").trim().replace(/\/+$/, "");
@@ -99,6 +104,14 @@ export async function qwen9bDocChunks(
     if (!base) return null;
     const apiBase = base.endsWith("/v1") ? base : `${base}/v1`;
     try {
+        if (sparkManagedOpenAiUrl(apiBase)) {
+            const { ok, detail } = await ensureFactoryVlmReady({ openaiUrl: apiBase });
+            if (!ok) {
+                // eslint-disable-next-line no-console
+                console.warn(`[ingest] qwen9b-doc spark factory-vlm not ready (${detail})`);
+                return null;
+            }
+        }
         const images = await visionImagesForFile(sidecarUrl.replace(/\/+$/, ""), bytes, filename);
         const content: Array<{ type: string; text?: string; image_url?: { url: string } }> = [
             { type: "text", text: DOC_USER },
@@ -112,7 +125,10 @@ export async function qwen9bDocChunks(
         const timeoutMs = Number.parseInt(process.env.SHINRAI_QWEN9B_DOC_TIMEOUT_MS || "300000", 10);
         const pr = await fetch(`${apiBase}/chat/completions`, {
             method: "POST",
-            headers: { "Content-Type": "application/json" },
+            headers: {
+                "Content-Type": "application/json",
+                ...(sparkManagedOpenAiUrl(apiBase) ? sparkOpenAiAuthHeaders() : {}),
+            },
             body: JSON.stringify({
                 model: await visionDocModel(apiBase),
                 messages: [

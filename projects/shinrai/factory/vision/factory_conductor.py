@@ -127,8 +127,17 @@ async def plan_factory_extraction(
         "max_tokens": 160,
     }
     try:
+        from qwen_auto_warm import spark_managed_vlm_url
+        from factory_vlm_spark import ensure_factory_vlm_ready, openai_auth_headers
+
+        auth_headers: dict[str, str] = {}
+        if spark_managed_vlm_url(DEFAULT_CONDUCTOR_URL):
+            ready, _detail = await ensure_factory_vlm_ready()
+            if not ready:
+                return fallback
+            auth_headers = openai_auth_headers()
         async with httpx.AsyncClient(timeout=CONDUCTOR_TIMEOUT) as client:
-            resp = await client.post(url, json=payload)
+            resp = await client.post(url, headers=auth_headers or None, json=payload)
             resp.raise_for_status()
             body = resp.json()
         content = body["choices"][0]["message"].get("content") or "{}"

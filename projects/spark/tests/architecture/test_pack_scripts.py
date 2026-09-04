@@ -18,3 +18,5 @@ def test_export_import_scripts_exist_and_call_python() -> None:
     assert "--cutover-env" in IMPORT.read_text(encoding="utf-8")
     assert "spark-cutover.env" in IMPORT.read_text(encoding="utf-8")
     assert "product.env" not in IMPORT.read_text(encoding="utf-8")
+    assert "--sidecar-registry" in IMPORT.read_text(encoding="utf-8")
+    assert "SHINRAI_SIDECAR_REGISTRY" in IMPORT.read_text(encoding="utf-8")

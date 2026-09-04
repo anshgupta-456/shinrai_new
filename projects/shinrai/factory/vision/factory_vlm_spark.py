@@ -23,6 +23,9 @@ from typing import Any
 import httpx
 
 SPARK_ALIAS = "factory-vlm"
+# Cold promote of factory-vlm can take well over 2 minutes under GPU contention;
+# role-bind budgets vision at 900s. The ensure path must outlive a real load.
+DEFAULT_ENSURE_TIMEOUT_S = float(os.environ.get("FACTORY_VLM_ENSURE_TIMEOUT", "600"))
 APPROVED_MODELS = frozenset(
     {
         "qwen35-9b-vision",
@@ -46,6 +49,12 @@ def spark_base_url() -> str:
         or os.environ.get("SHINRAI_SPARK_URL")
         or ""
     ).strip().rstrip("/")
+
+
+def spark_managed_openai_url(base_url: str | None = None) -> bool:
+    """True when the OpenAI VLM URL is the Spark engine port (:8083), not a sidecar."""
+    base = (base_url or os.environ.get("FACTORY_QWEN9B_VL_URL", "")).strip().lower()
+    return ":8083" in base
 
 
 def spark_token() -> str:
@@ -97,18 +106,23 @@ def assert_response_model(body: dict[str, Any], requested: str) -> str | None:
     return None
 
 
-async def ensure_factory_vlm_ready(*, timeout_s: float = 120.0) -> tuple[bool, str]:
+async def ensure_factory_vlm_ready(*, timeout_s: float | None = None) -> tuple[bool, str]:
     """Promote/verify Spark alias ``factory-vlm`` before OpenAI vision.
 
     Uses authenticated Spark ``GET /v1/status``. When the alias is bound but not
     ready, issues a short ``POST /v1/generate`` (text) so request-path residency
     runs ``ensure_alias_ready`` — then re-checks status.
 
-    If ``FACTORY_SPARK_URL`` / ``SHINRAI_SPARK_URL`` is unset, returns
-    ``(True, "spark_ensure_skipped")`` so pure OpenAI URL configs still work.
+    If ``FACTORY_SPARK_URL`` / ``SHINRAI_SPARK_URL`` is unset:
+    * legacy non-Spark OpenAI URLs (e.g. :8009) → ``(True, "spark_ensure_skipped")``;
+    * Spark engine port :8083 → ``(False, "spark_url_required...")`` — probing :8083
+      alone cannot cold-promote an idle alias; that is the gateway's job.
     """
+    ensure_timeout = DEFAULT_ENSURE_TIMEOUT_S if timeout_s is None else timeout_s
     base = spark_base_url()
     if not base:
+        if spark_managed_openai_url():
+            return False, "spark_url_required_for_factory_vlm"
         return True, "spark_ensure_skipped"
 
     token = spark_token()
@@ -118,7 +132,7 @@ async def ensure_factory_vlm_ready(*, timeout_s: float = 120.0) -> tuple[bool, s
     headers = {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
 
     try:
-        async with httpx.AsyncClient(timeout=timeout_s) as client:
+        async with httpx.AsyncClient(timeout=ensure_timeout) as client:
             ready, detail = await _status_alias_ready(client, base, headers)
             if ready:
                 return True, detail
