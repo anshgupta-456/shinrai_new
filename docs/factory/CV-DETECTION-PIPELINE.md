@@ -3,6 +3,12 @@
 Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
 Status: detection + cross-check **shipped** (feature-flagged, tested, measured); injection **designed, gated**.
 
+> **2026-09-05:** circles are no longer the only deterministic backstop. The raster ink lane
+> (`vision/engineering_parser/ink_faces.py`, `ink_dimensions.py`, `kernel/ink_holes.py`) adds the
+> thick-line part face, dimension-line spans with mm/px, and holes placed from the ink at that
+> scale; vector PDFs skip raster detection entirely (`vision/vector_pdf.py`). See
+> `CAD-ARCHITECTURE-PLAN-2026-09-05.md` §3.3 and §4 Phase 2.
+
 ## Why this exists
 
 On clean synthetic drawings the pipeline scores **86.1% `geometry_ok` / 97.4% facet**. On real

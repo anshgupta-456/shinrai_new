@@ -3,6 +3,10 @@
 Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
 Date: **2026-09-02** · Plan: `CAD-IMPROVEMENT-PLAN-2026-08-28.md`
 
+> **2026-09-05:** superseded for sequencing by `CAD-ARCHITECTURE-PLAN-2026-09-05.md`. What
+> was built after this snapshot is listed in that plan's §1.2 and in the dated addenda of
+> `STL-RESCORE-2026-09-04.md`. The gates named here have still not been run on the box.
+
 This records what of the plan is BUILT, what is DECLARED-BUT-NOT-ENABLABLE, and what
 remains gated on hardware nobody has run this against yet. It exists because the plan's
 own acceptance gates (§11) are measurements, and a section whose code is complete is not

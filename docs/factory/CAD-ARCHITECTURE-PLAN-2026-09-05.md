@@ -1,7 +1,8 @@
 # FACTORY CAD — Architecture and Plan: from a drawing to an accurate solid
 
 Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
-Date: **2026-09-05** · Status: **PROPOSED, source-grounded** · Supersedes the sequencing of
+Date: **2026-09-05** · Status: **PROPOSED, source-grounded — Phases 2, 3 and 5 partly BUILT the same
+day (marked in §4), all of it unmeasured on real drawings** · Supersedes the sequencing of
 `CAD-IMPROVEMENT-PLAN-2026-08-28.md` (its sections §3–§9 remain the component specs).
 Evidence: `STL-RESCORE-2026-09-04.md` (the five customer pairs, all addenda),
 `CAD-IMPROVEMENT-PLAN-STATUS-2026-09-02.md`.
@@ -60,6 +61,14 @@ wrong ones (0.24 / 0.59 / 0.62).
 | Callout re-read at full resolution through the OCR service | `vision/callout_reread.py` | **off** | trace note |
 | v2 taught to the model (paths, add/cut tree, patterns as one feature) + pattern expansion | prompt · normaliser · `hole_pattern.expand_pattern_features` | on | `metadata.pattern_expansion` |
 | Exact ink from vector PDFs (outline, positioned text, §6 sidecar) | `vision/vector_pdf.py` | on | `metadata.vector_pdf` |
+| Raster ink faces: the part face the THICK lines enclose, stroke-corrected, written as the §6 sidecar | `vision/engineering_parser/ink_faces.py` | on | `metadata.extent_binding.notes` |
+| Raster dimension lines → measured spans → a number names an axis, mm/px recovered | `vision/engineering_parser/ink_dimensions.py` · `dimension_binding.bind_spans` | on | `extent_binding.scale`, `ink_span` sources |
+| Holes placed from the ink at that scale; `n-φD` owns the diameter; count checked | `kernel/ink_holes.py` | on | `metadata.placed_from`, `hole_count_mismatch_note` |
+| Side-view depth: a view sharing an axis supplies the extrude; a disagreeing `t=` is a soft clarify | `pipeline_a._side_view_extent` · `bind_plate_extent(side_extent=…)` | on | `extent_binding.depth`, `thickness_source` |
+| Multi-part sheets: each ① part located from marker + ink, the selected part cropped for every lane | `part_catalog.locate_parts` · `vision/part_crops.py` | on | `metadata.part_catalog` |
+| Best-of-N proposals at distinct seeds, chosen by the silhouette, never worse than the first | `factory_pipeline.sample_best_of_n` | **off** (N = 1) | `metadata.best_of_n` |
+| Per-job switch overrides for A/B runs (`x-factory-switches`) | `kernel/switches.py` · `api/main.py` | **off** | `JobRecord.switches` |
+| The Phase-0 instrument: the STL gate under four configurations in one command | `eval/phase0_ab.py` | — | the report |
 
 Also closed on the way: the `2x3-φ6` grid read as a 2 × 3 plate; the substring region match
 binding `60` to `660`; the hole-centre verify defect; the OCR engine eviction (patched,
@@ -69,8 +78,9 @@ not yet deployed on the box).
 
 Everything in 1.2 on real drawings. Whether the serving build enforces the grammar. Whether
 crops help or double-count. Whether real OCR regions carry bboxes on the direct path. The
-re-projection threshold (`MIN_VIEW_IOU` is a starting point, from n = 4). Handwriting, at
-all. There are 25 golden stubs and 0 verified; 5 STL pairs; the 50-crop OCR set is not in
+re-projection threshold (`MIN_VIEW_IOU` is a starting point, from n = 4). The raster ink
+lane, side-view depth, part crops and best-of-N: replayed on synthetic sheets only.
+Handwriting, at all. There are 25 golden stubs and 0 verified; 5 STL pairs; the 50-crop OCR set is not in
 the repo. **The plan's first phase exists because of this paragraph.**
 
 ---
@@ -134,18 +144,18 @@ bounded proposal instead of an open list, and a rank on every edge.
 
 | Layer | Component | Owns | Status |
 |---|---|---|---|
-| Page | `dispatch` · `view_segment` · `part_catalog` | kind of input, view regions, ① parts | built; views unwired for fusion |
+| Page | `dispatch` · `view_segment` · `part_catalog` · `part_crops` | kind of input, view regions, ① parts as crops | built; view fusion limited to side-view depth |
 | Text | ingest OCR · `direct_ocr` orientations · `callout_reread` | numbers with bbox + confidence | built; re-read off |
 | Ink | `vector_pdf` | exact segments, text runs, outline polygon | built (this week) |
-| Ink | `geometry_cv` (contour, Hough) | raster outline, circles | built; weak (13-corner outlines) |
-| Ink | **line lane** (segments · loops · dimension lines · arrows · scale) | the raster outline as a polygon, numbers bound to edges, mm/px | **not built — Phase 2** |
+| Ink | `ink_faces` · `ink_dimensions` · `ink_holes` (the raster line lane, axis-aligned) | the thick-line face as a polygon, dimension spans with mm/px, holes placed from ink | built (this week); unmeasured on scans; no arrowheads, no deskew |
+| Ink | `geometry_cv` (contour, Hough) | raster outline, circles | built; the fallback when no face or vector outline exists |
 | Model | Qwen3.5-9B one-shot under grammar · `view_crops` · EUD 4-pass | topology proposals, v2 IR | built; crops/EUD off |
 | Model | Qwen3-VL-30B-A3B | stronger reading | declared, not staged |
-| Graph | `dimension_binding` · `constraint_graph` | extent by band, patterns, thickness | built; band tolerances unmeasured |
+| Graph | `dimension_binding` · `constraint_graph` | extent by band and span, side-view depth, patterns, thickness | built; band tolerances unmeasured |
 | Kernel | `ir.py` v2 · `feature_cap` · `hole_pattern` · `merge` · `resolve` | assembly, ranks | built |
 | Verify | `verify` · `reproject` · `reprojection_masks` | parity, silhouette | built; gate advisory |
 | Emit | `emit_cadquery` (AP242) · `emit_dxf` · `emit_drawing` | manufacturing truth | built |
-| Loop | `best_of_n` · targeted re-ask | test-time compute against the renderer | built / not built |
+| Loop | `best_of_n` (wired, N = 1) · targeted re-ask | proposals chosen by the silhouette, never worse than the first | built, off / not built |
 | Data | `stl_ground_truth` · `run_stl_gate` · `hitl_metrics` · `synth_drawings` | the instruments | built; corpus thin |
 | Trace | `extraction_record` · engineering trace | every attempt, every decision | built |
 
@@ -211,35 +221,49 @@ server-derived; `operator_confirmed` never softens a shape gate.
 **Exit:** hard silhouette gate live; ≥ 3/5 of the original pairs PASS the STL gate; zero
 false-ready on all pairs.
 
-### Phase 2 — the ink lane on raster (2–3 weeks; the hard-drawing unlock)
+### Phase 2 — the ink lane on raster (the hard-drawing unlock) — **first cut BUILT 2026-09-05, unmeasured**
 
-The vector lane proves the value of exact geometry; most customer sheets are scans. Build
-the raster equivalent, deterministic and OpenCV-only:
+The vector lane proves the value of exact geometry; most customer sheets are scans. The
+raster equivalent is deterministic and OpenCV-only. What exists, and what each step still
+owes:
 
-1. **Segments:** LSD/FLD line detection → merge collinear axis-aligned runs → snap to the
-   page's dominant axes (rotated scans deskewed first).
-2. **Loops:** chain segments into closed loops → the outline as a POLYGON (replaces the
-   13-corner contour in `reprojection_masks` and `dimension_binding`).
-3. **Dimension lines:** a thin line between two extension lines with arrowheads (or
-   ticks) at both ends → a *measured span* in pixels with a direction.
-4. **Binding:** each OCR text region to the dimension line it sits on (nearest, parallel,
-   centred) → the number now names a span. One binding gives **mm/px**; every other span
-   becomes a cross-check, and a wrong outline size fails visibly instead of resolving.
-5. **Holes:** circles inside the outline at the recovered scale, matched to `n-φD`.
+1. **Segments:** built as morphological openings with long axis-aligned kernels, not
+   LSD/FLD; thin lines (≈ 0.35 mm) are erased before the face is found, so JIS line weight
+   is the filter. *Owed:* deskew of rotated scans; diagonal segments.
+2. **Loops:** built — `ink_faces.part_face` takes the face the thick lines enclose
+   (background components, an area ceiling, the sheet frame rejected by span), corrects
+   for stroke width, and writes the §6 sidecar; `reprojection_masks` and
+   `dimension_binding` read that polygon instead of the 13-corner contour.
+3. **Dimension lines:** built — `ink_dimensions.detect_dimension_lines` finds a thin run
+   with extension lines at both ends → a *measured span* in pixels with a direction.
+   *Owed:* arrowheads and ticks (today the extension lines alone define the span).
+4. **Binding:** built — `dimension_binding.bind_spans` / `estimate_scale`: a number on a
+   span names an axis (`ink_span`, rank 5); one binding gives **mm/px**; the other axis is
+   measured from the face at that scale (`cv`, rank 4) and a disagreement is a recorded
+   note. The 991-class error is impossible by construction (a magnitude never wins over
+   a bound span).
+5. **Holes:** built — `ink_holes.holes_from_ink` places circles inside the face at the
+   recovered scale; the printed `n-φD` owns the diameter within 15 %; count agreement or
+   mismatch is recorded; the constraint graph no longer demands pitch/offset callouts for
+   holes the ink placed.
 
-**Exit (goldens):** outline polygon IoU ≥ 0.9 against the hand-verified outline; extent
-binding precision ≥ 95 %; recovered scale within 2 % where a span is bound; the 991-class
-error impossible by construction (a magnitude never wins over a bound span).
+**Exit (goldens, unchanged):** outline polygon IoU ≥ 0.9 against the hand-verified
+outline; extent binding precision ≥ 95 %; recovered scale within 2 % where a span is
+bound. None of these has been measured; the synthetic replays pass.
 
-### Phase 3 — multi-view, sections, multi-part (2–3 weeks)
+### Phase 3 — multi-view, sections, multi-part (2–3 weeks) — **depth and part crops BUILT, the rest open**
 
-* Wire `view_fusion`: the view sharing an axis with the primary supplies depth; a feature
-  dimensioned in two views must agree or is a `view_conflict` clarify.
-* Section views (hatch detection exists) supply blind depths, counterbores, wall thickness.
-* **Multi-part sheets:** crop per part from ① marker positions and view clusters; one
-  extraction per crop; the catalog becomes real regions, not text spans (closes `complex_2`).
-* Thick parts (`normal_1`-shaped): a side-view depth beats a title-block gauge for the
-  extrude; `merge` stops assuming sheet metal when the side view says block.
+* **Side-view depth (built):** `pipeline_a._side_view_extent` finds the view sharing an
+  axis with the primary; its other extent at the primary's scale is the extrude (`depth`,
+  `ink_span`), stamped over a title-block gauge; a `t=` that disagrees is the soft
+  `material_thickness_conflict`. `merge` stops assuming sheet metal when the side view says
+  block (the `normal_1` 32-vs-191 class).
+* **Multi-part sheets (built):** `part_catalog.locate_parts` places each ① part from its
+  marker and the ink regions around it; `part_crops` crops the selected part and every
+  lane reads the crop (regions shifted, CV circles re-stamped, `metadata.part_catalog`).
+  Closes the `complex_2` shape on synthetic sheets.
+* *Open:* `view_fusion` for a feature dimensioned in two views (`view_conflict` clarify);
+  section views (hatch detection exists) for blind depths, counterbores, wall thickness.
 
 **Exit:** standard-tier goldens ≥ 60 % ready; `complex_2`-class sheets produce a per-part
 IR; no view is mis-named (position roles only, as designed).
@@ -257,14 +281,19 @@ IR; no view is mis-named (position roles only, as designed).
 
 **Exit:** the numbers above; handwriting has a baseline; the 30B decision is written down.
 
-### Phase 5 — closure and output (1 week)
+### Phase 5 — closure and output (1 week) — **best-of-N WIRED, off**
 
-* Best-of-N (built) selected by the re-projection score once the mask is a polygon.
+* Best-of-N (built and wired, `FACTORY_BEST_OF_N`, default 1): N − 1 further proposals at
+  distinct seed offsets, each expanded and capped like the first, scored against the
+  page's silhouette through the §6 sidecar; `select_best` orders by verifies, then IoU,
+  then the first, and `never_worse_than_first` is asserted. No mask, no sampling; EUD does
+  not sample.
 * Targeted re-ask: a divergent view region → one small VLM question, not a re-extract.
 * Drawing output to PDF with the JA/EN title block; the round-trip self-test (our drawing
   re-ingests to the same feature tree).
 
-**Exit:** best-of-N never lowers verified accuracy; round-trip IR matches on all goldens.
+**Exit:** best-of-N never lowers verified accuracy (asserted in code, unmeasured on real
+drawings); round-trip IR matches on all goldens.
 
 ### Phase 6 — release gates (continuous)
 
@@ -290,7 +319,8 @@ distinguished", the silhouette is what makes it a PASS.
 
 ## 6. Risks and the decisions that are yours
 
-* **Defaults flip only on measurement.** Crops, EUD, re-read, the hard gate, the 30B: each
+* **Defaults flip only on measurement.** Crops, EUD, re-read, best-of-N above 1, the hard
+  gate, the 30B: each
   waits for its Phase-0 number. Flipping early trades an unknown for a guess.
 * **Not-to-scale sketches.** Hand faxes are not to scale; the ink lane's mm/px and the
   silhouette check must degrade to advisory on them. `dispatch` needs a "sketch" verdict —
@@ -322,6 +352,13 @@ distinguished", the silhouette is what makes it a PASS.
 | `FACTORY_EXTENT_BINDING` | 1 | plate extent by dimension band |
 | `FACTORY_CALLOUT_REREAD` | 0 | full-resolution re-read of unresolved callouts |
 | `FACTORY_VECTOR_PDF` | 1 | exact ink from vector PDFs |
+| `FACTORY_INK_FACES` | 1 | the thick-line part face on raster (silhouette + extent) |
+| `FACTORY_INK_DIMENSIONS` | 1 | dimension lines → spans → mm/px |
+| `FACTORY_INK_HOLES` | 1 | holes placed from the ink at the recovered scale |
+| `FACTORY_SIDE_VIEW_DEPTH` | 1 | a side view sharing an axis supplies the extrude depth |
+| `FACTORY_PART_CROPS` | 1 | one crop, one extraction per ① part on multi-part sheets |
+| `FACTORY_BEST_OF_N` | 1 | N proposals, the silhouette picks; 1 = off |
+| `FACTORY_ALLOW_SWITCH_OVERRIDES` | 0 | honour `x-factory-switches` per job (A/B runs only) |
 | `FACTORY_REPROJECTION_GATE` | `advisory` | `hard` once `MIN_VIEW_IOU` is calibrated |
 | `FACTORY_EDGE_SCORER` | 0 | the ink arbitrates resolver ties |
 | `FACTORY_EUD` / `_MULTIPASS` | 0 / 0 | understand-first lane, four-pass variant |
@@ -333,10 +370,22 @@ kernel/factory_kernel/feature_cap.py          the cap
 kernel/factory_kernel/dimension_binding.py    extent by band
 kernel/factory_kernel/hole_pattern.py         + expand_pattern_features
 kernel/factory_kernel/merge.py                + _orient_extent_pair
-kernel/factory_kernel/ir_from_constraints.py  per-axis sources, W×H grid guard
+kernel/factory_kernel/ir_from_constraints.py  per-axis sources, W×H grid guard, ink holes, depth
+kernel/factory_kernel/ink_holes.py            holes from ink at scale, callout-checked
+kernel/factory_kernel/switches.py             the switch registry + per-job overrides
+kernel/factory_kernel/part_catalog.py         + locate_parts
+kernel/factory_kernel/constraint_graph.py     + drawn_holes
+kernel/factory_kernel/resolve.py              + a stamped depth wins the extrude
 vision/sketchir_grammar.py                    the grammar and its conformance check
 vision/view_crops.py                          per-view crops and labels
 vision/callout_reread.py                      the re-read reader
 vision/vector_pdf.py                          exact ink, regions, §6 sidecar
+vision/engineering_parser/ink_faces.py        thick-line faces, stroke width, centreline extent
+vision/engineering_parser/ink_dimensions.py   dimension lines → spans
+vision/part_crops.py                          locate, crop, shift regions per ① part
+vision/pipeline_a.py                          _extent_binding_hint: vector → face → contour, spans, side view, holes
+vision/factory_pipeline.py                    the seam: expand → cap → best-of-N; part-crop seam
+api/main.py                                   x-factory-switches → override_switches per job
+eval/phase0_ab.py                             the Phase-0 command
 vision/skills/cad_extraction.md               v2 section + L-bracket example
 ```

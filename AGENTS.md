@@ -30,12 +30,14 @@
 > enclose — JIS line weight as a filter; `ink_dimensions.py`: dimension lines by extension lines → spans; `ink_holes.py`: drawn
 > holes at scale; side-view depth = thickness, a `t=` that disagrees is a soft clarify) · **multi-part** (`part_catalog.locate_parts`
 > + `part_crops.py`: each ① part located from its marker + ink; a selected part is CROPPED and every lane reads the crop) ·
+> **best-of-N** (`factory_pipeline.sample_best_of_n`, OFF at N=1: N−1 more proposals at distinct seed offsets, each expanded +
+> capped like the first, the §6 silhouette picks, `never_worse_than_first` asserted, `metadata.best_of_n`) ·
 > **per-job switches** (`kernel/switches.py` + `x-factory-switches` header, 403 unless `FACTORY_ALLOW_SWITCH_OVERRIDES=1`) ·
 > **`eval/phase0_ab.py`** (the STL gate under crops×EUD configs, verdicts read from the records, IoU distribution → `MIN_VIEW_IOU`).
 > Evidence ranks now: operator 6 › ocr_callout = vlm = ink_span 5 › ocr_positioned = cv 4 › constraint_graph 3 › guess 1.
 > Found and closed on the way: `2x3-φ6` read as a 2×3 plate; substring region match binding `60` to `660`; Otsu-after-blur
 > keeping 1-px lines as thick; `_apply_thickness_to_extrude` resetting a v2 cut to add; glyph counters as holes.
-> **GATES:** kernel 617/1 · vision 358/1 (both pre-existing) · api 10/0 · eval 42/0 · `git diff --check` clean.
+> **GATES:** kernel 617/1 · vision 364/1 (both pre-existing) · api 10/0 · eval 42/0 · `git diff --check` clean.
 > **NEXT = Phase 0 on the box** (`CAD-ARCHITECTURE-PLAN-2026-09-05.md` §4): deploy the OCR eviction, run `phase0_ab.py`
 > four ways, read the records, verify 10 goldens, get 15–20 more STL pairs. Flip defaults only on those numbers.
 > 🔑 Working rule confirmed this session: no multi-agent workflows in this repo (token cost); the repo's own gates are the check.

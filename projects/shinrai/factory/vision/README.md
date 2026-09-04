@@ -1,6 +1,16 @@
-# Vision extraction prompts for FACTORY (Gemma 4 + mmproj)
+# Vision extraction for FACTORY (Qwen3.5-9B VLM lane; Gemma 26B genius for QA re-verify)
 
-Use with `response_format: {"type": "json_object"}` — required for structured SketchIR output.
+The request carries `response_format: {"type": "json_schema"}` built by
+`vision/sketchir_grammar.py` — bounded arrays (the same budgets the prompt asks for),
+property order, explicit `additionalProperties: false`; llama.cpp compiles it to GBNF. A
+server that refuses the grammar is re-sent the same attempt (same seed) as `json_object`,
+and every attempt's record says which mode was enforced (`grammar`, `schema_violations`).
+`FACTORY_VLM_JSON_SCHEMA=json_object` keeps the legacy ask; `off` sends no response_format.
+The model proposes topology only — it never draws a bbox; coordinates come from the ink
+and OCR lanes (`docs/factory/CAD-ARCHITECTURE-PLAN-2026-09-05.md` §3).
+
+The skill text with the v2 section (paths, ordered add/cut ops, patterns as ONE feature)
+lives in `vision/skills/cad_extraction.md`.
 
 System prompt lives in `vision/extract_sketch.py` (`SYSTEM_PROMPT`).
 
@@ -18,6 +28,12 @@ GENERATED from `kernel/factory_kernel/ir.py` (§3.6) — regenerate with
 | `radius_diameter` | R vs φ vs Ø unclear |
 | `no_entities` | No profile detected |
 | `extrude_height` | Missing or non-positive height |
+| `hole_count_overrun` / `feature_count_overrun` | hard — the cap removed more than the callout allows (`kernel/feature_cap.py`) |
+| `hole_count_mismatch_note` | soft — drawn holes and the `n-φD` callout disagree (`kernel/ink_holes.py`) |
+| `material_thickness_conflict` | soft — a side-view depth and a `t=` label disagree |
+
+Soft codes leave the job emittable; hard codes block SCAD/render until the operator answers
+(`kernel/factory_kernel/clarify_policy.py`).
 
 ## JA label hints
 
