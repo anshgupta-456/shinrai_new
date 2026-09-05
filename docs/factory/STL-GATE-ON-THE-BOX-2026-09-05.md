@@ -1,0 +1,1061 @@
+# The STL gate on the box — 0/5, and the one correct read is blocked by a guess
+
+Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
+Date: **2026-09-05** · Corpus: the five customer pairs, restored to `cad_drawings/stl/stl/`
+Truth reads back exactly as `CAD-ARCHITECTURE-PLAN-2026-09-05.md` §1.1, so it is the same
+corpus as the 2026-09-04 re-score.
+
+---
+
+## 0. BLUF
+
+`eval/run_stl_gate.py` on the box, VLM live: **0/5, every one `NO-CAD`** — no solid emitted,
+so nothing to score. That is not five reading failures. On **`complex_drawing_1` the plate is
+read exactly right — 495 × 660 × 6 against a truth of 495 × 660 × 6** — and it is refused
+because **none of its holes were placed**: the IR carries `features = 0`, and the truth's
+holes remove 16,726 mm³ from the solid. The pipeline is declining to emit a hole-less plate
+for a drawing that dimensions nine holes. **That refusal is correct.**
+
+> **Correction (same day).** This document first attributed the block to an `extent_guess`
+> pair (2162.5 × 2370) that the resolver had already discarded by rank. That was wrong, and
+> §3 now shows the tolerance rows that settle it: `plate.w` and `plate.h` both match, so the
+> guess rows are excluded by `verify`'s existing `conflicting_ids` logic exactly as designed
+> and never reach the hard check. **There is no mismatch-vs-rank bug.** The nine failing rows
+> are the hole-position dimensions, `unresolved` because there is no hole to resolve them
+> against.
+
+---
+
+## 1. The run
+
+| | |
+|---|---|
+| VLM down (free) | 5/5 `NO-CAD`, 68 s total, every one `vision_degraded` |
+| VLM live (GPU) | 5/5 `NO-CAD`, 93 s total, allocation released on exit |
+
+The VLM changes the clarify codes on 3 of 5, so it is being reached; it does not produce a
+solid on any. GPU quota was down to **0.1 h** — the run was scripted to release the
+allocation on exit even if the connection dropped.
+
+**Configuration caveat:** this ran without the ingest, render, compile and mesh sidecars —
+the API was brought up ad hoc for Phase 0. Those are downstream of the blocker below (every
+job stopped at `needs_clarify`, before emit), so they do not explain the result, but this is
+not the full production stack and should not be quoted as the production gate.
+
+## 2. What each job actually produced
+
+| pair | plate read | truth | clarify |
+|---|---|---|---|
+| complex_1 | **495.0 × 660.0** | **495 × 660 × 6** | `hole_position`, `dimension_mismatch` |
+| easy_1 | 282 × 230 | 186 × 80 × 8 | `vision_degraded`, `dimension_mismatch` |
+| normal_1 | *(no rect)* | 1150 × 600 × 191 | `material`, `dimension_mismatch` |
+| normal_2 | 110 × 110 | 220 × 762 × 19 | `hole_position`, `dimension_mismatch` |
+| complex_2 | *(no entities)* | 600 × 480 × 15 | `multi_part_drawing`, `no_entities` |
+
+`dimension_mismatch` on four of five.
+
+## 3. The blocker, exactly
+
+`build_tolerance_report` on `complex_drawing_1`'s stored IR — the fifteen rows that decide it:
+
+```
+ok=True   w              plate.w   delta=0.0     match      <- correct, and it matches
+ok=True   h              plate.h   delta=0.0     match      <- correct, and it matches
+ok=True   t              plate.t   delta=0.0     match      <- correct, and it matches
+ok=False  d1..d9         h1..h9    delta=None    unresolved <- NINE hole positions, no holes
+ok=False  ocr_w          plate.w   delta=1667.5  mismatch   <- extent_guess, EXCLUDED below
+ok=False  ocr_h          plate.h   delta=1710.0  mismatch   <- extent_guess, EXCLUDED below
+ok=True   extrude_height plate     delta=0.0     extrude
+```
+
+The two `extent_guess` rows come from `merge.py`, which emits the two largest linear numbers
+on the sheet as plate extents (here 2162.5 × 2370). They do **not** block: their targets
+`plate.w` / `plate.h` are in `matched_targets`, so `verify`'s `conflicting_ids` set excludes
+them before the hard check — the mechanism works, and the 991 × 911 lesson its comment
+records is already learned.
+
+What blocks is **`d1`–`d9`: nine hole-position dimensions whose targets `h1`–`h9` do not
+exist**, because the IR has `entities = [rect]`, **`features = 0`** and a single `extrude
+add`. `build_tolerance_report` marks them `unresolved`, `_hard_dim_row` treats an unresolved
+row as hard, and nine of them raise `dimension_mismatch` ⇒ no emit ⇒ `NO-CAD`.
+
+**The model read the plate and placed none of its holes.** A 495 × 660 × 6 plate with no
+holes is 1,960,200 mm³; the customer's part is 1,943,474 mm³. Emitting it would have been a
+wrong solid that passed a bbox check and failed on volume — so the refusal is the fail-closed
+design working, not a defect.
+
+## 4. What this changes
+
+* **The 0/5 is not 0/5 readings.** One drawing has its extent read exactly, in all three
+  dimensions. What it lacks is features: nine holes are dimensioned and none is modelled.
+  That is a much better position than "cannot read the drawing", and it is only visible
+  because the ground truth arrived.
+* **It may also be a regression.** On 2026-09-04 `complex_1` *emitted* 495 × 660 × 6. It now
+  clarifies instead. If this week's stricter gates converted a correct emit into a refusal,
+  that is worth confirming — the refusal is safer, but it is not progress.
+
+## 5. What to do next — and what NOT to do
+
+**Do not "fix" the mismatch gate.** It is doing its job: it stopped a hole-less plate from
+being emitted for a part that has holes, which is precisely the false-ready this project
+gates against. Loosening it would buy a PASS on bbox and a failure on volume.
+
+The real question is upstream: **why did nine VLM hole positions produce zero features?**
+`complex_1` is the drawing whose 152-hole runaway the feature cap was built for; it now
+places none. Both extremes are the same gap — nothing binds a hole position to a hole. The
+metadata carries no `feature_cap` record on this job, so the holes were not capped away;
+they were never created.
+
+That is the next measurement, and it is CPU-only: replay this IR through the normaliser and
+the hole lanes and find where nine positions become zero features. Only after that is it
+worth spending GPU on another gate run.
+
+---
+
+## 6. Answered: nine hole positions became zero features because there were never any
+
+The raw VLM response for `complex_drawing_1` is archived at
+`phase0-2026-09-05/complex1-vlm-response.json`. In full, the model returned:
+
+* `entities`: one `rect`, 495 × 660 — **exactly right**
+* `dimensions`: the three plate dims, then `d1`..`d9` targeting **`h1`..`h9`**
+* **no `features` key at all**
+* its own `clarify`: `hole_position — "Hole positions estimated — review."`
+
+So it was never 9 → 0. **The model dimensioned nine holes it never created**, referencing
+targets absent from its own output — and the attempt recorded `grammar = json_schema` with
+`schema_violations = []`.
+
+### 6.1 Why the grammar passed it
+
+A JSON Schema constrains *shape*. "This string must equal an `id` defined elsewhere in the
+same document" is a **cross-field** constraint, which no JSON Schema can express — so a
+response can be perfectly conformant and still refer to nothing. The bounded arrays that
+fixed the 152-hole runaway cannot catch the opposite failure.
+
+### 6.2 What shipped
+
+**`sketchir_grammar.dangling_targets(doc)`** — a referential-integrity check beside
+`violations()`, deliberately separate because the two answer different questions. Every
+qwen9b attempt now records it, with or without a grammar, since it is a property of the
+answer rather than of the serving build. A test pins the case that proves they are
+independent: **zero schema violations, nine dangling references.**
+
+**`verify._dimensioned_but_unmodelled(ir)`** — dimensions whose target names no entity or
+feature now count toward `expected_features`, beside the OCR callout counter and the CV
+circle counter. It is the same evidence from a third source: the reader's own dimensions.
+
+On the real IR the refusal now reads **`feature_count_underfit`** — *"Drawing calls out ~9
+holes/features but only 0 were modeled"* — instead of only `dimension_mismatch`, *"9
+dimension(s) do not match resolved geometry."*
+
+**Behaviour is unchanged and deliberately so.** Both codes are hard, so the job still
+refuses, exactly as it should: a hole-less 495 × 660 × 6 plate is 1,960,200 mm³ against the
+customer's 1,943,474. What changes is that the operator is told the true reason, and
+"N features seen, M modelled" becomes a number the corpus can be measured on.
+
+**Gates:** kernel **620 passed / 1 pre-existing failure** (+3 tests); grammar suite 29 passed
+(+4). A mutation guard pins that a correct flat plate, and a plate whose holes *were* placed,
+both stay silent.
+
+### 6.3 Still open
+
+Why the reader skips the holes at all. It self-reports `hole_position` — it knows it is
+guessing — and the ink-hole lane (`ink_holes.holes_from_ink`) exists to place them from the
+drawing at a recovered scale. On this job it placed none. That is the next question, and it
+is CPU-only.
+
+---
+
+## 7. Why the ink-hole lane placed none: it never ran
+
+Traced on `complex_drawing_1`'s own page, stage by stage:
+
+```
+page 2385 x 3325   sketch verdict = mixed (spread 0.133)
+part_face  -> None    notes: faces=244 · no_part_face · below_band(best=0.00289)
+dim_lines  -> 0       notes: thin_runs_h=16 · thin_runs_v=0
+```
+
+`pipeline_a` gates the lane on the face — `if face is not None and ink_holes_enabled()` —
+so **the hole lane was never invoked.** It did not fail to place holes; it was not asked.
+
+The drawing says why. `complex_drawing_1` is a **hand-drawn fax** (SDR-SGA, 101 底板 (A)),
+one line weight throughout, and its dimension chains — 44.5, 120, 112.5, 105, 62.5 — are
+drawn **inside** the plate outline. The interior is cut into **244** background regions, the
+largest 0.00289 of the page against a 0.012 floor. Picture:
+`phase0-2026-09-05/complex1-dimension-chains-inside-the-plate.png`.
+
+The loop lane built the same day does not rescue it either: its best candidates are
+1186 × 196 (aspect 6.05) and 229 × 688, against a true aspect of 495/660 = 0.75.
+
+### 7.1 The full causal chain, end to end
+
+1. Hand-drawn fax, one weight, dimension chains **inside** the outline.
+2. `part_face` → fragmented, `below_band` → **None**.
+3. `ink_holes` gated on the face → **never runs**, and (before this change) **records nothing**.
+4. `ink_dimensions` → 0 spans (`thin_runs_v=0`) → no scale from that lane either.
+5. So the only hole evidence is the reader's — and it emitted nine positions with no features.
+6. `verify` → 9 dimensioned, 0 modelled → refuse. **Correctly.**
+
+### 7.2 What shipped
+
+`pipeline_a` now returns an `InkHoles` carrying **`skipped_no_ink_face`** instead of `None`
+when the face is missing. Verified on the real page: the record reads
+`{'count': 0, 'notes': ['skipped_no_ink_face']}` where it previously said nothing at all.
+
+Additive and behaviour-neutral — `drawn_holes` still counts zero — but a drawing that loses
+its holes now says which lane dropped them and why. A synthetic fixture pins the state
+(a one-weight outline with a dimension chain across it: contour finds a blob, `part_face`
+finds no face).
+
+### 7.3 What this does NOT fix
+
+The hole lane is **coupled to a face measured at 41 % coverage on printed drawings and 30 %
+overall** (`PHASE0-BOX-RUN-2026-09-05.md` §3, `PHASE2-INK-LANE-DIAGNOSIS` §4.2). Every
+drawing where the face fails loses hole placement with it. Decoupling the two — placing holes
+from circle detection within *any* boundary candidate, not only a thick-line face — is the
+next real change, and it is the same dependency as everything else on this page: without
+verified outlines there is no way to tell a better placement from a luckier one.
+
+---
+
+## 8. Hole placement decoupled from `part_face` — the lane now runs 4× more often and places one more hole set
+
+`pipeline_a` no longer gates hole placement on the thick-line face. By the time the hole
+block is reached, `outline_bbox` is **whichever** boundary was found — vector ink, the face,
+or the contour — because the function has already returned when there was none. So a frame
+never needed the face. The face now decides only **where the circles come from**:
+
+| | frame | circles | recorded as |
+|---|---|---|---|
+| face found | its centreline bbox | the face's own hole candidates | `source=ink_face` |
+| no face | the boundary that *was* found | `circles.detect_circles` (Hough) | `source=cv_circles` |
+
+Provenance is recorded on every run, because a hole placed from an enclosed face and one
+placed from a Hough circle are not the same evidence.
+
+### 8.1 Measured on the corpus, page 1, with the live OCR
+
+| | files | placed holes |
+|---|---|---|
+| `source=cv_circles` (no face) | 49 | **1** |
+| `source=ink_face` | 16 | **0** |
+| lane not reached (no boundary at all) | 4 | — |
+
+**The lane now runs on 65 of 69 files, against 16 before.** It places holes on **one** more
+drawing.
+
+### 8.2 Read that honestly
+
+The decoupling is structurally right — hole placement is no longer hostage to a lane
+measured at 41 % on printed drawings — and it is worth one drawing. **The binding constraint
+was never the gate.** Two things dominate downstream of it:
+
+* **No scale.** `holes_from_ink` needs mm/px, and it comes from a bound extent or a
+  dimension span — `≥2 spans` exist on 45 % of the corpus, and the extent binds far less
+  often than that.
+* **No circles.** `detect_circles` finds **zero** on `complex_drawing_1` at every radius
+  window from 0.010 down to 0.002 of the page. Not a size cut-off — nothing at all.
+
+And the sharpest number in the table is the second row: where a face **is** found, the
+original path also places **zero** holes on all 16. The hole lane is not contributing on
+this corpus with or without the decoupling.
+
+**Not tuned.** Four Hough parameters would probably make circles appear on `complex_1`, and
+there is no hole ground truth to say whether they were the right circles — the STL gives a
+bbox and a volume, not hole positions. That is the same pattern that produced four doubled
+numbers and 0/5 today, so the knobs were left alone.
+
+**Gates:** vision+api+eval **459 passed / 3 pre-existing failures**; a mutation guard pins
+that where a face exists the record still reads `source=ink_face`, so the change cannot
+silently swap the stronger evidence for the weaker.
+
+---
+
+## 9. The Hough parameters, tuned against the STL — and the answer is that no setting works
+
+Tuning needs an objective, and there is one hiding in the ground truth. **`complex_drawing_1`
+is a flat plate at 99.1 % of its bounding box**, so the 16,726 mm³ missing from 1,960,200 is
+what the holes removed: at t = 6 the drawing must carry **2,788 mm² of hole**. As a fraction
+of the plate that is **0.853 %** — *scale-free*, so a detector can be scored against it with
+no mm/px at all.
+
+Only this pair supports the objective. The other four fill 1.5 – 61 % of their bbox, so their
+deficit is shape, not holes. **n = 1**, and that is stated where the numbers are.
+
+### 9.1 The sweep
+
+`accumulator_threshold` is a **cliff, not a slope** (min_r 0.003, canny 50, support 0.6):
+
+| acc | circles inside the plate | hole area / plate area |
+|---|---|---|
+| ≥ 105 | **0** | — |
+| 100 | 5–6 | 0.21–0.24 |
+| 95 | 13–15 | 0.63–0.67 |
+| **90** | **29–37** | **1.77–1.92** |
+| 85 | 54–72 | 3.7–4.0 |
+| 70 | 124–174 | 11.6–12.5 |
+| 60 | 241–264 | 18.2–22.3 |
+| 30 | 431–468 | 48.1–55.2 |
+
+Target: **0.00853**. The nearest non-zero setting overshoots by **24×**, and by acc = 90 the
+circles cover **1.9 times the whole plate**.
+
+### 9.2 The coincidence the objective caught
+
+At acc = 90 the count is **37** — squarely inside the 35–50 holes the budget implies. A
+count-only check would have called that a win and shipped it.
+
+The radii say otherwise:
+
+```
+n=37   diameters 193 · 345 · 495 · 743 · 902 px   (min · p25 · median · p75 · max)
+an M10 hole on this page is about 41 px across
+hole-sized (25-60 px) among them: 0
+```
+
+**Not one detected circle is hole-sized.** They are large spurious rings — arrowheads, text,
+dashed construction arcs — and their matching the expected *count* was chance. The area
+objective is the only thing that separated the two.
+
+### 9.3 Verdict
+
+**The Hough lane cannot be tuned into finding this drawing's holes.** At every setting it
+returns either nothing or large spurious circles; it never returns a 41 px hole. That is not
+a threshold that needs moving — it is a detector that is not seeing the feature, on a faint
+one-weight fax where a hole is a small broken ring.
+
+The defaults are therefore **left unchanged**. Lowering the accumulator to make circles
+appear would place dozens of holes of the wrong size and the wrong position into a
+manufacturing IR, and the `verify` volume check would then be comparing a wrong solid
+against a right one.
+
+Instrument archived at `phase0-2026-09-05/hough_tune.py` — it takes a page and a plate and
+scores any detector against the STL's own volume deficit, which is reusable for whatever
+replaces Hough.
+
+---
+
+## 10. The template matcher — 32 holes against a budget of 35.5
+
+Looking at `complex_drawing_1` at full resolution settles what the two existing lanes are up
+against: **a hole is drawn as a small ring with a centre-mark cross through it**, about 20 px
+across. That defeats both by construction —
+
+* **Hough** sees a faint, small, broken ring (§9: nothing, or hundreds of large spurious ones);
+* **the enclosed-region lane** sees no round face at all, because the centre cross **quarters
+  the ring's interior** into four arcs.
+
+The symbol is a stereotype, so `vision/engineering_parser/hole_symbols.py` matches it
+directly: a ring-plus-cross template, normalised cross-correlation over the ink, swept across
+radii 0.75–2.0 mm, non-max suppressed. Switch `FACTORY_HOLE_SYMBOLS`, **default off**.
+
+### 10.1 Scored against the STL's own volume deficit
+
+| lane | holes found inside the plate | vs the 35.5 M10-equivalents the STL implies |
+|---|---|---|
+| Hough @ default (acc 150) | 0 | 0 % |
+| Hough @ acc 90 | 37, none hole-sized (193–902 px) | area 1.9× the whole plate |
+| **hole-mark matcher** | **32** | **90 % of the 2,788 mm² budget** |
+
+Picture: `phase0-2026-09-05/complex1-hole-marks-matched.png` — on a 700 × 500 crop carrying
+five holes it finds **5 of 5**, with one false positive on the `M10` callout text.
+
+**This is the first time today that a lane's output has agreed with ground truth.**
+
+### 10.2 The known weakness, pinned rather than tuned away
+
+Callout text does match, marginally: the `M10` label scored **0.570** against real marks at
+0.579–0.686, and on a synthetic fixture text scores 0.553 against a 0.55 threshold. **Score
+alone does not separate a hole mark from text.** Raising the threshold until the fixture
+passes would be tuning on a synthetic, so instead the test asserts what is actually reliable
+— **every real mark outscores the text** — which is the property a caller with a callout
+count (`9-Ø4.5` promises nine) can use to take the best N.
+
+### 10.3 TRUST
+
+The lane owns **position and count only**. The drawn ring is a legible symbol, not Ø10, so
+`radius_px` says where a hole is and how well it matched — never how big it is. The diameter
+stays with the printed callout, as everywhere else in this pipeline. A test asserts the
+record carries no diameter at all.
+
+### 10.4 Honest bounds
+
+**n = 1.** `complex_drawing_1` is the only pair of the five that is a flat plate, so it is the
+only one whose volume deficit is hole area. 90 % agreement on one drawing is a reason to keep
+going, not a result. The other four cannot score this lane at all, and hole *positions* —
+which is what the goldens would give and the STL cannot — remain unmeasured.
+
+**Wired but off.** `pipeline_a` prefers the matcher over Hough when
+`FACTORY_HOLE_SYMBOLS=1`, records `source=hole_symbols`, and keeps the Hough path otherwise.
+Nothing changes until the switch is flipped, and flipping it should wait for a corpus that
+can score positions.
+
+---
+
+## 11. Switch on, gate re-run — 0/5 unchanged, and the reason recontextualises the whole day
+
+`FACTORY_HOLE_SYMBOLS=1` on the box, all the new lanes shipped, VLM live, gate re-run
+(93 s, allocation released on exit):
+
+```
+NO-CAD  complex_drawing_1   hole_position · feature_count_underfit · dimension_mismatch
+NO-CAD  complex_drawing_2   multi_part_drawing · no_entities
+NO-CAD  easy_drawing_1      vision_degraded · dimension_mismatch
+NO-CAD  normaldrawing_1     material · dimension_mismatch
+NO-CAD  normaldrawing_2     hole_position · feature_count_underfit · dimension_mismatch
+=== 0/5 ===
+```
+
+One thing did change, and it is mine: **`feature_count_underfit` now appears** on the two
+drawings whose readers dimensioned holes they never placed (§6). The truthful reason is
+live on the box.
+
+### 11.1 Why the switch could not have helped
+
+Inspecting all five job records:
+
+```
+complex_drawing_1   extent_binding=False   ink/pipeline_a metadata keys: []
+complex_drawing_2   extent_binding=False   []
+easy_drawing_1      extent_binding=False   []
+normaldrawing_1     extent_binding=False   []
+normaldrawing_2     extent_binding=False   []
+```
+
+`extent_binding` is stamped in exactly one place — `ir_from_constraints.py:271`, on the IR
+**Pipeline A's constraint path builds**. It is absent on every pair. The surviving IR is the
+**VLM's**, and its metadata is all `cv_*` / `fugu` / `hybrid`.
+
+**So the ink lane's output never reaches the emitted part on these drawings.** Not the face,
+not the dimension spans, not the holes, not the loop candidates, and not the hole-mark
+matcher. They all feed `ir_from_constraints`, whose IR loses to the model's on this path.
+
+### 11.2 What that means for today
+
+Every lane-level improvement measured today — the sketch verdict, the frame and table guards,
+multi-level candidates, linear binding, the decoupled hole lane, the hole-mark matcher at
+90 % of the STL budget — is real, tested, and **on a path these five drawings do not take**.
+That is why four structural fixes doubled a bound rate and the STL gate never moved.
+
+It also explains the shape of the whole day: the lanes were measured against each other
+(`ink_faces` coverage, bound rate, candidate IoU) because those were the only numbers
+available. The gate was the first measurement of the thing that actually ships, and it says
+the two are not connected on this corpus.
+
+### 11.3 The next question, and it is not another lane
+
+**Under what conditions does Pipeline A's IR survive, and why does it lose on all five?**
+The trace shows Pipeline A running — `drawing_understanding`, `relationship_constraint`
+0.78, `cad_planning` 0.78 — and then an `extraction lane=qwen9b`, after which the model's IR
+is what is stored. `FACTORY_PIPELINE_A_MIN_CONF` is 0.72 and the recorded confidences are
+0.78, which is *above* it, so the fallback condition is worth reading rather than assumed.
+
+That is CPU work on the stored traces, and it gates everything else: until the ink lane's IR
+can win, improving the ink lane cannot move the gate.
+
+---
+
+## 12. Why Pipeline A's IR loses: **because it is worse**
+
+`_finalize_pipeline_a` uses Pipeline A's IR only when `pa.skipped_vlm`, and
+`run_pipeline_a` sets that flag only when **all three** hold:
+
+```python
+combined_conf = min(conf, qa.score)
+if report.ok and qa.ok and combined_conf >= MIN_CONF:   # MIN_CONF = 0.72
+```
+
+Replaying Pipeline A on all five pairs with the live OCR (`why_pa_loses.py`, CPU-only):
+
+| pair | conf | verify.ok | Pipeline A's plate | truth |
+|---|---|---|---|---|
+| complex_drawing_1 | **0.78** | None | **190 × 1110** | 495 × 660 |
+| complex_drawing_2 | 0.70 | False (`synthetic_dimension`) | 101.6 × 370 | 600 × 480 |
+| easy_drawing_1 | 0.40 | None | *no entities* | 186 × 80 |
+| normaldrawing_1 | **0.81** | None | **57 × 50** | 1150 × 600 |
+| normaldrawing_2 | **0.78** | None | **6 × 20** | 220 × 762 |
+
+### 12.1 The confidence gate is not the reason
+
+Three of the five clear `MIN_CONF` comfortably — 0.78, 0.81, 0.78 against 0.72. The
+confidence was never what held them back, so the hypothesis in §11.3 was wrong.
+
+### 12.2 Pipeline A's geometry is wrong on every pair
+
+That is the reason, and it is not subtle. On `complex_drawing_1` the model read
+**495 × 660 exactly**; Pipeline A read **190 × 1110**. On `normaldrawing_2` the truth is
+220 × 762 and Pipeline A produced a **6 × 20** plate — a thickness and a small callout
+mistaken for the outline. Not one pair has a plate within range of its truth, and features
+are **0** on all five.
+
+**So the gate is doing its job.** It declines an IR that is worse than the model's, which is
+exactly what a fail-closed gate is for.
+
+### 12.3 This corrects §11
+
+§11 reported that the ink lane's output "never reaches the emitted part" and framed it as
+plumbing — as though good evidence were being discarded on the way to the emitter. That
+framing was wrong. The ink lane's evidence does not reach the part **because the IR built
+from it is wrong**, and the gate correctly prefers the model's.
+
+The two statements have opposite implications. Plumbing would mean the day's lane work was
+already good and merely disconnected; this means the lane work has to make the extents
+*right* before any of it can matter. The chain is visible in today's own measurements:
+
+```
+no thick-line face (70 % of printed drawings)
+  -> no dimension BANDS to bind against
+     -> the extent falls back to a weak guess
+        -> a wrong plate (190 x 1110 for a 495 x 660 part)
+           -> verify / confidence decline it
+              -> the model's IR wins, and it is the better one here
+```
+
+### 12.4 What follows
+
+The ink lane is worth improving — it is the only lane that could bind an extent to the
+drawing's own geometry rather than to the largest numbers on the sheet. But the target is
+**extent correctness on the five pairs**, which is now directly measurable against the STL
+bbox, and is a far tighter gate than the coverage and bound-rate numbers this work has been
+steering by all day.
+
+That measurement needs no GPU and no goldens: the STL gives W × H, and Pipeline A's plate is
+in the record. It is the first honest scoreboard this lane has had.
+
+---
+
+## 13. The ink lane, scored on extent: **0/5**, errors 68–97 %
+
+The first scoreboard this lane has had that measures it against the part rather than against
+itself. Ground truth is free — the customer's solid has a bounding box — and the check is
+orientation-independent, both pairs sorted descending, exactly as `stl_ground_truth.compare`
+does it. No GPU, no goldens; OCR from the live service. Instrument:
+`phase0-2026-09-05/ink_extent_gate.py`, ~2 minutes for all five.
+
+| pair | ink lane's plate | truth | error | face | spans | extent source |
+|---|---|---|---|---|---|---|
+| complex_drawing_1 | 1110 × 190 | 660 × 495 | **68.2 %** | no | 0 | `extent_guess`, `ocr_positioned` |
+| complex_drawing_2 | 370 × 102 | 600 × 480 | **78.8 %** | no | 8 | `ocr_callout` |
+| easy_drawing_1 | *(no plate)* | 186 × 80 | — | **yes** | 1 | — |
+| normaldrawing_1 | 57 × 50 | 1150 × 600 | **95.0 %** | **yes** | 0 | `ocr_callout` |
+| normaldrawing_2 | 20 × 6 | 762 × 220 | **97.4 %** | no | 0 | `ocr_callout` |
+
+**0/5 within the 2 % tolerance. Faces on 2/5. Two or more dimension spans on 1/5.**
+
+### 13.1 The failure is not missing evidence — it is the wrong evidence chosen
+
+This is what the source column is for, and it changes where the work should go.
+
+* **Three of the five bind at `ocr_callout`** — evidence rank **5**, the highest a printed
+  number can have — and are still **79 %, 95 % and 97 %** wrong. The extent is not falling
+  back to a guess on those; it is confidently binding the *wrong printed number*. On
+  `normaldrawing_2` a 762 × 220 part comes out **20 × 6**, which is a thickness and a small
+  callout promoted to the outline.
+* **`complex_drawing_2` has eight dimension spans** — the richest ink evidence of the five —
+  and is still 78.8 % wrong.
+* **A face does not rescue it.** The two pages where `part_face` succeeds produce *no plate at
+  all* and a 95 % error. Face coverage, the number this work has optimised all day, does not
+  predict extent correctness on these pairs.
+
+### 13.2 What that retires
+
+Every proxy this lane has been steered by — `part_face` coverage (30 % → 41 %), loop-candidate
+counts, bound rate (1 → 2 → 4 → 5 of 39) — is now measurable against the thing that decides
+whether the IR can win, and the answer is 0/5. The proxies were not wrong to build; they were
+wrong to steer by, and this table is the replacement.
+
+### 13.3 The next question the table asks
+
+Not "why is there no evidence" but **"why does a rank-5 printed callout bind to the wrong
+number?"** That is `dimension_binding` / `resolve` territory — which number on the sheet is
+the outline — and it is now a five-row regression with an exact expected answer, runnable in
+two minutes without a GPU.
+
+---
+
+## 14. The callout binding, fixed — the rank is now honest; the number is not yet right
+
+§13 asked why a rank-5 `ocr_callout` binds the wrong number. The answer is in
+`_wxh_callout`: it returns the **first** `W×H` in a flat OCR blob, guarded only against a
+*following* hole mark (`2x3-φ6`). Reading what it actually matched on the failing pairs:
+
+| pair | matched | in the text | what it really is |
+|---|---|---|---|
+| normaldrawing_1 | `57× 50` | `… 1150 - 57× 50×l80` | a **stock section**, and the sheet's own **1150** is right beside it |
+| normaldrawing_2 | `6× 20` | `… I6× 20メ2 …` | a section again — OCR read the second `×` as the katakana **メ** |
+| complex_drawing_2 | `101.6×370` | `2-口101.6×370` | **two lengths of box section**, count-prefixed |
+
+All three are stock callouts, not outlines. Two guards, each in the same shape as the
+`2x3-φ6` one already there and each pinned to a measured failure:
+
+* **a third dimension term after the pair** (`57×50×180`) — `×`, `メ` or `*` followed by a
+  digit, or by `l`/`I`, because OCR reads the 1 of `180` as a letter often enough;
+* **a count or JIS section mark before it** (`2-`, `口`, `□`).
+
+Verified on the exact strings that failed, and a mutation guard keeps the case the matcher
+exists for: `495 x 660`, `186 x 80 mm`, and the first valid outline winning over stock
+callouts that follow it. Kernel **625 passed / 1 pre-existing failure** (+5 tests).
+
+### 14.1 What it changed, and what it did not
+
+| pair | source before | source after | extent |
+|---|---|---|---|
+| complex_drawing_2 | `ocr_callout` | `extent_guess` | 370 × 102, unchanged |
+| normaldrawing_1 | `ocr_callout` | `extent_guess` | 57 × 50, unchanged |
+| normaldrawing_2 | `ocr_callout` | `extent_guess`, `ocr_positioned` | 20 × 6, unchanged |
+
+**The gate is still 0/5, errors 68–97 %.** Rejecting the false callout drops each of them
+through to the fallback, which takes the largest linears the constraint graph knows about —
+and on these three that lands on the *same* numbers.
+
+That is a real improvement and a small one, and it is worth being exact about which:
+
+* **The evidence rank is now honest.** A wrong answer at `ocr_callout` (5) outranks the
+  positioned reading *and* the model; the same wrong answer at `extent_guess` (1) loses to
+  anything better that turns up. The lane no longer claims a printed statement it does not
+  have — which is the property the whole ranked-evidence design rests on.
+* **The extent is no better.** Nothing here made a number right; it stopped one from being
+  falsely confident.
+
+### 14.2 What the table now points at
+
+The fallback. `graph.linear_values()` does not appear to carry `1150` on
+`normaldrawing_1` — the sheet's own width, plainly present in the OCR text — or the run
+would not settle on 57 × 50. So the next question is **why the true extent is missing from
+the constraint graph's linears**, which is a different lane from the one just fixed and,
+like this one, now has an exact five-row expected answer.
+
+---
+
+## 15. Why 1150 is missing from the graph's linears: a fallback that runs only when nothing else did
+
+Traced stage by stage on `normaldrawing_1` (`phase0-2026-09-05/trace_1150.py`):
+
+```
+1) OCR       item text '1150', bbox [3617,4301,3819,4394]   — read perfectly
+   biggest numeric OCR texts: 1150, 576, 551, 475, 100, 30, 8
+2) parsed dimensions: 3   values [57.0, 50.0, 3.0]          — 1150 GONE
+3) constraint graph                                          — never sees it
+```
+
+The loss is at **parsing**, not the graph. `parse_dimensions_from_ocr` delegates entirely to
+`merge.parse_ocr_dimensions(ocr_text)` — text-only; regions merely attach a bbox afterwards
+— and that function ends with:
+
+```python
+if not dims and not _BUSINESS_FORM_RE.search(normalized):
+    for m in _RE_BARE_NUMBER.finditer(normalized):   # bare numbers
+```
+
+**Bare numbers are swept only when nothing labelled was found at all.** On this sheet the
+spurious stock callout `57×50×180` matched the W×H pattern, so `dims` was non-empty and the
+sweep never ran — discarding 1150, 576, 551 and 475. `57` and `50` survived *because they
+came from the stock callout*, and the lane then bound them as the extent.
+
+**The guard is backwards for the numbers that matter.** On an engineering drawing the
+extents are bare numbers beside a dimension line; the labelled callouts are diameters, radii
+and gauges. A sheet that carries any φ or t at all — that is, every real drawing — can never
+reach its own extents through this path.
+
+### 15.1 Removing `not dims` was tried, measured, and reverted
+
+| pair | before | after removing the guard |
+|---|---|---|
+| normaldrawing_1 | 57 × 50, **95.0 %** | **1150 × 475, 20.8 %** — the true width, recovered |
+| normaldrawing_2 | 20 × 6, 97.4 % | 70 × 1, **99.5 %** — a bare `1` became an extent |
+| complex_1, complex_2 | 68.2 %, 78.8 % | unchanged |
+
+It also broke `test_workspace_publishes_evidence_before_emit`: on `120 x 80 t=10` the sweep
+re-adds the `10` that the thickness pattern already consumed, giving a fourth "linear".
+
+So the one-line flip is **not** the fix, and it is reverted. What it proves is that the true
+extent is reachable — 95 % → 21 % on the pair that motivated this — and what any real fix
+must do:
+
+1. **skip spans a labelled pattern already matched**, so a thickness is not re-read as a
+   linear;
+2. **floor implausible extents**, so a bare `1` cannot be an outline;
+3. **be scored on `ink_extent_gate.py` before it lands** — five rows, two minutes, no GPU.
+
+The reasoning and both measured numbers are recorded in `merge.py` beside the guard, so the
+next attempt starts from the evidence rather than from the same one-line idea.
+
+---
+
+## 16. The bare-number sweep, done properly — and the pair it "regresses" was never winnable
+
+§15.1 named three conditions any real fix had to meet. All three are now met in
+`merge.parse_ocr_dimensions`, and the result is scored rather than argued.
+
+### 16.1 What was built
+
+1. **Consumed spans.** Every one of the seven labelled patterns (φ, R, `t=`, material gauge,
+   bare gauge, unit-linear, W×H) now records the character span it matched. The bare sweep
+   skips any number overlapping a recorded span, so a thickness cannot be re-read as a
+   linear. `120 x 80 t=10` stays **three** dimensions — the exact break that forced the
+   revert.
+2. **A floor.** `MIN_BARE_LINEAR_MM = 3.0`. A bare `1` or `2` is a quantity, an item index
+   or a note number, not an outline. The smallest true extent across the five customer
+   pairs is 80 mm.
+3. **The `if not dims` guard is gone.** The sweep now runs on every sheet that is not a
+   business form. The business-form guard stays untouched: a quotation's numbers are dates,
+   quantities and phone numbers.
+
+### 16.2 Scored on `ink_extent_gate.py` before landing
+
+| pair | before | after | truth |
+|---|---|---|---|
+| complex_drawing_1 | 68.2 % | 68.2 % — unchanged | 660 × 495 |
+| complex_drawing_2 | 78.8 % | 78.8 % — unchanged | — |
+| easydrawing_1 | no plate | no plate | — |
+| **normaldrawing_1** | 57 × 50, **95.0 %** | **1150 × 475, 20.8 %** | 1150 × 600 |
+| normaldrawing_2 | 20 × 6, 97.4 % | 2018 × 70, 165.0 % | 762 × 220 |
+
+**The gate is still 0/5** — 20.8 % is nowhere near the 2 % bar. But `normaldrawing_1`'s true
+width, 1150, is now *in the IR*, read from the drawing, where before it was discarded at
+parse time. That is the difference between a lane that cannot reach the answer and one that
+reaches it and then binds the wrong partner.
+
+### 16.3 normaldrawing_2's regression is not evidence against the sweep
+
+Probed directly: **762 and 220 do not appear anywhere in that page's OCR.** The largest bare
+numbers on the sheet are `2018, 702, 70, 30, 20, 6, 5, 3`, and `2018` sits inside garbled
+text — `王?ı5 I6. 2018 30 20`. (`702` is plausibly `762` misread by one digit, which is its
+own finding, but it is not `762`.)
+
+So on that pair the sweep is choosing among numbers that never contained the answer: 97.4 %
+wrong and 165.0 % wrong are the same failure, differently expressed. **It is an OCR quality
+problem, not a binding problem**, and no change at this layer can fix it. Tuning the sweep
+until this row looks better would be tuning on noise.
+
+The honest summary: the sweep fixes the pair where the evidence exists and cannot help the
+pair where it does not.
+
+### 16.4 Gates
+
+| suite | result | the failures |
+|---|---|---|
+| kernel | **629 / 1** | pre-existing `test_parse_ocr_phi_misread_as_o_space` |
+| vision | **417 / 3** | pre-existing: `test_repair_disk_bolts_center_origin_frame` + 2 Spark-GPU warm tests |
+| api | **10 / 0** | — |
+| eval | **42 / 0** | — |
+| `git diff --check` | clean | — |
+
+The `cv_live` failure was proven independent of this change twice over: it fails identically
+with `merge.py` at HEAD, and the value it asserts on (`ocr_bolt_pcd_source`) is derived by
+`kernel/hole_pattern.py`'s own `_PCD` regex, in a module that imports nothing from `merge`.
+
+Four new tests pin the behaviour, each named for the measurement that motivated it:
+`test_bare_extents_survive_a_labelled_callout_on_the_same_sheet` (the 1150 case),
+`test_a_number_a_labelled_pattern_already_read_is_not_read_again` (the double-count),
+`test_a_bare_one_is_not_a_part_dimension` (the floor), and
+`test_a_business_form_is_still_not_swept_for_geometry` (the guard that stays).
+
+### 16.5 What this does and does not move
+
+It does **not** move the STL gate. Extent error on the best pair is still 20.8 %, and
+`complex_drawing_1` — the one pair whose plate is read exactly right — is still blocked on
+hole placement (§6, §7). What it removes is a structural blindness: before this, no drawing
+carrying a φ or a `t=` could reach its own extents through the OCR path at all.
+
+The remaining extent error on `normaldrawing_1` is a **partner** problem — 1150 is now
+present and correctly chosen as the long axis, but 475 is bound as the short one against a
+truth of 600. That is `bind_plate_extent` choosing among the bare numbers now available to
+it, and it is the next thing worth measuring.
+
+### 16.6 Two things the gate run surfaced that were not the sweep
+
+**A test fixture that the floor made obsolete.**
+`test_a_corrupted_read_that_still_parses_is_only_caught_by_confidence` pinned the finding
+that a corrupted OCR read which still *parses* can only be caught by confidence, using
+`"1 2D mm"` (a mangled `Ø120`) → linear 1.0 + linear 2.0. `MIN_BARE_LINEAR_MM` floors both,
+so that string now parses to nothing. **The floor is right and the fixture moved** — to
+`"12D mm"` → linear 12.0, which is a *stronger* case: 12 mm is a plausible dimension, so
+nothing downstream can reject it on magnitude either. The reason is recorded in the test's
+own docstring so the change is not mistaken later for a weakened assertion.
+
+**A cv2 major-version portability bug, found by accident.**
+`cv2.HoughLinesP` returns `(N, 1, 4)` on OpenCV 4 and `(N, 4)` on OpenCV 5. The factory pins
+`opencv-python-headless==4.11.0.86`, but an ad-hoc test environment resolved 5.0.0 and
+**14 vision tests failed** — including all four `sketch_verdict` tests, which returned
+`unknown` with `notes=["error:IndexError"]`. The module's fail-soft `except Exception` turned
+a hard incompatibility into a **silent downgrade**: every page would have read as "unknown"
+rather than raising. `sketch_verdict.angle_spread` now reshapes instead of indexing
+`[:, 0, :]`, which reads both layouts.
+
+Two more sites carry the same assumption and are **left alone** — they are pre-existing, out
+of this change's scope, and correct under the pinned version — but they are recorded here so
+an OpenCV 5 upgrade knows where to look:
+
+| file | line | form |
+|---|---|---|
+| `vision/engineering_parser/view_segment.py` | ~413 | `x1s, y1s, x2s, y2s = seg[0]` |
+| `vision/engineering_parser/circles.py` | ~208 | `for x, y, r in found[0]` |
+
+**Lesson for the fail-soft convention.** These lanes catch broadly so that a proposal never
+breaks a job, which is right. But a caught exception that always fires is indistinguishable
+from a lane that found nothing, and the whole point of `available` (in `hole_symbols`,
+`ink_loops`) was to keep those apart. `sketch_verdict` has no such flag: `unknown` means both
+"this page is ambiguous" and "this lane is broken". Worth a follow-up.
+
+---
+
+## 17. The partner binding on normaldrawing_1 — three stacked defects, and one of them was the corpus
+
+§16.5 named the remaining error a *partner* problem: 1150 was present and correctly chosen
+as the long axis, but 475 was bound as the short one. That premise was half right. Reading
+the page found **three** defects stacked on top of each other, and the "partner" was only
+the last of them.
+
+### 17.1 The outline was not the part
+
+`part_face` picks the largest enclosed face in a size band. On this sheet it picked the
+**dimension block below the plate** — the empty box that the `100|475|475|100` row, the
+`1150` row and their extension lines enclose:
+
+| candidate | area frac | boundary weight | aspect | what it is |
+|---|---|---|---|---|
+| 148 | **0.0419** | 0.508 mm | 4.55 | the dimension block — **chosen** |
+| 82 | 0.0381 | **0.711 mm** | 2.24 | the plate |
+
+**Area systematically favours annotation over geometry**: a dimension block is empty by
+construction, while a part's interior is eaten by holes, centre lines and leaders. The
+plate lost by 10 % of area — and the width still came out as 1150, purely because the block
+happens to span exactly the part's width. A correct number from a wrong outline.
+
+The fix is the drawing's own convention. **JIS draws a visible outline heavy (0.5–0.7 mm)
+and dimension, extension and leader lines thin (~0.25 mm)**, and that separation survives
+this scan intact. `part_face` now measures the stroke width of the ink that BOUNDS each
+candidate — dilate the face, subtract it, read the distance transform where that ring meets
+raw ink — and **weight leads, with area only breaking ties among faces of the same weight**.
+The existing `_stroke_width` could not do this job: it samples four edge midpoints of the
+already-opened mask, and the opening normalises exactly the difference being measured.
+
+Measured on all five pairs: **one changed, from wrong to right.** complex_1, complex_2 and
+normal_2 still find no face at all; easy_1 is byte-identical (its two candidates are drawn
+at the same weight, so area decides, as before).
+
+### 17.2 The overall width was outside the band
+
+With the plate as the outline, `1150` sits **0.67 of the plate's height below it** — outside
+`MAX_GAP = 0.35` — so the lane bound the chain term `475` instead. But 1150 sits at
+cx 0.509 against a plate centre of 0.507: **0.5 % off centre**, while every number that must
+*not* be caught out there is 46–105 % off.
+
+Centring alone is not enough, and the repo's own fixture proves it: `test_..._not_from_magnitude`
+carries a `far` value of 911, dead centre vertically, 0.48 beyond the right edge, and it
+exists to be rejected. No gap-plus-centring rule can admit 1150 and reject 911.
+
+What separates them is the **stack**. A drawing puts the overall dimension outside the chain
+that details it, so an outer row exists only where an inner one does. On normal_1 the
+`100|475|475|100` row sits 0.19 below the plate and 1150 at 0.67 below — same side, further
+out. The fixture's 911 has nothing between it and the part. So: a far row is admitted only
+when it is essentially centred (`FAR_CENTER_TOL = 0.10`), within `FAR_GAP = 1.00`, **and the
+same side already carries a near row**. Both cases now come out right, and the near band is
+untouched.
+
+### 17.3 The height bound a Ø13
+
+The plate's real height dimensions — 550 on the left, 215 and 200 in the chains — are
+**rotated text the OCR never returns**. What the height band did contain was `13`, from a
+handwritten `Ø13` whose Ø the OCR dropped and §16's bare-number sweep then admitted as a
+linear. The lane bound the plate's height as **13 mm**.
+
+Two changes, both narrow:
+
+* **A scale needs one length and the pixels it spans.** Three of the five sheets bind no
+  dimension LINE at all, so `scale` was `None` and the "measure the other axis" path never
+  ran. A bound axis plus the outline's own pixels is the same measurement from the other
+  end; it is recorded as `cv`, below any number actually read.
+* **A gross disagreement is not a disagreement.** The existing check already *noticed*
+  this — `height_disagrees_with_scale:13.0_vs_515.9` — and only wrote a note, by design:
+  reads are not overruled. But 13 against 516 is a factor of 40, which is not a claim about
+  a value; it is evidence the value dimensions something else. Beyond
+  `GROSS_SCALE_FACTOR = 2.0` the axis now falls back to the measurement. Ordinary
+  disagreement still stands and is still only recorded — pinned by its own test.
+
+### 17.4 What it measures
+
+| pair | before | after | truth |
+|---|---|---|---|
+| **normaldrawing_1** | 57 × 50 → 1150 × 475 (**95.0 % → 20.8 %**) | **1150 × 516, 14.0 %** | 1150 × 600 |
+| complex_drawing_1 | 68.2 % | **65.3 %** | 660 × 495 |
+| complex_drawing_2 | 78.8 % | 78.8 % | 600 × 480 |
+| normaldrawing_2 | 165.0 % | **90.2 %** | 762 × 220 |
+| easy_drawing_1 | no plate | no plate | 186 × 80 |
+
+Three pairs improved, none regressed. **The gate is still 0/5** — 14 % is not 2 %.
+
+### 17.5 Why 14 % is close to the floor for this pair: the STL is not this drawing's part
+
+The drawing states **材料 3.2t** — a 3.2 mm plate — and its own dimensions give 1150 × 550.
+The STL says:
+
+```
+normaldrawing_1   bounds = [1150.0, 600.0, 191.0]   volume = 2,030,493 mm3
+                  bbox fill = 0.015
+```
+
+**A flat plate cannot fill 1.5 % of its bounding box**, and 3.2 appears nowhere in those
+bounds — the solid is 191 mm deep. Compare complex_drawing_1, a genuine pair: bounds
+[660, 495, **6**], fill **0.991**, against a drawing of a 6 mm plate. The handwritten note at
+the foot of normaldrawing_1 (`[ 57×50×100 -3本`, `L 57×40 -1本` — three channels and one
+angle) says what the extra depth is: **the STL is an assembly or a formed part, not the
+blank this sheet dimensions.**
+
+So the honest target for this pair is the **drawing's** 1150 × 550, and against that the lane
+now reads 1150 × 516 — **6.2 % under, not 14 %**. Of the corpus, only complex_1 and easy_1
+have STLs whose bounding box is a flat plate's at all; the gate's 2 % bar is only meaningful
+on those two.
+
+### 17.6 The 6.2 % that is left, and why it was not chased
+
+The remaining error has one cause and it is visible on the page: the **4-ピアス leader line
+crosses the plate's top-left corner**, severing the corner from the enclosed face and taking
+~99 px off its top. At the 0.35 mm opening the face is 1237 px tall (→ 516 mm); at 0.76 mm
+the leader is gone, the face is whole at 1339 px (→ 555 mm, within 1 % of the drawn 550).
+
+The obvious lever — raise the global opening kernel — is the one
+`PHASE2-INK-LANE-DIAGNOSIS-2026-09-05.md` already measured and refuted; a heavier filter
+destroys faces on lighter sheets. Healing a severed face is a real piece of work and a
+separate change, so it is recorded here rather than guessed at.
+
+### 17.7 Gates
+
+| suite | result | the failures |
+|---|---|---|
+| kernel | **635 / 1** | pre-existing `test_parse_ocr_phi_misread_as_o_space` |
+| vision | **420 / 3** | pre-existing `repair_disk_bolts_center_origin_frame` + 2 Spark-GPU warm tests |
+| api | **10 / 0** | — |
+| eval | **42 / 0** | — |
+
+Nine new tests, each named for the measurement behind it: the outer row of a stack; a far
+number with no row between it and the part; an outer row on the wrong side; a scale from one
+bound axis; a callout that cannot be its own axis; an ordinary disagreement that still
+stands; the heavier boundary winning over a larger lighter one; same-weight faces still
+decided by area; and a single candidate never being weighed.
+
+---
+
+## 18. ALWAYS EMIT, NEVER CLAIM — the pipeline now always produces a model
+
+**Founder directive, 2026-09-05.** The pipeline must always produce 3D CAD. No stage may
+stop it. What it cannot resolve it POINTS OUT, for the human in the loop to settle.
+
+### 18.1 Why the old behaviour was wrong
+
+§0 of this report: **0/5, every one `NO-CAD`**. Five customer jobs, and five operators
+handed a clarify list with **no geometry to check it against**. A blocked job gives a human
+nothing to correct — no starting point, no way to see whether the reading was close, no
+model to edit. A flawed solid that states its own defects is strictly more useful, because
+the operator was going to review the geometry either way.
+
+The rule this replaces was recorded as *"sketch uploads must never show misleading
+placeholder 3D CAD when vision/OCR cannot infer geometry — surface honest `needs_review`
+instead"*. That rule was right about exactly one thing: an **empty** solid presented as a
+draft. A flawed solid that names what is wrong with it is not a placeholder.
+
+### 18.2 The shape of the change: the enum split was already right
+
+The repo already separated the two questions, and the defect was that one answer was being
+used for both:
+
+| | means | under the directive |
+|---|---|---|
+| `JobStatus` | lifecycle — did the work run | always runs to **`ready`** |
+| `JobReadiness` | manufacturing confidence | **`review_required`** while anything is open |
+
+A blocked job used to short-circuit the **lifecycle** to `needs_clarify`, which is what
+killed the geometry. Now the lifecycle always completes and **readiness carries the
+honesty**. `quote_ready` additionally requires `job.clarify` to be empty — so a model can
+never be *claimed* manufacturable while a worklist stands.
+
+### 18.3 The three gates that were opened
+
+| where | was | now |
+|---|---|---|
+| `vision/pipeline_a.py` | an unresolved workspace returned an IR with **no entities** | the run continues to Base Feature; the workspace's codes ride along as the worklist |
+| `vision/factory_pipeline.py` | a blocking code returned before the emit path — no SCAD, no STEP, no preview | verify still runs and its report is **kept on the model**, then the run carries on to emit |
+| `api/main.py` | `if not hitl_emittable and review_block: return` | the HITL-emittable path became the default; the operator corrects a model instead of unblocking its generation |
+
+### 18.4 The one refusal that survives
+
+`clarify_policy.NO_GEOMETRY_CODES` — `no_entities`, `invalid_ir`, `emit_failed`,
+`emit_empty`, `extrude_height`. **No directive can model a part from nothing**, and an empty
+solid shown as a draft is the misleading placeholder the old rule was right about.
+
+This is deliberately **not** the same set as `api.main._HITL_HARD_CODES`, and the difference
+is load-bearing. That set asks *what can an operator's sign-off not wave away* — a fabricated
+dimension belongs there, since no amount of clicking makes an invented number a reading. The
+new set asks the narrower *is there a solid to build at all*, and a fabricated dimension
+answers **yes**. `synthetic_dimension` was initially in both, which would have refused **4 of
+the 5 customer pairs** — caught by the probe below before it landed.
+
+### 18.5 What it does, measured
+
+Deterministic lane only (no VLM, no GPU), the same five pairs as §0:
+
+| pair | entities | SCAD | plate w × h × t | worklist |
+|---|---|---|---|---|
+| complex_drawing_1 | 1 | OK | 190 × 229 × 3.8 | `synthetic_dimension` |
+| complex_drawing_2 | 1 | OK | 370 × 102 × 2.0 | `synthetic_dimension` |
+| easy_drawing_1 | — | no IR | — | `pipeline_a_no_ir` |
+| normaldrawing_1 | 1 | OK | 1150 × 516 × 10.3 | `synthetic_dimension` |
+| normaldrawing_2 | 1 | OK | 70 × 75 × 1.4 | `synthetic_dimension` |
+
+**A solid is built for 4 of 5, against 0 of 5 before.** `easy_drawing_1` yields no IR from
+the deterministic lane; in production that is not the end of the run — `factory_pipeline`
+falls through to PixelRAG enrichment, a retry, and then the VLM, none of which this probe
+exercises (GPU quota spent).
+
+The numbers in that table are, of course, still mostly wrong — §17.4 measures how wrong. That
+is the point of the change rather than an argument against it: **the operator can now see the
+190 × 229 and fix it**, where before they saw nothing at all.
+
+### 18.6 Proven through the real app
+
+`api/tests/smoke_always_emit.py`, end to end through `/jobs/from-ir` (no OCR, no GPU, no
+VLM), **13/13**:
+
+```
+[1] a HARD blocker still produces a model
+      status=ready readiness=review_required clarify=['feature_count_underfit']
+```
+
+...plus: never `quote_ready`; the defect named in the worklist; a clean job unaffected; an
+empty IR still refused; and `FACTORY_ALWAYS_EMIT=0` restoring the old behaviour.
+
+One finding while writing it, worth keeping: the first version of the smoke *injected* a
+clarify code and it vanished. `/jobs/from-ir` re-derives clarify from verify on every
+operator-submitted IR (`_refresh_verify_on_operator_ir`) — which is correct, an operator must
+not be able to hand the pipeline its own clarify list. The test premise was wrong, not the
+code, so the fixture now earns a **real** blocker: OCR promising four holes against an IR
+modelling one.
+
+### 18.7 A regression the §10 goldens caught
+
+The first cut of this change fell straight through the blocking branch, and
+`test_pipeline_characterization` failed with `verify_ok: None` and `verify_issues: []`
+against a golden expecting `False` and `['feature_count_underfit']`.
+
+That file's own docstring says *"if the refactor changes an output, that is a finding, not a
+test to update"*, and it was right: falling through had **dropped the verify report from the
+model**. Under this directive that is the worst possible thing to lose — the verify findings
+*are* the operator's worklist. The blocking branch now always runs verify and keeps the
+report on the IR before carrying on to emit.
+
+### 18.8 Gates
+
+| suite | result | the failures |
+|---|---|---|
+| kernel | **642 / 1** | pre-existing `test_parse_ocr_phi_misread_as_o_space` |
+| vision | **420 / 3** | pre-existing `repair_disk_bolts_center_origin_frame` + 2 Spark-GPU warm tests |
+| api | **10 / 0** + smoke **13 / 13** | — |
+| eval | **42 / 0** | — |
+
+Seven new policy tests pin the boundary: a hard blocker still permits a model; a fabricated
+dimension is flagged not refused; only the absence of geometry refuses; the two sets answer
+different questions; the default is on; the switch is registered; and every no-geometry code
+is also hard.

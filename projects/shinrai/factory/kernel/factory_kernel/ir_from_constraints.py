@@ -49,18 +49,45 @@ def _units_from_graph(graph: ConstraintGraph) -> str:
 
 
 _HOLE_MARK_AFTER_WXH = re.compile(r"^\s*[-－]?\s*[øØΦφのM]")
+#: A THIRD dimension term after the pair — ``57 x 50 x 180`` is a length of stock, not a
+#: plate. Measured on normaldrawing_1 (2026-09-05): the sheet says ``1150`` for its width
+#: and this matcher returned 57 x 50 from a section callout beside it, at rank
+#: ``ocr_callout``, giving a 95 % extent error. The `l` is deliberate: OCR reads the 1 of
+#: ``180`` as a letter often enough that requiring a digit would miss the case that bit us,
+#: and ``メ`` because Japanese OCR reads the second ``×`` of ``16x20x2`` as that katakana —
+#: measured on normaldrawing_2, where ``I6x 20メ2`` slipped a digits-only guard.
+_THIRD_TERM_AFTER_WXH = re.compile(r"^\s*[xX×メ*]\s*[\dlI]")
+#: A COUNT or SECTION mark before the pair — ``2-口101.6×370`` is two lengths of box
+#: section. Measured on complex_drawing_2: 101.6 x 370 for a 600 x 480 part (79 % error).
+#: ``口``/``□``/``L``/``C``/``H`` are the JIS section symbols; ``n-`` is a quantity.
+_SECTION_MARK_BEFORE_WXH = re.compile(r"(?:\d\s*[-－]\s*)?[口□ロ]\s*$|\d\s*[-－]\s*$")
 
 
 def _wxh_callout(ocr_text: str) -> tuple[float, float] | None:
     """The first printed ``W×H`` that is an OUTLINE statement.
 
-    ``2x3-φ6`` is a hole grid, and ``_RE_WXH`` matches its ``2x3``: before this guard a
-    sheet whose first ``x`` was a grid callout became a 2 x 3 mm plate. A match followed
-    by a diameter or thread mark is a pattern, never an extent.
+    A ``W x H`` on a drawing is only the OUTLINE when nothing around it says otherwise, and
+    three things do. Each guard below is a measured failure, not a precaution:
+
+    * ``2x3-φ6`` is a hole grid, and ``_RE_WXH`` matches its ``2x3`` — a sheet whose first
+      ``x`` was a grid callout became a 2 x 3 mm plate.
+    * ``57 x 50 x 180`` is a length of stock. On ``normaldrawing_1`` this returned 57 x 50
+      for an 1150 x 600 part — a **95 %** extent error at rank ``ocr_callout``, while the
+      sheet's own ``1150`` sat in the same text.
+    * ``2-口101.6x370`` is two lengths of box section. On ``complex_drawing_2`` it returned
+      101.6 x 370 for a 600 x 480 part — **79 %**.
+
+    Rejecting is the honest outcome: with no outline statement the caller falls through to
+    the positioned reading, which knows WHERE on the page a number sits.
     """
     text = ocr_text or ""
     for m in _RE_WXH.finditer(text):
-        if _HOLE_MARK_AFTER_WXH.match(text[m.end():m.end() + 4]):
+        after = text[m.end():m.end() + 4]
+        if _HOLE_MARK_AFTER_WXH.match(after):
+            continue
+        if _THIRD_TERM_AFTER_WXH.match(after):
+            continue
+        if _SECTION_MARK_BEFORE_WXH.search(text[max(0, m.start() - 6):m.start()]):
             continue
         w, h = float(m.group(1)), float(m.group(2))
         if w > 0 and h > 0:

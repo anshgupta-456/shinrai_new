@@ -137,3 +137,47 @@ def test_disk_flange_concentric_ir():
     parsed = parse_sketch_ir(ir_dict)
     assert parsed.ir is not None
     assert parsed.ir.entities[0].kind == "circle"
+
+
+# ── the W x H outline callout, and the three things that are not one ────────
+#
+# Scored on the five customer STL pairs (2026-09-05): three of the five bound their plate
+# extent at rank `ocr_callout` — the highest a printed number can have — and were 79 %,
+# 95 % and 97 % wrong. Not missing evidence: the WRONG printed number, taken because
+# `_wxh_callout` returned the first `W x H` in a flat OCR blob.
+
+from factory_kernel.ir_from_constraints import _wxh_callout  # noqa: E402
+
+
+def test_a_stock_section_is_not_the_outline():
+    """`57 x 50 x 180` is a length of bar. Measured on normaldrawing_1: this returned
+    57 x 50 for an 1150 x 600 part — a 95 % error — while the sheet's own 1150 sat in the
+    same text."""
+    assert _wxh_callout("5 100 475 100 1150 - 57x 50xl80") is None
+
+
+def test_an_ocr_garbled_third_term_is_still_a_third_term():
+    """Japanese OCR reads the second `x` of `16x20x2` as the katakana `メ`. Measured on
+    normaldrawing_2, where that slipped a digits-only guard and gave 6 x 20 for a
+    762 x 220 part — 97 %."""
+    assert _wxh_callout("20 20 70 1 20 I6x 20\u30e12 \u3067 - 20") is None
+
+
+def test_a_counted_box_section_is_not_the_outline():
+    """`2-口101.6x370` is two lengths of box section. Measured on complex_drawing_2:
+    101.6 x 370 for a 600 x 480 part — 79 %."""
+    assert _wxh_callout("500 51 20 2-\u53e3101.6\u00d7370 31.65 531.6") is None
+
+
+def test_a_hole_grid_is_not_the_outline():
+    """The guard that was already here, kept under test."""
+    assert _wxh_callout("plate 2x3-\u03c66 SUS") is None
+
+
+def test_a_real_outline_callout_still_binds():
+    """The mutation guard. These rejections must not swallow the case the matcher exists
+    for — otherwise every plate that DOES print its size loses its rank-5 evidence."""
+    assert _wxh_callout("\u6750\u8cea SUS304 t6  495 x 660  \u6570\u91cf 1") == (495.0, 660.0)
+    assert _wxh_callout("PLATE 186 x 80 mm t8") == (186.0, 80.0)
+    # and the FIRST valid outline wins, even when stock callouts follow it
+    assert _wxh_callout("300 x 200 then 50 x 40 x 10") == (300.0, 200.0)

@@ -37,6 +37,25 @@ CENTER_TOL = 0.30
 #: A candidate must sit within this fraction of the outline's span beyond its edge.
 #: Dimension rows stack outward from the outline; a table half a page away does not.
 MAX_GAP = 0.35
+#: How far out a candidate may sit when it is EXACTLY centred on the axis it dimensions.
+#: A drawing states an overall extent on the outermost row of a chain, and that row can
+#: sit far outside a slender part: measured on normaldrawing_1 (2026-09-05), the chain row
+#: (100|475|475|100) is 0.19 of the plate's height below it while the overall 1150 is 0.67
+#: below — outside MAX_GAP, so the lane bound a chain term and called it the width.
+FAR_GAP = 1.00
+#: ...and out there it must be centred this exactly. A far band with the ordinary
+#: tolerance would swallow notes and neighbouring views; convention says the value that
+#: states an extent is centred on that extent, so precision of centring is what earns the
+#: distance. On the same sheet 1150 is 0.5 % off centre and every number that must NOT be
+#: caught out there is 46-105 % off.
+FAR_CENTER_TOL = 0.10
+#: A bound axis whose value disagrees with the outline's pixels by more than this FACTOR
+#: is not a dimension of that axis at all — it is a callout that happened to sit in the
+#: band. Ordinary disagreement (a rounded value, the stroke's own width, a part drawn
+#: slightly out of scale) stays a note, as it always did; this is for the category error.
+#: Measured on normaldrawing_1 (2026-09-05): a handwritten phi-13 whose phi the OCR
+#: dropped bound as the plate's HEIGHT — 13 mm against 516 mm of pixels, a factor of 40.
+GROSS_SCALE_FACTOR = 2.0
 #: Below this normalised span the "outline" is a glyph or a leader, not the part.
 MIN_OUTLINE_SPAN = 0.05
 #: Normalised coordinates beyond this are the wrong unit convention, not a position.
@@ -191,6 +210,32 @@ def estimate_scale(bindings: Iterable[SpanBinding], *, agree: float = SCALE_AGRE
     return ScaleEstimate(px_per_mm=median, support=len(support), outliers=tuple(outliers))
 
 
+def _in_band(gap: float, off_center: float, center_tol: float, max_gap: float) -> bool:
+    """Is a candidate in the band that dimensions an axis?
+
+    ``gap`` is how far outside the outline the candidate sits, ``off_center`` how far off
+    that axis' centre — both in units of the axis' own span, so one rule reads both axes.
+
+    This is the NEAR band, unchanged: within ``max_gap`` of the edge and within the
+    ordinary centring tolerance, so a chained segment callout still qualifies. Rows
+    further out are handled by ``_far_candidate`` and the second pass that reads it.
+    """
+    if gap <= 0:
+        return False
+    return gap <= max_gap and off_center <= center_tol
+
+
+def _far_candidate(gap: float, off_center: float, max_gap: float) -> bool:
+    """Could this be the OUTER row of a dimension stack on this axis?
+
+    Out beyond the near band, only a value that is essentially centred can be an overall
+    dimension. That alone is not enough — see the second pass in ``bind_plate_extent``,
+    which also requires the side to carry a near row — but it is what makes a candidate
+    worth that second look.
+    """
+    return max_gap < gap <= FAR_GAP and off_center <= FAR_CENTER_TOL
+
+
 def bind_plate_extent(
     outline: Box,
     linears: Iterable[PositionedLinear],
@@ -220,6 +265,12 @@ def bind_plate_extent(
 
     width_c: list[AxisBinding] = []
     height_c: list[AxisBinding] = []
+    #: Sides of the outline that carry a NEAR dimension row, and the candidates that sit
+    #: beyond the near band but are centred enough to be an outer row. Both are decided
+    #: in a second pass, because whether a far row counts depends on the near ones.
+    near_w: set[str] = set()
+    near_h: set[str] = set()
+    far: list[tuple] = []
     inside = other = 0
     for d in linears:
         if d.page != page:
@@ -228,16 +279,38 @@ def bind_plate_extent(
         if ox0 <= cx <= ox1 and oy0 <= cy <= oy1:
             inside += 1
             continue
-        in_h_band = abs(cx - ocx) <= center_tol * ow and (
-            oy0 - max_gap * oh <= cy < oy0 or oy1 < cy <= oy1 + max_gap * oh
-        )
-        in_v_band = abs(cy - ocy) <= center_tol * oh and (
-            ox0 - max_gap * ow <= cx < ox0 or ox1 < cx <= ox1 + max_gap * ow
-        )
-        if in_h_band:
-            width_c.append(AxisBinding(d.value, d.bbox, d.region_id, "above" if cy < oy0 else "below"))
-        elif in_v_band:
-            height_c.append(AxisBinding(d.value, d.bbox, d.region_id, "left" if cx < ox0 else "right"))
+        # How far outside the outline the candidate sits, in units of that axis' span,
+        # and how far off the axis' centre — both signed the same way for both axes so
+        # one rule reads them. A negative gap means it is not outside on that axis.
+        gap_v = (oy0 - cy) / oh if cy < oy0 else (cy - oy1) / oh
+        gap_h = (ox0 - cx) / ow if cx < ox0 else (cx - ox1) / ow
+        off_h = abs(cx - ocx) / ow
+        off_v = abs(cy - ocy) / oh
+        if _in_band(gap_v, off_h, center_tol, max_gap):
+            side = "above" if cy < oy0 else "below"
+            width_c.append(AxisBinding(d.value, d.bbox, d.region_id, side))
+            near_w.add(side)
+        elif _in_band(gap_h, off_v, center_tol, max_gap):
+            side = "left" if cx < ox0 else "right"
+            height_c.append(AxisBinding(d.value, d.bbox, d.region_id, side))
+            near_h.add(side)
+        elif _far_candidate(gap_v, off_h, max_gap) or _far_candidate(gap_h, off_v, max_gap):
+            far.append((d, cx, cy, gap_v, gap_h, off_h, off_v))
+        else:
+            other += 1
+    # The outer row of a stack. A drawing puts the OVERALL dimension outside the chain
+    # that details it, so the outer row exists only where an inner one does: requiring a
+    # near candidate on the SAME SIDE is what separates normaldrawing_1's 1150 — dead
+    # centre, 0.67 of the plate's height below it, with the 100|475|475|100 chain row
+    # between — from a number that merely happens to sit out there dead centre with
+    # nothing between it and the part, which is some other view's or some other axis'.
+    for d, cx, cy, gap_v, gap_h, off_h, off_v in far:
+        side_w = "above" if cy < oy0 else "below"
+        side_h = "left" if cx < ox0 else "right"
+        if _far_candidate(gap_v, off_h, max_gap) and side_w in near_w:
+            width_c.append(AxisBinding(d.value, d.bbox, d.region_id, side_w))
+        elif _far_candidate(gap_h, off_v, max_gap) and side_h in near_h:
+            height_c.append(AxisBinding(d.value, d.bbox, d.region_id, side_h))
         else:
             other += 1
     width = max(width_c, key=lambda b: b.value) if width_c else None
@@ -267,6 +340,25 @@ def bind_plate_extent(
                 sw = sx1 - sx0
                 if sw > 0 and abs(s.lo - sx0) <= max(SPAN_EDGE_TOL * sw, 0.005) and abs(s.hi - sx1) <= max(SPAN_EDGE_TOL * sw, 0.005):
                     depth = AxisBinding(b.value, b.bbox, b.region_id, "span", source="ink_span")
+    # A scale needs only ONE length and the pixels it spans. When no dimension LINE was
+    # bound (a scan whose thin lines the detector cannot see — spans=0 on three of the
+    # five customer sheets), a bound axis and the outline's own pixels are the same
+    # measurement taken from the other end, and they let the other axis be MEASURED
+    # rather than guessed. Measured on normaldrawing_1 (2026-09-05): the plate's height
+    # dimensions are rotated text the OCR never returns, so without this the axis binds
+    # to whatever callout happens to sit beside the part — it bound the 13 of a phi-13.
+    # It is recorded as `cv`, below any number that was actually read, because it is a
+    # measurement off the page and not a value the drawing states.
+    if scale is None and outline_px is not None:
+        pw, ph = outline_px
+        derived = 0.0
+        for axis, px in ((width, pw), (height, ph)):
+            if axis is not None and axis.side != "measured" and px > 0 and axis.value > 0:
+                derived = px / axis.value
+                break
+        if derived > 0:
+            scale = ScaleEstimate(px_per_mm=derived, support=1, outliers=())
+            notes.append("scale_from_bound_axis")
     if scale is not None and scale.px_per_mm > 0 and outline_px is not None:
         pw, ph = outline_px
         if width is None and pw > 0:
@@ -275,13 +367,28 @@ def bind_plate_extent(
         if height is None and ph > 0:
             height = AxisBinding(round(ph / scale.px_per_mm, 1), outline, None, "measured", source="cv")
             notes.append("height_measured_from_scale")
-        # A bound axis that disagrees with the pixels at this scale is recorded,
-        # not overruled: the silhouette check is the gate on that.
+        # A bound axis that disagrees with the pixels at this scale is RECORDED, not
+        # overruled — the silhouette check is the gate on that. The exception is a gross
+        # disagreement, which is not a disagreement about a value but evidence that the
+        # value dimensions something else; there the axis falls back to the measurement,
+        # ranked `cv`, rather than standing on a number that cannot be its own.
         for name, axis, px in (("width", width, pw), ("height", height, ph)):
-            if axis is not None and axis.side != "measured" and px > 0:
-                predicted = px / scale.px_per_mm
-                if abs(predicted - axis.value) > 0.05 * max(predicted, axis.value):
-                    notes.append(f"{name}_disagrees_with_scale:{axis.value}_vs_{predicted:.1f}")
+            if axis is None or axis.side == "measured" or px <= 0 or axis.value <= 0:
+                continue
+            predicted = px / scale.px_per_mm
+            if predicted <= 0:
+                continue
+            if max(predicted / axis.value, axis.value / predicted) > GROSS_SCALE_FACTOR:
+                notes.append(f"{name}_rejected_vs_scale:{axis.value}_vs_{predicted:.1f}")
+                measured = AxisBinding(
+                    round(predicted, 1), outline, None, "measured", source="cv"
+                )
+                if name == "width":
+                    width = measured
+                else:
+                    height = measured
+            elif abs(predicted - axis.value) > 0.05 * max(predicted, axis.value):
+                notes.append(f"{name}_disagrees_with_scale:{axis.value}_vs_{predicted:.1f}")
     if side_extent is not None:
         _sx0, sy0, _sx1, sy1 = side_extent
         agrees = abs((sy1 - sy0) - oh) <= 0.05 * oh

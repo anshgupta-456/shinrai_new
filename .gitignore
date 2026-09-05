@@ -113,3 +113,6 @@ evaluation/outputs_handwritten/
 evaluation/outputs_education_handwritten/
 # pre-run snapshot backups written by the eval harness
 *.pre-*
+# Customer drawing + STL corpus (proprietary third-party data). Same doctrine as
+# salvage/: lives on disk and in the WS backup, never in git or on GitHub.
+cad_drawings/

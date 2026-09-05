@@ -111,3 +111,55 @@ def split_codes(codes: Iterable[str]) -> tuple[list[str], list[str]]:
             continue
         (soft if is_soft(c) else hard).append(c)
     return hard, soft
+
+
+# ── always-emit: a defect is a note on a model, not a refusal to build one ───
+#
+# FOUNDER DIRECTIVE 2026-09-05. The pipeline must ALWAYS produce 3D CAD; what it
+# cannot resolve it POINTS OUT for the human in the loop to settle. This reverses the
+# earlier "never show placeholder CAD — surface needs_review instead" rule, and the
+# measurement behind the reversal is `STL-GATE-ON-THE-BOX-2026-09-05.md`: five customer
+# jobs, five NO-CAD verdicts, and an operator left with no geometry, no starting point
+# and no checklist. A wrong solid that says exactly what is wrong with it is worth more
+# than a refusal, because the operator is going to review the geometry either way.
+#
+# The rule is ALWAYS EMIT, NEVER CLAIM. The model is always built; it is never LABELLED
+# manufacturable while a blocker stands — readiness stays `review_required`, and the
+# codes below ride along as the operator's worklist rather than as a gate.
+#
+# The one honest exception is geometry that does not exist. No directive can model a
+# part from nothing, and an empty solid presented as a draft would be the very
+# misleading placeholder the old rule was right about.
+#
+# NOT the same set as ``api.main._HITL_HARD_CODES``, and the difference is the point.
+# That set asks "what can an operator's sign-off NOT wave away" — a fabricated dimension
+# belongs there, because no amount of clicking makes an invented number read. This set
+# asks the narrower question "is there a solid to build at all", and a fabricated
+# dimension answers YES: the geometry exists, it is just partly guessed, which is
+# precisely the sort of thing to hand the operator with a flag on it.
+NO_GEOMETRY_CODES: frozenset[str] = frozenset(
+    {
+        "no_entities",     # nothing to build from
+        "invalid_ir",      # the IR will not parse
+        "emit_failed",     # the emitter raised
+        "emit_empty",      # the emitter produced no body
+        "extrude_height",  # a profile with no thickness is not a solid
+    }
+)
+
+
+def blocks_geometry(codes: Iterable[str]) -> bool:
+    """True when there is no solid to build — the only reason left to refuse.
+
+    Distinct from ``is_blocking``, which asks whether a job may be called READY. Under
+    the always-emit directive those two questions separated: nearly everything that
+    blocks readiness still permits a best-estimate model to be built and reviewed.
+    """
+    return any((c or "").strip().lower() in NO_GEOMETRY_CODES for c in codes)
+
+
+def always_emit() -> bool:
+    """Whether a best-estimate model is built even when blockers stand. Default ON."""
+    from factory_kernel.switches import switch_on
+
+    return switch_on("FACTORY_ALWAYS_EMIT", default=True)

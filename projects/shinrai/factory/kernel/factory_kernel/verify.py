@@ -275,6 +275,33 @@ def _ir_feature_count(ir: SketchIR) -> int:
     return holes
 
 
+def _dimensioned_but_unmodelled(ir: SketchIR) -> int:
+    """Dimensions whose target names no entity or feature — features the reader SAW and
+    did not place.
+
+    MEASURED (complex_drawing_1, 2026-09-05): the model returned the plate exactly
+    (495 x 660 x 6, all three matching) and nine linear dimensions targeting ``h1``..``h9``
+    with **no features at all**. Nine holes dimensioned, none created.
+
+    Before this, that arrived as ``dimension_mismatch`` — "N dimension(s) do not match
+    resolved geometry" — which reads as *our numbers disagree* when the truth is *the
+    reader skipped the holes*. It is the same evidence the OCR callout counter and the CV
+    circle counter already supply, from a third source: the reader's own dimensions.
+    """
+    known = {str(getattr(e, "id", "")) for e in ir.entities}
+    known |= {str(getattr(f, "id", "")) for f in ir.features}
+    known.discard("")
+    loose = 0
+    for d in ir.dimensions:
+        target = str(getattr(d, "target", "") or "").strip()
+        if not target:
+            continue
+        root = target.split(".", 1)[0]
+        if root and root not in known:
+            loose += 1
+    return loose
+
+
 def _cv_circle_count(ir: SketchIR) -> int:
     """Deterministic circle count stamped by the pipeline (0 when detection off/absent).
 
@@ -421,8 +448,11 @@ def verify_sketch_ir(
     # drawings — measured 0/72 false alarms on the clean corpus.
     ocr_expected = _expected_feature_count(ocr_text)
     cv_expected = _cv_circle_count(working)
-    expected_features = max(ocr_expected, cv_expected)
+    # A dimension pointing at a feature that was never created is the reader telling us it
+    # saw one. Counted with the other two sources so the refusal names the real reason.
+    unmodelled = _dimensioned_but_unmodelled(working)
     actual_features = _ir_feature_count(working)
+    expected_features = max(ocr_expected, cv_expected, actual_features + unmodelled)
     if expected_features >= 2 and actual_features + 1 < expected_features:
         issues.append(
             VerifyIssue(

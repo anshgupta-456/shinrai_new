@@ -114,6 +114,29 @@ def test_an_open_outline_is_not_a_face(tmp_path):
     cv2.imwrite(str(out), page)
     face, notes = ink_faces.part_face(out, dpi=200)
     assert face is None and "no_part_face" in notes
+    # An open outline encloses nothing at all — the premise failed, and the note has to
+    # say so, because the fix for this is not the fix for a face the band rejected.
+    assert "no_enclosed_candidate" in notes
+
+
+def test_a_face_the_band_rejects_is_not_the_same_refusal_as_no_face(tmp_path):
+    """A part too small for the floor still ENCLOSES a face — that is a threshold, not a
+    premise failure, and 13 of 48 real misses are this kind. The two must be told apart.
+    """
+    page = _blank()
+    # 60 x 60 px on a 1200 x 800 page = 0.00375 of it, under MIN_FACE_FRAC (0.012) and
+    # over HOLE_MIN_FRAC, so it reaches the band as a candidate and is refused there.
+    cv2.rectangle(page, (300, 200), (360, 260), 0, THICK)
+    out = tmp_path / "small.png"
+    cv2.imwrite(str(out), page)
+    face, notes = ink_faces.part_face(out, dpi=200)
+    assert face is None and "no_part_face" in notes
+    below = [n for n in notes if n.startswith("below_band(")]
+    assert below, notes
+    assert "no_enclosed_candidate" not in notes
+    # the note carries the number the floor would have to move to, not just a verdict
+    best = float(below[0].split("best=")[1].rstrip(")"))
+    assert 0.0 < best < ink_faces.MIN_FACE_FRAC
 
 
 def test_unreadable_and_missing_pages_are_notes(tmp_path):
@@ -169,3 +192,57 @@ def test_pipeline_a_binds_against_the_face_outline(tmp_path, monkeypatch):
     plate = next(e for e in ir.entities if e.kind == "rect")
     assert (plate.width, plate.height) == (495.0, 660.0)
     assert vpdf.read_outline_sidecar(page)["source"] == "ink_faces"
+
+
+# ── the part is the HEAVY line, not the biggest empty box ────────────────────
+
+def _page_with_a_block_and_a_part(tmp_path, *, part_stroke=6, block_stroke=3):
+    """A dimension block that is LARGER than the part, drawn in a lighter line.
+
+    This is normaldrawing_1 in miniature: the block the dimension rows enclose took
+    0.0419 of the page against the plate's 0.0381 and won on area, so the outline came
+    back 2774 x 610 px for a plate that is 2762 x 1339.
+    """
+    page = np.full((900, 1400), 255, dtype=np.uint8)
+    cv2.rectangle(page, (350, 60), (1050, 460), 0, block_stroke)   # 700x400, thin
+    cv2.rectangle(page, (380, 520), (980, 870), 0, part_stroke)    # 600x350, thick
+    out = tmp_path / "weights.png"
+    cv2.imwrite(str(out), page)
+    return out
+
+
+def test_the_heavier_boundary_is_the_part_even_when_it_is_smaller(tmp_path):
+    face, notes = ink_faces.part_face(_page_with_a_block_and_a_part(tmp_path), dpi=200)
+    assert face is not None, notes
+    x0, y0, x1, y1 = face.px_bbox
+    assert 500 < y0, f"picked the block above the part: {face.px_bbox} {notes}"
+    assert abs((x1 - x0) - 600) <= 20 and abs((y1 - y0) - 350) <= 20, face.px_bbox
+    assert any(n.startswith("face_weights_px=") for n in notes), notes
+    assert "weight_dropped=1" in notes, notes
+
+
+def test_faces_drawn_at_the_same_weight_are_still_decided_by_area(tmp_path):
+    """The rule leads with weight and only falls back to area for a tie — so a sheet
+    whose candidates are drawn alike behaves exactly as it did before."""
+    page = np.full((900, 1400), 255, dtype=np.uint8)
+    cv2.rectangle(page, (350, 60), (1050, 460), 0, 5)     # 700x400
+    cv2.rectangle(page, (380, 520), (980, 870), 0, 5)     # 600x350, smaller
+    out = tmp_path / "same.png"
+    cv2.imwrite(str(out), page)
+    face, notes = ink_faces.part_face(out, dpi=200)
+    assert face is not None, notes
+    x0, y0, x1, y1 = face.px_bbox
+    assert abs((x1 - x0) - 700) <= 20 and abs((y1 - y0) - 400) <= 20, (face.px_bbox, notes)
+    assert "weight_dropped=1" not in notes, notes
+
+
+def test_a_single_candidate_is_never_weighed(tmp_path):
+    """One face in the band is the part whatever its weight — measuring it could only
+    reject the only answer there is."""
+    page = np.full((900, 1400), 255, dtype=np.uint8)
+    cv2.rectangle(page, (350, 200), (1050, 700), 0, 3)
+    out = tmp_path / "one.png"
+    cv2.imwrite(str(out), page)
+    face, notes = ink_faces.part_face(out, dpi=200)
+    assert face is not None, notes
+    assert not any(n.startswith("face_weights_px=") for n in notes), notes

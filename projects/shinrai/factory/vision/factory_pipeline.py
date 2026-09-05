@@ -9,7 +9,7 @@ import re
 from pathlib import Path
 from typing import Any, NamedTuple
 
-from factory_kernel.clarify_policy import is_blocking, is_soft
+from factory_kernel.clarify_policy import always_emit, blocks_geometry, is_blocking, is_soft
 from factory_kernel.document_context import score_page_for_drawing
 from factory_kernel.feature_cap import cap_features
 from factory_kernel.hole_normalize import normalize_holes_in_plate
@@ -1664,25 +1664,47 @@ async def _run_factory_fugu_pipeline(
                 ja="OCRに紐づく寸法がありません。すべての数値がモデル読み取りです。",
             )
 
-    model_clarify = [c.model_dump() for c in (vision_result.ir.clarify or [])] if vision_result.ir else []
-    soft_notes = [c for c in model_clarify if is_soft(str(c.get("code") or ""))]
-
     clarify_codes = [c.code for c in vision_result.ir.clarify] if vision_result.ir else []
+    # A blocking code used to end the run here — verified, then returned WITHOUT ever
+    # reaching the emit path, so no SCAD, no STEP, no preview. Under the always-emit
+    # directive it stops the run only when there is no geometry to build at all
+    # (`blocks_geometry`); everything else carries on and keeps its codes as the
+    # operator's worklist.
+    emit_anyway = always_emit() and not blocks_geometry(clarify_codes)
+    emitting_under_review = False
     if is_blocking(clarify_codes):
-        if vision_result.ir is not None:
+        if vision_result.ir is None:
+            if not emit_anyway:
+                return vision_result
+        else:
             report = verify_with_reprojection(vision_result.ir, cv_page=cv_page, ocr_text=ocr_text)
             # apply_clarify=False: the IR already carries the blocking codes that routed
             # it here, and re-deriving them from verify would duplicate them.
-            return finalize_verified(
+            verified = finalize_verified(
                 vision_result.ir, report, ocr_text=ocr_text, apply_clarify=False
             )
-        return vision_result
+            if not emit_anyway:
+                return verified
+            # Emitting under review. The verify report is not a by-product of the old
+            # early return — its findings ARE what the operator has to settle, so the
+            # run keeps the verified IR and carries on to emit. Falling through without
+            # this dropped `verify_ok` and every verify issue from the model, which the
+            # §10 characterization goldens caught.
+            emitting_under_review = True
+            if verified.ir is not None:
+                vision_result = verified
+
+    model_clarify = [c.model_dump() for c in (vision_result.ir.clarify or [])] if vision_result.ir else []
+    soft_notes = [c for c in model_clarify if is_soft(str(c.get("code") or ""))]
 
     ir_dict = attach_document_context(
         vision_result.ir.model_dump(), payload, source_path=str(image_path)
     )
     ir_dict = _stamp_part_scope(ir_dict, part_catalog, selected_part_id)
-    ir_dict["clarify"] = []
+    # A clean run clears the list; a run emitting UNDER REVIEW must not — those codes
+    # are the reason a human is being asked to look, and dropping them here would ship
+    # a flawed model that reports nothing wrong with it.
+    ir_dict["clarify"] = model_clarify if emitting_under_review else []
     ir_dict.setdefault("metadata", {})
     ir_dict = _stamp_part_scope(ir_dict, part_catalog, selected_part_id)
     if isinstance(ir_dict["metadata"], dict):

@@ -28,6 +28,7 @@ from vector_pdf import (
     write_outline_sidecar,
 )
 from factory_kernel.cad_workspace import build_cad_workspace
+from factory_kernel.clarify_policy import always_emit
 from factory_kernel.ir import ValidationResult, parse_sketch_ir
 from factory_kernel.ir_from_constraints import ir_from_constraints
 from factory_kernel.merge import merge_sketch_ir
@@ -166,21 +167,78 @@ def _extent_binding_hint(
         # dimension lines is preferred; failing that, the bound extent over the
         # outline's pixels is one — the same measurement from the other end.
         holes: InkHoles | None = None
-        if face is not None and ink_holes_enabled():
+        if ink_holes_enabled():
             px_per_mm: float | None = binding.scale.px_per_mm if binding.scale else None
             if not px_per_mm:
                 if binding.width is not None and binding.width.value > 0:
                     px_per_mm = outline_px[0] / binding.width.value
                 elif binding.height is not None and binding.height.value > 0:
                     px_per_mm = outline_px[1] / binding.height.value
+
+            # The lane used to be GATED on the thick-line face — no face, no holes, and no
+            # record of why. That coupled hole placement to a lane measured at 41 % coverage
+            # on printed drawings and 30 % overall, so every drawing the face missed lost its
+            # holes silently (complex_drawing_1, 2026-09-05: 244 interior fragments, no face,
+            # nine holes dimensioned by the reader and none placed by anyone).
+            #
+            # A frame does not need the face. By this point `outline_bbox` is whichever
+            # boundary was found — vector ink, the face, or the contour — because the
+            # function has already returned when there was none. So the face now decides
+            # only WHERE THE CIRCLES COME FROM, not whether holes may be placed at all.
+            source: str
+            if face is not None:
+                holes_px = [InkHolePx(h.center, h.radius_px, h.circularity) for h in face.holes]
+                frame_px = face.centerline_px_bbox
+                stroke = face.stroke_px
+                source = "ink_face"
+            else:
+                from engineering_parser.circles import detect_circles
+                from engineering_parser.hole_symbols import (
+                    hole_symbols_enabled,
+                    match_hole_symbols,
+                )
+
+                # The hole MARK before the circle. Measured on complex_drawing_1: Hough
+                # returns nothing at every accumulator down to 105 and floods above it —
+                # 241 circles at 60, none hole-sized — while matching the drawn ring-plus-
+                # centre-cross finds 32 inside the plate against the 35.5 the STL's own
+                # volume deficit implies. 90 % of the budget, against 0 % or 1800 %.
+                marks = match_hole_symbols(page) if hole_symbols_enabled() else None
+                if marks is not None and marks.symbols:
+                    holes_px = [
+                        # the drawn ring is a SYMBOL: position and count only, never a
+                        # diameter — the printed callout owns that.
+                        InkHolePx(m.center_norm, m.radius_px, 1.0)
+                        for m in marks.symbols
+                    ]
+                    found = None
+                else:
+                    found = detect_circles(page)
+                    holes_px = [
+                        # a Hough circle is round by construction
+                        InkHolePx((c.cx / page_px[0], c.cy / page_px[1]), c.radius, 1.0)
+                        for c in found.circles
+                    ]
+                frame_px = (
+                    outline_bbox[0] * page_px[0], outline_bbox[1] * page_px[1],
+                    outline_bbox[2] * page_px[0], outline_bbox[3] * page_px[1],
+                )
+                stroke = 0.0
+                if found is None:
+                    source = "hole_symbols"
+                else:
+                    source = "cv_circles" if found.available else "cv_unavailable"
             holes = holes_from_ink(
-                [InkHolePx(h.center, h.radius_px, h.circularity) for h in face.holes],
-                frame_px=face.centerline_px_bbox,
+                holes_px,
+                frame_px=frame_px,
                 page_px=(float(page_px[0]), float(page_px[1])),
                 px_per_mm=px_per_mm,
-                stroke_px=face.stroke_px,
+                stroke_px=stroke,
                 ocr_text=ocr_text,
             )
+            # Provenance, always: a hole placed from a face and one placed from a Hough
+            # circle are not the same evidence, and the record has to say which it was.
+            holes.notes.append(f"source={source}")
         return binding, holes
     except Exception:  # noqa: BLE001 — a hint, never a gate
         return None, None
@@ -445,21 +503,31 @@ async def run_pipeline_a(
             st.set_status(StageStatus.BLOCKED)
             st.set_next_action(NextAction.ASK_OPERATOR)
 
+    # An unresolved constraint used to end the run here, with an IR carrying NO entities
+    # — so the operator got a clarify list and no geometry to check it against. Under the
+    # always-emit directive (clarify_policy, 2026-09-05) the workspace's verdict becomes a
+    # WORKLIST that rides on a best-estimate model instead of replacing it: the run
+    # continues to Base Feature, and the unresolved codes travel with the IR so nothing
+    # downstream can mistake this for a clean read.
+    emit_under_review = always_emit()
+    review_clarify: list[dict[str, str]] = []
     if not workspace.task_understood:
-        return PipelineAResult(
-            validation=parse_sketch_ir(
-                {
-                    "units": "mm",
-                    "view": "unknown",
-                    "entities": [],
-                    "clarify": workspace.clarify_items(),
-                    "metadata": {"pipeline_a": True, "cad_workspace": workspace.model_dump()},
-                }
-            ),
-            confidence=workspace.confidence,
-            dispatch=dispatch,
-            parse=parse,
-        )
+        if not emit_under_review:
+            return PipelineAResult(
+                validation=parse_sketch_ir(
+                    {
+                        "units": "mm",
+                        "view": "unknown",
+                        "entities": [],
+                        "clarify": workspace.clarify_items(),
+                        "metadata": {"pipeline_a": True, "cad_workspace": workspace.model_dump()},
+                    }
+                ),
+                confidence=workspace.confidence,
+                dispatch=dispatch,
+                parse=parse,
+            )
+        review_clarify = workspace.clarify_items()
 
     # ── Base Feature ──────────────────────────────────────────────────────────
     with rec.stage(StageId.BASE_FEATURE) as st:
@@ -634,6 +702,18 @@ async def run_pipeline_a(
                 **({k: v for k, v in (cv_meta or {}).items() if k.startswith("cv_")}),
             }
         )
+        if review_clarify:
+            ir_dict["metadata"]["emitted_under_review"] = True
+
+    # The workspace's unresolved constraints ride ON the model rather than instead of
+    # it. They are appended, never substituted for what the lanes already reported, so
+    # the operator's worklist is the union of everything still open.
+    if review_clarify:
+        existing = [c for c in (ir_dict.get("clarify") or []) if isinstance(c, dict)]
+        seen = {str(c.get("code") or "") for c in existing}
+        ir_dict["clarify"] = existing + [
+            c for c in review_clarify if str(c.get("code") or "") not in seen
+        ]
 
     parsed = parse_sketch_ir(ir_dict)
     if not parsed.ok or parsed.ir is None:

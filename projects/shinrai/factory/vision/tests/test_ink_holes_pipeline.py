@@ -68,3 +68,97 @@ def test_drawn_holes_are_placed_in_the_plate_frame(tmp_path):
     assert meta.get("placed_from") == "ink"
     assert "count_matches_callout" in meta["ink_holes"]["notes"]
     assert not any(c.code == "hole_pattern_unresolved" for c in ir.clarify)
+
+
+def test_the_hole_lane_runs_without_a_thick_line_face(tmp_path):
+    """The lane USED to be gated on `part_face`: no face, no holes, no record of why. That
+    coupled hole placement to a lane measured at 41 % coverage on printed drawings (30 %
+    overall), so every drawing the face missed lost its holes silently — complex_drawing_1
+    (2026-09-05): 244 interior fragments, no face, nine holes dimensioned by the reader and
+    none placed by anyone. A frame does not need the face, so the face now decides only
+    where the circles come from.
+    """
+    import numpy as np
+    import cv2 as _cv2
+    import pipeline_a
+
+    # A one-weight outline: the contour lane still finds a blob, so the hint gets past
+    # its early return, but nothing is THICK so `part_face` yields no face — which is the
+    # state complex_drawing_1 is in.
+    page = np.full((900, 1200), 255, dtype=np.uint8)
+    _cv2.rectangle(page, (200, 200), (900, 700), 0, 1)
+    _cv2.line(page, (200, 450), (900, 450), 0, 1)   # a dimension chain across the inside
+    png = tmp_path / "noface.png"
+    _cv2.imwrite(str(png), page)
+
+    from engineering_parser import parse_drawing_page
+    from engineering_parser.ink_faces import part_face
+
+    face, _notes = part_face(png, dpi=200)
+    assert face is None, "fixture must not yield a face"
+
+    parse = parse_drawing_page(png, regions=[], ocr_text="")
+    _binding, holes = pipeline_a._extent_binding_hint([png], png, parse, ocr_text="")
+    assert holes is not None, "the lane must run without a face, not return nothing"
+    # it ran, and the record says which evidence it used rather than staying silent
+    assert any(n.startswith("source=") for n in holes.notes), holes.notes
+    assert not any(n == "source=ink_face" for n in holes.notes), holes.notes
+
+
+def test_a_thick_line_face_still_owns_its_holes(tmp_path):
+    """The mutation guard on the decoupling: where a face IS found, nothing changes — its
+    own hole candidates are used and the record says so. If this ever reads `cv_circles`
+    the change has silently swapped the stronger evidence for the weaker one."""
+    import numpy as np
+    import cv2 as _cv2
+    import pipeline_a
+    from engineering_parser import parse_drawing_page
+    from engineering_parser.ink_faces import part_face
+
+    page = np.full((900, 1200), 255, dtype=np.uint8)
+    _cv2.rectangle(page, (300, 200), (900, 700), 0, 5)   # THICK outline
+    _cv2.circle(page, (600, 450), 45, 0, 5)              # a thick hole inside it
+    png = tmp_path / "face.png"
+    _cv2.imwrite(str(png), page)
+
+    face, notes = part_face(png, dpi=200)
+    assert face is not None, notes
+
+    parse = parse_drawing_page(png, regions=[], ocr_text="")
+    _binding, holes = pipeline_a._extent_binding_hint([png], png, parse, ocr_text="")
+    assert holes is not None
+    assert "source=ink_face" in holes.notes, holes.notes
+
+
+def test_the_hole_symbol_matcher_is_used_when_enabled_and_off_by_default(tmp_path, monkeypatch):
+    """Wiring, both ways. Default OFF keeps the Hough path; switched on, the mark matcher
+    supplies the candidates and the record says which — measured on complex_drawing_1,
+    Hough finds 0 hole-sized circles there and the matcher finds 32 against a budget of 35.5.
+    """
+    import numpy as np
+    import cv2 as _cv2
+    import importlib
+    import pipeline_a
+    from engineering_parser import parse_drawing_page
+
+    page = np.full((900, 1400), 255, dtype=np.uint8)
+    _cv2.rectangle(page, (200, 200), (1100, 700), 0, 1)      # one-weight outline: no face
+    for cx in (400, 650, 900):                                # hole marks inside it
+        _cv2.circle(page, (cx, 450), 11, 0, 2)
+        _cv2.line(page, (cx - 16, 450), (cx + 16, 450), 0, 2)
+        _cv2.line(page, (cx, 434), (cx, 466), 0, 2)
+    png = tmp_path / "marks_plate.png"
+    _cv2.imwrite(str(png), page)
+    parse = parse_drawing_page(png, regions=[], ocr_text="")
+
+    _b, off = pipeline_a._extent_binding_hint([png], png, parse, ocr_text="")
+    assert off is not None and "source=cv_circles" in off.notes, off.notes
+
+    monkeypatch.setenv("FACTORY_HOLE_SYMBOLS", "1")
+    importlib.reload(pipeline_a)
+    try:
+        _b, on = pipeline_a._extent_binding_hint([png], png, parse, ocr_text="")
+        assert on is not None and "source=hole_symbols" in on.notes, on.notes
+    finally:
+        monkeypatch.delenv("FACTORY_HOLE_SYMBOLS", raising=False)
+        importlib.reload(pipeline_a)

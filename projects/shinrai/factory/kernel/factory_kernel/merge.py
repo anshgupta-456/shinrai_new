@@ -61,6 +61,11 @@ _RE_WXH_PLATE = re.compile(
     re.IGNORECASE,
 )
 _RE_BARE_NUMBER = re.compile(r"(?<![\d.])(\d+(?:\.\d+)?)(?![\d.])")
+#: A bare, unlabelled number below this is not a part dimension — it is a quantity, an
+#: item index or a note number. Measured: a bare `1` bound as an extent on
+#: normaldrawing_2. The smallest true extent across the five customer pairs is 80 mm.
+MIN_BARE_LINEAR_MM = 3.0
+
 _BUSINESS_FORM_RE = re.compile(
     r"見積|回答|注文|発注|連絡書|株式会社|有限会社|TEL|FAX|E-?mail|No\.?|依頼|納期|御中",
     re.IGNORECASE,
@@ -230,6 +235,10 @@ def parse_ocr_dimensions(text: str) -> list[OcrDimension]:
     normalized = re.sub(r"(\d),(\d)", r"\1.\2", strip_markup(text))
     dims: list[OcrDimension] = []
     seen: set[tuple[str, float]] = set()
+    #: Character spans a LABELLED pattern already claimed. The bare sweep below must not
+    #: re-read them: `120 x 80 t=10` was gaining a fourth "linear" 10 from the thickness
+    #: it had just parsed, which is one number counted twice, not two numbers.
+    consumed: list[tuple[int, int]] = []
 
     def add(kind: str, value: float, unit: str | None, source: str) -> None:
         key = (kind, round(value, 4))
@@ -244,26 +253,53 @@ def parse_ocr_dimensions(text: str) -> list[OcrDimension]:
         add("thickness", value, unit, source)
 
     for m in _RE_DIAMETER.finditer(normalized):
+        consumed.append((m.start(), m.end()))
         add("diameter", float(m.group(1)), _norm_unit(m.group(2)), m.group(0))
     for m in _RE_RADIUS.finditer(normalized):
+        consumed.append((m.start(), m.end()))
         add("radius", float(m.group(1)), _norm_unit(m.group(2)), m.group(0))
     for m in _RE_THICKNESS.finditer(normalized):
+        consumed.append((m.start(), m.end()))
         add_thickness(float(m.group(1)), _norm_unit(m.group(2)), m.group(0))
     for m in _RE_MATERIAL_GAUGE.finditer(normalized):
+        consumed.append((m.start(), m.end()))
         add_thickness(float(m.group(1)), "mm", m.group(0))
     for m in _RE_BARE_GAUGE_T.finditer(normalized):
+        consumed.append((m.start(), m.end()))
         add_thickness(float(m.group(1)), "mm", m.group(0))
     for m in _RE_LINEAR.finditer(normalized):
+        consumed.append((m.start(), m.end()))
         add("linear", float(m.group(1)), _norm_unit(m.group(2)), m.group(0))
     # Plate W×H callouts without explicit unit (e.g. "120 x 80" or "120×80")
     for m in _RE_WXH_PLATE.finditer(normalized):
+        consumed.append((m.start(), m.end()))
         add("linear", float(m.group(1)), None, m.group(0))
         add("linear", float(m.group(2)), None, m.group(0))
 
-    if not dims and not _BUSINESS_FORM_RE.search(normalized):
+    # Bare numbers on dimension lines. On an engineering drawing the EXTENTS are bare
+    # numbers beside a dimension line, while the labelled callouts are diameters, radii and
+    # gauges — so a sheet that carries any phi or t (every real drawing) must still be able
+    # to reach its own extents. This used to run only `if not dims`, and measured on
+    # normaldrawing_1 (2026-09-05) that discarded 1150, 576, 551 and 475 because one
+    # spurious stock callout had already matched: the lane bound 57 x 50 for an
+    # 1150 x 600 part, a 95 % extent error.
+    #
+    # Two things make the sweep safe, and both are measured rather than assumed:
+    #   * spans a labelled pattern already claimed are SKIPPED, so a thickness is not
+    #     re-read as a linear (`120 x 80 t=10` stays three dimensions, not four);
+    #   * a value below MIN_BARE_LINEAR_MM is not a part dimension. A bare `1` on
+    #     normaldrawing_2 was bound as an extent and took that pair from 97 % to 99.5 %
+    #     error; the smallest true extent in the corpus is 80 mm, and the smallest bare
+    #     number that could sensibly dimension a part is a single-digit fillet or gap.
+    #
+    # The business-form guard stays: a quotation sheet's numbers are dates, quantities and
+    # phone numbers, not geometry.
+    if not _BUSINESS_FORM_RE.search(normalized):
         for m in _RE_BARE_NUMBER.finditer(normalized):
+            if any(start < m.end() and m.start() < end for start, end in consumed):
+                continue
             val = float(m.group(1))
-            if 0.5 <= val <= 5000:
+            if MIN_BARE_LINEAR_MM <= val <= 5000:
                 add("linear", val, None, m.group(0))
     return dims
 

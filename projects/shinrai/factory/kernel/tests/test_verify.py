@@ -323,3 +323,70 @@ def test_plate_with_full_hole_pattern_passes():
     assert parsed.ir is not None
     report = verify_sketch_ir(parsed.ir, ocr_text="2-ø7 4-ø7")
     assert not any(i.code == "feature_count_underfit" for i in report.issues)
+
+
+# ── a dimension pointing at a feature that was never created ────────────────
+#
+# complex_drawing_1, 2026-09-05: the reader returned the plate EXACTLY (495 x 660 x 6, all
+# three matching geometry) plus nine linear dimensions targeting h1..h9 — and no features at
+# all. Nine holes dimensioned, none placed. The refusal was correct (a hole-less plate is
+# 1,960,200 mm3 against the customer's 1,943,474) but it arrived as `dimension_mismatch`,
+# "N dimension(s) do not match resolved geometry", which reads as *our numbers disagree*
+# rather than *the reader skipped the holes*.
+
+
+def _plate_with_dangling_hole_dims(n: int) -> dict:
+    return {
+        "units": "mm",
+        "entities": [{"kind": "rect", "id": "plate", "corner": [0, 0], "width": 495, "height": 660}],
+        "dimensions": (
+            [
+                {"type": "linear", "id": "w", "value": 495, "target": "plate.w"},
+                {"type": "linear", "id": "h", "value": 660, "target": "plate.h"},
+                {"type": "linear", "id": "t", "value": 6, "target": "plate.t"},
+            ]
+            + [
+                {"type": "linear", "id": f"d{i}", "value": 100 + i, "target": f"h{i}"}
+                for i in range(1, n + 1)
+            ]
+        ),
+        "features": [],
+        "ops": [{"kind": "extrude", "profile": "plate", "height": 6, "op": "add"}],
+    }
+
+
+def test_dimensions_targeting_features_that_were_never_placed_underfit():
+    parsed = parse_sketch_ir(_plate_with_dangling_hole_dims(9))
+    assert parsed.ir is not None
+    report = verify_sketch_ir(parsed.ir, ocr_text="")
+    codes = {i.code for i in report.issues}
+    assert "feature_count_underfit" in codes, codes
+    msg = next(i.message_en for i in report.issues if i.code == "feature_count_underfit")
+    assert "9" in msg, msg
+
+
+def test_a_consistent_plate_does_not_underfit():
+    """The mutation guard: same plate, same three dimensions, no dangling targets. Nothing
+    may fire — otherwise the check would refuse every correct flat plate."""
+    ir_dict = _plate_with_dangling_hole_dims(0)
+    parsed = parse_sketch_ir(ir_dict)
+    assert parsed.ir is not None
+    report = verify_sketch_ir(parsed.ir, ocr_text="")
+    assert "feature_count_underfit" not in {i.code for i in report.issues}
+
+
+def test_a_dimension_on_a_feature_that_exists_is_not_dangling():
+    """A hole that WAS placed and dimensioned is the normal case and must stay silent."""
+    ir_dict = _plate_with_dangling_hole_dims(0)
+    ir_dict["features"] = [
+        {"kind": "hole", "id": "h1", "center": [100, 100], "diameter": 8},
+        {"kind": "hole", "id": "h2", "center": [200, 100], "diameter": 8},
+    ]
+    ir_dict["dimensions"] += [
+        {"type": "linear", "id": "d1", "value": 100, "target": "h1"},
+        {"type": "linear", "id": "d2", "value": 200, "target": "h2"},
+    ]
+    parsed = parse_sketch_ir(ir_dict)
+    assert parsed.ir is not None
+    report = verify_sketch_ir(parsed.ir, ocr_text="")
+    assert "feature_count_underfit" not in {i.code for i in report.issues}

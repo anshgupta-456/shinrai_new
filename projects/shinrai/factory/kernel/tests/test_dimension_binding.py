@@ -216,3 +216,90 @@ def test_a_number_binds_to_one_span_only():
     spans = [_span("x", 0.2, 0.7, 0.86, 300.0), _span("x", 0.2, 0.7, 0.90, 300.0)]
     bound = bind_spans(spans, [_lin(495.0, 0.43, 0.84, 0.47, 0.88, "w")])
     assert len(bound) == 1
+
+
+# ── the outer row of a stack, and the scale one bound axis gives ─────────────
+#
+# All four measured on normaldrawing_1 (2026-09-05), where the lane bound a 1150 x 600
+# plate as 57 x 50, then 1150 x 475, then 1150 x 13.
+
+WIDE = (0.20, 0.20, 0.70, 0.55)   # ow=0.50 oh=0.35, so there is page below it for two rows
+
+
+def test_the_overall_sits_outside_the_chain_that_details_it():
+    """The measured failure. `1150` sat 0.67 of the plate's height below it — outside the
+    near band — with the 100|475|475|100 chain row between, so the lane bound a chain
+    term and called it the width."""
+    b = bind_plate_extent(WIDE, [
+        _lin(475.0, 0.55, 0.60, 0.60, 0.64),   # the chain row, near and off-centre
+        _lin(1150.0, 0.43, 0.74, 0.47, 0.78),  # the overall, far and dead centre
+    ])
+    assert b.width is not None and b.width.value == 1150.0, b.notes
+    assert b.width.side == "below"
+
+
+def test_a_far_number_with_no_row_between_it_and_the_part_is_not_the_extent():
+    """The stack is what earns the distance. Without a near row on that side, a centred
+    number out there belongs to another view or another axis — the `far` 911 of the
+    fixture above is exactly this, and it must still lose."""
+    b = bind_plate_extent(WIDE, [_lin(1150.0, 0.43, 0.74, 0.47, 0.78)])
+    assert b.width is None, b.width
+    assert "elsewhere=1" in b.notes
+
+
+def test_the_outer_row_must_be_on_the_side_the_chain_is_on():
+    """A near row ABOVE does not license a far row BELOW: they are not one stack."""
+    b = bind_plate_extent(WIDE, [
+        _lin(475.0, 0.43, 0.10, 0.47, 0.14),   # near, above
+        _lin(1150.0, 0.43, 0.74, 0.47, 0.78),  # far, below — a different side
+    ])
+    assert b.width is not None and b.width.value == 475.0, b.notes
+
+
+def test_one_bound_axis_and_the_outline_pixels_are_a_scale():
+    """Three of the five customer sheets bind no dimension LINE at all (the detector
+    cannot see their thin lines), so without this the other axis has no measurement to
+    fall back on and takes whatever callout sits beside the part."""
+    b = bind_plate_extent(
+        OUTLINE,
+        [_lin(495.0, 0.42, 0.12, 0.48, 0.16, "w")],
+        outline_px=(2500.0, 3000.0),
+    )
+    assert "scale_from_bound_axis" in b.notes
+    assert b.height is not None and b.height.side == "measured"
+    assert b.height.source == "cv"
+    # 2500 px / 495 mm = 5.0505 px/mm; 3000 px at that scale is 594 mm
+    assert 593.0 <= b.height.value <= 595.0, b.height
+
+
+def test_a_callout_that_cannot_be_its_own_axis_is_measured_instead():
+    """A handwritten phi-13 whose phi the OCR dropped bound as the plate's HEIGHT: 13 mm
+    against 516 mm of pixels. That is not a disagreement about a value, so unlike an
+    ordinary one it does not stand."""
+    b = bind_plate_extent(
+        OUTLINE,
+        [
+            _lin(495.0, 0.42, 0.12, 0.48, 0.16, "w"),
+            _lin(13.0, 0.10, 0.46, 0.14, 0.54, "phi"),
+        ],
+        outline_px=(2500.0, 3000.0),
+    )
+    assert any(n.startswith("height_rejected_vs_scale:13.0") for n in b.notes), b.notes
+    assert b.height is not None and b.height.side == "measured"
+    assert 593.0 <= b.height.value <= 595.0
+
+
+def test_an_ordinary_disagreement_is_still_only_recorded():
+    """The gate is for the category error, not for a rounded value or a part drawn a
+    little out of scale — those are still reported and still stand."""
+    b = bind_plate_extent(
+        OUTLINE,
+        [
+            _lin(495.0, 0.42, 0.12, 0.48, 0.16, "w"),
+            _lin(660.0, 0.10, 0.46, 0.14, 0.54, "h"),
+        ],
+        outline_px=(2500.0, 3000.0),
+    )
+    assert b.height is not None and b.height.value == 660.0
+    assert b.height.side == "left", "the read stands"
+    assert any(n.startswith("height_disagrees_with_scale") for n in b.notes), b.notes

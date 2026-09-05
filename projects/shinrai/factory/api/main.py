@@ -36,7 +36,7 @@ from factory_pipeline import run_factory_fugu_pipeline  # noqa: E402
 from mesh_preview import request_mesh_preview  # noqa: E402
 
 from factory_kernel import engineering_ir as eir
-from factory_kernel.clarify_policy import is_blocking, is_hard
+from factory_kernel.clarify_policy import always_emit, blocks_geometry, is_blocking, is_hard
 from factory_kernel.emit_cadquery import emit_cadquery
 from factory_kernel.emit_dxf import emit_dxf
 from factory_kernel.switches import override_switches, parse_switch_header, switch_overrides_allowed
@@ -271,6 +271,7 @@ def _finalize_readiness(job: JobRecord, job_dir: Path) -> None:
         job.status == JobStatus.READY
         and not critical
         and not review_notes
+        and not job.clarify          # an open operator worklist is never quote-ready
         and all(job.artifact_state.values())
     ):
         _set_readiness(job, JobReadiness.QUOTE_READY)
@@ -809,7 +810,20 @@ async def _finalize_job_from_ir_inplace(
         and result.ir.entities
         and not ({c.code for c in (result.ir.clarify or [])} & _HITL_HARD_CODES)
     )
-    if not result.ok and not hitl_emittable:
+    # ALWAYS EMIT, NEVER CLAIM (founder directive, 2026-09-05). The operator's job is to
+    # CORRECT a model, not to unblock its generation — a job that stops before emit hands
+    # them a clarify list and no geometry to check it against. So the HITL-emittable path
+    # becomes the default: whenever a solid can be built, it is, and readiness (never
+    # status) carries the honesty. `blocks_geometry` is the one remaining refusal, for
+    # the case where there is genuinely nothing to model.
+    emit_under_review = bool(
+        always_emit()
+        and result.ir is not None
+        and result.ir.entities
+        and not blocks_geometry([c.code for c in (result.ir.clarify or [])])
+    )
+    emittable = hitl_emittable or emit_under_review
+    if not result.ok and not emittable:
         job.status = JobStatus.NEEDS_CLARIFY if result.clarify else JobStatus.FAILED
         _set_readiness(
             job,
@@ -842,7 +856,7 @@ async def _finalize_job_from_ir_inplace(
         or (isinstance(meta, dict) and meta.get("vision_degraded"))
         or not verify_ok
     )
-    if not hitl_emittable and review_block:
+    if not emittable and review_block:
         job.ir = result.ir.model_dump()
         _apply_doc_provenance(job, job.ir)
         job.clarify = [c.model_dump() for c in result.ir.clarify]
@@ -868,7 +882,12 @@ async def _finalize_job_from_ir_inplace(
 
     job.ir = result.ir.model_dump()
     _apply_doc_provenance(job, job.ir)
-    job.clarify = []
+    # A clean run has nothing to carry. A run emitting UNDER REVIEW keeps its codes:
+    # they are the reason a human is being asked to look, and clearing them here would
+    # hand the operator a flawed model that reports nothing wrong with it.
+    job.clarify = (
+        [c.model_dump() for c in (result.ir.clarify or [])] if review_block else []
+    )
     job.tolerance = build_tolerance_report(result.ir)
     ctx = job.email_context or ""
     doc_ctx = ""

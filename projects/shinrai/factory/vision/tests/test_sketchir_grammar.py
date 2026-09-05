@@ -201,3 +201,63 @@ def test_violations_are_bounded():
     doc = {"units": "mm", "view": "front", "entities": [], "dimensions": [], "ops": [],
            **{f"extra{i}": i for i in range(50)}}
     assert len(g.violations(schema, doc, limit=5)) == 5
+
+
+# ── referential integrity: what a JSON Schema cannot say ────────────────────
+
+
+def test_dangling_targets_finds_dimensions_that_reference_nothing():
+    """complex_drawing_1, 2026-09-05: nine linear dimensions targeting h1..h9 with NO
+    features. `grammar=json_schema` and `schema_violations=[]` — the shape was right and
+    the content referred to nothing, because "this id must exist elsewhere in the document"
+    is a cross-field constraint no JSON Schema can express."""
+    doc = {
+        "units": "mm",
+        "entities": [{"kind": "rect", "id": "plate", "corner": [0, 0], "width": 495, "height": 660}],
+        "features": [],
+        "dimensions": [
+            {"type": "linear", "id": "w", "value": 495, "target": "plate.w"},
+            {"type": "linear", "id": "d1", "value": 120, "target": "h1"},
+            {"type": "linear", "id": "d2", "value": 180, "target": "h2"},
+        ],
+    }
+    bad = g.dangling_targets(doc)
+    assert len(bad) == 2, bad
+    assert "'h1'" in bad[0] and "names no entity or feature" in bad[0]
+
+
+def test_a_target_that_names_an_entity_or_feature_is_not_dangling():
+    doc = {
+        "entities": [{"kind": "rect", "id": "plate"}],
+        "features": [{"kind": "hole", "id": "h1"}],
+        "dimensions": [
+            {"type": "linear", "id": "w", "value": 10, "target": "plate.w"},   # attribute
+            {"type": "linear", "id": "a", "value": 10, "target": "plate"},     # bare entity
+            {"type": "linear", "id": "b", "value": 10, "target": "h1"},        # a feature
+        ],
+    }
+    assert g.dangling_targets(doc) == []
+
+
+def test_dangling_targets_never_raises_on_odd_input():
+    assert g.dangling_targets(None) == []
+    assert g.dangling_targets({"dimensions": [None, 3, "x"]}) == []
+    assert g.dangling_targets({"dimensions": [{"target": ""}]}) == []
+
+
+def test_a_schema_conformant_document_can_still_be_dangling():
+    """The two checks are independent by construction, and this is the case that proves it:
+    zero schema violations, nine dangling references."""
+    schema = g.extraction_json_schema(dim_budget=32, feature_budget=32)
+    doc = {
+        "units": "mm",
+        "view": "front",
+        "entities": [{"id": "plate", "kind": "rect", "corner": [0, 0], "width": 495, "height": 660}],
+        "dimensions": [
+            {"type": "linear", "id": f"d{i}", "value": 100 + i, "target": f"h{i}"}
+            for i in range(1, 10)
+        ],
+        "ops": [{"kind": "extrude", "profile": "plate", "height": 6, "op": "add"}],
+    }
+    assert g.violations(schema, doc) == []
+    assert len(g.dangling_targets(doc)) == 9

@@ -438,3 +438,46 @@ def objects_missing_additional_properties(schema: Any, path: str = "$") -> list[
     if isinstance(schema.get("items"), dict):
         found.extend(objects_missing_additional_properties(schema["items"], f"{path}[]"))
     return found
+
+
+# ── referential integrity (what a JSON Schema cannot say) ───────────────────
+
+
+def dangling_targets(doc: Any, *, limit: int = 20) -> list[str]:
+    """Dimensions whose ``target`` names nothing the document declares.
+
+    WHY THIS IS SEPARATE. ``violations`` checks the document against the schema, and a JSON
+    Schema cannot express "this string must equal an ``id`` defined elsewhere in the same
+    document" — it is a cross-field constraint, not a shape. So a response can be perfectly
+    schema-conformant and still be internally inconsistent.
+
+    MEASURED (complex_drawing_1, 2026-09-05). The model returned one ``rect``, **no
+    features**, and nine linear dimensions targeting ``h1``..``h9`` — nine holes it
+    dimensioned and never created. ``grammar=json_schema`` with ``schema_violations=[]``:
+    the shape was right and the content referred to nothing. Downstream, ``verify`` saw nine
+    dimensions that "do not match resolved geometry" and raised ``dimension_mismatch``,
+    which reads as *our numbers disagree* when the truth is *the model skipped the holes*.
+
+    A target may name an entity or a feature id, or an attribute of one (``plate.w``), so
+    only the part before the first ``.`` has to resolve.
+    """
+    if not isinstance(doc, dict):
+        return []
+    known: set[str] = set()
+    for key in ("entities", "features"):
+        for item in doc.get(key) or []:
+            if isinstance(item, dict) and item.get("id") is not None:
+                known.add(str(item["id"]))
+    out: list[str] = []
+    for i, dim in enumerate(doc.get("dimensions") or []):
+        if not isinstance(dim, dict):
+            continue
+        target = str(dim.get("target") or "").strip()
+        if not target:
+            continue
+        root = target.split(".", 1)[0]
+        if root and root not in known:
+            out.append(f"$.dimensions[{i}].target: {target!r} names no entity or feature")
+            if len(out) >= limit:
+                break
+    return out

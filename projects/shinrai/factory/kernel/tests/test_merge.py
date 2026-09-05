@@ -342,3 +342,45 @@ def test_extent_pair_without_entity_size_keeps_larger_to_width() -> None:
 def test_extent_pair_square_entity_keeps_larger_to_width() -> None:
     (w, h), _ = _plate_and_guess(merge_sketch_ir(_rect_ir(100, 100), _extent_payload("200 x 120")))
     assert (w, h) == (200.0, 120.0)
+
+
+# ── the bare-number sweep: the extents ARE bare numbers on a drawing ────────
+#
+# Scored on the five customer STL pairs (2026-09-05). The sweep used to run only when NO
+# labelled dimension was found, so one spurious stock callout (`57x50x180`) suppressed every
+# bare number on the sheet — including normaldrawing_1's true 1150 width. That pair bound
+# 57 x 50 for an 1150 x 600 part: a 95 % extent error, now 20.8 %.
+
+
+def test_bare_extents_survive_a_labelled_callout_on_the_same_sheet():
+    """The measured failure. A drawing carrying any phi or t — every real drawing — must
+    still be able to reach its own extents."""
+    dims = parse_ocr_dimensions("\u03c66 through  1150  600  t=9")
+    linears = {d.value for d in dims if d.kind == "linear"}
+    assert 1150.0 in linears and 600.0 in linears, sorted(linears)
+    assert any(d.kind == "diameter" and d.value == 6 for d in dims)
+
+
+def test_a_number_a_labelled_pattern_already_read_is_not_read_again():
+    """`120 x 80 t=10` is three dimensions, not four. Before the span guard the sweep
+    re-read the thickness's own `10` as a linear — one number counted twice."""
+    dims = parse_ocr_dimensions("120 x 80 t=10")
+    assert len(dims) == 3, [(d.kind, d.value) for d in dims]
+    assert sorted(d.value for d in dims if d.kind == "linear") == [80.0, 120.0]
+    assert [d.value for d in dims if d.kind == "thickness"] == [10.0]
+
+
+def test_a_bare_one_is_not_a_part_dimension():
+    """Measured on normaldrawing_2: a bare `1` was bound as an extent. A quantity, an item
+    index or a note number is not geometry."""
+    dims = parse_ocr_dimensions("\u03c66 through  1  2  495  660")
+    linears = {d.value for d in dims if d.kind == "linear"}
+    assert 1.0 not in linears and 2.0 not in linears, sorted(linears)
+    assert 495.0 in linears and 660.0 in linears
+
+
+def test_a_business_form_is_still_not_swept_for_geometry():
+    """The guard that was already here, kept under test: a quotation sheet's numbers are
+    dates, quantities and phone numbers."""
+    dims = parse_ocr_dimensions("\u898b\u7a4d\u4f9d\u983c\u66f8 No. 5334  2026 3 3  TEL 048-222-9830")
+    assert [d for d in dims if d.kind == "linear"] == []

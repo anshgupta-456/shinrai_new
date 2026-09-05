@@ -1,0 +1,175 @@
+{
+  "base": [
+    {
+      "drawing": "cplx_233.pdf",
+      "verdict": "NO-TRUTH",
+      "detail": null,
+      "job": "a035c8c7e90f4771b003dbd5343aed8f",
+      "ours_mm": null,
+      "truth_mm": null,
+      "clarify": [
+        "complex_drawing"
+      ],
+      "plate": [
+        250.0,
+        100.0
+      ],
+      "extent_sources": [],
+      "reprojection_iou": 0.5804,
+      "reprojection_ok": false,
+      "grammar": "enforced",
+      "vlm_attempts": 1,
+      "crops_seen": 0,
+      "cap": null,
+      "extent_binding": null,
+      "pattern_expansion": null,
+      "vector_pdf": false,
+      "switches": null,
+      "status": "needs_clarify",
+      "seconds": 15.2,
+      "n_events": 8
+    },
+    {
+      "drawing": "cplx_669.pdf",
+      "verdict": "NO-TRUTH",
+      "detail": null,
+      "job": "57896f20d01b4b4085138f3d64e0fe76",
+      "ours_mm": null,
+      "truth_mm": null,
+      "clarify": [
+        "material",
+        "dimension_mismatch"
+      ],
+      "plate": [
+        230.0,
+        160.0
+      ],
+      "extent_sources": [],
+      "reprojection_iou": 0.5749,
+      "reprojection_ok": false,
+      "grammar": "enforced",
+      "vlm_attempts": 1,
+      "crops_seen": 0,
+      "cap": null,
+      "extent_binding": null,
+      "pattern_expansion": null,
+      "vector_pdf": false,
+      "switches": null,
+      "status": "needs_clarify",
+      "seconds": 10.2,
+      "n_events": 7
+    },
+    {
+      "drawing": "easy_054.pdf",
+      "verdict": "NO-TRUTH",
+      "detail": null,
+      "job": "5503bec0203f4ab7bec2d324d6aa6246",
+      "ours_mm": null,
+      "truth_mm": null,
+      "clarify": [
+        "qa_missing_dimensions",
+        "qa_missing_angle",
+        "qa_missing_quantity"
+      ],
+      "plate": null,
+      "extent_sources": [],
+      "reprojection_iou": null,
+      "reprojection_ok": null,
+      "grammar": "enforced",
+      "vlm_attempts": 1,
+      "crops_seen": 0,
+      "cap": null,
+      "extent_binding": null,
+      "pattern_expansion": null,
+      "vector_pdf": false,
+      "switches": null,
+      "status": "needs_clarify",
+      "seconds": 15.1,
+      "n_events": 12
+    },
+    {
+      "drawing": "easy_233.pdf",
+      "verdict": "NO-TRUTH",
+      "detail": null,
+      "job": "748f2339b89b4720a3a8fc286ed6a588",
+      "ours_mm": null,
+      "truth_mm": null,
+      "clarify": [
+        "hole_position"
+      ],
+      "plate": null,
+      "extent_sources": [],
+      "reprojection_iou": 0.5415,
+      "reprojection_ok": false,
+      "grammar": "enforced",
+      "vlm_attempts": 1,
+      "crops_seen": 0,
+      "cap": null,
+      "extent_binding": null,
+      "pattern_expansion": null,
+      "vector_pdf": false,
+      "switches": null,
+      "status": "needs_clarify",
+      "seconds": 10.2,
+      "n_events": 9
+    },
+    {
+      "drawing": "std_013.pdf",
+      "verdict": "NO-TRUTH",
+      "detail": null,
+      "job": "6b439890ffcd4c5e95d02d85fe3f9e4f",
+      "ours_mm": null,
+      "truth_mm": null,
+      "clarify": [
+        "dimension_mismatch"
+      ],
+      "plate": [
+        150.0,
+        90.0
+      ],
+      "extent_sources": [
+        "vlm"
+      ],
+      "reprojection_iou": 0.535,
+      "reprojection_ok": false,
+      "grammar": "enforced",
+      "vlm_attempts": 1,
+      "crops_seen": 0,
+      "cap": null,
+      "extent_binding": null,
+      "pattern_expansion": null,
+      "vector_pdf": false,
+      "switches": null,
+      "status": "needs_clarify",
+      "seconds": 15.2,
+      "n_events": 9
+    },
+    {
+      "drawing": "std_442.pdf",
+      "verdict": "NO-TRUTH",
+      "detail": null,
+      "job": "35881f75dbc9438788817b14aa261e02",
+      "ours_mm": null,
+      "truth_mm": null,
+      "clarify": [
+        "form_only_no_drawing",
+        "no_entities"
+      ],
+      "plate": null,
+      "extent_sources": [],
+      "reprojection_iou": null,
+      "reprojection_ok": null,
+      "grammar": "no_vlm_attempt",
+      "vlm_attempts": 0,
+      "crops_seen": 0,
+      "cap": null,
+      "extent_binding": null,
+      "pattern_expansion": null,
+      "vector_pdf": false,
+      "switches": null,
+      "status": "needs_clarify",
+      "seconds": 5.6,
+      "n_events": 2
+    }
+  ]
+}

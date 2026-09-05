@@ -65,6 +65,11 @@ APPROX_EPS_FRAC = _frac("FACTORY_INK_APPROX_EPS", 0.004)
 HOLE_MIN_CIRCULARITY = _frac("FACTORY_INK_HOLE_CIRCULARITY", 0.7)
 #: Hole candidates below this fraction of the page are glyph counters (the inside of a 0).
 HOLE_MIN_FRAC = _frac("FACTORY_INK_HOLE_MIN_FRAC", 0.0002)
+#: Two faces whose boundaries differ in weight by less than this are drawn at the same
+#: line weight, and area decides between them. 0.10 mm sits inside the JIS gap between a
+#: thin line (0.25 mm) and a visible outline (0.5-0.7 mm), so it separates the two classes
+#: without splitting either.
+WEIGHT_MARGIN_MM = _frac("FACTORY_INK_WEIGHT_MARGIN_MM", 0.10)
 
 Box = tuple[float, float, float, float]
 
@@ -134,6 +139,42 @@ def _stroke_width(thick: "np.ndarray", x: int, y: int, w: int, h: int, *, limit:
         return 0.0
     runs.sort()
     return float(runs[len(runs) // 2])
+
+
+def _boundary_weight_px(
+    ink: "np.ndarray",
+    labels: "np.ndarray",
+    label: int,
+    box: tuple[int, int, int, int],
+    *,
+    ring_px: int = 6,
+) -> float:
+    """The stroke width, in pixels, of the ink that BOUNDS one face.
+
+    ``_stroke_width`` walks outward from four edge midpoints of the already-opened mask,
+    which is enough to report a number and not enough to tell two faces apart: the opening
+    and its dilation normalise widths, and four samples can each land on a different line.
+    This reads the RAW ink around the whole boundary — dilate the face, subtract it, and
+    take the median of twice the distance transform where that ring meets ink.
+
+    Measured on normaldrawing_1 at 200 dpi: the plate's boundary is 0.71 mm, the dimension
+    block's below it is 0.51 mm. That is the JIS distinction between a visible outline and
+    an extension line, and it survives a scan.
+    """
+    x, y, w, h = box
+    height, width = ink.shape[:2]
+    pad = ring_px + 12
+    x0, y0 = max(0, x - pad), max(0, y - pad)
+    x1, y1 = min(width, x + w + pad), min(height, y + h + pad)
+    sub_ink = ink[y0:y1, x0:x1]
+    if sub_ink.size == 0:
+        return 0.0
+    region = (labels[y0:y1, x0:x1] == label).astype(np.uint8) * 255
+    k = np.ones((2 * ring_px + 1, 2 * ring_px + 1), np.uint8)
+    ring = cv2.bitwise_and(cv2.dilate(region, k), cv2.bitwise_not(region))
+    dist = cv2.distanceTransform(sub_ink, cv2.DIST_L2, 5)
+    vals = dist[(ring > 0) & (sub_ink > 0)] * 2.0
+    return float(np.median(vals)) if vals.size else 0.0
 
 
 def thick_kernel_px(dpi: float | None = None) -> int:
@@ -253,7 +294,51 @@ def part_face(image_path: Path | None, *, dpi: float | None = None) -> tuple[Ink
             notes.append(f"frames={frames}")
         parts = [(f, l) for f, l in candidates if MIN_FACE_FRAC <= f <= MAX_FACE_FRAC]
         if not parts:
-            return None, [*notes, "no_part_face"]
+            # Two states arrive here that need opposite fixes, and one note cannot tell
+            # them apart. Either the ink encloses NOTHING — leaders and dimension lines
+            # drawn across the part cut its interior open, or the outline was never
+            # watertight — which is a premise failure, not a threshold; or a real face
+            # was found and the band rejected it, which IS a threshold. Measured on 48
+            # real misses (2026-09-05): 35 of the first kind, 13 of the second, whose
+            # best candidates ran 0.00054–0.0096 against a 0.012 floor. `no_part_face`
+            # is kept as the note callers already read; the reason rides beside it.
+            best = max((f for f, _ in candidates), default=0.0)
+            if best <= 0.0:
+                why = "no_enclosed_candidate"
+            elif best < MIN_FACE_FRAC:
+                why = f"below_band(best={best:.5f})"
+            else:
+                why = f"above_band(best={best:.5f})"
+            return None, [*notes, "no_part_face", why]
+        # A part outline is the HEAVY line; an annotation block is bounded by thin ones.
+        # Area alone picks the emptiest enclosed region, and a dimension block is empty by
+        # construction while a part's interior is eaten by holes, centrelines and leaders.
+        # Measured on normaldrawing_1 (2026-09-05): the block below the part took 0.0419 of
+        # the page against the plate's 0.0381 and won, giving an outline of 2774 x 610 px
+        # for a plate that is 2762 x 1339 — the width right by luck, the height meaningless.
+        # Weight separates them cleanly there (0.71 mm vs 0.51 mm), so weight leads and
+        # area only breaks ties among faces drawn at the same weight.
+        if len(parts) > 1:
+            _ti, raw_ink = cv2.threshold(
+                img, 0, 255, cv2.THRESH_BINARY_INV + cv2.THRESH_OTSU
+            )
+            weights = {
+                label: _boundary_weight_px(
+                    raw_ink, labels, label, tuple(int(v) for v in stats[label][:4])
+                )
+                for _f, label in parts
+            }
+            notes.append(
+                "face_weights_px=" + ",".join(
+                    f"{label}:{weights[label]:.1f}" for _f, label in sorted(parts, reverse=True)
+                )
+            )
+            margin_px = WEIGHT_MARGIN_MM * (float(dpi) if dpi and dpi > 0 else DEFAULT_DPI) / 25.4
+            heaviest = max(weights.values())
+            kept = [(f, label) for f, label in parts if weights[label] >= heaviest - margin_px]
+            if kept and len(kept) < len(parts):
+                notes.append(f"weight_dropped={len(parts) - len(kept)}")
+                parts = kept
         part_frac, part_label = max(parts)
         mask = (labels == part_label).astype(np.uint8) * 255
         contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)

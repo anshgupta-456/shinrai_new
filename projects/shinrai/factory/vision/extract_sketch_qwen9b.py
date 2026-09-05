@@ -23,6 +23,7 @@ from extract_sketch import (
 )
 from factory_kernel.ir import ValidationResult, parse_sketch_ir
 from sketchir_grammar import (
+    dangling_targets,
     extraction_json_schema,
     grammar_mode,
     is_schema_rejection,
@@ -280,7 +281,11 @@ async def extract_sketch_ir_qwen9b(
                 pages=len(_paths) - _crops,
                 crops=_crops,
                 grammar=grammar,
-                conformance=(lambda d, s=schema: violations(s, d)) if schema is not None else None,
+                conformance=(
+                    (lambda d, s=schema: violations(s, d) + dangling_targets(d))
+                    if schema is not None
+                    else (lambda d: dangling_targets(d))
+                ),
             )
             if schema is not None:
                 bad = violations(schema, raw_doc)
@@ -293,6 +298,16 @@ async def extract_sketch_ir_qwen9b(
                         f"{len(bad)} violation(s), first {bad[0]!r}",
                         flush=True,
                     )
+            # Schema-conformant and still self-inconsistent: a dimension that targets a
+            # hole the model never created. Recorded on EVERY attempt, grammar or not,
+            # because it is a property of the answer rather than of the serving build.
+            loose = dangling_targets(raw_doc)
+            if loose:
+                print(
+                    f"[factory] qwen9b returned {len(loose)} dimension(s) targeting "
+                    f"nothing it declared — first {loose[0]!r}",
+                    flush=True,
+                )
             data = _normalize_vision_ir(raw_doc)
         except Exception as exc:  # noqa: BLE001 — a bad sample is retryable
             last_error = (

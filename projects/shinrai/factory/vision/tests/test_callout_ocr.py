@@ -145,16 +145,22 @@ def test_the_page_number_travels_with_the_crop():
 def test_a_corrupted_read_that_still_parses_is_only_caught_by_confidence():
     """The finding that inverts the two reasons, pinned so it is not re-discovered.
 
-    "1 2D mm" (was Ø120) parses to linear 1.0 + linear 2.0. A confidently reported
-    WRONG number is the dangerous failure, not an unreadable one, because a number is
-    exactly what every downstream check was expecting.
-    """
-    assert parse_ocr_dimensions("1 2D mm"), "the premise: this corruption parses"
+    "12D mm" (was Ø120) parses to linear 12.0. A confidently reported WRONG number is
+    the dangerous failure, not an unreadable one, because a number is exactly what
+    every downstream check was expecting.
 
-    unscored = _region("r1", "1 2D mm", (0, 0, 40, 20))
+    This used to read "1 2D mm" -> linear 1.0 + linear 2.0. That string no longer
+    parses at all: `merge.MIN_BARE_LINEAR_MM` (2026-09-05) floors bare numbers below
+    3 mm, because a bare `1` was being bound as a part extent on normaldrawing_2. The
+    fixture moved rather than the floor, and it moved to a STRONGER case — 12.0 is a
+    plausible dimension, so nothing downstream can reject it on magnitude either.
+    """
+    assert parse_ocr_dimensions("12D mm"), "the premise: this corruption parses"
+
+    unscored = _region("r1", "12D mm", (0, 0, 40, 20))
     assert select_callouts([unscored], **PAGE) == [], "nothing marks this as suspect"
 
-    scored = _region("r1", "1 2D mm", (0, 0, 40, 20), conf=0.35)
+    scored = _region("r1", "12D mm", (0, 0, 40, 20), conf=0.35)
     crops = select_callouts([scored], **PAGE)
     assert [c.reason for c in crops] == ["low_confidence"]
 
