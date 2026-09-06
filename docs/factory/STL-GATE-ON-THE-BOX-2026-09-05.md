@@ -1316,3 +1316,105 @@ unmeasured.
 
 api **10/0**, always-emit smoke **13/13**, and the run above. Artifacts and the runner are in
 `phase0-2026-09-05/container_run.py` and `container_run.json`.
+
+---
+
+## 22. Accuracy: the first customer drawing read correctly, end to end
+
+`normaldrawing_1` now comes out of the real container as **1150 × 550 × 3.2** — every
+dimension exactly as the sheet states — with SCAD, STL, STEP and DXF. It is the first
+drawing in this corpus the pipeline reads right.
+
+Five defects were fixed to get there, each found by measuring rather than reasoning.
+
+### 22.1 The direct-OCR rescue threw away every bounding box
+
+`direct_ocr_text` returned `"\n".join(text)`. A job rescued by direct OCR therefore reached
+the pipeline with words and **no positioned regions at all** — so `positioned_linears`
+yielded nothing, `bind_plate_extent` had no candidates, and the extent fell back to the two
+largest linears on the sheet. That is where normaldrawing_1's **576 × 551** came from: the
+R576 and R551 radii.
+
+**Every positional lane in this report was dead in production**, because the boxes never
+arrived. `ocr_pages_direct_detail` now returns text and regions; the rescue stamps both.
+
+### 22.2 A confidence gate discarded the only real reading
+
+Pipeline A is kept only if `pa.skipped_vlm` — that is, only if its confidence cleared
+`FACTORY_PIPELINE_A_MIN_CONF`. That gate has exactly one job: decide whether a VLM call is
+worth making. When the VLM then fails, it has thrown away the sheet's only deterministic
+reading in favour of whatever a degraded lane can assemble.
+
+Now a degraded VLM falls back to Pipeline A's result — but only when that result is
+**grounded**, and both halves of that word are measured:
+
+* the extent came from `ocr_positioned` or `ink_span`, not a callout. Admitting
+  `ocr_callout` replaced normaldrawing_2's 702 × 94 with the `20×2` of a stock note.
+* the outline came from `ink_faces` or `vector`, not the `contour` blob-tracing fallback.
+  Admitting `contour` replaced complex_drawing_1's correct **660** with 190 × 229.
+
+### 22.3 A W×H callout no longer wins by default
+
+`_plate_dims` took the callout and **returned** — the positioned binding was consulted only
+when no `W×H` existed anywhere in the text. Not a comparison; a race the callout always won,
+which is why better OCR made the answer worse: it reads more of a sheet's handwritten stock
+notes. A callout that reads like an outline statement (a label, a material, a gauge beside
+it) still wins; a bare one that contradicts the bands by more than a factor no longer does.
+
+### 22.4 The gauge is legible, but only to a crop
+
+`材 料：3.2t` never appears in a whole-page read **at any resolution** — measured at 200,
+300 and 400 dpi. Raising the global DPI is not the answer and makes things worse:
+complex_drawing_1 loses its `660` at 300, and normaldrawing_1 fails outright at 400
+(14612 × 10378). What the page-level pass lacks is not pixels but PROPORTION.
+
+Cropped to its own title block and enlarged 4×, the same service returns `3,21`.
+`material_reread` finds the block by its FURNITURE — `量：3枚`, `備考` — because the material
+line itself comes back `178：係`, label and gauge together, unrecognisable. The gauge is then
+read by `harvest_sheet_thickness` first, and only failing that by a bare-number fallback
+that accepts **decimals which land on a stock gauge**: 3.2 is stock, the `3` of `3枚` is not
+(6.7 % away, outside the 4 % snap), and `No1` is an integer and refused outright.
+
+Measured on all five: **2 correct (easy_drawing_1 8.0, matching its STL exactly;
+normaldrawing_1 3.2), 3 abstained, 0 wrong.**
+
+### 22.5 Two interaction bugs the end-to-end run caught
+
+**The gauge undid the callout fix.** The first wiring appended `t=3.2` to `ocr_text` — and
+`_wxh_has_outline_context` reads a 40-character window for exactly that pattern. The
+appended token manufactured outline context for the stock-note callout, and the plate went
+straight back to 51 × 40. The gauge is now threaded as a VALUE through
+`ir_from_constraints` → `_plate_ir_from_graph` → `_plate_dims`.
+
+**The crop landed nowhere in the container.** `_units_per_px(image_path)` measures the
+convention from the UPLOADED file — a PDF, so 72/200 — while the direct-OCR regions are in
+the RENDERED PAGE's pixels. The boxes were scaled by 2.78 and the crop missed the sheet.
+Both re-read lanes now measure the convention from `selected_pages[0]`, the page the OCR
+actually read. Locally this was invisible: the harness passes the PNG.
+
+### 22.6 Where accuracy stands
+
+| pair | the drawing states | emitted | |
+|---|---|---|---|
+| **normaldrawing_1** | **1150 × 550 × 3.2** | **1150 × 550 × 3.2** | **exact** |
+| complex_drawing_1 | 660 × 495 × 6 | **660** × 350 | width exact |
+| easy_drawing_1 | 186 × 80 × **8** | 282 × 230 × **8** | gauge exact |
+| normaldrawing_2 | 762 × 220 | 702 × 94 × 2 | wrong |
+| complex_drawing_2 | 600 × 480 | refused | `multi_part_drawing`, `no_entities` |
+
+4/5 emit SCAD + STL + STEP + DXF; none is `quote_ready`; each carries its defects.
+
+**This is not "good accuracy" yet** — one drawing of five is right. What changed is that the
+readings are now GROUNDED: the numbers that are right are right because they were read from
+where they sit on the page, and the ones that are wrong are wrong for reasons that are
+visible in the record rather than lost in a fallback.
+
+The remaining errors have one shared cause, already diagnosed in §19.1: **the ink-face lane
+finds the correct part on 1 of 5 sheets**, because this corpus is faint faxes with no line
+weight hierarchy. complex_drawing_1 and normaldrawing_2 have no face, so they have no
+positions, so nothing above can help them.
+
+### 22.7 Gates
+
+kernel **646 / 1** · vision **453 / 3** (+12) · eval **42 / 0** · api **10 / 0** — every
+failure pre-existing. Runner and results: `phase0-2026-09-05/container_run*.json`.

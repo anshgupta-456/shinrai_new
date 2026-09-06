@@ -250,14 +250,89 @@ async def direct_ocr_text(image_path: Path) -> str:
     return "\n".join(str(i.get("text") or "") for i in items if i.get("text"))
 
 
+async def direct_ocr_items(image_path: Path) -> list[dict[str, Any]]:
+    """Every read on a page WITH its box. ``[]`` on any failure.
+
+    ``direct_ocr_text`` keeps only the strings, and that is what the rescue path used —
+    so a job rescued by direct OCR reached the pipeline with text and NO positioned
+    regions. Without regions `positioned_linears` yields nothing, `bind_plate_extent` has
+    no candidates, and the extent falls all the way back to the two largest linears on
+    the sheet. Measured 2026-09-06 on normaldrawing_1 in the container: 576 x 551 — the
+    R576 and R551 radii — for a part whose own dimension bands say 1150 x 550.
+    """
+    if not DIRECT_OCR_URL:
+        return []
+    url = DIRECT_OCR_URL if DIRECT_OCR_URL.endswith("/ocr") else DIRECT_OCR_URL + "/ocr"
+    try:
+        async with httpx.AsyncClient(timeout=INGEST_TIMEOUT) as client:
+            form = {"language": DIRECT_OCR_LANGUAGE}
+            if DIRECT_OCR_ORIENTATIONS:
+                form["orientations"] = DIRECT_OCR_ORIENTATIONS
+            resp = await client.post(
+                url,
+                data=form,
+                files={"file": (image_path.name, image_path.read_bytes(), "application/octet-stream")},
+            )
+            if resp.status_code >= 400:
+                return []
+            return list(resp.json().get("results") or [])
+    except Exception:  # noqa: BLE001 — a rescue never costs the job
+        return []
+
+
+async def ocr_pages_direct_detail(pages: list[Path]) -> tuple[str, list[dict[str, Any]]]:
+    """Direct OCR over every page: the joined text AND the positioned regions.
+
+    Regions carry a 1-based ``page`` so a multi-page sheet binds on the right one, and
+    boxes in the rendered page's PIXELS — which is what the OCR was handed.
+    """
+    texts: list[str] = []
+    regions: list[dict[str, Any]] = []
+    for index, page in enumerate(pages, start=1):
+        items = await direct_ocr_items(page)
+        if not items:
+            continue
+        page_text = "\n".join(str(i.get("text") or "") for i in items if i.get("text"))
+        if page_text.strip():
+            texts.append(page_text)
+        for n, item in enumerate(items):
+            bbox = item.get("bbox")
+            text = str(item.get("text") or "")
+            if not text.strip() or not isinstance(bbox, (list, tuple)) or len(bbox) < 4:
+                continue
+            regions.append({
+                "id": f"direct-p{index}-{n}",
+                "page": index,
+                "bbox": [float(v) for v in bbox[:4]],
+                "text": text,
+                "confidence": float(item.get("confidence") or item.get("score") or 1.0),
+                "source": "direct_ocr",
+            })
+    return ("\n<PAGE>\n".join(texts)).strip(), regions
+
+
 async def ocr_pages_direct(pages: list[Path]) -> str:
     """Direct OCR over every page, joined with the page markers the lanes already use."""
-    out: list[str] = []
-    for page in pages:
-        text = await direct_ocr_text(page)
-        if text.strip():
-            out.append(text)
-    return ("\n<PAGE>\n".join(out)).strip()
+    text, _regions = await ocr_pages_direct_detail(pages)
+    return text
+
+
+def enrich_payload_with_regions(
+    payload: dict[str, Any], regions: list[dict[str, Any]]
+) -> dict[str, Any]:
+    """Add positioned regions when the payload has none.
+
+    Never overwrites: a payload that already carries regions came from a lane that
+    positioned its own text, and this rescue does not second-guess it.
+    """
+    if not regions or (payload.get("regions") or []):
+        return payload
+    out = dict(payload)
+    out["regions"] = list(regions)
+    out.setdefault("metadata", {})
+    if isinstance(out["metadata"], dict):
+        out["metadata"]["direct_ocr_regions"] = len(regions)
+    return out
 
 
 def ingest_read_is_empty(payload: dict[str, Any]) -> bool:

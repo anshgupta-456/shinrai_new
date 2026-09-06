@@ -28,6 +28,12 @@ from vector_pdf import (
     write_outline_sidecar,
 )
 from factory_kernel.cad_workspace import build_cad_workspace
+from callout_reread import regions_in_pixels
+from engineering_parser.material_reread import (
+    material_reread_enabled,
+    reread_material_gauge,
+    zoomed_crop_reader,
+)
 from engineering_parser.vertical_text import (
     reread_vertical_regions,
     rewrite_ocr_text,
@@ -97,35 +103,48 @@ def _extent_binding_hint(
     pages: list[Path], image_path: Path, parse: DrawingParseResult,
     vector: VectorPage | None = None,
     ocr_text: str = "",
-) -> tuple[ExtentBinding | None, InkHoles | None]:
+) -> tuple[ExtentBinding | None, InkHoles | None, str]:
     """``(extent binding, ink holes)`` for page 1 — the ink lane's evidence for the plate.
 
     The outline is the vector PDF's exact ink when there is one, else the face the
     THICK strokes enclose, else the raster contour; whichever it is, it is left beside
     the rendered page for the §6 mask. Dimension lines bind numbers to spans and give a
     scale; the face's circular holes become holes at that scale. ``(None, None)``
-    whenever the page cannot be read: the caller keeps the old guess."""
+    whenever the page cannot be read: the caller keeps the old guess.
+
+    The third element names WHICH lane found the outline — ``vector``, ``ink_faces``,
+    ``contour`` or ``none``. A positional reading is only as good as the outline it was
+    measured against, and ``contour`` is the blob-tracing fallback, so a caller weighing
+    this evidence against another has to be able to tell them apart."""
     if not extent_binding_enabled() or not pages:
-        return None, None
+        return None, None, "none"
     page = Path(pages[0])
     if page.suffix.lower() == ".pdf" or not page.is_file():
-        return None, None
+        return None, None, "none"
     try:
         from PIL import Image
 
         outline_bbox = None
         outline_px: tuple[float, float] | None = None
         face = None
+        # WHICH lane found the outline. A positional reading is only as good as the
+        # outline it was positioned against, and `contour` is the blob-tracing
+        # fallback — it closes gaps and takes the largest contour, so leaders and
+        # extension lines join the shape. Callers that weigh this read against
+        # another need to be able to tell those apart.
+        outline_source = "none"
         if vector is not None:
             bbox, polygon, _notes = vector_outline(vector)
             if bbox is not None and polygon is not None:
                 outline_bbox = bbox
+                outline_source = "vector"
                 write_outline_sidecar(page, polygon, bbox, (vector.width_pt, vector.height_pt))
         if outline_bbox is None and ink_faces_enabled():
             # The raster ink lane: the face the THICK lines enclose, as a clean polygon.
             face, _face_notes = part_face(page)
             if face is not None:
                 outline_bbox = face.bbox
+                outline_source = "ink_faces"
                 # A dimension measures to the stroke's centreline; the face is its inner
                 # edge. Measure the part where the draughtsman did.
                 outline_px = face.centerline_px_extent
@@ -138,8 +157,9 @@ def _extent_binding_hint(
 
             outline, _rejected, _notes = detect_part_outline(page)
             if outline is None:
-                return None, None
+                return None, None, "none"
             outline_bbox = outline.bbox
+            outline_source = "contour"
         with Image.open(page) as im:
             page_px = im.size
         linears = positioned_linears(
@@ -245,9 +265,9 @@ def _extent_binding_hint(
             # Provenance, always: a hole placed from a face and one placed from a Hough
             # circle are not the same evidence, and the record has to say which it was.
             holes.notes.append(f"source={source}")
-        return binding, holes
+        return binding, holes, outline_source
     except Exception:  # noqa: BLE001 — a hint, never a gate
-        return None, None
+        return None, None, "none"
 
 
 def side_view_depth_enabled() -> bool:
@@ -347,9 +367,7 @@ async def run_pipeline_a(
     # runs BEFORE the parse, because the parse takes its values from the page text.
     vertical_notes: list[str] = []
     if vertical_reread_enabled():
-        from callout_reread import regions_in_pixels
-
-        px_regions = regions_in_pixels(regions, _units_per_px(image_path))
+        px_regions = regions_in_pixels(regions, _units_per_px(Path(selected_pages[0])))
         reader = rotated_crop_reader(Path(selected_pages[0]))
         fixed, vertical_notes = reread_vertical_regions(px_regions, reader)
         # The re-read worked on pixel copies; carry only the TEXT back to the originals so
@@ -366,8 +384,30 @@ async def run_pipeline_a(
             ocr_text, text_notes = rewrite_ocr_text(ocr_text, regions)
             vertical_notes += text_notes
 
+    # The sheet gauge is the one number that sets material cost, and the whole-page read
+    # does not return it at ANY render resolution — measured at 200/300/400 dpi on
+    # normaldrawing_1, whose `材 料：3.2t` never appears. Cropped to its own title block
+    # and enlarged, it does. See `material_reread`.
+    material_notes: list[str] = []
+    sheet_gauge: float | None = None
+    if material_reread_enabled() and "t=" not in (ocr_text or ""):
+        gauge, material_notes = reread_material_gauge(
+            regions_in_pixels(regions, _units_per_px(Path(selected_pages[0]))),
+            zoomed_crop_reader(Path(selected_pages[0])),
+        )
+        # Passed as a VALUE, never appended to `ocr_text`. Measured 2026-09-06: appending
+        # `t=3.2` put a `t=` inside the 40-character window `_wxh_has_outline_context`
+        # reads, which handed a stock-note callout the outline context it does not have —
+        # and normaldrawing_1's plate went straight back to 51 x 40.
+        sheet_gauge = gauge
+
     # ── Feature Recognition (deterministic lane) ──────────────────────────────
     with rec.stage(StageId.FEATURE_RECOGNITION) as st:
+        if material_notes:
+            st.note(
+                "title-block gauge: " + ", ".join(material_notes[:6]),
+                ja="表題欄から板厚を読み直しました。",
+            )
         if vertical_notes:
             st.note(
                 "vertical re-read: " + ", ".join(vertical_notes[:8]),
@@ -453,7 +493,7 @@ async def run_pipeline_a(
     # The ink lane's evidence for the plate — outline, bound extent, scale, drawn holes —
     # computed BEFORE the constraint stage, because a pattern the text cannot place but
     # the sheet drew must not block CAD planning on a missing pitch.
-    positioned, ink_holes = _extent_binding_hint(
+    positioned, ink_holes, outline_source = _extent_binding_hint(
         selected_pages, image_path, parse, vector=vector, ocr_text=ocr_text
     )
     drawn_holes = len(ink_holes.features) if ink_holes is not None else 0
@@ -570,7 +610,10 @@ async def run_pipeline_a(
         # The plate extent read by WHERE the numbers sit (dimension_binding) — the
         # answer to 991 x 911 on a 495 x 660 part — and the holes the sheet drew, both
         # computed above the constraint stage. None keeps the largest-linears guess.
-        ir_dict, conf = ir_from_constraints(graph, ocr_text, positioned=positioned, ink_holes=ink_holes)
+        ir_dict, conf = ir_from_constraints(
+            graph, ocr_text, positioned=positioned, ink_holes=ink_holes,
+            sheet_gauge=sheet_gauge,
+        )
         st.set_input(refs=[A_CONSTRAINT_GRAPH, A_OCR_TEXT])
         if vector is not None and isinstance(ir_dict, dict):
             meta = ir_dict.setdefault("metadata", {})
@@ -735,6 +778,7 @@ async def run_pipeline_a(
                 "constraint_graph": graph.to_metadata(),
                 "source_pages_fused": len(selected_pages),
                 "cad_workspace": workspace.model_dump(),
+                "outline_source": outline_source,
                 **({k: v for k, v in (cv_meta or {}).items() if k.startswith("cv_")}),
             }
         )

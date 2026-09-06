@@ -554,9 +554,45 @@ The directive was never about accuracy; it is about the operator getting a model
 refusal, and that is now true on the real path. VLM down throughout, so the vision fallback stays unmeasured.
 Gates: api **10/0** · always-emit smoke **13/13** · `git diff --check` clean.
 
-**NEXT:** (1) why `bind_plate_extent` degrades as OCR improves — `L 57×40` binding as the extent on normal_1 under
-production OCR. (2) The ink-face premise fails on 4/5 customer sheets (no line-weight hierarchy). (3) Re-run with the
-VLM up — the vision fallback is the one lane still entirely unmeasured.
+**▶ 2026-09-06 ACCURACY — THE FIRST CUSTOMER DRAWING READ CORRECTLY, END TO END.** Report §22.
+`normaldrawing_1` now leaves the real container as **1150 × 550 × 3.2 — every dimension exactly as the sheet states**,
+with SCAD+STL+STEP+DXF. Five defects, each found by measuring:
+🔴 **(1) The direct-OCR rescue threw away every bounding box.** `direct_ocr_text` returned joined text only, so a
+rescued job reached the pipeline with words and **NO positioned regions** — `positioned_linears` yielded nothing,
+`bind_plate_extent` had no candidates, and the extent fell to the two largest linears (normal_1's **576 × 551** = the
+R576/R551 RADII). 🔑 **Every positional lane in this report was dead in production because the boxes never arrived.**
+**(2) A confidence gate discarded the only real reading.** Pipeline A is kept only if it cleared
+`FACTORY_PIPELINE_A_MIN_CONF` — a gate whose ONLY job is to decide whether a VLM call is worth making. When the VLM
+then fails it has thrown away the sheet's only deterministic read. Now a degraded VLM falls back to Pipeline A — but
+only when **grounded**, and both halves are measured: extent from `ocr_positioned`/`ink_span` (admitting `ocr_callout`
+replaced normal_2's 702×94 with a stock note's `20×2`) AND outline from `ink_faces`/`vector` (admitting `contour`
+replaced complex_1's correct **660** with 190×229).
+**(3) The W×H callout no longer wins by default** — `_plate_dims` took it and RETURNED; the positioned binding was
+consulted only when no W×H existed. A race, not a comparison — which is exactly why better OCR made it worse.
+**(4) The gauge is legible only to a CROP.** `材 料：3.2t` never appears in a whole-page read at ANY resolution (200/300/
+400 measured). 🔑 **Raising global DPI makes things WORSE** — complex_1 loses its 660 at 300, normal_1 fails outright at
+400 (14612×10378). What the page pass lacks is not pixels but PROPORTION. `material_reread` finds the block by its
+FURNITURE (`量：3枚`, `備考`) because the material line itself reads `178：係`, then harvests with the existing parser,
+falling back to decimals that land on a **stock gauge** (3.2 is stock; the `3` of `3枚` is 6.7 % off and refused; `No1`
+is an integer and refused). Measured: **2 correct, 3 abstain, 0 wrong.**
+🔑 **(5) TWO INTERACTION BUGS ONLY THE END-TO-END RUN COULD FIND.** (a) The gauge UNDID the callout fix: appending
+`t=3.2` to `ocr_text` put a `t=` inside the 40-char window `_wxh_has_outline_context` reads, handing the stock-note
+callout the context it lacks — plate went straight back to 51×40. Now threaded as a VALUE. (b) The crop landed nowhere
+in the container: `_units_per_px(image_path)` measures from the UPLOADED PDF (72/200) while direct-OCR regions are in
+the RENDERED PAGE's pixels, so boxes were scaled 2.78× and missed the sheet. Both re-read lanes now measure from
+`selected_pages[0]`. **Invisible locally, because the harness passes the PNG** — the same class of error as §20.
+**WHERE ACCURACY STANDS:** normal_1 **1150×550×3.2 exact** · complex_1 **660** × 350 (width exact) · easy_1 282×230×**8**
+(gauge exact) · normal_2 702×94 wrong · complex_2 refused (`multi_part_drawing`,`no_entities`). 4/5 emit
+SCAD+STL+STEP+DXF, none quote_ready, each carrying its defects.
+⚠ **This is NOT "good accuracy" — one of five is right.** What changed is that the readings are GROUNDED: what is right
+is right because it was read from where it sits on the page, and what is wrong is wrong visibly rather than lost in a
+fallback. The remaining errors share one cause (§19.1): **the ink-face lane finds the correct part on 1 of 5 sheets**,
+because this corpus is faint faxes with no line-weight hierarchy — no face means no positions means nothing above helps.
+Gates: kernel **646/1** · vision **453/3** (+12) · eval **42/0** · api **10/0** — every failure pre-existing.
+
+**NEXT:** (1) An outline lane that does not need a watertight thick outline — the 4/5 blocker. (2) Re-run with the VLM
+up; the vision fallback is still entirely unmeasured. (3) More pairs: 5 is too few to tune on, and the request letter
+is drafted.
 
 **▶ 2026-09-05 FACTORY CAD — EVERY RECORDED CORPUS FAILURE HAS A CODE-SIDE ANSWER; PHASE 0 (THE BOX RUN) IS THE GATE.**
 Plan and architecture: `docs/factory/CAD-ARCHITECTURE-PLAN-2026-09-05.md` (evidence-first, kernel-owned).

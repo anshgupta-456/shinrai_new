@@ -44,6 +44,8 @@ from factory_designer import (
 from engineering_parser.cv_live import apply_cv_to_pipeline_ir
 from engineering_parser.cv_stamp import stamp_cv_circles
 from factory_ocr import (
+    enrich_payload_with_regions,
+    ocr_pages_direct_detail,
     attach_document_context,
     ingest_read_is_empty,
     ocr_pages_direct,
@@ -682,6 +684,47 @@ async def _run_reverify_pass(
     return ir_dict
 
 
+#: Sources that mean the extent was read from WHERE IT SITS on the page — a number in the
+#: outline's own dimension band, or one on a dimension line whose ends are its edges.
+#:
+#: `ocr_callout` and `cv` are deliberately absent, and that is a measured decision rather
+#: than caution. On normaldrawing_2 (container, 2026-09-06) there is no positional
+#: evidence at all and the callout is `20×2`; admitting it here replaced a 702 × 94 read
+#: with 20 × 2 for a 762 × 220 part. Position is the entire reason this preference is
+#: allowed to override a degraded VLM — without it there is nothing to prefer.
+_GROUNDED_EXTENT_SOURCES = frozenset({"ocr_positioned", "ink_span"})
+
+
+def _pipeline_a_grounded(pa: "PipelineAResult | None") -> Any | None:
+    """Pipeline A's IR when its plate extent came from evidence rather than a guess.
+
+    Pipeline A is discarded above whenever its CONFIDENCE score misses
+    ``FACTORY_PIPELINE_A_MIN_CONF``. That gate has exactly one job: decide whether a VLM
+    call is worth making. When the VLM then fails, the gate has thrown away the only real
+    reading of the sheet in favour of whatever the degraded lane can assemble.
+
+    Measured in the container, 2026-09-06, normaldrawing_1: the outline's own dimension
+    bands give 1150 x 550 — what the sheet states — and the degraded lane returned
+    576 x 551, which are the R576 and R551 RADII picked up by the largest-two-linears
+    fallback. Confidence said the first was uncertain; it was still right, and grounded.
+    """
+    if pa is None or pa.validation.ir is None or not pa.validation.ir.entities:
+        return None
+    # A position is measured against an OUTLINE, so the outline has to be a real one.
+    # `contour` is the blob-tracing fallback and it is wrong often enough to matter:
+    # measured on complex_drawing_1 (container, 2026-09-06), its positions give
+    # 190 x 229 for a 660 x 495 part while the degraded lane at least recovers the 660.
+    meta = pa.validation.ir.metadata if isinstance(pa.validation.ir.metadata, dict) else {}
+    if str(meta.get("outline_source") or "") not in ("ink_faces", "vector"):
+        return None
+    for dim in (pa.validation.ir.dimensions or []):
+        target = str(getattr(dim, "target", "") or "")
+        source = str(getattr(dim, "source", "") or "")
+        if target.startswith(("plate", "rect")) and source in _GROUNDED_EXTENT_SOURCES:
+            return pa.validation.ir
+    return None
+
+
 async def _finalize_pipeline_a(
     pa: PipelineAResult,
     image_path: Path,
@@ -863,14 +906,21 @@ async def _run_factory_fugu_pipeline(
         # verdict is taken. Fail-soft: no endpoint configured, or any error, and the
         # empty read stands exactly as before.
         if ingest_read_is_empty(payload):
-            direct = await ocr_pages_direct(vision_images or [image_path])
+            direct, direct_regions = await ocr_pages_direct_detail(
+                vision_images or [image_path]
+            )
             if direct.strip():
                 print(
-                    f"[factory] direct OCR rescue: {len(direct)} chars "
+                    f"[factory] direct OCR rescue: {len(direct)} chars, "
+                    f"{len(direct_regions)} regions "
                     f"({len(vision_images or [image_path])} page(s))",
                     flush=True,
                 )
                 payload = enrich_payload_with_doc_md(payload, direct, "direct_ocr")
+                # The BOXES, not just the text. Without them every positioned lane —
+                # dimension binding, the extent bands, callout contradiction — is dead in
+                # a rescued job, and the extent falls back to the largest two linears.
+                payload = enrich_payload_with_regions(payload, direct_regions)
                 ocr_text = ocr_text_from_ingest(payload)
         payload = stamp_cv_circles(payload, image_path, vision_images=vision_images)
         uocr_md: str | None = None
@@ -1234,6 +1284,7 @@ async def _run_factory_fugu_pipeline(
             reason="sparse_disk_ocr" if disk_ocr_thin else "sparse_ingest_ocr"
         )
 
+    pa: PipelineAResult | None = None
     if should_run_pipeline_a():
         pa = await run_pipeline_a(
             image_path,
@@ -1513,6 +1564,27 @@ async def _run_factory_fugu_pipeline(
             st.set_ir(vres_ir)
 
     if not vision_result.ok:
+        # The VLM did not deliver. Before assembling something out of a degraded read,
+        # take Pipeline A's if it was GROUNDED — see `_pipeline_a_grounded`. This cannot
+        # fire while vision is working, and it never invents: it only declines to replace
+        # a positioned reading with a guess.
+        grounded_ir = _pipeline_a_grounded(pa)
+        if grounded_ir is not None:
+            print(
+                "[factory] VLM degraded — keeping Pipeline A's grounded read "
+                f"(confidence {pa.confidence:.2f})",
+                flush=True,
+            )
+            report = verify_with_reprojection(
+                grounded_ir, cv_page=cv_page, ocr_text=ocr_text, vision_degraded=True
+            )
+            return finalize_verified(
+                grounded_ir,
+                report,
+                ocr_text=ocr_text,
+                vision_degraded=True,
+                extra_meta={"pipeline_a_preferred_over_degraded_vlm": True},
+            )
         if vision_result.ir is not None:
             merged = merge_sketch_ir(vision_result.ir.model_dump(), payload)
             # A degraded VLM still needs the OCR/CV topology repair the main branch

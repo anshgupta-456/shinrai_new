@@ -303,3 +303,60 @@ def test_an_ordinary_disagreement_is_still_only_recorded():
     assert b.height is not None and b.height.value == 660.0
     assert b.height.side == "left", "the read stands"
     assert any(n.startswith("height_disagrees_with_scale") for n in b.notes), b.notes
+
+
+# ── a W×H callout no longer wins by default ─────────────────────────────────
+#
+# Measured 2026-09-06 on normaldrawing_1 under PRODUCTION OCR (orientations 0,90,270):
+# a handwritten stock note read as `51×40` beat the outline's own dimension bands, which
+# had 1150 × 550 — the sheet's own statement of its extent. 95.6 % error against 8.3 %.
+# The callout did not outrank the bands; it RETURNED before they were consulted.
+
+def test_a_bare_wxh_loses_to_the_outlines_own_bands():
+    """The measured failure. Nothing beside `51×40` says it is an outline, and it
+    contradicts the bands by a factor of 22."""
+    ocr = "0 - 0 -- 50 - ’ - 51x40 -- 1150 550"  # verbatim shape from the sheet
+    graph = build_constraint_graph(ocr, part_family="plate")
+    positioned = bind_plate_extent(
+        WIDE,
+        [_lin(1150.0, 0.43, 0.74, 0.47, 0.78), _lin(550.0, 0.10, 0.36, 0.14, 0.40)],
+    )
+    ir, _ = ir_from_constraints(graph, ocr, positioned=positioned)
+    w, h = ir["entities"][0]["width"], ir["entities"][0]["height"]
+    assert (w, h) != (51.0, 40.0), "the stock note must not be the outline"
+    assert 1150.0 in (w, h), (w, h)
+
+
+def test_a_wxh_that_reads_like_an_outline_statement_still_wins():
+    """`PLATE`, a material, a gauge — the company an outline statement keeps. This is
+    what separates a title-block statement from a note in the margin, and it is why
+    `test_explicit_wxh_callout_still_wins` above is still true."""
+    for ocr in (
+        "PLATE 120 x 80 t=6 495 mm 660 mm",
+        "\u6750\u8cea SUS304 t6 120 x 80 \u6570\u91cf 1 495 mm 660 mm",
+    ):
+        graph = build_constraint_graph(ocr, part_family="plate")
+        ir, _ = ir_from_constraints(graph, ocr, positioned=bind_plate_extent(OUTLINE, SHEET))
+        assert (ir["entities"][0]["width"], ir["entities"][0]["height"]) == (120.0, 80.0), ocr
+
+
+def test_a_bare_wxh_that_agrees_with_the_bands_is_not_disturbed():
+    """The rule fires on CONTRADICTION, not on the absence of a label — a callout that
+    matches the bands is the same reading twice and must be left alone."""
+    ocr = "120 x 80 t=6"
+    graph = build_constraint_graph(ocr, part_family="plate")
+    positioned = bind_plate_extent(
+        WIDE,
+        [_lin(120.0, 0.43, 0.74, 0.47, 0.78), _lin(80.0, 0.10, 0.36, 0.14, 0.40)],
+    )
+    ir, _ = ir_from_constraints(graph, ocr, positioned=positioned)
+    assert (ir["entities"][0]["width"], ir["entities"][0]["height"]) == (120.0, 80.0)
+
+
+def test_with_no_positioned_binding_the_callout_stands():
+    """There is nothing to contradict it. A callout is still far better than the
+    largest-two-linears guess it would otherwise fall through to."""
+    ocr = "0 - 0 -- 50 - ’ - 51x40 -- 1150 550"  # verbatim shape from the sheet
+    graph = build_constraint_graph(ocr, part_family="plate")
+    ir, _ = ir_from_constraints(graph, ocr, positioned=None)
+    assert (ir["entities"][0]["width"], ir["entities"][0]["height"]) == (51.0, 40.0)

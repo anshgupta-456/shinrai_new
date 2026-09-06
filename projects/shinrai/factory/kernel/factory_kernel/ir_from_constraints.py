@@ -80,6 +80,12 @@ def _wxh_callout(ocr_text: str) -> tuple[float, float] | None:
     Rejecting is the honest outcome: with no outline statement the caller falls through to
     the positioned reading, which knows WHERE on the page a number sits.
     """
+    found = _wxh_callout_span(ocr_text)
+    return (found[0], found[1]) if found is not None else None
+
+
+def _wxh_callout_span(ocr_text: str) -> tuple[float, float, int, int] | None:
+    """``_wxh_callout`` plus WHERE it matched, so the caller can read the words around it."""
     text = ocr_text or ""
     for m in _RE_WXH.finditer(text):
         after = text[m.end():m.end() + 4]
@@ -91,7 +97,7 @@ def _wxh_callout(ocr_text: str) -> tuple[float, float] | None:
             continue
         w, h = float(m.group(1)), float(m.group(2))
         if w > 0 and h > 0:
-            return w, h
+            return w, h, m.start(), m.end()
     return None
 
 
@@ -126,8 +132,69 @@ def _with_depth(dims: PlateDims, positioned: ExtentBinding | None) -> PlateDims:
     )
 
 
+#: A callout and a positioned reading that differ by more than this FACTOR are not two
+#: readings of one outline — one of them is measuring something else on the sheet. Shared
+#: with ``dimension_binding.GROSS_SCALE_FACTOR``, which draws the same line for the same
+#: reason: ordinary disagreement is a rounded value, this is a category error.
+_CALLOUT_GROSS = 2.0
+
+
+def _positioned_contradicts(
+    positioned: "ExtentBinding | None", wxh: tuple[float, float]
+) -> bool:
+    """Does the outline's own dimension band disagree with this callout grossly?
+
+    A ``φ10`` or a ``t=6`` SAYS what it dimensions. A ``57×40`` does not: reading it as the
+    outline is an inference from the ``x``, and nothing in the text supports it. A
+    positioned reading, by contrast, is bound to the outline's own dimension band by
+    construction — it is geometry, not a pattern match.
+
+    So when the two disagree by more than a factor, the callout is describing something
+    else. Measured on normaldrawing_1 (2026-09-06, production OCR): the callout is the
+    handwritten stock note ``L 57×40`` at 51 × 40 (95.6 % error) while the bands give
+    1150 × 550 — exactly what the sheet states — a ratio of 22.
+    """
+    if positioned is None:
+        return False
+    long_callout = max(float(v) for v in wxh)
+    bound = [
+        float(axis.value)
+        for axis in (positioned.width, positioned.height)
+        if axis is not None and float(axis.value) > 0
+    ]
+    if not bound or long_callout <= 0:
+        return False
+    long_bound = max(bound)
+    return max(long_bound / long_callout, long_callout / long_bound) > _CALLOUT_GROSS
+
+
+#: The company an OUTLINE statement keeps. A ``W×H`` that states the part's outline sits
+#: with a label, a material or a gauge — ``PLATE 120 x 80 t=6``, ``材質 SUS304 t6 495 x 660
+#: 数量 1``. A stock note in the margin sits with nothing: measured on normaldrawing_1
+#: (2026-09-06, production OCR) the surviving callout's neighbourhood is
+#: ``50 - ’ - 51×40 --``, and the ``L`` that would have marked it as angle stock did not
+#: survive the scan, so no section-mark guard can catch it.
+_OUTLINE_CONTEXT = re.compile(
+    r"PLATE|SHEET|BASE|板|材質|材料|外形|寸法|数量|QTY|"
+    r"SUS|SPHC|SPCC|SECC|SGCC|SS\d|SPH|AL\d|A\d{4}|"
+    r"t\s*=\s*\d|\bt\d|\d\s*t\b",
+    re.IGNORECASE,
+)
+#: How far either side of the callout counts as "around it".
+_CONTEXT_WINDOW = 40
+
+
+def _wxh_has_outline_context(text: str, start: int, end: int) -> bool:
+    """Do the words around this ``W×H`` say it is the outline?"""
+    window = (text or "")[max(0, start - _CONTEXT_WINDOW):end + _CONTEXT_WINDOW]
+    return bool(_OUTLINE_CONTEXT.search(window))
+
+
 def _plate_dims(
-    graph: ConstraintGraph, ocr_text: str, positioned: ExtentBinding | None = None
+    graph: ConstraintGraph,
+    ocr_text: str,
+    positioned: ExtentBinding | None = None,
+    sheet_gauge: float | None = None,
 ) -> PlateDims | None:
     """Resolve plate width, height, thickness from OCR + constraint graph.
 
@@ -143,8 +210,33 @@ def _plate_dims(
       outline (``extent_guess``). That assumption is exactly what put 991 x 911 on a
       495 x 660 part — the two largest numbers were somewhere else on the drawing.
     """
-    gauge = harvest_sheet_thickness(ocr_text or "")
-    wxh = _wxh_callout(ocr_text)
+    # A gauge read from the title block outranks the page text, because it was read
+    # from where a gauge is written. It arrives as a VALUE and not as text appended
+    # to `ocr_text`: measured 2026-09-06, appending `t=3.2` put a `t=` inside the
+    # 40-character window `_wxh_has_outline_context` reads, which handed a stock-note
+    # callout the outline context it does not have and undid the fix above.
+    gauge = sheet_gauge if sheet_gauge is not None else harvest_sheet_thickness(ocr_text or "")
+    found = _wxh_callout_span(ocr_text)
+    wxh = (found[0], found[1]) if found is not None else None
+    # A callout used to RETURN here, so the positioned binding below was consulted only
+    # when no W×H existed anywhere in the text. That is not a comparison of evidence, it
+    # is a race the callout always won — and better OCR, which reads more of a sheet's
+    # handwritten stock notes, made it worse: on normaldrawing_1 a stock note read as
+    # 51 × 40 beat the bands' 1150 × 550, the sheet's own statement of its outline
+    # (95.6 % error against 8.3 %).
+    #
+    # The callout still wins when it reads like an outline statement — a label, a material,
+    # a gauge beside it. What it no longer does is win on the strength of being a callout
+    # while contradicting, by more than a factor, the numbers found in the outline's own
+    # dimension bands. `ocr_callout` outranks `ocr_positioned` for a φ or a t= because
+    # those SAY what they dimension; an unaccompanied W×H says only that two numbers had
+    # an `x` between them.
+    if (
+        found is not None
+        and not _wxh_has_outline_context(ocr_text or "", found[2], found[3])
+        and _positioned_contradicts(positioned, (found[0], found[1]))
+    ):
+        wxh = None
     if wxh is not None:
         w, h = wxh
         # Prefer title-block gauge; never use 10% of outline as "thickness" when
@@ -195,8 +287,9 @@ def _plate_ir_from_graph(
     ocr_text: str,
     positioned: ExtentBinding | None = None,
     ink_holes: InkHoles | None = None,
+    sheet_gauge: float | None = None,
 ) -> dict[str, Any] | None:
-    dims = _plate_dims(graph, ocr_text, positioned)
+    dims = _plate_dims(graph, ocr_text, positioned, sheet_gauge=sheet_gauge)
     if dims is None:
         return None
     w, h, thickness, synthetic_thickness = dims.w, dims.h, dims.thickness, dims.synthetic_thickness
@@ -674,6 +767,7 @@ def ir_from_constraints(
     *,
     positioned: ExtentBinding | None = None,
     ink_holes: InkHoles | None = None,
+    sheet_gauge: float | None = None,
 ) -> tuple[dict[str, Any] | None, float]:
     """Build SketchIR dict from constraint graph; return (ir, confidence).
 
@@ -746,7 +840,9 @@ def ir_from_constraints(
                 disk["metadata"]["pipeline_a"] = True
                 disk["metadata"]["confidence"] = graph.confidence
                 return disk, graph.confidence
-        ir = _plate_ir_from_graph(graph, ocr_text, positioned, ink_holes)
+        ir = _plate_ir_from_graph(
+            graph, ocr_text, positioned, ink_holes, sheet_gauge=sheet_gauge
+        )
         if ir:
             ir.setdefault("metadata", {})
             ir["metadata"]["pipeline_a"] = True
