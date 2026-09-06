@@ -1696,3 +1696,89 @@ passes it an exception whose `__str__` raises to prove it.
 
 vision **466 / 3** (+9 tests) · kernel **646 / 1** · eval **42 / 0** · api **10 / 0** —
 every failure pre-existing.
+
+---
+
+## 27. The real Qwen3.5-9B, on the H200's CPU — and the STL gate opens: 1/5
+
+The vision lane had never been exercised. It now has been, with the **approved weights**,
+and `complex_drawing_1` comes out **exactly right**.
+
+### 27.1 A correction: the server was reachable all along
+
+Every "the box is unreachable" statement earlier in this report was wrong. `ssh h200`
+failed only because the config lives at `~/.ssh/config.txt`, not `~/.ssh/config` — and
+`192.168.2.69`, the host this report has been calling "the LAN OCR machine", **is**
+`hcd-dept-h200`. The OCR was running on the server the whole time.
+
+On it, already: `Qwen3.5-9B-Q4_K_M.gguf` (5.68 GB), `mmproj-F16.gguf`, `~/llamacpp/llama-server`,
+`~/cudalibs`, `gpurun` — 128 cores and 1 TB of RAM.
+
+### 27.2 Why CPU, and `ops/h200-start-qwen9b-cpu.sh`
+
+`gpurun --status`: **0.1 GPU-h remaining** of a 90 GPU-h weekly quota. The existing
+`h200-start-qwen9b-8009.sh` runs under `gpurun`, so with the budget spent the vision lane
+has nowhere to go — and the tempting alternative, running the model on the laptop, is worse
+in every way: that machine has no NVIDIA GPU at all.
+
+So the same approved weights, on the CPU of the machine that already holds them. Each
+difference from the GPU script is deliberate: no `gpurun` (a CPU run must not hold or bill
+an allocation), `-ngl 0` rather than asking for 999 and being refused, `--host` because the
+Factory container runs on another machine, and — the one that matters — **the GPU script's
+"no usable GPU found" assertion is inverted**. There it is fatal, because it means an
+allocation is quietly serving from CPU at ~60× the cost. Here it is simply true.
+
+Measured: healthy in 9 s, ~286 tok/s prefill, **94 s for one vision call** on a
+4015-token prompt. Timeouts were set from that: `FACTORY_VISION_TIMEOUT` 300 → 1800,
+`FACTORY_PIPELINE_TIMEOUT` 1800 → 5400.
+
+### 27.3 Two gates stood between the model and the pipeline
+
+**The model was live and the pipeline still never called it.** The first run finished in
+four minutes with the server logging nothing, and the job record explained it:
+`vision_degraded: True`, `pipeline_a_preferred_over_degraded_vlm: True` — §22.2's fallback
+was catching a VLM that had never been tried.
+
+`extract_sketch_qwen9b` asks `ensure_factory_vlm_ready()` first, and that returns
+`spark_token_missing` whenever a Spark base URL is set. Its own docstring says a legacy
+non-Spark URL like `:8009` should return `spark_ensure_skipped` — but only when the base URL
+is **unset**, and the compose could not express that:
+
+```yaml
+FACTORY_SPARK_URL: ${FACTORY_SPARK_URL:-http://host.docker.internal:8900}
+```
+
+`${VAR:-default}` substitutes the default for an EMPTY value as well as an unset one, so
+**Spark could never be turned off by configuration**. It has to be, because the same weights
+also run behind a plain llama-server. Changed to `${VAR-default}`; the gate then returns
+`(True, 'spark_ensure_skipped')` and the call goes out.
+
+### 27.4 What the VLM does, against the STL
+
+| pair | without VLM | **with Qwen3.5-9B** | STL truth | error |
+|---|---|---|---|---|
+| **complex_drawing_1** | 660 × 350 | **660 × 495 × 6** | 660 × 495 × 6 | **0.0 % — EXACT** |
+| easy_drawing_1 | 282 × 230 × 8 | 72 × 54 × 8 | 186 × 80 × 8 | 61.3 % (was 187 %) |
+| normaldrawing_1 | 1150 × 550 × 3.2 | 1150 × 550 × 3.2 | *see §17.5* | exact vs the drawing |
+| normaldrawing_2 | 702 × 94 | 110 × 110 × 2 | 762 × 220 | 89.6 % (was 57 %) |
+| complex_drawing_2 | refused | refused | 600 × 480 | — |
+
+**The STL gate is 1/5, from 0/5.** Two pairs improved — one of them to nothing — one
+regressed, one held, one still refuses.
+
+That the pair which passes is `complex_drawing_1` is not luck: §21 established it is the
+only sheet in this corpus whose STL is a flat plate at all (bbox fill 0.991), and §19.1
+established it is one of the four the deterministic lane cannot read, having no part face.
+It is exactly the case the VLM exists for, and the VLM got it exactly right — including the
+6 mm gauge.
+
+normaldrawing_1 is unchanged because §22.2's preference keeps Pipeline A's grounded read,
+which is already what the drawing states.
+
+### 27.5 What this does not settle
+
+`normaldrawing_2` got worse, and one pair moving each way on a corpus of five is not a
+verdict on the VLM — it is two data points. §23.3 stands.
+
+And this is CPU inference: 160–250 s per job against the H200's GPU, which is the
+configuration the product ships. Nothing here measures production latency.

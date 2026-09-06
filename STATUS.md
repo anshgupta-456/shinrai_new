@@ -679,8 +679,36 @@ raised it would take down the very job the catch protects — its body is wrappe
 `__str__` raises to prove it.
 Gates: vision **466/3** (+9) · kernel **646/1** · eval **42/0** · api **10/0** — every failure pre-existing.
 
-**NEXT:** (1) Get the 15–20 pairs — §23.3 stands: five, two mismatched, cannot choose between outline premises.
-(2) Then premise B on that corpus, which now has a detector that feeds it. (3) Re-run with the VLM up; still unmeasured.
+**▶ 2026-09-06 THE REAL Qwen3.5-9B ON THE H200's CPU — THE STL GATE OPENS: 1/5, complex_drawing_1 EXACT.** Report §27.
+🔴 **CORRECTION: the server was reachable all along.** `ssh h200` failed only because the config is at
+`~/.ssh/config.txt`, not `~/.ssh/config` — and **`192.168.2.69`, which this report has been calling "the LAN OCR
+machine", IS `hcd-dept-h200`.** The OCR was on the server the whole time. On it already: `Qwen3.5-9B-Q4_K_M.gguf`
+(5.68 GB) + `mmproj-F16.gguf` + `~/llamacpp/llama-server` + `~/cudalibs` + `gpurun`, **128 cores / 1 TB RAM**.
+**WHY CPU:** `gpurun --status` = **0.1 GPU-h of 90/week remaining**. The existing `h200-start-qwen9b-8009.sh` runs under
+`gpurun`, so with the budget spent the vision lane has nowhere to go — and the laptop alternative is worse (no NVIDIA
+GPU at all). New `ops/h200-start-qwen9b-cpu.sh`: same approved weights, no `gpurun`, `-ngl 0`, `--host` for the LAN, and
+🔑 **the GPU script's "no usable GPU found" assertion INVERTED** — there it is fatal (an allocation serving from CPU at
+~60× cost); here it is simply true. Measured: healthy in 9 s, ~286 tok/s prefill, **94 s per vision call**; timeouts set
+from that (`VISION_TIMEOUT` 300→1800, `PIPELINE_TIMEOUT` 1800→5400).
+🔑 **TWO GATES STOOD BETWEEN A LIVE MODEL AND THE PIPELINE.** The first run finished in 4 min with the server logging
+NOTHING, and the job record explained it: `vision_degraded: True`, `pipeline_a_preferred_over_degraded_vlm: True` —
+§22.2's fallback was catching a VLM that had never been tried. `extract_sketch_qwen9b` calls
+`ensure_factory_vlm_ready()` first, which returns `spark_token_missing` whenever a Spark base URL is set; its own
+docstring says a legacy `:8009` URL should return `spark_ensure_skipped`, but only when the base is UNSET — and the
+compose could not express that: **`${VAR:-default}` substitutes the default for an EMPTY value too, so Spark could
+never be turned off by configuration.** It has to be, because the same weights also run behind a plain llama-server.
+Changed to `${VAR-default}` → gate returns `(True, 'spark_ensure_skipped')` and the call goes out.
+**MEASURED vs the STL:** **complex_drawing_1 660×495×6 = truth 660×495×6 — 0.0 %, EXACT** (was 660×350) · easy_1
+72×54×8 **61.3 %** (was 187 %) · normal_1 1150×550×3.2 unchanged (exact vs its drawing; its STL is the §17.5 mismatch) ·
+normal_2 110×110 **89.6 %** (was 57 % — regressed) · complex_2 still refused. **STL gate 0/5 → 1/5.**
+🔑 **The pair that passes is not luck:** complex_1 is the ONLY sheet whose STL is a flat plate at all (fill 0.991, §21)
+AND one of the four the deterministic lane cannot read (no part face, §19.1). It is exactly the case the VLM exists
+for, and it got it exactly right — including the 6 mm gauge.
+⚠ **Not a verdict on the VLM:** one pair each way on a corpus of five is two data points; §23.3 stands. And this is CPU
+inference (160–250 s/job) — nothing here measures the production GPU latency.
+
+**NEXT:** (1) Get the 15–20 pairs — §23.3 stands. (2) Why normal_2 regressed under the VLM. (3) Re-run on the GPU when
+the weekly quota resets, for latency and for whether GPU/CPU change the readings.
 
 **▶ 2026-09-05 FACTORY CAD — EVERY RECORDED CORPUS FAILURE HAS A CODE-SIDE ANSWER; PHASE 0 (THE BOX RUN) IS THE GATE.**
 Plan and architecture: `docs/factory/CAD-ARCHITECTURE-PLAN-2026-09-05.md` (evidence-first, kernel-owned).

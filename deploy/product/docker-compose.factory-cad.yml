@@ -105,8 +105,13 @@ services:
       FACTORY_VISION_BACKEND: ${FACTORY_VISION_BACKEND:-qwen9b}
       FACTORY_WORKER_DEFAULT: ${FACTORY_WORKER_DEFAULT:-qwen9b}
       FACTORY_VLM_NO_GENIUS_FALLBACK: ${FACTORY_VLM_NO_GENIUS_FALLBACK:-1}
-      FACTORY_SPARK_URL: ${FACTORY_SPARK_URL:-http://host.docker.internal:8900}
-      SHINRAI_SPARK_URL: ${SHINRAI_SPARK_URL:-http://host.docker.internal:8900}
+      # `${VAR-default}`, not `${VAR:-default}`: with the colon an EMPTY value is
+      # replaced by the default too, so Spark could never be turned off by config.
+      # It has to be, because the same weights also run behind a plain llama-server
+      # (see ops/h200-start-qwen9b-cpu.sh) and `ensure_factory_vlm_ready` demands a
+      # Spark token the moment a base URL is set — refusing the call before it is made.
+      FACTORY_SPARK_URL: ${FACTORY_SPARK_URL-http://host.docker.internal:8900}
+      SHINRAI_SPARK_URL: ${SHINRAI_SPARK_URL-http://host.docker.internal:8900}
       SHINRAI_SPARK_TOKEN: ${SHINRAI_SPARK_TOKEN:-}
       FACTORY_VISION_THINKING: ${FACTORY_VISION_THINKING:-0}
       FACTORY_VISION_MAX_TOKENS: ${FACTORY_VISION_MAX_TOKENS:-4096}
