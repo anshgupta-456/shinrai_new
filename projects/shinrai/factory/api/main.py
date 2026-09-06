@@ -10,6 +10,7 @@ import json
 import os
 import shutil
 import sys
+import traceback
 import uuid
 from datetime import datetime, timezone
 from enum import Enum
@@ -1278,8 +1279,18 @@ async def _render_pdf_pages_for_job(job_dir: Path, pdf_path: Path) -> list[Path]
                 paths.append(out)
                 if page >= page_count:
                     break
-    except (httpx.ConnectError, httpx.ConnectTimeout, httpx.ReadError):
-        log(f"[factory] ingest render unreachable ({INGEST_URL}) — local pypdfium2 fallback")
+    except httpx.TransportError as exc:
+        # TransportError, not a hand-picked tuple. The old catch listed ConnectError,
+        # ConnectTimeout and ReadError, so a sidecar that ACCEPTED the connection and then
+        # dropped it raised RemoteProtocolError straight past the fallback and killed the
+        # job. Measured 2026-09-06: that took 3 of the 5 customer drawings to `failed` in
+        # ~5 s with "Server disconnected without sending a response" and no other clue.
+        # Every transport-level failure means the same thing here — the sidecar did not
+        # answer — and the docstring already promised to fall back on it.
+        log(
+            f"[factory] ingest render unreachable ({INGEST_URL}: "
+            f"{type(exc).__name__}) — local pypdfium2 fallback"
+        )
         return _render_pdf_local(job_dir, pdf_path)
     return paths
 
@@ -1374,15 +1385,38 @@ async def _run_upload_pipeline_switched(
             meta = (job.ir or {}).get("metadata") if isinstance(job.ir, dict) else {}
             if not vr and isinstance(meta, dict) and isinstance(meta.get("verify_report"), dict):
                 vr = meta["verify_report"]
-            if (
-                job.ir
-                and isinstance(vr, dict)
+            # ALWAYS EMIT, NEVER CLAIM — on the path users actually use.
+            #
+            # The clean promotion below requires verify to pass AND no clarify at all, so
+            # every job with an open question stopped here with no geometry. That is the
+            # behaviour the directive removed, and it was fixed only in
+            # `_finalize_job_from_ir_inplace` — which this path reaches solely through the
+            # condition below. `/jobs/from-ir` got the change; `/jobs` did not, and the
+            # smoke that proved it passed because it tested from-ir. Measured on the
+            # container 2026-09-06: two drawings produced an IR with a real plate and were
+            # still handed to the operator as `needs_clarify` with no SCAD, no STL, no STEP.
+            _codes = [
+                str(c.get("code") or "") for c in (job.clarify or []) if isinstance(c, dict)
+            ] + [str(c) for c in (job.blocking_clarify_codes or [])]
+            emit_under_review = bool(
+                always_emit()
+                and isinstance(job.ir, dict)
+                and (job.ir.get("entities") or [])
+                and not blocks_geometry(_codes)
+            )
+            clean_promote = (
+                isinstance(vr, dict)
                 and vr.get("ok")
                 and not (job.clarify or [])
                 and not (job.blocking_clarify_codes or [])
-            ):
+            )
+            if job.ir and (clean_promote or emit_under_review):
                 await _finalize_job_from_ir_inplace(job, job_dir, job.ir, recorder=rec)
-                log(f"[factory] job={job_id} promoted-after-bolt-repair status={job.status}")
+                log(
+                    f"[factory] job={job_id} "
+                    f"{'promoted-after-bolt-repair' if clean_promote else 'emitted-under-review'} "
+                    f"status={job.status} readiness={job.readiness}"
+                )
                 if vision_images:
                     hero = _hero_vision_image(vision_images, job.ir)
                     await _try_mesh_preview(job, job_dir, hero)
@@ -1413,7 +1447,11 @@ async def _run_upload_pipeline_switched(
         job.errors = [f"pipeline_failed: {exc}"]
         _save_job(job)
         _finish_trace(job, job_dir, rec)
-        log(f"[factory] job={job_id} failed: {exc}")
+        # The message alone said "Server disconnected without sending a response" and
+        # named neither the call nor the line, which cost a container run to diagnose.
+        log(f"[factory] job={job_id} failed: {type(exc).__name__}: {exc}")
+        for _line in traceback.format_exc().splitlines():
+            log(f"[factory]   {_line}")
 
 
 def _job_path(job_id: str) -> Path:

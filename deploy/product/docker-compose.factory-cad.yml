@@ -86,6 +86,13 @@ services:
       FACTORY_UNLIMITED_OCR_URL: ${SHINRAI_UNLIMITED_OCR_URL:-http://host.docker.internal:9010}
       FACTORY_UNLIMITED_OCR_TIMEOUT: ${FACTORY_UNLIMITED_OCR_TIMEOUT:-300}
 
+      # Direct OCR — a crop-capable PaddleOCR the API calls itself when the ingest
+      # sidecar is absent. Empty by default, which is exactly today's behaviour.
+      # ORIENTATIONS is load-bearing and not cosmetic: without it the service reads a JIS
+      # vertical dimension upside-down (660 comes back as 099). See report §20.
+      FACTORY_DIRECT_OCR_URL: ${FACTORY_DIRECT_OCR_URL:-}
+      FACTORY_DIRECT_OCR_ORIENTATIONS: ${FACTORY_DIRECT_OCR_ORIENTATIONS:-0,90,270}
+
       # Factory VLM = Spark-managed Qwen3.5-9B (alias factory-vlm → :8083 + mmproj).
       # Laptop reaches it via SSH LocalForward. Do NOT default to legacy :8009.
       FACTORY_QWEN9B_VL_URL: ${FACTORY_QWEN9B_VL_URL:-http://host.docker.internal:8083/v1}

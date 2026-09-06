@@ -480,6 +480,84 @@ Switch `FACTORY_ALWAYS_EMIT` (default ON) makes it reversible. 7 new policy test
 Gates: kernel **642/1** · vision **420/3** · api **10/0** + smoke **13/13** · eval **42/0** · `git diff --check` clean —
 every failure pre-existing.
 
+**▶ 2026-09-05 THE DIMENSIONS WERE NEVER MISSING — THEY WERE UPSIDE-DOWN. First pair the pipeline reads correctly.**
+Report §19. Chasing "3 of 5 drawings find no part face" went three steps and landed somewhere better:
+**(1)** the failing pages do not fragment and are not small — **the outline LEAKS** (background component 0.91–0.97 of
+the page and containing the part's interior; 0.80 on the one that works). **(2)** Sealing does NOT fix it
+(`seal_sweep.py`, 0→2 mm: aspect never converges — complex_1 runs 0.443→0.916→0.307→1.205; two pairs find no face at
+any radius). 🔑 And **easy_1's "working" face is wrong too** (aspect 0.953 vs truth 2.325) — **the ink lane finds the
+correct part on 1 of 5 drawings.** **(3)** Looking at the drawing explained it: complex_1 is a faint fax with **NO LINE
+WEIGHT HIERARCHY** — outline drawn the same weight as the dimension lines, chains running through the part. **The
+premise the whole ink-face lane rests on does not hold on this corpus.**
+🔴 **THEN THE REAL ONE: the extents are not read at all** — 660, 495, 600, 480, 762, 220 absent from their own drawings'
+OCR. They sit on **vertical** dimension lines, written as rotated text, and the OCR reads the rotation the wrong way
+round. The regions ARE found with correct boxes: `099` at h/w 2.2 → rotated 180° = **`660`**. 🔑 **`991` and `911` — the
+values the 2026-09-04 re-score blamed for a 495×660 part reading as 991×911 — are vertical dimensions read upside-down.
+They were never noise.** Measured: normal_1 `OGG`→**550** (the height §17.3 wrote off as unreadable) · `ISć`→551 ·
+`00ż`→200 · `９ＴＧ`→215; complex_1 `099`→**660**; easy_1 + normal_2 have zero tall regions.
+**BUILT** `vision/engineering_parser/vertical_text.py` (+21 tests, every case a real corpus read). 🔑 **The accept rule
+is a drafting fact, not a threshold: a dimension is NEVER written with a leading zero** — which is exactly what
+separates `099` from `660`, both otherwise well-formed digits. A rotated read replaces the original only when it is a
+dimension and the original is not, so `'991'→'-'` correctly KEEPS 991 rather than losing a value. Second finding on the
+way in: `parse_dimensions_from_ocr` takes VALUES from the whole-page string and uses regions only for bboxes, so a
+corrected region alone changes nothing — `rewrite_ocr_text` carries each correction into the text in place.
+**MEASURED:** normal_1 **14.0% → 8.3%**, extent now **1150 × 550** from **`ocr_positioned`** (a number that was READ,
+rank 5) instead of `cv` (measured off the pixels, rank 4). 🔑 **1150 × 550 is EXACTLY what the drawing states — against
+the drawing's own dimensions the error is now ZERO**; the residual 8.3% is entirely the §17.5 STL mismatch (that STL is
+1150×600×191, an assembly, not this 3.2t blank). **The first pair the pipeline reads correctly.** The other four are
+unchanged — complex_1 has no part face, so its recovered `660` has nowhere to bind.
+Gates: vision **441/3** (+21) · kernel **642/1** · api **10/0** · eval **42/0** — every failure pre-existing.
+
+> 🔴 **CORRECTION 2026-09-06 — THE BLOCK ABOVE IS WRONG (report §20).** `vertical_text` solves a problem that existed
+> only in the MEASURING INSTRUMENT. `factory_ocr.DIRECT_OCR_ORIENTATIONS` defaults to **`"0,90,270"`** and
+> `direct_ocr_text` sends it on every call — but **`ink_extent_gate.py` and every `phase0-2026-09-05/` probe sent
+> `language` alone.** With the parameter restored the OCR reads all of it unaided: `660`, `550`, `215`, `200` all come
+> back and `099` never appears. Re-scored with the harness fixed, the extent gate is **byte-identical with the lane on
+> and off**. Default flipped to **OFF**; the module is kept and tested for an OCR endpoint that cannot be told to try
+> orientations, and must never again be defaulted on for a win a correctly-configured service already delivered.
+> 🔴 **Every extent-gate number in §13–§19 was measured against an OCR configured worse than the product's.** Honest
+> re-run: complex_1 **65.3%** · complex_2 **78.8%** · easy_1 no plate · **normal_1 95.6%** (51 × 40, not 8.3%/1150×550)
+> · **normal_2 99.1%** (was 90.2%). **The §19 headline does not survive** — `1150 × 550` was an artifact of a degraded
+> OCR returning 30 regions, four of which the lane happened to curate.
+> 🔑 **THE FINDING THAT REPLACES IT: the extent binding gets WORSE when handed more, and more correct, OCR.** 30 regions
+> → 14% error; 42 regions *including the true height* → 96% error. No OCR change fixes that — `bind_plate_extent` is
+> out-voted by callouts as the region count rises, and §17.2's `_wxh_callout` guard misses `L 57×40` because production
+> tokenises it differently. **That is the defect worth chasing**, and it was invisible while the gate ran on a thinner
+> OCR. `ink_extent_gate.py` now sends the production orientations and says why.
+> 🔑 **Method lesson:** a harness must be configured like the product it measures. This lane recovered exactly the
+> numbers a human can see on the page, with a principled accept rule and 21 green tests — none of which was evidence
+> the pipeline needed it. No test could have caught this; every test was consistent with the harness, and the harness
+> was wrong. What caught it was being asked where the numbers come from.
+
+**▶ 2026-09-06 THE FIVE DRAWINGS THROUGH THE REAL CONTAINER — 0/5 → 4/5 WITH SCAD+STL+STEP+DXF.** Report §21.
+Rebuilt `shinrai-factory-cad` from today's tree with `FACTORY_DIRECT_OCR_URL` + `FACTORY_DIRECT_OCR_ORIENTATIONS`
+(both now wired in `deploy/product/docker-compose.factory-cad.yml`, empty by default). API, always-emit gates,
+deterministic lane, **compile** and **render** all real; VLM/ingest/Spark down.
+🔴 **FIRST RUN WAS 0/5 AND CONTRADICTED §18's in-process claim of 4/5.** Two defects only the container could find:
+**(1) A fail-soft path that was not fail-soft.** `_render_pdf_pages_for_job` caught `(ConnectError, ConnectTimeout,
+ReadError)`; the down ingest sidecar raised **`RemoteProtocolError`** for 3 of 5 drawings, which went straight past the
+fallback and killed the job in ~5 s with "Server disconnected without sending a response" and no clue as to the call.
+Now `except httpx.TransportError` (the base class) — every transport failure means the same thing here. Traceback is
+now logged; the missing one cost two rebuilds.
+**(2) 🔑 ALWAYS-EMIT NEVER REACHED THE PATH USERS USE.** The upload path promotes to CAD through ONE condition that
+required verify to pass **and no clarify at all** — and `_finalize_job_from_ir_inplace`, where §18 implemented the
+directive, is reachable only through it. So every job with an open question still stopped with no geometry.
+**`/jobs/from-ir` got the directive; `/jobs` did not — and the smoke passed 13/13 because it tested from-ir.** The path
+that was easy to test was tested; the path users actually use was not. Same shape as §20: the instrument agreed with
+itself.
+**SECOND RUN — 4/5 emit SCAD+STL+STEP+DXF**, all `ready` / `review_required`, none `quote_ready`, each with a named
+defect: complex_1 **660** × 350 (width EXACTLY right, truth 660×495) · easy_1 282×230×8 · normal_1 576×551 ·
+normal_2 702×94×2. The fifth (complex_2) is refused **correctly** — `no_entities` is in `NO_GEOMETRY_CODES`, so §18's
+honest boundary works on a real drawing, not just a fixture.
+⚠ **This does NOT show accuracy** — none would pass the 2 % gate (576×551 for a part the drawing dimensions 1150×550).
+The directive was never about accuracy; it is about the operator getting a model and a defect list instead of a
+refusal, and that is now true on the real path. VLM down throughout, so the vision fallback stays unmeasured.
+Gates: api **10/0** · always-emit smoke **13/13** · `git diff --check` clean.
+
+**NEXT:** (1) why `bind_plate_extent` degrades as OCR improves — `L 57×40` binding as the extent on normal_1 under
+production OCR. (2) The ink-face premise fails on 4/5 customer sheets (no line-weight hierarchy). (3) Re-run with the
+VLM up — the vision fallback is the one lane still entirely unmeasured.
+
 **▶ 2026-09-05 FACTORY CAD — EVERY RECORDED CORPUS FAILURE HAS A CODE-SIDE ANSWER; PHASE 0 (THE BOX RUN) IS THE GATE.**
 Plan and architecture: `docs/factory/CAD-ARCHITECTURE-PLAN-2026-09-05.md` (evidence-first, kernel-owned).
 Built this day, source-verified, each gated + recorded per job, none measured on the box (unreachable):

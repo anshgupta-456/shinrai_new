@@ -1,0 +1,427 @@
+[
+  {
+    "pair": "complex_drawing_1",
+    "truth": [
+      660.0,
+      495.0,
+      6.0
+    ],
+    "tall_regions": [
+      {
+        "bbox": [
+          1229.0,
+          1105.0,
+          1284.0,
+          1225.0
+        ],
+        "aspect": 2.18,
+        "before": "ç91",
+        "after": "8",
+        "changed": true
+      },
+      {
+        "bbox": [
+          1223.0,
+          1537.0,
+          1278.0,
+          1646.0
+        ],
+        "aspect": 1.98,
+        "before": "991",
+        "after": "-",
+        "changed": true
+      },
+      {
+        "bbox": [
+          2136.0,
+          1683.0,
+          2188.0,
+          1798.0
+        ],
+        "aspect": 2.21,
+        "before": "099",
+        "after": "660",
+        "changed": true
+      },
+      {
+        "bbox": [
+          691.0,
+          1872.0,
+          752.0,
+          1996.0
+        ],
+        "aspect": 2.03,
+        "before": "乙9ト",
+        "after": "162",
+        "changed": true
+      },
+      {
+        "bbox": [
+          900.0,
+          2007.0,
+          947.0,
+          2094.0
+        ],
+        "aspect": 1.85,
+        "before": "ヤヤ",
+        "after": "44",
+        "changed": true
+      },
+      {
+        "bbox": [
+          2038.0,
+          2113.0,
+          2072.0,
+          2174.0
+        ],
+        "aspect": 1.79,
+        "before": "や",
+        "after": "",
+        "changed": true
+      },
+      {
+        "bbox": [
+          837.0,
+          2294.0,
+          904.0,
+          2497.0
+        ],
+        "aspect": 3.03,
+        "before": "0911",
+        "after": "-",
+        "changed": true
+      },
+      {
+        "bbox": [
+          1920.0,
+          2389.0,
+          1978.0,
+          2531.0
+        ],
+        "aspect": 2.45,
+        "before": "20+:",
+        "after": "--",
+        "changed": true
+      }
+    ],
+    "total_regions": 49
+  },
+  {
+    "pair": "complex_drawing_2",
+    "truth": [
+      600.0,
+      480.0,
+      15.0
+    ],
+    "tall_regions": [
+      {
+        "bbox": [
+          937.0,
+          61.0,
+          965.0,
+          130.0
+        ],
+        "aspect": 2.46,
+        "before": "「",
+        "after": "",
+        "changed": true
+      },
+      {
+        "bbox": [
+          907.0,
+          103.0,
+          915.0,
+          118.0
+        ],
+        "aspect": 1.88,
+        "before": "_",
+        "after": "",
+        "changed": true
+      },
+      {
+        "bbox": [
+          1880.0,
+          384.0,
+          1914.0,
+          488.0
+        ],
+        "aspect": 3.06,
+        "before": "17++",
+        "after": "ネル",
+        "changed": true
+      },
+      {
+        "bbox": [
+          1791.0,
+          472.0,
+          1822.0,
+          643.0
+        ],
+        "aspect": 5.52,
+        "before": "890Lz-&M",
+        "after": "It.",
+        "changed": true
+      },
+      {
+        "bbox": [
+          1877.0,
+          485.0,
+          1917.0,
+          550.0
+        ],
+        "aspect": 1.62,
+        "before": "「」",
+        "after": "イア",
+        "changed": true
+      },
+      {
+        "bbox": [
+          1840.0,
+          499.0,
+          1869.0,
+          583.0
+        ],
+        "aspect": 2.9,
+        "before": "é-",
+        "after": "-13",
+        "changed": true
+      },
+      {
+        "bbox": [
+          1932.0,
+          555.0,
+          1961.0,
+          665.0
+        ],
+        "aspect": 3.79,
+        "before": "IO'Z=+",
+        "after": "=2.UMl",
+        "changed": true
+      },
+      {
+        "bbox": [
+          1826.0,
+          609.0,
+          1876.0,
+          789.0
+        ],
+        "aspect": 3.6,
+        "before": "1筏華半L丼",
+        "after": "廿7未実装償",
+        "changed": true
+      },
+      {
+        "bbox": [
+          1882.0,
+          663.0,
+          1916.0,
+          737.0
+        ],
+        "aspect": 2.18,
+        "before": "コザ",
+        "after": "",
+        "changed": true
+      },
+      {
+        "bbox": [
+          1853.0,
+          689.0,
+          1860.0,
+          701.0
+        ],
+        "aspect": 1.71,
+        "before": "-",
+        "after": "",
+        "changed": true
+      },
+      {
+        "bbox": [
+          1927.0,
+          709.0,
+          1965.0,
+          786.0
+        ],
+        "aspect": 2.03,
+        "before": "舟上",
+        "after": "片研",
+        "changed": true
+      },
+      {
+        "bbox": [
+          1887.0,
+          733.0,
+          1914.0,
+          784.0
+        ],
+        "aspect": 1.89,
+        "before": "日9",
+        "after": "Hh",
+        "changed": true
+      },
+      {
+        "bbox": [
+          1548.0,
+          829.0,
+          1569.0,
+          891.0
+        ],
+        "aspect": 2.95,
+        "before": "ＥヤＳ",
+        "after": "",
+        "changed": true
+      },
+      {
+        "bbox": [
+          1625.0,
+          1200.0,
+          1647.0,
+          1242.0
+        ],
+        "aspect": 1.91,
+        "before": "10+",
+        "after": "-",
+        "changed": true
+      },
+      {
+        "bbox": [
+          527.0,
+          1318.0,
+          552.0,
+          1389.0
+        ],
+        "aspect": 2.84,
+        "before": "９'1ОＬ",
+        "after": "101",
+        "changed": true
+      },
+      {
+        "bbox": [
+          529.0,
+          1602.0,
+          553.0,
+          1664.0
+        ],
+        "aspect": 2.58,
+        "before": "ヤB乙ı",
+        "after": "",
+        "changed": true
+      },
+      {
+        "bbox": [
+          1622.0,
+          1607.0,
+          1649.0,
+          1661.0
+        ],
+        "aspect": 2.0,
+        "before": "O！",
+        "after": "",
+        "changed": true
+      },
+      {
+        "bbox": [
+          1172.0,
+          2991.0,
+          1180.0,
+          3004.0
+        ],
+        "aspect": 1.62,
+        "before": "-",
+        "after": "",
+        "changed": true
+      }
+    ],
+    "total_regions": 113
+  },
+  {
+    "pair": "easy_drawing_1",
+    "truth": [
+      186.0,
+      80.0,
+      8.0
+    ],
+    "tall_regions": [],
+    "total_regions": 47
+  },
+  {
+    "pair": "normaldrawing_1",
+    "truth": [
+      1150.0,
+      600.0,
+      191.0
+    ],
+    "tall_regions": [
+      {
+        "bbox": [
+          5647.0,
+          2240.0,
+          5746.0,
+          2402.0
+        ],
+        "aspect": 1.64,
+        "before": "ISć",
+        "after": "551",
+        "changed": true
+      },
+      {
+        "bbox": [
+          1583.0,
+          2787.0,
+          1682.0,
+          2954.0
+        ],
+        "aspect": 1.69,
+        "before": "OGG",
+        "after": "550",
+        "changed": true
+      },
+      {
+        "bbox": [
+          1862.0,
+          3084.0,
+          1951.0,
+          3246.0
+        ],
+        "aspect": 1.82,
+        "before": "00ż",
+        "after": "200",
+        "changed": true
+      },
+      {
+        "bbox": [
+          5657.0,
+          3147.0,
+          5756.0,
+          3319.0
+        ],
+        "aspect": 1.74,
+        "before": "９ＴＧ",
+        "after": "215",
+        "changed": true
+      },
+      {
+        "bbox": [
+          3366.0,
+          3195.0,
+          3435.0,
+          3329.0
+        ],
+        "aspect": 1.94,
+        "before": "00",
+        "after": "-",
+        "changed": true
+      }
+    ],
+    "total_regions": 30
+  },
+  {
+    "pair": "normaldrawing_2",
+    "truth": [
+      761.6000000238419,
+      220.0,
+      19.200000047683716
+    ],
+    "tall_regions": [],
+    "total_regions": 32
+  }
+]

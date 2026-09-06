@@ -59,6 +59,8 @@ ALLOWED_SWITCHES: frozenset[str] = frozenset(
         "FACTORY_INK_LOOP_MAX_LEVEL",
         "FACTORY_HOLE_SYMBOLS",
         "FACTORY_ALWAYS_EMIT",
+        "FACTORY_VERTICAL_REREAD",
+        "FACTORY_VERTICAL_ASPECT",
         "FACTORY_HOLE_SYMBOL_MIN_SCORE",
     }
 )

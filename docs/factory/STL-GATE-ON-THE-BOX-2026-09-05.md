@@ -1059,3 +1059,260 @@ Seven new policy tests pin the boundary: a hard blocker still permits a model; a
 dimension is flagged not refused; only the absence of geometry refuses; the two sets answer
 different questions; the default is on; the switch is registered; and every no-geometry code
 is also hard.
+
+---
+
+## 19. The dimensions were never missing — they were upside-down
+
+§17.3 concluded that normaldrawing_1's height dimensions are "rotated text the OCR never
+returns", and sent the height binding to a measurement off the pixels instead. That was
+wrong, and the way it was wrong is the most useful thing found in this whole report.
+
+### 19.1 Following the face problem to somewhere better
+
+The step after §18 was "3 of 5 drawings find no part face". It went:
+
+1. **The failing pages do not fragment and are not small — the outline LEAKS.** The
+   background component covers 0.91–0.97 of the page and contains the part's interior; on
+   normaldrawing_1, which works, it is 0.80.
+2. **Sealing does not fix it.** `phase0-2026-09-05/seal_sweep.py`, closing radius 0 → 2 mm:
+   the aspect never converges (complex_1 runs 0.443 → 0.916 → 0.307 → 1.205), complex_2 and
+   normaldrawing_2 find no face at any radius, and `bg frac` stays above 0.87 throughout.
+   Worse, **easy_drawing_1's "working" face is wrong too** — aspect 0.953 against a truth
+   of 2.325. The ink lane finds the correct part on **1 of 5** drawings.
+3. **Looking at the drawing explained it.** complex_drawing_1 is a faint fax with **no line
+   weight hierarchy at all** — the outline is drawn the same weight as the dimension lines —
+   and dimension chains run through the part. The premise the whole ink-face lane rests on
+   does not hold on this corpus.
+
+And then, checking whether the extents were at least *readable*: **they are not read at all.**
+660, 495, 600, 480, 762, 220 — none present in the OCR text of their own drawings.
+
+### 19.2 The cause, and the thing it explains
+
+The extents are on **vertical** dimension lines, written as rotated text, and the OCR reads
+that rotation the wrong way round. The regions are found, with correct boxes:
+
+| detected | box | h/w | rotated 180° |
+|---|---|---|---|
+| `099` | (2136,1683)–(2188,1798) | 2.2 | **`660`** |
+| `991` | (1223,1537)–(1278,1646) | 2.0 | — |
+| `0911` | | 3.0 | — |
+
+**`991` and `911` — the values the 2026-09-04 re-score blamed for a 495 × 660 part reading
+as 991 × 911 — are vertical dimensions read upside-down.** They were never noise. Measured
+across the corpus (`phase0-2026-09-05/vertical_probe.py`, `vertical.json`):
+
+```
+normaldrawing_1   'OGG' -> '550'   'ISć' -> '551'   '00ż' -> '200'   '９ＴＧ' -> '215'
+complex_drawing_1 '099' -> '660'
+easy_drawing_1 / normaldrawing_2 — no tall regions at all
+```
+
+`550` is the plate height §17.3 wrote off as unreadable.
+
+### 19.3 The rule that decides a replacement
+
+A rotation must not be applied blindly: `'991' → '-'` would **lose** a value. So a rotated
+read replaces the original **only when it is a plausible dimension and the original is
+not** — and the discriminator is a drafting fact rather than a threshold:
+
+> **A dimension is never written with a leading zero.**
+
+That is exactly what separates `099` from `660`, which are otherwise both well-formed
+digits. On the measured corpus the rule accepts every correct recovery and refuses every
+one that would have lost a value.
+
+One thing the code made clear on the way in: `parse_dimensions_from_ocr` takes its VALUES
+from the whole-page string and uses regions only to attach a bbox afterwards, so correcting
+a region alone changes nothing — `660` has to be in the text. `rewrite_ocr_text` replaces
+each token in place (preserving order and spacing, which other readers key on) and appends
+only when the original token cannot be found.
+
+### 19.4 What it measures
+
+| pair | before | after |
+|---|---|---|
+| **normaldrawing_1** | 1150 × 516, 14.0%, source `cv` | **1150 × 550, 8.3%, source `ocr_positioned`** |
+| complex_drawing_1 | 65.3% | 65.3% |
+| complex_drawing_2 | 78.8% | 78.8% |
+| normaldrawing_2 | 90.2% | 90.2% |
+| easy_drawing_1 | no plate | no plate |
+
+**1150 × 550 is exactly what the drawing states.** Against the drawing's own dimensions the
+error is now **zero** — the residual 8.3% is entirely the STL/drawing mismatch of §17.5
+(that STL is 1150 × 600 × 191, an assembly, not this 3.2 t blank). And the source moved from
+`cv` (a measurement off the pixels, rank 4) to `ocr_positioned` (a number that was READ,
+rank 5). **This is the first pair the pipeline reads correctly.**
+
+complex_drawing_1 is unchanged because it has no part face, so `bind_plate_extent` never
+runs: its recovered `660` is in the text with nowhere to bind. That is §19.1's problem, not
+this one.
+
+### 19.5 Default ON
+
+Flipped on the only ground truth that exists: one pair decisively better, four unchanged,
+none regressed, and the accept rule is conservative by construction. The cost is one OCR
+round trip per tall region, capped at `MAX_REREADS = 40`; `FACTORY_VERTICAL_REREAD=0`
+reverses it. The corpus is five pairs — that is thin, and it is why the switch exists.
+
+### 19.6 Gates
+
+| suite | result |
+|---|---|
+| vision | **441 / 3** (+21 new) — pre-existing only |
+| kernel | **642 / 1** — pre-existing only |
+| api | **10 / 0** |
+| eval | **42 / 0** |
+
+---
+
+## 20. CORRECTION — §19 was measured against a harness defect, not a pipeline defect
+
+**§19 is wrong and this section supersedes it.** The vertical re-read it describes solves a
+problem that existed only in the measuring instrument.
+
+### 20.1 What was wrong
+
+`factory_ocr.DIRECT_OCR_ORIENTATIONS` defaults to **`"0,90,270"`**, and `direct_ocr_text`
+sends it on every call. **`ink_extent_gate.py` and every probe in `phase0-2026-09-05/` sent
+`language` alone.** With that parameter restored, the OCR reads rotated text correctly by
+itself:
+
+| token | probe (no orientations) | production (`0,90,270`) |
+|---|---|---|
+| `660` (complex_1) | not read — comes back `099` | **read** |
+| `550` (normal_1) | not read | **read** |
+| `215`, `200` (normal_1) | not read | **read** |
+
+Every recovery §19 credits to `vertical_text` was already available. Re-scored with the
+harness fixed, the extent gate is **byte-identical with the lane on and off**. The module is
+kept, tested, and now defaults **OFF**; it earns its place only against an OCR endpoint that
+cannot be told to try orientations.
+
+### 20.2 What the honest numbers are
+
+Every extent-gate figure in §13–§19 was measured against an OCR configured worse than the
+product's. Re-run with `orientations="0,90,270"`:
+
+| pair | §19 claimed | **production OCR** |
+|---|---|---|
+| complex_drawing_1 | 65.3% | 65.3% |
+| complex_drawing_2 | 78.8% | 78.8% |
+| easy_drawing_1 | no plate | no plate |
+| **normaldrawing_1** | **8.3%** (1150 × 550) | **95.6%** (51 × 40) |
+| **normaldrawing_2** | 90.2% | **99.1%** (20 × 2) |
+
+**The headline result of §19 does not survive.** `1150 × 550` was an artifact of a degraded
+OCR returning 30 regions, four of which this lane happened to curate. Production returns 42
+regions — including the correct 550, 215 and 200 — and the binding then picks **51 × 40**
+from a stock-angle callout (`L 57×40`, §15's failure mode in a new disguise).
+
+### 20.3 The finding that replaces it
+
+**The extent binding gets WORSE when handed more, and more correct, OCR.** 30 regions → 14%
+error; 42 regions including the true height → 96% error. That is not a reading problem and
+no OCR change will fix it: `bind_plate_extent` is being out-voted by callouts as the region
+count rises, and the `_wxh_callout` guard added in §17.2 does not catch `L 57×40` because
+production's OCR tokenises it differently.
+
+That is the defect worth chasing, and it was invisible for as long as the gate ran against a
+thinner OCR.
+
+### 20.4 What this says about the method
+
+Three things, recorded because the error was cheap to make and expensive to believe:
+
+1. **A harness must be configured like the product it measures.** The gate was written to be
+   independent of the API, and in gaining that independence it silently dropped a parameter
+   the API always sends.
+2. **The lane looked like it worked.** It recovered exactly the numbers a human could see on
+   the page, with a principled accept rule and 21 passing tests. None of that was evidence
+   that the pipeline needed it.
+3. **The check that caught it was asking where the numbers come from.** Nothing in the test
+   suite could have — every test was consistent with the harness, and the harness was wrong.
+
+`ink_extent_gate.py` now sends the production orientations and says why in a comment, so the
+next reading of this corpus starts from what the product actually sees.
+
+---
+
+## 21. The five drawings through the real container — 0/5 → 4/5, and two defects only this run could find
+
+Everything before §20 was measured in-process against a hand-built harness. This is the
+`shinrai-factory-cad` stack: `POST /jobs` with the PDF, poll, read back what the operator
+sees. API, always-emit gates, deterministic lane, **compile** and **render** sidecars all
+real; VLM, ingest, Spark and Unlimited-OCR down, so the vision fallback cannot run.
+
+Rebuilt from today's tree with `FACTORY_DIRECT_OCR_URL=http://host.docker.internal:8829/ocr`
+and `FACTORY_DIRECT_OCR_ORIENTATIONS=0,90,270` — both now wired in
+`deploy/product/docker-compose.factory-cad.yml`, empty by default.
+
+### 21.1 First run: 0/5, and it contradicted the in-process claim
+
+| pair | status | result |
+|---|---|---|
+| complex_1, complex_2, easy_1 | **failed** in ~5 s | `pipeline_failed: Server disconnected without sending a response.` |
+| normaldrawing_1, normaldrawing_2 | **needs_clarify** | an IR with a real plate, and **no artifacts at all** |
+
+§18 claimed "0/5 → 4/5 build a solid" from an in-process probe. The container said **0/5**.
+
+### 21.2 Defect one — a fail-soft path that was not fail-soft
+
+`_render_pdf_pages_for_job` catches `(ConnectError, ConnectTimeout, ReadError)`. The ingest
+sidecar is down; for two drawings that raised `ConnectError` and fell back to local
+pypdfium2, and for the other three it raised **`RemoteProtocolError`**, which went straight
+past the fallback and killed the job.
+
+Now `except httpx.TransportError` — the base class. Every transport failure means the same
+thing here (the sidecar did not answer), which is what the docstring already promised.
+
+The error message named neither the call nor the line, so the traceback is now logged; that
+alone cost two container rebuilds to find.
+
+### 21.3 Defect two — always-emit never reached the path users use
+
+The upload path promotes to CAD only through one condition, and it required verify to pass
+**and no clarify at all**:
+
+```python
+if job.ir and vr.get("ok") and not job.clarify and not job.blocking_clarify_codes:
+    await _finalize_job_from_ir_inplace(...)
+```
+
+`_finalize_job_from_ir_inplace` is where §18 implemented always-emit — so **every job with an
+open question still stopped with no geometry.** `/jobs/from-ir` got the directive; `/jobs`
+did not.
+
+**And the smoke passed 13/13 because it tested `/jobs/from-ir`.** The path that was easy to
+test was tested; the path users actually use was not. That is the whole lesson of this
+section, and it is the same shape as §20: the instrument agreed with itself.
+
+### 21.4 Second run: 4/5 with a full artifact set
+
+| pair | status | readiness | plate w × h × t | artifacts | worklist |
+|---|---|---|---|---|---|
+| complex_drawing_1 | **ready** | review_required | **660** × 350 | scad·stl·step·dxf | dimension_mismatch, degraded_flat_plate |
+| complex_drawing_2 | needs_clarify | review_required | — | — | **multi_part_drawing, no_entities** |
+| easy_drawing_1 | **ready** | review_required | 282 × 230 × 8 | scad·stl·step·dxf | dimension_mismatch |
+| normaldrawing_1 | **ready** | review_required | 576 × 551 | scad·stl·step·dxf | dimension_mismatch |
+| normaldrawing_2 | **ready** | review_required | 702 × 94 × 2 | scad·stl·step·dxf | dimension_mismatch |
+
+**4/5 emit SCAD, STL, STEP and DXF.** Not one is `quote_ready`; every one carries a named
+defect. The fifth is refused **correctly** — `no_entities` is in `NO_GEOMETRY_CODES`, so the
+honest boundary of §18.4 is doing its job on a real drawing rather than a fixture.
+
+`complex_drawing_1` reads its width as **660, exactly right** (truth 660 × 495).
+
+### 21.5 What it does not show
+
+Accuracy. None of these would pass the 2 % gate: 576 × 551 for a part the drawing dimensions
+1150 × 550, 282 × 230 for a 186 × 80 part. The directive was never about accuracy — it is
+about the operator having a model and a defect list instead of a refusal — and that part is
+now true on the real path. The VLM was down throughout, so the vision fallback is still
+unmeasured.
+
+### 21.6 Gates
+
+api **10/0**, always-emit smoke **13/13**, and the run above. Artifacts and the runner are in
+`phase0-2026-09-05/container_run.py` and `container_run.json`.

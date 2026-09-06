@@ -38,11 +38,20 @@ DPI = 200.0
 TOL = 0.02
 
 
+#: The orientations production actually sends (`factory_ocr.DIRECT_OCR_ORIENTATIONS`).
+#: THIS HARNESS OMITTED IT until 2026-09-06, and the omission was not cosmetic: without
+#: it the service reads a JIS vertical dimension upside-down, so `660` came back as `099`
+#: and `550`, `215` and `200` did not come back at all. Every number this gate produced
+#: before that date was measured against an OCR configured worse than the product's.
+OCR_ORIENTATIONS = "0,90,270"
+
+
 def ocr_page(png: Path):
     with open(png, "rb") as fh:
         r = httpx.post(
             OCR, files={"file": ("p.png", fh.read(), "image/png")},
-            data={"language": "japan"}, timeout=300.0,
+            data={"language": "japan", "orientations": OCR_ORIENTATIONS},
+            timeout=400.0,
         )
     r.raise_for_status()
     return r.json().get("results") or []

@@ -28,6 +28,12 @@ from vector_pdf import (
     write_outline_sidecar,
 )
 from factory_kernel.cad_workspace import build_cad_workspace
+from engineering_parser.vertical_text import (
+    reread_vertical_regions,
+    rewrite_ocr_text,
+    rotated_crop_reader,
+    vertical_reread_enabled,
+)
 from factory_kernel.clarify_policy import always_emit
 from factory_kernel.ir import ValidationResult, parse_sketch_ir
 from factory_kernel.ir_from_constraints import ir_from_constraints
@@ -335,8 +341,38 @@ async def run_pipeline_a(
 
     selected_pages = vision_images if vision_images else [image_path]
 
+    # A vertical dimension is written as rotated text and read the wrong way up: measured
+    # on the corpus, `099` is the plate's 660 and `991`/`0911` — the values the 2026-09-04
+    # re-score blamed for a 495 x 660 part reading as 991 x 911 — are the same error. This
+    # runs BEFORE the parse, because the parse takes its values from the page text.
+    vertical_notes: list[str] = []
+    if vertical_reread_enabled():
+        from callout_reread import regions_in_pixels
+
+        px_regions = regions_in_pixels(regions, _units_per_px(image_path))
+        reader = rotated_crop_reader(Path(selected_pages[0]))
+        fixed, vertical_notes = reread_vertical_regions(px_regions, reader)
+        # The re-read worked on pixel copies; carry only the TEXT back to the originals so
+        # every downstream reader keeps the bbox convention it was handed.
+        by_index = {n: r for n, r in enumerate(fixed) if r.get("text_before_rotation")}
+        if by_index:
+            regions = [
+                {**region, "text": by_index[n]["text"],
+                 "text_before_rotation": by_index[n]["text_before_rotation"],
+                 "source": "vertical_reread"}
+                if n in by_index and isinstance(region, dict) else region
+                for n, region in enumerate(regions)
+            ]
+            ocr_text, text_notes = rewrite_ocr_text(ocr_text, regions)
+            vertical_notes += text_notes
+
     # ── Feature Recognition (deterministic lane) ──────────────────────────────
     with rec.stage(StageId.FEATURE_RECOGNITION) as st:
+        if vertical_notes:
+            st.note(
+                "vertical re-read: " + ", ".join(vertical_notes[:8]),
+                ja="縦書き寸法を180度回転して読み直しました。",
+            )
         parse = parse_drawing_pages(selected_pages, ocr_text, regions=regions)
         if callout_reread_enabled():
             # §3.2 — a full-resolution second look at page 1's unresolved callouts.
