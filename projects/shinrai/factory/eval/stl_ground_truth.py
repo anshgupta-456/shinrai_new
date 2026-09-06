@@ -92,16 +92,123 @@ def _read_ascii(text: str) -> list[tuple[tuple[float, float, float], ...]]:
     return tris
 
 
+Triangle = tuple[tuple[float, float, float], ...]
+
+
 def metrics(path: Path) -> SolidMetrics:
+    """Bounding box and signed volume of a closed triangle mesh (whole file)."""
+    tris = read_stl(path)
+    if not tris:
+        raise ValueError(f"{path.name}: no triangles")
+    return metrics_of_triangles(tris)
+
+
+def split_bodies(tris: list[Triangle]) -> list[list[Triangle]]:
+    """Connected components of a triangle soup, largest volume first.
+
+    Two triangles belong to one body when they share a vertex — the customer's STL
+    export writes each shared corner with identical coordinates, so exact-key union-find
+    is enough and no mesh library is needed. Degenerate (zero-volume) components are
+    dropped: a stray sliver is not a part.
+
+    WHY. The 3d_* truths are NESTS — every plate on the fax in one file, the flange and
+    the gusset side by side. One bbox against a nest can never match one drawing; the
+    body can.
+    """
+    parent: dict[tuple[float, float, float], tuple[float, float, float]] = {}
+
+    def find(v):
+        root = v
+        while parent[root] != root:
+            root = parent[root]
+        while parent[v] != root:  # path compression
+            parent[v], v = root, parent[v]
+        return root
+
+    def union(a, b):
+        ra, rb = find(a), find(b)
+        if ra != rb:
+            parent[ra] = rb
+
+    for tri in tris:
+        for v in tri:
+            parent.setdefault(v, v)
+        union(tri[0], tri[1])
+        union(tri[1], tri[2])
+
+    groups: dict[tuple[float, float, float], list[Triangle]] = {}
+    for tri in tris:
+        groups.setdefault(find(tri[0]), []).append(tri)
+
+    bodies = [g for g in groups.values() if metrics_of_triangles(g).volume_mm3 > 1e-9]
+    bodies.sort(key=lambda g: metrics_of_triangles(g).volume_mm3, reverse=True)
+    return bodies
+
+
+def compare_multibody(ours_path: Path, truth_path: Path, *, tol: float = 0.02) -> dict:
+    """Score our solid against the truth BODY it matches best.
+
+    Both files are split into bodies. Each of our bodies is matched greedily to the
+    unused truth body with the smallest worst-case error (bbox + volume, both
+    translation-invariant, so nesting offsets do not matter). ``pass`` means every one
+    of our bodies matched within ``tol``. Truth bodies nobody matched are reported —
+    for a compound truth (three drawings, one STL) that is expected, not a failure.
+
+    The legacy keys (``pass``, ``dim_error_pct``, ``volume_error_pct``, ``findings``,
+    ``ours``, ``truth``) describe the FIRST of our bodies against its match, so the gate
+    runner's report shape does not change. Hausdorff is deliberately absent: it needs a
+    mesh kernel this module refuses to depend on, and bbox+volume already screens.
+    """
+    ours_bodies = split_bodies(read_stl(ours_path))
+    truth_bodies = split_bodies(read_stl(truth_path))
+    if not ours_bodies:
+        raise ValueError(f"{ours_path.name}: no solid body")
+    if not truth_bodies:
+        raise ValueError(f"{truth_path.name}: no solid body")
+
+    ours_m = [metrics_of_triangles(b) for b in ours_bodies]
+    truth_m = [metrics_of_triangles(b) for b in truth_bodies]
+
+    def worst(result: dict) -> float:
+        return max(max(result["dim_error_pct"]), result["volume_error_pct"])
+
+    unused = list(range(len(truth_m)))
+    matches: list[dict] = []
+    for i, om in enumerate(ours_m):
+        scored = sorted(
+            ((worst(r := compare(om, truth_m[j], tol=tol)), j, r) for j in unused),
+            key=lambda t: t[0],
+        )
+        _, j, best = scored[0]
+        unused.remove(j)
+        matches.append({"ours_body": i, "truth_body": j, **best})
+
+    first = matches[0]
+    return {
+        "pass": all(m["pass"] for m in matches),
+        "bbox_ok": first["bbox_ok"],
+        "volume_ok": first["volume_ok"],
+        "oriented_same": first["oriented_same"],
+        "dim_error_pct": first["dim_error_pct"],
+        "volume_error_pct": first["volume_error_pct"],
+        "ours": first["ours"],
+        "truth": metrics(truth_path).to_dict(),
+        "matched_truth_body": first["truth"],
+        "ours_bodies": len(ours_m),
+        "truth_bodies": len(truth_m),
+        "matches": matches,
+        "unmatched_truth_bodies": [truth_m[j].to_dict() for j in unused],
+        "findings": first["findings"],
+    }
+
+
+def metrics_of_triangles(tris: list[Triangle]) -> SolidMetrics:
     """Bounding box and signed volume of a closed triangle mesh.
 
     Volume is the signed-tetrahedron sum against the origin — exact for any closed mesh
     regardless of where it sits, and ``abs`` at the end so a mesh with inward-facing
     normals (common in exported STLs) does not report a negative solid.
     """
-    tris = read_stl(path)
-    if not tris:
-        raise ValueError(f"{path.name}: no triangles")
     xs = [v[0] for t in tris for v in t]
     ys = [v[1] for t in tris for v in t]
     zs = [v[2] for t in tris for v in t]

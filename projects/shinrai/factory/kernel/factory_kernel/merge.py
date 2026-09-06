@@ -66,6 +66,36 @@ _RE_BARE_NUMBER = re.compile(r"(?<![\d.])(\d+(?:\.\d+)?)(?![\d.])")
 #: normaldrawing_2. The smallest true extent across the five customer pairs is 80 mm.
 MIN_BARE_LINEAR_MM = 3.0
 
+# Commercial / administrative tokens that carry digits but are NEVER geometry. On the
+# 2026-07-02 fax (3d_1) `@9,710 x 1` is a yen unit price × quantity; the comma
+# normaliser made it `9.710 x 1`, the W×H regex read a 9.71 × 1 plate, and because that
+# made the list non-empty the real 1830 / 500 outline numbers were never harvested —
+# ocr_w=9.71, holes at x=1605 → holes_off_plate. Strip these BEFORE any number is read.
+_RE_COMMERCIAL = re.compile(
+    r"[@＠]\s*[\d,.]+(?:\s*[xX×]\s*\d+)?"                       # @9,710 x 1 (price × qty)
+    r"|[¥￥]\s*[\d,.]+"                                          # ¥12,000
+    r"|(?<![A-Za-z])NO\.?\s*[\d\-]+"                             # NO. 5735 / No.1332-0011
+    r"|(?<![A-Za-z])P\.?\s*\d+\s*/\s*\d+"                        # P. 1/2 · P.001/001 (fax page)
+    r"|[xX×]\s*\d+\s*(?:枚|個|台|本|pcs?|sets?)(?![A-Za-z])",      # ×20 枚 (quantity)
+    re.IGNORECASE,
+)
+# Thousands separator vs decimal comma, decided by digit count: `1,830` is a JA/EN
+# thousands group (three digits) and joins; `12,9` is a European decimal and splits.
+_RE_THOUSANDS_COMMA = re.compile(r"(?<=\d),(?=\d{3}(?!\d))")
+_RE_DECIMAL_COMMA = re.compile(r"(?<=\d),(?=\d{1,2}(?!\d))")
+
+
+def strip_commercial_tokens(text: str) -> str:
+    """Remove prices, yen amounts, form/fax numbers and quantity suffixes."""
+    return _RE_COMMERCIAL.sub(" ", text or "")
+
+
+def normalize_numeric_commas(text: str) -> str:
+    """`1,830` → `1830`; `12,9` → `12.9`. Thousands first, so a group never splits."""
+    text = _RE_THOUSANDS_COMMA.sub("", text or "")
+    return _RE_DECIMAL_COMMA.sub(".", text)
+
+
 _BUSINESS_FORM_RE = re.compile(
     r"見積|回答|注文|発注|連絡書|株式会社|有限会社|TEL|FAX|E-?mail|No\.?|依頼|納期|御中",
     re.IGNORECASE,
@@ -85,7 +115,7 @@ def parse_ocr_manufacturing(text: str) -> dict[str, Any]:
     All advisory: threads/finish/heat land in the manufacturing block; angles
     become carried semantic dimensions. Nothing here fabricates geometry.
     """
-    blob = re.sub(r"(\d),(\d)", r"\1.\2", text or "")
+    blob = normalize_numeric_commas(strip_commercial_tokens(text))
     threads: list[str] = []
     for m in _RE_THREAD.finditer(blob):
         spec = f"M{m.group(1)}" + (f"x{m.group(2)}" if m.group(2) else "")
@@ -231,8 +261,9 @@ def strip_markup(text: str) -> str:
 
 def parse_ocr_dimensions(text: str) -> list[OcrDimension]:
     """Extract labeled dimensions from ingest OCR text."""
-    # European decimal comma → dot for numeric parsing
-    normalized = re.sub(r"(\d),(\d)", r"\1.\2", strip_markup(text))
+    plain = strip_markup(text)
+    # Prices / form numbers out first, then commas: thousands join, decimals split.
+    normalized = normalize_numeric_commas(strip_commercial_tokens(plain))
     dims: list[OcrDimension] = []
     seen: set[tuple[str, float]] = set()
     #: Character spans a LABELLED pattern already claimed. The bare sweep below must not
@@ -294,7 +325,8 @@ def parse_ocr_dimensions(text: str) -> list[OcrDimension]:
     #
     # The business-form guard stays: a quotation sheet's numbers are dates, quantities and
     # phone numbers, not geometry.
-    if not _BUSINESS_FORM_RE.search(normalized):
+    # The form check reads the UNSTRIPPED text: `No.` is one of its signals.
+    if not _BUSINESS_FORM_RE.search(plain):
         for m in _RE_BARE_NUMBER.finditer(normalized):
             if any(start < m.end() and m.start() < end for start, end in consumed):
                 continue

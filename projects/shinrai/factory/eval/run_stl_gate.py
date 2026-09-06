@@ -27,6 +27,7 @@ calling a part correct.
 from __future__ import annotations
 
 import argparse
+import re
 import json
 import sys
 import time
@@ -38,28 +39,69 @@ _EVAL = Path(__file__).resolve().parent
 if str(_EVAL) not in sys.path:
     sys.path.insert(0, str(_EVAL))
 
-from stl_ground_truth import compare, metrics  # noqa: E402
+from stl_ground_truth import compare_multibody  # noqa: E402
 
 DRAWING_SUFFIXES = (".pdf", ".png", ".jpg", ".jpeg", ".tif", ".tiff")
 TERMINAL = {"ready", "failed", "needs_clarify"}
 
 
+_COPY_SUFFIX = re.compile(r"\s*[-_(]\s*copy\s*\d*\)?\s*$", re.IGNORECASE)
+
+
+def _norm_stem(path: Path) -> str:
+    """`3d_1 - Copy` and `3d_1` are one stem."""
+    return _COPY_SUFFIX.sub("", path.stem.strip().lower())
+
+
+def resolve_truth(stem: str, stls: dict[str, Path]) -> Path | None:
+    """The truth STL a drawing stem belongs to.
+
+    Exact stem first. Otherwise the corpus's two compound conventions, by `_` tokens:
+
+    * a PAGE of one truth — drawing ``3d_4_1`` → truth ``3d_4`` (the drawing stem is
+      the truth stem plus trailing digit tokens);
+    * a MEMBER of a compound truth — drawing ``3d_3_2`` → truth ``3d_3_1_2_3`` (the
+      truth stem is the drawing's prefix plus the list of member indices, and the
+      drawing's last token is one of them).
+
+    Several drawings may resolve to one STL; that is the point — the STL is a nest.
+    """
+    if stem in stls:
+        return stls[stem]
+    dt = stem.split("_")
+    candidates: list[tuple[int, str]] = []
+    for ts in stls:
+        tt = ts.split("_")
+        if len(dt) > len(tt) and dt[: len(tt)] == tt and all(x.isdigit() for x in dt[len(tt):]):
+            candidates.append((len(tt), ts))
+        elif (
+            len(tt) > len(dt)
+            and dt[:-1] == tt[: len(dt) - 1]
+            and dt[-1].isdigit()
+            and dt[-1] in tt[len(dt) - 1:]
+        ):
+            candidates.append((len(dt), ts))
+    if not candidates:
+        return None
+    return stls[max(candidates)[1]]  # the most specific shared prefix wins
+
+
 def find_pairs(folder: Path) -> tuple[list[tuple[Path, Path]], list[Path]]:
-    """``(pairs, unpaired)`` matched by file stem, case-insensitively."""
-    stls = {p.stem.lower(): p for p in folder.rglob("*.stl")}
+    """``(pairs, unpaired)`` — see ``resolve_truth`` for how a drawing finds its STL."""
+    stls = {_norm_stem(p): p for p in folder.rglob("*.stl")}
     pairs: list[tuple[Path, Path]] = []
     unpaired: list[Path] = []
-    seen: set[str] = set()
+    used: set[Path] = set()
     for drawing in sorted(folder.rglob("*")):
         if drawing.suffix.lower() not in DRAWING_SUFFIXES:
             continue
-        stl = stls.get(drawing.stem.lower())
+        stl = resolve_truth(_norm_stem(drawing), stls)
         if stl is None:
             unpaired.append(drawing)
         else:
             pairs.append((drawing, stl))
-            seen.add(drawing.stem.lower())
-    unpaired += [p for stem, p in sorted(stls.items()) if stem not in seen]
+            used.add(stl)
+    unpaired += [p for _, p in sorted(stls.items()) if p not in used]
     return pairs, unpaired
 
 
@@ -114,7 +156,9 @@ def run_one(
         return row
 
     try:
-        result = compare(metrics(ours_path), metrics(truth), tol=tol)
+        # The truth may be a NEST (several parts in one STL); score against the body
+        # that matches best, and say how many bodies each side had.
+        result = compare_multibody(ours_path, truth, tol=tol)
     except Exception as exc:  # noqa: BLE001 — a malformed STL is a finding, not a crash
         row.update(verdict="SCORE-FAIL", detail=f"{type(exc).__name__}: {exc}"[:160])
         return row
@@ -122,7 +166,9 @@ def run_one(
     row.update(
         verdict="PASS" if result["pass"] else "FAIL",
         ours_mm=result["ours"]["bounds_mm"],
-        truth_mm=result["truth"]["bounds_mm"],
+        truth_mm=result["matched_truth_body"]["bounds_mm"],
+        truth_bodies=result["truth_bodies"],
+        ours_bodies=result["ours_bodies"],
         dim_err_pct=result["dim_error_pct"],
         vol_err_pct=result["volume_error_pct"],
         detail=result["findings"][0],

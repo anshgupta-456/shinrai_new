@@ -384,3 +384,40 @@ def test_a_business_form_is_still_not_swept_for_geometry():
     dates, quantities and phone numbers."""
     dims = parse_ocr_dimensions("\u898b\u7a4d\u4f9d\u983c\u66f8 No. 5334  2026 3 3  TEL 048-222-9830")
     assert [d for d in dims if d.kind == "linear"] == []
+
+# ── commercial tokens + decimal/thousands commas (the 3d_1 fax, 2026-09-07) ──
+
+
+def test_unit_price_is_not_a_plate_dimension() -> None:
+    """`@9,710 x 1` is a yen unit price × quantity, not a 9.71 × 1 plate.
+
+    The comma normaliser turned it into `9.710 x 1`, the W×H regex read that as a
+    plate callout, and because the list was then non-empty the real 1830/500 outline
+    numbers were never harvested. ocr_w=9.71 / ocr_h=9.64 → holes_off_plate.
+    """
+    text = "1830\n500\n@9,710 x 1\n@4,100 x 1\n@9,640 x 1\n487"
+    values = {d.value for d in parse_ocr_dimensions(text)}
+    assert not values & {9.71, 4.1, 9.64, 1.0}
+
+
+def test_yen_page_and_fax_number_tokens_are_not_dimensions() -> None:
+    text = "¥12,000\n￥3,500\nNO. 5735  P. 1/2\nP.001/001"
+    assert parse_ocr_dimensions(text) == []
+
+
+def test_thousands_separator_joins_and_decimal_comma_splits() -> None:
+    assert [d.value for d in parse_ocr_dimensions("1,830mm")] == [1830.0]
+    assert [d.value for d in parse_ocr_dimensions("12,9mm")] == [12.9]
+    assert any(d.value == 3.2 for d in parse_ocr_dimensions("t=3,2"))
+
+
+def test_plate_wxh_callout_still_parses_after_price_filter() -> None:
+    values = {d.value for d in parse_ocr_dimensions("120 x 80  φ10")}
+    assert {120.0, 80.0, 10.0} <= values
+
+
+def test_quantity_suffix_is_not_a_dimension() -> None:
+    """`x 20 枚` / `x5` after a price or a count is a quantity, never a length."""
+    values = {d.value for d in parse_ocr_dimensions("板厚 6 t ×20 枚\n@9,640 x 1")}
+    assert 20.0 not in values and 1.0 not in values
+    assert 6.0 in values
