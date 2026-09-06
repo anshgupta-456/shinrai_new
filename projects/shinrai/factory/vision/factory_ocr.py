@@ -677,6 +677,12 @@ def fallback_ir_from_ocr(ingest_payload: dict[str, Any]) -> dict[str, Any] | Non
                 "id": "h1",
                 "center": [width / 2, height / 2],
                 "diameter": diameters[0],
+                # Dead centre because nothing located it, and the smallest printed
+                # diameter because nothing said which hole this is. Measured 2026-09-07
+                # on normaldrawing_1: (575, 275) on an 1150 x 550 plate whose real holes
+                # are four phi-13 and two phi-10 elsewhere. Stamped so it cannot be read
+                # downstream as a position off the drawing.
+                "position_source": "midline_default",
             }
         )
     if thicknesses:

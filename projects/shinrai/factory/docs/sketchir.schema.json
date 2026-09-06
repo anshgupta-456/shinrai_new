@@ -191,6 +191,7 @@
               "enum": [
                 "vlm",
                 "ocr_callout",
+                "chain_sum",
                 "extent_guess",
                 "ocr_positioned",
                 "ink_span",
@@ -275,6 +276,17 @@
           "exclusiveMinimum": 0,
           "title": "Diameter",
           "type": "number"
+        },
+        "position_source": {
+          "default": "read",
+          "enum": [
+            "read",
+            "vlm_proposed",
+            "midline_default",
+            "snapped"
+          ],
+          "title": "Position Source",
+          "type": "string"
         }
       },
       "required": [
@@ -387,6 +399,7 @@
               "enum": [
                 "vlm",
                 "ocr_callout",
+                "chain_sum",
                 "extent_guess",
                 "ocr_positioned",
                 "ink_span",
@@ -739,6 +752,7 @@
               "enum": [
                 "vlm",
                 "ocr_callout",
+                "chain_sum",
                 "extent_guess",
                 "ocr_positioned",
                 "ink_span",

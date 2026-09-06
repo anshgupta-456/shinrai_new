@@ -17,6 +17,9 @@ MODEL="${QWEN9B_MODEL:-$HOME/models/qwen35-9b/Qwen3.5-9B-Q4_K_M.gguf}"
 MMPROJ="${QWEN9B_MMPROJ:-$HOME/models/qwen35-9b/mmproj-F16.gguf}"
 PORT="${QWEN9B_PORT:-8009}"
 ALIAS="${QWEN9B_ALIAS:-qwen35-9b-vision}"
+# The Factory container runs on another machine, so the default loopback bind makes the
+# server unreachable from it. Override with QWEN9B_HOST=127.0.0.1 for an on-box-only run.
+HOST="${QWEN9B_HOST:-0.0.0.0}"
 
 mkdir -p "$(dirname "$LOG")"
 export LD_LIBRARY_PATH="${LIBDIR}:${CUDA_LIBDIR}:${LD_LIBRARY_PATH:-}"
@@ -43,7 +46,7 @@ nohup gpurun -g 1 "$BIN" \
   --chat-template-kwargs '{"enable_thinking":false}' \
   -ngl 999 -fa on -c 32768 -np 1 \
   --jinja --reasoning-format deepseek --reasoning-budget 0 \
-  -t 6 --host 127.0.0.1 --port "$PORT" \
+  -t 6 --host "$HOST" --port "$PORT" \
   >"$LOG" 2>&1 &
 
 echo "[h200-qwen9b] launched pid=$! port=${PORT} log=${LOG}"

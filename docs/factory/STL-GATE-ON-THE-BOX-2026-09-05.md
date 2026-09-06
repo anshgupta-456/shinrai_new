@@ -1864,3 +1864,232 @@ detector now supplies, and `stl_holes.py` can finally score it.
 
 It needs the corpus of §23.3 to be worth building: two plate-like pairs cannot validate a
 hole lane any more than five could choose an outline premise.
+
+---
+
+## 29. The gate was scoring the reader against the wrong solids — and the reader was being thrown away
+
+2026-09-07, GPU quota reset, Qwen3.5-9B on an H200 GPU at ~0.5 s a call instead of 94 s
+on CPU. Two findings, either of which alone would have explained "0/5".
+
+### 29.1 Three of the five STLs are not the part on the sheet
+
+§28 ended by asking for more pairs. Before asking again, I read the five drawings.
+
+| sheet | what the DRAWING says | the STL | what the STL actually is |
+|---|---|---|---|
+| complex_drawing_1 | 495 × 660 × t6 | 660 × 495 × 6 | **the part** ✅ |
+| complex_drawing_2 | 500 × 480 × t2.0 (+3 brackets) | 600 × 480 × 15 | the **formed** panel |
+| easy_drawing_1 | 80 × 80 × t8 (sheet 1/6), 72 × 54 × t8 (sheet 6/6) | 186 × 80 × 8 | a part on one of the **four sheets we were never sent** |
+| normaldrawing_1 | 1150 × 551 × 3.2t | 1150 × 600 × 191 | the **welded assembly** — this plate plus the `[ 57×50×100 ×3` and `L 57×40 ×1` written at the foot of the sheet |
+| normaldrawing_2 | ① 110 × 110 × t1.6 … ⑤ 角パイプ 16×16×**760** | 761.6 × 220 × 19.2 | the **packed run** — the 761.6 is part ⑤'s 760 mm tube |
+
+Only complex_drawing_1 is a flat plate whose solid is the drawn part. **A correct reading
+of the other four scores as a failure against those solids**, which is what the STL gate
+has been reporting since 2026-09-04. `eval/corpus/drawing_truth.json` is now the answer
+key — what the sheets say, read off them — and `stl_ground_truth` stays the gate only
+where `stl_matches_sheet` is true.
+
+Against that key the Qwen3.5-9B reads **6 of 7 pages exactly**: 495 × 660 × 6, 80 × 80 × 8,
+72 × 54 × 8, 1150 × 551 × 3.2, 110 × 110 × 1.6, 90 × 90 × 1.6, and complex_drawing_2's
+panel at 500 × 490 × 2.0 against a printed 480.
+
+### 29.2 The pipeline was discarding that reading, three ways
+
+Every sheet still came out wrong end to end — **0 of 7 pages** — because the reading never
+survived to the model.
+
+**The default backend is `gemma`,** which is not running. `FACTORY_VISION_BACKEND` defaults
+to the 26B in code and to `qwen9b` only in the compose file, so an in-process or
+differently-configured run silently never called the vision model at all.
+
+**A dangling reference annihilated the whole reading.** `SketchIR.validate_references`
+raises on an op naming a profile that does not exist, and the model — asked for a JSON
+graph — occasionally names `bc1` or `cutout1` in `ops` without declaring it. easy_drawing_1
+and complex_drawing_2 were lost entirely to that, and the OCR guess shipped in their place
+(282 × 80 for an 80 × 80 flange). `_scrub_invalid_geometry` now binds an **add** to the one
+profile it can only have meant and drops it when that is a guess. A **cut** is never
+rebound: its profile is the shape being removed, so binding it to the body it came out of
+subtracts the part from itself — which is exactly how complex_drawing_2's two window
+cutouts turned a 500 × 480 panel into nothing.
+
+**A rank-1 guess overwrote a rank-5 reading.** `merge._apply_ocr_to_ir` wrote "the two
+largest linears on the sheet" straight into the rect. The resolver ranks `extent_guess` at
+the bottom for exactly this reason, but the degraded path never reaches the resolver, so
+the overwrite was final. complex_drawing_1 arrived carrying `plate.w = 495 (vlm)` and
+`plate.h = 660 (vlm)` and shipped **2370 × 2162.5** — two OCR misreads of `(237)` and
+`62.5`. The merge now asks the same rank table before writing, and puts the reading on the
+ballot when the caller declares where it came from.
+
+**Result, same corpus, against what the drawings say:**
+
+```
+                       before        after
+complex_drawing_1   2370 x 2162.5   660 x 495   EXACT
+complex_drawing_2   (no geometry)   100 x 100   a bracket, not the panel
+easy_drawing_1 p0     282 x 80       80 x 80    EXACT
+easy_drawing_1 p1   (no geometry)    72 x 54    EXACT
+normaldrawing_1     1150 x 576      1150 x 550  0.2 % (sheet prints 551)
+normaldrawing_2 p0   2018 x 702      110 x 110  EXACT
+normaldrawing_2 p1     70 x 32       130 x 130  a VLM misread of 20|70|20
+                    ---------       ---------
+                        0 / 7           5 / 7
+```
+
+and **7 of 7 pages now emit a solid**: complex_drawing_1 at 660 × 495 × 6, volume
+1,960,200 mm³ — the plate exactly.
+
+### 29.3 Holes: the bolt circle is a reading; the rest are refuted
+
+The model had already read easy_drawing_1's bolt circle exactly — `{pcd: 85, count: 4,
+hole_dia: 8}`, linked to the sheet's own `P.C.D85` — and `expand_pattern_features` refused
+it as `bolt_circle_outside`, correctly: at the model's default start angle of 0° those
+holes land at x = ±42.5 on a plate 40 wide. At 45° they land at ±30.05 — and the sheet
+prints **60.1** twice, which is that span. A start angle is rarely dimensioned; the span
+across the pattern almost always is. So a circle that does not fit is retried half a pitch
+round and accepted **only if a printed dimension reproduces its span**. Four correct tapped
+holes, no number invented, and the note says why: `bc1:start_angle=45_from_span_60.1`.
+
+Every other hole lane on complex_drawing_1 is now refuted with the §28 instrument:
+
+| lane | result |
+|---|---|
+| dash-dot centreline intersections | 7/10 columns — against a **7.3/10 null** from random lines of the same count |
+| `hole_symbols` best-N (§28) | 2 of 17 |
+| Qwen3.5-9B, plate frame given, chains explained, 2 prompts × 2 seeds | **1 of 17**, median miss 27 % of the short side |
+
+So the positions this pipeline supplies on such a sheet are placeholders, and
+`HoleFeature.position_source` now says so — `read`, `midline_default` or `snapped` —
+through the IR, the STEP and the FE, instead of only in a clarify beside them. The message
+changed with it: not "hole positions estimated — review" but "N hole(s) are called for but
+the drawing does not locate them … PLACEHOLDERS, not readings".
+
+### 29.4 A sheet with several parts now produces one of them, named
+
+Two branches used to return no geometry rather than choose: a labeled multi-part sheet, and
+`finalize_verified` handing two side-by-side parts to an emitter that unions them
+(normaldrawing_2's 120 × 110 solid, which is neither part). Both now produce the **largest**
+part — the sheet's primary subject, and the reason marker order is the wrong tiebreak:
+on complex_drawing_2 it puts a 100 mm bracket ahead of the 500 × 480 panel. `multi_body`
+splits on geometry, keeping genuinely multi-solid parts together: a boss is *contained* by
+the face it stands on, while two parts a reader stacked on the origin are not.
+
+### 29.5 What is still wrong
+
+* **complex_drawing_2's main panel is in no catalog** — the ①②③ markers are on the
+  brackets and the panel carries none, so "largest labeled part" cannot reach it.
+* **normaldrawing_2 sheet 2 reads 130 × 130** where the chain is 20 | 70 | 20 = 110. The
+  chain is on the sheet and its sum contradicts the overall; nothing cross-checks that yet.
+* **Hole positions on a handwritten fax remain unreadable** by any lane measured. That is
+  a finding, not a gap to tune: the honest output is the plate, the callout list, and a
+  clarify saying so.
+
+**Gates:** kernel 664/1 (the one pre-existing `test_parse_ocr_phi_misread_as_o_space`) ·
+vision 466/3 (all three pre-existing, verified against a clean worktree at HEAD) ·
+7/7 solids emitted.
+
+---
+
+## 30. The chain cross-check — and the last two extents
+
+§29.5 listed three things still wrong. Two of them are now closed, and the extent gate
+against what the drawings say reads **7 of 7**.
+
+### 30.1 A drawing states every overall twice
+
+Once as the overall, once as a run of segments that adds up to it. Nothing here was
+reading the second one. `kernel/factory_kernel/dimension_chain.py` does.
+
+The hard part is not summing — it is knowing which numbers are a chain. Collinear numbers
+are ordinary on a busy sheet and most mean nothing together: complex_drawing_1's shared
+rows sum to 158, 375, 2513, 285 and 71. Take a sum on faith and the reading gets **worse**
+— that sheet's 495 is correct today and a naive rule would replace it with 375.
+
+So a run has to earn the name. On a real chain the label for segment *vᵢ* sits between the
+two ticks bounding it, so consecutive labels stand (*vᵢ* + *vᵢ₊₁*)/2 mm apart. Fit one
+scale to the run and that law holds or it does not:
+
+| run | residual | |
+|---|---|---|
+| normaldrawing_1 `100 \| 475 \| 475 \| 100` = 1150 | **0.002** | real |
+| normaldrawing_2 sheet 1 `20 \| 70 \| 20` = 110 | **0.036** | real |
+| normaldrawing_2 sheet 2 `20 \| 70 \| 20` = 110 | **0.163** | real |
+| complex_drawing_1 `135 \| 8 \| 2370` | 13.7 | coincidence |
+| normaldrawing_2 `20 \| 30 \| 20 \| 2018` | 116 | coincidence |
+
+Two guards decide what a valid chain may then do. It may **never overrule a number the
+sheet prints** — complex_drawing_2 prints 500 *and* carries a `50 | 500 | 51` chain
+summing to 601, and both are readings, so that is a finding and not an edit. And it may
+not correct across an implausible ratio, which keeps complex_drawing_1's 210.8 interior
+chain away from its 495 outline.
+
+Measured across the seven pages: **one correction proposed, and it is the right one** —
+normaldrawing_2 sheet 2 from 130 to 110, which is what that sheet says. Two extents
+confirmed, and the other four left alone. Zero false corrections. A corrected edge parks
+the superseded reading (target cleared, id suffixed) rather than deleting it, and the new
+value enters as `chain_sum`, ranked beside a read callout because it is several readings
+plus a geometric proof that they are consecutive segments of one span.
+
+### 30.2 A decimal dimension is not a numbered part
+
+complex_drawing_2 was still modelling a 100 × 100 bracket. The catalog reported **six
+parts** on a sheet whose parts carry no numbers at all: the item-marker pattern
+`\d{1,2}[.)、]` was matching the dimensions **31.65, 36.75, 55.1, 45.1 and 12.7** as
+"31." + title "65", and the pipeline then scoped its read to one of those fragments. A
+catalog entry looks the same however it was produced, so the answer looked like a part.
+
+`(?!\d)` after the separator, plus a rule that a numbered item needs a name and not just
+more digits, is the whole fix. Circled numerals need no such guard — nothing else on a
+drawing is written with them, and normaldrawing_2's ①②③ are untouched. complex_drawing_2
+now reads the whole sheet and comes out at **500 × 480 × 2.0**, exactly what it states.
+
+Alongside it: a multi-part sheet only scopes to a part the ink lane can actually **locate**
+on the page. Labels matched in text but placed nowhere mean the whole sheet is read, which
+is the honest reading when we cannot point at the thing we would otherwise model instead.
+
+### 30.3 Where the extents stand
+
+| page | emitted solid | the sheet | |
+|---|---|---|---|
+| complex_drawing_1 | 660 × 495 × 6 | 495 × 660 × t6 | exact |
+| complex_drawing_2 | 500 × 480 × 2.0 | 500 × 480 × t2.0 | exact |
+| easy_drawing_1 1/6 | 80 × 80 × 8 | 80 × 80 × t8 | exact |
+| easy_drawing_1 6/6 | 72 × 54 × 8 | 72 × 54 × t8 | exact |
+| normaldrawing_1 | 1150 × 550 × 3.2 | 1150 × 551 × 3.2t | 0.2 % |
+| normaldrawing_2 sheet 1 | 110 × 110 × 1.6 | 110 × 110 × t1.6 | exact |
+| normaldrawing_2 sheet 2 | 110 × 110 × 3.0 | 110 × 110 × t3.2 | extent exact, gauge 6 % low |
+
+**7 of 7 within 2 %, six of them exact**, from 0 of 7 at the start of the day. All seven
+emit a solid. complex_drawing_1's is 660 × 495 × 6 at 1,960,200 mm³ — the plate exactly,
+and it is the one pair whose customer STL is the drawn part.
+
+### 30.4 Still open
+
+* **normaldrawing_2 sheet 2's gauge** reads 3.0 where the sheet says t3.2. The OCR has a
+  bare `3` there; a stock-gauge snap would fix it and would need to be measured before it
+  is trusted, since 3.0 is a real thickness in other materials.
+* **Hole positions on a handwritten fax** remain unreadable by every lane measured (§29.3).
+  Unchanged, and still a finding rather than a gap to tune.
+* The corpus is still 5 drawings. Every number here is measured on 7 pages.
+
+### 30.5 Every invented position now says so
+
+§29.3 gave holes a `position_source`, and it was covering the wrong sites. The three
+fallbacks it stamped are not where most placeholder centres come from: `read` was still
+being reported for the vision model's own guesses and for two kernel injections.
+
+* **`vlm_proposed`** is new, stamped in `_normalize_vision_ir` — the one normalizer every
+  vision lane shares. A centre that arrived in the model's answer is a proposal, and the
+  measurement says how good: 1 hole of 17 within 2 % on complex_drawing_1, and on
+  normaldrawing_1 a single hole returned at that plate's exact centre.
+* **`merge`'s injected hole** — "vision missed the hole but OCR found φ" — puts it in the
+  middle of the plate. The diameter there is a reading; the position never was.
+* **`factory_ocr`'s fallback hole** and **`factory_designer`'s count padding** likewise.
+
+`read` now means what it says: a printed coordinate, a chain, a pattern expanded from a
+printed P.C.D, or a circle measured off the page by CV. On the current corpus that leaves
+easy_drawing_1's four bolt-circle holes as the only `read` positions the pipeline claims —
+which is exactly the number the evidence supports.
+
+**Gates:** kernel 680/1 (the one pre-existing `test_parse_ocr_phi_misread_as_o_space`) ·
+vision 466/3 (all pre-existing) · api 10/0 · eval 42/0 · 7/7 solids.

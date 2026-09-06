@@ -170,6 +170,7 @@ class Tolerance(BaseModel):
 DimensionSource = Literal[
     "vlm",              # read off the page by the vision model and bound to a target
     "ocr_callout",      # a specific printed callout (φ, W×H, t=) parsed from OCR text
+    "chain_sum",        # the sum of a run of numbers obeying the chain law
     "extent_guess",     # the two largest linears on the sheet, assumed to be the outline
     "ocr_positioned",   # an OCR number sitting in the outline's dimension band (dimension_binding)
     "ink_span",         # an OCR number ON the dimension line whose ends are the outline's edges
@@ -256,6 +257,28 @@ class HoleFeature(BaseModel):
     id: str
     center: Vec2
     diameter: float = Field(gt=0)
+    #: WHERE THE CENTRE CAME FROM. A dimension carries `source` and is ranked by it; a
+    #: hole's position carried nothing, so a centre READ off the sheet and a centre this
+    #: pipeline chose because it had to place the hole somewhere were indistinguishable
+    #: in the IR, in the STEP, and to anyone downstream.
+    #:
+    #: MEASURED 2026-09-07: on complex_drawing_1 no lane can locate a hole -- dash-dot
+    #: centreline intersections score no better than random lines of the same count
+    #: (7/10 columns vs a 7.3/10 null), template matching lands 2 of 17, and the vision
+    #: model 1 of 17 with a median miss of 27% of the short side. Positions this pipeline
+    #: supplies on such a sheet are placeholders for a human, and they must say so.
+    #:
+    #: ``read`` -- derived from the drawing: a printed coordinate, a chain, or a pattern
+    #: this kernel expanded from a printed P.C.D and count.
+    #: ``vlm_proposed`` -- the vision model supplied it. Not the same thing: measured
+    #: 2026-09-07 it places 1 hole of 17 within 2 % of true, and on normaldrawing_1 it
+    #: returned one hole at that plate's exact centre.
+    #: ``midline_default`` -- placed by this pipeline because nothing on the drawing
+    #: located it: spaced along the plate's midline, or dropped on its centre.
+    #: ``snapped`` -- moved onto the plate because the read position fell outside it.
+    position_source: Literal[
+        "read", "vlm_proposed", "midline_default", "snapped"
+    ] = "read"
 
 
 class RectCutoutFeature(BaseModel):
@@ -619,6 +642,31 @@ class ValidationResult(BaseModel):
     clarify: list[ClarifyItem] = Field(default_factory=list)
 
 
+def _sole_profile(entities: list) -> str | None:
+    """The one entity an unbound op can only have meant, or ``None`` when it is a guess.
+
+    A single entity is unambiguous. With several, a closed profile is the only thing an
+    extrude can act on, so one closed shape among construction lines is equally
+    unambiguous; two of them are not, and this returns ``None`` rather than pick.
+    """
+    closed_kinds = {"rect", "circle", "polygon", "path", "profile", "ellipse"}
+    ids = [
+        str(e.get("id") or "")
+        for e in entities
+        if isinstance(e, dict) and str(e.get("id") or "")
+    ]
+    if len(ids) == 1:
+        return ids[0]
+    closed = [
+        str(e.get("id"))
+        for e in entities
+        if isinstance(e, dict)
+        and str(e.get("id") or "")
+        and str(e.get("kind") or "").strip().lower() in closed_kinds
+    ]
+    return closed[0] if len(closed) == 1 else None
+
+
 def _scrub_invalid_geometry(data: dict) -> tuple[dict, list[ClarifyItem]]:
     """Drop non-positive hole/cutout dims before Pydantic — return needs_clarify, not failed."""
     out = dict(data)
@@ -695,6 +743,74 @@ def _scrub_invalid_geometry(data: dict) -> tuple[dict, list[ClarifyItem]]:
             dim = {**dim, "type": "dimension", "dim_type": dtype or "linear"}
         clean_dims.append(dim)
     out["dimensions"] = clean_dims
+
+    # An op naming a profile that does not exist. `validate_references` raises on it, and
+    # a raise here throws the WHOLE reading away.
+    #
+    # MEASURED 2026-09-07 on the customer corpus: the Qwen3.5-9B read easy_drawing_1 and
+    # complex_drawing_2 and lost both to exactly this — "extrude profile 'bc1' not found
+    # in entities" — so two sheets the model had read arrived downstream as no geometry at
+    # all, and the OCR guess (282 x 80 for an 80 x 80 flange) shipped in their place. The
+    # dangling name is a bookkeeping slip in the model's own answer, not evidence that the
+    # shape it drew is wrong.
+    #
+    # So: bind the op to the one profile it can only have meant — the sole entity, or the
+    # single largest closed one when the rest are construction lines — and say in the
+    # clarify that this is what happened. When the choice is genuinely ambiguous, DROP the
+    # op rather than guess which body was meant, and let the extrude-height and no-geometry
+    # gates report the part as unfinished. Neither branch invents a shape.
+    ids = [str(e.get("id") or "") for e in (out.get("entities") or []) if isinstance(e, dict)]
+    ids = [i for i in ids if i]
+    known = set(ids)
+    clean_ops: list[dict] = []
+    for op in out.get("ops") or []:
+        if not isinstance(op, dict):
+            continue
+        prof = str(op.get("profile") or "").strip()
+        if not prof or prof in known:
+            clean_ops.append(op)
+            continue
+        # A CUT is never rebound. Its profile is the shape being REMOVED, so binding it
+        # to the body it was going to be removed from subtracts the part from itself --
+        # measured 2026-09-07 on complex_drawing_2, where two window cutouts the model
+        # named but never drew became "extrude main_plate add; cut main_plate; cut
+        # main_plate" and the 500 x 480 panel emitted as nothing at all. An add op has no
+        # such reading: its profile is the body, and with one body there is no ambiguity.
+        cut = str(op.get("op") or "add").strip().lower() == "cut"
+        target = None if cut else _sole_profile(out.get("entities") or [])
+        if target is None:
+            extra.append(
+                ClarifyItem(
+                    code="op_profile_missing",
+                    message_en=(
+                        f"A {'cutout' if cut else 'feature'} named '{prof}' is called for but its "
+                        "shape was never read from the drawing"
+                        + (f" (shapes read: {', '.join(ids[:6])})" if ids else "")
+                        + ". It is NOT in the model — draw or dimension it, then re-run."
+                    ),
+                    message_ja=(
+                        f"「{prof}」という{'切り欠き' if cut else 'フィーチャ'}が指定されていますが、"
+                        "その形状は図面から読み取れませんでした。モデルには含まれていません — "
+                        "形状・寸法をご確認のうえ再実行してください。"
+                    ),
+                )
+            )
+            continue
+        extra.append(
+            ClarifyItem(
+                code="op_profile_rebound",
+                message_en=(
+                    f"{op.get('kind', 'op')} named profile '{prof}', which was never declared; "
+                    f"applied to '{target}', the only shape it can mean. Confirm this is right."
+                ),
+                message_ja=(
+                    f"{op.get('kind', 'op')} の参照先「{prof}」は未定義のため、唯一該当する形状"
+                    f"「{target}」に適用しました。ご確認ください。"
+                ),
+            )
+        )
+        clean_ops.append({**op, "profile": target})
+    out["ops"] = clean_ops
     return out, extra
 
 

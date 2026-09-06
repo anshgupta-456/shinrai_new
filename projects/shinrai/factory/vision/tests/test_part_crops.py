@@ -123,7 +123,13 @@ def _run(monkeypatch, page: Path, *, selected: str | None):
     return seen
 
 
-def test_without_a_selection_the_catalog_carries_located_bboxes(monkeypatch, tmp_path):
+def test_without_a_selection_the_largest_part_is_read_and_named(monkeypatch, tmp_path):
+    """No selection used to return NO geometry, which asked the operator to choose between
+    parts they had not been shown. Since 2026-09-07 the sheet is read as its LARGEST
+    located part and the clarify says which, so a model always exists to look at.
+
+    Largest, not first: on complex_drawing_2 marker order put a 100 mm bracket ahead of
+    the 500 x 480 panel the sheet is actually about."""
     page = _two_part_sheet(tmp_path)
     seen = _run(monkeypatch, page, selected=None)
     res = seen["result"]
@@ -131,7 +137,14 @@ def test_without_a_selection_the_catalog_carries_located_bboxes(monkeypatch, tmp
     parts = {p.id: p for p in res.ir.parts}
     assert set(parts) == {"part-01", "part-02"}
     assert parts["part-01"].bbox is not None and parts["part-02"].bbox is not None
-    assert "extract" not in seen, "a multi-part sheet with no selection is blocked before extraction"
+    assert "extract" in seen, "a sheet with no selection is still READ, not refused"
+    areas = {
+        pid: (pt.bbox[2] - pt.bbox[0]) * (pt.bbox[3] - pt.bbox[1])
+        for pid, pt in parts.items()
+    }
+    assert res.ir.selected_part_id == max(areas, key=areas.__getitem__)
+    codes = {c.code for c in (res.clarify or [])}
+    assert "multi_part_autoselected" in codes, "the operator must be told nobody chose"
 
 
 def test_a_selected_part_is_read_from_its_crop(monkeypatch, tmp_path):

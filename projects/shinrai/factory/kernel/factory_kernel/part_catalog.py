@@ -5,11 +5,20 @@ import re
 from typing import Any
 
 _CIRCLED = "①②③④⑤⑥⑦⑧⑨⑩"
+#: An item marker, NOT the integer part of a decimal. The `(?!\d)` after the separator is
+#: the whole difference: measured 2026-09-07 on complex_drawing_2, the dimensions 31.65,
+#: 36.75, 55.1, 45.1 and 12.7 each matched as a numbered part, producing a six-part
+#: catalog on a sheet whose parts are not numbered at all — and the pipeline then read
+#: one of those fragments INSTEAD of the 500 x 480 panel the sheet is about. Circled
+#: numerals need no such guard; nothing else on a drawing is written with them.
 _MARKER = re.compile(
     rf"(?im)^(?:\s*#+\s*(?:\d+(?:\.\d+)*)?\s*)?"
-    rf"(?:Item\s*)?(?P<label>[{_CIRCLED}]|\d{{1,2}}[.)、])"
+    rf"(?:Item\s*)?(?P<label>[{_CIRCLED}]|\d{{1,2}}[.)、](?!\d))"
     rf"\s*(?::|：|-)?\s*(?P<title>[^\n]{{0,80}})"
 )
+#: A numbered item needs a NAME. A "title" that is only digits and separators is the rest
+#: of a number split across OCR tokens, not a part.
+_NUMERIC_TITLE = re.compile(r"^[\d\s.,)(\-–—:：]*$")
 _INLINE_CIRCLED = re.compile(rf"(?P<label>[{_CIRCLED}])\s*(?P<title>[^\n]{{0,60}})")
 _GLOBAL_SPEC = re.compile(
     r"(?im)^.*(?:材質|材料|material|板厚|thickness|製作数|数量|qty|表面|finish).*$"
@@ -44,6 +53,9 @@ def extract_part_catalog(text: str) -> list[dict[str, Any]]:
         excerpt = blob[match.start() : next_start].strip()[:4000]
         page = max(1, blob[: match.start()].count("<PAGE>") + 1)
         title = (match.group("title") or "").strip(" *:#：-")
+        if label not in _CIRCLED and _NUMERIC_TITLE.match(title):
+            seen.discard(pid)
+            continue
         catalog.append(
             {
                 "id": pid,

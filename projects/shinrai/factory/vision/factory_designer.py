@@ -354,7 +354,10 @@ def apply_designer_fusion(
     if target_n and target_n > 0:
         while len(holes) < target_n:
             hid = f"h{len(holes) + 1}"
-            holes.append({"kind": "hole", "id": hid, "center": [0.0, 0.0], "diameter": dia or 7.0})
+            # Padding a count the drawing states with holes the drawing does not place.
+            # The COUNT is evidence; the origin is not, and the stamp says which is which.
+            holes.append({"kind": "hole", "id": hid, "center": [0.0, 0.0],
+                          "diameter": dia or 7.0, "position_source": "midline_default"})
         holes = holes[:target_n]
         if dia:
             for h in holes:

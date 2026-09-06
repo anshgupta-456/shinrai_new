@@ -48,6 +48,20 @@ _HARD_CODES: frozenset[str] = frozenset(
     {
         "complex_drawing",
         "multi_part_drawing",
+        # The sheet has several parts and nobody chose; the model is the FIRST of them.
+        # Real geometry, honestly read -- and not the part the operator may have meant,
+        # so it is quotable only after they confirm which part this is.
+        "multi_part_autoselected",
+        # Several separate parts were drawn; this model is the largest of them.
+        "multi_body_split",
+        # The sheet's own dimension chain does not sum to the overall it states.
+        "chain_sum_mismatch",
+        # An op named a shape the reader never drew. `op_profile_rebound` bound it to the
+        # only body it could have meant; `op_profile_missing` dropped it, so a cutout or
+        # feature the drawing calls for is NOT in this solid. Both are hard: the model is
+        # emitted and reviewable, neither is quote-grade.
+        "op_profile_rebound",
+        "op_profile_missing",
         "bend_geometry",
         "topology_mismatch",
         "degraded_flat_plate",

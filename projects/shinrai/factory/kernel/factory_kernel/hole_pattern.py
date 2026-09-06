@@ -239,6 +239,35 @@ def _profile_frame(ir: dict) -> tuple[str, float, float, float, float] | None:
     return kind, min(xs), min(ys), max(xs) - min(xs), max(ys) - min(ys)
 
 
+#: How close a pattern's span must be to a printed number to count as that number.
+SPAN_MATCH_TOL = 0.01
+
+
+def _span_matches_a_dimension(centers: list[tuple[float, float]], ir: dict) -> float | None:
+    """The printed dimension a candidate ring's own span reproduces, or ``None``.
+
+    A drawing dimensions where the holes ARE -- the distance across the pattern -- far
+    more often than the angle it was rotated to. So a ring whose x- or y-span equals a
+    number on the sheet is corroborated BY the sheet; one whose span matches nothing is
+    a rotation we chose, and this returns None so the caller refuses it.
+    """
+    if len(centers) < 2:
+        return None
+    xs = [c[0] for c in centers]
+    ys = [c[1] for c in centers]
+    spans = [max(xs) - min(xs), max(ys) - min(ys)]
+    for d in (ir.get("dimensions") or []):
+        if not isinstance(d, dict):
+            continue
+        val = _num(d.get("value"))
+        if not val or val <= 0:
+            continue
+        for sp in spans:
+            if sp > 0 and abs(sp - val) / val <= SPAN_MATCH_TOL:
+                return val
+    return None
+
+
 def expand_pattern_features(ir: dict) -> tuple[dict, list[str]]:
     """Return ``(ir, notes)``; the SAME ``ir`` object when nothing expanded."""
     feats = [f for f in (ir.get("features") or []) if isinstance(f, dict)]
@@ -277,21 +306,49 @@ def expand_pattern_features(ir: dict) -> tuple[dict, list[str]]:
         if pcd and pcd > 0:
             c = p.get("center") if isinstance(p.get("center"), (list, tuple)) and len(p.get("center")) >= 2 else None
             cx, cy = (float(c[0]), float(c[1])) if c else (x0 + w / 2, y0 + h / 2)
-            start = math.radians(_num(params.get("start_angle")) or 0.0)
+            stated = _num(params.get("start_angle")) or 0.0
             r = pcd / 2
-            centers = [
-                (cx + r * math.cos(start + 2 * math.pi * i / count),
-                 cy + r * math.sin(start + 2 * math.pi * i / count))
-                for i in range(count)
-            ]
             hr = dia / 2
-            if kind == "circle":
-                fits = r + hr <= w / 2 + 1e-6
-            else:
-                fits = all(x0 <= x - hr and x + hr <= x0 + w and y0 <= y - hr and y + hr <= y0 + h for x, y in centers)
-            if not fits:
-                notes.append(f"{pid}:bolt_circle_outside")
-                continue
+
+            def _ring(angle_deg: float) -> list[tuple[float, float]]:
+                a = math.radians(angle_deg)
+                return [
+                    (cx + r * math.cos(a + 2 * math.pi * i / count),
+                     cy + r * math.sin(a + 2 * math.pi * i / count))
+                    for i in range(count)
+                ]
+
+            def _fits(ring: list[tuple[float, float]]) -> bool:
+                if kind == "circle":
+                    return r + hr <= w / 2 + 1e-6
+                return all(
+                    x0 <= x - hr and x + hr <= x0 + w and y0 <= y - hr and y + hr <= y0 + h
+                    for x, y in ring
+                )
+
+            centers = _ring(stated)
+            if not _fits(centers):
+                # The P.C.D is a READING off the sheet; the start angle usually is not --
+                # it is rarely dimensioned, and the model supplies 0 by default. A
+                # symmetric pattern is drawn in one of two orientations, so the only
+                # other candidate is half a pitch round. Take it ONLY if it fits AND the
+                # sheet dimensions the span it produces, which is the drawing telling us
+                # the angle in the way drawings actually do.
+                #
+                # MEASURED 2026-09-07, easy_drawing_1 sheet 1/6: "4-M8 P.C.D85" on an
+                # 80 x 80 flange. At the stated 0 deg the holes land at x = +/-42.5, off a
+                # plate 40 wide, and the whole pattern was refused; at 45 deg they land at
+                # +/-30.05 and the sheet prints 60.1 twice. Four correct tapped holes
+                # instead of none, and not one number invented.
+                alt_deg = stated + 180.0 / count
+                alt = _ring(alt_deg)
+                span = _span_matches_a_dimension(alt, ir)
+                if _fits(alt) and span is not None:
+                    centers = alt
+                    notes.append(f"{pid}:start_angle={alt_deg:g}_from_span_{span:g}")
+                else:
+                    notes.append(f"{pid}:bolt_circle_outside")
+                    continue
         else:
             pat = HolePattern(
                 diameter=dia, count=count, rows=max(1, rows), cols=cols or count,

@@ -551,11 +551,37 @@ def _orient_extent_pair(
     return larger, smaller
 
 
+def _outranks_guess(dimensions: list[dict[str, Any]], target: str) -> bool:
+    """Does some candidate for ``target`` already beat "the two largest linears"?
+
+    `extent_guess` is ranked at the bottom of `resolve._EVIDENCE_RANK` on purpose. This
+    asks that same table rather than keeping a second opinion about precedence here.
+    """
+    from .resolve import _evidence_rank, _RANK_EXTENT
+
+    for d in dimensions:
+        if not isinstance(d, dict) or str(d.get("target") or "") != target:
+            continue
+        if _evidence_rank(d.get("source"), str(d.get("id") or "")) > _RANK_EXTENT:
+            return True
+    return False
+
+
+def _positive(value: Any) -> float:
+    """``value`` as a positive float, or 0.0 — a size nobody read is not a reading."""
+    try:
+        v = float(value)
+    except (TypeError, ValueError):
+        return 0.0
+    return v if v > 0 else 0.0
+
+
 def _apply_ocr_to_ir(
     data: dict[str, Any],
     ocr_dims: list[OcrDimension],
     *,
     ocr_text: str = "",
+    extent_source: str | None = None,
 ) -> tuple[dict[str, Any], list[ClarifyItem]]:
     """Merge OCR readings into vision-proposed SketchIR."""
     clarify: list[ClarifyItem] = []
@@ -583,14 +609,47 @@ def _apply_ocr_to_ir(
         vals = sorted({d.value for d in linears}, reverse=True)
         if len(vals) >= 2:
             w, h = _orient_extent_pair(vals[0], vals[1], r)
-            if float(r.get("width", 0)) != w:
+            # The size the CALLER's reader already put on this rect, recorded BEFORE the
+            # guess below overwrites it. Without this the guess reaches the resolver as
+            # the only candidate for the edge and wins an election it stands in alone --
+            # which is how, measured 2026-09-07, complex_drawing_1 shipped 2370 x 2162.5
+            # (OCR misreads of "(237)" and "62.5") over the 495 x 660 the vision model had
+            # read exactly right, and normaldrawing_2 shipped 2018 x 702 for a 110 x 110
+            # part. `extent_guess` is ranked 1 precisely because "the two largest numbers
+            # on the sheet" is an assumption; it can only lose to a reading if the reading
+            # is on the ballot.
+            prior_w, prior_h = _positive(r.get("width")), _positive(r.get("height"))
+            if extent_source and prior_w and prior_h:
+                already = {
+                    str(d.get("target") or "") for d in dimensions if isinstance(d, dict)
+                }
+                if f"{r['id']}.w" not in already:
+                    dimensions.append({
+                        "type": "linear", "id": "read_w", "value": prior_w,
+                        "target": f"{r['id']}.w", "source": extent_source,
+                    })
+                if f"{r['id']}.h" not in already:
+                    dimensions.append({
+                        "type": "linear", "id": "read_h", "value": prior_h,
+                        "target": f"{r['id']}.h", "source": extent_source,
+                    })
+            # Only WRITE the guess into the entity when nothing better already speaks for
+            # that edge. Putting the reading on the ballot is not enough on its own: this
+            # merge is the last word for the degraded-VLM path, which never reaches
+            # `resolve`, so an overwrite here is final no matter how the ranking would
+            # have gone. Measured 2026-09-07: complex_drawing_1 arrived carrying
+            # `plate.w = 495 (vlm)` and `plate.h = 660 (vlm)` and still shipped
+            # 2162.5 x 2370 -- the resolver would have preferred the reading and was
+            # never asked.
+            keep_w = _outranks_guess(dimensions, f"{r['id']}.w")
+            keep_h = _outranks_guess(dimensions, f"{r['id']}.h")
+            if not keep_w and float(r.get("width", 0)) != w:
                 r["width"] = w
-            if float(r.get("height", 0)) != h:
+            if not keep_h and float(r.get("height", 0)) != h:
                 r["height"] = h
-            # `extent_guess`, and it must say so: these are the two LARGEST numbers on
-            # the sheet, assumed to be the outline. On a busy JA scan that was 991 and
-            # 911 for a part that is 495 x 660, and the resolver — which then only had
-            # the id to go on — let them beat the vision model's correct reading.
+            # The guess stays on the ballot either way, so `resolve` still sees it and a
+            # later operator edit is still measured against it. It simply no longer gets
+            # to write itself into the geometry over a reading.
             dimensions.extend(
                 [
                     {"type": "linear", "id": "ocr_w", "value": w, "target": f"{r['id']}.w",
@@ -599,6 +658,7 @@ def _apply_ocr_to_ir(
                      "source": "extent_guess"},
                 ]
             )
+
 
     # Hole / circle diameters from φ labels — OCR owns the number (TRUST).
     # Small φ (≤50) → holes; large φ (>50) → disk/flange outline circles.
@@ -672,7 +732,16 @@ def _apply_ocr_to_ir(
                 except (KeyError, TypeError, ValueError):
                     center = [0.0, 0.0]
                 hid = "h1"
-                features.append({"kind": "hole", "id": hid, "center": center, "diameter": dval})
+                # The DIAMETER is a reading -- a printed phi the OCR found. The CENTRE is
+                # not: it is the middle of the plate, chosen because a hole has to go
+                # somewhere. Measured 2026-09-07 on normaldrawing_1, that put a hole at
+                # (575, 275) on an 1150 x 550 plate whose real holes are four phi-13 and
+                # two phi-10 elsewhere, and it reached the STEP indistinguishable from a
+                # position read off the sheet.
+                features.append({
+                    "kind": "hole", "id": hid, "center": center, "diameter": dval,
+                    "position_source": "midline_default",
+                })
                 dimensions.append(
                     {"type": "diameter", "id": "ocr_hole_d", "value": dval, "target": hid,
                      "source": "ocr_callout"}
@@ -733,12 +802,23 @@ def _apply_ocr_to_ir(
     return merged, clarify
 
 
-def merge_sketch_ir(vision_data: dict[str, Any], ingest_payload: dict[str, Any]) -> dict[str, Any]:
-    """Combine vision SketchIR with ingest OCR text/regions."""
+def merge_sketch_ir(
+    vision_data: dict[str, Any],
+    ingest_payload: dict[str, Any],
+    *,
+    extent_source: str | None = None,
+) -> dict[str, Any]:
+    """Combine vision SketchIR with ingest OCR text/regions.
+
+    ``extent_source`` is the evidence rank of whoever sized the incoming rect -- the VLM
+    lane passes ``"vlm"``. Lanes whose IR already carries sourced extent dimensions (the
+    constraint graph does) leave it unset and are unaffected."""
     chunks = ingest_payload.get("chunks") or []
     text = "\n".join(str(c.get("content") or c.get("text") or "") for c in chunks)
     ocr_dims = parse_ocr_dimensions(text)
-    merged, _ = _apply_ocr_to_ir(vision_data, ocr_dims, ocr_text=text)
+    merged, _ = _apply_ocr_to_ir(
+        vision_data, ocr_dims, ocr_text=text, extent_source=extent_source
+    )
     merged.setdefault("metadata", {})
     if isinstance(merged["metadata"], dict):
         merged["metadata"]["ocr_text"] = text[:4000]

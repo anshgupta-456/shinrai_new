@@ -134,6 +134,10 @@ def _repair_hole_count(
                 "id": f"h_repair_{i}",
                 "diameter": dia,
                 "center": [round(x, 3), round(y, 3)],
+                # The count is a reading (the n-phi callout); this ROW is not. Stamped so
+                # the placeholder is distinguishable from a located hole everywhere it
+                # travels, not only in the clarify list beside it.
+                "position_source": "midline_default",
             }
         )
 

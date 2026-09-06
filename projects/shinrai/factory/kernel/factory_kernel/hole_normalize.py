@@ -88,6 +88,9 @@ def redistribute_linear_holes(
     for i, hdef in enumerate(holes):
         item = dict(hdef)
         item["center"] = [round(xs[i], 3), round(cy, 3)]
+        # Not a reading. `HoleFeature.position_source` carries that fact through the IR,
+        # the STEP and the FE, so nothing downstream mistakes a placeholder for evidence.
+        item["position_source"] = "midline_default"
         out.append(item)
     return out
 

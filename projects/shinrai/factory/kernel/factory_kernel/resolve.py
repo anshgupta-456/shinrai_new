@@ -268,6 +268,11 @@ _EVIDENCE_RANK: dict[str | None, int] = {
     "ocr_callout": 5,      # TRUST: a printed φ / W×H / t= that OCR actually read
     "vlm": 5,              # a read callout the vision model bound to this target
     "ink_span": 5,         # a number ON the dimension line whose ends are the outline's edges
+    # The sum of a run of numbers that obeys the chain law (dimension_chain). Several
+    # readings plus a geometric proof that they are consecutive segments of one span, so
+    # it stands beside a single read callout rather than under it. It only reaches an
+    # edge at all after `cross_check` has refused to let it overrule a printed number.
+    "chain_sum": 5,
     "ocr_positioned": 4,   # an OCR number sitting in the outline's dimension band (dimension_binding)
     # A span from the FULL-INK fallback, for a sheet whose weights do not separate. It
     # passed the geometric test and nothing else vouched for it, so it ranks below a

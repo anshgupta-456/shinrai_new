@@ -539,17 +539,31 @@ def _normalize_vision_ir(data: Any) -> Any:
                 n = len(features_out)
                 for j, f in enumerate(features_out):
                     f["center"] = [cx + rw * (j + 1) / (n + 1), cy + rh / 2]
+                    f["position_source"] = "midline_default"
             elif unplaced:
                 n = len(unplaced)
                 for j, f in enumerate(unplaced):
                     f["center"] = [cx + rw * (j + 1) / (n + 1), cy + rh / 2]
+                    f["position_source"] = "midline_default"
             if unplaced:
                 clarify = list(data.get("clarify") or [])
                 if not any(isinstance(c, dict) and c.get("code") == "hole_position" for c in clarify):
+                    # Say the NUMBER and say it is a placeholder. "Hole positions
+                    # estimated - review" reads as a small correction; measured on this
+                    # corpus a placed centre misses by about a quarter of the part.
+                    n_placed = len(features_out) if len(unplaced) == len(features_out) else len(unplaced)
                     clarify.append({
                         "code": "hole_position",
-                        "message_en": "Hole positions were not labeled on the sketch — holes were placed evenly on the plate midline. Review and adjust.",
-                        "message_ja": "スケッチに穴位置の記載がないため、中心線上に等間隔で配置しました。確認・修正してください。",
+                        "message_en": (
+                            f"{n_placed} hole(s) are called for but the drawing does not "
+                            "locate them. They are spaced along the plate midline as "
+                            "PLACEHOLDERS, not readings — move every one before quoting."
+                        ),
+                        "message_ja": (
+                            f"{n_placed}個の穴が指示されていますが、図面から位置を特定できません。"
+                            "板の中心線上に仮配置しています（読み取り値ではありません）— "
+                            "見積前に必ず全ての穴位置を修正してください。"
+                        ),
                     })
                 data["clarify"] = clarify
         except (KeyError, TypeError, ValueError, IndexError):
@@ -609,6 +623,20 @@ def _normalize_vision_ir(data: Any) -> Any:
     data["ops"] = ops_out
 
     data = _promote_inner_rects_to_cutouts(data)
+
+    # A centre the MODEL supplied is a proposal, not a reading. `position_source`
+    # defaults to `read`, which is right for a centre the kernel derived from printed
+    # numbers (an expanded bolt circle, a solved pattern) and wrong for one that arrived
+    # in the model's answer — measured 2026-09-07, the Qwen3.5-9B places 1 hole of 17
+    # within 2 % on complex_drawing_1, and on normaldrawing_1 it returned a single hole
+    # at (575, 275), which is that plate's exact centre. Those were reaching the IR, the
+    # STEP and the FE labelled `read`, indistinguishable from the four holes the bolt
+    # circle genuinely derives from the sheet's own P.C.D.
+    #
+    # Stamped here, in the one normalizer every vision lane shares, rather than in each.
+    for f in data.get("features") or []:
+        if isinstance(f, dict) and str(f.get("kind")) == "hole" and not f.get("position_source"):
+            f["position_source"] = "vlm_proposed"
 
     return data
 

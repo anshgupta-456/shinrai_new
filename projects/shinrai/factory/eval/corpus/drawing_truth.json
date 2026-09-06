@@ -1,0 +1,196 @@
+{
+  "_why": "What the DRAWINGS say, read off the sheets by a human on 2026-09-07. The customer's STLs are NOT all the drawn part: normaldrawing_1's solid is the welded assembly (plate + the 3 channels and 1 angle noted at the foot of the sheet), normaldrawing_2's is a stack of the 16-off run (19.2 = 12 x 1.6), complex_drawing_2's is the formed panel, and easy_drawing_1's belongs to one of the four sheets of that six-part quotation we were never sent. Scoring a drawing reader against those solids marks a correct reading wrong. This file is the exam's real answer key; eval/stl_ground_truth.py stays the gate ONLY for complex_drawing_1, whose solid does match its sheet exactly.",
+  "_units": "mm",
+  "sheets": {
+    "complex_drawing_1": {
+      "pages": [
+        {
+          "page": 0,
+          "part": "101 底板 (A) SDR-SGA",
+          "outline_mm": [
+            495.0,
+            660.0
+          ],
+          "thickness_mm": 6.0,
+          "thickness_note": "t6",
+          "hole_callouts": [
+            "3-M10",
+            "4-M10",
+            "2-M8",
+            "2-M10",
+            "2-M10",
+            "4-M8",
+            "2-M10"
+          ],
+          "stl_matches_sheet": true,
+          "notes": "Handwritten fax. 495 carries a revision triangle; OCR reads it as garbage."
+        }
+      ]
+    },
+    "complex_drawing_2": {
+      "pages": [
+        {
+          "page": 0,
+          "part": "CR Arピュリファイアパネル #7",
+          "outline_mm": [
+            500.0,
+            480.0
+          ],
+          "thickness_mm": 2.0,
+          "thickness_note": "t=2.0mm",
+          "hole_callouts": [
+            "2-□101.6×370",
+            "8-M4",
+            "14-M4",
+            "4-10×20長孔",
+            "2-6×12長孔"
+          ],
+          "multi_part": true,
+          "stl_matches_sheet": false,
+          "notes": "One main panel plus three bracket parts and a formed edge view. STL is the formed panel."
+        }
+      ]
+    },
+    "easy_drawing_1": {
+      "pages": [
+        {
+          "page": 0,
+          "part": "25A (Pシリーズ) 自動弁用－特殊フランジ板 1/6",
+          "outline_mm": [
+            80.0,
+            80.0
+          ],
+          "thickness_mm": 8.0,
+          "thickness_note": "SUS304 No1 t8",
+          "hole_callouts": [
+            "4-M8タップ",
+            "4-M5タップ",
+            "φ12"
+          ],
+          "stl_matches_sheet": false
+        },
+        {
+          "page": 1,
+          "part": "same order, sheet 6/6",
+          "outline_mm": [
+            72.0,
+            54.0
+          ],
+          "thickness_mm": 8.0,
+          "thickness_note": "SUS304 No1 t8",
+          "hole_callouts": [
+            "4-φ5.5キリ",
+            "φ30"
+          ],
+          "stl_matches_sheet": false
+        }
+      ],
+      "notes": "Printed CAD, clean. Six parts were quoted; we hold sheets 1/6 and 6/6, so the STL (186 x 80 x 8) is one of the four we do not have."
+    },
+    "normaldrawing_1": {
+      "pages": [
+        {
+          "page": 0,
+          "part": "saddle plate, qty 3",
+          "outline_mm": [
+            1150.0,
+            551.0
+          ],
+          "thickness_mm": 3.2,
+          "thickness_note": "材料:3.2t",
+          "hole_callouts": [
+            "4-φ13",
+            "2-φ10"
+          ],
+          "cutouts": [
+            "R551/R576 arc, 30° + 45° + 45°"
+          ],
+          "stl_matches_sheet": false,
+          "notes": "STL 1150 x 600 x 191 is the welded assembly: this plate plus [ 57x50x100 x3 and L 57x40 x1."
+        }
+      ]
+    },
+    "normaldrawing_2": {
+      "pages": [
+        {
+          "page": 0,
+          "part": "① ミガキ t1.6, qty 16",
+          "outline_mm": [
+            110.0,
+            110.0
+          ],
+          "thickness_mm": 1.6,
+          "thickness_note": "t1.6",
+          "hole_callouts": [
+            "3-φ8.2穴"
+          ],
+          "cutouts": [
+            "corner R5 cut",
+            "切欠 1.6x20x2"
+          ],
+          "stl_matches_sheet": false
+        },
+        {
+          "page": 0,
+          "part": "② triangle t1.6, qty 16",
+          "outline_mm": [
+            90.0,
+            90.0
+          ],
+          "thickness_mm": 1.6,
+          "thickness_note": "t1.6",
+          "hole_callouts": [],
+          "stl_matches_sheet": false
+        },
+        {
+          "page": 1,
+          "part": "③ ミガキ t3.2, qty 16",
+          "outline_mm": [
+            110.0,
+            110.0
+          ],
+          "thickness_mm": 3.2,
+          "thickness_note": "t3.2",
+          "hole_callouts": [
+            "3-φ8.9穴",
+            "3-φ4.2穴",
+            "2-φ2.9"
+          ],
+          "cutouts": [
+            "corner R5",
+            "corner chamfer"
+          ],
+          "stl_matches_sheet": false
+        },
+        {
+          "page": 1,
+          "part": "④ ミガキ t3.2, qty 16",
+          "outline_mm": [
+            12.9,
+            12.9
+          ],
+          "thickness_mm": 3.2,
+          "thickness_note": "t3.2",
+          "hole_callouts": [
+            "M8タップ"
+          ],
+          "stl_matches_sheet": false
+        },
+        {
+          "page": 1,
+          "part": "⑤ 角パイプ t1.6 x 16 x 16 x 760, 16本",
+          "outline_mm": [
+            760.0,
+            16.0
+          ],
+          "thickness_mm": 1.6,
+          "thickness_note": "t1.6",
+          "hole_callouts": [],
+          "stl_matches_sheet": false,
+          "notes": "This is where the STL's 761.6 comes from: 760 tube + wall."
+        }
+      ],
+      "notes": "Handwritten notebook sketch, two pages, five parts. The STL 761.6 x 220 x 19.2 is the packed run, not a drawn part: the 761.6 is part ⑤'s 760 mm tube."
+    }
+  }
+}

@@ -15,6 +15,8 @@ from factory_kernel.feature_cap import cap_features
 from factory_kernel.hole_normalize import normalize_holes_in_plate
 from factory_kernel.ir import ValidationResult, parse_sketch_ir
 from factory_kernel.merge import merge_sketch_ir
+from factory_kernel.dimension_chain import cross_check, find_chains
+from factory_kernel.multi_body import split_disjoint_bodies
 from factory_kernel.part_catalog import extract_part_catalog, select_part_text
 from factory_kernel.stage_graph import (
     A_DOC_MARKDOWN,
@@ -475,10 +477,21 @@ def _merge_soft_notes(ir_dict: dict[str, Any], notes: list[dict[str, Any]]) -> d
     return ir_dict
 
 
+def _bbox_area(bbox: Any) -> float:
+    """Area of a located part's bbox, or 0.0 — an unlocated part cannot be the largest."""
+    try:
+        x0, y0, x1, y1 = (float(v) for v in bbox)
+    except (TypeError, ValueError):
+        return 0.0
+    return max(0.0, x1 - x0) * max(0.0, y1 - y0)
+
+
 def _stamp_part_scope(
     ir_dict: dict[str, Any],
     part_catalog: list[dict[str, Any]] | None,
     selected_part_id: str | None,
+    *,
+    autoselected: bool = False,
 ) -> dict[str, Any]:
     if part_catalog:
         ir_dict["parts"] = part_catalog
@@ -487,6 +500,40 @@ def _stamp_part_scope(
         if isinstance(ir_dict["metadata"], dict):
             ir_dict["metadata"]["selected_part_id"] = selected_part_id
             ir_dict["metadata"]["part_count"] = len(part_catalog)
+            ir_dict["metadata"]["multi_part_autoselected"] = bool(autoselected)
+        if autoselected:
+            # Which part this model IS must be visible on the job, not just in metadata:
+            # the sheet has several and nobody chose. The clarify also keeps the job off
+            # quote_ready, so an unchosen part can never be quoted as though it were.
+            chosen = next(
+                (p for p in part_catalog if str(p.get("id") or "") == str(selected_part_id or "")),
+                part_catalog[0],
+            )
+            label = str(chosen.get("label") or selected_part_id or "?")
+            others = ", ".join(
+                str(p.get("label") or p.get("id") or "?")
+                for p in part_catalog
+                if p is not chosen
+            )
+            clarify = list(ir_dict.get("clarify") or [])
+            if not any(
+                isinstance(c, dict) and c.get("code") == "multi_part_autoselected"
+                for c in clarify
+            ):
+                clarify.append({
+                    "code": "multi_part_autoselected",
+                    "message_en": (
+                        f"{len(part_catalog)} parts are drawn on this sheet. This model is "
+                        f"'{label}', the first one. Also on the sheet: {others or 'none'}. "
+                        "Select the part you want and re-run to model a different one."
+                    ),
+                    "message_ja": (
+                        f"この図面には{len(part_catalog)}部品が描かれています。このモデルは最初の"
+                        f"「{label}」です。他: {others or 'なし'}。別の部品が必要な場合は"
+                        "部品を選択して再実行してください。"
+                    ),
+                })
+                ir_dict["clarify"] = clarify
     return ir_dict
 
 
@@ -740,6 +787,7 @@ async def _finalize_pipeline_a(
     doc_markdown: str = "",
     part_catalog: list[dict[str, Any]] | None = None,
     selected_part_id: str | None = None,
+    multi_part_autoselected: bool = False,
     cv_page: Path | None = None,
 ) -> ValidationResult | None:
     """Return finalized ValidationResult when Pipeline A skips VLM; else None."""
@@ -750,7 +798,9 @@ async def _finalize_pipeline_a(
         pa.validation.ir.model_dump(), payload, source_path=str(image_path)
     )
     ir_dict.setdefault("metadata", {})
-    ir_dict = _stamp_part_scope(ir_dict, part_catalog, selected_part_id)
+    ir_dict = _stamp_part_scope(
+        ir_dict, part_catalog, selected_part_id, autoselected=multi_part_autoselected
+    )
     if isinstance(ir_dict["metadata"], dict):
         ir_dict["metadata"]["fugu"] = {
             "plan": {
@@ -776,7 +826,9 @@ async def _finalize_pipeline_a(
         parsed_pa.ir, cv_page=cv_page, ocr_text=ocr_text, vision_degraded=False
     )
     ir_dict = parsed_pa.ir.model_dump()
-    ir_dict = _stamp_part_scope(ir_dict, part_catalog, selected_part_id)
+    ir_dict = _stamp_part_scope(
+        ir_dict, part_catalog, selected_part_id, autoselected=multi_part_autoselected
+    )
     ir_dict.setdefault("metadata", {})
     if isinstance(ir_dict["metadata"], dict):
         ir_dict["metadata"]["verify_report"] = report.to_dict()
@@ -1008,6 +1060,9 @@ async def _run_factory_fugu_pipeline(
     # and acted on after the stage closes.
     form_only = False
     multi_part_block = False
+    #: A multi-part sheet whose FIRST catalog part was read because none was chosen. The
+    #: model is real; which part it is remains the operator's call.
+    multi_part_autoselected = False
     invalid_part_selection = False
     pipeline_a_confidence = 0.0
     pipeline_a_skipped_vlm = False
@@ -1039,6 +1094,23 @@ async def _run_factory_fugu_pipeline(
             part_catalog = extract_part_catalog(ocr_text)
 
             if part_catalog and not selected_part_id:
+                # A sheet with several labeled parts used to return here with NO geometry
+                # at all, so the operator was asked to choose between parts they had not
+                # been shown. Measured 2026-09-07: complex_drawing_2's main 500 x 480
+                # panel is read correctly by the vision lane and was discarded by this
+                # branch, and the founder's standing rule is that the pipeline always
+                # produces a model and names what is wrong with it.
+                #
+                # So read the FIRST part in the catalog -- extract_part_catalog returns
+                # them in sheet order, and the primary part is drawn first -- and say
+                # plainly that this is what happened. The choice stays open: the full
+                # catalog rides along, the clarify keeps the job off quote_ready, and
+                # re-running with an explicit selection takes the branch below.
+                # WHICH part is decided below, once the catalog has been LOCATED on the
+                # page: the primary subject of a sheet is the part drawn largest, and
+                # "first in the catalog" is only marker order. Measured 2026-09-07 on
+                # complex_drawing_2, first-in-catalog picked a 100 mm bracket over the
+                # 500 x 480 panel the sheet is about.
                 multi_part_block = True
             elif selected_part_id:
                 scoped_text = select_part_text(ocr_text, selected_part_id)
@@ -1070,6 +1142,58 @@ async def _run_factory_fugu_pipeline(
                     units_per_px=upp, page=page_index + 1,
                 )
                 st.note(f"parts located: {', '.join(locate_notes[:6])}", ja="部品の位置を特定しました。")
+                if not selected_part_id:
+                    # Nobody chose, and returning no geometry would ask the operator to
+                    # pick between parts they have not been shown. Read the LARGEST
+                    # located part -- the sheet's primary subject -- and say so; the full
+                    # catalog rides along and `multi_part_autoselected` keeps the job off
+                    # quote_ready until a human confirms which part this is.
+                    # LOCATED parts only. A catalog entry the ink lane cannot point to
+                    # on the page is a label the text matched, not a part we have seen —
+                    # measured 2026-09-07 on complex_drawing_2, where the catalog reports
+                    # six "parts" from stray numbering and none of them is the 500 x 480
+                    # panel the sheet is about. Scoping the read to one of those replaces
+                    # the sheet with a fragment, and the answer LOOKS like a part.
+                    ranked = sorted(
+                        (c for c in part_catalog if c.get("bbox")),
+                        key=lambda c: _bbox_area(c.get("bbox")),
+                        reverse=True,
+                    )
+                    if not ranked:
+                        # Nothing placeable: read the WHOLE sheet rather than a fragment
+                        # or nothing at all, and say the labels were seen but not found.
+                        multi_part_block = False
+                        st.note(
+                            f"{len(part_catalog)} part label(s) found in the text but none "
+                            "could be located on the page — reading the whole sheet",
+                            ja=f"{len(part_catalog)}件の部品名を検出しましたが図面上に位置を"
+                               "特定できないため、図面全体を読み取ります。",
+                        )
+                    for cand in ranked:
+                        cid = str(cand.get("id") or "")
+                        scoped = select_part_text(ocr_text, cid) if cid else ""
+                        if not scoped:
+                            continue
+                        selected_part_id = cid
+                        multi_part_autoselected = True
+                        multi_part_block = False
+                        ocr_text = scoped
+                        payload = {
+                            **payload,
+                            "chunks": [{"content": scoped}],
+                            "metadata": {
+                                **(payload.get("metadata") or {}),
+                                "part_catalog": part_catalog,
+                                "selected_part_id": cid,
+                                "multi_part_autoselected": True,
+                            },
+                        }
+                        st.note(
+                            f"no part selected — reading '{cand.get('label') or cid}', the "
+                            f"largest of {len(part_catalog)} on the sheet",
+                            ja=f"部品未選択のため、最大の「{cand.get('label') or cid}」を読み取ります。",
+                        )
+                        break
                 if selected_part_id:
                     chosen = next((p for p in part_catalog if p.get("id") == selected_part_id), None)
                     bbox = (chosen or {}).get("bbox")
@@ -1309,6 +1433,7 @@ async def _run_factory_fugu_pipeline(
             doc_markdown=uocr_md or "",
             part_catalog=part_catalog,
             selected_part_id=selected_part_id,
+            multi_part_autoselected=multi_part_autoselected,
         )
         if ready is not None:
             pipeline_a_skipped_vlm = True
@@ -1340,6 +1465,7 @@ async def _run_factory_fugu_pipeline(
                 doc_markdown=uocr_md or "",
                 part_catalog=part_catalog,
                 selected_part_id=selected_part_id,
+            multi_part_autoselected=multi_part_autoselected,
             )
             if ready is not None:
                 pipeline_a_skipped_vlm = True
@@ -1586,7 +1712,9 @@ async def _run_factory_fugu_pipeline(
                 extra_meta={"pipeline_a_preferred_over_degraded_vlm": True},
             )
         if vision_result.ir is not None:
-            merged = merge_sketch_ir(vision_result.ir.model_dump(), payload)
+            merged = merge_sketch_ir(
+                vision_result.ir.model_dump(), payload, extent_source="vlm"
+            )
             # A degraded VLM still needs the OCR/CV topology repair the main branch
             # gets — previously this early-return skipped Dimension Assignment and left
             # origin holes. Both branches now run the SAME head, so that divergence
@@ -1599,12 +1727,18 @@ async def _run_factory_fugu_pipeline(
                 vision_images=vision_images,
                 part_family_hint=str(plan.part_family or "unknown"),
             )
+            merged, chain_notes = apply_chain_cross_check(merged, payload=payload)
+            if chain_notes:
+                merged["clarify"] = [*(merged.get("clarify") or []), *chain_notes]
 
             # Differs from the main branch deliberately: complexity is stamped from the
             # bolt-preferred OCR here and from the plain OCR there.
             merged = stamp_drawing_complexity(merged, bolt_ocr or ocr_text)
 
-            merged = _stamp_part_scope(merged, part_catalog, selected_part_id)
+            merged = _stamp_part_scope(
+                merged, part_catalog, selected_part_id,
+                autoselected=multi_part_autoselected,
+            )
             parsed = parse_sketch_ir(merged)
             if parsed.ir is not None:
                 degraded = bool(
@@ -1652,7 +1786,9 @@ async def _run_factory_fugu_pipeline(
     # ── Dimension Assignment (OCR owns numbers) + live OpenCV topology ────────
     with rec.stage(StageId.DIMENSION_ASSIGNMENT) as st:
         vlm_dims = len(vision_result.ir.dimensions or [])
-        ir_merged = merge_sketch_ir(vision_result.ir.model_dump(), payload)
+        ir_merged = merge_sketch_ir(
+            vision_result.ir.model_dump(), payload, extent_source="vlm"
+        )
         fusion = "designer_brief" if brief is not None else "hole_normalize"
         if brief is not None:
             ir_merged = apply_designer_fusion(ir_merged, brief, ocr_text)
@@ -1681,6 +1817,9 @@ async def _run_factory_fugu_pipeline(
             vision_images=vision_images,
             part_family_hint=str(plan.part_family or "unknown"),
         )
+        ir_merged, chain_notes = apply_chain_cross_check(ir_merged, payload=payload)
+        if chain_notes:
+            ir_merged["clarify"] = [*(ir_merged.get("clarify") or []), *chain_notes]
 
         # Differs from the degraded branch deliberately: complexity is stamped from the
         # plain OCR here and from the bolt-preferred OCR there.
@@ -1772,13 +1911,17 @@ async def _run_factory_fugu_pipeline(
     ir_dict = attach_document_context(
         vision_result.ir.model_dump(), payload, source_path=str(image_path)
     )
-    ir_dict = _stamp_part_scope(ir_dict, part_catalog, selected_part_id)
+    ir_dict = _stamp_part_scope(
+        ir_dict, part_catalog, selected_part_id, autoselected=multi_part_autoselected
+    )
     # A clean run clears the list; a run emitting UNDER REVIEW must not — those codes
     # are the reason a human is being asked to look, and dropping them here would ship
     # a flawed model that reports nothing wrong with it.
     ir_dict["clarify"] = model_clarify if emitting_under_review else []
     ir_dict.setdefault("metadata", {})
-    ir_dict = _stamp_part_scope(ir_dict, part_catalog, selected_part_id)
+    ir_dict = _stamp_part_scope(
+        ir_dict, part_catalog, selected_part_id, autoselected=multi_part_autoselected
+    )
     if isinstance(ir_dict["metadata"], dict):
         ir_dict["metadata"]["fugu"] = {
             "plan": {
@@ -1898,6 +2041,167 @@ async def _run_factory_fugu_pipeline(
     ir_dict = _merge_soft_notes(ir_dict, soft_notes)
     ir_dict = _stamp_cad_j(ir_dict, ocr_text=ocr_text, plan=plan, skipped_vlm=pipeline_a_skipped_vlm)
     return parse_sketch_ir(ir_dict)
+
+
+#: A sheet whose two claimed extents agree this closely is claimed to be square, so ONE
+#: chain may legitimately correct both. On any other part a single chain describes one
+#: axis, and letting it rewrite the other as well would be the ratio band's blind spot:
+#: a claimed 200 x 100 with a chain summing to 190 is in band for BOTH.
+_SQUARE_TOL = 0.02
+_NUMERIC = re.compile(r"^\s*\(?(\d+(?:[.,]\d+)?)\)?\s*$")
+
+
+def _positioned_numbers(payload: dict[str, Any]) -> tuple[list[Any], list[float]]:
+    """Every bare number the OCR read, with its box, and the bare values alone.
+
+    Raw region coordinates, not normalised: the chain law is scale-invariant, and every
+    region on one page shares whatever convention that page's OCR used.
+    """
+    from factory_kernel.dimension_binding import PositionedLinear
+
+    out: list[Any] = []
+    values: list[float] = []
+    for r in (payload.get("regions") or []):
+        if not isinstance(r, dict):
+            continue
+        bbox = r.get("bbox")
+        if not bbox:
+            continue
+        m = _NUMERIC.match(str(r.get("text") or "").replace(" ", ""))
+        if not m:
+            continue
+        try:
+            value = float(m.group(1).replace(",", "."))
+        except ValueError:
+            continue
+        if value <= 0:
+            continue
+        try:
+            if isinstance(bbox[0], (list, tuple)):
+                xs = [float(q[0]) for q in bbox]
+                ys = [float(q[1]) for q in bbox]
+                box = (min(xs), min(ys), max(xs), max(ys))
+            else:
+                box = (float(bbox[0]), float(bbox[1]), float(bbox[2]), float(bbox[3]))
+        except (TypeError, ValueError, IndexError):
+            continue
+        out.append(PositionedLinear(value=value, bbox=box, page=1))
+        values.append(value)
+    return out, values
+
+
+def apply_chain_cross_check(
+    ir: dict[str, Any], *, payload: dict[str, Any]
+) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    """Check the plate's extents against the sheet's own dimension chains.
+
+    A drawing states each overall twice -- as the overall, and as a run of segments that
+    sums to it -- and nothing here was reading the second one. Measured 2026-09-07,
+    normaldrawing_2 sheet 2: the reader said 130 x 130 where the sheet's chain says
+    20 | 70 | 20 = 110, and 130 appears nowhere on the page.
+
+    Returns ``(ir, clarify_dicts)``; the SAME ``ir`` when nothing is said. Never raises --
+    a page whose chains cannot be read is a page with no chains, not a failed job.
+    """
+    try:
+        rect = next(
+            (e for e in (ir.get("entities") or [])
+             if isinstance(e, dict) and str(e.get("kind")) == "rect"),
+            None,
+        )
+        if rect is None:
+            return ir, []
+        try:
+            claimed_w = float(rect.get("width") or 0)
+            claimed_h = float(rect.get("height") or 0)
+        except (TypeError, ValueError):
+            return ir, []
+        if claimed_w <= 0 or claimed_h <= 0:
+            return ir, []
+
+        linears, printed = _positioned_numbers(payload)
+        chains = find_chains(linears)
+        if not chains:
+            return ir, []
+
+        verdicts = {
+            "w": cross_check(chains, claimed_w, printed),
+            "h": cross_check(chains, claimed_h, printed),
+        }
+        # One chain, two axes: allowed only when the part is CLAIMED square, where a
+        # single run genuinely describes both. Otherwise the axis it fits worse keeps
+        # its number and gets the finding instead of an edit.
+        square = abs(claimed_w - claimed_h) <= _SQUARE_TOL * max(claimed_w, claimed_h)
+        vw, vh = verdicts["w"], verdicts["h"]
+        if (not square and vw.status == "corrected" and vh.status == "corrected"
+                and vw.chain is not None and vh.chain is not None
+                and vw.chain.values == vh.chain.values):
+            loser = "h" if abs(vw.chain.total - claimed_w) / claimed_w <= \
+                abs(vh.chain.total - claimed_h) / claimed_h else "w"
+            keep = verdicts[loser]
+            verdicts[loser] = type(keep)(
+                "contradicted", None, keep.chain,
+                f"{keep.note.split(', and')[0]}; the same chain already explains the other "
+                "axis, so this one is reported rather than changed",
+            )
+
+        rid = str(rect.get("id") or "plate")
+        dims = list(ir.get("dimensions") or [])
+        notes: list[dict[str, Any]] = []
+        meta_rows: list[dict[str, Any]] = []
+        changed = False
+        for key, prop, claimed in (("w", "width", claimed_w), ("h", "height", claimed_h)):
+            v = verdicts[key]
+            if v.chain is not None:
+                meta_rows.append({"axis": prop, "status": v.status, **v.chain.to_dict()})
+            if v.status == "confirmed":
+                continue
+            if v.status == "corrected" and v.value:
+                # Park the contradicted reading rather than delete it: the number stays
+                # in the record, and clearing its target takes it out of the election so
+                # `resolve` cannot put it back on the next pass.
+                for d in dims:
+                    if isinstance(d, dict) and str(d.get("target") or "") == f"{rid}.{prop[0]}":
+                        d["target"] = ""
+                        d["id"] = f"{d.get('id', 'dim')}_superseded"
+                rect[prop] = v.value
+                dims.append({
+                    "type": "linear", "id": f"chain_{prop[0]}", "value": v.value,
+                    "target": f"{rid}.{prop[0]}", "source": "chain_sum",
+                })
+                changed = True
+            if v.status in ("corrected", "contradicted"):
+                notes.append({
+                    "code": "chain_sum_mismatch",
+                    "message_en": (
+                        f"Plate {prop}: {v.note}. "
+                        + ("The chain has been applied — confirm it is the right span."
+                           if v.status == "corrected"
+                           else "Not changed; confirm which number applies.")
+                    ),
+                    "message_ja": (
+                        f"板の{'幅' if prop == 'width' else '高さ'}: 寸法列の合計が"
+                        f"{v.chain.total:g}mm で、記載値と一致しません。"
+                        + ("寸法列の値を採用しました — 対象範囲をご確認ください。"
+                           if v.status == "corrected"
+                           else "変更していません — どちらが該当するかご確認ください。")
+                    ),
+                })
+        if not notes and not meta_rows:
+            return ir, []
+        out = dict(ir)
+        out["dimensions"] = dims
+        if changed:
+            out["entities"] = [
+                rect if isinstance(e, dict) and str(e.get("id") or "") == rid else e
+                for e in (ir.get("entities") or [])
+            ]
+        meta = dict(out.get("metadata") or {}) if isinstance(out.get("metadata"), dict) else {}
+        meta["dimension_chains"] = meta_rows
+        out["metadata"] = meta
+        return out, notes
+    except Exception:  # noqa: BLE001 -- a cross-check we cannot run is not a failed job
+        return ir, []
 
 
 def apply_cv_and_bolt_repair(
@@ -2023,6 +2327,16 @@ def finalize_verified(
             ir_dict["metadata"].update(extra_meta)
     if apply_clarify and not report.ok:
         ir_dict = _clarify_from_verify(ir_dict, report.to_dict())
+    # Two parts drawn side by side are two parts. Everything from here down treats an IR
+    # as ONE, so a sheet carrying both would emit their union — measured on
+    # normaldrawing_2 as a 120 x 110 solid that is neither of the two parts on the page.
+    # Split on geometry (non-touching added bodies), keep the largest, name the rest.
+    ir_dict, split_notes = split_disjoint_bodies(ir_dict)
+    if split_notes:
+        ir_dict["clarify"] = [
+            *(ir_dict.get("clarify") or []),
+            *[c.model_dump() for c in split_notes],
+        ]
     return parse_sketch_ir(ir_dict)
 
 
