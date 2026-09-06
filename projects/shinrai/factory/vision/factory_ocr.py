@@ -11,6 +11,8 @@ from typing import Any
 
 import httpx
 
+from rescue_log import note_rescue_failure
+
 from factory_kernel.document_context import form_without_drawing_geometry, parse_document_context
 from factory_kernel.merge import parse_ocr_dimensions, strip_markup
 from factory_kernel.verify import _expected_feature_count, _count_labeled_parts, _SHEET_METAL_KEYWORDS
@@ -91,7 +93,8 @@ async def _unlimited_ocr_one(client: httpx.AsyncClient, path: Path) -> str | Non
         if resp.status_code >= 400:
             return None
         return str(resp.json().get("markdown") or "").strip() or None
-    except Exception:
+    except Exception as exc:  # noqa: BLE001 — a doc lane never costs the job
+        note_rescue_failure("unlimited_ocr", f"{UNLIMITED_OCR_URL}/v1/parse", exc)
         return None
 
 
@@ -137,7 +140,8 @@ async def qwen9b_doc_markdown(image_path: Path, *, vision_pages: list[Path] | No
     base = QWEN9B_DOC_URL if QWEN9B_DOC_URL.endswith("/v1") else f"{QWEN9B_DOC_URL}/v1"
     try:
         return await doc_to_markdown(paths, doc_url=base)
-    except Exception:
+    except Exception as exc:  # noqa: BLE001 — a doc lane never costs the job
+        note_rescue_failure("qwen9b_doc", base, exc)
         return None
 
 
@@ -245,7 +249,8 @@ async def direct_ocr_text(image_path: Path) -> str:
             if resp.status_code >= 400:
                 return ""
             items = resp.json().get("results") or []
-    except Exception:  # noqa: BLE001 — a rescue never costs the job
+    except Exception as exc:  # noqa: BLE001 — a rescue never costs the job
+        note_rescue_failure("direct_ocr", url, exc)
         return ""
     return "\n".join(str(i.get("text") or "") for i in items if i.get("text"))
 
@@ -276,7 +281,8 @@ async def direct_ocr_items(image_path: Path) -> list[dict[str, Any]]:
             if resp.status_code >= 400:
                 return []
             return list(resp.json().get("results") or [])
-    except Exception:  # noqa: BLE001 — a rescue never costs the job
+    except Exception as exc:  # noqa: BLE001 — a rescue never costs the job
+        note_rescue_failure("direct_ocr", url, exc)
         return []
 
 

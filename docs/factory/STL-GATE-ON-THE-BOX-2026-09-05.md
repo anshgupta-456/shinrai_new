@@ -1635,3 +1635,64 @@ leaves needs to say which endpoint and which error, not nothing at all.
 
 vision **457 / 3** (+4) · kernel **646 / 1** · eval **42 / 0** · api **10 / 0** — every
 failure pre-existing.
+
+---
+
+## 26. A rescue that gives up now says which endpoint and which error
+
+Twice in one day a fail-soft rescue returned its empty value in silence and cost a
+debugging cycle:
+
+* **§21.2** — the ingest sidecar accepted the connection and dropped it, raising
+  `RemoteProtocolError` past a catch that listed three other transport errors. Three of five
+  drawings died in ~5 s with *"Server disconnected without sending a response"* and no
+  indication which call had made it. Two container rebuilds to find.
+* **§25.4** — the OCR service came back from an outage bound only to `192.168.2.69`, so
+  `host.docker.internal:8829`, reachable from the container earlier the same day, no longer
+  was. Every job silently lost its regions and the container read **0/5**. The fix was one
+  URL.
+
+Catching broadly is right here — a rescue that raises turns a degraded job into a failed
+one. Returning in silence is not.
+
+### 26.1 What it does
+
+`vision/rescue_log.py`. `note_rescue_failure(lane, endpoint, exc)` reports the first of each
+distinct `(lane, endpoint, error type)` in full and counts the repeats, reporting again at
+10, 100 and 1000. So a page whose forty crops all fail costs two lines, not forty —
+`material_reread` and `callout_reread` issue one call per region, which is why a bare
+`print` was not enough.
+
+Reproducing §25.4's exact failure now gives:
+
+```
+[factory] direct_ocr: giving up on http://host.docker.internal:8829/ocr
+          — ConnectError: [Errno 11001] getaddrinfo failed
+```
+
+`rescue_failures()` returns the same as data, for a caller that wants it on the job record.
+
+### 26.2 Where it is wired
+
+| lane | what was silent |
+|---|---|
+| `factory_ocr.direct_ocr_text` / `direct_ocr_items` | the direct-OCR rescue — §25.4's failure |
+| `factory_ocr` Unlimited-OCR and Qwen doc lanes | both doc lanes |
+| `callout_reread.ocr_crop_reader` | one call per callout |
+| `vertical_text.rotated_crop_reader` | one call per tall region |
+| `material_reread.zoomed_crop_reader` | the title-block re-read |
+| all three crop readers | the page they could not even open |
+
+The healthy path is unchanged and stays quiet: with the working URL the same call returns
+145 chars and 42 regions with `rescue_failures() == []`.
+
+### 26.3 The one property that matters most
+
+**The reporter can never become the failure.** It runs inside an `except`, so if it raised
+it would take down the job the catch exists to protect — its own body is wrapped, and a test
+passes it an exception whose `__str__` raises to prove it.
+
+### 26.4 Gates
+
+vision **466 / 3** (+9 tests) · kernel **646 / 1** · eval **42 / 0** · api **10 / 0** —
+every failure pre-existing.

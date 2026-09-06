@@ -28,6 +28,8 @@ import unicodedata
 from pathlib import Path
 from typing import Any, Callable
 
+from rescue_log import note_rescue_failure
+
 try:
     import httpx
 except ImportError:  # pragma: no cover
@@ -201,7 +203,9 @@ def zoomed_crop_reader(
     endpoint = base if base.endswith("/ocr") else base + "/ocr"
     try:
         image = Image.open(page).convert("L")
-    except Exception:  # noqa: BLE001
+    except Exception as exc:  # noqa: BLE001 — no reader is better than a broken one,
+        # but a page this lane cannot open is worth one line, not none.
+        note_rescue_failure("material_reread", str(page), exc)
         return None
     width, height = image.size
 
@@ -228,7 +232,8 @@ def zoomed_crop_reader(
                 return ""
             items = resp.json().get("results") or []
             return " ".join(str(i.get("text") or "") for i in items)
-        except Exception:  # noqa: BLE001
+        except Exception as exc:  # noqa: BLE001
+            note_rescue_failure("material_reread", endpoint, exc)
             return ""
 
     return read

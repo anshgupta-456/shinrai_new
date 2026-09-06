@@ -26,6 +26,8 @@ from typing import Any, Callable
 
 import httpx
 
+from rescue_log import note_rescue_failure
+
 from engineering_parser import DrawingParseResult
 from engineering_parser.callout_ocr import CalloutCrop
 from engineering_parser.dimensions import parse_dimensions_with_callout_reread
@@ -60,7 +62,9 @@ def ocr_crop_reader(
     endpoint = base if base.endswith("/ocr") else base + "/ocr"
     try:
         image = Image.open(page).convert("RGB")
-    except Exception:  # noqa: BLE001
+    except Exception as exc:  # noqa: BLE001 — no reader is better than a broken one,
+        # but a page this lane cannot open is worth one line, not none.
+        note_rescue_failure("callout_reread", str(page), exc)
         return None
 
     def read(crop: CalloutCrop) -> str:
@@ -81,7 +85,8 @@ def ocr_crop_reader(
                 return ""
             items = resp.json().get("results") or []
             return "\n".join(str(i.get("text") or "") for i in items if i.get("text"))
-        except Exception:  # noqa: BLE001 — one crop's failure is one crop's silence
+        except Exception as exc:  # noqa: BLE001 — one crop's failure is one crop's silence
+            note_rescue_failure("callout_reread", endpoint, exc)
             return ""
 
     return read

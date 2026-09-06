@@ -659,9 +659,28 @@ lost its regions. **Twice now (§21.2, here) a lane's fail-soft silence has cost
 right, but its note must say which endpoint and which error, not nothing.
 Gates: vision **457/3** (+4) · kernel **646/1** · eval **42/0** · api **10/0** — every failure pre-existing.
 
+**▶ 2026-09-06 A RESCUE THAT GIVES UP NOW SAYS WHICH ENDPOINT AND WHICH ERROR.** Report §26, `vision/rescue_log.py`.
+Twice in one day a fail-soft rescue returned its empty value in SILENCE and cost a debugging cycle: §21.2 (the ingest
+sidecar accepted the connection then dropped it — `RemoteProtocolError` past a catch listing three other transport
+errors; 3/5 drawings dead in ~5 s, two rebuilds to find) and §25.4 (the OCR came back bound only to `192.168.2.69`, so
+`host.docker.internal:8829` no longer resolved from the container; every job silently lost its regions, container read
+**0/5**, the fix was one URL). 🔑 **Catching broadly is right — a rescue that raises turns a degraded job into a failed
+one. Returning in silence is not.**
+`note_rescue_failure(lane, endpoint, exc)` reports the first of each distinct (lane, endpoint, error) in full and counts
+repeats, reporting again at 10/100/1000 — so a page whose 40 crops all fail costs **2 lines, not 40** (`material_reread`
+and `callout_reread` issue one call per region, which is why a bare print was not enough). §25.4 reproduced now reads:
+`[factory] direct_ocr: giving up on http://host.docker.internal:8829/ocr — ConnectError: [Errno 11001] getaddrinfo
+failed`. `rescue_failures()` returns the same as data for the job record.
+**Wired into:** `direct_ocr_text`/`direct_ocr_items` · the Unlimited-OCR and Qwen doc lanes · `callout_reread` ·
+`vertical_text` · `material_reread` · and all three crop readers' page-open. Healthy path unchanged and still quiet:
+the same call on the working URL returns 145 chars / 42 regions with `rescue_failures() == []`.
+🔑 **The property that matters most: the reporter can NEVER become the failure.** It runs inside an `except`, so if it
+raised it would take down the very job the catch protects — its body is wrapped, and a test passes it an exception whose
+`__str__` raises to prove it.
+Gates: vision **466/3** (+9) · kernel **646/1** · eval **42/0** · api **10/0** — every failure pre-existing.
+
 **NEXT:** (1) Get the 15–20 pairs — §23.3 stands: five, two mismatched, cannot choose between outline premises.
 (2) Then premise B on that corpus, which now has a detector that feeds it. (3) Re-run with the VLM up; still unmeasured.
-(4) Make the fail-soft rescues name their endpoint and error in the note.
 
 **▶ 2026-09-05 FACTORY CAD — EVERY RECORDED CORPUS FAILURE HAS A CODE-SIDE ANSWER; PHASE 0 (THE BOX RUN) IS THE GATE.**
 Plan and architecture: `docs/factory/CAD-ARCHITECTURE-PLAN-2026-09-05.md` (evidence-first, kernel-owned).
