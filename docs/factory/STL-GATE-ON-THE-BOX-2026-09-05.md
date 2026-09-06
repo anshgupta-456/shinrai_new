@@ -1480,3 +1480,78 @@ the same bet with a bigger stake.
 `CUSTOMER-STL-PAIRS-REQUEST-2026-09-05.md`, which is drafted and waiting. With that corpus,
 premise B is the one to pursue — its premise is sound and only its detector is weak, which
 is a bounded problem with a clear success measure.
+
+---
+
+## 24. `detect_dimension_lines`: the premise was sound, the input was empty
+
+§23 found premise B — the rectangle the outermost dimension lines bound — right where it
+fires and firing almost nowhere. This is why.
+
+### 24.1 The lane was handed a blank image
+
+The detector searches the ink that `ink_faces.thick_ink` classed as THIN. That is the same
+weight split §19.1 showed does not exist on a fax, and the numbers are stark
+(`phase0-2026-09-05/dimline_probe.py`):
+
+| pair | ink % of page | **thin %** | dims from thin | dims from full ink |
+|---|---|---|---|---|
+| **normaldrawing_1** | 4.69 % | **0.00 %** | 0 | 35 x, 47 y |
+| complex_drawing_1 | 3.69 % | 0.19 % | 0 | 31 x, 24 y |
+| normaldrawing_2 | 2.33 % | 0.26 % | 0 | 6 x, 5 y |
+| complex_drawing_2 | 5.59 % | 0.93 % | 1 x, 7 y | 107 x, 78 y |
+| easy_drawing_1 | 3.98 % | 1.32 % | 1 x, 0 y | 11 x, 16 y |
+
+**normaldrawing_1's thin mask is 0.00 % of the page.** The lane was not failing to find
+dimension lines; it was being handed an empty image and correctly finding nothing in it.
+
+### 24.2 The fallback, and the guard it needed
+
+When the thin pass returns fewer than `MIN_THIN_LINES` (2 — one per axis is the minimum
+that can bound a rectangle), the same logic runs again on all the ink. It can only ever
+ADD, because it runs only where the current lane returns nothing.
+
+That immediately breaks something real, and the repo already had a test for it:
+`test_thick_outline_edges_are_never_dimension_lines`. A rectangle's four edges each have a
+perpendicular run at both ends, so on full ink the part's own outline reads as four
+dimension lines.
+
+The discriminator is the drafting convention, and it is visible in this file's own fixture:
+**an extension line CROSSES its dimension line; a part's corner terminates at it.** The
+width dimension sits at y=640 with extension lines spanning 610–660 — crossed. The part's
+top edge at y=200 has sides spanning 200–600 — they reach it and go one way only. So the
+full-ink pass requires crossing (`_crosses`), while the thin pass keeps `_touches` exactly
+as it was: a drawing whose weights do separate behaves identically to before.
+
+### 24.3 What it measures
+
+| pair | before | after | mask |
+|---|---|---|---|
+| complex_drawing_1 | 0 x, 0 y | **12 x, 14 y** | fallback |
+| complex_drawing_2 | 1 x, 7 y | 1 x, 7 y | thin (unchanged) |
+| easy_drawing_1 | 1 x, 0 y | **7 x, 6 y** | fallback |
+| normaldrawing_1 | 0 x, 0 y | **13 x, 16 y** | fallback |
+| normaldrawing_2 | 0 x, 0 y | **1 x, 1 y** | fallback |
+
+**Pages with a span on BOTH axes: 1/5 → 5/5.** The crossing requirement cuts the raw counts
+(31 → 12, 35 → 13) while keeping both axes everywhere, which is what a stricter and more
+principled test should do.
+
+### 24.4 What is NOT yet measured
+
+**The end-to-end effect.** The host OCR service went down mid-session and has not come back,
+so neither `ink_extent_gate.py` nor the container run could be re-run. Spans feed
+`bind_spans` → scale → extent, and more spans could yield a worse scale as easily as a
+better one — §20 is the standing reminder that a lane which looks right and measures
+nothing is the failure mode of this work.
+
+So this section claims exactly one thing: **the detector now has input to work on, on 5
+sheets instead of 1.** Whether that improves the extent is the next measurement, and it is
+blocked on the OCR service rather than on the code.
+
+### 24.5 Gates
+
+vision **457 / 3** (+4 tests) · kernel **646 / 1** — every failure pre-existing. The new
+tests pin the fax case, the part-edge refusal under the fallback, that a well-weighted
+drawing never reaches the fallback, and that a page of nothing but a rectangle still yields
+nothing.

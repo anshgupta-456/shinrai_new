@@ -611,9 +611,30 @@ premise against this corpus is the same bet with a bigger stake.
 **UNBLOCKER:** the 15–20 verified pairs of `CUSTOMER-STL-PAIRS-REQUEST-2026-09-05.md`, drafted and waiting. With them,
 pursue **B** — sound premise, weak detector, bounded problem, clear success measure.
 
-**NEXT:** (1) Get the 15–20 pairs; nothing below is safely tunable without them. (2) Then premise B — strengthen
-`detect_dimension_lines` until it returns spans on more than 2/5 sheets. (3) Re-run with the VLM up; the vision fallback
-is still entirely unmeasured.
+**▶ 2026-09-06 `detect_dimension_lines` FIXED — the premise was sound, the INPUT was empty. 1/5 → 5/5 sheets.**
+Report §24, instrument `phase0-2026-09-05/dimline_probe.py`. The detector searches the ink `thick_ink` classed as THIN —
+the same split §19.1 showed does not exist on a fax. 🔑 **normaldrawing_1's thin mask is 0.00 % of the page**
+(complex_1 0.19 %, normal_2 0.26 %): **the lane was not failing to find dimension lines, it was handed an empty image
+and correctly found nothing in it.** The same logic on full ink finds 31–47 candidates per sheet.
+**FIX:** when the thin pass returns fewer than `MIN_THIN_LINES`=2 (one per axis is the minimum that bounds a rectangle),
+run again on all the ink. It can only ADD — it runs only where the lane returns nothing today.
+🔑 **That breaks a real invariant the repo already tested** (`test_thick_outline_edges_are_never_dimension_lines`): on
+full ink a rectangle's 4 edges each have a perpendicular run at both ends, so the part reads as 4 dimension lines. The
+discriminator is the drafting convention and it is visible in the file's OWN fixture — **an extension line CROSSES its
+dimension line; a part's corner terminates at it.** Width dim at y=640, extensions 610–660 → crossed; part top edge at
+y=200, sides 200–600 → one way only. So the full-ink pass requires crossing (`_crosses`); the thin pass keeps `_touches`
+unchanged, so a well-weighted drawing behaves exactly as before.
+**MEASURED:** complex_1 0→**12x 14y** · easy_1 1x0y→**7x 6y** · normal_1 0→**13x 16y** · normal_2 0→**1x 1y** ·
+complex_2 unchanged (thin worked). **Pages with BOTH axes spanned: 1/5 → 5/5.** Crossing cuts raw counts (31→12, 35→13)
+while keeping both axes everywhere — what a stricter test should do.
+⚠ **THE END-TO-END EFFECT IS NOT MEASURED.** The host OCR (:8829) went down mid-session and has not returned, so neither
+`ink_extent_gate.py` nor the container run could be re-run. Spans feed `bind_spans`→scale→extent and more spans could
+give a worse scale as easily as a better one — §20 is the standing reminder. **This claims exactly one thing: the
+detector now has input, on 5 sheets instead of 1.** Whether that improves the extent is blocked on the OCR service.
+Gates: vision **457/3** (+4) · kernel **646/1** — every failure pre-existing.
+
+**NEXT:** (1) When :8829 is back — re-run `ink_extent_gate.py` + the container to measure whether the new spans help.
+(2) Get the 15–20 pairs; nothing here is safely tunable on five. (3) Re-run with the VLM up; still entirely unmeasured.
 
 **▶ 2026-09-05 FACTORY CAD — EVERY RECORDED CORPUS FAILURE HAS A CODE-SIDE ANSWER; PHASE 0 (THE BOX RUN) IS THE GATE.**
 Plan and architecture: `docs/factory/CAD-ARCHITECTURE-PLAN-2026-09-05.md` (evidence-first, kernel-owned).

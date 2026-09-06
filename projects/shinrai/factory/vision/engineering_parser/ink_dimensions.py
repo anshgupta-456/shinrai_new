@@ -52,6 +52,15 @@ def _frac(name: str, default: float) -> float:
 MIN_LINE_MM = _frac("FACTORY_INK_DIM_MIN_MM", 4.0)
 #: An extension line must pass within this of the dimension line's end.
 END_TOL_MM = _frac("FACTORY_INK_DIM_END_TOL_MM", 1.2)
+#: Below this many dimension lines from the THIN ink, look again at all of it.
+#:
+#: The thin mask is `ink - thick_ink`, and on a fax with no line-weight hierarchy there is
+#: nothing left in it. Measured 2026-09-06 on the customer pairs: normaldrawing_1's thin
+#: mask is **0.00 %** of the page and complex_drawing_1's is 0.19 %, so this lane was handed
+#: an empty image and correctly found nothing in it. The same logic on the full ink finds
+#: 31-47 candidate lines per sheet. Two is the floor because bounding a rectangle needs one
+#: line per axis.
+MIN_THIN_LINES = int(_frac("FACTORY_INK_DIM_MIN_THIN", 2))
 
 
 def ink_dimensions_enabled() -> bool:
@@ -104,6 +113,34 @@ def _touches(runs: list[tuple[int, int, int, int]], *, at: float, along: float, 
     return False
 
 
+
+def _crosses(
+    runs: list[tuple[int, int, int, int]], *, at: float, along: float, tol: float,
+    horizontal_line: bool, margin: float,
+) -> bool:
+    """Like ``_touches``, but the perpendicular run must CROSS the line, not stop at it.
+
+    This is what separates a dimension from a part edge when weight cannot, and it is the
+    drafting convention rather than a heuristic: an extension line runs from the feature
+    PAST the dimension line, so the dimension line sits INSIDE its span. A rectangle's
+    corner is a termination — its sides reach the top edge and stop.
+
+    On the reference sheet: the width dimension sits at y=640 with extension lines
+    spanning 610-660, so it is crossed; the part's top edge at y=200 has sides spanning
+    200-600, which reach it and go only one way.
+    """
+    for x0, y0, x1, y1 in runs:
+        if horizontal_line:
+            if (abs((x0 + x1) / 2.0 - at) <= tol
+                    and y0 <= along - margin and y1 >= along + margin):
+                return True
+        else:
+            if (abs((y0 + y1) / 2.0 - at) <= tol
+                    and x0 <= along - margin and x1 >= along + margin):
+                return True
+    return False
+
+
 def detect_dimension_lines(
     image_path: Path | None, *, dpi: float | None = None
 ) -> tuple[list[DimLine], list[str]]:
@@ -125,29 +162,52 @@ def detect_dimension_lines(
         thick = thick_ink(img, thick_kernel_px(d))
         thin = cv2.bitwise_and(ink, cv2.bitwise_not(thick))
 
-        horiz = _runs(thin, horizontal=True, min_len=min_len)
-        vert = _runs(thin, horizontal=False, min_len=min_len)
-        notes = [f"thin_runs_h={len(horiz)}", f"thin_runs_v={len(vert)}"]
+        # On the full-ink pass the weight filter can no longer say which lines are the
+        # part, so the CROSSING test does instead — see `_crosses`. The thin pass keeps
+        # `_touches` exactly as it was, so a drawing whose weights do separate behaves
+        # identically to before.
+        margin = max(2.0, tol * 0.5)
 
-        lines: list[DimLine] = []
-        for x0, y0, x1, y1 in horiz:
-            ym = (y0 + y1) / 2.0
-            if _touches(vert, at=x0, along=ym, tol=tol, horizontal_line=True) and _touches(
-                vert, at=x1, along=ym, tol=tol, horizontal_line=True
-            ):
-                lines.append(DimLine(
-                    axis="x", start=(x0 / width, ym / height), end=(x1 / width, ym / height),
-                    span_px=float(x1 - x0), px=(float(x0), ym, float(x1), ym),
-                ))
-        for x0, y0, x1, y1 in vert:
-            xm = (x0 + x1) / 2.0
-            if _touches(horiz, at=y0, along=xm, tol=tol, horizontal_line=False) and _touches(
-                horiz, at=y1, along=xm, tol=tol, horizontal_line=False
-            ):
-                lines.append(DimLine(
-                    axis="y", start=(xm / width, y0 / height), end=(xm / width, y1 / height),
-                    span_px=float(y1 - y0), px=(xm, float(y0), xm, float(y1)),
-                ))
+        def _find(mask: "np.ndarray", *, require_crossing: bool = False):
+            horiz = _runs(mask, horizontal=True, min_len=min_len)
+            vert = _runs(mask, horizontal=False, min_len=min_len)
+            found: list[DimLine] = []
+            end_test = (
+                (lambda runs, at, along, hz: _crosses(
+                    runs, at=at, along=along, tol=tol, horizontal_line=hz, margin=margin))
+                if require_crossing else
+                (lambda runs, at, along, hz: _touches(
+                    runs, at=at, along=along, tol=tol, horizontal_line=hz))
+            )
+            for x0, y0, x1, y1 in horiz:
+                ym = (y0 + y1) / 2.0
+                if end_test(vert, x0, ym, True) and end_test(vert, x1, ym, True):
+                    found.append(DimLine(
+                        axis="x", start=(x0 / width, ym / height), end=(x1 / width, ym / height),
+                        span_px=float(x1 - x0), px=(float(x0), ym, float(x1), ym),
+                    ))
+            for x0, y0, x1, y1 in vert:
+                xm = (x0 + x1) / 2.0
+                if end_test(horiz, y0, xm, False) and end_test(horiz, y1, xm, False):
+                    found.append(DimLine(
+                        axis="y", start=(xm / width, y0 / height), end=(xm / width, y1 / height),
+                        span_px=float(y1 - y0), px=(xm, float(y0), xm, float(y1)),
+                    ))
+            return found, len(horiz), len(vert)
+
+        lines, nh, nv = _find(thin)
+        notes = [f"thin_runs_h={nh}", f"thin_runs_v={nv}"]
+        # The weight split is a PREMISE about the drawing, not a fact about it. When it
+        # leaves nothing to search, searching all the ink is strictly better than
+        # returning nothing — and it can only ever ADD, because this runs only when the
+        # thin pass came back under the floor. `source` says which mask a line came from,
+        # so a caller can weigh a full-ink span differently if it ever needs to.
+        if len(lines) < MIN_THIN_LINES:
+            full, fh, fv = _find(ink, require_crossing=True)
+            notes.append(f"thin_lines={len(lines)}")
+            if len(full) > len(lines):
+                lines = full
+                notes.extend([f"full_ink_fallback", f"full_runs_h={fh}", f"full_runs_v={fv}"])
         notes.append(f"dimension_lines={len(lines)}")
         return lines, notes
     except Exception as exc:  # noqa: BLE001

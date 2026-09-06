@@ -168,3 +168,68 @@ def test_pipeline_a_reports_the_span_binding(tmp_path, monkeypatch):
     assert srcs == {"d_w": "ink_span", "d_h": "ink_span"}
     binding = (ir.metadata or {}).get("extent_binding") or {}
     assert binding.get("scale", {}).get("support") == 2
+
+
+# ── a fax has no thin ink, and the lane must not go blind on it ──────────────
+#
+# Measured 2026-09-06 on the customer pairs: normaldrawing_1's thin mask is 0.00 % of the
+# page and complex_drawing_1's is 0.19 %, because `thick_ink` classes a fax's every stroke
+# as thick. This lane was handed an empty image and correctly found nothing in it — on
+# three of five sheets. Pages with a span on BOTH axes went 1/5 -> 5/5.
+
+def _fax_sheet(tmp_path: Path) -> Path:
+    """The same drawing as `_dimensioned_sheet`, drawn at ONE weight — a fax."""
+    page = np.full((H, W), 255, dtype=np.uint8)
+    weight = THICK  # everything heavy: no hierarchy for the weight filter to find
+    cv2.rectangle(page, (300, 200), (600, 600), 0, weight)
+    cv2.line(page, (300, 610), (300, 660), 0, weight)
+    cv2.line(page, (600, 610), (600, 660), 0, weight)
+    cv2.line(page, (300, 640), (600, 640), 0, weight)
+    cv2.line(page, (290, 200), (240, 200), 0, weight)
+    cv2.line(page, (290, 600), (240, 600), 0, weight)
+    cv2.line(page, (250, 200), (250, 600), 0, weight)
+    out = tmp_path / "fax.png"
+    cv2.imwrite(str(out), page)
+    return out
+
+
+def test_a_one_weight_sheet_still_yields_its_dimension_lines(tmp_path):
+    lines, notes = ink_dimensions.detect_dimension_lines(_fax_sheet(tmp_path), dpi=200)
+    assert lines, notes
+    assert "full_ink_fallback" in notes, notes
+    axes = {l.axis for l in lines}
+    assert axes == {"x", "y"}, (axes, notes)
+
+
+def test_the_fallback_still_refuses_the_part_edges(tmp_path):
+    """The guard above, under the fallback: on a one-weight sheet the outline and the
+    dimension lines are the same weight, so CROSSING is what separates them. A part's
+    corner terminates; an extension line runs past."""
+    lines, _ = ink_dimensions.detect_dimension_lines(_fax_sheet(tmp_path), dpi=200)
+    spans = sorted(round(l.span_px) for l in lines)
+    # Exactly two: the width and the height. The outline's own edges measure the same
+    # distances and must not appear as lines of their own. The few pixels of slack are
+    # the stroke's own width — at this weight a run's box is wider than its centreline,
+    # which is why the thin fixture above can assert exact spans and this one cannot.
+    assert len(spans) == 2, spans
+    assert abs(spans[0] - 300) <= 6 and abs(spans[1] - 400) <= 6, spans
+
+
+def test_the_fallback_only_runs_when_the_thin_pass_came_up_short(tmp_path):
+    """A drawing whose weights DO separate is untouched — no fallback, same answer."""
+    lines, notes = ink_dimensions.detect_dimension_lines(_dimensioned_sheet(tmp_path), dpi=200)
+    assert "full_ink_fallback" not in notes, notes
+    assert sorted((l.axis, round(l.span_px)) for l in lines) == [
+        ("x", 150), ("x", 300), ("y", 400)
+    ]
+
+
+def test_a_page_of_nothing_but_a_rectangle_still_yields_nothing(tmp_path):
+    """`test_thick_outline_edges_are_never_dimension_lines` under the fallback: the
+    fallback runs (the thin pass found none) and must still come back empty."""
+    page = np.full((H, W), 255, dtype=np.uint8)
+    cv2.rectangle(page, (300, 200), (600, 600), 0, THICK)
+    out = tmp_path / "plain2.png"
+    cv2.imwrite(str(out), page)
+    lines, notes = ink_dimensions.detect_dimension_lines(out, dpi=200)
+    assert lines == [], notes
