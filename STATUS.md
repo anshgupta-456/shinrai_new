@@ -707,8 +707,36 @@ for, and it got it exactly right — including the 6 mm gauge.
 ⚠ **Not a verdict on the VLM:** one pair each way on a corpus of five is two data points; §23.3 stands. And this is CPU
 inference (160–250 s/job) — nothing here measures the production GPU latency.
 
-**NEXT:** (1) Get the 15–20 pairs — §23.3 stands. (2) Why normal_2 regressed under the VLM. (3) Re-run on the GPU when
-the weekly quota resets, for latency and for whether GPU/CPU change the readings.
+**▶ 2026-09-06 WHY THE DRAWINGS ARE NOT "PROPER": THE HOLES ARE INVENTED — and now provable.** Report §28.
+🔑 **Read the coordinates the pipeline actually emitted:** easy_1's 4 holes sit at `y=27.0` on a 54-tall plate
+(**exactly height/2**) with x at 8 / 26.7 / 45.3 / 64 (**evenly spaced**) · normal_1's hole at `x=575.0` on a 1150 plate
+(**exactly width/2**) · normal_2's hole at `(351, 47)` on a **110×110** plate (**outside the part**) · complex_1 emits
+**0 features** while 8 hole DIMENSIONS reference them. Three fallbacks invent these: `extract_sketch:541`
+("evenly along the plate midline"), `cad_j_repair:116` ("single row of N holes centered along plate midline"),
+`hole_normalize:70,96` (even spacing + snapping off-plate holes onto the midline).
+✅ **Nothing is hidden or wrongly hardcoded** — each is deliberate, documented, raises `hole_position`, and every job
+carries its defect (`feature_count_underfit`, `holes_off_plate`, `dimension_mismatch`). **The pipeline is not lying.**
+It cannot do better, and here is why — every hole lane, measured:
+Hough **0 circles on all 5** · `hole_symbols` over-detects 3–13× (33/23/117 vs ~19/4/9) · its score has **NO gap** at the
+true count (step 0.003–0.015, inside the noise) · **best-N vs truth = 2 of 17** and 7 of 21 within 5 %, median miss
+8–11 % · `ink_holes` needs a part face (4/5 lack one) · callout counts **0 on 4/5** (OCR returns a bare `M10`, never its
+handwritten `3-`; a zoomed re-read recovers the `4-` on 1 of 2) · 🔑 **the Qwen3.5-9B reads the sheet's overall extents
+EXACTLY (§27) and cannot place a hole** — asked for a list it argues with itself ("Actually, let's go zone by zone",
+"Wait — let's read dimensions from bottom up") and never lands one. **An extent is a global property a VLM sees at a
+glance; a hole position is a local measurement none of these lanes can make on a faint fax.**
+🆕 **BUILT `eval/stl_holes.py` — the instrument that was missing.** Every lane above was UNFALSIFIABLE, judgeable only by
+whether its output looked plausible, which is how this project twice built something principled that did nothing
+(§19→§20). The customer's solid knows: on a plate the facets normal-perpendicular to the thickness axis are its walls —
+the outline plus one loop per bore. **complex_1 → 17 holes at d=10.5 and d=8.5; easy_1 → 21 holes.** 🔑 **10.5 mm is the
+M10 drill and 8.5 mm the M8 drill — exactly that sheet's callouts.** The three non-plate solids (§21, fill 0.015–0.141)
+are refused rather than mis-measured. This is what turned "hole_symbols over-detects" into "best-N is 2 of 17".
+**NOT another pass over these five** — every available lane is now measured and refuted, and tuning one against 2 valid
+pairs is the §20 mistake with more steps. The untested lane with a real premise is the one §24 unblocked: **hole centres
+sit at DIMENSION-CHAIN junctions**, and spans now exist on 5/5 sheets instead of 1/5 (normal_1 reads `100|475|475|100`
+across, `550/200/50` down). `stl_holes.py` can finally score it.
+
+**NEXT:** (1) Get the 15–20 pairs — two plate-like pairs cannot validate a hole lane. (2) Then hole centres from
+dimension-chain junctions, scored by `stl_holes.py`. (3) GPU re-run when the weekly quota resets.
 
 **▶ 2026-09-05 FACTORY CAD — EVERY RECORDED CORPUS FAILURE HAS A CODE-SIDE ANSWER; PHASE 0 (THE BOX RUN) IS THE GATE.**
 Plan and architecture: `docs/factory/CAD-ARCHITECTURE-PLAN-2026-09-05.md` (evidence-first, kernel-owned).

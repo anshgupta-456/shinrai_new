@@ -1782,3 +1782,85 @@ verdict on the VLM — it is two data points. §23.3 stands.
 
 And this is CPU inference: 160–250 s per job against the H200's GPU, which is the
 configuration the product ships. Nothing here measures production latency.
+
+---
+
+## 28. Why the drawings are not "proper": holes are invented, and now we can prove it
+
+The extent is sometimes right (§27: complex_drawing_1 exact). The holes never are. This
+section is the measured answer to why, and it ends with the instrument that was missing.
+
+### 28.1 The holes in every emitted model are synthetic
+
+Read the coordinates the pipeline actually produced (§27's run):
+
+| pair | plate | holes emitted | what the numbers are |
+|---|---|---|---|
+| easy_drawing_1 | 72 × 54 | 4 at `y=27.0`, `x=8, 26.7, 45.3, 64` | **y is exactly height/2; x is evenly spaced** |
+| normaldrawing_1 | 1150 × 550 | 1 at `x=575.0` | **exactly width/2** |
+| normaldrawing_2 | 110 × 110 | 1 at `(351, 47)` | **outside the plate** |
+| complex_drawing_1 | 495 × 660 | **0** | 8 hole dimensions reference features that do not exist |
+
+Those are not readings. Three separate fallbacks invent them:
+
+* `extract_sketch.py:541` — *"place them evenly along the plate midline"*
+* `cad_j_repair.py:116` — *"a single row of N holes centered along plate midline"*
+* `hole_normalize.py:70,96` — even midline spacing, and snapping off-plate holes onto it
+
+**Nothing is hidden or wrongly hardcoded**: each is deliberate, documented, and raises a
+`hole_position` clarify. And every job above carries its defect — `feature_count_underfit`,
+`holes_off_plate`, `dimension_mismatch`. The pipeline is not lying about what it produced.
+It simply cannot do better, and the reason is §28.2.
+
+### 28.2 No lane can read a hole on this corpus — measured, not assumed
+
+| lane | result |
+|---|---|
+| `circles.detect_circles` (Hough) | **0 circles** on all five sheets |
+| `hole_symbols` (template match) | over-detects 3–13× (33/23/117 against ~19/4/9) |
+| `hole_symbols` score threshold | **no gap**: at the true count the score step is 0.003–0.015, inside the noise |
+| `hole_symbols` best-N vs truth | **2 of 17** and 7 of 21 within 5 % of the plate; median miss 8–11 % |
+| `ink_holes` | needs a part face; four of five sheets have none (§19.1) |
+| callout counts `n-φD` | **0 on four of five** — the OCR returns a bare `M10`, never its handwritten `3-` |
+| zoomed callout re-read | recovers the `4-` on one of two M10 regions |
+| **Qwen3.5-9B** | reads the sheet's overall extents EXACTLY (§27) and cannot place a hole: asked for a list it argues with itself — *"Actually, let's go zone by zone"*, *"Wait — let's read dimensions from bottom up"* — and never lands one |
+
+That is every hole lane this pipeline has. The extent is a global property a VLM can see at
+a glance; a hole position is a local measurement none of these lanes can make on a faint fax.
+
+### 28.3 The instrument that was missing: `eval/stl_holes.py`
+
+Every lane above was **unfalsifiable** until now — judgeable only by whether its output
+looked plausible, which is how this project twice built something principled that did
+nothing (§19→§20).
+
+The customer's own solid knows. On a plate, facets whose normals are perpendicular to the
+thickness axis are its walls: the outer boundary plus one closed loop per bore. Cluster
+those, drop the outline, and the rest is a hole list.
+
+```
+complex_drawing_1   plate 495x660x6    17 holes   d=10.5 and d=8.5
+easy_drawing_1      plate 186x80x8     21 holes   d=5.0, 8.5, 5.2, 3.0
+complex_drawing_2 / normaldrawing_1 / normaldrawing_2   refused: not_plate_like
+```
+
+**10.5 mm is the drill for M10 and 8.5 mm the drill for M8** — exactly the callouts on
+complex_drawing_1's sheet. This is real ground truth, and it arrives with the right refusal
+built in: the three solids §21 showed are not flat plates (bbox fill 0.015–0.141) are
+declined rather than mis-measured.
+
+It is what turned "hole_symbols over-detects" into "hole_symbols best-N is 2 of 17".
+
+### 28.4 What would actually work, and what would not
+
+**Not** another pass over these five. Every available lane is now measured and refuted, and
+tuning one against 2 valid pairs is the §20 mistake with more steps.
+
+The untested lane with a real premise is the one §24 just unblocked: **hole positions sit at
+dimension-chain junctions**, and dimension spans now exist on 5/5 sheets instead of 1/5.
+normaldrawing_1's chain reads `100 | 475 | 475 | 100` across and `550 / 200 / 50` down — the
+hole centres are at those intersections. That is a geometric construction from evidence the
+detector now supplies, and `stl_holes.py` can finally score it.
+
+It needs the corpus of §23.3 to be worth building: two plate-like pairs cannot validate a
+hole lane any more than five could choose an outline premise.
