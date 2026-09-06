@@ -590,9 +590,30 @@ fallback. The remaining errors share one cause (§19.1): **the ink-face lane fin
 because this corpus is faint faxes with no line-weight hierarchy — no face means no positions means nothing above helps.
 Gates: kernel **646/1** · vision **453/3** (+12) · eval **42/0** · api **10/0** — every failure pre-existing.
 
-**NEXT:** (1) An outline lane that does not need a watertight thick outline — the 4/5 blocker. (2) Re-run with the VLM
-up; the vision fallback is still entirely unmeasured. (3) More pairs: 5 is too few to tune on, and the request letter
-is drafted.
+**▶ 2026-09-06 THE OUTLINE LANE — THREE PREMISES MEASURED, NONE GOOD ENOUGH TO BUILD ON. STOPPING ON PURPOSE.**
+Report §23, instrument `phase0-2026-09-05/outline_survey.py`. Scored by the outline's ASPECT vs the STL's — scale-free,
+so it tests SHAPE without depending on any number being read:
+**A** thick-ink enclosed face (today's lane) **0/5** · **B** the rectangle the outermost dimension lines bound **1/5** ·
+**C** the largest rectangle whose four sides are inked **0/5**.
+🔑 **B is the one worth pursuing and it is blocked by its DETECTOR, not its premise** — a dimension's extension lines
+terminate ON the part's edges, so two perpendicular spans bound it by construction; it is right where it fires
+(complex_2 1.414 vs truth 1.250) and `detect_dimension_lines` returns **0 spans on three of five sheets**.
+**C has plenty of structure and still picks wrong** (13–27 horizontal, 11–17 vertical ruled lines on 4/5): on a sheet
+whose dimension chains are themselves long ruled lines, "biggest inked rectangle" describes a dimension frame at least
+as often as a part. normal_2 has almost no long lines at all (2 h, 3 v).
+⚠ **Survey flaw, stated because it changes a row:** normal_1's truth aspect (1.917) comes from the STL that §17.5 showed
+is NOT this drawing's part. Against the DRAWING's 1150 × 550 (aspect 2.09) lane A's 2.237 is 7 % off, not 17 %. Does not
+rescue the result — A is still wrong on the other four.
+🔴 **WHY THIS STOPS HERE.** Five pairs, two with STLs that do not describe their drawing (§17.5, §21.4). That is not
+enough ground truth to CHOOSE between outline premises, let alone tune one — and this session already produced
+`vertical_text` (§19→§20): principled, 21 green tests, solving a problem that existed only in the harness. A fourth
+premise against this corpus is the same bet with a bigger stake.
+**UNBLOCKER:** the 15–20 verified pairs of `CUSTOMER-STL-PAIRS-REQUEST-2026-09-05.md`, drafted and waiting. With them,
+pursue **B** — sound premise, weak detector, bounded problem, clear success measure.
+
+**NEXT:** (1) Get the 15–20 pairs; nothing below is safely tunable without them. (2) Then premise B — strengthen
+`detect_dimension_lines` until it returns spans on more than 2/5 sheets. (3) Re-run with the VLM up; the vision fallback
+is still entirely unmeasured.
 
 **▶ 2026-09-05 FACTORY CAD — EVERY RECORDED CORPUS FAILURE HAS A CODE-SIDE ANSWER; PHASE 0 (THE BOX RUN) IS THE GATE.**
 Plan and architecture: `docs/factory/CAD-ARCHITECTURE-PLAN-2026-09-05.md` (evidence-first, kernel-owned).

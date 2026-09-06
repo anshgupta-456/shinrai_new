@@ -1418,3 +1418,65 @@ positions, so nothing above can help them.
 
 kernel **646 / 1** · vision **453 / 3** (+12) · eval **42 / 0** · api **10 / 0** — every
 failure pre-existing. Runner and results: `phase0-2026-09-05/container_run*.json`.
+
+---
+
+## 23. The outline lane: three premises measured, none good enough to build on
+
+§22.6 named the blocker — the ink-face lane finds the correct part on 1 of 5 sheets — and
+the obvious next move is a lane built on a different premise. Before building one,
+`phase0-2026-09-05/outline_survey.py` measured three against the customer solids. Scoring is
+the outline's ASPECT against the STL's, which is scale-free and so tests the SHAPE without
+depending on any number being read.
+
+| pair | truth | A face | B spans | C ruled | ruled lines found |
+|---|---|---|---|---|---|
+| complex_drawing_1 | 1.333 | — | — | 2.476 | 13 h, 16 v |
+| complex_drawing_2 | 1.250 | — | **1.414** | 0.920 | 26 h, 17 v |
+| easy_drawing_1 | 2.325 | 0.953 | — | 0.826 | 27 h, 14 v |
+| normaldrawing_1 | 1.917 | 2.237 | — | 1.618 | 21 h, 11 v |
+| normaldrawing_2 | 3.462 | — | — | — | 2 h, 3 v |
+
+**A: 0/5 · B: 1/5 · C: 0/5.** None of them is a foundation.
+
+### 23.1 What the numbers say about each
+
+**A — the largest face thick strokes enclose.** Fails for the reason §19.1 established: no
+line-weight hierarchy on a fax. Note it scores 0/5 even though it produces the *correct
+extent* on normaldrawing_1 — see §23.2.
+
+**B — the rectangle the outermost dimension lines bound.** The most principled of the three:
+a dimension's extension lines terminate ON the part's edges, so two perpendicular spans
+bound it by construction. It is right where it fires, and it barely fires —
+`detect_dimension_lines` returns 0 spans on three of five sheets and 1 on a fourth. **B is
+blocked by the span DETECTOR, not by its premise**, which makes it the most tractable target
+here rather than a dead end.
+
+**C — the largest rectangle whose four sides are inked.** There is plenty of structure to
+work with — 13–27 horizontal and 11–17 vertical ruled lines on four of five sheets — and the
+rectangle it picks is still wrong. On a drawing whose dimension chains are themselves long
+ruled lines, "biggest inked rectangle" describes a dimension frame at least as often as a
+part. normaldrawing_2 has almost no long lines at all (2 h, 3 v).
+
+### 23.2 A flaw in this survey, stated because it changes one row
+
+normaldrawing_1's truth aspect here is 1.917, from an STL of 1150 × 600. §17.5 established
+that this STL is **not the part the drawing dimensions** — it is 191 mm deep with a 1.5 %
+bounding-box fill, against a 3.2 t sheet. The drawing states 1150 × 550, an aspect of 2.09,
+and lane A proposes 2.237 — 7 % off the DRAWING and 17 % off the STL. So A's failure on that
+row is partly an artefact of scoring against the wrong solid.
+
+That does not rescue the result: A is still wrong on the other four.
+
+### 23.3 Why this stops here rather than continuing
+
+Five pairs, and two of them (§17.5, §21.4) have STLs that do not describe their drawing. That
+is not enough ground truth to choose between outline premises, let alone tune one — and this
+session already produced one lane, `vertical_text` (§19, §20), that was principled, tested,
+and solving a problem that did not exist. Building a fourth premise against this corpus is
+the same bet with a bigger stake.
+
+**What would unblock it:** the 15–20 verified drawing+STL pairs of
+`CUSTOMER-STL-PAIRS-REQUEST-2026-09-05.md`, which is drafted and waiting. With that corpus,
+premise B is the one to pursue — its premise is sound and only its detector is weak, which
+is a bounded problem with a clear success measure.
