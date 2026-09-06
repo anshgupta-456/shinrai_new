@@ -2093,3 +2093,65 @@ which is exactly the number the evidence supports.
 
 **Gates:** kernel 680/1 (the one pre-existing `test_parse_ocr_phi_misread_as_o_space`) ·
 vision 466/3 (all pre-existing) · api 10/0 · eval 42/0 · 7/7 solids.
+
+---
+
+## 31. Correction: the STLs are nests, and the envelope is essentially solved
+
+`610a38c0` (akaksingh, same day, independently) split every customer solid into connected
+bodies. It corrects §29.1 in one important respect and confirms it in the rest.
+
+**§29.1 was wrong about easy_drawing_1.** I wrote that its STL "belongs to one of the four
+sheets of that six-part quotation we were never sent". It does not. Split, it is **two
+bodies: 80 × 80 × 8 and 72 × 54 × 8** — exactly the two sheets we hold. A whole-file
+bounding box against a nest can never match one drawing, and that is what made it look
+like a different part.
+
+| solid | bodies |
+|---|---|
+| complex_drawing_1 | 1 — 660 × 495 × 6 |
+| complex_drawing_2 | 1 — 600 × 480 × 15 (the formed panel) |
+| easy_drawing_1 | **2** — 80 × 80 × 8, 72 × 54 × 8 |
+| normaldrawing_1 | **5** — 1150 × 550 × 3.2, 1150 × 51 × 40, 3 × (100 × 57 × 50) |
+| normaldrawing_2 | **4** — 761.6 × 90 × 17.6, 110 × 110 × 3.2, 110 × 110 × 1.6, 12.9 × 12.9 × 3.2 |
+
+The rest of §29.1 holds and sharpens: normaldrawing_1's extra bodies are exactly the
+`[ 57×50×100 ×3` and `L 57×40 ×1` written at the foot of its own sheet, and
+normaldrawing_2's are its parts ①③④ and part ⑤'s 760 mm tube. Only complex_drawing_2's
+solid is still a different object — the formed panel, 15 mm deep, against a flat 2.0 mm
+sheet. `drawing_truth.json` is corrected accordingly, including **normaldrawing_1's height:
+550, not 551** — the 551 printed on that sheet is the R551 arc label, and the customer's
+own plate body settles it.
+
+### 31.1 The real scoreboard
+
+Scoring our seven solids against the body each matches best (`compare_multibody`):
+
+| page | dimensional error | volume error | |
+|---|---|---|---|
+| complex_drawing_1 | **0.00 %** | 0.86 % | **PASS** |
+| easy_drawing_1 1/6 | **0.00 %** | 4.13 % | same envelope, more material |
+| easy_drawing_1 6/6 | **0.00 %** | 3.44 % | same envelope, more material |
+| normaldrawing_1 | **0.00 %** | 63.59 % | same envelope, more material |
+| normaldrawing_2 s1 | **0.00 %** | 4.33 % | same envelope, more material |
+| normaldrawing_2 s2 | 6.25 % | 14.80 % | gauge 3.0 vs 3.2 |
+| complex_drawing_2 | 86.67 % | 21.48 % | flat 2.0 vs formed 15.0 |
+
+**Six of seven at 0.00 % on the bounding box, against the customer's own solids.** The
+envelope is essentially solved. Every remaining failure is one of two things, and neither
+is the extent:
+
+* **Material we did not remove.** Four pages carry "same envelope, more material" — the
+  holes and cutouts are missing. normaldrawing_1's **63.59 %** is the single largest defect
+  in the pipeline: its R551/R576 arc, the whole reason that part is a saddle, is not cut.
+  That is a bigger and far more tractable target than hole positions.
+* **Two readings we get wrong**: normaldrawing_2 sheet 2's gauge (3.0 for a printed t3.2),
+  and complex_drawing_2, where we model the flat blank and the customer machined the
+  formed panel — arguably not an error at all, but the two are not comparable as solids.
+
+That reframes the next work. Hole *positions* on a handwritten fax remain unreadable
+(§29.3, unchanged). But **the arc cut on normaldrawing_1 is dimensioned, printed, and
+worth 64 % of that part's volume** — it is read as `R 551` and `R 576` with 30° and 45°
+angles on a sheet whose extents we already read exactly.
+
+**Gates on the merge:** kernel 685/1 (the one pre-existing failure) · eval 49/0.

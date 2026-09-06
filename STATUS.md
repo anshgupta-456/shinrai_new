@@ -3,6 +3,26 @@
 > **Read this first on resume.** Deep detail: AGENTS.md §0. Plan: ROADMAP.md.
 
 ## Where we are
+**▶ 2026-09-07 (merge) CORRECTION — THE STLs ARE NESTS; THE ENVELOPE IS ESSENTIALLY SOLVED.** Report §31.
+Merged `610a38c0` (akaksingh, same day, independent), which splits every customer solid into connected bodies.
+🔴 **It corrects §29.1:** easy_drawing_1's STL does NOT belong to a sheet we were never sent — split, it is **two
+bodies, 80×80×8 and 72×54×8, exactly the two sheets we hold**. A whole-file bbox against a nest can never match one
+drawing, and that is what made it look like another part. Bodies: complex_drawing_1 **1** · complex_drawing_2 **1**
+(the formed panel) · easy_drawing_1 **2** · normaldrawing_1 **5** (plate 1150×550×3.2 + the `[ 57×50×100 ×3` and
+`L 57×40 ×1` written at its own foot) · normaldrawing_2 **4** (parts ①③④ + part ⑤'s 760 tube). The rest of §29.1
+holds. `drawing_truth.json` corrected, including **normaldrawing_1's height = 550, not 551** — the printed 551 is
+the R551 arc label, and the customer's own plate body settles it.
+📈 **Real scoreboard, our solids vs the body each matches best (`compare_multibody`): SIX OF SEVEN at 0.00 %
+dimensional error.** complex_drawing_1 PASSes outright (0.00 % dim, 0.86 % vol). The envelope is essentially solved
+and **every remaining failure is material we did not remove, not extent**: easy_1 4.1 %/3.4 % · normal_2 s1 4.3 % ·
+🔑 **normaldrawing_1 63.59 % — its R551/R576 arc, the whole reason that part is a saddle, is not cut. That is the
+single largest defect in the pipeline** and a far more tractable target than hole positions: it is printed,
+dimensioned `R 551`/`R 576` with 30°+45°+45°, on a sheet whose extents we already read exactly.
+Two readings still wrong: normal_2 s2's gauge (3.0 for a printed t3.2) and complex_drawing_2, where we model the
+flat blank and the customer machined the formed panel (15 mm deep vs 2.0 flat) — arguably not an error, but the two
+are not comparable as solids.
+**GATES on the merge:** kernel **685/1** (pre-existing) · eval **49/0** · vision 466/3 (pre-existing) · api 10/0.
+
 **▶ 2026-09-07 (later) THE CHAIN CROSS-CHECK — EXTENT IS 7/7 AGAINST WHAT THE DRAWINGS SAY.** Report §30.
 🆕 **`kernel/factory_kernel/dimension_chain.py`** — a drawing states every overall twice, once as the overall and
 once as a run of segments that sums to it, and nothing here was reading the second one. **The hard part is not

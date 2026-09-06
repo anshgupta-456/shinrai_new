@@ -1,5 +1,5 @@
 {
-  "_why": "What the DRAWINGS say, read off the sheets by a human on 2026-09-07. The customer's STLs are NOT all the drawn part: normaldrawing_1's solid is the welded assembly (plate + the 3 channels and 1 angle noted at the foot of the sheet), normaldrawing_2's is a stack of the 16-off run (19.2 = 12 x 1.6), complex_drawing_2's is the formed panel, and easy_drawing_1's belongs to one of the four sheets of that six-part quotation we were never sent. Scoring a drawing reader against those solids marks a correct reading wrong. This file is the exam's real answer key; eval/stl_ground_truth.py stays the gate ONLY for complex_drawing_1, whose solid does match its sheet exactly.",
+  "_why": "What the DRAWINGS say, read off the sheets by a human on 2026-09-07. CORRECTED the same day by 610a38c0, which split every customer STL into connected bodies: the solids are NESTS, not other parts. easy_drawing_1 is two bodies, 80x80x8 and 72x54x8 -- exactly the two sheets we hold, so nothing here is from a sheet we were never sent. normaldrawing_1 is five bodies whose plate is 1150 x 550 x 3.2 (the 551 printed on that sheet is the R551 arc label, not the height) plus the channels and angle noted at its foot. normaldrawing_2 is four bodies: parts 1, 3, 4 and part 5's 760 mm tube. Only complex_drawing_2's remains a different object -- the FORMED panel at 15 mm deep against a flat 2.0 mm sheet. Score with stl_ground_truth.compare_multibody, which matches our solid to the body it fits best; a whole-file bbox against a nest can never match one drawing.",
   "_units": "mm",
   "sheets": {
     "complex_drawing_1": {
@@ -67,7 +67,7 @@
             "4-M5タップ",
             "φ12"
           ],
-          "stl_matches_sheet": false
+          "stl_matches_sheet": true
         },
         {
           "page": 1,
@@ -82,10 +82,10 @@
             "4-φ5.5キリ",
             "φ30"
           ],
-          "stl_matches_sheet": false
+          "stl_matches_sheet": true
         }
       ],
-      "notes": "Printed CAD, clean. Six parts were quoted; we hold sheets 1/6 and 6/6, so the STL (186 x 80 x 8) is one of the four we do not have."
+      "notes": "Printed CAD, clean. The STL is a NEST of both sheets we hold: bodies 80 x 80 x 8 and 72 x 54 x 8. Six parts were quoted; the four sheets we do not have are not in this solid."
     },
     "normaldrawing_1": {
       "pages": [
@@ -94,7 +94,7 @@
           "part": "saddle plate, qty 3",
           "outline_mm": [
             1150.0,
-            551.0
+            550.0
           ],
           "thickness_mm": 3.2,
           "thickness_note": "材料:3.2t",
@@ -105,8 +105,8 @@
           "cutouts": [
             "R551/R576 arc, 30° + 45° + 45°"
           ],
-          "stl_matches_sheet": false,
-          "notes": "STL 1150 x 600 x 191 is the welded assembly: this plate plus [ 57x50x100 x3 and L 57x40 x1."
+          "stl_matches_sheet": true,
+          "notes": "The STL's largest body IS this plate at 1150 x 550 x 3.2; the other four are the [ 57x50x100 x3 and L 57x40 x1 written at the foot of the sheet. The sheet's printed 551 is the R551 arc, not the height."
         }
       ]
     },
@@ -128,7 +128,7 @@
             "corner R5 cut",
             "切欠 1.6x20x2"
           ],
-          "stl_matches_sheet": false
+          "stl_matches_sheet": true
         },
         {
           "page": 0,
@@ -140,7 +140,7 @@
           "thickness_mm": 1.6,
           "thickness_note": "t1.6",
           "hole_callouts": [],
-          "stl_matches_sheet": false
+          "stl_matches_sheet": true
         },
         {
           "page": 1,
@@ -160,7 +160,7 @@
             "corner R5",
             "corner chamfer"
           ],
-          "stl_matches_sheet": false
+          "stl_matches_sheet": true
         },
         {
           "page": 1,
@@ -174,7 +174,7 @@
           "hole_callouts": [
             "M8タップ"
           ],
-          "stl_matches_sheet": false
+          "stl_matches_sheet": true
         },
         {
           "page": 1,
@@ -186,11 +186,11 @@
           "thickness_mm": 1.6,
           "thickness_note": "t1.6",
           "hole_callouts": [],
-          "stl_matches_sheet": false,
+          "stl_matches_sheet": true,
           "notes": "This is where the STL's 761.6 comes from: 760 tube + wall."
         }
       ],
-      "notes": "Handwritten notebook sketch, two pages, five parts. The STL 761.6 x 220 x 19.2 is the packed run, not a drawn part: the 761.6 is part ⑤'s 760 mm tube."
+      "notes": "Handwritten notebook sketch, two pages, five parts. The STL is a nest of four bodies: part 5's 761.6 tube, part 3 at 110x110x3.2, part 1 at 110x110x1.6 and part 4 at 12.9x12.9x3.2."
     }
   }
 }
