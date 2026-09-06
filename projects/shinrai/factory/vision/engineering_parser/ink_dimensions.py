@@ -72,10 +72,12 @@ def ink_dimensions_enabled() -> bool:
 @dataclass(frozen=True)
 class DimLine:
     axis: str                       # "x": measures a horizontal distance; "y": vertical
+    #: `ink_span` from the thin mask; `ink_span_full` from the full-ink fallback.
     start: tuple[float, float]      # normalised, top-left — one end of the measured span
     end: tuple[float, float]
     span_px: float
     px: tuple[float, float, float, float]  # x0, y0, x1, y1 of the line in pixels
+    source: str = "ink_span"
 
     @property
     def pos(self) -> float:
@@ -206,7 +208,10 @@ def detect_dimension_lines(
             full, fh, fv = _find(ink, require_crossing=True)
             notes.append(f"thin_lines={len(lines)}")
             if len(full) > len(lines):
-                lines = full
+                lines = [
+                    DimLine(l.axis, l.start, l.end, l.span_px, l.px, source="ink_span_full")
+                    for l in full
+                ]
                 notes.extend([f"full_ink_fallback", f"full_runs_h={fh}", f"full_runs_v={fv}"])
         notes.append(f"dimension_lines={len(lines)}")
         return lines, notes

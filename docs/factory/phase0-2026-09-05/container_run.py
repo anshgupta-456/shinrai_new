@@ -44,8 +44,16 @@ def wait(client: httpx.Client, job_id: str) -> dict:
     deadline = time.monotonic() + TIMEOUT_S
     last = {}
     while time.monotonic() < deadline:
-        r = client.get(f"{API}/jobs/{job_id}", headers=TENANT, timeout=60.0)
-        last = r.json()
+        # A finished job's record carries its whole trace, and on a sheet with 80-odd
+        # dimension spans serialising it can exceed a short read timeout. A slow poll is
+        # not a failed job, so this retries instead of crashing the run.
+        try:
+            r = client.get(f"{API}/jobs/{job_id}", headers=TENANT, timeout=180.0)
+            last = r.json()
+        except Exception as exc:  # noqa: BLE001
+            print(f"    (poll retry: {type(exc).__name__})")
+            time.sleep(POLL_S)
+            continue
         if last.get("status") in ("ready", "failed", "needs_clarify"):
             return last
         time.sleep(POLL_S)

@@ -1,8 +1,8 @@
 [
   {
     "pair": "complex_drawing_1",
-    "job": "df13957ca5494c7c8e8dc5d8fc153eaf",
-    "seconds": 26.8,
+    "job": "6679a663af03466b879518582515a59a",
+    "seconds": 31.6,
     "status": "ready",
     "readiness": "review_required",
     "quote_ready": false,
@@ -24,8 +24,8 @@
   },
   {
     "pair": "complex_drawing_2",
-    "job": "f356becef1504a80b93a2005a95e29ec",
-    "seconds": 19.8,
+    "job": "a5abe0e82cfd4692bee93a30c68c9e7b",
+    "seconds": 21.9,
     "status": "needs_clarify",
     "readiness": "review_required",
     "quote_ready": false,
@@ -42,8 +42,8 @@
   },
   {
     "pair": "easy_drawing_1",
-    "job": "379839bb1ac140ae823f1da15dfd8cd8",
-    "seconds": 25.7,
+    "job": "126c7abb208349e19e981237275d7102",
+    "seconds": 29.0,
     "status": "ready",
     "readiness": "review_required",
     "quote_ready": false,
@@ -64,8 +64,8 @@
   },
   {
     "pair": "normaldrawing_1",
-    "job": "1d32b11389784f4887ad43b5a7b90a9f",
-    "seconds": 84.7,
+    "job": "cdc5b3b4f318430c8895ede339928724",
+    "seconds": 122.1,
     "status": "ready",
     "readiness": "review_required",
     "quote_ready": false,
@@ -87,8 +87,8 @@
   },
   {
     "pair": "normaldrawing_2",
-    "job": "cb809743ab7145f8b8858cb59e457263",
-    "seconds": 22.1,
+    "job": "7d7c1d284ecb4ce5bcfb6720817fe0c8",
+    "seconds": 25.5,
     "status": "ready",
     "readiness": "review_required",
     "quote_ready": false,

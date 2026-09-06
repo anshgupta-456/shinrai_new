@@ -269,6 +269,12 @@ _EVIDENCE_RANK: dict[str | None, int] = {
     "vlm": 5,              # a read callout the vision model bound to this target
     "ink_span": 5,         # a number ON the dimension line whose ends are the outline's edges
     "ocr_positioned": 4,   # an OCR number sitting in the outline's dimension band (dimension_binding)
+    # A span from the FULL-INK fallback, for a sheet whose weights do not separate. It
+    # passed the geometric test and nothing else vouched for it, so it ranks below a
+    # positioned reading rather than beside a weight-verified one. Measured 2026-09-06:
+    # ranked as `ink_span` it took normaldrawing_1 from 8.3 % error (1150 x 550, exactly
+    # what the sheet states) to 71.7 % by displacing that positioned reading.
+    "ink_span_full": 3,
     "cv": 4,               # measured from pixels
     "constraint_graph": 3, # solved from other read numbers
     "extent_guess": 1,     # "the largest numbers on the sheet" — an assumption

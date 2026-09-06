@@ -1555,3 +1555,83 @@ vision **457 / 3** (+4 tests) · kernel **646 / 1** — every failure pre-existi
 tests pin the fax case, the part-edge refusal under the fallback, that a well-weighted
 drawing never reaches the fallback, and that a page of nothing but a rectangle still yields
 nothing.
+
+---
+
+## 25. The dimension-line fix, measured: capability restored, accuracy unchanged
+
+§24 landed the full-ink fallback with the end-to-end effect unmeasured, because the OCR
+service was down. It came back; here is what it does.
+
+### 25.1 The first run made things worse, and said why
+
+| pair | before §24 | with the fallback |
+|---|---|---|
+| complex_drawing_1 | 65.3 % | **44.1 %** |
+| **normaldrawing_1** | **8.3 %** (1150 × 550) | **71.7 %** (475 × 170) |
+
+The exact risk §24.4 named. The trace is unambiguous:
+
+```
+width : 475.0  source='ink_span_full'
+height: 169.6  source='cv'   notes: height_rejected_vs_scale:550.0_vs_169.6
+```
+
+A fallback span bound the chain term `475` to a span whose ends matched the outline's
+edges, overruling the band's correct 1150 — and the scale that followed then made §17.3's
+gross-disagreement gate throw away the correct 550 as well. **One weak span cost both axes.**
+
+### 25.2 Ranking was not enough — the assignment never reaches the resolver
+
+The obvious fix, giving fallback spans a lower `_EVIDENCE_RANK`, changed nothing: the
+span-edge rule in `bind_plate_extent` **assigns** `width`/`height` directly, and an
+assignment never reaches the resolver where rank would have had its say. Demoting the
+source alone took normaldrawing_1 from wrong to *no plate at all*.
+
+So the power is now split at the point of use:
+
+* an unverified span may **fill** an axis, never **replace** what a band read;
+* it may set the **scale** only when neither axis was read — which is complex_drawing_1's
+  case, and is what its 44.1 % came from.
+
+### 25.3 What it actually measures
+
+Extent gate, and the container end to end:
+
+| pair | extent gate | container plate |
+|---|---|---|
+| complex_drawing_1 | 65.3 % | 660 × 350 |
+| complex_drawing_2 | 78.8 % | refused (`multi_part_drawing`, `no_entities`) |
+| easy_drawing_1 | no plate | 282 × 230 × 8 |
+| **normaldrawing_1** | **8.3 %** | **1150 × 550 × 3.2** |
+| normaldrawing_2 | 86.8 % | 702 × 94 × 2 |
+
+**4/5 emit SCAD + STL + STEP + DXF — identical to before §24.** The dimension-line fix is
+**neutral end to end**: it regresses nothing and improves nothing yet.
+
+That is the honest verdict, and it is worth stating plainly rather than dressing up. What
+§24 bought is capability, not accuracy: spans exist on 5 sheets instead of 1, and premise B
+of §23 — the one premise whose logic was sound and whose detector was starved — now has
+input. Whether that premise pays is the next question, and it needs the corpus §23.3 asks
+for, not another pass over these five.
+
+Cost noted: normaldrawing_1's job went from ~80 s to 122 s, and its record grew enough that
+polling `GET /jobs/{id}` can exceed a 60 s read timeout. That is the trace carrying 80-odd
+spans; the runner now retries a slow poll instead of treating it as a failed job.
+
+### 25.4 A detour worth recording
+
+The container read 0/5 for one run, and none of it was the code: the OCR service came back
+from its outage bound only to `192.168.2.69`, so `host.docker.internal:8829` — reachable
+from the container earlier the same day — no longer was. The direct-OCR rescue failed
+instantly, silently, into its own fail-soft `except`, and every job lost its regions. The
+fix was the container's URL, not a line of Python.
+
+Twice now (§21.2, here) a lane's fail-soft silence has cost a debugging cycle. Fail-soft is
+right — a rescue that raises turns a degraded job into a failed one — but the note it
+leaves needs to say which endpoint and which error, not nothing at all.
+
+### 25.5 Gates
+
+vision **457 / 3** (+4) · kernel **646 / 1** · eval **42 / 0** · api **10 / 0** — every
+failure pre-existing.

@@ -633,8 +633,35 @@ give a worse scale as easily as a better one — §20 is the standing reminder. 
 detector now has input, on 5 sheets instead of 1.** Whether that improves the extent is blocked on the OCR service.
 Gates: vision **457/3** (+4) · kernel **646/1** — every failure pre-existing.
 
-**NEXT:** (1) When :8829 is back — re-run `ink_extent_gate.py` + the container to measure whether the new spans help.
-(2) Get the 15–20 pairs; nothing here is safely tunable on five. (3) Re-run with the VLM up; still entirely unmeasured.
+**▶ 2026-09-06 THE DIMENSION-LINE FIX, MEASURED: capability restored, accuracy UNCHANGED.** Report §25. OCR came back.
+🔴 **The first run made things WORSE** — exactly the risk §24.4 named. normal_1 **8.3 % → 71.7 %**
+(complex_1 65.3 → 44.1). The trace is unambiguous: `width=475.0 source='ink_span_full'` +
+`height_rejected_vs_scale:550.0_vs_169.6`. **A fallback span bound the chain term 475 to the outline's own width,
+overruling the band's correct 1150 — and the scale that followed made §17.3's gross gate throw away the correct 550 as
+well. One weak span cost BOTH axes.**
+🔑 **Ranking it lower was NOT enough:** the span-edge rule in `bind_plate_extent` **assigns** width/height directly,
+and an assignment never reaches the resolver where `_EVIDENCE_RANK` would have had its say — demoting the source alone
+took normal_1 from wrong to **no plate at all**. The power is now split at the point of use: an unverified span may
+**fill** an axis, never **replace** what a band read; and it may set the **scale** only when neither axis was read
+(which is complex_1's case, and where its 44.1 % came from).
+**MEASURED, extent gate + container:** complex_1 65.3 % / 660×350 · complex_2 78.8 % / refused · easy_1 no plate /
+282×230×8 · **normal_1 8.3 % / 1150×550×3.2** · normal_2 86.8 % / 702×94×2. **4/5 emit SCAD+STL+STEP+DXF — IDENTICAL
+to before §24.**
+⚠ **So the dimension-line fix is NEUTRAL end to end**: it regresses nothing and improves nothing yet. What it bought is
+CAPABILITY, not accuracy — spans exist on 5 sheets instead of 1, so §23's premise B (sound logic, starved detector) now
+has input. Whether that premise pays needs the corpus §23.3 asks for, not another pass over these five.
+Cost: normal_1's job went ~80 s → 122 s and its record grew enough that polling `GET /jobs/{id}` can exceed a 60 s read
+timeout; the runner now retries a slow poll instead of calling it a failed job.
+🔑 **A detour worth recording:** the container read **0/5** for one run and none of it was the code — the OCR came
+back from its outage bound only to `192.168.2.69`, so `host.docker.internal:8829`, reachable from the container earlier
+the same day, no longer was. The rescue failed instantly and SILENTLY into its own fail-soft `except`, and every job
+lost its regions. **Twice now (§21.2, here) a lane's fail-soft silence has cost a debugging cycle** — fail-soft is
+right, but its note must say which endpoint and which error, not nothing.
+Gates: vision **457/3** (+4) · kernel **646/1** · eval **42/0** · api **10/0** — every failure pre-existing.
+
+**NEXT:** (1) Get the 15–20 pairs — §23.3 stands: five, two mismatched, cannot choose between outline premises.
+(2) Then premise B on that corpus, which now has a detector that feeds it. (3) Re-run with the VLM up; still unmeasured.
+(4) Make the fail-soft rescues name their endpoint and error in the note.
 
 **▶ 2026-09-05 FACTORY CAD — EVERY RECORDED CORPUS FAILURE HAS A CODE-SIDE ANSWER; PHASE 0 (THE BOX RUN) IS THE GATE.**
 Plan and architecture: `docs/factory/CAD-ARCHITECTURE-PLAN-2026-09-05.md` (evidence-first, kernel-owned).

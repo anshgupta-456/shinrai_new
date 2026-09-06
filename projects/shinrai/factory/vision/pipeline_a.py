@@ -170,7 +170,11 @@ def _extent_binding_hint(
         spans: list[Span] = []
         if ink_dimensions_enabled():
             lines, _line_notes = detect_dimension_lines(page)
-            spans = [Span(axis=l.axis, start=l.start, end=l.end, span_px=l.span_px) for l in lines]
+            spans = [
+                Span(axis=l.axis, start=l.start, end=l.end, span_px=l.span_px,
+                     source=getattr(l, "source", "ink_span"))
+                for l in lines
+            ]
         if outline_px is None:
             outline_px = (
                 (outline_bbox[2] - outline_bbox[0]) * page_px[0],

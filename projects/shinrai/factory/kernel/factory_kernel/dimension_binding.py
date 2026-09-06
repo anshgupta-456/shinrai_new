@@ -100,6 +100,13 @@ class Span:
     start: tuple[float, float]   # normalised, top-left
     end: tuple[float, float]
     span_px: float
+    #: Which ink the line was found in. ``ink_span`` is the thin mask — a line the WEIGHT
+    #: filter agreed was thin, so a dimension by construction. ``ink_span_full`` is the
+    #: full-ink fallback for sheets with no weight hierarchy: it passed a geometric test
+    #: only, and on a page where every stroke is heavy that test admits candidates a
+    #: dimension line and a part edge both satisfy. The two are not the same evidence and
+    #: `_EVIDENCE_RANK` does not treat them as such.
+    source: str = "ink_span"
 
     @property
     def lo(self) -> float:
@@ -327,19 +334,48 @@ def bind_plate_extent(
     bound = bind_spans(spans or [], linears, page=page)
     if bound:
         notes.append(f"spans_bound={len(bound)}")
-        scale = estimate_scale(bound)
-        # A span whose ends ARE the outline's edges names its axis, whatever the number.
+        # A span from the thin mask is a dimension line the WEIGHT filter vouched for. One
+        # from the full-ink fallback passed a geometric test on a sheet where every stroke
+        # is heavy, so a part edge satisfies it as readily as a dimension. The two get
+        # different powers here, because ranking them differently is not enough: the
+        # span-edge rule below ASSIGNS, and an assignment never reaches the resolver where
+        # `_EVIDENCE_RANK` would have had its say.
+        #
+        # Measured 2026-09-06 on normaldrawing_1: an unverified span bound the chain term
+        # 475 to the outline's own width, overruling the band's correct 1150 — and the
+        # scale that followed then made `height_rejected_vs_scale` throw away the correct
+        # 550 as well. One weak span cost both axes.
+        verified = [b for b in bound if getattr(b.span, "source", "ink_span") != "ink_span_full"]
+        unverified = [b for b in bound if b not in verified]
+        if unverified:
+            notes.append(f"spans_unverified={len(unverified)}")
+        scale = estimate_scale(verified) if verified else None
+        # A span whose ends ARE the outline's edges names its axis, whatever the number —
+        # but an unverified one may only FILL an axis, never replace what a band read.
         for b in bound:
-            s = b.span
-            if s.axis == "x" and abs(s.lo - ox0) <= SPAN_EDGE_TOL * ow and abs(s.hi - ox1) <= SPAN_EDGE_TOL * ow:
-                width = AxisBinding(b.value, b.bbox, b.region_id, "span", source="ink_span")
-            elif s.axis == "y" and abs(s.lo - oy0) <= SPAN_EDGE_TOL * oh and abs(s.hi - oy1) <= SPAN_EDGE_TOL * oh:
-                height = AxisBinding(b.value, b.bbox, b.region_id, "span", source="ink_span")
-            elif side_extent is not None and s.axis == "x":
+            sp = b.span
+            weak = getattr(sp, "source", "ink_span") == "ink_span_full"
+            if sp.axis == "x" and abs(sp.lo - ox0) <= SPAN_EDGE_TOL * ow and abs(sp.hi - ox1) <= SPAN_EDGE_TOL * ow:
+                if not weak or width is None:
+                    width = AxisBinding(b.value, b.bbox, b.region_id, "span", source=sp.source)
+            elif sp.axis == "y" and abs(sp.lo - oy0) <= SPAN_EDGE_TOL * oh and abs(sp.hi - oy1) <= SPAN_EDGE_TOL * oh:
+                if not weak or height is None:
+                    height = AxisBinding(b.value, b.bbox, b.region_id, "span", source=sp.source)
+            elif side_extent is not None and sp.axis == "x":
                 sx0, _sy0, sx1, _sy1 = side_extent
                 sw = sx1 - sx0
-                if sw > 0 and abs(s.lo - sx0) <= max(SPAN_EDGE_TOL * sw, 0.005) and abs(s.hi - sx1) <= max(SPAN_EDGE_TOL * sw, 0.005):
-                    depth = AxisBinding(b.value, b.bbox, b.region_id, "span", source="ink_span")
+                if sw > 0 and abs(sp.lo - sx0) <= max(SPAN_EDGE_TOL * sw, 0.005) and abs(sp.hi - sx1) <= max(SPAN_EDGE_TOL * sw, 0.005):
+                    if not weak or depth is None:
+                        depth = AxisBinding(b.value, b.bbox, b.region_id, "span", source=sp.source)
+    # An unverified span is still the best thing on a sheet where nothing was read — it
+    # just must not outrank something that was. Measured: complex_drawing_1 has neither
+    # axis read, and the fallback's scale takes it from 65.3 % to 44.1 %.
+    if scale is None and width is None and height is None and bound:
+        weak_scale = estimate_scale([b for b in bound if b not in verified])
+        if weak_scale is not None:
+            scale = weak_scale
+            notes.append("scale_from_unverified_spans")
+
     # A scale needs only ONE length and the pixels it spans. When no dimension LINE was
     # bound (a scan whose thin lines the detector cannot see — spans=0 on three of the
     # five customer sheets), a bound axis and the outline's own pixels are the same
