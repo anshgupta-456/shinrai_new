@@ -3,6 +3,39 @@
 > **Read this first on resume.** Deep detail: AGENTS.md §0. Plan: ROADMAP.md.
 
 ## Where we are
+**▶ 2026-09-07 (pages) A PAGE OF A FAX IS A PART — multi-page selection built; the owed API run blocked again.** §35.
+§34.3's largest gap: everything downstream treats an IR as ONE part and the extractor got every page at once, so a
+multi-page RFQ built a part from two different parts' dimensions. **The test is the drawing's** — pages stating the
+SAME overall are two views of one part; pages stating DIFFERENT overalls are different parts. Every lane (OCR text,
+regions, CV page, vision images) now scopes to one page when they disagree, the others are named, and the job cannot
+be quote-ready while it says so.
+🔴 **Three wrong answers on the way, two of which looked right — worth remembering:**
+(1) **per-page text** — `_page_texts_from_ocr` splits on `<PAGE>` markers and with none hands the WHOLE document back
+once per page; the direct-OCR rescue emits no markers, so both pages held identical text and identical texts always
+agree. The regions carry a real page number, so they are the source now.
+(2) **material grade** — both of easy_drawing_1's sheets say `SUS304`, so **304** was each page's largest number and
+the pages agreed on a 304 mm part. Grades now go through the shared `strip_commercial_tokens` (also tightened:
+`A\d{2,4}\s?` ate the `A 100` of `25A 100-200`).
+(3) **letterhead** — the sheets share a footer whose fax number OCR returns as a bare `4729`, no `TEL` to anchor on.
+Dropping what every page has in common fixes that and **breaks the opposite case**, because a two-view part's shared
+overall is common to every page the same way — it called a plan and its section two parts. **Text statistics cannot
+do this job: a letterhead number and a shared overall are the same shape.**
+✅ **What works: a FOCUSED read** (`vision/page_extents.py`) — one question per page, overall W/H + gauge, strict
+schema. `extract_sketch_ir_qwen9b` returns **no entities at all** on easy_drawing_1's first page (the page the
+decision turns on); the focused question reads it 80×80×8 and its sibling 72×54×8, and was exact on all 7 pages.
+🔑 **Thickness is part of the size** — normal_2's two pages each carry a 110×110 plate, ① at t1.6 and ③ at t3.2; on
+outline alone they are the same part and they are not. Two views of one part state the same gauge, so including it
+separates that case without touching the other. Measured: easy_1 (80,80,8) vs (72,54,8) → split · normal_2
+(110,110,1.6) vs (110,110,3.2) → split · same page twice → one part. Fail-soft: a page that cannot be read abstains;
+with the lane down every page abstains and the document stays whole.
+**VERIFIED:** kernel **714/1** · vision **470/3** (all pre-existing) · the page decision on the real drawings ·
+through the API **easy_drawing_1 now returns a clean 80×80×8** where it returned a fragmented 72×54 with
+`holes_off_plate` at 51.7 % error.
+⚠ **NOT VERIFIED: a clean five-pair API run.** Two attempts spoiled — the first because `--force-recreate` killed
+jobs mid-flight (one reported 8804 s still `extracting`, an artefact of the restart, not a measurement), the second
+because **the H200 went unreachable again mid-run** (ssh + both services time out), exactly as in §32. Those numbers
+are NOT reported because they measure the interruption. **That run is owed when the box is back.**
+
 **▶ 2026-09-07 (gauge + API) THE GAUGE IS STOCK; AND THE PRODUCT API WAS NOT IN THE LOOP.** Report §34.
 🆕 **`kernel/factory_kernel/stock_gauge.py`** — normaldrawing_2 sheet 2 read 3.0 against a printed `t3.2`. The sheet
 says `ミガキ t3.2にて`; the OCR returns **`も32`** (the `t` read as a kana, the decimal gone) and re-reads at 4×/6×/8×

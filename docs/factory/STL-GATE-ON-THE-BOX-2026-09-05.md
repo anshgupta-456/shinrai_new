@@ -2368,3 +2368,78 @@ the product produces on the same corpus**, and the honest headline is the API's.
 3. **Missing cutouts** — corner cuts and holes, 3–22 % of volume where the envelope is right.
 
 **Gates:** kernel 703/1 · vision 466/3 (all pre-existing).
+
+---
+
+## 35. Multi-page selection: a page is a part, unless the pages say otherwise
+
+§34.3 named this the largest remaining gap. Everything downstream of extraction treats an
+IR as ONE part, and the extractor was handed every page of a document at once — so a
+multi-page RFQ produced a part built from two different parts' dimensions.
+
+The test is the drawing's: **two pages stating the same overall are two views of one part
+and belong together; two stating different overalls are different parts.** The pipeline now
+scopes every lane — OCR text, regions, CV page, vision images — to one page when they
+disagree, names the others, and cannot be quote-ready while it says so.
+
+### 35.1 Three wrong answers on the way, two of which looked right
+
+**The per-page text.** `_page_texts_from_ocr` splits on `<PAGE>` markers and, with none,
+hands the whole document back once per page. The direct-OCR rescue emits no markers, so
+both pages arrived holding identical text — and identical texts always agree. The regions
+carry a real page number (`direct OCR rescue: 716 chars, 134 regions (2 page(s))`), so they
+are the better source; the marker split stays as the fallback.
+
+**The material grade.** Both of easy_drawing_1's sheets say `SUS304`, so **304** was each
+page's largest number and the pages agreed on a 304 mm part. Grades now go through the
+shared `strip_commercial_tokens` — which also had to be tightened, because `A\d{2,4}\s?`
+ate the `A 100` of `25A 100-200`.
+
+**The letterhead.** The two sheets share a footer whose fax number the OCR returns as a
+bare `4729`, no `TEL` prefix to anchor a strip on, so 4729 was the largest number on both.
+Dropping what every page has in common fixes that and **breaks the opposite case**, because
+a two-view part's shared overall is common to every page in exactly the same way: it called
+a plan and its section two parts.
+
+Text statistics cannot do this job. A letterhead number and a shared overall are the same
+shape.
+
+### 35.2 What does work: a focused read
+
+`vision/page_extents.py` asks one question per page — overall width, height and gauge —
+under a strict schema. `extract_sketch_ir_qwen9b` returns **no entities at all** on
+easy_drawing_1's first page, the page the decision turns on; the focused question reads
+that same page as 80 × 80 × 8 and its sibling as 72 × 54 × 8, and was exact on all seven
+customer pages. Asked for a graph the model has many ways to produce something the schema
+rejects; asked for three numbers it answers three numbers.
+
+**Thickness is part of the size.** normaldrawing_2's two pages each carry a 110 × 110 plate —
+part ① at t1.6 and part ③ at t3.2. On outline alone they are the same part, and they are
+not. Two views of one part state the same gauge, so including it separates that case
+without touching the other.
+
+Measured on the drawings:
+
+```
+easy_drawing_1    (80, 80, 8)      vs (72, 54, 8)      -> different parts
+normaldrawing_2   (110, 110, 1.6)  vs (110, 110, 3.2)  -> different parts
+the same page twice                                    -> one part
+```
+
+Fail-soft throughout: a page that cannot be read abstains rather than voting for a second
+part, and with the lane down every page abstains — the document stays whole, which is the
+behaviour that predates this.
+
+### 35.3 What is verified, and what is not
+
+**Verified:** kernel 714/1 and vision 470/3 (all four pre-existing); the page decision on
+the real drawings, above; and through the API, **easy_drawing_1 now returns a clean
+80 × 80 × 8** where it returned a fragmented 72 × 54 carrying `holes_off_plate` at 51.7 %
+dimensional error.
+
+**Not verified:** a clean five-pair API run. Two attempts were spoiled — the first because
+`--force-recreate` killed jobs mid-flight (leaving one reporting 8804 s still `extracting`,
+which is an artefact of the restart and not a measurement), and the second because **the
+H200 became unreachable again mid-run**, exactly as in §32. `ssh` and both services time
+out. The numbers from those two runs are not reported here because they measure the
+interruption, not the code. That run is owed when the box is back.
