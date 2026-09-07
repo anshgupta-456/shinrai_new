@@ -19,6 +19,11 @@ from factory_kernel.arc_relief import apply_arc_relief
 from factory_kernel.stock_gauge import snap_proposed_gauge, thickness_provenance
 from factory_kernel.dimension_chain import cross_check, find_chains
 from factory_kernel.multi_body import split_disjoint_bodies
+from factory_kernel.page_catalog import (
+    build_page_catalog,
+    choose_page,
+    pages_are_one_part,
+)
 from factory_kernel.part_catalog import extract_part_catalog, select_part_text
 from factory_kernel.stage_graph import (
     A_DOC_MARKDOWN,
@@ -570,6 +575,66 @@ def _page_texts_from_ocr(ocr_text: str, page_count: int) -> list[str]:
     return [ocr_text] * page_count
 
 
+async def _page_extents(pages: list[Path]) -> list[tuple[float, float] | None]:
+    """Each page's overall size, read by the vision lane. ``None`` where it could not.
+
+    One focused read per page. It is the only lane measured able to do this — 7 of 7
+    pages exact on the customer corpus — and text statistics demonstrably cannot: a
+    letterhead's fax number is common to every page exactly as a shared overall is.
+    Fail-soft throughout: a page that cannot be read abstains, and a lane that is down
+    leaves every page ``None``, which reads as "one part" and keeps today's behaviour.
+    """
+    from extract_sketch_qwen9b import extract_sketch_ir_qwen9b
+
+    out: list[tuple[float, float] | None] = []
+    for page in pages:
+        try:
+            res = await extract_sketch_ir_qwen9b(page)
+            ir = getattr(res, "ir", None)
+            rect = next(
+                (e for e in (getattr(ir, "entities", None) or [])
+                 if getattr(e, "kind", "") == "rect"),
+                None,
+            )
+            w = float(getattr(rect, "width", 0) or 0)
+            h = float(getattr(rect, "height", 0) or 0)
+            out.append((w, h) if w > 0 and h > 0 else None)
+        except Exception:  # noqa: BLE001
+            out.append(None)
+    return out
+
+
+def _page_texts(payload: dict[str, Any], ocr_text: str, page_count: int) -> list[str]:
+    """One text per page, from the REGIONS when they carry page numbers.
+
+    `_page_texts_from_ocr` splits on `<PAGE>` markers and, when there are none, hands the
+    WHOLE document back once per page. For scoring which page carries the most drawing
+    that is merely unhelpful; for asking whether two pages describe the same part it is
+    fatal, because identical texts always agree. The direct-OCR rescue path emits no
+    markers — measured 2026-09-07, easy_drawing_1 reached the page check with both pages
+    holding the full document's text, so a six-part quotation never split.
+
+    The regions do carry a page number (`direct OCR rescue: ... (2 page(s))`), so they are
+    the better source; the marker split stays as the fallback.
+    """
+    regions = payload.get("regions") or []
+    by_page: dict[int, list[str]] = {}
+    for r in regions:
+        if not isinstance(r, dict):
+            continue
+        text = str(r.get("text") or "").strip()
+        if not text:
+            continue
+        try:
+            page = int(r.get("page") or 1)
+        except (TypeError, ValueError):
+            page = 1
+        by_page.setdefault(page, []).append(text)
+    if len(by_page) >= 2:
+        return [" ".join(by_page.get(i + 1, [])) for i in range(page_count)]
+    return _page_texts_from_ocr(ocr_text, page_count)
+
+
 def _document_read_pages(markdown: str, page_count: int) -> tuple[list[int], list[int]]:
     """Return read and unread page numbers without trusting marker count alone."""
     expected = max(1, int(page_count))
@@ -1055,6 +1120,53 @@ async def _run_factory_fugu_pipeline(
 
     if page_count > 1 and not source_pages["complete"]:
         return _source_pages_stub(source_pages)
+
+    # ── One document, one part ────────────────────────────────────────────────
+    # Everything below treats an IR as ONE part, and the extractor was being handed every
+    # page at once. Measured 2026-09-07 through the API: easy_drawing_1 (an 80 x 80 flange
+    # on sheet 1/6 and a 72 x 54 on sheet 6/6) came back as a fragmented solid at 51.7 %
+    # error, and normaldrawing_2's gauge as 2.0 where its pages state t1.6 and t3.2. Each
+    # of those pages ALONE reads exactly right.
+    #
+    # Pages stating the same overall are views of one part and stay together; pages
+    # stating different overalls are different parts, and this scopes every lane to one of
+    # them. Which one is still the operator's call — the rest are named, and the job
+    # cannot be quote-ready while it says so.
+    page_catalog: list[Any] = []
+    page_autoselected = False
+    if page_count > 1 and vision_images:
+        page_catalog = build_page_catalog(_page_texts(payload, ocr_text, page_count))
+        page_extents = await _page_extents(list(vision_images)[:4])
+        if not pages_are_one_part(page_catalog, page_extents):
+            chosen = choose_page(page_catalog)
+            if chosen is not None and 1 <= chosen.page <= len(vision_images):
+                vision_images = [vision_images[chosen.page - 1]]
+                image_path = vision_images[0]
+                cv_page = vision_images[0]
+                page_count = 1
+                page_autoselected = True
+                if chosen.text.strip():
+                    ocr_text = chosen.text
+                payload = {
+                    **payload,
+                    "chunks": [{"content": ocr_text}],
+                    "regions": [
+                        r for r in (payload.get("regions") or [])
+                        if not isinstance(r, dict)
+                        or int(r.get("page") or 1) in (1, chosen.page)
+                    ],
+                    "metadata": {
+                        **(payload.get("metadata") or {}),
+                        "page_autoselected": chosen.page,
+                        "page_catalog": [e.to_dict() for e in page_catalog],
+                    },
+                }
+                print(
+                    "[factory] pages state different parts "
+                    f"({', '.join(str(e) for e in page_extents)}) "
+                    f"— reading page {chosen.page} of {len(page_catalog)}",
+                    flush=True,
+                )
 
     # ── Mechanical Understanding ──────────────────────────────────────────────
     # What KIND of part is this, made how, and is it even a drawing? Every early
@@ -2244,7 +2356,32 @@ def apply_sheet_corrections(
     except Exception:  # noqa: BLE001 — a correction we cannot make is not a failed job
         pass
     ir, gauge_notes = _apply_stock_gauge(ir)
-    return ir, [*notes, *gauge_notes]
+    notes = [*notes, *gauge_notes]
+    # A page was chosen because the document's pages describe DIFFERENT parts. The model
+    # is real and is that page's; which page the customer wants is still open, so this
+    # keeps the job off quote_ready and names the alternatives.
+    meta = payload.get("metadata") or {}
+    chosen_page = meta.get("page_autoselected")
+    if chosen_page:
+        cat = meta.get("page_catalog") or []
+        others = ", ".join(
+            f"p{e.get('page')} ({'x'.join(str(v) for v in (e.get('overalls') or [])[:1]) or '?'})"
+            for e in cat if e.get("page") != chosen_page
+        )
+        notes.append({
+            "code": "page_autoselected",
+            "message_en": (
+                f"This document's {len(cat)} pages describe different parts, so it was read "
+                f"as page {chosen_page} alone. Also in the document: {others or 'none'}. "
+                "Select another page to model it instead."
+            ),
+            "message_ja": (
+                f"この文書の{len(cat)}ページはそれぞれ異なる部品です。{chosen_page}ページ目"
+                f"のみを読み取りました。他: {others or 'なし'}。"
+                "別のページが必要な場合は選択して再実行してください。"
+            ),
+        })
+    return ir, notes
 
 
 def _apply_stock_gauge(

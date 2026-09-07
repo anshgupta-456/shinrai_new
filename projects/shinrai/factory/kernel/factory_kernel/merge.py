@@ -76,7 +76,25 @@ _RE_COMMERCIAL = re.compile(
     r"|[¥￥]\s*[\d,.]+"                                          # ¥12,000
     r"|(?<![A-Za-z])NO\.?\s*[\d\-]+"                             # NO. 5735 / No.1332-0011
     r"|(?<![A-Za-z])P\.?\s*\d+\s*/\s*\d+"                        # P. 1/2 · P.001/001 (fax page)
-    r"|[xX×]\s*\d+\s*(?:枚|個|台|本|pcs?|sets?)(?![A-Za-z])",      # ×20 枚 (quantity)
+    r"|[xX×]\s*\d+\s*(?:枚|個|台|本|pcs?|sets?)(?![A-Za-z])"       # ×20 枚 (quantity)
+    # A MATERIAL GRADE is digits that are not a dimension. Measured 2026-09-07: on
+    # easy_drawing_1 both sheets say `SUS304`, so `304` was each page's largest number and
+    # the two pages "agreed" on a 304 mm part — which made a six-part quotation look like
+    # one part drawn twice. The grade must go before any number is read, on every lane.
+    r"|(?<![A-Za-z])(?:SUS|SS|SPHC|SPCC|SECC|SGCC|SPH|SPC|SCM|SKD|SK|FC|FCD)\s?\d{2,4}"
+    r"(?![\d.])"
+    # Aluminium grades are FOUR digits and never spaced: A5052, A6063. `A\d{2,4}\s?` also
+    # ate the `A 100` of `25A 100-200`, where 25A is a pipe size and 100 a dimension.
+    r"|(?<![A-Za-z])A\d{4}(?![\d.])"
+    r"|(?<![A-Za-z])S\d{2}C(?![A-Za-z])"                         # S45C carbon steel
+    # LETTERHEAD. Measured 2026-09-07: easy_drawing_1's two sheets share a footer reading
+    # `TEL 048-282-4728 / FAX 048-282-4729` and a `2026年2月28日` date, so 4729 and 2026
+    # were the largest numbers on BOTH pages — the two sheets "agreed" on a 4729 mm part
+    # and a six-part quotation never split. A phone number is not a dimension on any lane.
+    r"|(?:TEL|FAX|PHONE|℡|電話)[.:：]?\s*[\d\-()（）\s]{7,}"
+    r"|(?<![\d.])\d{2,4}-\d{2,4}-\d{3,4}(?![\d.])"                  # 048-282-4728
+    r"|(?<![\d.])(?:19|20)\d{2}\s*[年/.\-](?![\d.]{0,2}mm)"      # 2026年 / 2026/
+    r"|令和\s*\d+\s*年",                             # 令和8年
     re.IGNORECASE,
 )
 # Thousands separator vs decimal comma, decided by digit count: `1,830` is a JA/EN

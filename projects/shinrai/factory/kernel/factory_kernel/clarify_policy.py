@@ -62,6 +62,8 @@ _HARD_CODES: frozenset[str] = frozenset(
         "arc_relief_unplaced",
         # The gauge was never read off the drawing; it sets material cost and bend allowance.
         "gauge_unread",
+        # The document's pages describe different parts; this model is one page of it.
+        "page_autoselected",
         # An op named a shape the reader never drew. `op_profile_rebound` bound it to the
         # only body it could have meant; `op_profile_missing` dropped it, so a cutout or
         # feature the drawing calls for is NOT in this solid. Both are hard: the model is
