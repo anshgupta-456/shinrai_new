@@ -199,9 +199,43 @@ def _repair_bend_to_l_profile(
     return out
 
 
+#: Text that says the part is BENT. Without one of these the drawing is describing a flat
+#: part, however many numbers it carries.
+_BEND_EVIDENCE = re.compile(
+    r"曲げ|曲り|折り|折曲|折り曲|ベンド|展開|"
+    r"(?<![A-Za-z])bend(?:ing|s)?(?![A-Za-z])|"
+    r"(?<![A-Za-z])brake(?![A-Za-z])|flat\s*pattern|"
+    r"(?<![A-Za-z])L[- ]?(?:profile|bracket|angle|字)|アングル材?|"
+    r"Side\s*View[\s\S]{0,200}?Total\s+Height",
+    re.IGNORECASE,
+)
+
+
+def bend_evidence(ocr_text: str) -> str | None:
+    """What in the text says this part is bent, or ``None``.
+
+    MEASURED 2026-09-07 through the product API. `_infer_bend_meta_from_ocr` never asked
+    whether the part was bent: its fallback takes "the top two distinct linears >= 20",
+    which every drawing has, and then reads ANY R-number as the bend radius. On
+    easy_drawing_1 -- a flat 80 x 80 x 8 flange whose four corners are R5 -- that returned
+    {leg_a 80, leg_b 40, thickness 8, radius 5, angle 90} and the L-profile repair replaced
+    the plate with a bracket extruded 160 mm. normaldrawing_1, whose sheet prints R551 and
+    R576, is exposed to the same rule.
+
+    A radius is not a bend. Two numbers are not a bend. The words above are.
+    """
+    m = _BEND_EVIDENCE.search(ocr_text or "")
+    return m.group(0) if m else None
+
+
 def _infer_bend_meta_from_ocr(ocr_text: str) -> dict[str, Any] | None:
-    """Best-effort bend legs/thickness from PixelRAG markdown or dim harvest."""
+    """Best-effort bend legs/thickness from PixelRAG markdown or dim harvest.
+
+    Returns ``None`` unless the text ACTUALLY indicates a bend -- see `bend_evidence`.
+    """
     text = ocr_text or ""
+    if bend_evidence(text) is None:
+        return None
     # Prefer explicit flange/web thickness over a stray t=2 from another item.
     # PixelRAG wraps labels as **Flange Thickness:** 10 mm
     thick = None

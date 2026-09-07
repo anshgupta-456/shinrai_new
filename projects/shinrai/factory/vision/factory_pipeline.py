@@ -17,6 +17,7 @@ from factory_kernel.ir import ValidationResult, parse_sketch_ir
 from factory_kernel.merge import merge_sketch_ir
 from factory_kernel.arc_relief import apply_arc_relief
 from factory_kernel.stock_gauge import snap_proposed_gauge, thickness_provenance
+from factory_kernel.degenerate_arc import degenerate_arc_path
 from factory_kernel.dimension_chain import cross_check, find_chains
 from factory_kernel.multi_body import split_disjoint_bodies
 from factory_kernel.page_catalog import (
@@ -1896,6 +1897,34 @@ async def _run_factory_fugu_pipeline(
         return ValidationResult(ok=False, errors=errors)
 
     assert vision_result.ir is not None
+
+    # A saddle the model drew as a closed path whose arc spans the whole part, corner to
+    # corner. That forces the radius — no circle under half the chord can span it — so the
+    # number is a consequence of the endpoints rather than a reading, and the shape is
+    # wrong at both ends. It also defeats every lane that works on a rectangle:
+    # `arc_relief` places the printed arc, `dimension_binding` binds the extent,
+    # `stock_gauge` fixes the thickness, and none of them apply to a `path`.
+    #
+    # MEASURED 2026-09-07, normaldrawing_1: accepted, it shipped an outline extruded 50 mm
+    # with no arc cut; Pipeline A's grounded 1150 x 550 rect with the printed R551 stack
+    # cut into it passes at 0.00 % bbox and 0.79 % volume against the customer's solid.
+    # So a grounded rect wins here, and only here — with no grounded reading to fall back
+    # on, the model's path is still the best thing we have and is kept.
+    degenerate = degenerate_arc_path(vision_result.ir.model_dump())
+    if degenerate is not None:
+        grounded_ir = _pipeline_a_grounded(pa)
+        if grounded_ir is not None:
+            print(f"[factory] degenerate outline arc — keeping the grounded read: {degenerate}",
+                  flush=True)
+            report = verify_with_reprojection(
+                grounded_ir, cv_page=cv_page, ocr_text=ocr_text
+            )
+            return finalize_verified(
+                grounded_ir,
+                report,
+                ocr_text=ocr_text,
+                extra_meta={"degenerate_outline_arc": degenerate},
+            )
 
     # ── Dimension Assignment (OCR owns numbers) + live OpenCV topology ────────
     with rec.stage(StageId.DIMENSION_ASSIGNMENT) as st:
