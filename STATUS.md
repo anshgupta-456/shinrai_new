@@ -3,6 +3,25 @@
 > **Read this first on resume.** Deep detail: AGENTS.md §0. Plan: ROADMAP.md.
 
 ## Where we are
+**▶ 2026-09-07 (live) THE OWED SEVEN-PAGE RUN — EXTENT 7/7 EXACT; THE SADDLE PASSES.** Report §33.
+Box back, same code, live OCR + live Qwen3.5-9B, nothing cached.
+📈 **Extent vs what the drawings say: 7/7, every one at 0.0 %** — 660×495 · 500×480 · 80×80 · 72×54 · 1150×550 ·
+110×110 · 110×110. normaldrawing_1 reaching 0.0 % is §31's correction landing: its truth is **550**, not the 551
+printed on the sheet, and the customer's own plate body settled it.
+📈 **Body-matched against the customer's solids: 2/7 PASS, 5/7 at 0.00 % bbox.**
+🔑 **normaldrawing_1 PASSES at 0.00 % dim / 0.79 % volume, from 63.59 %.** The live job carries `plate_relief` as a
+Ø1102 circle, its cut at 3.2, `metadata.arc_relief = {radius 551, centre (575,766), stack [551,215]}`, and tells the
+operator *"A R551 arc is cut out of the top edge, its centre 766 mm from the bottom — read from the stack 551 + 215
+beside the part."* Volume 2,023,977 → **1,246,982** against a truth of 1,237,256.
+🔴 **CORRECTION to §31.1:** that summary line said "six of seven at 0.00 % bbox". It is **FIVE** — the table beneath
+it was right and the sentence was not. The two that miss the envelope are normaldrawing_2 sheet 2 (gauge 3.0 vs a
+printed t3.2) and complex_drawing_2 (flat 2.0 blank vs the formed 15 mm panel). Fixed in place.
+**LEFT, by what it costs:** (1) complex_drawing_2 86.67 % — we model the flat blank, the customer machined the formed
+panel; not a misreading until the pipeline folds. (2) normaldrawing_2 s2's gauge — the OCR has a bare `3`.
+(3) missing cutouts at 3–4 % each — holes whose positions stay unreadable (§29.3), now the SMALLEST error class
+rather than the largest.
+**GATES:** kernel **694/1** · vision **466/3** · api 10/0 · eval 49/0 (all pre-existing) · 7/7 solids.
+
 **▶ 2026-09-07 (arc) THE SADDLE IS CUT — the pipeline's largest single defect, closed.** Report §32.
 §31.1 named it: normaldrawing_1's arc is **63.59 % of that part's volume** and was not cut at all. It is now, and the
 emitted solid **PASSES** against the customer's own plate body at **0.00 % bbox / 0.79 % volume**.
@@ -45,7 +64,7 @@ drawing, and that is what made it look like another part. Bodies: complex_drawin
 `L 57×40 ×1` written at its own foot) · normaldrawing_2 **4** (parts ①③④ + part ⑤'s 760 tube). The rest of §29.1
 holds. `drawing_truth.json` corrected, including **normaldrawing_1's height = 550, not 551** — the printed 551 is
 the R551 arc label, and the customer's own plate body settles it.
-📈 **Real scoreboard, our solids vs the body each matches best (`compare_multibody`): SIX OF SEVEN at 0.00 %
+📈 **Real scoreboard, our solids vs the body each matches best (`compare_multibody`): FIVE OF SEVEN at 0.00 %
 dimensional error.** complex_drawing_1 PASSes outright (0.00 % dim, 0.86 % vol). The envelope is essentially solved
 and **every remaining failure is material we did not remove, not extent**: easy_1 4.1 %/3.4 % · normal_2 s1 4.3 % ·
 🔑 **normaldrawing_1 63.59 % — its R551/R576 arc, the whole reason that part is a saddle, is not cut. That is the

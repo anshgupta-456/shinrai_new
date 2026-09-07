@@ -2137,7 +2137,10 @@ Scoring our seven solids against the body each matches best (`compare_multibody`
 | normaldrawing_2 s2 | 6.25 % | 14.80 % | gauge 3.0 vs 3.2 |
 | complex_drawing_2 | 86.67 % | 21.48 % | flat 2.0 vs formed 15.0 |
 
-**Six of seven at 0.00 % on the bounding box, against the customer's own solids.** The
+**Five of seven at 0.00 % on the bounding box, against the customer's own solids.**
+(An earlier draft of this line said six; the table above is the count. The two that
+miss are normaldrawing_2 sheet 2's gauge at 6.25 % and complex_drawing_2's flat-vs-
+formed 86.67 %.) The
 envelope is essentially solved. Every remaining failure is one of two things, and neither
 is the extent:
 
@@ -2224,3 +2227,61 @@ before and is **the branch normaldrawing_1 takes.**
 ⚠ The H200 went unreachable mid-session (`ssh` and both services time out), so §32 is
 verified on **cached OCR** plus the local render sidecar and the customer's STL. The
 full seven-page pipeline re-run is owed when the box is back.
+
+---
+
+## 33. The owed run: all seven pages, live
+
+The H200 came back and §32's owed re-run is done — same code, live OCR and live
+Qwen3.5-9B, nothing cached.
+
+**Extent against what the drawings say: 7/7, every one at 0.0 %.**
+
+```
+complex_drawing_1  p0   660 x 495      exact
+complex_drawing_2  p0   500 x 480      exact
+easy_drawing_1     p0    80 x  80      exact
+easy_drawing_1     p1    72 x  54      exact
+normaldrawing_1    p0  1150 x 550      exact
+normaldrawing_2    p0   110 x 110      exact
+normaldrawing_2    p1   110 x 110      exact
+```
+
+normaldrawing_1 reaching 0.0 % is partly §31's correction landing: its truth is 550, not
+the 551 printed on the sheet, and the customer's own plate body settled it.
+
+**Against the customer's solids, body-matched: 2/7 PASS, 5/7 at 0.00 % bbox.**
+
+| page | dim | volume | |
+|---|---|---|---|
+| complex_drawing_1 | 0.00 % | 0.86 % | **PASS** |
+| **normaldrawing_1** | **0.00 %** | **0.79 %** | **PASS** — was 63.59 % |
+| easy_drawing_1 1/6 | 0.00 % | 4.13 % | missing cutouts |
+| easy_drawing_1 6/6 | 0.00 % | 3.44 % | missing cutouts |
+| normaldrawing_2 s1 | 0.00 % | 4.33 % | missing cutouts |
+| normaldrawing_2 s2 | 6.25 % | 14.80 % | gauge 3.0 vs t3.2 |
+| complex_drawing_2 | 86.67 % | 21.48 % | flat 2.0 vs formed 15.0 |
+
+The saddle is cut in the live pipeline: `entities` carries `plate_relief` as a Ø1102
+circle, `ops` carries its cut at 3.2, `metadata.arc_relief` records
+`{radius 551, centre (575, 766), stack [551, 215]}`, and the job says *"A R551 arc is cut
+out of the top edge, its centre 766 mm from the bottom — read from the stack 551 + 215
+beside the part."* Volume 2,023,977 → **1,246,982** against a truth of 1,237,256.
+
+**A correction to §31.1.** That section's summary line said "six of seven at 0.00 % on the
+bounding box". It is **five** — the table beneath it was right and the sentence was not.
+The two that miss the envelope are normaldrawing_2 sheet 2 (gauge) and complex_drawing_2
+(flat blank vs formed panel). Corrected in place.
+
+**What is left, in order of what it costs:**
+
+1. **complex_drawing_2, 86.67 %** — we model the flat 2.0 mm blank, the customer machined
+   the 15 mm formed panel. Not a misreading; the two are not comparable as solids until
+   the pipeline folds.
+2. **normaldrawing_2 sheet 2's gauge**, 3.0 against a printed t3.2 — the OCR has a bare
+   `3` there.
+3. **The missing cutouts, 3–4 % each** — holes on sheets where positions remain unreadable
+   (§29.3), now the smallest error class rather than the largest.
+
+**Gates:** kernel 694/1 · vision 466/3 · api 10/0 · eval 49/0 — all four failures
+pre-existing. 7/7 solids.
