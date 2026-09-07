@@ -2443,3 +2443,30 @@ which is an artefact of the restart and not a measurement), and the second becau
 H200 became unreachable again mid-run**, exactly as in §32. `ssh` and both services time
 out. The numbers from those two runs are not reported here because they measure the
 interruption, not the code. That run is owed when the box is back.
+
+### 35.4 What a total outage looks like, and an inconsistency in it
+
+The spoiled run of §35.3 is worthless as a measurement of the code, but it is a clean
+observation of one thing: what the product does when **both** readers are gone. Every job
+failed on `All connection attempts failed`, and they did not fail the same way:
+
+```
+complex_drawing_1   failed        errors=[ingest_failed, qwen9b_vision_failed]
+complex_drawing_2   failed        errors=[ingest_failed, qwen9b_vision_failed]
+normaldrawing_1     failed        errors=[ingest_failed, qwen9b_vision_failed]
+easy_drawing_1      needs_clarify clarify=[source_pages_unread, no_entities]
+normaldrawing_2     needs_clarify clarify=[source_pages_unread, no_entities]
+```
+
+Three came back `failed` with raw exception strings; two came back `needs_clarify` with
+codes an operator can read. Same root cause, two different surfaces.
+
+**`failed` may well be the honest answer here** — with no OCR and no VLM nothing was read,
+and emitting a solid from nothing would be invention, which the always-emit rule was never
+meant to license. But the split is not a decision anybody made: it falls out of which lane
+happened to raise first. The two-page documents reached the `source_pages_unread` gate and
+returned a clarify; the single-page ones propagated the transport error.
+
+Worth settling deliberately: one outcome for "nothing could be read", with operator-facing
+codes rather than `All connection attempts failed`. Not fixed here — it cannot be verified
+while the box is down, and guessing at it blind is how §29's defects got in.
