@@ -575,33 +575,22 @@ def _page_texts_from_ocr(ocr_text: str, page_count: int) -> list[str]:
     return [ocr_text] * page_count
 
 
-async def _page_extents(pages: list[Path]) -> list[tuple[float, float] | None]:
+async def _page_extents(pages: list[Path]) -> list[tuple[float, ...] | None]:
     """Each page's overall size, read by the vision lane. ``None`` where it could not.
 
-    One focused read per page. It is the only lane measured able to do this — 7 of 7
-    pages exact on the customer corpus — and text statistics demonstrably cannot: a
-    letterhead's fax number is common to every page exactly as a shared overall is.
-    Fail-soft throughout: a page that cannot be read abstains, and a lane that is down
-    leaves every page ``None``, which reads as "one part" and keeps today's behaviour.
+    A FOCUSED read, not a whole SketchIR. Measured 2026-09-07,
+    `extract_sketch_ir_qwen9b` returns no entities at all on easy_drawing_1's first page —
+    the page this decision turns on — while the focused extent question reads it as
+    80 x 80 and its sibling as 72 x 54, and was exact on all seven customer pages. Asked
+    for a graph the model has many ways to produce something the schema rejects; asked
+    for two numbers it answers two numbers.
     """
-    from extract_sketch_qwen9b import extract_sketch_ir_qwen9b
+    from page_extents import read_page_extents
 
-    out: list[tuple[float, float] | None] = []
-    for page in pages:
-        try:
-            res = await extract_sketch_ir_qwen9b(page)
-            ir = getattr(res, "ir", None)
-            rect = next(
-                (e for e in (getattr(ir, "entities", None) or [])
-                 if getattr(e, "kind", "") == "rect"),
-                None,
-            )
-            w = float(getattr(rect, "width", 0) or 0)
-            h = float(getattr(rect, "height", 0) or 0)
-            out.append((w, h) if w > 0 and h > 0 else None)
-        except Exception:  # noqa: BLE001
-            out.append(None)
-    return out
+    try:
+        return await read_page_extents(list(pages))
+    except Exception:  # noqa: BLE001
+        return [None] * len(pages)
 
 
 def _page_texts(payload: dict[str, Any], ocr_text: str, page_count: int) -> list[str]:
