@@ -3,6 +3,39 @@
 > **Read this first on resume.** Deep detail: AGENTS.md §0. Plan: ROADMAP.md.
 
 ## Where we are
+**▶ 2026-09-07 (arc) THE SADDLE IS CUT — the pipeline's largest single defect, closed.** Report §32.
+§31.1 named it: normaldrawing_1's arc is **63.59 % of that part's volume** and was not cut at all. It is now, and the
+emitted solid **PASSES** against the customer's own plate body at **0.00 % bbox / 0.79 % volume**.
+🆕 **`kernel/factory_kernel/arc_relief.py`** — a radius dimensioned from a centre OFF the part is a bite out of its
+edge. The sheet places it with a stack on the part's right reading **551 then 215**: the radius, then the distance
+from the arc's lowest point to the far edge. Their sum 766 is the centre height and the plate is only 550 tall —
+**a stack that OVERSHOOTS the part is measuring from a centre off it**, and that is the signature.
+🔑 **Three things had to be right, each decided by measurement:**
+(1) **Which radius** — the sheet prints R551 AND R576. The VLM picks **576 on every prompt and seed** while reading
+the centre (575,766) exactly right. Rendered: R551 → 0.79 % volume, **R576 → 7.74 % FAIL**. The stack decides,
+because 766−551 = 215 is printed and 766−576 = 190 is not.
+(2) **Which stack** — there are TWO columns topped by 551: the true one at the part's right edge, and a false one
+mid-sheet where the R551 leader text shares an x with the 100 and 50 dimensioning the hole rows. Both overshoot, so
+overshoot cannot separate them, and **the first version took the false one and placed the arc 65 mm too deep**.
+🔑 **The chain law separates them**: the true stack implies 2.379 units/mm against the **2.414 the sheet's own
+confirmed `100|475|475|100` chain establishes** (1.4 %), while the false one demands 2.906 then 2.32 and agrees with
+nothing. §30's instrument for the extents is what makes the arc readable.
+(3) **A circular CUT, not an arc in the outline** — the model returns the outline as a path whose arc spans the full
+1150 chord, which is why it needs R ≥ 575, and `paths.arc_centre` rejects it: *"arc radius 551.0 cannot span a chord
+of 1150.0"*. The arc's ends are not the corners; they are x = 68 and 1082, and a circle subtracted from the rect puts
+them there without anyone stating them.
+🔑 **It cannot be required to see an `R`:** the OCR splits the full-width `Ｒ` of `Ｒ576` from its number and reads
+`R551`'s R as a bare hyphen — a rule insisting on a callout would find NEITHER radius printed on that sheet. So a
+callout corroborates and ranks, never gates.
+📈 **On the five sheets with cached OCR: the arc is found on the one sheet that has one, ZERO false positives on the
+other four**, each refusal naming its reason. A printed radius that cannot be placed raises `arc_relief_unplaced`
+rather than silently shipping a rectangle. Wired into `apply_sheet_corrections` with the chain check so all three
+finalize paths get both — including the grounded-Pipeline-A branch, which reached neither and is the branch
+normaldrawing_1 takes.
+**GATES:** kernel **694/1** (pre-existing) · vision **466/3** (pre-existing).
+⚠ **The H200 went unreachable mid-session** (ssh + both services time out), so §32 is verified on cached OCR plus the
+local render sidecar and the customer's STL. **The full seven-page pipeline re-run is owed when the box is back.**
+
 **▶ 2026-09-07 (merge) CORRECTION — THE STLs ARE NESTS; THE ENVELOPE IS ESSENTIALLY SOLVED.** Report §31.
 Merged `610a38c0` (akaksingh, same day, independent), which splits every customer solid into connected bodies.
 🔴 **It corrects §29.1:** easy_drawing_1's STL does NOT belong to a sheet we were never sent — split, it is **two

@@ -15,6 +15,7 @@ from factory_kernel.feature_cap import cap_features
 from factory_kernel.hole_normalize import normalize_holes_in_plate
 from factory_kernel.ir import ValidationResult, parse_sketch_ir
 from factory_kernel.merge import merge_sketch_ir
+from factory_kernel.arc_relief import apply_arc_relief
 from factory_kernel.dimension_chain import cross_check, find_chains
 from factory_kernel.multi_body import split_disjoint_bodies
 from factory_kernel.part_catalog import extract_part_catalog, select_part_text
@@ -1701,6 +1702,17 @@ async def _run_factory_fugu_pipeline(
                 f"(confidence {pa.confidence:.2f})",
                 flush=True,
             )
+            # This branch reached neither correction, and it is the branch
+            # normaldrawing_1 takes — the sheet whose arc is 64 % of its volume.
+            grounded_dict, sheet_notes = apply_sheet_corrections(
+                grounded_ir.model_dump(), payload=payload
+            )
+            if sheet_notes:
+                grounded_dict["clarify"] = [
+                    *(grounded_dict.get("clarify") or []), *sheet_notes
+                ]
+            reparsed = parse_sketch_ir(grounded_dict)
+            grounded_ir = reparsed.ir if reparsed.ir is not None else grounded_ir
             report = verify_with_reprojection(
                 grounded_ir, cv_page=cv_page, ocr_text=ocr_text, vision_degraded=True
             )
@@ -1727,7 +1739,7 @@ async def _run_factory_fugu_pipeline(
                 vision_images=vision_images,
                 part_family_hint=str(plan.part_family or "unknown"),
             )
-            merged, chain_notes = apply_chain_cross_check(merged, payload=payload)
+            merged, chain_notes = apply_sheet_corrections(merged, payload=payload)
             if chain_notes:
                 merged["clarify"] = [*(merged.get("clarify") or []), *chain_notes]
 
@@ -1817,7 +1829,7 @@ async def _run_factory_fugu_pipeline(
             vision_images=vision_images,
             part_family_hint=str(plan.part_family or "unknown"),
         )
-        ir_merged, chain_notes = apply_chain_cross_check(ir_merged, payload=payload)
+        ir_merged, chain_notes = apply_sheet_corrections(ir_merged, payload=payload)
         if chain_notes:
             ir_merged["clarify"] = [*(ir_merged.get("clarify") or []), *chain_notes]
 
@@ -2202,6 +2214,35 @@ def apply_chain_cross_check(
         return out, notes
     except Exception:  # noqa: BLE001 -- a cross-check we cannot run is not a failed job
         return ir, []
+
+
+def apply_sheet_corrections(
+    ir: dict[str, Any], *, payload: dict[str, Any]
+) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    """Everything the sheet's own printed numbers can say about a plate we already read.
+
+    Two checks, one seam, so no branch of the pipeline can get one and miss the other:
+    the dimension-chain cross-check on the extents, then the arc relief on the outline.
+    The chain also establishes the SHEET's scale, which is what lets the relief tell a
+    real dimension stack from three numbers that happen to share an x.
+    """
+    ir, notes = apply_chain_cross_check(ir, payload=payload)
+    try:
+        linears, _ = _positioned_numbers(payload)
+        chains = find_chains(linears)
+        ir, arc = apply_arc_relief(
+            ir,
+            ocr_text=str((ir.get("metadata") or {}).get("ocr_text") or "")
+            or "\n".join(
+                str(c.get("content") or "") for c in (payload.get("chunks") or [])
+            ),
+            linears=linears,
+            scale=chains[0].scale if chains else None,
+        )
+        notes = [*notes, *[c.model_dump() for c in arc]]
+    except Exception:  # noqa: BLE001 — a correction we cannot make is not a failed job
+        pass
+    return ir, notes
 
 
 def apply_cv_and_bolt_repair(

@@ -56,6 +56,10 @@ _HARD_CODES: frozenset[str] = frozenset(
         "multi_body_split",
         # The sheet's own dimension chain does not sum to the overall it states.
         "chain_sum_mismatch",
+        # A circular bite read off the sheet and cut into the outline, or an R callout
+        # we could not place. Either way the profile needs a human before it is quoted.
+        "arc_relief_applied",
+        "arc_relief_unplaced",
         # An op named a shape the reader never drew. `op_profile_rebound` bound it to the
         # only body it could have meant; `op_profile_missing` dropped it, so a cutout or
         # feature the drawing calls for is NOT in this solid. Both are hard: the model is

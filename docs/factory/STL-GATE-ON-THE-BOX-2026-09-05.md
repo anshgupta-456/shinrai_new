@@ -2155,3 +2155,72 @@ worth 64 % of that part's volume** — it is read as `R 551` and `R 576` with 30
 angles on a sheet whose extents we already read exactly.
 
 **Gates on the merge:** kernel 685/1 (the one pre-existing failure) · eval 49/0.
+
+---
+
+## 32. The arc is cut — the pipeline's largest single defect, closed
+
+§31.1 named it: normaldrawing_1's R551/R576 arc is **63.59 % of that part's volume** and
+was not cut at all. It is now, and the emitted solid **passes** against the customer's own
+plate body at **0.00 % bbox and 0.79 % volume**.
+
+### 32.1 What the sheet says, and what nearly went wrong
+
+The arc is placed by a dimension stack on the part's right reading **551 then 215**, top
+to bottom. That is how a draughtsman places a centre that is not on the part: the first
+segment is the radius, the rest is the distance from the arc's lowest point to the far
+edge. Their sum, 766, is the centre's height above the bottom — and the plate is only 550
+tall. **A stack that overshoots the part is measuring from a centre off it**, and that is
+the signature `arc_relief` looks for.
+
+Three things had to be got right, and each was decided by measurement:
+
+**Which radius.** The sheet prints R551 *and* R576, 25 mm apart. The vision model picks
+**576 on every prompt and every seed** — while reading the centre (575, 766) exactly
+right. Rendered and scored: R551 passes at 0.79 % volume, **R576 fails at 7.74 %**. The
+stack decides, because 766 − 551 = 215 is printed on the sheet and 766 − 576 = 190 is not.
+
+**Which stack.** normaldrawing_1 has *two* columns whose top element is 551: the true one
+at the part's right edge, and a false one mid-sheet where the R551 leader text happens to
+share an x with the 100 and 50 that dimension the hole rows. Both overshoot the part, so
+overshoot alone cannot separate them — and the first version of this took the false one and
+placed the arc 65 mm too deep. **The chain law separates them.** Consecutive labels of a
+real stack stand (vᵢ+vᵢ₊₁)/2 mm apart, which puts the true stack at 2.379 page units per mm
+against the **2.414 that the sheet's own confirmed `100|475|475|100` chain establishes** —
+1.4 %. The false one demands 2.906 and then 2.32 for its two gaps and agrees with nothing.
+The instrument built in §30 for the extents turned out to be what makes the arc readable.
+
+**A circular cut, not an arc in the outline.** The model returns the outline as a closed
+path with one arc spanning the full 1150 chord — which is *why* it needs a radius of at
+least 575, and why `paths.arc_centre` rejects it outright: *"arc radius 551.0 cannot span a
+chord of 1150.0"*. The arc's ends are not the plate's corners; they are where it crosses
+the top edge, at x = 68 and 1082. A circle subtracted from the rectangle puts them there
+without anyone having to state them.
+
+### 32.2 It cannot be required to see an R
+
+The OCR splits the full-width `Ｒ` of `Ｒ 576` from its number into separate tokens, and
+reads the `R` of `R 551` as a bare hyphen. A rule that *insisted* on a radius callout would
+have found **neither** of the two radii printed on that sheet. So a callout corroborates
+(and ranks a candidate above one without) but is never required, and `Ｒ`/`ｒ` are folded
+to ASCII before matching.
+
+### 32.3 Measured across the corpus
+
+On the five sheets with cached OCR: **the arc is found on the one sheet that has one, with
+zero false positives on the other four.** Each refusal names its reason — a stack summing
+*inside* the part is an ordinary dimension; one whose own gaps cannot agree on a scale is
+not a stack; a radius that would take the whole edge away is not a relief.
+
+When a radius *is* printed and cannot be placed, the job says so (`arc_relief_unplaced`)
+rather than silently shipping a rectangle. On a part like this that is most of the material.
+
+It is wired into `apply_sheet_corrections` alongside the chain cross-check, so all three
+finalize paths get both — including the grounded-Pipeline-A branch, which reached neither
+before and is **the branch normaldrawing_1 takes.**
+
+**Gates:** kernel 694/1 (the one pre-existing failure) · vision 466/3 (all pre-existing).
+
+⚠ The H200 went unreachable mid-session (`ssh` and both services time out), so §32 is
+verified on **cached OCR** plus the local render sidecar and the customer's STL. The
+full seven-page pipeline re-run is owed when the box is back.
