@@ -3,6 +3,34 @@
 > **Read this first on resume.** Deep detail: AGENTS.md §0. Plan: ROADMAP.md.
 
 ## Where we are
+**▶ 2026-09-07 (gauge + API) THE GAUGE IS STOCK; AND THE PRODUCT API WAS NOT IN THE LOOP.** Report §34.
+🆕 **`kernel/factory_kernel/stock_gauge.py`** — normaldrawing_2 sheet 2 read 3.0 against a printed `t3.2`. The sheet
+says `ミガキ t3.2にて`; the OCR returns **`も32`** (the `t` read as a kana, the decimal gone) and re-reads at 4×/6×/8×
+give `亡321`, `32にこ`, `tう.` — **the decimal is not in the ink to recover**. So the harvest correctly returns None and
+`resolve_authoritative_thickness` fell back to the VLM's **3.0**: printed nowhere, rolled by no mill, shipped with no
+clarify. **Rule: a thickness PROPOSED rather than read, that is not a JIS stock gauge, becomes the nearest stock gauge
+and the job says so.** Both halves gate it — a drawing that *states* 3.0 is untouched, and a proposal already on stock
+is a no-op (every other page). Wider tolerance than `material_reread`'s 4 % on purpose: that corrects digits it read,
+this chooses stock for a value with no digit-level authority. **normal_2 s2 → 110×110×3.2; per-page envelope 5/7 → 6/7
+at 0.00 %.** Its volume error 14.8 → 22.5 % is the error moving to where it belongs (the corner cut we don't model).
+🔴 **WHERE THESE NUMBERS COME FROM — asked, and the answer exposed a gap.** Pipeline logic runs **in-process on the
+laptop**; OCR + VLM on the **H200** (`192.168.2.69:8829` / `:8009`); render + compile in **laptop Docker**
+(`127.0.0.1:8421/8422`). **The product API container (:8420) was NOT in the loop at all** — its logs showed only its
+own healthchecks, and it was running an image built *before* any of this work (no `arc_relief.py`, no
+`stock_gauge.py`). That matters because §29.2's first defect was exactly an in-process-vs-container difference
+(`FACTORY_VISION_BACKEND` defaults to `gemma` in code, `qwen9b` only in compose).
+📉 **Rebuilt and re-run through the REAL API, whole PDFs: 5/5 emit SCAD+STL+STEP+DXF, all ready/review_required, and
+the arc IS cut through the product path (`ents=2` on normal_1 = plate + relief). But 2/5 at 0.00 % against 6/7
+per page.** complex_1 PASS · normal_1 PASS · complex_2 86.7 % (flat vs formed) · easy_1 51.7 % · normal_2 25.0 %.
+🔑 **The two that diverge are the two multi-page PDFs, and the cause is page/part selection**: fed the whole document
+the reader mixes pages — easy_1 comes back `holes_off_plate` with a fragmented solid where the single page was clean.
+**The per-page numbers are NOT what the product produces; the honest headline is the API's.**
+⚠ Also found: the container's H200 wiring lives only in shell exports at `compose up` time — a plain `up` silently
+falls back to the Spark default and loses the VLM.
+**NEXT:** (1) **multi-page selection** — a two-page PDF is two parts, not one built from both pages' dimensions;
+now the largest gap. (2) complex_2 flat-vs-formed. (3) missing cutouts, 3–22 % where the envelope is right.
+**GATES:** kernel **703/1** · vision **466/3** (all pre-existing).
+
 **▶ 2026-09-07 (live) THE OWED SEVEN-PAGE RUN — EXTENT 7/7 EXACT; THE SADDLE PASSES.** Report §33.
 Box back, same code, live OCR + live Qwen3.5-9B, nothing cached.
 📈 **Extent vs what the drawings say: 7/7, every one at 0.0 %** — 660×495 · 500×480 · 80×80 · 72×54 · 1150×550 ·

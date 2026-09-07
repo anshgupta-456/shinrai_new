@@ -60,6 +60,8 @@ _HARD_CODES: frozenset[str] = frozenset(
         # we could not place. Either way the profile needs a human before it is quoted.
         "arc_relief_applied",
         "arc_relief_unplaced",
+        # The gauge was never read off the drawing; it sets material cost and bend allowance.
+        "gauge_unread",
         # An op named a shape the reader never drew. `op_profile_rebound` bound it to the
         # only body it could have meant; `op_profile_missing` dropped it, so a cutout or
         # feature the drawing calls for is NOT in this solid. Both are hard: the model is

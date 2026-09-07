@@ -72,10 +72,11 @@ ZOOM = _num("FACTORY_MATERIAL_ZOOM", 4.0)
 #: JIS sheet gauges (G 3131 / G 3141 / G 4305 stock). A mill rolls these and not the
 #: numbers between them, so a read that lands within a whisker of one IS that one — which
 #: is how `3.21`, the `3.2t` whose `t` came back as a `1`, resolves without guessing.
-STANDARD_GAUGES: tuple[float, ...] = (
-    0.8, 1.0, 1.2, 1.6, 2.0, 2.3, 2.6, 3.2, 4.0, 4.5, 5.0, 6.0,
-    8.0, 9.0, 10.0, 12.0, 16.0, 19.0, 22.0, 25.0, 32.0,
-)
+#:
+#: The table lives in the kernel now (`factory_kernel.stock_gauge`) because it is used
+#: from both sides: here to correct a number that WAS read, and there to choose stock for
+#: one that never was. Re-exported so this module's callers are unchanged.
+from factory_kernel.stock_gauge import STANDARD_GAUGES  # noqa: E402
 #: Snap only this close. 3.21 -> 3.2 is 0.3 %; 3.5 -> 3.2 is 9 % and must NOT snap, because
 #: a drawing that says 3.5 means 3.5 and the mill will be asked for it.
 SNAP_FRAC = _num("FACTORY_GAUGE_SNAP", 0.04)

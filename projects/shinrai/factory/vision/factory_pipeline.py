@@ -16,6 +16,7 @@ from factory_kernel.hole_normalize import normalize_holes_in_plate
 from factory_kernel.ir import ValidationResult, parse_sketch_ir
 from factory_kernel.merge import merge_sketch_ir
 from factory_kernel.arc_relief import apply_arc_relief
+from factory_kernel.stock_gauge import snap_proposed_gauge, thickness_provenance
 from factory_kernel.dimension_chain import cross_check, find_chains
 from factory_kernel.multi_body import split_disjoint_bodies
 from factory_kernel.part_catalog import extract_part_catalog, select_part_text
@@ -2242,7 +2243,69 @@ def apply_sheet_corrections(
         notes = [*notes, *[c.model_dump() for c in arc]]
     except Exception:  # noqa: BLE001 — a correction we cannot make is not a failed job
         pass
-    return ir, notes
+    ir, gauge_notes = _apply_stock_gauge(ir)
+    return ir, [*notes, *gauge_notes]
+
+
+def _apply_stock_gauge(
+    ir: dict[str, Any]
+) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    """A thickness nobody read is a thickness a mill actually rolls.
+
+    Measured 2026-09-07 on normaldrawing_2 sheet 2: the sheet says `ミガキ t3.2にて`, the
+    OCR returns `も32` with the decimal gone and no zoom recovers it, so the harvest
+    correctly finds nothing — and the extrude then carried the vision model's 3.0, a
+    number printed nowhere and rolled by nobody, with no clarify against it.
+    """
+    from factory_kernel.merge import harvest_sheet_thickness
+
+    try:
+        add = next(
+            (o for o in (ir.get("ops") or [])
+             if isinstance(o, dict) and str(o.get("op") or "add").lower() == "add"
+             and float(o.get("height") or 0) > 0),
+            None,
+        )
+        if add is None:
+            return ir, []
+        height = float(add["height"])
+        read = harvest_sheet_thickness(
+            str((ir.get("metadata") or {}).get("ocr_text") or "")
+        )
+        snapped, note = snap_proposed_gauge(
+            height,
+            source=thickness_provenance(ir.get("dimensions") or []),
+            read_gauge=read,
+        )
+        if note is None:
+            return ir, []
+        out = dict(ir)
+        if snapped != height:
+            out["ops"] = [
+                {**o, "height": snapped}
+                if o is add or (isinstance(o, dict) and o.get("profile") == add.get("profile")
+                                and str(o.get("op") or "add").lower() == "add")
+                else o
+                for o in (ir.get("ops") or [])
+            ]
+            meta = dict(out.get("metadata") or {}) if isinstance(out.get("metadata"), dict) else {}
+            meta["stock_gauge_snap"] = {"from": height, "to": snapped}
+            out["metadata"] = meta
+        return out, [{
+            "code": "gauge_unread",
+            "message_en": (
+                f"Material thickness: {note}. Confirm the gauge before quoting — it sets "
+                "the material cost and the bend allowance."
+            ),
+            "message_ja": (
+                f"板厚: 図面から読み取れなかった値です（{height:g} mm）。"
+                + (f"最も近い標準板厚 {snapped:g} mm として扱いました。"
+                   if snapped != height else "")
+                + "見積前に必ず板厚をご確認ください。"
+            ),
+        }]
+    except Exception:  # noqa: BLE001
+        return ir, []
 
 
 def apply_cv_and_bolt_repair(

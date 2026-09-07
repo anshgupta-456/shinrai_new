@@ -2285,3 +2285,86 @@ The two that miss the envelope are normaldrawing_2 sheet 2 (gauge) and complex_d
 
 **Gates:** kernel 694/1 · vision 466/3 · api 10/0 · eval 49/0 — all four failures
 pre-existing. 7/7 solids.
+
+---
+
+## 34. The gauge, and where these numbers actually come from
+
+### 34.1 A thickness nobody read is a thickness a mill rolls
+
+normaldrawing_2 sheet 2 read 3.0 against a printed `t3.2`. The sheet states
+`ミガキ t3.2にて`; the OCR returns **`も32`** — the `t` read as a kana, the handwritten
+decimal gone — and re-reading that crop at 4×, 6× and 8× returns `亡321`, `32にこ` and
+`tう.`. **The decimal is not in the ink to recover.** So `harvest_sheet_thickness`
+correctly returns `None` — and `resolve_authoritative_thickness` then fell back to a
+thickness dimension carried on the IR, which on that page is the vision model's **3.0**: a
+number printed nowhere on the drawing, rolled by no mill, shipped as the part's thickness
+with no clarify against it.
+
+`kernel/factory_kernel/stock_gauge.py` closes it, and the rule is about stock rather than
+about this sheet: **a thickness that was PROPOSED rather than read, and that is not a JIS
+stock gauge, becomes the nearest stock gauge and the job says so.** Both halves gate it —
+a drawing that *states* 3.0 means 3.0 and is untouched, and a proposal that is already
+stock is a no-op, which is every other page in the corpus. The tolerance is wider than
+`material_reread`'s 4 % on purpose: that one corrects digits it actually read, where a
+large move would invent a different number; this one chooses between stock for a value
+that carried no digit-level authority at all. 3.0 → 3.2 is 6.7 %.
+
+The gauge table moved to the kernel and `material_reread` now imports it, so the two uses —
+correcting a number that *was* read, and choosing stock for one that never was — share one
+list.
+
+**normaldrawing_2 sheet 2 is now 110 × 110 × 3.2**, and the per-page envelope score goes
+**5/7 → 6/7 at 0.00 %**. Its volume error rises 14.80 % → 22.45 %, which is the error moving
+to where it belongs: with the envelope right, what remains is the corner cut and holes we
+do not model.
+
+### 34.2 Where these numbers are measured — and the gap that hid in it
+
+Asked directly, so stated precisely. Of everything reported above:
+
+| stage | runs where |
+|---|---|
+| pipeline logic (kernel, vision, `run_factory_fugu_pipeline`) | **in-process on the laptop**, under `uv run` |
+| OCR (PaddleOCR) | **H200**, `192.168.2.69:8829` |
+| VLM (Qwen3.5-9B) | **H200 GPU**, `192.168.2.69:8009` |
+| SCAD → STL render | laptop Docker, `127.0.0.1:8421` |
+| STEP / DXF compile | laptop Docker, `127.0.0.1:8422` |
+| **the product API (`shinrai-factory`, :8420)** | **was not in the loop at all** |
+
+That last row is the gap. Every number in §29–§33 came from calling the pipeline directly
+with one page at a time. The API container was up, and its logs showed only its own
+healthchecks. Worse, it was running an image built before any of this work — no
+`arc_relief.py`, no `stock_gauge.py`. This matters because §29.2's first defect was
+*exactly* an in-process-versus-container difference: `FACTORY_VISION_BACKEND` defaults to
+`gemma` in code and to `qwen9b` only in compose.
+
+Rebuilt and re-run through the real API, whole PDFs, five pairs:
+
+```
+                    API status   plate emitted        body-matched
+complex_drawing_1   ready        495 x 660 x 6.0      PASS  0.00% / 0.86%
+normaldrawing_1     ready       1150 x 550 x 3.2      PASS  0.00% / 0.79%   <- ents=2: plate + arc relief
+complex_drawing_2   ready        500 x 480 x 2.0      FAIL  86.67%  (flat vs formed)
+easy_drawing_1      ready         72 x  54 x 8.0      FAIL  51.73%
+normaldrawing_2     ready        110 x 110 x 2.0      FAIL  25.00%
+```
+
+**5/5 produce SCAD, STL, STEP and DXF**, all `ready` / `review_required`, and the arc is cut
+through the product path — `ents=2` on normaldrawing_1 is the plate plus its relief circle.
+
+But **2/5 at 0.00 % through the API against 6/7 per page.** The two that diverge are the two
+multi-page, multi-part PDFs, and the difference is page and part selection: fed the whole
+document the reader mixes pages, and easy_drawing_1 comes back with `holes_off_plate` and a
+fragmented solid where the single page came back clean. **The per-page numbers are not what
+the product produces on the same corpus**, and the honest headline is the API's.
+
+### 34.3 Next
+
+1. **Multi-page selection** — the gap in §34.2, and now the largest one. A two-page PDF
+   should be two parts, not one part built from both pages' dimensions.
+2. **complex_drawing_2** — flat blank against a formed panel; not a misreading until the
+   pipeline folds.
+3. **Missing cutouts** — corner cuts and holes, 3–22 % of volume where the envelope is right.
+
+**Gates:** kernel 703/1 · vision 466/3 (all pre-existing).
