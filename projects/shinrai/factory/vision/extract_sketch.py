@@ -327,6 +327,132 @@ def _coerce_rect_points(item: dict[str, Any]) -> None:
     item.pop("points", None)
 
 
+_PCD_WORDS = ("pcd", "p.c.d", "pitch_circle", "pitch circle", "bolt_circle", "bolt circle", "ピッチ円", "ボルト円")
+
+
+def _find_pcd(data: dict[str, Any], hole_ids: set[str]) -> float | None:
+    """A pitch-circle diameter the model READ, wherever it put it: a dimension whose
+    type / dim_type / label / target says PCD, or a bolt-circle feature carrying one."""
+    def _val(v: Any) -> float | None:
+        try:
+            f = float(v)
+        except (TypeError, ValueError):
+            return None
+        return f if f > 0 else None
+
+    def _says_pcd(*texts: Any) -> bool:
+        blob = " ".join(str(t or "") for t in texts).lower()
+        return any(w in blob for w in _PCD_WORDS)
+
+    for d in data.get("dimensions") or []:
+        if not isinstance(d, dict):
+            continue
+        if _says_pcd(d.get("type"), d.get("dim_type"), d.get("label"), d.get("raw"), d.get("id")):
+            v = _val(d.get("value"))
+            if v is not None:
+                return v
+    for f in data.get("features") or []:
+        if not isinstance(f, dict):
+            continue
+        if _says_pcd(f.get("feature_type"), f.get("kind"), f.get("type"), f.get("id")):
+            params = f.get("params") if isinstance(f.get("params"), dict) else {}
+            for key in ("pcd", "pitch_circle_diameter", "diameter", "d"):
+                v = _val(params.get(key) if key in params else f.get(key))
+                if v is not None:
+                    return v
+    for rel in data.get("relationships") or []:
+        if isinstance(rel, dict) and _says_pcd(rel.get("type"), rel.get("note")):
+            v = _val(rel.get("pcd") or rel.get("value") or rel.get("diameter"))
+            if v is not None:
+                return v
+    return None
+
+
+def _place_holes_on_circle_profile(
+    data: dict[str, Any], entities_out: list[dict[str, Any]], features_out: list[dict[str, Any]]
+) -> None:
+    """Solve bolt-hole centres on a circle profile with the kernel's pitch-circle solver.
+
+    Mirrors ``ir_from_constraints`` for the VLM path: a read PCD places the ring exactly;
+    no PCD infers 0.8 × OD and says so (``pcd_inferred``); a PCD that does not fit the disk
+    is refused and the holes are left for the operator (``hole_position``). Never raises.
+    """
+    from factory_kernel.hole_pattern import HolePattern, solve_hole_centers
+
+    try:
+        hole_ids = {str(f.get("id")) for f in features_out}
+        profiles = [
+            e for e in entities_out
+            if e.get("kind") == "circle" and str(e.get("id")) not in hole_ids
+            and e.get("diameter") is not None and float(e["diameter"]) > 0
+        ]
+        if not profiles:
+            return
+        disk = max(profiles, key=lambda e: float(e["diameter"]))
+        od = float(disk["diameter"])
+        ccx, ccy = [float(v) for v in (disk.get("center") or [0.0, 0.0])[:2]]
+
+        def _at_centre(f: dict[str, Any]) -> bool:
+            c = f.get("center")
+            return isinstance(c, list) and len(c) >= 2 and [float(c[0]), float(c[1])] == [ccx, ccy]
+
+        def _unplaced(f: dict[str, Any]) -> bool:
+            c = f.get("center")
+            return not (isinstance(c, list) and len(c) >= 2) or [float(c[0]), float(c[1])] == [0.0, 0.0]
+
+        # One hole may sit on the disk centre — the largest of those that do (a bore).
+        centred = [f for f in features_out if _at_centre(f)]
+        bore = max(centred, key=lambda f: float(f.get("diameter") or 0)) if centred else None
+        ring = [f for f in features_out if f is not bore and (_unplaced(f) or _at_centre(f))]
+        seen: set[tuple[float, float]] = set()
+        for f in features_out:
+            if f in ring or f is bore or _unplaced(f):
+                continue
+            key = (float(f["center"][0]), float(f["center"][1]))
+            if key in seen:
+                ring.append(f)
+            seen.add(key)
+        if not ring:
+            return
+
+        clarify = list(data.get("clarify") or [])
+        codes = {c.get("code") for c in clarify if isinstance(c, dict)}
+
+        def _add(code: str, en: str, ja: str) -> None:
+            if code not in codes:
+                clarify.append({"code": code, "message_en": en, "message_ja": ja})
+                codes.add(code)
+
+        pcd = _find_pcd(data, hole_ids)
+        if pcd is None:
+            pcd = round(od * 0.8, 3)
+            _add(
+                "pcd_inferred",
+                "Bolt-circle diameter was not read — inferred as 0.8 × outer diameter. Confirm the P.C.D.",
+                "ボルト円直径を外径から推定しました。P.C.Dを確認してください。",
+            )
+        dia = min((float(f["diameter"]) for f in ring if f.get("diameter")), default=None)
+        pattern = HolePattern(diameter=dia, count=len(ring), pcd=pcd)
+        centers, unresolved = solve_hole_centers(pattern, width=od, height=od)
+        if unresolved or len(centers) != len(ring):
+            _add(
+                "hole_position",
+                f"{len(ring)} hole(s) on the disk could not be placed from the drawing "
+                f"(P.C.D. {pcd:g} does not fit a φ{od:g} disk) — enter their positions.",
+                f"円板上の穴{len(ring)}個の位置を図面から決定できません（P.C.D. {pcd:g} が φ{od:g} に収まりません）。位置を入力してください。",
+            )
+            data["clarify"] = clarify
+            return
+        for f, (x, y) in zip(ring, centers):
+            f["center"] = [ccx - od / 2 + x, ccy - od / 2 + y]
+        meta = data.get("metadata") if isinstance(data.get("metadata"), dict) else {}
+        meta["bolt_circle"] = {"pcd": pcd, "count": len(ring), "source": "solver"}
+        data["metadata"] = meta
+        data["clarify"] = clarify
+    except (KeyError, TypeError, ValueError, IndexError):
+        return
+
+
 def _normalize_vision_ir(data: Any) -> Any:
     """Coerce a vision model's near-SketchIR JSON into the strict schema."""
     if not isinstance(data, dict):
@@ -568,6 +694,14 @@ def _normalize_vision_ir(data: Any) -> Any:
                 data["clarify"] = clarify
         except (KeyError, TypeError, ValueError, IndexError):
             pass
+
+    # A CIRCLE profile (disk / flange) got none of the placement above — `if rects`
+    # — so every unlabelled bolt hole kept the model's filler [0,0] and the flange's
+    # `4-φ10 on P.C.D. 90` never reached the solver that already lays out a pitch
+    # circle (3d_4, 2026-09-07). The disk centre is the one place a hole MAY legitimately
+    # sit (a centre bore), so exactly one, the largest, keeps it; the rest are solved.
+    if not rects and features_out:
+        _place_holes_on_circle_profile(data, entities_out, features_out)
 
     # drop circle entities that merely duplicate a declared hole feature —
     # matched by id, or (on plate sketches) by equal diameter with no real
