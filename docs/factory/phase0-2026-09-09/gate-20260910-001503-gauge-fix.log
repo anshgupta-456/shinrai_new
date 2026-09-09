@@ -1,0 +1,51 @@
+13 pair(s) from /home/saveenas/temp_data/stl
+
+  NO-CAD      3d_1.png                                 50.2s  the pipeline produced no solid
+  FAIL        3d_2.png                                 40.2s  wrong size/aspect: 3.2 vs 45.5 mm (93% off)
+  FAIL        3d_3_1.png                               40.4s  wrong size/aspect: 9.0 vs 49.0 mm (82% off)
+  FAIL        3d_3_2.png                               40.1s  wrong size/aspect: 12.0 vs 49.0 mm (76% off)
+  FAIL        3d_3_3.png                               40.5s  wrong size/aspect: 9.0 vs 49.0 mm (82% off)
+  PASS        3d_4.png                                 30.1s  matches within tolerance
+  FAIL        3d_4_1.png                               30.1s  wrong size/aspect: 17.0 vs 70.0 mm (76% off)
+  FAIL        3d_5.png                                 40.2s  wrong size/aspect: 3.2 vs 45.5 mm (93% off)
+  PASS        complex_drawing_1.pdf                    45.1s  matches within tolerance
+  FAIL        complex_drawing_2.pdf                    45.1s  wrong size/aspect: 2.0 vs 15.0 mm (87% off)
+  NO-CAD      easy_drawing_1.pdf                       45.1s  the pipeline produced no solid
+  FAIL        normaldrawing_1.pdf                      69.5s  same envelope, more material (64% volume error) — look for a missing c
+  FAIL        normaldrawing_2.pdf                      45.2s  same envelope, more material (4% volume error) — look for a missing cu
+
+=== 2/13 matched the ground truth (tol 2%) ===
+  3d_1.png: NO-CAD — the pipeline produced no solid
+      clarify: ['feature_count_underfit', 'dimension_mismatch']
+  3d_2.png: FAIL — wrong size/aspect: 3.2 vs 45.5 mm (93% off)
+      ours [150.0, 90.0, 3.2] vs truth [171.0, 90.0, 45.5] mm
+      clarify: ['feature_count_underfit', 'dimension_mismatch']
+  3d_3_1.png: FAIL — wrong size/aspect: 9.0 vs 49.0 mm (82% off)
+      ours [446.0, 100.0, 9.0] vs truth [360.0, 100.0, 49.0] mm
+      clarify: ['feature_count_underfit', 'dimension_mismatch']
+  3d_3_2.png: FAIL — wrong size/aspect: 12.0 vs 49.0 mm (76% off)
+      ours [360.0, 100.0, 12.0] vs truth [360.0, 100.0, 49.0] mm
+      clarify: ['feature_count_underfit', 'dimension_mismatch']
+  3d_3_3.png: FAIL — wrong size/aspect: 9.0 vs 49.0 mm (82% off)
+      ours [310.0, 100.0, 9.0] vs truth [360.0, 100.0, 49.0] mm
+      clarify: ['feature_count_underfit', 'dimension_mismatch']
+  3d_4_1.png: FAIL — wrong size/aspect: 17.0 vs 70.0 mm (76% off)
+      ours [70.0, 17.0096, 15.0] vs truth [70.0, 150.0, 9.0] mm
+      clarify: ['dimension_mismatch']
+  3d_5.png: FAIL — wrong size/aspect: 3.2 vs 45.5 mm (93% off)
+      ours [150.0, 90.0, 3.2] vs truth [171.0, 90.0, 45.5] mm
+      clarify: ['feature_count_underfit', 'dimension_mismatch']
+  complex_drawing_2.pdf: FAIL — wrong size/aspect: 2.0 vs 15.0 mm (87% off)
+      ours [531.6, 480.0, 2.0] vs truth [600.0, 480.0, 15.0] mm
+      clarify: ['feature_count_underfit', 'dimension_mismatch', 'multi_part_drawing']
+  easy_drawing_1.pdf: NO-CAD — the pipeline produced no solid
+      clarify: ['hole_position', 'page_autoselected', 'path_geometry_invalid']
+  normaldrawing_1.pdf: FAIL — same envelope, more material (64% volume error) — look for a missing cut, hole pattern or profile detail
+      ours [1150.0, 550.0, 3.2] vs truth [1150.0, 550.0, 3.2] mm
+      clarify: ['dimension_mismatch', 'degraded_flat_plate']
+  normaldrawing_2.pdf: FAIL — same envelope, more material (4% volume error) — look for a missing cut, hole pattern or profile detail
+      ours [110.0, 110.0, 1.6] vs truth [110.0, 110.0, 1.6] mm
+      clarify: ['feature_count_underfit', 'dimension_mismatch']
+
+report: /home/saveenas/temp_data/gate_out_20260910-001503/stl_gate_report.json
+NOTE: bbox+volume agreement screens, it does not prove identity.

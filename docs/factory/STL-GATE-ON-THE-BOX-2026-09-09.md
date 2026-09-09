@@ -319,3 +319,70 @@ unaccounted for, and it needs its own trace.
 **NOTE:** bbox + volume agreement screens; it does not prove identity. Several customer STLs
 are assemblies or other parts per `drawing_truth.json`, so a match is not proof the drawn
 part was built.
+
+---
+
+## 8. The gauge fix, and what the numbers then admitted: these are not thickness errors
+
+`gate_out_20260910-001503`, image `sha256:e5d78ab4`, adding the bare-stock-gauge read.
+**Still 2/13.** The headline did not move, and the reason it did not is the finding.
+
+### The fix itself worked, and is worth keeping
+
+`normaldrawing_1`'s sheet says `材料:3.2t`. OCR returned that line as bare `3.2t` — no line
+in the whole read contains 材質, 材料, 板厚 or 厚 — so `_RE_BARE_GAUGE_T`, which wants one
+within 40 characters, matched nothing and NO thickness was read. A proposed 11.0 then
+snapped to a stock 10.0 and shipped as `thickness_source=sheet_gauge`: a number the drawing
+never contained, wearing the label of one that had been read.
+
+| | before | after |
+|---|---|---|
+| `normaldrawing_1` | 10.0 vs 3.2 — **wrong size/aspect, 212 % off** | **[1150, 550, 3.2] vs [1150, 550, 3.2]** — exact envelope, 64 % volume error |
+
+The envelope is now exactly right and the remaining 64 % is the R551/R576 arc cut this
+sheet calls for. A real correctness gain that PASS/FAIL cannot show.
+
+### And then it changed nothing else, which is the answer
+
+| fixture | ours | truth | |
+|---|---|---|---|
+| `3d_3_2` | [360, 100, **12**] | [360, 100, **49**] | X and Y **exact**; only depth differs |
+| `3d_3_1` | [**446**, 100, 9] | [**360**, 100, 49] | ours is LONGER: 446 − 360 = 86 ≈ 49 + 37 |
+| `3d_3_3` | [310, 100, 9] | [360, 100, 49] | |
+| `3d_2` / `3d_5` | [150, **90**, 3.2] | [171, **90**, 45.5] | Y exact |
+| `3d_4_1` | [**70**, 17.0, 15] | [**70**, 150, 9] | X exact |
+| `complex_drawing_2` | [531.6, **480**, **2.0**] | [600, **480**, 15] | Y exact; ours Z IS the sheet's `t=2.0mm` |
+| `normaldrawing_1` | [1150, 550, 3.2] | [1150, 550, 3.2] | all three exact |
+| `normaldrawing_2` | [110, 110, 1.6] | [110, 110, 1.6] | all three exact |
+
+Read down the columns. In every one of these, **one or two axes match exactly**, ours' Z is
+a plausible **stock gauge** — 3.2, 9, 12, 2 — and truth's Z is a **formed depth** — 45.5,
+49, 15. `3d_3_1` is the clearest: ours is 86 mm LONGER in X than the truth, and 86 ≈ 49 + 37,
+which is what two bent flanges take out of a blank.
+
+**The pipeline is emitting the correct FLAT BLANK. The gate is comparing it against the
+FORMED part.** These were never thickness errors, and no gauge work could have moved them.
+`complex_drawing_2` proves it from the other direction: the sheet states `t=2.0mm`, the
+pipeline answered 2.0, and `drawing_truth.json` records `stl_matches_sheet: false` — "STL is
+the formed panel". That fixture is scored a failure for being right.
+
+### §7 overcounted, and this corrects it
+
+§7 said nine fixtures were blocked by the gauge lane and called it "the whole game". That was
+wrong. Exactly ONE fixture — `normaldrawing_1` — had a gauge misread, and it is fixed. The
+rest are a **bend/forming gap**: SketchIR has a `sheet_bend` op and `bend_geometry` clarify,
+and this corpus is full of formed sheet parts the pipeline is developing flat and never
+folding.
+
+### What the board actually looks like now
+
+1. **Forming.** Six or more fixtures are a flat development scored against a folded part.
+   This is the largest remaining block, and it is a capability gap, not a misread.
+2. **Missing cuts on parts that are otherwise exactly right.** `normaldrawing_1` at 64 %
+   (the R551/R576 arc) and `normaldrawing_2` at **4 %** — correct envelope, one cutout short.
+   `normaldrawing_2` is the closest any fixture has come to passing.
+3. **`3d_1`** — still NO-CAD, still unexplained, still nothing to do with any of the above.
+4. **The gate's own truth.** At least `complex_drawing_2` is scored against a body the
+   drawing does not describe. Until the corpus separates flat-blank truths from formed-part
+   truths, "N/13" understates the pipeline by an unknown amount — which is the strongest
+   argument for finishing `drawing_truth.json` and scoring against it.
