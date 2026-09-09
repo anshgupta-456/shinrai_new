@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from factory_kernel.ir import ClarifyItem, parse_sketch_ir
+from factory_kernel.stock_gauge import is_stock
 
 # JA + EN dimension label patterns (hand-drawn sketches)
 # JA OCR often reads handwritten φ as の (hiragana no). Do NOT bare-match
@@ -47,6 +48,12 @@ _RE_BARE_GAUGE_T = re.compile(
     r"(?:材質|材料|MAT(?:ERIAL)?\.?|板厚|厚さ)[^\n]{0,40}?"
     r"(?<![\d.])(\d+(?:\.\d+)?)[^\S\n]{0,2}[tｔT](?![A-Za-z])",
     re.IGNORECASE,
+)
+# A BARE "3.2t" with no material word anywhere near it. Deliberately has no context
+# requirement, and is therefore only ever accepted when the value IS a stock gauge --
+# see the last-resort block in `best_sheet_thickness` for why that substitutes for one.
+_RE_ANY_GAUGE_T = re.compile(
+    r"(?<![\d.])(\d+(?:\.\d+)?)[^\S\n]{0,2}[tｔT](?![A-Za-z])",
 )
 # Plausible sheet / plate stock thickness (mm). Outline dims (340) and years (2026) are not t.
 _MIN_SHEET_THICKNESS_MM = 0.2
@@ -259,7 +266,47 @@ def best_sheet_thickness(ocr_dims: list[OcrDimension], ocr_text: str = "") -> fl
                 continue
             if _is_plausible_sheet_thickness(val):
                 return val
+    # The title block did not survive. `_RE_BARE_GAUGE_T` wants 材質/材料/板厚 within 40
+    # characters, which is the right guard while that word is on the page: a bare number
+    # before a `t` is otherwise a year or an outline dim.
+    #
+    # MEASURED 2026-09-09, normaldrawing_1. OCR returned the gauge line as `3.2t` alone
+    # and lost 材料 entirely — no line in that whole read contains 材質, 材料, 板厚 or 厚.
+    # So nothing matched, no thickness was read, and a PROPOSED 11.0 snapped to a stock
+    # 10.0 and shipped labelled `thickness_source=sheet_gauge`: a number the drawing never
+    # contained, wearing the label of one that was read. The sheet says 3.2t.
+    #
+    # So drop the proximity requirement and demand the value BE stock instead. It is the
+    # same fact `stock_gauge` is built on — a mill rolls a fixed list and nothing between
+    # — used as evidence rather than as a correction. It refuses exactly what the
+    # proximity guard was protecting against: 2026 and 1150 are not gauges. Anything the
+    # patterns above can reach has already returned, so this only ever sees text they missed.
+    #
+    # Full-width digits are folded first, and that is load-bearing rather than tidy:
+    # Python's `\d` matches `３` but the pattern's `\.` does not match `．`, so
+    # `３．２ｔ` matched only the `２` before the `ｔ` and read as 2.0 -- a stock gauge, so it
+    # would have been ACCEPTED. A plausible wrong thickness is worse than none. Folded
+    # only here, so the patterns above keep the behaviour they were measured with.
+    fw = blob.translate(str.maketrans("０１２３４５６７８９．", "0123456789."))
+    stock_hits = [
+        val
+        for m in _RE_ANY_GAUGE_T.finditer(fw)
+        for val in (_as_float(m.group(1)),)
+        if val is not None and is_stock(val)
+    ]
+    if stock_hits:
+        # `min`, matching the preference the reads above already use: on a sheet carrying
+        # more than one gauge the thinner is the safer quote, and the operator sees the
+        # clarify either way.
+        return min(stock_hits)
     return None
+
+
+def _as_float(raw: str) -> float | None:
+    try:
+        return float(raw)
+    except (TypeError, ValueError):
+        return None
 
 
 # HTML tag, e.g. `<td rowspan="3">`. A letter must follow `<` so a tolerance
