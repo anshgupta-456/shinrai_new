@@ -24,6 +24,25 @@ _TIER_DIRS = {
     "複雑": "complex",
 }
 
+#: Vocabulary that only appears on a page someone intends to be MANUFACTURED from.
+#: The `technical_drawing` markers below it (図番・部品名称・材質・尺度・製図) are title-block
+#: words, and a fax loses them: measured 2026-09-09, 3d_3_2's 図番 came back as 蒲番 while its
+#: 発注 survived, so the page was filed as an order form and thrown away — a sheet carrying
+#: 三角法, 穴公差, 普通許容差 and 表面処理. These terms are spread across the drawing body
+#: rather than concentrated in one block, so OCR has to destroy all of them, not one.
+_DRAWING_VOCAB = re.compile(
+    r"三角法|第[一二三]角法"          # projection method — only ever on a drawing
+    r"|公差|許容差"                    # tolerance / allowance
+    r"|板厚|肉厚"                      # plate / wall thickness
+    r"|表面処理|メッキ|めっき"          # surface treatment
+    r"|溶断|溶接|切断"                  # flame-cutting / welding / shearing
+    r"|バリ取り|面取り|仕上"            # deburr / chamfer / finish
+    r"|キリ|リーマ"                    # drilled / reamed hole callouts
+    r"|リブ|曲げ|展開"                  # rib / bend / unfold
+    r"|穴公差|穴径|穴位置",
+    re.I,
+)
+
 _FORM_KIND_PATTERNS: list[tuple[DocKind, re.Pattern[str]]] = [
     ("quote_request", re.compile(r"部品見積依頼|見積依頼|見積書", re.I)),
     ("order_form", re.compile(r"連絡書|製作依頼|注文|発注", re.I)),
@@ -169,11 +188,29 @@ FORM_GEOMETRY_SCORE_MIN = 4.0
 
 
 def form_without_drawing_geometry(ocr_text: str, *, source_path: str = "") -> bool:
-    """True when OCR looks like a quote/order cover sheet without dimensioned geometry."""
+    """True when OCR looks like a quote/order cover sheet without dimensioned geometry.
+
+    The costs here are not symmetric, and the gate is written for that. Saying "form" about
+    a drawing DISCARDS THE PART — the pipeline stops before it ever looks at the geometry.
+    Saying "drawing" about a cover sheet costs one wasted extraction. So this answers True
+    only when nothing on the page suggests something is meant to be made from it.
+
+    MEASURED 2026-09-09: it cost three of the thirteen gate fixtures. Repairing the OCR lane
+    turned the detector on for the first time, and 3d_4, 3d_4_1 and 3d_3_2 — Japanese faxed
+    order sheets WITH THE PART DRAWN ON THEM — went PASS/FAIL to NO-CAD in ~5s, never
+    reaching geometry. The score cannot save them: these are poor faxes whose digits arrive
+    garbled and unitless, so `_DIM_DENSITY` finds nothing and every one scores 0.0.
+    """
     kind = infer_doc_kind(ocr_text)
     if kind not in ("order_form", "quote_request"):
+        # `mixed` lands here too — a page that is BOTH is a drawing with a cover block on
+        # it, which is the ordinary shape of an RFQ in this corpus.
         return False
-    if kind == "mixed":
+    # A form that specifies tolerances, a projection method, a thickness or a finish is a
+    # form someone will make a part from. Checked before the score, because the score reads
+    # dimension FORMATTING (φ, mm, M6) and a bad fax loses the formatting long before it
+    # loses the words.
+    if _DRAWING_VOCAB.search(ocr_text or ""):
         return False
     return score_page_for_drawing(ocr_text) < FORM_GEOMETRY_SCORE_MIN
 
