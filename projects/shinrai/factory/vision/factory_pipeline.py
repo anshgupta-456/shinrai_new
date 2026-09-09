@@ -2398,8 +2398,11 @@ def apply_sheet_corrections(
             scale=chains[0].scale if chains else None,
         )
         notes = [*notes, *[c.model_dump() for c in arc]]
-    except Exception:  # noqa: BLE001 — a correction we cannot make is not a failed job
-        pass
+    except Exception as exc:  # noqa: BLE001 — a correction we cannot make is not a failed job
+        # Fail-soft, but not SILENT. This lane spent a day disabled by a single wrong
+        # dictionary key with nothing in any log to say so; a rescue that cannot say it
+        # failed is indistinguishable from a drawing that had nothing to correct.
+        print(f"[factory] arc relief skipped: {type(exc).__name__}: {exc}", flush=True)
     ir, gauge_notes = _apply_stock_gauge(ir)
     notes = [*notes, *gauge_notes]
     # A page was chosen because the document's pages describe DIFFERENT parts. The model
