@@ -299,7 +299,65 @@ def _infer_bend_meta_from_ocr(ocr_text: str) -> dict[str, Any] | None:
     }
 
 
+def _repair_impossible_arc_to_chord(
+    ir_dict: dict[str, Any], ocr_text: str
+) -> dict[str, Any] | None:
+    """Replace an arc that cannot exist with the straight line between its ends.
+
+    An arc whose radius is under half its own chord describes no circle, and `path_points`
+    refuses it rather than growing it to fit -- growing it would invent a fillet the drawing
+    never called for. That refusal is right, and on its own it costs the whole part:
+    MEASURED 2026-09-10, easy_drawing_1 reached dimension_assignment and then shipped NO-CAD,
+    an 80 x 80 x 8 flange the operator never saw, over one segment claiming R5 across a 40 mm
+    chord.
+
+    ALWAYS EMIT, NEVER CLAIM. The chord is the one substitution that adds nothing: it is the
+    shortest path between the endpoints the reader gave, so the corner comes out square
+    instead of rounded and no material is invented anywhere. `path_geometry_invalid` stays on
+    the job as a HARD blocker, so the part is built and reviewable but never quote-ready
+    while a segment nobody could read is still in it.
+    """
+    from factory_kernel.paths import PathGeometryError, arc_centre
+
+    out = copy.deepcopy(ir_dict)
+    repaired: list[str] = []
+    for ent in out.get("entities") or []:
+        if not isinstance(ent, dict) or ent.get("kind") != "path":
+            continue
+        cursor = ent.get("start")
+        for seg in ent.get("segments") or []:
+            if not isinstance(seg, dict):
+                continue
+            to = seg.get("to")
+            if seg.get("kind") != "arc":
+                cursor = to
+                continue
+            try:
+                arc_centre(
+                    (float(cursor[0]), float(cursor[1])),
+                    (float(to[0]), float(to[1])),
+                    float(seg.get("radius") or 0.0),
+                    sweep=str(seg.get("sweep") or "ccw"),
+                    large=bool(seg.get("large")),
+                )
+            except (PathGeometryError, TypeError, ValueError, IndexError):
+                # Becomes a line to the SAME endpoint: the loop still closes where it did.
+                seg["kind"] = "line"
+                seg.pop("radius", None)
+                seg.pop("sweep", None)
+                seg.pop("large", None)
+                repaired.append(str(ent.get("id") or "?"))
+            cursor = to
+    if not repaired:
+        return None
+    meta = out.setdefault("metadata", {})
+    if isinstance(meta, dict):
+        meta["arc_chord_repair"] = repaired
+    return out
+
+
 _REPAIR_OPERATORS: list[tuple[str, Any]] = [
+    ("arc_to_chord", _repair_impossible_arc_to_chord),
     ("bend_l_profile", _repair_bend_to_l_profile),
     ("dimension_match", _apply_dimension_match),
     ("hole_count", _repair_hole_count),
@@ -332,6 +390,8 @@ def repair_ir_from_verify(
             if name == "dimension_match" and ("dimension_mismatch" not in codes):
                 continue
             if name == "hole_count" and ("feature_count_underfit" not in codes):
+                continue
+            if name == "arc_to_chord" and ("path_geometry_invalid" not in codes):
                 continue
             if name == "bend_l_profile" and ("bend_geometry" not in codes):
                 continue
