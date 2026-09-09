@@ -19,8 +19,12 @@ from factory_kernel.stock_gauge import is_stock
 # JA + EN dimension label patterns (hand-drawn sketches)
 # JA OCR often reads handwritten φ as の (hiragana no). Do NOT bare-match
 # leading "O/0 + digits" — that harvested part-number noise (AO770-08 → ø8).
+# A capital O is the commonest OCR misread of φ on a hole callout. Matched
+# CASE-SENSITIVELY with (?-i:O), and only when no letter precedes it: this pattern is
+# IGNORECASE as a whole, so a bare o would turn every "No. 1393" and "No. 5334" in these
+# fax headers into a hole. Both strings appear in this corpus.
 _RE_DIAMETER = re.compile(
-    r"(?:φ|Φ|ø|Ø|の|直径|DIA\.?|D\s*[=:]\s*)(\d+(?:\.\d+)?)\s*(mm|in|\"|″)?",
+    r"(?:φ|Φ|ø|Ø|の|直径|DIA\.?|D\s*[=:]\s*|(?<![A-Za-z])(?-i:O)\s*)(\d+(?:\.\d+)?)\s*(mm|in|\"|″)?",
     re.IGNORECASE,
 )
 _RE_RADIUS = re.compile(
