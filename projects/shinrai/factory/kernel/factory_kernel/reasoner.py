@@ -31,6 +31,7 @@ from factory_kernel.concepts import (
     concept_tokens_in_text,
 )
 from factory_kernel.trace import EvidenceRef
+from factory_kernel.ocr_alphabet import PHI_BARE, PHI_CLASS_ANCHORED
 
 #: Confidence for a claim grounded in an explicit drawing token. High but not 1.0 —
 #: OCR can misread, and a token can appear in a note that does not apply to this part.
@@ -67,10 +68,10 @@ _THICKNESS_RE = re.compile(r"(?:t\s*=?\s*|板厚\s*)(\d+(?:\.\d+)?)|(\d+(?:\.\d+
 #: an M-callout is a THREADED hole, and conflating the two made through-hole
 #: capability read 73% on a corpus where the pipeline was actually ~97%, because
 #: thread-only drawings were being scored as missed through-holes.
-_COUNT_RE = re.compile(r"(\d+)\s*[-×xX]\s*[φøΦ⌀]\s*\d", re.IGNORECASE)
+_COUNT_RE = re.compile(r"(\d+)\s*[-×xX]\s*" + PHI_CLASS_ANCHORED + r"\s*\d", re.IGNORECASE)
 #: "4-M8", "2×M6" — a count of threaded holes
 _THREAD_COUNT_RE = re.compile(r"(\d+)\s*[-×xX]\s*M\s*\d", re.IGNORECASE)
-_DIA_RE = re.compile(r"[φøΦ⌀]\s*\d+(?:\.\d+)?")
+_DIA_RE = re.compile(PHI_BARE + r"\s*\d+(?:\.\d+)?")
 
 
 def _first(pattern: re.Pattern[str], text: str) -> str:

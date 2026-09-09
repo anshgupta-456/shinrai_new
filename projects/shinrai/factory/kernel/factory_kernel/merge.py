@@ -15,6 +15,7 @@ from typing import Any
 
 from factory_kernel.ir import ClarifyItem, parse_sketch_ir
 from factory_kernel.stock_gauge import is_stock
+from factory_kernel.ocr_alphabet import PHI_BARE
 
 # JA + EN dimension label patterns (hand-drawn sketches)
 # JA OCR often reads handwritten φ as の (hiragana no). Do NOT bare-match
@@ -28,7 +29,7 @@ from factory_kernel.stock_gauge import is_stock
 # 2-φ10. Guarded against a preceding letter or digit so it cannot eat a price or a
 # trailing figure; these are JP sheets, where money is written in yen, not dollars.
 _RE_DIAMETER = re.compile(
-    r"(?:φ|Φ|ø|Ø|の|直径|DIA\.?|D\s*[=:]\s*|(?<![A-Za-z])(?-i:O)\s*|(?<![A-Za-z0-9])[$]\s*)(\d+(?:\.\d+)?)\s*(mm|in|\"|″)?",
+    r"(?:直径|DIA\.?|D\s*[=:]\s*|(?-i:" + PHI_BARE + r")\s*)(\d+(?:\.\d+)?)\s*(mm|in|\"|″)?",
     re.IGNORECASE,
 )
 _RE_RADIUS = re.compile(

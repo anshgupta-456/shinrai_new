@@ -4,6 +4,7 @@ from __future__ import annotations
 import math
 import re
 from dataclasses import dataclass, field
+from factory_kernel.ocr_alphabet import PHI_CLASS_ANCHORED
 
 
 @dataclass
@@ -29,8 +30,8 @@ class HolePattern:
 # two, and both readers have to know the same alphabet or a callout is a diameter in one
 # place and a bare number in the other. The class is case-sensitive, so a lowercase o is
 # never a hole. Measured 2026-09-10 on normaldrawing_1, whose 4-φ13 prints as "$13".
-_COUNT_DIA = re.compile(r"(\d+)\s*[-xX×－]\s*[øØΦφのO$]\s*(\d+(?:\.\d+)?)")
-_GRID_DIA = re.compile(r"(\d+)\s*[xX×]\s*(\d+)\s*[-－ ]*\s*[øØΦφのO$]\s*(\d+(?:\.\d+)?)")
+_COUNT_DIA = re.compile(r"(\d+)\s*[-xX×－]\s*" + PHI_CLASS_ANCHORED + r"\s*(\d+(?:\.\d+)?)")
+_GRID_DIA = re.compile(r"(\d+)\s*[xX×]\s*(\d+)\s*[-－ ]*\s*" + PHI_CLASS_ANCHORED + r"\s*(\d+(?:\.\d+)?)")
 _PITCH_X = re.compile(r"(?:X\s*(?:pitch|ピッチ)|pitch\s*X)\s*[:＝=]?\s*(\d+(?:\.\d+)?)", re.I)
 _PITCH_Y = re.compile(r"(?:Y\s*(?:pitch|ピッチ)|pitch\s*Y)\s*[:＝=]?\s*(\d+(?:\.\d+)?)", re.I)
 _PITCH_PAIR = re.compile(r"(?:pitch|ピッチ|P)\s*[:＝=]?\s*(\d+(?:\.\d+)?)\s*[xX×]\s*(\d+(?:\.\d+)?)", re.I)

@@ -1868,7 +1868,7 @@ async def _run_factory_fugu_pipeline(
             # This branch reached neither correction, and it is the branch
             # normaldrawing_1 takes — the sheet whose arc is 64 % of its volume.
             grounded_dict, sheet_notes = apply_sheet_corrections(
-                grounded_ir.model_dump(), payload=payload
+                grounded_ir.model_dump(), payload=payload, ocr_text=ocr_text
             )
             if sheet_notes:
                 grounded_dict["clarify"] = [
@@ -1902,7 +1902,9 @@ async def _run_factory_fugu_pipeline(
                 vision_images=vision_images,
                 part_family_hint=str(plan.part_family or "unknown"),
             )
-            merged, chain_notes = apply_sheet_corrections(merged, payload=payload)
+            merged, chain_notes = apply_sheet_corrections(
+                merged, payload=payload, ocr_text=ocr_text
+            )
             if chain_notes:
                 merged["clarify"] = [*(merged.get("clarify") or []), *chain_notes]
 
@@ -1992,7 +1994,9 @@ async def _run_factory_fugu_pipeline(
             vision_images=vision_images,
             part_family_hint=str(plan.part_family or "unknown"),
         )
-        ir_merged, chain_notes = apply_sheet_corrections(ir_merged, payload=payload)
+        ir_merged, chain_notes = apply_sheet_corrections(
+            ir_merged, payload=payload, ocr_text=ocr_text
+        )
         if chain_notes:
             ir_merged["clarify"] = [*(ir_merged.get("clarify") or []), *chain_notes]
 
@@ -2389,7 +2393,7 @@ def apply_chain_cross_check(
 
 
 def apply_sheet_corrections(
-    ir: dict[str, Any], *, payload: dict[str, Any]
+    ir: dict[str, Any], *, payload: dict[str, Any], ocr_text: str = ""
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     """Everything the sheet's own printed numbers can say about a plate we already read.
 
@@ -2415,7 +2419,17 @@ def apply_sheet_corrections(
             # `find_arc_relief` answered "no dimension stack overshoots the part", and a
             # 1150 x 550 x 3.2 saddle shipped with its arc uncut: exact envelope, 64 %
             # volume error.
-            ocr_text=str((ir.get("metadata") or {}).get("ocr_text") or "")
+            # The CALLER's text first. Re-deriving it here is how this lane kept
+            # ending up with "": MEASURED 2026-09-10, normaldrawing_1 takes the
+            # degraded branch, which hands over Pipeline A's grounded IR — whose
+            # metadata carries no `ocr_text` — and the payload re-derivation did not
+            # recover it either. Meanwhile the pipeline had the sheet's text in a local
+            # the whole time, 264 characters of it, containing the R551 and R576 this
+            # lane exists to place. Asked directly, the function returns
+            # `arc_relief_unplaced` naming R576; asked to find its own text, it returned
+            # nothing at all and the 64 % arc stayed uncut with no note.
+            ocr_text=ocr_text
+            or str((ir.get("metadata") or {}).get("ocr_text") or "")
             or ocr_text_from_ingest(payload),
             linears=linears,
             scale=chains[0].scale if chains else None,
