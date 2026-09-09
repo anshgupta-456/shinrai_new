@@ -2,6 +2,16 @@
 # Exact pins (supply-chain rule). G0-validated engine pair (B1):
 paddleocr==2.10.0
 paddlepaddle==3.3.1
+# paddlepaddle imports setuptools at RUNTIME (paddle/utils/cpp_extension) without
+# declaring it. The Dockerfile never noticed: python:3.12-slim ships setuptools, so
+# the image has it by accident. A `uv venv` does not — uv omits it deliberately — so
+# the host-run server on the Phase-0 box imported paddleocr, raised
+# ModuleNotFoundError: No module named 'setuptools', and returned 500 on EVERY /ocr.
+# `/health` stayed 200 the whole time because the paddleocr import is deferred to
+# first use, so nothing upstream could tell the lane was dead. Measured 2026-09-09:
+# easy_drawing_1 read 0 chars and blocked at source_pages_unread; with setuptools
+# installed the same page returns 71 items / 376 chars in 8s.
+setuptools==84.0.0
 fastapi==0.136.3
 uvicorn==0.49.0
 python-multipart==0.0.32

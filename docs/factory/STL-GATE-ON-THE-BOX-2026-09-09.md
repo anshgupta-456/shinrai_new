@@ -97,3 +97,55 @@ Total wall clock ~7 min for 13 pairs; no pair hit the 1500 s timeout.
 **NOTE:** bbox + volume agreement screens; it does not prove identity. And per
 `drawing_truth.json`, several customer STLs are assemblies or other parts, so a pair matching is
 not by itself proof the drawn part was built.
+
+---
+
+## 5. Correction, same day — the 3/13 above was measured with the OCR lane DEAD
+
+Chasing `easy_drawing_1` down §4's item 2 found the cause, and it invalidates the reading of §1.
+
+**The OCR service at `:8829` returned HTTP 500 on every request.** PaddleOCR's import chain calls
+`import setuptools` (`paddle/utils/cpp_extension`), paddlepaddle does not declare it, and a
+`uv venv` does not ship it — so `from paddleocr import PaddleOCR` raised
+`ModuleNotFoundError: No module named 'setuptools'`. The Dockerfile never noticed because
+`python:3.12-slim` ships setuptools by accident; only the host-run server on this box is affected.
+
+**`/health` returned `{"status":"healthy"}` the entire time**, because the paddleocr import is
+deferred to first use. Every readiness check in this document, and in `start_ocr_ingest.sh`, passed
+against a lane that could not read a single character. That is the reusable lesson: a health check
+that does not exercise the engine is not a health check.
+
+So **every number in §1 was produced with zero OCR** — geometry from CV and the VLM alone. It also
+explains §4 item 4: thickness and gauge are read from *text*, which is exactly what was missing,
+and why `gauge_unread` appeared.
+
+Fixed by adding `setuptools==84.0.0` to `projects/shinrai/ingest/ocr-server/requirements.txt`.
+Measured immediately after, on the same rendered page that had returned 500:
+**71 items / 376 chars in 8 s**, correct JA — 部品見積依頼書, 自動弁用ー特殊フランジ板, 材質, 数量 1枚.
+
+**What it changes for `easy_drawing_1`** (single-pair re-run, `gate_one_easy1`):
+
+| | OCR dead | OCR working |
+|---|---|---|
+| wall clock | 5.0 s | **50.1 s** |
+| `drawing_understanding` | blocked, confidence **0.0** | **pass, confidence 1.0** — both pages read |
+| reached | nothing | mechanical_understanding, feature_recognition, base_feature, dimension_assignment (IR v2), VLM extraction |
+| verdict | `needs_clarify` — `source_pages_unread`, `no_entities` | `failed` — **crash**, clarify empty |
+
+It is still `NO-CAD`, but for an entirely different and much later reason:
+
+```
+factory_kernel.paths.PathGeometryError: arc radius 5.0 cannot span a chord of 40.0000
+  paths.py:57 arc_centre ← arc_points ← path_points ← resolve.py:642
+  ← tolerance.py:58 build_tolerance_report ← verify.py:472 ← factory_pipeline.py:262
+```
+
+An impossible arc escapes `verify` as an unhandled exception and kills the job — note `clarify: []`,
+so the operator is told nothing. This is the inverse of `degenerate_arc.py`, which handles a radius
+forced too *large*; nothing handles one too *small*. Two things follow, and they are separable:
+`verify` should not be able to crash a job (an impossible arc is a clarify, not a traceback), and
+the R5-against-a-40 mm-chord pairing is itself a misread worth tracing.
+
+**§1 is superseded as a measure of the pipeline.** The gate must be re-run with the OCR lane alive
+before any number here is quoted; treat 3/13 as the floor with text reading disabled, not as the
+current score.
