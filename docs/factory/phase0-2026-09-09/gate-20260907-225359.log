@@ -1,0 +1,46 @@
+13 pair(s) from /home/saveenas/temp_data/stl
+
+  NO-CAD      3d_1.png                                 50.1s  the pipeline produced no solid
+  FAIL        3d_2.png                                 40.1s  wrong size/aspect: 3.0 vs 45.5 mm (93% off)
+  FAIL        3d_3_1.png                               35.1s  wrong size/aspect: 9.0 vs 49.0 mm (82% off)
+  NO-CAD      3d_3_2.png                               35.1s  the pipeline produced no solid
+  FAIL        3d_3_3.png                               35.1s  wrong size/aspect: 9.0 vs 49.0 mm (82% off)
+  PASS        3d_4.png                                 25.1s  matches within tolerance
+  FAIL        3d_4_1.png                               25.1s  wrong size/aspect: 17.0 vs 70.0 mm (76% off)
+  FAIL        3d_5.png                                 35.1s  wrong size/aspect: 3.0 vs 45.5 mm (93% off)
+  PASS        complex_drawing_1.pdf                    36.2s  matches within tolerance
+  FAIL        complex_drawing_2.pdf                    36.9s  wrong size/aspect: 2.0 vs 15.0 mm (87% off)
+  NO-CAD      easy_drawing_1.pdf                       5.0s  the pipeline produced no solid
+  NO-CAD      normaldrawing_1.pdf                      61.0s  the pipeline produced no solid
+  NO-CAD      normaldrawing_2.pdf                      5.1s  the pipeline produced no solid
+
+=== 2/13 matched the ground truth (tol 2%) ===
+  3d_1.png: NO-CAD — the pipeline produced no solid
+  3d_2.png: FAIL — wrong size/aspect: 3.0 vs 45.5 mm (93% off)
+      ours [150.0, 125.0, 3.0] vs truth [171.0, 90.0, 45.5] mm
+      clarify: ['synthetic_dimension', 'feature_count_underfit', 'dimension_mismatch']
+  3d_3_1.png: FAIL — wrong size/aspect: 9.0 vs 49.0 mm (82% off)
+      ours [446.0, 100.0, 9.0] vs truth [360.0, 100.0, 49.0] mm
+      clarify: ['feature_count_underfit', 'dimension_mismatch']
+  3d_3_2.png: NO-CAD — the pipeline produced no solid
+  3d_3_3.png: FAIL — wrong size/aspect: 9.0 vs 49.0 mm (82% off)
+      ours [310.0, 100.0, 9.0] vs truth [360.0, 100.0, 49.0] mm
+      clarify: ['feature_count_underfit', 'dimension_mismatch']
+  3d_4_1.png: FAIL — wrong size/aspect: 17.0 vs 70.0 mm (76% off)
+      ours [70.0, 17.0096, 15.0] vs truth [70.0, 150.0, 9.0] mm
+      clarify: ['dimension_mismatch']
+  3d_5.png: FAIL — wrong size/aspect: 3.0 vs 45.5 mm (93% off)
+      ours [150.0, 125.0, 3.0] vs truth [171.0, 90.0, 45.5] mm
+      clarify: ['synthetic_dimension', 'feature_count_underfit', 'dimension_mismatch']
+  complex_drawing_2.pdf: FAIL — wrong size/aspect: 2.0 vs 15.0 mm (87% off)
+      ours [531.6, 480.0, 2.0] vs truth [600.0, 480.0, 15.0] mm
+      clarify: ['feature_count_underfit', 'dimension_mismatch']
+  easy_drawing_1.pdf: NO-CAD — the pipeline produced no solid
+      clarify: ['source_pages_unread', 'no_entities']
+  normaldrawing_1.pdf: NO-CAD — the pipeline produced no solid
+      clarify: ['hole_position', 'synthetic_dimension', 'dimension_mismatch', 'emit_failed', 'manufacturing_emit_failed']
+  normaldrawing_2.pdf: NO-CAD — the pipeline produced no solid
+      clarify: ['source_pages_unread', 'no_entities']
+
+report: /home/saveenas/temp_data/gate_out_20260907-225359/stl_gate_report.json
+NOTE: bbox+volume agreement screens, it does not prove identity.
