@@ -166,9 +166,14 @@ NO_GEOMETRY_CODES: frozenset[str] = frozenset(
     {
         "no_entities",     # nothing to build from
         "invalid_ir",      # the IR will not parse
-        # An impossible arc: `resolve()` cannot flatten the path, so EVERY emitter would
-        # raise. Same answer as `emit_failed`, reached before the emitter is asked.
-        "path_geometry_invalid",
+        # NOT path_geometry_invalid. It was here, on the reasoning that resolve() cannot
+        # flatten such a path so every emitter would raise anyway. That was true until
+        # `arc_to_chord` shipped: the repair replaces the impossible segment with its own
+        # chord and the part builds. Refusing geometry up front pre-empts the repair and
+        # costs the whole sheet — MEASURED 2026-09-10, easy_drawing_1, an 80 x 80 x 8
+        # flange returned NO-CAD over one bad segment. If the path really cannot be built
+        # the emitter still raises and `emit_failed` above says so, which is the honest
+        # order: try, then refuse on what actually happened.
         "emit_failed",     # the emitter raised
         "emit_empty",      # the emitter produced no body
         "extrude_height",  # a profile with no thickness is not a solid

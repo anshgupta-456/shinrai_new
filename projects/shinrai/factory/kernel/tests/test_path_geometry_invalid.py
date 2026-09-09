@@ -93,7 +93,19 @@ def test_a_readable_arc_does_not_trip_the_guard() -> None:
     assert "path_geometry_invalid" not in codes
 
 
-def test_policy_classifies_it_as_hard_and_unbuildable() -> None:
+def test_policy_is_hard_but_no_longer_refuses_the_build() -> None:
+    """Hard, yes. Unbuildable, no — not since `arc_to_chord`.
+
+    This asserted `blocks_geometry` was True when the code shipped, on the reasoning
+    that resolve() cannot flatten such a path so every emitter would raise anyway. The
+    repair changed that: it replaces the impossible segment with its own chord and the
+    part builds. Refusing up front pre-empts the repair and costs the whole sheet —
+    easy_drawing_1, an 80 x 80 x 8 flange, returned NO-CAD over one bad segment.
+
+    If the path truly cannot be built the emitter still raises and `emit_failed` says so.
+    That is the honest order: try, then refuse on what actually happened.
+    """
     assert is_hard("path_geometry_invalid")
-    # No emitter can flatten the path, so there is no best-estimate solid to hand over.
-    assert blocks_geometry(["path_geometry_invalid"])
+    assert blocks_geometry(["path_geometry_invalid"]) is False
+    # The real refusal is still there, downstream, where it can be earned.
+    assert blocks_geometry(["emit_failed"]) is True
