@@ -90,3 +90,23 @@ def test_a_path_with_no_arcs_is_a_no_op() -> None:
         "ops": [{"kind": "extrude", "profile": "outline", "height": 2.0, "op": "add"}],
     }
     assert _repair_impossible_arc_to_chord(flat, "") is None
+
+
+def test_the_repair_loop_can_actually_be_REACHED_for_this_code() -> None:
+    """Registering an operator is not the same as being able to run it.
+
+    MEASURED 2026-09-10: arc_to_chord was in _REPAIR_OPERATORS and correctly gated on
+    path_geometry_invalid inside the loop, and still never ran once — the loop's only
+    entry point in factory_pipeline demanded `bend_geometry`, which easy_drawing_1 does
+    not have. The job shipped NO-CAD with `cad_j_repair: None` on its metadata, proving
+    the loop was never entered at all.
+    """
+    import io as _io
+    from pathlib import Path
+
+    pipeline = Path(__file__).resolve().parents[2] / "vision" / "factory_pipeline.py"
+    src = _io.open(pipeline, encoding="utf-8").read()
+    assert '_REPAIRABLE = {"bend_geometry", "path_geometry_invalid"}' in src
+    assert "any(i.code in _REPAIRABLE for i in report.issues)" in src
+    # The old bend-only gate must not come back.
+    assert 'any(i.code == "bend_geometry" for i in report.issues)' not in src

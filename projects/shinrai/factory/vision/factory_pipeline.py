@@ -2131,7 +2131,16 @@ async def _run_factory_fugu_pipeline(
                 repairs.append("shaft_rebuild_from_ocr")
 
         # Flat plate on a bend/L-bracket drawing → try L-profile repair before clarify.
-        if not report.ok and any(i.code == "bend_geometry" for i in report.issues):
+        #
+        # The condition names every code the repair loop can act on, not just the bend.
+        # MEASURED 2026-09-10: `arc_to_chord` was registered in `_REPAIR_OPERATORS` and
+        # correctly gated on `path_geometry_invalid` INSIDE the loop, and still never ran
+        # once — because the loop's only entry point here demanded `bend_geometry`, which
+        # easy_drawing_1 does not have. Registering an operator is not the same as being
+        # able to reach it, and the job shipped NO-CAD with `cad_j_repair: None` on its
+        # metadata to prove the loop was never entered.
+        _REPAIRABLE = {"bend_geometry", "path_geometry_invalid"}
+        if not report.ok and any(i.code in _REPAIRABLE for i in report.issues):
             from factory_kernel.cad_j_repair import repair_ir_from_verify
 
             # merge=False: the L-profile repair already returns a complete IR built
