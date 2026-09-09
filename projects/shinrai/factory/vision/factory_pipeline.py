@@ -1133,6 +1133,16 @@ async def _run_factory_fugu_pipeline(
                 vision_images = [vision_images[chosen.page - 1]]
                 image_path = vision_images[0]
                 cv_page = vision_images[0]
+                # `ocr_source_path` hands back the WHOLE PDF on purpose — the first ingest
+                # wants every page. Once a page is chosen it must not: `_enrich_doc_lane`
+                # re-reads `ocr_path` and REPLACES ocr_text with what it finds, so leaving
+                # it on the document silently re-widened the scope this block had just
+                # narrowed. Measured 2026-09-08, easy_drawing_1: the split fired and logged
+                # correctly, the doc lane then read the whole file again, and the job came
+                # back `(no rect)` with `multi_part_drawing` — the two sheets' text back
+                # together, counted as two labelled parts. In-process, where that lane is
+                # unreachable and never runs, the same drawing reads 80 x 80 x 8.
+                ocr_path = vision_images[0]
                 page_count = 1
                 page_autoselected = True
                 if chosen.text.strip():
@@ -1793,6 +1803,42 @@ async def _run_factory_fugu_pipeline(
         elif vision_result.ir is not None:
             st.set_ir(vres_ir)
 
+    # A saddle the model drew as a closed path whose arc spans the whole part, corner to
+    # corner. That forces the radius — no circle under half the chord can span it — so the
+    # number is a consequence of the endpoints rather than a reading, and the shape is
+    # wrong at both ends. It also defeats every lane that works on a rectangle:
+    # `arc_relief` places the printed arc, `dimension_binding` binds the extent,
+    # `stock_gauge` fixes the thickness, and none of them apply to a `path`.
+    #
+    # MEASURED 2026-09-07, normaldrawing_1: accepted, it shipped an outline extruded 50 mm
+    # with no arc cut; Pipeline A's grounded 1150 x 550 rect with the printed R551 stack
+    # cut into it passes at 0.00 % bbox and 0.79 % volume against the customer's solid.
+    # So a grounded rect wins here, and only here — with no grounded reading to fall back
+    # on, the model's path is still the best thing we have and is kept.
+    # Checked on BOTH paths. It lived after the vision-ok gate, so the DEGRADED branch
+    # -- which is the one normaldrawing_1 actually takes, its IR carrying clarify items
+    # -- returned before ever reaching it, and that sheet kept shipping the model's path
+    # extruded 50 mm with no arc cut. Measured 2026-09-08: no `degenerate outline arc`
+    # line in the whole run.
+    degenerate = (
+        degenerate_arc_path(vision_result.ir.model_dump())
+        if vision_result.ir is not None else None
+    )
+    if degenerate is not None:
+        grounded_ir = _pipeline_a_grounded(pa)
+        if grounded_ir is not None:
+            print(f"[factory] degenerate outline arc — keeping the grounded read: {degenerate}",
+                  flush=True)
+            report = verify_with_reprojection(
+                grounded_ir, cv_page=cv_page, ocr_text=ocr_text
+            )
+            return finalize_verified(
+                grounded_ir,
+                report,
+                ocr_text=ocr_text,
+                extra_meta={"degenerate_outline_arc": degenerate},
+            )
+
     if not vision_result.ok:
         # The VLM did not deliver. Before assembling something out of a degraded read,
         # take Pipeline A's if it was GROUNDED — see `_pipeline_a_grounded`. This cannot
@@ -1897,34 +1943,6 @@ async def _run_factory_fugu_pipeline(
         return ValidationResult(ok=False, errors=errors)
 
     assert vision_result.ir is not None
-
-    # A saddle the model drew as a closed path whose arc spans the whole part, corner to
-    # corner. That forces the radius — no circle under half the chord can span it — so the
-    # number is a consequence of the endpoints rather than a reading, and the shape is
-    # wrong at both ends. It also defeats every lane that works on a rectangle:
-    # `arc_relief` places the printed arc, `dimension_binding` binds the extent,
-    # `stock_gauge` fixes the thickness, and none of them apply to a `path`.
-    #
-    # MEASURED 2026-09-07, normaldrawing_1: accepted, it shipped an outline extruded 50 mm
-    # with no arc cut; Pipeline A's grounded 1150 x 550 rect with the printed R551 stack
-    # cut into it passes at 0.00 % bbox and 0.79 % volume against the customer's solid.
-    # So a grounded rect wins here, and only here — with no grounded reading to fall back
-    # on, the model's path is still the best thing we have and is kept.
-    degenerate = degenerate_arc_path(vision_result.ir.model_dump())
-    if degenerate is not None:
-        grounded_ir = _pipeline_a_grounded(pa)
-        if grounded_ir is not None:
-            print(f"[factory] degenerate outline arc — keeping the grounded read: {degenerate}",
-                  flush=True)
-            report = verify_with_reprojection(
-                grounded_ir, cv_page=cv_page, ocr_text=ocr_text
-            )
-            return finalize_verified(
-                grounded_ir,
-                report,
-                ocr_text=ocr_text,
-                extra_meta={"degenerate_outline_arc": degenerate},
-            )
 
     # ── Dimension Assignment (OCR owns numbers) + live OpenCV topology ────────
     with rec.stage(StageId.DIMENSION_ASSIGNMENT) as st:
