@@ -2,7 +2,13 @@
 
 Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
 Date: **2026-09-09** · Box: `saveenas@192.168.30.206` (`iiitd-X299-UD4-Pro`)
-Corpus: the 13 customer pairs in `cad_drawings/stl/`, truth from `eval/corpus/drawing_truth.json`
+Corpus: the 13 customer pairs in `cad_drawings/stl/`
+Scored against: the customer STLs themselves, via `stl_ground_truth.compare_multibody`.
+`eval/corpus/drawing_truth.json` is a SEPARATE human read of what the sheets say, and the
+gate does NOT consult it. The distinction is not pedantic: for `complex_drawing_2` the
+sheet states t=2.0mm and the pipeline answered 2.0, while the STL is the FORMED panel at
+15.0 — that entry records `stl_matches_sheet: false`. The gate scores it a failure, and on
+that fixture the pipeline is right and the comparison is wrong.
 Records: `docs/factory/phase0-2026-09-09/` (all three runs, log + report JSON)
 
 > ⚠️ **READ §5 AND §6 BEFORE QUOTING ANY NUMBER HERE.** §0–§4 were written before it was
