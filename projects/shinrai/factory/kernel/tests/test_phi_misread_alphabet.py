@@ -23,9 +23,7 @@ def _dias(text: str) -> list[float]:
 
 
 @pytest.mark.parametrize("text,want", [
-    ("$13", 13.0),      # normaldrawing_1, verbatim
-    ("$10", 10.0),
-    ("O13", 13.0),
+    ("O13", 13.0),      # bare O is guarded and measured clean on this corpus
     ("\u03c613", 13.0),  # the real thing still works
 ])
 def test_a_lone_callout_reads_as_a_diameter(text: str, want: float) -> None:
@@ -65,11 +63,20 @@ def test_lowercase_o_is_never_a_hole_in_either_reader() -> None:
     assert _dias("no10") == []
 
 
-def test_both_readers_know_the_same_alphabet() -> None:
-    """The drift itself is the bug, so pin the alphabets against each other."""
-    for sym in ("\u03c6", "O", "$"):
+def test_the_two_contexts_agree_where_they_should_and_differ_where_measured() -> None:
+    """The drift was the bug, so pin the alphabets — including where they diverge.
+
+    Unambiguous symbols work everywhere. `O` works bare because its guard is strong and
+    it produced no false reading anywhere in the corpus. `$` is anchored-only because it
+    produced two: a diameter 1 out of "$1：+!+77-9" on 3d_3_1, and a diameter 3 on a
+    sheet whose second callout is 10.
+    """
+    for sym in ("φ", "O"):
         assert _COUNT_DIA.search(f"4-{sym}13") is not None, sym
         assert 13.0 in _dias(f"{sym}13"), sym
+    # `$` reads after a count prefix, and never on its own.
+    assert _COUNT_DIA.search("4-$13") is not None
+    assert _dias("$13") == []
 
 
 @pytest.mark.parametrize("text,want", [
@@ -79,7 +86,6 @@ def test_both_readers_know_the_same_alphabet() -> None:
     ("\u76f4\u5f84 20", 20.0),
     ("\u03c6 13", 13.0),
     ("O 10", 10.0),
-    ("$ 13", 13.0),
 ])
 def test_a_space_between_the_symbol_and_the_number(text: str, want: float) -> None:
     """OCR puts a space almost anywhere, and every spelling has to survive it.

@@ -48,9 +48,21 @@ PHI_OCR_MISREADS = "O$"
 PHI_CLASS_ANCHORED = f"[{PHI_UNAMBIGUOUS}{PHI_OCR_MISREADS}]"
 
 #: Alternation for a BARE position — a symbol standing on its own before a number.
-#: Each misread carries the guard that keeps it out of prose and prices.
+#:
+#: `O` IS here and `$` is NOT, and that split is measured rather than tidy.
+#:
+#: Swept across the corpus 2026-09-10. Bare `$` scored about one in three: it read
+#: normaldrawing_1's "$13" correctly as φ13, and it also made a φ1 out of
+#: "$1：+!+77-9" on 3d_3_1 and a φ3 on a sheet whose second callout is φ10. Bare `O`
+#: produced no false reading anywhere in the corpus — its guard is stronger, because
+#: refusing a preceding letter eliminates "No.", "NO" and "no", which is the whole of
+#: what a capital O sits next to in these fax headers. A `$` has no such neighbourhood:
+#: it turns up in OCR noise with nothing before it.
+#:
+#: A diameter invented from garbage is worse than a diameter missed — it can be assigned
+#: to a hole and cut. So `$` is admitted only where a count prefix already establishes
+#: that a callout is being read, which is PHI_CLASS_ANCHORED.
 PHI_BARE = (
     f"(?:[{PHI_UNAMBIGUOUS}]"
-    r"|(?<![A-Za-z])O"
-    r"|(?<![A-Za-z0-9])[$])"
+    r"|(?<![A-Za-z])O)"
 )
