@@ -2381,10 +2381,19 @@ def apply_sheet_corrections(
         chains = find_chains(linears)
         ir, arc = apply_arc_relief(
             ir,
+            # `ocr_text_from_ingest`, not a hand-rolled join: it reads `content` OR
+            # `text`, and this fallback used to read only `content`.
+            #
+            # MEASURED 2026-09-10, normaldrawing_1. `ir.metadata.ocr_text` is EMPTY on
+            # that job, so the fallback is what runs -- and every chunk the direct-OCR
+            # rescue inserts is keyed `text`. On this box the ingest sidecar is degraded,
+            # so every job goes through that rescue, so this argument was "" on every job.
+            # `radius_callouts` therefore never saw the printed R551/R576,
+            # `find_arc_relief` answered "no dimension stack overshoots the part", and a
+            # 1150 x 550 x 3.2 saddle shipped with its arc uncut: exact envelope, 64 %
+            # volume error.
             ocr_text=str((ir.get("metadata") or {}).get("ocr_text") or "")
-            or "\n".join(
-                str(c.get("content") or "") for c in (payload.get("chunks") or [])
-            ),
+            or ocr_text_from_ingest(payload),
             linears=linears,
             scale=chains[0].scale if chains else None,
         )
