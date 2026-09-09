@@ -70,3 +70,27 @@ def test_both_readers_know_the_same_alphabet() -> None:
     for sym in ("\u03c6", "O", "$"):
         assert _COUNT_DIA.search(f"4-{sym}13") is not None, sym
         assert 13.0 in _dias(f"{sym}13"), sym
+
+
+@pytest.mark.parametrize("text,want", [
+    ("DIA 8", 8.0),        # was linear: the \s* sat on one alternative only
+    ("DIA8", 8.0),
+    ("D = 6", 6.0),
+    ("\u76f4\u5f84 20", 20.0),
+    ("\u03c6 13", 13.0),
+    ("O 10", 10.0),
+    ("$ 13", 13.0),
+])
+def test_a_space_between_the_symbol_and_the_number(text: str, want: float) -> None:
+    """OCR puts a space almost anywhere, and every spelling has to survive it.
+
+    The `\s*` used to be attached to the symbol alternative alone, so `DIA 8` — a
+    perfectly ordinary callout — came back as a bare linear 8.
+    """
+    assert want in _dias(text)
+
+
+@pytest.mark.parametrize("text", ["No. 1393", "NO 1393", "US$ 50", "no 10"])
+def test_the_guards_survive_the_spacing_fix(text: str) -> None:
+    """Widening the whitespace must not widen what counts as a symbol."""
+    assert _dias(text) == []

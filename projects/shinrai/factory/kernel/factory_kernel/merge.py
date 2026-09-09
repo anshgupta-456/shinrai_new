@@ -29,7 +29,7 @@ from factory_kernel.ocr_alphabet import PHI_BARE
 # 2-φ10. Guarded against a preceding letter or digit so it cannot eat a price or a
 # trailing figure; these are JP sheets, where money is written in yen, not dollars.
 _RE_DIAMETER = re.compile(
-    r"(?:直径|DIA\.?|D\s*[=:]\s*|(?-i:" + PHI_BARE + r")\s*)(\d+(?:\.\d+)?)\s*(mm|in|\"|″)?",
+    r"(?:直径|DIA\.?|D\s*[=:]\s*|(?-i:" + PHI_BARE + r"))\s*(\d+(?:\.\d+)?)\s*(mm|in|\"|″)?",
     re.IGNORECASE,
 )
 _RE_RADIUS = re.compile(
