@@ -265,6 +265,44 @@ def _finalize_readiness(job: JobRecord, job_dir: Path) -> None:
         "step": step_ok,
         "dxf": dxf_ok,
     }
+    # A job with no solid is not READY, whatever else succeeded.
+    #
+    # MEASURED 2026-09-10, 3d_1: scad, step and dxf all written, `stl` false, `errors`
+    # empty, and the record said `status: ready`. The API, the operator and the STL gate
+    # were all told the drawing was done while no model existed. Its IR adds the `disk`
+    # profile four times and then cuts the SAME profile at the same height, which resolves
+    # to nothing -- so the emitters ran, wrote their files, and produced no body.
+    #
+    # `readiness` already fell to review_required below, but readiness is the QUOTE claim.
+    # `status` is what says the pipeline finished with something to look at, and the
+    # always-emit rule names this as its one honest exception: "an empty solid presented as
+    # a draft would be the very misleading placeholder the old rule was right about".
+    #
+    # Deliberately NOT conditioned on `errors` being empty. A mesh step that died for
+    # infrastructure reasons also leaves no model, and `ready` is the wrong word for that
+    # too -- the operator is owed the same answer either way.
+    if job.status == JobStatus.READY and not stl_ok:
+        codes = {
+            str(c.get("code") or "")
+            for c in (job.clarify or [])
+            if isinstance(c, dict)
+        }
+        if "emit_empty" not in codes:
+            job.clarify = list(job.clarify or []) + [{
+                "code": "emit_empty",
+                "message_en": (
+                    "The pipeline finished but produced no solid, so there is no model to "
+                    "review. The profile and operations resolve to an empty body."
+                ),
+                "message_ja": (
+                    "処理は完了しましたが、"
+                    "立体が生成されませんでした。"
+                    "輪郭と操作の組み合わせが"
+                    "空の形状になっています。"
+                ),
+            }]
+        job.status = JobStatus.NEEDS_CLARIFY
+
     meta = (job.ir or {}).get("metadata") if isinstance(job.ir, dict) else {}
     review_notes = bool(meta.get("review_notes")) if isinstance(meta, dict) else False
     critical = _quote_critical_verify_codes(job.verify_report)
