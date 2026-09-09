@@ -237,3 +237,79 @@ passing, and was invisible while the lane was dead.
   this run** — the run used the image built before it. `easy_drawing_1` still shows the
   crash's empty clarify here; the fix converts that to a stated blocker, and needs a rebuild
   to appear.
+
+---
+
+## 7. All three fixes live — 2/13, and 11/13 now produce a solid
+
+`gate_out_20260909-234911`, image `sha256:5ad283ba`, carrying the OCR repair (§5), the
+impossible-arc answer (`path_geometry_invalid`), and the form-detector fix (§6).
+
+| | PASS | FAIL | NO-CAD | **solids emitted** |
+|---|---|---|---|---|
+| §1 OCR dead *(invalid — no text read)* | 3 | 7 | 3 | 10/13 |
+| §6 OCR alive | 1 | 7 | 5 | 8/13 |
+| **§7 all fixes** | **2** | 9 | **2** | **11/13** |
+
+Compare against §6, not §1: §1 was measured with text reading disabled and is not a baseline.
+
+### The form-detector fix did what it was predicted to do
+
+All three fixtures it had discarded came back, and the two that could not be scored in
+isolation — they share truth STLs, so the pair-based gate cannot run them alone — are
+confirmed here:
+
+| Fixture | §6 | §7 | |
+|---|---|---|---|
+| `3d_4.png` | NO-CAD 5.1 s | **PASS** 30.1 s | recovered outright |
+| `3d_4_1.png` | NO-CAD 5.1 s | **FAIL** 30.1 s | emits a solid now |
+| `3d_3_2.png` | NO-CAD 5.2 s | **FAIL** 40.1 s | emits a solid now |
+
+The timings are the tell: 5 s was the detector bailing before geometry; 30–40 s is the
+pipeline actually reading the drawing.
+
+### The arc fix reports instead of crashing
+
+`easy_drawing_1` is still NO-CAD, and that is correct — the sheet does contain an arc that
+cannot exist. What changed is that the operator is now told:
+
+```
+clarify: ['hole_position', 'page_autoselected', 'path_geometry_invalid']
+```
+
+against `status=failed` with an **empty** clarify list before. Same verdict, opposite value.
+It does not move the score and was never going to.
+
+### What is left, and it is one thing
+
+Nine of the thirteen now fail on the same pair — `dimension_mismatch` with
+`feature_count_underfit` — and the numbers say where:
+
+| | ours | truth |
+|---|---|---|
+| `3d_2` / `3d_5` | 3.2 | 45.5 |
+| `3d_3_1` / `3d_3_3` | 9.0 | 49.0 |
+| `3d_3_2` | 12.0 | 49.0 |
+| `complex_drawing_2` | 2.0 | 15.0 |
+| `3d_4_1` | 17.0 | 70.0 |
+| `normaldrawing_1` | 10.0 | 3.2 |
+
+**Extent is often right while depth is wrong**, and wrong in a specific direction: the
+pipeline keeps choosing a sheet gauge (3.2, 9.0, 12.0, 2.0) where the part is a solid body
+tens of millimetres thick. `normaldrawing_1` inverts it — 10.0 where truth is 3.2 — so this
+is not a constant offset but a wrong *source* for the number. That is the stock/gauge lane,
+and it is now the whole game: it is the single blocker on nine fixtures.
+
+`normaldrawing_2` remains the closest miss in the corpus — correct envelope, **4 % volume
+error**, "look for a missing cutout." One feature.
+
+### Open, and not explained by anything fixed here
+
+`3d_1.png` went PASS → NO-CAD when the OCR lane came alive (§6) and stays NO-CAD here. It
+runs 50.2 s of real work and reports `feature_count_underfit`, `dimension_mismatch` — not the
+form detector, not the arc. It is the one regression from reading text that is still
+unaccounted for, and it needs its own trace.
+
+**NOTE:** bbox + volume agreement screens; it does not prove identity. Several customer STLs
+are assemblies or other parts per `drawing_truth.json`, so a match is not proof the drawn
+part was built.
