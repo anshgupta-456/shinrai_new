@@ -449,6 +449,53 @@ def verify_sketch_ir(
         )
         return VerifyReport(ok=False, part_family=family, issues=issues, score=0.0)
 
+    # A dimension whose target does not exist is EVIDENCE BEING THROWN AWAY.
+    #
+    # `resolve` looks its target up in the entity map, finds nothing, and `continue`s. That
+    # is the right thing for resolve to do — it cannot place a number on a shape that is not
+    # there — but nobody ever said so, and the number was read off the drawing.
+    #
+    # MEASURED 2026-09-10, 3d_1.png: dimensions `plate1.w = 1830` and `plate1.h = 500`
+    # against entities that are two CIRCLES, `disk` and `inner`, at Ø9710 and Ø9640 — pixel
+    # coordinates escaping as millimetres. The reader had read a plate and then modelled a
+    # nine-metre disk, and both halves of that contradiction were on the IR at once. The
+    # job shipped `status: ready` with the plate dimensions silently dropped.
+    #
+    # This does not block the build — always-emit still hands over the best model there is —
+    # but it is quote-critical: numbers the drawing states are not in the solid, so the part
+    # may not be the shape that was ordered.
+    known_ids = {str(e.id) for e in working.entities} | {str(f.id) for f in working.features}
+    _SCALAR_TARGETS = {"thickness", "t", "depth", "extrude", "height"}
+    orphaned: list[tuple[str, str]] = []
+    for dim in working.dimensions or []:
+        target = str(getattr(dim, "target", "") or "")
+        low = target.lower()
+        if not target or low in _SCALAR_TARGETS or low.endswith(".t"):
+            continue
+        eid = target.split(".", 1)[0] if "." in target else target
+        if eid not in known_ids:
+            orphaned.append((str(getattr(dim, "id", "") or "?"), target))
+    if orphaned:
+        shown = ", ".join(f"{t} ({i})" for i, t in orphaned[:6])
+        more = f" and {len(orphaned) - 6} more" if len(orphaned) > 6 else ""
+        issues.append(
+            VerifyIssue(
+                code="dimension_target_missing",
+                message_en=(
+                    f"{len(orphaned)} dimension(s) name a shape this model does not contain "
+                    f"— {shown}{more}. Those numbers were read off the drawing and are not in "
+                    "the solid, so check the part is the shape the drawing shows."
+                ),
+                message_ja=(
+                    f"{len(orphaned)} 件の寸法が、このモデルに存在しない"
+                    f"形状を指しています （{shown}{more}）。"
+                    "図面から読み取った値が形状に反映されていないため、"
+                    "形状が図面どおりか確認してください。"
+                ),
+                severity=hard,
+            )
+        )
+
     fabricated = working.metadata.get("fabricated_dimensions") if isinstance(working.metadata, dict) else None
     if fabricated:
         issues.append(
