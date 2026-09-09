@@ -149,6 +149,21 @@ def path_points(
     return pts
 
 
+def path_geometry_problem(path: PathEntity) -> str | None:
+    """Why ``path_points`` would refuse this path, or ``None`` if it flattens.
+
+    The question ``arc_centre`` answers by raising, asked without raising — so a caller
+    can turn an unreadable arc into a worklist item instead of a traceback. It runs the
+    real flattener rather than re-deriving the test, because a second copy of "is this
+    arc possible" is a copy that drifts from the one that actually decides.
+    """
+    try:
+        path_points(path)
+    except PathGeometryError as exc:
+        return str(exc)
+    return None
+
+
 def path_is_closed_geometrically(path: PathEntity) -> bool:
     """Whether the loop actually returns to its start, whatever ``closed`` claims.
 

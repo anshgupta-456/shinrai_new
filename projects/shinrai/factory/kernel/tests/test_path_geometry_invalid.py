@@ -1,0 +1,99 @@
+"""An impossible arc must reach the operator as a worklist item, not as a traceback.
+
+MEASURED 2026-09-09, easy_drawing_1 on the Phase-0 box, once the OCR lane was repaired
+and the drawing could actually be read. The pipeline got as far as `dimension_assignment`
+with both pages read at confidence 1.0, and then died:
+
+    factory_kernel.paths.PathGeometryError: arc radius 5.0 cannot span a chord of 40.0000
+      paths.py:57 arc_centre <- path_points <- resolve.py:642
+      <- tolerance.py:58 build_tolerance_report <- verify.py:472 <- factory_pipeline.py:262
+
+`status` came back `failed` with an EMPTY clarify list, so the operator was told nothing
+about a drawing the pipeline had otherwise understood. Refusing the arc is right — an arc
+grown to fit is a fillet the drawing never called for — but the refusal has to be an
+answer, not an exception.
+"""
+from __future__ import annotations
+
+import pytest
+
+from factory_kernel.clarify_policy import blocks_geometry, is_hard
+from factory_kernel.ir import parse_sketch_ir
+from factory_kernel.paths import PathGeometryError, path_geometry_problem
+from factory_kernel.tolerance import build_tolerance_report
+from factory_kernel.verify import verify_sketch_ir
+
+
+def _arc_ir(radius: float, chord: float = 40.0) -> dict:
+    """A closed profile whose top edge is a single arc of ``radius`` across ``chord``."""
+    return {
+        "units": "mm",
+        "entities": [{
+            "kind": "path", "id": "outline", "start": [0.0, 0.0], "closed": True,
+            "segments": [
+                {"kind": "line", "to": [chord, 0.0]},
+                {"kind": "line", "to": [chord, 10.0]},
+                {"kind": "arc", "to": [0.0, 10.0], "radius": radius, "sweep": "ccw"},
+                {"kind": "line", "to": [0.0, 0.0]},
+            ],
+        }],
+        "ops": [{"kind": "extrude", "profile": "outline", "height": 3.0, "op": "add"}],
+    }
+
+
+def _ir_obj(ir_dict: dict):
+    """`verify_sketch_ir` reads `ir.ops` before it parses, so it wants the object."""
+    parsed = parse_sketch_ir(ir_dict)
+    assert parsed.ir is not None
+    return parsed.ir
+
+
+def _path_of(ir_dict: dict):
+    return _ir_obj(ir_dict).entities[0]
+
+
+def test_the_measured_case_is_reported() -> None:
+    """r=5.0 across a 40 mm chord — the exact easy_drawing_1 numbers."""
+    problem = path_geometry_problem(_path_of(_arc_ir(5.0)))
+    assert problem is not None
+    assert "5.0" in problem and "40.0" in problem
+
+
+def test_an_arc_that_can_span_its_chord_is_not_reported() -> None:
+    """Half the chord is the floor, and a radius above it is ordinary geometry."""
+    assert path_geometry_problem(_path_of(_arc_ir(25.0))) is None
+
+
+def test_the_crash_this_guard_prevents_is_real() -> None:
+    """Mutation proof: the site the guard runs in front of still raises without it.
+
+    If this ever stops raising, the guard has become decorative and the test that it
+    prevents a crash is no longer testing anything.
+    """
+    parsed = parse_sketch_ir(_arc_ir(5.0))
+    assert parsed.ir is not None
+    with pytest.raises(PathGeometryError):
+        build_tolerance_report(parsed.ir)
+
+
+def test_verify_answers_instead_of_raising() -> None:
+    report = verify_sketch_ir(_ir_obj(_arc_ir(5.0)))
+    assert report.ok is False
+    codes = [i.code for i in report.issues]
+    assert "path_geometry_invalid" in codes
+    issue = next(i for i in report.issues if i.code == "path_geometry_invalid")
+    # The operator gets the offending entity and the numbers, in both languages.
+    assert "outline" in issue.message_en and "outline" in issue.message_ja
+    assert issue.severity == "error"
+
+
+def test_a_readable_arc_does_not_trip_the_guard() -> None:
+    """The guard must not fire on geometry that resolves — otherwise it blocks everything."""
+    codes = [i.code for i in verify_sketch_ir(_ir_obj(_arc_ir(25.0))).issues]
+    assert "path_geometry_invalid" not in codes
+
+
+def test_policy_classifies_it_as_hard_and_unbuildable() -> None:
+    assert is_hard("path_geometry_invalid")
+    # No emitter can flatten the path, so there is no best-estimate solid to hand over.
+    assert blocks_geometry(["path_geometry_invalid"])

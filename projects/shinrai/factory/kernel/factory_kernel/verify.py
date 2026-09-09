@@ -53,9 +53,11 @@ def reprojection_issue_code() -> str:
 from factory_kernel.ir import (
     REALIZED_FEATURE_TYPES,
     STRUCTURAL_FEATURE_TYPES,
+    PathEntity,
     SketchIR,
     parse_sketch_ir,
 )
+from factory_kernel.paths import path_geometry_problem
 from factory_kernel.merge import parse_ocr_dimensions
 from factory_kernel.hole_normalize import holes_off_plate_count
 from factory_kernel.tolerance import build_tolerance_report
@@ -405,6 +407,47 @@ def verify_sketch_ir(
         return VerifyReport(ok=False, part_family=family, issues=issues, score=0.0)
 
     working = parsed.ir
+
+    # An arc the reader mis-sized — radius 5 across a 40 mm chord — describes no circle.
+    # `path_points` refuses it rather than growing it into a fillet the drawing never
+    # called for, and that refusal is correct. What was wrong is that it arrived
+    # UNCAUGHT: measured 2026-09-09 on easy_drawing_1, PathGeometryError escaped
+    # `build_tolerance_report` below and killed the job with status=failed and an EMPTY
+    # clarify list, so the operator was told nothing at all about a drawing the pipeline
+    # had otherwise read to `dimension_assignment`.
+    #
+    # Ask before anything resolves, because every emitter calls `resolve()` too: this is
+    # not one crash site but eight, and catching it at the tolerance call alone would
+    # only move the traceback from verify to emit.
+    #
+    # It lands with `invalid_ir` in NO_GEOMETRY_CODES rather than riding along as an
+    # always-emit worklist item, and that is deliberate: `resolve()` cannot flatten this
+    # path at all, so there is no best-estimate solid to hand over — the same answer
+    # `emit_failed` gives, reached before the emitter is asked.
+    path_problems: list[tuple[str, str]] = []
+    for ent in working.entities:
+        if not isinstance(ent, PathEntity):
+            continue
+        problem = path_geometry_problem(ent)
+        if problem:
+            path_problems.append((str(ent.id), problem))
+    if path_problems:
+        detail = "; ".join(f"{eid}: {msg}" for eid, msg in path_problems)
+        issues.append(
+            VerifyIssue(
+                code="path_geometry_invalid",
+                message_en=(
+                    f"A path describes a curve that cannot exist ({detail}), so no solid "
+                    "can be built from it. Check the arc radius against the drawing."
+                ),
+                message_ja=(
+                    f"成立しない円弧のため形状を生成できません（{detail}）。"
+                    "図面と円弧半径を照合してください。"
+                ),
+                severity=hard,
+            )
+        )
+        return VerifyReport(ok=False, part_family=family, issues=issues, score=0.0)
 
     fabricated = working.metadata.get("fabricated_dimensions") if isinstance(working.metadata, dict) else None
     if fabricated:

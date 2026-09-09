@@ -81,6 +81,9 @@ _HARD_CODES: frozenset[str] = frozenset(
         "ocr_underfit",
         "holes_off_plate",
         "invalid_ir",
+        # An arc whose radius cannot span its own chord. The reading is wrong, and
+        # `resolve()` refuses the path rather than quietly growing it to fit.
+        "path_geometry_invalid",
         "no_entities",
         "synthetic_dimension",
         "hole_pattern_unresolved",
@@ -163,6 +166,9 @@ NO_GEOMETRY_CODES: frozenset[str] = frozenset(
     {
         "no_entities",     # nothing to build from
         "invalid_ir",      # the IR will not parse
+        # An impossible arc: `resolve()` cannot flatten the path, so EVERY emitter would
+        # raise. Same answer as `emit_failed`, reached before the emitter is asked.
+        "path_geometry_invalid",
         "emit_failed",     # the emitter raised
         "emit_empty",      # the emitter produced no body
         "extrude_height",  # a profile with no thickness is not a solid
