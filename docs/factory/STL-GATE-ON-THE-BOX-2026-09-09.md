@@ -1,9 +1,16 @@
-# The STL gate on the box, at 93245f10 — 3/13, and the two fixtures it was aimed at did not move
+# The STL gate on the box, at 93245f10 — and the day the score went 3/13, then 1/13, for good reasons
 
 Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
 Date: **2026-09-09** · Box: `saveenas@192.168.30.206` (`iiitd-X299-UD4-Pro`)
 Corpus: the 13 customer pairs in `cad_drawings/stl/`, truth from `eval/corpus/drawing_truth.json`
-Records: `docs/factory/phase0-2026-09-09/` (both runs, log + report JSON)
+Records: `docs/factory/phase0-2026-09-09/` (all three runs, log + report JSON)
+
+> ⚠️ **READ §5 AND §6 BEFORE QUOTING ANY NUMBER HERE.** §0–§4 were written before it was
+> discovered that the OCR lane was returning HTTP 500 to every read while reporting itself
+> healthy. Their 3/13 was measured with text reading DISABLED. §5 is that discovery, §6 is
+> the re-run with OCR alive — which scores **1/13**, lower, because reading the text switched
+> on a form-detector that misclassifies this corpus. The sections are kept as written rather
+> than edited, so the correction is legible.
 
 ---
 
@@ -149,3 +156,84 @@ the R5-against-a-40 mm-chord pairing is itself a misread worth tracing.
 **§1 is superseded as a measure of the pipeline.** The gate must be re-run with the OCR lane alive
 before any number here is quoted; treat 3/13 as the floor with text reading disabled, not as the
 current score.
+
+---
+
+## 6. The gate with the OCR lane alive — 1/13, DOWN from 3/13
+
+Re-run on the same SHA with the only change being that OCR now reads
+(`gate_out_20260909-231743`, records alongside). **The score got worse, and that is the
+honest headline.** It is also the most useful result of the day, because the mechanism is
+specific and sits in one function.
+
+| | PASS | FAIL | NO-CAD |
+|---|---|---|---|
+| §1 OCR dead | 3 | 7 | 3 |
+| §6 OCR alive | **1** | 7 | **5** |
+
+| Fixture | OCR dead | OCR alive | |
+|---|---|---|---|
+| `3d_4.png` | **PASS** | **NO-CAD** 5.1 s | ▼ `form_only_no_drawing`, `no_entities` |
+| `3d_1.png` | **PASS** | **NO-CAD** 50.1 s | ▼ `feature_count_underfit`, `dimension_mismatch` |
+| `3d_3_2.png` | FAIL | **NO-CAD** 5.2 s | ▼ `form_only_no_drawing`, `no_entities` |
+| `3d_4_1.png` | FAIL | **NO-CAD** 5.1 s | ▼ `form_only_no_drawing`, `no_entities` |
+| `normaldrawing_1.pdf` | NO-CAD | **FAIL** 68.9 s | ▲ emits a solid now |
+| `normaldrawing_2.pdf` | NO-CAD | **FAIL** 50.3 s | ▲ emits, **4 % volume error** |
+| `complex_drawing_1.pdf` | PASS | PASS | — |
+| the other six | FAIL | FAIL | — |
+
+### The regression has one cause, and it is not the OCR fix
+
+Three of the four losses are the same clarify pair in ~5.1 s: **`form_only_no_drawing`,
+`no_entities`**. That is `form_without_drawing_geometry` in
+`kernel/factory_kernel/document_context.py`, the fast-path for a quote/order cover sheet
+with nothing to model. With OCR dead it could never fire — no text, no form detected — so
+the pipeline modelled the geometry anyway, and `3d_4` passed that way. Reading the text
+turned the detector on, and it is wrong about these sheets:
+
+```python
+def form_without_drawing_geometry(ocr_text, *, source_path=""):
+    kind = infer_doc_kind(ocr_text)
+    if kind not in ("order_form", "quote_request"):
+        return False
+    return score_page_for_drawing(ocr_text) < FORM_GEOMETRY_SCORE_MIN
+
+def score_page_for_drawing(ocr_text):
+    ...
+    if re.search(r"見積依頼|連絡書", text):
+        form_penalty += 3.0
+```
+
+**The judgement is text-only.** It never asks whether geometry was actually found — no CV
+circle count, no entity count, no ink. And this corpus is precisely the case it mishandles:
+these are Japanese fax'd 部品見積依頼書 — parts quotation requests **with the part drawn on
+them**. `easy_drawing_1`'s own OCR opens 部品見積依頼書, which scores a 3.0 penalty against
+being a drawing. The document is both a form and a drawing; the detector is built as though
+those were exclusive.
+
+So the fix is not to revert OCR. It is that a page carrying real geometric evidence must not
+be discarded on the strength of its letterhead. `form_only_no_drawing` should require the
+absence of geometry, not merely the presence of form words.
+
+`3d_1` is a separate, later failure (50.1 s, `feature_count_underfit`) and is not explained
+by this; it needs its own trace.
+
+### What the OCR fix genuinely bought
+
+Both `normaldrawing_*` moved NO-CAD → FAIL: they now produce solids where before there was
+nothing. `normaldrawing_2` lands at **4 % volume error on the correct envelope** — "same
+envelope, more material, look for a missing cutout" — which is one missing feature away from
+passing, and was invisible while the lane was dead.
+
+### Standing
+
+- §1's 3/13 was measured with text reading disabled and is not a baseline.
+- §6's 1/13 is the first honest measurement, and it is depressed by one misclassification
+  costing three fixtures.
+- Neither number should be quoted as the pipeline's accuracy until
+  `form_without_drawing_geometry` consults geometry. That is the highest-yield next fix on
+  the board — three fixtures, one function.
+- The `PathGeometryError` crash from §5 is fixed (`path_geometry_invalid`) but **is not in
+  this run** — the run used the image built before it. `easy_drawing_1` still shows the
+  crash's empty clarify here; the fix converts that to a stated blocker, and needs a rebuild
+  to appear.
