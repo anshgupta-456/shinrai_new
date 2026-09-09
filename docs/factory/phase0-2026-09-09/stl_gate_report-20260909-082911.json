@@ -1,0 +1,358 @@
+{
+  "tolerance": 0.02,
+  "rows": [
+    {
+      "drawing": "3d_1.png",
+      "truth": "3d_1 - Copy.stl",
+      "job": "8ed5ad6ab2bb41dc83c6deb57f09389e",
+      "status": "ready",
+      "seconds": 45.1,
+      "clarify": [
+        "synthetic_dimension",
+        "feature_count_underfit",
+        "dimension_mismatch"
+      ],
+      "verdict": "PASS",
+      "ours_mm": [
+        1830.0,
+        500.0,
+        1.0
+      ],
+      "truth_mm": [
+        1830.0,
+        500.0,
+        1.0
+      ],
+      "truth_bodies": 5,
+      "ours_bodies": 1,
+      "dim_err_pct": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "vol_err_pct": 0.52,
+      "detail": "matches within tolerance"
+    },
+    {
+      "drawing": "3d_2.png",
+      "truth": "3d_2.stl",
+      "job": "9812a47794b94f2cbb5cd7b4a388a2ef",
+      "status": "ready",
+      "seconds": 35.1,
+      "clarify": [
+        "synthetic_dimension",
+        "feature_count_underfit",
+        "dimension_mismatch"
+      ],
+      "verdict": "FAIL",
+      "ours_mm": [
+        150.0,
+        90.0,
+        3.2
+      ],
+      "truth_mm": [
+        171.0,
+        90.0,
+        45.5
+      ],
+      "truth_bodies": 2,
+      "ours_bodies": 1,
+      "dim_err_pct": [
+        12.28,
+        0.0,
+        92.97
+      ],
+      "vol_err_pct": 26.73,
+      "detail": "wrong size/aspect: 3.2 vs 45.5 mm (93% off)"
+    },
+    {
+      "drawing": "3d_3_1.png",
+      "truth": "3d_3_1_2_3.stl",
+      "job": "aef77fcd554b4c4c9071977792cf9577",
+      "status": "ready",
+      "seconds": 35.1,
+      "clarify": [
+        "feature_count_underfit",
+        "dimension_mismatch"
+      ],
+      "verdict": "FAIL",
+      "ours_mm": [
+        446.0,
+        100.0,
+        9.0
+      ],
+      "truth_mm": [
+        360.0,
+        100.0,
+        49.0
+      ],
+      "truth_bodies": 3,
+      "ours_bodies": 1,
+      "dim_err_pct": [
+        23.89,
+        0.0,
+        81.63
+      ],
+      "vol_err_pct": 17.26,
+      "detail": "wrong size/aspect: 9.0 vs 49.0 mm (82% off)"
+    },
+    {
+      "drawing": "3d_3_2.png",
+      "truth": "3d_3_1_2_3.stl",
+      "job": "0893b2a3bddb4cb78739aa550677538f",
+      "status": "ready",
+      "seconds": 40.1,
+      "clarify": [
+        "dimension_mismatch"
+      ],
+      "verdict": "FAIL",
+      "ours_mm": [
+        360.0,
+        100.0,
+        12.0
+      ],
+      "truth_mm": [
+        360.0,
+        100.0,
+        49.0
+      ],
+      "truth_bodies": 3,
+      "ours_bodies": 1,
+      "dim_err_pct": [
+        0.0,
+        0.0,
+        75.51
+      ],
+      "vol_err_pct": 39.53,
+      "detail": "wrong size/aspect: 12.0 vs 49.0 mm (76% off)"
+    },
+    {
+      "drawing": "3d_3_3.png",
+      "truth": "3d_3_1_2_3.stl",
+      "job": "6d160d3fdade46aeb59276895410ce73",
+      "status": "ready",
+      "seconds": 35.1,
+      "clarify": [
+        "feature_count_underfit",
+        "dimension_mismatch"
+      ],
+      "verdict": "FAIL",
+      "ours_mm": [
+        310.0,
+        100.0,
+        9.0
+      ],
+      "truth_mm": [
+        360.0,
+        100.0,
+        49.0
+      ],
+      "truth_bodies": 3,
+      "ours_bodies": 1,
+      "dim_err_pct": [
+        13.89,
+        0.0,
+        81.63
+      ],
+      "vol_err_pct": 18.5,
+      "detail": "wrong size/aspect: 9.0 vs 49.0 mm (82% off)"
+    },
+    {
+      "drawing": "3d_4.png",
+      "truth": "3d_4.stl",
+      "job": "201949ce88d8488f85e4ec24093e5489",
+      "status": "ready",
+      "seconds": 25.1,
+      "clarify": [
+        "feature_count_underfit"
+      ],
+      "verdict": "PASS",
+      "ours_mm": [
+        128.0,
+        128.0,
+        6.0
+      ],
+      "truth_mm": [
+        128.0,
+        128.0,
+        6.0
+      ],
+      "truth_bodies": 2,
+      "ours_bodies": 1,
+      "dim_err_pct": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "vol_err_pct": 0.6,
+      "detail": "matches within tolerance"
+    },
+    {
+      "drawing": "3d_4_1.png",
+      "truth": "3d_4.stl",
+      "job": "8c6c27a018bc43ba8f753068a319512a",
+      "status": "ready",
+      "seconds": 25.1,
+      "clarify": [
+        "dimension_mismatch"
+      ],
+      "verdict": "FAIL",
+      "ours_mm": [
+        70.0,
+        17.0096,
+        15.0
+      ],
+      "truth_mm": [
+        70.0,
+        150.0,
+        9.0
+      ],
+      "truth_bodies": 2,
+      "ours_bodies": 1,
+      "dim_err_pct": [
+        53.33,
+        75.7,
+        66.67
+      ],
+      "vol_err_pct": 72.45,
+      "detail": "wrong size/aspect: 17.0 vs 70.0 mm (76% off)"
+    },
+    {
+      "drawing": "3d_5.png",
+      "truth": "3d_5.stl",
+      "job": "36f75ff75cec4734a0a36346fa53cd84",
+      "status": "ready",
+      "seconds": 35.1,
+      "clarify": [
+        "synthetic_dimension",
+        "feature_count_underfit",
+        "dimension_mismatch"
+      ],
+      "verdict": "FAIL",
+      "ours_mm": [
+        150.0,
+        90.0,
+        3.2
+      ],
+      "truth_mm": [
+        171.0,
+        90.0,
+        45.5
+      ],
+      "truth_bodies": 2,
+      "ours_bodies": 1,
+      "dim_err_pct": [
+        12.28,
+        0.0,
+        92.97
+      ],
+      "vol_err_pct": 26.73,
+      "detail": "wrong size/aspect: 3.2 vs 45.5 mm (93% off)"
+    },
+    {
+      "drawing": "complex_drawing_1.pdf",
+      "truth": "complex_drawing_1.stl",
+      "job": "6a2ce67d81d74839b181a36342a1a633",
+      "status": "ready",
+      "seconds": 35.8,
+      "clarify": [
+        "feature_count_underfit",
+        "dimension_mismatch"
+      ],
+      "verdict": "PASS",
+      "ours_mm": [
+        495.0,
+        660.0,
+        6.0
+      ],
+      "truth_mm": [
+        495.0,
+        660.0,
+        6.0
+      ],
+      "truth_bodies": 1,
+      "ours_bodies": 1,
+      "dim_err_pct": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "vol_err_pct": 0.86,
+      "detail": "matches within tolerance"
+    },
+    {
+      "drawing": "complex_drawing_2.pdf",
+      "truth": "complex_drawing_2.stl",
+      "job": "56fc44831eec4810a39ef945e27037a4",
+      "status": "ready",
+      "seconds": 36.9,
+      "clarify": [
+        "feature_count_underfit",
+        "dimension_mismatch"
+      ],
+      "verdict": "FAIL",
+      "ours_mm": [
+        531.6,
+        480.0,
+        2.0
+      ],
+      "truth_mm": [
+        600.0,
+        480.0,
+        15.0
+      ],
+      "truth_bodies": 1,
+      "ours_bodies": 1,
+      "dim_err_pct": [
+        11.4,
+        0.0,
+        86.67
+      ],
+      "vol_err_pct": 16.48,
+      "detail": "wrong size/aspect: 2.0 vs 15.0 mm (87% off)"
+    },
+    {
+      "drawing": "easy_drawing_1.pdf",
+      "truth": "easy_drawing_1.stl",
+      "job": "ec4638a167c644c5bc175a35955d0fa6",
+      "status": "needs_clarify",
+      "seconds": 5.0,
+      "clarify": [
+        "source_pages_unread",
+        "no_entities"
+      ],
+      "verdict": "NO-CAD",
+      "detail": "the pipeline produced no solid"
+    },
+    {
+      "drawing": "normaldrawing_1.pdf",
+      "truth": "normaldrawing_1.stl",
+      "job": "e0dae82123c84cb49ea6472c9ac0fc95",
+      "status": "needs_clarify",
+      "seconds": 61.2,
+      "clarify": [
+        "hole_position",
+        "gauge_unread",
+        "synthetic_dimension",
+        "dimension_mismatch",
+        "emit_failed",
+        "manufacturing_emit_failed"
+      ],
+      "verdict": "NO-CAD",
+      "detail": "the pipeline produced no solid"
+    },
+    {
+      "drawing": "normaldrawing_2.pdf",
+      "truth": "normaldrawing_2.stl",
+      "job": "4f9f9be3c3c04e3aa94cda75304d53d3",
+      "status": "needs_clarify",
+      "seconds": 5.1,
+      "clarify": [
+        "source_pages_unread",
+        "no_entities"
+      ],
+      "verdict": "NO-CAD",
+      "detail": "the pipeline produced no solid"
+    }
+  ]
+}
