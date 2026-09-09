@@ -1,0 +1,19 @@
+# Final gate, 2026-09-10, all fixes live (image built from 4fd51d6d).
+# Captured from the run monitor; the box went unreachable before the JSON
+# report could be copied off, so this log is the record for this run.
+
+  NO-CAD      3d_1.png                                 50.4s  the pipeline produced no solid
+  FAIL        3d_2.png                                 40.1s  wrong size/aspect: 3.2 vs 45.5 mm (93% off)
+  FAIL        3d_3_1.png                               40.4s  wrong size/aspect: 9.0 vs 49.0 mm (82% off)
+  FAIL        3d_3_2.png                               40.1s  wrong size/aspect: 12.0 vs 49.0 mm (76% off)
+  FAIL        3d_3_3.png                               40.3s  wrong size/aspect: 9.0 vs 49.0 mm (82% off)
+  PASS        3d_4.png                                 30.1s  matches within tolerance
+  FAIL        3d_4_1.png                               30.1s  wrong size/aspect: 17.0 vs 70.0 mm (76% off)
+  FAIL        3d_5.png                                 40.1s  wrong size/aspect: 3.2 vs 45.5 mm (93% off)
+  PASS        complex_drawing_1.pdf                    45.1s  matches within tolerance
+  FAIL        complex_drawing_2.pdf                    45.1s  wrong size/aspect: 2.0 vs 15.0 mm (87% off)
+  NO-CAD      easy_drawing_1.pdf                       45.1s  the pipeline produced no solid
+  FAIL        normaldrawing_1.pdf                      70.5s  same envelope, more material (64% volume error)
+  FAIL        normaldrawing_2.pdf                      45.1s  same envelope, more material (4% volume error)
+
+=== 2/13 matched the ground truth (tol 2%) ===
