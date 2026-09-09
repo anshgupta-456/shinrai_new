@@ -23,8 +23,12 @@ from factory_kernel.stock_gauge import is_stock
 # CASE-SENSITIVELY with (?-i:O), and only when no letter precedes it: this pattern is
 # IGNORECASE as a whole, so a bare o would turn every "No. 1393" and "No. 5334" in these
 # fax headers into a hole. Both strings appear in this corpus.
+# A dollar sign is the other common OCR misread of φ on these faxes: normaldrawing_1
+# prints its hole callouts as "$13" and "$3" for what the sheet says are 4-φ13 and
+# 2-φ10. Guarded against a preceding letter or digit so it cannot eat a price or a
+# trailing figure; these are JP sheets, where money is written in yen, not dollars.
 _RE_DIAMETER = re.compile(
-    r"(?:φ|Φ|ø|Ø|の|直径|DIA\.?|D\s*[=:]\s*|(?<![A-Za-z])(?-i:O)\s*)(\d+(?:\.\d+)?)\s*(mm|in|\"|″)?",
+    r"(?:φ|Φ|ø|Ø|の|直径|DIA\.?|D\s*[=:]\s*|(?<![A-Za-z])(?-i:O)\s*|(?<![A-Za-z0-9])[$]\s*)(\d+(?:\.\d+)?)\s*(mm|in|\"|″)?",
     re.IGNORECASE,
 )
 _RE_RADIUS = re.compile(
