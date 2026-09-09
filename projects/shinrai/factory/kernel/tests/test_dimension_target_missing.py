@@ -92,3 +92,29 @@ def test_policy_is_hard_but_still_ships_a_model() -> None:
     assert is_hard("dimension_target_missing")
     # The contradiction is worth blocking a QUOTE over, not worth refusing to build.
     assert blocks_geometry(["dimension_target_missing"]) is False
+
+
+def test_an_orphaned_HOLE_target_is_left_to_feature_count_underfit() -> None:
+    """Calibration, measured over all 13 fixtures on 2026-09-10.
+
+    The broad version of this check fired on 9 of them, including complex_drawing_1 which
+    PASSES the gate. Orphan ratios ran 0.94 / 0.82 / 0.80 / 0.69 with no threshold that
+    separates a broken read from a working one, because orphaned hole targets are ORDINARY:
+    the reader measures holes the feature lane does not realize, and feature_count_underfit
+    already reports exactly that. A second hard code saying the same thing devalues both.
+    """
+    for target in ("h1", "h2_center", "h1.center_x", "h3.center.y", "bolt_circle_1", "cf1"):
+        codes = _codes(_ir([
+            {"id": "d1", "type": "linear", "target": target, "value": 20.0, "source": "vlm"},
+        ]))
+        assert "dimension_target_missing" not in codes, target
+
+
+def test_an_orphaned_PROFILE_extent_still_fires() -> None:
+    """`plate1.w` against a circle-only model is the reader measuring one shape and
+    building another — which is 3d_1, and is the whole point of the code."""
+    for target in ("plate1.w", "plate2.h", "slot1.w"):
+        codes = _codes(_ir([
+            {"id": "d1", "type": "linear", "target": target, "value": 1830.0, "source": "vlm"},
+        ]))
+        assert "dimension_target_missing" in codes, target

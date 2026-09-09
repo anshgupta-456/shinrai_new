@@ -464,16 +464,26 @@ def verify_sketch_ir(
     # This does not block the build — always-emit still hands over the best model there is —
     # but it is quote-critical: numbers the drawing states are not in the solid, so the part
     # may not be the shape that was ordered.
+    # Restricted to `<id>.w` / `<id>.h` — the EXTENTS of a profile — and calibrated against
+    # the corpus rather than guessed. Measured over all 13 fixtures 2026-09-10, the broad
+    # version fired on 9 of them including complex_drawing_1, which PASSES; orphan ratios ran
+    # 0.94 (3d_1) down through 0.80, 0.69 with no threshold separating a broken read from a
+    # working one. The reason is that orphaned HOLE targets — h1, h2, h1.center_x — are
+    # ordinary here: the reader routinely measures holes the feature lane does not realize,
+    # and `feature_count_underfit` already says so. Repeating it as a second hard code makes
+    # both worthless.
+    #
+    # An outline is different. `plate1.w` on a model whose only entities are circles is the
+    # reader having measured one shape and built another, which is 3d_1 exactly.
     known_ids = {str(e.id) for e in working.entities} | {str(f.id) for f in working.features}
-    _SCALAR_TARGETS = {"thickness", "t", "depth", "extrude", "height"}
     orphaned: list[tuple[str, str]] = []
     for dim in working.dimensions or []:
         target = str(getattr(dim, "target", "") or "")
         low = target.lower()
-        if not target or low in _SCALAR_TARGETS or low.endswith(".t"):
+        if not low.endswith(".w") and not low.endswith(".h"):
             continue
-        eid = target.split(".", 1)[0] if "." in target else target
-        if eid not in known_ids:
+        eid = target.split(".", 1)[0]
+        if eid and eid not in known_ids:
             orphaned.append((str(getattr(dim, "id", "") or "?"), target))
     if orphaned:
         shown = ", ".join(f"{t} ({i})" for i, t in orphaned[:6])
