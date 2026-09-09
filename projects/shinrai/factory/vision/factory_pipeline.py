@@ -230,9 +230,23 @@ def _stamp_cv_circles(payload: dict[str, Any], image_path: Path) -> None:
         from engineering_parser.circles import detect_circles
 
         res = detect_circles(image_path)
-    except Exception:  # noqa: BLE001 — detector is advisory; never block the pipeline
+    except Exception as exc:  # noqa: BLE001 — detector is advisory; never block the pipeline
+        # Advisory, but never mute. `circles.py` states the rule itself: "Graceful
+        # degradation that says nothing is indistinguishable from a drawing with no holes
+        # in it." A crash here and a plate with no holes both used to leave
+        # cv_circle_count unset, and the pipeline cannot tell those apart afterwards.
+        print(f"[factory] cv circles failed: {type(exc).__name__}: {exc}", flush=True)
         return
     if not res.available:
+        from engineering_parser import cv_backend_status
+
+        st = cv_backend_status()
+        # available=True here means OpenCV loaded and the IMAGE is what failed.
+        print(
+            f"[factory] cv circles unavailable: opencv_available={st.available} "
+            f"detail={st.detail} image={image_path.name}",
+            flush=True,
+        )
         return
     meta = payload.setdefault("metadata", {})
     if isinstance(meta, dict):
