@@ -40,6 +40,11 @@ if str(_EVAL) not in sys.path:
     sys.path.insert(0, str(_EVAL))
 
 from stl_ground_truth import compare_multibody  # noqa: E402
+from sheet_truth import (  # noqa: E402
+    disagrees_with_stl,
+    load_sheets,
+    score as score_sheet,
+)
 
 DRAWING_SUFFIXES = (".pdf", ".png", ".jpg", ".jpeg", ".tif", ".tiff")
 TERMINAL = {"ready", "failed", "needs_clarify"}
@@ -108,6 +113,7 @@ def find_pairs(folder: Path) -> tuple[list[tuple[Path, Path]], list[Path]]:
 def run_one(
     client: httpx.Client, drawing: Path, truth: Path, *, api: str, tenant: str,
     tol: float, timeout_s: float, out_dir: Path, extra_headers: dict[str, str] | None = None,
+    sheets: dict | None = None,
 ) -> dict:
     """``extra_headers`` rides on the upload only — ``x-factory-switches`` for an A/B
     config (phase0_ab.py); the API refuses it unless overrides are enabled there."""
@@ -153,6 +159,7 @@ def run_one(
         ours_path.write_bytes(stl.content)
     except Exception:  # noqa: BLE001
         row.update(verdict="NO-CAD", detail="the pipeline produced no solid")
+        row.update(_sheet_row(drawing.name, None, tol=tol, sheets=sheets))
         return row
 
     try:
@@ -173,7 +180,23 @@ def run_one(
         vol_err_pct=result["volume_error_pct"],
         detail=result["findings"][0],
     )
+    row.update(_sheet_row(drawing.name, result["ours"]["bounds_mm"], tol=tol, sheets=sheets))
     return row
+
+
+def _sheet_row(name: str, bounds, *, tol: float, sheets: dict | None) -> dict:
+    """The second verdict: does the solid match what the DRAWING says?
+
+    Separate from the STL verdict on purpose. The STL proves manufacture; several of
+    these STLs are the FORMED part while the pipeline correctly emits the flat blank, so
+    on those pairs the STL verdict is not evidence about the reader. `sheet_disagrees`
+    marks exactly those.
+    """
+    sh = score_sheet(name, bounds, tol=tol, sheets=sheets or {})
+    out = {"sheet_verdict": sh["verdict"], "sheet_detail": sh.get("detail", "")}
+    if sheets and disagrees_with_stl(name, sheets):
+        out["sheet_disagrees_with_stl"] = True
+    return out
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -184,6 +207,10 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--tol", type=float, default=0.02, help="relative tolerance (default 2%%)")
     ap.add_argument("--timeout", type=float, default=900.0, help="per-drawing seconds")
     ap.add_argument("--out", type=Path, default=None, help="where to write our STLs + report")
+    ap.add_argument(
+        "--truth-json", type=Path, default=None, dest="truth_json",
+        help="hand-read sheet truth (default eval/corpus/drawing_truth.json)",
+    )
     args = ap.parse_args(argv)
 
     folder = args.pairs
@@ -205,12 +232,16 @@ def main(argv: list[str] | None = None) -> int:
         print(f"  UNPAIRED (skipped): {p.name}")
     print()
 
+    sheets = load_sheets(args.truth_json)
+    if not sheets:
+        print("NOTE: no hand-read sheet truth loaded - sheet verdicts will be blank." + "\n")
+
     rows: list[dict] = []
     with httpx.Client() as client:
         for drawing, truth in pairs:
             row = run_one(
                 client, drawing, truth, api=args.api.rstrip("/"), tenant=args.tenant,
-                tol=args.tol, timeout_s=args.timeout, out_dir=out_dir,
+                tol=args.tol, timeout_s=args.timeout, out_dir=out_dir, sheets=sheets,
             )
             rows.append(row)
             print(
@@ -220,7 +251,21 @@ def main(argv: list[str] | None = None) -> int:
 
     passed = sum(1 for r in rows if r["verdict"] == "PASS")
     print()
-    print(f"=== {passed}/{len(rows)} matched the ground truth (tol {args.tol * 100:.0f}%) ===")
+    print(f"=== {passed}/{len(rows)} matched the customer STL (tol {args.tol * 100:.0f}%) ===")
+
+    # The second question, and on this corpus the more informative one: does the solid
+    # match what the DRAWING says? Scored only where a human has read the sheet, and
+    # `None` elsewhere — an unmeasured drawing is not a miss.
+    judged = [r for r in rows if r.get("sheet_verdict") is not None]
+    if judged:
+        sheet_pass = sum(1 for r in judged if r["sheet_verdict"] == "PASS")
+        print(f"=== {sheet_pass}/{len(judged)} matched the SHEET "
+              f"({len(rows) - len(judged)} of {len(rows)} have no hand-read truth) ===")
+        for r in judged:
+            if r["sheet_verdict"] == "PASS" and r["verdict"] != "PASS":
+                note = " [STL is not the drawn part]" if r.get("sheet_disagrees_with_stl") else ""
+                print(f"      {r['drawing']}: reads the drawing correctly, "
+                      f"STL says {r['verdict']}{note}")
     for r in rows:
         if r["verdict"] in ("PASS",):
             continue
