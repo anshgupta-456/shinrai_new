@@ -37,10 +37,15 @@ _RE_RADIUS = re.compile(
     re.IGNORECASE,
 )
 # Sheet gauge / thickness. Do NOT bare-match trailing "t:" inside English words
-# (Height: 340 / Width: 100) — that produced 340mm "thickness" cubes on hoppers.
-# [tłⅠ†] covers common OCR misreads of a handwritten "t" glyph; require non-letter before t.
+# (Height: 340 / Width: 100) - that produced 340mm "thickness" cubes on hoppers.
+# [łⅠ†] are OCR misreads of a handwritten "t", and they are held to a STRICTER
+# rule than a real t: they must START a token. MEASURED 2026-09-10 on 3d_3_2, where
+# "ヨーł6" in the title-block noise was read as a 6mm sheet - a thickness the drawing
+# never states, on a sheet whose real gauge (9t, handwritten) the OCR cannot see at all.
+# A false gauge is worse than none: it satisfies every "did we read a thickness" check
+# and blocks the lanes that exist to fill that hole.
 _RE_THICKNESS = re.compile(
-    r"(?:(?<![A-Za-z])[tłⅠ†]\s*[=:＝]?\s*|厚\s*[=:＝]?\s*|板厚\s*[=:＝]?\s*)"
+    r"(?:(?<![A-Za-z])[tT]\s*[=:＝]?\s*|(?<![^\s(\[])[łⅠ†]\s*[=:＝]?\s*|厚\s*[=:＝]?\s*|板厚\s*[=:＝]?\s*)"
     r"(\d+(?:\.\d+)?)\s*(mm|in|\"|″)?",
     re.IGNORECASE,
 )

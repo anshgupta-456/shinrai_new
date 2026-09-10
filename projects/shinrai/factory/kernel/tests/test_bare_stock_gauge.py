@@ -73,3 +73,23 @@ def test_every_stock_gauge_is_readable_bare() -> None:
 def test_the_thinner_gauge_wins_on_a_multi_gauge_sheet() -> None:
     """normaldrawing_2 carries t1.6 and t3.2 parts; min matches the reads above."""
     assert harvest_sheet_thickness("1.6t and 3.2t") == 1.6
+
+
+def test_a_misread_glyph_in_the_middle_of_kana_is_not_a_gauge() -> None:
+    """MEASURED 2026-09-10 on 3d_3_2: `ヨーł6` in title-block noise read as a 6mm sheet.
+
+    `ł`, `Ⅰ` and `†` are OCR misreads of a handwritten `t`, so they are held to a stricter
+    rule than a real `t`: they must START a token. A false gauge is worse than none — it
+    satisfies every "did we read a thickness" check and blocks the lanes that exist to
+    fill that hole, which is exactly what it did to the size-note re-read on the one sheet
+    that needed it.
+    """
+    assert harvest_sheet_thickness("\u30e8\u30fc\u01426") is None
+    # a real misread, standing on its own, still reads
+    assert harvest_sheet_thickness(" \u01426") == 6.0
+
+
+def test_the_ordinary_thickness_forms_are_untouched() -> None:
+    for text, want in (("t=3.2", 3.2), ("t3.2", 3.2), ("\u677f\u539a 3.2", 3.2),
+                       ("\u539a=6", 6.0), ("3.2t", 3.2), ("SPHC 3.2t", 3.2)):
+        assert harvest_sheet_thickness(text) == want, text
