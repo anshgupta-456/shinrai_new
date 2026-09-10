@@ -2489,20 +2489,27 @@ def _apply_size_note(
     Fail-soft and silent-never: switch off, no page, no endpoint, an unreadable note or an
     implausible number and the IR is returned untouched.
     """
-    if image_path is None:
+    def _skip(why: str) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+        # Declining is fine; declining SILENTLY is how a lane sits dead for a week.
+        print(f"[factory] size note re-read: {why}", flush=True)
         return ir, []
+
     try:
         from note_reread import note_reread_enabled, read_size_note
 
         if not note_reread_enabled():
-            return ir, []
+            return ir, []          # off is not news
+        if image_path is None:
+            return _skip("no page handed to the corrections")
         from factory_kernel.merge import harvest_sheet_thickness
 
-        if harvest_sheet_thickness(ocr_text or "") is not None:
-            return ir, []          # the page said it; a model does not get to argue
+        harvested = harvest_sheet_thickness(ocr_text or "")
+        if harvested is not None:
+            # the page said it; a model does not get to argue
+            return _skip(f"the text already gives {harvested:g} mm")
         note = read_size_note(image_path)
         if not note or "thickness_mm" not in note:
-            return ir, []
+            return _skip("the note could not be read")
         t = float(note["thickness_mm"])
         add = next(
             (o for o in (ir.get("ops") or [])
@@ -2510,8 +2517,10 @@ def _apply_size_note(
              and float(o.get("height") or 0) > 0),
             None,
         )
-        if add is None or abs(float(add.get("height") or 0) - t) < 1e-9:
-            return ir, []
+        if add is None:
+            return _skip("no add op to apply it to")
+        if abs(float(add.get("height") or 0) - t) < 1e-9:
+            return _skip(f"already {t:g} mm")
         was = float(add.get("height") or 0)
         out = dict(ir)
         out["ops"] = [dict(o) if o is not add else {**o, "height": t}

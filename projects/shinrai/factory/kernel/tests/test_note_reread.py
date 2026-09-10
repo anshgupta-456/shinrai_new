@@ -192,8 +192,11 @@ def test_a_harvested_gauge_still_wins() -> None:
     hole — it never competes with a read."""
     src = _pipeline_src()
     body = src[src.index("def _apply_size_note("):src.index("def _apply_stock_gauge(")]
-    assert "harvest_sheet_thickness(ocr_text or \"\") is not None" in body
-    assert "return ir, []" in body
+    assert "harvest_sheet_thickness(ocr_text" in body      # it is consulted
+    assert "harvested is not None" in body                  # and a hit ends the lane
+    # the decline is spoken, not silent — a lane that cannot say it declined is how one
+    # sits dead for a week
+    assert "_skip(" in body
 
 
 def test_every_call_site_hands_over_the_page() -> None:
