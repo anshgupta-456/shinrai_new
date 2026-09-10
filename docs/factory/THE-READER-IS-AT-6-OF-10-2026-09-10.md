@@ -72,3 +72,26 @@ this is why. The three items under it now read differently:
   fixes in the corpus, because each is one number away from a correct part.
 * **The STL gate should keep running** — it is the manufacturing check — but it should be
   quoted alongside the sheet verdict, never alone. `run_stl_gate` now prints both.
+
+
+## Measured after the fact: the handwritten note is not machine-readable
+
+The obvious next move is to parse the note that carries everything — outline, thickness
+and quantity in one line. It does not work with the current lane.
+
+`3d_3_2`'s OCR is 648 characters and **the note is not in it at all**. Asked to read the
+full page, PaddleOCR returns 44 items and none of them is it. Cropped to the bottom strip
+and upscaled 2x, it returns the title-block boilerplate around the note — 三角法, the
+tolerance line, the drawing number 040 — and still not the note itself. The handwriting is
+too loose for the `japan` model.
+
+Worse, the thickness the harvest *does* find on that sheet is noise: 6.0, out of `ヨーł6`,
+where `ł` is one of the OCR misreads of `t` in `_RE_THICKNESS`. So the sheet's real 9t is
+invisible while a false 6 is legible, and the IR's 12 came from the vision model reading
+the side view's web.
+
+That leaves one credible route to these notes, and it is not OCR: the VLM already looks at
+the page, and reading a short handwritten line is the kind of thing it is good at and
+PaddleOCR is not. Asked as one bounded question — "what does the handwritten note at the
+foot of this sheet say?" — it fails safe: no answer, no change. That is worth trying before
+anything else on `3d_3_2`, because the note settles the thickness outright.
