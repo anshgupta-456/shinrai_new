@@ -95,3 +95,49 @@ the page, and reading a short handwritten line is the kind of thing it is good a
 PaddleOCR is not. Asked as one bounded question — "what does the handwritten note at the
 foot of this sheet say?" — it fails safe: no answer, no change. That is worth trying before
 anything else on `3d_3_2`, because the note settles the thickness outright.
+
+
+---
+
+## The VLM does read these notes — and the lane still cannot land them
+
+Built and measured 2026-09-10. `vision/note_reread.py` asks the vision model ONE bounded
+question about the page and validates the answer. Against the two blocked fixtures, from
+the **full page**, no crop needed:
+
+| fixture | reply | the sheet |
+|---|---|---|
+| `3d_3_2` | `{"thickness_mm": 9, "span_a_mm": 100, "span_b_mm": 360}` | 9t x 100 x 360 |
+| `3d_4_1` | `{"thickness_mm": 9, "span_a_mm": 70, "span_b_mm": 150}` | 70 x 150 x 9 |
+
+Every number right, including the two the OCR lane cannot produce at all. The lane reads
+TEXT and never coordinates, is tagged `vlm` so it cannot outrank a positioned read, and
+runs only where the text gave no thickness.
+
+**And the gate did not move.** The log says why, now that the lane can speak:
+
+    [factory] size note re-read: already 9 mm
+
+It read the note, found the add op ALREADY at 9 mm, and correctly declined as a no-op —
+while the job that shipped carries `height: 12.0`, twice, on the same profile, with no
+`thickness_source` and no `size_note_reread` on its metadata.
+
+**So the IR that ships is not the IR the corrections touched.** Something downstream
+replaces it with a candidate carrying duplicated 12.0 ops — 12 being the side view's web,
+not the plate. Two identical add ops on one profile is the same smell `3d_1` has, where
+four of them plus a self-cancelling cut produce an empty solid.
+
+That is the next thing to chase, and it is worth saying plainly what it means: on this
+fixture the thickness was **already correct** before the last stage, and a later stage put
+a wrong number back. Three separate lanes — the gauge harvest, the stock snap, the size
+note — were all working on an IR that was then discarded.
+
+### Two fixes that did land on the way
+
+* **A false gauge from kana noise.** `ヨーł6` in 3d_3_2's garbled title block satisfied
+  `_RE_THICKNESS` and returned a 6 mm sheet. A false gauge is worse than none: it answers
+  every "did we read a thickness" check, and it was blocking the size-note lane on the one
+  drawing that lane exists for. The OCR misreads of `t` (`ł`, `Ⅰ`, `†`) must now start a
+  token; a real `t` is unchanged.
+* **Nineteen switches the deploy could not set** — including `FACTORY_ALWAYS_EMIT` and the
+  whole ink lane. See §6 of `ARCHITECTURE-REVIEW-2026-09-10.md`.
