@@ -79,10 +79,14 @@ def test_a_sheet_whose_stl_IS_the_part_is_not_flagged() -> None:
 def test_an_unmeasured_sheet_is_not_a_miss() -> None:
     """None, never FAIL.
 
-    Only five of the thirteen have hand-read truth. Counting the other eight as failures
-    is how a corpus with partial truth quietly becomes a bad score.
+    Twelve of the thirteen now have hand-read truth, and 3d_1 does not. Counting a sheet
+    nobody has read as a failure is how a corpus with partial truth quietly becomes a bad
+    score.
     """
-    assert score("3d_3_2.png", [360.0, 100.0, 12.0], tol=0.02, sheets=SHEETS)["verdict"] is None
+    # 3d_1 is deliberately absent from the truth file: its own read is broken (pixel
+    # coordinates escaping as millimetres) and no truth was entered for a sheet nobody
+    # read by hand.
+    assert score("3d_1.png", [9710.0, 9640.0, 1.0], tol=0.02, sheets=SHEETS)["verdict"] is None
 
 
 def test_no_solid_is_reported_against_what_was_expected() -> None:
@@ -100,3 +104,33 @@ def test_a_wrong_thickness_does_not_pass_on_outline_alone() -> None:
 def test_a_missing_truth_file_degrades_to_silence() -> None:
     assert load_sheets(Path("does-not-exist.json")) == {}
     assert score("anything.pdf", [1.0, 2.0, 3.0], tol=0.02, sheets={})["verdict"] is None
+
+
+
+def test_the_flat_blank_sheets_are_recorded_as_disagreeing_with_their_STL() -> None:
+    """The five sheets whose handwritten note gives a FLAT blank while the STL is formed.
+
+    3d_3_1 and 3d_3_3 print "9t x 100 x 446" and "9t x 100 x 310" at the foot, and the
+    pipeline produces exactly those. Their STLs are the formed bracket at 360 x 100 x 49,
+    so the STL gate scores a perfect read as an 82 % miss.
+    """
+    for name in ("3d_3_1.png", "3d_3_2.png", "3d_3_3.png", "complex_drawing_2.pdf"):
+        assert disagrees_with_stl(name, SHEETS) is True, name
+
+
+@pytest.mark.parametrize("drawing,bounds", [
+    ("3d_3_1.png", [446.0, 100.0, 9.0]),   # measured output, exactly the sheet
+    ("3d_3_3.png", [310.0, 100.0, 9.0]),
+    ("3d_4.png", [128.0, 128.0, 6.0]),
+])
+def test_the_3d_sheets_the_pipeline_reads_correctly(drawing, bounds) -> None:
+    assert score(drawing, bounds, tol=0.02, sheets=SHEETS)["verdict"] == "PASS"
+
+
+def test_a_page_with_no_confident_thickness_is_not_scored() -> None:
+    """3d_2's gauge is not readable on the scan, so it is null and the page is skipped.
+
+    Recording a guessed thickness would put a wrong number into the file everything else
+    is measured against.
+    """
+    assert score("3d_2.png", [150.0, 90.0, 3.2], tol=0.02, sheets=SHEETS)["verdict"] is None
