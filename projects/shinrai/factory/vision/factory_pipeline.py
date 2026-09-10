@@ -1868,7 +1868,8 @@ async def _run_factory_fugu_pipeline(
             # This branch reached neither correction, and it is the branch
             # normaldrawing_1 takes — the sheet whose arc is 64 % of its volume.
             grounded_dict, sheet_notes = apply_sheet_corrections(
-                grounded_ir.model_dump(), payload=payload, ocr_text=ocr_text
+                grounded_ir.model_dump(), payload=payload, ocr_text=ocr_text,
+                image_path=image_path,
             )
             if sheet_notes:
                 grounded_dict["clarify"] = [
@@ -1903,7 +1904,7 @@ async def _run_factory_fugu_pipeline(
                 part_family_hint=str(plan.part_family or "unknown"),
             )
             merged, chain_notes = apply_sheet_corrections(
-                merged, payload=payload, ocr_text=ocr_text
+                merged, payload=payload, ocr_text=ocr_text, image_path=image_path
             )
             if chain_notes:
                 merged["clarify"] = [*(merged.get("clarify") or []), *chain_notes]
@@ -1995,7 +1996,7 @@ async def _run_factory_fugu_pipeline(
             part_family_hint=str(plan.part_family or "unknown"),
         )
         ir_merged, chain_notes = apply_sheet_corrections(
-            ir_merged, payload=payload, ocr_text=ocr_text
+            ir_merged, payload=payload, ocr_text=ocr_text, image_path=image_path
         )
         if chain_notes:
             ir_merged["clarify"] = [*(ir_merged.get("clarify") or []), *chain_notes]
@@ -2393,7 +2394,8 @@ def apply_chain_cross_check(
 
 
 def apply_sheet_corrections(
-    ir: dict[str, Any], *, payload: dict[str, Any], ocr_text: str = ""
+    ir: dict[str, Any], *, payload: dict[str, Any], ocr_text: str = "",
+    image_path: Path | None = None,
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     """Everything the sheet's own printed numbers can say about a plate we already read.
 
@@ -2440,6 +2442,8 @@ def apply_sheet_corrections(
         # dictionary key with nothing in any log to say so; a rescue that cannot say it
         # failed is indistinguishable from a drawing that had nothing to correct.
         print(f"[factory] arc relief skipped: {type(exc).__name__}: {exc}", flush=True)
+    ir, note_notes = _apply_size_note(ir, ocr_text=ocr_text, image_path=image_path)
+    notes = [*notes, *note_notes]
     ir, gauge_notes = _apply_stock_gauge(ir)
     notes = [*notes, *gauge_notes]
     # A page was chosen because the document's pages describe DIFFERENT parts. The model
@@ -2467,6 +2471,73 @@ def apply_sheet_corrections(
             ),
         })
     return ir, notes
+
+
+def _apply_size_note(
+    ir: dict[str, Any], *, ocr_text: str, image_path: "Path | None"
+) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    """The sheet's size note, when the OCR lane read no thickness at all.
+
+    Runs ONLY on that condition. A harvested gauge is a number off the page and outranks
+    anything a model says, so this never competes with one — it fills a hole.
+
+    MEASURED 2026-09-10. 3d_3_2's note "9t x 100 x 360" is absent from the OCR entirely
+    while the harvest returns 6.0 out of the noise `ヨーł6`; 3d_4_1's table row reads
+    `７ｏＸＳｏゝiＳぇiぱ`. Asked as one bounded question the VLM returned thickness 9 for
+    both, which is what each sheet prints.
+
+    Fail-soft and silent-never: switch off, no page, no endpoint, an unreadable note or an
+    implausible number and the IR is returned untouched.
+    """
+    if image_path is None:
+        return ir, []
+    try:
+        from note_reread import note_reread_enabled, read_size_note
+
+        if not note_reread_enabled():
+            return ir, []
+        from factory_kernel.merge import harvest_sheet_thickness
+
+        if harvest_sheet_thickness(ocr_text or "") is not None:
+            return ir, []          # the page said it; a model does not get to argue
+        note = read_size_note(image_path)
+        if not note or "thickness_mm" not in note:
+            return ir, []
+        t = float(note["thickness_mm"])
+        add = next(
+            (o for o in (ir.get("ops") or [])
+             if isinstance(o, dict) and str(o.get("op") or "add").lower() == "add"
+             and float(o.get("height") or 0) > 0),
+            None,
+        )
+        if add is None or abs(float(add.get("height") or 0) - t) < 1e-9:
+            return ir, []
+        was = float(add.get("height") or 0)
+        out = dict(ir)
+        out["ops"] = [dict(o) if o is not add else {**o, "height": t}
+                      for o in (ir.get("ops") or [])]
+        meta = dict(out.get("metadata") or {})
+        meta["size_note_reread"] = {"thickness_mm": t, "was": was,
+                                    "spans_mm": [note.get("span_a_mm"), note.get("span_b_mm")]}
+        meta["thickness_source"] = "size_note_vlm"
+        out["metadata"] = meta
+        print(f"[factory] size note re-read: thickness {was} -> {t}", flush=True)
+        return out, [{
+            "code": "thickness_from_size_note",
+            "message_en": (
+                f"No thickness could be read from the drawing's text, so the material "
+                f"size note was re-read and gives {t:g} mm (the model was using {was:g}). "
+                "Confirm against the sheet before quoting."
+            ),
+            "message_ja": (
+                f"図面の文字から板厚を読み取れなかったため、"
+                f"材料サイズの記載を再読みして {t:g} mm としました"
+                f"（従前は {was:g}）。見積前に図面でご確認ください。"
+            ),
+        }]
+    except Exception as exc:  # noqa: BLE001 — a rescue never costs the job
+        print(f"[factory] size note re-read skipped: {type(exc).__name__}: {exc}", flush=True)
+        return ir, []
 
 
 def _apply_stock_gauge(

@@ -157,3 +157,46 @@ def test_the_switch_is_off_by_default() -> None:
 
     os.environ.pop("FACTORY_NOTE_REREAD", None)
     assert note_reread_enabled() is False
+
+
+# --- the integration ---------------------------------------------------------------
+# `factory_pipeline` needs numpy, which this venv has not got, so the wiring is pinned at
+# the source. Registering a lane and being able to reach it are different things, and this
+# branch has already shipped one operator that was registered and unreachable for a whole
+# gate run.
+
+def _pipeline_src() -> str:
+    import io as _io
+
+    return _io.open(
+        Path(__file__).resolve().parents[2] / "vision" / "factory_pipeline.py",
+        encoding="utf-8",
+    ).read()
+
+
+def test_the_lane_is_actually_called() -> None:
+    src = _pipeline_src()
+    assert "def _apply_size_note(" in src
+    assert "_apply_size_note(ir, ocr_text=ocr_text, image_path=image_path)" in src
+
+
+def test_it_runs_before_the_gauge_snap() -> None:
+    """Order matters: a note read is evidence, and snapping a proposal to stock first
+    would hand the snapper a number the sheet never contained."""
+    src = _pipeline_src()
+    assert src.index("_apply_size_note(ir,") < src.index("_apply_stock_gauge(ir)")
+
+
+def test_a_harvested_gauge_still_wins() -> None:
+    """A number off the page outranks anything a model says, so the lane only fills a
+    hole — it never competes with a read."""
+    src = _pipeline_src()
+    body = src[src.index("def _apply_size_note("):src.index("def _apply_stock_gauge(")]
+    assert "harvest_sheet_thickness(ocr_text or \"\") is not None" in body
+    assert "return ir, []" in body
+
+
+def test_every_call_site_hands_over_the_page() -> None:
+    """Without the page the lane is a no-op, which is how a wired lane still does nothing."""
+    src = _pipeline_src()
+    assert src.count("image_path=image_path") >= 3
