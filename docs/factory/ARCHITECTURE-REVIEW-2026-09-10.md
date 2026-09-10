@@ -102,3 +102,51 @@ position. Confirming a stated count fails safe — no callout, no injected holes
 4. **Audit the remaining silent handlers** on the geometry path specifically.
 5. **`3d_1`** — pixel coordinates escaping as millimetres (Ø9710 mm entities, a 29 640 mm
    dimension). One fixture, one broken read, now honestly reported rather than shipped.
+
+
+---
+
+## 6. Addendum, same day: nineteen switches the deploy could not set
+
+Every switch read through `switches.switch_on` was missing from
+`deploy/product/docker-compose.factory-cad.yml`. All nineteen. The code could turn a lane
+on and the deploy could not, so each ran at its coded default with no way to change it
+short of rebuilding the image.
+
+That covered **`FACTORY_ALWAYS_EMIT`**, the founder's standing directive, and the entire
+ink lane — `ink_faces`, `ink_holes`, `ink_dimensions` — built for this corpus. It also
+covered `callout_reread` and `view_crops`, both documented as "OFF", which in practice
+meant unturnable-on.
+
+Fixed, wired with EMPTY defaults so `switch_on` keeps its coded default and there is no
+second copy to drift. A test pins reachability and the empty form, and both mutations are
+proven.
+
+### And what it let me measure
+
+With `callout_reread` finally switchable, I ran it on `3d_4_1` — the fixture whose rib
+table reads `７ｏＸＳｏゝiＳぇiぱ` on the whole page but **70 / C25 / x15 correctly from a
+full-resolution crop**. It changed nothing: same `[70, 17.0, 15]`, same 30 s.
+
+The reason is in the log — `pipeline_a_miss`. `callout_reread` lives inside Pipeline A
+(`pipeline_a.py:421`, and it *is* called in production — I claimed otherwise for a few
+minutes on the strength of a `head -8` that happened to list only test files, and that was
+wrong). Pipeline A misses its confidence gate on this drawing, so its dimensions are
+discarded and the VLM's read wins regardless of how well the callouts were re-read.
+
+So the lane is fine and the switch now works; the fixture is blocked upstream of both, at
+`FACTORY_PIPELINE_A_MIN_CONF`. Improving a lane whose output is thrown away is the kind of
+work that measures as zero, and it is worth knowing that before spending a day on it.
+
+### Where 3d_4_1 and 3d_3_2 actually stand
+
+Neither is a parsing bug:
+
+* **`3d_4_1`** — "150" is not in the OCR (`Ｓｏ`), and the page is 1695 x 1137, the lowest
+  resolution in the corpus. A full-res crop recovers 70, C25 and 15 but reads 150 as
+  "1.5" — a hallucinated decimal, which is worse than a miss because it is plausible.
+* **`3d_3_2`** — the `9t` is handwritten and not machine-readable at all; the thickness the
+  harvest *does* find is 6.0 out of the noise `ヨーł6`.
+
+Both need the VLM asked one bounded question about one region, which is the recommendation
+already standing at item 2. Neither needs a parser change.
