@@ -133,6 +133,38 @@ services:
       FACTORY_VERIFY_REDO: ${FACTORY_VERIFY_REDO:-0}
       FACTORY_VERIFY_MAX_REDO: ${FACTORY_VERIFY_MAX_REDO:-0}
 
+      # Feature switches. Every one of these is read by `factory_kernel.switches.switch_on`
+      # and NONE of them reached the container before: the code could turn a lane on, the
+      # deploy could not. That covered FACTORY_ALWAYS_EMIT — the founder's standing
+      # directive — and the whole ink lane built for these very drawings.
+      #
+      # Passed with an EMPTY default on purpose. `switch_on` keeps its CODED default for
+      # any unrecognised value, empty included, so an unset variable changes nothing and
+      # the default stays defined in exactly one place. Writing 1/0 here instead would put
+      # a second copy of every default in a file that drifts from the code, which is the
+      # failure this repo has already paid for more than once.
+      FACTORY_ALWAYS_EMIT: ${FACTORY_ALWAYS_EMIT:-}
+      FACTORY_CALLOUT_REREAD: ${FACTORY_CALLOUT_REREAD:-}
+      FACTORY_EDGE_SCORER: ${FACTORY_EDGE_SCORER:-}
+      FACTORY_EUD: ${FACTORY_EUD:-}
+      FACTORY_EUD_MULTIPASS: ${FACTORY_EUD_MULTIPASS:-}
+      FACTORY_EXTENT_BINDING: ${FACTORY_EXTENT_BINDING:-}
+      FACTORY_HOLE_SYMBOLS: ${FACTORY_HOLE_SYMBOLS:-}
+      FACTORY_INK_DIMENSIONS: ${FACTORY_INK_DIMENSIONS:-}
+      FACTORY_INK_FACES: ${FACTORY_INK_FACES:-}
+      FACTORY_INK_HOLES: ${FACTORY_INK_HOLES:-}
+      FACTORY_INK_LOOPS: ${FACTORY_INK_LOOPS:-}
+      FACTORY_INK_LOOP_TABLE_GUARD: ${FACTORY_INK_LOOP_TABLE_GUARD:-}
+      FACTORY_MATERIAL_REREAD: ${FACTORY_MATERIAL_REREAD:-}
+      FACTORY_PART_CROPS: ${FACTORY_PART_CROPS:-}
+      FACTORY_SIDE_VIEW_DEPTH: ${FACTORY_SIDE_VIEW_DEPTH:-}
+      FACTORY_SKETCH_VERDICT: ${FACTORY_SKETCH_VERDICT:-}
+      FACTORY_VECTOR_PDF: ${FACTORY_VECTOR_PDF:-}
+      FACTORY_VERTICAL_REREAD: ${FACTORY_VERTICAL_REREAD:-}
+      FACTORY_VIEW_CROPS: ${FACTORY_VIEW_CROPS:-}
+      # Per-job overrides via the x-factory-switches header (403 unless this is 1).
+      FACTORY_ALLOW_SWITCH_OVERRIDES: ${FACTORY_ALLOW_SWITCH_OVERRIDES:-}
+
       # Optional eval VLMs (fail-soft if unreachable)
       FACTORY_ERNIE_VL_URL: ${FACTORY_ERNIE_VL_URL:-}
       FACTORY_ERNIE_VL_MODEL: ${FACTORY_ERNIE_VL_MODEL:-baidu/ERNIE-4.5-VL-28B-A3B-Thinking}
