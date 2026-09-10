@@ -485,6 +485,52 @@ def verify_sketch_ir(
         eid = target.split(".", 1)[0]
         if eid and eid not in known_ids:
             orphaned.append((str(getattr(dim, "id", "") or "?"), target))
+    # A target that EXISTS but is the wrong KIND is dropped just as quietly.
+    #
+    # `resolve` applies `<id>.w` / `<id>.h` only to a RectEntity; every other kind hits a
+    # `continue`. MEASURED 2026-09-10, and it is exactly the two fixtures still failing:
+    # 3d_4_1 carries `profile.w = 70` and `profile.h = 150` — its sheet says 70 x 150 —
+    # against a PATH, and easy_drawing_1 carries `outline.w = 80` against a path on a sheet
+    # that is 80 x 80. Both numbers were read correctly and both were thrown away.
+    #
+    # Reported, NOT applied. Scaling the path to fit would deform it: 3d_4_1's profile
+    # holds an R15 arc, and taking its height from 15 to 150 turns that circle into an
+    # ellipse SketchIR cannot represent. A part quietly deformed to satisfy a number is
+    # worse than a part that says the number did not fit.
+    _rect_ids = {str(e.id) for e in working.entities
+                 if type(e).__name__ == "RectEntity"}
+    mismatched: list[tuple[str, str]] = []
+    for dim in working.dimensions or []:
+        target = str(getattr(dim, "target", "") or "")
+        low = target.lower()
+        if not low.endswith(".w") and not low.endswith(".h"):
+            continue
+        eid = target.split(".", 1)[0]
+        if eid and eid in known_ids and eid not in _rect_ids:
+            kind = next((type(e).__name__ for e in working.entities
+                         if str(e.id) == eid), "?")
+            mismatched.append((target, kind))
+    if mismatched:
+        shown = ", ".join(f"{t} on a {k}" for t, k in mismatched[:4])
+        issues.append(
+            VerifyIssue(
+                code="dimension_target_not_a_rect",
+                message_en=(
+                    f"{len(mismatched)} outline dimension(s) name a shape that is not a "
+                    f"rectangle ({shown}), so they were not applied. The numbers were read "
+                    "off the drawing — check the profile is the shape it should be."
+                ),
+                message_ja=(
+                    f"{len(mismatched)} 件の外形寸法が矩形以外の"
+                    f"形状を指しており（{shown}）、"
+                    "適用されていません。"
+                    "図面から読み取った値のため、"
+                    "輪郭形状をご確認ください。"
+                ),
+                severity=hard,
+            )
+        )
+
     if orphaned:
         shown = ", ".join(f"{t} ({i})" for i, t in orphaned[:6])
         more = f" and {len(orphaned) - 6} more" if len(orphaned) > 6 else ""

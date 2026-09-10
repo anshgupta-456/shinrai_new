@@ -1,0 +1,407 @@
+{
+  "tolerance": 0.02,
+  "rows": [
+    {
+      "drawing": "3d_1.png",
+      "truth": "3d_1 - Copy.stl",
+      "job": "cddc5bffdb5543589dc1dd3e16f9531e",
+      "status": "needs_clarify",
+      "seconds": 62.2,
+      "clarify": [
+        "dimension_target_missing",
+        "feature_count_underfit",
+        "dimension_mismatch",
+        "emit_empty"
+      ],
+      "verdict": "NO-CAD",
+      "detail": "the pipeline produced no solid",
+      "sheet_verdict": null,
+      "sheet_detail": "no hand-read truth for this sheet"
+    },
+    {
+      "drawing": "3d_2.png",
+      "truth": "3d_2.stl",
+      "job": "f8495fc259df4e409833a8cf28398f7d",
+      "status": "ready",
+      "seconds": 50.1,
+      "clarify": [
+        "dimension_target_missing",
+        "feature_count_underfit",
+        "dimension_mismatch"
+      ],
+      "verdict": "FAIL",
+      "ours_mm": [
+        150.0,
+        90.0,
+        3.2
+      ],
+      "truth_mm": [
+        171.0,
+        90.0,
+        45.5
+      ],
+      "truth_bodies": 2,
+      "ours_bodies": 1,
+      "dim_err_pct": [
+        12.28,
+        0.0,
+        92.97
+      ],
+      "vol_err_pct": 26.73,
+      "detail": "wrong size/aspect: 3.2 vs 45.5 mm (93% off)",
+      "sheet_verdict": null,
+      "sheet_detail": "no hand-read truth for this sheet"
+    },
+    {
+      "drawing": "3d_3_1.png",
+      "truth": "3d_3_1_2_3.stl",
+      "job": "2e83d0c334a84132b0efcd8ded3c8509",
+      "status": "ready",
+      "seconds": 52.6,
+      "clarify": [
+        "feature_count_underfit",
+        "dimension_mismatch"
+      ],
+      "verdict": "FAIL",
+      "ours_mm": [
+        446.0,
+        100.0,
+        9.0
+      ],
+      "truth_mm": [
+        360.0,
+        100.0,
+        49.0
+      ],
+      "truth_bodies": 3,
+      "ours_bodies": 1,
+      "dim_err_pct": [
+        23.89,
+        0.0,
+        81.63
+      ],
+      "vol_err_pct": 15.98,
+      "detail": "wrong size/aspect: 9.0 vs 49.0 mm (82% off)",
+      "sheet_verdict": "PASS",
+      "sheet_detail": "matches the sheet: [446.0, 100.0] x 9.0",
+      "sheet_disagrees_with_stl": true
+    },
+    {
+      "drawing": "3d_3_2.png",
+      "truth": "3d_3_1_2_3.stl",
+      "job": "e1dcea78712644fba0bf8330227a2b59",
+      "status": "ready",
+      "seconds": 45.3,
+      "clarify": [
+        "dimension_mismatch"
+      ],
+      "verdict": "FAIL",
+      "ours_mm": [
+        360.0,
+        100.0,
+        9.0
+      ],
+      "truth_mm": [
+        360.0,
+        100.0,
+        49.0
+      ],
+      "truth_bodies": 3,
+      "ours_bodies": 1,
+      "dim_err_pct": [
+        0.0,
+        0.0,
+        81.63
+      ],
+      "vol_err_pct": 54.65,
+      "detail": "wrong size/aspect: 9.0 vs 49.0 mm (82% off)",
+      "sheet_verdict": "PASS",
+      "sheet_detail": "matches the sheet: [360.0, 100.0] x 9.0",
+      "sheet_disagrees_with_stl": true
+    },
+    {
+      "drawing": "3d_3_3.png",
+      "truth": "3d_3_1_2_3.stl",
+      "job": "6b2ed3a1ac7a4be0ac6930bddff80eed",
+      "status": "ready",
+      "seconds": 51.2,
+      "clarify": [
+        "feature_count_underfit",
+        "dimension_mismatch"
+      ],
+      "verdict": "FAIL",
+      "ours_mm": [
+        310.0,
+        100.0,
+        9.0
+      ],
+      "truth_mm": [
+        360.0,
+        100.0,
+        49.0
+      ],
+      "truth_bodies": 3,
+      "ours_bodies": 1,
+      "dim_err_pct": [
+        13.89,
+        0.0,
+        81.63
+      ],
+      "vol_err_pct": 18.5,
+      "detail": "wrong size/aspect: 9.0 vs 49.0 mm (82% off)",
+      "sheet_verdict": "PASS",
+      "sheet_detail": "matches the sheet: [310.0, 100.0] x 9.0",
+      "sheet_disagrees_with_stl": true
+    },
+    {
+      "drawing": "3d_4.png",
+      "truth": "3d_4.stl",
+      "job": "067325c4ec4b471890fb85c6cb3fb444",
+      "status": "ready",
+      "seconds": 32.6,
+      "clarify": [
+        "feature_count_underfit"
+      ],
+      "verdict": "PASS",
+      "ours_mm": [
+        128.0,
+        128.0,
+        6.0
+      ],
+      "truth_mm": [
+        128.0,
+        128.0,
+        6.0
+      ],
+      "truth_bodies": 2,
+      "ours_bodies": 1,
+      "dim_err_pct": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "vol_err_pct": 0.6,
+      "detail": "matches within tolerance",
+      "sheet_verdict": "PASS",
+      "sheet_detail": "matches the sheet: [128.0, 128.0] x 6.0"
+    },
+    {
+      "drawing": "3d_4_1.png",
+      "truth": "3d_4.stl",
+      "job": "24f180f19c1f456db360791bcaec8ed5",
+      "status": "ready",
+      "seconds": 30.1,
+      "clarify": [
+        "dimension_mismatch"
+      ],
+      "verdict": "FAIL",
+      "ours_mm": [
+        70.0,
+        17.0096,
+        9.0
+      ],
+      "truth_mm": [
+        70.0,
+        150.0,
+        9.0
+      ],
+      "truth_bodies": 2,
+      "ours_bodies": 1,
+      "dim_err_pct": [
+        53.33,
+        75.7,
+        0.0
+      ],
+      "vol_err_pct": 83.47,
+      "detail": "wrong size/aspect: 17.0 vs 70.0 mm (76% off)",
+      "sheet_verdict": "FAIL",
+      "sheet_detail": "ours [70.0, 17.0, 9.0] vs the sheet's [70.0, 150.0] x 9.0"
+    },
+    {
+      "drawing": "3d_5.png",
+      "truth": "3d_5.stl",
+      "job": "2aa7dde2f89d4c53ada4773cc405939f",
+      "status": "ready",
+      "seconds": 40.2,
+      "clarify": [
+        "dimension_target_missing",
+        "feature_count_underfit",
+        "dimension_mismatch"
+      ],
+      "verdict": "FAIL",
+      "ours_mm": [
+        150.0,
+        90.0,
+        3.2
+      ],
+      "truth_mm": [
+        171.0,
+        90.0,
+        45.5
+      ],
+      "truth_bodies": 2,
+      "ours_bodies": 1,
+      "dim_err_pct": [
+        12.28,
+        0.0,
+        92.97
+      ],
+      "vol_err_pct": 26.73,
+      "detail": "wrong size/aspect: 3.2 vs 45.5 mm (93% off)",
+      "sheet_verdict": null,
+      "sheet_detail": "no hand-read truth for this sheet"
+    },
+    {
+      "drawing": "complex_drawing_1.pdf",
+      "truth": "complex_drawing_1.stl",
+      "job": "bfcc15793c5441bf9b03488249b2e1e8",
+      "status": "ready",
+      "seconds": 46.1,
+      "clarify": [
+        "feature_count_underfit",
+        "dimension_mismatch"
+      ],
+      "verdict": "PASS",
+      "ours_mm": [
+        495.0,
+        660.0,
+        6.0
+      ],
+      "truth_mm": [
+        495.0,
+        660.0,
+        6.0
+      ],
+      "truth_bodies": 1,
+      "ours_bodies": 1,
+      "dim_err_pct": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "vol_err_pct": 0.86,
+      "detail": "matches within tolerance",
+      "sheet_verdict": "PASS",
+      "sheet_detail": "matches the sheet: [495.0, 660.0] x 6.0"
+    },
+    {
+      "drawing": "complex_drawing_2.pdf",
+      "truth": "complex_drawing_2.stl",
+      "job": "c44884edb3e54eaca327614d1c73889b",
+      "status": "ready",
+      "seconds": 45.1,
+      "clarify": [
+        "dimension_target_missing",
+        "feature_count_underfit",
+        "dimension_mismatch",
+        "multi_part_drawing"
+      ],
+      "verdict": "FAIL",
+      "ours_mm": [
+        531.6,
+        480.0,
+        2.0
+      ],
+      "truth_mm": [
+        600.0,
+        480.0,
+        15.0
+      ],
+      "truth_bodies": 1,
+      "ours_bodies": 1,
+      "dim_err_pct": [
+        11.4,
+        0.0,
+        86.67
+      ],
+      "vol_err_pct": 16.48,
+      "detail": "wrong size/aspect: 2.0 vs 15.0 mm (87% off)",
+      "sheet_verdict": "FAIL",
+      "sheet_detail": "ours [531.6, 480.0, 2.0] vs the sheet's [500.0, 480.0] x 2.0",
+      "sheet_disagrees_with_stl": true
+    },
+    {
+      "drawing": "easy_drawing_1.pdf",
+      "truth": "easy_drawing_1.stl",
+      "job": "a05fa5ed448a43b3ab1ef8ddcaee3c08",
+      "status": "failed",
+      "seconds": 45.1,
+      "clarify": [
+        "hole_position",
+        "page_autoselected",
+        "path_geometry_invalid"
+      ],
+      "verdict": "NO-CAD",
+      "detail": "the pipeline produced no solid",
+      "sheet_verdict": "NO-CAD",
+      "sheet_detail": "no solid to compare with the sheet"
+    },
+    {
+      "drawing": "normaldrawing_1.pdf",
+      "truth": "normaldrawing_1.stl",
+      "job": "0fb8441e00724071a0d4ae859d471496",
+      "status": "ready",
+      "seconds": 73.3,
+      "clarify": [
+        "dimension_mismatch",
+        "degraded_flat_plate"
+      ],
+      "verdict": "FAIL",
+      "ours_mm": [
+        1150.0,
+        550.0,
+        3.2
+      ],
+      "truth_mm": [
+        1150.0,
+        550.0,
+        3.2
+      ],
+      "truth_bodies": 5,
+      "ours_bodies": 1,
+      "dim_err_pct": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "vol_err_pct": 63.59,
+      "detail": "same envelope, more material (64% volume error) \u2014 look for a missing cut, hole pattern or profile detail",
+      "sheet_verdict": "PASS",
+      "sheet_detail": "matches the sheet: [1150.0, 550.0] x 3.2"
+    },
+    {
+      "drawing": "normaldrawing_2.pdf",
+      "truth": "normaldrawing_2.stl",
+      "job": "de8f7ee7f1b541cdb383a371cf253007",
+      "status": "ready",
+      "seconds": 57.4,
+      "clarify": [
+        "dimension_target_missing",
+        "feature_count_underfit",
+        "dimension_mismatch"
+      ],
+      "verdict": "FAIL",
+      "ours_mm": [
+        110.0,
+        110.0,
+        1.6
+      ],
+      "truth_mm": [
+        110.0,
+        110.0,
+        1.6
+      ],
+      "truth_bodies": 4,
+      "ours_bodies": 1,
+      "dim_err_pct": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "vol_err_pct": 4.33,
+      "detail": "same envelope, more material (4% volume error) \u2014 look for a missing cut, hole pattern or profile detail",
+      "sheet_verdict": "PASS",
+      "sheet_detail": "matches the sheet: [110.0, 110.0] x 1.6"
+    }
+  ]
+}
