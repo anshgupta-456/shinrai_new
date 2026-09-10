@@ -2519,12 +2519,41 @@ def _apply_size_note(
         )
         if add is None:
             return _skip("no add op to apply it to")
-        if abs(float(add.get("height") or 0) - t) < 1e-9:
-            return _skip(f"already {t:g} mm")
+        # NOT "already t, nothing to do". The height is only half of it: `_apply_ocr_to_ir`
+        # runs after this and rewrites EVERY extrude to whatever
+        # `resolve_authoritative_thickness` says, and that falls back to a thickness
+        # DIMENSION carried on the IR. MEASURED 2026-09-10 on 3d_3_2: this lane read 9,
+        # the op was already 9, it declined as a no-op — and the job shipped 12, twice,
+        # because the side view's 12 was still the only thickness dimension on the IR.
+        # So the note has to be written down as a dimension, not just applied to an op.
+        dims = [d for d in (ir.get("dimensions") or []) if isinstance(d, dict)]
+
+        def _is_thickness(d: dict) -> bool:
+            tid = str(d.get("id") or "").lower()
+            tgt = str(d.get("target") or "").lower()
+            return (tid in {"ocr_thickness", "thickness", "t"}
+                    or tgt in {"thickness", "t"} or tgt.endswith(".t"))
+
+        competing = [d for d in dims if _is_thickness(d)
+                     and abs(float(d.get("value") or 0) - t) > 1e-9]
+        height_ok = abs(float(add.get("height") or 0) - t) < 1e-9
+        stated = any(_is_thickness(d) and abs(float(d.get("value") or 0) - t) < 1e-9
+                     for d in dims)
+        if height_ok and stated and not competing:
+            return _skip(f"already {t:g} mm and stated as one")
         was = float(add.get("height") or 0)
         out = dict(ir)
         out["ops"] = [dict(o) if o is not add else {**o, "height": t}
                       for o in (ir.get("ops") or [])]
+        # Drop the thickness dimensions that disagree and state this one, so the later
+        # pass resolves to the note rather than to the side view's web. The note gives a
+        # MATERIAL gauge; a number lifted off a side view is a length that was guessed to
+        # be one, which is why this outranks it rather than merely joining it.
+        out["dimensions"] = [d for d in dims if not (_is_thickness(d) and d in competing)]
+        out["dimensions"].append({
+            "type": "linear", "id": "note_thickness", "value": t,
+            "target": "thickness", "source": "vlm",
+        })
         meta = dict(out.get("metadata") or {})
         meta["size_note_reread"] = {"thickness_mm": t, "was": was,
                                     "spans_mm": [note.get("span_a_mm"), note.get("span_b_mm")]}
