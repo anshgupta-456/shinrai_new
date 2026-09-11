@@ -75,19 +75,29 @@ def redistribute_linear_holes(
     w, h = float(rect.get("width") or 0), float(rect.get("height") or 0)
     if w <= 0 or h <= 0:
         return holes
-    cy = y0 + h / 2.0
     n = len(holes)
     dia = float(holes[0].get("diameter") or 7.0)
     margin = max(dia, min(w, h) * 0.08)
+    # ALONG THE LONG AXIS. This always spaced the row across the WIDTH on the
+    # horizontal midline, so a tall plate got its holes side by side across its
+    # narrow dimension: MEASURED 2026-09-11 on RK01-00-002 (38 x 80, holes drawn down
+    # the centreline), the two holes were laid at x = 6 and 32 on y = 40 -- across the
+    # 38, not along the 80. The same rule `_holes_from_callouts` uses; a lay-out is a
+    # guess either way, and the long axis is the one a row of holes runs along.
+    along_x = w >= h
+    length, across = (w, h) if along_x else (h, w)
+    start = x0 if along_x else y0
+    mid = (y0 + h / 2.0) if along_x else (x0 + w / 2.0)
     if n == 1:
-        xs = [x0 + w / 2.0]
+        pos = [start + length / 2.0]
     else:
-        span = max(w - 2 * margin, dia)
-        xs = [x0 + margin + i * span / (n - 1) for i in range(n)]
+        span = max(length - 2 * margin, dia)
+        pos = [start + margin + i * span / (n - 1) for i in range(n)]
     out: list[dict[str, Any]] = []
     for i, hdef in enumerate(holes):
         item = dict(hdef)
-        item["center"] = [round(xs[i], 3), round(cy, 3)]
+        cx, cy = (pos[i], mid) if along_x else (mid, pos[i])
+        item["center"] = [round(cx, 3), round(cy, 3)]
         # Not a reading. `HoleFeature.position_source` carries that fact through the IR,
         # the STEP and the FE, so nothing downstream mistakes a placeholder for evidence.
         item["position_source"] = "midline_default"
@@ -95,16 +105,139 @@ def redistribute_linear_holes(
     return out
 
 
+def reconcile_pitch_bound_as_coordinate(ir: dict[str, Any]) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    """A `hN.center.x` (or `.y`) that DISAGREES with its hole, and is a pitch instead.
+
+    MEASURED 2026-09-11 on KS-225 (270 x 240, two features 180 apart). The vision lane
+    placed both at x = 90 and bound `180 -> h1.center.x`. 180 is not where either sits;
+    it is the distance between them, which the sheet dimensions and the model read --
+    and then attached to the wrong thing. The verifier reported a hard mismatch on a
+    number that was right.
+
+    The reconciliation fires only when ALL of these hold, and every one is a fact about
+    this IR, not about a drawing: exactly two holes share the OTHER axis's coordinate; a
+    dotted centre dimension on one of them differs from that hole's coordinate; the value
+    is smaller than the plate's span along its axis; and the pair placed symmetrically
+    about the centreline -- (span - V) / 2 and (span + V) / 2 -- both land inside the
+    plate. Then the pair is re-placed there, marked `pitch_centred` (a centred lay-out
+    on a read spacing, not a read position), and the dimension is re-typed as a carried
+    `dimension` so it no longer asserts a coordinate it never was.
+    """
+    entities = list(ir.get("entities") or [])
+    # Copies, not the caller's objects: this returns a new IR, and a dimension re-typed
+    # in place would silently change the input -- and any fixture that shared it.
+    features = [dict(f) if isinstance(f, dict) else f for f in (ir.get("features") or [])]
+    dims = [dict(d) if isinstance(d, dict) else d for d in (ir.get("dimensions") or [])]
+    rect = _primary_rect(entities)
+    holes = [f for f in features if isinstance(f, dict) and f.get("kind") == "hole"]
+    if not rect or len(holes) != 2 or not dims:
+        return ir, []
+    corner = rect.get("corner") or [0.0, 0.0]
+    try:
+        x0, y0 = float(corner[0]), float(corner[1])
+        w, h = float(rect.get("width") or 0), float(rect.get("height") or 0)
+    except (TypeError, ValueError):
+        return ir, []
+    if w <= 0 or h <= 0:
+        return ir, []
+
+    by_id = {str(hh.get("id")): hh for hh in holes}
+    notes: list[dict[str, Any]] = []
+    for dim in dims:
+        if not isinstance(dim, dict):
+            continue
+        target = str(dim.get("target") or "")
+        if "." not in target:
+            continue
+        hid, prop = target.split(".", 1)
+        if hid not in by_id or prop not in ("center.x", "center.y", "cx", "cy", "x", "y"):
+            continue
+        axis = 0 if prop in ("center.x", "cx", "x") else 1
+        other_axis = 1 - axis
+        try:
+            value = float(dim.get("value"))
+        except (TypeError, ValueError):
+            continue
+        a, b = holes[0], holes[1]
+        try:
+            ca, cb = [float(v) for v in a.get("center")], [float(v) for v in b.get("center")]
+        except (TypeError, ValueError):
+            continue
+        # Two shapes the pair can take, and only these two:
+        #   a ROW along `axis`  -- same coordinate on the other axis, the pitch runs along
+        #                          `axis` between them;
+        #   a STACK on `axis`   -- the SAME coordinate on `axis` itself, which a pitch on
+        #                          that axis flatly contradicts: two holes 180 apart along
+        #                          x cannot both be at x = 90. MEASURED 2026-09-11 on
+        #                          KS-225, where the model stacked the pair at x = 90 and
+        #                          bound the sheet's 180 to one of them.
+        # A diagonal pair is neither, and is left alone.
+        row = abs(ca[other_axis] - cb[other_axis]) <= 0.5
+        stack = abs(ca[axis] - cb[axis]) <= 0.5
+        if not (row or stack):
+            continue
+        bound = by_id[hid]
+        bound_c = float(bound.get("center")[axis])
+        if abs(bound_c - value) <= 0.5:
+            continue  # the coordinate is what it says; nothing to reconcile
+        span = w if axis == 0 else h
+        origin = x0 if axis == 0 else y0
+        if not (0 < value < span):
+            continue
+        lo = origin + (span - value) / 2.0
+        hi = origin + (span + value) / 2.0
+        dia = max(float(a.get("diameter") or 0), float(b.get("diameter") or 0))
+        if lo - dia / 2.0 <= origin or hi + dia / 2.0 >= origin + span:
+            continue  # would not fit: the number is not this pair's pitch
+        # re-place the pair along `axis`; each hole keeps its own other coordinate
+        # (shared, for a row; the model's, for a stack -- not made worse, not invented)
+        for hole, pos in ((a, lo), (b, hi)):
+            c = [float(v) for v in hole.get("center")]
+            c[axis] = round(pos, 3)
+            hole["center"] = c
+            hole["position_source"] = "pitch_centred"
+        dim["type"] = "dimension"
+        dim["dim_type"] = "pitch"
+        dim["target"] = "%s,%s" % (a.get("id"), b.get("id"))
+        notes.append(
+            {
+                "code": "hole_position",
+                "message_en": (
+                    "A %.3g mm dimension was bound to one hole's position but does not match "
+                    "it; it was read as the centre-to-centre pitch and the pair was centred on "
+                    "it. Confirm the hole positions." % value
+                ),
+                "message_ja": (
+                    "%.3g mm の寸法が一つの穴の位置として結び付けられていましたが一致しません。"
+                    "穴間ピッチとして読み、対を中心に配置しました。穴位置を確認してください。" % value
+                ),
+            }
+        )
+        ir = dict(ir)
+        ir["features"] = features
+        ir["dimensions"] = dims
+        meta = dict(ir.get("metadata") or {})
+        meta["hole_pitch_reconciled"] = {"value": value, "axis": "x" if axis == 0 else "y",
+                                         "from_dimension": str(dim.get("id") or "")}
+        ir["metadata"] = meta
+        break  # one pair, one pitch
+    return ir, notes
+
+
 def normalize_holes_in_plate(ir: dict[str, Any]) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     """Snap off-plate hole centers onto the plate midline when VLM used drawing-space coords."""
+    # A pitch the model bound as a coordinate is settled first: it moves holes to where
+    # the sheet's own spacing puts them, which may take them OFF the midline lay-out
+    # below would otherwise impose.
+    ir, pitch_notes = reconcile_pitch_bound_as_coordinate(ir)
     entities = list(ir.get("entities") or [])
     features = list(ir.get("features") or [])
     holes = [f for f in features if isinstance(f, dict) and f.get("kind") == "hole"]
     rect = _primary_rect(entities)
     if not rect or not holes:
-        return ir, []
+        return ir, pitch_notes
 
-    notes: list[dict[str, Any]] = []
+    notes: list[dict[str, Any]] = list(pitch_notes)
     outside = [h for h in holes if not hole_inside_plate(h, rect)]
     if not outside:
         return ir, notes

@@ -206,7 +206,10 @@ def detect_circles(
     if found is None:
         return CircleParseResult(available=True, circles=[], raw_count=0)
 
-    raw = [(float(x), float(y), float(r)) for x, y, r in found[0]]
+    # HoughCircles returns (1, N, 3) on OpenCV 4 and (N, 3) on OpenCV 5, so `found[0]`
+    # is every circle on one and a SINGLE circle on the other. Reshaping reads both.
+    raw = [(float(x), float(y), float(r))
+           for x, y, r in np.asarray(found).reshape(-1, 3)]
     candidates = raw
     if do_verify:
         edges = cv2.Canny(img, canny / 2.0, canny)

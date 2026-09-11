@@ -103,7 +103,7 @@ def _extent_binding_hint(
     pages: list[Path], image_path: Path, parse: DrawingParseResult,
     vector: VectorPage | None = None,
     ocr_text: str = "",
-) -> tuple[ExtentBinding | None, InkHoles | None, str]:
+) -> tuple[ExtentBinding | None, InkHoles | None, str, list[tuple[float, float]] | None]:
     """``(extent binding, ink holes)`` for page 1 — the ink lane's evidence for the plate.
 
     The outline is the vector PDF's exact ink when there is one, else the face the
@@ -117,10 +117,10 @@ def _extent_binding_hint(
     measured against, and ``contour`` is the blob-tracing fallback, so a caller weighing
     this evidence against another has to be able to tell them apart."""
     if not extent_binding_enabled() or not pages:
-        return None, None, "none"
+        return None, None, "none", None
     page = Path(pages[0])
     if page.suffix.lower() == ".pdf" or not page.is_file():
-        return None, None, "none"
+        return None, None, "none", None
     try:
         from PIL import Image
 
@@ -133,6 +133,13 @@ def _extent_binding_hint(
         # extension lines join the shape. Callers that weigh this read against
         # another need to be able to tell those apart.
         outline_source = "none"
+        # The measured PROFILE, normalised to the page. Only the contour lane is
+        # captured here: `detect_part_outline` documents its points as normalised page
+        # coordinates and that was verified against a real sheet (6 corners, aspect
+        # 2.215 vs a true 2.131). The vector and ink_faces polygons are in their own
+        # spaces; they can join once each space is confirmed, and until then they fall
+        # back to the bounding box exactly as before.
+        outline_poly: list[tuple[float, float]] | None = None
         if vector is not None:
             bbox, polygon, _notes = vector_outline(vector)
             if bbox is not None and polygon is not None:
@@ -155,11 +162,23 @@ def _extent_binding_hint(
         if outline_bbox is None:
             from engineering_parser.geometry_cv import detect_part_outline
 
-            outline, _rejected, _notes = detect_part_outline(page)
+            from factory_kernel.ir_from_constraints import labelled_overall
+
+            # What the sheet SAYS its part measures picks which contour is that part;
+            # without it the largest survivor wins, and on a bordered sheet that is
+            # the dimension-line cluster or the frame (MEASURED 2026-09-11).
+            _read = labelled_overall(ocr_text or "")
+            _expect = (_read[0] / _read[1]) if (_read and _read[1] > 0) else None
+            outline, _rejected, _notes = detect_part_outline(page, expect_aspect=_expect)
             if outline is None:
-                return None, None, "none"
+                return None, None, "none", None
             outline_bbox = outline.bbox
             outline_source = "contour"
+            from engineering_parser.geometry_cv import PROFILE_MAX_CORNERS
+
+            if (not outline.is_rectangular
+                    and 4 < outline.corner_count <= PROFILE_MAX_CORNERS):
+                outline_poly = list(outline.points)
         with Image.open(page) as im:
             page_px = im.size
         linears = positioned_linears(
@@ -269,9 +288,9 @@ def _extent_binding_hint(
             # Provenance, always: a hole placed from a face and one placed from a Hough
             # circle are not the same evidence, and the record has to say which it was.
             holes.notes.append(f"source={source}")
-        return binding, holes, outline_source
+        return binding, holes, outline_source, outline_poly
     except Exception:  # noqa: BLE001 — a hint, never a gate
-        return None, None, "none"
+        return None, None, "none", None
 
 
 def side_view_depth_enabled() -> bool:
@@ -497,7 +516,7 @@ async def run_pipeline_a(
     # The ink lane's evidence for the plate — outline, bound extent, scale, drawn holes —
     # computed BEFORE the constraint stage, because a pattern the text cannot place but
     # the sheet drew must not block CAD planning on a missing pitch.
-    positioned, ink_holes, outline_source = _extent_binding_hint(
+    positioned, ink_holes, outline_source, outline_poly = _extent_binding_hint(
         selected_pages, image_path, parse, vector=vector, ocr_text=ocr_text
     )
     drawn_holes = len(ink_holes.features) if ink_holes is not None else 0
@@ -616,7 +635,7 @@ async def run_pipeline_a(
         # computed above the constraint stage. None keeps the largest-linears guess.
         ir_dict, conf = ir_from_constraints(
             graph, ocr_text, positioned=positioned, ink_holes=ink_holes,
-            sheet_gauge=sheet_gauge,
+            sheet_gauge=sheet_gauge, profile_points=outline_poly,
         )
         st.set_input(refs=[A_CONSTRAINT_GRAPH, A_OCR_TEXT])
         if vector is not None and isinstance(ir_dict, dict):

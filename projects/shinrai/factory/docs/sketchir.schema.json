@@ -282,6 +282,9 @@
           "enum": [
             "read",
             "vlm_proposed",
+            "margin_pitch_chain",
+            "pitch_centred",
+            "callout_layout",
             "midline_default",
             "snapped"
           ],

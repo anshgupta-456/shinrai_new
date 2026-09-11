@@ -29,6 +29,7 @@ away from its 495 outline. Those two guards are what make the remaining correcti
 rather than lucky.
 """
 from __future__ import annotations
+import re
 
 from dataclasses import dataclass
 from typing import Any, Iterable, Sequence
@@ -84,6 +85,102 @@ class ChainVerdict:
     value: float | None
     chain: Chain | None
     note: str
+
+
+#: How far a chain's sum may miss the overall it details and still be that chain.
+CHAIN_SUM_TOL_MM = 0.5
+
+#: A bare number: not glued to letters (`x4`, `M5`, `R6`, `No.7` are not dimensions).
+_BARE_NUMBER = re.compile(r"^\d+(?:\.\d+)?$")
+
+
+def stations_from_text(text: str, extent: float) -> list[float]:
+    """The interior stations of a dimension CHAIN that sums to ``extent``, from text.
+
+    `find_chains` needs positioned regions; this is the text-only reading for the case
+    an OCR line already carries the run intact -- MEASURED 2026-09-11 on 4117-NGN:
+    PaddleOCR returned `25    30     40    30  25` as one line for a 150 wide plate and
+    read not one of its eight φ labels. A run of three or more numbers on one line whose
+    sum is the overall is that overall's chain, and each partial sum is a station where
+    the drawing put something: a hole centre, a step, an edge.
+
+    THE RUN MUST BE MAXIMAL -- the whole contiguous stretch of bare numbers on the line,
+    bounded by non-numeric tokens or the line's ends. A sub-run is not a chain: the down
+    chain `20 | 30 | 100 | 30 | 20` of that same sheet contains `20 + 30 + 100 = 150`,
+    which is the plate's WIDTH, and reading it as the across chain put stations at 20
+    and 50 that the drawing never dimensions across. Two numbers are not a chain (a
+    pair sums to almost anything). Nothing here decides what sits at a station.
+    """
+    if not text or not extent or float(extent) <= 0:
+        return []
+    out: list[float] = []
+    lines = str(text).splitlines()
+    # A CHAIN WRITTEN DOWN THE PAGE. The doc lane tabulates a vertical chain one row
+    # per segment -- `| W1 | 16 | ... |`, `| W2 | 24 | ... |`, `| W3 | 10 | ... |` -- and
+    # a row holds ONE bare number each. Consecutive rows of exactly one bare number
+    # are a column, and a column of three or more that sums to the extent is that
+    # extent's chain, exactly as a run across a line is (074-NAM, 2026-09-11: the
+    # across chain was on one line and read; the down chain was this table and not).
+    column: list[float] = []
+
+    def _flush_column() -> None:
+        if len(column) >= 3 and all(v > 0 for v in column) \
+                and abs(sum(column) - float(extent)) <= CHAIN_SUM_TOL_MM:
+            pos = 0.0
+            for v in column[:-1]:
+                pos += v
+                st = round(pos, 3)
+                if all(abs(st - o) > 1e-6 for o in out):
+                    out.append(st)
+
+    # Rows are GROUPED BY THEIR LABEL: `L1..L4` are one chain, `W1..W3` the next, and
+    # the doc lane writes them as one unbroken table. The alphabetic prefix of the
+    # token before the number is the label's family; when it changes, the chain ends.
+    # Rows with no label are one un-labelled column.
+    prev_key = None
+    for line in lines:
+        parts = line.split()
+        idx = [i for i, t in enumerate(parts) if _BARE_NUMBER.match(t)]
+        if len(idx) == 1:
+            i = idx[0]
+            # the label is whatever letters precede the number on the row -- `| **L1** |`
+            # sits two tokens back behind a pipe, so look at the whole prefix
+            key = re.sub(r"[^A-Za-z]", "", " ".join(parts[:i])).upper()
+            if column and key != prev_key:
+                _flush_column()
+                column = []
+            column.append(float(parts[i]))
+            prev_key = key
+        else:
+            _flush_column()
+            column = []
+            prev_key = None
+    _flush_column()
+    for line in lines:
+        tokens = line.split()
+        runs: list[list[float]] = []
+        cur: list[float] = []
+        for tok in tokens:
+            if _BARE_NUMBER.match(tok):
+                cur.append(float(tok))
+            else:
+                if cur:
+                    runs.append(cur)
+                cur = []
+        if cur:
+            runs.append(cur)
+        for run in runs:
+            if len(run) < 3 or any(v <= 0 for v in run):
+                continue
+            if abs(sum(run) - float(extent)) > CHAIN_SUM_TOL_MM:
+                continue
+            pos = 0.0
+            for v in run[:-1]:
+                pos += v
+                st = round(pos, 3)
+                if all(abs(st - o) > 1e-6 for o in out):
+                    out.append(st)
+    return sorted(out)
 
 
 def _centre(box: Sequence[float], axis: str) -> float:

@@ -55,7 +55,12 @@ from factory_kernel.hole_pattern import parse_hole_pattern
 #: of a handwritten φ that ``hole_pattern`` already accepts. ``n-M8`` (tapped) and
 #: ``n-R5`` (corner radii) are counted too: every extra count only RAISES the ceiling,
 #: which is the safe direction for a cap.
-_COUNT_CALLOUT = re.compile(r"(\d+)\s*[-xX×－]\s*(?:[øØΦφの]|M\d|R\d)")
+#: The SIZE is part of the callout, not decoration: without it `2-Ø6` and `2-Ø8` are
+#: the same token and a sheet with two hole sizes counts as one. With it, `2-Ø6` and
+#: its own gloss `2 x Ø6` finally agree (RK01-00-002, 2026-09-11).
+_COUNT_CALLOUT = re.compile(
+    r"(\d+)\s*[-xX×－]\s*(?:[øØΦφの]\s*\d*(?:\.\d+)?|M\d+(?:\.\d+)?|R\d+(?:\.\d+)?)"
+)
 #: A diameter callout on its own — ``φ9``, ``Ø 12.5`` — one hole (or an outline) each.
 #: ``の`` is deliberately NOT here: alone it is the most common particle in Japanese.
 _PHI_VALUE = re.compile(r"[øØΦφ]\s*(\d+(?:\.\d+)?)")
@@ -96,6 +101,7 @@ class CapReport:
     holes_after: int = 0
     expected_holes: int = 0
     evidence: list[str] = field(default_factory=list)
+    dropped_impossible: int = 0
     dropped_duplicates: int = 0
     dropped_outside: int = 0
     dropped_overrun: int = 0
@@ -131,18 +137,36 @@ def expected_hole_count(ocr_text: str) -> tuple[int, list[str]]:
     hole-pattern parser's count is a floor, not a replacement: it reads the FIRST
     callout, this reads all of them.
     """
+    from factory_kernel.verify import _RADIUS_CALLOUT, _callout_token
+
     text = ocr_text or ""
     evidence: list[str] = []
     counted = 0
     counted_spans: list[tuple[int, int]] = []
+    # A CALLOUT IS A STATEMENT, AND A RADIUS IS NOT A HOLE -- the same two rules
+    # `verify._expected_feature_count` carries, asked here through the same helpers so
+    # the two counters cannot drift apart again. MEASURED 2026-09-11 on RK01-00-002:
+    # this one answered TWELVE for a plate with four holes, because the doc lane writes
+    # `2-Ø6 (2 x Ø6)` -- one statement in two spellings, counted twice -- and because
+    # `4-R3`, the plate's corner radii, counted as four more.
+    seen: set[str] = set()
     for m in _COUNT_CALLOUT.finditer(text):
+        raw = m.group(0).strip()
+        if _RADIUS_CALLOUT.fullmatch(raw):
+            counted_spans.append(m.span())  # still not a standalone φ
+            continue
+        token = _callout_token(raw)
+        if token in seen:
+            counted_spans.append(m.span())
+            continue
         try:
             n = int(m.group(1))
         except (TypeError, ValueError):
             continue
         if 1 <= n <= 64:
+            seen.add(token)
             counted += n
-            evidence.append(m.group(0).strip())
+            evidence.append(raw)
             counted_spans.append(m.span())
     standalone = 0
     for m in _PHI_VALUE.finditer(text):
@@ -255,6 +279,27 @@ def _containment(
 # ── the cap ───────────────────────────────────────────────────────────────────
 
 
+def _outline_span(outline: dict[str, Any] | None, kind: str | None) -> float | None:
+    """The largest hole the outline could possibly contain, or ``None`` if unknown.
+
+    For a rectangle that is its SHORTER side: a hole wider than that cannot be cut from
+    the stock whatever its centre. For a disk it is the disk's diameter.
+    """
+    if not isinstance(outline, dict):
+        return None
+    try:
+        if kind == "rect":
+            w = float(outline.get("width") or 0.0)
+            h = float(outline.get("height") or 0.0)
+            return min(w, h) if w > 0 and h > 0 else None
+        if kind == "circle":
+            d = float(outline.get("diameter") or 0.0)
+            return d if d > 0 else None
+    except (TypeError, ValueError):
+        return None
+    return None
+
+
 def _is_dup(a: dict[str, Any], b: dict[str, Any]) -> bool:
     ca, cb = _center(a), _center(b)
     if ca is None or cb is None:
@@ -297,6 +342,27 @@ def cap_features(
         outline = _primary_disk(entities)
         outline_kind = "circle" if outline else None
     report.outline = outline_kind
+
+    # 0. impossible size — a hole is a hole only if it fits in the part.
+    #
+    # MEASURED 2026-09-11 through the product API on RK01-00-002: the vision model
+    # proposed a Ø38 hole in a plate 38 mm wide -- the part's own WIDTH offered as a
+    # bore -- and it survived every rule here, because duplicate/containment/overrun all
+    # ask about a hole's identity, position or count and none asks whether it could
+    # exist. The job then reported `holes_off_plate`, which is the symptom: a hole as
+    # wide as the stock has no centre that sits inside the material.
+    #
+    # This is geometry, not a reading, so it needs no callout to back it.
+    span = _outline_span(outline, outline_kind)
+    if span is not None and span > 0:
+        survivors = []
+        for h in holes:
+            d = _diameter(h)
+            if d <= 0 or d >= span:
+                report.dropped_impossible += 1
+                continue
+            survivors.append(h)
+        holes = survivors
 
     # 1. duplicates — keep the first of every identical pair.
     kept: list[dict[str, Any]] = []
@@ -388,7 +454,8 @@ def cap_features(
 
     report.holes_after = len(holes)
     dropped = (
-        report.dropped_duplicates
+        report.dropped_impossible
+        + report.dropped_duplicates
         + report.dropped_outside
         + report.dropped_overrun
         + report.dropped_features_overrun

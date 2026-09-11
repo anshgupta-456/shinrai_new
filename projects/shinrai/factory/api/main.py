@@ -48,7 +48,7 @@ from factory_kernel.spec_text import build_spec_text
 from factory_kernel.stage_graph import STAGE_SPECS, rerun_plan
 from factory_kernel.tolerance import build_tolerance_report
 from factory_kernel.trace import NextAction, StageId, StageStatus
-from factory_kernel.trace_report import build_report, stage_ladder
+from factory_kernel.trace_report import build_report, is_infrastructure_code, stage_ladder
 from factory_kernel.capability import CapabilitySample, RunKey, heatmap_rows
 from factory_kernel.capability import build_report as build_capability_report
 from factory_kernel.concepts import REQUIRED_PROPERTIES, incomplete_concepts
@@ -803,6 +803,19 @@ def _refresh_verify_on_operator_ir(
 # UN-EMITTABLE gates block CAD generation — everything else (dimensions, holes,
 # material, quantity, tolerances) is a review concern the operator already
 # answered and is kept as an advisory warning on the ready job (design §7).
+def _outage_clarify(result: ValidationResult) -> list[Any]:
+    """The clarify items that say a SERVICE was down, on a run that produced no geometry.
+
+    An outage is not a review: nothing the operator confirms in the panel brings the OCR
+    back. Such a job is FAILED with the reason in `errors`, so the rail says "retry" and
+    not "needs your review" (2026-09-11 -- every upload during a tunnel drop was shown as
+    a drawing with no geometry).
+    """
+    if result.ir is not None and result.ir.entities:
+        return []
+    return [c for c in (result.clarify or []) if is_infrastructure_code(getattr(c, "code", ""))]
+
+
 _HITL_HARD_CODES = frozenset({
     "no_entities", "invalid_ir", "emit_failed", "emit_empty",
     "extrude_height", "synthetic_dimension",
@@ -863,12 +876,17 @@ async def _finalize_job_from_ir_inplace(
     )
     emittable = hitl_emittable or emit_under_review
     if not result.ok and not emittable:
-        job.status = JobStatus.NEEDS_CLARIFY if result.clarify else JobStatus.FAILED
+        outage = _outage_clarify(result)
+        job.status = JobStatus.FAILED if outage else (
+            JobStatus.NEEDS_CLARIFY if result.clarify else JobStatus.FAILED
+        )
         _set_readiness(
             job,
-            JobReadiness.REVIEW_REQUIRED if result.clarify else JobReadiness.DRAFT,
+            JobReadiness.REVIEW_REQUIRED if (result.clarify and not outage) else JobReadiness.DRAFT,
         )
-        job.errors = result.errors
+        job.errors = list(result.errors or []) + [
+            f"{c.code}: {c.message_en}" for c in outage
+        ]
         job.clarify = [c.model_dump() for c in result.clarify]
         job.tolerance = None
         if result.ir:
@@ -1223,12 +1241,17 @@ def _apply_extraction_result(job: JobRecord, result: Any) -> None:
         return ir_dict
 
     if not result.ok:
-        job.status = JobStatus.NEEDS_CLARIFY if result.clarify else JobStatus.FAILED
+        outage = _outage_clarify(result)
+        job.status = JobStatus.FAILED if outage else (
+            JobStatus.NEEDS_CLARIFY if result.clarify else JobStatus.FAILED
+        )
         _set_readiness(
             job,
-            JobReadiness.REVIEW_REQUIRED if result.clarify else JobReadiness.DRAFT,
+            JobReadiness.REVIEW_REQUIRED if (result.clarify and not outage) else JobReadiness.DRAFT,
         )
-        job.errors = result.errors
+        job.errors = list(result.errors or []) + [
+            f"{c.code}: {c.message_en}" for c in outage
+        ]
         job.clarify = [c.model_dump() for c in result.clarify]
         if result.ir:
             ir_dict = _persist_ir(result.ir.model_dump())

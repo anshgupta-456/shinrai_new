@@ -15,7 +15,7 @@ from rescue_log import note_rescue_failure
 
 from factory_kernel.document_context import form_without_drawing_geometry, parse_document_context
 from factory_kernel.merge import parse_ocr_dimensions, strip_markup
-from factory_kernel.verify import _expected_feature_count, _count_labeled_parts, _SHEET_METAL_KEYWORDS
+from factory_kernel.verify import _expected_feature_count, _count_labeled_parts
 
 DEFAULT_INGEST_URL = os.environ.get("FACTORY_INGEST_URL", "http://127.0.0.1:8209")
 INGEST_TIMEOUT = float(os.environ.get("FACTORY_INGEST_TIMEOUT", "120"))
@@ -56,6 +56,10 @@ DIRECT_OCR_MIN_CHARS = int(os.environ.get("FACTORY_DIRECT_OCR_MIN_CHARS", "20"))
 #: same sheet: upright found 7 of 11 target dimensions, the sweep found 9 (it recovered
 #: 550, 215 and 200, the three vertical ones).
 DIRECT_OCR_ORIENTATIONS = os.environ.get("FACTORY_DIRECT_OCR_ORIENTATIONS", "0,90,270").strip()
+#: How far the proportions READ may differ from the proportions DRAWN before the extent
+#: is called into question. Ordinary disagreement is a rounded dimension; a FACTOR is a
+#: different number being read as the outline.
+EXTENT_ASPECT_TOL = float(os.environ.get("FACTORY_EXTENT_ASPECT_TOL", "1.5"))
 _PAGE_MARKER = re.compile(r"<PAGE>\s*", re.IGNORECASE)
 
 
@@ -487,6 +491,33 @@ def _plausible_plate_pair(linears: list[float], harvested: list[float]) -> tuple
 
 
 def stamp_complexity_clarify(ir: dict[str, Any], text: str) -> dict[str, Any]:
+    # READING THE COUNT MUST NOT SILENCE THE POSITIONS. Once a sheet's second hole
+    # callout was read, the count stopped falling short and `complex_drawing` stopped
+    # firing -- and it had been the only thing telling the operator to look at the
+    # holes. The 633 drawing went from "6 expected, 2 modelled" to six holes evenly laid
+    # along a centreline with an empty clarify list (MEASURED 2026-09-11). The count is
+    # now right and the places are still a guess, so the guess is what gets said.
+    meta = ir.get("metadata") if isinstance(ir.get("metadata"), dict) else {}
+    if meta.get("holes_placed_from") == "callout_layout":
+        clarify = list(ir.get("clarify") or [])
+        if not any(isinstance(c, dict) and c.get("code") == "hole_position"
+                   for c in clarify):
+            clarify.append(
+                {
+                    "code": "hole_position",
+                    "message_en": (
+                        "Hole counts and sizes were read from the callouts, but their "
+                        "positions were laid out, not measured from the drawing. Check "
+                        "every hole position before generating."
+                    ),
+                    "message_ja": (
+                        "穴の数と径は指示から読み取りましたが、位置は図面から測定したもの"
+                        "ではなく仮配置です。生成前にすべての穴位置を確認してください。"
+                    ),
+                }
+            )
+        ir["clarify"] = clarify
+
     expected = _expected_feature_count(text)
     produced = len(ir.get("features") or []) + sum(
         1 for e in ir.get("entities") or [] if e.get("kind") == "circle"
@@ -527,7 +558,13 @@ def stamp_drawing_complexity(ir: dict[str, Any], text: str) -> dict[str, Any]:
         and not any(isinstance(op, dict) and op.get("kind") == "revolve" for op in ops)
     )
 
-    if _SHEET_METAL_KEYWORDS.search(text or "") and is_flat and "bend_geometry" not in codes:
+    # THE SAME QUESTION THE VERIFIER AND THE REPAIR ASK, so it gets the same answer.
+    # This lane used to ask a looser vocabulary of its own, which matched `bracket`;
+    # a flat 38 x 80 x 3 plate named 取付金具 (Mounting Bracket) was told it needed a
+    # bend kernel here even after the verifier had been corrected (2026-09-11).
+    from factory_kernel.cad_j_repair import bend_evidence
+
+    if bend_evidence(text or "") and is_flat and "bend_geometry" not in codes:
         clarify.append(
             {
                 "code": "bend_geometry",
@@ -561,19 +598,43 @@ def stamp_drawing_complexity(ir: dict[str, Any], text: str) -> dict[str, Any]:
             }
         )
 
-    cutouts = [f for f in (ir.get("features") or []) if isinstance(f, dict) and f.get("kind") == "rect_cutout"]
+    features = [f for f in (ir.get("features") or []) if isinstance(f, dict)]
+    cutouts = [
+        f for f in features
+        if f.get("kind") == "rect_cutout"
+        or (f.get("kind") == "feature"
+            and str(f.get("feature_type") or f.get("type") or "").strip().lower()
+            in ("slot", "obround"))
+    ]
     if _SLOT_KEYWORDS.search(text or "") and not cutouts and "complex_drawing" not in codes:
-        clarify.append(
-            {
-                "code": "complex_drawing",
-                "message_en": (
-                    "Drawing shows rectangular slots/cutouts. Confirm cutout positions and sizes before generating."
-                ),
-                "message_ja": (
-                    "図面に角穴/スロット/開口があります。生成前に位置と寸法を確認してください。"
-                ),
-            }
-        )
+        # A SLOT THE MODEL HOLDS AS A ROUND HOLE IS NOT A SLOT THAT WAS NEVER MODELLED.
+        # `3-Φ12長穴` states three slots by their width; the kernel has no length for
+        # them, so they are cut as three Ø12 holes -- and this rule then told the
+        # operator "slots/cutouts, confirm positions and sizes", a hard block, on a job
+        # whose six holes matched the sheet's six callouts (MEASURED 2026-09-11, 074-NAM).
+        # When every counted feature the sheet states has a stand-in, what is missing is
+        # the slot LENGTH, and that is a note to confirm, not a refusal.
+        from factory_kernel.hole_pattern import stated_slot_count
+        from factory_kernel.verify import _expected_feature_count, slot_length_note
+
+        holes = [f for f in features if f.get("kind") == "hole"]
+        stated = stated_slot_count(text or "")
+        expected = _expected_feature_count(text or "")
+        if stated and expected and len(holes) >= expected:
+            if "slot_length_note" not in codes:
+                clarify.append(slot_length_note(stated))
+        else:
+            clarify.append(
+                {
+                    "code": "complex_drawing",
+                    "message_en": (
+                        "Drawing shows rectangular slots/cutouts. Confirm cutout positions and sizes before generating."
+                    ),
+                    "message_ja": (
+                        "図面に角穴/スロット/開口があります。生成前に位置と寸法を確認してください。"
+                    ),
+                }
+            )
 
     ir["clarify"] = clarify
     return ir
@@ -632,7 +693,85 @@ def _fallback_disk_ir(
     return stamp_drawing_complexity(ir, text)
 
 
-def fallback_ir_from_ocr(ingest_payload: dict[str, Any]) -> dict[str, Any] | None:
+def locate_slots_on_page(
+    page: "Path | None", plate_w: float, plate_h: float, width_mm: float, length_mm: float
+) -> list[tuple[float, float]]:
+    """Centres (in plate mm) of the drawn regions matching a slot of ``width x length``.
+
+    COUNT AND POSITION FROM THE PAGE, not from prose. The text lane gives the SIZE
+    reliably — a callout states it — but the count kept coming from whatever the doc lane
+    happened to write that run, and the same sheet has come back at 1,129 / 1,342 / 1,949
+    / 44,059 characters. MEASURED 2026-09-11 on 162-260701-940-BIN-162-CAD-162: the sheet
+    draws TWO slots and text-derived counts gave one.
+
+    `ink_loops` already finds every closed region the ink bounds. Of the 24 it returns on
+    that page, the two slots are the ones whose MEASURED size matches the callout — so the
+    callout is used as a filter over measurements rather than as a substitute for them.
+
+    Fail-safe: no cv2, no outline to scale against, or nothing matching -> ``[]`` and the
+    caller places from the text exactly as before. It can only ADD located positions.
+    """
+    if page is None or plate_w <= 0 or plate_h <= 0 or width_mm <= 0 or length_mm <= 0:
+        return []
+    try:
+        from engineering_parser.geometry_cv import detect_part_outline
+        from engineering_parser.ink_loops import loop_candidates
+
+        # The extent is already resolved here, so the outline lane can be told which
+        # candidate is this part rather than guessing the largest.
+        outline, _rejected, _notes = detect_part_outline(
+            page, expect_aspect=(plate_w / plate_h) if plate_h > 0 else None
+        )
+        if outline is None:
+            return []
+        ox0, oy0, ox1, oy1 = outline.bbox
+        if (ox1 - ox0) <= 0 or (oy1 - oy0) <= 0:
+            return []
+        mm_per_x = plate_w / (ox1 - ox0)
+        mm_per_y = plate_h / (oy1 - oy0)
+
+        candidates, _notes2 = loop_candidates(page)
+        # A slot's own proportions, whichever way round it is drawn.
+        want_short, want_long = min(width_mm, length_mm), max(width_mm, length_mm)
+        tol = float(os.environ.get("FACTORY_SLOT_MATCH_TOL", "0.45"))
+        found: list[tuple[float, float]] = []
+        for cand in candidates:
+            bbox = getattr(cand, "bbox", None)
+            if not bbox or len(bbox) != 4:
+                continue
+            cx0, cy0, cx1, cy1 = bbox
+            w_mm = abs(cx1 - cx0) * mm_per_x
+            h_mm = abs(cy1 - cy0) * mm_per_y
+            short, long_ = min(w_mm, h_mm), max(w_mm, h_mm)
+            if short <= 0 or long_ <= 0:
+                continue
+            if abs(short - want_short) > tol * want_short:
+                continue
+            if abs(long_ - want_long) > tol * want_long:
+                continue
+            mid_x = (cx0 + cx1) / 2.0
+            mid_y = (cy0 + cy1) / 2.0
+            # Into the plate's own frame; image rows grow downward, a profile's Y grows up.
+            px = (mid_x - ox0) * mm_per_x
+            py = (oy1 - mid_y) * mm_per_y
+            if 0 < px < plate_w and 0 < py < plate_h:
+                found.append((round(px, 2), round(py, 2)))
+        # Two detections of one slot (nested loops) must not become two slots.
+        merged: list[tuple[float, float]] = []
+        near = max(want_long * 0.6, 1.0)
+        for cx, cy in sorted(found):
+            if any(abs(cx - mx) < near and abs(cy - my) < near for mx, my in merged):
+                continue
+            merged.append((cx, cy))
+        return merged
+    except Exception as exc:  # noqa: BLE001 — a locator that raises is worse than none
+        print(f"[factory] slot locate skipped: {type(exc).__name__}: {exc}", flush=True)
+        return []
+
+
+def fallback_ir_from_ocr(
+    ingest_payload: dict[str, Any], page: "Path | None" = None
+) -> dict[str, Any] | None:
     text = ocr_text_from_ingest(ingest_payload)
     dims = parse_ocr_dimensions(text)
     if not dims and not harvest_plate_dims(text):
@@ -650,27 +789,116 @@ def fallback_ir_from_ocr(ingest_payload: dict[str, Any]) -> dict[str, Any] | Non
         return _fallback_disk_ir(text, dims, units=units, thicknesses=thicknesses)
 
     harvested = harvest_plate_dims(text)
-    pair = _plausible_plate_pair(linears, harvested)
+    # A LABELLED overall first. `_plausible_plate_pair` picks the two largest plausible
+    # linears, which is an assumption about WHICH numbers are the outline — and on
+    # 407-260624-1798-HX-CAD-407 (a flat 1394 x 654 x 4t SUS304 blank) that assumption
+    # returned 740 x 654: 740 is the lower-left SECTION width, 47 % short. The doc lane
+    # had already written "**Total Width:** 1394 mm" / "**Total Height:** 654 mm" into
+    # the very text this function is reading, and nothing looked for it. Measured
+    # 2026-09-11. A label says WHICH dimension it is; the largest-linears guess only
+    # says which numbers were biggest.
+    from factory_kernel.ir_from_constraints import labelled_overall
+
+    # The PROFILE is never inferred from labels. A label set that happens to describe
+    # an L says nothing about the next drawing, which will be a T, a trapezoid or a
+    # blank with two notches. A shape has to be MEASURED, not named.
+    l_points = None
+    ir_aspect_note: tuple[float, float] | None = None
+    pair = labelled_overall(text)
+    extent_source = "ocr_callout" if pair is not None else "extent_guess"
+    if pair is None:
+        pair = _plausible_plate_pair(linears, harvested)
     if pair is None:
         return None
     width, height = pair
+    # The PROFILE, MEASURED. This lane builds its own IR and never reaches Pipeline A,
+    # so the contour carried through `pipeline_a` does not arrive here — measured
+    # 2026-09-11: a notched blank came back `outline_source=extent_pair`, a plain
+    # rectangle, on every run that degraded to this path. Same class of miss as wiring
+    # the slots into the wrong builder.
+    #
+    # Shape from the drawing, size from the reading: the contour is fitted onto the
+    # (width, height) resolved above. Nothing here knows what shape it is.
+    if page is not None:
+        try:
+            from engineering_parser.geometry_cv import detect_part_outline
+            from factory_kernel.ir_from_constraints import profile_to_mm
+
+            _outline, _rej, _notes = detect_part_outline(
+                page, expect_aspect=(width / height) if height > 0 else None
+            )
+            from engineering_parser.geometry_cv import PROFILE_MAX_CORNERS
+
+            if (_outline is not None and not _outline.is_rectangular
+                    and 4 < _outline.corner_count <= PROFILE_MAX_CORNERS):
+                _candidate = profile_to_mm(list(_outline.points), width, height)
+                # The contour also MEASURES the part's proportions, and the extent read
+                # from text has to agree with them. MEASURED 2026-09-11 on a notched
+                # blank: the contour's aspect was 2.215 while the extent chosen from the
+                # linears was 740 x 654 — an aspect of 1.13, because 740 is a SECTION
+                # width and not the outline. The shape was right and the size was half
+                # the part, which is a wrong quote that looks plausible.
+                _asp_read = (width / height) if height else 0.0
+                _asp_drawn = float(getattr(_outline, 'aspect', 0.0) or 0.0)
+                if _asp_read > 0 and _asp_drawn > 0:
+                    _ratio = max(_asp_read, _asp_drawn) / min(_asp_read, _asp_drawn)
+                    if _ratio > EXTENT_ASPECT_TOL:
+                        # REFUSE it. The extent came from a LABELLED dimension; a
+                        # contour whose proportions contradict that by a factor is
+                        # not this part's outline, and using it is worse than the
+                        # rectangle — it cuts a shape nobody drew and throws the
+                        # holes outside the material. MEASURED 2026-09-11 on
+                        # RK01-00-002, a 38 x 80 ROUNDED RECTANGLE (4-R3): the
+                        # traced contour measured 1.54:1 against the part's 0.475:1,
+                        # came through as a six-corner polygon, and the job reported
+                        # `holes_off_plate`.
+                        ir_aspect_note = (_asp_read, _asp_drawn)
+                        _candidate = None
+                    else:
+                        l_points = _candidate
+                else:
+                    # No proportions to compare against; nothing contradicts the
+                    # contour, so it stands.
+                    l_points = _candidate
+        except Exception as exc:  # noqa: BLE001 — a profile is never worth the job
+            print('[factory] measured profile skipped: %s: %s'
+                  % (type(exc).__name__, exc), flush=True)
     ir: dict[str, Any] = {
         "units": units,
         "view": "front",
-        "entities": [{"kind": "rect", "id": "plate", "corner": [0, 0], "width": width, "height": height}],
+        "entities": [
+            {"kind": "polygon", "id": "plate", "points": l_points}
+            if l_points
+            else {"kind": "rect", "id": "plate", "corner": [0, 0],
+                  "width": width, "height": height}
+        ],
         "dimensions": [
             # `_plausible_plate_pair` picks the two largest plausible linears — an
-            # assumption about WHICH numbers are the outline, so: extent_guess.
+            # assumption about WHICH numbers are the outline. `extent_source` records
+            # which of the two actually decided it, so the IR never overstates itself.
             {"type": "linear", "id": "ocr_w", "value": width, "target": "plate.w",
-             "source": "extent_guess"},
+             "source": extent_source},
             {"type": "linear", "id": "ocr_h", "value": height, "target": "plate.h",
-             "source": "extent_guess"},
+             "source": extent_source},
         ],
         "features": [],
         "ops": [],
-        "metadata": {"ocr_text": text[:4000], "vision_degraded": True, "fugu": True},
+        "metadata": {
+            "ocr_text": text[:4000], "vision_degraded": True, "fugu": True,
+            "outline_source": "measured_contour" if l_points else "extent_pair",
+        },
     }
-    if diameters:
+    from factory_kernel.ir_from_constraints import _holes_from_callouts, _slots_from_callouts
+
+    # Holes from the CALLOUT — count, size and the best position the sheet states.
+    # This lane used to place exactly ONE hole dead centre whatever the drawing said:
+    # measured 2026-09-11 on RK01-00-002, a 38 x 80 plate calling out 2-Ø6 and
+    # 2-M5用皿モミ with 65 mm centre-to-centre, it shipped a single Ø6 in the middle.
+    hole_features, hole_meta = _holes_from_callouts(text, width, height)
+    if hole_features:
+        ir["features"].extend(hole_features)
+        ir["metadata"].update(hole_meta)
+    elif diameters:
         ir["features"].append(
             {
                 "kind": "hole",
@@ -685,6 +913,60 @@ def fallback_ir_from_ocr(ingest_payload: dict[str, Any]) -> dict[str, Any] | Non
                 "position_source": "midline_default",
             }
         )
+    # Slots, on the lane a degraded read actually takes. `_plate_ir_from_graph` grew the
+    # same call and this sheet never reaches it — measured 2026-09-11 on
+    # 162-260701-940-BIN-162-CAD-162, which lands here with `degraded_flat_plate` and so
+    # shipped `features: 0` while its own text said `長穴 (10×20)` twice over.
+
+    slot_features, slot_meta = _slots_from_callouts(text, width, height)
+    # If the PAGE shows where they are, believe the page. The callout gives the SIZE;
+    # the drawing gives the COUNT and the POSITIONS, and only the drawing is stable run
+    # to run — the same sheet's text has come back at 1,129 / 1,342 / 1,949 / 44,059
+    # characters, and a count read from prose followed it.
+    if slot_features and page is not None:
+        params = slot_features[0].get('params') or {}
+        located = locate_slots_on_page(
+            page, width, height,
+            float(params.get('width') or 0), float(params.get('length') or 0),
+        )
+        if located:
+            template = slot_features[0]
+            slot_features = [
+                {**template, 'id': 'slot%d' % (i + 1), 'center': [cx, cy],
+                 'position_source': 'cv', 'source': 'cv'}
+                for i, (cx, cy) in enumerate(located)
+            ]
+            slot_meta['slots_placed_from'] = 'ink_loops'
+            slot_meta['slot_count_source'] = 'drawn'
+    if slot_features:
+        ir["features"].extend(slot_features)
+        ir["metadata"].update(slot_meta)
+        ir.setdefault("clarify", []).append({
+            "code": "slot_position",
+            "message_en": (
+                f"{len(slot_features)} slot(s) read from the callout and placed on the "
+                "centreline — the drawing does not state their positions. Move them to "
+                "the drawn locations before quoting."
+            ),
+            "message_ja": (
+                f"注記から長穴{len(slot_features)}個を読み取り、中心線上に配置しました。"
+                "図面上の位置に移動してください。"
+            ),
+        })
+    if ir_aspect_note is not None:
+        read_a, drawn_a = ir_aspect_note
+        ir.setdefault("clarify", []).append({
+            "code": "extent_aspect_mismatch",
+            "message_en": (
+                f"The dimensions give a {read_a:.2f}:1 outline but the drawn part "
+                f"measures {drawn_a:.2f}:1. One of the numbers read as the overall size "
+                "is probably a section or a detail. Confirm the overall width and height."
+            ),
+            "message_ja": (
+                f"寸法からは{read_a:.2f}:1ですが、図面上の形状は{drawn_a:.2f}:1です。"
+                "全体寸法として読み取った数値が部分寸法の可能性があります。確認してください。"
+            ),
+        })
     if thicknesses:
         ir["ops"].append({"kind": "extrude", "profile": "plate", "height": thicknesses[0]})
     ir.setdefault("clarify", []).append(_degraded_clarify())

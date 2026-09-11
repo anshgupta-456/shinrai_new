@@ -6,11 +6,13 @@ from __future__ import annotations
 
 import os
 import re
+from contextvars import ContextVar
 from pathlib import Path
 from typing import Any, NamedTuple
 
 from factory_kernel.clarify_policy import always_emit, blocks_geometry, is_blocking, is_soft
 from factory_kernel.document_context import score_page_for_drawing
+from factory_kernel.page_report import build_page_report
 from factory_kernel.feature_cap import cap_features
 from factory_kernel.hole_normalize import normalize_holes_in_plate
 from factory_kernel.ir import ValidationResult, parse_sketch_ir
@@ -34,6 +36,8 @@ from factory_kernel.stage_graph import (
     A_SOURCE_PAGES,
 )
 from factory_kernel.trace import NextAction, StageId, StageStatus
+from factory_kernel.trace_report import is_infrastructure_code
+from reading_plane import services_down, wait_for_reading_plane
 from factory_kernel.trace_store import NullRecorder, TraceRecorder
 from factory_kernel.verify import build_shaft_ir_from_ocr, verify_sketch_ir
 from extraction_record import recording
@@ -399,6 +403,40 @@ def expand_pattern_result(result: ValidationResult, *, stage: Any = None) -> Val
     )
 
 
+def recap_after_extent(ir: dict, *, ocr_text: str) -> dict:
+    """Re-run the deterministic cap now that the OUTLINE is the part's real size.
+
+    `cap_vision_result` runs on the vision lane's own IR, which is the only place a
+    runaway enumeration can be bounded early. But two of the cap's rules -- "the hole is
+    inside the outline" and "the hole fits in the part" -- are questions ABOUT THE
+    OUTLINE, and at that moment the outline is still the model's proposal.
+
+    MEASURED 2026-09-11 through the product API on RK01-00-002: the model proposed a
+    125 x 80 plate with a Ø38 hole. Judged against 125 x 80 the hole fits, so the cap
+    kept it; the merge then read the sheet's printed "Overall Width: 38 mm" and corrected
+    the plate to 38 x 80, at which point the hole is exactly as wide as the part -- and
+    nothing asked again. The job shipped `holes_off_plate` for a hole that had already
+    been checked, against a part that no longer existed.
+
+    Cheap (pure geometry, no model call), never raises, and returns the input unchanged
+    when nothing applied.
+    """
+    try:
+        capped, report = cap_features(ir, ocr_text=ocr_text)
+    except Exception as exc:  # noqa: BLE001 — the cap is a guard, not a gate
+        print(f"[factory] post-merge feature cap skipped: {exc}", flush=True)
+        return ir
+    if not report.applied:
+        return ir
+    print(
+        "[factory] post-merge feature cap: holes %d -> %d (impossible=%d outside=%d)"
+        % (report.holes_before, report.holes_after,
+           report.dropped_impossible, report.dropped_outside),
+        flush=True,
+    )
+    return capped
+
+
 def cap_vision_result(
     result: ValidationResult, *, ocr_text: str, stage: Any = None
 ) -> ValidationResult:
@@ -465,6 +503,42 @@ def _cv_detect_page(image_path: Path, vision_images: list[Path] | None) -> Path:
     if image_path.suffix.lower() == ".pdf" and vision_images:
         return vision_images[0]
     return image_path
+
+
+def _service_unavailable_stub(
+    source_pages: dict[str, Any], services: list[str], waited_s: float
+) -> ValidationResult:
+    """Nothing was read because nobody was there to read it. Says so, builds nothing."""
+    names = ", ".join(services) or "reading services"
+    return parse_sketch_ir(
+        {
+            "units": "mm",
+            "view": "unknown",
+            "entities": [],
+            "features": [],
+            "ops": [],
+            "clarify": [
+                {
+                    "code": "service_unavailable",
+                    "message_en": (
+                        f"The reading services did not answer ({names}) for {waited_s:.0f} s, "
+                        "so nothing on the drawing could be read. This is a service outage, "
+                        "not a reading of the drawing: retry once they are back."
+                    ),
+                    "message_ja": (
+                        f"読み取りサービス（{names}）が {waited_s:.0f} 秒間応答せず、"
+                        "図面を読み取れませんでした。図面の問題ではなくサービス停止です。"
+                        "復旧後に再実行してください。"
+                    ),
+                }
+            ],
+            "metadata": {
+                "source_pages": source_pages,
+                "service_unavailable": {"services": list(services), "waited_s": round(waited_s)},
+                "retryable": True,
+            },
+        }
+    )
 
 
 def _source_pages_stub(source_pages: dict[str, Any]) -> ValidationResult:
@@ -608,6 +682,33 @@ async def _page_extents(pages: list[Path]) -> list[tuple[float, ...] | None]:
         return [None] * len(pages)
 
 
+#: The per-page record, handed from the pipeline body to the ONE public entry point.
+#: `_run_factory_fugu_pipeline` has many exit points and the ones that SUCCEED return
+#: early from Pipeline A, so stamping "at the end" reached only the jobs that failed.
+#: Measured 2026-09-11, three times: via `source_pages` (stub path only), at the tail
+#: (never reached when Pipeline A is ready), and on the two Pipeline A returns (a third
+#: path, the CV/bolt repair, still missed it). A ContextVar is set once in the body and
+#: read once in the wrapper, so a new exit point cannot silently drop the record.
+#: Set inside the same task, so the wrapper's `await` sees it.
+_PAGE_REPORT: ContextVar[dict[str, Any] | None] = ContextVar(
+    "factory_page_report", default=None
+)
+
+
+def _stamp_page_report(result: Any) -> Any:
+    """Attach the per-page record to whatever the pipeline returned."""
+    report = _PAGE_REPORT.get()
+    if not report:
+        return result
+    try:
+        ir = getattr(result, "ir", None)
+        if ir is not None and isinstance(getattr(ir, "metadata", None), dict):
+            ir.metadata["page_report"] = report
+    except Exception:  # noqa: BLE001 — a record is never worth failing a job for
+        pass
+    return result
+
+
 def _page_texts(payload: dict[str, Any], ocr_text: str, page_count: int) -> list[str]:
     """One text per page, from the REGIONS when they carry page numbers.
 
@@ -626,11 +727,19 @@ def _page_texts(payload: dict[str, Any], ocr_text: str, page_count: int) -> list
     for r in regions:
         if not isinstance(r, dict):
             continue
-        text = str(r.get("text") or "").strip()
+        # The /ingest contract spells these `content` and `page_number`; the direct-OCR
+        # rescue path writes `text` and `page`. Reading only one pair meant EVERY ingest
+        # region was skipped, `by_page` stayed empty, and this fell through to the
+        # whole-document fallback — so all nine pages of a 9-page RFQ came back byte
+        # identical (13806 chars each, measured 2026-09-11) and "which page is a
+        # different part" could never be answered, because identical texts always agree.
+        # Same defect as arc_relief reading chunk["content"] where the writer put
+        # chunk["text"]: two spellings of one field, and the lane silently reads nothing.
+        text = str(r.get("content") or r.get("text") or "").strip()
         if not text:
             continue
         try:
-            page = int(r.get("page") or 1)
+            page = int(r.get("page_number") or r.get("page") or 1)
         except (TypeError, ValueError):
             page = 1
         by_page.setdefault(page, []).append(text)
@@ -966,8 +1075,9 @@ async def run_factory_fugu_pipeline(
     two.
     """
     rec = recorder or NullRecorder()
+    _PAGE_REPORT.set(None)
     with recording(getattr(rec, "job_dir", None)):
-        return await _run_factory_fugu_pipeline(
+        return _stamp_page_report(await _run_factory_fugu_pipeline(
             image_path,
             tenant_id=tenant_id,
             product=product,
@@ -976,7 +1086,7 @@ async def run_factory_fugu_pipeline(
             source_name=source_name,
             selected_part_id=selected_part_id,
             rec=rec,
-        )
+        ))
 
 
 async def _run_factory_fugu_pipeline(
@@ -1045,6 +1155,51 @@ async def _run_factory_fugu_pipeline(
                 # a rescued job, and the extent falls back to the largest two linears.
                 payload = enrich_payload_with_regions(payload, direct_regions)
                 ocr_text = ocr_text_from_ingest(payload)
+        # NOBODY THERE TO READ IT is not "could not be read". The OCR, the document lane
+        # and the vision model sit behind a tunnel to the GPU box, and when it drops every
+        # upload comes back with nothing on any page. That was reported below as
+        # `source_pages_unread` + `no_entities` -- a verdict on the DRAWING for what was an
+        # outage of the PLANE -- and the operator read it as the reader being wrong
+        # (MEASURED 2026-09-11: a four-page PDF that reads 306 x 50 with six holes once the
+        # tunnel is back was shown as a drawing with no geometry). So when NOTHING was
+        # read, ask the services; if any is down, wait a bounded while for it -- the tunnel
+        # self-heals in minutes -- read again, and if it is still down say THAT.
+        plane_down: list[str] = []
+        plane_waited = 0.0
+        if not (ocr_text or "").strip():
+            plane_down = await services_down()
+            if plane_down or is_infrastructure_code(ingest_error or ""):
+                print(
+                    f"[factory] reading plane: {plane_down or ['ingest']} not answering; "
+                    "waiting for it before judging the drawing",
+                    flush=True,
+                )
+                plane_down, plane_waited = await wait_for_reading_plane()
+                if not plane_down:
+                    try:
+                        payload = await ingest_sketch(
+                            ocr_path, tenant_id=tenant_id, product=product, ingest_url=ingest_url
+                        )
+                        ingest_error = None
+                    except Exception as exc:  # noqa: BLE001
+                        ingest_error = str(exc)
+                    ocr_text = ocr_text_from_ingest(payload)
+                    if ingest_read_is_empty(payload):
+                        direct, direct_regions = await ocr_pages_direct_detail(
+                            vision_images or [image_path]
+                        )
+                        if direct.strip():
+                            payload = enrich_payload_with_doc_md(payload, direct, "direct_ocr")
+                            payload = enrich_payload_with_regions(payload, direct_regions)
+                            ocr_text = ocr_text_from_ingest(payload)
+                    if not (ocr_text or "").strip() and ingest_error:
+                        plane_down = ["ingest"]
+                st.note(
+                    f"Reading plane probe: {', '.join(plane_down) or 'every service answered'} "
+                    f"after {plane_waited:.0f} s; {len(ocr_text or '')} chars read on retry.",
+                    ja=f"読み取りサービス確認: {plane_waited:.0f} 秒待機、再読取 {len(ocr_text or '')} 文字。",
+                    kind="derivation",
+                )
         payload = stamp_cv_circles(payload, image_path, vision_images=vision_images)
         uocr_md: str | None = None
         doc_lane: str | None = None
@@ -1106,7 +1261,31 @@ async def _run_factory_fugu_pipeline(
                 en=f"The ingest sidecar failed: {ingest_error}. OCR text may be incomplete.",
                 ja=f"インジェストに失敗しました: {ingest_error}。OCRテキストが不完全な可能性があります。",
             )
-        if unread_pages:
+        if unread_pages and plane_down and not read_pages:
+            names = ", ".join(plane_down)
+            source_pages["service_unavailable"] = {
+                "services": list(plane_down), "waited_s": round(plane_waited),
+            }
+            st.set_status(StageStatus.BLOCKED)
+            st.warn(
+                "service_unavailable", severity="error",
+                en=(
+                    f"The reading services did not answer ({names}) for {plane_waited:.0f} s; "
+                    "nothing on the drawing was read. Retry once they are back."
+                ),
+                ja=(
+                    f"読み取りサービス（{names}）が {plane_waited:.0f} 秒間応答せず、"
+                    "図面を読み取れませんでした。復旧後に再実行してください。"
+                ),
+            )
+            st.uncertain(
+                "service_unavailable",
+                en="No page was read because the reading services were down, not because of the drawing.",
+                ja="図面ではなく読み取りサービスの停止により、ページを読み取れていません。",
+                resolution="retry",
+            )
+            st.set_next_action(NextAction.RERUN_SELF)
+        elif unread_pages:
             st.set_status(StageStatus.BLOCKED if page_count > 1 else StageStatus.DEGRADED)
             st.warn(
                 "source_pages_unread", severity="error",
@@ -1121,6 +1300,9 @@ async def _run_factory_fugu_pipeline(
             )
             if page_count > 1:
                 st.set_next_action(NextAction.ASK_OPERATOR)
+
+    if plane_down and not read_pages:
+        return _service_unavailable_stub(source_pages, plane_down, plane_waited)
 
     if page_count > 1 and not source_pages["complete"]:
         return _source_pages_stub(source_pages)
@@ -1138,12 +1320,33 @@ async def _run_factory_fugu_pipeline(
     # cannot be quote-ready while it says so.
     page_catalog: list[Any] = []
     page_autoselected = False
+    # Every page's reading is captured BEFORE the narrowing below, because the narrowing
+    # is exactly what makes the other pages disappear: once page 2 of 9 is chosen,
+    # nothing downstream says what the other eight held, so a second drawing or a bend
+    # table on page 5 is not rejected — it is invisible. This is text-only and cheap.
+    _all_page_texts = _page_texts(payload, ocr_text, page_count)
+    page_report = build_page_report(_all_page_texts)
+    # Carried INSIDE source_pages on purpose. That dict is already the record of how the
+    # document was read and it is the one thing that reaches `ir.metadata` on every exit
+    # path; a second key on payload.metadata reached none of them (measured — the report
+    # was built correctly and then was nowhere in job.json). `payload["metadata"]
+    # ["source_pages"]` holds a REFERENCE to this same dict, so mutating it here updates
+    # what the payload and the IR stub both carry.
+    source_pages["page_report"] = page_report.to_dict()
+    _PAGE_REPORT.set(page_report.to_dict())
     if page_count > 1 and vision_images:
-        page_catalog = build_page_catalog(_page_texts(payload, ocr_text, page_count))
+        page_catalog = build_page_catalog(_all_page_texts)
         page_extents = await _page_extents(list(vision_images)[:4])
         if not pages_are_one_part(page_catalog, page_extents):
             chosen = choose_page(page_catalog)
             if chosen is not None and 1 <= chosen.page <= len(vision_images):
+                # Re-verify the report against the page that will actually be modelled,
+                # so `drawing_pages_not_modelled` names the sheets being set aside.
+                page_report = build_page_report(
+                    _all_page_texts, selected_page=chosen.page
+                )
+                source_pages["page_report"] = page_report.to_dict()
+                _PAGE_REPORT.set(page_report.to_dict())
                 vision_images = [vision_images[chosen.page - 1]]
                 image_path = vision_images[0]
                 cv_page = vision_images[0]
@@ -1173,6 +1376,7 @@ async def _run_factory_fugu_pipeline(
                         **(payload.get("metadata") or {}),
                         "page_autoselected": chosen.page,
                         "page_catalog": [e.to_dict() for e in page_catalog],
+                        "source_pages": source_pages,
                     },
                 }
                 print(
@@ -1199,9 +1403,86 @@ async def _run_factory_fugu_pipeline(
     worker = ""
     brief = None
 
+    # Defined HERE, above the mechanical stage, because the order-form fast-path below
+    # has to be able to ask the vision lane before it declares a sheet undrawable.
+
+    async def _enrich_doc_lane(*, reason: str) -> None:
+        """Run PixelRAG/Qwen doc fusion once Pipeline A has missed (or OCR is sparse)."""
+        nonlocal payload, ocr_text, uocr_md, doc_lane, doc_markdown_meta
+        if uocr_md:
+            return
+        print(f"[factory] doc_lane enrich reason={reason}", flush=True)
+        md, lane = await hybrid_doc_markdown(ocr_path, vision_pages=vision_images)
+        if not md:
+            return
+        uocr_md, doc_lane = md, lane
+        payload = enrich_payload_with_doc_md(payload, uocr_md, doc_lane or "pixelrag")
+        # Preserve CV stamp across enrich.
+        payload = stamp_cv_circles(payload, image_path, vision_images=vision_images)
+        doc_markdown_meta = {
+            "lane": doc_lane or "pixelrag",
+            "page_count": markdown_page_count(uocr_md),
+            "doc_chars": len(uocr_md),
+            "deferred_until": reason,
+        }
+        if isinstance(payload.get("metadata"), dict):
+            doc_markdown_meta["unlimited_ocr"] = bool(payload["metadata"].get("unlimited_ocr"))
+            doc_markdown_meta["pixelrag_doc"] = bool(payload["metadata"].get("pixelrag_doc"))
+            payload["metadata"]["doc_markdown"] = doc_markdown_meta
+            sp = dict(payload["metadata"].get("source_pages") or {})
+            read_pages2, unread_pages2 = _document_read_pages(uocr_md, page_count)
+            sp.update(
+                {
+                    "read_pages": read_pages2,
+                    "unread_pages": unread_pages2,
+                    "read_count": len(read_pages2),
+                    "complete": len(unread_pages2) == 0,
+                    "lane": doc_lane or "pixelrag",
+                    "pixelrag_deferred": False,
+                }
+            )
+            payload["metadata"]["source_pages"] = sp
+        ocr_text = ocr_text_from_ingest(payload)
+        print(
+            f"[factory] doc_lane={doc_lane} pages={doc_markdown_meta.get('page_count')} "
+            f"chars={doc_markdown_meta.get('doc_chars')} vision_pages={len(vision_images or [])}",
+            flush=True,
+        )
+
+    # Sparse / noisy ingest OCR → enrich before first Pipeline A attempt.
+    # Flange drawings often OCR φ as の and collapse PCD/t callouts; PixelRAG
+    # recovers labels that ingest alone cannot — do not wait for a false-high
+    # Pipeline A miss when the disk evidence set is already thin.
+
     with rec.stage(StageId.MECHANICAL_UNDERSTANDING) as st:
         st.set_input(refs=[A_OCR_TEXT, A_SOURCE_PAGES], pages=page_count)
         form_only = form_without_drawing_geometry(ocr_text, source_path=str(image_path))
+        # "This sheet has no drawing on it" is a strong claim, and it was being made at
+        # confidence 1.0 by a lane that cannot read handwriting.
+        # MEASURED 2026-09-11 on 162-260701-940-BIN-162-CAD-162, a 注文 order sheet with a
+        # HAND-DRAWN part on it (80, 25, 20, 100, a 長穴 10x20, 鉄 t4.5 酸洗, レーザー).
+        # Ingest OCR returned 412 characters and every one of them was the printed fax
+        # furniture — the header, 毎度お世話になっております, TEL/FAX, "いつ引取り可能でしょうか？" —
+        # plus one garbled `20 Clo×?.?` where the slot callout is. On THAT text the
+        # detector is right; about the SHEET it is wrong, and the job stopped with
+        # `form_only_no_drawing` having never shown the page to the model that reads
+        # handwriting for a living.
+        # So: ask vision first, then decide. Fail-safe — no VLM, or nothing new read,
+        # and the original verdict stands exactly as before.
+        if form_only and not uocr_md:
+            await _enrich_doc_lane(reason="form_only_recheck")
+            if uocr_md:
+                form_only = form_without_drawing_geometry(
+                    ocr_text, source_path=str(image_path)
+                )
+            # Spoken either way. "The doc lane ran and the verdict stood" and "the doc
+            # lane ran and its text never reached this check" look identical from
+            # outside, and the second is a wiring bug that would sit here unnoticed.
+            print(
+                "[factory] form_only recheck: doc_md=%d ocr_text=%d -> form_only=%s"
+                % (len(uocr_md or ""), len(ocr_text or ""), form_only),
+                flush=True,
+            )
         if form_only:
             st.set_status(StageStatus.BLOCKED)
             st.set_next_action(NextAction.ASK_OPERATOR)
@@ -1460,53 +1741,6 @@ async def _run_factory_fugu_pipeline(
             }
         )
 
-    async def _enrich_doc_lane(*, reason: str) -> None:
-        """Run PixelRAG/Qwen doc fusion once Pipeline A has missed (or OCR is sparse)."""
-        nonlocal payload, ocr_text, uocr_md, doc_lane, doc_markdown_meta
-        if uocr_md:
-            return
-        print(f"[factory] doc_lane enrich reason={reason}", flush=True)
-        md, lane = await hybrid_doc_markdown(ocr_path, vision_pages=vision_images)
-        if not md:
-            return
-        uocr_md, doc_lane = md, lane
-        payload = enrich_payload_with_doc_md(payload, uocr_md, doc_lane or "pixelrag")
-        # Preserve CV stamp across enrich.
-        payload = stamp_cv_circles(payload, image_path, vision_images=vision_images)
-        doc_markdown_meta = {
-            "lane": doc_lane or "pixelrag",
-            "page_count": markdown_page_count(uocr_md),
-            "doc_chars": len(uocr_md),
-            "deferred_until": reason,
-        }
-        if isinstance(payload.get("metadata"), dict):
-            doc_markdown_meta["unlimited_ocr"] = bool(payload["metadata"].get("unlimited_ocr"))
-            doc_markdown_meta["pixelrag_doc"] = bool(payload["metadata"].get("pixelrag_doc"))
-            payload["metadata"]["doc_markdown"] = doc_markdown_meta
-            sp = dict(payload["metadata"].get("source_pages") or {})
-            read_pages2, unread_pages2 = _document_read_pages(uocr_md, page_count)
-            sp.update(
-                {
-                    "read_pages": read_pages2,
-                    "unread_pages": unread_pages2,
-                    "read_count": len(read_pages2),
-                    "complete": len(unread_pages2) == 0,
-                    "lane": doc_lane or "pixelrag",
-                    "pixelrag_deferred": False,
-                }
-            )
-            payload["metadata"]["source_pages"] = sp
-        ocr_text = ocr_text_from_ingest(payload)
-        print(
-            f"[factory] doc_lane={doc_lane} pages={doc_markdown_meta.get('page_count')} "
-            f"chars={doc_markdown_meta.get('doc_chars')} vision_pages={len(vision_images or [])}",
-            flush=True,
-        )
-
-    # Sparse / noisy ingest OCR → enrich before first Pipeline A attempt.
-    # Flange drawings often OCR φ as の and collapse PCD/t callouts; PixelRAG
-    # recovers labels that ingest alone cannot — do not wait for a false-high
-    # Pipeline A miss when the disk evidence set is already thin.
     from factory_kernel.merge import parse_ocr_dimensions as _parse_ocr_dims
     from factory_kernel.hole_pattern import parse_hole_pattern as _parse_hole_pat
     from engineering_parser.part_family import PartFamily, classify_part_family
@@ -1531,9 +1765,36 @@ async def _run_factory_fugu_pipeline(
             )
         )
     )
-    if len((ocr_text or "").strip()) < 40 or len(ingest_dims) < 2 or disk_ocr_thin:
+    # An OUTLINE needs two linear extents. A diameter and a radius are features ON a
+    # profile, not the profile itself, so "two dimensions" is not the same as "enough to
+    # model the part" — and this gate is the only thing standing between a drawing and
+    # the Qwen doc/vision lane.
+    #
+    # MEASURED 2026-09-11 on a 2-page customer RFQ (570-260302-4566-YK) whose page 1 is
+    # an EMAIL PRINTOUT. Ingest returned 4101 characters — almost all of it the mail
+    # header, the sender's address and a phone number — and exactly TWO dimensions:
+    # Ø6 and R3. That cleared `len(ingest_dims) < 2` by a single dimension, so vision was
+    # deferred, never ran, and the job finished `no_entities`: nothing had read the
+    # outline, because the only lane that could was gated off by the email.
+    #
+    # A round part is the exception — its outline IS a diameter — so one is enough there.
+    ingest_linears = [d for d in ingest_dims if d.kind == "linear"]
+    _round = (PartFamily.DISK, PartFamily.SHAFT)
+    outline_evidence_thin = (
+        len(ingest_dias) < 1 if ingest_family in _round else len(ingest_linears) < 2
+    )
+    if (
+        len((ocr_text or "").strip()) < 40
+        or len(ingest_dims) < 2
+        or outline_evidence_thin
+        or disk_ocr_thin
+    ):
         await _enrich_doc_lane(
-            reason="sparse_disk_ocr" if disk_ocr_thin else "sparse_ingest_ocr"
+            reason=(
+                "sparse_disk_ocr" if disk_ocr_thin
+                else "no_outline_evidence" if outline_evidence_thin
+                else "sparse_ingest_ocr"
+            )
         )
 
     pa: PipelineAResult | None = None
@@ -1891,6 +2152,7 @@ async def _run_factory_fugu_pipeline(
             merged = merge_sketch_ir(
                 vision_result.ir.model_dump(), payload, extent_source="vlm"
             )
+            merged = recap_after_extent(merged, ocr_text=ocr_text)
             # A degraded VLM still needs the OCR/CV topology repair the main branch
             # gets — previously this early-return skipped Dimension Assignment and left
             # origin holes. Both branches now run the SAME head, so that divergence
@@ -1937,7 +2199,7 @@ async def _run_factory_fugu_pipeline(
                     extra_meta=cv_provenance(cv_meta),
                 )
             return parsed
-        ocr_ir = fallback_ir_from_ocr(payload)
+        ocr_ir = fallback_ir_from_ocr(payload, page=cv_page or image_path)
         if ocr_ir is not None:
             ocr_ir = _stamp_part_scope(ocr_ir, part_catalog, selected_part_id)
             parsed = parse_sketch_ir(ocr_ir)
@@ -1987,6 +2249,15 @@ async def _run_factory_fugu_pipeline(
                         )
         # CV was Pipeline-A-only; VLM fallback (most hard drawings) dropped it. This is
         # the same head the degraded branch runs — see apply_cv_and_bolt_repair.
+        # AFTER the fusion, not before it. The merge settles the part's real size and
+        # the designer lane then REBUILDS the hole list against it -- padding to a
+        # stated count and stamping one diameter across the row -- so a hole that
+        # cannot exist is created after any earlier check has run. MEASURED 2026-09-11
+        # on RK01-00-002: a Ø38 hole in a 38 mm-wide plate, reported to the operator as
+        # `holes_off_plate`. The cap is pure geometry and idempotent, so running it at
+        # the end of this stage costs nothing and closes the ordering.
+        ir_merged = recap_after_extent(ir_merged, ocr_text=ocr_text)
+
         ir_merged, cv_meta, cv_boost, bolt_ocr = apply_cv_and_bolt_repair(
             ir_merged,
             payload=payload,
@@ -2668,7 +2939,21 @@ def apply_cv_and_bolt_repair(
     at the call sites where it is visible rather than being hidden behind a flag.
     """
     from engineering_parser.cv_live import repair_disk_bolts_from_ocr
+    from factory_kernel.hole_normalize import reconcile_pitch_bound_as_coordinate
     from factory_kernel.hole_pattern import parse_hole_pattern as _php
+
+    # A pitch the model bound as one hole's coordinate is settled HERE, for the reason
+    # this head exists: it was first hooked into the main route's Dimension Assignment,
+    # and KS-225 -- `180 -> h1.center.x` on a pair stacked at x = 90 -- never reached it,
+    # because its vision result came back degraded and that route returns early
+    # (2026-09-11). Both routes run this head; a rule that only one route sees is the
+    # divergence the docstring above describes. Idempotent, so the main route's own
+    # normalize pass having already settled it costs nothing.
+    ir, pitch_notes = reconcile_pitch_bound_as_coordinate(ir)
+    if pitch_notes:
+        clarify = list(ir.get("clarify") or [])
+        clarify.extend(pitch_notes)
+        ir["clarify"] = clarify
 
     # Prefer whichever OCR text actually carries the bolt callouts: PixelRAG markdown
     # can strip 2x3-no-6 style patterns that the ingest chunk text still holds.

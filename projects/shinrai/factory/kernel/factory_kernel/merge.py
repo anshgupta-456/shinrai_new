@@ -69,6 +69,20 @@ _RE_BARE_GAUGE_T = re.compile(
 _RE_ANY_GAUGE_T = re.compile(
     r"(?<![\d.])(\d+(?:\.\d+)?)[^\S\n]{0,2}[tｔT](?![A-Za-z])",
 )
+# THE GRADE'S OWN NUMBER. `SS16`, `SPCC 3.2`, `SUS 2.0`: a steel prefix glued to a one-
+# or two-digit number is a shop's shorthand for the gauge -- JIS grade numbers are three
+# or four digits (SS400, SUS304, SPH270), so a shorter number after the prefix is not a
+# grade. MEASURED 2026-09-11 on 074-NAM: the sheet says `SS16 t ＝2枚`, one lane delivered
+# it as `SS16 + =2枚` (the t read as a plus) and the other as `SS16 (Steel)`, and every
+# reader above lost the 16 -- so the vision model's 5, a slot's elongation dimension,
+# stood as the thickness of a 16 mm strip. Refused when a letter follows the number
+# (`2B` is a finish; `mm` is allowed) or a count unit does (`SPCC 2枚` is two sheets);
+# accepted only when the number is a stock gauge (`SS41`, an old grade, is not).
+_RE_GRADE_GAUGE_SHORTHAND = re.compile(
+    r"(?<![A-Za-z0-9])(?:SS|SUS|SPHC|SPCC|SECC|SGCC|SPH|SPC|SCM|FCD|FC)"
+    r"[ \u3000]?(\d{1,2}(?:\.\d+)?)"
+    r"(?![\d.])(?!(?!mm\b)[A-Za-z])(?!\s*(?:枚|個|台|本|pcs?\b|pieces?\b|sets?\b))",
+)
 # Plausible sheet / plate stock thickness (mm). Outline dims (340) and years (2026) are not t.
 _MIN_SHEET_THICKNESS_MM = 0.2
 _MAX_SHEET_THICKNESS_MM = 50.0
@@ -94,10 +108,22 @@ MIN_BARE_LINEAR_MM = 3.0
 # ocr_w=9.71, holes at x=1605 → holes_off_plate. Strip these BEFORE any number is read.
 _RE_COMMERCIAL = re.compile(
     r"[@＠]\s*[\d,.]+(?:\s*[xX×]\s*\d+)?"                       # @9,710 x 1 (price × qty)
+    # A THOUSANDS-GROUPED amount followed by × count, with no unit, is a price times a
+    # quantity whatever the prefix became: MEASURED 2026-09-11 on KS-225, `@11,000 x4`
+    # arrived as `ć11,000 ×4` -- the yen/at sign OCR'd as a letter -- so the prefix rules
+    # above never saw it, the comma normaliser made it `11000 ×4`, and the W×H reader
+    # sized the part at 11 000 x 4 mm. Nobody dimensions a plate with a thousands comma.
+    r"|(?<![\d.])\d{1,3}(?:,\d{3})+\s*[xX×]\s*\d+(?![\d.]*\s*(?:mm|in|\"|″))"
     r"|[¥￥]\s*[\d,.]+"                                          # ¥12,000
     r"|(?<![A-Za-z])NO\.?\s*[\d\-]+"                             # NO. 5735 / No.1332-0011
     r"|(?<![A-Za-z])P\.?\s*\d+\s*/\s*\d+"                        # P. 1/2 · P.001/001 (fax page)
     r"|[xX×]\s*\d+\s*(?:枚|個|台|本|pcs?|sets?)(?![A-Za-z])"       # ×20 枚 (quantity)
+    # A NUMBER WITH A COUNT UNIT IS A QUANTITY, whatever precedes it. `SS16 t ＝2枚` is
+    # "SS400, 16 mm, = 2 sheets": the thickness is the 16 and the 2 is how many. The
+    # `t =` reader took the 2 (MEASURED 2026-09-11, 074-NAM) because only the `×N 枚`
+    # spelling was stripped. The unit marks the count; the sign before it does not
+    # matter.
+    r"|(?:[=＝:：]\s*)?\d+(?:\.\d+)?\s*(?:枚|個|台|本|pcs?|pieces?|sets?)(?![A-Za-z])"
     # A MATERIAL GRADE is digits that are not a dimension. Measured 2026-09-07: on
     # easy_drawing_1 both sheets say `SUS304`, so `304` was each page's largest number and
     # the two pages "agreed" on a 304 mm part — which made a six-part quotation look like
@@ -122,6 +148,11 @@ _RE_COMMERCIAL = re.compile(
 # thousands group (three digits) and joins; `12,9` is a European decimal and splits.
 _RE_THOUSANDS_COMMA = re.compile(r"(?<=\d),(?=\d{3}(?!\d))")
 _RE_DECIMAL_COMMA = re.compile(r"(?<=\d),(?=\d{1,2}(?!\d))")
+
+
+#: The largest outline any lane may read, in mm. Mirrors the bound `labelled_overall`
+#: applies (5 <= v <= 20000): larger than a sheet of stock is not a part.
+PLAUSIBLE_OUTLINE_MAX_MM = 20000.0
 
 
 def strip_commercial_tokens(text: str) -> str:
@@ -302,6 +333,12 @@ def best_sheet_thickness(ocr_dims: list[OcrDimension], ocr_text: str = "") -> fl
     # would have been ACCEPTED. A plausible wrong thickness is worse than none. Folded
     # only here, so the patterns above keep the behaviour they were measured with.
     fw = blob.translate(str.maketrans("０１２３４５６７８９．", "0123456789."))
+    # The grade's own number, before the bare `Nt` scan: on 074-NAM the only `t` the
+    # readers could see was a stray one, and the 16 sat glued to the `SS`.
+    for m in _RE_GRADE_GAUGE_SHORTHAND.finditer(fw):
+        val = _as_float(m.group(1))
+        if val is not None and is_stock(val) and _is_plausible_sheet_thickness(val):
+            return val
     stock_hits = [
         val
         for m in _RE_ANY_GAUGE_T.finditer(fw)
@@ -718,8 +755,30 @@ def _apply_ocr_to_ir(
     if rects and len(linears) >= 2:
         r = rects[0]
         vals = sorted({d.value for d in linears}, reverse=True)
-        if len(vals) >= 2:
+        # WHAT THE SHEET PRINTS ABOUT ITS OWN SIZE, before guessing at it. The rule below
+        # -- the two largest distinct linears -- is an assumption, which is why its
+        # dimensions are ranked `extent_guess` (1), the bottom of the table. When the
+        # drawing carries an explicit "Overall Width / Overall Height" (or 全幅 / 全高),
+        # that is not an assumption: it is the part's size, stated, and it is ranked
+        # `ocr_callout` (5).
+        #
+        # MEASURED 2026-09-11 through the product API on RK01-00-002. The sheet prints
+        # "Overall Width: 38 mm" and "Overall Height: 80 mm"; its linears are
+        # {38, 80, 8, 12.5, 65, 10, 3}, so the two largest are 80 and **65** -- 65 being
+        # the HOLE PITCH. The extent was then settled between that guess and the vision
+        # model's proposal, and the job shipped a 125 x 80 plate carrying a "Ø38 hole":
+        # the part's own width offered as a bore. `labelled_overall` already reads this
+        # and is already tested; it simply was not asked here.
+        from factory_kernel.ir_from_constraints import labelled_overall  # circular at module scope
+
+        labelled = labelled_overall(ocr_text or "")
+        if labelled:
+            w, h = labelled
+            extent_dim_source = "ocr_callout"
+        elif len(vals) >= 2:
             w, h = _orient_extent_pair(vals[0], vals[1], r)
+            extent_dim_source = "extent_guess"
+        if labelled or len(vals) >= 2:
             # The size the CALLER's reader already put on this rect, recorded BEFORE the
             # guess below overwrites it. Without this the guess reaches the resolver as
             # the only candidate for the edge and wins an election it stands in alone --
@@ -730,7 +789,7 @@ def _apply_ocr_to_ir(
             # on the sheet" is an assumption; it can only lose to a reading if the reading
             # is on the ballot.
             prior_w, prior_h = _positive(r.get("width")), _positive(r.get("height"))
-            if extent_source and prior_w and prior_h:
+            if extent_source and prior_w and prior_h and not labelled:
                 already = {
                     str(d.get("target") or "") for d in dimensions if isinstance(d, dict)
                 }
@@ -752,8 +811,8 @@ def _apply_ocr_to_ir(
             # `plate.w = 495 (vlm)` and `plate.h = 660 (vlm)` and still shipped
             # 2162.5 x 2370 -- the resolver would have preferred the reading and was
             # never asked.
-            keep_w = _outranks_guess(dimensions, f"{r['id']}.w")
-            keep_h = _outranks_guess(dimensions, f"{r['id']}.h")
+            keep_w = False if labelled else _outranks_guess(dimensions, f"{r['id']}.w")
+            keep_h = False if labelled else _outranks_guess(dimensions, f"{r['id']}.h")
             if not keep_w and float(r.get("width", 0)) != w:
                 r["width"] = w
             if not keep_h and float(r.get("height", 0)) != h:
@@ -764,9 +823,9 @@ def _apply_ocr_to_ir(
             dimensions.extend(
                 [
                     {"type": "linear", "id": "ocr_w", "value": w, "target": f"{r['id']}.w",
-                     "source": "extent_guess"},
+                     "source": extent_dim_source},
                     {"type": "linear", "id": "ocr_h", "value": h, "target": f"{r['id']}.h",
-                     "source": "extent_guess"},
+                     "source": extent_dim_source},
                 ]
             )
 
@@ -777,6 +836,20 @@ def _apply_ocr_to_ir(
         hole_vals = sorted({d.value for d in diameters if 0.8 <= d.value <= 50.0})
         profile_vals = sorted({d.value for d in diameters if d.value > 50.0}, reverse=True)
         circles = [e for e in entities if e.get("kind") == "circle"]
+        # A part is at most as large as a sheet of stock; the same bound the labelled
+        # outline reader applies. MEASURED 2026-09-11 on KS-225: a misread date stamp
+        # became φ20267 and the promotion below built a 20 267 mm disk.
+        profile_vals = [v for v in profile_vals if v <= PLAUSIBLE_OUTLINE_MAX_MM]
+        # And a rect that already carries a READ extent -- the vision model's own
+        # numbers, a labelled overall, an ink span -- is not "diameter-dominant" because
+        # one large φ turned up in the text. Promotion discards that reading outright;
+        # a lone φ against a fully dimensioned rectangle is not enough to do that.
+        rect_is_read = bool(rects) and (
+            _outranks_guess(dimensions, f"{rects[0]['id']}.w")
+            or _outranks_guess(dimensions, f"{rects[0]['id']}.h")
+        )
+        if profile_vals and rect_is_read and len(profile_vals) == 1:
+            profile_vals = []
         if profile_vals:
             if not circles:
                 # Vision/Pipeline emitted a rect but OCR is diameter-dominant — promote to disk.

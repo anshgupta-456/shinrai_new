@@ -32,6 +32,155 @@ class HolePattern:
 # never a hole. Measured 2026-09-10 on normaldrawing_1, whose 4-φ13 prints as "$13".
 _COUNT_DIA = re.compile(r"(\d+)\s*[-xX×－ー‐–—]\s*" + PHI_CLASS_ANCHORED + r"\s*(\d+(?:\.\d+)?)")
 _GRID_DIA = re.compile(r"(\d+)\s*[xX×]\s*(\d+)\s*[-－ー‐–— ]*\s*" + PHI_CLASS_ANCHORED + r"\s*(\d+(?:\.\d+)?)")
+# JIS drill notation: "2-6.6キリ" = two 6.6 mm drilled holes, "3-8リーマ" = three reamed.
+# The diameter carries NO φ, so every reader above this line is blind to it.
+# MEASURED 2026-09-10 on a 9-page customer quotation (DUY-192): 14 キリ callouts and NOT
+# ONE φ/Φ/ø on the whole document — a φ-anchored reader sees a drawing with no holes at
+# all, which is exactly what shipped (0 modelled against 4 called out).
+# The separator is whatever the fax made of a dash (-, ー, 〜, ...) and the decimal point
+# comes back as "." or ",". `キリ`/`リーマ` is the anchor and it is required: a bare
+# "2-6.6" is far too common a dimension pair to read as a hole.
+_COUNT_DRILL = re.compile(r"(\d+)\s*[-－ー‐–—〜～]\s*(\d+(?:[.,．，]\d+)?)\s*(?:キリ|リーマ)")
+#: A drilled hole is a drill bit, not an outline. 66 mm is not a drill; 6.6 is. This is
+#: what makes the lost-separator form `3〜66キリ` — measured on the same sheet — REFUSE
+#: rather than cut a 66 mm hole. More corrupt forms (`3〜6月6キリ`, `366キリ`) match
+#: nothing at all. An invented hole is a feature nobody drew, at coordinates nobody read,
+#: in a part someone may cut.
+DRILL_MIN_MM = 0.5
+DRILL_MAX_MM = 50.0
+DRILL_MAX_COUNT = 64
+
+# A SLOT is not a circle, so no circle detector can ever find one and no `n-φd` reader
+# can ever read one. MEASURED 2026-09-11 on 162-260701-940-BIN-162-CAD-162: the sheet
+# draws two obround slots and calls them `長穴 (10×20)`; `detect_circles` returned
+# raw_count=0 — it found no CANDIDATES, not candidates it then filtered — and the doc
+# lane wrote "two elongated slots (long holes) arranged vertically along the centerline"
+# in plain words. Nothing in the product read either, so the job shipped `features: 0`
+# and said nothing about them.
+#
+# `長穴`/`長孔` (JA), `slot`/`obround` (EN). The size is the pair beside it; the count is
+# an optional `n-` prefix, exactly as `n-φd` writes it.
+SLOT_WORD = r"(?:長穴|長孔|ながあな|slot|obround)"
+_SLOT_CALLOUT = re.compile(
+    r"(?:(\d+)\s*[-－ー‐–—〜～]\s*)?" + SLOT_WORD +
+    # The gap is wide enough for a LABEL. A drawing writes `長穴 10x20`, but the doc lane
+    # writes `**Slot Dimensions:** 10 x 20 mm` — measured 2026-09-11 — and a 6-character
+    # window missed it by eight. Newlines are allowed because a DRAWING puts the word on
+    # one line and `(10x20)` on the next — which is how 162-260701 prints it. The slot
+    # word is still required and the bounds below still have to pass, so a 24-character
+    # window admits a label, not a distant coincidence.
+    r"\D{0,24}" + '(\\d+(?:[.,．，]\\d+)?)(?:\\s*mm)?\\s*(?:\\([^)]{0,14}\\))?\\s*[xX×＊*]\\s*(\\d+(?:[.,．，]\\d+)?)',
+    re.IGNORECASE,
+)
+#: The same fact written as two labelled lines, which is the other form the doc lane uses:
+#: `**Slot Width:** 10 mm` / `**Slot Length:** 20 mm`.
+_SLOT_W_LABEL = re.compile(
+    r"slot\s*width\W{0,4}(\d+(?:[.,．，]\d+)?)|長穴\s*幅\W{0,4}(\d+(?:[.,．，]\d+)?)",
+    re.IGNORECASE,
+)
+_SLOT_L_LABEL = re.compile(
+    r"slot\s*length\W{0,4}(\d+(?:[.,．，]\d+)?)|長穴\s*長さ\W{0,4}(\d+(?:[.,．，]\d+)?)",
+    re.IGNORECASE,
+)
+#: A slot is a cut feature, not an outline. Same reasoning as the drill bounds: the guard
+#: is what makes a mis-read refuse instead of cutting a metre-long hole.
+SLOT_MIN_MM = 0.5
+SLOT_MAX_MM = 500.0
+
+
+@dataclass
+class SlotCallout:
+    """``n-長穴 W×L`` as read. WIDTH is the short side, LENGTH the long one."""
+
+    count: int
+    width: float
+    length: float
+    evidence: str = ""
+
+
+def parse_slot_callouts(text: str) -> list[SlotCallout]:
+    """Every slot callout the text states. Empty list when it states none.
+
+    Reads TEXT only and owns no coordinates — where the slots sit stays the job of the
+    lanes that look at the page. This says how many there are and how big, which is
+    exactly what a drawing writes down and what nothing here was reading.
+    """
+    out: list[SlotCallout] = []
+    for m in _SLOT_CALLOUT.finditer(text or ""):
+        raw_count, a, b = m.group(1), m.group(2), m.group(3)
+        try:
+            count = int(raw_count) if raw_count else 1
+            first = float(a.replace(",", ".").replace("，", ".").replace("．", "."))
+            second = float(b.replace(",", ".").replace("，", ".").replace("．", "."))
+        except (TypeError, ValueError):
+            continue
+        if not 1 <= count <= DRILL_MAX_COUNT:
+            continue
+        width, length = min(first, second), max(first, second)
+        if not (SLOT_MIN_MM <= width <= SLOT_MAX_MM and SLOT_MIN_MM <= length <= SLOT_MAX_MM):
+            continue
+        out.append(SlotCallout(count=count, width=width, length=length,
+                               evidence=m.group(0)))
+    if out:
+        return out
+    # No inline pair — try the labelled form. A label says WHICH dimension it is, which
+    # is stronger evidence than a bare pair, not weaker.
+    def _labelled(pattern: "re.Pattern[str]") -> float | None:
+        m = pattern.search(text or "")
+        if not m:
+            return None
+        raw = next((g for g in m.groups() if g), None)
+        try:
+            return float(raw.replace(",", ".").replace("，", ".").replace("．", "."))
+        except (TypeError, ValueError, AttributeError):
+            return None
+
+    lw, ll = _labelled(_SLOT_W_LABEL), _labelled(_SLOT_L_LABEL)
+    if lw is not None and ll is not None:
+        width, length = min(lw, ll), max(lw, ll)
+        if SLOT_MIN_MM <= width <= SLOT_MAX_MM and SLOT_MIN_MM <= length <= SLOT_MAX_MM:
+            out.append(SlotCallout(count=1, width=width, length=length,
+                                   evidence="slot width/length labels"))
+    return out
+
+
+#: A slot called out by its WIDTH alone -- `3-Φ12長穴`, `2-φ8 長穴` -- the way a drawing
+#: writes a slot whose length is dimensioned on the view instead of in the callout. The
+#: count and the width are read here; the length is not, and a caller that models these
+#: as round holes has to say so.
+_SLOT_BY_WIDTH = re.compile(
+    r"(\d+)\s*[-－ー‐–—〜～]\s*" + PHI_CLASS_ANCHORED + r"\s*(\d+(?:[.,．，]\d+)?)"
+    r"\s*(?:\([^)]{0,20}\))?\s*" + SLOT_WORD,
+    re.IGNORECASE,
+)
+
+
+def stated_slot_count(text: str) -> int:
+    """How many slots the sheet states, in either spelling.
+
+    `n-長穴 W×L` (sized) and `n-φd長穴` (width only) are both statements that slots exist.
+    A lane that models neither has missed something the drawing said; a lane that models
+    them as round holes has read the count and the width and not the length. This is the
+    number that tells those two cases apart, which `complex_drawing` could not: it fired
+    the same hard block for both (MEASURED 2026-09-11, 074-NAM -- six holes modelled
+    against six called out, and still "slots but none were modeled").
+    """
+    blob = text or ""
+    total = sum(s.count for s in parse_slot_callouts(blob))
+    seen: set[tuple[int, str]] = set()
+    for m in _SLOT_BY_WIDTH.finditer(blob):
+        try:
+            count = int(m.group(1))
+        except (TypeError, ValueError):
+            continue
+        key = (count, m.group(2).replace(",", ".").replace("，", ".").replace("．", "."))
+        if key in seen or not 1 <= count <= DRILL_MAX_COUNT:
+            continue
+        seen.add(key)
+        total += count
+    return total
+
+
 _PITCH_X = re.compile(r"(?:X\s*(?:pitch|ピッチ)|pitch\s*X)\s*[:＝=]?\s*(\d+(?:\.\d+)?)", re.I)
 _PITCH_Y = re.compile(r"(?:Y\s*(?:pitch|ピッチ)|pitch\s*Y)\s*[:＝=]?\s*(\d+(?:\.\d+)?)", re.I)
 _PITCH_PAIR = re.compile(r"(?:pitch|ピッチ|P)\s*[:＝=]?\s*(\d+(?:\.\d+)?)\s*[xX×]\s*(\d+(?:\.\d+)?)", re.I)
@@ -50,6 +199,110 @@ _PCD = re.compile(r"(?:P\.?\s*C\.?\s*D\.?|ピッチ円|ボルト円)\s*[:＝=]?\
 _EQUAL_ANGLE = re.compile(r"(?<![\d.])(15|20|30|45|60|72|90|120)\s*[°度]")
 
 
+def _read_drill_callout(blob: str) -> tuple[int, float, str] | None:
+    """``(count, diameter_mm, evidence)`` from an ``n-dキリ`` callout, or ``None``.
+
+    Every rejection here is deliberate. The count and the diameter both have to survive
+    a plausibility check, because this lane's whole job is to put holes into a solid
+    somebody may cut, on the strength of a line of fax OCR.
+    """
+    for match in _COUNT_DRILL.finditer(blob or ""):
+        try:
+            count = int(match.group(1))
+            diameter = float(
+                match.group(2).replace(",", ".").replace("，", ".").replace("．", ".")
+            )
+        except (TypeError, ValueError):
+            continue
+        if not 1 <= count <= DRILL_MAX_COUNT:
+            continue
+        if not DRILL_MIN_MM <= diameter <= DRILL_MAX_MM:
+            continue
+        return count, diameter, match.group(0)
+    return None
+
+
+#: A metric thread or countersink callout: `2-M5`, `4-M8 タップ`, `2-M5用皿モミ`. This is
+#: ordinary JIS/ISO notation, not one sheet's habit -- `n-M<d>` states n holes taking an
+#: M<d> screw. RK01-00-002 calls out `2-Ø6` AND `2-M5用皿モミ`, four holes in total, and a
+#: reader that could only hold ONE callout shipped two of them and reported the rest as
+#: missing (MEASURED 2026-09-11).
+_COUNT_THREAD = re.compile(
+    r"(\d+)\s*[-－ー‐–—〜～]\s*M\s*(\d+(?:[.,．，]\d+)?)"
+)
+THREAD_MIN_MM = 1.0
+THREAD_MAX_MM = 64.0
+
+
+@dataclass
+class HoleCallout:
+    """One counted hole callout: how many, how big, and the text that said so."""
+
+    count: int
+    diameter: float
+    evidence: str
+    kind: str = "hole"          # "hole" | "drill" | "thread"
+
+
+def _callout_key(raw: str) -> str:
+    """Identity of a callout, ignoring how it was typed.
+
+    The doc lane writes a callout and then glosses it -- `2-Ø6 (2 x Ø6)` -- so the same
+    statement arrives twice in two spellings. Only the count and the size mean anything.
+    """
+    token = re.sub(r"\s+", "", raw or "").upper()
+    token = re.sub(r"[-X×－ー‐–—〜～]", "|", token)
+    token = re.sub(r"[ØøΦφ]", "D", token)
+    return re.sub(r"[,．，]", ".", token)
+
+
+def parse_counted_hole_callouts(text: str) -> list[HoleCallout]:
+    """EVERY counted hole callout on the sheet, in the order it appears, de-duplicated.
+
+    `parse_hole_pattern` answers with a single pattern, which is the right shape for a
+    grid or a bolt circle but cannot hold a drawing that calls out two different holes.
+    This reads them all; the caller decides what to do with more than one.
+    """
+    blob = text or ""
+    out: list[HoleCallout] = []
+    seen: set[str] = set()
+
+    def add(count: int, diameter: float, raw: str, kind: str,
+            lo: float, hi: float) -> None:
+        if not (2 <= count <= DRILL_MAX_COUNT):
+            return
+        if not (lo <= diameter <= hi):
+            return
+        key = _callout_key(raw)
+        if key in seen:
+            return
+        seen.add(key)
+        out.append(HoleCallout(count=count, diameter=diameter, evidence=raw, kind=kind))
+
+    for m in _COUNT_DIA.finditer(blob):
+        add(int(m.group(1)), float(m.group(2)), m.group(0), "hole",
+            DRILL_MIN_MM, DRILL_MAX_MM)
+    for m in _COUNT_DRILL.finditer(blob):
+        raw_d = m.group(2).replace(",", ".").replace("．", ".").replace("，", ".")
+        try:
+            add(int(m.group(1)), float(raw_d), m.group(0), "drill",
+                DRILL_MIN_MM, DRILL_MAX_MM)
+        except ValueError:
+            continue
+    for m in _COUNT_THREAD.finditer(blob):
+        raw_d = m.group(2).replace(",", ".").replace("．", ".").replace("，", ".")
+        try:
+            # The modelled hole is the thread's NOMINAL size. A tapped M5 is drilled 4.2
+            # and a clearance M5 is 5.5; without reading which, the nominal is the number
+            # the drawing actually states, and `diameter_source` records that it came
+            # from a thread callout rather than from a measured ø.
+            add(int(m.group(1)), float(raw_d), m.group(0), "thread",
+                THREAD_MIN_MM, THREAD_MAX_MM)
+        except ValueError:
+            continue
+    return out
+
+
 def parse_hole_pattern(text: str) -> HolePattern:
     blob = text or ""
     out = HolePattern()
@@ -66,6 +319,13 @@ def parse_hole_pattern(text: str) -> HolePattern:
             out.cols = out.count
             out.diameter = float(callout.group(2))
             out.evidence.append(callout.group(0))
+        else:
+            # φ said nothing; the sheet may still state the holes as drilled sizes.
+            drill = _read_drill_callout(blob)
+            if drill:
+                out.count, out.diameter, evidence = drill
+                out.cols = out.count
+                out.evidence.append(evidence)
 
     if out.count <= 0:
         ang = _EQUAL_ANGLE.search(blob)

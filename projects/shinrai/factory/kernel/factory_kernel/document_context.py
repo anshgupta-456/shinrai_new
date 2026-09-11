@@ -38,6 +38,10 @@ _DRAWING_VOCAB = re.compile(
     r"|溶断|溶接|切断"                  # flame-cutting / welding / shearing
     r"|バリ取り|面取り|仕上"            # deburr / chamfer / finish
     r"|キリ|リーマ"                    # drilled / reamed hole callouts
+    r"|長穴|長孔|ながあな"              # slot / obround — a cut feature, stated in words
+    r"|タップ|ザグリ|皿モミ|バーリング"   # tap / counterbore / countersink / burring
+    r"|酸洗|脱脂|ショット"              # pickling / degreasing / shot-blast — finishing
+    r"|レーザー|タレパン|プレス"         # laser / turret punch / press — how it is cut
     r"|リブ|曲げ|展開"                  # rib / bend / unfold
     r"|穴公差|穴径|穴位置",
     re.I,
@@ -68,7 +72,14 @@ _CUSTOMER = re.compile(r"(?:客先名|納入先|得意先)\s*[:：]?\s*([^\n\r]{
 _NOTES = re.compile(r"(?:注意事項|備考|特記)\s*[:：]?\s*([^\n\r]{2,120})")
 _DRAWING_NO = re.compile(r"(?:図番|Drawing\s*No\.?)\s*[:：]?\s*([A-Za-z0-9\-_/]+)")
 _DIM_DENSITY = re.compile(
-    r"(?:φ|Ø|Φ|ø|\d+\s*mm|t\s*=|M\d+|R\d+|C\d+|\d+-\s*φ|\d+-\s*M\d+)",
+    # The last alternative is JIS drill notation — "2-6.6キリ", "3-8リーマ". It carries no
+    # φ, so every other alternative here is blind to it, and a page whose only geometry
+    # is drilled sizes scored ZERO and was filed as a cover letter. Measured 2026-09-11
+    # on the 9-page RFQ: page 5 states three drill callouts and scored 0.0 as a
+    # "document". Same blind spot `hole_pattern._COUNT_DRILL` was carrying, and the two
+    # readers have to agree about what a hole callout looks like.
+    r"(?:φ|Ø|Φ|ø|\d+\s*mm|t\s*=|M\d+|R\d+|C\d+|\d+-\s*φ|\d+-\s*M\d+"
+    r"|\d+\s*[-－ー‐–—〜～]\s*\d+(?:[.,．，]\d+)?\s*(?:キリ|リーマ))",
     re.I,
 )
 _FORM_NOISE = re.compile(r"(TEL|FAX|株式会社|有限会社|〒\d{3})", re.I)

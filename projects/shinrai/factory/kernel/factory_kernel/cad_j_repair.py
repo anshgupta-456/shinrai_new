@@ -16,6 +16,7 @@ from typing import Any
 
 from factory_kernel.constraint_graph import build_constraint_graph
 from factory_kernel.hole_normalize import normalize_holes_in_plate
+from factory_kernel.hole_pattern import parse_hole_pattern
 from factory_kernel.ir import SketchIR, parse_sketch_ir
 from factory_kernel.ir_from_constraints import ir_from_constraints
 
@@ -95,7 +96,7 @@ def _repair_hole_count(
 
     features = list(ir_dict.get("features") or [])
     holes = [f for f in features if isinstance(f, dict) and f.get("kind") == "hole"]
-    if len(holes) >= expected or not holes:
+    if len(holes) >= expected:
         return None
 
     # Find plate dims for redistribution
@@ -112,7 +113,18 @@ def _repair_hole_count(
     if w <= 0 or h <= 0:
         return None
 
-    dia = _safe_float(holes[0].get("diameter")) or 10
+    if holes:
+        dia = _safe_float(holes[0].get("diameter")) or 10
+    else:
+        # ZERO holes modelled is the case this repair exists for — a sheet that states
+        # `2-6.6キリ` and a solid with nothing in it. The old guard read the diameter from
+        # `holes[0]` and so returned here, which meant the operator was told "4 called
+        # out, 0 modelled" by a repair that had already declined to model any.
+        # The callout carries the size; if it does not, DECLINE. A hole of invented
+        # DIAMETER is worse than the honest gap, because it looks machinable.
+        dia = parse_hole_pattern(ocr_text).diameter or 0.0
+        if dia <= 0:
+            return None
     # Create a single row of N holes centered along plate midline, evenly spaced
     margin = max(dia, min(w, h) * 0.15)
     usable = w - 2 * margin
@@ -199,13 +211,22 @@ def _repair_bend_to_l_profile(
     return out
 
 
-#: Text that says the part is BENT. Without one of these the drawing is describing a flat
-#: part, however many numbers it carries.
+#: Words naming a forming OPERATION or a formed vessel. Deliberately absent: the
+#: part-name nouns `bracket`, `flange`, `rib`/リブ and `溶接` -- and `sheet metal`/`板金`,
+#: which name a MATERIAL LANE that a flat blank belongs to as much as a bent one
+#: (tests/test_flat_sheet_is_not_bent.py: adding it turned a flat 1394x654 blank into
+#: a bracket with an invented 228.9 mm third dimension). A noun that names the
+#: part or one of its features says nothing about whether it was bent -- a flat plate
+#: called a mounting bracket is still flat -- and treating one as evidence told the
+#: operator of a correct 38 x 80 x 3 plate that it needed a bend kernel
+#: (RK01-00-002, 2026-09-11). A genuinely bent part says 曲げ, 展開 or shows ブラケット.
 _BEND_EVIDENCE = re.compile(
-    r"曲げ|曲り|折り|折曲|折り曲|ベンド|展開|"
+    r"曲げ|曲り|折り|折曲|折り曲|ベンド|展開|受け皿|ホッパー|"
     r"(?<![A-Za-z])bend(?:ing|s)?(?![A-Za-z])|"
     r"(?<![A-Za-z])brake(?![A-Za-z])|flat\s*pattern|"
-    r"(?<![A-Za-z])L[- ]?(?:profile|bracket|angle|字)|アングル材?|"
+    r"(?<![A-Za-z])unfold(?:ed|ing)?(?![A-Za-z])|formed\s*part|"
+    r"(?<![A-Za-z])(?:tray|hopper)s?(?![A-Za-z])|"
+    r"(?<![A-Za-z])L[- ]?(?:profile|bracket|angle|字)|L型|アングル材?|ブラケット|"
     r"Side\s*View[\s\S]{0,200}?Total\s+Height",
     re.IGNORECASE,
 )

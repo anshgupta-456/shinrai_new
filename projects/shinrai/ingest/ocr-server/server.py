@@ -116,10 +116,51 @@ USE_ANGLE_CLS = os.environ.get("SHINRAI_OCR_USE_ANGLE_CLS", "0").strip().lower()
     "on",
 )
 
+#: Paddle IR (graph) optimisation. ON by default so the Linux/Docker lane is exactly
+#: what it was. MEASURED 2026-09-10 on a Windows host with paddlepaddle 3.3.1: the IR
+#: passes fuse conv into `fused_conv2d`, which then throws on EVERY /ocr
+#:   NotFoundError: OneDnnContext does not have the input Filter ... <fused_conv2d>
+#: while /health stays 200 — the same silent shape as the missing-setuptools outage.
+#: Two things do NOT fix it: FLAGS_use_mkldnn=0 (PaddleOCR builds the predictor itself)
+#: and enable_mkldnn (already False by default — oneDNN was never the trigger, the
+#: fusion was). PaddleOCR then hardcodes `config.switch_ir_optim(True)` and ignores its
+#: own --ir_optim arg, so the only seam is the Config class. Set SHINRAI_OCR_IR_OPTIM=0
+#: to run this server on a Windows host.
+IR_OPTIM = os.environ.get("SHINRAI_OCR_IR_OPTIM", "1").strip().lower() not in (
+    "0",
+    "false",
+    "no",
+    "off",
+)
+
+
+def _pin_ir_optim_off() -> None:
+    """Force switch_ir_optim(False) for every predictor PaddleOCR builds.
+
+    Loud on failure: a rescue that quietly does not apply would leave the lane
+    returning 500 on every page with /health still green, which is the exact
+    failure this guard exists to end.
+    """
+    from paddle import inference
+
+    cfg = inference.Config
+    if getattr(cfg, "_shinrai_ir_pinned", False):
+        return
+    original = cfg.switch_ir_optim
+
+    def pinned(self, *_args, **_kwargs):
+        return original(self, False)
+
+    cfg.switch_ir_optim = pinned
+    cfg._shinrai_ir_pinned = True
+    logger.info("paddle IR optimisation pinned OFF (SHINRAI_OCR_IR_OPTIM=0)")
+
 
 def _get_engine(paddle_lang: str):
     with _engines_guard:
         if paddle_lang not in _engines:
+            if not IR_OPTIM:
+                _pin_ir_optim_off()
             from paddleocr import PaddleOCR  # heavy import deferred to first use
 
             logger.info(

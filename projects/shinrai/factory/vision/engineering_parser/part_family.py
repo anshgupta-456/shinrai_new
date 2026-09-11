@@ -34,12 +34,20 @@ _DISK = re.compile(
 )
 _BEND = re.compile(
     r"曲げ|ベンド|板金|展開|L型|ブラケット|"
-    r"\bbend(?:ing)?\b|\bunfold\b|sheet\s*metal|bracket",
+    r"\bbend(?:ing)?\b|\bunfold\b|sheet\s*metal|\bbrackets?\b",
     re.IGNORECASE,
 )
 _L_PROFILE = re.compile(r"L型|L\s*[-－]?ブラケット|angle\s*bracket|L-profile", re.IGNORECASE)
 _HOPPER = re.compile(r"ホッパー|hopper|シュート|chute|transition", re.IGNORECASE)
-_TRAY = re.compile(r"トレイ|tray|pan\b|受け皿", re.IGNORECASE)
+# `pan\b` used to match the TAIL of "Japan". The producer stamp
+# "SHRISTYVERSE G.K (JAPAN)" is emitted into every doc-lane markdown, and the customers
+# are Japanese companies — (株)パウダリング・ジャパン on this very drawing — so EVERY
+# document classified as a formed TRAY. MEASURED 2026-09-11 on 407-260624-1798-HX-CAD-407:
+# a flat 1394 x 654 x 4t SUS304 blank, read correctly by the VLM down to the last
+# dimension, was then built as a 4 mm L-angle cross-section extruded 259 mm — a sliver
+# the operator could not even see in the viewer.
+# Bare `tray` had the same shape of defect ("be-tray-al"), as did bare `bracket`.
+_TRAY = re.compile(r"トレイ|\btrays?\b|\bpans?\b|受け皿", re.IGNORECASE)
 _MULTI = re.compile(
     r"(?:^|\n)\s*(?:[①②③④⑤⑥⑦⑧⑨⑩]|\d{1,2})\s*[\.\)、]\s*[^\n]{1,40}",
     re.MULTILINE,

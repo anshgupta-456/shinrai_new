@@ -116,6 +116,450 @@ class PlateDims:
     thickness_conflict: tuple[float, float] | None = None
 
 
+#: A LABELLED overall. "Total Width: 1394 mm" says what it dimensions, exactly as `φ10`
+#: and `t=6` do, and is therefore stronger evidence than an `A x B` pair (which says only
+#: that two numbers had an `x` between them) and far stronger than the largest linears.
+#:
+#: MEASURED 2026-09-11 on 407-260624-1798-HX-CAD-407, a flat 1394 x 654 x 4t blank:
+#:   raw ingest OCR  -> 3781 x 1394  (3781 is the DRAWING NUMBER, read as a width)
+#:   positioned band -> 740 x 654    (740 is the lower-left SECTION, not the outline)
+#:   the doc lane    -> "**Total Width:** 1394 mm" / "**Total Height:** 654 mm"
+#: The sheet's own statement of its outline was sitting in the text, in words, and no
+#: reader in the product looked for it.
+_OVERALL_W = re.compile(
+    r"(?:total|overall)\s*(?:width|length)\W{0,10}(\d+(?:\.\d+)?)\s*(?:mm)?"
+    r"|全幅\W{0,10}(\d+(?:\.\d+)?)",
+    re.IGNORECASE,
+)
+_OVERALL_H = re.compile(
+    r"(?:total|overall)\s*height\W{0,10}(\d+(?:\.\d+)?)\s*(?:mm)?"
+    r"|全高\W{0,10}(\d+(?:\.\d+)?)",
+    re.IGNORECASE,
+)
+
+
+def labelled_overall(text: str) -> tuple[float, float] | None:
+    """``(width, height)`` when the text LABELS both, else ``None``.
+
+    Both or neither: one labelled side plus one guessed side is a mixed-evidence outline,
+    and the guessed half is exactly the half that has been wrong.
+    """
+    def _one(pattern: "re.Pattern[str]") -> float | None:
+        m = pattern.search(text or "")
+        if not m:
+            return None
+        raw = next((g for g in m.groups() if g), None)
+        try:
+            v = float(raw) if raw is not None else None
+        except (TypeError, ValueError):
+            return None
+        # An outline is not 3 mm and not 20 metres.
+        return v if v is not None and 5.0 <= v <= 20000.0 else None
+
+    w, h = _one(_OVERALL_W), _one(_OVERALL_H)
+    if w is None or h is None:
+        return None
+    return w, h
+
+
+_MARGIN = re.compile(
+    r"(?:top|bottom|left|right|end|edge)?\s*margin\W{0,4}(\d+(?:\.\d+)?)"
+    r"|(?:端|縁)\s*(?:距離|マージン)\W{0,4}(\d+(?:\.\d+)?)",
+    re.IGNORECASE,
+)
+#: A centre-to-centre pitch. Three things had to widen, each MEASURED on a real sheet:
+#: the QUALIFIER before the number (`**Center-to-Center Vertical Spacing:** 65 mm` is
+#: 21 characters of it, and a 14-character window read none); the word itself (the doc
+#: lane writes `**Vertical Spacing:**`, never the phrase `centre to centre`, so
+#: RK01-00-002 stated its 65 mm hole pitch and the reader saw no pitch at all and fell
+#: back to a default margin); and the gap AFTER the word, which on a nested markdown
+#: list crosses a newline before reaching the number.
+#:
+#: The axis word usually sits BEFORE the label -- "Vertical Spacing" -- so the window
+#: in front of it is captured too, and `pitch_for_axis` reads both halves as one
+#: qualifier. Everything between label and number is non-digit by construction, so a
+#: qualifier. The gap after the label stays on ONE line and holds no digit: widening
+#: it to reach a number on the NEXT line read `**Vertical Spacing:** / * Top Ø6 to
+#: Center M5: 65 mm` as a pitch of SIX -- the first digit it reached was the one in
+#: `Ø6`. A pitch the reader cannot see adjacent to its own label is a pitch it does
+#: not know, and `midline_default` says so honestly (2026-09-11).
+_PITCH_CTC = re.compile(
+    r"([^\d\n]{0,24})"
+    r"(?:(?:centre|center)[\s-]*to[\s-]*(?:centre|center)|spacing|pitch"
+    r"|ピッチ|中心間|間隔)"
+    r"([^\d\n]{0,26})"
+    r"(\d+(?:\.\d+)?)",
+    re.IGNORECASE,
+)
+#: Which AXIS a pitch belongs to. A sheet may state BOTH — RK01-00-002 gives 65 mm
+#: vertical and 8 mm horizontal — and taking whichever matched first put a row of holes
+#: on a spacing from the other direction.
+_AXIS_VERTICAL = re.compile(r"vertical|縦|上下", re.IGNORECASE)
+_AXIS_HORIZONTAL = re.compile(r"horizontal|横|左右", re.IGNORECASE)
+
+
+def _pitches_with_qualifiers(text: str) -> list[tuple[str, float]]:
+    """Each centre-to-centre match as ``(qualifier, value)``.
+
+    The value is the LAST group of whichever alternative matched. Taking the first
+    non-empty group -- what the generic `_all_values` does -- takes the QUALIFIER.
+    """
+    found: list[tuple[str, float]] = []
+    for m in _PITCH_CTC.finditer(text or ""):
+        groups = [g for g in m.groups() if g is not None]
+        if len(groups) < 2:
+            continue
+        qualifier, raw_value = "".join(groups[:-1]), groups[-1]
+        try:
+            value = float(raw_value)
+        except (TypeError, ValueError):
+            continue
+        if value > 0:
+            found.append((qualifier or "", value))
+    return found
+
+
+def pitch_for_axis(text: str, along_x: bool) -> float | None:
+    """The centre-to-centre pitch for the axis a row runs along, or ``None``.
+
+    An UNqualified pitch serves either axis; a qualified one serves only its own, so a
+    horizontal spacing can never be applied to a vertical row.
+    """
+    found = _pitches_with_qualifiers(text)
+    if not found:
+        return None
+    want = _AXIS_HORIZONTAL if along_x else _AXIS_VERTICAL
+    other = _AXIS_VERTICAL if along_x else _AXIS_HORIZONTAL
+    for qualifier, value in found:
+        if want.search(qualifier):
+            return value
+    for qualifier, value in found:
+        if not other.search(qualifier):
+            return value
+    return None
+
+
+def _pitch_values(text: str) -> list[float]:
+    """Every centre-to-centre VALUE in the text, ignoring the qualifier before it."""
+    return [value for _, value in _pitches_with_qualifiers(text)]
+
+
+def _all_values(pattern: "re.Pattern[str]", text: str) -> list[float]:
+    out: list[float] = []
+    for m in pattern.finditer(text or ""):
+        raw = next((g for g in m.groups() if g), None)
+        try:
+            value = float(raw) if raw is not None else None
+        except (TypeError, ValueError):
+            continue
+        if value is not None and value > 0:
+            out.append(value)
+    return out
+
+
+def _margin_pitch_chain(text: str, span: float) -> list[float] | None:
+    """Feature positions along ``span`` when margins + pitch ACCOUNT for it, else None.
+
+    ``margin_a + (n-1)*pitch + margin_b == span`` for an integer n >= 2 is a statement the
+    drawing made, and it locates every feature in the row. It is the same relation
+    `solve_hole_centers` already uses for pitch/offset hole patterns, so nothing new is
+    being assumed about the part — only that a chain which balances is a chain.
+
+    MEASURED 2026-09-11 on 162-260701-940-BIN-162-CAD-162: Top Margin 25 +
+    Centre-to-Centre 100 + Bottom Margin 25 = 150 = the overall height, which says TWO
+    slots, at 25 and 125.
+
+    Anything that does not balance returns ``None``. A position that does not add up is
+    exactly the kind of number that puts a cut where nobody drew one.
+    """
+    if span <= 0:
+        return None
+    margins = _all_values(_MARGIN, text)
+    # NOT `_all_values`: `_PITCH_CTC` captures a QUALIFIER group before its value, and the
+    # generic extractor takes the first non-empty group -- which is the qualifier text.
+    # That parsed as nothing, emptied the pitch list, and silently downgraded a chain
+    # the drawing DID state to the weaker `pitch_centred` guess (2026-09-11).
+    pitches = _pitch_values(text)
+    if not margins or not pitches:
+        return None
+    # WHICH margins may be used together. A sheet stating ONE margin uses it at both
+    # ends; a sheet stating two different ones means BOTH, one at each end. Searching
+    # every combination instead manufactures a balance: given 25 and 40 it picks 25 + 25
+    # and 'locates' features the drawing never put there.
+    distinct = sorted(set(margins))
+    if len(distinct) == 1:
+        pairs = [(distinct[0], distinct[0])]
+    else:
+        pairs = [(a, b) for a in distinct for b in distinct if a != b]
+    for pitch in pitches:
+        if pitch <= 0 or pitch >= span:
+            continue
+        for first, last in pairs:
+            remaining = span - first - last
+            if remaining <= 0:
+                continue
+            steps = remaining / pitch
+            n = round(steps)
+            if n < 1 or abs(steps - n) > 0.02:
+                continue
+            positions = [first + pitch * i for i in range(n + 1)]
+            if positions[0] < 0 or positions[-1] > span:
+                continue
+            return [round(p, 3) for p in positions]
+    return None
+
+
+def _row_positions(
+    ocr_text: str, span: float, count: int, feature_len: float, *, along_x: bool
+) -> tuple[list[float], bool, str]:
+    """``(positions, located, how)`` for ``count`` features spaced along ``span``.
+
+    The ladder is the same one the slots use, and for the same reason: a position is
+    either stated by the drawing or laid out by us, and the two must never look alike.
+
+      * margins + pitch that BALANCE the span  -> located, `margin_pitch_chain`
+      * a centre-to-centre pitch alone         -> symmetric about the centre, `pitch_centred`
+      * nothing                                -> an even row, `midline_default`
+    """
+    chain = _margin_pitch_chain(ocr_text or "", span)
+    if chain is not None and len(chain) == count:
+        return chain, True, "margin_pitch_chain"
+    pitch = pitch_for_axis(ocr_text or "", along_x)
+    if pitch is not None and 0 < pitch < span and count >= 2:
+        # n features on a centre-to-centre pitch, centred as a group.
+        total = pitch * (count - 1)
+        if total < span:
+            start = (span - total) / 2.0
+            return [start + pitch * i for i in range(count)], False, "pitch_centred"
+    if count == 1:
+        return [span / 2.0], False, "midline_default"
+    margin = max(feature_len, span * 0.08)
+    usable = span - 2 * margin
+    if usable <= 0:
+        return [span / 2.0] * count, False, "midline_default"
+    step = usable / (count - 1)
+    return [margin + step * i for i in range(count)], False, "midline_default"
+
+
+def _holes_from_several_callouts(
+    groups: list[Any], ocr_text: str, w: float, h: float
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """Every callout's holes as ONE row along the part's long axis.
+
+    WHAT IS READ and WHAT IS NOT. The count and the size of each group come from the
+    drawing. The POSITIONS do not: a pitch stated on the sheet belongs to ONE group of
+    holes, and applying it to a row that mixes groups would place every hole on evidence
+    that was never about it. So this lays the holes out and says so -- the provenance is
+    `callout_layout`, weaker than `pitch_centred` and far weaker than `read`.
+
+    The alternative was to emit only the first group, which is what happened before: the
+    part came out with half its holes and an error telling the operator to trace the
+    rest. A hole in roughly the right place, marked as placed rather than read, is
+    something an operator can correct; a hole that is not there has to be noticed first.
+    """
+    holes: list[tuple[float, str]] = []
+    for group in groups:
+        for _ in range(int(group.count)):
+            holes.append((float(group.diameter), str(group.kind)))
+    if not holes:
+        return [], {}
+    widest = max(dia for dia, _kind in holes)
+    if widest <= 0 or widest >= min(w, h):
+        return [], {}
+
+    along_x = w >= h
+    span, across = (w, h) if along_x else (h, w)
+    # Deliberately NOT `_row_positions`: that reads a pitch, and no pitch on the sheet
+    # describes this mixed row. An even lay-out over the span is an admitted guess.
+    step = span / float(len(holes) + 1)
+    features: list[dict[str, Any]] = []
+    for index, (dia, kind) in enumerate(holes, start=1):
+        pos = step * index
+        cx, cy = (pos, across / 2.0) if along_x else (across / 2.0, pos)
+        if not (0 < cx < w and 0 < cy < h):
+            continue
+        feature: dict[str, Any] = {
+            "kind": "hole",
+            "id": "h%d" % index,
+            "center": [round(cx, 3), round(cy, 3)],
+            "diameter": dia,
+            "position_source": "callout_layout",
+        }
+        if kind == "thread":
+            # A tapped M5 is drilled 4.2 and a clearance M5 is 5.5. The drawing states
+            # neither, so the nominal is used and the reader says where it came from.
+            feature["diameter_source"] = "thread_nominal"
+        features.append(feature)
+    if not features:
+        return [], {}
+    return features, {
+        "holes_placed_from": "callout_layout",
+        "hole_callout_count": len(holes),
+        "hole_callout_groups": [
+            {"count": int(g.count), "diameter": float(g.diameter),
+             "kind": str(g.kind), "evidence": str(g.evidence)}
+            for g in groups
+        ],
+    }
+
+
+def _holes_from_callouts(
+    ocr_text: str, w: float, h: float
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """Hole features from the sheet's own callouts, positioned as well as the text allows.
+
+    The degraded lane used to place exactly ONE hole, dead centre, whatever the drawing
+    said. MEASURED 2026-09-11 on RK01-00-002 — a 38 x 80 plate calling out `2-Ø6` and
+    `2-M5用皿モミ`, four holes in total, with 65 mm centre-to-centre stated — it shipped a
+    single Ø6 in the middle and told the operator twelve were missing.
+
+    Size and count come from the callout; position from the strongest thing the sheet
+    states, recorded in ``position_source`` so a laid-out hole never reads as a located
+    one.
+    """
+    if w <= 0 or h <= 0:
+        return [], {}
+
+    # A sheet may call out more than one kind of hole. RK01-00-002 states `2-Ø6` AND
+    # `2-M5用皿モミ` -- four holes -- and a reader holding a single pattern emitted two and
+    # reported the other two as missing geometry the operator had to trace by hand.
+    from factory_kernel.hole_pattern import parse_counted_hole_callouts
+
+    groups = parse_counted_hole_callouts(ocr_text or "")
+    if len(groups) > 1:
+        return _holes_from_several_callouts(groups, ocr_text, w, h)
+
+    pattern = parse_hole_pattern(ocr_text or "")
+    if not pattern.count or not pattern.diameter:
+        return [], {}
+    dia = float(pattern.diameter)
+    if dia <= 0 or dia >= min(w, h):
+        return [], {}
+    along_x = w >= h
+    span, across = (w, h) if along_x else (h, w)
+    positions, located, how = _row_positions(
+        ocr_text, span, int(pattern.count), dia, along_x=along_x
+    )
+    features: list[dict[str, Any]] = []
+    for index, pos in enumerate(positions, start=1):
+        cx, cy = (pos, across / 2.0) if along_x else (across / 2.0, pos)
+        if not (0 < cx < w and 0 < cy < h):
+            continue
+        features.append({
+            "kind": "hole",
+            "id": f"h{index}",
+            "center": [round(cx, 3), round(cy, 3)],
+            "diameter": dia,
+            "position_source": "read" if located else how,
+        })
+    if not features:
+        return [], {}
+    return features, {"holes_placed_from": how, "hole_callout_count": int(pattern.count)}
+
+
+def _slots_from_callouts(
+    ocr_text: str, w: float, h: float
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """Slot features from the sheet's own callouts, laid out on the centreline.
+
+    Returns ``([], {})`` when the text states no slot, when the plate has no usable
+    extent, or when the slot the text states cannot fit inside it — a cut larger than
+    the part is a misreading, not a feature.
+
+    The slots are spaced evenly along the LONGER axis and centred across the shorter
+    one, because that is where a row of slots goes when a drawing does not say
+    otherwise. Every one records HOW it was placed in ``position_source`` so nothing
+    downstream mistakes a placed slot for a located one.
+    """
+    from factory_kernel.hole_pattern import parse_slot_callouts
+
+    callouts = parse_slot_callouts(ocr_text or "")
+    if not callouts or w <= 0 or h <= 0:
+        return [], {}
+    # ONE slot size described three ways is one slot size. MEASURED 2026-09-11: the doc
+    # lane wrote `長穴 (10x20)`, `**Slot Dimensions:** 10 x 20 mm` and `slot 10x20` for
+    # the same feature, and three slots were cut on top of each other at one point.
+    deduped: dict[tuple[float, float], Any] = {}
+    for callout in callouts:
+        key = (callout.width, callout.length)
+        if key not in deduped or callout.count > deduped[key].count:
+            deduped[key] = callout
+    callouts = list(deduped.values())
+
+    along_x = w >= h
+    span = w if along_x else h
+    across = h if along_x else w
+
+    # TRUE positions, when the sheet's own chain accounts for the span. A drawing that
+    # states a margin at each end and a centre-to-centre pitch has fully located its
+    # features, and
+    #     margin_a + (n-1)*pitch + margin_b == span
+    # is an equation, not a guess — the same relation `solve_hole_centers` already uses
+    # for pitch/offset hole patterns. MEASURED 2026-09-11 on
+    # 162-260701-940-BIN-162-CAD-162: Top Margin 25 + Centre-to-Centre 100 + Bottom
+    # Margin 25 = 150 = the overall height, which says TWO slots, at 25 and 125.
+    chain = _margin_pitch_chain(ocr_text or "", span)
+    pitch = pitch_for_axis(ocr_text or "", along_x)
+    if chain is not None:
+        located, positions, placement = True, chain, "margin_pitch_chain"
+    elif pitch is not None and 0 < pitch < span:
+        # A CENTRE-TO-CENTRE distance cannot exist for a single feature, so the sheet
+        # has at least two — and with nothing saying where the pair sits, symmetric
+        # about the centre is the only placement the pitch alone supports. Marked
+        # `pitch_centred`, never `read`: the SPACING is the drawing's, the centring
+        # is ours.
+        positions = [span / 2.0 - pitch / 2.0, span / 2.0 + pitch / 2.0]
+        located, placement = False, "pitch_centred"
+    else:
+        located, positions, placement = False, [], "midline_default"
+
+    features: list[dict[str, Any]] = []
+    index = 0
+    for callout in callouts:
+        # The slot lies along the axis it is spaced on, so its LENGTH eats into the span
+        # and its WIDTH into the cross axis.
+        if callout.length >= span or callout.width >= across:
+            continue
+        margin = callout.length
+        usable = span - 2 * margin
+        if usable <= 0:
+            continue
+        if positions:
+            placed = positions
+        else:
+            count = callout.count
+            if count == 1:
+                placed = [span / 2.0]
+            else:
+                step = usable / (count - 1)
+                placed = [margin + step * i for i in range(count)]
+        for pos in placed:
+            index += 1
+            cx, cy = (pos, across / 2.0) if along_x else (across / 2.0, pos)
+            features.append({
+                "kind": "feature",
+                "id": f"slot{index}",
+                "feature_type": "slot",
+                "center": [round(cx, 3), round(cy, 3)],
+                "params": {"length": callout.length, "width": callout.width},
+                "source": "ocr",
+                "status": "proposed",
+                # `read` when the sheet's own margin/pitch chain LOCATED them;
+                # `midline_default` when it did not and this is a layout, not a
+                # location. Nothing downstream may confuse the two.
+                "position_source": "read" if located else placement,
+            })
+    if not features:
+        return [], {}
+    return features, {
+        "slots_placed_from": placement,
+        "slot_callouts": [
+            {"count": c.count, "width": c.width, "length": c.length, "evidence": c.evidence}
+            for c in callouts
+        ],
+    }
+
+
 def _with_depth(dims: PlateDims, positioned: ExtentBinding | None) -> PlateDims:
     """The side view's depth is the part's thickness. A ``t=`` gauge that disagrees
     with it is recorded for review — a block's stock gauge and its machined thickness
@@ -216,6 +660,26 @@ def _plate_dims(
     # 40-character window `_wxh_has_outline_context` reads, which handed a stock-note
     # callout the outline context it does not have and undid the fix above.
     gauge = sheet_gauge if sheet_gauge is not None else harvest_sheet_thickness(ocr_text or "")
+    # A LABELLED overall is consulted first: it is the only text evidence that states
+    # WHICH dimension it is. Everything below infers the outline from adjacency, position
+    # or magnitude, and each of those has put a wrong number on a real part.
+    labelled = labelled_overall(ocr_text or "")
+    if labelled is not None:
+        lw, lh = labelled
+        graph_t = graph.thickness()
+        if gauge is not None:
+            thickness = float(gauge)
+        elif graph_t is not None and 0.2 <= float(graph_t) <= 50.0:
+            thickness = float(graph_t)
+        else:
+            thickness = min(max(min(lw, lh) * 0.02, 1.0), 12.0)
+        return _with_depth(
+            PlateDims(
+                lw, lh, thickness, gauge is None and graph_t is None,
+                "ocr_callout", "ocr_callout",
+            ),
+            positioned,
+        )
     found = _wxh_callout_span(ocr_text)
     wxh = (found[0], found[1]) if found is not None else None
     # A callout used to RETURN here, so the positioned binding below was consulted only
@@ -282,17 +746,57 @@ def _plate_dims(
     )
 
 
+def profile_to_mm(
+    points: list[tuple[float, float]] | None, w: float, h: float
+) -> list[list[float]] | None:
+    """A measured page-normalised outline, fitted to the READ extent, in mm.
+
+    The two halves of an outline come from different evidence and neither can do the
+    other's job. The SHAPE is measured — `detect_part_outline` traces the part's boundary
+    and reports its corners — while the SIZE comes from the dimensions the sheet states.
+    Fitting the contour's own bounding box onto (w, h) keeps both: the profile is exactly
+    as wide and as tall as the drawing says, and every corner in between sits where the
+    part actually turns.
+
+    This is deliberately shape-BLIND. It does not know what an L is, and it must not:
+    the next drawing is a T, a trapezoid, or a blank with two notches, and a reader that
+    recognises named shapes only ever reads the shapes someone already named. MEASURED
+    2026-09-11 on 407-260624-1798-HX-CAD-407 — a notched blank whose bounding box carries
+    26.7 % more material than the part.
+
+    ``None`` for anything that is not a usable polygon: fewer than 4 corners, or a
+    degenerate bounding box. The caller then emits the rectangle it always did.
+    """
+    if not points or len(points) < 4 or w <= 0 or h <= 0:
+        return None
+    xs = [float(p[0]) for p in points]
+    ys = [float(p[1]) for p in points]
+    x0, x1 = min(xs), max(xs)
+    y0, y1 = min(ys), max(ys)
+    if (x1 - x0) <= 0 or (y1 - y0) <= 0:
+        return None
+    out: list[list[float]] = []
+    for x, y in zip(xs, ys):
+        u = (x - x0) / (x1 - x0)
+        # Image rows grow downward; a profile's Y grows up.
+        v = 1.0 - (y - y0) / (y1 - y0)
+        out.append([round(u * w, 3), round(v * h, 3)])
+    return out
+
+
 def _plate_ir_from_graph(
     graph: ConstraintGraph,
     ocr_text: str,
     positioned: ExtentBinding | None = None,
     ink_holes: InkHoles | None = None,
     sheet_gauge: float | None = None,
+    profile_points: list[tuple[float, float]] | None = None,
 ) -> dict[str, Any] | None:
     dims = _plate_dims(graph, ocr_text, positioned, sheet_gauge=sheet_gauge)
     if dims is None:
         return None
     w, h, thickness, synthetic_thickness = dims.w, dims.h, dims.thickness, dims.synthetic_thickness
+    _measured_profile = profile_to_mm(profile_points, w, h)
 
     features: list[dict[str, Any]] = []
     clarify: list[dict[str, str]] = []
@@ -334,7 +838,36 @@ def _plate_ir_from_graph(
                     ),
                 }
             )
-    elif graph.expected_hole_count:
+    # SLOTS. `slot`/`obround` are in REALIZED_FEATURE_TYPES — the emitter can cut one
+    # given a centre and length/width — and nothing in the product was building them,
+    # so a sheet whose only features are 長穴 shipped an unbroken plate. MEASURED
+    # 2026-09-11 on 162-260701-940-BIN-162-CAD-162: two 長穴 (10x20) in an 80 x 150 x 4.5
+    # plate, `features: 0`.
+    #
+    # The COUNT and the SIZE are read off the sheet; the POSITION is not stated in any
+    # form this lane can resolve, so the slots are laid out evenly along the long axis
+    # and stamped `midline_default`, exactly as the hole repair does. That mark is what
+    # separates a placed feature from a located one, and it travels with the feature so
+    # the operator moves them rather than trusting them.
+    slot_features, slot_meta = _slots_from_callouts(ocr_text, w, h)
+    if slot_features:
+        features.extend(slot_features)
+        hole_meta.update(slot_meta)
+        clarify.append(
+            {
+                "code": "slot_position",
+                "message_en": (
+                    f"{len(slot_features)} slot(s) read from the callout and placed on the "
+                    "centreline — the drawing does not state their positions. Move them "
+                    "to the drawn locations before quoting."
+                ),
+                "message_ja": (
+                    f"注記から長穴{len(slot_features)}個を読み取り、中心線上に配置しました。"
+                    "図面上の位置に移動してください。"
+                ),
+            }
+        )
+    if not features and graph.expected_hole_count:
         clarify.append(
             {
                 "code": "hole_pattern_unresolved",
@@ -371,7 +904,12 @@ def _plate_ir_from_graph(
         "units": _units_from_graph(graph),
         "view": "front",
         "entities": [
-            {"kind": "rect", "id": "plate", "corner": [0.0, 0.0], "width": w, "height": h},
+            (
+                {"kind": "polygon", "id": "plate", "points": _measured_profile}
+                if _measured_profile
+                else {"kind": "rect", "id": "plate", "corner": [0.0, 0.0],
+                      "width": w, "height": h}
+            ),
         ],
         "dimensions": [
             {"type": "linear", "id": "d_w", "value": w, "target": "plate.w", "source": dims.w_source},
@@ -768,6 +1306,7 @@ def ir_from_constraints(
     positioned: ExtentBinding | None = None,
     ink_holes: InkHoles | None = None,
     sheet_gauge: float | None = None,
+    profile_points: list[tuple[float, float]] | None = None,
 ) -> tuple[dict[str, Any] | None, float]:
     """Build SketchIR dict from constraint graph; return (ir, confidence).
 
@@ -778,6 +1317,28 @@ def ir_from_constraints(
     """
     family = graph.part_family
     bend_meta = graph.metadata.get("bend")
+
+    # A FLAT sheet part is still sheet metal. `classify_part_family` answers
+    # SHEET_METAL_BEND to the words "sheet metal", which the doc lane writes for every
+    # sheet drawing — flat blanks included — and the branch below then built a formed
+    # angle and INVENTED the extrude length, because a bracket needs a third dimension
+    # the drawing never gave.
+    # MEASURED 2026-09-11 on 407-260624-1798-HX-CAD-407: a flat 1394 x 654 x 4t SUS304
+    # blank, read correctly by the VLM, came back as an L-profile extruded
+    # 228.89999999999998 mm — a number on no dimension line of that sheet, carried as
+    # `synthetic_dimension`, and so thin against its legs that the operator saw an empty
+    # viewer. An earlier run of the SAME file produced a 4 mm L-section extruded 259.
+    # `bend_evidence` already states the rule — "A radius is not a bend. Two numbers are
+    # not a bend. The words above are." — but only the REPAIR path ever asked it. Asking
+    # it here means a formed part is built from evidence of forming, and everything else
+    # is emitted as the flat development the drawing actually shows.
+    if family in ("sheet_metal_bend", "l_profile"):
+        # Local import: `cad_j_repair` imports this module, so a module-level import is
+        # circular.
+        from factory_kernel.cad_j_repair import bend_evidence
+
+        if bend_evidence(ocr_text) is None:
+            family = "plate"
 
     if family == "multi_part_sheet":
         return {
@@ -841,7 +1402,8 @@ def ir_from_constraints(
                 disk["metadata"]["confidence"] = graph.confidence
                 return disk, graph.confidence
         ir = _plate_ir_from_graph(
-            graph, ocr_text, positioned, ink_holes, sheet_gauge=sheet_gauge
+            graph, ocr_text, positioned, ink_holes, sheet_gauge=sheet_gauge,
+            profile_points=profile_points,
         )
         if ir:
             ir.setdefault("metadata", {})

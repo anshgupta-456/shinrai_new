@@ -30,8 +30,8 @@ for arg in "$@"; do
   esac
 done
 case "$PRODUCT" in
-  corporate|education) ;;
-  *) echo "ERROR: --product must be corporate or education (got '$PRODUCT')" >&2; exit 1 ;;
+  corporate|education|factory) ;;
+  *) echo "ERROR: --product must be corporate, education or factory (got '$PRODUCT')" >&2; exit 1 ;;
 esac
 
 # Prefer repo-local home on Windows (avoids ACL traps under %USERPROFILE%\.shinrai\runtime).
@@ -45,6 +45,8 @@ MK="$ROOT/projects/shinrai/agents/runtime/mk-home.sh"
 RUN="$ROOT/projects/shinrai/agents/runtime/run-api-server.sh"
 if [[ "$PRODUCT" == "education" ]]; then
   PORT="${RUNTIME_PORT_EDUCATION:-8802}"
+elif [[ "$PRODUCT" == "factory" ]]; then
+  PORT="${RUNTIME_PORT_FACTORY:-8805}"
 else
   PORT="${RUNTIME_PORT_CORPORATE:-8801}"
 fi
@@ -71,6 +73,8 @@ if [[ -n "$CUTOVER_ENV" && -f "$CUTOVER_ENV" ]]; then
   GENIUS_URL="${SHINRAI_GENIUS_URL:-$GENIUS_URL}"
   if [[ "$PRODUCT" == "education" ]]; then
     PORT="${RUNTIME_PORT_EDUCATION:-$PORT}"
+  elif [[ "$PRODUCT" == "factory" ]]; then
+    PORT="${RUNTIME_PORT_FACTORY:-$PORT}"
   else
     PORT="${RUNTIME_PORT_CORPORATE:-$PORT}"
   fi
@@ -112,7 +116,7 @@ export SHINRAI_GENIUS_URL="$GENIUS_URL"
   export FACTORY_QWEN9B_VL_URL=
   export FACTORY_QWEN9B_DOC_URL=
 # Clean launcher forbids ambient RUNTIME_PORT_* (ports come from flags / spark-cutover.env).
-unset RUNTIME_PORT_CORPORATE RUNTIME_PORT_EDUCATION \
+unset RUNTIME_PORT_CORPORATE RUNTIME_PORT_EDUCATION RUNTIME_PORT_FACTORY \
   RUNTIME_PORT_CORPORATE_FAST RUNTIME_PORT_EDUCATION_FAST || true
 
 # Prove genius proxy

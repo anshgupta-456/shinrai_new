@@ -276,8 +276,30 @@ class HoleFeature(BaseModel):
     #: ``midline_default`` -- placed by this pipeline because nothing on the drawing
     #: located it: spaced along the plate's midline, or dropped on its centre.
     #: ``snapped`` -- moved onto the plate because the read position fell outside it.
+    #: ``margin_pitch_chain`` -- the sheet's own margin + pitch + margin added up to the
+    #: overall span, which LOCATES every hole in the row. Stronger than a lay-out and
+    #: weaker than a coordinate, so it is named rather than folded into either.
+    #: ``pitch_centred`` -- a centre-to-centre pitch was read and the row was centred on
+    #: it. The spacing is the drawing's; the two end margins are this pipeline's
+    #: arithmetic.
+    #: ``callout_layout`` -- the sheet called out more than one kind of hole, so the
+    #: COUNT and the SIZE are read and the places are not: no pitch on a drawing
+    #: describes a row that mixes callouts. Weakest of the placed sources.
+    #:
+    #: This is a closed set, and a value outside it does not degrade the hole -- it
+    #: fails validation and takes the WHOLE IR with it, so the job ships no geometry at
+    #: all. `pitch_centred` was emitted for a fortnight by a reader whose own tests
+    #: built dicts and never validated them; every drawing that stated a hole pitch
+    #: produced `ir: null` (MEASURED 2026-09-11). Anything added to the builders must be
+    #: added here, and tests/test_every_provenance_is_valid.py fails if it is not.
     position_source: Literal[
-        "read", "vlm_proposed", "midline_default", "snapped"
+        "read",
+        "vlm_proposed",
+        "margin_pitch_chain",
+        "pitch_centred",
+        "callout_layout",
+        "midline_default",
+        "snapped",
     ] = "read"
 
 

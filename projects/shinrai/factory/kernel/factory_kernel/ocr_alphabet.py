@@ -62,7 +62,16 @@ PHI_CLASS_ANCHORED = f"[{PHI_UNAMBIGUOUS}{PHI_OCR_MISREADS}]"
 #: A diameter invented from garbage is worse than a diameter missed — it can be assigned
 #: to a hole and cut. So `$` is admitted only where a count prefix already establishes
 #: that a callout is being read, which is PHI_CLASS_ANCHORED.
+#: `の` is the exception inside the "unambiguous" set. Glued to its digits -- `の59`,
+#: `2×3-の6` -- it is what a fax makes of a handwritten φ, and that reading is measured
+#: (test_ja_ocr_phi_as_no_and_grid_callout). Standing on its own it is the most common
+#: particle in Japanese, and any sentence can end with it just before a number:
+#: MEASURED 2026-09-11 on KS-225, "ご注文の際は見積り時の        20267//27" -- the note
+#: "attach the quotation drawing when ordering" followed by a misread date stamp -- was
+#: read as φ20267, and a 270 x 240 plate the vision model had sized correctly was
+#: promoted to a twenty-metre disk. So bare `の` must touch the digit it qualifies.
 PHI_BARE = (
-    f"(?:[{PHI_UNAMBIGUOUS}]"
+    f"(?:[{PHI_UNAMBIGUOUS.replace('の', '')}]"
+    r"|の(?=\d)"
     r"|(?<![A-Za-z])O)"
 )

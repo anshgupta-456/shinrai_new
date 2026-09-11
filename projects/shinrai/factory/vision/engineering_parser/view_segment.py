@@ -411,7 +411,9 @@ def detect_hatching(image_path: Path | None, bbox: Box | None = None) -> HatchRe
     angles: list[float] = []
     points: list[tuple[float, float]] = []
     for seg in segments:
-        x1s, y1s, x2s, y2s = (float(v) for v in seg[0])
+        # OpenCV 4 gives each segment as (1, 4) and OpenCV 5 as (4,), so indexing
+        # row 0 reads a scalar on 5 and raises. Flattening reads both.
+        x1s, y1s, x2s, y2s = (float(v) for v in np.asarray(seg).reshape(-1)[:4])
         angles.append(float(np.degrees(np.arctan2(y2s - y1s, x2s - x1s))))
         points.append(((x1s + x2s) / 2.0, (y1s + y2s) / 2.0))
 

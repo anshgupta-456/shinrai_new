@@ -103,11 +103,17 @@ def _degenerate_bolts(ir: dict[str, Any]) -> bool:
     return False
 
 
-def _needs_cv_holes(ir: dict[str, Any], ocr_text: str = "") -> bool:
+def _needs_cv_holes(ir: dict[str, Any], ocr_text: str = "", *, cv_holes: int = 0) -> bool:
     """True when OCR indicates holes but placement is missing/weak."""
     clarify = ir.get("clarify") or []
     codes = {c.get("code") for c in clarify if isinstance(c, dict)}
     if codes & {"hole_pattern_unresolved", "hole_position", "pcd_inferred"}:
+        return True
+    # The CV lane, corroborated by the sheet's own stations or printed sizes, sees more
+    # holes than the IR holds. The old gate opened only for an `n-φ` callout; a sheet
+    # that labels each hole on its own (`Φ8.4` eight times) never opened it, and the
+    # part shipped with one hole (4117-NGN, 2026-09-11).
+    if cv_holes >= 2 and len(_bolt_features(ir)) + 1 < cv_holes:
         return True
     if _degenerate_bolts(ir):
         pattern = parse_hole_pattern(ocr_text or "")
@@ -294,9 +300,13 @@ def _stamp_cv_holes(
     *,
     width_mm: float,
     height_mm: float,
-    hole_d: float,
+    hole_d: float | None,
 ) -> dict[str, Any]:
-    """Replace/inject bolt-hole features from CV positions × OCR diameter."""
+    """Replace/inject bolt-hole features from CV positions × OCR diameter.
+
+    A hole that carries its own measured size (``diameter_mm``, snapped to a printed φ
+    when there is one) keeps it -- a sheet with Φ8.4 and Φ3.4 is not eight holes of one
+    size. ``hole_d`` is the fallback for holes the page-level pass found unsized."""
     out = dict(ir)
     features = [f for f in (out.get("features") or []) if isinstance(f, dict)]
     keep = [f for f in features if str(f.get("id") or "").lower().startswith("bore")]
@@ -311,15 +321,19 @@ def _stamp_cv_holes(
         if abs(cx - width_mm / 2) < width_mm * 0.08 and abs(cy - height_mm / 2) < height_mm * 0.08:
             if hole.radius_frac >= 0.18:
                 continue
-        placed.append(
-            {
-                "kind": "hole",
-                "id": f"h{i + 1}",
-                "center": [round(cx, 4), round(cy, 4)],
-                "diameter": round(float(hole_d), 4),
-                "source": "cv",
-            }
-        )
+        d = hole.diameter_mm if getattr(hole, "diameter_mm", None) else hole_d
+        if not d or d <= 0:
+            continue
+        feat = {
+            "kind": "hole",
+            "id": f"h{i + 1}",
+            "center": [round(cx, 4), round(cy, 4)],
+            "diameter": round(float(d), 4),
+            "source": "cv",
+        }
+        if getattr(hole, "corroborated_by", ""):
+            feat["diameter_source"] = "cv_measured" if hole.corroborated_by == "station" else "printed_phi"
+        placed.append(feat)
     if not placed:
         return out
     out["features"] = keep + placed
@@ -331,7 +345,35 @@ def _stamp_cv_holes(
         if not (isinstance(c, dict) and c.get("code") in drop)
     ]
     dims = [d for d in (out.get("dimensions") or []) if isinstance(d, dict)]
-    if not any(d.get("id") == "d_hole" for d in dims):
+    # A DIMENSION BOUND TO A HOLE ID BELONGS TO THAT HOLE. The holes above are new --
+    # their ids are re-issued h1..hN -- so anything still targeting an old hole id now
+    # names a different hole. MEASURED 2026-09-11 on 4117-NGN: the merge had written
+    # `ocr_hole_d: Ø3.4 -> h1` for the single hole it then had; CV placed eight, the
+    # Φ8.4 at (95, 180) became the new `h1`, and the resolver applied the 3.4 to it.
+    # Such bindings are dropped and recorded, never silently re-pointed.
+    replaced = {str(f.get("id") or "") for f in features
+                if not str(f.get("id") or "").lower().startswith("bore")}
+    stale: list[dict[str, Any]] = []
+    kept_dims: list[dict[str, Any]] = []
+    for d in dims:
+        target = str(d.get("target") or "")
+        hid = target.split(".", 1)[0] if target else ""
+        if hid in replaced:
+            stale.append(d)
+        else:
+            kept_dims.append(d)
+    dims = kept_dims
+    if stale:
+        md = dict(out.get("metadata") or {})
+        md["cv_dropped_stale_hole_dims"] = [
+            {"id": str(d.get("id") or ""), "target": str(d.get("target") or ""),
+             "value": d.get("value")} for d in stale
+        ]
+        out["metadata"] = md
+    # One `d_hole` dimension only when every placed hole is the same size; holes that
+    # carry their own sizes are their own statement.
+    sizes = {round(float(p["diameter"]), 3) for p in placed}
+    if hole_d and len(sizes) == 1 and not any(d.get("id") == "d_hole" for d in dims):
         dims.append(
             {
                 "type": "diameter",
@@ -363,9 +405,31 @@ def apply_cv_to_pipeline_ir(
         meta["cv_notes"] = ["no_image"]
         return ir, meta, 0.0
 
-    geom = extract_cv_geometry(Path(image_path))
+    # What the sheet says about the part, handed to the detector so the crop pass can
+    # be checked against it: the mm extent, the hole count it accounts for, the chain
+    # stations it dimensions, and the φ sizes it prints.
+    from factory_kernel.dimension_chain import stations_from_text
+    from factory_kernel.feature_cap import expected_hole_count, printed_diameters
+
+    pre_w, pre_h = _profile_extent_mm(ir) if isinstance(ir, dict) else (None, None)
+    part_mm = (float(pre_w), float(pre_h)) if pre_w and pre_h else None
+    expected_n = expected_hole_count(ocr_text or "")[0] or None
+    st_x = stations_from_text(ocr_text or "", pre_w) if pre_w else []
+    st_y = stations_from_text(ocr_text or "", pre_h) if pre_h else []
+    printed = [v for v in printed_diameters(ocr_text or "") if 0.8 <= v <= 50.0]
+    geom = extract_cv_geometry(
+        Path(image_path),
+        expect_aspect=(float(pre_w) / float(pre_h)) if part_mm else None,
+        part_mm=part_mm,
+        expected_holes=expected_n,
+        stations=(st_x, st_y) if (st_x or st_y) else None,
+        printed_mm=printed or None,
+    )
     meta.update(geom.to_metadata())
     meta["cv_live"] = True
+    if geom.holes and any(h.corroborated_by for h in geom.holes):
+        meta["cv_corroborated_by"] = sorted({h.corroborated_by for h in geom.holes if h.corroborated_by})
+        meta["cv_chain_stations"] = {"x": st_x, "y": st_y}
     if not geom.available:
         repaired, bolt_meta = repair_disk_bolts_from_ocr(ir, ocr_text, part_family=part_family)
         if bolt_meta.get("ocr_bolt_repair") and isinstance(repaired, dict):
@@ -434,10 +498,35 @@ def apply_cv_to_pipeline_ir(
     working["metadata"] = md
 
     # Path 3: inject / repair hole placement when OCR geometry exists but bolts missing.
-    if geom.holes and w_mm and h_mm and hole_d and _needs_cv_holes(working, ocr_text):
+    sized = any(h.diameter_mm for h in geom.holes)
+    # WHAT CV MAY REPLACE. The holes already on the IR carry their own provenance. A
+    # lay-out (`midline_default`, `callout_layout`) is a guess and any corroborated CV
+    # set beats it. A hole the vision lane PLACED and bound a dimension to is a
+    # reading, and only station-grade CV evidence -- a chain station or an ink
+    # station under the circle -- outranks it. MEASURED 2026-09-11 on 074-NAM: four
+    # VLM holes bound to x = 10 / 143 / 143 / 10 (the sheet's own chain) were replaced
+    # by seven size-matched circles from a dense ladder level, none on a station.
+    existing = _bolt_features(working)
+    placed_sources = {"midline_default", "callout_layout"}
+    existing_is_layout = (not existing) or all(
+        str(f.get("position_source") or "") in placed_sources for f in existing
+    )
+    cv_station_grade = any(
+        getattr(h, "corroborated_by", "") in ("station", "ink_station") for h in geom.holes
+    )
+    cv_may_replace = existing_is_layout or cv_station_grade or _degenerate_bolts(working)
+    if geom.holes and not cv_may_replace:
+        meta["cv_holes_withheld"] = {
+            "cv_count": len(geom.holes),
+            "by": sorted({getattr(h, "corroborated_by", "") for h in geom.holes}),
+            "kept": [str(f.get("position_source") or "") for f in existing],
+        }
+    if (geom.holes and w_mm and h_mm and (hole_d or sized) and cv_may_replace
+            and _needs_cv_holes(working, ocr_text, cv_holes=len(geom.holes))):
         before = len(_bolt_features(working))
         working = _stamp_cv_holes(
-            working, geom, width_mm=float(w_mm), height_mm=float(h_mm), hole_d=float(hole_d)
+            working, geom, width_mm=float(w_mm), height_mm=float(h_mm),
+            hole_d=float(hole_d) if hole_d else None,
         )
         after = len(_bolt_features(working))
         if after > 0:

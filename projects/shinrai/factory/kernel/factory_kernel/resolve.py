@@ -372,6 +372,14 @@ def _apply_dimensions(ir: SketchIR, view_scorer: ViewScorer | None = None) -> No
     """
     budget = {"calls": 0}
     entity_map = {e.id: e for e in ir.entities}
+    # `inner.w` / `inner.h` / `inner.x` / `inner.y` -- the dimensions of a rectangular
+    # CUTOUT, which is a feature and not an entity, so the entity lookup below missed
+    # them: a 50 x 50 sketch's four window numbers were skipped here, reported
+    # `unresolved` by the tolerance table and counted as four hard mismatches plus
+    # "not a rectangle" -- on a window cut exactly where the sketch put it (MEASURED
+    # 2026-09-11).
+    cutout_map = {f.id: f for f in ir.features if isinstance(f, RectCutoutFeature)}
+    cut_props: dict[tuple[str, str], list[tuple[float, str, str | None]]] = {}
     # Collect candidates per (entity_id, prop) then pick best.
     rect_w: dict[str, list[tuple[float, str, str | None]]] = {}
     rect_h: dict[str, list[tuple[float, str, str | None]]] = {}
@@ -383,6 +391,34 @@ def _apply_dimensions(ir: SketchIR, view_scorer: ViewScorer | None = None) -> No
         source = getattr(dim, "source", None)
         if "." in target:
             eid, prop = target.split(".", 1)
+            # `hN.dia` is how the vision lane spells a hole's diameter, and it was the
+            # one dotted target this branch did not know: `entity_map` holds entities,
+            # a hole is a feature, so the lookup missed and the dimension was skipped --
+            # never applied, and never resolvable downstream. MEASURED 2026-09-11 on
+            # KS-225: two Ø18 callouts the model read correctly came back as
+            # `dimension_mismatch` (hard) with `resolved: None`. Same rule as the
+            # un-dotted `target: h1` form below, so the two spellings cannot diverge.
+            if prop in ("d", "dia", "diameter"):
+                val = float(dim.value)
+                if dim_type == "radius":
+                    val = val * 2.0
+                placed = False
+                for f in ir.features:
+                    if f.id == eid and isinstance(f, HoleFeature):
+                        if 0.8 <= val <= 50.0 or f.diameter <= 0:
+                            f.diameter = val
+                        placed = True
+                        break
+                if not placed:
+                    ent_c = entity_map.get(eid)
+                    if isinstance(ent_c, CircleEntity):
+                        circle_d.setdefault(eid, []).append((val, dim_id, source))
+                continue
+            if eid in cutout_map and prop in ("w", "h", "x", "y", "corner.x", "corner.y"):
+                cut_props.setdefault((eid, prop[-1]), []).append(
+                    (float(dim.value), dim_id, source)
+                )
+                continue
             ent = entity_map.get(eid)
             if ent is None or not isinstance(ent, RectEntity):
                 continue
@@ -395,9 +431,21 @@ def _apply_dimensions(ir: SketchIR, view_scorer: ViewScorer | None = None) -> No
             if ent is None:
                 for f in ir.features:
                     if f.id == target and isinstance(f, HoleFeature):
-                        # Prefer plausible hole diameters (≤50) over spacing misreads (e.g. 114).
                         val = float(dim.value)
-                        if 0.8 <= val <= 50.0 or f.diameter <= 0:
+                        if dim_type == "radius":
+                            val = val * 2.0
+                        # A `diameter` (or radius) SAYS it is the bore. A bare `linear`
+                        # on a hole id says only that some number belongs to this hole --
+                        # its x, its y, its pitch, or its size -- and the vision lane
+                        # emits all four that way. Taking every plausible-looking one as
+                        # the bore meant the LAST one won: MEASURED 2026-09-11 on
+                        # RK01-00-002, `d1=6 -> h1`, `c1=38 -> h1`, `y1=65 -> h1` gave a
+                        # Ø38 hole in a 38 mm-wide plate (the 38 was its x-coordinate).
+                        # A linear may FILL a diameter nobody has set; it never replaces one.
+                        if dim_type in ("diameter", "radius"):
+                            if 0.8 <= val <= 50.0 or f.diameter <= 0:
+                                f.diameter = val
+                        elif f.diameter <= 0 and 0.8 <= val <= 50.0:
                             f.diameter = val
                 continue
             if isinstance(ent, CircleEntity) and dim_type in ("diameter", "linear", "radius"):
@@ -471,6 +519,38 @@ def _apply_dimensions(ir: SketchIR, view_scorer: ViewScorer | None = None) -> No
         ent = entity_map.get(eid)
         if isinstance(ent, CircleEntity):
             ent.diameter = _pick_edge(cands, float(ent.diameter), eid=eid, prop="d")
+    for (eid, prop), cands in cut_props.items():
+        cut = cutout_map[eid]
+        current = {
+            "w": float(cut.width), "h": float(cut.height),
+            "x": float(cut.corner[0]), "y": float(cut.corner[1]),
+        }[prop]
+        val = _pick_by_evidence(cands, current)
+        if prop in ("w", "h") and val <= 0:
+            continue
+        if prop == "w":
+            cut.width = val
+        elif prop == "h":
+            cut.height = val
+        elif prop == "x":
+            cut.corner = [val, float(cut.corner[1])]
+        else:
+            cut.corner = [float(cut.corner[0]), val]
+
+
+def _pick_by_evidence(
+    cands: list[tuple[float, str, str | None]], current: float
+) -> float:
+    """The strongest-evidence candidate; among equals, the one nearest what is there.
+
+    A cutout has no extent guess to defend against, so the outline's `_pick_edge`
+    ceremony (guess detection, ink arbitration) does not apply -- but the evidence
+    ranking still does: an operator's number beats a model's.
+    """
+    ranked = [(_evidence_rank(src, i), v) for v, i, src in cands]
+    top = max(r for r, _ in ranked)
+    pool = [v for r, v in ranked if r == top]
+    return min(pool, key=lambda v: abs(v - current))
 
 
 def _thickness_dim_values(ir: SketchIR) -> list[float]:

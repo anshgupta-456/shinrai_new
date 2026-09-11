@@ -94,6 +94,9 @@ _HARD_CODES: frozenset[str] = frozenset(
         "hole_offset_y_missing",
         "hole_pattern_outside",
         "source_pages_unread",
+        # Nobody was there to read the drawing: the OCR / vision plane did not answer.
+        # Not a review -- nothing the operator confirms brings a service back.
+        "service_unavailable",
         # feature_cap: the model enumerated more than the sheet supports and the
         # surplus was dropped — what remains is a best-supported subset, not a reading.
         "hole_count_overrun",
@@ -177,6 +180,7 @@ NO_GEOMETRY_CODES: frozenset[str] = frozenset(
         "emit_failed",     # the emitter raised
         "emit_empty",      # the emitter produced no body
         "extrude_height",  # a profile with no thickness is not a solid
+        "service_unavailable",  # nobody was there to read the drawing; retry, not review
     }
 )
 

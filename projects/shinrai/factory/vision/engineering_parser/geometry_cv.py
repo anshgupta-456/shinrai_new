@@ -83,6 +83,26 @@ RECT_FILL_MIN = _frac("FACTORY_CVG_RECT_FILL", 0.86)
 # Morphological closing kernel, fraction of short side — bridges scan gaps in a
 # drawn outline so `findContours` sees one closed shape rather than dashes.
 CLOSE_FRAC = _frac("FACTORY_CVG_CLOSE_FRAC", 0.004)
+#: A contour hugging ALL FOUR page edges is the sheet BORDER, not the part. JIS sheets
+#: rule two or three concentric frames; the OUTER one spans both axes and was already
+#: rejected, but the INNER one measured 1378x898 on a 1500x1060 page -- 0.92 of the
+#: width and 0.85 of the height -- and the "spans the page on BOTH axes" test needs
+#: both, so it survived and won on area. Every reading downstream was then taken
+#: against the frame: RK01-00-002 reported its part as 1.53:1 when the plate it draws
+#: is 0.47:1 (MEASURED 2026-09-11). A frame is defined by WHERE it sits, not how big
+#: it is, so that is what this measures.
+BORDER_MARGIN_FRAC = _frac("FACTORY_CVG_BORDER_MARGIN", 0.12)
+#: How far a candidate's width:height may sit from the extent the drawing states
+#: before it stops being a candidate for THAT part. Used only when the caller knows
+#: the read extent; without it nothing is filtered.
+EXPECT_ASPECT_TOL = _frac("FACTORY_CVG_EXPECT_ASPECT_TOL", 0.25)
+#: A candidate must hold this share of the largest in-tolerance candidate's area
+#: before its aspect agreement can win, so a small blob cannot outrank the part.
+ASPECT_PICK_AREA_FLOOR = _frac("FACTORY_CVG_ASPECT_AREA_FLOOR", 0.30)
+#: More corners than a sheet-metal blank plausibly has means the tracer is following
+#: ink rather than the part. Such a contour is not a profile, and its bounding box
+#: is a better model of the part than its outline is.
+PROFILE_MAX_CORNERS = int(_frac("FACTORY_CVG_PROFILE_MAX_CORNERS", 16))
 # A hole must sit this far inside the outline bbox (fraction of bbox) to be counted
 # as belonging to the part rather than being a nearby callout circle.
 HOLE_INSET_FRAC = _frac("FACTORY_CVG_HOLE_INSET", 0.02)
@@ -139,6 +159,12 @@ class HoleInPart:
     v: float
     radius_frac: float   # radius / outline bbox short side — a RATIO, never a mm value
     page: int = 1
+    #: The measured size in mm, only when the caller supplied the part's mm extent (a
+    #: ratio otherwise, as above). Snapped to a printed φ when the sheet prints one.
+    diameter_mm: float | None = None
+    #: What corroborated a hole found on the RELAXED pass: "station", "printed_phi",
+    #: or "" for a hole the production threshold found on its own.
+    corroborated_by: str = ""
 
 
 @dataclass
@@ -185,7 +211,89 @@ def _binarise(img: "np.ndarray") -> "np.ndarray":
     return cv2.bitwise_or(otsu, adaptive)
 
 
-def detect_part_outline(image_path: Path | None) -> tuple[PartOutline | None, int, list[str]]:
+def _is_sheet_border(x: int, y: int, bw: int, bh: int, w: int, h: int) -> bool:
+    """Whether this bbox is the ruled sheet frame: close to all four page edges."""
+    if w <= 0 or h <= 0:
+        return False
+    return (
+        x <= w * BORDER_MARGIN_FRAC
+        and y <= h * BORDER_MARGIN_FRAC
+        and (w - (x + bw)) <= w * BORDER_MARGIN_FRAC
+        and (h - (y + bh)) <= h * BORDER_MARGIN_FRAC
+    )
+
+
+#: How close two pieces must sit (as a fraction of the page's short side) to be halves
+#: of one part cut by a line: the close kernel already bridged small gaps, so pieces
+#: of one part touch or nearly touch.
+PIECE_ADJACENCY_FRAC = _frac("FACTORY_CVG_PIECE_ADJACENCY", 0.02)
+#: How much better (in aspect error) a union must match than the best single candidate
+#: to replace it outright; within this, the larger of the two is the part.
+UNION_ERR_SLACK = _frac("FACTORY_CVG_UNION_ERR_SLACK", 0.02)
+
+
+def _union_of_pieces(pieces, expect_aspect: float, best_err: float, w: int, h: int):
+    """The union of touching pieces that matches the stated aspect, as a rectangular
+    outline with its error and area -- ``(err, outline, area)`` -- or ``None``.
+
+    EVERY CONNECTED SUBSET of two to four of the largest pieces is tried. A centreline
+    and an extension line together cut a part into quadrants; growing a union one
+    piece at a time stalls at three (an L, which does not fill its box) and never
+    reaches the four that do. Eight pieces give at most 154 subsets -- nothing.
+    """
+    if expect_aspect <= 0 or len(pieces) < 2:
+        return None
+    from itertools import combinations
+
+    top = sorted(pieces, key=lambda c: -c[1])[:8]
+    gap = PIECE_ADJACENCY_FRAC * min(w, h)
+
+    def touch(a, b) -> bool:
+        ax0, ay0, ax1, ay1 = a.px_bbox
+        bx0, by0, bx1, by1 = b.px_bbox
+        return not (ax1 + gap < bx0 or bx1 + gap < ax0 or ay1 + gap < by0 or by1 + gap < ay0)
+
+    def connected(group) -> bool:
+        seen, todo = {0}, [0]
+        while todo:
+            i = todo.pop()
+            for j in range(len(group)):
+                if j not in seen and touch(group[i][2], group[j][2]):
+                    seen.add(j); todo.append(j)
+        return len(seen) == len(group)
+
+    best = None
+    for k in (2, 3, 4):
+        for group in combinations(top, k):
+            if not connected(group):
+                continue
+            x0 = min(g[2].px_bbox[0] for g in group); y0 = min(g[2].px_bbox[1] for g in group)
+            x1 = max(g[2].px_bbox[2] for g in group); y1 = max(g[2].px_bbox[3] for g in group)
+            bw, bh = x1 - x0, y1 - y0
+            if bw <= 0 or bh <= 0:
+                continue
+            # filled like a RECTANGLE, or it is not pieces of one: an L cut by its
+            # centreline fills 0.75 of its box, the halves of 074-NAM's strip 0.99
+            fill = sum(g[1] for g in group) / float(bw * bh)
+            if fill < RECT_FILL_MIN:
+                continue
+            err = abs((bw / bh) / expect_aspect - 1.0)
+            if err > EXPECT_ASPECT_TOL * 0.5:
+                continue
+            area = bw * bh
+            if best is None or (err, -area) < (best[0], -best[2]):
+                best = (err, PartOutline(
+                    points=[(x0 / w, y0 / h), (x1 / w, y0 / h), (x1 / w, y1 / h), (x0 / w, y1 / h)],
+                    bbox=(x0 / w, y0 / h, x1 / w, y1 / h),
+                    area_frac=area / float(w * h), is_rectangular=True, corner_count=4,
+                    px_bbox=(float(x0), float(y0), float(x1), float(y1)),
+                ), area)
+    return best
+
+
+def detect_part_outline(
+    image_path: Path | None, *, expect_aspect: float | None = None,
+) -> tuple[PartOutline | None, int, list[str]]:
     """Find the part's outer boundary. Returns (outline, rejected_count, notes).
 
     Strategy: binarise → close small gaps → external contours → reject the page
@@ -193,6 +301,16 @@ def detect_part_outline(image_path: Path | None) -> tuple[PartOutline | None, in
     extreme an aspect) → keep the largest survivor. The largest closed non-frame
     shape on an engineering drawing is the part; that is what the border exists to
     frame.
+
+    ``expect_aspect`` is the width:height the DRAWING states for this part. When the
+    caller knows it, a candidate whose bbox disagrees is not this part, and the
+    largest AGREEING candidate wins instead of the largest candidate overall. That
+    matters because the morphological close merges a part with the dimension and
+    extension lines around it: on RK01-00-002 the merged cluster measured 491x528
+    (0.93:1) and outweighed the plate itself at 191x403 (0.474:1) against a stated
+    38x80 (0.475:1). The shape is not consulted -- only the extent -- so an L, a T
+    or a hexagon is selected on exactly the same evidence as a rectangle.
+    Without the hint nothing is filtered and the old largest-survivor rule stands.
     """
     notes: list[str] = []
     if cv2 is None or np is None or image_path is None or not Path(image_path).is_file():
@@ -221,8 +339,11 @@ def detect_part_outline(image_path: Path | None) -> tuple[PartOutline | None, in
     if not contours:
         return None, 0, ["no_contours"]
 
-    best: PartOutline | None = None
-    best_area = 0.0
+    # Every candidate is kept and ranked at the end. A running largest-wins cannot
+    # express 'the one that best matches what the drawing says', and on a ruled sheet
+    # the title block is a large clean rectangle that outweighs the part.
+    candidates: list[tuple[float, float, PartOutline]] = []  # (aspect_err, area, outline)
+    rejected_pieces: list[tuple[float, float, PartOutline]] = []  # off-aspect, kept for unions
     rejected = 0
     for contour in contours:
         area = float(cv2.contourArea(contour))
@@ -240,12 +361,26 @@ def detect_part_outline(image_path: Path | None) -> tuple[PartOutline | None, in
         if (bw / w) > MAX_SPAN_FRAC and (bh / h) > MAX_SPAN_FRAC:
             rejected += 1
             continue                      # spans the page on both axes → sheet frame
+        if _is_sheet_border(x, y, bw, bh, w, h):
+            rejected += 1
+            continue                      # a ruled frame, however large or small
         aspect = max(bw / bh, bh / bw)
         if aspect > MAX_ASPECT:
             rejected += 1
             continue                      # title block, dimension rail, table row
-        if area <= best_area:
-            continue
+        if expect_aspect is not None and expect_aspect > 0:
+            ratio = (bw / bh) / expect_aspect if bh > 0 else 0.0
+            if not (1.0 - EXPECT_ASPECT_TOL) <= ratio <= (1.0 + EXPECT_ASPECT_TOL):
+                rejected += 1
+                # kept aside: a piece of the part cut off by a line crossing it
+                rejected_pieces.append((abs(ratio - 1.0), area, PartOutline(
+                    points=[(x / w, y / h), ((x + bw) / w, y / h),
+                            ((x + bw) / w, (y + bh) / h), (x / w, (y + bh) / h)],
+                    bbox=(x / w, y / h, (x + bw) / w, (y + bh) / h),
+                    area_frac=frac, is_rectangular=True, corner_count=4,
+                    px_bbox=(float(x), float(y), float(x + bw), float(y + bh)),
+                )))
+                continue                  # not the extent the drawing states
 
         perimeter = float(cv2.arcLength(contour, True))
         approx = cv2.approxPolyDP(contour, APPROX_EPS_FRAC * perimeter, True)
@@ -259,20 +394,73 @@ def detect_part_outline(image_path: Path | None) -> tuple[PartOutline | None, in
             and 0.85 <= aspect_wh <= 1.18
             and not (len(pts) == 4 and rect_fill >= RECT_FILL_MIN)
         )
-        best_area = area
-        best = PartOutline(
+        aspect_err = (
+            abs((bw / bh) / expect_aspect - 1.0)
+            if (expect_aspect and bh > 0) else 0.0
+        )
+        candidates.append((aspect_err, area, PartOutline(
             points=[(px / w, py / h) for px, py in pts],
             bbox=(x / w, y / h, (x + bw) / w, (y + bh) / h),
             area_frac=frac,
-            is_rectangular=bool(len(pts) == 4 and rect_fill >= RECT_FILL_MIN),
+            # HOW MUCH OF ITS BOX THE SHAPE FILLS, not how many vertices the tracer
+            # emitted. Every line that touches the part's edge -- centrelines,
+            # witness lines, a leader -- makes the tracer dart inward and back, so a
+            # plain rectangle came back with 28 vertices, failed `len(pts) == 4`, and
+            # was modelled as a 28-sided star that its own holes fell outside of
+            # (MEASURED 2026-09-11, RK01-00-002: rect_fill 0.915). Vertex count is a
+            # property of the TRACING; fill is a property of the SHAPE. An L still
+            # fills about 0.75 of its box and a T about 0.6, so both stay polygons.
+            is_rectangular=bool(rect_fill >= RECT_FILL_MIN),
             corner_count=len(pts),
             px_bbox=(float(x), float(y), float(x + bw), float(y + bh)),
             is_circular=is_circ,
             circularity=float(circularity),
-        )
+        )))
 
-    if best is None:
+    if not candidates:
         notes.append("no_outline_candidate")
+        if expect_aspect is not None:
+            notes.append("expect_aspect=%.3f" % expect_aspect)
+        return None, rejected, notes
+
+    if expect_aspect is not None and expect_aspect > 0:
+        # Closest to what the drawing SAYS wins, not biggest. A title block is a large,
+        # clean rectangle sitting in the corner of every sheet, and for a wide part it
+        # passes the same tolerance band as the part itself; the part is the one whose
+        # proportions actually match. The area floor keeps a small blob with a lucky
+        # aspect from beating it.
+        floor = max(area for _e, area, _o in candidates) * ASPECT_PICK_AREA_FLOOR
+        eligible = [c for c in candidates if c[1] >= floor] or candidates
+        best = min(eligible, key=lambda c: (c[0], -c[1]))[2]
+        best_err = min(eligible, key=lambda c: (c[0], -c[1]))[0]
+        # THE PART MAY BE IN PIECES. Centrelines, extension lines and leaders cross the
+        # part, and each one cuts its interior into regions that the tracer returns
+        # separately -- none of them the part's shape. MEASURED 2026-09-11 on 074-NAM,
+        # a 306 x 50 strip: its interior came back as two 777 x 246 halves and a
+        # 1556 x 176 band (aspects 3.2 and 8.8), and the only candidate inside the
+        # aspect band was the 2916 x 619 cluster of plate PLUS dimension lines, so every
+        # hole was then measured at a scale 1.9x too small. The union of the two halves
+        # is 1554 x 249 -- the plate, to a pixel. Adjacent pieces whose union matches
+        # the stated proportions better than any single candidate ARE the part.
+        merged = _union_of_pieces(rejected_pieces + candidates, expect_aspect, best_err, w, h)
+        if merged is not None:
+            m_err, m_outline, m_area = merged
+            best_area = next(area for e, area, o in eligible if o is best)
+            # A union wins on MATCH first: one that agrees with the stated proportions
+            # better than the best single candidate by a clear margin is the part, and
+            # the single was either a piece of it or the plate-plus-dimension-lines
+            # cluster (074-NAM: cluster err 0.23 vs the halves' union 0.02). One that
+            # matches EQUALLY -- within the slack -- and is larger is the whole of which
+            # the single is a quadrant. One that matches worse is a coincidence of
+            # blobs, however large, and the single stands.
+            better = m_err < best_err - UNION_ERR_SLACK
+            equal_but_larger = abs(m_err - best_err) <= UNION_ERR_SLACK and m_area > best_area
+            if better or equal_but_larger:
+                best = m_outline
+                notes.append("outline_merged_pieces")
+        notes.append("expect_aspect=%.3f" % expect_aspect)
+    else:
+        best = max(candidates, key=lambda c: c[1])[2]
     return best, rejected, notes
 
 
@@ -303,11 +491,328 @@ def _holes_within(
     return out
 
 
+#: The accumulator ladder the crop pass walks when the production threshold finds
+#: fewer holes than the sheet accounts for. Each step admits fainter rings; every ring
+#: is still verified for edge support, and a hole is kept only when the drawing's own
+#: numbers corroborate it (a chain station under its centre, or a printed φ its size
+#: matches). MEASURED 2026-09-11 on 4117-NGN, a clean CAD export: the production
+#: threshold found 0 of 8 holes on the page; on the part crop the ladder found 2, 7, 8
+#: at 60/40/30, every one within 0.3 mm of the chain stations.
+CIRCLE_RELAX_LADDER = tuple(
+    float(v) for v in os.environ.get("FACTORY_CIRCLE_RELAX_LADDER", "90,60,40,30").split(",")
+    if v.strip()
+)
+#: How far a CV centre may sit from a chain station and still be "at" it.
+STATION_TOL_MM = _frac("FACTORY_CV_STATION_TOL_MM", 1.0)
+#: How far a measured diameter may sit from a printed φ and still be that φ.
+PRINTED_PHI_REL_TOL = _frac("FACTORY_CV_PRINTED_PHI_TOL", 0.25)
+#: The band in which a ring is the countersink or counterbore OF a printed hole rather
+#: than a hole of its own: JIS countersinks and counterbores sit at 1.5-2x the through
+#: diameter; below 1.15 it is the same size, above 2.2 it is something else.
+INNER_RING_RATIO = (
+    _frac("FACTORY_CV_INNER_RING_MIN", 1.15),
+    _frac("FACTORY_CV_INNER_RING_MAX", 2.2),
+)
+
+
+def _corroborate(
+    cx_mm: float, cy_mm: float, d_mm: float,
+    stations: tuple[list[float], list[float]] | None,
+    printed_mm: list[float] | None,
+    ink_stations: tuple[list[float], list[float]] | None = None,
+) -> tuple[str, float, float, float]:
+    """``(by, cx, cy, d)`` -- what vouches for this hole, and the values snapped to it.
+
+    A station corroborates a CENTRE: the drawing dimensioned that line, so a circle on
+    it is where the drawing put something. A printed φ corroborates a SIZE. Either is
+    enough; both snap. An empty ``by`` means nothing on the sheet vouches for it.
+
+    Stations come from two readings of the same fact. ``stations`` are the OCR'd chain
+    (`25 | 30 | 40 | 30 | 25`); ``ink_stations`` are the ends of the dimension lines the
+    ink lane measured on the page, which is the same chain read without any text --
+    the reading that survives when OCR returns nothing (4117-NGN, 2026-09-11).
+    """
+    by = ""
+    sx, sy = (stations or ([], []))
+    if not (sx or sy) and ink_stations and (ink_stations[0] or ink_stations[1]):
+        sx, sy = ink_stations
+        station_kind = "ink_station"
+    else:
+        station_kind = "station"
+    if sx and sy:
+        nx = min(sx, key=lambda s: abs(s - cx_mm)); ny = min(sy, key=lambda s: abs(s - cy_mm))
+        if abs(nx - cx_mm) <= STATION_TOL_MM and abs(ny - cy_mm) <= STATION_TOL_MM:
+            by, cx_mm, cy_mm = station_kind, nx, ny
+    elif sx or sy:
+        line = sx or sy
+        val = cx_mm if sx else cy_mm
+        near = min(line, key=lambda s: abs(s - val))
+        if abs(near - val) <= STATION_TOL_MM:
+            by = station_kind
+            if sx:
+                cx_mm = near
+            else:
+                cy_mm = near
+    if printed_mm:
+        p = min(printed_mm, key=lambda v: abs(v - d_mm))
+        if p > 0 and abs(p - d_mm) / p <= PRINTED_PHI_REL_TOL:
+            by = by or "printed_phi"
+            d_mm = p
+        else:
+            # THE RING SEEN MAY BE THE COUNTERSINK, NOT THE HOLE. `detect_circles` keeps
+            # the OUTER of concentric rings by design (one feature, its outer extent), so
+            # a countersunk Φ8.4 measures as its ~Ø13 chamfer. A printed φ smaller than
+            # the ring at a countersink/counterbore ratio names the hole that goes
+            # through the part -- and the through-hole is the hole. Anything outside
+            # that ratio is a different feature and is left at its measured size.
+            inner = [v for v in printed_mm
+                     if v > 0 and INNER_RING_RATIO[0] <= d_mm / v <= INNER_RING_RATIO[1]]
+            if inner:
+                by = by or "printed_phi"
+                d_mm = max(inner)                        # the nearest ratio to the ring
+    return by, cx_mm, cy_mm, d_mm
+
+
+def _ink_stations_mm(
+    image_path: Path, outline: PartOutline, part_mm: tuple[float, float],
+) -> tuple[list[float], list[float]]:
+    """Chain stations read from the page's INK: the ends of every dimension line.
+
+    A dimension line ends where an extension line drops from the feature it measures,
+    so its ends are the same stations the chain's numbers describe -- without reading
+    a number. Expressed in part mm, y-up, like the IR.
+    """
+    try:
+        from engineering_parser.ink_dimensions import detect_dimension_lines
+    except Exception:  # noqa: BLE001 — optional lane
+        return [], []
+    try:
+        lines, _notes = detect_dimension_lines(image_path)
+    except Exception:  # noqa: BLE001 — never let a diagnostic lane fail the reading
+        return [], []
+    if not lines:
+        return [], []
+    img = cv2.imread(str(image_path), cv2.IMREAD_GRAYSCALE)
+    if img is None:
+        return [], []
+    ih, iw = img.shape[:2]
+    x0, y0, x1, y1 = outline.px_bbox
+    bw, bh = (x1 - x0), (y1 - y0)
+    if bw <= 0 or bh <= 0:
+        return [], []
+    w_mm, h_mm = float(part_mm[0]), float(part_mm[1])
+    xs: list[float] = []
+    ys: list[float] = []
+    for ln in lines:
+        for end in (ln.start, ln.end):
+            px, py = end[0] * iw, end[1] * ih
+            if ln.axis == "x":
+                v = (px - x0) / bw * w_mm
+                if 0.0 < v < w_mm:
+                    xs.append(round(v, 3))
+            else:
+                v = (1.0 - (py - y0) / bh) * h_mm
+                if 0.0 < v < h_mm:
+                    ys.append(round(v, 3))
+
+    def _merge(vals: list[float]) -> list[float]:
+        out: list[float] = []
+        for v in sorted(vals):
+            if not out or abs(v - out[-1]) > STATION_TOL_MM:
+                out.append(v)
+        return out
+
+    return _merge(xs), _merge(ys)
+
+
+#: How alike two holes must be in size to vouch for each other by alignment. Holes in
+#: a row share a size; the arcs of a slot end, an arrowhead and a countersink's outer
+#: ring do not match the through-hole beside them.
+ALIGN_SIZE_REL_TOL = _frac("FACTORY_CV_ALIGN_SIZE_TOL", 0.25)
+
+
+def _same_hole(a, b, tol_u: float, tol_v: float) -> bool:
+    """Two detections whose centres sit within either one's radius are one hole --
+    the through-hole and the countersink drawn around it, or the same ring found twice
+    on neighbouring ladder levels."""
+    ra = float(a.radius_frac or 0.0)
+    rb = float(b.radius_frac or 0.0)
+    reach_u = max(ra, rb, tol_u)
+    reach_v = max(ra, rb, tol_v)
+    return abs(a.u - b.u) <= reach_u and abs(a.v - b.v) <= reach_v
+
+
+def _aligned(found: list, tol_u: float, tol_v: float) -> list:
+    """Holes that share a centreline with ANOTHER hole: a row or a column.
+
+    On a drawing, holes sit on centrelines the drafter dimensioned, in rows and columns;
+    the noise a relaxed detector admits -- an R-arc, a letter, an arrowhead -- does not
+    line up with a hole to within a millimetre AND with another such artefact. Alignment
+    is therefore evidence from the drawing's own layout, available with no text at all.
+
+    The partner has to be a DIFFERENT hole of about the SAME size. MEASURED 2026-09-11
+    on RK01-00-002: a countersink's through-hole and its outer ring, and the same ring
+    found on two ladder levels, all "aligned" with each other and shipped as four holes
+    where there was one. A single hole cannot be corroborated this way, and is not.
+    """
+    out = []
+    for i, h in enumerate(found):
+        dh = float(h.diameter_mm or 0.0)
+        for j, g in enumerate(found):
+            if j == i or _same_hole(h, g, tol_u, tol_v):
+                continue
+            dg = float(g.diameter_mm or 0.0)
+            if dh > 0 and dg > 0 and abs(dh - dg) / max(dh, dg) > ALIGN_SIZE_REL_TOL:
+                continue
+            if abs(h.u - g.u) <= tol_u or abs(h.v - g.v) <= tol_v:
+                out.append(h)
+                break
+    return out
+
+
+#: Rank of what vouched for a hole, for choosing among overlapping detections.
+_VOUCH_RANK = {"station": 3, "ink_station": 3, "printed_phi": 2, "aligned": 1, "": 0}
+
+
+def _merge_overlapping(found: list, tol_u: float, tol_v: float) -> list:
+    """One hole per place. Of overlapping detections keep the best-vouched; among
+    equals the SMALLER ring -- a countersink's outer ring is drawn around the hole that
+    goes through the part, and the through-hole is the hole."""
+    kept: list = []
+    for h in sorted(found, key=lambda x: (-_VOUCH_RANK.get(x.corroborated_by, 0),
+                                         float(x.diameter_mm or 0.0))):
+        if any(_same_hole(h, k, tol_u, tol_v) for k in kept):
+            continue
+        kept.append(h)
+    return kept
+
+
+def _relax_on_crop(
+    image_path: Path, outline: PartOutline, img_w: float, img_h: float, *,
+    part_mm: tuple[float, float], expected_holes: int | None,
+    stations: tuple[list[float], list[float]] | None, printed_mm: list[float] | None,
+    page: int,
+) -> tuple[list[HoleInPart], list[str]]:
+    """Holes on the part crop, admitted only as far as the sheet's evidence reaches."""
+    import tempfile
+
+    notes: list[str] = []
+    x0, y0, x1, y1 = outline.px_bbox
+    bw, bh = (x1 - x0), (y1 - y0)
+    if bw <= 0 or bh <= 0:
+        return [], ["cv_relax_skipped:degenerate_outline"]
+    w_mm, h_mm = float(part_mm[0]), float(part_mm[1])
+    mm_per_px = (w_mm / bw + h_mm / bh) / 2.0
+    # The drawing's own dimension lines, when the text gave no chain to check against.
+    ink_stations: tuple[list[float], list[float]] | None = None
+    if not (stations and (stations[0] or stations[1])):
+        ink_stations = _ink_stations_mm(image_path, outline, part_mm)
+        if ink_stations[0] or ink_stations[1]:
+            notes.append("cv_ink_stations=%d/%d" % (len(ink_stations[0]), len(ink_stations[1])))
+    pad = int(max(4, 0.02 * min(bw, bh)))
+    img = cv2.imread(str(image_path), cv2.IMREAD_GRAYSCALE)
+    if img is None:
+        return [], ["cv_relax_skipped:unreadable"]
+    cx0, cy0 = max(0, int(x0) - pad), max(0, int(y0) - pad)
+    crop = img[cy0:int(y1) + pad, cx0:int(x1) + pad]
+    best: list[HoleInPart] = []
+    best_acc = None
+    # HOW MANY HOLES A PART CAN HAVE, from the pipeline's own feature budget. A ladder
+    # level whose ring-verified candidates exceed it is DENSE: the detector is reading
+    # arrowheads, glyphs and arcs as rings, and at that density "shares a centreline
+    # with another candidate" is true of everything -- MEASURED 2026-09-11 on 013-HT,
+    # where alignment alone admitted 292 "holes". On a dense level only a station or a
+    # printed φ may vouch (evidence independent of the density), and the ladder stops
+    # there: relaxing further only gets denser. A level that still yields more
+    # corroborated holes than the budget is rejected outright.
+    try:
+        from factory_kernel.feature_cap import max_features_default
+        budget = int(max_features_default())
+    except Exception:  # noqa: BLE001 — the kernel is always importable in the product
+        budget = 20
+    with tempfile.TemporaryDirectory() as td:
+        cp = Path(td) / "part.png"
+        cv2.imwrite(str(cp), crop)
+        for acc in CIRCLE_RELAX_LADDER:
+            res = detect_circles(cp, page=page, accumulator_threshold=acc)
+            if not res.available:
+                break
+            in_part = [c for c in res.circles
+                       if x0 <= c.cx + cx0 <= x1 and y0 <= c.cy + cy0 <= y1
+                       and c.radius < min(bw, bh) * 0.5]
+            dense = len(in_part) > max(budget, expected_holes or 0)
+            if dense:
+                notes.append("cv_relax_dense_level=%g:%d" % (acc, len(in_part)))
+            found: list[HoleInPart] = []
+            for c in res.circles:
+                px, py = c.cx + cx0, c.cy + cy0            # back to page pixels
+                if not (x0 <= px <= x1 and y0 <= py <= y1):
+                    continue
+                if c.radius >= min(bw, bh) * 0.5:
+                    continue
+                cx_mm = (px - x0) / bw * w_mm
+                cy_mm = (1.0 - (py - y0) / bh) * h_mm      # y-up, like the IR
+                d_mm = 2.0 * c.radius * mm_per_px
+                by, sx_mm, sy_mm, sd_mm = _corroborate(
+                    cx_mm, cy_mm, d_mm, stations, printed_mm, ink_stations
+                )
+                # ON A DENSE LEVEL, SIZE IS NOT EVIDENCE. Eighty-five ring-verified
+                # candidates on one crop include many whose diameter falls within 25 %
+                # of any printed φ by chance -- MEASURED 2026-09-11 on 074-NAM, where
+                # seven "Ø12 holes" were admitted by size alone at positions on no
+                # station. Density undermines size-match exactly as it undermines
+                # alignment; a station is fixed and few, and does not.
+                if dense and by == "printed_phi":
+                    by = ""
+                # Not yet vouched for: carried forward for the alignment pass below,
+                # marked so it is admitted only if a row or column claims it.
+                found.append(HoleInPart(
+                    u=sx_mm / w_mm, v=1.0 - sy_mm / h_mm,
+                    radius_frac=(sd_mm / 2.0) / (min(w_mm, h_mm)),
+                    page=page, diameter_mm=round(sd_mm, 2), corroborated_by=by,
+                ))
+            # Alignment: a hole in a row or column with another is corroborated by the
+            # drawing's own layout. Judged over every ring-verified circle of this pass,
+            # so an aligned pair vouches for each other; then only the vouched survive.
+            tol_u, tol_v = STATION_TOL_MM / w_mm, STATION_TOL_MM / h_mm
+            # Overlapping rings are one hole BEFORE alignment is judged, so a hole's
+            # own countersink cannot be its alignment partner.
+            found = _merge_overlapping(found, tol_u, tol_v)
+            if not dense:
+                aligned_ids = {id(h) for h in _aligned(found, tol_u, tol_v)}
+                for h in found:
+                    if not h.corroborated_by and id(h) in aligned_ids:
+                        h.corroborated_by = "aligned"
+            found = [h for h in found if h.corroborated_by]
+            found = _merge_overlapping(found, tol_u, tol_v)
+            if len(found) > max(budget, expected_holes or 0):
+                notes.append("cv_relax_level_rejected=%g:%d" % (acc, len(found)))
+                found = []
+            if len(found) > len(best):
+                best, best_acc = found, acc
+            if dense:
+                break                                   # further relaxation only gets denser
+            if expected_holes and len(best) >= expected_holes:
+                break
+    if best:
+        notes.append("cv_relaxed_accumulator=%g" % best_acc)
+        notes.append("cv_corroborated=%d" % len(best))
+        notes.append("cv_corroborated_by=" + ",".join(sorted({h.corroborated_by for h in best})))
+    else:
+        notes.append("cv_relax_found_nothing_corroborated")
+    return best, notes
+
+
 def extract_cv_geometry(
     image_path: Path | None,
     *,
     page: int = 1,
     circle_accumulator: float | None = None,
+    expect_aspect: float | None = None,
+    part_mm: tuple[float, float] | None = None,
+    expected_holes: int | None = None,
+    stations: tuple[list[float], list[float]] | None = None,
+    printed_mm: list[float] | None = None,
 ) -> CVGeometry:
     """Recover part outline + in-part holes from one raster page.
 
@@ -332,17 +837,35 @@ def extract_cv_geometry(
     if cv2 is None or np is None:
         return CVGeometry(available=False, notes=["cv_unavailable"])
 
-    outline, rejected, notes = detect_part_outline(image_path)
+    outline, rejected, notes = detect_part_outline(image_path, expect_aspect=expect_aspect)
     if outline is None:
         return CVGeometry(available=True, outline=None, rejected_contours=rejected, notes=notes)
 
     circle_res = detect_circles(image_path, page=page, accumulator_threshold=circle_accumulator)
     holes: list[HoleInPart] = []
-    if circle_res.available and circle_res.circles:
-        img = cv2.imread(str(image_path), cv2.IMREAD_GRAYSCALE)
-        if img is not None:
-            h, w = img.shape[:2]
-            holes = _holes_within(outline, circle_res.circles, float(w), float(h))
+    img = cv2.imread(str(image_path), cv2.IMREAD_GRAYSCALE)
+    img_h, img_w = (img.shape[:2] if img is not None else (0, 0))
+    if circle_res.available and circle_res.circles and img is not None:
+        holes = _holes_within(outline, circle_res.circles, float(img_w), float(img_h))
+
+    # THE PRODUCTION THRESHOLD IS TUNED TO HEAVY SCAN INK, and on a thin-line CAD
+    # export it finds nothing. When the caller knows the part's size and the sheet
+    # offers something to check a hole against, look again on the part crop -- but
+    # admit only what the sheet vouches for. Never on a page nothing corroborates.
+    # Always, once the part's size is known and no caller pinned the threshold: the
+    # sources that vouch for a hole (chain stations, printed φ, the dimension lines'
+    # own ends, a row or column of other holes) are all checked inside, and a page
+    # that offers none of them admits nothing.
+    if (img is not None and part_mm and circle_accumulator is None
+            and (expected_holes is None or len(holes) < expected_holes)):
+        relaxed, rnotes = _relax_on_crop(
+            image_path, outline, float(img_w), float(img_h), part_mm=part_mm,
+            expected_holes=expected_holes, stations=stations, printed_mm=printed_mm,
+            page=page,
+        )
+        notes = list(notes) + rnotes
+        if len(relaxed) > len(holes):
+            holes = relaxed
 
     return CVGeometry(
         available=True,

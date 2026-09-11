@@ -60,7 +60,7 @@ from factory_kernel.ir import (
 from factory_kernel.paths import path_geometry_problem
 from factory_kernel.merge import parse_ocr_dimensions
 from factory_kernel.hole_normalize import holes_off_plate_count
-from factory_kernel.tolerance import build_tolerance_report
+from factory_kernel.tolerance import TOL_MM, build_tolerance_report
 
 PartFamily = Literal["shaft", "plate", "disk", "hopper", "tray", "unknown"]
 
@@ -196,15 +196,36 @@ def _is_single_disk(ir: SketchIR) -> bool:
 # signal the drawing has a hole pattern the model must reproduce. Do NOT match bare
 # "154 x 70" plate dimensions (the trailing `\d` alternative caused ~226 false positives).
 _MULTI_FEATURE_CALLOUT = re.compile(
-    r"(\d+)\s*[-xX×]\s*(?:[øØΦφ]|M\d|R\d+)",
+    r"(\d+)\s*[-xX×]\s*(?:[øØΦφ]\s*\d*(?:\.\d+)?|M\d+(?:\.\d+)?|R\d+(?:\.\d+)?)",
 )
+#: A RADIUS is not a hole. This count is compared against `_ir_feature_count`, which
+#: counts HOLE features only, so every `n-Rd` on the sheet inflated the expectation and
+#: reported an underfit that no amount of correct modelling could satisfy. MEASURED
+#: 2026-09-11 on RK01-00-002, a 38 x 80 plate with FOUR holes: `4-R3` (its corner radii)
+#: made the expectation 12 against a true 4, and the operator was told to trace holes
+#: that are corners.
+_RADIUS_CALLOUT = re.compile(r"(\d+)\s*[-xX×]\s*R\d+")
 
-# Sheet-metal / bend signals — flat rect+extrude must not pass as the formed part.
-_SHEET_METAL_KEYWORDS = re.compile(
-    r"曲げ|ベンド|板金|展開図|展開|L型|ブラケット|リブ|溶接|ホッパー|tray|hopper|"
-    r"\bbend(?:ing)?\b|\bunfold\b|sheet\s*metal|formed\s*part|bracket|flange",
-    re.IGNORECASE,
-)
+
+def _callout_token(raw: str) -> str:
+    """A callout identified by what it SAYS, not by how it was typed.
+
+    The doc lane writes a callout and then glosses it -- `2-Ø6 (2 x Ø6)` -- so keying
+    the de-duplication on the literal text counted one statement twice: `2-Ø` and
+    `2 x Ø` are different strings. MEASURED 2026-09-11 on RK01-00-002, whose four
+    holes were expected to be eight. The separator glyph and the spelling of the
+    diameter sign carry no meaning, so neither may carry identity.
+    """
+    token = re.sub(r"\s+", "", raw).upper()
+    token = re.sub(r"[-X×]", "|", token)
+    return re.sub(r"[ØøΦφ]", "Ø", token)
+
+
+# Whether the part is BENT is asked in three places -- this verifier, the degraded
+# vision lane and the CAD-J repair -- and `_SHEET_METAL_KEYWORDS` used to be a fourth,
+# looser answer that matched part-name nouns like `bracket`. It is retired: every
+# asker now calls `cad_j_repair.bend_evidence`, which carries the rule and the
+# measurements behind it. Do not reintroduce a second vocabulary here.
 
 # Numbered part callouts on one sheet: "1. 77", "2. BOX", "① 部品",
 # PixelRAG markdown: "### 3.1 Item ①: L-Bracket", "*Label: ① L型*"
@@ -252,23 +273,122 @@ def _ir_is_flat_rect_solid(ir: SketchIR) -> bool:
     return _ir_has_plate_extrude(ir) or _is_single_flat_plate(ir)
 
 
+def _extent_already_satisfies(entity, axis: str, value) -> bool:
+    """Whether ``entity``'s own bounding box already measures ``value`` on ``axis``.
+
+    Only shapes that carry explicit points can answer -- a path or polygon fitted to a
+    read extent. Anything else, or any missing number, answers no, so the check can only
+    ever REMOVE a false report and never suppress a real one.
+    """
+    if entity is None or value is None:
+        return False
+    points = getattr(entity, "points", None)
+    if not points or len(points) < 3:
+        return False
+    try:
+        coords = [float(p[0] if axis == "w" else p[1]) for p in points]
+        target = float(value)
+    except (TypeError, ValueError, IndexError):
+        return False
+    if target <= 0:
+        return False
+    measured = max(coords) - min(coords)
+    return abs(measured - target) <= max(TOL_MM, target * 0.01)
+
+
+def slot_length_note(stated: int) -> dict[str, str]:
+    """The one wording for "these slots are round holes until their length is read",
+    shared by the clarify stamp and the verifier so the operator reads it once."""
+    return {
+        "code": "slot_length_note",
+        "message_en": (
+            f"{stated} slot(s) (長穴) are modelled as round holes of their stated width; "
+            "the slot length was not read. Confirm the slot length before quoting."
+        ),
+        "message_ja": (
+            f"長穴 {stated} 箇所は記載の幅の丸穴として作成しています。"
+            "長穴の長さは読み取れていません。見積前に長さを確認してください。"
+        ),
+    }
+
+
 def _expected_feature_count(ocr_text: str) -> int:
     """Sum of multi-instance hole/feature callouts read from the drawing."""
     total = 0
+    # The SAME callout reaches this text more than once — the doc lane writes a
+    # structured section and then dumps the raw title block, so `2-Ø6` and `2-M5` each
+    # appeared twice on RK01-00-002 and were counted twice (2026-09-11). A callout is a
+    # statement about the part, not an occurrence in a string.
+    seen: set[str] = set()
     for m in _MULTI_FEATURE_CALLOUT.finditer(ocr_text or ""):
+        token = _callout_token(m.group(0))
+        if token in seen:
+            continue
+        if _RADIUS_CALLOUT.fullmatch(m.group(0).strip()):
+            continue  # a radius is a fillet; this gate counts holes
+        seen.add(token)
         try:
             n = int(m.group(1))
         except (TypeError, ValueError):
             continue
         if 2 <= n <= 64:
             total += n
+    # Slots count too. `_MULTI_FEATURE_CALLOUT` is anchored on φ/M/R, so a sheet whose
+    # only features are 長穴 expected ZERO features and could never underfit — it shipped
+    # `features: 0` and said nothing. MEASURED 2026-09-11 on
+    # 162-260701-940-BIN-162-CAD-162, which draws two obround slots and calls them
+    # `長穴 (10×20)`.
+    from factory_kernel.hole_pattern import parse_slot_callouts
+
+    total += sum(s.count for s in parse_slot_callouts(ocr_text or ""))
     return total
+
+
+#: Semantic feature types that ARE holes for the purpose of "did the model make the
+#: holes the sheet calls out". The expected side counts `n-M<d>` threads and `長穴`
+#: slots; the modelled side has to count the features those callouts become.
+_HOLE_CLASS_FEATURE_TYPES = frozenset({
+    "countersink", "counterbore", "csk", "cbore", "spotface", "tapped", "tap",
+    "thread", "threaded_hole", "drill", "slot", "obround", "long_hole",
+})
+
+
+def _semantic_hole_count(f: Any) -> int:
+    """How many holes a semantic feature stands for: its own ``count`` param, else the
+    count printed in the callout it says it came from, else one."""
+    params = getattr(f, "params", None) or {}
+    try:
+        n = int(params.get("count") or 0)
+    except (TypeError, ValueError):
+        n = 0
+    if n >= 1:
+        return n
+    linked = getattr(f, "linked_ocr", None) or []
+    if linked:
+        from factory_kernel.hole_pattern import parse_counted_hole_callouts
+
+        for text in linked:
+            groups = parse_counted_hole_callouts(str(text))
+            if groups:
+                return max(1, int(groups[0].count))
+    return 1
 
 
 def _ir_feature_count(ir: SketchIR) -> int:
     # Hole-pattern gate counts HOLE features only. Concentric outline circles
     # (disk OD/ID) must not inflate the count vs OCR/CV bolt-hole callouts.
     holes = sum(1 for f in ir.features if getattr(f, "kind", None) == "hole")
+    # ...and the hole-class SEMANTIC features. The vision lane models `2-M5用皿モミ` as
+    # ONE countersink feature carrying `linked_ocr: ["2-M5用皿モミ"]`, not as two holes.
+    # Counting holes alone read that sheet as "4 expected, 2 modelled" and blocked a
+    # job whose every hole was present (RK01-00-002, 2026-09-11). A countersink is a
+    # hole with a chamfer; the callout it names says how many.
+    holes += sum(
+        _semantic_hole_count(f)
+        for f in ir.features
+        if getattr(f, "kind", None) == "feature"
+        and str(getattr(f, "feature_type", "") or "").strip().lower() in _HOLE_CLASS_FEATURE_TYPES
+    )
     # Legacy plate sketches sometimes encode a lone hole as a circle entity
     # with no features[] — keep a soft floor so those don't false-underfit.
     if holes == 0:
@@ -497,8 +617,14 @@ def verify_sketch_ir(
     # holds an R15 arc, and taking its height from 15 to 150 turns that circle into an
     # ellipse SketchIR cannot represent. A part quietly deformed to satisfy a number is
     # worse than a part that says the number did not fit.
+    # A rectangular CUTOUT is a rectangle too -- `inner.w` / `inner.h` are its edges and
+    # `resolve` applies them. Without this a 50 x 50 sketch with a 21.2 window cut exactly
+    # where it was drawn reported "inner.w on a ?, inner.h on a ? ... not applied"
+    # (MEASURED 2026-09-11).
     _rect_ids = {str(e.id) for e in working.entities
-                 if type(e).__name__ == "RectEntity"}
+                 if type(e).__name__ == "RectEntity"} | {
+        str(f.id) for f in working.features
+        if type(f).__name__ == "RectCutoutFeature"}
     mismatched: list[tuple[str, str]] = []
     for dim in working.dimensions or []:
         target = str(getattr(dim, "target", "") or "")
@@ -507,8 +633,17 @@ def verify_sketch_ir(
             continue
         eid = target.split(".", 1)[0]
         if eid and eid in known_ids and eid not in _rect_ids:
-            kind = next((type(e).__name__ for e in working.entities
-                         if str(e.id) == eid), "?")
+            entity = next((e for e in working.entities if str(e.id) == eid), None)
+            # ...UNLESS THE SHAPE ALREADY MEASURES IT. A measured profile is fitted onto
+            # the extent that was read, so `plate.w = 38` on that polygon is not a number
+            # thrown away -- it is the number the polygon was built from. `resolve` still
+            # cannot APPLY it (scaling a path would deform its arcs, which is why it does
+            # not try), but reporting it as unapplied told the operator of a correct
+            # profile to go and check a shape that already matched (MEASURED 2026-09-11
+            # on the HX blank). What is reported is disagreement, not inapplicability.
+            if _extent_already_satisfies(entity, low[-1], getattr(dim, "value", None)):
+                continue
+            kind = type(entity).__name__ if entity is not None else "?"
             mismatched.append((target, kind))
     if mismatched:
         shown = ", ".join(f"{t} on a {k}" for t, k in mismatched[:4])
@@ -615,6 +750,31 @@ def verify_sketch_ir(
             )
         )
 
+    # THE COUNT IS READ, THE PLACES ARE NOT. When a sheet calls out two different
+    # holes, the row that holds them is laid out rather than measured -- no pitch on the
+    # drawing describes a mixed row -- so the model now carries every hole the drawing
+    # asks for but not, necessarily, where it asks for them. Before this the second
+    # callout was simply dropped and the operator saw `feature_count_underfit`, which at
+    # least drew their eye to the holes. Getting the count right must not quietly remove
+    # the only thing that said the positions need checking (MEASURED 2026-09-11).
+    meta_for_holes = working.metadata if isinstance(working.metadata, dict) else {}
+    if meta_for_holes.get("holes_placed_from") == "callout_layout":
+        issues.append(
+            VerifyIssue(
+                code="hole_position",
+                message_en=(
+                    "Hole counts and sizes were read from the callouts, but their "
+                    "positions were laid out, not measured from the drawing. Check every "
+                    "hole position before generating."
+                ),
+                message_ja=(
+                    "穴の数と径は指示から読み取りましたが、位置は図面から測定したものでは"
+                    "なく仮配置です。生成前にすべての穴位置を確認してください。"
+                ),
+                severity="warn",
+            )
+        )
+
     tol_rows = build_tolerance_report(working)
     # Conflicting OCR labels on the same target (φ100 vs φ90 → outer) are review
     # noise once one value is bound onto geometry — keep only the closest match.
@@ -656,6 +816,11 @@ def verify_sketch_ir(
         if row.get("ok"):
             return False
         if row.get("note") in ("non_geometry", "extrude"):
+            return False
+        # A degraded run suppresses `ok` for every row, matching or not. Only a row that
+        # actually DISAGREES is a mismatch; one that agrees is merely unverified, and
+        # the run already carries `vision_degraded` to say so.
+        if row.get("note") == "vision_degraded" and row.get("matched"):
             return False
         if row.get("id") == "extrude_height":
             return False
@@ -770,7 +935,16 @@ def verify_sketch_ir(
         )
 
     ocr_blob = ocr_text or ""
-    if _SHEET_METAL_KEYWORDS.search(ocr_blob) and _ir_is_flat_rect_solid(working):
+    # A part NAME is not a geometry statement. `_SHEET_METAL_KEYWORDS` matches
+    # `bracket`, and RK01-00-002 is a 3 mm flat plate whose title block reads
+    # "取付金具 (Mounting Bracket)" -- so the operator of a correctly modelled flat
+    # plate was told a bend/unfold kernel was required (MEASURED 2026-09-11).
+    # `bend_evidence` is the function whose whole job is this question, and it
+    # already gates the bend REPAIR: two different answers to 'is this part bent'
+    # is the defect. Ask it once.
+    from factory_kernel.cad_j_repair import bend_evidence
+    
+    if bend_evidence(ocr_blob) is not None and _ir_is_flat_rect_solid(working):
         if not (_ir_has_sheet_bend(working) or _ir_has_formed_profile(working)):
             issues.append(
                 VerifyIssue(
@@ -828,20 +1002,42 @@ def verify_sketch_ir(
         and (getattr(f, "feature_type", "") or "").strip().lower() in ("slot", "obround")
     ]
     if _SLOT_KEYWORDS.search(ocr_blob) and not cutouts and not slot_features:
-        issues.append(
-            VerifyIssue(
-                code="complex_drawing",
-                message_en=(
-                    "Drawing shows rectangular slots/cutouts but none were modeled. "
-                    "Trace cutout positions before generating."
-                ),
-                message_ja=(
-                    "図面に角穴/スロット/開口がありますが、モデルに反映されていません。"
-                    "生成前に開口位置をトレースしてください。"
-                ),
-                severity=hard,
+        # A SLOT THE MODEL HOLDS AS A ROUND HOLE IS NOT A SLOT THAT WAS NEVER MODELLED.
+        # `3-Φ12長穴` states three slots by their width and no length; the kernel cuts
+        # them as three Ø12 holes, and this gate then said "none were modeled" -- a hard
+        # block -- on a job whose six holes matched the sheet's six callouts (MEASURED
+        # 2026-09-11, 074-NAM). When every counted feature has a stand-in, what is
+        # missing is the slot LENGTH, and that is a note to confirm, not a refusal.
+        from factory_kernel.hole_pattern import stated_slot_count
+
+        holes = [f for f in working.features if getattr(f, "kind", None) == "hole"]
+        stated = stated_slot_count(ocr_blob)
+        expected = _expected_feature_count(ocr_blob)
+        if stated and expected and len(holes) >= expected:
+            note = slot_length_note(stated)
+            issues.append(
+                VerifyIssue(
+                    code=note["code"],
+                    message_en=note["message_en"],
+                    message_ja=note["message_ja"],
+                    severity="warn",
+                )
             )
-        )
+        else:
+            issues.append(
+                VerifyIssue(
+                    code="complex_drawing",
+                    message_en=(
+                        "Drawing shows rectangular slots/cutouts but none were modeled. "
+                        "Trace cutout positions before generating."
+                    ),
+                    message_ja=(
+                        "図面に角穴/スロット/開口がありますが、モデルに反映されていません。"
+                        "生成前に開口位置をトレースしてください。"
+                    ),
+                    severity=hard,
+                )
+            )
 
     # Honesty gate: engineering features the model DETECTED but the deterministic
     # CAD did not represent must never pass as quote-ready silently. Structural

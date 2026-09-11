@@ -80,7 +80,14 @@ async def doc_to_markdown(
             {"role": "system", "content": _DOC_SYSTEM},
             {"role": "user", "content": _vision_user_content(paths, _DOC_USER)},
         ],
-        "temperature": 0.1,
+        # GREEDY. A drawing read twice must read the same twice: this is an
+        # extraction, not a generation, and there is no value in sampling among
+        # phrasings of a dimension. MEASURED 2026-09-11 on ONE sheet across nine
+        # runs at t=0.05/0.1 — the same page came back as a bullet list and as a
+        # markdown table, at 1,129 and at 44,059 characters, and the deterministic
+        # readers downstream resolved 1394 x 654 on some runs and 740 x 654 on
+        # others. Every phrasing fixed below this line was chasing that variance.
+        "temperature": float(os.environ.get("FACTORY_DOC_TEMPERATURE", "0")),
         "max_tokens": MAX_TOKENS,
         "chat_template_kwargs": {"enable_thinking": False},
     }
