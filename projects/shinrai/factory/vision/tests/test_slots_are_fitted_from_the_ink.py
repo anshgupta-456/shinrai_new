@@ -41,6 +41,7 @@ from engineering_parser.geometry_cv import (  # noqa: E402
     CVGeometry,
     PartOutline,
     measure_drawn_extent,
+    measure_drawn_oriented,
 )
 
 W_MM, H_MM = 300.0, 50.0
@@ -183,3 +184,91 @@ def test_without_an_outline_nothing_is_fitted(tmp_path: Path) -> None:
         ocr_text=OCR, image_path=page, w_mm=W_MM, h_mm=H_MM,
     )
     assert notes == [] and out is ir
+
+
+# ── which way it runs ──────────────────────────────────────────────────────────────
+
+def _angled_page(tmp: Path, angle_deg: float, *, width: float = 14.0,
+                 length: float = 40.0) -> tuple[Path, PartOutline]:
+    """One slot at an arbitrary angle, with the centrelines a real sheet draws."""
+    import math
+    w = int(X0 * 2 + W_MM * PX)
+    h = int(Y0 * 2 + H_MM * PX)
+    img = np.full((h, w), 255, np.uint8)
+
+    def px(xm, ym):
+        return int(X0 + xm * PX), int(Y0 + (H_MM - ym) * PX)
+
+    cv2.rectangle(img, px(0, 0), px(W_MM, H_MM), 0, 2)
+    cx, cy = px(150.0, 25.0)
+    r, half = width / 2 * PX, (length - width) / 2 * PX
+    a = math.radians(angle_deg)
+    dx, dy = math.cos(a) * half, -math.sin(a) * half   # image rows grow downward
+    nx, ny = -math.sin(a) * r, -math.cos(a) * r
+    for s in (1, -1):
+        cv2.line(img, (int(cx - dx + s * nx), int(cy - dy + s * ny)),
+                 (int(cx + dx + s * nx), int(cy + dy + s * ny)), 0, 2)
+    cv2.ellipse(img, (int(cx + dx), int(cy + dy)), (int(r), int(r)), -angle_deg, -90, 90, 0, 2)
+    cv2.ellipse(img, (int(cx - dx), int(cy - dy)), (int(r), int(r)), -angle_deg, 90, 270, 0, 2)
+    cv2.line(img, (cx, cy - int(3 * r)), (cx, cy + int(3 * r)), 0, 1)
+    cv2.line(img, (cx - int(3 * r), cy), (cx + int(3 * r), cy), 0, 1)
+    out = tmp / f"slot{int(angle_deg)}.png"
+    cv2.imwrite(str(out), img)
+    return out, _outline()
+
+
+@pytest.mark.parametrize("drawn", [0.0, 20.0, 30.0, 45.0, 60.0, 90.0, 120.0, 135.0, 160.0])
+def test_a_slot_runs_the_way_it_is_drawn(tmp_path: Path, drawn: float) -> None:
+    """DECIDING ONLY WHETHER IT IS TALLER THAN IT IS WIDE CAN SAY 0 OR 90 AND NOTHING
+    ELSE, so a slot at any other angle was modelled across the wrong axis and cut in the
+    wrong place. The smallest rectangle containing the region the ring encloses carries
+    the direction as well as the size."""
+    page, outline = _angled_page(tmp_path, drawn)
+    got = measure_drawn_oriented(page, outline, part_mm=(W_MM, H_MM),
+                                 centre_mm=(150.0, 25.0), width_mm=14.0)
+    assert got is not None
+    short, long_, angle = got
+    assert long_ > short, (short, long_)
+    off = min(abs(angle - drawn), 180.0 - abs(angle - drawn))
+    assert off <= 2.0, (drawn, angle, off)
+
+
+def test_the_angle_is_an_axis_not_a_direction(tmp_path: Path) -> None:
+    """A slot has no head or tail: drawn at 20 and at 200 it is the same cut."""
+    a = measure_drawn_oriented(*_angled_page(tmp_path, 20.0), part_mm=(W_MM, H_MM),
+                               centre_mm=(150.0, 25.0), width_mm=14.0)
+    assert 0.0 <= a[2] < 180.0
+
+
+def test_the_size_is_the_same_measurement(tmp_path: Path) -> None:
+    """`measure_drawn_extent` and `measure_drawn_oriented` read ONE region. For a slot
+    square to the page the oriented short/long are the axis-aligned width/height."""
+    page = _page(tmp_path, leader_on_last=False)
+    ext = measure_drawn_extent(page, _outline(), part_mm=(W_MM, H_MM),
+                               centre_mm=(COLS[0], SLOT_ROW), width_mm=WIDTH)
+    ori = measure_drawn_oriented(page, _outline(), part_mm=(W_MM, H_MM),
+                                 centre_mm=(COLS[0], SLOT_ROW), width_mm=WIDTH)
+    assert ext is not None and ori is not None
+    assert min(ext) == pytest.approx(ori[0], abs=0.6)
+    assert max(ext) == pytest.approx(ori[1], abs=0.6)
+
+
+def test_an_undirected_mean_does_not_average_to_perpendicular() -> None:
+    """179 and 1 are two degrees apart. Averaging the NUMBERS gives 90 -- square to
+    both -- which would turn a row of near-horizontal slots on its side."""
+    from engineering_parser.cv_live import _mean_axis_deg
+
+    got = _mean_axis_deg([179.0, 1.0])
+    assert min(abs(got - 0.0), 180.0 - abs(got - 0.0)) <= 1.0, got
+    assert _mean_axis_deg([90.0, 90.0, 90.0]) == pytest.approx(90.0, abs=0.1)
+    assert _mean_axis_deg([]) == 0.0
+
+
+def test_a_row_is_a_row_however_its_slots_point() -> None:
+    """Row-mates come from how the features are LAID OUT, not which way each points."""
+    from engineering_parser.cv_live import _shared_axis
+
+    across = [{"center": [10.0, 16.0]}, {"center": [150.0, 16.0]}, {"center": [290.0, 16.0]}]
+    down = [{"center": [10.0, 16.0]}, {"center": [10.0, 90.0]}, {"center": [10.0, 160.0]}]
+    assert _shared_axis(across) == 1, "they share their y"
+    assert _shared_axis(down) == 0, "they share their x"

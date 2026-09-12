@@ -889,15 +889,15 @@ SLOT_WIDTH_REL_TOL = _frac("FACTORY_CVG_SLOT_WIDTH_TOL", 0.25)
 SLOT_ASPECT_MIN = _frac("FACTORY_CVG_SLOT_ASPECT", 1.25)
 
 
-def measure_drawn_extent(
+def _enclosed_region(
     image_path: Path | None,
     outline: "PartOutline | None",
     *,
     part_mm: tuple[float, float],
     centre_mm: tuple[float, float],
     width_mm: float,
-) -> tuple[float, float] | None:
-    """The drawn size of the feature at ``centre_mm``, as ``(width, height)`` in mm.
+) -> "tuple[Any, Any, float, float] | None":
+    """The pixels the ring at ``centre_mm`` encloses: ``(xs, ys, mm_per_px_x, mm_per_px_y)``.
 
     Measured from the region the ring ENCLOSES, which is the one part of the drawing a
     centreline cannot corrupt: the dash-dot cross cuts that region into quadrants but
@@ -962,7 +962,84 @@ def measure_drawn_extent(
     ys, xs = np.nonzero(sel)
     if len(xs) == 0:
         return None
+    return xs, ys, mmx, mmy
+
+
+def measure_drawn_extent(
+    image_path: Path | None,
+    outline: "PartOutline | None",
+    *,
+    part_mm: tuple[float, float],
+    centre_mm: tuple[float, float],
+    width_mm: float,
+) -> tuple[float, float] | None:
+    """The drawn size of the feature at ``centre_mm``, as ``(width, height)`` in mm.
+
+    Axis-aligned, which is all a caller needs when it only wants to know how big the
+    thing is. `measure_drawn_oriented` asks the same region which WAY it runs.
+    """
+    got = _enclosed_region(
+        image_path, outline, part_mm=part_mm, centre_mm=centre_mm, width_mm=width_mm
+    )
+    if got is None:
+        return None
+    xs, ys, mmx, mmy = got
     return ((xs.max() - xs.min() + 1) * mmx, (ys.max() - ys.min() + 1) * mmy)
+
+
+def measure_drawn_oriented(
+    image_path: Path | None,
+    outline: "PartOutline | None",
+    *,
+    part_mm: tuple[float, float],
+    centre_mm: tuple[float, float],
+    width_mm: float,
+) -> tuple[float, float, float] | None:
+    """``(short, long, angle)`` in mm and degrees -- the region as it is actually drawn.
+
+    A slot runs the way the draughtsman drew it. Deciding only whether it is taller than
+    it is wide can say 0 or 90 and nothing else, so a slot at any other angle is modelled
+    across the wrong axis and cut in the wrong place. The smallest rectangle that
+    contains the enclosed region carries both its size and its direction, so the same
+    measurement answers both.
+
+    ``angle`` is the direction of the LONG axis, degrees counter-clockwise from +X in
+    the PART's frame -- y up, the frame the emitters rotate in. Image rows grow
+    downward, so the points are flipped before the rectangle is fitted; measuring the
+    angle in image space would mirror every slot that is not square to the page.
+
+    Taken modulo 180: a slot has no head or tail, so 200 degrees is 20 degrees.
+    """
+    if cv2 is None or np is None:
+        return None
+    got = _enclosed_region(
+        image_path, outline, part_mm=part_mm, centre_mm=centre_mm, width_mm=width_mm
+    )
+    if got is None:
+        return None
+    xs, ys, mmx, mmy = got
+    pts = np.column_stack((
+        xs.astype(np.float32) * float(mmx),
+        -ys.astype(np.float32) * float(mmy),
+    ))
+    if len(pts) < 3:
+        return None
+    (_cx, _cy), (rw, rh), _a = cv2.minAreaRect(pts)
+    if rw <= 0 or rh <= 0:
+        return None
+    # The longest EDGE of that rectangle, rather than OpenCV's angle convention, which
+    # has changed between releases and is reported against whichever side it calls the
+    # width. An edge cannot be ambiguous.
+    box = cv2.boxPoints(((_cx, _cy), (rw, rh), _a))
+    p = q = None
+    longest = -1.0
+    for i in range(4):
+        a, b = box[i], box[(i + 1) % 4]
+        d = float(np.hypot(b[0] - a[0], b[1] - a[1]))
+        if d > longest:
+            longest, p, q = d, a, b
+    angle = float(np.degrees(np.arctan2(q[1] - p[1], q[0] - p[0]))) % 180.0
+    return float(min(rw, rh)), float(max(rw, rh)), angle
 
 
 def _snap_to_chain(

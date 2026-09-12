@@ -8,6 +8,7 @@ Fail-soft: missing OpenCV / empty raster → OCR IR unchanged.
 """
 from __future__ import annotations
 
+import math
 import os
 from pathlib import Path
 from typing import Any
@@ -439,6 +440,36 @@ def _stamp_cv_holes(
     return out
 
 
+def _mean_axis_deg(angles: list[float]) -> float:
+    """The representative direction of a set of UNDIRECTED angles, in degrees.
+
+    An axis has no head or tail, so 179 and 1 describe nearly the same line -- two
+    degrees apart. Averaging the numbers gives 90, perpendicular to both. Doubling maps
+    the half-circle of axes onto a full circle of directions, where a mean is well
+    defined, and halving brings it back.
+    """
+    if not angles:
+        return 0.0
+    xs = sum(math.cos(math.radians(2.0 * a)) for a in angles)
+    ys = sum(math.sin(math.radians(2.0 * a)) for a in angles)
+    if abs(xs) < 1e-12 and abs(ys) < 1e-12:      # exactly opposed: no mean direction
+        return float(sorted(angles)[len(angles) // 2])
+    return math.degrees(math.atan2(ys, xs)) / 2.0 % 180.0
+
+
+def _shared_axis(features: list[dict[str, Any]]) -> int:
+    """Which coordinate a set of features holds in common: 0 for x, 1 for y.
+
+    Features called out together sit in a row, and a row is the axis their centres vary
+    LEAST along. Asked of the arrangement, not of any one feature's orientation.
+    """
+    xs = [float((f.get("center") or [0, 0])[0]) for f in features]
+    ys = [float((f.get("center") or [0, 0])[1]) for f in features]
+    if len(xs) < 2:
+        return 1
+    return 1 if (max(ys) - min(ys)) <= (max(xs) - min(xs)) else 0
+
+
 def fit_slots_from_ink(
     ir: dict[str, Any],
     geom: "CVGeometry",
@@ -469,7 +500,7 @@ def fit_slots_from_ink(
     """
     from factory_kernel.hole_pattern import slot_callouts_by_width
 
-    from .geometry_cv import SLOT_ASPECT_MIN, SLOT_WIDTH_REL_TOL, measure_drawn_extent
+    from .geometry_cv import SLOT_ASPECT_MIN, SLOT_WIDTH_REL_TOL, measure_drawn_oriented
 
     callouts = slot_callouts_by_width(ocr_text or "")
     if not callouts or geom.outline is None:
@@ -481,7 +512,7 @@ def fit_slots_from_ink(
 
     def _extent(hole, width):
         c = hole.get("center") or [0, 0]
-        return measure_drawn_extent(
+        return measure_drawn_oriented(
             image_path, geom.outline, part_mm=(w_mm, h_mm),
             centre_mm=(float(c[0]), float(c[1])), width_mm=width,
         )
@@ -499,11 +530,10 @@ def fit_slots_from_ink(
             got = _extent(h, width)
             if got is None:
                 continue
-            dx, dy = got
-            lo, hi = min(dx, dy), max(dx, dy)
+            lo, hi, ang = got
             if lo <= 0 or abs(lo - width) > width * SLOT_WIDTH_REL_TOL:
                 continue                     # the region swallowed something else
-            measured.append((h, lo, hi, dy > dx))
+            measured.append((h, lo, hi, ang))
         elongated = [m for m in measured if m[2] / m[1] >= SLOT_ASPECT_MIN]
         if not elongated:
             continue                         # nothing drawn long: they stay holes
@@ -515,11 +545,16 @@ def fit_slots_from_ink(
         # millimetre short.
         lengths = sorted(m[2] + max(0.0, width - m[1]) for m in elongated)
         length = lengths[len(lengths) // 2]
-        vertical = sum(1 for m in elongated if m[3]) > len(elongated) / 2.0
+        # THE WAY THEY ARE DRAWN, not one of two ways. Every slot under one callout is
+        # the same feature repeated, so the average of what was measured is the
+        # callout's angle and a single swallowed region cannot swing it.
+        angle = _mean_axis_deg([m[3] for m in elongated])
         chosen = [m[0] for m in elongated]
         if len(chosen) < count:
-            # The line the measured slots share: for a vertical slot the row is its y.
-            axis = 1 if vertical else 0
+            # The line the measured slots share. That is a fact about how they are LAID
+            # OUT, not about which way each one points -- a row of angled slots is still
+            # a row -- so it is the axis their centres vary least along.
+            axis = _shared_axis([m[0] for m in elongated])
             lines = [float((m[0].get("center") or [0, 0])[axis]) for m in elongated]
             for h in cands:
                 if len(chosen) >= count or h in chosen:
@@ -535,7 +570,7 @@ def fit_slots_from_ink(
                 "center": [float(c[0]), float(c[1])],
                 "params": {"length": round(float(length), 2),
                            "width": round(float(width), 2),
-                           "angle": 90.0 if vertical else 0.0},
+                           "angle": round(float(angle), 1)},
                 "source": "cv",
             }
         notes.append("slot_fit=%d@%gx%g" % (len(chosen[:count]), width, round(length, 2)))
