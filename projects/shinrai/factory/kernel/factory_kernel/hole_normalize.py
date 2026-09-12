@@ -362,10 +362,16 @@ def holes_off_plate_count(ir: dict[str, Any]) -> int:
     rect = _primary_rect(entities)
     if rect:
         return sum(1 for h in holes if not hole_inside_plate(h, rect))
-    disk = _primary_disk(entities)
-    if disk:
-        return sum(1 for h in holes if not hole_inside_disk(h, disk))
+    # A TRACED PROFILE OUTRANKS A LONE CIRCLE. `_primary_disk` answers with the biggest
+    # circle ENTITY, which on a plate is very often a bore rather than the outline -- so
+    # asking it before the path meant the flange's 80 x 80 rounded profile lost to its own
+    # Ø12 centre hole and all eight correctly-placed holes counted as off the plate
+    # (MEASURED 2026-09-12, the moment the rebuilt outline stopped being a rect). A path
+    # or polygon is an explicit boundary; a circle is only the outline when nothing else is.
     poly = _primary_path_points(entities)
     if poly:
         return sum(1 for h in holes if not hole_inside_path(h, poly))
+    disk = _primary_disk(entities)
+    if disk:
+        return sum(1 for h in holes if not hole_inside_disk(h, disk))
     return len(holes)
