@@ -541,7 +541,12 @@ def _slots_from_callouts(
                 "id": f"slot{index}",
                 "feature_type": "slot",
                 "center": [round(cx, 3), round(cy, 3)],
-                "params": {"length": callout.length, "width": callout.width},
+                # The slot lies along the axis it is spaced on -- the rule stated
+                # above -- and the emitters cut along +X unless told otherwise, so a
+                # column of slots was being cut sideways. `angle` is the long axis,
+                # degrees from +X, the same convention the ink fitter reports.
+                "params": {"length": callout.length, "width": callout.width,
+                           "angle": 0.0 if along_x else 90.0},
                 "source": "ocr",
                 "status": "proposed",
                 # `read` when the sheet's own margin/pitch chain LOCATED them;
@@ -853,6 +858,13 @@ def _plate_ir_from_graph(
     if slot_features:
         features.extend(slot_features)
         hole_meta.update(slot_meta)
+    # ONLY WHEN THEY WERE PLACED. A margin/pitch chain that balances the span has
+    # located the slots -- `position_source: read` says so on every one -- and telling
+    # the operator "the drawing does not state their positions" about features the
+    # drawing just stated is wrong twice: once as a fact, and once because an unknown
+    # clarify code is HARD, so the note alone blocked a verified reading and sent it to
+    # the VLM (MEASURED 2026-09-12, 162-260701-940-BIN).
+    if slot_features and slot_meta.get("slots_placed_from") != "margin_pitch_chain":
         clarify.append(
             {
                 "code": "slot_position",

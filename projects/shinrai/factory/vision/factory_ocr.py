@@ -955,6 +955,12 @@ def fallback_ir_from_ocr(
     if slot_features:
         ir["features"].extend(slot_features)
         ir["metadata"].update(slot_meta)
+    # ONLY WHEN THEY WERE PLACED. `ink_loops` means the page showed where they are and
+    # `margin_pitch_chain` means the sheet's own chain said so; either way there is
+    # nothing for the operator to move, and the note -- an unknown code, therefore
+    # HARD -- was blocking a located reading. Same rule as `ir_from_constraints`
+    # (MEASURED 2026-09-12, 162-260701-940-BIN).
+    if slot_features and slot_meta.get("slots_placed_from") not in ("ink_loops", "margin_pitch_chain"):
         ir.setdefault("clarify", []).append({
             "code": "slot_position",
             "message_en": (

@@ -41,7 +41,7 @@ from engineering_parser.vertical_text import (
     rotated_crop_reader,
     vertical_reread_enabled,
 )
-from factory_kernel.clarify_policy import always_emit
+from factory_kernel.clarify_policy import always_emit, is_blocking
 from factory_kernel.ir import ValidationResult, parse_sketch_ir
 from factory_kernel.ir_from_constraints import ir_from_constraints
 from factory_kernel.merge import merge_sketch_ir
@@ -841,7 +841,17 @@ async def run_pipeline_a(
         ]
 
     parsed = parse_sketch_ir(ir_dict)
-    if not parsed.ok or parsed.ir is None:
+    # `parsed.ir`, NOT `parsed.ok`. `parse_sketch_ir` reports ok=False for ANY clarify,
+    # so an IR that honestly carries a review note was bounced here as if it had failed
+    # to parse -- never verified, never checked for parity, never allowed to skip the
+    # VLM. MEASURED 2026-09-12 on 162-260701-940-BIN: Pipeline A read an 80 x 150 plate
+    # with its two 長穴 located by the sheet's own 25 | 100 | 25 chain, an IR that
+    # verifies at 1.0 with no issues, and this line handed it to a vision model that saw
+    # no features at all. The part shipped as an unbroken plate. Whether a clarify
+    # should keep the VLM in play is the gate's question below, and it asks it.
+    # (Third instance of the same trap: `repair_unbuildable_geometry` and
+    # `try_verified_repair` in factory_pipeline record the first two.)
+    if parsed.ir is None:
         return PipelineAResult(
             validation=parsed,
             confidence=conf,
@@ -919,7 +929,12 @@ async def run_pipeline_a(
         ir_out["metadata"]["ocr_text"] = ocr_text[:4000]
 
     combined_conf = min(conf, qa.score)
-    if report.ok and qa.ok and combined_conf >= MIN_CONF:
+    # A HARD clarify names something the sheet did not state and a vision model might
+    # still see, so it keeps the VLM in play exactly as before. A SOFT one is a review
+    # note -- a placed feature, a material to confirm -- and does not, or a correct
+    # reading would be discarded for the sake of a note attached to it.
+    _codes = [str(c.code) for c in (parsed.ir.clarify or [])]
+    if report.ok and qa.ok and combined_conf >= MIN_CONF and not is_blocking(_codes):
         skipped = True
         return PipelineAResult(
             validation=parse_sketch_ir(ir_out),

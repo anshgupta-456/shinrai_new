@@ -33,13 +33,35 @@ def qa_drawing_parity(
     linears = sorted({d.value for d in ocr_dims if d.kind == "linear"}, reverse=True)
 
     rects = [e for e in ir.entities if e.kind == "rect"]
-    if rects and len(linears) >= 2:
+    if rects:
         r = rects[0]
         w, h = float(r.width), float(r.height)
-        if abs(w - linears[0]) > tol_mm:
-            issues.append(f"width_mismatch: ir={w} ocr={linears[0]}")
-        if abs(h - linears[1]) > tol_mm:
-            issues.append(f"height_mismatch: ir={h} ocr={linears[1]}")
+        # WHAT THE SHEET CALLS THE PLATE, before what it merely mentions. A label says
+        # WHICH dimension a number is, which is stronger evidence than a bare pair --
+        # the slot-callout reader already holds that rule. MEASURED 2026-09-12 on
+        # 162-260701-940-BIN: the only bare linears the text yields are the slot's
+        # `10 x 20`, so an 80 x 150 plate the reader had sized correctly was scored
+        # `width_mismatch ir=80 ocr=20`, parity fell to 0.70, and a verified reading
+        # was thrown away for a vision model that found nothing.
+        from factory_kernel.ir_from_constraints import labelled_overall
+
+        stated = labelled_overall(ocr_text)
+        if stated is not None:
+            sw, sh = stated
+            if abs(w - sw) > tol_mm:
+                issues.append(f"width_mismatch: ir={w} ocr={sw}")
+            if abs(h - sh) > tol_mm:
+                issues.append(f"height_mismatch: ir={h} ocr={sh}")
+        elif len(linears) >= 2:
+            # Bare numbers carry no orientation, so neither does this comparison: the
+            # plate's larger side against the larger number. The old form matched
+            # WIDTH to the largest linear, which is right for a landscape plate and
+            # calls every portrait one a mismatch on both axes.
+            big, small = max(w, h), min(w, h)
+            if abs(big - linears[0]) > tol_mm:
+                issues.append(f"width_mismatch: ir={big} ocr={linears[0]}")
+            if abs(small - linears[1]) > tol_mm:
+                issues.append(f"height_mismatch: ir={small} ocr={linears[1]}")
 
     thickness_ocr = [d.value for d in ocr_dims if d.kind == "thickness"]
     extrude_heights = [op.height for op in ir.ops if op.kind == "extrude"]

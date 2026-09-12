@@ -152,7 +152,10 @@ def test_slots_are_placed_and_are_realizable() -> None:
     assert len(feats) == 2
     for f in feats:
         assert f["feature_type"] == "slot"
-        assert f["params"] == {"length": 20.0, "width": 10.0}
+        assert (f["params"]["length"], f["params"]["width"]) == (20.0, 10.0)
+        # Spaced down a tall plate, the slot runs down the plate. The emitters cut
+        # along +X unless told otherwise, so the angle has to travel with the size.
+        assert f["params"]["angle"] == 90.0
         assert f["center"] is not None
     assert meta["slots_placed_from"] in ("midline_default", "pitch_centred",
                                         "margin_pitch_chain")
