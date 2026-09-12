@@ -2111,6 +2111,7 @@ async def _run_factory_fugu_pipeline(
                 grounded_ir,
                 report,
                 ocr_text=ocr_text,
+                cv_page=cv_page,
                 extra_meta={"degenerate_outline_arc": degenerate},
             )
 
@@ -2146,6 +2147,7 @@ async def _run_factory_fugu_pipeline(
                 report,
                 ocr_text=ocr_text,
                 vision_degraded=True,
+                cv_page=cv_page,
                 extra_meta={"pipeline_a_preferred_over_degraded_vlm": True},
             )
         if vision_result.ir is not None:
@@ -2196,6 +2198,7 @@ async def _run_factory_fugu_pipeline(
                     report,
                     ocr_text=ocr_text,
                     vision_degraded=degraded,
+                    cv_page=cv_page,
                     extra_meta=cv_provenance(cv_meta),
                 )
             return parsed
@@ -2210,7 +2213,9 @@ async def _run_factory_fugu_pipeline(
                 # NOTE: verify is told the vision was degraded, but the marker was never
                 # stamped on the IR here the way the merged branch stamps it. Preserved
                 # as-is rather than quietly changed — see finalize_verified.
-                return finalize_verified(parsed.ir, report, ocr_text=ocr_text)
+                return finalize_verified(
+                    parsed.ir, report, ocr_text=ocr_text, cv_page=cv_page
+                )
             return parsed
         stub = fallback_clarify_stub(payload, vision_result.errors)
         if stub is not None:
@@ -2429,7 +2434,7 @@ async def _run_factory_fugu_pipeline(
         # easy_drawing_1 does not have. Registering an operator is not the same as being
         # able to reach it, and the job shipped NO-CAD with `cad_j_repair: None` on its
         # metadata to prove the loop was never entered.
-        _REPAIRABLE = {"bend_geometry", "path_geometry_invalid"}
+        _REPAIRABLE = REPAIRABLE_CODES
         if not report.ok and any(i.code in _REPAIRABLE for i in report.issues):
             from factory_kernel.cad_j_repair import repair_ir_from_verify
 
@@ -3007,6 +3012,58 @@ def apply_cv_and_bolt_repair(
     return ir, cv_meta, cv_boost, bolt_ocr
 
 
+#: Verify codes a targeted repair operator can actually act on.
+REPAIRABLE_CODES = {
+    "bend_geometry", "path_geometry_invalid", "dimension_target_not_a_rect",
+}
+
+
+def repair_unbuildable_geometry(
+    ir: Any,
+    report: Any,
+    *,
+    ocr_text: str,
+    cv_page: Path | None = None,
+    vision_degraded: bool = False,
+) -> tuple[Any, Any] | None:
+    """Run the repair loop over geometry the verifier says cannot be built.
+
+    Accepted only when it verifies BETTER, which is the same rule `try_verified_repair`
+    applies; returns ``None`` when there is nothing to repair or the repair did not earn
+    its place.
+
+    ON EVERY ROUTE, and that is the whole point of it living here. The Mechanical Review
+    stage owned this call, and the degraded-VLM and OCR-fallback branches return through
+    `finalize_verified` long before that stage — so a drawing whose VLM lane failed could
+    never be repaired. MEASURED 2026-09-12: an 80 x 80 flange kept `path_geometry_invalid`
+    and a score of 0.00 through two runs while the repair that fixes it sat one branch
+    away. The same class of miss is recorded verbatim above `_REPAIRABLE` in the review
+    stage — an operator that exists but cannot be reached — and this is that comment's
+    second instance.
+    """
+    if report.ok or not ({i.code for i in report.issues} & REPAIRABLE_CODES):
+        return None
+    from factory_kernel.cad_j_repair import repair_ir_from_verify
+
+    candidate = repair_ir_from_verify(ir.model_dump(), ocr_text)
+    if not candidate:
+        return None
+    parsed = parse_sketch_ir(candidate)
+    # `parsed.ir`, NOT `parsed.ok`: a repair that DECLARES itself carries a clarify item
+    # (`outline_rebuilt`), and `parse_sketch_ir` reports ok=False for any clarify at all.
+    # Requiring ok therefore rejected exactly the repairs that are honest about what they
+    # changed. Whether the candidate is better is the verify comparison below, and that
+    # is the only question this rule should be asking.
+    if parsed.ir is None:
+        return None
+    fresh = verify_with_reprojection(
+        parsed.ir, cv_page=cv_page, ocr_text=ocr_text, vision_degraded=vision_degraded
+    )
+    if fresh.ok or fresh.score > report.score:
+        return parsed.ir, fresh
+    return None
+
+
 def finalize_verified(
     ir: Any,
     report: Any,
@@ -3015,6 +3072,8 @@ def finalize_verified(
     vision_degraded: bool = False,
     extra_meta: dict[str, Any] | None = None,
     apply_clarify: bool = True,
+    cv_page: Path | None = None,
+    repair: bool = True,
 ) -> ValidationResult:
     """Stamp a verify report onto an IR, raise clarify from its errors, and re-parse.
 
@@ -3036,6 +3095,15 @@ def finalize_verified(
       and re-deriving them would double them up. Kept as a flag rather than "fixed",
       because it is a real difference and not drift.
     """
+    if repair:
+        # Before the report is stamped: a repair accepted here is the model the operator
+        # gets, and the report stamped with it must be the one that judged it.
+        repaired = repair_unbuildable_geometry(
+            ir, report, ocr_text=ocr_text, cv_page=cv_page, vision_degraded=vision_degraded
+        )
+        if repaired is not None:
+            ir, report = repaired
+
     ir_dict = ir.model_dump()
     ir_dict.setdefault("metadata", {})
     if isinstance(ir_dict["metadata"], dict):
@@ -3092,7 +3160,9 @@ def try_verified_repair(
         return None
     merged = merge_sketch_ir(candidate_ir, payload) if merge else candidate_ir
     parsed = parse_sketch_ir(merged)
-    if not (parsed.ok and parsed.ir):
+    # See `repair_unbuildable_geometry`: a repair that raises its own clarify is not an
+    # invalid IR, and `ok` cannot tell the two apart.
+    if parsed.ir is None:
         return None
     report = verify_with_reprojection(parsed.ir, cv_page=cv_page, ocr_text=ocr_text)
     if report.ok or report.score > current_report.score:

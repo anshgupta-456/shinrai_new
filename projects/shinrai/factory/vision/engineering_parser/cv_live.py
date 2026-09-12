@@ -16,27 +16,80 @@ from factory_kernel.hole_pattern import parse_hole_pattern
 from factory_kernel.merge import harvest_sheet_thickness, parse_ocr_dimensions
 
 from .geometry_cv import CVGeometry, extract_cv_geometry
+
+
+def _outline_prior(image_path: Path) -> tuple[float, float, float, float] | None:
+    """The part's box from the ink/vector outline sidecar beside the page, if written.
+
+    The thick-line face (`ink_faces`) and the vector outline (`vector_pdf`) are read
+    for the extent binder and the §6 mask and left beside the page as
+    ``<page>.vector-outline.json``; the contour lane never asked. MEASURED 2026-09-12 on
+    a quotation form: the union rule joined the form's drawing cell into a 0.97-aspect
+    "part" while the sidecar held the 80 x 80 flange at [0.35, 0.46, 0.65, 0.69]. Where
+    the ink has already found the face, the contour lane starts from it.
+    """
+    try:
+        from vector_pdf import read_outline_sidecar
+    except Exception:  # noqa: BLE001 -- no sidecar module on this path: no prior
+        return None
+    data = read_outline_sidecar(image_path)
+    if not isinstance(data, dict):
+        return None
+    try:
+        x0, y0, x1, y1 = (float(v) for v in (data.get("bbox") or []))
+    except (TypeError, ValueError):
+        return None
+    if not (0.0 <= x0 < x1 <= 1.0 and 0.0 <= y0 < y1 <= 1.0):
+        return None
+    return (x0, y0, x1, y1)
 from .ir_from_cv import build_cv_ir, corroborates
 
 CV_LIVE = os.environ.get("FACTORY_CV_LIVE", "1").strip().lower() not in ("0", "off", "false")
 
 
 def _profile_extent_mm(ir: dict[str, Any]) -> tuple[float | None, float | None]:
-    """Outer envelope in mm from existing SketchIR (disk OD or plate W×H)."""
-    ents = [e for e in (ir.get("entities") or []) if isinstance(e, dict)]
-    circles = [e for e in ents if e.get("kind") == "circle"]
-    if circles:
-        od = max(float(e.get("diameter") or 0) for e in circles)
-        if od > 0:
-            return od, od
-    rects = [e for e in ents if e.get("kind") == "rect"]
-    if rects:
-        r = rects[0]
+    """Outer envelope in mm: the LARGEST body on the sketch, whatever kind it is.
+
+    A BORE IS NEVER BIGGER THAN ITS PART. Circles were asked first and answered for the
+    whole part, which is right for a disk and wrong for anything with a hole drawn as a
+    circle entity: MEASURED 2026-09-12 on an 80 x 80 flange whose Ø12 centre bore is its
+    only circle -- the part was taken as 12 x 12 mm, so every CV hole was placed and
+    sized against a part 6.7x too small (eight Ø0.7 holes at 1.4..10.8 mm).
+
+    Every kind contributes its own envelope and the largest wins, so a disk still
+    answers its OD, a plate its W x H, and a profile the span of the boundary drawn.
+    """
+    spans: list[tuple[float, float]] = []
+    for e in (ir.get("entities") or []):
+        if not isinstance(e, dict):
+            continue
+        kind = str(e.get("kind") or "")
         try:
-            return float(r.get("width") or 0) or None, float(r.get("height") or 0) or None
-        except (TypeError, ValueError):
-            return None, None
-    return None, None
+            if kind == "circle":
+                d = float(e.get("diameter") or 0)
+                if d > 0:
+                    spans.append((d, d))
+            elif kind == "rect":
+                w, h = float(e.get("width") or 0), float(e.get("height") or 0)
+                if w > 0 and h > 0:
+                    spans.append((w, h))
+            elif kind == "polygon":
+                pts = [(float(p[0]), float(p[1])) for p in (e.get("points") or [])]
+                if len(pts) >= 3:
+                    xs, ys = [p[0] for p in pts], [p[1] for p in pts]
+                    spans.append((max(xs) - min(xs), max(ys) - min(ys)))
+            elif kind == "path":
+                pts = [(float(e["start"][0]), float(e["start"][1]))]
+                pts += [(float(s["to"][0]), float(s["to"][1])) for s in (e.get("segments") or [])]
+                if len(pts) >= 3:
+                    xs, ys = [p[0] for p in pts], [p[1] for p in pts]
+                    spans.append((max(xs) - min(xs), max(ys) - min(ys)))
+        except (TypeError, ValueError, KeyError, IndexError):
+            continue
+    spans = [(w, h) for w, h in spans if w > 0 and h > 0]
+    if not spans:
+        return None, None
+    return max(spans, key=lambda wh: wh[0] * wh[1])
 
 
 def _hole_diameter_mm(ir: dict[str, Any], ocr_text: str) -> float | None:
@@ -409,17 +462,20 @@ def apply_cv_to_pipeline_ir(
     # be checked against it: the mm extent, the hole count it accounts for, the chain
     # stations it dimensions, and the φ sizes it prints.
     from factory_kernel.dimension_chain import stations_from_text
-    from factory_kernel.feature_cap import expected_hole_count, printed_diameters
+    from factory_kernel.feature_cap import expected_hole_count, stated_hole_sizes
 
     pre_w, pre_h = _profile_extent_mm(ir) if isinstance(ir, dict) else (None, None)
     part_mm = (float(pre_w), float(pre_h)) if pre_w and pre_h else None
     expected_n = expected_hole_count(ocr_text or "")[0] or None
     st_x = stations_from_text(ocr_text or "", pre_w) if pre_w else []
     st_y = stations_from_text(ocr_text or "", pre_h) if pre_h else []
-    printed = [v for v in printed_diameters(ocr_text or "") if 0.8 <= v <= 50.0]
+    # Every size the sheet states, not only the ones spelled with a φ -- a tapped hole
+    # called out `4-M8` states 8 mm as plainly as `4-φ8` does. See `stated_hole_sizes`.
+    printed = [v for v in stated_hole_sizes(ocr_text or "") if 0.8 <= v <= 50.0]
     geom = extract_cv_geometry(
         Path(image_path),
         expect_aspect=(float(pre_w) / float(pre_h)) if part_mm else None,
+        prior_bbox=_outline_prior(Path(image_path)),
         part_mm=part_mm,
         expected_holes=expected_n,
         stations=(st_x, st_y) if (st_x or st_y) else None,

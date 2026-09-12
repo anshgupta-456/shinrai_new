@@ -87,8 +87,12 @@ export function FactoryCadViewport({
         if (!host) return;
 
         const scene = new THREE.Scene();
-        scene.background = new THREE.Color(0x0a0c10);
-        scene.fog = new THREE.Fog(0x0a0c10, 400, 2400);
+        // A steel-blue ground, not near-black. Sheet-metal parts render light grey and a
+        // THIN one seen edge-on is a few pixels of grey on 0x0a0c10 — indistinguishable
+        // from an empty viewport. An operator reported a 1394 x 654 x 4 plate as "not at
+        // all visible"; it was there, and the background was the reason (2026-09-11).
+        scene.background = new THREE.Color(0x16283d);
+        scene.fog = new THREE.Fog(0x16283d, 400, 2400);
 
         const camera = new THREE.PerspectiveCamera(45, 1, 0.1, 5000);
         camera.position.set(120, 80, 120);
@@ -114,7 +118,7 @@ export function FactoryCadViewport({
             RIGHT: THREE.MOUSE.PAN,
         };
 
-        const hemi = new THREE.HemisphereLight(0xdde8ff, 0x1a1f28, 0.55);
+        const hemi = new THREE.HemisphereLight(0xdde8ff, 0x2a3a4d, 0.55);
         scene.add(hemi);
         const key = new THREE.DirectionalLight(0xffffff, 1.15);
         key.position.set(140, 180, 90);
@@ -124,7 +128,7 @@ export function FactoryCadViewport({
         fill.position.set(-120, 40, -80);
         scene.add(fill);
 
-        const grid = new THREE.GridHelper(600, 60, 0x3a4558, 0x222a36);
+        const grid = new THREE.GridHelper(600, 60, 0x4e6d92, 0x2c4159);
         grid.position.y = -0.01;
         scene.add(grid);
 

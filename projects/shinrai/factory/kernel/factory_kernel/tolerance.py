@@ -12,6 +12,26 @@ from factory_kernel.resolve import ResolvedModel, resolve
 TOL_MM = 0.05  # absolute tolerance for mm-scale sketches
 
 
+#: EVERY property a dotted dimension target may name -- the whole vocabulary
+#: `_resolved_value` below knows, written down so the other reader of it cannot drift.
+#:
+#: A dotted target OUTSIDE this set does not disagree with the model; it names something
+#: the model has no concept of, and no model will ever satisfy it. MEASURED 2026-09-12 on
+#: an 80 x 80 flange: the vision lane read the hole pattern's spans correctly and bound
+#: them to invented properties of the outline -- `outline.w_inner` 62, `outline.h_inner`
+#: 60.1, `outline.w_inner_top` 60.1, `outline.h_inner_bottom` 40 (they are the M8 and M5
+#: centre-to-centre distances, not edges of the plate). All four resolved to None and were
+#: counted as a hard `dimension_mismatch`, sending the operator to check four numbers that
+#: were right about something else.
+#:
+#: Same answer as `corner_radius`, `ambiguous_hole_linear` and `pcd_datum`: the number is
+#: real, nothing in the solid measures it, so it is CARRIED and visible, never a gate.
+KNOWN_DOTTED_PROPS = frozenset({
+    "t", "w", "h", "x", "y", "corner.x", "corner.y",
+    "center.x", "center.y", "cx", "cy", "d", "dia", "diameter",
+})
+
+
 def _resolved_value(resolved: ResolvedModel, target: str, dim_type: str) -> float | None:
     if "." in target:
         eid, prop = target.split(".", 1)
@@ -103,7 +123,45 @@ def build_tolerance_report(ir: SketchIR) -> list[dict[str, Any]]:
                 }
             )
             continue
+        # A dotted target naming a property this kernel has no concept of (see
+        # KNOWN_DOTTED_PROPS) is an unbound reading, not a mismatch.
+        _prop = str(dim.target or "").partition(".")[2]
+        if _prop and _prop not in KNOWN_DOTTED_PROPS:
+            rows.append(
+                {
+                    "id": dim.id,
+                    "type": dim.type,
+                    "target": dim.target,
+                    "requested": dim.value,
+                    "resolved": None,
+                    "delta": None,
+                    "ok": True,
+                    "matched": None,
+                    "note": "unbindable_target",
+                }
+            )
+            continue
         actual = _resolved_value(resolved, dim.target, dim.type)
+        # A pitch-circle diameter is a datum for a hole pattern, not an edge of the
+        # model: nothing in the solid measures it, so it is carried and never gated
+        # (2026-09-12 -- it was compared with the centre hole it had been bound to).
+        from factory_kernel.resolve import PCD_DATUM_ID
+
+        if PCD_DATUM_ID.search(str(dim.id or "")):
+            rows.append(
+                {
+                    "id": dim.id,
+                    "type": dim.type,
+                    "target": dim.target,
+                    "requested": dim.value,
+                    "resolved": None,
+                    "delta": None,
+                    "ok": True,
+                    "matched": None,
+                    "note": "pcd_datum",
+                }
+            )
+            continue
         # A RADIUS on a rectangle is its corner radius. Comparing it with the width --
         # which is what the un-dotted rect lookup returns -- reported `R6` on a 150 mm
         # plate as "6 does not match 150" (4117-NGN, 2026-09-11). It is carried as an

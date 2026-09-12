@@ -18,19 +18,24 @@ for _p in (KERNEL, VISION):
     if str(_p) not in sys.path:
         sys.path.insert(0, str(_p))
 
+from factory_kernel.verify import VerifyIssue, VerifyReport
 from factory_pipeline import cv_provenance, finalize_verified, try_verified_repair
 
 
-class _FakeReport:
-    """Enough of a verify report for the tail: `ok`, `score`, `to_dict()`."""
+def _FakeReport(ok: bool, score: float = 0.5, issues=None) -> VerifyReport:
+    """A real ``VerifyReport``, because a fake of one has already cost a green suite.
 
-    def __init__(self, ok: bool, score: float = 0.5, issues=None):
-        self.ok = ok
-        self.score = score
-        self._issues = issues or []
+    This was a hand-rolled stand-in exposing `ok`, `score` and `to_dict()` — enough for
+    the tail as it stood. When `finalize_verified` learned to run the repair loop
+    (2026-09-12) it began reading `report.issues`, which the real report has and the
+    stand-in did not, and two tests died on an AttributeError inside the code under
+    test. The same trap is recorded in AGENTS.md for the web-gate fake, where it hid an
+    ungated gateway behind twelve passing tests.
 
-    def to_dict(self):
-        return {"ok": self.ok, "score": self.score, "issues": self._issues}
+    So there is no surface left to drift: the helper builds the real dataclass, and
+    anything the production code learns to read is here by construction.
+    """
+    return VerifyReport(ok=ok, part_family="plate", score=score, issues=list(issues or []))
 
 
 class _FakeIr:
@@ -74,7 +79,8 @@ def test_ocr_text_is_bounded_so_a_huge_sheet_cannot_ride_into_the_ir():
 
 def test_a_failed_verify_raises_clarify_from_its_own_errors():
     report = _FakeReport(
-        False, 0.2, issues=[{"code": "missing_thickness", "severity": "error", "message": "no t"}]
+        False, 0.2,
+        issues=[VerifyIssue(code="missing_thickness", message_en="no t", severity="error")],
     )
     out = finalize_verified(_plate_ir(), report, ocr_text="plate")
     assert "missing_thickness" in [c.get("code") for c in out.ir.model_dump()["clarify"]]
@@ -88,7 +94,7 @@ def test_a_passing_verify_raises_no_clarify():
 def test_apply_clarify_false_is_the_blocking_branch_and_stays_silent():
     """That branch already carries the codes that routed it there; re-deriving them
     from verify would double them. A real difference, kept as a flag, not 'fixed'."""
-    report = _FakeReport(False, 0.2, issues=[{"code": "x", "severity": "error", "message": "m"}])
+    report = _FakeReport(False, 0.2, issues=[VerifyIssue(code="x", message_en="m")])
     out = finalize_verified(_plate_ir(), report, ocr_text="p", apply_clarify=False)
     assert out.ir.model_dump()["clarify"] == []
 

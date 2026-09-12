@@ -194,6 +194,34 @@ def printed_diameters(ocr_text: str) -> list[float]:
     return vals
 
 
+def stated_hole_sizes(ocr_text: str) -> list[float]:
+    """Every hole size the sheet STATES, in whichever way it spells one.
+
+    `printed_diameters` reads the φ spelling only. A drawing states a size just as
+    definitely with a counted callout -- `4-φ7`, `2-6.6キリ`, `4-M8` -- and this kernel
+    already models a thread at its NOMINAL (`ir_from_constraints`, `diameter_source =
+    thread_nominal`), so there is no second convention to invent here.
+
+    MEASURED 2026-09-12 on an 80 x 80 flange whose taps are called out `4-M8タップ` and
+    `4-M5タップ` and which carries no φ for them at all. The CV lane had no stated size to
+    check its rings against, so eight holes of two known sizes reached the operator as
+    the pixels they happened to measure: 8.2, 8.41, 5.6, 5.75, 4.31. A measurement is
+    rank-4 evidence and a printed callout rank 5 -- the sheet outranks the ruler.
+
+    Nearest-match within the caller's tolerance is what does the snapping, so a sheet
+    carrying several sizes still resolves each ring to the one it is actually near.
+    """
+    from factory_kernel.hole_pattern import parse_counted_hole_callouts
+
+    vals = list(printed_diameters(ocr_text))
+    vals.extend(c.diameter for c in parse_counted_hole_callouts(ocr_text or ""))
+    out: list[float] = []
+    for v in vals:
+        if v > 0 and not any(abs(v - u) < 1e-6 for u in out):
+            out.append(v)
+    return out
+
+
 # ── geometry ──────────────────────────────────────────────────────────────────
 
 

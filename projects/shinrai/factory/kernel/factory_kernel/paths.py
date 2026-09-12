@@ -73,12 +73,30 @@ def arc_points(
     segment: ArcSegment,
     *,
     step_deg: float = ARC_STEP_DEG,
+    on_impossible: str = "raise",
 ) -> list[tuple[float, float]]:
-    """Points along the arc, EXCLUDING ``start`` and INCLUDING the end point."""
+    """Points along the arc, EXCLUDING ``start`` and INCLUDING the end point.
+
+    ``on_impossible="chord"`` turns an arc that describes no circle into the straight
+    line between its ends -- the one substitution that invents nothing, the same rule
+    the `arc_to_chord` repair applies -- so a GEOMETRIC consumer can still answer. The
+    default raises, and `path_geometry_problem` depends on that: the flag on the job
+    comes from the strict question, the model comes from the lenient one.
+
+    MEASURED 2026-09-12: a vision path carried `R5` across a 40 mm chord; the verifier
+    flagged it, the repair was not accepted, and then `resolve()` raised inside the
+    API's spec-text rendering -- the operator got FAILED and no geometry for a flagged
+    part that could have been built.
+    """
     end = (float(segment.to[0]), float(segment.to[1]))
-    cx, cy = arc_centre(
-        start, end, float(segment.radius), sweep=segment.sweep, large=segment.large
-    )
+    try:
+        cx, cy = arc_centre(
+            start, end, float(segment.radius), sweep=segment.sweep, large=segment.large
+        )
+    except PathGeometryError:
+        if on_impossible == "chord":
+            return [end]
+        raise
     a0 = math.atan2(start[1] - cy, start[0] - cx)
     a1 = math.atan2(end[1] - cy, end[0] - cx)
     sweep_angle = a1 - a0
@@ -128,7 +146,7 @@ def arc_midpoint(
 
 
 def path_points(
-    path: PathEntity, *, step_deg: float = ARC_STEP_DEG
+    path: PathEntity, *, step_deg: float = ARC_STEP_DEG, on_impossible: str = "raise"
 ) -> list[tuple[float, float]]:
     """The path as a polyline, starting at ``path.start``.
 
@@ -141,7 +159,7 @@ def path_points(
         if isinstance(seg, LineSegment):
             pts.append((float(seg.to[0]), float(seg.to[1])))
         elif isinstance(seg, ArcSegment):
-            pts.extend(arc_points(pts[-1], seg, step_deg=step_deg))
+            pts.extend(arc_points(pts[-1], seg, step_deg=step_deg, on_impossible=on_impossible))
         else:  # pragma: no cover — the discriminated union admits nothing else
             raise PathGeometryError(f"unknown path segment: {seg!r}")
     if path.closed and len(pts) > 1 and _close_enough(pts[0], pts[-1]):
@@ -172,7 +190,7 @@ def path_is_closed_geometrically(path: PathEntity) -> bool:
     a straight edge the drawing never showed, and the resulting part would be wrong in
     a way that renders perfectly.
     """
-    pts = path_points(path)
+    pts = path_points(path, on_impossible="chord")
     if not path.closed:
         return False
     if len(pts) < 3:
@@ -181,9 +199,32 @@ def path_is_closed_geometrically(path: PathEntity) -> bool:
     return _close_enough(pts[0], last)
 
 
+def path_revisits_a_vertex(path: PathEntity, *, eps: float = 1e-6) -> bool:
+    """True when the loop returns to a point it has already been at.
+
+    A simple boundary visits each corner once; only the closing point repeats. A loop
+    that comes back is not the outline of anything -- it crosses itself, and the region
+    it "encloses" depends on a fill rule rather than on the drawing.
+
+    MEASURED 2026-09-12 on an 80 x 80 flange: the vision lane emitted an eleven-segment
+    loop in which (62, 40), (80, 40) and (62, 60.1) each appear three times. Every
+    consumer downstream treated it as the part -- the extent, the holes, the DXF -- and
+    the operator was shown a shape the sheet does not contain.
+    """
+    pts = [(float(path.start[0]), float(path.start[1]))]
+    pts += [(float(s.to[0]), float(s.to[1])) for s in path.segments]
+    if len(pts) > 1 and _close_enough(pts[0], pts[-1], eps):
+        pts.pop()
+    for i, a in enumerate(pts):
+        for b in pts[i + 1:]:
+            if _close_enough(a, b, eps):
+                return True
+    return False
+
+
 def path_extent(path: PathEntity) -> tuple[float, float, float, float]:
     """``(min_x, min_y, max_x, max_y)`` of the flattened path."""
-    pts = path_points(path)
+    pts = path_points(path, on_impossible="chord")
     xs = [p[0] for p in pts]
     ys = [p[1] for p in pts]
     return min(xs), min(ys), max(xs), max(ys)

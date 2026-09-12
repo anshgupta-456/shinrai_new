@@ -15,6 +15,7 @@ Sync engine work runs in a threadpool so /health never wedges.
 """
 from __future__ import annotations
 
+import contextlib
 import logging
 import os
 import tempfile
@@ -180,6 +181,24 @@ def _get_diarizer():
     return _diarizer
 
 
+@contextlib.contextmanager
+def _upload_tempfile(data: bytes, ext: str):
+    """Yield the path of a CLOSED temp file holding ``data``.
+
+    ``NamedTemporaryFile`` cannot be used here. On POSIX a second open() of the same
+    path is fine, so the container lane never noticed; on Windows the handle is
+    exclusive, so PyAV/ffmpeg and faster-whisper's decoder both fail to open it and
+    EVERY /transcribe returns 500 with
+        av.error.PermissionError: [Errno 13] Permission denied
+    A directory has no such platform difference and is cleaned up identically.
+    """
+    with tempfile.TemporaryDirectory() as directory:
+        path = os.path.join(directory, "upload" + (ext or ".bin"))
+        with open(path, "wb") as handle:
+            handle.write(data)
+        yield path
+
+
 def _probe_duration(path: str) -> float:
     """Best-effort duration probe. webm/Matroska from MediaRecorder often carries no
     container/stream duration metadata, so PyAV alone returns 0 and we'd 422 valid
@@ -289,13 +308,11 @@ def build_app() -> FastAPI:
 
         def work():
             ext = filename[filename.rfind(".") :].lower()
-            with tempfile.NamedTemporaryFile(suffix=ext, delete=True) as tmp:
-                tmp.write(data)
-                tmp.flush()
+            with _upload_tempfile(data, ext) as tmp_path:
                 from faster_whisper.audio import decode_audio
                 from faster_whisper.vad import VadOptions, get_speech_timestamps
 
-                samples = decode_audio(tmp.name, sampling_rate=16000)
+                samples = decode_audio(tmp_path, sampling_rate=16000)
                 total_s = len(samples) / 16000.0
                 opts = VadOptions(
                     threshold=VAD_THRESHOLD,
@@ -366,12 +383,10 @@ def build_app() -> FastAPI:
 
         def work():
             ext = filename[filename.rfind(".") :].lower()
-            with tempfile.NamedTemporaryFile(suffix=ext, delete=True) as tmp:
-                tmp.write(data)
-                tmp.flush()
+            with _upload_tempfile(data, ext) as tmp_path:
                 from shinrai_asr.audio_util import prepare_for_whisper
 
-                whisper_path, temp_whisper = prepare_for_whisper(tmp.name, ext)
+                whisper_path, temp_whisper = prepare_for_whisper(tmp_path, ext)
                 try:
                     model_name = JA_MODEL if language == "ja" else GENERAL_MODEL
                     with _Admission():
@@ -432,12 +447,10 @@ def build_app() -> FastAPI:
 
         def work():
             ext = filename[filename.rfind(".") :].lower()
-            with tempfile.NamedTemporaryFile(suffix=ext, delete=True) as tmp:
-                tmp.write(data)
-                tmp.flush()
+            with _upload_tempfile(data, ext) as tmp_path:
                 from shinrai_asr.audio_util import prepare_for_whisper
 
-                whisper_path, temp_whisper = prepare_for_whisper(tmp.name, ext)
+                whisper_path, temp_whisper = prepare_for_whisper(tmp_path, ext)
                 try:
                     duration = _probe_duration(whisper_path)
                     # Pre-probe max-duration DoS guard ONLY when we trust the probe

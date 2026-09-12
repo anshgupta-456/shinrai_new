@@ -5,6 +5,7 @@ Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
 from __future__ import annotations
 
 import os
+import re
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
@@ -359,6 +360,13 @@ def _arbitrate_by_ink(
     return best_value
 
 
+#: A pitch-circle / bolt-circle diameter names the circle a HOLE PATTERN sits on. It is
+#: a datum for the pattern readers, never the bore of a circle entity it happens to be
+#: bound to. MEASURED 2026-09-12: `pcd = 85 -> circle_center` on an 80 x 80 flange
+#: turned its Ø12 centre hole into an 85 mm one.
+PCD_DATUM_ID = re.compile(r"p\.?c\.?d|bolt.?circle|\bbcd\b", re.IGNORECASE)
+
+
 def _apply_dimensions(ir: SketchIR, view_scorer: ViewScorer | None = None) -> None:
     """Apply dimension overrides to entities (mutates copy via rebuild — caller passes fresh IR).
 
@@ -449,6 +457,8 @@ def _apply_dimensions(ir: SketchIR, view_scorer: ViewScorer | None = None) -> No
                             f.diameter = val
                 continue
             if isinstance(ent, CircleEntity) and dim_type in ("diameter", "linear", "radius"):
+                if PCD_DATUM_ID.search(dim_id):
+                    continue          # a bolt circle is not this circle's bore
                 val = float(dim.value)
                 if dim_type == "radius":
                     val = val * 2.0
@@ -719,7 +729,11 @@ def resolve(ir: SketchIR, *, view_scorer: ViewScorer | None = None) -> ResolvedM
             )
         elif isinstance(ent, PathEntity):
             model.paths.append(
-                ResolvedPath(id=ent.id, points=path_points(ent), closed=bool(ent.closed))
+                # The chord for an arc that describes no circle: the verifier has already
+                # flagged it (`path_geometry_invalid`, hard), and a model that cannot be
+                # resolved is a job that cannot be emitted, reviewed or corrected.
+                ResolvedPath(id=ent.id, points=path_points(ent, on_impossible="chord"),
+                             closed=bool(ent.closed))
             )
 
     for feat in working.features:

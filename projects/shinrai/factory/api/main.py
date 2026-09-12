@@ -803,6 +803,24 @@ def _refresh_verify_on_operator_ir(
 # UN-EMITTABLE gates block CAD generation — everything else (dimensions, holes,
 # material, quantity, tolerances) is a review concern the operator already
 # answered and is kept as an advisory warning on the ready job (design §7).
+def _spec_text_or_note(ir: Any, *, email_context: str = "", locale: str = "ja") -> dict[str, str]:
+    """`build_spec_text`, or a spec that says why it could not be written.
+
+    The spec text is a RENDERING of the model, and a rendering must never take the job
+    down. MEASURED 2026-09-12: an 80 x 80 flange whose vision path carried an impossible
+    arc reached this line with a model, a verify report and a clarify list -- and
+    `resolve()` raised inside the spec text, so the operator got FAILED and no geometry
+    instead of a flagged part.
+    """
+    try:
+        return build_spec_text(ir, email_context=email_context, locale=locale)
+    except Exception as exc:  # noqa: BLE001 -- the model stands; the text says why
+        why = f"{type(exc).__name__}: {exc}"
+        ja = f"【図面仕様】仕様テキストを生成できませんでした（{why}）。3Dモデルと検証結果を確認してください。"
+        en = f"[Drawing spec] The spec text could not be rendered ({why}). Review the model and the verify report."
+        return {"ja": ja, "en": en, "text": ja if locale.startswith("ja") else en}
+
+
 def _outage_clarify(result: ValidationResult) -> list[Any]:
     """The clarify items that say a SERVICE was down, on a run that produced no geometry.
 
@@ -930,7 +948,7 @@ async def _finalize_job_from_ir_inplace(
             if meta.get("verify_report"):
                 job.verify_report = meta["verify_report"]
         combined_ctx = "\n\n".join(x for x in (ctx, doc_ctx) if x.strip())
-        job.spec_text = build_spec_text(result.ir, email_context=combined_ctx, locale="ja")
+        job.spec_text = _spec_text_or_note(result.ir, email_context=combined_ctx, locale="ja")
         _save_job(job)
         if job.ir:
             await _try_clarify_preview(job, job_dir, job.ir)
@@ -955,7 +973,7 @@ async def _finalize_job_from_ir_inplace(
         if isinstance(vr, dict):
             job.verify_report = vr
     combined_ctx = "\n\n".join(x for x in (ctx, doc_ctx) if x.strip())
-    job.spec_text = build_spec_text(result.ir, email_context=combined_ctx, locale="ja")
+    job.spec_text = _spec_text_or_note(result.ir, email_context=combined_ctx, locale="ja")
     job.status = JobStatus.EMITTING
     _save_job(job)
 
@@ -1275,7 +1293,7 @@ def _apply_extraction_result(job: JobRecord, result: Any) -> None:
 
             parsed = parse_sketch_ir(ir_dict)
             if parsed.ir is not None:
-                job.spec_text = build_spec_text(parsed.ir, email_context=combined_ctx, locale="ja")
+                job.spec_text = _spec_text_or_note(parsed.ir, email_context=combined_ctx, locale="ja")
         _save_job(job)
         return
     assert result.ir is not None

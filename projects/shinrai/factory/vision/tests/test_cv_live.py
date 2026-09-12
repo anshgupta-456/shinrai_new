@@ -91,7 +91,41 @@ def test_repair_disk_bolts_center_origin_frame():
         x, y = float(f["center"][0]), float(f["center"][1])
         r = (x * x + y * y) ** 0.5
         assert 35.0 <= r <= 45.0, (x, y, r)
+    # ...and the P.C.D came from the SHEET. `ocr_bolt_pcd_source` is stamped only when
+    # the pitch circle had to be inferred, and this text states `P.C.D 80`. The
+    # assertion here was `== "0.8od"`, which demanded the inference marker on a read
+    # value; it passed its own radius check either way because 0.8 x Ø100 is also 80, so
+    # a test named for the FRAME sat red over a P.C.D it never meant to be testing
+    # (pre-existing, diagnosed 2026-09-12). The inference itself is covered below.
+    assert meta.get("ocr_bolt_pcd") == 80.0
+    assert meta.get("ocr_bolt_pcd_source") is None, "a stated P.C.D is read, not inferred"
+
+
+def test_an_unstated_pitch_circle_is_inferred_from_the_outside_diameter():
+    """The branch the test above was reaching for: no P.C.D on the sheet at all.
+
+    A flange whose bolt circle is not dimensioned still has to be placed somewhere, and
+    0.8 x OD is the convention this lane uses. What matters is that the guess SAYS it is
+    one -- `ocr_bolt_pcd_source` is how a later stage and the operator can tell an
+    inferred pitch circle from a read one.
+    """
+    from engineering_parser.cv_live import repair_disk_bolts_from_ocr
+
+    ir = {
+        "entities": [{"kind": "circle", "id": "outer", "diameter": 100.0, "center": [0, 0]}],
+        "features": [{"kind": "hole", "id": "h1", "center": [0, 0], "diameter": 2}],
+        "clarify": [{"code": "hole_position"}],
+        "metadata": {},
+    }
+    out, meta = repair_disk_bolts_from_ocr(ir, "2x3-の6", part_family="disk")
+    assert meta.get("ocr_bolt_repair") is True
     assert meta.get("ocr_bolt_pcd_source") == "0.8od"
+    assert meta.get("ocr_bolt_pcd") == 80.0
+    bolts = [f for f in out["features"] if f.get("kind") == "hole"]
+    assert len(bolts) == 6
+    for f in bolts:
+        x, y = float(f["center"][0]), float(f["center"][1])
+        assert 35.0 <= (x * x + y * y) ** 0.5 <= 45.0, (x, y)
 
 
 def test_stamp_cv_holes_injects_positions():

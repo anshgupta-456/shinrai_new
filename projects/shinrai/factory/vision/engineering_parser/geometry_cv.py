@@ -99,6 +99,9 @@ EXPECT_ASPECT_TOL = _frac("FACTORY_CVG_EXPECT_ASPECT_TOL", 0.25)
 #: A candidate must hold this share of the largest in-tolerance candidate's area
 #: before its aspect agreement can win, so a small blob cannot outrank the part.
 ASPECT_PICK_AREA_FLOOR = _frac("FACTORY_CVG_ASPECT_AREA_FLOOR", 0.30)
+#: A candidate whose box overlaps the ink/vector outline prior by at least this IoU is
+#: "where the ink says the part is"; below it, it is something else on the sheet.
+PRIOR_IOU_MIN = _frac("FACTORY_CVG_PRIOR_IOU_MIN", 0.50)
 #: More corners than a sheet-metal blank plausibly has means the tracer is following
 #: ink rather than the part. Such a contour is not a profile, and its bounding box
 #: is a better model of the part than its outline is.
@@ -211,6 +214,43 @@ def _binarise(img: "np.ndarray") -> "np.ndarray":
     return cv2.bitwise_or(otsu, adaptive)
 
 
+def _bbox_iou(a: tuple[float, float, float, float], b: tuple[float, float, float, float]) -> float:
+    """Intersection over union of two (x0, y0, x1, y1) boxes in the same frame."""
+    ix0, iy0 = max(a[0], b[0]), max(a[1], b[1])
+    ix1, iy1 = min(a[2], b[2]), min(a[3], b[3])
+    inter = max(0.0, ix1 - ix0) * max(0.0, iy1 - iy0)
+    area_a = max(0.0, a[2] - a[0]) * max(0.0, a[3] - a[1])
+    area_b = max(0.0, b[2] - b[0]) * max(0.0, b[3] - b[1])
+    union = area_a + area_b - inter
+    return inter / union if union > 0 else 0.0
+
+
+def _prior_plausible(b: tuple[float, float, float, float], w: int, h: int) -> bool:
+    """A prior the size of a part: not a sliver, not the sheet, not its frame."""
+    x0, y0, x1, y1 = b
+    frac = max(0.0, x1 - x0) * max(0.0, y1 - y0)
+    if not (MIN_AREA_FRAC <= frac <= MAX_AREA_FRAC):
+        return False
+    if (x1 - x0) > MAX_SPAN_FRAC and (y1 - y0) > MAX_SPAN_FRAC:
+        return False
+    px, py, pw, ph = int(x0 * w), int(y0 * h), int((x1 - x0) * w), int((y1 - y0) * h)
+    return not _is_sheet_border(px, py, pw, ph, w, h)
+
+
+def _outline_from_bbox(
+    b: tuple[float, float, float, float], w: int, h: int
+) -> "PartOutline":
+    x0, y0, x1, y1 = b
+    return PartOutline(
+        points=[(x0, y0), (x1, y0), (x1, y1), (x0, y1)],
+        bbox=b,
+        area_frac=max(0.0, x1 - x0) * max(0.0, y1 - y0),
+        is_rectangular=True,
+        corner_count=4,
+        px_bbox=(x0 * w, y0 * h, x1 * w, y1 * h),
+    )
+
+
 def _is_sheet_border(x: int, y: int, bw: int, bh: int, w: int, h: int) -> bool:
     """Whether this bbox is the ruled sheet frame: close to all four page edges."""
     if w <= 0 or h <= 0:
@@ -293,8 +333,18 @@ def _union_of_pieces(pieces, expect_aspect: float, best_err: float, w: int, h: i
 
 def detect_part_outline(
     image_path: Path | None, *, expect_aspect: float | None = None,
+    prior_bbox: tuple[float, float, float, float] | None = None,
 ) -> tuple[PartOutline | None, int, list[str]]:
     """Find the part's outer boundary. Returns (outline, rejected_count, notes).
+
+    ``prior_bbox`` is where another lane has ALREADY found the part -- the thick-line
+    face or the vector outline, in page fractions. When given, only candidates that
+    overlap it count, and a union of pieces that does not overlap it is refused.
+    MEASURED 2026-09-12 on a quotation form: the form's drawing cell -- a 0.97-aspect
+    rectangle of adjacent pieces cut by the dimension lines -- was unioned into the
+    "part" of an 80 x 80 flange, every hole was then measured at a scale 15x too small
+    (Ø0.6 mm), and the extent binder reported the plate as 2.9 x 3.1. The sidecar
+    beside that page had the flange at [0.35, 0.46, 0.65, 0.69] the whole time.
 
     Strategy: binarise → close small gaps → external contours → reject the page
     frame (too large), noise (too small) and title-block/dimension rails (too
@@ -423,6 +473,32 @@ def detect_part_outline(
             notes.append("expect_aspect=%.3f" % expect_aspect)
         return None, rejected, notes
 
+    prior_used = False
+    if prior_bbox is not None:
+        # THE INK SAYS WHERE THE PART IS. Overlap with the prior is asked before the
+        # aspect ranking, so a form cell with the right proportions cannot outrank the
+        # part that another lane has already traced. A prior that overlaps NO candidate
+        # is a stale or wrong sidecar, and it changes nothing -- it is noted, not obeyed.
+        scored = [(c, _bbox_iou(c[2].bbox, prior_bbox)) for c in candidates]
+        agreeing = [c for c, iou in scored if iou >= PRIOR_IOU_MIN]
+        notes.append("outline_prior_iou=%.2f" % max((iou for _c, iou in scored), default=0.0))
+        if agreeing:
+            candidates = agreeing
+            prior_used = True
+            notes.append("outline_prior_used")
+        else:
+            notes.append("outline_prior_unmatched")
+            if _prior_plausible(prior_bbox, w, h):
+                # NOTHING THE CONTOUR LANE CAN SEE IS THE PART, and the ink lane has
+                # already traced it. On the measured form the part's interior was cut
+                # by its own centrelines, the bolt circle and a diagonal into slivers
+                # under MIN_AREA_FRAC, and its outer boundary was fused with the
+                # dimension lines into a cluster twice its size (best IoU 0.28). Every
+                # candidate left was a form cell. The traced face is the outline; a
+                # prior too small or too large to be a part is noted and ignored.
+                notes.append("outline_prior_adopted")
+                return _outline_from_bbox(prior_bbox, w, h), rejected, notes
+
     if expect_aspect is not None and expect_aspect > 0:
         # Closest to what the drawing SAYS wins, not biggest. A title block is a large,
         # clean rectangle sitting in the corner of every sheet, and for a wide part it
@@ -443,6 +519,10 @@ def detect_part_outline(
         # is 1554 x 249 -- the plate, to a pixel. Adjacent pieces whose union matches
         # the stated proportions better than any single candidate ARE the part.
         merged = _union_of_pieces(rejected_pieces + candidates, expect_aspect, best_err, w, h)
+        if (merged is not None and prior_used and prior_bbox is not None
+                and _bbox_iou(merged[1].bbox, prior_bbox) < PRIOR_IOU_MIN):
+            notes.append("outline_union_off_prior")
+            merged = None
         if merged is not None:
             m_err, m_outline, m_area = merged
             best_area = next(area for e, area, o in eligible if o is best)
@@ -813,6 +893,7 @@ def extract_cv_geometry(
     expected_holes: int | None = None,
     stations: tuple[list[float], list[float]] | None = None,
     printed_mm: list[float] | None = None,
+    prior_bbox: tuple[float, float, float, float] | None = None,
 ) -> CVGeometry:
     """Recover part outline + in-part holes from one raster page.
 
@@ -837,7 +918,9 @@ def extract_cv_geometry(
     if cv2 is None or np is None:
         return CVGeometry(available=False, notes=["cv_unavailable"])
 
-    outline, rejected, notes = detect_part_outline(image_path, expect_aspect=expect_aspect)
+    outline, rejected, notes = detect_part_outline(
+        image_path, expect_aspect=expect_aspect, prior_bbox=prior_bbox
+    )
     if outline is None:
         return CVGeometry(available=True, outline=None, rejected_contours=rejected, notes=notes)
 

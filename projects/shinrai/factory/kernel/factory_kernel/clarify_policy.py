@@ -60,6 +60,10 @@ _HARD_CODES: frozenset[str] = frozenset(
         # we could not place. Either way the profile needs a human before it is quoted.
         "arc_relief_applied",
         "arc_relief_unplaced",
+        # The traced boundary crossed itself and the profile was rebuilt from the
+        # overall the drawing states. The extent is read; the corner radii and any
+        # notch are gone, so a human owns the shape before it is quoted.
+        "outline_rebuilt",
         # The gauge was never read off the drawing; it sets material cost and bend allowance.
         "gauge_unread",
         # The document's pages describe different parts; this model is one page of it.

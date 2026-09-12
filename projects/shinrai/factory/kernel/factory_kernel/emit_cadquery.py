@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from factory_kernel.emit_support import UnsupportedOp, plan_ops
 from factory_kernel.ir import ArcSegment, LineSegment, PathEntity, SketchIR
-from factory_kernel.paths import arc_midpoint
+from factory_kernel.paths import PathGeometryError, arc_midpoint
 from factory_kernel.resolve import ResolvedModel, ResolvedOp, resolve
 
 
@@ -144,7 +144,15 @@ def _path_wire_expr(path: PathEntity, plane: str = "XY") -> str:
         if isinstance(seg, LineSegment):
             parts.append(f".lineTo({_fmt_num(end[0])}, {_fmt_num(end[1])})")
         elif isinstance(seg, ArcSegment):
-            mx, my = arc_midpoint(cursor, seg)
+            try:
+                mx, my = arc_midpoint(cursor, seg)
+            except PathGeometryError:
+                # An arc that describes no circle becomes its chord, exactly as the
+                # polyline lane flattens it, so the STEP and the preview are one part.
+                # `path_geometry_invalid` on the job says the segment was never read.
+                parts.append(f".lineTo({_fmt_num(end[0])}, {_fmt_num(end[1])})")
+                cursor = end
+                continue
             parts.append(
                 f".threePointArc(({_fmt_num(mx)}, {_fmt_num(my)}), "
                 f"({_fmt_num(end[0])}, {_fmt_num(end[1])}))"

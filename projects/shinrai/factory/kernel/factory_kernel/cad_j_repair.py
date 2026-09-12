@@ -377,8 +377,95 @@ def _repair_impossible_arc_to_chord(
     return out
 
 
+def _repair_self_crossing_outline(
+    ir_dict: dict[str, Any], ocr_text: str
+) -> dict[str, Any] | None:
+    """An outline that crosses itself becomes the rectangle its own dimensions state.
+
+    MEASURED 2026-09-12 on an 80 x 80 x 8 SUS304 flange (4-M8 on P.C.D85, 4-M5, Ø12
+    centre). The vision lane emitted an eleven-segment loop that visits (62, 40),
+    (80, 40) and (62, 60.1) three times each -- a notch traced back and forth, not a
+    boundary. The arcs in it could not exist either, so the job carried
+    `path_geometry_invalid` and a score of 0.00, and the part the operator was shown
+    was a shape the drawing does not contain.
+
+    The substitution adds nothing the sheet did not say: the replacement is the
+    W x H the IR's OWN dimensions carry for that outline (`outline.w`, `outline.h` --
+    read off the drawing, ranked by evidence like any other dimension), and it is only
+    made when the traced boundary is self-crossing, which a legitimate profile -- an L,
+    a T, a bracket -- never is. `outline_rebuilt` stays on the job as a blocker: corner
+    radii and any real notch are NOT in the rebuilt profile, so it is reviewable and
+    never quote-ready until a human has looked at the shape.
+    """
+    from factory_kernel.ir import parse_sketch_ir
+    from factory_kernel.paths import path_revisits_a_vertex
+
+    parsed = parse_sketch_ir(ir_dict)
+    if not parsed.ir:
+        return None
+    crossing = {
+        str(e.id) for e in parsed.ir.entities
+        if type(e).__name__ == "PathEntity" and path_revisits_a_vertex(e)
+    }
+    if not crossing:
+        return None
+
+    stated: dict[str, dict[str, float]] = {}
+    for dim in ir_dict.get("dimensions") or []:
+        if not isinstance(dim, dict):
+            continue
+        target = str(dim.get("target") or "")
+        eid, _, prop = target.partition(".")
+        if eid in crossing and prop in ("w", "h"):
+            try:
+                value = float(dim.get("value"))
+            except (TypeError, ValueError):
+                continue
+            if value > 0:
+                stated.setdefault(eid, {})[prop] = value
+
+    out = copy.deepcopy(ir_dict)
+    rebuilt: list[str] = []
+    entities = []
+    for ent in out.get("entities") or []:
+        eid = str(ent.get("id") or "") if isinstance(ent, dict) else ""
+        wh = stated.get(eid)
+        if not (isinstance(ent, dict) and ent.get("kind") == "path" and eid in crossing and wh
+                and "w" in wh and "h" in wh):
+            entities.append(ent)
+            continue
+        entities.append({
+            "kind": "rect", "id": eid, "corner": [0.0, 0.0],
+            "width": wh["w"], "height": wh["h"],
+        })
+        rebuilt.append(eid)
+    if not rebuilt:
+        return None
+    out["entities"] = entities
+    meta = out.setdefault("metadata", {})
+    if isinstance(meta, dict):
+        meta["outline_rebuilt_from_extent"] = rebuilt
+    out["clarify"] = [
+        *(out.get("clarify") or []),
+        {
+            "code": "outline_rebuilt",
+            "message_en": (
+                "The traced outline crossed itself, so the profile was rebuilt from the "
+                "overall dimensions the drawing states. Corner radii and any notch are "
+                "NOT in this profile — check the shape before quoting."
+            ),
+            "message_ja": (
+                "読み取った輪郭が自己交差していたため、図面記載の外形寸法から輪郭を作り直しました。"
+                "角R・切欠きは反映されていません。見積前に形状を確認してください。"
+            ),
+        },
+    ]
+    return out
+
+
 _REPAIR_OPERATORS: list[tuple[str, Any]] = [
     ("arc_to_chord", _repair_impossible_arc_to_chord),
+    ("self_crossing_outline", _repair_self_crossing_outline),
     ("bend_l_profile", _repair_bend_to_l_profile),
     ("dimension_match", _apply_dimension_match),
     ("hole_count", _repair_hole_count),
@@ -414,6 +501,11 @@ def repair_ir_from_verify(
                 continue
             if name == "arc_to_chord" and ("path_geometry_invalid" not in codes):
                 continue
+            if name == "self_crossing_outline" and not (codes & {
+                "path_geometry_invalid", "dimension_target_not_a_rect",
+                "dimension_mismatch", "topology_mismatch", "holes_off_plate",
+            }):
+                continue
             if name == "bend_l_profile" and ("bend_geometry" not in codes):
                 continue
             out = operator(current, ocr_text, tol=tol_mm) if name == "dimension_match" else operator(current, ocr_text)
@@ -431,7 +523,9 @@ def repair_ir_from_verify(
         if not repaired:
             break
 
-    if isinstance(current["metadata"], dict):
+    # `.get`, not `[...]`: an IR that needed no repair reaches here exactly as it came
+    # in, and a hand-built one need not carry a metadata key at all (KeyError, 2026-09-12).
+    if isinstance(current.get("metadata"), dict):
         current["metadata"]["cad_j_repair"] = {"rounds": max_rounds, "status": "completed"}
     return current
 

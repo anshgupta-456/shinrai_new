@@ -65,15 +65,23 @@ def test_an_arc_that_can_span_its_chord_is_not_reported() -> None:
 
 
 def test_the_crash_this_guard_prevents_is_real() -> None:
-    """Mutation proof: the site the guard runs in front of still raises without it.
+    """Mutation proof: the STRICT flattener still raises, so the guard still guards.
 
-    If this ever stops raising, the guard has become decorative and the test that it
-    prevents a crash is no longer testing anything.
+    Since 2026-09-12 the geometric consumers -- resolve, the tolerance table, the spec
+    text, the STEP source -- take the chord for an arc that describes no circle (an
+    80 x 80 flange reached the API with a flagged model and then died in the spec
+    text). The strict question is where the flag comes from; if `path_points` ever
+    stops raising, `path_geometry_problem` answers None for every arc and the guard has
+    become decorative.
     """
+    from factory_kernel.paths import path_points
+
     parsed = parse_sketch_ir(_arc_ir(5.0))
     assert parsed.ir is not None
     with pytest.raises(PathGeometryError):
-        build_tolerance_report(parsed.ir)
+        path_points(parsed.ir.entities[0])
+    # ...and the table, which used to be the crash site, now answers.
+    assert build_tolerance_report(parsed.ir) is not None
 
 
 def test_verify_answers_instead_of_raising() -> None:

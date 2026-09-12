@@ -106,7 +106,15 @@ def test_the_repair_loop_can_actually_be_REACHED_for_this_code() -> None:
 
     pipeline = Path(__file__).resolve().parents[2] / "vision" / "factory_pipeline.py"
     src = _io.open(pipeline, encoding="utf-8").read()
-    assert '_REPAIRABLE = {"bend_geometry", "path_geometry_invalid"}' in src
+    # The set moved to module scope on 2026-09-12, when the SECOND instance of this same
+    # miss was measured: the degraded-VLM and OCR-fallback branches return through
+    # `finalize_verified` and never reach the Mechanical Review stage, so an 80 x 80
+    # flange whose VLM lane failed could not be repaired at all. One set, two entry
+    # points -- the review stage and the shared tail -- and this test holds both.
+    assert '"bend_geometry", "path_geometry_invalid"' in src
+    assert "_REPAIRABLE = REPAIRABLE_CODES" in src
     assert "any(i.code in _REPAIRABLE for i in report.issues)" in src
+    assert "def repair_unbuildable_geometry(" in src
+    assert "repaired = repair_unbuildable_geometry(" in src
     # The old bend-only gate must not come back.
     assert 'any(i.code == "bend_geometry" for i in report.issues)' not in src
