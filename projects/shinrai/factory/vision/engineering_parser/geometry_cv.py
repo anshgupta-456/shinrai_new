@@ -767,6 +767,119 @@ def _merge_overlapping(found: list, tol_u: float, tol_v: float) -> list:
     return kept
 
 
+#: Corroborations that rest on a dimension line the DRAWING drew. `*_row` is the
+#: one-axis form admitted by `_admit_station_rows`: a station names one axis, and the
+#: other is a line the candidates themselves repeat. Weaker than a two-axis station and
+#: far stronger than bare alignment or a size that happens to match, so it ranks with
+#: the stations for "may CV replace what the model already placed".
+STATION_GRADE: frozenset[str] = frozenset({
+    "station", "ink_station", "station_row", "ink_station_row",
+})
+
+
+def _active_stations(
+    stations: tuple[list[float], list[float]] | None,
+    ink_stations: tuple[list[float], list[float]] | None,
+) -> tuple[list[float], list[float], str]:
+    """The station lists `_corroborate` would use, and what to call them.
+
+    The same two-reading selection, in one place, so the recovery pass below cannot
+    disagree with the pass it is recovering from.
+    """
+    sx, sy = (stations or ([], []))
+    if not (sx or sy) and ink_stations and (ink_stations[0] or ink_stations[1]):
+        return list(ink_stations[0]), list(ink_stations[1]), "ink_station"
+    return list(sx), list(sy), "station"
+
+
+def _admit_station_rows(
+    found: list[HoleInPart],
+    stations: tuple[list[float], list[float]] | None,
+    ink_stations: tuple[list[float], list[float]] | None,
+    *, w_mm: float, h_mm: float,
+) -> int:
+    """On a DENSE level, admit a hole a station names on ONE axis when a hole the
+    station already vouched for sits on that same line, at the same size.
+
+    WHY THIS IS NOT THE ALIGNMENT RULE. Bare alignment says "something else shares my
+    centreline", which at 013-HT's density was true of 292 arrowheads and glyphs. This
+    says three things at once: a dimension line the drawing DREW passes through this
+    centre on one axis; the partner it lines up with is not another guess but a hole
+    that cleared the two-axis station test; and the two measure the same size. Density
+    makes the first claim no cheaper -- stations stay fixed and few -- and a junk ring
+    would have to fall on a real station AND beside a real hole AND match its diameter.
+
+    MEASURED 2026-09-12 on an 80 x 80 flange. Hough finds all eight of its holes at
+    accumulator 40; the level is dense, so both axes were required, and the right-hand
+    column sits at x 70.1-70.7 against an ink station at 71.7 -- out by 1.0 to 1.6 mm,
+    just past STATION_TOL_MM. Their y landed exactly on the rows the left column had
+    already proved. Five of eight shipped, and the three that were dropped were each
+    beside an admitted twin of their own diameter.
+
+    The axis the station names is snapped; the axis it does not is left MEASURED, so a
+    hole recovered this way never claims more precision than the sheet gave it.
+    Returns how many were admitted.
+    """
+    sx, sy, kind = _active_stations(stations, ink_stations)
+    if not (sx and sy):
+        return 0                       # one-axis evidence needs two axes to be partial
+    # Only TWO-axis stations may vouch for a recovery; a recovered hole cannot be the
+    # evidence for the next one, or the rule walks itself across the sheet.
+    vouched = [h for h in found if h.corroborated_by in ("station", "ink_station")]
+    if not vouched:
+        return 0
+
+    # Every candidate the station names on exactly one axis, with that axis snapped.
+    partial: list[tuple[HoleInPart, bool, float, float, float]] = []   # h, hit_y, nx, ny, free
+    for h in found:
+        if h.corroborated_by:
+            continue
+        d = float(h.diameter_mm or 0.0)
+        if d <= 0:
+            continue
+        cx_mm, cy_mm = h.u * w_mm, (1.0 - h.v) * h_mm
+        nx = min(sx, key=lambda s: abs(s - cx_mm))
+        ny = min(sy, key=lambda s: abs(s - cy_mm))
+        hit_x = abs(nx - cx_mm) <= STATION_TOL_MM
+        hit_y = abs(ny - cy_mm) <= STATION_TOL_MM
+        if hit_x == hit_y:
+            continue                   # both (already corroborated) or neither
+        partial.append((h, hit_y, nx, ny, cx_mm if hit_y else cy_mm))
+
+    admitted = 0
+    for h, hit_y, nx, ny, free in partial:
+        d = float(h.diameter_mm or 0.0)
+        cx_mm, cy_mm = h.u * w_mm, (1.0 - h.v) * h_mm
+        # (1) a hole the station already vouched for, on the line it named, same size
+        if not any(
+            (abs((1.0 - v.v) * h_mm - cy_mm) <= STATION_TOL_MM if hit_y
+             else abs(v.u * w_mm - cx_mm) <= STATION_TOL_MM)
+            and float(v.diameter_mm or 0.0) > 0
+            and abs(float(v.diameter_mm) - d) / max(float(v.diameter_mm), d) <= ALIGN_SIZE_REL_TOL
+            for v in vouched
+        ):
+            continue
+        # (2) AND the axis the station did NOT name must repeat. Without this a single
+        # junk ring anywhere on a column that already holds four real holes is admitted
+        # by (1) alone -- MEASURED 2026-09-12 on the flange, a phantom Ø8 at (9.1, 15.6)
+        # on the very column whose holes proved the rule. A hole is where TWO lines the
+        # drawing supports cross: the station names one, and the other has to be a line,
+        # which means at least one further candidate the station names the same way
+        # standing at the same free coordinate.
+        if not any(
+            other is not h and o_hit_y == hit_y and abs(o_free - free) <= STATION_TOL_MM
+            for other, o_hit_y, _nx, _ny, o_free in partial
+        ):
+            continue
+        if hit_y:
+            h.v = 1.0 - ny / h_mm
+        else:
+            h.u = nx / w_mm
+        h.corroborated_by = kind + "_row"
+        admitted += 1
+    return admitted
+
+
 def _relax_on_crop(
     image_path: Path, outline: PartOutline, img_w: float, img_h: float, *,
     part_mm: tuple[float, float], expected_holes: int | None,
@@ -863,6 +976,12 @@ def _relax_on_crop(
                 for h in found:
                     if not h.corroborated_by and id(h) in aligned_ids:
                         h.corroborated_by = "aligned"
+            else:
+                # Dense: alignment alone is worthless, but a station on one axis plus an
+                # already-vouched twin of the same size on that line is not alone.
+                n = _admit_station_rows(found, stations, ink_stations, w_mm=w_mm, h_mm=h_mm)
+                if n:
+                    notes.append("cv_station_row_admitted=%d" % n)
             found = [h for h in found if h.corroborated_by]
             found = _merge_overlapping(found, tol_u, tol_v)
             if len(found) > max(budget, expected_holes or 0):

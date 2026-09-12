@@ -15,7 +15,7 @@ from typing import Any
 from factory_kernel.hole_pattern import parse_hole_pattern
 from factory_kernel.merge import harvest_sheet_thickness, parse_ocr_dimensions
 
-from .geometry_cv import CVGeometry, extract_cv_geometry
+from .geometry_cv import STATION_GRADE, CVGeometry, extract_cv_geometry
 
 
 def _outline_prior(image_path: Path) -> tuple[float, float, float, float] | None:
@@ -568,7 +568,7 @@ def apply_cv_to_pipeline_ir(
         str(f.get("position_source") or "") in placed_sources for f in existing
     )
     cv_station_grade = any(
-        getattr(h, "corroborated_by", "") in ("station", "ink_station") for h in geom.holes
+        getattr(h, "corroborated_by", "") in STATION_GRADE for h in geom.holes
     )
     cv_may_replace = existing_is_layout or cv_station_grade or _degenerate_bolts(working)
     if geom.holes and not cv_may_replace:
