@@ -133,12 +133,23 @@ def _extent_binding_hint(
         # extension lines join the shape. Callers that weigh this read against
         # another need to be able to tell those apart.
         outline_source = "none"
-        # The measured PROFILE, normalised to the page. Only the contour lane is
-        # captured here: `detect_part_outline` documents its points as normalised page
-        # coordinates and that was verified against a real sheet (6 corners, aspect
-        # 2.215 vs a true 2.131). The vector and ink_faces polygons are in their own
-        # spaces; they can join once each space is confirmed, and until then they fall
-        # back to the bounding box exactly as before.
+        # The measured PROFILE, normalised to the page. `detect_part_outline` documents
+        # its points as normalised page coordinates and that was verified against a real
+        # sheet (6 corners, aspect 2.215 vs a true 2.131).
+        #
+        # THE VECTOR LANE'S SPACE IS NOW CONFIRMED and it joins. It was held back because
+        # each lane's polygon was in its own space and only the contour lane's had been
+        # checked; ink_faces still waits its turn. MEASURED 2026-09-12 on 7098-TN: the
+        # heavy ink chains into six vertices which, carried through `profile_to_mm`,
+        # land on (0,210) (338,210) (338,80) (220,80) (120,0) (0,10) -- every one of
+        # them within 0.1 mm of what the drawing dimensions, diagonal and 10 mm taper
+        # included. That is the same normalised, y-down page frame the contour lane
+        # uses, which is the fact this was waiting on.
+        #
+        # It matters because the bounding box is not the part: TN's box carries the
+        # diagonal corner as solid material, and the sheet states the real boundary
+        # exactly. Reading it and then quoting its box throws away the one lane that
+        # cannot be wrong.
         outline_poly: list[tuple[float, float]] | None = None
         if vector is not None:
             bbox, polygon, _notes = vector_outline(vector)
@@ -146,6 +157,13 @@ def _extent_binding_hint(
                 outline_bbox = bbox
                 outline_source = "vector"
                 write_outline_sidecar(page, polygon, bbox, (vector.width_pt, vector.height_pt))
+                # Same rule the contour lane applies: a profile is worth carrying only
+                # when it says something a rectangle does not. Four points ARE the
+                # rectangle -- and a bbox fallback is exactly four.
+                from engineering_parser.geometry_cv import PROFILE_MAX_CORNERS
+
+                if 4 < len(polygon) <= PROFILE_MAX_CORNERS:
+                    outline_poly = [(float(x), float(y)) for x, y in polygon]
         if outline_bbox is None and ink_faces_enabled():
             # The raster ink lane: the face the THICK lines enclose, as a clean polygon.
             face, _face_notes = part_face(page)

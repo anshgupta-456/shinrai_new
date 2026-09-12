@@ -66,12 +66,42 @@ class VectorPage:
     width_pt: float
     height_pt: float
     segments: list[Seg] = field(default_factory=list)
+    #: Stroke width in points for each segment, in lockstep with ``segments``. A
+    #: mechanical drawing states which lines are the PART and which are talking about
+    #: it by how heavily they are drawn -- see `thick_segments`.
+    widths: list[float] = field(default_factory=list)
     texts: list[VectorText] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
 
     @property
     def is_drawing(self) -> bool:
         return len(self.segments) >= 4
+
+
+def normalised_point(
+    x: float, y: float, w0: float, h0: float, rotation: int = 0
+) -> tuple[float, float]:
+    """A point in the page's own box, as a fraction of the page as DISPLAYED.
+
+    ``x, y`` are PDF user space (origin bottom-left, y up) inside a box ``w0 x h0``.
+    The result is origin TOP-LEFT and in ``[0, 1]``, which is what every consumer of
+    this module already assumes.
+
+    /Rotate is applied clockwise for display, so a 90 or 270 page is displayed
+    ``h0 x w0``. The unrotated case is ``x / w0, (h0 - y) / h0`` -- exactly what this
+    module always did -- so a sheet with no /Rotate goes through untouched.
+
+    The property worth holding on to, and the one that was broken: a point inside the
+    page maps inside the page, whatever the rotation.
+    """
+    r = int(rotation) % 360
+    if r == 90:
+        return y / h0, x / w0
+    if r == 180:
+        return (w0 - x) / w0, y / h0
+    if r == 270:
+        return (h0 - y) / h0, (w0 - x) / w0
+    return x / w0, (h0 - y) / h0
 
 
 def extract_vector_page(pdf_path: Path | str, page_index: int = 0) -> VectorPage | None:
@@ -93,15 +123,46 @@ def extract_vector_page(pdf_path: Path | str, page_index: int = 0) -> VectorPage
             return None
         page = doc[page_index]
         width, height = page.get_size()
+        # THE OBJECTS ARE IN THE UNROTATED PAGE; `get_size` REPORTS THE ROTATED ONE.
+        # `get_objects` hands back coordinates in the page's own box, but `get_size`
+        # already applies /Rotate -- so on a rotated sheet the two disagree and dividing
+        # one by the other puts the drawing somewhere it is not.
+        #
+        # MEASURED 2026-09-12 on 7098-TN (/Rotate 270, box 595 x 842, reported 842 x 595):
+        # every y became `(595 - py) / 595` with py running to 842, so the part's own
+        # bounding box came out at y = -0.158 -- ABOVE the top of the page. All 32 ink
+        # components failed as noise and the lane fell back to that impossible box. The
+        # file states this outline as 634 exact segments; the reader was left to guess a
+        # shape the drawing already contains, and it guessed a staircase.
+        #
+        # Not one sheet: ks225 and 074-NAM are 270, thirteen HX drawings are 90, three
+        # more are 180.
+        try:
+            box = page.get_mediabox() or (0.0, 0.0, float(width), float(height))
+            w0, h0 = float(box[2] - box[0]), float(box[3] - box[1])
+            rotation = int(page.get_rotation() or 0) % 360
+        except Exception:  # noqa: BLE001 — an unreadable box is the unrotated case
+            w0, h0, rotation = float(width), float(height), 0
+        if w0 <= 0 or h0 <= 0:
+            w0, h0, rotation = float(width), float(height), 0
     except Exception:  # noqa: BLE001
         return None
     vp = VectorPage(width_pt=float(width), height_pt=float(height))
     if width <= 0 or height <= 0:
         vp.notes.append("degenerate_page")
         return vp
+    if rotation:
+        vp.notes.append(f"rotation={rotation}")
 
     def norm(x: float, y: float) -> tuple[float, float]:
-        return x / width, (height - y) / height
+        return normalised_point(x, y, w0, h0, rotation)
+
+    stroke = 0.0
+
+    def add(seg: Seg) -> None:
+        """One segment, tagged with the stroke width of the object drawing it."""
+        vp.segments.append(seg)
+        vp.widths.append(stroke)
 
     textpage = None
     n_objects = 0
@@ -138,6 +199,14 @@ def extract_vector_page(pdf_path: Path | str, page_index: int = 0) -> VectorPage
                 a, b, c, d, e, f = obj.get_matrix().get()
             except Exception:  # noqa: BLE001
                 a, b, c, d, e, f = 1.0, 0.0, 0.0, 1.0, 0.0, 0.0
+            # How heavily this object is drawn. `add` carries it onto every segment.
+            stroke = 0.0
+            try:
+                _sw = ctypes.c_float()
+                if C.FPDFPageObj_GetStrokeWidth(obj.raw, ctypes.byref(_sw)):
+                    stroke = float(_sw.value)
+            except Exception:  # noqa: BLE001 — no width is simply no evidence
+                stroke = 0.0
             count = C.FPDFPath_CountSegments(obj.raw)
             pts: list[tuple[int, float, float, bool]] = []
             for i in range(count):
@@ -159,7 +228,7 @@ def extract_vector_page(pdf_path: Path | str, page_index: int = 0) -> VectorPage
             if min(xs) < left - slack or max(xs) > right + slack or min(ys) < bottom - slack or max(ys) > top + slack:
                 corners = [(left, bottom), (right, bottom), (right, top), (left, top)]
                 for (x0, y0), (x1, y1) in zip(corners, corners[1:] + corners[:1]):
-                    vp.segments.append((*norm(x0, y0), *norm(x1, y1)))
+                    add((*norm(x0, y0), *norm(x1, y1)))
                 vp.notes.append("nested_object_boxed")
                 continue
             current: tuple[float, float] | None = None
@@ -172,15 +241,15 @@ def extract_vector_page(pdf_path: Path | str, page_index: int = 0) -> VectorPage
                 elif seg_type == C.FPDF_SEGMENT_BEZIERTO:
                     bezier_run += 1
                     if bezier_run % 3 == 0 and current is not None:
-                        vp.segments.append((*norm(*current), *norm(px, py)))
+                        add((*norm(*current), *norm(px, py)))
                         current = (px, py)
                 else:  # LINETO (and anything unknown, treated as a straight run)
                     if current is not None:
-                        vp.segments.append((*norm(*current), *norm(px, py)))
+                        add((*norm(*current), *norm(px, py)))
                     current = (px, py)
                     bezier_run = 0
                 if close and current is not None and start is not None and current != start:
-                    vp.segments.append((*norm(*current), *norm(*start)))
+                    add((*norm(*current), *norm(*start)))
                     current = start
     except Exception as exc:  # noqa: BLE001 — a page we cannot walk is a page we read whole
         vp.notes.append(f"walk_failed:{type(exc).__name__}")
@@ -265,6 +334,40 @@ def _chain_loop(segs: list[Seg], tol: float) -> list[tuple[float, float]] | None
     return loop if same(current, loop[0]) and all(used) else None
 
 
+def thick_segments(
+    segments: list[Seg], widths: list[float], *, ratio: float = 1.25
+) -> list[int] | None:
+    """Indices of the segments drawn in the HEAVIEST line weight, or ``None``.
+
+    A mechanical drawing says which lines are the part and which are talking about the
+    part by how heavily it draws them -- JIS thick for the visible outline, thin for
+    dimension lines, extension lines, centrelines and leaders. The raster lane already
+    reads the sheet this way (`ink_faces`: "the outline = the face the THICK lines
+    enclose"); a vector PDF simply states it, so there is nothing to infer.
+
+    MEASURED 2026-09-12 on 7098-TN: 245 path objects, nine of them at width 9.0 and the
+    other 236 at 5.0. Taking the heavy nine leaves the plate and its three bores, and
+    the plate chains into exactly the six vertices the drawing dimensions --
+    (0,210) (338,210) (338,80) (220,80) (120,0) (0,10) -- diagonal and 10 mm taper
+    included. With all 634 segments it never chained at all: the extension lines below
+    the plate close a rectangle against the plate's own bottom edge, so the dimension
+    run is a genuine cycle and no amount of cycle-finding can tell it from the part.
+
+    ``None`` when the sheet does not make the distinction -- a single weight, no widths
+    recorded, or classes too close together to be meant. Then the caller reads all the
+    ink, exactly as before.
+    """
+    if not widths or len(widths) != len(segments):
+        return None
+    distinct = sorted({round(w, 3) for w in widths if w > 0})
+    if len(distinct) < 2:
+        return None
+    heaviest, next_down = distinct[-1], distinct[-2]
+    if heaviest < next_down * ratio:
+        return None
+    return [i for i, w in enumerate(widths) if round(w, 3) == heaviest]
+
+
 def vector_outline(
     vp: VectorPage, *, min_area: float = MIN_AREA, max_area: float = MAX_AREA, tol: float = JOIN_TOL
 ) -> tuple[Box | None, list[tuple[float, float]] | None, list[str]]:
@@ -274,6 +377,22 @@ def vector_outline(
     notes: list[str] = []
     if not vp.segments:
         return None, None, ["no_segments"]
+    # THE PART FIRST, IF THE SHEET SAYS WHICH LINES ARE THE PART. Reading the heavy ink
+    # alone is what lets the loop close; read every line and the dimension runs below
+    # the plate close cycles of their own against its edge. Falls through to the whole
+    # page when the drawing draws everything the same weight, or when the heavy ink
+    # does not resolve to an outline.
+    heavy = thick_segments(vp.segments, vp.widths)
+    if heavy and len(heavy) >= 3 and len(heavy) < len(vp.segments):
+        lean = VectorPage(
+            width_pt=vp.width_pt, height_pt=vp.height_pt,
+            segments=[vp.segments[i] for i in heavy],
+            widths=[vp.widths[i] for i in heavy],
+        )
+        bbox, polygon, sub = vector_outline(lean, min_area=min_area, max_area=max_area, tol=tol)
+        if polygon is not None and "outline_bbox_fallback" not in sub:
+            return bbox, polygon, [f"thick_ink={len(heavy)}/{len(vp.segments)}", *sub]
+        notes.append(f"thick_ink_declined={len(heavy)}")
     best: tuple[float, Box, list[int]] | None = None
     rejected = 0
     for comp in _components(vp.segments, tol):
