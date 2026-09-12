@@ -38,8 +38,14 @@ def _openscad_semantic_features(lines: list[str], features: list, extrude_hn: st
             elif ft in ("slot", "obround"):
                 length, width = float(p["length"]), float(p["width"])
                 off = max((length - width) / 2, 0.0)
+                # `angle` was ignored here while CadQuery's `slot2D` honours it, so a slot
+                # the drawing runs vertically previewed horizontal -- the STEP and the
+                # preview were different parts (2026-09-12). The hull is still built along
+                # X and then turned, so nothing about the existing case changes.
+                ang = float(p.get("angle", 0) or 0)
+                rot = f"rotate([0,0,{_fmt_num(ang)}]) " if abs(ang) > 1e-9 else ""
                 lines.append(
-                    f"  translate([{cx}, {cy}, -1]) hull() {{ "
+                    f"  translate([{cx}, {cy}, -1]) {rot}hull() {{ "
                     f"translate([{_fmt_num(-off)},0,0]) cylinder(h={extrude_hn}+2, d={_fmt_num(width)}); "
                     f"translate([{_fmt_num(off)},0,0]) cylinder(h={extrude_hn}+2, d={_fmt_num(width)}); }}"
                 )

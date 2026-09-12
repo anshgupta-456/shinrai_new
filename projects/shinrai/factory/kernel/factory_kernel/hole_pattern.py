@@ -155,6 +155,31 @@ _SLOT_BY_WIDTH = re.compile(
 )
 
 
+def slot_callouts_by_width(text: str) -> list[tuple[int, float]]:
+    """``(count, width)`` for every `n-φd長穴` -- a slot called out by its WIDTH alone.
+
+    The sized spelling `n-長穴 W×L` is `parse_slot_callouts`; this is the other one, where
+    the drawing gives the width and leaves the length to the view. De-duplicated on
+    (count, width), because the doc lane writes the callout and then glosses it.
+    """
+    out: list[tuple[int, float]] = []
+    seen: set[tuple[int, float]] = set()
+    for m in _SLOT_BY_WIDTH.finditer(text or ""):
+        try:
+            count = int(m.group(1))
+            width = float(m.group(2).replace(",", ".").replace("，", ".").replace("．", "."))
+        except (TypeError, ValueError):
+            continue
+        if not (1 <= count <= DRILL_MAX_COUNT) or not (SLOT_MIN_MM <= width <= SLOT_MAX_MM):
+            continue
+        key = (count, width)
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append(key)
+    return out
+
+
 def stated_slot_count(text: str) -> int:
     """How many slots the sheet states, in either spelling.
 

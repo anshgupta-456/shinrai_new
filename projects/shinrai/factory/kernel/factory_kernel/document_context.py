@@ -157,6 +157,48 @@ def infer_doc_kind(text: str) -> DocKind:
     return "mixed"
 
 
+#: Repetition over a document's SUBSTANTIVE lines beyond which it has stopped reading and
+#: started looping. Measured across the corpus 2026-09-12: every drawing that reads
+#: normally scores 0.0 to 0.125 -- and that 0.125 is a multi-part sheet which really does
+#: repeat its part table -- while the one that looped scored 0.468. The gap is wide enough
+#: that this is not a tuning knob.
+DOC_LOOP_RATIO = 0.30
+#: Below this many substantive lines the ratio means nothing: a short title block can
+#: repeat a line innocently.
+DOC_LOOP_MIN_LINES = 20
+#: A line has to carry content to count. Table rules, borders and separator runs repeat by
+#: design -- on the looping sheet one ASCII frame line appeared thirty-three times -- and
+#: counting those would make every bordered table look degenerate.
+_SUBSTANTIVE_LINE = re.compile("[0-9A-Za-z\u3040-\u30ff\u4e00-\u9fff]")
+_RULE_LINE = re.compile(r"^[|+\-\s=_*]+$")
+
+
+def doc_text_looped(text: str) -> tuple[bool, float]:
+    """``(looped, ratio)`` -- whether the document lane has fallen into repeating itself.
+
+    A vision model generating a long document can enter a loop and emit the same block
+    over and over. What comes out still LOOKS like a reading, and every stage downstream
+    treats it as one.
+
+    MEASURED 2026-09-12 on 7098-TN, a plate with a diagonal corner. Its doc lane repeated
+    a `Top Section / Bottom Section` block five times and an ASCII table frame
+    thirty-three times, and from that the reader invented a two-section staircase outline
+    the drawing does not contain, with hole coordinates contradicting the holes it had
+    itself placed. The job was refused -- on the strength of the geometry disagreeing,
+    not of the reading being junk -- so the operator was told to edit hole centres on a
+    part whose entire outline was fiction.
+    """
+    lines = [ln.strip() for ln in (text or "").splitlines()]
+    subs = [
+        ln for ln in lines
+        if len(ln) >= 12 and _SUBSTANTIVE_LINE.search(ln) and not _RULE_LINE.match(ln)
+    ]
+    if len(subs) < DOC_LOOP_MIN_LINES:
+        return False, 0.0
+    ratio = 1.0 - (len(set(subs)) / len(subs))
+    return ratio >= DOC_LOOP_RATIO, round(ratio, 3)
+
+
 def parse_document_context(ocr_text: str, *, source_path: str = "") -> DocumentContext:
     """Extract manufacturing metadata an engineer would read before modeling."""
     text = (ocr_text or "").replace("\r", "\n")

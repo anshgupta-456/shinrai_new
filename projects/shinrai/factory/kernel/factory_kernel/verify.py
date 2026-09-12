@@ -259,6 +259,14 @@ _LABELED_PART_WORD = re.compile(
 )
 
 
+#: A line that announces notes rather than parts. Whatever numbering it carries belongs
+#: to the notes -- `注意事項`, `備考`, `Note(s)`, `Remarks`.
+_NOTES_LINE = re.compile(
+    r"(?m)^.*(?:\u6ce8\u610f\u4e8b\u9805|\u5099\u8003|\u6ce8\u8a18|\bnotes?\b|\bremarks?\b).*$",
+    re.IGNORECASE,
+)
+
+
 def _count_labeled_parts(ocr_text: str) -> int:
     text = ocr_text or ""
     marks = set(_LABELED_PART_LINE.findall(text))
@@ -267,8 +275,19 @@ def _count_labeled_parts(ocr_text: str) -> int:
         for g in m.groups():
             if g:
                 marks.add(g)
-    # Also count distinct circled numerals anywhere (①…⑩) when ≥2 appear.
-    circled = set(re.findall(r"[①②③④⑤⑥⑦⑧⑨⑩]", text))
+    # Also count distinct circled numerals anywhere (①…⑩) when >=2 appear -- EXCEPT the
+    # ones numbering a notes list, which is what a 注意事項 block is made of.
+    #
+    # MEASURED 2026-09-12 on the 80 x 80 flange, whose title block carries
+    # `注意事項 | ① 角部はバリ取りの事` and an empty `②`. Two circled numerals, so a
+    # single-part drawing was called multi-part and blocked -- and only sometimes, because
+    # whether the doc lane transcribes both markers varies run to run, which is the worst
+    # way for a gate to behave. A numeral on a line that announces notes is numbering a
+    # note.
+    circled = {
+        n for line in _NOTES_LINE.sub(" ", text).splitlines()
+        for n in re.findall(r"[①②③④⑤⑥⑦⑧⑨⑩]", line)
+    }
     if len(circled) >= 2:
         marks |= circled
     return len(marks)

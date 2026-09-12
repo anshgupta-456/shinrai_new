@@ -439,6 +439,120 @@ def _stamp_cv_holes(
     return out
 
 
+def fit_slots_from_ink(
+    ir: dict[str, Any],
+    geom: "CVGeometry",
+    *,
+    ocr_text: str,
+    image_path: Path,
+    w_mm: float,
+    h_mm: float,
+) -> tuple[dict[str, Any], list[str]]:
+    """Turn the holes a `n-phi d長穴` callout names into real slots, using the drawn ink.
+
+    THE CALLOUT SAYS HOW MANY AND HOW WIDE; THE INK SAYS HOW LONG. `3-Φ12長穴` gives three
+    slots of width 12 and no length at all -- the length is dimensioned on the view, or
+    not dimensioned -- so the sheet alone can only ever produce round holes of the stated
+    width, which is what shipped with a `slot_length_note` beside it (074-NAM).
+
+    A measurement is believed only when its SHORT axis agrees with the width the sheet
+    states. That is the check that matters: where a leader line lands on a hole, the
+    enclosed region swallows it and the short axis comes back 20 % wide, and such a
+    reading is dropped rather than used (MEASURED 2026-09-12 -- two of this sheet's three
+    slots measure cleanly, the third has the `3-Φ12長穴` leader running into it).
+
+    Which holes ARE the slots is then decided by the callout's count, not by how many
+    happened to measure well: the elongated ones first, and if they are fewer than the
+    count, their row-mates -- holes of the same size on the same line, which is what one
+    callout naming three of them means. The length is the median of the readings that
+    were believed, so a single stretched measurement cannot carry the set.
+    """
+    from factory_kernel.hole_pattern import slot_callouts_by_width
+
+    from .geometry_cv import SLOT_ASPECT_MIN, SLOT_WIDTH_REL_TOL, measure_drawn_extent
+
+    callouts = slot_callouts_by_width(ocr_text or "")
+    if not callouts or geom.outline is None:
+        return ir, []
+    holes = [f for f in (ir.get("features") or [])
+             if isinstance(f, dict) and f.get("kind") == "hole"]
+    if not holes:
+        return ir, []
+
+    def _extent(hole, width):
+        c = hole.get("center") or [0, 0]
+        return measure_drawn_extent(
+            image_path, geom.outline, part_mm=(w_mm, h_mm),
+            centre_mm=(float(c[0]), float(c[1])), width_mm=width,
+        )
+
+    notes: list[str] = []
+    converted: dict[str, dict[str, Any]] = {}
+    for count, width in callouts:
+        cands = [h for h in holes
+                 if str(h.get("id")) not in converted
+                 and abs(float(h.get("diameter") or 0) - width) <= width * SLOT_WIDTH_REL_TOL]
+        if not cands:
+            continue
+        measured = []
+        for h in cands:
+            got = _extent(h, width)
+            if got is None:
+                continue
+            dx, dy = got
+            lo, hi = min(dx, dy), max(dx, dy)
+            if lo <= 0 or abs(lo - width) > width * SLOT_WIDTH_REL_TOL:
+                continue                     # the region swallowed something else
+            measured.append((h, lo, hi, dy > dx))
+        elongated = [m for m in measured if m[2] / m[1] >= SLOT_ASPECT_MIN]
+        if not elongated:
+            continue                         # nothing drawn long: they stay holes
+        # CALIBRATE THE LENGTH AGAINST THE WIDTH WE KNOW. What is measured is the region
+        # the ring ENCLOSES, so both axes read short by the line width -- on this sheet
+        # 11.2 against a stated 12. The short axis has a known true value, so the same
+        # shortfall corrects the long one: 15.86 + (12 - 11.2) = 16.7, against a slot the
+        # drawing dimensions as 12 + 5. Without it every slot is modelled about a
+        # millimetre short.
+        lengths = sorted(m[2] + max(0.0, width - m[1]) for m in elongated)
+        length = lengths[len(lengths) // 2]
+        vertical = sum(1 for m in elongated if m[3]) > len(elongated) / 2.0
+        chosen = [m[0] for m in elongated]
+        if len(chosen) < count:
+            # The line the measured slots share: for a vertical slot the row is its y.
+            axis = 1 if vertical else 0
+            lines = [float((m[0].get("center") or [0, 0])[axis]) for m in elongated]
+            for h in cands:
+                if len(chosen) >= count or h in chosen:
+                    continue
+                v = float((h.get("center") or [0, 0])[axis])
+                if any(abs(v - ln) <= width for ln in lines):
+                    chosen.append(h)
+        for h in chosen[:count]:
+            hid = str(h.get("id") or "")
+            c = h.get("center") or [0, 0]
+            converted[hid] = {
+                "kind": "feature", "id": hid, "feature_type": "slot",
+                "center": [float(c[0]), float(c[1])],
+                "params": {"length": round(float(length), 2),
+                           "width": round(float(width), 2),
+                           "angle": 90.0 if vertical else 0.0},
+                "source": "cv",
+            }
+        notes.append("slot_fit=%d@%gx%g" % (len(chosen[:count]), width, round(length, 2)))
+
+    if not converted:
+        return ir, []
+    out = dict(ir)
+    out["features"] = [
+        converted.get(str(f.get("id")), f) if isinstance(f, dict) else f
+        for f in (out.get("features") or [])
+    ]
+    md = dict(out.get("metadata") or {}) if isinstance(out.get("metadata"), dict) else {}
+    md["slots_fitted_from_ink"] = sorted(converted)
+    out["metadata"] = md
+    return out, notes
+
+
 def apply_cv_to_pipeline_ir(
     ir: dict[str, Any] | None,
     *,
@@ -631,4 +745,10 @@ def apply_cv_to_pipeline_ir(
             md.update(meta)
             working["metadata"] = md
 
+    working, slot_notes = fit_slots_from_ink(
+        working, geom, ocr_text=ocr_text, image_path=Path(image_path),
+        w_mm=float(w_mm), h_mm=float(h_mm),
+    )
+    if slot_notes:
+        meta.setdefault("cv_notes", []).extend(slot_notes)
     return working, meta, boost

@@ -880,6 +880,91 @@ def _admit_station_rows(
     return admitted
 
 
+#: How far a measured short axis may sit from the width the sheet STATES and still be
+#: believed. Beyond it the region has swallowed something else -- a leader line landing on
+#: the hole, a neighbouring dimension -- and the measurement is discarded rather than used.
+SLOT_WIDTH_REL_TOL = _frac("FACTORY_CVG_SLOT_WIDTH_TOL", 0.25)
+#: Long axis over short axis beyond which a drawn hole is elongated rather than round.
+#: A circle measures 1.0 and the tracing noise on these sheets runs to about 1.1.
+SLOT_ASPECT_MIN = _frac("FACTORY_CVG_SLOT_ASPECT", 1.25)
+
+
+def measure_drawn_extent(
+    image_path: Path | None,
+    outline: "PartOutline | None",
+    *,
+    part_mm: tuple[float, float],
+    centre_mm: tuple[float, float],
+    width_mm: float,
+) -> tuple[float, float] | None:
+    """The drawn size of the feature at ``centre_mm``, as ``(width, height)`` in mm.
+
+    Measured from the region the ring ENCLOSES, which is the one part of the drawing a
+    centreline cannot corrupt: the dash-dot cross cuts that region into quadrants but
+    does not extend it, so the union of the quadrants touching the centre is the ring's
+    inside. Contour tracing, flood fill from the centre and ray casting all fail here
+    for the same reason -- every hole on these sheets has two centrelines and often a
+    leader running through it (MEASURED 2026-09-12, 074-NAM).
+
+    ``width_mm`` is the width the sheet STATES, and it is used twice: to size the
+    window, and to size the neighbourhood a quadrant must touch to count. ``None`` when
+    nothing is enclosed there.
+    """
+    if cv2 is None or np is None or image_path is None or outline is None:
+        return None
+    if width_mm <= 0:
+        return None
+    img = cv2.imread(str(image_path), cv2.IMREAD_GRAYSCALE)
+    if img is None:
+        return None
+    x0, y0, x1, y1 = outline.px_bbox
+    bw, bh = (x1 - x0), (y1 - y0)
+    w_mm, h_mm = float(part_mm[0]), float(part_mm[1])
+    if bw <= 0 or bh <= 0 or w_mm <= 0 or h_mm <= 0:
+        return None
+    mmx, mmy = w_mm / bw, h_mm / bh
+    ink = cv2.threshold(img, 0, 255, cv2.THRESH_BINARY_INV | cv2.THRESH_OTSU)[1]
+    # Close the gaps a centreline leaves where it crosses the ring, so the enclosed
+    # region really is enclosed and the flood below cannot leak out through them.
+    ink = cv2.dilate(ink, np.ones((3, 3), np.uint8), 1)
+    win = width_mm * 2.2
+    cx = x0 + centre_mm[0] / w_mm * bw
+    cy = y0 + (h_mm - centre_mm[1]) / h_mm * bh
+    wx, wy = int(win / mmx), int(win / mmy)
+    if wx < 3 or wy < 3:
+        return None
+    sub = ink[max(0, int(cy - wy)):int(cy + wy), max(0, int(cx - wx)):int(cx + wx)]
+    if sub.size == 0:
+        return None
+    h, w = sub.shape
+    free = (sub == 0).astype(np.uint8)
+    mask = np.zeros((h + 2, w + 2), np.uint8)
+    for xx in range(w):                       # every border pixel is outside
+        for yy in (0, h - 1):
+            if free[yy, xx] == 1:
+                cv2.floodFill(free, mask, (xx, yy), 2)
+    for yy in range(h):
+        for xx in (0, w - 1):
+            if free[yy, xx] == 1:
+                cv2.floodFill(free, mask, (xx, yy), 2)
+    interior = (free == 1).astype(np.uint8)
+    n, lab, stats, _cent = cv2.connectedComponentsWithStats(interior, 8)
+    rx, ry = (width_mm * 0.55) / mmx, (width_mm * 0.55) / mmy
+    cxp, cyp = w / 2.0, h / 2.0
+    sel = np.zeros_like(interior)
+    for i in range(1, n):
+        if stats[i, cv2.CC_STAT_AREA] < 15:
+            continue
+        bx, by = stats[i, cv2.CC_STAT_LEFT], stats[i, cv2.CC_STAT_TOP]
+        bwi, bhi = stats[i, cv2.CC_STAT_WIDTH], stats[i, cv2.CC_STAT_HEIGHT]
+        if bx <= cxp + rx and bx + bwi >= cxp - rx and by <= cyp + ry and by + bhi >= cyp - ry:
+            sel |= (lab == i).astype(np.uint8)
+    ys, xs = np.nonzero(sel)
+    if len(xs) == 0:
+        return None
+    return ((xs.max() - xs.min() + 1) * mmx, (ys.max() - ys.min() + 1) * mmy)
+
+
 def _snap_to_chain(
     holes: list[HoleInPart],
     stations: tuple[list[float], list[float]] | None,

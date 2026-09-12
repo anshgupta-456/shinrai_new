@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any, NamedTuple
 
 from factory_kernel.clarify_policy import always_emit, blocks_geometry, is_blocking, is_soft
-from factory_kernel.document_context import score_page_for_drawing
+from factory_kernel.document_context import doc_text_looped, score_page_for_drawing
 from factory_kernel.page_report import build_page_report
 from factory_kernel.feature_cap import cap_features
 from factory_kernel.hole_normalize import normalize_holes_in_plate
@@ -1403,6 +1403,10 @@ async def _run_factory_fugu_pipeline(
     worker = ""
     brief = None
 
+    # Anything the document lane needs to tell the operator, carried out to `soft_notes`
+    # below -- the lane runs long before that list exists.
+    doc_lane_notes: list[dict[str, Any]] = []
+
     # Defined HERE, above the mechanical stage, because the order-form fast-path below
     # has to be able to ask the vision lane before it declares a sheet undrawable.
 
@@ -1414,6 +1418,33 @@ async def _run_factory_fugu_pipeline(
         print(f"[factory] doc_lane enrich reason={reason}", flush=True)
         md, lane = await hybrid_doc_markdown(ocr_path, vision_pages=vision_images)
         if not md:
+            return
+        # A LANE THAT REPEATS ITSELF HAS STOPPED READING. Enriching from a looped document
+        # hands every stage downstream something that looks rich and is fiction -- on
+        # 7098-TN a `Top Section / Bottom Section` block five times over became a
+        # staircase outline the drawing does not have (2026-09-12). The ingest OCR the run
+        # already holds is poorer and honest, so that is what it keeps.
+        looped, loop_ratio = doc_text_looped(md)
+        if looped:
+            print(
+                f"[factory] doc_lane {lane} looped (ratio {loop_ratio}) - not enriching",
+                flush=True,
+            )
+            doc_lane_notes.append({
+                "code": "doc_lane_looped",
+                "message_en": (
+                    f"The document reader repeated itself ({loop_ratio:.0%} of its lines), "
+                    "so its output was discarded and the drawing was read from OCR alone. "
+                    "Check every dimension against the sheet before generating."
+                ),
+                "message_ja": (
+                    f"文書読取が同じ内容を繰り返したため（行の{loop_ratio:.0%}）、"
+                    "その結果を破棄しOCRのみで読み取りました。"
+                    "生成前に寸法を図面と照合してください。"
+                ),
+            })
+            if isinstance(payload.get("metadata"), dict):
+                payload["metadata"]["doc_lane_looped"] = {"lane": lane, "ratio": loop_ratio}
             return
         uocr_md, doc_lane = md, lane
         payload = enrich_payload_with_doc_md(payload, uocr_md, doc_lane or "pixelrag")
@@ -2362,7 +2393,7 @@ async def _run_factory_fugu_pipeline(
                 vision_result = verified
 
     model_clarify = [c.model_dump() for c in (vision_result.ir.clarify or [])] if vision_result.ir else []
-    soft_notes = [c for c in model_clarify if is_soft(str(c.get("code") or ""))]
+    soft_notes = [c for c in model_clarify if is_soft(str(c.get("code") or ""))] + doc_lane_notes
 
     ir_dict = attach_document_context(
         vision_result.ir.model_dump(), payload, source_path=str(image_path)
