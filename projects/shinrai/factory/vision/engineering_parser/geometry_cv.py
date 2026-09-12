@@ -880,6 +880,76 @@ def _admit_station_rows(
     return admitted
 
 
+def _snap_to_chain(
+    holes: list[HoleInPart],
+    stations: tuple[list[float], list[float]] | None,
+    *, w_mm: float, h_mm: float,
+) -> int:
+    """Put admitted holes ON the grid the sheet's own dimension chain states.
+
+    A station corroborates a centre within STATION_TOL_MM, and that tolerance is about
+    ADMISSION -- is this ring a hole the drawing put there. Once a hole is admitted the
+    question is different: the sheet says where its holes are, a printed chain outranks a
+    measured centre (ocr_callout 5 against cv 4), so the hole belongs on the chain even
+    when its ring was fitted a couple of millimetres off.
+
+    MEASURED 2026-09-12 on 074-NAM as uploaded from the UI. Its chain states
+    `10 | 143 | 143 | 10` across and `16 | 24 | 10` down, so the six holes sit on
+    x 10/153/296 by y 16/40. Three were admitted by SIZE (`printed_phi`, a Ø12 match) and
+    kept their measured centres: (297.6, 13.55), (151.3, 13.96), (153.1, 41.06) -- out by
+    up to 2.45 mm, because three of the six are `長穴` slots and a ring fitted to an
+    elongated slot sits off its true centre.
+
+    TEXT CHAINS ONLY, and that is the whole guard. `stations_from_text` returns a chain
+    only when it SUMS to the overall, so every station on that axis is known and a hole
+    must be on one of them. Ink stations are the ends of whatever dimension lines were
+    found -- partial by nature -- and snapping to those would move a hole onto a
+    neighbour's line: on the flange the ink lane found one x station at 71.7 for a part
+    that truly has columns at 71 and 70.05, and snapping would have put its M5s on the
+    M8 column. Nothing snaps to a station it is not nearer to than any other, either.
+    """
+    if not stations:
+        return 0
+    moved = 0
+    for axis, line, span in (("u", stations[0], w_mm), ("v", stations[1], h_mm)):
+        if not line or span <= 0:
+            continue
+        ordered = sorted(line)
+        for hole in holes:
+            if not hole.corroborated_by:
+                continue
+            value = hole.u * w_mm if axis == "u" else (1.0 - hole.v) * h_mm
+            nearest = min(ordered, key=lambda s: abs(s - value))
+            # EQUIDISTANT MEANS THE CHAIN DOES NOT SAY. A centre exactly between two
+            # stations belongs to neither, and `min` would hand it to whichever sorts
+            # first -- decided, in a measured case, by floating-point noise a few parts
+            # in 10^15 wide. Ties are left where they were measured.
+            ranked = sorted(abs(s - value) for s in ordered)
+            if len(ranked) > 1 and (ranked[1] - ranked[0]) <= 1e-6:
+                continue
+            others = [s for s in ordered if s != nearest]
+            # TWO BOUNDS, and the second is the one that matters. Half the distance to
+            # the next station keeps a hole from ever crossing to a station it is not
+            # already nearest to (a hole exactly midway does not move at all). But on
+            # this part that half-gap is 71.5 mm, which would drag a ring 53 mm across
+            # the plate onto a station -- so the move is also capped at the hole's own
+            # SIZE: a centre within a diameter of a stated station is that station's
+            # hole, and one further off is a different feature or a misdetection, and
+            # either way not something to relocate quietly.
+            gap = min((abs(s - nearest) for s in others), default=span)
+            bound = min(gap / 2.0, max(float(hole.diameter_mm or 0.0), STATION_TOL_MM))
+            if abs(nearest - value) >= bound:
+                continue
+            if abs(nearest - value) <= 1e-9:
+                continue
+            if axis == "u":
+                hole.u = nearest / w_mm
+            else:
+                hole.v = 1.0 - nearest / h_mm
+            moved += 1
+    return moved
+
+
 def _relax_on_crop(
     image_path: Path, outline: PartOutline, img_w: float, img_h: float, *,
     part_mm: tuple[float, float], expected_holes: int | None,
@@ -994,6 +1064,9 @@ def _relax_on_crop(
             if expected_holes and len(best) >= expected_holes:
                 break
     if best:
+        snapped = _snap_to_chain(best, stations, w_mm=w_mm, h_mm=h_mm)
+        if snapped:
+            notes.append("cv_snapped_to_chain=%d" % snapped)
         notes.append("cv_relaxed_accumulator=%g" % best_acc)
         notes.append("cv_corroborated=%d" % len(best))
         notes.append("cv_corroborated_by=" + ",".join(sorted({h.corroborated_by for h in best})))

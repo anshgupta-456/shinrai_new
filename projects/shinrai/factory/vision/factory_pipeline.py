@@ -2944,7 +2944,10 @@ def apply_cv_and_bolt_repair(
     at the call sites where it is visible rather than being hidden behind a flag.
     """
     from engineering_parser.cv_live import repair_disk_bolts_from_ocr
-    from factory_kernel.hole_normalize import reconcile_pitch_bound_as_coordinate
+    from factory_kernel.hole_normalize import (
+        promote_inner_circles_to_holes,
+        reconcile_pitch_bound_as_coordinate,
+    )
     from factory_kernel.hole_pattern import parse_hole_pattern as _php
 
     # A pitch the model bound as one hole's coordinate is settled HERE, for the reason
@@ -2955,6 +2958,11 @@ def apply_cv_and_bolt_repair(
     # divergence the docstring above describes. Idempotent, so the main route's own
     # normalize pass having already settled it costs nothing.
     ir, pitch_notes = reconcile_pitch_bound_as_coordinate(ir)
+    # A circle drawn inside the part that no op extrudes is a bore, and every emitter
+    # ignores it -- so it becomes a hole here, once, where all of them can see it.
+    ir, promoted_bores = promote_inner_circles_to_holes(ir)
+    if promoted_bores:
+        print(f"[factory] promoted inner circles to holes: {promoted_bores}", flush=True)
     if pitch_notes:
         clarify = list(ir.get("clarify") or [])
         clarify.extend(pitch_notes)

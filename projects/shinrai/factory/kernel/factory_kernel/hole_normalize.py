@@ -41,6 +41,123 @@ def hole_inside_plate(hole: dict[str, Any], rect: dict[str, Any], *, margin: flo
     return x0 + r <= hx <= x0 + w - r and y0 + r <= hy <= y0 + h - r
 
 
+def promote_inner_circles_to_holes(ir: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
+    """A circle drawn inside the part, that nothing extrudes, is a BORE.
+
+    MEASURED 2026-09-12 on an 80 x 80 flange uploaded from the UI. Its Ø12 centre hole
+    reached the IR as a CircleEntity -- a second profile beside the outline -- and the
+    extrude op names only the outline. The emitters build geometry for a circle solely
+    when it IS the extrude profile, so the SCAD declared `diameter_circle_center = 12`
+    and then cut nothing: the operator saw eight tapped holes and a flat patch where the
+    bore should be. A circle can only mean one of three things on a part drawing -- the
+    outline, a separate body, or a hole through this one -- and the first two are
+    excluded here by construction.
+
+    Excluded by construction:
+      * the extrude/revolve profile itself, and anything an op names;
+      * a circle not wholly inside the profile, which is a separate body, not a feature
+        of this one;
+      * anything on a model with no single extruded profile to be inside of.
+
+    The promotion is recorded, and the diameter and centre are carried across untouched:
+    this changes what the IR SAYS the circle is, never what it measures.
+    """
+    entities = [e for e in (ir.get("entities") or []) if isinstance(e, dict)]
+    ops = [o for o in (ir.get("ops") or []) if isinstance(o, dict)]
+    circles = [e for e in entities if e.get("kind") == "circle"]
+    if not circles or not ops:
+        return ir, []
+    named = {str(o.get("profile") or "") for o in ops}
+    profile_id = next(
+        (str(o.get("profile") or "") for o in ops
+         if str(o.get("kind") or "") == "extrude" and float(o.get("height") or 0) > 0),
+        "",
+    )
+    if not profile_id:
+        return ir, []
+    outline = next((e for e in entities if str(e.get("id") or "") == profile_id), None)
+    if outline is None:
+        return ir, []
+    bounds = _entity_bounds(outline)
+    if bounds is None:
+        return ir, []
+    x0, y0, x1, y1 = bounds
+    promoted: list[str] = []
+    features = list(ir.get("features") or [])
+    keep: list[dict[str, Any]] = []
+    for e in entities:
+        eid = str(e.get("id") or "")
+        if e.get("kind") != "circle" or eid in named:
+            keep.append(e)
+            continue
+        try:
+            d = float(e.get("diameter") or 0.0)
+            cx, cy = (float(v) for v in (e.get("center") or [None, None]))
+        except (TypeError, ValueError):
+            keep.append(e)
+            continue
+        r = d / 2.0
+        if d <= 0 or not (x0 <= cx - r and cx + r <= x1 and y0 <= cy - r and cy + r <= y1):
+            keep.append(e)             # not wholly inside: a separate body, left alone
+            continue
+        features.append({
+            "kind": "hole", "id": eid, "center": [cx, cy], "diameter": d,
+            "position_source": "read",
+        })
+        promoted.append(eid)
+    if not promoted:
+        return ir, []
+    out = dict(ir)
+    out["entities"] = keep
+    out["features"] = features
+    meta = dict(out.get("metadata") or {}) if isinstance(out.get("metadata"), dict) else {}
+    meta["circles_promoted_to_holes"] = promoted
+    out["metadata"] = meta
+    return out, promoted
+
+
+def _entity_bounds(ent: dict[str, Any]) -> tuple[float, float, float, float] | None:
+    """(x0, y0, x1, y1) of a rect, circle, polygon or path entity."""
+    kind = ent.get("kind")
+    try:
+        if kind == "rect":
+            cx, cy = (float(v) for v in (ent.get("corner") or [0.0, 0.0]))
+            w, h = float(ent.get("width") or 0), float(ent.get("height") or 0)
+            return (cx, cy, cx + w, cy + h) if w > 0 and h > 0 else None
+        if kind == "circle":
+            cx, cy = (float(v) for v in (ent.get("center") or [0.0, 0.0]))
+            r = float(ent.get("diameter") or 0) / 2.0
+            return (cx - r, cy - r, cx + r, cy + r) if r > 0 else None
+        if kind == "polygon":
+            pts = [(float(p[0]), float(p[1])) for p in (ent.get("points") or []) if len(p) >= 2]
+        elif kind == "path":
+            pts = _flatten_path_points(ent)
+        else:
+            return None
+    except (TypeError, ValueError, IndexError):
+        return None
+    if len(pts) < 3:
+        return None
+    xs = [p[0] for p in pts]; ys = [p[1] for p in pts]
+    return (min(xs), min(ys), max(xs), max(ys))
+
+
+def _flatten_path_points(ent: dict[str, Any]) -> list[tuple[float, float]]:
+    from factory_kernel.ir import parse_sketch_ir
+    from factory_kernel.paths import path_points
+
+    parsed = parse_sketch_ir({
+        "units": "mm", "view": "front", "entities": [ent],
+        "features": [], "dimensions": [], "ops": [],
+    })
+    if not (parsed.ir and parsed.ir.entities):
+        return []
+    try:
+        return path_points(parsed.ir.entities[0], on_impossible="chord")
+    except Exception:  # noqa: BLE001
+        return []
+
+
 def _primary_path_points(entities: list[dict[str, Any]]) -> list[tuple[float, float]]:
     """The largest path/polygon outline, flattened. ``[]`` when there is none."""
     from factory_kernel.ir import parse_sketch_ir

@@ -240,9 +240,29 @@ _LABELED_PART_MARKDOWN = re.compile(
 )
 
 
+#: A part named in WORDS with a number after it -- `Part 1`, `部品2`, `品番 3`. The doc
+#: lane writes a multi-part sheet as English headings and a table, not as ①②③, so none of
+#: the patterns above saw it.
+#:
+#: MEASURED 2026-09-12 on 074-DUY, a sheet carrying three different parts in three
+#: thicknesses -- `Part 1: SS4.5 Laser Cut (4 pcs)`, `Part 2: SS2.3 Laser Cut (4 pcs)`,
+#: `Part 3: SS2.3 Bent (2 pcs)`, said five times over between a table and the headings.
+#: `_count_labeled_parts` answered 0, `multi_part_drawing` never fired, and one
+#: 420 x 507 plate was modelled for the lot of them.
+#:
+#: The NUMBER is the identity, so the same part named in a table and again in a heading
+#: counts once. A bare `part` with no number matches nothing, and one part alone is not a
+#: multi-part sheet -- the gate that uses this asks for two.
+_LABELED_PART_WORD = re.compile(
+    r"(?:\bparts?|部品|品番|品目)\s*(?:No\.?|#)?\s*([1-9]\d?)\b",
+    re.IGNORECASE,
+)
+
+
 def _count_labeled_parts(ocr_text: str) -> int:
     text = ocr_text or ""
     marks = set(_LABELED_PART_LINE.findall(text))
+    marks |= {"part:" + n for n in _LABELED_PART_WORD.findall(text)}
     for m in _LABELED_PART_MARKDOWN.finditer(text):
         for g in m.groups():
             if g:
