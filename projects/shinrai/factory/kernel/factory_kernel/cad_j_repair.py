@@ -98,6 +98,35 @@ def _repair_hole_count(
     holes = [f for f in features if isinstance(f, dict) and f.get("kind") == "hole"]
     if len(holes) >= expected:
         return None
+    # A ROW OF GUESSES IS NOT WORTH A LOCATED HOLE. This replaces every existing hole
+    # with an evenly-spaced midline row, which is right when there is nothing to lose and
+    # wrong the moment any hole was actually placed: `midline_default` is the weakest
+    # source in the vocabulary and a CV ring on an ink station or a read coordinate is
+    # among the strongest, so the swap inverts the evidence order the whole pipeline is
+    # built on. MEASURED 2026-09-12 on an 80 x 80 flange: five holes corroborated by ink
+    # stations became twelve in a line down the middle of the plate.
+    #
+    # WHERE THE LINE IS. One hole is a position; two or more are a PATTERN. The repair's
+    # own contract is to "redistribute existing holes", and redistributing a single hole
+    # into a row is exactly that -- a lone hole at the plate's centre is the shape the
+    # vision model returns when it must put one somewhere, and `test_a_model_supplied_
+    # centre_is_proposed_not_read` records that such a hole reaches the IR labelled
+    # `read`, indistinguishable from a real reading. Spreading it out loses nothing.
+    #
+    # Two or more located holes at distinct places already describe a spacing the sheet
+    # produced, and a uniform midline row carries none: replacing them destroys evidence
+    # to satisfy a count. Holes that were themselves laid out never count -- re-laying
+    # out a lay-out loses nothing either.
+    from factory_kernel.ir import LAID_OUT_POSITION_SOURCES
+
+    located = {
+        (round(_safe_float((h.get("center") or [0, 0])[0]) or 0.0, 3),
+         round(_safe_float((h.get("center") or [0, 0])[1]) or 0.0, 3))
+        for h in holes
+        if str(h.get("position_source") or "read") not in LAID_OUT_POSITION_SOURCES
+    }
+    if len(located) >= 2:
+        return None
 
     # Find plate dims for redistribution
     plate = None

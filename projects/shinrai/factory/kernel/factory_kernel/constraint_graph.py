@@ -132,15 +132,26 @@ _RE_EQUAL_HOLES = re.compile(
 
 
 def _expected_holes(ocr_text: str) -> int:
-    total = 0
-    for m in _MULTI_FEATURE.finditer(ocr_text or ""):
-        try:
-            n = int(m.group(1))
-        except (TypeError, ValueError):
-            continue
-        if 2 <= n <= 64:
-            total += n
-    return total
+    """How many holes the sheet STATES -- asked through the one counter that decides.
+
+    This was a THIRD copy of "sum the n- callouts", and it had learned neither rule the
+    other two carry: a callout is a STATEMENT about the part rather than an occurrence in
+    a string, and a radius is not a hole. The doc lane writes a structured section and
+    then glosses it, so `4-M8` and `4-M5` appear on several lines each.
+
+    MEASURED 2026-09-12 on an 80 x 80 flange: this returned 12 where
+    `verify._expected_feature_count` and `feature_cap.expected_hole_count` both returned
+    8, and `_repair_hole_count` -- which exists to satisfy the VERIFIER's count -- laid
+    out twelve holes in a row to meet a number the verifier never asked for.
+
+    `feature_cap.expected_hole_count` records the same fix for the second copy ("asked
+    here through the same helpers so the two counters cannot drift apart again"); this is
+    the third, and now there is one. Deferred import: `verify` is a heavier module and
+    imports nothing from here, so the dependency only runs one way.
+    """
+    from factory_kernel.verify import _expected_feature_count
+
+    return _expected_feature_count(ocr_text or "")
 
 
 def _build_edges(

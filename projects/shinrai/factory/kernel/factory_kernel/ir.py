@@ -303,6 +303,16 @@ class HoleFeature(BaseModel):
     ] = "read"
 
 
+#: The ``position_source`` values that mean THIS PIPELINE chose the place, because
+#: nothing on the drawing located it. A part whose holes are laid out is a part whose
+#: hole POSITIONS are a guess, however well its count and sizes were read, and it must
+#: say so wherever it travels -- see `factory_ocr.stamp_complexity_clarify`.
+#:
+#: A subset of the Literal above by construction; `tests/test_every_provenance_is_valid`
+#: holds it there.
+LAID_OUT_POSITION_SOURCES: frozenset[str] = frozenset({"midline_default", "callout_layout"})
+
+
 class RectCutoutFeature(BaseModel):
     """Rectangular through-cut (window/slot) subtracted from the plate profile."""
 

@@ -14,6 +14,7 @@ import httpx
 from rescue_log import note_rescue_failure
 
 from factory_kernel.document_context import form_without_drawing_geometry, parse_document_context
+from factory_kernel.ir import LAID_OUT_POSITION_SOURCES
 from factory_kernel.merge import parse_ocr_dimensions, strip_markup
 from factory_kernel.verify import _expected_feature_count, _count_labeled_parts
 
@@ -497,8 +498,21 @@ def stamp_complexity_clarify(ir: dict[str, Any], text: str) -> dict[str, Any]:
     # holes. The 633 drawing went from "6 expected, 2 modelled" to six holes evenly laid
     # along a centreline with an empty clarify list (MEASURED 2026-09-11). The count is
     # now right and the places are still a guess, so the guess is what gets said.
+    # ASK THE HOLES, NOT A FLAG BESIDE THEM. This read `metadata.holes_placed_from`,
+    # which only the callout-layout lane sets -- so holes laid out by any OTHER lane
+    # raised nothing. MEASURED 2026-09-12 on an 80 x 80 flange: the count repair replaced
+    # five located holes with twelve `midline_default` ones evenly spaced along the
+    # centreline, and the job shipped `quote_ready`, score 1.0, with an EMPTY clarify
+    # list -- a fabricated hole pattern presented as fact, which is the one thing this
+    # pipeline must never do. A hole records where its position came from; that record is
+    # the authority, and a metadata key that one lane happens to set is not.
     meta = ir.get("metadata") if isinstance(ir.get("metadata"), dict) else {}
-    if meta.get("holes_placed_from") == "callout_layout":
+    laid_out = [
+        f for f in (ir.get("features") or [])
+        if isinstance(f, dict) and f.get("kind") == "hole"
+        and str(f.get("position_source") or "") in LAID_OUT_POSITION_SOURCES
+    ]
+    if meta.get("holes_placed_from") == "callout_layout" or laid_out:
         clarify = list(ir.get("clarify") or [])
         if not any(isinstance(c, dict) and c.get("code") == "hole_position"
                    for c in clarify):
