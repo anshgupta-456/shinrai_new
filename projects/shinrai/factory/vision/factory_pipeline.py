@@ -2379,7 +2379,13 @@ async def _run_factory_fugu_pipeline(
             # apply_clarify=False: the IR already carries the blocking codes that routed
             # it here, and re-deriving them from verify would duplicate them.
             verified = finalize_verified(
-                vision_result.ir, report, ocr_text=ocr_text, apply_clarify=False
+                vision_result.ir, report, ocr_text=ocr_text, apply_clarify=False,
+                # The page the report on the line above was verified against. Omitted
+                # here, and only here, this route reached the shared tail with no page:
+                # `adopt_stated_outline` returned at its first line and the repair ran
+                # blind. MEASURED 2026-09-12 -- 7098-TN shipped an invented staircase
+                # while its exact outline sat in the sidecar beside this very file.
+                cv_page=cv_page,
             )
             if not emit_anyway:
                 return verified
@@ -2432,6 +2438,27 @@ async def _run_factory_fugu_pipeline(
     parsed = parse_sketch_ir(ir_dict)
     if not parsed.ok or parsed.ir is None:
         return _merge_notes_result(parsed, soft_notes)
+
+    # THE MAIN PATH DOES NOT RETURN THROUGH `finalize_verified` -- it carries on into
+    # Mechanical Review, which repairs with `try_verified_repair`. So a boundary the
+    # FILE states has to be adopted here as well, and this is the one point every
+    # lane's IR passes through before review.
+    #
+    # MEASURED 2026-09-12 on 7098-TN. Pipeline A read that plate CORRECTLY -- a six
+    # point polygon, `plate.w` 338, `plate.h` 210, straight off the file's own vectors.
+    # Its confidence was 0.78 against a 0.72 gate. The VLM ran anyway, because skipping
+    # it also needs `report.ok`, and Pipeline A's HOLES did not verify -- so an entire
+    # correct outline was discarded over an unrelated fault and replaced by an invented
+    # eight-segment staircase. That is the same all-or-nothing mistake
+    # `repair_verifies_better` was written to stop: judging a whole reading by one
+    # number, and throwing away the part that was right.
+    stated = adopt_stated_outline(
+        parsed.ir, cv_page=cv_page, ocr_text=ocr_text, vision_degraded=False
+    )
+    if stated is not None:
+        parsed = parse_sketch_ir(stated[0].model_dump())
+        if parsed.ir is None:
+            return _merge_notes_result(parse_sketch_ir(ir_dict), soft_notes)
 
     ir_dict = parsed.ir.model_dump()
 
@@ -3133,6 +3160,124 @@ def repair_unbuildable_geometry(
     return None
 
 
+def adopt_stated_outline(
+    ir: Any,
+    *,
+    cv_page: Path | None,
+    ocr_text: str,
+    vision_degraded: bool = False,
+) -> tuple[Any, Any] | None:
+    """Replace a PROPOSED outline with the one the drawing file states exactly.
+
+    A vector PDF does not describe its part, it contains it. When the sidecar beside the
+    rendered page carries a real loop -- `vector_pdf`, more than four points -- that is
+    the boundary, and it outranks anything a vision model proposed about the shape. The
+    sheet's own dimensions still set the SIZE: the loop is fitted onto the extent the IR
+    already read, so this changes what the part IS, never how big it is.
+
+    ON EVERY ROUTE, and that is the whole point of it living here. MEASURED 2026-09-12 on
+    7098-TN: the lane extracted that outline correctly, wrote it to the sidecar, and the
+    CV lane matched its prior at IoU 0.99 -- and the job still shipped an eight-segment
+    staircase, because the drawing went down the hybrid VLM route while the code that
+    turns the polygon into a profile lives in Pipeline A's binding hint. The exact
+    boundary was read, written, used as a hint, and then the model was built from the
+    invention anyway.
+
+    This is the third instance of one mistake, and the other two are recorded a few
+    hundred lines apart in this same file: above `_REPAIRABLE` ("Registering an operator
+    is not the same as being able to reach it") and in `repair_unbuildable_geometry`
+    ("ON EVERY ROUTE, and that is the whole point of it living here"). A capability
+    wired into one lane is a capability the next drawing will not get.
+
+    Only a loop of MORE than four points is adopted. Four points are a rectangle, which
+    is what the IR already has, and a bbox fallback is exactly four -- so a sheet whose
+    outline did not resolve says nothing here and is left alone.
+
+    Returns ``(ir, report)`` re-verified against the new geometry, or ``None``.
+    """
+    if cv_page is None or ir is None:
+        return None
+    try:
+        from vector_pdf import read_outline_sidecar
+
+        from factory_kernel.ir_from_constraints import profile_to_mm
+    except Exception:  # noqa: BLE001 — no vector lane: nothing is stated
+        return None
+    data = read_outline_sidecar(cv_page)
+    if not isinstance(data, dict) or data.get("source") != "vector_pdf":
+        return None
+    polygon = data.get("polygon") or []
+    if len(polygon) <= 4:
+        return None
+
+    ir_dict = ir.model_dump()
+    entities = ir_dict.get("entities") or []
+    if not entities:
+        return None
+    # The profile the part is extruded from; with one entity there is nothing to choose.
+    target = None
+    for op in ir_dict.get("ops") or []:
+        if isinstance(op, dict) and op.get("kind") == "extrude" and op.get("profile"):
+            target = str(op["profile"])
+            break
+    if target is None and len(entities) == 1:
+        target = str(entities[0].get("id") or "")
+    if not target:
+        return None
+    current = next((e for e in entities if str(e.get("id") or "") == target), None)
+    if current is None:
+        return None
+    if str(current.get("kind")) == "polygon" and len(current.get("points") or []) > 4:
+        return None                      # already carries a real profile
+
+    # THE SIZE IS STILL THE SHEET'S. The loop says what the part is; the dimensions say
+    # how big, and those are read evidence that a traced boundary does not outrank.
+    w = h = 0.0
+    for dim in ir_dict.get("dimensions") or []:
+        if not isinstance(dim, dict):
+            continue
+        eid, _, prop = str(dim.get("target") or "").partition(".")
+        if eid != target:
+            continue
+        try:
+            value = float(dim.get("value"))
+        except (TypeError, ValueError):
+            continue
+        if prop == "w" and value > 0:
+            w = value
+        elif prop == "h" and value > 0:
+            h = value
+    if w <= 0 or h <= 0:
+        try:
+            w = w or float(current.get("width") or 0.0)
+            h = h or float(current.get("height") or 0.0)
+        except (TypeError, ValueError):
+            return None
+    if w <= 0 or h <= 0:
+        return None
+
+    points = profile_to_mm([(float(p[0]), float(p[1])) for p in polygon], w, h)
+    if not points or len(points) <= 4:
+        return None
+    ir_dict["entities"] = [
+        ({"kind": "polygon", "id": target, "points": points}
+         if str(e.get("id") or "") == target else e)
+        for e in entities
+    ]
+    meta = ir_dict.setdefault("metadata", {})
+    if isinstance(meta, dict):
+        meta["outline_from_vector_pdf"] = {
+            "points": len(points), "replaced": str(current.get("kind")),
+        }
+    parsed = parse_sketch_ir(ir_dict)
+    if parsed.ir is None:
+        return None
+    fresh = verify_with_reprojection(
+        parsed.ir, cv_page=cv_page, ocr_text=ocr_text, vision_degraded=vision_degraded
+    )
+    return parsed.ir, fresh
+
+
 def finalize_verified(
     ir: Any,
     report: Any,
@@ -3164,6 +3309,15 @@ def finalize_verified(
       and re-deriving them would double them up. Kept as a flag rather than "fixed",
       because it is a real difference and not drift.
     """
+    # BEFORE THE REPAIR, because a repair asked to fix a proposed outline is answering
+    # the wrong question when the file states the real one. Every route returns through
+    # here, which is the only reason the exact boundary reaches the part at all.
+    stated = adopt_stated_outline(
+        ir, cv_page=cv_page, ocr_text=ocr_text, vision_degraded=vision_degraded
+    )
+    if stated is not None:
+        ir, report = stated
+
     if repair:
         # Before the report is stamped: a repair accepted here is the model the operator
         # gets, and the report stamped with it must be the one that judged it.
