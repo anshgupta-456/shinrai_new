@@ -105,3 +105,98 @@ def test_the_repairable_set_is_the_same_one_the_review_stage_uses() -> None:
     with open(source, encoding="utf-8") as fh:
         body = fh.read()
     assert "_REPAIRABLE = REPAIRABLE_CODES" in body
+
+
+class _Report:
+    """The two fields `repair_verifies_better` reads, and nothing else."""
+
+    def __init__(self, score: float, codes: list[str], ok: bool = False) -> None:
+        self.ok, self.score = ok, score
+        self.issues = [type("I", (), {"code": c})() for c in codes]
+
+
+_DECLARED = [type("C", (), {"code": "outline_rebuilt"})()]
+
+
+# ── the second way in ──────────────────────────────────────────────────────────────
+
+#: A notch traced back and forth. Every arc in it is possible, so `path_geometry_invalid`
+#: never fires -- the boundary is simply not one, because (80, 40) is on it twice.
+THE_NOTCH = [
+    {"kind": "line", "to": [80.0, 0.0]},
+    {"kind": "line", "to": [80.0, 80.0]},
+    {"kind": "line", "to": [62.0, 40.0]},
+    {"kind": "line", "to": [62.0, 80.0]},
+    {"kind": "line", "to": [62.0, 40.0]},
+    {"kind": "line", "to": [0.0, 80.0]},
+]
+
+
+def test_a_self_crossing_outline_reaches_the_repair_on_its_own() -> None:
+    """The rebuild used to be reached only INCIDENTALLY, by an impossible arc happening
+    to sit in the same loop. MEASURED 2026-09-12: once `_extent_already_satisfies` read
+    a path properly, that incidental trigger went away and a self-crossing outline
+    shipped as-is. `outline_self_crossing` is its own repairable condition for that
+    reason, and this holds the second door open."""
+    ir = _ir(THE_NOTCH)
+    report = verify_sketch_ir(ir, ocr_text=OCR)
+    codes = {i.code for i in report.issues}
+    assert "outline_self_crossing" in codes, codes
+    assert "path_geometry_invalid" not in codes, "the arcs here are all possible"
+
+    result = factory_pipeline.finalize_verified(ir, report, ocr_text=OCR)
+    assert result.ir is not None, result.errors
+    outline = next(e for e in result.ir.entities if e.id == "outline")
+    assert type(outline).__name__ != "PathEntity", "the crossing boundary is still there"
+
+
+def test_the_operator_is_told_the_shape_was_rebuilt() -> None:
+    """The whole point of the repair is that a human looks at the shape before quoting.
+    A rebuild nobody is told about is worse than no rebuild: it is a part the drawing
+    does not contain, presented as if it were read."""
+    ir = _ir(THE_NOTCH)
+    report = verify_sketch_ir(ir, ocr_text=OCR)
+    result = factory_pipeline.finalize_verified(ir, report, ocr_text=OCR)
+    assert "outline_rebuilt" in {c.code for c in result.clarify}
+    assert "outline_rebuilt" in {c.code for c in result.ir.clarify}
+    stamped = (result.ir.metadata or {}).get("verify_report") or {}
+    assert "outline_rebuilt" in {i.get("code") for i in stamped.get("issues") or []}
+    assert (result.ir.metadata or {}).get("outline_rebuilt_from_extent") == ["outline"]
+
+
+def test_the_rebuild_earns_its_place_without_moving_the_score() -> None:
+    """THE SCORE IS AN AGGREGATE AND THIS SHEET HAS TWO FAULTS. Its hole count is short
+    as well, which holds the score at 0.30 whatever happens to the outline -- so the old
+    `after.score > before.score` rule threw the rebuild away and left the operator a
+    boundary the drawing does not contain, because of an unrelated problem with the
+    holes. What the repair actually did is retire `outline_self_crossing` and raise only
+    the `outline_rebuilt` it declares. That is the improvement, and it is visible in the
+    issues even when the number does not move."""
+    ir = _ir(THE_NOTCH)
+    report = verify_sketch_ir(ir, ocr_text=OCR)
+    result = factory_pipeline.finalize_verified(ir, report, ocr_text=OCR)
+    stamped = (result.ir.metadata or {}).get("verify_report") or {}
+    was = {i.code for i in report.issues}
+    now = {i.get("code") for i in stamped.get("issues") or []}
+    assert "outline_self_crossing" in was - now, "the fault it was invoked for is retired"
+    assert now - was <= {"outline_rebuilt"}, now - was
+    assert stamped.get("score") == report.score, "and it did so without moving the score"
+
+
+def test_a_repair_that_retires_nothing_is_still_refused() -> None:
+    """`repair_verifies_better` widens the rule; it must not open it. A candidate that
+    leaves every problem standing has not earned anything."""
+    ir = _ir(THE_NOTCH)
+    before = verify_sketch_ir(ir, ocr_text=OCR)
+    assert factory_pipeline.repair_verifies_better(before, before, []) is False
+    assert factory_pipeline.repair_verifies_better(before, before, _DECLARED) is False
+
+
+def test_a_repair_may_not_introduce_what_it_did_not_declare() -> None:
+    """A candidate that fixes one thing and breaks another is a regression, whatever it
+    does to the score."""
+    fixed_but_broke = _Report(0.4, ["feature_count_underfit", "holes_off_plate"])
+    before = _Report(0.3, ["feature_count_underfit", "outline_self_crossing"])
+    assert factory_pipeline.repair_verifies_better(before, fixed_but_broke, _DECLARED) is True,         "a higher score is still accepted on its own terms"
+    flat = _Report(0.3, ["feature_count_underfit", "holes_off_plate"])
+    assert factory_pipeline.repair_verifies_better(before, flat, _DECLARED) is False,         "flat score, and it introduced a fault it never declared"

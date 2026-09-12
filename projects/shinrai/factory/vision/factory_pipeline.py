@@ -3058,6 +3058,35 @@ REPAIRABLE_CODES = {
 }
 
 
+def repair_verifies_better(before: Any, after: Any, declared: Any) -> bool:
+    """Did this repair improve the model? Asked of the ISSUES, not only of the score.
+
+    The score is an aggregate, and an aggregate can hide the thing you are asking about.
+    MEASURED 2026-09-12 on a plate whose outline crossed itself AND whose hole count was
+    short: the rebuild worked -- the self-crossing boundary became a rectangle and the
+    hard `outline_self_crossing` error was replaced by the honest `outline_rebuilt`
+    declaration -- but the unmet hole count pinned the score at 0.30 on both sides, so
+    `after.score > before.score` was false and the repair was thrown away. The operator
+    kept a boundary the drawing does not contain because of an unrelated problem with
+    the holes. On real customer sheets, having two faults at once is the ordinary case.
+
+    So a repair is also better when it strictly RETIRED a problem and introduced nothing
+    it did not declare about itself. `declared` is the repair's own clarify list, which
+    is why this needs no list of codes to be maintained: a repair that announces what it
+    changed is allowed to raise exactly that, and anything else it introduces is a
+    regression and rejected.
+    """
+    if after.ok or after.score > before.score:
+        return True
+    was = {i.code for i in before.issues}
+    now = {i.code for i in after.issues}
+    retired = was - now
+    introduced = now - was
+    if not retired:
+        return False
+    return introduced <= {c.code for c in (declared or [])}
+
+
 def repair_unbuildable_geometry(
     ir: Any,
     report: Any,
@@ -3068,9 +3097,9 @@ def repair_unbuildable_geometry(
 ) -> tuple[Any, Any] | None:
     """Run the repair loop over geometry the verifier says cannot be built.
 
-    Accepted only when it verifies BETTER, which is the same rule `try_verified_repair`
-    applies; returns ``None`` when there is nothing to repair or the repair did not earn
-    its place.
+    Accepted only when it verifies BETTER -- `repair_verifies_better`, the one rule
+    `try_verified_repair` also applies; returns ``None`` when there is nothing to repair
+    or the repair did not earn its place.
 
     ON EVERY ROUTE, and that is the whole point of it living here. The Mechanical Review
     stage owned this call, and the degraded-VLM and OCR-fallback branches return through
@@ -3099,7 +3128,7 @@ def repair_unbuildable_geometry(
     fresh = verify_with_reprojection(
         parsed.ir, cv_page=cv_page, ocr_text=ocr_text, vision_degraded=vision_degraded
     )
-    if fresh.ok or fresh.score > report.score:
+    if repair_verifies_better(report, fresh, parsed.clarify):
         return parsed.ir, fresh
     return None
 
@@ -3190,8 +3219,8 @@ def try_verified_repair(
 
     The shaft rebuild and the L-profile repair are the same four steps — build, merge,
     parse, verify — with the same acceptance rule, written twice. The rule is the part
-    worth having in one place: a repair is accepted only when it *verifies* better, so a
-    repair can never lower the score it was invoked to raise.
+    worth having in one place, and now it is: `repair_verifies_better`, so a repair can
+    never lower what it was invoked to raise, and the two entry points cannot drift.
 
     Returns ``(parsed, report, True)`` on acceptance, otherwise ``None`` — the caller
     keeps what it had.
@@ -3205,7 +3234,7 @@ def try_verified_repair(
     if parsed.ir is None:
         return None
     report = verify_with_reprojection(parsed.ir, cv_page=cv_page, ocr_text=ocr_text)
-    if report.ok or report.score > current_report.score:
+    if repair_verifies_better(current_report, report, parsed.clarify):
         return parsed, report, True
     return None
 
