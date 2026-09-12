@@ -114,6 +114,9 @@ class PlateDims:
     t_source: str = "sheet_gauge"
     #: ``(gauge, side_view)`` when the text's gauge and the drawn depth disagree.
     thickness_conflict: tuple[float, float] | None = None
+    #: The labelled ``(w, h)`` as the text wrote it, when the drawing showed it the
+    #: other way round and the pair was transposed to match. ``None`` when not.
+    oriented_by_drawing: tuple[float, float] | None = None
 
 
 #: A LABELLED overall. "Total Width: 1394 mm" says what it dimensions, exactly as `φ10`
@@ -457,6 +460,30 @@ def _holes_from_callouts(
     return features, {"holes_placed_from": how, "hole_callout_count": int(pattern.count)}
 
 
+#: Where ONE slot sits, when the doc lane labels it: `Slot Vertical Position: 30.0 (from
+#: bottom edge)`. An offset from a named edge locates that axis; the other is centred,
+#: which is a layout, and the feature says so. MEASURED 2026-09-12 on
+#: 590-260625-9253-MH -- the only statement of the slot's position on the sheet.
+_SLOT_EDGE_OFFSET = re.compile(
+    r"slot\s*(vertical|horizontal)\s*position\W{0,6}(\d+(?:[.,．，]\d+)?)\s*(?:mm)?"
+    r"\s*\(?\s*from\s*(?:the\s*)?(bottom|top|left|right)",
+    re.IGNORECASE,
+)
+
+
+def _slot_edge_offset(text: str) -> tuple[str, float, str] | None:
+    """``(axis, value, edge)`` -- ``("y", 30.0, "bottom")`` -- or ``None``."""
+    m = _SLOT_EDGE_OFFSET.search(text or "")
+    if not m:
+        return None
+    try:
+        value = float(m.group(2).replace(",", ".").replace("，", ".").replace("．", "."))
+    except (TypeError, ValueError):
+        return None
+    axis = "y" if m.group(1).lower() == "vertical" else "x"
+    return axis, value, m.group(3).lower()
+
+
 def _slots_from_callouts(
     ocr_text: str, w: float, h: float
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
@@ -513,6 +540,17 @@ def _slots_from_callouts(
     else:
         located, positions, placement = False, [], "midline_default"
 
+    # ONE slot, and the sheet says how far from one edge it sits. That axis is read;
+    # the other is centred -- a layout -- so the placement stays `midline_default` and
+    # the note that the operator must confirm the position stays with it.
+    fixed: dict[str, float] = {}
+    edge = _slot_edge_offset(ocr_text or "")
+    if edge is not None and not positions and sum(c.count for c in callouts) == 1:
+        axis, value, side = edge
+        extent = h if axis == "y" else w
+        if 0 < value < extent:
+            fixed[axis] = value if side in ("bottom", "left") else extent - value
+
     features: list[dict[str, Any]] = []
     index = 0
     for callout in callouts:
@@ -536,6 +574,7 @@ def _slots_from_callouts(
         for pos in placed:
             index += 1
             cx, cy = (pos, across / 2.0) if along_x else (across / 2.0, pos)
+            cx, cy = fixed.get("x", cx), fixed.get("y", cy)
             features.append({
                 "kind": "feature",
                 "id": f"slot{index}",
@@ -556,8 +595,14 @@ def _slots_from_callouts(
             })
     if not features:
         return [], {}
+    unread = sum(1 for c in callouts if c.length == c.width)
     return features, {
         "slots_placed_from": placement,
+        **({"slot_edge_offset": {"axis": edge[0], "value": edge[1], "from": edge[2]}}
+           if fixed else {}),
+        # A slot the sheet sized by its WIDTH alone is modelled as wide as it is long
+        # until the ink supplies its length; the caller says so to the operator.
+        **({"slot_length_unread": unread} if unread else {}),
         "slot_callouts": [
             {"count": c.count, "width": c.width, "length": c.length, "evidence": c.evidence}
             for c in callouts
@@ -644,6 +689,7 @@ def _plate_dims(
     ocr_text: str,
     positioned: ExtentBinding | None = None,
     sheet_gauge: float | None = None,
+    drawn_aspect: float | None = None,
 ) -> PlateDims | None:
     """Resolve plate width, height, thickness from OCR + constraint graph.
 
@@ -671,6 +717,21 @@ def _plate_dims(
     labelled = labelled_overall(ocr_text or "")
     if labelled is not None:
         lw, lh = labelled
+        # A LABEL SAYS WHICH NUMBER IS WHICH; THE DRAWING SAYS WHICH WAY THE PART
+        # LIES, and when the two disagree the drawing is the one that cannot be a
+        # transcription slip. Transposed only when the stated pair contradicts what
+        # was drawn AND its inverse agrees -- a pair that matches neither is left
+        # alone, because then the outline was wrong, not the label. MEASURED
+        # 2026-09-12 on 590-260625-9253-MH: `Overall Width: 50.0 / Height: 40.0` from
+        # the doc lane, a plate drawn 40 wide by 50 tall (0.801), and every downstream
+        # stage -- profile, slot position, parity -- built on the swap.
+        oriented: tuple[float, float] | None = None
+        if drawn_aspect and drawn_aspect > 0 and lw > 0 and lh > 0:
+            stated_a, flipped_a = lw / lh, lh / lw
+            if (abs(stated_a / drawn_aspect - 1.0) > 0.12
+                    and abs(flipped_a / drawn_aspect - 1.0) <= 0.08):
+                oriented = (lw, lh)
+                lw, lh = lh, lw
         graph_t = graph.thickness()
         if gauge is not None:
             thickness = float(gauge)
@@ -681,7 +742,7 @@ def _plate_dims(
         return _with_depth(
             PlateDims(
                 lw, lh, thickness, gauge is None and graph_t is None,
-                "ocr_callout", "ocr_callout",
+                "ocr_callout", "ocr_callout", oriented_by_drawing=oriented,
             ),
             positioned,
         )
@@ -796,8 +857,10 @@ def _plate_ir_from_graph(
     ink_holes: InkHoles | None = None,
     sheet_gauge: float | None = None,
     profile_points: list[tuple[float, float]] | None = None,
+    drawn_aspect: float | None = None,
 ) -> dict[str, Any] | None:
-    dims = _plate_dims(graph, ocr_text, positioned, sheet_gauge=sheet_gauge)
+    dims = _plate_dims(graph, ocr_text, positioned, sheet_gauge=sheet_gauge,
+                       drawn_aspect=drawn_aspect)
     if dims is None:
         return None
     w, h, thickness, synthetic_thickness = dims.w, dims.h, dims.thickness, dims.synthetic_thickness
@@ -864,6 +927,10 @@ def _plate_ir_from_graph(
     # drawing just stated is wrong twice: once as a fact, and once because an unknown
     # clarify code is HARD, so the note alone blocked a verified reading and sent it to
     # the VLM (MEASURED 2026-09-12, 162-260701-940-BIN).
+    if slot_features and slot_meta.get("slot_length_unread"):
+        from factory_kernel.verify import slot_length_note
+
+        clarify.append(slot_length_note(int(slot_meta["slot_length_unread"])))
     if slot_features and slot_meta.get("slots_placed_from") != "margin_pitch_chain":
         clarify.append(
             {
@@ -939,6 +1006,9 @@ def _plate_ir_from_graph(
             "thickness_source": dims.t_source,
             **({"thickness_conflict": list(dims.thickness_conflict)} if dims.thickness_conflict else {}),
             **({"extent_binding": positioned.to_dict()} if positioned is not None else {}),
+            **({"extent_oriented_by_drawing": {"stated": list(dims.oriented_by_drawing),
+                                                "used": [w, h]}}
+               if dims.oriented_by_drawing else {}),
             **hole_meta,
         },
     }
@@ -1319,6 +1389,7 @@ def ir_from_constraints(
     ink_holes: InkHoles | None = None,
     sheet_gauge: float | None = None,
     profile_points: list[tuple[float, float]] | None = None,
+    drawn_aspect: float | None = None,
 ) -> tuple[dict[str, Any] | None, float]:
     """Build SketchIR dict from constraint graph; return (ir, confidence).
 
@@ -1416,6 +1487,7 @@ def ir_from_constraints(
         ir = _plate_ir_from_graph(
             graph, ocr_text, positioned, ink_holes, sheet_gauge=sheet_gauge,
             profile_points=profile_points,
+            drawn_aspect=drawn_aspect,
         )
         if ir:
             ir.setdefault("metadata", {})

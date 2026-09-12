@@ -153,7 +153,13 @@ NOISE = [(x, y, 4.0) for x in (10.0, 40.0, 70.0, 80.0, 110.0, 140.0)
 
 
 def test_a_dense_level_cannot_be_vouched_for_by_alignment(tmp_path: Path) -> None:
-    geom = extract_cv_geometry(_sheet(tmp_path, TRUTH, extra=NOISE), part_mm=(W_MM, H_MM))
+    # `expected_holes=8`: the ladder is a search for holes the sheet SAYS exist, and
+    # with nothing stated it no longer runs at all (590-260625-9253-MH, 2026-09-12).
+    # This test is about what happens once it DOES reach a dense level, so the sheet
+    # states a count -- and still no station and no printed φ, so alignment remains
+    # the only voucher on offer, and it must be refused.
+    geom = extract_cv_geometry(_sheet(tmp_path, TRUTH, extra=NOISE), part_mm=(W_MM, H_MM),
+                               expected_holes=8)
     # What the rule promises: never more than the budget, the dense level is named,
     # and nothing accepted came FROM the dense level. (A regular pattern of non-holes
     # can still align with itself on a sparse level -- that is what the feature cap

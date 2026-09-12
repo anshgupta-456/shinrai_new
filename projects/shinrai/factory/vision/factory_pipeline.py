@@ -952,6 +952,55 @@ def _pipeline_a_grounded(pa: "PipelineAResult | None") -> Any | None:
     return None
 
 
+def _pipeline_a_outverifies(
+    pa: "PipelineAResult | None", vision_ir: Any, *, cv_page: Path | None, ocr_text: str
+) -> Any | None:
+    """Pipeline A's IR when it VERIFIES better than what a degraded VLM read produced.
+
+    `_pipeline_a_grounded` keeps Pipeline A's read over a degraded VLM only when its
+    extent was positioned by the ink -- a deliberate, narrow rule, because a contour
+    outline is wrong often enough to matter. This asks a different question of the
+    same two readings: not where each came from, but what the verifier makes of each.
+    A reading that verifies clean is not made worse by having come from a contour.
+
+    MEASURED 2026-09-13 on 590-260625-9253-MH: Pipeline A read a 40 x 50 x 5 plate
+    with its slot at (20, 30), verify 1.0, parity 1.0. Its confidence was 0.58 and two
+    of its notes were hard, so the VLM was called; the VLM saw no features and
+    proposed 50 x 50 x 12, verify 0.0 with four errors -- and because the contour lane
+    had found the outline, `_pipeline_a_grounded` declined, and the worse reading
+    replaced the better one wholesale. Same all-or-nothing mistake as the repair rule:
+    judging by lane instead of by the record.
+
+    Judged with `repair_verifies_better`, which already encodes "better": ok, or a
+    higher score, or a fault retired with nothing undeclared introduced.
+    """
+    if pa is None or pa.validation.ir is None or not pa.validation.ir.entities:
+        return None
+    try:
+        if vision_ir is None:
+            ours = verify_with_reprojection(pa.validation.ir, cv_page=cv_page, ocr_text=ocr_text)
+            return pa.validation.ir if ours.ok else None
+        # The SAME verifier, the SAME flags, for both. `vision_degraded` marks the lane,
+        # not the geometry, and passing it for one side only would make the other
+        # side better by construction.
+        theirs = verify_with_reprojection(vision_ir, cv_page=cv_page, ocr_text=ocr_text)
+        ours = verify_with_reprojection(pa.validation.ir, cv_page=cv_page, ocr_text=ocr_text)
+    except Exception:  # noqa: BLE001 -- a reading that cannot be verified cannot win here
+        return None
+    # CLEAN, NOT MERELY BETTER. `theirs` is the VLM's RAW read; the route it is on
+    # goes on to apply the CV holes, the slot fit and the bolt repair, and a degraded
+    # raw read often ends well. Pipeline A's read is finished. Judging the two by
+    # score therefore compares a finished mediocre read with an unfinished poor one --
+    # MEASURED 2026-09-13: 074-NAM (three slots, three holes, 0.9) fell to 0.0 with no
+    # features and NGN (eight holes, 1.0) to 0.2 with five 0.3 mm phantoms, each
+    # replaced by a Pipeline A read that scored higher than a raw VLM read and lower
+    # than what that read would have become. So Pipeline A wins only when the
+    # verifier passes it outright: a clean read is finished on any route.
+    if ours.ok and not theirs.ok:
+        return pa.validation.ir
+    return None
+
+
 async def _finalize_pipeline_a(
     pa: PipelineAResult,
     image_path: Path,
@@ -2152,10 +2201,16 @@ async def _run_factory_fugu_pipeline(
         # fire while vision is working, and it never invents: it only declines to replace
         # a positioned reading with a guess.
         grounded_ir = _pipeline_a_grounded(pa)
+        preferred_why = "grounded"
+        if grounded_ir is None:
+            grounded_ir = _pipeline_a_outverifies(
+                pa, vision_result.ir, cv_page=cv_page, ocr_text=ocr_text
+            )
+            preferred_why = "outverifies"
         if grounded_ir is not None:
             print(
-                "[factory] VLM degraded — keeping Pipeline A's grounded read "
-                f"(confidence {pa.confidence:.2f})",
+                f"[factory] VLM degraded — keeping Pipeline A's read ({preferred_why}, "
+                f"confidence {pa.confidence:.2f})",
                 flush=True,
             )
             # This branch reached neither correction, and it is the branch
@@ -2179,7 +2234,7 @@ async def _run_factory_fugu_pipeline(
                 ocr_text=ocr_text,
                 vision_degraded=True,
                 cv_page=cv_page,
-                extra_meta={"pipeline_a_preferred_over_degraded_vlm": True},
+                extra_meta={"pipeline_a_preferred_over_degraded_vlm": preferred_why},
             )
         if vision_result.ir is not None:
             merged = merge_sketch_ir(

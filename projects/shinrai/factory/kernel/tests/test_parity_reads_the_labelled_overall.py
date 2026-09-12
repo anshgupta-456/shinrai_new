@@ -57,3 +57,14 @@ def test_a_bare_pair_has_no_orientation() -> None:
 def test_bare_numbers_that_disagree_still_fail() -> None:
     qa = qa_drawing_parity(_plate(80.0, 120.0), "150 x 80 mm plate, t=3")
     assert not qa.ok
+
+
+def test_a_label_the_drawing_transposed_is_still_the_same_two_numbers() -> None:
+    """`_plate_dims` transposes a labelled pair the drawing shows the other way round.
+    Parity then held the plate to the label's ORDER and re-created the mismatch --
+    MEASURED 2026-09-13 on 590-260625-9253-MH: plate 40 x 50, label `50 / 40`,
+    `width_mismatch ir=40 ocr=50`, and a correct reading sent to the VLM again."""
+    text = "Overall Width: 90\nOverall Height: 60\nt=3\n"
+    assert qa_drawing_parity(_plate(60.0, 90.0), text).ok
+    assert qa_drawing_parity(_plate(90.0, 60.0), text).ok
+    assert not qa_drawing_parity(_plate(60.0, 80.0), text).ok

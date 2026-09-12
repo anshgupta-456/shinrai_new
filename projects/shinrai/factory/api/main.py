@@ -705,7 +705,19 @@ def _refresh_verify_on_operator_ir(
     meta.pop("verify_report", None)
     operator_confirmed = bool(meta.get("operator_confirmed"))
     out["metadata"] = meta
-    out["clarify"] = []
+    # THE RESET STAYS; THE RECORD SPEAKS. Emptying the list here is what keeps a stale
+    # verify report from holding a corrected plate at needs_clarify, and it also
+    # disposes of notes nobody misses at finalize -- a page choice, a VLM's
+    # `op_profile_missing` for a profile that exists. Keeping every non-verify note
+    # instead flipped six quote-ready drawings to review (MEASURED 2026-09-13). But it
+    # also erased the two notes a reading attaches about its own geometry, and
+    # 590-260625-9253-MH shipped `quote_ready` with a placed, unmeasured slot and an
+    # empty worklist. So those are not carried as text at all: `standing_notes` reads
+    # them off the IR's record -- a laid-out `position_source`, an unread length --
+    # every time the list is rebuilt. See factory_kernel/standing_notes.py.
+    from factory_kernel.standing_notes import standing_notes
+
+    out["clarify"] = standing_notes(out)
 
     ocr_text = _ocr_text_from_ir_meta(meta)
     # Clamp plate extrude that equals outline W/H (Height:340 → solid cube).
@@ -1241,18 +1253,19 @@ def _apply_extraction_result(job: JobRecord, result: Any) -> None:
                     )
                     md1["verify_report"] = report1.to_dict() if hasattr(report1, "to_dict") else dict(report1)
                     dumped["metadata"] = md1
-                    if report1.ok:
-                        dumped["clarify"] = []
-                    else:
-                        dumped["clarify"] = [
-                            {
-                                "code": i.code,
-                                "message_en": i.message_en,
-                                "message_ja": i.message_ja,
-                            }
-                            for i in (report1.issues or [])
-                            if getattr(i, "severity", "") == "error"
-                        ]
+                    # Same rule as `_refresh_verify_on_operator_ir`: rebuilt from verify,
+                    # plus what the IR's own record requires.
+                    from factory_kernel.standing_notes import with_standing_notes
+
+                    dumped["clarify"] = with_standing_notes(dumped, [
+                        {
+                            "code": i.code,
+                            "message_en": i.message_en,
+                            "message_ja": i.message_ja,
+                        }
+                        for i in (report1.issues or [])
+                        if getattr(i, "severity", "") == "error"
+                    ])
                     ir_dict = dumped
         except Exception:  # noqa: BLE001
             pass

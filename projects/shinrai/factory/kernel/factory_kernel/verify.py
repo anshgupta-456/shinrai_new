@@ -229,8 +229,15 @@ def _callout_token(raw: str) -> str:
 
 # Numbered part callouts on one sheet: "1. 77", "2. BOX", "① 部品",
 # PixelRAG markdown: "### 3.1 Item ①: L-Bracket", "*Label: ① L型*"
+#: A numbered LIST ITEM has WORDS after its numeral. `50.0` at the start of a line is
+#: a dimension, not item fifty (`(?!\d)`), and `40.  ----` is a ruler in an ASCII
+#: table, not a part (a letter, digit or CJK character must follow). MEASURED 2026-09-13 on
+#: 590-260625-9253-MH: three such lines, a one-part plate blocked as multi-part.
+#: `part_family._MULTI` asks the same question with the same guards; a test holds
+#: the two to one answer.
 _LABELED_PART_LINE = re.compile(
-    r"(?:^|\n)\s*(?:[①②③④⑤⑥⑦⑧⑨⑩]|\d{1,2})\s*[\.\)、]\s*[^\n]{1,40}",
+    r"(?:^|\n)\s*(?:[①②③④⑤⑥⑦⑧⑨⑩]|\d{1,2})\s*[\.\)、](?!\d)\s*"
+    r"(?=[^\n]{0,12}[A-Za-z0-9\u3040-\u30ff\u4e00-\u9fff])[^\n]{1,40}",
     re.MULTILINE,
 )
 _LABELED_PART_MARKDOWN = re.compile(

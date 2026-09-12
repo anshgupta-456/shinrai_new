@@ -48,10 +48,21 @@ def qa_drawing_parity(
         stated = labelled_overall(ocr_text)
         if stated is not None:
             sw, sh = stated
-            if abs(w - sw) > tol_mm:
-                issues.append(f"width_mismatch: ir={w} ocr={sw}")
-            if abs(h - sh) > tol_mm:
-                issues.append(f"height_mismatch: ir={h} ocr={sh}")
+            # THE LABEL'S NUMBERS, IN THE ORIENTATION THE PLATE ACTUALLY HAS. A label
+            # written the wrong way round is transposed by the drawing upstream
+            # (`_plate_dims`, `extent_oriented_by_drawing`), and a parity check that
+            # then held the plate to the label's ORDER re-created the mismatch the
+            # transposition had just resolved -- MEASURED 2026-09-13 on
+            # 590-260625-9253-MH: plate 40 x 50, label `50 / 40`, `width_mismatch
+            # ir=40 ocr=50`, and a correct reading sent to the VLM again. Parity is
+            # about the two numbers; the drawing settled which is which.
+            straight = abs(w - sw) <= tol_mm and abs(h - sh) <= tol_mm
+            flipped = abs(w - sh) <= tol_mm and abs(h - sw) <= tol_mm
+            if not (straight or flipped):
+                if abs(w - sw) > tol_mm:
+                    issues.append(f"width_mismatch: ir={w} ocr={sw}")
+                if abs(h - sh) > tol_mm:
+                    issues.append(f"height_mismatch: ir={h} ocr={sh}")
         elif len(linears) >= 2:
             # Bare numbers carry no orientation, so neither does this comparison: the
             # plate's larger side against the larger number. The old form matched

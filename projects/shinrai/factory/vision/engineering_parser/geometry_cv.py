@@ -96,6 +96,14 @@ BORDER_MARGIN_FRAC = _frac("FACTORY_CVG_BORDER_MARGIN", 0.12)
 #: before it stops being a candidate for THAT part. Used only when the caller knows
 #: the read extent; without it nothing is filtered.
 EXPECT_ASPECT_TOL = _frac("FACTORY_CVG_EXPECT_ASPECT_TOL", 0.25)
+#: Within this of the stated aspect a candidate AGREES, and the area floor below is
+#: taken from the agreeing candidates only. The floor exists so a small blob with a
+#: lucky aspect cannot beat the part; taken from the largest candidate of all it was
+#: set by the sheet FRAME, and the part fell under it. MEASURED 2026-09-12 on
+#: 590-260625-9253-MH: a fax frame at 0.519 of the page (aspect 0.92) set the floor,
+#: the 40 x 50 plate at 0.039 (aspect 0.801 against a stated 0.800) was ineligible, and
+#: the frame was modelled as the part.
+EXPECT_ASPECT_TIGHT = _frac("FACTORY_CVG_EXPECT_ASPECT_TIGHT", 0.05)
 #: A candidate must hold this share of the largest in-tolerance candidate's area
 #: before its aspect agreement can win, so a small blob cannot outrank the part.
 ASPECT_PICK_AREA_FLOOR = _frac("FACTORY_CVG_ASPECT_AREA_FLOOR", 0.30)
@@ -331,6 +339,29 @@ def _union_of_pieces(pieces, expect_aspect: float, best_err: float, w: int, h: i
     return best
 
 
+def _aspect_ratio_either(bw: float, bh: float, expect: float) -> float:
+    """``drawn / stated`` for whichever orientation of ``expect`` is nearer to 1.
+
+    A stated width:height and its inverse are the same two numbers; the drawing decides
+    which is which. Returns the ratio closer to 1 so a candidate is judged against the
+    orientation it actually has, and 0.0 when there is nothing to judge.
+    """
+    if bh <= 0 or expect <= 0:
+        return 0.0
+    drawn = bw / bh
+    r1 = drawn / expect
+    r2 = drawn * expect
+    # THE INVERSE ONLY WHEN IT FITS TIGHTLY. A label written the wrong way round is
+    # still an exact statement of the two numbers, so the drawing matches its inverse
+    # closely or not at all; the loose band belongs to the stated orientation, where a
+    # hand sketch or a merged piece earns the slack. Admitting the inverse at the loose
+    # band let a header stamp box (1.64) stand in for a plate stated 80 x 150 whose
+    # sketch is not to scale (BIN, 2026-09-13) -- the inverse 1.875 was within 25 %.
+    if abs(r2 - 1.0) <= EXPECT_ASPECT_TIGHT and abs(r2 - 1.0) < abs(r1 - 1.0):
+        return r2
+    return r1
+
+
 def detect_part_outline(
     image_path: Path | None, *, expect_aspect: float | None = None,
     prior_bbox: tuple[float, float, float, float] | None = None,
@@ -419,7 +450,13 @@ def detect_part_outline(
             rejected += 1
             continue                      # title block, dimension rail, table row
         if expect_aspect is not None and expect_aspect > 0:
-            ratio = (bw / bh) / expect_aspect if bh > 0 else 0.0
+            # EITHER ORIENTATION. The sheet states two numbers; which of them is the
+            # width is exactly what a swapped label gets wrong, and the drawing is the
+            # evidence that settles it -- so the drawing may not be filtered by the
+            # label's guess. MEASURED 2026-09-12 on 590-260625-9253-MH: the doc lane
+            # wrote `Overall Width: 50, Height: 40` for a plate drawn 40 wide and 50
+            # tall; expecting 1.25 rejected the plate (0.80) and kept a cluster at 0.98.
+            ratio = _aspect_ratio_either(bw, bh, expect_aspect)
             if not (1.0 - EXPECT_ASPECT_TOL) <= ratio <= (1.0 + EXPECT_ASPECT_TOL):
                 rejected += 1
                 # kept aside: a piece of the part cut off by a line crossing it
@@ -445,7 +482,7 @@ def detect_part_outline(
             and not (len(pts) == 4 and rect_fill >= RECT_FILL_MIN)
         )
         aspect_err = (
-            abs((bw / bh) / expect_aspect - 1.0)
+            abs(_aspect_ratio_either(bw, bh, expect_aspect) - 1.0)
             if (expect_aspect and bh > 0) else 0.0
         )
         candidates.append((aspect_err, area, PartOutline(
@@ -505,7 +542,10 @@ def detect_part_outline(
         # passes the same tolerance band as the part itself; the part is the one whose
         # proportions actually match. The area floor keeps a small blob with a lucky
         # aspect from beating it.
-        floor = max(area for _e, area, _o in candidates) * ASPECT_PICK_AREA_FLOOR
+        # The floor is set by the largest candidate that AGREES with the sheet, so the
+        # frame -- which never agrees, and is always the largest -- cannot set it.
+        agreeing = [c for c in candidates if c[0] <= EXPECT_ASPECT_TIGHT] or candidates
+        floor = max(area for _e, area, _o in agreeing) * ASPECT_PICK_AREA_FLOOR
         eligible = [c for c in candidates if c[1] >= floor] or candidates
         best = min(eligible, key=lambda c: (c[0], -c[1]))[2]
         best_err = min(eligible, key=lambda c: (c[0], -c[1]))[0]
@@ -600,8 +640,16 @@ def _corroborate(
     stations: tuple[list[float], list[float]] | None,
     printed_mm: list[float] | None,
     ink_stations: tuple[list[float], list[float]] | None = None,
+    *,
+    require_both_axes: bool = False,
 ) -> tuple[str, float, float, float]:
     """``(by, cx, cy, d)`` -- what vouches for this hole, and the values snapped to it.
+
+    ``require_both_axes``: on a DENSE level a station on ONE axis is not a voucher. Six
+    stations down one axis and none on the other means any ring within a millimetre of
+    one of six lines passes, which at fax density is most of them (MEASURED 2026-09-12,
+    590-260625-9253-MH: `cv_ink_stations=6/0`, nine phantoms). The one-axis case on a
+    dense level is `_admit_station_rows`, which also asks for a vouched partner.
 
     A station corroborates a CENTRE: the drawing dimensioned that line, so a circle on
     it is where the drawing put something. A printed φ corroborates a SIZE. Either is
@@ -623,7 +671,7 @@ def _corroborate(
         nx = min(sx, key=lambda s: abs(s - cx_mm)); ny = min(sy, key=lambda s: abs(s - cy_mm))
         if abs(nx - cx_mm) <= STATION_TOL_MM and abs(ny - cy_mm) <= STATION_TOL_MM:
             by, cx_mm, cy_mm = station_kind, nx, ny
-    elif sx or sy:
+    elif (sx or sy) and not require_both_axes:
         line = sx or sy
         val = cx_mm if sx else cy_mm
         near = min(line, key=lambda s: abs(s - val))
@@ -1128,6 +1176,16 @@ def _relax_on_crop(
         return [], ["cv_relax_skipped:degenerate_outline"]
     w_mm, h_mm = float(part_mm[0]), float(part_mm[1])
     mm_per_px = (w_mm / bw + h_mm / bh) / 2.0
+    # THE LADDER IS A SEARCH FOR HOLES THE SHEET SAYS EXIST. Relaxing the detector
+    # until rings appear is justified by a callout the strict levels failed to find --
+    # the 80 x 80 flange's `4-M8` at accumulator 40. A sheet that states no hole at all
+    # -- no φ, no `n-`, no chain -- has given the ladder nothing to look for, and what
+    # it finds at accumulator 30 on a fax is arrowheads and glyphs. MEASURED 2026-09-12
+    # on 590-260625-9253-MH: `cv_raw_circle_count=0`, no hole callout anywhere, and the
+    # ladder still shipped nine "holes" of 2 to 8 mm into a 40 x 50 plate whose only
+    # feature is a slot.
+    if not expected_holes and not printed_mm and not (stations and (stations[0] or stations[1])):
+        return [], ["cv_relax_skipped:no_stated_holes"]
     # The drawing's own dimension lines, when the text gave no chain to check against.
     ink_stations: tuple[list[float], list[float]] | None = None
     if not (stations and (stations[0] or stations[1])):
@@ -1179,7 +1237,8 @@ def _relax_on_crop(
                 cy_mm = (1.0 - (py - y0) / bh) * h_mm      # y-up, like the IR
                 d_mm = 2.0 * c.radius * mm_per_px
                 by, sx_mm, sy_mm, sd_mm = _corroborate(
-                    cx_mm, cy_mm, d_mm, stations, printed_mm, ink_stations
+                    cx_mm, cy_mm, d_mm, stations, printed_mm, ink_stations,
+                    require_both_axes=dense,
                 )
                 # ON A DENSE LEVEL, SIZE IS NOT EVIDENCE. Eighty-five ring-verified
                 # candidates on one crop include many whose diameter falls within 25 %

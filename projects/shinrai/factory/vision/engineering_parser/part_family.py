@@ -48,8 +48,17 @@ _HOPPER = re.compile(r"ホッパー|hopper|シュート|chute|transition", re.IG
 # the operator could not even see in the viewer.
 # Bare `tray` had the same shape of defect ("be-tray-al"), as did bare `bracket`.
 _TRAY = re.compile(r"トレイ|\btrays?\b|\bpans?\b|受け皿", re.IGNORECASE)
+#: A numbered LIST ITEM: a numeral, a separator, and then WORDS. Two guards, both
+#: measured. `50.0` at the start of a line is a dimension, not item 50 -- the separator
+#: may not be a decimal point (`(?!\d)`). And what follows must carry a letter or a
+#: CJK character: `40.  ----` is a ruler in an ASCII table, not a part. MEASURED
+#: 2026-09-13 on 590-260625-9253-MH: the doc lane's markdown for a one-part plate
+#: matched `50.0`, `40.  -`, `40.  -`, the sheet was classed multi-part, and Pipeline
+#: A returned no plate at all. The 4,000-character copy a job stores held only one of
+#: the three, which is why the classifier looked right on the record and was not.
 _MULTI = re.compile(
-    r"(?:^|\n)\s*(?:[①②③④⑤⑥⑦⑧⑨⑩]|\d{1,2})\s*[\.\)、]\s*[^\n]{1,40}",
+    r"(?:^|\n)\s*(?:[①②③④⑤⑥⑦⑧⑨⑩]|\d{1,2})\s*[\.\)、](?!\d)\s*"
+    r"(?=[^\n]{0,12}[A-Za-z0-9\u3040-\u30ff\u4e00-\u9fff])[^\n]{1,40}",
     re.MULTILINE,
 )
 _MULTI_MARKDOWN = re.compile(r"[①②③④⑤⑥⑦⑧⑨⑩]")

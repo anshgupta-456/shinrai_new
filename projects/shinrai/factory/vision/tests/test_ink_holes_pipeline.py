@@ -98,7 +98,7 @@ def test_the_hole_lane_runs_without_a_thick_line_face(tmp_path):
     assert face is None, "fixture must not yield a face"
 
     parse = parse_drawing_page(png, regions=[], ocr_text="")
-    _binding, holes, _src, _poly = pipeline_a._extent_binding_hint([png], png, parse, ocr_text="")
+    _binding, holes, _src, _poly, _asp = pipeline_a._extent_binding_hint([png], png, parse, ocr_text="")
     assert holes is not None, "the lane must run without a face, not return nothing"
     # it ran, and the record says which evidence it used rather than staying silent
     assert any(n.startswith("source=") for n in holes.notes), holes.notes
@@ -125,7 +125,7 @@ def test_a_thick_line_face_still_owns_its_holes(tmp_path):
     assert face is not None, notes
 
     parse = parse_drawing_page(png, regions=[], ocr_text="")
-    _binding, holes, _src, _poly = pipeline_a._extent_binding_hint([png], png, parse, ocr_text="")
+    _binding, holes, _src, _poly, _asp = pipeline_a._extent_binding_hint([png], png, parse, ocr_text="")
     assert holes is not None
     assert "source=ink_face" in holes.notes, holes.notes
 
@@ -151,13 +151,13 @@ def test_the_hole_symbol_matcher_is_used_when_enabled_and_off_by_default(tmp_pat
     _cv2.imwrite(str(png), page)
     parse = parse_drawing_page(png, regions=[], ocr_text="")
 
-    _b, off, _src, _poly = pipeline_a._extent_binding_hint([png], png, parse, ocr_text="")
+    _b, off, _src, _poly, _asp = pipeline_a._extent_binding_hint([png], png, parse, ocr_text="")
     assert off is not None and "source=cv_circles" in off.notes, off.notes
 
     monkeypatch.setenv("FACTORY_HOLE_SYMBOLS", "1")
     importlib.reload(pipeline_a)
     try:
-        _b, on, _src, _poly = pipeline_a._extent_binding_hint([png], png, parse, ocr_text="")
+        _b, on, _src, _poly, _asp = pipeline_a._extent_binding_hint([png], png, parse, ocr_text="")
         assert on is not None and "source=hole_symbols" in on.notes, on.notes
     finally:
         monkeypatch.delenv("FACTORY_HOLE_SYMBOLS", raising=False)

@@ -79,7 +79,7 @@ _SLOT_W_LABEL = re.compile(
     re.IGNORECASE,
 )
 _SLOT_L_LABEL = re.compile(
-    r"slot\s*length\W{0,4}(\d+(?:[.,．，]\d+)?)|長穴\s*長さ\W{0,4}(\d+(?:[.,．，]\d+)?)",
+    r"slot\s*(?:length|height)\W{0,4}(\d+(?:[.,．，]\d+)?)|長穴\s*(?:長さ|高さ)\W{0,4}(\d+(?:[.,．，]\d+)?)",
     re.IGNORECASE,
 )
 #: A slot is a cut feature, not an outline. Same reasoning as the drill bounds: the guard
@@ -136,11 +136,23 @@ def parse_slot_callouts(text: str) -> list[SlotCallout]:
             return None
 
     lw, ll = _labelled(_SLOT_W_LABEL), _labelled(_SLOT_L_LABEL)
-    if lw is not None and ll is not None:
+    if lw is not None and ll is not None and lw != ll:
         width, length = min(lw, ll), max(lw, ll)
         if SLOT_MIN_MM <= width <= SLOT_MAX_MM and SLOT_MIN_MM <= length <= SLOT_MAX_MM:
             out.append(SlotCallout(count=1, width=width, length=length,
                                    evidence="slot width/length labels"))
+        return out
+    # ONE size, or two the same. A slot whose two labels agree is not square -- a
+    # drawing dimensions an obround by its WIDTH and by the distance between its arc
+    # centres, and a doc lane that reads both as "12" has read the width twice. Either
+    # way the sheet has stated a slot and how wide it is, and nothing about how long:
+    # that is the `n-φd長穴` case, a slot by its width alone, whose length the ink has
+    # to supply. MEASURED 2026-09-12 on 590-260625-9253-MH: `Slot Width: 12.0` and
+    # `Slot Height: 12.0` for a 24 x 12 obround, read as no slot at all.
+    only = lw if lw is not None else ll
+    if only is not None and SLOT_MIN_MM <= only <= SLOT_MAX_MM:
+        out.append(SlotCallout(count=1, width=only, length=only,
+                               evidence="slot width label only; length unread"))
     return out
 
 

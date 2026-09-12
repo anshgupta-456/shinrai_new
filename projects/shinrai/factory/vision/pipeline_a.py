@@ -104,7 +104,7 @@ def _extent_binding_hint(
     pages: list[Path], image_path: Path, parse: DrawingParseResult,
     vector: VectorPage | None = None,
     ocr_text: str = "",
-) -> tuple[ExtentBinding | None, InkHoles | None, str, list[tuple[float, float]] | None]:
+) -> tuple[ExtentBinding | None, InkHoles | None, str, list[tuple[float, float]] | None, float | None]:
     """``(extent binding, ink holes)`` for page 1 — the ink lane's evidence for the plate.
 
     The outline is the vector PDF's exact ink when there is one, else the face the
@@ -118,10 +118,10 @@ def _extent_binding_hint(
     measured against, and ``contour`` is the blob-tracing fallback, so a caller weighing
     this evidence against another has to be able to tell them apart."""
     if not extent_binding_enabled() or not pages:
-        return None, None, "none", None
+        return None, None, "none", None, None
     page = Path(pages[0])
     if page.suffix.lower() == ".pdf" or not page.is_file():
-        return None, None, "none", None
+        return None, None, "none", None, None
     try:
         from PIL import Image
 
@@ -193,7 +193,7 @@ def _extent_binding_hint(
             _expect = (_read[0] / _read[1]) if (_read and _read[1] > 0) else None
             outline, _rejected, _notes = detect_part_outline(page, expect_aspect=_expect)
             if outline is None:
-                return None, None, "none", None
+                return None, None, "none", None, None
             outline_bbox = outline.bbox
             outline_source = "contour"
             from engineering_parser.geometry_cv import PROFILE_MAX_CORNERS
@@ -203,6 +203,14 @@ def _extent_binding_hint(
                 outline_poly = list(outline.points)
         with Image.open(page) as im:
             page_px = im.size
+        # WHAT THE DRAWING'S PROPORTIONS ARE, in physical terms -- page fractions have a
+        # different scale on each axis. Carried to the plate resolver so a labelled
+        # pair the doc lane wrote the wrong way round can be oriented by the ink.
+        drawn_aspect: float | None = None
+        if outline_bbox is not None and page_px[0] > 0 and page_px[1] > 0:
+            _dbw = (outline_bbox[2] - outline_bbox[0]) * page_px[0]
+            _dbh = (outline_bbox[3] - outline_bbox[1]) * page_px[1]
+            drawn_aspect = (_dbw / _dbh) if _dbh > 0 else None
         linears = positioned_linears(
             parse.dimensions or [], page_px, units_per_px=_units_per_px(image_path)
         )
@@ -310,9 +318,9 @@ def _extent_binding_hint(
             # Provenance, always: a hole placed from a face and one placed from a Hough
             # circle are not the same evidence, and the record has to say which it was.
             holes.notes.append(f"source={source}")
-        return binding, holes, outline_source, outline_poly
+        return binding, holes, outline_source, outline_poly, drawn_aspect
     except Exception:  # noqa: BLE001 — a hint, never a gate
-        return None, None, "none", None
+        return None, None, "none", None, None
 
 
 def side_view_depth_enabled() -> bool:
@@ -538,7 +546,7 @@ async def run_pipeline_a(
     # The ink lane's evidence for the plate — outline, bound extent, scale, drawn holes —
     # computed BEFORE the constraint stage, because a pattern the text cannot place but
     # the sheet drew must not block CAD planning on a missing pitch.
-    positioned, ink_holes, outline_source, outline_poly = _extent_binding_hint(
+    positioned, ink_holes, outline_source, outline_poly, drawn_aspect = _extent_binding_hint(
         selected_pages, image_path, parse, vector=vector, ocr_text=ocr_text
     )
     drawn_holes = len(ink_holes.features) if ink_holes is not None else 0
@@ -658,6 +666,7 @@ async def run_pipeline_a(
         ir_dict, conf = ir_from_constraints(
             graph, ocr_text, positioned=positioned, ink_holes=ink_holes,
             sheet_gauge=sheet_gauge, profile_points=outline_poly,
+            drawn_aspect=drawn_aspect,
         )
         st.set_input(refs=[A_CONSTRAINT_GRAPH, A_OCR_TEXT])
         if vector is not None and isinstance(ir_dict, dict):
