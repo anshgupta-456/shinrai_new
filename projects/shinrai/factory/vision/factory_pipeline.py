@@ -3015,6 +3015,7 @@ def apply_cv_and_bolt_repair(
 #: Verify codes a targeted repair operator can actually act on.
 REPAIRABLE_CODES = {
     "bend_geometry", "path_geometry_invalid", "dimension_target_not_a_rect",
+    "outline_self_crossing",
 }
 
 

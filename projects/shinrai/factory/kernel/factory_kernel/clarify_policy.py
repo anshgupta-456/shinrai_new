@@ -64,6 +64,9 @@ _HARD_CODES: frozenset[str] = frozenset(
         # overall the drawing states. The extent is read; the corner radii and any
         # notch are gone, so a human owns the shape before it is quoted.
         "outline_rebuilt",
+        # A boundary that crosses itself encloses whatever the fill rule says; no quote
+        # can rest on that. The repair normally replaces it — this is for when it cannot.
+        "outline_self_crossing",
         # The gauge was never read off the drawing; it sets material cost and bend allowance.
         "gauge_unread",
         # The document's pages describe different parts; this model is one page of it.

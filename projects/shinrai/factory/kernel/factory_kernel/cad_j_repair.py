@@ -427,6 +427,7 @@ def _repair_self_crossing_outline(
     never quote-ready until a human has looked at the shape.
     """
     from factory_kernel.ir import parse_sketch_ir
+    from factory_kernel.merge import corner_radius_mm
     from factory_kernel.paths import path_revisits_a_vertex
 
     parsed = parse_sketch_ir(ir_dict)
@@ -455,6 +456,7 @@ def _repair_self_crossing_outline(
 
     out = copy.deepcopy(ir_dict)
     rebuilt: list[str] = []
+    rounded: dict[str, float] = {}
     entities = []
     for ent in out.get("entities") or []:
         eid = str(ent.get("id") or "") if isinstance(ent, dict) else ""
@@ -463,10 +465,31 @@ def _repair_self_crossing_outline(
                 and "w" in wh and "h" in wh):
             entities.append(ent)
             continue
-        entities.append({
-            "kind": "rect", "id": eid, "corner": [0.0, 0.0],
-            "width": wh["w"], "height": wh["h"],
-        })
+        w, h = wh["w"], wh["h"]
+        # THE CORNERS THE SHEET STATES ARE PART OF WHAT IT STATES. Rebuilding from the
+        # overall alone squares off a blank the drawing draws rounded -- measured on the
+        # 80 x 80 flange, `R5 (all four corners)`, shipped with four sharp corners.
+        r = corner_radius_mm(ocr_text or "", min(w, h))
+        if r and 0 < r < min(w, h) / 2:
+            entities.append({
+                "kind": "path", "id": eid, "start": [r, 0.0], "closed": True,
+                "segments": [
+                    {"kind": "line", "to": [w - r, 0.0]},
+                    {"kind": "arc", "to": [w, r], "radius": r, "sweep": "ccw"},
+                    {"kind": "line", "to": [w, h - r]},
+                    {"kind": "arc", "to": [w - r, h], "radius": r, "sweep": "ccw"},
+                    {"kind": "line", "to": [r, h]},
+                    {"kind": "arc", "to": [0.0, h - r], "radius": r, "sweep": "ccw"},
+                    {"kind": "line", "to": [0.0, r]},
+                    {"kind": "arc", "to": [r, 0.0], "radius": r, "sweep": "ccw"},
+                ],
+            })
+            rounded[eid] = r
+        else:
+            entities.append({
+                "kind": "rect", "id": eid, "corner": [0.0, 0.0],
+                "width": w, "height": h,
+            })
         rebuilt.append(eid)
     if not rebuilt:
         return None
@@ -474,6 +497,10 @@ def _repair_self_crossing_outline(
     meta = out.setdefault("metadata", {})
     if isinstance(meta, dict):
         meta["outline_rebuilt_from_extent"] = rebuilt
+        if rounded:
+            # What the rebuild ACCOUNTED for, so the verifier can tell a profile that
+            # reproduces the stated outline from one that merely fills its bounding box.
+            meta["outline_rebuilt_corner_radius"] = rounded
     out["clarify"] = [
         *(out.get("clarify") or []),
         {
@@ -531,8 +558,9 @@ def repair_ir_from_verify(
             if name == "arc_to_chord" and ("path_geometry_invalid" not in codes):
                 continue
             if name == "self_crossing_outline" and not (codes & {
-                "path_geometry_invalid", "dimension_target_not_a_rect",
-                "dimension_mismatch", "topology_mismatch", "holes_off_plate",
+                "outline_self_crossing", "path_geometry_invalid",
+                "dimension_target_not_a_rect", "dimension_mismatch",
+                "topology_mismatch", "holes_off_plate",
             }):
                 continue
             if name == "bend_l_profile" and ("bend_geometry" not in codes):

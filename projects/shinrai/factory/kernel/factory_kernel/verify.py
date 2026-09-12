@@ -283,6 +283,17 @@ def _extent_already_satisfies(entity, axis: str, value) -> bool:
     if entity is None or value is None:
         return False
     points = getattr(entity, "points", None)
+    if not points and type(entity).__name__ == "PathEntity":
+        # A PATH carries `start` + `segments`, never `points` -- so this answered "no"
+        # for the very shape its own docstring names, and every `outline.w` on a fitted
+        # path was reported unapplied. Flattening is what the rest of the kernel does to
+        # ask a path its size (2026-09-12).
+        from factory_kernel.paths import path_points
+
+        try:
+            points = path_points(entity, on_impossible="chord")
+        except Exception:  # noqa: BLE001 — an unreadable path simply cannot answer
+            points = None
     if not points or len(points) < 3:
         return False
     try:
@@ -992,6 +1003,80 @@ def verify_sketch_ir(
                     f"{off_plate}個の穴が平板外にあります。"
                     "生成前に穴位置を編集してください。"
                 ),
+            )
+        )
+
+    # A PROFILE A REPAIR CHANGED IS NOT THE PROFILE THE DRAWING SHOWS, and the repair's
+    # own note is not enough to say so. `_repair_self_crossing_outline` rebuilds a
+    # self-crossing loop into the rectangle the sheet's overall states and raises
+    # `outline_rebuilt` beside it; `_repair_impossible_arc_to_chord` replaces an arc that
+    # describes no circle with its chord. Both leave a durable record on the metadata,
+    # and both leave the corner radii and any notch OUT of the solid.
+    #
+    # MEASURED 2026-09-12 on the 80 x 80 flange, whose sheet says R5 on all four corners:
+    # the metadata carried `outline_rebuilt_from_extent` and four `arc_chord_repair`
+    # entries, the clarify list reached the job EMPTY, and with the holes finally right
+    # nothing else was left to block it -- so a square-cornered plate shipped
+    # `quote_ready`, score 1.0, saying nothing about the radii it had dropped. Where the
+    # message went is not yet known; that it can go is the reason this asks the record
+    # instead. The same lesson as `hole_position`: provenance the model carries is the
+    # authority, a note travelling beside it is not.
+    # A LOOP THAT CROSSES ITSELF IS NOT A BOUNDARY, and that is a fact about the shape,
+    # so it is reported on its own rather than inferred from whichever other check
+    # happened to fire. `_repair_self_crossing_outline` used to be reached because such a
+    # path also tripped `dimension_target_not_a_rect` -- an accident: the moment a path
+    # outline could satisfy its own `outline.w` (2026-09-12) that trigger vanished and
+    # the flange kept an eleven-segment loop visiting three vertices three times each.
+    # The condition a repair fixes has to be the condition that summons it.
+    from factory_kernel.paths import path_revisits_a_vertex
+
+    _crossing = [
+        str(e.id) for e in working.entities
+        if type(e).__name__ == "PathEntity" and path_revisits_a_vertex(e)
+    ]
+    if _crossing:
+        issues.append(
+            VerifyIssue(
+                code="outline_self_crossing",
+                message_en=(
+                    f"The outline ({', '.join(_crossing)}) crosses itself, so what it "
+                    "encloses depends on a fill rule rather than on the drawing. The "
+                    "profile has to be rebuilt or redrawn before this is a part."
+                ),
+                message_ja=(
+                    f"輪郭（{', '.join(_crossing)}）が自己交差しています。"
+                    "囲む領域が図面ではなく塗り規則で決まってしまうため、"
+                    "生成前に輪郭を作り直すか描き直す必要があります。"
+                ),
+                severity=hard,
+            )
+        )
+
+    _repair_meta = working.metadata if isinstance(working.metadata, dict) else {}
+    if _repair_meta.get("outline_rebuilt_from_extent") or _repair_meta.get("arc_chord_repair"):
+        # ...UNLESS THE REBUILD KEPT WHAT THE SHEET STATES. A profile rebuilt from the
+        # overall alone is missing whatever else the outline had; one rebuilt from the
+        # overall AND the stated corner radius reproduces the blank the drawing
+        # dimensions, and the radii -- the thing this gate exists to report -- are in the
+        # solid. It stays visible as a warning, because the trace did fail and an unread
+        # notch would still be absent, but it no longer blocks a quote on a part whose
+        # every stated outline feature is modelled.
+        _kept_corners = bool(_repair_meta.get("outline_rebuilt_corner_radius"))
+        issues.append(
+            VerifyIssue(
+                code="outline_rebuilt",
+                message_en=(
+                    "The outline could not be traced as drawn and was rebuilt from the "
+                    "dimensions the sheet states. Corner radii, notches and any arc that "
+                    "could not be read are NOT in this profile — check the shape against "
+                    "the drawing before quoting."
+                ),
+                message_ja=(
+                    "輪郭を図面どおりに読み取れず、記載寸法から作り直しました。"
+                    "角R・切欠き・読み取れなかった円弧は反映されていません。"
+                    "見積前に形状を図面と照合してください。"
+                ),
+                severity="warn" if _kept_corners else hard,
             )
         )
 

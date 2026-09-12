@@ -48,6 +48,19 @@ def _resolved_value(resolved: ResolvedModel, target: str, dim_type: str) -> floa
         # `inner.w` / `inner.h` / `inner.x` / `inner.y` -- a rectangular cutout's own
         # edges and corner. The resolver applies them; without this they came back
         # `unresolved` and were counted as hard mismatches (2026-09-11).
+        if prop in ("w", "h"):
+            # A PATH or POLYGON outline measures its span like anything else. Only rects
+            # could answer, so `outline.w` on a fitted profile came back unresolved and
+            # counted as a hard mismatch -- on the flange, the moment its rebuilt outline
+            # kept the R5 corners and therefore stopped being a rect (2026-09-12).
+            for shape in (*resolved.paths, *resolved.polygons):
+                if shape.id != eid:
+                    continue
+                pts = list(getattr(shape, "points", []) or [])
+                if len(pts) < 3:
+                    continue
+                vals = [float(p[0] if prop == "w" else p[1]) for p in pts]
+                return max(vals) - min(vals)
         for c in resolved.cutouts:
             if c.id == eid:
                 if prop == "w":

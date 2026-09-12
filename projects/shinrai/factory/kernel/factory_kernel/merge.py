@@ -237,6 +237,38 @@ def _is_plausible_sheet_thickness(value: float, *, unit: str | None = None) -> b
     return _MIN_SHEET_THICKNESS_MM <= v <= _MAX_SHEET_THICKNESS_MM
 
 
+#: Words that tie a stated radius to the OUTLINE'S CORNERS rather than to a fillet on
+#: some feature. `4-R5` says it by counting instead, which is why the count is a second
+#: way in below.
+_RE_CORNER_WORD = re.compile(
+    r"corner|角部|角R|かどR|四隅|all\s+four|4\s*[-x×]\s*R", re.IGNORECASE
+)
+
+
+def corner_radius_mm(text: str, short_side_mm: float) -> float | None:
+    """The radius the sheet states for the outline's corners, or ``None``.
+
+    A drawing carries radii for several reasons -- a fillet under a boss, a relief, the
+    corners of the blank -- and only the last belongs on the profile. Two things have to
+    hold: the number must be sayable as a corner of THIS part (a radius at or above a
+    quarter of the short side is not a corner, it is the shape), and the text must tie it
+    to the corners, either in words or by counting four of them.
+
+    MEASURED 2026-09-12 on the 80 x 80 flange, whose sheet says
+    `**Corner Radius:** R5 (all four corners)`. Nothing read it, so a part drawn with
+    rounded corners was rebuilt square and shipped that way.
+    """
+    blob = strip_markup(text or "")
+    if not _RE_CORNER_WORD.search(blob):
+        return None
+    limit = float(short_side_mm) / 4.0 if short_side_mm and short_side_mm > 0 else None
+    radii = [
+        d.value for d in parse_ocr_dimensions(blob)
+        if d.kind == "radius" and d.value > 0 and (limit is None or d.value <= limit)
+    ]
+    return min(radii) if radii else None
+
+
 def harvest_sheet_thickness(text: str) -> float | None:
     """Best sheet-gauge reading from title block / OCR (SPHC 3.2t, t=3, 板厚)."""
     dims = parse_ocr_dimensions(text or "")

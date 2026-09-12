@@ -41,6 +41,90 @@ def hole_inside_plate(hole: dict[str, Any], rect: dict[str, Any], *, margin: flo
     return x0 + r <= hx <= x0 + w - r and y0 + r <= hy <= y0 + h - r
 
 
+def _primary_path_points(entities: list[dict[str, Any]]) -> list[tuple[float, float]]:
+    """The largest path/polygon outline, flattened. ``[]`` when there is none."""
+    from factory_kernel.ir import parse_sketch_ir
+    from factory_kernel.paths import path_points
+
+    best: list[tuple[float, float]] = []
+    best_area = 0.0
+    for e in entities:
+        if not isinstance(e, dict):
+            continue
+        pts: list[tuple[float, float]] = []
+        if e.get("kind") == "polygon":
+            pts = [(float(p[0]), float(p[1])) for p in (e.get("points") or []) if len(p) >= 2]
+        elif e.get("kind") == "path":
+            parsed = parse_sketch_ir({
+                "units": "mm", "view": "front", "entities": [e],
+                "features": [], "dimensions": [], "ops": [],
+            })
+            ent = parsed.ir.entities[0] if parsed.ir and parsed.ir.entities else None
+            if ent is None:
+                continue
+            try:
+                pts = path_points(ent, on_impossible="chord")
+            except Exception:  # noqa: BLE001
+                continue
+        if len(pts) < 3:
+            continue
+        xs = [p[0] for p in pts]; ys = [p[1] for p in pts]
+        area = (max(xs) - min(xs)) * (max(ys) - min(ys))
+        if area > best_area:
+            best, best_area = pts, area
+    return best
+
+
+def _point_in_polygon(x: float, y: float, points: list[tuple[float, float]]) -> bool:
+    """Even-odd ray cast, the same rule `reproject` uses for the silhouette."""
+    inside = False
+    n = len(points)
+    for i in range(n):
+        x0, y0 = points[i]
+        x1, y1 = points[(i + 1) % n]
+        if (y0 > y) != (y1 > y):
+            t = (y - y0) / (y1 - y0) if y1 != y0 else 0.0
+            if x < x0 + t * (x1 - x0):
+                inside = not inside
+    return inside
+
+
+def _dist_to_segment(px: float, py: float, ax: float, ay: float, bx: float, by: float) -> float:
+    vx, vy = bx - ax, by - ay
+    wx, wy = px - ax, py - ay
+    vv = vx * vx + vy * vy
+    t = 0.0 if vv <= 0 else max(0.0, min(1.0, (wx * vx + wy * vy) / vv))
+    dx, dy = px - (ax + t * vx), py - (ay + t * vy)
+    return (dx * dx + dy * dy) ** 0.5
+
+
+def hole_inside_path(
+    hole: dict[str, Any], points: list[tuple[float, float]], *, margin: float = 0.0
+) -> bool:
+    """True when the whole hole fits inside a flattened path outline.
+
+    A path outline was neither rect nor disk, so `holes_off_plate_count` fell through to
+    "every hole is off the plate" -- which is how a rounded-corner blank with eight holes
+    correctly inside it reported eight holes outside (2026-09-12). The centre must be in
+    the polygon AND no edge may come closer than the hole's own radius, so a hole that
+    overlaps a rounded corner is still refused.
+    """
+    center = hole.get("center") or [0.0, 0.0]
+    if len(center) < 2 or len(points) < 3:
+        return False
+    hx, hy = float(center[0]), float(center[1])
+    r = max(float(hole.get("diameter") or 0) / 2.0, margin)
+    if not _point_in_polygon(hx, hy, points):
+        return False
+    n = len(points)
+    for i in range(n):
+        ax, ay = points[i]
+        bx, by = points[(i + 1) % n]
+        if _dist_to_segment(hx, hy, ax, ay, bx, by) < r:
+            return False
+    return True
+
+
 def hole_inside_disk(hole: dict[str, Any], disk: dict[str, Any], *, margin: float = 0.0) -> bool:
     """True when the hole circle fits inside the primary disk outline."""
     center = hole.get("center") or [0.0, 0.0]
@@ -281,4 +365,7 @@ def holes_off_plate_count(ir: dict[str, Any]) -> int:
     disk = _primary_disk(entities)
     if disk:
         return sum(1 for h in holes if not hole_inside_disk(h, disk))
+    poly = _primary_path_points(entities)
+    if poly:
+        return sum(1 for h in holes if not hole_inside_path(h, poly))
     return len(holes)
