@@ -42,7 +42,15 @@ PHI_UNAMBIGUOUS = "φΦøØの⌀"
 
 #: What OCR substitutes for φ on a poor scan. Ordinary characters elsewhere, so these are
 #: only ever used where the context already says a callout is being read.
-PHI_OCR_MISREADS = "O$"
+#:
+#: `：` and `:` joined the set 2026-09-12, measured the same way `$` was. 7098-TN's only
+#: hole callout prints as `3-：24.5` -- the ring of the φ read as a colon -- so the sheet
+#: stated three Ø24.5 bores and every φ-anchored reader saw a drawing with no holes at
+#: all. Swept across 439 job OCR texts in the corpus, `n-[colon]d` matches that one
+#: callout and nothing else: no second reading, false or true. A colon is a labelling
+#: mark in Japanese (`材質：SS400`) and that is a WORD before it, never a count and a
+#: dash -- which is why this is safe anchored and would not be bare.
+PHI_OCR_MISREADS = "O$：:"
 
 #: Character class for an ANCHORED position — after an explicit `n-` count separator.
 PHI_CLASS_ANCHORED = f"[{PHI_UNAMBIGUOUS}{PHI_OCR_MISREADS}]"

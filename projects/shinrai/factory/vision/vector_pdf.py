@@ -368,6 +368,73 @@ def thick_segments(
     return [i for i, w in enumerate(widths) if round(w, 3) == heaviest]
 
 
+def vector_bores(
+    vp: VectorPage,
+    outline: list[tuple[float, float]] | None,
+    *,
+    round_tol: float = 1.15,
+) -> list[tuple[float, float, float]]:
+    """The drilled holes the file itself draws: ``(cx, cy, diameter)``, page fractions.
+
+    A vector PDF states its bores exactly as it states its boundary, and in the same
+    heavy ink -- JIS draws a visible hole edge at the same weight as a visible outline.
+    So this is the outline rule applied to what the outline encloses: take the heavy
+    ink, drop the component that IS the part, and keep what is round and inside it.
+
+    MEASURED 2026-09-12 on 7098-TN. Its three heavy rings give (64.9, 160.0),
+    (64.9, 60.0) and (284.9, 145.0) mm at 24.4 diameter, against a sheet that states
+    `3-φ24.5` at (65,160) (65,60) (285,145) -- every centre within 0.1 mm. The reader
+    had been placing them at the VLM's (65,100) (118,50) (220,130), two of which fell
+    outside the part.
+
+    ROUNDNESS IS PHYSICAL, NOT NORMALISED. Page fractions have a different scale on each
+    axis -- on this sheet 595 against 842 -- so a true circle measures 0.71 wide for its
+    height in fractions and every bore would be rejected as an ellipse. The page's own
+    dimensions put both axes back in the same units before the shape is judged.
+
+    ``diameter`` is returned as a fraction of the page WIDTH, the axis the caller scales
+    x by, so a single conversion serves both.
+    """
+    if not vp.segments or not vp.widths:
+        return []
+    heavy = thick_segments(vp.segments, vp.widths)
+    if not heavy:
+        return []
+    segs = [vp.segments[i] for i in heavy]
+    if not outline or len(outline) < 3:
+        return []
+    ox = [p[0] for p in outline]
+    oy = [p[1] for p in outline]
+    x0, x1, y0, y1 = min(ox), max(ox), min(oy), max(oy)
+    span_x, span_y = x1 - x0, y1 - y0
+    if span_x <= 0 or span_y <= 0:
+        return []
+    w_pt = float(vp.width_pt or 1.0)
+    h_pt = float(vp.height_pt or 1.0)
+
+    bores: list[tuple[float, float, float]] = []
+    for comp in _components(segs, JOIN_TOL):
+        xs = [v for i in comp for v in (segs[i][0], segs[i][2])]
+        ys = [v for i in comp for v in (segs[i][1], segs[i][3])]
+        w, h = max(xs) - min(xs), max(ys) - min(ys)
+        if w <= 0 or h <= 0:
+            continue
+        # The part itself, and anything of its order: a bore is a feature IN a part.
+        if w >= span_x * 0.5 or h >= span_y * 0.5:
+            continue
+        physical = (w * w_pt, h * h_pt)
+        long_, short = max(physical), min(physical)
+        if short <= 0 or long_ / short > round_tol:
+            continue
+        cx, cy = (min(xs) + max(xs)) / 2.0, (min(ys) + max(ys)) / 2.0
+        if not (x0 <= cx <= x1 and y0 <= cy <= y1):
+            continue
+        bores.append((cx, cy, w))
+    # Reading order: down the page, then across. Stable, so a trace diff means a change.
+    bores.sort(key=lambda b: (round(b[1], 4), round(b[0], 4)))
+    return bores
+
+
 def vector_outline(
     vp: VectorPage, *, min_area: float = MIN_AREA, max_area: float = MAX_AREA, tol: float = JOIN_TOL
 ) -> tuple[Box | None, list[tuple[float, float]] | None, list[str]]:
@@ -450,6 +517,7 @@ def write_outline_sidecar(
     page_pt: tuple[float, float],
     *,
     source: str = "vector_pdf",
+    bores: list[tuple[float, float, float]] | None = None,
 ) -> Path | None:
     """Leave the outline beside the rendered page. Best-effort; never raises.
 
@@ -464,6 +532,12 @@ def write_outline_sidecar(
             "bbox": [round(float(v), 6) for v in bbox],
             "page_pt": [float(page_pt[0]), float(page_pt[1])],
         }
+        if bores:
+            # The bores the same heavy ink draws, in the same frame as the polygon.
+            payload["bores"] = [
+                [round(float(cx), 6), round(float(cy), 6), round(float(d), 6)]
+                for cx, cy, d in bores
+            ]
         tmp = target.with_suffix(target.suffix + ".tmp")
         tmp.write_text(json.dumps(payload), encoding="utf-8")
         tmp.replace(target)

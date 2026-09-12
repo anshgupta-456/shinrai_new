@@ -22,6 +22,7 @@ from factory_kernel.switches import switch_on
 from vector_pdf import (
     VectorPage,
     extract_vector_page,
+    vector_bores,
     vector_outline,
     vector_pdf_enabled,
     vector_regions,
@@ -156,7 +157,10 @@ def _extent_binding_hint(
             if bbox is not None and polygon is not None:
                 outline_bbox = bbox
                 outline_source = "vector"
-                write_outline_sidecar(page, polygon, bbox, (vector.width_pt, vector.height_pt))
+                write_outline_sidecar(
+                    page, polygon, bbox, (vector.width_pt, vector.height_pt),
+                    bores=vector_bores(vector, polygon),
+                )
                 # Same rule the contour lane applies: a profile is worth carrying only
                 # when it says something a rectangle does not. Four points ARE the
                 # rectangle -- and a bbox fallback is exactly four.

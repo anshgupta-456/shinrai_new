@@ -3160,6 +3160,72 @@ def repair_unbuildable_geometry(
     return None
 
 
+def _adopt_stated_bores(
+    ir_dict: dict[str, Any],
+    sidecar: dict[str, Any],
+    polygon: list[Any],
+    w: float,
+    h: float,
+    ocr_text: str,
+) -> None:
+    """Put the holes where the FILE draws them, when the sheet agrees they are there.
+
+    The same heavy ink that states the boundary states the bores, and in the same frame,
+    so once the outline is adopted the holes come almost free. What is not free is the
+    right to believe them: a drawn ring could be a washer face, a counterbore edge, or a
+    detail view. So the sheet has to corroborate -- its own `n-φd` callout must agree
+    on BOTH the count and the diameter, and if it does not, nothing is touched.
+
+    MEASURED 2026-09-12 on 7098-TN. The file's three rings are (64.9, 160.0),
+    (64.9, 60.0) and (284.9, 145.0) at 24.4 mm; the sheet says `3-φ24.5` and the plate
+    is 338 x 210. Every centre lands within 0.1 mm. What shipped instead were the VLM's
+    (65,100) (118,50) (220,130) -- two of them outside the part, which is where
+    `holes_off_plate` came from.
+
+    The positions are the file's; the DIAMETER stays the sheet's stated φ. A printed
+    callout outranks a measured edge, exactly as it does for slot width -- the ring is
+    drawn at the hole's edge and reads a fraction small.
+    """
+    bores = sidecar.get("bores") or []
+    if not bores or w <= 0 or h <= 0:
+        return
+    try:
+        from factory_kernel.hole_pattern import parse_hole_pattern
+    except Exception:  # noqa: BLE001
+        return
+    stated = parse_hole_pattern(ocr_text or "")
+    count = int(getattr(stated, "count", 0) or 0)
+    diameter = float(getattr(stated, "diameter", 0) or 0)
+    if count != len(bores) or diameter <= 0:
+        return                      # the sheet does not corroborate what was drawn
+
+    ox = [float(p[0]) for p in polygon]
+    oy = [float(p[1]) for p in polygon]
+    x0, x1, y0, y1 = min(ox), max(ox), min(oy), max(oy)
+    if x1 <= x0 or y1 <= y0:
+        return
+    features: list[dict[str, Any]] = []
+    for i, (cx, cy, dia) in enumerate(bores):
+        mm_x = (float(cx) - x0) / (x1 - x0) * w
+        # Page fractions grow downward; a part's Y grows up.
+        mm_y = (y1 - float(cy)) / (y1 - y0) * h
+        measured = float(dia) / (x1 - x0) * w
+        if abs(measured - diameter) > max(1.0, diameter * 0.15):
+            return                  # a ring this size is not the hole the sheet names
+        features.append({
+            "kind": "hole", "id": f"h{i + 1}",
+            "center": [round(mm_x, 2), round(mm_y, 2)],
+            "diameter": diameter,
+            "position_source": "read",
+        })
+    kept = [f for f in (ir_dict.get("features") or [])
+            if isinstance(f, dict) and f.get("kind") != "hole"]
+    ir_dict["features"] = kept + features
+    meta = ir_dict.setdefault("metadata", {})
+    if isinstance(meta, dict):
+        meta["holes_from_vector_pdf"] = {"count": len(features), "diameter": diameter}
+
+
 def adopt_stated_outline(
     ir: Any,
     *,
@@ -3269,6 +3335,7 @@ def adopt_stated_outline(
         meta["outline_from_vector_pdf"] = {
             "points": len(points), "replaced": str(current.get("kind")),
         }
+    _adopt_stated_bores(ir_dict, data, polygon, w, h, ocr_text)
     parsed = parse_sketch_ir(ir_dict)
     if parsed.ir is None:
         return None

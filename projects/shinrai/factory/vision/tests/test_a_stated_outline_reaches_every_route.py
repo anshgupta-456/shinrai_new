@@ -170,3 +170,82 @@ def test_every_route_hands_the_shared_tail_its_page() -> None:
         and "cv_page" not in {kw.arg for kw in node.keywords}
     ]
     assert not missing, f"finalize_verified called without cv_page at line(s) {missing}"
+
+
+# ── the bores come with it ─────────────────────────────────────────────────────────
+
+#: TN's three rings, in the page frame, alongside the outline above.
+TN_BORES = [(0.3721, 0.4622, 0.0335), (0.3721, 0.6562, 0.0335), (0.6737, 0.4915, 0.0335)]
+TN_HOLES_MM = {(65.0, 60.0), (65.0, 160.0), (285.0, 145.0)}
+CALLOUT = "3-φ24.5 338 210 t6"
+
+
+def _page_with_bores(tmp: Path, bores=TN_BORES, polygon=TRUE_POLY) -> Path:
+    page = tmp / "p1.png"
+    page.write_bytes(b"x")
+    xs = [p[0] for p in polygon]
+    ys = [p[1] for p in polygon]
+    write_outline_sidecar(page, polygon, (min(xs), min(ys), max(xs), max(ys)),
+                          (842.0, 595.0), bores=bores)
+    return page
+
+
+def _holes(ir):
+    return {(round(f.center[0], 1), round(f.center[1], 1))
+            for f in ir.features if f.kind == "hole"}
+
+
+def test_the_holes_land_where_the_file_draws_them(tmp_path: Path) -> None:
+    ir, _ = factory_pipeline.adopt_stated_outline(
+        _ir(), cv_page=_page_with_bores(tmp_path), ocr_text=CALLOUT)
+    got = _holes(ir)
+    assert len(got) == 3, got
+    for gx, gy in got:
+        assert min(max(abs(gx - tx), abs(gy - ty)) for tx, ty in TN_HOLES_MM) <= 0.2, (gx, gy)
+
+
+def test_the_diameter_is_the_sheets_not_the_rings(tmp_path: Path) -> None:
+    """A ring is drawn at the hole's EDGE and reads a fraction small. A printed callout
+    outranks a measured edge -- the same rule slot width obeys."""
+    ir, _ = factory_pipeline.adopt_stated_outline(
+        _ir(), cv_page=_page_with_bores(tmp_path), ocr_text=CALLOUT)
+    assert {f.diameter for f in ir.features if f.kind == "hole"} == {24.5}
+
+
+def test_it_says_where_the_holes_came_from(tmp_path: Path) -> None:
+    ir, _ = factory_pipeline.adopt_stated_outline(
+        _ir(), cv_page=_page_with_bores(tmp_path), ocr_text=CALLOUT)
+    assert (ir.metadata or {}).get("holes_from_vector_pdf") == {"count": 3, "diameter": 24.5}
+
+
+def test_a_sheet_that_names_no_holes_corroborates_nothing(tmp_path: Path) -> None:
+    """A drawn ring could be a washer face or a detail bubble. Without the sheet saying
+    holes are there, the rings are not promoted."""
+    ir, _ = factory_pipeline.adopt_stated_outline(
+        _ir(), cv_page=_page_with_bores(tmp_path), ocr_text="338 210 t6")
+    assert _holes(ir) == {(65.0, 100.0)}, "the IR's own hole is left exactly as it was"
+    assert (ir.metadata or {}).get("holes_from_vector_pdf") is None
+
+
+def test_a_count_that_disagrees_is_refused(tmp_path: Path) -> None:
+    """Four drawn rings against a sheet saying three: something is not a hole, and
+    guessing which would put a cut in the wrong place."""
+    four = TN_BORES + [(0.5, 0.55, 0.0335)]
+    ir, _ = factory_pipeline.adopt_stated_outline(
+        _ir(), cv_page=_page_with_bores(tmp_path, four), ocr_text=CALLOUT)
+    assert (ir.metadata or {}).get("holes_from_vector_pdf") is None
+
+
+def test_a_diameter_that_disagrees_is_refused(tmp_path: Path) -> None:
+    """Rings measuring ~24.5 mm against a sheet calling out Ø6: these are not those."""
+    ir, _ = factory_pipeline.adopt_stated_outline(
+        _ir(), cv_page=_page_with_bores(tmp_path), ocr_text="3-φ6 338 210 t6")
+    assert (ir.metadata or {}).get("holes_from_vector_pdf") is None
+
+
+def test_the_outline_is_still_adopted_when_the_bores_are_not(tmp_path: Path) -> None:
+    """Two separate statements. Refusing the holes must not cost the boundary."""
+    ir, _ = factory_pipeline.adopt_stated_outline(
+        _ir(), cv_page=_page_with_bores(tmp_path), ocr_text="338 210 t6")
+    plate = next(e for e in ir.entities if e.id == "plate")
+    assert len(plate.points) == 6
