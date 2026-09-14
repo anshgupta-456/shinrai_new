@@ -13,15 +13,18 @@ FACTORY is the third SHINRAI product SKU (alongside `corporate` and `education`)
 
 Root: `projects/shinrai/factory/`. Producer: SHRISTYVERSE G.K (JAPAN).
 
+Live 18-step map: [`docs/factory/FACTORY-END-TO-END-PIPELINE.md`](../../../../docs/factory/FACTORY-END-TO-END-PIPELINE.md). Extract worker = Qwen3.5-9B (`:8009`). Gemma 26B (`:8003`) is look-only QA.
+
 ## Purpose & responsibilities
 
 - **Input** — an uploaded sketch/drawing (handwritten or printed), optionally a multi-page PDF that is split to per-page PNGs.
 - **Output** — a canonical `SketchIR` JSON plus `model.step` (AP242/AP214 B-Rep), `model.stl`, `preview.png`, `profile.dxf` (2D laser/CAM), `model.scad`, `build.py` (CadQuery), bilingual (JA/EN) spec text, a tolerance report, and a `quote_ready` readiness flag.
-- **Trust invariant** — three owners, one boundary:
+- **Trust invariant** — four owners, one boundary:
 
 !!! info "The trust invariant"
-    **Vision owns topology** (what shapes exist and how they connect) — never the authoritative numbers.
-    **OCR owns numbers** (dimensions, gauges) — `merge_sketch_ir` lets OCR overwrite vision's readings.
+    **OCR owns printed numbers** (φ, `t=`, `n-φ`, W×H) — `merge_sketch_ir` lets OCR overwrite a model's readings.
+    **Ink owns position** (outline, mm/px, drawn-hole centres).
+    **Models propose topology** (Qwen3.5-9B JSON-schema) — never the authoritative millimetres.
     **The kernel fails closed** — it is fully deterministic (no LLM), validates the IR, and routes any uncertainty to `needs_clarify` rather than guessing.
     `SketchIR` is the boundary between the AI stage and the deterministic stage; `verify.py` is the final authority.
 
@@ -38,7 +41,7 @@ graph TD
   KRN --> RND["render sidecar :8421<br/>OpenSCAD + xvfb → STL + PNG"]
   KRN --> CMP["compile sidecar :8422<br/>CadQuery/OCCT → STEP + DXF"]
   KRN -.optional.-> MSH["mesh sidecar<br/>TRELLIS.2 → GLB"]
-  VIS --> GEN["vision genius LLM :8003<br/>Gemma 4 26B"]
+  VIS --> GEN["Qwen3.5-9B extract :8009<br/>Gemma 26B QA :8003"]
   API --> JOB["JobRecord → job.json<br/>readiness draft/review/quote_ready"]
 ```
 
@@ -67,7 +70,7 @@ Full data flow is on the pipeline page: [../pipelines/factory.md](../pipelines/f
 | --- | --- | --- |
 | API | `factory/api/` | FastAPI job pipeline (:8420), JobRecord lifecycle, tenant wall |
 | Kernel | `factory/kernel/factory_kernel/` | Deterministic core: `SketchIR`, resolve, 3 emitters, verify, clarify policy |
-| Vision | `factory/vision/` | VLM + hybrid orchestration, Pipeline A, EUD path |
+| Vision | `factory/vision/` | Pipeline A + ink holes + page catalog; Qwen9B fallback; 26B look-only QA |
 | Render | `factory/render/` | OpenSCAD GPL sidecar (:8421) → STL + PNG |
 | Compile | `factory/compile/` | CadQuery/OCCT sidecar (:8422) → STEP + DXF |
 | Mesh | `factory/mesh/` | TRELLIS.2 image→GLB sidecar (optional, GPU-gated) |

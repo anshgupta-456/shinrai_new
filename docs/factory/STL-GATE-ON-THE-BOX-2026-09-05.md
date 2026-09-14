@@ -2470,3 +2470,311 @@ returned a clarify; the single-page ones propagated the transport error.
 Worth settling deliberately: one outcome for "nothing could be read", with operator-facing
 codes rather than `All connection attempts failed`. Not fixed here — it cannot be verified
 while the box is down, and guessing at it blind is how §29's defects got in.
+
+## 36. The customer fax: four parts on three pages, and the holes nobody measured
+
+The drawings in §§27–35 were the five STL pairs. This section is the eleven-drawing
+customer corpus, and one sheet in it — `452-260702-100-KS-452`, a three-page Metalman fax
+— exercised more of the reader's assumptions than the other ten together. Everything below
+was measured on it between 2026-09-13 and 2026-09-14.
+
+What it draws: page 1 carries **two plates side by side**, 308 × 170 and 308 × 308, with
+`x 4` written beside each and **no part numbers anywhere**. Pages 2 and 3 are `t3.2 Z曲げ`
+and `t3.2 L曲げ`, each `ℓ=2582` long. Five parts on three sheets, at three gauges.
+
+What it produced at the start of this work: **three flat rectangles**, one per page.
+
+### 36.1 A page that draws two parts is two parts
+
+`pages_are_one_part` splits a DOCUMENT by page. Nothing split a PAGE by part, and the part
+catalogue is marker-driven — it joins a circled numeral to the ink nearest it — so a sheet
+that numbers nothing had nothing to catalogue. Page 1 came back as one plate, and **both
+plates' dimension chains were bound to it**, which is what produced a tidy 3 × 2 grid of
+holes on a sheet that draws seven in a perimeter.
+
+`detect_parts_on_page` (`vision/engineering_parser/geometry_cv.py`) asks the same contour
+candidates a different question: which of you are PEERS? Four rules, each with a case
+behind it — not a block of text (a letterhead is the biggest clean rectangle on a fax, and
+what gives it away is ink standing inside its own border); not overlapping (a candidate
+containing another is a frame); comparable in size; and **side by side, not stacked**,
+because two views of one part are drawn vertically aligned and two parts are laid out
+across the sheet.
+
+On KS-452 page 1: `candidates=5 shapes=3 not_text=2 parts=2`.
+
+Swept over the eleven drawings, **18 pages: exactly one splits**, and it is this page. The
+stacked rule alone accounts for three of the four would-be false splits, all on `074-NAM`
+pages 2–4, which are screenshots of a CAD dialog whose panels are otherwise perfect part
+candidates.
+
+A found part is **cropped** before it is read, and the crop is padded toward the page by
+45 % of the part's width — clamped at the midline between two parts, so padding can never
+swallow the neighbour and undo the split. Without the pad both plates came back
+`272 × 200`, a guess, from crops containing neither the `25|258|25` across nor the
+`74|80|80|74` below: **a part's bounding box is the part, and its numbers are drawn in the
+white around it.**
+
+### 36.2 A crop has none of its sheet's standing notes
+
+The material, the gauge and the hole size are written once, off to the side, for every part
+on the page. `穴は13φ` sits above both of KS-452's plates and inside neither crop, so
+splitting the page took the hole size away from both and the sheet came back with **no
+holes at all** — 6 → 0.
+
+`_run_factory_fugu_pipeline` now takes `sheet_text`, and a cropped part reads its own
+ingest text joined with its sheet's notes. Scoped to split pages only: a whole page already
+has its own notes.
+
+### 36.3 Every page of a joined document gets to speak
+
+`combine_page_irs` builds fresh metadata, so **every page's `ocr_text` was dropped** and the
+joined IR reached the rest of the pipeline with zero characters of text — blind to the
+bend, the gauge, the material, every callout. Page 2 read alone carries 1286 characters
+including `Z-bend (Z曲げ)` and forms correctly; the same page inside its own document
+contributed that text to nothing, and three folded parts shipped flat.
+
+Fixing that exposed the next layer. The join was truncated to 4000 characters **after**
+concatenation, so once page 1 split in two, its two verbose crops consumed the entire
+budget:
+
+```
+page marks: ['[page 1]', '[page 1]']        # pages 2 and 3 contributed NOTHING
+'穴': False      'Hole:': False
+```
+
+First-come-first-served is the wrong rule for a shared budget. `_fair_share` gives each
+page an even share and lets a page needing less donate the remainder, so short pages are
+never trimmed and no page is cut out. Measured after:
+
+```
+page marks: ['[page 1]', '[page 1]', '[page 2]', '[page 3]']
+993 / 992 / 992 / 991 chars
+'Hole:' True   '13 φ' True   '曲げ' True   't3.2' True
+```
+
+### 36.4 The doc lane states the bore in English
+
+PaddleOCR's read of page 1 is unusable — `t2.3 L曲げ（黒皮でok）50.3 5φ穴` comes back as
+`ｔ２、３ 一面け（窯皮てøk / 5o3 Ｓゃ穴` — so the only surviving statement of the hole size on
+that sheet is the doc lane's own summary line:
+
+```
+*   **Hole:** 13 φ (13mm diameter)
+```
+
+`_STATED_HOLE` reads `穴は13φ`, `穴：φ13` and `5φ穴`. It did not read that, because the
+anchor word is `Hole:` and not `穴は` — so **eighteen holes shipped at Ø7 against a document
+that says 13 in plain words.** This is the same lesson `_SLOT_W_LABEL` already carried for
+slots ("the doc lane writes `**Slot Width:** 10 mm`"): the doc lane TRANSLATES, and a reader
+that knows only the drawing's spelling goes blind exactly when the drawing's own text is
+too damaged to read.
+
+The φ ring stays required and the `％` tolerance is deliberately **not** extended to the
+English label: `％` was measured as direct-OCR damage to a handwritten ring after 穴は, and
+a label the doc lane typed carries no such damage — while `Hole: 13%` would otherwise read
+as a 13 mm bore.
+
+### 36.5 A joined document was never verified
+
+Every single-part exit from the pipeline stamps `metadata.verify_report`. The multi-page
+join — `return parse_sketch_ir(combined)` — stamped nothing. So the drawings that most need
+checking, the ones carrying four parts at three gauges, were the ones that shipped with no
+report at all:
+
+```
+verify_report present: False | score: None | errors: none
+```
+
+`errors: none` there does not mean "nothing wrong". It means nobody looked. Asked directly,
+the same joined IR answers at once:
+
+```
+feature_count_underfit: ~18 holes called out, 2 modelled   [error]
+dimension_mismatch:     3 dimensions do not match geometry [warn]
+score 0.55
+```
+
+**The report must be the one that judged the geometry.** Each child page IS verified inside
+its own run, so aggregating those reports was the obvious move and it is wrong:
+`_repair_child_page` reforms the child afterwards and `normalize_holes_in_plate` moves the
+holes again after the join, so every child report is stale by the time the document exists,
+in both directions. The only honest thing to judge is the joined IR, last, once it is final.
+Judged against the document's own recorded `metadata.ocr_text`, so a report citing "~18
+holes" can be checked against the text stored beside it. No re-projection is attached —
+there is no single page to project four parts onto, and `reprojection: None` already means
+"never projected", which is honest rather than a silent pass.
+
+Two jobs gained a report: **KS-452 `None` → 0.55** and **rk01 `None` → 0.65** (naming
+`multi_part_drawing`).
+
+### 36.6 The part list did not name the parts
+
+The document models four parts — `p1_plate`, `p1b_plate`, `p2_l_profile`, `p3_l_profile` —
+and the picker offered three: `page-01`, `page-02`, `page-03`. Page 1's two plates collapsed
+into one entry because the list was built per PAGE, and **the second plate was not
+selectable at all**.
+
+`combine_page_irs` already keeps two parts off one page apart everywhere else — it prefixes
+their ids `p1_` and `p1b_` precisely so the second does not overwrite the first. The part
+list was the one place that never learned the same trick. Part ids now mirror the entity
+prefixes (`page-01`, `page-01b`), a lock still resolves to its PAGE, and the richer
+page-level labels are merged onto the per-part entries instead of replacing the list.
+
+### 36.7 A lone page can draw several parts too
+
+The only `detect_parts_on_page` call in the product sat inside `if page_count > 1`, so the
+splitter could never look at a ONE-page drawing — the commonest shape a customer fax takes.
+Two separate questions were being answered by one flag: does this DOCUMENT's pages describe
+different parts, and does this PAGE draw several parts? The second is true or false
+independently of how many pages there are.
+
+**The sheet's own numbering outranks the geometric guess.** The first cut of this split
+every lone page, including ones marking their parts ① ②, replacing `part-01`/`part-02` with
+`page-01`/`page-01b` and throwing the naming away; `test_part_crops` caught it. The contour
+split is for the sheet that numbers nothing — which is the case it was written for.
+
+### 36.8 Placing a pattern the sheet states, and why the count is the guard
+
+`detect_circles` on KS-452 page 1 returns **`raw_count: 0`** — not found-and-filtered, no
+circle candidates at all. Nothing in the ink locates these holes and no CV lane ever could.
+What the sheet does carry, through the doc lane, is a complete statement of them:
+
+```
+**Width:**  258 mm (center) + 25 mm (left) + 25 mm (right) = **308 mm**
+**Arrangement:** 12 holes arranged in a rectangular perimeter pattern.
+**Hole Positioning:** Top row: 3 / Bottom row: 3 / Left column: 3 / Right column: 3
+  *Note: Corners are not occupied by holes; spacing is measured between hole centers.*
+**Top Edge:**    74 | 80 | 80 | 74
+**Bottom Edge:** 25 | 258 | 25
+```
+
+Two chains, each summing to the 308 mm side, and between them they locate every hole:
+
+```
+74 | 80 | 80 | 74  ->  74, 154, 234     where holes sit ALONG an edge
+25 | 258 | 25      ->  25, 283          the two lines the rows sit ON
+```
+
+Crossed: twelve distinct centres, none on a corner. The numbers are the drawing's own —
+this is the chain law the repo already trusts at `chain_sum` rank 5 — so the holes are
+LOCATED, not laid out, and they carry `margin_pitch_chain`.
+
+**This was the founder's call, taken deliberately.** Placing holes from a written
+description is one inference step removed from the drawing's own notation, and this
+codebase has been burned by inventing features from counts before (§28's invented holes; a
+`_repair_hole_count` that laid twelve in a row on an 80 × 80 flange). It was put to the
+founder with that history stated, and the answer was to place them.
+
+So the guards are where the risk is:
+
+* **THE COUNT IS THE GUARD.** If the chains cannot produce exactly the number of holes the
+  description states, nothing is placed at all. A pattern that half-resolves is precisely
+  the case that puts cuts where nobody drew them.
+* **A perimeter is symmetric** — its two rows stand the same distance in from opposite
+  edges. That is a property of the pattern, not a habit of this drawing, and it is what
+  tells a chain written in spatial order from one written in any other. Two chains both add
+  to 308 here: `25 | 258 | 25` → 25, 283 (symmetric) and `258 (center) + 25 + 25` → 258,
+  283 (the same three numbers listed as parts). Taking the first that balanced put the
+  bottom row at 258.
+* **A chain needs three terms.** `154 | 154` balances and locates nothing.
+* **The bore is required.** A hole with no diameter is not a hole.
+* **A bare count still places nothing.** `feature_count_underfit` does not open the repair
+  gate — admitting it lets `_repair_hole_count` answer the same complaint with an
+  evenly-spaced midline row. Measured twice during this work: a drawing that honestly
+  reported "4 called out, 1 modelled" became four holes at invented positions reading
+  `verify_ok: True`, and `test_pipeline_characterization` caught it both times. The pattern
+  is placed because the drawing says WHERE; a bare count never will be.
+
+### 36.9 The description and the bore live in different parts
+
+Four rebuilds went by with the operator declining and the pipeline never saying why. Tracing
+the actual run settled it in one pass:
+
+```
+[PERI] w=308.0 h=308.0 bore=None          -> decline: no bore
+[PERI] w=25.0  h=125.0 bore=(13.0, ...)   -> pattern=None
+```
+
+**Each child crop runs its OWN doc lane over its own image.** So the 308 plate's child holds
+the perimeter and never states a hole size, while `**Hole:** 13 φ` is written in the child
+two pages later. Neither exists while the other is being read, so no amount of threading
+text INTO the child loop can put them together. And `_all_page_texts` is not the doc-lane
+markdown at all — measured `[421, 425, 392]` characters, the per-page PaddleOCR slices.
+
+The join is too late in the other direction: it caps the document's text and truncates page
+1's chain mid-number (`25 | 258 | 2`), so the numbers that locate the holes do not survive
+to the other side.
+
+`_place_described_holes` runs **between** the two — every part read, nothing yet joined,
+each part's text still whole. Chains stay strictly part-local; only the BORE crosses, because
+a neighbouring part's dimensions balancing against this plate's side would put holes where
+that part has them.
+
+The warning is a **standing note**, re-derived from `metadata.holes_placed_from_description`
+at every commit point. A one-off clarify entry does not survive the rebuild that
+`standing_notes` exists for — measured: twelve holes were placed and the shipped job said
+nothing about it at all.
+
+Result on KS-452:
+
+```
+HOLES : 14   2 × Ø6 (plate A, unchanged) + 12 × Ø13 (plate B)
+        plate B corner x=270 -> columns at 25 and 283, along-edge at 74/154/234
+provenance : margin_pitch_chain
+clarify    : ['bend_dropped_on_join', 'holes_placed_from_description']
+```
+
+### 36.10 Two corrections worth keeping
+
+**A diameter is not a count.** The prose hole-counter read the `5` in `φ5穴` — "a φ5 hole",
+which `_STATED_HOLE` has read as a size from the start — as "5 holes", and put a warning on
+`596-260702-3147-BIN`, a drawing that was right, taking it 1.0 → 0.9. A fax spaces a callout
+as readily as not (`φ 5穴`), so the guard looks back a little rather than exactly one
+character.
+
+**MH is not a regression.** `590-260625-9253-MH` appeared to drop to 0.3 mid-work. Its
+stored job history says otherwise:
+
+| date | entities | t | holes | score |
+|---|---|---|---|---|
+| 09-11 | rect 50×50 | 12 | 0 | 0.0 |
+| 09-12 ×2 | rect 50×50 | 12 | 0 | 0.0 |
+| 09-12 | polygon | 5 | 0 | 0.9 |
+| 09-13 ×2 | rect 40×50 | 5 | 0 | 1.0 |
+| 09-13 | polygon | 12 | 0 | 0.9 |
+| 09-14 | rect 50×50 | 12 | 0 | 0.3 |
+
+Its OCR is 217 characters of garbage (`HOT材5七`, not one φ), so its page scores
+`drawing_score: 0.0`, is never `selected_for_model`, and the read comes from the VLM on
+doc-lane markdown alone. That read is unstable, the 09-14 result is its oldest and commonest
+one, and it has never produced a hole in any run. **A single MH score is not a regression
+signal** — read `/data/jobs` before concluding otherwise.
+
+### 36.11 Where the corpus stands
+
+| drawing | score | readiness | holes |
+|---|---|---|---|
+| 4117-260702-1322-NGN | 1.0 | quote_ready | 8 |
+| 596-260702-3147-BIN | 1.0 | quote_ready | 1 |
+| KS-225 | 0.9 | quote_ready | 2 |
+| sketch-6536 | 0.9 | quote_ready | 0 |
+| TN-7098 | 0.9 | review_required | 3 |
+| RK01-00-002 | 0.65 *(was `None`)* | review_required | 4 |
+| 182-NAM | 0.55 | review_required | 12 |
+| **452-260702-100-KS-452** | **0.55** *(was `None`)* | review_required | **14** |
+
+**GATES:** kernel **1527** · vision **809** · zero failures. 40 source files changed,
++4195 lines, 29 new test files, one new kernel module (`perimeter_holes.py`). Every fix in
+this section is mutation-proven — 21 mutants across the work, each turning its own test red
+and restored afterwards.
+
+### 36.12 Not fixed
+
+* **Plate A's seven holes.** Its description is vague — "6 holes … two top corners, two
+  bottom corners" — with no chains, so the count guard correctly refuses to place anything.
+  `feature_count_underfit` still names the gap.
+* **KS-452's page-1 gauges** read 16 and 25 against a sheet stating 3.2, and p3's extrude
+  falls to its 64 mm default.
+* **`074-NAM`** sits at 0.0 because pages 2–4 are screenshots of a CAD dialog rather than
+  drawings. Nothing here addresses that; it is a document-classification problem.
+* **Hole ANGLES**, raised as a concern, have no measured case in this corpus yet.

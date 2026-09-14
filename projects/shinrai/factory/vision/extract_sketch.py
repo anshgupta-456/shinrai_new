@@ -7,6 +7,7 @@ from __future__ import annotations
 import base64
 import json
 import os
+import re
 from pathlib import Path
 from typing import Any
 
@@ -453,7 +454,116 @@ def _place_holes_on_circle_profile(
         return
 
 
-def _normalize_vision_ir(data: Any) -> Any:
+_NAMED_HOLE_ID = re.compile(r"^(?:h|ha|hole)\d+$", re.IGNORECASE)
+
+
+def _declared_ids(*groups: Any) -> set[str]:
+    out: set[str] = set()
+    for group in groups:
+        for item in group or []:
+            if isinstance(item, dict) and item.get("id") is not None:
+                out.add(str(item["id"]))
+    return out
+
+
+def _dangling_hole_ids(data: Any) -> list[str]:
+    """Hole ids a dimension names that no entity or feature declares.
+
+    Measured 2026-09-13 on Metalman FAX 452-260702: Qwen dimensioned ``h1``..``h9``
+    (and ``ha1``..``ha3`` on page 3) and emitted no features. A JSON Schema cannot
+    require that a target exist, so this is the repair the grammar cannot do.
+    """
+    if not isinstance(data, dict):
+        return []
+    known = _declared_ids(data.get("entities"), data.get("features"))
+    seen: list[str] = []
+    seen_set: set[str] = set()
+    for dim in data.get("dimensions") or []:
+        if not isinstance(dim, dict):
+            continue
+        root = str(dim.get("target") or "").strip().split(".", 1)[0]
+        if not _NAMED_HOLE_ID.match(root) or root in known or root in seen_set:
+            continue
+        seen.append(root)
+        seen_set.add(root)
+    return seen
+
+
+def _fit_hole_diameter(value: float, rects: list[dict[str, Any]]) -> float | None:
+    from factory_kernel.hole_pattern import DRILL_MAX_MM, DRILL_MIN_MM
+
+    if not DRILL_MIN_MM <= value <= DRILL_MAX_MM:
+        return None
+    if rects:
+        try:
+            span = min(float(rects[0]["width"]), float(rects[0]["height"]))
+        except (KeyError, TypeError, ValueError, IndexError):
+            span = None
+        if span is not None and value >= span:
+            return None
+    return value
+
+
+def _stated_bore_mm(ocr_text: str, rects: list[dict[str, Any]]) -> float | None:
+    from factory_kernel.hole_pattern import parse_hole_pattern
+
+    pattern = parse_hole_pattern(ocr_text or "")
+    if not pattern.diameter:
+        return None
+    try:
+        dia = float(pattern.diameter)
+    except (TypeError, ValueError):
+        return None
+    return _fit_hole_diameter(dia, rects)
+
+
+def _diameter_dim_mm(
+    data: dict[str, Any], hole_ids: list[str], rects: list[dict[str, Any]]
+) -> float | None:
+    named = set(hole_ids)
+    values: list[float] = []
+    for dim in data.get("dimensions") or []:
+        if not isinstance(dim, dict):
+            continue
+        if str(dim.get("type") or "").strip().lower() != "diameter":
+            continue
+        root = str(dim.get("target") or "").strip().split(".", 1)[0]
+        if root and root not in named:
+            continue
+        try:
+            value = float(dim["value"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        fitted = _fit_hole_diameter(value, rects)
+        if fitted is not None:
+            values.append(fitted)
+    return min(values) if values else None
+
+
+def _attach_named_holes(data: dict[str, Any], ocr_text: str, rects: list[dict[str, Any]]) -> None:
+    """Turn dangling ``h1`` / ``ha1`` targets into hole features once a size is known.
+
+    Count comes from the ids the model named. Diameter comes from a diameter
+    dimension or from a stated bore (``穴は 13φ``, ``5φ穴``) — never from the
+    pitch/margin linears that targeted those ids.
+    """
+    missing = _dangling_hole_ids(data)
+    if not missing:
+        return
+    dia = _diameter_dim_mm(data, missing, rects) or _stated_bore_mm(ocr_text, rects)
+    if dia is None:
+        return
+    features = [f for f in (data.get("features") or []) if isinstance(f, dict)]
+    have = {str(f.get("id")) for f in features}
+    for hid in missing:
+        if hid in have:
+            continue
+        features.append({"kind": "hole", "id": hid, "diameter": dia})
+        have.add(hid)
+    data["features"] = features
+
+
+def _normalize_vision_ir(data: Any, *, ocr_text: str = "") -> Any:
     """Coerce a vision model's near-SketchIR JSON into the strict schema."""
     if not isinstance(data, dict):
         return data
@@ -596,6 +706,10 @@ def _normalize_vision_ir(data: Any) -> Any:
             hole_center = [float(cx) + float(r["width"]) / 2, float(cy) + float(r["height"]) / 2]
         except Exception:  # noqa: BLE001
             hole_center = None
+
+    # The model often dimensions holes it never created (h1..h9 with features=[]).
+    # Attach those as unplaced holes here so the midline layout below can run.
+    _attach_named_holes(data, ocr_text, rects)
 
     # ── features ─────────────────────────────────────────────────────────────
     # Holes stay holes (placement/dedup logic below). Every OTHER engineering

@@ -14,19 +14,24 @@ between "pixels of a drawing" and "a strict, validated **SketchIR**". Its defini
 property is that the expensive, fallible VLM is a *fallback*, not the default —
 a deterministic parser goes first.
 
+Live 18-step map: [`docs/factory/FACTORY-END-TO-END-PIPELINE.md`](../factory/FACTORY-END-TO-END-PIPELINE.md).
+Trust: **OCR owns numbers, ink owns position, Qwen3.5-9B (`:8009`) proposes topology,
+kernel decides.** Gemma 4 26B (`:8003`) is look-only QA.
+
 ## Decision flow
 
 ```mermaid
 graph TD
-    IMG[page images + ocr_text] --> DIS[dispatch.py<br/>photo vs drawing]
+    IMG[page images + ocr_text] --> CAT[page catalog<br/>one part or many / lone-page split]
+    CAT --> DIS[dispatch.py<br/>photo vs drawing]
     DIS --> PA[Pipeline A — deterministic, NO VLM<br/>pipeline_a.py]
-    PA --> EP[engineering_parser<br/>dims · lines · part family]
+    PA --> EP[engineering_parser + ink holes<br/>dims · lines · part family · drawn Ø]
     EP --> CG[constraint_graph → ir_from_constraints]
     CG --> V1{verify.ok & qa.ok &<br/>conf ≥ FACTORY_PIPELINE_A_MIN_CONF 0.72?}
     V1 -->|yes| OUT[SketchIR · skipped_vlm=true]
     V1 -->|no| MODE{FACTORY_EUD?}
     MODE -->|"=1"| EUDP[extract_sketch_ir_via_eud<br/>understand → EUD → SketchIR]
-    MODE -->|default| OS[extract_sketch.py one-shot<br/>image → SketchIR JSON]
+    MODE -->|default| OS[extract_sketch_qwen9b.py<br/>Qwen3.5-9B JSON-schema]
     EUDP --> MERGE[merge_sketch_ir — OCR numbers win]
     OS --> MERGE
     MERGE --> VER[verify_sketch_ir — part-family gate]
@@ -45,18 +50,19 @@ graph TD
    Output: `DrawingParseResult` — parsed dims/lines/family, **not** SketchIR itself.
 2. `constraint_graph.py` → `ir_from_constraints.py` build a candidate SketchIR.
 3. `verify` + `qa` + confidence ≥ 0.72 → **the VLM is never called** (`skipped_vlm=true`).
-4. `cad_j_repair.py` can apply OCR-grounded repairs (e.g. flat-plate → L-profile).
+4. `cad_j_repair.py` can apply OCR-grounded repairs (perimeter holes before a hole-count
+   row; bend→L is page-local so a join cannot collapse three parts into one L).
 
 ## The VLM paths
 
-**One-shot** (`extract_sketch.py`, default): image → SketchIR JSON in a single
-`json_object` call to the vision genius. `_normalize_vision_ir` coerces the VLM's loose
-JSON into strict SketchIR. The module carries documented llama.cpp workarounds
-(thinking disabled, KV cache disabled to dodge a Gemma iSWA crash).
+**One-shot** (`extract_sketch_qwen9b.py`, default worker): image → SketchIR JSON under a
+JSON-schema grammar to Qwen3.5-9B on `:8009` / factory-vlm. `_normalize_vision_ir`
+coerces the VLM's loose JSON into strict SketchIR. Bounded arrays stop a 152-hole list.
 
 **Understand-first / EUD** (`FACTORY_EUD=1`): `extract_eud.py` asks the model to produce
 an **EngineeringUnderstandingDocument** first, then `eud_to_sketchir.py` converts it to
 strict SketchIR at a trust boundary. `extract_eud_multipass.py` adds a multi-pass variant.
+EUD is **off by default**.
 
 ### Model policy
 
@@ -64,9 +70,10 @@ strict SketchIR at a trust boundary. `extract_eud_multipass.py` adds a multi-pas
 
 | Alias | Endpoint | Role |
 |---|---|---|
-| `gemma26b` | `FACTORY_GENIUS_URL` (`:8003`), model `gemma-4-26b` | production vision genius (~28 GB) |
-| `gemma12b` | `:8005` | dev stand-in (~10 GB VRAM) |
-| alternates | `extract_sketch_{ernie,genie,qwen9b}.py` | eval backends |
+| `qwen9b` | `FACTORY_QWEN9B_VL_URL` (`:8009`), model `qwen35-9b-vision` | **default extract worker** |
+| `gemma26b` | `FACTORY_GENIUS_URL` (`:8003`), model `gemma-4-26b` | look-only QA + designer brief (must already be warm) |
+| `gemma12b` | `:8005` | escape-hatch stand-in, not product extract |
+| alternates | `extract_sketch_{ernie,genie}.py` | eval backends |
 
 Prompt skills live in `vision/skills/*.md` (`engineering_understanding.md`,
 `cad_extraction.md`, `cad_reverify.md`, `doc_genius_markdown.md`).

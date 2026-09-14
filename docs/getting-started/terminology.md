@@ -56,9 +56,10 @@ Pipeline A
   the VLM entirely when parse confidence ≥ `FACTORY_PIPELINE_A_MIN_CONF` (0.72).
 
 Trust invariant (Factory)
-: **Vision owns topology; OCR owns numbers.** When they can't be reconciled, the
-  kernel fails closed to `needs_clarify` rather than emit wrong CAD (`merge.py`,
-  `verify.py`).
+: **OCR owns numbers. Ink owns position. Models propose topology. The kernel decides.**
+  When they can't be reconciled, the kernel fails closed to `needs_clarify` rather than
+  emit wrong CAD (`merge.py`, `verify.py`). Live map:
+  [`FACTORY-END-TO-END-PIPELINE.md`](../factory/FACTORY-END-TO-END-PIPELINE.md).
 
 CAD emitters
 : Three deterministic emitters from the same SketchIR: **CadQuery→STEP** (compile

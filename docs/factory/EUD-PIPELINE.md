@@ -3,6 +3,10 @@
 Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
 Status: prototype, **wired into the pipeline behind `FACTORY_EUD=1` (default OFF)**;
 dev-verified against `gemma3:12b` on the H200 · 2026-07-13
+
+> Default extract today is **Pipeline A**, then Qwen3.5-9B JSON-schema (`:8009`), not EUD.
+> Canonical 18-step map: [`FACTORY-END-TO-END-PIPELINE.md`](FACTORY-END-TO-END-PIPELINE.md).
+
 Owner surfaces: `vision/eud.py` · `vision/extract_eud.py` · `vision/eud_to_sketchir.py` ·
 `vision/skills/engineering_understanding.md` · gate in `vision/factory_pipeline.py` ·
 tests in `vision/tests/test_eud.py`

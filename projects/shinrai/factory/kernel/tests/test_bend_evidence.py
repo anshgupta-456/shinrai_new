@@ -61,3 +61,39 @@ def test_the_pixelrag_l_bracket_markdown_still_reads() -> None:
 def test_evidence_names_what_it_found() -> None:
     assert bend_evidence("板を曲げる 100 50") == "曲げ"
     assert bend_evidence("no such thing here 100 50") is None
+
+
+#: Verbatim shape of PixelRAG's reading of Metalman FAX 452-260702 (2026-09-13).
+#: Item 1 is a t2.3 L-bend 50.3 mm; item 2 is a t3.2 Z-bend 125 mm tall. The repair
+#: took Overall Length from the L and Overall Height from the Z and built one 50.3 x
+#: 125 x 2 angle — a part that is on neither sketch.
+_METALMAN_TWO_ITEMS = """
+### Item 1: L-Bend Part
+*   **Description:** L-bend (L曲げ)
+*   **Bend Radius:** ±2.3 mm
+*   **Quantity:** 4 pcs (×4)
+**Dimensions:**
+*   Overall Length: 50.3 mm
+*   Overall Width: 25 mm
+*   Flange Width: 13 mm
+*   Height: 50 mm
+
+### Item 2: Z-Bend Part
+*   **Description:** Z-bend (Z曲げ)
+*   **Bend Radius:** ±3.2 mm
+*   **Quantity:** 1 pc (×1)
+**Dimensions:**
+*   Overall Width: 69.7 mm
+*   Overall Height: 125 mm
+*   Vertical Leg Height: 70 mm
+"""
+
+
+def test_a_second_items_height_is_not_the_first_items_other_leg() -> None:
+    """Two labelled items on one fax are two parts. Their overalls must not become
+    the two legs of one L."""
+    meta = _infer_bend_meta_from_ocr(_METALMAN_TWO_ITEMS)
+    assert meta is not None
+    assert meta["leg_a"] == 50.3
+    assert meta["leg_b"] == 50.0
+    assert meta["leg_b"] != 125.0

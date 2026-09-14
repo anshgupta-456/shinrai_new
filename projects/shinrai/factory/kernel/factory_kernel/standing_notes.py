@@ -21,7 +21,13 @@ from __future__ import annotations
 from typing import Any
 
 from factory_kernel.ir import LAID_OUT_POSITION_SOURCES
-from factory_kernel.verify import slot_length_note
+from factory_kernel.verify import (
+    bend_dropped_note,
+    described_holes_note,
+    measured_corner_radius_note,
+    outline_reseated_note,
+    slot_length_note,
+)
 
 #: A slot the SHEET did not locate. `_slots_from_callouts` places a slot two ways --
 #: evenly along the axis (`midline_default`) or symmetric about the centre with only
@@ -52,7 +58,15 @@ def standing_notes(ir: dict[str, Any] | None) -> list[dict[str, str]]:
     """Clarify entries the IR's own record requires, in a fixed order.
 
     * ``slot_position`` when any slot feature carries a laid-out ``position_source``;
-    * ``slot_length_note`` when ``metadata.slot_length_unread`` is a positive count.
+    * ``slot_length_note`` when ``metadata.slot_length_unread`` is a positive count;
+    * ``corner_radius_measured_note`` when ``metadata.corner_radii_from_ink`` holds
+      radii the reader measured off the outline rather than read from a callout;
+    * ``outline_reseated_note`` when ``metadata.outline_reseated_in_extent`` records an
+      outline rebuilt to fit the size its own dimensions state;
+    * ``bend_dropped_on_join`` when ``metadata.bends_dropped_on_join`` records a folded
+      part that had to be shown flat because the emitter forms only one solid;
+    * ``holes_placed_from_description`` when ``metadata.holes_placed_from_description``
+      counts holes placed from the sheet's words and chains rather than from its ink.
 
     Empty for an IR whose slots are located and measured -- or that has no slots.
     """
@@ -76,6 +90,29 @@ def standing_notes(ir: dict[str, Any] | None) -> list[dict[str, str]]:
         unread = 0
     if unread > 0:
         out.append(slot_length_note(unread))
+    measured = meta.get("corner_radii_from_ink")
+    if isinstance(measured, dict) and measured:
+        try:
+            radii = {str(k): float(v) for k, v in measured.items() if float(v) > 0}
+        except (TypeError, ValueError):
+            radii = {}
+        if radii:
+            out.append(measured_corner_radius_note(radii))
+    reseated = meta.get("outline_reseated_in_extent")
+    if isinstance(reseated, dict) and reseated:
+        out.append(outline_reseated_note(reseated))
+    dropped = meta.get("bends_dropped_on_join")
+    if isinstance(dropped, list) and dropped:
+        out.append(bend_dropped_note(dropped))
+    # Holes whose POSITIONS are the drawing's own chains but whose existence nothing in
+    # the ink corroborates. Re-derived here because a clarify rebuild drops one-off
+    # entries, and this one must reach the operator every time.
+    try:
+        described = int(meta.get("holes_placed_from_description") or 0)
+    except (TypeError, ValueError):
+        described = 0
+    if described > 0:
+        out.append(described_holes_note(described))
     return out
 
 

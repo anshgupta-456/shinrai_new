@@ -154,6 +154,27 @@ def _fmt_num(value: float) -> str:
     return str(value)
 
 
+def _through_h_expr(model: ResolvedModel, base_ehn: str) -> str:
+    """Pierce every body. A cylinder as tall as the first plate stops inside a thicker
+    second page and the hole vanishes in the preview."""
+    extras: list[str] = []
+    seen = {base_ehn}
+    for op in model.ops:
+        if getattr(op, "kind", None) != "extrude":
+            continue
+        height = getattr(op, "height", None)
+        if height is None:
+            continue
+        lit = _fmt_num(float(height))
+        if lit in seen:
+            continue
+        extras.append(lit)
+        seen.add(lit)
+    if not extras:
+        return f"{base_ehn}+2"
+    return f"max({base_ehn}, {', '.join(extras)})+2"
+
+
 def emit_openscad(ir: SketchIR, *, preview_fn: int = 32) -> str:
     """Generate parametric OpenSCAD source from SketchIR."""
     model = resolve(ir)
@@ -393,19 +414,20 @@ def emit_openscad(ir: SketchIR, *, preview_fn: int = 32) -> str:
         lines.append("")
         realized_sf = [sf for sf in model.semantic_features if getattr(sf, "realized", False)]
         extrude_hn = _var_name("extrude_h", pid)
+        hole_h = f"{extrude_hn}+2" if plan.is_single_op else _through_h_expr(model, extrude_hn)
         cut_bodies: list[str] = []
         for h in model.holes:
             hdn = _var_name("hole_d", h.id)
             cxn, cyn = _var_name("hcx", h.id), _var_name("hcy", h.id)
             cut_bodies.append(
-                f"  translate([{cxn}, {cyn}, -1]) cylinder(h={extrude_hn}+2, d={hdn}, center=false);"
+                f"  translate([{cxn}, {cyn}, -1]) cylinder(h={hole_h}, d={hdn}, center=false);"
             )
         for c in model.cutouts:
             cwn = _var_name("cut_w", c.id)
             chn = _var_name("cut_h", c.id)
             cxn, cyn = _var_name("cut_x", c.id), _var_name("cut_y", c.id)
             cut_bodies.append(
-                f"  translate([{cxn}, {cyn}, -1]) cube([{cwn}, {chn}, {extrude_hn}+2], center=false);"
+                f"  translate([{cxn}, {cyn}, -1]) cube([{cwn}, {chn}, {hole_h}], center=false);"
             )
         _openscad_semantic_features(cut_bodies, realized_sf, extrude_hn)
 

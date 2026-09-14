@@ -353,6 +353,113 @@ def _extent_already_satisfies(entity, axis: str, value) -> bool:
     return abs(measured - target) <= max(TOL_MM, target * 0.01)
 
 
+def described_holes_note(count: int) -> dict[str, str]:
+    """The one wording for "these holes came from words, not from the ink".
+
+    The positions are the DRAWING's -- they come off dimension chains that balance
+    against the part's own side -- but nothing in the ink was measured to find them:
+    `detect_circles` returns no candidates at all on the fax this was written for. That
+    is a fact about the geometry the operator is quoting, so it is re-derived from the
+    record every time rather than carried as text that a clarify rebuild can drop.
+    """
+    return {
+        "code": "holes_placed_from_description",
+        "message_en": (
+            f"{count} hole(s) were placed from the drawing's written description and "
+            "its dimension chains — no circle was measured in the drawing itself. "
+            "Check the pattern against the sheet before cutting."
+        ),
+        "message_ja": (
+            f"{count}個の穴は、図面の記述と寸法チェーンから配置しました。"
+            "線画から実測した円はありません。"
+            "加工前に図面と穴配置を照合してください。"
+        ),
+    }
+
+
+def bend_dropped_note(dropped: list[Any]) -> dict[str, str]:
+    """The one wording for "the sheet bends this part and the model shows it flat".
+
+    Forced by the emitter, which lets ONE solid be formed: two `sheet_bend` ops on a
+    single IR is a typed refusal, and joining the pages of a multi-part fax produces
+    exactly that. The part is still emitted, so the operator has something to check --
+    and what they are checking is a flat blank of a part the drawing folds.
+    """
+    pages = sorted({int(d.get("page")) for d in dropped
+                    if isinstance(d, dict) and d.get("page") is not None})
+    where = ", ".join(f"p{p}" for p in pages) or "?"
+    return {
+        "code": "bend_dropped_on_join",
+        "message_en": (
+            f"The part(s) on {where} are FOLDED on the drawing and are shown here as "
+            "flat blanks: only one formed solid can be built per model, and this "
+            "document holds several parts. Model those pages on their own before "
+            "quoting the formed size."
+        ),
+        "message_ja": (
+            f"{where} の部品は図面では曲げ加工されていますが、ここでは展開（平板）で"
+            "表示しています。1モデルに成形できるのは1部品のみのためです。"
+            "曲げ後の寸法は該当ページを単独で読み込んでご確認ください。"
+        ),
+    }
+
+
+def outline_reseated_note(reseated: dict[str, Any]) -> dict[str, str]:
+    """The one wording for "this outline was rebuilt to fit the size it states".
+
+    The reader drew a boundary bigger than its own stated extent and the arcs were
+    returned to the inside of it. That is the right correction and it is still a change
+    to the part's shape, made because two readings contradicted each other -- so the
+    operator is the one to confirm which end is which. It matters most for exactly the
+    thing this cannot know: 596-260702-3147-BIN draws BOTH ends of its strip round and
+    the reader reported one arc, so the modelled part has a square end the drawing does
+    not. Nothing in the record says otherwise, and inventing the second cap would be
+    guessing; saying so is not.
+    """
+    names = ", ".join(sorted(reseated))
+    first = reseated[sorted(reseated)[0]] if reseated else {}
+    was = first.get("was") or []
+    stated = first.get("stated") or []
+    span = f"{was[0]} x {was[1]}" if len(was) == 2 else "?"
+    want = f"{stated[0]} x {stated[1]}" if len(stated) == 2 else "?"
+    return {
+        "code": "outline_reseated_note",
+        "message_en": (
+            f"The outline ({names}) was drawn {span} mm against its own stated "
+            f"{want} mm, so its corner arcs were moved inside the stated size. "
+            "Check the shape of BOTH ends before quoting."
+        ),
+        "message_ja": (
+            f"外形（{names}）は記載寸法 {want} mm に対して {span} mm で作図されていたため、"
+            "コーナーR を寸法内に収め直しました。"
+            "見積前に両端の形状をご確認ください。"
+        ),
+    }
+
+
+def measured_corner_radius_note(radii: dict[str, float]) -> dict[str, str]:
+    """The one wording for "this radius was measured off the drawing, not read from it".
+
+    A sheet often rounds a corner without dimensioning it -- 590-260625-9253-MH draws
+    its top two round and states no `R` anywhere -- so the alternative to measuring is
+    a square corner, which is the wrong part. But a measured number carries none of a
+    callout's authority, and the operator has to be the one to decide it is right.
+    """
+    value = sum(radii.values()) / max(1, len(radii))
+    where = ", ".join(sorted(radii))
+    return {
+        "code": "corner_radius_measured_note",
+        "message_en": (
+            f"R{value:.1f} on {len(radii)} corner(s) ({where}) was MEASURED from the "
+            "drawn outline; the sheet states no radius. Confirm it before quoting."
+        ),
+        "message_ja": (
+            f"コーナー{len(radii)}箇所の R{value:.1f} は図面の外形線から実測した値です。"
+            "図面に半径の記載はありません。見積前にご確認ください。"
+        ),
+    }
+
+
 def slot_length_note(stated: int) -> dict[str, str]:
     """The one wording for "these slots are round holes until their length is read",
     shared by the clarify stamp and the verifier so the operator reads it once."""
@@ -454,6 +561,62 @@ def _ir_feature_count(ir: SketchIR) -> int:
     return holes
 
 
+#: A hole smaller than this fraction of the sheet's own thickness cannot be made in it.
+#: Punching wants the diameter to be at least the thickness; even drilling or laser in
+#: sheet rarely goes below about a third of it. MEASURED 2026-09-13 across the ten-drawing
+#: corpus, as the smallest hole over the sheet gauge: 596-BIN 2.00, RK01 2.00, 074-NAM
+#: 2.40, 182-NAM 0.625 -- and a phantom read of 4117-NGN at 0.053. Everything a person
+#: drew sits at 0.6 and above; the gap to the phantom is twelve-fold, so this sits far
+#: below any real part and still three times clear of the smallest real one.
+HOLE_MIN_THICKNESS_FRAC = float(os.environ.get("FACTORY_HOLE_MIN_T_FRAC", "0.2") or 0.2)
+
+
+def _unmakeable_holes(ir: SketchIR) -> list[tuple[str, float, float]]:
+    """Holes too small to exist in this material: ``(id, diameter, thickness)``.
+
+    MEASURED 2026-09-13 on 4117-260702-1322-NGN. A contour read of that sheet returned a
+    8.4 mm disk carrying four 0.32 mm holes, against a sheet stating 6 mm plate -- a
+    19:1 depth-to-diameter ratio, which is not a hole, it is a scale error. It verified
+    CLEAN, and `_pipeline_a_outverifies` hands the part to whichever reading does, so a
+    correct 150 x 200 plate with eight holes was replaced by a washer.
+
+    Reported on the geometry itself rather than on the lane that proposed it: a hole
+    that cannot be made is not made better by having come from anywhere in particular.
+    """
+    meta = ir.metadata if isinstance(ir.metadata, dict) else {}
+    thickness = 0.0
+    for key in ("sheet_thickness_mm", "thickness"):
+        try:
+            thickness = float(meta.get(key) or 0.0)
+        except (TypeError, ValueError):
+            thickness = 0.0
+        if thickness > 0:
+            break
+    if thickness <= 0:
+        for op in ir.ops or []:
+            if getattr(op, "kind", None) == "extrude":
+                try:
+                    thickness = float(getattr(op, "height", 0.0) or 0.0)
+                except (TypeError, ValueError):
+                    thickness = 0.0
+                if thickness > 0:
+                    break
+    if thickness <= 0:
+        return []                          # nothing to measure against
+    floor = HOLE_MIN_THICKNESS_FRAC * thickness
+    out: list[tuple[str, float, float]] = []
+    for f in ir.features or []:
+        if getattr(f, "kind", None) != "hole":
+            continue
+        try:
+            dia = float(getattr(f, "diameter", 0.0) or 0.0)
+        except (TypeError, ValueError):
+            continue
+        if 0 < dia < floor:
+            out.append((str(getattr(f, "id", "") or "?"), dia, thickness))
+    return out
+
+
 def _dimensioned_but_unmodelled(ir: SketchIR) -> int:
     """Dimensions whose target names no entity or feature — features the reader SAW and
     did not place.
@@ -467,6 +630,8 @@ def _dimensioned_but_unmodelled(ir: SketchIR) -> int:
     reader skipped the holes*. It is the same evidence the OCR callout counter and the CV
     circle counter already supply, from a third source: the reader's own dimensions.
     """
+    from factory_kernel.resolve import names_the_sheet
+
     known = {str(getattr(e, "id", "")) for e in ir.entities}
     known |= {str(getattr(f, "id", "")) for f in ir.features}
     known.discard("")
@@ -475,8 +640,22 @@ def _dimensioned_but_unmodelled(ir: SketchIR) -> int:
         target = str(getattr(d, "target", "") or "").strip()
         if not target:
             continue
-        root = target.split(".", 1)[0]
-        if root and root not in known:
+        # A TARGET THAT NAMES THE SHEET NAMES NO FEATURE, and never will. A drawing
+        # states its thickness against `thickness` / `t` / `*.t`, `resolve` applies it
+        # from there, and nothing carries that id -- so counting it as a hole the reader
+        # saw and skipped is reading evidence that was never there. MEASURED 2026-09-13:
+        # true of 8 of the 10 corpus drawings, and on 596-260702-3147-BIN it was the
+        # difference that pushed 3 modelled features against "~5 expected".
+        if names_the_sheet(target):
+            continue
+        # One dimension may name SEVERAL features -- a pitch between two holes reaches
+        # here as `h1,h2` (225-260702-100-KS). Both exist; the joined string does not,
+        # and counting it as a missing feature is the same mistake.
+        roots = [part.split(".", 1)[0].strip() for part in target.split(",")]
+        roots = [r for r in roots if r]
+        if roots and all(r in known for r in roots):
+            continue
+        if roots:
             loose += 1
     return loose
 
@@ -765,6 +944,27 @@ def verify_sketch_ir(
             )
         )
 
+    _unmakeable = _unmakeable_holes(working)
+    if _unmakeable:
+        shown = ", ".join(f"{i} Ø{d:.2f}" for i, d, _ in _unmakeable[:4])
+        _t = _unmakeable[0][2]
+        issues.append(
+            VerifyIssue(
+                code="hole_smaller_than_material",
+                message_en=(
+                    f"{len(_unmakeable)} hole(s) ({shown}) are far smaller than the "
+                    f"{_t:g} mm material they are cut in, which no sheet process makes. "
+                    "The scale of the reading is wrong, not the holes."
+                ),
+                message_ja=(
+                    f"{len(_unmakeable)} 箇所の穴（{shown}）が板厚 {_t:g} mm に対して"
+                    "小さすぎ、板金加工では製作できません。"
+                    "穴ではなく読み取りの縮尺が誤っている可能性があります。"
+                ),
+                severity=hard,
+            )
+        )
+
     ocr_dims = parse_ocr_dimensions(ocr_text)
     if len(ocr_dims) >= 5 and len(working.dimensions) < 2:
         issues.append(
@@ -806,6 +1006,42 @@ def verify_sketch_ir(
                 severity=hard,
             )
         )
+
+    # A PATTERN STATED IN WORDS IS STILL STATED. Every counter above is anchored on
+    # φ / M / R / 長穴, so a drawing the doc lane could only DESCRIBE -- `12 holes
+    # arranged in a rectangular perimeter pattern` -- expects nothing and can therefore
+    # never underfit. MEASURED 2026-09-14 on 452-260702-100-KS-452: page 1 is described
+    # as twelve holes and six holes across its two plates, the VLM emitted no hole
+    # features at all, a pitch repair placed two, and the job shipped `errors: none`.
+    # The operator was told nothing.
+    #
+    # SOFT, and deliberately kept out of `_expected_feature_count`: that counter feeds
+    # `constraint_graph._repair_hole_count`, which lays holes out in a ROW until it
+    # reaches the number it is handed (twelve invented on an 80 x 80 flange,
+    # 2026-09-12). A count carries no positions, so it is something to TELL the operator
+    # rather than something to cut.
+    if not any(i.code == "feature_count_underfit" for i in issues):
+        from factory_kernel.hole_pattern import stated_hole_count_in_words
+
+        worded = stated_hole_count_in_words(ocr_text)
+        if worded is not None and actual_features + 1 < worded[0]:
+            issues.append(
+                VerifyIssue(
+                    code="holes_described_not_placed",
+                    message_en=(
+                        f"The drawing describes ~{worded[0]} holes in words "
+                        f"(“{worded[1]}”) but only {actual_features} could be "
+                        "placed — no callout gives their size or position. Check the "
+                        "hole pattern against the sheet before quoting."
+                    ),
+                    message_ja=(
+                        f"図面は文章で約{worded[0]}個の穴を記載していますが"
+                        f"（「{worded[1]}」）、配置できたのは{actual_features}個のみです。"
+                        "寸法・位置の指示がないため、見積前に穴配置を図面と照合してください。"
+                    ),
+                    severity="warn",
+                )
+            )
 
     # THE COUNT IS READ, THE PLACES ARE NOT. When a sheet calls out two different
     # holes, the row that holds them is laid out rather than measured -- no pitch on the
@@ -891,6 +1127,18 @@ def verify_sketch_ir(
             or target in ("t", "depth", "extrude", "height")
             or target.endswith(".t")
         ):
+            return False
+        # A DIMENSION NAMING NO SHAPE IS A MISSING FEATURE, NOT A WRONG NUMBER, and
+        # `_dimensioned_but_unmodelled` already reports it as one -- that function's own
+        # docstring says this arriving as "N dimension(s) do not match resolved
+        # geometry" reads as *our numbers disagree* when the truth is *the reader
+        # skipped a hole*. Counting it in both places states the fact twice and gates on
+        # the wrong one: the feature gate deliberately allows one unplaced feature of
+        # slack, which a hard mismatch here silently overrode. MEASURED 2026-09-13 on
+        # 596-260702-3147-BIN, where `y4 -> h4` is the last gap of a 4.5/10.5/10.5/4.5
+        # chain that runs to the EDGE, mislabelled as a fourth hole.
+        roots = [part.split(".", 1)[0].strip() for part in target.split(",")]
+        if roots and not all(r in known_ids for r in roots if r):
             return False
         return True
 

@@ -13,7 +13,7 @@ _CIRCLED = "①②③④⑤⑥⑦⑧⑨⑩"
 #: numerals need no such guard; nothing else on a drawing is written with them.
 _MARKER = re.compile(
     rf"(?im)^(?:\s*#+\s*(?:\d+(?:\.\d+)*)?\s*)?"
-    rf"(?:Item\s*)?(?P<label>[{_CIRCLED}]|\d{{1,2}}[.)、](?!\d))"
+    rf"(?:Item\s*)?(?P<label>[{_CIRCLED}]|\d{{1,2}}[.)、:：](?!\d))"
     rf"\s*(?::|：|-)?\s*(?P<title>[^\n]{{0,80}})"
 )
 #: A numbered item needs a NAME. A "title" that is only digits and separators is the rest

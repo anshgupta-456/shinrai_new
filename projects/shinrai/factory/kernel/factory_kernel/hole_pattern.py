@@ -50,6 +50,48 @@ DRILL_MIN_MM = 0.5
 DRILL_MAX_MM = 50.0
 DRILL_MAX_COUNT = 64
 
+#: `穴は 13φ` / `穴はφ13` / `穴：13φ` / `5φ穴` — the holes ARE that size. There is no `n-`
+#: prefix (a mail-sheet never writes `1-φ13`). The word 穴は is the statement that
+#: these digits are bores, not a shaft. A bare φ on its own stays a diameter, not a
+#: hole count; that is still `n-φd`.
+#:
+#: `％`/`%` join only HERE. Measured 2026-09-13 on Metalman page 1: direct OCR of
+#: ``穴は 13φ`` wrote ``穴は13％``. A percent is not a diameter on a title block
+#: (`割引 13％`); after 穴は it can only be the ring of the φ.
+_STATED_PHI = f"(?:{PHI_CLASS_ANCHORED}|[％%])"
+_STATED_HOLE = re.compile(
+    r"(?:穴は|穴\s*[:：])\s*(?:"
+    + _STATED_PHI
+    + r"\s*(\d+(?:\.\d+)?)|(\d+(?:\.\d+)?)\s*"
+    + _STATED_PHI
+    + r")"
+    r"|(?<!\d)(\d+(?:\.\d+)?)\s*"
+    + _STATED_PHI
+    + r"\s*穴"
+)
+
+#: The SAME statement as the doc lane writes it in English: `**Hole:** 13 φ`, `Hole: φ13`.
+#: The doc lane TRANSLATES a Japanese sheet into a labelled summary -- `_SLOT_W_LABEL`
+#: below already reads slots that way ("the doc lane writes `**Slot Width:** 10 mm`") --
+#: and this reader knew only the drawing's own spelling.
+#:
+#: MEASURED 2026-09-14 on 452-260702-100-KS-452. PaddleOCR's read of page 1 is unusable
+#: (`t2.3 L曲げ（黒皮でok）5φ穴` prints as `ｔ２、３ 一面け（窯皮てøk / 5o3 Ｓゃ穴`), so this
+#: line was the only surviving statement of the bore on the sheet. Eighteen holes
+#: shipped at Ø7 against a document that says 13 in plain words.
+#:
+#: The φ ring is REQUIRED and the `％` tolerance is NOT extended here: `％` is measured
+#: damage to a HANDWRITTEN ring after 穴は, and a label the doc lane typed carries none
+#: -- while `Hole: 13%` would otherwise read as a 13 mm bore.
+_STATED_HOLE_EN = re.compile(
+    r"\bholes?\s*\**\s*[:：]\s*\**\s*(?:"
+    + PHI_CLASS_ANCHORED
+    + r"\s*(\d+(?:\.\d+)?)|(\d+(?:\.\d+)?)\s*"
+    + PHI_CLASS_ANCHORED
+    + r")",
+    re.IGNORECASE,
+)
+
 # A SLOT is not a circle, so no circle detector can ever find one and no `n-φd` reader
 # can ever read one. MEASURED 2026-09-11 on 162-260701-940-BIN-162-CAD-162: the sheet
 # draws two obround slots and calls them `長穴 (10×20)`; `detect_circles` returned
@@ -259,6 +301,88 @@ def _read_drill_callout(blob: str) -> tuple[int, float, str] | None:
     return None
 
 
+def _read_stated_hole(blob: str) -> tuple[float, str] | None:
+    """``(diameter_mm, evidence)`` from ``穴は 13φ`` / ``5φ穴``, or ``None``.
+
+    There is no count. The note says how big the holes ARE; ink, the named ids,
+    and the operator own how many. Returning 1 here made ``expected_hole_count``
+    and the feature cap treat a size as a ceiling of one — measured 2026-09-13
+    on Metalman FAX 452-260702, nine named Ø13 holes capped to h1.
+    """
+    match = _STATED_HOLE.search(blob or "")
+    if match is None:
+        # The drawing's own spelling first; the doc lane's translation only when the
+        # sheet itself said nothing this reader could make out.
+        match = _STATED_HOLE_EN.search(blob or "")
+    if match is None:
+        return None
+    raw = next((g for g in match.groups() if g is not None), None)
+    try:
+        diameter = float(raw)
+    except (TypeError, ValueError):
+        return None
+    if not DRILL_MIN_MM <= diameter <= DRILL_MAX_MM:
+        return None
+    return diameter, match.group(0)
+
+
+#: A pattern stated in PROSE rather than as a callout: `12 holes arranged in a
+#: rectangular perimeter pattern`, `Hole Pattern (6 holes)`, `12個の穴`. The doc lane
+#: DESCRIBES a drawing it could not resolve into features, and that description is
+#: still the sheet saying how many holes it has.
+#:
+#: The digits must touch the word. `80 mm between adjacent holes` states a PITCH, and a
+#: looser window reads the pitch as a quantity.
+#: The ring itself, in every spelling this file already accepts for one.
+_RING = re.compile(r"[ØøΦφ]")
+_WORDED_COUNT = re.compile(
+    r"(?<!\d)(\d{1,3})\s*(?:holes|穴)|穴\s*(\d{1,3})\s*個|(\d{1,3})\s*個の穴",
+    re.IGNORECASE,
+)
+
+
+def stated_hole_count_in_words(text: str) -> tuple[int, str] | None:
+    """``(count, evidence)`` for a hole pattern the sheet states in words, or ``None``.
+
+    THIS DOES NOT BUILD ANYTHING, and must not be wired into
+    `verify._expected_feature_count`. That counter feeds
+    `constraint_graph._repair_hole_count`, which lays holes out in a ROW until it
+    reaches the number it is given -- measured 2026-09-12 on an 80 x 80 flange, twelve
+    holes invented at positions nobody read. A count with no positions is a thing to
+    TELL the operator, not a thing to cut.
+
+    MEASURED 2026-09-14 on 452-260702-100-KS-452, whose page 1 is described as `12 holes
+    arranged in a rectangular perimeter pattern` and modelled two, silently.
+
+    The largest stated number wins: a pattern gives its total and then breaks it down by
+    row (`12 ... top row: 3 ... bottom row: 3`), so the rows are parts of the total.
+    """
+    blob = text or ""
+    best: tuple[int, str] | None = None
+    for match in _WORDED_COUNT.finditer(blob):
+        # A NUMBER BEHIND A RING IS A SIZE. `φ5穴` is one 5 mm hole, which every other
+        # reader in this file already knows -- `_STATED_HOLE` has read that exact form
+        # as a diameter from the start. MEASURED 2026-09-14: read as "5 holes", it put
+        # a warning on 596-260702-3147-BIN, a drawing that was right, and took it from
+        # 1.0 to 0.9. A fax puts space after the ring as readily as not (`φ 5穴`), so
+        # look back a little rather than exactly one character -- and a lookbehind,
+        # being fixed-width, cannot.
+        if _RING.search(blob[max(0, match.start() - 3): match.start()]):
+            continue
+        raw = next((g for g in match.groups() if g is not None), None)
+        try:
+            count = int(raw)
+        except (TypeError, ValueError):
+            continue
+        # Two is the smallest thing that is a PATTERN; the upper bound is the one every
+        # other hole reader here carries.
+        if not 2 <= count <= DRILL_MAX_COUNT:
+            continue
+        if best is None or count > best[0]:
+            best = (count, match.group(0).strip())
+    return best
+
+
 #: A metric thread or countersink callout: `2-M5`, `4-M8 タップ`, `2-M5用皿モミ`. This is
 #: ordinary JIS/ISO notation, not one sheet's habit -- `n-M<d>` states n holes taking an
 #: M<d> screw. RK01-00-002 calls out `2-Ø6` AND `2-M5用皿モミ`, four holes in total, and a
@@ -363,6 +487,14 @@ def parse_hole_pattern(text: str) -> HolePattern:
                 out.count, out.diameter, evidence = drill
                 out.cols = out.count
                 out.evidence.append(evidence)
+            else:
+                stated = _read_stated_hole(blob)
+                if stated:
+                    out.diameter, evidence = stated
+                    out.evidence.append(evidence)
+                    # count stays 0: a size without n- is not a count. Callers that
+                    # must place *something* on an otherwise empty plate (the
+                    # degraded callout lane) default the count themselves.
 
     if out.count <= 0:
         ang = _EQUAL_ANGLE.search(blob)

@@ -43,6 +43,7 @@ _DRAWING_VOCAB = re.compile(
     r"|酸洗|脱脂|ショット"              # pickling / degreasing / shot-blast — finishing
     r"|レーザー|タレパン|プレス"         # laser / turret punch / press — how it is cut
     r"|リブ|曲げ|展開"                  # rib / bend / unfold
+    r"|切板|穴は|L曲げ|Z曲げ|黒皮"        # faxed mail-sheet notes: cut plate / hole callout / formed
     r"|穴公差|穴径|穴位置",
     re.I,
 )

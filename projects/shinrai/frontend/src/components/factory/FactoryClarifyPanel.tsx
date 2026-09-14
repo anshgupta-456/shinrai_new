@@ -147,9 +147,16 @@ export function FactoryClarifyPanel({
 
     const isPolygon = mode === "polygon_revolve" || mode === "polygon_extrude";
     const isDisk = mode === "disk";
+    const hasSeveralParts = parts.length > 1;
+    const pageParts = parts.some((part) => String(part.id || "").startsWith("page-"));
+    const pageCodes = new Set(["pages_modelled", "page_autoselected", "multi_part_autoselected"]);
     const requiresPartSelection =
         clarify.some((item) => item.code === "multi_part_drawing" || item.code === "part_selection_invalid") &&
-        parts.length > 1;
+        hasSeveralParts;
+    const modelledAllPages = clarify.some((item) => item.code === "pages_modelled") || pageParts;
+    const showPartPicker =
+        hasSeveralParts &&
+        (requiresPartSelection || modelledAllPages || clarify.some((item) => pageCodes.has(item.code)));
     const [partChoice, setPartChoice] = useState(selectedPartId ?? "");
 
     useEffect(() => setPartChoice(selectedPartId ?? ""), [selectedPartId]);
@@ -182,12 +189,16 @@ export function FactoryClarifyPanel({
                 </ul>
             )}
 
-            {requiresPartSelection && (
+            {showPartPicker && (
                 <div className="factory-clarify-profile" aria-label={locale === "ja" ? "部品選択" : "Part selection"}>
                     <p className="factory-clarify-hint">
-                        {locale === "ja"
-                            ? "生成する部品を選択してください。選択前はCADを生成できません。"
-                            : "Select the part to generate. CAD remains blocked until selection."}
+                        {modelledAllPages
+                            ? locale === "ja"
+                                ? "全ページを並べてモデル化しました。1ページだけ必要な場合は選択するか、部品ごとに分割してください。"
+                                : "Every page is in this model. Select one to extract it alone, or split into separate jobs."
+                            : locale === "ja"
+                              ? "生成する部品を選択してください。選択前はCADを生成できません。"
+                              : "Select the part to generate. CAD remains blocked until selection."}
                     </p>
                     <label className="factory-clarify-field">
                         <span>{locale === "ja" ? "部品" : "Part"}</span>

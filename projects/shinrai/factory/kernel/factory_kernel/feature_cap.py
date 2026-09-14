@@ -49,7 +49,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from factory_kernel.hole_normalize import _primary_disk, _primary_rect
-from factory_kernel.hole_pattern import parse_hole_pattern
+from factory_kernel.hole_pattern import _STATED_HOLE, parse_hole_pattern
 
 #: Same shape as ``verify._MULTI_FEATURE_CALLOUT`` plus ``の`` — the common JA-OCR misread
 #: of a handwritten φ that ``hole_pattern`` already accepts. ``n-M8`` (tapped) and
@@ -169,10 +169,14 @@ def expected_hole_count(ocr_text: str) -> tuple[int, list[str]]:
             evidence.append(raw)
             counted_spans.append(m.span())
     standalone = 0
+    stated_spans = [m.span() for m in _STATED_HOLE.finditer(text)]
     for m in _PHI_VALUE.finditer(text):
         start = m.start()
         # The φ of a counted callout sits inside that callout's span; skip it.
         if any(s <= start < e for s, e in counted_spans):
+            continue
+        # `穴はφ13` / `5φ穴` is a SIZE, not a count of one. Same skip as n-φ.
+        if any(s <= start < e for s, e in stated_spans):
             continue
         standalone += 1
     pattern = parse_hole_pattern(text)

@@ -15,6 +15,48 @@
 
 ## 0. RESUME — where things stand
 
+> 🟢 **2026-09-14 FACTORY CAD: THE CUSTOMER FAX READS AS FOUR PARTS, AND A JOINED DOCUMENT IS FINALLY VERIFIED.**
+> Full report: `docs/factory/STL-GATE-ON-THE-BOX-2026-09-05.md` **§36**. One sheet in the eleven-drawing customer
+> corpus — `452-260702-100-KS-452`, a three-page Metalman fax — exercised more of the reader's assumptions than the
+> other ten together: page 1 draws **two plates side by side** (308×170, 308×308, `x 4` beside each, **no part numbers
+> anywhere**), pages 2–3 are `t3.2 Z曲げ` / `t3.2 L曲げ` at `ℓ=2582`. It produced **three flat rectangles**. It now
+> produces **four parts, two formed, 14 holes**.
+> **A PAGE THAT DRAWS TWO PARTS IS TWO PARTS** (`detect_parts_on_page`: not a text block · not overlapping ·
+> comparable size · **side by side not stacked** — 11 drawings / 18 pages, exactly ONE splits; a found part is CROPPED
+> with a 45 % pad clamped at the midline, because **the part's box is the part and its numbers are drawn around it**).
+> **A CROP HAS NONE OF ITS SHEET'S STANDING NOTES** (`穴は13φ` sits above both plates and inside neither → 6 holes → 0).
+> **EVERY PAGE OF A JOINED DOCUMENT GETS TO SPEAK** — the join truncated at 4000 chars AFTER concatenation, so two
+> crops ate the budget and pages 2–3 contributed ZERO characters; a fair share with donation restored all four.
+> **THE DOC LANE STATES THE BORE IN ENGLISH** — PaddleOCR's page 1 is unusable, so `**Hole:** 13 φ` was the only
+> surviving statement of size and the φ-reader knew only `穴は13φ`: 18 holes shipped at Ø7 against a document saying 13.
+> 🔴 **A JOINED DOCUMENT WAS NEVER VERIFIED.** Every single-part exit stamps `verify_report`; the multi-page join
+> stamped nothing, so multi-part drawings shipped `score: None, errors: none` — which never meant "nothing wrong", it
+> meant **nobody looked**. Judged LAST on the joined IR (every child report is stale by then, in both directions):
+> **KS-452 `None` → 0.55 · rk01 `None` → 0.65.** Also: the part picker now names the parts MODELLED (`page-01`,
+> `page-01b`, …) — built per PAGE it offered three entries for a four-part model and the second plate was unselectable;
+> and a LONE page can draw several parts (the splitter sat behind `page_count > 1`), with the sheet's own ① ② numbering
+> still outranking the geometric guess.
+> 🆕 **HOLES PLACED FROM THE DESCRIPTION — founder's call, taken deliberately after the risk was stated.**
+> `detect_circles` on page 1 returns **`raw_count: 0`** (no candidates at all), so no CV lane could ever find these
+> holes; the sheet states them instead — `74 | 80 | 80 | 74` → 74/154/234 along each edge, `25 | 258 | 25` → rows at
+> 25/283, twelve centres, corners empty. Chain-located (`margin_pitch_chain`), not laid out.
+> **THE COUNT IS THE GUARD**: chains that cannot produce exactly the stated number place NOTHING. A bare count opens
+> nothing — admitting `feature_count_underfit` let the midline-row repair answer it with four invented positions
+> reading `verify_ok: True`, caught twice by `test_pipeline_characterization`. New module
+> `kernel/factory_kernel/perimeter_holes.py`; the operator warning is a **standing note** a clarify rebuild cannot drop.
+> 🔑 **Each child crop runs its OWN doc lane**, so the perimeter and the bore live in DIFFERENT children and never
+> coexist during the loop (four rebuilds lost to guessing before tracing the run settled it in one pass);
+> `_all_page_texts` is NOT the doc-lane markdown (measured `[421, 425, 392]` chars of PaddleOCR). The placement runs
+> BETWEEN the child loop and the join. 🔑 **`φ5穴` is a DIAMETER, not a count of five** — reading it as a count put a
+> warning on a correct drawing (BIN-596 1.0 → 0.9 → 1.0). 🔑 **MH is not a regression**: it swings 0.0–1.0 across
+> identical runs and has never produced a hole; read `/data/jobs` before calling one score a regression.
+> **GATES:** kernel **1527** · vision **809** · zero failures · **21 mutants** red across the work · corpus sweep clean
+> (ngn 1.0 · bin596 1.0 · ks225 0.9 · sketch6536 0.9 · tn7098 0.9 · rk01 0.65 · nam182 0.55 · ks452 0.55) — no drawing
+> lost holes or gained invented ones. **NOT COMMITTED** (40 source files, +4195 lines, 29 new test files).
+> **NEXT:** plate A's 7 holes (no chains in its description, so the count guard correctly refuses) · KS-452's page-1
+> gauges read 16/25 against a stated 3.2 · `074-NAM` at 0.0 (pages 2–4 are CAD-dialog screenshots — a document
+> classification problem) · hole ANGLES still have no measured case in this corpus.
+
 > 🟢 **2026-09-05 FACTORY CAD: EVIDENCE-FIRST INK LANE BUILT; EVERY RECORDED CORPUS FAILURE REPLAYS CORRECTLY; THE BOX RUN DECIDES THE DEFAULTS.**
 > The 2026-09-04 re-score was 0/5 on the customer drawing+STL pairs (`STL-RESCORE-2026-09-04.md`). Each failure now has
 > a deterministic, gated, per-job-recorded answer, built and unit/end-to-end tested on synthetic sheets (the GPU box was

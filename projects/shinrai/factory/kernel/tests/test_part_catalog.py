@@ -18,6 +18,23 @@ def test_extracts_circled_part_sections_and_pages():
     assert "SPHC 3.2t" in scoped
 
 
+def test_pixelrag_item_headings_are_a_part_catalog():
+    """PixelRAG writes `### Item 1: L-Bend Part`, not `1.` or `①`. That spelling
+    produced no catalog, so both items' dimensions were read as one part
+    (Metalman FAX 452-260702, 2026-09-13)."""
+    text = (
+        "### Item 1: L-Bend Part\nOverall Length: 50.3 mm\n"
+        "### Item 2: Z-Bend Part\nOverall Height: 125 mm"
+    )
+    parts = extract_part_catalog(text)
+    assert [p["id"] for p in parts] == ["part-01", "part-02"]
+    assert "L-Bend" in parts[0]["label"]
+    scoped = select_part_text(text, "part-01")
+    assert scoped is not None
+    assert "50.3" in scoped
+    assert "125" not in scoped
+
+
 def test_selected_part_must_exist_in_catalog():
     parsed = parse_sketch_ir(
         {

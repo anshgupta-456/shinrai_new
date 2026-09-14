@@ -57,3 +57,14 @@ def test_form_without_drawing_geometry():
     drawing_form = "部品見積依頼書 図番 FC-001 φ6.5 M5 t1.6 300 395 R27 C40"
     assert form_without_drawing_geometry(form_only) is True
     assert form_without_drawing_geometry(drawing_form) is False
+
+
+def test_a_mail_sheet_cut_plate_is_not_a_cover_letter():
+    """A fax cover with the part drawn on it says 切板 / 穴は / L曲げ. Those words
+    are the drawing. Filing the page as an order form discarded the plates
+    (Metalman FAX 452-260702 page 1, 2026-09-13)."""
+    text = (
+        "MAIL SHEET 株式会社メタルマン TEL:048-299-3396 FAX:048-299-3397 "
+        "発注 KEYTEC t3.2 切板 (ミガキ) 穴は 13φ"
+    )
+    assert form_without_drawing_geometry(text) is False

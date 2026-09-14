@@ -4,7 +4,19 @@ Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
 """
 from __future__ import annotations
 
+import re
 from typing import Any
+
+from factory_kernel.dimension_chain import CHAIN_SUM_TOL_MM
+
+#: `ℓ=2582` / `長さ=2582` / `l=2582`. `L曲げ` is not a length.
+_STATED_LENGTH = re.compile(
+    r"(?:ℓ|長さ)\s*[=＝:：]?\s*(\d+(?:\.\d+)?)"
+    r"|(?<![A-Za-z])l\s*[=＝]\s*(\d+(?:\.\d+)?)",
+    re.IGNORECASE,
+)
+
+_PLACEHOLDER_POSITIONS = frozenset({"midline_default", "vlm_proposed", ""})
 
 
 def _primary_rect(entities: list[dict[str, Any]]) -> dict[str, Any] | None:
@@ -158,34 +170,80 @@ def _flatten_path_points(ent: dict[str, Any]) -> list[tuple[float, float]]:
         return []
 
 
-def _primary_path_points(entities: list[dict[str, Any]]) -> list[tuple[float, float]]:
-    """The largest path/polygon outline, flattened. ``[]`` when there is none."""
+def _path_points_of(entity: dict[str, Any]) -> list[tuple[float, float]]:
+    """Flatten one polygon/path entity. ``[]`` when it is not an outline."""
+    if not isinstance(entity, dict):
+        return []
+    if entity.get("kind") == "polygon":
+        return [
+            (float(p[0]), float(p[1]))
+            for p in (entity.get("points") or [])
+            if isinstance(p, (list, tuple)) and len(p) >= 2
+        ]
+    if entity.get("kind") != "path":
+        return []
     from factory_kernel.ir import parse_sketch_ir
     from factory_kernel.paths import path_points
 
+    parsed = parse_sketch_ir({
+        "units": "mm", "view": "front", "entities": [entity],
+        "features": [], "dimensions": [], "ops": [],
+    })
+    ent = parsed.ir.entities[0] if parsed.ir and parsed.ir.entities else None
+    if ent is None:
+        return []
+    try:
+        return list(path_points(ent, on_impossible="chord"))
+    except Exception:  # noqa: BLE001
+        return []
+
+
+def hole_inside_any_outline(hole: dict[str, Any], entities: list[dict[str, Any]]) -> bool:
+    """True when the hole sits in some body of this IR, not only the first plate.
+
+    `holes_off_plate_count` used `_primary_rect` — the first rectangle — so a
+    second page's holes, placed correctly on that page after `combine_page_irs`
+    shifted them, counted as off the first plate. Measured 2026-09-13 on
+    Metalman FAX 452-260702: three holes on p3_plate, banner ``3 hole(s) lie
+    outside the plate outline``.
+    """
+    rects = [
+        e for e in entities
+        if isinstance(e, dict) and e.get("kind") == "rect"
+    ]
+    for rect in rects:
+        if hole_inside_plate(hole, rect):
+            return True
+    had_path = False
+    for entity in entities:
+        if not isinstance(entity, dict):
+            continue
+        if entity.get("kind") not in ("polygon", "path"):
+            continue
+        pts = _path_points_of(entity)
+        if len(pts) < 3:
+            continue
+        had_path = True
+        if hole_inside_path(hole, pts):
+            return True
+    if rects or had_path:
+        return False
+    disk = _primary_disk(entities)
+    if disk and hole_inside_disk(hole, disk):
+        return True
+    return False
+
+
+def _primary_path_points(entities: list[dict[str, Any]]) -> list[tuple[float, float]]:
+    """The largest path/polygon outline, flattened. ``[]`` when there is none."""
     best: list[tuple[float, float]] = []
     best_area = 0.0
     for e in entities:
-        if not isinstance(e, dict):
-            continue
-        pts: list[tuple[float, float]] = []
-        if e.get("kind") == "polygon":
-            pts = [(float(p[0]), float(p[1])) for p in (e.get("points") or []) if len(p) >= 2]
-        elif e.get("kind") == "path":
-            parsed = parse_sketch_ir({
-                "units": "mm", "view": "front", "entities": [e],
-                "features": [], "dimensions": [], "ops": [],
-            })
-            ent = parsed.ir.entities[0] if parsed.ir and parsed.ir.entities else None
-            if ent is None:
-                continue
-            try:
-                pts = path_points(ent, on_impossible="chord")
-            except Exception:  # noqa: BLE001
-                continue
+        pts = _path_points_of(e) if isinstance(e, dict) else []
         if len(pts) < 3:
             continue
-        xs = [p[0] for p in pts]; ys = [p[1] for p in pts]
+        xs = [p[0] for p in pts]
+        ys = [p[1] for p in pts]
         area = (max(xs) - min(xs)) * (max(ys) - min(ys))
         if area > best_area:
             best, best_area = pts, area
@@ -425,22 +483,283 @@ def reconcile_pitch_bound_as_coordinate(ir: dict[str, Any]) -> tuple[dict[str, A
     return ir, notes
 
 
-def normalize_holes_in_plate(ir: dict[str, Any]) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+def _hole_target_linears(dims: list[Any], hole_ids: set[str]) -> list[float]:
+    values: list[float] = []
+    for dim in dims:
+        if not isinstance(dim, dict):
+            continue
+        if str(dim.get("type") or "").strip().lower() != "linear":
+            continue
+        root = str(dim.get("target") or "").strip().split(".", 1)[0]
+        if root not in hole_ids:
+            continue
+        try:
+            value = float(dim.get("value"))
+        except (TypeError, ValueError):
+            continue
+        if value > 0:
+            values.append(value)
+    return values
+
+
+def _stations_from_values(values: list[float], extent: float) -> tuple[list[float], int, int]:
+    """Interior stations of the first contiguous run that sums to ``extent``.
+
+    Returns ``(stations, start, end)`` so the caller can peel that run off and
+    ask the rest for the other axis. Empty stations mean no chain.
+    """
+    if extent <= 0 or len(values) < 3:
+        return [], 0, 0
+    n = len(values)
+    for i in range(n):
+        total = 0.0
+        for j in range(i, n):
+            total += values[j]
+            length = j - i + 1
+            if length >= 3 and abs(total - extent) <= CHAIN_SUM_TOL_MM:
+                pos = 0.0
+                stations: list[float] = []
+                for v in values[i:j]:
+                    pos += v
+                    st = round(pos, 3)
+                    if 0 < st < extent:
+                        stations.append(st)
+                return stations, i, j + 1
+            if total > extent + CHAIN_SUM_TOL_MM and length >= 3:
+                break
+    return [], 0, 0
+
+
+def _stated_length_mm(ocr_text: str) -> float | None:
+    match = _STATED_LENGTH.search(ocr_text or "")
+    if match is None:
+        return None
+    raw = next((g for g in match.groups() if g is not None), None)
+    try:
+        value = float(raw)
+    except (TypeError, ValueError):
+        return None
+    return value if value > 0 else None
+
+
+def _end_margin_pitch_row(values: list[float], span: float) -> list[float] | None:
+    """``31, 420, 31`` on span 2582 → seven stations. ``None`` when it does not balance."""
+    if span <= 0 or len(values) < 2:
+        return None
+    pitch = max(values)
+    if pitch <= 0 or pitch >= span:
+        return None
+    margins = [v for v in values if abs(v - pitch) > 0.5]
+    if not margins:
+        return None
+    first = margins[0]
+    last = margins[-1]
+    remaining = span - first - last
+    if remaining <= 0:
+        return None
+    steps = remaining / pitch
+    n = round(steps)
+    if n < 1 or abs(steps - n) > 0.02:
+        return None
+    return [round(first + pitch * i, 3) for i in range(n + 1)]
+
+
+def _two_rows_from_margin_pitch(
+    values: list[float], height: float, diameter: float
+) -> list[float] | None:
+    """Smallest bound number is an edge inset; the largest that still fits is the row pitch.
+
+    Metalman page 1 labels 16 from the TOP and 80 between the two rows on a 145
+    plate: y = 49 and 129 (origin at the bottom). A width chain already consumed
+    the 74|80|80|74 run; what remains for height does not sum, so this is the
+    row the labels still state.
+    """
+    if height <= 0:
+        return None
+    radius = max(diameter / 2.0, 0.0)
+    candidates = sorted({v for v in values if 0 < v < height})
+    if len(candidates) < 2:
+        return None
+    margin = candidates[0]
+    for pitch in reversed(candidates[1:]):
+        y_high = height - margin
+        y_low = y_high - pitch
+        if y_low >= radius and y_high <= height - radius and y_low < y_high - radius:
+            return [round(y_low, 3), round(y_high, 3)]
+    return None
+
+
+def _placeholder_source(hole: dict[str, Any]) -> bool:
+    return str(hole.get("position_source") or "") in _PLACEHOLDER_POSITIONS
+
+
+def layout_placeholder_holes_from_pitch_dims(
+    ir: dict[str, Any], *, ocr_text: str = ""
+) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    """Lay midline placeholders onto the sheet's own pitch chain.
+
+    Measured 2026-09-13 on Metalman FAX 452-260702, job 5bf52856: nine Ø13
+    holes evenly along the 308×145 midline. The model had already read
+    `74 | 80 | 80 | 74` (sums to the width) and `16` / `80` (the two rows).
+    Even spacing is a placeholder, not a reading — this spends those numbers.
+    """
+    entities = [dict(e) if isinstance(e, dict) else e for e in (ir.get("entities") or [])]
+    features = [dict(f) if isinstance(f, dict) else f for f in (ir.get("features") or [])]
+    dims = [d for d in (ir.get("dimensions") or []) if isinstance(d, dict)]
+    holes = [f for f in features if isinstance(f, dict) and f.get("kind") == "hole"]
+    if not holes:
+        return ir, []
+
+    notes: list[dict[str, Any]] = []
+    laid = 0
+    grew: dict[str, float] = {}
+
+    for rect in entities:
+        if rect.get("kind") != "rect":
+            continue
+        try:
+            x0, y0 = [float(v) for v in (rect.get("corner") or [0.0, 0.0])[:2]]
+            width, height = float(rect.get("width") or 0), float(rect.get("height") or 0)
+        except (TypeError, ValueError, IndexError):
+            continue
+        if width <= 0 or height <= 0:
+            continue
+        on_plate = [h for h in holes if hole_inside_plate(h, rect)]
+        if not on_plate:
+            continue
+        if any(not _placeholder_source(h) for h in on_plate):
+            continue
+        ids = {str(h.get("id") or "") for h in on_plate}
+        values = _hole_target_linears(dims, ids)
+        if not values:
+            continue
+        dia = float(on_plate[0].get("diameter") or 0)
+        xs, start, end = _stations_from_values(values, width)
+        rest = values[:start] + values[end:] if xs else list(values)
+        ys, _, _ = _stations_from_values(rest, height) if rest else ([], 0, 0)
+        new_width = None
+        if not xs:
+            stated = _stated_length_mm(ocr_text)
+            if stated is not None and stated > width + 1:
+                row = _end_margin_pitch_row(values, stated)
+                if row:
+                    xs = row
+                    new_width = stated
+                    width = stated
+        if not xs:
+            xs = _end_margin_pitch_row(values, width) or []
+        if not ys:
+            ys = _two_rows_from_margin_pitch(rest or values, height, dia) or []
+        if xs and not ys:
+            ys = [round(height / 2.0, 3)]
+        if ys and not xs:
+            xs = [round(width / 2.0, 3)]
+        if not xs or not ys:
+            continue
+        grid = [
+            [round(x0 + x, 3), round(y0 + y, 3)]
+            for y in ys
+            for x in xs
+        ]
+        if not grid:
+            continue
+        # Keep holes inside the (possibly grown) plate, with their own radius.
+        radius = max(dia / 2.0, 0.0)
+        span_w = new_width if new_width is not None else width
+        grid = [
+            c for c in grid
+            if x0 + radius <= c[0] <= x0 + span_w - radius
+            and y0 + radius <= c[1] <= y0 + height - radius
+        ]
+        if len(grid) < 2:
+            continue
+        if new_width is not None:
+            rect["width"] = new_width
+            grew[str(rect.get("id") or "")] = new_width
+        on_plate_sorted = sorted(on_plate, key=lambda h: str(h.get("id") or ""))
+        # TWO CHAINS CROSSED ARE NOT TWO CHAINS READ. `grid` is a Cartesian product, so
+        # with stations on both axes it asserts a hole at every intersection -- which is
+        # arithmetic, not a reading, and `chain_grid` says so. A single row or column
+        # (the 1-D cases above fill the other axis with one station) really is located
+        # by its chain, and keeps `margin_pitch_chain`.
+        crossed = len(xs) >= 2 and len(ys) >= 2
+        placed_source = (
+            "chain_grid" if crossed
+            else "margin_pitch_chain" if new_width is not None
+            else "pitch_centred"
+        )
+        for hole, centre in zip(on_plate_sorted, grid):
+            hole["center"] = centre
+            hole["position_source"] = placed_source
+        leftover_ids = {str(h.get("id")) for h in on_plate_sorted[len(grid):]}
+        extra: list[dict[str, Any]] = []
+        if len(grid) > len(on_plate_sorted):
+            template = on_plate_sorted[-1]
+            for i, centre in enumerate(grid[len(on_plate_sorted):], start=1):
+                item = dict(template)
+                item["id"] = f"{template.get('id') or 'h'}_p{i}"
+                item["center"] = centre
+                item["position_source"] = placed_source
+                extra.append(item)
+        if leftover_ids or extra:
+            features = [
+                f for f in features
+                if not (isinstance(f, dict) and str(f.get("id")) in leftover_ids)
+            ]
+            features.extend(extra)
+            holes = [f for f in features if isinstance(f, dict) and f.get("kind") == "hole"]
+        laid += len(grid)
+
+    if not laid:
+        return ir, []
+    out = dict(ir)
+    out["features"] = features
+    out["entities"] = entities
+    notes.append(
+        {
+            "code": "hole_position",
+            "message_en": (
+                f"{laid} hole(s) were laid out from the drawing's pitch chain instead of "
+                "an even midline. Confirm the pattern before generating."
+            ),
+            "message_ja": (
+                f"{laid}個の穴を等間隔の中線ではなく、図面のピッチ連鎖から配置しました。"
+                "生成前にパターンを確認してください。"
+            ),
+        }
+    )
+    meta = dict(out.get("metadata") or {})
+    meta["hole_pitch_layout"] = {"holes": laid, "grew": grew}
+    out["metadata"] = meta
+    return out, notes
+
+
+def normalize_holes_in_plate(
+    ir: dict[str, Any], *, ocr_text: str = ""
+) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     """Snap off-plate hole centers onto the plate midline when VLM used drawing-space coords."""
     # A pitch the model bound as a coordinate is settled first: it moves holes to where
     # the sheet's own spacing puts them, which may take them OFF the midline lay-out
     # below would otherwise impose.
     ir, pitch_notes = reconcile_pitch_bound_as_coordinate(ir)
+    ir, chain_notes = layout_placeholder_holes_from_pitch_dims(ir, ocr_text=ocr_text)
+    notes: list[dict[str, Any]] = list(pitch_notes) + list(chain_notes)
     entities = list(ir.get("entities") or [])
     features = list(ir.get("features") or [])
     holes = [f for f in features if isinstance(f, dict) and f.get("kind") == "hole"]
     rect = _primary_rect(entities)
     if not rect or not holes:
-        return ir, pitch_notes
+        return ir, notes
 
-    notes: list[dict[str, Any]] = list(pitch_notes)
-    outside = [h for h in holes if not hole_inside_plate(h, rect)]
+    outside = [h for h in holes if not hole_inside_any_outline(h, entities)]
     if not outside:
+        return ir, notes
+    n_bodies = sum(
+        1 for e in entities
+        if isinstance(e, dict) and e.get("kind") in ("rect", "polygon", "path")
+    )
+    if n_bodies > 1:
+        # A hole on page 3 is "outside" plate 1 and must not be re-laid onto it.
         return ir, notes
 
     fixed = redistribute_linear_holes(holes, rect)
@@ -467,28 +786,16 @@ def normalize_holes_in_plate(ir: dict[str, Any]) -> tuple[dict[str, Any], list[d
 
 
 def holes_off_plate_count(ir: dict[str, Any]) -> int:
-    """Count holes still outside the primary plate/disk outline after normalization.
+    """Count holes still outside every body after normalization.
 
     Circle-only flanges used to return len(holes) whenever no rect existed, which
     false-blocked every disk drawing even when holes sat on the disk center.
+    Combined multi-page IRs used to test only the first rectangle.
     """
-    entities = ir.get("entities") or []
+    entities = [e for e in (ir.get("entities") or []) if isinstance(e, dict)]
     holes = [f for f in (ir.get("features") or []) if isinstance(f, dict) and f.get("kind") == "hole"]
     if not holes:
         return 0
-    rect = _primary_rect(entities)
-    if rect:
-        return sum(1 for h in holes if not hole_inside_plate(h, rect))
-    # A TRACED PROFILE OUTRANKS A LONE CIRCLE. `_primary_disk` answers with the biggest
-    # circle ENTITY, which on a plate is very often a bore rather than the outline -- so
-    # asking it before the path meant the flange's 80 x 80 rounded profile lost to its own
-    # Ø12 centre hole and all eight correctly-placed holes counted as off the plate
-    # (MEASURED 2026-09-12, the moment the rebuilt outline stopped being a rect). A path
-    # or polygon is an explicit boundary; a circle is only the outline when nothing else is.
-    poly = _primary_path_points(entities)
-    if poly:
-        return sum(1 for h in holes if not hole_inside_path(h, poly))
-    disk = _primary_disk(entities)
-    if disk:
-        return sum(1 for h in holes if not hole_inside_disk(h, disk))
-    return len(holes)
+    if not entities:
+        return len(holes)
+    return sum(1 for h in holes if not hole_inside_any_outline(h, entities))

@@ -57,6 +57,21 @@ _RE_MATERIAL_GAUGE = re.compile(
     r"[^\n\d]{0,16}?(\d+(?:\.\d+)?)[^\S\n]{0,2}[tｔT](?![A-Za-z])",
     re.IGNORECASE,
 )
+#: The thickness written as a LABELLED value: `Thickness: 2 mm`, a markdown table row
+#: `| **Thickness** | 2 mm |`, `厚さ: 2`. A label says WHICH dimension a number is,
+#: which is the same standing the `t=` prefix has and stronger than a bare number --
+#: the rule `labelled_overall` and the slot-callout reader already follow.
+#:
+#: MEASURED 2026-09-13 on 596-260702-3147-BIN, a brass strip: the sheet says `真鍮
+#: t2mm`, the doc lane wrote `| **Thickness** | 2 mm |` and `thickness 2mm` in three
+#: places, and every pattern here missed all of them -- `t` wants to prefix its digits
+#: and the gauge patterns want a material word. With nothing read, the extrude fell to
+#: an ESTIMATE of 3.2 (a stock gauge, wearing the label of a reading), a 60 % material
+#: error on eight pieces.
+_RE_LABELLED_THICKNESS = re.compile(
+    r"(?:thickness|板\s*厚|厚\s*さ)\W{0,8}(\d+(?:\.\d+)?)\s*(?:mm)?",
+    re.IGNORECASE,
+)
 # Standalone "3.2t" / "2.3ｔ" near 材質 / material (not years / outline dims)
 _RE_BARE_GAUGE_T = re.compile(
     r"(?:材質|材料|MAT(?:ERIAL)?\.?|板厚|厚さ)[^\n]{0,40}?"
@@ -334,7 +349,7 @@ def best_sheet_thickness(ocr_dims: list[OcrDimension], ocr_text: str = "") -> fl
         return min(fallback)
     # Last resort: scan text for gauge even if parse missed (comma decimals already normalized upstream).
     blob = re.sub(r"(\d),(\d)", r"\1.\2", ocr_text or "")
-    for pat in (_RE_MATERIAL_GAUGE, _RE_BARE_GAUGE_T):
+    for pat in (_RE_LABELLED_THICKNESS, _RE_MATERIAL_GAUGE, _RE_BARE_GAUGE_T):
         m = pat.search(blob)
         if m:
             try:

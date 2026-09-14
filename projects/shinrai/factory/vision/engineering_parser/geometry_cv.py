@@ -31,6 +31,7 @@ Design rules mirror ``circles.py``:
 """
 from __future__ import annotations
 
+import math
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -360,6 +361,174 @@ def _aspect_ratio_either(bw: float, bh: float, expect: float) -> float:
     if abs(r2 - 1.0) <= EXPECT_ASPECT_TIGHT and abs(r2 - 1.0) < abs(r1 - 1.0):
         return r2
     return r1
+
+
+#: Two part candidates are THE SAME drawn shape when their boxes overlap this much. A
+#: drawn rectangle has an outer and an inner contour -- the two sides of its own stroke --
+#: and on 452-260702-100-KS-452 they measure 315x308 and 305x301, an IoU of 0.94.
+PART_SAME_SHAPE_IOU = _frac("FACTORY_CVG_PART_SAME_IOU", 0.80)
+#: A part may be this much smaller than the biggest part on the page and still be one of
+#: its peers. Below it, a candidate beside a part is a detail, a dimension band or a
+#: title cell rather than a second part. KS-452's two plates measure 1.45 % and 2.22 % of
+#: the page: a ratio of 0.65.
+PART_PEER_MIN_AREA_RATIO = _frac("FACTORY_CVG_PART_PEER_RATIO", 0.40)
+#: Above this share of ink INSIDE its own border, a candidate is a block of TEXT -- a
+#: letterhead, a title block, a parts table -- and not a part. A text block is a big
+#: clean rectangle and outranks every part on the page, so without this the biggest
+#: candidate on a fax is its letterhead. MEASURED over the eleven-drawing corpus:
+#: KS-452's MAIL SHEET letterhead is 21.5 % ink inside, and every real part on every
+#: page sits between 2.4 % and 7.6 %.
+PART_TEXT_INK_FRAC = _frac("FACTORY_CVG_PART_TEXT_INK", 0.12)
+#: How far inside its own border a candidate is sampled, so that its own outline is not
+#: counted as ink it contains.
+PART_INNER_MARGIN_FRAC = _frac("FACTORY_CVG_PART_INNER_MARGIN", 0.06)
+
+
+def _box_iou(a: tuple[float, float, float, float], b: tuple[float, float, float, float]) -> float:
+    ix0, iy0 = max(a[0], b[0]), max(a[1], b[1])
+    ix1, iy1 = min(a[2], b[2]), min(a[3], b[3])
+    if ix1 <= ix0 or iy1 <= iy0:
+        return 0.0
+    inter = (ix1 - ix0) * (iy1 - iy0)
+    area_a = max(0.0, a[2] - a[0]) * max(0.0, a[3] - a[1])
+    area_b = max(0.0, b[2] - b[0]) * max(0.0, b[3] - b[1])
+    union = area_a + area_b - inter
+    return inter / union if union > 0 else 0.0
+
+
+def _boxes_disjoint(a: tuple[float, float, float, float], b: tuple[float, float, float, float]) -> bool:
+    return a[2] <= b[0] or b[2] <= a[0] or a[3] <= b[1] or b[3] <= a[1]
+
+
+def _x_ranges_disjoint(
+    a: tuple[float, float, float, float], b: tuple[float, float, float, float]
+) -> bool:
+    """Whether the two boxes occupy separate columns of the page."""
+    return a[2] <= b[0] or b[2] <= a[0]
+
+
+def detect_parts_on_page(
+    image_path: "Path | None", *, max_parts: int = 6
+) -> tuple[list[PartOutline], list[str]]:
+    """Every part DRAWN ON THIS PAGE, not just the biggest one.
+
+    `detect_part_outline` ranks the same candidates and returns one, which is right for
+    a sheet that draws one part and wrong for a sheet that draws several. MEASURED
+    2026-09-13 on 452-260702-100-KS-452 page 1, which draws two plates side by side --
+    308 x 170 and 308 x 308, `x 4` beside each -- and had no part numbers anywhere, so
+    the marker-driven catalog saw nothing and the page was read as ONE part. Its two
+    hole chains were merged onto that one plate, which is what produced a 3 x 2 grid of
+    holes on a sheet that draws seven in a perimeter.
+
+    What makes a set of candidates the page's PARTS, rather than a frame around a part
+    or a band beside one:
+
+      * they do not overlap -- a candidate CONTAINING another is a frame, a title block
+        or the region a part sits in, never a peer of it;
+      * they are of comparable size, because a part drawn beside a part is drawn at the
+        same scale, while a detail or a dimension band is much smaller;
+      * none of them is a block of TEXT. This is the one that does the work on a fax: a
+        letterhead is a big clean rectangle and outranks every part on the page, so
+        without it the biggest candidate on KS-452 page 1 is the MAIL SHEET header and
+        the two plates never get compared with each other at all. What gives a text
+        block away is how much ink stands INSIDE it, away from its own border --
+        21.5 % for that letterhead against 2.4-7.6 % for every real part in the corpus.
+
+    Returns ``([], notes)`` for a page that draws one part, so a caller can treat "no
+    split" and "not a multi-part page" as the same answer.
+    """
+    if cv2 is None or np is None or image_path is None:
+        return [], ["cv_unavailable"]
+    img = cv2.imread(str(image_path), cv2.IMREAD_GRAYSCALE)
+    if img is None:
+        return [], ["unreadable_image"]
+    h, w = img.shape[:2]
+    page_area = float(h * w)
+    short = float(min(h, w))
+    if page_area <= 0 or short <= 0:
+        return [], ["degenerate_image"]
+
+    binary = _binarise(img)
+    k = max(1, int(round(short * CLOSE_FRAC)))
+    if k > 1:
+        binary = cv2.morphologyEx(
+            binary, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_RECT, (k, k))
+        )
+    contours, _ = cv2.findContours(binary, cv2.RETR_LIST, cv2.CHAIN_APPROX_SIMPLE)
+    if not contours:
+        return [], ["no_contours"]
+
+    # The same filters `detect_part_outline` applies, and for the same reasons: the
+    # sheet frame, noise, and anything too long and thin to be a part.
+    kept: list[tuple[float, PartOutline]] = []
+    for contour in contours:
+        area = float(cv2.contourArea(contour))
+        frac = area / page_area
+        if frac > MAX_AREA_FRAC or frac < MIN_AREA_FRAC:
+            continue
+        x, y, bw, bh = cv2.boundingRect(contour)
+        if bw <= 0 or bh <= 0:
+            continue
+        if (bw / w) > MAX_SPAN_FRAC and (bh / h) > MAX_SPAN_FRAC:
+            continue
+        if _is_sheet_border(x, y, bw, bh, w, h):
+            continue
+        if max(bw / bh, bh / bw) > MAX_ASPECT:
+            continue
+        kept.append((frac, _outline_from_bbox(
+            (x / w, y / h, (x + bw) / w, (y + bh) / h), w, h)))
+    if len(kept) < 2:
+        return [], [f"candidates={len(kept)}"]
+
+    # One drawn rectangle gives two contours, the two sides of its own stroke. Collapse
+    # them to the larger, which is the one whose box the part actually spans.
+    kept.sort(key=lambda t: t[0], reverse=True)
+    merged: list[tuple[float, PartOutline]] = []
+    for frac, outline in kept:
+        if any(_box_iou(outline.bbox, o.bbox) >= PART_SAME_SHAPE_IOU for _, o in merged):
+            continue
+        merged.append((frac, outline))
+
+    # A BLOCK OF TEXT IS NOT A PART, however cleanly it is ruled.
+    ink = _binarise(img) > 0
+    shapes: list[tuple[float, PartOutline]] = []
+    for frac, outline in merged:
+        bx0, by0, bx1, by1 = (int(round(v)) for v in outline.px_bbox)
+        m = max(3, int(PART_INNER_MARGIN_FRAC * min(bx1 - bx0, by1 - by0)))
+        sub = ink[by0 + m:by1 - m, bx0 + m:bx1 - m]
+        if sub.size and float(sub.mean()) > PART_TEXT_INK_FRAC:
+            continue
+        shapes.append((frac, outline))
+    notes = [f"candidates={len(kept)}", f"shapes={len(merged)}", f"not_text={len(shapes)}"]
+
+    # Peers: the biggest shape left, and everything of comparable size that does not
+    # overlap it. A candidate CONTAINING another is a frame, or the region a part sits
+    # in; one much smaller than the biggest is a detail. Neither is a peer.
+    parts: list[tuple[float, PartOutline]] = []
+    for frac, outline in shapes:
+        if parts and frac < parts[0][0] * PART_PEER_MIN_AREA_RATIO:
+            break                          # smaller than a peer: a detail, not a part
+        if any(not _boxes_disjoint(outline.bbox, o.bbox) for _, o in parts):
+            continue                       # a frame around one already taken, or inside it
+        # SIDE BY SIDE, NOT STACKED. Two views of ONE part are drawn vertically
+        # aligned -- that is what an orthographic projection IS, the plan above the
+        # elevation sharing its width -- and two separate parts are laid out across the
+        # sheet. `pages_are_one_part` records the same trap from the other direction
+        # ("called a plan and its section two parts"). MEASURED 2026-09-13: this is the
+        # whole difference between KS-452 page 1, whose two plates sit at the same
+        # height 800 px apart, and 074-NAM pages 2-4, which are SCREENSHOTS of a CAD
+        # dialog whose stacked panels are otherwise perfect part candidates -- 3 false
+        # splits out of 4, all of them stacked, none of them side by side.
+        if any(not _x_ranges_disjoint(outline.bbox, o.bbox) for _, o in parts):
+            continue
+        parts.append((frac, outline))
+        if len(parts) >= max_parts:
+            break
+    if len(parts) < 2:
+        return [], [*notes, f"peers={len(parts)}"]
+    # Left to right, top to bottom -- the order a person reads the sheet in.
+    parts.sort(key=lambda t: (round(t[1].bbox[1], 2), t[1].bbox[0]))
+    return [o for _, o in parts], [*notes, f"parts={len(parts)}"]
 
 
 def detect_part_outline(
@@ -935,6 +1104,22 @@ SLOT_WIDTH_REL_TOL = _frac("FACTORY_CVG_SLOT_WIDTH_TOL", 0.25)
 #: Long axis over short axis beyond which a drawn hole is elongated rather than round.
 #: A circle measures 1.0 and the tracing noise on these sheets runs to about 1.1.
 SLOT_ASPECT_MIN = _frac("FACTORY_CVG_SLOT_ASPECT", 1.25)
+#: How far from a feature's centre a piece of its interior may stop and still be part
+#: of it, as a fraction of the feature's stated width. A quadrant cut by a centreline
+#: stops at the centreline's own edge -- a pixel or two -- and a centre FITTED to an
+#: elongated slot sits off its true centre by more (`_snap_to_chain` measured 2.45 mm
+#: on 074-NAM). The cell NEXT DOOR is half a feature-width away by construction,
+#: because the feature's own boundary lies between them.
+#:
+#: MEASURED 2026-09-13 on both sheets that have slots, sweeping the value:
+#:   0.42 (5.0 mm) -- 074-NAM's third slot collapses to one quadrant, 10 x 11
+#:   0.45 .. 0.52  -- both sheets read correctly
+#:   0.55 (6.6 mm) -- 590-MH admits the channel between its extension lines, 23 x 25
+#: So the window is bounded on BOTH sides by a real drawing, and this sits in the
+#: middle of it. It is also strictly better than the 0.55 it replaces: at 0.55
+#: 074-NAM's third slot -- the one with the callout leader landing on it -- read
+#: 13 x 15 at 120 degrees, and here it reads 11 x 16 at 90 like its two neighbours.
+CENTRE_TOUCH_FRAC = _frac("FACTORY_CV_CENTRE_TOUCH_FRAC", 0.48)
 
 
 def _enclosed_region(
@@ -997,7 +1182,21 @@ def _enclosed_region(
                 cv2.floodFill(free, mask, (xx, yy), 2)
     interior = (free == 1).astype(np.uint8)
     n, lab, stats, _cent = cv2.connectedComponentsWithStats(interior, 8)
-    rx, ry = (width_mm * 0.55) / mmx, (width_mm * 0.55) / mmy
+    # A QUADRANT TOUCHES THE CENTRE. The dash-dot cross cuts the ring's inside into
+    # quadrants and every one of them has a CORNER at the centre, so "contains the
+    # centre" is what admits them -- allowing for the centreline's own thickness and
+    # for a centre that was fitted rather than measured.
+    #
+    # The old bound was 0.55 x the stated width, which is not that question: it admits
+    # any cell whose bbox comes within half a feature-width of the centre, and the
+    # drawing next door is full of closed cells. MEASURED 2026-09-13 on
+    # 590-260625-9253-MH: the channel between the slot's two `12.0` extension lines is
+    # itself a closed cell sitting on the slot's top edge, and its bbox grazed that box
+    # by ONE pixel. Unioned in, it made a 24 x 12 obround measure 23 x 25 -- the width
+    # then contradicted the sheet, the reading was refused, and the slot shipped as
+    # long as it was wide.
+    tol = max(3.0, CENTRE_TOUCH_FRAC * width_mm)
+    rx, ry = tol / mmx, tol / mmy
     cxp, cyp = w / 2.0, h / 2.0
     sel = np.zeros_like(interior)
     for i in range(1, n):
@@ -1011,6 +1210,190 @@ def _enclosed_region(
     if len(xs) == 0:
         return None
     return xs, ys, mmx, mmy
+
+
+#: Corners are named clockwise from the top-left, the order `measure_corner_radii`
+#: returns and the order the emitters walk an outline.
+CORNER_NAMES = ("top_left", "top_right", "bottom_right", "bottom_left")
+#: Two radii are THE SAME radius within this, relatively. A draughtsman rounds corners
+#: to one value; a scan measures each a little differently.
+CORNER_AGREE_FRAC = _frac("FACTORY_CVG_CORNER_AGREE", 0.20)
+#: Below this a corner is SQUARE: the cut-back is the drawn line, not a fillet. Scaled
+#: by the page's own stroke width, because that is exactly what the false signal is.
+CORNER_SQUARE_STROKES = _frac("FACTORY_CVG_CORNER_SQUARE_STROKES", 2.5)
+
+
+def measure_corner_radii(
+    image_path: "Path | None",
+    outline: "PartOutline | None",
+    *,
+    part_mm: tuple[float, float],
+) -> dict[str, float] | None:
+    """The corner radii the drawing DRAWS, keyed by corner, or ``None``.
+
+    Read from the part's INTERIOR, not its edges. A sheet runs its extension and
+    dimension lines right along the outline -- on 590-MH the `50.0` and `40.0` lines sit
+    on the plate's own edges -- so walking the edges measures the dimension. Nothing
+    outside the part touches its interior. A fillet cuts that interior back from the
+    bbox corner, which is how a corner is FOUND; the radius itself is then read by
+    fitting a circle to the arc's own boundary points, for the reason `_fit` gives.
+
+    ACCEPTED ONLY IN SYMMETRIC GROUPS, and that is the whole guard. A radius is a
+    manufacturing intent applied to a part, so it appears on all four corners or on the
+    two that share an edge. Everything else that cuts a corner looks like a radius to
+    this measurement and is not one. MEASURED 2026-09-13 across the corpus, as a
+    percentage of the part's height, since every threshold here but the final sanity cap
+    is relative and the decision does not depend on the part's stated size:
+
+      590-MH       9.6  9.6  --   --   top pair agree            -> R4.84 on a 50 mm
+                                        plate, against 4.98 from an independent
+                                        600 dpi circle fit of the same arc
+      4117-NGN     2.6  2.6  2.6  2.6  all four agree            -> rounded, and the
+                                        drawing does draw them so
+      074-NAM      --   --   --   +    one corner alone          -> refused
+      sketch6536   a    b    b    a    DIAGONAL pairs agree      -> refused: that is a
+                                        rotated scan, whose corner cut is a straight
+                                        line, and its corners are square on the page
+      7098-TN      +    --   --   --   one huge value            -> refused; it is the
+                                        plate's diagonal cut, not a fillet
+      KS-225       no two agree                                  -> refused
+
+    Two true positives and four true negatives, each checked against the drawing.
+    """
+    if cv2 is None or np is None or image_path is None or outline is None:
+        return None
+    w_mm, h_mm = float(part_mm[0]), float(part_mm[1])
+    if w_mm <= 0 or h_mm <= 0:
+        return None
+    img = cv2.imread(str(image_path), cv2.IMREAD_GRAYSCALE)
+    if img is None:
+        return None
+    x0, y0, x1, y1 = outline.px_bbox
+    bw, bh = (x1 - x0), (y1 - y0)
+    if bw <= 2 or bh <= 2:
+        return None
+    raw = cv2.threshold(img, 0, 255, cv2.THRESH_BINARY_INV | cv2.THRESH_OTSU)[1]
+    marked = raw > 0
+    if not marked.any():
+        return None
+    stroke_px = 2.0 * float(np.median(cv2.distanceTransform(raw, cv2.DIST_L2, 3)[marked]))
+    ink = cv2.dilate(raw, np.ones((3, 3), np.uint8), 1)
+    mmx, mmy = w_mm / bw, h_mm / bh
+    # The interior, flooded from a point low in the part -- clear of the callouts and
+    # leaders that crowd the top of a sheet.
+    free = (ink == 0).astype(np.uint8)
+    mask = np.zeros((free.shape[0] + 2, free.shape[1] + 2), np.uint8)
+    seed = (int(x0 + bw / 2.0), int(y0 + bh * 0.82))
+    if not (0 <= seed[1] < free.shape[0] and 0 <= seed[0] < free.shape[1]) or not free[seed[1], seed[0]]:
+        return None
+    cv2.floodFill(free, mask, seed, 2)
+    interior = free == 2
+    ys, xs = np.nonzero(interior)
+    if len(xs) < 16:
+        return None
+    ix0, ix1, iy0, iy1 = int(xs.min()), int(xs.max()), int(ys.min()), int(ys.max())
+    if (ix1 - ix0) < bw * 0.5 or (iy1 - iy0) < bh * 0.5:
+        return None                      # the flood did not reach the part's own corners
+
+    # SQUARE OR NOT is decided in PIXELS, against the page's own stroke. The cut-back
+    # and the line width are both lengths on the page, so comparing them needs no
+    # millimetres at all -- and converting a DIAGONAL step to mm is exactly where this
+    # went wrong before, since one (1 px, 1 px) step covers hypot(mmx, mmy) mm, not
+    # half of it.
+    square_px = CORNER_SQUARE_STROKES * stroke_px
+    limit = int(min(bw, bh) * 0.45)
+    # The flooded interior sits inside the drawn line by half its width plus the 3x3
+    # dilation, so its arc is that much tighter than the one on the page.
+    inset = (stroke_px / 2.0 + 1.0) * max(mmx, mmy)
+
+    def _fit(sx: int, sy: int, cx: int, cy: int, reach: int) -> float | None:
+        """The radius of the arc at this corner, by least squares, or ``None``.
+
+        THE DIAGONAL SAYS WHETHER a corner is cut back; it is a poor measure of BY HOW
+        MUCH. ``r = d / (sqrt(2) - 1)`` multiplies d by 2.41, so the half-pixel a
+        discrete walk always overshoots by becomes a third of a millimetre, and it does
+        so in one direction. The arc itself offers ~100 boundary points, and asking all
+        of them for one circle is both unbiased and far tighter: on 590-MH this reads
+        4.84 mm where the walk reads 5.35, against 4.98 from an independent fit of the
+        same arc at 600 dpi. Synthetic plates drawn with 3, 6 and 10 mm fillets, at
+        three line weights, read back within a third of a millimetre either way.
+        """
+        pts = []
+        for i in range(reach):
+            y = cy + sy * i
+            if not (0 <= y < interior.shape[0]):
+                break
+            row = interior[y, min(cx, cx + sx * reach):max(cx, cx + sx * reach) + 1]
+            on = np.nonzero(row)[0]
+            if not len(on):
+                continue
+            off = int(on[0]) if sx > 0 else int(len(row) - 1 - on[-1])
+            if 1 <= off < reach - 1:       # neither the straight edge nor beyond the arc
+                pts.append((cx + sx * off, y))
+        if len(pts) < 8:
+            return None
+        a = np.array(pts, float)
+        m = np.c_[2 * a[:, 0], 2 * a[:, 1], np.ones(len(a))]
+        try:
+            fx, fy, c = np.linalg.lstsq(m, (a ** 2).sum(axis=1), rcond=None)[0]
+        except np.linalg.LinAlgError:
+            return None
+        r_px = math.sqrt(max(0.0, c + fx * fx + fy * fy))
+        # THE CENTRE OF A FILLET STANDS ONE RADIUS OFF EACH EDGE IT TOUCHES -- that is
+        # what makes it a fillet rather than any old arc, and it is the only check the
+        # fit needs. A small residual proves nothing here: a 45-degree CHAMFER is very
+        # nearly collinear, so it fits a huge circle to within a third of a pixel.
+        # What gives it away is where that circle's centre lands.
+        if abs(abs(fx - cx) - r_px) > r_px * 0.35 or abs(abs(fy - cy) - r_px) > r_px * 0.35:
+            return None
+        return r_px * max(mmx, mmy) + inset
+
+    radii: list[float | None] = []
+    for sx, sy, cx, cy in ((+1, +1, ix0, iy0), (-1, +1, ix1, iy0),
+                           (-1, -1, ix1, iy1), (+1, -1, ix0, iy1)):
+        hit = None
+        for k in range(limit):
+            px, py = cx + sx * k, cy + sy * k
+            if not (0 <= py < interior.shape[0] and 0 <= px < interior.shape[1]):
+                break
+            if interior[py, px]:
+                hit = k
+                break
+        if hit is None:
+            radii.append(None)
+            continue
+        if hit * math.sqrt(2.0) <= square_px:
+            radii.append(0.0)             # the cut-back IS the drawn line
+            continue
+        # No second opinion when the fit declines. `r = d / (sqrt(2) - 1)` off the
+        # diagonal is available and wrong by a third of a millimetre in one direction,
+        # and a corner this reader cannot measure is one it should not report.
+        radii.append(_fit(sx, sy, cx, cy, max(8, int(hit * 3.0))))
+    if any(r is None for r in radii):
+        return None
+    rounded = [i for i, r in enumerate(radii) if r and r > 0]
+    if not rounded:
+        return None
+
+    def agree(idx: list[int]) -> bool:
+        vals = [radii[i] for i in idx]
+        return max(vals) - min(vals) <= CORNER_AGREE_FRAC * max(vals)
+
+    # All four, or the two that share an EDGE with the other two square. Diagonal pairs
+    # are deliberately not a group: that is what a rotated scan produces.
+    groups = (
+        [0, 1, 2, 3],
+        [0, 1], [2, 3],                          # the top edge, the bottom edge
+        [0, 3], [1, 2],                          # the left edge, the right edge
+    )
+    for idx in groups:
+        if sorted(rounded) != sorted(idx) or not agree(idx):
+            continue
+        value = sum(radii[i] for i in idx) / len(idx)
+        if value <= 0 or value >= min(w_mm, h_mm) / 2.0:
+            return None
+        return {CORNER_NAMES[i]: round(value, 2) for i in idx}
+    return None
 
 
 def measure_drawn_extent(

@@ -195,6 +195,25 @@ def _repair_bend_to_l_profile(
 ) -> dict[str, Any] | None:
     """Replace a flat-plate IR with an L-profile + sheet_bend when OCR says formed."""
     ops = ir_dict.get("ops") or []
+    # A REPAIR THAT REPLACES **THE** PART MAY NOT RUN ON A DOCUMENT OF SEVERAL. This
+    # rebuilds the IR from the constraint graph and returns that -- one part, one
+    # profile -- so on a joined multi-page document it does not repair the bent part,
+    # it deletes the others.
+    #
+    # MEASURED 2026-09-14 on 452-260702-100-KS-452. Its three pages had just started
+    # carrying their own text into the join, so `曲げ` was finally visible to the
+    # finalize repair; this fired on the COMBINED three-part IR and returned a single
+    # `l_profile`. The operator went from three flat plates to one formed L and two
+    # parts that had vanished -- which is the complaint that started this work, in
+    # reverse. The bend belongs to a page, and is repaired there (`_repair_child_page`).
+    _adds = [
+        o for o in ops
+        if isinstance(o, dict)
+        and str(o.get("kind") or "") in ("extrude", "revolve", "loft")
+        and str(o.get("op") or "add").lower() == "add"
+    ]
+    if len(_adds) > 1:
+        return None
     if any(isinstance(o, dict) and o.get("kind") == "sheet_bend" for o in ops):
         return None
     if any(isinstance(o, dict) and o.get("kind") == "revolve" for o in ops):
@@ -236,7 +255,33 @@ def _repair_bend_to_l_profile(
     out_meta["cad_j_bend_repair"] = True
     out_meta["part_family"] = family
     out["metadata"] = out_meta
-    out["clarify"] = []
+    # A REPAIR THAT ANNOUNCES WHAT IT CHANGED IS ALLOWED TO RAISE EXACTLY THAT --
+    # `repair_verifies_better`'s own rule -- and this one announced nothing, so
+    # everything it raised counted against it.
+    #
+    # Building a bend from a constraint graph FABRICATES the dimensions the drawing did
+    # not state, and it says so on the metadata (`fabricated_dimensions`), which is what
+    # `verify` turns into `synthetic_dimension`. Declaring it here is not a new claim:
+    # it is the same fact, said where the acceptance rule can hear it.
+    #
+    # MEASURED 2026-09-14 on 452-260702-100-KS-452 pages 2 and 3. The repair retired
+    # `bend_geometry` -- exactly the fault it was called for -- scored the same 0.65
+    # either way, introduced `synthetic_dimension`, declared `[]`, and was refused. Both
+    # folded parts shipped flat because the repair would not say what it had done.
+    declared: list[dict[str, Any]] = []
+    if out_meta.get("fabricated_dimensions"):
+        declared.append({
+            "code": "synthetic_dimension",
+            "message_en": (
+                "The bend was built from the drawing's words, so some of its dimensions "
+                "were derived rather than read. Check the formed sizes before quoting."
+            ),
+            "message_ja": (
+                "曲げ形状は図面の記述から生成したため、一部の寸法は読み取りではなく"
+                "推定値です。見積前に成形後の寸法をご確認ください。"
+            ),
+        })
+    out["clarify"] = declared
     return out
 
 
@@ -278,14 +323,43 @@ def bend_evidence(ocr_text: str) -> str | None:
     return m.group(0) if m else None
 
 
+_ITEM_HEAD = re.compile(
+    r"(?im)^(?:#{1,6}\s*)?(?:Item\s+)?\d{1,2}[.)、:：]\s+\S"
+)
+
+
+def _item_blocks(text: str) -> list[str]:
+    """Each PixelRAG `### Item N:` (or `1. Name`) section is one part.
+
+    MEASURED 2026-09-13 on Metalman FAX 452-260702: Item 1 is a 50.3 mm L-bend
+    and Item 2 is a 125 mm Z-bend. Reading Overall Length from the first and
+    Overall Height from the second built one 50.3 x 125 angle that is on
+    neither sketch.
+    """
+    blob = text or ""
+    matches = list(_ITEM_HEAD.finditer(blob))
+    if len(matches) < 2:
+        return [blob]
+    return [
+        blob[m.start() : (matches[i + 1].start() if i + 1 < len(matches) else len(blob))]
+        for i, m in enumerate(matches)
+    ]
+
+
 def _infer_bend_meta_from_ocr(ocr_text: str) -> dict[str, Any] | None:
     """Best-effort bend legs/thickness from PixelRAG markdown or dim harvest.
 
     Returns ``None`` unless the text ACTUALLY indicates a bend -- see `bend_evidence`.
+    When the text lists several items, only the first bent item is read: the next
+    item is a different part, not the other leg.
     """
     text = ocr_text or ""
     if bend_evidence(text) is None:
         return None
+    blocks = _item_blocks(text)
+    if len(blocks) >= 2:
+        bent = [b for b in blocks if bend_evidence(b)]
+        text = bent[0] if bent else blocks[0]
     # Prefer explicit flange/web thickness over a stray t=2 from another item.
     # PixelRAG wraps labels as **Flange Thickness:** 10 mm
     thick = None
@@ -304,6 +378,16 @@ def _infer_bend_meta_from_ocr(ocr_text: str) -> dict[str, Any] | None:
                 break
             if thick is None and cand >= 1.0:
                 thick = cand
+    if thick is None:
+        # THE GAUGE IS WRITTEN `t3.2`, NOT `t = 3.2`. Every pattern above wants a
+        # separator, and a Japanese sheet writes the gauge tight against the `t` --
+        # which is exactly what `harvest_sheet_thickness` exists to read, and it also
+        # knows `3.2t`, `板厚` and the material-prefixed forms. MEASURED 2026-09-14:
+        # 452-260702-100-KS-452 says `t3.2 L曲げ` twice and both bends were built at the
+        # 2.0 mm default, a 60 % material error on a formed part.
+        from factory_kernel.merge import harvest_sheet_thickness
+
+        thick = harvest_sheet_thickness(text)
 
     # L-bracket overall / side-view legs (markdown-tolerant: **Overall Length:** 227 mm)
     leg_a = leg_b = None
@@ -322,12 +406,63 @@ def _infer_bend_meta_from_ocr(ocr_text: str) -> dict[str, Any] | None:
         # Prefer the smaller structural height when Overall Height is a bounding box.
         if leg_b is None or (50 <= float(m.group(1)) <= 400):
             leg_b = float(m.group(1)) if leg_b is None else min(leg_b, float(m.group(1)))
+    # `ℓ = 2582` IS THE PART'S LENGTH, NOT A LEG. An L or a Z is a cross-section
+    # extruded along its length, and `ℓ=` is how a drawing writes that length -- so the
+    # number it carries belongs on the extrude and must be kept OUT of the legs, which
+    # are the section's two sides.
+    #
+    # MEASURED 2026-09-14 on 452-260702-100-KS-452 page 3: `t3.2 L曲げ`, legs 70 and
+    # 66.5, `ℓ=2582`. The leg fallback takes the two largest linears, so 2582 became a
+    # leg; nothing supplied a length, so the extrude fell to its visible default of
+    # `max(min(leg)*0.35, 20t, 25)` = 40 -- and a 2582 mm bar was modelled as a 2582 x 70
+    # section 40 mm long. The `bend` dict has read `length` all along; nothing ever
+    # gave it one.
+    length = None
+    # A LENGTH STATED AS A SUM IS A LENGTH. A long bar is dimensioned by the chain that
+    # runs along it, and the doc lane copies that chain out verbatim rather than adding
+    # it up: `Total Length: 25 + 49 + 160 + 49 + 650 + ...`. MEASURED 2026-09-14 on
+    # 452-260702-100-KS-452 page 2 -- seventeen terms summing to exactly 2582, which is
+    # the `ℓ=2582` written on page 3 for the same bar. Nothing read it, so the bar was
+    # extruded by a guess.
+    # AND EVERY TERM OF THAT CHAIN IS A POSITION ALONG THE BAR, not a side of its
+    # section, so the leg fallback may not take one either. On page 2 the largest term
+    # is 650 -- a gap between hole groups -- and it became a leg of a 125 mm section.
+    chain_terms: set[float] = set()
+    m_chain = re.search(
+        r"(?:Total|Overall)\s+Length[:\*\s]*((?:\d+(?:\.\d+)?\s*\+\s*)+\d+(?:\.\d+)?)",
+        text, re.I,
+    )
+    if m_chain:
+        terms = [float(v) for v in re.findall(r"\d+(?:\.\d+)?", m_chain.group(1))]
+        if len(terms) >= 2:
+            length = sum(terms)
+            chain_terms = set(terms)
+    if length is None:
+        m_len = re.search(r"(?:ℓ|\bL|\bl)\s*=\s*(\d+(?:\.\d+)?)", text)
+        if m_len:
+            try:
+                cand = float(m_len.group(1))
+            except ValueError:
+                cand = 0.0
+            if cand > 0:
+                length = cand
+    if length is None:
+        m_len = re.search(r"(?:全長|長さ)[:\*\s]*(\d+(?:\.\d+)?)", text)
+        if m_len:
+            length = float(m_len.group(1))
+
     if leg_a is None or leg_b is None:
-        # Fall back to top two distinct linears excluding tiny thicknesses.
+        # Fall back to top two distinct linears excluding tiny thicknesses -- and the
+        # length, which is the one number here that is certainly not a leg.
         from factory_kernel.merge import parse_ocr_dimensions
 
         linears = sorted(
-            {d.value for d in parse_ocr_dimensions(text) if d.kind == "linear" and d.value >= 20},
+            {
+                d.value for d in parse_ocr_dimensions(text)
+                if d.kind == "linear" and d.value >= 20
+                and not (length is not None and abs(d.value - length) < 1e-6)
+                and not any(abs(d.value - c) < 1e-6 for c in chain_terms)
+            },
             reverse=True,
         )
         if len(linears) >= 2:
@@ -340,13 +475,16 @@ def _infer_bend_meta_from_ocr(ocr_text: str) -> dict[str, Any] | None:
     m = re.search(r"R\s*(\d+(?:\.\d+)?)", text, re.I)
     if m:
         radius = float(m.group(1))
-    return {
+    meta: dict[str, Any] = {
         "leg_a": leg_a,
         "leg_b": leg_b,
         "thickness": thickness,
         "radius": radius,
         "angle_deg": 90.0,
     }
+    if length and length > 0:
+        meta["length"] = length
+    return meta
 
 
 def _repair_impossible_arc_to_chord(
@@ -403,6 +541,196 @@ def _repair_impossible_arc_to_chord(
     meta = out.setdefault("metadata", {})
     if isinstance(meta, dict):
         meta["arc_chord_repair"] = repaired
+    return out
+
+
+def _polygon_area(points: list[tuple[float, float]]) -> float:
+    """The shoelace area of a closed polyline, unsigned."""
+    if len(points) < 3:
+        return 0.0
+    total = 0.0
+    for i, (x, y) in enumerate(points):
+        nx, ny = points[(i + 1) % len(points)]
+        total += x * ny - nx * y
+    return abs(total) / 2.0
+
+
+def _is_convex(points: list[tuple[float, float]]) -> bool:
+    """Whether a closed polyline turns the same way at every vertex.
+
+    The tolerance scales with the shape, because a flattened arc is a run of very short
+    edges whose cross products are correspondingly tiny; an absolute epsilon would call
+    a small part's smooth arc concave.
+    """
+    n = len(points)
+    if n < 3:
+        return False
+    xs = [p[0] for p in points]
+    ys = [p[1] for p in points]
+    span = max(max(xs) - min(xs), max(ys) - min(ys))
+    if span <= 0:
+        return False
+    eps = (span ** 2) * 1e-6
+    sign = 0
+    for i in range(n):
+        ax, ay = points[i]
+        bx, by = points[(i + 1) % n]
+        cx, cy = points[(i + 2) % n]
+        cross = (bx - ax) * (cy - by) - (by - ay) * (cx - bx)
+        if abs(cross) <= eps:
+            continue                       # collinear: says nothing either way
+        turn = 1 if cross > 0 else -1
+        if sign and turn != sign:
+            return False
+        sign = turn
+    return sign != 0
+
+
+def _repair_outline_exceeding_stated_extent(
+    ir_dict: dict[str, Any], ocr_text: str
+) -> dict[str, Any] | None:
+    """Re-seat an outline whose arcs bulge past the extent its own dimensions state.
+
+    A radius is drawn INSIDE the part. Putting one on the end of a strip shortens the
+    straight sides to make room for it; appending the cap to a full-length rectangle
+    instead makes the part longer than the number written beside it.
+
+    MEASURED 2026-09-13 on 596-260702-3147-BIN, a brass strip. The read was otherwise
+    excellent -- 9 x 30, R4.5, three holes at 4.5 / 15 / 25.5 and the 4.5+10.5+10.5+4.5
+    chain that sums to exactly 30 -- but the outline ran its sides the full 30 and then
+    put the semicircular cap on top, so the part measured 34.5 against its own
+    `outline.h` of 30. That is 15 % too much material on every piece, and it arrived as
+    `dimension_target_not_a_rect` + `dimension_mismatch`, score 0.00, blocked.
+
+    The stated number wins here not because a callout always outranks a shape, but
+    because THIS shape contradicts itself: the path carries `outline.h = 30` and then
+    spans 34.5. One of the two is wrong, and the one the drawing writes down is the one
+    a person checked.
+
+    Rebuilt through `rounded_rect_path`, whose arcs are tangent to the edges they join,
+    so the result spans the stated extent exactly. Every arc keeps its own radius and
+    returns to the corner it belongs to -- the cap that overshot the top comes back as
+    the two top corners -- so nothing is invented and nothing rounded goes square.
+
+    Declines rather than guesses when the outline is not a rectangle with rounded
+    corners: a slanted edge, more than four arcs, an arc that sits at no corner, or a
+    rebuild that would move a tenth of the area all mean this is some other shape, and
+    `rounded_rect_path` is the wrong answer for it.
+    """
+    from factory_kernel.ir import parse_sketch_ir
+    from factory_kernel.paths import path_extent, path_points, rounded_rect_path
+
+    parsed = parse_sketch_ir(copy.deepcopy(ir_dict))
+    if not parsed.ir:
+        return None
+    stated: dict[str, dict[str, float]] = {}
+    for dim in parsed.ir.dimensions:
+        target = str(getattr(dim, "target", "") or "").lower()
+        if not target.endswith(".w") and not target.endswith(".h"):
+            continue
+        value = _safe_float(getattr(dim, "value", None))
+        if value is None or value <= 0:
+            continue
+        stated.setdefault(target.rsplit(".", 1)[0], {})[target[-1]] = value
+
+    out = copy.deepcopy(ir_dict)
+    reseated: dict[str, Any] = {}
+    for ent in parsed.ir.entities:
+        eid = str(getattr(ent, "id", "") or "")
+        if type(ent).__name__ != "PathEntity" or eid.lower() not in stated:
+            continue
+        want = stated[eid.lower()]
+        w_mm, h_mm = want.get("w"), want.get("h")
+        if not w_mm or not h_mm:
+            continue                       # one number alone cannot place a corner
+        try:
+            x0, y0, x1, y1 = path_extent(ent)
+            points = path_points(ent, on_impossible="chord")
+        except Exception:
+            continue
+        drawn_w, drawn_h = x1 - x0, y1 - y0
+        tol = max(0.05, 0.01 * max(w_mm, h_mm))
+        over_w, over_h = (drawn_w - w_mm) > tol, (drawn_h - h_mm) > tol
+        if not over_w and not over_h:
+            continue                       # it fits: nothing to re-seat
+        if (over_w and abs(drawn_h - h_mm) > tol) or (over_h and abs(drawn_w - w_mm) > tol):
+            continue                       # both axes wrong: not an appended cap
+
+        arc_count = sum(1 for s in ent.segments if type(s).__name__ == "ArcSegment")
+        # A ROUNDED RECTANGLE IS CONVEX, and a notched one is not. Counting segments
+        # looked like it separated them and does not: a bite out of one edge costs four
+        # segments, which still leaves a plain outline inside eight. Such a shape passes
+        # every other test here -- its lines are axis-aligned, its arcs are at corners --
+        # and the rebuild fills the bite, quietly returning a part with no slot in it.
+        # Convexity refuses that, and the L-profiles and re-entrant blanks with it,
+        # while every shape `rounded_rect_path` can actually build stays convex.
+        if arc_count > 4 or not _is_convex(points):
+            continue
+        corners = {
+            "bottom_left": (x0, y0), "bottom_right": (x0 + w_mm, y0),
+            "top_left": (x0, y0 + h_mm), "top_right": (x0 + w_mm, y0 + h_mm),
+        }
+        cursor = (float(ent.start[0]), float(ent.start[1]))
+        radii: dict[str, float] = {}
+        ok = True
+        for seg in ent.segments:
+            nxt = (float(seg.to[0]), float(seg.to[1]))
+            if type(seg).__name__ == "ArcSegment":
+                r = _safe_float(getattr(seg, "radius", None)) or 0.0
+                if r <= 0:
+                    ok = False
+                    break
+                for pt in (cursor, nxt):
+                    name, dist = min(
+                        ((n, math.dist(pt, c)) for n, c in corners.items()),
+                        key=lambda pair: pair[1],
+                    )
+                    if dist > r * 1.5 + tol:
+                        ok = False         # an arc that sits at no corner
+                        break
+                    radii[name] = max(radii.get(name, 0.0), r)
+                if not ok:
+                    break
+            elif abs(nxt[0] - cursor[0]) > tol and abs(nxt[1] - cursor[1]) > tol:
+                ok = False                 # a slanted edge: not a rounded rectangle
+                break
+            cursor = nxt
+        if not ok or not radii:
+            continue
+
+        rebuilt = rounded_rect_path(w_mm, h_mm, radii, eid=eid)
+        if len(rebuilt.get("segments") or []) <= 4:
+            continue                       # every radius was capped away
+        probe = parse_sketch_ir({
+            "units": "mm", "view": "front", "entities": [rebuilt], "dimensions": [],
+            "features": [],
+            "ops": [{"kind": "extrude", "profile": eid, "height": 1.0}],
+        })
+        if not probe.ir or not probe.ir.entities:
+            continue
+        # RE-SEATING REMOVES THE OVERSHOOT; it never invents material. Comparing the
+        # two areas for SIMILARITY would refuse the very case this exists for -- 596-BIN
+        # loses 40 of 302 mm^2, all of it the cap that hung over the end -- so what is
+        # checked is the direction.
+        before = _polygon_area(points)
+        after = _polygon_area(path_points(probe.ir.entities[0], on_impossible="chord"))
+        if before <= 0 or after > before + tol * tol:
+            continue
+
+        for i, raw in enumerate(out.get("entities") or []):
+            if isinstance(raw, dict) and str(raw.get("id") or "") == eid:
+                out["entities"][i] = rebuilt
+                break
+        reseated[eid] = {
+            "stated": [w_mm, h_mm],
+            "was": [round(drawn_w, 3), round(drawn_h, 3)],
+            "radii": {k: round(v, 3) for k, v in sorted(radii.items())},
+        }
+    if not reseated:
+        return None
+    meta = out.setdefault("metadata", {})
+    if isinstance(meta, dict):
+        meta["outline_reseated_in_extent"] = reseated
     return out
 
 
@@ -471,19 +799,10 @@ def _repair_self_crossing_outline(
         # 80 x 80 flange, `R5 (all four corners)`, shipped with four sharp corners.
         r = corner_radius_mm(ocr_text or "", min(w, h))
         if r and 0 < r < min(w, h) / 2:
-            entities.append({
-                "kind": "path", "id": eid, "start": [r, 0.0], "closed": True,
-                "segments": [
-                    {"kind": "line", "to": [w - r, 0.0]},
-                    {"kind": "arc", "to": [w, r], "radius": r, "sweep": "ccw"},
-                    {"kind": "line", "to": [w, h - r]},
-                    {"kind": "arc", "to": [w - r, h], "radius": r, "sweep": "ccw"},
-                    {"kind": "line", "to": [r, h]},
-                    {"kind": "arc", "to": [0.0, h - r], "radius": r, "sweep": "ccw"},
-                    {"kind": "line", "to": [0.0, r]},
-                    {"kind": "arc", "to": [r, 0.0], "radius": r, "sweep": "ccw"},
-                ],
-            })
+            from factory_kernel.paths import ROUNDED_RECT_CORNERS, rounded_rect_path
+
+            entities.append(rounded_rect_path(
+                w, h, {c: r for c in ROUNDED_RECT_CORNERS}, eid=eid))
             rounded[eid] = r
         else:
             entities.append({
@@ -519,11 +838,102 @@ def _repair_self_crossing_outline(
     return out
 
 
+def _repair_perimeter_holes(
+    ir_dict: dict[str, Any],
+    ocr_text: str,
+) -> dict[str, Any] | None:
+    """Place a perimeter pattern the sheet DESCRIBES and DIMENSIONS, or nothing.
+
+    MEASURED 2026-09-14 on 452-260702-100-KS-452 page 1. `detect_circles` returns
+    raw_count 0 on that fax, so no CV lane can ever find these holes; the sheet states
+    them instead -- twelve in a rectangular perimeter, three a side, corners unoccupied,
+    with two chains that each add up to the 308 mm side and between them locate every
+    one. See `perimeter_holes` for the arithmetic and for why the COUNT is the guard.
+
+    Offered BEFORE `hole_count`, which answers the same `feature_count_underfit` by
+    laying holes out in a row: chain-located positions are better evidence than a row,
+    so they have to be asked first.
+
+    Declares what it added. `repair_verifies_better` allows a repair to raise exactly
+    what it announces, and holes nobody measured are the thing an operator most needs
+    told -- even when every number placing them came off the drawing.
+    """
+    from factory_kernel.hole_pattern import _read_stated_hole
+    from factory_kernel.perimeter_holes import perimeter_hole_features
+
+    entities = [e for e in (ir_dict.get("entities") or []) if isinstance(e, dict)]
+    rects = [e for e in entities if str(e.get("kind") or "").lower() == "rect"]
+    if len(rects) != 1:
+        return None                    # which plate the pattern belongs to is not clear
+    plate = rects[0]
+    try:
+        width = float(plate.get("width") or 0.0)
+        height = float(plate.get("height") or 0.0)
+    except (TypeError, ValueError):
+        return None
+
+    existing = [f for f in (ir_dict.get("features") or [])
+                if isinstance(f, dict) and str(f.get("kind") or "") == "hole"]
+    # THE BORE IS STATED ONCE, FOR THE WHOLE JOB. MEASURED 2026-09-14 on KS-452: page 1
+    # draws both plates and never gives a hole size ("Hole Diameter: Not specified"),
+    # while `穴は13φ` / `**Hole:** 13 φ` is written on page 2. A part read from its own
+    # page therefore has every number that PLACES its holes and none that SIZES them.
+    #
+    # Only the bore is taken from the document. The chains that locate the holes stay
+    # strictly page-local: another page's dimensions balancing against this plate's side
+    # would put holes where that page's part has them.
+    meta = ir_dict.get("metadata") if isinstance(ir_dict.get("metadata"), dict) else {}
+    bore = _read_stated_hole(ocr_text or "")
+    if bore is None:
+        bore = _read_stated_hole(str(meta.get("document_ocr_text") or ""))
+    if bore is None:
+        return None                    # a hole with no diameter is not a hole
+    holes = perimeter_hole_features(width, height, ocr_text or "", diameter=bore[0])
+    if not holes or len(holes) <= len(existing):
+        return None
+
+    out = copy.deepcopy(ir_dict)
+    keep = [f for f in (out.get("features") or [])
+            if not (isinstance(f, dict) and str(f.get("kind") or "") == "hole")]
+    out["features"] = keep + holes
+    clarify = list(out.get("clarify") or [])
+    if not any(isinstance(c, dict) and c.get("code") == "holes_placed_from_description"
+               for c in clarify):
+        clarify.append({
+            "code": "holes_placed_from_description",
+            "message_en": (
+                f"{len(holes)} holes were placed from the drawing's written description "
+                "and its dimension chains, not from anything measured in the ink. "
+                "Check the pattern against the sheet before cutting."
+            ),
+            "message_ja": (
+                f"{len(holes)}個の穴は、図面の記述と寸法チェーンから配置しました。"
+                "線画から実測したものではありません。"
+                "加工前に図面と穴配置を照合してください。"
+            ),
+        })
+    out["clarify"] = clarify
+    meta = out.get("metadata")
+    if isinstance(meta, dict):
+        meta["holes_placed_from"] = "description_chain"
+        # The COUNT, on the record: `standing_notes` re-derives the operator's warning
+        # from this every time, because a clarify rebuild drops one-off entries and this
+        # one has to survive every commit point.
+        meta["holes_placed_from_description"] = len(holes)
+    return out
+
+
 _REPAIR_OPERATORS: list[tuple[str, Any]] = [
     ("arc_to_chord", _repair_impossible_arc_to_chord),
+    # BEFORE the rebuild-from-extent, which answers the same two codes by throwing the
+    # arcs away entirely. Re-seating keeps them, so it has to be asked first.
+    ("outline_exceeds_extent", _repair_outline_exceeding_stated_extent),
     ("self_crossing_outline", _repair_self_crossing_outline),
     ("bend_l_profile", _repair_bend_to_l_profile),
     ("dimension_match", _apply_dimension_match),
+    # BEFORE `hole_count`, which answers the same code by laying holes out in a ROW.
+    # Chain-located positions are better evidence than a row, so they are asked first.
+    ("perimeter_holes", _repair_perimeter_holes),
     ("hole_count", _repair_hole_count),
 ]
 
@@ -555,6 +965,9 @@ def repair_ir_from_verify(
                 continue
             if name == "hole_count" and ("feature_count_underfit" not in codes):
                 continue
+            if name == "perimeter_holes" and (
+                    "feature_count_underfit" not in codes):
+                continue
             if name == "arc_to_chord" and ("path_geometry_invalid" not in codes):
                 continue
             if name == "self_crossing_outline" and not (codes & {
@@ -565,11 +978,15 @@ def repair_ir_from_verify(
                 continue
             if name == "bend_l_profile" and ("bend_geometry" not in codes):
                 continue
+            if name == "outline_exceeds_extent" and not (codes & {
+                "dimension_target_not_a_rect", "dimension_mismatch",
+            }):
+                continue
             out = operator(current, ocr_text, tol=tol_mm) if name == "dimension_match" else operator(current, ocr_text)
             if out is not None:
                 current = out
                 # Normalize holes so centers stay inside plate; disable if it would reset dim repair.
-                normalized, _ = normalize_holes_in_plate(current)
+                normalized, _ = normalize_holes_in_plate(current, ocr_text=ocr_text)
                 if normalized.get("entities") and current.get("entities") and len(normalized["entities"]) == len(current["entities"]):
                     current = normalized
                 parsed = parse_sketch_ir(current)

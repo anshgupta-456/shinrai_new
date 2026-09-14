@@ -200,6 +200,30 @@ def _op_solid_expr(ir: SketchIR, model: ResolvedModel, op: ResolvedOp) -> str:
     raise UnsupportedOp("cadquery", op.kind, "not an extrude or a revolve")
 
 
+def _through_h_expr(model: ResolvedModel, base_ehn: str) -> str:
+    """A cut that has to pierce every body, not just the first plate.
+
+    Extra ops inline their heights (see ``_op_solid_expr``), so the max is taken
+    against those literals plus the base extrude variable the operator can still edit.
+    """
+    extras: list[str] = []
+    seen = {base_ehn}
+    for op in model.ops:
+        if getattr(op, "kind", None) != "extrude":
+            continue
+        height = getattr(op, "height", None)
+        if height is None:
+            continue
+        lit = _fmt_num(float(height))
+        if lit in seen:
+            continue
+        extras.append(lit)
+        seen.add(lit)
+    if not extras:
+        return f"{base_ehn} + 2"
+    return f"max({base_ehn}, {', '.join(extras)}) + 2"
+
+
 def emit_cadquery(ir: SketchIR) -> str:
     """Generate parametric CadQuery Python source from SketchIR."""
     model = resolve(ir)
@@ -409,34 +433,58 @@ def emit_cadquery(ir: SketchIR) -> str:
             lines.append("    raise RuntimeError('extrude profile not resolved')")
             pcx, pcy = "0", "0"
 
-        if model.holes:
+        if plan.is_single_op:
+            if model.holes:
+                for h in model.holes:
+                    hdn = _var_name("hole_d", h.id)
+                    cxn = _var_name("hcx", h.id)
+                    cyn = _var_name("hcy", h.id)
+                    lines.append(
+                        f"    part = part.faces('>Z').workplane().center({cxn} - ({pcx}), {cyn} - ({pcy})).hole({hdn})"
+                    )
+            for cut in model.cutouts:
+                cwn = _var_name("cut_w", cut.id)
+                chn = _var_name("cut_h", cut.id)
+                cxn = _var_name("cut_x", cut.id)
+                cyn = _var_name("cut_y", cut.id)
+                lines.append(
+                    f"    part = part.faces('>Z').workplane().center({cxn} + {cwn} / 2 - ({pcx}), "
+                    f"{cyn} + {chn} / 2 - ({pcy})).rect({cwn}, {chn}).cutBlind(-{ehn})"
+                )
+            # Realized engineering features (counterbore/countersink/slot/obround/pocket).
+            # Each is fail-soft in the generated script: a feature that cannot be applied
+            # (e.g. bigger than the plate) is skipped rather than failing the whole solid;
+            # verify.py still flags any feature that did not make it into geometry.
+            _emit_semantic_features(lines, model, pcx, pcy, ehn)
+        else:
+            # Union the other pages FIRST. Holes used to be drilled on the first plate's
+            # top face, then the rest unioned on — a bore that belongs to page 2 never
+            # touched page 2 (Metalman 切板 13φ sat in the IR and vanished from the STEP).
+            for op in plan.adds:
+                lines.append(f"    part = part.union({_op_solid_expr(ir, model, op)})")
+            for op in plan.cuts:
+                lines.append(f"    part = part.cut({_op_solid_expr(ir, model, op)})")
+            through = _through_h_expr(model, ehn)
+            if model.holes or model.cutouts:
+                lines.append(f"    through_h = {through}")
             for h in model.holes:
                 hdn = _var_name("hole_d", h.id)
                 cxn = _var_name("hcx", h.id)
                 cyn = _var_name("hcy", h.id)
                 lines.append(
-                    f"    part = part.faces('>Z').workplane().center({cxn} - ({pcx}), {cyn} - ({pcy})).hole({hdn})"
+                    f"    part = part.cut(cq.Workplane('XY').center({cxn}, {cyn})"
+                    f".circle({hdn} / 2).extrude(through_h))"
                 )
-        for cut in model.cutouts:
-            cwn = _var_name("cut_w", cut.id)
-            chn = _var_name("cut_h", cut.id)
-            cxn = _var_name("cut_x", cut.id)
-            cyn = _var_name("cut_y", cut.id)
-            lines.append(
-                f"    part = part.faces('>Z').workplane().center({cxn} + {cwn} / 2 - ({pcx}), "
-                f"{cyn} + {chn} / 2 - ({pcy})).rect({cwn}, {chn}).cutBlind(-{ehn})"
-            )
-        # Realized engineering features (counterbore/countersink/slot/obround/pocket).
-        # Each is fail-soft in the generated script: a feature that cannot be applied
-        # (e.g. bigger than the plate) is skipped rather than failing the whole solid;
-        # verify.py still flags any feature that did not make it into geometry.
-        _emit_semantic_features(lines, model, pcx, pcy, ehn)
-        # §4.3 — the rest of the ordered feature tree. Empty for every v1 document,
-        # so the generated script for a single-op part is unchanged.
-        for op in plan.adds:
-            lines.append(f"    part = part.union({_op_solid_expr(ir, model, op)})")
-        for op in plan.cuts:
-            lines.append(f"    part = part.cut({_op_solid_expr(ir, model, op)})")
+            for cut in model.cutouts:
+                cwn = _var_name("cut_w", cut.id)
+                chn = _var_name("cut_h", cut.id)
+                cxn = _var_name("cut_x", cut.id)
+                cyn = _var_name("cut_y", cut.id)
+                lines.append(
+                    f"    part = part.cut(cq.Workplane('XY').center({cxn} + {cwn} / 2, "
+                    f"{cyn} + {chn} / 2).rect({cwn}, {chn}).extrude(through_h))"
+                )
+            _emit_semantic_features(lines, model, "0", "0", ehn)
         lines.append("    return part")
 
     lines.append("    raise RuntimeError('no extrude or revolve op in SketchIR')")

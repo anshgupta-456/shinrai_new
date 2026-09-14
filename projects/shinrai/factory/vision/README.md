@@ -1,4 +1,11 @@
-# Vision extraction for FACTORY (Qwen3.5-9B VLM lane; Gemma 26B genius for QA re-verify)
+# Vision extraction for FACTORY (Pipeline A first; Qwen3.5-9B VLM fallback; Gemma 26B look-only QA)
+
+Canonical pipeline: [`docs/factory/FACTORY-END-TO-END-PIPELINE.md`](../../../docs/factory/FACTORY-END-TO-END-PIPELINE.md).
+
+Default extract worker is **Qwen3.5-9B** (`FACTORY_WORKER_DEFAULT=qwen9b`, `:8009` / factory-vlm).
+Gemma 4 26B (`:8003`) is **already-warm QA + designer brief** — it must not cold-start from Factory,
+and it does not own millimetres or hole positions. Pipeline A (`pipeline_a.py`) runs first and
+**skips the VLM** when verify + parity are ok and confidence ≥ `FACTORY_PIPELINE_A_MIN_CONF` (0.72).
 
 The request carries `response_format: {"type": "json_schema"}` built by
 `vision/sketchir_grammar.py` — bounded arrays (the same budgets the prompt asks for),

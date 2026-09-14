@@ -14,6 +14,13 @@ engineering / hand drawings (PNG/JPG/WEBP/PDF) into **validated CAD artifacts fo
 manufacturing quoting** — 100 % on-prem, with a trust model of
 **"`needs_clarify` over wrong CAD."**
 
+!!! abstract "Live map (2026-09-14)"
+    The 18 steps as they run today live in
+    [`docs/factory/FACTORY-END-TO-END-PIPELINE.md`](../factory/FACTORY-END-TO-END-PIPELINE.md).
+    File map: [`FACTORY-CAD-WORKING-TREE.md`](../factory/FACTORY-CAD-WORKING-TREE.md).
+    **OCR owns numbers. Ink owns position. Models propose topology. The kernel decides.**
+    Extract worker = Qwen3.5-9B (`:8009`). Gemma 4 26B (`:8003`) is look-only QA.
+
 !!! abstract "Input → Output"
     **In:** an uploaded sketch or drawing (handwritten or printed, optionally multi-page PDF).
     **Out:** SketchIR JSON + OpenSCAD `.scad` + STL + preview PNG + CadQuery script +
@@ -22,9 +29,9 @@ manufacturing quoting** — 100 % on-prem, with a trust model of
 
 ## The trust invariant
 
-> **Vision owns topology. OCR owns numbers. The kernel is deterministic and fails closed.**
+> **OCR owns printed numbers. Ink owns where things sit. Models may propose topology. The kernel is deterministic and fails closed.**
 
-When vision and OCR cannot be reconciled, the pipeline emits `needs_clarify` with
+When OCR, ink, and a model cannot be reconciled, the pipeline emits `needs_clarify` with
 bilingual operator questions instead of a wrong solid (`merge.py`, `verify.py`,
 `clarify_policy.py`). This is the Factory expression of the platform-wide TRUST thesis.
 
@@ -36,7 +43,8 @@ graph TB
     BE --> API[Factory API :8420<br/>api/main.py]
     API --> VIS[vision/ — extraction<br/>factory_pipeline.py]
     VIS --> ING[ingest OCR :8209<br/>PaddleOCR]
-    VIS --> VLM[VLM genius<br/>Gemma 4 26B :8003 / 12B :8005]
+    VIS --> VLM[VLM extract<br/>Qwen3.5-9B :8009]
+    VIS --> QA[QA look-only<br/>Gemma 4 26B :8003]
     VIS --> KER[kernel/factory_kernel<br/>SketchIR · resolve · verify · 3 emitters]
     KER --> REN[render sidecar :8421<br/>OpenSCAD + xvfb → STL/PNG]
     KER --> COM[compile sidecar :8422<br/>CadQuery/OCCT → STEP/DXF]
@@ -49,7 +57,7 @@ graph TB
 |---|---|---|
 | **api** | `projects/shinrai/factory/api/main.py` | FastAPI job API (:8420) — JobRecord lifecycle, artifact orchestration, tenant wall, readiness |
 | **kernel** | `factory/kernel/factory_kernel/` | The deterministic core (no LLM): SketchIR, resolve, verify, clarify policy, 3 CAD emitters |
-| **vision** | `factory/vision/` | Extraction: Pipeline A (deterministic), VLM one-shot, EUD understand-first, OCR merge |
+| **vision** | `factory/vision/` | Extraction: Pipeline A (deterministic + ink holes), page catalog / part crops, Qwen9B fallback, EUD optional |
 | **render** | `factory/render/` | OpenSCAD sidecar (:8421) → preview PNG + STL. GPL-isolated |
 | **compile** | `factory/compile/` | CadQuery/OCCT sidecar (:8422) → STEP (AP242) + DXF + metrics |
 | **mesh** | `factory/mesh/` | Optional TRELLIS.2 neural GLB preview (GPU-gated, fail-soft) |
@@ -104,7 +112,8 @@ path traversal. Jobs persist under `FACTORY_DATA_DIR` (default `/tmp/factory-job
 |---|---|---|
 | `FACTORY_RENDER_URL` / `FACTORY_COMPILE_URL` | `:8421` / `:8422` | sidecar endpoints |
 | `FACTORY_INGEST_URL` | `http://ingest:8209` | OCR sidecar |
-| `FACTORY_GENIUS_URL` / `FACTORY_VISION_MODEL` | `:8003` / `gemma-4-26b` | vision VLM |
+| `FACTORY_GENIUS_URL` / `FACTORY_VISION_MODEL` | `:8003` / `gemma-4-26b` | **QA + designer brief only** (must already be warm) |
+| `FACTORY_QWEN9B_VL_URL` / `FACTORY_WORKER_DEFAULT` | `:8009` / `qwen9b` | **VLM extract worker** (JSON-schema bounded arrays) |
 | `FACTORY_PIPELINE_MODE` | `pipeline_a` | deterministic-first mode |
 | `FACTORY_PIPELINE_A_MIN_CONF` | `0.72` | confidence to skip the VLM |
 | `FACTORY_EUD` | `0` | enable understand-first EUD path |
@@ -128,7 +137,9 @@ Full matrix: [Services → Factory](../services/factory.md) and
 | `kernel/factory_kernel/verify.py` | part-family topology gate |
 | `kernel/factory_kernel/emit_{openscad,cadquery,dxf}.py` | the three CAD emitters |
 | `kernel/factory_kernel/merge.py` | OCR-trusted number merge |
-| `vision/eud.py` + `vision/eud_to_sketchir.py` | EUD rich IR + trust-boundary conversion |
+| `kernel/factory_kernel/perimeter_holes.py` | Described rectangular perimeter (count is the guard) |
+| `kernel/factory_kernel/cad_j_repair.py` | OCR-grounded repair (perimeter before hole-count; child pages get the same loop) |
+| `vision/eud.py` + `vision/eud_to_sketchir.py` | EUD rich IR + trust-boundary conversion (off by default) |
 
 ## Extension points
 
@@ -154,7 +165,8 @@ Full matrix: [Services → Factory](../services/factory.md) and
 
 ## Related
 
-- [Factory pipeline (end-to-end data flow)](../pipelines/factory.md)
+- [Factory CAD — 18-step live pipeline](../factory/FACTORY-END-TO-END-PIPELINE.md)
+- [Factory pipeline (MkDocs companion)](../pipelines/factory.md)
 - [Vision subsystem](vision.md) · [CAD subsystem](cad.md)
 - [Factory API reference](../api/factory.md) · [Factory service ops](../services/factory.md)
 - [Evaluation](../evaluation/benchmarks.md) · [ADR-0002 SketchIR](../adr/0002-sketchir-intermediate-representation.md) · [ADR-0003 OpenSCAD](../adr/0003-openscad-cad-emit.md)

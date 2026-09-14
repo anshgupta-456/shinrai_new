@@ -214,6 +214,22 @@ def _clamp(value: float, low: float, high: float) -> float:
     return max(low, min(high, value))
 
 
+#: Dimension targets that name the SHEET rather than a shape on it. A drawing states
+#: its thickness against one of these, so a dimension pointing here is fully applied
+#: even though no entity carries the name -- which is why anything asking "does this
+#: target exist?" has to ask here first. `verify._dimensioned_but_unmodelled` did not,
+#: and read `ocr_thickness -> thickness` as a hole the reader saw and failed to place:
+#: true of 8 of the 10 corpus drawings (2026-09-13), and the one that pushed
+#: 596-260702-3147-BIN over the underfit gate.
+SHEET_TARGETS = frozenset({"thickness", "t", "depth", "extrude", "height"})
+
+
+def names_the_sheet(target: str) -> bool:
+    """Whether ``target`` states something about the sheet rather than about a shape."""
+    low = str(target or "").strip().lower()
+    return low in SHEET_TARGETS or low.endswith(".t")
+
+
 def _infer_preview_extrude_height(ir: SketchIR, profile_id: str | None = None) -> float:
     """Default slab thickness so 2D sketches still render as 3D solids."""
     meta = ir.metadata or {}
@@ -229,8 +245,7 @@ def _infer_preview_extrude_height(ir: SketchIR, profile_id: str | None = None) -
             return value
 
     for dim in ir.dimensions:
-        target = dim.target.lower()
-        if target in {"thickness", "t", "depth", "extrude", "height"} or target.endswith(".t"):
+        if names_the_sheet(dim.target):
             if dim.type == "linear" and dim.value > 0:
                 return float(dim.value)
 
@@ -615,6 +630,35 @@ def _stamped_thickness(ir: SketchIR) -> float | None:
     return best[1] if best else None
 
 
+def _thickness_by_profile(ir: SketchIR) -> dict[str, float]:
+    """Thickness dimensions that NAME a profile, keyed by it: ``p1_plate.t`` -> 3.2.
+
+    Only the dotted spelling, because that is the one that says whose thickness it is.
+    A bare `t` or `thickness` is the document's, and belongs to whichever extrude has
+    nothing of its own. Two dims naming the same profile disagree about it, so neither
+    is used and the part falls back with the rest.
+    """
+    seen: dict[str, list[float]] = {}
+    for dim in ir.dimensions:
+        target = str(getattr(dim, "target", "") or "").strip().lower()
+        if not target.endswith(".t"):
+            continue
+        profile = target[:-2]
+        if not profile:
+            continue
+        try:
+            val = float(dim.value)
+        except (TypeError, ValueError):
+            continue
+        if val > 0:
+            seen.setdefault(profile, []).append(val)
+    out: dict[str, float] = {}
+    for profile, vals in seen.items():
+        if len(set(vals)) == 1:
+            out[profile] = vals[0]
+    return out
+
+
 def _apply_thickness_to_extrude(ir: SketchIR) -> None:
     """Bind plate_thickness / t labels onto extrude height when credible.
 
@@ -622,19 +666,49 @@ def _apply_thickness_to_extrude(ir: SketchIR) -> None:
     gauge-filtered: a 191 mm block is 191 mm deep however many ``t=`` misreads the OCR
     carries. Only ADD extrudes take the thickness — a cut's depth is its own number —
     and the op is preserved, which the old rebuild silently reset to add."""
+    # A THICKNESS THAT NAMES A PROFILE BELONGS TO THAT PROFILE. Taking the largest
+    # thickness on the IR and stamping it onto every extrude is right for one part and
+    # wrong for a sheet of several: each part states its own gauge, and a sheet holds
+    # parts of different gauges all the time.
+    #
+    # MEASURED 2026-09-13 on 452-260702-100-KS-452, a three-page Metalman fax. Pages 1
+    # and 3 were read correctly at t3.2 -- the sheet says `t3.2 切板` and `t3.2 L曲げ` --
+    # and page 2's plate came back at 10. After the pages were joined, `max()` made all
+    # three 10 mm, so two 3.2 mm plates were quoted at three times their material. The
+    # operator saw `t=10` in the toolbar for a sheet that says 3.2 twice.
+    own = _thickness_by_profile(ir)
     stamped = _stamped_thickness(ir)
-    if stamped is not None:
-        best = stamped
-    else:
+    fallback: float | None = stamped
+    if fallback is None:
         vals = _thickness_dim_values(ir)
-        if not vals:
-            return
         # Prefer the largest sheet-gauge candidate; conflicting OCR pairs (0.25 vs 0.5)
         # should not leave the solid on an unrelated preview height.
-        best = max(vals)
+        fallback = max(vals) if vals else None
+    if fallback is None and not own:
+        return
+    # A FORMED PROFILE EXTRUDES BY ITS LENGTH, NOT BY ITS GAUGE. An L or a Z is a
+    # cross-section -- the wall thickness is already IN the polygon -- so its extrude is
+    # the bar's length along the third axis, and stamping the sheet gauge onto it turns
+    # a 2582 mm bar into a 3.2 mm stub. `merge.sanitize_plate_extrude` has skipped
+    # polygon profiles for this reason all along; this pass never learned to.
+    #
+    # MEASURED 2026-09-14 on 452-260702-100-KS-452 pages 2 and 3, once they finally
+    # formed: `l_profile` extruded 40 mm, overwritten here to 2.0 and 3.2.
+    _formed = {
+        str(getattr(e, "id", "") or "")
+        for e in ir.entities
+        if type(e).__name__ in ("PolygonEntity", "PathEntity")
+    }
     for i, op in enumerate(ir.ops):
-        if isinstance(op, ExtrudeOp) and getattr(op, "op", "add") == "add":
-            ir.ops[i] = op.model_copy(update={"height": best})
+        if not isinstance(op, ExtrudeOp) or getattr(op, "op", "add") != "add":
+            continue
+        if str(getattr(op, "profile", "") or "") in _formed:
+            continue
+        # Its own first, the document's only as a fallback -- so a part that states
+        # nothing still gets a thickness, and one that states its own keeps it.
+        height = own.get(str(getattr(op, "profile", "") or ""), fallback)
+        if height is not None:
+            ir.ops[i] = op.model_copy(update={"height": height})
 
 
 def materialize_dimensions(

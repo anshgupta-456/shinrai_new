@@ -14,6 +14,10 @@ The CAD emit subsystem turns one validated **SketchIR** into **three determinist
 artifacts in parallel** — plus an optional neural preview. There is no LLM anywhere in
 this path: given the same SketchIR, the output is byte-stable.
 
+Live pipeline (how SketchIR is produced): [`docs/factory/FACTORY-END-TO-END-PIPELINE.md`](../factory/FACTORY-END-TO-END-PIPELINE.md)
+steps 14–17. `resolve.py` applies **per-profile thickness** — a joined 3.2 / 10 / 3.2 sheet
+does not `max()` one gauge onto every extrude.
+
 !!! abstract "Precision matters here"
     **STEP comes from CadQuery** (OpenCASCADE/OCCT under the hood, via `cq.exporters`,
     schema **AP242**, fallback AP214) — *not* build123d, *not* raw OCCT calls in-repo.
@@ -51,6 +55,8 @@ hard-won sanity passes:
   CAD viewer always shows a solid.
 - **Plate-extrude sanitation** — fixes the classic "Height: 340 → solid cube" failure by
   cross-checking against OCR sheet gauge.
+- **Per-profile thickness** — each body's `profile.t` stays on that profile; a joined
+  3.2 / 10 / 3.2 sheet is not collapsed with `max()`. Only ADD extrudes take thickness.
 - **L-profile depth normalization** — prevents paper-thin extrudes.
 
 ## The three emitters

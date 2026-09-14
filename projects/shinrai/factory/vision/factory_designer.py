@@ -393,7 +393,7 @@ def apply_designer_fusion(
             out["metadata"]["designer_summary_en"] = brief.summary_en
         if brief.summary_ja:
             out["metadata"]["designer_summary_ja"] = brief.summary_ja
-    out, notes = normalize_holes_in_plate(out)
+    out, notes = normalize_holes_in_plate(out, ocr_text=ocr_text)
     if notes:
         clarify = list(out.get("clarify") or [])
         clarify.extend(notes)

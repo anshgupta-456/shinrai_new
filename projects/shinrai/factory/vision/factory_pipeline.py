@@ -25,7 +25,10 @@ from factory_kernel.multi_body import split_disjoint_bodies
 from factory_kernel.page_catalog import (
     build_page_catalog,
     choose_page,
+    combine_page_irs,
+    page_from_part_id,
     pages_are_one_part,
+    parts_from_pages,
 )
 from factory_kernel.part_catalog import extract_part_catalog, select_part_text
 from factory_kernel.stage_graph import (
@@ -42,7 +45,12 @@ from factory_kernel.trace_store import NullRecorder, TraceRecorder
 from factory_kernel.verify import build_shaft_ir_from_ocr, verify_sketch_ir
 from extraction_record import recording
 
-from extract_sketch import extract_sketch_ir, vision_backend
+from extract_sketch import (
+    _dangling_hole_ids,
+    _normalize_vision_ir,
+    extract_sketch_ir,
+    vision_backend,
+)
 from extract_eud import extract_sketch_ir_via_eud, factory_eud_enabled
 from factory_rag import build_gbrain_context, factory_rag_enabled
 from factory_conductor import FactoryExtractionPlan, plan_factory_extraction, resolve_worker_backend
@@ -73,6 +81,7 @@ from factory_ocr import (
     ocr_text_from_ingest,
     order_form_clarify_stub,
     stamp_drawing_complexity,
+    direct_ocr_text,
 )
 from factory_kernel.document_context import form_without_drawing_geometry
 from drawing_task_plan import (
@@ -655,6 +664,247 @@ def _clarify_from_verify(ir_dict: dict[str, Any], report: dict[str, Any]) -> dic
     return ir_dict
 
 
+def _place_described_holes(
+    child_irs: list[tuple[int, dict[str, Any]]],
+    page_texts: list[str],
+) -> list[dict[str, Any]]:
+    """Second pass: place patterns the sheet states, once every part has been read.
+
+    THE DESCRIPTION AND THE BORE LIVE IN DIFFERENT PARTS. Each child runs its own doc
+    lane over its own crop, so on 452-260702-100-KS-452 the 308 plate's child holds the
+    perimeter -- twelve holes, three a side, `74 | 80 | 80 | 74`, `25 | 258 | 25` -- and
+    says nothing about their size, while `**Hole:** 13 φ` is written in the child two
+    pages later. Neither exists while the other is being read, so no amount of threading
+    text INTO the loop can put them together. MEASURED 2026-09-14: four rebuilds, the
+    operator declining `no bore` on the plate that had the pattern and `pattern=None` on
+    the part that had the size.
+
+    Run here, between reading the parts and joining them, both are in hand -- and each
+    part's own text is still FULL. The join caps the document's text at
+    `PAGE_TEXT_CAP`, which truncates page 1's chain mid-number (`25 | 258 | 2`), so the
+    numbers that locate these holes do not survive to the other side.
+
+    The chains stay strictly part-local; only the BORE is taken from the document. A
+    neighbouring part's dimensions balancing against this plate's side would put holes
+    where that part has them.
+
+    Returns ``(notes, total_placed)`` and edits `child_irs` in place.
+    """
+    from factory_kernel.cad_j_repair import _repair_perimeter_holes
+
+    own: list[str] = []
+    for index, ir_d in child_irs:
+        meta = ir_d.get("metadata") if isinstance(ir_d.get("metadata"), dict) else {}
+        page = page_texts[index - 1] if 0 <= index - 1 < len(page_texts) else ""
+        own.append("\n".join(t for t in (str(page or ""), str(meta.get("ocr_text") or ""))
+                             if t.strip()))
+    document = "\n".join(t for t in own if t.strip())
+
+    notes: list[dict[str, Any]] = []
+    placed_total = 0
+    for slot, (index, ir_d) in enumerate(child_irs):
+        if not isinstance(ir_d.get("metadata"), dict):
+            continue
+        ir_d["metadata"]["document_ocr_text"] = document[:8000]
+        try:
+            placed = _repair_perimeter_holes(ir_d, own[slot])
+        except Exception:  # noqa: BLE001 -- a placement is a help, never a gate
+            placed = None
+        if not placed:
+            continue
+        for note in (placed.get("clarify") or []):
+            # Two plates described the same way is ONE fact about the document, and the
+            # operator reads the worklist once.
+            if (isinstance(note, dict)
+                    and note.get("code") == "holes_placed_from_description"
+                    and not any(n.get("code") == note.get("code") for n in notes)):
+                notes.append(note)
+        placed.pop("clarify", None)      # the note travels with the document, once
+        _md = placed.get("metadata")
+        if isinstance(_md, dict):
+            try:
+                placed_total += int(_md.get("holes_placed_from_description") or 0)
+            except (TypeError, ValueError):
+                pass
+        child_irs[slot] = (index, placed)
+    # The COUNT is what the join has to carry: `combine_page_irs` builds fresh metadata,
+    # so a fact stamped on a child reaches the document only if it is handed over.
+    return notes, placed_total
+
+
+def _parts_on_page(page_img: Any) -> list[Any]:
+    """The peer parts drawn on one page, or none. A split is a HELP, never a gate, so
+    a detector that cannot run leaves the page whole rather than failing the job."""
+    try:
+        from engineering_parser.geometry_cv import detect_parts_on_page
+
+        parts, _notes = detect_parts_on_page(page_img)
+        return list(parts or [])
+    except Exception:  # noqa: BLE001 -- see above
+        return []
+
+
+def _document_has_several_parts(
+    *, page_count: int, lone_page_parts: int, pages_one_part: bool
+) -> bool:
+    """Whether this document must be read part by part rather than as one part.
+
+    TWO SEPARATE QUESTIONS were being answered by one flag: does this DOCUMENT's pages
+    describe different parts (`pages_are_one_part`), and does this PAGE draw several
+    parts (`detect_parts_on_page`)? The second is true or false independently of how
+    many pages there are, and the only splitter in the product sat inside
+    `if page_count > 1` -- so it could never look at a one-page drawing, which is the
+    commonest shape a customer fax takes. A single sheet drawing two plates side by side
+    came back as one object (MEASURED 2026-09-14).
+
+    The page-level answer is consulted for a LONE page, where nothing else could ever
+    have found it; a multi-page document reaches the splitter through the branch it
+    always did.
+    """
+    if lone_page_parts >= 2:
+        return True
+    # `pages_are_one_part` compares pages with each other, so it says nothing useful
+    # about a document that has only one.
+    return page_count > 1 and not pages_one_part
+
+
+def _several_parts_note(
+    *, page_count: int, part_count: int, modelled: str
+) -> dict[str, Any]:
+    """The clarify that tells the operator why the model holds several parts.
+
+    A one-page sheet used to be told "this document's 1 pages describe different parts",
+    which is not true of it -- the SHEET draws several. Same fact, named after whichever
+    thing actually carries the parts.
+    """
+    if page_count <= 1:
+        return {
+            "code": "pages_modelled",
+            "message_en": (
+                f"This sheet draws {part_count} separate parts, so each was read on its "
+                f"own and placed side by side ({modelled}). Select one to extract it "
+                "alone, or split into separate jobs."
+            ),
+            "message_ja": (
+                f"この図面には{part_count}個の別部品が描かれています。"
+                f"それぞれを個別に読み取り、横に並べました（{modelled}）。"
+                "1つだけ必要な場合は選択して再実行するか、部品ごとに分割してください。"
+            ),
+        }
+    return {
+        "code": "pages_modelled",
+        "message_en": (
+            f"This document's {page_count} pages describe different parts, "
+            f"so each page was modelled on its own and placed side by side ({modelled}). "
+            "Select one page to extract it alone, or split into separate jobs."
+        ),
+        "message_ja": (
+            f"この文書の{page_count}ページはそれぞれ異なる部品です。"
+            f"各ページを個別に読み取り、横に並べました（{modelled}）。"
+            "1ページだけ必要な場合は選択して再実行するか、部品ごとに分割してください。"
+        ),
+    }
+
+
+def _label_parts_from_pages(
+    parts: list[dict[str, Any]] | None,
+    page_parts: list[dict[str, Any]] | None,
+) -> list[dict[str, Any]]:
+    """Give each MODELLED part the page-level label of the page it came off.
+
+    Two lists describe the same document and each knows something the other does not.
+    `combine_page_irs` returns one entry per part, with the distinct ids the picker needs;
+    `parts_from_pages` returns one per page, carrying the label the operator actually
+    reads (`p1 145 × 74`) and the excerpt that tells two pages apart.
+
+    The join used to take the second wholesale -- `combined["parts"] = page_parts` -- so a
+    four-part model shipped a three-entry picker and page 1's second plate had no entry at
+    all. MEASURED 2026-09-14 on 452-260702-100-KS-452.
+
+    A page drawing several parts numbers ALL of them, never just the later ones: an
+    unnumbered entry beside a numbered one reads as the whole sheet rather than as the
+    first part on it.
+    """
+    if not parts:
+        return list(page_parts or [])
+    by_page: dict[int, dict[str, Any]] = {}
+    for entry in page_parts or []:
+        try:
+            by_page[int(entry.get("page"))] = entry
+        except (TypeError, ValueError):
+            continue
+    counts: dict[int, int] = {}
+    for part in parts:
+        try:
+            counts[int(part.get("page"))] = counts.get(int(part.get("page")), 0) + 1
+        except (TypeError, ValueError):
+            continue
+    seen: dict[int, int] = {}
+    out: list[dict[str, Any]] = []
+    for part in parts:
+        entry = dict(part)
+        try:
+            page = int(entry.get("page"))
+        except (TypeError, ValueError):
+            out.append(entry)
+            continue
+        source = by_page.get(page)
+        nth = seen.get(page, 0)
+        seen[page] = nth + 1
+        if source is not None:
+            label = str(source.get("label") or entry.get("label") or "")
+            if counts.get(page, 0) > 1:
+                label = f"{label} #{nth + 1}"
+            entry["label"] = label
+            entry["ocr_excerpt"] = source.get("ocr_excerpt") or entry.get("ocr_excerpt") or ""
+        out.append(entry)
+    return out
+
+
+def _verify_joined_document(combined: dict[str, Any]) -> dict[str, Any]:
+    """Judge a joined multi-part document and stamp the report that judged it.
+
+    A DOCUMENT THAT SHIPS UNVERIFIED IS A DOCUMENT NOBODY CHECKED. Every single-part
+    exit from this pipeline stamps `metadata.verify_report`; the multi-page join did
+    not, so the drawings that most need checking -- several parts, several gauges --
+    were the ones that arrived with no report at all. `errors: none` on those jobs never
+    meant "nothing wrong"; it meant nobody looked.
+
+    MEASURED 2026-09-14 on 452-260702-100-KS-452: `verify_report present: False`,
+    `score: None`. Asked directly, the same joined IR answers at once -- `~18 holes
+    called out, 2 modelled` (hard) and three dimensions that do not match geometry --
+    which is exactly what the operator was owed and did not get.
+
+    THE REPORT MUST BE THE ONE THAT JUDGED THE GEOMETRY, so this runs LAST, on the
+    joined IR, after the holes are laid out. Each child page was verified inside its own
+    run, but `_repair_child_page` reforms it afterwards and `normalize_holes_in_plate`
+    moves the holes again after the join: every child report is stale by the time the
+    document exists, in both directions.
+
+    Judged against the document's OWN RECORDED text -- the per-page join in
+    `metadata.ocr_text` -- so a report citing "~18 holes" can be checked against the
+    text stored beside it rather than against something the reader saw once.
+
+    No re-projection: there is no single page to project four parts back onto, and
+    `VerifyReport.reprojection` documents `None` as meaning "never projected", which is
+    the honest answer here rather than a silent pass.
+    """
+    parsed = parse_sketch_ir(combined)
+    if parsed.ir is None:
+        return combined                    # always-emit: ship it, uncheckable as it is
+    meta = combined.get("metadata")
+    text = str(meta.get("ocr_text") or "") if isinstance(meta, dict) else ""
+    report = verify_sketch_ir(parsed.ir, ocr_text=text)
+    combined.setdefault("metadata", {})
+    if isinstance(combined["metadata"], dict):
+        combined["metadata"]["verify_report"] = report.to_dict()
+    if not report.ok:
+        # Written down where it is read: a report on the record that never reaches the
+        # worklist leaves the operator looking at a clean screen.
+        combined = _clarify_from_verify(combined, report.to_dict())
+    return combined
+
+
 def _page_texts_from_ocr(ocr_text: str, page_count: int) -> list[str]:
     if not ocr_text:
         return [""] * page_count
@@ -922,6 +1172,68 @@ async def _run_reverify_pass(
 _GROUNDED_EXTENT_SOURCES = frozenset({"ocr_positioned", "ink_span"})
 
 
+def _ocr_that_sizes_named_holes(ocr_text: str, extra: str) -> str:
+    """The page that named the holes owns their diameter.
+
+    Concatenating the whole FAX in front of a page's OCR made page 3 of
+    Metalman 452-260702 inherit page 1's ``穴は 13φ`` (Ø13 on a ``5φ穴`` bar).
+    When this page itself states a bore, that text wins.
+    """
+    from factory_kernel.hole_pattern import parse_hole_pattern
+
+    page = (extra or "").strip()
+    if page and parse_hole_pattern(page).diameter:
+        return page
+    return f"{ocr_text}\n{page}".strip() if page else (ocr_text or "")
+
+
+async def _fill_holes_the_model_named(
+    vision_result: ValidationResult,
+    *,
+    ocr_text: str,
+    payload: dict[str, Any],
+    page: Path | None,
+) -> tuple[ValidationResult, str, dict[str, Any]]:
+    """Create the holes the VLM dimensioned and never declared.
+
+    Measured 2026-09-13 on Metalman FAX 452-260702: Qwen named ``h1``..``h9`` and
+    left ``features: []``. Ingest of the mail-sheet header had no ``穴は 13φ``, so
+    the first normalize could not size them. A second pass with the page's own
+    OCR (direct, fail-soft) is what actually puts the bores on the solid.
+    """
+    if vision_result.ir is None:
+        return vision_result, ocr_text, payload
+    dumped = vision_result.ir.model_dump()
+    if not _dangling_hole_ids(dumped):
+        return vision_result, ocr_text, payload
+    repaired = _normalize_vision_ir(dumped, ocr_text=ocr_text)
+    if not _dangling_hole_ids(repaired):
+        parsed = parse_sketch_ir(repaired)
+        if parsed.ir is not None:
+            return parsed, ocr_text, payload
+    extra = ""
+    if page is not None:
+        extra = await direct_ocr_text(page)
+        if not (extra or "").strip():
+            md, _lane = await hybrid_doc_markdown(page, vision_pages=[page])
+            extra = md or ""
+    if not (extra or "").strip():
+        parsed = parse_sketch_ir(repaired)
+        return (parsed if parsed.ir is not None else vision_result), ocr_text, payload
+    sizing = _ocr_that_sizes_named_holes(ocr_text, extra)
+    ocr_text = f"{ocr_text}\n{extra}".strip()
+    payload = enrich_payload_with_doc_md(payload, extra, "direct_ocr")
+    repaired = _normalize_vision_ir(dumped, ocr_text=sizing)
+    parsed = parse_sketch_ir(repaired)
+    if parsed.ir is not None:
+        print(
+            f"[factory] named holes filled from page OCR ({len(_dangling_hole_ids(dumped))} ids)",
+            flush=True,
+        )
+        return parsed, ocr_text, payload
+    return vision_result, ocr_text, payload
+
+
 def _pipeline_a_grounded(pa: "PipelineAResult | None") -> Any | None:
     """Pipeline A's IR when its plate extent came from evidence rather than a guess.
 
@@ -1148,11 +1460,30 @@ async def _run_factory_fugu_pipeline(
     source_name: str,
     selected_part_id: str | None,
     rec: TraceRecorder,
+    sheet_text: str = "",
 ) -> ValidationResult:
     # The raster §6 compares the solid against. Chosen once; the mask itself is built
     # lazily, and only after the gates below have decided there is a part to check.
     cv_page: Path | None = _cv_detect_page(image_path, vision_images)
     ocr_path = ocr_source_path(image_path, vision_images)
+
+    def _read_ocr(p: dict[str, Any]) -> str:
+        """What this image says, plus what its SHEET says.
+
+        A crop of one part carries that part's own dimension chains and none of the
+        page's standing notes -- the material, the gauge, the hole size -- because
+        those are written once, off to the side, for every part on the sheet.
+        MEASURED 2026-09-14 on 452-260702-100-KS-452 page 1: `穴は13φ` sits above both
+        plates, outside either crop, and splitting the page took the hole size away
+        from both of them. `sheet_text` is empty for anything that is not a crop, so
+        a whole page reads exactly as it did.
+        """
+        own = ocr_text_from_ingest(p)
+        if not sheet_text.strip():
+            return own
+        return SHEET_NOTE_JOIN.join(
+            x for x in (own, SHEET_NOTE_MARK + sheet_text) if x.strip()
+        )
     ingest_error: str | None = None
     payload: dict[str, Any] = {"chunks": [], "regions": []}
     page_count = len(vision_images) if vision_images else 1
@@ -1174,7 +1505,7 @@ async def _run_factory_fugu_pipeline(
 
         # Ingest-first. PixelRAG/Qwen doc fusion is DEFERRED until Pipeline A
         # misses its confidence gate (or OCR is too sparse to even try A).
-        ocr_text = ocr_text_from_ingest(payload)
+        ocr_text = _read_ocr(payload)
 
         # RESCUE (2026-09-03): the sidecar can come back with nothing on a SCAN even
         # though the OCR service reads it perfectly well. Measured on a real customer
@@ -1203,7 +1534,7 @@ async def _run_factory_fugu_pipeline(
                 # dimension binding, the extent bands, callout contradiction — is dead in
                 # a rescued job, and the extent falls back to the largest two linears.
                 payload = enrich_payload_with_regions(payload, direct_regions)
-                ocr_text = ocr_text_from_ingest(payload)
+                ocr_text = _read_ocr(payload)
         # NOBODY THERE TO READ IT is not "could not be read". The OCR, the document lane
         # and the vision model sit behind a tunnel to the GPU box, and when it drops every
         # upload comes back with nothing on any page. That was reported below as
@@ -1232,7 +1563,7 @@ async def _run_factory_fugu_pipeline(
                         ingest_error = None
                     except Exception as exc:  # noqa: BLE001
                         ingest_error = str(exc)
-                    ocr_text = ocr_text_from_ingest(payload)
+                    ocr_text = _read_ocr(payload)
                     if ingest_read_is_empty(payload):
                         direct, direct_regions = await ocr_pages_direct_detail(
                             vision_images or [image_path]
@@ -1240,7 +1571,7 @@ async def _run_factory_fugu_pipeline(
                         if direct.strip():
                             payload = enrich_payload_with_doc_md(payload, direct, "direct_ocr")
                             payload = enrich_payload_with_regions(payload, direct_regions)
-                            ocr_text = ocr_text_from_ingest(payload)
+                            ocr_text = _read_ocr(payload)
                     if not (ocr_text or "").strip() and ingest_error:
                         plane_down = ["ingest"]
                 st.note(
@@ -1356,7 +1687,7 @@ async def _run_factory_fugu_pipeline(
     if page_count > 1 and not source_pages["complete"]:
         return _source_pages_stub(source_pages)
 
-    # ── One document, one part ────────────────────────────────────────────────
+    # ── One document, one extractor pass per part ──────────────────────────────
     # Everything below treats an IR as ONE part, and the extractor was being handed every
     # page at once. Measured 2026-09-07 through the API: easy_drawing_1 (an 80 x 80 flange
     # on sheet 1/6 and a 72 x 54 on sheet 6/6) came back as a fragmented solid at 51.7 %
@@ -1364,9 +1695,12 @@ async def _run_factory_fugu_pipeline(
     # of those pages ALONE reads exactly right.
     #
     # Pages stating the same overall are views of one part and stay together; pages
-    # stating different overalls are different parts, and this scopes every lane to one of
-    # them. Which one is still the operator's call — the rest are named, and the job
-    # cannot be quote-ready while it says so.
+    # stating different overalls are different parts. Each of those is extracted alone
+    # (the mash is what broke the measurements above) and the solids sit side by side.
+    # Locking to `page-02` or a circled-numeral part keeps the old one-page path, which
+    # `/select-part` and `/split` still need. Measured 2026-09-13, Metalman FAX
+    # 452-260702: three pages, three parts, one L built from page 2 against the page 1
+    # plates the operator was looking at.
     page_catalog: list[Any] = []
     page_autoselected = False
     # Every page's reading is captured BEFORE the narrowing below, because the narrowing
@@ -1383,11 +1717,230 @@ async def _run_factory_fugu_pipeline(
     # what the payload and the IR stub both carry.
     source_pages["page_report"] = page_report.to_dict()
     _PAGE_REPORT.set(page_report.to_dict())
-    if page_count > 1 and vision_images:
+    # A LONE PAGE CAN DRAW SEVERAL PARTS, and until now nothing ever looked: the only
+    # `detect_parts_on_page` call in the product is inside this branch, which a one-page
+    # drawing never entered. Counted here, before the gate, so the gate can see it.
+    _lone_page_parts = 0
+    if page_count == 1 and vision_images and not selected_part_id:
+        # THE SHEET'S OWN NUMBERING OUTRANKS A GEOMETRIC GUESS. A page that marks its
+        # parts ① ② is already catalogued by `extract_part_catalog`, which knows their
+        # labels and their order; splitting the same page again by contour replaces
+        # `part-01` with `page-01b` and throws that naming away. The contour split
+        # exists for the sheet that numbers NOTHING -- which is the case it was written
+        # for (452-260702-100-KS-452 page 1 has no part numbers anywhere).
+        if len(extract_part_catalog(ocr_text)) < 2:
+            _lone_page_parts = len(_parts_on_page(vision_images[0]))
+    if vision_images and (page_count > 1 or _lone_page_parts >= 2):
         page_catalog = build_page_catalog(_all_page_texts)
-        page_extents = await _page_extents(list(vision_images)[:4])
-        if not pages_are_one_part(page_catalog, page_extents):
-            chosen = choose_page(page_catalog)
+        page_extents = await _page_extents(list(vision_images))
+        if _document_has_several_parts(
+            page_count=page_count,
+            lone_page_parts=_lone_page_parts,
+            pages_one_part=pages_are_one_part(page_catalog, page_extents),
+        ):
+            locked_page = page_from_part_id(selected_part_id)
+            extract_every_page = locked_page is None and not selected_part_id
+            if extract_every_page:
+                page_parts = parts_from_pages(page_catalog, page_extents)
+                parent_report = page_report.to_dict()
+                child_irs: list[tuple[int, dict[str, Any]]] = []
+                child_clarify: list[dict[str, Any]] = []
+                print(
+                    "[factory] pages state different parts "
+                    f"({', '.join(str(e) for e in page_extents)}) "
+                    f"— reading all {len(vision_images)} pages",
+                    flush=True,
+                )
+                # A PAGE THAT DRAWS TWO PARTS IS READ AS TWO. `pages_are_one_part`
+                # splits a DOCUMENT by page; nothing split a page by part, so a sheet
+                # drawing two plates side by side was read as one and both their
+                # dimension chains were bound to it. MEASURED 2026-09-14 on
+                # 452-260702-100-KS-452 page 1: two plates, 308 x 170 and 308 x 308,
+                # `x 4` beside each and no part numbers anywhere for the marker-driven
+                # catalog to find -- so one plate came back and its holes were the two
+                # chains crossed into a grid. `detect_parts_on_page` names the peers;
+                # see its docstring for what separates them from a frame or a view.
+                _reads: list[tuple[int, Path]] = []
+                for index, page_img in enumerate(vision_images, start=1):
+                    _reads.append((index, page_img))
+                    _parts = _parts_on_page(page_img)
+                    if len(_parts) < 2:
+                        continue
+                    # THE NUMBERS ARE DRAWN OUTSIDE THE PART. A part's bounding box is
+                    # the part; its dimension chains, its `x 4` and its hole callouts
+                    # all sit in the white around it, so cropping to the box hands the
+                    # reader a plate with no numbers on it. MEASURED 2026-09-14: both of
+                    # KS-452 page 1's plates came back 272 x 200 -- a guess -- from
+                    # crops that contained neither the `25|258|25` across nor the
+                    # `74|80|80|74` below.
+                    #
+                    # Padded toward the page, but never past the midline between two
+                    # parts: pad far enough to swallow the neighbour and the split is
+                    # undone, both crops showing both plates again.
+                    _boxes = [o.bbox for o in _parts]
+                    _crops: list[Path] = []
+                    for _n, _outline in enumerate(_parts, start=1):
+                        _crops_box = _padded_part_box(_outline.bbox, _boxes)
+                        _made = crop_part(
+                            page_img, _crops_box, part_id=f"p{index}-{_n}"
+                        )
+                        if _made is not None:
+                            _crops.append(_made[0])
+                    if len(_crops) >= 2:
+                        _reads[-1:] = [(index, c) for c in _crops]
+                        print(
+                            f"[factory] page {index} draws {len(_crops)} parts "
+                            "— reading each",
+                            flush=True,
+                        )
+
+                _split_pages = {i for i, _ in _reads if [k for k, _ in _reads].count(i) > 1}
+                for index, page_img in _reads:
+                    # A CROP OF ONE PART HAS NONE OF ITS SHEET'S STANDING NOTES. The
+                    # material, the gauge and the hole size are written once, off to the
+                    # side, for every part on the page. MEASURED 2026-09-14 on
+                    # 452-260702-100-KS-452 page 1: `穴は13φ` sits above both plates and
+                    # inside neither crop, so splitting the page took the hole size away
+                    # from both and the sheet came back with no holes at all. Only a
+                    # CROP gets this; a whole page already has its own notes.
+                    _sheet = (
+                        _all_page_texts[index - 1]
+                        if index in _split_pages and 0 <= index - 1 < len(_all_page_texts)
+                        else ""
+                    )
+                    child = await _run_factory_fugu_pipeline(
+                        page_img,
+                        sheet_text=_sheet,
+                        tenant_id=tenant_id,
+                        product=product,
+                        ingest_url=ingest_url,
+                        vision_images=[page_img],
+                        source_name=f"{source_name}#p{index}",
+                        selected_part_id=None,
+                        rec=NullRecorder(),
+                    )
+                    ir_d: dict[str, Any] = (
+                        child.ir.model_dump(mode="json") if child.ir is not None else {}
+                    )
+                    # A PAGE MODELLED ON ITS OWN IS MODELLED THE SAME WAY WHETHER IT IS
+                    # THE DOCUMENT OR A PAGE OF ONE. The repair loop that turns a flat
+                    # rect into a formed profile runs in the API's finalize, once, on
+                    # whatever the pipeline returned -- and a child page lives INSIDE
+                    # the pipeline, so it has never been offered it.
+                    #
+                    # MEASURED 2026-09-14 on 452-260702-100-KS-452, whose page 2 is
+                    # `t3.2 Z曲げ` and page 3 `t3.2 L曲げ`. Submitted alone, either page
+                    # comes back with a `polygon` profile -- formed. As pages of their
+                    # own document they come back as flat rects, and the operator was
+                    # shown three flat plates for a sheet that folds two of them. The
+                    # children were right to return a rect; nothing had repaired them
+                    # yet. This is the fourth recorded instance of an operator that
+                    # exists and cannot be reached from the route that needs it.
+                    # ITS OWN PAGE'S TEXT, because the child has not got it. The doc
+                    # lane runs ONCE, at this level, over the whole document, so a
+                    # child's `ocr_text` is only what ingest read off its page image --
+                    # and on a handwritten fax that is PaddleOCR, which misses 曲げ
+                    # entirely. The word that summons the bend repair lives in the doc
+                    # lane's markdown (`**Description:** Z-bend (Z曲げ)`), which this
+                    # level already sliced per page into `_all_page_texts`.
+                    _page_text = (
+                        _all_page_texts[index - 1]
+                        if 0 <= index - 1 < len(_all_page_texts)
+                        else ""
+                    )
+                    ir_d = _repair_child_page(
+                        ir_d, cv_page=page_img, page_text=_page_text,
+                        doc_text=ocr_text,
+                    )
+                    child_irs.append((index, ir_d))
+                    for raw in list(child.clarify or []):
+                        dumped = raw.model_dump() if hasattr(raw, "model_dump") else raw
+                        if isinstance(dumped, dict):
+                            child_clarify.append(dumped)
+                    if child.ir is not None:
+                        for raw in list(child.ir.clarify or []):
+                            dumped = raw.model_dump() if hasattr(raw, "model_dump") else raw
+                            if isinstance(dumped, dict):
+                                child_clarify.append(dumped)
+                _PAGE_REPORT.set(parent_report)
+                source_pages["page_report"] = parent_report
+                # BEFORE the join, while each part's own text is still whole: the join
+                # caps the document's text and truncates the chains that locate these
+                # holes. See `_place_described_holes`.
+                _described, _described_n = _place_described_holes(
+                    child_irs, _all_page_texts
+                )
+                for _note in _described:
+                    code = _note.get("code")
+                    if code and not any(
+                        isinstance(c, dict) and c.get("code") == code
+                        for c in child_clarify
+                    ):
+                        child_clarify.append(_note)
+                combined = combine_page_irs(child_irs)
+                combined["parts"] = _label_parts_from_pages(
+                    combined.get("parts"), page_parts
+                )
+                combined["selected_part_id"] = None
+                meta = combined.get("metadata")
+                if not isinstance(meta, dict):
+                    meta = {}
+                    combined["metadata"] = meta
+                if _described_n:
+                    meta["holes_placed_from_description"] = _described_n
+                meta["source_pages"] = source_pages
+                meta["page_catalog"] = [e.to_dict() for e in page_catalog]
+                meta["pages_modelled"] = [p for p, _ in child_irs]
+                meta["keep_all_bodies"] = True
+                modelled = ", ".join(f"p{p}" for p, _ in child_irs)
+                note = _several_parts_note(
+                    page_count=len(page_catalog),
+                    part_count=len(child_irs),
+                    modelled=modelled,
+                )
+                clarify = list(combined.get("clarify") or [])
+                seen_codes = {c.get("code") for c in clarify if isinstance(c, dict)}
+                for c in child_clarify:
+                    code = c.get("code") if isinstance(c, dict) else None
+                    if code and code not in seen_codes:
+                        clarify.append(c)
+                        seen_codes.add(code)
+                if "pages_modelled" not in seen_codes:
+                    clarify.insert(0, note)
+                combined["clarify"] = clarify
+                combined.pop("views", None)
+                combined.pop("correspondences", None)
+                combined.pop("relationships", None)
+                # Fill stamps `hole_position`, so each child parse is not ok and
+                # takes the degraded head — which never reached hole_normalize.
+                # Measured 2026-09-13, Metalman FAX 452-260702 job 60627faa:
+                # nine even midline Ø13 on page 1, three on page 3, the pitch
+                # chain sitting unused in dimensions. Lay the combined IR out
+                # here, once, from those numbers.
+                page_ocr = "\n".join(
+                    t for t in _all_page_texts if isinstance(t, str) and t.strip()
+                )
+                combined, hole_notes = normalize_holes_in_plate(
+                    combined, ocr_text=page_ocr or ocr_text
+                )
+                if hole_notes:
+                    clarify = list(combined.get("clarify") or [])
+                    seen_codes = {c.get("code") for c in clarify if isinstance(c, dict)}
+                    for note in hole_notes:
+                        code = note.get("code") if isinstance(note, dict) else None
+                        if code and code not in seen_codes:
+                            clarify.append(note)
+                            seen_codes.add(code)
+                    combined["clarify"] = clarify
+                # LAST, so the report judges the geometry that actually ships.
+                combined = _verify_joined_document(combined)
+                return parse_sketch_ir(combined)
+
+            chosen = None
+            if locked_page is not None:
+                chosen = next((p for p in page_catalog if p.page == locked_page), None)
+            if chosen is None:
+                chosen = choose_page(page_catalog)
             if chosen is not None and 1 <= chosen.page <= len(vision_images):
                 # Re-verify the report against the page that will actually be modelled,
                 # so `drawing_pages_not_modelled` names the sheets being set aside.
@@ -1410,7 +1963,7 @@ async def _run_factory_fugu_pipeline(
                 # unreachable and never runs, the same drawing reads 80 x 80 x 8.
                 ocr_path = vision_images[0]
                 page_count = 1
-                page_autoselected = True
+                page_autoselected = locked_page is None
                 if chosen.text.strip():
                     ocr_text = chosen.text
                 payload = {
@@ -1522,7 +2075,7 @@ async def _run_factory_fugu_pipeline(
                 }
             )
             payload["metadata"]["source_pages"] = sp
-        ocr_text = ocr_text_from_ingest(payload)
+        ocr_text = _read_ocr(payload)
         print(
             f"[factory] doc_lane={doc_lane} pages={doc_markdown_meta.get('page_count')} "
             f"chars={doc_markdown_meta.get('doc_chars')} vision_pages={len(vision_images or [])}",
@@ -2090,6 +2643,10 @@ async def _run_factory_fugu_pipeline(
                 vision_result, _sample, n=n_proposals, cv_page=cv_page, ocr_text=ocr_text, stage=st,
             )
 
+        vision_result, ocr_text, payload = await _fill_holes_the_model_named(
+            vision_result, ocr_text=ocr_text, payload=payload, page=cv_page,
+        )
+
         st.set_model(backend=extract_backend, prompt_version=lane)
         vres_ir = vision_result.ir.model_dump() if vision_result.ir is not None else {}
         detected = [
@@ -2240,6 +2797,9 @@ async def _run_factory_fugu_pipeline(
             merged = merge_sketch_ir(
                 vision_result.ir.model_dump(), payload, extent_source="vlm"
             )
+            merged, hole_notes = normalize_holes_in_plate(merged, ocr_text=ocr_text)
+            if hole_notes:
+                merged["clarify"] = [*(merged.get("clarify") or []), *hole_notes]
             merged = recap_after_extent(merged, ocr_text=ocr_text)
             # A degraded VLM still needs the OCR/CV topology repair the main branch
             # gets — previously this early-return skipped Dimension Assignment and left
@@ -2324,7 +2884,7 @@ async def _run_factory_fugu_pipeline(
         if brief is not None:
             ir_merged = apply_designer_fusion(ir_merged, brief, ocr_text)
         else:
-            ir_merged, hole_notes = normalize_holes_in_plate(ir_merged)
+            ir_merged, hole_notes = normalize_holes_in_plate(ir_merged, ocr_text=ocr_text)
             if hole_notes:
                 clarify = list(ir_merged.get("clarify") or [])
                 clarify.extend(hole_notes)
@@ -3140,6 +3700,16 @@ REPAIRABLE_CODES = {
 }
 
 
+def _perimeter_holes_resolve(ir: Any, ocr_text: str) -> bool:
+    """Whether the described perimeter pattern resolves for this part."""
+    try:
+        from factory_kernel.cad_j_repair import _repair_perimeter_holes
+
+        return _repair_perimeter_holes(ir.model_dump(), ocr_text) is not None
+    except Exception:  # noqa: BLE001 -- a repair is a help, never a gate
+        return False
+
+
 def repair_verifies_better(before: Any, after: Any, declared: Any) -> bool:
     """Did this repair improve the model? Asked of the ISSUES, not only of the score.
 
@@ -3169,6 +3739,94 @@ def repair_verifies_better(before: Any, after: Any, declared: Any) -> bool:
     return introduced <= {c.code for c in (declared or [])}
 
 
+#: How a page's standing notes are marked when they are handed to a crop of one part
+#: on it, so a reader can tell the sheet's own words from the part's.
+SHEET_NOTE_MARK = "[sheet notes]\n"
+SHEET_NOTE_JOIN = "\n\n"
+#: How far past a part's own outline its crop reaches, as a fraction of the part. A
+#: drawing puts the dimension chains, the quantity box and the hole callouts in the
+#: white AROUND the part, and a crop that stops at the outline throws all of them away.
+PART_CROP_PAD_FRAC = 0.45
+
+
+def _padded_part_box(
+    box: tuple[float, float, float, float],
+    others: list[tuple[float, float, float, float]],
+) -> tuple[float, float, float, float]:
+    """``box`` grown to take in the numbers drawn around it, without taking in a peer.
+
+    Padding is what makes a cropped part readable -- its dimensions live outside it --
+    and too much padding undoes the split, because a crop that reaches its neighbour
+    shows two parts again. So each side grows by a fraction of the part, and then stops
+    at the midline between this part and the nearest one on that side.
+    """
+    x0, y0, x1, y1 = box
+    pad_x = max(0.0, (x1 - x0)) * PART_CROP_PAD_FRAC
+    pad_y = max(0.0, (y1 - y0)) * PART_CROP_PAD_FRAC
+    left, right = x0 - pad_x, x1 + pad_x
+    top, bottom = y0 - pad_y, y1 + pad_y
+    for ox0, oy0, ox1, oy1 in others:
+        if (ox0, oy0, ox1, oy1) == tuple(box):
+            continue
+        if ox1 <= x0:                       # a peer to the LEFT
+            left = max(left, (ox1 + x0) / 2.0)
+        elif ox0 >= x1:                     # to the RIGHT
+            right = min(right, (x1 + ox0) / 2.0)
+        if oy1 <= y0:                       # ABOVE
+            top = max(top, (oy1 + y0) / 2.0)
+        elif oy0 >= y1:                     # BELOW
+            bottom = min(bottom, (y1 + oy0) / 2.0)
+    return (max(0.0, left), max(0.0, top), min(1.0, right), min(1.0, bottom))
+
+
+def _repair_child_page(
+    ir_dict: dict[str, Any], *, cv_page: Path | None, page_text: str = "",
+    doc_text: str = "",
+) -> dict[str, Any]:
+    """Give one page of a multi-part document the repair a single-page job would get.
+
+    The same rule, `repair_verifies_better`, and the same operators: a child is not a
+    special case, it is a job that happens to be a page. Returns the IR unchanged when
+    there is nothing to repair or the repair did not earn its place -- so a page that
+    was already right is untouched, and one that cannot be helped is still modelled.
+    """
+    if not ir_dict:
+        return ir_dict
+    try:
+        parsed = parse_sketch_ir(ir_dict)
+        if parsed.ir is None:
+            return ir_dict
+        meta = ir_dict.get("metadata") if isinstance(ir_dict.get("metadata"), dict) else {}
+        own = str(meta.get("ocr_text") or "")
+        # The page's own doc-lane text FIRST: it is what names the bend, the gauge and
+        # the material, and the child carries only what ingest read off the image.
+        # Joined rather than chosen, so nothing the child did read is thrown away.
+        ocr_text = "\n".join(t for t in (str(page_text or ""), own) if t.strip())
+        # THE DOCUMENT'S text, carried for the BORE alone. A part read from its own page
+        # has every number that PLACES its holes and, on KS-452, none that SIZES them --
+        # the sheet writes `13 φ` once, on another page. Stamped rather than joined into
+        # `ocr_text`, because another page's dimensions inside this child's text would
+        # poison the constraint graph that sets its plate size.
+        if doc_text.strip() and isinstance(ir_dict.get("metadata"), dict):
+            ir_dict["metadata"]["document_ocr_text"] = doc_text[:4000]
+            parsed = parse_sketch_ir(ir_dict)
+            if parsed.ir is None:
+                return ir_dict
+        report = verify_with_reprojection(parsed.ir, cv_page=cv_page, ocr_text=ocr_text)
+        repaired = repair_unbuildable_geometry(
+            parsed.ir, report, ocr_text=ocr_text, cv_page=cv_page
+        )
+        if repaired is None:
+            return ir_dict
+        out = repaired[0].model_dump(mode="json")
+        md = out.get("metadata")
+        if isinstance(md, dict):
+            md["child_page_repaired"] = True
+        return out
+    except Exception:  # noqa: BLE001 -- a repair is a help, never a gate
+        return ir_dict
+
+
 def repair_unbuildable_geometry(
     ir: Any,
     report: Any,
@@ -3192,6 +3850,37 @@ def repair_unbuildable_geometry(
     stage — an operator that exists but cannot be reached — and this is that comment's
     second instance.
     """
+    # A STATED PATTERN IS NOT A VERIFY FAILURE, and waiting for one never places it.
+    #
+    # MEASURED 2026-09-14 on KS-452. The perimeter operator was gated behind
+    # `feature_count_underfit`, and the child page that draws the 308 plate never raises
+    # it: `_expected_feature_count` reads `n-φd` callouts and is deliberately blind to a
+    # count written in prose, so a page whose holes exist ONLY in its description expects
+    # none, cannot underfit, and verifies clean with one hole. Three rebuilds went by
+    # with the operator resolving all twelve when asked directly and the gate never
+    # opening. Sixth instance of the same class of miss.
+    #
+    # So this one is offered on its OWN terms -- whenever the sheet states a pattern this
+    # part has not got -- rather than as an answer to a complaint. `repair_verifies_better`
+    # still decides, so a clean part can only stay clean or improve.
+    if _perimeter_holes_resolve(ir, ocr_text):
+        from factory_kernel.cad_j_repair import _repair_perimeter_holes
+
+        candidate = _repair_perimeter_holes(ir.model_dump(), ocr_text)
+        parsed = parse_sketch_ir(candidate) if candidate else None
+        if parsed is not None and parsed.ir is not None:
+            fresh = verify_with_reprojection(
+                parsed.ir, cv_page=cv_page, ocr_text=ocr_text,
+                vision_degraded=vision_degraded,
+            )
+            if repair_verifies_better(report, fresh, parsed.clarify):
+                return parsed.ir, fresh
+    # Unchanged below this line: the hole count still does NOT open this gate. Admitting
+    # it lets `hole_count` answer the same complaint with an evenly-spaced row down the
+    # midline -- MEASURED 2026-09-14, a drawing that honestly reported "4 called out, 1
+    # modelled" became four holes at invented positions reading `verify_ok: True`, which
+    # `test_pipeline_characterization` caught twice. The pattern above is placed because
+    # the drawing says WHERE; a bare count never will be.
     if report.ok or not ({i.code for i in report.issues} & REPAIRABLE_CODES):
         return None
     from factory_kernel.cad_j_repair import repair_ir_from_verify

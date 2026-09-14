@@ -272,3 +272,109 @@ def test_a_row_is_a_row_however_its_slots_point() -> None:
     down = [{"center": [10.0, 16.0]}, {"center": [10.0, 90.0]}, {"center": [10.0, 160.0]}]
     assert _shared_axis(across) == 1, "they share their y"
     assert _shared_axis(down) == 0, "they share their x"
+
+
+# ── a slot the sheet sized by its width alone ──────────────────────────────────────
+
+def test_a_quadrant_touches_the_centre_but_the_cell_next_door_does_not(tmp_path: Path) -> None:
+    """MEASURED 2026-09-13 on 590-260625-9253-MH. Its slot's two `12.0` extension lines
+    enclose a channel that sits ON the slot's top edge, and the old bound -- any cell
+    whose bbox comes within 0.55 of a feature-width -- admitted it, by one pixel. The
+    24 x 12 obround then measured 23 x 25, contradicted the sheet's width, and was
+    refused. A quadrant cut by a centreline has a CORNER at the centre; the cell next
+    door is half a feature-width away, because the feature's own boundary is between
+    them."""
+    w = int(X0 * 2 + W_MM * PX)
+    h = int(Y0 * 2 + H_MM * PX)
+    img = np.full((h, w), 255, np.uint8)
+
+    def px(xm, ym):
+        return int(X0 + xm * PX), int(Y0 + (H_MM - ym) * PX)
+
+    cv2.rectangle(img, px(0, 0), px(W_MM, H_MM), 0, 2)
+    cx, cy = px(COLS[1], SLOT_ROW)
+    r = int(WIDTH / 2 * PX)
+    off = int((LENGTH - WIDTH) / 2 * PX)
+    # the slot, drawn across the plate
+    cv2.line(img, (cx - off, cy - r), (cx + off, cy - r), 0, 2)
+    cv2.line(img, (cx - off, cy + r), (cx + off, cy + r), 0, 2)
+    cv2.ellipse(img, (cx - off, cy), (r, r), 0, 90, 270, 0, 2)
+    cv2.ellipse(img, (cx + off, cy), (r, r), 0, -90, 90, 0, 2)
+    # two extension lines rising from its top edge to a dimension line above: a closed
+    # cell, exactly the width of the slot's straight section, sitting on its edge
+    top = cy - r
+    cv2.line(img, (cx - off, top), (cx - off, top - 90), 0, 2)
+    cv2.line(img, (cx + off, top), (cx + off, top - 90), 0, 2)
+    cv2.line(img, (cx - off, top - 90), (cx + off, top - 90), 0, 2)
+    page = tmp_path / "ext.png"
+    cv2.imwrite(str(page), img)
+
+    got = measure_drawn_oriented(page, _outline(), part_mm=(W_MM, H_MM),
+                                 centre_mm=(COLS[1], SLOT_ROW), width_mm=WIDTH)
+    assert got is not None
+    short, long_, angle = got
+    assert abs(short - WIDTH) <= WIDTH * 0.25, (short, "the channel was counted in")
+    assert long_ > short, (short, long_)
+    assert min(abs(angle - 0.0), 180.0 - abs(angle - 0.0)) <= 2.0, angle
+
+
+def test_a_slot_sized_by_width_alone_gets_its_length_from_the_ink(tmp_path: Path) -> None:
+    """`Slot Width: 12` with no length is how a drawing dimensions an obround by its
+    width and the distance between its arc centres. The kernel models it as long as it
+    is wide and marks `slot_length_unread`; the ink supplies the rest."""
+    from engineering_parser.cv_live import measure_unread_slot_lengths
+
+    page = _page(tmp_path, leader_on_last=False)
+    ir = {
+        "entities": [{"kind": "rect", "id": "plate", "corner": [0.0, 0.0],
+                      "width": W_MM, "height": H_MM}],
+        "features": [{"kind": "feature", "id": "s1", "feature_type": "slot",
+                      "center": [COLS[0], SLOT_ROW],
+                      "params": {"length": WIDTH, "width": WIDTH, "angle": 0.0},
+                      "position_source": "midline_default"}],
+        "ops": [{"kind": "extrude", "profile": "plate", "height": 16.0}],
+        "metadata": {"slot_length_unread": 1},
+    }
+    out, notes = measure_unread_slot_lengths(
+        ir, CVGeometry(available=True, outline=_outline(), holes=[]),
+        image_path=page, w_mm=W_MM, h_mm=H_MM,
+    )
+    p = out["features"][0]["params"]
+    assert LENGTH - 1.5 <= p["length"] <= LENGTH + 1.5, p["length"]
+    assert p["width"] == WIDTH, "the width stays the sheet's"
+    assert p["angle"] == 90.0, "these slots run up the plate"
+    assert "slot_length_unread" not in out["metadata"], "the note comes down with the reading"
+    assert any(n.startswith("slot_len_from_ink=") for n in notes), notes
+
+
+def test_a_slot_the_sheet_measured_is_left_alone(tmp_path: Path) -> None:
+    """Only the unread ones. A slot already longer than it is wide was stated."""
+    from engineering_parser.cv_live import measure_unread_slot_lengths
+
+    ir = {
+        "entities": [{"kind": "rect", "id": "plate", "corner": [0.0, 0.0],
+                      "width": W_MM, "height": H_MM}],
+        "features": [{"kind": "feature", "id": "s1", "feature_type": "slot",
+                      "center": [COLS[0], SLOT_ROW],
+                      "params": {"length": 30.0, "width": WIDTH, "angle": 0.0}}],
+        "ops": [], "metadata": {},
+    }
+    out, notes = measure_unread_slot_lengths(
+        ir, CVGeometry(available=True, outline=_outline(), holes=[]),
+        image_path=_page(tmp_path), w_mm=W_MM, h_mm=H_MM,
+    )
+    assert out is ir and notes == []
+
+
+def test_the_centre_window_is_bounded_by_two_real_drawings() -> None:
+    """MEASURED 2026-09-13 by sweeping the value against both sheets that have slots.
+
+    Below ~0.42 a quadrant of 074-NAM's third slot stops further from the centre than
+    the bound allows -- a ring fitted to an elongated slot sits off its true centre --
+    and the slot collapses to one quadrant. At 0.55 the channel between 590-MH's two
+    extension lines is admitted and a 24 x 12 obround measures 23 x 25. The setting has
+    to sit between two failures found on real drawings, not at one end of the range.
+    """
+    from engineering_parser.geometry_cv import CENTRE_TOUCH_FRAC
+
+    assert 0.45 <= CENTRE_TOUCH_FRAC <= 0.52, CENTRE_TOUCH_FRAC

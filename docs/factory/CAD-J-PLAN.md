@@ -3,6 +3,9 @@
 Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
 
 > Binding supplement to `ARCHITECTURE.md` + `ROADMAP.md`. On-prem only; no cloud LLM on tenant drawings.
+> Live 18-step map: [`FACTORY-END-TO-END-PIPELINE.md`](FACTORY-END-TO-END-PIPELINE.md).
+> Repair operator order today: **perimeter holes before hole-count**; bend→L is **page-local**
+> (`_repair_child_page`) so a joined document cannot collapse to one L.
 
 ## BLUF
 
@@ -35,13 +38,15 @@ Enforced by: `clarify_policy.is_hard()`, Pipeline A `unresolved[]`, CAD-J `unkno
 ```text
 PDF/Image
   ↓ ingest OCR + Unlimited-OCR / PixelRAG (doc lane)
-  ↓ Pipeline A: engineering_parser → constraint_graph → ir_from_constraints
-  ↓ (if conf < 0.72) VLM Worker (qwen9b default) + Designer brief
+  ↓ page catalog (one part vs many; lone-page split; padded crops + sheet notes)
+  ↓ Pipeline A: engineering_parser → ink holes → constraint_graph → ir_from_constraints
+  ↓ (if conf < 0.72) VLM Worker (qwen9b default on :8009) + Designer brief
   ↓ drawing_task_plan + CAD-J reflection (cad_j_planner.py)
-  ↓ SketchIR → verify → task_reverify / qa_reverify
+  ↓ child CAD-J (same operators a one-page job gets) · described/perimeter holes before join
+  ↓ SketchIR → verify last on a join → task_reverify / qa_reverify (26B look-only)
   ↓ emit OpenSCAD + CadQuery → factory-compile STEP/DXF
   ↓ Geometry QA (verify_report; STEP when ready)
-  ↓ repair loop: operator PATCH /ir OR needs_clarify (no fake 3D)
+  ↓ repair loop: operator PATCH /ir OR needs_clarify (draft STL may still emit)
 ```
 
 ## Runtime CAD-J JSON (every job)

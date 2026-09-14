@@ -2,6 +2,10 @@
 
 Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
 
+> **Live pipeline (read this first):** [`FACTORY-END-TO-END-PIPELINE.md`](FACTORY-END-TO-END-PIPELINE.md)
+> (18 steps, 2026-09-14) · file map [`FACTORY-CAD-WORKING-TREE.md`](FACTORY-CAD-WORKING-TREE.md).
+> This roadmap is the July 2026 slice board. It is **not** the live CAD map.
+
 > **Product vision (founder deck):** `Shinrai-Factory/SHINRAI_Secure_Local_AI_JP.pdf` ·
 > `Shinrai-Factory/Shinrai_Secure_Local_AI_EN.pptx` — 100% local, unified workspace, HMAC moat,
 > bbox/citation TRUST. FACTORY = the **manufacturing SKU** end-to-end line:

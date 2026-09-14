@@ -76,7 +76,8 @@ def test_a_hard_blocker_still_permits_a_model_to_be_built():
     """The whole directive in one assertion: these codes stop a job being called READY,
     and none of them stops a solid existing for the operator to correct."""
     for code in ("bend_geometry", "topology_mismatch", "vision_degraded",
-                 "multi_part_drawing", "feature_count_underfit", "hole_pattern_unresolved"):
+                 "multi_part_drawing", "feature_count_underfit", "hole_pattern_unresolved",
+                 "pages_modelled", "page_autoselected"):
         assert is_hard(code), code
         assert not blocks_geometry([code]), code
 

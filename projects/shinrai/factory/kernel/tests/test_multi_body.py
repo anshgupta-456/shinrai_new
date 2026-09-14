@@ -68,6 +68,25 @@ def test_two_parts_stacked_on_the_origin_are_still_two_parts() -> None:
     assert [c.code for c in notes] == ["multi_body_split"]
 
 
+def test_keep_all_bodies_does_not_drop_the_smaller_pages() -> None:
+    """Three pages combined on purpose must not be reduced back to the largest."""
+    ir, notes = split_disjoint_bodies({
+        "units": "mm",
+        "entities": [
+            {"kind": "rect", "id": "p1_plate", "corner": [0, 0], "width": 80, "height": 80},
+            {"kind": "rect", "id": "p2_plate", "corner": [100, 0], "width": 50, "height": 50},
+        ],
+        "ops": [
+            {"kind": "extrude", "profile": "p1_plate", "height": 3.2, "op": "add"},
+            {"kind": "extrude", "profile": "p2_plate", "height": 2.3, "op": "add"},
+        ],
+        "features": [],
+        "metadata": {"keep_all_bodies": True},
+    })
+    assert [o["profile"] for o in ir["ops"]] == ["p1_plate", "p2_plate"]
+    assert notes == []
+
+
 def test_a_boss_on_the_same_corner_is_contained_and_stays() -> None:
     ir, notes = split_disjoint_bodies(_ir(
         [{"kind": "rect", "id": "plate", "corner": [0, 0], "width": 200, "height": 100},

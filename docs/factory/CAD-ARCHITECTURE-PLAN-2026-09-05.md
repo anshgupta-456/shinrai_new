@@ -1,8 +1,10 @@
 # FACTORY CAD — Architecture and Plan: from a drawing to an accurate solid
 
 Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
-Date: **2026-09-05** · Status: **PROPOSED, source-grounded — Phases 2, 3 and 5 partly BUILT the same
-day (marked in §4), all of it unmeasured on real drawings** · Supersedes the sequencing of
+Date: **2026-09-05** · Status: **plan of record for switches / Phase 0** — sequencing, not the
+live 18-step map. What `:8420` actually runs: [`FACTORY-END-TO-END-PIPELINE.md`](FACTORY-END-TO-END-PIPELINE.md)
+(updated 2026-09-14: page catalog, child CAD-J, perimeter holes, per-profile thickness).
+Supersedes the sequencing of
 `CAD-IMPROVEMENT-PLAN-2026-08-28.md` (its sections §3–§9 remain the component specs).
 Evidence: `STL-RESCORE-2026-09-04.md` (the five customer pairs, all addenda),
 `CAD-IMPROVEMENT-PLAN-STATUS-2026-09-02.md`.

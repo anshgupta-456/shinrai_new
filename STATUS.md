@@ -1,8 +1,57 @@
 # STATUS — SHINRAI rebuild · one-glance current state
-> Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社 · last updated 2026-09-07
+> Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社 · last updated 2026-09-14
 > **Read this first on resume.** Deep detail: AGENTS.md §0. Plan: ROADMAP.md.
 
 ## Where we are
+**▶ 2026-09-14 (customer fax) FOUR PARTS ON THREE PAGES, AND THE HOLES NOBODY MEASURED.** §36.
+The eleven-drawing customer corpus, and one sheet in it — `452-260702-100-KS-452`, a three-page Metalman fax —
+exercised more of the reader's assumptions than the other ten together. It draws **two plates side by side on page 1**
+(308×170 and 308×308, `x 4` beside each, **no part numbers anywhere**) and two formed bars on pages 2–3. It produced
+**three flat rectangles**, one per page. It now produces **four parts, two of them formed, with 14 holes**.
+✅ **A PAGE that draws two parts is two parts** — `detect_parts_on_page` asks the contour candidates which of them are
+PEERS: not a text block (a letterhead outranks every part on a fax; the ink inside its own border gives it away), not
+overlapping, comparable in size, and **side by side not stacked** (two views of one part are drawn vertically aligned).
+Swept over 11 drawings / **18 pages: exactly ONE splits**, and it is this page. A found part is CROPPED, padded 45 %
+toward the page and clamped at the midline — **the part's box is the part; its numbers are drawn in the white around it**
+(unpadded, both plates came back `272 × 200`, a guess).
+✅ **A crop has none of its sheet's standing notes** (`穴は13φ` sits above both plates, inside neither crop → 6 holes → 0),
+so a split page hands each crop its sheet's notes. ✅ **Every page of a joined document gets to speak** — the join was
+truncated at 4000 chars AFTER concatenation, so page 1's two crops ate the whole budget and pages 2–3 contributed
+**zero characters**; a fair share with donation took the marks from `['[page 1]','[page 1]']` to all four parts at
+993/992/992/991, and `Hole:` / `13 φ` / `曲げ` / `t3.2` reached downstream readers for the first time.
+✅ **The doc lane states the bore in ENGLISH** — PaddleOCR's page 1 is unusable (`5φ穴` → `Ｓゃ穴`), so
+`**Hole:** 13 φ` was the only surviving statement of the size, and the φ-reader knew only `穴は13φ`: **18 holes shipped
+at Ø7 against a document that says 13 in plain words.** Same lesson `_SLOT_W_LABEL` already carried for slots.
+🔴 **A JOINED DOCUMENT WAS NEVER VERIFIED** — every single-part exit stamps `verify_report`; the multi-page join
+stamped nothing, so the drawings that most need checking shipped `score: None, errors: none`. That never meant
+"nothing wrong"; it meant **nobody looked**. The joined IR is judged LAST, after the holes are laid out (every child
+report is stale by then, in both directions). **KS-452 `None` → 0.55 · rk01 `None` → 0.65.**
+✅ **The part list now names the parts modelled** (`page-01, page-01b, page-02, page-03`) — it was built per PAGE, so a
+four-part model offered three entries and page 1's second plate was **not selectable at all**. ✅ **A lone page can draw
+several parts too** — the only splitter call sat behind `page_count > 1`; the sheet's own ① ② numbering still outranks
+the geometric guess.
+🆕 **HOLES PLACED FROM THE DESCRIPTION (founder's call, taken deliberately).** `detect_circles` on page 1 returns
+**`raw_count: 0`** — no candidates at all, so no CV lane could ever find these holes. The sheet states them instead:
+`74 | 80 | 80 | 74` → 74/154/234 along each edge, `25 | 258 | 25` → the two rows at 25/283, twelve centres, corners
+empty. Chain-located, so `margin_pitch_chain`, not laid out. **THE COUNT IS THE GUARD**: if the chains cannot produce
+exactly the number stated, nothing is placed. A bare count still opens nothing — admitting `feature_count_underfit`
+let the midline-row repair answer it with four invented positions reading `verify_ok: True`, caught twice by
+`test_pipeline_characterization`. **KS-452: 2 → 14 holes** (2×Ø6 + 12×Ø13), with a **standing note** the clarify
+rebuild cannot drop.
+🔑 **Each child crop runs its OWN doc lane** — the perimeter and the bore live in DIFFERENT children and never coexist
+during the loop (four rebuilds lost to guessing; tracing the run settled it in one pass). `_all_page_texts` is NOT the
+doc-lane markdown — measured `[421, 425, 392]` chars of PaddleOCR. The placement runs BETWEEN the child loop and the
+join, where every part is read and each text is still whole.
+🔑 **Two corrections:** `φ5穴` read as "5 holes" put a warning on a drawing that was right (BIN-596 1.0 → 0.9 → 1.0);
+and **MH is not a regression** — it swings 0.0–1.0 across identical runs and has never produced a hole (its OCR is 217
+chars of garbage, its page is never selected). Read `/data/jobs` before calling a single score a regression.
+**VERIFIED:** kernel **1527** · vision **809** · zero failures · 21 mutants red across the work · corpus sweep clean
+(ngn 1.0 · bin596 1.0 · ks225 0.9 · sketch6536 0.9 · tn7098 0.9 · rk01 0.65 · nam182 0.55 · ks452 0.55) — no drawing
+lost holes or gained invented ones.
+⚠ **NOT FIXED:** plate A's 7 holes (its description has no chains, so the count guard correctly refuses) · KS-452's
+page-1 gauges read 16/25 against a stated 3.2 · `074-NAM` at 0.0 (pages 2–4 are screenshots of a CAD dialog) · hole
+ANGLES have no measured case in this corpus yet. **Nothing committed** (40 source files, +4195 lines, 29 new tests).
+
 **▶ 2026-09-07 (pages) A PAGE OF A FAX IS A PART — multi-page selection built; the owed API run blocked again.** §35.
 §34.3's largest gap: everything downstream treats an IR as ONE part and the extractor got every page at once, so a
 multi-page RFQ built a part from two different parts' dimensions. **The test is the drawing's** — pages stating the

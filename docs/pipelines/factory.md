@@ -10,31 +10,36 @@ tags:
 # Factory Pipeline (End to End)
 
 The master data flow: **uploaded drawing → SketchIR → three CAD artifacts**, driven
-asynchronously by the Factory API (`:8420`). This page follows one job through every
-stage; subsystem deep-dives live in [Vision](../architecture/vision.md) and
-[CAD](../architecture/cad.md).
+asynchronously by the Factory API (`:8420`).
+
+!!! abstract "Canonical 18-step map"
+    [`docs/factory/FACTORY-END-TO-END-PIPELINE.md`](../factory/FACTORY-END-TO-END-PIPELINE.md)
+    is the live walkthrough (scan table, per-step prose, flowchart), sourced from
+    `factory_pipeline.py` / `pipeline_a.py` / `api/main.py` on **2026-09-14**.
+    This page is the MkDocs companion. Subsystem deep-dives:
+    [Vision](../architecture/vision.md) and [CAD](../architecture/cad.md).
 
 ## The flow
 
 ```mermaid
 graph TD
     UP[Upload PNG/JPG/WEBP/PDF] --> J["POST /jobs → 202 (async BackgroundTask)"]
-    J --> SPLIT[PDF split to per-page PNGs<br/>via ingest /render]
+    J --> SPLIT[PDF split to per-page PNGs<br/>200 DPI]
     SPLIT --> P[run_factory_fugu_pipeline]
     subgraph P_[vision/factory_pipeline.py]
-        OCR[ingest OCR :8209 → ocr_text] --> LANE[hybrid doc-markdown lane<br/>PixelRAG / Unlimited-OCR / qwen9b]
-        LANE --> GATES[completeness · order-form · multi-part gates]
-        GATES --> PLAN[conductor plan + worker backend resolve]
-        PLAN --> PA{Pipeline A<br/>deterministic parse}
+        OCR[ingest OCR :8209 → ocr_text] --> CAT[page catalog<br/>one part / many / lone-page split]
+        CAT -->|several parts| JOIN[padded crops · child CAD-J<br/>described holes · join · verify last]
+        CAT -->|one part| LANE[optional doc lane<br/>PixelRAG / Unlimited-OCR / qwen9b]
+        LANE --> GATES[completeness · order-form gates]
+        GATES --> PLAN[conductor plan + ① crop]
+        PLAN --> PA{Pipeline A<br/>ink + constraint IR}
         PA -->|"conf ≥ 0.72 & verify.ok & qa.ok"| SKIP[skip VLM entirely]
-        PA -->|not confident| VLM{VLM extraction}
-        VLM -->|FACTORY_EUD=1| EUD[understand-first:<br/>EUD → eud_to_sketchir]
-        VLM -->|default| ONESHOT[extract_sketch one-shot<br/>image → SketchIR JSON]
+        PA -->|not confident| VLM[Qwen3.5-9B :8009<br/>JSON-schema extract]
         SKIP --> MERGE
-        EUD --> MERGE[merge_sketch_ir<br/>OCR numbers win]
-        ONESHOT --> MERGE
-        MERGE --> VER[verify_sketch_ir<br/>part-family topology gate]
-        VER --> QA[qa_reverify / task-plan reverify<br/>26B genius]
+        VLM --> MERGE[expand · cap · merge<br/>OCR numbers win · per-profile t=]
+        JOIN --> VER
+        MERGE --> VER[verify_sketch_ir + CAD-J<br/>perimeter before hole-count]
+        VER --> QA[qa_reverify<br/>26B look-only]
     end
     QA --> IR[(SketchIR — canonical)]
     IR --> E1[emit_openscad → .scad]
@@ -45,25 +50,28 @@ graph TD
     IR -.-> MESH[optional mesh sidecar<br/>preview_mesh.glb]
     REN --> DONE[JobRecord: ready<br/>readiness draft/review_required/quote_ready]
     COM --> DONE
-    VER -->|fail-closed| CLAR[needs_clarify 422<br/>bilingual operator questions]
+    VER -->|fail-closed| CLAR[needs_clarify<br/>bilingual operator questions · optional draft STL]
 ```
 
 ## Stage by stage
 
+Numbering here matches the [18-step live map](../factory/FACTORY-END-TO-END-PIPELINE.md).
+
 | # | Stage | Code | Data out |
 |---|---|---|---|
-| 1 | Upload + job create | `api/main.py` `POST /jobs` | `JobRecord` (pending), source bytes on disk |
-| 2 | Page split | ingest `/render` (PDF → per-page PNG, `FACTORY_SKETCH_RENDER_DPI=200`) | page images |
-| 3 | OCR | ingest `:8209` (PaddleOCR-jpn) via `vision/factory_ocr.py` | `ocr_text` + doc markdown |
-| 4 | Gates & plan | completeness / order-form / multi-part gates; `factory_conductor.py` | extraction plan + worker choice |
-| 5 | **Pipeline A** | `vision/pipeline_a.py`: `engineering_parser` → `constraint_graph` → `ir_from_constraints` | candidate SketchIR + confidence; **skips VLM** at conf ≥ `FACTORY_PIPELINE_A_MIN_CONF` (0.72) |
-| 6 | VLM (fallback) | `extract_sketch.py` one-shot, or EUD path (`FACTORY_EUD=1`) | loose vision IR → normalized SketchIR |
-| 7 | Merge | `kernel/merge.py` — **OCR numbers overwrite vision**, sheet-thickness harvest, plate-extrude sanitation | merged SketchIR |
-| 8 | Verify | `kernel/verify.py` → `VerifyReport(ok, part_family, issues, score)`; `clarify_policy.py` HARD/SOFT | ok → continue; else `needs_clarify` |
-| 9 | QA reverify | `qa_review.py` / `task_reverify.py` on the 26B genius | confirmations / corrections |
-| 10 | Resolve + emit | `resolve.py` → `ResolvedModel`; `emit_openscad` + `emit_cadquery` + `emit_dxf`; both scripts pass `compile_verify` first | `.scad`, `build.py`, `profile.dxf` |
-| 11 | Render + compile | render `:8421` (xvfb OpenSCAD) → PNG+STL; compile `:8422` (CadQuery/OCCT) → STEP+DXF+metrics | binary artifacts |
-| 12 | Finalize | `_finalize_readiness` | `ready` + `draft`/`review_required`/`quote_ready` |
+| 1–3 | Upload + Core tenant bind + job mint | FE → Core → `api/main.py` `POST /jobs` | 202, `JobRecord` (`extracting`/`draft`), Qwen9B prewarm |
+| 4 | Page split | ingest `/render` (`FACTORY_SKETCH_RENDER_DPI=200`) | `{stem}-pageN.png` |
+| 5 | OCR | ingest `:8209` (PaddleOCR-jpn) via `vision/factory_ocr.py` | `ocr_text` + regions; crop gets `[sheet notes]` |
+| 6 | Page catalog | `page_catalog.py` + `factory_pipeline.py` | one part, or padded crops + child CAD-J + described holes + joined verify |
+| 7 | Conductor / ① crop | `factory_conductor.py`, `part_crops.py` | E4B plan, selected-part PNG |
+| 8 | Doc lane (if OCR sparse) | `pixelrag_doc.py` | markdown `ocr_text` (not CAD) |
+| 9–11 | **Pipeline A** | `pipeline_a.py`: parser → ink holes → constraint graph → SketchIR | candidate IR + confidence; **skips VLM** at ≥ 0.72 |
+| 13 | VLM (fallback) | `extract_sketch_qwen9b.py` (EUD only if `FACTORY_EUD=1`) | loose vision IR → normalized SketchIR |
+| 14 | Assemble | `feature_cap` · `hole_normalize` · `merge` · per-profile `t=` | bounded IR |
+| 15 | Verify + CAD-J + 26B QA | `verify.py`, `cad_j_repair.py` (perimeter **before** hole-count), `qa_review.py` | `VerifyReport`; repaired IR |
+| 16 | Resolve + emit | `resolve.py` → three emitters; `compile_verify` first | `.scad`, `build.py`, `profile.dxf` |
+| 17 | Render + compile | `:8421` PNG+STL; `:8422` STEP+DXF+metrics | binary artifacts |
+| 18 | Finalize | `_finalize_readiness` + Three.js `model.stl` | `ready` + `draft`/`review_required`/`quote_ready` |
 
 ## The operator loop
 
@@ -116,6 +124,7 @@ curl -sO http://localhost:8420/jobs/<id>/step -H "X-Shinrai-Tenant: tenant-facto
 
 ## Related
 
+- [Factory CAD — 18-step live pipeline](../factory/FACTORY-END-TO-END-PIPELINE.md)
 - [Factory architecture](../architecture/factory.md) — subsystem map + state machines
 - [Vision pipeline](vision.md) — extraction detail + the SketchIR/EUD schemas
 - [CAD pipeline](cad.md) — the three-emitter fan-out

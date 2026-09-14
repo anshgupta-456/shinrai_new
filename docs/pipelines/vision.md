@@ -11,23 +11,23 @@ tags:
 
 The extraction data flow inside a Factory job: **page images + OCR text → a strict,
 validated SketchIR** (or a `needs_clarify` refusal). Architecture and schema detail live
-in [Architecture → Vision](../architecture/vision.md); this page follows the data.
+in [Architecture → Vision](../architecture/vision.md). Live 18-step map:
+[`FACTORY-END-TO-END-PIPELINE.md`](../factory/FACTORY-END-TO-END-PIPELINE.md).
 
 ## Flow
 
 ```mermaid
 graph LR
     A[page PNGs] --> B[ocr_text<br/>ingest :8209]
-    A --> C{Pipeline A<br/>deterministic}
-    B --> C
+    A --> CAT[page catalog]
+    B --> CAT
+    CAT --> C{Pipeline A<br/>ink + constraints}
     C -->|"conf ≥ 0.72"| G[SketchIR candidate]
-    C -->|low conf| D{VLM}
-    D -->|one-shot| E[loose JSON → _normalize_vision_ir]
-    D -->|EUD path| F[EUD → eud_to_sketchir]
+    C -->|low conf| D[Qwen3.5-9B :8009<br/>JSON-schema]
+    D --> E[loose JSON → _normalize_vision_ir]
     E --> G
-    F --> G
     G --> H[merge_sketch_ir<br/>OCR numbers win]
-    H --> I[verify_sketch_ir<br/>part-family gate]
+    H --> I[verify_sketch_ir + CAD-J]
     I -->|ok| J[(validated SketchIR)]
     I -->|issues| K[clarify_policy<br/>HARD → needs_clarify · SOFT → advisory]
 ```

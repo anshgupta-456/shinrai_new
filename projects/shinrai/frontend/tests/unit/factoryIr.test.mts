@@ -196,3 +196,90 @@ test("confirmExtractedIr materializes labeled diameters before submit", () => {
     assert.equal((out.metadata as Record<string, unknown>).verify_report, undefined);
     assert.equal((out.metadata as Record<string, unknown>).operator_confirmed, true);
 });
+
+/**
+ * A plate whose outline is a PATH keeps its corners through the operator round trip.
+ *
+ * MEASURED 2026-09-13 on 590-260625-9253-MH, whose top two corners are drawn round and
+ * whose sheet states no `R`. The reader now measures them off the ink and emits the
+ * outline as a path. The plate form has no corner field -- it edits width, height,
+ * thickness and holes -- so rebuilding the entity from the form alone straightened
+ * every corner the moment the operator pressed Confirm. The same was already true of a
+ * STATED `R5 (all four corners)`, which `cad_j_repair` has emitted as a path for a while.
+ */
+const MH_ROUNDED = {
+    units: "mm",
+    entities: [
+        {
+            kind: "path",
+            id: "plate",
+            start: [0, 0],
+            closed: true,
+            segments: [
+                { kind: "line", to: [40, 0] },
+                { kind: "line", to: [40, 45.16] },
+                { kind: "arc", to: [35.16, 50], radius: 4.84, sweep: "ccw" },
+                { kind: "line", to: [4.84, 50] },
+                { kind: "arc", to: [0, 45.16], radius: 4.84, sweep: "ccw" },
+                { kind: "line", to: [0, 0] },
+            ],
+        },
+    ],
+    dimensions: [
+        { type: "linear", id: "d_w", value: 40, target: "plate.w" },
+        { type: "linear", id: "d_h", value: 50, target: "plate.h" },
+    ],
+    features: [],
+    ops: [{ kind: "extrude", profile: "plate", height: 5 }],
+};
+
+const outline = (ir: Record<string, unknown>) =>
+    (ir.entities as Array<Record<string, unknown>>)[0];
+
+test("a rounded plate reads its size from the labelled dims", () => {
+    const draft = irToDraft(MH_ROUNDED);
+    assert.equal(draft.mode, "plate");
+    assert.equal(draft.width, 40);
+    assert.equal(draft.height, 50);
+    assert.equal(draft.extrudeHeight, 5);
+});
+
+test("confirming a rounded plate unchanged keeps every corner", () => {
+    const back = draftToIr(irToDraft(MH_ROUNDED), MH_ROUNDED);
+    const e = outline(back);
+    assert.equal(e.kind, "path", "a rect here is four sharp corners");
+    assert.equal((e.segments as unknown[]).length, 6);
+});
+
+test("an edit that changes the size honestly drops the outline", () => {
+    // The path describes a 40 x 50 plate. At 60 x 50 it is not this plate any more,
+    // and the operator overrode the reading on purpose.
+    const draft = { ...irToDraft(MH_ROUNDED), width: 60 };
+    const e = outline(draftToIr(draft, MH_ROUNDED));
+    assert.equal(e.kind, "rect");
+    assert.equal(e.width, 60);
+});
+
+test("editing a hole on a rounded plate still keeps the corners", () => {
+    const draft = irToDraft(MH_ROUNDED);
+    const back = draftToIr(
+        { ...draft, hasHole: true, holeId: "h1", holeDiameter: 6, holeCx: 20, holeCy: 25 },
+        MH_ROUNDED,
+    );
+    assert.equal(outline(back).kind, "path");
+    assert.equal((back.features as unknown[]).length, 1);
+});
+
+test("a plain rect plate is unaffected", () => {
+    const flat = {
+        units: "mm",
+        entities: [{ kind: "rect", id: "plate", corner: [0, 0], width: 40, height: 50 }],
+        dimensions: [
+            { type: "linear", id: "d_w", value: 40, target: "plate.w" },
+            { type: "linear", id: "d_h", value: 50, target: "plate.h" },
+        ],
+        features: [],
+        ops: [{ kind: "extrude", profile: "plate", height: 5 }],
+    };
+    assert.equal(outline(draftToIr(irToDraft(flat), flat)).kind, "rect");
+});

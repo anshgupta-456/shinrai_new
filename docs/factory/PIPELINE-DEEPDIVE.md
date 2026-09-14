@@ -1,10 +1,10 @@
-# FACTORY drawing→CAD — full pipeline deep-dive (every layer + benchmarks)
+# FACTORY drawing→CAD — full pipeline deep-dive (historical)
 
 Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
-Status: **current as of 2026-07-18.** Code-verified companion to `PIPELINE.md` (the summary) and
-`CV-DETECTION-PIPELINE.md` (the circle layer). This document goes one level deeper: it describes
-*every* layer with the actual functions that implement it, the data contract that flows between them,
-and the complete benchmark story (what we measured, what we rejected, what is still unproven).
+
+> **Canonical now:** [`FACTORY-END-TO-END-PIPELINE.md`](FACTORY-END-TO-END-PIPELINE.md) (18 steps, 2026-09-14). This deep-dive is **current as of 2026-07-18** and still useful for the benchmark story (§9) and service-port archaeology. It is **not** the live map: VLM extract is Qwen3.5-9B on `:8009` / factory-vlm, genius `:8003` is look-only QA, Pipeline A + ink holes run **before** any VLM, and a multi-part document is catalogued and joined.
+
+Status: historical companion to the superseded `PIPELINE.md`. Circle-detection layer: `CV-DETECTION-PIPELINE.md`.
 
 > **One-paragraph honest summary.** This is an engineering **drawing → manufacturable CAD** pipeline.
 > A photographed/scanned mechanical drawing (PDF/PNG) becomes a solid (STEP / STL / DXF) plus a human

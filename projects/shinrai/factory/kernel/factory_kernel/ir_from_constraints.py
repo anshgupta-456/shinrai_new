@@ -433,15 +433,18 @@ def _holes_from_callouts(
         return _holes_from_several_callouts(groups, ocr_text, w, h)
 
     pattern = parse_hole_pattern(ocr_text or "")
-    if not pattern.count or not pattern.diameter:
+    if not pattern.diameter:
         return [], {}
     dia = float(pattern.diameter)
     if dia <= 0 or dia >= min(w, h):
         return [], {}
+    # A size note (`穴は 13φ`) carries no n-. Place one bore so a plate that
+    # states its holes does not ship none; a counted callout still owns N.
+    n = int(pattern.count) if pattern.count >= 1 else 1
     along_x = w >= h
     span, across = (w, h) if along_x else (h, w)
     positions, located, how = _row_positions(
-        ocr_text, span, int(pattern.count), dia, along_x=along_x
+        ocr_text, span, n, dia, along_x=along_x
     )
     features: list[dict[str, Any]] = []
     for index, pos in enumerate(positions, start=1):
@@ -457,7 +460,7 @@ def _holes_from_callouts(
         })
     if not features:
         return [], {}
-    return features, {"holes_placed_from": how, "hole_callout_count": int(pattern.count)}
+    return features, {"holes_placed_from": how, "hole_callout_count": len(features)}
 
 
 #: Where ONE slot sits, when the doc lane labels it: `Slot Vertical Position: 30.0 (from
@@ -978,6 +981,38 @@ def _plate_ir_from_graph(
                 ),
             }
         )
+
+    # A PROFILE THAT EXCLUDES THE PART'S OWN FEATURES IS NOT THE PART'S PROFILE. The
+    # contour lane traces ink, and on a sheet where an extension line runs from the
+    # outline down to a feature, the ink is one blob: the tracer walks the boundary,
+    # dives along that line, around the feature and back, and returns a shape with the
+    # feature cut out of it.
+    #
+    # MEASURED 2026-09-13 on 590-260625-9253-MH. A 40 x 50 plate came back as ten
+    # points with a notch reaching from the top edge down to y = 24 -- exactly where
+    # the slot's two `12.0` extension lines run -- and the operator was shown a torn
+    # plate. It does not self-intersect and it fills 0.76 of its box, which is what a
+    # real L-bracket fills, so neither of those tests can refuse it. What refuses it is
+    # the reading's own features: the slot this same IR places at (20, 30) lies OUTSIDE
+    # that boundary, and both cannot be right.
+    #
+    # The rectangle the extent states is kept instead -- the same fallback as a profile
+    # that was never measured.
+    if _measured_profile and features:
+        from factory_kernel.hole_normalize import hole_inside_path
+
+        _poly = [(float(p[0]), float(p[1])) for p in _measured_profile]
+        _outside = [
+            f for f in features
+            if isinstance(f, dict) and isinstance(f.get("center"), list)
+            and len(f["center"]) == 2
+            and not hole_inside_path({"center": f["center"], "diameter": 0.0}, _poly)
+        ]
+        if _outside:
+            hole_meta["profile_excluded_features"] = [
+                str(f.get("id") or "") for f in _outside
+            ]
+            _measured_profile = None
 
     ir: dict[str, Any] = {
         "units": _units_from_graph(graph),

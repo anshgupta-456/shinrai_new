@@ -2,16 +2,23 @@
 
 Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
 
+Live pipeline (18 steps): [`FACTORY-END-TO-END-PIPELINE.md`](FACTORY-END-TO-END-PIPELINE.md). File map: [`FACTORY-CAD-WORKING-TREE.md`](FACTORY-CAD-WORKING-TREE.md). Plan of record for switches: `CAD-ARCHITECTURE-PLAN-2026-09-05.md`.
+
 ## Layers
 
 | Layer | Owns | Must NOT |
 |-------|------|----------|
-| Vision (Gemma 4 + mmproj) | Entity labels, dimension readings, unit hints | Final coordinates, OpenSCAD syntax |
-| SketchIR (JSON) | Entities, constraints, units, ops | Executable code |
-| Geometry kernel | Exact lengths, topology, 2D profiles, extrusions | LLM calls |
-| OpenSCAD emitter | Deterministic `.scad` from resolved model | Heuristic fixups without user confirm |
-| Render sidecar | `openscad -o preview.png` / `.stl` | Business logic |
-| API + FE | Jobs, preview, copy | Model weights |
+| Ingest OCR (PaddleOCR-jpn `:8209`) | Printed numbers: φ, `t=`, `n-φ`, W×H, chains | Hole *positions*, OpenSCAD |
+| Ink (`ink_faces` / vector PDF / `ink_holes`) | Outline polygon, mm/px, drawn-hole centres | Invent millimetres without scale |
+| Doc lane (PixelRAG / Unlimited-OCR markdown) | The sheet's text when the ink is unreadable: **translated** callouts (`**Hole:** 13 φ` for `穴は13φ`) and patterns stated in words, which `perimeter_holes` may place **only** via chains that balance against a side | Be believed on a COUNT alone. A described pattern whose chains do not resolve to exactly the stated N places **nothing** |
+| Pipeline A (eng-parser → constraint graph → SketchIR) | First solid description when evidence is enough | Call a VLM by default |
+| Vision (Qwen3.5-9B `:8009`, JSON-schema bounded arrays) | Topology *proposals* when A misses | Final millimetres, bboxes, unbounded hole lists |
+| Gemma 4 26B (`:8003`, must already be warm) | QA look-only + designer brief | Rewrite geometry, cold-start from Factory |
+| SketchIR (JSON) | Entities, features (holes/slots), ops, clarify | Executable CAD |
+| Geometry kernel | Evidence rank, verify, CAD-J repair (incl. perimeter holes), emit | LLM calls |
+| OpenSCAD / CadQuery emitters | Deterministic `.scad` / `build.py` / DXF from resolved model | Heuristic drop of a hole cut |
+| Render `:8421` / Compile `:8422` | STL+PNG / STEP | Business logic |
+| API + FE | Jobs, poll, Review, Three.js `model.stl` | Model weights |
 
 ## SketchIR v1 subset
 
@@ -64,6 +71,9 @@ Pydantic models: `kernel/factory_kernel/ir.py`
 2. Kernel resolves numeric geometry; emitter never reads raw VLM text.
 3. OpenSCAD runs in an **isolated GPL sidecar** — we generate scripts only.
 4. Missing required fields → `clarify[]` populated; job status `needs_clarify`.
+5. **A count is not a position.** `_expected_feature_count` feeds `constraint_graph._repair_hole_count`, which lays holes out in a ROW to reach whatever number it is handed, so a count read from prose is deliberately kept out of it and reported instead (`holes_described_not_placed`). Features are placed only where the drawing says **where** — ink, a coordinate, or a chain that balances against the part's own side.
+6. **Holes placed from a description announce themselves.** `margin_pitch_chain` provenance, and `holes_placed_from_description` is a **standing note** re-derived from `ir.metadata` at every commit point, because the clarify list is rebuilt at each of them and a one-off entry does not survive.
+7. **A joined multi-part document is verified like any other.** `_verify_joined_document` runs last, on the geometry that ships; child reports are stale by then (repairs and hole layout both run after them) and cannot stand in.
 
 ## Model residency (cold vs warm)
 

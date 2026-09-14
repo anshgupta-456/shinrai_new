@@ -279,6 +279,9 @@ class HoleFeature(BaseModel):
     #: ``margin_pitch_chain`` -- the sheet's own margin + pitch + margin added up to the
     #: overall span, which LOCATES every hole in the row. Stronger than a lay-out and
     #: weaker than a coordinate, so it is named rather than folded into either.
+    #: ``chain_grid`` -- a chain on EACH axis, crossed. Each chain locates its own row
+    #: or column; nothing on the drawing says there is a hole at every intersection of
+    #: the two, so the places are this pipeline's arithmetic and the value is laid out.
     #: ``pitch_centred`` -- a centre-to-centre pitch was read and the row was centred on
     #: it. The spacing is the drawing's; the two end margins are this pipeline's
     #: arithmetic.
@@ -296,6 +299,7 @@ class HoleFeature(BaseModel):
         "read",
         "vlm_proposed",
         "margin_pitch_chain",
+        "chain_grid",
         "pitch_centred",
         "callout_layout",
         "midline_default",
@@ -310,7 +314,16 @@ class HoleFeature(BaseModel):
 #:
 #: A subset of the Literal above by construction; `tests/test_every_provenance_is_valid`
 #: holds it there.
-LAID_OUT_POSITION_SOURCES: frozenset[str] = frozenset({"midline_default", "callout_layout"})
+#: ``chain_grid`` is here and ``margin_pitch_chain`` is not, and that is the whole
+#: distinction: one chain along a row locates the holes IN that row, and two chains
+#: crossed assert a hole at every intersection, which no drawing said. MEASURED
+#: 2026-09-13 on 452-260702-100-KS-452: its 308 x 170 plate carries 7 holes -- two pairs
+#: down the sides at x = 25 and 283, and three along the bottom at 74 / 154 / 234 -- and
+#: crossing its two chains produced a tidy 3 x 2 grid of 6, none of them where the sheet
+#: draws them, reported as read.
+LAID_OUT_POSITION_SOURCES: frozenset[str] = frozenset(
+    {"midline_default", "callout_layout", "chain_grid"}
+)
 
 
 class RectCutoutFeature(BaseModel):

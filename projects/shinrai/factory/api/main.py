@@ -767,6 +767,46 @@ def _refresh_verify_on_operator_ir(
         vision_degraded=bool(meta.get("vision_degraded")),
         operator_confirmed=operator_confirmed,
     )
+    # THE LAST VERIFY IS THE FIRST PLACE SOME OF THESE CODES APPEAR, so it has to be a
+    # place the repair can run. The pipeline repairs against the report it holds during
+    # Mechanical Review; this one is computed later, on the IR as it finally stands, and
+    # it can surface a fault the earlier report did not have.
+    #
+    # MEASURED 2026-09-13 on 596-260702-3147-BIN. Its pipeline-time report said
+    # `path_geometry_invalid`; by the time the IR reached here it said
+    # `dimension_target_not_a_rect` + `dimension_mismatch` -- and the operator that
+    # answers those never ran, because the codes that summon it did not exist yet when
+    # the repair lane was asked. The job shipped an outline 15 % longer than its own
+    # stated height. That is the third recorded instance of the same mistake: an
+    # operator that exists and cannot be reached (`_REPAIRABLE` in the review stage,
+    # and `repair_unbuildable_geometry`'s own docstring).
+    #
+    # Not when the operator has CONFIRMED: their IR is theirs, reshaping its outline
+    # underneath them would undo a decision they made on purpose, and the acceptance
+    # rule would be comparing a softened report against an unsoftened one.
+    if not operator_confirmed:
+        from factory_pipeline import repair_unbuildable_geometry
+
+        _repaired = repair_unbuildable_geometry(
+            parsed.ir,
+            report,
+            ocr_text=ocr_text,
+            cv_page=cv_page,
+            vision_degraded=bool(meta.get("vision_degraded")),
+        )
+        if _repaired is not None:
+            _ir, report = _repaired
+            parsed = parse_sketch_ir(_ir.model_dump())
+            if parsed.ir is None:
+                parsed = parse_sketch_ir(out)
+                report = verify_with_reprojection(
+                    parsed.ir,
+                    cv_page=cv_page,
+                    ocr_text=ocr_text,
+                    vision_degraded=bool(meta.get("vision_degraded")),
+                    operator_confirmed=operator_confirmed,
+                )
+
     report_dict = report.to_dict() if hasattr(report, "to_dict") else dict(report)
     refreshed = parsed.ir.model_dump()
     refreshed_meta = dict(refreshed.get("metadata") or {})
@@ -774,6 +814,16 @@ def _refresh_verify_on_operator_ir(
     if operator_confirmed:
         refreshed_meta["operator_confirmed"] = True
     refreshed["metadata"] = refreshed_meta
+    # ASK THE RECORD AGAIN, because the record has changed since it was last asked. The
+    # standing notes are derived near the top of this function, and the repair above can
+    # add exactly the kind of fact they exist to report -- an outline rebuilt to fit its
+    # own stated size. MEASURED 2026-09-13 on 596-260702-3147-BIN: its outline was
+    # re-seated, `outline_reseated_in_extent` was on the metadata, and the job shipped
+    # `quote_ready` with an EMPTY worklist, because the only other place the list is
+    # rebuilt is the branch for a report that FAILED -- and this one now passes.
+    from factory_kernel.standing_notes import with_standing_notes
+
+    refreshed["clarify"] = with_standing_notes(refreshed, list(refreshed.get("clarify") or []))
     # Drop stale bend_geometry / multi_part hard codes when the solid is already formed.
     ops_now = refreshed.get("ops") or []
     ents_now = refreshed.get("entities") or []
@@ -969,11 +1019,23 @@ async def _finalize_job_from_ir_inplace(
 
     job.ir = result.ir.model_dump()
     _apply_doc_provenance(job, job.ir)
-    # A clean run has nothing to carry. A run emitting UNDER REVIEW keeps its codes:
-    # they are the reason a human is being asked to look, and clearing them here would
-    # hand the operator a flawed model that reports nothing wrong with it.
+    # A clean run carries only what its own record requires. A run emitting UNDER REVIEW
+    # keeps every code: they are the reason a human is being asked to look, and clearing
+    # them would hand the operator a flawed model that reports nothing wrong with it.
+    #
+    # `[]` FOR A CLEAN RUN THREW AWAY THE STANDING NOTES TOO, and those are the ones a
+    # clean run most needs -- they say what the reading did to itself, which is invisible
+    # in a model that verifies. MEASURED 2026-09-13 on 596-260702-3147-BIN: its outline
+    # was rebuilt to fit its own stated height, `outline_reseated_note` was on the IR,
+    # and the job shipped `quote_ready` with an EMPTY worklist. This is the second half
+    # of the fix recorded above `standing_notes` in `_refresh_verify_on_operator_ir`:
+    # deriving them is no use if the last hand-off drops them.
+    from factory_kernel.standing_notes import standing_notes
+
     job.clarify = (
-        [c.model_dump() for c in (result.ir.clarify or [])] if review_block else []
+        [c.model_dump() for c in (result.ir.clarify or [])]
+        if review_block
+        else standing_notes(result.ir.model_dump())
     )
     job.tolerance = build_tolerance_report(result.ir)
     ctx = job.email_context or ""

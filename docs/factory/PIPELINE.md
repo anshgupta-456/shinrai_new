@@ -1,13 +1,22 @@
-# FACTORY drawing→CAD pipeline — the current architecture
+# FACTORY drawing→CAD pipeline
 
 Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
-Status: **current as of 2026-07-18.** This is the canonical description of what actually runs.
-Companion docs: `CV-DETECTION-PIPELINE.md` (the circle-detection layer in depth), `factory_eval_results.md`
-(the full measurement history), `docs/pipelines/factory.md` (the MkDocs stage table).
+
+> **Canonical now:** [`FACTORY-END-TO-END-PIPELINE.md`](FACTORY-END-TO-END-PIPELINE.md) — the 18 steps as they run in `factory_pipeline.py` / `pipeline_a.py` / `api/main.py` (updated 2026-09-14). File map: [`FACTORY-CAD-WORKING-TREE.md`](FACTORY-CAD-WORKING-TREE.md).
+>
+> **This file is historical.** It was the 2026-07-18 architecture write-up (qwen2.5vl:7b, VLM-first merge, no ink hole lane, no page catalog). Do not treat the numbered stages below as what `:8420` does today.
 
 ---
 
-## 0. TL;DR — what this is, in one honest paragraph
+## Current stack (one paragraph)
+
+Upload → Core tenant bind → `:8420` 202 + Qwen9B prewarm → 200 DPI pages → PaddleOCR-jpn (+ rescue, reading-plane wait, Hough stamp) → **page catalog** (one part vs many; a lone page can be several parts; padded crops keep sheet notes) → E4B conductor / ① crop → optional PixelRAG → **Pipeline A** (classify + ink outline/mm/px/holes + constraint IR) → skip Qwen if verify+parity ≥ 0.72 and no hard clarify → else Qwen3.5-9B JSON-schema extract → expand/cap/normalize (per-profile thickness; perimeter holes before a hole-count row) → CAD-J + 26B look-only QA → **a joined multi-part document is verified last, on the geometry that ships** → emit OpenSCAD/CadQuery/DXF → STL + STEP → readiness. Trust: **OCR owns numbers, ink owns position, models propose topology, kernel decides.**
+
+---
+
+The remainder of this document is the 2026-07-18 measurement history and is kept as evidence, not as the live map.
+
+---
 
 An engineering **drawing → CAD** pipeline that turns a photographed or scanned mechanical drawing into
 a manufacturable solid (STEP/STL) plus a review surface for a human. It is built on one principle:

@@ -2,6 +2,10 @@
 
 Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
 
+> **Live CAD loop (2026-09-14):** [`FACTORY-END-TO-END-PIPELINE.md`](FACTORY-END-TO-END-PIPELINE.md).
+> Manufacturing emit is **OpenSCAD + CadQuery STEP AP242 + DXF**, not OpenSCAD-only.
+> The v1 notes below are the original product sketch and are kept as history.
+
 ## Promise
 
 A designer uploads a **hand-drawn sketch with labeled dimensions**. FACTORY returns:

@@ -106,6 +106,35 @@ def _src() -> str:
     ).read()
 
 
+def test_disagreeing_pages_are_each_extracted_then_combined() -> None:
+    """Picking one page left two of three parts unmodelled (Metalman 452-260702).
+    The lock-to-one-page assignment stays for `/select-part`; the default is every page."""
+    src = _src()
+    # Anchored on the CALL, not on the `if` around it: the predicate gained a second
+    # question (does one page draw several parts?) and moved inside
+    # `_document_has_several_parts`, which does not change what is asserted below.
+    split = src.index("pages_are_one_part(page_catalog, page_extents)")
+    combine = src.index("combine_page_irs", split)
+    lock = src.index("vision_images = [vision_images[chosen.page - 1]]", split)
+    assert "parts_from_pages" in src[split:combine + 80]
+    assert "reading all" in src[split:combine]
+    assert combine < lock
+
+
+def test_every_page_is_measured_not_the_first_four() -> None:
+    """`[:4]` was the VLM context cap from when every page was stuffed into one
+    extractor call. Extents decide whether pages are different parts; dropping
+    page 5 would let a sixth part look like a view of the first four."""
+    src = _src()
+    # The gate now also admits a ONE-page sheet that draws several parts, so it is no
+    # longer spelled `page_count > 1`; what this guards -- every page measured, not the
+    # first four -- is unchanged.
+    body = src[src.index("if vision_images and (page_count > 1"):src.index("extract_every_page")]
+    assert "_page_extents(list(vision_images))" in body
+    assert "vision_images)[:4]" not in body
+    assert "enumerate(vision_images" in src
+
+
 def test_the_report_is_built_before_the_narrowing() -> None:
     """Built after the narrowing it would only ever see the one surviving page."""
     src = _src()

@@ -251,6 +251,14 @@ def test_existing_clarify_codes_are_kept_and_not_duplicated():
         ("6-の9 handwritten", 6),
         ("PLATE 495 x 660 t6", 0),
         ("4-M8 tapped", 4),
+        # A size without n- is not a count. Metalman FAX 452-260702 writes
+        # `穴は 13φ`; treating that as expected=1 capped nine named holes to one
+        # (measured 2026-09-13, job 795a718e).
+        ("穴は 13φ", 0),
+        ("MAIL SHEET t3.2 切板 穴は13％", 0),
+        ("t3.2 L曲げ 5φ穴 ℓ=2582", 0),
+        ("穴はφ13", 0),
+        ("4-φ7 穴は 13φ", 4),
     ],
 )
 def test_expected_hole_count(text, expected):
@@ -260,3 +268,26 @@ def test_expected_hole_count(text, expected):
 
 def test_printed_diameters_reads_every_phi():
     assert printed_diameters("4-φ7 φ12.5 Ø9") == [7.0, 12.5, 9.0]
+
+
+def test_a_size_note_does_not_cap_named_holes():
+    """`穴は 13φ` says how big the holes are, not that there is one of them.
+
+    Measured 2026-09-13 on Metalman FAX 452-260702 page 1: Qwen named h1..h9,
+    fill created nine Ø13 holes, then the post-merge cap read expected=1 from
+    that note and kept only h1. The operator banner was ~14 called out, 4
+    modelled — the eight dropped ids were still sitting in dimensions.
+    """
+    holes = [
+        {"kind": "hole", "id": f"h{i}", "center": [20.0 + 30.0 * i, 72.5], "diameter": 13.0}
+        for i in range(1, 10)
+    ]
+    ir = _plate(
+        holes,
+        entities=[{"id": "plate", "kind": "rect", "corner": [0, 0], "width": 308, "height": 145}],
+    )
+    out, rep = cap_features(ir, ocr_text="KEYTEC t3.2 切板 (ミガキ) 穴は 13φ")
+    assert out is ir
+    assert not rep.applied
+    assert rep.dropped_overrun == 0
+    assert len([f for f in out["features"] if f.get("kind") == "hole"]) == 9

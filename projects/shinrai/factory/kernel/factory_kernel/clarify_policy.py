@@ -71,6 +71,9 @@ _HARD_CODES: frozenset[str] = frozenset(
         "gauge_unread",
         # The document's pages describe different parts; this model is one page of it.
         "page_autoselected",
+        # Every disagreeing page was modelled and placed side by side. Real geometry,
+        # honestly read — and not a single quoted part until the operator says so.
+        "pages_modelled",
         # An op named a shape the reader never drew. `op_profile_rebound` bound it to the
         # only body it could have meant; `op_profile_missing` dropped it, so a cutout or
         # feature the drawing calls for is NOT in this solid. Both are hard: the model is

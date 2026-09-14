@@ -20,6 +20,8 @@ from __future__ import annotations
 
 import math
 
+from typing import Any
+
 from factory_kernel.ir import ArcSegment, LineSegment, PathEntity
 
 #: Degrees of arc per chord. 6° gives ≤0.14 % sagitta error, which is well under the
@@ -197,6 +199,64 @@ def path_is_closed_geometrically(path: PathEntity) -> bool:
         return False
     last = (float(path.segments[-1].to[0]), float(path.segments[-1].to[1]))
     return _close_enough(pts[0], last)
+
+
+#: Corner order for `rounded_rect_path`, matching `geometry_cv.CORNER_NAMES`.
+ROUNDED_RECT_CORNERS = ("top_left", "top_right", "bottom_right", "bottom_left")
+
+
+def rounded_rect_path(
+    w: float, h: float, radii: dict[str, float] | None = None, *, eid: str = "plate"
+) -> dict[str, Any]:
+    """A ``w`` x ``h`` outline as a closed path, with a radius on any named corner.
+
+    Origin bottom-left, walked counter-clockwise, arcs `ccw` -- the shape
+    `_repair_self_crossing_outline` has always built for a stated `R`, generalised so
+    the corners can differ. A corner with no radius (or zero) is simply a vertex, so a
+    plate rounded only along its top edge is one path, not a special case.
+
+    The extent is exactly ``w`` x ``h``: every arc is tangent to the two edges it joins
+    and bulges nowhere outside them, which is what lets `plate.w` / `plate.h` still
+    describe it (`verify._extent_already_satisfies`).
+    """
+    r = {k: max(0.0, float((radii or {}).get(k, 0.0) or 0.0)) for k in ROUNDED_RECT_CORNERS}
+    cap = min(w, h) / 2.0
+    for k in r:
+        if r[k] > cap:
+            r[k] = 0.0                      # a radius that cannot fit is not a radius
+    tl, tr, br, bl = (r["top_left"], r["top_right"], r["bottom_right"], r["bottom_left"])
+    segments: list[dict[str, Any]] = []
+
+    def arc_to(x: float, y: float, radius: float) -> None:
+        segments.append({"kind": "arc", "to": [round(x, 3), round(y, 3)],
+                         "radius": round(radius, 3), "sweep": "ccw"})
+
+    def line_to(x: float, y: float) -> None:
+        # A LINE THAT GOES NOWHERE IS NOT A LINE. When two radii meet -- the end cap of
+        # a strip, where both corner radii are half the width -- the straight run
+        # between them has zero length, and emitting it makes the loop return to a
+        # point it is already at. `path_revisits_a_vertex` calls that self-crossing,
+        # which is a HARD blocker: the shape would be correct and refused.
+        here = (round(x, 3), round(y, 3))
+        prev = tuple(segments[-1]["to"]) if segments else (round(bl, 3), 0.0)
+        if here == prev:
+            return
+        segments.append({"kind": "line", "to": [here[0], here[1]]})
+
+    line_to(w - br, 0.0)
+    if br:
+        arc_to(w, br, br)
+    line_to(w, h - tr)
+    if tr:
+        arc_to(w - tr, h, tr)
+    line_to(tl, h)
+    if tl:
+        arc_to(0.0, h - tl, tl)
+    line_to(0.0, bl)
+    if bl:
+        arc_to(bl, 0.0, bl)
+    return {"kind": "path", "id": eid, "start": [round(bl, 3), 0.0],
+            "closed": True, "segments": segments}
 
 
 def path_revisits_a_vertex(path: PathEntity, *, eps: float = 1e-6) -> bool:

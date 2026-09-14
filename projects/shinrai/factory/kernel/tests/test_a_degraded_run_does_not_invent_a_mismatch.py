@@ -56,8 +56,8 @@ def test_the_verifier_does_not_call_a_matching_dimension_a_mismatch() -> None:
     assert "dimension_mismatch" not in codes, codes
 
 
-def test_the_mismatch_that_can_actually_happen_is_still_reported() -> None:
-    """A dimension whose target names nothing stays a hard mismatch.
+def test_the_failure_that_can_actually_happen_is_still_reported() -> None:
+    """A dimension whose target names nothing still stops the job.
 
     Worth recording: a dimension can never DISAGREE numerically with a target it can
     resolve against, because `resolve` applies it -- ask for `plate.w = 260` on a 38 mm
@@ -65,6 +65,13 @@ def test_the_mismatch_that_can_actually_happen_is_still_reported() -> None:
     dimension that resolves to nothing: a number the reader took off the drawing and
     then attached to no geometry. Such a row has no delta, so it can never be `matched`,
     and the degraded exemption cannot reach it.
+
+    It is reported ONCE, by `dimension_target_missing`, which says what actually
+    happened. It used to arrive as that AND as `dimension_mismatch` -- "N dimension(s)
+    do not match resolved geometry" -- which describes a number that disagrees, and this
+    is a number with nothing to disagree with. `_dimensioned_but_unmodelled`'s docstring
+    makes the same complaint about the same message. What matters to the operator, and
+    what is asserted here, is that the job does not pass.
     """
     orphan = dict(PLATE)
     orphan["dimensions"] = [
@@ -77,4 +84,8 @@ def test_the_mismatch_that_can_actually_happen_is_still_reported() -> None:
     assert row.get("matched") is not True, "an unresolved row must never read as matched"
 
     report = verify_sketch_ir(_ir(**orphan), ocr_text="38 x 80", vision_degraded=True)
-    assert "dimension_mismatch" in [i.code for i in report.issues]
+    codes = {i.code for i in report.issues}
+    assert "dimension_target_missing" in codes, codes
+    assert not report.ok, "a number bound to nothing may not ship"
+    blocking = {i.code for i in report.issues if i.severity == "error"}
+    assert "dimension_target_missing" in blocking, report.issues

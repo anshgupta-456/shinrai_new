@@ -470,6 +470,200 @@ def _shared_axis(features: list[dict[str, Any]]) -> int:
     return 1 if (max(ys) - min(ys)) <= (max(xs) - min(xs)) else 0
 
 
+def _stated_outline_radius(ir: dict[str, Any], eid: str) -> float | None:
+    """The radius the DRAWING states for this outline, from the IR's own dimensions.
+
+    Asked of the record rather than of the OCR text, so it sees a radius whichever lane
+    read it -- the callout reader, the VLM, or an operator edit.
+    """
+    values: list[float] = []
+    for dim in ir.get("dimensions") or []:
+        if not isinstance(dim, dict) or str(dim.get("type") or "") != "radius":
+            continue
+        target = str(dim.get("target") or "").strip().lower()
+        if target not in (eid.lower(), f"{eid.lower()}.r"):
+            continue
+        try:
+            value = float(dim.get("value"))
+        except (TypeError, ValueError):
+            continue
+        if value > 0:
+            values.append(value)
+    if len(set(values)) != 1:
+        return None                        # none stated, or two that disagree
+    return values[0]
+
+
+def round_corners_from_ink(
+    ir: dict[str, Any],
+    geom: "CVGeometry",
+    *,
+    image_path: Path,
+    w_mm: float,
+    h_mm: float,
+) -> tuple[dict[str, Any], list[str]]:
+    """Give a rectangular plate the corner radii the drawing DRAWS.
+
+    A sheet rounds a corner without always dimensioning it -- 590-260625-9253-MH draws
+    its top two corners round and states no `R` anywhere -- so `corner_radius_mm`, which
+    reads a stated radius, has nothing to find and the plate ships square.
+
+    `measure_corner_radii` reads them off the part's interior and accepts them only in
+    symmetric groups, which is what keeps a diagonal cut, a rotated scan or a leader
+    crossing a corner from becoming a fillet; its docstring carries the six drawings that
+    rule was measured against. Here the only remaining question is whether the entity is
+    a plain rectangle -- a measured profile or a rebuilt outline already describes its
+    own corners and is left alone.
+    """
+    if not ir or geom is None or geom.outline is None or w_mm <= 0 or h_mm <= 0:
+        return ir, []
+    entities = ir.get("entities") or []
+    target = None
+    for op in ir.get("ops") or []:
+        if isinstance(op, dict) and op.get("kind") == "extrude" and op.get("profile"):
+            target = str(op["profile"])
+            break
+    if target is None and len(entities) == 1:
+        target = str((entities[0] or {}).get("id") or "")
+    if not target:
+        return ir, []
+    rect = next((e for e in entities
+                 if isinstance(e, dict) and str(e.get("id") or "") == target
+                 and e.get("kind") == "rect"), None)
+    if rect is None:
+        return ir, []                      # a path or polygon already states its corners
+    from factory_kernel.paths import rounded_rect_path
+
+    from .geometry_cv import measure_corner_radii
+
+    radii = measure_corner_radii(image_path, geom.outline, part_mm=(w_mm, h_mm))
+    if not radii:
+        return ir, []
+    # THE SHEET SAYS HOW BIG, THE INK SAYS WHICH CORNERS. When the drawing states a
+    # radius against this outline it is a callout -- rank 5 -- and a measurement off the
+    # page is rank 4; letting the measurement win inverts the order the whole reader is
+    # built on. MEASURED 2026-09-13 on 4117-260702-1322-NGN, whose sheet says `R6` and
+    # whose corners measure 6.11: close enough to confirm the reading, and still the
+    # wrong number to build from. The measurement keeps the job it is better at -- a
+    # stated radius never says WHICH corners it applies to, and this one does.
+    stated = _stated_outline_radius(ir, target)
+    source = "ink"
+    if stated is not None:
+        radii = {k: stated for k in radii}
+        source = "callout"
+    try:
+        rw, rh = float(rect.get("width") or 0.0), float(rect.get("height") or 0.0)
+    except (TypeError, ValueError):
+        return ir, []
+    if rw <= 0 or rh <= 0:
+        return ir, []
+    path = rounded_rect_path(rw, rh, radii, eid=target)
+    if len(path.get("segments") or []) <= 4:
+        return ir, []                      # every radius was capped away: still a rect
+    out = dict(ir)
+    out["entities"] = [path if e is rect else e for e in entities]
+    md = dict(out.get("metadata") or {}) if isinstance(out.get("metadata"), dict) else {}
+    # Only a radius NOBODY WROTE DOWN is a measured one, and only that one needs the
+    # operator to confirm it (`standing_notes`). A stated radius applied to the corners
+    # the ink found is an applied callout, and says so.
+    md["corner_radii_from_ink" if source == "ink" else "corner_radii_from_callout"] = radii
+    out["metadata"] = md
+    return out, [f"corner_radii[{source}]=" + ",".join(
+        f"{k}:{v}" for k, v in sorted(radii.items()))]
+
+
+def measure_unread_slot_lengths(
+    ir: dict[str, Any],
+    geom: "CVGeometry",
+    *,
+    image_path: Path,
+    w_mm: float,
+    h_mm: float,
+) -> tuple[dict[str, Any], list[str]]:
+    """Give a slot its LENGTH from the drawn ink when the sheet stated only its width.
+
+    `parse_slot_callouts` reads `Slot Width: 12` with no length -- the form a drawing
+    uses when it dimensions an obround by its width and by the distance between its arc
+    centres -- and `_slots_from_callouts` then models it as long as it is wide and marks
+    `slot_length_unread`. The length is on the page, drawn, and this is the same
+    measurement the `n-φd長穴` fitter uses: the region the slot's outline encloses.
+
+    MEASURED 2026-09-13 on 590-260625-9253-MH: a 24 x 12 obround at (20, 30) in a
+    40 x 50 plate, shipped 12 x 12 with its long axis across the part. The ink reads
+    11.43 x 23.33 at 0 degrees -- and the short axis agreeing with the stated 12 is what
+    makes the long one believable.
+
+    The WIDTH stays the sheet's: the enclosed region reads short by the line width on
+    both axes, and that shortfall calibrates the length. Same rule as the callout
+    fitter, for the same reason.
+    """
+    if not ir or geom is None or geom.outline is None:
+        return ir, []
+    try:
+        unread = int(((ir.get("metadata") or {}).get("slot_length_unread")) or 0)
+    except (TypeError, ValueError):
+        unread = 0
+    if unread <= 0 or w_mm <= 0 or h_mm <= 0:
+        return ir, []
+    from .geometry_cv import SLOT_ASPECT_MIN, SLOT_WIDTH_REL_TOL, measure_drawn_oriented
+
+    fitted: dict[str, dict[str, Any]] = {}
+    notes: list[str] = []
+    for f in ir.get("features") or []:
+        if not isinstance(f, dict) or f.get("kind") != "feature":
+            continue
+        if str(f.get("feature_type") or "") not in ("slot", "obround"):
+            continue
+        params = f.get("params") or {}
+        try:
+            width = float(params.get("width") or 0.0)
+            length = float(params.get("length") or 0.0)
+        except (TypeError, ValueError):
+            continue
+        # Only the ones the sheet left unmeasured: a slot as long as it is wide.
+        if width <= 0 or length > width * SLOT_ASPECT_MIN:
+            continue
+        centre = f.get("center") or []
+        if len(centre) != 2:
+            continue
+        got = measure_drawn_oriented(
+            image_path, geom.outline, part_mm=(w_mm, h_mm),
+            centre_mm=(float(centre[0]), float(centre[1])), width_mm=width,
+        )
+        if got is None:
+            continue
+        lo, hi, ang = got
+        if lo <= 0 or abs(lo - width) > width * SLOT_WIDTH_REL_TOL:
+            notes.append("slot_len_width_disagrees=%s@%.1f" % (f.get("id"), lo))
+            continue                      # the region swallowed something else
+        if hi / lo < SLOT_ASPECT_MIN:
+            notes.append("slot_len_not_elongated=%s@%.1f" % (f.get("id"), hi / lo))
+            continue                      # drawn round: the sheet's square reading stands
+        measured = hi + max(0.0, width - lo)
+        fitted[str(f.get("id"))] = {
+            **f,
+            "params": {**params, "length": round(measured, 2),
+                       "width": round(width, 2), "angle": round(float(ang), 1)},
+        }
+        notes.append("slot_len_from_ink=%s@%.2f" % (f.get("id"), round(measured, 2)))
+    if not fitted:
+        return ir, notes
+    out = dict(ir)
+    out["features"] = [
+        fitted.get(str(f.get("id")), f) if isinstance(f, dict) else f
+        for f in (out.get("features") or [])
+    ]
+    md = dict(out.get("metadata") or {}) if isinstance(out.get("metadata"), dict) else {}
+    # What the ink answered is no longer unread. The note the operator gets is derived
+    # from this count (`standing_notes`), so it has to come down with the reading.
+    md["slot_length_unread"] = max(0, unread - len(fitted))
+    if not md["slot_length_unread"]:
+        md.pop("slot_length_unread")
+    md["slot_lengths_from_ink"] = sorted(fitted)
+    out["metadata"] = md
+    return out, notes
+
+
 def fit_slots_from_ink(
     ir: dict[str, Any],
     geom: "CVGeometry",
@@ -498,6 +692,11 @@ def fit_slots_from_ink(
     callout naming three of them means. The length is the median of the readings that
     were believed, so a single stretched measurement cannot carry the set.
     """
+    # This measures pixels against millimetres, so with no millimetres there is nothing
+    # to measure against. Its two sibling lanes refuse the same way; a caller that finds
+    # this function directly should not have to know that the size can be absent.
+    if not w_mm or not h_mm or w_mm <= 0 or h_mm <= 0:
+        return ir, []
     from factory_kernel.hole_pattern import slot_callouts_by_width
 
     from .geometry_cv import SLOT_ASPECT_MIN, SLOT_WIDTH_REL_TOL, measure_drawn_oriented
@@ -780,10 +979,32 @@ def apply_cv_to_pipeline_ir(
             md.update(meta)
             working["metadata"] = md
 
-    working, slot_notes = fit_slots_from_ink(
-        working, geom, ocr_text=ocr_text, image_path=Path(image_path),
-        w_mm=float(w_mm), h_mm=float(h_mm),
-    )
-    if slot_notes:
-        meta.setdefault("cv_notes", []).extend(slot_notes)
+    # EVERY INK LANE MEASURES AGAINST THE PLATE'S SIZE, so none of them can run until
+    # there is one. Each declines on its own for a size of zero; none of them can be
+    # CALLED with None, and `float(None)` raises -- which is not a declined lane, it is
+    # the job. MEASURED 2026-09-13 on RK01-00-002: a run where the extent came back
+    # unset ended `status: failed`, `entities: []`, no geometry for the operator at all,
+    # from three lanes that had nothing to do and were asked anyway. The guard one
+    # block above (`geom.holes and w_mm and h_mm`) is the same question; these three
+    # were simply never asked it.
+    if w_mm and h_mm and float(w_mm) > 0 and float(h_mm) > 0:
+        _w, _h = float(w_mm), float(h_mm)
+        working, slot_notes = fit_slots_from_ink(
+            working, geom, ocr_text=ocr_text, image_path=Path(image_path),
+            w_mm=_w, h_mm=_h,
+        )
+        if slot_notes:
+            meta.setdefault("cv_notes", []).extend(slot_notes)
+        working, len_notes = measure_unread_slot_lengths(
+            working, geom, image_path=Path(image_path), w_mm=_w, h_mm=_h,
+        )
+        if len_notes:
+            meta.setdefault("cv_notes", []).extend(len_notes)
+        working, corner_notes = round_corners_from_ink(
+            working, geom, image_path=Path(image_path), w_mm=_w, h_mm=_h,
+        )
+        if corner_notes:
+            meta.setdefault("cv_notes", []).extend(corner_notes)
+    else:
+        meta.setdefault("cv_notes", []).append("ink_lanes_skipped:no_plate_size")
     return working, meta, boost

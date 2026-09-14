@@ -96,6 +96,9 @@ def split_disjoint_bodies(ir: dict[str, Any]) -> tuple[dict[str, Any], list[Clar
     Returns the SAME ``ir`` object when there is nothing to split. Never raises.
     """
     try:
+        meta = ir.get("metadata") if isinstance(ir.get("metadata"), dict) else {}
+        if meta.get("keep_all_bodies"):
+            return ir, []
         entities = [e for e in (ir.get("entities") or []) if isinstance(e, dict)]
         ops = [o for o in (ir.get("ops") or []) if isinstance(o, dict)]
         added = [

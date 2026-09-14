@@ -11,7 +11,8 @@ tags:
 Endpoint reference for the FACTORY job API (`projects/shinrai/factory/api/main.py`, FastAPI
 `FACTORY API` v0.1.0, port **8420**). Operations view:
 [services/factory](../services/factory.md); design: [architecture/factory](../architecture/factory.md);
-data flow: [pipelines/factory](../pipelines/factory.md).
+data flow: [pipelines/factory](../pipelines/factory.md);
+**18-step live map:** [FACTORY-END-TO-END-PIPELINE](../factory/FACTORY-END-TO-END-PIPELINE.md).
 
 **Common headers**
 

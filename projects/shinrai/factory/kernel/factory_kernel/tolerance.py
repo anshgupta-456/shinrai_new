@@ -111,6 +111,35 @@ def _resolved_value(resolved: ResolvedModel, target: str, dim_type: str) -> floa
     return None
 
 
+def _path_arc_radius(ir: SketchIR, target: str) -> float | None:
+    """The radius of the arcs on the path ``target`` names, when they agree.
+
+    A radius callout against an outline -- `R4.5 -> outline` -- had nowhere to resolve:
+    the resolved model flattens a path to points, so the radius that IS in the shape was
+    reported `unresolved` and counted as a hard `dimension_mismatch`. MEASURED
+    2026-09-13 on 596-260702-3147-BIN, whose `R4.5` matched its own outline exactly.
+
+    Only when every arc agrees. A profile with two different radii has no single answer
+    to "is R4.5 satisfied", and inventing one would hide the disagreement.
+    """
+    eid = target.strip().lower()
+    if not eid or "." in eid:
+        return None
+    for ent in ir.entities:
+        if type(ent).__name__ != "PathEntity" or str(getattr(ent, "id", "")).lower() != eid:
+            continue
+        radii = [
+            float(getattr(seg, "radius", 0.0) or 0.0)
+            for seg in ent.segments
+            if type(seg).__name__ == "ArcSegment"
+        ]
+        radii = [r for r in radii if r > 0]
+        if not radii or max(radii) - min(radii) > TOL_MM:
+            return None
+        return sum(radii) / len(radii)
+    return None
+
+
 def build_tolerance_report(ir: SketchIR) -> list[dict[str, Any]]:
     """Return per-dimension requested vs resolved rows for operator TRUST."""
     resolved = resolve(ir)
@@ -155,6 +184,8 @@ def build_tolerance_report(ir: SketchIR) -> list[dict[str, Any]]:
             )
             continue
         actual = _resolved_value(resolved, dim.target, dim.type)
+        if actual is None and dim_type == "radius":
+            actual = _path_arc_radius(ir, str(dim.target or ""))
         # A pitch-circle diameter is a datum for a hole pattern, not an edge of the
         # model: nothing in the solid measures it, so it is carried and never gated
         # (2026-09-12 -- it was compared with the centre hole it had been bound to).

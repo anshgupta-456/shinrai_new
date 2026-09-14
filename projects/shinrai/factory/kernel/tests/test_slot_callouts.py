@@ -317,6 +317,67 @@ def test_no_callout_places_no_holes() -> None:
     assert _holes_from_callouts("SUS304 3t 38 x 80", 38.0, 80.0) == ([], {})
 
 
+def test_a_size_note_is_not_a_hole_count() -> None:
+    """`穴は 13φ` / `5φ穴` name the bore. They do not say there is one hole.
+
+    `parse_hole_pattern` used to set count=1 so a blank plate still got a
+    bore (`_holes_from_callouts` below). That 1 then became the feature-cap
+    ceiling and deleted the holes the model had already named.
+    """
+    from factory_kernel.hole_pattern import parse_hole_pattern
+
+    stated = parse_hole_pattern("発注 KEYTEC t3.2 切板 (ミガキ) 穴は 13φ")
+    assert stated.diameter == 13.0
+    assert stated.count == 0
+    percent = parse_hole_pattern("MAIL SHEET t3.2 切板 穴は13％")
+    assert percent.diameter == 13.0
+    assert percent.count == 0
+    phi_holes = parse_hole_pattern("t3.2 L曲げ 5φ穴 ℓ=2582")
+    assert phi_holes.diameter == 5.0
+    assert phi_holes.count == 0
+    counted = parse_hole_pattern("4-φ13")
+    assert counted.count == 4
+    assert counted.diameter == 13.0
+
+
+def test_a_fax_note_that_says_the_holes_are_is_a_hole() -> None:
+    """`n-φd` needs a count. A mail-sheet writes `穴は 13φ` — the holes ARE 13φ,
+    and the count is whatever the ink shows. Without this, a FAX with no `n-`
+    shipped a plate and no bores (Metalman 452-260702). A bare φ on a shaft
+    drawing still is not a hole: the word 穴は is the statement."""
+    from factory_kernel.ir_from_constraints import _holes_from_callouts
+
+    feats, meta = _holes_from_callouts(
+        "発注 KEYTEC t3.2 切板 (ミガキ) 穴は 13φ", 145.0, 25.0
+    )
+    assert len(feats) == 1
+    assert feats[0]["diameter"] == 13.0
+    assert meta["hole_callout_count"] == 1
+    assert _holes_from_callouts("シャフト φ13 長さ 80", 13.0, 80.0) == ([], {})
+
+
+def test_ocr_percent_after_the_holes_are_is_still_a_phi() -> None:
+    """Metalman page 1, direct OCR 2026-09-13: the note prints ``穴は 13φ`` and
+    the detector writes ``穴は13％``. ``％`` is not a diameter in general (it is a
+    percent), but after 穴は it can only be the ring of the φ."""
+    from factory_kernel.ir_from_constraints import _holes_from_callouts
+
+    feats, _ = _holes_from_callouts("MAIL SHEET t3.2 切板 穴は13％", 308.0, 145.0)
+    assert len(feats) == 1
+    assert feats[0]["diameter"] == 13.0
+    assert _holes_from_callouts("割引 13％ OFF", 80.0, 80.0) == ([], {})
+
+
+def test_a_fax_note_that_says_phi_holes_is_a_hole() -> None:
+    """``5φ穴`` is the same statement as ``穴は 5φ``: the holes ARE φ5."""
+    from factory_kernel.ir_from_constraints import _holes_from_callouts
+
+    feats, _ = _holes_from_callouts("t3.2 L曲げ 5φ穴 ℓ=2582", 258.0, 53.5)
+    assert len(feats) == 1
+    assert feats[0]["diameter"] == 5.0
+    assert _holes_from_callouts("シャフト φ13 長さ 80", 13.0, 80.0) == ([], {})
+
+
 # --- the count the operator is warned with, corrected -------------------------------
 
 def test_a_corner_radius_is_not_a_hole() -> None:
