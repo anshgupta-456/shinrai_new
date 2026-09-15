@@ -181,7 +181,7 @@ Citations: `conductor.ts`; `chats.ts` planTurn call site; `llm.ts` fastlaneUrl f
 | Ports | Qwen OpenAI `:8009`; Factory CAD `:8420` API, `:8421` render, `:8422` compile |
 | Cutover env | `FACTORY_*` genius/QA/designer/conductor → `:8910`; Qwen lines **commented** |
 | Tunnel | Default cutover tunnel **omits** `:8009` and `:8420–8422`; optional `ops/vision-tunnel.sh` for `:8009` |
-| Consumers | Factory VLM fallback when Pipeline A conf &lt; 0.72; PixelRAG page fusion; BE ingest doc lane |
+| Consumers | Factory Qwen extract on every drawing; PixelRAG page fusion; BE ingest doc lane |
 | Designer / QA | `FACTORY_DESIGNER_URL` / `FACTORY_QA_URL` → genius on cutover (**wired**) |
 | Missing | Warm Qwen process (WS or H200 sidecar) + uncomment env + tunnel `:8009` if remote; start Factory CAD stack on laptop for Sketch |
 
@@ -258,7 +258,7 @@ M3  Optional Qwen9B sidecar (architecture-allowed)
       └─ Bringup script (existing ws-qwen9b OR H200 sibling)
       └─ Tunnel :8009 if remote (vision-tunnel)
       └─ Set FACTORY_QWEN9B_* + SHINRAI_QWEN9B_DOC_URL
-      └─ Prove Pipeline A skip + VLM fallback + PixelRAG fail-soft
+      └─ Prove Qwen extract on every drawing + PixelRAG fail-soft
 
 M4  Fast-lane decision gate (NO implementation without founder choice)
       ├─ Path A (default under constraints): KEEP COLLAPSED — done

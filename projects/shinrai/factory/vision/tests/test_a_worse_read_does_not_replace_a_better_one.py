@@ -1,8 +1,8 @@
 """A degraded VLM read does not replace a Pipeline A read that verifies better.
 
 MEASURED 2026-09-13 on 590-260625-9253-MH. Pipeline A read a 40 x 50 x 5 plate with its
-slot at (20, 30) -- verify 1.0, parity 1.0. Its confidence was 0.58 and two of its notes
-were hard, so the VLM was called; the VLM saw no features and proposed 50 x 50 x 12,
+slot at (20, 30) -- verify 1.0, parity 1.0. The VLM was called; it saw no features
+and proposed 50 x 50 x 12,
 verify 0.0 with four errors. `_pipeline_a_grounded` keeps Pipeline A's read over a
 degraded VLM only when the ink positioned its extent, and this outline came from the
 contour lane -- so the worse reading replaced the better one wholesale.
@@ -42,7 +42,7 @@ def _ir(w: float, h: float, t: float, holes=()):
 
 
 def _pa(parsed):
-    return SimpleNamespace(validation=parsed, confidence=0.58, skipped_vlm=False)
+    return SimpleNamespace(validation=parsed)
 
 
 def test_the_better_read_is_kept() -> None:

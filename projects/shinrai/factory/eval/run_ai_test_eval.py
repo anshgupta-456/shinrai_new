@@ -493,9 +493,7 @@ async def eval_sample_api(
             "task_reverify": task_rev,
             "pipeline": {
                 "pipeline_mode": fugu.get("pipeline_mode"),
-                "skipped_vlm": fugu.get("pipeline_a_skipped_vlm"),
                 "skipped_pixelrag": fugu.get("pipeline_a_skipped_pixelrag"),
-                "confidence": fugu.get("pipeline_a_confidence"),
             },
             "notes": (job.get("errors") or [])[:5] + [f"clarify:{c}" for c in clarify_codes[:3]],
             "job_id": job_id,
@@ -559,7 +557,6 @@ def _release_metadata() -> dict[str, Any]:
         "FACTORY_DOC_LANE",
         "FACTORY_VISION_BACKEND",
         "FACTORY_PIPELINE_TIMEOUT",
-        "FACTORY_PIPELINE_A_MIN_CONF",
         "FACTORY_QA_REQUIRED",
         "FACTORY_PIXELRAG_MAX_PAGES",
     )

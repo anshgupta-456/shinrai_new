@@ -4,6 +4,10 @@ Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
 Date: **2026-09-10** · Written from a day of measured runs on the Phase-0 box
 Corpus: the 13 customer pairs · Gate: `eval/run_stl_gate.py` at tol 2 %
 
+> **Superseded 2026-09-14.** Qwen runs on every drawing. The confidence skip named below
+> no longer exists, and the skip-score (`FACTORY_PIPELINE_A_MIN_CONF`, `combined_conf`)
+> is gone too. Live map: [`FACTORY-END-TO-END-PIPELINE.md`](FACTORY-END-TO-END-PIPELINE.md).
+
 ## 0. The short answer
 
 **The CAD kernel is not the problem.** Constraint graph → SketchIR → verify →

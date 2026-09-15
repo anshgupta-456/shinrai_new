@@ -66,7 +66,7 @@ under identical conditions per model and scores:
 - **Geometry**: per-feature precision/recall/F1 (`score_geometry`, tol 0.02)
 - **Outcome**: `ready` / `clarify` / `wrong_cad` / `verify_fail` — *`wrong_cad` is the
   failure that matters most; `clarify` is a correct refusal*
-- **Pipeline A skip rate** — how often the VLM was avoided
+- **Pipeline A** — whether a deterministic candidate IR was produced (Qwen still always looks)
 - Tier splits: easy / standard / complex
 
 ## Self-improvement loops feed on evals

@@ -8,7 +8,11 @@ tags:
 
 # CV injection — architecture review & design
 
-**Date:** 2026-07-20 · **Status:** design, not yet implemented · **Basis:** code trace of
+> **Superseded 2026-09-14.** Qwen runs on every drawing. `_finalize_pipeline_a` and the
+> skip threshold / skip-score this design assumes no longer exist. Live map:
+> [`FACTORY-END-TO-END-PIPELINE.md`](../factory/FACTORY-END-TO-END-PIPELINE.md).
+
+**Date:** 2026-07-20 · **Status:** historical design (skip gate gone) · **Basis:** code trace of
 `projects/shinrai/factory/`, the [X-004 experiment](experiment-log.md), and the
 [68-drawing runs](benchmark-history.md).
 

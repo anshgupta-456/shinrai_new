@@ -47,7 +47,19 @@ DOC_LANE = os.environ.get("FACTORY_DOC_LANE", "pixelrag").strip().lower()
 DIRECT_OCR_URL = os.environ.get(
     "FACTORY_DIRECT_OCR_URL", os.environ.get("SHINRAI_OCR_URL", "")
 ).strip().rstrip("/")
-DIRECT_OCR_LANGUAGE = os.environ.get("FACTORY_DIRECT_OCR_LANGUAGE", "japan").strip()
+#: AUTO, not `japan`. PaddleOCR-japan does not read Latin text -- it TRANSLITERATES it
+#: into kana/kanji lookalikes and still reports high confidence, so nothing downstream can
+#: tell a reading from a garbling ("macro avg" -> "MaCrO コVB", "0.608" -> "ō.608", and on
+#: 452-260702-100-KS-452 page 1 `5φ穴` -> `Ｓゃ穴`). An engineering drawing is the worst
+#: possible page for that engine: it is almost entirely digits, Ø, R, t and material codes
+#: with a little Japanese around the edges, which is exactly the low-CJK page the OCR
+#: server's `prefers_latin_engine` was written to catch. The server has had the two-engine
+#: `auto` path all along and this lane never asked for it.
+#:
+#: Cost is bounded: the Latin pass runs ONCE, upright, only when the primary read comes
+#: back non-Japanese, and `pick_latin_result` discards it unless it covers the page. A
+#: deployment with no Latin model degrades to the primary engine, byte-identical to before.
+DIRECT_OCR_LANGUAGE = os.environ.get("FACTORY_DIRECT_OCR_LANGUAGE", "auto").strip()
 #: Below this many characters the ingest read is treated as "nothing usable". A drawing
 #: whose sidecar read is a handful of whitespace is not a drawing with little text; it is
 #: a drawing that was not read.

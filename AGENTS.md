@@ -15,6 +15,188 @@
 
 ## 0. RESUME — where things stand
 
+> 🟠 **2026-09-15 THE SHAPE FAMILY IS DECIDED FROM OCR TEXT AND NEVER FROM THE DRAWING — drafted, recorded, OFF.**
+> `classify_part_family(ocr_text)` decides plate / disk / shaft / bend / tray from **strings alone** and never looks at
+> the part. That is a judgement about SHAPE made without seeing the shape, on text that arrives as `ł3.2` when the JA
+> engine transliterates a gauge callout. It is load-bearing: **Pipeline A branches on it**, so a shaft becomes a
+> REVOLVE and a plate an EXTRUDE — a wrong family does not blur a number, it builds the wrong KIND of solid. The scar
+> is already in the source: *"Disk/flange before shaft: concentric φ drawings used to become shafts or bends."*
+> `page_triage` now carries a **`shape`** field on the call it ALREADY makes, so the answer is free. Asked in the
+> vocabulary of what is DRAWN (`flat_plate` / `bent_sheet` / `l_bracket` / `box_or_tray` …), not in this taxonomy — the
+> model should reason about the picture and the translation stays ours; `other` maps to nothing, never a guess.
+> 🔑 **RECORDED, ACTED ON BY NOBODY.** `source_pages.family_disagreement` is written on every run;
+> `FACTORY_FAMILY_FROM_VISION` is **`off`** (also `fill` — answer only where the text says `UNKNOWN` — and `on`).
+> `UNKNOWN` is not rare where it matters: it is reached when almost no dimensions parse, the garbled-fax case.
+> 🔑 **THE LINE, and it is not about cost:** vision for what something IS, deterministic code for where it is and
+> whether it is right. A shaft LOOKS like a shaft. A coordinate does not — a model's own bbox scored **IoU≈0** against
+> known positions on this stack, which is why the ink lane owns position and verify stays arithmetic.
+> 🔑 An existing guard fired and was RIGHT to: `test_it_asks_for_one_word_not_a_drawing` pinned the triage schema as
+> exactly three fields. It pinned a frozen LIST where the principle is "no geometry in the small question" — rewritten
+> to assert scalars only, small enums, no coordinate-shaped names, ≤5 fields; mutation-proved with a `bbox` field.
+> **GATES:** kernel **1543** · vision **947** · zero failures. Tracked as **K-037**.
+
+> 🟢 **2026-09-15 A CHILD PART NOW KEEPS ITS OWN TRACE — the multi-part branch stops being unreadable.**
+> Children ran with `NullRecorder()`, and that was the RIGHT first answer: a child writes the same `StageId`s as its
+> parent into the same `{job}/trace/trace.json`, so the parent's recorder would have the last child overwrite the
+> document's own trace. The cost was that a multi-part job produced **no stage trace for any of its parts** — and
+> every multi-part drawing in the corpus sits at the bottom (rk01 0.3 · nam182 0.0 · ks452 0.0, against 1.0/1.0/1.0/0.9
+> for the single-part ones). **All three holes found in this branch were dug out of source one at a time, because
+> there was nothing recorded to read**: a child never offered the repair a single-page job gets (4th instance of
+> registered-but-unreachable) · a joined document never verified · a joined document never repaired (9th instance).
+> Now `{job}/children/page-01/trace/`, named with the id `GET /parts` already shows and the prefix `combine_page_irs`
+> assigns, so a trace can be read against the part list. Fail-soft both ways — tracing off stays off
+> (`FACTORY_TRACE=0` is ONE kill switch), no job dir or an unusable directory returns `NullRecorder()`.
+> 🔑 **Raw model answers were never lost** and the first draft of this said they were: `recording()` is opened once
+> in the PUBLIC wrapper, so a child's `extraction_record` blobs already landed under the parent — which is how ks452's
+> children were caught returning `ha1`. What was missing is the reasoning BETWEEN them.
+> 🔑 Also worth keeping: the left branch of the flowchart is **not** missing pipeline steps. A child is a real
+> recursion, so 7–14 run inside each one. What the branch was missing is everything AFTER them — a joined document
+> returns straight out of `_verify_joined_document`, reaching neither the Mechanical Review repair nor
+> `finalize_verified`, and the API-level repair lives in `_refresh_verify_on_operator_ir`, the OPERATOR-EDIT path. So
+> until 2026-09-15 a fresh multi-part job had **no repair available to it at all**.
+> **GATES:** kernel **1543** · vision **947** · zero failures · 2 mutants proven red.
+
+> 🟠 **2026-09-15 THE MODEL COUNTED THE PARTS AND NOBODY WROTE IT DOWN.** The crop is made BEFORE the vision model
+> reads the part, and that ordering is right and measured — uncropped, part ②'s `4-φ9` leaks into part ①, and KS-452's
+> unpadded crops read `272 × 200`, a guess. But it makes a wrong split **UNRECOVERABLE**: every lane after the crop
+> reads the crop, so the model never sees the whole sheet again and can never say *"that was one part"*. And the split
+> was decided by ink contours + OCR ①②③ markers alone while `page_triage` — which runs BEFORE it — already asks every
+> page for `parts_drawn` and the pipeline kept only `kind`. `triage_pages_verdicts` now keeps the raw answer
+> (`drawing_map` / `parts_drawn_map` are its two views); the count is recorded per page as
+> `page_report.pages[].parts_drawn` and, when it differs from the ink, as `source_pages.parts_disagreement`.
+> 🔑 **RECORDED, ACTED ON BY NOBODY.** `FACTORY_PARTS_DRAWN_VETO` defaults to **0**, because the corpus does not yet
+> justify it — eleven drawings, eighteen pages, exactly ONE splits, so ink false-positives are rare, while turning it
+> on risks undoing a measured win (KS-452: three flat rectangles → four parts on the strength of that split). Flipping
+> it without a measured run would be the same mistake as reading a bare score (L-018). When on, the veto is
+> **DOWNWARD ONLY** — it may withhold a split the ink proposed, never create one, so a model counting three where the
+> ink found one changes nothing; no opinion never vetoes.
+> 🔑 **A mutant survived the first test pass and is worth remembering**: writing the veto as
+> `looked_parts != lone_page_parts` passes every obvious test, because no test exercised ink=2 / model=3 — the case
+> that separates "downward only" from "any disagreement". Added; both mutants now red.
+> **GATES:** kernel **1543** · vision **947** · zero failures.
+
+> 🔴 **2026-09-15 A DRAWING WAS BEING READ BY A JAPANESE-ONLY OCR ENGINE, AND THAT ENGINE DOES NOT READ LATIN — IT TRANSLITERATES IT.**
+> PaddleOCR-japan turns Latin glyphs into kana/kanji lookalikes **at high confidence**, so nothing downstream can tell
+> a reading from a garbling. The OCR server's own code says so and gives the examples (`"macro avg"` → `"MaCrO コVB"`,
+> `"0.608"` → `"ō.608"`), and on `452-260702-100-KS-452` page 1 `5φ穴` came back `Ｓゃ穴`. An engineering drawing is the
+> WORST possible page for that engine — almost entirely digits, Ø, R, t and material codes with a little Japanese
+> around the edges. **MEASURED against the server's own `prefers_latin_engine`: a typical drawing page scores
+> `cjk_ratio 0.000`, a drawing carrying `穴は13φ` and `曲げ` scores 0.148, both under the 0.30 ceiling — while a
+> Japanese covering letter scores 1.000 and is correctly left alone.** The server has had the two-engine `auto` path
+> all along (primary pass, then ONE upright Latin re-read only when the page reads non-Japanese, kept only if it
+> covers the page, fail-soft to primary).
+> **`FACTORY_DIRECT_OCR_LANGUAGE` defaulted to `japan` and is set by NO deployment**, so that default applied
+> everywhere — now `auto`. 🔑 **And the sidecar was already settled**: `h200-ingest-bringup.sh`,
+> `phase0-box/start_ocr_ingest.sh` and `shinrai-box-plane-up.sh` all export `SHINRAI_OCR_LANGUAGE=auto`;
+> **`shinrai-laptop-plane-up.sh` did not** — and that is the plane this session's entire corpus sweep ran on, so those
+> numbers were taken with the JA-only engine on the ALWAYS path. Now set. The sidecar's CODE default stays `ja`
+> because it serves Corporate and Education too; `auto` is a deployment choice.
+> **NOT CHANGED, because they need a measured run and not a guess** (`docs/planning/known-issues.md`):
+> **K-034** — `enrich_payload_with_doc_md` inserts the LLM reading at chunk 0 and KEEPS the garbled OCR chunks, and
+> `ocr_text_from_ingest` joins them all, so every number-miner reads both; ks452 ships gauges of 16 and 25 against a
+> stated 3.2. Keeping both readings is deliberate; what is missing is a measure of which to TRUST.
+> **K-035** — three separate VLM looks at one page (triage · extents · doc fusion). Each is justified by the
+> size-of-the-question rule, and merging small questions is exactly what `page_extents` was created to undo.
+> **GATES:** kernel **1543** · vision **947** · zero failures.
+
+> 🟢 **2026-09-15 FACTORY CAD: THE MODEL DECIDES WHAT A PAGE IS, AND A DEGRADED TUNNEL IS NO LONGER MISTAKEN FOR A REGRESSION.**
+> **A PAGE THE TEXT CANNOT READ IS STILL LOOKED AT.** Page kind was decided from OCR text alone, which fails on exactly
+> the pages that matter: `590-260625-9253-MH`'s page 1 scores under `DRAWING_SCORE_MIN`, so the record said
+> `kind: document` / `drawing_pages: []` / `no_drawing_page_found` about a sheet that plainly draws a part. New
+> `vision/page_triage.py` — a sibling of `page_extents.py`, built to the same rule that module proved (**ask for two
+> numbers and you get two numbers**): show Qwen the page and ask for THREE fields, `{kind, parts_drawn, has_dimensions}`.
+> A `form` that draws a dimensioned part IS a drawing (`is_a_drawing`) — the order-sheet-with-a-hand-drawn-part case.
+> The verdict is **UPGRADE-ONLY**: it can promote a page to `drawing`, never demote one the text already read as a
+> drawing, so a model wrong about a good page cannot take it away. `page_report` now carries `kind_source`
+> (`text` / `looked`) so the ledger says which lane decided. Fail-soft to `None`; `FACTORY_PAGE_TRIAGE=0` disables.
+> VERIFIED LIVE on MH: `kind: drawing`, `kind_source: looked`, `drawing_pages: [1]`. (Correcting an earlier claim of
+> mine: that misclassification was **not** blocking geometry outright.)
+> **A BETTER READ IS NOT REPLACED BY A WORSE ONE THAT MERELY FINISHED.** The older guards (`_pipeline_a_grounded`,
+> `_pipeline_a_outverifies`) sit under `if not vision_result.ok` and cannot fire while vision works — but the model
+> that broke `162-260701-940-BIN` did not fail, it read badly. `_keep_the_better_read` is asked in the **public
+> wrapper**, the only funnel every exit passes; asking it in the success branch and then in `finalize_verified`
+> (whose docstring says *"every route returns through here"*) both silently missed 596-BIN. **Eighth recorded
+> instance of an operator that is registered and unreachable.** A joined document is never swapped: children call the
+> inner pipeline, so the contextvar ends the loop holding the LAST CHILD's read, and preferring it would delete three
+> parts to fix a score.
+> 🔴 **A DEGRADED TUNNEL PRODUCES STABLE, REPEATABLE WRONG GEOMETRY THAT READS EXACTLY LIKE A CODE REGRESSION.**
+> This cost most of a session and **four wrong attributions** (conductor-per-child, `_document_lane_url`, "model
+> variance", and a bisect pointing at `pipeline_a.py`), each retracted. There was never a regression: restarting the
+> SSH tunnel made the **identical tree** go from 3 holes to **19**. `scratchpad/sweep.sh` now counts tunnel-log drops
+> **across** each job, not just probing the plane before and after — a ~4 min job can span a drop that heals before
+> the "after" probe, which is the dangerous case. Anything spanning a drop prints **SUSPECT** instead of a number.
+> Also learned the hard way: `git checkout HEAD --` reverted uncommitted work and I wrongly blamed "another editor";
+> and a bulk regex deleted **118 load-bearing lines**. Precise anchored edits on live files, always.
+> 🟠 **THE SKILL RULE IS LIVE AND MEASURABLY NOT ENOUGH.** `cad_extraction.md` gained **OUTPUT DISCIPLINE rule 5**
+> — every `dimensions[].target` must name an id declared in the same object, *model it or drop the dimension* — plus
+> a note that the examples own their ids (`ha1` was being copied out of the example into real readings). With that
+> rule live in the image, `596-BIN` still returned a dimension targeting `plate.t`, `225-KS` **five** targeting `h1`,
+> `tn7098` **eight**. Prompt-side instruction alone does not close it. **And the consequence I previously recorded
+> was wrong:** `dangling_targets` is a **re-sample predicate** in `extract_sketch_qwen9b.py`, not a gate — when the
+> attempts run out the answer is used anyway; the verifier's `dimension_target_missing` is deliberately narrower
+> (`<id>.w` / `<id>.h` only, because orphaned HOLE targets are ordinary and `feature_count_underfit` already reports
+> them), so a bare `h1` never reaches it. A deterministic answer is still OPEN.
+> **CLEANUP:** nine dead `ops/_tmp-*.sh` one-offs removed — each self-labelled *"Lab-only … Not a product gate"* /
+> *"One-shot H200 correction"*, all aimed at the expired-SSH H200 through a checkout path that no longer exists;
+> nothing referenced them but a doc table. `.dev-data/` gitignored. The 293 MB under `factory/` is `.venv`, needed.
+> **GATES:** kernel **1537** · vision **845** · zero failures (the kernel venv was missing `numpy`, which masqueraded
+> as 1 failure + 4 collection errors — environment, not code). **NOT COMMITTED** since `b17eb104`.
+> 🔵 **THE SWEEP RAN CLEAN (0 drops) AND FOUND NO REGRESSION — IT FOUND THAT THE INSTRUMENT IS WRONG.**
+> Nine drawings, zero SUSPECT. Five scored under the 2026-09-14 baseline and I reported five regressions. That was
+> wrong, and so was the instrument. **A VERIFY SCORE IS NOT MONOTONIC IN READING QUALITY.** `225-260702-100-KS`
+> scored **0.9 on 367 characters of OCR with `doc_markdown: 0` and `doc_lane: None`** — nothing had been read, so
+> nothing could contradict the model and no issue could be raised. On 4000 characters the SAME code scores **0.55,
+> twice, deterministically**, carrying one honest `feature_count_underfit`: the sheet calls out holes, the reader did
+> not place them, and it now says so. Every other "regression" is the same shape — `rk01` 2488→4000 chars and gains
+> `multi_part_drawing` because it really is a multi-part sheet; `nam182` goes from **0 characters and no geometry** to
+> a full read with **13 holes**; `ks452` LOSES 24 holes that had been raising `holes_off_plate` and
+> `hole_smaller_than_material`, i.e. they were invented. A blind pass and a correct read are indistinguishable by
+> score, **and the blind pass scores better**. Record `ocr_text` length, `doc_markdown` length and the lane beside
+> every score; when they differ, compare GEOMETRY, not scores. Lesson **L-018**.
+> Four causes were tested and killed on the way, none of them retracted after the fact: the **page triage** is
+> provably inert (`page_report` is built, stamped and never consulted by anything); **keep-A** never fired
+> (`kept_pipeline_a_over_vision` null on all nine); **doc-lane starvation** was an artifact of reading the parent
+> record of a join, which rebuilds metadata (the lane ran on every one); and the removed **`form_only_recheck`**
+> enrich could not have fired, because `form_without_drawing_geometry` is False on all four sheets.
+> 🔴 **THE MODEL PLANE IS SINGLE-SLOT.** A second container running one parallel job took the plane DOWN and
+> marked three jobs of a repeat pass SUSPECT with **zero tunnel drops**. Everything that measures must be serial.
+> 🛠 **ALL FIVE REAL DEFECTS FIXED, unit-gated; end-to-end UNMEASURED because the box went unreachable.**
+> **A JOINED DOCUMENT IS NOW REPAIRED, NOT ONLY JUDGED.** Last session gave a multi-part join its first
+> `verify_report` — and it stamped the report and stopped there, so the joined IR was the one geometry in this
+> pipeline that could be told exactly what was wrong with it and never offered an operator that fixes it.
+> `repair_unbuildable_geometry` is reached from Mechanical Review and from `finalize_verified`; a join returns
+> through NEITHER. **Ninth recorded instance of registered-but-unreachable.** `182-260302-NAM` shipped **0.0 and no
+> solid** on one arc claiming R5 across a 40 mm chord while `arc_to_chord` — written for exactly that, gated on
+> exactly that code — sat unreached; `452-KS-452`'s `dimension_mismatch` / `feature_count_underfit` /
+> `bend_geometry` are answered by `dimension_match` / `perimeter_holes` / `bend_l_profile`. 🔑 **A REPAIR MAY NOT
+> COST A BODY** — the one rule a join needs and a single part never does: every operator was written for ONE part,
+> so turned loose on four laid out side by side the cheapest way to answer a complaint about part three is to stop
+> having part three, and `repair_verifies_better` would approve because the score goes up.
+> **AN ANSWER IS MADE TO AGREE WITH ITSELF.** 29 of 40 stored extractions reference an id they never declared, and
+> it is TWO faults needing opposite answers. A NAMING slip (`plate.t` against an entity called `outline`) is renamed
+> deterministically **when exactly one candidate exists** — nothing invented, and it no longer costs a re-sample
+> (`residual_dangling`). A feature the model measured, wrote a cut op for and never declared — ks225 returned four
+> `extrude/cut` ops against `h1`..`h4`, five dimensions measuring them, the `hole_position` clarify, and
+> `features: []` — has NO centre anywhere to compute from (not OCR, not ink: `detect_circles` raw_count 0), so
+> `undeclared_features` asks for it once, the size of question `page_extents` proved. Guards: only ids the answer
+> itself referenced, the first pass's diameter WINS (it locates, it does not re-size), a centre must be strictly
+> inside the outline, and each feature stands alone — unlike a perimeter pattern, these are independent measurements.
+> **A HOLE MEASURED TWICE IS ONE HOLE.** `_dimensioned_but_unmodelled` counted DIMENSIONS, so ks225's
+> `linear 180 -> h1` plus `radius 9 -> h1` read as two features and the operator was told "~5 holes" about a sheet
+> whose reader had seen four — a number that also sends the repair gate hunting a hole nobody drew.
+> **A LOOPED DOC-LANE PAGE IS RE-READ ONCE OFF GREEDY.** Degenerate repetition is what greedy decoding does when it
+> sticks, so re-asking at t=0 returns the same loop by construction; tn7098 reached every downstream reader with
+> **187 characters**. One page, one retry, only after a loop is detected, and if both loop the older discard stands.
+> The measured greedy default (t=0.05 turned one sheet into 1,129 vs 44,059 chars) is untouched for every clean page.
+> **GATES:** kernel **1543** · vision **947** · zero failures · 3 mutants proven red (repair-not-called,
+> body-count-guard-removed, loop-never-detected). **NOT COMMITTED** since `b17eb104`.
+> **NEXT:** re-run the nine-drawing sweep when the box returns, comparing GEOMETRY and text yield rather than bare
+> scores (**L-018**) · **do NOT revert anything, no code regression exists** · plate A's 7 holes remain unplaceable
+> from evidence (`detect_circles` `raw_count: 0`) and are correctly refused rather than fabricated.
+
+> 🟢 **2026-09-14 FACTORY CAD: QWEN ALWAYS LOOKS; THE SKIP-SCORE IS GONE.**
+> Pipeline A is a candidate. Every drawing reaches Qwen3.5-9B. There is no `FACTORY_PIPELINE_A_MIN_CONF`, no `skipped_vlm`, no `combined_conf = min(conf, qa.score)`, no `PipelineAResult.confidence`, no job `pipeline_a_confidence`. Stage evidence scores (constraint graph / CAD workspace / OCR-bound share) remain on the engineering trace; they do not skip the model. Keep-A fires only when the VLM does not return `ok`. Live map: `docs/factory/FACTORY-END-TO-END-PIPELINE.md`.
+
 > 🟢 **2026-09-14 FACTORY CAD: THE CUSTOMER FAX READS AS FOUR PARTS, AND A JOINED DOCUMENT IS FINALLY VERIFIED.**
 > Full report: `docs/factory/STL-GATE-ON-THE-BOX-2026-09-05.md` **§36**. One sheet in the eleven-drawing customer
 > corpus — `452-260702-100-KS-452`, a three-page Metalman fax — exercised more of the reader's assumptions than the
@@ -206,13 +388,14 @@
 > **Also this slice:** Spec↔Review sync · Generate no-op (stale verify_report) · L-profile bend repair · operator_confirmed soft gates · FE clarify/pipeline dock. Kernel tests green (`test_merge` + thickness cases).
 > **NEXT:** formed/hopper multi-view IR (not flat plate); full `--limit 10` tier API + browser gates.
 
-> 🟢 **2026-07-08 FACTORY PIPELINE v2 SHIPPED (Pipeline A strangler) — deterministic drawing parse → constraint graph → SketchIR → CadQuery/STEP; VLM fallback only.**
+> ⚠ **SUPERSEDED 2026-09-14:** Qwen runs on **every** drawing. There is no confidence skip.
+> 🟢 **2026-07-08 FACTORY PIPELINE v2 SHIPPED (Pipeline A strangler) — deterministic drawing parse → constraint graph → SketchIR → CadQuery/STEP; then VLM.**
 > **Decision:** evolve in-place (`projects/shinrai/factory/`), NOT full scrap. Default `FACTORY_PIPELINE_MODE=pipeline_a` (rollback `fugu_legacy`).
-> **Spine:** `vision/dispatch.py` → `engineering_parser/` → `kernel/constraint_graph.py` + `ir_from_constraints.py` → `verify` + `qa_drawing.py` → emit; Qwen9B VLM only when confidence < `FACTORY_PIPELINE_A_MIN_CONF` (0.72).
+> **Spine:** `vision/dispatch.py` → `engineering_parser/` → `kernel/constraint_graph.py` + `ir_from_constraints.py` → `verify` + `qa_drawing.py` → emit; Qwen9B VLM on every drawing.
 > **P5.4 bend kernel:** SketchIR `sheet_bend` op + L-profile polygon IR; `verify.py` no longer blocks formed parts when bend ops present.
 > **Timeouts:** `FACTORY_PIPELINE_TIMEOUT=1800` (BE + FE poll 1_800_000 ms). PixelRAG deferred until Pipeline A fails on ingest OCR; complex cap `FACTORY_PIXELRAG_COMPLEX_MAX_PAGES=12`.
 > **STEP:** `emit_cadquery.py` AP242 with fail-soft fallback to default STEP export (compile sidecar validates header).
-> **WS verified:** `ops/ws-factory-workflow-verify.sh` on `ja_plate_t10.png` → **`ready` in ~8min**, Pipeline A metadata (`confidence=0.83`, `pipeline_a_skipped_vlm`), STL 684B; tier eval `--limit 2` running (`/tmp/pipeline-v2-tier-eval.log`).
+> **WS verified:** `ops/ws-factory-workflow-verify.sh` on `ja_plate_t10.png` → **`ready` in ~8min**, Pipeline A metadata, STL 684B; tier eval `--limit 2` running (`/tmp/pipeline-v2-tier-eval.log`).
 > **Baseline before v2 (browser 30-doc):** easy 3/10 ready · standard 0/10 · complex 0/10 (7 timeout @900s). **NEXT:** full `--limit 10` tier API + browser gates; tune eng-parser for standard tier lift.
 
 > 🟢 **2026-07-02 (later) SINGLE-GENIUS RESTORED + FACTORY VISION CONSOLIDATED — the brain is repo-owned + restart-safe again, with real VRAM headroom.**
@@ -272,7 +455,7 @@
 > (`shared.mcp.doc_processing_server`, backend=local, GPU). **Hardened replacement committed:** `projects/shinrai/ingest/
 > unlimited-ocr/` (Dockerfile + FastAPI `/v1/parse` wrapping `model.infer_multi` → `<PAGE>` markdown; CUDA 12.9 base;
 > eager/SDPA attn — no flash-attn, runs on the Ada sm_89 card). Cutover of :9010 to the container = low-risk follow-up (do
-> in a window; don't kill the sibling process blind). **FACTORY sketch** = Pipeline A default + Qwen9B VLM fallback on `:8009`; Unlimited-OCR owns generic doc parsing. mmproj on the E4B (:8004) present but unused for docs.
+> in a window; don't kill the sibling process blind). **FACTORY sketch** = Pipeline A candidate then Qwen9B on `:8009` every drawing; Unlimited-OCR owns generic doc parsing. mmproj on the E4B (:8004) present but unused for docs.
 
 > 🟢 **2026-07-02 PA-GRADE FIXES LIVE + BRAIN-TOPOLOGY MEASURED (founder session).** Two ship-and-verified fixes (commit
 > `de93524`): **(1) conversation memory no longer fractures** — chat turns previously rerouted to the fast-lane runtime
@@ -778,7 +961,7 @@ JP-scan char-bigram recall 0.907 @16s/page; born-digital fast path 0.3s.
 - UI/FE work is not done until committed, pushed to origin main, WS-deployed, and visible on live product-scoped URLs; sign-off requires live browser verify on product-scoped routes. `docs/DESIGN-LANGUAGE.md` is the binding craft contract — redesign pages one-by-one as agent cockpits (§1: what is mine · what needs me · one-tap genius actions). Factory operator surfaces treat users as professionals: no duplicate RFQ-flow step rails (sidebar + page banners), no onboarding-style workflow banners; Sketch uses a compact single-row toolbar with status inline. Sketch Review/clarify must size dynamically to the work (all holes/features, not a fixed plate+1-hole form), stay in sync with Extracted Spec (prefer labeled dims over collapsed entity sizes), and auto-minimize when status is `ready` (Edit reopens); never leave a silent Generate-design no-op.
 - Email and Calendar cockpits should mirror Gmail edge-to-edge layout (toolbar with working prev/next + essential actions only, list/reader split, full-bleed reader; omit redundant page titles when side nav shows context). Inline email AI overview/summarize is OK in reader chrome (same fast-lane AI) but must not duplicate AssistantDock or add a separate agent rail; remove stale, non-working, or non-functional controls (including bulk-select checkboxes until select-all works). Email reader = unified scroll surface (Reply/Forward scroll with body; forward without AI; theme-matched HTML iframe, not a white card).
 - Meeting transcriptions, email AI overviews/summaries, calendar event copy, and generated minutes follow the selected UI locale (`ja`/`en`); agent chat responses mirror the query language; AI-drafted email replies follow the source email's language until the user explicitly requests otherwise. Factory RFQ cockpit (locked exhibition design) uses discrete JA/EN UI language selection — chrome follows the locale switch, not mixed-language labels on one screen.
-- Workstation-side stack (memory, models, DB, prompts, agents) should be genius-architected: fail-closed, observable, locale-correct, on-prem-only for tenant data. Evolve Factory in-place via Pipeline A strangler (`FACTORY_PIPELINE_MODE=pipeline_a`) — do not full-scrap the RFQ cockpit, moat, FE, or eval harness. FACTORY CAD = deterministic drawing parse → constraint graph → SketchIR → verify → CadQuery/STEP (VLM proposal-only fallback + 26B QA reverify) — not raw model-emitted SCAD; CAD-J-space (primitives→constraints→features→executable CadQuery/STEP) is the target internal workspace, not a magical VLM “see→invent solid” path. Factory tier gates: prefer API eval (`ops/ws-factory-pixelrag-tier-eval.sh`) + small `--limit 3` / 1-doc-per-tier browser smoke over serial 30-doc browser runs (~10–12h); never restart `shinrai-factory` mid-browser-run; clear overlapping factory jobs / hung Unlimited-OCR before gates (GPU contention looks like “Failed to fetch” / endless extracting). Pipeline A runs on ingest OCR before PixelRAG when ready; PixelRAG+Qwen9B page fusion is the main pre-3D time sink — emit/render is fast once IR is good. Quote/order forms without drawable geometry fast-path to `form_only_no_drawing` clarify. Customer handwriting/notes/crossed-out corrections should be classified separately from labeled geometry and clarified in the Factory assistant chat for operator verify before IR commits. Factory **Run sample** must load verified `handwritten-sketch` eval corpus fixtures (IR + PNG + SCAD emit pass) via the `/samples` API — never hardcoded fake inline IR. Sketch uploads must never show misleading placeholder 3D CAD when vision/OCR cannot infer geometry — surface honest `needs_review`/`vision_degraded` errors instead. Operator **Generate design** must re-verify on submit (never resubmit a stale failed `verify_report`); best-estimate underfit CAD after confirm is not quote-ready when cutouts/hole patterns are missing.
+- Workstation-side stack (memory, models, DB, prompts, agents) should be genius-architected: fail-closed, observable, locale-correct, on-prem-only for tenant data. Evolve Factory in-place via Pipeline A strangler (`FACTORY_PIPELINE_MODE=pipeline_a`) — do not full-scrap the RFQ cockpit, moat, FE, or eval harness. FACTORY CAD = deterministic drawing parse → constraint graph → SketchIR → verify → CadQuery/STEP (Qwen3.5-9B topology proposal on every drawing + 26B QA reverify) — not raw model-emitted SCAD; CAD-J-space (primitives→constraints→features→executable CadQuery/STEP) is the target internal workspace, not a magical VLM “see→invent solid” path. Factory tier gates: prefer API eval (`ops/ws-factory-pixelrag-tier-eval.sh`) + small `--limit 3` / 1-doc-per-tier browser smoke over serial 30-doc browser runs (~10–12h); never restart `shinrai-factory` mid-browser-run; clear overlapping factory jobs / hung Unlimited-OCR before gates (GPU contention looks like “Failed to fetch” / endless extracting). Pipeline A runs on ingest OCR before PixelRAG when ready; PixelRAG+Qwen9B page fusion is the main pre-3D time sink — emit/render is fast once IR is good. Order forms and photos continue through Pipeline A and Qwen rather than stopping with no 3D. Customer handwriting/notes/crossed-out corrections should be classified separately from labeled geometry and clarified in the Factory assistant chat for operator verify before IR commits. Factory **Run sample** must load verified `handwritten-sketch` eval corpus fixtures (IR + PNG + SCAD emit pass) via the `/samples` API — never hardcoded fake inline IR. Sketch uploads must never show misleading placeholder 3D CAD when vision/OCR cannot infer geometry — surface honest `needs_review`/`vision_degraded` errors instead. Operator **Generate design** must re-verify on submit (never resubmit a stale failed `verify_report`); best-estimate underfit CAD after confirm is not quote-ready when cutouts/hole patterns are missing.
 - Corporate, Education, and FACTORY SKUs must stay separate products with shared chrome patterns and shell/agent UI parity; manufacturing surfaces (Drawings/Sketch/Quotes/Factory Email) belong under FACTORY only, not Corporate/Education, and never surface sibling-product branding (sarkaar, hermes) in the SHINRAI client.
 - Never paste credentials or app passwords in chat or git. The Core bootstrap password belongs only in its bounded
   operator secret file; tenant-private IMAP/OAuth secrets remain in validated WS `~/.shinrai/product.env`.
@@ -801,4 +984,4 @@ JP-scan char-bigram recall 0.907 @16s/page; born-digital fast path 0.3s.
 - FACTORY is its own product data plane: core users/memberships stay in core DB, but factory product data uses `SHINRAI_FACTORY_DB_PATH` (default `{core_dir}/factory/shinrai.db`), separate blob storage, separate `gbrain-factory:8210` volume/service, factory-scoped Gmail OAuth/email sync, and `SHINRAI_AGENT_RUNTIME_URL_FACTORY` (runtime `:8805`).
 - P8·4 Google OAuth live (four Gmail/Calendar moat executors; inline Connect on Settings/Email/Calendar; callback `https://shinrai-api.shristyverse.com/agent/oauth/google/callback`). App creds live in WS `~/.shinrai/product.env`; mailbox linking requires manual Connect Google in a normal browser — Google blocks automated sign-in. Gotchas: `redirect_uri_mismatch` = GCP Authorized redirect URIs; `invalid_client` = refresh client secret + restart `core-be`.
 - Email/meetings pipeline: sandboxed email iframe CSP must allow `https:` passive img/font/style loads (sandbox still blocks scripts); Gmail parser compares `mimeBase()` only so `text/html; charset=UTF-8` matches; email triage/overview cache keys on `output_locale` and re-generates on UI-locale mismatch; BE classify/triage/overview use signature prompts in `prompts.ts` via `buildMessages`; meeting ASR upload passes UI locale and minutes follow session language; empty calendar window opens ad-hoc meeting workspace; `GET /agent/files/:id/audio` ffmpeg-transcodes exotic recording formats (incl. iPhone `.qta`) for HTML5 playback.
-- FACTORY sketch CAD pipeline (`projects/shinrai/factory/`; sidecar **`factory:8420`** / host `:8420`): **Pipeline v2 default** `FACTORY_PIPELINE_MODE=pipeline_a` (rollback `fugu_legacy`). **Spine:** `vision/dispatch.py` → `engineering_parser/` → `kernel/constraint_graph.py` + `ir_from_constraints.py` → `verify` + `qa_drawing.py` → emit; Qwen3.5-9B VLM only when confidence < `FACTORY_PIPELINE_A_MIN_CONF` (0.72). **Doc lane:** PixelRAG (`FACTORY_DOC_LANE=pixelrag`) deferred until Pipeline A ingest-OCR pass fails — then Unlimited-OCR + per-page Qwen9B fusion; complex PDFs cap `FACTORY_PIXELRAG_COMPLEX_MAX_PAGES=12`. **P5.4 bend kernel shipped:** SketchIR `sheet_bend` op + L-profile polygon IR; `verify.py` no longer blocks formed parts when bend ops present. **Timeouts:** `FACTORY_PIPELINE_TIMEOUT=1800` (BE + FE `waitForFactoryJob` poll `1_800_000` ms). **STEP:** `emit_cadquery.py` AP242 with fail-soft fallback to default STEP export. SketchIR **holes live in `features[]`**, not `entities[]`; **26B genius on `:8003`** owns designer brief + QA reverify; **Qwen9B on `:8009`** = doc Worker + VLM fallback (`ops/ws-qwen9b-vision.sh`). `clarify_policy.py` soft vs hard blockers; `needs_clarify`/hard blockers skip SCAD/render; no placeholder plate IR when geometry unknown. Operator edit/Generate must **re-verify** (stale `verify_report` on PATCH → silent 422/`needs_clarify` with empty UI). Prefer larger labeled plate dims over collapsed entity sizes; reject implausible hole Ø (spacing misread as diameter). Panel/plate wording must not force shaft from hole-diameter lists; operator mode = Flat plate / Revolved / Polygon + confirm can soften underfit for best-estimate emit. **Tier eval:** API `ops/ws-factory-pixelrag-tier-eval.sh`; browser serial gate `ops/browser-factory-tier-verify.mjs` (~12–30 min/doc, ~10–12h for 30 docs) — prefer 1-doc-per-tier smoke when GPU is contended. **Manufacturing truth** = SketchIR→deterministic CAD→STEP/DXF/OpenSCAD; mesh preview eval-only. Exhibition target = RFQ cockpit (email→case→GBrain→CAD review→mitsumori→moat→send). Known gaps: eng-parser/OCR still underfit slots/full hole patterns on standard/complex; clarify UX historically felt “same for every doc” when bound to broken plate+1-hole IR; `FactoryToleranceTable` low contrast on dark viewport.
+- FACTORY sketch CAD pipeline (`projects/shinrai/factory/`; sidecar **`factory:8420`** / host `:8420`): **Pipeline v2 default** `FACTORY_PIPELINE_MODE=pipeline_a` (rollback `fugu_legacy`). **Spine:** `vision/dispatch.py` → `engineering_parser/` → `kernel/constraint_graph.py` + `ir_from_constraints.py` → `verify` + `qa_drawing.py` → emit; Qwen3.5-9B VLM on **every** drawing (no skip-score; `FACTORY_PIPELINE_A_MIN_CONF` / `pipeline_a_confidence` do not exist). **Page triage:** one Qwen look per page (`vision/page_triage.py`, `FACTORY_PAGE_TRIAGE=1`) answers `{kind, parts_drawn, has_dimensions}` so a page whose OCR text cannot classify it is still classified; **upgrade-only** (never demotes a page the text already read as a drawing), fail-soft to `None`, recorded as `page_report.kind_source`. **Doc lane:** PixelRAG (`FACTORY_DOC_LANE=pixelrag`) deferred until Pipeline A ingest-OCR pass fails — then Unlimited-OCR + per-page Qwen9B fusion; complex PDFs cap `FACTORY_PIXELRAG_COMPLEX_MAX_PAGES=12`. **P5.4 bend kernel shipped:** SketchIR `sheet_bend` op + L-profile polygon IR; `verify.py` no longer blocks formed parts when bend ops present. **Timeouts:** `FACTORY_PIPELINE_TIMEOUT=1800` (BE + FE `waitForFactoryJob` poll `1_800_000` ms). **STEP:** `emit_cadquery.py` AP242 with fail-soft fallback to default STEP export. SketchIR **holes live in `features[]`**, not `entities[]`; **26B genius on `:8003`** owns designer brief + QA reverify; **Qwen9B on `:8009`** = doc Worker + VLM fallback (`ops/ws-qwen9b-vision.sh`). `clarify_policy.py` soft vs hard blockers; `needs_clarify`/hard blockers skip SCAD/render; no placeholder plate IR when geometry unknown. Operator edit/Generate must **re-verify** (stale `verify_report` on PATCH → silent 422/`needs_clarify` with empty UI). Prefer larger labeled plate dims over collapsed entity sizes; reject implausible hole Ø (spacing misread as diameter). Panel/plate wording must not force shaft from hole-diameter lists; operator mode = Flat plate / Revolved / Polygon + confirm can soften underfit for best-estimate emit. **Tier eval:** API `ops/ws-factory-pixelrag-tier-eval.sh`; browser serial gate `ops/browser-factory-tier-verify.mjs` (~12–30 min/doc, ~10–12h for 30 docs) — prefer 1-doc-per-tier smoke when GPU is contended. **Manufacturing truth** = SketchIR→deterministic CAD→STEP/DXF/OpenSCAD; mesh preview eval-only. Exhibition target = RFQ cockpit (email→case→GBrain→CAD review→mitsumori→moat→send). Known gaps: eng-parser/OCR still underfit slots/full hole patterns on standard/complex; clarify UX historically felt “same for every doc” when bound to broken plate+1-hole IR; `FactoryToleranceTable` low contrast on dark viewport.

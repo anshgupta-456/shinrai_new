@@ -264,7 +264,7 @@ overwrite). Two runs are compared by diffing `metrics.json` / `manifest.json`.
 
 Sections: Executive Summary → Status Distribution → Model Accuracy (facets, P/R/F1,
 per tier) → **Failure Breakdown (MODEL vs INFRA vs INCONCLUSIVE)** → Pipeline-Stage
-Metrics (where each terminal status was decided; Pipeline-A skip rate; OCR
+Metrics (where each terminal status was decided; Pipeline A candidate rate; OCR
 contribution) → Latency (P50/P95/P99 per stage) → Per-Dataset → Top Failures →
 Recommendations (auto-flag against `evaluation.thresholds`). The headline always
 separates the three failure classes; `false_ready > 0` is called out as a release blocker.

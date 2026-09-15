@@ -11,6 +11,19 @@ by what the OCR happened to spell, and a drawn view is not made of words.
 STATUS 2026-09-11: **NOT WIRED, AND NOT YET CORRECT.** Kept as a measured record of
 what does not work, so the next attempt does not repeat it. Nothing imports this.
 
+UPDATE 2026-09-15: **THE PROBLEM IN `WHY` ABOVE HAS AN ANSWER, AND IT IS NOT THIS ONE.**
+`page_triage.py` asks the vision model what the page is -- three fields, upgrade-only,
+fail-soft -- and `page_report` records `kind_source: text | looked`. `590-260625-9253-MH`
+went from `kind: document` / `no_drawing_page_found` to `kind: drawing`. So a page whose
+OCR text cannot classify it is now classified WITHOUT locating the drawn view at all:
+"is this a drawing?" turned out to be a much smaller question than "where on the page is
+the drawing?", and only the small one had to be answered to stop losing pages.
+
+This file stays for the SECOND question, which is still open and still unsolved here:
+CROPPING to the drawn view (what `view_crops` / `part_crops` do from other evidence).
+If you pick that up, start from the closed-loops / arcs / witness-lines property named
+below -- density, connectivity and line length are measured dead ends.
+
 Three approaches were tried against the 9-page RFQ `192-260302-792-DUY-192` and all
 three found the TITLE BLOCK instead of the drawn view. The overlay was rendered and
 looked at, which is the only reason this is known:

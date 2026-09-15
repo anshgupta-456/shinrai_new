@@ -1,8 +1,115 @@
 # STATUS — SHINRAI rebuild · one-glance current state
-> Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社 · last updated 2026-09-14
+> Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社 · last updated 2026-09-15
 > **Read this first on resume.** Deep detail: AGENTS.md §0. Plan: ROADMAP.md.
 
 ## Where we are
+🟠 **2026-09-15 SHAPE FAMILY FROM THE LANE THAT CAN SEE — drafted, recorded, OFF (K-037).**
+`classify_part_family(ocr_text)` decides plate / disk / shaft / bend from OCR STRINGS and never looks at the drawing,
+on text that arrives as `ł3.2` when the JA engine transliterates a gauge. Pipeline A branches on it — a shaft is a
+REVOLVE, a plate an EXTRUDE — so a wrong family builds the wrong KIND of solid. `page_triage` now carries a `shape`
+field on the call it already makes (free), asked in the vocabulary of what is DRAWN. The disagreement is written to
+`source_pages.family_disagreement` on every run; `FACTORY_FAMILY_FROM_VISION` is **off** (`fill` / `on` available).
+🔑 The line: **vision for what something IS, deterministic code for where it is and whether it is right** — a model
+bbox scored IoU≈0 against known positions on this stack, so the ink lane keeps coordinates.
+
+🟢 **2026-09-15 A CHILD PART KEEPS ITS OWN TRACE.** Children ran with `NullRecorder()` — right at first (a child
+writes the same `StageId`s into the same `{job}/trace/trace.json`, so the parent's recorder would let the last child
+overwrite the document's trace), but it left a multi-part job with **no stage trace for any of its parts**, and every
+multi-part drawing in the corpus sits at the bottom. All three holes found in that branch were dug out of source one
+at a time because nothing was recorded. Now `{job}/children/page-01/trace/`, named with the id `GET /parts` shows.
+Fail-soft: tracing off stays off; no job dir or an unusable directory returns `NullRecorder()`.
+🔑 **The left branch is not missing pipeline steps** — a child is a real recursion, so 7–14 run inside each one.
+What it was missing is everything AFTER: a join returns straight out of `_verify_joined_document`, reaching neither
+the Mechanical Review repair nor `finalize_verified`, and the API repair is on the OPERATOR-EDIT path. So until today
+a fresh multi-part job had **no repair available at all**.
+
+🟠 **2026-09-15 THE MODEL COUNTED THE PARTS; NOW IT IS WRITTEN DOWN (and acted on by nobody).** The crop happens
+BEFORE the vision model reads the part — deliberate and measured (uncropped, part ②'s `4-φ9` leaks into part ①) — but
+that makes a wrong split unrecoverable: after the crop the model never sees the whole sheet again. `page_triage`
+already asked every page for `parts_drawn` and only `kind` was kept. Now recorded per page
+(`page_report.pages[].parts_drawn`) and as `source_pages.parts_disagreement` when it differs from the ink count.
+**`FACTORY_PARTS_DRAWN_VETO` defaults to 0** — the corpus splits one page in eighteen, so acting on it now would risk
+undoing the measured KS-452 win on a model's say-so. Downward-only when enabled: it can withhold a split, never
+invent one.
+
+🔴 **2026-09-15 THE DETERMINISTIC LANE WAS THE ONE HALLUCINATING.** PaddleOCR-**japan** does not read Latin text,
+it TRANSLITERATES it into kana/kanji lookalikes **at high confidence** — the OCR server's own source says so
+(`"0.608"` → `"ō.608"`), and on ks452 page 1 `5φ穴` came back `Ｓゃ穴`. A confident wrong number is indistinguishable
+from a confident right one, and OCR outranks the model in the evidence hierarchy. An engineering drawing is the worst
+possible page for that engine: measured against the server's own `prefers_latin_engine`, a typical drawing scores
+`cjk_ratio 0.000` and one carrying `穴は13φ` / `曲げ` scores 0.148 — both under its 0.30 ceiling — while a Japanese
+covering letter scores 1.000 and is correctly left alone. The server has had a two-engine `auto` mode all along.
+`FACTORY_DIRECT_OCR_LANGUAGE` defaulted to `japan` and was set by NO deployment → now `auto`. The sidecar was already
+settled everywhere except `shinrai-laptop-plane-up.sh` — **the plane this session's whole corpus sweep ran on**, so
+those numbers were taken with the JA-only engine on the always-path. Now set.
+📋 **Not changed, because they need a measured run:** **K-034** the LLM reading is concatenated with the garbled OCR
+one and every number-miner reads both (ks452 ships gauges 16/25 against a stated 3.2); **K-035** three VLM looks at
+one page. Both recorded rather than guessed at.
+
+**▶ 2026-09-15 THE MODEL DECIDES WHAT A PAGE IS — and a flapping tunnel is no longer mistaken for a regression.**
+✅ **A page the text cannot read is still looked at.** Page kind came from OCR text alone, which fails on exactly the
+pages that matter: MH page 1 scores below `DRAWING_SCORE_MIN`, so the record said `kind: document` /
+`no_drawing_page_found` about a sheet that plainly draws a part. `vision/page_triage.py` shows Qwen each page and asks
+for three fields — `{kind, parts_drawn, has_dimensions}` — the same *ask-a-small-question* discipline that made
+`page_extents.py` work. A `form` that draws a dimensioned part IS a drawing. **Upgrade-only**: it can promote a page,
+never demote one the text already read as a drawing. `page_report` records `kind_source` (`text` / `looked`).
+Fail-soft; `FACTORY_PAGE_TRIAGE=0` disables. Live on MH: `kind: drawing`, `kind_source: looked`, `drawing_pages: [1]`.
+✅ **A better read is not replaced by a worse one that merely finished.** The old keep-A guards only fire when vision
+FAILS; the model that broke 162-BIN finished and read badly. `_keep_the_better_read` is asked in the public wrapper —
+the only funnel every exit passes (two earlier placements silently missed 596-BIN). A joined document is never
+swapped for one child's plate.
+🔴 **A degraded tunnel gives stable, repeatable WRONG geometry.** It cost four wrong regression attributions,
+all retracted — there was no regression; restarting the tunnel took the identical tree from 3 holes to **19**.
+`scratchpad/sweep.sh` now counts tunnel-log drops **across** each job (a 4-minute job can span a drop that heals
+before an after-probe) and prints SUSPECT instead of a number.
+🟠 **The new skill rule is live and measurably not enough.** `cad_extraction.md` rule 5 (every
+`dimensions[].target` must name something declared in the same object) is in the running image, and 596-BIN still
+returned one dangling target, 225-KS five, tn7098 eight. It is a **re-sample predicate**, not a gate — the answer is
+used once attempts run out. A deterministic answer is still open.
+🧹 Nine dead `ops/_tmp-*.sh` H200 one-offs removed; `.dev-data/` gitignored.
+🔵 **SWEEP RUN CLEAN (0 tunnel drops), AND IT FOUND NO REGRESSION — IT FOUND A BROKEN INSTRUMENT.**
+Five of nine scored under the 2026-09-14 baseline and it was written up as five regressions. It was not.
+`ks225` scored **0.9 on 367 characters of OCR and no doc markdown** — nothing was read, so nothing could
+contradict the model; on 4000 characters the same code scores **0.55 twice**, with one honest
+`feature_count_underfit` (the sheet calls out holes, the reader did not place them). `rk01` 2488→4000 chars
+gained `multi_part_drawing` because it really IS multi-part. `nam182` went from **0 chars / no geometry** to
+13 holes. `ks452` lost 24 holes that were raising `holes_off_plate` — they were invented.
+**A verify score is only comparable against one with comparable text yield; read less and it goes UP.**
+See `docs/planning/lessons-learned.md` **L-018**. Compare GEOMETRY across that gap, not scores.
+**REAL defects the clean run exposes** (independent of score): `ks225` places none of its called-out holes ·
+`nam182` `path_geometry_invalid` · `ks452` 8 holes against a 19-hole ground truth · `tn7098` doc lane refuses
+to enrich (`pixelrag looped (ratio 0.936)`, 187 chars) · dangling `dimensions[].target` on **all nine**.
+🛠 **ALL FIVE DEFECTS FIXED (unit-gated; end-to-end UNMEASURED — the box is unreachable).**
+✅ **A joined document is now REPAIRED, not only judged.** Last session gave a multi-part join
+its first `verify_report`; it stamped the report and stopped. So the joined IR was the one
+geometry here that could be told exactly what was wrong and never offered an operator that
+fixes it — `repair_unbuildable_geometry` is reached from Mechanical Review and from
+`finalize_verified`, and a join returns through neither. **Ninth instance of registered-but-
+unreachable.** `nam182` shipped 0.0/no solid on one arc claiming R5 across a 40 mm chord while
+`arc_to_chord`, written for exactly that, sat unreached; `ks452`'s `dimension_mismatch` /
+`feature_count_underfit` / `bend_geometry` are answered by three more. **A repair may not cost
+a body** — the operators were written for ONE part, and the cheapest way to satisfy a complaint
+about part three is to stop having part three.
+✅ **An answer is made to agree with itself.** 29 of 40 stored extractions reference an id they
+never declared, and it is TWO faults: a naming slip (`plate.t` against an entity called
+`outline`) is renamed when exactly one candidate exists, nothing invented; a feature the model
+measured, wrote a cut op for and never declared has no centre anywhere to compute from, so
+`undeclared_features` asks for it once — first pass's diameter wins, an unreferenced id is
+refused, a centre off the part is refused, each feature stands alone.
+✅ **A hole measured twice is one hole.** `_dimensioned_but_unmodelled` counted DIMENSIONS, so
+ks225's `linear 180 -> h1` + `radius 9 -> h1` read as two, and the operator was told "~5 holes"
+on a sheet whose reader saw four.
+✅ **A looped doc-lane page is re-read once off greedy.** Repetition is what greedy decoding does
+when it sticks; re-asking at t=0 returns the same loop by construction. tn7098 went to every
+reader with 187 characters. One page, one retry, only after a loop — the measured greedy default
+stands for every page that reads cleanly.
+**GATES:** kernel **1543** · vision **947** · zero failures · 3 mutants proven red.
+**NOT COMMITTED** since `b17eb104`.
+**NEXT:** re-run the nine-drawing sweep when the box returns — comparing GEOMETRY and text
+yield, never bare scores (L-018). Do NOT revert anything; no code regression was ever found.
+
+**▶ 2026-09-14 VLM ALWAYS LOOKS.** Pipeline A is a candidate only. Every drawing reaches Qwen3.5-9B. There is no confidence skip and no skip-score (`combined_conf`, `pipeline_a_confidence`, `FACTORY_PIPELINE_A_MIN_CONF`). Photos and order forms are classified, then continue — they do not stop with no 3D.
+
 **▶ 2026-09-14 (customer fax) FOUR PARTS ON THREE PAGES, AND THE HOLES NOBODY MEASURED.** §36.
 The eleven-drawing customer corpus, and one sheet in it — `452-260702-100-KS-452`, a three-page Metalman fax —
 exercised more of the reader's assumptions than the other ten together. It draws **two plates side by side on page 1**
@@ -538,8 +645,8 @@ candidates, linear binding, decoupled hole lane, the matcher at 90 % of the STL 
 path these five drawings do not take**. That is why four structural fixes doubled a bound rate and the gate never
 moved. The lanes were measured against each other because those were the only numbers available; the STL gate was the
 first measurement of what actually ships, and it says the two are not connected on this corpus.
-**▶ 2026-09-05 WHY PIPELINE A'S IR LOSES: BECAUSE IT IS WORSE. The gate is doing its job.**
-`_finalize_pipeline_a` uses Pipeline A's IR only when `pa.skipped_vlm`, set only when **all three** hold:
+**▶ 2026-09-05 WHY PIPELINE A'S IR LOSES: BECAUSE IT IS WORSE.** *(The skip described below is **gone as of 2026-09-14**; Qwen always looks.)*
+That day `_finalize_pipeline_a` used Pipeline A's IR only when `pa.skipped_vlm`, set only when **all three** held:
 `report.ok and qa.ok and combined_conf >= MIN_CONF (0.72)`. Replayed on all five with live OCR (CPU-only,
 `phase0-2026-09-05/why_pa_loses.py`):
 
@@ -820,8 +927,8 @@ with SCAD+STL+STEP+DXF. Five defects, each found by measuring:
 rescued job reached the pipeline with words and **NO positioned regions** — `positioned_linears` yielded nothing,
 `bind_plate_extent` had no candidates, and the extent fell to the two largest linears (normal_1's **576 × 551** = the
 R576/R551 RADII). 🔑 **Every positional lane in this report was dead in production because the boxes never arrived.**
-**(2) A confidence gate discarded the only real reading.** Pipeline A is kept only if it cleared
-`FACTORY_PIPELINE_A_MIN_CONF` — a gate whose ONLY job is to decide whether a VLM call is worth making. When the VLM
+**(2) A confidence gate discarded the only real reading.** *(Dated 2026-09-06. **Superseded 2026-09-14:** Qwen always looks; that skip is gone.)* Pipeline A was kept only if it cleared
+a confidence threshold — a gate whose ONLY job was to decide whether a VLM call was worth making. When the VLM
 then fails it has thrown away the sheet's only deterministic read. Now a degraded VLM falls back to Pipeline A — but
 only when **grounded**, and both halves are measured: extent from `ocr_positioned`/`ink_span` (admitting `ocr_callout`
 replaced normal_2's 702×94 with a stock note's `20×2`) AND outline from `ink_faces`/`vector` (admitting `contour`

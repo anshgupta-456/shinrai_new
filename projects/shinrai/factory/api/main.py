@@ -468,7 +468,7 @@ def _input_fingerprint(job: JobRecord, job_dir: Path) -> str:
         digest.update(b"<source-unreadable>")
     digest.update(str(job.selected_part_id or "").encode("utf-8"))
     for key in (
-        "FACTORY_PIPELINE_MODE", "FACTORY_PIPELINE_A_MIN_CONF", "FACTORY_VISION_BACKEND",
+        "FACTORY_PIPELINE_MODE", "FACTORY_VISION_BACKEND",
         "FACTORY_VISION_MODEL", "FACTORY_EUD", "FACTORY_DOC_LANE", "FACTORY_CAD_J_REPAIR",
     ):
         digest.update(f"{key}={os.environ.get(key, '')}".encode("utf-8"))
@@ -497,10 +497,9 @@ def _ocr_text_for_report(job: JobRecord, trace: Any = None) -> str:
     The TRACE is the reliable source: Drawing Understanding records what it read
     regardless of what happened downstream. ``job.ir.metadata`` is only a
     fallback because it is empty in exactly the cases worth analysing — a run
-    that failed before committing an IR (``job.ir is None``), or a ``form_only``
-    document whose metadata never carries the key. Both silently skipped the
-    dual path, reporting "no drawing text available to read" for drawings whose
-    OCR had in fact succeeded.
+    that failed before committing an IR (``job.ir is None``). Those cases
+    silently skipped the dual path, reporting "no drawing text available to read"
+    for drawings whose OCR had in fact succeeded.
     """
     if trace is not None:
         for st in getattr(trace, "stages", []):

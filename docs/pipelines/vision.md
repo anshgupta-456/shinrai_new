@@ -21,11 +21,10 @@ graph LR
     A[page PNGs] --> B[ocr_text<br/>ingest :8209]
     A --> CAT[page catalog]
     B --> CAT
-    CAT --> C{Pipeline A<br/>ink + constraints}
-    C -->|"conf ≥ 0.72"| G[SketchIR candidate]
-    C -->|low conf| D[Qwen3.5-9B :8009<br/>JSON-schema]
+    CAT --> C[Pipeline A<br/>ink + constraints]
+    C --> D[Qwen3.5-9B :8009<br/>JSON-schema · every drawing]
     D --> E[loose JSON → _normalize_vision_ir]
-    E --> G
+    E --> G[SketchIR candidate]
     G --> H[merge_sketch_ir<br/>OCR numbers win]
     H --> I[verify_sketch_ir + CAD-J]
     I -->|ok| J[(validated SketchIR)]
@@ -37,7 +36,7 @@ graph LR
 | Stage | Input | Output |
 |---|---|---|
 | OCR | page images | `ocr_text` (+ hybrid doc markdown) |
-| Pipeline A | images + `ocr_text` | `DrawingParseResult` → constraint graph → candidate SketchIR + confidence |
+| Pipeline A | images + `ocr_text` | `DrawingParseResult` → constraint graph → candidate SketchIR (trace evidence only; no skip-score) |
 | One-shot VLM | image + system prompt (`extract_sketch.py::SYSTEM_PROMPT`) | loose JSON, coerced by `_normalize_vision_ir` |
 | EUD path | image | `EngineeringUnderstandingDocument` (lenient) → strict SketchIR at the trust boundary |
 | Merge | vision SketchIR + ingest payload | SketchIR with **OCR-trusted numbers** (φ hole injection when vision misses it) |

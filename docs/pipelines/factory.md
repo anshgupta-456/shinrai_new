@@ -32,10 +32,8 @@ graph TD
         CAT -->|one part| LANE[optional doc lane<br/>PixelRAG / Unlimited-OCR / qwen9b]
         LANE --> GATES[completeness · order-form gates]
         GATES --> PLAN[conductor plan + ① crop]
-        PLAN --> PA{Pipeline A<br/>ink + constraint IR}
-        PA -->|"conf ≥ 0.72 & verify.ok & qa.ok"| SKIP[skip VLM entirely]
-        PA -->|not confident| VLM[Qwen3.5-9B :8009<br/>JSON-schema extract]
-        SKIP --> MERGE
+        PLAN --> PA[Pipeline A<br/>ink + constraint IR]
+        PA --> VLM[Qwen3.5-9B :8009<br/>JSON-schema extract · every drawing]
         VLM --> MERGE[expand · cap · merge<br/>OCR numbers win · per-profile t=]
         JOIN --> VER
         MERGE --> VER[verify_sketch_ir + CAD-J<br/>perimeter before hole-count]
@@ -65,8 +63,9 @@ Numbering here matches the [18-step live map](../factory/FACTORY-END-TO-END-PIPE
 | 6 | Page catalog | `page_catalog.py` + `factory_pipeline.py` | one part, or padded crops + child CAD-J + described holes + joined verify |
 | 7 | Conductor / ① crop | `factory_conductor.py`, `part_crops.py` | E4B plan, selected-part PNG |
 | 8 | Doc lane (if OCR sparse) | `pixelrag_doc.py` | markdown `ocr_text` (not CAD) |
-| 9–11 | **Pipeline A** | `pipeline_a.py`: parser → ink holes → constraint graph → SketchIR | candidate IR + confidence; **skips VLM** at ≥ 0.72 |
-| 13 | VLM (fallback) | `extract_sketch_qwen9b.py` (EUD only if `FACTORY_EUD=1`) | loose vision IR → normalized SketchIR |
+| 9–11 | **Pipeline A** | `pipeline_a.py`: parser → ink holes → constraint graph → SketchIR | candidate IR; Qwen still always looks |
+| 12 | Merge, CV, verify | `merge.py` + verify + parity | merged IR + A candidate; Qwen still always looks |
+| 13 | Vision model | `extract_sketch_qwen9b.py` on **every** drawing (EUD only if `FACTORY_EUD=1`) | loose vision IR → normalized SketchIR |
 | 14 | Assemble | `feature_cap` · `hole_normalize` · `merge` · per-profile `t=` | bounded IR |
 | 15 | Verify + CAD-J + 26B QA | `verify.py`, `cad_j_repair.py` (perimeter **before** hole-count), `qa_review.py` | `VerifyReport`; repaired IR |
 | 16 | Resolve + emit | `resolve.py` → three emitters; `compile_verify` first | `.scad`, `build.py`, `profile.dxf` |

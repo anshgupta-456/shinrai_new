@@ -47,6 +47,16 @@ class PageRead:
     diameters: int = 0
     hole_callout_count: int = 0
     kind: str = "unread"          # unread | drawing | document
+    #: WHO decided `kind` — `text` (the OCR score) or `looked` (a model saw the page).
+    #: A rescued page and a page the text could read are different facts about a
+    #: document, and the operator record has to keep them apart.
+    kind_source: str = "text"
+    #: How many separate parts the model that LOOKED at this page says are drawn on it,
+    #: or ``None`` when nothing looked. RECORDED, not acted on: the splitter is
+    #: `detect_parts_on_page`, which measures ink. Kept because the two can disagree and
+    #: a wrong split is unrecoverable -- every downstream lane reads the crop, so the
+    #: model never sees the whole sheet again and cannot say "that was one part".
+    parts_drawn: int | None = None
     selected_for_model: bool = False
 
     def to_dict(self) -> dict[str, Any]:
@@ -58,6 +68,8 @@ class PageRead:
             "diameters": self.diameters,
             "hole_callout_count": self.hole_callout_count,
             "kind": self.kind,
+            "kind_source": self.kind_source,
+            "parts_drawn": self.parts_drawn,
             "selected_for_model": self.selected_for_model,
         }
 
@@ -85,13 +97,20 @@ class PageReport:
         }
 
 
-def read_pages(page_texts: list[str], *, selected_page: int | None = None) -> PageReport:
+def read_pages(
+    page_texts: list[str],
+    *,
+    selected_page: int | None = None,
+    looked: dict[int, bool | None] | None = None,
+    parts_drawn: dict[int, int | None] | None = None,
+) -> PageReport:
     """Classify every page. ``selected_page`` is 1-based, or ``None`` if not narrowed."""
     report = PageReport()
     for index, text in enumerate(page_texts or []):
         page_no = index + 1
         body = (text or "").strip()
         entry = PageRead(page=page_no, chars=len(body))
+        entry.parts_drawn = (parts_drawn or {}).get(page_no)
         if len(body) < MIN_READ_CHARS:
             entry.kind = "unread"
         else:
@@ -103,6 +122,19 @@ def read_pages(page_texts: list[str], *, selected_page: int | None = None) -> Pa
             entry.kind = (
                 "drawing" if entry.drawing_score >= DRAWING_SCORE_MIN else "document"
             )
+        # A PAGE THE TEXT CANNOT READ IS STILL LOOKED AT. `score_page_for_drawing` scores
+        # PaddleOCR's text, and on a bad fax that text is not the page: MH returns 217
+        # characters of garbage, scores 0.0, is filed `document`, and NO GEOMETRY IS EVER
+        # BUILT for it — which is why it swings 0.0-1.0 and has never produced a hole.
+        #
+        # UPGRADE ONLY, because the costs are not symmetric — the same reasoning
+        # `form_without_drawing_geometry` carries. Calling a drawing a document DISCARDS
+        # THE PART; calling a cover sheet a drawing costs one wasted extraction that the
+        # later lanes find nothing in. So the model may rescue a page the text dismissed
+        # and may never take one away, and an abstaining model (`None`) changes nothing.
+        if entry.kind != "drawing" and (looked or {}).get(page_no) is True:
+            entry.kind = "drawing"
+            entry.kind_source = "looked"
         entry.selected_for_model = selected_page is not None and page_no == selected_page
         report.pages.append(entry)
     return report
@@ -139,7 +171,18 @@ def verify_report(report: PageReport) -> PageReport:
 
 
 def build_page_report(
-    page_texts: list[str], *, selected_page: int | None = None
+    page_texts: list[str],
+    *,
+    selected_page: int | None = None,
+    looked: dict[int, bool | None] | None = None,
+    parts_drawn: dict[int, int | None] | None = None,
 ) -> PageReport:
-    """Read every page, then verify the set. The two steps the operator asked for."""
-    return verify_report(read_pages(page_texts, selected_page=selected_page))
+    """Read every page, then verify the set. The two steps the operator asked for.
+
+    ``looked`` carries a model's verdict per page — see `read_pages` for why it may only
+    ever turn a page INTO a drawing, never out of one.
+    """
+    return verify_report(
+        read_pages(page_texts, selected_page=selected_page, looked=looked,
+                   parts_drawn=parts_drawn)
+    )

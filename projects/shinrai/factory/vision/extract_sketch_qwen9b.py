@@ -30,6 +30,8 @@ from sketchir_grammar import (
     response_format_for,
     violations,
 )
+from ir_self_consistency import repair_self_consistency
+from undeclared_features import apply_located, locate_undeclared_features
 from view_crops import count_view_crops
 
 DEFAULT_QWEN9B_URL = os.environ.get("FACTORY_QWEN9B_VL_URL", "")
@@ -96,6 +98,22 @@ ATTEMPTS = int(os.environ.get("FACTORY_QWEN9B_VL_ATTEMPTS", "3"))
 FREQUENCY_PENALTY = float(os.environ.get("FACTORY_QWEN9B_VL_FREQ_PENALTY", "0.15"))
 DIM_BUDGET = int(os.environ.get("FACTORY_QWEN9B_VL_DIM_BUDGET", "12"))
 FEATURE_BUDGET = int(os.environ.get("FACTORY_QWEN9B_VL_FEATURE_BUDGET", "20"))
+
+
+def residual_dangling(doc: dict[str, Any]) -> list[str]:
+    """`dangling_targets` asked of the answer as it will actually be used.
+
+    The rename in `repair_self_consistency` is deterministic and always applied, so a
+    target it can resolve is not a reason to spend another sample on the same image.
+    Operates on a copy: this is a question, not the repair.
+    """
+    import copy as _copy
+
+    try:
+        repaired, _ = repair_self_consistency(_copy.deepcopy(doc))
+    except Exception:  # noqa: BLE001 -- a question must never break the sample
+        return dangling_targets(doc)
+    return dangling_targets(repaired)
 
 
 def budgeted_user_prompt(base: str) -> str:
@@ -281,10 +299,15 @@ async def extract_sketch_ir_qwen9b(
                 pages=len(_paths) - _crops,
                 crops=_crops,
                 grammar=grammar,
+                # Asked of the answer AS IT WILL BE USED -- after the rename below.
+                # `plate.t` against an entity called `outline` is a naming slip with
+                # exactly one possible reading, and re-sampling for it spent a whole
+                # attempt to be told the same thing again (MEASURED 2026-09-15: 2 of the
+                # corpus's 29 self-inconsistent answers are exactly that).
                 conformance=(
-                    (lambda d, s=schema: violations(s, d) + dangling_targets(d))
+                    (lambda d, s=schema: violations(s, d) + residual_dangling(d))
                     if schema is not None
-                    else (lambda d: dangling_targets(d))
+                    else (lambda d: residual_dangling(d))
                 ),
             )
             if schema is not None:
@@ -301,6 +324,37 @@ async def extract_sketch_ir_qwen9b(
             # Schema-conformant and still self-inconsistent: a dimension that targets a
             # hole the model never created. Recorded on EVERY attempt, grammar or not,
             # because it is a property of the answer rather than of the serving build.
+            # MAKE THE ANSWER AGREE WITH ITSELF FIRST. A target naming an id the answer
+            # never declared has two very different causes and only one is repairable
+            # here: a NAMING slip (exactly one candidate, nothing invented) is renamed; a
+            # feature the model measured and never emitted is reported and left alone,
+            # because placing it needs a centre nobody wrote down.
+            raw_doc, _consistency = repair_self_consistency(raw_doc)
+            if _consistency.get("rebound_targets"):
+                print(
+                    f"[factory] qwen9b self-consistency: rebound "
+                    f"{len(_consistency['rebound_targets'])} target(s) — "
+                    f"{_consistency['rebound_targets'][0]}",
+                    flush=True,
+                )
+            # AND ASK FOR WHAT IS STILL MISSING. What survives the rename is a feature
+            # the model measured and did not emit -- ks225's `h1`..`h4`, cut ops and all.
+            # Nothing here can compute a centre for those, so one small question does,
+            # and every answer is guarded against introducing anything new.
+            _located = await locate_undeclared_features(
+                raw_doc, _paths[0] if _paths else None
+            )
+            if _located:
+                raw_doc = apply_located(raw_doc, _located)
+                print(
+                    f"[factory] qwen9b located {len(_located)} feature(s) it had "
+                    f"referenced and not declared: "
+                    f"{', '.join(str(f.get('id')) for f in _located)}",
+                    flush=True,
+                )
+                _consistency["located_undeclared"] = [
+                    str(f.get("id")) for f in _located
+                ]
             loose = dangling_targets(raw_doc)
             if loose:
                 print(
@@ -309,6 +363,10 @@ async def extract_sketch_ir_qwen9b(
                     flush=True,
                 )
             data = _normalize_vision_ir(raw_doc)
+            if _consistency and isinstance(data, dict):
+                _meta = data.setdefault("metadata", {})
+                if isinstance(_meta, dict):
+                    _meta["ir_self_consistency"] = _consistency
         except Exception as exc:  # noqa: BLE001 — a bad sample is retryable
             last_error = (
                 "qwen9b_vision_truncated: token budget exhausted before JSON"

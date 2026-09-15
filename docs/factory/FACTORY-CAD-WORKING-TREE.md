@@ -1,13 +1,13 @@
 # Factory CAD — working tree
 
 Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社  
-Sourced from disk · **2026-09-14** (kernel tests **131**, vision tests **91**, plus `perimeter_holes.py`)
+Sourced from disk · **2026-09-15** (kernel **1543** / vision **947** green, plus `perimeter_holes.py`, `page_triage.py`, `ir_self_consistency.py`, `undeclared_features.py`)
 
 This is the **file map** of the CAD part. Companion: [`FACTORY-END-TO-END-PIPELINE.md`](FACTORY-END-TO-END-PIPELINE.md) (what the 18 steps *do*). This document is **what every file is**.
 
-Pipeline live code lives under `projects/shinrai/factory/`. CAD also touches Core BE (auth proxy), Factory FE (Sketch viewport), ingest OCR, ops launchers, eval corpora, and scratch job dumps. Those are listed too.
+Pipeline live code lives under `projects/shinrai/factory/`. CAD also touches Core BE (auth proxy), Factory FE (Sketch viewport), ingest OCR, ops launchers, and eval corpora. Those are listed too.
 
-**Audited against disk 2026-09-14:** every `test_*.py` under `kernel/tests/` and `vision/tests/` is listed, including the Metalman / KS-452 contracts from this week. Phase-0 probe dumps, ops `_tmp-*` / `phase0-box/`, and `.tmp-latest-job/` remain listed file-by-file. Unicode customer-golden stubs are the on-disk names (NFC vs NFD can look like two spellings of the same file).
+**Audited against disk 2026-09-14:** every `test_*.py` under `kernel/tests/` and `vision/tests/` is listed, including the Metalman / KS-452 contracts from this week. Phase-0 probe dumps and ops `phase0-box/` remain listed. Unicode customer-golden stubs are the on-disk names (NFC vs NFD can look like two spellings of the same file).
 
 ---
 
@@ -32,8 +32,7 @@ SHINRAI/
 ├── projects/shinrai/frontend/         Sketch UI + Three.js STL
 ├── projects/shinrai/BE/               auth proxy + RFQ cases
 ├── docs/factory/                      architecture, pipeline, phase0 probes
-├── ops/                               bring-up, eval, _tmp VLM scripts
-└── .tmp-latest-job/                   scratch dump of one live job (not shipped)
+└── ops/                               bring-up, eval, VLM launchers
 ```
 
 Trust split (same as the pipeline doc): **OCR owns numbers** (`vision/` + ingest) · **ink owns position** (`engineering_parser/` + `ink_holes.py`) · **models propose topology** (`extract_sketch*.py`) · **kernel decides** (`factory_kernel/`).
@@ -91,8 +90,8 @@ Drawing understanding, ink, Pipeline A, VLM, the Fugu orchestrator (`factory_pip
 
 | File | What it does |
 |---|---|
-| `factory_pipeline.py` | `run_factory_fugu_pipeline` — OCR → page catalog (lone-page split, padded crops, `[sheet notes]`) → conductor → doc lane → Pipeline A → skip-VLM → Qwen9B → assemble → **child CAD-J** → described/perimeter holes before join → joined verify last → 26B QA |
-| `pipeline_a.py` | Deterministic classify + parse + ink + constraint IR + skip-VLM gate (conf ≥ 0.72) |
+| `factory_pipeline.py` | `run_factory_fugu_pipeline` — OCR → page catalog (lone-page split, padded crops, `[sheet notes]`) → conductor → doc lane → Pipeline A (candidate) → Qwen9B on every drawing → assemble → **child CAD-J** → described/perimeter holes before join → joined verify last → 26B QA |
+| `pipeline_a.py` | Deterministic classify + parse + ink + constraint IR. Candidate only — every drawing still reaches Qwen. Confidence is reported, never a skip. |
 | `dispatch.py` | Drawing-type classify (PHOTO / VECTOR_PDF / SCANNED_DRAWING) |
 | `extract_sketch.py` | VLM extract seam (schema, merge into SketchIR) |
 | `extract_hybrid.py` | Hybrid extract path (A + VLM) |
@@ -102,9 +101,9 @@ Drawing understanding, ink, Pipeline A, VLM, the Fugu orchestrator (`factory_pip
 | `factory_designer.py` | 26B designer brief (not CAD numbers) |
 | `qa_review.py` | `qa_reverify` — Gemma 26B looks, never edits |
 | `task_reverify.py` | Complex-PDF task plan before 26B QA |
-| `cad_j_planner.py` | Next-action planner (skip_vlm_deterministic vs extract) |
+| `cad_j_planner.py` | Next-action planner (emit / extract / clarify) |
 | `factory_conductor.py` | E4B `:8004` extraction plan `{worker, complexity, family, max_pages}` |
-| `factory_ocr.py` | Ingest OCR client + direct rescue 0/90/270 |
+| `factory_ocr.py` | Ingest OCR client + direct rescue 0/90/270. **`language=auto`** — the japan engine TRANSLITERATES Latin into kana lookalikes at high confidence, and a drawing is mostly digits/Ø/R/t, so the server re-reads a non-Japanese page once with the en engine |
 | `factory_model_policy.py` | Which model may run (warm 26B, no cold-start genius) |
 | `factory_vlm_spark.py` | H200/Spark factory-vlm alias (genius fallback forbidden there) |
 | `factory_rag.py` | Optional past-job RAG (reference, never measurements) |
@@ -112,7 +111,7 @@ Drawing understanding, ink, Pipeline A, VLM, the Fugu orchestrator (`factory_pip
 | `gemma_residency.py` | Probe whether 26B is already warm |
 | `gemma12b_auto_warm.py` | Legacy 12B warm (escape hatch, not product genius) |
 | `reading_plane.py` | Detect/wait when OCR/VLM plane is down vs “blank drawing” |
-| `pixelrag_doc.py` | Unlimited-OCR 3B + Qwen markdown fusion (doc lane) |
+| `pixelrag_doc.py` | Qwen markdown fusion (doc lane), + an Unlimited-OCR baseline **where deployed** — `_document_lane_url` short-circuits the `127.0.0.1:1` off-switch with no network call. A page that LOOPED at t=0 gets ONE re-read off greedy (`FACTORY_DOC_LOOP_RETRY_TEMPERATURE`); both looping keeps the old discard |
 | `doc_vision_markdown.py` | Doc-lane markdown helpers / page counts |
 | `sketchir_grammar.py` | `response_format json_schema` bounded arrays (stops 152-hole lists) |
 | `json_repair.py` | Repair truncated VLM JSON |
@@ -128,7 +127,10 @@ Drawing understanding, ink, Pipeline A, VLM, the Fugu orchestrator (`factory_pip
 | `view_crops.py` | Per-view crops (default **OFF**) |
 | `part_crops.py` | Crop selected ①; shift OCR bboxes into crop coords |
 | `page_extents.py` | Per-page overall size (one part vs many) |
-| `drawing_region.py` | Drawing-area vs title-block / border |
+| `ir_self_consistency.py` | Makes an answer agree with itself: `<undeclared>.w/.h/.t` is renamed to the ONE entity it can mean (nothing invented); anything left is reported, never placed |
+| `undeclared_features.py` | The other half — a feature the model measured, cut and never declared. One small question back for its centre; the first pass's diameter WINS, an id it did not reference is refused, a centre off the part is refused. `FACTORY_LOCATE_UNDECLARED=0` disables |
+| `page_triage.py` | **One look per page** — `{kind, parts_drawn, has_dimensions, shape}`. `triage_pages_verdicts` keeps the RAW answer; `drawing_map` / `parts_drawn_map` / `family_map` are its three views. `shape` is asked in the vocabulary of what is DRAWN, not the pipeline's taxonomy, and `other` maps to nothing rather than a guess. — Qwen answers `{kind, parts_drawn, has_dimensions}` so a page whose text cannot classify it is still classified. Sibling of `page_extents.py`, same small-question discipline. Fail-soft to `None`; `FACTORY_PAGE_TRIAGE=0` disables |
+| `drawing_region.py` | Drawing-area vs title-block / border. **NOT WIRED and deliberately kept** — a measured record of three ink approaches that all found the title block (density / connectivity / line length are dead ends). The *page-kind* half of its problem was answered by `page_triage.py` instead; the *cropping* half is still open. Do not delete as dead code |
 | `vector_pdf.py` | Exact segments + text runs from vector PDFs |
 | `reprojection_masks.py` | §6 silhouette mask vs solid shadow |
 | `eng_annotations.py` | Engineering annotation harvest |
@@ -167,7 +169,7 @@ Drawing understanding, ink, Pipeline A, VLM, the Fugu orchestrator (`factory_pip
 | `view_segment.py` | View frames (front / side / section) |
 | `part_family.py` | plate / disk / shaft / L / hopper / tray |
 | `bends.py` | Bend spec from forming evidence |
-| `sketch_verdict.py` | PHOTO vs drawing vs form |
+| `sketch_verdict.py` | Printed geometry vs hand sketch (ink-lane advisory) |
 | `preprocess.py` | Raster preprocess before CV |
 | `ir_from_cv.py` | CV primitives → IR fragments |
 
@@ -188,6 +190,19 @@ Each file is a behavioural contract (filename = the law).
 | `test_a_dimensioned_hole_is_a_hole.py` | A dimensioned hole becomes a hole feature |
 | `test_a_dimension_is_not_a_list_item.py` | A dimension is not harvested as a BOM line |
 | `test_a_worse_read_does_not_replace_a_better_one.py` | VLM may not replace a better Pipeline A IR |
+| `test_a_better_read_survives_a_working_vlm.py` | The **other** branch: the model FINISHED and read badly. `_keep_the_better_read` is asked in the public wrapper — the only funnel every exit passes — and a joined document is never swapped for one child's plate |
+| `test_a_joined_document_is_repaired_too.py` | A join is offered the repair loop, and a repair that costs a body is refused |
+| `test_an_answer_that_names_nothing_is_made_to_agree.py` | `<undeclared>.w/.h/.t` renamed only when ONE candidate exists; a bare `h1` never rebound; nothing ever placed |
+| `test_a_feature_the_model_dropped_is_asked_for.py` | The guards on the located-feature re-ask: unreferenced id refused, first pass's Ø wins, centre must be inside the part |
+| `test_a_looped_page_is_read_again.py` | A looped page is re-read once off greedy; a clean page never is; both looping keeps the old discard |
+| `test_the_shape_family_is_asked_of_the_lane_that_can_see.py` | The translation, the three modes (`off`/`fill`/`on`), and that a disagreement is recorded regardless |
+| `test_a_child_part_keeps_its_own_trace.py` | A child gets a real recorder under `{job}/children/<part id>/`, never the parent's file; tracing-off stays off |
+| `test_the_model_counts_the_parts_too.py` | The part count is kept and recorded; the veto is OFF, downward-only, and never fires on no opinion |
+| `test_a_drawing_is_not_read_by_the_japanese_engine_alone.py` | A drawing page scores `cjk_ratio 0.000` → Latin re-read; a JA covering letter scores 1.000 → left alone |
+| `test_the_vision_model_always_gets_a_look.py` | No skip-score anywhere: `FACTORY_PIPELINE_A_MIN_CONF`, `skipped_vlm`, `combined_conf` are absent from the source |
+| `test_one_look_says_whether_a_page_is_a_drawing.py` | The triage schema, the `form`-that-draws-a-part case, the disable switch, and fail-soft to `None` |
+| `test_a_part_of_a_sheet_does_not_replan_the_sheet.py` | A child crop does not re-run the document-level plan |
+| `test_the_skill_forbids_a_dimension_with_no_shape.py` | `cad_extraction.md` rule 5 exists, says what to do instead, and every example in the skill obeys it |
 | `test_a_stated_outline_reaches_every_route.py` | Stated outline is on A and VLM routes |
 | `test_a_rotated_page_is_still_the_same_drawing.py` | 90/270 rescue still reads the same sheet |
 | `test_a_station_names_one_axis_and_the_part_the_other.py` | Chain station vs part axis |
@@ -246,7 +261,7 @@ Each file is a behavioural contract (filename = the law).
 | `test_switches_vision.py` | Vision switches honour header |
 | `test_vector_pdf.py` | Vector segments |
 | `test_v2_extraction.py` | SketchIR v2 paths/add-cut |
-| `test_sketch_verdict.py` | PHOTO / form / drawing |
+| `test_sketch_verdict.py` | Printed vs hand sketch |
 | `test_engineering_parser.py` | Parser integration |
 | `test_extraction_record.py` | Trace record written |
 | `test_rescue_log.py` | Rescue log |
@@ -266,7 +281,7 @@ Each file is a behavioural contract (filename = the law).
 | `test_model_policy.py` | Model policy / no cold genius |
 | `test_eud.py` | EUD (off by default) |
 | `test_drawing_task_plan.py` | QA task plan |
-| `test_cad_j_planner.py` | skip_vlm vs extract action |
+| `test_cad_j_planner.py` | CAD-J next-action |
 | `test_pitch_reconciliation_runs_on_both_routes.py` | Pitch-as-coordinate on A and VLM |
 
 Also generated: `vision/.pytest_cache/`, `vision/**/__pycache__/`.
@@ -303,14 +318,14 @@ SketchIR, holes, verify, emitters. Steps 11–16. Package: `factory_kernel`. Tes
 | `feature_datums.py` | Feature datums / references |
 | `merge.py` | OCR numbers win; orient W×H from ink; gauge vs outline height (cube-bug) |
 | `resolve.py` | Evidence rank → ResolvedModel; **per-profile `t=`** (no `max()` across a joined 3.2 / 10 sheet); ADD extrudes only |
-| `verify.py` | Hard gates: hole count, off-plate, Ø vs material, topology, bend honesty, path. Soft `holes_described_not_placed` when the sheet describes a pattern in words that could not be placed; `described_holes_note` is the wording for holes located by chain rather than by ink |
+| `verify.py` | Hard gates: hole count (counted per distinct MISSING feature — a position AND a radius on `h1` is one hole, not two), off-plate, Ø vs material, topology, bend honesty, path. Soft `holes_described_not_placed` when the sheet describes a pattern in words that could not be placed; `described_holes_note` is the wording for holes located by chain rather than by ink |
 | `qa_drawing.py` | Deterministic drawing-parity (not 26B) |
-| `cad_j_repair.py` | ≤3 repair loops; **perimeter before hole-count**; bend→L is page-local (`_repair_child_page`); `repair_verifies_better` |
+| `cad_j_repair.py` | ≤3 repair loops; **perimeter before hole-count**; bend→L is page-local (`_repair_child_page`); `repair_verifies_better`. A JOINED document is offered the same loop (`_repair_joined_document`) with one extra rule a single part never needs — **a repair may not cost a body** |
 | `clarify_policy.py` | Hard vs soft clarify; `blocks_geometry`; unknown codes HARD |
 | `standing_notes.py` | Notes that survive a clean run, re-derived from the RECORD rather than carried as text (reseated outline, measured R, unread slot, dropped bend, **`holes_placed_from_description`**) |
 | `paths.py` | Path geometry; `path_geometry_invalid` fail-closed |
 | `page_catalog.py` | Pages = one part or many; `pages_are_one_part`; `combine_page_irs` keeps per-page `ocr_text` and shares `PAGE_TEXT_CAP` via **`_fair_share`** (each page an even share, short pages donate the rest — truncating the concatenation instead let two crops silence pages 2–3). `page_part_id(page, index)` → `page-01`, `page-01b`, so a page drawing two parts offers two selectable entries |
-| `page_report.py` | Text-only per-page ledger (unread sheets stay visible) |
+| `page_report.py` | Per-page ledger (unread sheets stay visible). Records **`kind_source`** (`text` / `looked`) — **upgrade-only**, a look can promote a page to `drawing` and never demote one — and **`parts_drawn`**, the model's own count of the parts on that page, recorded and not acted on (the splitter measures ink) |
 | `part_catalog.py` | ①②③ labels; `select_part_text`; locate on page |
 | `document_context.py` | Material, t=, qty, name; order-form-with-no-geometry |
 | `multi_body.py` | Multiple solids side by side (`keep_all_bodies`); sheet ①② catalog outranks contour split |
@@ -397,6 +412,8 @@ Contract tests. Filename is the law.
 | `test_a_repair_may_not_discard_located_holes.py` | CAD-J cannot drop located holes |
 | `test_a_pattern_stated_in_words_is_still_stated.py` | Prose `12 holes` is a standing note, not a row of invented cuts |
 | `test_a_perimeter_pattern_stated_in_words_is_placed.py` | Chains that sum to a side + “3 per side, corners empty” locate 12 holes |
+| `test_a_page_the_text_cannot_read_is_still_looked_at.py` | The page ledger takes a verdict from the look, records `kind_source`, and only ever upgrades |
+| `test_a_hole_measured_twice_is_still_one_hole.py` | A position AND a radius on `h1` is ONE unmodelled feature, not two |
 | `test_a_hole_fits_the_material_it_is_cut_in.py` | Ø vs stock thickness |
 | `test_a_hole_must_fit_in_the_part.py` | Hole inside outline |
 | `test_tolerance_hole_centers.py` | Hole-centre tolerance table |
@@ -597,7 +614,7 @@ Gates, goldens, synth, STL comparison.
 | `factory_bench.py` | Bench entry |
 | `bench_metrics.py` | Bench metrics |
 | `stl_ground_truth.py` | STL as ground truth |
-| `stl_holes.py` | Holes from STL |
+| `stl_holes.py` | Holes from STL. A measurement **instrument**, run ad hoc — nothing imports it by design (`STL-GATE-ON-THE-BOX-2026-09-05.md` §28.3) |
 | `sheet_truth.py` | Sheet truth |
 | `eud_accuracy.py` | EUD accuracy |
 | `eng_metrics_eval.py` | Engineering metrics |
@@ -1001,7 +1018,7 @@ Not production code. Kept as evidence of box runs. **Every file on disk is liste
 | `spread_corpus.py` | Spread corpus stats |
 | `angle_conc.py` | Angle/concurrency probe |
 | `runlen_sweep.py` | Run-length thick-line sweep |
-| `reason_tally.py` | Tally skip-VLM reasons |
+| `reason_tally.py` | Tally pipeline-exit reasons |
 | `kernel_sweep.py` | Kernel switch sweep |
 | `closure_diag.py` | Outline closure diagnosis |
 | `stroke_proto.py` | Stroke-width prototype |
@@ -1090,7 +1107,7 @@ Not production code. Kept as evidence of box runs. **Every file on disk is liste
 
 # Ops CAD scripts — `ops/`
 
-Bring-up, eval, and **temporary** VLM scripts (`_tmp-*` are scratch; still on disk).
+Bring-up, eval, and VLM launchers. One-off `_tmp-*.sh` helpers may still sit in `ops/` from H200 bring-up; probe dumps (`_tmp-*.json` / `.log`) are not kept.
 
 | File | What it does |
 |---|---|
@@ -1135,40 +1152,26 @@ Bring-up, eval, and **temporary** VLM scripts (`_tmp-*` are scratch; still on di
 | `phase0-box/start_vlm_native.sh` | Start native VLM on the box |
 | `tests/laptop-factory-cad.test.mjs` | Laptop CAD contract tests |
 | `tests/laptop-factory-integration.test.mjs` | Laptop Factory integration tests |
-| `_tmp-factory-vlm-recover.sh` | **Temp** VLM recover |
-| `_tmp-factory-vlm-probe-fix.sh` | **Temp** probe fix |
-| `_tmp-factory-vlm-phase2.sh` | **Temp** phase 2 |
-| `_tmp-factory-vlm-phase3.sh` | **Temp** phase 3 |
-| `_tmp-factory-vlm-h200-validate.sh` | **Temp** H200 validate |
-| `_tmp-factory-vlm-vision-proof.sh` | **Temp** vision proof |
-| `_tmp-factory-vlm-prove.sh` | **Temp** prove |
-| `_tmp-factory-vlm-kv-cancel.sh` | **Temp** KV cancel |
 
 ---
 
-# Scratch job dump — `.tmp-latest-job/` (repo root)
+# Lab-only VLM probes — removed
 
-**Not shipped.** Copied live-job artifacts used to debug Metalman / from-IR. Untracked. On disk **now** (17 files):
+Nine `ops/_tmp-*.sh` one-offs (`_tmp-factory-vlm-*`, `_tmp-h200-correct.sh`) are gone. Each
+said so in its own header — *"Lab-only Factory VLM prove script (H200). Not a product gate."*,
+*"One-shot H200 correction"* — and each targeted the H200 through `SHINRAI_SPARK_TOKEN` and a
+checkout path (`$HOME/ansh/shinrai/shinrai_new`) that no longer exists. SSH access to that box
+has expired; the model plane runs on the GPU box behind the tunnel now
+(`ops/shinrai-laptop-plane-up.sh`). Nothing in the repo called them but this table.
 
-| File | What it is |
-|---|---|
-| `metalman.pdf` | Source drawing dumped from the live job |
-| `page1.png` | Rasterized page 1 (200 DPI) |
-| `page2.png` | Rasterized page 2 |
-| `page3.png` | Rasterized page 3 |
-| `job.json` | JobRecord snapshot |
-| `ir.json` | SketchIR snapshot |
-| `model.scad` | Emitted OpenSCAD |
-| `build.py` | Emitted CadQuery |
-| `events.jsonl` | Engineering trace events |
-| `dual_path.json` | Dual-path inspector payload |
-| `new-job.json` | Another job snapshot |
-| `from-ir-job.json` | `POST /jobs/from-ir` result |
-| `from-ir2.json` | Second from-IR result |
-| `from-ir-holes.json` | Hole list pulled from from-IR |
-| `metalman-page1-holes.json` | Page-1 ink/Hough hole dump |
-| `extract2.json` | Second extract snapshot |
-| `post_from_ir.py` | Scratch script to POST from-IR |
+The gates that replaced them are real and still here: `ops/tests/laptop-factory-cad.test.mjs`,
+`ops/laptop-factory-cutover-prove.ts`, and `ops/phase0-box/run_gate.sh`.
+
+---
+
+# Scratch job dump — removed
+
+`.tmp-latest-job/` was a local Metalman / from-IR dump (PDF, page PNGs, IR, SCAD). It is not shipped and is gitignored. Recreate from a live job dir under `FACTORY_DATA_DIR` if you need those artifacts again.
 
 ---
 
@@ -1225,7 +1228,7 @@ Created when `:8420` runs:
 | 9 | `vision/pipeline_a.py`, `dispatch.py`, `engineering_parser/` |
 | 10 | `ink_faces.py`, `ink_dimensions.py`, `hole_symbols.py`, `kernel/.../ink_holes.py`, `vector_pdf.py` |
 | 11 | `constraint_graph.py`, `hole_pattern.py`, `perimeter_holes.py`, `ir_from_constraints.py` |
-| 12 | `merge.py`, `cv_live.py`, `pipeline_a.py` skip-VLM gate |
+| 12 | `merge.py`, `cv_live.py`, `pipeline_a.py` (verify; then Qwen always) |
 | 13 | `extract_sketch*.py`, `sketchir_grammar.py`, `qwen_auto_warm.py` |
 | 14 | `feature_cap.py`, `hole_normalize.py`, `merge.py` |
 | 15 | `verify.py`, `cad_j_repair.py`, `qa_review.py`, `standing_notes.py` |

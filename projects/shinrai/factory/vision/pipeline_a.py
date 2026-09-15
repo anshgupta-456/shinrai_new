@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from callout_reread import apply_callout_reread, callout_reread_enabled
-from dispatch import DispatchResult, InputKind, classify_input
+from dispatch import DispatchResult, classify_input
 from engineering_parser import DrawingParseResult, cv_backend_status, parse_drawing_pages
 from engineering_parser.ink_dimensions import detect_dimension_lines, ink_dimensions_enabled
 from engineering_parser.ink_faces import ink_faces_enabled, part_face
@@ -58,17 +58,14 @@ from factory_kernel.trace_store import NullRecorder, TraceRecorder
 from factory_kernel.verify import verify_sketch_ir
 
 PIPELINE_MODE = os.environ.get("FACTORY_PIPELINE_MODE", "pipeline_a").strip().lower()
-MIN_CONF = float(os.environ.get("FACTORY_PIPELINE_A_MIN_CONF", "0.72"))
 CAD_J_REPAIR = os.environ.get("FACTORY_CAD_J_REPAIR", "1").strip().lower() not in ("0", "off", "false")
 
 
 @dataclass
 class PipelineAResult:
     validation: ValidationResult
-    confidence: float
     dispatch: DispatchResult | None
     parse: DrawingParseResult | None
-    skipped_vlm: bool = False
 
 
 def _units_per_px(image_path: Path) -> float:
@@ -365,7 +362,7 @@ async def run_pipeline_a(
     vision_images: list[Path] | None = None,
     recorder: TraceRecorder | None = None,
 ) -> PipelineAResult:
-    """Run deterministic Pipeline A; returns validation + confidence.
+    """Run deterministic Pipeline A; returns a candidate IR for the vision model to look at.
 
     ``recorder`` receives an Engineering Trace entry per stage (ADR-0007). It is
     write-only observability: nothing below reads it, so a disabled recorder and
@@ -384,33 +381,6 @@ async def run_pipeline_a(
         ocr_text=ocr_text,
         page_count=len(vision_images) if vision_images else 1,
     )
-
-    if dispatch.kind == InputKind.PHOTO:
-        stub = {
-            "units": "mm",
-            "view": "unknown",
-            "entities": [],
-            "clarify": [
-                {
-                    "code": "photo_input",
-                    "message_en": "Photo inputs require the mesh/photo lane (not enabled). Upload an engineering drawing PDF.",
-                    "message_ja": "写真入力は図面パイプライン非対応です — 技術図面PDFをアップロードしてください。",
-                }
-            ],
-            "metadata": {"pipeline_a": True, "dispatch": dispatch.kind.value},
-        }
-        rec.block(
-            StageId.FEATURE_RECOGNITION,
-            code="photo_input",
-            en="Photo input — the drawing lane cannot recognise features on a photograph.",
-            ja="写真入力のため、図面レーンでフィーチャ認識を実行できません。",
-        )
-        return PipelineAResult(
-            validation=parse_sketch_ir(stub),
-            confidence=0.0,
-            dispatch=dispatch,
-            parse=None,
-        )
 
     selected_pages = vision_images if vision_images else [image_path]
 
@@ -652,7 +622,6 @@ async def run_pipeline_a(
                         "metadata": {"pipeline_a": True, "cad_workspace": workspace.model_dump()},
                     }
                 ),
-                confidence=workspace.confidence,
                 dispatch=dispatch,
                 parse=parse,
             )
@@ -714,7 +683,6 @@ async def run_pipeline_a(
     if ir_dict is None:
         return PipelineAResult(
             validation=ValidationResult(ok=False, errors=["pipeline_a_no_ir"]),
-            confidence=conf,
             dispatch=dispatch,
             parse=parse,
         )
@@ -745,7 +713,7 @@ async def run_pipeline_a(
         if family in ("unknown", "") and _php(bolt_ocr).count >= 2:
             family = "disk"
 
-        ir_dict, cv_meta, cv_boost = apply_cv_to_pipeline_ir(
+        ir_dict, cv_meta, _cv_boost = apply_cv_to_pipeline_ir(
             ir_dict,
             image_path=cv_page,
             ocr_text=bolt_ocr,
@@ -762,9 +730,6 @@ async def run_pipeline_a(
                 "cv_applied": True,
                 "cv_role": "ocr_pcd_bolts",
             }
-            cv_boost = max(float(cv_boost or 0), 0.07)
-        if cv_boost:
-            conf = min(1.0, float(conf) + float(cv_boost))
         after_dims = [d for d in (ir_dict.get("dimensions") or []) if isinstance(d, dict)]
         ocr_bound = [d for d in after_dims if str(d.get("id") or "").startswith("ocr_")]
         st.set_input(refs=[A_OCR_PAYLOAD], dimensions_before=before_dims)
@@ -825,7 +790,6 @@ async def run_pipeline_a(
         ir_dict["metadata"].update(
             {
                 "pipeline_mode": "pipeline_a",
-                "pipeline_a_confidence": conf,
                 "dispatch_kind": dispatch.kind.value,
                 "part_family": parse.part_family.value,
                 "constraint_unresolved": graph.unresolved,
@@ -851,19 +815,10 @@ async def run_pipeline_a(
 
     parsed = parse_sketch_ir(ir_dict)
     # `parsed.ir`, NOT `parsed.ok`. `parse_sketch_ir` reports ok=False for ANY clarify,
-    # so an IR that honestly carries a review note was bounced here as if it had failed
-    # to parse -- never verified, never checked for parity, never allowed to skip the
-    # VLM. MEASURED 2026-09-12 on 162-260701-940-BIN: Pipeline A read an 80 x 150 plate
-    # with its two 長穴 located by the sheet's own 25 | 100 | 25 chain, an IR that
-    # verifies at 1.0 with no issues, and this line handed it to a vision model that saw
-    # no features at all. The part shipped as an unbroken plate. Whether a clarify
-    # should keep the VLM in play is the gate's question below, and it asks it.
-    # (Third instance of the same trap: `repair_unbuildable_geometry` and
-    # `try_verified_repair` in factory_pipeline record the first two.)
+    # so an IR that honestly carries a review note must still be verified.
     if parsed.ir is None:
         return PipelineAResult(
             validation=parsed,
-            confidence=conf,
             dispatch=dispatch,
             parse=parse,
         )
@@ -912,10 +867,6 @@ async def run_pipeline_a(
             "drawing_parity_score": qa.score,
             "repaired": repaired,
         })
-        st.set_confidence(
-            min(report.score, qa.score),
-            basis="min(verify_report.score, qa_drawing_parity.score) — deterministic gates",
-        )
         if repaired:
             st.set_ir(parsed.ir.model_dump())
         st.set_output(verify_ok=report.ok, parity_ok=qa.ok)
@@ -936,22 +887,6 @@ async def run_pipeline_a(
         ir_out["metadata"]["verify_report"] = report.to_dict()
         ir_out["metadata"]["qa_drawing"] = qa.to_dict()
         ir_out["metadata"]["ocr_text"] = ocr_text[:4000]
-
-    combined_conf = min(conf, qa.score)
-    # A HARD clarify names something the sheet did not state and a vision model might
-    # still see, so it keeps the VLM in play exactly as before. A SOFT one is a review
-    # note -- a placed feature, a material to confirm -- and does not, or a correct
-    # reading would be discarded for the sake of a note attached to it.
-    _codes = [str(c.code) for c in (parsed.ir.clarify or [])]
-    if report.ok and qa.ok and combined_conf >= MIN_CONF and not is_blocking(_codes):
-        skipped = True
-        return PipelineAResult(
-            validation=parse_sketch_ir(ir_out),
-            confidence=combined_conf,
-            dispatch=dispatch,
-            parse=parse,
-            skipped_vlm=True,
-        )
 
     if not report.ok:
         clarify = list(ir_out.get("clarify") or [])
@@ -982,8 +917,6 @@ async def run_pipeline_a(
 
     return PipelineAResult(
         validation=parse_sketch_ir(ir_out),
-        confidence=combined_conf,
         dispatch=dispatch,
         parse=parse,
-        skipped_vlm=False,
     )

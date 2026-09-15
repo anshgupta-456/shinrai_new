@@ -13,6 +13,12 @@ from typing import Any, NamedTuple
 from factory_kernel.clarify_policy import always_emit, blocks_geometry, is_blocking, is_soft
 from factory_kernel.document_context import doc_text_looped, score_page_for_drawing
 from factory_kernel.page_report import build_page_report
+from page_triage import (
+    drawing_map,
+    family_map,
+    parts_drawn_map,
+    triage_pages_verdicts,
+)
 from factory_kernel.feature_cap import cap_features
 from factory_kernel.hole_normalize import normalize_holes_in_plate
 from factory_kernel.ir import ValidationResult, parse_sketch_ir
@@ -27,6 +33,7 @@ from factory_kernel.page_catalog import (
     choose_page,
     combine_page_irs,
     page_from_part_id,
+    page_part_id,
     pages_are_one_part,
     parts_from_pages,
 )
@@ -79,11 +86,9 @@ from factory_ocr import (
     ingest_sketch,
     ocr_source_path,
     ocr_text_from_ingest,
-    order_form_clarify_stub,
     stamp_drawing_complexity,
     direct_ocr_text,
 )
-from factory_kernel.document_context import form_without_drawing_geometry
 from drawing_task_plan import (
     DrawingTaskPlan,
     attach_task_plan_metadata,
@@ -744,8 +749,128 @@ def _parts_on_page(page_img: Any) -> list[Any]:
         return []
 
 
+def parts_drawn_veto_enabled() -> bool:
+    """Whether a model's part count may VETO an ink split. **Default off.**
+
+    Off because the corpus does not yet say it should be on: swept over eleven drawings
+    and eighteen pages, exactly ONE page splits, so ink false-positives are rare and the
+    veto's expected benefit is small -- while its risk is undoing a measured win
+    (KS-452 went from three flat rectangles to four parts on the strength of that split).
+    Turning it on without a measured run is the same mistake as reading a bare score.
+    """
+    return os.environ.get("FACTORY_PARTS_DRAWN_VETO", "0").strip().lower() in (
+        "1", "on", "true",
+    )
+
+
+def _child_recorder(rec: Any, child_id: str) -> Any:
+    """A child part gets its OWN trace, under the parent's, instead of none at all.
+
+    `NullRecorder()` was the right first answer and the wrong long-term one. It was there
+    because a child writes the same `StageId`s as its parent into the same
+    `{job}/trace/trace.json`, so handing it the parent's recorder would have the last
+    child overwrite the document's own trace. The cost was that a multi-part job produced
+    **no STAGE trace for any of its parts** -- and those are exactly the jobs that went
+    wrong. (Raw model answers were never lost: `recording()` is opened once in the public
+    wrapper, so a child's `extraction_record` blobs already land under the parent. What
+    was missing is the reasoning between them -- which stage ran, what it read, what it
+    decided, how long it took.) Three separate holes in the multi-part branch (a child never offered the
+    repair a single-page job gets; a joined document never verified; a joined document
+    never repaired) were each found by reading source, one at a time, because there was
+    nothing recorded to read.
+
+    So: its own `job_dir`, named with the id the operator already sees in `GET /parts`
+    (`page-01`, `page-01b`), which is also the entity prefix `combine_page_irs` assigns.
+    A child's trace lands at `{job}/children/page-01/trace/trace.json` and collides with
+    nothing.
+
+    Fail-soft in both directions: tracing off, no job dir, or any error making the
+    directory returns `NullRecorder()` and the run is exactly as it was.
+    """
+    try:
+        if not getattr(rec, "enabled", False):
+            return NullRecorder()
+        parent_dir = getattr(rec, "job_dir", None)
+        if parent_dir is None:
+            return NullRecorder()
+        base = Path(parent_dir) / "children" / child_id
+        base.mkdir(parents=True, exist_ok=True)
+        parent_trace = getattr(rec, "trace", None)
+        return TraceRecorder(
+            base,
+            job_id=f"{getattr(parent_trace, 'job_id', '') or ''}#{child_id}",
+            tenant_id=getattr(parent_trace, "tenant_id", None),
+            pipeline_sha=getattr(parent_trace, "pipeline_sha", None),
+        )
+    except Exception:  # noqa: BLE001 -- a trace is a record, never a gate
+        return NullRecorder()
+
+
+def family_from_vision_mode() -> str:
+    """`off` (default) · `fill` · `on`. What a LOOK may do to the text's shape family.
+
+    Three states, because they are three different risks and the corpus has measured
+    none of them yet:
+
+      off   record the disagreement, change nothing. The default.
+      fill  a look may answer only where the text says `UNKNOWN` -- it can never
+            contradict a reading, only supply one where there was none.
+      on    a look wins any disagreement.
+
+    `UNKNOWN` is not a rare state on the drawings that matter: `classify_part_family`
+    falls through to it only when almost no dimensions parse, which is exactly the
+    garbled-fax case that motivated asking at all.
+    """
+    raw = os.environ.get("FACTORY_FAMILY_FROM_VISION", "0").strip().lower()
+    if raw in ("1", "on", "true"):
+        return "on"
+    if raw == "fill":
+        return "fill"
+    return "off"
+
+
+def _family_with_vision(
+    text_family: Any, looked_family: str | None
+) -> tuple[Any, dict[str, Any] | None]:
+    """Reconcile the shape family the TEXT inferred with the one a LOOK saw.
+
+    `classify_part_family` decides plate / disk / shaft / bend / tray from OCR STRINGS
+    and never looks at the drawing. That is a judgement about shape made without seeing
+    the shape, and it is load-bearing: Pipeline A branches on it, so a shaft becomes a
+    REVOLVE and a plate an EXTRUDE. Misreading it does not blur a number, it builds the
+    wrong kind of solid -- and the repo already carries the scar ("Disk/flange before
+    shaft: concentric φ drawings used to become shafts or bends").
+
+    A look is the right instrument for this question in a way it is NOT for position:
+    a shaft LOOKS like a shaft, whereas a coordinate has to be measured, and on this
+    stack a model's own bbox scored IoU≈0 against known positions. What something IS,
+    the model may answer; where it is stays with the deterministic lanes.
+
+    Returns `(family, disagreement)`. The disagreement is recorded whatever the mode --
+    that is the point of asking before acting.
+    """
+    if looked_family is None:
+        return text_family, None
+    text_value = getattr(text_family, "value", str(text_family))
+    if text_value == looked_family:
+        return text_family, None
+    note = {"text": text_value, "looked": looked_family, "mode": family_from_vision_mode()}
+    mode = family_from_vision_mode()
+    if mode == "off":
+        return text_family, note
+    if mode == "fill" and text_value != "unknown":
+        return text_family, note
+    try:
+        from engineering_parser.part_family import PartFamily as _PF
+
+        return _PF(looked_family), note
+    except Exception:  # noqa: BLE001 -- an unknown value must never break the job
+        return text_family, note
+
+
 def _document_has_several_parts(
-    *, page_count: int, lone_page_parts: int, pages_one_part: bool
+    *, page_count: int, lone_page_parts: int, pages_one_part: bool,
+    looked_parts: int | None = None,
 ) -> bool:
     """Whether this document must be read part by part rather than as one part.
 
@@ -762,6 +887,25 @@ def _document_has_several_parts(
     always did.
     """
     if lone_page_parts >= 2:
+        # THE MODEL ALREADY LOOKED AT THIS PAGE AND COUNTED. `page_triage` asks for
+        # `parts_drawn` on every page and the answer was thrown away, while the split is
+        # decided by ink contours and OCR markers alone. That asymmetry matters because a
+        # wrong split is UNRECOVERABLE: every lane after this reads the crop, so the model
+        # never sees the whole sheet again and can never say "that was one part".
+        #
+        # The veto is DOWNWARD ONLY and cannot invent a part -- a model saying "three"
+        # where the ink found one changes nothing here. It can only withhold a split the
+        # ink proposed, and only when the model gave a definite count; no opinion
+        # (`None`, a failed or disabled look) leaves the ink's decision exactly as it was.
+        # Default OFF until a measured run says otherwise; the disagreement is recorded
+        # either way, which is the point of wiring it now.
+        if parts_drawn_veto_enabled() and looked_parts is not None and looked_parts <= 1:
+            print(
+                f"[factory] parts split vetoed: ink found {lone_page_parts}, the model "
+                f"that looked says {looked_parts}",
+                flush=True,
+            )
+            return False
         return True
     # `pages_are_one_part` compares pages with each other, so it says nothing useful
     # about a document that has only one.
@@ -861,6 +1005,80 @@ def _label_parts_from_pages(
     return out
 
 
+def _bodies_in(ir_dict: dict[str, Any]) -> int:
+    """How many separate parts a joined IR carries.
+
+    A joined document's bodies are its top-level profiles -- what `keep_all_bodies` keeps
+    and what `/parts` offers the operator. Counted so a repair can be refused for costing
+    one, which no single-part route ever has to think about.
+    """
+    ents = ir_dict.get("entities")
+    return len(ents) if isinstance(ents, list) else 0
+
+
+def _repair_joined_document(
+    combined: dict[str, Any], ir: Any, report: Any, *, ocr_text: str
+) -> tuple[dict[str, Any], Any, Any] | None:
+    """Offer a joined document the repair every single-part job already gets.
+
+    A DOCUMENT THAT IS JUDGED AND NEVER HELPED IS A DOCUMENT NOBODY FIXED. Last session
+    closed the hole where a join shipped with no `verify_report` at all; it stamped the
+    report and stopped there. So the joined IR was the one geometry in this pipeline that
+    could be told exactly what was wrong with it and never offered an operator that fixes
+    it -- `repair_unbuildable_geometry` is reached from the Mechanical Review stage and
+    from `finalize_verified`, and a join returns through neither.
+
+    MEASURED 2026-09-15, and every code is one the loop already answers:
+      * `182-260302-NAM` shipped **0.0 and no solid** on `path_geometry_invalid` -- one arc
+        claiming R5 across a 40 mm chord -- while `arc_to_chord`, written for exactly that
+        and correctly gated on exactly that code, sat unreached.
+      * `452-260702-100-KS-452` shipped 0.0 carrying `dimension_mismatch`,
+        `feature_count_underfit` and `bend_geometry` -- whose answers are `dimension_match`,
+        `perimeter_holes` and `bend_l_profile`.
+    Ninth recorded instance of an operator that is registered and cannot be reached.
+
+    A REPAIR MAY NOT COST A BODY, which is the one rule a join needs and a single part
+    never does. The operators were written for ONE part: `hole_count` fills a plate,
+    `bend_l_profile` returns a complete IR built from the merged one. Turned loose on four
+    parts laid out side by side, the cheapest way to satisfy a complaint about part three
+    is to stop having part three, and `repair_verifies_better` would not notice because the
+    score goes up. So the body count is checked directly and a repair that reduces it is
+    refused however well it verifies -- the same reasoning that stops
+    `_keep_the_better_read` swapping a joined document for one child's plate.
+
+    Returns ``None`` when there is nothing to repair or the repair did not earn its place,
+    so a document that was already right is untouched and one beyond help still ships.
+    """
+    try:
+        before = _bodies_in(combined)
+        out = repair_unbuildable_geometry(ir, report, ocr_text=ocr_text, cv_page=None)
+        if out is None:
+            return None
+        fixed_ir, fresh = out
+        fixed = fixed_ir.model_dump(mode="json")
+        if _bodies_in(fixed) < before:
+            return None                     # a part was deleted to satisfy a complaint
+        # The join's metadata is the document's own record -- `keep_all_bodies`,
+        # `pages_modelled`, the per-page `ocr_text`, the page report. The repair works on
+        # geometry and has no way to know any of that, so the document's own metadata is
+        # carried over rather than taken from the repaired copy.
+        meta = combined.get("metadata")
+        if isinstance(meta, dict):
+            merged = dict(meta)
+            repaired_meta = fixed.get("metadata")
+            if isinstance(repaired_meta, dict):
+                for k, v in repaired_meta.items():
+                    merged.setdefault(k, v)
+            merged["joined_document_repaired"] = True
+            fixed["metadata"] = merged
+        reparsed = parse_sketch_ir(fixed)
+        if reparsed.ir is None:
+            return None
+        return fixed, reparsed, fresh
+    except Exception:  # noqa: BLE001 -- a repair is a help, never a gate
+        return None
+
+
 def _verify_joined_document(combined: dict[str, Any]) -> dict[str, Any]:
     """Judge a joined multi-part document and stamp the report that judged it.
 
@@ -895,6 +1113,9 @@ def _verify_joined_document(combined: dict[str, Any]) -> dict[str, Any]:
     meta = combined.get("metadata")
     text = str(meta.get("ocr_text") or "") if isinstance(meta, dict) else ""
     report = verify_sketch_ir(parsed.ir, ocr_text=text)
+    repaired = _repair_joined_document(combined, parsed.ir, report, ocr_text=text)
+    if repaired is not None:
+        combined, parsed, report = repaired
     combined.setdefault("metadata", {})
     if isinstance(combined["metadata"], dict):
         combined["metadata"]["verify_report"] = report.to_dict()
@@ -943,6 +1164,138 @@ async def _page_extents(pages: list[Path]) -> list[tuple[float, ...] | None]:
 _PAGE_REPORT: ContextVar[dict[str, Any] | None] = ContextVar(
     "factory_page_report", default=None
 )
+
+#: Pipeline A's reading, handed to whichever exit finalizes the job. Same reason as the
+#: record above, and the same mistake made again: the keep-the-better-read guard was
+#: first wired into the branch that assembles a successful VLM read, and
+#: 596-260702-3147-BIN does not take that branch -- `[GUARD]` never printed once. Six
+#: call sites reach `finalize_verified`, so that is where the question gets asked, and a
+#: ContextVar is how it gets there without threading `pa` through all of them.
+#: SEVENTH recorded instance of an operator that exists and cannot be reached.
+_PIPELINE_A: ContextVar[Any | None] = ContextVar("factory_pipeline_a", default=None)
+
+
+def _keep_the_better_read(result: Any) -> Any:
+    """Swap in Pipeline A's reading when the one that shipped does not verify and A's does.
+
+    ASKED IN THE WRAPPER, because that is the only place every exit passes through. It
+    was wired first into the branch that assembles a successful VLM read and then into
+    `finalize_verified`, whose own docstring claims "every route returns through here" --
+    and 596-260702-3147-BIN reaches NEITHER. A print at the top of `finalize_verified`
+    did not fire once for that drawing. This is the same reason `_stamp_page_report` is
+    here and not inside the body, and the eighth recorded instance of an operator that
+    exists and cannot be reached.
+
+    A JOINED DOCUMENT IS NEVER SWAPPED. The child pages of a multi-part sheet call the
+    INNER function, so each publishes its own reading and the contextvar ends the loop
+    holding the LAST CHILD's. Comparing a four-part document against one child's plate
+    and preferring the plate would delete three parts to fix a verify score.
+
+    CLEAN, NOT MERELY BETTER, as everywhere else: a shipped read that verifies is never
+    replaced, whatever the scores; Pipeline A wins only when the shipped read fails and
+    its own passes. Judged on the record -- the text each IR carries -- so the comparison
+    can be repeated from the job afterwards.
+    """
+    pa = _PIPELINE_A.get()
+    if pa is None or getattr(pa, "validation", None) is None:
+        return result
+    a_ir = pa.validation.ir
+    shipped = getattr(result, "ir", None)
+    if a_ir is None or not a_ir.entities or shipped is None or shipped is a_ir:
+        return result
+    meta = shipped.metadata if isinstance(shipped.metadata, dict) else {}
+    if meta.get("keep_all_bodies") or meta.get("pages_modelled"):
+        return result                  # a joined document; see above
+    try:
+        text = str(meta.get("ocr_text") or "")
+        theirs = verify_sketch_ir(shipped, ocr_text=text)
+        if theirs.ok:
+            return result
+        ours = verify_sketch_ir(a_ir, ocr_text=text)
+        # CLEAN IS NOT THE ONLY BAR, and demanding it cost a whole drawing.
+        #
+        # MEASURED 2026-09-15 on 7098-TN. Its doc lane had been looping, so the drawing
+        # ran on 187 characters and the VLM came back DEGRADED -- the older guard kept
+        # Pipeline A's read and it shipped at 0.65. Restoring the text (the loop retry)
+        # made the model healthy, so this guard became the only thing standing between
+        # the operator and its answer: the trace records both reads against the SAME
+        # text, Pipeline A at **0.65** and the vision model at **0.0**, and the 0.0 one
+        # shipped -- because A's carries `synthetic_dimension` and is therefore not
+        # `ok`. "Much better but not perfect" lost to "catastrophic". A's outline is a
+        # 6-point polygon that CORROBORATES the CV silhouette; the model's is a 9-segment
+        # path that does not (`cv_corroborated` True -> False on identical CV data), with
+        # its holes off the plate.
+        #
+        # So the second bar is the rule this repo already uses to judge one reading
+        # against another: `repair_verifies_better` -- higher score, or strictly retiring
+        # a problem while introducing nothing it did not declare.
+        #
+        # A SCORE COMPARISON IS LEGITIMATE HERE and is not the trap of L-018. That lesson
+        # is about comparing scores from DIFFERENT RUNS, where one read less and so had
+        # less to contradict it. These two are verified against the same `ocr_text`, in
+        # the same run, so the yield is identical and the comparison is apples to apples.
+        if not (ours.ok or repair_verifies_better(theirs, ours, pa.validation.clarify)):
+            return result
+        out = a_ir.model_dump()
+        out.setdefault("metadata", {})
+        if isinstance(out["metadata"], dict):
+            out["metadata"]["verify_report"] = ours.to_dict()
+            out["metadata"]["kept_pipeline_a_over_vision"] = True
+        parsed = parse_sketch_ir(out)
+        if parsed.ir is None:
+            return result
+        print(
+            "[factory] the read that shipped does not verify — keeping Pipeline A's "
+            f"(confidence {getattr(pa, 'confidence', 0.0):.2f})",
+            flush=True,
+        )
+        return parsed
+    except Exception:  # noqa: BLE001 -- a comparison that cannot be made changes nothing
+        return result
+
+
+#: Observations the run made about ITSELF -- two readers disagreeing, a switch that could
+#: have acted and did not. They exist to be read back after a corpus run, so they have to
+#: survive to `ir.metadata` on EVERY exit, which `source_pages` does not.
+_OBSERVED: ContextVar[dict[str, Any] | None] = ContextVar(
+    "factory_observed", default=None
+)
+
+
+def _observe(key: str, value: Any) -> None:
+    """Record something the run noticed, for the job record.
+
+    MEASURED 2026-09-15: `parts_disagreement` and `family_disagreement` were written into
+    `source_pages`, which is the obvious place and reaches nothing on a single-page job --
+    `source_pages` is `None` on `ir.metadata` for 6 of the 9 corpus drawings, surviving
+    only on the multi-page path. A whole sweep recorded no disagreement data at all, and
+    it read as "the two readers agree everywhere" rather than as "nobody wrote it down".
+
+    Same failure and same fix as the page report itself, whose own comment records three
+    attempts before a ContextVar set in the body and read once in the wrapper worked.
+    Third instance of a record that is built correctly and lands nowhere.
+    """
+    try:
+        current = dict(_OBSERVED.get() or {})
+        current[key] = value
+        _OBSERVED.set(current)
+    except Exception:  # noqa: BLE001 -- a record is never worth failing a job for
+        pass
+
+
+def _stamp_observations(result: Any) -> Any:
+    """Attach what the run noticed to whatever it returned."""
+    observed = _OBSERVED.get()
+    if not observed:
+        return result
+    try:
+        ir = getattr(result, "ir", None)
+        if ir is not None and isinstance(getattr(ir, "metadata", None), dict):
+            for key, value in observed.items():
+                ir.metadata.setdefault(key, value)
+    except Exception:  # noqa: BLE001
+        pass
+    return result
 
 
 def _stamp_page_report(result: Any) -> Any:
@@ -1044,7 +1397,6 @@ def _stamp_cad_j(
     *,
     ocr_text: str,
     plan: FactoryExtractionPlan | None = None,
-    skipped_vlm: bool = False,
 ) -> dict[str, Any]:
     """Attach CAD-J reflection + QA output bundle to job IR metadata."""
     if not cad_j_enabled():
@@ -1052,13 +1404,7 @@ def _stamp_cad_j(
     meta = ir_dict.get("metadata") if isinstance(ir_dict.get("metadata"), dict) else {}
     vr = meta.get("verify_report") if isinstance(meta.get("verify_report"), dict) else {}
     task_plan = meta.get("drawing_task_plan") if isinstance(meta.get("drawing_task_plan"), dict) else None
-    fugu = meta.get("fugu") if isinstance(meta.get("fugu"), dict) else {}
-    conf = float(
-        fugu.get("pipeline_a_confidence")
-        or meta.get("confidence")
-        or vr.get("score")
-        or 0
-    )
+    conf = float(meta.get("confidence") or vr.get("score") or 0)
     reflection = build_cad_j_reflection(
         ocr_text=ocr_text,
         part_family=str(vr.get("part_family") or (plan.part_family if plan else "unknown")),
@@ -1068,7 +1414,6 @@ def _stamp_cad_j(
         task_plan_meta=task_plan,
         confidence=conf,
         verify_ok=vr.get("ok") if vr else None,
-        skipped_vlm=skipped_vlm or bool(fugu.get("pipeline_a_skipped_vlm")),
         ir_dict=ir_dict,
     )
     output = build_cad_j_output(ir_dict, verify_report=vr)
@@ -1237,15 +1582,11 @@ async def _fill_holes_the_model_named(
 def _pipeline_a_grounded(pa: "PipelineAResult | None") -> Any | None:
     """Pipeline A's IR when its plate extent came from evidence rather than a guess.
 
-    Pipeline A is discarded above whenever its CONFIDENCE score misses
-    ``FACTORY_PIPELINE_A_MIN_CONF``. That gate has exactly one job: decide whether a VLM
-    call is worth making. When the VLM then fails, the gate has thrown away the only real
-    reading of the sheet in favour of whatever the degraded lane can assemble.
-
-    Measured in the container, 2026-09-06, normaldrawing_1: the outline's own dimension
-    bands give 1150 x 550 — what the sheet states — and the degraded lane returned
-    576 x 551, which are the R576 and R551 RADII picked up by the largest-two-linears
-    fallback. Confidence said the first was uncertain; it was still right, and grounded.
+    Pipeline A is a candidate kept beside the vision read. It is never a reason to skip
+    the model. When the VLM then fails, a grounded Pipeline A extent is still the better
+    outline: measured in the container, 2026-09-06, normaldrawing_1 — the outline's own
+    dimension bands give 1150 x 550 (what the sheet states) and the degraded lane
+    returned 576 x 551 (the R576 and R551 radii from the largest-two-linears fallback).
     """
     if pa is None or pa.validation.ir is None or not pa.validation.ir.entities:
         return None
@@ -1313,85 +1654,6 @@ def _pipeline_a_outverifies(
     return None
 
 
-async def _finalize_pipeline_a(
-    pa: PipelineAResult,
-    image_path: Path,
-    *,
-    ocr_text: str,
-    payload: dict[str, Any],
-    worker: str,
-    plan: FactoryExtractionPlan,
-    doc_lane: str | None,
-    doc_markdown_meta: dict[str, Any],
-    page_count: int = 1,
-    brief: Any = None,
-    doc_markdown: str = "",
-    part_catalog: list[dict[str, Any]] | None = None,
-    selected_part_id: str | None = None,
-    multi_part_autoselected: bool = False,
-    cv_page: Path | None = None,
-) -> ValidationResult | None:
-    """Return finalized ValidationResult when Pipeline A skips VLM; else None."""
-    if not pa.skipped_vlm or pa.validation.ir is None:
-        return None
-
-    ir_dict = attach_document_context(
-        pa.validation.ir.model_dump(), payload, source_path=str(image_path)
-    )
-    ir_dict.setdefault("metadata", {})
-    ir_dict = _stamp_part_scope(
-        ir_dict, part_catalog, selected_part_id, autoselected=multi_part_autoselected
-    )
-    if isinstance(ir_dict["metadata"], dict):
-        ir_dict["metadata"]["fugu"] = {
-            "plan": {
-                "worker": worker,
-                "complexity": plan.complexity,
-                "part_family": plan.part_family,
-                "max_vision_pages": plan.max_vision_pages,
-                "source": plan.source,
-            },
-            "doc_lane": doc_lane or payload.get("metadata", {}).get("doc_markdown_lane"),
-            "pipeline_mode": "pipeline_a",
-            "pipeline_a_confidence": pa.confidence,
-            "pipeline_a_skipped_vlm": True,
-            "pipeline_a_skipped_pixelrag": not doc_markdown_meta,
-        }
-        if doc_markdown_meta:
-            ir_dict["metadata"]["doc_markdown"] = doc_markdown_meta
-    parsed_pa = parse_sketch_ir(ir_dict)
-    if parsed_pa.ir is None:
-        return parsed_pa
-
-    report = verify_with_reprojection(
-        parsed_pa.ir, cv_page=cv_page, ocr_text=ocr_text, vision_degraded=False
-    )
-    ir_dict = parsed_pa.ir.model_dump()
-    ir_dict = _stamp_part_scope(
-        ir_dict, part_catalog, selected_part_id, autoselected=multi_part_autoselected
-    )
-    ir_dict.setdefault("metadata", {})
-    if isinstance(ir_dict["metadata"], dict):
-        ir_dict["metadata"]["verify_report"] = report.to_dict()
-    if not report.ok:
-        ir_dict = _clarify_from_verify(ir_dict, report.to_dict())
-        ir_dict = _stamp_cad_j(ir_dict, ocr_text=ocr_text, plan=plan, skipped_vlm=True)
-        return parse_sketch_ir(ir_dict)
-
-    ir_dict = await _run_reverify_pass(
-        image_path,
-        ir_dict,
-        ocr_text=ocr_text,
-        page_count=page_count,
-        complexity=plan.complexity,
-        brief=brief,
-        doc_markdown=doc_markdown,
-        image_path=image_path,
-    )
-    ir_dict = _stamp_cad_j(ir_dict, ocr_text=ocr_text, plan=plan, skipped_vlm=True)
-    return parse_sketch_ir(ir_dict)
-
-
 def _vision_pages(
     vision_images: list[Path] | None,
     plan: FactoryExtractionPlan,
@@ -1437,8 +1699,10 @@ async def run_factory_fugu_pipeline(
     """
     rec = recorder or NullRecorder()
     _PAGE_REPORT.set(None)
+    _OBSERVED.set(None)
+    _PIPELINE_A.set(None)
     with recording(getattr(rec, "job_dir", None)):
-        return _stamp_page_report(await _run_factory_fugu_pipeline(
+        return _stamp_observations(_stamp_page_report(_keep_the_better_read(await _run_factory_fugu_pipeline(
             image_path,
             tenant_id=tenant_id,
             product=product,
@@ -1447,7 +1711,7 @@ async def run_factory_fugu_pipeline(
             source_name=source_name,
             selected_part_id=selected_part_id,
             rec=rec,
-        ))
+        ))))
 
 
 async def _run_factory_fugu_pipeline(
@@ -1503,8 +1767,8 @@ async def _run_factory_fugu_pipeline(
         except Exception as exc:
             ingest_error = str(exc)
 
-        # Ingest-first. PixelRAG/Qwen doc fusion is DEFERRED until Pipeline A
-        # misses its confidence gate (or OCR is too sparse to even try A).
+        # Ingest-first. PixelRAG/Qwen doc fusion is DEFERRED until OCR is sparse
+        # or Pipeline A underfits.
         ocr_text = _read_ocr(payload)
 
         # RESCUE (2026-09-03): the sidecar can come back with nothing on a SCAN even
@@ -1613,9 +1877,8 @@ async def _run_factory_fugu_pipeline(
             "pixelrag_deferred": True,
             # The drawing text itself, so the ADR-0008 second reading has a
             # durable source. It previously came from `job.ir.metadata.ocr_text`,
-            # which is empty whenever the run failed before committing an IR, or
-            # took a path (form_only) whose metadata omits the key — i.e. the
-            # dual path silently skipped exactly the drawings worth analysing.
+            # which is empty whenever the run failed before committing an IR —
+            # i.e. the dual path silently skipped exactly the drawings worth analysing.
             # Bounded so a long multi-page document cannot bloat the trace.
             "ocr_text": (ocr_text or "")[:_TRACE_OCR_TEXT_CAP],
         })
@@ -1708,7 +1971,33 @@ async def _run_factory_fugu_pipeline(
     # nothing downstream says what the other eight held, so a second drawing or a bend
     # table on page 5 is not rejected — it is invisible. This is text-only and cheap.
     _all_page_texts = _page_texts(payload, ocr_text, page_count)
-    page_report = build_page_report(_all_page_texts)
+    # ONE LOOK BEFORE THE PAGES ARE CLASSIFIED. `score_page_for_drawing` scores the OCR
+    # text, and on a bad fax that text is not the page: MH returns 217 characters of
+    # garbage, scores 0.0, is filed `document`, and no geometry is ever built for it.
+    # A model that can SEE the page settles that in one small question per page.
+    #
+    # Upgrade-only (enforced in `read_pages`), fail-soft to `None`, and cheap: one
+    # bounded call per page, no geometry asked for. `FACTORY_PAGE_TRIAGE=0` restores the
+    # text-only behaviour exactly.
+    _looked: dict[int, bool | None] = {}
+    _parts_seen: dict[int, int | None] = {}
+    _family_seen: dict[int, str | None] = {}
+    if vision_images:
+        try:
+            _verdicts = await triage_pages_verdicts(list(vision_images))
+            _looked = drawing_map(_verdicts)
+            # The SAME answer's other half. Recorded, not acted on -- see
+            # `_document_has_several_parts` for why the ink still decides.
+            _parts_seen = parts_drawn_map(_verdicts)
+            # And what the part IS, from the only lane that can see it.
+            _family_seen = family_map(_verdicts)
+        except Exception:  # noqa: BLE001 -- a look is a help, never a gate
+            _looked = {}
+            _parts_seen = {}
+            _family_seen = {}
+    page_report = build_page_report(
+        _all_page_texts, looked=_looked, parts_drawn=_parts_seen
+    )
     # Carried INSIDE source_pages on purpose. That dict is already the record of how the
     # document was read and it is the one thing that reaches `ir.metadata` on every exit
     # path; a second key on payload.metadata reached none of them (measured — the report
@@ -1733,10 +2022,30 @@ async def _run_factory_fugu_pipeline(
     if vision_images and (page_count > 1 or _lone_page_parts >= 2):
         page_catalog = build_page_catalog(_all_page_texts)
         page_extents = await _page_extents(list(vision_images))
+        _seen_on_1 = _parts_seen.get(1)
+        if (
+            _lone_page_parts >= 1 and _seen_on_1 is not None
+            and _seen_on_1 != _lone_page_parts
+        ):
+            # RECORDED WHETHER OR NOT THE VETO IS ON. Two independent opinions about how
+            # many parts a page draws -- ink contours and a model that looked at it -- and
+            # until a measured run says which to believe, the honest thing is to write
+            # down that they disagreed rather than pick one quietly.
+            print(
+                f"[factory] parts disagreement on page 1: ink {_lone_page_parts}, "
+                f"model {_seen_on_1} (veto "
+                f"{'on' if parts_drawn_veto_enabled() else 'off'})",
+                flush=True,
+            )
+            _observe("parts_disagreement", {
+                "page": 1, "ink": _lone_page_parts, "looked": _seen_on_1,
+                "veto_enabled": parts_drawn_veto_enabled(),
+            })
         if _document_has_several_parts(
             page_count=page_count,
             lone_page_parts=_lone_page_parts,
             pages_one_part=pages_are_one_part(page_catalog, page_extents),
+            looked_parts=_seen_on_1,
         ):
             locked_page = page_from_part_id(selected_part_id)
             extract_every_page = locked_page is None and not selected_part_id
@@ -1795,7 +2104,13 @@ async def _run_factory_fugu_pipeline(
                         )
 
                 _split_pages = {i for i, _ in _reads if [k for k, _ in _reads].count(i) > 1}
+                # Which occurrence of this page this is, so two crops of one sheet get
+                # the two ids the picker already offers (`page-01`, `page-01b`).
+                _seen_pages: dict[int, int] = {}
                 for index, page_img in _reads:
+                    _nth = _seen_pages.get(index, 0)
+                    _seen_pages[index] = _nth + 1
+                    _child_id = page_part_id(index, _nth)
                     # A CROP OF ONE PART HAS NONE OF ITS SHEET'S STANDING NOTES. The
                     # material, the gauge and the hole size are written once, off to the
                     # side, for every part on the page. MEASURED 2026-09-14 on
@@ -1817,7 +2132,7 @@ async def _run_factory_fugu_pipeline(
                         vision_images=[page_img],
                         source_name=f"{source_name}#p{index}",
                         selected_part_id=None,
-                        rec=NullRecorder(),
+                        rec=_child_recorder(rec, _child_id),
                     )
                     ir_d: dict[str, Any] = (
                         child.ir.model_dump(mode="json") if child.ir is not None else {}
@@ -1944,8 +2259,11 @@ async def _run_factory_fugu_pipeline(
             if chosen is not None and 1 <= chosen.page <= len(vision_images):
                 # Re-verify the report against the page that will actually be modelled,
                 # so `drawing_pages_not_modelled` names the sheets being set aside.
+                # The SAME verdicts the first report used — rebuilding without them
+                # would quietly un-rescue a page between the two reports.
                 page_report = build_page_report(
-                    _all_page_texts, selected_page=chosen.page
+                    _all_page_texts, selected_page=chosen.page, looked=_looked,
+                    parts_drawn=_parts_seen,
                 )
                 source_pages["page_report"] = page_report.to_dict()
                 _PAGE_REPORT.set(page_report.to_dict())
@@ -1989,17 +2307,13 @@ async def _run_factory_fugu_pipeline(
                 )
 
     # ── Mechanical Understanding ──────────────────────────────────────────────
-    # What KIND of part is this, made how, and is it even a drawing? Every early
-    # exit below is a mechanical-understanding verdict, so they are recorded here
+    # What KIND of part is this, made how. Early exits below are recorded here
     # and acted on after the stage closes.
-    form_only = False
     multi_part_block = False
     #: A multi-part sheet whose FIRST catalog part was read because none was chosen. The
     #: model is real; which part it is remains the operator's call.
     multi_part_autoselected = False
     invalid_part_selection = False
-    pipeline_a_confidence = 0.0
-    pipeline_a_skipped_vlm = False
     part_catalog: list[dict[str, Any]] = []
     plan = None
     worker = ""
@@ -2089,249 +2403,208 @@ async def _run_factory_fugu_pipeline(
 
     with rec.stage(StageId.MECHANICAL_UNDERSTANDING) as st:
         st.set_input(refs=[A_OCR_TEXT, A_SOURCE_PAGES], pages=page_count)
-        form_only = form_without_drawing_geometry(ocr_text, source_path=str(image_path))
-        # "This sheet has no drawing on it" is a strong claim, and it was being made at
-        # confidence 1.0 by a lane that cannot read handwriting.
-        # MEASURED 2026-09-11 on 162-260701-940-BIN-162-CAD-162, a 注文 order sheet with a
-        # HAND-DRAWN part on it (80, 25, 20, 100, a 長穴 10x20, 鉄 t4.5 酸洗, レーザー).
-        # Ingest OCR returned 412 characters and every one of them was the printed fax
-        # furniture — the header, 毎度お世話になっております, TEL/FAX, "いつ引取り可能でしょうか？" —
-        # plus one garbled `20 Clo×?.?` where the slot callout is. On THAT text the
-        # detector is right; about the SHEET it is wrong, and the job stopped with
-        # `form_only_no_drawing` having never shown the page to the model that reads
-        # handwriting for a living.
-        # So: ask vision first, then decide. Fail-safe — no VLM, or nothing new read,
-        # and the original verdict stands exactly as before.
-        if form_only and not uocr_md:
-            await _enrich_doc_lane(reason="form_only_recheck")
-            if uocr_md:
-                form_only = form_without_drawing_geometry(
-                    ocr_text, source_path=str(image_path)
-                )
-            # Spoken either way. "The doc lane ran and the verdict stood" and "the doc
-            # lane ran and its text never reached this check" look identical from
-            # outside, and the second is a wiring bug that would sit here unnoticed.
-            print(
-                "[factory] form_only recheck: doc_md=%d ocr_text=%d -> form_only=%s"
-                % (len(uocr_md or ""), len(ocr_text or ""), form_only),
-                flush=True,
-            )
-        if form_only:
-            st.set_status(StageStatus.BLOCKED)
-            st.set_next_action(NextAction.ASK_OPERATOR)
-            st.set_understanding({"document_type": "order_form", "has_drawable_geometry": False})
-            st.set_confidence(
-                1.0, basis="form_without_drawing_geometry — deterministic order-form detector"
-            )
-            st.warn(
-                "form_only_no_drawing", severity="error",
-                en="This document is an order/quote form with no drawable geometry.",
-                ja="この文書は図面ではなく注文・見積書式のため、形状を生成できません。",
-            )
-        else:
-            plan = await plan_factory_extraction(
-                ocr_text, page_count=page_count, source_name=source_name or image_path.name
-            )
-            worker = await resolve_worker_backend(plan)
-            part_catalog = extract_part_catalog(ocr_text)
+        # THE CHILD'S PLAN IS NOT REDUNDANT, though it looks it. Skipping the model
+        # here and using the deterministic heuristic instead cost 452-260702-100-KS-452
+        # its whole perimeter: 14 holes -> 3, score 0.55 -> 0.20, every chain-placed Ø13
+        # gone (MEASURED 2026-09-15). The plan feeds `resolve_worker_backend` and
+        # `max_vision_pages`, so a cheaper plan is a weaker read, not the same read.
+        plan = await plan_factory_extraction(
+            ocr_text, page_count=page_count, source_name=source_name or image_path.name
+        )
+        worker = await resolve_worker_backend(plan)
+        part_catalog = extract_part_catalog(ocr_text)
 
-            if part_catalog and not selected_part_id:
-                # A sheet with several labeled parts used to return here with NO geometry
-                # at all, so the operator was asked to choose between parts they had not
-                # been shown. Measured 2026-09-07: complex_drawing_2's main 500 x 480
-                # panel is read correctly by the vision lane and was discarded by this
-                # branch, and the founder's standing rule is that the pipeline always
-                # produces a model and names what is wrong with it.
-                #
-                # So read the FIRST part in the catalog -- extract_part_catalog returns
-                # them in sheet order, and the primary part is drawn first -- and say
-                # plainly that this is what happened. The choice stays open: the full
-                # catalog rides along, the clarify keeps the job off quote_ready, and
-                # re-running with an explicit selection takes the branch below.
-                # WHICH part is decided below, once the catalog has been LOCATED on the
-                # page: the primary subject of a sheet is the part drawn largest, and
-                # "first in the catalog" is only marker order. Measured 2026-09-07 on
-                # complex_drawing_2, first-in-catalog picked a 100 mm bracket over the
-                # 500 x 480 panel the sheet is about.
-                multi_part_block = True
-            elif selected_part_id:
-                scoped_text = select_part_text(ocr_text, selected_part_id)
-                if not scoped_text:
-                    invalid_part_selection = True
-                else:
-                    ocr_text = scoped_text
+        if part_catalog and not selected_part_id:
+            # A sheet with several labeled parts used to return here with NO geometry
+            # at all, so the operator was asked to choose between parts they had not
+            # been shown. Measured 2026-09-07: complex_drawing_2's main 500 x 480
+            # panel is read correctly by the vision lane and was discarded by this
+            # branch, and the founder's standing rule is that the pipeline always
+            # produces a model and names what is wrong with it.
+            #
+            # So read the FIRST part in the catalog -- extract_part_catalog returns
+            # them in sheet order, and the primary part is drawn first -- and say
+            # plainly that this is what happened. The choice stays open: the full
+            # catalog rides along, the clarify keeps the job off quote_ready, and
+            # re-running with an explicit selection takes the branch below.
+            # WHICH part is decided below, once the catalog has been LOCATED on the
+            # page: the primary subject of a sheet is the part drawn largest, and
+            # "first in the catalog" is only marker order. Measured 2026-09-07 on
+            # complex_drawing_2, first-in-catalog picked a 100 mm bracket over the
+            # 500 x 480 panel the sheet is about.
+            multi_part_block = True
+        elif selected_part_id:
+            scoped_text = select_part_text(ocr_text, selected_part_id)
+            if not scoped_text:
+                invalid_part_selection = True
+            else:
+                ocr_text = scoped_text
+                payload = {
+                    **payload,
+                    "chunks": [{"content": scoped_text}],
+                    "metadata": {
+                        **(payload.get("metadata") or {}),
+                        "part_catalog": part_catalog,
+                        "selected_part_id": selected_part_id,
+                    },
+                }
+
+        # Multi-part sheets: locate every ① part on its page from the markers and the
+        # ink, and when one is selected, read ITS region — the crop becomes the page
+        # for every lane (Pipeline A's faces, lines and holes, the extractor, CV, §6).
+        if part_catalog and vision_images and part_crops_enabled() and not invalid_part_selection:
+            page_index = 0
+            if selected_part_id:
+                chosen = next((p for p in part_catalog if p.get("id") == selected_part_id), None)
+                page_index = max(0, min(len(vision_images) - 1, int((chosen or {}).get("page") or 1) - 1))
+            upp = units_per_px_for(image_path)
+            part_catalog, locate_notes = locate_catalog_on_page(
+                part_catalog, vision_images[page_index], payload.get("regions") or [],
+                units_per_px=upp, page=page_index + 1,
+            )
+            st.note(f"parts located: {', '.join(locate_notes[:6])}", ja="部品の位置を特定しました。")
+            if not selected_part_id:
+                # Nobody chose, and returning no geometry would ask the operator to
+                # pick between parts they have not been shown. Read the LARGEST
+                # located part -- the sheet's primary subject -- and say so; the full
+                # catalog rides along and `multi_part_autoselected` keeps the job off
+                # quote_ready until a human confirms which part this is.
+                # LOCATED parts only. A catalog entry the ink lane cannot point to
+                # on the page is a label the text matched, not a part we have seen —
+                # measured 2026-09-07 on complex_drawing_2, where the catalog reports
+                # six "parts" from stray numbering and none of them is the 500 x 480
+                # panel the sheet is about. Scoping the read to one of those replaces
+                # the sheet with a fragment, and the answer LOOKS like a part.
+                ranked = sorted(
+                    (c for c in part_catalog if c.get("bbox")),
+                    key=lambda c: _bbox_area(c.get("bbox")),
+                    reverse=True,
+                )
+                if not ranked:
+                    # Nothing placeable: read the WHOLE sheet rather than a fragment
+                    # or nothing at all, and say the labels were seen but not found.
+                    multi_part_block = False
+                    st.note(
+                        f"{len(part_catalog)} part label(s) found in the text but none "
+                        "could be located on the page — reading the whole sheet",
+                        ja=f"{len(part_catalog)}件の部品名を検出しましたが図面上に位置を"
+                           "特定できないため、図面全体を読み取ります。",
+                    )
+                for cand in ranked:
+                    cid = str(cand.get("id") or "")
+                    scoped = select_part_text(ocr_text, cid) if cid else ""
+                    if not scoped:
+                        continue
+                    selected_part_id = cid
+                    multi_part_autoselected = True
+                    multi_part_block = False
+                    ocr_text = scoped
                     payload = {
                         **payload,
-                        "chunks": [{"content": scoped_text}],
+                        "chunks": [{"content": scoped}],
                         "metadata": {
                             **(payload.get("metadata") or {}),
                             "part_catalog": part_catalog,
-                            "selected_part_id": selected_part_id,
+                            "selected_part_id": cid,
+                            "multi_part_autoselected": True,
                         },
                     }
-
-            # Multi-part sheets: locate every ① part on its page from the markers and the
-            # ink, and when one is selected, read ITS region — the crop becomes the page
-            # for every lane (Pipeline A's faces, lines and holes, the extractor, CV, §6).
-            if part_catalog and vision_images and part_crops_enabled() and not invalid_part_selection:
-                page_index = 0
-                if selected_part_id:
-                    chosen = next((p for p in part_catalog if p.get("id") == selected_part_id), None)
-                    page_index = max(0, min(len(vision_images) - 1, int((chosen or {}).get("page") or 1) - 1))
-                upp = units_per_px_for(image_path)
-                part_catalog, locate_notes = locate_catalog_on_page(
-                    part_catalog, vision_images[page_index], payload.get("regions") or [],
-                    units_per_px=upp, page=page_index + 1,
-                )
-                st.note(f"parts located: {', '.join(locate_notes[:6])}", ja="部品の位置を特定しました。")
-                if not selected_part_id:
-                    # Nobody chose, and returning no geometry would ask the operator to
-                    # pick between parts they have not been shown. Read the LARGEST
-                    # located part -- the sheet's primary subject -- and say so; the full
-                    # catalog rides along and `multi_part_autoselected` keeps the job off
-                    # quote_ready until a human confirms which part this is.
-                    # LOCATED parts only. A catalog entry the ink lane cannot point to
-                    # on the page is a label the text matched, not a part we have seen —
-                    # measured 2026-09-07 on complex_drawing_2, where the catalog reports
-                    # six "parts" from stray numbering and none of them is the 500 x 480
-                    # panel the sheet is about. Scoping the read to one of those replaces
-                    # the sheet with a fragment, and the answer LOOKS like a part.
-                    ranked = sorted(
-                        (c for c in part_catalog if c.get("bbox")),
-                        key=lambda c: _bbox_area(c.get("bbox")),
-                        reverse=True,
+                    st.note(
+                        f"no part selected — reading '{cand.get('label') or cid}', the "
+                        f"largest of {len(part_catalog)} on the sheet",
+                        ja=f"部品未選択のため、最大の「{cand.get('label') or cid}」を読み取ります。",
                     )
-                    if not ranked:
-                        # Nothing placeable: read the WHOLE sheet rather than a fragment
-                        # or nothing at all, and say the labels were seen but not found.
-                        multi_part_block = False
-                        st.note(
-                            f"{len(part_catalog)} part label(s) found in the text but none "
-                            "could be located on the page — reading the whole sheet",
-                            ja=f"{len(part_catalog)}件の部品名を検出しましたが図面上に位置を"
-                               "特定できないため、図面全体を読み取ります。",
-                        )
-                    for cand in ranked:
-                        cid = str(cand.get("id") or "")
-                        scoped = select_part_text(ocr_text, cid) if cid else ""
-                        if not scoped:
-                            continue
-                        selected_part_id = cid
-                        multi_part_autoselected = True
-                        multi_part_block = False
-                        ocr_text = scoped
-                        payload = {
-                            **payload,
-                            "chunks": [{"content": scoped}],
-                            "metadata": {
-                                **(payload.get("metadata") or {}),
-                                "part_catalog": part_catalog,
-                                "selected_part_id": cid,
-                                "multi_part_autoselected": True,
-                            },
-                        }
-                        st.note(
-                            f"no part selected — reading '{cand.get('label') or cid}', the "
-                            f"largest of {len(part_catalog)} on the sheet",
-                            ja=f"部品未選択のため、最大の「{cand.get('label') or cid}」を読み取ります。",
-                        )
-                        break
-                if selected_part_id:
-                    chosen = next((p for p in part_catalog if p.get("id") == selected_part_id), None)
-                    bbox = (chosen or {}).get("bbox")
-                    cropped = crop_part(
-                        vision_images[page_index], tuple(bbox), part_id=selected_part_id
-                    ) if bbox else None
-                    if cropped is not None:
-                        crop_path, origin_px, crop_px = cropped
-                        vision_images = [crop_path]
-                        cv_page = crop_path
-                        page_count = 1
-                        payload = {
-                            **payload,
-                            "regions": shift_regions(
-                                payload.get("regions") or [], origin_px, crop_px,
-                                units_per_px=upp, page=page_index + 1,
-                            ),
-                        }
-                        _stamp_cv_circles(payload, crop_path)
-                        st.note(
-                            f"selected part {selected_part_id} cropped to {crop_px[0]}x{crop_px[1]} px "
-                            f"at {origin_px}; every lane reads the crop",
-                            ja=f"選択部品 {selected_part_id} の領域を切り出しました。",
-                        )
-                    else:
-                        st.note(
-                            f"selected part {selected_part_id} has no located region; reading the whole page",
-                            ja="選択部品の領域が特定できないため、ページ全体を読みます。",
-                        )
-                payload = {
-                    **payload,
-                    "metadata": {**(payload.get("metadata") or {}), "part_catalog": part_catalog},
-                }
+                    break
+            if selected_part_id:
+                chosen = next((p for p in part_catalog if p.get("id") == selected_part_id), None)
+                bbox = (chosen or {}).get("bbox")
+                cropped = crop_part(
+                    vision_images[page_index], tuple(bbox), part_id=selected_part_id
+                ) if bbox else None
+                if cropped is not None:
+                    crop_path, origin_px, crop_px = cropped
+                    vision_images = [crop_path]
+                    cv_page = crop_path
+                    page_count = 1
+                    payload = {
+                        **payload,
+                        "regions": shift_regions(
+                            payload.get("regions") or [], origin_px, crop_px,
+                            units_per_px=upp, page=page_index + 1,
+                        ),
+                    }
+                    _stamp_cv_circles(payload, crop_path)
+                    st.note(
+                        f"selected part {selected_part_id} cropped to {crop_px[0]}x{crop_px[1]} px "
+                        f"at {origin_px}; every lane reads the crop",
+                        ja=f"選択部品 {selected_part_id} の領域を切り出しました。",
+                    )
+                else:
+                    st.note(
+                        f"selected part {selected_part_id} has no located region; reading the whole page",
+                        ja="選択部品の領域が特定できないため、ページ全体を読みます。",
+                    )
+            payload = {
+                **payload,
+                "metadata": {**(payload.get("metadata") or {}), "part_catalog": part_catalog},
+            }
 
-            if page_count > 1 and designer_enabled() and not multi_part_block:
-                brief = await plan_manufacturing_brief(
-                    ocr_text, page_count=page_count, source_name=source_name or image_path.name
-                )
-
-            st.set_understanding({
-                "part_type": plan.part_family,
-                "estimated_complexity": plan.complexity,
-                "estimated_process": _process_for_family(plan.part_family),
-                "worker_backend": worker,
-                "max_vision_pages": plan.max_vision_pages,
-                "plan_source": plan.source,
-                "part_count": len(part_catalog),
-                "selected_part_id": selected_part_id,
-                "mental_3d_interpretation": (
-                    getattr(brief, "summary_en", "") if brief is not None else ""
-                ),
-            })
-            st.set_confidence(
-                _PLAN_SOURCE_CONFIDENCE.get(plan.source, 0.5),
-                basis=(
-                    f"plan.source={plan.source} — documented lane prior "
-                    f"(conductor={_PLAN_SOURCE_CONFIDENCE['conductor']}, "
-                    f"heuristic={_PLAN_SOURCE_CONFIDENCE['heuristic']}); not a model-reported score"
-                ),
+        if page_count > 1 and designer_enabled() and not multi_part_block:
+            brief = await plan_manufacturing_brief(
+                ocr_text, page_count=page_count, source_name=source_name or image_path.name
             )
-            st.set_output(part_family=plan.part_family, complexity=plan.complexity)
-            if plan.source == "heuristic":
-                st.assume(
-                    "plan_from_heuristic",
-                    en="The extraction plan came from keyword heuristics, not the conductor model.",
-                    ja="抽出プランはコンダクターモデルではなくキーワード推定によるものです。",
-                    basis="conductor unavailable or disabled",
-                    impact="dimensional", reversible=True,
-                )
-            if plan.part_family == "unknown":
-                st.uncertain(
-                    "part_family_unknown",
-                    en="The part family could not be determined from the drawing text.",
-                    ja="図面テキストから部品種別を判定できませんでした。",
-                )
-            if multi_part_block:
-                st.set_status(StageStatus.BLOCKED)
-                st.set_next_action(NextAction.ASK_OPERATOR)
-                st.warn(
-                    "multi_part_drawing", severity="error",
-                    en=f"{len(part_catalog)} labeled parts on one sheet — one must be selected.",
-                    ja=f"1枚の図面に{len(part_catalog)}部品が含まれています。1部品を選択してください。",
-                )
-            if invalid_part_selection:
-                st.set_status(StageStatus.FAIL)
-                st.warn(
-                    "part_selection_invalid", severity="error",
-                    en="The selected part was not found in the drawing catalog.",
-                    ja="選択した部品が図面カタログにありません。",
-                )
 
-    if form_only:
-        stub = order_form_clarify_stub(payload, source_path=str(image_path))
-        if isinstance(stub.get("metadata"), dict):
-            stub["metadata"]["source_pages"] = source_pages
-        return parse_sketch_ir(stub)
+        st.set_understanding({
+            "part_type": plan.part_family,
+            "estimated_complexity": plan.complexity,
+            "estimated_process": _process_for_family(plan.part_family),
+            "worker_backend": worker,
+            "max_vision_pages": plan.max_vision_pages,
+            "plan_source": plan.source,
+            "part_count": len(part_catalog),
+            "selected_part_id": selected_part_id,
+            "mental_3d_interpretation": (
+                getattr(brief, "summary_en", "") if brief is not None else ""
+            ),
+        })
+        st.set_confidence(
+            _PLAN_SOURCE_CONFIDENCE.get(plan.source, 0.5),
+            basis=(
+                f"plan.source={plan.source} — documented lane prior "
+                f"(conductor={_PLAN_SOURCE_CONFIDENCE['conductor']}, "
+                f"heuristic={_PLAN_SOURCE_CONFIDENCE['heuristic']}); not a model-reported score"
+            ),
+        )
+        st.set_output(part_family=plan.part_family, complexity=plan.complexity)
+        if plan.source == "heuristic":
+            st.assume(
+                "plan_from_heuristic",
+                en="The extraction plan came from keyword heuristics, not the conductor model.",
+                ja="抽出プランはコンダクターモデルではなくキーワード推定によるものです。",
+                basis="conductor unavailable or disabled",
+                impact="dimensional", reversible=True,
+            )
+        if plan.part_family == "unknown":
+            st.uncertain(
+                "part_family_unknown",
+                en="The part family could not be determined from the drawing text.",
+                ja="図面テキストから部品種別を判定できませんでした。",
+            )
+        if multi_part_block:
+            st.set_status(StageStatus.BLOCKED)
+            st.set_next_action(NextAction.ASK_OPERATOR)
+            st.warn(
+                "multi_part_drawing", severity="error",
+                en=f"{len(part_catalog)} labeled parts on one sheet — one must be selected.",
+                ja=f"1枚の図面に{len(part_catalog)}部品が含まれています。1部品を選択してください。",
+            )
+        if invalid_part_selection:
+            st.set_status(StageStatus.FAIL)
+            st.warn(
+                "part_selection_invalid", severity="error",
+                en="The selected part was not found in the drawing catalog.",
+                ja="選択した部品が図面カタログにありません。",
+            )
 
     assert plan is not None
 
@@ -2382,6 +2655,18 @@ async def _run_factory_fugu_pipeline(
     ingest_dims = _parse_ocr_dims(ocr_text or "")
     ingest_dias = [d for d in ingest_dims if d.kind == "diameter"]
     ingest_family = classify_part_family(ocr_text or "")
+    # ASK THE LANE THAT CAN SEE IT. Recorded always; it only CHANGES the family when
+    # `FACTORY_FAMILY_FROM_VISION` says so, and that is off until the corpus has spoken.
+    ingest_family, _family_note = _family_with_vision(
+        ingest_family, _family_seen.get(1)
+    )
+    if _family_note:
+        print(
+            f"[factory] shape family: text says {_family_note['text']}, the look says "
+            f"{_family_note['looked']} (mode {_family_note['mode']})",
+            flush=True,
+        )
+        _observe("family_disagreement", _family_note)
     ingest_holes = _parse_hole_pat(ocr_text or "")
     disk_ocr_thin = (
         ingest_family == PartFamily.DISK
@@ -2439,28 +2724,7 @@ async def _run_factory_fugu_pipeline(
             vision_images=vision_images,
             recorder=rec,
         )
-        pipeline_a_confidence = pa.confidence
-        ready = await _finalize_pipeline_a(
-            pa,
-            image_path,
-            cv_page=cv_page,
-            ocr_text=ocr_text,
-            payload=payload,
-            worker=worker,
-            plan=plan,
-            doc_lane=doc_lane,
-            doc_markdown_meta=doc_markdown_meta,
-            page_count=page_count,
-            brief=brief,
-            doc_markdown=uocr_md or "",
-            part_catalog=part_catalog,
-            selected_part_id=selected_part_id,
-            multi_part_autoselected=multi_part_autoselected,
-        )
-        if ready is not None:
-            pipeline_a_skipped_vlm = True
-            return ready
-
+        _PIPELINE_A.set(pa)
         # Pipeline A missed — enrich OCR via PixelRAG, then one retry before VLM.
         await _enrich_doc_lane(reason="pipeline_a_miss")
         if uocr_md:
@@ -2471,27 +2735,7 @@ async def _run_factory_fugu_pipeline(
                 vision_images=vision_images,
                 recorder=rec,
             )
-            pipeline_a_confidence = pa.confidence
-            ready = await _finalize_pipeline_a(
-                pa,
-                image_path,
-                cv_page=cv_page,
-                ocr_text=ocr_text,
-                payload=payload,
-                worker=worker,
-                plan=plan,
-                doc_lane=doc_lane,
-                doc_markdown_meta=doc_markdown_meta,
-                page_count=page_count,
-                brief=brief,
-                doc_markdown=uocr_md or "",
-                part_catalog=part_catalog,
-                selected_part_id=selected_part_id,
-            multi_part_autoselected=multi_part_autoselected,
-            )
-            if ready is not None:
-                pipeline_a_skipped_vlm = True
-                return ready
+            _PIPELINE_A.set(pa)
     else:
         await _enrich_doc_lane(reason="pipeline_a_disabled")
 
@@ -2517,10 +2761,9 @@ async def _run_factory_fugu_pipeline(
     extract_backend = _extraction_backend(worker)
 
     # ── Feature Recognition (VLM / EUD lane) ──────────────────────────────────
-    # Pipeline A did not clear its confidence gate, so topology comes from the
-    # model here. OCR still owns every printed number (TRUST law) — the trace
-    # records the model's proposals as such.
-    # Model residency (not on Pipeline A hits):
+    # Every drawing reaches the model. Pipeline A is a candidate kept beside this
+    # read; OCR still owns every printed number (TRUST law).
+    # Model residency:
     #   Qwen9B / Gemma12B → COLD OK, auto-warm on demand
     #   Gemma26          → WARM REQUIRED, probe only (never cold-start from Factory)
     if extract_backend in ("qwen9b", "qwen35", "qwen3.5", "qwen-9b"):
@@ -2766,8 +3009,7 @@ async def _run_factory_fugu_pipeline(
             preferred_why = "outverifies"
         if grounded_ir is not None:
             print(
-                f"[factory] VLM degraded — keeping Pipeline A's read ({preferred_why}, "
-                f"confidence {pa.confidence:.2f})",
+                f"[factory] VLM degraded — keeping Pipeline A's read ({preferred_why})",
                 flush=True,
             )
             # This branch reached neither correction, and it is the branch
@@ -3041,8 +3283,6 @@ async def _run_factory_fugu_pipeline(
             },
             "doc_lane": doc_lane or payload.get("metadata", {}).get("doc_markdown_lane"),
             "pipeline_mode": "pipeline_a" if should_run_pipeline_a() else "fugu_legacy",
-            "pipeline_a_confidence": pipeline_a_confidence,
-            "pipeline_a_skipped_vlm": pipeline_a_skipped_vlm,
         }
         if doc_markdown_meta:
             ir_dict["metadata"]["doc_markdown"] = doc_markdown_meta
@@ -3061,8 +3301,7 @@ async def _run_factory_fugu_pipeline(
     #
     # MEASURED 2026-09-12 on 7098-TN. Pipeline A read that plate CORRECTLY -- a six
     # point polygon, `plate.w` 338, `plate.h` 210, straight off the file's own vectors.
-    # Its confidence was 0.78 against a 0.72 gate. The VLM ran anyway, because skipping
-    # it also needs `report.ok`, and Pipeline A's HOLES did not verify -- so an entire
+    # The VLM replaced it anyway: Pipeline A's HOLES did not verify, so an entire
     # correct outline was discarded over an unrelated fault and replaced by an invented
     # eight-segment staircase. That is the same all-or-nothing mistake
     # `repair_verifies_better` was written to stop: judging a whole reading by one
@@ -3160,7 +3399,7 @@ async def _run_factory_fugu_pipeline(
     if not report.ok:
         ir_dict = _clarify_from_verify(ir_dict, report.to_dict())
         ir_dict = _merge_soft_notes(ir_dict, soft_notes)
-        ir_dict = _stamp_cad_j(ir_dict, ocr_text=ocr_text, plan=plan, skipped_vlm=pipeline_a_skipped_vlm)
+        ir_dict = _stamp_cad_j(ir_dict, ocr_text=ocr_text, plan=plan)
         return parse_sketch_ir(ir_dict)
 
     if ingest_error and isinstance(ir_dict.get("metadata"), dict):
@@ -3177,7 +3416,7 @@ async def _run_factory_fugu_pipeline(
         image_path=image_path,
     )
     ir_dict = _merge_soft_notes(ir_dict, soft_notes)
-    ir_dict = _stamp_cad_j(ir_dict, ocr_text=ocr_text, plan=plan, skipped_vlm=pipeline_a_skipped_vlm)
+    ir_dict = _stamp_cad_j(ir_dict, ocr_text=ocr_text, plan=plan)
     return parse_sketch_ir(ir_dict)
 
 

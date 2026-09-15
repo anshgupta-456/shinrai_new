@@ -51,8 +51,7 @@
             "emit_cad_ir_then_validate",
             "need_review",
             "ask_operator",
-            "repair_from_verify",
-            "skip_vlm_deterministic"
+            "repair_from_verify"
           ]
         }
       }

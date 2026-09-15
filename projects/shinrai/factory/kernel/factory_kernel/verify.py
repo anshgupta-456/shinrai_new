@@ -635,7 +635,14 @@ def _dimensioned_but_unmodelled(ir: SketchIR) -> int:
     known = {str(getattr(e, "id", "")) for e in ir.entities}
     known |= {str(getattr(f, "id", "")) for f in ir.features}
     known.discard("")
-    loose = 0
+    # COUNTED ONCE PER FEATURE, NOT ONCE PER DIMENSION. A reader that measures the same
+    # hole twice has still seen one hole: MEASURED 2026-09-15 on 225-260702-100-KS, which
+    # returns `linear 180 -> h1` AND `radius 9 -> h1` for the same bore, so a sheet whose
+    # reader saw four holes was reported as "~5 holes called out". The number goes
+    # straight into `feature_count_underfit`, which the operator reads as the count the
+    # drawing states -- and into the repair gate, which then looks for a hole that is not
+    # there.
+    seen: set[str] = set()
     for d in ir.dimensions:
         target = str(getattr(d, "target", "") or "").strip()
         if not target:
@@ -655,9 +662,10 @@ def _dimensioned_but_unmodelled(ir: SketchIR) -> int:
         roots = [r for r in roots if r]
         if roots and all(r in known for r in roots):
             continue
-        if roots:
-            loose += 1
-    return loose
+        # Only the ones that are MISSING. A pitch naming one modelled hole and one that
+        # is not (`h1,h9`) is evidence of exactly one feature the reader did not place.
+        seen.update(r for r in roots if r not in known)
+    return len(seen)
 
 
 def _cv_circle_count(ir: SketchIR) -> int:

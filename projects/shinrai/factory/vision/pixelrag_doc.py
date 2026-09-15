@@ -23,7 +23,7 @@ from typing import Any
 import httpx
 
 from doc_vision_markdown import DEFAULT_DOC_URL, DEFAULT_MODEL, TIMEOUT_S, _mime
-from factory_kernel.document_context import score_page_for_drawing
+from factory_kernel.document_context import doc_text_looped, score_page_for_drawing
 
 SKILL_PATH = Path(__file__).resolve().parent / "skills" / "doc_genius_markdown.md"
 
@@ -96,6 +96,24 @@ def _vision_page_indices(ocr_slices: list[str], page_count: int) -> list[int]:
     return selected
 
 
+def _document_lane_url(url: str | None) -> str | None:
+    """The document lane's URL, or ``None`` when it is switched off.
+
+    This deployment turns Unlimited-OCR off by pointing `FACTORY_UNLIMITED_OCR_URL` at
+    `http://127.0.0.1:1` — an unroutable loopback port. `if not URL` does not catch that,
+    so every page dialled a service that cannot answer: four attempts per multi-part job,
+    each one appearing in the trace as a document lane that was consulted (2026-09-15).
+    """
+    raw = (url or "").strip()
+    if not raw:
+        return None
+    import re as _re
+
+    if _re.search(r"//(127\.0\.0\.1|localhost|0\.0\.0\.0):(0|1)(/|$)", raw):
+        return None
+    return raw
+
+
 async def _unlimited_ocr_baseline(
     source: Path,
     pages: list[Path] | None = None,
@@ -105,7 +123,7 @@ async def _unlimited_ocr_baseline(
     Unlimited-OCR reads page images; a PDF comes back 200 with empty markdown,
     so ``pages`` (the rendered PNGs) carries the baseline in that case.
     """
-    if not UNLIMITED_OCR_URL:
+    if _document_lane_url(UNLIMITED_OCR_URL) is None:
         return None
     from factory_ocr import unlimited_ocr_markdown
 
@@ -129,6 +147,29 @@ def _vision_user_content(page_path: Path, ocr_slice: str, page_num: int, total: 
             "image_url": {"url": f"data:{_mime(page_path)};base64,{data}"},
         },
     ]
+
+
+#: Temperature for the ONE retry a looped page is allowed. `0` disables the retry
+#: entirely and restores the older behaviour exactly.
+def _retry_temperature() -> float:
+    try:
+        return float(os.environ.get("FACTORY_DOC_LOOP_RETRY_TEMPERATURE", "0.2"))
+    except (TypeError, ValueError):
+        return 0.2
+
+
+async def _ask_once(client: Any, api: str, payload: dict) -> str | None:
+    """One completion, or ``None``. Split out so the loop retry is the same question."""
+    resp = await client.post(f"{api}/chat/completions", json=payload)
+    if resp.status_code >= 400:
+        return None
+    body = resp.json()
+    choice = body.get("choices") or [{}]
+    msg = (choice[0] or {}).get("message") or {}
+    text = str(msg.get("content") or "").strip()
+    if not text and msg.get("reasoning_content"):
+        text = str(msg["reasoning_content"]).strip()
+    return text or None
 
 
 async def _fuse_one_page(
@@ -166,16 +207,38 @@ async def _fuse_one_page(
     }
     try:
         async with httpx.AsyncClient(timeout=FUSE_TIMEOUT) as client:
-            resp = await client.post(f"{api}/chat/completions", json=payload)
-            if resp.status_code >= 400:
+            text = await _ask_once(client, api, payload)
+            if text is None:
                 return None
-            body = resp.json()
-            choice = body.get("choices") or [{}]
-            msg = (choice[0] or {}).get("message") or {}
-            text = str(msg.get("content") or "").strip()
-            if not text and msg.get("reasoning_content"):
-                text = str(msg["reasoning_content"]).strip()
-            return text or None
+            # A PAGE THAT LOOPED AT TEMPERATURE 0 WILL LOOP AGAIN AT TEMPERATURE 0.
+            #
+            # Degenerate repetition is what greedy decoding does when it gets stuck, and
+            # the caller's answer to a looped read is to throw ALL of it away and carry
+            # on with ingest OCR alone -- on 7098-TN that left the whole drawing with 187
+            # characters (MEASURED 2026-09-15). Re-asking is only useful if something
+            # about the sampling changes, so this is the one place a non-greedy sample
+            # earns its keep: the greedy answer for THIS page is already discarded, so
+            # the choice is not "stable vs variable", it is "something vs nothing".
+            #
+            # Narrow on purpose. One page, one retry, and only after a loop was detected;
+            # the greedy default above is untouched for every page that reads cleanly,
+            # which is the measurement that put it there.
+            looped, _ratio = doc_text_looped(text)
+            if not looped or _retry_temperature() <= 0:
+                return text or None
+            retry = dict(payload, temperature=_retry_temperature())
+            second = await _ask_once(client, api, retry)
+            if second is None:
+                return text or None
+            again, _r2 = doc_text_looped(second)
+            if again:
+                return text or None          # both looped: the caller discards, as before
+            print(
+                f"[factory] doc_lane page {page_num} looped at t=0; "
+                f"re-read at t={_retry_temperature()} is clean",
+                flush=True,
+            )
+            return second or None
     except Exception:
         return None
 

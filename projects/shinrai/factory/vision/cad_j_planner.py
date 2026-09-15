@@ -20,7 +20,6 @@ NextAction = Literal[
     "need_review",
     "ask_operator",
     "repair_from_verify",
-    "skip_vlm_deterministic",
 ]
 
 INTERRUPTION_QUESTION = (
@@ -184,7 +183,6 @@ def _pick_next_action(
     confidence: float,
     unknowns: list[dict[str, Any]],
     verify_ok: bool | None = None,
-    skipped_vlm: bool = False,
 ) -> NextAction:
     if unknowns:
         hw = any("handwritten" in str(u.get("field", "")) for u in unknowns)
@@ -193,8 +191,6 @@ def _pick_next_action(
         return "need_review"
     if verify_ok is False:
         return "repair_from_verify"
-    if skipped_vlm and confidence >= 0.72:
-        return "skip_vlm_deterministic"
     if confidence >= 0.55:
         return "emit_cad_ir_then_validate"
     return "need_review"
@@ -211,7 +207,6 @@ def build_cad_j_reflection(
     task_plan_meta: dict[str, Any] | None = None,
     confidence: float = 0.0,
     verify_ok: bool | None = None,
-    skipped_vlm: bool = False,
     ir_dict: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Build counterfactual-reflection-shaped CAD-J state (runtime, not training)."""
@@ -264,7 +259,6 @@ def build_cad_j_reflection(
         confidence=conf,
         unknowns=deduped_unknowns,
         verify_ok=verify_ok,
-        skipped_vlm=skipped_vlm,
     )
 
     reflection: dict[str, Any] = {

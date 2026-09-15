@@ -1,6 +1,6 @@
 """Ensure Factory Qwen VLM (:8009) is warm via the laptop warm agent.
 
-When Pipeline A misses its confidence gate, Factory needs Qwen. The laptop
+Factory needs Qwen on every drawing. The laptop
 agent (ops/shinrai-qwen-warm-agent.ps1 on :8098) SSHes to the H200 and starts
 ops/h200-start-qwen9b-8009.sh, then waits for the tunnel.
 

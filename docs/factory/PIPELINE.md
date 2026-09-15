@@ -10,7 +10,7 @@ Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
 
 ## Current stack (one paragraph)
 
-Upload → Core tenant bind → `:8420` 202 + Qwen9B prewarm → 200 DPI pages → PaddleOCR-jpn (+ rescue, reading-plane wait, Hough stamp) → **page catalog** (one part vs many; a lone page can be several parts; padded crops keep sheet notes) → E4B conductor / ① crop → optional PixelRAG → **Pipeline A** (classify + ink outline/mm/px/holes + constraint IR) → skip Qwen if verify+parity ≥ 0.72 and no hard clarify → else Qwen3.5-9B JSON-schema extract → expand/cap/normalize (per-profile thickness; perimeter holes before a hole-count row) → CAD-J + 26B look-only QA → **a joined multi-part document is verified last, on the geometry that ships** → emit OpenSCAD/CadQuery/DXF → STL + STEP → readiness. Trust: **OCR owns numbers, ink owns position, models propose topology, kernel decides.**
+Upload → Core tenant bind → `:8420` 202 + Qwen9B prewarm → 200 DPI pages → PaddleOCR-jpn (+ rescue, reading-plane wait, Hough stamp) → **page catalog** (one part vs many; a lone page can be several parts; padded crops keep sheet notes) → E4B conductor / ① crop → optional PixelRAG → **Pipeline A** (classify + ink outline/mm/px/holes + constraint IR, candidate only; no skip-score) → **Qwen3.5-9B JSON-schema extract on every drawing** → expand/cap/normalize (per-profile thickness; perimeter holes before a hole-count row) → CAD-J + 26B look-only QA → **a joined multi-part document is verified last, on the geometry that ships** → emit OpenSCAD/CadQuery/DXF → STL + STEP → readiness. Trust: **OCR owns numbers, ink owns position, models propose topology, kernel decides.**
 
 ---
 
@@ -44,8 +44,7 @@ Real drawing (PDF / PNG / scan)
 ┌─────────────────────────────────────────────────────────────────────────────┐
 │ 2. PIPELINE A           deterministic parse → constraint graph → SketchIR    │
 │    (engineering_parser → constraint_graph → ir_from_constraints)             │
-│    → confident (≥ FACTORY_PIPELINE_A_MIN_CONF=0.72)?  finalize, skip the VLM │
-│    → NOT confident (the usual case on real drawings)? fall through ↓          │
+│    candidate IR is kept beside the next step; Qwen always looks                  │
 └─────────────────────────────────────────────────────────────────────────────┘
       │
       ▼
@@ -146,7 +145,6 @@ silent guess.
 | `FACTORY_VISION_MODEL` | `qwen2.5vl:7b` | the vision/understanding model (:8003) |
 | `FACTORY_VISION_BACKEND` | `gemma` | OpenAI-compatible lane to the model server |
 | `FACTORY_PIPELINE_MODE` | `pipeline_a` | Pipeline A runs first; `fugu_legacy` skips it |
-| `FACTORY_PIPELINE_A_MIN_CONF` | `0.72` | Pipeline A confidence gate (rarely met on real drawings → VLM fallback) |
 | `FACTORY_EUD` | `0` (off) | understand-first EUD path — **A/B-rejected (§21), keep off** |
 | `FACTORY_CV_DETECT` | `1` (on) | deterministic circle detection + the cross-check |
 | `FACTORY_CIRCLE_VERIFY` | `1` (on) | candidate verification (edge-support) |

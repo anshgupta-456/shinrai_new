@@ -13,7 +13,7 @@ FACTORY is the third SHINRAI product SKU (alongside `corporate` and `education`)
 
 Root: `projects/shinrai/factory/`. Producer: SHRISTYVERSE G.K (JAPAN).
 
-Live 18-step map: [`docs/factory/FACTORY-END-TO-END-PIPELINE.md`](../../../../docs/factory/FACTORY-END-TO-END-PIPELINE.md). Extract worker = Qwen3.5-9B (`:8009`). Gemma 26B (`:8003`) is look-only QA.
+Live 18-step map: [`docs/factory/FACTORY-END-TO-END-PIPELINE.md`](../../../../docs/factory/FACTORY-END-TO-END-PIPELINE.md). Extract worker = Qwen3.5-9B (`:8009`) on **every** drawing. Gemma 26B (`:8003`) is look-only QA. There is no skip-score (`FACTORY_PIPELINE_A_MIN_CONF` / `pipeline_a_confidence` do not exist).
 
 ## Purpose & responsibilities
 
@@ -127,7 +127,6 @@ Every job is bound to the `X-Shinrai-Tenant` header at creation. Reads and mutat
 | `FACTORY_VISION_BACKEND` | `gemma` | VLM backend selector |
 | `FACTORY_MESH_URL` | unset | TRELLIS mesh sidecar (off unless set) |
 | `FACTORY_PIPELINE_MODE` | `pipeline_a` | `pipeline_a` \| `fugu_legacy` \| `vlm_first` |
-| `FACTORY_PIPELINE_A_MIN_CONF` | `0.72` | Pipeline A VLM-skip threshold |
 | `FACTORY_EUD` | `0` | Enable understand-first EUD path |
 | `FACTORY_MAX_UPLOAD` | 10 MB | Upload cap |
 | `FACTORY_PIPELINE_TIMEOUT` | `1800` | Pipeline wall-clock (s) |
@@ -145,7 +144,7 @@ Ports: API 8420, render 8421, compile 8422, ingest/OCR 8209, eng-OCR 8829, geniu
 | `factory/kernel/factory_kernel/verify.py` | `verify_sketch_ir` part-family topology gate |
 | `factory/kernel/factory_kernel/clarify_policy.py` | SOFT vs HARD clarify classification |
 | `factory/vision/factory_pipeline.py` | `run_factory_fugu_pipeline` master orchestrator |
-| `factory/vision/pipeline_a.py` | Deterministic Pipeline A (VLM-skip path) |
+| `factory/vision/pipeline_a.py` | Deterministic Pipeline A (candidate IR; Qwen always looks) |
 | `factory/vision/eud.py` | `EngineeringUnderstandingDocument` (rich lenient IR) |
 
 ## Extension points

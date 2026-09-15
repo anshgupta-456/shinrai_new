@@ -35,11 +35,11 @@ def test_reflection_emit_on_confident_plate():
         ocr_text=ocr,
         graph=graph,
         verify_ok=True,
-        skipped_vlm=True,
     )
     target = refl["target_reflection"]
     assert target["part_type"] == "sheet_metal_plate"
-    assert target["next_action"] in ("emit_cad_ir_then_validate", "skip_vlm_deterministic")
+    assert target["next_action"] == "emit_cad_ir_then_validate"
+    assert target["next_action"] != "skip_vlm_deterministic"
     assert any(f["type"] == "base_plate" for f in target["features"])
 
 

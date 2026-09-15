@@ -41,7 +41,7 @@ Alphabetical reference for SHINRAI terms, services, and acronyms. See
 | **ODL** | The table-extraction adapter (2.4.7) ingest runs as a bounded subprocess (opt-in). |
 | **OpenSCAD** | Script-based CAD; the Factory render sidecar (`:8421`) uses it (headless via `xvfb-run`) for STL + PNG preview. |
 | **PaddleOCR** | The CPU OCR engine in `ocr-server/` (`:8829`). |
-| **Pipeline A** | Deterministic Factory extraction that skips the VLM when confidence ≥ 0.72. |
+| **Pipeline A** | Deterministic Factory extraction candidate. Every drawing still reaches the VLM. |
 | **PixelRAG** | Doc lane fusing Unlimited-OCR baseline with per-page Qwen9B vision. |
 | **RRF** | Reciprocal Rank Fusion (k=60) merging GBrain's dense + BM25 result lists. |
 | **SKU** | A shippable product: Corporate, Education, or Factory. |

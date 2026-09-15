@@ -40,7 +40,7 @@ PDF/Image
   ↓ ingest OCR + Unlimited-OCR / PixelRAG (doc lane)
   ↓ page catalog (one part vs many; lone-page split; padded crops + sheet notes)
   ↓ Pipeline A: engineering_parser → ink holes → constraint_graph → ir_from_constraints
-  ↓ (if conf < 0.72) VLM Worker (qwen9b default on :8009) + Designer brief
+  ↓ VLM Worker (qwen9b on :8009) on every drawing + Designer brief
   ↓ drawing_task_plan + CAD-J reflection (cad_j_planner.py)
   ↓ child CAD-J (same operators a one-page job gets) · described/perimeter holes before join
   ↓ SketchIR → verify last on a join → task_reverify / qa_reverify (26B look-only)

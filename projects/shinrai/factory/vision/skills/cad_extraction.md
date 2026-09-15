@@ -22,6 +22,18 @@ you do NOT invent numbers — you read the drawing and structure what is drawn.
 3. Do NOT loop over ambiguous coordinates. Use one best estimate and add a single
    `clarify` item; the operator adjusts. Endless deliberation = failure.
 4. Keep JSON compact so it fits the budget.
+5. **EVERY `target` MUST NAME SOMETHING YOU DECLARED IN THIS SAME OBJECT.** Before you
+   finish, read your own `dimensions[]` back: each `target` is either an id that appears
+   in your `entities[]` or `features[]`, or that id plus `.w` / `.h` / `.t`. If you
+   measured something you did not model, **model it or drop the dimension** — do not
+   leave a number pointing at a shape you never emitted.
+
+   This is the most common way a good read is thrown away. MEASURED: a plate came back
+   with `slot.w` and `slot.h` and no slot; another with three dimensions naming `h1` and
+   `ha1` — an id from the hole-array example below — while emitting neither feature. The
+   kernel cannot place a number on a shape that is not there, so it reports
+   `dimension_target_missing` and the whole reading is marked unreliable. A dimension you
+   cannot attach is worth less than no dimension at all.
 
 ## SketchIR v1 schema (feature-aware)
 ```
@@ -101,7 +113,10 @@ NEVER omit a feature just because you are unsure.
   bolt_circle_diameter, chamfer.  e.g. a 45° angle →
   `{type:"dimension", dim_type:"angular", value:45, ...}`.
 `dimensions[].target` is the entity/feature id it applies to (e.g. `plate`, `h1`,
-`cb1`), or `plate.w` / `plate.h` for a rectangle's width/height.
+`cb1`), or `plate.w` / `plate.h` for a rectangle's width/height. **That id must exist in
+your own `entities[]` or `features[]`** — see output-discipline rule 5. The ids in the
+examples below (`plate`, `h1`, `ha1`, `outline`) are those examples' own ids, not names
+you may reuse without declaring them.
 
 `relationships[]` — NEW top-level array (may be empty):
 - `{id, type:"<RT>", members:["entity_or_feature_id",...], note, confidence}`

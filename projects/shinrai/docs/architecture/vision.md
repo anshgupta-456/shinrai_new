@@ -9,7 +9,7 @@ tags:
 
 # Vision — Extraction Subsystem
 
-`factory/vision/` is the AI stage that turns drawing pixels into a topology proposal. It never owns the authoritative numbers and it never crosses the trust boundary — it hands a **strict `SketchIR`** to the deterministic kernel and stops. Vision offers two front-ends: a **deterministic Pipeline A** that can skip the VLM entirely, and a VLM path with two variants (Qwen3.5-9B one-shot extraction, or understand-first via the EUD — off by default).
+`factory/vision/` is the AI stage that turns drawing pixels into a topology proposal. It never owns the authoritative numbers and it never crosses the trust boundary — it hands a **strict `SketchIR`** to the deterministic kernel and stops. Pipeline A produces a deterministic candidate first; **every drawing then reaches Qwen3.5-9B** (one-shot extract, or understand-first EUD when `FACTORY_EUD=1` — off by default).
 
 Entry point: `run_factory_fugu_pipeline(...)` in `factory/vision/factory_pipeline.py`.
 Live 18-step map: [`docs/factory/FACTORY-END-TO-END-PIPELINE.md`](../../../../docs/factory/FACTORY-END-TO-END-PIPELINE.md).
@@ -17,7 +17,7 @@ Live 18-step map: [`docs/factory/FACTORY-END-TO-END-PIPELINE.md`](../../../../do
 ## Purpose & responsibilities
 
 - Detect part topology (shapes and their relationships) — **not** the final numbers.
-- Prefer the cheapest confident path: deterministic parse → VLM only if needed.
+- Run Pipeline A first as a candidate, then send **every** drawing to Qwen3.5-9B.
 - Emit a lenient understanding (EUD) or a loose IR, then converge to a strict, schema-valid `SketchIR` at the trust boundary.
 - Surface uncertainty as bilingual `clarify` items instead of guessing.
 
@@ -29,15 +29,12 @@ Live 18-step map: [`docs/factory/FACTORY-END-TO-END-PIPELINE.md`](../../../../do
 ```mermaid
 graph TD
   IMG[Drawing image + OCR context] --> MODE{FACTORY_PIPELINE_MODE}
-  MODE -->|pipeline_a default| PA["Pipeline A (deterministic)<br/>engineering_parser → constraint_graph → ir_from_constraints"]
-  PA --> PACHK{verify.ok AND qa.ok<br/>AND conf ≥ 0.72?}
-  PACHK -->|yes| SKIP["skipped_vlm = True<br/>VLM never called"]
-  PACHK -->|no| EUDGATE
+  MODE -->|pipeline_a default| PA["Pipeline A (deterministic candidate)<br/>engineering_parser → constraint_graph → ir_from_constraints"]
+  PA --> EUDGATE
   MODE -->|fugu_legacy / vlm_first| EUDGATE
   EUDGATE{FACTORY_EUD = 1?}
   EUDGATE -->|yes| EUD["extract_sketch_ir_via_eud<br/>image → EUD → SketchIR"]
-  EUDGATE -->|no| ONESHOT["extract_sketch_qwen9b<br/>Qwen3.5-9B JSON-schema"]
-  SKIP --> MERGE
+  EUDGATE -->|no| ONESHOT["extract_sketch_qwen9b<br/>Qwen3.5-9B JSON-schema · every drawing"]
   EUD --> MERGE
   ONESHOT --> MERGE
   MERGE["merge.py — OCR numbers win"] --> VERIFY["verify.py — part-family gate"]
@@ -48,8 +45,8 @@ graph TD
 ## Internal flow
 
 1. **Dispatch** (`dispatch.py`) — classify photo vs drawing.
-2. **Pipeline A** (`pipeline_a.py`, deterministic, NO VLM) — `engineering_parser.parse_drawing_pages` → `constraint_graph` → `ir_from_constraints` → `verify` → `cad_j_repair`. If `verify.ok` **and** `qa.ok` **and** `confidence >= FACTORY_PIPELINE_A_MIN_CONF` (0.72), it sets `skipped_vlm=True` and the VLM is never called. Controlled by `FACTORY_PIPELINE_MODE` (default `pipeline_a`; `fugu_legacy`/`vlm_first` disable the skip).
-3. **VLM path** (only if Pipeline A is not confident):
+2. **Pipeline A** (`pipeline_a.py`, deterministic candidate) — `engineering_parser.parse_drawing_pages` → `constraint_graph` → `ir_from_constraints` → `verify` → `cad_j_repair`. Stage evidence scores stay on the engineering trace; there is no skip-score. **The VLM always looks.** Controlled by `FACTORY_PIPELINE_MODE` (default `pipeline_a`; `fugu_legacy`/`vlm_first` skip Pipeline A, not the model).
+3. **VLM path** (every drawing):
     - `FACTORY_EUD=1` → `extract_sketch_ir_via_eud`: understand → EUD → `SketchIR`.
     - else → `extract_sketch_qwen9b.py`: Qwen3.5-9B JSON-schema image → `SketchIR`.
 4. **Merge** (`merge.py`) — OCR-detected numbers overwrite vision's readings.
@@ -93,7 +90,6 @@ The subsystem uses **two** IRs. The rich, lenient EUD lives only in the AI stage
 | Env var | Default | Role |
 | --- | --- | --- |
 | `FACTORY_PIPELINE_MODE` | `pipeline_a` | Selects deterministic-first vs VLM-first |
-| `FACTORY_PIPELINE_A_MIN_CONF` | `0.72` | Confidence to skip the VLM |
 | `FACTORY_EUD` | `0` | Understand-first EUD path |
 | `FACTORY_QA_REQUIRED` | `1` | Require 26B QA re-verify |
 | `FACTORY_CAD_J_REPAIR` | `1` | OCR-grounded IR repair |
@@ -107,7 +103,7 @@ The subsystem uses **two** IRs. The rich, lenient EUD lives only in the AI stage
 | Path | Role |
 | --- | --- |
 | `vision/factory_pipeline.py` | `run_factory_fugu_pipeline` master orchestrator |
-| `vision/pipeline_a.py` | Deterministic Pipeline A (VLM-skip) |
+| `vision/pipeline_a.py` | Deterministic Pipeline A (candidate IR; Qwen always looks) |
 | `vision/engineering_parser/` | Deterministic drawing parser (front half of Pipeline A) |
 | `vision/extract_sketch.py` | One-shot VLM image→SketchIR |
 | `vision/eud.py` · `extract_eud.py` · `eud_to_sketchir.py` | Understand-first EUD path |

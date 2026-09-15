@@ -19,7 +19,8 @@ manufacturing quoting** — 100 % on-prem, with a trust model of
     [`docs/factory/FACTORY-END-TO-END-PIPELINE.md`](../factory/FACTORY-END-TO-END-PIPELINE.md).
     File map: [`FACTORY-CAD-WORKING-TREE.md`](../factory/FACTORY-CAD-WORKING-TREE.md).
     **OCR owns numbers. Ink owns position. Models propose topology. The kernel decides.**
-    Extract worker = Qwen3.5-9B (`:8009`). Gemma 4 26B (`:8003`) is look-only QA.
+    Extract worker = Qwen3.5-9B (`:8009`) on **every** drawing. Gemma 4 26B (`:8003`) is look-only QA.
+    There is no skip-score (`FACTORY_PIPELINE_A_MIN_CONF` / `pipeline_a_confidence` do not exist).
 
 !!! abstract "Input → Output"
     **In:** an uploaded sketch or drawing (handwritten or printed, optionally multi-page PDF).
@@ -57,7 +58,7 @@ graph TB
 |---|---|---|
 | **api** | `projects/shinrai/factory/api/main.py` | FastAPI job API (:8420) — JobRecord lifecycle, artifact orchestration, tenant wall, readiness |
 | **kernel** | `factory/kernel/factory_kernel/` | The deterministic core (no LLM): SketchIR, resolve, verify, clarify policy, 3 CAD emitters |
-| **vision** | `factory/vision/` | Extraction: Pipeline A (deterministic + ink holes), page catalog / part crops, Qwen9B fallback, EUD optional |
+| **vision** | `factory/vision/` | Extraction: Pipeline A (deterministic candidate + ink holes), page catalog / part crops, Qwen9B on every drawing, EUD optional |
 | **render** | `factory/render/` | OpenSCAD sidecar (:8421) → preview PNG + STL. GPL-isolated |
 | **compile** | `factory/compile/` | CadQuery/OCCT sidecar (:8422) → STEP (AP242) + DXF + metrics |
 | **mesh** | `factory/mesh/` | Optional TRELLIS.2 neural GLB preview (GPU-gated, fail-soft) |
@@ -114,8 +115,7 @@ path traversal. Jobs persist under `FACTORY_DATA_DIR` (default `/tmp/factory-job
 | `FACTORY_INGEST_URL` | `http://ingest:8209` | OCR sidecar |
 | `FACTORY_GENIUS_URL` / `FACTORY_VISION_MODEL` | `:8003` / `gemma-4-26b` | **QA + designer brief only** (must already be warm) |
 | `FACTORY_QWEN9B_VL_URL` / `FACTORY_WORKER_DEFAULT` | `:8009` / `qwen9b` | **VLM extract worker** (JSON-schema bounded arrays) |
-| `FACTORY_PIPELINE_MODE` | `pipeline_a` | deterministic-first mode |
-| `FACTORY_PIPELINE_A_MIN_CONF` | `0.72` | confidence to skip the VLM |
+| `FACTORY_PIPELINE_MODE` | `pipeline_a` | deterministic-first mode (A is a candidate; VLM always looks) |
 | `FACTORY_EUD` | `0` | enable understand-first EUD path |
 | `FACTORY_DATA_DIR` | `/tmp/factory-jobs` | job persistence |
 | `FACTORY_PIPELINE_TIMEOUT` | `1800` s | end-to-end budget |
@@ -131,7 +131,7 @@ Full matrix: [Services → Factory](../services/factory.md) and
 |---|---|
 | `api/main.py` | FastAPI app, job lifecycle, readiness, tenant wall |
 | `vision/factory_pipeline.py` | `run_factory_fugu_pipeline` — the master orchestrator |
-| `vision/pipeline_a.py` | deterministic extraction (skips VLM at conf ≥ 0.72) |
+| `vision/pipeline_a.py` | deterministic extraction candidate (VLM always looks after) |
 | `kernel/factory_kernel/ir.py` | **SketchIR** — the canonical IR |
 | `kernel/factory_kernel/resolve.py` | SketchIR → ResolvedModel (numeric geometry) |
 | `kernel/factory_kernel/verify.py` | part-family topology gate |

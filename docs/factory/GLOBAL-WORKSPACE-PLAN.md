@@ -36,11 +36,11 @@ separate evaluation environment under the applicable terms.
 `vision/cad_j_planner.py` creates a CAD-J reflection containing part type,
 dimensions, features, unknowns, and a next action. Pipeline A now also builds a
 typed `CADWorkspace` before `ir_from_constraints` emits geometry, including
-page completeness, evidence, facts, and blocking routing. The VLM fallback still
+page completeness, evidence, facts, and blocking routing. The VLM extract still
 needs the same workspace attachment before its candidate is accepted.
 
 The remaining implementation must carry the same workspace contract through
-the VLM fallback and quote path, so no later stage can bypass it.
+the VLM extract and quote path, so no later stage can bypass it.
 
 ## Model pool policy
 

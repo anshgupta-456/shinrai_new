@@ -2,7 +2,7 @@
 
 Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
 
-> **Canonical now:** [`FACTORY-END-TO-END-PIPELINE.md`](FACTORY-END-TO-END-PIPELINE.md) (18 steps, 2026-09-14). This deep-dive is **current as of 2026-07-18** and still useful for the benchmark story (§9) and service-port archaeology. It is **not** the live map: VLM extract is Qwen3.5-9B on `:8009` / factory-vlm, genius `:8003` is look-only QA, Pipeline A + ink holes run **before** any VLM, and a multi-part document is catalogued and joined.
+> **Canonical now:** [`FACTORY-END-TO-END-PIPELINE.md`](FACTORY-END-TO-END-PIPELINE.md) (18 steps, 2026-09-14). This deep-dive is **current as of 2026-07-18** and still useful for the benchmark story (§9) and service-port archaeology. It is **not** the live map: VLM extract is Qwen3.5-9B on `:8009` / factory-vlm **on every drawing**, genius `:8003` is look-only QA, Pipeline A + ink holes run **before** the VLM as a candidate, there is **no skip-score**, and a multi-part document is catalogued and joined.
 
 Status: historical companion to the superseded `PIPELINE.md`. Circle-detection layer: `CV-DETECTION-PIPELINE.md`.
 
@@ -61,8 +61,7 @@ Real drawing (PDF / PNG / scan)  ──upload──►  Factory API :8420  (JobR
 ├────────────────────────────────────────────────────────────────────────────────────────────┤
 │ ② PIPELINE A (deterministic)  dispatch → engineering_parser → constraint_graph → ir_from_      │
 │    constraints → cad_workspace gate → merge → verify → qa_drawing parity                       │
-│    confident (min(conf, qa) ≥ 0.72 AND verify.ok AND qa.ok)?  → FINALIZE, skip the VLM ────────┼──► ready
-│    not confident (the usual case on real drawings)? fall through ↓                             │
+│    candidate IR kept beside the next step; Qwen always looks                               │
 ├────────────────────────────────────────────────────────────────────────────────────────────┤
 │ ③ VISION (VLM)              extract_sketch_ir → :8003 (one-shot, json_object, coerced)         │
 │    what the part IS (topology, family) + best-effort geometry                                 │
@@ -125,17 +124,16 @@ stub **before** any modeling — the drawing cannot be understood until every pa
 
 Routes the input by extension + OCR signal into `InputKind`: `SCANNED_DRAWING` (raster/PDF with
 drawing keywords 寸法/図面/φ/dimension/…), `VECTOR_PDF` (dense born-digital text layer), `PHOTO`
-(image extension + sparse text → **photo lane not enabled → clarify**, never a fake solid), or
-`UNKNOWN`. A `PHOTO` classification in Pipeline A returns a `photo_input` clarify — the pipeline
-refuses to invent geometry from a photo.
+(image extension + sparse text → still parsed; Qwen looks next), or
+`UNKNOWN`. A `PHOTO` label is recorded; it does not finish the job.
 
 ### Layer 3 — Pipeline A: the deterministic spine (`vision/pipeline_a.py`)
 
-This is the **strangler** doctrine: try to build correct CAD with *no VLM at all*, and only fall
-through to the model when the deterministic evidence is insufficient. `FACTORY_PIPELINE_MODE=pipeline_a`
-(rollback `fugu_legacy` skips it). The chain:
+This is the **strangler** doctrine: Pipeline A builds a candidate first, then **every
+drawing still reaches Qwen**. `FACTORY_PIPELINE_MODE=pipeline_a`
+(rollback `fugu_legacy` skips Pipeline A, not the model). The chain:
 
-1. **`dispatch.classify_input`** — photo → clarify stub; else continue.
+1. **`dispatch.classify_input`** — records kind; PHOTO is not a stop.
 2. **`engineering_parser.parse_drawing_pages`** — deterministic per-page parse + fusion, retaining
    page/view provenance:
    - `preprocess_page` (line density), `detect_lines` (segments + view-frame count),
@@ -167,9 +165,7 @@ through to the model when the deterministic evidence is insufficient. `FACTORY_P
    (plate family / `bend_geometry` → L-profile) attempted *before* declaring a clarify.
 8. **`qa_drawing.qa_drawing_parity`** — a deterministic OCR↔IR parity check (plate W/H vs the two
    largest OCR linears; extrude height vs OCR thickness; feature count vs multi-hole callouts).
-9. **Confidence gate:** `combined_conf = min(graph.confidence, qa.score)`. **FINALIZE (skip VLM)** only
-   when `verify.ok AND qa.ok AND combined_conf ≥ FACTORY_PIPELINE_A_MIN_CONF (0.72)`. On real drawings
-   this bar is rarely met → the pipeline falls through to the VLM. That is by design, not a failure.
+   Pipeline A then returns the candidate. The pipeline always continues to the VLM.
 
 ### Layer 2.5 / 3.5 — CV circle detection (`vision/engineering_parser/circles.py`, `FACTORY_CV_DETECT=1`)
 
@@ -453,7 +449,6 @@ extraction (material/tolerance from OCR: 0% → 100%), and preserve-uncertain-fe
 | Flag | Default | Meaning |
 |---|---|---|
 | `FACTORY_PIPELINE_MODE` | `pipeline_a` | Pipeline A runs first; `fugu_legacy` skips it |
-| `FACTORY_PIPELINE_A_MIN_CONF` | `0.72` | Pipeline-A finalize gate (rarely met on real → VLM fallback) |
 | `FACTORY_VISION_BACKEND` / `FACTORY_VISION_MODEL` | `gemma` / (per deploy) | the understanding model + lane |
 | `FACTORY_VISION_THINKING` | `0` | keep thinking OFF (json_object isn't grammar-enforced on this build) |
 | `FACTORY_EUD` | `0` | understand-first path — **A/B-rejected, keep off** |
@@ -512,7 +507,7 @@ repeatedly caught.
 | `api/main.py` | job service `:8420` — lifecycle + server-derived readiness + IDOR wall |
 | `vision/factory_pipeline.py` | the orchestrator (`run_factory_fugu_pipeline`) + `_stamp_cv_circles` |
 | `vision/dispatch.py` | input classifier (drawing / vector-pdf / photo / unknown) |
-| `vision/pipeline_a.py` | deterministic parse → constraint graph → IR → confidence gate |
+| `vision/pipeline_a.py` | deterministic parse → constraint graph → IR (candidate; Qwen always looks) |
 | `vision/engineering_parser/` | deterministic drawing parse (lines, dims, part family, bend, title block) |
 | `vision/engineering_parser/circles.py` | deterministic circle detection + candidate verification |
 | `vision/extract_sketch.py` | the one-shot VLM extraction + `_normalize_vision_ir` coercion |

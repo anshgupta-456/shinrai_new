@@ -79,8 +79,7 @@ class Stage(Protocol):
     async def run(self, ctx: StageContext) -> StageOutcome: ...
 
     def applies(self, ctx: StageContext) -> bool:
-        """False when the stage is legitimately not part of this drawing's path
-        (e.g. the VLM lane when Pipeline A already cleared its confidence gate)."""
+        """False when the stage is legitimately not part of this drawing's path."""
         ...
 
 

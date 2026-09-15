@@ -5,6 +5,11 @@ Date: **2026-09-05** · Corpus: the five customer pairs, restored to `cad_drawin
 Truth reads back exactly as `CAD-ARCHITECTURE-PLAN-2026-09-05.md` §1.1, so it is the same
 corpus as the 2026-09-04 re-score.
 
+> **Superseded 2026-09-14.** Qwen runs on every drawing. The confidence skip this report
+> measured no longer exists, and the skip-score it recorded (`combined_conf`,
+> `pipeline_a_confidence`, `FACTORY_PIPELINE_A_MIN_CONF`) is gone too. Live map:
+> [`FACTORY-END-TO-END-PIPELINE.md`](FACTORY-END-TO-END-PIPELINE.md).
+
 ---
 
 ## 0. BLUF

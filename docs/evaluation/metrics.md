@@ -132,8 +132,8 @@ Classifies one full-pipeline `ValidationResult` into the four official buckets:
 
 `_geometry_correct` is deliberately coarse: entity-kind counters identical **and** hole count
 identical **and** every golden number tolerantly present (`fn == 0` on the `dims` match).
-`Outcome.pipeline_a` records whether deterministic Pipeline A handled the drawing (from
-`ir.metadata.pipeline_a` / `source_stage == "pipeline_a"`), giving the **Pipeline A skip rate**.
+`Outcome.pipeline_a` records whether deterministic Pipeline A produced a candidate (from
+`ir.metadata.pipeline_a` / `source_stage == "pipeline_a"`). Qwen still always looks.
 
 !!! warning "wrong_cad is the metric that matters"
     The trust model is "`needs_clarify` over wrong CAD" ([architecture/factory](../architecture/factory.md)).

@@ -39,7 +39,6 @@ def test_tracing_does_not_change_the_geometry(tmp_path):
     traced = _run(TraceRecorder(tmp_path, job_id="j1"))
 
     assert _ir_json(untraced) == _ir_json(traced)
-    assert untraced.confidence == traced.confidence
     assert untraced.validation.ok == traced.validation.ok
     assert [c.code for c in untraced.validation.clarify] == [
         c.code for c in traced.validation.clarify
@@ -130,19 +129,18 @@ def test_unread_pages_block_planning_with_their_own_code(tmp_path):
     assert planning.understanding["task_understood"] is False
 
 
-def test_photo_input_blocks_feature_recognition(tmp_path):
-    rec = TraceRecorder(tmp_path, job_id="j1")
-    asyncio.run(
-        run_pipeline_a(
-            Path("snap.jpg"),
-            ocr_text="",
-            payload={"chunks": [], "regions": []},
-            recorder=rec,
-        )
-    )
-    entry = rec.trace.latest(StageId.FEATURE_RECOGNITION)
-    assert entry is not None and entry.status is StageStatus.BLOCKED
-    assert "photo_input" in [w.code for w in entry.warnings]
+def test_a_photo_does_not_stop_pipeline_a() -> None:
+    """A workshop snapshot still goes through feature recognition and the rest of A.
+
+    Classify may still label it PHOTO (dispatch metadata). That is not a stop:
+    we parse, ink, and hand a candidate to Qwen like any other sheet.
+    """
+    import inspect
+    import pipeline_a
+
+    src = inspect.getsource(pipeline_a.run_pipeline_a)
+    assert "photo_input" not in src
+    assert "InputKind.PHOTO" not in src
 
 
 def test_null_recorder_writes_nothing_to_disk(tmp_path):

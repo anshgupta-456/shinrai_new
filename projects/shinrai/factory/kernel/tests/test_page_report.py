@@ -138,9 +138,20 @@ def test_every_page_is_measured_not_the_first_four() -> None:
 def test_the_report_is_built_before_the_narrowing() -> None:
     """Built after the narrowing it would only ever see the one surviving page."""
     src = _src()
-    built = src.index("page_report = build_page_report(_all_page_texts)")
+    # The call gained the per-page LOOK (`looked=`) and then the model's part COUNT
+    # (`parts_drawn=`), so it is a multi-line call now and no longer that exact string;
+    # what this guards -- built before the narrowing -- is unchanged.
+    built = src.index("page_report = build_page_report(")
     narrowed = src.index("vision_images = [vision_images[chosen.page - 1]]")
     assert built < narrowed
+
+
+def test_the_look_happens_before_the_report() -> None:
+    """A verdict that arrives after the classification cannot rescue anything."""
+    src = _src()
+    # `triage_pages_verdicts`, not `triage_pages`: the pipeline needs the RAW answer so
+    # `parts_drawn` survives alongside the is-it-a-drawing verdict.
+    assert src.index("triage_pages_verdicts(") < src.index("build_page_report(")
 
 
 def test_the_report_rides_the_carrier_that_actually_reaches_the_ir() -> None:
@@ -175,24 +186,25 @@ def test_page_texts_reads_the_ingest_contract_spelling() -> None:
     assert 'r.get("page_number")' in body and 'r.get("page")' in body
 
 
-# --- the order-form fast-path must ask vision before it refuses a sheet -------------
+# --- an order form does not skip CAD -----------------------------------------------
 
-def test_form_only_consults_the_doc_lane_before_blocking() -> None:
-    """MEASURED 2026-09-11 on 162-260701-940-BIN-162-CAD-162, a 注文 order sheet with a
-    HAND-DRAWN part on it. Ingest OCR returned 412 characters and all of them were the
-    printed fax furniture; the handwriting — 80, 25, 100, 長穴 10x20, 鉄 t4.5 酸洗,
-    レーザー — was not read at all. `form_without_drawing_geometry` then blocked the job
-    at confidence 1.0, and the model that reads handwriting never saw the page."""
+def test_an_order_form_does_not_stop_the_job() -> None:
+    """A sheet the detector would call form-only still goes on to Pipeline A / Qwen.
+
+    MEASURED 2026-09-11: 162-260701-940-BIN, a 注文 sheet with a HAND-DRAWN part,
+    was stopped at `form_only_no_drawing` and never shown to the model. That stop
+    is gone — OCR-sparse / Pipeline A / VLM own the next steps.
+    """
     src = _src()
     mech = src.index("StageId.MECHANICAL_UNDERSTANDING")
-    recheck = src.index("if form_only and not uocr_md:", mech)
-    block = src.index("if form_only:", recheck + 10)
-    assert recheck < block, "the re-check has to run BEFORE the blocking branch"
-    assert 'reason="form_only_recheck"' in src
+    assert "form_only_no_drawing" not in src[mech:]
+    assert "order_form_clarify_stub" not in src
+    assert "form_without_drawing_geometry" not in src
+    assert "form_only_recheck" not in src
 
 
-def test_the_enrich_lane_is_defined_before_the_form_check() -> None:
-    """A NameError here would make every order form fail instead of one."""
+def test_the_enrich_lane_is_defined_before_mechanical_understanding() -> None:
+    """A NameError here would make every sparse-OCR enrich fail instead of one."""
     src = _src()
     assert src.index("async def _enrich_doc_lane(") < src.index(
         "with rec.stage(StageId.MECHANICAL_UNDERSTANDING)"

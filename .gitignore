@@ -51,6 +51,13 @@ site/
 
 # Ad-hoc local scratch (never product source)
 tmp/
+.tmp-latest-job/
+
+# One-off ops probe dumps (JSON/log/png). `_tmp-*.sh` helpers are not this rule.
+ops/_tmp-*.json
+ops/_tmp-*.log
+ops/_tmp-*.txt
+ops/_tmp-*.png
 
 # Superpowers session ledger (briefs/reports; not shipped docs)
 .superpowers/sdd/
@@ -116,3 +123,6 @@ evaluation/outputs_education_handwritten/
 # Customer drawing + STL corpus (proprietary third-party data). Same doctrine as
 # salvage/: lives on disk and in the WS backup, never in git or on GitHub.
 cad_drawings/
+
+# Local GBrain dev databases (per-namespace SQLite; never shipped, never committed)
+.dev-data/

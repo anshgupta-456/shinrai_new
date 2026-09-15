@@ -11,8 +11,8 @@ Live pipeline (18 steps): [`FACTORY-END-TO-END-PIPELINE.md`](FACTORY-END-TO-END-
 | Ingest OCR (PaddleOCR-jpn `:8209`) | Printed numbers: φ, `t=`, `n-φ`, W×H, chains | Hole *positions*, OpenSCAD |
 | Ink (`ink_faces` / vector PDF / `ink_holes`) | Outline polygon, mm/px, drawn-hole centres | Invent millimetres without scale |
 | Doc lane (PixelRAG / Unlimited-OCR markdown) | The sheet's text when the ink is unreadable: **translated** callouts (`**Hole:** 13 φ` for `穴は13φ`) and patterns stated in words, which `perimeter_holes` may place **only** via chains that balance against a side | Be believed on a COUNT alone. A described pattern whose chains do not resolve to exactly the stated N places **nothing** |
-| Pipeline A (eng-parser → constraint graph → SketchIR) | First solid description when evidence is enough | Call a VLM by default |
-| Vision (Qwen3.5-9B `:8009`, JSON-schema bounded arrays) | Topology *proposals* when A misses | Final millimetres, bboxes, unbounded hole lists |
+| Pipeline A (eng-parser → constraint graph → SketchIR) | First solid description when evidence is enough | **Finish a job alone.** It produces a candidate; Qwen always looks |
+| Vision (Qwen3.5-9B `:8009`, JSON-schema bounded arrays) | Topology *proposals* — it sees **every** drawing | Final millimetres, bboxes, unbounded hole lists. **Replace a better read**: if its FINISHED output does not verify and Pipeline A's does, A's is kept (`kept_pipeline_a_over_vision`) |
 | Gemma 4 26B (`:8003`, must already be warm) | QA look-only + designer brief | Rewrite geometry, cold-start from Factory |
 | SketchIR (JSON) | Entities, features (holes/slots), ops, clarify | Executable CAD |
 | Geometry kernel | Evidence rank, verify, CAD-J repair (incl. perimeter holes), emit | LLM calls |
@@ -81,8 +81,8 @@ Pydantic models: `kernel/factory_kernel/ir.py`
 |-------|------|-----------|-------------------|
 | **Gemma 4 26B** (`FACTORY_GENIUS_URL`) | Product genius + Factory QA / default `gemma` backend | **WARM required** | Probe only. Never cold-start from Factory. |
 | **Gemma 4 12B** (`FACTORY_12B_VISION_URL` :8005) | Doc’s fast Factory vision reader (`FACTORY_VISION_BACKEND=gemma12b`) | **COLD OK** | Auto-warm on demand via warm agent `POST /warm-12b` → `ops/h200-start-gemma12b-8005.sh` (sidecar). Weights: latest **QAT UD-Q4_K_XL** + `mmproj-F16` from `unsloth/gemma-4-12B-it-qat-GGUF` (`ops/h200-download-gemma12b-qat-q4.sh`). Do **not** Spark-`warm12` under `max_llm_residents=1` (demotes genius). |
-| **Qwen3.5-9B** (`FACTORY_QWEN9B_VL_URL`) | Factory VLM fallback when Pipeline A misses | **COLD OK** | Auto-warm via `:8098` `/warm`. |
-| Pipeline A (eng-parser) | Deterministic extract | No model | Preferred path; skips VLM when confidence ≥ gate. |
+| **Qwen3.5-9B** (`FACTORY_QWEN9B_VL_URL`) | Factory extract worker — **every** drawing | **COLD OK** | Auto-warm via `:8098` `/warm`. |
+| Pipeline A (eng-parser) | Deterministic candidate IR | No model | Always runs first; Qwen still always looks. |
 
 See `vision/gemma_residency.py`, `vision/gemma12b_auto_warm.py`, `vision/qwen_auto_warm.py`.
 Health (`GET /health`) reports residency policy + live probes.

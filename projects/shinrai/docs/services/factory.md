@@ -150,8 +150,13 @@ supplies the verified principal). `_load_job(job_id, tenant_id)` rejects a misma
 | `FACTORY_MAX_SKETCH_PAGES` | `= FACTORY_PIXELRAG_MAX_PAGES` | max PDF pages rendered for vision |
 | `FACTORY_SKETCH_RENDER_DPI` | `200` | DPI for PDF→PNG page render |
 | `FACTORY_EUD` | `0` | enable the understand-first EUD front-end |
-| `FACTORY_PIPELINE_MODE` | `pipeline_a` | `fugu_legacy`/`vlm_first` disable Pipeline A |
-| `FACTORY_PIPELINE_A_MIN_CONF` | `0.72` | confidence to skip the VLM |
+| `FACTORY_PIPELINE_MODE` | `pipeline_a` | `fugu_legacy`/`vlm_first` disable Pipeline A. There is no `FACTORY_PIPELINE_A_MIN_CONF`; Qwen always looks. |
+| `FACTORY_PAGE_TRIAGE` | `1` | One Qwen look per page — `{kind, parts_drawn, has_dimensions}` — so a page whose OCR text cannot classify it is still classified. **Upgrade-only**; fail-soft to `None`. |
+| `FACTORY_FAMILY_FROM_VISION` | **`off`** | `off` / `fill` / `on` — whether a look may supply or overrule the shape family inferred from OCR text. Recorded either way. |
+| `FACTORY_PARTS_DRAWN_VETO` | **`0`** | Whether the model's `parts_drawn` may withhold an ink split. Off until a measured run says otherwise; downward-only, so it can never invent a part. The disagreement is recorded either way. |
+| `FACTORY_DIRECT_OCR_LANGUAGE` | `auto` | Two-engine OCR. The japan engine TRANSLITERATES Latin at high confidence and a drawing is mostly digits/Ø/R/t, so a non-Japanese page is re-read once with the en engine. `japan` pins the old behaviour. |
+| `FACTORY_LOCATE_UNDECLARED` | `1` | One small VLM question for features the answer referenced and never declared. Locates only — the first pass's Ø wins. |
+| `FACTORY_DOC_LOOP_RETRY_TEMPERATURE` | `0.2` | A doc-lane page that looped at t=0 is re-read ONCE off greedy. `0` restores discard-and-continue. |
 | `FACTORY_CAD_J_REPAIR` | `1` | OCR-grounded IR repair |
 | `FACTORY_QA_REQUIRED` | `1` | require QA reverify |
 | `FACTORY_CORS` | `*` | allowed CORS origins (comma-separated) |

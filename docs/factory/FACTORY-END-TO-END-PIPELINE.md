@@ -1,13 +1,15 @@
 # Factory CAD — end-to-end pipeline
 
 Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社  
-Sourced from live code · **2026-09-14** (`factory_pipeline.py`, `pipeline_a.py`, `api/main.py`, `factory_kernel/`)
+Sourced from live code · **2026-09-15** (`factory_pipeline.py`, `pipeline_a.py`, `page_triage.py`, `ir_self_consistency.py`, `undeclared_features.py`, `pixelrag_doc.py`, `factory_ocr.py`, `api/main.py`, `factory_kernel/`)
 
 Upload a drawing → background worker reads it → kernel builds SketchIR (including every hole) → OpenSCAD puts a 3D mesh on screen.
 
 File map of this CAD tree (every source, test, fixture, temp dump): [`FACTORY-CAD-WORKING-TREE.md`](FACTORY-CAD-WORKING-TREE.md).
 
 **Trust law:** OCR owns printed numbers. Ink owns where things sit on the page. Models may propose topology. The kernel decides. Missing or conflicting evidence becomes `needs_clarify`, never a silent wrong solid.
+
+**Qwen always looks.** Pipeline A produces a candidate IR; it cannot finish a job alone. There is no skip gate and no skip-score: `FACTORY_PIPELINE_A_MIN_CONF`, `skipped_vlm`, `combined_conf = min(conf, qa.score)`, `PipelineAResult.confidence`, and job metadata `pipeline_a_confidence` do not exist. Stage evidence scores (constraint-graph coverage, CAD-workspace coverage, OCR-bound share) still appear on the engineering trace. They do not decide whether the model is called. Keep-A (`_pipeline_a_grounded` / `_pipeline_a_outverifies`) fires only when the VLM does not return `ok`. A `PHOTO` classify is a label on the candidate (`dispatch_kind`), not a refuse.
 
 **Foreground:** operator uploads, then polls every 2 s. **Background:** everything after step 3 runs in a FastAPI task on `:8420` (no queue). API restart fails in-flight jobs.
 
@@ -25,16 +27,16 @@ This is the whole pipeline in one table. **After this table, each of the 18 is e
 | 2 | Core BE authenticates and binds tenant | That POST | FormData + `X-Shinrai-Tenant` (from session, never the body) | Factory API `:8420 POST /jobs` |
 | 3 | Factory API mints the job | File + tenant | HTTP **202**, `JobRecord` (`extracting` / `draft`), job dir on disk. Qwen9B prewarm starts in background | Frontend poll + background pipeline |
 | 4 | PDF is split into page images | Source PDF or image | `{stem}-pageN.png` at 200 DPI. First page = CV / silhouette page | `run_factory_fugu_pipeline` |
-| 5 | Drawing understanding — OCR owns the numbers | PDF/PNG + tenant | `ocr_text`, regions (text+bbox), `source_pages`, `cv_circle_count`. Rescue 0/90/270 if empty | Page catalog |
-| 6 | Page catalog — one part or many sheets | Per-page OCR + ink | Scoped pages, or **per-part padded crops** + combined IR. `page_report`. Child CAD-J. Perimeter holes placed **before** the join. Joined verify last | Mechanical understanding |
-| 7 | Mechanical understanding — parts, forms, plan | `ocr_text`, page count, name | E4B plan, ①②③ catalog, cropped PNG for the selected part. Form-only may stop here | Doc lane or Pipeline A |
-| 8 | Doc lane — PixelRAG / Unlimited-OCR | PDF/pages (only if OCR sparse or A missed) | Richer `ocr_text` (markdown). Not CAD | Pipeline A |
-| 9 | Pipeline A — classify and parse the drawing | Scoped pages + OCR + regions | `DrawingParseResult`: lines, φ/W×H/t=, title, family, bend. Photos stop | Ink |
+| 5 | Drawing understanding — OCR owns the numbers | PDF/PNG + tenant | `ocr_text`, regions (text+bbox), `source_pages`, `cv_circle_count`. **`language=auto`** (the japan engine transliterates Latin at high confidence). Rescue 0/90/270 if empty | Page catalog |
+| 6 | Page catalog — one part or many sheets | Per-page OCR + ink + **one look per page** | Scoped pages, or **per-part padded crops** + combined IR. `page_report` (with `kind_source`). Child CAD-J. Perimeter holes placed **before** the join. Joined **verify AND repair** last, and a repair may not cost a body | Mechanical understanding |
+| 7 | Mechanical understanding — parts, forms, plan | `ocr_text`, page count, name | E4B plan, ①②③ catalog, cropped PNG for the selected part. The model's own `parts_drawn` is **recorded** beside the ink count, acted on by nobody (`FACTORY_PARTS_DRAWN_VETO=0`) | Doc lane or Pipeline A |
+| 8 | Doc lane — Qwen markdown (PixelRAG) | PDF/pages (only if OCR sparse or A missed) | Richer `ocr_text` (markdown). A looped page gets **one re-read off greedy**. Not CAD | Pipeline A |
+| 9 | Pipeline A — classify and parse the drawing | Scoped pages + OCR + regions | `DrawingParseResult`: lines, φ/W×H/t=, title, family, bend. The family is inferred from TEXT; the step-6a look's `shape` is **recorded** beside it (`FACTORY_FAMILY_FROM_VISION=off`) | Ink |
 | 10 | Ink evidence — outline, scale, **and drawn holes** | Page / vector PDF + parse | Outline, `px_per_mm`, `InkHoles[]` (pixel marks → mm, Ø snapped to n-φ) | Constraint graph |
-| 11 | Constraint graph → SketchIR (**holes placed**) | Graph inputs + ink holes + OCR callouts | Family SketchIR with `features[].hole` / slots / **described perimeter** from pattern and/or ink | Merge + skip-VLM gate |
-| 12 | Skip-VLM gate | Merged IR + verify + parity | Skip Qwen if ok and conf ≥ 0.72; else open the model lane | Kernel close, or VLM |
-| 13 | VLM fallback — model proposes topology | Page images | Loose SketchIR from Qwen9B (Gemma retry if allowed). Does not own Ø | Expand / cap / merge |
-| 14 | Assemble — expand, cap, merge, **normalize holes** | Vision or A IR + OCR | Bounded IR: patterns expanded, runaway holes capped, OCR numbers win, holes on the plate, **each profile keeps its own t=** | Verify |
+| 11 | Constraint graph → SketchIR (**holes placed**) | Graph inputs + ink holes + OCR callouts | Family SketchIR with `features[].hole` / slots / **described perimeter** from pattern and/or ink | Merge, then **always** the vision model |
+| 12 | Merge, CV, verify | Merged IR + verify + parity | Merged IR + A candidate. **Every drawing then goes to Qwen** | VLM (always) |
+| 13 | Vision model — topology proposal | Page images | Loose SketchIR from Qwen9B (Gemma retry if allowed). Does not own Ø. **Made self-consistent**: a target naming one possible entity is renamed; a feature it measured and dropped is asked for | Expand / cap / merge |
+| 14 | Assemble — expand, cap, merge, **normalize holes** | Vision or A IR + OCR | Bounded IR: patterns expanded, runaway holes capped, OCR numbers win, holes on the plate, **each profile keeps its own t=**. A FINISHED vision read that does not verify loses to a Pipeline A read that does | Verify |
 | 15 | Mechanical review — verify, CAD-J, 26B QA | Assembled IR + drawing | `VerifyReport`, repaired IR (perimeter **before** hole-count row), bilingual clarify | Emit or ask |
 | 16 | CAD generation — three emitters (**holes become cuts**) | SketchIR | `model.scad`, `build.py`, `profile.dxf`, `ir.json` | Sidecars |
 | 17 | Sidecars — STL/PNG and STEP | SCAD + CadQuery script | **`model.stl`** (3D on screen) + `preview.png` + **`model.step`** | Readiness |
@@ -117,7 +119,7 @@ Job ids that later appear in URLs are regex-checked (`^[0-9a-f]{32}$`) so a craf
 3. If `len(content) > MAX_UPLOAD` (10 MB) → mark `failed` / `upload_too_large` → **413**. The job record still exists so the failure is inspectable.
 4. Set `status=extracting`, `readiness=draft`, `tenant_id` from the header Core sent.
 5. Queue **two** background tasks **before** returning:
-   - `prewarm_factory_vlm()` — fire-and-forget load of **Qwen3.5-9B** on `:8009` (~10–25 s). Must never fail the upload and must never delay the 202. The point is: if Pipeline A later misses, we are not blocked on a cold alias.
+   - `prewarm_factory_vlm()` — fire-and-forget load of **Qwen3.5-9B** on `:8009` (~10–25 s). Must never fail the upload and must never delay the 202. Qwen looks at every drawing, so extract must not wait on a cold alias.
    - `_run_upload_pipeline(job_id, tenant, product)` — the worker that owns steps 4–18. Taken under `_JOB_SEM` (concurrency cap). Wall clock `FACTORY_PIPELINE_TIMEOUT` default **1800 s**.
 6. Return **HTTP 202** with the `JobRecord` JSON. The body includes `id` and `status=extracting`.
 
@@ -177,17 +179,34 @@ No geometry is inferred here. We are only making pictures the rest of the pipeli
 
 **What we are doing** (`DRAWING_UNDERSTANDING` in `factory_pipeline.py`):
 
-1. **Ingest OCR.** `ingest_sketch` POSTs the full PDF (when the source is PDF) or the page PNG to ingest `:8209`. Tenant and product namespace the request so Edu⟂Corp isolation holds even at OCR. The sidecar runs **PaddleOCR-jpn** with `det_limit_side_len=2880` (default 960 zeroes dense Japanese). Return: `chunks[]` (text) and `regions[]` (text + bbox + page). We join `ocr_text` and build a page ledger: which pages actually produced characters.
+1. **The engine is asked for `auto`, not Japanese.** This matters more than anything else in this step, because it is
+where the *deterministic* lane can lie. **PaddleOCR-japan does not READ Latin text — it TRANSLITERATES it into
+kana/kanji lookalikes and still reports HIGH confidence**, so nothing downstream can tell a reading from a garbling.
+The OCR server's own source gives the examples (`"macro avg"` → `"MaCrO コVB"`, `"0.608"` → `"ō.608"`), and on
+`452-260702-100-KS-452` page 1 `5φ穴` came back `Ｓゃ穴`. An engineering drawing is the WORST page for that engine:
+almost entirely digits, Ø, R, t and material codes with a little Japanese around the edges. MEASURED against the live engine 2026-09-15, one image both ways: `language=japan` returns `3.2ł` and `ł3.2`,
+`language=auto` returns `3.2t` and `t3.2` — **the `t` of the gauge callout becomes `ł`**, and that number is the
+extrude height, so no thickness parser matches it and the harvester falls back to some other number on the sheet.
+Also MEASURED against the
+server's own `prefers_latin_engine`: a typical drawing page scores `cjk_ratio 0.000` and a drawing carrying
+`穴は13φ` / `曲げ` scores 0.148, both under its 0.30 ceiling — while a Japanese covering letter scores 1.000 and is
+correctly left alone. `auto` runs the primary pass, then **one** upright Latin re-read only when the page reads
+non-Japanese, and `pick_latin_result` discards it unless it covers the page; a deployment with no Latin model
+degrades to the primary engine unchanged. `FACTORY_DIRECT_OCR_LANGUAGE` defaulted to `japan` and was set by no
+deployment, so that default applied everywhere. The sidecar's own `SHINRAI_OCR_LANGUAGE` is a deployment choice
+(its code default stays `ja` because Corporate and Education share it) and every bring-up script now exports `auto`.
 
-2. **Direct OCR rescue (if ingest is empty).** Measured on a real customer sheet: ingest returned six chunks / five characters while the same OCR service, asked directly, returned 30 items (`1150`, `551`, `R576`, `Ø13`, `Ø10`, `3.2t`). Without rescue the job died at `source_pages_unread` and never reached the doc lane. So we call the OCR family at orientations **0 / 90 / 270** (faxes are often rotated) and, if characters appear, **enrich both the text and the boxes**. Boxes matter: without them dimension-binding, extent bands, and callout contradiction are dead, and extent falls back to “the largest two linears.”
+2. **Ingest OCR.** `ingest_sketch` POSTs the full PDF (when the source is PDF) or the page PNG to ingest `:8209`. Tenant and product namespace the request so Edu⟂Corp isolation holds even at OCR. The sidecar runs **PaddleOCR-jpn** with `det_limit_side_len=2880` (default 960 zeroes dense Japanese). Return: `chunks[]` (text) and `regions[]` (text + bbox + page). We join `ocr_text` and build a page ledger: which pages actually produced characters.
 
-3. **Reading-plane wait (if still empty).** Nobody-there-to-read-it is not “this drawing has no geometry.” OCR, the doc lane, and the VLM sit behind a tunnel to the GPU box. When it drops, every upload used to come back as `source_pages_unread` + `no_entities` — a verdict on the **drawing** for an outage of the **plane**. Measured: a four-page PDF that reads 306 × 50 with six holes once the tunnel is back was shown as a drawing with no geometry. So we probe `services_down()`, wait a bounded time for the plane to heal, retry ingest + rescue. If it is still down we return `service_unavailable` — retry when they are back — **not** “this sheet is blank.”
+3. **Direct OCR rescue (if ingest is empty).** Measured on a real customer sheet: ingest returned six chunks / five characters while the same OCR service, asked directly, returned 30 items (`1150`, `551`, `R576`, `Ø13`, `Ø10`, `3.2t`). Without rescue the job died at `source_pages_unread` and never reached the doc lane. So we call the OCR family at orientations **0 / 90 / 270** (faxes are often rotated) and, if characters appear, **enrich both the text and the boxes**. Boxes matter: without them dimension-binding, extent bands, and callout contradiction are dead, and extent falls back to “the largest two linears.”
 
-4. **Hough circle stamp.** OpenCV `detect_circles` on page 1 writes `metadata.cv_circle_count`. This is a **topology backstop** (“did the ink have circles?”), not millimetres and not a hole list. Glyph counters (circled ①②③) are **not** filtered here; step 10 drops Ø < 1 mm. The stamp flows into every later merge so a VLM that under-enumerates can be challenged.
+4. **Reading-plane wait (if still empty).** Nobody-there-to-read-it is not “this drawing has no geometry.” OCR, the doc lane, and the VLM sit behind a tunnel to the GPU box. When it drops, every upload used to come back as `source_pages_unread` + `no_entities` — a verdict on the **drawing** for an outage of the **plane**. Measured: a four-page PDF that reads 306 × 50 with six holes once the tunnel is back was shown as a drawing with no geometry. So we probe `services_down()`, wait a bounded time for the plane to heal, retry ingest + rescue. If it is still down we return `service_unavailable` — retry when they are back — **not** “this sheet is blank.”
 
-5. **Sheet notes on a crop.** A crop of one part on a multi-part page does not contain the standing notes written once for the whole sheet (`穴は13φ`, `t3.2`, material). `_read_ocr` therefore joins the crop’s own OCR with `sheet_text` marked `[sheet notes]`. `sheet_text` is **empty for a whole page** — only a crop gets it. Without this, splitting KS-452 page 1 took Ø13 away from both plates.
+5. **Hough circle stamp.** OpenCV `detect_circles` on page 1 writes `metadata.cv_circle_count`. This is a **topology backstop** (“did the ink have circles?”), not millimetres and not a hole list. Glyph counters (circled ①②③) are **not** filtered here; step 10 drops Ø < 1 mm. The stamp flows into every later merge so a VLM that under-enumerates can be challenged.
 
-6. **Ledger.** `source_pages = {expected, read, unread, complete, lane: ingest, pixelrag_deferred: true}`. Confidence of this stage = read_pages / expected_pages. PixelRAG is **deferred** on purpose — we do not spend GPU on markdown until Pipeline A misses or OCR is too sparse to try A.
+6. **Sheet notes on a crop.** A crop of one part on a multi-part page does not contain the standing notes written once for the whole sheet (`穴は13φ`, `t3.2`, material). `_read_ocr` therefore joins the crop’s own OCR with `sheet_text` marked `[sheet notes]`. `sheet_text` is **empty for a whole page** — only a crop gets it. Without this, splitting KS-452 page 1 took Ø13 away from both plates.
+
+7. **Ledger.** `source_pages = {expected, read, unread, complete, lane: ingest, pixelrag_deferred: true}`. Confidence of this stage = read_pages / expected_pages. PixelRAG is **deferred** on purpose — we do not spend GPU on markdown until Pipeline A misses or OCR is too sparse to try A.
 
 While this runs, Qwen9B prewarm from step 3 is overlapping on purpose.
 
@@ -195,7 +214,7 @@ While this runs, Qwen9B prewarm from step 3 is overlapping on purpose.
 
 **Background.** Yes. Status still `extracting`.
 
-**Models.** PaddleOCR-jpn (always). Not a CAD model. OpenCV Hough is classical CV, not a neural net.
+**Models.** PaddleOCR, `language=auto` — the japan engine, plus ONE Latin re-read on a page that reads non-Japanese. Not a CAD model. OpenCV Hough is classical CV, not a neural net.
 
 **Holes.** We now **know the printed numbers** (count, Ø, キリ/リーマ, slots). We do **not** yet know where each hole sits. `cv_circle_count` is only “how many circular marks on page 1,” and it is allowed to be wrong.
 
@@ -220,29 +239,56 @@ While this runs, Qwen9B prewarm from step 3 is overlapping on purpose.
 
 **What we are doing.**
 
-1. **Capture every page’s text first**, before any narrowing. Once we pick page 2 of 9, nothing downstream used to say what the other eight held, so a second drawing or a bend table on page 5 was not rejected — it was **invisible**. `build_page_report` is text-only and cheap. It rides inside `source_pages` so it reaches `ir.metadata` on every exit path (a second key on payload never did).
+1. **Ask the model what each page is, once.** Classifying a page from its OCR text alone fails on exactly the
+pages that matter: a fax whose page 1 PaddleOCR cannot read scores below `DRAWING_SCORE_MIN` and is filed as
+`document`, and the record then says `drawing_pages: []` / `no_drawing_page_found` about a sheet that plainly
+draws a part. `page_triage.triage_pages` shows Qwen every page image and asks for three fields and nothing else
+— `{kind, parts_drawn, has_dimensions}` — the same small-question discipline as `page_extents.py`: **ask for
+two numbers and you get two numbers.** A `form` that draws a dimensioned part IS a drawing (`is_a_drawing`), which
+is the order-sheet-with-a-hand-drawn-part case. The verdict is **upgrade-only**: it can promote a page to
+`drawing`, never demote one the text already read as a drawing, so a model that is wrong about a good page cannot
+take it away. Recorded as `kind_source: text | looked`, so the ledger says which lane decided. Fail-soft to
+`None` on any error; `FACTORY_PAGE_TRIAGE=0` turns it off. Verified live on `590-260625-9253-MH`: the page record
+went from `kind: document` / `drawing_pages: []` / `no_drawing_page_found` to `kind: drawing`,
+`kind_source: looked`, `drawing_pages: [1]`.
 
-2. **A lone page can draw several parts.** `detect_parts_on_page` used to run only inside the multi-page branch, so a one-page sheet never split. `_document_has_several_parts` now fires when `page_count > 1` **or** a single page has ≥ 2 ink parts. The sheet’s own ①② numbering **outranks** a contour guess: if `extract_part_catalog` already found two labels, we do not rename them `page-01b`.
+2. **Capture every page’s text first**, before any narrowing. Once we pick page 2 of 9, nothing downstream used to say what the other eight held, so a second drawing or a bend table on page 5 was not rejected — it was **invisible**. `build_page_report` is text-only and cheap. It rides inside `source_pages` so it reaches `ir.metadata` on every exit path (a second key on payload never did).
 
-3. **Score pages.** `build_page_catalog` + `_page_extents`. `pages_are_one_part` asks: do these pages state the **same overall size** (views of one part) or **different overalls** (different parts)?
+3. **A lone page can draw several parts.** `detect_parts_on_page` used to run only inside the multi-page branch, so a one-page sheet never split. `_document_has_several_parts` now fires when `page_count > 1` **or** a single page has ≥ 2 ink parts. The sheet’s own ①② numbering **outranks** a contour guess: if `extract_part_catalog` already found two labels, we do not rename them `page-01b`.
 
-4. **Different parts, nothing selected** → recurse **per part, not only per page**. A page that draws two plates is cropped twice (`crop_part`). The crop is **padded** (`PART_CROP_PAD_FRAC = 0.45`) so dimension chains and `x 4` in the white around the part survive, and it **stops at the midline** between peers so the neighbour is not swallowed. Each crop is a child `_run_factory_fugu_pipeline` with `sheet_text` = that page’s full OCR.
+4. **Score pages.** `build_page_catalog` + `_page_extents`. `pages_are_one_part` asks: do these pages state the **same overall size** (views of one part) or **different overalls** (different parts)?
 
-5. **Child pages get the repair a job gets.** CAD-J (`_repair_child_page`) used to run only in API finalize, so page 2 `Z曲げ` / page 3 `L曲げ` came back as flat rects when they were children of a joined document. The child is offered the same operators, including **perimeter holes**, using **that page’s doc-lane text** (ingest on a fax misses `曲げ`; the parent already sliced `_all_page_texts`).
+5. **Different parts, nothing selected** → recurse **per part, not only per page**. A page that draws two plates is cropped twice (`crop_part`). The crop is **padded** (`PART_CROP_PAD_FRAC = 0.45`) so dimension chains and `x 4` in the white around the part survive, and it **stops at the midline** between peers so the neighbour is not swallowed. Each crop is a child `_run_factory_fugu_pipeline` with `sheet_text` = that page’s full OCR. 🆕 **And each child keeps its own trace.** Children ran with `NullRecorder()` — correct at first, because a child writes the same `StageId`s into the same `{job}/trace/trace.json` and the last one would overwrite the document's — but the cost was that a multi-part job produced **no stage trace for any of its parts**, and those are exactly the jobs that go wrong. All three holes found in this branch (child never repaired · join never verified · join never repaired) were dug out of source one at a time because there was nothing recorded to read. A child now writes to `{job}/children/page-01/trace/`, named with the id `GET /parts` already shows. Raw model answers were never lost — `recording()` is opened once in the public wrapper — so what this restores is the reasoning between them.
 
-6. **Described holes before the join.** `_place_described_holes`: the 308 plate’s crop holds the perimeter chains; `13 φ` lives on another page. Neither exists while the other is being read. After every child returns, and **before** `combine_page_irs` (which caps text at `PAGE_TEXT_CAP` and used to truncate `25 | 258 | 2`), we place perimeter holes with the part-local chains and the **document** bore. Count is the guard — if the chains cannot produce exactly the stated number, nothing is placed.
+6. **Child pages get the repair a job gets.** CAD-J (`_repair_child_page`) used to run only in API finalize, so page 2 `Z曲げ` / page 3 `L曲げ` came back as flat rects when they were children of a joined document. The child is offered the same operators, including **perimeter holes**, using **that page’s doc-lane text** (ingest on a fax misses `曲げ`; the parent already sliced `_all_page_texts`).
 
-7. **Join, lay out, verify last.** `combine_page_irs` carries every page's `ocr_text` into the joined IR — the join builds fresh metadata, so before this the combined document reached the rest of the pipeline with **zero characters of text**. `PAGE_TEXT_CAP` (4000) is then shared by **`_fair_share`**, not spent first-come-first-served: truncating the concatenation let page 1's two crops consume the whole budget, and pages 2–3 — the `Z曲げ` / `L曲げ` sheets carrying the bend word, the gauge and the callouts — contributed nothing at all (`['[page 1]', '[page 1]']`). Each page now takes an even share and a page needing less donates the rest (`993 / 992 / 992 / 991`). Part ids follow the entity prefixes via `_label_parts_from_pages` + `page_part_id(page, index)` — `page-01`, `page-01b` — because built per PAGE the picker offered three entries for a four-part model and the second plate was **not selectable at all**; a page drawing several parts numbers **all** of them. `keep_all_bodies = true`. `normalize_holes_in_plate` on the combined IR (child `hole_position` used to skip this). `_verify_joined_document` runs **last** so the report judges the geometry that ships — a joined job used to arrive with `verify_report present: False`, which never meant "nothing wrong", only that nobody looked. Child reports cannot stand in: `_repair_child_page` reforms the child after its own verify and `normalize_holes_in_plate` moves the holes again after the join, so every one of them is stale by the time the document exists, in both directions. No re-projection: there is no single page to project four parts onto, and `reprojection: None` already means "never projected".
+7. **Described holes before the join.** `_place_described_holes`: the 308 plate’s crop holds the perimeter chains; `13 φ` lives on another page. Neither exists while the other is being read. After every child returns, and **before** `combine_page_irs` (which caps text at `PAGE_TEXT_CAP` and used to truncate `25 | 258 | 2`), we place perimeter holes with the part-local chains and the **document** bore. Count is the guard — if the chains cannot produce exactly the stated number, nothing is placed.
 
-8. **Different parts, a page/part is locked** (`selected_part_id` or `/select-part`) → narrow OCR, regions, and `vision_images` to **that page only**. Critically, `ocr_path` becomes the **page PNG**, not the whole PDF. Leaving it on the document used to let the doc lane re-read the whole file and silently undo the split (`easy_drawing_1` came back `(no rect)` + `multi_part_drawing`).
+8. **Join, lay out, verify AND REPAIR last.** `combine_page_irs` carries every page's `ocr_text` into the joined IR — the join builds fresh metadata, so before this the combined document reached the rest of the pipeline with **zero characters of text**. `PAGE_TEXT_CAP` (4000) is then shared by **`_fair_share`**, not spent first-come-first-served: truncating the concatenation let page 1's two crops consume the whole budget, and pages 2–3 — the `Z曲げ` / `L曲げ` sheets carrying the bend word, the gauge and the callouts — contributed nothing at all (`['[page 1]', '[page 1]']`). Each page now takes an even share and a page needing less donates the rest (`993 / 992 / 992 / 991`). Part ids follow the entity prefixes via `_label_parts_from_pages` + `page_part_id(page, index)` — `page-01`, `page-01b` — because built per PAGE the picker offered three entries for a four-part model and the second plate was **not selectable at all**; a page drawing several parts numbers **all** of them. `keep_all_bodies = true`. `normalize_holes_in_plate` on the combined IR (child `hole_position` used to skip this). `_verify_joined_document` runs **last** so the report judges the geometry that ships — a joined job used to arrive with `verify_report present: False`, which never meant "nothing wrong", only that nobody looked. Child reports cannot stand in: `_repair_child_page` reforms the child after its own verify and `normalize_holes_in_plate` moves the holes again after the join, so every one of them is stale by the time the document exists, in both directions. No re-projection: there is no single page to project four parts onto, and `reprojection: None` already means "never projected". 🆕 **And the report is now acted on.** Verifying a join without repairing it left the joined IR as the ONE
+geometry here that could be told exactly what was wrong with it and never offered an operator that fixes it —
+`repair_unbuildable_geometry` is reached from Mechanical Review and from `finalize_verified`, and a join returns
+through neither. **Ninth recorded instance of an operator that is registered and cannot be reached.** MEASURED
+2026-09-15, and every code is one the loop already answers: `182-260302-NAM` shipped **0.0 and no solid** on
+`path_geometry_invalid` — one arc claiming R5 across a 40 mm chord — while `arc_to_chord`, written for exactly that
+and gated on exactly that code, sat unreached; `452-KS-452` shipped 0.0 carrying `dimension_mismatch`,
+`feature_count_underfit` and `bend_geometry`, whose answers are `dimension_match`, `perimeter_holes` and
+`bend_l_profile`. `_repair_joined_document` offers them, and **a repair may not cost a body** — the one rule a join
+needs and a single part never does. Every operator was written for ONE part, so turned loose on four laid out side by
+side the cheapest way to answer a complaint about part three is to stop having part three, and
+`repair_verifies_better` would approve because the score goes up. The body count is therefore checked directly and a
+repair that reduces it is refused however well it verifies, the same reasoning that stops `_keep_the_better_read`
+swapping a joined document for one child's plate. The document's own metadata (`keep_all_bodies`, `pages_modelled`,
+the per-page `ocr_text`, the page report) is carried across the repair, which works on geometry and knows none of it.
 
-9. **Same part, multiple views** → keep all pages together. Later view-fusion / bend evidence can use them.
+9. **Different parts, a page/part is locked** (`selected_part_id` or `/select-part`) → narrow OCR, regions, and `vision_images` to **that page only**. Critically, `ocr_path` becomes the **page PNG**, not the whole PDF. Leaving it on the document used to let the doc lane re-read the whole file and silently undo the split (`easy_drawing_1` came back `(no rect)` + `multi_part_drawing`).
+
+10. **Same part, multiple views** → keep all pages together. Later view-fusion / bend evidence can use them.
 
 Fail-soft: an unreadable page is skipped, not crashed. Autoselect of a page is recorded (`page_autoselected`) so quote_ready cannot pretend the operator chose.
 
 **Background.** Yes. No extra HTTP. Child recursions are in-process.
 
-**Models.** None at the catalog itself. Child recursions may call Qwen if that page misses skip-VLM.
+**Models.** One cheap Qwen look per page for the triage (three fields, fail-soft, upgrade-only). The catalog arithmetic itself is deterministic. Child recursions always send that page through Qwen.
 
 **Holes.** Hole callouts on **unselected** pages must not leak into the selected part. Combined IRs keep each part’s holes on **that** body. Perimeter patterns stated in words are placed here, before the join, not by crossing two chains into a grid (`chain_grid` / `test_two_chains_crossed_are_not_two_chains_read.py`).
 
@@ -258,39 +304,49 @@ Fail-soft: an unreadable page is skipped, not crashed. Autoselect of a page is r
 
 ## Step 7 — Mechanical understanding — parts, forms, plan
 
-**Why this step exists.** We know what was **printed**. We still do not know what **kind of job** this is: a drawable plate, a shaft, an L, a hopper, a multi-① sheet, or an order form with no geometry. Running CAD on a 注文書 wastes GPU and ships a fake plate. Skipping CAD on a handwritten sketch that OCR called a form is the opposite bug.
+**Why this step exists.** We know what was **printed**. We still do not know what **kind of job** this is: a drawable plate, a shaft, an L, a hopper, a multi-① sheet, or a sheet that *looks* like an order form. An order form is not a stop. Handwritten geometry on a 注文書 still has to reach Pipeline A and Qwen. Running CAD on letterhead-only text may underfit; that is a later verify/clarify, not a no-3D exit here.
 
 **What we are doing** (`MECHANICAL_UNDERSTANDING`):
 
-1. **Document context.** Harvest material, `t=` / `3.2t`, quantity, part name, finish. Detect **order form with no drawable geometry** (`form_without_drawing_geometry`).
+1. **Document context.** Harvest material, `t=` / `3.2t`, quantity, part name, finish.
 
-2. **Form-only recheck.** “This sheet has no drawing” was being claimed at confidence 1.0 by a lane that cannot read handwriting. Measured: 162-260701 order sheet with a **hand-drawn** part (80, 25, 20, 100, 長穴 10×20, 鉄 t4.5). Ingest OCR returned 412 characters of fax furniture and one garbled `20 Clo×?.?` where the slot is. On **that text** the detector is right; about the **sheet** it is wrong, and the job stopped with `form_only_no_drawing` having never shown the page to a model that reads handwriting. So: if form-only, run the **doc lane once** (step 8’s machinery, reason `form_only_recheck`), then decide again. No new drawable text → original verdict stands.
+2. **E4B conductor** (`plan_factory_extraction`). **Qwopus / E4B on `:8004`**, ~12 s JSON, `FACTORY_CONDUCTOR` default on. Returns `{worker, complexity, part_family, max_vision_pages}`. It does **not** see the image — only OCR text, page count, filename. Down or garbage → heuristics from keywords (`plate` / `shaft` / `bracket`) and page count. That plan later **caps how many pages a VLM may see** so a 12-page FAX cannot dump twelve images into Qwen.
 
-3. **E4B conductor** (`plan_factory_extraction`). **Qwopus / E4B on `:8004`**, ~12 s JSON, `FACTORY_CONDUCTOR` default on. Returns `{worker, complexity, part_family, max_vision_pages}`. It does **not** see the image — only OCR text, page count, filename. Down or garbage → heuristics from keywords (`plate` / `shaft` / `bracket`) and page count. That plan later **caps how many pages a VLM may see** so a 12-page FAX cannot dump twelve images into Qwen.
+3. **Part catalog.** `extract_part_catalog` finds ①②③ (and similar) labels in text.
 
-4. **Part catalog.** `extract_part_catalog` finds ①②③ (and similar) labels in text.
+4. **Multi-part without a selection.** We used to return **no geometry** and ask the operator to choose between parts they had not been shown. Standing rule: always produce a model and name what is wrong. So we locate parts on the page (next item) and read the **largest located** part — the sheet’s primary subject — with `multi_part_autoselected` so it cannot become `quote_ready` until a human confirms. First-in-catalog is marker order, not size: on `complex_drawing_2` it picked a 100 mm bracket over the 500×480 panel the sheet is about.
 
-5. **Multi-part without a selection.** We used to return **no geometry** and ask the operator to choose between parts they had not been shown. Standing rule: always produce a model and name what is wrong. So we locate parts on the page (next item) and read the **largest located** part — the sheet’s primary subject — with `multi_part_autoselected` so it cannot become `quote_ready` until a human confirms. First-in-catalog is marker order, not size: on `complex_drawing_2` it picked a 100 mm bracket over the 500×480 panel the sheet is about.
+5. **Part crop** (`FACTORY_PART_CROPS` ON). `locate_catalog_on_page` uses markers + ink + OCR bboxes. When a part is selected (or autoselected), **crop the PNG** and **shift every OCR bbox into crop coordinates**. Every later hole / ink / VLM / silhouette lane reads **this crop**. Uncropped, part ②’s `4-φ9` leaks into part ①. Labels that cannot be located are **not** treated as parts — stray numbering used to report six “parts” none of which was the panel. If nothing is placeable, we read the **whole sheet** and say the labels were seen but not found.
 
-6. **Part crop** (`FACTORY_PART_CROPS` ON). `locate_catalog_on_page` uses markers + ink + OCR bboxes. When a part is selected (or autoselected), **crop the PNG** and **shift every OCR bbox into crop coordinates**. Every later hole / ink / VLM / silhouette lane reads **this crop**. Uncropped, part ②’s `4-φ9` leaks into part ①. Labels that cannot be located are **not** treated as parts — stray numbering used to report six “parts” none of which was the panel. If nothing is placeable, we read the **whole sheet** and say the labels were seen but not found.
+6. **Invalid selection.** `select_part_text` empty → `invalid_part_selection`, do not silently read a neighbour.
 
-7. **Invalid selection.** `select_part_text` empty → `invalid_part_selection`, do not silently read a neighbour.
-
-If form-only still holds after recheck → `order_form_clarify_stub`, **no 3D**. The operator uses the RFQ path.
+7. 🆕 **The model already counted the parts, and nothing used the number.** The crop is made BEFORE the vision
+model reads the part, and that ordering is deliberate and measured: uncropped, part ②'s `4-φ9` leaks into part ①, and
+KS-452's unpadded crops read `272 × 200`, which was a guess. Every later lane — ink, the n-φ parser, the VLM, the
+silhouette — has to see one part's callouts and nobody else's. But it makes a wrong split **unrecoverable**: after the
+crop the model never sees the whole sheet again, so it can never say *"that was one part"* or *"you cut my part in
+half"*. Meanwhile `page_triage` (step 6, which runs BEFORE this) already asks every page for `parts_drawn` and the
+pipeline used only the `kind` field. That number is now recorded — per page as `page_report.pages[].parts_drawn`, and
+as `source_pages.parts_disagreement` whenever it differs from the ink count — and acted on by **nobody**:
+`FACTORY_PARTS_DRAWN_VETO` defaults to **0**. Off because the corpus does not yet justify it (eleven drawings, eighteen
+pages, exactly ONE splits, so ink false-positives are rare) and because turning it on risks undoing a measured win —
+KS-452 went from three flat rectangles to four parts on the strength of that split. When it IS on the veto is
+**downward only**: it can withhold a split the ink proposed, never create one, so a model counting three where the ink
+found one changes nothing. No opinion (a failed look, `FACTORY_PAGE_TRIAGE=0`) never vetoes.
 
 **Background.** Yes. E4B is a short JSON call, overlapping remaining extract.
 
-**Models.** E4B/Qwopus `:8004` — **plan only**, not CAD. Unlimited-OCR/Qwen only if the form-only recheck fires (that is step 8).
+**Models.** E4B/Qwopus `:8004` — **plan only**, not CAD.
 
-**Holes.** Cropping is load-bearing for holes: the ink lane and n-φ parser must see **this part’s** callouts and marks, not the whole FAX. 長穴 on a handwritten form is why we recheck before stopping.
+**Holes.** Cropping is load-bearing for holes: the ink lane and n-φ parser must see **this part’s** callouts and marks, not the whole FAX.
 
 **What the operator sees.** Later: part chips, “modelled the largest ① — confirm or select another.” `GET /parts`, `POST select-part` re-enters at step 4, `POST split` mints one child job per ①.
 
-**If it fails.** Conductor down → heuristics. Form-only → stop, no 3D. Invalid part id → 422 on the select API.
+**If it fails.** Conductor down → heuristics. Invalid part id → 422 on the select API. An order-looking sheet continues to step 8 / 9.
 
 - **Input:** `ocr_text`, page count, filename, optional `selected_part_id`, page PNG + regions.
-- **Output:** `FactoryExtractionPlan`, `part_catalog[]` with bboxes, cropped PNG + shifted regions, or a form-only stop.
-- **Goes to:** step 8 if OCR is sparse / form recheck / A later misses; else step 9. Or stop if form-only.
+- **Output:** `FactoryExtractionPlan`, `part_catalog[]` with bboxes, cropped PNG + shifted regions.
+- **Goes to:** step 8 if OCR is sparse / A later misses; else step 9.
 
 ---
 
@@ -301,22 +357,35 @@ If form-only still holds after recheck → `order_form_clarify_stub`, **no 3D**.
 **When it runs.** **Skipped** on a clean Paddle read. It runs when:
 
 - Ingest OCR is sparse or noisy (before the first Pipeline A attempt — do not wait for a false-high A miss when the disk evidence is already thin).
-- Pipeline A missed the skip-VLM gate (step 12) and we need richer text before / while calling the VLM.
-- Form-only recheck (step 7).
+- Pipeline A underfit and we need richer text before / while Qwen looks.
 - `FACTORY_PIPELINE_MODE` is not `pipeline_a` (legacy full doc path).
 
 **What we are doing.** Default `FACTORY_DOC_LANE=pixelrag`:
 
-1. **Unlimited-OCR 3B** (MoE, on-prem) produces a baseline markdown of the page/PDF.
+1. **Unlimited-OCR 3B** (MoE, on-prem) produces a baseline markdown of the page/PDF — **when it is deployed at all.**
+   This deployment turns it OFF by pointing `FACTORY_UNLIMITED_OCR_URL` at `http://127.0.0.1:1`, an unroutable
+   loopback port, so in practice the lane is **Qwen-only**. `if not URL` does not catch that spelling, so every page
+   used to dial a service that cannot answer and appear in the trace as a document lane that was consulted;
+   `_document_lane_url` now short-circuits it with **no network call**.
 2. **Qwen3.5-9B on `:8009`** fuses per-page into richer markdown (PixelRAG).
 3. Fallbacks: qwen9b-only → unlimited-ocr-only if one side is down.
-4. **Loop guard.** A lane that repeats itself has stopped reading. Measured: 7098-TN, a `Top Section / Bottom Section` block five times over became a staircase outline the drawing does not have. If `doc_text_looped`, we **discard** the markdown, keep ingest OCR (poorer and honest), and note `doc_lane_looped`.
+4. **Loop guard, and ONE re-read off greedy.** A lane that repeats itself has stopped reading. Measured: 7098-TN, a
+   `Top Section / Bottom Section` block five times over became a staircase outline the drawing does not have. If
+   `doc_text_looped`, we **discard** the markdown, keep ingest OCR (poorer and honest), and note `doc_lane_looped`.
+   🆕 Discarding was the whole answer, and it is expensive: MEASURED 2026-09-15 that left tn7098 reaching every
+   downstream reader with **187 characters**. The page is read GREEDILY on purpose — t=0.05 once made a single sheet
+   come back as a bullet list and as a markdown table, 1,129 vs 44,059 characters, with the deterministic readers
+   resolving different plate sizes from each — but **degenerate repetition is exactly what greedy decoding does when
+   it sticks**, so re-asking at t=0 returns the same loop by construction. A looped page therefore gets ONE re-read at
+   `FACTORY_DOC_LOOP_RETRY_TEMPERATURE` (0.2; `0` restores discard-and-continue). Narrow on purpose: one page, one
+   retry, only after a loop, and if the retry also loops the older discard stands exactly as before. The greedy
+   default is untouched for every page that reads cleanly, which is the measurement that put it there.
 5. Complex PDFs cap `FACTORY_PIXELRAG_COMPLEX_MAX_PAGES=12`.
 6. Enrich payload: replace/extend `ocr_text`, restamp CV circles, update `source_pages.lane`.
 
 **Background.** Yes. This is often the longest GPU wait besides VLM extract.
 
-**Models.** Unlimited-OCR 3B + Qwen3.5-9B. Not genius (26B). Not CadQuery.
+**Models.** Qwen3.5-9B (+ Unlimited-OCR 3B where deployed — off here). Not genius (26B). Not CadQuery.
 
 **Holes.** Can recover a missed `キリ` / `リーマ` / `長穴` / PCD so step 11 can parse callouts. Still **no coordinates**. A looped doc lane that invented a staircase is exactly why we discard fiction rather than “enrich.”
 
@@ -332,18 +401,36 @@ If form-only still holds after recheck → `order_form_clarify_stub`, **no 3D**.
 
 ## Step 9 — Pipeline A — classify and parse the drawing
 
-**Why this step exists.** Default `FACTORY_PIPELINE_MODE=pipeline_a`. The doctrine is: **deterministic drawing parse before any VLM**. Qwen is expensive, slow, and allowed to propose topology only when A cannot stand on its own. Classify also stops us from turning a workshop snapshot into a fake plate.
+**Why this step exists.** Default `FACTORY_PIPELINE_MODE=pipeline_a`. The doctrine is: **deterministic drawing parse first, then the vision model always looks**. Pipeline A is a candidate, not a finish. Classify labels the input; it does not refuse a photo.
 
-**What we are doing.** No VLM yet.
+**What we are doing.** No VLM extraction yet — but the step 6a look's `shape` answer is available here, recorded beside the text's own classification.
 
-**Classify** (first): `PHOTO` / `VECTOR_PDF` / `SCANNED_DRAWING` / `UNKNOWN`. A phone photo of a part on a bench is `photo_input` — we **refuse** to invent a plate or holes. A vector PDF keeps exact segments for the ink lane. A scan goes to the raster ink path.
+**Classify** (first): `PHOTO` / `VECTOR_PDF` / `SCANNED_DRAWING` / `UNKNOWN`. The label is recorded (`dispatch_kind`). A phone photo of a part still continues — we parse, ink, and let Qwen propose whatever it understands. A weak read becomes verify/clarify later, not a no-3D exit here. A vector PDF keeps exact segments for the ink lane. A scan goes to the raster ink path.
 
 **Engineering parser** (deterministic, `engineering_parser/`):
 
 - Line density, view frames, title-block box.
 - Dimensions from OCR: φ, W×H, `t=`, chains, radii, angles.
 - Title block: material, part number, rev, scale.
-- Part family: plate, disk, shaft, L-profile, hopper, tray.
+- Part family: plate, disk, shaft, L-profile, hopper, tray. 🆕 **And a look is asked the same question, because this
+one is a judgement about SHAPE made without seeing the shape.** `classify_part_family(ocr_text)` decides the family
+from OCR STRINGS alone — on text that arrives as `ł3.2` when the JA engine transliterates a gauge callout (MEASURED
+against the live engine, step 5). It is load-bearing: Pipeline A branches on it, so a shaft becomes a **revolve** and
+a plate an **extrude**, and getting it wrong does not blur a number, it builds the wrong KIND of solid. The scar is
+already in the code — *"Disk/flange before shaft: concentric φ drawings used to become shafts or bends."*
+  `page_triage` (step 6a, which runs BEFORE this) now carries a `shape` field on the call it already makes, asked in
+  the vocabulary of what is DRAWN (`flat_plate` / `disk` / `shaft` / `bent_sheet` / `l_bracket` / `box_or_tray` /
+  `other`) rather than in this taxonomy, so the model reasons about the picture and the translation stays ours.
+  `other` maps to nothing, never to a guess.
+  **It is recorded and, by default, acted on by nobody.** `_family_with_vision` writes every disagreement to
+  `source_pages.family_disagreement` on every run; `FACTORY_FAMILY_FROM_VISION` decides what may happen:
+  `off` (default) text always wins · `fill` a look may answer ONLY where the text says `UNKNOWN`, supplying an answer
+  and never overruling one · `on` a look wins any disagreement. `UNKNOWN` is not rare on the drawings that matter —
+  it is reached when almost no dimensions parse, which is exactly the garbled-fax case.
+  🔑 **Why this question and not the ink lane's.** A shaft LOOKS like a shaft: identity is what a model is good
+  for. Position is not — on this stack a model's own bbox scored **IoU≈0** against known positions, which is why
+  step 10 owns coordinates and the TRUST law says the VLM never draws a bbox. Vision answers what something IS;
+  deterministic code answers where it is and whether it is right.
 - Bend spec if forming evidence exists.
 - Optional title-block OCR zoom (`FACTORY_MATERIAL_REREAD` ON) so `SPHC 3.2t` is not missed.
 - Vertical reread and callout reread default **OFF** (A/B switches; not the customer default).
@@ -356,13 +443,13 @@ This step **reads** hole-related numbers into `parse.dimensions`. It does **not*
 
 **Holes.** Callout strings are now structured dimensions (count, Ø, kind). Positions are still unknown.
 
-**What the operator sees.** Nothing extra unless PHOTO → `photo_input` clarify, no 3D.
+**What the operator sees.** Nothing extra at this step.
 
-**If it fails.** PHOTO → stop. UNKNOWN with thin evidence → low confidence, skip-VLM will fail, VLM opens. Parser errors are fail-soft notes.
+**If it fails.** UNKNOWN with thin evidence → a weak A candidate; Qwen still looks. Parser errors are fail-soft notes. A PHOTO label does not stop the job.
 
 - **Input:** scoped pages, `ocr_text`, regions, optional vector PDF page 0.
 - **Output:** `DrawingParseResult` (family, dims, title, views, bend).
-- **Goes to:** step 10, or stop if PHOTO.
+- **Goes to:** step 10.
 
 ---
 
@@ -451,7 +538,7 @@ No neural net on this step.
   - If the text pattern **solves** (`solve_hole_centers`: pitch grid, centred row, PCD bolt circle) → those millimetre centres **win**; ink is a check.
   - Else ink features from step 10 are attached as `features[].hole`.
   - Slots from 長穴 become **slot** features (width × length), not circles.
-- Confidence is a combination of graph completeness, extent evidence rank, and hole placement source.
+- Graph completeness, extent evidence rank, and hole-placement source are recorded on the engineering trace. They are not a skip-score and they do not skip step 13.
 
 Glyph counters as holes were a known closed bug: they are already dropped in step 10; if any remain, they still fail Ø < 1 mm / off-outline later.
 
@@ -466,14 +553,14 @@ Glyph counters as holes were a known closed bug: they are already dropped in ste
 **If it fails.** Unsolved pattern + no ink → features empty + clarify, still may emit a plate under review. Shaft mis-class from hole Øs is guarded by plate keywords.
 
 - **Input:** `ocr_text`, family, ink holes, extent binding, gauge / title.
-- **Output:** SketchIR dict + confidence (`entities`, `ops`, `features[]`).
-- **Goes to:** merge, then the skip-VLM gate (step 12).
+- **Output:** SketchIR dict (`entities`, `ops`, `features[]`).
+- **Goes to:** merge, then the vision model (always).
 
 ---
 
-## Step 12 — Skip-VLM gate
+## Step 12 — Merge, CV, verify
 
-**Why this step exists.** Qwen9B is the fallback, not the default. A dimensioned plate with ink holes should **never** call a vision model. Calling it anyway costs  tens of seconds, can invent topology, and used to overwrite a correct A read. The gate has exactly one job: is Pipeline A good enough to **be** the answer?
+**Why this step exists.** Join OCR numbers onto the constraint IR, run live CV / bolt repair, and verify Pipeline A's candidate. This step does **not** decide whether Qwen is called. **Every drawing goes to step 13.**
 
 **What we are doing.**
 
@@ -490,34 +577,23 @@ Glyph counters as holes were a known closed bug: they are already dropped in ste
 - `verify.py` — topology, thickness, hole count vs callouts, holes off plate, Ø vs material.
 - `qa_drawing_parity` — does the IR’s stated W/H/t/hole count match what OCR said, within tolerance?
 
-**Gate** (`FACTORY_PIPELINE_A_MIN_CONF` default **0.72**). Skip Qwen only if **all** of:
-
-1. `verify.ok`
-2. drawing-parity `qa.ok`
-3. `min(verify.score, qa.score) ≥ 0.72`
-4. **no hard clarify** (`is_blocking`). A hard clarify names something the sheet did not state and a vision model might still see, so it **keeps the VLM in play**. A **soft** note (material to confirm, a placed feature) does **not** — otherwise a correct reading would be discarded for the sake of a note attached to it.
-
-Happy path: `pipeline_a_skipped_vlm: true`, `pipeline_a_skipped_pixelrag` if doc lane never ran. We still run mechanical review (step 15) before emit — skip-VLM is not skip-verify.
-
 **Background.** Yes.
 
-**Models.** None at the gate. We are deciding **whether** to call Qwen.
+**Models.** None here. Qwen always runs in step 13.
 
-**Holes.** Bolt/PCD repair can add missing flange holes from OCR. Merge can snap Ø. If hole count vs `n-φ` already fails verify, the gate **opens** VLM instead of shipping a 2-hole plate against `6-φ9`.
+**Holes.** Bolt/PCD repair can add missing flange holes from OCR. Merge can snap Ø. Hole-count vs `n-φ` still fails verify when the IR is a 2-hole plate against `6-φ9`.
 
-**What the operator sees.** Metadata `pipeline_a_skipped_vlm`. Trace records verify/parity scores.
-
-**If it fails (gate open).** Go to step 13. A’s IR is **retained** as a candidate; step 14 must not let a worse VLM read replace a better A read (`never_worse_than_first` / A-vs-VLM keep rules).
+**What the operator sees.** Trace records verify/parity scores. A's IR is retained as a candidate. Keep-A (`_pipeline_a_grounded` / `_pipeline_a_outverifies`) currently fires only when the VLM does not return `ok`.
 
 - **Input:** constraint IR + ingest payload + page PNG.
-- **Output:** either a finalized A IR (skip), or a miss plus the A candidate.
-- **Goes to:** step 14 (skip) or step 13 (miss). After skip we still run review (step 15) before emit.
+- **Output:** the merged/verified IR plus the A candidate.
+- **Goes to:** step 13.
 
 ---
 
-## Step 13 — VLM fallback — model proposes topology
+## Step 13 — Vision model — topology proposal
 
-**Why this step exists.** Only if step 12 missed. Some sheets have no solvable pattern, weak ink, missing scale, or a family A cannot name (odd hopper, broken outline). A vision model may **propose** “this is a plate with a bolt circle.” It does **not** own millimetres.
+**Why this step exists.** Every drawing is looked at. Pipeline A is a candidate, not a finish. Some sheets have no solvable pattern, weak ink, missing scale, or a family A cannot name; the model may still **propose** “this is a plate with a bolt circle.” It does **not** own millimetres.
 
 **What we are doing.**
 
@@ -525,10 +601,38 @@ Happy path: `pipeline_a_skipped_vlm: true`, `pipeline_a_skipped_pixelrag` if doc
 2. Warm **Qwen3.5-9B** on `:8009` (cold is OK; prewarm from step 3 usually already hit). Probe 26B only — Factory **never cold-starts genius**. Genius is required warm for QA; extract fallback is separate.
 3. **Qwen9B extract.** JSON under `response_format json_schema` with **bounded arrays**. That is what stops an open-ended hole list (the 152-hole runaway starts here if unbounded). Prompt teaches SketchIR v2: paths, add/cut tree, patterns as **one** feature (`2×3-φ` / `bolt_circle`), not 6 invented circles. The model may say “bolt circle” or “6 holes”; Ø still comes from OCR at merge.
 4. Grammar recorded: `enforced` / `refused` / `ignored` + `schema_violations` — so “the schema held” is a fact in the trace, not a hope.
-5. Best-of-N (`sample_best_of_n`) default **N=1** (OFF). If on: N−1 more proposals at distinct seed offsets, each expanded + capped like the first; §6 silhouette picks; `never_worse_than_first` asserted.
-6. Optional RAG = past jobs as **reference**, never as measurements.
-7. EUD 4-pass default **OFF**.
-8. If Qwen failed **and** genius fallback is allowed **and** 26B is already warm → retry with **Gemma 4 26B**. On the H200 factory-vlm path, genius fallback is **forbidden** so Qwen cannot silently ride the 26B (VRAM / SKU split).
+5. **An answer is made to agree with itself, before anything reads it.** `dangling_targets` reads the model's own
+`dimensions[]` and `ops[]` back and reports every id it referenced and never declared. MEASURED 2026-09-15 over 40
+stored extractions: **29 of them do this.** It is TWO faults that need opposite answers.
+   * A **NAMING slip** — `596-BIN` and `182-NAM` returned `{"target": "plate.t"}` with their only entity called
+     something else. The shape exists, the number exists, only the name is wrong, so `ir_self_consistency` renames it
+     **when exactly one declared entity could carry that attribute** (`.w`/`.h` → one rect; `.t` → the one profile an
+     extrude builds from). Two candidates and it is left alone: a guess would put one part's width on another. It
+     also no longer costs a re-sample — the retry predicate (`residual_dangling`) judges the answer as it will be
+     USED, not as it arrived.
+   * A **feature the model measured and dropped** — `225-KS` returned a 270 × 240 plate, four `extrude/cut` ops
+     against `h1`..`h4`, five dimensions measuring them (including `radius 9 → h1`), the `hole_position` clarify the
+     skill asks for, and `features: []`. The part shipped as an unbroken plate. Nothing can COMPUTE those centres —
+     not the OCR, not the ink (`detect_circles` `raw_count: 0` on that fax), not the model's own answer — so
+     `undeclared_features` **asks** for them: the same size of question `page_extents` proved, on an image the model
+     has already read, for ids it has already committed to. Guards, because a located hole is a cut in steel: only
+     ids the answer itself referenced (it can never introduce a feature), the first pass's diameter **wins** (it
+     locates, it does not re-size), a centre must fall strictly inside the outline, and each feature stands alone —
+     unlike a perimeter pattern, these are independent measurements, so three located holes plus an honest
+     `feature_count_underfit` for the fourth beats an unbroken plate. `FACTORY_LOCATE_UNDECLARED=0` turns it off.
+   Two different things are easily confused here, so keep them apart: the verifier's `dimension_target_missing` is
+   narrower **on purpose**, restricted to `<id>.w` / `<id>.h` (an outline measured and not built), because orphaned
+   HOLE targets are ordinary and `feature_count_underfit` already reports them. A bare `h1` never reaches that code.
+   `vision/skills/cad_extraction.md` **OUTPUT DISCIPLINE rule 5** also tells the model to read its dimensions back
+   before finishing — *model it or drop the dimension* — and the mini-examples say they own their ids (`ha1` was
+   being copied out of the example into real readings). 🔴 That rule alone was measurably **not enough**: with it
+   live in the image, `596-BIN` still returned one dangling target, `225-KS` five, `tn7098` eight. Prompt-side
+   instruction does not close this; the two answers above are what does.
+
+6. Best-of-N (`sample_best_of_n`) default **N=1** (OFF). If on: N−1 more proposals at distinct seed offsets, each expanded + capped like the first; §6 silhouette picks; `never_worse_than_first` asserted.
+7. Optional RAG = past jobs as **reference**, never as measurements.
+8. EUD 4-pass default **OFF**.
+9. If Qwen failed **and** genius fallback is allowed **and** 26B is already warm → retry with **Gemma 4 26B**. On the H200 factory-vlm path, genius fallback is **forbidden** so Qwen cannot silently ride the 26B (VRAM / SKU split).
 
 Features from this step carry `source: vlm`, `status: proposed`.
 
@@ -538,7 +642,7 @@ Features from this step carry `source: vlm`, `status: proposed`.
 
 **Holes.** The model may emit a **pattern** (one feature) or a loose list. It must not invent Ø. Unbounded lists are the 152-hole failure mode — schema + step 14 cap exist because of it. Inner circles the model drew as outline are not holes yet (step 14 bore).
 
-**What the operator sees.** Later metadata: worker, grammar, best_of_n, skipped_vlm=false.
+**What the operator sees.** Later metadata: worker, grammar, best_of_n.
 
 **If it fails.** Empty/invalid JSON → keep A IR if any. Both fail → `vision_degraded` / `no_entities`. Timeout counts against the 1800 s budget.
 
@@ -590,6 +694,12 @@ A worse VLM must not replace a better A read.
 
 ---
 
+**Keeping the better read.** `_pipeline_a_grounded` and `_pipeline_a_outverifies` sit behind `if not vision_result.ok`; they cannot fire while vision is working. A model that does not FAIL but reads BADLY can still replace a better A reading: MEASURED 2026-09-12 on `162-260701-940-BIN`, an 80 × 150 plate with two 長穴 located by the sheet's own `25 | 100 | 25` chain, verifying at 1.0, handed to a model that saw no features, shipped as an unbroken plate. `596-260702-3147-BIN` fell 1.0 → 0.3 the first time the model always looked.
+
+So the assembled read is compared with Pipeline A's before it is finalized. **Both sides are FINISHED here**, which is the only reason this can be asked: `_pipeline_a_outverifies` judges against the VLM's RAW read, and its comment records the cost of that — the raw route still has CV holes, slot fit and bolt repair to come, so comparing finished against unfinished took 074-NAM from 0.9 to 0.0 and NGN from 1.0 to 0.2. The rule stays the narrow one, **clean not merely better**: a clean assembled read is never replaced, whatever the scores; Pipeline A wins only when the model's finished read does not verify and its own does. Kept reads are stamped `kept_pipeline_a_over_vision`.
+
+---
+
 ## Step 15 — Mechanical review — verify, CAD-J, 26B QA
 
 **Why this step exists.** Assembled IR is still a **proposal**. Before we spend OpenSCAD/CadQuery, we check it against the sheet’s own laws, repair what is mechanically obvious, and let genius **look** (never edit). `operator_confirmed` does **not** soften these gates — confirmation is audit intent, not a quote unlock.
@@ -598,7 +708,14 @@ A worse VLM must not replace a better A read.
 
 **Verify** (`verify.py`) hard gates that specifically care about holes:
 
-- Modelled count vs `n-φ` / キリ / 長穴 / `expected_hole_count`.
+- Modelled count vs `n-φ` / キリ / 長穴 / `expected_hole_count`. One of the three sources feeding that expectation is
+  the READER'S OWN dimensions (`_dimensioned_but_unmodelled`): a target naming a feature it never emitted is a feature
+  it saw and skipped. 🆕 It counted **dimensions**, not features — so `225-KS`'s `linear 180 → h1` plus
+  `radius 9 → h1`, which is simply the normal way to describe a bore (a position AND a size), read as two holes and
+  the operator was told "~5 holes" about a sheet whose reader had seen four. That number is not cosmetic: it is what
+  `feature_count_underfit` reports and what the repair gate then goes looking for, so an inflated count sends the loop
+  hunting a hole nobody drew. Counted per distinct MISSING root now — a pitch naming one modelled hole and one that is
+  not (`h1,h9`) is evidence of exactly one.
 - `holes_off_plate` — a hole whose centre is outside the material.
 - Hole Ø larger than the stock it is cut in, or Ø so small vs thickness it is a scale error (punching wants Ø ≳ t; a 19:1 depth-to-diameter “hole” is not a hole).
 - Plus: topology, thickness vs W/H, bend honesty (flat sheet not bent without evidence), path geometry (`path_geometry_invalid` = **fail-closed**, no emit).
@@ -750,25 +867,20 @@ flowchart TD
   S2 --> S3[3. API mints job, returns 202, prewarms Qwen9B]
   S3 --> S4[4. Rasterize PDF to page PNGs]
   S4 --> S5[5. PaddleOCR + rescue + circle stamp]
-  S5 --> S6[6. Page catalog: one part or many]
+  S5 --> S5T[6a. One Qwen look per page: kind, parts_drawn, has_dimensions, shape]
+  S5T --> S6[6. Page catalog: one part or many · page_report + kind_source]
   S6 --> D0{Several parts on the document or on one page?}
-  D0 -->|yes, nothing selected| JOIN[6b. Padded crops · child CAD-J · described holes · join · verify last]
+  D0 -->|yes, nothing selected| JOIN[6b. Padded crops · child CAD-J · described holes · join · verify AND repair last]
   JOIN --> S15
   D0 -->|locked page / one part| S7[7. Conductor + ① catalog + part crop]
-  S7 --> D1{Order form with no drawable geometry?}
-  D1 -->|yes| STOP1([STOP: needs_clarify · no 3D])
-  D1 -->|no| D2{OCR sparse?}
+  S7 --> D2{OCR sparse?}
   D2 -->|yes| S8[8. Doc lane: Unlimited-OCR + Qwen markdown]
   D2 -->|no| S9
   S8 --> S9[9. Classify + engineering parser]
-  S9 --> D3{PHOTO?}
-  D3 -->|yes| STOP2([STOP: photo_input])
-  D3 -->|no| S10[10. Ink: outline, mm/px, find holes, pixels to mm]
+  S9 --> S10[10. Ink: outline, mm/px, find holes, pixels to mm]
   S10 --> S11[11. Parse n-φ / キリ / 長穴 · graph · place holes in SketchIR]
-  S11 --> S12[12. Merge OCR · CV/bolts · skip-VLM gate]
-  S12 --> D4{verify.ok AND parity.ok AND conf ≥ 0.72 AND no hard clarify?}
-  D4 -->|yes skip VLM| S14
-  D4 -->|no| S13[13. Warm Qwen9B · extract · optional Gemma retry]
+  S11 --> S12[12. Merge OCR · CV/bolts · verify]
+  S12 --> S13[13. Warm Qwen9B · extract · every drawing]
   S13 --> S14[14. Expand patterns · cap holes · fill named · bore · normalize]
   S14 --> S15[15. Verify hole count / off-plate · CAD-J · 26B QA]
   S15 --> D5{entities exist AND not blocks_geometry?}
@@ -781,4 +893,4 @@ flowchart TD
   PATCH --> S15
 ```
 
-Walk it in order: 1 → 2 → 3 → … → 18. Branch only at a diamond. A multi-part join **returns a combined IR** and re-enters at **15** (verify already stamped). Hole work lives inside **5, 6, 10, 11, 12, 14, 15, 16**. The 3D on screen is **17**. Editing dimensions re-enters at **15**, not at upload. Selecting a different ① re-enters at **4**.
+Walk it in order: 1 → 2 → 3 → … → 18. Branch only at a diamond. A multi-part join **returns a combined IR** and re-enters at **15** (verified AND repaired already — steps 7–14 ran inside each child, because 6b is a RECURSION, not a step). Note the left branch needs **both** several parts and no selection: a locked part sends a multi-part sheet down the right-hand route with that page cropped. Hole work lives inside **5, 6, 10, 11, 12, 14, 15, 16**. The 3D on screen is **17**. Editing dimensions re-enters at **15**, not at upload. Selecting a different ① re-enters at **4**.

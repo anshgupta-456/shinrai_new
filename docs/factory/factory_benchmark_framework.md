@@ -18,8 +18,7 @@ emitters, and the TRUST boundary are unchanged.
 ## Architecture under test (unchanged)
 
 ```
-Drawing → Pipeline A → (conf ≥ θ ? SketchIR) 
-                         └ else → Vision(VLM) → EUD → EUD→SketchIR → OCR-merge → Verify → CAD
+Drawing → Pipeline A (candidate SketchIR) → Vision(VLM) → OCR-merge → Verify → CAD
 ```
 The VLM produces the **EUD** (understanding) only; `eud_to_sketchir` crosses the TRUST
 boundary; OCR owns numbers; `verify.py` is the authority; CAD is deterministic.
@@ -45,8 +44,9 @@ Every drawing lands in exactly one bucket:
 - **clarify** — not ok, has clarify items (the honest HITL path)
 - **verify_fail** — not ok, no clarify (verification blocked)
 
-Plus **Pipeline A skip rate** (fraction handled deterministically, no VLM) and
-**OCR contribution** (overall-F1 delta with vs without OCR).
+Plus **Pipeline A candidate rate** (fraction where A produced an IR; Qwen still always looks) and
+**OCR contribution** (overall-F1 delta with vs without OCR). Pipeline A does **not** reduce VLM
+usage: there is no skip-rate.
 
 ### Difficulty tiers (Phase 6) & robustness (Phase 8)
 - Tier per drawing (`easy`/`standard`/`complex`) from an explicit label or hole-count.
@@ -93,7 +93,7 @@ Toggles that compose with the benchmark (all default OFF, gated): `FACTORY_EUD_M
 |---|---|
 | Which VLM is best for drawing understanding? | `factory_bench --models …` → `comparison.md` macro-F1 + per-feature F1 |
 | How much does OCR improve understanding? | OCR-contribution = with-OCR minus without-OCR overall F1 (run both modes) |
-| How much does Pipeline A reduce VLM usage? | `pipeline_a_skip_rate` per model |
+| How often does Pipeline A produce a candidate IR? | Pipeline A candidate rate (Qwen still always looks; there is no skip-rate) |
 | Does the EUD architecture improve production accuracy? | full-pipeline `ready` + per-feature F1 with `FACTORY_EUD=1` vs legacy |
 | Ready vs Clarify vs Wrong-CAD rate for the full pipeline? | `outcomes` block per model |
 | Which failure modes remain (handwriting / degraded / docs)? | engineering-layer F1 + `gen_robustness` degradation curve + `clarify_codes` |

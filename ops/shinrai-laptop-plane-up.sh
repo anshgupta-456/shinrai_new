@@ -237,6 +237,12 @@ if PY="$(venv_py "$ROOT/projects/shinrai/ingest")"; then
   # parser takes the born-digital path, returns almost no text, and reports success —
   # so it must be passed here, not assumed. Note the trailing /ocr: it is the endpoint,
   # not the base (docker-compose.yml sets http://ocr-server:8829/ocr for the same reason).
+  # AUTO, not the JA-only default. PaddleOCR-japan TRANSLITERATES Latin text into
+  # kana lookalikes at high confidence (`0.608` -> `ō.608`), and a drawing is almost
+  # all digits, Ø, R and material codes -- the worst possible page for that engine.
+  # The OCR server re-reads a non-Japanese page with the en engine when asked for
+  # `auto`, and keeps it only if it covers the page; this lane never asked.
+  SHINRAI_OCR_LANGUAGE=auto \
   SHINRAI_OCR_URL=http://127.0.0.1:8829/ocr \
   start_svc ingest 8209 "$ROOT/projects/shinrai/ingest" -- \
     "$PY" -m uvicorn shinrai_ingest.server:app --host 127.0.0.1 --port 8209

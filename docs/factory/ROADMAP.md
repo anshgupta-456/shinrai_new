@@ -34,7 +34,7 @@ Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
 
 | Slice | Owner | What | Proof |
 |-------|-------|------|-------|
-| **Pipeline v2 (Pipeline A)** | Codex | `dispatch.py` + `engineering_parser/` + `constraint_graph` + `ir_from_constraints` + `pipeline_a.py`; default `FACTORY_PIPELINE_MODE=pipeline_a`; VLM fallback | WS workflow verify `ja_plate_t10.png` → ready + Pipeline A metadata |
+| **Pipeline v2 (Pipeline A)** | Codex | `dispatch.py` + `engineering_parser/` + `constraint_graph` + `ir_from_constraints` + `pipeline_a.py`; default `FACTORY_PIPELINE_MODE=pipeline_a`; Qwen on every drawing | WS workflow verify `ja_plate_t10.png` → ready + Pipeline A metadata |
 | **P5.4 sheet-metal bend** | Codex | `sheet_bend` SketchIR op + L-profile polygon + verify bend gate | Unit: `test_constraint_graph.py` bend fixture passes verify |
 | **P8.2 STEP AP242** | Codex | CadQuery export AP242 try + compile sidecar `ap242` flag | Compile fail-soft on older CadQuery `schema` kw |
 

@@ -254,7 +254,6 @@ experiment:
     - "FACTORY_PIPELINE_MODE"
     - "FACTORY_DOC_LANE"
     - "FACTORY_VISION_BACKEND"
-    - "FACTORY_PIPELINE_A_MIN_CONF"
     - "FACTORY_PIPELINE_TIMEOUT"
 
 # ── reporting ────────────────────────────────────────────────────────────────
