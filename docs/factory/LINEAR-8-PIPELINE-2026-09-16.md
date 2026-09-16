@@ -222,7 +222,7 @@ visible from outside, as **disagreement** — the only cheap signal of OCR error
 | Engine | Call | Returns |
 |---|---|---|
 | PaddleOCR-jpn | `POST /ocr`, page PNG, `language=auto`, `orientations=0,90,270` | `{text, bbox, confidence, polygon}` in the input image's pixel space |
-| Unlimited-OCR 3B | `POST /v1/parse?grounding=true`, page PNG | `{text, bbox, label}` — **does not exist yet, §6.1** |
+| Unlimited-OCR 3B | `POST /v1/parse?grounding=true`, page PNG | `{text, bbox, label, page}` — Stage 0 parser + overlay; live sidecar is §6.2 / 0b |
 
 Both, concurrently, every page, always. Nothing merged, nothing discarded, **each engine's text retained
 separately and labelled** — the other half of **K-034**, where the doc-lane markdown is today *concatenated*
@@ -751,8 +751,8 @@ new cost lands is CPU-bound OCR round trips, which is the cheaper resource on th
 
 | # | Work | Gate |
 |---|---|---|
-| 0 | Unlimited-OCR grounded mode + coordinate overlay fixture | render-verified overlay |
-| 0b | Container up, health-checked, `.env` pointed at it | a real `?grounding=true` answer |
+| 0 | Unlimited-OCR grounded mode + coordinate overlay fixture | **done 2026-09-16** — `unlimited-ocr/grounding.py`; ingest tests `test_uocr_grounding.py` 15/15; overlay lands on known ink. Report: [`LINEAR8-STAGE0-REPORT-2026-09-16.md`](LINEAR8-STAGE0-REPORT-2026-09-16.md) |
+| 0b | Container up, health-checked, `.env` pointed at it | prove script `ops/unlimited-ocr-grounding-prove.py` — **needs the GPU sidecar rebuilt**; laptop :9011 refused (2026-09-16) |
 | 1 | `linear8/render.py` — stage 1 | page manifest on all 69 |
 | 2 | `linear8/ink.py` — **stage 4 first**, OCR-free | pure-geometry fixtures; **property test: cluster bboxes are pairwise disjoint** |
 | 3 | `linear8/dual_ocr.py` — stage 2 | both engines, same raster, one coordinate space |

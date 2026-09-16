@@ -240,6 +240,18 @@ services:
     ports: ["127.0.0.1:9011:9010"]
     volumes:
       - ${SHINRAI_UOCR_MODEL_DIR:-/mnt/d/models/unlimited-ocr}:/models/unlimited-ocr:ro
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python3",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:9010/health')",
+        ]
+      interval: 30s
+      timeout: 5s
+      retries: 10
+      start_period: 180s
 
   factory-render:
     build:
