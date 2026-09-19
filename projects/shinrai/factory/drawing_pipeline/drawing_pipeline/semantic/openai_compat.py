@@ -223,7 +223,9 @@ _POOL = {True: _from_seq, False: _skip}
 def _features(reply):
     payload = reply if isinstance(reply, dict) else {}
     listed = payload.get("features")
-    return {True: tuple(listed), False: ()}[isinstance(listed, (list, tuple))]
+    # Lazy on purpose: an eager `tuple(listed)` runs before the type check, so a
+    # reply of {"features": null} raised instead of reading as "no features".
+    return {True: tuple, False: _skip}[isinstance(listed, (list, tuple))](listed)
 
 
 def _http_post(endpoint, body, spec):

@@ -206,3 +206,12 @@ def test_timeout_follows_vision_env(monkeypatch):
     monkeypatch.setenv("FACTORY_VISION_TIMEOUT", "600")
     assert _timeout({}) == 600.0
     assert _timeout({"timeout": 180}) == 180.0
+
+
+def test_null_features_reply_reads_as_no_features():
+    from drawing_pipeline.semantic import openai_compat
+
+    # Qwen answered {"features": null} on a real customer PDF; that crashed the whole job.
+    assert openai_compat._features({"features": None}) == ()
+    assert openai_compat._features(None) == ()
+    assert openai_compat._features({"features": [{"id": "f1"}]}) == ({"id": "f1"},)

@@ -10,6 +10,7 @@ COPY projects/shinrai/package.json projects/shinrai/package-lock.json ./
 COPY projects/shinrai/BE/package.json ./BE/
 COPY projects/shinrai/moat ./moat
 COPY projects/shinrai/events ./events
+COPY projects/shinrai/shared ./shared
 COPY projects/shinrai/agents/shinrai/personas ./agents/shinrai/personas
 COPY projects/shinrai/BE ./BE
 

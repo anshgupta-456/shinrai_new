@@ -17,9 +17,11 @@ COPY projects/shinrai/frontend/next.config.ts ./
 COPY projects/shinrai/frontend/postcss.config.mjs ./
 COPY projects/shinrai/frontend/next-env.d.ts ./
 COPY projects/shinrai/frontend/public ./public
+COPY projects/shinrai/frontend/scripts ./scripts
 COPY projects/shinrai/frontend/src ./src
 COPY projects/shinrai/events ../events
 COPY projects/shinrai/moat ../moat
+COPY projects/shinrai/shared ../shared
 
 RUN npm install && npm run build
 
