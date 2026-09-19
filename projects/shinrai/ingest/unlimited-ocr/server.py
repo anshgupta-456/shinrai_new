@@ -52,6 +52,33 @@ EAGER_LOAD = os.environ.get("UOCR_EAGER_LOAD", "1").strip().lower() not in {
 
 _IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tif", ".tiff"}
 
+# Vendor modeling_unlimitedocr.py scatters vision features into the LM
+# embedding table with no dtype/device cast. bf16 on Ampere happens to match;
+# fp16 on Turing is Half vs Float → RuntimeError. Patch the file before load
+# so trust_remote_code picks it up.
+_SCATTER_NEEDLE = (
+    "inputs_embeds[idx].masked_scatter_("
+    "images_seq_mask[idx].unsqueeze(-1).cuda(), images_in_this_batch)"
+)
+_SCATTER_FIXED = (
+    "inputs_embeds[idx].masked_scatter_("
+    "images_seq_mask[idx].unsqueeze(-1).to(inputs_embeds.device), "
+    "images_in_this_batch.to(dtype=inputs_embeds.dtype, device=inputs_embeds.device))"
+)
+
+
+def _align_vendor_scatter(model_dir: str) -> None:
+    path = os.path.join(model_dir, "modeling_unlimitedocr.py")
+    if not os.path.isfile(path):
+        return
+    with open(path, encoding="utf-8") as handle:
+        source = handle.read()
+    if _SCATTER_NEEDLE not in source or _SCATTER_FIXED in source:
+        return
+    with open(path, "w", encoding="utf-8") as handle:
+        handle.write(source.replace(_SCATTER_NEEDLE, _SCATTER_FIXED, 1))
+    logger.info("patched %s scatter dtype/device", path)
+
 # The model + tokenizer are heavy; load once and serialize inference (a single
 # GPU context, one generate at a time — same discipline as the PaddleOCR server).
 _model = None
@@ -70,17 +97,40 @@ def _load():
         import torch
         from transformers import AutoModel, AutoTokenizer
 
-        logger.info("loading Unlimited-OCR from %s (bf16, trust_remote_code)…", MODEL_DIR)
+        requested = os.environ.get("UOCR_DEVICE", "cuda").strip().lower()
+        use_cuda = requested != "cpu" and torch.cuda.is_available()
+        device = "cuda" if use_cuda else "cpu"
+        cap_major = 0
+        if device == "cuda":
+            # bf16 is Ampere+; Turing (2060 SUPER / sm_75) needs fp16.
+            cap_major, _minor = torch.cuda.get_device_capability()
+            dtype = torch.bfloat16 if cap_major >= 8 else torch.float16
+        else:
+            dtype = torch.float32
+        logger.info(
+            "loading Unlimited-OCR from %s (%s on %s, trust_remote_code)…",
+            MODEL_DIR,
+            dtype,
+            device,
+        )
+        _align_vendor_scatter(MODEL_DIR)
         tok = AutoTokenizer.from_pretrained(MODEL_DIR, trust_remote_code=True)
         model = AutoModel.from_pretrained(
             MODEL_DIR,
             trust_remote_code=True,
             use_safetensors=True,
-            torch_dtype=torch.bfloat16,
+            torch_dtype=dtype,
         )
-        _model = model.eval().cuda()
+        _model = model.eval().to(device)
         _tokenizer = tok
-        logger.info("Unlimited-OCR ready")
+        if device == "cuda" and cap_major < 8:
+            # Flash / mem-efficient SDPA raise "CUDA driver error: invalid argument"
+            # on sm_75. Math kernel is the supported path.
+            torch.backends.cuda.enable_flash_sdp(False)
+            torch.backends.cuda.enable_mem_efficient_sdp(False)
+            torch.backends.cuda.enable_math_sdp(True)
+            logger.info("Turing SDPA: math kernel only")
+        logger.info("Unlimited-OCR ready on %s", device)
 
 
 def _pdf_to_images(pdf_bytes: bytes) -> list[str]:

@@ -246,7 +246,7 @@ services:
           "CMD",
           "python3",
           "-c",
-          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:9010/health')",
+          "import json,urllib.request as u; h=json.loads(u.urlopen('http://127.0.0.1:9010/health').read()); raise SystemExit(0 if h.get('status')=='healthy' and h.get('grounding') is True else 1)",
         ]
       interval: 30s
       timeout: 5s
@@ -276,7 +276,7 @@ services:
   factory:
     build:
       context: ../../projects/shinrai/factory
-      dockerfile: api/Dockerfile
+      dockerfile: drawing_pipeline/Dockerfile
     container_name: shinrai-factory
     restart: unless-stopped
     networks: [shinrai-net, llm-stack-net]
@@ -360,7 +360,11 @@ services:
       FACTORY_PIXELRAG_TIMEOUT: ${FACTORY_PIXELRAG_TIMEOUT:-300}
       FACTORY_UNLIMITED_OCR_TIMEOUT: ${FACTORY_UNLIMITED_OCR_TIMEOUT:-300}
       FACTORY_PIPELINE_TIMEOUT: ${FACTORY_PIPELINE_TIMEOUT:-1800}
-      FACTORY_PIPELINE_MODE: ${FACTORY_PIPELINE_MODE:-pipeline_a}
+      FACTORY_PIPELINE_MODE: ${FACTORY_PIPELINE_MODE:-drawing_pipeline}
+      FACTORY_DIRECT_OCR_URL: ${FACTORY_DIRECT_OCR_URL:-}
+      FACTORY_INTERPRET_PLUGIN: ${FACTORY_INTERPRET_PLUGIN:-qwen}
+      FACTORY_INTERPRET_URL: ${FACTORY_INTERPRET_URL:-${SHINRAI_FACTORY_VISION_URL:-}}
+      FACTORY_INTERPRET_MODEL: ${FACTORY_INTERPRET_MODEL:-qwen35-9b-vision}
       FACTORY_TASK_PLANNER: ${FACTORY_TASK_PLANNER:-1}
       FACTORY_TASK_REVERIFY: ${FACTORY_TASK_REVERIFY:-1}
       FACTORY_CAD_J: ${FACTORY_CAD_J:-1}
@@ -380,8 +384,10 @@ services:
       FACTORY_VERIFY_REDO: "0"
       FACTORY_VERIFY_MAX_REDO: "0"
       FACTORY_DATA_DIR: /data/jobs
+      FACTORY_SAMPLES_DIR: /samples
     volumes:
       - factory-jobs:/data/jobs
+      - ../../projects/shinrai/frontend/public/factory/samples:/samples:ro
     depends_on:
       - factory-render
       - factory-compile

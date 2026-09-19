@@ -14,17 +14,34 @@ Exit 1 = contract broken.
 """
 from __future__ import annotations
 
-import base64
 import json
 import os
+import struct
 import sys
 import urllib.error
 import urllib.request
+import zlib
 
-DOT = base64.b64decode(
-    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
-)
 KILL = ("http://127.0.0.1:1", "http://127.0.0.1:1/")
+
+
+def _blank_png(width: int = 128, height: int = 128) -> bytes:
+    """A real page, not a 1×1 pixel — the live vision encoder rejects a degenerate raster."""
+
+    def chunk(tag: bytes, data: bytes) -> bytes:
+        crc = zlib.crc32(tag + data) & 0xFFFFFFFF
+        return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", crc)
+
+    raw = b"".join(b"\x00" + (b"\xff\xff\xff" * width) for _ in range(height))
+    return (
+        b"\x89PNG\r\n\x1a\n"
+        + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0))
+        + chunk(b"IDAT", zlib.compress(raw, 9))
+        + chunk(b"IEND", b"")
+    )
+
+
+DOT = _blank_png()
 
 
 def _url() -> str:
@@ -52,7 +69,8 @@ def _post(url: str, png: bytes) -> dict:
         method="POST",
         headers={"Content-Type": f"multipart/form-data; boundary={boundary}"},
     )
-    with urllib.request.urlopen(req, timeout=180) as resp:
+    timeout = int(os.environ.get("UOCR_PROVE_TIMEOUT", "600"))
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
         return json.loads(resp.read().decode("utf-8"))
 
 

@@ -1,8 +1,12 @@
 # Linear-8 Stage 0 report — Unlimited-OCR grounding
 
 Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
-Date: **2026-09-16** · Branch: `feat/linear8-pipeline`
+Date: **2026-09-17** · Branch: `feat/linear8-pipeline`
 Spec: [`LINEAR-8-PIPELINE-2026-09-16.md`](LINEAR-8-PIPELINE-2026-09-16.md) §6 + §11 rows 0 / 0b
+> **Numbering note.** "Stage 0" here is **[Linear-8](LINEAR-8-PIPELINE-2026-09-16.md)** numbering, which is
+> **superseded**. The spec of record is
+> **[`DRAWING-PIPELINE-SPEC-2026-09-16.md`](DRAWING-PIPELINE-SPEC-2026-09-16.md)**, where this work is
+> **build-order step 0 (a prerequisite, not a stage)**. The full stage mapping is in the LINEAR-8 banner. Build new work from the spec of record.
 
 This is sidecar work, not a ninth pipeline stage. Raster (Stage 1) does not call it. Dual read (Stage 2) does.
 
@@ -21,7 +25,16 @@ Code:
 
 **Coordinate space.** Boxes are **0–999 over the page the caller sent**, converted to that page’s pixels. They are not pixels on the internal 1024 resize. `coord_space` on every item is `norm_999`. A Y-flip mutant fails the overlay test.
 
-**0b — sidecar must actually answer.** `ops/unlimited-ocr-grounding-prove.py` hits a running sidecar: health, default parse has **no** `items` key, `?grounding=true` has an `items` list. Compose healthcheck added. `.env.example` forbids the `http://127.0.0.1:1` kill switch.
+**0b — sidecar must actually answer.** `ops/unlimited-ocr-grounding-prove.py` hits a running sidecar: health, default parse has **no** `items` key, `?grounding=true` has an `items` list. Compose healthcheck requires `grounding: true`. `deploy/product/.env.example` sets `SHINRAI_UNLIMITED_OCR_URL=http://shinrai-unlimited-ocr:9010` (never `:1`). On 206 the live process is venv uvicorn `:9011` (CUDA 12.9 image vs driver 12.0).
+
+**0c — `runtime/` (§7A), 2026-09-17.** Lives at `projects/shinrai/factory/drawing_pipeline/` as the spec module tree names it (not under Linear-8). Five modules: `fingerprint.py` · `canary.py` · `cache.py` · `lease.py` · `isolate.py`, wrapped by `envelope.run_job`. IR unknown-literal carry is `ir/engineering_ir.py` until the kernel tree is in this checkout.
+
+```python
+from drawing_pipeline.runtime import run_job, ResultCache
+envelope = run_job(job_id, compute, cache=cache, probes=probes, canary_runner=canary, lease_dir=lease)
+# envelope["suspect"] is True when before/after canaries disagree
+# envelope["result"] is what test_same_input_same_output diffs, byte for byte
+```
 
 ---
 
@@ -55,15 +68,10 @@ curl -sS -F file=@page_01.png "http://127.0.0.1:9011/v1/parse?grounding=true"
 | Overlay lands on known ink | **pass** (blue rectangle; Y-flip does not land) |
 | Default `/v1/parse` has no `items` | **pass** (TestClient, model stubbed) |
 | `?grounding=true` returns items | **pass** (TestClient, model stubbed) |
-| Live `ops/unlimited-ocr-grounding-prove.py` | **exit 2** — `http://127.0.0.1:9011` connection refused on this laptop |
+| Live `ops/unlimited-ocr-grounding-prove.py` | **exit 0** on 206 (`http://127.0.0.1:9011` and from this laptop `http://192.168.30.206:9011`) |
+| `drawing_pipeline` 0c suite | **10 passed** — `test_same_input_same_output` (incl. fresh process) · canary disagreement → SUSPECT · unknown literal does not null IR · killed run resumes identically · lease waits · down probe stays in the fingerprint |
 
-0b is not a code gap. The GPU container is not running here. On the WS:
-
-1. Rebuild `shinrai-unlimited-ocr` so `grounding.py` is in the image.
-2. Point `SHINRAI_UNLIMITED_OCR_URL` at `http://shinrai-unlimited-ocr:9010` (compose) or `http://127.0.0.1:9011` (host). Never `:1`.
-3. `python ops/unlimited-ocr-grounding-prove.py`
-
-Until that prove is green, Stage 2 Dual read still has one engine.
+0b is green on the box. Dual read from this laptop uses `--uocr-url http://192.168.30.206:9011`. A 69-file Dual read has **not** been re-run yet.
 
 ---
 
@@ -77,4 +85,4 @@ It does **not** prove the live model’s boxes. That is 0b, on a real `?groundin
 
 ## Verdict
 
-Stage 0 the parser and overlay exist and are gated. Stage 0b waits on a sidecar rebuild + a live prove. Next pipeline stage that does not need 0b is still **Stage 4 ink**. Dual read (Stage 2) needs 0b green first.
+The drawing-spec 0-band is complete: **0** overlay, **0b** live sidecar, **0c** runtime spine. Next work numbered from this document is **step 2** (`page_renderer.py` / `preprocess.py` fields) and the rest of READ — not a ninth Linear-8 stage. Dual read can send both engines; the 69-run that scored uocr 0/0 predates the sidecar.

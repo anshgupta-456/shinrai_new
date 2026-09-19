@@ -17,20 +17,51 @@ Point = tuple[float, float]
 Segment = tuple[float, float, float, float]
 
 
-def raster(source: Path, out_dir: Path, *, dpi: float = 200.0) -> RasterResult:
-    return RasterStage(dpi=dpi).run(source, out_dir)
+def raster(
+    source: Path,
+    out_dir: Path,
+    *,
+    dpi: float = 200.0,
+    orient=None,
+    apply_orientation: bool = False,
+) -> RasterResult:
+    return RasterStage(
+        dpi=dpi, orient=orient, apply_orientation=apply_orientation
+    ).run(source, out_dir)
 
 
 class RasterStage:
-    def __init__(self, dpi: float = 200.0) -> None:
+    def __init__(
+        self, dpi: float = 200.0, orient=None, apply_orientation: bool = False
+    ) -> None:
         self.dpi = dpi
+        #: An optional content-orientation Reader. None means Stage 1 holds no
+        #: engine, costs nothing, and keeps the rendered frame.
+        self.orient = orient
+        #: MEASURE, DON'T ACT -- the default, and deliberately.
+        #:
+        #: Measured over all 160 pages, the recognition detector turned 37 of
+        #: them. The two highest-margin turns were rendered and LOOKED AT: both
+        #: were upright landscape drawings that came out on their side. The
+        #: median margin on the pages it left alone is 0.142, so the signal is
+        #: weak across the board. An ink-statistic design failed the same test
+        #: before it (42% wrong), so this gap has now defeated two methods.
+        #:
+        #: A wrong rotation corrupts every measured span on the sheet, which is
+        #: the exact failure the detector exists to prevent. So the angle is
+        #: recorded on every page and acted on by nobody, until something
+        #: validates it -- the same "recorded, acted on by nobody" posture this
+        #: repo already takes for the family and parts-count vetoes.
+        self.apply_orientation = apply_orientation
 
     def run(self, source: Path, out_dir: Path) -> RasterResult:
         started = time.perf_counter()
         digest = _sha256_or_empty(source)
         out_dir.mkdir(parents=True, exist_ok=True)
         handler = _HANDLERS.get(source.suffix.lower(), _pages_from_unknown)
-        pages = handler(source, out_dir, self.dpi)
+        pages = handler(
+            source, out_dir, self.dpi, self.orient, self.apply_orientation
+        )
         return RasterResult(
             source=source,
             pages=tuple(pages),
@@ -46,11 +77,15 @@ def _sha256_or_empty(source: Path) -> str:
         return ""
 
 
-def _pages_from_unknown(source: Path, out_dir: Path, dpi: float) -> tuple[PageRaster, ...]:
+def _pages_from_unknown(
+    source: Path, out_dir: Path, dpi: float, orient=None, apply_orientation: bool = False
+) -> tuple[PageRaster, ...]:
     return ()
 
 
-def _pages_from_image(source: Path, out_dir: Path, dpi: float) -> tuple[PageRaster, ...]:
+def _pages_from_image(
+    source: Path, out_dir: Path, dpi: float, orient=None, apply_orientation: bool = False
+) -> tuple[PageRaster, ...]:
     try:
         from PIL import Image
 
@@ -58,24 +93,37 @@ def _pages_from_image(source: Path, out_dir: Path, dpi: float) -> tuple[PageRast
         image.load()
         rgb = image.convert("RGB")
         path = out_dir / "page_01.png"
+        content = _content_orientation(rgb, orient)
+        rgb = _upright_image(rgb, content["degrees"], apply_orientation)
         rgb.save(path)
         width, height = rgb.size
         return (
             PageRaster(
-                index=1,
-                path=path,
+                page_id="page_001",
+                source_file=source,
+                page_number=1,
+                image_path=path,
                 width_px=width,
                 height_px=height,
                 dpi=dpi,
                 vector_segments=(),
                 rendered=True,
+                native_dpi_x=_img_dpi(rgb)[0],
+                native_dpi_y=_img_dpi(rgb)[1],
+                pixel_aspect_source=_aspect(*_img_dpi(rgb)),
+                content_rotate=content["degrees"],
+                content_margin=content["margin"],
+                page_rotate=0,
+                upright_applied=content["degrees"] != 0 and apply_orientation,
             ),
         )
     except OSError:
         return ()
 
 
-def _pages_from_pdf(source: Path, out_dir: Path, dpi: float) -> tuple[PageRaster, ...]:
+def _pages_from_pdf(
+    source: Path, out_dir: Path, dpi: float, orient=None, apply_orientation: bool = False
+) -> tuple[PageRaster, ...]:
     try:
         import pypdfium2 as pdfium
 
@@ -85,33 +133,56 @@ def _pages_from_pdf(source: Path, out_dir: Path, dpi: float) -> tuple[PageRaster
     try:
         return tuple(
             chain.from_iterable(
-                _render_pdf_page(doc, index, out_dir, dpi) for index in range(len(doc))
+                _render_pdf_page(doc, index, out_dir, dpi, source, orient, apply_orientation)
+                for index in range(len(doc))
             )
         )
     finally:
         doc.close()
 
 
-def _render_pdf_page(doc, index: int, out_dir: Path, dpi: float) -> tuple[PageRaster, ...]:
+def _render_pdf_page(
+    doc,
+    index: int,
+    out_dir: Path,
+    dpi: float,
+    source: Path,
+    orient=None,
+    apply_orientation: bool = False,
+) -> tuple[PageRaster, ...]:
     try:
         page = doc[index]
         bitmap = page.render(scale=dpi / 72.0)
         image = bitmap.to_pil().convert("RGB")
         path = out_dir / f"page_{index + 1:02d}.png"
+        content = _content_orientation(image, orient)
+        image = _upright_image(image, content["degrees"], apply_orientation)
         image.save(path)
         width, height = image.size
         segments = _path_segments_px(page, width, height)
+        native = _native_dpi(page)
+        rotation = int(page.get_rotation() or 0) % 360
         bitmap.close()
         page.close()
         return (
             PageRaster(
-                index=index + 1,
-                path=path,
+                page_id=f"page_{index + 1:03d}",
+                source_file=source,
+                page_number=index + 1,
+                image_path=path,
                 width_px=width,
                 height_px=height,
                 dpi=dpi,
                 vector_segments=segments,
                 rendered=True,
+                native_dpi_x=native[0],
+                native_dpi_y=native[1],
+                pixel_aspect_source=_aspect(*native),
+                content_rotate=content["degrees"],
+                content_margin=content["margin"],
+                page_rotate=rotation,
+                upright_applied=rotation != 0
+                or (content["degrees"] != 0 and apply_orientation),
             ),
         )
     except Exception:
@@ -270,3 +341,114 @@ _HANDLERS = {
     ".tif": _pages_from_image,
     ".tiff": _pages_from_image,
 }
+
+
+def _native_dpi(page) -> tuple[float, float]:
+    """What the SOURCE scan held, per axis, in the image's own axes.
+
+    Measured from the image object's MATRIX, never its bbox. On a /Rotate page the
+    bbox is expressed in a different frame from `srcsize`, and dividing one by the
+    other silently transposes the axes -- 61% of this corpus carries /Rotate, so
+    that mistake is the common case, not the edge case (spec D3).
+
+    A page with no embedded image -- a vector sheet -- has no scan dpi. It returns
+    (0.0, 0.0) rather than a guess, and `_aspect` reads that as 0.0.
+    """
+    import math
+
+    import pypdfium2.raw as pr
+
+    best = (0.0, 0.0, 0)
+    for obj in _image_objects(page):
+        meta = obj.get_metadata()
+        matrix = obj.get_matrix()
+        w_pt = math.hypot(matrix.a, matrix.b)
+        h_pt = math.hypot(matrix.c, matrix.d)
+        area = int(meta.width) * int(meta.height)
+        best = max(
+            best,
+            _dpi_candidate(meta, w_pt, h_pt, area),
+            key=lambda triple: triple[2],
+        )
+    return best[0], best[1]
+
+
+def _dpi_candidate(meta, w_pt: float, h_pt: float, area: int) -> tuple[float, float, int]:
+    """One image's dpi pair plus its pixel count, or a zero-weight miss."""
+    usable = {True: 1, False: 0}[w_pt > 1.0 and h_pt > 1.0 and area > 0]
+    return (
+        meta.width / (max(w_pt, 1e-6) / 72.0) * usable,
+        meta.height / (max(h_pt, 1e-6) / 72.0) * usable,
+        area * usable,
+    )
+
+
+def _image_objects(page) -> tuple:
+    import pypdfium2.raw as pr
+
+    try:
+        return tuple(
+            obj for obj in page.get_objects() if obj.type == pr.FPDF_PAGEOBJ_IMAGE
+        )
+    except Exception:
+        return ()
+
+
+def _img_dpi(image) -> tuple[float, float]:
+    """A standalone raster's own dpi, or (0.0, 0.0) when it declares none."""
+    pair = image.info.get("dpi") or (0.0, 0.0)
+    try:
+        return float(pair[0]), float(pair[1])
+    except (TypeError, ValueError, IndexError):
+        return 0.0, 0.0
+
+
+def _aspect(dpi_x: float, dpi_y: float) -> float:
+    """dpi_x / dpi_y. 0.0 when either axis is unknown -- never a fabricated 1.0.
+
+    > 1 means a circle was an ELLIPSE in the source. Median here is 2.08 (spec D3).
+    """
+    return dpi_x / max(dpi_y, 1e-6) * {True: 1.0, False: 0.0}[dpi_x > 0 and dpi_y > 0]
+
+
+def _content_orientation(image, orient) -> dict:
+    """What the CONTENT orientation measured, or the empty answer.
+
+    Stage 1 holds no engine by default: with no reader injected this costs
+    nothing, returns 0 degrees, and the rendered frame is kept exactly as
+    before. A reader is how the 61%-faxed corpus's upside-down sheets get
+    straightened before geometry -- which is not orientation-aware -- reads them.
+    """
+    return _ORIENT[orient is not None](image, orient)
+
+
+def _measured(image, orient) -> dict:
+    import numpy as np
+
+    from linear8.orientation import content_rotation
+
+    return content_rotation(np.asarray(image.convert("L")), orient)
+
+
+def _unmeasured(image, orient) -> dict:
+    return {"degrees": 0, "score": 0.0, "margin": 0.0, "scores": ()}
+
+
+_ORIENT = {True: _measured, False: _unmeasured}
+
+
+def _upright_image(image, degrees: int, apply_orientation: bool):
+    """Turn the page only when asked. Measured is not the same as trusted."""
+    return _TURN[degrees != 0 and apply_orientation](image, degrees)
+
+
+def _turn_image(image, degrees: int):
+    return image.rotate(-degrees, expand=True)
+
+
+def _keep_image(image, degrees: int):
+    return image
+
+
+_TURN = {True: _turn_image, False: _keep_image}
+

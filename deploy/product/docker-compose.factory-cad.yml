@@ -53,7 +53,7 @@ services:
   factory:
     build:
       context: ../../projects/shinrai/factory
-      dockerfile: api/Dockerfile
+      dockerfile: drawing_pipeline/Dockerfile
     container_name: shinrai-factory
     restart: unless-stopped
     ports: ["127.0.0.1:8420:8420"]
@@ -65,7 +65,7 @@ services:
       FACTORY_COMPILE_ENABLED: ${FACTORY_COMPILE_ENABLED:-1}
       FACTORY_VISION_TIMEOUT: ${FACTORY_VISION_TIMEOUT:-300}
       FACTORY_DATA_DIR: /data/jobs
-      FACTORY_SAMPLES_DIR: /app/eval/corpus/handwritten-sketch
+      FACTORY_SAMPLES_DIR: /samples
 
       # Factory genius = Spark Qwen factory-vlm :8083 (not Gemma :8910)
       FACTORY_GENIUS_URL: ${SHINRAI_FACTORY_VISION_URL:-http://host.docker.internal:8083/v1}
@@ -124,8 +124,12 @@ services:
       FACTORY_PIXELRAG_TIMEOUT: ${FACTORY_PIXELRAG_TIMEOUT:-300}
       FACTORY_PIXELRAG_COMPLEX_MAX_PAGES: ${FACTORY_PIXELRAG_COMPLEX_MAX_PAGES:-12}
 
-      # Pipeline A strangler
-      FACTORY_PIPELINE_MODE: ${FACTORY_PIPELINE_MODE:-pipeline_a}
+      # drawing_pipeline is the CAD sidecar in this tree (pipeline_a / fugu_legacy stay
+      # named so Dual 69 can still A/B when that measurement is unblocked).
+      FACTORY_PIPELINE_MODE: ${FACTORY_PIPELINE_MODE:-drawing_pipeline}
+      FACTORY_INTERPRET_PLUGIN: ${FACTORY_INTERPRET_PLUGIN:-qwen}
+      FACTORY_INTERPRET_URL: ${FACTORY_INTERPRET_URL:-${SHINRAI_FACTORY_VISION_URL:-}}
+      FACTORY_INTERPRET_MODEL: ${FACTORY_INTERPRET_MODEL:-qwen35-9b-vision}
       FACTORY_PIPELINE_TIMEOUT: ${FACTORY_PIPELINE_TIMEOUT:-1800}
       FACTORY_MAX_SKETCH_PAGES: ${FACTORY_MAX_SKETCH_PAGES:-20}
       FACTORY_SKETCH_RENDER_DPI: ${FACTORY_SKETCH_RENDER_DPI:-200}
@@ -177,6 +181,7 @@ services:
       SHINRAI_GENIUS_API_KEY: ${SHINRAI_SPARK_TOKEN:-}
     volumes:
       - factory-jobs-data:/data/jobs
+      - ../../projects/shinrai/frontend/public/factory/samples:/samples:ro
     depends_on:
       factory-render:
         condition: service_started

@@ -1,7 +1,59 @@
 # FACTORY — `drawing_pipeline`: the fresh, simplified, condition-free evidence pipeline
 
+> # ✅ SPEC OF RECORD — build to this document
+>
+> This governs the Factory drawing-understanding programme. Its predecessor,
+> [`LINEAR-8-PIPELINE-2026-09-16.md`](LINEAR-8-PIPELINE-2026-09-16.md), is **superseded** and carries a
+> banner saying so.
+>
+> ⚠ **The implementation currently numbers its stages after the superseded document.**
+> `projects/shinrai/factory/linear8/` and the `LINEAR8-STAGE*` reports use Linear-8's 8-stage numbering, not
+> the 9 stages here. That is a known, recorded divergence — the mapping table is in the LINEAR-8 banner and
+> in [`LINEAR8-STAGE2-DOCUMENT`](LINEAR8-STAGE2-DOCUMENT-2026-09-16.md) §Spec of record. **New work is
+> numbered from this document.**
+
 Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
-Date: **2026-09-16** · Status: **SPECIFICATION ONLY — no code written, nothing implemented.**
+Date: **2026-09-16** · Status: **SPEC OF RECORD.** Build has started — see *Implementation status* below.
+
+## Implementation status (2026-09-17)
+
+Measured outputs for every step live in one ledger:
+[`DRAWING-PIPELINE-COMBINED-REPORT-2026-09-17.md`](DRAWING-PIPELINE-COMBINED-REPORT-2026-09-17.md).
+**0-band re-run 2026-09-17:** grounding **15 passed**, prove **exit 0** (items=1 on 206), runtime **10 passed**.
+**Stage 1 RENDER re-run 2026-09-17:** linear8 **40 passed**; corpus **69 / 160 / 0 empty / 69.0 s**.
+
+**The 0-band is complete.** Rows 0 / 0b / 0c below are gated. Later steps remain partial because they
+were started against the superseded Linear-8 numbering.
+
+| Step | State | Note |
+|---|---|---|
+| **0** — UOCR grounding + overlay fixture | ✅ done | `ingest/unlimited-ocr/grounding.py`, `overlay.py`, `ops/unlimited-ocr-grounding-prove.py` — **15 passed** |
+| **0b** — sidecar up, env pointed at it | ✅ **live on 206** | venv uvicorn host `:9011` (CUDA 12.9 image vs driver 12.0 — not docker); `SHINRAI_UNLIMITED_OCR_URL=http://127.0.0.1:9011` and `deploy/product/.env.example` points at `http://shinrai-unlimited-ocr:9010` (never `:1`); compose healthcheck requires `grounding: true`; prove **exit 0**, items=1 |
+| **0c** — `runtime/` (§7A) | ✅ done | `projects/shinrai/factory/drawing_pipeline/runtime/` — fingerprint · canary · cache · lease · isolate; **10 passed** including `test_same_input_same_output` (fresh process), canary disagreement → SUSPECT, unknown literal does not null IR, killed run resumes identically |
+| **2** — RENDER (`page_renderer.py` + `preprocess.py` + `restore.py`) | ✅ §4.1 / 1b | **re-ran 2026-09-17:** linear8 **40 passed**; corpus **69 / 160 / 0 empty / 69.0 s**. Spec names `page_number` / `image_path`; `page_renderer.py` is the import wrap. Manifest carries `upright_applied`, `page_numbers`, `image_paths`. Restoration undeployed → empty set |
+| **3** — `ocr/paddle.py`, `unlimited.py`, `normalize.py` | ⚠ engines live; Dual 69 stale | named `normalize` · `pdftext.from_runs` / `extract_runs` · engine wraps of `linear8.dual_ocr`. Dual 69 still uocr 0/0 |
+| **3b** — `ocr/coords.py` | ✅ round-trip | `page → crop → page` identity within 1 px for ×1..×4; `round_trip_rotated` inverts the polygon (±2° / 0°) within 1 px; unknown `space` is KeyError |
+| **3c** — `ocr/regions.py` | ✅ cluster identity | three sources (`paddle`, `uocr`, `ink_cluster`); no IoU constant; a missed callout is still a region; `4-`+`φ12` and `4-φ12` are one region |
+| **4** — `ocr/consensus.py`, `region_refiner.py`, `treatments.py` | ✅ Test 3 + pixels | 24 named rungs **are images**: page rungs = preprocess variants; region rungs snap-crop × scale × extra; contact sheet is pixels with a 16 px separator; undeployed ESRGAN/SwinIR is the empty set. 48 calls/page. Unresolved disagreement is not promoted |
+| **Stage 3** — MEASURE (`geometry/*`) | ✅ unit-closed | `page.measure` always returns 22 keys; millimetres from `px_per_mm` never from a nearby φ. Learned producers empty without weights |
+| **Stage 4** — ASSEMBLE (`evidence/*` · `ir/parts.py`) | ✅ unit-closed | §4.4 / §4.4a / §4A: one document-level package, N parts × M pages, nothing cropped. Tests 1, 5, 8–11 plus synthetic 17/18. Real KS-452 / TN-YO PDFs remain a corpus gate. **243 passed** (2026-09-18) |
+| **10** — `pipeline.py` | ✅ nine stages live | nine named stages, **189 lines**, branch lint, no `crop`. CLI `python -m drawing_pipeline DRAWING --out JOBDIR`. Sidecar `drawing_pipeline/sidecar.py` + `drawing_pipeline/Dockerfile`. Compose `FACTORY_PIPELINE_MODE` default **`drawing_pipeline`**. **574 passed**, 1 skipped (2026-09-19) |
+| **Stage 5** — INTERPRET (`semantic/*`) | ✅ closed | working doc [`DRAWING-PIPELINE-STAGE5-DOCUMENT-2026-09-18.md`](DRAWING-PIPELINE-STAGE5-DOCUMENT-2026-09-18.md). Schema has no coordinate field. Tests 2, 4, 6, 7, 14, 15. Plugin table: empty `FACTORY_INTERPRET_URL` falls back to `PLUGINS["cpu"]` (no CUDA). GPU POST stays opt-in. **343 passed**, 1 skipped (2026-09-18) |
+| **Stage 6** — REPRESENT (`ir/*`) | ✅ closed | working doc [`DRAWING-PIPELINE-STAGE6-DOCUMENT-2026-09-18.md`](DRAWING-PIPELINE-STAGE6-DOCUMENT-2026-09-18.md). Features / dimensions / relationships / constraints; coords from Stage 4 ids. Tests 5, 6, 7 mutants + 14, 15. **389 passed**, 1 skipped (2026-09-18) |
+| **Stage 7** — BUILD (`cad/*`) | ✅ closed | working doc [`DRAWING-PIPELINE-STAGE7-DOCUMENT-2026-09-18.md`](DRAWING-PIPELINE-STAGE7-DOCUMENT-2026-09-18.md). Solve · standards · sheetmetal · feature tree (§11.1–11.4). Thread = tap-drill cylinder + annotation. GCS move is disagreement. キリ stamps through-drill Ø. アルミ harvests as `AL` |
+| **10d** — `cad/cam.py`, the **primary deliverable** | ✅ unit-closed | Test 19: `rectangle XL=306 YL=50` · `circle dia=10.3 count=3 pitch=143 offsetX=10 offsetY=-10` · `obround XL=17 YL=12 angle=90 count=3 pitch=143`. No solver, no OCCT, no STEP. `cad.cam` on `FUNCTIONS` |
+| **Stage 8** — VERIFY (`cad/validate.py` · `cad/dfm.py`) | ✅ unit-closed | working doc [`DRAWING-PIPELINE-STAGE8-DOCUMENT-2026-09-18.md`](DRAWING-PIPELINE-STAGE8-DOCUMENT-2026-09-18.md). Five named checks; BRepCheck + STEP round-trip on a kept OCCT `shape`; outline extents from the B-rep bbox; mass prefers solid volume; DFM hole-or-slot-to-bend, relief, harvested flanges. CadQuery 2.8.0 + build123d 0.11.1 in the `dev` extra. Status stays `proposed`. **541 passed**, 1 skipped (2026-09-19) |
+| **Stage 9** — DELIVER (`cad/deliver.py`) | ✅ unit-closed | working doc [`DRAWING-PIPELINE-STAGE9-DOCUMENT-2026-09-18.md`](DRAWING-PIPELINE-STAGE9-DOCUMENT-2026-09-18.md). `cam_records` primary (M12→10.3); BOM cut length; AP242 `model.step` / `formed.step` from a kept solid; `flat.dxf` real; `pmi.json` is the resolved rows; per-part files; nest `document.step`; derived `drawing.svg` / `drawing.pdf`; `model.stl` / `preview.png`. **570 passed**, 1 skipped (2026-09-19) |
+| **10b** — golden set (§4A classes) | ✅ unit-closed | working doc [`DRAWING-PIPELINE-10B-10C-DOCUMENT-2026-09-19.md`](DRAWING-PIPELINE-10B-10C-DOCUMENT-2026-09-19.md). Five frozen `pipeline.run` snapshots under `tests/goldens/`: CAD ink · hand-drawn · bundle · multi-part · annotated. Status stays `proposed`. A diff is reviewable, not a skip-score |
+| **10c** — every registered operator | ✅ unit-closed | `test_every_registered_operator_is_reached` walks every `FUNCTIONS` table; `cad.dof` is reached from `cad.build`; every `engine.CLASSICAL` producer wins once. Nested imports and `STAGE_FNS` count as reach |
+| **11** — Dual 69 A/B vs `pipeline_a` | ❌ measurement | not a unit gate. Dual 69 stays stopped. `:8009` is not killed. Sidecar MODE is wired; Dual 69 is the remaining measurement |
+
+Measured so far: Stage 1 rastered **69 files / 160 pages**; Stage 2 dual read posted those 160 pages with
+**paddle 12 784 items / 51 377 chars, uocr 0 / 0** (that run was `absent_by_config` — 0b is now live; Dual
+read has not been re-run against the sidecar). **2026-09-17:** Stage 2 READ code is in `drawing_pipeline/ocr/`
+as named functions (`FUNCTIONS` dump is the debug list). drawing_pipeline **46 passed**; linear8 **40 passed**.
+The 24-treatment ladder is pixels (Stage 1 variant cache + snapped crops), not a name list.
+Dual 69 against live `:9011` is still the measurement leftover, not a code gate.
 
 Founder directive: replace the Factory drawing-understanding flow with one simple deterministic evidence
 pipeline — eleven fixed stages, dual OCR with consensus refinement, deterministic geometry owning coordinates, Qwen owning
@@ -997,6 +1049,14 @@ Every id must resolve against the evidence package; an unresolvable reference is
 and the coordinates are then read from the evidence, never from the answer. A model that wanted to invent a
 position has no field to put it in.
 
+The vision look is a **named plugin table**, not a hardcoded Qwen client. `PLUGINS["qwen"]` is the default
+row (`ask` path, model id, URL/model env keys, **`fallback: cpu`**). `PLUGINS["cpu"]` interprets from Stage 4
+ids with named skill functions — no CUDA, no POST. `plugins.register(name, spec)` adds or replaces a row.
+`FACTORY_INTERPRET_PLUGIN` / `FACTORY_INTERPRET_URL` / `FACTORY_INTERPRET_MODEL` pick the live row without
+editing `interpret`. An unknown plugin name is `KeyError`. `openai_compat` is the shared OpenAI-compatible
+POST (temperature 0, seed 0, the coordinate-free schema); empty URL or HTTP error runs the cpu fallback.
+That module is not imported from `drawing_pipeline/__init__.py` or `ocr/` (0c).
+
 ### 4.6 Stage 6 — REPRESENT *(Engineering IR + relationships)*
 
 **Reuse `kernel/factory_kernel/ir.py` (§1.2).** Qwen's references become `SemanticFeature` /
@@ -1766,8 +1826,8 @@ assumptions the spec was making**, and each one's consequence is folded back int
 | # | Measured | Consequence |
 |---|---|---|
 | **D1** | **86 % of pages are scanned raster.** Vector content on 12 %; the **complex tier is 100 % scanned, 0 % vector, 0 % text layer** | the vector-path producer (§6.1) is real but fires on 1 page in 8 and **never** on the hardest tier. Keep it — it is free when present — but nothing may lean on it |
-| **D2** | **Native scan DPI median 148; 87 of 139 pages (63 %) are under 150 dpi.** 1 mm ≈ **5.9 px** | rendering at 200 dpi **upsamples** most pages. It adds no information — but it is still right, because every ink constant in the tree is calibrated at 200 dpi and sub-pixel fitting benefits from the finer grid. **Record `native_dpi` per page** and feed it to the fitters as a *confidence input*, never as a branch |
-| **D3** | 🔴 **86 % of scanned pages have NON-SQUARE pixels.** Median distortion **8.5 %**, 33 % exceed **10 %**, extremes **0.505× to 2.114×**. One sampled page: **149.3 dpi horizontal × 133.9 vertical** | **every drilled hole is an ellipse in the source raster.** Hough/EDCircles look for circles and will miss or mis-size them; `same_radius` spatial evidence is wrong; a single `px_per_mm` is a fiction. **Fix in §4.1: always render the PAGE at a uniform DPI, never use the embedded image.** Rendering resamples to square pixels, and every producer downstream is then correct by construction |
+| **D2** | 🔴 **CORRECTED 2026-09-17 — the corpus is FAXES, and we can name the standard.** **71 % of pages are exactly 204 × 98 dpi** (ITU-T Group 3 fax *standard* vertical resolution, 203.2 × 97.8); 14 % are 204 × 196 (G3 *fine*); 11 % are 200 × 200 (a real scanner). **Vertical information floor is 98 dpi**: 1 mm is **8.0 px horizontally but only 3.9 px vertically**. | rendering at 200 dpi is ~1:1 horizontally and a **2× vertical upsample** — it adds no vertical information. **Resolution is anisotropic, so reading quality is too**: a horizontal dimension line is resolved twice as well as a vertical one, and vertical JIS callouts sit at 98 dpi, which is where OCR fails hardest. That is independent support for §4.2's ×3 crop upscale and the 90/270 orientation sweep. Record `native_dpi_x/y` per page. |
+| **D3** | 🔴 **85 % of scanned pages have NON-SQUARE pixels, and the distortion is severe, not jitter.** **Median aspect 2.08**; **70 % of pages exceed 50 %** distortion. Trimodal, not continuous — 2.08 (fax standard) / 1.04 (fax fine) / 1.00 (scanner). *(An earlier pass reported median 8.5 % from pdfplumber; that mixed frames — it divides raw `srcsize` by a bbox in ROTATED page space, and 61 % of pages carry `/Rotate`. Re-measured from the image object MATRIX, which gives the true axis mapping.)* | **every drilled hole is a 2:1 ellipse in the source.** Hough/EDCircles look for circles and will miss or mis-size them; `same_radius` is wrong; a single `px_per_mm` is a fiction. **Fix in §4.1: always render the PAGE at a uniform DPI, never use the embedded image** — the rule is unchanged and now better justified. Hole-radius error stays **anisotropic** after resampling, because the vertical pixels were interpolated. |
 | **D4** | 🔴 **Only 39 % of pages are upright.** 71 pages carry `/Rotate 270`, 19 carry 90, 8 carry 180. **6 files have mixed rotation across their own pages** | OCR already sweeps orientations — **the geometry lane does not.** A sideways page makes `dimension_binding`'s "band above/below the outline" wrong, and breaks §6.9's "a top view shares X". §4.1 must establish a **canonical upright page** before any geometry runs |
 | **D5** | Only **3 files (14 pages)** carry a PDF text layer | small, but those pages get **exact text with exact boxes and no recognition at all**. Worth a producer (§9.0.1) — and note it is *not* a third OCR engine, so directive §5 does not bar it |
 | **D7** | 🔴 **16 % of pages carry highlighter, 8 % carry red ink**, across 8 of 69 files | stage 1 as first written greyscaled immediately and **would have destroyed the customer's own emphasis marks** — now fixed in §4.1. Highlighter on an RFQ is the customer pointing at what they want; red is a revision. §4A.3 makes colour its own evidence channel, extracted before greyscale |
@@ -2075,10 +2135,10 @@ here so the run can be planned rather than discovered.
 | 5f | `geometry/freehand.py` — §4A.2 | **Test 17**; stroke-graph outline on a non-closed hand rectangle; dot-blob holes Hough cannot see; boxed `×4` becomes quantity; `sheet_style` recorded, never branched on |
 | 8b | `ir/parts.py` — §4.4a + §4A.1 bundle segmentation | **Tests 8, 9, 10, 11, 17, 18**; a footer `n/m` that contradicts the page count splits the bundle; union only on drawn evidence; **relabel costs 0 re-reads** (mutation-proven: make it re-extract and the test goes red); over-split and under-merge reported separately |
 | 9 | `verify/` + existing emitters wired | emission always runs; readiness derived |
-| 10 | `pipeline.py` | **< 200 lines**; the branch lint passes |
+| 10 | `pipeline.py` | **✅ nine stages live 2026-09-18** — 189 lines, branch lint, no `crop`; VERIFY writes `verify_report`; DELIVER spreads `cam_records` onto the job |
 | 10b | golden set — one job per §4A document class, frozen | a diff is reviewable because the output is deterministic and the plane is fingerprinted |
 | 10c | `test_every_registered_operator_is_reached` + every producer wins once | the nine-instance bug class becomes a failing test, not a year of silence |
-| 10d | **`cad/cam.py` — the PRIMARY deliverable (§11.0a)** | **Test 19**: the ground-truth pair reproduces `rectangle XL=306 YL=50`, `circle dia=10.3 count=3 pitch=143 offsetX=10 offsetY=-10`, `obround XL=17 YL=12 angle=90 count=3 pitch=143`. **Depends on stages 1–6 only** — ship it before any of §11.1–11.4 exists |
+| 10d | **`cad/cam.py` — the PRIMARY deliverable (§11.0a)** | **✅ Test 19 green 2026-09-18**: `rectangle XL=306 YL=50`, `circle dia=10.3 count=3 pitch=143 offsetX=10 offsetY=-10`, `obround XL=17 YL=12 angle=90 count=3 pitch=143`. Stages 1–6 only — no solver, no OCCT, no STEP |
 | 11 | 69-drawing A/B vs `pipeline_a`, serial, **sharing the render+OCR cache** | §9.3 table, per tier |
 
 **Then the proper-CAD chain (§11), in this order — each step is independently measurable and each one is
@@ -2088,12 +2148,12 @@ worth shipping alone:**
 |---|---|---|---|
 | 12 | `cad/standards/` — ISO 286 · 2768 · 261/965 · JIS キリ/リーマ | `φ12H7` → `12 +0.018/0`; `M8` → pitch 1.25, tap drill 6.75 | pure data tables, zero geometry risk, immediate value on every drawing |
 | 13 | `cad/sheetmetal.py` — K-factor, BA/BD, unfold + refold | unfold↔refold agrees within 0.1 mm on synthetic L and Z profiles; a known `9t × 100 × 446` blank note reproduces | **the actual deliverable for this customer**, and it un-breaks the STL gate's formed-vs-flat scoring confusion |
-| 14 | `cad/validate.py` — BRepCheck · STEP round-trip · **re-dimension** | a deliberately wrong extrude is caught by re-dimensioning, not by IoU | the strongest correctness signal available; build it before trusting anything downstream |
-| 15 | `cad/dfm.py` | each rule fires on a synthetic violation and stays silent on a clean part | quoting-relevant, and cheap once §13 exists |
-| 16 | `geometry/views.py` — projection symbol · registration · depth transfer | third/first angle detected on real sheets; a side-view gauge transfers to the front view | removes the single-view extrusion limit |
+| 14 | `cad/validate.py` — BRepCheck · STEP round-trip · **re-dimension** | **✅ OCCT 2026-09-19**: CadQuery 2.8.0 + build123d 0.11.1. Solids keep `shape`. Empty solids skip; flag-only means constructed; a shape runs BRepCheck (6 faces / 12 edges on a box) and STEP volume/bbox/face/edge. Outline extents from B-rep bbox. Mass prefers solid volume. Status stays `proposed` | the strongest correctness signal available; numbers on the record, never a gate |
+| 15 | `cad/dfm.py` | **✅ unit-closed 2026-09-18**: Ø2 vs T=3.2 is `hole_smaller_than_material`; clean 8 mm hole on 80×80 is silent. Version `2026-09-18` | quoting-relevant, and cheap once §13 exists |
+| 16 | `geometry/views.py` — projection symbol · registration · depth transfer | already gated in `tests/test_geometry_views.py` (MEASURE leftover, not BUILD) | removes the single-view extrusion limit |
 | 17 | `cad/solve.py` — 2D GCS on scipy | a symmetric hole row solves to symmetric; `dof_remaining` drops as constraints are added; solve delta reported | parametric CAD; also the honest "how much did we understand" measure |
 | 18 | `cad/features.py` — build123d as second emitter | both emitters build; disagreement between them is recorded as an IR signal, not a library bug | corroboration on the geometry side, same doctrine as dual OCR |
-| 19 | `cad/deliver.py` — flat DXF · derived drawing · BOM · PMI | the derived drawing's dimensions match the source drawing's on a golden sheet | **closes the loop** — the output is comparable to the input |
+| 19 | `cad/deliver.py` — flat DXF · derived drawing · BOM · PMI | **✅ leftover 2026-09-19**: `cam_records` primary; `flat.dxf` real; AP242 `model.step` / `formed.step` when a solid exists; `pmi.json` / `bom.json` are the same rows; per-part `parts/<id>/…`; nest `document.step`; derived `drawing.svg` / `drawing.pdf`; `model.stl` / `preview.png`. Golden derived-drawing match remains a corpus gate | **closes the loop** — the shop dialog is the output even when STEP is empty |
 
 Steps 12–15 are independent of the reading pipeline and can be built and gated against synthetic geometry
 with no OCR, no model plane and no corpus — so they are the part of this work that cannot be blocked by a

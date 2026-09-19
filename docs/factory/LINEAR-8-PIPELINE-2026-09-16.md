@@ -1,7 +1,44 @@
 # FACTORY CAD — the Linear-8 pipeline: eight total functions, zero conditions
 
+> # ⛔ SUPERSEDED — DO NOT BUILD TO THIS DOCUMENT
+>
+> **The spec of record is [`DRAWING-PIPELINE-SPEC-2026-09-16.md`](DRAWING-PIPELINE-SPEC-2026-09-16.md).**
+> Superseded 2026-09-16, the same day, by a second and much longer founder brief. This file is kept for
+> its reasoning, **not** as a plan. Everything after that brief — the measured dataset findings, the
+> reconciliation with `DATASET_REPORT.md`, and the corrected target — went into the spec of record and
+> **is not in here.**
+>
+> **What this document is missing, and why it matters:**
+>
+> | Missing here | Consequence of building to this file |
+> |---|---|
+> | **`cam_records.json` as the primary target** (spec §9.0.3 R1) | you aim at STEP/B-rep, which the corpus's own ground-truth pair shows is the **wrong output** |
+> | Dataset reality check + report reconciliation (§9.0, §9.0.3) | you miss 86 % non-square pixels, 61 % non-upright pages, 16 % highlighter |
+> | Bundles · freehand sheets · colour · handedness 勝手違い · ordinate dimensioning · parametric templates | you mis-read a large share of the real corpus |
+> | §7A runtime spine — determinism · canary · cache · lease | you cannot tell a code regression from a plane change |
+>
+> **Stage numbers here do not match the spec of record.** The `LINEAR8-STAGE*` documents and the
+> `projects/shinrai/factory/linear8/` code use **this file's** numbering, which is why the mapping matters:
+>
+> | Here (Linear-8, 8 stages) | Spec of record (9 stages) |
+> |---|---|
+> | 1 Raster | 1 RENDER |
+> | 2 Dual read | 2 READ — *dual OCR **plus** region formation, the 24-treatment grid and consensus* |
+> | 3 Arbitrate | — folded into READ |
+> | 4 Ink | 3 MEASURE |
+> | 5 Bind | 4 ASSEMBLE + 5 INTERPRET |
+> | 6 Look | 5 INTERPRET |
+> | 7 Assemble | 6 REPRESENT |
+> | 8 Finish | 7 BUILD · 8 VERIFY · 9 DELIVER |
+>
+> **What is still worth reading here.** §5's agreement ladder is a *different* mechanism from the spec of
+> record's: it shrinks a crop toward the two engines' intersection, snapped to ink components, and proves
+> termination on the pixel grid. The spec of record replaced it with a **fixed 24-treatment grid**, because
+> both engines are deterministic and re-reading the same pixels spins rather than converges. This is a road
+> not taken, kept deliberately — not an earlier draft of the one that was.
+
 Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
-Date: **2026-09-16** · Status: **DESIGN ONLY — nothing here is implemented.**
+Date: **2026-09-16** · Status: **SUPERSEDED — historical design record.**
 
 Founder directive, 2026-09-16, in three amendments, each one tightening the last:
 
@@ -184,6 +221,11 @@ is expressed without a test.**
 ---
 
 ## 3. The eight stages
+
+> ⛔ **Superseded.** The spec of record has **nine** stages and a different decomposition — Arbitrate is
+> folded into READ, and Finish is split into BUILD / VERIFY / DELIVER. Mapping table in the banner at the
+> top of this file. **Do not implement from this table.**
+
 
 | # | Stage | Input | Output | Models |
 |---|---|---|---|---|
@@ -416,6 +458,16 @@ to prune it for, and a uniform row count is what makes the table comparable acro
 ---
 
 ## 5. The agreement ladder (stage 3)
+
+> ⛔ **Superseded — and this is the section most likely to be built by mistake.**
+> The spec of record replaced this mechanism entirely (§2c there): **24 fixed image treatments, run on every
+> region every time**, because both engines are deterministic — re-reading the same pixels returns the
+> identical answer, so a shrinking ladder **spins rather than converges**. Region identity there comes from
+> **ink clusters**, not from an IoU threshold, so there is no pairing step to build.
+>
+> Kept because the reasoning is sound and the termination proof is real. It is **a road not taken**, not a
+> draft of the road that was.
+
 
 ### 5.1 One coordinate space
 
@@ -747,30 +799,36 @@ new cost lands is CPU-bound OCR round trips, which is the cheaper resource on th
 
 ---
 
-## 11. Build order — if approved
+## 11. Build order — ⛔ RETIRED, see the spec of record
 
-| # | Work | Gate |
-|---|---|---|
-| 0 | Unlimited-OCR grounded mode + coordinate overlay fixture | **done 2026-09-16** — `unlimited-ocr/grounding.py`; ingest tests `test_uocr_grounding.py` 15/15; overlay lands on known ink. Report: [`LINEAR8-STAGE0-REPORT-2026-09-16.md`](LINEAR8-STAGE0-REPORT-2026-09-16.md) |
-| 0b | Container up, health-checked, `.env` pointed at it | prove script `ops/unlimited-ocr-grounding-prove.py` — **needs the GPU sidecar rebuilt**; laptop :9011 refused (2026-09-16) |
-| 1 | `linear8/render.py` — stage 1 | page manifest on all 69 |
-| 2 | `linear8/ink.py` — **stage 4 first**, OCR-free | pure-geometry fixtures; **property test: cluster bboxes are pairwise disjoint** |
-| 3 | `linear8/dual_ocr.py` — stage 2 | both engines, same raster, one coordinate space |
-| 4 | `linear8/arbitrate.py` — stage 3, the ladder | **property tests: `snap` is idempotent · `Rₙ₊₁ ⊆ Rₙ` · rung 4 ≡ rung 3** on random fixtures |
-| 5 | `linear8/score.py` — the one scoring function | every weight recorded; no threshold anywhere in the module |
-| 6 | `linear8/bind.py` — stage 5 | golden parity with Pipeline A on fixtures |
-| 7 | `linear8/look.py` — stage 6, **both looks** | the small-question guard extends to both; a fixture proves Look B's mask removes every `glyph_run` and no `line`/`face`/`void` cluster |
-| 8 | stages 7–8, N bodies, all repairs scored, one exit | every registered operator applied on every job |
-| 9 | `FACTORY_PIPELINE_MODE=linear8` in `api/main.py` | both modes from one tree |
-| 10 | 69-PDF A/B sweep, serial, drop-counted | §8.4 — and only then a weight change |
+> **This build order is no longer the plan and must not be executed.**
+> The live one is
+> [`DRAWING-PIPELINE-SPEC-2026-09-16.md`](DRAWING-PIPELINE-SPEC-2026-09-16.md) **§10 Build order**, with
+> current progress in its **Implementation status** table.
 
-**Stage 4 before stage 3**, because the ladder's rungs are its clusters. The idempotence and equivalence
-proofs ship as property tests, not comments. Kernel and vision suites stay at zero failures (**1543** /
-**947** as of 2026-09-15 — no expected-red in this tree, so any red is new).
+It was removed rather than corrected because it was **actively misleading**: it carried real progress
+markers and real file paths, so the next person to open it would have continued down it. Its **step 4 was
+`linear8/arbitrate.py` — the ink-snap ladder** (§5), and the spec of record **deleted that stage**:
+arbitration is folded into READ as a fixed 24-treatment grid, and IoU pairing is replaced by ink-cluster
+region identity. Building step 4 from here would have implemented a superseded mechanism, on purpose,
+with tests pinning it.
 
-**A lint gate for the claim.** `linear8/` is checked for `if`/`elif`/ternary/`while`/`break`/`continue` and
-for any comparison against a named constant, outside a declared allowlist (schema validation and the scorer's
-own `max`). If the claim in §1 is worth making, it is worth enforcing mechanically rather than by review.
+**The facts it recorded are preserved**, in the spec of record's Implementation status table:
+
+| | |
+|---|---|
+| step 0 — UOCR grounding | ✅ done 2026-09-16 · `ingest/unlimited-ocr/grounding.py` · 15/15 |
+| step 0b — sidecar up | ❌ blocked — no image, weights absent, no GPU on the dev laptop |
+| `linear8/render.py` | ✅ built — maps to spec **Stage 1 RENDER** (partial: missing the §4.1 D2/D3 fields) |
+| `linear8/dual_ocr.py` | ✅ built — maps to **part of Stage 2 READ** (the dual-OCR half only) |
+| everything after | ❌ renumber from the spec of record before writing it |
+
+The two gates below were good and **carry over** to the spec of record, which restates them:
+
+- **The branch lint.** `linear8/` is checked for `if`/`elif`/ternary/`while`/`break`/`continue` outside a
+  declared allowlist. Measured 2026-09-17: **3 nodes, all `if __name__ == "__main__":`**. Keep it.
+- **Kernel and vision suites stay at zero failures** (**1543** / **947** as of 2026-09-15 — no expected-red
+  in this tree, so any red is new).
 
 ---
 

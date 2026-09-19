@@ -828,7 +828,7 @@ export async function splitFactoryJobParts(
     return body;
 }
 
-const FACTORY_TERMINAL = new Set(["ready", "failed", "needs_clarify"]);
+const FACTORY_TERMINAL = new Set(["ready", "failed", "needs_clarify", "proposed"]);
 
 export type FactoryJobPollCallbacks = {
     onAccepted?: (job: FactoryJob) => void;
