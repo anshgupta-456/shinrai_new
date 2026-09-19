@@ -16,11 +16,15 @@ import { clarifyRouter } from "./routes/clarify.ts";
 import { calendarRouter } from "./routes/calendar.ts";
 import { chatsRouter } from "./routes/chats.ts";
 import { filesRouter } from "./routes/files.ts";
+import { gradebookRouter } from "./routes/gradebook.ts";
+import { rosterRouter } from "./routes/roster.ts";
 import { inboxRouter } from "./routes/inbox.ts";
+import { actionsRouter } from "./routes/actions.ts";
 import { brainRouter } from "./routes/brain.ts";
 import { connectorsRouter } from "./routes/connectors.ts";
 import { ingestRouter } from "./routes/ingest.ts";
 import { internalReadRouter } from "./routes/internalRead.ts";
+import { hooksRouter } from "./routes/hooks.ts";
 import { meetingsRouter } from "./routes/meetings.ts";
 import { transcribeRouter } from "./routes/transcribe.ts";
 import { omnisearchRouter } from "./routes/omnisearch.ts";
@@ -33,6 +37,7 @@ import { drawingsRouter } from "./routes/drawings.ts";
 import { pageAgentRouter } from "./routes/pageAgent.ts";
 import { PRODUCT_HEADER } from "./lib/product.ts";
 import { sparkHealthReport } from "./lib/sparkClient.ts";
+import { productSidecarHealth } from "./lib/sidecarHealth.ts";
 import { sparkRouter } from "./routes/spark.ts";
 import { workspaceRouter } from "./routes/workspace.ts";
 import { isWorkspaceRuntimeEnabled } from "./lib/workspace/flag.ts";
@@ -57,6 +62,9 @@ import { createRequire } from "node:module";
 
 // Dev accepts both localhost + 127.0.0.1 spellings; production sets CORS_ORIGIN.
 const DEFAULT_CORS_ORIGINS = ["http://localhost:3137", "http://127.0.0.1:3137"];
+// Sketch clarify round-trip (PATCH /factory/jobs/:id/ir) sends this; omitting it
+// from the preflight allow-list blocks "Generate design" cross-origin.
+const IDEMPOTENCY_HEADER = "x-idempotency-key";
 const BOOT_MARKER = "shinrai-be-p9";
 const require_ = createRequire(import.meta.url);
 const pkg = require_("../package.json");
@@ -75,7 +83,7 @@ function cors(allowedOrigins: string[]) {
         res.setHeader("Access-Control-Allow-Methods", "GET, POST, PATCH, DELETE, OPTIONS");
         res.setHeader(
             "Access-Control-Allow-Headers",
-            `Content-Type, Authorization, ${PRODUCT_HEADER}`,
+            `Content-Type, Authorization, ${PRODUCT_HEADER}, ${IDEMPOTENCY_HEADER}`,
         );
         if (req.method === "OPTIONS") {
             res.status(204).end();
@@ -99,12 +107,18 @@ export function buildApp(): express.Express {
         res.setHeader("Cache-Control", "no-store");
         next();
     });
+    // E5.2 webhook ingress — MOUNTED BEFORE express.json ON PURPOSE. HMAC is
+    // computed over the exact bytes the sender signed; once a JSON parser has
+    // consumed the stream those bytes are gone, and re-serialising the parsed
+    // object does not reproduce them. The router applies its own raw parser.
+    app.use("/hooks", hooksRouter());
+
     app.use(express.json({ limit: "1mb" }));
 
-    // health — unauthenticated liveness (+ Spark plane report when configured).
+    // health — unauthenticated liveness (+ Spark plane + product sidecar probes).
     app.get("/health", async (_req, res) => {
         res.setHeader("Cache-Control", "no-store");
-        const spark = await sparkHealthReport();
+        const [spark, sidecars] = await Promise.all([sparkHealthReport(), productSidecarHealth()]);
         res.json({
             service: "shinrai-core-be",
             version: VERSION,
@@ -113,6 +127,7 @@ export function buildApp(): express.Express {
             flags: flagSummary(),
             ...(process.env.SHINRAI_GIT_COMMIT ? { commit: process.env.SHINRAI_GIT_COMMIT } : {}),
             spark,
+            sidecars,
         });
     });
 
@@ -144,6 +159,8 @@ export function buildApp(): express.Express {
     }
     app.use("/agent", sparkRouter());
     app.use("/agent", connectorsRouter());
+    // A3 — the unified Action layer: one API consumed by every surface.
+    app.use("/agent", actionsRouter());
     app.use("/agent", ingestRouter());
     app.use("/agent", meetingsRouter());
     // Programme B — Meeting Intelligence (presentation/orchestration over Meetings Runtime).
@@ -155,6 +172,8 @@ export function buildApp(): express.Express {
     app.use("/agent", omnisearchRouter());
     // THE MOAT's landing gate: /agent/approve · /agent/reject · /agent/approvals
     // (GET/POST only — both already in the CORS verb allow-list above).
+    app.use("/agent", gradebookRouter());
+    app.use("/agent", rosterRouter());
     app.use("/agent", approvalsRouter());
     app.use("/agent", clarifyRouter());
     app.use("/agent", factoryRouter());

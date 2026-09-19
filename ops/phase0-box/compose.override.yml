@@ -1,0 +1,10 @@
+services:
+  factory:
+    container_name: td-api
+    image: td-api
+  factory-render:
+    container_name: td-render
+    image: td-render
+  factory-compile:
+    container_name: td-compile
+    image: td-compile

@@ -53,11 +53,21 @@ class CompletionRegistry:
         self._request_aliases[request_id] = alias
         return future
 
-    def complete(self, request_id: RequestId, stream: AsyncIterator[ExecutionResult]) -> None:
+    def complete(self, request_id: RequestId, stream: AsyncIterator[ExecutionResult]) -> bool:
+        """Hand the stream to whoever is waiting. ``False`` when nobody is.
+
+        The return value is load-bearing, not informational. A future that is already
+        done was cancelled out from under us — the route gave up while the scheduler
+        was dispatching — so this stream will never be iterated and everything the
+        dispatch acquired for it has to be released by the caller instead of by the
+        stream's own ``finally``.
+        """
         future = self._pending.pop(request_id, None)
         self._request_aliases.pop(request_id, None)
         if future is not None and not future.done():
             future.set_result(stream)
+            return True
+        return False
 
     def fail(self, request_id: RequestId, error: Exception) -> None:
         future = self._pending.pop(request_id, None)

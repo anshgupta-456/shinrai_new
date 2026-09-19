@@ -1,0 +1,187 @@
+{
+  "crops": [
+    {
+      "drawing": "cplx_233.pdf",
+      "verdict": "NO-TRUTH",
+      "detail": null,
+      "job": "9eaf08aee8dd44b493918df111c3b8e4",
+      "ours_mm": null,
+      "truth_mm": null,
+      "clarify": [
+        "complex_drawing"
+      ],
+      "plate": [
+        250.0,
+        100.0
+      ],
+      "extent_sources": [],
+      "reprojection_iou": 0.5804,
+      "reprojection_ok": false,
+      "grammar": "enforced",
+      "vlm_attempts": 1,
+      "crops_seen": 0,
+      "cap": null,
+      "extent_binding": null,
+      "pattern_expansion": null,
+      "vector_pdf": false,
+      "switches": {
+        "FACTORY_VIEW_CROPS": "1"
+      },
+      "status": "needs_clarify",
+      "seconds": 15.2,
+      "n_events": 8
+    },
+    {
+      "drawing": "cplx_669.pdf",
+      "verdict": "NO-TRUTH",
+      "detail": null,
+      "job": "c4a8d1ba6dbe4cbfaf12cdf87fea375d",
+      "ours_mm": null,
+      "truth_mm": null,
+      "clarify": [
+        "material",
+        "dimension_mismatch"
+      ],
+      "plate": [
+        230.0,
+        160.0
+      ],
+      "extent_sources": [],
+      "reprojection_iou": 0.5749,
+      "reprojection_ok": false,
+      "grammar": "enforced",
+      "vlm_attempts": 1,
+      "crops_seen": 0,
+      "cap": null,
+      "extent_binding": null,
+      "pattern_expansion": null,
+      "vector_pdf": false,
+      "switches": {
+        "FACTORY_VIEW_CROPS": "1"
+      },
+      "status": "needs_clarify",
+      "seconds": 10.2,
+      "n_events": 7
+    },
+    {
+      "drawing": "easy_054.pdf",
+      "verdict": "NO-TRUTH",
+      "detail": null,
+      "job": "a7c8e178d1b24e39a22ac5b947cb9abd",
+      "ours_mm": null,
+      "truth_mm": null,
+      "clarify": [
+        "qa_missing_dimensions",
+        "qa_missing_angle",
+        "qa_missing_quantity"
+      ],
+      "plate": null,
+      "extent_sources": [],
+      "reprojection_iou": null,
+      "reprojection_ok": null,
+      "grammar": "enforced",
+      "vlm_attempts": 1,
+      "crops_seen": 3,
+      "cap": null,
+      "extent_binding": null,
+      "pattern_expansion": null,
+      "vector_pdf": false,
+      "switches": {
+        "FACTORY_VIEW_CROPS": "1"
+      },
+      "status": "needs_clarify",
+      "seconds": 15.1,
+      "n_events": 12
+    },
+    {
+      "drawing": "easy_233.pdf",
+      "verdict": "NO-TRUTH",
+      "detail": null,
+      "job": "6d3342c52e194f3aaffa0bbc472b205b",
+      "ours_mm": null,
+      "truth_mm": null,
+      "clarify": [
+        "hole_position"
+      ],
+      "plate": null,
+      "extent_sources": [],
+      "reprojection_iou": 0.5415,
+      "reprojection_ok": false,
+      "grammar": "enforced",
+      "vlm_attempts": 1,
+      "crops_seen": 0,
+      "cap": null,
+      "extent_binding": null,
+      "pattern_expansion": null,
+      "vector_pdf": false,
+      "switches": {
+        "FACTORY_VIEW_CROPS": "1"
+      },
+      "status": "needs_clarify",
+      "seconds": 10.2,
+      "n_events": 9
+    },
+    {
+      "drawing": "std_013.pdf",
+      "verdict": "NO-TRUTH",
+      "detail": null,
+      "job": "e77d3b47206b4c95aba8f5ea25389def",
+      "ours_mm": null,
+      "truth_mm": null,
+      "clarify": [
+        "dimension_mismatch"
+      ],
+      "plate": [
+        150.0,
+        90.0
+      ],
+      "extent_sources": [
+        "vlm"
+      ],
+      "reprojection_iou": 0.535,
+      "reprojection_ok": false,
+      "grammar": "enforced",
+      "vlm_attempts": 1,
+      "crops_seen": 0,
+      "cap": null,
+      "extent_binding": null,
+      "pattern_expansion": null,
+      "vector_pdf": false,
+      "switches": {
+        "FACTORY_VIEW_CROPS": "1"
+      },
+      "status": "needs_clarify",
+      "seconds": 15.2,
+      "n_events": 9
+    },
+    {
+      "drawing": "std_442.pdf",
+      "verdict": "NO-TRUTH",
+      "detail": null,
+      "job": "0a90588987fd4274ba14108c22299986",
+      "ours_mm": null,
+      "truth_mm": null,
+      "clarify": [
+        "form_only_no_drawing",
+        "no_entities"
+      ],
+      "plate": null,
+      "extent_sources": [],
+      "reprojection_iou": null,
+      "reprojection_ok": null,
+      "grammar": "no_vlm_attempt",
+      "vlm_attempts": 0,
+      "crops_seen": 0,
+      "cap": null,
+      "extent_binding": null,
+      "pattern_expansion": null,
+      "vector_pdf": false,
+      "switches": {
+        "FACTORY_VIEW_CROPS": "1"
+      },
+      "status": "needs_clarify",
+      "seconds": 5.5,
+      "n_events": 2
+    }
+  ]
+}

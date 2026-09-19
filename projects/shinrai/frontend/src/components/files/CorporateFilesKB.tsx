@@ -19,6 +19,7 @@ import {
 import { SkeletonFileList } from "@/components/ui/Skeleton";
 import { useApp } from "@/lib/app-context";
 import { deleteFile, ingestFileWithProgress, listFiles, pingHealth, type FileRow } from "@/lib/coreClient";
+import { parseFileQuality, qualityChip } from "@/lib/fileQuality";
 import { productPath } from "@/lib/product-routes";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
@@ -56,18 +57,58 @@ const RECENT_SEARCH_KEY = "shinrai.corp-files.recent-searches";
 
 const UPLOAD_STAGES_EN = ["Uploading", "Extracting", "OCR", "Chunking", "Embedding", "Indexed"] as const;
 const UPLOAD_STAGES_JA = ["アップロード", "抽出", "OCR", "チャンク化", "埋め込み", "索引完了"] as const;
+/** What the BE is actually doing, for the upload banner. */
+function stageLabel(badge: BadgeKind, ja: boolean): string | undefined {
+    switch (badge) {
+        case "parsing":
+            return ja ? "抽出中" : "Extracting text";
+        case "embedding":
+            return ja ? "索引中" : "Indexing";
+        case "transcribing":
+            return ja ? "文字起こし中" : "Transcribing";
+        case "processing":
+        case "queued":
+            return ja ? "処理中" : "Processing";
+        default:
+            return undefined;
+    }
+}
+
 const PROCESS_STAGES_EN = ["Extracting", "OCR", "Chunking", "Embedding", "Indexing"];
 const PROCESS_STAGES_JA = ["抽出", "OCR", "チャンク化", "埋め込み", "索引中"];
 
-type CatId = "all" | "pdf" | "docx" | "txt" | "md" | "csv" | "image" | "ppt" | "xls";
+// Curated ids, plus `ext:<extension>` for anything uploaded that none of them
+// cover — the library should describe itself, not a fixed menu.
+type CuratedCatId = "all" | "pdf" | "docx" | "txt" | "md" | "csv" | "image" | "ppt" | "xls";
+type CatId = CuratedCatId | `ext:${string}`;
 import { HeroJapanBackdrop } from "@/components/shell/ShellPageBackdrop";
 type SortId = "newest" | "oldest" | "az" | "za" | "largest" | "smallest";
 
-type StatusFilter = "all" | "indexed" | "processing" | "failed" | "queued";
+type StatusFilter = "all" | "indexed" | "processing" | "failed" | "queued" | "unindexed";
 type DateFilter = "all" | "today" | "week" | "month";
-type BadgeKind = "indexed" | "processing" | "parsing" | "chunking" | "embedding" | "failed" | "queued";
+type BadgeKind =
+    | "indexed"
+    | "processing"
+    | "parsing"
+    | "chunking"
+    | "embedding"
+    | "transcribing"
+    | "failed"
+    | "queued"
+    | "unindexed";
 
-const CATS: Array<{ id: CatId; en: string; ja: string; test: (ext: string, row: FileRow) => boolean }> = [
+// Badges that mean "work is still coming". The Processing filter matches these;
+// `unindexed` is deliberately NOT one — its work is over.
+const IN_FLIGHT_BADGES = new Set<BadgeKind>([
+    "processing",
+    "parsing",
+    "chunking",
+    "embedding",
+    "transcribing",
+    "queued",
+]);
+
+const CATS: Array<{ id: CuratedCatId; en: string; ja: string; test: (ext: string, row: FileRow) => boolean }> = [
     { id: "all", en: "All types", ja: "すべて", test: () => true },
     { id: "pdf", en: "PDF", ja: "PDF", test: (e, r) => e === "pdf" || r.kind === "pdf" },
     { id: "docx", en: "Word", ja: "Word", test: (e) => /^(docx?|odt)$/.test(e) },
@@ -117,11 +158,45 @@ function ago(iso?: string, ja = false): string {
     if (days < 30) return ja ? `${days}日前` : `${days}d ago`;
     return new Date(iso).toLocaleDateString(ja ? "ja-JP" : "en-US", { month: "short", day: "numeric" });
 }
+// The sidecar has answered for this row: only a completed parse writes these.
+// The sync ingest lane records no `status` at all (routes/ingest.ts writes just
+// chunks_indexed/blob_ext/page_count/ocr_used/source_kind), so its finished rows
+// are identifiable only by that evidence — without this, a sync upload that
+// indexed nothing is indistinguishable from one whose job never ran.
+function hasParseEvidence(row: FileRow): boolean {
+    const m = metaOf(row);
+    return m.source_kind !== undefined || m.page_count !== undefined || m.ocr_used !== undefined || m.quality !== undefined;
+}
+/** True while the vision re-read is still running (see routes/ingest.ts).
+ *  Bounded so a stamp stranded by a restart cannot spin the UI forever. */
+const ENRICHING_MAX_AGE_MS = 5 * 60_000;
+function isEnrichingNow(row: FileRow): boolean {
+    const since = metaOf(row).enriching_since;
+    if (typeof since !== "string") return false;
+    const t = Date.parse(since);
+    return Number.isFinite(t) && Date.now() - t < ENRICHING_MAX_AGE_MS;
+}
+
+// BE-written file statuses (routes/ingest.ts): processing · transcribing · done
+// · failed, plus null — either a metadata-only row no job picks up, or the sync
+// lane, which never writes one.
 function badgeOf(row: FileRow): BadgeKind {
     const s = statusOf(row);
     if (s === "failed") return "failed";
     if (s === "processing") return "processing";
+    if (s === "parsing") return "parsing";
+    if (s === "embedding") return "embedding";
+    // The vision re-read happens after "done" and is reported as a timestamp,
+    // not a status: a status would strand the row if the BE restarted mid-run.
+    // Recent means still working; anything older is a leftover and ignored.
+    if (isEnrichingNow(row)) return "embedding";
+    if (s === "transcribing") return "transcribing";
     if ((chunksOf(row) ?? 0) > 0) return "indexed";
+    // Terminal with nothing indexed — parse succeeded but no chunk reached the
+    // brain (embed/GBrain down, or a document with no extractable text). This
+    // used to fall through to "queued", so a finished job showed a clock and
+    // the operator waited on work that was already over.
+    if (s === "done" || hasParseEvidence(row)) return "unindexed";
     return "queued";
 }
 function folderLabel(row: FileRow): string {
@@ -196,6 +271,11 @@ function StatusBadge({ row, ja }: { row: FileRow; ja: boolean }) {
             label: ja ? "埋め込み" : "Embedding",
             cls: "kb-badge-processing",
         },
+        transcribing: {
+            icon: <Loader2 className="h-3 w-3 animate-spin" aria-hidden />,
+            label: ja ? "文字起こし中" : "Transcribing",
+            cls: "kb-badge-processing",
+        },
         failed: {
             icon: <AlertCircle className="h-3 w-3" aria-hidden />,
             label: ja ? "失敗" : "Failed",
@@ -206,10 +286,25 @@ function StatusBadge({ row, ja }: { row: FileRow; ja: boolean }) {
             label: ja ? "待機中" : "Queued",
             cls: "kb-badge-queued",
         },
+        unindexed: {
+            icon: <AlertCircle className="h-3 w-3" aria-hidden />,
+            label: ja ? "未索引" : "Not indexed",
+            cls: "kb-badge-unindexed",
+        },
     };
     const b = map[kind];
+    // The empty terminal state is the one an operator cannot act on from the
+    // label alone, so it earns a tooltip that names the likely cause.
+    const title =
+        kind === "indexed" && chunks
+            ? `${chunks} chunks`
+            : kind === "unindexed"
+              ? ja
+                  ? "処理は完了しましたが、索引された内容がありません（検索対象外）"
+                  : "Processing finished but nothing was indexed — this file is not searchable"
+              : b.label;
     return (
-        <span className={`kb-status-badge ${b.cls}`} title={kind === "indexed" && chunks ? `${chunks} chunks` : b.label}>
+        <span className={`kb-status-badge ${b.cls}`} title={title}>
             {b.icon}
             {b.label}
         </span>
@@ -249,7 +344,13 @@ export function CorporateFilesKB({
     const [error, setError] = useState<string | null>(null);
     const [apiError, setApiError] = useState<string | null>(null);
     const [apiOk, setApiOk] = useState<boolean | null>(null);
-    const [upload, setUpload] = useState<{ name: string; pct: number; stage: "uploading" | "processing" } | null>(null);
+    const [upload, setUpload] = useState<{
+        name: string;
+        pct: number;
+        stage: "uploading" | "processing";
+        /** The stage the BE is actually in (parsing / embedding / enriching). */
+        label?: string;
+    } | null>(null);
     const [stageIdx, setStageIdx] = useState(0);
     const [success, setSuccess] = useState<{ name: string; chunks: number } | null>(null);
     const fileInput = useRef<HTMLInputElement>(null);
@@ -315,14 +416,45 @@ export function CorporateFilesKB({
         for (const c of CATS) m.set(c.id, 0);
         for (const f of files) {
             const e = extOf(f);
-            for (const c of CATS) if (c.id !== "all" && c.test(e, f)) m.set(c.id, (m.get(c.id) ?? 0) + 1);
+            let matched = false;
+            for (const c of CATS) {
+                if (c.id !== "all" && c.test(e, f)) {
+                    m.set(c.id, (m.get(c.id) ?? 0) + 1);
+                    matched = true;
+                }
+            }
+            // An extension no curated chip covers still deserves one, so an
+            // .epub or .zip is filterable the day it is uploaded.
+            if (!matched && e) {
+                const id: CatId = `ext:${e}`;
+                m.set(id, (m.get(id) ?? 0) + 1);
+            }
         }
         m.set("all", files.length);
         return m;
     }, [files]);
 
+    /** The chips to show: every type actually present, commonest first. */
+    const visibleCats = useMemo(() => {
+        const label = (id: CatId): { en: string; ja: string } => {
+            const curated = CATS.find((c) => c.id === id);
+            if (curated) return { en: curated.en, ja: curated.ja };
+            const e = String(id).slice(4);
+            return { en: e.toUpperCase(), ja: e.toUpperCase() };
+        };
+        const present = [...catCounts.entries()]
+            .filter(([id, n]) => id !== "all" && n > 0)
+            .sort((a, b) => b[1] - a[1] || String(a[0]).localeCompare(String(b[0])))
+            .map(([id, n]) => ({ id, n, ...label(id) }));
+        return [{ id: "all" as CatId, n: files.length, en: "All types", ja: "すべて" }, ...present];
+    }, [catCounts, files.length]);
+
     const shown = useMemo(() => {
-        const catDef = CATS.find((c) => c.id === cat) ?? CATS[0];
+        const catDef =
+            CATS.find((c) => c.id === cat) ??
+            (String(cat).startsWith("ext:")
+                ? { id: cat, en: "", ja: "", test: (e: string) => e === String(cat).slice(4) }
+                : CATS[0]);
         const q = query.trim().toLowerCase();
         let out = files.filter((f) => {
             if (!catDef.test(extOf(f), f)) return false;
@@ -331,7 +463,7 @@ export function CorporateFilesKB({
             if (statusFilter !== "all") {
                 const badge = badgeOf(f);
                 if (statusFilter === "processing") {
-                    if (statusOf(f) !== "processing" && badge !== "queued") return false;
+                    if (!IN_FLIGHT_BADGES.has(badge)) return false;
                 } else if (badge !== statusFilter) {
                     return false;
                 }
@@ -484,18 +616,29 @@ export function CorporateFilesKB({
                 const r = await ingestFileWithProgress(opts, f, (pct) =>
                     setUpload({ name: f.name, pct, stage: "uploading" }),
                 );
-                if (r.processing || statusOf(r.file) === "processing") {
+                if (r.processing || IN_FLIGHT_BADGES.has(badgeOf(r.file))) {
                     setUpload({ name: f.name, pct: 100, stage: "processing" });
                     const deadline = Date.now() + 180_000;
                     while (Date.now() < deadline) {
-                        await new Promise((res) => window.setTimeout(res, 2000));
+                        // 1s: the BE moves through parsing -> embedding -> enriching,
+                        // and a 2s poll skipped straight past the short ones.
+                        await new Promise((res) => window.setTimeout(res, 1000));
                         const all = await listFiles(opts);
                         setFiles(all.filter((x) => !INTERNAL_KINDS.has(x.kind)));
                         const row = all.find((x) => x.file_id === r.file.file_id);
-                        if (row && statusOf(row) !== "processing") {
+                        if (!row) continue;
+                        const badge = badgeOf(row);
+                        if (!IN_FLIGHT_BADGES.has(badge)) {
                             setSuccess({ name: f.name, chunks: chunksOf(row) ?? r.chunks_indexed });
                             break;
                         }
+                        // name the stage the BE is really in
+                        setUpload({
+                            name: f.name,
+                            pct: 100,
+                            stage: "processing",
+                            label: stageLabel(badge, ja),
+                        });
                     }
                 } else {
                     setSuccess({ name: f.name, chunks: chunksOf(r.file) ?? r.chunks_indexed });
@@ -701,7 +844,7 @@ export function CorporateFilesKB({
                                 )}
                                 <span className="min-w-0 truncate">
                                     {upload.stage === "processing"
-                                        ? `${(ja ? PROCESS_STAGES_JA : PROCESS_STAGES_EN)[stageIdx % PROCESS_STAGES_EN.length]} · ${upload.name}`
+                                        ? `${upload.label ?? (ja ? PROCESS_STAGES_JA : PROCESS_STAGES_EN)[stageIdx % PROCESS_STAGES_EN.length]} · ${upload.name}`
                                         : `${t("Uploading", "アップロード中")} ${upload.name} · ${upload.pct}%`}
                                 </span>
                             </div>
@@ -873,6 +1016,7 @@ export function CorporateFilesKB({
                             ["indexed", t("Indexed", "索引済み")],
                             ["processing", t("Processing", "処理中")],
                             ["failed", t("Failed", "失敗")],
+                            ["unindexed", t("Not indexed", "未索引")],
                             ["queued", t("Queued", "待機中")],
                         ]}
                     />
@@ -898,9 +1042,7 @@ export function CorporateFilesKB({
                         />
                     )}
                     <div className="hidden flex-wrap gap-1.5 lg:flex" role="tablist" aria-label={t("File type", "ファイル種別")}>
-                        {CATS.slice(0, 6).map((c) => {
-                            const n = catCounts.get(c.id) ?? 0;
-                            if (c.id !== "all" && n === 0) return null;
+                        {visibleCats.map((c) => {
                             const active = cat === c.id;
                             return (
                                 <button
@@ -1130,6 +1272,7 @@ export function CorporateFilesKB({
             <Sheet open={preview !== null} onOpenChange={(open) => !open && setPreview(null)}>
                 <SheetContent
                     side="right"
+                    hideClose
                     overlayClassName="bg-slate-900/15"
                     className="flex w-full flex-col gap-0 border-slate-200 bg-white p-0 sm:max-w-3xl lg:max-w-[min(960px,92vw)]"
                 >
@@ -1138,7 +1281,7 @@ export function CorporateFilesKB({
                         <SheetDescription>{t("Document preview and extracted content", "文書プレビューと抽出コンテンツ")}</SheetDescription>
                     </SheetHeader>
                     {preview && (
-                        <div className="flex min-h-[70vh] flex-col pt-2">
+                        <div className="flex min-h-0 flex-1 flex-col pt-2">
                             <FileViewer row={preview} onClose={() => setPreview(null)} />
                         </div>
                     )}
@@ -1286,6 +1429,22 @@ function FileExplorerRow({
                                         {t("AI summary", "AI要約")}
                                     </span>
                                 )}
+                                {(() => {
+                                    const chip = qualityChip(parseFileQuality(row.meta), ja);
+                                    if (!chip) return null;
+                                    return (
+                                        <span
+                                            className={`rounded-md px-1.5 py-0.5 text-[10px] font-medium ${
+                                                chip.kind === "degraded"
+                                                    ? "bg-amber-50 text-amber-800"
+                                                    : "bg-slate-100 text-slate-600"
+                                            }`}
+                                            title={chip.label}
+                                        >
+                                            {chip.label}
+                                        </span>
+                                    );
+                                })()}
                             </span>
                             <span className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-xs text-slate-500">
                                 <span className="inline-flex items-center gap-1">

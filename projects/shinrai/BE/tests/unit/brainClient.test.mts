@@ -404,6 +404,7 @@ test("happy path: builds 1-based contiguous citations + fenced context block", a
                         page_start: 2,
                         page_end: 2,
                         bbox: [1, 2, 3, 4],
+                        source_kind: "ocr",
                     }),
                     validRow({
                         chunk_id: "c-b",
@@ -441,6 +442,11 @@ test("happy path: builds 1-based contiguous citations + fenced context block", a
         });
         assert.equal(out.citations[1].ref, 2);
         assert.equal(out.citations[1].quote, "beta");
+        assert.ok(!("source_kind" in out.citations[0]), "AnswerCitation must not carry source_kind");
+        assert.equal(out.retrievalHits.length, 2);
+        assert.equal(out.retrievalHits[0].source_kind, "ocr");
+        assert.equal(out.retrievalHits[0].document_id, "d-a");
+        assert.equal(out.retrievalHits[0].page_start, 2);
 
         // context block fence + injection-defence wording
         assert.match(out.contextBlock, /<<<SHINRAI_RETRIEVED_SOURCES — UNTRUSTED DATA>>>/);
@@ -451,6 +457,10 @@ test("happy path: builds 1-based contiguous citations + fenced context block", a
         assert.match(out.contextBlock, /\[2\] Doc B \(p\.4–6\)/);
         assert.match(out.contextBlock, /alpha/);
         assert.match(out.contextBlock, /beta/);
+        // Answer contract (audit B5): rank, conflict, concise fact, honest decline.
+        assert.match(out.contextBlock, /\[1\] is the strongest match/);
+        assert.match(out.contextBlock, /disagree/);
+        assert.match(out.contextBlock, /Do not invent/);
     } finally {
         fx.restore();
         setBrainUrl(undefined);
@@ -812,9 +822,9 @@ test("three results: contiguous [1][2][3] refs and \\n\\n-separated excerpts", a
         const out = await groundInBrain("t", "corporate", "q");
         assert.ok(out);
         assert.deepEqual(out.citations.map((c) => c.ref), [1, 2, 3]);
-        assert.match(out.contextBlock, /\[1\] T1 \(p\.1\)\nAAA/);
-        assert.match(out.contextBlock, /\[2\] T2 \(p\.2–3\)\nBBB/);
-        assert.match(out.contextBlock, /\[3\] T3 \(p\.5\)\nCCC/);
+        assert.match(out.contextBlock, /\[1\] T1 \(p\.1\) ‹chunk · rank 1\/3›\nAAA/);
+        assert.match(out.contextBlock, /\[2\] T2 \(p\.2–3\) ‹chunk · rank 2\/3›\nBBB/);
+        assert.match(out.contextBlock, /\[3\] T3 \(p\.5\) ‹chunk · rank 3\/3›\nCCC/);
         // excerpts are separated by a blank line (lines.join("\n\n"))
         assert.ok(out.contextBlock.includes("AAA\n\n[2] T2"));
         assert.ok(out.contextBlock.includes("BBB\n\n[3] T3"));

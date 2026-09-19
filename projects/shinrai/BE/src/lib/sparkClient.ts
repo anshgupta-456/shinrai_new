@@ -18,6 +18,14 @@
  * ignored by the gateway). Non-streaming helpers aggregate SSE here.
  */
 import {
+    gpuBusyBackoffMs,
+    isRetryableGpuBusy,
+    parseRetryAfterMs,
+    peekResponseText,
+    sleepMs,
+    withSparkPostSlot,
+} from "./agentParallelism.ts";
+import {
     resolveSparkAuth,
     sparkAuthConfigured,
     coreSparkIdentityFromAuth,
@@ -215,7 +223,9 @@ export async function mapSparkHttpError(res: Response): Promise<never> {
 
 type SparkFetchInit = RequestInit & { identity?: CoreSparkIdentity };
 
-async function sparkFetch(path: string, init?: SparkFetchInit): Promise<Response> {
+const SPARK_BUSY_ATTEMPTS = 8;
+
+async function sparkFetchOnce(path: string, init?: SparkFetchInit): Promise<Response> {
     const base = baseUrl();
     if (!base) throw new SparkUnavailable("SHINRAI_SPARK_URL not configured");
     const { identity, ...rest } = init || {};
@@ -245,6 +255,24 @@ async function sparkFetch(path: string, init?: SparkFetchInit): Promise<Response
     }
 }
 
+/** Health stays fail-fast. POSTs wait in a FIFO slot and retry Spark 503/429. */
+async function sparkFetch(path: string, init?: SparkFetchInit): Promise<Response> {
+    const method = String(init?.method || "GET").toUpperCase();
+    const queue = method !== "GET" && !path.startsWith("/health");
+    if (!queue) return sparkFetchOnce(path, init);
+
+    const parent = init?.signal;
+    for (let attempt = 0; attempt < SPARK_BUSY_ATTEMPTS; attempt++) {
+        const res = await withSparkPostSlot(() => sparkFetchOnce(path, init));
+        if (res.ok) return res;
+        if (attempt + 1 >= SPARK_BUSY_ATTEMPTS) return res;
+        const peek = await peekResponseText(res);
+        if (!isRetryableGpuBusy(res.status, peek) || attempt + 1 >= SPARK_BUSY_ATTEMPTS) return res;
+        await sleepMs(gpuBusyBackoffMs(attempt, parseRetryAfterMs(peek)), parent ?? undefined);
+    }
+    return sparkFetchOnce(path, init);
+}
+
 function sessionFields(opts: {
     identity?: CoreSparkIdentity;
     session_id?: string;
@@ -263,6 +291,21 @@ export function sparkBaseUrl(): string | null {
 }
 
 /** GET /health/ready */
+/**
+ * Raw operator status. Exported because the alias rows carry each role's declared
+ * chat framing, and the seam needs it to render a prompt.
+ *
+ * Goes through sparkFetch so it inherits the Bearer token: /v1/status is 401 without
+ * one. A first attempt at this used a bare fetch, and the 401 surfaced as "no template
+ * declared" — which would have silently disabled every seam surface, the exact failure
+ * the manifest work exists to remove.
+ */
+export async function sparkStatus(signal?: AbortSignal): Promise<Record<string, unknown>> {
+    const res = await sparkFetch("/v1/status", { ...(signal ? { signal } : {}) });
+    if (!res.ok) await mapSparkHttpError(res);
+    return (await res.json()) as Record<string, unknown>;
+}
+
 export async function sparkHealth(signal?: AbortSignal): Promise<SparkHealth> {
     const res = await sparkFetch("/health/ready", { signal });
     if (!res.ok) await mapSparkHttpError(res);

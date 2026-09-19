@@ -487,6 +487,59 @@ export function syncLabeledDimensions(ir: Record<string, unknown>): Record<strin
     return out;
 }
 
+/** The base IR's own outline entity, when it is a path that still spans ``w`` x ``h``.
+ *
+ * `irToDraft` reads a plate's size from `plate.w` / `plate.h`, which a path carries
+ * just as a rect does, so the form is right either way -- this is only about what
+ * gets written BACK. Returns undefined when the outline is not a path, or when the
+ * operator has changed the size out from under it.
+ */
+function pathOutlineFor(
+    base: Record<string, unknown> | null | undefined,
+    plateId: string,
+    width: number,
+    height: number,
+): Record<string, unknown> | undefined {
+    const entities = (base?.entities as EntityLike[] | undefined) ?? [];
+    const ops = (base?.ops as Array<{ kind?: string; profile?: string }> | undefined) ?? [];
+    const profileId = String(ops.find((o) => o.kind === "extrude")?.profile ?? plateId);
+    const path = entities.find(
+        (e) => e.kind === "path" && String(e.id ?? "") === profileId,
+    ) as Record<string, unknown> | undefined;
+    if (!path) return undefined;
+    const span = pathExtent(path);
+    if (!span) return undefined;
+    const tol = 0.01;
+    if (Math.abs(span.width - width) > tol || Math.abs(span.height - height) > tol) {
+        return undefined;
+    }
+    return { ...path, id: plateId };
+}
+
+/** The width and height a closed path spans, from its start point and segment ends. */
+function pathExtent(
+    path: Record<string, unknown>,
+): { width: number; height: number } | undefined {
+    const pts: Array<[number, number]> = [];
+    const start = path.start;
+    if (Array.isArray(start) && start.length === 2) {
+        pts.push([Number(start[0]), Number(start[1])]);
+    }
+    for (const seg of (path.segments as Array<Record<string, unknown>> | undefined) ?? []) {
+        const to = seg?.to;
+        if (Array.isArray(to) && to.length === 2) pts.push([Number(to[0]), Number(to[1])]);
+    }
+    if (pts.length < 3 || pts.some(([x, y]) => !Number.isFinite(x) || !Number.isFinite(y))) {
+        return undefined;
+    }
+    const xs = pts.map(([x]) => x);
+    const ys = pts.map(([, y]) => y);
+    // Every arc here is tangent to the two edges it joins, so it bulges nowhere
+    // outside them and the endpoints alone give the extent (`paths.rounded_rect_path`).
+    return { width: Math.max(...xs) - Math.min(...xs), height: Math.max(...ys) - Math.min(...ys) };
+}
+
+
 export function draftToIr(draft: FactoryIrDraft, base?: Record<string, unknown> | null): Record<string, unknown> {
     // Never silently downgrade a formed L-profile / polygon / disk solid back to a flat
     // plate when Review is still stuck on the plate form (mode UI desync).
@@ -620,11 +673,22 @@ export function draftToIr(draft: FactoryIrDraft, base?: Record<string, unknown> 
         return mergeBaseFields(ir, base);
     }
 
+    // A PLATE WHOSE OUTLINE IS A PATH KEEPS ITS PATH. The plate form edits width,
+    // height, thickness and holes -- it has no corner field -- so rebuilding the
+    // entity from the form alone silently straightens every rounded corner the
+    // reader found. MEASURED 2026-09-13 on 590-260625-9253-MH, whose top two corners
+    // are drawn round: Review showed the right 40 x 50, and confirming it returned a
+    // plain rect. The same was already true of a STATED `R5 (all four corners)`.
+    //
+    // The outline still describes the part only while the size is the one it was
+    // built at. If the operator changes that, the path is no longer this plate and a
+    // rectangle is the honest answer -- they overrode the reading, deliberately.
+    const basePath = pathOutlineFor(base, effective.plateId, effective.width, effective.height);
     const ir: Record<string, unknown> = {
         units: effective.units,
         view: typeof base?.view === "string" ? base.view : "front",
         entities: [
-            {
+            basePath ?? {
                 kind: "rect",
                 id: effective.plateId,
                 corner: [0, 0],

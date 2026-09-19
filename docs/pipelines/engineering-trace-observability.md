@@ -55,7 +55,7 @@ flowchart TD
         D5["source_pages gate · order-form fast path"]
         D6["plan_factory_extraction (conductor)<br/>plan_manufacturing_brief (designer)"]
         D7["run_pipeline_a: dispatch → parse_drawing_pages →<br/>constraint_graph → cad_workspace → ir_from_constraints →<br/>merge → verify → cad_j_repair → qa_drawing"]
-        D8["EUD / one-shot VLM fallback (conf &lt; 0.72)"]
+        D8["Qwen3.5-9B extract · every drawing"]
         D9["merge_sketch_ir · designer_fusion · hole_normalize"]
         D10["verify_sketch_ir · shaft rebuild · L-profile repair"]
         D11["_run_reverify_pass (26B QA)"]

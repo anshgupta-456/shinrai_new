@@ -1,0 +1,94 @@
+{
+  "scopes": {
+    "overall": {
+      "dense_used_rate": 1.0,
+      "rerank_used_rate": 1.0,
+      "abstain_rate": 0.0,
+      "degraded_rate": 0.0,
+      "exact_match": 0.0167,
+      "token_f1": 0.3531,
+      "answer_accuracy": 0.9333,
+      "numeric_accuracy": 0.95,
+      "recall@5": 1.0,
+      "recall@10": 1.0,
+      "precision@5": 0.2,
+      "mrr": 0.9472,
+      "hit_rate": 1.0,
+      "citation_accuracy": 1.0,
+      "avg_retrieval_latency_ms": 221.1215,
+      "avg_generation_latency_ms": 1025.9608,
+      "avg_total_latency_ms": 21313.6843,
+      "retrieval_latency_p50_ms": 228.15,
+      "retrieval_latency_p95_ms": 253.69,
+      "retrieval_latency_p99_ms": 275.07,
+      "generation_latency_p50_ms": 94.53,
+      "generation_latency_p95_ms": 13831.81,
+      "generation_latency_p99_ms": 13944.09,
+      "total_latency_p50_ms": 18634.06,
+      "total_latency_p95_ms": 39988.53,
+      "total_latency_p99_ms": 56326.83,
+      "p95_total_latency_ms": 39988.53,
+      "counts": {
+        "n": 60,
+        "n_answer": 60,
+        "n_numeric": 20,
+        "n_retrieval": 60,
+        "n_citation": 60
+      }
+    },
+    "custom": {
+      "dense_used_rate": 1.0,
+      "rerank_used_rate": 1.0,
+      "abstain_rate": 0.0,
+      "degraded_rate": 0.0,
+      "exact_match": 0.0167,
+      "token_f1": 0.3531,
+      "answer_accuracy": 0.9333,
+      "numeric_accuracy": 0.95,
+      "recall@5": 1.0,
+      "recall@10": 1.0,
+      "precision@5": 0.2,
+      "mrr": 0.9472,
+      "hit_rate": 1.0,
+      "citation_accuracy": 1.0,
+      "avg_retrieval_latency_ms": 221.1215,
+      "avg_generation_latency_ms": 1025.9608,
+      "avg_total_latency_ms": 21313.6843,
+      "retrieval_latency_p50_ms": 228.15,
+      "retrieval_latency_p95_ms": 253.69,
+      "retrieval_latency_p99_ms": 275.07,
+      "generation_latency_p50_ms": 94.53,
+      "generation_latency_p95_ms": 13831.81,
+      "generation_latency_p99_ms": 13944.09,
+      "total_latency_p50_ms": 18634.06,
+      "total_latency_p95_ms": 39988.53,
+      "total_latency_p99_ms": 56326.83,
+      "p95_total_latency_ms": 39988.53,
+      "counts": {
+        "n": 60,
+        "n_answer": 60,
+        "n_numeric": 20,
+        "n_retrieval": 60,
+        "n_citation": 60
+      }
+    }
+  },
+  "config": {
+    "f1_threshold": 0.5,
+    "k_values": [
+      5,
+      10
+    ],
+    "primary_k": 5,
+    "percentiles": [
+      50,
+      95,
+      99
+    ],
+    "semantic_enabled": false,
+    "numeric_tolerant": true,
+    "numeric_rel_tol": 0.01,
+    "numeric_abs_tol": 0.5,
+    "span_containment": true
+  }
+}

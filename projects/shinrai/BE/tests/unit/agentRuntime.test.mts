@@ -197,6 +197,7 @@ async function drive(opts: {
     streamChunks: string[];
     grounding?: any;
     extraInstructions?: string | null;
+    pageImages?: Array<{ ref: number; document_id: string; page: number; mime: string; b64: string }>;
     onAssistantFinal?: (c: string) => void;
     // extra routes (stop, approval, clarify) keyed by substring
     extraRoutes?: { sub: string; handler: Route }[];
@@ -224,6 +225,7 @@ async function drive(opts: {
         emitter: emitter as any,
         grounding: opts.grounding ?? null,
         extraInstructions: opts.extraInstructions ?? null,
+        pageImages: opts.pageImages,
         onAssistantFinal: opts.onAssistantFinal,
     });
     await handle.done;
@@ -323,6 +325,50 @@ test("runtimeFor is product-keyed — corp and edu resolve to DIFFERENT runtimes
     assert.notEqual(runtimeFor("corporate").key, runtimeFor("education").key);
 });
 
+// §5.1 / P9·6.4 — per-tenant runtime homes -----------------------------------
+
+test("runtimeFor: a configured tenant home WINS for that tenant, others untouched", () => {
+    process.env.SHINRAI_AGENT_RUNTIME_URL_EDUCATION__T_SCHOOL_A = "http://edu-school-a:9101/";
+    process.env.SHINRAI_AGENT_RUNTIME_KEY_EDUCATION__T_SCHOOL_A = "school-a-key";
+    try {
+        // Tenant slug covers case + punctuation: "school-a" → SCHOOL_A.
+        const a = runtimeFor("education", { tenant: "school-a" });
+        assert.equal(a.baseUrl, "http://edu-school-a:9101");
+        assert.equal(a.key, "school-a-key");
+        // An UNCONFIGURED tenant falls through to the product home — additive,
+        // byte-identical to single-tenant behaviour.
+        const b = runtimeFor("education", { tenant: "school-b" });
+        assert.equal(b.baseUrl, "http://edu-runtime:9000");
+        assert.equal(b.key, "edu-secret-key");
+        // No tenant at all → product home (existing callers unchanged).
+        assert.equal(runtimeFor("education").baseUrl, "http://edu-runtime:9000");
+    } finally {
+        delete process.env.SHINRAI_AGENT_RUNTIME_URL_EDUCATION__T_SCHOOL_A;
+        delete process.env.SHINRAI_AGENT_RUNTIME_KEY_EDUCATION__T_SCHOOL_A;
+    }
+});
+
+test("runtimeFor: memory isolation OUTRANKS the fast lane for tenant-homed traffic", () => {
+    process.env.SHINRAI_AGENT_RUNTIME_URL_EDUCATION__T_SCHOOL_A = "http://edu-school-a:9101";
+    process.env.SHINRAI_AGENT_RUNTIME_KEY_EDUCATION__T_SCHOOL_A = "school-a-key";
+    process.env.SHINRAI_AGENT_RUNTIME_URL_EDUCATION_FAST = "http://edu-fast:9200";
+    process.env.SHINRAI_AGENT_RUNTIME_KEY_EDUCATION_FAST = "fast-key";
+    try {
+        // A tenant-homed web turn must NOT ride the shared fast home — that
+        // would leak session memory across the tenant wall.
+        const t = runtimeFor("education", { tenant: "school-a", fast: true });
+        assert.equal(t.baseUrl, "http://edu-school-a:9101");
+        // A non-tenant-homed web turn still gets the fast lane.
+        const f = runtimeFor("education", { tenant: "school-b", fast: true });
+        assert.equal(f.baseUrl, "http://edu-fast:9200");
+    } finally {
+        delete process.env.SHINRAI_AGENT_RUNTIME_URL_EDUCATION__T_SCHOOL_A;
+        delete process.env.SHINRAI_AGENT_RUNTIME_KEY_EDUCATION__T_SCHOOL_A;
+        delete process.env.SHINRAI_AGENT_RUNTIME_URL_EDUCATION_FAST;
+        delete process.env.SHINRAI_AGENT_RUNTIME_KEY_EDUCATION_FAST;
+    }
+});
+
 test("runtimeFor THROWS AgentRuntimeUnavailable when URL is unset (fail-closed, no shared default)", () => {
     const savedUrl = process.env.SHINRAI_AGENT_RUNTIME_URL_CORPORATE;
     delete process.env.SHINRAI_AGENT_RUNTIME_URL_CORPORATE;
@@ -369,7 +415,6 @@ test("loadPersona reads a valid persona file", () => {
     const p = loadPersona("orchestrator");
     assert.equal(p.key, "orchestrator");
     assert.equal(p.system_message, "You are the orchestrator.");
-    assert.deepEqual(p.toolsets, ["shinrai_inbox", "shinrai_calendar"]);
 });
 
 test("loadPersona caches — second read returns the SAME object identity", () => {
@@ -378,14 +423,22 @@ test("loadPersona caches — second read returns the SAME object identity", () =
     assert.equal(a, b);
 });
 
-test("loadPersona defaults toolsets to [] when the field is absent", () => {
-    const p = loadPersona("noset");
-    assert.deepEqual(p.toolsets, []);
-});
-
-test("loadPersona coerces non-string toolset entries via String()", () => {
-    const p = loadPersona("numbersets");
-    assert.deepEqual(p.toolsets, ["1", "true", "foo"]);
+test("loadPersona never surfaces a persona's toolsets, whatever the file says (D-007)", () => {
+    // These assertions replaced ones pinning a parse REMOVED in D-007: the field
+    // is `intended_toolsets:` in the real persona files now, and it is
+    // documentation, not a gate. The old tests were left asserting the removed
+    // behaviour and had been failing since; re-pointing them at the CURRENT
+    // contract keeps the gate green AND makes the decision enforceable.
+    //
+    // Tool availability comes solely from the runtime home's config.yaml, which
+    // mk-home.sh substitutes per PRODUCT — that substitution is where Edu⟂Corp
+    // is enforced, and it is the only place. A persona field that reads like a
+    // second boundary while gating nothing is what D-007 removed, so a re-added
+    // parse should fail here rather than quietly look like security.
+    for (const key of ["orchestrator", "noset", "numbersets"]) {
+        const p = loadPersona(key) as unknown as Record<string, unknown>;
+        assert.equal(p.toolsets, undefined, `${key} must not surface toolsets`);
+    }
 });
 
 test("loadPersona handles a JA system_message (bilingual)", () => {
@@ -470,6 +523,33 @@ test("runChatTurn uses the EDUCATION runtime + key when product=education (separ
     assert.equal(submit!.headers.Authorization, "Bearer edu-secret-key");
 });
 
+test("runChatTurn sends multimodal input when OCR page images are attached", async () => {
+    await drive({
+        message: "What was the unemployment rate?",
+        pageImages: [
+            { ref: 1, document_id: "file_scan", page: 1, mime: "image/png", b64: "AAA" },
+        ],
+        grounding: {
+            contextBlock: "<<<SHINRAI_RETRIEVED_SOURCES — UNTRUSTED DATA>>>\n[1] scan",
+            citations: [],
+        },
+        streamChunks: [dataLine({ event: "run.completed", output: "ok" })],
+    });
+    const submit = calls.find((c) => c.method === "POST" && c.url.endsWith("/v1/runs"));
+    assert.ok(submit);
+    const input = submit!.body.input;
+    assert.ok(Array.isArray(input), "OCR page vision must not send a plain string input");
+    const parts = input[0].content;
+    assert.equal(parts[0].type, "text");
+    assert.match(parts[0].text, /unemployment rate/);
+    const image = parts.find((p: { type: string }) => p.type === "image_url") as
+        | { type: "image_url"; image_url: { url: string } }
+        | undefined;
+    assert.ok(image);
+    assert.equal(image.image_url.url, "data:image/png;base64,AAA");
+    assert.match(submit!.body.instructions, /FULL SOURCE FILES/i);
+});
+
 test("runChatTurn folds grounding.contextBlock + extraInstructions into instructions", async () => {
     await drive({
         grounding: { contextBlock: "<<UNTRUSTED>> source text", citations: [] },
@@ -480,6 +560,33 @@ test("runChatTurn folds grounding.contextBlock + extraInstructions into instruct
     assert.match(submit!.body.instructions, /You are the orchestrator\./);
     assert.match(submit!.body.instructions, /UNTRUSTED/);
     assert.match(submit!.body.instructions, /episodic memory block/);
+});
+
+test("grounded turn ends on GROUNDED TASK, after extraInstructions and OCR", async () => {
+    await drive({
+        grounding: { contextBlock: "<<UNTRUSTED>> source text", citations: [] },
+        extraInstructions: "----- UI LOCALE: EN (English) ----- ANSWER LANGUAGE",
+        pageImages: [{ ref: 1, document_id: "file_scan", page: 1, mime: "image/png", b64: "AAA" }],
+        streamChunks: [dataLine({ event: "run.completed", output: "ok" })],
+    });
+    const submit = calls.find((c) => c.method === "POST" && c.url.endsWith("/v1/runs"));
+    const text = submit!.body.instructions as string;
+    const taskAt = text.lastIndexOf("GROUNDED TASK");
+    const localeAt = text.lastIndexOf("UI LOCALE");
+    const ocrAt = text.lastIndexOf("FULL SOURCE FILES");
+    assert.ok(taskAt > localeAt, "GROUNDED TASK must follow the locale gate");
+    assert.ok(taskAt > ocrAt, "GROUNDED TASK must follow OCR vision");
+    assert.ok(text.trimEnd().endsWith("Do not invent."));
+});
+
+test("ungrounded turn does not append GROUNDED TASK", async () => {
+    await drive({
+        grounding: null,
+        extraInstructions: "----- UI LOCALE: EN (English) -----",
+        streamChunks: [dataLine({ event: "run.completed", output: "ok" })],
+    });
+    const submit = calls.find((c) => c.method === "POST" && c.url.endsWith("/v1/runs"));
+    assert.doesNotMatch(submit!.body.instructions, /GROUNDED TASK/);
 });
 
 test("runChatTurn drops empty/falsy instruction parts (filter(Boolean))", async () => {

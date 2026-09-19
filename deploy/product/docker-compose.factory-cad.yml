@@ -12,11 +12,9 @@
 # Rollback:
 #   bash ops/laptop-factory-cutover-up.sh --down
 #
-# LLM / VLM wiring (Era B):
-#   - QA / designer / conductor → H200 genius OpenAI proxy :8910 (Spark-resident;
-#     scheduler + KV cache owned by Spark on H200 — not configured in this file)
-#   - Factory VLM worker = Qwen3.5-9B :8009; auto-warm via laptop agent :8098
-#     when Pipeline A misses confidence (POST /warm → H200 start script)
+# LLM / VLM wiring:
+#   Factory genius / QA / designer / conductor / vision = Spark Qwen :8083
+#   Corporate/Education genius stays H200 Gemma OpenAI proxy :8910
 # Matrix: docs/implementation/product-ws-to-spark-local-matrix.md
 
 name: shinrai-factory-cad
@@ -55,7 +53,7 @@ services:
   factory:
     build:
       context: ../../projects/shinrai/factory
-      dockerfile: api/Dockerfile
+      dockerfile: drawing_pipeline/Dockerfile
     container_name: shinrai-factory
     restart: unless-stopped
     ports: ["127.0.0.1:8420:8420"]
@@ -67,17 +65,17 @@ services:
       FACTORY_COMPILE_ENABLED: ${FACTORY_COMPILE_ENABLED:-1}
       FACTORY_VISION_TIMEOUT: ${FACTORY_VISION_TIMEOUT:-300}
       FACTORY_DATA_DIR: /data/jobs
-      FACTORY_SAMPLES_DIR: /app/eval/corpus/handwritten-sketch
+      FACTORY_SAMPLES_DIR: /samples
 
-      # Genius OpenAI proxy on H200 (tunneled) — Spark owns scheduler + KV for this plane
-      FACTORY_GENIUS_URL: ${SHINRAI_BE_GENIUS_URL:-http://host.docker.internal:8910/v1}
-      FACTORY_QA_URL: ${FACTORY_QA_URL:-http://host.docker.internal:8910/v1}
-      FACTORY_QA_MODEL: ${FACTORY_QA_MODEL:-shinrai-genius}
-      FACTORY_DESIGNER_URL: ${FACTORY_DESIGNER_URL:-http://host.docker.internal:8910/v1}
-      FACTORY_DESIGNER_MODEL: ${FACTORY_DESIGNER_MODEL:-shinrai-genius}
+      # Factory genius = Spark Qwen factory-vlm :8083 (not Gemma :8910)
+      FACTORY_GENIUS_URL: ${SHINRAI_FACTORY_VISION_URL:-http://host.docker.internal:8083/v1}
+      FACTORY_QA_URL: ${FACTORY_QA_URL:-http://host.docker.internal:8083/v1}
+      FACTORY_QA_MODEL: ${FACTORY_QA_MODEL:-qwen35-9b-vision}
+      FACTORY_DESIGNER_URL: ${FACTORY_DESIGNER_URL:-http://host.docker.internal:8083/v1}
+      FACTORY_DESIGNER_MODEL: ${FACTORY_DESIGNER_MODEL:-qwen35-9b-vision}
       FACTORY_DESIGNER: ${FACTORY_DESIGNER:-1}
-      FACTORY_CONDUCTOR_URL: ${FACTORY_CONDUCTOR_URL:-http://host.docker.internal:8910/v1}
-      FACTORY_CONDUCTOR_MODEL: ${FACTORY_CONDUCTOR_MODEL:-shinrai-genius}
+      FACTORY_CONDUCTOR_URL: ${FACTORY_CONDUCTOR_URL:-http://host.docker.internal:8083/v1}
+      FACTORY_CONDUCTOR_MODEL: ${FACTORY_CONDUCTOR_MODEL:-qwen35-9b-vision}
       FACTORY_QA_REVERIFY: ${FACTORY_QA_REVERIFY:-1}
       FACTORY_TASK_PLANNER: ${FACTORY_TASK_PLANNER:-1}
       FACTORY_TASK_REVERIFY: ${FACTORY_TASK_REVERIFY:-1}
@@ -87,6 +85,13 @@ services:
       FACTORY_INGEST_URL: ${FACTORY_INGEST_URL:-http://host.docker.internal:8209}
       FACTORY_UNLIMITED_OCR_URL: ${SHINRAI_UNLIMITED_OCR_URL:-http://host.docker.internal:9010}
       FACTORY_UNLIMITED_OCR_TIMEOUT: ${FACTORY_UNLIMITED_OCR_TIMEOUT:-300}
+
+      # Direct OCR — a crop-capable PaddleOCR the API calls itself when the ingest
+      # sidecar is absent. Empty by default, which is exactly today's behaviour.
+      # ORIENTATIONS is load-bearing and not cosmetic: without it the service reads a JIS
+      # vertical dimension upside-down (660 comes back as 099). See report §20.
+      FACTORY_DIRECT_OCR_URL: ${FACTORY_DIRECT_OCR_URL:-}
+      FACTORY_DIRECT_OCR_ORIENTATIONS: ${FACTORY_DIRECT_OCR_ORIENTATIONS:-0,90,270}
 
       # Factory VLM = Spark-managed Qwen3.5-9B (alias factory-vlm → :8083 + mmproj).
       # Laptop reaches it via SSH LocalForward. Do NOT default to legacy :8009.
@@ -100,8 +105,13 @@ services:
       FACTORY_VISION_BACKEND: ${FACTORY_VISION_BACKEND:-qwen9b}
       FACTORY_WORKER_DEFAULT: ${FACTORY_WORKER_DEFAULT:-qwen9b}
       FACTORY_VLM_NO_GENIUS_FALLBACK: ${FACTORY_VLM_NO_GENIUS_FALLBACK:-1}
-      FACTORY_SPARK_URL: ${FACTORY_SPARK_URL:-http://host.docker.internal:8900}
-      SHINRAI_SPARK_URL: ${SHINRAI_SPARK_URL:-http://host.docker.internal:8900}
+      # `${VAR-default}`, not `${VAR:-default}`: with the colon an EMPTY value is
+      # replaced by the default too, so Spark could never be turned off by config.
+      # It has to be, because the same weights also run behind a plain llama-server
+      # (see ops/h200-start-qwen9b-cpu.sh) and `ensure_factory_vlm_ready` demands a
+      # Spark token the moment a base URL is set — refusing the call before it is made.
+      FACTORY_SPARK_URL: ${FACTORY_SPARK_URL-http://host.docker.internal:8900}
+      SHINRAI_SPARK_URL: ${SHINRAI_SPARK_URL-http://host.docker.internal:8900}
       SHINRAI_SPARK_TOKEN: ${SHINRAI_SPARK_TOKEN:-}
       FACTORY_VISION_THINKING: ${FACTORY_VISION_THINKING:-0}
       FACTORY_VISION_MAX_TOKENS: ${FACTORY_VISION_MAX_TOKENS:-4096}
@@ -114,14 +124,51 @@ services:
       FACTORY_PIXELRAG_TIMEOUT: ${FACTORY_PIXELRAG_TIMEOUT:-300}
       FACTORY_PIXELRAG_COMPLEX_MAX_PAGES: ${FACTORY_PIXELRAG_COMPLEX_MAX_PAGES:-12}
 
-      # Pipeline A strangler
-      FACTORY_PIPELINE_MODE: ${FACTORY_PIPELINE_MODE:-pipeline_a}
-      FACTORY_PIPELINE_A_MIN_CONF: ${FACTORY_PIPELINE_A_MIN_CONF:-0.72}
+      # drawing_pipeline is the CAD sidecar in this tree (pipeline_a / fugu_legacy stay
+      # named so Dual 69 can still A/B when that measurement is unblocked).
+      FACTORY_PIPELINE_MODE: ${FACTORY_PIPELINE_MODE:-drawing_pipeline}
+      FACTORY_INTERPRET_PLUGIN: ${FACTORY_INTERPRET_PLUGIN:-qwen}
+      FACTORY_INTERPRET_URL: ${FACTORY_INTERPRET_URL:-${SHINRAI_FACTORY_VISION_URL:-}}
+      FACTORY_INTERPRET_MODEL: ${FACTORY_INTERPRET_MODEL:-qwen35-9b-vision}
       FACTORY_PIPELINE_TIMEOUT: ${FACTORY_PIPELINE_TIMEOUT:-1800}
       FACTORY_MAX_SKETCH_PAGES: ${FACTORY_MAX_SKETCH_PAGES:-20}
       FACTORY_SKETCH_RENDER_DPI: ${FACTORY_SKETCH_RENDER_DPI:-200}
       FACTORY_VERIFY_REDO: ${FACTORY_VERIFY_REDO:-0}
       FACTORY_VERIFY_MAX_REDO: ${FACTORY_VERIFY_MAX_REDO:-0}
+
+      # Feature switches. Every one of these is read by `factory_kernel.switches.switch_on`
+      # and NONE of them reached the container before: the code could turn a lane on, the
+      # deploy could not. That covered FACTORY_ALWAYS_EMIT — the founder's standing
+      # directive — and the whole ink lane built for these very drawings.
+      #
+      # Passed with an EMPTY default on purpose. `switch_on` keeps its CODED default for
+      # any unrecognised value, empty included, so an unset variable changes nothing and
+      # the default stays defined in exactly one place. Writing 1/0 here instead would put
+      # a second copy of every default in a file that drifts from the code, which is the
+      # failure this repo has already paid for more than once.
+      FACTORY_ALWAYS_EMIT: ${FACTORY_ALWAYS_EMIT:-}
+      FACTORY_CALLOUT_REREAD: ${FACTORY_CALLOUT_REREAD:-}
+      FACTORY_EDGE_SCORER: ${FACTORY_EDGE_SCORER:-}
+      FACTORY_EUD: ${FACTORY_EUD:-}
+      FACTORY_EUD_MULTIPASS: ${FACTORY_EUD_MULTIPASS:-}
+      FACTORY_EXTENT_BINDING: ${FACTORY_EXTENT_BINDING:-}
+      FACTORY_HOLE_SYMBOLS: ${FACTORY_HOLE_SYMBOLS:-}
+      FACTORY_INK_DIMENSIONS: ${FACTORY_INK_DIMENSIONS:-}
+      FACTORY_INK_FACES: ${FACTORY_INK_FACES:-}
+      FACTORY_INK_HOLES: ${FACTORY_INK_HOLES:-}
+      FACTORY_INK_LOOPS: ${FACTORY_INK_LOOPS:-}
+      FACTORY_INK_LOOP_TABLE_GUARD: ${FACTORY_INK_LOOP_TABLE_GUARD:-}
+      FACTORY_MATERIAL_REREAD: ${FACTORY_MATERIAL_REREAD:-}
+      FACTORY_PART_CROPS: ${FACTORY_PART_CROPS:-}
+      FACTORY_NOTE_REREAD: ${FACTORY_NOTE_REREAD:-}
+      FACTORY_SIDE_VIEW_DEPTH: ${FACTORY_SIDE_VIEW_DEPTH:-}
+      FACTORY_SKETCH_VERDICT: ${FACTORY_SKETCH_VERDICT:-}
+      FACTORY_VECTOR_PDF: ${FACTORY_VECTOR_PDF:-}
+      FACTORY_VERTICAL_REREAD: ${FACTORY_VERTICAL_REREAD:-}
+      FACTORY_VIEW_CROPS: ${FACTORY_VIEW_CROPS:-}
+      # Per-job overrides via the x-factory-switches header (403 unless this is 1).
+      FACTORY_ALLOW_SWITCH_OVERRIDES: ${FACTORY_ALLOW_SWITCH_OVERRIDES:-}
+      FACTORY_NOTE_REREAD_TIMEOUT: ${FACTORY_NOTE_REREAD_TIMEOUT:-120}
 
       # Optional eval VLMs (fail-soft if unreachable)
       FACTORY_ERNIE_VL_URL: ${FACTORY_ERNIE_VL_URL:-}
@@ -134,6 +181,7 @@ services:
       SHINRAI_GENIUS_API_KEY: ${SHINRAI_SPARK_TOKEN:-}
     volumes:
       - factory-jobs-data:/data/jobs
+      - ../../projects/shinrai/frontend/public/factory/samples:/samples:ro
     depends_on:
       factory-render:
         condition: service_started

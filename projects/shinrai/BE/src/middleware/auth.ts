@@ -13,7 +13,14 @@
 import type { NextFunction, Request, Response } from "express";
 import jwt, { type JwtPayload } from "jsonwebtoken";
 import { getDb } from "../db/shinraiDb.ts";
-import { currentProduct, InvalidProductError, type Product } from "../lib/product.ts";
+import {
+    currentProduct,
+    InvalidProductError,
+    LicenseConfigError,
+    UnlicensedProductError,
+    isProduct,
+    type Product,
+} from "../lib/product.ts";
 
 /**
  * AuthedRequest — a Request narrowed for handlers mounted behind `requireAuth`.
@@ -25,18 +32,44 @@ export type AuthedRequest = Request;
 
 /** The shape `res.locals` carries once `requireAuth` has run. */
 export interface AuthedLocals {
-    /**
-     * The verified principal (JWT `sub`). For password auth this is the user id
-     * (e.g. "demo-user-0001" or the email). For legacy dev-login tokens this may
-     * still be the tenant id (compat path).
-     */
+    /** The verified principal. Password auth uses user id; scoped ops uses tenant id. */
     userId: string;
     /**
-     * The namespace tenant id for this session (JWT `tid` when present, else falls
-     * back to `sub` for old dev tokens). All stores open via this value.
+     * The namespace tenant id. Password auth uses `tid`; scoped ops uses `sub`.
      */
     tenantId: string;
 }
+
+export interface PasswordSessionClaims {
+    sub: string;
+    tid: string;
+    prd: Product;
+    role: "authenticated";
+    email: string;
+    auth_version: number;
+}
+
+export interface VerifiedPasswordSession extends PasswordSessionClaims {
+    displayName: string;
+}
+
+export type OpsSessionScope =
+    | "shinrai:ops:corporate"
+    | "shinrai:ops:education"
+    | "shinrai:ops:factory";
+
+export interface OpsSessionClaims {
+    sub: string;
+    scope: OpsSessionScope;
+}
+
+// One scope per shipped SKU. A scope is exact and product-bound: it can never
+// widen to another product and can never stand in for a password principal.
+const OPS_SESSION_PRODUCTS: Record<OpsSessionScope, Product> = {
+    "shinrai:ops:corporate": "corporate",
+    "shinrai:ops:education": "education",
+    "shinrai:ops:factory": "factory",
+};
 
 /** Read the verified namespace tenant id (the value used for all Handle opens). */
 export function tenantOf(res: Response): string {
@@ -57,16 +90,32 @@ export function principalOf(res: Response): string {
     return uid;
 }
 
-/** Read + validate the product header, mapping the fail-closed error to a 400.
+/** Map product-resolution failures to the HTTP status ADR-0005 names.
+ *  400 malformed header · 403 unlicensed SKU · 500 license env typo.
+ *  Returns true when the response was written so callers can stop. */
+export function respondProductError(res: Response, err: unknown): boolean {
+    if (err instanceof UnlicensedProductError) {
+        res.status(403).json({ error: "unlicensed_product", message: err.message });
+        return true;
+    }
+    if (err instanceof LicenseConfigError) {
+        res.status(500).json({ error: "license_misconfigured", message: err.message });
+        return true;
+    }
+    if (err instanceof InvalidProductError) {
+        res.status(400).json({ error: "invalid_product", message: err.message });
+        return true;
+    }
+    return false;
+}
+
+/** Read + validate the product header, mapping fail-closed errors to 4xx/5xx.
  *  A helper so every route reads the product the same way (default-DENY). */
 export function productOf(req: Request, res: Response): Product | null {
     try {
         return currentProduct(req);
     } catch (err) {
-        if (err instanceof InvalidProductError) {
-            res.status(400).json({ error: "invalid_product", message: err.message });
-            return null;
-        }
+        if (respondProductError(res, err)) return null;
         throw err;
     }
 }
@@ -93,12 +142,88 @@ function bearer(req: Request): string | null {
     return token.trim();
 }
 
+function verifiedPayload(token: string): JwtPayload | null {
+    try {
+        const decoded = jwt.verify(token, jwtSecret(), { algorithms: ["HS256"] });
+        return typeof decoded === "object" && decoded !== null ? decoded as JwtPayload : null;
+    } catch {
+        return null;
+    }
+}
+
+function passwordSession(payload: JwtPayload): VerifiedPasswordSession | null {
+    const sub = payload.sub;
+    const tid = payload.tid;
+    const prd = payload.prd;
+    const email = payload.email;
+    const authVersion = payload.auth_version;
+    if (
+        typeof sub !== "string" || sub.length === 0 ||
+        typeof tid !== "string" || tid.length === 0 ||
+        !isProduct(prd) ||
+        payload.role !== "authenticated" ||
+        typeof email !== "string" || email.length === 0 ||
+        !Number.isSafeInteger(authVersion) || Number(authVersion) < 1
+    ) {
+        return null;
+    }
+
+    try {
+        const db = getDb();
+        const user = db.getUserById(sub);
+        if (
+            !user ||
+            user.password_disabled !== 0 ||
+            user.email !== email ||
+            user.auth_version !== authVersion ||
+            !db.getUserMembership(sub, tid, prd)
+        ) {
+            return null;
+        }
+        return {
+            sub,
+            tid,
+            prd,
+            role: "authenticated",
+            email,
+            auth_version: authVersion,
+            displayName: user.display_name || user.email,
+        };
+    } catch {
+        return null;
+    }
+}
+
+function opsSession(payload: JwtPayload): { sub: string; product: Product } | null {
+    if (
+        typeof payload.sub !== "string" ||
+        payload.sub.trim().length === 0 ||
+        typeof payload.scope !== "string" ||
+        Object.prototype.hasOwnProperty.call(payload, "tid") ||
+        Object.prototype.hasOwnProperty.call(payload, "prd") ||
+        Object.prototype.hasOwnProperty.call(payload, "email") ||
+        Object.prototype.hasOwnProperty.call(payload, "role") ||
+        Object.prototype.hasOwnProperty.call(payload, "auth_version")
+    ) {
+        return null;
+    }
+    const product = OPS_SESSION_PRODUCTS[payload.scope as OpsSessionScope];
+    return product ? { sub: payload.sub, product } : null;
+}
+
+/** Verify a password-auth token against the current durable user version and membership. */
+export function verifyPasswordSessionToken(token: string): VerifiedPasswordSession | null {
+    const payload = verifiedPayload(token);
+    return payload ? passwordSession(payload) : null;
+}
+
 /**
  * requireAuth — verify the HS256 JWT, set principal + ns tenant, else 401.
  *
- * New shape (password auth): { sub: principal, tid: tenant, prd?: product, ... }
- * Legacy shape (dev-login): { sub: tenantId, ... } — we treat sub as both for compat.
- * The ns tenant (tid or sub) is what all data-plane Handles are opened with.
+ * Password shape: { sub, tid, prd, role, email, auth_version } and every claim
+ * is checked against the current user plus exact membership. The only compat
+ * shape is an explicitly product-scoped ops token with identity in `sub` and no
+ * rich claims. Unscoped or unversioned historical tokens are denied.
  * The principal is the human identity for per-user memory / audit.
  */
 export function requireAuth(req: Request, res: Response, next: NextFunction): void {
@@ -107,65 +232,42 @@ export function requireAuth(req: Request, res: Response, next: NextFunction): vo
         res.status(401).json({ error: "unauthorized", message: "missing bearer token" });
         return;
     }
-    let payload: JwtPayload;
-    try {
-        // Pin the algorithm — never accept "none" or an RS/ES token signed by a
-        // key we don't control (the classic JWT alg-confusion footgun).
-        const decoded = jwt.verify(token, jwtSecret(), { algorithms: ["HS256"] });
-        if (typeof decoded !== "object" || decoded === null) {
-            throw new Error("token payload is not an object");
-        }
-        payload = decoded as JwtPayload;
-    } catch {
+    const payload = verifiedPayload(token);
+    if (!payload) {
         // Any verification failure (signature, expiry, alg, malformed) → deny.
         res.status(401).json({ error: "unauthorized", message: "invalid or expired token" });
         return;
     }
     const sub = payload.sub;
-    if (typeof sub !== "string" || sub.length === 0) {
+    if (typeof sub !== "string" || sub.trim().length === 0) {
         res.status(401).json({ error: "unauthorized", message: "token missing subject" });
         return;
     }
-    // ── revocation: the token's auth_version must still be the principal's ─────────────
-    //
-    // Checked per request, against the row, because that is what makes a rotation
-    // effective without a deny-list: bumping the counter retires every outstanding token
-    // for that principal at once.
-    //
-    // Scoped to subjects that resolve to a real `users` row. A legacy dev token carries the
-    // tenant id as `sub` and matches no principal, so it keeps working — that escape hatch
-    // is gated by `SHINRAI_ALLOW_DEV_LOGIN` and documented above. A subject that IS a known
-    // principal gets no such latitude: unversioned, stale and forged all fail closed.
-    const principal = getDb().getUserById(sub);
-    if (principal) {
-        const claimed = payload.auth_version;
-        if (
-            principal.password_disabled ||
-            typeof claimed !== "number" ||
-            !Number.isInteger(claimed) ||
-            claimed !== principal.auth_version
-        ) {
-            res.status(401).json({ error: "unauthorized", message: "invalid or expired token" });
-            return;
-        }
+    const ops = opsSession(payload);
+    const session = ops ? null : passwordSession(payload);
+    if (!ops && !session) {
+        const message = Object.prototype.hasOwnProperty.call(payload, "prd") && !isProduct(payload.prd)
+            ? "token has an invalid product claim"
+            : "token session is stale or invalid";
+        res.status(401).json({ error: "unauthorized", message });
+        return;
     }
-
-    // tid takes precedence for the ns; fallback to sub keeps old dev tokens working.
-    const tid = (typeof payload.tid === "string" && payload.tid.length > 0 ? payload.tid : sub) as string;
-    const tokenProduct = payload.prd;
-    if (typeof tokenProduct === "string" && tokenProduct.length > 0) {
+    const tid = session?.tid ?? ops?.sub ?? sub;
+    const tokenProduct = session?.prd ?? ops?.product;
+    if (tokenProduct) {
+        let requestedProduct: Product;
         try {
-            const requestedProduct = currentProduct(req);
-            if (requestedProduct !== tokenProduct) {
-                res.status(403).json({
-                    error: "product_mismatch",
-                    message: "token product does not match request product",
-                });
-                return;
-            }
+            requestedProduct = currentProduct(req);
         } catch (err) {
-            if (!(err instanceof InvalidProductError)) throw err;
-            // productOf() maps the invalid/missing product header to a 400 after auth.
+            if (respondProductError(res, err)) return;
+            throw err;
+        }
+        if (requestedProduct !== tokenProduct) {
+            res.status(403).json({
+                error: "product_mismatch",
+                message: "token product does not match request product",
+            });
+            return;
         }
     }
     (res.locals as AuthedLocals).userId = sub;
@@ -173,8 +275,21 @@ export function requireAuth(req: Request, res: Response, next: NextFunction): vo
     next();
 }
 
-/** Mint a session JWT for either legacy (sub-only) or rich (sub+tid+prd) shapes. */
-export function mintAuthToken(claims: Record<string, unknown>): string {
+/** Mint a version-bound password token or an exact product-scoped ops token. */
+export function mintAuthToken(claims: PasswordSessionClaims | OpsSessionClaims): string {
+    const isPasswordClaims =
+        typeof (claims as PasswordSessionClaims).tid === "string" &&
+        isProduct((claims as PasswordSessionClaims).prd) &&
+        (claims as PasswordSessionClaims).role === "authenticated" &&
+        typeof (claims as PasswordSessionClaims).email === "string" &&
+        Number.isSafeInteger((claims as PasswordSessionClaims).auth_version) &&
+        (claims as PasswordSessionClaims).auth_version >= 1;
+    const isOpsClaims =
+        typeof claims.sub === "string" && claims.sub.trim().length > 0 &&
+        Object.prototype.hasOwnProperty.call(OPS_SESSION_PRODUCTS, (claims as OpsSessionClaims).scope);
+    if (!isPasswordClaims && !isOpsClaims) {
+        throw new Error("refusing to mint an unversioned or unscoped auth token");
+    }
     const secret = jwtSecret();
     return jwt.sign(claims, secret, { algorithm: "HS256", expiresIn: "12h" });
 }

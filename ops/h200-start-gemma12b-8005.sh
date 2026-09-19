@@ -14,6 +14,16 @@ MODEL="${GEMMA12B_MODEL:-$HOME/ansh/models/gemma-4-12B-it/gemma-4-12B-it-qat-UD-
 MMPROJ="${GEMMA12B_MMPROJ:-$HOME/ansh/models/gemma-4-12B-it/mmproj-F16.gguf}"
 PORT="${GEMMA12B_PORT:-8005}"
 ALIAS="${GEMMA12B_ALIAS:-factory-vision}"
+SPARK_ROOT="${SPARK_ROOT:-$HOME/ansh/shinrai/shinrai_new/projects/spark}"
+PLUGIN_DIR="${SPARK_ROOT}/models/gemma-4-12b-it"
+
+# Prefer staged Spark plugin artifacts when present (swap = replace that folder).
+if [[ -z "${GEMMA12B_MODEL:-}" && -e "$PLUGIN_DIR/weights.gguf" ]]; then
+  MODEL="$PLUGIN_DIR/weights.gguf"
+fi
+if [[ -z "${GEMMA12B_MMPROJ:-}" && -e "$PLUGIN_DIR/mmproj.gguf" ]]; then
+  MMPROJ="$PLUGIN_DIR/mmproj.gguf"
+fi
 
 # Fall back to older classic Q4_K_M if latest QAT UD-Q4 not present yet.
 if [[ ! -f "$MODEL" && -f "$HOME/ansh/models/gemma-4-12B-it/gemma-4-12B-it-Q4_K_M.gguf" ]]; then

@@ -44,6 +44,23 @@ capabilities:
   max_context: 32768
   supports_chunked_prefill: true
 
+  # ─── PROMPT FRAMING ──────────────────────────────────────────────────────────────────────
+  # [ARCH] ChatML. Declared for the same reason as every other manifest field: /v1/generate
+  # applies no template, and the alternative to declaring it is a consumer guessing from the
+  # model name. This family DOES have a native system turn, framed exactly like the others.
+  chat_template:
+    system_role: native
+    system:
+      prefix: "<|im_start|>system\n"
+      suffix: "<|im_end|>\n"
+    user:
+      prefix: "<|im_start|>user\n"
+      suffix: "<|im_end|>\n"
+    assistant:
+      prefix: "<|im_start|>assistant\n"
+      suffix: "<|im_end|>\n"
+    generation_prefix: "<|im_start|>assistant\n"
+    stop: ["<|im_end|>"]
 resources:
   quantization: q4_k_m
   # [MEASURED] main GGUF + mmproj bytes staged on H200 2026-08-08 (admission must cover both).

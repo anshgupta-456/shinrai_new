@@ -1,0 +1,2 @@
+scope,dataset_doc_id,file_id,ocr_used,doc_lane,page_count,chars,chars_per_page,ocr_signal,density_ok,verdict,detail
+preflight,ocr_probe,file_b217f552748f4204b0d3,True,,1,282,282,True,True,PASS,chunks=1 lane=None ocr_used=True

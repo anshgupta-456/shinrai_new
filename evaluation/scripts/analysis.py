@@ -109,6 +109,7 @@ def question_signals(
     numeric_tolerant: bool = True,
     rel_tol: float = 0.01,
     abs_tol: float = 0.5,
+    span_containment: bool = True,
 ) -> dict[str, Any]:
     """Everything the per-document + failure passes need, computed once. Scoring
     goes through the SAME ``score_answer`` authority as compute_metrics, so the
@@ -123,6 +124,7 @@ def question_signals(
         sc = score_answer(
             pred_raw, gold, f1_threshold,
             numeric_tolerant=numeric_tolerant, rel_tol=rel_tol, abs_tol=abs_tol,
+            span_containment=span_containment,
         )
         f1 = sc["f1"]
         answer_ok = sc["accurate"]
@@ -163,6 +165,7 @@ def per_document_metrics(
     numeric_tolerant: bool = True,
     rel_tol: float = 0.01,
     abs_tol: float = 0.5,
+    span_containment: bool = True,
 ) -> list[dict[str, Any]]:
     """Group questions by their primary document → accuracy / recall / latency /
     citation-accuracy per document."""
@@ -174,6 +177,7 @@ def per_document_metrics(
         by_doc[doc].append(question_signals(
             r, primary_k, f1_threshold,
             numeric_tolerant=numeric_tolerant, rel_tol=rel_tol, abs_tol=abs_tol,
+            span_containment=span_containment,
         ))
         doc_dataset.setdefault(doc, q.get("dataset", "") or r.get("dataset", ""))
 
@@ -210,12 +214,14 @@ def classify_failures(
     numeric_tolerant: bool = True,
     rel_tol: float = 0.01,
     abs_tol: float = 0.5,
+    span_containment: bool = True,
 ) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
     for r in rows:
         sig = question_signals(
             r, primary_k, f1_threshold,
             numeric_tolerant=numeric_tolerant, rel_tol=rel_tol, abs_tol=abs_tol,
+            span_containment=span_containment,
         )
         q = questions_map.get(r.get("question_id", ""), {})
         # a "failure" = errored, wrong answer, retrieval missed the relevant doc,

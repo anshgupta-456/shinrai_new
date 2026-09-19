@@ -148,6 +148,9 @@ def _safe_suffix(filename: str) -> str:
     return f".{ext}" if _SAFE_EXT.fullmatch(ext) else ".bin"
 
 
+OCR_LANGUAGE = (os.environ.get("SHINRAI_OCR_LANGUAGE") or "ja").strip() or "ja"
+
+
 class LiteParseTextParser:
     """Implements interfaces.TextParser via LiteParse 2.0.7."""
 
@@ -174,7 +177,12 @@ class LiteParseTextParser:
         if self.ocr_server_url:
             kwargs["ocr_enabled"] = True
             kwargs["ocr_server_url"] = self.ocr_server_url
-            kwargs["ocr_language"] = "ja"
+            # "ja" keeps a JA-only OCR server working unchanged. Set
+            # SHINRAI_OCR_LANGUAGE=auto against a server that also has the
+            # Latin model: PaddleOCR-japan transliterates Latin text into
+            # kana lookalikes ("macro avg" -> "MaCrO コVB"), so a non-JA page
+            # must be re-read by the en engine (ocr-server picks per page).
+            kwargs["ocr_language"] = OCR_LANGUAGE
         else:
             # A11: never let the bundled-Tesseract path engage
             kwargs["ocr_enabled"] = False

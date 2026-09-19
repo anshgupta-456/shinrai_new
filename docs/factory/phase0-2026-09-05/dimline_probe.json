@@ -1,0 +1,112 @@
+[
+  {
+    "pair": "complex_drawing_1",
+    "ink_pct": 3.693485285540896,
+    "thin_pct": 0.18649138569694676,
+    "thin_runs": [
+      16,
+      0
+    ],
+    "thin_dims": [
+      0,
+      0
+    ],
+    "full_runs": [
+      173,
+      225
+    ],
+    "full_dims": [
+      31,
+      24
+    ],
+    "live": 0
+  },
+  {
+    "pair": "complex_drawing_2",
+    "ink_pct": 5.587579010419129,
+    "thin_pct": 0.9262905691902713,
+    "thin_runs": [
+      142,
+      88
+    ],
+    "thin_dims": [
+      1,
+      7
+    ],
+    "full_runs": [
+      307,
+      300
+    ],
+    "full_dims": [
+      107,
+      78
+    ],
+    "live": 8
+  },
+  {
+    "pair": "easy_drawing_1",
+    "ink_pct": 3.9833980938832494,
+    "thin_pct": 1.3168020521590422,
+    "thin_runs": [
+      28,
+      33
+    ],
+    "thin_dims": [
+      1,
+      0
+    ],
+    "full_runs": [
+      58,
+      63
+    ],
+    "full_dims": [
+      11,
+      16
+    ],
+    "live": 1
+  },
+  {
+    "pair": "normaldrawing_1",
+    "ink_pct": 4.691147126966397,
+    "thin_pct": 0.0021365924052211566,
+    "thin_runs": [
+      0,
+      0
+    ],
+    "thin_dims": [
+      0,
+      0
+    ],
+    "full_runs": [
+      302,
+      366
+    ],
+    "full_dims": [
+      35,
+      47
+    ],
+    "live": 0
+  },
+  {
+    "pair": "normaldrawing_2",
+    "ink_pct": 2.3255321029822373,
+    "thin_pct": 0.2630078377628075,
+    "thin_runs": [
+      3,
+      1
+    ],
+    "thin_dims": [
+      0,
+      0
+    ],
+    "full_runs": [
+      31,
+      54
+    ],
+    "full_dims": [
+      6,
+      5
+    ],
+    "live": 0
+  }
+]

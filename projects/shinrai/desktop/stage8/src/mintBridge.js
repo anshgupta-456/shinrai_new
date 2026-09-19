@@ -83,13 +83,32 @@ function payloadFor(action_kind, args) {
         value: String(args.value || ""),
         dual_write: args.dual_write === true,
       };
+    // Education. These MUST mirror the Python mint schemas
+    // (agents/shinrai/tools/grading_commit.py · exam_publish.py) field for
+    // field: the executors read `submission_id` (NOT student_id) and the
+    // cockpits read the gradesheet / questions back off the landed record. A
+    // field dropped here is a field the teacher never sees and the executor
+    // never gets — grading_commit used to emit student_id and would have
+    // thrown "requires submission_id" at landing.
     case "grading_commit":
       return {
-        student_id: String(args.student_id || ""),
+        submission_id: String(args.submission_id || ""),
         score: String(args.score || ""),
+        per_question_json: String(args.per_question_json || ""),
+        rubric_file_id: String(args.rubric_file_id || ""),
+        rubric_notes: String(args.rubric_notes || ""),
+        feedback_md: String(args.feedback_md || ""),
       };
     case "exam_publish":
-      return { exam_id: String(args.exam_id || "") };
+      return {
+        exam_id: String(args.exam_id || ""),
+        title: String(args.title || ""),
+        questions_json: String(args.questions_json || ""),
+        source_file_ids: String(args.source_file_ids || ""),
+        audience: String(args.audience || ""),
+        opens_at: String(args.opens_at || ""),
+        notes: String(args.notes || ""),
+      };
     case "task_create":
     case "task_update":
       return { title: String(args.title || ""), body: String(args.body || "") };

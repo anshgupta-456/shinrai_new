@@ -155,3 +155,23 @@ def test_chunk_anchors_survive_index_and_search(client):
     assert rows[0]["bbox"] == [10.5, 20.5, 300.0, 40.25]
     assert rows[1]["page_start"] == 2 and rows[1]["page_end"] == 3
     assert rows[1]["bbox"] is None
+
+
+def test_search_results_include_document_source_kind(client):
+    index_doc(client, doc_id="scan1", chunks=[
+        {"index": 0, "content": "alpha: handwritten 12.5 percent", "char_start": 0, "char_end": 30, "page_start": 1, "page_end": 1},
+    ])
+    # conftest index_doc defaults source_kind=pdf; override with OCR
+    from tests.conftest import NS
+    client.post("/index", json={
+        **NS,
+        "document_id": "hw1",
+        "title": "notes.jpg",
+        "source_kind": "ocr",
+        "chunks": [
+            {"index": 0, "content": "alpha: chart 12.5", "char_start": 0, "char_end": 16, "page_start": 1, "page_end": 1},
+        ],
+    })
+    body = search(client, "alpha: chart").json()
+    kinds = {r["document_id"]: r.get("source_kind") for r in body["results"]}
+    assert kinds.get("hw1") == "ocr"

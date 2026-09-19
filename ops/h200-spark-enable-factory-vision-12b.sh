@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Enable+flip Spark alias factory-vision-12b → gemma-4-12b-it (Factory 12B vision).
+# Enable+flip Spark role factory-vision-12b (default plugin gemma-4-12b-it).
+# Replace later: bash ops/spark-role-bind.sh bind factory-vision-12b <plugin-dir>
 # Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
 #
 # Prerequisites:
@@ -16,13 +17,16 @@
 #
 # Run ON H200:
 #   bash ops/h200-spark-enable-factory-vision-12b.sh
+#   bash ops/h200-spark-enable-factory-vision-12b.sh <plugin-dir-name>
 set -euo pipefail
 
 SPARK_ROOT="${SPARK_ROOT:-$HOME/ansh/shinrai/shinrai_new/projects/spark}"
 ADMIN="${SPARK_ADMIN_URL:-http://127.0.0.1:8900}"
 GATEWAY="${SIL_SPARK_BASE_URL:-http://127.0.0.1:8900}"
-PLUGIN="$SPARK_ROOT/models/gemma-4-12b-it"
-ALIAS="${GEMMA12B_SPARK_ALIAS:-factory-vision-12b}"
+PLUGIN_NAME="${1:-gemma-4-12b-it}"
+PLUGIN="$SPARK_ROOT/models/${PLUGIN_NAME}"
+# Dual aliases match aliases_for(factory-vision-12b): Spark name + engine served_name.
+ALIASES=(factory-vision-12b factory-vision)
 
 cd "$SPARK_ROOT"
 
@@ -76,17 +80,19 @@ if [[ "$code" != "200" ]] && ! grep -q already_resident /tmp/fv12-enable.json 2>
   exit 1
 fi
 
-echo "== flip alias $ALIAS =="
-code="$(curl -sS -o /tmp/fv12-flip.json -w '%{http_code}' \
-  "${AUTH_HDR[@]}" \
-  -X POST "$GATEWAY/admin/aliases/${ALIAS}/flip" \
-  -H 'Content-Type: application/json' \
-  -d "{\"new_digest\":\"$DIGEST\"}" || true)"
-echo "  flip http=$code $(cat /tmp/fv12-flip.json || true)"
-[[ "$code" == "200" ]] || { echo "ERROR: flip failed — alias may need registry declare first" >&2; exit 1; }
+echo "== flip aliases ${ALIASES[*]} =="
+for ALIAS in "${ALIASES[@]}"; do
+  code="$(curl -sS -o /tmp/fv12-flip.json -w '%{http_code}' \
+    "${AUTH_HDR[@]}" \
+    -X POST "$GATEWAY/admin/aliases/${ALIAS}/flip" \
+    -H 'Content-Type: application/json' \
+    -d "{\"new_digest\":\"$DIGEST\"}" || true)"
+  echo "  flip $ALIAS http=$code $(cat /tmp/fv12-flip.json || true)"
+  [[ "$code" == "200" ]] || { echo "ERROR: flip failed for $ALIAS — alias may need registry declare first" >&2; exit 1; }
+done
 
 echo
-echo "OK — Spark alias $ALIAS → factory-vision"
+echo "OK — Spark aliases factory-vision-12b + factory-vision"
 echo "Laptop cutover:"
 echo "  FACTORY_12B_PLANE=spark"
 echo "  FACTORY_12B_VISION_URL=http://127.0.0.1:8900/v1"

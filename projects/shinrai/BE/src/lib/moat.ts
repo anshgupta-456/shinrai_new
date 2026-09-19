@@ -50,6 +50,48 @@ export function moatSecret(): string | null {
 }
 
 /**
+ * The VERIFIED body of a signed draft, flattened to string leaves — or null for
+ * anything unverifiable.
+ *
+ * This existed twice before it existed here: `agentRuntime.advisoryBodyOf` (for
+ * the advisory checks) and `approvals.displayBodyOf` (for the card), differing
+ * only in whether fields were truncated. A third copy was about to be written
+ * for the Education routines, and D-003 already priced what duplicated readers
+ * of a moat payload cost: the two drifted, and a row whose evidence quote was
+ * NOT found rendered clean. One copy, three callers.
+ *
+ * NEVER an authorization path. Verifying here is a READ: it proves the body
+ * being displayed or reasoned about is the body that was SIGNED. Landing still
+ * happens solely in `POST /agent/approve`, and Core never re-signs.
+ *
+ * @param maxFieldLen truncate each value (the card's need); omit for full values.
+ */
+export function verifiedDraftBody(
+    token: string,
+    opts: { secret?: string | null; maxFieldLen?: number } = {},
+): Record<string, string> | null {
+    const secret = opts.secret !== undefined ? opts.secret : moatSecret();
+    if (secret === null || secret === undefined) return null;
+    const verdict = verifyApprovalToken(token, secret);
+    if (!verdict.ok || verdict.payload === undefined) return null;
+    const raw = verdict.payload["body"];
+    if (typeof raw !== "string") return null;
+    try {
+        const parsed = JSON.parse(raw) as unknown;
+        if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+        const out: Record<string, string> = {};
+        for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+            if (v === undefined || v === null) continue;
+            const s = String(v);
+            out[k] = opts.maxFieldLen === undefined ? s : s.slice(0, opts.maxFieldLen);
+        }
+        return out;
+    } catch {
+        return null;
+    }
+}
+
+/**
  * Boot self-test: mint+verify a throwaway token round-trip, and prove a
  * wrong-secret verify REJECTS. Throws on any failure — a BE whose verifier is
  * broken must not come up looking healthy. No-op (returns false) when the

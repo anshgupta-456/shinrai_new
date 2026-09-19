@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { FileDocViewer } from "@/components/files/FileDocViewer";
 import {
     Upload, FileImage, FolderOpen, Link2, Pencil, Layers, Play,
     Download, Box, FileCode2, Table2, Send, Sparkles, Languages, Activity,
@@ -171,7 +172,7 @@ function isClarifyJob(job: FactoryJob | null): boolean {
     if (!job) return false;
     // Terminal clarify must win even when IR is thin — otherwise the UI shows
     // "Failed / Upload failed" for honest needs_clarify geometry reviews.
-    if (job.status === "needs_clarify") return true;
+    if (job.status === "needs_clarify" || job.status === "proposed") return true;
     if (hasHardClarifyBlockers(job)) return true;
     if (!job.ir) return false;
     return isVisionDegraded(job);
@@ -234,14 +235,14 @@ function clarifyFailureNote(job: FactoryJob | null, locale: string, fallback: st
     }
     // vision_degraded + real bolt/disk geometry ≠ "OCR could not infer geometry"
     if ((meta as Record<string, unknown>).vision_degraded) {
-        if (meta.ocr_bolt_repair || irHasDrawableGeometry(job)) {
+        if ((meta as Record<string, unknown>).ocr_bolt_repair || irHasDrawableGeometry(job)) {
             return locale === "ja"
                 ? "ビジョン確信度が低めです — 外径・板厚・穴位置を確認してから Generate してください。"
                 : "Vision confidence is low — confirm OD, thickness, and hole layout, then Generate.";
         }
         return fallback;
     }
-    if (job.status === "needs_clarify") {
+    if (job.status === "needs_clarify" || job.status === "proposed") {
         return locale === "ja"
             ? "確認が必要です — Review で寸法を確認して Generate してください。"
             : "Needs review — confirm dimensions in Review, then Generate.";
@@ -525,7 +526,7 @@ export default function FactorySketchPage() {
             const pipelineCb = pipelineCallbacks(src, startedRef);
             try {
                 let result = await fetchFactoryJob(opts, jobId);
-                if (!["ready", "failed", "needs_clarify"].includes(result.status)) {
+                if (!["ready", "failed", "needs_clarify", "proposed"].includes(result.status)) {
                     publishSketchPipelineStart(result.id, src);
                     setPipelineStage(pipelineStageFromStatus(result.status));
                     result = await waitForFactoryJob(opts, jobId, pipelineCb);
@@ -546,7 +547,7 @@ export default function FactorySketchPage() {
                 // Upload already created this job — never say "Upload failed" on hydrate.
                 try {
                     const recovered = await fetchFactoryJob(opts, jobId);
-                    if (["ready", "failed", "needs_clarify"].includes(recovered.status)) {
+                    if (["ready", "failed", "needs_clarify", "proposed"].includes(recovered.status)) {
                         publishSketchPipelineEnd(recovered, Date.now() - startedRef.t, src);
                         setPipelineStage(recovered.status);
                         await applyJobResult(recovered);
@@ -1457,7 +1458,12 @@ export default function FactorySketchPage() {
                                 </div>
                             ) : sourceBlob ? (
                                 sourceKind === "pdf" ? (
-                                    <object data={sourceBlob} type="application/pdf" aria-label={messages.factorySourceSketch} className="h-[50vh] w-full" />
+                                    /* Our own pdf.js viewer, not <object type="application/pdf">:
+                                       that hands the file to the browser's PDF plugin, and this
+                                       app renders everything itself. */
+                                    <div className="h-[50vh] w-full">
+                                        <FileDocViewer url={sourceBlob} name={messages.factorySourceSketch} />
+                                    </div>
                                 ) : (
                                     /* eslint-disable-next-line @next/next/no-img-element */
                                     <img src={sourceBlob} alt={messages.factorySourceSketch} className="max-h-[60vh] w-full object-contain" />

@@ -119,6 +119,8 @@ if [[ "$SKIP_RESTART" != "1" ]]; then
   export SPARK_ENGINE__MODE=remote
   export SPARK_ENGINE__LAUNCH=spawn
   export SPARK_ENGINE__UDS_PATH=/tmp/spark-engine-multi.sock
+  # KV lease TTL tracks admission_timeout_ms; 200ms expires while queued_behind_work and sticks bulk queues.
+  export SPARK_SCHEDULER__ADMISSION_TIMEOUT_MS="${SPARK_SCHEDULER__ADMISSION_TIMEOUT_MS:-120000}"
   unset CUDA_VISIBLE_DEVICES || true
   export SIL_SPARK_BASE_URL="$GATEWAY"
   GPURUN_BIN="${GPURUN_BIN:-$(command -v gpurun || true)}"

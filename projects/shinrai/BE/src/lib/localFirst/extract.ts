@@ -30,6 +30,14 @@ export function resolveProductOcrEndpoint(env: NodeJS.ProcessEnv = process.env):
     ).replace(/\/$/, "");
 }
 
+/** Origin for ingest/PixelRAG (`${base}/v1/parse`). Compose name wins; plugin SIL is fallback. */
+export function productOcrBaseUrl(env: NodeJS.ProcessEnv = process.env): string | null {
+    const raw = ((env[UNLIMITED_OCR_ENV] || "").trim() || (env[PRODUCT_OCR_ENV] || "").trim())
+        .replace(/\/+$/, "")
+        .replace(/\/v1\/parse$/i, "");
+    return raw || null;
+}
+
 /** Refuse Spark /v1/ocr as product parse endpoint (P5-C4). */
 export function assertNotSparkOcr(endpoint: string): void {
     const u = String(endpoint || "").trim().toLowerCase();

@@ -217,7 +217,7 @@ deep-research 3-4× speedup, full IMAP verify. Live on the public domains.
 
 ### FACTORY SKU — sketch → parametric CAD → quote (manufacturing vertical)
 
-> **Detail:** `projects/shinrai/factory/docs/ROADMAP.md` (authoritative for FACTORY phases).
+> **Detail:** `docs/factory/ROADMAP.md` (authoritative for FACTORY phases).
 > **Founder deck:** `Shinrai-Factory/SHINRAI_Secure_Local_AI_JP.pdf` · `Shinrai_Secure_Local_AI_EN.pptx`.
 > End-to-end highway: scan/email → AI read → **CAD** → past-quote match → moat-gated send.
 

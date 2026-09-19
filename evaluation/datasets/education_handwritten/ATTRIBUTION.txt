@@ -1,0 +1,16 @@
+Education handwritten grading corpus (E-004)
+Sources:
+  - ai-forever/school_notebooks_EN (MIT) — https://huggingface.co/datasets/ai-forever/school_notebooks_EN
+  - HumynLabs/Handwritten-Computer-Science-Notes-Dataset (CC BY 4.0)
+  - Mendeley 10.17632/sf3kvjwknt.1 (CC BY 4.0) — NOT included: download host 403 from this network
+
+hw-english-01: en_hw2022_09_357.jpg subject=english
+hw-math-02: en_hw2022_08_IMG_20211001_134113.jpg subject=math
+hw-science-03: en_hw2022_07_IMG_20211001_135204.jpg subject=science
+hw-other-04: en_hw2022_11_365.jpg subject=other
+hw-english-05: en_hw2022_03_IMG_20211001_134513.jpg subject=english
+hw-math-06: en_hw2022_05_IMG_20211001_134332.jpg subject=math
+hw-science-07: en_hw2022_06_IMG_20211001_135140.jpg subject=science
+hw-other-08: en_hw2022_10_329.jpg subject=other
+hw-cs-pdf-01: CseGyan-Cpp-Notes-11.pdf subject=cs
+hw-cs-pdf-02: CseGyan-Cpp-Notes-12.pdf subject=cs

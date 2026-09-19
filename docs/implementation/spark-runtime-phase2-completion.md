@@ -148,7 +148,7 @@ The manifest schema already carries everything the model needs to declare:
 `runner`, `runner_image`, `arch`, `compute`, `quantization`, `weight_bytes`, `kv_bytes_per_token`,
 `kv_seq_const_bytes`, `global_layers`, `local_layers`, `n_kv_heads`, `head_dim`, `window`,
 `forbidden_flags`, `max_context`, `modalities`, `languages`
-([`models/manifest.py`](../../projects/spark/src/spark/models/manifest.py)). None of it needs a
+(`projects/spark/src/spark/models/manifest.py`). None of it needs a
 branch in Python.
 
 So M4 delivers a **manifest plus a generic engine adapter**, and the test of whether the boundary
@@ -158,7 +158,7 @@ regardless of whether Gemma 4 answers.
 
 **Where the model-specific data actually crosses into the engine process, confirmed by reading the
 wire contract rather than assumed:** `LoadProfile.engine_args`
-([`interfaces/runner.py:167`](../../projects/spark/src/spark/interfaces/runner.py:167)) is *"the
+(`projects/spark/src/spark/interfaces/runner.py`) is *"the
 resolved engine invocation, already checked against `policy.forbidden_flags`"* — a plain
 `tuple[str, ...]`, not a mapping, because argv order is meaningful and a bare flag like
 `--swa-full` has nowhere to live in a mapping. This settles a question the earlier draft of this
@@ -325,7 +325,7 @@ receiving tokens.
 
 ## 6. M7 — one image, both boxes
 
-**Rewritten 2026-07-29.** [`engine/Dockerfile`](../../projects/spark/engine/Dockerfile) previously
+**Rewritten 2026-07-29.** `projects/spark/engine/Dockerfile` previously
 targeted `nvcr.io/nvidia/l4t-cuda:12.2.2` — the **Jetson** line, wrong NVIDIA product family for a
 server-class DGX Spark regardless of CUDA version, and CUDA 12.2 predates Blackwell besides. It also
 never built or installed `llama-server` — only the Python `spark_engine` wrapper. A container built

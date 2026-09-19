@@ -35,6 +35,7 @@ export function pipelineStageFromStatus(status: string): SketchPipelineStage {
         case "ready":
             return "ready";
         case "needs_clarify":
+        case "proposed":
             return "clarify";
         case "failed":
             return "failed";

@@ -312,8 +312,7 @@ class OrchestratorResult:
 
 Every `StageOutcome` field is optional: a stage that only produces artifacts and says nothing
 still yields a valid trace entry. `applies()` returns `False` when a stage is legitimately not
-on this drawing's path — the VLM lane when Pipeline A has already cleared its confidence gate,
-for instance — which records as `SKIPPED`, not `FAIL`.
+on this drawing's path — the EUD lane when `FACTORY_EUD` is off, for instance — which records as `SKIPPED`, not `FAIL`.
 
 Stages **wrap existing functions**. The orchestrator owns sequencing and contracts; it does
 not reimplement extraction.

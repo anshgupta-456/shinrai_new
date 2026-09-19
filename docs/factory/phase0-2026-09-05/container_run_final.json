@@ -1,0 +1,110 @@
+[
+  {
+    "pair": "complex_drawing_1",
+    "job": "6679a663af03466b879518582515a59a",
+    "seconds": 31.6,
+    "status": "ready",
+    "readiness": "review_required",
+    "quote_ready": false,
+    "entities": 1,
+    "features": 0,
+    "plate": "660.0 x 350.0 x 0",
+    "artifacts": {
+      "scad": true,
+      "stl": true,
+      "step": true,
+      "dxf": true
+    },
+    "clarify": [
+      "dimension_mismatch",
+      "degraded_flat_plate"
+    ],
+    "errors": [],
+    "timeout": false
+  },
+  {
+    "pair": "complex_drawing_2",
+    "job": "a5abe0e82cfd4692bee93a30c68c9e7b",
+    "seconds": 21.9,
+    "status": "needs_clarify",
+    "readiness": "review_required",
+    "quote_ready": false,
+    "entities": 0,
+    "features": 0,
+    "plate": "(no rect)",
+    "artifacts": {},
+    "clarify": [
+      "multi_part_drawing",
+      "no_entities"
+    ],
+    "errors": [],
+    "timeout": false
+  },
+  {
+    "pair": "easy_drawing_1",
+    "job": "126c7abb208349e19e981237275d7102",
+    "seconds": 29.0,
+    "status": "ready",
+    "readiness": "review_required",
+    "quote_ready": false,
+    "entities": 1,
+    "features": 1,
+    "plate": "282.0 x 230.0 x 8.0",
+    "artifacts": {
+      "scad": true,
+      "stl": true,
+      "step": true,
+      "dxf": true
+    },
+    "clarify": [
+      "dimension_mismatch"
+    ],
+    "errors": [],
+    "timeout": false
+  },
+  {
+    "pair": "normaldrawing_1",
+    "job": "cdc5b3b4f318430c8895ede339928724",
+    "seconds": 122.1,
+    "status": "ready",
+    "readiness": "review_required",
+    "quote_ready": false,
+    "entities": 1,
+    "features": 1,
+    "plate": "1150.0 x 550.0 x 3.2",
+    "artifacts": {
+      "scad": true,
+      "stl": true,
+      "step": true,
+      "dxf": true
+    },
+    "clarify": [
+      "synthetic_dimension",
+      "dimension_mismatch"
+    ],
+    "errors": [],
+    "timeout": false
+  },
+  {
+    "pair": "normaldrawing_2",
+    "job": "7d7c1d284ecb4ce5bcfb6720817fe0c8",
+    "seconds": 25.5,
+    "status": "ready",
+    "readiness": "review_required",
+    "quote_ready": false,
+    "entities": 1,
+    "features": 1,
+    "plate": "702.0 x 94.0 x 2.0",
+    "artifacts": {
+      "scad": true,
+      "stl": true,
+      "step": true,
+      "dxf": true
+    },
+    "clarify": [
+      "dimension_mismatch"
+    ],
+    "errors": [],
+    "timeout": false
+  }
+]

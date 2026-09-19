@@ -1,0 +1,21 @@
+{
+  "class": "cad_ink",
+  "pipeline_version": "drawing_pipeline-0c",
+  "parts": 1,
+  "cam_primitives": [
+    "circle",
+    "circle",
+    "circle",
+    "circle",
+    "rectangle"
+  ],
+  "verify_status": "proposed",
+  "verify_checks": [
+    "topology",
+    "step_roundtrip",
+    "redimension",
+    "mass",
+    "unfold_roundtrip"
+  ],
+  "driving_false": []
+}

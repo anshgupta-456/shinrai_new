@@ -7,12 +7,7 @@
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-    Calendar,
-    CheckCircle2,
-    Clock,
-    FileUp,
     Mic,
-    Radio,
     Settings,
     Upload,
     Video,
@@ -21,6 +16,7 @@ import { SiGooglecalendar } from "react-icons/si";
 import { ApprovalCard } from "@/components/approvals/ApprovalCard";
 import { Markdown } from "@/components/trace/Markdown";
 import { MeetingAudio, type MeetingAudioHandle, type MeetingAudioPendingAction, type MeetingRecordingState } from "@/components/meetings/MeetingAudio";
+import { LiveCaptions } from "@/components/meetings/LiveCaptions";
 import {
     MeetingsActivityFeed,
     MeetingsAiPipeline,
@@ -28,7 +24,6 @@ import {
     MeetingsDayTimeline,
     MeetingsEmptyWorkspace,
     MeetingsFilterBar,
-    MeetingsKpiGrid,
     MeetingsPastRow,
     MeetingsQuickActions,
     MeetingsRecordingLive,
@@ -41,18 +36,19 @@ import {
     MEETINGS_CARD_HOVER,
     type ActivityItem,
     type AiStage,
-    type KpiCard,
     type PipelineStep,
 } from "@/components/meetings/meetings-ui";
 import { SkeletonThreadList } from "@/components/ui/Skeleton";
 import { useApp } from "@/lib/app-context";
 import {
+    agentApiBase,
     listApprovals,
     listCalendarEvents,
     listFiles,
     type ApprovalRow,
     type CalendarEventSummary,
     type FileRow,
+    isGoogleMeetUrl,
 } from "@/lib/coreClient";
 
 type Group = "today" | "upcoming" | "past";
@@ -154,6 +150,7 @@ export function MeetingsView({
             attendees: [],
             description: messages.adhocMeetingHint,
             status: "confirmed",
+            meet_url: "",
         };
     }, [messages.adhocMeetingTitle, messages.adhocMeetingHint]);
 
@@ -248,6 +245,11 @@ export function MeetingsView({
 
     const openAdhoc = () => pickMeeting(adhocEvent);
 
+    const joinGoogleMeet = (url: string) => {
+        if (!isGoogleMeetUrl(url)) return;
+        window.open(url, "_blank", "noopener,noreferrer");
+    };
+
     const requestRecord = useCallback(
         (opts?: { instant?: boolean }) => {
             if (opts?.instant || !selected) {
@@ -284,64 +286,6 @@ export function MeetingsView({
     const todayEvents = events.filter((e) => groupOf(e, now) === "today");
     const upcomingEvents = events.filter((e) => groupOf(e, now) === "upcoming");
     const pastEvents = events.filter((e) => groupOf(e, now) === "past");
-
-    const transcribingCount = allFiles.filter(
-        (f) => f.kind === "recording" && metaOf(f).status === "transcribing",
-    ).length;
-
-    const completedTodayCount = minutes.filter((m) => {
-        try {
-            const ts = JSON.parse(m.meta).committed_at ?? m.created_at;
-            if (!ts) return false;
-            const d = new Date(ts);
-            return d.toDateString() === now.toDateString();
-        } catch {
-            return false;
-        }
-    }).length;
-
-    const kpiCards: KpiCard[] = [
-        {
-            id: "today",
-            label: messages.todayMeetings,
-            value: todayEvents.length,
-            icon: <Calendar className="h-4 w-4" aria-hidden />,
-        },
-        {
-            id: "upcoming",
-            label: messages.upcoming,
-            value: upcomingEvents.length,
-            icon: <Clock className="h-4 w-4" aria-hidden />,
-        },
-        {
-            id: "recording",
-            label: locale === "ja" ? "録音中" : "Recording now",
-            value: recordingLive ? 1 : 0,
-            tone: recordingLive ? "live" : "default",
-            icon: <Radio className="h-4 w-4" aria-hidden />,
-        },
-        {
-            id: "pending",
-            label: messages.pendingApproval,
-            value: pending.length || pendingMinutesCount,
-            tone: pending.length > 0 ? "warn" : "default",
-            icon: <CheckCircle2 className="h-4 w-4" aria-hidden />,
-        },
-        {
-            id: "processing",
-            label: locale === "ja" ? "文字起こし中" : "Transcribing",
-            value: transcribingCount,
-            tone: transcribingCount > 0 ? "warn" : "default",
-            icon: <FileUp className="h-4 w-4" aria-hidden />,
-        },
-        {
-            id: "done",
-            label: locale === "ja" ? "本日完了" : "Completed today",
-            value: completedTodayCount,
-            tone: completedTodayCount > 0 ? "success" : "default",
-            icon: <Video className="h-4 w-4" aria-hidden />,
-        },
-    ];
 
     const tomorrow = new Date(now);
     tomorrow.setDate(tomorrow.getDate() + 1);
@@ -570,14 +514,16 @@ export function MeetingsView({
             hint:
                 calendarConnected
                     ? locale === "ja"
-                        ? "今日の予定から選択"
-                        : "Pick from today's schedule"
+                        ? "Meet がある予定は新しいタブで開きます"
+                        : "Opens Google Meet when the event has a room"
                     : messages.meetingsCommandCoverageOptional,
-            icon: <Calendar className="h-5 w-5" aria-hidden />,
+            icon: <Video className="h-5 w-5" aria-hidden />,
             onClick: () => {
                 const next = todayEvents[0] ?? upcomingEvents[0];
-                if (next) pickMeeting(next);
-                else openAdhoc();
+                if (next) {
+                    pickMeeting(next);
+                    if (next.meet_url) joinGoogleMeet(next.meet_url);
+                } else openAdhoc();
             },
         },
         {
@@ -638,8 +584,6 @@ export function MeetingsView({
             />
 
             <MeetingsQuickActions actions={quickActions} />
-
-            <MeetingsKpiGrid cards={kpiCards} />
 
             <MeetingsFilterBar
                 search={search}
@@ -729,6 +673,9 @@ export function MeetingsView({
                                 title: d.title,
                                 summary: d.summary,
                                 expires_at: d.expires_at,
+                                body: d.body,
+                                body_unavailable: d.body_unavailable,
+                                meta: d.meta,
                             }}
                             onResolved={() => void refresh()}
                         />
@@ -757,11 +704,23 @@ export function MeetingsView({
                             </p>
                         )}
                     </div>
-                    {selected && (
-                        <span className="rounded-full border border-slate-200 bg-slate-50 px-3 py-1 text-xs text-slate-600">
-                            {durationLabel(selected.starts_at, selected.ends_at, locale)}
-                        </span>
-                    )}
+                    <div className="flex flex-wrap items-center gap-2">
+                        {selected?.meet_url ? (
+                            <button
+                                type="button"
+                                className={MEETINGS_BTN_PRIMARY}
+                                onClick={() => joinGoogleMeet(selected.meet_url)}
+                            >
+                                <Video className="mr-1.5 inline h-3.5 w-3.5" aria-hidden />
+                                {messages.joinGoogleMeet}
+                            </button>
+                        ) : null}
+                        {selected && (
+                            <span className="rounded-full border border-slate-200 bg-slate-50 px-3 py-1 text-xs text-slate-600">
+                                {durationLabel(selected.starts_at, selected.ends_at, locale)}
+                            </span>
+                        )}
+                    </div>
                 </div>
 
                 {!selected ? (
@@ -806,11 +765,26 @@ export function MeetingsView({
                     </>
                 )}
 
+                {/* Live captions for the meeting being captured. Audio goes up as
+                    PCM chunks and captions come back on the existing SSE; the
+                    recorder above is unaffected and keeps producing the archive. */}
+                {session?.token && (
+                    <LiveCaptions
+                        meetingId={captureMeeting.event_id}
+                        apiBase={agentApiBase()}
+                        token={session.token}
+                        product={product}
+                        locale={locale === "ja" ? "ja" : "en"}
+                        onFinal={() => syncFromBackend()}
+                    />
+                )}
+
                 <MeetingAudio
                     ref={audioRef}
                     meetingId={captureMeeting.event_id}
                     meetingTitle={captureMeeting.title}
                     files={allFiles}
+                    attendees={captureMeeting.attendees}
                     onChanged={syncFromBackend}
                     onRecordingChange={setRecordingLive}
                     onRecordingStateChange={setRecordingUi}

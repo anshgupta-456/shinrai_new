@@ -12,19 +12,34 @@
 import { randomUUID } from "node:crypto";
 import { raw, Router } from "express";
 import { productOf, requireAuth, tenantOf } from "../middleware/auth.ts";
-import { openNs } from "../lib/nsDb.ts";
+import { openMirrorStore } from "../lib/localFirst/index.ts";
 import { extOf, putBlob } from "../lib/blobStore.ts";
 import { MEETING_AUDIO_EXT_SET } from "../lib/audioFormats.ts";
 import { warmPlaybackCache } from "../lib/audioPlayback.ts";
-import { brainBaseUrl, index } from "../lib/gbrainClient.ts";
+import { brainBaseUrl, documentText, index, type IndexArgs } from "../lib/gbrainClient.ts";
+import { toBrainIndexChunk } from "../lib/brainIndexChunk.ts";
+import { withContextualIndexArgs } from "../lib/contextualPrefix.ts";
+import { identityExcerptFromChunks, withIdentityIndexArgs } from "../lib/identityLlm.ts";
+import { TRANSCRIPT_CHUNK_MAX_CHARS } from "../lib/transcriptChunks.ts";
 import { qwen9bDocChunks } from "../lib/qwen9bDoc.ts";
 import { pixelragDocChunks } from "../lib/pixelragDoc.ts";
+import {
+    chunkTextLength,
+    enrichedTextIsSafeToReplace,
+    shouldVisionEnrich,
+} from "../lib/visionEnrichment.ts";
 import type { Product } from "../lib/product.ts";
+import { knowledgeIngestMeta, mergeKnowledgeMeta } from "../lib/knowledgeGate.ts";
+import { agentParallelism } from "../lib/agentParallelism.ts";
+import { maybeQueueExamDraft, maybeQueueSubmissionGrade } from "../lib/educationRoutines.ts";
+import { extractedTextFromChunks } from "../lib/extractedText.ts";
 import {
     isLocalFirst,
     LocalFirstConfigError,
+    localDocumentText,
     localIngest,
     openLocalChatStore,
+    productOcrBaseUrl,
 } from "../lib/localFirst/index.ts";
 
 const MAX_UPLOAD_BYTES = 25 * 1024 * 1024;
@@ -55,8 +70,25 @@ const SUPPORTED_DOCUMENT_EXTS = new Set([
 ]);
 const DOCUMENT_INGEST_CONCURRENCY = Math.max(
     1,
-    Math.min(Number(process.env.SHINRAI_DOCUMENT_INGEST_CONCURRENCY) || 1, 4),
+    Math.min(Number(process.env.SHINRAI_DOCUMENT_INGEST_CONCURRENCY) || agentParallelism(), 4),
 );
+
+function mapBrainIndexChunks(
+    chunks: unknown[],
+    bboxFor?: (content: string, page: number) => number[] | null,
+): NonNullable<ReturnType<typeof toBrainIndexChunk>>[] {
+    const out: NonNullable<ReturnType<typeof toBrainIndexChunk>>[] = [];
+    for (const [i, chunk] of chunks.slice(0, MAX_INDEX_CHUNKS).entries()) {
+        const o = (chunk ?? {}) as Record<string, unknown>;
+        const content =
+            typeof o.text === "string" ? o.text : typeof o.content === "string" ? o.content : "";
+        const page = typeof o.page_start === "number" ? o.page_start : 1;
+        const bbox = bboxFor ? (content ? bboxFor(content, page) : null) : null;
+        const row = toBrainIndexChunk(o, i, bbox);
+        if (row) out.push(row);
+    }
+    return out;
+}
 
 // ONE ingest entry across modalities (the OmniParse pattern, natively):
 // audio routes to the on-prem ASR sidecar instead of the doc sidecar.
@@ -95,7 +127,8 @@ function drainDocumentIngestQueue(): void {
     }
 }
 
-function enqueueUnlimitedOcrEnrichment(job: QueuedDocumentJob): void {
+function enqueueUnlimitedOcrEnrichment(job: QueuedDocumentJob, sourceKind?: string | null): void {
+    if (!shouldVisionEnrich(job.filename, sourceKind)) return;
     unlimitedOcrChain = unlimitedOcrChain
         .catch(() => {
             /* keep the enrichment queue alive */
@@ -116,8 +149,7 @@ function sidecarUrl(): string {
  *  Opt-in: unset → deterministic-only. The BE owns this HTTP call (the ingest
  *  sidecar is no-egress by doctrine D1). */
 function unlimitedOcrUrl(): string | null {
-    const u = (process.env.SHINRAI_UNLIMITED_OCR_URL || "").trim();
-    return u || null;
+    return productOcrBaseUrl();
 }
 
 /** When the Unlimited-OCR lane is configured, fetch structured markdown and
@@ -128,6 +160,7 @@ async function hybridDocChunks(
     bytes: Buffer,
     filename: string,
 ): Promise<unknown[] | null> {
+    if (!shouldVisionEnrich(filename)) return null;
     const side = sidecarUrl();
     const lane = (process.env.SHINRAI_DOC_LANE || "pixelrag").trim().toLowerCase();
     if (lane === "pixelrag") {
@@ -137,8 +170,8 @@ async function hybridDocChunks(
     if (lane === "unlimited-ocr") {
         return unlimitedOcrChunks(bytes, filename);
     }
-    const qwen = await qwen9bDocChunks(bytes, filename, side);
-    if (qwen?.length) return qwen;
+    const visionChunks = await qwen9bDocChunks(bytes, filename, side);
+    if (visionChunks?.length) return visionChunks;
     return unlimitedOcrChunks(bytes, filename);
 }
 
@@ -162,7 +195,7 @@ async function unlimitedOcrChunks(
             return null;
         }
         const pbody = (await pr.json()) as { markdown?: string };
-        const md = (pbody?.markdown || "").trim();
+        const md = (pbody?.markdown || "").trim().replace(/\[Non-Text\]/gi, "").replace(/\n{3,}/g, "\n\n").trim();
         if (!md) return null;
         const cr = await fetch(`${sidecarUrl()}/chunk-markdown`, {
             method: "POST",
@@ -183,6 +216,63 @@ async function unlimitedOcrChunks(
     }
 }
 
+/** GBrain documents.source_kind for later query-time OCR vision. PixelRAG
+ *  re-index must not drop this or search hits default to `text`. */
+function brainIndexSourceKind(parsed: {
+    source_kind?: unknown;
+    ocr_used?: unknown;
+}): string | undefined {
+    const kind =
+        typeof parsed.source_kind === "string" && parsed.source_kind.trim()
+            ? parsed.source_kind.trim().slice(0, 64)
+            : "";
+    if (parsed.ocr_used === true) {
+        const k = kind.toLowerCase();
+        if (k === "office" || k === "meeting_transcript") return kind;
+        if (k === "image" || k === "image_ocr" || k === "pdf_ocr" || k === "ocr") return kind;
+        return "ocr";
+    }
+    return kind || undefined;
+}
+
+function sidecarIdentity(parsed: { identity?: unknown }): unknown | undefined {
+    const v = parsed.identity;
+    if (v && typeof v === "object" && !Array.isArray(v)) return v;
+    return undefined;
+}
+
+function sidecarQuality(parsed: { quality?: unknown }): unknown | undefined {
+    const v = parsed.quality;
+    if (v && typeof v === "object" && !Array.isArray(v)) return v;
+    return undefined;
+}
+
+function withBrainSourceKind(
+    args: IndexArgs,
+    parsed: { source_kind?: unknown; ocr_used?: unknown },
+): IndexArgs {
+    const source_kind = brainIndexSourceKind(parsed);
+    return source_kind ? { ...args, source_kind } : args;
+}
+
+function withBrainIndexFields(
+    args: IndexArgs,
+    parsed: { source_kind?: unknown; ocr_used?: unknown; identity?: unknown; quality?: unknown },
+): IndexArgs {
+    const identity = sidecarIdentity(parsed);
+    const quality = sidecarQuality(parsed);
+    let next = args;
+    if (identity !== undefined) next = { ...next, identity };
+    if (quality !== undefined) next = { ...next, quality };
+    return withBrainSourceKind(next, parsed);
+}
+
+async function prepareIndexArgs(args: IndexArgs, filename: string): Promise<IndexArgs> {
+    const excerpt = identityExcerptFromChunks(args.chunks ?? []);
+    const withId = await withIdentityIndexArgs(args, excerpt, filename);
+    return withContextualIndexArgs(withId);
+}
+
 async function audioIngestJob(opts: {
     tenant: string;
     product: string;
@@ -192,7 +282,7 @@ async function audioIngestJob(opts: {
     blobOk: boolean;
 }): Promise<void> {
     const { tenant, product, fileId, filename, bytes, blobOk } = opts;
-    const h = openNs(tenant, product as never);
+    const h = openMirrorStore(tenant, product as never);
     const setMeta = (meta: Record<string, unknown>) => {
         try {
             const row = h.getFile(fileId);
@@ -245,7 +335,7 @@ async function audioIngestJob(opts: {
             let buf = "";
             for (const seg of out.segments) {
                 const line = `[${seg.speaker} ${Math.floor(seg.start / 60)}:${String(Math.floor(seg.start % 60)).padStart(2, "0")}] ${seg.text}`;
-                if (buf.length + line.length > 900 && buf) {
+                if (buf.length + line.length > TRANSCRIPT_CHUNK_MAX_CHARS && buf) {
                     chunks.push({ index: chunks.length, content: buf });
                     buf = "";
                 }
@@ -258,11 +348,11 @@ async function audioIngestJob(opts: {
             await index(
                 tenant,
                 product as Product,
-                {
+                await prepareIndexArgs({
                     document_id: fileId,
                     title: filename,
                     chunks: chunks.slice(0, MAX_INDEX_CHUNKS),
-                },
+                }, filename),
                 { warnTag: "ingest-audio", keptNoun: "transcript kept", timeoutMs: BRAIN_TIMEOUT_MS },
             );
         }
@@ -284,7 +374,7 @@ async function documentIngestJob(opts: {
     blobExt: string;
 }): Promise<void> {
     const { tenant, product, fileId, filename, kind, folder, bytes, blobExt } = opts;
-    const h = openNs(tenant, product);
+    const h = openMirrorStore(tenant, product);
     const updateRow = (meta: Record<string, unknown>) => {
         const row = h.getFile(fileId);
         if (!row) return;
@@ -295,10 +385,14 @@ async function documentIngestJob(opts: {
             kind,
             folder,
             size_bytes: bytes.length,
-            meta: JSON.stringify(meta),
+            meta: JSON.stringify(mergeKnowledgeMeta(product, kind, row.meta, meta)),
         });
     };
     try {
+        // Report the REAL stage as it happens. The Files banner used to rotate
+        // "Extracting / OCR / Chunking / Embedding" on a 1.4s timer regardless
+        // of what was running, so it never actually said what was happening.
+        updateRow({ status: "parsing", blob_ext: blobExt });
         const form = new FormData();
         form.set("tenant_id", tenant);
         form.set("product", product);
@@ -318,6 +412,8 @@ async function documentIngestJob(opts: {
             page_count?: unknown;
             ocr_used?: unknown;
             source_kind?: unknown;
+            identity?: unknown;
+            quality?: unknown;
         };
         const chunks = Array.isArray(parsed.chunks) ? parsed.chunks : [];
 
@@ -366,48 +462,44 @@ async function documentIngestJob(opts: {
         };
 
         let chunksIndexed = 0;
+        let identityForMeta = sidecarIdentity(parsed);
         if (brainBaseUrl(product) !== null && chunks.length > 0) {
-            const idxChunks = chunks
-                .slice(0, MAX_INDEX_CHUNKS)
-                .map((chunk, i) => {
-                    const o = (chunk ?? {}) as Record<string, unknown>;
-                    const content =
-                        typeof o.text === "string"
-                            ? o.text
-                            : typeof o.content === "string"
-                              ? o.content
-                              : "";
-                    const page = typeof o.page_start === "number" ? o.page_start : 1;
-                    return {
-                        index: i,
-                        content,
-                        char_start: typeof o.char_start === "number" ? o.char_start : 0,
-                        char_end: typeof o.char_end === "number" ? o.char_end : 0,
-                        page_start: page,
-                        page_end: typeof o.page_end === "number" ? o.page_end : page,
-                        bbox: content ? bboxFor(content, page) : null,
-                    };
-                })
-                .filter((chunk) => chunk.content.trim().length > 0);
+            // Embedding + indexing is the long pole on a big document.
+            updateRow({ status: "embedding", blob_ext: blobExt });
+            const idxChunks = mapBrainIndexChunks(chunks, bboxFor);
             if (idxChunks.length > 0) {
+                const indexArgs = await prepareIndexArgs(
+                    withBrainIndexFields(
+                        { document_id: fileId, title: filename, chunks: idxChunks },
+                        parsed,
+                    ),
+                    filename,
+                );
+                identityForMeta = indexArgs.identity ?? identityForMeta;
                 const indexed = await index(
                     tenant,
                     product,
-                    { document_id: fileId, title: filename, chunks: idxChunks },
+                    indexArgs,
                     { warnTag: "ingest-proxy", warnOnNon200: true, timeoutMs: BRAIN_TIMEOUT_MS },
                 );
                 if (indexed) chunksIndexed = indexed.chunks_indexed;
             }
         }
+        const extracted = extractedTextFromChunks(chunks);
         updateRow({
             status: "done",
             ...(chunksIndexed > 0 ? { chunks_indexed: chunksIndexed } : {}),
+            ...(extracted ? { extracted_text: extracted } : {}),
             blob_ext: blobExt,
             ...(typeof parsed.page_count === "number" ? { page_count: parsed.page_count } : {}),
             ...(typeof parsed.ocr_used === "boolean" ? { ocr_used: parsed.ocr_used } : {}),
             ...(typeof parsed.source_kind === "string" ? { source_kind: parsed.source_kind } : {}),
+            ...(identityForMeta ? { identity: identityForMeta } : {}),
+            ...(sidecarQuality(parsed) ? { quality: sidecarQuality(parsed) } : {}),
         });
-        enqueueUnlimitedOcrEnrichment(opts);
+        maybeQueueSubmissionGrade(tenant, product, kind, fileId);
+        maybeQueueExamDraft(tenant, product, kind, fileId);
+        enqueueUnlimitedOcrEnrichment(opts, typeof parsed.source_kind === "string" ? parsed.source_kind : null);
     } catch (err) {
         // eslint-disable-next-line no-console
         console.error("[ingest-proxy] async document job failed:", err);
@@ -420,37 +512,89 @@ async function documentIngestJob(opts: {
 }
 
 async function enrichDocumentWithUnlimitedOcr(opts: QueuedDocumentJob): Promise<void> {
+    // tenant/product/fileId are read by the `stamp` closure below. They were
+    // once dropped from this destructure while stamp still referenced them, so
+    // every stamp threw ReferenceError into its own swallowing catch and the
+    // progress hint silently never appeared. Keep them bound.
+    const { tenant, product, fileId, filename } = opts;
+    if (!shouldVisionEnrich(filename)) return;
+
+    // Enrichment runs AFTER the row reaches "done" and can take longer than the
+    // first pass, so the UI claims to have finished while the document is still
+    // changing. Surface it as a TIMESTAMP, never as a status:
+    //
+    //   status is terminal once set. Re-opening it to "enriching" strands the
+    //   row on any restart — the clearing `finally` simply never runs, and the
+    //   row spins forever. (Observed: a dev reload mid-enrichment left a file
+    //   stuck at "enriching" with no way back.) A timestamp needs no cleanup to
+    //   stay correct: a stranded one just ages out.
+    const stamp = (value: string | null) => {
+        try {
+            const h = openMirrorStore(tenant, product);
+            const row = h.getFile(fileId);
+            if (!row) return;
+            const meta = JSON.parse(row.meta || "{}") as Record<string, unknown>;
+            if (value) meta.enriching_since = value;
+            else delete meta.enriching_since;
+            h.deleteFile(fileId);
+            h.insertFile({ ...row, meta: JSON.stringify(meta) });
+        } catch {
+            /* a progress hint is never worth failing the enrichment for */
+        }
+    };
+    stamp(new Date().toISOString());
+    try {
+        await enrichInner(opts);
+    } finally {
+        stamp(null);
+    }
+}
+
+async function enrichInner(opts: QueuedDocumentJob): Promise<void> {
     const { tenant, product, fileId, filename, bytes } = opts;
-    if (brainBaseUrl(product) === null) return;
     const chunks = await hybridDocChunks(bytes, filename);
     if (!chunks?.length) return;
-    const idxChunks = chunks
-        .slice(0, MAX_INDEX_CHUNKS)
-        .map((chunk, i) => {
-            const o = (chunk ?? {}) as Record<string, unknown>;
-            const content =
-                typeof o.text === "string" ? o.text : typeof o.content === "string" ? o.content : "";
-            const page = typeof o.page_start === "number" ? o.page_start : 1;
-            return {
-                index: i,
-                content,
-                char_start: typeof o.char_start === "number" ? o.char_start : 0,
-                char_end: typeof o.char_end === "number" ? o.char_end : 0,
-                page_start: page,
-                page_end: typeof o.page_end === "number" ? o.page_end : page,
-                bbox: null,
-            };
-        })
-        .filter((chunk) => chunk.content.trim().length > 0);
+    const idxChunks = mapBrainIndexChunks(chunks);
     if (!idxChunks.length) return;
-    const indexed = await index(
-        tenant,
-        product,
-        { document_id: fileId, title: filename, chunks: idxChunks },
-        { warnTag: "ingest-unlimited-ocr", warnOnNon200: true, timeoutMs: BRAIN_TIMEOUT_MS },
+    let prior: Record<string, unknown> = {};
+    try {
+        // Branched: the row lives in the catalog under local-first.
+        const existing = openMirrorStore(tenant, product).getFile(fileId);
+        if (existing) prior = JSON.parse(existing.meta || "{}") as Record<string, unknown>;
+    } catch {
+        prior = {};
+    }
+    if (!shouldVisionEnrich(filename, typeof prior.source_kind === "string" ? prior.source_kind : null)) {
+        return;
+    }
+    // Volume guard on the TEXT, not the chunk count — see visionEnrichment.ts.
+    const priorChars = (await documentText(tenant, product, fileId)).length;
+    const nextChars = chunkTextLength(idxChunks);
+    if (!enrichedTextIsSafeToReplace(priorChars, nextChars)) {
+        // eslint-disable-next-line no-console
+        console.warn(
+            `[ingest] skip vision enrich ${filename}: ${nextChars}c would replace ${priorChars}c`,
+        );
+        return;
+    }
+    const indexArgs = await prepareIndexArgs(
+        withBrainIndexFields(
+            { document_id: fileId, title: filename, chunks: idxChunks },
+            { source_kind: prior.source_kind, ocr_used: prior.ocr_used, identity: prior.identity, quality: prior.quality },
+        ),
+        filename,
     );
-    if (!indexed) return;
-    const h = openNs(tenant, product);
+    const indexed =
+        brainBaseUrl(product) === null
+            ? null
+            : await index(
+                  tenant,
+                  product,
+                  indexArgs,
+                  { warnTag: "ingest-unlimited-ocr", warnOnNon200: true, timeoutMs: BRAIN_TIMEOUT_MS },
+              );
+    const extracted = extractedTextFromChunks(idxChunks);
+    const h = openMirrorStore(tenant, product);
     const row = h.getFile(fileId);
     if (!row) return;
     let meta: Record<string, unknown> = {};
@@ -464,7 +608,8 @@ async function enrichDocumentWithUnlimitedOcr(opts: QueuedDocumentJob): Promise<
         ...row,
         meta: JSON.stringify({
             ...meta,
-            chunks_indexed: indexed.chunks_indexed,
+            ...(indexed ? { chunks_indexed: indexed.chunks_indexed } : {}),
+            ...(extracted ? { extracted_text: extracted } : {}),
             unlimited_ocr_enriched: true,
         }),
     });
@@ -512,7 +657,7 @@ export function ingestRouter(): Router {
                 } catch {
                     /* transcript still lands; original just won't be replayable */
                 }
-                const h = openNs(tenant, product);
+                const h = openMirrorStore(tenant, product);
                 const file = h.insertFile({
                     file_id: fileId,
                     name: filename,
@@ -548,6 +693,12 @@ export function ingestRouter(): Router {
                         filename,
                         docId: fileId,
                     });
+                    let extracted = "";
+                    try {
+                        extracted = localDocumentText(tenant, product, fileId).slice(0, 100_000);
+                    } catch {
+                        extracted = "";
+                    }
                     // File metadata SoR = workspace catalog.db (no Core dual-write).
                     const h = openLocalChatStore(tenant, product);
                     const file = h.insertFile({
@@ -564,12 +715,14 @@ export function ingestRouter(): Router {
                             blob_hash: result.blob_hash,
                             blob_ext: earlyExt,
                             chunks_indexed: result.chunks_indexed,
+                            ...(extracted.trim() ? { extracted_text: extracted.trim() } : {}),
                             vectors_dim: result.vectors_dim,
                             extract_backend: result.extract.backend,
                             embed_backend: result.embed.backend,
                             not_spark_ocr: true,
                             gbrain_written: false,
                             server_blob_written: false,
+                            ...knowledgeIngestMeta(product, kind),
                         }),
                     });
                     res.status(201).json({
@@ -578,6 +731,8 @@ export function ingestRouter(): Router {
                         local_first: true,
                         workspace_id: result.workspace_id,
                     });
+                    maybeQueueSubmissionGrade(tenant, product, kind, fileId);
+                    maybeQueueExamDraft(tenant, product, kind, fileId);
                     return;
                 } catch (err) {
                     if (err instanceof LocalFirstConfigError) {
@@ -608,7 +763,7 @@ export function ingestRouter(): Router {
                     // eslint-disable-next-line no-console
                     console.warn("[ingest-proxy] blob store failed before async parse:", err);
                 }
-                const h = openNs(tenant, product);
+                const h = openMirrorStore(tenant, product);
                 const file = h.insertFile({
                     file_id: fileId,
                     name: filename,
@@ -617,6 +772,7 @@ export function ingestRouter(): Router {
                     size_bytes: bytes.length,
                     meta: JSON.stringify({
                         status: "processing",
+                        ...knowledgeIngestMeta(product, kind),
                         ...(blobStored ? { blob_ext: ext } : {}),
                     }),
                 });
@@ -637,6 +793,8 @@ export function ingestRouter(): Router {
                 page_count?: unknown;
                 ocr_used?: unknown;
                 source_kind?: unknown;
+                identity?: unknown;
+            quality?: unknown;
             };
             try {
                 const r = await fetch(`${sidecarUrl()}/ingest`, {
@@ -731,37 +889,22 @@ export function ingestRouter(): Router {
 
                 // 2. Node-owned brain indexing (honest-skip when grounding is off)
                 // pre-flight gate (index() also no-ops when grounding is off).
+                let identityForMeta = sidecarIdentity(parsed);
                 if (brainBaseUrl(product) !== null && chunks.length > 0) {
-                    const idxChunks = chunks
-                        .slice(0, MAX_INDEX_CHUNKS)
-                        .map((c, i) => {
-                            const o = (c ?? {}) as Record<string, unknown>;
-                            const content =
-                                typeof o.text === "string"
-                                    ? o.text
-                                    : typeof o.content === "string"
-                                      ? o.content
-                                      : "";
-                            // Anchors for the TRUST overlay: the page SPAN rides
-                            // through as-is; the bbox is the deterministic region
-                            // match above (extractor coordinates — coords.py law).
-                            const page = typeof o.page_start === "number" ? o.page_start : 1;
-                            return {
-                                index: i,
-                                content,
-                                char_start: typeof o.char_start === "number" ? o.char_start : 0,
-                                char_end: typeof o.char_end === "number" ? o.char_end : 0,
-                                page_start: page,
-                                page_end: typeof o.page_end === "number" ? o.page_end : page,
-                                bbox: content ? bboxFor(content, page) : null,
-                            };
-                        })
-                        .filter((c) => c.content.trim().length > 0);
+                    const idxChunks = mapBrainIndexChunks(chunks, bboxFor);
                     if (idxChunks.length > 0) {
+                        const indexArgs = await prepareIndexArgs(
+                            withBrainIndexFields(
+                                { document_id: fileId, title: filename, chunks: idxChunks },
+                                parsed,
+                            ),
+                            filename,
+                        );
+                        identityForMeta = indexArgs.identity ?? identityForMeta;
                         const r = await index(
                             tenant,
                             product,
-                            { document_id: fileId, title: filename, chunks: idxChunks },
+                            indexArgs,
                             { warnTag: "ingest-proxy", warnOnNon200: true, timeoutMs: BRAIN_TIMEOUT_MS },
                         );
                         if (r) chunksIndexed = r.chunks_indexed;
@@ -779,7 +922,8 @@ export function ingestRouter(): Router {
                 }
 
                 // 4. metadata row (ns from the handle, as always)
-                const h = openNs(tenant, product);
+                const extracted = extractedTextFromChunks(chunks);
+                const h = openMirrorStore(tenant, product);
                 const file = h.insertFile({
                     file_id: fileId,
                     name: filename,
@@ -787,14 +931,20 @@ export function ingestRouter(): Router {
                     folder,
                     size_bytes: bytes.length,
                     meta: JSON.stringify({
+                        ...knowledgeIngestMeta(product, kind),
                         ...(chunksIndexed > 0 ? { chunks_indexed: chunksIndexed } : {}),
+                        ...(extracted ? { extracted_text: extracted } : {}),
                         ...(blobStored ? { blob_ext: ext } : {}),
                         ...(typeof parsed.page_count === "number" ? { page_count: parsed.page_count } : {}),
                         ...(typeof parsed.ocr_used === "boolean" ? { ocr_used: parsed.ocr_used } : {}),
                         ...(typeof parsed.source_kind === "string" ? { source_kind: parsed.source_kind } : {}),
+                        ...(identityForMeta ? { identity: identityForMeta } : {}),
+                        ...(sidecarQuality(parsed) ? { quality: sidecarQuality(parsed) } : {}),
                     }),
                 });
                 res.status(201).json({ file, chunks_indexed: chunksIndexed });
+                maybeQueueSubmissionGrade(tenant, product, kind, fileId);
+                maybeQueueExamDraft(tenant, product, kind, fileId);
                 return;
             } catch (err) {
                 // eslint-disable-next-line no-console

@@ -44,7 +44,7 @@ All §29 gates recorded under `projects/shinrai/desktop/stage*/results/` on win3
 | Phase 6 scope | Desktop Core does **not** host Spark KV; Stage 11/12 do not close Spark-host OS config |
 | **Decision** | **Defer with trigger** — implementation trigger **satisfied in code** (2026-08-03) |
 | Trigger | Before any Spark appliance / DGX GA that claims “forgets everything”: startup fail-closed asserts — hibernate masked, swap off, `RLIMIT_CORE=0`, tmpfs for scratch |
-| Implementation | Spark `ZeroPersistenceAuditor` fail-closes at boot + readiness; ops preflight [`ops/spark-b9-host-preflight.sh`](../../ops/spark-b9-host-preflight.sh) |
+| Implementation | Spark `ZeroPersistenceAuditor` fail-closes at boot + readiness; ops preflight `ops/spark-b9-host-preflight.sh` |
 | Residual | **Live prove on appliance** before GA — do not claim host privacy until preflight + Spark boot both green on that box |
 | Owner | Platform / GPU OS lane (parallel track) |
 

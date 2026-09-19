@@ -42,11 +42,25 @@ GENIUS_ENGINE_LOCAL="${H200_GENIUS_ENGINE_LOCAL_PORT:-8082}"
 FACTORY_VLM_LOCAL="${H200_FACTORY_VLM_LOCAL_PORT:-8083}"
 SIL_LOCAL="${H200_SIL_LOCAL_PORT:-8700}"
 HERMES_LOCAL="${H200_HERMES_LOCAL_PORT:-8801}"
+# ONE RUNTIME PER PRODUCT (Edu⟂Corp by construction). Only corporate :8801 was
+# forwarded, so Core resolved SHINRAI_AGENT_RUNTIME_URL_EDUCATION → :8802 against
+# nothing and Education answered 503 — and Core refuses to fall back to another
+# product's runtime, correctly, so this presented as "Education is broken" rather
+# than as a missing tunnel.
+HERMES_EDU_LOCAL="${H200_HERMES_EDU_LOCAL_PORT:-8802}"
+HERMES_FACTORY_LOCAL="${H200_HERMES_FACTORY_LOCAL_PORT:-8805}"
+HERMES_WARM_LOCAL="${H200_HERMES_WARM_LOCAL_PORT:-8899}"
+# REVERSE: H200 → laptop. Core owns /internal/read and runs on THIS plane, so the
+# agent's read tools (files_list / file_read / brain_search, E0) call back across
+# this one. Every other forward here is laptop → H200; this is the only hop that
+# goes the other way, which is why its absence was easy to miss.
+CORE_REMOTE="${H200_CORE_REMOTE_PORT:-3001}"
 OCR_LOCAL="${H200_OCR_LOCAL_PORT:-9010}"
 GBRAIN_LOCAL="${H200_GBRAIN_LOCAL_PORT:-8210}"
 ASR_LOCAL="${H200_ASR_LOCAL_PORT:-8211}"
 INGEST_LOCAL="${H200_INGEST_LOCAL_PORT:-8209}"
 PADDLE_LOCAL="${H200_PADDLE_LOCAL_PORT:-8829}"
+SEARXNG_LOCAL="${H200_SEARXNG_LOCAL_PORT:-8230}"
 PID_FILE="${H200_SPARK_TUNNEL_PID:-/tmp/h200-spark-tunnel.pid}"
 MODE=foreground
 
@@ -79,28 +93,32 @@ SSH_OPTS=(
   -L "${SPARK_LOCAL}:127.0.0.1:8900"
   -L "${GENIUS_LOCAL}:127.0.0.1:8910"
   -L "${GENIUS_ENGINE_LOCAL}:127.0.0.1:8082"
-  -L "${FACTORY_VLM_LOCAL}:127.0.0.1:8083"
   -L "${SIL_LOCAL}:127.0.0.1:8700"
   -L "${HERMES_LOCAL}:127.0.0.1:8801"
+  -L "${HERMES_EDU_LOCAL}:127.0.0.1:8802"
+  -L "${HERMES_FACTORY_LOCAL}:127.0.0.1:8805"
+  -L "${HERMES_WARM_LOCAL}:127.0.0.1:8899"
+  -R "${CORE_REMOTE}:127.0.0.1:3001"
   -L "${OCR_LOCAL}:127.0.0.1:9010"
   -L "${GBRAIN_LOCAL}:127.0.0.1:8210"
   -L "${ASR_LOCAL}:127.0.0.1:8211"
   -L "${INGEST_LOCAL}:127.0.0.1:8209"
   -L "${PADDLE_LOCAL}:127.0.0.1:8829"
+  -L "${SEARXNG_LOCAL}:127.0.0.1:8230"
 )
 
 echo "[h200-spark-tunnel] ${HOST}"
 echo "  localhost:${SPARK_LOCAL} → H200 127.0.0.1:8900 (Spark)"
 echo "  localhost:${GENIUS_LOCAL} → H200 127.0.0.1:8910 (genius OpenAI proxy)"
 echo "  localhost:${GENIUS_ENGINE_LOCAL} → H200 127.0.0.1:8082 (genius llama-server)"
-echo "  localhost:${FACTORY_VLM_LOCAL} → H200 127.0.0.1:8083 (Factory VLM llama-server + mmproj)"
-echo "  localhost:${SIL_LOCAL} → H200 127.0.0.1:8700 (SIL)"
+echo "  localhost:${SIL_LOCAL} → H200 127.0.0.1:8700 (SIL, optional)"
 echo "  localhost:${HERMES_LOCAL} → H200 127.0.0.1:8801 (Hermes)"
 echo "  localhost:${OCR_LOCAL} → H200 127.0.0.1:9010 (Unlimited-OCR)"
 echo "  localhost:${GBRAIN_LOCAL} → H200 127.0.0.1:8210 (GBrain)"
 echo "  localhost:${ASR_LOCAL} → H200 127.0.0.1:8211 (ASR)"
 echo "  localhost:${INGEST_LOCAL} → H200 127.0.0.1:8209 (ingest sidecar)"
 echo "  localhost:${PADDLE_LOCAL} → H200 127.0.0.1:8829 (PaddleOCR)"
+echo "  localhost:${SEARXNG_LOCAL} → H200 127.0.0.1:8230 (SearXNG web backend)"
 echo "NOTE: if an older tunnel is already up WITHOUT :8083, stop it and restart this script —"
 echo "      stale LocalForward sets omit Factory VLM and break laptop vision proofs."
 

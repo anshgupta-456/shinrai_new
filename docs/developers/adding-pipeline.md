@@ -18,10 +18,10 @@ they share into a recipe.
 graph LR
     IN[untrusted input] --> G[fail-closed guards]
     G --> DET[deterministic stage first]
-    DET -->|confident| IR[(validated IR / contract)]
-    DET -->|not confident| AI[model stage]
+    DET --> CAND[(candidate IR)]
+    CAND --> AI[model stage always looks]
     AI --> CONV[validating converter<br/>lenient → strict]
-    CONV --> IR
+    CONV --> IR[(validated IR / contract)]
     IR --> V[verify gate]
     V -->|ok| OUT[deterministic consumers]
     V -->|fail| CLAR[ask a human<br/>never guess]
@@ -31,14 +31,15 @@ Five properties every pipeline here must have:
 
 1. **A strict, versioned interchange** between stages (SketchIR + its JSON schema; the
    frozen ingest contract). Model output never crosses a stage boundary unvalidated.
-2. **Deterministic-first**: if a rule-based stage can answer confidently, the model is
-   skipped (Pipeline A at conf ≥ 0.72). Cheaper, reproducible, and it caps hallucination
-   exposure.
+2. **Deterministic-first, then the model looks**: Pipeline A produces a candidate IR
+   first. Every drawing still reaches the vision model. There is no skip-score and no
+   confidence gate that lets A finish the job alone.
+   A's read is kept only when it out-verifies a failed or worse model read.
 3. **Explicit failure taxonomy**: every stage declares fail-closed vs fail-soft per
    lane, and "unsure" terminates in a human question (`needs_clarify`,
    `OcrUnavailable 503`) — never a silently wrong output.
 4. **Honest degradation flags**: when a lane is skipped, say so in the response
-   (`dense_used`, `rerank_used`, `skipped_vlm`, `ocr_used`).
+   (`dense_used`, `rerank_used`, `ocr_used`).
 5. **An eval harness from day one**: golden inputs + scored outputs + a threshold gate
    (the 14-fixture sketch gate; the 0.907 bigram-recall gate).
 

@@ -40,7 +40,7 @@ semantic rows are PK-bound to the namespace, so agent memory can never bridge pr
 
 ## Consequences
 
-- Selling a single-SKU site is a compose overlay + env pin — **zero data-plane changes**.
+- Selling a single-SKU site is Spark pack `overlay.env` (`SHINRAI_ALLOWED_PRODUCTS`) plus an optional `NEXT_PUBLIC_SHINRAI_PRODUCT` FE build pin — **zero data-plane changes**. Compose overlay YAMLs are not the path.
 - A whole product's data is liftable (separate files) for migration or deletion.
 - Auditable in one sentence: *show me any query that doesn't bind (tenant, product)* —
   there are none; the handle API doesn't allow it.

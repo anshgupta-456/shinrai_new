@@ -24,7 +24,9 @@ import {
     upsertChat,
     type ChatRow,
     type FileRow,
+    type TurnRow,
 } from "@/lib/coreClient";
+import type { CitationVerification } from "@core-events";
 import { reduceTurnEvent, uiControlOf, dedupePersistedAssistantTurns, mergeResumeTurn } from "@/lib/turnReducer";
 import {
     BriefingCard,
@@ -61,6 +63,26 @@ function emptyTurn(id: string, role: "user" | "assistant", content = ""): TraceT
         citations: [],
         verifications: {},
         planSteps: [],
+    };
+}
+
+/** Persisted citations/verdicts → the same shape the SSE reducer produces. */
+function hydrateTrust(row: {
+    citations?: TurnRow["citations"];
+    verifications?: TurnRow["verifications"];
+}): Partial<TraceTurn> {
+    const citations = Array.isArray(row.citations) ? row.citations : [];
+    const verifications: TraceTurn["verifications"] = {};
+    const trustScores: Record<number, number> = {};
+    for (const v of row.verifications ?? []) {
+        if (typeof v?.ref !== "number" || typeof v?.status !== "string") continue;
+        verifications[v.ref] = v.status as CitationVerification;
+        if (typeof v.trust_score === "number") trustScores[v.ref] = v.trust_score;
+    }
+    return {
+        citations,
+        verifications,
+        ...(Object.keys(trustScores).length ? { trustScores } : {}),
     };
 }
 
@@ -167,10 +189,9 @@ export default function AssistantPage() {
     const [turns, setTurns] = useState<TraceTurn[]>([]);
     const [input, setInput] = useState("");
     const [busy, setBusy] = useState(false);
-    // Web access defaults ON (founder directive 2026-07-02: "web should be always
-    // enabled or auto-enabled whenever the query needs it"). The globe is now an
-    // opt-OUT for privacy; even when off, the BE auto-enables on clear web intent.
-    const [webEnabled, setWebEnabled] = useState(true);
+    // Default OFF: outbound web access is opt-in per turn. The operator clicks the
+    // globe to allow this turn to leave the box; nothing enables it on their behalf.
+    const [webEnabled, setWebEnabled] = useState(false);
     const abortRef = useRef<AbortController | null>(null);
     // DURABLE-RUN: the live run_id (from run_started) so Stop can cancel the run
     // SERVER-side — since runs now survive disconnect, a local abort alone would
@@ -252,7 +273,7 @@ export default function AssistantPage() {
             setChatId(id);
             setTurns([]);
             setActiveSource(null);
-            setWebEnabled(true); // web defaults ON (opt-out); BE also auto-enables on intent
+            setWebEnabled(false); // web is per-turn opt-in; never carry the globe across chats
             try {
                 const rows = dedupePersistedAssistantTurns(await getChatTurns(opts, id));
                 if (gen !== openChatGenRef.current) return;
@@ -260,6 +281,10 @@ export default function AssistantPage() {
                     rows.map((r) => ({
                         ...emptyTurn(`p_${r.seq}`, r.role as "user" | "assistant", r.content ?? ""),
                         persona: r.persona || undefined,
+                        // Restore the TRUST chain exactly as the live stream built it
+                        // (turnReducer: agent_sources + citation_verification). Without
+                        // this a reloaded [n] chip is `known: false` → disabled → dead.
+                        ...hydrateTrust(r),
                     })),
                 );
             } catch {
@@ -354,7 +379,7 @@ export default function AssistantPage() {
         setHydrating(false);
         setTurns([]);
         setChatId(id);
-        setWebEnabled(true); // web defaults ON (opt-out); BE also auto-enables on intent
+        setWebEnabled(false); // web is per-turn opt-in; never carry the globe across chats
         setSuggestions(starterSuggestions(product, messages));
         void refreshChats();
     }, [refreshChats, session, product]); // eslint-disable-line react-hooks/exhaustive-deps

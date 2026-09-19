@@ -64,7 +64,7 @@ evaluation harnesses, and Architecture Decision Records.
 
 ```bash
 # one-time install (any Python 3.11+)
-pip install mkdocs-material mkdocs-mermaid2-plugin
+pip install -r requirements-docs.txt
 
 # live-reload dev server at http://127.0.0.1:8000
 mkdocs serve
@@ -88,6 +88,8 @@ for fully offline sites).
 |---|---|
 | Understand the system | `docs/getting-started/` → `docs/architecture/overall-system.md` |
 | Run it locally | `docs/getting-started/development-setup.md` |
+| Binding design records | MkDocs **Design records** (`docs/ARCHITECTURE.md`, `docs/PRODUCT-DESIGN.md`, RAG as-built) |
+| Model roles / SKU packs | `docs/superpowers/specs/` and `docs/superpowers/plans/` |
 | Work on the Factory drawing→CAD pipeline | `docs/pipelines/factory.md` |
 | Call an API | `docs/api/` |
 | Deploy / operate | `docs/deployment/` |
@@ -97,11 +99,9 @@ for fully offline sites).
 
 - Pages are plain Markdown with Material extensions (admonitions, tabs, Mermaid
   diagrams in ` ```mermaid ` fences). Add a page under the right `docs/<section>/`
-  and register it in the `nav:` block of `mkdocs.yml`.
+  and register it in the `nav:` block of `mkdocs.yml`. Every `docs/**/*.md` file
+  except `_includes/` must appear in `nav:` (`mkdocs build --strict`).
 - Update the relevant page **in the same PR** as a behavior change.
 - Never guess: if the implementation is unclear, add a
   `!!! warning "TODO – requires architectural clarification"` admonition instead.
-- The historical design/planning records at the `docs/` root (`ARCHITECTURE.md`,
-  `DESIGN-V2-SYNTHESIS.md`, …) are source material — reachable by link, deliberately
-  outside the curated nav.
 - Verify before pushing: `mkdocs build --strict` must pass with zero warnings.

@@ -14,6 +14,67 @@ recur. Newest first.
 
 ---
 
+## L-018 · The verify score is not monotonic in reading quality
+
+**What happened.** A nine-drawing sweep came back with five scores below their recorded
+baseline and none above. It was written up as five regressions, and a bisect against HEAD
+was started. It was not a regression. `225-260702-100-KS` scored **0.9 on 367 characters
+of OCR with no doc markdown at all** — nothing had been read, so nothing contradicted the
+model and no issue could be raised. The same drawing on the same code scored **0.55 twice
+on 4000 characters**, with one honest `feature_count_underfit`: the sheet calls out holes,
+the reader did not place them, and now it says so. Every other "regression" had the same
+shape — `rk01` 2488 → 4000 chars and gained `multi_part_drawing` because reading more
+revealed it really is a multi-part sheet; `nam182` went from **0 characters and no
+geometry** to a full read with 13 holes; `ks452` lost 24 holes that had been raising
+`holes_off_plate` and `hole_smaller_than_material`, i.e. they were invented.
+
+**Rule.** A verify score measures *agreement between what was read and what was modelled*.
+Read less and the score goes UP, because the evidence that would contradict the model was
+never gathered. So **a score is only comparable against another score whose text yield is
+comparable** — record `ocr_text` length, `doc_markdown` length and the doc lane beside
+every score, and compare those first. When they differ, compare GEOMETRY (holes placed,
+extents, which errors) instead; scores are meaningless across that gap. A blind pass and a
+correct read are indistinguishable by score alone, and the blind pass looks better.
+
+---
+
+## L-017 · An operator that is registered is not an operator that is reached
+
+**What happened.** `_keep_the_better_read` was written to stop a FINISHED-but-bad VLM read from
+replacing a good Pipeline A read. It was placed first in the branch that assembles a successful
+VLM read — `596-260702-3147-BIN` does not take that branch, so `[GUARD]` never printed. It was
+moved to `finalize_verified`, whose own docstring says *"every route returns through here"* — a
+print on its first line did not fire for that drawing either. Only the public wrapper, where
+`_stamp_page_report` already lives for exactly this reason, is actually the funnel every exit
+passes. **Eighth recorded instance** of this same shape in this tree.
+
+**Rule.** Registering an operator is not the same as being able to reach it. Before believing a
+new guard works, prove the call site executes **for the specific drawing that motivated it** —
+a print, a recorded flag, or a source-level test that pins WHERE the question is asked. A
+docstring claiming universality is a claim, not evidence. Where a codebase already has a
+"stamped on every exit" hook, that hook is the funnel; put the question next to it.
+
+---
+
+## L-016 · A degraded dependency produces stable wrong answers that look exactly like a regression
+
+**What happened.** Corpus scores dropped and holes vanished. Across one session this was
+attributed to a conductor call per child page, then to `_document_lane_url`, then to model
+variance, then to `pipeline_a.py` via bisect — **four attributions, all wrong, all retracted**.
+The cause was the SSH tunnel to the GPU box: not dead (which fails loudly) but **degraded**.
+Restarting it took the **identical tree** from 3 holes to 19. In the process, `git checkout HEAD --`
+destroyed uncommitted work, and the missing work was wrongly blamed on "another editor".
+
+**Rule.** A model-backed pipeline has no crash to tell you its brain is impaired — a degraded
+reader returns confident, repeatable, WRONG geometry, which is indistinguishable from a code
+regression by score alone. So: **restart or re-probe the model plane before bisecting anything.**
+Any harness that measures a model must record dependency health *across* each job, not just
+before and after it — a 4-minute job can span a drop that heals before the after-probe
+(`scratchpad/sweep.sh` counts tunnel-log drops and prints SUSPECT instead of a number). And
+never `git checkout` a file to "restore" it while uncommitted work is in the tree.
+
+---
+
 ## L-015 · A schema slot convention is part of the measured system
 
 **What happened.** Gemma-3's hole recall scored 0.10 while Qwen's scored 0.98 on the
@@ -101,7 +162,7 @@ already started is not evidence that it is the right work.**
 **What happened.** A CV geometry lane was built, unit-tested (25 tests), and verified
 working by calling its entry point directly — 5 of 6 previously-dead drawings produced
 an outline. Across a full 68-drawing corpus run, **none of its output reached the final
-IR**. `_finalize_pipeline_a` discards any Pipeline A result that does not skip the VLM,
+IR**. *(Dated 2026-07. **Superseded 2026-09-14:** Qwen always looks; the skip-score is gone.)* `_finalize_pipeline_a` discarded any Pipeline A result that did not skip the VLM,
 and the lane's confidence was deliberately capped below the skip threshold so it could
 never bypass verification. Both behaviours were individually correct; together they
 cancelled to zero.

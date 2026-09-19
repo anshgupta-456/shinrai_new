@@ -1,4 +1,4 @@
-#Requires -Version 5.1
+﻿#Requires -Version 5.1
 <#
 .SYNOPSIS
   Auto-warm agent for Factory Qwen VLM (:8009 on H200).
@@ -76,10 +76,14 @@ function Test-Gemma12bHealthy {
 
 function Ensure-VisionTunnels {
   # :8009 = Qwen; :8005 = Gemma 12B Factory vision sidecar
+  # Never replace a healthy product tunnel — a partial :8009-only restart drops ingest :8209 / Hermes :8801.
+  if ((Test-Port 8900) -and (Test-Port 8209) -and (Test-Port 8801)) {
+    return $true
+  }
   $need8009 = -not (Test-Port 8009)
   $need8005 = -not (Test-Port 8005)
-  if (-not $need8009 -and -not $need8005) { return $true }
-  Log "ensuring SSH LocalForward :8009/:8005 to $H200Host"
+  if (-not $need8009 -and -not $need8005 -and (Test-Port 8209)) { return $true }
+  Log "ensuring full SSH LocalForward set to $H200Host (incl. ingest :8209 / Hermes :8801)"
   if (Test-Path $TunnelPidFile) {
     $old = Get-Content $TunnelPidFile -ErrorAction SilentlyContinue
     if ($old) { Stop-Process -Id ([int]$old) -Force -ErrorAction SilentlyContinue }
@@ -87,8 +91,12 @@ function Ensure-VisionTunnels {
   $forwards = @(
     "-L", "8900:127.0.0.1:8900",
     "-L", "8910:127.0.0.1:8910",
+    "-L", "8082:127.0.0.1:8082",
+    "-L", "8083:127.0.0.1:8083",
     "-L", "8700:127.0.0.1:8700",
+    "-L", "8801:127.0.0.1:8801",
     "-L", "9010:127.0.0.1:9010",
+    "-L", "8210:127.0.0.1:8210",
     "-L", "8211:127.0.0.1:8211",
     "-L", "8209:127.0.0.1:8209",
     "-L", "8829:127.0.0.1:8829",

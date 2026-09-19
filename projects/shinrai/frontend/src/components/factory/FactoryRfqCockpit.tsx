@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { FileDocViewer } from "@/components/files/FileDocViewer";
 import { useCallback, useEffect, useState } from "react";
 import {
     FactoryStageRail,
@@ -326,12 +327,14 @@ export function FactoryRfqCockpit({
                         <div className="factory-rfq-preview-body">
                             {sourceBlob ? (
                                 sourceIsPdf ? (
-                                    <object
-                                        data={sourceBlob}
-                                        type="application/pdf"
-                                        aria-label={factoryPageText(locale, "cockpit", "sketchPane")}
-                                        className="factory-rfq-source-pdf"
-                                    />
+                                    /* pdf.js, not the browser's PDF plugin — this app
+                                       renders every document itself. */
+                                    <div className="factory-rfq-source-pdf">
+                                        <FileDocViewer
+                                            url={sourceBlob}
+                                            name={factoryPageText(locale, "cockpit", "sketchPane")}
+                                        />
+                                    </div>
                                 ) : (
                                     // eslint-disable-next-line @next/next/no-img-element
                                     <img src={sourceBlob} alt="" className="factory-rfq-preview-img" />

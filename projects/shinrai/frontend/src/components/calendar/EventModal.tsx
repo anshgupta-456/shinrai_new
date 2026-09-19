@@ -30,6 +30,7 @@ export function EventModal({ open, onClose }: EventModalProps) {
     const [end, setEnd] = useState("11:00");
     const [location, setLocation] = useState("");
     const [notes, setNotes] = useState("");
+    const [attachMeet, setAttachMeet] = useState(true);
 
     const submit = (e: React.FormEvent<HTMLFormElement>) => {
         e.preventDefault();
@@ -43,6 +44,9 @@ export function EventModal({ open, onClose }: EventModalProps) {
         const extras = [
             locationVal ? `Location: ${locationVal}.` : "",
             notesVal ? `Description: ${notesVal}.` : "",
+            attachMeet
+                ? "Attach a Google Meet video conference (set attach_meet true)."
+                : "Do not attach Google Meet (set attach_meet false).",
         ]
             .filter(Boolean)
             .join(" ");
@@ -129,6 +133,14 @@ export function EventModal({ open, onClose }: EventModalProps) {
                         value={notes}
                         onChange={(e) => setNotes(e.target.value)}
                     />
+                </label>
+                <label className="flex items-center gap-2 text-sm">
+                    <input
+                        type="checkbox"
+                        checked={attachMeet}
+                        onChange={(e) => setAttachMeet(e.target.checked)}
+                    />
+                    <span>{messages.addGoogleMeet}</span>
                 </label>
                 <div className="flex justify-end gap-2 pt-1">
                     <button type="button" className="shinrai-btn shinrai-btn-ghost" onClick={onClose}>

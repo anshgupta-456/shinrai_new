@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # H200 Spark bring-up per binding architecture (feasibility B1 / Arch Rev §7):
-#   - ONE LLM resident: genius (Gemma 4 26B-A4B QAT)
-#   - Auxiliaries pinned: embed (bge-m3) + rerank (bge-reranker-v2-m3)
+#   - Host GGUF staging: ops/h200-spark-stage-b1-weights.sh (weight source map)
+#   - Role bind/enable: bindings.yaml + scripts/role_plan.py (no plugin names here)
 #   - GPU access via gpurun (campus /dev/nvidia* is gpuaccess-gated)
 #   - Clients use aliases only; admin enable → alias flip
 #
@@ -13,8 +13,8 @@
 set -euo pipefail
 
 SPARK_ROOT="${SPARK_ROOT:-$HOME/ansh/shinrai/shinrai_new/projects/spark}"
-MODELS_ROOT="${MODELS_ROOT:-$HOME/ansh/models}"
 GATEWAY="${SHINRAI_SPARK_BASE_URL:-http://127.0.0.1:8900}"
+# gpurun -g N is a GPU *count*, not a device index (see ops/h200-unlimited-ocr-bringup.sh).
 GPU_ID="${GPU_ID:-1}"
 GPURUN_BIN="${GPURUN_BIN:-$(command -v gpurun || true)}"
 cd "$SPARK_ROOT"
@@ -24,25 +24,88 @@ if [[ -z "$GPURUN_BIN" ]]; then
   exit 1
 fi
 
-echo "== stage GGUF symlinks =="
-ln -sfn "$MODELS_ROOT/retrieval/bge-m3-FP16.gguf" models/bge-m3/weights.gguf
-ln -sfn "$MODELS_ROOT/retrieval/bge-reranker-v2-m3-FP16.gguf" models/bge-reranker-v2-m3/weights.gguf
-ln -sfn "$MODELS_ROOT/gemma-4-26B-A4B-it/gemma-4-26B-A4B-it-Q4_0.gguf" models/gemma-4-26b-a4b-qat/weights.gguf
-ls -l models/bge-m3/weights.gguf models/bge-reranker-v2-m3/weights.gguf models/gemma-4-26b-a4b-qat/weights.gguf
+REPO_ROOT="$(cd "$SPARK_ROOT/../.." && pwd)"
+BINDINGS="${SHINRAI_MODEL_BINDINGS:-$REPO_ROOT/deploy/model-plane/bindings.yaml}"
+[[ -f "$BINDINGS" ]] || { echo "ERROR: bindings missing: $BINDINGS"; exit 1; }
+OVERLAY="$(dirname "$BINDINGS")/overlay.env"
+if [[ -f "$OVERLAY" ]]; then
+  echo "== pack SKU overlay $OVERLAY =="
+  cat "$OVERLAY"
+else
+  echo "WARN: $OVERLAY missing — Core allows all SKUs until pack import writes overlay.env"
+fi
+if [[ -x "$SPARK_ROOT/.venv/bin/python" ]]; then
+  SPARK_PY="$SPARK_ROOT/.venv/bin/python"
+  PLAN_JSON="$(cd "$SPARK_ROOT" && "$SPARK_PY" scripts/role_plan.py --bindings "$BINDINGS" --registry "$SPARK_ROOT/models")" \
+    || { echo "ERROR: role plan failed"; exit 1; }
+else
+  PLAN_JSON="$(cd "$SPARK_ROOT" && uv run python scripts/role_plan.py --bindings "$BINDINGS" --registry "$SPARK_ROOT/models")" \
+    || { echo "ERROR: role plan failed"; exit 1; }
+fi
+export SHINRAI_ROLE_PLAN="$PLAN_JSON"
+python3 -c 'import json, os, sys
+try:
+    plan = json.loads(os.environ["SHINRAI_ROLE_PLAN"])
+except json.JSONDecodeError as e:
+    sys.stderr.write("ERROR: SHINRAI_ROLE_PLAN is not JSON: %s\n" % e)
+    sys.exit(1)
+if not isinstance(plan, dict) or "steps" not in plan:
+    sys.stderr.write("ERROR: SHINRAI_ROLE_PLAN missing steps\n")
+    sys.exit(1)
+' || exit 1
+
+STAGE_WEIGHTS="${REPO_ROOT}/ops/h200-spark-stage-b1-weights.sh"
+if [[ -f "$STAGE_WEIGHTS" ]]; then
+  SPARK_ROOT="$SPARK_ROOT" bash "$STAGE_WEIGHTS" || {
+    echo "ERROR: weight staging failed: $STAGE_WEIGHTS"
+    exit 1
+  }
+fi
+
+echo "== require staged weights for bound plugins =="
+PLUGIN_LIST="$(python3 -c '
+import json, os
+plan = json.loads(os.environ["SHINRAI_ROLE_PLAN"])
+seen = set()
+for step in plan["steps"]:
+    p = step["plugin"]
+    if p not in seen:
+        seen.add(p)
+        print(p)
+')" || { echo "ERROR: SHINRAI_ROLE_PLAN is not JSON"; exit 1; }
+while read -r plugin; do
+  [[ -n "$plugin" ]] || continue
+  w="models/${plugin}/weights.gguf"
+  # -e FOLLOWS the link, so this already catches a dangling symlink as well as an
+  # absent one — which is the whole failure mode, since the weights are symlinks
+  # into the host model store and were briefly committed to git pointing at one
+  # machine's home directory.
+  [[ -e "$w" ]] || { echo "ERROR: missing weights for plugin ${plugin}: $SPARK_ROOT/$w"; exit 1; }
+  ls -l "$w"
+  # A manifest that declares runtime.mmproj is a VISION plugin, and a dangling
+  # projector does not fail the load — llama-server just comes up text-only and
+  # the first image request returns "image input is not supported". Checked here
+  # so it is caught at bring-up with the plugin named, not at request time.
+  if grep -qE '^[[:space:]]*mmproj:[[:space:]]*\S' "models/${plugin}/model.yaml" 2>/dev/null; then
+    m="models/${plugin}/mmproj.gguf"
+    [[ -e "$m" ]] || { echo "ERROR: ${plugin} declares runtime.mmproj but ${SPARK_ROOT}/${m} is missing or dangling"; exit 1; }
+    ls -l "$m"
+  fi
+done <<< "$PLUGIN_LIST"
 
 # Dev-only: AcceptUnsigned still needs a signature *file* present; missing .minisig
 # admits with signed=False and enable() refuses unsigned. Do not commit these.
 # (docs/implementation/spark-phase2-3-4-testing.md)
 echo "== stage dummy .minisig for AcceptUnsigned (REQUIRE_SIGNATURES=false) =="
-for m in bge-m3 bge-reranker-v2-m3 gemma-4-26b-a4b-qat; do
-  printf 'dummy\n' > "models/${m}/model.yaml.minisig"
-done
+while read -r plugin; do
+  [[ -n "$plugin" ]] || continue
+  printf 'dummy\n' > "models/${plugin}/model.yaml.minisig"
+done <<< "$PLUGIN_LIST"
 # Optional Factory VLM plugin (warm auxiliary) — only if operator already staged the dir.
 if [[ -f models/qwen35-9b-vision/model.yaml ]]; then
   printf 'dummy\n' > models/qwen35-9b-vision/model.yaml.minisig
 fi
 # Stage Gemma 12B Spark plugin when QAT weights exist (does not enable / raise residents).
-REPO_ROOT="$(cd "$SPARK_ROOT/../.." && pwd)"
 if [[ -f "$REPO_ROOT/ops/h200-stage-gemma12b-for-spark.sh" ]]; then
   bash "$REPO_ROOT/ops/h200-stage-gemma12b-for-spark.sh" \
     || echo "WARN: gemma12b Spark stage skipped"
@@ -61,7 +124,7 @@ sleep 2
 
 # H200 discrete-card budget from projects/spark/config/base.toml "ANOTHER DEVICE"
 # (measured ~150.1 GB; 144 GB usable after CUDA ctx). Weights sized for B1:
-# genius ~14.6G + embed ~1.2G + rerank ~1.2G ≈ 17G inside 29.5G pool.
+# genius + embed + rerank ≈ 17G inside 29.5G pool.
 export SPARK_ENV=development
 export SPARK_CONFIG_DIR="$SPARK_ROOT/config"
 export SPARK_MODELS__REGISTRY_ROOT="$SPARK_ROOT/models"
@@ -80,6 +143,8 @@ export SPARK_ENGINE__LAUNCH=spawn
 export SPARK_ENGINE__UDS_PATH=/tmp/spark-engine-b1.sock
 # B2 observability — Prometheus scrape even under SPARK_ENV=development
 export SPARK_OBSERVABILITY__METRICS_ENABLED=true
+# KV lease TTL tracks admission_timeout_ms; 200ms expires while queued_behind_work and sticks bulk queues.
+export SPARK_SCHEDULER__ADMISSION_TIMEOUT_MS="${SPARK_SCHEDULER__ADMISSION_TIMEOUT_MS:-120000}"
 unset CUDA_VISIBLE_DEVICES || true
 export SIL_SPARK_BASE_URL="$GATEWAY"
 
@@ -88,7 +153,7 @@ export SIL_SPARK_BASE_URL="$GATEWAY"
 # NOTE: do not use SPARK_* for this flag — Spark rejects unknown SPARK_ config keys.
 H200_SPARK_TOKEN_IDENTITY="${H200_SPARK_TOKEN_IDENTITY:-1}"
 TOKEN_FILE="${H200_SPARK_TOKEN_FILE:-$HOME/.shinrai/spark-dev-tokens.txt}"
-CUTOVER_TOKEN="${SHINRAI_SPARK_TOKEN:-shinrai-h200-cutover-lab}"
+CUTOVER_TOKEN="${SHINRAI_SPARK_TOKEN:?set SHINRAI_SPARK_TOKEN in the environment}"
 CUTOVER_TENANT="${H200_SPARK_CUTOVER_TENANT:-dev-tenant}"
 if [[ "$H200_SPARK_TOKEN_IDENTITY" == "1" ]]; then
   mkdir -p "$(dirname "$TOKEN_FILE")"
@@ -131,6 +196,7 @@ nohup "$GPURUN_BIN" -g "$GPU_ID" env PATH="$PATH" \
   SPARK_ENGINE__MODE="$SPARK_ENGINE__MODE" \
   SPARK_ENGINE__LAUNCH="$SPARK_ENGINE__LAUNCH" \
   SPARK_ENGINE__UDS_PATH="$SPARK_ENGINE__UDS_PATH" \
+  SPARK_SCHEDULER__ADMISSION_TIMEOUT_MS="$SPARK_SCHEDULER__ADMISSION_TIMEOUT_MS" \
   SPARK_OBSERVABILITY__METRICS_ENABLED="${SPARK_OBSERVABILITY__METRICS_ENABLED:-true}" \
   ${SPARK_SECURITY__IDENTITY_MODE:+SPARK_SECURITY__IDENTITY_MODE="$SPARK_SECURITY__IDENTITY_MODE"} \
   ${SPARK_SECURITY__TOKEN_FILE:+SPARK_SECURITY__TOKEN_FILE="$SPARK_SECURITY__TOKEN_FILE"} \
@@ -158,9 +224,6 @@ for i in $(seq 1 120); do
   fi
 done
 
-digest_of() {
-  python3 -c "from pathlib import Path; import hashlib; print('sha256:'+hashlib.sha256(Path(r'''$1''').read_bytes()).hexdigest())"
-}
 enc() {
   python3 -c "import urllib.parse,sys; print(urllib.parse.quote(sys.argv[1], safe=''))" "$1"
 }
@@ -186,10 +249,19 @@ enable_and_flip() {
   [[ "$code" == "200" ]]
 }
 
-# Order: auxiliaries first (cheap), then pinned genius.
-enable_and_flip embed "$(digest_of models/bge-m3/model.yaml)" 300
-enable_and_flip rerank "$(digest_of models/bge-reranker-v2-m3/model.yaml)" 300
-enable_and_flip genius "$(digest_of models/gemma-4-26b-a4b-qat/model.yaml)" 1200
+# Order + digests from role plan (bindings.yaml); flip every alias per step.
+FLIP_LIST="$(python3 -c '
+import json, os
+plan = json.loads(os.environ["SHINRAI_ROLE_PLAN"])
+for step in plan["steps"]:
+    timeout = "1200" if step["role"] == "genius" else "300"
+    for alias in step["aliases"]:
+        print(alias, step["digest"], timeout)
+')" || { echo "ERROR: SHINRAI_ROLE_PLAN is not JSON"; exit 1; }
+while read -r alias digest timeout; do
+  [[ -n "$alias" ]] || continue
+  enable_and_flip "$alias" "$digest" "$timeout" || exit 1
+done <<< "$FLIP_LIST"
 
 echo "== architecture smoke =="
 bash "${REPO_ROOT:-$HOME/ansh/shinrai/shinrai_new}/ops/h200-platform-live-cutover-smoke.sh"

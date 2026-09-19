@@ -78,24 +78,20 @@ Fail-soft lanes are explicit: `SHINRAI_UNLIMITED_OCR_URL` unset/unreachable → 
 falls back to deterministic LiteParse/ODL/PaddleOCR chunks — a down VLM never breaks
 ingest.
 
-## Product split (SKU overlays)
+## Product split (SKU pin)
 
-Per `docs/ARCHITECTURE-PRODUCT-SPLIT.md`, single-SKU sites are built as **compose
-overlays** over a stripped base:
+Per `docs/ARCHITECTURE-PRODUCT-SPLIT.md`, single-SKU sites are a **Spark pack**
+plus two env pins — not compose overlay YAMLs (do not add `compose.education.yml`):
 
-- `compose.corporate.yml` — corporate runtime pair + `SHINRAI_ALLOWED_PRODUCTS=corporate`
-  + FE pin + Google OAuth env.
-- `compose.education.yml` — education pair, no Google env.
-- `compose.dev.yml` — both pairs, product switcher on (reproduces the dev workstation).
+- **BE:** `SHINRAI_ALLOWED_PRODUCTS` from pack `overlay.env` → Core `product.env` / `spark-cutover.env`. Unlicensed product → 403.
+- **Hermes:** `ws-product-deploy.sh`, `ws-runtime-resync.sh`, `ws-runtime-bind-all-fix.sh`, and genius-verify mint/probe licensed homes only. Unset = workstation. Client sites: `ops/systemd/shinrai-hermes@.service` + `ops/ws-client-runtime-install.sh`.
+- **Ingress:** `SHINRAI_PUBLIC_HOST` / `SHINRAI_API_PUBLIC_HOST` / `CLOUDFLARED_TUNNEL_ID` render the cloudflared config at deploy. Unset = workstation names.
+- **FE:** `NEXT_PUBLIC_SHINRAI_PRODUCT` baked into `core-fe` at image build (`Dockerfile.fe` ARG). Hides login picker and profile switcher. Unset = workstation.
 
 ```bash
-docker compose -f docker-compose.yml -f compose.corporate.yml up -d
+# After setting NEXT_PUBLIC_SHINRAI_PRODUCT in deploy/product/.env:
+docker compose -f deploy/product/docker-compose.yml build core-fe
 ```
-
-!!! warning "TODO – requires architectural clarification"
-    The overlay files are the design of record (2026-06-11 doc); verify
-    `deploy/product/` contains all three overlays before relying on a single-SKU deploy.
-    The base compose in-tree still carries both runtime key pairs as required vars.
 
 ## Bring-up
 

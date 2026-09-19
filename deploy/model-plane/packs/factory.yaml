@@ -1,0 +1,10 @@
+apiVersion: shinrai.pack/v1
+kind: SkuPack
+sku: factory
+allowed_products: [factory]
+roles: [genius, embed, rerank, vision]
+sidecars: []
+exclude_plugins:
+  - gemma-4-12b-it
+  - gemma-4-e4b-it
+  - null-probe

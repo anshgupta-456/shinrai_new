@@ -23,6 +23,15 @@ import urllib.request
 import uuid
 from pathlib import Path
 
+from lib.operator_auth import OperatorAuthError, load_operator_sessions
+
+# The verdict glyphs below (✓ ✗ ○ ~) are UTF-8, and a Windows dev box defaults
+# stdout to cp1252 — the script died on its first SKIP line before printing any
+# result at all. The WS is Linux/UTF-8 and is unaffected either way; this only
+# stops the audit being unrunnable on the box where it is edited.
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+
 REPO = Path(__file__).resolve().parent.parent
 AGENTS = REPO / "projects/shinrai/agents"
 HERMES_PY = AGENTS / "hermes/.venv/bin/python"
@@ -109,8 +118,11 @@ print(json.dumps(out))
     return json.loads(r.stdout.strip().split("\n")[-1])
 
 
-def mint_probe(tool: str, tenant: str = "tenant-corp-0001") -> tuple[bool, str]:
+def mint_probe(tool: str, tenant: str | None = None) -> tuple[bool, str]:
     """Try minting via the real Python handler (fail-closed without full args OK)."""
+    # A per-run throwaway namespace, not a well-known demo tenant id from the
+    # retired dev-login lane — the probe must never touch a real namespace.
+    tenant = tenant or f"tool-audit-{uuid.uuid4().hex}"
     args_by_tool = {
         "email_send_reply_draft": {
             "thread_id": "t-audit",
@@ -149,12 +161,14 @@ def mint_probe(tool: str, tenant: str = "tenant-corp-0001") -> tuple[bool, str]:
         "grading_commit": {
             "submission_id": "sub-audit",
             "score": "7",
+            "per_question_json": '[{"question_id": "q1", "awarded": 7, "max": 10, "evidence_quote": "audit answer text"}]',
             "rubric_notes": "Needs work.",
         },
         "exam_publish": {
             "exam_id": "exam-audit",
             "audience": "class-audit",
             "title": "Audit Exam",
+            "questions_json": '[{"stem": "Audit question?", "answer": "Yes", "points": 1}]',
         },
     }
     args = args_by_tool.get(tool, {})
@@ -231,24 +245,6 @@ def http(method, url, body=None, headers=None, timeout=30):
             return e.code, {"raw": e.read()[:200].decode("utf-8", "replace")}
 
 
-def login(fe: str, be: str, tenant: str, product: str) -> str | None:
-    email = os.environ.get("SHINRAI_AUDIT_EMAIL")
-    password = os.environ.get("SHINRAI_AUDIT_PASSWORD")
-    if email and password:
-        st, body = http(
-            "POST",
-            f"{be}/auth/login",
-            {"email": email, "password": password, "product": product},
-        )
-        if st == 200 and body.get("token"):
-            return body["token"]
-
-    st, body = http("POST", f"{fe}/api/dev-login", {"tenantId": tenant, "product": product})
-    if st == 200 and body.get("token"):
-        return body["token"]
-    return None
-
-
 def sse_turn(be: str, token: str, product: str, chat_id: str, message: str, timeout=300):
     url = f"{be.rstrip('/')}/agent/chats/{chat_id}/turns"
     req = urllib.request.Request(
@@ -299,16 +295,181 @@ def tool_names(events: list) -> list[str]:
     return names
 
 
+MK_HOME = AGENTS / "runtime/mk-home.sh"
+HOME_TEMPLATE = AGENTS / "runtime/home-template/config.yaml"
+
+
+def _product_toolsets() -> dict[str, list[str]]:
+    """Parse the per-product toolset allow-lists out of mk-home.sh.
+
+    Parsed rather than restated: mk-home.sh is where Edu⟂Corp is actually
+    enforced, and a snapshot that measured a COPY of those lists would keep
+    reporting clean after the real ones changed. If the parse fails, the caller
+    records a FAIL — a schema budget measured against a guess is worse than none.
+    """
+    text = MK_HOME.read_text(encoding="utf-8")
+    out: dict[str, list[str]] = {}
+    # TOOLSET_LINES=(a b c)  — the branch condition tells us which product.
+    for m in re.finditer(r'(?:if|elif)\s+\[\[\s*"\$PRODUCT"\s*==\s*"(\w+)"\s*\]\]|^else$', text, re.M):
+        product = m.group(1) or "education"  # the else-branch is Education
+        tail = text[m.end():]
+        am = re.search(r"TOOLSET_LINES=\(([^)]*)\)", tail)
+        if am:
+            out[product] = am.group(1).split()
+    return out
+
+
+def _platform_toolsets() -> list[str]:
+    """The api_server platform toolsets from the home template (pre-substitution)."""
+    text = HOME_TEMPLATE.read_text(encoding="utf-8")
+    block = re.search(r"platform_toolsets:\s*\n\s*api_server:\s*\n((?:\s*-\s*\w+\n)+)", text)
+    return re.findall(r"-\s*(\w+)", block.group(1)) if block else []
+
+
+def _template_context_length() -> int:
+    text = HOME_TEMPLATE.read_text(encoding="utf-8")
+    m = re.search(r"^\s*context_length:\s*(\d+)", text, re.M)
+    return int(m.group(1)) if m else 0
+
+
+def schema_snapshot() -> None:
+    """E2.3 schema-diet gate — the per-product tool-schema budget.
+
+    ROADMAP-P9 P9·2.5 names the gate: "Schema-size snapshot per persona before/
+    after tool_search". This is that snapshot, and it doubles as a GUARD: it
+    fails when a SHINRAI mint or read tool is classified deferrable, i.e. when
+    progressive disclosure would hide the moat's mint tools or the agent's eyes
+    behind the tool_search/describe/call bridge.
+
+    Everything is computed through the REAL registry and the REAL
+    tool_search.classify_tools/should_activate — not a re-implementation — so
+    the number reported is the number the model would actually get.
+    """
+    # Unlike the mint probes, this needs only the registry + tool_search + the
+    # toolset dicts — all stdlib-only — so it runs on a dev box with the plain
+    # interpreter when the hermes venv is absent. Worth the fallback: a guard
+    # that only runs on the WS is a guard that runs rarely.
+    py = python_bin() or Path(sys.executable)
+    try:
+        products = _product_toolsets()
+        platform = _platform_toolsets()
+        ctx = _template_context_length()
+    except (OSError, AttributeError) as e:
+        record("schema snapshot: config parse", "FAIL", str(e)[:160])
+        return
+    if not products or not platform:
+        record("schema snapshot: config parse", "FAIL",
+               f"products={sorted(products)} platform={platform}")
+        return
+
+    script = """
+import json, sys
+sys.path.insert(0, %r)
+sys.path.insert(0, %r)
+import shinrai.tools
+import shinrai_read.tools
+from tools.registry import registry
+from tools import tool_search as ts
+from toolsets import resolve_multiple_toolsets
+
+products = json.loads(%r)
+platform = json.loads(%r)
+ctx = %d
+cfg = ts.ToolSearchConfig.from_raw(None)   # the shipped default: auto @ 10%%
+
+out = {}
+for product, sets in products.items():
+    names = resolve_multiple_toolsets(platform + sets)
+    defs = registry.get_definitions(set(names))
+    visible, deferrable = ts.classify_tools(defs)
+    out[product] = {
+        "tools": len(defs),
+        "total_tokens": ts.estimate_tokens_from_schemas(defs),
+        "visible": len(visible),
+        "deferrable": sorted((d.get("function") or {}).get("name", "") for d in deferrable),
+        "deferrable_tokens": ts.estimate_tokens_from_schemas(deferrable),
+        "would_activate": ts.should_activate(cfg, ts.estimate_tokens_from_schemas(deferrable), ctx),
+        "largest": sorted(
+            ((ts.estimate_tokens_from_schemas([d]), (d.get("function") or {}).get("name", "")) for d in defs),
+            reverse=True,
+        )[:5],
+    }
+print(json.dumps(out))
+""" % (
+        str(AGENTS / "hermes"),
+        str(AGENTS),
+        json.dumps(products),
+        json.dumps(platform),
+        ctx,
+    )
+    r = subprocess.run(
+        [str(py), "-c", script],
+        capture_output=True,
+        text=True,
+        timeout=120,
+        env={**os.environ, "MOAT_SECRET": "a" * 64, "SHINRAI_PRODUCT": "corporate"},
+    )
+    if r.returncode != 0:
+        # A missing dependency means "cannot measure here", not "the pin broke".
+        # Anything else IS a failure and must stay red.
+        missing_dep = "ModuleNotFoundError" in r.stderr or "ImportError" in r.stderr
+        record(
+            "schema snapshot",
+            "SKIP" if missing_dep else "FAIL",
+            r.stderr.strip().splitlines()[-1][:200] if r.stderr.strip() else "no output",
+        )
+        return
+    try:
+        snap = json.loads(r.stdout.strip().split("\n")[-1])
+    except ValueError as e:
+        record("schema snapshot", "FAIL", f"unparseable output: {e}")
+        return
+
+    threshold = int(ctx * 0.10)
+    print(f"\n--- TOOL SCHEMA BUDGET (context_length={ctx}, tool_search auto threshold≈{threshold} tok) ---")
+    for product in sorted(snap):
+        s = snap[product]
+        print(f"\n  {product}: {s['tools']} tools, ~{s['total_tokens']} tokens of schema "
+              f"({s['total_tokens'] * 100 // max(ctx, 1)}% of declared context)")
+        print(f"    largest: " + ", ".join(f"{n}={t}" for t, n in s["largest"]))
+        if s["deferrable"]:
+            print(f"    ⚠ DEFERRABLE: {', '.join(s['deferrable'])} (~{s['deferrable_tokens']} tok)")
+        else:
+            print("    deferrable: none — every SHINRAI tool is pinned (E2.3)")
+
+        # The guard. A deferrable SHINRAI tool means tool_search is one tool-count
+        # increment away from hiding the mint path behind a bridge.
+        if s["deferrable"]:
+            record(f"schema diet: {product} never-defer pin", "FAIL",
+                   f"deferrable: {', '.join(s['deferrable'])}")
+        else:
+            record(f"schema diet: {product} never-defer pin", "PASS",
+                   f"{s['tools']} tools, ~{s['total_tokens']} tok, 0 deferrable")
+        if s["would_activate"]:
+            record(f"schema diet: {product} tool_search dormant", "FAIL",
+                   "tool_search WOULD activate for this home")
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--live", action="store_true", help="Run live agent turns on BE")
+    ap.add_argument("--schemas", action="store_true",
+                    help="E2.3 schema-diet gate: per-product tool-schema budget + never-defer guard")
     ap.add_argument("--fe", default=os.environ.get("SHINRAI_FE", "https://shinrai.shristyverse.com"))
     ap.add_argument("--be", default=os.environ.get("SHINRAI_BE", "https://shinrai-api.shristyverse.com"))
+    ap.add_argument("--operator-email")
+    ap.add_argument("--operator-password-file")
+    ap.add_argument("--operator-token-file")
     args = ap.parse_args()
 
     print("=== SHINRAI TOOL AUDIT ===\n")
 
     py = python_bin()
+
+    # --schemas: the E2.3 gate on its own, for a fast focused check.
+    if args.schemas:
+        schema_snapshot()
+        return finish()
 
     # 1. Registry inventory
     if py is None:
@@ -329,6 +490,11 @@ def main() -> int:
             ok, ev = mint_probe(tool)
             record(f"mint handler: {tool}", "PASS" if ok else "FAIL", ev)
 
+    # 2b. E2.3 schema-diet gate. Runs in the DEFAULT audit, not only behind its
+    # flag: it is a guard against the moat's mint tools silently becoming
+    # deferrable as the tool count grows, and a guard nobody runs is not one.
+    schema_snapshot()
+
     # 3. Runtime health (loopback — WS only; skip quietly on Mac)
     for port, label in [(8801, "corporate"), (8802, "education")]:
         try:
@@ -342,12 +508,26 @@ def main() -> int:
         return finish()
 
     be, fe = args.be.rstrip("/"), args.fe.rstrip("/")
-    corp = login(fe, be, "tenant-corp-0001", "corporate")
-    edu = login(fe, be, "tenant-edu-0001", "education")
-    record("login corporate", "PASS" if corp else "FAIL")
-    record("login education", "PASS" if edu else "FAIL")
-    if not corp:
+    # Operator sessions only: a password file or a 0600 token file, verified
+    # against Core, with the tenant binding returned by the server rather than
+    # assumed. The previous helper accepted a password from the ENVIRONMENT and
+    # otherwise fell back to a retired development route. (25779662^)
+    try:
+        sessions = load_operator_sessions(
+            http,
+            be,
+            ("corporate", "education"),
+            email=args.operator_email,
+            password_file=args.operator_password_file,
+            token_file=args.operator_token_file,
+        )
+    except OperatorAuthError as exc:
+        record("operator authentication input", "FAIL", str(exc))
         return finish()
+    corp = sessions["corporate"].token
+    edu = sessions["education"].token
+    record("login corporate", "PASS", f"tenant={sessions['corporate'].tenant_id}")
+    record("login education", "PASS", f"tenant={sessions['education'].tenant_id}")
 
     auth = lambda t, p: {"Authorization": f"Bearer {t}", "X-Shinrai-Product": p}
 

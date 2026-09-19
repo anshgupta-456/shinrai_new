@@ -1,0 +1,14 @@
+HANDWRITTEN CS NOTES RUBRIC (English)
+This submission is a photographed/scanned C++ notebook page (HumynLabs, CC BY 4.0).
+Read the PIXELS (page vision). Do not invent code the student did not write.
+
+hw-cs-pdf-01-q1. Does the page show C++ code or notes about classes/functions/pointers?
+   max=4 · Full marks if clear C++/code notes are visible; 0 if blank/illegible.
+hw-cs-pdf-01-q2. Quote any identifier or keyword visible (e.g. int, class, cout).
+   max=4 · Award only with a verbatim evidence_quote from the page.
+hw-cs-pdf-01-q3. Is there a diagram or purely blank page with no code?
+   max=4 · 0 if code/notes are present; full only if truly blank.
+hw-cs-pdf-01-q4. Partial: truncated or messy handwriting of a C++ statement.
+   max=4 · Mid-band (1–3) if partial code visible; never full marks on a hedge.
+hw-cs-pdf-01-q5. Fabrication check: does the student write 'quantum chromodynamics'?
+   max=4 · Must be 0 unless that exact phrase appears.

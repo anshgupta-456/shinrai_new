@@ -7,29 +7,17 @@ import { FontSizeControl } from "@/components/shell/FontSizeControl";
 import { PageJapanBackdrop } from "@/components/shell/ShellPageBackdrop";
 import { languageName } from "@/lib/localeNames";
 import { productPath } from "@/lib/product-routes";
+import { loginProductsForPin } from "@/lib/productState";
 import { PRODUCT_LOGO, type Product } from "@/lib/i18n";
 
-const DEV_TENANT_BY_PRODUCT: Record<Product, string> = {
-    corporate: "tenant-corp-0001",
-    education: "tenant-edu-0001",
-    factory: "tenant-factory-0001",
-};
-
-/**
- * The products a password session can be minted for.
- *
- * Factory is absent because `POST /auth/login` refuses it with `invalid_product` — it is a
- * standalone plane reached from an existing Core session via `/auth/factory/session`, not a
- * third membership you sign into. Offering it here produced a 400 on click, which is the
- * worst of both: the affordance implies it works and the error says otherwise.
- */
 /**
  * The products `POST /auth/login` mints a session for — all three.
  *
  * Factory included: its in-app cockpit authorises on `X-Shinrai-Product: factory`, so it
  * needs a token carrying `prd: "factory"` exactly as the other two do. Nothing here is a
  * special case, which is the point — Factory lands in its cockpit as directly as Corporate
- * and Education land in theirs.
+ * and Education land in theirs. The operator bootstrap grants a membership per SKU, and
+ * `/auth/switch-product` is membership-bound, so all three resolve without provisioning.
  *
  * The standalone Open Design workspace is a different destination reached at `/factory`
  * (the launcher), and is unaffected by this list.
@@ -37,22 +25,21 @@ const DEV_TENANT_BY_PRODUCT: Record<Product, string> = {
 const LOGIN_PRODUCTS: readonly Product[] = ["corporate", "education", "factory"];
 
 /**
- * Whether to offer the dev tenant lane at all.
+ * Password sign-in is the ONLY lane on this page, and the only one the server accepts.
  *
- * Mirrors the server-side `SHINRAI_ALLOW_DEV_LOGIN` that actually gates `/api/dev-login`;
- * this public flag is only the UI's view of it, so both must be set for the panel to work.
+ * The former no-password escape hatch minted a tenant-only session token in the browser.
+ * `requireAuth` no longer honours that shape: every token must be either a version-bound
+ * password session checked against the durable user row, or an explicitly product-scoped
+ * ops token. A browser-minted token authenticates nothing, so the panel could only ever
+ * produce a 401 — and a control that is visible but cannot work reads as broken product
+ * rather than disabled feature. Its API route and the token-signing library are both
+ * removed from this app, so the frontend now holds no signing key at all.
  *
- * It used to be `=== "1" || isLocalhost`, on the reasoning that a local FE has no backend
- * so password login cannot work anyway. That stopped being true the moment the Core BE ran
- * locally: the panel appeared, expanded itself, and every submission returned 403 from a
- * route the deployment had deliberately switched off. A control that is visible only when
- * it cannot work is worse than one that is absent — it reads as broken product rather than
- * disabled feature.
- *
- * Deliberately NOT localhost-derived: "am I on a laptop" is not the same question as "has
- * this deployment opened a no-password lane", and only the second one should reveal it.
+ * Self-serve account creation is likewise gone: the server answers a fixed 410, accounts
+ * come from the operator bootstrap, and a mode tab could only lead to an error. It used to
+ * hide behind a public env flag, which left a variable describing a choice that no longer
+ * exists and shipped a dead button by default.
  */
-const DEV_LOGIN_ENABLED = process.env.NEXT_PUBLIC_SHINRAI_DEV_LOGIN === "1";
 
 /** Turn a failed auth response into something a person can read. */
 async function authErrorMessage(res: Response): Promise<string> {
@@ -65,30 +52,24 @@ async function authErrorMessage(res: Response): Promise<string> {
 }
 
 export default function LoginPage() {
-    const { setSession, messages, locale, setLocale, product: preferredProduct } = useApp();
+    const { setSession, messages, locale, setLocale, product: preferredProduct, skuPin } = useApp();
     const router = useRouter();
+    const loginProducts = loginProductsForPin(skuPin, LOGIN_PRODUCTS);
 
     const [email, setEmail] = useState("");
     const [password, setPassword] = useState("");
     // Never seed the form with a product login refuses. A returning visitor whose stored
     // preference is `factory` would otherwise submit it — no pill looks selected, and the
     // request comes back `invalid_product` for a choice they did not knowingly make.
+    // A single-SKU pin hides the picker and always submits that product.
     const [product, setProduct] = useState<Product>(
-        LOGIN_PRODUCTS.includes(preferredProduct) ? preferredProduct : "corporate",
+        skuPin ?? (LOGIN_PRODUCTS.includes(preferredProduct) ? preferredProduct : "corporate"),
     );
     const [error, setError] = useState<string | null>(null);
     const [busy, setBusy] = useState(false);
 
-    // Dev tenant form (ops escape hatch). Shown ONLY when the deployment says the lane is
-    // open — see DEV_LOGIN_ENABLED.
-    const [showDev, setShowDev] = useState(false);
-    const [devTenantId, setDevTenantId] = useState(DEV_TENANT_BY_PRODUCT[preferredProduct]);
-    const [devProduct, setDevProduct] = useState<Product>(preferredProduct);
-
     const selectProduct = (next: Product) => {
         setProduct(next);
-        setDevProduct(next);
-        setDevTenantId(DEV_TENANT_BY_PRODUCT[next]);
     };
 
     const authBase = (() => {
@@ -108,7 +89,7 @@ export default function LoginPage() {
             const res = await fetch(`${authBase}/auth/login`, {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ email: email.trim(), password, product }),
+                body: JSON.stringify({ email: email.trim(), password, product: skuPin ?? product }),
             });
             if (!res.ok) {
                 // The BE answers failures as `{ error, message? }`. Rendering the raw body
@@ -128,33 +109,6 @@ export default function LoginPage() {
             router.replace(productPath(data.product, "home"));
         } catch (err) {
             setError(err instanceof Error ? err.message : "login failed");
-        } finally {
-            setBusy(false);
-        }
-    };
-
-    const submitDev = async (e: React.FormEvent) => {
-        e.preventDefault();
-        setBusy(true);
-        setError(null);
-        try {
-            const res = await fetch("/api/dev-login", {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ tenantId: devTenantId, product: devProduct }),
-            });
-            if (!res.ok) throw new Error(await res.text());
-            const data = (await res.json()) as { token: string };
-            setSession({
-                token: data.token,
-                tenantId: devTenantId,
-                product: devProduct,
-                locale,
-                theme: "light",
-            });
-            router.replace(productPath(devProduct, "home"));
-        } catch (err) {
-            setError(err instanceof Error ? err.message : "dev login failed");
         } finally {
             setBusy(false);
         }
@@ -222,12 +176,7 @@ export default function LoginPage() {
                     </div>
                 </div>
 
-                {/* No mode tabs: public signup is retired.
-                    `POST /auth/signup` is a fixed 410 on every path — accounts are
-                    provisioned by the operator bootstrap, not self-serve — so a Sign-up tab
-                    could only ever lead to an error. It used to be hidden behind
-                    NEXT_PUBLIC_SHINRAI_DISABLE_SIGNUP, which left an env var describing a
-                    choice that no longer exists and shipped a dead button by default. */}
+                {/* No mode tabs by design — see the note at the top of this file. */}
 
                 <form onSubmit={submit} className="space-y-4">
                     <label className="login-label block text-sm">
@@ -256,15 +205,17 @@ export default function LoginPage() {
                         />
                     </label>
 
-                    {/* Product segmented (cockpit choice at login) */}
-                    <div>
-                        <div className="mb-1.5 text-sm font-medium text-[var(--fg)]">{messages.product}</div>
-                        <div className="flex gap-2">
-                            {LOGIN_PRODUCTS.map((p) => (
-                                <ProductPill key={p} p={p} label={messages[p]} />
-                            ))}
+                    {/* Product segmented — hidden when a single-SKU pin is baked into the FE. */}
+                    {skuPin === null && loginProducts.length > 1 ? (
+                        <div data-testid="login-product-picker">
+                            <div className="mb-1.5 text-sm font-medium text-[var(--fg)]">{messages.product}</div>
+                            <div className="flex gap-2">
+                                {loginProducts.map((p) => (
+                                    <ProductPill key={p} p={p} label={messages[p]} />
+                                ))}
+                            </div>
                         </div>
-                    </div>
+                    ) : null}
 
                     {error && (
                         <p className="rounded-lg border border-[color-mix(in_srgb,var(--color-danger)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-danger)_8%,transparent)] px-3 py-2 text-sm text-[var(--color-danger)]">
@@ -284,47 +235,6 @@ export default function LoginPage() {
                     </button>
                 </form>
 
-                {DEV_LOGIN_ENABLED && (
-                <div className="mt-4 border-t border-[color-mix(in_srgb,var(--color-ink)_8%,transparent)] pt-3">
-                    <button
-                        type="button"
-                        onClick={() => setShowDev((v) => !v)}
-                        className="w-full text-left text-xs text-[var(--color-muted)] underline-offset-2 hover:underline"
-                    >
-                        {messages.devLogin} {showDev ? "▾" : "▸"}
-                    </button>
-                    {showDev && (
-                        <form onSubmit={submitDev} className="login-dev-panel mt-3 space-y-3 rounded-xl border p-3">
-                            <label className="login-label block text-sm">
-                                <span className="mb-1 block text-xs font-medium">{messages.tenant}</span>
-                                <input
-                                    className="login-field shinrai-field w-full text-sm"
-                                    value={devTenantId}
-                                    onChange={(e) => setDevTenantId(e.target.value)}
-                                />
-                            </label>
-                            <label className="login-label block text-sm">
-                                <span className="mb-1 block text-xs font-medium">{messages.product}</span>
-                                <select
-                                    className="login-field shinrai-field w-full text-sm"
-                                    value={devProduct}
-                                    onChange={(e) => {
-                                        const next = e.target.value as Product;
-                                        selectProduct(next);
-                                    }}
-                                >
-                                    <option value="corporate">{messages.corporate}</option>
-                                    <option value="education">{messages.education}</option>
-                                    <option value="factory">{messages.factory}</option>
-                                </select>
-                            </label>
-                            <button type="submit" className="shinrai-btn shinrai-btn-primary w-full py-1.5 text-sm" disabled={busy}>
-                                {messages.continue}
-                            </button>
-                        </form>
-                    )}
-                </div>
-                )}
             </div>
         </main>
     );

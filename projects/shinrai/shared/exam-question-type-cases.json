@@ -1,0 +1,46 @@
+{
+    "//": "Cross-language pin for the exam question-type inference rule.",
+    "//producer": "SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社",
+    "//why": [
+        "The rule is written twice — TypeScript in shared/educationContract.ts::questionTypeOf,",
+        "read by the server verifier and the Exams card, and Python in",
+        "agents/shinrai/tools/exam_publish.py::_item_type, read by the approval-card summary",
+        "the teacher actually seals. They drifted: Python matched only '___', so every",
+        "Japanese blank notation (（　）/【　】/空欄) read as short_answer on the card and",
+        "fill_blank on the published record. That is D-003/D-004 drift on the moat surface.",
+        "Both sides now assert against THIS file, so a change to one that is not made to the",
+        "other fails a gate instead of shipping a disagreement."
+    ],
+    "cases": [
+        { "type": "true_false", "why": "two choices, both true/false keys", "q": { "stem": "光合成は葉で行われる。", "choices": ["正しい", "誤り"] } },
+        { "type": "true_false", "why": "EN true/false, case-insensitive", "q": { "stem": "Water boils at 100C.", "choices": ["True", "False"] } },
+        { "type": "true_false", "why": "はい/いいえ", "q": { "stem": "明治維新は19世紀か。", "choices": ["はい", "いいえ"] } },
+        { "type": "mcq", "why": "two choices that are not a T/F pair", "q": { "stem": "首都はどこか。", "choices": ["東京", "大阪"] } },
+        { "type": "mcq", "why": "four choices", "q": { "stem": "Pick one", "choices": ["a", "b", "c", "d"] } },
+        { "type": "mcq", "why": "choices under the `options` alias", "q": { "stem": "Pick one", "options": ["a", "b", "c"] } },
+        { "type": "mcq", "why": "blank-looking stem still loses to real choices", "q": { "stem": "明治維新は（　）年。", "choices": ["1867", "1868", "1869"] } },
+
+        { "type": "fill_blank", "why": "full-width parens with ideographic space — the JA form Python missed", "q": { "stem": "明治維新は（　）年に始まった。" } },
+        { "type": "fill_blank", "why": "full-width parens, empty", "q": { "stem": "光合成は（）で行われる。" } },
+        { "type": "fill_blank", "why": "lenticular brackets", "q": { "stem": "光合成は【　】で行われる。" } },
+        { "type": "fill_blank", "why": "half-width parens with spaces", "q": { "stem": "The capital of Japan is (   )." } },
+        { "type": "fill_blank", "why": "the JA word for blank", "q": { "stem": "空欄に適切な語を入れなさい。" } },
+        { "type": "fill_blank", "why": "three or more underscores", "q": { "stem": "Water boils at ___ degrees." } },
+        { "type": "fill_blank", "why": "long underscore run", "q": { "stem": "The year was ________." } },
+        { "type": "fill_blank", "why": "the EN phrase, no underscores", "q": { "stem": "Fill in the blank: the capital is Tokyo." } },
+        { "type": "fill_blank", "why": "'fill-in' hyphenated", "q": { "stem": "A fill-in exercise about the Meiji era." } },
+
+        { "type": "short_answer", "why": "no choices, no blank marker", "q": { "stem": "光合成とは何か説明しなさい。" } },
+        { "type": "short_answer", "why": "prose question", "q": { "stem": "Explain photosynthesis." } },
+        { "type": "short_answer", "why": "two underscores is not a blank run", "q": { "stem": "Solve x__y." } },
+        { "type": "short_answer", "why": "one choice is not a choice set", "q": { "stem": "Name the capital.", "choices": ["Tokyo"] } },
+        { "type": "short_answer", "why": "empty choices drop out", "q": { "stem": "Name the capital.", "choices": ["", "  "] } },
+        { "type": "short_answer", "why": "stem under the `question` alias", "q": { "question": "Describe the Meiji Restoration." } },
+        { "type": "short_answer", "why": "no stem at all", "q": {} },
+
+        { "type": "essay", "why": "a declared type always wins, even one nobody enumerates", "q": { "type": "essay", "stem": "Discuss ___ at length." } },
+        { "type": "mcq", "why": "declared type wins over inferred short_answer", "q": { "type": "mcq", "stem": "Anything" } },
+        { "type": "short_answer", "why": "a blank/whitespace declared type is not a declaration", "q": { "type": "   ", "stem": "Explain photosynthesis." } },
+        { "type": "記述式", "why": "a Japanese type name survives verbatim", "q": { "type": "記述式", "stem": "説明しなさい。" } }
+    ]
+}

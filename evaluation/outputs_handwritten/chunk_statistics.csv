@@ -1,0 +1,3 @@
+scope,n_documents,n_distinct_retrieved_chunks,avg_chunk_size,median_chunk_size,avg_chunks_per_document,median_chunks_per_document,total_chunks,duplicate_chunk_ratio,avg_retrieved_chunk_length,avg_chunk_overlap_chars
+overall,44,66,507.8,427.5,1.98,1.0,87,0.2121,507.8,51.2
+custom,44,66,507.8,427.5,1.98,1.0,87,0.2121,507.8,51.2

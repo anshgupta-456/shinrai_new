@@ -22,7 +22,8 @@
  * /transcribe) are a DIFFERENT service and are NOT part of this client.
  */
 import type { Product } from "./product.ts";
-import { isLocalFirst, localSearch, localDocumentText, localDeleteDocument, openLocalChatStore } from "./localFirst/index.ts";
+import { isLocalFirst, localSearch, localDocumentText, localDeleteDocument, openLocalChatStore, openMirrorStore } from "./localFirst/index.ts";
+import { extractedTextFromMeta } from "./extractedText.ts";
 
 /** One ns-scoped search hit row, as GBrain /search returns it. */
 export interface BrainResult {
@@ -44,6 +45,15 @@ export interface BrainResult {
      *  and the citation shape is UNCHANGED (these never enter AnswerCitation). */
     section_id?: string | null;
     section_path?: string | null;
+    /** Document ingest kind (`ocr` / `pdf` / `image` / …). Optional — older
+     *  GBrain rows omit it; never required by validResult and never a citation field. */
+    source_kind?: string | null;
+    /** Clean cited span (Stage 1). Optional — pre-migration hits omit it. */
+    primary_content?: string | null;
+    /** Document identity card (Stage 4). Optional — never enters AnswerCitation. */
+    identity?: Record<string, unknown> | null;
+    /** Table-row / block metadata (Stage 5.2). Retrieval-only; never cited. */
+    meta?: Record<string, unknown> | null;
 }
 
 /** One parent-section expansion row from /search (Stage 5 `expand_parents`):
@@ -59,11 +69,31 @@ export interface SectionExpansion {
     truncated: boolean;
 }
 
+/** Surrounding table_row siblings from /search (neighbour expansion).
+ *  Sidecar only — never becomes an extra [n] citation. */
+export interface TableNeighbourRow {
+    row_index: number;
+    content: string;
+    hit: boolean;
+    /** 1-based [n] of the cited hit this row is (sidecar only). */
+    ref?: number;
+}
+
+export interface TableNeighbour {
+    document_id: string;
+    table_id: number;
+    section_path: string;
+    hit_refs: number[];
+    rows: TableNeighbourRow[];
+    truncated: boolean;
+}
+
 /** The richer grounding read: rows + optional parent-section expansions + the
  *  brain's honest abstention flag. Used by brainClient.groundInBrain only. */
 export interface GroundedSearch {
     results: BrainResult[];
     sections: SectionExpansion[];
+    tableNeighbours: TableNeighbour[];
     abstained: boolean;
 }
 
@@ -91,15 +121,19 @@ export interface IndexArgs {
     chunks: IndexChunk[];
     /** Optional — table-lane payload; carried through only when present. */
     tables?: unknown[];
+    /** Optional Stage-4 document identity card; GBrain sanitizes. */
+    identity?: unknown;
+    /** Optional W2.4 quality card; GBrain sanitizes. Never cited. */
+    quality?: unknown;
 }
 
 /** Default per-endpoint timeouts (preserved per original call site). */
-const SEARCH_TIMEOUT_MS = 5000;
+const SEARCH_TIMEOUT_MS = Number(process.env.SHINRAI_BRAIN_SEARCH_TIMEOUT_MS) || 5000;
 const MEMORY_TIMEOUT_MS = 5000;
 const DOCUMENT_TEXT_TIMEOUT_MS = 15_000;
 const DELETE_TIMEOUT_MS = 15_000;
 const INDEX_TIMEOUT_MS = 120_000;
-const LIST_MEMORY_TIMEOUT_MS = 8000;
+const LIST_MEMORY_TIMEOUT_MS = Number(process.env.SHINRAI_BRAIN_SEARCH_TIMEOUT_MS) || 8000;
 /** Default retrieval breadth (search top_k, recall k). */
 export const TOP_K = 8;
 const DEFAULT_TOP_K = TOP_K;
@@ -162,6 +196,39 @@ function validExpansion(s: unknown): s is SectionExpansion {
     );
 }
 
+function validNeighbourRow(r: unknown): r is TableNeighbourRow {
+    if (typeof r !== "object" || r === null) return false;
+    const o = r as Record<string, unknown>;
+    const refOk =
+        o.ref === undefined ||
+        (typeof o.ref === "number" && Number.isInteger(o.ref) && o.ref > 0);
+    return (
+        typeof o.row_index === "number" &&
+        Number.isInteger(o.row_index) &&
+        o.row_index >= 0 &&
+        typeof o.content === "string" &&
+        typeof o.hit === "boolean" &&
+        refOk
+    );
+}
+
+function validTableNeighbour(s: unknown): s is TableNeighbour {
+    if (typeof s !== "object" || s === null) return false;
+    const o = s as Record<string, unknown>;
+    return (
+        typeof o.document_id === "string" &&
+        typeof o.table_id === "number" &&
+        Number.isInteger(o.table_id) &&
+        o.table_id >= 0 &&
+        typeof o.section_path === "string" &&
+        Array.isArray(o.hit_refs) &&
+        o.hit_refs.every((n) => typeof n === "number" && Number.isInteger(n) && n > 0) &&
+        Array.isArray(o.rows) &&
+        o.rows.length > 0 &&
+        o.rows.every(validNeighbourRow)
+    );
+}
+
 function validListedFact(r: unknown): r is ListedMemoryFact {
     return validFact(r);
 }
@@ -186,6 +253,14 @@ export interface SearchOpts {
      * silent on non-200, the proxy/omnisearch shape their own response). Default null.
      */
     warnTag?: string | null;
+    /**
+     * Scope retrieval to ONE document (GBrain `/search` `document_id`). Used by
+     * the runtime read channel's `brain_search` so an agent can search *inside*
+     * a specific submission/rubric instead of the whole namespace — the
+     * "doc-scoped when page-context pins a document" behaviour PRODUCT-DESIGN §3
+     * specifies. Omitted → namespace-wide, exactly as before.
+     */
+    documentId?: string;
 }
 
 /**
@@ -237,7 +312,14 @@ export async function search(
     if (isLocalFirst()) {
         try {
             const local = await localSearch(tenant, product, query, { topK });
-            const mapped = mapLocalHitsToBrainResults(local.results);
+            let mapped = mapLocalHitsToBrainResults(local.results);
+            // Doc-scoping must hold on BOTH planes. The local index has no
+            // document_id parameter, so scope by post-filter exactly as
+            // searchGrounded already does — otherwise a pinned document silently
+            // widens to namespace-wide on the desktop appliance.
+            if (opts.documentId !== undefined) {
+                mapped = mapped.filter((r) => r.document_id === opts.documentId);
+            }
             if (opts.validate === "strict" && !mapped.every(validResult)) {
                 if (warnTag !== null) {
                     // eslint-disable-next-line no-console
@@ -268,7 +350,15 @@ export async function search(
             method: "POST",
             headers: { "Content-Type": "application/json" },
             signal: AbortSignal.timeout(timeoutMs),
-            body: JSON.stringify({ tenant_id: tenant, product, query, top_k: topK }),
+            body: JSON.stringify({
+                tenant_id: tenant,
+                product,
+                query,
+                top_k: topK,
+                // Only send the key when scoping is requested — an explicit
+                // `document_id: null` is a 422 at GBrain's validator.
+                ...(opts.documentId ? { document_id: opts.documentId } : {}),
+            }),
         });
         if (!res.ok) {
             if (warnTag !== null) {
@@ -320,7 +410,7 @@ export interface GroundedOpts {
  * returns the RICHER shape groundInBrain needs: the rows PLUS the optional
  * parent-section expansions (Stage 5 `expand_parents`) and the brain's honest
  * `abstained` flag. FAIL-SOFT: off / unreachable / non-200 / malformed →
- * `{ results: [], sections: [], abstained: true }` (turn proceeds ungrounded,
+ * `{ results: [], sections: [], tableNeighbours: [], abstained: true }` (turn proceeds ungrounded,
  * never throws). Opt-in knobs default OFF, so with no opts the request body is
  * byte-identical to the pre-Stage-6 `{ tenant_id, product, query, top_k }`.
  */
@@ -330,7 +420,7 @@ export async function searchGrounded(
     query: string,
     opts: GroundedOpts = {},
 ): Promise<GroundedSearch> {
-    const empty: GroundedSearch = { results: [], sections: [], abstained: true };
+    const empty: GroundedSearch = { results: [], sections: [], tableNeighbours: [], abstained: true };
     const topK = opts.topK ?? DEFAULT_TOP_K;
 
     if (isLocalFirst()) {
@@ -346,6 +436,7 @@ export async function searchGrounded(
             return {
                 results,
                 sections: [],
+                tableNeighbours: [],
                 abstained: results.length === 0 || local.abstained,
             };
         } catch {
@@ -376,6 +467,7 @@ export async function searchGrounded(
         const body = (await res.json()) as {
             results?: unknown;
             sections?: unknown;
+            table_neighbours?: unknown;
             abstained?: unknown;
         };
         if (!Array.isArray(body.results)) return empty;
@@ -385,9 +477,13 @@ export async function searchGrounded(
             return empty;
         }
         const sections = Array.isArray(body.sections) ? body.sections.filter(validExpansion) : [];
+        const tableNeighbours = Array.isArray(body.table_neighbours)
+            ? body.table_neighbours.filter(validTableNeighbour)
+            : [];
         return {
             results: body.results,
             sections,
+            tableNeighbours,
             abstained: body.abstained === true || body.results.length === 0,
         };
     } catch (err) {
@@ -444,6 +540,8 @@ export async function index(
     };
     if (args.source_kind !== undefined) payload.source_kind = args.source_kind;
     if (args.tables !== undefined) payload.tables = args.tables;
+    if (args.identity !== undefined) payload.identity = args.identity;
+    if (args.quality !== undefined) payload.quality = args.quality;
     try {
         const res = await fetch(`${base}/index`, {
             method: "POST",
@@ -476,7 +574,18 @@ export async function index(
  * returns "" when grounding is off, unreachable, non-200, or the body has no
  * string text. Non-200 warns with the `[files] brain /document/text HTTP …`
  * prefix; the catch warns `[files] brain /document/text failed …`.
+ * When the brain is empty, fall back to sidecar/OCR text stored on the file row
+ * so image submissions still have an Extracted view.
  */
+function fileRowExtractedText(tenant: string, product: Product, documentId: string): string {
+    try {
+        const row = openMirrorStore(tenant, product).getFile(documentId);
+        return row ? extractedTextFromMeta(row.meta) : "";
+    } catch {
+        return "";
+    }
+}
+
 export async function documentText(
     tenant: string,
     product: Product,
@@ -484,15 +593,16 @@ export async function documentText(
 ): Promise<string> {
     if (isLocalFirst()) {
         try {
-            return localDocumentText(tenant, product, documentId);
+            const local = localDocumentText(tenant, product, documentId);
+            if (local.trim()) return local;
         } catch (err) {
             // eslint-disable-next-line no-console
             console.warn("[files] local /document/text failed (returning empty):", err);
-            return "";
         }
+        return fileRowExtractedText(tenant, product, documentId);
     }
     const base = brainBaseUrl(product);
-    if (base === null) return "";
+    if (base === null) return fileRowExtractedText(tenant, product, documentId);
     try {
         const res = await fetch(`${base}/document/text`, {
             method: "POST",
@@ -503,14 +613,73 @@ export async function documentText(
         if (!res.ok) {
             // eslint-disable-next-line no-console
             console.warn(`[files] brain /document/text HTTP ${res.status} — returning empty`);
-            return "";
+            return fileRowExtractedText(tenant, product, documentId);
         }
         const body = (await res.json()) as { text?: unknown };
-        return typeof body.text === "string" ? body.text : "";
+        const text = typeof body.text === "string" ? body.text : "";
+        const cleaned = text.replace(/\[Non-Text\]/gi, "").replace(/\n{3,}/g, "\n\n").trim();
+        return cleaned || fileRowExtractedText(tenant, product, documentId);
     } catch (err) {
         // eslint-disable-next-line no-console
         console.warn("[files] brain /document/text failed (returning empty):", err);
-        return "";
+        return fileRowExtractedText(tenant, product, documentId);
+    }
+}
+
+export interface DocumentSection {
+    section_id: string;
+    section_path: string;
+    heading: string;
+    level: number;
+    text: string;
+}
+
+/**
+ * documentSections — the deterministic section tree of one indexed document,
+ * with per-section text (§5.2 exam coverage). Fail-soft to `[]` on every
+ * failure path — an empty list means "no section data", which the caller must
+ * report as unchecked, never as full coverage. Local-first returns `[]`: the
+ * desktop plane has no GBrain section rows.
+ */
+export async function documentSections(
+    tenant: string,
+    product: Product,
+    documentId: string,
+): Promise<DocumentSection[]> {
+    if (isLocalFirst()) return [];
+    const base = brainBaseUrl(product);
+    if (base === null) return [];
+    try {
+        const res = await fetch(`${base}/document/sections`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            signal: AbortSignal.timeout(DOCUMENT_TEXT_TIMEOUT_MS),
+            body: JSON.stringify({ tenant_id: tenant, product, document_id: documentId }),
+        });
+        if (!res.ok) {
+            // eslint-disable-next-line no-console
+            console.warn(`[files] brain /document/sections HTTP ${res.status} — returning []`);
+            return [];
+        }
+        const body = (await res.json()) as { sections?: unknown };
+        if (!Array.isArray(body.sections)) return [];
+        const out: DocumentSection[] = [];
+        for (const raw of body.sections) {
+            const o = (raw ?? {}) as Record<string, unknown>;
+            if (typeof o.section_id !== "string" || typeof o.section_path !== "string") continue;
+            out.push({
+                section_id: o.section_id,
+                section_path: o.section_path,
+                heading: typeof o.heading === "string" ? o.heading : "",
+                level: typeof o.level === "number" ? o.level : 1,
+                text: typeof o.text === "string" ? o.text : "",
+            });
+        }
+        return out;
+    } catch (err) {
+        // eslint-disable-next-line no-console
+        console.warn("[files] brain /document/sections failed (returning []):", err);
+        return [];
     }
 }
 

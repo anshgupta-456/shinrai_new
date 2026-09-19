@@ -513,6 +513,25 @@ def build_runtime(settings: Settings) -> SparkRuntime:  # noqa: PLR0915 — the 
         binding = alias_table.binding(alias)
         return str(binding.digest) if binding is not None else None
 
+    def _alias_chat_template(alias: ModelAlias) -> dict[str, object] | None:
+        """The framing declared by the model currently bound to *alias*.
+
+        Sync on purpose: status must not await, and the registry keeps the parsed manifest
+        on the entry. Fail-soft everywhere — an unbound alias, an evicted digest or a model
+        with no chat feature all publish None, which the consumer reads as "I cannot render
+        for this role" rather than as a licence to guess.
+        """
+        binding = alias_table.binding(alias)
+        if binding is None:
+            return None
+        entry = plugin_registry.entry(binding.digest)
+        if entry is None:
+            return None
+        template = entry.manifest.capabilities.chat_template
+        if template is None:
+            return None
+        return template.model_dump(mode="json", exclude_none=True)
+
     def _resource_config() -> dict[str, object]:
         return {
             "physical_hbm_bytes": settings.memory.physical_hbm_bytes,
@@ -532,6 +551,7 @@ def build_runtime(settings: Settings) -> SparkRuntime:  # noqa: PLR0915 — the 
         request_path_residency=settings.models.request_path_residency,
         resource_config=_resource_config,
         residency_views=model_manager.residency_resource_views,
+        alias_chat_template=_alias_chat_template,
     )
 
     deps = SparkDependencies(

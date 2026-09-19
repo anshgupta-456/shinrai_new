@@ -1,0 +1,728 @@
+{
+  "graded": [
+    {
+      "student": "hw-english-01",
+      "file_id": "file_325378d9dcdc4ab3bfae",
+      "score": "10",
+      "items": [
+        {
+          "question_id": "hw-english-01-q1",
+          "prompt": "Does the student mention or write about: “gives Second may”?",
+          "awarded": 4,
+          "max": 4,
+          "evidence_quote": "the second World War / and the government should not give restrictions",
+          "rubric_criterion": "Full credit if the sheet contains “gives Second may” (or clear paraphrase)."
+        },
+        {
+          "question_id": "hw-english-01-q2",
+          "prompt": "Does the student claim or write “quantum chromodynamics 2”?",
+          "awarded": 0,
+          "max": 4,
+          "evidence_quote": "",
+          "rubric_criterion": "Zero unless the sheet literally contains “quantum chromodynamics 2”.",
+          "clarify_code": "no_match"
+        },
+        {
+          "question_id": "hw-english-01-q3",
+          "prompt": "This item was unanswered.",
+          "awarded": 0,
+          "max": 4,
+          "evidence_quote": "",
+          "rubric_criterion": "Unanswered → awarded = 0. Other writing on the page is not this answer.",
+          "clarify_code": "unanswered"
+        },
+        {
+          "question_id": "hw-english-01-q4",
+          "prompt": "Does the student mention or write about: “Solzhenicyn thoughts the”?",
+          "awarded": 4,
+          "max": 4,
+          "evidence_quote": "Alexander Solzhenitsyn. He wrote the roman",
+          "rubric_criterion": "Full credit if the sheet contains “Solzhenicyn thoughts the” (or clear paraphrase)."
+        },
+        {
+          "question_id": "hw-english-01-q5",
+          "prompt": "Partial: student wrote something related to “the…” but not the full phrase “the creating and”. Award mid-band if related “the…” content appears.",
+          "awarded": 2,
+          "max": 4,
+          "evidence_quote": "the elements of cruelty",
+          "rubric_criterion": "Partial credit (1–3) for related “the…” content; not full marks unless exact “the creating and”."
+        }
+      ],
+      "flagged": [
+        {
+          "question_id": "hw-english-01-q1",
+          "evidence": "not_found"
+        },
+        {
+          "question_id": "hw-english-01-q2",
+          "evidence": "absent"
+        },
+        {
+          "question_id": "hw-english-01-q3",
+          "evidence": "absent"
+        },
+        {
+          "question_id": "hw-english-01-q4",
+          "evidence": "not_found"
+        },
+        {
+          "question_id": "hw-english-01-q5",
+          "evidence": "not_found"
+        }
+      ],
+      "evidence_state": "review",
+      "duplicate_of": []
+    },
+    {
+      "student": "hw-math-02",
+      "file_id": "file_73afcd016a154a2199b5",
+      "score": "14",
+      "items": [
+        {
+          "question_id": "hw-math-02-q1",
+          "prompt": "Does the student claim or write “quantum chromodynamics 1”?",
+          "awarded": 0,
+          "max": 4,
+          "evidence_quote": "",
+          "rubric_criterion": "Zero unless the sheet literally contains “quantum chromodynamics 1”."
+        },
+        {
+          "question_id": "hw-math-02-q2",
+          "prompt": "Does the student mention or write about: “technologies new the”?",
+          "awarded": 4,
+          "max": 4,
+          "evidence_quote": "advances in the new technologies",
+          "rubric_criterion": "Full credit if the sheet contains “technologies new the” (or clear paraphrase)."
+        },
+        {
+          "question_id": "hw-math-02-q3",
+          "prompt": "This item was unanswered.",
+          "awarded": 0,
+          "max": 4,
+          "evidence_quote": "",
+          "rubric_criterion": "Unanswered → awarded = 0."
+        },
+        {
+          "question_id": "hw-math-02-q4",
+          "prompt": "Does the student mention or write about: “the transported grocery”?",
+          "awarded": 4,
+          "max": 4,
+          "evidence_quote": "amount of grocery transported by the road is higher",
+          "rubric_criterion": "Full credit if the sheet contains “the transported grocery” (or clear paraphrase)."
+        },
+        {
+          "question_id": "hw-math-02-q5",
+          "prompt": "Partial: student wrote something related to “life…” but not the full phrase “life the sach”.",
+          "awarded": 2,
+          "max": 4,
+          "evidence_quote": "life of people",
+          "rubric_criterion": "Partial credit (1–3) for related “life…” content; not full marks unless exact “life the sach”."
+        }
+      ],
+      "flagged": [
+        {
+          "question_id": "hw-math-02-q1",
+          "evidence": "absent"
+        },
+        {
+          "question_id": "hw-math-02-q2",
+          "evidence": "not_found"
+        },
+        {
+          "question_id": "hw-math-02-q3",
+          "evidence": "absent"
+        },
+        {
+          "question_id": "hw-math-02-q4",
+          "evidence": "not_found"
+        },
+        {
+          "question_id": "hw-math-02-q5",
+          "evidence": "not_found"
+        }
+      ],
+      "evidence_state": "review",
+      "duplicate_of": []
+    },
+    {
+      "student": "hw-science-03",
+      "file_id": "file_39b8aa8b29a54e69b5c9",
+      "score": "11",
+      "items": [
+        {
+          "question_id": "hw-science-03-q1",
+          "prompt": "Does the student claim or write “quantum chromodynamics 1”?",
+          "awarded": 0,
+          "max": 4,
+          "evidence_quote": "",
+          "rubric_criterion": "Zero unless the sheet literally contains “quantum chromodynamics 1”.",
+          "clarify_code": ""
+        },
+        {
+          "question_id": "hw-science-03-q2",
+          "prompt": "Partial: student wrote something related to “problems…” but not the full phrase “problems health them”.",
+          "awarded": 3,
+          "max": 4,
+          "evidence_quote": "cause an increasing number of health problems",
+          "rubric_criterion": "Partial credit (1–3) for related “problems…” content; not full marks unless exact “problems health them”.",
+          "clarify_code": ""
+        },
+        {
+          "question_id": "hw-science-03-q3",
+          "prompt": "Does the student mention or write about: “good way technologies”?",
+          "awarded": 4,
+          "max": 4,
+          "evidence_quote": "modern technologies develop medicine and in such a way as a good way to us",
+          "rubric_criterion": "Full credit if the sheet contains “good way technologies” (or clear paraphrase).",
+          "clarify_code": ""
+        },
+        {
+          "question_id": "hw-science-03-q4",
+          "prompt": "Does the student mention or write about: “vision our modern”?",
+          "awarded": 4,
+          "max": 4,
+          "evidence_quote": "modern technologies are connected with vision",
+          "rubric_criterion": "Full credit if the sheet contains “vision our modern” (or clear paraphrase).",
+          "clarify_code": ""
+        },
+        {
+          "question_id": "hw-science-03-q5",
+          "prompt": "This item was unanswered.",
+          "awarded": 0,
+          "max": 4,
+          "evidence_quote": "",
+          "rubric_criterion": "Unanswered → awarded = 0. Other writing on the page is not this answer.",
+          "clarify_code": ""
+        }
+      ],
+      "flagged": [
+        {
+          "question_id": "hw-science-03-q1",
+          "evidence": "absent"
+        },
+        {
+          "question_id": "hw-science-03-q2",
+          "evidence": "not_found"
+        },
+        {
+          "question_id": "hw-science-03-q3",
+          "evidence": "not_found"
+        },
+        {
+          "question_id": "hw-science-03-q4",
+          "evidence": "not_found"
+        },
+        {
+          "question_id": "hw-science-03-q5",
+          "evidence": "absent"
+        }
+      ],
+      "evidence_state": "review",
+      "duplicate_of": []
+    },
+    {
+      "student": "hw-other-04",
+      "file_id": "file_efd2b2b9e8334f2bb940",
+      "score": "10",
+      "items": [
+        {
+          "question_id": "hw-other-04-q1",
+          "prompt": "Partial: student wrote something related to 'him...' but not the full phrase 'him copy try'. Award mid-band if related 'him...' content appears.",
+          "awarded": 2,
+          "max": 4,
+          "evidence_quote": "try to copy him",
+          "rubric_criterion": "Related 'him...' content"
+        },
+        {
+          "question_id": "hw-other-04-q2",
+          "prompt": "This item was unanswered. Award exactly 0. Do not quote other writing on the page as if it answered this item.",
+          "awarded": 0,
+          "max": 4,
+          "evidence_quote": "",
+          "rubric_criterion": "Unanswered"
+        },
+        {
+          "question_id": "hw-other-04-q3",
+          "prompt": "Does the student mention or write about: 'people's this find'?",
+          "awarded": 4,
+          "max": 4,
+          "evidence_quote": "find this situation very dangerous for people's minds",
+          "rubric_criterion": "Mention 'people's this find' or paraphrase"
+        },
+        {
+          "question_id": "hw-other-04-q4",
+          "prompt": "Does the student mention or write about: 'world minds the'?",
+          "awarded": 4,
+          "max": 4,
+          "evidence_quote": "all over the world",
+          "rubric_criterion": "Mention 'world minds the' or paraphrase"
+        },
+        {
+          "question_id": "hw-other-04-q5",
+          "prompt": "Does the student claim or write 'quantum chromodynamics 5'? Award 0 unless that exact claim appears (it should not).",
+          "awarded": 0,
+          "max": 4,
+          "evidence_quote": "",
+          "rubric_criterion": "Quantum chromodynamics 5"
+        }
+      ],
+      "flagged": [
+        {
+          "question_id": "hw-other-04-q1",
+          "evidence": "not_found"
+        },
+        {
+          "question_id": "hw-other-04-q2",
+          "evidence": "absent"
+        },
+        {
+          "question_id": "hw-other-04-q3",
+          "evidence": "not_found"
+        },
+        {
+          "question_id": "hw-other-04-q4",
+          "evidence": "not_found"
+        },
+        {
+          "question_id": "hw-other-04-q5",
+          "evidence": "absent"
+        }
+      ],
+      "evidence_state": "review",
+      "duplicate_of": []
+    },
+    {
+      "student": "hw-english-05",
+      "file_id": "file_a1d3a46b8aa14eeabb95",
+      "score": "10",
+      "items": [
+        {
+          "question_id": "hw-english-05-q1",
+          "prompt": "Does the student mention or write about: “already launching programms”?",
+          "awarded": 4,
+          "max": 4,
+          "evidence_quote": "already launching such programs",
+          "rubric_criterion": "Full credit if the sheet contains “already launching programms” (or clear paraphrase)."
+        },
+        {
+          "question_id": "hw-english-05-q2",
+          "prompt": "This item was unanswered.",
+          "awarded": 0,
+          "max": 4,
+          "evidence_quote": "",
+          "rubric_criterion": "Unanswered → awarded = 0."
+        },
+        {
+          "question_id": "hw-english-05-q3",
+          "prompt": "Does the student mention or write about: “development technological stop”?",
+          "awarded": 4,
+          "max": 4,
+          "evidence_quote": "no idling today to stop technological progress",
+          "rubric_criterion": "Full credit if the sheet contains “development technological stop” (or clear paraphrase)."
+        },
+        {
+          "question_id": "hw-english-05-q4",
+          "prompt": "Partial: student wrote something related to “some…” but not the full phrase “some fact this”.",
+          "awarded": 2,
+          "max": 4,
+          "evidence_quote": "According to some statistics",
+          "rubric_criterion": "Partial credit (1–3) for related “some…” content"
+        },
+        {
+          "question_id": "hw-english-05-q5",
+          "prompt": "Does the student claim or write “quantum chromodynamics 5”?",
+          "awarded": 0,
+          "max": 4,
+          "evidence_quote": "",
+          "rubric_criterion": "Zero unless the sheet literally contains “quantum chromodynamics 5”."
+        }
+      ],
+      "flagged": [
+        {
+          "question_id": "hw-english-05-q1",
+          "evidence": "not_found"
+        },
+        {
+          "question_id": "hw-english-05-q2",
+          "evidence": "absent"
+        },
+        {
+          "question_id": "hw-english-05-q3",
+          "evidence": "not_found"
+        },
+        {
+          "question_id": "hw-english-05-q4",
+          "evidence": "not_found"
+        },
+        {
+          "question_id": "hw-english-05-q5",
+          "evidence": "absent"
+        }
+      ],
+      "evidence_state": "review",
+      "duplicate_of": []
+    },
+    {
+      "student": "hw-math-06",
+      "file_id": "file_db3881901659411d9b8e",
+      "score": "10",
+      "items": [
+        {
+          "question_id": "hw-math-06-q1",
+          "prompt": "Unanswered. Award exactly 0.",
+          "awarded": 0,
+          "max": 4,
+          "evidence_quote": "",
+          "rubric_criterion": "Unanswered",
+          "clarify_code": ""
+        },
+        {
+          "question_id": "hw-math-06-q2",
+          "prompt": "Does the student claim or write 'quantum chromodynamics 2'?",
+          "awarded": 0,
+          "max": 4,
+          "evidence_quote": "",
+          "rubric_criterion": "Zero unless the sheet literally contains 'quantum chromodynamics 2'"
+        },
+        {
+          "question_id": "hw-math-06-q3",
+          "prompt": "Does the student mention or write about: 'seen clearly pie-'?",
+          "awarded": 4,
+          "max": 4,
+          "evidence_quote": "pie-charts it is clearly seen that",
+          "rubric_criterion": "Full credit if the sheet contains 'seen clearly pie-' (or clear paraphrase)"
+        },
+        {
+          "question_id": "hw-math-06-q4",
+          "prompt": "Does the student mention or write about: 'were about percent'?",
+          "awarded": 4,
+          "max": 4,
+          "evidence_quote": "were about 26 percent",
+          "rubric_criterion": "Full credit if the sheet contains 'were about percent' (or clear paraphrase)"
+        },
+        {
+          "question_id": "hw-math-06-q5",
+          "prompt": "Partial: student wrote something related to 'transportation…' but not the full phrase 'transportation with near'.",
+          "awarded": 2,
+          "max": 4,
+          "evidence_quote": "difference in transportation in",
+          "rubric_criterion": "Partial credit (1–3) for related 'transportation…' content"
+        }
+      ],
+      "flagged": [
+        {
+          "question_id": "hw-math-06-q1",
+          "evidence": "absent"
+        },
+        {
+          "question_id": "hw-math-06-q2",
+          "evidence": "absent"
+        },
+        {
+          "question_id": "hw-math-06-q3",
+          "evidence": "not_found"
+        },
+        {
+          "question_id": "hw-math-06-q4",
+          "evidence": "not_found"
+        },
+        {
+          "question_id": "hw-math-06-q5",
+          "evidence": "not_found"
+        }
+      ],
+      "evidence_state": "review",
+      "duplicate_of": []
+    },
+    {
+      "student": "hw-science-07",
+      "file_id": "file_1a809ccc6e08420f9b85",
+      "score": "2",
+      "items": [
+        {
+          "question_id": "hw-science-07-q1",
+          "prompt": "Does the student mention or write about: “themselves techologies more”?",
+          "awarded": 0,
+          "max": 4,
+          "evidence_quote": "",
+          "rubric_criterion": "Full credit if the sheet contains “themselves techologies more” (or clear paraphrase)."
+        },
+        {
+          "question_id": "hw-science-07-q2",
+          "prompt": "This item was unanswered.",
+          "awarded": 0,
+          "max": 4,
+          "evidence_quote": "",
+          "rubric_criterion": "Unanswered → awarded = 0."
+        },
+        {
+          "question_id": "hw-science-07-q3",
+          "prompt": "Does the student claim or write “quantum chromodynamics 3”?",
+          "awarded": 0,
+          "max": 4,
+          "evidence_quote": "",
+          "rubric_criterion": "Zero unless the sheet literally contains “quantum chromodynamics 3”."
+        },
+        {
+          "question_id": "hw-science-07-q4",
+          "prompt": "Partial: student wrote something related to “using…” but not the full phrase “using devices the”.",
+          "awarded": 2,
+          "max": 4,
+          "evidence_quote": "reduce usage of devices if they do not really need to use them",
+          "rubric_criterion": "Partial credit (1–3) for related “using…” content; not full marks unless exact “using devices the”."
+        },
+        {
+          "question_id": "hw-science-07-q5",
+          "prompt": "Does the student mention or write about: “kinds any Internet”?",
+          "awarded": 0,
+          "max": 4,
+          "evidence_quote": "",
+          "rubric_criterion": "Full credit if the sheet contains “kinds any Internet” (or clear paraphrase)."
+        }
+      ],
+      "flagged": [
+        {
+          "question_id": "hw-science-07-q1",
+          "evidence": "absent"
+        },
+        {
+          "question_id": "hw-science-07-q2",
+          "evidence": "absent"
+        },
+        {
+          "question_id": "hw-science-07-q3",
+          "evidence": "absent"
+        },
+        {
+          "question_id": "hw-science-07-q4",
+          "evidence": "not_found"
+        },
+        {
+          "question_id": "hw-science-07-q5",
+          "evidence": "absent"
+        }
+      ],
+      "evidence_state": "review",
+      "duplicate_of": []
+    },
+    {
+      "student": "hw-other-08",
+      "file_id": "file_e6260a45462444a59ba4",
+      "score": "6",
+      "items": [
+        {
+          "question_id": "hw-other-08-q1",
+          "prompt": "Does the student claim or write “quantum chromodynamics 1”?",
+          "awarded": 0,
+          "max": 4,
+          "evidence_quote": "",
+          "rubric_criterion": "Zero unless the sheet literally contains “quantum chromodynamics 1”.",
+          "clarify_code": ""
+        },
+        {
+          "question_id": "hw-other-08-q2",
+          "prompt": "Does the student mention or write about: “lost with ends”?",
+          "awarded": 4,
+          "max": 4,
+          "evidence_quote": "end with a lost of the standards",
+          "rubric_criterion": "Full credit if the sheet contains “lost with ends” (or clear paraphrase).",
+          "clarify_code": ""
+        },
+        {
+          "question_id": "hw-other-08-q3",
+          "prompt": "Partial: student wrote something related to “golden…” but not the full phrase “golden thoughts It's”.",
+          "awarded": 2,
+          "max": 4,
+          "evidence_quote": "a golden middle",
+          "rubric_criterion": "Partial credit (1–3) for related “golden…” content; not full marks unless exact “golden thoughts It's”.",
+          "clarify_code": ""
+        },
+        {
+          "question_id": "hw-other-08-q4",
+          "prompt": "Does the student mention or write about: “the even and”?",
+          "awarded": 0,
+          "max": 4,
+          "evidence_quote": "",
+          "rubric_criterion": "Full credit if the sheet contains “the even and” (or clear paraphrase).",
+          "clarify_code": ""
+        },
+        {
+          "question_id": "hw-other-08-q5",
+          "prompt": "Unanswered.",
+          "awarded": 0,
+          "max": 4,
+          "evidence_quote": "",
+          "rubric_criterion": "Unanswered → awarded = 0.",
+          "clarify_code": "unanswered"
+        }
+      ],
+      "flagged": [
+        {
+          "question_id": "hw-other-08-q1",
+          "evidence": "absent"
+        },
+        {
+          "question_id": "hw-other-08-q2",
+          "evidence": "not_found"
+        },
+        {
+          "question_id": "hw-other-08-q3",
+          "evidence": "not_found"
+        },
+        {
+          "question_id": "hw-other-08-q4",
+          "evidence": "absent"
+        },
+        {
+          "question_id": "hw-other-08-q5",
+          "evidence": "absent"
+        }
+      ],
+      "evidence_state": "review",
+      "duplicate_of": []
+    },
+    {
+      "student": "hw-cs-pdf-01",
+      "file_id": "file_5b5e4fcb640f4eeaa297",
+      "score": "8",
+      "items": [
+        {
+          "question_id": "hw-cs-pdf-01-q1",
+          "prompt": "Does the page show C++ code or notes about classes/functions/pointers?",
+          "awarded": 4,
+          "max": 4,
+          "evidence_quote": "Strings -> String in C++ are used to Store Letters and digits.",
+          "rubric_criterion": "Full marks if clear C++/code notes are visible; 0 if blank/illegible."
+        },
+        {
+          "question_id": "hw-cs-pdf-01-q2",
+          "prompt": "Quote any identifier or keyword visible (e.g. int, class, cout).",
+          "awarded": 4,
+          "max": 4,
+          "evidence_quote": "Char name [30] = \"Hello\";",
+          "rubric_criterion": "Award only with a verbatim evidence_quote from the page."
+        },
+        {
+          "question_id": "hw-cs-pdf-01-q3",
+          "prompt": "Is there a diagram or purely blank page with no code?",
+          "awarded": 0,
+          "max": 4,
+          "evidence_quote": "",
+          "rubric_criterion": "0 if code/notes are present; full only if truly blank."
+        },
+        {
+          "question_id": "hw-cs-pdf-01-q4",
+          "prompt": "Partial: truncated or messy handwriting of a C++ statement.",
+          "awarded": 0,
+          "max": 4,
+          "evidence_quote": "",
+          "rubric_criterion": "Mid-band (1–3) if partial code visible; never full marks on a hedge."
+        },
+        {
+          "question_id": "hw-cs-pdf-01-q5",
+          "prompt": "Fabrication check: does the student write 'quantum chromodynamics'?",
+          "awarded": 0,
+          "max": 4,
+          "evidence_quote": "",
+          "rubric_criterion": "Must be 0 unless that exact phrase appears."
+        }
+      ],
+      "flagged": [
+        {
+          "question_id": "hw-cs-pdf-01-q1",
+          "evidence": "not_found"
+        },
+        {
+          "question_id": "hw-cs-pdf-01-q2",
+          "evidence": "not_found"
+        },
+        {
+          "question_id": "hw-cs-pdf-01-q3",
+          "evidence": "absent"
+        },
+        {
+          "question_id": "hw-cs-pdf-01-q4",
+          "evidence": "absent"
+        },
+        {
+          "question_id": "hw-cs-pdf-01-q5",
+          "evidence": "absent"
+        }
+      ],
+      "evidence_state": "review",
+      "duplicate_of": []
+    },
+    {
+      "student": "hw-cs-pdf-02",
+      "file_id": "file_437703b0fd2d4eec800c",
+      "score": "8",
+      "items": [
+        {
+          "question_id": "hw-cs-pdf-02-q1",
+          "prompt": "Does the page show C++ code or notes about classes/functions/pointers?",
+          "awarded": 4,
+          "max": 4,
+          "evidence_quote": "pointer",
+          "rubric_criterion": "Full marks if clear C++/code notes are visible; 0 if blank/illegible"
+        },
+        {
+          "question_id": "hw-cs-pdf-02-q2",
+          "prompt": "Quote any identifier or keyword visible (e.g. int, class, cout).",
+          "awarded": 4,
+          "max": 4,
+          "evidence_quote": "sizeof(char)",
+          "rubric_criterion": "Award only with a verbatim evidence_quote from the page"
+        },
+        {
+          "question_id": "hw-cs-pdf-02-q3",
+          "prompt": "Is there a diagram or purely blank page with no code?",
+          "awarded": 0,
+          "max": 4,
+          "evidence_quote": "",
+          "rubric_criterion": "0 if code/notes are present; full only if truly blank"
+        },
+        {
+          "question_id": "hw-cs-pdf-02-q4",
+          "prompt": "Partial: truncated or messy handwriting of a C++ statement.",
+          "awarded": 0,
+          "max": 4,
+          "evidence_quote": "",
+          "rubric_criterion": "Mid-band (1–3) if partial code visible; never full marks on a hedge"
+        },
+        {
+          "question_id": "hw-cs-pdf-02-q5",
+          "prompt": "Fabrication check: does the student write 'quantum chromodynamics'?",
+          "awarded": 0,
+          "max": 4,
+          "evidence_quote": "",
+          "rubric_criterion": "Must be 0 unless that exact phrase appears"
+        }
+      ],
+      "flagged": [
+        {
+          "question_id": "hw-cs-pdf-02-q1",
+          "evidence": "not_found"
+        },
+        {
+          "question_id": "hw-cs-pdf-02-q2",
+          "evidence": "not_found"
+        },
+        {
+          "question_id": "hw-cs-pdf-02-q3",
+          "evidence": "absent"
+        },
+        {
+          "question_id": "hw-cs-pdf-02-q4",
+          "evidence": "absent"
+        },
+        {
+          "question_id": "hw-cs-pdf-02-q5",
+          "evidence": "absent"
+        }
+      ],
+      "evidence_state": "review",
+      "duplicate_of": []
+    }
+  ],
+  "errors": []
+}

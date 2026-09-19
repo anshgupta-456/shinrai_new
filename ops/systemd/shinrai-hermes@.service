@@ -1,0 +1,31 @@
+# shinrai-hermes@.service — one long-running hermes gateway per licensed SKU.
+# Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
+#
+# Instance = product home: corporate | education | factory
+#   systemctl enable --now shinrai-hermes@education
+#
+# Homes must already exist (mk-home.sh via ws-runtime-resync.sh / ws-product-deploy.sh).
+# This unit only wraps run-api-server.sh — it does not mint keys.
+#
+# Install (as root on a client site):
+#   bash ops/ws-client-runtime-install.sh
+[Unit]
+Description=SHINRAI Hermes API gateway (%i)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=dev
+Environment=SHINRAI_WS_ROOT=/home/dev/projects/shinrai-ws
+Environment=SHINRAI_RUNTIME_ROOT=%h/.shinrai/runtime
+Environment=SHINRAI_HERMES_VENV=%h/.shinrai/hermes-venv
+Environment=SHINRAI_RUNTIME_BIND_HOST=0.0.0.0
+EnvironmentFile=-%h/.shinrai/product.env
+WorkingDirectory=/home/dev/projects/shinrai-ws
+ExecStart=/usr/bin/bash ${SHINRAI_WS_ROOT}/projects/shinrai/agents/runtime/run-api-server.sh ${SHINRAI_RUNTIME_ROOT}/%i
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

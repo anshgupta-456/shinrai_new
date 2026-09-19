@@ -141,7 +141,7 @@ last_updated: 2026-08-04
 | B6 | Millions of chunks / ANN | ⬜ Deferred until corpus demands |
 | B7 | vLLM sleep_mode | ➖ **Moot** (llama.cpp) |
 | B8 | Unload returns memory | ✅ Addressed (process eviction) |
-| B9 | Hibernation / KV on disk | 🟡 **Code+preflight shipped** — hostguard + [`ops/spark-b9-host-preflight.sh`](../../ops/spark-b9-host-preflight.sh); live appliance prove open ([exit ARB](sil-phase6-exit-arb-2026-08-03.md) §2) |
+| B9 | Hibernation / KV on disk | 🟡 **Code+preflight shipped** — hostguard + `ops/spark-b9-host-preflight.sh`; live appliance prove open ([exit ARB](sil-phase6-exit-arb-2026-08-03.md) §2) |
 | B10 | Prefill fairness bucket | ✅ **S3-M3 Done** |
 | B11 | OAuth ownership (desktop) | ✅ Phase 6 Stage 7 |
 | F4 | Single-writer `index.db` | ✅ Phase 6 Stage 5 ownership |

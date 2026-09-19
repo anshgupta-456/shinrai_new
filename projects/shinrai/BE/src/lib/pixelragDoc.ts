@@ -2,25 +2,37 @@
  *  Adapted from StarTrail-org/PixelRAG + baidu/Unlimited-OCR. On-prem only.
  *  Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社 */
 
-const SKILL = `You are a manufacturing document engineer with pixel-perfect reading ability.
-You receive ONE page image plus a verbatim OCR baseline for that page.
-Produce structured Markdown that reproduces the page faithfully for CAD/RFQ.
-Preserve dimensions (φ, ø, R, t=), tables, handwriting, crossed-out corrections, title blocks.
-Use markdown tables for tabular layout. Image wins over OCR on conflicts.
+import { productOcrBaseUrl } from "./localFirst/extract.ts";
+import { htmlTablesToMarkdown } from "./htmlTableToMarkdown.ts";
+
+const SKILL = `You read ONE page image plus a verbatim OCR baseline and produce structured Markdown.
+Reproduce the page faithfully: handwriting, printed text, charts, tables, title blocks, and manufacturing callouts (φ, ø, R, t=).
+Copy visible numbers, axis labels, and table cells verbatim. Image wins over OCR on conflicts.
+If a figure or rate is unreadable, write [illegible] — never invent a number.
+Preserve crossed-out corrections and margin notes. Use markdown tables for tabular layout.
 Do NOT invent text. Do NOT emit <PAGE> markers — one page only.`;
+
+import { servedModel } from "./servedModel.ts";
+import {
+    ensureFactoryVlmReady,
+    sparkManagedOpenAiUrl,
+    sparkOpenAiAuthHeaders,
+} from "./sparkAliasEnsure.ts";
 
 function qwen9bDocBase(): string | null {
     const u = (process.env.SHINRAI_QWEN9B_DOC_URL || "").trim().replace(/\/+$/, "");
     return u || null;
 }
 
-function qwen9bDocModel(): string {
-    return (process.env.SHINRAI_QWEN9B_DOC_MODEL || "qwen35-9b-vision").trim();
+/** What the vision endpoint serves. Resolved from the endpoint, never assumed:
+ *  a literal default here is a guess that survives a model swap and 404s at request
+ *  time inside a fail-soft path, which is how the original wiring bug hid. */
+async function visionDocModel(base: string, signal?: AbortSignal): Promise<string> {
+    return servedModel(base, process.env.SHINRAI_QWEN9B_DOC_MODEL, signal);
 }
 
 function unlimitedOcrBase(): string | null {
-    const u = (process.env.SHINRAI_UNLIMITED_OCR_URL || "").trim().replace(/\/+$/, "");
-    return u || null;
+    return productOcrBaseUrl();
 }
 
 function mimeForFilename(filename: string): string {
@@ -31,11 +43,23 @@ function mimeForFilename(filename: string): string {
     return "application/octet-stream";
 }
 
+function stripVisionPlaceholders(md: string): string {
+    // The vision lane returns tabular layout as real HTML. Keep the structure,
+    // drop the markup: raw <td> reaches Files as tag soup and pollutes the
+    // embedding with meaningless tokens (see htmlTableToMarkdown.ts).
+    return htmlTablesToMarkdown(md)
+        .replace(/\[Non-Text\]/gi, "")
+        .replace(/\n{3,}/g, "\n\n")
+        .trim();
+}
+
 async function chunkMarkdown(sidecarUrl: string, md: string): Promise<unknown[] | null> {
+    const cleaned = stripVisionPlaceholders(md);
+    if (!cleaned) return null;
     const cr = await fetch(`${sidecarUrl}/chunk-markdown`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ markdown: md }),
+        body: JSON.stringify({ markdown: cleaned }),
         signal: AbortSignal.timeout(60_000),
     });
     if (!cr.ok) return null;
@@ -85,7 +109,10 @@ async function pageImagesForFile(
         }
         return out;
     }
-    return [{ mime: mimeForFilename(filename), b64: bytes.toString("base64") }];
+    if (["png", "jpg", "jpeg", "webp", "tif", "tiff", "gif", "bmp"].includes(ext)) {
+        return [{ mime: mimeForFilename(filename), b64: bytes.toString("base64") }];
+    }
+    return [];
 }
 
 function splitBaselinePages(md: string, pageCount: number): string[] {
@@ -115,6 +142,37 @@ async function unlimitedOcrBaseline(bytes: Buffer, filename: string): Promise<st
     }
 }
 
+/** OCR ONE page image through Unlimited-OCR.
+ *
+ *  The whole-document baseline is not always per-page: a 2-page PDF came back
+ *  with a single <PAGE> marker, so page 2's slice was empty and its text never
+ *  reached the index — the deterministic lane had only 620 chars of it, and the
+ *  VLM fuser is cold. Handed that page as an image, the SAME OCR service
+ *  returns 2059 chars. So a page the baseline missed is read on its own rather
+ *  than written off.
+ */
+async function unlimitedOcrPage(b64: string, mime: string): Promise<string | null> {
+    const base = unlimitedOcrBase();
+    if (!base) return null;
+    try {
+        const bytes = Buffer.from(b64, "base64");
+        const form = new FormData();
+        form.set("file", new Blob([new Uint8Array(bytes)], { type: mime }), "page.png");
+        const r = await fetch(`${base}/v1/parse?filename=page.png`, {
+            method: "POST",
+            body: form,
+            signal: AbortSignal.timeout(300_000),
+        });
+        if (!r.ok) return null;
+        const body = (await r.json()) as { markdown?: string };
+        // strip the service's own page marker: this lane stitches its own
+        const md = (body.markdown || "").replace(/<PAGE>\s*/gi, "").trim();
+        return md || null;
+    } catch {
+        return null;
+    }
+}
+
 async function fusePageMarkdown(
     pageB64: string,
     mime: string,
@@ -128,15 +186,18 @@ async function fusePageMarkdown(
     const prompt =
         `Synthesize page ${pageNum} of ${total}.\n\n` +
         `## OCR baseline (image wins on conflict)\n\n${ocrSlice || "[no OCR text]"}\n\n` +
-        "## Task\nOutput genius Markdown for this page only.";
+        "## Task\nOutput Markdown for this page only. Copy visible numbers verbatim; write [illegible] when a figure is unreadable.";
     const timeoutMs = Number.parseInt(process.env.SHINRAI_PIXELRAG_TIMEOUT_MS || "300000", 10);
     const maxTokens = Number.parseInt(process.env.SHINRAI_PIXELRAG_MAX_TOKENS || "8192", 10);
     try {
         const pr = await fetch(`${apiBase}/chat/completions`, {
             method: "POST",
-            headers: { "Content-Type": "application/json" },
+            headers: {
+                "Content-Type": "application/json",
+                ...(sparkManagedOpenAiUrl(apiBase) ? sparkOpenAiAuthHeaders() : {}),
+            },
             body: JSON.stringify({
-                model: qwen9bDocModel(),
+                model: await visionDocModel(apiBase),
                 messages: [
                     { role: "system", content: SKILL },
                     {
@@ -177,7 +238,17 @@ export async function pixelragDocChunks(
 ): Promise<unknown[] | null> {
     const side = sidecarUrl.replace(/\/+$/, "");
     try {
+        const visionBase = qwen9bDocBase();
+        if (visionBase && sparkManagedOpenAiUrl(visionBase)) {
+            const { ok, detail } = await ensureFactoryVlmReady({ openaiUrl: visionBase });
+            if (!ok) {
+                // eslint-disable-next-line no-console
+                console.warn(`[ingest] pixelrag-doc spark factory-vlm not ready (${detail})`);
+                return null;
+            }
+        }
         const pages = await pageImagesForFile(side, bytes, filename);
+        if (!pages.length) return null;
         const baseline = await unlimitedOcrBaseline(bytes, filename);
         const slices = splitBaselinePages(baseline || "", pages.length);
         const fused: string[] = [];
@@ -186,16 +257,34 @@ export async function pixelragDocChunks(
             const md =
                 (await fusePageMarkdown(page.b64, page.mime, slices[i] || "", i + 1, pages.length)) ||
                 slices[i] ||
-                `[page ${i + 1}: fusion unavailable]`;
+                // the baseline skipped this page — read it on its own
+                (await unlimitedOcrPage(page.b64, page.mime)) ||
+                `[page ${i + 1}: unreadable]`;
             fused.push(md);
         }
-        if (!fused.some((t) => t.trim() && !t.startsWith("[page"))) {
-            if (baseline) {
-                return chunkMarkdown(side, baseline);
-            }
-            return null;
+        // A placeholder is not text — never index one. It used to bail only when
+        // EVERY page was a placeholder, so a document whose page 1 fused and
+        // page 2 did not was indexed as "…page 1 text… [page 2: fusion
+        // unavailable]", putting an apology in the user's extract.
+        //
+        // Dropping the whole enrichment is not the answer either: measured on a
+        // scanned job description, the readable page carried 3055 chars against
+        // 620 from the deterministic parse, so discarding it lost far more than
+        // the placeholder did. So: keep the pages that ARE readable, omit the
+        // ones that are not, and let the caller's volume guard decide whether
+        // the result beats what is already indexed.
+        const readable = fused.filter((t) => t.trim() && !t.startsWith("[page "));
+        if (!readable.length) {
+            return baseline?.trim() ? chunkMarkdown(side, baseline) : null;
         }
-        const stitched = fused.join("\n<PAGE>\n");
+        if (readable.length < fused.length) {
+            // eslint-disable-next-line no-console
+            console.warn(
+                `[ingest] pixelrag-doc lane: ${filename} — ${fused.length - readable.length}/` +
+                    `${fused.length} page(s) unreadable, indexing the rest`,
+            );
+        }
+        const stitched = readable.join("\n<PAGE>\n");
         const chunks = await chunkMarkdown(side, stitched);
         if (chunks) {
             // eslint-disable-next-line no-console

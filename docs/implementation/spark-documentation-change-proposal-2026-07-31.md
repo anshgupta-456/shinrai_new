@@ -199,7 +199,7 @@ generalises.
 
 ---
 
-## C5 — GPU OS specifies an inference engine the runtime does not use
+## C5 — GPU OS specifies an inference engine the runtime does not use {#c5}
 
 !!! note "Reported as a documentation inconsistency. No code change is proposed"
     Per the standing instruction: the completed Phase 2 runtime is frozen, and implementation follows
@@ -257,7 +257,7 @@ banner preserves the record of what was designed and why it changed; a rewrite d
 
 ---
 
-## C7 note — the input to C4's rule does not exist
+## C7 note — the input to C4's rule does not exist {#c7-note}
 
 Not a documentation conflict but the reason C4 stayed latent, recorded so the two are not fixed
 independently.

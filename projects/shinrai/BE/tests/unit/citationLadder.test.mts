@@ -236,15 +236,18 @@ test("verifyCitations: duplicate citation refs — last-write-wins map still res
     assert.equal(out[0].status, "supported");
 });
 
-test("verifyCitations: bbox=null citation still resolves supported (never gate on bbox)", () => {
-    // DESIGN-V2: bbox is nullable; a docx/table citation with bbox=null is fully valid.
-    const out = verifyCitations("see [1]", [mkCitation(1, { bbox: null })]);
+test("verifyCitations: a citation with no positional anchor still resolves supported", () => {
+    // This test used to pass `bbox: null`, from a shape `AnswerCitation` no longer has —
+    // the wire carries page span + quote, and the FE derives the overlay rectangle from
+    // those. The property being asserted is unchanged and still worth holding: resolution
+    // must never be gated on how precisely the evidence can be located on a page.
+    const out = verifyCitations("see [1]", [mkCitation(1, { page_start: 0, page_end: 0 })]);
     assert.equal(out[0].status, "supported");
 });
 
 test("verifyCitations: table-evidence citation resolves supported", () => {
     const out = verifyCitations("table [2]", [
-        mkCitation(2, { evidence_type: "table", table_index: 0, bbox: null }),
+        mkCitation(2, { evidence_type: "table", table_index: 0 }),
     ]);
     assert.equal(out[0].status, "supported");
 });
@@ -389,10 +392,9 @@ test("extractCitationRefs: many duplicates collapse to a single sorted unique se
 
 // ───────── verifyCitations: TRUST invariants + structural guarantees ─────────
 
-test("verifyCitations: TRUST — 'partial' verdict is NEVER emitted by the v1 binary verifier", () => {
-    // CitationVerification has three members (supported|partial|unsupported), but v1 is
-    // strictly binary: a marker is supported (known) or unsupported (unknown), never partial.
-    // Even when an upstream citation carries verification:"partial", v1 must NOT echo it.
+test("verifyCitations: TRUST — 'partial' is not echoed from citation.verification (existence check stays binary)", () => {
+    // Without numbersByRef the verifier stays binary: known marker → supported,
+    // unknown → unsupported. An upstream verification:"partial" must NOT leak.
     const out = verifyCitations("[1] [2] [9]", [
         mkCitation(1, { verification: "partial" }),
         mkCitation(2, { verification: "partial" }),
@@ -480,10 +482,123 @@ test("verifyCitations: TRUST — never emits 'supported' for a ref absent from c
     );
 });
 
-test("verifyCitations: file-only citation (bbox=null, evidence_type=chunk, no page) still resolves supported", () => {
-    // Graceful degradation: bbox→page→file-only. Never gate resolution on bbox/page.
+test("verifyCitations: file-only citation (evidence_type=chunk, no page) still resolves supported", () => {
+    // Graceful degradation: page → file-only. Never gate resolution on the page anchor.
     const out = verifyCitations("[1]", [
-        mkCitation(1, { bbox: null, page_start: 0, page_end: 0 }),
+        mkCitation(1, { page_start: 0, page_end: 0 }),
     ]);
     assert.equal(out[0].status, "supported");
+});
+
+// ───────── Stage 7.3: numeric claim vs cited chunk meta.numbers ─────────────
+test("verifyCitations: numeric claim matching cited meta.numbers stays supported", () => {
+    const out = verifyCitations("Cash from operations was 340.1 [1].", [mkCitation(1)], {
+        numbersByRef: { 1: ["340.1"] },
+    });
+    assert.deepEqual(out, [
+        { type: "citation_verification", ref: 1, status: "supported", trust_score: 1 },
+    ]);
+});
+
+test("verifyCitations: 1.8x cited against a 1.4 chunk is partial", () => {
+    const out = verifyCitations("The ratio is 1.8x [1].", [mkCitation(1)], {
+        numbersByRef: { 1: ["1.4"] },
+    });
+    assert.equal(out[0].status, "partial");
+    assert.equal(out[0].trust_score, 0.5);
+});
+
+test("verifyCitations: nearby citations do not steal each other's numbers", () => {
+    const out = verifyCitations("The ratio is 1.8x [1], not 1.4x [2].", [mkCitation(1), mkCitation(2)], {
+        numbersByRef: { 1: ["1.8"], 2: ["1.4"] },
+    });
+    assert.equal(out[0].status, "supported");
+    assert.equal(out[1].status, "supported");
+});
+
+test("verifyCitations: missing meta.numbers is fail-soft supported", () => {
+    const out = verifyCitations("Cash was 340.1 [1].", [mkCitation(1)], {
+        numbersByRef: { 1: [] },
+    });
+    assert.equal(out[0].status, "supported");
+});
+
+test("verifyCitations: qualitative claim with a numbered chunk stays supported", () => {
+    const out = verifyCitations("Operations improved [1].", [mkCitation(1)], {
+        numbersByRef: { 1: ["340.1"] },
+    });
+    assert.equal(out[0].status, "supported");
+});
+
+// ═════════════════════ grouped markers: "[1, 2]" ════════════════════════════
+// The model groups refs in one bracket as readily as it repeats brackets. A
+// single-ref pattern saw NEITHER the marker nor the refs inside it, so a
+// grouped citation reached the user looking cited while the verifier had
+// checked nothing. Live example (corporate assistant, 2026-08-22):
+//   "...into structured CAD artifacts [1, 2]."
+
+test("extractCitationRefs: a grouped marker yields every ref it carries", () => {
+    assert.deepEqual(extractCitationRefs("hybrid drawing-to-CAD pipeline [1, 2]."), [1, 2]);
+});
+
+test("extractCitationRefs: grouped marker without spaces", () => {
+    assert.deepEqual(extractCitationRefs("uses the tables lane [3,4]."), [3, 4]);
+});
+
+test("extractCitationRefs: three or more refs in one marker", () => {
+    assert.deepEqual(extractCitationRefs("five components [1, 2, 10]."), [1, 2, 10]);
+});
+
+test("extractCitationRefs: grouped and repeated markers dedupe together", () => {
+    assert.deepEqual(extractCitationRefs("a [1, 2] b [2][3] c [1]"), [1, 2, 3]);
+});
+
+test("extractCitationRefs: a group containing an invalid ref is not a citation", () => {
+    // A group is all-or-nothing: one bad element means the bracket is prose.
+    assert.deepEqual(extractCitationRefs("bad [0, 2] ref"), []);
+});
+
+test("extractCitationRefs: a formatted number in brackets is not a citation group", () => {
+    // THE collision this rule exists for: "[1,000]" is a thousands-separated
+    // number, not refs 1 and 0. A lone [100] is still ref 100.
+    assert.deepEqual(extractCitationRefs("cost [1,000] and [12,500]"), []);
+    assert.deepEqual(extractCitationRefs("see [100]"), [100]);
+});
+
+test("extractCitationRefs: prose commas in brackets are not citations", () => {
+    assert.deepEqual(extractCitationRefs("see [note, 2] and [a,b]"), []);
+});
+
+test("verifyCitations: every ref in a grouped marker is verified", () => {
+    const out = verifyCitations("hybrid drawing-to-CAD pipeline [1, 2].", [
+        mkCitation(1),
+        mkCitation(2),
+    ]);
+    const byRef = Object.fromEntries(out.map((v) => [v.ref, v.status]));
+    assert.deepEqual(byRef, { 1: "supported", 2: "supported" });
+});
+
+test("verifyCitations: an unknown ref inside a group is still caught", () => {
+    const out = verifyCitations("claim [1, 9].", [mkCitation(1)]);
+    const byRef = Object.fromEntries(out.map((v) => [v.ref, v.status]));
+    assert.equal(byRef[1], "supported");
+    assert.equal(byRef[9], "unsupported");
+});
+
+test("verifyCitations: a number claimed next to a group is checked against BOTH sources", () => {
+    // "12%" sits in the window of ref 1 AND ref 2 — the group claims it of both.
+    const supported = verifyCitations("revenue rose 12% [1, 2].", [mkCitation(1), mkCitation(2)], {
+        numbersByRef: { 1: ["12"], 2: ["12"] },
+    });
+    assert.deepEqual(
+        Object.fromEntries(supported.map((v) => [v.ref, v.status])),
+        { 1: "supported", 2: "supported" },
+    );
+    const partial = verifyCitations("revenue rose 12% [1, 2].", [mkCitation(1), mkCitation(2)], {
+        numbersByRef: { 1: ["12"], 2: ["99"] },
+    });
+    assert.deepEqual(
+        Object.fromEntries(partial.map((v) => [v.ref, v.status])),
+        { 1: "supported", 2: "partial" },
+    );
 });

@@ -38,8 +38,10 @@ dependencies = [
   "prometheus-client==0.26.0",
   # Model manifests are `model.yaml` per spark-gpu-os.md §4.4 — the format operators
   # author and Phase 5 pulls from OCI artifacts. Only `yaml.safe_load` is ever called,
-  # and an import-linter contract confines the import to `models.manifest` so the one
-  # module that parses untrusted bytes is also the only one that can.
+  # and an import-linter contract confines the import to `models.manifest`,
+  # `models.bindings`, and `models.packs` so the modules that parse untrusted bytes
+  # are the only ones
+  # that can.
   "pyyaml==6.0.3",
   # Ed25519 verification for minisign-signed manifests. A registry that "verifies"
   # signatures with hand-rolled arithmetic verifies nothing, and the alternative —

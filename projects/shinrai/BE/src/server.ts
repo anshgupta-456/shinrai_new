@@ -16,6 +16,7 @@ import { isExternalMoatMint } from "./lib/actionIntent.ts";
 import { wireGoogleExecutors } from "./lib/wireGoogleExecutors.ts";
 import { wireRecordExecutors } from "./lib/wireRecordExecutors.ts";
 import { startSyncLoop } from "./lib/google/sync.ts";
+import { startEducationRoutinesLoop } from "./lib/educationRoutines.ts";
 import { isWorkspaceRuntimeEnabled } from "./lib/workspace/flag.ts";
 import { recoverWorkspacesOnBoot } from "./lib/workspace/recovery.ts";
 import { getDb, getFactoryDb } from "./db/shinraiDb.ts";
@@ -69,6 +70,10 @@ if (!moatBootSelfTest()) {
 wireGoogleExecutors();
 wireRecordExecutors();
 startSyncLoop();
+// E5.1 overnight Education routines. Self-gates on SHINRAI_ROUTINES_ENABLED=1
+// and logs which way it went — a scheduler that starts agent turns must never
+// be something a deployment acquires silently by upgrading.
+startEducationRoutinesLoop();
 
 // WR-1 boot recovery (only when Workspace Runtime flag is on).
 if (isWorkspaceRuntimeEnabled()) {

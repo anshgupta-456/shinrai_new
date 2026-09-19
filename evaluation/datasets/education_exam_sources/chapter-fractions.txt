@@ -1,0 +1,20 @@
+Chapter 5 — Fractions
+
+A fraction a/b names a parts of a whole divided into b equal parts. The top number is the numerator; the bottom number is the denominator. The denominator cannot be zero.
+
+Equivalent fractions: 1/2 = 2/4 = 3/6. Multiply or divide numerator and denominator by the same non-zero number.
+
+Simplest form: divide numerator and denominator by their greatest common divisor. 8/12 in simplest form is 2/3.
+
+Improper fractions have numerator ≥ denominator (7/4). Mixed numbers combine a whole number and a proper fraction (1 3/4). Convert: 1 3/4 = 7/4.
+
+Addition and subtraction require a common denominator:
+1/4 + 1/6 = 3/12 + 2/12 = 5/12
+
+Multiplication: multiply numerators and multiply denominators.
+2/3 × 3/5 = 6/15 = 2/5
+
+Division: multiply by the reciprocal of the second fraction.
+2/3 ÷ 4/5 = 2/3 × 5/4 = 10/12 = 5/6
+
+A fraction is also a rational number on the number line. 1/2 sits halfway between 0 and 1.

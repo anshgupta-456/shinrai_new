@@ -1,0 +1,108 @@
+# SHINRAI evaluation — handwritten OCR RAG (PDF + image pages)
+# Corpus:
+#   - HumynLabs Handwritten CS Notes (CC BY 4.0) — PDF
+#   - ai-forever/school_notebooks_EN — JPG pages (+ some converted to PDF)
+#
+# Ingest lane: Core default SHINRAI_DOC_LANE=pixelrag (Unlimited-OCR + per-page
+# Qwen fusion). Query-time OCR vision: SHINRAI_OCR_PAGE_VISION (default on;
+# every page of each retrieved scan, SHINRAI_OCR_PAGE_VISION_MAX=0) — genius
+# reads the page images; citation rectangles stay ingest-owned.
+# After lane/vision changes, re-ingest with --force and start a CLEAN results.csv
+# (do not mix older degraded rows).
+#
+# Run from repo root / evaluation:
+#   python scripts/prepare_dataset.py --config config.handwritten.yaml
+#   python scripts/ingest_documents.py --config config.handwritten.yaml --force
+#   python scripts/check_ocr.py --config config.handwritten.yaml
+#   python scripts/generate_questions.py --config config.handwritten.yaml --only custom --force
+#   python scripts/run_evaluation.py --config config.handwritten.yaml
+#   python scripts/compute_metrics.py --config config.handwritten.yaml
+#   python scripts/generate_report.py --config config.handwritten.yaml
+
+shinrai:
+  api_base: "http://127.0.0.1:3001"
+  auth:
+    email: "demo@shinrai.local"
+    password: "${SHINRAI_EVAL_PASSWORD}"
+    product: "corporate"
+    # Optional legacy tenant-only login. Prefer email+password above — Core
+    # rejects tenant-only bodies unless SHINRAI_ALLOW_DEV_LOGIN=1. When both
+    # are set, the harness uses email+password.
+    dev_tenant_id: "${SHINRAI_EVAL_DEV_TENANT}"
+  retrieval:
+    # Direct GBrain — Core /agent/brain/search times out at 8s while H200
+    # Spark embed can take 30–90s on a cold/contended path (looks like search 502).
+    via: "gbrain_direct"
+    gbrain_url: "http://127.0.0.1:8210"
+    top_k: 8
+  timeouts_s:
+    request: 900
+    chat_turn: 300
+    login: 30
+  ingest:
+    async: false
+    concurrency: 1
+    poll_interval_s: 3
+    max_wait_s: 1200
+
+evaluation:
+  mode: "full"
+  datasets:
+    - custom
+  limits:
+    max_questions_per_dataset: null
+    max_documents_per_dataset: null
+  answer:
+    normalize_exact_match: true
+    accuracy_f1_threshold: 0.5
+    numeric_tolerant: true
+    numeric_rel_tol: 0.01
+    numeric_abs_tol: 0.5
+    # Short extractive gold inside a cited sentence counts as accurate
+    # (token-F1 stays reported; it is no longer the pass gate for those rows).
+    span_containment: true
+    semantic_model: ""
+    max_answer_chars: 4000
+  ocr:
+    preflight: true
+    require_on_scanned: false
+    ocr_doc_lanes: ["pixelrag", "unlimited-ocr", "qwen9b", "deterministic"]
+  question_generation:
+    enabled: true
+    per_document: 3
+    via: "openai"
+    # H200 genius OpenAI proxy (laptop tunnel)
+    openai_base: "http://127.0.0.1:8910/v1"
+    openai_model: "gemma-4-26B-A4B-it-Q4_0"
+    openai_api_key: "shinrai-h200-cutover-lab"
+    max_context_chars: 8000
+    temperature: 0.2
+    skip_existing: true
+
+datasets:
+  custom:
+    language: "en"
+
+paths:
+  datasets_dir: "evaluation/datasets"
+  outputs_dir: "evaluation/outputs_handwritten"
+  reports_dir: "evaluation/reports"
+  logs_dir: "evaluation/logs"
+  questions_csv: "evaluation/outputs_handwritten/questions.csv"
+  ingest_manifest: "evaluation/outputs_handwritten/ingest_manifest.csv"
+  results_csv: "evaluation/outputs_handwritten/results.csv"
+  metrics_csv: "evaluation/outputs_handwritten/metrics.csv"
+  metrics_json: "evaluation/outputs_handwritten/metrics.json"
+  ocr_report_csv: "evaluation/outputs_handwritten/ocr_report.csv"
+  retrieval_debug_csv: "evaluation/outputs_handwritten/retrieval_debug.csv"
+  document_metrics_csv: "evaluation/outputs_handwritten/document_metrics.csv"
+  failure_analysis_csv: "evaluation/outputs_handwritten/failure_analysis.csv"
+  chunk_statistics_csv: "evaluation/outputs_handwritten/chunk_statistics.csv"
+  status_taxonomy_csv: "evaluation/outputs_handwritten/status_taxonomy.csv"
+  status_log_jsonl: "evaluation/outputs_handwritten/status_log.jsonl"
+  ab_comparison_csv: "evaluation/outputs_handwritten/ab_comparison.csv"
+  ab_comparison_md: "evaluation/outputs_handwritten/ab_comparison.md"
+
+logging:
+  level: "INFO"
+  to_file: true

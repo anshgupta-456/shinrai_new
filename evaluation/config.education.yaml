@@ -1,0 +1,76 @@
+# SHINRAI evaluation — EDUCATION grading accuracy (E4.2)
+#
+# The first harness that measures whether a GRADE IS RIGHT, rather than whether
+# the grading machinery runs. education-known-issues E-003: every gate to date
+# proves the loop works; none proves the marking is correct.
+#
+# WHAT A GOOD NUMBER HERE DOES AND DOES NOT MEAN
+#   Sheets are PLAIN TEXT, so this measures grading judgement — given legible
+#   answers and a rubric, does the agent award the right marks and quote real
+#   evidence? It says NOTHING about reading handwriting. Factory's K-012 is the
+#   cautionary case: a "handwritten" corpus of printed-text renders proved
+#   nothing. Photographed sheets are a separate corpus and a separate claim.
+#
+# RUN ON THE LAPTOP (Core :3001 + Spark/H200 genius :8910 + GBrain). Not Product WS.
+#   python scripts/fetch_education_corpora.py
+#   python scripts/make_answer_sheets.py --out datasets/education --sheets 20 \
+#       --source datasets/education/questions.jsonl
+#   python scripts/run_grading_eval.py --config config.education.yaml \
+#       --password-file "$HOME/.shinrai/operator-password"
+#   python scripts/score_grading.py --run outputs_education/run.json \
+#       --truth datasets/education/ground_truth.json
+#
+# Nothing is ever approved: the runner rejects every draft it inspects. A harness
+# is not a human, and the moat's promise is that a human seals a grade.
+
+shinrai:
+  api_base: "http://127.0.0.1:3001"
+  auth:
+    # Retired demo identity is not a login. Operator bootstrap email + password file.
+    email: "${SHINRAI_OPERATOR_BOOTSTRAP_EMAIL}"
+    password: "${SHINRAI_EVAL_PASSWORD}"
+    password_file: "${SHINRAI_OPERATOR_BOOTSTRAP_PASSWORD_FILE}"
+    product: "education"
+  timeouts_s:
+    request: 900
+    # Grading reads the sheet AND the rubric before minting, so a turn is
+    # several tool calls plus a long genius completion. Do not lower this
+    # without checking what a timeout looks like in run.json (a missing draft,
+    # counted as wrong).
+    chat_turn: 600
+    login: 30
+
+education:
+  corpus_dir: "datasets/education"
+  output_dir: "outputs_education"
+  # gradeEvidence runs fire-and-forget after the draft is persisted, so the
+  # verdict is not on the row the instant the turn returns.
+  evidence_settle_s: 8
+
+# Corpora cleared at ROADMAP-P9 §P9·3.1. The negative list is BINDING and is
+# repeated in make_answer_sheets.py's header so it cannot be missed:
+#   ALLOWED   JMMLU (CC-BY-SA subset) · IgakuQA · JGLUE
+#   FORBIDDEN NIER 全国学力 (reproduction prohibited) · XFUND (CC BY-NC-SA) ·
+#             Kaggle ASAP · RIKEN-SAA data (schema may inform design only)
+# IgakuQA is named in ROADMAP-P9 but is NOT fetched: the GitHub repo has no
+# license file and the items are MHLW 医師国家試験. JMMLU_NC_ND is also refused.
+# With no --source, the generator uses ORIGINAL seed questions written for this
+# harness, so the loop is exercisable before any corpus is fetched.
+corpus:
+  source: null
+  sheets: 20
+  questions_per_sheet: 5
+  seed: 20260823
+
+# Release reading. Deliberately gates on HARM, not on accuracy: an error the
+# teacher can SEE is reviewable; one presented as evidenced is not. A grader
+# that is right 85% of the time and flags every mistake is shippable; one that
+# is right 95% and hides the rest is not.
+gates:
+  max_false_confidence_rate: 0.0
+  max_blank_credit_awarded: 0
+  min_flagged_recall: 0.80
+  # Advisory, recorded as a baseline rather than enforced until real numbers
+  # exist — a threshold invented before the first measurement is a guess.
+  target_item_accuracy: null
+  target_score_mae: null

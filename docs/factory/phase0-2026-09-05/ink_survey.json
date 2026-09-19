@@ -1,0 +1,2206 @@
+[
+  {
+    "tier": "easy",
+    "name": "054-260302-7031-DUY-DUY-88370001_0001.pdf",
+    "pages": 1,
+    "page_rows": [
+      {
+        "face": false,
+        "face_notes": [
+          "faces=33",
+          "no_part_face"
+        ],
+        "dim_lines": 0,
+        "page": 1
+      }
+    ],
+    "pages_scanned": 1,
+    "pages_with_face": 0,
+    "max_dim_lines": 0
+  },
+  {
+    "tier": "easy",
+    "name": "054-260625-7320-MH-CAD-054_株式会社エーケーアイメタル_58510001_0001.pdf",
+    "pages": 1,
+    "page_rows": [
+      {
+        "face": false,
+        "face_notes": [
+          "faces=32",
+          "no_part_face"
+        ],
+        "dim_lines": 0,
+        "page": 1
+      }
+    ],
+    "pages_scanned": 1,
+    "pages_with_face": 0,
+    "max_dim_lines": 0
+  },
+  {
+    "tier": "easy",
+    "name": "074-260302-7013-DUY-074-大富精機-DUY-88250001_0001.pdf",
+    "pages": 1,
+    "page_rows": [
+      {
+        "face": false,
+        "face_notes": [
+          "faces=38",
+          "no_part_face"
+        ],
+        "dim_lines": 4,
+        "page": 1
+      }
+    ],
+    "pages_scanned": 1,
+    "pages_with_face": 0,
+    "max_dim_lines": 4
+  },
+  {
+    "tier": "easy",
+    "name": "074-260702-7131-NAM-CAD-074_大富精機  株式会社_66870001_0001.pdf",
+    "pages": 4,
+    "page_rows": [
+      {
+        "face": false,
+        "face_notes": [
+          "faces=15",
+          "no_part_face"
+        ],
+        "dim_lines": 1,
+        "page": 1
+      },
+      {
+        "face": false,
+        "face_notes": [
+          "faces=97",
+          "no_part_face"
+        ],
+        "dim_lines": 0,
+        "page": 2
+      },
+      {
+        "face": false,
+        "face_notes": [
+          "faces=122",
+          "no_part_face"
+        ],
+        "dim_lines": 0,
+        "page": 3
+      },
+      {
+        "face": false,
+        "face_notes": [
+          "faces=122",
+          "no_part_face"
+        ],
+        "dim_lines": 0,
+        "page": 4
+      }
+    ],
+    "pages_scanned": 4,
+    "pages_with_face": 0,
+    "max_dim_lines": 1
+  },
+  {
+    "tier": "easy",
+    "name": "097-260710-2233-BIN-097-CAD-■発注書送付_RE_ ご相談・お見積もりフォームからのお問い合わせ.pdf",
+    "pages": 2,
+    "page_rows": [
+      {
+        "face": true,
+        "face_notes": [
+          "faces=20",
+          "frames=2",
+          "stroke_px=5"
+        ],
+        "dim_lines": 18,
+        "area_frac": 0.0439,
+        "corners": 4,
+        "aspect": 0.63,
+        "stroke_px": 5.0,
+        "holes": 0,
+        "poly_points": 4,
+        "page": 1
+      },
+      {
+        "face": true,
+        "face_notes": [
+          "faces=25",
+          "frames=2",
+          "stroke_px=5"
+        ],
+        "dim_lines": 22,
+        "area_frac": 0.058,
+        "corners": 4,
+        "aspect": 0.477,
+        "stroke_px": 5.0,
+        "holes": 0,
+        "poly_points": 4,
+        "page": 2
+      }
+    ],
+    "pages_scanned": 2,
+    "pages_with_face": 2,
+    "max_dim_lines": 22
+  },
+  {
+    "tier": "easy",
+    "name": "143-260702-6003-CAD-143_熊谷理機工業　株式会社_66390001_0001.pdf",
+    "pages": 1,
+    "page_rows": [
+      {
+        "face": true,
+        "face_notes": [
+          "faces=144",
+          "frames=1",
+          "stroke_px=6"
+        ],
+        "dim_lines": 0,
+        "area_frac": 0.013,
+        "corners": 4,
+        "aspect": 6.222,
+        "stroke_px": 6.0,
+        "holes": 0,
+        "poly_points": 4,
+        "page": 1
+      }
+    ],
+    "pages_scanned": 1,
+    "pages_with_face": 1,
+    "max_dim_lines": 0
+  },
+  {
+    "tier": "easy",
+    "name": "162-260701-940-BIN-162-CAD-162_株式会社 ゴガミ　八潮支店_65430001_0001.pdf",
+    "pages": 1,
+    "page_rows": [
+      {
+        "face": true,
+        "face_notes": [
+          "faces=98",
+          "stroke_px=6",
+          "holes=0"
+        ],
+        "dim_lines": 0,
+        "area_frac": 0.0146,
+        "corners": 4,
+        "aspect": 2.684,
+        "stroke_px": 6.0,
+        "holes": 0,
+        "poly_points": 4,
+        "page": 1
+      }
+    ],
+    "pages_scanned": 1,
+    "pages_with_face": 1,
+    "max_dim_lines": 0
+  },
+  {
+    "tier": "easy",
+    "name": "182-260302-1823-NAM-88280001_0001.pdf",
+    "pages": 2,
+    "page_rows": [
+      {
+        "face": true,
+        "face_notes": [
+          "faces=31",
+          "stroke_px=5",
+          "holes=0"
+        ],
+        "dim_lines": 1,
+        "area_frac": 0.0636,
+        "corners": 26,
+        "aspect": 0.953,
+        "stroke_px": 5.0,
+        "holes": 0,
+        "poly_points": 26,
+        "page": 1
+      },
+      {
+        "face": false,
+        "face_notes": [
+          "faces=23",
+          "no_part_face"
+        ],
+        "dim_lines": 3,
+        "page": 2
+      }
+    ],
+    "pages_scanned": 2,
+    "pages_with_face": 1,
+    "max_dim_lines": 3
+  },
+  {
+    "tier": "easy",
+    "name": "225-260702-100-KS-225_株式会社　シマタカ_66230001_0001.pdf",
+    "pages": 1,
+    "page_rows": [
+      {
+        "face": false,
+        "face_notes": [
+          "faces=79",
+          "no_part_face"
+        ],
+        "dim_lines": 5,
+        "page": 1
+      }
+    ],
+    "pages_scanned": 1,
+    "pages_with_face": 0,
+    "max_dim_lines": 5
+  },
+  {
+    "tier": "easy",
+    "name": "233-260402-9654-NGN-64350001_0001.pdf",
+    "pages": 1,
+    "page_rows": [
+      {
+        "face": false,
+        "face_notes": [
+          "faces=43",
+          "no_part_face"
+        ],
+        "dim_lines": 1,
+        "page": 1
+      }
+    ],
+    "pages_scanned": 1,
+    "pages_with_face": 0,
+    "max_dim_lines": 1
+  },
+  {
+    "tier": "easy",
+    "name": "233-260409-9671-TN-82730001_0001.pdf",
+    "pages": 1,
+    "page_rows": [
+      {
+        "face": false,
+        "face_notes": [
+          "faces=55",
+          "no_part_face"
+        ],
+        "dim_lines": 2,
+        "page": 1
+      }
+    ],
+    "pages_scanned": 1,
+    "pages_with_face": 0,
+    "max_dim_lines": 2
+  },
+  {
+    "tier": "easy",
+    "name": "233-260519-9689-TN-YO-69490001_0001.pdf",
+    "pages": 5,
+    "page_rows": [
+      {
+        "face": false,
+        "face_notes": [
+          "faces=32",
+          "no_part_face"
+        ],
+        "dim_lines": 1,
+        "page": 1
+      },
+      {
+        "face": false,
+        "face_notes": [
+          "faces=46",
+          "no_part_face"
+        ],
+        "dim_lines": 1,
+        "page": 2
+      },
+      {
+        "face": false,
+        "face_notes": [
+          "faces=39",
+          "no_part_face"
+        ],
+        "dim_lines": 0,
+        "page": 3
+      },
+      {
+        "face": false,
+        "face_notes": [
+          "faces=35",
+          "no_part_face"
+        ],
+        "dim_lines": 0,
+        "page": 4
+      },
+      {
+        "face": true,
+        "face_notes": [
+          "faces=35",
+          "stroke_px=5",
+          "holes=0"
+        ],
+        "dim_lines": 8,
+        "area_frac": 0.1676,
+        "corners": 4,
+        "aspect": 1.036,
+        "stroke_px": 5.0,
+        "holes": 0,
+        "poly_points": 4,
+        "page": 5
+      }
+    ],
+    "pages_scanned": 5,
+    "pages_with_face": 1,
+    "max_dim_lines": 8
+  },
+  {
+    "tier": "easy",
+    "name": "242-260625-3113-BIN-242-CAD-242_須賀電機  株式会社_58120001_0001.pdf",
+    "pages": 2,
+    "page_rows": [
+      {
+        "face": false,
+        "face_notes": [
+          "faces=163",
+          "no_part_face"
+        ],
+        "dim_lines": 0,
+        "page": 1
+      },
+      {
+        "face": false,
+        "face_notes": [
+          "faces=190",
+          "no_part_face"
+        ],
+        "dim_lines": 0,
+        "page": 2
+      }
+    ],
+    "pages_scanned": 2,
+    "pages_with_face": 0,
+    "max_dim_lines": 0
+  },
+  {
+    "tier": "easy",
+    "name": "242-260625-3114-MH-CAD-242_須賀電機  株式会社_58530001_0001.pdf",
+    "pages": 1,
+    "page_rows": [
+      {
+        "face": false,
+        "face_notes": [
+          "faces=144",
+          "no_part_face"
+        ],
+        "dim_lines": 0,
+        "page": 1
+      }
+    ],
+    "pages_scanned": 1,
+    "pages_with_face": 0,
+    "max_dim_lines": 0
+  },
+  {
+    "tier": "easy",
+    "name": "250-260625-969-BIN-250-CAD-250_鈴木缶機工業株式会社_82640001_0001.pdf",
+    "pages": 1,
+    "page_rows": [
+      {
+        "face": true,
+        "face_notes": [
+          "faces=89",
+          "stroke_px=4",
+          "holes=1"
+        ],
+        "dim_lines": 0,
+        "area_frac": 0.1175,
+        "corners": 10,
+        "aspect": 1.694,
+        "stroke_px": 4.0,
+        "holes": 1,
+        "poly_points": 10,
+        "page": 1
+      }
+    ],
+    "pages_scanned": 1,
+    "pages_with_face": 1,
+    "max_dim_lines": 0
+  },
+  {
+    "tier": "easy",
+    "name": "407-260624-1798-HX-CAD-407_（株）パウダリング・ジャパン_57970001_0001.pdf",
+    "pages": 1,
+    "page_rows": [
+      {
+        "face": false,
+        "face_notes": [
+          "faces=58",
+          "no_part_face"
+        ],
+        "dim_lines": 1,
+        "page": 1
+      }
+    ],
+    "pages_scanned": 1,
+    "pages_with_face": 0,
+    "max_dim_lines": 1
+  },
+  {
+    "tier": "easy",
+    "name": "409-260702-393-NAM-409_有限会社フュージョン･エム_65630001_0001.pdf",
+    "pages": 1,
+    "page_rows": [
+      {
+        "face": false,
+        "face_notes": [
+          "faces=26",
+          "no_part_face"
+        ],
+        "dim_lines": 1,
+        "page": 1
+      }
+    ],
+    "pages_scanned": 1,
+    "pages_with_face": 0,
+    "max_dim_lines": 1
+  },
+  {
+    "tier": "easy",
+    "name": "4117-260702-1322-NGN-CAD-Re_ 見積回答.pdf",
+    "pages": 1,
+    "page_rows": [
+      {
+        "face": false,
+        "face_notes": [
+          "faces=55",
+          "no_part_face"
+        ],
+        "dim_lines": 0,
+        "page": 1
+      }
+    ],
+    "pages_scanned": 1,
+    "pages_with_face": 0,
+    "max_dim_lines": 0
+  },
+  {
+    "tier": "easy",
+    "name": "432-260624-3030-HX-CAD-432_有限会社　藤原製作所_58030001_0001.pdf",
+    "pages": 1,
+    "page_rows": [
+      {
+        "face": true,
+        "face_notes": [
+          "faces=70",
+          "stroke_px=4",
+          "holes=0"
+        ],
+        "dim_lines": 0,
+        "area_frac": 0.052,
+        "corners": 14,
+        "aspect": 3.82,
+        "stroke_px": 4.0,
+        "holes": 0,
+        "poly_points": 14,
+        "page": 1
+      }
+    ],
+    "pages_scanned": 1,
+    "pages_with_face": 1,
+    "max_dim_lines": 0
+  },
+  {
+    "tier": "easy",
+    "name": "442-260624-3902-BIN-442-CAD-442_株式会社 丸共_58090001_0001.pdf",
+    "pages": 1,
+    "page_rows": [
+      {
+        "face": false,
+        "face_notes": [
+          "faces=55",
+          "no_part_face"
+        ],
+        "dim_lines": 0,
+        "page": 1
+      }
+    ],
+    "pages_scanned": 1,
+    "pages_with_face": 0,
+    "max_dim_lines": 0
+  },
+  {
+    "tier": "easy",
+    "name": "452-260702-100-KS-452_株式会社 メタルマン_65980001_0001.pdf",
+    "pages": 3,
+    "page_rows": [
+      {
+        "face": true,
+        "face_notes": [
+          "faces=361",
+          "stroke_px=7",
+          "holes=0"
+        ],
+        "dim_lines": 0,
+        "area_frac": 0.0536,
+        "corners": 37,
+        "aspect": 6.432,
+        "stroke_px": 7.0,
+        "holes": 0,
+        "poly_points": 37,
+        "page": 1
+      },
+      {
+        "face": true,
+        "face_notes": [
+          "faces=415",
+          "stroke_px=7",
+          "holes=0"
+        ],
+        "dim_lines": 0,
+        "area_frac": 0.0544,
+        "corners": 40,
+        "aspect": 6.325,
+        "stroke_px": 7.0,
+        "holes": 0,
+        "poly_points": 40,
+        "page": 2
+      },
+      {
+        "face": true,
+        "face_notes": [
+          "faces=316",
+          "stroke_px=7",
+          "holes=0"
+        ],
+        "dim_lines": 0,
+        "area_frac": 0.055,
+        "corners": 31,
+        "aspect": 6.552,
+        "stroke_px": 7.0,
+        "holes": 0,
+        "poly_points": 31,
+        "page": 3
+      }
+    ],
+    "pages_scanned": 3,
+    "pages_with_face": 3,
+    "max_dim_lines": 0
+  },
+  {
+    "tier": "easy",
+    "name": "544-260702-2504-BIN-544-CAD-544_有限会社　磐井技研_66550001_0001.pdf",
+    "pages": 1,
+    "page_rows": [
+      {
+        "face": true,
+        "face_notes": [
+          "faces=111",
+          "stroke_px=8",
+          "holes=0"
+        ],
+        "dim_lines": 0,
+        "area_frac": 0.0161,
+        "corners": 18,
+        "aspect": 2.042,
+        "stroke_px": 8.0,
+        "holes": 0,
+        "poly_points": 18,
+        "page": 1
+      }
+    ],
+    "pages_scanned": 1,
+    "pages_with_face": 1,
+    "max_dim_lines": 0
+  },
+  {
+    "tier": "easy",
+    "name": "570-260302-4566-YK-制作依頼 KN-RK20260227-1.pdf",
+    "pages": 2,
+    "page_rows": [
+      {
+        "face": false,
+        "face_notes": [
+          "faces=64",
+          "no_part_face"
+        ],
+        "dim_lines": 0,
+        "page": 1
+      },
+      {
+        "face": false,
+        "face_notes": [
+          "faces=39",
+          "no_part_face"
+        ],
+        "dim_lines": 51,
+        "page": 2
+      }
+    ],
+    "pages_scanned": 2,
+    "pages_with_face": 0,
+    "max_dim_lines": 51
+  },
+  {
+    "tier": "easy",
+    "name": "590-260625-9253-MH-590_汎高圧工業株式会社_58670001_0001.pdf",
+    "pages": 1,
+    "page_rows": [
+      {
+        "face": false,
+        "face_notes": [
+          "faces=111",
+          "no_part_face"
+        ],
+        "dim_lines": 0,
+        "page": 1
+      }
+    ],
+    "pages_scanned": 1,
+    "pages_with_face": 0,
+    "max_dim_lines": 0
+  },
+  {
+    "tier": "easy",
+    "name": "596-260702-3147-BIN-596-CAD-596_bero iron works_65800001_0001.pdf",
+    "pages": 1,
+    "page_rows": [
+      {
+        "face": false,
+        "face_notes": [
+          "faces=106",
+          "no_part_face"
+        ],
+        "dim_lines": 0,
+        "page": 1
+      }
+    ],
+    "pages_scanned": 1,
+    "pages_with_face": 0,
+    "max_dim_lines": 0
+  },
+  {
+    "tier": "easy",
+    "name": "633-260624-5554-HX-CAD-633_有限会社　飯田製作所_57720001_0001.pdf",
+    "pages": 3,
+    "page_rows": [
+      {
+        "face": false,
+        "face_notes": [
+          "faces=51",
+          "no_part_face"
+        ],
+        "dim_lines": 1,
+        "page": 1
+      },
+      {
+        "face": true,
+        "face_notes": [
+          "faces=238",
+          "stroke_px=6",
+          "holes=0"
+        ],
+        "dim_lines": 2,
+        "area_frac": 0.0661,
+        "corners": 21,
+        "aspect": 3.263,
+        "stroke_px": 6.0,
+        "holes": 0,
+        "poly_points": 21,
+        "page": 2
+      },
+      {
+        "face": true,
+        "face_notes": [
+          "faces=250",
+          "stroke_px=7",
+          "holes=0"
+        ],
+        "dim_lines": 0,
+        "area_frac": 0.0692,
+        "corners": 17,
+        "aspect": 1.937,
+        "stroke_px": 7.0,
+        "holes": 0,
+        "poly_points": 17,
+        "page": 3
+      }
+    ],
+    "pages_scanned": 3,
+    "pages_with_face": 2,
+    "max_dim_lines": 2
+  },
+  {
+    "tier": "easy",
+    "name": "636-260302-4948-NGN-88540001_0001.pdf",
+    "pages": 1,
+    "page_rows": [
+      {
+        "face": false,
+        "face_notes": [
+          "faces=72",
+          "no_part_face"
+        ],
+        "dim_lines": 0,
+        "page": 1
+      }
+    ],
+    "pages_scanned": 1,
+    "pages_with_face": 0,
+    "max_dim_lines": 0
+  },
+  {
+    "tier": "easy",
+    "name": "6536-260302-1876-NGN-89790001_0001.pdf",
+    "pages": 1,
+    "page_rows": [
+      {
+        "face": false,
+        "face_notes": [
+          "faces=15",
+          "no_part_face"
+        ],
+        "dim_lines": 0,
+        "page": 1
+      }
+    ],
+    "pages_scanned": 1,
+    "pages_with_face": 0,
+    "max_dim_lines": 0
+  },
+  {
+    "tier": "easy",
+    "name": "7098-260302-1668-TN-ご相談・お見積もりフォームからのお問い合わせ.pdf",
+    "pages": 1,
+    "page_rows": [
+      {
+        "face": true,
+        "face_notes": [
+          "faces=3",
+          "stroke_px=5",
+          "holes=0"
+        ],
+        "dim_lines": 1,
+        "area_frac": 0.1482,
+        "corners": 6,
+        "aspect": 1.614,
+        "stroke_px": 5.0,
+        "holes": 0,
+        "poly_points": 6,
+        "page": 1
+      }
+    ],
+    "pages_scanned": 1,
+    "pages_with_face": 1,
+    "max_dim_lines": 1
+  },
+  {
+    "tier": "easy",
+    "name": "900-260302-3246-HX-88470001_0001.pdf",
+    "pages": 1,
+    "page_rows": [
+      {
+        "face": false,
+        "face_notes": [
+          "faces=65",
+          "no_part_face"
+        ],
+        "dim_lines": 5,
+        "page": 1
+      }
+    ],
+    "pages_scanned": 1,
+    "pages_with_face": 0,
+    "max_dim_lines": 5
+  },
+  {
+    "tier": "standard",
+    "name": "013-260303-4586-HT-90210001_0001.pdf",
+    "pages": 1,
+    "page_rows": [
+      {
+        "face": false,
+        "face_notes": [
+          "faces=133",
+          "no_part_face"
+        ],
+        "dim_lines": 0,
+        "page": 1
+      }
+    ],
+    "pages_scanned": 1,
+    "pages_with_face": 0,
+    "max_dim_lines": 0
+  },
+  {
+    "tier": "standard",
+    "name": "023-260625-3835-NAM-CAD-製作依頼(注番2253-001).pdf",
+    "pages": 1,
+    "page_rows": [
+      {
+        "face": true,
+        "face_notes": [
+          "faces=154",
+          "stroke_px=8",
+          "holes=0"
+        ],
+        "dim_lines": 0,
+        "area_frac": 0.0419,
+        "corners": 13,
+        "aspect": 4.548,
+        "stroke_px": 8.0,
+        "holes": 0,
+        "poly_points": 13,
+        "page": 1
+      }
+    ],
+    "pages_scanned": 1,
+    "pages_with_face": 1,
+    "max_dim_lines": 0
+  },
+  {
+    "tier": "standard",
+    "name": "029-260629-8570-SK-029_株式会社  インタ－パック_61660001_0001.pdf",
+    "pages": 3,
+    "page_rows": [
+      {
+        "face": true,
+        "face_notes": [
+          "faces=36",
+          "stroke_px=5",
+          "holes=0"
+        ],
+        "dim_lines": 2,
+        "area_frac": 0.0132,
+        "corners": 10,
+        "aspect": 0.38,
+        "stroke_px": 5.0,
+        "holes": 0,
+        "poly_points": 10,
+        "page": 1
+      },
+      {
+        "face": true,
+        "face_notes": [
+          "faces=19",
+          "stroke_px=6",
+          "holes=0"
+        ],
+        "dim_lines": 3,
+        "area_frac": 0.0125,
+        "corners": 19,
+        "aspect": 12.239,
+        "stroke_px": 6.0,
+        "holes": 0,
+        "poly_points": 19,
+        "page": 2
+      },
+      {
+        "face": false,
+        "face_notes": [
+          "faces=131",
+          "no_part_face"
+        ],
+        "dim_lines": 10,
+        "page": 3
+      }
+    ],
+    "pages_scanned": 3,
+    "pages_with_face": 2,
+    "max_dim_lines": 10
+  },
+  {
+    "tier": "standard",
+    "name": "143-260302-5738-NGN-HX-87770001_0001.pdf",
+    "pages": 2,
+    "page_rows": [
+      {
+        "face": true,
+        "face_notes": [
+          "faces=198",
+          "frames=1",
+          "stroke_px=2"
+        ],
+        "dim_lines": 0,
+        "area_frac": 0.3025,
+        "corners": 27,
+        "aspect": 1.565,
+        "stroke_px": 2.0,
+        "holes": 0,
+        "poly_points": 27,
+        "page": 1
+      },
+      {
+        "face": true,
+        "face_notes": [
+          "faces=167",
+          "frames=1",
+          "stroke_px=4"
+        ],
+        "dim_lines": 0,
+        "area_frac": 0.0207,
+        "corners": 8,
+        "aspect": 1.419,
+        "stroke_px": 4.0,
+        "holes": 0,
+        "poly_points": 8,
+        "page": 2
+      }
+    ],
+    "pages_scanned": 2,
+    "pages_with_face": 2,
+    "max_dim_lines": 0
+  },
+  {
+    "tier": "standard",
+    "name": "192-260302-792-DUY-192-サンエンジニアリング-DUY-RE_ 見積回答.pdf",
+    "pages": 9,
+    "page_rows": [
+      {
+        "face": false,
+        "face_notes": [
+          "faces=2",
+          "frames=1",
+          "no_part_face"
+        ],
+        "dim_lines": 14,
+        "page": 1
+      },
+      {
+        "face": false,
+        "face_notes": [
+          "faces=2",
+          "frames=1",
+          "no_part_face"
+        ],
+        "dim_lines": 17,
+        "page": 2
+      },
+      {
+        "face": false,
+        "face_notes": [
+          "faces=11",
+          "frames=1",
+          "no_part_face"
+        ],
+        "dim_lines": 17,
+        "page": 3
+      },
+      {
+        "face": false,
+        "face_notes": [
+          "faces=2",
+          "frames=1",
+          "no_part_face"
+        ],
+        "dim_lines": 11,
+        "page": 4
+      },
+      {
+        "face": false,
+        "face_notes": [
+          "faces=2",
+          "frames=1",
+          "no_part_face"
+        ],
+        "dim_lines": 6,
+        "page": 5
+      },
+      {
+        "face": false,
+        "face_notes": [
+          "faces=2",
+          "frames=1",
+          "no_part_face"
+        ],
+        "dim_lines": 17,
+        "page": 6
+      }
+    ],
+    "pages_scanned": 6,
+    "pages_with_face": 0,
+    "max_dim_lines": 17
+  },
+  {
+    "tier": "standard",
+    "name": "204-260702-5870-SK-KS-204_株式会社  栄精機製作所_65790001_0001.pdf",
+    "pages": 1,
+    "page_rows": [
+      {
+        "face": false,
+        "face_notes": [
+          "faces=44",
+          "no_part_face"
+        ],
+        "dim_lines": 6,
+        "page": 1
+      }
+    ],
+    "pages_scanned": 1,
+    "pages_with_face": 0,
+    "max_dim_lines": 6
+  },
+  {
+    "tier": "standard",
+    "name": "233-260519-9688-MH-74630001_0001.pdf",
+    "pages": 1,
+    "page_rows": [
+      {
+        "face": false,
+        "face_notes": [
+          "faces=36",
+          "no_part_face"
+        ],
+        "dim_lines": 0,
+        "page": 1
+      }
+    ],
+    "pages_scanned": 1,
+    "pages_with_face": 0,
+    "max_dim_lines": 0
+  },
+  {
+    "tier": "standard",
+    "name": "272-260625-4190-NAM-HX-CAD-272_坪井電機工業　株式会社_58340001_0001.pdf",
+    "pages": 4,
+    "page_rows": [
+      {
+        "face": false,
+        "face_notes": [
+          "faces=220",
+          "no_part_face"
+        ],
+        "dim_lines": 0,
+        "page": 1
+      },
+      {
+        "face": false,
+        "face_notes": [
+          "faces=185",
+          "no_part_face"
+        ],
+        "dim_lines": 1,
+        "page": 2
+      },
+      {
+        "face": false,
+        "face_notes": [
+          "faces=181",
+          "no_part_face"
+        ],
+        "dim_lines": 6,
+        "page": 3
+      },
+      {
+        "face": false,
+        "face_notes": [
+          "faces=142",
+          "no_part_face"
+        ],
+        "dim_lines": 14,
+        "page": 4
+      }
+    ],
+    "pages_scanned": 4,
+    "pages_with_face": 0,
+    "max_dim_lines": 14
+  },
+  {
+    "tier": "standard",
+    "name": "378-260624-5913-SK-378_日憲興業  株式会社_56480001_0001.pdf",
+    "pages": 1,
+    "page_rows": [
+      {
+        "face": false,
+        "face_notes": [
+          "faces=58",
+          "no_part_face"
+        ],
+        "dim_lines": 6,
+        "page": 1
+      }
+    ],
+    "pages_scanned": 1,
+    "pages_with_face": 0,
+    "max_dim_lines": 6
+  },
+  {
+    "tier": "standard",
+    "name": "442-260302-3751-NGN-88510001_0001.pdf",
+    "pages": 1,
+    "page_rows": [
+      {
+        "face": false,
+        "face_notes": [
+          "faces=182",
+          "no_part_face"
+        ],
+        "dim_lines": 0,
+        "page": 1
+      }
+    ],
+    "pages_scanned": 1,
+    "pages_with_face": 0,
+    "max_dim_lines": 0
+  },
+  {
+    "tier": "standard",
+    "name": "442-260303-3756-BIN-442-90080001_0001.pdf",
+    "pages": 1,
+    "page_rows": [
+      {
+        "face": false,
+        "face_notes": [
+          "faces=27",
+          "no_part_face"
+        ],
+        "dim_lines": 0,
+        "page": 1
+      }
+    ],
+    "pages_scanned": 1,
+    "pages_with_face": 0,
+    "max_dim_lines": 0
+  },
+  {
+    "tier": "standard",
+    "name": "492-260702-742-HX-CAD-RE_ 見積依頼の件.pdf",
+    "pages": 2,
+    "page_rows": [
+      {
+        "face": false,
+        "face_notes": [
+          "faces=73",
+          "no_part_face"
+        ],
+        "dim_lines": 0,
+        "page": 1
+      },
+      {
+        "face": false,
+        "face_notes": [
+          "faces=73",
+          "no_part_face"
+        ],
+        "dim_lines": 2,
+        "page": 2
+      }
+    ],
+    "pages_scanned": 2,
+    "pages_with_face": 0,
+    "max_dim_lines": 2
+  },
+  {
+    "tier": "standard",
+    "name": "5113-260702-372-NAM-CAD-【注文連絡No.pdf",
+    "pages": 1,
+    "page_rows": [
+      {
+        "face": false,
+        "face_notes": [
+          "faces=4",
+          "no_part_face"
+        ],
+        "dim_lines": 19,
+        "page": 1
+      }
+    ],
+    "pages_scanned": 1,
+    "pages_with_face": 0,
+    "max_dim_lines": 19
+  },
+  {
+    "tier": "standard",
+    "name": "590-260106-100-KS-77370001_0001.pdf",
+    "pages": 2,
+    "page_rows": [
+      {
+        "face": false,
+        "face_notes": [
+          "faces=156",
+          "no_part_face"
+        ],
+        "dim_lines": 0,
+        "page": 1
+      },
+      {
+        "face": false,
+        "face_notes": [
+          "faces=112",
+          "no_part_face"
+        ],
+        "dim_lines": 1,
+        "page": 2
+      }
+    ],
+    "pages_scanned": 2,
+    "pages_with_face": 0,
+    "max_dim_lines": 1
+  },
+  {
+    "tier": "standard",
+    "name": "590-260302-8121-SK-55420001_0001.pdf",
+    "pages": 3,
+    "page_rows": [
+      {
+        "face": false,
+        "face_notes": [
+          "faces=392",
+          "no_part_face"
+        ],
+        "dim_lines": 0,
+        "page": 1
+      },
+      {
+        "face": false,
+        "face_notes": [
+          "faces=327",
+          "no_part_face"
+        ],
+        "dim_lines": 2,
+        "page": 2
+      },
+      {
+        "face": false,
+        "face_notes": [
+          "faces=332",
+          "no_part_face"
+        ],
+        "dim_lines": 1,
+        "page": 3
+      }
+    ],
+    "pages_scanned": 3,
+    "pages_with_face": 0,
+    "max_dim_lines": 2
+  },
+  {
+    "tier": "standard",
+    "name": "590-260303-8149-HX-89990001_0001.pdf",
+    "pages": 2,
+    "page_rows": [
+      {
+        "face": false,
+        "face_notes": [
+          "faces=231",
+          "no_part_face"
+        ],
+        "dim_lines": 1,
+        "page": 1
+      },
+      {
+        "face": false,
+        "face_notes": [
+          "faces=126",
+          "no_part_face"
+        ],
+        "dim_lines": 2,
+        "page": 2
+      }
+    ],
+    "pages_scanned": 2,
+    "pages_with_face": 0,
+    "max_dim_lines": 2
+  },
+  {
+    "tier": "standard",
+    "name": "590-260629-TN-590_汎高圧工業株式会社_83220001_0001.pdf",
+    "pages": 1,
+    "page_rows": [
+      {
+        "face": false,
+        "face_notes": [
+          "faces=132",
+          "no_part_face"
+        ],
+        "dim_lines": 16,
+        "page": 1
+      }
+    ],
+    "pages_scanned": 1,
+    "pages_with_face": 0,
+    "max_dim_lines": 16
+  },
+  {
+    "tier": "standard",
+    "name": "590-260630-DUY-590-汎高圧-FD-CAD-汎高圧工業株式会社_62350001_0001.pdf",
+    "pages": 1,
+    "page_rows": [
+      {
+        "face": false,
+        "face_notes": [
+          "faces=330",
+          "no_part_face"
+        ],
+        "dim_lines": 2,
+        "page": 1
+      }
+    ],
+    "pages_scanned": 1,
+    "pages_with_face": 0,
+    "max_dim_lines": 2
+  },
+  {
+    "tier": "standard",
+    "name": "590-260702-9311-YK-65670001_0001.pdf",
+    "pages": 2,
+    "page_rows": [
+      {
+        "face": false,
+        "face_notes": [
+          "faces=389",
+          "no_part_face"
+        ],
+        "dim_lines": 2,
+        "page": 1
+      },
+      {
+        "face": false,
+        "face_notes": [
+          "faces=191",
+          "no_part_face"
+        ],
+        "dim_lines": 0,
+        "page": 2
+      }
+    ],
+    "pages_scanned": 2,
+    "pages_with_face": 0,
+    "max_dim_lines": 2
+  },
+  {
+    "tier": "standard",
+    "name": "590-260702-9315-SK-590_汎高圧工業株式会社_66110001_0001.pdf",
+    "pages": 1,
+    "page_rows": [
+      {
+        "face": false,
+        "face_notes": [
+          "faces=101",
+          "no_part_face"
+        ],
+        "dim_lines": 0,
+        "page": 1
+      }
+    ],
+    "pages_scanned": 1,
+    "pages_with_face": 0,
+    "max_dim_lines": 0
+  },
+  {
+    "tier": "standard",
+    "name": "633-260303-5455-NAM-HX-86870001_0001.pdf",
+    "pages": 21,
+    "page_rows": [
+      {
+        "face": true,
+        "face_notes": [
+          "faces=276",
+          "frames=1",
+          "stroke_px=6"
+        ],
+        "dim_lines": 0,
+        "area_frac": 0.016,
+        "corners": 6,
+        "aspect": 3.16,
+        "stroke_px": 6.0,
+        "holes": 0,
+        "poly_points": 6,
+        "page": 1
+      },
+      {
+        "face": true,
+        "face_notes": [
+          "faces=252",
+          "frames=1",
+          "stroke_px=6"
+        ],
+        "dim_lines": 0,
+        "area_frac": 0.0137,
+        "corners": 37,
+        "aspect": 0.775,
+        "stroke_px": 6.0,
+        "holes": 0,
+        "poly_points": 37,
+        "page": 2
+      },
+      {
+        "face": true,
+        "face_notes": [
+          "faces=271",
+          "frames=1",
+          "stroke_px=5"
+        ],
+        "dim_lines": 0,
+        "area_frac": 0.0741,
+        "corners": 29,
+        "aspect": 1.038,
+        "stroke_px": 5.0,
+        "holes": 1,
+        "poly_points": 29,
+        "page": 3
+      },
+      {
+        "face": true,
+        "face_notes": [
+          "faces=285",
+          "frames=1",
+          "stroke_px=6"
+        ],
+        "dim_lines": 0,
+        "area_frac": 0.0393,
+        "corners": 20,
+        "aspect": 0.863,
+        "stroke_px": 6.0,
+        "holes": 0,
+        "poly_points": 20,
+        "page": 4
+      },
+      {
+        "face": true,
+        "face_notes": [
+          "faces=245",
+          "frames=1",
+          "stroke_px=5"
+        ],
+        "dim_lines": 0,
+        "area_frac": 0.0336,
+        "corners": 5,
+        "aspect": 2.714,
+        "stroke_px": 5.0,
+        "holes": 0,
+        "poly_points": 5,
+        "page": 5
+      },
+      {
+        "face": true,
+        "face_notes": [
+          "faces=277",
+          "frames=1",
+          "stroke_px=4"
+        ],
+        "dim_lines": 0,
+        "area_frac": 0.0473,
+        "corners": 13,
+        "aspect": 2.69,
+        "stroke_px": 4.0,
+        "holes": 0,
+        "poly_points": 13,
+        "page": 6
+      }
+    ],
+    "pages_scanned": 6,
+    "pages_with_face": 6,
+    "max_dim_lines": 0
+  },
+  {
+    "tier": "standard",
+    "name": "633-260702-5561-HX-CAD-633_有限会社　飯田製作所_65490001_0001.pdf",
+    "pages": 3,
+    "page_rows": [
+      {
+        "face": false,
+        "face_notes": [
+          "faces=194",
+          "no_part_face"
+        ],
+        "dim_lines": 0,
+        "page": 1
+      },
+      {
+        "face": true,
+        "face_notes": [
+          "faces=227",
+          "stroke_px=6",
+          "holes=0"
+        ],
+        "dim_lines": 1,
+        "area_frac": 0.0689,
+        "corners": 22,
+        "aspect": 1.46,
+        "stroke_px": 6.0,
+        "holes": 0,
+        "poly_points": 22,
+        "page": 2
+      },
+      {
+        "face": true,
+        "face_notes": [
+          "faces=229",
+          "stroke_px=5",
+          "holes=0"
+        ],
+        "dim_lines": 0,
+        "area_frac": 0.0303,
+        "corners": 11,
+        "aspect": 1.155,
+        "stroke_px": 5.0,
+        "holes": 0,
+        "poly_points": 11,
+        "page": 3
+      }
+    ],
+    "pages_scanned": 3,
+    "pages_with_face": 2,
+    "max_dim_lines": 1
+  },
+  {
+    "tier": "standard",
+    "name": "636-260302-4951－NAM-88690001_0001.pdf",
+    "pages": 1,
+    "page_rows": [
+      {
+        "face": false,
+        "face_notes": [
+          "faces=172",
+          "no_part_face"
+        ],
+        "dim_lines": 0,
+        "page": 1
+      }
+    ],
+    "pages_scanned": 1,
+    "pages_with_face": 0,
+    "max_dim_lines": 0
+  },
+  {
+    "tier": "standard",
+    "name": "692-260302-8245-NGN-55460001_0001.pdf",
+    "pages": 1,
+    "page_rows": [
+      {
+        "face": false,
+        "face_notes": [
+          "faces=152",
+          "no_part_face"
+        ],
+        "dim_lines": 0,
+        "page": 1
+      }
+    ],
+    "pages_scanned": 1,
+    "pages_with_face": 0,
+    "max_dim_lines": 0
+  },
+  {
+    "tier": "standard",
+    "name": "7349-260625-9593-NAM-HX-CAD-Re_ 見積もり依頼.pdf",
+    "pages": 15,
+    "page_rows": [
+      {
+        "face": true,
+        "face_notes": [
+          "faces=98",
+          "stroke_px=5",
+          "holes=0"
+        ],
+        "dim_lines": 16,
+        "area_frac": 0.027,
+        "corners": 4,
+        "aspect": 4.065,
+        "stroke_px": 5.0,
+        "holes": 0,
+        "poly_points": 4,
+        "page": 1
+      },
+      {
+        "face": true,
+        "face_notes": [
+          "faces=113",
+          "stroke_px=5",
+          "holes=0"
+        ],
+        "dim_lines": 17,
+        "area_frac": 0.0262,
+        "corners": 4,
+        "aspect": 4.065,
+        "stroke_px": 5.0,
+        "holes": 0,
+        "poly_points": 4,
+        "page": 2
+      },
+      {
+        "face": true,
+        "face_notes": [
+          "faces=99",
+          "stroke_px=5",
+          "holes=0"
+        ],
+        "dim_lines": 10,
+        "area_frac": 0.027,
+        "corners": 4,
+        "aspect": 4.065,
+        "stroke_px": 5.0,
+        "holes": 0,
+        "poly_points": 4,
+        "page": 3
+      },
+      {
+        "face": true,
+        "face_notes": [
+          "faces=97",
+          "stroke_px=5",
+          "holes=0"
+        ],
+        "dim_lines": 15,
+        "area_frac": 0.027,
+        "corners": 4,
+        "aspect": 4.065,
+        "stroke_px": 5.0,
+        "holes": 0,
+        "poly_points": 4,
+        "page": 4
+      },
+      {
+        "face": true,
+        "face_notes": [
+          "faces=114",
+          "stroke_px=5",
+          "holes=0"
+        ],
+        "dim_lines": 17,
+        "area_frac": 0.0261,
+        "corners": 4,
+        "aspect": 4.065,
+        "stroke_px": 5.0,
+        "holes": 0,
+        "poly_points": 4,
+        "page": 5
+      },
+      {
+        "face": true,
+        "face_notes": [
+          "faces=99",
+          "stroke_px=5",
+          "holes=0"
+        ],
+        "dim_lines": 10,
+        "area_frac": 0.0269,
+        "corners": 4,
+        "aspect": 4.065,
+        "stroke_px": 5.0,
+        "holes": 0,
+        "poly_points": 4,
+        "page": 6
+      }
+    ],
+    "pages_scanned": 6,
+    "pages_with_face": 6,
+    "max_dim_lines": 17
+  },
+  {
+    "tier": "standard",
+    "name": "9423-260702-381-NAM--注文お願いいたします。（KDS什器）.pdf",
+    "pages": 2,
+    "page_rows": [
+      {
+        "face": false,
+        "face_notes": [
+          "faces=42",
+          "no_part_face"
+        ],
+        "dim_lines": 0,
+        "page": 1
+      },
+      {
+        "face": false,
+        "face_notes": [
+          "faces=62",
+          "no_part_face"
+        ],
+        "dim_lines": 0,
+        "page": 2
+      }
+    ],
+    "pages_scanned": 2,
+    "pages_with_face": 0,
+    "max_dim_lines": 0
+  },
+  {
+    "tier": "complex",
+    "name": "008-260702-3095-SK-MH-CAD-008_有限会社 秋山特殊鋼_66140001_0001.pdf",
+    "pages": 1,
+    "page_rows": [
+      {
+        "face": false,
+        "face_notes": [
+          "faces=148",
+          "no_part_face"
+        ],
+        "dim_lines": 0,
+        "page": 1
+      }
+    ],
+    "pages_scanned": 1,
+    "pages_with_face": 0,
+    "max_dim_lines": 0
+  },
+  {
+    "tier": "complex",
+    "name": "029-260623-8555-SK-2586_0001.pdf",
+    "pages": 3,
+    "page_rows": [
+      {
+        "face": false,
+        "face_notes": [
+          "faces=70",
+          "no_part_face"
+        ],
+        "dim_lines": 1,
+        "page": 1
+      },
+      {
+        "face": false,
+        "face_notes": [
+          "faces=97",
+          "no_part_face"
+        ],
+        "dim_lines": 0,
+        "page": 2
+      },
+      {
+        "face": false,
+        "face_notes": [
+          "faces=114",
+          "no_part_face"
+        ],
+        "dim_lines": 3,
+        "page": 3
+      }
+    ],
+    "pages_scanned": 3,
+    "pages_with_face": 0,
+    "max_dim_lines": 3
+  },
+  {
+    "tier": "complex",
+    "name": "179-260302-3634-FD-54070001_0001.pdf",
+    "pages": 3,
+    "page_rows": [
+      {
+        "face": false,
+        "face_notes": [
+          "faces=193",
+          "no_part_face"
+        ],
+        "dim_lines": 16,
+        "page": 1
+      },
+      {
+        "face": false,
+        "face_notes": [
+          "faces=240",
+          "no_part_face"
+        ],
+        "dim_lines": 10,
+        "page": 2
+      },
+      {
+        "face": false,
+        "face_notes": [
+          "faces=193",
+          "no_part_face"
+        ],
+        "dim_lines": 0,
+        "page": 3
+      }
+    ],
+    "pages_scanned": 3,
+    "pages_with_face": 0,
+    "max_dim_lines": 16
+  },
+  {
+    "tier": "complex",
+    "name": "233-260302-9595-HX-87490001_0001.pdf",
+    "pages": 1,
+    "page_rows": [
+      {
+        "face": true,
+        "face_notes": [
+          "faces=118",
+          "stroke_px=9",
+          "holes=0"
+        ],
+        "dim_lines": 6,
+        "area_frac": 0.0375,
+        "corners": 12,
+        "aspect": 1.06,
+        "stroke_px": 9.0,
+        "holes": 0,
+        "poly_points": 12,
+        "page": 1
+      }
+    ],
+    "pages_scanned": 1,
+    "pages_with_face": 1,
+    "max_dim_lines": 6
+  },
+  {
+    "tier": "complex",
+    "name": "272-260701-4201-HX-CAD-272_坪井電機工業　株式会社_64280001_0001.pdf",
+    "pages": 1,
+    "page_rows": [
+      {
+        "face": false,
+        "face_notes": [
+          "faces=244",
+          "no_part_face"
+        ],
+        "dim_lines": 0,
+        "page": 1
+      }
+    ],
+    "pages_scanned": 1,
+    "pages_with_face": 0,
+    "max_dim_lines": 0
+  },
+  {
+    "tier": "complex",
+    "name": "409-260702-392-NAM-409_有限会社フュージョン･エム_65650001_0001.pdf",
+    "pages": 1,
+    "page_rows": [
+      {
+        "face": false,
+        "face_notes": [
+          "faces=35",
+          "no_part_face"
+        ],
+        "dim_lines": 5,
+        "page": 1
+      }
+    ],
+    "pages_scanned": 1,
+    "pages_with_face": 0,
+    "max_dim_lines": 5
+  },
+  {
+    "tier": "complex",
+    "name": "590-260624-9234-HX-MS-590_汎高圧工業株式会社_82400001_0001.pdf",
+    "pages": 1,
+    "page_rows": [
+      {
+        "face": false,
+        "face_notes": [
+          "faces=439",
+          "no_part_face"
+        ],
+        "dim_lines": 8,
+        "page": 1
+      }
+    ],
+    "pages_scanned": 1,
+    "pages_with_face": 0,
+    "max_dim_lines": 8
+  },
+  {
+    "tier": "complex",
+    "name": "590-260702-9311-YK-65670001_0001.pdf",
+    "pages": 2,
+    "page_rows": [
+      {
+        "face": false,
+        "face_notes": [
+          "faces=389",
+          "no_part_face"
+        ],
+        "dim_lines": 2,
+        "page": 1
+      },
+      {
+        "face": false,
+        "face_notes": [
+          "faces=191",
+          "no_part_face"
+        ],
+        "dim_lines": 0,
+        "page": 2
+      }
+    ],
+    "pages_scanned": 2,
+    "pages_with_face": 0,
+    "max_dim_lines": 2
+  },
+  {
+    "tier": "complex",
+    "name": "633-260624-5554-HX-CAD-633_有限会社　飯田製作所_57720001_0001.pdf",
+    "pages": 2,
+    "page_rows": [
+      {
+        "face": true,
+        "face_notes": [
+          "faces=231",
+          "stroke_px=6",
+          "holes=0"
+        ],
+        "dim_lines": 2,
+        "area_frac": 0.0661,
+        "corners": 21,
+        "aspect": 3.263,
+        "stroke_px": 6.0,
+        "holes": 0,
+        "poly_points": 21,
+        "page": 1
+      },
+      {
+        "face": true,
+        "face_notes": [
+          "faces=228",
+          "stroke_px=7",
+          "holes=0"
+        ],
+        "dim_lines": 0,
+        "area_frac": 0.0694,
+        "corners": 16,
+        "aspect": 1.937,
+        "stroke_px": 7.0,
+        "holes": 0,
+        "poly_points": 16,
+        "page": 2
+      }
+    ],
+    "pages_scanned": 2,
+    "pages_with_face": 2,
+    "max_dim_lines": 2
+  },
+  {
+    "tier": "complex",
+    "name": "633-260702-DUY-CAD-633_有限会社　飯田製作所_66010001_0001.pdf",
+    "pages": 2,
+    "page_rows": [
+      {
+        "face": false,
+        "face_notes": [
+          "faces=33",
+          "no_part_face"
+        ],
+        "dim_lines": 0,
+        "page": 1
+      },
+      {
+        "face": false,
+        "face_notes": [
+          "faces=252",
+          "no_part_face"
+        ],
+        "dim_lines": 0,
+        "page": 2
+      }
+    ],
+    "pages_scanned": 2,
+    "pages_with_face": 0,
+    "max_dim_lines": 0
+  },
+  {
+    "tier": "complex",
+    "name": "669-260302-100-KS-89710001_0001.pdf",
+    "pages": 1,
+    "page_rows": [
+      {
+        "face": false,
+        "face_notes": [
+          "faces=128",
+          "no_part_face"
+        ],
+        "dim_lines": 0,
+        "page": 1
+      }
+    ],
+    "pages_scanned": 1,
+    "pages_with_face": 0,
+    "max_dim_lines": 0
+  },
+  {
+    "tier": "complex",
+    "name": "900-260624-TN-YO-57500001_0001 copy.pdf",
+    "pages": 7,
+    "page_rows": [
+      {
+        "face": false,
+        "face_notes": [
+          "faces=74",
+          "no_part_face"
+        ],
+        "dim_lines": 2,
+        "page": 1
+      },
+      {
+        "face": true,
+        "face_notes": [
+          "faces=114",
+          "frames=1",
+          "stroke_px=6"
+        ],
+        "dim_lines": 0,
+        "area_frac": 0.0206,
+        "corners": 16,
+        "aspect": 5.667,
+        "stroke_px": 6.0,
+        "holes": 0,
+        "poly_points": 16,
+        "page": 2
+      },
+      {
+        "face": true,
+        "face_notes": [
+          "faces=97",
+          "frames=1",
+          "stroke_px=8"
+        ],
+        "dim_lines": 0,
+        "area_frac": 0.0214,
+        "corners": 19,
+        "aspect": 6.286,
+        "stroke_px": 8.0,
+        "holes": 0,
+        "poly_points": 19,
+        "page": 3
+      },
+      {
+        "face": true,
+        "face_notes": [
+          "faces=141",
+          "frames=1",
+          "stroke_px=7"
+        ],
+        "dim_lines": 0,
+        "area_frac": 0.0229,
+        "corners": 29,
+        "aspect": 6.394,
+        "stroke_px": 7.0,
+        "holes": 0,
+        "poly_points": 29,
+        "page": 4
+      },
+      {
+        "face": true,
+        "face_notes": [
+          "faces=100",
+          "frames=1",
+          "stroke_px=6"
+        ],
+        "dim_lines": 0,
+        "area_frac": 0.0231,
+        "corners": 25,
+        "aspect": 6.36,
+        "stroke_px": 6.0,
+        "holes": 0,
+        "poly_points": 25,
+        "page": 5
+      },
+      {
+        "face": true,
+        "face_notes": [
+          "faces=91",
+          "frames=1",
+          "stroke_px=7"
+        ],
+        "dim_lines": 0,
+        "area_frac": 0.0232,
+        "corners": 24,
+        "aspect": 6.428,
+        "stroke_px": 7.0,
+        "holes": 0,
+        "poly_points": 24,
+        "page": 6
+      }
+    ],
+    "pages_scanned": 6,
+    "pages_with_face": 5,
+    "max_dim_lines": 2
+  },
+  {
+    "tier": "complex",
+    "name": "900-260624-TN-YO-57500001_0001.pdf",
+    "pages": 7,
+    "page_rows": [
+      {
+        "face": false,
+        "face_notes": [
+          "faces=74",
+          "no_part_face"
+        ],
+        "dim_lines": 2,
+        "page": 1
+      },
+      {
+        "face": true,
+        "face_notes": [
+          "faces=114",
+          "frames=1",
+          "stroke_px=6"
+        ],
+        "dim_lines": 0,
+        "area_frac": 0.0206,
+        "corners": 16,
+        "aspect": 5.667,
+        "stroke_px": 6.0,
+        "holes": 0,
+        "poly_points": 16,
+        "page": 2
+      },
+      {
+        "face": true,
+        "face_notes": [
+          "faces=97",
+          "frames=1",
+          "stroke_px=8"
+        ],
+        "dim_lines": 0,
+        "area_frac": 0.0214,
+        "corners": 19,
+        "aspect": 6.286,
+        "stroke_px": 8.0,
+        "holes": 0,
+        "poly_points": 19,
+        "page": 3
+      },
+      {
+        "face": true,
+        "face_notes": [
+          "faces=141",
+          "frames=1",
+          "stroke_px=7"
+        ],
+        "dim_lines": 0,
+        "area_frac": 0.0229,
+        "corners": 29,
+        "aspect": 6.394,
+        "stroke_px": 7.0,
+        "holes": 0,
+        "poly_points": 29,
+        "page": 4
+      },
+      {
+        "face": true,
+        "face_notes": [
+          "faces=100",
+          "frames=1",
+          "stroke_px=6"
+        ],
+        "dim_lines": 0,
+        "area_frac": 0.0231,
+        "corners": 25,
+        "aspect": 6.36,
+        "stroke_px": 6.0,
+        "holes": 0,
+        "poly_points": 25,
+        "page": 5
+      },
+      {
+        "face": true,
+        "face_notes": [
+          "faces=91",
+          "frames=1",
+          "stroke_px=7"
+        ],
+        "dim_lines": 0,
+        "area_frac": 0.0232,
+        "corners": 24,
+        "aspect": 6.428,
+        "stroke_px": 7.0,
+        "holes": 0,
+        "poly_points": 24,
+        "page": 6
+      }
+    ],
+    "pages_scanned": 6,
+    "pages_with_face": 5,
+    "max_dim_lines": 2
+  }
+]

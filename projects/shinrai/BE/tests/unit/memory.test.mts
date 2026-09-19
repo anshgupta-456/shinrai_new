@@ -497,8 +497,10 @@ test("episodicBlock survives corrupt key_facts JSON (treats as no facts, never t
     h.upsertChatSummary(chat, { summary: "valid summary", key_facts: ["a"], last_summarized_seq: 6 });
     // Reach into the underlying sqlite via a second valid write is not enough;
     // mutate the stored JSON to something unparseable using a raw statement.
-    // @ts-expect-error — private db handle reached for the corrupt-data fixture only.
-    const rawDb = (h as any).db as import("better-sqlite3").Database;
+    // Private db handle, reached for the corrupt-data fixture only. This carried a
+    // `@ts-expect-error` that expected nothing: the `as any` beside it already
+    // silenced the access, so the directive was inert and the cast unchecked.
+    const rawDb = (h as unknown as { db: import("better-sqlite3").Database }).db;
     rawDb
         .prepare(
             `UPDATE chat_summaries SET key_facts = ? WHERE tenant_id = ? AND product = ? AND chat_id = ?`,

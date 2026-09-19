@@ -105,6 +105,9 @@ Two correctness traps the design caught:
 ## Open questions (founder/PM decisions)
 1. BE-restart-mid-run: accept replay-to-last-persisted + honest status (no live tail past hermes' 300s
    TTL), or invest in BE re-attach within the 5-min window?
-2. Orphaned-run auto-cancel: auto-stop a run with zero subscribers for N min (protect the `-np 2` genius
+2. Orphaned-run auto-cancel: auto-stop a run with zero subscribers for N min (protect a genius
    slot), or run to completion/timeout? (relates to NO-TIERS single-genius concurrency)
+   — **the scarcity this question assumes has changed: `-np 2` was the legacy Product-WS engine; the
+   H200 runs `-c 131072 -np 4`, so an orphaned run costs one of four slots, not one of two. Corrected
+   2026-08-23; the question stands but is half as urgent as written.**
 3. `run_events` retention window (24h proposed) + audit-view scope (reconnect-only vs post-run inspection).

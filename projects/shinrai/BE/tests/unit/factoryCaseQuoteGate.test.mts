@@ -54,7 +54,10 @@ describe("factory case quote gate", () => {
             const api = createServer(app);
             const apiPort = await listen(api);
             try {
-                const token = mintAuthToken({ sub: "operator", tid: "tenant-gate", prd: "factory" });
+                // A product-scoped ops token: exact factory binding with no
+                // password principal. The rich password shape is version-bound
+                // to a durable user, which this store-level gate does not seed.
+                const token = mintAuthToken({ sub: "tenant-gate", scope: "shinrai:ops:factory" });
                 const headers = {
                     Authorization: `Bearer ${token}`,
                     "X-Shinrai-Product": "factory",

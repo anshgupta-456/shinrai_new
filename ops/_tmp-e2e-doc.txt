@@ -1,1 +1,0 @@
-SHINRAI E2E VALIDATION DOC. The project codename is HOSHIZORA. HMAC approve-then-send is the moat.

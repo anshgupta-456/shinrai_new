@@ -1,0 +1,33 @@
+# Unlimited-OCR — product document parse sidecar (not Spark /v1/ocr).
+#
+# THE MANIFEST IS THE PLUGIN. Weights stay on the GPU box.
+# Bind: bash ops/spark-role-bind.sh bind ocr unlimited-ocr
+# Not SKU-required. Bound in Corporate bindings.yaml. Pack copy: --with-ocr
+# Bring-up remains ops/h200-unlimited-ocr-bringup.sh (sidecar process).
+#
+# env is the SIL / local-first name. Core ingest also accepts
+# SHINRAI_UNLIMITED_OCR_URL (compose). Process bind is :9010; WS host publish
+# is 9011→9010 (sibling Hamro MCP owns host :9010).
+
+apiVersion: shinrai.sidecar/v1
+kind: SidecarPlugin
+
+metadata:
+  name: unlimited-ocr
+  version: "2026.07.02"
+  license: mit
+  producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
+
+runtime:
+  plane: sidecar
+  endpoint: /v1/parse
+  default_url: http://127.0.0.1:9010
+  env: SIL_PRODUCT_OCR_URL
+
+capabilities:
+  modalities: [vision, text]
+  features: [parse]
+  languages: [ja, en]
+
+privacy:
+  stateless: true

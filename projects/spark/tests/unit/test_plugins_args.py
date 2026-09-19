@@ -142,6 +142,25 @@ def test_an_embeddings_kind_requests_pooling_cls() -> None:
     assert pairs(argv)["--pooling"] == "cls"
 
 
+@pytest.mark.parametrize("kind", [RunnerKind.EMBEDDINGS, RunnerKind.RERANK])
+def test_an_encoder_kind_sizes_the_physical_batch_to_its_context(kind: RunnerKind) -> None:
+    """An encoder is non-causal: llama.cpp must hold the whole sequence in ONE physical
+    batch. Without ``-b``/``-ub`` the default ``n_ubatch`` (512) becomes the real input
+    ceiling no matter what ``-c`` declares, and a longer chunk returns 500 "input (N
+    tokens) is too large to process". Measured on the H200 2026-08-22: at 512 a 570-token
+    chunk failed; at 1024 a 1135-token chunk failed; at 8192 a 2685-token chunk passed for
+    +294 MiB. That 500 surfaced as GBrain's "embedding backend unavailable" and left every
+    table-heavy document unindexed."""
+    argv = resolve_engine_argv(
+        kind,
+        "/models/encoder.gguf",
+        max_context_per_session=CONTEXT,
+        max_concurrent_sequences=SEQUENCES,
+    )
+    assert pairs(argv)["-b"] == str(CONTEXT)
+    assert pairs(argv)["-ub"] == str(CONTEXT)
+
+
 def test_a_rerank_kind_requests_the_reranking_flag() -> None:
     argv = resolve_engine_argv(
         RunnerKind.RERANK,

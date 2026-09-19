@@ -25,8 +25,19 @@ import PIL.Image
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.concurrency import run_in_threadpool
 
-from formatting import format_paddle2_page, normalize_language
+from formatting import (
+    format_paddle2_page,
+    normalize_language,
+    pick_latin_result,
+    prefers_latin_engine,
+)
 from imageprep import fit_for_detector, rescale_items
+from orientation import (
+    merge_orientation_reads,
+    parse_orientations,
+    rotate_ccw,
+    unrotate_items,
+)
 
 logger = logging.getLogger("shinrai-ocr")
 
@@ -61,8 +72,20 @@ PIL.Image.MAX_IMAGE_PIXELS = 50_000_000
 ALLOWED_PADDLE_LANGS = frozenset(
     os.environ.get("SHINRAI_OCR_LANGS", "japan,en").split(",")
 )
+# language="auto": OCR with the primary engine, then re-read with the Latin
+# engine when the page came back with no Japanese script (PaddleOCR-japan
+# transliterates Latin glyphs into kana/kanji lookalikes at high confidence —
+# formatting.prefers_latin_engine). Degrades to the primary engine alone when
+# the Latin model is not in the allowlist, so a JA-only deployment is
+# byte-identical to before.
+AUTO_PRIMARY_LANG = os.environ.get("SHINRAI_OCR_PRIMARY_LANG", "japan").strip().lower()
+AUTO_LATIN_LANG = os.environ.get("SHINRAI_OCR_LATIN_LANG", "en").strip().lower()
 
 _engines: dict[str, object] = {}
+# Engines whose models are absent (an offline box that never downloaded the
+# Latin pack): remember the failure so an auto page does not pay the load
+# timeout again on every request.
+_engines_unavailable: set[str] = set()
 # PaddleOCR predictors are NOT thread-safe — concurrent .ocr() on one engine
 # corrupts/leaks results across requests (cross-tenant). Serialize per engine.
 _engine_locks: dict[str, threading.Lock] = {}
@@ -73,6 +96,19 @@ _engines_guard = threading.Lock()
 # hard-crashes mid-request with ``RuntimeError: could not execute a primitive``
 # (H200 2026-08-11) — LiteParse then surfaces "error decoding response body"
 # and single-page image ingest fails closed 422. Default OFF; opt in via env.
+# Extra DETECTION passes on quarter-turned copies of the page, folded back into one
+# item list (orientation.py). Engineering drawings dimension their vertical extents
+# with vertical text and rotated callouts read at 14% (7/50) on the real crop val set
+# — CADIMPROVEMENTPLAN §3.2. This is the deterministic alternative to the angle
+# classifier below: it fixes DETECTION (the callout the detector never found) rather
+# than classifying a line that was already found, and it cannot hit the OneDNN crash.
+#
+# DEFAULT OFF, and off is a real default, not a shrug: each extra angle is another
+# full detector pass over the page, so a 3-angle sweep triples OCR wall-clock for
+# every consumer of this one server — including the ones (Education scans, corporate
+# ingest) whose text is upright and who would pay the whole cost for nothing. The
+# Factory drawing lane asks for the sweep per request instead.
+ORIENTATIONS = parse_orientations(os.environ.get("SHINRAI_OCR_ORIENTATIONS", "0"))
 USE_ANGLE_CLS = os.environ.get("SHINRAI_OCR_USE_ANGLE_CLS", "0").strip().lower() in (
     "1",
     "true",
@@ -80,10 +116,51 @@ USE_ANGLE_CLS = os.environ.get("SHINRAI_OCR_USE_ANGLE_CLS", "0").strip().lower()
     "on",
 )
 
+#: Paddle IR (graph) optimisation. ON by default so the Linux/Docker lane is exactly
+#: what it was. MEASURED 2026-09-10 on a Windows host with paddlepaddle 3.3.1: the IR
+#: passes fuse conv into `fused_conv2d`, which then throws on EVERY /ocr
+#:   NotFoundError: OneDnnContext does not have the input Filter ... <fused_conv2d>
+#: while /health stays 200 — the same silent shape as the missing-setuptools outage.
+#: Two things do NOT fix it: FLAGS_use_mkldnn=0 (PaddleOCR builds the predictor itself)
+#: and enable_mkldnn (already False by default — oneDNN was never the trigger, the
+#: fusion was). PaddleOCR then hardcodes `config.switch_ir_optim(True)` and ignores its
+#: own --ir_optim arg, so the only seam is the Config class. Set SHINRAI_OCR_IR_OPTIM=0
+#: to run this server on a Windows host.
+IR_OPTIM = os.environ.get("SHINRAI_OCR_IR_OPTIM", "1").strip().lower() not in (
+    "0",
+    "false",
+    "no",
+    "off",
+)
+
+
+def _pin_ir_optim_off() -> None:
+    """Force switch_ir_optim(False) for every predictor PaddleOCR builds.
+
+    Loud on failure: a rescue that quietly does not apply would leave the lane
+    returning 500 on every page with /health still green, which is the exact
+    failure this guard exists to end.
+    """
+    from paddle import inference
+
+    cfg = inference.Config
+    if getattr(cfg, "_shinrai_ir_pinned", False):
+        return
+    original = cfg.switch_ir_optim
+
+    def pinned(self, *_args, **_kwargs):
+        return original(self, False)
+
+    cfg.switch_ir_optim = pinned
+    cfg._shinrai_ir_pinned = True
+    logger.info("paddle IR optimisation pinned OFF (SHINRAI_OCR_IR_OPTIM=0)")
+
 
 def _get_engine(paddle_lang: str):
     with _engines_guard:
         if paddle_lang not in _engines:
+            if not IR_OPTIM:
+                _pin_ir_optim_off()
             from paddleocr import PaddleOCR  # heavy import deferred to first use
 
             logger.info(
@@ -103,12 +180,44 @@ def _get_engine(paddle_lang: str):
         return _engines[paddle_lang], _engine_locks[paddle_lang]
 
 
+#: The OneDNN failure that poisons a predictor. Measured on H200 (2026-09-04): the
+#: `japan` engine threw this once at 19:13 the previous evening, after a run of 200s,
+#: and then failed 12 of its next 21 requests — page-dependent, deterministic per
+#: page, while the separately cached `en` engine stayed healthy. The process had been
+#: up since 18:12; nothing about the pages had changed. A predictor that has thrown
+#: this is not trusted again: it is evicted and rebuilt.
+_POISON_MARKER = "could not execute a primitive"
+
+
+def _evict_engine(paddle_lang: str) -> None:
+    with _engines_guard:
+        _engines.pop(paddle_lang, None)
+        _engine_locks.pop(paddle_lang, None)
+
+
 def _ocr_locked(paddle_lang: str, array):
+    """One OCR call on the cached engine — rebuilt and retried ONCE if it is poisoned.
+
+    A single retry, not a loop: if a freshly built engine fails the same way on the
+    same page, the page (or the build) is the problem and the caller gets the error.
+    """
     engine, lock = _get_engine(paddle_lang)
-    with lock:  # serialize: the predictor holds mutable per-call state
-        # cls=False when angle model is disabled — avoids the classifier path
-        # that OneDNN can crash on even if the engine was built with cls=True.
-        return engine.ocr(array, cls=USE_ANGLE_CLS)
+    try:
+        with lock:  # serialize: the predictor holds mutable per-call state
+            # cls=False when angle model is disabled — avoids the classifier path
+            # that OneDNN can crash on even if the engine was built with cls=True.
+            return engine.ocr(array, cls=USE_ANGLE_CLS)
+    except RuntimeError as exc:
+        if _POISON_MARKER not in str(exc):
+            raise
+        logger.warning(
+            "PaddleOCR lang=%s threw %r — evicting the engine and retrying once on a fresh one",
+            paddle_lang, _POISON_MARKER,
+        )
+        _evict_engine(paddle_lang)
+        engine, lock = _get_engine(paddle_lang)
+        with lock:
+            return engine.ocr(array, cls=USE_ANGLE_CLS)
 
 
 @asynccontextmanager
@@ -127,8 +236,15 @@ app = FastAPI(lifespan=lifespan)
 
 
 @app.post("/ocr")
-async def ocr_endpoint(file: UploadFile = File(...), language: str = Form(default="en")):
+async def ocr_endpoint(
+    file: UploadFile = File(...),
+    language: str = Form(default="en"),
+    orientations: str = Form(default=""),
+):
     paddle_lang = normalize_language(language)
+    auto = paddle_lang == "auto"
+    if auto:
+        paddle_lang = AUTO_PRIMARY_LANG
     if paddle_lang not in ALLOWED_PADDLE_LANGS:
         # reject rather than let PaddleOCR download a model at runtime (egress)
         raise HTTPException(
@@ -151,6 +267,10 @@ async def ocr_endpoint(file: UploadFile = File(...), language: str = Form(defaul
     except Exception as e:
         raise HTTPException(status_code=400, detail=f"invalid image: {e}")
 
+    # Per-request sweep wins over the server default, so the Factory drawing lane can
+    # pay for rotated detection without charging every other consumer for it.
+    angles = parse_orientations(orientations) if orientations.strip() else ORIENTATIONS
+
     try:
         raw = await run_in_threadpool(_ocr_locked, paddle_lang, array)
     except Exception:
@@ -158,8 +278,55 @@ async def ocr_endpoint(file: UploadFile = File(...), language: str = Form(defaul
         raise HTTPException(status_code=500, detail="OCR processing failed")
 
     page = raw[0] if isinstance(raw, list) and raw else raw
+    items = format_paddle2_page(page)
+
+    if len(angles) > 1:
+        # The rotated passes are additive and individually fail-soft: one angle that
+        # errors must not lose the upright read we already have. Coordinates come back
+        # in DETECTOR space (fitted), which is what unrotate_items is given and what
+        # rescale_items below still expects — the two mappings compose in that order.
+        sweeps = [items]
+        for angle in angles[1:]:
+            try:
+                turned = np.array(rotate_ccw(fitted, angle))
+                turned_raw = await run_in_threadpool(_ocr_locked, paddle_lang, turned)
+                turned_page = turned_raw[0] if isinstance(turned_raw, list) and turned_raw else turned_raw
+                sweeps.append(
+                    unrotate_items(
+                        format_paddle2_page(turned_page),
+                        angle,
+                        width=fitted.width,
+                        height=fitted.height,
+                    )
+                )
+            except Exception:
+                logger.exception("orientation %d pass failed — keeping the others", angle)
+        items = merge_orientation_reads(sweeps)
+        logger.info("orientation sweep %s -> %d items", angles, len(items))
+
+    if (
+        auto
+        and AUTO_LATIN_LANG in ALLOWED_PADDLE_LANGS
+        and AUTO_LATIN_LANG not in _engines_unavailable
+        and prefers_latin_engine(items)
+    ):
+        try:
+            latin_raw = await run_in_threadpool(_ocr_locked, AUTO_LATIN_LANG, array)
+            latin_page = latin_raw[0] if isinstance(latin_raw, list) and latin_raw else latin_raw
+            items, used_latin = pick_latin_result(items, format_paddle2_page(latin_page))
+            logger.info(
+                "auto language: page has no JA script — %s engine %s",
+                AUTO_LATIN_LANG,
+                "kept" if used_latin else "discarded (poor coverage)",
+            )
+        except Exception:
+            # a missing/failed Latin model must never fail the page
+            _engines_unavailable.add(AUTO_LATIN_LANG)
+            logger.exception("auto language: %s pass failed — keeping %s",
+                             AUTO_LATIN_LANG, paddle_lang)
+
     # back to the CALLER's pixel space — Paddle reported in detector space
-    return {"results": rescale_items(format_paddle2_page(page), scale)}
+    return {"results": rescale_items(items, scale)}
 
 
 @app.get("/health")

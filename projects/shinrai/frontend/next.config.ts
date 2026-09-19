@@ -17,6 +17,15 @@ const connectSrc = Array.from(
     new Set(
         [
             "'self'",
+            // blob: is REQUIRED here, not merely convenient. Documents are held
+            // as same-origin object URLs, and pdf.js reads them with fetch —
+            // frame-src/object-src already allow blob: (which is why the old
+            // browser-plugin <iframe src=blob:> worked), but a CSP without
+            // blob: in connect-src blocks the read with "Failed to fetch", and
+            // pdf.js surfaces that as "Unexpected server response (0)". It
+            // widens nothing: a blob URL is minted by this origin's own code
+            // and is unreachable from anywhere else.
+            "blob:",
             "https://shinrai-api.shristyverse.com",
             "http://localhost:3001",
             "http://127.0.0.1:3001",

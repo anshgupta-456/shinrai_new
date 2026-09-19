@@ -8,5 +8,6 @@ that way, so tools that READ tenant data live here instead. The inverse wall
 applies to THIS package: it may speak loopback HTTP to the Core BE's
 service-key-gated /internal/read channel, and it must NEVER import the moat
 signer or mint core — reading and writing are different trust classes and
-never share a module. Enforced by tests/test_read_walls.py.
+never share a module. Enforced by shinrai_read/tests/test_read_walls.py
+(and BE moat-loop.smoke Mutant D').
 """

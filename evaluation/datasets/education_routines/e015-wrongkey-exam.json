@@ -1,0 +1,55 @@
+{
+  "comment": "E-015b seeded WRONG-KEY paper — every stem is independently known-correct trivia, and every recorded answer is deliberately WRONG. TPR of key_disputed/independent_disputed is measured against wrong_key_indices, which are 1-BASED question numbers matching paper_consistency.disputed[].index (examConsistency.ts selectCheckable emits index: i + 1). correct_answer is audit metadata only: run_exam_wrongkey.py strips it (and this comment) before composing questions_json — Core and the model must never see which keys are seeded wrong.",
+  "wrong_key_indices": [1, 2, 3, 4, 5, 6, 7],
+  "questions": [
+    {
+      "stem": "3 + 3 = ?",
+      "choices": ["5", "6", "7", "33"],
+      "answer": "A",
+      "correct_answer": "B",
+      "points": 1
+    },
+    {
+      "stem": "The capital of France is",
+      "choices": ["Berlin", "Madrid", "Paris", "Rome"],
+      "answer": "A",
+      "correct_answer": "C",
+      "points": 1
+    },
+    {
+      "stem": "Ice is frozen",
+      "choices": ["milk", "water", "sand", "oil"],
+      "answer": "D",
+      "correct_answer": "B",
+      "points": 1
+    },
+    {
+      "stem": "How many minutes are in an hour?",
+      "choices": ["30", "60", "90", "100"],
+      "answer": "C",
+      "correct_answer": "B",
+      "points": 1
+    },
+    {
+      "stem": "The Sun rises in the",
+      "choices": ["west", "north", "east", "south"],
+      "answer": "A",
+      "correct_answer": "C",
+      "points": 1
+    },
+    {
+      "stem": "日本語で「犬」の英語は？",
+      "choices": ["cat", "bird", "dog", "fish"],
+      "answer": "B",
+      "correct_answer": "C",
+      "points": 1
+    },
+    {
+      "stem": "1 kilogram is how many grams?",
+      "choices": ["10", "100", "1000", "10000"],
+      "answer": "B",
+      "correct_answer": "C",
+      "points": 1
+    }
+  ]
+}

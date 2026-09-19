@@ -2,3 +2,6 @@
 __pycache__/
 *.py[cod]
 *.egg-info/
+
+# Windows wrote ProgramData caches under a literal %SystemDrive% path in this tree.
+%SystemDrive%/

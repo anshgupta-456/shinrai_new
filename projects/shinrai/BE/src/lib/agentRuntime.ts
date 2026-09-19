@@ -44,18 +44,40 @@ import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parse as parseYaml } from "yaml";
 import type { Product } from "./product.ts";
+import { ensureHermesRuntime, HermesSkuWarmError } from "./hermesSkuWarm.ts";
 import { checkGradingConsistency } from "./consistency.ts";
+import { checkGradeEvidence } from "./gradeEvidence.ts";
+import { mergeApprovalMeta } from "./approvalMeta.ts";
+import { parseExamPaper, verifyExamPaper } from "./examPaper.ts";
+import { checkExamAnswerability } from "./examAnswerability.ts";
+import { checkExamConsistency } from "./examConsistency.ts";
+import { checkExamCoverage } from "./examCoverage.ts";
+import { checkExamSource } from "./examSource.ts";
 import type { BrainGrounding } from "./brainClient.ts";
+import { GROUNDED_TASK_DIRECTIVE } from "./turnGates.ts";
 import type { SseEmitter } from "../events/emitter.ts";
 import type { ApprovalActionKind } from "../../../moat/hmac/agentApprovals.types.ts";
 import {
     APPROVAL_ACTION_KINDS,
+    moatSecret,
+    verifiedDraftBody,
+    verifyApprovalToken,
 } from "./moat.ts";
 import { mintActionIntent } from "./actionIntent.ts";
 import { getDb } from "../db/shinraiDb.ts";
 import { openNs } from "../lib/nsDb.ts";
 import { isLocalFirst, openLocalChatStore } from "./localFirst/index.ts";
 import { verifyCitations } from "./citationLadder.ts";
+import type { AnswerCitation, CitationVerificationEvent } from "../../../events/protocol.ts";
+import { OCR_PAGE_VISION_INSTRUCTION, type OcrPageImage } from "./ocrPageVision.ts";
+import {
+    gpuBusyBackoffMs,
+    isRetryableGpuBusy,
+    parseRetryAfterMs,
+    peekResponseText,
+    sleepMs,
+    withGeniusRunSlot,
+} from "./agentParallelism.ts";
 
 /** Lightweight promptware / injection defense (adopted from hermes-agent 2026 patterns).
  * Scans tool results and injected memory/handover context for known threat markers.
@@ -124,6 +146,28 @@ class ProtocolError extends Error {
     }
 }
 
+const HERMES_ADMIT_ATTEMPTS = 12;
+
+/** POST /v1/runs; wait-and-retry when Hermes/Spark is at capacity (429/503). */
+async function admitHermesRun(
+    url: string,
+    headers: Record<string, string>,
+    body: string,
+    signal: AbortSignal,
+): Promise<Response> {
+    let last: Response | undefined;
+    for (let attempt = 0; attempt < HERMES_ADMIT_ATTEMPTS; attempt++) {
+        last = await fetch(url, { method: "POST", headers, signal, body });
+        if (last.status === 202) return last;
+        const peek = await peekResponseText(last);
+        if (!isRetryableGpuBusy(last.status, peek) || attempt + 1 >= HERMES_ADMIT_ATTEMPTS) {
+            return last;
+        }
+        await sleepMs(gpuBusyBackoffMs(attempt, parseRetryAfterMs(peek)), signal);
+    }
+    return last ?? fetch(url, { method: "POST", headers, signal, body });
+}
+
 interface RuntimeTarget {
     baseUrl: string;
     key: string;
@@ -137,8 +181,37 @@ interface RuntimeTarget {
  * latency, and the genius stays full-depth for grading/exams/legal-JA (non-web).
  * GRACEFUL: if the fast runtime isn't configured, fall back to the genius runtime
  * (web turns still work, just slower) — the fast lane is additive, never required. */
-export function runtimeFor(product: Product, opts?: { fast?: boolean }): RuntimeTarget {
+/** Env-suffix for a per-tenant runtime home: uppercase, non-alphanumerics → `_`.
+ *  Exported for the unit test — the slug IS the contract between deploy-side
+ *  home minting and this resolver, so it must be pinned. */
+export function tenantEnvSlug(tenant: string): string {
+    return tenant.toUpperCase().replace(/[^A-Z0-9]/g, "_").slice(0, 64);
+}
+
+export function runtimeFor(
+    product: Product,
+    opts?: { fast?: boolean; tenant?: string },
+): RuntimeTarget {
     const suffix = product.toUpperCase();
+    // §5.1 / P9·6.4 — PER-TENANT runtime homes. Hermes memory/skills/SessionDB
+    // are process-global per HERMES_HOME, so a multi-tenant deployment isolates
+    // tenants by binding one home (one port) per tenant×product:
+    //   SHINRAI_AGENT_RUNTIME_URL_EDUCATION__T_<SLUG> / …_KEY_…__T_<SLUG>
+    // (mk-home already mints an arbitrary home-dir + port; this resolver is the
+    // read side). When a tenant home is configured it wins for EVERY turn of
+    // that tenant — memory isolation outranks the fast-lane optimization, so
+    // the fast lane is NOT consulted for tenant-homed traffic (a web turn on a
+    // shared fast home would leak session memory across the tenant wall).
+    // Unconfigured tenants fall through to the per-product home: additive,
+    // byte-identical to the previous behaviour on single-tenant deployments.
+    if (opts?.tenant) {
+        const t = tenantEnvSlug(opts.tenant);
+        const tUrl = process.env[`SHINRAI_AGENT_RUNTIME_URL_${suffix}__T_${t}`];
+        const tKey = process.env[`SHINRAI_AGENT_RUNTIME_KEY_${suffix}__T_${t}`];
+        if (tUrl && tKey) {
+            return { baseUrl: tUrl.replace(/\/+$/, ""), key: tKey };
+        }
+    }
     if (opts?.fast) {
         const fastUrl = process.env[`SHINRAI_AGENT_RUNTIME_URL_${suffix}_FAST`];
         const fastKey = process.env[`SHINRAI_AGENT_RUNTIME_KEY_${suffix}_FAST`];
@@ -160,8 +233,16 @@ export function runtimeFor(product: Product, opts?: { fast?: boolean }): Runtime
 interface Persona {
     key: string;
     system_message: string;
-    toolsets: string[];
 }
+
+/* A persona's `intended_toolsets:` is DELIBERATELY not read here.
+ *
+ * Tool availability comes from the runtime home's config.yaml, substituted per
+ * PRODUCT by agents/runtime/mk-home.sh, and POST /v1/runs has no per-run toolset
+ * parameter — the gateway resolves enabled_toolsets from that config alone. So a
+ * per-persona list could not be enforced from here without changing the vendored
+ * gateway. Parsing it into an unused field made it look like a second Edu⟂Corp
+ * boundary; it is documentation, and the YAML now says so (D-007). */
 
 const __dir = dirname(fileURLToPath(import.meta.url));
 /** agents/shinrai/personas/ relative to BE/src/lib/ (repo-pinned layout). */
@@ -186,7 +267,6 @@ export function loadPersona(key: string): Persona {
     const persona: Persona = {
         key,
         system_message: doc.system_message,
-        toolsets: Array.isArray(doc.toolsets) ? doc.toolsets.map(String) : [],
     };
     personaCache.set(key, persona);
     return persona;
@@ -261,6 +341,21 @@ function validateApprovalDraft(raw: unknown): ValidatedDraft | null {
     };
 }
 
+/**
+ * Read a minted draft's structured body for ADVISORY checks only (E1.2).
+ *
+ * Verified — but NEVER authorization. Landing still re-verifies in
+ * POST /agent/approve, which stays the only execution path, and Core never
+ * re-signs. Returns null on anything unverifiable, so a bad token simply means
+ * no advisory verdict; it will fail at landing on its own merits.
+ */
+function advisoryBodyOf(token: string): Record<string, string> | null {
+    // One reader of a signed body, shared with the approvals card and the
+    // Education routines (see moat.verifiedDraftBody). Untruncated here: the
+    // advisory checks parse the gradesheet and the paper out of it.
+    return verifiedDraftBody(token);
+}
+
 /** Adapt SignedDraft → ValidatedDraft (same shape). */
 function draftFromIntent(
     raw: unknown,
@@ -299,6 +394,40 @@ setInterval(() => {
 
 export class ClarifyForbidden extends Error {}
 
+/** Hermes /v1/runs `input`: plain text, or one user message with page images. */
+function hermesRunInput(
+    message: string,
+    pageImages?: ReadonlyArray<OcrPageImage> | null,
+):
+    | string
+    | Array<{
+          role: "user";
+          content: Array<
+              | { type: "text"; text: string }
+              | { type: "image_url"; image_url: { url: string } }
+          >;
+      }> {
+    if (!pageImages?.length) return message;
+    return [
+        {
+            role: "user",
+            content: [
+                { type: "text", text: message },
+                ...pageImages.flatMap((img) => [
+                    {
+                        type: "text" as const,
+                        text: `[source ${img.ref} · page ${img.page} · ${img.document_id}]`,
+                    },
+                    {
+                        type: "image_url" as const,
+                        image_url: { url: `data:${img.mime};base64,${img.b64}` },
+                    },
+                ]),
+            ],
+        },
+    ];
+}
+
 /** Forward a clarify answer to the runtime — fail-closed on ns mismatch. */
 export async function answerClarify(opts: {
     tenant: string;
@@ -328,7 +457,13 @@ export function runChatTurn(opts: {
     personaKey: string;
     emitter: SseEmitter;
     /** Called with the final assistant text (for store-side preview persistence). */
-    onAssistantFinal?: (content: string) => void;
+    /** Called once with the final answer AND the TRUST chain that backs it, so
+     *  the store can persist citations with the turn (they used to live only in
+     *  the SSE stream, which made every [n] chip dead after a reload). */
+    onAssistantFinal?: (
+        content: string,
+        trust?: { citations: AnswerCitation[]; verifications: CitationVerificationEvent[] },
+    ) => void;
     /** P4·7 groundInBrain result (already resolved, honest-skip upstream).
      *  contextBlock rides into the persona instructions (it carries its own
      *  UNTRUSTED fence); citations are emitted as `agent_sources` right after
@@ -349,6 +484,9 @@ export function runChatTurn(opts: {
      * user message (that rides `input`).
      */
     conversationHistory?: ReadonlyArray<{ role: "user" | "assistant"; content: string }>;
+    /** Query-time scan-page PNGs (cap 2). Hermes multimodal input; citation
+     *  rectangles stay on ingest bboxes. Omit / empty → plain string input. */
+    pageImages?: ReadonlyArray<OcrPageImage> | null;
 }): TurnHandle {
     const {
         product,
@@ -361,6 +499,7 @@ export function runChatTurn(opts: {
         grounding,
         extraInstructions,
         conversationHistory,
+        pageImages,
     } = opts;
     if (extraInstructions) {
         const t = scanForThreats(extraInstructions);
@@ -376,7 +515,8 @@ export function runChatTurn(opts: {
     // 2026-07-02 memory bug). Chat continuity + JA-deep quality both require a
     // single per-product runtime; the fast lane stays for BE utility calls
     // (triage/summaries) via llm.ts, never for the conversational agent.
-    const target = runtimeFor(product); // throws AgentRuntimeUnavailable pre-stream
+    // Tenant-homed when configured (P9·6.4) — else the per-product runtime.
+    const target = runtimeFor(product, { tenant }); // throws AgentRuntimeUnavailable pre-stream
     const persona = loadPersona(personaKey);
 
     const controller = new AbortController();
@@ -507,21 +647,26 @@ export function runChatTurn(opts: {
     }
 
     const done = (async () => {
+        await withGeniusRunSlot(async () => {
+        await ensureHermesRuntime(product);
         // 1. Submit the run. The hermes session is keyed by the collision-free
         //    sessionKey (the sole in-hermes tenant boundary; see its docstring),
         //    so the runtime's SessionDB carries the conversation across turns
         //    without any cross-tenant resume risk.
         const sessionId = sessionKey(tenant, chatId);
-        const res = await fetch(`${target.baseUrl}/v1/runs`, {
-            method: "POST",
+        const res = await admitHermesRun(
+            `${target.baseUrl}/v1/runs`,
             headers,
-            signal: controller.signal,
-            body: JSON.stringify({
-                input: message,
+            JSON.stringify({
+                input: hermesRunInput(message, pageImages),
                 instructions: [
                     persona.system_message,
                     grounding?.contextBlock,
                     extraInstructions,
+                    pageImages?.length ? OCR_PAGE_VISION_INSTRUCTION : "",
+                    // W1.5c: last tokens re-point at the numbered excerpts so
+                    // recency is the task, not locale/viz affordances.
+                    grounding?.contextBlock ? GROUNDED_TASK_DIRECTIVE : "",
                 ]
                     .filter(Boolean)
                     .join("\n"),
@@ -542,7 +687,8 @@ export function runChatTurn(opts: {
                 // only when explicit; absent → runtime defaults to enabled.
                 ...(opts.webEnabled === undefined ? {} : { web_enabled: opts.webEnabled }),
             }),
-        });
+            controller.signal,
+        );
         if (res.status !== 202) {
             const body = await res.text().catch(() => "");
             throw new ProtocolError(`runtime rejected run: HTTP ${res.status} ${body.slice(0, 300)}`);
@@ -775,13 +921,93 @@ ${note}` : ""),
                         // P9·3 advisory self-consistency on grading drafts
                         // (fire-and-forget; never blocks the stream)
                         if (draft.action_kind === "grading_commit") {
+                            // Both advisory checks read the VERIFIED body — the
+                            // score/subject/gradesheet come from the signed
+                            // payload, never from scraping a display string.
+                            const advisoryBody = advisoryBodyOf(draft.token);
                             checkGradingConsistency({
                                 tenant,
                                 product,
                                 draftId: draft.draft_id,
                                 title: draft.title,
                                 material: message,
+                                ...(advisoryBody !== null ? { body: advisoryBody } : {}),
                             });
+                            // E1.2: does every per-question quote actually occur
+                            // in the work the grade claims to assess?
+                            if (advisoryBody !== null) {
+                                checkGradeEvidence({
+                                    tenant,
+                                    product,
+                                    draftId: draft.draft_id,
+                                    body: advisoryBody,
+                                });
+                            }
+                        }
+                        // E2.3 deterministic exam validation — a key that
+                        // matches no choice, a repeated question, a stem-less
+                        // item. No model, no network: pure properties of the
+                        // paper, surfaced before the teacher seals.
+                        if (draft.action_kind === "exam_publish") {
+                            const examBody = advisoryBodyOf(draft.token);
+                            if (examBody !== null) {
+                                try {
+                                    const verdict = verifyExamPaper(
+                                        parseExamPaper(examBody.questions_json),
+                                    );
+                                    const store = isLocalFirst()
+                                        ? openLocalChatStore(tenant, product)
+                                        : openNs(tenant, product);
+                                    mergeApprovalMeta(store, draft.draft_id, { paper: verdict });
+                                } catch (examErr) {
+                                    // eslint-disable-next-line no-console
+                                    console.warn("[exam-paper] validation skipped:", examErr);
+                                }
+                                // E2.3 N-draft aggregation — the semantic half of
+                                // the same gate. The deterministic pass above can
+                                // prove a key points at nothing; only this can
+                                // suggest the key points at the WRONG choice.
+                                // Fire-and-forget (three genius calls), outside
+                                // the try above so a deterministic failure never
+                                // suppresses it.
+                                checkExamConsistency({
+                                    tenant,
+                                    product,
+                                    draftId: draft.draft_id,
+                                    body: examBody,
+                                });
+                                // E-006: does each keyed answer occur in the
+                                // source material? Quote-occurrence only —
+                                // not a claim of inference-answerability.
+                                // (Also carries the §5.2 difficulty proxy —
+                                // same loaded source text, one meta merge.)
+                                checkExamSource({
+                                    tenant,
+                                    product,
+                                    draftId: draft.draft_id,
+                                    body: examBody,
+                                });
+                                // §5.2 coverage matrix: which source sections
+                                // does the paper touch vs ignore? Deterministic
+                                // (GBrain section tree + the D-008 token law);
+                                // "3 of 7 sections untested" on the seal card.
+                                checkExamCoverage({
+                                    tenant,
+                                    product,
+                                    draftId: draft.draft_id,
+                                    body: examBody,
+                                });
+                                // D-008 closed: a SOURCE-GROUNDED pass sits the
+                                // paper from the sources alone — not_inferable
+                                // where the material cannot derive the answer.
+                                // One genius call, bulk class, fire-and-forget.
+                                checkExamAnswerability({
+                                    tenant,
+                                    product,
+                                    draftId: draft.draft_id,
+                                    body: examBody,
+                                });
+                            }
                         }
                         break;
                     }
@@ -815,11 +1041,13 @@ ${note}` : ""),
                     case "run.completed": {
                         const output = typeof ev.output === "string" ? ev.output : "";
                         const content = output.length > 0 ? output : streamedText;
-                        if (grounding && grounding.citations.length > 0) {
-                            for (const v of verifyCitations(content, grounding.citations)) {
-                                emitter.emit(v);
-                            }
-                        }
+                        const verifications =
+                            grounding && grounding.citations.length > 0
+                                ? verifyCitations(content, grounding.citations, {
+                                      numbersByRef: grounding.numbersByRef,
+                                  })
+                                : [];
+                        for (const v of verifications) emitter.emit(v);
                         emitter.emit({
                             type: "message",
                             role: "assistant",
@@ -831,7 +1059,12 @@ ${note}` : ""),
                         // is a DB write that can throw). Isolate it.
                         terminate({ type: "run_finished", run_id });
                         try {
-                            onAssistantFinal?.(content);
+                            onAssistantFinal?.(
+                                content,
+                                grounding && grounding.citations.length > 0
+                                    ? { citations: grounding.citations, verifications }
+                                    : undefined,
+                            );
                         } catch (cbErr) {
                             // eslint-disable-next-line no-console
                             console.warn(
@@ -873,6 +1106,7 @@ ${note}` : ""),
                 message: "agent runtime closed the stream without completing the run",
             });
         }
+        });
     })()
         .catch((err: unknown) => {
             const aborted = controller.signal.aborted;
@@ -882,7 +1116,9 @@ ${note}` : ""),
                 ? "aborted"
                 : err instanceof ProtocolError
                   ? "runtime_protocol"
-                  : "runtime_unreachable";
+                  : err instanceof HermesSkuWarmError
+                    ? "agent_runtime_unavailable"
+                    : "runtime_unreachable";
             terminate({
                 type: "run_error",
                 run_id: runId ?? undefined,

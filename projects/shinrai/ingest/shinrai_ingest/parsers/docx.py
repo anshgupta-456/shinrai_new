@@ -19,7 +19,7 @@ from docx.text.paragraph import Paragraph
 
 from shinrai_ingest.guards import GuardRejection, scrub_nul
 from shinrai_ingest.sections import HeadingMarker, build_sections
-from shinrai_ingest.types import ParsedDocument, TextSegment
+from shinrai_ingest.types import ParsedDocument, StructuredTable, TextSegment
 
 # The chunker splits paragraphs on a blank line (``\n\s*\n``); joining logical
 # blocks with a blank line keeps each block a chunkable paragraph.
@@ -61,6 +61,7 @@ class DocxParser:
 
         blocks: list[str] = []
         markers: list[HeadingMarker] = []
+        tables: list[StructuredTable] = []
         pos = 0  # running char offset into the BLOCK_JOIN-joined text
         for elem in doc.iter_inner_content():
             if isinstance(elem, Paragraph):
@@ -76,9 +77,11 @@ class DocxParser:
                 if level is not None:
                     markers.append(HeadingMarker(block_start, level, t))
             elif isinstance(elem, Table):
+                grid: list[list[str]] = []
                 rows: list[str] = []
                 for row in elem.rows:
                     cells = [_cell_text(c.text) for c in row.cells]
+                    grid.append(cells)
                     if any(cells):
                         rows.append("\t".join(cells))
                 if rows:
@@ -87,6 +90,19 @@ class DocxParser:
                     block = "\n".join(rows)
                     blocks.append(block)
                     pos += len(block)
+                    tables.append(
+                        StructuredTable(
+                            table_index=len(tables),
+                            page_number=1,
+                            rows=grid,
+                            row_count=len(grid),
+                            column_count=max((len(r) for r in grid), default=0),
+                            header_rows=[list(grid[0])] if grid else [],
+                            col_labels=[str(c) for c in (grid[0] if grid else [])],
+                            markdown="",
+                            raw_text="",
+                        )
+                    )
 
         text = BLOCK_JOIN.join(blocks)
         # A docx has no reliable page boundaries (Word paginates at render
@@ -105,5 +121,6 @@ class DocxParser:
             page_count=1 if text else None,
             ocr_used=False,
             sections=sections,
+            tables=tables,
             parser_meta={"parser": "python-docx", "blocks": len(blocks), "headings": len(markers)},
         )

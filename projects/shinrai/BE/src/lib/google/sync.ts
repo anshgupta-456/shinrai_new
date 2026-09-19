@@ -13,6 +13,7 @@
 import { listAllGoogleAccountNamespaces, listAllImapAccountNamespaces } from "../nsDb.ts";
 import { openCredentialStore, openMirrorStore } from "../localFirst/index.ts";
 import type { Product } from "../product.ts";
+import { agentParallelism, runBounded } from "../agentParallelism.ts";
 import { getGoogleAccessToken, GoogleNotConnectedError } from "./client.ts";
 import * as gmail from "./gmail.ts";
 import * as gcal from "./calendar.ts";
@@ -168,7 +169,12 @@ export async function syncCalendarOnce(
             ends_at: ev.ends_at,
             location: ev.location,
             origin: "google",
-            meta: toJson({ status: ev.status, attendees: ev.attendees }),
+            meta: toJson({
+                status: ev.status,
+                attendees: ev.attendees,
+                description: ev.description,
+                meet_url: ev.meet_url || undefined,
+            }),
         });
     }
     return events.length;
@@ -186,25 +192,28 @@ export function startSyncLoop(): void {
     }
     const baseS = Math.max(60, Number(process.env.SHINRAI_SYNC_INTERVAL_S) || 180);
     const tick = async () => {
-        for (const ns of listAllGoogleAccountNamespaces()) {
+        const n = agentParallelism();
+        await runBounded(listAllGoogleAccountNamespaces(), n, async (ns) => {
             try {
-                const r = await syncInboxOnce(ns.tenant_id, ns.product);
-                const n = await syncCalendarOnce(ns.tenant_id, ns.product);
+                const [r, cal] = await Promise.all([
+                    syncInboxOnce(ns.tenant_id, ns.product),
+                    syncCalendarOnce(ns.tenant_id, ns.product),
+                ]);
                 let tri = "";
                 if (process.env.SHINRAI_TRIAGE_ENABLED !== "0") {
                     const tr = await triageInboxOnce(ns.tenant_id, ns.product);
                     if (tr.triaged > 0) tri = ` · triaged ${tr.triaged}`;
                     if (tr.suggested > 0) tri += ` · suggested ${tr.suggested}`;
                 }
-                log(`${ns.tenant_id}/${ns.product}: inbox ${r.mode} ${r.threads_synced} threads · calendar ${n} events${tri}`);
+                log(`${ns.tenant_id}/${ns.product}: inbox ${r.mode} ${r.threads_synced} threads · calendar ${cal} events${tri}`);
             } catch (err) {
-                if (err instanceof GoogleNotConnectedError) continue;
+                if (err instanceof GoogleNotConnectedError) return;
                 // fail-soft + quota-aware: 429s just wait for the next jittered tick
                 log(`${ns.tenant_id}/${ns.product}: sync failed (isolated): ${(err as Error).message?.slice(0, 200)}`);
             }
-        }
+        });
         // On-prem IMAP namespaces (separate vault); fail-soft + triage like Gmail.
-        for (const ns of listAllImapAccountNamespaces()) {
+        await runBounded(listAllImapAccountNamespaces(), n, async (ns) => {
             try {
                 const r = await syncImapInboxOnce(ns.tenant_id, ns.product);
                 let tri = "";
@@ -217,7 +226,7 @@ export function startSyncLoop(): void {
             } catch (err) {
                 log(`${ns.tenant_id}/${ns.product}: imap sync failed (isolated): ${(err as Error).message?.slice(0, 200)}`);
             }
-        }
+        });
         const jitter = baseS * (0.8 + Math.random() * 0.4);
         timer = setTimeout(() => void tick(), jitter * 1000);
         timer.unref?.();

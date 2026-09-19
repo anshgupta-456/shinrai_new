@@ -29,7 +29,10 @@ from tqdm import tqdm
 
 from utils import Config, IngestResult, ShinraiClient, load_config, setup_logging
 
-_DOC_EXTS = {".pdf", ".docx", ".pptx", ".xlsx", ".md", ".txt", ".csv", ".html", ".doc", ".ppt", ".xls"}
+_DOC_EXTS = {
+    ".pdf", ".docx", ".pptx", ".xlsx", ".md", ".txt", ".csv", ".html", ".doc", ".ppt", ".xls",
+    ".png", ".jpg", ".jpeg", ".webp", ".tif", ".tiff",
+}
 _MANIFEST_COLS = [
     "dataset", "dataset_doc_id", "file_id", "chunks_indexed", "status", "error",
     # OCR observability (improvement pass) — read by check_ocr.py.
@@ -132,6 +135,19 @@ def main() -> int:
         todo = todo[: args.limit]
     log.info("%d documents discovered, %d to ingest (%d already done)",
              len(docs), len(todo), len(docs) - len(todo))
+
+    if args.force:
+        # --force mints a new file_id. The previous row stays in GBrain unless
+        # we DELETE it first — leftover ids then race the live document.
+        for _ds, did, _p in todo:
+            prev = manifest.get(did)
+            fid = prev.file_id if prev else None
+            if not fid:
+                continue
+            if client.delete_file(fid):
+                log.info("force: deleted previous file_id %s for %s", fid, did)
+            else:
+                log.warning("force: could not delete previous file_id %s for %s", fid, did)
 
     concurrency = int(cfg.get("shinrai.ingest.concurrency", 2))
     n_ok = n_fail = 0

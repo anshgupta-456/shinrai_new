@@ -87,10 +87,10 @@ Decision taken:
 - **Verdict.** **INCONCLUSIVE — the experiment did not test its hypothesis.** The lane
   works in isolation (5/6 dead samples fire when `run_pipeline_a` is called directly,
   detecting outlines where OCR found nothing) but **0/68 of its output survives the
-  full pipeline**. Root cause is **K-021**: `_finalize_pipeline_a` discards any
-  Pipeline A result that does not skip the VLM, and CV confidence is deliberately
-  capped at 0.45 so it *can never* skip the VLM. The safety property and the
-  architecture cancel each other exactly.
+  full pipeline**. *(Dated 2026-07. **Superseded 2026-09-14:** Qwen always looks; there is
+  no skip threshold and no skip-score.)* Root cause at the time was **K-021** (now closed): `_finalize_pipeline_a` discarded any
+  Pipeline A result that did not skip the VLM, and CV confidence was deliberately
+  capped at 0.45 so it *could never* skip the VLM.
 - **Decision taken.** Do not claim any CV benefit. The remaining work is the
   **injection step** — merge CV geometry into the VLM's IR as corroborating features
   rather than offering it as an alternative IR. That is the piece the codebase has

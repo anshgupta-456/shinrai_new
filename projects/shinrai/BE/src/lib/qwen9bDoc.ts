@@ -2,24 +2,32 @@
  *  Fail-soft: any error → null (caller falls back to Unlimited-OCR or deterministic).
  *  Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社 */
 
-const DOC_SYSTEM = `You are a manufacturing document parser. Extract ALL readable content from the image(s)
-as clean Markdown. Preserve:
-- dimension callouts (φ, R, t=, mm, in), hole patterns (e.g. 4-ø7), part numbers
-- tables (use GitHub-flavored markdown tables)
-- title blocks, notes, material specs
-Do NOT invent text not visible. If a region is illegible, write [illegible].
+const DOC_SYSTEM = `You extract ALL readable content from document page image(s) as clean Markdown.
+Preserve handwriting, printed text, tables, charts (numbers and axis labels), notes, and manufacturing callouts (φ, R, t=, hole patterns, part numbers).
+Copy visible numbers verbatim. If a region is illegible, write [illegible] — never invent a rate or figure.
+Do NOT invent text not visible.
 Separate pages with a line containing only <PAGE> (one marker between each page).`;
 
 const DOC_USER =
     "Convert this document page to structured Markdown for a CAD/RFQ pipeline.";
+
+import { servedModel } from "./servedModel.ts";
+import {
+    ensureFactoryVlmReady,
+    sparkManagedOpenAiUrl,
+    sparkOpenAiAuthHeaders,
+} from "./sparkAliasEnsure.ts";
 
 function qwen9bDocBase(): string | null {
     const u = (process.env.SHINRAI_QWEN9B_DOC_URL || "").trim().replace(/\/+$/, "");
     return u || null;
 }
 
-function qwen9bDocModel(): string {
-    return (process.env.SHINRAI_QWEN9B_DOC_MODEL || "qwen35-9b-vision").trim();
+/** What the vision endpoint serves. Resolved from the endpoint, never assumed:
+ *  a literal default here is a guess that survives a model swap and 404s at request
+ *  time inside a fail-soft path, which is how the original wiring bug hid. */
+async function visionDocModel(base: string, signal?: AbortSignal): Promise<string> {
+    return servedModel(base, process.env.SHINRAI_QWEN9B_DOC_MODEL, signal);
 }
 
 function mimeForFilename(filename: string): string {
@@ -96,6 +104,14 @@ export async function qwen9bDocChunks(
     if (!base) return null;
     const apiBase = base.endsWith("/v1") ? base : `${base}/v1`;
     try {
+        if (sparkManagedOpenAiUrl(apiBase)) {
+            const { ok, detail } = await ensureFactoryVlmReady({ openaiUrl: apiBase });
+            if (!ok) {
+                // eslint-disable-next-line no-console
+                console.warn(`[ingest] qwen9b-doc spark factory-vlm not ready (${detail})`);
+                return null;
+            }
+        }
         const images = await visionImagesForFile(sidecarUrl.replace(/\/+$/, ""), bytes, filename);
         const content: Array<{ type: string; text?: string; image_url?: { url: string } }> = [
             { type: "text", text: DOC_USER },
@@ -109,9 +125,12 @@ export async function qwen9bDocChunks(
         const timeoutMs = Number.parseInt(process.env.SHINRAI_QWEN9B_DOC_TIMEOUT_MS || "300000", 10);
         const pr = await fetch(`${apiBase}/chat/completions`, {
             method: "POST",
-            headers: { "Content-Type": "application/json" },
+            headers: {
+                "Content-Type": "application/json",
+                ...(sparkManagedOpenAiUrl(apiBase) ? sparkOpenAiAuthHeaders() : {}),
+            },
             body: JSON.stringify({
-                model: qwen9bDocModel(),
+                model: await visionDocModel(apiBase),
                 messages: [
                     { role: "system", content: DOC_SYSTEM },
                     { role: "user", content },

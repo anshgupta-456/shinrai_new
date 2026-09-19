@@ -9,8 +9,13 @@ own GBrain. Corporate, Education, and Factory all share THIS service through the
 one shared ingest sidecar — separation stays at the namespace layer, never here.
 
 Contract:
-  POST /v1/parse   (multipart `file`; pdf/png/jpg/webp/tiff)  ->  {"markdown": "<PAGE>\n...\n<PAGE>\n..."}
-  GET  /health     ->  {"status": "healthy", "model_loaded": bool}
+  POST /v1/parse   (multipart `file`; pdf/png/jpg/webp/tiff)
+                   ->  {"markdown": "<PAGE>\n...\n<PAGE>\n..."}
+  POST /v1/parse?grounding=true
+                   ->  {"markdown": "...", "items": [{text, bbox, label, page, coord_space}]}
+                   bbox is page-pixel xyxy (top-left). Default response is unchanged —
+                   Corporate / Education ingest never see `items`.
+  GET  /health     ->  {"status": "healthy", "model_loaded": bool, "grounding": true}
 
 On-prem law: no egress at runtime (weights baked/mounted), the query/document
 never leaves the box. The model runs on eager/SDPA attention (mha_eager R-SWA) —
@@ -20,12 +25,13 @@ from __future__ import annotations
 
 import logging
 import os
-import re
 import tempfile
 import threading
 
-from fastapi import FastAPI, File, HTTPException, UploadFile
+from fastapi import FastAPI, File, HTTPException, Query, UploadFile
 from fastapi.concurrency import run_in_threadpool
+
+from grounding import GROUNDING_PROMPT, PROMPT, parse_response
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("shinrai-unlimited-ocr")
@@ -38,9 +44,40 @@ NGRAM_SIZE = int(os.environ.get("UOCR_NGRAM_SIZE", "35"))
 NGRAM_WINDOW = int(os.environ.get("UOCR_NGRAM_WINDOW", "1024"))
 MAX_UPLOAD_BYTES = int(os.environ.get("UOCR_MAX_UPLOAD_BYTES", str(64 * 1024 * 1024)))
 MAX_PAGES = int(os.environ.get("UOCR_MAX_PAGES", "60"))
-PROMPT = "<image>Multi page parsing."
+EAGER_LOAD = os.environ.get("UOCR_EAGER_LOAD", "1").strip().lower() not in {
+    "0",
+    "off",
+    "false",
+}
 
 _IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tif", ".tiff"}
+
+# Vendor modeling_unlimitedocr.py scatters vision features into the LM
+# embedding table with no dtype/device cast. bf16 on Ampere happens to match;
+# fp16 on Turing is Half vs Float → RuntimeError. Patch the file before load
+# so trust_remote_code picks it up.
+_SCATTER_NEEDLE = (
+    "inputs_embeds[idx].masked_scatter_("
+    "images_seq_mask[idx].unsqueeze(-1).cuda(), images_in_this_batch)"
+)
+_SCATTER_FIXED = (
+    "inputs_embeds[idx].masked_scatter_("
+    "images_seq_mask[idx].unsqueeze(-1).to(inputs_embeds.device), "
+    "images_in_this_batch.to(dtype=inputs_embeds.dtype, device=inputs_embeds.device))"
+)
+
+
+def _align_vendor_scatter(model_dir: str) -> None:
+    path = os.path.join(model_dir, "modeling_unlimitedocr.py")
+    if not os.path.isfile(path):
+        return
+    with open(path, encoding="utf-8") as handle:
+        source = handle.read()
+    if _SCATTER_NEEDLE not in source or _SCATTER_FIXED in source:
+        return
+    with open(path, "w", encoding="utf-8") as handle:
+        handle.write(source.replace(_SCATTER_NEEDLE, _SCATTER_FIXED, 1))
+    logger.info("patched %s scatter dtype/device", path)
 
 # The model + tokenizer are heavy; load once and serialize inference (a single
 # GPU context, one generate at a time — same discipline as the PaddleOCR server).
@@ -60,17 +97,40 @@ def _load():
         import torch
         from transformers import AutoModel, AutoTokenizer
 
-        logger.info("loading Unlimited-OCR from %s (bf16, trust_remote_code)…", MODEL_DIR)
+        requested = os.environ.get("UOCR_DEVICE", "cuda").strip().lower()
+        use_cuda = requested != "cpu" and torch.cuda.is_available()
+        device = "cuda" if use_cuda else "cpu"
+        cap_major = 0
+        if device == "cuda":
+            # bf16 is Ampere+; Turing (2060 SUPER / sm_75) needs fp16.
+            cap_major, _minor = torch.cuda.get_device_capability()
+            dtype = torch.bfloat16 if cap_major >= 8 else torch.float16
+        else:
+            dtype = torch.float32
+        logger.info(
+            "loading Unlimited-OCR from %s (%s on %s, trust_remote_code)…",
+            MODEL_DIR,
+            dtype,
+            device,
+        )
+        _align_vendor_scatter(MODEL_DIR)
         tok = AutoTokenizer.from_pretrained(MODEL_DIR, trust_remote_code=True)
         model = AutoModel.from_pretrained(
             MODEL_DIR,
             trust_remote_code=True,
             use_safetensors=True,
-            torch_dtype=torch.bfloat16,
+            torch_dtype=dtype,
         )
-        _model = model.eval().cuda()
+        _model = model.eval().to(device)
         _tokenizer = tok
-        logger.info("Unlimited-OCR ready")
+        if device == "cuda" and cap_major < 8:
+            # Flash / mem-efficient SDPA raise "CUDA driver error: invalid argument"
+            # on sm_75. Math kernel is the supported path.
+            torch.backends.cuda.enable_flash_sdp(False)
+            torch.backends.cuda.enable_mem_efficient_sdp(False)
+            torch.backends.cuda.enable_math_sdp(True)
+            logger.info("Turing SDPA: math kernel only")
+        logger.info("Unlimited-OCR ready on %s", device)
 
 
 def _pdf_to_images(pdf_bytes: bytes) -> list[str]:
@@ -99,49 +159,33 @@ def _image_to_path(data: bytes, ext: str) -> list[str]:
     return [out]
 
 
-# The model emits grounding tags inline — <|ref|>label<|/ref|><|det|>[box]<|/det|>
-# and bare <|det|>label [box]<|/det|> prefixes. infer_multi only strips these in
-# its save_results branch (which we don't use — it also writes cropped images to
-# disk). Reproduce the strip here so /v1/parse returns clean Markdown/text: drop
-# the tag spans (keep the surrounding content), then the model's LaTeX fixups.
-_REF_DET = re.compile(r"<\|ref\|>.*?<\|/ref\|><\|det\|>.*?<\|/det\|>", re.DOTALL)
-_DET = re.compile(r"<\|det\|>.*?<\|/det\|>", re.DOTALL)
-
-
-def _clean_markdown(md: str) -> str:
-    if not md:
-        return md
-    md = _REF_DET.sub("", md)
-    md = _DET.sub("", md)
-    md = md.replace("\\coloneqq", ":=").replace("\\eqqcolon", "=:")
-    # collapse the blank lines the tag removal can leave behind, per page block
-    md = re.sub(r"[ \t]+\n", "\n", md)
-    md = re.sub(r"\n{3,}", "\n\n", md)
-    return md.strip()
-
-
-def _parse(data: bytes, filename: str) -> str:
-    _load()
+def _to_images(data: bytes, filename: str) -> list[str]:
     lower = (filename or "").lower()
     ext = os.path.splitext(lower)[1]
-    if lower.endswith(".pdf"):
-        image_files = _pdf_to_images(data)
-    elif ext in _IMAGE_EXTS:
-        image_files = _image_to_path(data, ext)
-    else:
-        # Let PyMuPDF try (it opens many formats); else treat as a single image.
-        try:
-            image_files = _pdf_to_images(data)
-        except Exception:
-            image_files = _image_to_path(data, ".png")
-    if not image_files:
-        return ""
+    by_ext = {image_ext: (lambda e=image_ext: _image_to_path(data, e)) for image_ext in _IMAGE_EXTS}
+    by_ext[".pdf"] = lambda: _pdf_to_images(data)
+    try:
+        return by_ext.get(ext, lambda: _pdf_to_images(data))()
+    except Exception:
+        return _image_to_path(data, ".png")
 
+
+def _page_sizes(image_files: list[str]) -> tuple[tuple[int, int], ...]:
+    from PIL import Image
+
+    sizes = []
+    for path in image_files:
+        with Image.open(path) as image:
+            sizes.append(image.size)
+    return tuple(sizes)
+
+
+def _infer(image_files: list[str], prompt: str) -> str:
     out_dir = tempfile.mkdtemp(prefix="uocr_out_")
-    with _infer_lock:  # one generate at a time on the single GPU context
+    with _infer_lock:
         outputs, _tokens = _model.infer_multi(
             _tokenizer,
-            prompt=PROMPT,
+            prompt=prompt,
             image_files=image_files,
             output_path=out_dir,
             image_size=IMAGE_SIZE,
@@ -151,18 +195,16 @@ def _parse(data: bytes, filename: str) -> str:
             temperature=0.0,
             save_results=False,
         )
-    md = outputs or ""
-    # Strip grounding tags per page so downstream chunking sees clean text (the
-    # BE adapter splits on <PAGE>, so clean each page block and rejoin).
-    if "<PAGE>" in md:
-        pages = [p for p in md.split("<PAGE>")]
-        cleaned = [_clean_markdown(p) for p in pages]
-        md = "<PAGE>\n" + "\n<PAGE>\n".join(c for c in cleaned if c)
-    else:
-        md = _clean_markdown(md)
-        if md:
-            md = "<PAGE>\n" + md
-    return md
+    return outputs or ""
+
+
+def _parse(data: bytes, filename: str, grounding: bool = False) -> dict:
+    _load()
+    image_files = _to_images(data, filename)
+    prompts = {False: PROMPT, True: GROUNDING_PROMPT}
+    raw = _infer(image_files, prompts[bool(grounding)]) if image_files else ""
+    sizes = _page_sizes(image_files) if image_files else ()
+    return parse_response(raw, sizes, grounding=grounding)
 
 
 app = FastAPI(title="shinrai-unlimited-ocr", version="0.1.0")
@@ -171,6 +213,8 @@ app = FastAPI(title="shinrai-unlimited-ocr", version="0.1.0")
 @app.on_event("startup")
 def _eager_load() -> None:
     """Bring-up must leave model_loaded=true — do not wait for the first /v1/parse."""
+    if not EAGER_LOAD:
+        return
     try:
         _load()
     except Exception:  # noqa: BLE001 — surface in logs; /health stays honest
@@ -179,19 +223,28 @@ def _eager_load() -> None:
 
 @app.get("/health")
 def health():
-    return {"status": "healthy", "model_loaded": _model is not None}
+    return {
+        "status": "healthy",
+        "model_loaded": _model is not None,
+        "grounding": True,
+    }
 
 
 @app.post("/v1/parse")
-async def parse(file: UploadFile = File(...)):
+async def parse(
+    file: UploadFile = File(...),
+    grounding: bool = Query(False),
+):
     data = await file.read()
     if not data:
         raise HTTPException(status_code=400, detail="empty file")
     if len(data) > MAX_UPLOAD_BYTES:
         raise HTTPException(status_code=413, detail="file too large")
     try:
-        md = await run_in_threadpool(_parse, data, file.filename or "upload.bin")
+        body = await run_in_threadpool(
+            _parse, data, file.filename or "upload.bin", grounding
+        )
     except Exception as e:  # noqa: BLE001 — surface as 500, BE fails soft to deterministic
         logger.exception("parse failed")
         raise HTTPException(status_code=500, detail=f"parse failed: {e}")
-    return {"markdown": md}
+    return body

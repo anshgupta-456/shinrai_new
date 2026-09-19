@@ -26,6 +26,7 @@ import {
 } from "@/lib/coreClient";
 import { reduceTurnEvent } from "@/lib/turnReducer";
 import { dockContextBanner } from "@/lib/dockContextBanner";
+import { isDockPageChat } from "@/lib/hookChats";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 
@@ -49,6 +50,11 @@ interface AssistantDockProps {
     /** Page-scoped context injected under the user's ask (selected thread,
      *  file, meeting…). Keep it short and factual. */
     context?: string | null;
+    /** The document this page has PINNED (a selected answer sheet, source,
+     *  file). Unlike `context` — which is prose the model may or may not act on
+     *  — this is a structured hint the BE uses to scope retrieval to that one
+     *  document. The BE validates it against the caller's namespace. */
+    documentId?: string | null;
     suggestions: DockSuggestion[];
 }
 
@@ -60,7 +66,7 @@ function newDockId(page: string): string {
     return `dock-${page}-${crypto.randomUUID().replace(/-/g, "").slice(0, 8)}`;
 }
 
-export function AssistantDock({ page, context, suggestions }: AssistantDockProps) {
+export function AssistantDock({ page, context, documentId, suggestions }: AssistantDockProps) {
     const { session, product, messages, locale } = useApp();
     const router = useRouter();
     const [open, setOpen] = useState(false);
@@ -68,6 +74,8 @@ export function AssistantDock({ page, context, suggestions }: AssistantDockProps
     const [menuOpen, setMenuOpen] = useState(false);
     const [history, setHistory] = useState<ChatRow[]>([]);
     const [turns, setTurns] = useState<TraceTurn[]>([]);
+    /** Which citation the reader has opened, if any — same shape the Assistant page uses. */
+    const [activeSource, setActiveSource] = useState<{ turnId: string; ref: number } | null>(null);
     const [input, setInput] = useState("");
     const [busy, setBusy] = useState(false);
     const abortRef = useRef<AbortController | null>(null);
@@ -106,9 +114,10 @@ export function AssistantDock({ page, context, suggestions }: AssistantDockProps
     if (!session) return null;
     const opts = { token: session.token, product, locale };
 
-    /** legacy single chat (`dock-email`) stays visible + resumable */
-    const isPageChat = (c: ChatRow) =>
-        c.chat_id === `dock-${page}` || c.chat_id.startsWith(`dock-${page}-`);
+    /** legacy single chat (`dock-email`) stays visible + resumable.
+     *  hook:<route> records are deliberately excluded — E-019 surfaces them
+     *  as a read-only inbox, not a resumable dock thread. */
+    const isPageChat = (c: ChatRow) => isDockPageChat(c.chat_id, page);
 
     const hydrateTurns = async (id: string) => {
         try {
@@ -158,6 +167,9 @@ export function AssistantDock({ page, context, suggestions }: AssistantDockProps
         detachStream();
         setChatId(id);
         chatReady.current = true;
+        // An open citation belongs to a turn in the OTHER conversation; carrying
+        // it across would point the overlay at a turn that is no longer rendered.
+        setActiveSource(null);
         await hydrateTurns(id);
     };
 
@@ -166,6 +178,7 @@ export function AssistantDock({ page, context, suggestions }: AssistantDockProps
         detachStream();
         setChatId(newDockId(page));
         setTurns([]);
+        setActiveSource(null);
         chatReady.current = false;
     };
 
@@ -197,11 +210,21 @@ export function AssistantDock({ page, context, suggestions }: AssistantDockProps
             : prompt;
         try {
             abortRef.current = new AbortController();
-            await postTurn({ ...opts, signal: abortRef.current.signal }, chatId, message, (ev) => {
-                setTurns((prev) =>
-                    prev.map((t) => (t.id === assistantId ? reduceTurnEvent(t, ev) : t)),
-                );
-            });
+            await postTurn(
+                { ...opts, signal: abortRef.current.signal },
+                chatId,
+                message,
+                (ev) => {
+                    setTurns((prev) =>
+                        prev.map((t) => (t.id === assistantId ? reduceTurnEvent(t, ev) : t)),
+                    );
+                },
+                // The dock has no globe, so its turns never reach the web. This used
+                // to note that the conductor might auto-enable it anyway; that is no
+                // longer true — the globe is the sole authority, so false means off.
+                false,
+                documentId,
+            );
             if (firstAsk) {
                 // distinguishable history entries (the assistant-page pattern)
                 await renameChat(opts, chatId, `✦ ${prompt.slice(0, 40)}`).catch(() => undefined);
@@ -359,8 +382,17 @@ export function AssistantDock({ page, context, suggestions }: AssistantDockProps
                 ) : (
                     <AgentThread
                         turns={turns}
-                        activeSource={null}
-                        onCitationClick={() => undefined}
+                        activeSource={activeSource}
+                        // TRUST, in the dock. This was `() => undefined`, so every
+                        // [n] in a dock answer was a dead click and the bbox overlay
+                        // never opened — on Grading and Exams, where the dock IS the
+                        // workspace, the citation ladder simply did not exist. The
+                        // Assistant page has always done this; the dock just never did.
+                        onCitationClick={(turnId, ref) =>
+                            setActiveSource((prev) =>
+                                prev?.turnId === turnId && prev?.ref === ref ? null : { turnId, ref },
+                            )
+                        }
                         onDraftResolved={onDraftResolved}
                         onRetry={() => void ask(lastAsk.current)}
                     />

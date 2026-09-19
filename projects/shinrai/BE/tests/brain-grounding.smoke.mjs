@@ -131,18 +131,19 @@ const server = app.listen(0, "127.0.0.1");
 await new Promise((r) => server.on("listening", r));
 const BE = `http://127.0.0.1:${server.address().port}`;
 
-const token = jwt.sign({ sub: "tenant-corp" }, JWT_SECRET, { algorithm: "HS256", expiresIn: "1h" });
+// Product-scoped ops token: unscoped sub-only tokens are denied by requireAuth.
+const token = jwt.sign({ sub: "tenant-corp", scope: "shinrai:ops:corporate" }, JWT_SECRET, { algorithm: "HS256", expiresIn: "1h" });
 const H = {
     Authorization: `Bearer ${token}`,
     "x-shinrai-product": "corporate",
     "content-type": "application/json",
 };
 
-async function turn(message) {
+async function turn(message, documentId) {
     const res = await fetch(`${BE}/agent/chats/chat-g/turns`, {
         method: "POST",
         headers: H,
-        body: JSON.stringify({ message }),
+        body: JSON.stringify({ message, ...(documentId ? { document_id: documentId } : {}) }),
     });
     assert.equal(res.status, 200);
     const text = await res.text();
@@ -220,6 +221,43 @@ await check("empty results → ungrounded turn, no empty-citations frame", async
     assert.ok(events.some((e) => e.type === "run_finished"));
     assert.ok(!events.some((e) => e.type === "agent_sources"));
     brainMode = "ok";
+});
+
+// ── E0.4: the cockpit's pinned document scopes retrieval ────────────────────
+const { getDb: getDbForSeed } = await import("../src/db/shinraiDb.ts");
+getDbForSeed().open("tenant-corp", "corporate").insertFile({
+    file_id: "doc9",
+    name: "answer-sheet.pdf",
+    kind: "submission",
+    folder: "/",
+    size_bytes: 10,
+    meta: "{}",
+});
+
+await check("pinned document → document_id reaches GBrain (doc-scoped grounding)", async () => {
+    brainCalls.length = 0;
+    await turn("この答案の設問3を採点して", "doc9");
+    assert.equal(brainCalls.length, 1);
+    assert.equal(brainCalls[0].document_id, "doc9", "retrieval must be scoped to the pinned document");
+    assert.equal(brainCalls[0].tenant_id, "tenant-corp");
+    assert.equal(brainCalls[0].product, "corporate");
+});
+
+await check("a document_id this ns does not own is DROPPED, never forwarded", async () => {
+    brainCalls.length = 0;
+    await turn("この答案の設問3を採点して", "doc-belongs-to-another-namespace");
+    assert.equal(brainCalls.length, 1);
+    assert.ok(
+        !("document_id" in brainCalls[0]),
+        "an unowned id must widen to ns-wide grounding, not scope the brain by a body value",
+    );
+});
+
+await check("no pinned document → body is byte-identical to before (no document_id key)", async () => {
+    brainCalls.length = 0;
+    await turn("売上資料を検索して根拠付きで説明して");
+    assert.equal(brainCalls.length, 1);
+    assert.ok(!("document_id" in brainCalls[0]));
 });
 
 await check("grounding OFF (env unset) → brain never called", async () => {

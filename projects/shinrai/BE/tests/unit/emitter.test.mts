@@ -209,8 +209,8 @@ test("emit does NOT mutate the caller's event object (idempotent template re-emi
     em.emit(template);
     em.emit(template);
     // caller object stays pristine — no seq/ts leaked back onto it
-    assert.equal((template as Record<string, unknown>)["seq"], undefined);
-    assert.equal((template as Record<string, unknown>)["ts"], undefined);
+    assert.equal((template as unknown as Record<string, unknown>)["seq"], undefined);
+    assert.equal((template as unknown as Record<string, unknown>)["ts"], undefined);
     // but the two wire frames carry distinct seqs
     const seqs = dataFrames(res).map((f) => parseFrame(f)["seq"]);
     assert.deepEqual(seqs, [0, 1]);
@@ -281,7 +281,7 @@ test("emit MOAT: an approval_draft missing required fields THROWS before any soc
             em.emit({
                 type: "approval_draft",
                 draft_id: "d1",
-                action_kind: "send_email",
+                action_kind: "email_send_new_draft",
                 title: "件名",
                 // summary + expires_at missing → must throw
             } as unknown as ShinraiEvent),
@@ -296,7 +296,7 @@ test("emit MOAT: a well-formed approval_draft serializes (token field is allowed
     em.emit({
         type: "approval_draft",
         draft_id: "d1",
-        action_kind: "send_email",
+        action_kind: "email_send_new_draft",
         title: "送信の承認 — Approve send",
         summary: "顧客へメール送信 / send mail to customer",
         expires_at: "2999-01-01T00:00:00Z",
@@ -489,7 +489,7 @@ test("MOAT boundary: emitter does NOT strip a caller-supplied token (caller owns
     em.emit({
         type: "approval_draft",
         draft_id: "d1",
-        action_kind: "send_email",
+        action_kind: "email_send_new_draft",
         title: "件名",
         summary: "本文 / body",
         expires_at: "2999-01-01T00:00:00Z",
@@ -509,7 +509,7 @@ test("MOAT: emitter NEVER re-signs / mutates the token (byte-intact passthrough 
     em.emit({
         type: "approval_draft",
         draft_id: "d1",
-        action_kind: "send_email",
+        action_kind: "email_send_new_draft",
         title: "t",
         summary: "s",
         expires_at: "2999-01-01T00:00:00Z",
@@ -568,7 +568,7 @@ test("emit agent_sources serializes a well-formed citation array (TRUST surface,
                 char_start: 0,
                 char_end: 42,
                 evidence_type: "chunk",
-                bbox: [10, 20, 100, 40],
+                quote: "契約書の抜粋 / contract excerpt",
             },
         ],
         trust_score: 0.97,
@@ -578,10 +578,14 @@ test("emit agent_sources serializes a well-formed citation array (TRUST surface,
     assert.equal(cites.length, 1);
     assert.equal(cites[0]!["ref"], 1);
     assert.equal(cites[0]!["title"], "契約書 / Contract");
-    assert.deepEqual(cites[0]!["bbox"], [10, 20, 100, 40]);
+    // The quote is what the FE anchors the TRUST overlay to. This assertion used to be on
+    // a `bbox` field that `AnswerCitation` does not carry — the fixture had invented it,
+    // and the emitter passed it through as an unknown extra, so the test proved nothing
+    // about the wire.
+    assert.equal(cites[0]!["quote"], "契約書の抜粋 / contract excerpt");
 });
 
-test("emit agent_sources tolerates bbox=null (TRUST degradation: bbox → page-only, never gated)", () => {
+test("emit agent_sources carries table evidence with its page anchor (TRUST degradation)", () => {
     const res = mkRes();
     const em = new SseEmitter(res as never);
     em.emit({
@@ -599,13 +603,16 @@ test("emit agent_sources tolerates bbox=null (TRUST degradation: bbox → page-o
                 char_end: 0,
                 evidence_type: "table",
                 table_index: 0,
-                bbox: null,
+                quote: "表の抜粋 / table excerpt",
             },
         ],
     } as ShinraiEvent);
     const p = parseFrame(res.writes[0]!);
     const cites = p["citations"] as Array<Record<string, unknown>>;
-    assert.equal(cites[0]!["bbox"], null);
+    // Degradation is expressed by the page span and the quote, not by a nullable bbox:
+    // a table citation resolves on those alone and is never gated on anything finer.
+    assert.equal(cites[0]!["page_start"], 2);
+    assert.equal(cites[0]!["quote"], "表の抜粋 / table excerpt");
     assert.equal(cites[0]!["evidence_type"], "table");
 });
 
@@ -891,7 +898,7 @@ test("emit serializes the remaining transparency/mesh frames (breadth over the u
     ];
     for (const f of frames) em.emit(f);
     const got = dataFrames(res).map((fr) => parseFrame(fr)["type"]);
-    assert.deepEqual(got, frames.map((f) => (f as Record<string, unknown>)["type"]));
+    assert.deepEqual(got, frames.map((f) => (f as unknown as Record<string, unknown>)["type"]));
     // seqs are still 0..n-1 contiguous across the whole batch
     const seqs = dataFrames(res).map((fr) => parseFrame(fr)["seq"]);
     assert.deepEqual(seqs, frames.map((_, i) => i));

@@ -94,7 +94,7 @@ metrics) across the **full production pipeline** (`run_factory_fugu_pipeline`), 
   (via `bench_metrics.score_geometry`, tol 0.02; see [metrics](metrics.md#score_geometry)).
 - **Pipeline outcomes** — `ready` / `clarify` / `wrong_cad` / `verify_fail`
   ([taxonomy](metrics.md#pipeline_outcome)).
-- **Pipeline A skip rate** — fraction handled deterministically with the VLM never called.
+- **Pipeline A** — deterministic candidate IR (the vision model still always looks).
 - **Difficulty tiers** — results split easy / standard / complex (explicit `meta.tier` label, else
   inferred from golden hole count: ≥4 → complex, ≥1 → standard, else easy).
 - An **engineering layer** pass (material / tolerance / handwritten-intent) via
@@ -199,7 +199,7 @@ the honest number — the 14-drawing corpus flatters every model:
 | `eval/run_model_pool_eval.py` | Sequential model-pool gate on the complex corpus samples |
 | `eval/compare_vlm_benchmark.py` | Merges per-backend `ai_test_report*.json` → leaderboard JSON |
 
-Reference result docs: `projects/shinrai/factory/docs/factory_eval_results.md` and
+Reference result docs: `factory/factory_eval_results.md` and
 `docs/factory_benchmark_framework.md` (in the factory tree).
 
 ## Adjacent gates

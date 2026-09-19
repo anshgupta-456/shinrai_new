@@ -30,7 +30,8 @@ graph LR
     BE[Core BE :3001<br/>X-Shinrai-Tenant bound] --> API[Factory API :8420<br/>api/main.py]
     API --> DATA[(FACTORY_DATA_DIR<br/>&lt;job&gt;/job.json + artifacts)]
     API --> ING[ingest OCR :8209<br/>FACTORY_INGEST_URL]
-    API --> GEN[VLM genius<br/>FACTORY_GENIUS_URL]
+    API --> VLM[Qwen3.5-9B extract<br/>FACTORY_QWEN9B_VL_URL :8009]
+    API --> QA[Gemma 26B QA<br/>FACTORY_GENIUS_URL :8003]
     API --> REN[render :8421<br/>FACTORY_RENDER_URL]
     API --> COM[compile :8422<br/>FACTORY_COMPILE_URL]
     API -.->|only if FACTORY_MESH_URL set| MESH[mesh TRELLIS.2]
@@ -127,7 +128,8 @@ See [architecture/authentication](../architecture/authentication.md) for how the
 | Render (OpenSCAD) | `FACTORY_RENDER_URL` | `http://127.0.0.1:8421` | preview PNG + STL — [services/render](render.md) | yes (ready gate) |
 | Compile (CadQuery/OCCT) | `FACTORY_COMPILE_URL` | `http://127.0.0.1:8422` | STEP + DXF + metrics — [services/compile](compile.md) | gated by `FACTORY_COMPILE_ENABLED` |
 | Ingest OCR (PaddleOCR) | `FACTORY_INGEST_URL` | `http://127.0.0.1:8209` | OCR text + PDF page render — [services/ingest](ingest.md) | degrades (vision_degraded) |
-| VLM genius | `FACTORY_GENIUS_URL` | `http://127.0.0.1:8003/v1` (fallback `SHINRAI_GENIUS_URL`) | Gemma 4 vision extraction | skipped entirely when Pipeline A is confident |
+| VLM extract | `FACTORY_QWEN9B_VL_URL` | `http://127.0.0.1:8009/v1` | Qwen3.5-9B JSON-schema extract on **every** drawing | required (fail-soft if cold) |
+| QA genius | `FACTORY_GENIUS_URL` | `http://127.0.0.1:8003/v1` (fallback `SHINRAI_GENIUS_URL`) | Gemma 4 26B look-only QA + designer brief | must already be warm; never cold-starts from Factory |
 | Mesh (TRELLIS.2) | `FACTORY_MESH_URL` | unset (disabled) | GLB reference mesh | never blocks (fail-soft) |
 
 ## Configuration
@@ -140,8 +142,10 @@ See [architecture/authentication](../architecture/authentication.md) for how the
 | `FACTORY_COMPILE_URL` | `http://127.0.0.1:8422` | CadQuery/OCCT compile sidecar |
 | `FACTORY_COMPILE_ENABLED` | `1` | `0/false/no` disables STEP/DXF compilation |
 | `FACTORY_INGEST_URL` | `http://127.0.0.1:8209` | Ingest/PaddleOCR sidecar |
-| `FACTORY_GENIUS_URL` | `http://127.0.0.1:8003/v1` | Vision LLM endpoint (falls back to `SHINRAI_GENIUS_URL`) |
-| `FACTORY_VISION_MODEL` | `gemma-4-26b` | Production vision model id |
+| `FACTORY_QWEN9B_VL_URL` | `http://127.0.0.1:8009/v1` | Qwen3.5-9B extract worker |
+| `FACTORY_WORKER_DEFAULT` | `qwen9b` | Conductor default extract backend |
+| `FACTORY_GENIUS_URL` | `http://127.0.0.1:8003/v1` | Gemma 26B QA (falls back to `SHINRAI_GENIUS_URL`); not the extract worker |
+| `FACTORY_VISION_MODEL` | `gemma-4-26b` | QA model id (legacy name; extract is Qwen) |
 | `FACTORY_VISION_BACKEND` | `gemma` | VLM backend selector (`factory_model_policy.py`) |
 | `FACTORY_MESH_URL` | unset | TRELLIS.2 mesh sidecar; empty = mesh disabled |
 | `FACTORY_MAX_UPLOAD` | `10485760` (10 MB) | Upload cap → `413` |
@@ -151,8 +155,13 @@ See [architecture/authentication](../architecture/authentication.md) for how the
 | `FACTORY_SKETCH_RENDER_DPI` | `200` | PDF → PNG render DPI |
 | `FACTORY_EUD` | `0` | `1` = understand-first EUD front-end (see [pipelines/vision](../pipelines/vision.md)) |
 | `FACTORY_RAG` | unset | GBrain reference-only retrieval lane |
-| `FACTORY_PIPELINE_MODE` | `pipeline_a` | `fugu_legacy` / `vlm_first` disable deterministic Pipeline A |
-| `FACTORY_PIPELINE_A_MIN_CONF` | `0.72` | Confidence floor to skip the VLM |
+| `FACTORY_PIPELINE_MODE` | `pipeline_a` | `fugu_legacy` / `vlm_first` disable deterministic Pipeline A. There is no `FACTORY_PIPELINE_A_MIN_CONF`; Qwen always looks. |
+| `FACTORY_LOCATE_UNDECLARED` | `1` | One extra small VLM question for features the answer referenced and never declared (`undeclared_features.py`). Locates only; the first pass's diameter wins. `0` disables. |
+| `FACTORY_LOCATE_UNDECLARED_MAX` | `12` | Past this many dropped features it is a different reading of the sheet, not a patch-up — no question is asked. |
+| `FACTORY_DOC_LOOP_RETRY_TEMPERATURE` | `0.2` | A doc-lane page that looped at t=0 is re-read ONCE off greedy (`0` restores discard-and-continue). The greedy default for every clean page is untouched. |
+| `FACTORY_FAMILY_FROM_VISION` | **`off`** | What a LOOK may do to the shape family the OCR TEXT inferred. `off` records the disagreement and changes nothing · `fill` lets a look answer only where the text says `UNKNOWN` · `on` lets it win any disagreement. Load-bearing: Pipeline A branches on the family, so a shaft is a revolve and a plate an extrude. |
+| `FACTORY_PARTS_DRAWN_VETO` | **`0`** | Whether the model's `parts_drawn` may VETO an ink split. **Off**: the corpus splits exactly one page in eighteen, so ink false-positives are rare and the veto risks undoing a measured win (KS-452). The disagreement is recorded either way, in `source_pages.parts_disagreement` and per page as `page_report.pages[].parts_drawn`. Downward only — it can never invent a part. |
+| `FACTORY_PAGE_TRIAGE` | `1` | One Qwen look per page — `{kind, parts_drawn, has_dimensions}` — so a page whose OCR text cannot classify it is still classified (`vision/page_triage.py`). **Upgrade-only**: promotes a page to `drawing`, never demotes one the text already read as a drawing. Fail-soft to `None`. `0` disables. |
 | `FACTORY_CAD_J_REPAIR` | `1` | OCR-grounded IR repair (`cad_j_repair.py`) |
 | `FACTORY_QA_REQUIRED` | `1` | QA re-verify pass required |
 | `FACTORY_VISION_THINKING` | `0` | Disable VLM thinking (llama.cpp workaround) |
@@ -165,8 +174,9 @@ See [architecture/authentication](../architecture/authentication.md) for how the
 The API process, the kernel, and the render/compile sidecars are **CPU-only**. GPU is consumed by
 the remote endpoints the API calls:
 
-- Production genius: **Gemma 4 26B-A4B QAT + mmproj, ~28 GB VRAM**; dev stand-in `gemma3:12b`
-  (~10 GB) on H200 / RTX 6000 Ada 48 GB.
+- Extract worker: **Qwen3.5-9B vision** on `:8009` / factory-vlm (auto-warmed; may be cold).
+- QA genius: **Gemma 4 26B-A4B QAT + mmproj, ~28 GB VRAM**, must already be warm;
+  Factory never cold-starts it. Dev stand-in `gemma3:12b` (~10 GB) is an escape hatch.
 - Mesh (TRELLIS.2-4B) needs **~22 GB+ free VRAM** and is mutually exclusive with the genius LLM —
   leave `FACTORY_MESH_URL` unset unless the GPU is free.
 

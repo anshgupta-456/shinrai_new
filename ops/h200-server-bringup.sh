@@ -6,11 +6,14 @@
 #   bash ops/h200-server-bringup.sh
 #
 # Starts (skip-if-healthy unless FORCE_RESTART=1):
-#   REQUIRED: Spark B1 :8900 (GPU1) · Unlimited-OCR :9010 (GPU2) · PaddleOCR :8829 (CPU)
-#   REQUIRED: genius OpenAI proxy :8910 (product-plane Bearer shim → loopback engine)
-#   WARM:     ingest :8209 (CPU) · ASR :8211 (CPU; fail-soft if models missing)
+#   REQUIRED: Spark :8900 + Unlimited-OCR :9010 on ONE gpurun (via shinrai-h200-up → h200-1gpu-plane)
+#             when this script is called directly, Spark B1 and OCR are each `gpurun -g 1`
+#             — prefer ops/shinrai-h200-up.sh so they share a card.
+#   REQUIRED: genius OpenAI proxy :8910 (product-plane Bearer shim)
+#   WARM:     ingest :8209 (CPU) · ASR :8211 (CPU; fail-soft if models missing) · Paddle :8829 (CPU)
 # Does NOT start laptop product plane (Core :3001, FE).
-# ALSO starts Hermes :8801 + GBrain :8210 on H200 (compute plane; laptop tunnels only).
+# ALSO starts per-product Hermes runtimes (corporate :8801, education :8802,
+# factory :8805) + GBrain :8210 on H200 (compute plane; laptop tunnels only).
 # Set SKIP_HERMES_GBRAIN=1 to leave those alone.
 #
 # Env:
@@ -21,6 +24,7 @@
 #   SKIP_PADDLE=1     — skip Paddle
 #   SKIP_INGEST=1     — skip ingest sidecar
 #   SKIP_ASR=1        — skip ASR
+#   SKIP_SEARXNG=1    — skip SearXNG :8230 (web_research then has no backend)
 #   SKIP_SMOKE=1      — skip platform live cutover smoke after Spark
 #   SHINRAI_SPARK_TOKEN / H200_SPARK_TOKEN_IDENTITY — passed through to B1 bringup
 set -euo pipefail
@@ -36,6 +40,7 @@ SKIP_OCR="${SKIP_OCR:-0}"
 SKIP_PADDLE="${SKIP_PADDLE:-0}"
 SKIP_INGEST="${SKIP_INGEST:-0}"
 SKIP_ASR="${SKIP_ASR:-0}"
+SKIP_SEARXNG="${SKIP_SEARXNG:-0}"
 SKIP_SMOKE="${SKIP_SMOKE:-0}"
 SKIP_HERMES_GBRAIN="${SKIP_HERMES_GBRAIN:-0}"
 
@@ -48,6 +53,7 @@ need "$OPS/h200-unlimited-ocr-bringup.sh"
 need "$OPS/h200-paddle-ocr-bringup.sh"
 need "$OPS/h200-ingest-bringup.sh"
 need "$OPS/h200-asr-bringup.sh"
+need "$OPS/h200-searxng-bringup.sh"
 need "$OPS/h200-server-port-audit.sh"
 
 spark_token() {
@@ -56,7 +62,7 @@ spark_token() {
     tok="$(awk -F: 'NF && $0 !~ /^#/ {print $1; exit}' "$HOME/.shinrai/spark-dev-tokens.txt" | tr -d '\r')"
   fi
   if [[ -z "$tok" ]]; then
-    tok="shinrai-h200-cutover-lab"
+    tok="<redacted: rotate and supply via environment>"
   fi
   printf '%s' "$tok"
 }
@@ -164,6 +170,21 @@ else
   echo "[skip] asr (SKIP_ASR=1)"
 fi
 
+# --- SearXNG :8230 (CPU, warm / fail-soft) ---
+# The only web backend in the artifact. Hermes lights up its research toolset
+# solely on SEARXNG_URL, so without this the assistant's globe button is a
+# no-op: the model is told web is enabled and then has nothing to call.
+# Fail-soft on purpose — a metasearch outage must not block the AI plane.
+if [[ "$SKIP_SEARXNG" != "1" ]]; then
+  if bash "$OPS/h200-searxng-bringup.sh"; then
+    echo "searxng OK"
+  else
+    echo "WARN: SearXNG :8230 not up — web_research will report no backend"
+  fi
+else
+  echo "[skip] searxng (SKIP_SEARXNG=1)"
+fi
+
 # --- Spark B1 (GPU1) — last / heaviest ---
 if [[ "$SKIP_SPARK" != "1" ]]; then
   if healthy_or 8900 "http://127.0.0.1:8900/health/ready" "${AUTH_HDR[@]}"; then
@@ -181,21 +202,51 @@ else
 fi
 
 # --- Genius OpenAI proxy (product-plane; Spark ABI untouched) ---
-if [[ "$SKIP_GENIUS_PROXY" != "1" && "$SKIP_SPARK" != "1" ]]; then
+# Gated ONLY on SKIP_GENIUS_PROXY. It used to also require SKIP_SPARK != 1,
+# which conflated two different things: SKIP_SPARK means "Spark is already
+# running, leave it alone" — it does not mean "do not start the proxy". The
+# proxy is a separate CPU-side Bearer shim with no GPU involvement.
+# The effect was that ops/shinrai-h200-up.sh, whose whole design is to start
+# Spark via the 1-GPU plane and then `export SKIP_SPARK=1` before calling this
+# script for the "CPU remainder: paddle · ingest · ASR · genius proxy · Hermes",
+# silently skipped the one thing it had just announced. Hermes then died on
+# "genius proxy not reachable at :8910" and the bringup aborted before Hermes
+# and GBrain — so the documented one-command path could never complete.
+if [[ "$SKIP_GENIUS_PROXY" != "1" ]]; then
   if curl -sf --max-time 3 "${AUTH_HDR[@]}" "http://127.0.0.1:8910/health" >/dev/null 2>&1; then
     echo "[skip] genius OpenAI proxy :8910 already healthy"
   else
     run_step "genius OpenAI proxy :8910" bash "$OPS/h200-genius-openai-proxy.sh" --background
   fi
 else
-  echo "[skip] genius OpenAI proxy (SKIP_GENIUS_PROXY=1 or SKIP_SPARK=1)"
+  echo "[skip] genius OpenAI proxy (SKIP_GENIUS_PROXY=1)"
 fi
 
 # --- Hermes + GBrain on H200 (laptop accesses via SSH tunnel only) ---
+#
+# ONE RUNTIME PER PRODUCT. Hermes keeps memory, skills, state.db and cron
+# process-global, so a shared runtime would breach Edu-Corp separation by
+# construction (agents/runtime/mk-home.sh). Core resolves each product with
+# SHINRAI_AGENT_RUNTIME_URL_<PRODUCT> and refuses to fall back, so a product
+# whose runtime is missing answers 503 rather than borrowing another's.
+# Corporate runs first and also brings up GBrain; the rest are hermes-only.
 if [[ "$SKIP_HERMES_GBRAIN" != "1" ]]; then
   need "$OPS/h200-hermes-gbrain-bringup.sh"
-  run_step "Hermes :8801 + GBrain :8210 (H200-hosted)" \
+  run_step "Hermes :8801 (corporate) + GBrain :8210 (H200-hosted)" \
     bash "$OPS/h200-hermes-gbrain-bringup.sh"
+  if [[ "${SHINRAI_HERMES_SKU_MUTEX:-1}" == "1" ]]; then
+    # One Hermes hot. Education/Factory stay cold until Core POSTs :8899/v1/runtime/warm.
+    need "$OPS/h200-hermes-sku-mutex.sh"
+    _mutex_sku="${SHINRAI_HERMES_SKU_DEFAULT:-corporate}"
+    run_step "Hermes SKU mutex (hot=${_mutex_sku}; siblings cold)" \
+      bash "$OPS/h200-hermes-sku-mutex.sh" warm "$_mutex_sku" --with-server
+  else
+    for _rt_product in education factory; do
+      run_step "Hermes $_rt_product runtime" \
+        env SHINRAI_RUNTIME_PRODUCT="$_rt_product" \
+        bash "$OPS/h200-hermes-gbrain-bringup.sh" --hermes-only
+    done
+  fi
 else
   echo "[skip] hermes/gbrain (SKIP_HERMES_GBRAIN=1)"
 fi

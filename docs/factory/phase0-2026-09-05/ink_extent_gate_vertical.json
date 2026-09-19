@@ -1,0 +1,99 @@
+[
+  {
+    "pair": "complex_drawing_1",
+    "got": [
+      229.1,
+      190.0
+    ],
+    "truth": [
+      660.0,
+      495.0
+    ],
+    "err": 0.6528787878787878,
+    "pass": false,
+    "face": false,
+    "spans": 0,
+    "sources": [
+      "cv",
+      "ocr_positioned"
+    ],
+    "confidence": 0.66,
+    "skipped_vlm": false
+  },
+  {
+    "pair": "complex_drawing_2",
+    "got": [
+      370.0,
+      101.6
+    ],
+    "truth": [
+      600.0,
+      480.0
+    ],
+    "err": 0.7883333333333333,
+    "pass": false,
+    "face": false,
+    "spans": 8,
+    "sources": [
+      "extent_guess"
+    ],
+    "confidence": 0.86,
+    "skipped_vlm": false
+  },
+  {
+    "pair": "easy_drawing_1",
+    "got": null,
+    "truth": [
+      186.0,
+      80.0
+    ],
+    "err": null,
+    "pass": false,
+    "face": true,
+    "spans": 1,
+    "sources": [],
+    "confidence": 0.2,
+    "skipped_vlm": false
+  },
+  {
+    "pair": "normaldrawing_1",
+    "got": [
+      1150.0,
+      550.0
+    ],
+    "truth": [
+      1150.0,
+      600.0
+    ],
+    "err": 0.08333333333333333,
+    "pass": false,
+    "face": true,
+    "spans": 0,
+    "sources": [
+      "ocr_positioned"
+    ],
+    "confidence": 0.78,
+    "skipped_vlm": false
+  },
+  {
+    "pair": "normaldrawing_2",
+    "got": [
+      74.8,
+      70.0
+    ],
+    "truth": [
+      761.6000000238419,
+      220.0
+    ],
+    "err": 0.901785714288789,
+    "pass": false,
+    "face": false,
+    "spans": 0,
+    "sources": [
+      "cv",
+      "ocr_positioned"
+    ],
+    "confidence": 0.81,
+    "skipped_vlm": false
+  }
+]

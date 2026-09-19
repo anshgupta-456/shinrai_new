@@ -1,0 +1,392 @@
+/**
+ * smart_inbox.test.mts — the deterministic smart-inbox classifier.
+ * Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
+ *
+ * These are the tests that matter: the classifier is pure, so its behaviour is
+ * fully pinnable here, and every bucket a user sees is decided by this code. The
+ * suppressor cases (a newsletter shouting "URGENT — approve now!") are the ones
+ * that keep the Approvals and Urgent buckets trustworthy.
+ */
+import assert from "node:assert/strict";
+import test from "node:test";
+
+import {
+    BUCKET_PRECEDENCE,
+    addressDomain,
+    bucketLabel,
+    classifyThread,
+    countBuckets,
+    daysBetween,
+    emptyBucketCounts,
+    isMachineSender,
+    type ClassifyInput,
+} from "../../src/lib/google/smartInbox.ts";
+import { relativeDayLabel } from "../../src/lib/google/briefing.ts";
+
+const ME = "kunio@shristyverse.com";
+const NOW = "2026-08-07T09:00:00.000Z";
+
+function input(over: {
+    subject?: string;
+    snippet?: string;
+    labels?: string[];
+    unread?: boolean;
+    from?: string;
+    to?: string[];
+    body?: string;
+    sentAt?: string;
+    myAddress?: string;
+    cachedUrgency?: string | null;
+    followUpAfterDays?: number;
+    messages?: ClassifyInput["messages"];
+}): ClassifyInput {
+    const sentAt = over.sentAt ?? "2026-08-07T08:00:00.000Z";
+    const messages =
+        over.messages ??
+        [
+            {
+                from_addr: over.from ?? "rahul@acme.com",
+                to_addrs: JSON.stringify(over.to ?? [ME]),
+                sent_at: sentAt,
+                body_text: over.body ?? "",
+                snippet: over.snippet ?? "",
+            },
+        ];
+    return {
+        thread: {
+            thread_id: "t1",
+            subject: over.subject ?? "Hello",
+            snippet: over.snippet ?? "",
+            labels: JSON.stringify(over.labels ?? ["INBOX"]),
+            unread: over.unread === false ? 0 : 1,
+            last_message_at: sentAt,
+        },
+        messages,
+        myAddress: over.myAddress ?? ME,
+        cachedUrgency: over.cachedUrgency ?? null,
+        nowIso: NOW,
+        ...(over.followUpAfterDays !== undefined
+            ? { followUpAfterDays: over.followUpAfterDays }
+            : {}),
+    };
+}
+
+// ── helpers ─────────────────────────────────────────────────────────────────
+
+test("addressDomain extracts the domain from a display-name address", () => {
+    assert.equal(addressDomain("Rahul K <rahul@acme.com>"), "acme.com");
+    assert.equal(addressDomain("plain@example.co.jp"), "example.co.jp");
+    assert.equal(addressDomain("garbage"), "");
+});
+
+test("daysBetween floors to whole days and never goes negative", () => {
+    assert.equal(daysBetween("2026-08-01T00:00:00Z", "2026-08-07T00:00:00Z"), 6);
+    assert.equal(daysBetween("2026-08-07T00:00:00Z", "2026-08-07T23:00:00Z"), 0);
+    assert.equal(daysBetween("2026-08-09T00:00:00Z", "2026-08-07T00:00:00Z"), 0);
+    assert.equal(daysBetween("not-a-date", NOW), 0);
+});
+
+// ── the spine: who owes whom ────────────────────────────────────────────────
+
+test("last message from me → waiting_on, never needs_reply", () => {
+    const c = classifyThread(input({ from: ME, to: ["rahul@acme.com"] }));
+    assert.ok(c.buckets.includes("waiting_on"));
+    assert.ok(!c.buckets.includes("needs_reply"));
+    assert.match(c.reasons.waiting_on ?? "", /from you/);
+});
+
+test("unread message addressed to me → needs_reply", () => {
+    const c = classifyThread(input({ unread: true }));
+    assert.ok(c.buckets.includes("needs_reply"));
+});
+
+test("READ message with a direct question still → needs_reply", () => {
+    const c = classifyThread(input({ unread: false, body: "Could you confirm the delivery date?" }));
+    assert.ok(c.buckets.includes("needs_reply"));
+    assert.match(c.reasons.needs_reply ?? "", /question or request/);
+});
+
+test("cc-only recipient is NOT needs_reply even when unread", () => {
+    // The To/Cc distinction is most of what makes a smart inbox feel smart.
+    const c = classifyThread(input({ unread: true, to: ["someone-else@acme.com"] }));
+    assert.ok(!c.buckets.includes("needs_reply"));
+});
+
+test("Japanese direct ask is detected (bilingual by construction)", () => {
+    const c = classifyThread(input({ unread: false, body: "納期についてご確認ください。" }));
+    assert.ok(c.buckets.includes("needs_reply"));
+});
+
+// ── newsletters: the suppressor ─────────────────────────────────────────────
+
+test("Gmail promotions category → newsletters", () => {
+    const c = classifyThread(input({ labels: ["INBOX", "CATEGORY_PROMOTIONS"] }));
+    assert.equal(c.primary, "newsletters");
+    assert.match(c.reasons.newsletters ?? "", /promotions/);
+});
+
+test("CATEGORY_UPDATES is NOT a newsletter — it carries receipts and invoices", () => {
+    const c = classifyThread(input({ labels: ["INBOX", "CATEGORY_UPDATES"], unread: true }));
+    assert.ok(!c.buckets.includes("newsletters"));
+    assert.ok(c.buckets.includes("needs_reply"));
+});
+
+test("no-reply sender alone is NOT enough to call it a newsletter", () => {
+    // Transactional mail routinely comes from no-reply@ and must stay visible.
+    const c = classifyThread(input({ from: "no-reply@bank.com", unread: true }));
+    assert.ok(!c.buckets.includes("newsletters"));
+});
+
+test("no-reply sender WITH an unsubscribe link → newsletters", () => {
+    const c = classifyThread(
+        input({ from: "newsletter@vendor.com", body: "Click here to unsubscribe." }),
+    );
+    assert.ok(c.buckets.includes("newsletters"));
+});
+
+// ── machine senders (regressions found on a REAL mailbox, 2026-08-07) ───────
+
+test("isMachineSender finds the marker in the local-part, the domain, or both", () => {
+    assert.equal(isMachineSender("noreply@mail.amazon.jobs"), true);
+    assert.equal(isMachineSender("deloittesh-jobnotification@noreply44.jobs2web.com"), true);
+    assert.equal(isMachineSender("Trello <do-not-reply@trello.com>"), true);
+    // Real humans and brand aliases must NOT be swept up.
+    assert.equal(isMachineSender("hi@mlh.io"), false);
+    assert.equal(isMachineSender("rahul@acme.com"), false);
+    assert.equal(isMachineSender(""), false);
+});
+
+test("a no-reply sender is NEVER needs_reply, however many questions it asks", () => {
+    // The dominant false positive on real mail: job-alert and "reminder to
+    // complete your assessment" blasts. Nobody can reply to them.
+    const c = classifyThread(
+        input({
+            from: "noreply@mail.amazon.jobs",
+            subject: "Reminder to complete your Amazon Assessment",
+            body: "Could you complete this today? Please confirm.",
+            unread: true,
+        }),
+    );
+    assert.ok(!c.buckets.includes("needs_reply"));
+    assert.equal(c.primary, "fyi");
+    assert.match(c.reasons.fyi ?? "", /automated sender/);
+});
+
+test("a no-reply marker hidden in the DOMAIN also blocks needs_reply", () => {
+    const c = classifyThread(
+        input({
+            from: "deloittesh-jobnotification@noreply44.jobs2web.com",
+            subject: "New jobs posted",
+            unread: true,
+        }),
+    );
+    assert.ok(!c.buckets.includes("needs_reply"));
+});
+
+test("a human at a brand alias still gets needs_reply", () => {
+    // The mirror of the case above — over-blocking would hide real conversations.
+    const c = classifyThread(input({ from: "hi@mlh.io", unread: true }));
+    assert.ok(c.buckets.includes("needs_reply"));
+});
+
+test("a newsletter shouting URGENT and APPROVE lands in neither bucket", () => {
+    // The whole reason newsletters is evaluated first. If this regresses, the
+    // Urgent and Approvals buckets stop being trustworthy.
+    const c = classifyThread(
+        input({
+            labels: ["INBOX", "CATEGORY_PROMOTIONS"],
+            subject: "URGENT: approve your upgrade now!",
+            body: "Act immediately. Approval required. Unsubscribe here.",
+            unread: true,
+        }),
+    );
+    assert.deepEqual(c.buckets, ["newsletters"]);
+    assert.ok(!c.buckets.includes("urgent"));
+    assert.ok(!c.buckets.includes("approvals"));
+    assert.ok(!c.buckets.includes("needs_reply"));
+});
+
+// ── approvals + urgent ──────────────────────────────────────────────────────
+
+test("purchase-order language → approvals", () => {
+    const c = classifyThread(input({ subject: "Purchase order PO#4471 needs sign-off" }));
+    assert.ok(c.buckets.includes("approvals"));
+});
+
+test("Japanese 承認 → approvals", () => {
+    const c = classifyThread(input({ subject: "見積書のご承認のお願い" }));
+    assert.ok(c.buckets.includes("approvals"));
+});
+
+test("urgency marker in the subject → urgent", () => {
+    const c = classifyThread(input({ subject: "ASAP: invoice overdue" }));
+    assert.ok(c.buckets.includes("urgent"));
+    assert.match(c.reasons.urgent ?? "", /urgency marker/);
+});
+
+test("至急 → urgent (JA)", () => {
+    const c = classifyThread(input({ subject: "【至急】本日中にご対応ください" }));
+    assert.ok(c.buckets.includes("urgent"));
+});
+
+test("cached AI urgency can PROMOTE to urgent when no keyword fired", () => {
+    const c = classifyThread(input({ subject: "Quick question", cachedUrgency: "urgent" }));
+    assert.ok(c.buckets.includes("urgent"));
+    assert.match(c.reasons.urgent ?? "", /AI triage/);
+});
+
+test("cached AI urgency can never DEMOTE a needs_reply thread", () => {
+    // The model is advisory here. It adds a bucket; it cannot remove one.
+    const c = classifyThread(input({ unread: true, cachedUrgency: "low" }));
+    assert.ok(c.buckets.includes("needs_reply"));
+});
+
+// ── team updates + fyi ──────────────────────────────────────────────────────
+
+test("internal sender with no ask → team_updates", () => {
+    const c = classifyThread(
+        input({ from: "hr@shristyverse.com", unread: false, to: ["all@shristyverse.com"] }),
+    );
+    assert.ok(c.buckets.includes("team_updates"));
+    assert.match(c.reasons.team_updates ?? "", /internal sender/);
+});
+
+test("automation sender → team_updates", () => {
+    const c = classifyThread(
+        input({ from: "github@notifications.io", unread: false, to: ["team@x.com"] }),
+    );
+    assert.ok(c.buckets.includes("team_updates"));
+    assert.match(c.reasons.team_updates ?? "", /automated/);
+});
+
+test("external read mail with no ask falls through to fyi", () => {
+    const c = classifyThread(input({ unread: false, to: ["other@acme.com"], body: "Thanks." }));
+    assert.deepEqual(c.buckets, ["fyi"]);
+});
+
+test("every classification carries a reason for its primary bucket", () => {
+    // Explainability is a contract, not a nicety: no chip without a "why".
+    for (const c of [
+        classifyThread(input({ unread: true })),
+        classifyThread(input({ from: ME })),
+        classifyThread(input({ labels: ["CATEGORY_SOCIAL"] })),
+        classifyThread(input({ unread: false, to: ["x@y.com"], body: "fyi" })),
+    ]) {
+        assert.ok(c.reasons[c.primary], `missing reason for ${c.primary}`);
+    }
+});
+
+// ── follow-up detection ─────────────────────────────────────────────────────
+
+test("my unanswered ask older than the threshold becomes a follow_up", () => {
+    const c = classifyThread(
+        input({
+            from: ME,
+            to: ["rahul@acme.com"],
+            sentAt: "2026-08-01T09:00:00.000Z", // 6 days before NOW
+            messages: [
+                {
+                    from_addr: "rahul@acme.com",
+                    to_addrs: JSON.stringify([ME]),
+                    sent_at: "2026-07-30T09:00:00.000Z",
+                    body_text: "Here is the draft.",
+                    snippet: "",
+                },
+                {
+                    from_addr: ME,
+                    to_addrs: JSON.stringify(["rahul@acme.com"]),
+                    sent_at: "2026-08-01T09:00:00.000Z",
+                    body_text: "Could you send the final report?",
+                    snippet: "",
+                },
+            ],
+        }),
+    );
+    assert.ok(c.follow_up, "expected a follow_up");
+    assert.equal(c.follow_up?.days_waiting, 6);
+    assert.equal(c.follow_up?.counterpart, "rahul@acme.com");
+    assert.equal(c.follow_up?.since, "2026-08-01T09:00:00.000Z");
+});
+
+test("a fresh outbound message is waiting_on but NOT yet a follow_up", () => {
+    const c = classifyThread(
+        input({ from: ME, to: ["rahul@acme.com"], sentAt: "2026-08-06T09:00:00.000Z" }),
+    );
+    assert.ok(c.buckets.includes("waiting_on"));
+    assert.equal(c.follow_up, undefined);
+});
+
+test("followUpAfterDays is configurable", () => {
+    const base = {
+        from: ME,
+        to: ["rahul@acme.com"],
+        sentAt: "2026-08-05T09:00:00.000Z", // 2 days
+    };
+    assert.equal(classifyThread(input(base)).follow_up, undefined); // default 3
+    assert.ok(classifyThread(input({ ...base, followUpAfterDays: 2 })).follow_up);
+});
+
+test("an inbound thread never produces a follow_up", () => {
+    const c = classifyThread(input({ sentAt: "2026-07-01T09:00:00.000Z", unread: true }));
+    assert.equal(c.follow_up, undefined);
+});
+
+// ── degraded mode ───────────────────────────────────────────────────────────
+
+test("empty myAddress degrades without throwing and without me/them claims", () => {
+    const c = classifyThread(input({ myAddress: "", unread: true }));
+    assert.ok(!c.buckets.includes("waiting_on"));
+    assert.ok(c.buckets.length > 0);
+});
+
+test("malformed labels/to_addrs JSON never throws", () => {
+    const bad = input({ unread: true });
+    bad.thread.labels = "{not json";
+    bad.messages[0]!.to_addrs = "also not json";
+    const c = classifyThread(bad);
+    assert.ok(c.buckets.length > 0);
+});
+
+test("a thread with no messages still classifies", () => {
+    const c = classifyThread(input({ messages: [] }));
+    assert.equal(c.primary, "fyi");
+});
+
+// ── aggregation + presentation ──────────────────────────────────────────────
+
+test("primary follows the documented precedence", () => {
+    const c = classifyThread(input({ subject: "URGENT: approval required", unread: true }));
+    // urgent + approvals + needs_reply all fire; approvals outranks urgent.
+    assert.ok(c.buckets.includes("approvals"));
+    assert.ok(c.buckets.includes("urgent"));
+    assert.equal(c.primary, "approvals");
+    const positions = c.buckets.map((b) => BUCKET_PRECEDENCE.indexOf(b));
+    assert.deepEqual(positions, [...positions].sort((a, b) => a - b), "buckets must be precedence-ordered");
+});
+
+test("countBuckets tallies a thread into EVERY bucket it holds", () => {
+    const items = [
+        classifyThread(input({ subject: "URGENT: approval required", unread: true })),
+        classifyThread(input({ labels: ["CATEGORY_PROMOTIONS"] })),
+    ];
+    const counts = countBuckets(items);
+    assert.equal(counts.approvals, 1);
+    assert.equal(counts.urgent, 1);
+    assert.equal(counts.needs_reply, 1);
+    assert.equal(counts.newsletters, 1);
+});
+
+test("emptyBucketCounts exposes every bucket so the FE never renders undefined", () => {
+    const counts = emptyBucketCounts();
+    for (const b of BUCKET_PRECEDENCE) assert.equal(counts[b], 0);
+});
+
+test("bucket labels are bilingual", () => {
+    assert.equal(bucketLabel("needs_reply", "en"), "Needs Reply");
+    assert.equal(bucketLabel("needs_reply", "ja"), "要返信");
+});
+
+test("relativeDayLabel names the weekday inside a week, a date beyond it", () => {
+    assert.equal(relativeDayLabel("2026-08-04T09:00:00Z", NOW, "en"), "Tuesday");
+    assert.match(relativeDayLabel("2026-06-01T09:00:00Z", NOW, "en"), /Jun/);
+});

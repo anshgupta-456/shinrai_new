@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useApp } from "@/lib/app-context";
-import { getFileContent } from "@/lib/coreClient";
+import { getFileContent, getFilePdf } from "@/lib/coreClient";
 import {
     clearHighlights,
     getPdfJs,
@@ -18,6 +18,12 @@ interface DocViewProps {
     quote?: string;
     fallbackPage?: number;
     className?: string;
+    /** "original" reads the stored bytes (PDFs). "converted" asks the BE for a
+     *  LibreOffice render, so an office document can use this same viewer. */
+    source?: "original" | "converted";
+    /** Called when the document cannot be loaded, so a caller can fall back to
+     *  another representation (Files degrades to the parsed preview). */
+    onLoadError?: () => void;
 }
 
 type QuoteEntry = { page?: number; quote: string };
@@ -42,6 +48,8 @@ export function DocView({
     quote,
     fallbackPage,
     className,
+    source = "original",
+    onLoadError,
 }: DocViewProps) {
     const { session, product, messages } = useApp();
     const containerRef = useRef<HTMLDivElement>(null);
@@ -328,11 +336,13 @@ export function DocView({
         setZoom(1.0);
         setNumPages(0);
 
-        void getFileContent({ token: session.token, product }, documentId).then(async (blob) => {
+        const load = source === "converted" ? getFilePdf : getFileContent;
+        void load({ token: session.token, product }, documentId).then(async (blob) => {
             if (cancelled) return;
             if (!blob) {
                 setError(messages.documentNotFound);
                 setLoading(false);
+                onLoadError?.();
                 return;
             }
 
@@ -353,6 +363,13 @@ export function DocView({
                 const pdfDoc = await lib.getDocument({
                     data: new Uint8Array(buf),
                     useSystemFonts: true,
+                    // CJK PDFs need these DATA files or the page renders blank:
+                    // the glyphs cannot be mapped without the character maps,
+                    // and non-embedded standard faces have nothing to draw with.
+                    // Served by scripts/sync-pdf-worker.mjs.
+                    cMapUrl: "/pdfjs/cmaps/",
+                    cMapPacked: true,
+                    standardFontDataUrl: "/pdfjs/standard_fonts/",
                 }).promise;
                 if (cancelled) return;
                 pdfDocRef.current = pdfDoc;
@@ -371,6 +388,8 @@ export function DocView({
         };
     }, [
         documentId,
+        source,
+        onLoadError,
         session?.token,
         product,
         renderPDF,

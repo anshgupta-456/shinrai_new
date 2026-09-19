@@ -145,7 +145,7 @@ Gate **52/52** (`projects/shinrai/desktop/stage9`). Binding split: [inference-to
 
 1. Confirm Spark token mode still up (or `bash ops/h200-spark-b1-bringup.sh`). ✅ done 2026-08-04
 2. Laptop tunnel: `ops/h200-spark-laptop-tunnel.sh` (or PowerShell `ssh -L 8900/9010/8211`). ✅
-3. `SHINRAI_SPARK_URL=http://127.0.0.1:8900 SHINRAI_SPARK_TOKEN=shinrai-h200-cutover-lab npx tsx ops/h200-spark-authed-binding-prove.ts` ✅ `AUTHED_BINDING_LIVE_OK`
+3. `SHINRAI_SPARK_URL=http://127.0.0.1:8900 SHINRAI_SPARK_TOKEN=<redacted: rotate and supply via environment> npx tsx ops/h200-spark-authed-binding-prove.ts` ✅ `AUTHED_BINDING_LIVE_OK`
 4. Start/restart product Core `:3001` with `ops/h200-spark-product-cutover-env.sh` exports (laptop Core was down). ✅ long-lived `:3001` cutover 2026-08-04
 5. **live product ingest E2E** ✅ `ops/h200-live-ingest-e2e-prove.ts` → `LIVE_INGEST_E2E_OK`. Tunnel now includes `:8209`.
 6. **laptop one-shot + long-lived Core binding** ✅ `ops/h200-laptop-cutover-up.sh` + `ops/h200-laptop-cutover-prove.ts` → `LAPTOP_CUTOVER_PROVE_OK`.

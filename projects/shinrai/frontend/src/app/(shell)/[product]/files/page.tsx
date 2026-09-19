@@ -157,7 +157,11 @@ function FilesPageInner() {
     /* ── selected: full-height two-pane (Education/Factory; Corporate uses in-page drawer) ── */
     if (selected && product !== "corporate") {
         return (
-            <div className="flex h-full min-h-0 flex-col">
+            <div
+                className={`flex h-full min-h-0 flex-col${
+                    education ? " edu-workspace edu-files-page" : ""
+                }`}
+            >
                 <div className="shrink-0 px-6 pt-6 lg:px-10">
                     <PageHeader
                         eyebrow={`${messages.files} · 書類`}
@@ -180,6 +184,14 @@ function FilesPageInner() {
                 </div>
                 <AssistantDock
                     page="files"
+                    /* §5.4 doc-scoped grounding: the viewer IS one document, so the
+                       turn retrieves from it instead of the whole namespace — the
+                       same E0.4 pin Grading/Exams already pass. BE ns-validates and
+                       drops an unowned id (never widens). Corporate's KB dock stays
+                       unpinned: its selection lives inside CorporateFilesKB, and a
+                       stale deep-link pin would silently NARROW retrieval — a wrong
+                       pin is worse than none. */
+                    documentId={selected.file_id}
                     context={`Selected file: ${selected.name} (kind: ${selected.kind}, ${selected.size_bytes} bytes, uploaded ${selected.created_at})`}
                     suggestions={[
                         education
@@ -214,12 +226,20 @@ function FilesPageInner() {
 
     /* ── overview: the mock's living-library design (real data) ─────────────── */
     return (
-        <div className="relative h-full overflow-y-auto text-slate-800">
+        <div
+            className={`relative h-full overflow-y-auto text-slate-800${
+                education ? " edu-workspace edu-files-page" : ""
+            }`}
+        >
             <PageJapanBackdrop />
             <div className="relative z-[1] mx-auto w-full max-w-[1600px] px-4 py-6 sm:px-6 lg:px-10">
                 <PageHeader
                     eyebrow={`${messages.files} · 書類`}
-                    title={t("Your living library", "生きたナレッジ")}
+                    title={
+                        education
+                            ? t("Class materials", "クラス教材")
+                            : t("Your living library", "生きたナレッジ")
+                    }
                     subtitle={subtitle}
                     accent={
                         <div className="mt-5 flex max-w-2xl flex-wrap items-center gap-2">

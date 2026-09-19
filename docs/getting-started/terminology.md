@@ -52,13 +52,15 @@ EUD (Engineering Understanding Doc)
   strict SketchIR at a trust boundary. Gated by `FACTORY_EUD=1`.
 
 Pipeline A
-: The deterministic Factory extraction path (`vision/pipeline_a.py`) that can skip
-  the VLM entirely when parse confidence ≥ `FACTORY_PIPELINE_A_MIN_CONF` (0.72).
+: The deterministic Factory extraction path (`vision/pipeline_a.py`). It always
+  produces a candidate SketchIR; the vision model (Qwen3.5-9B) then looks at every
+  drawing. Every drawing then reaches the vision model.
 
 Trust invariant (Factory)
-: **Vision owns topology; OCR owns numbers.** When they can't be reconciled, the
-  kernel fails closed to `needs_clarify` rather than emit wrong CAD (`merge.py`,
-  `verify.py`).
+: **OCR owns numbers. Ink owns position. Models propose topology. The kernel decides.**
+  When they can't be reconciled, the kernel fails closed to `needs_clarify` rather than
+  emit wrong CAD (`merge.py`, `verify.py`). Live map:
+  [`FACTORY-END-TO-END-PIPELINE.md`](../factory/FACTORY-END-TO-END-PIPELINE.md).
 
 CAD emitters
 : Three deterministic emitters from the same SketchIR: **CadQuery→STEP** (compile

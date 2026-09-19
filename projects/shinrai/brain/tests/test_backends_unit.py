@@ -241,13 +241,28 @@ class TestEmbedBatching:
 # EmbedClient.embed — clipping & whitespace guards                            #
 # =========================================================================== #
 class TestEmbedClipping:
-    def test_oversized_text_clipped_to_max_chars(self, monkeypatch):
+    def test_oversized_text_is_windowed_not_clipped(self, monkeypatch):
+        """SUPERSEDES the old clip-to-EMBED_MAX_CHARS behaviour.
+
+        Clipping silently dropped the tail of a long chunk: it indexed
+        "successfully" while being findable only by queries matching its head.
+        The text is now split into windows that each fit the engine batch, every
+        window is embedded, and the vectors are pooled into one row — so the
+        whole text reaches the index and no window can exceed the engine limit.
+        """
         cap = []
         big = "x" * (EMBED_MAX_CHARS + 500)
-        install_client(monkeypatch, responses=[FakeResponse(json_data=embed_payload([[1.0]]))], capture=cap)
-        EmbedClient("http://e").embed([big])
-        sent = cap[0].post_calls[0][1]["input"][0]
-        assert len(sent) == EMBED_MAX_CHARS
+        install_client(
+            monkeypatch,
+            responses=[FakeResponse(json_data=embed_payload([[1.0], [1.0]]))],
+            capture=cap,
+        )
+        out = EmbedClient("http://e").embed([big])
+        sent = cap[0].post_calls[0][1]["input"]
+        assert len(sent) == 2, "the tail must be carried in a second window"
+        assert all(len(w) <= EMBED_MAX_CHARS for w in sent)
+        assert "".join(sent) == big, "windowing must lose no characters"
+        assert out.shape[0] == 1, "many windows still yield ONE row per text"
 
     def test_empty_string_replaced_with_space(self, monkeypatch):
         cap = []
@@ -795,7 +810,42 @@ class TestEmbedSparkBackend:
         # Spark routes by alias — never send the HF id (BAAI/bge-m3) on this path.
         assert cap[0].post_calls[0][1]["model"] == "embed"
         assert cap[0].post_calls[1][1]["model"] == "embed"
+        # Retrieval must use bulk (not interactive) so chat queue_full cannot force BM25-only.
+        assert cap[0].post_calls[0][1]["workload_class"] == "bulk"
+        assert cap[0].post_calls[1][1]["workload_class"] == "bulk"
         np.testing.assert_allclose(np.linalg.norm(mat, axis=1), [1.0, 1.0], rtol=1e-6)
+
+    def test_spark_retrieval_workload_class_override(self, monkeypatch):
+        monkeypatch.setenv(backends.EMBED_BACKEND_ENV, "spark")
+        monkeypatch.setenv("SHINRAI_SPARK_RETRIEVAL_WORKLOAD_CLASS", "maintenance")
+        cap = []
+        install_client(
+            monkeypatch,
+            responses=[FakeResponse(json_data={"embeddings": [[1.0, 0.0]]})],
+            capture=cap,
+        )
+        EmbedClient("http://spark:8080", backend="spark").embed(["x"])
+        assert cap[0].post_calls[0][1]["workload_class"] == "maintenance"
+
+    def test_spark_embed_retries_transient_then_ok(self, monkeypatch):
+        monkeypatch.setenv(backends.EMBED_BACKEND_ENV, "spark")
+        monkeypatch.setenv("SHINRAI_SPARK_RETRIEVAL_ATTEMPTS", "3")
+        monkeypatch.setattr(backends.time, "sleep", lambda _s: None)
+        req = httpx.Request("POST", "http://spark:8900/v1/embed")
+        resp = httpx.Response(503, request=req, text='{"detail":"queue_full"}')
+        err = httpx.HTTPStatusError("503", request=req, response=resp)
+        cap = []
+        install_client(
+            monkeypatch,
+            responses=[
+                FakeResponse(status_error=err),
+                FakeResponse(json_data={"embeddings": [[1.0, 0.0]]}),
+            ],
+            capture=cap,
+        )
+        mat = EmbedClient("http://spark:8900", backend="spark").embed(["retry"])
+        assert mat.shape == (1, 2)
+        assert len(cap[0].post_calls) == 2
 
     def test_spark_sends_bearer_from_spark_token(self, monkeypatch):
         monkeypatch.setenv(backends.EMBED_BACKEND_ENV, "spark")
@@ -865,6 +915,27 @@ class TestRerankSparkBackend:
         assert body["passages"] == ["a", "b"]
         assert "documents" not in body
         assert "top_n" not in body  # Spark RerankRequest extra=forbid
+        assert body["workload_class"] == "bulk"
+
+    def test_spark_rerank_retries_transient_then_ok(self, monkeypatch):
+        monkeypatch.setenv(backends.RERANK_BACKEND_ENV, "spark")
+        monkeypatch.setenv("SHINRAI_SPARK_RETRIEVAL_ATTEMPTS", "3")
+        monkeypatch.setattr(backends.time, "sleep", lambda _s: None)
+        req = httpx.Request("POST", "http://spark:8900/v1/rerank")
+        resp = httpx.Response(503, request=req, text="queue_full")
+        err = httpx.HTTPStatusError("503", request=req, response=resp)
+        cap = []
+        install_client(
+            monkeypatch,
+            responses=[
+                FakeResponse(status_error=err),
+                FakeResponse(json_data={"results": [{"index": 0, "score": 0.8}]}),
+            ],
+            capture=cap,
+        )
+        out = RerankClient("http://spark:8900", backend="spark").rerank("q", ["a"], 1)
+        assert out == [(0, 0.8)]
+        assert len(cap[0].post_calls) == 2
 
     def test_spark_sends_bearer_from_spark_token(self, monkeypatch):
         monkeypatch.setenv(backends.RERANK_BACKEND_ENV, "spark")
@@ -901,3 +972,101 @@ class TestRerankSparkBackend:
         RerankClient("http://rr").rerank("q", ["a"], 5)
         assert "documents" in cap[0].post_calls[0][1]
         assert cap[0].post_calls[0][1]["model"] == "shinrai-rerank"
+
+
+# =========================================================================== #
+# Long-input windowing — a text longer than the engine batch is embedded in   #
+# windows and pooled, never refused and never silently truncated.             #
+# =========================================================================== #
+class TestEmbedWindowing:
+    """An encoder must hold the whole sequence in one physical batch, so a long
+    text cannot stream through the way a decoder's prompt does. These pin the
+    window/pool contract that replaces the hard failure."""
+
+    def test_a_normal_chunk_is_one_window(self):
+        text = "a normal chunk of prose"
+        assert backends.split_embed_windows(text) == [text]
+
+    def test_a_text_at_the_boundary_is_still_one_window(self):
+        text = "x" * backends.EMBED_WINDOW_CHARS
+        assert backends.split_embed_windows(text) == [text]
+
+    def test_a_long_text_splits_into_windows_that_all_fit(self):
+        text = ("word " * 5000).strip()  # 24_999 chars
+        windows = backends.split_embed_windows(text)
+        assert len(windows) > 1
+        assert all(len(w) <= backends.EMBED_WINDOW_CHARS for w in windows)
+
+    def test_windowing_loses_no_content(self):
+        text = "\n".join(f"line {i} of the table" for i in range(1200))
+        windows = backends.split_embed_windows(text)
+        assert len(windows) > 1
+        # every window boundary is a line/space cut, so rejoining on whitespace
+        # reproduces the source token-for-token
+        assert " ".join(" ".join(windows).split()) == " ".join(text.split())
+
+    def test_a_boundary_never_lands_mid_word(self):
+        text = ("alpha bravo charlie delta echo " * 400).strip()
+        for w in backends.split_embed_windows(text)[:-1]:
+            assert not w.endswith(("alph", "brav", "charli", "delt", "ech"))
+            assert w[-1] != " "
+
+    def test_a_script_without_spaces_still_windows(self):
+        """JA/ZH have no spaces — the hard boundary is the correct cut there."""
+        text = "契約" * 5000  # 10_000 chars, no whitespace at all
+        windows = backends.split_embed_windows(text)
+        assert len(windows) > 1
+        assert all(len(w) <= backends.EMBED_WINDOW_CHARS for w in windows)
+        assert "".join(windows) == text
+
+    def test_an_absurd_text_is_bounded_and_says_so(self, caplog):
+        text = "z" * (backends.EMBED_WINDOW_CHARS * (backends.EMBED_MAX_WINDOWS + 4))
+        with caplog.at_level(logging.WARNING):
+            windows = backends.split_embed_windows(text)
+        assert len(windows) == backends.EMBED_MAX_WINDOWS
+        assert "tail dropped" in caplog.text
+
+    def test_empty_text_keeps_the_row_aligned(self):
+        assert backends.split_embed_windows("") == [" "]
+        assert backends.split_embed_windows("   ") == [" "]
+
+    def test_a_single_window_text_is_unchanged_by_pooling(self, monkeypatch):
+        """The no-regression pin: normal chunks must embed EXACTLY as before."""
+        install_client(monkeypatch, responses=[
+            FakeResponse(json_data=embed_payload([[3.0, 4.0]])),
+        ])
+        out = EmbedClient("http://embed").embed(["short text"])
+        # 3,4 normalized once — pooling is the identity for one window
+        assert out.shape == (1, 2)
+        np.testing.assert_allclose(out[0], [0.6, 0.8], rtol=1e-6)
+
+    def test_a_long_text_becomes_one_pooled_row(self, monkeypatch):
+        long_text = "word " * 3000  # 15_000 chars → 3 windows
+        n = len(backends.split_embed_windows(long_text))
+        assert n == 3
+        install_client(monkeypatch, responses=[
+            FakeResponse(json_data=embed_payload([[1.0, 0.0], [0.0, 1.0], [1.0, 0.0]])),
+        ])
+        out = EmbedClient("http://embed").embed([long_text])
+        assert out.shape == (1, 2)          # ONE row for ONE text
+        np.testing.assert_allclose(np.linalg.norm(out[0]), 1.0, rtol=1e-6)
+        assert out[0][0] > out[0][1]        # two windows voted [1,0], one [0,1]
+
+    def test_rows_stay_aligned_when_texts_mix_lengths(self, monkeypatch):
+        short, long_text = "short", "word " * 3000
+        install_client(monkeypatch, responses=[
+            FakeResponse(json_data=embed_payload(
+                [[1.0, 0.0]] + [[0.0, 1.0], [0.0, 1.0], [0.0, 1.0]])),
+        ])
+        out = EmbedClient("http://embed").embed([short, long_text])
+        assert out.shape == (2, 2)
+        np.testing.assert_allclose(out[0], [1.0, 0.0], rtol=1e-6)
+        np.testing.assert_allclose(out[1], [0.0, 1.0], rtol=1e-6)
+
+    def test_a_short_backend_reply_still_fails_closed(self, monkeypatch):
+        """Windowing must not weaken the never-a-partial-matrix contract."""
+        install_client(monkeypatch, responses=[
+            FakeResponse(json_data=embed_payload([[1.0, 0.0]])),
+        ])
+        with pytest.raises(EmbedUnavailable):
+            EmbedClient("http://embed").embed(["word " * 3000])

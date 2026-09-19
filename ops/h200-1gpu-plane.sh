@@ -12,7 +12,7 @@
 set -euo pipefail
 
 ROOT="${SHINRAI_WS_ROOT:-$HOME/ansh/shinrai/shinrai_new}"
-SPARK_ROOT="${SPARK_ROOT:-$ROOT/projects/spark}"
+SPARK_ROOT="${SHINRAI_SPARK_HOME:-${SPARK_ROOT:-$ROOT/projects/spark}}"
 UOCR_SRC="${UOCR_SRC:-$ROOT/projects/shinrai/ingest/unlimited-ocr}"
 UOCR_MODEL_DIR="${UOCR_MODEL_DIR:-$HOME/ansh/models/unlimited-ocr}"
 MODELS_ROOT="${MODELS_ROOT:-$HOME/ansh/models}"
@@ -26,7 +26,12 @@ SUPERVISOR_LOG="$LOG_DIR/h200-1gpu-plane.log"
 SPARK_LOG="$LOG_DIR/spark-1gpu.log"
 OCR_LOG="$LOG_DIR/unlimited-ocr-1gpu.log"
 TOKEN_FILE="${H200_SPARK_TOKEN_FILE:-$HOME/.shinrai/spark-dev-tokens.txt}"
-CUTOVER_TOKEN="${SHINRAI_SPARK_TOKEN:-shinrai-h200-cutover-lab}"
+CUTOVER_TOKEN="${SHINRAI_SPARK_TOKEN:-}"
+if [[ -z "$CUTOVER_TOKEN" && -f "$TOKEN_FILE" ]]; then
+  CUTOVER_TOKEN="$(awk -F: 'NF && $0 !~ /^#/ {print $1; exit}' "$TOKEN_FILE" | tr -d '\r')"
+fi
+[[ -n "$CUTOVER_TOKEN" ]] || die "set SHINRAI_SPARK_TOKEN or $TOKEN_FILE"
+export SHINRAI_SPARK_TOKEN="$CUTOVER_TOKEN"
 CUTOVER_TENANT="${H200_SPARK_CUTOVER_TENANT:-dev-tenant}"
 
 MODE=up
@@ -64,13 +69,25 @@ qwen_up() {
   curl -fsS --max-time 2 http://127.0.0.1:8009/v1/models >/dev/null 2>&1
 }
 
+one_gpu_wrapper_alive() {
+  local pid
+  [[ -f "$LOG_DIR/h200-1gpu-gpurun.pid" ]] || return 1
+  pid="$(cat "$LOG_DIR/h200-1gpu-gpurun.pid" 2>/dev/null || true)"
+  [[ -n "$pid" ]] || return 1
+  kill -0 "$pid" 2>/dev/null
+}
+
+gpurun_job_count() {
+  pgrep -af 'gpurun -g' 2>/dev/null | grep -vc grep || true
+}
+
 stop_extras() {
-  log "stopping non-Spark extras (Qwen :8009 and stray OCR outside 1gpu plane)"
-  # Best-effort: kill anything listening on 8009
+  log "stopping extra-GPU sidecars (Qwen :8009, Gemma12B :8005)"
   fuser -k 8009/tcp 2>/dev/null || true
+  fuser -k 8005/tcp 2>/dev/null || true
   pkill -f 'qwen35-9b|Qwen3.5-9B|--port 8009' 2>/dev/null || true
-  # Do not kill Spark ports 8080-8082 / 8900 / 8910
-  log "extras stopped (Qwen should be down)"
+  pkill -f 'gemma-4-12B|--port 8005' 2>/dev/null || true
+  log "extras stopped (only Spark+OCR may keep a GPU)"
 }
 
 status() {
@@ -78,7 +95,12 @@ status() {
   spark_live && log "Spark :8900 LIVE" || log "Spark :8900 DOWN"
   ocr_ok && log "OCR :${OCR_PORT} UP" || log "OCR :${OCR_PORT} DOWN"
   qwen_up && log "Qwen :8009 UP (UNEXPECTED on 1-GPU plane)" || log "Qwen :8009 DOWN (expected)"
-  ss -ltn | grep -E '8900|8910|9010|8009|8080|8081|8082' || true
+  curl -fsS --max-time 2 http://127.0.0.1:8005/v1/models >/dev/null 2>&1 \
+    && log "Gemma12B :8005 UP (UNEXPECTED on 1-GPU plane)" \
+    || log "Gemma12B :8005 DOWN (expected)"
+  one_gpu_wrapper_alive && log "1-GPU gpurun wrapper ALIVE" || log "1-GPU gpurun wrapper DOWN"
+  log "gpurun -g processes: $(gpurun_job_count)"
+  ss -ltn | grep -E '8900|8910|9010|8009|8005|8080|8081|8082' || true
 }
 
 # Inner supervisor runs INSIDE gpurun so Spark + OCR share the same GPU.
@@ -90,6 +112,9 @@ supervisor() {
   export SPARK_MODELS__REQUIRE_SIGNATURES=false
   export SPARK_MODELS__MAX_LLM_RESIDENTS=1
   export SPARK_MODELS__MAX_NON_LLM_RESIDENTS=4
+  # KV lease TTL tracks admission_timeout_ms. Default 200ms expires while queued.
+  export SPARK_SCHEDULER__ADMISSION_TIMEOUT_MS="${SPARK_SCHEDULER__ADMISSION_TIMEOUT_MS:-120000}"
+  export SPARK_MODELS__REQUEST_PATH_RESIDENCY=true
   # Leave ~20GB headroom on the card for Unlimited-OCR (PyTorch).
   export SPARK_MEMORY__TOTAL_DEVICE_BYTES=144000000000
   export SPARK_MEMORY__RESERVE_BYTES=6000000000
@@ -129,7 +154,10 @@ supervisor() {
   sleep 2
 
   log "starting Spark inside 1-GPU plane…"
-  "$SPARK_ROOT/.venv/bin/python" -m spark >"$SPARK_LOG" 2>&1 &
+  # Spark rejects unknown SPARK_* env keys. SPARK_ROOT is ours — never inherit it.
+  local spark_py="$SPARK_ROOT/.venv/bin/python"
+  unset SPARK_ROOT
+  "$spark_py" -m spark >"$SPARK_LOG" 2>&1 &
   SPARK_PID=$!
   echo "$SPARK_PID" >"$LOG_DIR/spark-1gpu.pid"
 
@@ -163,8 +191,9 @@ supervisor() {
 
 up() {
   stop_extras
-  if spark_live && ocr_ok && ! qwen_up; then
-    log "already on 1-GPU plane (Spark+OCR, no Qwen)"
+  # Spark+OCR healthy on two separate gpurun jobs is NOT the 1-GPU plane.
+  if spark_live && ocr_ok && ! qwen_up && one_gpu_wrapper_alive; then
+    log "already on 1-GPU plane (Spark+OCR, one gpurun, no Qwen)"
     status
     exit 0
   fi
@@ -188,7 +217,7 @@ up() {
   nohup "$GPURUN_BIN" -g "$GPU_COUNT" env \
     PATH="$PATH" \
     SHINRAI_WS_ROOT="$ROOT" \
-    SPARK_ROOT="$SPARK_ROOT" \
+    SHINRAI_SPARK_HOME="$SPARK_ROOT" \
     UOCR_SRC="$UOCR_SRC" \
     UOCR_MODEL_DIR="$UOCR_MODEL_DIR" \
     MODELS_ROOT="$MODELS_ROOT" \

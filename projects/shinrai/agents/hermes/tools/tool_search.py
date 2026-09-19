@@ -152,12 +152,38 @@ def _core_tool_names() -> frozenset[str]:
 
     Imported lazily because ``toolsets`` imports from ``tools.registry``
     and we don't want a hard cycle.
+
+    SHINRAI (VENDORED ADDITION — see VENDOR.md #13, E2.3): the SHINRAI overlay
+    tools are pinned alongside hermes's own core tools. Rationale lives in
+    ``shinrai/mint_toolsets.py::SHINRAI_NEVER_DEFER``; the short version is that
+    every generic platform tool a SHINRAI home enables is ALREADY core, so the
+    deferrable set here is exactly the moat's mint tools and the agent's read
+    tools — the two things that must never become a three-hop bridge dance on a
+    model with known tool-call variance.
+
+    Both imports are defensive and independent: absent overlay → vanilla hermes
+    behaviour, unchanged. We union rather than replace, so hermes's own pin is
+    never weakened by ours. The two overlay modules are pure dict declarations
+    with no imports of their own — in particular they do NOT pull in the mint
+    machinery, so this stays safe to call without MOAT_SECRET in the environment.
     """
+    names: set[str] = set()
     try:
         from toolsets import _HERMES_CORE_TOOLS
-        return frozenset(_HERMES_CORE_TOOLS)
+        names.update(_HERMES_CORE_TOOLS)
     except Exception:
-        return frozenset()
+        pass
+    try:
+        from shinrai.mint_toolsets import SHINRAI_NEVER_DEFER
+        names.update(SHINRAI_NEVER_DEFER)
+    except Exception:
+        pass
+    try:
+        from shinrai_read.toolsets import SHINRAI_READ_NEVER_DEFER
+        names.update(SHINRAI_READ_NEVER_DEFER)
+    except Exception:
+        pass
+    return frozenset(names)
 
 
 def is_deferrable_tool_name(name: str) -> bool:

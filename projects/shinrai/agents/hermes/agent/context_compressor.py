@@ -865,6 +865,12 @@ class ContextCompressor(ContextEngine):
                 continue
             h = hashlib.md5(content.encode("utf-8", errors="replace")).hexdigest()[:12]
             if h in content_hashes:
+                try:
+                    from shinrai.compression_pins import is_protected_message
+                    if is_protected_message(msg):
+                        continue
+                except Exception:
+                    pass
                 # This is an older duplicate — replace with back-reference
                 result[i] = {**msg, "content": "[Duplicate tool output — same content as a more recent call]"}
                 pruned += 1
@@ -876,6 +882,12 @@ class ContextCompressor(ContextEngine):
             msg = result[i]
             if msg.get("role") != "tool":
                 continue
+            try:
+                from shinrai.compression_pins import is_protected_message
+                if is_protected_message(msg):
+                    continue
+            except Exception:
+                pass
             content = msg.get("content", "")
             # Multimodal content (base64 screenshots etc.): strip the image
             # payload — keep a lightweight text placeholder in its place.
@@ -919,6 +931,12 @@ class ContextCompressor(ContextEngine):
             msg = result[i]
             if msg.get("role") != "assistant" or not msg.get("tool_calls"):
                 continue
+            try:
+                from shinrai.compression_pins import is_protected_message
+                if is_protected_message(msg):
+                    continue
+            except Exception:
+                pass
             new_tcs = []
             modified = False
             for tc in msg["tool_calls"]:

@@ -1,0 +1,22 @@
+Chapter 3 — Photosynthesis
+
+Photosynthesis is the process by which green plants, algae, and some bacteria convert light energy into chemical energy stored in sugars.
+
+The overall equation is:
+6 CO2 + 6 H2O + light energy → C6H12O6 + 6 O2
+
+It takes place mainly in chloroplasts. Chlorophyll, the green pigment in thylakoid membranes, absorbs light (chiefly red and blue wavelengths) and reflects green.
+
+Two linked stages:
+
+1. Light-dependent reactions (thylakoid membrane)
+   - Water is split (photolysis). Oxygen is released as a waste product.
+   - ATP and NADPH are produced.
+
+2. Calvin cycle / light-independent reactions (stroma)
+   - Carbon dioxide is fixed by the enzyme Rubisco onto ribulose bisphosphate.
+   - ATP and NADPH from the light reactions drive the synthesis of glucose.
+
+Limiting factors in the classroom experiments: light intensity, carbon dioxide concentration, and temperature. If any one of these is in short supply, the rate of photosynthesis falls even if the others are high.
+
+Stomata on the leaf underside let CO2 in and O2/water vapour out. Guard cells open and close the stomata.

@@ -149,9 +149,14 @@ const server = buildApp().listen(0, "127.0.0.1");
 await new Promise((r) => server.on("listening", r));
 const BE = `http://127.0.0.1:${server.address().port}`;
 
-const tokenFor = (sub) => jwt.sign({ sub }, JWT_SECRET, { algorithm: "HS256", expiresIn: "1h" });
+// Product-scoped ops token: unscoped sub-only tokens are denied by requireAuth.
+const tokenFor = (sub, product) => jwt.sign(
+    { sub, scope: `shinrai:ops:${product}` },
+    JWT_SECRET,
+    { algorithm: "HS256", expiresIn: "1h" },
+);
 const H = (product, sub = "tenant-corp") => ({
-    Authorization: `Bearer ${tokenFor(sub)}`,
+    Authorization: `Bearer ${tokenFor(sub, product)}`,
     "x-shinrai-product": product,
     "content-type": "application/json",
 });
@@ -211,6 +216,41 @@ await check("POSITIVE: draft listed pending, token NEVER in the list payload", a
     const row = approvals.find((a) => a.draft_id === goodDraft.draft_id);
     assert.ok(row, "pending draft must be listed");
     assert.equal(row.token, undefined, "token must not leave Core via the list");
+    // E1.5: the SIGNED BODY is exposed for review (a human cannot approve what
+    // they cannot see) — but the token still never leaves, anywhere in the payload.
+    assert.ok(row.body, "the signed body must be exposed for review");
+    assert.equal(row.body.title, "見積書を送る", "body must be the bytes that were signed");
+    assert.equal(row.body.due_at, "2026-06-12");
+    assert.equal(row.body.notes, "経理向け");
+    assert.ok(!row.body_unavailable, "a verifiable draft must not be marked unavailable");
+    assert.ok(
+        !JSON.stringify(row).includes(goodDraft.token),
+        "the token must not appear ANYWHERE in the serialized list row",
+    );
+});
+
+await check("NEGATIVE: an unverifiable draft exposes NO body, and says so", async () => {
+    // A row whose token does not verify under the deployment secret must never
+    // render as content: the card has to be able to say "unverified", not show
+    // one thing while the executor would land another.
+    const { getDb: getDb2 } = await import("../src/db/shinraiDb.ts");
+    const h = getDb2().open("tenant-corp", "corporate");
+    const forgedId = "draft_" + "b".repeat(32);
+    h.insertDraft({
+        draft_id: forgedId,
+        action_kind: "task_create",
+        token: "notavalidtoken.signature",
+        title: "forged",
+        summary: "forged",
+        expires_at: new Date(Date.now() + 600000).toISOString(),
+    });
+    const list = await (
+        await fetch(`${BE}/agent/approvals?status=pending`, { headers: H("corporate") })
+    ).json();
+    const forged = list.approvals.find((a) => a.draft_id === forgedId);
+    assert.ok(forged, "the row is still listed");
+    assert.equal(forged.body, undefined, "no body may be shown for an unverifiable token");
+    assert.equal(forged.body_unavailable, true, "and the UI must be told why");
 });
 
 await check("POSITIVE: /agent/approve lands EXACTLY once; payload tenant from contextvar", async () => {

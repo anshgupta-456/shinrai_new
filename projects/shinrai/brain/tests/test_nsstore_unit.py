@@ -77,6 +77,8 @@ def chunk_row(
     page_start=1,
     page_end=1,
     bbox=None,
+    primary_content=None,
+    meta=None,
 ) -> ChunkRow:
     return ChunkRow(
         chunk_id=chunk_id,
@@ -91,6 +93,8 @@ def chunk_row(
         page_start=page_start,
         page_end=page_end,
         bbox=bbox,
+        primary_content=primary_content,
+        meta=meta,
     )
 
 
@@ -347,6 +351,80 @@ class TestReplaceDocument:
         assert n == 1
         assert store.stats() == {"documents": 1, "chunks": 1}
 
+    def test_chunks_for_document_prefers_primary_over_overlap(self, store):
+        overlap = "tail from previous chunk\nJob Title : Business Development Manager"
+        primary = "Job Title : Business Development Manager"
+        rows = [
+            chunk_row(
+                chunk_id="c0",
+                content=overlap,
+                primary_content=primary,
+                char_start=0,
+                char_end=len(primary),
+            )
+        ]
+        store.replace_document(
+            "doc1", "Doc", "pdf", rows, np.vstack([unit(vec(1.0))]), ["job"]
+        )
+        assert store.chunks_for_document("doc1") == [primary]
+
+    def test_extracted_text_drops_derived_table_row_chunks(self, store):
+        """Row children are a retrieval projection of the parent, not new text.
+
+        Ingest keeps the parent table chunk AND emits one child per row, with the
+        child's char span pointing INTO the parent. Concatenating both replayed
+        every row twice and the header once per row — on a small OCR'd table that
+        was half of what the reader sees in the Files extract.
+        """
+        table = "name  score" + chr(10) + "alpha  1" + chr(10) + "beta   2"
+        rows = [
+            chunk_row(
+                chunk_id="c0",
+                content=table,
+                char_start=0,
+                char_end=len(table),
+                meta={"block_type": "table", "table_id": 0},
+            ),
+            chunk_row(
+                chunk_id="c1",
+                content="alpha  1",
+                char_start=12,
+                char_end=20,
+                meta={"block_type": "table_row", "table_id": 0, "row_index": 0},
+            ),
+            chunk_row(
+                chunk_id="c2",
+                content="beta   2",
+                char_start=21,
+                char_end=29,
+                meta={"block_type": "table_row", "table_id": 0, "row_index": 1},
+            ),
+        ]
+        store.replace_document(
+            "doc_tbl", "Doc", "pdf", rows,
+            np.vstack([unit(vec(1.0)), unit(vec(2.0)), unit(vec(3.0))]),
+            ["name", "alpha", "beta"],
+        )
+        # the parent survives; the two children do not reappear
+        assert store.chunks_for_document("doc_tbl") == [table]
+        # and they are still INDEXED — retrieval is untouched
+        assert store.stats()["chunks"] == 3
+
+    def test_extracted_text_keeps_chunks_without_meta(self, store):
+        """No meta at all must not be mistaken for a row child."""
+        rows = [
+            chunk_row(chunk_id="c0", content="plain prose", char_start=0, char_end=11),
+            chunk_row(
+                chunk_id="c1", content="a heading", char_start=12, char_end=21,
+                meta={"block_type": "heading"},
+            ),
+        ]
+        store.replace_document(
+            "doc_plain", "Doc", "pdf", rows,
+            np.vstack([unit(vec(1.0)), unit(vec(2.0))]), ["plain", "heading"],
+        )
+        assert store.chunks_for_document("doc_plain") == ["plain prose", "a heading"]
+
     def test_bilingual_roundtrip(self, store):
         rows = [
             chunk_row(chunk_id="c0", content="EN budget carried over"),
@@ -471,6 +549,18 @@ class TestBm25Top:
         got = store.fetch_chunks([filt[0][0]])
         assert got[filt[0][0]].document_id == "doc1"
 
+    def test_document_ids_list_filter(self, store):
+        _index_one(store, doc="doc1", chunk_id="a", content="shared keyword")
+        _index_one(store, doc="doc2", chunk_id="b", content="shared keyword")
+        _index_one(store, doc="doc3", chunk_id="c", content="shared keyword")
+        filt = store.bm25_top("shared", 10, document_ids=["doc1", "doc3"])
+        got = store.fetch_chunks([rid for rid, _ in filt])
+        assert {row.document_id for row in got.values()} == {"doc1", "doc3"}
+
+    def test_document_ids_empty_matches_nothing(self, store):
+        _index_one(store, content="shared keyword")
+        assert store.bm25_top("shared", 10, document_ids=[]) == []
+
     def test_no_match_returns_empty(self, store):
         _index_one(store, content="alpha")
         assert store.bm25_top("zzzznomatch", 10) == []
@@ -507,6 +597,18 @@ class TestDenseTop:
         assert len(res) == 1
         got = store.fetch_chunks([res[0][0]])
         assert got[res[0][0]].document_id == "doc2"
+
+    def test_document_ids_list_filter(self, store):
+        _index_one(store, doc="doc1", chunk_id="a", content="x", emb=unit(vec(1.0)))
+        _index_one(store, doc="doc2", chunk_id="b", content="y", emb=unit(vec(1.0)))
+        _index_one(store, doc="doc3", chunk_id="c", content="z", emb=unit(vec(1.0)))
+        res = store.dense_top(unit(vec(1.0)), 10, document_ids=["doc1", "doc3"])
+        got = store.fetch_chunks([rid for rid, _ in res])
+        assert {row.document_id for row in got.values()} == {"doc1", "doc3"}
+
+    def test_document_ids_empty_matches_nothing(self, store):
+        _index_one(store, content="x", emb=unit(vec(1.0)))
+        assert store.dense_top(unit(vec(1.0)), 10, document_ids=[]) == []
 
     def test_document_id_filter_empty_when_no_match(self, store):
         _index_one(store, doc="doc1", content="x")

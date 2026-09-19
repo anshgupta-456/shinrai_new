@@ -39,20 +39,51 @@ const payload = (product, body) => ({
 });
 
 check("grading_commit persists a grade record in the edu ns", () => {
-    executeGradingCommit(payload("education", { submission_id: "sub-1", grades_json: "{\"q1\":8}", feedback_md: "good" }));
-    const rows = getDb().open("tenant-rec", "education").listFiles().filter((f) => f.kind === "grade");
+    executeGradingCommit(
+        payload("education", {
+            submission_id: "sub-1",
+            score: "8",
+            grades_json: "{\"q1\":8}",
+            per_question_json: JSON.stringify([{ question_id: "q1", awarded: 8, max: 10, evidence_quote: "ok" }]),
+            feedback_md: "good",
+        }),
+    );
+    const h = getDb().open("tenant-rec", "education");
+    const rows = h.listFiles().filter((f) => f.kind === "grade");
     assert.equal(rows.length, 1);
     assert.equal(rows[0].name, "grade:sub-1");
     assert.ok(rows[0].meta.includes("q1"));
+    // E3 dual-write: real table, student unbound
+    const grades = h.listGrades();
+    assert.equal(grades.length, 1);
+    assert.equal(grades[0].submission_id, "sub-1");
+    assert.equal(grades[0].student_id, "");
+    assert.equal(grades[0].file_record_id, rows[0].file_id);
+    assert.equal(h.listGradeItems(grades[0].grade_id).length, 1);
     // separation: invisible from corporate
-    assert.equal(getDb().open("tenant-rec", "corporate").listFiles().filter((f) => f.kind === "grade").length, 0);
+    const corp = getDb().open("tenant-rec", "corporate");
+    assert.equal(corp.listFiles().filter((f) => f.kind === "grade").length, 0);
+    assert.equal(corp.listGrades().length, 0);
 });
 
 check("exam_publish persists an exam record", () => {
-    executeExamPublish(payload("education", { exam_id: "ex-1", title: "Privacy Basics", questions_json: "[]" }));
-    const rows = getDb().open("tenant-rec", "education").listFiles().filter((f) => f.kind === "exam");
+    executeExamPublish(
+        payload("education", {
+            exam_id: "ex-1",
+            title: "Privacy Basics",
+            questions_json: JSON.stringify([{ stem: "What is PII?", answer: "personal data", points: 5 }]),
+        }),
+    );
+    const h = getDb().open("tenant-rec", "education");
+    const rows = h.listFiles().filter((f) => f.kind === "exam");
     assert.equal(rows.length, 1);
     assert.equal(rows[0].name, "Privacy Basics");
+    const exams = h.listExams();
+    assert.equal(exams.length, 1);
+    assert.equal(exams[0].exam_id, "ex-1");
+    assert.equal(exams[0].file_record_id, rows[0].file_id);
+    assert.ok(h.listExamQuestions("ex-1").length >= 1);
+    assert.equal(getDb().open("tenant-rec", "corporate").listExams().length, 0);
 });
 
 check("meeting_minutes_writeback persists minutes", () => {

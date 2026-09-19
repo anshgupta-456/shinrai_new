@@ -25,7 +25,9 @@ fi
 source .venv/bin/activate
 "$UV" pip install -r requirements.txt
 
-export SHINRAI_OCR_LANGS="${SHINRAI_OCR_LANGS:-japan}"
+# japan + en: language=auto re-reads a page the JA model returned with no JA
+# script using the Latin model (ocr-server/formatting.prefers_latin_engine).
+export SHINRAI_OCR_LANGS="${SHINRAI_OCR_LANGS:-japan,en}"
 export SHINRAI_OCR_WARMUP="${SHINRAI_OCR_WARMUP:-japan}"
 export SHINRAI_OCR_DET_LIMIT="${SHINRAI_OCR_DET_LIMIT:-2880}"
 # Default OFF: angle-cls OneDNN crash → LiteParse "error decoding response body"

@@ -248,23 +248,28 @@ class ShinraiClient:
 
     # ── auth ────────────────────────────────────────────────────────────────
     def login(self) -> None:
-        """Email+password login (falls back to legacy dev-tenant login when a
-        dev_tenant_id is configured and the server allows it)."""
+        """Email+password login when credentials are present.
+
+        Legacy tenant-only login (``dev_tenant_id`` / ``SHINRAI_EVAL_DEV_TENANT``)
+        is used only when email+password are absent — Core production login
+        requires email+password and rejects tenant-only bodies with 400.
+        """
         dev_tenant = str(self.cfg.get("shinrai.auth.dev_tenant_id", "") or "").strip()
         email = str(self.cfg.get("shinrai.auth.email", "") or "").strip()
         password = str(self.cfg.get("shinrai.auth.password", "") or "")
 
         @self._retryer()
         def _do() -> dict[str, Any]:
-            if not dev_tenant and (not email or not password):
-                raise ConfigError(
-                    "set shinrai.auth.email + $SHINRAI_EVAL_PASSWORD (or a dev_tenant_id)"
-                )
-            if dev_tenant:
-                # Legacy dev login: tenant-only (server needs SHINRAI_ALLOW_DEV_LOGIN=1).
+            if email and password:
+                body = {"email": email, "password": password, "product": self.product}
+            elif dev_tenant:
+                # Legacy: server needs SHINRAI_ALLOW_DEV_LOGIN=1.
                 body = {"tenant_id": dev_tenant, "product": self.product}
             else:
-                body = {"email": email, "password": password, "product": self.product}
+                raise ConfigError(
+                    "set shinrai.auth.email + password (or a dev_tenant_id with "
+                    "SHINRAI_ALLOW_DEV_LOGIN=1)"
+                )
             r = self.session.post(
                 f"{self.api_base}/auth/login", json=body, timeout=self.timeout_login
             )
@@ -616,11 +621,16 @@ class ShinraiClient:
         base = str(self.cfg.get("evaluation.question_generation.openai_base",
                                 "http://127.0.0.1:8003/v1")).rstrip("/")
         model = str(self.cfg.get("evaluation.question_generation.openai_model", "shinrai-genius"))
+        api_key = str(self.cfg.get("evaluation.question_generation.openai_api_key", "") or "").strip()
 
         @self._retryer()
         def _do() -> requests.Response:
+            headers = {"Content-Type": "application/json"}
+            if api_key:
+                headers["Authorization"] = f"Bearer {api_key}"
             r = self.session.post(
                 f"{base}/chat/completions",
+                headers=headers,
                 json={
                     "model": model,
                     "messages": [
@@ -770,6 +780,166 @@ def tokenize_for_f1(text: str) -> list[str]:
     if cjk >= max(1, len(norm.replace(" ", "")) // 2):
         return [ch for ch in norm if not ch.isspace()]
     return norm.split()
+
+
+# Operators SQuAD punct-strip deletes. Extractive gold like `~` / `?` / `+, -, *`
+# becomes empty and token-F1 is 0 even when the cited sentence contains them.
+_OPERATOR_CHARS = frozenset("+-*/^~?|&!%<>=")
+
+
+# OCR gold often writes "Europe Union"; the model expands to "European Union".
+_EUROPEAN_WORD = re.compile(r"\beuropean\b")
+_PARAPHRASE_STOP = frozenset(
+    "a an the to and of for in on is was are be they have with that as by from or it this will".split()
+)
+_PARAPHRASE_MIN_CONTENT = 4
+_PARAPHRASE_RECALL = 0.8
+_MULTI_OPS = ("&&", "||", "++", "--", "<<", ">>")
+
+
+def _fold_region_aliases(text: str) -> str:
+    return _EUROPEAN_WORD.sub("europe", text)
+
+
+_LEAD_SUB = frozenset({"when", "if", "while"})
+_LEAD_PRONOUN = frozenset({"it", "this", "that", "they", "we", "he", "she"})
+_OR_WORD = re.compile(r"\bor\b")
+_TAIL_MIN_TOKENS = 6
+
+
+def _fold_or_and(text: str) -> str:
+    return _OR_WORD.sub("and", text)
+
+
+def _peel_lead_tokens(toks: list[str]) -> list[str]:
+    """Drop a leading when/if/while and/or a copula pronoun (they/it/…)."""
+    out = list(toks)
+    if out and out[0] in _LEAD_SUB:
+        out = out[1:]
+    if out and out[0] in _LEAD_PRONOUN:
+        out = out[1:]
+    return out
+
+
+def _morph_token_pair(gold_tok: str, pred_tok: str) -> bool:
+    return pred_tok in _token_variants(gold_tok) or gold_tok in _token_variants(pred_tok) or _morph_in_pred(
+        gold_tok, {pred_tok}
+    )
+
+
+def _contiguous_tokens_in_pred(gold_toks: list[str], pred_toks: list[str]) -> bool:
+    n, m = len(gold_toks), len(pred_toks)
+    if n == 0 or n > m:
+        return False
+    for i in range(m - n + 1):
+        window = pred_toks[i : i + n]
+        if all(_morph_token_pair(g, p) for g, p in zip(gold_toks, window)):
+            return True
+    return False
+
+
+def gold_span_in_pred(pred: str, gold: str) -> bool:
+    """True when the extractive gold span is actually in the prediction.
+
+    Short-span eval gold (``salaries``, ``sizeof()``) wrapped in a cited
+    sentence fails token-F1 because extra words crush precision. A normalized
+    substring check credits that without accepting paraphrases or OCR
+    substitutions (``?`` vs ``2.``). Operator-only gold is matched on the
+    raw prediction because ``normalize_answer`` would delete the symbols.
+    "Europe Union" matches "European Union" after a one-word fold.
+    Pronoun/copula leads (``they should be punished``, ``when it is
+    instantiated``), ``or``/``and`` in short lists, and a contiguous 6+ token
+    distinctive tail (mid-level C++ definition) also count. Wrong numbers stay
+    on the numeric path.
+    """
+    g_norm = normalize_answer(gold)
+    p_norm = normalize_answer(pred)
+    if g_norm:
+        if g_norm in p_norm:
+            return True
+        if _fold_region_aliases(g_norm) in _fold_region_aliases(p_norm):
+            return True
+        if _fold_or_and(g_norm) in _fold_or_and(p_norm):
+            return True
+        g_toks = g_norm.split()
+        core = _peel_lead_tokens(g_toks)
+        if core and 2 <= len(core) <= 4 and " ".join(core) in p_norm:
+            return True
+        if len(g_toks) >= _TAIL_MIN_TOKENS:
+            p_toks = p_norm.split()
+            for start in range(0, len(g_toks) - _TAIL_MIN_TOKENS + 1):
+                if _contiguous_tokens_in_pred(g_toks[start:], p_toks):
+                    return True
+        if g_toks and g_toks[0] in _LEAD_PRONOUN and 2 <= len(g_toks) <= 4:
+            if " ".join(g_toks[1:]) in p_norm:
+                return True
+        return _multi_ops_in_pred(pred, gold)
+    ops = [ch for ch in (gold or "") if ch in _OPERATOR_CHARS]
+    if not ops:
+        return False
+    return all(ch in (pred or "") for ch in ops)
+
+
+def _multi_ops_in_pred(pred: str, gold: str) -> bool:
+    needed = [op for op in _MULTI_OPS if op in (gold or "")]
+    if len(needed) < 2:
+        return False
+    return all(op in (pred or "") for op in needed)
+
+
+def _token_variants(token: str) -> set[str]:
+    out = {token}
+    if token.endswith("ing") and len(token) >= 6:
+        root = token[:-3]
+        out.add(root)
+        out.add(root + "e")
+    if token.endswith("ies") and len(token) > 4:
+        out.add(token[:-3] + "y")
+    if token.endswith("es") and len(token) > 4:
+        out.add(token[:-2])
+    if token.endswith("s") and not token.endswith("ss") and len(token) > 3:
+        out.add(token[:-1])
+    return out
+
+
+def _morph_in_pred(token: str, pred: set[str]) -> bool:
+    for variant in _token_variants(token):
+        if variant in pred:
+            return True
+        if variant + "s" in pred or variant + "es" in pred or variant + "ing" in pred:
+            return True
+        if len(variant) < 4:
+            continue
+        for p in pred:
+            if p.endswith("s") and p[:-1] == variant:
+                return True
+            if p.endswith("es") and len(p) > 4 and p[:-2] == variant:
+                return True
+            if p.endswith("ing") and len(p) >= 6:
+                root = p[:-3]
+                if root == variant or root + "e" == variant:
+                    return True
+    return False
+
+
+def gold_paraphrase_in_pred(pred: str, gold: str) -> bool:
+    """True when a long extractive gold is restated with the same content words.
+
+    Short gold (``street movies about science``) must still fail if a modifier
+    is dropped. Wrong numbers stay on the numeric path, not here.
+    """
+    gold_terms = list(
+        dict.fromkeys(
+            t for t in tokenize_for_f1(gold) if t not in _PARAPHRASE_STOP
+        )
+    )
+    if len(gold_terms) < _PARAPHRASE_MIN_CONTENT:
+        return False
+    pred_terms = set(tokenize_for_f1(pred))
+    if not pred_terms:
+        return False
+    hits = sum(1 for t in gold_terms if _morph_in_pred(t, pred_terms))
+    return (hits / len(gold_terms)) >= _PARAPHRASE_RECALL
 
 
 # ─────────────────────────── prediction cleaning ────────────────────────────

@@ -6,6 +6,14 @@
     "skipLibCheck": true,
     "strict": true,
     "noEmit": true,
+    // allowImportingTsExtensions: src/lib/fileExtractedView.ts imports a VALUE from a
+    // sibling (parseFileMeta), so unlike every other `import type` in src/lib the
+    // specifier survives type-stripping and must really resolve when tests run under
+    // `node --test`. Node needs the .ts extension there; without this flag tsc rejects
+    // that extension as TS5097 and the whole FE typecheck goes red. Permissive, not
+    // mandatory: extensionless imports everywhere else are unaffected. Requires
+    // noEmit, which is set above.
+    "allowImportingTsExtensions": true,
     "esModuleInterop": true,
     "module": "esnext",
     "moduleResolution": "bundler",
@@ -16,9 +24,14 @@
     "plugins": [{ "name": "next" }],
     "paths": {
       "@/*": ["./src/*"],
-      "@core-events": ["../events/protocol.ts"]
+      "@core-events": ["../events/protocol.ts"],
+      "@core-education": ["../shared/educationContract.ts"]
     }
   },
-  "include": ["next-env.d.ts", "**/*.ts", "**/*.tsx", ".next/types/**/*.ts"],
+  // `**/*.mts` is here because it was NOT, and every test file in tests/unit is a
+  // .mts: the glob for .ts does not match it, so twenty-one test files sat outside the
+  // typechecker while `npm run typecheck` reported success. A renamed export could
+  // break them and only a full test RUN would say so.
+  "include": ["next-env.d.ts", "**/*.ts", "**/*.mts", "**/*.tsx", ".next/types/**/*.ts"],
   "exclude": ["node_modules"]
 }

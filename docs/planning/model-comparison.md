@@ -37,7 +37,7 @@ only fits an H200 is not shippable. Every candidate is judged against the 48 GB 
 | Model | Role | Measured facts | Source |
 |---|---|---|---|
 | **Gemma 4 26B-A4B QAT + mmproj** | The genius — correctness-critical JA, QA reverify, designer brief | Strongest JA depth measured in-house (beat a 4B on all 4 JA-depth probes, tied elsewhere); MoE ≈4B active ≈145 tok/s; **VLM bbox fails the TRUST bar** | Prior in-house A/B |
-| **Qwen3.5-9B + mmproj** *(incumbent, excluded from new eval)* | Doc markdown + Factory VLM fallback | 175 tok/s on H200 (Q4_K_M). Reads handwritten JA fax memos correctly. **Not the bottleneck** — 0/68 was structural, not model quality | [X-001](experiment-log.md) |
+| **Qwen3.5-9B + mmproj** *(incumbent, excluded from new eval)* | Doc markdown + Factory extract on every drawing | 175 tok/s on H200 (Q4_K_M). Reads handwritten JA fax memos correctly. **Not the bottleneck** — 0/68 was structural, not model quality | [X-001](experiment-log.md) |
 
 ## Candidates (expectations — not yet measured)
 

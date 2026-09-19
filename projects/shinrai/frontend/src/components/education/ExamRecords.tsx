@@ -6,13 +6,34 @@
  * Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
  */
 import { ApprovalCard } from "@/components/approvals/ApprovalCard";
+import { dockAsk } from "@/components/dock/AssistantDock";
 import { displayName } from "@/components/files/FileViewer";
 import { EmptyState } from "@/components/ui/EmptyState";
+import { ErrorState } from "@/components/ui/ErrorState";
 import { NavIconExams } from "@/components/ui/NavIcons";
 import { SkeletonExamSourceList } from "@/components/ui/Skeleton";
 import { useApp } from "@/lib/app-context";
-import { ingestFile, listApprovals, listFiles, type ApprovalRow, type FileRow } from "@/lib/coreClient";
+import {
+    ingestFile,
+    listApprovals,
+    listFiles,
+    type ApprovalRow,
+    type FileRow,
+} from "@/lib/coreClient";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { EducationUploadZone } from "@/components/education/EducationUploadZone";
+import {
+    answerOf,
+    choicesOf,
+    examPaperMixLine,
+    isCorrectOption,
+    parseExamQuestions,
+    pointsOf,
+    questionTypeClass,
+    questionTypeLabel,
+    questionTypeOf,
+    type ExamQuestion,
+} from "@/lib/examQuestions";
 
 const SOURCE_KIND = "exam_source";
 
@@ -21,11 +42,15 @@ const COPY = {
     sources: { en: "Source materials", ja: "教材" },
     noSources: { en: "No sources yet", ja: "教材がありません" },
     noSourcesHint: {
-        en: "Upload course materials, then draft questions with the assistant.",
-        ja: "教材をアップロードし、アシスタントで設問を作成してください。",
+        en: "Upload a chapter. A draft appears in Awaiting your seal for you to approve.",
+        ja: "教材をアップロードすると、承認待ちに試験ドラフトが現れます。",
     },
     statusIndexed: { en: "Indexed", ja: "索引済み" },
     statusUploaded: { en: "Uploaded", ja: "アップロード済み" },
+    statusDrafting: { en: "Drafting", ja: "作成中" },
+    loadError: { en: "Could not load sources", ja: "教材を読み込めませんでした" },
+    loadErrorHint: { en: "Retry, or check that you are signed in.", ja: "再試行するか、ログインを確認してください。" },
+    retry: { en: "Retry", ja: "再試行" },
     noPending: { en: "No exam drafts awaiting your seal", ja: "承認待ちの試験はありません" },
     noPublished: { en: "No exams published yet", ja: "公開済みの試験はありません" },
     published: { en: "Published exams", ja: "公開済みの試験" },
@@ -39,16 +64,6 @@ function t<K extends keyof typeof COPY>(key: K, locale: string): string {
     return locale === "ja" ? COPY[key].ja : COPY[key].en;
 }
 
-export interface ExamQuestion {
-    stem?: string;
-    question?: string;
-    choices?: string[];
-    options?: string[];
-    answer?: string;
-    correct?: string;
-    points?: number;
-}
-
 function metaOf(row: FileRow): Record<string, unknown> {
     try {
         return JSON.parse(row.meta || "{}") as Record<string, unknown>;
@@ -58,45 +73,13 @@ function metaOf(row: FileRow): Record<string, unknown> {
 }
 
 export function questionsOf(row: FileRow): ExamQuestion[] {
-    try {
-        const m = metaOf(row);
-        let raw = m.questions_json ?? m.questions ?? "[]";
-        if (typeof raw === "string") raw = JSON.parse(raw);
-        if (raw && !Array.isArray(raw) && typeof raw === "object") {
-            const o = raw as Record<string, unknown>;
-            raw = o.questions ?? o.items ?? [];
-        }
-        if (!Array.isArray(raw)) return [];
-        return raw.map((q) => (typeof q === "string" ? { stem: q } : (q as ExamQuestion)));
-    } catch {
-        return [];
-    }
-}
-
-function choicesOf(q: ExamQuestion): string[] {
-    if (Array.isArray(q.choices) && q.choices.length > 0) return q.choices;
-    if (Array.isArray(q.options) && q.options.length > 0) return q.options;
-    return [];
-}
-
-function answerOf(q: ExamQuestion): string | undefined {
-    return q.answer ?? q.correct;
-}
-
-function isCorrectOption(choice: string, index: number, q: ExamQuestion): boolean {
-    const ans = answerOf(q)?.trim();
-    if (!ans) return false;
-    const letter = String.fromCharCode(65 + index);
-    if (ans.toUpperCase() === letter) return true;
-    if (ans === String(index)) return true;
-    if (ans === choice.trim()) return true;
-    const prefixed = `${letter}. ${choice}`.trim();
-    if (ans === prefixed || ans.startsWith(`${letter}.`)) return true;
-    return false;
-}
-
-function sourceStatus(row: FileRow): "indexed" | "uploaded" {
     const m = metaOf(row);
+    return parseExamQuestions(m.questions_json ?? m.questions);
+}
+
+function sourceStatus(row: FileRow): "indexed" | "uploaded" | "drafting" {
+    const m = metaOf(row);
+    if (m.auto_exam === "queued" || m.auto_exam === "running") return "drafting";
     const chunks =
         typeof m.chunks_indexed === "number"
             ? m.chunks_indexed
@@ -123,6 +106,7 @@ function PublishedExamCard({
 }) {
     const qs = questionsOf(row);
     const loc = locale === "ja" ? "ja-JP" : "en-US";
+    const mixLine = examPaperMixLine(qs, locale);
     const countLabel = `${qs.length} ${messages.questionsCount}`;
 
     return (
@@ -132,6 +116,14 @@ function PublishedExamCard({
                     <h3 className="exams-record-title">{examTitle(row)}</h3>
                     <p className="exams-record-meta tabular">
                         {countLabel}
+                        {mixLine ? (
+                            <>
+                                <span className="exams-record-meta-sep" aria-hidden="true">
+                                    ·
+                                </span>
+                                {mixLine}
+                            </>
+                        ) : null}
                         <span className="exams-record-meta-sep" aria-hidden="true">
                             ·
                         </span>
@@ -153,58 +145,72 @@ function PublishedExamCard({
                     {qs.map((q, i) => {
                         const choices = choicesOf(q);
                         const stem = q.stem ?? q.question ?? "";
+                        const qType = questionTypeOf(q);
+                        const pts = pointsOf(q);
 
                         return (
                             <li key={i} className="exams-question-item">
-                                <div className="exams-question-stem-wrap">
-                                    <span className="exams-question-num tabular" aria-hidden="true">
-                                        {i + 1}
-                                    </span>
-                                    <p className="exams-question-stem">
-                                        <span className="sr-only">
-                                            {t("question", locale)} {i + 1}.{" "}
+                                <details className="exams-question-details" open={i < 2}>
+                                    <summary className="exams-question-summary">
+                                        <span className="exams-question-num tabular" aria-hidden="true">
+                                            {i + 1}
                                         </span>
-                                        {stem}
-                                    </p>
-                                </div>
-                                {choices.length > 0 && (
-                                    <ul className="exams-option-list" role="list">
-                                        {choices.map((choice, j) => {
-                                            const letter = String.fromCharCode(65 + j);
-                                            const correct = isCorrectOption(choice, j, q);
-                                            return (
-                                                <li
-                                                    key={j}
-                                                    className={`exams-option-row ${
-                                                        correct ? "exams-option-row-correct" : ""
-                                                    }`}
-                                                    aria-current={correct ? "true" : undefined}
-                                                >
-                                                    <span className="exams-option-letter tabular" aria-hidden="true">
-                                                        {letter}
-                                                    </span>
-                                                    <span className="exams-option-text">{choice}</span>
-                                                    {correct && (
-                                                        <span className="exams-option-correct">
-                                                            {t("correctAnswer", locale)}
-                                                        </span>
-                                                    )}
-                                                </li>
-                                            );
-                                        })}
-                                    </ul>
-                                )}
-                                {choices.length === 0 && answerOf(q) && (
-                                    <p className="exams-answer-inline">
-                                        <span className="exams-answer-label">{t("correctAnswer", locale)}:</span>{" "}
-                                        {answerOf(q)}
-                                    </p>
-                                )}
-                                {typeof q.points === "number" && (
-                                    <p className="exams-question-points tabular">
-                                        {q.points} {messages.points}
-                                    </p>
-                                )}
+                                        <span className="exams-question-summary-stem">
+                                            <span className="sr-only">
+                                                {t("question", locale)} {i + 1}.{" "}
+                                            </span>
+                                            {stem}
+                                        </span>
+                                        <span className={`exams-q-type exams-q-type--${questionTypeClass(qType)}`}>
+                                            {questionTypeLabel(qType, locale)}
+                                        </span>
+                                        {pts !== null && (
+                                            <span className="exams-question-points tabular">
+                                                {pts} {messages.points}
+                                            </span>
+                                        )}
+                                    </summary>
+                                    <div className="exams-question-body">
+                                        {choices.length > 0 && (
+                                            <ul className="exams-option-list" role="list">
+                                                {choices.map((choice, j) => {
+                                                    const letter = String.fromCharCode(65 + j);
+                                                    const correct = isCorrectOption(choice, j, q);
+                                                    return (
+                                                        <li
+                                                            key={j}
+                                                            className={`exams-option-row ${
+                                                                correct ? "exams-option-row-correct" : ""
+                                                            }`}
+                                                            aria-current={correct ? "true" : undefined}
+                                                        >
+                                                            <span
+                                                                className="exams-option-letter tabular"
+                                                                aria-hidden="true"
+                                                            >
+                                                                {letter}
+                                                            </span>
+                                                            <span className="exams-option-text">{choice}</span>
+                                                            {correct && (
+                                                                <span className="exams-option-correct">
+                                                                    {t("correctAnswer", locale)}
+                                                                </span>
+                                                            )}
+                                                        </li>
+                                                    );
+                                                })}
+                                            </ul>
+                                        )}
+                                        {choices.length === 0 && answerOf(q) && (
+                                            <p className="exams-answer-inline">
+                                                <span className="exams-answer-label">
+                                                    {t("correctAnswer", locale)}:
+                                                </span>{" "}
+                                                {answerOf(q)}
+                                            </p>
+                                        )}
+                                    </div>
+                                </details>
                             </li>
                         );
                     })}
@@ -224,6 +230,7 @@ export function ExamSourceList({
     const { session, product, locale, messages } = useApp();
     const [rows, setRows] = useState<FileRow[]>([]);
     const [loading, setLoading] = useState(true);
+    const [loadError, setLoadError] = useState(false);
     const [uploading, setUploading] = useState<string | null>(null);
     const [dragOver, setDragOver] = useState(false);
     const fileInput = useRef<HTMLInputElement>(null);
@@ -232,13 +239,13 @@ export function ExamSourceList({
     const refresh = useCallback(async () => {
         if (!session) return;
         const opts = { token: session.token, product };
-        // no setLoading(true) on (re)fetch — initial useState(true) covers first paint; the
-        // 8s poll refetches SILENTLY (re-showing the skeleton every cycle = the flicker).
         try {
             const files = await listFiles(opts);
             setRows(files.filter((f) => f.kind === SOURCE_KIND));
+            setLoadError(false);
         } catch {
             setRows([]);
+            setLoadError(true);
         } finally {
             setLoading(false);
         }
@@ -246,7 +253,10 @@ export function ExamSourceList({
 
     useEffect(() => {
         void refresh();
-        const t = setInterval(() => void refresh(), 8000);
+        const t = setInterval(() => {
+            if (typeof document !== "undefined" && document.hidden) return;
+            void refresh();
+        }, 8000);
         return () => clearInterval(t);
     }, [refresh]);
 
@@ -292,21 +302,24 @@ export function ExamSourceList({
         void refresh();
     };
 
-    const statusLabel = (status: "indexed" | "uploaded") =>
-        status === "indexed" ? t("statusIndexed", locale) : t("statusUploaded", locale);
+    const statusLabel = (status: "indexed" | "uploaded" | "drafting") =>
+        status === "indexed"
+            ? t("statusIndexed", locale)
+            : status === "drafting"
+              ? t("statusDrafting", locale)
+              : t("statusUploaded", locale);
 
     return (
         <div className="exams-sources-pane space-y-4">
             <h2 className="exams-section-title font-display">{t("sources", locale)}</h2>
             <p className="exams-section-subline">{messages.examSourcesHint}</p>
-            <button
-                type="button"
-                className={`exams-upload-zone shinrai-card w-full border-2 border-dashed p-5 text-center text-sm transition ${
-                    dragOver
-                        ? "exams-upload-zone-active"
-                        : "border-[var(--line)] text-[var(--color-muted)]"
-                }`}
-                onClick={() => fileInput.current?.click()}
+            <EducationUploadZone
+                dragOver={dragOver}
+                uploading={uploading}
+                hint={messages.dropFilesHint}
+                busyPrefix={messages.ingesting}
+                ariaLabel={messages.uploadFiles}
+                inputRef={fileInput}
                 onDragOver={(e) => {
                     e.preventDefault();
                     setDragOver(true);
@@ -317,22 +330,21 @@ export function ExamSourceList({
                     setDragOver(false);
                     void upload(e.dataTransfer.files);
                 }}
-            >
-                {uploading ? `${messages.ingesting} ${uploading}…` : messages.dropFilesHint}
-                <input
-                    ref={fileInput}
-                    type="file"
-                    multiple
-                    hidden
-                    aria-label={messages.uploadFiles}
-                    onChange={(e) => {
-                        if (e.target.files) void upload(e.target.files);
-                        e.target.value = "";
-                    }}
-                />
-            </button>
+                onPick={() => fileInput.current?.click()}
+                onFiles={(files) => void upload(files)}
+            />
             {loading ? (
                 <SkeletonExamSourceList />
+            ) : loadError ? (
+                <ErrorState
+                    title={t("loadError", locale)}
+                    description={t("loadErrorHint", locale)}
+                    action={
+                        <button type="button" className="shinrai-btn" onClick={() => void refresh()}>
+                            {t("retry", locale)}
+                        </button>
+                    }
+                />
             ) : rows.length === 0 ? (
                 <EmptyState
                     icon={<NavIconExams className="h-7 w-7" />}
@@ -350,7 +362,7 @@ export function ExamSourceList({
                         const status = sourceStatus(r);
                         const selected = selectedId === r.file_id;
                         return (
-                            <li key={r.file_id} role="presentation">
+                            <li key={r.file_id} role="presentation" className="exams-source-row-block">
                                 <button
                                     type="button"
                                     role="option"
@@ -362,7 +374,21 @@ export function ExamSourceList({
                                 >
                                     <div className="min-w-0 flex-1">
                                         <p className="exams-source-name truncate">{displayName(r)}</p>
-                                        <p className="exams-source-id tabular truncate">{r.file_id}</p>
+                                        {/* Same trade as the grading list: the id alone filled this
+                                            line with characters that truncate to nothing useful.
+                                            When the chapter was uploaded is what tells an author
+                                            which material is current; the id stays as the key. */}
+                                        <p className="grading-submission-meta">
+                                            <span className="grading-submission-when">
+                                                {new Date(r.created_at).toLocaleString(
+                                                    locale === "ja" ? "ja-JP" : "en-US",
+                                                    { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" },
+                                                )}
+                                            </span>
+                                            <span className="exams-source-id grading-submission-id tabular truncate">
+                                                {r.file_id}
+                                            </span>
+                                        </p>
                                     </div>
                                     <span className={`exams-status-chip exams-status-chip--${status}`}>
                                         {statusLabel(status)}
@@ -405,12 +431,30 @@ export function ExamRecords({ selected }: { selected: FileRow | null }) {
 
     useEffect(() => {
         void refresh();
-        const t = setInterval(() => void refresh(), 8000);
+        const t = setInterval(() => {
+            if (typeof document !== "undefined" && document.hidden) return;
+            void refresh();
+        }, 8000);
         return () => clearInterval(t);
     }, [refresh]);
 
+    /** file_ids the exam was authored from, as the agent recorded them. */
+    const sourceIdsOf = (row: FileRow): string[] => {
+        const raw = metaOf(row).source_file_ids;
+        return typeof raw === "string"
+            ? raw.split(",").map((id) => id.trim()).filter(Boolean)
+            : [];
+    };
+
     const filteredExams = exams.filter((e) => {
         if (!selected) return true;
+        // The RECORDED linkage first: exam_publish carries source_file_ids, so a
+        // selected source shows the exams actually authored from it.
+        const ids = sourceIdsOf(e);
+        if (ids.length > 0) return ids.includes(selected.file_id);
+        // Fallback for records minted before the field existed: match on text.
+        // Kept deliberately — dropping it would empty the panel for every exam
+        // published before E1.6 rather than degrade to the old behaviour.
         const title = examTitle(e).toLowerCase();
         const sourceName = displayName(selected).toLowerCase();
         return title.includes(sourceName) || e.name.includes(selected.file_id);
@@ -418,7 +462,16 @@ export function ExamRecords({ selected }: { selected: FileRow | null }) {
 
     return (
         <div className="exams-cockpit space-y-8">
-            <section id="exams-pending-approvals" className="exams-cockpit-section">
+            {/* Focusable so the cockpit bar's attention pill moves FOCUS here,
+                not only the viewport — a keyboard user must land where a mouse
+                user is looking. */}
+            <section
+                id="exams-pending-approvals"
+                tabIndex={-1}
+                className={`exams-cockpit-section edu-seal-section${
+                    pending.length > 0 ? " edu-seal-section--active" : ""
+                }`}
+            >
                 <h2 className="exams-section-title font-display">{t("awaitingSeal", locale)}</h2>
                 <p className="exams-section-subline">{messages.pendingExams}</p>
                 {loading ? (
@@ -436,8 +489,15 @@ export function ExamRecords({ selected }: { selected: FileRow | null }) {
                                         title: d.title,
                                         summary: d.summary,
                                         expires_at: d.expires_at,
+                                        body: d.body,
+                                        body_unavailable: d.body_unavailable,
+                                        meta: d.meta,
                                     }}
                                     onResolved={() => void refresh()}
+                                    // Corrections go to the exams page agent,
+                                    // which re-issues the paper as a fresh
+                                    // governed draft (mint -> ApprovalCard).
+                                    onCorrections={(prompt) => dockAsk("exams", prompt)}
                                 />
                             </div>
                         ))}

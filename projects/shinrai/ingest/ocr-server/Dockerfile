@@ -20,9 +20,10 @@ COPY formatting.py imageprep.py server.py ./
 USER shinrai-ocr
 RUN python - <<'PY'
 from paddleocr import PaddleOCR
-PaddleOCR(lang="japan", use_angle_cls=True, det_limit_side_len=2880,
-          det_limit_type="max", show_log=False)
-print("JA models baked")
+for lang in ("japan", "en"):
+    PaddleOCR(lang=lang, use_angle_cls=True, det_limit_side_len=2880,
+              det_limit_type="max", show_log=False)
+    print(f"{lang} models baked")
 PY
 
 EXPOSE 8829

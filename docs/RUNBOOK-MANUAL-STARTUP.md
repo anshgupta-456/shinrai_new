@@ -5,6 +5,9 @@
 > and the order the whole app comes up in. The one-command path is
 > `bash ops/ws-product-deploy.sh` (on the WS as user `dev`) — this doc is what
 > that script does, unrolled, so you can start/debug any piece alone.
+>
+> **SSH + copy-paste bring-up** (Windows, workstation, generic Linux, tunnels):
+> [`RUNBOOK-STARTUP.md`](RUNBOOK-STARTUP.md).
 
 ---
 
@@ -64,7 +67,7 @@ flowchart TB
 |------|-----------|-------|------|
 | **8003** | `llm-genius` | Gemma 4 26B-A4B QAT + mmproj | THE brain — chat, tools, vision, JA keigo, grading. Container-internal `:8080`. |
 | **8004** | `llm-qwopus` | Qwen 4B (Qwopus) | Fast lane — triage, summaries, /suggest, web-research synthesis, Conductor. |
-| **8009** | `llm-qwen9b` | Qwen3.5-9B vision | Doc-markdown worker + Factory VLM fallback (`ops/ws-qwen9b-vision.sh`). |
+| **8009** | `llm-qwen9b` | Qwen3.5-9B vision | Doc-markdown worker + Factory extract on every drawing (`ops/ws-qwen9b-vision.sh`). |
 | **8220** | `llm-embed` | bge-m3 | Embeddings for GBrain (always on). |
 | **8221** | `llm-rerank` | bge-reranker-v2-m3 | Reranking, `POST /rerank` (always on). |
 

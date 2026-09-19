@@ -1,0 +1,29 @@
+# Education Hermes gateway sidecar (:8802). Not a Spark resident.
+#
+# Same process class as shinrai-hermes. Separate runtime home (Edu⟂Corp).
+# Chat path stays Core → SHINRAI_AGENT_RUNTIME_URL_EDUCATION → POST /v1/runs.
+# Bind: bash ops/spark-role-bind.sh bind hermes-education shinrai-hermes-education
+# Not SKU-required. Pack copy: --with-all-sidecars
+
+apiVersion: shinrai.sidecar/v1
+kind: SidecarPlugin
+
+metadata:
+  name: shinrai-hermes-education
+  version: "0.16.0"
+  license: mit
+  producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
+
+runtime:
+  plane: sidecar
+  endpoint: /v1/runs
+  default_url: http://127.0.0.1:8802
+  env: SHINRAI_AGENT_RUNTIME_URL_EDUCATION
+
+capabilities:
+  modalities: [text]
+  features: [runs]
+  languages: [ja, en]
+
+privacy:
+  stateless: true

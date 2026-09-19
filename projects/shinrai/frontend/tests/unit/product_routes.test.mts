@@ -19,6 +19,7 @@ import {
     parseProductFromPath,
     ownerProductForSegment,
     redirectProductForPath,
+    pinnedShellRedirect,
     CORP_ONLY_SEGMENTS,
     EDU_ONLY_SEGMENTS,
     FACTORY_ONLY_SEGMENTS,
@@ -300,6 +301,27 @@ test("redirectProductForPath moves exclusive pages to the owning product", () =>
     assert.equal(redirectProductForPath("factory", "/factory/drawings"), null);
     assert.equal(redirectProductForPath("factory", "/factory/email"), null);
     assert.equal(redirectProductForPath("corporate", "/corporate/email"), null);
+});
+
+test("pinnedShellRedirect leaves the workstation switcher alone", () => {
+    assert.equal(pinnedShellRedirect("corporate", "/corporate/email", null), null);
+    assert.equal(pinnedShellRedirect(null, "/login", null), null);
+});
+
+test("pinnedShellRedirect bounces other SKU URLs onto the licensed product", () => {
+    assert.deepEqual(pinnedShellRedirect("corporate", "/corporate/email", "education"), {
+        product: "education",
+        segment: "email",
+    });
+    assert.deepEqual(pinnedShellRedirect("corporate", "/corporate/calendar", "education"), {
+        product: "education",
+        segment: "home",
+    });
+    assert.deepEqual(pinnedShellRedirect(null, "/", "education"), {
+        product: "education",
+        segment: "home",
+    });
+    assert.equal(pinnedShellRedirect("education", "/education/grading", "education"), null);
 });
 
 // ---------------------------------------------------------------------------

@@ -88,22 +88,24 @@ Used for PM, labels, and code review. Each maps to source locations:
 | `docs-pm/` | architecture, roadmap, client-readiness docs |
 | `qa-evals/` | eval data, smoke tests, browser verification |
 
-See `docs/PROJECT-OPERATING-MODEL.md` for labels, ownership, and verification gates.
+See [PROJECT-OPERATING-MODEL](../PROJECT-OPERATING-MODEL.md) for labels, ownership, and verification gates.
 
 ## Design records {#design-records}
 
-The binding design documents live in `docs/` at the repo root. This documentation
-site **supplements** them; where they disagree, the code wins and the doc is a TODO.
+The binding design documents now live in the **Design records** sidebar section.
+This site **supplements** them; where they disagree, the code wins and the doc is a TODO.
 
 | Document | What it decides |
 |---|---|
-| `docs/ARCHITECTURE.md` | Machine/drive doctrine + runtime topology (two-plane) |
-| `docs/ARCHITECTURE-PRODUCT-SPLIT.md` | Corporate ⊥ Education ⊥ Factory as separate shippables |
-| `docs/DESIGN-V2-SYNTHESIS.md` | The binding v2 synthesis (GBrain degraded-mode, etc.) |
-| `docs/GBRAIN-PLAN.md` | GBrain retrieval design |
-| `docs/INGEST-PLAN.md` | Ingest contract + bbox spine |
-| `docs/MOAT-IN-LOOP-PLAN.md` | HMAC approve-then-send moat |
-| `docs/MEMORY-ARCHITECTURE.md` | Agent episodic/semantic memory |
+| [ARCHITECTURE.md](../ARCHITECTURE.md) | Machine/drive doctrine + runtime topology (two-plane) |
+| [ARCHITECTURE-PRODUCT-SPLIT.md](../ARCHITECTURE-PRODUCT-SPLIT.md) | Corporate ⊥ Education ⊥ Factory as separate shippables |
+| [DESIGN-V2-SYNTHESIS.md](../DESIGN-V2-SYNTHESIS.md) | The binding v2 synthesis (GBrain degraded-mode, etc.) |
+| [CLIENT-ONPREM-APPLIANCE-ARCHITECTURE.md](../CLIENT-ONPREM-APPLIANCE-ARCHITECTURE.md) | Laptop vs GPU-box two-plane appliance |
+| [RAG-SYSTEM-AS-BUILT.md](../RAG-SYSTEM-AS-BUILT.md) | Document RAG as implemented |
+| [GBRAIN-PLAN.md](../GBRAIN-PLAN.md) | GBrain retrieval design |
+| [INGEST-PLAN.md](../INGEST-PLAN.md) | Ingest contract + bbox spine |
+| [MOAT-IN-LOOP-PLAN.md](../MOAT-IN-LOOP-PLAN.md) | HMAC approve-then-send moat |
+| [MEMORY-ARCHITECTURE.md](../MEMORY-ARCHITECTURE.md) | Agent episodic/semantic memory |
 | `projects/shinrai/docs/MANUFACTURING-PLAN.md` | Factory vision + deck use cases |
 
 ## Where to go next

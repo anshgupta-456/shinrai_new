@@ -108,6 +108,25 @@ const VALID: Record<ShinraiEventType, Record<string, unknown>> = {
     budget_exceeded: { type: "budget_exceeded", limit: 8192 },
     ui_control: { type: "ui_control", action: "refetch" },
     clarify_request: { type: "clarify_request", run_id: "r1", clarify_id: "cl1", question: "which?" },
+    // Meeting live captions. `segment_id` is load-bearing: without it the FE
+    // stacks a growing utterance as separate caption lines.
+    caption_partial: {
+        type: "caption_partial",
+        meeting_id: "m1",
+        segment_id: "seg_1",
+        text: "I think we should",
+        start_time: 0,
+        end_time: 2,
+    },
+    caption_final: {
+        type: "caption_final",
+        meeting_id: "m1",
+        segment_id: "seg_1",
+        text: "I think we should change the architecture.",
+        start_time: 0,
+        end_time: 5,
+    },
+    caption_status: { type: "caption_status", meeting_id: "m1", status: "degraded" },
     workspace_created: { type: "workspace_created", workspace_id: "ws1" },
     workspace_opened: { type: "workspace_opened", workspace_id: "ws1" },
     workspace_closed: { type: "workspace_closed", workspace_id: "ws1" },
@@ -174,8 +193,9 @@ const VALID: Record<ShinraiEventType, Record<string, unknown>> = {
 // ─────────────────────────── SHINRAI_EVENT_TYPES ────────────────────────────
 
 test("SHINRAI_EVENT_TYPES — is the exhaustive, deduped, frozen-shaped mirror", () => {
-    // 84 documented members (76 prior + 8 WR-8 coordination_*).
-    assert.equal(SHINRAI_EVENT_TYPES.length, 84);
+    // 87 documented members: 23 core + 3 meeting caption frames + 61 workspace
+    // runtime frames (WR-1…WR-8), merged from the two lineages that added them.
+    assert.equal(SHINRAI_EVENT_TYPES.length, 87);
     // No duplicates.
     assert.equal(new Set(SHINRAI_EVENT_TYPES).size, SHINRAI_EVENT_TYPES.length);
     // Every entry is a non-empty string literal.
@@ -844,13 +864,21 @@ test("SHINRAI_EVENT_TYPES — preserves declaration order (append-only contract)
     assert.equal(SHINRAI_EVENT_TYPES[0], "run_started");
     assert.equal(SHINRAI_EVENT_TYPES[1], "run_finished");
     assert.equal(SHINRAI_EVENT_TYPES[2], "run_error");
-    assert.equal(SHINRAI_EVENT_TYPES[SHINRAI_EVENT_TYPES.length - 1], "coordination_cancelled");
-    assert.equal(SHINRAI_EVENT_TYPES[SHINRAI_EVENT_TYPES.length - 9], "pipeline_cancelled");
-    assert.equal(SHINRAI_EVENT_TYPES[SHINRAI_EVENT_TYPES.length - 15], "tool_invocation_cancelled");
-    assert.equal(SHINRAI_EVENT_TYPES[SHINRAI_EVENT_TYPES.length - 21], "recipe_cancelled");
-    assert.equal(SHINRAI_EVENT_TYPES[SHINRAI_EVENT_TYPES.length - 27], "task_failed");
-    assert.equal(SHINRAI_EVENT_TYPES[SHINRAI_EVENT_TYPES.length - 36], "agent_destroyed");
-    assert.equal(SHINRAI_EVENT_TYPES[SHINRAI_EVENT_TYPES.length - 62], "clarify_request");
+    // Members are pinned by index FROM THE START, never by offset from the end.
+    // End-relative offsets fail on every legitimate append, which is the opposite
+    // of the append-only contract this test exists to protect — they broke here
+    // the moment the caption frames and the workspace frames landed together.
+    assert.equal(SHINRAI_EVENT_TYPES[22], "clarify_request");
+    assert.deepEqual(SHINRAI_EVENT_TYPES.slice(23, 26), [
+        "caption_partial",
+        "caption_final",
+        "caption_status",
+    ]);
+    assert.equal(SHINRAI_EVENT_TYPES[51], "agent_destroyed");
+    assert.equal(SHINRAI_EVENT_TYPES[60], "task_failed");
+    assert.equal(SHINRAI_EVENT_TYPES[66], "recipe_cancelled");
+    assert.equal(SHINRAI_EVENT_TYPES[72], "tool_invocation_cancelled");
+    assert.equal(SHINRAI_EVENT_TYPES[78], "pipeline_cancelled");
     // Every member of the runtime const has a happy-path frame in VALID and
     // round-trips through the guard (cross-check const ↔ guard ↔ table).
     for (const t of SHINRAI_EVENT_TYPES) {

@@ -76,6 +76,8 @@ Read-only endpoints (flag on):
 | [Live Enterprise Pilot Report](live-enterprise-pilot-report.md) | Hermetic PASS · live appliance BLOCKED · Plugin Runtime NO-GO |
 | [Laptop + H200 Infra Validation](laptop-h200-infra-validation.md) | Era B first pass · Product WS unused · CONDITIONAL GO (superseded) |
 | [Laptop + H200 Infra Completion](laptop-h200-infra-completion.md) | FE · Desktop · Hermes · GBrain · OCR · SIL token · tunnels · **GO** |
+| [Local H200 Final Acceptance](local-h200-final-acceptance.md) | End-to-end H200 acceptance evidence |
+| [Multidomain 128GB stress acceptance](multidomain-128gb-stress-acceptance.md) | Stress harness GO/NO-GO |
 | [Enterprise Pilot Package](../../deployment/enterprise-pilot/index.md) | Production deploy · RP · security · ops · readiness (**CONDITIONAL GO**) |
 | [Production Readiness Report](../../deployment/enterprise-pilot/production-readiness-report.md) | Final pilot GO/NO-GO · STOP before Phase 7.1 |
 

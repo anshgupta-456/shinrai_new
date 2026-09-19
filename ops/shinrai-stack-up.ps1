@@ -1,4 +1,4 @@
-#Requires -Version 5.1
+﻿#Requires -Version 5.1
 <#
 .SYNOPSIS
   SHINRAI Laptop + H200 full stack bring-up (Era B).
@@ -7,17 +7,15 @@
   One command to bring product + AI tunnels + Factory CAD online on Windows.
 
   Order:
-    1) H200 SSH tunnels (Spark/Genius/SIL/OCR/ASR/Ingest/Paddle + Qwen :8009 forward)
-    2) Qwen auto-warm agent :8098 (Factory POSTs /warm when VLM is needed)
-    3) Core BE :3001, FE :3137, Hermes :8801, GBrain :8210 (start if down)
-    4) Factory CAD :8420/:8421/:8422 via Docker Compose
-    5) Wire SHINRAI_FACTORY_URL into BE .env if missing
-    6) Health matrix (Qwen cold is OK until first VLM-needed job)
+    1) SSH tunnel to H200 1-GPU plane (Spark/Genius/OCR/ASR/Ingest/Paddle/Hermes/GBrain)
+    2) Core BE :3001, FE :3137 (no SKU pin)
+    3) Factory CAD :8420/:8421/:8422 via Docker Compose
+    4) Health matrix
 
-  Spark scheduler + KV cache live on H200 inside Spark. This script only
-  verifies Spark is reachable; it does not reimplement the scheduler.
+  Hermes, GBrain, Spark, OCR live on H200. Laptop must not start them.
+  Qwen :8009 / Gemma12B :8005 stay off (second GPU). Factory = Pipeline A + genius.
 
-  Product WS is never used. Plugin Runtime / Marketplace are not started.
+  Product WS is never used.
 
 .PARAMETER Up
   Start anything that is down.
@@ -122,60 +120,20 @@ function Set-DotEnvValue([string]$Path, [string]$Key, [string]$Value) {
 }
 
 function Ensure-Tunnel {
-  # Forward H200 AI plane + cold VLM ports (Qwen :8009, Gemma12B :8005).
-  # :8009/:8005 TCP can be up while remotes are still cold — that is expected.
-  $need = @(8900, 8910, 8700, 9010, 8211, 8209, 8829, 8009, 8005)
+  $need = @(8900, 8910, 8801, 8899, 9010, 8210, 8209)
   $missing = @($need | Where-Object { -not (Test-Port $_) })
   if ($missing.Count -eq 0) {
-    Write-Ok ("H200 tunnels already listening (" + ($need -join ", ") + ")")
+    Write-Ok ("H200 1-GPU tunnel already listening (" + ($need -join ", ") + ")")
     return
   }
-  Write-Step ("Starting SSH tunnel to " + $H200Host + " (missing: " + ($missing -join ", ") + ")")
-  if (Test-Path $TunnelPidFile) {
-    $old = Get-Content $TunnelPidFile -ErrorAction SilentlyContinue
-    if ($old) { Stop-Process -Id ([int]$old) -Force -ErrorAction SilentlyContinue }
-  }
-  # Free leftover LocalForwards (e.g. ad-hoc :8005-only tunnel) so ExitOnForwardFailure succeeds.
-  foreach ($port in $need) {
-    try {
-      Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue |
-        Select-Object -ExpandProperty OwningProcess -Unique |
-        ForEach-Object {
-          $proc = Get-Process -Id $_ -ErrorAction SilentlyContinue
-          if ($proc -and $proc.ProcessName -match '^(ssh|ssh-agent)$') {
-            Stop-Process -Id $_ -Force -ErrorAction SilentlyContinue
-          }
-        }
-    } catch {}
-  }
-  Start-Sleep -Seconds 1
-  $forwards = @(
-    "-L", "8900:127.0.0.1:8900",
-    "-L", "8910:127.0.0.1:8910",
-    "-L", "8700:127.0.0.1:8700",
-    "-L", "9010:127.0.0.1:9010",
-    "-L", "8211:127.0.0.1:8211",
-    "-L", "8209:127.0.0.1:8209",
-    "-L", "8829:127.0.0.1:8829",
-    "-L", "8009:127.0.0.1:8009",
-    "-L", "8005:127.0.0.1:8005"
-  )
-  $sshArgs = @(
-    "-o", "BatchMode=yes",
-    "-o", "ExitOnForwardFailure=yes",
-    "-o", "ServerAliveInterval=30",
-    "-o", "ServerAliveCountMax=3",
-    "-N"
-  ) + $forwards + @($H200Host)
-  $p = Start-Process -FilePath "ssh" -ArgumentList $sshArgs -WindowStyle Hidden -PassThru
-  Set-Content -Path $TunnelPidFile -Value $p.Id
-  Start-Sleep -Seconds 3
-  $coreNeed = @(8900, 8910, 8700, 9010, 8211, 8209, 8829)
-  $still = @($coreNeed | Where-Object { -not (Test-Port $_) })
+  Write-Step ("Starting 1-GPU SSH tunnel to " + $H200Host + " (missing: " + ($missing -join ", ") + ")")
+  $tunnel = Join-Path $PSScriptRoot "h200-spark-laptop-tunnel.ps1"
+  & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $tunnel -H200Host $H200Host
+  $still = @($need | Where-Object { -not (Test-Port $_) })
   if ($still.Count -gt 0) {
-    Write-Warn ("Tunnel incomplete - still closed: " + ($still -join ", ") + ". Is H200 STEP 1 up?")
+    Write-Warn ("Tunnel incomplete - still closed: " + ($still -join ", ") + ". STEP 1 on H200 + VPN?")
   } else {
-    Write-Ok ("Tunnel up (pid=" + $p.Id + "; :8009/:8005 ready for auto-warm)")
+    Write-Ok "Tunnel up (1-GPU plane, no Qwen/12B forwards)"
   }
 }
 
@@ -253,12 +211,25 @@ function Ensure-Core {
 }
 
 function Ensure-Fe {
+  $pinned = Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object {
+    $_.CommandLine -and $_.CommandLine -match 'NEXT_PUBLIC_SHINRAI_PRODUCT|NEXT_PUBLIC_SHINRAI_SKU_LOCKED'
+  }
+  if ($pinned) {
+    Write-Step "Restarting FE without SKU pin (Corporate / Education / Factory)"
+    foreach ($p in $pinned) { Stop-Process -Id $p.ProcessId -Force -ErrorAction SilentlyContinue }
+    Get-NetTCPConnection -LocalPort 3137 -State Listen -ErrorAction SilentlyContinue |
+      Select-Object -ExpandProperty OwningProcess -Unique |
+      ForEach-Object { Stop-Process -Id $_ -Force -ErrorAction SilentlyContinue }
+    Start-Sleep -Seconds 2
+  }
   if (Test-Port 3137) { Write-Ok "FE :3137"; return }
-  Write-Step "Starting Frontend (next dev -p 3137)"
+  Write-Step "Starting Frontend (next dev -p 3137, no SKU pin)"
   $npm = (Get-Command npm.cmd -ErrorAction SilentlyContinue).Source
   if (-not $npm) { Write-Bad "npm.cmd not found"; return }
   $log = Join-Path $env:TEMP "shinrai-fe.log"
   $err = Join-Path $env:TEMP "shinrai-fe.err.log"
+  Remove-Item Env:NEXT_PUBLIC_SHINRAI_PRODUCT -ErrorAction SilentlyContinue
+  Remove-Item Env:NEXT_PUBLIC_SHINRAI_SKU_LOCKED -ErrorAction SilentlyContinue
   Start-Process -FilePath $npm -ArgumentList @("run", "dev", "--", "-p", "3137") -WorkingDirectory $FeDir `
     -RedirectStandardOutput $log -RedirectStandardError $err -WindowStyle Hidden | Out-Null
   for ($i = 0; $i -lt 40; $i++) {
@@ -379,36 +350,20 @@ function Ensure-Factory {
   }
   $env:SHINRAI_BE_GENIUS_URL = "http://host.docker.internal:8910/v1"
   $env:SHINRAI_UNLIMITED_OCR_URL = "http://host.docker.internal:9010"
+  # Web backend lives on the H200 and reaches the laptop through the :8230
+  # tunnel forward. Core only PROBES it for the health surface - the actual
+  # searching is done by Hermes, on the H200, loopback-local to SearXNG.
+  $env:SHINRAI_BE_SEARXNG_URL = "http://host.docker.internal:8230"
   $env:FACTORY_INGEST_URL = "http://host.docker.internal:8209"
-  # Factory VLM = Qwen9B. URLs always set; auto-warm agent starts H200 Qwen when
-  # Pipeline A misses confidence and Feature Recognition needs the VLM.
-  $env:FACTORY_VISION_BACKEND = "qwen9b"
-  $env:FACTORY_WORKER_DEFAULT = "qwen9b"
-  $env:FACTORY_QWEN9B_VL_MODEL = "qwen35-9b-vision"
-  $env:FACTORY_QWEN9B_DOC_MODEL = "qwen35-9b-vision"
-  $env:SHINRAI_CUTOVER_ENABLE_QWEN = "1"
-  $env:FACTORY_QWEN9B_VL_URL = "http://host.docker.internal:8009/v1"
-  $env:FACTORY_QWEN9B_DOC_URL = "http://host.docker.internal:8009/v1"
-  $env:FACTORY_QWEN_AUTO_WARM = "1"
-  $env:FACTORY_QWEN_AUTO_WARM_URL = "http://host.docker.internal:8098"
-  # Gemma 12B: sidecar today (:8005), Spark alias later (FACTORY_12B_PLANE=spark).
-  $env:FACTORY_12B_PLANE = "sidecar"
-  $env:FACTORY_12B_VISION_URL = "http://host.docker.internal:8005/v1"
-  $env:FACTORY_12B_VISION_MODEL = "factory-vision"
-  $env:FACTORY_12B_AUTO_WARM = "1"
-  $env:FACTORY_12B_AUTO_WARM_URL = "http://host.docker.internal:8098"
-  if (Test-Http "http://127.0.0.1:8009/v1/models") {
-    Write-Step "Factory VLM = Qwen9B (already warm :8009)"
-  } else {
-    Write-Step "Factory VLM = Qwen9B (auto-warm via :8098 when Pipeline A needs VLM)"
-  }
-  if (Test-Http "http://127.0.0.1:8005/v1/models") {
-    Write-Step "Gemma12B vision :8005 already warm (tunnel)"
-  } else {
-    Write-Step "Gemma12B vision :8005 cold-ok (auto-warm via :8098 /warm-12b)"
-  }
+  $env:FACTORY_PIPELINE_MODE = "pipeline_a"
+  $env:FACTORY_VISION_BACKEND = "genius"
+  $env:FACTORY_WORKER_DEFAULT = "genius"
+  $env:FACTORY_QWEN_AUTO_WARM = "0"
+  $env:FACTORY_12B_AUTO_WARM = "0"
+  $env:SHINRAI_CUTOVER_ENABLE_QWEN = "0"
+  Write-Step "Factory VLM = Pipeline A + genius :8910 (1 GPU, no Qwen/12B)"
   if ($WithQwen) {
-    Write-Step "WithQwen is deprecated - auto-warm is always enabled"
+    Write-Warn "WithQwen ignored on 1-GPU plane"
   }
 
   Push-Location $RepoRoot
@@ -455,22 +410,22 @@ function Show-Matrix {
     @{ n = "Core"; p = 3001; u = "http://127.0.0.1:3001/health"; opt = $false },
     # Next.js sometimes slow on first HTTP — TCP listen is enough for "up"
     @{ n = "FE"; p = 3137; u = $null; opt = $false },
-    @{ n = "Hermes"; p = 8801; u = "http://127.0.0.1:8801/health"; opt = $false },
+    @{ n = "Hermes corp"; p = 8801; u = "http://127.0.0.1:8801/health"; opt = $true },
+    @{ n = "Hermes edu"; p = 8802; u = "http://127.0.0.1:8802/health"; opt = $true },
+    @{ n = "Hermes factory"; p = 8805; u = "http://127.0.0.1:8805/health"; opt = $true },
+    @{ n = "Hermes warm"; p = 8899; u = "http://127.0.0.1:8899/health"; opt = $true },
     @{ n = "GBrain"; p = 8210; u = "http://127.0.0.1:8210/health"; opt = $false },
     @{ n = "Factory API"; p = 8420; u = "http://127.0.0.1:8420/health"; opt = $false },
     @{ n = "Factory render"; p = 8421; u = "http://127.0.0.1:8421/health"; opt = $false },
     @{ n = "Factory compile"; p = 8422; u = "http://127.0.0.1:8422/health"; opt = $false },
     @{ n = "Spark (tunnel)"; p = 8900; u = "http://127.0.0.1:8900/health"; opt = $false },
     @{ n = "Genius (tunnel)"; p = 8910; u = "http://127.0.0.1:8910/health"; opt = $false },
-    @{ n = "SIL (tunnel)"; p = 8700; u = "http://127.0.0.1:8700/health"; opt = $false },
-    # OCR may be cold if H200 skipped it — fail-soft for laptop matrix (ingest/Paddle still work)
-    @{ n = "OCR (tunnel)"; p = 9010; u = "http://127.0.0.1:9010/health"; opt = $true },
-    @{ n = "ASR (tunnel)"; p = 8211; u = "http://127.0.0.1:8211/health"; opt = $false },
+    @{ n = "SIL (tunnel)"; p = 8700; u = "http://127.0.0.1:8700/health"; opt = $true },
+    @{ n = "OCR (tunnel)"; p = 9010; u = "http://127.0.0.1:9010/health"; opt = $false },
+    @{ n = "ASR (tunnel)"; p = 8211; u = "http://127.0.0.1:8211/health"; opt = $true },
     @{ n = "Ingest (tunnel)"; p = 8209; u = "http://127.0.0.1:8209/health"; opt = $false },
     @{ n = "Paddle (tunnel)"; p = 8829; u = $null; opt = $true },
-    @{ n = "VLM warm agent"; p = 8098; u = "http://127.0.0.1:8098/health"; opt = $false },
-    @{ n = "Qwen VLM"; p = 8009; u = "http://127.0.0.1:8009/v1/models"; opt = $true },
-    @{ n = "Gemma12B vision"; p = 8005; u = "http://127.0.0.1:8005/v1/models"; opt = $true }
+    @{ n = "SearXNG (tunnel)"; p = 8230; u = "http://127.0.0.1:8230/healthz"; opt = $true }
   )
   $fail = 0
   foreach ($r in $rows) {
@@ -487,10 +442,16 @@ function Show-Matrix {
       $fail++
     }
   }
+  $hermesHot = @("http://127.0.0.1:8801/health", "http://127.0.0.1:8802/health", "http://127.0.0.1:8805/health") |
+    Where-Object { Test-Http $_ }
+  if ($hermesHot.Count -eq 0) {
+    Write-Bad "Hermes SKU mutex: none of :8801/:8802/:8805 is hot"
+    $fail++
+  }
   Write-Host ""
   Write-Host "STEP 1 (H200): bash ops/shinrai-h200-up.sh --status" -ForegroundColor DarkGray
-  Write-Host "Spark scheduler + KV: on H200 (tunnel :8900)." -ForegroundColor DarkGray
-  Write-Host "Qwen :8009 / Gemma12B :8005: cold-ok; auto-warm via :8098 (/warm, /warm-12b)." -ForegroundColor DarkGray
+  Write-Host "STEP 2 (tunnel): powershell -File ops/shinrai-tunnel-up.ps1 -Watch" -ForegroundColor DarkGray
+  Write-Host "1 GPU: Spark+OCR on H200. Qwen/12B stay off. Hermes/GBrain via tunnel." -ForegroundColor DarkGray
   return $fail
 }
 
@@ -503,13 +464,20 @@ if ($DownFactory) {
 
 if ($Up) {
   Ensure-Tunnel
-  Ensure-QwenWarmAgent
+  if (Test-Path $BeEnv) {
+    $prevWarm = Get-DotEnvValue $BeEnv "SHINRAI_HERMES_WARM_URL"
+    Set-DotEnvValue $BeEnv "SHINRAI_HERMES_WARM_URL" "http://127.0.0.1:8899"
+    if ($prevWarm -ne "http://127.0.0.1:8899" -and (Test-Http "http://127.0.0.1:3001/health")) {
+      Write-Step "Restarting Core so it reloads SHINRAI_HERMES_WARM_URL"
+      Get-NetTCPConnection -LocalPort 3001 -State Listen -ErrorAction SilentlyContinue |
+        Select-Object -ExpandProperty OwningProcess -Unique |
+        ForEach-Object { Stop-Process -Id $_ -Force -ErrorAction SilentlyContinue }
+      Start-Sleep -Seconds 2
+    }
+  }
   Ensure-Core
   Ensure-Fe
-  Ensure-Hermes
-  Ensure-GBrain
   Ensure-Factory
-  # Long Factory docker builds can outlive a flaky FE probe — re-ensure before matrix.
   if (-not (Test-Port 3137)) { Ensure-Fe }
 }
 

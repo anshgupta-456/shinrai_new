@@ -1,0 +1,125 @@
+# Factory drawing VLM — Qwen3-VL-30B-A3B (CADIMPROVEMENTPLAN20260828 §7.1).
+#
+# THE MANIFEST IS THE PLUGIN. No Python in this repository names this family; identity lives
+# here. Operator stages weights beside this file; Spark never invents digests or downloads.
+#
+# ─── WHY THIS FAMILY ────────────────────────────────────────────────────────────────────────
+# Apache-2.0 (passes the licence gate that killed MinerU and Marker/Surya). MoE with ~3B
+# ACTIVE parameters, which is the number that matters on a DGX Spark: decode is bandwidth-
+# bound at ~273 GB/s, and a DENSE 32B decodes at ~8-12 tok/s there — do not ship one. The
+# same bandwidth carries a ~3B active MoE at a usable rate while giving the drawing lane a
+# 30B-class model's reading.
+#
+# ─── NOT ENABLABLE YET, AND THIS IS THE POINT ───────────────────────────────────────────────
+# Every [UNMEASURED] field below is a number nobody has weighed on the Spark box. The plan is
+# explicit that KV terms must be measured ON THE BOX under the production KV flags
+# (-ctk q8_0 -ctv q4_0), the same procedure that produced the genius's terms, and that numbers
+# measured on other hardware must not be carried into a manifest. So they are not: the
+# placeholders are labelled, the artefact digests are absent, and `staging_required` below
+# lists exactly what an operator must produce before this alias can be bound.
+#
+# Admission prices a load from these numbers. A manifest that guessed them would not fail
+# loudly — it would over- or under-reserve, and the failure would surface as the genius being
+# pressured or as a load that fits and then OOMs mid-prefill. Guessing here is worse than the
+# blank.
+#
+# Staging (operator, on the Spark box):
+#   1. stage GGUF + mmproj beside this file; record sha256 + size under `artefacts`
+#   2. sweep KV at the production flags; record kv_bytes_per_token + kv_seq_const_bytes
+#   3. measure weight_bytes as the sum of the staged files
+#   4. only then: ops/spark-role-bind.sh bind vision <plugin>
+#
+# Spark residency alias (admin flip): factory-vlm
+# Role name for bind/status: vision (aliases_for → factory-vlm)
+# Engine OpenAI --alias (Factory client model id): qwen3-vl-30b-a3b
+#
+# Residency: auxiliary + warm. Does NOT consume max_llm_residents (genius remains the sole
+# LLM). §7.3 asks for unload-on-pressure rather than a timer; the timer below stays as the
+# fallback, not the policy.
+
+apiVersion: shinrai.model/v1
+kind: ModelPlugin
+
+metadata:
+  name: qwen3-vl-30b-a3b
+  version: "2026.08.28"
+  license: apache-2.0
+  producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
+
+runtime:
+  runner: llamacpp
+  runner_image: spark-engine:latest
+  min_abi: 1
+  arch: [amd64, arm64]
+  compute: [sm_90, sm_121]
+  mmproj: mmproj.gguf
+  served_name: qwen3-vl-30b-a3b
+  disable_thinking: true
+
+capabilities:
+  modalities: [text, vision]
+  features: [chat, json_mode, streaming]
+  languages: [ja, en]
+  # §7.2 caps the extraction lane at 32K. A drawing document does not need more, and the KV
+  # a larger window reserves comes straight out of the genius's headroom.
+  max_context: 32768
+  supports_chunked_prefill: true
+
+  chat_template:
+    system_role: native
+    system:
+      prefix: "<|im_start|>system\n"
+      suffix: "<|im_end|>\n"
+    user:
+      prefix: "<|im_start|>user\n"
+      suffix: "<|im_end|>\n"
+    assistant:
+      prefix: "<|im_start|>assistant\n"
+      suffix: "<|im_end|>\n"
+    generation_prefix: "<|im_start|>assistant\n"
+    stop: ["<|im_end|>"]
+
+resources:
+  quantization: q4_k_m
+  # [UNMEASURED] ~18 GiB is the q4 figure from the model card, NOT a measurement of staged
+  # files. Replace with the summed byte count of the artefacts actually staged.
+  weight_bytes: 19327352832
+  # [UNMEASURED] placeholders. The plan's §7.1 requires a two-term sweep on the Spark box at
+  # -ctk q8_0 -ctv q4_0. ~50 KiB/token at q8 is the card-derived estimate that motivated the
+  # budget arithmetic (four 24K jobs ~= 5 GiB); it is not a device measurement and admission
+  # must not be allowed to price a real load from it.
+  kv_bytes_per_token: 51200
+  kv_seq_const_bytes: 67108864
+  attention: full
+  cost_model: batch_working_set
+  activation_high_water_bytes: 2147483648
+
+policy:
+  tier: warm
+  residency_class: auxiliary
+  # §7.3.2 — the timer is the FALLBACK, not the policy. Re-colding the VLM over every lunch
+  # break buys nothing while the pool is uncontended; unload-on-memory-pressure is what the
+  # budget manager's reservation machinery is for. The timer is long enough that a normal
+  # working day does not re-cold it, and short enough that an idle overnight box releases.
+  idle_timeout_s: 14400
+  eviction_priority: 40
+  # §7.3.6 — genius is never evicted. Load priority below the genius's, and the reservation
+  # this alias takes must be able to fail closed rather than pressure pinned weights.
+  load_priority: 70
+  minimum_residency: false
+  # §7.3.4 — the actual chat-lag mechanism. A 10K-token vision prefill monopolises the GPU
+  # for seconds and stalls genius decode mid-sentence. Two concurrent extractions, chunked
+  # prefill, and the micro-batch cap in the engine args keep decode steps interleaved.
+  max_concurrent_sequences: 2
+  max_context_per_session: 32768
+  max_batch_width: 2
+  forbidden_flags: ["--no-mmap"]
+
+health:
+  readiness_probe: generate_one_token
+  warmup_prompts: 0
+  slo_p95_first_token_ms: 3000
+
+privacy:
+  stateless: true
+  writable_paths: ["/dev/shm/spark"]

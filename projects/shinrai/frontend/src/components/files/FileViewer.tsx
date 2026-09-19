@@ -6,9 +6,9 @@
  * Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
  *
  * Two view modes (toggle in the header, default = Original):
- *  • Original — PDF/image → real rendered pages (sidecar /render via the BE,
- *    ns-gated) with page navigation; office/text → a FAITHFUL structured
- *    preview (paragraphs + real tables) via the sidecar /preview lane
+ *  • Original — PDF → stored bytes in the browser PDF viewer; images → sidecar
+ *    /render pages (ns-gated) with page navigation; office/text → a FAITHFUL
+ *    structured preview (paragraphs + real tables) via the sidecar /preview lane
  *    (python-docx/openpyxl/csv — NOT flat text).
  *  • Extracted text — the GBrain-extracted concatenated chunk text.
  * Records (minutes/grade/exam/transcript) → their payload from meta.
@@ -18,9 +18,12 @@ import { Markdown } from "@/components/trace/Markdown";
 import { SkeletonFilePage } from "@/components/ui/Skeleton";
 import { useApp } from "@/lib/app-context";
 import { productPath } from "@/lib/product-routes";
+import { parseFileQuality, qualityChip } from "@/lib/fileQuality";
+import { fileHasExtractedView } from "@/lib/fileExtractedView";
 import {
     getFileContent,
     getFilePage,
+    getFilePdf,
     getFilePreview,
     getFileText,
     type FilePreview,
@@ -29,10 +32,23 @@ import {
 } from "@/lib/coreClient";
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { FileDocViewer } from "@/components/files/FileDocViewer";
 
 const RENDERABLE = /\.(pdf|png|jpe?g|gif|webp|tiff?)$/i;
 const IMAGE = /\.(png|jpe?g|gif|webp|tiff?)$/i;
 const TEXTUAL = /\.(txt|md|csv|json|log)$/i;
+// Formats the ingest sidecar can render to PDF for a faithful preview. Mirrors
+// ingest/shinrai_ingest/office_pdf.py and routes/files.ts OFFICE_CONVERTIBLE.
+const OFFICE = /\.(pptx?|odp|docx?|odt|rtf|xlsx?|ods|csv|tsv)$/i;
+
+/** `blob_ext` is stored with a leading dot; filename fallback has one too. */
+function originalExt(row: FileRow, meta: Record<string, unknown>): string {
+    const fromMeta = typeof meta.blob_ext === "string" ? meta.blob_ext.trim() : "";
+    const fromName = row.name.includes(".") ? row.name.slice(row.name.lastIndexOf(".")) : "";
+    const raw = (fromMeta || fromName).toLowerCase();
+    if (!raw) return "";
+    return raw.startsWith(".") ? raw : `.${raw}`;
+}
 
 type ViewMode = "original" | "extracted";
 
@@ -117,14 +133,24 @@ export function FileViewer({ row, onClose }: { row: FileRow; onClose: () => void
     const [text, setText] = useState<string | null>(null);
     const [preview, setPreview] = useState<FilePreview | null>(null);
     const [extracted, setExtracted] = useState<string | null>(null);
+    const [pdfUrl, setPdfUrl] = useState<string | null>(null);
     const [unavailable, setUnavailable] = useState(false);
+    // Set when the converted-PDF fetch fails (no LibreOffice on the host, or a
+    // document it cannot read) so the viewer degrades to the parsed preview.
+    const [officeFailed, setOfficeFailed] = useState(false);
     const [mode, setMode] = useState<ViewMode>("original");
+    const [extractedGen, setExtractedGen] = useState(0);
     const urlRef = useRef<string | null>(null);
     const meta = metaOf(row);
-    const hasBlob = typeof meta.blob_ext === "string";
-    const blobExt = String(meta.blob_ext ?? "");
-    const renderable = hasBlob && RENDERABLE.test(blobExt);
-    const isImage = hasBlob && IMAGE.test(blobExt);
+    const blobExt = originalExt(row, meta);
+    const hasBlob = typeof meta.blob_ext === "string" && meta.blob_ext.length > 0;
+    const renderable = RENDERABLE.test(blobExt);
+    const isPdf = blobExt === ".pdf";
+    const isImage = IMAGE.test(blobExt);
+    // An office document is SHOWN as its LibreOffice render (same pdf.js viewer
+    // as PDFs). If the host has no converter the BE answers 503 and we fall
+    // back to the reconstructed preview rather than an empty frame.
+    const isOffice = hasBlob && !isPdf && OFFICE.test(blobExt);
     const textual = hasBlob && TEXTUAL.test(blobExt);
     const recordMd =
         typeof meta.minutes_md === "string"
@@ -133,12 +159,15 @@ export function FileViewer({ row, onClose }: { row: FileRow; onClose: () => void
               ? meta.feedback
               : null;
     const chunksIndexed =
-        typeof meta.chunks_indexed === "number" ? meta.chunks_indexed : 0;
+        typeof meta.chunks_indexed === "number"
+            ? meta.chunks_indexed
+            : Number(meta.chunks_indexed) || 0;
     const pageCount = typeof meta.page_count === "number" ? meta.page_count : null;
+    const quality = qualityChip(parseFileQuality(meta), locale === "ja");
     const extractable =
         !renderable && !textual && !recordMd && (chunksIndexed > 0 || hasBlob);
     const previewable = (textual || extractable) && !recordMd;
-    const hasExtractedView = !recordMd && !isImage && (chunksIndexed > 0 || textual || extractable);
+    const hasExtractedView = fileHasExtractedView(row);
     const showToggle = hasExtractedView && (renderable || previewable);
 
     const copy = useMemo(
@@ -172,7 +201,10 @@ export function FileViewer({ row, onClose }: { row: FileRow; onClose: () => void
         setText(null);
         setPreview(null);
         setExtracted(null);
+        setPdfUrl(null);
         setUnavailable(false);
+        setOfficeFailed(false);
+        setExtractedGen(0);
         setMode("original");
     }, [row.file_id]);
 
@@ -186,8 +218,10 @@ export function FileViewer({ row, onClose }: { row: FileRow; onClose: () => void
                 if (cancelled) return;
                 if (t === null || t === "") {
                     setUnavailable(true);
+                    setExtracted(null);
                     return;
                 }
+                setUnavailable(false);
                 setExtracted(t.slice(0, 100_000));
             });
             return () => {
@@ -195,7 +229,30 @@ export function FileViewer({ row, onClose }: { row: FileRow; onClose: () => void
             };
         }
 
-        if (renderable) {
+        if (mode === "original" && (isPdf || isOffice)) {
+            // Both land in the browser's own PDF viewer: PDFs as stored, office
+            // documents as their LibreOffice render. One viewer, one set of
+            // controls (thumbnails, page nav, download, print).
+            const loadPdf = isPdf ? getFileContent : getFilePdf;
+            void loadPdf(opts, row.file_id).then((b) => {
+                if (cancelled) return;
+                if (!b) {
+                    // No converter on the host (503) → fall back to the parsed
+                    // preview; a missing PDF is simply unavailable.
+                    if (isOffice) setOfficeFailed(true);
+                    else setUnavailable(true);
+                    return;
+                }
+                const typed =
+                    b.type && b.type !== "application/octet-stream"
+                        ? b
+                        : new Blob([b], { type: "application/pdf" });
+                if (urlRef.current) URL.revokeObjectURL(urlRef.current);
+                const url = URL.createObjectURL(typed);
+                urlRef.current = url;
+                setPdfUrl(url);
+            });
+        } else if (renderable) {
             void getFilePage(opts, row.file_id, page).then((r) => {
                 if (cancelled || !r) {
                     if (r) URL.revokeObjectURL(r.url);
@@ -231,7 +288,7 @@ export function FileViewer({ row, onClose }: { row: FileRow; onClose: () => void
             cancelled = true;
         };
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [row.file_id, page, mode, renderable, previewable, textual, session?.token, product]);
+    }, [row.file_id, row.meta, page, mode, extractedGen, renderable, previewable, textual, isPdf, hasBlob, session?.token, product]);
 
     useEffect(
         () => () => {
@@ -244,7 +301,9 @@ export function FileViewer({ row, onClose }: { row: FileRow; onClose: () => void
         mode === "original" &&
         !unavailable &&
         !recordMd &&
-        ((renderable && !img) || (previewable && preview === null && text === null));
+        (((isPdf || (isOffice && !officeFailed)) && !pdfUrl) ||
+            (renderable && !isPdf && !img) ||
+            (previewable && preview === null && text === null));
     const loadingExtracted = mode === "extracted" && extracted === null && !unavailable;
     const totalPages = pageCount ?? img?.pageCount ?? 1;
 
@@ -255,6 +314,15 @@ export function FileViewer({ row, onClose }: { row: FileRow; onClose: () => void
                     <h2 className="files-viewer-title">{displayName(row)}</h2>
                     {chunksIndexed > 0 && (
                         <p className="files-viewer-indexed">{copy.indexedNote(chunksIndexed)}</p>
+                    )}
+                    {quality && (
+                        <p
+                            className="files-viewer-indexed"
+                            data-quality={quality.kind}
+                            title={quality.label}
+                        >
+                            {quality.label}
+                        </p>
                     )}
                 </div>
                 <div className="files-viewer-controls">
@@ -283,6 +351,8 @@ export function FileViewer({ row, onClose }: { row: FileRow; onClose: () => void
                                 className={`files-view-tab ${mode === "extracted" ? "files-view-tab-active" : ""}`}
                                 onClick={() => {
                                     setUnavailable(false);
+                                    setExtracted(null);
+                                    setExtractedGen((n) => n + 1);
                                     setMode("extracted");
                                 }}
                             >
@@ -326,7 +396,14 @@ export function FileViewer({ row, onClose }: { row: FileRow; onClose: () => void
                 </div>
             </header>
             <div className="files-viewer-body min-h-0 flex-1 overflow-y-auto">
-                {mode === "original" && renderable && img && (
+                {mode === "original" && (isPdf || (isOffice && !officeFailed)) && pdfUrl && (
+                    /* No browser PDF plugin: its chrome lives inside the iframe
+                       where our CSS cannot reach, so the app ended in Chrome
+                       grey. We draw the pages and keep the same controls —
+                       thumbnails, page box, zoom, rotate, download, print. */
+                    <FileDocViewer url={pdfUrl} name={displayName(row)} />
+                )}
+                {mode === "original" && renderable && !isPdf && img && (
                     /* eslint-disable-next-line @next/next/no-img-element */
                     <img
                         src={img.url}
@@ -334,7 +411,7 @@ export function FileViewer({ row, onClose }: { row: FileRow; onClose: () => void
                         className="files-page-image"
                     />
                 )}
-                {mode === "original" && previewable && preview && (
+                {mode === "original" && previewable && preview && (!isOffice || officeFailed) && (
                     <OfficePreview preview={preview} />
                 )}
                 {mode === "original" && previewable && !preview && text !== null && (
@@ -342,7 +419,7 @@ export function FileViewer({ row, onClose }: { row: FileRow; onClose: () => void
                 )}
                 {loadingOriginal && (
                     <div role="status" aria-live="polite" aria-label={copy.loadingOriginal}>
-                        <SkeletonFilePage pdf={renderable && !isImage} />
+                        <SkeletonFilePage pdf={(renderable || isPdf) && !isImage} />
                     </div>
                 )}
                 {mode === "extracted" && extracted !== null && (

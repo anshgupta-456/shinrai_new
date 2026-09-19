@@ -161,17 +161,30 @@ export default function ApprovalsPage() {
         { key: "rejected", label: messages.approvalsTabRejected },
     ];
 
-    const subtitle =
-        "Requests come in from mail, docs, and workflows — each packaged with the rationale, budget, and owner in one calm view.";
+    const subtitle = education
+        ? locale === "ja"
+            ? "採点と試験の確定は、印鑑で承認してから記録に残ります。"
+            : "Grades and exams become official records only after you seal them."
+        : "Requests come in from mail, docs, and workflows — each packaged with the rationale, budget, and owner in one calm view.";
+
+    const title = education
+        ? locale === "ja"
+            ? "印鑑で確定する"
+            : "Seal to commit"
+        : "Decide, with the context in front of you";
 
     return (
         // The shell's #shinrai-main is overflow-hidden — the page owns its scroll.
-        <div className="relative h-full overflow-y-auto text-slate-800">
+        <div
+            className={`relative h-full overflow-y-auto text-slate-800${
+                education ? " edu-workspace edu-approvals-page" : ""
+            }`}
+        >
             <PageJapanBackdrop />
         <div className="relative z-[1] mx-auto w-full max-w-[1600px] px-4 py-6 sm:px-6 lg:px-10">
             <PageHeader
                 eyebrow={`${messages.approvals} · 承認`}
-                title="Decide, with the context in front of you"
+                title={title}
                 subtitle={subtitle}
                 right={
                     <div className="hidden shrink-0 items-center gap-3 md:flex">
@@ -320,12 +333,9 @@ export default function ApprovalsPage() {
                                     /* REAL pending queue — the moat: 信 hanko seal + HMAC approve/reject */
                                     <div className="space-y-4 px-5 pb-5 pt-1">
                                         {rows.map((d, i) => {
-                                            let advisory: { consistency?: string; recheck_scores?: number[] } = {};
-                                            try {
-                                                advisory = JSON.parse(d.meta || "{}");
-                                            } catch {
-                                                /* display-only */
-                                            }
+                                            // The consistency verdict renders INSIDE the card now
+                                            // (ApprovalDetail), alongside the evidence verdict. Keeping
+                                            // this copy would show the same warning twice on this page.
                                             return (
                                                 <div
                                                     key={d.draft_id}
@@ -333,13 +343,6 @@ export default function ApprovalsPage() {
                                                         cardRefs.current[i] = el;
                                                     }}
                                                 >
-                                                    {advisory.consistency === "disagree" && (
-                                                        <p className="mb-2 inline-flex items-center gap-1 rounded-md bg-amber-50 px-2 py-0.5 text-[11px] font-medium text-amber-700">
-                                                            ⚠ {messages.consistencyReview}
-                                                            {Array.isArray(advisory.recheck_scores) &&
-                                                                ` (${messages.consistencyRecheck}: ${advisory.recheck_scores.join("/")})`}
-                                                        </p>
-                                                    )}
                                                     <ApprovalCard
                                                         draft={{
                                                             draft_id: d.draft_id,
@@ -347,6 +350,9 @@ export default function ApprovalsPage() {
                                                             title: d.title,
                                                             summary: d.summary,
                                                             expires_at: d.expires_at,
+                                                            body: d.body,
+                                                            body_unavailable: d.body_unavailable,
+                                                            meta: d.meta,
                                                         }}
                                                         onResolved={() => {
                                                             void reload();

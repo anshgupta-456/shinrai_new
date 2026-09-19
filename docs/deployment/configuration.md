@@ -46,6 +46,10 @@ carry the narrower per-service tables; this page is the cross-cutting index.
 | `GOOGLE_OAUTH_CLIENT_ID/_SECRET/_REDIRECT_URI` | unset | Corporate-only Google integration |
 | `SHINRAI_ALLOW_DEV_LOGIN` / `SHINRAI_DISABLE_SIGNUP` / `SHINRAI_DEMO_ONLY_AUTH` | `0` | auth posture flags |
 | `SHINRAI_ALLOWED_PRODUCTS` | — | licensed SKUs; others → 403 |
+| `SHINRAI_PRODUCTS` | corporate education | hermes homes deploy/resync/bind-all mint; unset follows `SHINRAI_ALLOWED_PRODUCTS` |
+| `SHINRAI_PUBLIC_HOST` / `SHINRAI_API_PUBLIC_HOST` | shinrai.shristyverse.com / shinrai-api.shristyverse.com | cloudflared FE/API hostnames |
+| `CLOUDFLARED_TUNNEL_ID` | workstation tunnel UUID | locally-managed tunnel id |
+| `CLOUDFLARED_CONFIG_FILE` | `~/.shinrai/cloudflared-config.yml` after deploy | compose mount; unset → repo `cloudflared-config.yml` |
 
 ## Frontend
 
@@ -53,7 +57,7 @@ carry the narrower per-service tables; this page is the cross-cutting index.
 |---|---|
 | `NEXT_PUBLIC_SHINRAI_API_BASE` | API origin override |
 | `CORE_API_PROXY_TARGET` (default `http://127.0.0.1:3001`) | `/agent/*` rewrite target |
-| `NEXT_PUBLIC_SHINRAI_PRODUCT` | single-SKU pin (hides switcher) |
+| `NEXT_PUBLIC_SHINRAI_PRODUCT` | single-SKU pin (hides switcher). Baked at `core-fe` image build; unset/empty = workstation |
 | `NEXT_PUBLIC_SHINRAI_DEV_LOGIN` / `SHINRAI_ALLOW_DEV_LOGIN` | dev-login panel / route |
 | `NEXT_PUBLIC_SHINRAI_DISABLE_SIGNUP` / `NEXT_PUBLIC_SHINRAI_FACTORY_EVAL_PANEL` | UI gates |
 
@@ -91,9 +95,19 @@ carry the narrower per-service tables; this page is the cross-cutting index.
 See the full table on [Services → Factory](../services/factory.md). Highlights:
 `FACTORY_RENDER_URL` (:8421), `FACTORY_COMPILE_URL` (:8422), `FACTORY_INGEST_URL`
 (:8209), `FACTORY_GENIUS_URL`/`FACTORY_VISION_MODEL` (`gemma-4-26b`),
-`FACTORY_PIPELINE_MODE` (`pipeline_a`), `FACTORY_PIPELINE_A_MIN_CONF` (0.72),
+`FACTORY_PIPELINE_MODE` (`pipeline_a`), every drawing reaches Qwen3.5-9B,
 `FACTORY_EUD` (0), `FACTORY_DATA_DIR`, `FACTORY_PIPELINE_TIMEOUT` (1800),
-`FACTORY_MESH_URL` (opt-in), `FACTORY_DOC_LANE` (`pixelrag`).
+`FACTORY_MESH_URL` (opt-in), `FACTORY_DOC_LANE` (`pixelrag`), `FACTORY_PAGE_TRIAGE` (`1` — one Qwen look per
+page to classify it; upgrade-only, fail-soft), `FACTORY_DIRECT_OCR_LANGUAGE` (`auto` — two-engine OCR; the
+Japanese engine transliterates Latin at high confidence and a drawing is mostly digits), `FACTORY_LOCATE_UNDECLARED`
+(`1`), `FACTORY_DOC_LOOP_RETRY_TEMPERATURE` (`0.2`), `FACTORY_FAMILY_FROM_VISION` (**`off`** — a look's shape family is recorded
+beside the OCR text's but may not supply or overrule it until measured), `FACTORY_PARTS_DRAWN_VETO` (**`0`** — the model's part count is
+recorded beside the ink count but may not withhold a split until a measured run says it should).
+
+The ingest sidecar's own `SHINRAI_OCR_LANGUAGE` is a **deployment** choice — its code default stays `ja` because
+Corporate and Education share the sidecar. Every Factory bring-up script exports `auto`
+(`h200-ingest-bringup.sh`, `phase0-box/start_ocr_ingest.sh`, `shinrai-box-plane-up.sh`,
+`shinrai-laptop-plane-up.sh`).
 
 ## Agent runtime (per home `.env`, chmod 600)
 

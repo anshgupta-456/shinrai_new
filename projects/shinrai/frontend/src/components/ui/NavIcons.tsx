@@ -145,6 +145,7 @@ const NAV_ICONS = {
     settings: NavIconSettings,
     grading: NavIconGrading,
     exams: NavIconExams,
+    gradebook: NavIconGrading,
     sketch: NavIconSketch,
     drawings: NavIconSketch,
     rfqCockpit: NavIconSketch,

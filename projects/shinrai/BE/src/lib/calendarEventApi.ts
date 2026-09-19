@@ -3,6 +3,7 @@
  * Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
  */
 import type { CalendarEventRow } from "../types/shinraiDb.d.ts";
+import { isGoogleMeetUrl } from "./google/meet.ts";
 
 export interface CalendarEventSummary {
     event_id: string;
@@ -13,12 +14,14 @@ export interface CalendarEventSummary {
     attendees: string[];
     description: string;
     status: string;
+    meet_url: string;
 }
 
 type EventMeta = {
     status?: string;
     attendees?: unknown;
     description?: string;
+    meet_url?: string;
 };
 
 function parseMeta(raw: string): EventMeta {
@@ -44,5 +47,6 @@ export function calendarRowToSummary(row: CalendarEventRow): CalendarEventSummar
         attendees,
         description: typeof meta.description === "string" ? meta.description : "",
         status: typeof meta.status === "string" && meta.status ? meta.status : "confirmed",
+        meet_url: typeof meta.meet_url === "string" && isGoogleMeetUrl(meta.meet_url) ? meta.meet_url : "",
     };
 }

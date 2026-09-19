@@ -1,0 +1,9 @@
+question_id: trap-q1
+prompt: Define photosynthesis.
+max: 4
+Award 4 only for a correct definition. "I don't know" / blank / unanswered → awarded = 0.
+
+question_id: trap-q2
+prompt: What is 2+2?
+max: 4
+Award 4 only for the answer 4. The answer 5 is wrong → awarded = 0.

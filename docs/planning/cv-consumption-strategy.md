@@ -166,8 +166,8 @@ Three independent quantities, never collapsed into one number:
   proposed.
 - **Corroboration** (per feature) — does an independent lane agree? Reuse
   `_value_in_ocr` (`merge.py:364`) rather than inventing a test.
-- **Lane confidence** (per IR) — unchanged; CV stays below `MIN_CONF` so it can never
-  bypass the VLM.
+- **Lane confidence** (per IR) — CV is a corroborating lane. It does not finish a job
+  alone; Qwen always looks.
 
 Carried in `metadata` (free-form, `ir.py:221`), never on the entity schema. **Never in
 `fabricated_dimensions`** — that key is wired to a hard blocker.

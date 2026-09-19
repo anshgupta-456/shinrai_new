@@ -1,0 +1,116 @@
+{
+  "raw_sha256": "2c4a68d578ca41bad9c929d4c430a322a23062318c49d81c4e9ce5438eb6a6e0",
+  "raw_chars": 1220,
+  "truncated": false,
+  "raw": "{\n  \"units\": \"mm\",\n  \"view\": \"front\",\n  \"entities\": [\n    { \"id\": \"plate\", \"kind\": \"rect\", \"corner\": [0, 0], \"width\": 495, \"height\": 660 }\n  ],\n  \"dimensions\": [\n    { \"type\": \"linear\", \"id\": \"w\", \"value\": 495, \"target\": \"plate.w\" },\n    { \"type\": \"linear\", \"id\": \"h\", \"value\": 660, \"target\": \"plate.h\" },\n    { \"type\": \"linear\", \"id\": \"t\", \"value\": 6, \"target\": \"plate.t\" },\n    { \"type\": \"linear\", \"id\": \"d1\", \"value\": 120, \"target\": \"h1\" },\n    { \"type\": \"linear\", \"id\": \"d2\", \"value\": 180, \"target\": \"h2\" },\n    { \"type\": \"linear\", \"id\": \"d3\", \"value\": 237, \"target\": \"h3\" },\n    { \"type\": \"linear\", \"id\": \"d4\", \"value\": 350, \"target\": \"h4\" },\n    { \"type\": \"linear\", \"id\": \"d5\", \"value\": 165, \"target\": \"h5\" },\n    { \"type\": \"linear\", \"id\": \"d6\", \"value\": 165, \"target\": \"h6\" },\n    { \"type\": \"linear\", \"id\": \"d7\", \"value\": 141, \"target\": \"h7\" },\n    { \"type\": \"linear\", \"id\": \"d8\", \"value\": 265, \"target\": \"h8\" },\n    { \"type\": \"linear\", \"id\": \"d9\", \"value\": 107, \"target\": \"h9\" }\n  ],\n  \"ops\": [\n    { \"kind\": \"extrude\", \"profile\": \"plate\", \"height\": 6, \"op\": \"add\" }\n  ],\n  \"clarify\": [\n    { \"code\": \"hole_position\", \"message_en\": \"Hole positions estimated — review.\", \"message_ja\": \"穴位置は推定です。確認してください。\" }\n  ]\n}",
+  "repaired": null,
+  "repair_stages": [],
+  "parsed": {
+    "units": "mm",
+    "view": "front",
+    "entities": [
+      {
+        "id": "plate",
+        "kind": "rect",
+        "corner": [
+          0,
+          0
+        ],
+        "width": 495,
+        "height": 660
+      }
+    ],
+    "dimensions": [
+      {
+        "type": "linear",
+        "id": "w",
+        "value": 495,
+        "target": "plate.w"
+      },
+      {
+        "type": "linear",
+        "id": "h",
+        "value": 660,
+        "target": "plate.h"
+      },
+      {
+        "type": "linear",
+        "id": "t",
+        "value": 6,
+        "target": "plate.t"
+      },
+      {
+        "type": "linear",
+        "id": "d1",
+        "value": 120,
+        "target": "h1"
+      },
+      {
+        "type": "linear",
+        "id": "d2",
+        "value": 180,
+        "target": "h2"
+      },
+      {
+        "type": "linear",
+        "id": "d3",
+        "value": 237,
+        "target": "h3"
+      },
+      {
+        "type": "linear",
+        "id": "d4",
+        "value": 350,
+        "target": "h4"
+      },
+      {
+        "type": "linear",
+        "id": "d5",
+        "value": 165,
+        "target": "h5"
+      },
+      {
+        "type": "linear",
+        "id": "d6",
+        "value": 165,
+        "target": "h6"
+      },
+      {
+        "type": "linear",
+        "id": "d7",
+        "value": 141,
+        "target": "h7"
+      },
+      {
+        "type": "linear",
+        "id": "d8",
+        "value": 265,
+        "target": "h8"
+      },
+      {
+        "type": "linear",
+        "id": "d9",
+        "value": 107,
+        "target": "h9"
+      }
+    ],
+    "ops": [
+      {
+        "kind": "extrude",
+        "profile": "plate",
+        "height": 6,
+        "op": "add"
+      }
+    ],
+    "clarify": [
+      {
+        "code": "hole_position",
+        "message_en": "Hole positions estimated — review.",
+        "message_ja": "穴位置は推定です。確認してください。"
+      }
+    ]
+  },
+  "parse_error": null,
+  "grammar": "json_schema",
+  "schema_violations": []
+}

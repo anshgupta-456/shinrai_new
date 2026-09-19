@@ -1,0 +1,44 @@
+[
+  {
+    "stem": "2 + 2 = ?",
+    "choices": ["3", "4", "5", "22"],
+    "answer": "B",
+    "points": 1
+  },
+  {
+    "stem": "The capital of Japan is",
+    "choices": ["Osaka", "Kyoto", "Tokyo", "Nagoya"],
+    "answer": "C",
+    "points": 1
+  },
+  {
+    "stem": "H2O is commonly known as",
+    "choices": ["oxygen", "hydrogen", "water", "salt"],
+    "answer": "C",
+    "points": 1
+  },
+  {
+    "stem": "How many days are in a week?",
+    "choices": ["5", "6", "7", "10"],
+    "answer": "C",
+    "points": 1
+  },
+  {
+    "stem": "The Earth orbits the",
+    "choices": ["Moon", "Sun", "Mars", "Venus"],
+    "answer": "B",
+    "points": 1
+  },
+  {
+    "stem": "日本語で「水」の英語は？",
+    "choices": ["fire", "water", "tree", "wind"],
+    "answer": "B",
+    "points": 1
+  },
+  {
+    "stem": "1 metre is how many centimetres?",
+    "choices": ["10", "100", "1000", "0.01"],
+    "answer": "B",
+    "points": 1
+  }
+]

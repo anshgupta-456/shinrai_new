@@ -2,7 +2,7 @@
 
 import { useApp } from "@/lib/app-context";
 import { switchProduct } from "@/lib/coreClient";
-import { productPath, redirectProductForPath, pathSegment, slugToProduct } from "@/lib/product-routes";
+import { productPath, redirectProductForPath, pathSegment, slugToProduct, pinnedShellRedirect } from "@/lib/product-routes";
 import { useParams, usePathname, useRouter } from "next/navigation";
 import { useEffect } from "react";
 
@@ -11,9 +11,11 @@ export default function ProductLayout({ children }: { children: React.ReactNode 
     const params = useParams();
     const pathname = usePathname();
     const router = useRouter();
-    const { session, setSession } = useApp();
+    const { session, setSession, skuPin } = useApp();
     const urlProduct = slugToProduct(String(params.product ?? ""));
-    const foreignProduct = urlProduct ? redirectProductForPath(urlProduct, pathname) : null;
+    const pinnedBounce = pinnedShellRedirect(urlProduct, pathname, skuPin);
+    const foreignProduct =
+        skuPin === null && urlProduct ? redirectProductForPath(urlProduct, pathname) : null;
     const sessionMismatch =
         !!session &&
         !!urlProduct &&
@@ -21,6 +23,12 @@ export default function ProductLayout({ children }: { children: React.ReactNode 
 
     useEffect(() => {
         let cancelled = false;
+        if (pinnedBounce) {
+            router.replace(productPath(pinnedBounce.product, pinnedBounce.segment));
+            return () => {
+                cancelled = true;
+            };
+        }
         if (!urlProduct) {
             router.replace(productPath("corporate", "home"));
             return () => {
@@ -52,8 +60,15 @@ export default function ProductLayout({ children }: { children: React.ReactNode 
         return () => {
             cancelled = true;
         };
-    }, [urlProduct, pathname, foreignProduct, session, setSession, router]);
+    }, [urlProduct, pathname, foreignProduct, pinnedBounce, session, setSession, router]);
 
+    if (pinnedBounce) {
+        return (
+            <div className="flex h-full min-h-0 flex-1 items-center justify-center text-sm text-[var(--color-muted)]">
+                SHINRAI
+            </div>
+        );
+    }
     if (!urlProduct) return null;
     if (foreignProduct || sessionMismatch) {
         return (

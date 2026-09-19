@@ -11,6 +11,11 @@ This page gets the **product shell** (backend + frontend) running locally. The
 model plane (genius, embed, rerank) and GPU services run on the workstation; for
 most product work you can point at a running GBrain or stub the AI calls.
 
+!!! tip "Bring the whole stack up"
+    For a copy-paste **manual start** (Windows) and **SSH start** (workstation or
+    a generic Linux GPU box), use
+    [Start the stack (manual + SSH)](../RUNBOOK-STARTUP.md).
+
 !!! note "Two-machine model"
     The canonical dev split is a **thin dev terminal** (edit, typecheck, unit tests,
     git) + the **workstation `shristyverse-win`** (RTX 6000 Ada 48 GB) that runs all
@@ -116,8 +121,8 @@ Engineering docs for this site live under `docs/` and build with [MkDocs Materia
 
 !!! tip "Already have mkdocs?"
     If `mkdocs --version` works, skip install and run **`mkdocs serve`** from the
-    repo root. Open **http://127.0.0.1:8000** — **Pipelines → Meetings → Workflow**
-    is the meetings guide.
+    repo root. Open **http://127.0.0.1:8000** — **Pipelines → Meetings → SHINRAI Meet**
+    is the GMeet companion / in-person guide; **Workflow** is the ASR → minutes pipeline.
 
 **Windows (recommended — isolated venv, Python 3.13):**
 

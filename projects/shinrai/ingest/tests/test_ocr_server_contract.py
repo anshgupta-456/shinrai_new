@@ -81,7 +81,110 @@ def test_language_normalization():
     assert fmt.normalize_language("ja") == "japan"
     assert fmt.normalize_language("JA") == "japan"
     assert fmt.normalize_language("en") == "en"
+    assert fmt.normalize_language("auto") == "auto"
     assert fmt.normalize_language("xx") == "xx"
+
+
+# ── auto language selection (pure) ──────────────────────────────────────────
+def _items(*texts: str) -> list[dict]:
+    return [{"text": t, "bbox": [0, 0, 1, 1], "confidence": 0.9} for t in texts]
+
+
+# verbatim from the live JA engine on an English terminal screenshot
+# (WhatsApp Image 2026-08-17, 2026-08-21): "macro avg" -> "MaCrO コVB".
+_JA_ENGINE_ON_LATIN = _items(
+    "ENSEIIBLE", "TEST", "「5", "members.", "held-out", "30％",
+    "Precision", "Fecall", "F1-score", "Support", "ō.608", "1.932",
+    "MaCrO", "コVB", "Weighted", "日Vg", "0：365",
+)
+_TRUE_JA_PAGE = _items("請求書", "株式会社スリスティバース", "合計金額", "2026年8月21日")
+
+
+def test_latin_page_read_by_the_ja_engine_is_detected():
+    assert fmt.prefers_latin_engine(_JA_ENGINE_ON_LATIN) is True
+
+
+def test_a_mostly_latin_page_with_scattered_lookalikes_is_detected():
+    """THE regression: a dealer price list scored 0.0506 against a 0.05 gate.
+
+    Six thousandths kept the second pass from running, so the extract read
+    "エD-!" and "12円間" where the page says "HD-1" and blank. Items below are
+    verbatim from that page's JA-engine output (2026-08-22), so the ratio this
+    asserts is the real one, not an invented balance.
+    """
+    page = _items(
+        "Save",
+        "SuperPack",
+        "Tree",
+        "Save",
+        "GOLD",
+        "Earth",
+        "Dealer",
+        "price",
+        "list",
+        "W.e.f.",
+        "01-09-2025",
+        "HD",
+        "SUPER",
+        "PACK",
+        "DOOR",
+        "FRAME",
+        "MADE",
+        "UP",
+        "0F",
+        "WPC",
+        "PRODUCT",
+        "CODE",
+        "SIZE(MIM)",
+        "RATE",
+        "(RFT)",
+        "SEALING",
+        "DETAIL",
+        "321日",
+        "エD-!",
+        "75×50",
+        "100",
+        "12円間",
+        "50",
+        "321日",
+        "HD-2",
+        "100X63",
+        "176",
+        "12円町",
+        "100",
+        "331町",
+        "エロ-ク",
+    )
+    assert fmt.cjk_ratio(page) > 0.05, "fixture must exceed the old gate"
+    assert fmt.prefers_latin_engine(page) is True
+
+
+def test_a_real_japanese_page_keeps_the_ja_engine():
+    assert fmt.prefers_latin_engine(_TRUE_JA_PAGE) is False
+
+
+def test_empty_page_never_triggers_a_second_pass():
+    assert fmt.prefers_latin_engine([]) is False
+    assert fmt.prefers_latin_engine(_items("", "  ")) is False
+
+
+def test_latin_result_is_kept_when_it_covers_the_page():
+    latin = _items("ENSEMBLE", "TEST", "5", "members,", "held-out", "30%",
+                   "precision", "recall", "f1-score", "support", "0.608", "0.932",
+                   "macro", "avg", "weighted", "avg", "0.365")
+    picked, used = fmt.pick_latin_result(_JA_ENGINE_ON_LATIN, latin)
+    assert used is True
+    assert picked is latin
+
+
+def test_a_failed_latin_pass_never_replaces_the_primary_read():
+    picked, used = fmt.pick_latin_result(_JA_ENGINE_ON_LATIN, [])
+    assert used is False
+    assert picked is _JA_ENGINE_ON_LATIN
+    # detector found only a fragment → not a better read
+    picked, used = fmt.pick_latin_result(_JA_ENGINE_ON_LATIN, _items("TEST"))
+    assert used is False
+    assert picked is _JA_ENGINE_ON_LATIN
 
 
 # ── imageprep: the detector resolution contract (pure) ───────────────────────

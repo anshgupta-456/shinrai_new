@@ -1,6 +1,19 @@
 #!/usr/bin/env bash
 # Fix core-be env (Google OAuth + secrets) without full rebuild.
 set -euo pipefail
+
+# ── AUTH BOUNDARY: scrub ambient secrets BEFORE the first subprocess ─────────
+# Added by b6db35cd "fix(auth): close second review boundaries" (2026-07-14) and
+# mechanically LOST from all seven launchers by 25779662 "Restore missing files
+# from feat/preset-ui-port" (2026-07-22) — the same restore K-029 records as
+# having dropped the /factory rewrite. core-auth-boundary has been correctly RED
+# ever since. Restored 2026-08-29 verbatim from 25779662^; do not inline-edit.
+SCRIPT_DIR="${BASH_SOURCE[0]%/*}"
+[[ "$SCRIPT_DIR" != "${BASH_SOURCE[0]}" ]] || SCRIPT_DIR=.
+# shellcheck source=ops/lib/ws-product-env.sh
+source "$SCRIPT_DIR/lib/ws-product-env.sh"
+shinrai_reexec_clean_launcher "${BASH_SOURCE[0]}" "$@"
+SCRIPT_DIR="$(cd -P -- "$SCRIPT_DIR" && pwd -P)"
 ENV_FILE="${SHINRAI_PRODUCT_ENV:-$HOME/.shinrai/product.env}"
 set -a
 # shellcheck disable=SC1090

@@ -6,13 +6,13 @@ tags:
   - trust
   - on-prem
 date: 2026-07-25
-last_updated: 2026-08-02
+last_updated: 2026-08-20
 ---
 
 # SHINRAI Platform
 
 !!! info "Documentation status"
-    Site-wide review: **2026-08-02**. Live product:
+    Site-wide review: **2026-08-20**. Live product:
     [shinrai.shristyverse.com](https://shinrai.shristyverse.com).
 
 !!! abstract "SHINRAI (信頼 = TRUST)"
@@ -31,7 +31,7 @@ from *zero* to *productive* without tribal knowledge.
 |---|---|---|
 | **TRUST via citations** | Every answer traces to a **highlighted bbox rectangle** on the source document. | [GBrain](architecture/gbrain.md) · [Files/RAG pipeline](pipelines/files-rag.md) |
 | **The moat** | **HMAC approve-then-send** — the AI *drafts*; a human *approves* before anything sends. | [Authentication & Moat](architecture/authentication.md) |
-| **Meetings minutes** | Record → CPU ASR → genius minutes → moat commit (Corporate). | [System architecture (normative)](architecture/meetings/index.md) · [Workflow](pipelines/meetings-workflow.md) · [Reference](pipelines/meetings.md) |
+| **Meetings minutes** | Record → CPU ASR → genius minutes → moat commit (Corporate). GMeet companion: Google hosts video; SHINRAI records this machine. | [SHINRAI Meet](meetings/SHINRAI-MEET.md) · [Workflow](pipelines/meetings-workflow.md) · [Architecture](architecture/meetings/index.md) |
 | **On-prem only** | All models + tenant data stay on the client's GPU. No cloud on tenant data. | [Deployment](architecture/deployment.md) |
 | **Edu ⊥ Corp separation** | Namespaces are PK-bound to `(tenant, product)`; memory can never bridge products. | [ADR-0005](adr/0005-edu-corp-namespace-separation.md) |
 | **Factory drawing → CAD** | Handwritten sketch → OCR + vision → **SketchIR** → OpenSCAD → 3D preview. | [Factory pipeline](pipelines/factory.md) |
@@ -59,6 +59,10 @@ Products are gated at runtime by `SHINRAI_ALLOWED_PRODUCTS` (backend) and
 
     Read the [Introduction](getting-started/introduction.md) → [Repository Overview](getting-started/repository-overview.md) → [Architecture Overview](getting-started/architecture-overview.md).
 
+-   :material-play-network: **Starting the stack?**
+
+    [Manual startup + SSH](RUNBOOK-STARTUP.md) — local Windows, one service at a time, SSH to the workstation, tunnels.
+
 -   :material-source-branch: **Setting up locally?**
 
     Jump to [Development Setup](getting-started/development-setup.md).
@@ -69,7 +73,8 @@ Products are gated at runtime by `SHINRAI_ALLOWED_PRODUCTS` (backend) and
 
 -   :material-microphone: **Corporate meetings?**
 
-    Read the [Meetings workflow](pipelines/meetings-workflow.md) (ASR → minutes → moat) and [ASR sidecar](services/asr.md).
+    Start with **[SHINRAI Meet](meetings/SHINRAI-MEET.md)** (in-person / GMeet companion — what is live today).
+    Then [Meetings workflow](pipelines/meetings-workflow.md) (ASR → minutes → moat) and [ASR sidecar](services/asr.md).
     Deep API tables: [Meetings full reference](pipelines/meetings.md).
 
 -   :material-factory: **Working on Factory?**
@@ -78,7 +83,15 @@ Products are gated at runtime by `SHINRAI_ALLOWED_PRODUCTS` (backend) and
 
 -   :material-file-document: **Document RAG & eval?**
 
-    [Files → Ingest → GBrain](pipelines/files-rag.md) · [Corporate RAG runbook](evaluation/corporate-rag-eval.md) · [Latest results (2026-07-25)](evaluation/corporate-rag-results-2026-07-25.md).
+    [RAG as built](RAG-SYSTEM-AS-BUILT.md) · [Corporate RAG v2](CORPORATE-RAG-V2-PIPELINE.md) · [Files → Ingest → GBrain](pipelines/files-rag.md) · [Corporate RAG runbook](evaluation/corporate-rag-eval.md).
+
+-   :material-book-open-variant: **Design records?**
+
+    Binding architecture, moat, ingest/GBrain plans, and Factory intake live under **Design records** in the sidebar. Start at [ARCHITECTURE.md](ARCHITECTURE.md) and [PRODUCT-DESIGN.md](PRODUCT-DESIGN.md).
+
+-   :material-puzzle: **Model roles & SKU packs?**
+
+    [Role / plugin / SKU pack design](superpowers/specs/2026-08-19-model-role-plugin-sku-pack-design.md) · [Slice A bind](superpowers/plans/2026-08-19-model-role-bind-slice-a.md) · [Slice B packs](superpowers/plans/2026-08-20-sku-pack-export-import-slice-b.md).
 
 </div>
 
@@ -105,6 +118,6 @@ graph LR
 !!! note "Source of truth"
     This documentation is generated from the code. Where the implementation was
     ambiguous, sections are marked **TODO – requires architectural clarification**
-    rather than guessed. The binding design records live under
-    [Design & Planning Records](getting-started/repository-overview.md#design-records)
-    (`docs/ARCHITECTURE.md`, `docs/DESIGN-V2-SYNTHESIS.md`, etc.).
+    rather than guessed. Binding design records are in the sidebar under
+    [Design records](getting-started/repository-overview.md#design-records)
+    ([ARCHITECTURE.md](ARCHITECTURE.md), [DESIGN-V2-SYNTHESIS.md](DESIGN-V2-SYNTHESIS.md), and related plans).

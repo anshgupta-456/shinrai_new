@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { useApp } from "@/lib/app-context";
@@ -37,6 +37,10 @@ export interface SyncedTranscriptPanelProps {
     recordingFileId?: string;
     recordingName?: string;
     blobExt?: string;
+    initialLabels?: Record<string, string>;
+    nameSuggestions?: string[];
+    labelsResetKey?: string;
+    onSpeakerOverrideCommit?: (overrides: Record<string, string>) => void;
 }
 
 /** Diarized transcript with seekable timestamps synced to audio playback. */
@@ -49,12 +53,39 @@ export function SyncedTranscriptPanel({
     recordingFileId,
     recordingName,
     blobExt,
+    initialLabels,
+    nameSuggestions,
+    labelsResetKey,
+    onSpeakerOverrideCommit,
 }: SyncedTranscriptPanelProps) {
     const { messages, locale } = useApp();
     const playerRef = useRef<RecordingPlayerHandle>(null);
     const [activeIndex, setActiveIndex] = useState(-1);
     const [query, setQuery] = useState("");
-    const [speakerLabels, setSpeakerLabels] = useState<Record<string, string>>({});
+    const [speakerLabels, setSpeakerLabels] = useState<Record<string, string>>(initialLabels ?? {});
+    const commitTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const commitFn = useRef(onSpeakerOverrideCommit);
+    commitFn.current = onSpeakerOverrideCommit;
+
+    useEffect(() => {
+        setSpeakerLabels(initialLabels ?? {});
+        // Re-seed only when the transcript row changes, not on every parent render.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [labelsResetKey]);
+
+    const scheduleCommit = (next: Record<string, string>) => {
+        if (!commitFn.current) return;
+        if (commitTimer.current) clearTimeout(commitTimer.current);
+        commitTimer.current = setTimeout(() => {
+            commitFn.current?.(next);
+        }, 500);
+    };
+
+    useEffect(() => {
+        return () => {
+            if (commitTimer.current) clearTimeout(commitTimer.current);
+        };
+    }, []);
 
     const order = speakers.length ? speakers : [...new Set(segments.map((s) => s.speaker))];
 
@@ -109,6 +140,18 @@ export function SyncedTranscriptPanel({
             </div>
 
             <div className="flex flex-wrap gap-1">
+                {order.length > 0 && (
+                    <p className="w-full text-[10px] text-[var(--color-muted)]">
+                        {messages.mapSpeakersHint}
+                    </p>
+                )}
+                {nameSuggestions && nameSuggestions.length > 0 && (
+                    <datalist id="meeting-speaker-names">
+                        {nameSuggestions.map((n) => (
+                            <option key={n} value={n} />
+                        ))}
+                    </datalist>
+                )}
                 {order.map((sp) => (
                     <label
                         key={sp}
@@ -122,13 +165,19 @@ export function SyncedTranscriptPanel({
                             className="h-1.5 w-1.5 rounded-full"
                             style={{ background: speakerColor(sp, order) }}
                         />
+                        <span className="font-mono text-[10px] opacity-70">{sp}</span>
                         <input
-                            className="w-16 border-0 bg-transparent p-0 text-xs font-semibold outline-none"
+                            className="min-w-[7rem] border-0 bg-transparent p-0 text-xs font-semibold outline-none"
                             value={speakerLabels[sp] ?? sp}
+                            list={nameSuggestions && nameSuggestions.length > 0 ? "meeting-speaker-names" : undefined}
                             aria-label={locale === "ja" ? `${sp}の表示名` : `Display name for ${sp}`}
-                            onChange={(e) =>
-                                setSpeakerLabels((prev) => ({ ...prev, [sp]: e.target.value }))
-                            }
+                            placeholder={messages.mapSpeakers}
+                            onChange={(e) => {
+                                const value = e.target.value;
+                                const next = { ...speakerLabels, [sp]: value };
+                                setSpeakerLabels(next);
+                                scheduleCommit(next);
+                            }}
                         />
                     </label>
                 ))}

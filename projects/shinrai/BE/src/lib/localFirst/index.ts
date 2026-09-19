@@ -18,6 +18,7 @@ export {
     chunkMarkdown,
     assertNotSparkOcr,
     resolveProductOcrEndpoint,
+    productOcrBaseUrl,
     PRODUCT_OCR_ENV,
     UNLIMITED_OCR_ENV,
 } from "./extract.ts";

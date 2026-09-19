@@ -142,6 +142,30 @@ security property may depend on hermes internals.
     bedrock/azure-identity/acp/computer-use/messaging-SDKs/…); `messaging` extra = aiohttp only
     (api_server's HTTP server); `hermes-acp` script dropped; py-modules/packages.find pruned.
     `MANIFEST.in` grafts for optional catalogs dropped.
+13. (2026-08-23 E2.3 schema diet) `tools/tool_search.py::_core_tool_names()` — ADDITIVE: unions
+    `shinrai.mint_toolsets.SHINRAI_NEVER_DEFER` + `shinrai_read.toolsets.SHINRAI_READ_NEVER_DEFER` into
+    the never-deferred set alongside `toolsets._HERMES_CORE_TOOLS`. Both imports are independent and
+    defensive → absent overlay = vanilla hermes, unchanged. WHY: progressive disclosure is live in
+    `auto` mode on every home (`model_tools.get_tool_definitions` → `assemble_tool_defs`), and every
+    generic platform tool a SHINRAI home enables (clarify/delegate_task/memory/todo/session_search/
+    skills_*/web_search) is ALREADY in `_HERMES_CORE_TOOLS` — so the deferrable set in a SHINRAI home
+    was exactly the 20 SHINRAI tools. Crossing the threshold would have hidden `exam_publish` /
+    `grading_commit` behind `tool_search`→`tool_describe`→`tool_call`, lengthening the mint path on
+    the model whose tool-call variance E2.3 exists to reduce, and adding a schema-transcription step
+    — the same class of defect as E-R01 (an exam landing with no title and zero questions). The union
+    never weakens hermes's own pin. Guarded by `shinrai/tests/test_tool_search_diet.py` (29 tests,
+    mutation-proven: dropping the pin fails 14) and by `ops/ws-tool-audit.py --schemas`, which
+    reports the per-product schema budget and FAILS if any SHINRAI tool is classified deferrable.
+    NOTE: the bridge itself is moat-SAFE — `agent/tool_executor.py` unwraps `tool_call` to the
+    underlying name BEFORE the `tool.completed` callback, so `api_server`'s
+    `tool_name in _SHINRAI_MINT_TOOL_NAMES` gate still matches and the `approval_draft` frame is
+    still pushed. The pin is about tool-call RELIABILITY, not about a broken moat.
+14. (2026-08-25 E2.5) `agent/context_compressor.py::_prune_old_tool_results` — ADDITIVE: before
+    summarising a tool result or truncating tool-call arguments, asks
+    `shinrai.compression_pins.is_protected_message`. Mint JSON (`__shinrai_approval_draft__`,
+    `grading_commit` / `exam_publish`) and TRUST bbox citations stay verbatim. ImportError or
+    any throw → vanilla prune. WHY: a 90-turn grading marathon would otherwise compress the
+    only bytes that make the teacher's seal honest.
 
 ## KEPT deliberately (inert without profiles/SDKs/keys — documented decision)
 - `agent/anthropic_adapter.py`, `agent/bedrock_adapter.py`, `agent/gemini_*`, `agent/azure_identity_adapter.py`:

@@ -22,7 +22,7 @@ describe("desktop-experience-wave3 fence", () => {
   });
 
   it("experience does not import BE workspace or devRuntime modules", () => {
-    function walk(dir, out = []) {
+    function walk(dir: string, out: string[] = []): string[] {
       for (const name of fs.readdirSync(dir)) {
         const p = path.join(dir, name);
         if (fs.statSync(p).isDirectory()) walk(p, out);
@@ -30,7 +30,7 @@ describe("desktop-experience-wave3 fence", () => {
       }
       return out;
     }
-    const offenders = [];
+    const offenders: string[] = [];
     for (const file of walk(expSrc)) {
       const text = fs.readFileSync(file, "utf8");
       if (/from\s+['"].*BE\/src/.test(text)) offenders.push(file);

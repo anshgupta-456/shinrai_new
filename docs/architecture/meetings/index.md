@@ -21,7 +21,7 @@ authority: single-source-of-truth
 > **Status:** **NORMATIVE** — engineers implement from this document; unresolved items are marked `OPEN` with an owner decision gate  
 > **SKU:** Corporate (`/corporate/meetings`)  
 > **Doctrine parents:** Factory Architecture · Engineering Orchestration (ADR-0007) · GBrain · Files/Ingest · ADR-0004 (HMAC moat) · ADR-0005 (Edu⟂Corp)  
-> **Companion operational docs (non-normative):** [Workflow](../../pipelines/meetings-workflow.md) · [Pipeline reference](../../pipelines/meetings.md) · [ASR service](../../services/asr.md)
+> **Companion operational docs (non-normative):** [SHINRAI Meet](../../meetings/SHINRAI-MEET.md) (GMeet companion / in-person) · [Workflow](../../pipelines/meetings-workflow.md) · [Pipeline reference](../../pipelines/meetings.md) · [ASR service](../../services/asr.md)
 
 !!! danger "Binding platform invariants (inherited — not renegotiable here)"
     1. **100 % on-prem** — no cloud ASR, LLM, embed, rerank, diarization, or hosted storage on tenant audio/minutes.  
@@ -141,7 +141,7 @@ Inherited from Factory / Files / GBrain, specialised for meetings:
 | **MP-18** | Single orchestrator writer | Meetings stage workers cardinality = 1 per Core DB until lease ADR ([ADR-0018](../../adr/0018-meetings-orchestrator-cardinality.md)) |
 
 !!! note "P0 review-board closure"
-    Critical bugs BUG-01…BUG-12 are closed by [ADR-0010…0020](../../adr/) + [P0-RESOLUTIONS](P0-RESOLUTIONS.md) + [NORMATIVE-AMENDMENTS-P0](NORMATIVE-AMENDMENTS-P0.md). Implement from those ADRs; do not re-open sealed verbatim reruns or agent mint without hash gates.
+    Critical bugs BUG-01…BUG-12 are closed by `adr/` + [P0-RESOLUTIONS](P0-RESOLUTIONS.md) + [NORMATIVE-AMENDMENTS-P0](NORMATIVE-AMENDMENTS-P0.md). Implement from those ADRs; do not re-open sealed verbatim reruns or agent mint without hash gates.
 
 ---
 

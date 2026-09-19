@@ -34,6 +34,7 @@ from spark.common.ids import ModelAlias, RequestId, SessionId, TenantId
 from spark.common.result import Ok, is_ok
 from spark.common.units import Bytes, Millis, Nanos, Tokens
 from spark.interfaces.memory import PoolId, ReservationRequest
+from spark.interfaces.model_manager import RunnerHandle
 from spark.interfaces.runner import (
     ABI_VERSION,
     ExecuteKind,
@@ -43,12 +44,14 @@ from spark.interfaces.runner import (
     RequiredCapabilities,
     RunnerDescription,
 )
-from spark.interfaces.scheduler import Cost, Priority, ScheduledRequest
+from spark.interfaces.scheduler import Cost, DispatchBudget, Priority, ScheduledRequest
 from spark.memory.budget import BudgetPolicy, InMemoryBudgetManager
 from spark.memory.kv_cost import KVTerms, TwoTermKVCostModel
 from spark.observability.metrics import NullMetricsSink
 from spark.plugins.adapters.null import NullPolicy, NullProfile, NullRunner
-from spark.scheduler.loop import _wrap_stream
+from spark.scheduler.dispatch import CompletionRegistry
+from spark.scheduler.dispatch_registry import DispatchRegistry
+from spark.scheduler.loop import SchedulerLoop, _DispatchRelease, _wrap_stream
 
 DIGEST: Final = "sha256:" + "a" * 64
 TENANT: Final = TenantId("desktop-a")
@@ -262,3 +265,193 @@ async def test_the_sweeper_is_a_backstop_and_did_not_fire() -> None:
 
     reclaimed = await harness.memory.sweep_expired()
     assert reclaimed == 0, f"the sweeper reclaimed {reclaimed} leases; releases are not working"
+
+
+# -- the termination path none of the above covers: the stream nobody ever started -------
+
+
+def _dispatch_release(
+    harness: _Harness, req: ScheduledRequest, registry: CompletionRegistry
+) -> _DispatchRelease:
+    """The release `_tick` builds, with this harness's real runner and budget manager."""
+    return _DispatchRelease(
+        completions=registry,
+        alias=str(req.alias),
+        inflight=None,
+        digest=None,
+        runner=harness.runner,
+        req=req,
+        memory=harness.memory,
+    )
+
+
+async def test_a_never_started_stream_leaves_nothing_outstanding() -> None:
+    """Every test above starts iterating before it closes. This one never does.
+
+    That distinction is the whole bug. `_wrap_stream` is an async generator, so its
+    `finally` — which every other path here relies on — is not entered until the first
+    `__anext__`, and `aclose()` on an un-started generator does not run the body either.
+    `_tick` builds the stream and hands it to `complete()`; the route reaches its first
+    pull an event loop tick later, and a client that disconnects inside that window leaves
+    a generator that is closed without ever having run.
+
+    Nothing came back on that path: not the KV lease, not the runner sequence, and not the
+    concurrency slot — and the slot is the one that stops the box, because an alias with
+    max_concurrent_sequences=1 then never dispatches again and `_deferred` has no expiry.
+    """
+    harness = await _harness(chunks=32)
+    registry = CompletionRegistry()
+
+    for index in range(REQUESTS):
+        req = await _admit(harness, index, session_id=None)
+        registry.begin_sequence(str(req.alias))
+        release = _dispatch_release(harness, req, registry)
+        stream = _wrap_stream(
+            harness.runner.execute(req.payload, req.ctx),
+            harness.runner,
+            req,
+            harness.memory,
+            harness.clock,
+            NullMetricsSink(),
+            release=release,
+        )
+        # Exactly `_tick`'s abandon branch: nobody is waiting on the future, so the stream
+        # is closed un-started and the dispatcher releases instead of the generator.
+        await stream.aclose()  # type: ignore[attr-defined]
+        await release()
+
+        assert registry.active_sequences(str(req.alias)) == 0, (
+            f"request {index}: the concurrency slot was not returned"
+        )
+
+    await _assert_nothing_outstanding(harness, "never-started")
+    assert await harness.memory.sweep_expired() == 0, "the sweeper had to clean up after us"
+
+
+# -- the same property, driven through the real `_tick` ---------------------------------
+#
+# Everything above calls `_wrap_stream` and the release directly, which proves the release
+# works but not that the dispatcher fires it. That gap is not hypothetical: deleting
+# `_tick`'s release branch leaves every test above green. So this drives the real
+# `SchedulerLoop._tick` and lets it decide.
+
+
+class _OneShotQueue:
+    """Hands the loop a fixed batch on the first tick, nothing after."""
+
+    def __init__(self, reqs: tuple[ScheduledRequest, ...]) -> None:
+        self._reqs = reqs
+
+    async def offer(self, req: ScheduledRequest) -> None:
+        raise NotImplementedError  # pragma: no cover — the loop only ever takes
+
+    async def take(self, budget: object) -> tuple[ScheduledRequest, ...]:  # noqa: ARG002
+        reqs, self._reqs = self._reqs, ()
+        return reqs
+
+    def depth(self, queue: object) -> int:  # noqa: ARG002 — Protocol shape
+        return len(self._reqs)
+
+
+class _FixedRouter:
+    def __init__(self, handle: RunnerHandle) -> None:
+        self._handle = handle
+
+    async def resolve(self, alias: object, needs: object) -> Ok:  # noqa: ARG002 — Protocol shape
+        return Ok(self._handle)
+
+
+class _GenerateDispatcher:
+    def dispatch(self, runner, req, ctx) -> AsyncIterator[object]:  # noqa: ANN001 — Protocol shape
+        return runner.execute(req, ctx)
+
+
+async def test_tick_returns_the_slot_when_the_route_already_gave_up() -> None:
+    """The real failure, end to end: a route cancelled while the scheduler dispatched.
+
+    `_tick` commits the slot before it can know whether anyone is still waiting, and by the
+    time `complete()` runs the future may already be cancelled. Nothing will iterate that
+    stream, so its `finally` never runs. `_tick` has to notice and release, and with
+    max_concurrent_sequences=1 the consequence of not noticing is total: the alias is held
+    at capacity for the life of the process and `_deferred` has no expiry to break it.
+    """
+    harness = await _harness(chunks=8)
+    registry = CompletionRegistry()
+    handle = RunnerHandle(
+        digest=DIGEST,  # type: ignore[arg-type]
+        runner=harness.runner,
+        fence=1,
+        max_concurrent_sequences=1,
+    )
+
+    req = await _admit(harness, 0, session_id=None)
+    alias = str(req.alias)
+
+    # The route registered and then went away — exactly what an aborted SSE response does.
+    future = registry.register(req.ctx.request_id, alias)
+    future.cancel()
+
+    loop = SchedulerLoop(
+        queues=_OneShotQueue((req,)),  # type: ignore[arg-type]
+        router=_FixedRouter(handle),  # type: ignore[arg-type]
+        memory=harness.memory,
+        clock=harness.clock,
+        metrics=NullMetricsSink(),
+        completions=registry,
+        tick_interval_ms=Millis(1),
+        budget=DispatchBudget(
+            max_requests=8, max_prefill_tokens=Tokens(4096), max_cost=Cost(4096)
+        ),
+        dispatchers=DispatchRegistry({ExecuteKind.GENERATE: _GenerateDispatcher()}),  # type: ignore[dict-item]
+    )
+
+    await loop._tick()
+
+    assert registry.active_sequences(alias) == 0, (
+        "the slot was never returned; this alias can no longer dispatch"
+    )
+    await _assert_nothing_outstanding(harness, "tick-abandoned")
+
+
+async def test_tick_does_not_release_a_stream_the_route_is_still_reading() -> None:
+    """The other direction: a live consumer must keep its slot until the stream ends.
+
+    Releasing eagerly on every dispatch would make both tests above pass while letting the
+    loop dispatch past `max_concurrent_sequences`, which is the bug this accounting exists
+    to prevent.
+    """
+    harness = await _harness(chunks=8)
+    registry = CompletionRegistry()
+    handle = RunnerHandle(
+        digest=DIGEST,  # type: ignore[arg-type]
+        runner=harness.runner,
+        fence=1,
+        max_concurrent_sequences=1,
+    )
+
+    req = await _admit(harness, 0, session_id=None)
+    alias = str(req.alias)
+    future = registry.register(req.ctx.request_id, alias)
+
+    loop = SchedulerLoop(
+        queues=_OneShotQueue((req,)),  # type: ignore[arg-type]
+        router=_FixedRouter(handle),  # type: ignore[arg-type]
+        memory=harness.memory,
+        clock=harness.clock,
+        metrics=NullMetricsSink(),
+        completions=registry,
+        tick_interval_ms=Millis(1),
+        budget=DispatchBudget(
+            max_requests=8, max_prefill_tokens=Tokens(4096), max_cost=Cost(4096)
+        ),
+        dispatchers=DispatchRegistry({ExecuteKind.GENERATE: _GenerateDispatcher()}),  # type: ignore[dict-item]
+    )
+
+    await loop._tick()
+
+    stream = await future
+    assert registry.active_sequences(alias) == 1, "a slot must be held while the stream is live"
+    async for _ in stream:
+        pass
+    assert registry.active_sequences(alias) == 0, "and given back when it ends"
+    await _assert_nothing_outstanding(harness, "tick-consumed")

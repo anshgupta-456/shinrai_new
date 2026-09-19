@@ -55,7 +55,7 @@ metadata (part name, number, quantity, customer, doc kind).
 | Clarify codes | Failure taxonomy | **The operator work queue.** Each code must map to a concrete UI affordance (a question with an input), not a status |
 | `quote_ready` | The product goal | Renamed **validated**: only a human confirm produces it. `operator_confirmed` stops being a soft-gate hack and becomes the primary transition |
 | Underfit/best-estimate CAD | Emitted with warnings | **Never emitted pre-validation.** Preview renders stay; manufacturing artifacts wait for the validated IR |
-| VLM output | Competes with Pipeline A; discarded unless confident (K-021) | Every lane's extraction is a **proposal with provenance** (`source: ocr|vlm|cv|operator`) shown in review; nothing silently discarded |
+| VLM output | Competes with Pipeline A as a proposal | Every lane's extraction is a **proposal with provenance** (`source: ocr|vlm|cv|operator`) shown in review; nothing silently discarded |
 | Ready-rate release gate | 80/60/40 tier floors | HITL gates: zero-edit rate, edits/drawing, auto-accept rate, false-validated = 0 (spec §2) |
 
 ## 4. What does NOT change
@@ -84,8 +84,8 @@ metadata (part name, number, quantity, customer, doc kind).
 4. **Edit telemetry.** The review UI logs add/delete/correct per element class —
    this replaces the modeled edit-cost constants with measured ones and becomes the
    product's own benchmark (spec §3).
-5. **K-021 resolution follows for free:** Pipeline A results below the VLM-skip
-   threshold stop being discarded — they are additional proposals in review.
+5. **K-021 is closed (2026-09-14):** Qwen always looks. Pipeline A is a candidate
+   shown in review, not a skip.
 
 ## 6. Evaluation contract
 

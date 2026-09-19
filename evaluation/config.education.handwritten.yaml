@@ -1,0 +1,41 @@
+# SHINRAI evaluation — EDUCATION handwritten grading (E-004)
+#
+# Genuine pen-stroke sheets (school_notebooks_EN MIT + HumynLabs CS CC BY 4.0).
+# NOT printed renders (Factory K-012). Mendeley exam PDFs (CC BY) omitted when
+# the download host returns 403 from this network — see corpus ATTRIBUTION.txt.
+#
+# RUN ON THE LAPTOP (Core :3001 + Education Hermes :8802 + H200 genius :8910
+# + ingest/GBrain tunnels). Not Product WS :8003.
+#
+#   python scripts/make_handwritten_education_corpus.py --out datasets/education_handwritten --sheets 10
+#   python scripts/run_grading_eval.py --config config.education.handwritten.yaml \
+#       --password-file "$env:USERPROFILE\.shinrai\operator-password"
+#   python scripts/score_grading.py --run outputs_education_handwritten/run.json \
+#       --truth datasets/education_handwritten/ground_truth.json
+
+shinrai:
+  api_base: "http://127.0.0.1:3001"
+  auth:
+    email: "${SHINRAI_OPERATOR_BOOTSTRAP_EMAIL}"
+    password: "${SHINRAI_EVAL_PASSWORD}"
+    password_file: "${SHINRAI_OPERATOR_BOOTSTRAP_PASSWORD_FILE}"
+    product: "education"
+  timeouts_s:
+    request: 900
+    # Vision + rubric read + mint is slower than plain-text grading.
+    chat_turn: 900
+    login: 30
+
+education:
+  corpus_dir: "datasets/education_handwritten"
+  output_dir: "outputs_education_handwritten"
+  # Sidecar OCR fallback in gradeEvidence can take ~6–20s after mint.
+  evidence_settle_s: 25
+  locale: "en"
+
+gates:
+  max_false_confidence_rate: 0.0
+  max_blank_credit_awarded: 0
+  min_flagged_recall: 0.50
+  target_item_accuracy: null
+  target_score_mae: null

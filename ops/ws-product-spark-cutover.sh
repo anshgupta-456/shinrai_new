@@ -9,12 +9,22 @@
 #   bash ops/ws-product-spark-cutover.sh            # print recipe + validate
 #   bash ops/ws-product-spark-cutover.sh --print-env
 #   bash ops/ws-product-spark-cutover.sh --up        # compose up (needs Docker)
-#   bash ops/ws-product-spark-cutover.sh --down      # rollback without override
+#   bash ops/ws-product-spark-cutover.sh --down      # stop laptop services (Spark stays on H200)
 #
 # Requires: Spark :8900 + genius OpenAI proxy :8910 reachable at host.docker.internal
 #   (H200 tunnel — see ops/h200-laptop-cutover-up.sh).
 # Matrix: docs/implementation/product-ws-to-spark-local-matrix.md
 set -euo pipefail
+
+# AUTH BOUNDARY — KNOWN GAP (K-032). This script launches core-be, so it is a
+# Core entry point, but it is NOT yet inside the boundary:
+#   * its Compose call bypasses shinrai_core_compose, because the env file here
+#     is the cutover OVERLAY (spark-cutover.env), not the validated product.env;
+#   * it therefore also has no clean-launcher re-exec.
+# Both are recorded as named exceptions in ops/tests/core-auth-boundary.test.mjs
+# (KNOWN_BYPASS), which fails if a NEW bypass appears and requires the list to
+# shrink as they are closed. Closing this one is a redesign of how the cutover
+# overlay relates to the Core contract — not a restore — and needs a live run.
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
@@ -22,7 +32,7 @@ cd "$ROOT"
 BASE="deploy/product/docker-compose.yml"
 OVR="deploy/product/docker-compose.spark-cutover.yml"
 ENV_FILE="${SHINRAI_SPARK_CUTOVER_ENV_FILE:-$HOME/.shinrai/spark-cutover.env}"
-TOKEN="${SHINRAI_SPARK_TOKEN:-shinrai-h200-cutover-lab}"
+TOKEN="${SHINRAI_SPARK_TOKEN:?set SHINRAI_SPARK_TOKEN in the environment}"
 
 MODE=print
 for arg in "$@"; do
@@ -63,8 +73,10 @@ fi
 for key in SHINRAI_FASTLANE_URL SHINRAI_QWEN9B_DOC_URL FACTORY_QWEN9B_VL_URL FACTORY_QWEN9B_DOC_URL; do
   grep -q "$key:" "$OVR" || die "$OVR missing M1 hygiene key: $key"
 done
-grep -q 'FACTORY_VISION_BACKEND:.*gemma' "$OVR" || die "$OVR must default FACTORY_VISION_BACKEND to gemma under cutover"
-echo "[ok] override shape (spark embed/rerank + genius :8910 + M1 Qwen/FastLane blank)"
+grep -q 'FACTORY_VISION_BACKEND:.*qwen9b' "$OVR" || die "$OVR must default FACTORY_VISION_BACKEND to qwen9b (Factory genius = Qwen)"
+grep -q '8083' "$OVR" || die "$OVR missing Factory Qwen factory-vlm :8083"
+grep -q 'SHINRAI_ALLOWED_PRODUCTS:' "$OVR" || die "$OVR missing SHINRAI_ALLOWED_PRODUCTS (pack overlay pin)"
+echo "[ok] override shape (spark embed/rerank + Core genius :8910 + Factory Qwen :8083 + pack SKU pin)"
 
 print_env() {
   if [[ -f "$ENV_FILE" ]]; then
@@ -96,6 +108,7 @@ case "$MODE" in
     export SHINRAI_SPARK_TOKEN="$TOKEN"
     export SHINRAI_SPARK_URL="${SHINRAI_SPARK_URL:-http://host.docker.internal:8900}"
     export SHINRAI_BE_GENIUS_URL="${SHINRAI_BE_GENIUS_URL:-http://host.docker.internal:8910/v1}"
+    export SHINRAI_SPARK_CUTOVER_ENV_FILE="$ENV_FILE"
     # M1: scrub host-env leaks of Era A optional URLs unless explicitly re-enabled
     if [[ "${SHINRAI_CUTOVER_ENABLE_FASTLANE:-0}" != "1" ]]; then
       export SHINRAI_BE_FASTLANE_URL=""
@@ -103,22 +116,38 @@ case "$MODE" in
     fi
     if [[ "${SHINRAI_CUTOVER_ENABLE_QWEN:-0}" != "1" ]]; then
       export SHINRAI_QWEN9B_DOC_URL=""
-      export FACTORY_QWEN9B_VL_URL=""
       export FACTORY_QWEN9B_DOC_URL=""
-      export FACTORY_VISION_BACKEND="${FACTORY_VISION_BACKEND:-gemma}"
-      export FACTORY_WORKER_DEFAULT="${FACTORY_WORKER_DEFAULT:-gemma}"
     fi
+    export FACTORY_QWEN9B_VL_URL="${FACTORY_QWEN9B_VL_URL:-http://host.docker.internal:8083/v1}"
+    export FACTORY_VISION_BACKEND="${FACTORY_VISION_BACKEND:-qwen9b}"
+    export FACTORY_WORKER_DEFAULT="${FACTORY_WORKER_DEFAULT:-qwen9b}"
+    export FACTORY_GENIUS_URL="${FACTORY_GENIUS_URL:-http://host.docker.internal:8083/v1}"
+    export FACTORY_QA_URL="${FACTORY_QA_URL:-http://host.docker.internal:8083/v1}"
+    export FACTORY_DESIGNER_URL="${FACTORY_DESIGNER_URL:-http://host.docker.internal:8083/v1}"
+    export FACTORY_CONDUCTOR_URL="${FACTORY_CONDUCTOR_URL:-http://host.docker.internal:8083/v1}"
+    export FACTORY_VLM_NO_GENIUS_FALLBACK="${FACTORY_VLM_NO_GENIUS_FALLBACK:-1}"
     if [[ -f "$ENV_FILE" ]]; then
       bash "$ROOT/ops/h200-spark-product-cutover-env.sh" --scrub "$ENV_FILE" || true
     fi
+    bash "$ROOT/ops/h200-spark-product-cutover-env.sh" --apply
+    OVERLAY="${SHINRAI_PACK_OVERLAY:-$ROOT/deploy/model-plane/overlay.env}"
+    if [[ -f "$OVERLAY" ]]; then
+      # shellcheck disable=SC1090
+      set -a
+      source "$OVERLAY"
+      set +a
+    fi
+    echo "[up] ensuring compose networks (empty llm-stack-net is fine — no WS GPU)"
+    docker network inspect shinrai-net >/dev/null 2>&1 || docker network create shinrai-net
+    docker network inspect llm-stack-net >/dev/null 2>&1 || docker network create llm-stack-net
     echo "[up] docker compose -f $BASE -f $OVR up -d --force-recreate gbrain gbrain-factory core-be factory"
     docker compose -f "$BASE" -f "$OVR" up -d --force-recreate gbrain gbrain-factory core-be factory
     echo "WS_SPARK_CUTOVER_UP_OK"
     ;;
   down)
-    echo "[down] recreate without override (rollback to llm-stack defaults)"
-    docker compose -f "$BASE" up -d --force-recreate gbrain gbrain-factory core-be factory
-    echo "WS_SPARK_CUTOVER_ROLLBACK_OK"
+    echo "[down] stop Spark-cutover product plane (inference stays on H200; no llm-stack)"
+    docker compose -f "$BASE" -f "$OVR" stop gbrain gbrain-factory core-be factory || true
+    echo "SPARK_CUTOVER_STOPPED"
     ;;
   *)
     echo
@@ -128,7 +157,7 @@ case "$MODE" in
     echo "  export SHINRAI_SPARK_TOKEN=<lab-or-prod-token>"
     echo "  bash ops/ws-product-spark-cutover.sh --up"
     echo
-    echo "Rollback: bash ops/ws-product-spark-cutover.sh --down"
+    echo "Stop (no Product WS rollback): bash ops/ws-product-spark-cutover.sh --down"
     echo "Matrix: docs/implementation/product-ws-to-spark-local-matrix.md"
     echo
     echo "WS_SPARK_CUTOVER_VALIDATE_OK"

@@ -38,6 +38,37 @@ import type {
     TurnRow,
 } from "../../types/shinraiDb.d.ts";
 import type { Product } from "../product.ts";
+import {
+    backfillEducationFromFileRows as eduBackfillEducationFromFileRows,
+    bindGradeRubric as eduBindGradeRubric,
+    bindGradeStudent as eduBindGradeStudent,
+    claimWebhookDelivery as eduClaimWebhookDelivery,
+    getExam as eduGetExam,
+    getGrade as eduGetGrade,
+    getStudent as eduGetStudent,
+    importRosterCsv as eduImportRosterCsv,
+    insertExam as eduInsertExam,
+    insertGrade as eduInsertGrade,
+    insertRubric as eduInsertRubric,
+    insertRubricAdjustments as eduInsertRubricAdjustments,
+    listRecentRubricAdjustments as eduListRecentRubricAdjustments,
+    insertStudent as eduInsertStudent,
+    listExamQuestions as eduListExamQuestions,
+    listExams as eduListExams,
+    listGradeItems as eduListGradeItems,
+    listGrades as eduListGrades,
+    listRubricCriteria as eduListRubricCriteria,
+    listRubrics as eduListRubrics,
+    listStudents as eduListStudents,
+    promoteRubricFromFileRow as eduPromoteRubricFromFileRow,
+    proposeStudentsForName as eduProposeStudentsForName,
+    upsertRubric as eduUpsertRubric,
+    type EduCriterionInput,
+    type EduExamInsert,
+    type EduGradeInsert,
+    type EduRubricAdjustmentInsert,
+    type EduStudentInsert,
+} from "../educationDomain.ts";
 import { openCatalogDb } from "./catalogDb.ts";
 import { ensureWorkspace } from "./workspace.ts";
 
@@ -132,6 +163,10 @@ export class LocalChatStore {
             persona: row.persona ?? "",
             created_at: row.created_at,
             thinking: row.reasoning ?? "",
+            // The local-first workspace store has no TRUST columns yet, so a
+            // rehydrated turn carries no chips rather than pretending to.
+            citations: "",
+            verifications: "",
         };
     }
 
@@ -532,6 +567,7 @@ export class LocalChatStore {
         summary: string;
         expires_at: string;
         created_at: string;
+        resolved_at: string;
         meta: string;
     }): ApprovalDraftRow {
         const status = (
@@ -550,6 +586,7 @@ export class LocalChatStore {
             summary: row.summary ?? "",
             expires_at: row.expires_at,
             created_at: row.created_at,
+            resolved_at: row.resolved_at ?? "",
             meta: row.meta ?? "",
         };
     }
@@ -597,7 +634,7 @@ export class LocalChatStore {
     getDraft(draftId: string): ApprovalDraftRow | null {
         const row = this.db
             .prepare(
-                `SELECT draft_id, action_kind, token, status, title, summary, expires_at, created_at, meta
+                `SELECT draft_id, action_kind, token, status, title, summary, expires_at, created_at, resolved_at, meta
                  FROM approvals WHERE draft_id = ?`,
             )
             .get(draftId) as
@@ -610,6 +647,7 @@ export class LocalChatStore {
                   summary: string;
                   expires_at: string;
                   created_at: string;
+                  resolved_at: string;
                   meta: string;
               }
             | undefined;
@@ -620,7 +658,7 @@ export class LocalChatStore {
         const rows = status
             ? (this.db
                   .prepare(
-                      `SELECT draft_id, action_kind, token, status, title, summary, expires_at, created_at, meta
+                      `SELECT draft_id, action_kind, token, status, title, summary, expires_at, created_at, resolved_at, meta
                        FROM approvals WHERE status = ? ORDER BY created_at DESC`,
                   )
                   .all(status) as Array<{
@@ -632,11 +670,12 @@ export class LocalChatStore {
                   summary: string;
                   expires_at: string;
                   created_at: string;
+                  resolved_at: string;
                   meta: string;
               }>)
             : (this.db
                   .prepare(
-                      `SELECT draft_id, action_kind, token, status, title, summary, expires_at, created_at, meta
+                      `SELECT draft_id, action_kind, token, status, title, summary, expires_at, created_at, resolved_at, meta
                        FROM approvals ORDER BY created_at DESC`,
                   )
                   .all() as Array<{
@@ -648,6 +687,7 @@ export class LocalChatStore {
                   summary: string;
                   expires_at: string;
                   created_at: string;
+                  resolved_at: string;
                   meta: string;
               }>);
         return rows.map((r) => this.asDraft(r));
@@ -655,8 +695,8 @@ export class LocalChatStore {
 
     resolveDraft(draftId: string, status: "approved" | "rejected"): ApprovalDraftRow | null {
         const info = this.db
-            .prepare(`UPDATE approvals SET status = ? WHERE draft_id = ?`)
-            .run(status, draftId);
+            .prepare(`UPDATE approvals SET status = ?, resolved_at = ? WHERE draft_id = ?`)
+            .run(status, new Date().toISOString(), draftId);
         if (info.changes === 0) return null;
         return this.getDraft(draftId);
     }
@@ -1447,6 +1487,88 @@ export class LocalChatStore {
             created_at: string;
             updated_at: string;
         }>;
+    }
+
+    // ── Education domain (E3) — same SQL as Core, ns baked into this store ──
+    private eduNs() {
+        return { db: this.db, tenantId: this.tenantId, product: this.product };
+    }
+    insertStudent(input: EduStudentInsert) {
+        return eduInsertStudent(this.eduNs(), input);
+    }
+    getStudent(studentId: string) {
+        return eduGetStudent(this.eduNs(), studentId);
+    }
+    listStudents() {
+        return eduListStudents(this.eduNs());
+    }
+    importRosterCsv(csv: string) {
+        return eduImportRosterCsv(this.eduNs(), csv);
+    }
+    proposeStudentsForName(nameHint: string, limit?: number) {
+        return eduProposeStudentsForName(this.eduNs(), nameHint, limit);
+    }
+    insertGrade(input: EduGradeInsert) {
+        return eduInsertGrade(this.eduNs(), input);
+    }
+    getGrade(gradeId: string) {
+        return eduGetGrade(this.eduNs(), gradeId);
+    }
+    listGrades() {
+        return eduListGrades(this.eduNs());
+    }
+    listGradeItems(gradeId: string) {
+        return eduListGradeItems(this.eduNs(), gradeId);
+    }
+    bindGradeStudent(gradeId: string, studentId: string) {
+        return eduBindGradeStudent(this.eduNs(), gradeId, studentId);
+    }
+    insertExam(input: EduExamInsert) {
+        return eduInsertExam(this.eduNs(), input);
+    }
+    getExam(examId: string) {
+        return eduGetExam(this.eduNs(), examId);
+    }
+    listExams() {
+        return eduListExams(this.eduNs());
+    }
+    listExamQuestions(examId: string) {
+        return eduListExamQuestions(this.eduNs(), examId);
+    }
+    insertRubricAdjustments(rows: readonly EduRubricAdjustmentInsert[]) {
+        return eduInsertRubricAdjustments(this.eduNs(), rows);
+    }
+    listRecentRubricAdjustments(limit?: number) {
+        return eduListRecentRubricAdjustments(this.eduNs(), limit);
+    }
+    insertRubric(input: { rubric_id?: string; title: string; source_file_id?: string }) {
+        return eduInsertRubric(this.eduNs(), input);
+    }
+    upsertRubric(input: {
+        rubric_id?: string;
+        title: string;
+        source_file_id?: string;
+        criteria?: readonly EduCriterionInput[];
+    }) {
+        return eduUpsertRubric(this.eduNs(), input);
+    }
+    listRubrics() {
+        return eduListRubrics(this.eduNs());
+    }
+    listRubricCriteria(rubricId: string) {
+        return eduListRubricCriteria(this.eduNs(), rubricId);
+    }
+    promoteRubricFromFile(fileId: string) {
+        return eduPromoteRubricFromFileRow(this.eduNs(), this.getFile(fileId));
+    }
+    bindGradeRubric(gradeId: string, rubricId: string) {
+        return eduBindGradeRubric(this.eduNs(), gradeId, rubricId);
+    }
+    claimWebhookDelivery(routeId: string, deliveryId: string) {
+        return eduClaimWebhookDelivery(this.eduNs(), routeId, deliveryId);
+    }
+    backfillEducationRecords() {
+        return eduBackfillEducationFromFileRows(this.eduNs(), this.listFiles());
     }
 }
 

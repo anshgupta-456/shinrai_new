@@ -137,3 +137,63 @@ def test_title_token_is_bm25_searchable(monkeypatch, tmp_path):
     assert "d1" in docs and "d2" not in docs
     # content still clean — the title matched via the shadow, not the body text
     assert all("Northwind" not in h["content"] for h in body["results"])
+
+
+class SpyRerank:
+    """Records the passages the ranker actually scores (audit B1)."""
+
+    def __init__(self):
+        self.docs: list[str] = []
+
+    @property
+    def configured(self) -> bool:
+        return True
+
+    def rerank(self, query, documents, top_n):
+        self.docs = list(documents)
+        return None
+
+
+def test_rerank_sees_identity_header_not_bare_content(monkeypatch, tmp_path):
+    """Dense + BM25 already index title ▸ section; the reranker must score the
+    SAME text or the header is discarded by the lane that decides final order
+    (RAG-GAP-AUDIT B1). Cited content stays the bare body."""
+    monkeypatch.setattr(server, "IDENTITY_HEADER_ENABLED", True)
+    rr = SpyRerank()
+    client = TestClient(build_app(embed=SpyEmbed(), rerank=rr, data_dir=str(tmp_path / "gb")))
+    body_text = "The company had 610 employees."
+    client.post("/index", json={
+        "tenant_id": "tenant-a", "product": "corporate", "document_id": "rep42",
+        "title": "Northwind Q3 FY2024",
+        "chunks": [{
+            "index": 0, "content": body_text,
+            "char_start": 0, "char_end": len(body_text), "page_start": 1, "page_end": 1,
+            "section_path": "Overview",
+        }],
+    })
+    hits = client.post("/search", json={
+        "tenant_id": "tenant-a", "product": "corporate", "query": "employees",
+    }).json()["results"]
+    assert rr.docs, "rerank must be invoked"
+    assert rr.docs[0] == "Northwind Q3 FY2024 ▸ Overview\n" + body_text
+    assert hits and hits[0]["content"] == body_text
+
+
+def test_rerank_bare_content_when_identity_header_disabled(monkeypatch, tmp_path):
+    monkeypatch.setattr(server, "IDENTITY_HEADER_ENABLED", False)
+    rr = SpyRerank()
+    client = TestClient(build_app(embed=SpyEmbed(), rerank=rr, data_dir=str(tmp_path / "gb")))
+    body_text = "The company had 610 employees."
+    client.post("/index", json={
+        "tenant_id": "tenant-a", "product": "corporate", "document_id": "rep42",
+        "title": "Northwind Q3 FY2024",
+        "chunks": [{
+            "index": 0, "content": body_text,
+            "char_start": 0, "char_end": len(body_text), "page_start": 1, "page_end": 1,
+            "section_path": "Overview",
+        }],
+    })
+    client.post("/search", json={
+        "tenant_id": "tenant-a", "product": "corporate", "query": "employees",
+    })
+    assert rr.docs == [body_text]

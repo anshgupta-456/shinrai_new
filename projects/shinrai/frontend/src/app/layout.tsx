@@ -9,6 +9,20 @@ import { AstryxProviders } from "@/components/providers/AstryxProviders";
 import "@fontsource/zen-kaku-gothic-new/japanese-400.css";
 import "@fontsource/zen-kaku-gothic-new/japanese-500.css";
 import "@fontsource/zen-kaku-gothic-new/japanese-700.css";
+// Zen Old Mincho — the DISPLAY face DESIGN-LANGUAGE §4 names. It has been in
+// package.json since the contract was written and was never imported, so every
+// heading fell through to the body sans and the product lost the serif voice the
+// contract specifies. Education scopes it on (globals.css); nothing else changes.
+// LATIN as well as japanese: the subsets are unicode-range gated, so importing
+// only the JA slices left every English heading falling through to the body
+// sans. A bilingual product must not change typeface when the locale flips --
+// one face across both scripts is the whole reason to choose this one.
+import "@fontsource/zen-old-mincho/latin-400.css";
+import "@fontsource/zen-old-mincho/latin-600.css";
+import "@fontsource/zen-old-mincho/latin-700.css";
+import "@fontsource/zen-old-mincho/japanese-400.css";
+import "@fontsource/zen-old-mincho/japanese-600.css";
+import "@fontsource/zen-old-mincho/japanese-700.css";
 import "./globals.css";
 
 const inter = Inter({ subsets: ["latin"], variable: "--font-inter" });

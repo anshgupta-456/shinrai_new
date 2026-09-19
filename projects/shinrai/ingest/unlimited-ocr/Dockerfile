@@ -22,7 +22,7 @@ RUN python3 -m pip install --no-cache-dir --break-system-packages \
 COPY requirements.txt ./
 RUN python3 -m pip install --no-cache-dir --break-system-packages -r requirements.txt
 
-COPY server.py ./
+COPY server.py grounding.py overlay.py ./
 
 EXPOSE 9010
 CMD ["python3", "-m", "uvicorn", "server:app", "--host", "0.0.0.0", "--port", "9010"]

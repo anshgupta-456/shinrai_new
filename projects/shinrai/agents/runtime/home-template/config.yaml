@@ -11,18 +11,24 @@ model:
   provider: custom            # the OpenAI-compatible profile — the only one in the artifact
   default: __MODEL_NAME__     # verified live: GET /v1/models on the on-prem gateway
   base_url: __GENIUS_BASE_URL__
+  # Required: shinrai-genius is a custom alias, so models.dev has no caps.
+  # Without this, Hermes treats the 26B+mmproj as text-only and runs
+  # vision_analyze (same GPU) before every native image turn — double prefill.
+  supports_vision: true
   # Spark/H200 genius OpenAI proxy requires Bearer auth. Hermes #28660 refuses
   # OPENAI_API_KEY for non-openai.com hosts, so the key must live here (or
   # SHINRAI_GENIUS_API_KEY via the SHINRAI runtime_provider patch).
   api_key: __GENIUS_API_KEY__
   context_length: 64000       # hermes MINIMUM (64K); keep it AT the floor so prompts
                               # compress sooner. Server -c must be >= this + max_tokens.
-                              # ⚠ 2026-08-13: the H200 engine runs `-c 131072 -np 4`, and
-                              # llama.cpp DIVIDES -c across slots → n_ctx is 32768 PER SLOT
-                              # (verified via /props: n_ctx=32768, total_slots=4). This 64000
-                              # therefore over-declares real capacity 2x. Prompts stay well
-                              # under it today; the real fix is `-np 2` on the engine (→65536
-                              # per slot) since hermes refuses a context_length below 64K.
+                              # 2026-08-27: Spark genius is ONE slot (`-np 1`) with the full
+                              # trained context: max_context_per_session 262144. This 64000
+                              # declaration stays at hermes's floor so prompts compress
+                              # sooner; the engine can hold far more. A slot must still hold
+                              # context AND generation (64000 + 8192 = 72192) — pinned by
+                              # test_shipped_manifests.py::
+                              # test_a_slot_can_hold_the_declared_context_AND_the_generation.
+                              # ⚠ RAISING max_tokens BELOW REQUIRES RAISING THAT MANIFEST FIELD.
   max_tokens: __GENIUS_MAX_TOKENS__
   # PER-TURN REASONING on the agentic genius call — SHINRAI_GENIUS_THINKING.
   # The old hardcoded `false` was a CPU concession (the model reasons first, and on
@@ -49,6 +55,7 @@ __GENIUS_SAMPLING__
 
 agent:
   clarify_timeout: 240
+  image_input_mode: native
 
 # The on-prem genius serves under a SHINRAI-owned alias (shinrai-genius). The
 # shared llama-server accepts any model name, so SHINRAI never borrows another
@@ -60,11 +67,19 @@ auxiliary:
   compression:
     context_length: 64000
 
-# P9·2 delegate: per-child iteration budget (the 26B runs -np 2 — two
-# physical slots; children queue beyond that). Keep children SHORT.
+# P9·2 delegate: per-child iteration budget. Keep children SHORT.
+# 2026-08-27: genius is `-np 1`. Children still overlap tool I/O (file_read /
+# HTTP) while generation queues on the one slot. hermes refuses a tasks[]
+# longer than this cap (no overflow queue). Default 3 would refuse an 8-wide
+# batch Core already fans out via SHINRAI_AGENT_PARALLEL (default 8).
 delegation:
   max_iterations: 20
   max_turns: 90
+  # Stamped by mk-home from SHINRAI_AGENT_PARALLEL (same default 8, same clamp
+  # [1,32] as Core's agentParallelism.ts) so the hermes refusal cap and the
+  # Core-side batch width cannot drift apart — they did once (4 → 8 by hand;
+  # education-improvement-plan §4.3). SHINRAI_DELEGATION_MAX_CHILDREN overrides.
+  max_concurrent_children: __DELEGATION_MAX_CHILDREN__
 
 # The api_server platform is the ONLY gateway platform in this build (loopback,
 # key-required). Read-only base set + the PRODUCT's mint-only write toolsets
@@ -80,7 +95,30 @@ platform_toolsets:
     - skills
     - todo
     - web
+    - vision
 __PRODUCT_TOOLSETS__
+
+# E2.3 — progressive tool disclosure (hermes tools/tool_search.py). DECLARED,
+# not inherited: with no `tools:` key at all this feature still runs, defaulting
+# to enabled=auto at a 10% threshold, because model_tools.py calls
+# assemble_tool_defs() on every assembly. Live-but-undeclared is exactly how a
+# schema regression ships unnoticed, so the setting is written down here.
+#
+# `auto` is KEPT, because the gate is right in principle: past some tool count a
+# model does better searching a catalog than reading every schema on every turn.
+# What was wrong was WHO would have been deferred. Every generic platform tool
+# listed above is already in hermes's never-defer core set, so the deferrable
+# set in a SHINRAI home was precisely the SHINRAI tools — the moat's mint tools
+# and the agent's eyes. Those are now pinned
+# (shinrai/mint_toolsets.py::SHINRAI_NEVER_DEFER), which makes tool search a
+# structural no-op for what we ship today while leaving the mechanism ready for
+# genuine MCP/plugin tools a future deployment adds.
+#
+# Snapshot the schema budget per product with:  python3 ops/ws-tool-audit.py --schemas
+tools:
+  tool_search:
+    enabled: auto
+    threshold_pct: 10
 
 skills:
   # Agent-created skills go through the same security scan as hub installs

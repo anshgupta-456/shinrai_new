@@ -1,0 +1,29 @@
+# Factory OpenSCAD render sidecar (:8421). Not a Spark resident.
+#
+# THE MANIFEST IS THE PLUGIN. Factory API still calls FACTORY_RENDER_URL /render.
+# Temp artifacts stay under FACTORY_RENDER_DIR, not this plugin folder.
+# Bind: bash ops/spark-role-bind.sh bind render factory-render
+# Not SKU-required. Pack copy: --with-render or --with-all-sidecars
+
+apiVersion: shinrai.sidecar/v1
+kind: SidecarPlugin
+
+metadata:
+  name: factory-render
+  version: "0.1.0"
+  license: proprietary
+  producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
+
+runtime:
+  plane: sidecar
+  endpoint: /render
+  default_url: http://127.0.0.1:8421
+  env: FACTORY_RENDER_URL
+
+capabilities:
+  modalities: [text]
+  features: [render]
+  languages: [ja, en]
+
+privacy:
+  stateless: true

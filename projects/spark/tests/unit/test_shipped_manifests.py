@@ -16,7 +16,7 @@ from pathlib import Path
 
 import pytest
 
-from spark.common.result import Outcome, is_ok, unwrap
+from spark.common.result import Outcome, is_err, is_ok, unwrap
 from spark.common.units import Tokens
 from spark.interfaces.plugin import ManifestError
 from spark.interfaces.runner import Feature, Modality
@@ -30,6 +30,7 @@ from spark.models.manifest import (
     ResidencyTier,
     RunnerKind,
 )
+from spark.models.roles import ProductRole, role_fits
 from spark.plugins.args import resolve_engine_argv
 
 PARSER = ManifestParser()
@@ -44,8 +45,11 @@ MID = "gemma-4-12b-it"
 FAST = "gemma-4-e4b-it"
 # Factory sketch VLM — Spark-bound auxiliary (2026-08-08).
 FACTORY_VLM = "qwen35-9b-vision"
+# CADIMPROVEMENTPLAN §7.1 — the drawing-lane upgrade. Present as a document, NOT enablable:
+# its numbers are unmeasured and it says so. See test_the_unstaged_vlm_* below.
+FACTORY_VLM_NEXT = "qwen3-vl-30b-a3b"
 
-SHIPPED = sorted([EMBED, RERANK, MID, FAST, GENIUS, PROBE, FACTORY_VLM])
+SHIPPED = sorted([EMBED, RERANK, MID, FAST, GENIUS, PROBE, FACTORY_VLM, FACTORY_VLM_NEXT])
 
 
 def _parse(name: str) -> Outcome[ModelManifest, ManifestError]:
@@ -280,9 +284,47 @@ def test_the_genius_is_pinned_and_therefore_never_idles_out() -> None:
 def test_the_genius_context_arithmetic_matches_what_the_resolver_will_emit() -> None:
     """`plugins/args.py` multiplies these into llama.cpp's `-c` (total across slots). Pinning
     the product here means a manifest edit that breaks the arithmetic fails a test rather than
-    silently giving each session a fraction of its declared context."""
+    silently giving each session a fraction of its declared context.
+
+    2026-08-27: one GPU slot (`-np 1`). The slot owns the full trained context
+    (`capabilities.max_context` = 262144). A second sequence would be a second slot.
+    """
+    manifest = unwrap(_parse(GENIUS))
+    policy = manifest.policy
+    per_session = int(policy.max_context_per_session)
+    slots = int(policy.max_concurrent_sequences)
+    assert slots == 1
+    assert int(policy.max_batch_width) == 1
+    assert per_session == int(manifest.capabilities.max_context) == 262_144
+    assert per_session * slots == 262_144
+
+
+# hermes refuses a `model.context_length` below this, so the runtime homes declare exactly it.
+_HERMES_MIN_CONTEXT = 64_000
+# mk-home.sh: SHINRAI_GENIUS_MAX_TOKENS default.
+_GENIUS_MAX_TOKENS = 8_192
+
+
+def test_a_slot_can_hold_the_declared_context_AND_the_generation() -> None:
+    """The per-slot ceiling, not the total, is what a conversation actually runs in.
+
+    This is the assertion whose absence let 32768/slot stand while the runtime homes declared
+    64000: the two numbers lived in different repositories and nothing compared them. A slot
+    must hold the prompt hermes will grow to its declared ceiling PLUS the tokens it is allowed
+    to generate — hermes compresses against `context_length` and knows nothing about `-np`.
+
+    It also fails the fix that was proposed for the old value: `-np 2` would have given 65536
+    per slot, which is still short of 72192. Halving concurrency AND remaining
+    under-provisioned is the outcome this test exists to make impossible to ship.
+    """
     policy = unwrap(_parse(GENIUS)).policy
-    assert int(policy.max_context_per_session) * int(policy.max_concurrent_sequences) == 131_072
+    per_slot = int(policy.max_context_per_session)
+    required = _HERMES_MIN_CONTEXT + _GENIUS_MAX_TOKENS
+    assert per_slot >= required, (
+        f"a slot holds {per_slot} tokens but must hold {required} "
+        f"({_HERMES_MIN_CONTEXT} declared context + {_GENIUS_MAX_TOKENS} generation). "
+        "Raising SHINRAI_GENIUS_MAX_TOKENS without raising max_context_per_session lands here."
+    )
 
 
 # -- the probe, and the ways it must differ ------------------------------------------------
@@ -396,3 +438,107 @@ def test_the_reranker_is_an_auxiliary_rerank_runner() -> None:
     assert Modality.RERANK in manifest.capabilities.modalities
     assert manifest.policy.residency_class.value == "auxiliary"
     assert not manifest.streams
+
+
+def test_shipped_genius_fits_genius_role() -> None:
+    manifest = unwrap(_parse(GENIUS))
+    assert is_ok(role_fits(ProductRole.GENIUS, manifest))
+
+
+def test_shipped_embed_fits_embed_role() -> None:
+    manifest = unwrap(_parse(EMBED))
+    assert is_ok(role_fits(ProductRole.EMBED, manifest))
+
+
+def test_shipped_rerank_fits_rerank_role() -> None:
+    manifest = unwrap(_parse(RERANK))
+    assert is_ok(role_fits(ProductRole.RERANK, manifest))
+
+
+def test_shipped_factory_vlm_does_not_fit_genius() -> None:
+    manifest = unwrap(_parse(FACTORY_VLM))
+    outcome = role_fits(ProductRole.GENIUS, manifest)
+    assert is_err(outcome)
+
+
+def test_shipped_12b_fits_factory_vision_12b_role() -> None:
+    manifest = unwrap(_parse(MID))
+    assert is_ok(role_fits(ProductRole.FACTORY_VISION_12B, manifest))
+    assert is_err(role_fits(ProductRole.GENIUS, manifest))
+
+
+def test_shipped_e4b_fits_fastlane_not_genius() -> None:
+    manifest = unwrap(_parse(FAST))
+    assert is_ok(role_fits(ProductRole.FASTLANE, manifest))
+    assert is_err(role_fits(ProductRole.GENIUS, manifest))
+
+
+# ── §7.1 the drawing-lane upgrade, shipped as a document and not as a live alias ──
+
+
+def test_the_unstaged_vlm_parses_like_any_other_plugin() -> None:
+    """It has to be a real manifest, or "we will stage it later" is untestable prose."""
+    manifest = unwrap(_parse(FACTORY_VLM_NEXT))
+    assert manifest.metadata.name == FACTORY_VLM_NEXT
+    assert manifest.metadata.license == "apache-2.0", "the licence gate is the first gate"
+    assert Modality.VISION in manifest.capabilities.modalities
+
+
+def test_the_unstaged_vlm_labels_every_number_nobody_measured() -> None:
+    """The plan forbids carrying numbers measured on other hardware into a manifest.
+
+    Admission PRICES a load from these fields. A guess here does not fail loudly — it
+    over- or under-reserves, and the failure surfaces as the genius being pressured, or
+    as a load that fits and then OOMs mid-prefill. The blank is the honest state, and the
+    label is what keeps it from being read as a measurement.
+    """
+    text = (MODELS_DIR / FACTORY_VLM_NEXT / "model.yaml").read_text(encoding="utf-8")
+    assert "[UNMEASURED]" in text
+    assert "kv_bytes_per_token" in text
+    assert "staged" in text.lower(), "the staging procedure travels with the manifest"
+
+
+def test_the_unstaged_vlm_does_not_raise_the_llm_resident_count() -> None:
+    """Auxiliary + warm: the genius stays the sole LLM (§7.3.6)."""
+    manifest = unwrap(_parse(FACTORY_VLM_NEXT))
+    assert manifest.policy.tier is ResidencyTier.WARM
+    assert manifest.policy.load_priority < unwrap(_parse(GENIUS)).policy.load_priority
+
+
+def test_the_unstaged_vlm_forbids_the_flag_that_defeats_page_cache_reloads() -> None:
+    """§7.3.3 — on unified memory an unloaded model's pages stay in the page cache, so a
+    "cold" reload is seconds rather than an NVMe re-read. --no-mmap throws that away."""
+    manifest = unwrap(_parse(FACTORY_VLM_NEXT))
+    assert "--no-mmap" in manifest.policy.forbidden_flags
+
+
+def test_the_unstaged_vlm_bounds_concurrent_extraction() -> None:
+    """§7.3.4 — the actual chat-lag mechanism is a vision prefill monopolising the GPU."""
+    manifest = unwrap(_parse(FACTORY_VLM_NEXT))
+    assert manifest.policy.max_concurrent_sequences <= 2
+
+
+def test_the_unstaged_vlm_does_not_re_cold_over_a_lunch_break() -> None:
+    """§7.3.2 — the timer is the fallback, not the policy."""
+    manifest = unwrap(_parse(FACTORY_VLM_NEXT))
+    current = unwrap(_parse(FACTORY_VLM))
+    assert manifest.policy.idle_timeout_s > current.policy.idle_timeout_s
+
+
+def test_the_unstaged_vlm_cannot_be_bound_into_a_role_plan() -> None:
+    """Topology says declared_not_enablable; the role plan must refuse, not only the docs."""
+    from spark.models.bindings import build_role_plan
+
+    raw = f"""
+apiVersion: shinrai.bindings/v1
+kind: RoleBindings
+sku: factory
+roles:
+  genius: {GENIUS}
+  embed: {EMBED}
+  rerank: {RERANK}
+  vision: {FACTORY_VLM_NEXT}
+""".encode()
+    outcome = build_role_plan(raw, MODELS_DIR)
+    assert is_err(outcome)
+    assert outcome.error.code == "plugin_unmeasured"

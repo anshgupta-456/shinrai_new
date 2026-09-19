@@ -1,6 +1,7 @@
 import { normalizeSuggestions, type AssistantSuggestion } from "./assistantSuggestions";
 import type { Product, Locale } from "./i18n";
 import { isJwtExpired } from "./sessionAuth";
+import type { AnswerCitation } from "@core-events";
 
 export type { AssistantSuggestion };
 
@@ -136,8 +137,14 @@ export interface ApprovalRow {
     status: string;
     created_at?: string;
     expires_at?: string;
-    /** Advisory JSON (e.g. grading consistency) — display only. */
+    /** Advisory JSON (grading consistency, evidence verdict) — display only. */
     meta?: string;
+    /** The SIGNED body of the draft, server-verified, for review before sealing.
+     *  The moat token itself never reaches the client. */
+    body?: Record<string, string>;
+    /** True when the body could not be verified — the card says so rather than
+     *  rendering an empty draft. */
+    body_unavailable?: boolean;
 }
 
 export async function listChats(opts: ApiOptions): Promise<ChatRow[]> {
@@ -168,6 +175,10 @@ export interface TurnRow {
     content: string;
     persona: string;
     created_at: string;
+    /** The turn's resolved sources, persisted so [n] chips survive a reload. */
+    citations?: AnswerCitation[];
+    /** The verdicts as computed at turn time (never recomputed on read). */
+    verifications?: Array<{ ref: number; status: string; trust_score?: number }>;
 }
 
 export async function getChatTurns(opts: ApiOptions, chatId: string): Promise<TurnRow[]> {
@@ -221,6 +232,17 @@ export async function deleteFile(opts: ApiOptions, fileId: string): Promise<void
         headers: headers(opts),
     });
     if (!res.ok && res.status !== 404) throw new Error(`deleteFile ${res.status}`);
+}
+
+export async function approveKnowledge(opts: ApiOptions, fileId: string): Promise<FileRow> {
+    const res = await apiFetch(`/agent/files/${encodeURIComponent(fileId)}/knowledge-approve`, {
+        method: "POST",
+        headers: headers(opts),
+    });
+    if (res.status === 401) notifyUnauthorized();
+    if (!res.ok) throw new Error(`knowledge-approve ${res.status}`);
+    const data = (await res.json()) as { file: FileRow };
+    return data.file;
 }
 
 /** Direct API origin — bypasses the Next.js rewrite (long ingest/OCR uploads
@@ -806,7 +828,7 @@ export async function splitFactoryJobParts(
     return body;
 }
 
-const FACTORY_TERMINAL = new Set(["ready", "failed", "needs_clarify"]);
+const FACTORY_TERMINAL = new Set(["ready", "failed", "needs_clarify", "proposed"]);
 
 export type FactoryJobPollCallbacks = {
     onAccepted?: (job: FactoryJob) => void;
@@ -1541,6 +1563,23 @@ export async function generateMeetingMinutes(
     return (await res.json()) as { minutes_md: string; meeting_id: string };
 }
 
+export async function patchMeetingSpeakers(
+    opts: ApiOptions,
+    meetingId: string,
+    overrides: Record<string, string>,
+): Promise<{ meeting_id: string; speaker_overrides: Record<string, { display_name: string | null }> }> {
+    const res = await apiFetch(`/agent/meetings/${encodeURIComponent(meetingId)}/speakers`, {
+        method: "PATCH",
+        headers: headers(opts),
+        body: JSON.stringify({ overrides }),
+    });
+    if (!res.ok) throw new Error(`patchMeetingSpeakers ${res.status}`);
+    return (await res.json()) as {
+        meeting_id: string;
+        speaker_overrides: Record<string, { display_name: string | null }>;
+    };
+}
+
 export async function uploadMeetingAudio(
     opts: ApiOptions,
     meetingId: string,
@@ -1608,6 +1647,31 @@ export async function rejectDraft(opts: ApiOptions, draftId: string): Promise<vo
         body: JSON.stringify({ draft_id: draftId }),
     });
     if (!res.ok) throw new Error(`reject ${res.status}`);
+}
+
+export type GradeCorrectionItem = {
+    question_id: string;
+    awarded: number;
+    note?: string;
+};
+
+/** Teacher-edited awards → Core mints a NEW pending grading_commit (E-005).
+ *  Does not land a grade; the teacher still seals. */
+export async function correctGradingDraft(
+    opts: ApiOptions,
+    draftId: string,
+    items: GradeCorrectionItem[],
+): Promise<{ draft_id: string; superseded: string }> {
+    const res = await apiFetch(`/agent/approvals/${encodeURIComponent(draftId)}/correct`, {
+        method: "POST",
+        headers: headers(opts),
+        body: JSON.stringify({ items }),
+    });
+    if (!res.ok) {
+        const body = await res.text();
+        throw new Error(`correct ${res.status}: ${body}`);
+    }
+    return (await res.json()) as { draft_id: string; superseded: string };
 }
 
 export interface GoogleStatus {
@@ -1749,6 +1813,17 @@ export interface InboxThreadSummary {
     unread: boolean;
     /** Gmail label ids on the thread (E2) — resolve to names via listInboxLabels(). */
     label_ids?: string[];
+    /** AI triage data (E3) — present when the local cache has been populated. */
+    triage?: {
+        urgency: "urgent" | "normal" | "low";
+        summary?: string;
+        is_spam?: boolean;
+        suggested_reply?: string;
+        /** 2-3 short action chip labels for the reader pane. */
+        suggested_actions?: string[];
+    };
+    /** Deterministic smart-inbox buckets (E4) — always present on synced threads. */
+    smart?: SmartThreadInfo;
 }
 
 /** A mailbox label the user owns (Finance/Product/Ops/…). System labels are not returned. */
@@ -1786,6 +1861,8 @@ export interface InboxThreadOverview {
     locale?: "en" | "ja";
     /** Short reply suggestion from fast-lane triage (optional). */
     suggested_reply?: string;
+    /** 2-3 short action chip labels for the reader pane (optional). */
+    suggested_actions?: string[];
 }
 
 function inboxLocaleQuery(opts: ApiOptions): string {
@@ -2010,6 +2087,439 @@ export async function summarizeInboxThread(
     return data.overview;
 }
 
+export interface BatchClassifyResult {
+    thread_id: string;
+    urgency: "urgent" | "normal" | "low";
+    suggested_actions: string[];
+    from_cache: boolean;
+}
+
+/**
+ * E3 — batch AI classify: enriches thread list with urgency + suggested_actions.
+ * Cache-first on BE (zero model calls for cached threads). Fail-soft: returns []
+ * on any error so it never blocks inbox display.
+ */
+export async function batchClassifyThreads(
+    opts: ApiOptions,
+    threadIds: string[],
+): Promise<BatchClassifyResult[]> {
+    if (threadIds.length === 0) return [];
+    const q = inboxLocaleQuery(opts);
+    const res = await apiFetch(
+        `/agent/inbox/threads/batch-classify?${q}`,
+        {
+            method: "POST",
+            headers: { ...headers(opts), "Content-Type": "application/json" },
+            body: JSON.stringify({ threads: threadIds.map((id) => ({ thread_id: id })) }),
+            cache: "no-store",
+        },
+    ).catch(() => null);
+    if (!res || !res.ok) return [];
+    const data = (await res.json().catch(() => null)) as { results?: BatchClassifyResult[] } | null;
+    return data?.results ?? [];
+}
+
+/* ── E4/E5: smart inbox — buckets, briefing, conversation summary ──────────── */
+
+export type SmartBucket =
+    | "needs_reply"
+    | "waiting_on"
+    | "urgent"
+    | "approvals"
+    | "newsletters"
+    | "team_updates"
+    | "fyi";
+
+export interface SmartFollowUp {
+    thread_id: string;
+    subject: string;
+    counterpart: string;
+    days_waiting: number;
+    since: string;
+}
+
+/** Deterministic classification attached to every thread row (no model call). */
+export interface SmartThreadInfo {
+    buckets: SmartBucket[];
+    primary: SmartBucket;
+    /** Why each bucket fired — surfaced as the "why?" tooltip. */
+    reasons: Partial<Record<SmartBucket, string>>;
+    follow_up?: SmartFollowUp;
+}
+
+export interface BriefingLine {
+    kind: "unread" | "needs_reply" | "urgent" | "approvals" | "meetings" | "waiting_on" | "follow_up";
+    text: string;
+    count: number;
+    /** Evidence — the threads this line was counted from (one-click verification). */
+    thread_ids: string[];
+}
+
+export interface InboxBriefing {
+    generated_at: string;
+    locale: "en" | "ja";
+    scanned: number;
+    unread: number;
+    counts: Record<SmartBucket, number>;
+    lines: BriefingLine[];
+    follow_ups: SmartFollowUp[];
+    grounded_on: {
+        source: string;
+        threads: number;
+        ai_classified: number;
+        mailbox: string;
+    };
+}
+
+/**
+ * E4 — the morning briefing. Deterministic on the BE (no model call), so this is
+ * cheap enough to call on every mount. Fail-soft: null on any error, and the page
+ * simply renders without the strip rather than breaking.
+ */
+export async function fetchInboxBriefing(opts: ApiOptions): Promise<InboxBriefing | null> {
+    const res = await apiFetch(`/agent/inbox/briefing?${inboxLocaleQuery(opts)}`, {
+        headers: headers(opts),
+        cache: "no-store",
+    }).catch(() => null);
+    if (!res || !res.ok) return null;
+    return (await res.json().catch(() => null)) as InboxBriefing | null;
+}
+
+/* ── A4: Inbox Health + AI Insights (both deterministic on the BE) ────────── */
+
+export interface HealthMetric {
+    key:
+        | "blocking_others"
+        | "overdue_replies"
+        | "approvals"
+        | "waiting_on_others"
+        | "newsletters_hidden"
+        | "avg_reply_hours";
+    label: { en: string; ja: string };
+    /** -1 on `avg_reply_hours` means "not enough data" — never render it as 0. */
+    value: number;
+    thread_ids: string[];
+    negative: boolean;
+}
+
+export interface InboxHealth {
+    generated_at: string;
+    locale: "en" | "ja";
+    scanned: number;
+    score: number;
+    metrics: HealthMetric[];
+    grounded_on: { source: string; threads: number; mailbox: string };
+}
+
+export interface InboxInsight {
+    kind: "topic" | "person" | "bulk";
+    text: { en: string; ja: string };
+    thread_ids: string[];
+    anchor: string;
+}
+
+/** Measured, not guessed — safe on every render (no model, no Gmail quota). */
+export async function fetchInboxHealth(opts: ApiOptions): Promise<InboxHealth | null> {
+    const res = await apiFetch(`/agent/inbox/health?${inboxLocaleQuery(opts)}`, {
+        headers: headers(opts),
+        cache: "no-store",
+    }).catch(() => null);
+    if (!res || !res.ok) return null;
+    return (await res.json().catch(() => null)) as InboxHealth | null;
+}
+
+/** Deterministic thematic grouping; each insight names its own threads. */
+export async function fetchInboxInsights(opts: ApiOptions): Promise<InboxInsight[]> {
+    const res = await apiFetch(`/agent/inbox/insights?${inboxLocaleQuery(opts)}`, {
+        headers: headers(opts),
+        cache: "no-store",
+    }).catch(() => null);
+    if (!res || !res.ok) return [];
+    const data = (await res.json().catch(() => null)) as { insights?: InboxInsight[] } | null;
+    return data?.insights ?? [];
+}
+
+/* ── A5: Related Context for one thread ───────────────────────────────────── */
+
+export interface ContextPerson {
+    address: string;
+    name: string;
+    messages: number;
+    is_me: boolean;
+}
+
+export interface RelatedEvent {
+    event_id: string;
+    title: string;
+    starts_at: string;
+    ends_at: string;
+    location: string;
+    /** Which deterministic rule matched — shown so a surprising match can be judged. */
+    matched_by: "attendee" | "subject";
+    matched_on: string[];
+}
+
+export interface RelatedItem {
+    connector: string;
+    kind: string;
+    id: string;
+    title: string;
+    url?: string;
+    matched_by: "subject";
+    matched_on: string[];
+}
+
+export interface Relationship {
+    counterpart: string;
+    name: string;
+    emails: number;
+    meetings: number;
+    /** null = not enough data. Never render as 0. */
+    median_reply_hours: number | null;
+    last_contact: string | null;
+}
+
+export interface ThreadContext {
+    thread_id: string;
+    people: ContextPerson[];
+    related_events: RelatedEvent[];
+    related_items: RelatedItem[];
+    relationship: Relationship | null;
+    grounded_on: { source: string; threads_scanned: number; events_scanned: number };
+}
+
+/** Deterministic joins over synced stores — no model, no live connector call. */
+export async function fetchThreadContext(
+    opts: ApiOptions,
+    threadId: string,
+): Promise<ThreadContext | null> {
+    const res = await apiFetch(
+        `/agent/inbox/threads/${encodeURIComponent(threadId)}/context`,
+        { headers: headers(opts), cache: "no-store" },
+    ).catch(() => null);
+    if (!res || !res.ok) return null;
+    return (await res.json().catch(() => null)) as ThreadContext | null;
+}
+
+export interface CitedClaim {
+    text: string;
+    /** Message ids proving the claim. Never empty — uncited claims are dropped BE-side. */
+    evidence: string[];
+    evidence_n: number[];
+}
+
+export interface ConversationSummary {
+    thread_id: string;
+    subject: string;
+    locale: "en" | "ja";
+    message_count: number;
+    timeline: {
+        n: number;
+        message_id: string;
+        from: string;
+        is_me: boolean;
+        sent_at: string;
+        preview: string;
+    }[];
+    people: { address: string; messages: number; is_me: boolean }[];
+    summary: string;
+    decisions: CitedClaim[];
+    pending_questions: CitedClaim[];
+    next_action: (CitedClaim & { owner: string }) | null;
+    grounded_on: {
+        messages_analyzed: number;
+        messages_total: number;
+        truncated: boolean;
+        /** Claims the model made that failed citation checks and were withheld. */
+        dropped_uncited: number;
+    };
+}
+
+/**
+ * E5 — whole-thread summary (timeline · decisions · open questions · next action).
+ * Triggers a model call, so it is deliberately on-demand rather than automatic.
+ */
+export async function fetchConversationSummary(
+    opts: ApiOptions,
+    threadId: string,
+): Promise<ConversationSummary | null> {
+    const res = await apiFetch(
+        `/agent/inbox/threads/${encodeURIComponent(threadId)}/conversation-summary?${inboxLocaleQuery(opts)}`,
+        { method: "POST", headers: headers(opts), cache: "no-store" },
+    ).catch(() => null);
+    if (!res || !res.ok) return null;
+    return (await res.json().catch(() => null)) as ConversationSummary | null;
+}
+
+/* ── A3: the unified Action layer ──────────────────────────────────────────
+   ONE type, every surface. Home, Email, Brain and a future Task Center consume
+   `Action` and nothing else — no page ever learns what a Gmail thread or a
+   GitHub PR is. Adding a connector adds no field and changes no consumer. */
+
+export type ActionType =
+    | "reply"
+    | "review"
+    | "approve"
+    | "schedule"
+    | "attend"
+    | "follow_up"
+    | "complete_task"
+    | "read";
+
+export type ActionStatus = "suggested" | "accepted" | "scheduled" | "completed" | "dismissed";
+export type ActionPriority = "urgent" | "high" | "normal" | "low";
+
+export interface ActionEvidence {
+    kind: string;
+    ref: string;
+    /** Verbatim span from the source — never a paraphrase. */
+    quote?: string;
+    url?: string;
+}
+
+export interface Action {
+    id: string;
+    title: string;
+    description: string;
+    action_type: ActionType;
+    source: string;
+    source_connector: ConnectorId;
+    source_reference: { kind: string; id: string; url?: string };
+    owner: string;
+    assignee: string;
+    priority: ActionPriority;
+    /** null when the source stated no deadline. Never inferred. */
+    deadline: string | null;
+    created_at: string;
+    updated_at: string;
+    status: ActionStatus;
+    confidence: number;
+    /** Non-empty by BE contract — an Action without proof is never sent. */
+    evidence: ActionEvidence[];
+    /** One sentence naming the signal that produced this Action. */
+    reasoning: string;
+    suggested_by: "deterministic" | "llm";
+    accepted_by: string | null;
+    completed_at: string | null;
+}
+
+export interface ActionEventRow {
+    event_id: number;
+    action_id: string;
+    at: string;
+    from_status: string;
+    to_status: string;
+    actor: string;
+    note: string;
+}
+
+export interface ActionExtractResult {
+    actions: Action[];
+    /** Connectors that failed — shown so an absence can be explained, not hidden. */
+    failures: { connector: ConnectorId; detail: string }[];
+    stats: {
+        candidates: number;
+        deterministic: number;
+        llm: number;
+        reasoning_calls: number;
+        persisted: number;
+    };
+}
+
+export interface ActionFilter {
+    status?: ActionStatus[];
+    connector?: ConnectorId;
+    action_type?: ActionType;
+    priority?: ActionPriority;
+    q?: string;
+    limit?: number;
+}
+
+/**
+ * Read the shared Action store. Pure store read on the BE — no connector call
+ * and no model call — so this is safe on every render.
+ */
+export async function listActions(opts: ApiOptions, filter: ActionFilter = {}): Promise<Action[]> {
+    const p = new URLSearchParams();
+    if (filter.status?.length) p.set("status", filter.status.join(","));
+    if (filter.connector) p.set("connector", filter.connector);
+    if (filter.action_type) p.set("action_type", filter.action_type);
+    if (filter.priority) p.set("priority", filter.priority);
+    if (filter.q) p.set("q", filter.q);
+    p.set("limit", String(filter.limit ?? 100));
+    const res = await apiFetch(`/agent/actions?${p.toString()}`, {
+        headers: headers(opts),
+        cache: "no-store",
+    }).catch(() => null);
+    if (!res || !res.ok) return [];
+    const data = (await res.json().catch(() => null)) as { actions?: Action[] } | null;
+    return data?.actions ?? [];
+}
+
+/**
+ * Refresh from connectors. Explicit, never automatic on render: it touches
+ * connectors and (only with `allowLlm` AND a compositional passage) inference.
+ */
+export async function refreshActions(
+    opts: ApiOptions,
+    allowLlm = false,
+): Promise<ActionExtractResult | null> {
+    const res = await apiFetch(`/agent/actions/extract${allowLlm ? "?llm=1" : ""}`, {
+        method: "POST",
+        headers: headers(opts),
+        cache: "no-store",
+    }).catch(() => null);
+    if (!res || !res.ok) return null;
+    return (await res.json().catch(() => null)) as ActionExtractResult | null;
+}
+
+/**
+ * Record a human decision. RECORDS INTENT ONLY — accepting "Approve the PO"
+ * does not approve anything; real execution stays behind the approve-then-send
+ * moat. Returns null on a rejected transition so the caller can stay calm.
+ */
+export async function setActionStatus(
+    opts: ApiOptions,
+    id: string,
+    status: ActionStatus,
+    note?: string,
+): Promise<Action | null> {
+    const res = await apiFetch(`/agent/actions/${encodeURIComponent(id)}/status`, {
+        method: "POST",
+        headers: { ...headers(opts), "Content-Type": "application/json" },
+        body: JSON.stringify({ status, ...(note ? { note } : {}) }),
+        cache: "no-store",
+    }).catch(() => null);
+    if (!res || !res.ok) return null;
+    const data = (await res.json().catch(() => null)) as { action?: Action } | null;
+    return data?.action ?? null;
+}
+
+/** One Action plus its full lifecycle history — the audit view. */
+export async function getActionDetail(
+    opts: ApiOptions,
+    id: string,
+): Promise<{ action: Action; history: ActionEventRow[] } | null> {
+    const res = await apiFetch(`/agent/actions/${encodeURIComponent(id)}`, {
+        headers: headers(opts),
+        cache: "no-store",
+    }).catch(() => null);
+    if (!res || !res.ok) return null;
+    return (await res.json().catch(() => null)) as { action: Action; history: ActionEventRow[] } | null;
+}
+
+export function isGoogleMeetUrl(raw: string): boolean {
+    try {
+        const u = new URL(raw.trim());
+        if (u.protocol !== "https:") return false;
+        if (u.username || u.password) return false;
+        const host = u.hostname.toLowerCase();
+        return host === "meet.google.com" || host === "stream.meet.google.com";
+    } catch {
+        return false;
+    }
+}
+
 export interface CalendarEventSummary {
     event_id: string;
     title: string;
@@ -2019,6 +2529,7 @@ export interface CalendarEventSummary {
     attendees: string[];
     description: string;
     status: string;
+    meet_url: string;
 }
 
 function normalizeCalendarEvent(
@@ -2031,6 +2542,7 @@ function normalizeCalendarEvent(
         : [];
     let description = typeof row.description === "string" ? row.description : "";
     let status = typeof row.status === "string" && row.status ? row.status : "confirmed";
+    let meetUrl = typeof row.meet_url === "string" ? row.meet_url : "";
 
     if (typeof row.meta === "string" && row.meta) {
         try {
@@ -2038,12 +2550,14 @@ function normalizeCalendarEvent(
                 attendees?: unknown;
                 description?: string;
                 status?: string;
+                meet_url?: string;
             };
             if (Array.isArray(meta.attendees)) {
                 attendees = meta.attendees.filter((v): v is string => typeof v === "string");
             }
             if (typeof meta.description === "string") description = meta.description;
             if (typeof meta.status === "string" && meta.status) status = meta.status;
+            if (typeof meta.meet_url === "string") meetUrl = meta.meet_url;
         } catch {
             /* ignore malformed meta */
         }
@@ -2058,6 +2572,7 @@ function normalizeCalendarEvent(
         attendees,
         description,
         status,
+        meet_url: isGoogleMeetUrl(meetUrl) ? meetUrl : "",
     };
 }
 
@@ -2131,12 +2646,225 @@ async function consumeSse(
     }
 }
 
+/** One student row of the class view (BE/src/lib/gradebook.ts). */
+export interface GradebookStudent {
+    submission_id: string;
+    record_id: string;
+    graded_at: string;
+    awarded: number;
+    max: number;
+    items: Record<string, number>;
+    max_by_question: Record<string, number>;
+}
+
+export interface GradebookQuestion {
+    question_id: string;
+    graded: number;
+    max: number;
+    mean: number;
+    full_marks: number;
+    zero_marks: number;
+}
+
+export interface Gradebook {
+    students: GradebookStudent[];
+    questions: GradebookQuestion[];
+    class_mean: number | null;
+    class_max: number;
+    duplicates: { submission_id: string; record_ids: string[] }[];
+    needs_attention: string[];
+}
+
+export async function getGradebook(opts: ApiOptions): Promise<Gradebook> {
+    const res = await apiFetch("/agent/gradebook", { headers: headers(opts), cache: "no-store" });
+    if (res.status === 401) notifyUnauthorized();
+    if (!res.ok) throw new Error(`gradebook ${res.status}`);
+    return (await res.json()) as Gradebook;
+}
+
+/** Fetch the CSV and hand it to the browser as a download.
+ *  Fetched rather than linked because the export needs the auth + product
+ *  headers, which a bare <a href> cannot carry. */
+export async function downloadGradebookCsv(opts: ApiOptions): Promise<void> {
+    const res = await apiFetch("/agent/gradebook.csv", { headers: headers(opts), cache: "no-store" });
+    if (res.status === 401) notifyUnauthorized();
+    if (!res.ok) throw new Error(`gradebook.csv ${res.status}`);
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "gradebook.csv";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+}
+
+export interface RosterStudent {
+    student_id: string;
+    roster_name: string;
+    student_number: string;
+    class_name: string;
+    kana: string;
+}
+
+export interface DomainGrade {
+    grade_id: string;
+    submission_id: string;
+    student_id: string;
+    score: string;
+    rubric_id: string;
+    file_record_id: string;
+}
+
+export interface RubricCriterion {
+    criterion_id: string;
+    label: string;
+    max_points: string;
+    description: string;
+}
+
+export interface RubricRecord {
+    rubric_id: string;
+    title: string;
+    source_file_id: string;
+    criteria: RubricCriterion[];
+}
+
+export async function listRoster(opts: ApiOptions): Promise<RosterStudent[]> {
+    const res = await apiFetch("/agent/roster", { headers: headers(opts), cache: "no-store" });
+    if (res.status === 401) notifyUnauthorized();
+    if (!res.ok) throw new Error(`roster ${res.status}`);
+    const data = (await res.json()) as { students: RosterStudent[] };
+    return data.students ?? [];
+}
+
+export async function proposeRosterFromFile(
+    opts: ApiOptions,
+    fileId: string,
+): Promise<{ name_hint: string | null; students: RosterStudent[] }> {
+    const res = await apiFetch(
+        `/agent/roster/propose-from-file?file_id=${encodeURIComponent(fileId)}`,
+        { headers: headers(opts), cache: "no-store" },
+    );
+    if (res.status === 401) notifyUnauthorized();
+    if (res.status === 404) return { name_hint: null, students: [] };
+    if (!res.ok) throw new Error(`roster propose ${res.status}`);
+    const data = (await res.json()) as { name_hint?: string | null; students?: RosterStudent[] };
+    return {
+        name_hint: typeof data.name_hint === "string" ? data.name_hint : null,
+        students: data.students ?? [],
+    };
+}
+
+export async function importRosterCsv(opts: ApiOptions, csv: string): Promise<{
+    inserted: number;
+    skipped_duplicates: number;
+    students: RosterStudent[];
+}> {
+    const res = await apiFetch("/agent/roster", {
+        method: "POST",
+        headers: headers(opts),
+        body: JSON.stringify({ csv }),
+    });
+    if (res.status === 401) notifyUnauthorized();
+    if (!res.ok) throw new Error(`roster import ${res.status}`);
+    return (await res.json()) as { inserted: number; skipped_duplicates: number; students: RosterStudent[] };
+}
+
+/** Queue ungraded Education submissions for a grade draft. Teacher still seals. */
+export async function autogradeSubmissions(opts: ApiOptions): Promise<{ queued: number }> {
+    const res = await apiFetch("/agent/grades/autograde", {
+        method: "POST",
+        headers: headers(opts),
+    });
+    if (res.status === 401) notifyUnauthorized();
+    if (!res.ok) throw new Error(`autograde ${res.status}`);
+    const data = (await res.json()) as { queued?: number };
+    return { queued: typeof data.queued === "number" ? data.queued : 0 };
+}
+
+export async function listDomainGrades(opts: ApiOptions): Promise<DomainGrade[]> {
+    const res = await apiFetch("/agent/grades", { headers: headers(opts), cache: "no-store" });
+    if (res.status === 401) notifyUnauthorized();
+    if (!res.ok) throw new Error(`grades ${res.status}`);
+    const data = (await res.json()) as { grades: DomainGrade[] };
+    return data.grades ?? [];
+}
+
+export async function bindGradeStudent(
+    opts: ApiOptions,
+    gradeId: string,
+    studentId: string,
+): Promise<DomainGrade> {
+    const res = await apiFetch(`/agent/grades/${encodeURIComponent(gradeId)}/bind`, {
+        method: "POST",
+        headers: headers(opts),
+        body: JSON.stringify({ student_id: studentId }),
+    });
+    if (res.status === 401) notifyUnauthorized();
+    if (!res.ok) throw new Error(`bind ${res.status}`);
+    return (await res.json()) as DomainGrade;
+}
+
+export async function listRubrics(opts: ApiOptions): Promise<RubricRecord[]> {
+    const res = await apiFetch("/agent/rubrics", { headers: headers(opts), cache: "no-store" });
+    if (res.status === 401) notifyUnauthorized();
+    if (!res.ok) throw new Error(`rubrics ${res.status}`);
+    const data = (await res.json()) as { rubrics: RubricRecord[] };
+    return data.rubrics ?? [];
+}
+
+export async function upsertRubric(
+    opts: ApiOptions,
+    body: { title: string; rubric_id?: string; criteria: { label: string; max_points?: string }[] },
+): Promise<RubricRecord> {
+    const res = await apiFetch("/agent/rubrics", {
+        method: "POST",
+        headers: headers(opts),
+        body: JSON.stringify(body),
+    });
+    if (res.status === 401) notifyUnauthorized();
+    if (!res.ok) throw new Error(`rubric ${res.status}`);
+    return (await res.json()) as RubricRecord;
+}
+
+export async function promoteRubric(opts: ApiOptions, fileId: string): Promise<RubricRecord> {
+    const res = await apiFetch("/agent/rubrics/promote", {
+        method: "POST",
+        headers: headers(opts),
+        body: JSON.stringify({ file_id: fileId }),
+    });
+    if (res.status === 401) notifyUnauthorized();
+    if (!res.ok) throw new Error(`promote ${res.status}`);
+    return (await res.json()) as RubricRecord;
+}
+
+export async function bindGradeRubric(
+    opts: ApiOptions,
+    gradeId: string,
+    rubricId: string,
+): Promise<DomainGrade> {
+    const res = await apiFetch(`/agent/grades/${encodeURIComponent(gradeId)}/bind-rubric`, {
+        method: "POST",
+        headers: headers(opts),
+        body: JSON.stringify({ rubric_id: rubricId }),
+    });
+    if (res.status === 401) notifyUnauthorized();
+    if (!res.ok) throw new Error(`bind rubric ${res.status}`);
+    return (await res.json()) as DomainGrade;
+}
+
 export async function postTurn(
     opts: ApiOptions,
     chatId: string,
     message: string,
     onEvent: (ev: Record<string, unknown>) => void,
     webEnabled = false,
+    /** The cockpit's pinned document (a selected answer sheet / source), if any.
+     *  The BE validates it against the caller's namespace and scopes retrieval
+     *  to it; an id the namespace does not own is dropped, never honoured. */
+    documentId?: string | null,
 ): Promise<void> {
     const res = await apiFetch(`/agent/chats/${encodeURIComponent(chatId)}/turns`, {
         method: "POST",
@@ -2149,6 +2877,7 @@ export async function postTurn(
             message,
             web_enabled: webEnabled,
             locale: opts.locale === "ja" ? "ja" : "en",
+            ...(documentId ? { document_id: documentId } : {}),
         }),
         signal: opts.signal,
     });
@@ -2253,6 +2982,18 @@ export async function getFileAudioUrl(opts: ApiOptions, fileId: string): Promise
 }
 
 /** Fetch the stored original bytes (download / inline text preview). */
+/** An office document rendered to PDF for display (LibreOffice on the sidecar).
+ *  Null when the host has no converter — the caller falls back to the
+ *  reconstructed preview rather than showing a broken viewer. */
+export async function getFilePdf(opts: ApiOptions, fileId: string): Promise<Blob | null> {
+    const res = await apiFetch(`/agent/files/${encodeURIComponent(fileId)}/pdf`, {
+        headers: headers(opts),
+        cache: "no-store",
+    });
+    if (!res.ok) return null;
+    return res.blob();
+}
+
 export async function getFileContent(opts: ApiOptions, fileId: string): Promise<Blob | null> {
     const res = await apiFetch(`/agent/files/${encodeURIComponent(fileId)}/content`, {
         headers: headers(opts),
