@@ -31,7 +31,7 @@ def _boot():
             "model": "qwen35-9b-vision",
             "url_env": "FACTORY_INTERPRET_URL",
             "model_env": "FACTORY_INTERPRET_MODEL",
-            "timeout": 180,
+            "timeout": float(os.environ.get("FACTORY_INTERPRET_TIMEOUT") or os.environ.get("FACTORY_VISION_TIMEOUT") or 180),
             "fallback": "cpu",
         },
     )

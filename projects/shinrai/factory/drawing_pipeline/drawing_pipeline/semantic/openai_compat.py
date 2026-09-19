@@ -62,7 +62,7 @@ def _send(endpoint, model, package_page, skills, post, spec, image, errors, pack
     try:
         reply = poster(_endpoint(endpoint), body, spec)
     except Exception as exc:
-        (errors if errors is not None else []).append(str(exc) or "http_error")
+        (errors if errors is not None else []).append(_error_text(exc) or "http_error")
         return _FALLBACK[bool(spec.get("fallback"))](spec, package_page, skills, image, errors, package)
     return _features(reply)
 
@@ -149,6 +149,24 @@ _KIND = {"bytes": _from_bytes, "array": _from_array, "path": _from_path}
 _IMG = {True: _with_image, False: _no_image}
 
 
+PAIRWISE = frozenset({"near", "inside"})
+
+
+def _timeout(spec=None):
+    spec = spec or {}
+    stated = spec.get("timeout")
+    env = os.environ.get("FACTORY_INTERPRET_TIMEOUT") or os.environ.get("FACTORY_VISION_TIMEOUT") or ""
+    return float(stated if stated is not None else (env or 60))
+
+
+def _error_text(exc):
+    body = ""
+    reader = getattr(exc, "read", None)
+    raw = {True: lambda: reader(), False: lambda: b""}[callable(reader)]()
+    body = {True: lambda: raw.decode("utf-8", "replace")[:300], False: lambda: ""}[bool(raw)]()
+    return " ".join(part for part in (str(exc), body) if part)
+
+
 def _compact(page, package):
     page_id = page.get("page_id")
     return {
@@ -157,14 +175,28 @@ def _compact(page, package):
         "holes": tuple(_hole(item) for item in (page.get("holes") or ()) if item.get("id")),
         "geometry": {key: _ids(value) for key, value in (page.get("geometry") or {}).items()},
         "scale": {"px_per_mm": (page.get("scale") or {}).get("px_per_mm")},
-        "spatial": page.get("spatial") or (),
-        "links": page.get("links") or (),
+        "spatial": tuple(_spatial(item) for item in (page.get("spatial") or ()) if item.get("type") not in PAIRWISE),
+        "links": tuple(_link(item) for item in (page.get("links") or ())),
         "page_notes": page.get("page_notes") or (),
         "parts": tuple(
             {"id": item.get("id"), "page_id": item.get("page_id")}
             for item in (package.get("parts") or ())
             if item.get("id") and item.get("page_id") == page_id
         ),
+    }
+
+
+def _spatial(item):
+    members = tuple(item.get("members") or item.get("geometry_refs") or ())
+    return {"type": item.get("type"), "members": members}
+
+
+def _link(item):
+    return {
+        "type": item.get("type"),
+        "ocr_ref": item.get("ocr_ref"),
+        "geometry_refs": tuple(item.get("geometry_refs") or ()),
+        "linked_ocr": tuple(item.get("linked_ocr") or ()),
     }
 
 
@@ -203,7 +235,7 @@ def _http_post(endpoint, body, spec):
         headers={"Content-Type": "application/json", **(spec.get("headers") or {})},
         method="POST",
     )
-    with urllib.request.urlopen(req, timeout=float(spec.get("timeout") or 60)) as resp:
+    with urllib.request.urlopen(req, timeout=_timeout(spec)) as resp:
         raw = json.loads(resp.read().decode("utf-8"))
     content = (((raw.get("choices") or ({},))[0].get("message") or {}).get("content")) or "{}"
     return _PARSE.get(type(content), _parse_text)(content)
