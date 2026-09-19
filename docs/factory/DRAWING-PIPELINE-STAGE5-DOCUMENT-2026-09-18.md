@@ -57,8 +57,10 @@ The repair is additive and bounded:
 - retain the current Stage 6–9 IR, CAD, verification and artifact path as the
   sole authority.
 
-`パターン作図` pages are `cam_screenshot`: they retain source evidence but
-produce no measured geometry and no part seed.
+`パターン作図` pages are `cam_screenshot`, but they still complete READ,
+MEASURE and INTERPRET. Their evidence remains inspectable. Page role excludes
+them only when Stage 4 assigns manufacturing parts and when CAD aggregates
+part evidence; it never skips a pipeline stage.
 
 ---
 

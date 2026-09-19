@@ -165,7 +165,7 @@ def test_model_dimension_role_survives_unless_evidence_marks_reference():
     assert features[1]["driving"] is False
 
 
-def test_cam_screenshot_never_spends_a_vision_extraction_call():
+def test_cam_screenshot_completes_vision_interpretation():
     page = {
         "page_id": "page_002",
         "page_role": "cam_screenshot",
@@ -178,7 +178,19 @@ def test_cam_screenshot_never_spends_a_vision_extraction_call():
         "links": (),
     }
 
-    def ask(**_k):
-        raise AssertionError("CAM dialog must not reach vision extraction")
+    seen = {"calls": 0}
 
-    assert call("semantic.interpret", {"pages": (page,)}, ask=ask) == ()
+    def ask(**_k):
+        seen["calls"] += 1
+        return (
+            {
+                "feature_type": "title_block",
+                "role": "feature",
+                "geometry_refs": (),
+                "linked_ocr": ("ocr_dlg",),
+            },
+        )
+
+    features = call("semantic.interpret", {"pages": (page,)}, ask=ask)
+    assert seen["calls"] == 1
+    assert features[0]["linked_ocr"] == ("ocr_dlg",)

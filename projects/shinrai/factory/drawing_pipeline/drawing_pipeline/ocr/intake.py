@@ -2,16 +2,15 @@
 
 Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
 
-The original read has two jobs: seed the region boxes and identify pages that
-must not become geometry. Drawing pages continue through the complete ladder;
-CAM-dialog pages retain searchable OCR but stop before refinement and measure.
+The original read seeds region boxes and records an early page-role opinion.
+Every page still continues through the complete treatment ladder. Page role is
+used later by part assignment; it never skips READ, MEASURE or INTERPRET.
 """
 from __future__ import annotations
 
 from drawing_pipeline.evidence.builder import page_role
 from drawing_pipeline.ocr.normalize import normalize
 
-NO_GEOMETRY = frozenset({"cam_screenshot"})
 SOURCES = ("paddle", "paddle_en", "uocr")
 
 
@@ -32,7 +31,7 @@ def _live(page, job, call, refine):
         uocr_url=job.get("uocr_url") or "",
     )
     seeded = attach(page, raw)
-    return _FINISH[seeded.get("page_role") in NO_GEOMETRY](seeded, job, refine)
+    return _refine(seeded, job, refine)
 
 
 def attach(page, raw):
@@ -68,15 +67,10 @@ def _ocr_row(source, index, row):
     }
 
 
-def _keep(seeded, _job, _refine):
-    return seeded
-
-
 def _refine(seeded, job, refine):
-    # The quick rows identify the page; the full ladder replaces them on a
-    # drawing while retaining their boxes as region proposals.
+    # The quick rows identify the page; the full ladder replaces them while
+    # retaining their boxes as region proposals. Every page takes this path.
     return refine({key: value for key, value in seeded.items() if key != "ocr"}, job)
 
 
 _MODE = {True: _injected, False: _live}
-_FINISH = {True: _keep, False: _refine}

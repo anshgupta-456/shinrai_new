@@ -32,8 +32,15 @@ def _ring_near(cloud, circ):
     import numpy as np
 
     cx, cy, radius = (float(circ[0]), float(circ[1]), float(circ[2]))
-    dist = np.hypot(cloud[:, 0] - cx, cloud[:, 1] - cy)
-    pts = cloud[np.abs(dist - radius) < 3.0]
+    pad = radius + 3.0
+    local = cloud[
+        (cloud[:, 0] >= cx - pad)
+        & (cloud[:, 0] <= cx + pad)
+        & (cloud[:, 1] >= cy - pad)
+        & (cloud[:, 1] <= cy + pad)
+    ]
+    dist = np.hypot(local[:, 0] - cx, local[:, 1] - cy)
+    pts = local[np.abs(dist - radius) < 3.0]
     return {"kind": "circle", "points": pts, "producer": "hough"}
 
 

@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from drawing_pipeline.geometry.holes import measure
+from drawing_pipeline.geometry.holes import _ring_near, measure
 
 
 def _ring(center, radius, n=80):
@@ -40,3 +40,25 @@ def test_ink_circle_is_fitted_from_the_page_without_seeds():
     assert abs(hole["radius_px"] - 28.0) < 4.0
     assert np.linalg.norm(hole["center"] - np.array([100.0, 100.0])) < 4.0
     assert "diameter_mm" not in hole
+
+
+def test_hough_ring_fit_only_distances_edges_in_its_local_window(monkeypatch):
+    ring = _ring(np.array([50.0, 60.0]), 12.0)
+    far = np.column_stack(
+        (
+            np.linspace(1000.0, 2000.0, 100_000),
+            np.linspace(1000.0, 2000.0, 100_000),
+        )
+    )
+    cloud = np.vstack((ring, far))
+    original = np.hypot
+    seen = {}
+
+    def measured_hypot(x, y):
+        seen["count"] = len(x)
+        return original(x, y)
+
+    monkeypatch.setattr(np, "hypot", measured_hypot)
+    candidate = _ring_near(cloud, (50.0, 60.0, 12.0))
+    assert seen["count"] <= 100
+    assert len(candidate["points"]) == len(ring)

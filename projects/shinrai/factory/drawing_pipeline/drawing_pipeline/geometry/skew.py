@@ -13,7 +13,8 @@ def _radon_angle(binary):
     from skimage.transform import radon
 
     ink = (np.asarray(binary) < 128).astype(float)
-    small = ink[::2, ::2]
+    stride = max(1, int(np.ceil(max(ink.shape) / 256.0)))
+    small = ink[::stride, ::stride]
     theta = np.linspace(0.0, 180.0, 180, endpoint=False)
     sinogram = radon(small, theta=theta, circle=False)
     peak = float(theta[int(np.argmax(np.sum(sinogram, axis=0)))])

@@ -262,7 +262,7 @@ def test_pipeline_build_fills_cad_and_leaves_cam_to_deliver():
     assert "cam_records" not in out["cad"]
 
 
-def test_cam_dialog_page_is_not_measured():
+def test_cam_dialog_page_completes_measure_but_is_not_a_part():
     page = _circle_page()
     ocr = (
         {
@@ -281,12 +281,12 @@ def test_cam_dialog_page_is_not_measured():
     measured = out["pages"][0]["measure"]
     assert out["pages"][0]["page_role"] == "cam_screenshot"
     assert out["package"]["pages"][0]["page_role"] == "cam_screenshot"
-    assert (measured.get("slots") or ()) == ()
-    assert (measured.get("holes") or ()) == ()
-    assert measured.get("outline") in (None, ())
+    assert isinstance(measured.get("skew"), dict)
+    assert "radon" in measured["skew"]
+    assert out["package"]["parts"] == ()
 
 
-def test_live_original_read_classifies_dialog_before_the_ladder(monkeypatch):
+def test_live_original_read_seeds_dialog_then_runs_the_ladder(monkeypatch):
     import drawing_pipeline.pipeline as pipeline_mod
 
     page = _circle_page()
@@ -307,9 +307,26 @@ def test_live_original_read_classifies_dialog_before_the_ladder(monkeypatch):
                 "uocr": (),
                 "calls": (),
             }
-        raise AssertionError(f"{name} must not run for a CAM dialog")
+        raise AssertionError(f"unexpected OCR call {name}")
 
     monkeypatch.setattr(pipeline_mod, "ocr_call", fake_ocr)
+
+    def fake_ladder(seeded, _job):
+        called.append("refiner.run_ladder")
+        assert seeded["paddle"][0]["text"] == "パターン作図"
+        return {
+            **seeded,
+            "ocr": (
+                {
+                    "id": "ocr_dlg",
+                    "text": "パターン作図",
+                    "normalized_text": "パターン作図",
+                    "bbox": (10.0, 10.0, 90.0, 28.0),
+                },
+            ),
+        }
+
+    monkeypatch.setattr(pipeline_mod, "_ladder_read", fake_ladder)
     out = pipeline_mod.read(
         {
             "pages": (
@@ -326,6 +343,165 @@ def test_live_original_read_classifies_dialog_before_the_ladder(monkeypatch):
             "uocr_url": "",
         }
     )
-    assert called == ["live.original"]
+    assert called == ["live.original", "refiner.run_ladder"]
     assert out["pages"][0]["page_role"] == "cam_screenshot"
     assert out["pages"][0]["ocr"][0]["text"] == "パターン作図"
+
+
+def test_clean_whole_page_ocr_seeds_and_still_runs_the_treatment_ladder(monkeypatch):
+    import drawing_pipeline.pipeline as pipeline_mod
+
+    page = _circle_page()
+    called = []
+
+    def fake_ocr(name, *args, **kwargs):
+        called.append(name)
+        if name == "live.original":
+            return {
+                "paddle": (
+                    {"text": "306", "engine": "paddle", "bbox": (20, 160, 60, 180)},
+                    {"text": "3-φ12長穴", "engine": "paddle", "bbox": (150, 80, 210, 100)},
+                ),
+                "paddle_en": (
+                    {"text": "306", "engine": "paddle_en", "bbox": (20, 160, 60, 180)},
+                    {"text": "3-12", "engine": "paddle_en", "bbox": (150, 80, 190, 100)},
+                ),
+                "uocr": (),
+                "calls": (),
+            }
+        raise AssertionError(f"unexpected OCR call {name}")
+
+    monkeypatch.setattr(pipeline_mod, "ocr_call", fake_ocr)
+
+    def fake_ladder(seeded, _job):
+        called.append("refiner.run_ladder")
+        assert len(seeded["paddle"]) == 2
+        assert len(seeded["paddle_en"]) == 2
+        return {
+            **seeded,
+            "ocr": (
+                {
+                    "id": "ocr_w",
+                    "text": "306",
+                    "normalized_text": "306",
+                    "bbox": (20.0, 160.0, 60.0, 180.0),
+                },
+                {
+                    "id": "ocr_slot",
+                    "text": "3-φ12長穴",
+                    "normalized_text": "3-φ12長穴",
+                    "bbox": (150.0, 80.0, 210.0, 100.0),
+                },
+            ),
+        }
+
+    monkeypatch.setattr(pipeline_mod, "_ladder_read", fake_ladder)
+    out = pipeline_mod.read(
+        {
+            "pages": (
+                {
+                    "page_id": "page_001",
+                    "page_number": 1,
+                    "gray": page,
+                    "binary": page,
+                    "rgb": page,
+                },
+            ),
+            "readers": None,
+            "paddle_url": "http://paddle:1",
+            "uocr_url": "",
+        }
+    )
+    assert called == ["live.original", "refiner.run_ladder"]
+    assert out["pages"][0]["page_role"] == "drawing"
+    assert {row["text"] for row in out["pages"][0]["ocr"]} >= {"306", "3-φ12長穴"}
+
+
+def _plate_page():
+    import cv2
+
+    page = _blank(200, 400)
+    cv2.rectangle(page, (20, 40), (380, 160), 0, 3)
+    return page
+
+
+def test_easy_nam_shape_completes_every_stage_on_drawing_and_dialog():
+    drawing = _plate_page()
+    dialog = _blank()
+    asked = []
+
+    def ask(package_page=None, page=None, **_k):
+        src = package_page or page or {}
+        asked.append(src.get("page_id") or src.get("page_role"))
+        texts = {item.get("id"): item.get("text") or item.get("original_text") for item in (src.get("ocr") or ())}
+        if any("パターン" in (text or "") for text in texts.values()):
+            return (
+                {
+                    "feature_type": "title_block",
+                    "role": "feature",
+                    "geometry_refs": (),
+                    "linked_ocr": tuple(texts),
+                },
+            )
+        outlines = tuple(
+            item.get("id")
+            for item in ((src.get("geometry") or {}).get("outlines") or ())
+            if item.get("id")
+        ) or ("outline_1",)
+        outline = outlines[0]
+        return (
+            {"feature_type": "outline", "geometry_refs": (outline,), "linked_ocr": ()},
+            {"feature_type": "dimension", "role": "width", "geometry_refs": (outline,), "linked_ocr": ("ocr_w",)},
+            {"feature_type": "dimension", "role": "height", "geometry_refs": (outline,), "linked_ocr": ("ocr_h",)},
+            {"feature_type": "dimension", "role": "thickness", "geometry_refs": (outline,), "linked_ocr": ("ocr_t",)},
+        )
+
+    out = call(
+        "pipeline.run",
+        "job_nam",
+        pages=(
+            {
+                "page_id": "page_001",
+                "gray": drawing,
+                "binary": drawing,
+                "dpi": 200.0,
+                "ocr": (
+                    {"id": "ocr_w", "text": "306", "original_text": "306", "normalized_text": "306", "bbox": (180.0, 164.0, 230.0, 184.0)},
+                    {"id": "ocr_h", "text": "50", "original_text": "50", "normalized_text": "50", "bbox": (4.0, 80.0, 24.0, 110.0)},
+                    {"id": "ocr_t", "text": "SS16t", "original_text": "SS16t", "normalized_text": "SS16t", "bbox": (30.0, 8.0, 90.0, 26.0)},
+                    {"id": "ocr_slot", "text": "3-φ12長穴", "original_text": "3-φ12長穴", "normalized_text": "3-φ12長穴", "bbox": (150.0, 70.0, 230.0, 90.0)},
+                ),
+            },
+            {
+                "page_id": "page_002",
+                "gray": dialog,
+                "binary": dialog,
+                "dpi": 200.0,
+                "ocr": (
+                    {
+                        "id": "ocr_dlg",
+                        "text": "パターン作図",
+                        "original_text": "パターン作図",
+                        "normalized_text": "パターン作図",
+                        "bbox": (10.0, 10.0, 90.0, 28.0),
+                    },
+                ),
+            },
+        ),
+        ask=ask,
+    )
+    assert asked == ["page_001", "page_002"]
+    assert out["pages"][0]["page_role"] == "drawing"
+    assert out["pages"][1]["page_role"] == "cam_screenshot"
+    assert isinstance(out["pages"][0]["measure"].get("skew"), dict)
+    assert isinstance(out["pages"][1]["measure"].get("skew"), dict)
+    assert len(out["package"]["parts"]) == 1
+    values = {item.get("value_mm") for item in out["ir"]["dimensions"]}
+    assert {306.0, 50.0, 16.0} <= values
+    outline = next(item for item in out["ir"]["features"] if item.get("feature_type") == "outline")
+    assert outline["params"]["width_mm"] == 306.0
+    assert outline["params"]["height_mm"] == 50.0
+    assert outline["params"]["thickness_mm"] == 16.0
+    checks = tuple((out["verify_report"] or {}).get("checks") or ())
+    solids = tuple((out["cad"] or {}).get("solids") or ())
+    assert solids or checks, "the verifier must construct a solid or say why not"

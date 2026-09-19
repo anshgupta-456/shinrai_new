@@ -152,3 +152,57 @@ def test_http_error_is_recorded():
     assert ask(url="http://example", post=post, errors=log) == ()
     assert log
     assert "plane down" in log[0]
+
+
+def test_compact_page_drops_pairwise_spatial_and_keeps_typed_ids():
+    seen = {}
+
+    def post(_endpoint, body, _spec):
+        payload, _parts = _payload(body)
+        seen["page"] = payload["page"]
+        return {"features": []}
+
+    ask(
+        url="http://example",
+        package_page={
+            "page_id": "p1",
+            "ocr": ({"id": "ocr_001", "text": "φ12"},),
+            "holes": ({"id": "h1"}, {"id": "h2"}),
+            "spatial": (
+                {"type": "near", "members": ("h1", "h2")},
+                {"type": "inside", "members": ("h1", "outline_1")},
+                {"type": "concentric", "members": ("h1", "h2"), "center": (10.0, 10.0)},
+            ),
+            "links": ({"type": "annotates", "ocr_ref": "ocr_001", "geometry_refs": ("h1",), "bbox": (1, 2, 3, 4)},),
+        },
+        post=post,
+    )
+    types = {item["type"] for item in seen["page"]["spatial"]}
+    assert "near" not in types
+    assert "inside" not in types
+    assert "concentric" in types
+    assert seen["page"]["spatial"][0]["members"] == ["h1", "h2"] or seen["page"]["spatial"][0]["members"] == ("h1", "h2")
+    assert "center" not in seen["page"]["spatial"][0]
+    assert seen["page"]["links"][0]["ocr_ref"] == "ocr_001"
+    assert "bbox" not in seen["page"]["links"][0]
+
+
+def test_http_error_text_keeps_the_server_body():
+    from drawing_pipeline.semantic.openai_compat import _error_text
+
+    class Fake(Exception):
+        def read(self):
+            return b'{"error":{"message":"image too large"}}'
+
+    text = _error_text(Fake("HTTP Error 400: Bad Request"))
+    assert "HTTP Error 400" in text
+    assert "image too large" in text
+
+
+def test_timeout_follows_vision_env(monkeypatch):
+    from drawing_pipeline.semantic.openai_compat import _timeout
+
+    monkeypatch.delenv("FACTORY_INTERPRET_TIMEOUT", raising=False)
+    monkeypatch.setenv("FACTORY_VISION_TIMEOUT", "600")
+    assert _timeout({}) == 600.0
+    assert _timeout({"timeout": 180}) == 180.0

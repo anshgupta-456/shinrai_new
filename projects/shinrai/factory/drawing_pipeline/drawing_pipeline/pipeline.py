@@ -170,10 +170,6 @@ def _ocr_row(region, row):
     }
 
 
-SKIP_MEASURE = frozenset({"cam_screenshot"})
-def _skip_measure(page):
-    from drawing_pipeline.geometry.page import empty
-    return {**page, "measure": empty()}
 def _run_measure(page):
     from drawing_pipeline.geometry import call as geometry_call
     existing = page.get("measure")
@@ -190,9 +186,8 @@ def _run_measure(page):
         ),
     }[existing is not None]()
     return {**page, "measure": pool}
-_MEASURE_PAGE = {True: _skip_measure, False: _run_measure}
 def _measure_one(page):
-    return _MEASURE_PAGE[page.get("page_role") in SKIP_MEASURE](page)
+    return _run_measure(page)
 
 
 __all__ = ["FUNCTIONS", "STAGES", "call", "run"]

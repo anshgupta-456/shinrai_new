@@ -4,7 +4,7 @@
 
 **Goal:** Restore the old Factory SKU's ability to understand easy drawings while preserving drawing_pipeline's deterministic evidence, IR, CAD, verification, and delivery stages.
 
-**Architecture:** Add a compatibility interpretation skill distilled from the historical `vision/skills/cad_extraction.md`, but make it answer only in current Stage 4 evidence and OCR ids. Add a fast whole-page OCR intake so clean sheets do not require the 24-treatment ladder before any text exists. The current Stage 6–9 pipeline remains authoritative; model output cannot write coordinates or bypass verification.
+**Architecture:** Add a compatibility interpretation skill distilled from the historical `vision/skills/cad_extraction.md`, but make it answer only in current Stage 4 evidence and OCR ids. Add a whole-page OCR intake that seeds the complete 24-treatment ladder; it does not bypass any stage or page. The current Stage 6–9 pipeline remains authoritative; model output cannot write coordinates or bypass verification.
 
 **Tech Stack:** Python 3.12 · PaddleOCR · Unlimited-OCR · OpenAI-compatible Qwen3.5-9B vision · current drawing_pipeline evidence/IR/CAD tables · pytest.
 
@@ -15,12 +15,13 @@
 - `パターン作図` / CAM-dialog pages remain non-part pages and contribute no geometry.
 - Existing reference-only Stage 5 remains the fallback when the SKU compatibility look is unavailable or invalid.
 - A model answer survives only through resolvable Stage 4 ids and the current Stage 8 verifier.
+- Every page completes READ, MEASURE and INTERPRET. Page role affects part assignment and CAD aggregation only; it never skips a stage.
 - TDD: every production behavior begins with a failing regression.
 - Update the Stage 5 working document and combined pipeline report with the compatibility contract and measured NAM result.
 
 ---
 
-### Task 1: Fast whole-page read
+### Task 1: Whole-page read that seeds the complete ladder
 
 **Files:**
 - Modify: `projects/shinrai/factory/drawing_pipeline/drawing_pipeline/ocr/live.py`
