@@ -314,3 +314,17 @@ def test_corpus_lists_tiers_and_runs_a_drawing(tmp_path, monkeypatch):
 def test_corpus_unset_is_an_empty_list(tmp_path, monkeypatch):
     monkeypatch.delenv("FACTORY_CORPUS_DIR", raising=False)
     assert sidecar_mod.corpus.payload() == {"corpus": "ai-test-data", "count": 0, "drawings": []}
+
+
+def test_a_job_orphaned_by_a_restart_is_failed_at_startup(tmp_path):
+    orphan, done = tmp_path / ("a" * 32), tmp_path / ("b" * 32)
+    for dest, status in ((orphan, "extracting"), (done, "needs_clarify")):
+        dest.mkdir()
+        (dest / "job.json").write_text(json.dumps({"id": dest.name, "status": status, "source_filename": "x.pdf"}), encoding="utf-8")
+    httpd = sidecar_mod.make_server("127.0.0.1", 0, tmp_path)
+    httpd.server_close()
+    reaped = json.loads((orphan / "job.json").read_text(encoding="utf-8"))
+    # "extracting" with no worker behind it never ends; the FE only stops on a terminal status.
+    assert reaped["status"] == "failed" and reaped["errors"], reaped
+    assert reaped["source_filename"] == "x.pdf"
+    assert json.loads((done / "job.json").read_text(encoding="utf-8"))["status"] == "needs_clarify"

@@ -39,7 +39,18 @@ def make_server(host="127.0.0.1", port=0, data_dir=None):
     dest = Path(data_dir) if data_dir is not None else DATA
     dest.mkdir(parents=True, exist_ok=True)
     globals()["DATA"] = dest
+    _reap_interrupted(dest)
     return ThreadingHTTPServer((host, port), Handler)
+
+
+def _reap_interrupted(root):
+    # Workers are daemon threads of THIS process, so at startup nothing can be extracting.
+    # A record that still says so lost its worker to a restart; left alone, the Sketch
+    # page polls it for the full 30-minute pipeline timeout.
+    stale = tuple(p.parent for p in root.glob("*/job.json") if _load_job(p.parent).get("status") == "extracting")
+    for dest in stale:
+        _write_job(dest, {**_load_job(dest), "id": dest.name, "status": "failed", "pipeline": "drawing_pipeline", "errors": ["interrupted: the CAD service restarted during extraction"]})
+    return len(stale)
 
 
 def serve(host=HOST, port=PORT, data_dir=None):
