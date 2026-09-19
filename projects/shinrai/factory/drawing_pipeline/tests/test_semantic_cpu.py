@@ -30,6 +30,34 @@ def _pkg(page):
     return {"pages": (page,)}
 
 
+def test_cpu_sku_skill_stamps_sized_outline_roles():
+    page = _page(
+        (
+            {"id": "ocr_w", "text": "306", "original_text": "306"},
+            {"id": "ocr_h", "text": "50", "original_text": "50"},
+            {"id": "ocr_t", "text": "SS16t", "original_text": "SS16t"},
+        ),
+        extra={
+            "geometry": {
+                "outlines": (
+                    {
+                        "id": "outline_1",
+                        "width_mm": 306.0,
+                        "height_mm": 50.0,
+                        "thickness_mm": 16.0,
+                    },
+                )
+            }
+        },
+    )
+    features = cpu_ask(package_page=page, package=_pkg(page), skills={})
+    dims = {item["role"]: item for item in features if item.get("feature_type") == "dimension" and item.get("role")}
+    assert dims["width"]["linked_ocr"] == ("ocr_w",)
+    assert dims["height"]["linked_ocr"] == ("ocr_h",)
+    assert dims["thickness"]["linked_ocr"] == ("ocr_t",)
+    assert dims["width"]["geometry_refs"] == ("outline_1",)
+
+
 def test_cpu_is_a_named_plugin_row():
     assert "cpu" in call("semantic.plugins")
     assert PLUGINS["cpu"]["ask"].endswith("cpu:ask")

@@ -52,6 +52,9 @@ _FALLBACK = {True: _run_fallback, False: _no_fallback}
 
 def _send(endpoint, model, package_page, skills, post, spec, image, errors, package):
     poster = post or _http_post
+    if post is None and not _plane_up(endpoint):
+        (errors if errors is not None else []).append("vision_plane_down")
+        return _FALLBACK[bool(spec.get("fallback"))](spec, package_page, skills, image, errors, package)
     body = {
         "model": model,
         "temperature": 0,
@@ -59,10 +62,17 @@ def _send(endpoint, model, package_page, skills, post, spec, image, errors, pack
         "response_format": {"type": "json_schema", "json_schema": {"name": "interpret", "schema": response_schema()}},
         "messages": ({"role": "user", "content": _content(package_page, skills, image, package)},),
     }
-    try:
-        reply = poster(_endpoint(endpoint), body, spec)
-    except Exception as exc:
-        (errors if errors is not None else []).append(_error_text(exc) or "http_error")
+    reply, err = None, None
+    for _attempt in (0, 1, 2):
+        try:
+            reply = poster(_endpoint(endpoint), body, spec)
+            err = None
+            break
+        except Exception as exc:
+            err = exc
+            reply = None
+    if err is not None:
+        (errors if errors is not None else []).append(_error_text(err) or "http_error")
         return _FALLBACK[bool(spec.get("fallback"))](spec, package_page, skills, image, errors, package)
     return _features(reply)
 
@@ -150,6 +160,17 @@ _IMG = {True: _with_image, False: _no_image}
 
 
 PAIRWISE = frozenset({"near", "inside"})
+
+
+def _plane_up(endpoint):
+    import urllib.request
+
+    base = str(endpoint).split("/chat/completions", 1)[0].rstrip("/")
+    try:
+        urllib.request.urlopen(f"{base}/models", timeout=8)
+        return True
+    except Exception:
+        return False
 
 
 def _timeout(spec=None):

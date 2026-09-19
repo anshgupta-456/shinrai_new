@@ -40,7 +40,10 @@ def _from_page(page):
 
 def index(package):
     items = tuple(item for page in (package.get("pages") or ()) for item in _from_page(page))
-    return {item["id"]: item for item in items}
+    out = {}
+    for item in items:
+        out.setdefault(item["id"], item)
+    return out
 
 
 def resolve(index, refs):

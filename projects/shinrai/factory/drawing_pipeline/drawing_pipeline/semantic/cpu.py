@@ -90,13 +90,72 @@ def _outlines(page, _package):
     return tuple(_feat("outline", (oid,), ()) for oid in _ids(_outline_rows(page)))
 
 
-def _feat(feature_type, geometry_refs, linked_ocr, count=None):
+def _feat(feature_type, geometry_refs, linked_ocr, count=None, role=None):
     row = {
         "feature_type": feature_type,
         "geometry_refs": _refs(geometry_refs),
         "linked_ocr": _refs(linked_ocr),
     }
-    return {True: lambda: {**row, "count": count}, False: lambda: row}[count is not None]()
+    return {
+        **row,
+        **_OPT[count is not None]("count", count),
+        **_OPT[role is not None]("role", role),
+    }
+
+
+def _with_opt(key, value):
+    return {key: value}
+
+
+def _no_opt(_key, _value):
+    return {}
+
+
+_OPT = {True: _with_opt, False: _no_opt}
+
+
+ROLE_PARAMS = (
+    ("width_mm", "width"),
+    ("height_mm", "height"),
+    ("thickness_mm", "thickness"),
+)
+
+
+def _sku_cad_extraction(page, _package):
+    outlines = _outline_rows(page)
+    picked = {True: lambda: outlines[0], False: lambda: {}}[len(outlines) > 0]()
+    oid = picked.get("id")
+    return {True: lambda: _sku_dims(picked, oid, page.get("ocr") or ()), False: lambda: ()}[bool(oid)]()
+
+
+def _sku_dims(outline, oid, ocr):
+    return tuple(
+        _feat("dimension", (oid,), _match_ocr(ocr, outline.get(key)), role=role)
+        for key, role in ROLE_PARAMS
+        if outline.get(key) is not None
+    )
+
+
+def _match_ocr(ocr, value):
+    token = _NUM_TOKEN[value is not None](value)
+    hits = tuple(item["id"] for item in ocr if item.get("id") and token and token in _digits(_text(item)))
+    return {True: lambda: hits[:1], False: lambda: ()}[len(hits) > 0]()
+
+
+def _token(value):
+    number = float(value)
+    return {True: lambda: str(int(number)), False: lambda: str(number)}[number == int(number)]()
+
+
+def _no_token(_value):
+    return ""
+
+
+_NUM_TOKEN = {True: _token, False: _no_token}
+
+
+def _digits(text):
+    return "".join(ch for ch in (text or "") if ch.isdigit() or ch == ".")
 
 
 def _none(_page, _package):
@@ -205,6 +264,7 @@ _HOLES = {True: _skip_holes, False: _each_hole}
 _HOLE_EMIT = {True: _with_phi, False: _no_phi}
 
 SPECIAL = {
+    "sku_cad_extraction": _sku_cad_extraction,
     "hole_patterns": _hole_patterns,
     "holes": _holes,
     "handwriting": _handwriting,

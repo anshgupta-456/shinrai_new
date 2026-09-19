@@ -77,6 +77,23 @@ forbidden.
 
 ---
 
+### 2026-09-19 complete-path NAM (`aedb50a0cd41413880fc7996057c3a91`)
+
+Every page completed READ, MEASURE and INTERPRET. Page role no longer
+bypasses those stages. Live Paddle was `192.168.30.206:8829` (local `:8829`
+is down). OCR recovered `306`, `50`, `16`, `3-M12`, `3-12`. IR has 11
+dimensions and one part. Qwen was unreachable at INTERPRET time
+(`WinError 10060` ×4), so CPU fallback ran. Dialog pages reused
+`outline_1` and the last page hid the sized drawing outline — CAD therefore
+built no solid (`no_driving_dimensions` / `no_solid`). DXF was emitted.
+
+Fixes now gated: first-page outline ids win in the provenance index; CPU
+`sku_cad_extraction` stamps width/height/thickness roles from Stage 4 sized
+outlines; INTERPRET retries a dropped look; pairwise `near`/`inside` stay
+out of the Qwen payload.
+
+---
+
 Host: this laptop. Live sidecar: **206** `http://192.168.30.206:9011` (venv uvicorn, not docker — CUDA 12.9 image vs driver 12.0). `:8009` left alone.
 
 ### 0 — overlay + parse contract

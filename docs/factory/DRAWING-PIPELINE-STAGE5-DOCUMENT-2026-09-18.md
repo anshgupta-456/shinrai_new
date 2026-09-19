@@ -75,7 +75,7 @@ One look per page (the size-of-the-question rule that `page_extents` proved). Th
 | geometry pool | Stage 4 `pages[].geometry` | outline / holes / slots / views / freehand / annotations as **ids** |
 | drawn holes | Stage 4 `pages[].holes` | `id`, `diameter_mm` when Stage 4 bound it, else pixel geometry only |
 | scale | Stage 4 `pages[].scale` | `px_per_mm` or its absence — Qwen must not invent millimetres |
-| spatial | Stage 4 `pages[].spatial` | `same_radius`, `rectangular_arrangement`, `members` — evidence, never the words "hole pattern" |
+| spatial | Stage 4 `pages[].spatial` | typed id pairs (`same_radius`, `rectangular_arrangement`, `concentric`). Pairwise `near` / `inside` stay in the package for CAD and are not sent to the model |
 | links | Stage 4 `pages[].links` | `annotates` via `leader_line` / `dimension_span` |
 | page notes | Stage 4 `pages[].page_notes` | sheet-scoped `穴は13φ`, `t3.2`, 材質 — they reach every part on the page |
 | parts on this page | Stage 4 `parts` filtered by `page_id` | labelling only; Qwen does not split or crop |

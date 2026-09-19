@@ -199,6 +199,21 @@ def test_http_error_text_keeps_the_server_body():
     assert "image too large" in text
 
 
+def test_connection_error_retries_then_succeeds():
+    seen = {"n": 0}
+
+    def post(_endpoint, _body, _spec):
+        seen["n"] += 1
+        return {True: lambda: {"features": [{"feature_type": "outline", "geometry_refs": ["outline_1"]}]}, False: _fail}[seen["n"] > 1]()
+
+    def _fail():
+        raise ConnectionError("timed out")
+
+    features = ask(url="http://example", post=post, spec={"fallback": None})
+    assert seen["n"] == 2
+    assert features[0]["feature_type"] == "outline"
+
+
 def test_timeout_follows_vision_env(monkeypatch):
     from drawing_pipeline.semantic.openai_compat import _timeout
 

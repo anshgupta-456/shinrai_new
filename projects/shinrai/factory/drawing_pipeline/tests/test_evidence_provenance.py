@@ -34,6 +34,39 @@ def test_resolve_keeps_only_ids_that_exist():
     assert call("provenance.resolve", index, ("ocr_001", "ocr_ghost")) == ("ocr_001",)
 
 
+def test_first_page_keeps_a_sized_outline_when_later_pages_reuse_the_id():
+    index = call(
+        "provenance.index",
+        {
+            "document_id": "job",
+            "pages": (
+                {
+                    "page_id": "page_001",
+                    "ocr": (),
+                    "holes": (),
+                    "page_notes": (),
+                    "geometry": {"outlines": ({"id": "outline_1", "width_mm": 306.0, "height_mm": 50.0},)},
+                    "scale": {},
+                    "spatial": (),
+                    "links": (),
+                },
+                {
+                    "page_id": "page_002",
+                    "ocr": (),
+                    "holes": (),
+                    "page_notes": (),
+                    "geometry": {"outlines": ({"id": "outline_1"},)},
+                    "scale": {},
+                    "spatial": (),
+                    "links": (),
+                },
+            ),
+        },
+    )
+    assert index["outline_1"]["width_mm"] == 306.0
+    assert index["outline_1"]["height_mm"] == 50.0
+
+
 def test_unresolvable_refs_drop_and_an_empty_feature_does_not_survive():
     index = {"ocr_001": {"id": "ocr_001"}, "ink_hole_001": {"id": "ink_hole_001"}}
     features = (
