@@ -18,6 +18,7 @@ def test_every_read_function_is_listed_by_name() -> None:
         "refiner.run_ladder",
         "refiner.apply",
         "consensus.settle",
+        "live.original",
         "live.readers",
     )
     assert tuple(ENGINES) == ("paddle", "uocr")

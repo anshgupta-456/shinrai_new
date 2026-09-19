@@ -18,7 +18,7 @@ from drawing_pipeline.ocr.coords import round_trip, round_trip_rotated, to_page
 from drawing_pipeline.ocr.normalize import normalize
 from drawing_pipeline.ocr.pdftext import from_runs
 from drawing_pipeline.ocr.region_refiner import apply, run_ladder
-from drawing_pipeline.ocr.live import readers
+from drawing_pipeline.ocr.live import original, readers
 from drawing_pipeline.ocr.regions import form_regions
 
 FUNCTIONS = {
@@ -32,6 +32,7 @@ FUNCTIONS = {
     "refiner.run_ladder": run_ladder,
     "refiner.apply": apply,
     "consensus.settle": settle,
+    "live.original": original,
     "live.readers": readers,
 }
 

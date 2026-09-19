@@ -133,3 +133,52 @@ def test_coordinate_keys_are_stripped_from_the_answer():
     assert "center" not in features[0]
     assert "diameter_mm" not in features[0]
     assert features[0]["geometry_refs"] == ("h1",)
+
+
+def test_model_dimension_role_survives_unless_evidence_marks_reference():
+    ocr = (
+        {"id": "ocr_w", "text": "306", "original_text": "306"},
+        {"id": "ocr_ref", "text": "(50)", "original_text": "(50)"},
+    )
+    pkg = _pkg(({"id": "outline_1"},), ocr)
+
+    def ask(**_k):
+        return (
+            {
+                "feature_type": "dimension",
+                "role": "width",
+                "geometry_refs": ("outline_1",),
+                "linked_ocr": ("ocr_w",),
+            },
+            {
+                "feature_type": "dimension",
+                "role": "height",
+                "geometry_refs": ("outline_1",),
+                "linked_ocr": ("ocr_ref",),
+            },
+        )
+
+    features = call("semantic.interpret", pkg, ask=ask)
+    assert features[0]["role"] == "width"
+    assert features[0]["driving"] is True
+    assert features[1]["role"] == "reference"
+    assert features[1]["driving"] is False
+
+
+def test_cam_screenshot_never_spends_a_vision_extraction_call():
+    page = {
+        "page_id": "page_002",
+        "page_role": "cam_screenshot",
+        "ocr": ({"id": "ocr_dlg", "text": "パターン作図"},),
+        "holes": (),
+        "page_notes": (),
+        "geometry": {},
+        "scale": {},
+        "spatial": (),
+        "links": (),
+    }
+
+    def ask(**_k):
+        raise AssertionError("CAM dialog must not reach vision extraction")
+
+    assert call("semantic.interpret", {"pages": (page,)}, ask=ask) == ()

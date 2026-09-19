@@ -1057,6 +1057,52 @@ editing `interpret`. An unknown plugin name is `KeyError`. `openai_compat` is th
 POST (temperature 0, seed 0, the coordinate-free schema); empty URL or HTTP error runs the cpu fallback.
 That module is not imported from `drawing_pipeline/__init__.py` or `ocr/` (0c).
 
+#### 4.5.1 SKU vision compatibility — restore understanding, not model-owned CAD
+
+The former Factory SKU did understand easy drawings such as the NAM 306 × 50
+plate. Its `vision/extract_sketch_qwen9b.py` made one whole-page Qwen call with
+`vision/skills/cad_extraction.md` and asked for a complete SketchIR. Commit
+`97c28535` removed that tree during the from-scratch drawing-pipeline rebuild.
+The replacement did **not** preserve an equivalent live route: the first manual
+`ja_plate_t10` proof injected OCR, `FACTORY_INTERPRET_URL` remained empty, and
+the local sidecar was later started explicitly with `FACTORY_INTERPRET_PLUGIN=cpu`.
+That synthetic proof therefore never demonstrated live OCR or live vision.
+
+The old engineering-reading skill is valuable and is reused here as
+**interpretation guidance**, not restored as a second CAD pipeline:
+
+1. Paddle Japanese + Paddle Latin + Unlimited-OCR own text and text boxes.
+2. Qwen receives the page image, those labelled OCR ids and Stage 4 geometry
+   ids. The former SKU checklist teaches plate/shaft/disk, Japanese feature
+   vocabulary, title-block exclusion, dimension roles and multi-view fusion.
+3. Qwen answers only with resolvable ids and semantic roles. It cannot emit
+   manufacturing coordinates, entities or executable ops.
+4. Stage 6 resolves selected OCR rows onto measured geometry; Stages 7–9 remain
+   the only BUILD / VERIFY / DELIVER path.
+5. Empty/down vision continues through the existing CPU reference interpreter.
+   A compatibility answer that cannot resolve to Stage 4 evidence is dropped.
+
+This is intentionally **not** a wholesale restoration of
+`factory_pipeline.py`, `extract_sketch_qwen9b.py` or the old model-to-SketchIR
+authority. It is a bounded proposal lane inside the current funnel.
+
+#### 4.5.2 Live OCR seam found by the NAM regression
+
+The first live NAM rerun exposed a separate Stage 2 wiring defect. Stage 1
+converts `linear8.types.PageRaster` into a mutable page dictionary.
+`ocr.live.LiveReaders` passed that dictionary back to
+`linear8.dual_ocr.parse_paddle` / `parse_uocr`, whose parser contract reads
+`page.page_number`. Every HTTP request could succeed and then fail locally with
+`AttributeError`; `_send` recorded the error and returned `()`, and the ladder
+continued through all treatments. The visible result was the worst possible
+combination: minutes of real OCR traffic followed by zero OCR rows.
+
+The boundary must adapt the pipeline dictionary back to the parser's minimal
+page contract before parsing. A regression test must pass a real dictionary
+through `LiveReaders.read_page` and assert that returned text survives. This
+seam is fixed before any SKU-skill compatibility work, because vision cannot
+cite OCR ids that Stage 2 silently discarded.
+
 ### 4.6 Stage 6 — REPRESENT *(Engineering IR + relationships)*
 
 **Reuse `kernel/factory_kernel/ir.py` (§1.2).** Qwen's references become `SemanticFeature` /

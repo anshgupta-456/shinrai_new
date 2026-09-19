@@ -130,8 +130,9 @@ def _read_isolated(page, job):
 
 
 def _read_one(page, job):
+    from drawing_pipeline.ocr.intake import read as intake_read
     from drawing_pipeline.evidence.builder import page_role
-    body = _READ["ocr" in page](page, job)
+    body = _READ["ocr" in page](page, job, intake_read)
     return {**body, "page_role": body.get("page_role") or page_role(ocr=body.get("ocr") or ())}
 
 
@@ -149,7 +150,7 @@ def _ladder_read(page, job):
     return {**page, "ocr": tuple(_ocr_row(region, row) for region, row in zip(regions, ladder))}
 
 
-_READ = {True: lambda page, _job: page, False: _ladder_read}
+_READ = {True: lambda page, _job, _intake: page, False: lambda page, job, intake: intake(page, job, call=ocr_call, refine=_ladder_read)}
 def _given_readers(job, _page):
     given = job["readers"]
     return (given["read_page"], given["read_sheet"])

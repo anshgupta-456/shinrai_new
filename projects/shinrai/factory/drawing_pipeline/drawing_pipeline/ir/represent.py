@@ -43,7 +43,25 @@ def _link_dims(feats, dims):
 def _with_links(feat, dims):
     refs = frozenset(feat.get("geometry_refs") or ())
     linked = tuple(item["id"] for item in dims if refs & frozenset(item.get("geometry_refs") or ()))
-    return {**feat, "linked_dimensions": linked}
+    selected = {
+        ROLE_PARAMS[item["role"]]: float(item["value_mm"])
+        for item in dims
+        if refs & frozenset(item.get("geometry_refs") or ())
+        and item.get("role") in ROLE_PARAMS
+        and item.get("value_mm") is not None
+    }
+    return {
+        **feat,
+        "linked_dimensions": linked,
+        "params": {**(feat.get("params") or {}), **selected},
+    }
+
+
+ROLE_PARAMS = {
+    "width": "width_mm",
+    "height": "height_mm",
+    "thickness": "thickness_mm",
+}
 
 
 def _from_seq(assignment, _features):

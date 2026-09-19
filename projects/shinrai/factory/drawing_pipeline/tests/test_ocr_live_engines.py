@@ -18,6 +18,8 @@ Unlimited-OCR's ~12.5 s, so the third reader is nearly free.
 """
 from __future__ import annotations
 
+import numpy as np
+
 from drawing_pipeline.ocr.live import _wire, readers
 from drawing_pipeline.ocr.region_refiner import ENGINES, engines_for, TREATMENTS
 
@@ -64,3 +66,70 @@ def test_the_cheap_engines_read_every_rung():
     for treatment in TREATMENTS:
         assert "paddle" in engines_for(treatment)
         assert "paddle_en" in engines_for(treatment)
+
+
+def test_live_parser_accepts_the_pipeline_page_dictionary():
+    """pipeline._from_raster returns a dict, while linear8's parser expects
+    PageRaster.page_number. The transport must bridge that seam before posting
+    48 treatments that all get discarded with AttributeError."""
+    page = {
+        "page_id": "page_001",
+        "page_number": 1,
+        "page_size": (800, 600),
+        "dpi": 200.0,
+    }
+
+    def post(_url, _fields, _png):
+        return {
+            "results": [
+                {
+                    "text": "306",
+                    "bbox": [100, 400, 160, 430],
+                    "confidence": 0.99,
+                }
+            ]
+        }
+
+    live = readers(page, paddle_url="http://paddle:1", post=post)
+    rows = live.read_page(
+        "t1_original",
+        "paddle",
+        np.full((600, 800), 255, dtype=np.uint8),
+    )
+    assert rows and rows[0]["text"] == "306"
+    assert live.calls[-1]["error"] is None
+
+
+def test_original_read_asks_each_configured_reader_once():
+    from drawing_pipeline.ocr.live import original
+
+    page = {"page_id": "page_001", "page_number": 1}
+    seen = []
+
+    def post(_url, fields, _png):
+        language = fields.get("language", "uocr")
+        seen.append(language)
+        if language == "uocr":
+            return {"items": []}
+        return {
+            "results": [
+                {
+                    "text": "306" if language == "en" else "長穴",
+                    "bbox": [10, 10, 40, 24],
+                    "confidence": 0.98,
+                }
+            ]
+        }
+
+    out = original(
+        page,
+        image=np.full((80, 100), 255, dtype=np.uint8),
+        paddle_url="http://paddle:1",
+        uocr_url="http://uocr:2",
+        post=post,
+    )
+    assert set(out) >= {"paddle", "paddle_en", "uocr", "calls"}
+    assert tuple(row["text"] for row in out["paddle"]) == ("長穴",)
+    assert tuple(row["text"] for row in out["paddle_en"]) == ("306",)
+    assert sorted(seen) == ["auto", "en", "uocr"]
+    assert len(out["calls"]) == 3

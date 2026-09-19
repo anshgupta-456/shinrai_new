@@ -20,6 +20,18 @@ FORBIDDEN = (
 
 FEATURE_PROPERTIES = {
     "feature_type": {"type": "string"},
+    "role": {
+        "type": "string",
+        "enum": [
+            "width",
+            "height",
+            "thickness",
+            "quantity",
+            "feature",
+            "reference",
+            "struck",
+        ],
+    },
     "count": {"type": "number"},
     "geometry_refs": {"type": "array", "items": {"type": "string"}},
     "linked_ocr": {"type": "array", "items": {"type": "string"}},

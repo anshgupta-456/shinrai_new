@@ -165,6 +165,57 @@ def test_represent_joins_features_dimensions_and_relationships():
     assert any(item.get("type") == "dimension" for item in ir["constraints"])
 
 
+def test_sku_selected_dimension_roles_size_the_measured_outline():
+    outline = {"id": "outline_1", "bbox": (20.0, 40.0, 700.0, 150.0)}
+    ocr = (
+        {"id": "ocr_w", "text": "306", "original_text": "306", "bbox": (300, 160, 350, 180)},
+        {"id": "ocr_h", "text": "50", "original_text": "50", "bbox": (5, 80, 35, 120)},
+        {"id": "ocr_t", "text": "SS16t", "original_text": "SS16t", "bbox": (40, 10, 100, 30)},
+        {"id": "ocr_noise", "text": "2026", "original_text": "2026", "bbox": (1, 1, 20, 10)},
+    )
+    pkg = {
+        "pages": (
+            {
+                "page_id": "page_001",
+                "ocr": ocr,
+                "holes": (),
+                "page_notes": (),
+                "geometry": {"outline": outline, "outlines": (outline,)},
+                "scale": {},
+                "spatial": (),
+                "links": (),
+            },
+        )
+    }
+    rows = (
+        {"feature_type": "outline", "geometry_refs": ("outline_1",), "linked_ocr": ()},
+        {
+            "feature_type": "dimension",
+            "role": "width",
+            "geometry_refs": ("outline_1",),
+            "linked_ocr": ("ocr_w",),
+        },
+        {
+            "feature_type": "dimension",
+            "role": "height",
+            "geometry_refs": ("outline_1",),
+            "linked_ocr": ("ocr_h",),
+        },
+        {
+            "feature_type": "dimension",
+            "role": "thickness",
+            "geometry_refs": ("outline_1",),
+            "linked_ocr": ("ocr_t",),
+        },
+    )
+    ir = call("ir.represent", pkg, features=rows)
+    feature = ir["features"][0]
+    assert feature["params"]["width_mm"] == 306.0
+    assert feature["params"]["height_mm"] == 50.0
+    assert feature["params"]["thickness_mm"] == 16.0
+    assert 2026.0 not in feature["params"].values()
+
+
 def test_operator_assignment_stamps_source_and_keeps_said_status():
     pkg = _pkg(({"id": "h1", "center_px": (1.0, 2.0)},))
     rows = (

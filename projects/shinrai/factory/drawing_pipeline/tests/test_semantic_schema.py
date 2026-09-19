@@ -34,6 +34,13 @@ def test_schema_has_no_coordinate_field():
     assert "feature_type" in names
     assert "geometry_refs" in names
     assert "linked_ocr" in names
+    assert "role" in names
+    assert set((inner["properties"]["role"].get("enum") or ())) >= {
+        "width",
+        "height",
+        "thickness",
+        "feature",
+    }
 
 
 def test_a_bbox_field_on_the_schema_is_a_mutant():

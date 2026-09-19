@@ -10,12 +10,25 @@ from drawing_pipeline.semantic import call
 
 def test_bundle_is_the_named_table():
     names = call("skills.bundle")
+    assert "sku_cad_extraction" in names
     assert "hole_patterns" in names
     assert "japanese_engineering" in names
     assert "reference_dimensions" in names
     assert "handwriting" in names
     assert "gd_t" not in names
     assert "surface_finish" not in names
+
+
+def test_sku_skill_restores_the_old_reading_checklist_without_coordinates():
+    text = call("skills.load", "sku_cad_extraction")
+    assert "overall width" in text.lower()
+    assert "overall height" in text.lower()
+    assert "thickness" in text.lower()
+    assert "title block" in text.lower()
+    assert "flat_plate" in text
+    assert "geometry_refs" in text
+    assert "linked_ocr" in text
+    assert "do not write coordinates" in text.lower()
 
 
 def test_unknown_skill_is_keyerror():

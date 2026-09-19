@@ -35,7 +35,9 @@ read). Nothing here raises: an engine that fails one rung costs that rung.
 from __future__ import annotations
 
 import time
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
+from types import SimpleNamespace
 
 from drawing_pipeline.ocr.coords import to_page
 
@@ -104,6 +106,7 @@ class LiveReaders:
         return tuple(
             {
                 "text": item.text,
+                "engine": engine,
                 "bbox": to_page(
                     item.bbox_px, space="page", origin=(0.0, 0.0), upscale=1.0
                 ),
@@ -156,6 +159,25 @@ def readers(
     return LiveReaders(page=page, urls=urls, post=post)
 
 
+def original(
+    page, *, image, paddle_url: str = "", uocr_url: str = "", post=None
+) -> dict:
+    """Read one unmodified whole page once with every configured reader.
+
+    This is the intake needed to classify non-drawing pages before the costly
+    treatment ladder and to seed regions with real engine boxes.
+    """
+    live = readers(page, paddle_url=paddle_url, uocr_url=uocr_url, post=post)
+    names = ("paddle", "paddle_en", "uocr")
+    with ThreadPoolExecutor(max_workers=len(names)) as pool:
+        futures = {
+            name: pool.submit(live.read_page, "t1_original", name, image)
+            for name in names
+        }
+        rows = {name: futures[name].result() for name in names}
+    return {**rows, "calls": tuple(live.calls)}
+
+
 def _live(url: str, kill) -> str:
     """A kill-switch URL is the empty string, so nothing is ever posted to it."""
     return _KILLED[url.rstrip("/") in kill](url)
@@ -179,7 +201,7 @@ def _send(readers_obj: LiveReaders, engine: str, png: bytes):
     poster = readers_obj.post or _http_post
     try:
         body = poster(wire["endpoint"](readers_obj.urls[engine]), wire["fields"], png)
-        return wire["parse"](readers_obj.page, body), None
+        return wire["parse"](_parser_page(readers_obj.page), body), None
     except Exception as exc:  # recorded in `calls`, never raised at the ladder
         return (), f"{type(exc).__name__}: {exc}"
 
@@ -190,6 +212,27 @@ def _skip(readers_obj: LiveReaders, engine: str, png: bytes):
 
 
 _SEND = {True: _send, False: _skip}
+
+
+def _parser_page(page):
+    """Bridge pipeline page dictionaries to linear8's parser contract.
+
+    Stage 1 deliberately turns ``PageRaster`` into a dict so later stages can
+    add OCR and geometry fields. The shared Paddle/UOCR parsers only require
+    ``page_number`` but access it as an attribute.
+    """
+    return _PARSER_PAGE[isinstance(page, dict)](page)
+
+
+def _from_dict(page):
+    return SimpleNamespace(page_number=int(page.get("page_number") or 1))
+
+
+def _as_given(page):
+    return page
+
+
+_PARSER_PAGE = {True: _from_dict, False: _as_given}
 
 
 def _png(image) -> bytes:

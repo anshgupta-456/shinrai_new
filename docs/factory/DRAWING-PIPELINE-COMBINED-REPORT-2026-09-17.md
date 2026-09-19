@@ -53,6 +53,28 @@ uv run pytest tests/ -q
 
 Python 3.12 · **574 passed**, 1 skipped / 58.75 s / exit 0.
 
+### 2026-09-19 correction — the manual proof did not prove live reading
+
+The `ja_plate_t10` statement above is narrower than it appeared: its OCR rows
+were injected and Stage 5 ran on CPU. The former Factory SKU's whole-page Qwen
+extractor and `cad_extraction` skill had been removed in `97c28535`; the new
+sidecar had no equivalent live vision URL. A real four-page NAM PDF therefore
+produced zero dimensions and no solid even though page 1 is a simple 306 × 50
+plate.
+
+The first Paddle-connected rerun exposed a second boundary defect:
+`pipeline._from_raster` emits page dictionaries, while the reused linear8
+Paddle/UOCR parsers require attribute access (`page.page_number`). Successful
+engine answers were converted to empty reads after an `AttributeError`, and
+the 24-treatment ladder continued fail-soft. This is now a named regression,
+not an OCR-quality attribution.
+
+Repair plan:
+[`2026-09-19-restore-sku-vision-interpret.md`](../superpowers/plans/2026-09-19-restore-sku-vision-interpret.md).
+The old SKU reading checklist is being adapted to Stage 5 references only;
+Stages 6–9 remain the current pipeline and model-owned coordinates remain
+forbidden.
+
 ---
 
 Host: this laptop. Live sidecar: **206** `http://192.168.30.206:9011` (venv uvicorn, not docker — CUDA 12.9 image vs driver 12.0). `:8009` left alone.

@@ -284,3 +284,48 @@ def test_cam_dialog_page_is_not_measured():
     assert (measured.get("slots") or ()) == ()
     assert (measured.get("holes") or ()) == ()
     assert measured.get("outline") in (None, ())
+
+
+def test_live_original_read_classifies_dialog_before_the_ladder(monkeypatch):
+    import drawing_pipeline.pipeline as pipeline_mod
+
+    page = _circle_page()
+    called = []
+
+    def fake_ocr(name, *args, **kwargs):
+        called.append(name)
+        if name == "live.original":
+            return {
+                "paddle": (
+                    {
+                        "text": "パターン作図",
+                        "engine": "paddle",
+                        "bbox": (10.0, 10.0, 90.0, 28.0),
+                    },
+                ),
+                "paddle_en": (),
+                "uocr": (),
+                "calls": (),
+            }
+        raise AssertionError(f"{name} must not run for a CAM dialog")
+
+    monkeypatch.setattr(pipeline_mod, "ocr_call", fake_ocr)
+    out = pipeline_mod.read(
+        {
+            "pages": (
+                {
+                    "page_id": "page_002",
+                    "page_number": 2,
+                    "gray": page,
+                    "binary": page,
+                    "rgb": page,
+                },
+            ),
+            "readers": None,
+            "paddle_url": "http://paddle:1",
+            "uocr_url": "",
+        }
+    )
+    assert called == ["live.original"]
+    assert out["pages"][0]["page_role"] == "cam_screenshot"
+    assert out["pages"][0]["ocr"][0]["text"] == "パターン作図"

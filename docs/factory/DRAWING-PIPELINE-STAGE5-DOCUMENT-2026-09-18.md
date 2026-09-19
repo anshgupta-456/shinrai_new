@@ -6,7 +6,7 @@ Spec of record: [`DRAWING-PIPELINE-SPEC-2026-09-16.md`](DRAWING-PIPELINE-SPEC-20
 Ledger: [`DRAWING-PIPELINE-COMBINED-REPORT-2026-09-17.md`](DRAWING-PIPELINE-COMBINED-REPORT-2026-09-17.md)
 Plan: [`../superpowers/plans/2026-09-18-stage5-interpret.md`](../superpowers/plans/2026-09-18-stage5-interpret.md)
 
-This is the Stage 5 **working document**. LINEAR-8 has no INTERPRET stage — Qwen lived inside the old Factory CAD tree as SketchIR with coordinates. That is **not** this stage. Here Stage 5 is **INTERPRET**: Qwen + skills, answers in **references**, never coordinates.
+This is the Stage 5 **working document**. LINEAR-8 has no INTERPRET stage — Qwen lived inside the old Factory CAD tree as SketchIR with coordinates. That coordinate authority is **not** this stage. Here Stage 5 is **INTERPRET**: Qwen + skills, answers in **references**, never coordinates. The former SKU's `cad_extraction` engineering checklist is reused as vocabulary and reading discipline only; it does not restore model-emitted geometry or a second CAD path.
 
 Stages 1–4 are already on the funnel (`pipeline.run`). Stage 3 owns every number as a fit residual. Stage 4 owns the document-level package and the Test 1 bind (`diameter_mm = 12` from a drawn link). Stage 5 does not re-fit, does not re-OCR, and does not write a bbox. Dual 69 stays stopped. `:8009` is not killed. SAM/M-LSD/ESRGAN files are not downloaded. `cad/cam.py` is 10d, after Stage 6.
 
@@ -19,6 +19,46 @@ Stages 1–4 are already on the funnel (`pipeline.run`). Stage 3 owns every numb
 Stages 1–4 know **where** ink is and **what glyphs** the sheet carries. They do not know that `4-φ12` is one pattern of four holes, that `面取り` is a chamfer, that `(46)` is reference, or that `勝手違い` mirrors the part. Those are engineering meanings.
 
 The old Factory CAD asked Qwen to **draw** the part. Prompt rule 5 (`model it or drop the dimension`) did not close dangling targets — `ha1` was copied out of the example; `plate.t` and bare `h1` still shipped. A prompt cannot own coordinates. **Enforcement is structural (§7.3):** the response schema has **no coordinate field**. Qwen names ids that Stage 4 already minted. An unresolvable id drops at the boundary. Coordinates are then read from the evidence, never from the answer.
+
+## 2026-09-19 — why the easy NAM plate regressed
+
+The former SKU's working behavior was not carried across the rebuild. Its
+Qwen3.5-9B lane loaded `vision/skills/cad_extraction.md`, looked at the complete
+page and returned complete SketchIR. The new branch removed that tree in
+`97c28535`, then proved `ja_plate_t10` with **injected OCR** and CPU INTERPRET.
+That proof established CAD emission from known labels; it did not establish
+live drawing understanding.
+
+The live NAM run then had three independent losses:
+
+1. `FACTORY_INTERPRET_URL` was empty and the local sidecar was launched with
+   `FACTORY_INTERPRET_PLUGIN=cpu`, so no model looked at the page.
+2. Paddle and Unlimited-OCR URLs were absent on the first run.
+3. After Paddle was connected, `LiveReaders` still passed a page `dict` to the
+   shared linear8 parser that expects `page.page_number`. Each successful HTTP
+   answer was discarded after parsing, while the fail-soft ladder continued.
+
+The third defect explains the misleading runtime shape: a simple four-page PDF
+could remain `extracting` for many minutes while 24 treatments were posted and
+still finish with no OCR dimensions.
+
+### Compatibility contract
+
+The repair is additive and bounded:
+
+- adapt the Stage 1 page dictionary to the shared OCR parser contract;
+- feed live Paddle JA / Paddle Latin / UOCR rows into Stage 4;
+- load a current-pipeline `sku_cad_extraction` skill distilled from the old SKU
+  checklist;
+- let Qwen identify page kind, part family, feature meaning and the OCR ids for
+  width / height / thickness;
+- keep the response coordinate-free and resolve every answer against Stage 4;
+- retain CPU INTERPRET as fail-soft fallback;
+- retain the current Stage 6–9 IR, CAD, verification and artifact path as the
+  sole authority.
+
+`パターン作図` pages are `cam_screenshot`: they retain source evidence but
+produce no measured geometry and no part seed.
 
 ---
 

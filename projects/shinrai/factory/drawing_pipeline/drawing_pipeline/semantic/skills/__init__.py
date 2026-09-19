@@ -7,6 +7,7 @@ from __future__ import annotations
 from pathlib import Path
 
 BUNDLE = (
+    "sku_cad_extraction",
     "dimensions",
     "holes",
     "hole_patterns",
@@ -39,6 +40,7 @@ _RULE = (
 )
 
 JOBS = {
+    "sku_cad_extraction": "Select the part-defining OCR and geometry ids using the former SKU checklist.",
     "dimensions": "Name which OCR row is a driving dimension. Do not re-bind φ12.",
     "holes": "A linked circle is a hole. Cite its id. Do not write a centre.",
     "hole_patterns": "`4-φ12` plus four same-radius members is one hole_pattern, count 4.",
@@ -64,6 +66,11 @@ JOBS = {
 }
 
 BRIEFS = {
+    "sku_cad_extraction": (
+        "Every page carrying a drawn manufacturing part.",
+        "Measured geometry ids and exact OCR ids for overall size, thickness and features.",
+        "Do not write coordinates or restore model-owned SketchIR.",
+    ),
     "dimensions": (
         "An OCR row that states a size on geometry already in the package.",
         "The OCR id as `linked_ocr`. The measured entity as `geometry_refs`.",

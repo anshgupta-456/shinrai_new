@@ -13,6 +13,7 @@ from drawing_pipeline.semantic.skills import bundle, load
 
 DROP = {name: None for name in FORBIDDEN}
 PAREN = re.compile(r"^\(.*\)$")
+SKIP_PAGE_ROLES = frozenset({"cam_screenshot"})
 
 
 def interpret(package, images=None, ask=None, plugin=None, **kwargs):
@@ -30,6 +31,16 @@ def interpret(package, images=None, ask=None, plugin=None, **kwargs):
 
 
 def _page_features(page, ask_fn, plugin, kwargs, by_id, package, skills):
+    return _PAGE_FEATURES[page.get("page_role") in SKIP_PAGE_ROLES](
+        page, ask_fn, plugin, kwargs, by_id, package, skills
+    )
+
+
+def _skip_page(_page, _ask_fn, _plugin, _kwargs, _by_id, _package, _skills):
+    return ()
+
+
+def _ask_page(page, ask_fn, plugin, kwargs, by_id, package, skills):
     image = by_id.get(page.get("page_id")) or page.get("image_path")
     raw = ask_fn(page=page, package_page=page, package=package, skills=skills, plugin=plugin, image=image, **kwargs) or ()
     listed = _SEQ[type(raw)](raw)
@@ -46,6 +57,7 @@ _SEQ = {
     list: lambda v: tuple(v),
     dict: _from_dict,
 }
+_PAGE_FEATURES = {True: _skip_page, False: _ask_page}
 
 
 def _ocr_role(item):
@@ -60,7 +72,7 @@ def _stamp(page, item):
     ocr_by_id = {row["id"]: row for row in (page.get("ocr") or ()) if row.get("id")}
     roles = tuple(_ocr_role(ocr_by_id[ref]) for ref in refs if ref in ocr_by_id)
     picked = tuple(role for role in roles if role)
-    role = _ROLE[len(picked) > 0](picked)
+    role = _ROLE[len(picked) > 0](picked, cleaned.get("role"))
     return {
         **cleaned,
         "page_id": page.get("page_id"),
@@ -71,12 +83,12 @@ def _stamp(page, item):
     }
 
 
-def _first(picked):
+def _first(picked, _fallback):
     return picked[0]
 
 
-def _none(_picked):
-    return None
+def _none(_picked, fallback):
+    return fallback
 
 
 _ROLE = {True: _first, False: _none}
