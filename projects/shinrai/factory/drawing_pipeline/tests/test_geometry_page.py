@@ -19,6 +19,7 @@ PAGE_KEYS = (
     "typed_lines",
     "components",
     "split",
+    "ink_mask",
     "corners",
     "skew",
     "arrows",

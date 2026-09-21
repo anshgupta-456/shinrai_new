@@ -19,6 +19,8 @@ def test_stage3_starts_as_a_named_table():
         "links.measure",
         "annotations.measure",
         "freehand.measure",
+        "mask.text",
+        "mask.report",
         "learned.measure",
         "learned.attention",
         "contrib.edcircles",

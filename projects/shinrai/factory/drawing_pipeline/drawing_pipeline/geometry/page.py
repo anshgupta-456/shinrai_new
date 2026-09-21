@@ -23,6 +23,8 @@ from drawing_pipeline.geometry.holes import measure as holes_measure
 from drawing_pipeline.geometry.learned import apply_attention, look
 from drawing_pipeline.geometry.learned import measure as learned_measure
 from drawing_pipeline.geometry.links import measure as links_measure
+from drawing_pipeline.geometry.mask import report as mask_report
+from drawing_pipeline.geometry.mask import text_mask
 from drawing_pipeline.geometry.ordinate import measure as ordinate_measure
 from drawing_pipeline.geometry.ordinate import offsets as ordinate_offsets
 from drawing_pipeline.geometry.ordinate import scale_candidate as ordinate_scale_candidate
@@ -51,6 +53,7 @@ KEYS = (
     "typed_lines",
     "components",
     "split",
+    "ink_mask",
     "corners",
     "skew",
     "arrows",
@@ -82,6 +85,7 @@ def empty():
         "typed_lines": (),
         "components": (),
         "split": (),
+        "ink_mask": {"boxes": 0, "offered": 0, "erased_fraction": 0.0},
         "corners": (),
         "skew": (),
         "arrows": (),
@@ -227,25 +231,33 @@ def measure(
     attention_hints=(),
 ):
     page = binary if binary is not None else gray
+    # §6.6 — the text mask was COMPUTED AND DISCARDED while `holes`, `slots`
+    # and `outline` read the raw page. 1327 holes on a 3-hole sheet, and the
+    # chosen outline was a company logo. Both lanes feed the mask: OCR boxes
+    # are the stronger evidence, Fletcher-Kasturi covers glyphs no engine read.
+    components = components_measure(page)
+    split = split_measure(page)
+    _mask = {"regions": ocr_regions, "text": split["text"], "components": components}
+    inked = text_mask(page, **_mask)
+    inked_gray = text_mask(gray, **_mask)
+    ink_mask = mask_report(page, **_mask)
     learned_out = learned_measure(proposals=proposals, weights=weights, binary=page, gray=gray)
     sam_rings = tuple(item for item in learned_out.get("sam", ()) if item.get("points") is not None)
     outline_candidates = outline_measure(
-        binary=page,
+        binary=inked,
         segments=segments,
         learned=learned or sam_rings,
         attention=attention_hints,
     )
-    outline = outline_pick(outline_candidates)
-    holes = _ids("h", holes_measure(gray=gray if gray is not None else page))
-    slots = _ids("sl", slots_measure(page))
-    cutouts = _ids("cut", cutouts_measure(page, outline=outline))
+    outline = outline_pick(outline_candidates, page_shape=getattr(page, 'shape', None))
+    holes = _ids("h", holes_measure(gray=inked_gray if inked_gray is not None else inked))
+    slots = _ids("sl", slots_measure(inked))
+    cutouts = _ids("cut", cutouts_measure(inked, outline=outline))
     primitives = primitives_measure(binary=page)
     line_seeds = fld(page) + edlines(page)
     typed_lines = typing_measure(
         line_seeds, outline=outline, regions=ocr_regions, geometry=holes
     )
-    components = components_measure(page)
-    split = split_measure(page)
     corners = corners_measure(page)
     skew = skew_measure(page)
     arrows = arrows_measure(page, segments=line_seeds)
@@ -304,6 +316,7 @@ def measure(
         "typed_lines": typed_lines,
         "components": components,
         "split": split,
+        "ink_mask": ink_mask,
         "corners": corners,
         "skew": skew,
         "arrows": arrows,

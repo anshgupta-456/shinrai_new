@@ -239,9 +239,68 @@ def _is_ring(item):
     return isinstance(item, dict) and len(item.get("points") or ()) >= 3
 
 
-def _with_score(name, item):
-    scored = item if "score" in item else _score(item["points"], item.get("producer") or name)
-    return {**scored, "source": item.get("producer") or item.get("source") or name}
+#: A part occupies a plausible share of the sheet it is drawn on. Outside
+#: this band a candidate is something else, and the two things it is are the
+#: two failures this ranking had:
+#:
+#:   too small — 596-BIN chose the `bero` anvil LOGO at page_fraction 0.0019
+#:   too large — "a drawing's border frame is the largest ink structure on
+#:               the sheet", measured at 0.796 on 900-TN-YO p2
+#:
+#: `coverage / (1 + closure)` is scale-free, so it could see neither. The
+#: fraction was already computed on every candidate and simply never ranked
+#: on — the source calls it "EVIDENCE, not a decision", which was the right
+#: call when nothing could tell a frame from a part and is not any more.
+PART_FRACTION = (0.004, 0.60)
+
+#: A PREFERENCE, not a gate. An implausible candidate is pushed down, never
+#: removed: if every ring on the page is out of band one of them is still the
+#: best guess available, and a part we are unsure of beats no part at all.
+OUT_OF_BAND = 0.15
+
+
+def _plausible(fraction):
+    return _BAND[fraction is None](fraction)
+
+
+def _in_band(fraction):
+    low, high = PART_FRACTION
+    return {True: 1.0, False: OUT_OF_BAND}[low <= fraction <= high]
+
+
+_BAND = {True: lambda _f: 1.0, False: _in_band}
+
+
+def _fraction_of(scored, points, page_shape):
+    """The prior may not depend on whether a producer happened to pre-score.
+
+    `_with_score` skips `_score` entirely for an item that already carries a
+    `score`, so for those producers `page_fraction` was absent and the
+    plausibility multiplier silently became 1.0 — a no-op exactly where it was
+    needed. MEASURED on 596-BIN: the masked page offers the real plate at
+    frac 0.0193, and a one-pixel-tall vector rule from the PDF footer beat it
+    because that rule is perfectly rectangular and carried no fraction."""
+    given = scored.get("page_fraction")
+    return _FRACTION_OF[given is None and page_shape is not None](given, points, page_shape)
+
+
+_FRACTION_OF = {
+    True: lambda _g, points, shape: _page_fraction(points, shape),
+    False: lambda given, _p, _s: given,
+}
+
+
+def _with_score(name, item, page_shape=None):
+    scored = item if "score" in item else _score(item["points"], item.get("producer") or name, page_shape)
+    fraction = _fraction_of(scored, item["points"], page_shape)
+    return {
+        **scored,
+        "page_fraction": fraction,
+        "plausibility": _plausible(fraction),
+        "score": scored["score"] * _plausible(fraction),
+        "shape_score": scored["score"],
+        "source": item.get("producer") or item.get("source") or name,
+    }
 
 
 def _best(rings):
@@ -251,9 +310,11 @@ def _best(rings):
 _PICK = {True: _best, False: lambda _rings: None}
 
 
-def pick(pools):
+def pick(pools, page_shape=None):
+    """The part outline. `page_shape` lets the ranking know how big a sheet is;
+    without it the prior cannot fire and this is the ranking it always was."""
     rings = tuple(
-        _with_score(name, item)
+        _with_score(name, item, page_shape)
         for name, items in pools.items()
         for item in items
         if _is_ring(item)

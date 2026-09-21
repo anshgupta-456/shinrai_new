@@ -27,6 +27,8 @@ from drawing_pipeline.geometry.hole_symbols import measure as hole_symbols_measu
 from drawing_pipeline.geometry.learned import apply_attention, decode, look, present
 from drawing_pipeline.geometry.learned import measure as learned_measure
 from drawing_pipeline.geometry.links import measure as links_measure
+from drawing_pipeline.geometry.mask import report as mask_report_fn
+from drawing_pipeline.geometry.mask import text_mask as mask_text_fn
 from drawing_pipeline.geometry.ordinate import measure as ordinate_measure
 from drawing_pipeline.geometry.ordinate import offsets as ordinate_offsets
 from drawing_pipeline.geometry.outline import measure as outline_measure
@@ -55,6 +57,8 @@ FUNCTIONS = {
     "links.measure": links_measure,
     "annotations.measure": annotations_measure,
     "freehand.measure": freehand_measure,
+    "mask.text": mask_text_fn,
+    "mask.report": mask_report_fn,
     "learned.measure": learned_measure,
     "learned.attention": apply_attention,
     "contrib.edcircles": edcircles,

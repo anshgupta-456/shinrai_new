@@ -1099,7 +1099,7 @@ flowchart LR
 |---|---|---|---|---|
 | **P0** ✅ | `_band` **and `k_factor.lookup`** total · `_fit` pair guard · business-text filter · `isolate()` on all nine stages · RANSAC seeded | two separate crashes kill a job outright — a phone number (M3) and an R/T over 99 on a bend (M9) | `596-BIN` produces an `ir.json` and a `verify_report.json`; a R120-on-t1 bend does not raise | ~1 h |
 | **P1** ✅ | call the `ResultCache` that already exists · AST reachability guard over the whole §7A spine | converts a 650 s/page loop into a replay; nothing below can be iterated without it (M4, M5) | **596-BIN 724 s → 133 s, IR byte-identical** | ~1 h |
-| **P2** | mask the text · outline `page_fraction` prior | 1 327 holes → the real ones; the logo stops being the part (M6, M7) | `596-BIN` outline **is** the plate; holes ≈ 3 | ~2 h, **no ports** |
+| **P2** ✅◐ | mask the text · outline `page_fraction` prior | the logo stops being the part (M7 ✅); the noise is reduced but not removed (M6 ◐ — needs the cap) | **`596-BIN` outline is the plate**; slots 124→83, holes 1327→1090 | ~2 h, **no ports** |
 | **P3** | **span producer + scale handshake** | **the missing lane.** `px_per_mm` resolves → the pool becomes millimetres | `596-BIN` reports `px_per_mm` **with a cross-check** | port 219 + 392 + 497 |
 | **P4** | value schema · SKU skill · sized payload · attention | de-risked — the read is already 7/7 (M1) | `9 × 30 × t2`, 2×φ4 + 1×φ5 **in the IR** | port 263 + 483 |
 | **P5** | roles · ranked merge · delete `_sized` | 306 × 143 stops happening | **a solid on the easy tier** | — |
@@ -1146,6 +1146,46 @@ flowchart LR
 >
 > A text search is the wrong instrument for this and the first version of the guard proved it: it passed
 > `run_job` on the strength of a sentence in this repair's own module docstring.
+
+> **P2 LANDED 2026-09-21 — one objective met in full, one partly, and the reason measured.**
+>
+> | | before | after | |
+> |---|---|---|---|
+> | outline chosen on `596-BIN` | the `bero` **logo** at x784-905 y2023-2083 | **x424-613 y937-1337** | ✅ the plate, exactly |
+> | slots | 124 | **83** | ◐ −33 % |
+> | holes | 1327 | **1090** | ◐ −18 % |
+> | features in the IR | 126 | **97** | |
+>
+> **The outline objective is fully met** and it needed a second fix to get there: `_with_score` skips
+> `_score` entirely for a producer that pre-computes its own `score`, so `page_fraction` was absent for
+> exactly those candidates and the multiplier silently became 1.0. A one-pixel-tall vector rule from the
+> PDF footer was beating the plate because it is perfectly rectangular and carried no fraction.
+>
+> 🔴 **THE OBVIOUS MASK IS THE DANGEROUS ONE, AND IT NEARLY SHIPPED.** Erasing the OCR boxes looks right and
+> scores beautifully — and on `596-BIN` it erased **the entire plate**:
+>
+> ```
+> raw                    part_kept 100%   holes 1327   slots 124
+> split only             part_kept  90%   holes 1090   slots  83
+> split + ocr-selected   part_kept   0%   holes    1   slots   0   <- "best" numbers
+> ```
+>
+> The third row only wins because there is nothing left to measure. Two compounding reasons: the ladder's
+> regions are ink-snapped **cluster** boxes and one spans the drawing; and the size guard meant to protect
+> the part assumed CAD ink — a printed outline is one large component, but a **hand-drawn** one is dozens of
+> broken strokes, every one under any sane limit. That is precisely the sheet class this lane exists for.
+> **A reader's rectangle may never widen the erase set.** Only what Fletcher–Kasturi calls text is erased.
+>
+> ◐ **The noise objective needs the cap, as the plan already said.** Masking removes 319 of 498 components;
+> the surviving circles are fits to the letterhead and logo strokes, which the classifier calls *graphics*
+> and which are not text. `feature_cap.py` (514 lines, S2 item 4) is the answer and is a port — explicitly
+> outside P2's "no ports" scope.
+>
+> 🔍 **Five of eight mutants survived the first sweep** — the worst result of the three phases. `inked = page`,
+> `inked_gray = gray`, `MAX_BOX_FRACTION = 1.0`, dropping `page_shape=`, and `OUT_OF_BAND = 0.0` all left
+> every test green. The last is the sharpest: it turns the prior from a preference into a **gate**, and the
+> test named *"the prior is a preference not a gate"* still passed, because `max()` returns a candidate even
+> when every score is zero. All eight are red now.
 
 **P0 and P1 are an hour each and everything else depends on them.**
 **P2 is the cheapest large win in this document** — it writes no algorithm and ports nothing; it connects a
