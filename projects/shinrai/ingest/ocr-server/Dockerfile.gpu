@@ -1,0 +1,65 @@
+# SHINRAI OCR server image (:8829) — CUDA build of the SAME server as `Dockerfile`.
+# Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
+#
+# A SEPARATE file, not a flag on the CPU image, because this one is only correct on a
+# host with an NVIDIA runtime. The CPU image stays the default for every consumer that
+# has no GPU (Education scans, corporate ingest) and is untouched by this.
+#
+# WHY: measured 2026-09-20 on the Factory drawing lane, one page of a customer PDF cost
+# 359 OCR calls at ~3.75 s each with the server pinned at ~105 % CPU — one core of
+# sixteen. Detection and recognition are the whole cost and both are GPU work.
+#
+# CUDA 12.6 wheels on a 12.2 driver is deliberate and allowed: CUDA minor-version
+# compatibility runs any 12.x build on a driver >= 525.60.13 (this box: 535.230.02).
+#
+# BUILD ORDER: the CPU image must exist first, because the det/rec/cls weights are
+# copied from it rather than downloaded again. That is not only thrift — a CUDA Paddle
+# cannot even be IMPORTED during a build: libcuda.so.1 is injected by the NVIDIA
+# container runtime at RUN time and is absent from every build step, so the baking
+# script that works in the CPU image dies here with
+# `ImportError: libcuda.so.1: cannot open shared object file`. The weights are plain
+# inference files and identical either way, so the CPU image is the honest source and
+# runtime egress stays zero (C5).
+#   docker build -t shinrai-server-ocr-server .                    # first
+#   docker build -f Dockerfile.gpu -t shinrai-ocr-gpu:latest .     # then this
+ARG BAKED_IMAGE=shinrai-server-ocr-server
+FROM ${BAKED_IMAGE} AS baked
+
+FROM nvidia/cuda:12.6.3-cudnn-runtime-ubuntu22.04
+
+ENV DEBIAN_FRONTEND=noninteractive PYTHONDONTWRITEBYTECODE=1
+
+# python3.12 is not in the ubuntu 22.04 archive; deadsnakes carries it. libgomp1,
+# libgl1, libglib2.0-0 are the same three Paddle needs on slim (C4).
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        software-properties-common ca-certificates \
+    && add-apt-repository -y ppa:deadsnakes/ppa \
+    && apt-get update && apt-get install -y --no-install-recommends \
+        python3.12 python3.12-venv python3.12-dev \
+        libgomp1 libgl1 libglib2.0-0 curl \
+    && rm -rf /var/lib/apt/lists/*
+
+RUN curl -sS https://bootstrap.pypa.io/get-pip.py | python3.12 \
+    && ln -sf /usr/bin/python3.12 /usr/local/bin/python
+
+RUN useradd --create-home --uid 10002 shinrai-ocr
+WORKDIR /app
+COPY requirements.txt ./
+
+# Everything except paddlepaddle from the pinned set, then the CUDA build of paddle
+# from Paddle's own index (the GPU wheels are not on PyPI).
+RUN grep -v "^paddlepaddle==" requirements.txt > /tmp/cpu-free.txt \
+    && python -m pip install --no-cache-dir -r /tmp/cpu-free.txt \
+    && python -m pip install --no-cache-dir paddlepaddle-gpu==3.3.1 \
+        -i https://www.paddlepaddle.org.cn/packages/stable/cu126/
+
+COPY formatting.py imageprep.py orientation.py server.py ./
+
+# The JA/EN det, rec and cls weights, lifted from the CPU image that baked them (see
+# BUILD ORDER above). Same files, same zero runtime egress — the container still never
+# downloads anything.
+COPY --from=baked --chown=shinrai-ocr:shinrai-ocr /home/shinrai-ocr/.paddleocr /home/shinrai-ocr/.paddleocr
+
+USER shinrai-ocr
+EXPOSE 8829
+CMD ["python", "-m", "uvicorn", "server:app", "--host", "0.0.0.0", "--port", "8829"]

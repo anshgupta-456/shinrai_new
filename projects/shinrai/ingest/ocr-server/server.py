@@ -91,6 +91,30 @@ _engines_unavailable: set[str] = set()
 _engine_locks: dict[str, threading.Lock] = {}
 _engines_guard = threading.Lock()
 
+# How many INDEPENDENT predictors may exist per language. One engine still serves one
+# call at a time -- the lock above is not weakened, because it guards a real
+# cross-request corruption -- but a second caller can be given a second predictor
+# instead of queueing behind the first.
+#
+# DEFAULT 1, and that default is byte-identical to no pool at all: no replica is ever
+# built, so every caller gets the same cached engine behind the same lock as before.
+# Only a deployment that knows its callers are concurrent raises it.
+#
+# MEASURED 2026-09-20 on the Factory drawing lane: one page of a customer PDF cost 359
+# OCR calls at ~3.75 s each, with the server pinned at ~105 % CPU -- one core of
+# sixteen, while the client (region_refiner.WORKERS = 4) was asking for four at once.
+# Sizing this to the caller's real concurrency is the whole point; more replicas than
+# the caller has threads buys nothing and costs a predictor's memory each.
+_POOL_SIZE_RAW = (os.environ.get("SHINRAI_OCR_ENGINE_POOL") or "").strip()
+try:
+    POOL_SIZE = max(1, int(_POOL_SIZE_RAW or 1))
+except ValueError:
+    POOL_SIZE = 1
+#: Replica slots 1..POOL_SIZE-1 per language. Slot 0 stays in `_engines` /
+#: `_engine_locks` above, untouched, so eviction and every existing test still see the
+#: single cached engine they were written against.
+_replicas: dict[str, list[tuple[object, threading.Lock]]] = {}
+
 
 # Angle classifier is optional quality. On some CPU/OneDNN Paddle builds it
 # hard-crashes mid-request with ``RuntimeError: could not execute a primitive``
@@ -159,25 +183,81 @@ def _pin_ir_optim_off() -> None:
 def _get_engine(paddle_lang: str):
     with _engines_guard:
         if paddle_lang not in _engines:
-            if not IR_OPTIM:
-                _pin_ir_optim_off()
-            from paddleocr import PaddleOCR  # heavy import deferred to first use
-
-            logger.info(
-                "loading PaddleOCR lang=%s det_limit_side_len=%d use_angle_cls=%s",
-                paddle_lang,
-                DET_LIMIT_SIDE_LEN,
-                USE_ANGLE_CLS,
-            )
-            _engines[paddle_lang] = PaddleOCR(
-                lang=paddle_lang,
-                use_angle_cls=USE_ANGLE_CLS,
-                det_limit_side_len=DET_LIMIT_SIDE_LEN,
-                det_limit_type="max",
-                show_log=False,
-            )
+            _engines[paddle_lang] = _build_engine(paddle_lang)
             _engine_locks[paddle_lang] = threading.Lock()
-        return _engines[paddle_lang], _engine_locks[paddle_lang]
+        primary = (_engines[paddle_lang], _engine_locks[paddle_lang])
+    return _idle_slot(paddle_lang, primary)
+
+
+def _build_engine(paddle_lang: str):
+    if not IR_OPTIM:
+        _pin_ir_optim_off()
+    from paddleocr import PaddleOCR  # heavy import deferred to first use
+
+    gpu = _use_gpu()
+    logger.info(
+        "loading PaddleOCR lang=%s det_limit_side_len=%d use_angle_cls=%s use_gpu=%s",
+        paddle_lang,
+        DET_LIMIT_SIDE_LEN,
+        USE_ANGLE_CLS,
+        gpu,
+    )
+    return PaddleOCR(
+        lang=paddle_lang,
+        use_angle_cls=USE_ANGLE_CLS,
+        det_limit_side_len=DET_LIMIT_SIDE_LEN,
+        det_limit_type="max",
+        use_gpu=gpu,
+        show_log=False,
+    )
+
+
+def _use_gpu() -> bool:
+    """Ask the installed Paddle, do not assume the image.
+
+    `auto` (the default) means the CPU image stays CPU with no setting anywhere, and the
+    CUDA image uses the card the moment it is deployed. Forcing it on with a CPU build
+    would raise at predictor construction, which is a worse failure than being slow, so
+    an explicit 1 is still checked against the build.
+    """
+    stated = (os.environ.get("SHINRAI_OCR_USE_GPU") or "auto").strip().lower()
+    if stated in ("0", "false", "no", "off"):
+        return False
+    try:
+        import paddle
+
+        compiled = bool(paddle.is_compiled_with_cuda())
+    except Exception:  # paddle absent or too old to ask — behave as the CPU build
+        compiled = False
+    if stated in ("1", "true", "yes", "on") and not compiled:
+        logger.warning("SHINRAI_OCR_USE_GPU=%s but this Paddle has no CUDA — staying on CPU", stated)
+    return compiled
+
+
+def _idle_slot(paddle_lang: str, primary):
+    """The cached engine when it is free, else a replica that is — never a shared one.
+
+    Best effort on purpose. `locked()` can go stale between the test and the caller's
+    `with lock`, and the only cost of losing that race is waiting on a busy engine,
+    which is exactly what every caller did before this existed. What it must never do
+    is hand the SAME predictor to two threads, and it cannot: each slot keeps its own
+    lock and `_ocr_locked` still takes it.
+    """
+    if POOL_SIZE == 1 or not primary[1].locked():
+        return primary
+    with _engines_guard:
+        slots = _replicas.setdefault(paddle_lang, [])
+        for slot in slots:
+            if not slot[1].locked():
+                return slot
+        if len(slots) + 1 >= POOL_SIZE:  # +1: the cached engine is a slot too
+            return primary
+        logger.info(
+            "PaddleOCR lang=%s busy — building replica %d of %d",
+            paddle_lang, len(slots) + 2, POOL_SIZE,
+        )
+        slots.append((_build_engine(paddle_lang), threading.Lock()))
+        return slots[-1]
 
 
 #: The OneDNN failure that poisons a predictor. Measured on H200 (2026-09-04): the
@@ -193,6 +273,12 @@ def _evict_engine(paddle_lang: str) -> None:
     with _engines_guard:
         _engines.pop(paddle_lang, None)
         _engine_locks.pop(paddle_lang, None)
+        # Replicas go too. The poisoned predictor may BE one of them -- the caller only
+        # knows the language -- and a rebuilt slot 0 would not save a request that is
+        # later handed the replica that is still poisoned. Over-eviction costs a lazy
+        # rebuild; under-eviction costs wrong readings, which is the fault this whole
+        # path exists to stop.
+        _replicas.pop(paddle_lang, None)
 
 
 def _ocr_locked(paddle_lang: str, array):

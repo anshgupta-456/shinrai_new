@@ -702,3 +702,34 @@ def test_each_paddle_engine_is_named_in_its_own_reads(tmp_path: Path):
     assert result.paddle and result.paddle_en
     assert {item.engine for item in result.paddle} == {"paddle"}
     assert {item.engine for item in result.paddle_en} == {"paddle_en"}
+
+
+def test_the_orientation_sweep_is_the_deployment_s_to_set():
+    """Each angle is another full detector pass on a CPU-bound server, so this string
+    is a wall-clock multiplier. It was hardcoded to four while the deploy already
+    carried FACTORY_DIRECT_OCR_ORIENTATIONS=0,90,270 and nothing read it."""
+    import importlib
+    import os
+
+    import linear8.dual_ocr as mod
+
+    previous = os.environ.get("FACTORY_DIRECT_OCR_ORIENTATIONS")
+    try:
+        os.environ["FACTORY_DIRECT_OCR_ORIENTATIONS"] = "0,90,270"
+        importlib.reload(mod)
+        assert mod.PADDLE_FIELDS["orientations"] == "0,90,270"
+        assert mod.PADDLE_EN_FIELDS["orientations"] == "0,90,270", "the Latin twin follows it too"
+
+        os.environ["FACTORY_DIRECT_OCR_ORIENTATIONS"] = "   "
+        importlib.reload(mod)
+        assert mod.PADDLE_FIELDS["orientations"] == mod.ORIENTATIONS_DEFAULT
+
+        del os.environ["FACTORY_DIRECT_OCR_ORIENTATIONS"]
+        importlib.reload(mod)
+        assert mod.PADDLE_FIELDS["orientations"] == mod.ORIENTATIONS_DEFAULT
+        assert mod.PADDLE_FIELDS["language"] == "auto"
+    finally:
+        os.environ.pop("FACTORY_DIRECT_OCR_ORIENTATIONS", None)
+        if previous is not None:
+            os.environ["FACTORY_DIRECT_OCR_ORIENTATIONS"] = previous
+        importlib.reload(mod)
