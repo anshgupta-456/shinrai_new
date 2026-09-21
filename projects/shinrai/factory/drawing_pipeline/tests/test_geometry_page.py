@@ -26,6 +26,8 @@ PAGE_KEYS = (
     "hatch",
     "ordinate",
     "scale",
+    "spans",
+    "span_report",
     "spatial",
     "links",
     "annotations",

@@ -15,6 +15,8 @@ def test_stage3_starts_as_a_named_table():
         "holes.measure",
         "scale.read",
         "primitives.measure",
+        "spans.measure",
+        "spans.report",
         "spatial.measure",
         "links.measure",
         "annotations.measure",

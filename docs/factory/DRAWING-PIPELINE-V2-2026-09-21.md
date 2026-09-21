@@ -329,7 +329,7 @@ four more, and they *are* the defects:
 | # | built, tested, never reached |
 |---|---|
 | 10 | `runtime/cache.py::ResultCache` + `envelope.py::run_job` — no caller on the job path |
-| 11 | **`spans`** — five consumers, **no producer at all** |
+| 11 | **`spans`** — five consumers, **no producer at all** — ✅ closed in P3 |
 | 12 | `outline.page_fraction` — computed on every candidate, never ranked on |
 | 13 | `geometry/split` — a Fletcher–Kasturi text mask, computed and discarded |
 | 14 | `geometry/freehand`'s **outline and holes** — the hand-drawn lane's geometry, read by nothing (M10) |
@@ -1100,7 +1100,7 @@ flowchart LR
 | **P0** ✅ | `_band` **and `k_factor.lookup`** total · `_fit` pair guard · business-text filter · `isolate()` on all nine stages · RANSAC seeded | two separate crashes kill a job outright — a phone number (M3) and an R/T over 99 on a bend (M9) | `596-BIN` produces an `ir.json` and a `verify_report.json`; a R120-on-t1 bend does not raise | ~1 h |
 | **P1** ✅ | call the `ResultCache` that already exists · AST reachability guard over the whole §7A spine | converts a 650 s/page loop into a replay; nothing below can be iterated without it (M4, M5) | **596-BIN 724 s → 133 s, IR byte-identical** | ~1 h |
 | **P2** ✅◐ | mask the text · outline `page_fraction` prior | the logo stops being the part (M7 ✅); the noise is reduced but not removed (M6 ◐ — needs the cap) | **`596-BIN` outline is the plate**; slots 124→83, holes 1327→1090 | ~2 h, **no ports** |
-| **P3** | **span producer + scale handshake** | **the missing lane.** `px_per_mm` resolves → the pool becomes millimetres | `596-BIN` reports `px_per_mm` **with a cross-check** | port 219 + 392 + 497 |
+| **P3** ✅◐ | **span producer** + the handshake wired | **the missing lane.** `spans` has a producer; `scale` and `links` are fed | producer **2–34 spans on 9/9 CAD drawings**; handshake proven in `page.measure`; **CAD end-to-end unmeasured — the plane went down** | ported 219 + 392 |
 | **P4** | value schema · SKU skill · sized payload · attention | de-risked — the read is already 7/7 (M1) | `9 × 30 × t2`, 2×φ4 + 1×φ5 **in the IR** | port 263 + 483 |
 | **P5** | roles · ranked merge · delete `_sized` | 306 × 143 stops happening | **a solid on the easy tier** | — |
 | **P6** | cap · `no_solid` error · repair ladder · always-emit · seed RNG | noise capped, wrong geometry repaired, nothing ships silently empty | 10-drawing set, suite green twice | port 514 + 1011 + 257 |
@@ -1186,6 +1186,45 @@ flowchart LR
 > every test green. The last is the sharpest: it turns the prior from a preference into a **gate**, and the
 > test named *"the prior is a preference not a gate"* still passed, because `max()` returns a candidate even
 > when every score is zero. All eight are red now.
+
+> **P3 LANDED 2026-09-21 — the lane exists, and one claim is still unmeasured.**
+>
+> `geometry/spans.py` is ported by shape from `ink_dimensions.py` + the two weight helpers of
+> `ink_faces.py`. **`spans` finally has a producer**, and the five consumers that were reading
+> `page.get("spans") or ()` now get something.
+>
+> | | |
+> |---|---|
+> | producer on the corpus | **2–34 spans on 9 of 9 CAD drawings** |
+> | the source's own measurement | *"the same logic on the full ink finds 31–47 candidate lines per sheet"* — I get **29** on `normaldrawing_1` |
+> | handshake, in `page.measure` | a number on a measured span → **`px_per_mm`**, and holes gain `diameter_mm` |
+> | no number on any span | `px_per_mm` stays `None` — a recorded absence, never a guess |
+>
+> **`scale._one_span` was the handshake all along** — `p0, p1 = span[0], span[1]`, then
+> `px_per_mm = |p1 − p0| / the number nearest the midpoint`. It was written, tested and starved. The port
+> conforms to that pair-of-points contract rather than inventing a richer one: the consumers were written
+> first and four of them read the same shape.
+>
+> 🔶 **One deliberate departure from the source.** It used the weaker `_touches` on the thin pass and relied
+> on LINE WEIGHT to have already removed the part — safe, because a thick edge is not in the thin mask.
+> A hand-drawn fax has no weight hierarchy, so the part *is* in the thin mask, and at a corner one side
+> touches the end of the other: measured here, **a plain 1-px rectangle produced four "dimension lines",
+> its own edges.** Crossing is applied on both passes now. The source argues for it itself — *"this is what
+> separates a dimension from a part edge when weight cannot"*.
+>
+> 🔴 **The CAD end-to-end `px_per_mm` is UNMEASURED.** A two-page CAD drawing was running for it when
+> **Paddle `:8829` and Unlimited-OCR `:9011` both went unreachable**; the job sat 37 minutes on dead
+> readers and was stopped. This is the failure mode L-018 and the tunnel lesson both warn about, so it is
+> recorded as unmeasured rather than inferred from the synthetic fixture. **Re-run when the plane returns.**
+>
+> ◐ **596-BIN produces 0 spans, and that is honest.** Its dimension lines are freehand: the morphological
+> opening needs ~31 px of perfectly axis-aligned ink and a hand-drawn line wobbles out of the kernel. The
+> stated recall limit already covered diagonal, angular and broken-line styles; **freehand wobble joins it**.
+> That sheet needs the freehand lane (M10), which is why the gate drawing for P3 is a CAD sheet and not
+> the one used for P0–P2.
+>
+> 🔍 Three of eight mutants survived the first sweep — the fallback was never exercised (the fixture's thin
+> pass always succeeded) and nothing forced an exception. All eight red now.
 
 **P0 and P1 are an hour each and everything else depends on them.**
 **P2 is the cheapest large win in this document** — it writes no algorithm and ports nothing; it connects a

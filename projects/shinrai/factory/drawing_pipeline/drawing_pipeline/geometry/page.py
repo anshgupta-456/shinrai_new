@@ -35,6 +35,8 @@ from drawing_pipeline.geometry.scale import read as scale_read
 from drawing_pipeline.geometry.scallops import measure as scallops_measure
 from drawing_pipeline.geometry.skew import measure as skew_measure
 from drawing_pipeline.geometry.slots import measure as slots_measure
+from drawing_pipeline.geometry.spans import measure as spans_measure
+from drawing_pipeline.geometry.spans import report as spans_report
 from drawing_pipeline.geometry.spatial import measure as spatial_measure
 from drawing_pipeline.geometry.stamps import measure as stamps_measure
 from drawing_pipeline.geometry.split import measure as split_measure
@@ -60,6 +62,8 @@ KEYS = (
     "hatch",
     "ordinate",
     "scale",
+    "spans",
+    "span_report",
     "spatial",
     "links",
     "annotations",
@@ -237,6 +241,11 @@ def measure(
     # are the stronger evidence, Fletcher-Kasturi covers glyphs no engine read.
     components = components_measure(page)
     split = split_measure(page)
+    # THE MISSING LANE. `spans` had five consumers and no producer, so
+    # `px_per_mm` could only ever come from a printed 尺度 token. A caller's
+    # spans still win: this fills the gap, it does not overrule evidence.
+    spans = tuple(spans) or spans_measure(page, dpi=dpi)
+    span_report = spans_report(page, dpi=dpi)
     _mask = {"regions": ocr_regions, "text": split["text"], "components": components}
     inked = text_mask(page, **_mask)
     inked_gray = text_mask(gray, **_mask)
@@ -323,6 +332,8 @@ def measure(
         "hatch": hatch,
         "ordinate": ordinate,
         "scale": scale,
+        "spans": spans,
+        "span_report": span_report,
         "spatial": spatial,
         "links": links,
         "annotations": annotations,

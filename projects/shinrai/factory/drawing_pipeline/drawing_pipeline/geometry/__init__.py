@@ -39,6 +39,8 @@ from drawing_pipeline.geometry.scale import read as scale_read
 from drawing_pipeline.geometry.scallops import measure as scallops_measure
 from drawing_pipeline.geometry.skew import measure as skew_measure
 from drawing_pipeline.geometry.slots import measure as slots_measure
+from drawing_pipeline.geometry.spans import measure as spans_measure
+from drawing_pipeline.geometry.spans import report as spans_report_fn
 from drawing_pipeline.geometry.spatial import measure as spatial_measure
 from drawing_pipeline.geometry.split import measure as split_measure
 from drawing_pipeline.geometry.stamps import measure as stamps_measure
@@ -53,6 +55,8 @@ FUNCTIONS = {
     "holes.measure": holes_measure,
     "scale.read": scale_read,
     "primitives.measure": primitives_measure,
+    "spans.measure": spans_measure,
+    "spans.report": spans_report_fn,
     "spatial.measure": spatial_measure,
     "links.measure": links_measure,
     "annotations.measure": annotations_measure,
