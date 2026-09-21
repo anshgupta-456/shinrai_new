@@ -1100,7 +1100,7 @@ flowchart LR
 | **P0** ✅ | `_band` **and `k_factor.lookup`** total · `_fit` pair guard · business-text filter · `isolate()` on all nine stages · RANSAC seeded | two separate crashes kill a job outright — a phone number (M3) and an R/T over 99 on a bend (M9) | `596-BIN` produces an `ir.json` and a `verify_report.json`; a R120-on-t1 bend does not raise | ~1 h |
 | **P1** ✅ | call the `ResultCache` that already exists · AST reachability guard over the whole §7A spine | converts a 650 s/page loop into a replay; nothing below can be iterated without it (M4, M5) | **596-BIN 724 s → 133 s, IR byte-identical** | ~1 h |
 | **P2** ✅◐ | mask the text · outline `page_fraction` prior | the logo stops being the part (M7 ✅); the noise is reduced but not removed (M6 ◐ — needs the cap) | **`596-BIN` outline is the plate**; slots 124→83, holes 1327→1090 | ~2 h, **no ports** |
-| **P3** ✅◐ | **span producer** + the handshake wired | **the missing lane.** `spans` has a producer; `scale` and `links` are fed | producer **2–34 spans on 9/9 CAD drawings**; handshake proven in `page.measure`; **CAD end-to-end unmeasured — the plane went down** | ported 219 + 392 |
+| **P3** ✅◐ | **span producer** + the handshake wired | **the missing lane.** `spans` has a producer; `scale` and `links` are fed | **`px_per_mm` resolves on real CAD pages** (97.0 / 0.037) and the cross-check flags both as wrong — the binding needs S5 ① | ported 219 + 392 |
 | **P4** | value schema · SKU skill · sized payload · attention | de-risked — the read is already 7/7 (M1) | `9 × 30 × t2`, 2×φ4 + 1×φ5 **in the IR** | port 263 + 483 |
 | **P5** | roles · ranked merge · delete `_sized` | 306 × 143 stops happening | **a solid on the easy tier** | — |
 | **P6** | cap · `no_solid` error · repair ladder · always-emit · seed RNG | noise capped, wrong geometry repaired, nothing ships silently empty | 10-drawing set, suite green twice | port 514 + 1011 + 257 |
@@ -1212,10 +1212,34 @@ flowchart LR
 > its own edges.** Crossing is applied on both passes now. The source argues for it itself — *"this is what
 > separates a dimension from a part edge when weight cannot"*.
 >
-> 🔴 **The CAD end-to-end `px_per_mm` is UNMEASURED.** A two-page CAD drawing was running for it when
-> **Paddle `:8829` and Unlimited-OCR `:9011` both went unreachable**; the job sat 37 minutes on dead
-> readers and was stopped. This is the failure mode L-018 and the tunnel lesson both warn about, so it is
-> recorded as unmeasured rather than inferred from the synthetic fixture. **Re-run when the plane returns.**
+> 🟡 **MEASURED ON REAL CAD PAGES (plane restored) — the lane resolves a scale, and the scale is WRONG.**
+> `143-260302-5738-NGN-HX`, both pages, real cached OCR:
+>
+> ```
+> page_01  ocr_rows=293  spans=32  px_per_mm 97.0     residual_pct 159.7  spans_agreeing 9
+> page_02  ocr_rows=129  spans=27  px_per_mm 0.0371   residual_pct  58.7  spans_agreeing 2
+> ```
+>
+> A 200 dpi page is 7.87 px/mm at 1:1, so 97 is ~12× too large and 0.0371 makes the part 22 metres wide.
+> **`px_per_mm` is no longer `None` — that is P3 — and the cross-check correctly calls both readings
+> garbage.** Disagreement as a recorded defect is exactly what §5.1 asked for, and it is already
+> implemented in `scale._mean_spans`; it is now getting spans to disagree about.
+>
+> **The remaining fault is the BINDING, not the span.** `scale._one_span` picks the OCR region *nearest
+> the span's midpoint*, and on a sheet with 293 OCR rows that is usually the wrong number. This is the
+> precise failure `dimension_binding.py` (497 lines) was written to end — *"a draughtsman does not put the
+> overall width anywhere: it sits in a band directly above or below the outline"* — and that port is S5 ①,
+> deliberately **not** in P3. P3 built the lane; P5 aims it.
+>
+> 🔴 **NEW, AND IT BLOCKS THE CORPUS: MEASURE ON A DENSE CAD PAGE DOES NOT FINISH.** The same two-page
+> drawing ran **42.7 minutes at >100 % CPU with zero reader connections** — READ had completed and both
+> pages were cached — and was stopped without producing an IR. This is the quadratic-producer problem the
+> memory records (*"a real page = ~3000 circles / ~4200 segments … fixtures use ~10, so quadratic
+> producers pass tests and hang on the corpus"*), hit for the first time in this work. 596-BIN's single
+> sparse page measures in ~110 s; a dense CAD sheet does not terminate in a usable time. **P1 made the
+> READ replayable and MEASURE is now the wall.** Nothing below P5 can be measured on the standard tier
+> until this is bounded — and it belongs with the cap (S2 item 4), which is what removes the entities
+> those producers are quadratic in.
 >
 > ◐ **596-BIN produces 0 spans, and that is honest.** Its dimension lines are freehand: the morphological
 > opening needs ~31 px of perfectly axis-aligned ink and a hand-drawn line wobbles out of the kernel. The
