@@ -2221,6 +2221,52 @@ CAD feature union, which was already open).
 
 ## 12. Flowchart
 
+### 12.0 The pipeline in nine numbered steps — what we are actually doing
+
+Before the technical charts: the same nine stages in plain language, in order, with what each one is *for*.
+One drawing goes in at the top; a human approves a manufacturable part at the bottom. **Every step runs on
+every drawing** — there is no branch between any two of them.
+
+```mermaid
+flowchart TB
+  IN[/"<b>A CUSTOMER DRAWING ARRIVES</b><br/>a PDF · a fax · a phone photo of a napkin sketch"/]:::io
+
+  IN --> P1["<b>STEP 1 — RENDER</b> · make the pixels trustworthy<br/>———<br/>200 dpi · upright · <b>square pixels</b> · every preprocess variant<br/><i>86% of scans have non-square pixels, so a drilled hole arrives<br/>as an ellipse. Fix it once, here, or every later stage is wrong.</i>"]:::s
+  P1 --> P2["<b>STEP 2 — READ</b> · find out what is WRITTEN on it<br/>———<br/>3 engines × 24 treatments = 48+ readings of every region, always<br/><i>They vote. Nothing is pruned, nothing is capped, and a callout<br/>neither engine read still becomes a region from the ink.</i>"]:::s
+  P2 --> P3["<b>STEP 3 — MEASURE</b> · find out what is DRAWN on it<br/>———<br/>every producer runs — classical, learned, freehand, colour<br/><i>They only propose. An exact fit owns every number, and the<br/>residual it reports IS the confidence.</i>"]:::s
+  P3 --> P4["<b>STEP 4 — ASSEMBLE</b> · put it all in one package, crop nothing<br/>———<br/>N parts across M pages · page_role · sheet_style<br/><i>A note like 穴は13φ is sheet-scoped, so it must reach every part<br/>on that page. That is why nothing is ever cropped.</i>"]:::s
+  P4 --> P5["<b>STEP 5 — INTERPRET</b> · work out what it MEANS<br/>———<br/>Qwen + 21 engineering skills, answering in ids<br/><i>The schema has no coordinate field, so a model that wanted to<br/>invent a position has nowhere to put it.</i>"]:::s
+  P5 --> P6["<b>STEP 6 — REPRESENT</b> · write it down as engineering<br/>———<br/>open IR · features · dimensions · relationships · constraints<br/><i>Nothing is discarded. A feature we cannot build survives as data,<br/>and (46) is marked reference so it never drives the solver.</i>"]:::s
+  P6 --> P7["<b>STEP 7 — BUILD</b> · make the actual solid<br/>———<br/>constraint solve → OCCT feature tree → unfold → standards<br/><i>A real B-rep kernel, twice over (CadQuery and build123d), plus<br/>the flat blank the laser actually cuts.</i>"]:::s
+  P7 --> P8["<b>STEP 8 — VERIFY</b> · prove it matches the drawing<br/>———<br/>re-dimension every stated number · STEP round-trip · DFM<br/><i>It demotes to 'proposed' and names the failure. It never deletes<br/>evidence and it never silently passes.</i>"]:::s
+  P8 --> P9["<b>STEP 9 — DELIVER</b> · give the shop what it actually uses<br/>———<br/>cam_records.json first · then STEP · flat DXF · drawing · BOM · PMI<br/><i>The CAM record set is the primary artifact and the one thing that<br/>is machine-checkable against the shop's own パターン作図.</i>"]:::s
+  P9 --> OUT(["<b>A HUMAN APPROVES IT</b><br/>the only manufacturing authorisation"]):::io
+
+  classDef s fill:#16263a,stroke:#4a7ba7,color:#e3f2fd
+  classDef io fill:#0f3d20,stroke:#2e8b57,color:#e8f5e9
+```
+
+Said as one sentence per step:
+
+| | step | what we are doing |
+|---|---|---|
+| 1 | **RENDER** | make the pixels trustworthy — upright, 200 dpi, square |
+| 2 | **READ** | find out what is *written* on the sheet, with engines that must agree |
+| 3 | **MEASURE** | find out what is *drawn* on the sheet, with an exact fit owning every number |
+| 4 | **ASSEMBLE** | gather it into one package covering N parts across M pages, cropping nothing |
+| 5 | **INTERPRET** | work out what it *means*, in references rather than coordinates |
+| 6 | **REPRESENT** | write it down as engineering, discarding nothing |
+| 7 | **BUILD** | make the solid and its flat pattern on a real kernel |
+| 8 | **VERIFY** | prove it against every stated dimension and every shop rule |
+| 9 | **DELIVER** | hand the shop the CAM records, the STEP, the DXF and the BOM |
+
+The three charts below are the same nine steps at increasing detail: the compact shape, the two mechanisms
+that carry the design, and then every box in the implementation.
+
+---
+
+### 12.1 The compact shape
+
 **No decision diamonds.** The shape below is the shape of the code.
 
 ```mermaid
