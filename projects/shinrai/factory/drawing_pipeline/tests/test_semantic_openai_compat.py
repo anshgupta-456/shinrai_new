@@ -215,3 +215,114 @@ def test_null_features_reply_reads_as_no_features():
     assert openai_compat._features({"features": None}) == ()
     assert openai_compat._features(None) == ()
     assert openai_compat._features({"features": [{"id": "f1"}]}) == ({"id": "f1"},)
+
+
+def test_every_request_caps_the_reply_length(monkeypatch):
+    seen = []
+
+    def post(_endpoint, body, _spec):
+        seen.append(body["max_tokens"])
+        return {"features": []}
+
+    monkeypatch.delenv("FACTORY_VISION_MAX_TOKENS", raising=False)
+    ask(url="http://example", post=post)
+    monkeypatch.setenv("FACTORY_VISION_MAX_TOKENS", "1234")
+    ask(url="http://example", post=post)
+    # No ceiling means a stuck decode runs to the end of the context: 212 s, for nothing.
+    assert seen == [4096, 1234]
+
+
+def test_a_cut_off_reply_gets_one_second_look_off_greedy():
+    from drawing_pipeline.semantic import openai_compat
+
+    bodies, log = [], []
+
+    def post(_endpoint, body, _spec):
+        bodies.append(body)
+        if len(bodies) == 1:
+            raise openai_compat.Truncated("cut off")
+        return {"features": [{"feature_type": "hole", "geometry_refs": ["h1"], "linked_ocr": []}]}
+
+    features = ask(url="http://example", post=post, errors=log)
+    assert [(b["temperature"], b["seed"]) for b in bodies] == [(0, 0), (0.2, 1)]
+    assert bodies[1]["max_tokens"] == bodies[0]["max_tokens"]
+    assert bodies[1]["messages"] == bodies[0]["messages"]
+    assert features[0]["feature_type"] == "hole"
+    # The retry worked, but it is still recorded: this page was read off greedy, and two
+    # runs of the same drawing are only comparable if that is visible.
+    assert len(log) == 1
+    assert "re-asked once off greedy" in log[0]
+
+
+def test_a_reply_cut_off_twice_is_an_error_and_never_an_empty_reading():
+    from drawing_pipeline.semantic import openai_compat
+
+    looks, log = [], []
+
+    def post(_endpoint, body, _spec):
+        looks.append(body["temperature"])
+        raise openai_compat.Truncated("vision reply was cut off at the token limit (4096 tokens generated)")
+
+    assert ask(url="http://example", post=post, errors=log) == ()
+    assert looks == [0, 0.2]  # exactly one second look; a third would be a loop of our own
+    assert log and "cut off" in log[0]
+
+
+def test_a_reply_cut_off_twice_hands_the_page_to_the_fallback():
+    from drawing_pipeline.semantic import openai_compat
+    from drawing_pipeline.semantic.plugins import register
+
+    def post(_endpoint, _body, _spec):
+        raise openai_compat.Truncated("cut off")
+
+    def stand_in(**_kw):
+        return ({"feature_type": "read_by_the_fallback"},)
+
+    register("stand_in_reader", {"ask": stand_in})
+    try:
+        log = []
+        got = ask(url="http://example", post=post, errors=log, spec={"fallback": "stand_in_reader"})
+    finally:
+        PLUGINS.pop("stand_in_reader", None)
+    assert got == ({"feature_type": "read_by_the_fallback"},)
+    assert log and "cut off" in log[0]
+
+
+def test_the_transport_names_a_length_stop_instead_of_parsing_half_a_json(monkeypatch):
+    import io
+    import urllib.request
+
+    import pytest
+
+    from drawing_pipeline.semantic import openai_compat
+
+    def answering(reply):
+        return lambda _req, timeout=None: io.BytesIO(json.dumps(reply).encode("utf-8"))
+
+    half = {
+        "choices": [{"finish_reason": "length", "message": {"content": "{\"features\": [{\"feature_type\": \"ho"}}],
+        "usage": {"completion_tokens": 4096},
+    }
+    monkeypatch.setattr(urllib.request, "urlopen", answering(half))
+    with pytest.raises(openai_compat.Truncated) as caught:
+        openai_compat._http_post("http://example/v1/chat/completions", {}, {})
+    assert "4096" in str(caught.value)
+
+    whole = {"choices": [{"finish_reason": "stop", "message": {"content": "{\"features\": []}"}}]}
+    monkeypatch.setattr(urllib.request, "urlopen", answering(whole))
+    assert openai_compat._http_post("http://example/v1/chat/completions", {}, {}) == {"features": []}
+
+
+def test_a_broken_max_tokens_setting_never_takes_the_lane_down(monkeypatch):
+    seen = []
+
+    def post(_endpoint, body, _spec):
+        seen.append(body["max_tokens"])
+        return {"features": []}
+
+    # _max_tokens() runs OUTSIDE _send's try, so a raise here would fail every page
+    # rather than one call, and 0 or a negative would make the server refuse the request.
+    for value in ("not-a-number", "0", "-1", "", "   "):
+        monkeypatch.setenv("FACTORY_VISION_MAX_TOKENS", value)
+        assert ask(url="http://example", post=post) == ()
+    assert seen == [4096, 4096, 4096, 4096, 4096]

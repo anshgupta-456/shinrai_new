@@ -328,3 +328,29 @@ def test_a_job_orphaned_by_a_restart_is_failed_at_startup(tmp_path):
     assert reaped["status"] == "failed" and reaped["errors"], reaped
     assert reaped["source_filename"] == "x.pdf"
     assert json.loads((done / "job.json").read_text(encoding="utf-8"))["status"] == "needs_clarify"
+
+
+def test_a_sample_serves_its_own_picture(tmp_path, monkeypatch):
+    samples = tmp_path / "samples"
+    samples.mkdir()
+    png = b"\x89PNG\r\n\x1a\n" + b"\x01" * 32
+    (samples / "plate.png").write_bytes(png)
+    monkeypatch.setattr(sidecar_mod, "SAMPLES", samples)
+    httpd = sidecar_mod.make_server("127.0.0.1", 0, tmp_path / "jobs")
+    thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+    thread.start()
+    host, port = httpd.server_address
+    try:
+        # coreClient.fetchFactorySampleImage throws "factory sample image 404" on anything but 2xx,
+        # and the Sketch page calls it before it starts the sample's job.
+        got = urllib.request.urlopen(f"http://{host}:{port}/samples/plate/image", timeout=5)
+        assert got.headers["Content-Type"] == "image/png"
+        assert got.read() == png
+        try:
+            urllib.request.urlopen(f"http://{host}:{port}/samples/nope/image", timeout=5)
+            raise AssertionError("unknown sample must 404")
+        except urllib.error.HTTPError as err:
+            assert err.code == 404
+    finally:
+        httpd.shutdown()
+        httpd.server_close()

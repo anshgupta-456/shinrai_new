@@ -15,6 +15,16 @@ from pathlib import Path
 from drawing_pipeline.semantic.schema import schema as response_schema
 
 
+class Truncated(RuntimeError):
+    """The model stopped at its token limit, so the JSON it left behind is cut mid-value."""
+
+
+# A decode that sticks repeats itself until it runs out of room, so the ONE second look
+# moves off greedy instead of asking the same question the same way.
+SECOND_LOOK = {"temperature": 0.2, "seed": 1}
+DEFAULT_MAX_TOKENS = 4096
+
+
 def ask(page=None, package_page=None, skills=(), spec=None, plugin=None, url="", model="", post=None, image=None, errors=None, package=None, **_kw):
     del plugin
     spec = spec or {}
@@ -56,15 +66,50 @@ def _send(endpoint, model, package_page, skills, post, spec, image, errors, pack
         "model": model,
         "temperature": 0,
         "seed": 0,
+        "max_tokens": _max_tokens(),
         "response_format": {"type": "json_schema", "json_schema": {"name": "interpret", "schema": response_schema()}},
         "messages": ({"role": "user", "content": _content(package_page, skills, image, package)},),
     }
     try:
-        reply = poster(_endpoint(endpoint), body, spec)
+        reply = _look_twice(poster, _endpoint(endpoint), body, spec, errors)
     except Exception as exc:
         (errors if errors is not None else []).append(_error_text(exc) or "http_error")
         return _FALLBACK[bool(spec.get("fallback"))](spec, package_page, skills, image, errors, package)
     return _features(reply)
+
+
+def _max_tokens():
+    # Without a ceiling a stuck decode runs to the end of the context. Measured on one
+    # sample sheet: 322 generated tokens (4 s) for a good answer, 12,262 and 16,170
+    # (165 s and 212 s) for a stuck one -- the same request, minutes apart.
+    #
+    # A misconfigured value must not take the whole lane down: this runs OUTSIDE _send's
+    # try, so a raised ValueError here would fail every page instead of one call, and a
+    # zero or negative ceiling would make the server refuse every request.
+    return _POSITIVE[_stated() > 0](_stated())
+
+
+def _stated():
+    raw = (os.environ.get("FACTORY_VISION_MAX_TOKENS") or "").strip()
+    try:
+        return int(raw or DEFAULT_MAX_TOKENS)
+    except ValueError:
+        return 0
+
+
+_POSITIVE = {True: lambda value: value, False: lambda _value: DEFAULT_MAX_TOKENS}
+
+
+def _look_twice(poster, endpoint, body, spec, errors=None):
+    # A second Truncated is not caught here: it reaches _send, is recorded, and the
+    # fallback reads the page. A cut-off answer must never pass as "no features".
+    try:
+        return poster(endpoint, body, spec)
+    except Truncated as cut:
+        # Say so even when the retry works. A rescued page was NOT read greedily, and a
+        # reader comparing two runs of the same drawing needs to know which one sampled.
+        (errors if errors is not None else []).append(f"first look {cut}; re-asked once off greedy")
+        return poster(endpoint, {**body, **SECOND_LOOK}, spec)
 
 
 def _endpoint(url):
@@ -239,8 +284,9 @@ def _http_post(endpoint, body, spec):
     )
     with urllib.request.urlopen(req, timeout=_timeout(spec)) as resp:
         raw = json.loads(resp.read().decode("utf-8"))
-    content = (((raw.get("choices") or ({},))[0].get("message") or {}).get("content")) or "{}"
-    return _PARSE.get(type(content), _parse_text)(content)
+    choice = (raw.get("choices") or ({},))[0]
+    content = ((choice.get("message") or {}).get("content")) or "{}"
+    return _REPLY[choice.get("finish_reason") == "length"](content, raw)
 
 
 def _parse_dict(content):
@@ -254,7 +300,19 @@ def _parse_text(content):
         return {}
 
 
+def _whole(content, _raw):
+    return _PARSE.get(type(content), _parse_text)(content)
+
+
+def _cut_short(_content, raw):
+    # Parsing it would give {} and the page would read as "no features" with no error --
+    # which is exactly how a 212-second runaway used to end.
+    spent = (raw.get("usage") or {}).get("completion_tokens")
+    raise Truncated(f"vision reply was cut off at the token limit ({spent} tokens generated); its JSON is incomplete")
+
+
 _PARSE = {dict: _parse_dict, str: _parse_text}
+_REPLY = {False: _whole, True: _cut_short}
 
 
 _SEND = {True: _send, False: _absent}

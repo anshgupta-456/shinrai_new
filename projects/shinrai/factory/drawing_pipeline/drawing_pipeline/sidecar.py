@@ -146,6 +146,15 @@ def _sample_job(handler):
     return {True: lambda: _json(handler, 404, {"error": "not_found"}), False: lambda: _start_sample(handler, matches[0])}[missing]()
 
 
+def _sample_image(handler):
+    # The Sketch page shows the sample it is about to run. Without this route the page
+    # throws "factory sample image 404" and the run never starts.
+    name = _id_of(handler.path, 1)
+    matches = tuple(path for path in _sample_files() if path.stem == name)
+    missing = len(matches) == 0
+    return {True: lambda: _json(handler, 404, {"error": "not_found"}), False: lambda: _bytes(handler, matches[0])}[missing]()
+
+
 def _start_sample(handler, path):
     job_id = _new_job_id()
     dest = DATA / job_id
@@ -186,6 +195,7 @@ GET = {
     "/jobs/{id}/source": _artifact,
     "/jobs/{id}/drawing": _artifact,
     "/samples": _samples,
+    "/samples/{id}/image": _sample_image,
     "/corpus": _corpus,
     "/corpus/{id}/source": _corpus_source,
 }
