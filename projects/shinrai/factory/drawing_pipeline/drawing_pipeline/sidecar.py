@@ -13,6 +13,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import unquote, urlparse
 
+from drawing_pipeline import corpus
 from drawing_pipeline.job import run_file
 
 HOST = os.environ.get("FACTORY_BIND", "0.0.0.0")
@@ -38,7 +39,18 @@ def make_server(host="127.0.0.1", port=0, data_dir=None):
     dest = Path(data_dir) if data_dir is not None else DATA
     dest.mkdir(parents=True, exist_ok=True)
     globals()["DATA"] = dest
+    _reap_interrupted(dest)
     return ThreadingHTTPServer((host, port), Handler)
+
+
+def _reap_interrupted(root):
+    # Workers are daemon threads of THIS process, so at startup nothing can be extracting.
+    # A record that still says so lost its worker to a restart; left alone, the Sketch
+    # page polls it for the full 30-minute pipeline timeout.
+    stale = tuple(p.parent for p in root.glob("*/job.json") if _load_job(p.parent).get("status") == "extracting")
+    for dest in stale:
+        _write_job(dest, {**_load_job(dest), "id": dest.name, "status": "failed", "pipeline": "drawing_pipeline", "errors": ["interrupted: the CAD service restarted during extraction"]})
+    return len(stale)
 
 
 def serve(host=HOST, port=PORT, data_dir=None):
@@ -67,10 +79,11 @@ class Handler(BaseHTTPRequestHandler):
 def _wildcard(path, table):
     parts = path.strip("/").split("/")
     jobs = len(parts) >= 2 and parts[0] == "jobs"
-    samples = len(parts) >= 2 and parts[0] == "samples"
+    # /samples/<id>/job, /corpus/<slug>/job, /corpus/<slug>/source
+    keyed = len(parts) == 3 and parts[0] in ("samples", "corpus")
     return {
         True: lambda: "/jobs/{id}" + {True: lambda: "/" + parts[2], False: lambda: ""}[len(parts) > 2](),
-        False: lambda: {True: lambda: "/samples/{id}/job", False: lambda: path}[samples and len(parts) == 3 and parts[2] == "job"](),
+        False: lambda: {True: lambda: f"/{parts[0]}/{{id}}/{parts[-1]}", False: lambda: path}[keyed](),
     }[jobs]()
 
 
@@ -133,13 +146,38 @@ def _sample_job(handler):
     return {True: lambda: _json(handler, 404, {"error": "not_found"}), False: lambda: _start_sample(handler, matches[0])}[missing]()
 
 
+def _sample_image(handler):
+    # The Sketch page shows the sample it is about to run. Without this route the page
+    # throws "factory sample image 404" and the run never starts.
+    name = _id_of(handler.path, 1)
+    matches = tuple(path for path in _sample_files() if path.stem == name)
+    missing = len(matches) == 0
+    return {True: lambda: _json(handler, 404, {"error": "not_found"}), False: lambda: _bytes(handler, matches[0])}[missing]()
+
+
 def _start_sample(handler, path):
     job_id = _new_job_id()
     dest = DATA / job_id
     dest.mkdir(parents=True, exist_ok=True)
-    threading.Thread(target=_run, args=(job_id, path, dest), daemon=True).start()
+    # Write "extracting" BEFORE the worker starts (as _create does): a job that ends
+    # fast would otherwise have its final record overwritten and poll forever.
     _write_job(dest, {"id": job_id, "status": "extracting", "pipeline": "drawing_pipeline", "source_filename": path.name})
+    threading.Thread(target=_run, args=(job_id, path, dest), daemon=True).start()
     _json(handler, 202, {"id": job_id, "status": "extracting"})
+
+
+def _corpus(handler):
+    _json(handler, 200, corpus.payload())
+
+
+def _corpus_job(handler):
+    row = corpus.find(_id_of(handler.path, 1))
+    return {True: lambda: _json(handler, 404, {"error": "not_found"}), False: lambda: _start_sample(handler, row["path"])}[row is None]()
+
+
+def _corpus_source(handler):
+    row = corpus.find(_id_of(handler.path, 1))
+    return {True: lambda: _json(handler, 404, {"error": "not_found"}), False: lambda: _bytes(handler, row["path"])}[row is None]()
 
 
 def _missing(handler):
@@ -157,10 +195,14 @@ GET = {
     "/jobs/{id}/source": _artifact,
     "/jobs/{id}/drawing": _artifact,
     "/samples": _samples,
+    "/samples/{id}/image": _sample_image,
+    "/corpus": _corpus,
+    "/corpus/{id}/source": _corpus_source,
 }
 POST = {
     "/jobs": _create,
     "/samples/{id}/job": _sample_job,
+    "/corpus/{id}/job": _corpus_job,
 }
 GET["/"] = _health
 POST["/"] = _missing

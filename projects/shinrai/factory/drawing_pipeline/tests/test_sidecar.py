@@ -262,3 +262,95 @@ def test_sample_job_id_is_the_32_hex_core_accepts(tmp_path, monkeypatch):
     finally:
         httpd.shutdown()
         httpd.server_close()
+
+
+def test_corpus_lists_tiers_and_runs_a_drawing(tmp_path, monkeypatch):
+    corpus_dir = tmp_path / "AIテストデータ"
+    pdf = b"%PDF-1.6\n1 0 obj<<>>endobj\n"
+    for rel in ("簡単/a.pdf", "普通/b.pdf", "複雑/c.pdf", "guide.pdf", "普通/.hidden.pdf"):
+        (corpus_dir / rel).parent.mkdir(parents=True, exist_ok=True)
+        (corpus_dir / rel).write_bytes(pdf)
+    monkeypatch.setenv("FACTORY_CORPUS_DIR", str(corpus_dir))
+    seen = {}
+
+    def fake_run(source, out_dir, **kw):
+        seen["source"] = Path(source)
+        Path(out_dir).mkdir(parents=True, exist_ok=True)
+        return {"document_id": kw.get("document_id"), "ir": {}, "verify_report": {}, "cam_records": (), "interpret_errors": ()}
+
+    monkeypatch.setattr(sidecar_mod, "run_file", fake_run)
+    httpd = sidecar_mod.make_server("127.0.0.1", 0, tmp_path / "jobs")
+    thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+    thread.start()
+    host, port = httpd.server_address
+    base = f"http://{host}:{port}"
+    try:
+        listed = json.loads(urllib.request.urlopen(f"{base}/corpus", timeout=5).read())
+        # The Sketch picker groups by these exact tier names; slugs match BE CORPUS_SLUG_RE.
+        assert [(d["slug"], d["tier"], d["filename"]) for d in listed["drawings"]] == [
+            ("c001", "easy", "a.pdf"),
+            ("c002", "standard", "b.pdf"),
+            ("c003", "complex", "c.pdf"),
+            ("c004", "guide", "guide.pdf"),
+        ]
+        assert listed["count"] == 4
+        assert urllib.request.urlopen(f"{base}/corpus/c002/source", timeout=5).read() == pdf
+        req = urllib.request.Request(f"{base}/corpus/c003/job", data=b"{}", method="POST")
+        created = json.loads(urllib.request.urlopen(req, timeout=5).read())
+        fetched = _wait_job(host, port, created["id"])
+        assert fetched["status"] == "needs_clarify", fetched
+        assert seen["source"].name == "c.pdf"
+        missing = urllib.request.Request(f"{base}/corpus/c999/job", data=b"{}", method="POST")
+        try:
+            urllib.request.urlopen(missing, timeout=5)
+            raise AssertionError("unknown slug must 404")
+        except urllib.error.HTTPError as err:
+            assert err.code == 404
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+
+
+def test_corpus_unset_is_an_empty_list(tmp_path, monkeypatch):
+    monkeypatch.delenv("FACTORY_CORPUS_DIR", raising=False)
+    assert sidecar_mod.corpus.payload() == {"corpus": "ai-test-data", "count": 0, "drawings": []}
+
+
+def test_a_job_orphaned_by_a_restart_is_failed_at_startup(tmp_path):
+    orphan, done = tmp_path / ("a" * 32), tmp_path / ("b" * 32)
+    for dest, status in ((orphan, "extracting"), (done, "needs_clarify")):
+        dest.mkdir()
+        (dest / "job.json").write_text(json.dumps({"id": dest.name, "status": status, "source_filename": "x.pdf"}), encoding="utf-8")
+    httpd = sidecar_mod.make_server("127.0.0.1", 0, tmp_path)
+    httpd.server_close()
+    reaped = json.loads((orphan / "job.json").read_text(encoding="utf-8"))
+    # "extracting" with no worker behind it never ends; the FE only stops on a terminal status.
+    assert reaped["status"] == "failed" and reaped["errors"], reaped
+    assert reaped["source_filename"] == "x.pdf"
+    assert json.loads((done / "job.json").read_text(encoding="utf-8"))["status"] == "needs_clarify"
+
+
+def test_a_sample_serves_its_own_picture(tmp_path, monkeypatch):
+    samples = tmp_path / "samples"
+    samples.mkdir()
+    png = b"\x89PNG\r\n\x1a\n" + b"\x01" * 32
+    (samples / "plate.png").write_bytes(png)
+    monkeypatch.setattr(sidecar_mod, "SAMPLES", samples)
+    httpd = sidecar_mod.make_server("127.0.0.1", 0, tmp_path / "jobs")
+    thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+    thread.start()
+    host, port = httpd.server_address
+    try:
+        # coreClient.fetchFactorySampleImage throws "factory sample image 404" on anything but 2xx,
+        # and the Sketch page calls it before it starts the sample's job.
+        got = urllib.request.urlopen(f"http://{host}:{port}/samples/plate/image", timeout=5)
+        assert got.headers["Content-Type"] == "image/png"
+        assert got.read() == png
+        try:
+            urllib.request.urlopen(f"http://{host}:{port}/samples/nope/image", timeout=5)
+            raise AssertionError("unknown sample must 404")
+        except urllib.error.HTTPError as err:
+            assert err.code == 404
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
