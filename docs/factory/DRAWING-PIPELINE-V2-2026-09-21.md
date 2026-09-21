@@ -1231,7 +1231,9 @@ flowchart LR
 > overall width anywhere: it sits in a band directly above or below the outline"* — and that port is S5 ①,
 > deliberately **not** in P3. P3 built the lane; P5 aims it.
 >
-> 🔴 **NEW, AND IT BLOCKS THE CORPUS: MEASURE ON A DENSE CAD PAGE DOES NOT FINISH.** The same two-page
+> ✅ **FIXED 2026-09-22 — see the MEASURE block below.**
+>
+> 🔴 **NEW, AND IT BLOCKED THE CORPUS: MEASURE ON A DENSE CAD PAGE DID NOT FINISH.** The same two-page
 > drawing ran **42.7 minutes at >100 % CPU with zero reader connections** — READ had completed and both
 > pages were cached — and was stopped without producing an IR. This is the quadratic-producer problem the
 > memory records (*"a real page = ~3000 circles / ~4200 segments … fixtures use ~10, so quadratic
@@ -1249,6 +1251,53 @@ flowchart LR
 >
 > 🔍 Three of eight mutants survived the first sweep — the fallback was never exercised (the fixture's thin
 > pass always succeeded) and nothing forced an exception. All eight red now.
+
+> **MEASURE BOTTLENECK FIXED 2026-09-22 — 500.2 s → 65.5 s per page, and the job that ran 42.7 minutes
+> and produced nothing now finishes in 177 s with a verified solid.**
+>
+> Profiled rather than guessed. `spatial`, the suspect the memory pointed at, was **2.0 s**.
+>
+> | producer | before | after | |
+> |---|---|---|---|
+> | annotations | **224.7 s** | **0.7 s** | 321× |
+> | links | **115.7 s** | **1.6 s** | 72× |
+> | arrows | 39.8 s | <0.5 s | |
+> | split | 31.4 s | 11.8 s | |
+> | **TOTAL** | **500.2 s** | **65.5 s** | **7.6×** |
+>
+> Four faults, all of the same family — *work already done, done again*:
+>
+> * `annotations._components` called `np.where(labels == index)` **twice per component**, each a full scan
+>   of the 8.2-megapixel label image. A greyscale scan promoted to RGB makes every ink pixel "dark", so the
+>   redaction producer alone raises thousands of components — ~82 billion comparisons for bounding boxes
+>   `connectedComponentsWithStats` returns from the same pass that labels them.
+> * `links._proximity` called `_dist` — three numpy allocations — on each of 300 × 3398 pairs. One (n, 2)
+>   matrix and a vectorised argmin per region. *Swapping the sort for a `min` first barely moved it: the
+>   cost was never the ordering.*
+> * `links._geom_hit` scanned all 3398 entities for **every node** of a 4000-step BFS, per start, per
+>   region. The index is now built once per traced page.
+> * `arrows` and `split` each **recomputed the connected components** `page.measure` had already paid 18 s
+>   for. Both now take them as an argument; the pool computes them exactly once.
+>
+> 🟢 **The end-to-end consequence.** `143-260302-5738-NGN-HX`, two pages, had run 42.7 minutes and written
+> nothing. It now completes in **177 s** and emits the full shop tree — and for the first time in this work
+> two Stage 8 checks that have said `skipped: no_solid` all along come back green:
+>
+> ```
+> topology        ok: true   is_valid: true   152 faces, 450 edges
+> step_roundtrip  ok: true   volume 72 552.78 mm³   delta 6.9e-09 mm³
+> model.step 645 KB · model.stl 42 KB · flat.dxf 166 KB · cam_records 153 KB
+> ```
+>
+> **The solid is built from uncapped noise** — 655 slots, 104 cutouts — so it is a verifiable solid of the
+> wrong part, and `redimension` still skips for want of roles. The machinery is proven end to end; the
+> answer still needs the cap (S2 item 4) and the roles (S5 ③).
+>
+> 🔍 **Two process notes.** A first bound of 20 s on the traced-walk guard distinguished nothing — it only
+> went red while an unrelated mutant was slowing the same run; measured properly (indexed 1.42 s vs
+> rebuilt-per-node 6.4 s) the bound is 3.5 s. And killing a hung sweep left `arrows.py` **mutated on
+> disk** — the sweep's own anchor assertion caught it on the next run, which is the reason those
+> assertions exist.
 
 **P0 and P1 are an hour each and everything else depends on them.**
 **P2 is the cheapest large win in this document** — it writes no algorithm and ports nothing; it connects a

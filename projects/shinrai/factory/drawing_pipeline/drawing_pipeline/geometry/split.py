@@ -23,9 +23,17 @@ def _is_text(comp, items):
     return small and not tall_stroke and not wide_stroke
 
 
-def measure(binary=None):
-    items = components_measure(binary)
+def measure(binary=None, components=None):
+    """`components` lets a caller hand over the pass it already paid for.
+
+    MEASURED 2026-09-21: `page.measure` computes the connected components and
+    then this recomputed them on the same pixels — 18 s of a 28 s call, and
+    the third place the same duplication was found (see `arrows.measure`)."""
+    items = _ITEMS[components is not None](components, binary)
     return {
         "text": tuple(item for item in items if _is_text(item, items)),
         "graphics": tuple(item for item in items if not _is_text(item, items)),
     }
+
+
+_ITEMS = {True: lambda given, _b: given, False: lambda _g, binary: components_measure(binary)}

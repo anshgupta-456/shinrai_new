@@ -240,7 +240,7 @@ def measure(
     # chosen outline was a company logo. Both lanes feed the mask: OCR boxes
     # are the stronger evidence, Fletcher-Kasturi covers glyphs no engine read.
     components = components_measure(page)
-    split = split_measure(page)
+    split = split_measure(page, components=components)
     # THE MISSING LANE. `spans` had five consumers and no producer, so
     # `px_per_mm` could only ever come from a printed 尺度 token. A caller's
     # spans still win: this fills the gap, it does not overrule evidence.
@@ -269,7 +269,7 @@ def measure(
     )
     corners = corners_measure(page)
     skew = skew_measure(page)
-    arrows = arrows_measure(page, segments=line_seeds)
+    arrows = arrows_measure(inked, segments=line_seeds, components=components)
     hatch = hatch_measure(line_seeds)
     ordinate = ordinate_measure(ocr_regions, spans=spans)
     scale = scale_read(

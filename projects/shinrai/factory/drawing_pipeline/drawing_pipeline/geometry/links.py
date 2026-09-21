@@ -29,8 +29,22 @@ def _nearest_region(point, regions):
 
 
 def _nearest_geom(point, geometry):
-    ranked = tuple(sorted(geometry, key=lambda entity: _dist(point, _geom_point(entity))))
-    return ranked[:1]
+    """The nearest entity. `min`, not `sorted(...)[:1]`.
+
+    MEASURED 2026-09-21: this SORTED all 3398 entities to take one of them,
+    once per OCR region, with a Python distance call per comparison —
+    `links` cost **115.7 s of a 500 s MEASURE** on one CAD page.
+
+    A stable sort returns the first minimum and so does `min`, so ties
+    resolve identically and no answer moves."""
+    return _MIN[len(geometry) > 0](point, geometry)
+
+
+def _min_geom(point, geometry):
+    return (min(geometry, key=lambda entity: _dist(point, _geom_point(entity))),)
+
+
+_MIN = {True: _min_geom, False: lambda _p, _g: ()}
 
 
 def _link(region, entity, via, extra=None):
@@ -68,12 +82,37 @@ def _leader_one(path, regions, geometry):
     return paired[:1]
 
 
+def _points_of(geometry):
+    return np.asarray([_geom_point(entity) for entity in geometry], dtype=float)
+
+
+def _closest(points, centre):
+    return int(np.argmin(((points - centre) ** 2).sum(axis=1)))
+
+
 def _proximity(regions, geometry):
+    """Every region's nearest entity, with the point matrix built ONCE.
+
+    MEASURED 2026-09-21: 115.7 s of a 500 s MEASURE. Swapping the sort for a
+    `min` barely moved it, because the cost was never the ordering — it was
+    `_dist` allocating three numpy arrays on each of 300 x 3398 calls. One
+    (n, 2) matrix and a vectorised argmin per region is the same answer with
+    300 numpy operations instead of a million Python ones.
+
+    Squared distance, deliberately: argmin over d^2 is argmin over d, and
+    the square root was a million wasted calls."""
+    return _PROX[len(regions) > 0 and len(geometry) > 0](regions, geometry)
+
+
+def _prox_many(regions, geometry):
+    points = _points_of(geometry)
     return tuple(
-        _link(region, entity, "proximity")
+        _link(region, geometry[_closest(points, _center_of(region))], "proximity")
         for region in regions
-        for entity in _nearest_geom(_center_of(region), geometry)
     )
+
+
+_PROX = {True: _prox_many, False: lambda _r, _g: ()}
 
 
 def _spans(spans, regions, geometry):
@@ -95,10 +134,11 @@ def _skeleton_links(binary, regions, geometry):
     from skimage.morphology import skeletonize
 
     skel = skeletonize(np.asarray(binary) < 128)
+    index = _hit_index(geometry)
     return tuple(
         item
         for region in regions
-        for item in _walk(skel, region, geometry)
+        for item in _walk(skel, region, geometry, index)
     )
 
 
@@ -115,23 +155,46 @@ def _starts(skel, region):
     return tuple(zip((ys + y_a).tolist(), (xs + x_a).tolist()))
 
 
-def _geom_hit(yx, geometry):
-    import numpy as np
+def _hit_index(geometry):
+    """The geometry as two arrays, built ONCE per traced page.
 
-    y, x = yx
-    p = np.array((float(x), float(y)))
-    hits = tuple(
-        entity
-        for entity in geometry
-        if _dist(p, _geom_point(entity)) < float(entity.get("radius", entity.get("radius_px", 8.0))) + 4.0
+    MEASURED 2026-09-21: `_geom_hit` scanned all 3398 entities for EVERY
+    skeleton node, with three numpy allocations per comparison, inside a BFS
+    bounded at 4000 steps, per start, per region. `links` cost 94.7 s of a
+    233 s MEASURE even after the proximity fix, and this was all of it.
+
+    Squared radii so the query never takes a square root."""
+    pts = np.asarray([_geom_point(entity) for entity in geometry], dtype=float).reshape(-1, 2)
+    reach = np.asarray(
+        [float(entity.get("radius", entity.get("radius_px", 8.0))) + 4.0 for entity in geometry],
+        dtype=float,
     )
-    return hits[:1]
+    return pts, reach * reach
 
 
-def _walk_from(skel, start, geometry):
+def _hit_at(yx, geometry, index):
+    """First entity within reach, in ORIGINAL order — `argmax` on the boolean
+    mask is the first True, which is what the scan-and-take-one returned."""
+    pts, reach2 = index
+    y, x = yx
+    inside = ((pts - np.array((float(x), float(y)))) ** 2).sum(axis=1) < reach2
+    return _HIT[bool(inside.any())](geometry, inside)
+
+
+_HIT = {True: lambda geometry, inside: (geometry[int(np.argmax(inside))],), False: lambda _g, _i: ()}
+
+
+def _geom_hit(yx, geometry):
+    return _HIT_ANY[len(geometry) > 0](yx, geometry)
+
+
+_HIT_ANY = {True: lambda yx, g: _hit_at(yx, g, _hit_index(g)), False: lambda _y, _g: ()}
+
+
+def _walk_from(skel, start, geometry, index):
     h, w = skel.shape
     seen = {start}
-    first = _geom_hit(start, geometry)
+    first = _hit_at(start, geometry, index)
     frontier = (start,)
     for _step in range(4000):
         nxt = tuple(
@@ -142,7 +205,7 @@ def _walk_from(skel, start, geometry):
             if 0 <= ny < h and 0 <= nx < w and bool(skel[ny, nx]) and (ny, nx) not in seen
         )
         seen.update(nxt)
-        hits = first + tuple(hit for node in nxt for hit in _geom_hit(node, geometry))
+        hits = first + tuple(hit for node in nxt for hit in _hit_at(node, geometry, index))
         first = ()
         frontier = nxt
         found = hits[:1]
@@ -153,12 +216,12 @@ def _walk_from(skel, start, geometry):
     return ()
 
 
-def _walk(skel, region, geometry):
+def _walk(skel, region, geometry, index):
     starts = _starts(skel, region)
     reached = tuple(
         _link(region, hit[0], "leader_line", {"path_ref": "skeleton"})
         for start in starts[:8]
-        for hit in (_walk_from(skel, start, geometry),)
+        for hit in (_walk_from(skel, start, geometry, index),)
         if hit
     )
     return reached[:1]
