@@ -1096,7 +1096,7 @@ flowchart LR
 
 | | work | why here | **gate — a real drawing** | size |
 |---|---|---|---|---|
-| **P0** | `_band` **and `k_factor.lookup`** total · business-text filter · `isolate()` everywhere | two separate crashes kill a job outright — a phone number (M3) and an R/T over 99 on a bend (M9) | `596-BIN` produces an `ir.json` and a `verify_report.json`; a R120-on-t1 bend does not raise | ~1 h |
+| **P0** ✅ | `_band` **and `k_factor.lookup`** total · `_fit` pair guard · business-text filter · `isolate()` on all nine stages · RANSAC seeded | two separate crashes kill a job outright — a phone number (M3) and an R/T over 99 on a bend (M9) | `596-BIN` produces an `ir.json` and a `verify_report.json`; a R120-on-t1 bend does not raise | ~1 h |
 | **P1** | call the `ResultCache` that already exists | converts a 650 s/page loop into a replay; nothing below can be iterated without it (M4, M5) | same drawing twice, both wall times recorded | ~1 h |
 | **P2** | mask the text · outline `page_fraction` prior | 1 327 holes → the real ones; the logo stops being the part (M6, M7) | `596-BIN` outline **is** the plate; holes ≈ 3 | ~2 h, **no ports** |
 | **P3** | **span producer + scale handshake** | **the missing lane.** `px_per_mm` resolves → the pool becomes millimetres | `596-BIN` reports `px_per_mm` **with a cross-check** | port 219 + 392 + 497 |
@@ -1104,6 +1104,18 @@ flowchart LR
 | **P5** | roles · ranked merge · delete `_sized` | 306 × 143 stops happening | **a solid on the easy tier** | — |
 | **P6** | cap · `no_solid` error · repair ladder · always-emit · seed RNG | noise capped, wrong geometry repaired, nothing ships silently empty | 10-drawing set, suite green twice | port 514 + 1011 + 257 |
 | **P7** | measure | the number that says whether any of this worked | geometry + OCR yield vs the SKU baseline | — |
+
+> **P0 LANDED 2026-09-21.** `596-BIN` — the drawing that died at twelve minutes writing nothing —
+> now runs to completion and writes `ir.json` (527 KB), `verify_report.json`, `cam_records.json`,
+> `flat.dxf`, `bom.json`, `parts.json` and `pmi.json`, at `readiness: review_required`,
+> `quote_ready: false`. Suite **648 passed / 0 failed**, green twice (was 602 + 1 failing); six
+> mutants proven red, two of which survived the first sweep and exposed untested fixes.
+>
+> **The geometry is exactly as wrong as before, and that is the correct outcome.** The IR still holds
+> 124 noise slots, one dimension and no sized feature; all five verify checks still say `skipped`; and
+> `cam_records.json` is 125 obrounds with `XL: 0.0, YL: 0.0` — well-formed, delivered, and meaningless,
+> because without `px_per_mm` nothing on the page has a millimetre. P0 bought a job that finishes and a
+> suite that can be trusted. **P2 and P3 are what make the answer right.**
 
 **P0 and P1 are an hour each and everything else depends on them.**
 **P2 is the cheapest large win in this document** — it writes no algorithm and ports nothing; it connects a

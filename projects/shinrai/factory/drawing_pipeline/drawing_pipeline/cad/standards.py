@@ -145,11 +145,55 @@ def _as_seq(body):
 _ROWS = {True: _from_ir, False: _as_seq}
 
 
-def _one(item):
-    text = _text(item)
+#: Business text carries numbers and is not dimensional. `_SIZE` matches ANY
+#: number and `_general` is the catch-all every unmatched row falls into, so
+#: without this the title block becomes toleranced geometry: measured on
+#: `596-BIN`, `2026年07月02日` resolved to a 2026 mm feature with a ±2.0 band,
+#: and the fax header `0369043998` reached the tolerance table at all.
+#:
+#: Refused by MARKER, never by magnitude. A drawing may legitimately state
+#: 2026 mm, so no number is rejected for being large — only for sitting next
+#: to a telephone, a postcode, a date or a page counter. This is the SKU
+#: checklist's rule 2/3, which had no home in this tree.
+#:
+#: THE COSTS ARE NOT SYMMETRIC, SO THIS UNDER-FILTERS ON PURPOSE. Refusing a
+#: real callout loses a dimension the part needs; admitting a junk one costs a
+#: tolerance row nobody reads. Two patterns were caught doing the expensive
+#: kind and were tightened: a bare `様` also matches 仕様 (SPECIFICATION), so
+#: `仕様 t3.2` — a gauge — was being thrown away; and `No.` matched `No.5 穴`,
+#: which reads as a numbered hole. When in doubt, let it through.
+BUSINESS = (
+    re.compile(r"TEL|FAX|℡|PHONE|MOBILE", re.I),
+    re.compile(r"〒"),
+    re.compile(r"\d{4}\s*年|\d{1,2}\s*月\s*\d{1,2}\s*日"),          # a date
+    re.compile(r"\d{1,2}\s*[:：]\s*\d{2}"),                          # a clock time
+    re.compile(r"\d{2,4}\s*[-−ー]\s*\d{3,4}\s*[-−ー]\s*\d{4}"),      # a phone number
+    re.compile(r"\d{7,}"),                                           # a fax id / account no
+    re.compile(r"ページ|PAGE\s*\d", re.I),                           # a page counter
+    re.compile(r"御中|株式会社|有限会社|(?<!仕)様"),                  # an addressee
+)
+
+
+def _is_business(text):
+    return any(pattern.search(text) for pattern in BUSINESS)
+
+
+def _matched(item, text):
     hits = tuple((pattern.search(text), fn) for pattern, fn in _KINDS)
     matched = tuple((found, fn) for found, fn in hits if found)
     return {True: lambda: matched[0][1](matched[0][0], item), False: lambda: None}[len(matched) > 0]()
+
+
+def _refused(_item, _text):
+    return None
+
+
+_BUSINESS = {True: _refused, False: _matched}
+
+
+def _one(item):
+    text = _text(item)
+    return _BUSINESS[_is_business(text)](item, text)
 
 
 def _text(item):
@@ -204,10 +248,17 @@ def _ream(found, _item):
     }
 
 
+def _pair(band):
+    """`ISO_286_H7` stops at 50 mm, so a `φ60H7` bore ran `_band` off the end
+    and then unpacked the result. Absence is two Nones, and `validate._row_ok`
+    already tests `upper is not None and lower is not None`."""
+    return {True: lambda: band, False: lambda: (None, None)}[band is not None]()
+
+
 def _fit(found, _item):
     dia = float(found.group("dia"))
     fit = found.group("fit").upper()
-    upper, lower = _band(dia, ISO_286[fit])
+    upper, lower = _pair(_band(dia, ISO_286[fit]))
     return {
         "callout": found.group(0).strip(),
         "standard": "ISO 286",
@@ -239,8 +290,18 @@ def _grade(item):
 
 
 def _band(nominal, table):
+    """A lookup that runs off the end of a table returns NO ROW, never `hits[0]`.
+
+    MEASURED 2026-09-21: `596-BIN` died here after twelve minutes of reading,
+    writing no IR and no verify report. `hits` was empty because the nominal
+    was **0369043998** — the fax header printed across the top of the sheet —
+    and ISO 2768 legitimately stops at 4000 mm. The table was right;
+    subscripting its empty answer was not.
+
+    Both call sites already cope with absence, and so does `validate._row_ok`,
+    which falls back to `_tol(stated)` when no band resolved."""
     hits = tuple(val for hi, val in table if nominal <= hi)
-    return hits[0]
+    return {True: lambda: hits[0], False: lambda: None}[len(hits) > 0]()
 
 
 _KINDS = (

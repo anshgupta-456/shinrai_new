@@ -7,7 +7,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from drawing_pipeline.ocr import call as ocr_call
-from drawing_pipeline.runtime.isolate import isolate
+from drawing_pipeline.runtime.isolate import isolate, staged
 
 STAGES = ("render", "read", "measure", "assemble", "interpret", "represent", "build", "verify", "deliver")
 
@@ -68,10 +68,10 @@ def run(document_id, **job):
         "interpret_url": job.get("interpret_url") or "",
         "pdftext": job.get("pdftext") or (), "features": (), "package": None, "ir": None,
         "cad": (), "verify_report": {}, "cam_records": (), "ask": job.get("ask"), "plugin": job.get("plugin"),
-        "interpret_errors": (),
+        "interpret_errors": (), "stage_errors": (),
     }
     for name in STAGES:
-        state = STAGE_FNS[name](state)
+        state = staged(name, STAGE_FNS[name], state)
     return state
 
 

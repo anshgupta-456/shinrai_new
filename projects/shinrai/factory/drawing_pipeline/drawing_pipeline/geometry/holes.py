@@ -77,11 +77,21 @@ def _inliers(pts, inliers):
 _IN = {True: _inliers, False: lambda *_a: ()}
 
 
+#: RANSAC draws its samples at random, so an unseeded call makes this producer
+#: — and therefore the whole pipeline — depend on how much of the global RNG
+#: earlier work happened to consume. MEASURED: `test_golden_cad_ink_job_is_stable`
+#: passes alone and fails inside the full suite, which is exactly that, and it
+#: makes `test_same_input_same_output` a claim the tree could not honour.
+#: §7A.1: "a score that oscillates is not a measurement."
+RANSAC_SEED = 0
+
+
 def _ransac_fit(pts):
     from skimage.measure import CircleModel, ransac
 
     _model, inliers = ransac(
-        pts, CircleModel, min_samples=3, residual_threshold=2.0, max_trials=50
+        pts, CircleModel, min_samples=3, residual_threshold=2.0, max_trials=50,
+        rng=RANSAC_SEED,
     )
     return _IN[inliers is not None and int(inliers.sum()) >= 12](pts, inliers)
 
