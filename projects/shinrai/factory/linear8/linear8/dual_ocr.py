@@ -44,7 +44,18 @@ ANSWERED = "answered"
 ERRORED = "errored"
 _STATUS = {True: ANSWERED, False: ERRORED}
 
-PADDLE_FIELDS = {"language": "auto", "orientations": "0,90,180,270"}
+#: Each angle here is another FULL detector pass over the page on a CPU-bound server,
+#: so this string is a wall-clock multiplier, not a preference. `FACTORY_DIRECT_OCR_-
+#: ORIENTATIONS` was already carried by the deploy (0,90,270 -- upright plus the two
+#: ways a drawing writes vertical text) and read by nobody: this constant overrode it
+#: with a fourth pass for upside-down text, which JIS sheets do not use. Measured
+#: 2026-09-20: 359 calls for ONE page of a customer PDF, ~3.75 s each.
+ORIENTATIONS_DEFAULT = "0,90,180,270"
+PADDLE_FIELDS = {
+    "language": "auto",
+    "orientations": (os.environ.get("FACTORY_DIRECT_OCR_ORIENTATIONS") or "").strip()
+    or ORIENTATIONS_DEFAULT,
+}
 #: The SAME server, its Latin engine. `PADDLE_FIELDS` is imported by
 #: `drawing_pipeline.ocr.live`, so it is left exactly as it is and this is a
 #: separate mapping rather than a mutation of it.
