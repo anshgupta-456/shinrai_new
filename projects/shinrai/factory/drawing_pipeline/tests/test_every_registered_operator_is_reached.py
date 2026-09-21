@@ -154,3 +154,66 @@ def test_cad_dof_is_reached_from_build():
     out = cad_call("cad.build", ir_body, package={})
     assert "dof" in out
     assert "dof_remaining" in out["dof"]
+
+
+#: §7A's spine is a package of public names with no FUNCTIONS table, so the
+#: registry scan above never saw it — which is exactly how `ResultCache` and
+#: `run_job` sat complete, unit-tested and uncalled while every experiment
+#: paid 650 s a page. This closes that blind spot.
+#:
+#: Anything listed here is a KNOWN, DELIBERATE gap with a stated reason.
+#: Adding a name is an act someone has to justify in review; the point of the
+#: list is that it can only shrink quietly.
+RUNTIME_UNREACHED = {
+    # The §7A job envelope: fingerprint + canary + plane lease around a run.
+    # It belongs with the measurement work, where a SUSPECT verdict on a
+    # flapping plane is what it is for. Nothing can measure until the corpus
+    # can be replayed, so the cache came first.
+    "run_job": "wired with the measurement harness",
+    "fingerprint": "part of run_job",
+    "canary_stamp": "part of run_job",
+    "Canary": "part of run_job",
+    "PlaneLease": "part of run_job",
+    # "No NaN or infinity may enter the IR" — and nothing enforces it. A real
+    # gap, not a deferred feature: `deliver` serialises with allow_nan=False,
+    # so a single NaN is a failed write rather than a caught defect.
+    "sanitize_ir": "REAL GAP — the IR is not sanitised; see the v2 doc ledger",
+    # `engineering_ir`'s docstring promises "an unrecognised enum never
+    # returns ir: null" and names this as the carrier. In THIS tree the same
+    # protection is achieved structurally (open feature_type, extra=allow),
+    # pinned by `test_unknown_literal_does_not_null_ir`, so the helper is
+    # redundant rather than missing — but it is still dead weight.
+    "carry_unknown": "superseded by open feature_type; delete or wire",
+}
+
+
+def test_the_runtime_spine_is_reached_or_explicitly_excused():
+    import drawing_pipeline.runtime as runtime
+
+    outside = tuple(
+        path for path in ROOT.rglob("*.py")
+        if "runtime" not in path.parts
+    )
+    # AST, not text: a name inside a DOCSTRING is a mention, not a call, and
+    # the first version of this guard passed `run_job` on the strength of a
+    # sentence in this very repair's own module docstring.
+    reached = set()
+    for path in outside:
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Name):
+                reached.add(node.id)
+            elif isinstance(node, ast.Attribute):
+                reached.add(node.attr)
+            elif isinstance(node, ast.ImportFrom):
+                for alias in node.names:
+                    reached.add(alias.asname or alias.name)
+
+    unreached = set(runtime.__all__) - reached
+    surprises = unreached - set(RUNTIME_UNREACHED)
+    assert surprises == set(), (
+        f"new unreachable runtime operators: {sorted(surprises)} — "
+        "wire them, or add them to RUNTIME_UNREACHED with a reason"
+    )
+    stale = set(RUNTIME_UNREACHED) & reached
+    assert stale == set(), f"these are reached now; drop them from the list: {sorted(stale)}"

@@ -20,6 +20,7 @@ def test_every_read_function_is_listed_by_name() -> None:
         "consensus.settle",
         "live.original",
         "live.readers",
+        "read.cached",
     )
     assert tuple(ENGINES) == ("paddle", "uocr")
 

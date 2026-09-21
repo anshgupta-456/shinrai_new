@@ -294,6 +294,10 @@ def test_live_original_read_seeds_dialog_then_runs_the_ladder(monkeypatch):
 
     def fake_ocr(name, *args, **kwargs):
         called.append(name)
+        if name == "read.cached":
+            # P1 wrapped READ in the result cache. Uncached it is a straight
+            # pass-through, so run the thunk and let the order below stand.
+            return args[2]()
         if name == "live.original":
             return {
                 "paddle": (
@@ -343,7 +347,7 @@ def test_live_original_read_seeds_dialog_then_runs_the_ladder(monkeypatch):
             "uocr_url": "",
         }
     )
-    assert called == ["live.original", "refiner.run_ladder"]
+    assert called == ["read.cached", "live.original", "refiner.run_ladder"]
     assert out["pages"][0]["page_role"] == "cam_screenshot"
     assert out["pages"][0]["ocr"][0]["text"] == "パターン作図"
 
@@ -356,6 +360,10 @@ def test_clean_whole_page_ocr_seeds_and_still_runs_the_treatment_ladder(monkeypa
 
     def fake_ocr(name, *args, **kwargs):
         called.append(name)
+        if name == "read.cached":
+            # P1 wrapped READ in the result cache. Uncached it is a straight
+            # pass-through, so run the thunk and let the order below stand.
+            return args[2]()
         if name == "live.original":
             return {
                 "paddle": (
@@ -412,7 +420,7 @@ def test_clean_whole_page_ocr_seeds_and_still_runs_the_treatment_ladder(monkeypa
             "uocr_url": "",
         }
     )
-    assert called == ["live.original", "refiner.run_ladder"]
+    assert called == ["read.cached", "live.original", "refiner.run_ladder"]
     assert out["pages"][0]["page_role"] == "drawing"
     assert {row["text"] for row in out["pages"][0]["ocr"]} >= {"306", "3-φ12長穴"}
 

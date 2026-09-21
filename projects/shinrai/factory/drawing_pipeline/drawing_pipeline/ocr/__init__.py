@@ -19,6 +19,7 @@ from drawing_pipeline.ocr.normalize import normalize
 from drawing_pipeline.ocr.pdftext import from_runs
 from drawing_pipeline.ocr.region_refiner import apply, run_ladder
 from drawing_pipeline.ocr.live import original, readers
+from drawing_pipeline.ocr.read_cache import cached as read_cached
 from drawing_pipeline.ocr.regions import form_regions
 
 FUNCTIONS = {
@@ -34,6 +35,7 @@ FUNCTIONS = {
     "consensus.settle": settle,
     "live.original": original,
     "live.readers": readers,
+    "read.cached": read_cached,
 }
 
 ENGINES = {

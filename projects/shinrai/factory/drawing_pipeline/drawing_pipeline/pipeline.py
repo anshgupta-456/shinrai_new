@@ -65,7 +65,7 @@ def run(document_id, **job):
         "document_id": document_id, "pages": tuple(job.get("pages") or ()), "source": job.get("source"),
         "out_dir": job.get("out_dir"), "readers": job.get("readers"), "assignment": job.get("assignment"),
         "paddle_url": job.get("paddle_url") or "", "uocr_url": job.get("uocr_url") or "",
-        "interpret_url": job.get("interpret_url") or "",
+        "interpret_url": job.get("interpret_url") or "", "read_cache_dir": job.get("read_cache_dir") or "",
         "pdftext": job.get("pdftext") or (), "features": (), "package": None, "ir": None,
         "cad": (), "verify_report": {}, "cam_records": (), "ask": job.get("ask"), "plugin": job.get("plugin"),
         "interpret_errors": (), "stage_errors": (),
@@ -132,7 +132,7 @@ def _read_isolated(page, job):
 def _read_one(page, job):
     from drawing_pipeline.ocr.intake import read as intake_read
     from drawing_pipeline.evidence.builder import page_role
-    body = _READ["ocr" in page](page, job, intake_read)
+    body = ocr_call("read.cached", page, job, lambda: _READ["ocr" in page](page, job, intake_read))
     return {**body, "page_role": body.get("page_role") or page_role(ocr=body.get("ocr") or ())}
 
 

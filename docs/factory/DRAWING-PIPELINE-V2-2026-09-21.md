@@ -333,6 +333,7 @@ four more, and they *are* the defects:
 | 12 | `outline.page_fraction` — computed on every candidate, never ranked on |
 | 13 | `geometry/split` — a Fletcher–Kasturi text mask, computed and discarded |
 | 14 | `geometry/freehand`'s **outline and holes** — the hand-drawn lane's geometry, read by nothing (M10) |
+| 15–21 | the rest of the §7A spine — `run_job` · `fingerprint` · `canary_stamp` · `Canary` · `PlaneLease` · **`sanitize_ir`** · `carry_unknown`, found by the AST guard added in P1 |
 
 That is not four coincidences. It is what happens when a large tree is written stage-by-stage against
 fixtures and never run end to end on a real page — which is also how a 12-minute job dies on a phone number
@@ -1097,7 +1098,7 @@ flowchart LR
 | | work | why here | **gate — a real drawing** | size |
 |---|---|---|---|---|
 | **P0** ✅ | `_band` **and `k_factor.lookup`** total · `_fit` pair guard · business-text filter · `isolate()` on all nine stages · RANSAC seeded | two separate crashes kill a job outright — a phone number (M3) and an R/T over 99 on a bend (M9) | `596-BIN` produces an `ir.json` and a `verify_report.json`; a R120-on-t1 bend does not raise | ~1 h |
-| **P1** | call the `ResultCache` that already exists | converts a 650 s/page loop into a replay; nothing below can be iterated without it (M4, M5) | same drawing twice, both wall times recorded | ~1 h |
+| **P1** ✅ | call the `ResultCache` that already exists · AST reachability guard over the whole §7A spine | converts a 650 s/page loop into a replay; nothing below can be iterated without it (M4, M5) | **596-BIN 724 s → 133 s, IR byte-identical** | ~1 h |
 | **P2** | mask the text · outline `page_fraction` prior | 1 327 holes → the real ones; the logo stops being the part (M6, M7) | `596-BIN` outline **is** the plate; holes ≈ 3 | ~2 h, **no ports** |
 | **P3** | **span producer + scale handshake** | **the missing lane.** `px_per_mm` resolves → the pool becomes millimetres | `596-BIN` reports `px_per_mm` **with a cross-check** | port 219 + 392 + 497 |
 | **P4** | value schema · SKU skill · sized payload · attention | de-risked — the read is already 7/7 (M1) | `9 × 30 × t2`, 2×φ4 + 1×φ5 **in the IR** | port 263 + 483 |
@@ -1116,6 +1117,35 @@ flowchart LR
 > `cam_records.json` is 125 obrounds with `XL: 0.0, YL: 0.0` — well-formed, delivered, and meaningless,
 > because without `px_per_mm` nothing on the page has a millimetre. P0 bought a job that finishes and a
 > suite that can be trusted. **P2 and P3 are what make the answer right.**
+
+> **P1 LANDED 2026-09-21.** `pipeline.read` now calls the `ResultCache` that was written for it and never
+> used. Measured on `596-BIN`, same drawing twice, live plane:
+>
+> | | wall | |
+> |---|---|---|
+> | first run | **724 s** | the read is paid |
+> | second run | **133 s** | the read is replayed |
+> | | **5.4× · IR byte-identical** | 126 features both runs |
+>
+> A replayed read is *type*-identical too, not merely equal: JSON has one sequence type and this pipeline
+> has two, so a naive replay would hand downstream stages lists where a fresh read hands them tuples. §7A.1
+> asks for a rerun that is byte-identical, and "identical unless cached" is not that.
+>
+> **MEASURE is now the bottleneck**, at ~110 s of the remaining 133 s. Two minutes a drawing is a working
+> loop where twelve was not, and the next saving is a MEASURE cache on the same key — deliberately not done
+> here, because P2 changes what MEASURE produces and caching it first would cache the wrong answer.
+>
+> 🔍 **The guard that would have caught this found six more.** The registry scan only covered modules with a
+> `FUNCTIONS` table, and `runtime/` has none — which is exactly how `ResultCache` sat complete, tested and
+> uncalled. An AST-based reachability test now covers the whole §7A spine and reports **`run_job`,
+> `fingerprint`, `canary_stamp`, `Canary`, `PlaneLease`, `sanitize_ir` and `carry_unknown` as unreached**.
+> Each is now an explicit, reasoned entry in `RUNTIME_UNREACHED` rather than an accident, and the list can
+> only shrink quietly. **`sanitize_ir` is a real gap, not a deferred feature:** its own docstring is "No NaN
+> or infinity may enter the IR", nothing enforces it, and `deliver` serialises with `allow_nan=False` — so
+> one NaN is a failed write rather than a caught defect.
+>
+> A text search is the wrong instrument for this and the first version of the guard proved it: it passed
+> `run_job` on the strength of a sentence in this repair's own module docstring.
 
 **P0 and P1 are an hour each and everything else depends on them.**
 **P2 is the cheapest large win in this document** — it writes no algorithm and ports nothing; it connects a
