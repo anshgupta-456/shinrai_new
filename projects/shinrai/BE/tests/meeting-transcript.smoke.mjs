@@ -25,6 +25,7 @@ const { executeMeetingMinutesWriteback } = await import("../src/lib/recordExecut
 const { getDb } = await import("../src/db/shinraiDb.ts");
 const {
     openLocalChatStore,
+    openMirrorStore,
     resetLocalChatStoreCacheForTests,
 } = await import("../src/lib/localFirst/index.ts");
 
@@ -128,8 +129,13 @@ check("minutes writeback stamps committed_at", () => {
         product: "corporate",
         body: JSON.stringify({ meeting_id: "mtg_standup", minutes_md: "# ok" }),
     });
-    const rows = getDb()
-        .open("tenant-m5", "corporate")
+    // Read the plane the EXECUTOR writes to. This suite sets
+    // SHINRAI_LOCAL_FIRST=1, and executeMeetingMinutesWriteback persists through
+    // openMirrorStore — which routes non-factory products to the local catalog,
+    // not getDb(). Reading getDb() here looked in the wrong database and the
+    // check failed even though the writeback had worked (the very next check,
+    // which already reads openLocalChatStore, passed throughout).
+    const rows = openMirrorStore("tenant-m5", "corporate")
         .listFiles()
         .filter((f) => f.kind === "minutes");
     assert.ok(rows.length >= 1);

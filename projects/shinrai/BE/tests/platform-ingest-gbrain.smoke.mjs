@@ -140,6 +140,11 @@ const server = app.listen(0, "127.0.0.1");
 await new Promise((r) => server.on("listening", r));
 const BE = `http://127.0.0.1:${server.address().port}`;
 
+// Mint PRODUCT-SCOPED OPS tokens only: `{ sub: <tenant>, scope: "shinrai:ops:<product>" }`.
+// requireAuth (middleware/auth.ts) accepts exactly two shapes — a version-bound
+// password token checked against a real user row + membership, or this one. The
+// historical `{ sub, tid, prd }` shape is DENIED, and mintAuthToken refuses to
+// issue it. With an ops token the ns tenant is the `sub`, so `sub` is the tenant.
 function mint(claims) {
     return jwt.sign(claims, JWT_SECRET, { algorithm: "HS256", expiresIn: "1h" });
 }
@@ -165,8 +170,8 @@ async function ingest(token, product, filename, bytes) {
     return { status: res.status, body };
 }
 
-const corpToken = mint({ sub: "u-corp", tid: "tenant-corp", prd: "corporate" });
-const eduToken = mint({ sub: "u-edu", tid: "tenant-edu", prd: "education" });
+const corpToken = mint({ sub: "tenant-corp", scope: "shinrai:ops:corporate" });
+const eduToken = mint({ sub: "tenant-edu", scope: "shinrai:ops:education" });
 const sample = Buffer.from("Payment deadline is the 25th of each month.\n", "utf8");
 
 console.log("platform-ingest-gbrain.smoke");

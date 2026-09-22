@@ -39,6 +39,11 @@ async function check(name, fn) {
     }
 }
 
+// Mint PRODUCT-SCOPED OPS tokens only: `{ sub: <tenant>, scope: "shinrai:ops:<product>" }`.
+// requireAuth (middleware/auth.ts) accepts exactly two shapes — a version-bound
+// password token checked against a real user row + membership, or this one. The
+// historical `{ sub, tid, prd }` shape is DENIED, and mintAuthToken refuses to
+// issue it. With an ops token the ns tenant is the `sub`, so `sub` is the tenant.
 function mint(claims) {
     return jwt.sign(claims, process.env.SUPABASE_JWT_SECRET, {
         algorithm: "HS256",
@@ -76,7 +81,7 @@ const server = app.listen(0, "127.0.0.1");
 await new Promise((r) => server.on("listening", r));
 const port = server.address().port;
 const base = `http://127.0.0.1:${port}`;
-const corp = mint({ sub: "user-p65", tid: "tenant-corp", prd: "corporate" });
+const corp = mint({ sub: "tenant-corp", scope: "shinrai:ops:corporate" });
 
 await check("GET /health includes phase + flags", async () => {
     const res = await fetch(`${base}/health`);

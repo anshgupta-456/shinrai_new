@@ -34,6 +34,11 @@ async function check(name, fn) {
     }
 }
 
+// Mint PRODUCT-SCOPED OPS tokens only: `{ sub: <tenant>, scope: "shinrai:ops:<product>" }`.
+// requireAuth (middleware/auth.ts) accepts exactly two shapes — a version-bound
+// password token checked against a real user row + membership, or this one. The
+// historical `{ sub, tid, prd }` shape is DENIED, and mintAuthToken refuses to
+// issue it. With an ops token the ns tenant is the `sub`, so `sub` is the tenant.
 function mint(claims) {
     return jwt.sign(claims, process.env.SUPABASE_JWT_SECRET, {
         algorithm: "HS256",
@@ -71,7 +76,7 @@ console.log("workspace-runtime.smoke — flag OFF");
     await new Promise((r) => server.on("listening", r));
     const port = server.address().port;
     const base = `http://127.0.0.1:${port}`;
-    const token = mint({ sub: "tenant-corp", tid: "tenant-corp", prd: "corporate" });
+    const token = mint({ sub: "tenant-corp", scope: "shinrai:ops:corporate" });
 
     await check("flag off: POST /agent/workspace → 404", async () => {
         const { status } = await req(base, "POST", "/agent/workspace", token, "corporate", {
@@ -104,8 +109,8 @@ _resetWorkspaceRuntimeForTests();
     await new Promise((r) => server.on("listening", r));
     const port = server.address().port;
     const base = `http://127.0.0.1:${port}`;
-    const corp = mint({ sub: "user-a", tid: "tenant-corp", prd: "corporate" });
-    const foreign = mint({ sub: "user-b", tid: "tenant-other", prd: "corporate" });
+    const corp = mint({ sub: "tenant-corp", scope: "shinrai:ops:corporate" });
+    const foreign = mint({ sub: "tenant-other", scope: "shinrai:ops:corporate" });
 
     let wsId = "";
 
@@ -163,7 +168,7 @@ _resetWorkspaceRuntimeForTests();
     });
 
     await check("education product path works", async () => {
-        const edu = mint({ sub: "user-a", tid: "tenant-corp", prd: "education" });
+        const edu = mint({ sub: "tenant-corp", scope: "shinrai:ops:education" });
         const created = await req(base, "POST", "/agent/workspace", edu, "education", {
             title: "Edu WS",
         });
