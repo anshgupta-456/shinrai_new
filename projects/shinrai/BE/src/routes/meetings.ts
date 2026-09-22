@@ -112,9 +112,9 @@ async function transcribeJob(opts: {
         try {
             const row = h.getFile(recordingId);
             if (row) {
-                h.deleteFile(recordingId);
-                h.insertFile({
-                    ...row,
+                // UPDATE in place — delete+insert tripped deleteFile's
+                // meeting_shared_files cascade.
+                h.updateFile(recordingId, {
                     meta: recordingMetaPatch(row, {
                         meeting_id: meetingId,
                         status: "failed",
@@ -162,9 +162,7 @@ async function transcribeJob(opts: {
         // recording row → done
         const rec = h.getFile(recordingId);
         if (rec) {
-            h.deleteFile(recordingId);
-            h.insertFile({
-                ...rec,
+            h.updateFile(recordingId, {
                 meta: recordingMetaPatch(rec, {
                     meeting_id: meetingId,
                     status: "done",
@@ -300,10 +298,10 @@ function transcriptRowForMeeting(
 }
 
 function rewriteFileMeta(h: FilesHandle, fileId: string, meta: Record<string, unknown>): void {
-    const row = h.getFile(fileId);
-    if (!row) return;
-    h.deleteFile(fileId);
-    h.insertFile({ ...row, meta: JSON.stringify(meta) });
+    // UPDATE, not delete+insert: the old idiom was non-atomic and tripped
+    // deleteFile's meeting_shared_files cascade, so stamping minutes metadata
+    // would have dropped the meeting's shared-file links.
+    h.updateFile(fileId, { meta: JSON.stringify(meta) });
 }
 
 /**

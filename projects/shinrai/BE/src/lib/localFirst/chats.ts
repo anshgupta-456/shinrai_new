@@ -1036,6 +1036,37 @@ export class LocalChatStore {
         return row ? this.asFile(row) : null;
     }
 
+    /** Update a file's mutable columns in place — the plane-local twin of
+     *  `Handle.updateFile`, so callers that hold either store (the `FilesHandle`
+     *  union in routes/meetings.ts, and everything reached through
+     *  `openMirrorStore`) never fall back to deleteFile+insertFile. */
+    updateFile(
+        fileId: string,
+        fields: { name?: string; kind?: string; folder?: string; size_bytes?: number; meta?: string },
+    ) {
+        const sets: string[] = [];
+        const values: (string | number)[] = [];
+        for (const key of ["name", "kind", "folder", "size_bytes", "meta"] as const) {
+            const value = fields[key];
+            if (value === undefined) continue;
+            sets.push(`${key} = ?`);
+            values.push(value);
+        }
+        if (sets.length === 0) return this.getFile(fileId);
+        const changes = this.db
+            .prepare(`UPDATE files SET ${sets.join(", ")} WHERE file_id = ?`)
+            .run(...values, fileId).changes;
+        return changes === 0 ? null : this.getFile(fileId);
+    }
+
+    /**
+     * No cascade here, deliberately — not an oversight of the server plane's.
+     * The server `Handle.deleteFile` also clears `meeting_shared_files`; this
+     * catalog has no such table (see catalogDb.ts — `meetings` carries no file
+     * references), so there is nothing pointing at a file to clean up. If a
+     * file-referencing table is ever added to this catalog, this method must
+     * grow the same cascade.
+     */
     deleteFile(fileId: string): number {
         return this.db.prepare(`DELETE FROM files WHERE file_id = ?`).run(fileId).changes;
     }

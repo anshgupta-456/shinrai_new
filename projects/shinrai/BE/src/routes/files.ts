@@ -112,9 +112,9 @@ export function filesRouter(): Router {
         } catch {
             meta = {};
         }
-        h.deleteFile(row.file_id);
-        const updated = h.insertFile({
-            ...row,
+        // UPDATE in place — delete+insert here was non-atomic and would trip
+        // deleteFile's meeting_shared_files cascade.
+        const updated = h.updateFile(row.file_id, {
             meta: stampExamSourceKnowledgeApproved(JSON.stringify({ ...meta })),
         });
         res.json({ file: updated });

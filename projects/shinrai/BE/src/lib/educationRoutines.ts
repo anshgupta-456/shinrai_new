@@ -378,8 +378,7 @@ function patchFileAutoGrade(
     const row = h.getFile(fileId);
     if (!row) return;
     const meta = { ...metaOf(row.meta), auto_grade };
-    h.deleteFile(fileId);
-    h.insertFile({ ...row, meta: JSON.stringify(meta) });
+    h.updateFile(fileId, { meta: JSON.stringify(meta) });
 }
 
 type AutoGradeJob = { tenant: string; product: Product; fileId: string };
@@ -485,8 +484,7 @@ function patchFileAutoExam(
     const row = h.getFile(fileId);
     if (!row) return;
     const meta = { ...metaOf(row.meta), auto_exam };
-    h.deleteFile(fileId);
-    h.insertFile({ ...row, meta: JSON.stringify(meta) });
+    h.updateFile(fileId, { meta: JSON.stringify(meta) });
 }
 
 type AutoExamJob = { tenant: string; product: Product; fileId: string };

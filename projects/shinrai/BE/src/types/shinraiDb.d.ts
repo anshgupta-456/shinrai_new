@@ -599,7 +599,15 @@ export interface ShinraiHandle {
     searchFiles(query: string, limit?: number): FileRow[];
     /** The file by id IN THIS NS, or null. */
     getFile(fileId: string): FileRow | null;
-    /** Delete a file in this ns; returns rows removed (0 if not in ns). */
+    /** Update a file's mutable columns in place; null when it is not in this ns.
+     *  Use this instead of deleteFile+insertFile — that idiom is non-atomic and
+     *  trips deleteFile's meeting_shared_files cascade. */
+    updateFile(
+        fileId: string,
+        fields: { name?: string; kind?: string; folder?: string; size_bytes?: number; meta?: string },
+    ): FileRow | null;
+    /** Delete a file in this ns; returns rows removed (0 if not in ns).
+     *  CASCADES `meeting_shared_files` — the relationship cannot outlive the file. */
     deleteFile(fileId: string): number;
 
     // ── approvals (THE MOAT's draft store) ───────────────────────────────────

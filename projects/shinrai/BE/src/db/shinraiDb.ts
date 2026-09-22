@@ -1158,6 +1158,44 @@ class Handle implements ShinraiHandle {
         return row;
     }
 
+    /**
+     * Update a file's mutable columns in place. Returns null when it is absent.
+     * `file_id`, `tenant_id`, `product` and `created_at` are identity and are
+     * never writable here.
+     *
+     * Six call sites used to do `deleteFile` + `insertFile({ ...row, …})` to
+     * change a column — ingest stage status, enrichment stamps, knowledge
+     * approve, auto-grade/auto-exam stamps, minutes writeback. That idiom is
+     * wrong twice over: it is not atomic (a crash between the two statements
+     * loses the file row outright), and `deleteFile` legitimately cascades
+     * `meeting_shared_files`, so a metadata write would silently drop a
+     * meeting's shared-file links. An UPDATE says what is meant and touches
+     * nothing else.
+     */
+    updateFile(
+        fileId: string,
+        fields: { name?: string; kind?: string; folder?: string; size_bytes?: number; meta?: string },
+    ): FileRow | null {
+        const sets: string[] = [];
+        const values: (string | number)[] = [];
+        for (const key of ["name", "kind", "folder", "size_bytes", "meta"] as const) {
+            const value = fields[key];
+            if (value === undefined) continue;
+            sets.push(`${key} = ?`);
+            values.push(value);
+        }
+        // Nothing to write is not an error — report presence, like an UPDATE
+        // that matched a row and changed nothing.
+        if (sets.length === 0) return this.getFile(fileId);
+        const info = this.db
+            .prepare(
+                `UPDATE files SET ${sets.join(", ")}
+                 WHERE tenant_id = ? AND product = ? AND file_id = ?`,
+            )
+            .run(...values, ...this.ns, fileId);
+        return info.changes === 0 ? null : this.getFile(fileId);
+    }
+
     listFiles(): FileRow[] {
         return this.db
             .prepare(
@@ -1193,11 +1231,43 @@ class Handle implements ShinraiHandle {
         return row ?? null;
     }
 
+    /**
+     * Delete a file and the relationships that exist only because it did.
+     *
+     * `meeting_shared_files` is a pure relationship table — its own comment says
+     * it "holds ONLY the relationship" — so a row pointing at a file that no
+     * longer exists is a dangling pointer, not history. Left behind it was
+     * user-visible: the meeting overview falls back to `s.file_id` when
+     * `getFile` returns null (routes/meetings.ts), so a deleted file showed up
+     * in the shared-files list as a raw id, and `meetingContext.notesChunks`
+     * fed that same stale row into indexed meeting-notes text.
+     *
+     * The HISTORY is deliberately KEPT. `meeting_events` holds the append-only
+     * `file_shared` record and its payload captured the file's name at the time,
+     * so "architecture.pdf was shared at 12:03" outlives the file. An event is
+     * an observation of something that happened; this table is a live pointer.
+     * Education's `source_file_id` / `rubric_file_id` are provenance stamps on
+     * records that stand on their own, and are left alone for the same reason.
+     *
+     * ONE transaction: a crash between the two statements would leave precisely
+     * the dangling row this cascade exists to prevent. Same cascade duty as
+     * `deleteChat` (chat_turns + runs + run_events) — files were simply missed.
+     */
     deleteFile(fileId: string): number {
-        const info = this.db
-            .prepare(`DELETE FROM files WHERE tenant_id = ? AND product = ? AND file_id = ?`)
-            .run(...this.ns, fileId);
-        return info.changes;
+        const tx = this.db.transaction(() => {
+            // Relationship first, then the row it points at — the deleteChat /
+            // deleteInboxThread order (children before parent).
+            this.db
+                .prepare(
+                    `DELETE FROM meeting_shared_files
+                     WHERE tenant_id = ? AND product = ? AND file_id = ?`,
+                )
+                .run(...this.ns, fileId);
+            return this.db
+                .prepare(`DELETE FROM files WHERE tenant_id = ? AND product = ? AND file_id = ?`)
+                .run(...this.ns, fileId).changes;
+        });
+        return tx();
     }
 
     // ── approvals (THE MOAT's draft store) ───────────────────────────────────

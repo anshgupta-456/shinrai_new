@@ -285,11 +285,10 @@ async function audioIngestJob(opts: {
     const h = openMirrorStore(tenant, product as never);
     const setMeta = (meta: Record<string, unknown>) => {
         try {
-            const row = h.getFile(fileId);
-            if (row) {
-                h.deleteFile(fileId);
-                h.insertFile({ ...row, meta: JSON.stringify(meta) });
-            }
+            // UPDATE in place. This runs on every ingest stage transition; as
+            // delete+insert it was non-atomic and tripped deleteFile's
+            // meeting_shared_files cascade on each status bump.
+            h.updateFile(fileId, { meta: JSON.stringify(meta) });
         } catch {
             /* status best-effort */
         }
@@ -378,9 +377,9 @@ async function documentIngestJob(opts: {
     const updateRow = (meta: Record<string, unknown>) => {
         const row = h.getFile(fileId);
         if (!row) return;
-        h.deleteFile(fileId);
-        h.insertFile({
-            ...row,
+        // UPDATE in place — delete+insert was non-atomic and tripped
+        // deleteFile's meeting_shared_files cascade.
+        h.updateFile(fileId, {
             name: filename,
             kind,
             folder,
@@ -536,8 +535,7 @@ async function enrichDocumentWithUnlimitedOcr(opts: QueuedDocumentJob): Promise<
             const meta = JSON.parse(row.meta || "{}") as Record<string, unknown>;
             if (value) meta.enriching_since = value;
             else delete meta.enriching_since;
-            h.deleteFile(fileId);
-            h.insertFile({ ...row, meta: JSON.stringify(meta) });
+            h.updateFile(fileId, { meta: JSON.stringify(meta) });
         } catch {
             /* a progress hint is never worth failing the enrichment for */
         }
@@ -603,9 +601,7 @@ async function enrichInner(opts: QueuedDocumentJob): Promise<void> {
     } catch {
         meta = {};
     }
-    h.deleteFile(fileId);
-    h.insertFile({
-        ...row,
+    h.updateFile(fileId, {
         meta: JSON.stringify({
             ...meta,
             ...(indexed ? { chunks_indexed: indexed.chunks_indexed } : {}),
