@@ -26,6 +26,8 @@ PAGE_KEYS = (
     "hatch",
     "ordinate",
     "scale",
+    "extent",
+    "capped",
     "spans",
     "span_report",
     "spatial",
@@ -58,14 +60,16 @@ def test_page_measure_is_named_and_always_returns_every_pool():
     out = call("page.measure")
     assert tuple(out) == PAGE_KEYS
     assert out["outline"] is None or out["outline"] == ()
-    assert tuple(out["outline_candidates"]) == (
-        "vector",
-        "heavy_ink",
-        "contour",
-        "regionprops",
-        "learned",
-        "attention",
-    )
+    # EVERY producer is offered, and with no pixels every one is empty.
+    # This pinned the exact ordered tuple of names and so failed for a
+    # producer being ADDED -- `interior` on 2026-09-22, then the thick-ink
+    # `weight` lane -- neither of which is a pool going missing, which is
+    # what this line is here to catch.
+    from drawing_pipeline.geometry.outline import PRODUCERS
+
+    assert set(PRODUCERS) <= set(out["outline_candidates"])
+    assert "interior" in out["outline_candidates"]
+    assert all(pool == () for pool in out["outline_candidates"].values())
     assert out["holes"] == ()
     assert out["slots"] == ()
     assert out["scale"]["px_per_mm"] is None

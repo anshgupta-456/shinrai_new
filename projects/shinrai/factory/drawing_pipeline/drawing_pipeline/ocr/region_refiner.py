@@ -306,7 +306,9 @@ def run_ladder(
     per (treatment, engine): both engines read the same pixels, which is the
     whole reason their answers are comparable.
     """
-    prepared = _prepared(regions, variants, clusters)
+    # THE GRID IS FOR A REGION THE PAGE PASS COULD NOT READ.
+    graded = tuple(region for region in regions if needs_the_grid(region))
+    prepared = _prepared(graded, variants, clusters)
     # A region rung may need SEVERAL sheets -- the crops are kept at their own
     # resolution, so they do not always fit one bounded image. One job per
     # sheet; the answers are merged back per (treatment, engine) before anything
@@ -337,13 +339,43 @@ def run_ladder(
     for kind, treatments in (("page", PAGE_TREATMENTS), ("sheet", REGION_TREATMENTS)):
         for treatment in treatments:
             for engine in engines_for(treatment):
+                # Page rungs are attributed across EVERY region; sheet rungs
+                # only across the ones whose crops were actually on a sheet,
+                # because the tile indices are positions in that list.
                 _DISTRIBUTE[kind](
-                    collected, regions, treatment, engine, merged[(kind, treatment, engine)]
+                    collected, {"page": regions, "sheet": graded}[kind],
+                    treatment, engine, merged[(kind, treatment, engine)]
                 )
     return tuple(
         {"id": region["id"], "readings": tuple(collected[region["id"]])}
         for region in regions
     )
+
+
+def needs_the_grid(region) -> bool:
+    """Has the page pass already read this region?
+
+    The region grid exists to rescue a region the whole-page pass could not
+    read; `form_regions` attaches what the engines DID read as
+    `engine_readings`, so a region carrying one is already answered and the
+    twelve region rungs are a refinement of an answer we have.
+
+    They are also where the cost is. MEASURED on the cached reads:
+        easy_drawing_1 p2   99 regions,  40 read,  59 unread
+                            crop area 0.21 Mpx total, 0.00 Mpx unread
+        143-NGN p1         379 regions,  82 read, 297 unread
+                            crop area 0.75 Mpx total, 0.34 Mpx unread
+    The unread regions are small; the read ones carry nearly all the pixels,
+    and a contact sheet is bounded by the detector's long side, so sheet
+    COUNT follows area. Grading only the unread regions cuts the sheet
+    pixels by ~98 % on the first page and ~55 % on the second.
+
+    `settle` already tolerates the short row: it walks every treatment with
+    `heard.get(name, {})`, so a rung a region never rode is recorded in
+    `not_run` and counted out of `treatments_run` rather than silently
+    treated as agreement.
+    """
+    return not tuple(region.get("engine_readings") or ())
 
 
 def _prepared(regions, variants, clusters) -> dict:

@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import re
 
-from drawing_pipeline.evidence.provenance import drop_unresolvable, index as provenance_index
+from drawing_pipeline.evidence.provenance import index as provenance_index, mark_unresolved
 from drawing_pipeline.semantic.plugins import ask as plugin_ask
 from drawing_pipeline.semantic.schema import FORBIDDEN
 from drawing_pipeline.semantic.skills import bundle, load
@@ -26,7 +26,7 @@ def interpret(package, images=None, ask=None, plugin=None, **kwargs):
         for page in pages
         for feat in _page_features(page, ask_fn, plugin, kwargs, by_id, package or {}, skills)
     )
-    return drop_unresolvable(rows, idx)
+    return mark_unresolved(rows, idx)
 
 
 def _page_features(page, ask_fn, plugin, kwargs, by_id, package, skills):

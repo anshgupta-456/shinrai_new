@@ -7,7 +7,7 @@ or `FUNCTIONS[name]`. A typo is KeyError — never a silent skip.
 """
 from drawing_pipeline.evidence.builder import assemble
 from drawing_pipeline.evidence.models import empty_document, empty_page
-from drawing_pipeline.evidence.provenance import drop_unresolvable, index, mint, resolve
+from drawing_pipeline.evidence.provenance import drop_unresolvable, index, mark_unresolved, mint, resolve
 from drawing_pipeline.evidence.wire import document, from_measure, wire
 from drawing_pipeline.ir.parts import assign, relabel
 
@@ -18,6 +18,7 @@ FUNCTIONS = {
     "provenance.index": index,
     "provenance.resolve": resolve,
     "provenance.drop_unresolvable": drop_unresolvable,
+    "provenance.mark_unresolved": mark_unresolved,
     "evidence.assemble": assemble,
     "evidence.from_measure": from_measure,
     "evidence.wire": wire,

@@ -59,3 +59,62 @@ def _kept(feature, idx):
 
 def drop_unresolvable(features, index):
     return tuple(row for feature in features for row in _kept(feature, index))
+
+
+def _asked(feature):
+    return tuple(feature.get("geometry_refs") or ()) + tuple(feature.get("linked_ocr") or ())
+
+
+def _no_refs(_missing):
+    return {"resolved": False, "unresolved_refs": ()}
+
+
+def _none_resolved(missing):
+    return {"resolved": False, "unresolved_refs": missing}
+
+
+def _partly(missing):
+    return {"unresolved_refs": missing}
+
+
+def _clean(_missing):
+    return {}
+
+
+#: (did anything resolve, is anything missing) → what to stamp.
+_MARK = {
+    (True, False): _clean,
+    (True, True): _partly,
+    (False, True): _none_resolved,
+    (False, False): _no_refs,
+}
+
+
+def mark_unresolved(features, index):
+    """Keep every reading; record which of its references do not exist.
+
+    `drop_unresolvable` DELETED a feature whose refs could not be found,
+    and on this corpus that is the common case and not the rare one: 29 of
+    40 stored extractions cite an id they never declared. A reader that
+    read `t2.0` correctly off the sheet and then cited `plate.t` — a name
+    copied out of an example — lost the READING along with the bad
+    reference, and the record then showed a sheet with no thickness rather
+    than a thickness whose citation was wrong. Those are different defects
+    and only one of them belongs to the reader.
+
+    A marked row keeps its own values and carries `resolved: False` plus
+    `unresolved_refs`. Stage 7 does not build it — a feature with no
+    geometry to point at has no geometry to realise — so this widens the
+    RECORD without widening what gets extruded.
+
+    `builder.py`'s link features keep `drop_unresolvable`: a link between
+    two ids that do not exist is not a reading, it is a dangling edge."""
+    return tuple(_marked(feature, index) for feature in (features or ()))
+
+
+def _marked(feature, idx):
+    geo = resolve(idx, feature.get("geometry_refs") or ())
+    ocr = resolve(idx, feature.get("linked_ocr") or ())
+    missing = tuple(ref for ref in _asked(feature) if ref not in idx)
+    stamp = _MARK[(len(geo) + len(ocr) > 0, len(missing) > 0)](missing)
+    return {**feature, "geometry_refs": geo, "linked_ocr": ocr, **stamp}

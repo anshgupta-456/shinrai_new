@@ -13,8 +13,10 @@ deps.
 """
 from drawing_pipeline.geometry.annotations import measure as annotations_measure
 from drawing_pipeline.geometry.arrows import measure as arrows_measure
+from drawing_pipeline.geometry.binding import bind as binding_bind
 from drawing_pipeline.geometry.components import measure as components_measure
 from drawing_pipeline.geometry.contrib import edcircles, edlines, fld
+from drawing_pipeline.geometry.cap import pools as cap_pools
 from drawing_pipeline.geometry.corners import measure as corners_measure
 from drawing_pipeline.geometry.cutouts import measure as cutouts_measure
 from drawing_pipeline.geometry.engine import measure, tag_restored_only
@@ -40,6 +42,7 @@ from drawing_pipeline.geometry.scallops import measure as scallops_measure
 from drawing_pipeline.geometry.skew import measure as skew_measure
 from drawing_pipeline.geometry.slots import measure as slots_measure
 from drawing_pipeline.geometry.spans import measure as spans_measure
+from drawing_pipeline.geometry.spans import arrow_confirmed as spans_arrow_confirmed
 from drawing_pipeline.geometry.spans import report as spans_report_fn
 from drawing_pipeline.geometry.spatial import measure as spatial_measure
 from drawing_pipeline.geometry.split import measure as split_measure
@@ -57,6 +60,7 @@ FUNCTIONS = {
     "primitives.measure": primitives_measure,
     "spans.measure": spans_measure,
     "spans.report": spans_report_fn,
+    "spans.arrow_confirmed": spans_arrow_confirmed,
     "spatial.measure": spatial_measure,
     "links.measure": links_measure,
     "annotations.measure": annotations_measure,
@@ -77,6 +81,8 @@ FUNCTIONS = {
     "typing.measure": typing_measure,
     "slots.measure": slots_measure,
     "corners.measure": corners_measure,
+    "cap.pools": cap_pools,
+    "binding.bind": binding_bind,
     "components.measure": components_measure,
     "skew.measure": skew_measure,
     "arrows.measure": arrows_measure,

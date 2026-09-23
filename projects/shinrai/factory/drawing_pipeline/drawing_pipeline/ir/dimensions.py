@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import re
 
-from drawing_pipeline.evidence.provenance import drop_unresolvable, index as provenance_index, mint
+from drawing_pipeline.evidence.provenance import index as provenance_index, mark_unresolved, mint
 from drawing_pipeline.ir.engineering_ir import parse_feature
 from drawing_pipeline.ir.features import DIM_TYPES, LOOK, _center
 
@@ -23,13 +23,19 @@ _DIM_TYPE = {
 def dimensions(package, features=(), **_k):
     idx = provenance_index(package or {})
     rows = tuple(item for item in (features or ()) if item.get("feature_type") in DIM_TYPES)
-    kept = drop_unresolvable(rows, idx)
+    kept = mark_unresolved(rows, idx)
     return tuple(_one(row, idx, index) for index, row in enumerate(kept, 1))
 
 
 def driving(ir, **_k):
+    """Recorded is not driving. A dimension `mark_unresolved` could not tie
+    to any geometry keeps its value on the record and drives nothing: there
+    is no entity for Stage 8 to re-measure it against."""
     dims = (ir or {}).get("dimensions") or ()
-    return tuple(item for item in dims if item.get("driving") is not False)
+    return tuple(
+        item for item in dims
+        if item.get("driving") is not False and item.get("resolved") is not False
+    )
 
 
 def _one(row, idx, index):

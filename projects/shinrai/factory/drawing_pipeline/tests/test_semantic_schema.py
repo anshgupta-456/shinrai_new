@@ -14,7 +14,6 @@ FORBIDDEN = {
     "width_px",
     "height_px",
     "radius_px",
-    "diameter_mm",
 }
 
 

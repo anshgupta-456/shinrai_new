@@ -324,7 +324,7 @@ on the real NAM OCR rows, `_sized` returns **306 × 143** for a **306 × 50** pl
 ### 3.4 The pattern behind all of it
 
 The SKU tree recorded **nine** instances of an operator that was registered and unreachable. This tree adds
-four more, and they *are* the defects:
+more, and they *are* the defects:
 
 | # | built, tested, never reached |
 |---|---|
@@ -334,6 +334,10 @@ four more, and they *are* the defects:
 | 13 | `geometry/split` — a Fletcher–Kasturi text mask, computed and discarded |
 | 14 | `geometry/freehand`'s **outline and holes** — the hand-drawn lane's geometry, read by nothing (M10) |
 | 15–21 | the rest of the §7A spine — `run_job` · `fingerprint` · `canary_stamp` · `Canary` · `PlaneLease` · **`sanitize_ir`** · `carry_unknown`, found by the AST guard added in P1 |
+| 22 | **`geometry/arrows`** — computed on every page, read by nothing. 334 arrowheads found on one CAD sheet and no consumer. Found in P5, now recorded in `span_report.arrow_confirmed` |
+| 23 | **`binding.estimate_scale`'s `px_per_mm`** — `page.measure` resolves a scale inside `binding.bind` and then converts the holes with the OLD `scale_read` value, computed twelve lines earlier. The better answer reached the record and nothing else. Found in P5, closed by S5b ② |
+| 24 | **`semantic/skills::BRIEFS` + `_render`** — a 23-entry brief table and the function that renders it, maintained, tested by nobody, and reaching the model never: `load()` reads the `.md` file and `_render` has no production caller. The briefs the model actually gets had drifted from the table — `dimensions.md` still said *"do not write millimetres"*. Found in P4; the `.md` files are the live artifact and were fixed there |
+| 25 | **`ir/features::realizable`** — computed on every feature from `REALIZED_FEATURE_TYPES` and read by no module in the tree. Found in P5 while looking for the guard that keeps an unresolved feature out of the solid; there wasn't one, and `cad/features` now carries it explicitly |
 
 That is not four coincidences. It is what happens when a large tree is written stage-by-stage against
 fixtures and never run end to end on a real page — which is also how a 12-minute job dies on a phone number
@@ -760,7 +764,7 @@ flowchart TD
     A1 --> A2["PAGE NOTES are sheet-scoped · 穴は13φ · t3.2 · material row<br/>they reach EVERY part on that page — why nothing is cropped"]:::ok
     A2 --> A3["PARTS · N across M pages · union-find on what the DRAWING DRAWS<br/>labels ①② · ink connectivity · SHEET 1 OF 3 · quantity ×4 / 2枚"]:::ok
     A3 --> A4["a part is a LABELLING over evidence ids · re-labelling costs zero re-reads"]:::ok
-    AX["➖ DELETE evidence/wire.py::_sized — 'the two largest numbers'<br/>returns 306 × 143 for a 306 × 50 plate · S5 owns this now"]:::del
+    AX["✅ DELETED evidence/wire.py::_sized — 'the two largest numbers'<br/>returned 306 × 143 for a 306 × 50 plate · S5b owns this now"]:::ok
   end
   T8 --> A0
   M5 --> A1
@@ -775,20 +779,20 @@ flowchart TD
     direction TB
     Q1["Qwen + SKILLS · page image + consensus OCR + geometry + holes + scale + spatial"]:::ok
     Q1 --> Q2["21 skills · dimensions holes hole_patterns slots chamfers fillets<br/>counterbores countersinks threads tolerances views relationships<br/>manufacturing welding reference_dimensions handwriting title_block<br/>handedness 勝手違い ordinate flat_pattern 展開 japanese_engineering"]:::ok
-    Q2 --> QS["🟦 port cad_extraction 263 — the SKU reading checklist<br/>family from what is DRAWN · φD穴 is ONE hole, 穴 is never a count<br/>MEASURED: +3 correct fields on 596-BIN"]:::new
-    QS --> Q3["answers in IDS · geometry_refs + linked_ocr<br/>🟨 schema has NO value field — the model cannot report a number it READ"]:::part
-    Q3 --> QV["🟦 schema carries READ VALUES · value_mm diameter_mm thickness_mm<br/>pitch_mm pcd_mm count corner_radius_mm quantity · value_source='read'<br/>bbox/center/points/x/y STAY FORBIDDEN — IoU≈0 is still the reason"]:::new
-    QV --> QP["🟦 payload = id + size + normalised centre over the CAPPED pool<br/>today it is 417 identity-less ids and every wrong guess is deleted"]:::new
+    Q2 --> QS["✅ cad_extraction checklist · family from what is DRAWN<br/>φD穴 is ONE hole, 穴 is never a count · output discipline · SOFT/HARD<br/>⚠ it lives in the .md the model READS — BRIEFS/_render reach nothing, #24"]:::ok
+    QS --> Q3["answers in IDS · geometry_refs + linked_ocr<br/>✅ and in READ VALUES, each stamped value_source='read'"]:::ok
+    Q3 --> QV["✅ schema carries READ VALUES · value_mm diameter_mm thickness_mm<br/>pitch_mm pcd_mm count corner_radius_mm quantity · value_source='read'<br/>bbox/center/points/x/y STAY FORBIDDEN — IoU≈0 is still the reason"]:::ok
+    QV --> QP["✅ payload = id + size + normalised centre over the CAPPED pool<br/>citable pools only · a wrong guess is now MARKED, never deleted"]:::ok
   end
   A4 --> Q1
 
-  subgraph ST5B["5b BIND · NEW STAGE · the centre of the design"]
+  subgraph ST5B["5b BIND · BUILT 2026-09-22 · the centre of the design"]
     direction TB
-    X1["① SCALE HANDSHAKE — port dimension_binding 497<br/>a number belongs to the span whose BAND it sits in<br/>magnitude is the tie-break INSIDE a band, never the rule<br/><b>read value ⟷ measured span → px_per_mm</b>"]:::new
-    X1 --> X2["② MILLIMETRES across the whole pool<br/>the line page.measure was written for and has never executed"]:::new
-    X2 --> X3["③ ROLES · width · height · thickness<br/>from the reader first, band position second, NEVER largest-number"]:::new
-    X3 --> X4["④ RANKED MERGE · operator 6 › ocr_callout=vlm=ink_span 5 ›<br/>ocr_positioned=cv 4 › constraint_graph 3 › guess 1<br/>drop_unresolvable → mark_unresolved · nothing vanishes unrecorded"]:::new
-    X4 --> XC["⑤ CROSS-CHECK every other span · 178 px / 30 mm = 5.93 vs 6.01<br/>agreement = self-consistent · disagreement = a RECORDED DEFECT"]:::new
+    X1["✅ ① SCALE HANDSHAKE · dimension_binding ported into MEASURE<br/>a number belongs to the span whose BAND it sits in<br/>+ page-level: a READ value over the pixels the ink measured<br/><b>the answer on a sheet with zero spans — 596-BIN</b>"]:::ok
+    X1 --> X2["✅ ② MILLIMETRES across the whole pool<br/>the line page.measure was written for and never executed · #23"]:::ok
+    X2 --> X3["✅ ③ ROLES · width · height · thickness<br/>from the reader first, band position second, NEVER largest-number"]:::ok
+    X3 --> X4["✅ ④ RANKED MERGE · operator 6 › ocr_callout=vlm=ink_span 5 ›<br/>ocr_positioned=cv 4 › constraint_graph 3 › guess 1<br/>a TIE does not move the field · mark_unresolved replaces the delete"]:::ok
+    X4 --> XC["✅ ⑤ CROSS-CHECK · run BY resolve, not offered to a caller<br/>agreement = self-consistent · disagreement = a RECORDED DEFECT"]:::ok
   end
   QP --> X1
   M6 --> X1
@@ -868,8 +872,16 @@ proposers, one refiner). Neither is a decision. Four edges carry the design:
 * **`REV → I1`** — operator corrections re-enter at REPRESENT, never at the top. The evidence is already
   extracted and is not re-read.
 
-**Counting the blue boxes: eleven.** One producer (`MS`), one stage (`ST5B`), one repair ladder (`V9`), and
-eight wires. That is the distance between this chart and a working pipeline.
+**Counting the blue boxes: eleven, when this chart was drawn on 2026-09-21.** One producer (`MS`), one
+stage (`ST5B`), one repair ladder (`V9`), and eight wires. That was the distance between the chart and a
+working pipeline.
+
+> **What has closed since, and by whom.** `TC` · `MK` · `MS` in P0–P3 (committed, `22373b71`→`4b92ff63`).
+> `QS` · `QV` · `QP` and the whole of `ST5B`, plus `AX`, on **2026-09-22** — this session. `V9` · `VE` ·
+> `DE` · `BF` and the pool cap exist in the working tree from the concurrent lane and are **not yet
+> committed**; they are not recoloured here, because a box on this chart claims the code was read and
+> those were read only as far as *"it exists and it is wired"*. What remains genuinely blue is **`TQ`** —
+> the Latin re-read rung — and the freehand geometry of **#14**.
 
 **The nine verbs, unchanged from the spec — plus the one that was missing:**
 
@@ -944,8 +956,9 @@ Evidence package, ids minted, roles classified from text, unresolvable links dro
 **Delete `evidence/wire.py::_sized`** — the two-largest-numbers rule. S5 now owns that question, correctly.
 
 ### S4 UNDERSTAND — the semantic lane, with value authority
-Today: coordinate-free, reference-only, schema-constrained to `{feature_type, role, count, geometry_refs,
-linked_ocr, confidence}` with `diameter_mm` explicitly forbidden, and handed a payload of bare ids.
+> **✅ 1–4 BUILT 2026-09-22 · ⬜ 5 (attention) NOT BUILT.** Before: coordinate-free, reference-only,
+> schema-constrained to `{feature_type, role, count, geometry_refs, linked_ocr, confidence}` with
+> `diameter_mm` explicitly forbidden, and handed a payload of bare ids.
 
 1. **The schema carries read values.** Add `value_mm`, `diameter_mm`, `thickness_mm`, `pitch_mm`, `pcd_mm`,
    `count`, `corner_radius_mm`, `quantity` — each stamped `value_source: "read"` and, where one exists, the
@@ -967,9 +980,10 @@ linked_ocr, confidence}` with `diameter_mm` explicitly forbidden, and handed a p
    re-measures, with a `DROP` set that strips every number from the reply. It is wired for holes; widen it.
 
 ### S5 BIND — new, and the centre of the design
-Today this work is scattered across four modules and each does it wrongly: `wire.py::_sized` (two largest
-numbers), `scale.py` (starved of spans), `ir/features.py::_params` (carries only measured mm),
-`represent.py::_link_dims` (needs a role nobody assigns).
+> **✅ BUILT 2026-09-22** as `drawing_pipeline/bind/` — a real stage between INTERPRET and REPRESENT, so
+> the spine is ten. Before, this work was scattered across four modules and each did it wrongly:
+> `wire.py::_sized` (two largest numbers), `scale.py` (starved of spans), `ir/features.py::_params`
+> (carries only measured mm), `represent.py::_link_dims` (needs a role nobody assigns).
 
 One stage, four jobs, in order:
 
@@ -1101,8 +1115,8 @@ flowchart LR
 | **P1** ✅ | call the `ResultCache` that already exists · AST reachability guard over the whole §7A spine | converts a 650 s/page loop into a replay; nothing below can be iterated without it (M4, M5) | **596-BIN 724 s → 133 s, IR byte-identical** | ~1 h |
 | **P2** ✅◐ | mask the text · outline `page_fraction` prior | the logo stops being the part (M7 ✅); the noise is reduced but not removed (M6 ◐ — needs the cap) | **`596-BIN` outline is the plate**; slots 124→83, holes 1327→1090 | ~2 h, **no ports** |
 | **P3** ✅◐ | **span producer** + the handshake wired | **the missing lane.** `spans` has a producer; `scale` and `links` are fed | **`px_per_mm` resolves on real CAD pages** (97.0 / 0.037) and the cross-check flags both as wrong — the binding needs S5 ① | ported 219 + 392 |
-| **P4** | value schema · SKU skill · sized payload · attention | de-risked — the read is already 7/7 (M1) | `9 × 30 × t2`, 2×φ4 + 1×φ5 **in the IR** | port 263 + 483 |
-| **P5** | roles · ranked merge · delete `_sized` | 306 × 143 stops happening | **a solid on the easy tier** | — |
+| **P4** ✅◐ | value schema · SKU skill · sized payload · ~~attention~~ | de-risked — the read is already 7/7 (M1) | the schema, the brief and the payload all carry it; **the `9 × 30 × t2` end-to-end run is UNMEASURED** — no model plane this session | ported 263; **attention not widened** |
+| **P5** ✅ | roles · ranked merge · delete `_sized` · **BIND as a stage** | 306 × 143 stops happening | unit-gated, 14 mutants red; **a solid on the easy tier is unmeasured** | — |
 | **P6** | cap · `no_solid` error · repair ladder · always-emit · seed RNG | noise capped, wrong geometry repaired, nothing ships silently empty | 10-drawing set, suite green twice | port 514 + 1011 + 257 |
 | **P7** | measure | the number that says whether any of this worked | geometry + OCR yield vs the SKU baseline | — |
 
@@ -1298,6 +1312,81 @@ flowchart LR
 > rebuilt-per-node 6.4 s) the bound is 3.5 s. And killing a hung sweep left `arrows.py` **mutated on
 > disk** — the sweep's own anchor assertion caught it on the next run, which is the reason those
 > assertions exist.
+
+> **P4 + P5 LANDED 2026-09-22 — the reader may finally answer, and BIND is a stage.**
+>
+> 🔴 **THE SCHEMA FORBADE ITS OWN ANSWER.** `diameter_mm` sat in `FORBIDDEN` beside `bbox` and `center`,
+> and every brief ended *"do not write millimetres"*. So the one lane that can read `9 × 30 × t2` off a
+> sheet had no field to put it in, and `596-BIN` shipped an IR with one dimension and no sized feature
+> while the model had already read all three. A READ VALUE AND A COORDINATE ARE NOT THE SAME RISK: a
+> model's own bbox scored **IoU≈0** on this stack, so every coordinate-shaped key stays refused **in the
+> schema** — `additionalProperties: false`, not a prompt rule — while a magnitude printed on the sheet
+> arrives stamped `value_source: "read"` with the `linked_ocr` id it came from, and is RANKED against the
+> ink rather than believed.
+>
+> 🔍 **AND THE BRIEF I FIXED WAS NOT THE BRIEF THE MODEL READS.** `semantic/skills` carries a 23-entry
+> `BRIEFS` table and a `_render` that formats it — and `load()` reads the `.md` file, so `_render` has no
+> production caller at all. The two had drifted: `dimensions.md` still said *"do not write millimetres"*
+> after the table no longer did. **#24**, and it was caught only because a test asserted on the rendered
+> text and the live text at once. The `.md` files are the artifact; all 23 now carry the value permission.
+>
+> 🔑 **THE PAYLOAD HAS IDENTITY.** `{"id": "h_004"}` × 417 is a list to guess from. Each citable row now
+> carries its size and a normalised centre — and only the citable pools (`provenance.REFERENCEABLE` plus
+> the outlines), because a feature pointing anywhere else is unresolvable by construction. **The asymmetry
+> is deliberate:** a coarse centre goes IN so the reader can tell one circle from another; §7.3 still
+> refuses to let a coordinate come back OUT. Being shown where something is is not being believed about it.
+>
+> 🟢 **BIND IS A STAGE, AND THE SPINE IS TEN.** `interpret → bind → represent`. Earlier it sees one lane;
+> later the extent it would resolve is already what Stage 7 extruded. Four jobs, in `bind/resolve.py` and
+> `bind/rank.py`:
+>
+> | | |
+> |---|---|
+> | ① scale | the binding's median, the printed 尺度, **and a read value over the pixels the ink measured** — the last is the only one that works on `596-BIN`, which produces zero spans |
+> | ② millimetres | applied across holes · slots · cutouts · scallops, filling only what is absent |
+> | ③ roles | `width`/`height`/`thickness` stamped on the rows bound to each axis — `represent._link_dims` has had `ROLE_PARAMS` all along and has never been handed a role by anything but the model |
+> | ④ merge | §5.2, with every losing disagreement kept in `conflicts` |
+>
+> 🔑 **A TIE DOES NOT MOVE THE FIELD.** `vlm` sits LEVEL with `ink_span`, `sorted` is stable, and the
+> caller lists the deterministic lane first — so a model reading `30` cannot displace a span measured at
+> 29.8, and can only FILL an axis nothing else supplied. That ordering is the whole difference between S4
+> being useful and a lane that scores IoU≈0 on positions deciding a dimension. A joined stamp
+> (`ink_span+ocr_positioned`) ranks at its **worse** half; `extent_source` and `thickness_source` are kept
+> apart, or a `t3.2` token would demote a measured width.
+>
+> 🔴 **#23 — THE BINDING RESOLVED A SCALE AND `page.measure` CONVERTED THE HOLES WITH THE OLD ONE**, from
+> `scale_read`, computed twelve lines earlier. The better answer reached the record and nothing else. That
+> is job ② and it is the reason it exists.
+>
+> 🟢 **`drop_unresolvable` → `mark_unresolved`.** 29 of 40 stored extractions cite an id they never
+> declared, so deletion was the common path, not the rare one — and it destroyed two different things at
+> once. A reader that read `t2.0` and then cited `plate.t` lost the READING along with the bad citation,
+> and the record showed a sheet with no thickness rather than a thickness whose citation was wrong.
+> **THE RECORD WIDENS AND THE SOLID DOES NOT:** `cad/features` skips `resolved: false` and `ir.driving`
+> does too, because a feature with nothing to point at has no geometry to realise and a cut op with no
+> position lands wherever `_centres` guesses. `builder.py`'s *link* features keep the delete. While
+> looking for the guard that already did this, **#25**: `ir/features::realizable` is computed on every
+> feature and read by no module in the tree.
+>
+> 🔍 **ONE MUTANT SURVIVED THE FIRST SWEEP, AND IT IS THE JOKE THIS DOCUMENT WRITES ITSELF.** The
+> cross-check test called `bind.cross_check` directly, so neutering the stage's call to it left the test
+> green — proving the function worked and **not that anything ran it**. A registered, tested, unreached
+> operator, committed inside the test written to prevent one. It now asserts on what `resolve` returns.
+>
+> ⚖️ **One guard was moved rather than met.** `pipeline.py`'s 200-line cap was written for nine stages;
+> ten costs about five more, so the number is 210 with the reason in the assertion, and a function-count
+> check added beside it. Quietly deleting blank lines to clear a threshold is worse than moving it in
+> public. Its real teeth — no crop, no branching — did not move.
+>
+> **GATES:** suite **923 passed · 1 skipped · 0 failed** (from 859), single process — two concurrent
+> pytest runs produce a `MemoryError` that looks exactly like two failing CV tests, and cost a wrong
+> attribution before the isolated run cleared them. **14 mutants proven red.**
+>
+> 🔴 **WHAT IS NOT MEASURED, AND THE CLAIM IS NOT BEING MADE.** There was no model plane this session, so
+> **no drawing has been through this end to end.** The P4 gate — `9 × 30 × t2`, 2×φ4 + 1×φ5 in the IR —
+> is UNMET, and so is P5's solid on the easy tier. What is proven is the machinery and its rules, on
+> fixtures. **The attention widening (S4 item 5) is not built.** Per **L-018**, judge the corpus run that
+> follows on GEOMETRY and text yield, never on a bare score.
 
 **P0 and P1 are an hour each and everything else depends on them.**
 **P2 is the cheapest large win in this document** — it writes no algorithm and ports nothing; it connects a

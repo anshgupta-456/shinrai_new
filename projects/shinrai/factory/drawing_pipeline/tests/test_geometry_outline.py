@@ -1,9 +1,9 @@
-"""§4.3 / 5b — four outline producers always run; absence is an empty set."""
+"""§4.3 / 5b — every outline producer always runs; absence is an empty set."""
 from __future__ import annotations
 
 import numpy as np
 
-from drawing_pipeline.geometry.outline import measure
+from drawing_pipeline.geometry.outline import PRODUCERS, measure
 
 
 def _thick_rectangle():
@@ -15,15 +15,21 @@ def _thick_rectangle():
     return page
 
 
-def test_all_four_producers_are_always_present():
+def test_every_producer_always_runs_and_absence_is_an_empty_set():
+    """The rule is that no pool is ever a MISSING KEY, not that the pools
+    are a particular list.
+
+    This asserted the exact ordered tuple of names, so it failed twice for
+    a producer being ADDED rather than for anything being skipped: once for
+    `interior` (2026-09-22, the pass that traces inside a detected sheet
+    border) and once for `weight` (the thick-ink lane). Neither was the
+    defect the test is for. It now asserts the property: every registered
+    producer is present, the derived `interior` pass is present, and with
+    no pixels every one of them is empty."""
     out = measure(binary=None, segments=())
-    assert tuple(out) == ("vector", "heavy_ink", "contour", "regionprops", "learned", "attention")
-    assert out["contour"] == ()
-    assert out["vector"] == ()
-    assert out["heavy_ink"] == ()
-    assert out["regionprops"] == ()
-    assert out["learned"] == ()
-    assert out["attention"] == ()
+    assert set(PRODUCERS) <= set(out)
+    assert "interior" in out
+    assert all(out[name] == () for name in out), out
 
 
 def test_raster_rectangle_yields_a_closed_outline_vector_stays_empty():

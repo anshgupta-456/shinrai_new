@@ -254,3 +254,28 @@ def _unresolved(votes: dict[str, list[str]], ran: int) -> dict:
 
 
 _FINISH = {True: _settled, False: _unresolved}
+
+
+def prefer_settled(settled: dict, region: dict) -> tuple[str, str | None]:
+    """The ladder's answer, or what the engine already read on the page.
+
+    A FALLBACK, NEVER A VOTE. `settle` needs two engines agreeing within one
+    treatment before it records anything, and that is stronger evidence than
+    a single pass over a whole page — so a settled reading always wins. This
+    only fills a region the ladder left EMPTY, and names which it was.
+
+    It lives here rather than in `pipeline.py` because choosing between two
+    accounts of the same region is this module's business, and because the
+    spine is held under 200 lines by a guard that is right to hold it.
+    """
+    ladder = str(settled.get("text") or "").strip()
+    return _PREFER[len(ladder) > 0](ladder, region)
+
+
+def _page_text(_ladder: str, region: dict) -> tuple[str, str | None]:
+    joined = " ".join(item["text"] for item in (region.get("engine_readings") or ()))
+    return _PAGE_TEXT[len(joined) > 0](joined)
+
+
+_PAGE_TEXT = {True: lambda joined: (joined, "page_context"), False: lambda _j: ("", None)}
+_PREFER = {True: lambda ladder, _r: (ladder, "ladder"), False: _page_text}

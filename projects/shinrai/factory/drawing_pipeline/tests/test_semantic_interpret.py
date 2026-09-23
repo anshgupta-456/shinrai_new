@@ -55,7 +55,15 @@ def test_injected_ask_keeps_a_linked_pattern():
     assert features[0]["page_id"] == "page_001"
 
 
-def test_ghost_geometry_ref_is_dropped_and_empty_feature_dies():
+def test_a_ghost_geometry_ref_is_marked_not_deleted():
+    """P5 ④ — this test pinned the OLD contract and the contract changed.
+
+    MEASURED: 29 of 40 stored extractions cite an id they never declared,
+    so deleting them is the common path and not the rare one. A reading
+    that got its citation wrong and a reading that was never made are
+    different defects; `drop_unresolvable` made them look identical.
+    Stage 7 still refuses to extrude a `resolved: False` row — the record
+    widened, the solid did not."""
     pkg = _pkg(_four_holes(), _phi_ocr())
 
     def ask(**_k):
@@ -66,8 +74,13 @@ def test_ghost_geometry_ref_is_dropped_and_empty_feature_dies():
         )
 
     features = call("semantic.interpret", pkg, ask=ask)
-    assert tuple(item["feature_type"] for item in features) == ("hole",)
-    assert features[0]["geometry_refs"] == ("h1",)
+    by_type = {item["feature_type"]: item for item in features}
+    assert set(by_type) == {"hole_pattern", "invented", "hole"}
+    assert by_type["hole_pattern"]["resolved"] is False
+    assert by_type["hole_pattern"]["unresolved_refs"] == ("ghost_id",)
+    assert by_type["invented"]["resolved"] is False
+    assert by_type["hole"]["geometry_refs"] == ("h1",)
+    assert "resolved" not in by_type["hole"]
 
 
 def test_missing_ask_uses_cpu_when_the_gpu_url_is_empty():
@@ -113,7 +126,14 @@ def test_register_swaps_the_plugin_without_editing_interpret():
     del PLUGINS["other"]
 
 
-def test_coordinate_keys_are_stripped_from_the_answer():
+def test_coordinate_keys_are_stripped_but_a_read_value_is_not():
+    """P4 — `diameter_mm` used to be stripped here beside `bbox`.
+
+    A READ VALUE AND A COORDINATE ARE NOT THE SAME RISK. The model's own
+    boxes scored IoU≈0 on this stack, so positions stay refused; a
+    magnitude printed on the sheet is the one thing this lane reads better
+    than the ink lane measures it, and it now survives to be RANKED
+    against the ink in S5 rather than deleted before anyone can."""
     pkg = _pkg(_four_holes(), _phi_ocr())
 
     def ask(**_k):
@@ -131,7 +151,7 @@ def test_coordinate_keys_are_stripped_from_the_answer():
     features = call("semantic.interpret", pkg, ask=ask)
     assert "bbox" not in features[0]
     assert "center" not in features[0]
-    assert "diameter_mm" not in features[0]
+    assert features[0]["diameter_mm"] == 12
     assert features[0]["geometry_refs"] == ("h1",)
 
 

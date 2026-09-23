@@ -12,13 +12,14 @@ Register another row to change the model without editing interpret.
 from drawing_pipeline.semantic.interpret import interpret
 from drawing_pipeline.semantic.plugins import ask, names as plugin_names, register
 from drawing_pipeline.semantic.plugins import PLUGINS
-from drawing_pipeline.semantic.schema import schema
+from drawing_pipeline.semantic.schema import schema, value_keys
 from drawing_pipeline.semantic.skills import bundle, load
 
 FUNCTIONS = {
     "semantic.interpret": interpret,
     "semantic.ask": ask,
     "semantic.schema": schema,
+    "semantic.value_keys": value_keys,
     "semantic.plugins": plugin_names,
     "plugins.register": register,
     "skills.load": load,

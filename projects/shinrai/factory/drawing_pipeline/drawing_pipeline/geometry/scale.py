@@ -135,10 +135,45 @@ def _mean_spans(ok):
 _MEAN = {True: _mean_spans, False: lambda _ok: _none()}
 
 
-def _bind(spans, regions):
+def _bind(spans, regions, page_shape=None, dpi=200.0):
+    """A number belongs to the line it is WRITTEN ON — see `binding.py`.
+
+    `_one_span` took the region NEAREST THE SPAN'S MIDPOINT, and on a real
+    CAD sheet with 293 OCR rows that is usually some other number: MEASURED
+    97.0 px/mm with a 159.7 % residual on a page whose true scale is about
+    7.9. It is kept below as the fallback for a caller with no page shape,
+    where a containment test cannot be expressed."""
+    return _BOUND[page_shape is not None](spans, regions, page_shape, dpi)
+
+
+def _on_the_line(spans, regions, page_shape, dpi):
+    from drawing_pipeline.geometry.binding import bind as bind_on_the_line
+
+    out = bind_on_the_line(spans, regions, page_shape=page_shape, dpi=dpi)
+    return _WROTE[out["px_per_mm"] is not None](out)
+
+
+def _as_scale(out):
+    return {
+        "px_per_mm": out["px_per_mm"],
+        "source": "dimension_line",
+        "confidence": 0.95,
+        "support": out["support"],
+        "outliers": out["outliers"],
+        "evidence": tuple(row["region_id"] for row in out["bindings"] if row["region_id"]),
+    }
+
+
+_WROTE = {True: _as_scale, False: lambda _out: _none()}
+
+
+def _nearest_midpoint(spans, regions, _page_shape, _dpi):
     scored = tuple(_one_span(span, regions) for span in spans)
     ok = tuple(item for item in scored if item.get("px_per_mm") is not None)
     return _MEAN[len(ok) > 0](ok)
+
+
+_BOUND = {True: _on_the_line, False: _nearest_midpoint}
 
 
 def _choose(filled, _fallback):
@@ -148,12 +183,12 @@ def _choose(filled, _fallback):
 _CHOOSE = {True: _choose, False: lambda _filled, fallback: fallback}
 
 
-def read(ocr_regions, *, dpi=200.0, spans=(), extra=()):
+def read(ocr_regions, *, dpi=200.0, spans=(), extra=(), page_shape=None):
     """`extra` joins the same argmax pool — today the §6.4 ordinate datum,
     which is computed upstream because it also owns the datum evidence.
     A candidate that does not fit loses; nothing gates it out."""
     printed = _FROM[_first_match(ocr_regions) is not None](_first_match(ocr_regions), dpi)
-    bound = _bind(spans, ocr_regions)
+    bound = _bind(spans, ocr_regions, page_shape, dpi)
     pool = (bound, printed) + tuple(extra or ())
     filled = tuple(item for item in pool if item.get("px_per_mm") is not None)
     return _CHOOSE[len(filled) > 0](filled, printed)

@@ -1,4 +1,4 @@
-"""Spec §5 / #10 — nine named stages, one funnel. Absence is an empty collection.
+"""Spec §5 / #10 — ten named stages, one funnel. Absence is an empty collection.
 
 Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
 """
@@ -9,7 +9,7 @@ from pathlib import Path
 from drawing_pipeline.ocr import call as ocr_call
 from drawing_pipeline.runtime.isolate import isolate, staged
 
-STAGES = ("render", "read", "measure", "assemble", "interpret", "represent", "build", "verify", "deliver")
+STAGES = ("render", "read", "measure", "assemble", "interpret", "bind", "represent", "build", "verify", "deliver")
 
 
 def render(job):
@@ -42,6 +42,13 @@ def interpret(job):
     return {**job, "features": features, "interpret_errors": tuple(log)}
 
 
+def bind(job):
+    """A read number meets a measured span — see `bind/resolve.py`."""
+    from drawing_pipeline.bind import call as bind_call
+    bound = bind_call("bind.resolve", job.get("package") or {}, features=job.get("features") or ())
+    return {**job, "package": bound["package"], "features": bound["features"],
+            "bind_report": bound["report"], "bind_defects": bound["defects"]}
+
 def represent(job):
     from drawing_pipeline.ir import call as ir_call
     return {**job, "ir": ir_call("ir.represent", job.get("package") or {}, features=job.get("features") or (), assignment=job.get("assignment"))}
@@ -53,12 +60,13 @@ def build(job):
 
 
 def verify(job):
+    """Judge, repair, rebuild, judge again — see `cad/repair.py`."""
     from drawing_pipeline.cad import call as cad_call
-    return {**job, "verify_report": cad_call("cad.validate", job)}
+    return {**job, **cad_call("cad.verify_and_repair", job)}
 def deliver(job):
     from drawing_pipeline.cad import call as cad_call
     return {**job, **cad_call("cad.deliver", job)}
-STAGE_FNS = dict(zip(STAGES, (render, read, measure, assemble, interpret, represent, build, verify, deliver)))
+STAGE_FNS = dict(zip(STAGES, (render, read, measure, assemble, interpret, bind, represent, build, verify, deliver)))
 
 def run(document_id, **job):
     state = {
@@ -66,7 +74,7 @@ def run(document_id, **job):
         "out_dir": job.get("out_dir"), "readers": job.get("readers"), "assignment": job.get("assignment"),
         "paddle_url": job.get("paddle_url") or "", "uocr_url": job.get("uocr_url") or "",
         "interpret_url": job.get("interpret_url") or "", "read_cache_dir": job.get("read_cache_dir") or "",
-        "pdftext": job.get("pdftext") or (), "features": (), "package": None, "ir": None,
+        "pdftext": job.get("pdftext") or (), "features": (), "package": None, "ir": None, "bind_report": (),
         "cad": (), "verify_report": {}, "cam_records": (), "ask": job.get("ask"), "plugin": job.get("plugin"),
         "interpret_errors": (), "stage_errors": (),
     }
@@ -97,13 +105,13 @@ _PDFTEXT = {True: _extract_pdf, False: lambda _source: ()}
 
 
 def _from_raster(page):
-    import cv2
     from drawing_pipeline.preprocess import preprocess
+    from drawing_pipeline.runtime.images import read_gray, read_rgb
     path = str(page.image_path)
-    gray = cv2.imread(path, cv2.IMREAD_GRAYSCALE)
+    gray = read_gray(path)
     return {
         "page_id": page.page_id, "page_number": page.page_number, "image_path": path,
-        "gray": gray, "binary": gray, "rgb": cv2.cvtColor(cv2.imread(path, cv2.IMREAD_COLOR), cv2.COLOR_BGR2RGB),
+        "gray": gray, "binary": gray, "rgb": read_rgb(path),
         "dpi": page.dpi, "native_dpi_x": page.native_dpi_x, "native_dpi_y": page.native_dpi_y,
         "rotation": page.page_rotate, "page_size": (page.width_px, page.height_px),
         "segments": page.vector_segments, "variants": preprocess(page),
@@ -118,9 +126,9 @@ def _pixels(page):
 
 
 def _load(page):
+    from drawing_pipeline.runtime.images import read_gray
     path = page.get("image_path")
-    import cv2
-    return {True: lambda: cv2.imread(str(path), cv2.IMREAD_GRAYSCALE), False: lambda: None}[bool(path)]()
+    return {True: lambda: read_gray(path), False: lambda: None}[bool(path)]()
 
 
 def _read_isolated(page, job):
@@ -161,16 +169,19 @@ _PAIR = {True: _given_readers, False: _live_readers}
 
 
 def _ocr_row(region, row):
+    """Settled if the ladder settled, else the page read — `prefer_settled`."""
     settled = ocr_call("consensus.settle", row["readings"])
-    folded = ocr_call("normalize", settled.get("text") or "")
+    text, source = ocr_call("consensus.prefer_settled", settled, region)
+    folded = ocr_call("normalize", text)
     return {
-        "id": region["id"], "text": settled.get("text") or "", "original_text": settled.get("text") or "",
+        "id": region["id"], "text": text, "original_text": text,
         "normalized_text": folded["normalized_text"], "language": folded.get("language"), "bbox": region["final_bbox"],
         "consensus": settled.get("consensus"), "agreement": settled.get("agreement"), "iterations": settled.get("treatments_run"),
+        "text_source": source,
     }
 
 
-def _run_measure(page):
+def _measure_one(page):
     from drawing_pipeline.geometry import call as geometry_call
     existing = page.get("measure")
     binary = page.get("binary")
@@ -186,8 +197,6 @@ def _run_measure(page):
         ),
     }[existing is not None]()
     return {**page, "measure": pool}
-def _measure_one(page):
-    return _run_measure(page)
 
 
 __all__ = ["FUNCTIONS", "STAGES", "call", "run"]

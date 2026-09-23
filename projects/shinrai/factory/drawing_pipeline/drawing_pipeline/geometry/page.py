@@ -11,6 +11,9 @@ from __future__ import annotations
 
 from drawing_pipeline.geometry.annotations import measure as annotations_measure
 from drawing_pipeline.geometry.arrows import measure as arrows_measure
+from drawing_pipeline.geometry.binding import bind as binding_bind
+from drawing_pipeline.geometry.binding import outline_scale_candidate
+from drawing_pipeline.geometry.cap import pools as cap_pools
 from drawing_pipeline.geometry.components import measure as components_measure
 from drawing_pipeline.geometry.contrib import edlines, fld
 from drawing_pipeline.geometry.corners import measure as corners_measure
@@ -35,6 +38,7 @@ from drawing_pipeline.geometry.scale import read as scale_read
 from drawing_pipeline.geometry.scallops import measure as scallops_measure
 from drawing_pipeline.geometry.skew import measure as skew_measure
 from drawing_pipeline.geometry.slots import measure as slots_measure
+from drawing_pipeline.geometry.spans import arrow_confirmed as spans_arrow_confirmed
 from drawing_pipeline.geometry.spans import measure as spans_measure
 from drawing_pipeline.geometry.spans import report as spans_report
 from drawing_pipeline.geometry.spatial import measure as spatial_measure
@@ -62,6 +66,8 @@ KEYS = (
     "hatch",
     "ordinate",
     "scale",
+    "extent",
+    "capped",
     "spans",
     "span_report",
     "spatial",
@@ -96,6 +102,8 @@ def empty():
         "hatch": (),
         "ordinate": {},
         "scale": {},
+        "extent": {},
+        "capped": {},
         "spatial": {},
         "links": (),
         "annotations": (),
@@ -106,6 +114,36 @@ def empty():
         "views": (),
         "faces": {},
     }
+
+
+def _text_of(region):
+    return str(region.get("normalized_text") or region.get("text") or "")
+
+
+def _ring_bbox(outline):
+    """(x0, y0, x1, y1) of the chosen outline, or None when there is none.
+
+    `pick` returns a ring of `points`; it does not carry a `bbox` key, and a
+    consumer that reads `outline["bbox"]` gets None on every real page."""
+    pts = tuple((outline or {}).get("points") or ())
+    return _RING[len(pts) > 0](pts)
+
+
+_RING = {
+    True: lambda pts: (
+        min(float(p[0]) for p in pts), min(float(p[1]) for p in pts),
+        max(float(p[0]) for p in pts), max(float(p[1]) for p in pts),
+    ),
+    False: lambda _pts: None,
+}
+
+
+def _ring_wh(outline):
+    box = _ring_bbox(outline)
+    return _WH[box is not None](box)
+
+
+_WH = {True: lambda box: (box[2] - box[0], box[3] - box[1]), False: lambda _box: None}
 
 
 def _ids(prefix, entities):
@@ -245,7 +283,6 @@ def measure(
     # `px_per_mm` could only ever come from a printed 尺度 token. A caller's
     # spans still win: this fills the gap, it does not overrule evidence.
     spans = tuple(spans) or spans_measure(page, dpi=dpi)
-    span_report = spans_report(page, dpi=dpi)
     _mask = {"regions": ocr_regions, "text": split["text"], "components": components}
     inked = text_mask(page, **_mask)
     inked_gray = text_mask(gray, **_mask)
@@ -257,6 +294,14 @@ def measure(
         segments=segments,
         learned=learned or sam_rings,
         attention=attention_hints,
+        # The thick-ink lane asks how wide a stroke is in MILLIMETRES, so it
+        # needs the page's own resolution. Withheld, it assumes 200 and the
+        # filter stops filtering on any finer scan.
+        dpi=dpi,
+        # ...and it reads the ink BEFORE the text mask, because the mask
+        # paints over the box a number was found in and a dimension number
+        # is written across the edge it measures.
+        raw=page,
     )
     outline = outline_pick(outline_candidates, page_shape=getattr(page, 'shape', None))
     holes = _ids("h", holes_measure(gray=inked_gray if inked_gray is not None else inked))
@@ -270,10 +315,40 @@ def measure(
     corners = corners_measure(page)
     skew = skew_measure(page)
     arrows = arrows_measure(inked, segments=line_seeds, components=components)
+    # A dimension line ends in an arrowhead; a ruled table line does not.
+    # Recorded, acted on by nobody -- see `spans.arrow_confirmed`.
+    span_report = {
+        **spans_report(page, dpi=dpi),
+        "arrows": len(arrows),
+        "arrow_confirmed": spans_arrow_confirmed(spans, arrows, dpi=dpi),
+    }
     hatch = hatch_measure(line_seeds)
     ordinate = ordinate_measure(ocr_regions, spans=spans)
+    # THE OUTLINE'S OWN AXES ARE A SCALE CANDIDATE, so the binding runs FIRST
+    # and its answer joins the pool. It used to run only AFTER `scale_read`,
+    # taking the decided scale as `known_px_per_mm` -- so the lane that knows
+    # the part is 72 mm across could never say how big a millimetre is, and
+    # the page fell through to a printed 尺度 its own ink contradicts by 21 %.
+    axes = binding_bind(
+        spans, ocr_regions, page_shape=getattr(page, 'shape', None), dpi=dpi,
+        outline=_ring_bbox(outline), outline_px=_ring_wh(outline),
+    )
     scale = scale_read(
-        ocr_regions, dpi=dpi, spans=spans, extra=(ordinate_scale_candidate(ordinate),)
+        ocr_regions, dpi=dpi, spans=spans, page_shape=getattr(page, 'shape', None),
+        extra=(
+            ordinate_scale_candidate(ordinate),
+            outline_scale_candidate(axes, _ring_wh(outline), dpi=dpi),
+        ),
+    )
+    # THE EXTENT, FROM THE INK THAT MEASURES IT. `wire._sized` took the two
+    # largest bare numbers anywhere on the sheet and called the bigger one
+    # width — a lottery on a page with 293 OCR rows. A span whose ends ARE
+    # the outline's edges names that axis whatever the number says, so the
+    # width comes from the line that measures the width or from nowhere.
+    extent = binding_bind(
+        spans, ocr_regions, page_shape=getattr(page, 'shape', None), dpi=dpi,
+        outline=_ring_bbox(outline), outline_px=_ring_wh(outline),
+        known_px_per_mm=(scale or {}).get("px_per_mm"),
     )
     hints = look(overlay=_overlay(holes), post=post)
 
@@ -284,6 +359,17 @@ def measure(
 
     attention = apply_attention(hints=hints, existing=holes, measure_crop=_crop_holes)
     holes = _ids("h", _merge_holes(holes, _ids("a", attention["new"])))
+    # THE CAP. MEASURED on a real CAD sheet the ink lane fits 3398 circles
+    # on page 1 and 3343 on page 2 — glyphs, hatching and every arc of the
+    # part — and all of them reach the IR. `cap.pools` removes only what
+    # the evidence refutes and says what it removed. It runs AFTER the
+    # attention merge, so nothing a later lane adds escapes it, and BEFORE
+    # `_with_scale`, so millimetres are only computed for survivors.
+    capped = cap_pools(
+        holes, slots, cutouts, outline_bbox=_ring_bbox(outline),
+        ocr_text=" ".join(_text_of(region) for region in ocr_regions), dpi=dpi,
+    )
+    holes, slots, cutouts = capped["holes"], capped["slots"], capped["cutouts"]
     holes = _with_scale(holes, scale)
     ordinate = {
         **ordinate,
@@ -298,7 +384,7 @@ def measure(
     cutouts = _scaled(cutouts, scale, _box_mm, ("width_px", "height_px"))
     stamps = stamps_measure(holes, rgb=rgb)
     spatial = spatial_measure(_spatial_entities(holes), binary=page, outline=outline)
-    links = links_measure(ocr_regions, holes, spans=spans, leaders=leaders, binary=page)
+    links = links_measure(ocr_regions, holes, spans=spans, leaders=leaders, binary=page, dpi=dpi)
     annotations = _ann(rgb, ocr_regions, holes)
     freehand = _fh(page)
     faces = faces_measure(page)
@@ -332,6 +418,8 @@ def measure(
         "hatch": hatch,
         "ordinate": ordinate,
         "scale": scale,
+        "extent": extent,
+        "capped": capped["report"],
         "spans": spans,
         "span_report": span_report,
         "spatial": spatial,

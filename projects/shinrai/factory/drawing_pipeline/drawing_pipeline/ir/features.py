@@ -7,7 +7,7 @@ Kernel SemanticFeature is not in this checkout. Field names match the
 """
 from __future__ import annotations
 
-from drawing_pipeline.evidence.provenance import drop_unresolvable, index as provenance_index, mint
+from drawing_pipeline.evidence.provenance import index as provenance_index, mark_unresolved, mint
 from drawing_pipeline.ir.engineering_ir import parse_feature
 
 from drawing_pipeline.ir.relationships import PAIRWISE_TYPES, RELATIONSHIP_TYPES
@@ -59,7 +59,7 @@ def features(package, features=(), **_k):
             and item.get("feature_type") not in PAIRWISE_TYPES
         )
     )
-    kept = drop_unresolvable(rows, idx)
+    kept = mark_unresolved(rows, idx)
     return tuple(_one(row, idx, index) for index, row in enumerate(kept, 1))
 
 
@@ -88,9 +88,25 @@ def _one(row, idx, index):
     )
 
 
-#: (evidence key, param name). Only MEASURED values travel — the pixel
-#: fields stay behind in LOOK. Carrying diameter alone meant an aperture
-#: reached §11.7 with no XL to fill, so its CAM record was a zero-sized box.
+#: (evidence key, param name). Measured values travel, AND the provenance of
+#: a value that travels — the pixel fields stay behind in LOOK. Carrying
+#: diameter alone meant an aperture reached §11.7 with no XL to fill, so its
+#: CAM record was a zero-sized box.
+#:
+#: `extent_source` is here because a width with no account of where it came
+#: from cannot be read back, which is the thing `wire._measured` already
+#: warns about in the sentence above its own rank: "a span on the outline's
+#: edges is `ink_span`, a number beside the edge is `ocr_positioned`, and a
+#: job record that calls them the same thing cannot be read back."
+#:
+#: It was missing, and the shape of the gap hid it: `cad/repair.py` writes
+#: `params` DIRECTLY, so a repaired part stamped `hole_handshake` /
+#: `nominal_scale` / `ink_span` and `test_pipeline` asserted it — while
+#: every part that needed no repair came through this allowlist and lost
+#: the field. MEASURED on the 2026-09-22 corpus rerun: both drawings
+#: shipped `extent_source: [None]` beside a real extent, so the ledger
+#: could not say whether a number was a measured span (rank 5) or the
+#: outline's pixels over a scale (rank 4).
 CARRIED = (
     ("diameter_mm", "diameter_mm"),
     ("width_mm", "width_mm"),
@@ -98,6 +114,7 @@ CARRIED = (
     ("thickness_mm", "thickness_mm"),
     ("shape", "shape"),
     ("angle", "angle_deg"),
+    ("extent_source", "extent_source"),
 )
 
 

@@ -73,13 +73,18 @@ BRIEFS = {
     ),
     "dimensions": (
         "An OCR row that states a size on geometry already in the package.",
-        "The OCR id as `linked_ocr`. The measured entity as `geometry_refs`.",
-        "Do not re-bind φ12. Do not write millimetres. Stage 4 already bound or refused.",
+        "The OCR id as `linked_ocr`, the measured entity as `geometry_refs`, "
+        "the stated magnitude as `value_mm` with `value_source: read`, and "
+        "`role` when the row names the overall width, height or thickness.",
+        "Do not re-bind φ12. Do not convert, scale or infer a value — only a "
+        "number printed on the sheet. Stage 3 owns where the line is.",
     ),
     "holes": (
         "A circle linked to a hole callout (φ, 穴).",
-        "The hole id. Keep Stage 4 `diameter_mm` on that id.",
-        "Not a boss. Not a radius callout. Do not write a centre.",
+        "The hole id, and the callout's stated `diameter_mm` with "
+        "`value_source: read` when the sheet prints one.",
+        "Not a boss. Not a radius callout. Do not write a centre — a stated "
+        "diameter says how big, never where.",
     ),
     "hole_patterns": (
         "`4-φ12` plus four `same_radius` / `rectangular_arrangement` members.",
@@ -193,9 +198,30 @@ def _render(name):
         f"## Cite\n{cite}\n\n"
         f"## Never\n{never}\n\n"
         f"{_RULE}"
-        "Answer in geometry_refs and linked_ocr ids only.\n"
-        "Do not write bbox, center, points, x, y, or diameter_mm.\n"
+        f"{_VALUES}"
+        "Cite in geometry_refs and linked_ocr ids only.\n"
+        "Do not write bbox, center, points, x, y, cx, cy, width_px, height_px "
+        "or radius_px. You do not know where anything is; the ink lane does.\n"
     )
+
+
+#: THE ONE INSTRUCTION THAT WAS MISSING. Every brief used to end with
+#: "do not write millimetres" and `diameter_mm` was refused by the schema,
+#: so a reader that had correctly read `9 × 30 × t2` off `596-BIN` had no
+#: field to answer in and the IR shipped with no sized feature.
+#:
+#: The permission is narrow on purpose: a value is reportable when it is
+#: WRITTEN on the sheet and the reader can name the row it read it from.
+#: A value without `linked_ocr` cannot be ranked against the ink in S5 and
+#: is a guess wearing a number's clothes.
+_VALUES = (
+    "Report a number you READ on the sheet in its own field — value_mm, "
+    "diameter_mm, thickness_mm, pitch_mm, pcd_mm, corner_radius_mm or "
+    "quantity — with value_source set to `read` and linked_ocr naming the "
+    "row you read it from.\n"
+    "Do not compute, scale, convert or estimate a value. If the sheet does "
+    "not state it, leave the field out; the ink lane measures it.\n"
+)
 
 
 def bundle():

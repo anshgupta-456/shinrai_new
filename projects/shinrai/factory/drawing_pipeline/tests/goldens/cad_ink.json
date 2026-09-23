@@ -4,9 +4,6 @@
   "parts": 1,
   "cam_primitives": [
     "circle",
-    "circle",
-    "circle",
-    "circle",
     "rectangle"
   ],
   "verify_status": "proposed",

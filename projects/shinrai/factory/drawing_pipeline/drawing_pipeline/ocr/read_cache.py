@@ -26,6 +26,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import pathlib
 
 from drawing_pipeline.runtime.cache import ResultCache, cache_key
 
@@ -39,6 +40,41 @@ def _digest(parts):
     return hashlib.sha256(json.dumps([str(p) for p in parts]).encode("utf-8")).hexdigest()[:16]
 
 
+#: The modules that turn raw detections into the rows this cache stores.
+#:
+#: The key covered the pixels, treatments, engines, URLs and dpi —
+#: everything about how a page is READ, and nothing about how those
+#: detections become ROWS. MEASURED 2026-09-22: `regions.form` began
+#: keeping each engine's own text and `_ocr_row` began falling back to it,
+#: taking a page from 1 non-empty row to 4 including the `尺度1:1.5` token
+#: that resolves the drawing's scale — and every cached entry still
+#: replayed the OLD rows. A corpus re-run would have shown none of it and
+#: reported the old numbers as new.
+#:
+#: This module's own contract, one paragraph up: "Change any of them and
+#: this must miss, because a hit would otherwise serve an answer the
+#: current pipeline cannot produce."
+#: `region_refiner.py` joined them 2026-09-23. It decides WHICH regions ride
+#: the treatment grid, so it changes the readings a page comes back with --
+#: and a cached entry made before that decision would replay a read the
+#: current ladder would never produce. Exactly the failure the paragraph
+#: above records, one module along.
+DERIVED_FROM = ("regions.py", "consensus.py", "region_refiner.py")
+
+
+def _source_digest():
+    """The derivation's own source, so the key moves when it does.
+
+    Coarse on purpose: a comment edit busts the cache and costs a re-read,
+    which is the safe direction. The unsafe direction is serving rows the
+    current code would never produce."""
+    here = pathlib.Path(__file__).resolve().parent
+    return _digest(tuple(
+        hashlib.sha256((here / name).read_bytes()).hexdigest()
+        for name in DERIVED_FROM
+    ))
+
+
 def _identity():
     """What the answer depends on, beside the pixels."""
     from drawing_pipeline.ocr.region_refiner import ENGINES, TREATMENTS, UOCR_TREATMENTS
@@ -46,6 +82,7 @@ def _identity():
     return {
         "treatments": _digest(TREATMENTS + ("|",) + UOCR_TREATMENTS),
         "engines": _digest(ENGINES),
+        "derivation": _source_digest(),
     }
 
 
@@ -70,7 +107,10 @@ def key_for(page, job):
     return cache_key(
         _pixels_hash(page),
         ident["treatments"],
-        ident["engines"],
+        # The engines AND the code that turns their detections into rows.
+        # `cache_key` takes five slots, and how a row is derived belongs
+        # with what produced it rather than in a slot of its own.
+        _digest((ident["engines"], ident["derivation"])),
         _digest((job.get("paddle_url") or "", job.get("uocr_url") or "")),
         _digest((page.get("dpi") or 200.0, page.get("rotation") or 0)),
     )

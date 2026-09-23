@@ -1,0 +1,363 @@
+{
+  "_why": "What the DRAWINGS say, read off the sheets by a human on 2026-09-07. CORRECTED the same day by 610a38c0, which split every customer STL into connected bodies: the solids are NESTS, not other parts. easy_drawing_1 is two bodies, 80x80x8 and 72x54x8 -- exactly the two sheets we hold, so nothing here is from a sheet we were never sent. normaldrawing_1 is five bodies whose plate is 1150 x 550 x 3.2 (the 551 printed on that sheet is the R551 arc label, not the height) plus the channels and angle noted at its foot. normaldrawing_2 is four bodies: parts 1, 3, 4 and part 5's 760 mm tube. Only complex_drawing_2's remains a different object -- the FORMED panel at 15 mm deep against a flat 2.0 mm sheet. Score with stl_ground_truth.compare_multibody, which matches our solid to the body it fits best; a whole-file bbox against a nest can never match one drawing. EXTENDED 2026-09-10 with the eight 3d_* sheets, read the same way. Five carry a handwritten flat-blank note at the foot (e.g. '9t x 100 x 446 = 2枚 黒皮') which is what the pipeline is asked to model, while their STL is the formed or welded part — 3d_3_1 and 3d_3_3 are read EXACTLY right by the pipeline and scored FAIL by the STL gate for it. 3d_1 is deliberately absent: its own read is broken (pixel coordinates escaping as millimetres) and no truth was entered for a sheet not read by hand. 3d_2 and 3d_5 are the same drawing; their thickness is left null because the scan does not settle it.",
+  "_units": "mm",
+  "sheets": {
+    "complex_drawing_1": {
+      "pages": [
+        {
+          "page": 0,
+          "part": "101 底板 (A) SDR-SGA",
+          "outline_mm": [
+            495.0,
+            660.0
+          ],
+          "thickness_mm": 6.0,
+          "thickness_note": "t6",
+          "hole_callouts": [
+            "3-M10",
+            "4-M10",
+            "2-M8",
+            "2-M10",
+            "2-M10",
+            "4-M8",
+            "2-M10"
+          ],
+          "stl_matches_sheet": true,
+          "notes": "Handwritten fax. 495 carries a revision triangle; OCR reads it as garbage."
+        }
+      ]
+    },
+    "complex_drawing_2": {
+      "pages": [
+        {
+          "page": 0,
+          "part": "CR Arピュリファイアパネル #7",
+          "outline_mm": [
+            500.0,
+            480.0
+          ],
+          "thickness_mm": 2.0,
+          "thickness_note": "t=2.0mm",
+          "hole_callouts": [
+            "2-□101.6×370",
+            "8-M4",
+            "14-M4",
+            "4-10×20長孔",
+            "2-6×12長孔"
+          ],
+          "multi_part": true,
+          "stl_matches_sheet": false,
+          "notes": "One main panel plus three bracket parts and a formed edge view. STL is the formed panel."
+        }
+      ]
+    },
+    "easy_drawing_1": {
+      "pages": [
+        {
+          "page": 0,
+          "part": "25A (Pシリーズ) 自動弁用－特殊フランジ板 1/6",
+          "outline_mm": [
+            80.0,
+            80.0
+          ],
+          "thickness_mm": 8.0,
+          "thickness_note": "SUS304 No1 t8",
+          "hole_callouts": [
+            "4-M8タップ",
+            "4-M5タップ",
+            "φ12"
+          ],
+          "stl_matches_sheet": true
+        },
+        {
+          "page": 1,
+          "part": "same order, sheet 6/6",
+          "outline_mm": [
+            72.0,
+            54.0
+          ],
+          "thickness_mm": 8.0,
+          "thickness_note": "SUS304 No1 t8",
+          "hole_callouts": [
+            "4-φ5.5キリ",
+            "φ30"
+          ],
+          "stl_matches_sheet": true
+        }
+      ],
+      "notes": "Printed CAD, clean. The STL is a NEST of both sheets we hold: bodies 80 x 80 x 8 and 72 x 54 x 8. Six parts were quoted; the four sheets we do not have are not in this solid."
+    },
+    "normaldrawing_1": {
+      "pages": [
+        {
+          "page": 0,
+          "part": "saddle plate, qty 3",
+          "outline_mm": [
+            1150.0,
+            550.0
+          ],
+          "thickness_mm": 3.2,
+          "thickness_note": "材料:3.2t",
+          "hole_callouts": [
+            "4-φ13",
+            "2-φ10"
+          ],
+          "cutouts": [
+            "R551/R576 arc, 30° + 45° + 45°"
+          ],
+          "stl_matches_sheet": true,
+          "notes": "The STL's largest body IS this plate at 1150 x 550 x 3.2; the other four are the [ 57x50x100 x3 and L 57x40 x1 written at the foot of the sheet. The sheet's printed 551 is the R551 arc, not the height."
+        }
+      ]
+    },
+    "normaldrawing_2": {
+      "pages": [
+        {
+          "page": 0,
+          "part": "① ミガキ t1.6, qty 16",
+          "outline_mm": [
+            110.0,
+            110.0
+          ],
+          "thickness_mm": 1.6,
+          "thickness_note": "t1.6",
+          "hole_callouts": [
+            "3-φ8.2穴"
+          ],
+          "cutouts": [
+            "corner R5 cut",
+            "切欠 1.6x20x2"
+          ],
+          "stl_matches_sheet": true
+        },
+        {
+          "page": 0,
+          "part": "② triangle t1.6, qty 16",
+          "outline_mm": [
+            90.0,
+            90.0
+          ],
+          "thickness_mm": 1.6,
+          "thickness_note": "t1.6",
+          "hole_callouts": [],
+          "stl_matches_sheet": true
+        },
+        {
+          "page": 1,
+          "part": "③ ミガキ t3.2, qty 16",
+          "outline_mm": [
+            110.0,
+            110.0
+          ],
+          "thickness_mm": 3.2,
+          "thickness_note": "t3.2",
+          "hole_callouts": [
+            "3-φ8.9穴",
+            "3-φ4.2穴",
+            "2-φ2.9"
+          ],
+          "cutouts": [
+            "corner R5",
+            "corner chamfer"
+          ],
+          "stl_matches_sheet": true
+        },
+        {
+          "page": 1,
+          "part": "④ ミガキ t3.2, qty 16",
+          "outline_mm": [
+            12.9,
+            12.9
+          ],
+          "thickness_mm": 3.2,
+          "thickness_note": "t3.2",
+          "hole_callouts": [
+            "M8タップ"
+          ],
+          "stl_matches_sheet": true
+        },
+        {
+          "page": 1,
+          "part": "⑤ 角パイプ t1.6 x 16 x 16 x 760, 16本",
+          "outline_mm": [
+            760.0,
+            16.0
+          ],
+          "thickness_mm": 1.6,
+          "thickness_note": "t1.6",
+          "hole_callouts": [],
+          "stl_matches_sheet": true,
+          "notes": "This is where the STL's 761.6 comes from: 760 tube + wall."
+        }
+      ],
+      "notes": "Handwritten notebook sketch, two pages, five parts. The STL is a nest of four bodies: part 5's 761.6 tube, part 3 at 110x110x3.2, part 1 at 110x110x1.6 and part 4 at 12.9x12.9x3.2."
+    },
+    "3d_3_1": {
+      "pages": [
+        {
+          "part": "シリンダ取付BKT (cylinder mounting bracket) SS41",
+          "outline_mm": [
+            446.0,
+            100.0
+          ],
+          "thickness_mm": 9.0,
+          "thickness_note": "9t x 100 x 446 = 2枚 黒皮 (handwritten, foot of sheet)",
+          "hole_callouts": [
+            "8-7キリ",
+            "4-M8",
+            "2-12キリ"
+          ],
+          "stl_matches_sheet": false,
+          "notes": "The handwritten note at the foot of the sheet gives the FLAT BLANK, which is what the pipeline is asked for. The customer STL is the FORMED/WELDED part, so the STL gate scores a correct flat read as a failure. STL is the formed bracket at 360 x 100 x 49."
+        }
+      ]
+    },
+    "3d_3_2": {
+      "pages": [
+        {
+          "part": "スライドベース (slide base) SS41",
+          "outline_mm": [
+            360.0,
+            100.0
+          ],
+          "thickness_mm": 9.0,
+          "thickness_note": "9t x 100 x 360 = 2枚 黒皮 (handwritten, foot of sheet)",
+          "hole_callouts": [
+            "8-7キリ",
+            "4-M8",
+            "8-M6",
+            "2-φ42"
+          ],
+          "stl_matches_sheet": false,
+          "notes": "The handwritten note at the foot of the sheet gives the FLAT BLANK, which is what the pipeline is asked for. The customer STL is the FORMED/WELDED part, so the STL gate scores a correct flat read as a failure. STL is the assembly (T-profile, 49 tall); the side view's 12 and 44 are the web, not the plate thickness."
+        }
+      ]
+    },
+    "3d_3_3": {
+      "pages": [
+        {
+          "part": "シリンダ取付BKT (cylinder mounting bracket) SS41",
+          "outline_mm": [
+            310.0,
+            100.0
+          ],
+          "thickness_mm": 9.0,
+          "thickness_note": "9t x 100 x 310 = 1枚 黒皮 (handwritten, foot of sheet)",
+          "hole_callouts": [
+            "4-M8",
+            "8-M6",
+            "4-M10",
+            "2-φ42",
+            "φ40"
+          ],
+          "stl_matches_sheet": false,
+          "notes": "The handwritten note at the foot of the sheet gives the FLAT BLANK, which is what the pipeline is asked for. The customer STL is the FORMED/WELDED part, so the STL gate scores a correct flat read as a failure. STL is the formed bracket at 360 x 100 x 49."
+        }
+      ]
+    },
+    "3d_4": {
+      "pages": [
+        {
+          "part": "フランジ円板 (flange disk)",
+          "outline_mm": [
+            128.0,
+            128.0
+          ],
+          "thickness_mm": 6.0,
+          "thickness_note": "板厚 6 t x 20枚",
+          "hole_callouts": [
+            "4-φ10 穴 on P.C.D.90",
+            "φ32 穴"
+          ],
+          "stl_matches_sheet": true,
+          "notes": "Disk of φ128; the bounding box of a φ128 disk is 128 x 128."
+        }
+      ]
+    },
+    "3d_4_1": {
+      "pages": [
+        {
+          "part": "リブ (rib / gusset)",
+          "outline_mm": [
+            70.0,
+            150.0
+          ],
+          "thickness_mm": 9.0,
+          "thickness_note": "A x B x a x b = 70 x 150 x 15 x 15,板厚 9, 数量 4",
+          "hole_callouts": [],
+          "stl_matches_sheet": true,
+          "cutouts": [
+            "C25 chamfer"
+          ],
+          "notes": "Chamfer C25. Cut by gas/laser per the sheet."
+        }
+      ]
+    },
+    "3d_2": {
+      "pages": [
+        {
+          "part": "part 1 (formed, side view shows a bend)",
+          "outline_mm": [
+            150.0,
+            90.0
+          ],
+          "thickness_mm": null,
+          "thickness_note": "SUS304 2B; gauge unread",
+          "hole_callouts": [
+            "4-5φ",
+            "φ25.4"
+          ],
+          "stl_matches_sheet": false,
+          "notes": "Thickness is not confidently readable on this scan (the material note reads 'SUS304 2B' with a following mark that could be a gauge or a quantity), so it is left null and this page is NOT scored rather than guessed at. The side view prints 44, and the STL is [171, 90, 45.5] — the FORMED part."
+        },
+        {
+          "part": "part 2",
+          "outline_mm": [
+            170.0,
+            125.0
+          ],
+          "thickness_mm": null,
+          "thickness_note": "SUS304 2B; gauge unread",
+          "hole_callouts": [
+            "φ10"
+          ],
+          "stl_matches_sheet": false,
+          "notes": "Thickness is not confidently readable on this scan (the material note reads 'SUS304 2B' with a following mark that could be a gauge or a quantity), so it is left null and this page is NOT scored rather than guessed at."
+        }
+      ]
+    },
+    "3d_5": {
+      "pages": [
+        {
+          "part": "part 1 (formed, side view shows a bend)",
+          "outline_mm": [
+            150.0,
+            90.0
+          ],
+          "thickness_mm": null,
+          "thickness_note": "SUS304 2B; gauge unread",
+          "hole_callouts": [
+            "4-5φ",
+            "φ25.4"
+          ],
+          "stl_matches_sheet": false,
+          "notes": "Thickness is not confidently readable on this scan (the material note reads 'SUS304 2B' with a following mark that could be a gauge or a quantity), so it is left null and this page is NOT scored rather than guessed at. The side view prints 44, and the STL is [171, 90, 45.5] — the FORMED part."
+        },
+        {
+          "part": "part 2",
+          "outline_mm": [
+            170.0,
+            125.0
+          ],
+          "thickness_mm": null,
+          "thickness_note": "SUS304 2B; gauge unread",
+          "hole_callouts": [
+            "φ10"
+          ],
+          "stl_matches_sheet": false,
+          "notes": "Thickness is not confidently readable on this scan (the material note reads 'SUS304 2B' with a following mark that could be a gauge or a quantity), so it is left null and this page is NOT scored rather than guessed at."
+        }
+      ]
+    }
+  }
+}

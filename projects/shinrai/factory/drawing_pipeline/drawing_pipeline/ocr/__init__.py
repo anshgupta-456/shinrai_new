@@ -13,7 +13,7 @@ inside it is lazy for the same reason.
 """
 
 from drawing_pipeline.ocr.clusters import ink_clusters
-from drawing_pipeline.ocr.consensus import settle
+from drawing_pipeline.ocr.consensus import prefer_settled, settle
 from drawing_pipeline.ocr.coords import round_trip, round_trip_rotated, to_page
 from drawing_pipeline.ocr.normalize import normalize
 from drawing_pipeline.ocr.pdftext import from_runs
@@ -33,6 +33,7 @@ FUNCTIONS = {
     "refiner.run_ladder": run_ladder,
     "refiner.apply": apply,
     "consensus.settle": settle,
+    "consensus.prefer_settled": prefer_settled,
     "live.original": original,
     "live.readers": readers,
     "read.cached": read_cached,

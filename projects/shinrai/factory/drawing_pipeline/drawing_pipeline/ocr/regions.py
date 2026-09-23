@@ -54,7 +54,7 @@ def form_regions(
     parent = list(range(len(cluster_list)))
     attached: dict[int, list[tuple[str, dict]]] = {i: [] for i in range(len(cluster_list))}
     for source, item in tagged:
-        hits = _hits(item["bbox"], cluster_list)
+        hits = _positioned(_hits(item["bbox"], cluster_list))
         _link(parent, hits)
         for index in hits:
             attached[index].append((source, item))
@@ -93,6 +93,46 @@ def _no_orphan(source: str, item: dict) -> tuple[dict, ...]:
 
 
 _ORPHAN = {True: _make_orphan, False: _no_orphan}
+
+
+#: How many ink clusters ONE reading may speak for.
+#:
+#: Union-find merges every cluster a reading's box overlaps, and that is the
+#: feature: `SUS304 No1 t8` is one printed line sitting on three clusters,
+#: and merging them reconstructs the line. It is also single linkage, so a
+#: box that covers the sheet merges the sheet.
+#:
+#: Unlimited-OCR is a DOCUMENT parser -- it returns `<table><tr><td …>`
+#: markup for a whole page, and its "bbox" is the page body, not a word. Fed
+#: to a union-find that is not a reading at all; it is an instruction to
+#: collapse the drawing.
+#:
+#: MEASURED across 876 readings on 8 cached pages:
+#:     paddle      406 readings, spans at most  2 clusters
+#:     paddle_en   386 readings, spans at most  3
+#:     uocr         84 readings, spans up to  104
+#: On `easy_drawing_1` page 1 a single uocr block at 78.6 % of the sheet
+#: joined 104 of 112 clusters, and the page left Stage 2 as SEVEN regions,
+#: one of them 65 % of the page carrying every number the sheet prints in
+#: one string with one page-sized box. Nothing downstream could then tie a
+#: number to a dimension line, so `scale` fell through to the printed 尺度
+#: — which on that sheet is wrong: it prints 1:1.5 while the plate measures
+#: 6.63 px/mm on both axes independently.
+#:
+#: The gap is 3 to 7 with nothing in it. This is a general rule, not an
+#: engine name, so a bad paddle box is caught by the same sentence. A
+#: reading over the cap takes no part in forming regions — it neither
+#: merges clusters nor attaches its text to them, because a whole-page
+#: string is not evidence about where anything is. It is untouched on the
+#: page record (`page["uocr"]`), which is where the document lane reads it.
+MAX_CLUSTERS_PER_READING = 5
+
+
+def _positioned(hits: tuple[int, ...]) -> tuple[int, ...]:
+    return _POSITIONED[len(hits) <= MAX_CLUSTERS_PER_READING](hits)
+
+
+_POSITIONED = {True: lambda hits: hits, False: lambda _hits: ()}
 
 
 def _hits(box: tuple[float, ...], clusters: list[dict]) -> tuple[int, ...]:
@@ -228,6 +268,7 @@ def _region(
                 uocr_bbox, item["bbox"]
             )
     extent = _union(boxes)
+    readings = _engine_readings(members, attached)
     return {
         # `run_ladder` and every reading it collects are keyed by this. Without
         # it the two halves of §4.2 2c did not connect at all -- `form_regions`
@@ -244,7 +285,85 @@ def _region(
         "region_sources": tuple(name for name in _SOURCE_ORDER if name in names),
         "paddle_bbox": paddle_bbox,
         "uocr_bbox": uocr_bbox,
+        # WHAT THE ENGINE ALREADY READ, not only where it looked.
+        #
+        # This record kept the BOX and dropped the TEXT, and `run_ladder`
+        # then re-reads the region's crop from scratch. MEASURED on
+        # `easy_drawing_1` page 1 — "printed CAD, clean" — PaddleOCR
+        # returned 65 detections including 部品見積依頼書, 見積先, 品名,
+        # 自動弁用ー特殊フランジ板, 材質 and 数量, and the page came out of
+        # Stage 2 with ONE non-empty row: the fax header timestamp.
+        #
+        # The other lane measured the same loss from the cluster side:
+        # of the corpus's 1,237 unread regions only 330 are single ink
+        # clusters, so ~900 carry an engine box exactly like this one.
+        "engine_readings": readings,
     }
+
+
+def _engine_readings(
+    members: list[int],
+    attached: dict[int, list[tuple[str, dict]]],
+) -> tuple[dict, ...]:
+    """Every non-blank thing an engine read here, in READING ORDER.
+
+    Union-find merges boxes that share an ink cluster, so one region can
+    hold `SUS304`, `No1` and `t8` — which is the line the sheet prints.
+    Sorted by (y, x) so the join reconstructs that line rather than the
+    order the engines happened to emit."""
+    rows = _distinct(
+        {"source": source, "text": text, "bbox": tuple(item["bbox"])}
+        for index in members
+        for source, item in attached[index]
+        for text in (str(item.get("text") or "").strip(),)
+        if text
+    )
+    return _one_account(rows)
+
+
+def _distinct(rows) -> tuple[dict, ...]:
+    """ONE BOX, ONE READING.
+
+    `form_regions` appends each engine box to EVERY ink cluster it overlaps,
+    so a text line spanning three clusters arrives here three times. Joining
+    that gave `令和 令和 令和`, `様 様` and `電機工業 ㈱ 電機工業 ㈱ 電機工業 ㈱`
+    — one detection, repeated once per cluster it happened to touch.
+
+    Keyed on (source, box, text) and first-seen order, so nothing depends on
+    dict iteration or on `id()`."""
+    seen: dict[tuple, dict] = {}
+    for row in rows:
+        seen.setdefault((row["source"], row["bbox"], row["text"]), row)
+    return tuple(seen.values())
+
+
+def _one_account(rows: tuple[dict, ...]) -> tuple[dict, ...]:
+    """ONE engine's account of this region, not three concatenated.
+
+    The first version kept every source, and the engines overlap: paddle
+    and paddle_en read the SAME words, so joining them produced
+    `御中 1#p cp 御中`, `樣 # 様` and `bero iron works be` — each line read
+    twice and stitched together. Unlimited-OCR adds a third account, in
+    HTML (`<table><tr><td …`).
+
+    So the region takes the highest-priority source that read anything and
+    reports what THAT engine saw. Several boxes from one engine still join,
+    which is the point — `SUS304`, `No1` and `t8` are one printed line."""
+    by_source = {
+        name: tuple(row for row in rows if row["source"] == name)
+        for name in _SOURCE_ORDER
+    }
+    chosen = tuple(by_source[name] for name in _SOURCE_ORDER if by_source[name])
+    return _ACCOUNT[len(chosen) > 0](chosen)
+
+
+def _ordered(chosen: tuple[tuple[dict, ...], ...]) -> tuple[dict, ...]:
+    return tuple(sorted(
+        chosen[0], key=lambda row: (round(row["bbox"][1]), round(row["bbox"][0]))
+    ))
+
+
+_ACCOUNT = {True: _ordered, False: lambda _chosen: ()}
 
 
 def _cluster_source(cluster: dict) -> tuple[str, ...]:

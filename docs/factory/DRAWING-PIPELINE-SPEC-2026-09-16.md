@@ -272,6 +272,13 @@ stage is batching (§2c), never a cap.
 
 ## 4. The nine stages
 
+> ⚠️ **AMENDED 2026-09-22 — the spine is TEN.** A tenth stage, **S5b BIND**, was added between INTERPRET
+> and REPRESENT, and `STAGES` in `pipeline.py` names it. The reason is in
+> `DRAWING-PIPELINE-V2-2026-09-21.md` §5.1 and §7: binding a read number to a measured span needs both
+> lanes, and the four modules that were each doing a quarter of it — `wire._sized`, `scale.py`,
+> `ir/features._params`, `represent._link_dims` — could none of them see the other three. The rule below
+> is unchanged and BIND obeys it: one verb, one job, runs on every drawing, never skipped.
+
 Fixed sequence. Every stage runs on every drawing. No stage is skipped, no stage returns early.
 
 **Each stage is one verb with one job.** An earlier draft had eleven, and four of them were not stages:

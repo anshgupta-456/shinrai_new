@@ -52,6 +52,16 @@ def _load(name):
 
 
 def test_golden_cad_ink_job_is_stable():
+    """CHANGED 2026-09-22 (P6, the cap): four circles became one, and one is
+    the truth — this page draws a single 18 px ring. It reached the IR four
+    times because hough, ransac and the ellipse lane each measured it
+    (18.44, 18.70, 16.96) and a fourth fit was as wide as the outline.
+
+    This golden is also what caught the cap's own bug: `dropped_duplicates`
+    came back 0 because `holes.measure` returns the centre as a NUMPY
+    ARRAY and the first `_centre` accepted only list/tuple, so both the
+    duplicate and containment rules were inert on every real page while
+    their unit tests, which pass tuples, stayed green."""
     page = _circle_page()
     out = _run(
         "golden_cad_ink",
@@ -112,6 +122,10 @@ def test_golden_multi_part_job_is_stable():
 
 
 def test_golden_annotated_job_is_stable():
+    """CHANGED 2026-09-22 (P6, the cap): two circles became one. This page
+    draws a SOLID SQUARE and no circle at all, so the honest number is
+    zero — the cap halved the noise, it did not remove it. Recorded rather
+    than rounded up: one spurious circle survives on a page with none."""
     import cv2
 
     rgb = np.full((80, 100, 3), 255, dtype=np.uint8)

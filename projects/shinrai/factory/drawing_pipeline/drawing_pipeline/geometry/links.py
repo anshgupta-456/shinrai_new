@@ -123,22 +123,23 @@ def _leaders(leaders, regions, geometry):
     return tuple(item for path in leaders for item in _leader_one(path, regions, geometry))
 
 
-def _trace(binary, regions, geometry):
+def _trace(binary, regions, geometry, dpi):
     return _TRACE[binary is not None and len(regions) > 0 and len(geometry) > 0](
-        binary, regions, geometry
+        binary, regions, geometry, dpi
     )
 
 
-def _skeleton_links(binary, regions, geometry):
+def _skeleton_links(binary, regions, geometry, dpi):
     import numpy as np
     from skimage.morphology import skeletonize
 
     skel = skeletonize(np.asarray(binary) < 128)
     index = _hit_index(geometry)
+    rounds = leader_rounds(dpi)
     return tuple(
         item
         for region in regions
-        for item in _walk(skel, region, geometry, index)
+        for item in _walk(skel, region, geometry, index, rounds)
     )
 
 
@@ -191,37 +192,98 @@ def _geom_hit(yx, geometry):
 _HIT_ANY = {True: lambda yx, g: _hit_at(yx, g, _hit_index(g)), False: lambda _y, _g: ()}
 
 
-def _walk_from(skel, start, geometry, index):
+#: How far a leader line reaches, in MILLIMETRES.
+#:
+#: The bound used to be `range(4000)`, and each round expands the frontier
+#: by one pixel of radius — so it was 4000 px, larger than the 3425 px page
+#: it walks. It terminated early only because it FOUND something.
+#:
+#: MEASURED 2026-09-22: page 1 of `143-260302-5738-NGN-HX` offered 3398
+#: circle fits, so nearly every walk hit one within a few pixels and the
+#: bound never mattered (MEASURE 85.9 s). With `geometry/cap.py` reducing
+#: that pool to 20, the walks find nothing and run to the bound on 293
+#: regions x up to 8 starts each — MEASURE did not finish in TEN MINUTES.
+#:
+#: 60 mm is a fact about drafting, not a tuning knob: a leader is a short
+#: annotation stroke from a note to the feature it names, not a path across
+#: the sheet. A stroke longer than this is not a leader and following it
+#: produces an association nobody drew.
+LEADER_REACH_MM = 60.0
+#: And how much INK one walk may visit before it is no longer following a
+#: leader. The radius bound alone is not enough: on a skeleton that is
+#: CONNECTED across the sheet — hatching, a ruled title block, a border —
+#: a 472-round breadth-first search still reaches every pixel within that
+#: radius, which on a dense CAD page is hundreds of thousands of nodes, in
+#: Python, per start, per region.
+#:
+#: A leader is a thin stroke. A walk that has visited this many pixels has
+#: escaped into the drawing's connected ink and is answering a different
+#: question, so it stops and reports nothing rather than reporting whatever
+#: it eventually bumps into.
+LEADER_MAX_NODES = 2000
+
+
+def leader_rounds(dpi):
+    """The radius bound in pixels, which is also the round count."""
+    return max(int(round(LEADER_REACH_MM * float(dpi or 200.0) / 25.4)), 8)
+
+
+def _expand(skel, frontier, seen, h, w):
+    """One BFS ring, with each node claimed AS IT IS FOUND.
+
+    THE FRONTIER USED TO CONTAIN DUPLICATES. `seen` was updated only after
+    the whole ring had been built, so a node reachable from three frontier
+    cells entered `nxt` three times, and the next round expanded all three.
+    The frontier multiplied while `seen` — which is deduplicated by being a
+    set — grew slowly, so every bound expressed in visited NODES failed to
+    bind and the walk ran until its round count ran out.
+
+    MEASURED 2026-09-22 on a 600x600 skeleton connected across the image:
+    ONE walk did not finish in 110 seconds. Claiming each node into `seen`
+    inside the loop is the whole fix; the answer is identical, because a
+    breadth-first search visits each node once by definition."""
+    fresh = []
+    for y, x in frontier:
+        for ny in range(max(y - 1, 0), min(y + 2, h)):
+            for nx in range(max(x - 1, 0), min(x + 2, w)):
+                node = (ny, nx)
+                claim = node not in seen and bool(skel[ny, nx])
+                _CLAIM[claim](seen, fresh, node)
+    return tuple(fresh)
+
+
+def _claim(seen, fresh, node):
+    seen.add(node)
+    fresh.append(node)
+
+
+_CLAIM = {True: _claim, False: lambda *_a: None}
+
+
+def _walk_from(skel, start, geometry, index, rounds):
     h, w = skel.shape
     seen = {start}
     first = _hit_at(start, geometry, index)
     frontier = (start,)
-    for _step in range(4000):
-        nxt = tuple(
-            (ny, nx)
-            for y, x in frontier
-            for ny in range(y - 1, y + 2)
-            for nx in range(x - 1, x + 2)
-            if 0 <= ny < h and 0 <= nx < w and bool(skel[ny, nx]) and (ny, nx) not in seen
-        )
-        seen.update(nxt)
+    for _step in range(rounds):
+        nxt = _expand(skel, frontier, seen, h, w)
         hits = first + tuple(hit for node in nxt for hit in _hit_at(node, geometry, index))
         first = ()
         frontier = nxt
         found = hits[:1]
-        keep_going = found == () and len(frontier) > 0
+        keep_going = found == () and len(frontier) > 0 and len(seen) <= LEADER_MAX_NODES
         outcome = {True: None, False: found}[keep_going]
         if outcome is not None:
             return outcome
     return ()
 
 
-def _walk(skel, region, geometry, index):
+def _walk(skel, region, geometry, index, rounds):
     starts = _starts(skel, region)
     reached = tuple(
         _link(region, hit[0], "leader_line", {"path_ref": "skeleton"})
         for start in starts[:8]
-        for hit in (_walk_from(skel, start, geometry, index),)
+        for hit in (_walk_from(skel, start, geometry, index, rounds),)
         if hit
     )
     return reached[:1]
@@ -241,12 +303,12 @@ PRODUCERS = {
 }
 
 
-def measure(regions=(), geometry=(), *, spans=(), leaders=(), binary=None):
+def measure(regions=(), geometry=(), *, spans=(), leaders=(), binary=None, dpi=200.0):
     payloads = {
         "dimension_span": spans,
         "leader_line": leaders,
         "proximity": (),
     }
     out = {name: PRODUCERS[name](payloads[name], regions, geometry) for name in PRODUCERS}
-    traced = _trace(binary, regions, geometry)
+    traced = _trace(binary, regions, geometry, dpi)
     return {**out, "leader_line": out["leader_line"] + traced}

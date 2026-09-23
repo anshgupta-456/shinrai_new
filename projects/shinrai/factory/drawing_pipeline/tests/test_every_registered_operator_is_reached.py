@@ -7,12 +7,13 @@ from pathlib import Path
 
 import numpy as np
 
-from drawing_pipeline import cad, evidence, geometry, ir, ocr, pipeline, semantic
+from drawing_pipeline import bind, cad, evidence, geometry, ir, ocr, pipeline, semantic
 from drawing_pipeline.cad import call as cad_call
 from drawing_pipeline.geometry import call
 from drawing_pipeline.geometry.engine import CLASSICAL
 
 TABLES = (
+    bind.FUNCTIONS,
     geometry.FUNCTIONS,
     ocr.FUNCTIONS,
     evidence.FUNCTIONS,

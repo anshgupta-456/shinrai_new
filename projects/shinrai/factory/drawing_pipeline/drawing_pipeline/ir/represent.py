@@ -42,18 +42,49 @@ def _link_dims(feats, dims):
 
 def _with_links(feat, dims):
     refs = frozenset(feat.get("geometry_refs") or ())
-    linked = tuple(item["id"] for item in dims if refs & frozenset(item.get("geometry_refs") or ()))
-    selected = {
-        ROLE_PARAMS[item["role"]]: float(item["value_mm"])
-        for item in dims
-        if refs & frozenset(item.get("geometry_refs") or ())
-        and item.get("role") in ROLE_PARAMS
-        and item.get("value_mm") is not None
-    }
+    mine = tuple(item for item in dims if refs & frozenset(item.get("geometry_refs") or ()))
+    linked = tuple(item["id"] for item in mine)
     return {
         **feat,
         "linked_dimensions": linked,
-        "params": {**(feat.get("params") or {}), **selected},
+        "params": _params_from(feat, mine),
+    }
+
+
+def _claims(rows, declared):
+    return {
+        ROLE_PARAMS[item["role"]]: float(item["value_mm"])
+        for item in rows
+        if item.get("role") in ROLE_PARAMS
+        and item.get("value_mm") is not None
+        and bool(item.get("value_source")) is declared
+    }
+
+
+def _params_from(feat, mine):
+    """A dimension may FILL a param; only one that says where its value came
+    from may OVERRIDE a measured one.
+
+    These params were `{**feat_params, **selected}`, so ANY linked dimension
+    naming a role replaced what the ink and the OCR had already established.
+
+    MEASURED on `easy_drawing_1`: the sheet states `t8` in its material row,
+    `wire._gauge` reads 8.0 and the package carries it through assemble,
+    interpret and bind intact -- and then a dimension with
+    `role: thickness, value_mm: 10.0, value_source: null`, whose only
+    `linked_ocr` is the FAX HEADER region (`2026年 2月28日 10時52分`, where the
+    10 comes from `10時`), overwrote it. Both pages shipped a solid extruded
+    at 10 mm against a stated 8.
+
+    `value_source` is not decoration -- `bind/resolve._read_value` says so in
+    those words: a magnitude with no declared provenance is a number
+    something produced, not one it read. So an undeclared dimension fills a
+    gap and a declared one may still correct a measurement, which is what
+    "prefer the reader's role" asks for."""
+    return {
+        **_claims(mine, declared=False),
+        **(feat.get("params") or {}),
+        **_claims(mine, declared=True),
     }
 
 

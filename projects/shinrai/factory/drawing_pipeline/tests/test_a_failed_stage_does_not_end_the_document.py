@@ -80,4 +80,4 @@ def test_every_stage_is_isolated_not_just_read():
                    if isinstance(n, ast.FunctionDef) and n.name == "staged")
     inner = {n.func.id for n in ast.walk(wrapper) if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)}
     assert "isolate" in inner, "the wrapper must actually isolate"
-    assert len(STAGES) == 9, "all nine stages go through it, not a subset"
+    assert len(STAGES) == 10, "all ten stages go through it, not a subset"

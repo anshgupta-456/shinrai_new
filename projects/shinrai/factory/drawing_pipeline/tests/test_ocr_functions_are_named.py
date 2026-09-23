@@ -18,6 +18,7 @@ def test_every_read_function_is_listed_by_name() -> None:
         "refiner.run_ladder",
         "refiner.apply",
         "consensus.settle",
+        "consensus.prefer_settled",
         "live.original",
         "live.readers",
         "read.cached",

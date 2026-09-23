@@ -21,6 +21,12 @@ from drawing_pipeline.cad.solve import dof as dof_fn, solve as solve_fn
 from drawing_pipeline.cad.drawing import drawing as drawing_fn
 from drawing_pipeline.cad.nest import nest_step as nest_step_fn
 from drawing_pipeline.cad.preview import preview as preview_fn
+from drawing_pipeline.cad.repair import (
+    answered_the_check as answered_the_check_fn,
+    hole_handshake as hole_handshake_fn,
+    keeps_every_body as keeps_every_body_fn,
+    verify_and_repair as verify_and_repair_fn,
+)
 from drawing_pipeline.cad.step import model_step as model_step_fn
 from drawing_pipeline.cad.stl import model_stl as model_stl_fn
 from drawing_pipeline.cad.standards import standards as standards_fn
@@ -36,6 +42,10 @@ FUNCTIONS = {
     "cad.dof": dof_fn,
     "cad.cam": cam_fn,
     "cad.validate": validate_fn,
+    "cad.verify_and_repair": verify_and_repair_fn,
+    "cad.repair_keeps_every_body": keeps_every_body_fn,
+    "cad.repair_hole_handshake": hole_handshake_fn,
+    "cad.repair_answered_the_check": answered_the_check_fn,
     "cad.dfm": dfm_fn,
     "cad.deliver": deliver_fn,
     "cad.flat_dxf": flat_dxf_fn,

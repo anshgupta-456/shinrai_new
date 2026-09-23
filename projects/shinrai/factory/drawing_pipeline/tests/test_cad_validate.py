@@ -12,11 +12,19 @@ def test_validate_always_runs_five_named_checks():
     assert report["status"] != "verified"
 
 
-def test_missing_solid_skips_topology_and_step():
+def test_missing_solid_fails_topology_and_skips_step():
+    """CHANGED 2026-09-22 (P6). `topology` used to SKIP when nothing was
+    built, which kept it out of `errors` and let a job with no part at all
+    report an empty error list. It now fails and owns that fact; the STEP
+    round-trip still skips, because round-tripping a part that does not
+    exist is a check that could not be asked. See
+    `test_nothing_ships_silently_empty.py`."""
     report = call("cad.validate", {"cad": {"solids": ()}, "ir": {}, "package": {}})
     by_name = {item["name"]: item for item in report["checks"]}
-    assert by_name["topology"]["ok"] is None
+    assert by_name["topology"]["ok"] is False
+    assert by_name["topology"]["no_solid"] is True
     assert by_name["step_roundtrip"]["ok"] is None
+    assert report["errors"] == ("topology",)
 
 
 def test_unfold_roundtrip_agrees_within_a_tenth():

@@ -29,7 +29,12 @@ MODE = {
 
 def features(ir=None, package=None, points=None, standards=(), **_k):
     body = ir or {}
-    feats = tuple(body.get("features") or ())
+    # A feature `mark_unresolved` could not tie to any measured geometry
+    # stays in the IR as a record and is NOT extruded. Widening what the
+    # record keeps must never widen what the solid contains — a reading
+    # whose only citation is a name copied out of an example has no
+    # position, and a cut op without one lands wherever `_centres` guesses.
+    feats = tuple(row for row in (body.get("features") or ()) if row.get("resolved") is not False)
     pts = points or {}
     taps = tuple(row for row in (standards or ()) if row.get("kind") == "thread" and row.get("tap_drill_mm") is not None)
     by_id = _linked(body, tuple(standards or ()))

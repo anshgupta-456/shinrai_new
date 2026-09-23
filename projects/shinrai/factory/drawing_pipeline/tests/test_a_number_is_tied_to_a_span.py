@@ -180,14 +180,26 @@ def test_an_empty_thin_mask_falls_back_to_all_the_ink():
 def test_the_fallback_can_only_ever_add():
     """SURVIVED MUTANT: making the fallback always win let a full-ink pass
     DELETE spans the thin pass had already found. It runs only because the
-    thin pass came up short; it may never cost a line."""
+    thin pass came up short; it may never cost a line.
+
+    `_KEEP` kept whichever LIST was longer, which is not the same sentence
+    and loses a good line whenever the other list is bigger. MEASURED on
+    `complex_drawing_2`: the thin pass finds that sheet's 40 mm dimension at
+    58 px -- its only binding, and the page's whole scale -- and handing the
+    page 63 full-ink lines instead dropped it. `_added` keeps both, thin
+    FIRST because a number binds once."""
     from drawing_pipeline.geometry import spans as mod
 
     thin = (((0.0, 1.0), (10.0, 1.0)), ((0.0, 2.0), (10.0, 2.0)))
-    fewer = mod._KEEP[len(()) > len(thin)](thin, ())
-    assert fewer == thin, "an empty full-ink pass erased the thin pass's spans"
-    more = mod._KEEP[3 > len(thin)](thin, ("a", "b", "c"))
-    assert len(more) == 3
+    assert mod._added(thin, ()) == thin, "an empty full-ink pass erased the thin spans"
+
+    extra = (((0.0, 9.0), (10.0, 9.0)),)
+    both = mod._added(thin, extra)
+    assert both[:len(thin)] == thin, "the thin pass must keep first claim on a number"
+    assert set(thin) | set(extra) == set(both)
+
+    # and a line found by BOTH passes is one line, not two
+    assert mod._added(thin, thin) == thin
 
 
 def test_a_producer_that_cannot_run_contributes_nothing():
@@ -195,3 +207,37 @@ def test_a_producer_that_cannot_run_contributes_nothing():
     MEASURE. §7A.4 — one failure is one empty collection, recorded."""
     assert call("spans.measure", binary="not an image", dpi=200.0) == ()
     assert call("spans.measure", binary=np.zeros((4,), dtype="uint8"), dpi=200.0) == ()
+
+
+# --- a dimension line ends in an arrowhead; a table rule does not ----------
+
+def test_an_arrowhead_at_an_end_confirms_a_span():
+    """RECORDED, NOT ENFORCED. See `spans.arrow_confirmed` for the measured
+    reason: on a real CAD sheet this rejects every span the lane found, so
+    it is a diagnostic and not a filter."""
+    span = ((100.0, 500.0), (900.0, 500.0))
+    near = {"bbox": (94.0, 494.0, 106.0, 506.0)}
+    assert call("spans.arrow_confirmed", (span,), (near,), dpi=200.0) == 1
+
+
+def test_an_arrowhead_in_the_middle_confirms_nothing():
+    """A leader landing on the line is not a terminator."""
+    span = ((100.0, 500.0), (900.0, 500.0))
+    middle = {"bbox": (494.0, 494.0, 506.0, 506.0)}
+    assert call("spans.arrow_confirmed", (span,), (middle,), dpi=200.0) == 0
+
+
+def test_a_ruled_table_line_is_not_confirmed():
+    """MEASURED: page 1 of `143-260302-5738-NGN-HX` carries 334 arrowheads
+    and six near-identical 894 px spans stacked 33 px apart in the title
+    block. Not one of the 32 spans is confirmed."""
+    rules = tuple(((2334.0, y), (3230.0, y)) for y in (1916.0, 1950.0, 1982.0, 2016.0, 2049.0))
+    elsewhere = tuple({"bbox": (x, 700.0, x + 10.0, 710.0)} for x in (300.0, 640.0, 980.0))
+    assert call("spans.arrow_confirmed", rules, elsewhere, dpi=200.0) == 0
+
+
+def test_the_confirmation_never_raises_and_counts_each_span_once():
+    span = ((100.0, 500.0), (900.0, 500.0))
+    both = ({"bbox": (94.0, 494.0, 106.0, 506.0)}, {"bbox": (894.0, 494.0, 906.0, 506.0)})
+    assert call("spans.arrow_confirmed", (span,), both, dpi=200.0) == 1
+    assert call("spans.arrow_confirmed", (span,), (), dpi=None) == 0

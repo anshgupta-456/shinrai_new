@@ -72,6 +72,17 @@ def test_wire_without_a_link_does_not_take_12_from_the_token():
 
 
 def test_from_measure_stamps_printed_extents_on_the_outline():
+    """CHANGED 2026-09-22 (P5). This used to assert that `80 mm` and `50 mm`
+    became the plate's width and height, and it passed because the OLD rule
+    was "sort every bare number on the page descending and take the largest
+    two". Three rows in, two of them the answer, that rule cannot be wrong.
+
+    MEASURED on a real sheet it is a lottery: `143-260302-5738-NGN-HX` page 1
+    has 293 OCR rows and 43 parse as a bare number, so a drawing number or a
+    date fragment decided the part. The extent now comes from the span that
+    MEASURES it (`geometry/binding.py`), which is what the page below now
+    supplies. The gauge is unchanged: `t=10` is a named pattern, not a size
+    contest, and it never had this failure mode."""
     pkg = call(
         "evidence.from_measure",
         document_id="plate",
@@ -86,7 +97,13 @@ def test_from_measure_stamps_printed_extents_on_the_outline():
                     "outline": {
                         "id": "outline_1",
                         "points": ((10.0, 10.0), (90.0, 10.0), (90.0, 60.0), (10.0, 60.0)),
-                    }
+                    },
+                    "extent": {
+                        "width": {"value_mm": 80.0, "role": "width", "source": "ink_span",
+                                  "region_id": "ocr_w"},
+                        "height": {"value_mm": 50.0, "role": "height", "source": "ink_span",
+                                   "region_id": "ocr_h"},
+                    },
                 },
             },
         ),
@@ -95,6 +112,7 @@ def test_from_measure_stamps_printed_extents_on_the_outline():
     assert outline["width_mm"] == 80.0
     assert outline["height_mm"] == 50.0
     assert outline["thickness_mm"] == 10.0
+    assert outline["extent_source"] == "ink_span"
 
 
 def test_from_measure_does_not_call_page_measure_again():

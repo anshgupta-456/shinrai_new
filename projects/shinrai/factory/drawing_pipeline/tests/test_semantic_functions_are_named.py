@@ -11,6 +11,7 @@ def test_stage5_is_a_named_table():
         "semantic.interpret",
         "semantic.ask",
         "semantic.schema",
+        "semantic.value_keys",
         "semantic.plugins",
         "plugins.register",
         "skills.load",

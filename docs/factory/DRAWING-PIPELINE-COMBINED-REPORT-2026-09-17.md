@@ -1400,3 +1400,112 @@ pages, 71% G3 fax), so the rebuilt corpus is the same input the earlier stages
 were measured on.
 
 **Stage 2a is running now** (three engines), Stage 2c chained after it.
+
+---
+
+# STAGE 2 — RESULT, FULL CORPUS (2026-09-22)
+
+Run `stage1-run3` → `stage2a-run3` → `out-run3`, on the box, detached.
+Stage 1: 69 files → **160 pages**, 0 empty page sets, 46.3 s.
+
+## Stage 2a — whole-page tri-OCR
+
+**69/69 drawings. 0 page errors. 0 items dropped. All three engines answered on
+all 69.**
+
+| engine | reads | chars |
+|---|---|---|
+| paddle (JA) | 12,784 | 51,384 |
+| **paddle_en** | **13,538** | 48,063 |
+| uocr | 4,130 | **192,648** |
+
+By tier (reads / chars):
+
+| tier | paddle | paddle_en | uocr |
+|---|---|---|---|
+| easy | 2,400 / 9,611 | 2,462 / 9,067 | 1,063 / 27,987 |
+| standard | 6,573 / 27,775 | 6,800 / 26,298 | 1,902 / 133,864 |
+| complex | 3,811 / 13,998 | 4,276 / 12,698 | 1,165 / 30,797 |
+
+**Paddle reproduces the previous two-engine run almost exactly** — 12,784 reads
+and 51,384 chars against 12,784 / 51,377 before. Seven characters apart on
+51,000: the corpus is deterministic, so differences elsewhere are real.
+
+**UOCR is up ~30% in reads and ~38% in chars** against that run (4,130 / 192,648
+vs 3,187 / 139,285). Consistent with the recorded fact that UOCR failures are
+transient and any single sweep under-counts — this pass had **zero** errors.
+
+**`paddle_en` is 13,538 reads that did not exist before**, and it out-reads the
+Japanese engine. It is the same PaddleOCR server asked for its Latin recogniser,
+because the JA engine does not read Latin — it transliterates it.
+
+## Stage 2c — the consensus ladder (2b normalise and 2d regions run inside)
+
+**160/160 pages. 0 page errors. 139 call errors of 18,873 (0.74%). 12.6 h,
+283 s/page, one clean pass.**
+
+| | |
+|---|---|
+| regions | **5,129** |
+| cross-engine consensus | **1,338 (26.1%)** |
+| regions no engine could read | 1,237 (24.1%) |
+
+| engine | regions with text | chars | rungs answered |
+|---|---|---|---|
+| paddle | 3,179 | 52,301 | 45,899 |
+| **paddle_en** | **3,404** | 48,825 | 47,714 |
+| uocr | 3,007 | **322,878** | 10,874 |
+
+UOCR yields **six times the characters** of either Paddle engine from a similar
+region count, on a fifth of the rungs — it returns blocks and tables where
+Paddle returns fragments. That is the shape of the two readers, not a defect.
+
+By tier:
+
+| tier | pages | regions | consensus | s/page |
+|---|---|---|---|---|
+| easy | 42 | 698 | 152 (21.8%) | 185 |
+| standard | 81 | 2,605 | 718 (27.6%) | 279 |
+| complex | 37 | 1,826 | 468 (25.6%) | 404 |
+
+**"Easy" has the LOWEST agreement rate**, which is worth not glossing over: easy
+pages carry 16.6 regions each against complex's 49.4, so there is less text and
+a single disagreement costs proportionally more. Tier difficulty is about the
+GEOMETRY; it was never a claim about the text.
+
+## The support gradient — the actual deliverable
+
+Best per-region self-consistency, over all 5,129 regions:
+
+| support | regions |
+|---|---|
+| 10+ | **698** |
+| 9 | 157 |
+| 8 | 162 |
+| 7 | 229 |
+| 6 | 246 |
+| 5 | 282 |
+| 4 | 405 |
+| 3 | 450 |
+| 2 | 465 |
+| 1 | 798 |
+| 0 | 1,237 |
+
+This is the point of the stage. Only 26.1% of regions reach cross-engine
+agreement — because PaddleOCR-japan reliably garbles Latin, so two readers
+cannot agree even when one is plainly right. What ranks a reading instead is how
+many INDEPENDENT image treatments an engine reproduced it under. A region held
+under 10+ treatments is a different fact from one seen once, and **698 regions
+clear that bar** with a smooth distribution beneath it.
+
+## What these numbers are NOT
+
+**Consensus is not accuracy.** There is no ground truth in this corpus, so
+nothing here measures correctness — only agreement, between engines and between
+treatments. A region where all three engines confidently agree on the same wrong
+string would score perfectly. Treat 26.1% as an agreement rate, never a score.
+
+**1,237 unread regions (24.1%) are a known open item**, not an engine failure:
+sampled earlier they were 1×5..24×13 px specks below any readable size. The ink
+floor should be re-decided on these 5,129 regions rather than the 25 available
+when it was last looked at.

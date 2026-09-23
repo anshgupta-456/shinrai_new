@@ -43,7 +43,9 @@ THICK_MM = 0.35
 #: normaldrawing_1's thin mask is 0.00 % of the page and complex_drawing_1's
 #: is 0.19 %, so this lane was handed an empty image and correctly found
 #: nothing. The same logic on the full ink finds 31-47 candidates a sheet.
-#: Two is the floor because bounding a rectangle needs one line per axis.
+#: Two is the floor because bounding a rectangle needs one line per axis —
+#: and THAT SENTENCE is the rule; the number was only ever a proxy for it.
+#: See `_bounds_a_rectangle`.
 MIN_THIN_LINES = 2
 
 
@@ -130,9 +132,80 @@ _ENDS = {
 }
 
 
-def _find(mask, *, min_len, tol, margin, crossing):
-    horiz = _runs(mask, horizontal=True, min_len=min_len)
-    vert = _runs(mask, horizontal=False, min_len=min_len)
+#: A DIMENSION LINE INTERRUPTED IS STILL ONE LINE.
+#:
+#: `_runs` returns connected components, so a tick, an arrowhead, a
+#: centreline crossing or the number written across the line each cut it
+#: into pieces — and then `_find` tests a PIECE's ends, where there is no
+#: extension line because that end is a break rather than the end of the
+#: dimension.
+#:
+#: MEASURED on `easy_drawing_1` page 2, whose 72 mm dimension line is the
+#: only span on the page that names an axis: it arrives as 626..771 and
+#: 779..1063, an 8 px gap, and neither piece is found. The thin pass
+#: therefore returned ZERO lines on both pages of that drawing
+#: (`fell_back: True`, `source: ink_span_full`), so the lane searched all
+#: the ink and came back with table rules.
+#:
+#: In MILLIMETRES, so it means the same at 98 and 200 and 440 dpi.
+#:
+#: TOO LARGE IS WORSE THAN TOO SMALL: joining two unrelated collinear lines
+#: invents a span, and a wrong length is a wrong NUMBER rather than a
+#: missing one. MEASURED on `normaldrawing_1`, an A0 sheet where collinear
+#: dimension lines are common:
+#:     <= 2.0 mm -> 2.187 px/mm   (the sheet's own ink says about 2.45)
+#:     >= 2.5 mm -> 0.078 px/mm   -- lines merged across the whole sheet
+#: `easy_drawing_1` page 2 is 6.458 at every value tried, so it does not
+#: constrain this. 1.5 mm is 11.8 px at 200 dpi, which clears the measured
+#: 8 px break in that page's 72 mm line with margin and stays well inside
+#: the range normaldrawing_1 survives.
+JOIN_GAP_MM = 1.5
+
+
+def _across(run, horizontal):
+    return (run[1] + run[3]) / 2.0 if horizontal else (run[0] + run[2]) / 2.0
+
+
+def _lo(run, horizontal):
+    return run[0] if horizontal else run[1]
+
+
+def _hi(run, horizontal):
+    return run[2] if horizontal else run[3]
+
+
+def _continues(prev, run, horizontal, tol, gap):
+    """Same line, and near enough along it to be the same line interrupted."""
+    return bool(
+        abs(_across(prev, horizontal) - _across(run, horizontal)) <= tol
+        and _lo(run, horizontal) - _hi(prev, horizontal) <= gap
+    )
+
+
+def _extend(a, b):
+    return (min(a[0], b[0]), min(a[1], b[1]), max(a[2], b[2]), max(a[3], b[3]))
+
+
+_JOIN_RUN = {
+    True: lambda tail, run: [_extend(tail[0], run)],
+    False: lambda tail, run: tail + [run],
+}
+
+
+def _joined(runs, *, horizontal, tol, gap):
+    ordered = sorted(runs, key=lambda run: (_across(run, horizontal), _lo(run, horizontal)))
+    out: list = []
+    for run in ordered:
+        joins = len(out) > 0 and _continues(out[-1], run, horizontal, tol, gap)
+        out[-1:] = _JOIN_RUN[joins](out[-1:], run)
+    return tuple(out)
+
+
+def _find(mask, *, min_len, tol, margin, crossing, gap=0.0):
+    horiz = _joined(_runs(mask, horizontal=True, min_len=min_len),
+                    horizontal=True, tol=tol, gap=gap)
+    vert = _joined(_runs(mask, horizontal=False, min_len=min_len),
+                   horizontal=False, tol=tol, gap=gap)
     test = _TEST[crossing]
     across = tuple(
         _span("x", x0, x1, (y0 + y1) / 2.0)
@@ -155,18 +228,53 @@ _TEST = {
 }
 
 
-def _fallback(thin_lines, ink, *, min_len, tol, margin):
+def _axis_of_span(span):
+    (_x0, y0), (_x1, y1) = span
+    return {True: "x", False: "y"}[y0 == y1]
+
+
+def _bounds_a_rectangle(lines):
+    """One line PER AXIS, which is what `MIN_THIN_LINES` always meant.
+
+    Counting lines was a proxy, and on a real sheet it is the wrong one.
+    MEASURED on `easy_drawing_1` page 2: the thin pass returns two lines,
+    both HORIZONTAL and both ~100 px extension lines, and two was enough to
+    suppress the full-ink pass that holds the page's ONLY real dimension
+    line -- the 72 mm at 464 px. The answer then moved with `JOIN_GAP_MM`
+    for no better reason than how many junk lines happened to survive:
+    6.46 px/mm at a 1 mm join, and the printed 尺度 5.25 at 2 mm, with the
+    correct line present in the ink the whole time.
+
+    Two lines on ONE axis bound nothing, so the premise has not been met
+    and the fallback -- which can only ever ADD -- must still run."""
+    return len({_axis_of_span(span) for span in lines}) >= 2
+
+
+def _fallback(thin_lines, ink, *, min_len, tol, margin, gap):
     """The weight split is a PREMISE about the drawing, not a fact about it.
 
     When it leaves nothing to search, searching all the ink is strictly
     better than returning nothing — and it can only ever ADD, because this
     runs only when the thin pass came back under the floor. `source` records
     which mask a line came from, so a caller may weigh it differently."""
-    full = _find(ink, min_len=min_len, tol=tol, margin=margin, crossing=True)
-    return _KEEP[len(full) > len(thin_lines)](thin_lines, full)
+    full = _find(ink, min_len=min_len, tol=tol, margin=margin, crossing=True, gap=gap)
+    return _added(thin_lines, full)
 
 
-_KEEP = {True: lambda _thin, full: full, False: lambda thin, _full: thin}
+def _added(thin_lines, full):
+    """ADD, which is what the sentence above says and what the code did not.
+
+    `_KEEP` REPLACED the thin lines with the full-ink ones whenever there
+    were more of them, so a line the weight split had already found
+    correctly was discarded in favour of a longer list that mostly holds
+    table rules. MEASURED on `complex_drawing_2`: the thin pass finds the
+    sheet's 40 mm dimension at 58 px -- its only binding, and the page's
+    scale -- and replacing it with 63 full-ink lines left the page with NO
+    scale at all.
+
+    Thin lines come FIRST because a number binds once and the weight split
+    is the better evidence about which line is a dimension."""
+    return thin_lines + tuple(line for line in full if line not in thin_lines)
 
 
 def _measure(binary, dpi):
@@ -191,13 +299,15 @@ def _measure(binary, dpi):
     # edges. Crossing is the drafting convention and the source says so
     # itself: "this is what separates a dimension from a part edge when
     # weight cannot". Applying it always is strictly the stronger test.
-    lines = _find(thin, min_len=min_len, tol=tol, margin=margin, crossing=True)
-    return _FLOOR[len(lines) < MIN_THIN_LINES](lines, ink, min_len, tol, margin)
+    gap = JOIN_GAP_MM * d / 25.4
+    lines = _find(thin, min_len=min_len, tol=tol, margin=margin, crossing=True, gap=gap)
+    return _FLOOR[not _bounds_a_rectangle(lines)](lines, ink, min_len, tol, margin, gap)
 
 
 _FLOOR = {
-    True: lambda lines, ink, min_len, tol, margin: _fallback(lines, ink, min_len=min_len, tol=tol, margin=margin),
-    False: lambda lines, _i, _m, _t, _g: lines,
+    True: lambda lines, ink, min_len, tol, margin, gap: _fallback(
+        lines, ink, min_len=min_len, tol=tol, margin=margin, gap=gap),
+    False: lambda lines, _i, _m, _t, _g, _j: lines,
 }
 
 
@@ -231,14 +341,78 @@ def _report(binary, dpi):
     margin = max(2.0, tol * 0.5)
     ink = _ink(binary)
     thin = cv2.bitwise_and(ink, cv2.bitwise_not(_thick(binary, max(2, int(round(THICK_MM * d / 25.4))))))
-    lean = _find(thin, min_len=min_len, tol=tol, margin=margin, crossing=False)
-    fell_back = len(lean) < MIN_THIN_LINES
+    # THE SAME QUESTION `measure` ASKS. This counted the thin pass with the
+    # TOUCHING end-test while `measure` decides with CROSSING, so the two
+    # could disagree about what happened and the record followed the one
+    # that did not run.
+    #
+    # MEASURED 2026-09-22 on `easy_drawing_1` page 2: the thin mask yields
+    # 4 lines under touching and 0 under crossing, so `measure` fell back
+    # to the full ink and this announced `ink_span / fell_back: False`.
+    # `span_report` is what a later reader consults to decide how much to
+    # trust a span, and this session believed it.
+    # ...and the same JOIN, for the same reason: `measure` reunites a line
+    # its ticks cut into pieces, and a report that did not would count the
+    # pieces and call a found line a fallback.
+    lean = _find(thin, min_len=min_len, tol=tol, margin=margin, crossing=True,
+                 gap=JOIN_GAP_MM * d / 25.4)
+    # ...and the same FLOOR. `_measure` asks whether the thin pass bounds a
+    # rectangle; a report still counting lines would call a fallback that
+    # did not happen, and vice versa.
+    fell_back = not _bounds_a_rectangle(lean)
     return {
         "thin_lines": len(lean),
         "source": {True: "ink_span_full", False: "ink_span"}[fell_back],
         "fell_back": fell_back,
         "lines": len(measure(binary, dpi=dpi)),
     }
+
+
+#: An arrowhead's centre may sit this far from the line's end, in mm.
+#: 12 px at 200 dpi is the reach `arrows.py` already uses to decide that a
+#: component belongs to a line end; this is the same distance stated in mm.
+ARROW_TOL_MM = 1.5
+
+
+def arrow_confirmed(spans=(), arrows=(), *, dpi=200.0):
+    """How many of these spans carry an arrowhead at an end. RECORDED ONLY.
+
+    A dimension line terminates in arrowheads and a ruled table line does
+    not, so this is the deterministic test for whether the span lane found
+    dimensions or furniture. It is a COUNT, not a filter, and deliberately:
+
+    MEASURED on `143-260302-5738-NGN-HX` page 1 — 3425 x 2385 at 200 dpi,
+    a real two-view CAD sheet — the page carries **334 arrowheads** and the
+    span lane returns **32 spans, of which 0 have an arrowhead at either
+    end**, at tolerances of 12, 20 and 30 px. Page 2: 270 arrowheads, 27
+    spans, 0 confirmed. The spans are the title block's ruled table — six
+    of them share the x-range [2334..3230] at y 1916/1950/1982/2016/2049,
+    33 px apart — and the numbers that bound to them were the single digits
+    `1`, `2` and `5` sitting in that table, which is how a 200 dpi sheet
+    whose true scale is about 7.9 px/mm reported 447.
+
+    So this cannot be a filter yet: on the only real CAD pages measured it
+    rejects every span, and a rule whose measured effect is "output nothing"
+    has not been shown to help. What it does prove is that the fallback span
+    lane finds no dimension lines on a CAD sheet, and that belongs in the
+    record where the next session can see it rather than in a docstring.
+    `span_report.arrow_confirmed` is that record."""
+    tol = max(ARROW_TOL_MM * float(dpi or 200.0) / 25.4, 8.0)
+    return sum(1 for span in spans if _has_arrow(span, tuple(arrows), tol * tol))
+
+
+def _has_arrow(span, arrows, tol2):
+    return any(
+        (cx - end[0]) ** 2 + (cy - end[1]) ** 2 <= tol2
+        for end in (tuple(span[0]), tuple(span[1]))
+        for box in arrows
+        for cx, cy in (_box_centre(box),)
+    )
+
+
+def _box_centre(box):
+    x0, y0, x1, y1 = (float(v) for v in box["bbox"])
+    return ((x0 + x1) / 2.0, (y0 + y1) / 2.0)
 
 
 _REPORT = {True: _report, False: lambda _b, _d: {"thin_lines": 0, "source": None, "fell_back": False, "lines": 0}}

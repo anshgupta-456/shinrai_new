@@ -15,6 +15,260 @@
 
 ## 0. RESUME — where things stand
 
+> 🟢 **2026-09-23 THE GAUGE READS 8, AND CHASING IT FOUND TWO MORE FAULTS UNDER IT.**
+> **`easy_drawing_1` live, per page — truth p1 80x80x8, p2 72x54x8:**
+>     page 1  **80.0 x 60.1 x 8.0**   ·   page 2  **72.0 x 54.0 x 8.0** — EXACT on every axis.
+> 🔴 **A GAUGE IS NOT SUBJECT TO ONE-ACCOUNT-PER-REGION.** `regions._one_account` keeps the highest-priority
+> engine that read anything and drops the rest — right for TEXT (joining two accounts of one line gave
+> `御中 1#p cp 御中`), wrong for a gauge, which is a NUMBER matched by pattern and cannot be duplicated into
+> anything. The material row is `SUS304 No1 t8`: **paddle_en reads it and `t8`; paddle's own account is
+> `ヤ0230に` / `81` and carries no gauge.** Paddle outranks paddle_en, so the settled row had none and the plate
+> was extruded at the 1.0 mm fallback against a stated t8 — a solid **8x too thin on a page that plainly says
+> its thickness**. `wire.engine_text` now lets the gauge read every engine's account.
+> 🔴 **AND THEN A BARE NUMBER OVERWROTE IT.** `ir/represent._with_links` merged linked dimensions OVER a
+> feature's params, so ANY dimension naming a role replaced what the ink and OCR had established. The gauge
+> survived assemble, interpret and bind at 8.0 — **traced stage by stage** — and was replaced at represent by a
+> dimension with `role: thickness, value_mm: 10.0, value_source: null` whose only `linked_ocr` is the **FAX
+> HEADER** (`2026年 2月28日 10時52分` — the 10 is `10時`). `_params_from` now lets an undeclared dimension FILL a
+> gap and only a declared one OVERRIDE, which is `bind/resolve._read_value`'s own sentence: a magnitude with no
+> declared provenance is a number something produced, not one it read.
+> 🔴 **WHICH EXPOSED A CROSS-PAGE COLLISION.** `wire._outline_seed` named every page's outline `outline_1`, and
+> `provenance.index` keys rows by id with `setdefault` — so page 1's outline SHADOWED every later page's and each
+> page's outline feature read page 1's width, height and thickness. Both pages of an 80x80 / 72x54 drawing
+> carried **80.0 x 60.1**. It was invisible while a per-page dimension overwrote those params afterwards; fixing
+> the precedence surfaced it. Ids are page-scoped now, and each page reports its own geometry.
+> **GATES:** drawing_pipeline **1008 pass / 0 fail** (from 995) · 13 new tests · **4/4 mutants red** ·
+> `git diff --check` clean. **NOT COMMITTED.**
+> **STILL OPEN:** page 1's height reads 60.1 against 80 because its `80` dimension is read by the engine as
+> `'08'` — an OCR misread at gap 190 px, which the scale test correctly refuses (it implies 10.9 px/mm) rather
+> than binding something worse. No binding rule recovers a wrong digit.
+
+
+> 🟢 **2026-09-23 THE SCALE WORK IS VERIFIED END TO END, and the read grid stops re-reading what the page already read.**
+> **`easy_drawing_1`, live, paddle-only — the decisive drawing (truth 72 x 54 mm):**
+>     px_per_mm     5.249 (printed 尺度) → **6.458**            · extent 194.5 x 180.2 → **72.0 x 40.0 mm**
+>     extent_source None → **`ink_span+ocr_positioned`**        · OCR rows **[7, 6] → [121, 104]**
+> **The width is EXACT.** The height reads 40 because the band binds the middle term of the right-hand `7|40|7`
+> chain rather than the overall 54 — the behaviour measured offline, now confirmed live. Thickness is still 1.0:
+> the gauge is not read, which is Task 6's remaining bullet.
+> 🔴 **THE GRID WAS RE-READING EVERY REGION, AND THE REGION FIX MADE THAT EXPENSIVE.** `143-NGN` took
+> **30 004 s — 8.3 hours for two pages**. The cause is mine: the region fix took that page from 7 OCR rows to
+> **262**, and `run_ladder` laid EVERY region on the contact sheets for all twelve region rungs. The grid exists to
+> rescue a region the whole-page pass could not read; `form_regions` already attaches what the engines DID read as
+> `engine_readings`, so a region carrying one is answered and the twelve rungs refine an answer we have.
+> **MEASURED, and the cost is exactly where the filter helps:** easy p2 99 regions / 40 read / 59 unread, crop area
+> **0.21 Mpx total vs 0.00 Mpx unread**; 143-NGN p1 379 / 82 / 297, **0.75 vs 0.34 Mpx**. The unread regions are
+> tiny and the read ones carry nearly all the pixels, and a contact sheet is bounded by the detector's long side, so
+> sheet COUNT follows area. `needs_the_grid` grades only the unread.
+> 🔑 **A/B ON THE SAME DRAWING, SAME CONDITIONS: 706.8 s → 575.4 s (−18.6 %), with the geometry IDENTICAL** —
+> `ocr_rows`, `px_per_mm`, `extent_mm`, `bounds_mm`, `holes` and `ir_features` all unchanged. Modest here because
+> paddle answers in 0.34 s; the module's own note says **UOCR takes 12.5 s and is ~97 % of a page's wall time**, so
+> the saving is far larger whenever UOCR is up — which is when 143-NGN cost 8.3 hours.
+> 🔑 **`settle` already tolerated the short row** (`heard.get(name, {})`), so a rung a region never rode lands in
+> `not_run` and is counted out of `treatments_run` rather than mistaken for silent agreement.
+> 🔑 **AND `region_refiner.py` WAS NOT IN THE READ CACHE'S DERIVATION.** It decides which regions ride the grid, so
+> it changes what a page comes back with — a cached entry made before this would replay a read the current ladder
+> would never produce. Same failure the `DERIVED_FROM` note already records for `regions.py`, one module along.
+> **GATES:** drawing_pipeline **987 pass / 0 fail** (from 981) · 6 new tests · **3/3 mutants red** ·
+> `git diff --check` clean. **NOT COMMITTED.**
+> 🔴 **I TOOK UNLIMITED-OCR DOWN.** Killing the corpus run mid-request left `:9011` refusing connections, and it
+> does not self-recover. **SSH to the box refuses every identity** (`dev`/`shinrai`/`ubuntu`/`shristyverse`/`admin`,
+> publickey and password), so it needs restarting by someone with access — as does Qwen `:8009`. Paddle `:8829` is
+> healthy and the pipeline runs paddle-only (`SHINRAI_UOCR_URL=""`), which is how every number above was measured.
+
+
+> 🟢 **2026-09-23 TASK 6 — THE OUTLINE'S OWN AXES CAN NAME THE SCALE, and the band that feeds them was inert.**
+> `bind_plate_extent` binds a number sitting beside an edge to that edge — it is how `width`/`height` get a
+> `value_mm`. That answer reached the EXTENT and **never the SCALE**, because `page.measure` ran `scale_read`
+> FIRST and then handed the decided scale back to `bind` as `known_px_per_mm`. So the lane that knows the part is
+> 72 mm across could not say how big a millimetre is, and the page fell through to the printed 尺度. The plan calls
+> this "break the circularity". `binding.outline_scale_candidate` now joins `scale.read`'s **`extra` pool** — the
+> seam that already existed for the ordinate datum — and `page.measure` runs the binding BEFORE the scale.
+> MEASURED on `easy_drawing_1` p2: outline **476 x 359 px** against a printed 72 and 54 gives **6.611 and 6.648** —
+> two independent edges against two different numbers, agreeing to **0.6 %**, where the sheet's own 尺度1:1.5 says
+> 5.249 and is wrong by 21 %.
+> 🔑 **TWO AXES THAT DISAGREE ARE NOT ONE SCALE** — averaging invents a number neither edge supports, so it
+> refuses (verified live: the band binds `40` from the `7|40|7` chain rather than the overall `54`, giving 8.975
+> against the width's 6.611, and the candidate correctly returned None). Ranked **below a drawn dimension line**
+> (0.95 — a length the draughtsman measured) and **above the printed note** (0.5); one axis alone is 0.6 because
+> nothing checks it.
+> 🔴 **AND THE BAND LANE COULD NEVER BIND ANYTHING.** `BAND_COVER = 0.25` asked the NUMBER'S BOX to cover a
+> quarter of the edge it claims. A dimension number is a glyph cluster a few millimetres wide and an edge is the
+> whole part: on easy p2 the plate is 476x359 and `54` is a **26 x 22 px** box — **6 % of a 359 px edge against a
+> 25 % bar**. So `bind_plate_extent`, whose whole purpose is "most plates do not carry a drawn dimension line for
+> the overall size", returned NOTHING on an ordinary dimensioned plate. The intent it carried is kept — a corner
+> note is not a dimension of that edge — but the question is now WHERE the number sits along the edge, not how
+> much of it it covers (`BAND_END_MARGIN = 0.2`; `54`'s centre is y 1350 against an edge spanning 1171..1531,
+> midpoint 1351).
+> 🔑 **A TEST WAS PASSING VACUOUSLY BECAUSE OF IT.** `test_a_span_that_is_not_the_outline_names_no_axis` asserted
+> `width is None`; it held only because the band could not bind. With the band alive its fixture's `100` sits
+> centred directly below the plate — exactly what a width label looks like — so it binds at `ocr_positioned`.
+> Re-based on the test's actual subject: a chain term may not be read as the outline's own span (`ink_span`).
+> **GATES:** drawing_pipeline **981 pass / 0 fail** (from 971) · 10 new tests · **7/7 mutants red** ·
+> `git diff --check` clean. **NOT COMMITTED.**
+> ⚠ **The 15-drawing corpus run in flight was launched BEFORE this task**, so its rows will NOT contain the
+> outline handshake or the band fix — it measures the region/ceiling/join/cluster work only.
+
+
+> 🟢 **2026-09-23 (later still) THE SCALE IS WHAT THE MOST DIMENSIONS AGREE ON — the median rule was refusing pages that agreed.**
+> `estimate_scale` took the MEDIAN and kept it only if the median's own neighbourhood outvoted everything else. That
+> refuses correctly when NOTHING agrees — the recorded 143-NGN case, three spans at 781, 447 and 26.8 px/mm — and it
+> ALSO refuses a page where several real dimensions agree with each other while a crowd of junk spans does not.
+> **MEASURED on `complex_drawing_2`: 20 bound ratios, FIVE agreeing at about 4.85 px/mm, the rest scattered 1.45 to
+> 9.01.** The median lands in the scatter, so the page returned NO scale while holding five independent dimensions
+> that agree. `complex_drawing_1` is the same shape at two of five. `_from_ratios` now takes the **largest agreeing
+> group**; on 143-NGN every group has ONE member, so that refusal still stands.
+> 🔑 **A lone ratio still stands** (nothing to be outvoted by — `normaldrawing_1` reaches its scale on one binding);
+> **a group of one out of MANY does not**, because that is picking arbitrarily from a crowd.
+> 🔑 **A TIE IS NOT A CLOSE CALL.** Two equally-sized groups that disagree with each other is a page carrying TWO
+> scales — a CAD sheet with an enlarged detail view genuinely does — so it refuses rather than flipping a coin.
+> **RESULT, every cached page:** easy p1 **6.45** (truth 6.70, support 3, outlier 4.509 excluded) · easy p2 **6.458**
+> (truth 6.63, support 2) · normaldrawing_1 **2.187** (≈2.45, support 1) · **complex_1 None → 2.6** (support 2) ·
+> **complex_2 None → 4.85** (support 4). Nothing lost; two pages gained a scale.
+> 🔑 **TWO MUTANTS SURVIVED THE FIRST PASS AND BOTH WERE MY FIXTURES' FAULT**, worth remembering because the tests
+> read fine: (1) my `complex_2` fixture put the scatter on BOTH sides of the agreeing group, so the median fell
+> INSIDE it and the old rule passed the test it was supposed to fail — the scatter has to be on ONE side; (2) making
+> the tolerance absolute instead of relative only changes cluster SELECTION, and asserting `support` cannot see it
+> because membership is counted separately — the returned CENTRE is what exposes it.
+> **GATES:** drawing_pipeline **971 pass / 0 fail** (from 964) · 7 new tests · **5/5 mutants red** ·
+> `git diff --check` clean. **NOT COMMITTED.** No plane, so still nothing verified end to end.
+
+
+> 🟢 **2026-09-23 (later) A DIMENSION LINE CUT IN PIECES IS STILL ONE LINE — and a `0` on the page was voiding every binding.**
+> `_runs` returns CONNECTED COMPONENTS, so a tick, an arrowhead, a centreline or the number written across a
+> dimension line cuts it up — and `_find` then tests a PIECE's ends, where there is no extension line because that
+> end is a BREAK. MEASURED on `easy_drawing_1` p2, whose 72 mm line is the only span on the sheet that names an axis:
+> it arrives as **626..771 and 779..1063**, an 8 px gap, and neither piece is found. Rejoined it is
+> **464 px at (611,950)-(1075,950)**. `JOIN_GAP_MM = 1.5` (11.8 px at 200 dpi), in MILLIMETRES because the corpus
+> holds 1695, 3425 and 7306 px pages. 🔑 **TOO LARGE IS WORSE THAN TOO SMALL** — joining two unrelated collinear
+> lines INVENTS a span, and a wrong length is a wrong NUMBER, not a missing one. The boundary is sharp and measured
+> on the A0 `normaldrawing_1`: **≤2.0 mm → 2.187 px/mm · ≥2.5 mm → 0.078**, lines merged across the whole sheet.
+> 1.5 sits inside that with margin rather than on the cliff.
+> 🔴 **THE FLOOR COUNTED LINES WHERE ITS OWN SENTENCE SAID AXES.** `MIN_THIN_LINES`: *"Two is the floor because
+> bounding a rectangle needs one line per axis"* — and then it counted lines. On p2 the thin pass returns two
+> HORIZONTAL ~100 px extension lines, and two was enough to suppress the full-ink pass that holds the page's only
+> real dimension line. The answer then moved with `JOIN_GAP_MM` for no better reason than how many junk lines
+> happened to survive: **6.46 px/mm at a 1 mm join, the printed 尺度 5.25 at 2 mm**, with the correct line sitting in
+> the ink the whole time. `_bounds_a_rectangle` makes the sentence the rule; p2 is now **6.458 at every gap tried**.
+> 🔑 **AND `_fallback` REPLACED WHERE ITS DOCSTRING SAID ADD** (`_KEEP` kept whichever LIST was longer). `_added`
+> keeps both, thin FIRST because a number binds once and the weight split is the better evidence.
+> 🔴 **ZERO IS NOT A DIMENSION, and it was a silent page-killer.** A drawing can print a bare `0`; `bind_spans`
+> divided a span by it, raised `ZeroDivisionError`, and **`bind`'s own broad `except` turned that into an EMPTY
+> result** — one region cost the page EVERY binding, with nothing recorded anywhere. It was always one span away:
+> `complex_drawing_2` scaled fine while few spans were offered and went to no scale at all the moment one more span
+> put a `0` within reach. Found only because the join widened the span pool.
+> **RESULT at the shipped settings, every cached page:** easy p1 **6.45** (truth 6.70, −3.7 %) · easy p2 **6.458**
+> (truth 6.63, −2.6 %) · **normaldrawing_1 2.187** (≈2.45, −10.7 %) where it had NONE and the old ledger carried a
+> nonsense 25.33. `complex_drawing_2` goes 1.45 → None: it now binds **14 spans that genuinely disagree** (three
+> agreeing at ~4.86, eleven scattered) where before it had ONE unchecked binding, so the refusal is the honest
+> answer (**L-018**) — but it is a LOSS of a number and is recorded as one.
+> **GATES:** drawing_pipeline **964 pass / 0 fail** (from 953) · 10 new tests · **8/8 mutants red** ·
+> `git diff --check` clean. **NOT COMMITTED.** Still no plane, so still nothing verified end to end.
+> **NEXT:** the remaining ~3 % on easy is the span (465 px to the arrow tips) against the plate's own ink (476 px);
+> and `estimate_scale`'s median-majority refuses a page where three dimensions agree and eleven junk spans do not —
+> the largest AGREEING CLUSTER would answer complex_2, but that needs its own measured run.
+
+
+> 🟢 **2026-09-23 A NUMBER IS EVIDENCE ONLY IF SOMETHING KNOWS WHERE IT IS — the printed 尺度 stops deciding the scale.**
+> `easy_drawing_1` prints **尺度1:1.5** (5.249 px/mm at 200 dpi) for a plate whose ink is **476 x 359 px** against a
+> stated **72 x 54 mm** — 6.61 and 6.65, two independent axes agreeing. The pipeline used the printed number and was
+> **21 % wrong**, because the measured lane produced NOTHING. Two defects, one symptom.
+> 🔴 **THE PAGE WAS BEING READ AS ONE BLOB.** `ocr/regions.form_regions` unions every ink cluster a reading's box
+> overlaps — which is the FEATURE (`SUS304 No1 t8` is one printed line on three clusters) and is also SINGLE LINKAGE.
+> **Unlimited-OCR is a DOCUMENT parser**: it returns `<table><tr><td …>` for a whole page and its "bbox" is the page
+> body, so it is not a reading at all, it is an instruction to collapse the sheet. MEASURED across **876 readings on
+> 8 cached pages**: paddle spans at most **2** clusters, paddle_en **3**, uocr up to **104**. On page 1 one uocr block
+> at **78.6 % of the sheet joined 104 of 112 clusters**, and the page left Stage 2 as **SEVEN regions, one of them
+> 65 % of the page** carrying every number the sheet prints in ONE string with ONE page-sized bbox. Paddle's 73 tight
+> boxes were all still there in `engine_readings`; nothing could use them. `MAX_CLUSTERS_PER_READING = 5` (the gap is
+> 3 → 7, and it is a general rule, not an engine name). A reading over the cap neither merges nor attaches — a
+> whole-page string is not evidence about where anything is — and it is untouched on `page["uocr"]`, which is where
+> the document lane reads it. **MEASURED: page 2 goes 6 regions → 99, largest 65.2 % → 0.7 % of the page, 4 text rows → 40.**
+> 🔴 **AND THEN TWO IMPOSSIBLE RATIOS OUTVOTED THE RIGHT ONE.** With positions restored the binder found the real
+> **72 mm dimension line at 465 px** — and still returned no scale: the sheet's two VERTICAL `7` dimensions had bound
+> to the HORIZONTAL extension lines beside them at **15.71** and **16.57 px/mm**. Being wrong TWICE they outvoted the
+> one correct ratio (support 1, outliers 2) and `estimate_scale` correctly refused. **A DRAWING IS DRAWN AT 1:N WITH
+> N ≥ 1**, so a page rendered at `dpi` carries at most `dpi/25.4` px per mm of the PART — 7.87 at 200 dpi. Both were
+> physically impossible. `binding.SCALE_CEILING_SLACK`; a refused pairing does NOT consume the number, so it stays
+> free to bind the line it actually measures. **STATED LIMIT:** an ENLARGED sheet (2:1, 5:1) really does exceed this
+> and is refused here — deliberate, because such a sheet states its 尺度 and `scale.read` has that lane, and refusing
+> a ratio only removes evidence, never invents any.
+> **MEASURED ON EVERY CACHED PAGE, and no page lost a good scale:**
+>     easy p1  5.249 printed → **6.452 dimension_line** (truth 6.70) · easy p2 5.249 → **6.458** (truth 6.63)
+>     143-NGN p2 **210.5 px/mm** → None · normaldrawing_2 **32.65** → None  (both impossible, removed)
+>     complex_2 1.45 → 1.45 (plausible, kept) · all others None → None
+> easy p2's extent goes **90.7 x 68.4 → 73.7 x 55.6 mm** against a truth of 72 x 54 (+2.4 % / +3.0 %).
+> 🔑 **TWO SUITE FAILURES WERE THE GOOD KIND**: `test_the_scale_is_the_median_and_the_outlier_is_named` and
+> `test_a_median_that_is_outvoted_is_not_a_scale` built their fixtures at 60, 781, 447 and 26.8 px/mm — ratios no
+> drawing can carry — so the bound refused them and there was nothing left to outvote anything. The BEHAVIOURS are
+> right; the fixtures were rebuilt at possible values and still exercise the majority rule.
+> 🔑 Also recorded and NOT acted on: the thin-ink pass finds **0** dimension lines on both pages (`fell_back: True`,
+> `source: ink_span_full`) because the `72` line is FRAGMENTED by a tick — runs 626..771 and 779..1063 — so neither
+> fragment has an extension line at its inner end. Joining collinear runs is the next move there.
+> **GATES:** drawing_pipeline **953 pass / 0 fail** (from 940) · 13 new tests · **7/7 mutants red** ·
+> `git diff --check` clean. **NOT COMMITTED.**
+> 🔴 **THE MODEL PLANE IS UNREACHABLE** (192.168.30.206 does not ping), and editing `regions.py` correctly
+> invalidated the read cache, so **none of this is verified end to end** — every measurement above replays the cached
+> RAW engine arrays through the lanes directly. Re-run the corpus when a plane is up.
+
+
+> 🟢 **2026-09-22 THE OUTLINE IS THE RING THE THICK LINES DRAW — the pick stops being the region a VIEW occupies.**
+> The drawing pipeline chose **1021x946 px where the part is 535x566**, and 897x650 where it is 477x360: the box
+> around the part AND the dimension lines drawn about it. The cause is one measure. `outline._score` ranks rings by
+> `coverage = contour_area / rotated_box_area`, **an INK FILL — and a part outline is drawn HOLLOW, and on a scan it
+> is BROKEN.** MEASURED on `easy_drawing_1` p2: the 72x54 plate's thick component holds **3460 ink pixels inside a
+> 477x360 box** (coverage 0.020), `cv2.contourArea` reads 2502 against a 170,884 px bbox because the traversal doubles
+> back along the stroke, and a flood fill of its own ring **leaks straight out through the break**. Every SOLID blob
+> scores ~1.0 by the same measure — the sheet frame 0.997, the `bero` logo. So `coverage` never ranked parts against
+> parts: it ranks hollow against solid and **prefers solid**, which is backwards, and the part lost even when it was
+> in the pool. Five repairs were built and measured and killed on the way (mask closing · enclosed-area flood fill ·
+> ink faces · rectangularity · hull fill), each failing on a different page; they are recorded so they are not retried.
+> 🔑 **THE FIX IS A PRODUCER, NOT A SCORE.** JIS draws an outline thick and a dimension line thin — what the deleted
+> reader did (`ink_faces.py`: *"the outline = the face the THICK lines enclose"*). A `weight` producer offers thick
+> rings **ranked by BOUNDING BOX, never by area** — rank that pool by area and the part falls out of its own pool —
+> and a ring that survives its priors wins **CATEGORICALLY**, because on this evidence no score can rank it. With the
+> thick lane silent, the ranking is exactly the one it always was.
+> 🔑 **FIVE PRIORS, EACH FROM A PAGE THAT NEEDED IT, NONE ASKING ABOUT INK FILL:** not the sheet frame · `<= 0.25` of
+> the sheet (confirmed parts 0.015–0.076, confirmed non-parts 0.409–0.546 — a two-up border and a full-height scan
+> band, both INSIDE `PART_FRACTION`'s 0.60 ceiling) · not a ruled form · aspect `<= 5.5` (parts 1.06–4.69, a form
+> table 8.08, a line of handwriting 6.75) · **corroborated** — at least 0.08 of the ring the old ranking chose (right
+> picks 0.14–0.32, wrong ones 0.021 and 0.029: a crumb on a dense CAD sheet and that handwriting) · and holding no
+> other part-sized thick ring (the two-up borders hold three and five; a plate holds a 71x77 tapped circle at 0.0014,
+> under the floor, so it stays a part).
+> 🔑 **THICK MEANS NOTHING WITHOUT THIN TO BE THICKER THAN**, and `spans.MIN_THIN_LINES` already said so —
+> *"normaldrawing_1's thin mask is 0.00 % of the page"*. MEASURED across all 26 pages: thin share **0.001** on the two
+> single-weight pages and **0.061–0.436** on the other 24. Below `MIN_THIN_SHARE` the lane is not a filter and offers
+> nothing. Two latent bugs fell out: **`outline.measure` never received `dpi`** (a fixed 200 makes the filter a no-op
+> on a finer scan — `page.dpi` existed and was threaded everywhere else), and **the thick lane must read the ink
+> BEFORE the text mask**, because the mask paints over the box a number was found in and a dimension number is
+> written ACROSS the edge it measures (535x566 raw vs **535x190** masked).
+> 🔑 **CONNECTED COMPONENTS WERE TRIED INSTEAD OF `RETR_EXTERNAL` AND MEASURED WORSE** — they let fragments in on
+> dense multi-view sheets (900-TN-YO p2–p5 moved off the view onto a piece of one). Kept narrow; `_holds_a_part`
+> still fires because the real two-up borders are BROKEN and so enclose nothing.
+> **RESULT, every page re-picked through the ink the pipeline actually hands it: 12 of 26 changed, 14 untouched, and
+> every change confirmed by eye** — easy p1/p2 (both filings) to the plates, 143-NGN p2 to the 65x45 plate, 013-HT to
+> the hand-drawn part, **669-KS from a printed form table to the ② BOX sketch**. Three regressions were found by
+> looking and fixed before landing (a crumb, the handwriting, an angle-leader bundle).
+> 🔑 **TWO SUITE FAILURES WERE THE SAME OLD SHAPE**: `test_all_four_producers_are_always_present` and its page-lane
+> twin pinned the exact ORDERED TUPLE of producer names, so they failed for a producer being ADDED — the second time
+> in two days (`interior`, then `weight`) — never for a pool going missing, which is what they are for. Re-based on
+> the property.
+> **GATES:** drawing_pipeline **937 pass / 0 fail** (from 923) · 14 new tests · **10/10 mutants proven red** ·
+> `git diff --check` clean. **NOT COMMITTED.**
+> 🔑 **AND THE RECORD NOW SAYS WHICH LANE MEASURED THE EXTENT.** `ir.features.CARRIED` is the allowlist every
+> un-repaired feature passes through, and `extent_source` was not on it — so `width_mm` travelled and its provenance
+> did not. The shape of the gap is why it survived: `cad/repair.py` writes `params` **DIRECTLY**, so a REPAIRED part
+> stamped `hole_handshake` / `nominal_scale` and `test_pipeline` asserted it, while every part that needed no repair
+> lost the field. The path with a test was the path that worked. Adding the key broke NOTHING, which is the finding.
+> Now measured end-to-end: `extent_source: ['cv','cv']` — rank 4, the outline's pixels over a resolved scale, NOT
+> rank 5 `ink_span`. That is the bind lane's absence stated as a fact in the ledger instead of inferred.
+> **OPEN:** `px_per_mm` is still the printed `尺度` and still wrong — easy_drawing_1 prints 1:1.5 (5.249 px/mm) while
+> the plate measures **6.63 on BOTH axes independently** (476/72 and 359/54). That is the `bind/` lane's ground, not
+> this one's. And **K-040**: a skewed scan fragments a form's rules, so `_ruled_levels` read 1 where three are drawn
+> on 669-KS; no span fraction and no vertical dilation beats 7/9 on the labelled set, so that page is answered by the
+> aspect prior — the weakest of the five and the first to distrust.
+
+
 > 🟠 **2026-09-15 THE SHAPE FAMILY IS DECIDED FROM OCR TEXT AND NEVER FROM THE DRAWING — drafted, recorded, OFF.**
 > `classify_part_family(ocr_text)` decides plate / disk / shaft / bend / tray from **strings alone** and never looks at
 > the part. That is a judgement about SHAPE made without seeing the shape, on text that arrives as `ł3.2` when the JA

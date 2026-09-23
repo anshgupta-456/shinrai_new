@@ -35,7 +35,21 @@ def validate(job=None, cad=None, ir=None, package=None, **_k):
         "status": "proposed",
         "errors": tuple(item["name"] for item in rows if item.get("ok") is False),
         "checks": rows,
+        # WHAT WAS ACTUALLY BUILT, in millimetres. `_redim` already computes
+        # it to check a stated dimension and then throws it away, so a job
+        # record carried every verdict about the solid except its SIZE —
+        # and P7 scores a solid against the size the sheet prints
+        # (`eval/sheet_truth.py`). Recording it here makes any job record
+        # scoreable, not only one produced by a bespoke harness.
+        "bounds_mm": _safe_bounds(cad_body),
     }
+
+
+def _safe_bounds(cad):
+    try:
+        return _bbox_extents(cad)
+    except Exception:  # a shape that cannot be measured has no bounds, never a failure
+        return None
 
 
 def _shapes(cad):
@@ -49,13 +63,25 @@ def _cq_shape(shape):
 
 
 def _topology(cad, _ir, _pkg):
+    """NO SOLID IS A FAILURE, NOT A SKIP.
+
+    The other four checks skip honestly: `mass` without a density, `unfold`
+    without a bend, `redimension` without a driving dimension are checks
+    that could not be ASKED. `no_solid` is the pipeline's whole output being
+    absent, and reporting it as `skipped` gave it `ok: None`, which
+    `validate` filters out of `errors` — so a job that built nothing came
+    back with an EMPTY error list, indistinguishable from a verified part.
+
+    §11.5 already says this about `redimension`: a green check that measured
+    nothing is not a weaker check, it is a false one."""
     solids = tuple(cad.get("solids") or ())
     shapes = _shapes(cad)
     return {
         True: lambda: _brep(shapes),
         False: lambda: {
             True: lambda: {"ok": True},
-            False: lambda: {"ok": None, "skipped": "no_solid"},
+            False: lambda: {"ok": False, "no_solid": True,
+                            "detail": "no solid was built"},
         }[len(solids) > 0](),
     }[len(shapes) > 0]()
 
@@ -87,11 +113,21 @@ def _one_brep(shape):
 
 
 def _step(cad, ir, pkg):
+    """ONE FACT, ONE ERROR. `topology` owns "there is no solid"; a STEP
+    round-trip of a part that does not exist is a check that could not be
+    asked, so it still skips. Failing both would put one absence in the
+    error list twice and make the list harder to read, not more honest."""
     shapes = _shapes(cad)
     return {
         True: lambda: _step_roundtrip(shapes[0]),
-        False: lambda: _topology(cad, ir, pkg),
+        False: lambda: _NO_SHAPE[len(tuple(cad.get("solids") or ())) > 0](cad, ir, pkg),
     }[len(shapes) > 0]()
+
+
+_NO_SHAPE = {
+    True: lambda cad, ir, pkg: _topology(cad, ir, pkg),
+    False: lambda _cad, _ir, _pkg: {"ok": None, "skipped": "no_solid"},
+}
 
 
 def _step_roundtrip(shape):

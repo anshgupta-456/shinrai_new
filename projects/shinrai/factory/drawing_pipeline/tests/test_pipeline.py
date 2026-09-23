@@ -54,6 +54,7 @@ def test_pipeline_is_a_named_table():
         "measure",
         "assemble",
         "interpret",
+        "bind",
         "represent",
         "build",
         "verify",
@@ -96,7 +97,18 @@ def test_nine_stages_always_run_on_injected_ocr():
         assert item.get("bbox") != [0, 0, 1, 1]
         assert "bbox" not in item or item["bbox"] != [0, 0, 1, 1]
     assert set(out["cad"]) >= {"solve", "standards", "sheetmetal", "tree", "solids"}
-    assert out["cad"]["solids"] == ()
+    # CHANGED 2026-09-22 (P6). This used to assert the page builds NOTHING,
+    # and it did: the ink sized the outline in pixels and nothing turned
+    # those into millimetres, so `_box` returned None and Stage 7 emitted
+    # no solid — silently, because `topology` then reported `skipped`.
+    # `Always emit CAD` is a standing rule; Stage 8 now repairs the missing
+    # extent from the hole's own read `φ12` and the part is built, flagged
+    # `best_estimate` with what remains unproven.
+    assert out["cad"]["solids"], "always emit: a page that reads a diameter can be built"
+    assert tuple(row["operator"] for row in out["repairs"]) == ("best_estimate_extent",)
+    outline = next(f for f in out["ir"]["features"] if f.get("feature_type") == "outline")
+    assert outline["params"]["extent_source"] == "hole_handshake"
+    assert outline["params"]["best_estimate"] is True
     assert "cam_records" not in out["cad"]
     assert out["verify_report"]["status"] == "proposed"
     assert isinstance(out["cam_records"], tuple)
@@ -195,7 +207,14 @@ def test_png_render_feeds_assemble(tmp_path: Path):
     assert out["package"]["parts"]
 
 
-def test_pipeline_has_no_crop_and_stays_under_200_lines():
+def test_pipeline_has_no_crop_and_stays_a_thin_spine():
+    """The cap guards against LOGIC accumulating here, not against stages.
+
+    It was 200 when the spine had nine stages. S5b BIND makes ten, each
+    costing about five lines, and the number is raised to say so rather
+    than met by deleting blank lines — a guard quietly squeezed past is
+    worse than one that moved for a stated reason. The teeth are below:
+    no crop, and no branching at all. Those do not move."""
     import drawing_pipeline.pipeline as mod
 
     src = inspect.getsource(mod)
@@ -204,7 +223,8 @@ def test_pipeline_has_no_crop_and_stays_under_200_lines():
     names |= {node.attr for node in ast.walk(tree) if isinstance(node, ast.Attribute)}
     names |= {node.name for node in ast.walk(tree) if isinstance(node, ast.FunctionDef)}
     assert "crop" not in names
-    assert src.count("\n") < 200
+    assert src.count("\n") < 210
+    assert len([node for node in ast.walk(tree) if isinstance(node, ast.FunctionDef)]) < 30
     forbidden = (ast.If, ast.IfExp, ast.While, ast.Break, ast.Continue)
     hits = [node for node in ast.walk(tree) if isinstance(node, forbidden)]
     assert hits == [], ast.dump(hits[0]) if hits else ""

@@ -14,6 +14,7 @@ def test_stage4_is_a_named_table():
         "provenance.index",
         "provenance.resolve",
         "provenance.drop_unresolvable",
+        "provenance.mark_unresolved",
         "evidence.assemble",
         "evidence.from_measure",
         "evidence.wire",

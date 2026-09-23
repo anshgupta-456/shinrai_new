@@ -129,6 +129,39 @@ MAX_GLYPH_HEIGHTS = 4.0
 #: catches the 1-px-tall horizontal RUNS that the closing kernel joins along a
 #: row (those have plenty of area), and this rule catches isolated grains that
 #: are tall enough to clear a small scale floor but contain almost no ink.
+#: RE-DECIDED ON THE FULL CORPUS, 2026-09-22, AND DELIBERATELY LEFT AT 4.
+#:
+#: It was first set from a sweep of cluster COUNTS. That left the real question
+#: open: does a bigger floor drop specks without dropping text? Stage 2c has now
+#: read all 160 pages with three engines over 24 treatments, so "no engine could
+#: read this under any treatment" is available as evidence. Correlating that
+#: against each cluster's own ink area, for the 467 regions that ARE a single
+#: ink cluster (137 read, 330 unread):
+#:
+#:     READ    ink px: min 4   p1 4   p5 5   median 45
+#:     UNREAD  ink px: min 4   median 8   p95 152   max 6078
+#:
+#:     floor   unread removed     READ LOST
+#:        4      0  ( 0.0%)        0  ( 0.0%)
+#:        6     76  (23.0%)        7  ( 5.1%)
+#:        8    147  (44.5%)       11  ( 8.0%)
+#:       10    194  (58.8%)       19  (13.9%)
+#:       16    255  (77.3%)       36  (26.3%)
+#:
+#: THERE IS NO FREE THRESHOLD. Readable regions START at 4 ink pixels, so every
+#: step up costs real text immediately and proportionally -- 5.1% of readable
+#: regions to remove 23% of specks, 13.9% to remove 59%. The distributions
+#: overlap from their first bin; they are not two separable populations.
+#:
+#: AND SIZE IS NOT WHAT MAKES A REGION UNREADABLE. Unread clusters run up to
+#: 6,078 ink pixels, and only 330 of the corpus's 1,237 unread regions are
+#: single ink clusters at all -- the rest carry engine boxes and this floor does
+#: not govern them. Raising it would buy a fraction of one quarter of the
+#: problem at the price of text nobody else found.
+#:
+#: The 4-pixel rule stands on what it always stood on: a 1-, 2- or 3-pixel mark
+#: is not a glyph at any scale a human drew. Anything above that is a judgement
+#: about CONTENT, and belongs to a reader, not to a size filter.
 MIN_INK_PIXELS = 4
 
 

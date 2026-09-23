@@ -12,6 +12,7 @@ import json
 import os
 from pathlib import Path
 
+from drawing_pipeline.evidence.provenance import REFERENCEABLE
 from drawing_pipeline.semantic.schema import schema as response_schema
 
 
@@ -190,11 +191,12 @@ def _error_text(exc):
 
 def _compact(page, package):
     page_id = page.get("page_id")
+    shape = _page_size(page)
     return {
         "page_id": page_id,
         "ocr": tuple({"id": item.get("id"), "text": item.get("original_text") or item.get("text")} for item in (page.get("ocr") or ())),
         "holes": tuple(_hole(item) for item in (page.get("holes") or ()) if item.get("id")),
-        "geometry": {key: _ids(value) for key, value in (page.get("geometry") or {}).items()},
+        "geometry": {key: _ids(key, value, shape) for key, value in (page.get("geometry") or {}).items()},
         "scale": {"px_per_mm": (page.get("scale") or {}).get("px_per_mm")},
         "spatial": tuple(_spatial(item) for item in (page.get("spatial") or ()) if item.get("type") not in PAIRWISE),
         "links": tuple(_link(item) for item in (page.get("links") or ())),
@@ -226,19 +228,161 @@ def _hole(item):
     return {True: {"id": item.get("id"), "diameter_mm": mm}, False: {"id": item.get("id")}}[mm is not None]
 
 
-def _ids(value):
-    return _POOL[isinstance(value, (list, tuple))](value)
+#: The pools a feature can actually CITE — `provenance.REFERENCEABLE` plus
+#: the outline rows. Only these are worth describing: a feature pointing
+#: into any other pool is unresolvable by construction, so spending tokens
+#: to describe one buys nothing.
+DESCRIBED = frozenset(REFERENCEABLE + ("outline", "outlines"))
 
 
-def _from_seq(value):
-    return tuple({"id": item.get("id")} for item in value if isinstance(item, dict) and item.get("id"))
+def _ids(key, value, shape):
+    return _POOL[isinstance(value, (list, tuple))](key, value, shape)
 
 
-def _skip(_value):
+def _from_seq(key, value, shape):
+    """Id, size and normalised centre for what can be cited; bare id otherwise.
+
+    IT WAS SENDING 417 IDENTITY-LESS IDS. `{"id": "h_004"}` tells a reader
+    nothing about which circle that is, so citing one is guessing — and
+    every wrong guess used to be DELETED by `drop_unresolvable`, which is
+    how a lane that had read the sheet correctly left no trace of it.
+
+    THE ASYMMETRY IS THE POINT AND IS NOT AN OVERSIGHT. A coarse normalised
+    centre goes IN so the reader can tell one circle from another; §7.3
+    still refuses to let a coordinate come back OUT, because the model's
+    own boxes scored IoU≈0 on this stack. Being shown where something is
+    is not the same as being believed about where it is."""
+    describe = _DESCRIBE[key in DESCRIBED]
+    return tuple(describe(item, shape) for item in value if isinstance(item, dict) and item.get("id"))
+
+
+def _skip(_key, _value, _shape):
     return ()
 
 
 _POOL = {True: _from_seq, False: _skip}
+
+
+def _bare(item, _shape):
+    return {"id": item.get("id")}
+
+
+def _described(item, shape):
+    return {"id": item.get("id"), **_size_of(item), **_at(item, shape)}
+
+
+_DESCRIBE = {True: _described, False: _bare}
+
+
+def _page_size(page):
+    stated = page.get("page_size")
+    return _SHAPE[isinstance(stated, (list, tuple)) and len(stated) == 2](stated)
+
+
+def _shape_of(stated):
+    pair = tuple(_number(value) for value in stated)
+    return _PAIR[all(value is not None and value > 0 for value in pair)](pair)
+
+
+_SHAPE = {True: _shape_of, False: lambda _stated: None}
+_PAIR = {True: lambda pair: pair, False: lambda _pair: None}
+
+
+def _number(value):
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _pairs(item, keys):
+    values = tuple(_number(item.get(key)) for key in keys)
+    return _PAIR[all(value is not None for value in values)](values)
+
+
+def _diameter(item, key):
+    """A circle's size is its DIAMETER. The pools store a radius."""
+    value = _number(item.get(key))
+    return _PAIR[value is not None]((value, value))
+
+
+def _size_of(item):
+    """Millimetres when the scale resolved, pixels when it did not.
+
+    Never both and never unlabelled: a bare `[9.0, 9.0]` that might be
+    either is a number nobody downstream can rank."""
+    mm = _diameter(item, "diameter_mm") or _pairs(item, ("width_mm", "height_mm"))
+    px = (
+        _twice(_diameter(item, "radius_px"))
+        or _pairs(item, ("width_px", "height_px"))
+        or _pairs(item, ("width_px", "length_px"))
+        or _box_size(item.get("bbox"))
+    )
+    return _SIZE[mm is not None](mm, px)
+
+
+def _twice(pair):
+    return _PAIR[pair is not None](tuple(2.0 * value for value in pair or ()))
+
+
+def _mm_size(mm, _px):
+    return {"size_mm": tuple(round(value, 1) for value in mm)}
+
+
+def _px_size(_mm, px):
+    return _PX_SIZE[px is not None](px)
+
+
+_SIZE = {True: _mm_size, False: _px_size}
+_PX_SIZE = {True: lambda px: {"size_px": tuple(round(value, 1) for value in px)}, False: lambda _px: {}}
+
+
+def _corners(box):
+    """The four numbers of a bbox, or None. Never a partial box."""
+    listed = _BOX4[isinstance(box, (list, tuple)) and len(box) == 4](box)
+    return _PAIR[listed is not None and all(value is not None for value in listed or ())](listed)
+
+
+_BOX4 = {True: lambda box: tuple(_number(value) for value in box), False: lambda _box: None}
+
+
+def _box_size(box):
+    corners = _corners(box)
+    return _FROM_BOX[corners is not None](corners, lambda c: (c[2] - c[0], c[3] - c[1]))
+
+
+def _box_centre(box):
+    corners = _corners(box)
+    return _FROM_BOX[corners is not None](corners, lambda c: ((c[0] + c[2]) / 2.0, (c[1] + c[3]) / 2.0))
+
+
+_FROM_BOX = {True: lambda corners, fn: fn(corners), False: lambda _c, _fn: None}
+
+
+def _centre_of(item):
+    stated = item.get("center")
+    listed = _CENTRE2[isinstance(stated, (list, tuple)) and len(stated) == 2](stated)
+    return listed or _box_centre(item.get("bbox"))
+
+
+def _centre2(stated):
+    pair = tuple(_number(value) for value in stated)
+    return _PAIR[all(value is not None for value in pair)](pair)
+
+
+_CENTRE2 = {True: _centre2, False: lambda _stated: None}
+
+
+def _at(item, shape):
+    centre = _centre_of(item)
+    return _AT[centre is not None and shape is not None](centre, shape)
+
+
+def _normalised(centre, shape):
+    return {"at": (round(centre[0] / shape[0], 3), round(centre[1] / shape[1], 3))}
+
+
+_AT = {True: _normalised, False: lambda _c, _s: {}}
 
 
 def _features(reply):

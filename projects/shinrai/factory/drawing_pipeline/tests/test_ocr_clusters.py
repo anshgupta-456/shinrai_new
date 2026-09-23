@@ -11,7 +11,7 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from drawing_pipeline.ocr.clusters import GAP_RATIO, _glyph_scale, ink_clusters
+from drawing_pipeline.ocr.clusters import MIN_INK_PIXELS, GAP_RATIO, _glyph_scale, ink_clusters
 
 
 def _sheet(lines, width=400, height=300, glyph=20, gap=6):
@@ -423,3 +423,23 @@ def test_a_lone_grain_is_dropped_and_a_four_pixel_mark_is_kept():
 
     assert count(1, 2) == 1, "a 2-px grain became a region"
     assert count(2, 2) == 2, "a 4-px mark was discarded"
+
+
+def test_the_floor_stays_where_the_corpus_put_it():
+    """A future reader WILL want to raise this. The corpus says do not.
+
+    Measured over all 160 pages with three engines and 24 treatments, on the 467
+    regions that are a single ink cluster: readable clusters start at 4 ink
+    pixels, the same bin the unreadable ones start in. Raising the floor to 6
+    discards 5.1% of genuinely readable regions to remove 23% of specks; raising
+    it to 10 discards 13.9% to remove 59%. The two populations overlap from
+    their first bin and are not separable by size -- unread clusters reach 6,078
+    ink pixels.
+
+    Pinned as a constant, not as behaviour, because that is exactly what is at
+    risk: a one-character edit with no test would look harmless.
+    """
+    assert MIN_INK_PIXELS == 4, (
+        "raising this costs readable regions immediately -- see the measurement "
+        "table at the constant before changing it"
+    )
