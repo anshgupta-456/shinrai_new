@@ -20,7 +20,9 @@
 #   bash ops/shinrai-box-plane-up.sh              # start what is down
 #   bash ops/shinrai-box-plane-up.sh --warm       # ...and send one real request to each
 #   bash ops/shinrai-box-plane-up.sh --status
-#   bash ops/shinrai-box-plane-up.sh --stop       # only OUR five; the box is shared
+#   bash ops/shinrai-box-plane-up.sh --stop       # only OUR services; the box is shared
+#   bash ops/shinrai-box-plane-up.sh --with-genius-cpu   # also start the CPU 26B genius —
+#                                                   opt-in: 18 of 20 CPU threads, unproven latency
 #   ssh user@box 'bash -s -- --warm' < ops/shinrai-box-plane-up.sh
 #
 # GPU PINNING. CUDA orders devices fastest-first by default, which puts embed+rerank on
@@ -40,15 +42,21 @@ OCR_DIR="${SHINRAI_OCR_DIR:-$TD/src/projects/shinrai/ingest/ocr-server}"
 INGEST_DIR="${SHINRAI_INGEST_DIR:-$TD/src/projects/shinrai/ingest}"
 VLM_GPU="${SHINRAI_VLM_GPU:-1}"
 UTIL_GPU="${SHINRAI_UTIL_GPU:-0}"
+# Downloaded 2026-10-03 (see ops/SHINRAI-ONE-COMMAND.md). Both OPTIONAL — a box without these
+# files just skips that service, same pattern as ocr/ingest below.
+FAST_E4B_MODEL="${SHINRAI_FAST_E4B_MODEL:-$TD/models/gemma-4-E4B-it/gemma-4-E4B-it-Q4_K_M.gguf}"
+GENIUS26B_MODEL="${SHINRAI_GENIUS26B_MODEL:-$TD/models/gemma-4-26B-A4B-it/gemma-4-26B-A4B-it-UD-Q4_K_M.gguf}"
+GENIUS26B_MMPROJ="${SHINRAI_GENIUS26B_MMPROJ:-$TD/models/gemma-4-26B-A4B-it/mmproj-F16.gguf}"
 export LD_LIBRARY_PATH="$BIN:$HOME/cuda-12.0/lib64:${LD_LIBRARY_PATH:-}"
 export CUDA_DEVICE_ORDER=PCI_BUS_ID
 
-MODE=up; WARM=0
+MODE=up; WARM=0; WITH_GENIUS_CPU=0
 for a in "$@"; do
   case "$a" in
     --status) MODE=status ;;
     --stop) MODE=stop ;;
     --warm) WARM=1 ;;
+    --with-genius-cpu) WITH_GENIUS_CPU=1 ;;
     -h|--help) sed -n '2,30p' "$0"; exit 0 ;;
   esac
 done
@@ -87,7 +95,11 @@ PLANE="
 8221 rerank  /health
 8829 ocr     /health
 8209 ingest  /health
+8004 fast    /v1/models
 "
+# geniuscpu :8003 is intentionally NOT in PLANE: it's opt-in (--with-genius-cpu), 18 of 20
+# CPU threads, and would wrongly flag a routine bring-up "incomplete" just for being off.
+# Check it explicitly: curl 127.0.0.1:8003/v1/models
 
 status_table() {
   echo
@@ -113,6 +125,8 @@ if [[ "$MODE" == stop ]]; then
   pkill -f "llama-server.*--port 8221" 2>/dev/null && echo "  [stopped] rerank :8221"
   pkill -f "uvicorn server:app --host 0.0.0.0 --port 8829" 2>/dev/null && echo "  [stopped] ocr :8829"
   pkill -f "uvicorn shinrai_ingest.server:app --host 0.0.0.0 --port 8209" 2>/dev/null && echo "  [stopped] ingest :8209"
+  pkill -f "llama-server.*--port 8004" 2>/dev/null && echo "  [stopped] fast :8004"
+  pkill -f "llama-server.*--port 8003" 2>/dev/null && echo "  [stopped] geniuscpu :8003"
   exit 0
 fi
 
@@ -137,6 +151,27 @@ CUDA_VISIBLE_DEVICES="$UTIL_GPU" \
 start rerank 8221 /health 60 2 "$BIN" -- "$BIN/llama-server" \
   -m "$RERANK_MODEL" --host 127.0.0.1 --port 8221 --reranking --pooling rank -c 8192 -ngl 99 -a shinrai-rerank
 
+# 2b. fast lane (Gemma 4 E4B), same small card as embed+rerank -------------------------
+# Text-only on purpose: with embed+rerank already resident (and, in practice, whatever else
+# other work on this shared box has also claimed), there usually isn't enough free VRAM for
+# the full ~4.75 GiB of weights, let alone --mmproj (~0.94 GiB) on top — a role (triage/
+# summaries/suggestions/conductor, SHINRAI_FASTLANE_URL) that doesn't need vision anyway.
+# NO explicit -ngl ON PURPOSE. MEASURED 2026-10-03: `-ngl 99` (force every layer onto GPU)
+# loaded the weights but then crashed the FIRST real request with
+# `cublasCreate_v2: the library was not initialized` — llama.cpp's own auto-fit logic
+# ("failed to fit params to free device memory: n_gpu_layers already set by user to 99,
+# abort") was being overridden by the explicit flag, so it tried to use more VRAM than was
+# actually free instead of falling back to a safe partial-GPU/CPU split. Dropping -ngl lets
+# llama.cpp measure free memory itself and offload only what fits (verified: stable,
+# repeatable 200s on real generations, ~19 tok/s hybrid GPU+CPU — slower than a clean full-
+# GPU load would be, but working and not stealing the whole box's VRAM budget).
+if [[ -e "$FAST_E4B_MODEL" ]]; then
+  CUDA_VISIBLE_DEVICES="$UTIL_GPU" \
+  start fast 8004 /v1/models 90 2 "$BIN" -- "$BIN/llama-server" \
+    -m "$FAST_E4B_MODEL" --alias shinrai-fast \
+    -fa on -c 4096 -np 1 --host 0.0.0.0 --port 8004
+else echo "  [skip] fast — no file at $FAST_E4B_MODEL" >&2; fi
+
 # 3. the OCR, on the CPU ---------------------------------------------------------------
 if [[ -x "$OCR_DIR/.venv/bin/python" ]]; then
   SHINRAI_OCR_LANGS=japan,en SHINRAI_OCR_WARMUP=japan SHINRAI_OCR_DET_LIMIT=2880 \
@@ -150,7 +185,25 @@ if [[ -x "$INGEST_DIR/.venv/bin/python" ]]; then
   start ingest 8209 /health 60 2 "$INGEST_DIR" -- .venv/bin/python -m uvicorn shinrai_ingest.server:app --host 0.0.0.0 --port 8209
 else echo "  [skip] ingest — no venv under $INGEST_DIR" >&2; fi
 
-# 5. warm: one real request each, so the first user is not the cold start ---------------
+# 5. the real genius (Gemma 4 26B-A4B QAT), CPU-only, deliberately not on either GPU -----
+# Neither card has 18 GB free (weights 15.8 GiB + mmproj 1.1 GiB) without evicting vlm or
+# embed/rerank, and those are the already-verified-working Corporate/Factory path — this
+# does not touch them. CUDA_VISIBLE_DEVICES='' (empty, not unset) + -ngl 0 both force CPU;
+# belt and suspenders on purpose. Context cut to 16K (not the 256K doctrine) because CPU
+# prompt processing scales with it; 18 of 20 cores, 2 left for the OS and other services.
+# UNPROVEN ON LATENCY — this box has never run it; nothing points live traffic at :8003 by
+# default (BE/Factory still read the fast/tunnelled Qwen paths). Test before trusting it in
+# any interactive path: docs/deployment/gpu.md and ops/SHINRAI-ONE-COMMAND.md record why.
+if [[ "$WITH_GENIUS_CPU" == 1 ]]; then
+  if [[ -e "$GENIUS26B_MODEL" ]]; then
+    CUDA_VISIBLE_DEVICES= \
+    start geniuscpu 8003 /v1/models 300 5 "$HOME" -- "$BIN/llama-server" \
+      -m "$GENIUS26B_MODEL" ${GENIUS26B_MMPROJ:+--mmproj "$GENIUS26B_MMPROJ"} \
+      --alias shinrai-genius-cpu -ngl 0 -fa on -c 16384 -np 1 -t 18 --host 0.0.0.0 --port 8003
+  else echo "  [skip] geniuscpu — no file at $GENIUS26B_MODEL" >&2; fi
+else echo "  [skip] geniuscpu — opt-in only, pass --with-genius-cpu (18 of 20 CPU threads)"; fi
+
+# 6. warm: one real request each, so the first user is not the cold start ---------------
 if [[ "$WARM" == 1 ]]; then
   echo "== warm =="
   t() { local s; s=$(date +%s%N); "$@" >/dev/null 2>&1; local rc=$?; printf '%sms rc=%s' "$(( ( $(date +%s%N) - s ) / 1000000 ))" "$rc"; }
@@ -160,6 +213,16 @@ if [[ "$WARM" == 1 ]]; then
         -d '{"model":"shinrai-embed","input":"warm"}')"
   echo "  rerank $(t curl -fsS --max-time 60 http://127.0.0.1:8221/v1/rerank -H 'Content-Type: application/json' \
         -d '{"model":"shinrai-rerank","query":"warm","documents":["a","b"]}')"
+  if [[ -e "$FAST_E4B_MODEL" ]]; then
+    echo "  fast   $(t curl -fsS --max-time 60 http://127.0.0.1:8004/v1/chat/completions -H 'Content-Type: application/json' \
+          -d '{"model":"shinrai-fast","messages":[{"role":"user","content":"ping"}],"max_tokens":4}')"
+  fi
+  if [[ "$WITH_GENIUS_CPU" == 1 && -e "$GENIUS26B_MODEL" ]]; then
+    # Generous timeout on purpose — this is the unproven CPU path; a slow number here is the
+    # measurement, not a bug. See the comment on the geniuscpu start block above.
+    echo "  geniuscpu $(t curl -fsS --max-time 300 http://127.0.0.1:8003/v1/chat/completions -H 'Content-Type: application/json' \
+          -d '{"model":"shinrai-genius-cpu","messages":[{"role":"user","content":"ping"}],"max_tokens":4}')"
+  fi
   if [[ -x "$OCR_DIR/.venv/bin/python" ]]; then
     "$OCR_DIR/.venv/bin/python" - <<'PY' >"$LOGS/warm-ocr.png" 2>/dev/null
 import io, sys

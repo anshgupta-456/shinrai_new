@@ -95,6 +95,8 @@ export interface GroundedSearch {
     sections: SectionExpansion[];
     tableNeighbours: TableNeighbour[];
     abstained: boolean;
+    /** The search itself did not happen (unreachable, timeout, non-200, malformed) — as opposed to finding nothing. */
+    failed?: boolean;
 }
 
 /** One durable semantic fact, as GBrain /memory/recall returns it. */
@@ -128,12 +130,13 @@ export interface IndexArgs {
 }
 
 /** Default per-endpoint timeouts (preserved per original call site). */
-const SEARCH_TIMEOUT_MS = Number(process.env.SHINRAI_BRAIN_SEARCH_TIMEOUT_MS) || 5000;
+// Read when used, not when this module loads: a module-load read missed BE/.env (loadLocalEnv.ts).
+const searchTimeoutMs = () => Number(process.env.SHINRAI_BRAIN_SEARCH_TIMEOUT_MS) || 5000;
 const MEMORY_TIMEOUT_MS = 5000;
 const DOCUMENT_TEXT_TIMEOUT_MS = 15_000;
 const DELETE_TIMEOUT_MS = 15_000;
 const INDEX_TIMEOUT_MS = 120_000;
-const LIST_MEMORY_TIMEOUT_MS = Number(process.env.SHINRAI_BRAIN_SEARCH_TIMEOUT_MS) || 8000;
+const listMemoryTimeoutMs = () => Number(process.env.SHINRAI_BRAIN_SEARCH_TIMEOUT_MS) || 8000;
 /** Default retrieval breadth (search top_k, recall k). */
 export const TOP_K = 8;
 const DEFAULT_TOP_K = TOP_K;
@@ -343,7 +346,7 @@ export async function search(
 
     const base = brainBaseUrl(product);
     if (base === null) return [];
-    const timeoutMs = opts.timeoutMs ?? SEARCH_TIMEOUT_MS;
+    const timeoutMs = opts.timeoutMs ?? searchTimeoutMs();
     const mode = opts.validate ?? "lenient";
     try {
         const res = await fetch(`${base}/search`, {
@@ -421,6 +424,7 @@ export async function searchGrounded(
     opts: GroundedOpts = {},
 ): Promise<GroundedSearch> {
     const empty: GroundedSearch = { results: [], sections: [], tableNeighbours: [], abstained: true };
+    const failed: GroundedSearch = { ...empty, failed: true };
     const topK = opts.topK ?? DEFAULT_TOP_K;
 
     if (isLocalFirst()) {
@@ -446,7 +450,7 @@ export async function searchGrounded(
 
     const base = brainBaseUrl(product);
     if (base === null) return empty;
-    const timeoutMs = opts.timeoutMs ?? SEARCH_TIMEOUT_MS;
+    const timeoutMs = opts.timeoutMs ?? searchTimeoutMs();
     const payload: Record<string, unknown> = { tenant_id: tenant, product, query, top_k: topK };
     if (opts.documentId !== undefined) payload.document_id = opts.documentId;
     if (opts.sectionId !== undefined) payload.section_id = opts.sectionId;
@@ -462,7 +466,7 @@ export async function searchGrounded(
         if (!res.ok) {
             // eslint-disable-next-line no-console
             console.warn(`[brain] /search HTTP ${res.status} — turn proceeds ungrounded`);
-            return empty;
+            return failed;
         }
         const body = (await res.json()) as {
             results?: unknown;
@@ -470,11 +474,11 @@ export async function searchGrounded(
             table_neighbours?: unknown;
             abstained?: unknown;
         };
-        if (!Array.isArray(body.results)) return empty;
+        if (!Array.isArray(body.results)) return failed;
         if (!body.results.every(validResult)) {
             // eslint-disable-next-line no-console
             console.warn(`[brain] malformed /search results — turn proceeds ungrounded`);
-            return empty;
+            return failed;
         }
         const sections = Array.isArray(body.sections) ? body.sections.filter(validExpansion) : [];
         const tableNeighbours = Array.isArray(body.table_neighbours)
@@ -491,7 +495,7 @@ export async function searchGrounded(
         console.warn(
             `[brain] unreachable (honest-skip): ${err instanceof Error ? err.message : String(err)}`,
         );
-        return empty;
+        return failed;
     }
 }
 
@@ -840,7 +844,7 @@ export async function listMemoryFacts(
         const res = await fetch(`${base}/memory/list`, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            signal: AbortSignal.timeout(LIST_MEMORY_TIMEOUT_MS),
+            signal: AbortSignal.timeout(listMemoryTimeoutMs()),
             body: JSON.stringify({ tenant_id: tenant, product, limit }),
         });
         if (!res.ok) {
@@ -901,7 +905,7 @@ export async function searchRaw(
         const res = await fetch(`${base}/search`, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            signal: AbortSignal.timeout(LIST_MEMORY_TIMEOUT_MS),
+            signal: AbortSignal.timeout(listMemoryTimeoutMs()),
             body: JSON.stringify({ tenant_id: tenant, product, query, top_k: DEFAULT_TOP_K }),
         });
         if (!res.ok) return { ok: false, status: res.status };
@@ -947,7 +951,7 @@ export async function listMemory(
         const res = await fetch(`${base}/memory/list`, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            signal: AbortSignal.timeout(LIST_MEMORY_TIMEOUT_MS),
+            signal: AbortSignal.timeout(listMemoryTimeoutMs()),
             body: JSON.stringify({ tenant_id: tenant, product, limit }),
         });
         if (!res.ok) return { ok: false, status: res.status };

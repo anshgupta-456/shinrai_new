@@ -141,6 +141,13 @@ def _path_wire_expr(path: PathEntity, plane: str = "XY") -> str:
     parts = [f"cq.Workplane('{plane}').moveTo({_fmt_num(cursor[0])}, {_fmt_num(cursor[1])})"]
     for seg in path.segments:
         end = (float(seg.to[0]), float(seg.to[1]))
+        # A SEGMENT THAT GOES NOWHERE IS NOT AN EDGE. OpenCascade refuses a zero-length
+        # line (`BRep_API: command not done`), and the whole STEP goes with it. MEASURED
+        # 2026-09-25: 233-260519-9689-TN-YO repeated (685, 80), 179-260302-3634-FD repeated
+        # (320, 178) sixty times -- both shipped `step_compile_unavailable`. OpenCascade's
+        # own confusion tolerance is 1e-7; a micron is far below any drawn dimension.
+        if abs(end[0] - cursor[0]) <= 1e-6 and abs(end[1] - cursor[1]) <= 1e-6:
+            continue
         if isinstance(seg, LineSegment):
             parts.append(f".lineTo({_fmt_num(end[0])}, {_fmt_num(end[1])})")
         elif isinstance(seg, ArcSegment):

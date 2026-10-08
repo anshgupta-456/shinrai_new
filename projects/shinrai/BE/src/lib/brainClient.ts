@@ -40,7 +40,9 @@ const QUOTE_MAX_CHARS = 800;
  *  on-prem deployment can raise it via SHINRAI_BRAIN_SEARCH_TIMEOUT_MS — bge-m3
  *  embedding + rerank on CPU can take 30–40s, which the 5s default aborts. Env-
  *  gated + backward-compatible: unset → 5000 (behavior unchanged). */
-const GROUND_SEARCH_TIMEOUT_MS = Number(process.env.SHINRAI_BRAIN_SEARCH_TIMEOUT_MS) || 5000;
+// Read when used, not when this module loads: a module-load read missed BE/.env, so the configured timeout
+// never applied and grounding gave up after 5 s (loadLocalEnv.ts).
+const groundSearchTimeoutMs = () => Number(process.env.SHINRAI_BRAIN_SEARCH_TIMEOUT_MS) || 5000;
 /** Per-section clip inside the optional parent-expansion block. */
 const SECTION_CONTEXT_MAX_CHARS = 1600;
 /** Per-row clip inside the table-neighbour sidecar (rows are typically one line). */
@@ -329,7 +331,7 @@ async function retrieveMerged(
     if (queries.length <= 1) {
         return searchGrounded(tenant, product, query, {
             topK: TOP_K,
-            timeoutMs: GROUND_SEARCH_TIMEOUT_MS,
+            timeoutMs: groundSearchTimeoutMs(),
             minScore,
             expandParents,
             ...(documentId ? { documentId } : {}),
@@ -339,7 +341,7 @@ async function retrieveMerged(
     // merge; parent expansion isn't defined across merged lists, so it's skipped.
     const opts = {
         topK: TOP_K,
-        timeoutMs: GROUND_SEARCH_TIMEOUT_MS,
+        timeoutMs: groundSearchTimeoutMs(),
         validate: "strict" as const,
         warnTag: "brain",
         ...(documentId ? { documentId } : {}),
@@ -374,6 +376,20 @@ export async function groundInBrain(
      */
     opts: { documentId?: string } = {},
 ): Promise<BrainGrounding | null> {
+    return (await groundInBrainDetailed(tenant, product, query, opts)).grounding;
+}
+
+/**
+ * groundInBrain, plus whether the search itself FAILED (the Brain unreachable, a timeout, a non-200, a malformed
+ * body) as opposed to finding nothing. A caller that reports what it was grounded on (the reply drafter) must not
+ * say "no related documents" when the documents were never searched.
+ */
+export async function groundInBrainDetailed(
+    tenant: string,
+    product: Product,
+    query: string,
+    opts: { documentId?: string } = {},
+): Promise<{ grounding: BrainGrounding | null; failed: boolean }> {
     // C1: multi-query expansion + RRF merge (fail-soft to single-query). strict
     // validation (a malformed row drops the WHOLE grounding) + the `[brain] …` warn
     // prefix are preserved inside retrieveMerged → searchGrounded()/search().
@@ -392,7 +408,7 @@ export async function groundInBrain(
     const { results, sections, tableNeighbours } = grounded;
     // Honest abstention: nothing found, or nothing cleared min_score → ground on
     // null so the model declines instead of guessing (unchanged: empty → null).
-    if (results.length === 0) return null;
+    if (results.length === 0) return { grounding: null, failed: grounded.failed === true };
 
     // AnswerCitation is UNTOUCHED (Stage 6 contract) — section metadata never
     // enters a citation; it rides the context block only.
@@ -476,5 +492,5 @@ export async function groundInBrain(
         if (nums.length > 0) numbersByRef[i + 1] = nums;
     });
 
-    return { citations, contextBlock, retrievalHits, numbersByRef };
+    return { grounding: { citations, contextBlock, retrievalHits, numbersByRef }, failed: false };
 }

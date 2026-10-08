@@ -8,8 +8,10 @@ Fail-soft: missing OpenCV / empty raster → OCR IR unchanged.
 """
 from __future__ import annotations
 
+import copy
 import math
 import os
+import re
 from pathlib import Path
 from typing import Any
 
@@ -187,6 +189,42 @@ def _needs_cv_holes(ir: dict[str, Any], ocr_text: str = "", *, cv_holes: int = 0
     return bool(pattern.count >= 2 and pattern.diameter)
 
 
+def disk_outline_present(ir: dict[str, Any] | None) -> bool:
+    """Whether the part's OUTLINE is a circle -- the evidence a disk actually needs.
+
+    A hole count is not that evidence: `4-φ11` is printed on rectangular plates as often
+    as on flanges. Promoting an UNKNOWN family to `disk` on the count alone let a square
+    plate with corner holes receive a bolt circle at 0.8 x its width, labelled read, with
+    its placement flags deleted (audit 2026-09-24, E1). The first ADD op's profile
+    decides; with no ops, a circle and no rect/polygon/path entity.
+    """
+    if not isinstance(ir, dict):
+        return False
+    ents = [e for e in (ir.get("entities") or []) if isinstance(e, dict)]
+    by_id = {str(e.get("id") or ""): e for e in ents}
+    for op in ir.get("ops") or []:
+        if not isinstance(op, dict) or str(op.get("op") or "add").lower() != "add":
+            continue
+        prof = by_id.get(str(op.get("profile") or ""))
+        if prof is not None:
+            return prof.get("kind") == "circle"
+    has_circle = any(e.get("kind") == "circle" for e in ents)
+    has_other = any(e.get("kind") in ("rect", "polygon", "path") for e in ents)
+    return has_circle and not has_other
+
+
+def family_for_bolt_repair(family: str | None, ir: dict[str, Any] | None, ocr_text: str) -> str:
+    """The family the bolt repair runs under: UNKNOWN becomes `disk` only on a disk outline.
+
+    JA OCR often leaves a real flange's family unknown (verify.py records it), so the
+    promotion stays -- but it asks the geometry, not the callout count alone.
+    """
+    fam = str(family or "unknown")
+    if fam in ("unknown", "") and parse_hole_pattern(ocr_text or "").count >= 2             and disk_outline_present(ir):
+        return "disk"
+    return fam
+
+
 def repair_disk_bolts_from_ocr(
     ir: dict[str, Any] | None,
     ocr_text: str,
@@ -199,7 +237,7 @@ def repair_disk_bolts_from_ocr(
         return ir, meta
     family = (part_family or "").lower()
     ents = [e for e in (ir.get("entities") or []) if isinstance(e, dict) and e.get("kind") == "circle"]
-    looks_disk = family in ("disk", "flange") or len(ents) >= 1
+    looks_disk = family in ("disk", "flange") or disk_outline_present(ir)
     if not looks_disk:
         return ir, meta
 
@@ -322,6 +360,23 @@ def repair_disk_bolts_from_ocr(
         for f in (out.get("features") or [])
         if isinstance(f, dict) and str(f.get("id") or "").lower().startswith("bore")
     ]
+    # A P.C.D. this function INFERRED (0.8 x OD, or a ring in the bolt band) places the
+    # holes on a circle nobody printed, at an angle nobody printed: count and size are
+    # read, places are not -- `callout_layout`, which the standing notes report. They
+    # were stamped nothing, which the schema reads as `read`, and the flags that said
+    # otherwise were deleted below (audit 2026-09-24, E1).
+    pcd_read = "ocr_bolt_pcd_source" not in meta
+    # AN EVEN RING IS A READING ONLY WHEN THE SHEET'S ANGLES ALLOW ONE. The pattern
+    # expansion already refuses to call an uneven ring read (`pcd_angles_uneven`), and
+    # this repair ran after it and laid the same ring out evenly as `read` again --
+    # MEASURED 2026-09-25 on 233-260402-9654-NGN, second pass: 9-φ4.5 PCD56 drawn
+    # 23° / 45° / 23° apart, still quote_ready. Same test, same answer, both routes.
+    from factory_kernel.hole_pattern import _angles_contradict_even_spacing
+
+    uneven = _angles_contradict_even_spacing(ocr_text or "", len(centers))
+    if uneven:
+        pcd_read = False
+        meta["pcd_angles_uneven"] = {"pattern": "ocr_pcd", "count": len(centers), "stated": uneven}
     placed = [
         {
             "kind": "hole",
@@ -329,11 +384,14 @@ def repair_disk_bolts_from_ocr(
             "center": [round(float(x), 4), round(float(y), 4)],
             "diameter": round(float(pattern.diameter), 4),
             "source": "ocr_pcd",
+            "position_source": "read" if pcd_read else "callout_layout",
         }
         for i, (x, y) in enumerate(centers)
     ]
     out["features"] = keep + placed
-    drop = {"hole_pattern_unresolved", "hole_position", "pcd_inferred"}
+    drop = {"hole_pattern_unresolved"}
+    if pcd_read:
+        drop |= {"hole_position", "pcd_inferred"}
     out["clarify"] = [
         c
         for c in (out.get("clarify") or [])
@@ -366,6 +424,7 @@ def _stamp_cv_holes(
     keep = [f for f in features if str(f.get("id") or "").lower().startswith("bore")]
     margin = min(width_mm, height_mm) * 0.01
     placed: list[dict[str, Any]] = []
+    rejected: list[dict[str, Any]] = []
     for i, hole in enumerate(geom.holes):
         cx = hole.u * width_mm
         cy = (1.0 - hole.v) * height_mm
@@ -378,6 +437,17 @@ def _stamp_cv_holes(
         d = hole.diameter_mm if getattr(hole, "diameter_mm", None) else hole_d
         if not d or d <= 0:
             continue
+        # A THROUGH-HOLE LIES INSIDE THE PART. A circle that runs off the plate is
+        # something else the Hough pass fitted -- a window's corners, a view's arc, the
+        # dimension lines around them. MEASURED 2026-09-24 on 143-260302-5738-NGN page 1:
+        # the relaxed accumulator returned a Ø117.94 circle centred 55 mm below the top
+        # edge of a 408 x 260 panel whose sheet states only φ4.5 and φ22.3; it shipped as a
+        # hole and raised `holes_off_plate`. The centre test above admits it; the rim
+        # does not.
+        r = float(d) / 2.0
+        if cx - r < -margin or cx + r > width_mm + margin or cy - r < -margin or cy + r > height_mm + margin:
+            rejected.append({"center": [round(cx, 2), round(cy, 2)], "diameter": round(float(d), 2)})
+            continue
         feat = {
             "kind": "hole",
             "id": f"h{i + 1}",
@@ -388,8 +458,58 @@ def _stamp_cv_holes(
         if getattr(hole, "corroborated_by", ""):
             feat["diameter_source"] = "cv_measured" if hole.corroborated_by == "station" else "printed_phi"
         placed.append(feat)
+    if rejected:
+        md = dict(out.get("metadata") or {})
+        md["cv_holes_off_part"] = rejected
+        out["metadata"] = md
     if not placed:
         return out
+    # A HOLE THE RINGS DID NOT MEASURE IS NOT REPLACED BY THEM. This pass measures rings
+    # of about the stated size; a bore at least twice the largest of them is a different
+    # feature it never looked for, and replacing "every hole" deleted it. A ring whose
+    # centre lies inside such a bore is part of the bore's own circle, not a hole in a
+    # hole. MEASURED 2026-09-25 on 250-260625-969-BIN: the model read the plate's central
+    # φ34.5 (for a 3/4 socket); CV placed the two φ6 corners plus two "φ6" rings on the
+    # bore's rim, dropped the φ34.5, and the job went quote_ready at 1.0.
+    #
+    # A BORE READ AS A BOSS IS STILL A BORE. The same bore reached here as a `hole` once
+    # and as a semantic `boss` with its size in `params` the next time (250-BIN again,
+    # 2026-09-25, manual upload), and a rule that only knew `hole` let the rings replace
+    # it a second time. `promote_flush_bosses_to_holes` turns the flush ones into holes
+    # before this runs; a boss that stands proud is kept here too. ONLY `boss`: a fillet
+    # also carries a radius, and a corner R10 read as a "Ø20 bore" would drop a real hole
+    # beside it -- 31 stored readings carry one. Countersinks and counterbores are left to
+    # the rule they had (their own question).
+    from factory_kernel.hole_normalize import feature_round_diameter
+
+    def _round_bore_candidate(f: dict[str, Any]) -> bool:
+        if f.get("kind") == "hole":
+            return True
+        return (f.get("kind") == "feature"
+                and str(f.get("feature_type") or "").strip().lower() == "boss")
+
+    largest = max(float(p["diameter"]) for p in placed)
+    bores = [
+        f for f in features
+        if f not in keep and _round_bore_candidate(f)
+        and (feature_round_diameter(f) or 0.0) >= 2.0 * largest
+        and isinstance(f.get("center"), list) and len(f["center"]) >= 2
+    ]
+    if bores:
+        def _inside(p: dict[str, Any]) -> bool:
+            return any(
+                math.dist(p["center"][:2], [float(b["center"][0]), float(b["center"][1])])
+                < float(feature_round_diameter(b) or 0.0) / 2.0
+                for b in bores
+            )
+        inside = [p for p in placed if _inside(p)]
+        placed = [p for p in placed if not _inside(p)]
+        keep = keep + bores
+        md = dict(out.get("metadata") or {})
+        md["cv_kept_larger_holes"] = [str(b.get("id") or "") for b in bores]
+        if inside:
+            md["cv_rings_inside_bore_dropped"] = [p["center"] for p in inside]
+        out["metadata"] = md
     out["features"] = keep + placed
     # Drop stale unresolved-hole clarifies now that CV placed them.
     drop = {"hole_pattern_unresolved", "hole_position", "pcd_inferred"}
@@ -405,8 +525,7 @@ def _stamp_cv_holes(
     # `ocr_hole_d: Ø3.4 -> h1` for the single hole it then had; CV placed eight, the
     # Φ8.4 at (95, 180) became the new `h1`, and the resolver applied the 3.4 to it.
     # Such bindings are dropped and recorded, never silently re-pointed.
-    replaced = {str(f.get("id") or "") for f in features
-                if not str(f.get("id") or "").lower().startswith("bore")}
+    replaced = {str(f.get("id") or "") for f in features if f not in keep}
     stale: list[dict[str, Any]] = []
     kept_dims: list[dict[str, Any]] = []
     for d in dims:
@@ -425,9 +544,16 @@ def _stamp_cv_holes(
         ]
         out["metadata"] = md
     # One `d_hole` dimension only when every placed hole is the same size; holes that
-    # carry their own sizes are their own statement.
+    # carry their own sizes are their own statement. AND ONLY WHEN THAT SIZE IS THE ONE
+    # THE TEXT STATES: the dimension is the text's size bound to the hole, and `resolve`
+    # applies it. MEASURED 2026-09-24 on 143-260302-5738-NGN page 1: once the phantom
+    # Ø117.94 was refused, the lone hole left was the ink-measured Ø18.92 (the φ22.3), all
+    # placed holes were "one size", and `8-4.5キリ` bound 4.5 to it -- a measured hole
+    # shipped four times too small.
     sizes = {round(float(p["diameter"]), 3) for p in placed}
-    if hole_d and len(sizes) == 1 and not any(d.get("id") == "d_hole" for d in dims):
+    same_as_stated = bool(hole_d) and len(sizes) == 1 and abs(
+        next(iter(sizes)) - float(hole_d)) <= 0.05 * float(hole_d)
+    if same_as_stated and not any(d.get("id") == "d_hole" for d in dims):
         dims.append(
             {
                 "type": "diameter",
@@ -787,6 +913,123 @@ def fit_slots_from_ink(
     return out, notes
 
 
+#: `3-24.5`: a count and a size with the φ lost. Not preceded or followed by another
+#: digit, dot, dash or slash, so dates (`26-07-01`), addresses (`1-3-16`) and job numbers
+#: (`260302-1668`) do not qualify.
+_BARE_CALLOUT = re.compile(
+    r"(?<![\d.\-－/])([1-9]\d?)\s*[-－]\s*(\d{1,2}(?:\.\d+)?)(?![\d.\-－/])"
+)
+#: How near a measured ring must be to the bare callout's size to count toward it.
+BARE_CALLOUT_REL_TOL = 0.10
+
+
+def _snap_to_bare_callout(geom: Any, ocr_text: str) -> dict[str, Any] | None:
+    """A φ the OCR dropped, restored only when the ink agrees on count AND size.
+
+    MEASURED 2026-09-24 on 7098-260302-1668-TN: the sheet's `3-φ24.5` reached the text as
+    `3-24.5` (PaddleOCR drops φ), so no size was stated, and three rings measured at
+    Ø23.26 / 23.26 / 25.51 shipped as three different holes. A bare `N-D` alone is too
+    weak to be a callout; N rings of about D, measured independently, is the same
+    statement read twice. Exactly N rings within 10 % of D, or nothing changes.
+    """
+    holes = [h for h in (getattr(geom, "holes", None) or []) if getattr(h, "diameter_mm", None)]
+    if not holes:
+        return None
+    for m in _BARE_CALLOUT.finditer(ocr_text or ""):
+        count, size = int(m.group(1)), float(m.group(2))
+        if not (2 <= count <= 50 and 1.0 <= size <= 60.0):
+            continue
+        near = [h for h in holes if abs(float(h.diameter_mm) - size) <= BARE_CALLOUT_REL_TOL * size]
+        if len(near) != count:
+            continue
+        was = [round(float(h.diameter_mm), 2) for h in near]
+        for h in near:
+            h.diameter_mm = size
+        return {"callout": m.group(0), "count": count, "diameter": size, "measured": was}
+    return None
+
+
+#: The drawn outline must match the plate TURNED within this, and differ from it AS READ
+#: by more than the second -- otherwise the reading's orientation stands.
+TURN_MATCH_REL = 0.10
+TURN_MISMATCH_REL = 0.25
+_SWAPPED_PROP = {
+    "w": "h", "h": "w", "x": "y", "y": "x", "cx": "cy", "cy": "cx",
+    "center.x": "center.y", "center.y": "center.x",
+    "corner.x": "corner.y", "corner.y": "corner.x",
+}
+
+
+def _turn_plate_to_drawing(ir: dict[str, Any], drawn_aspect: float) -> dict[str, Any] | None:
+    """The plate as the DRAWING has it, when the reading has it the other way round.
+
+    MEASURED 2026-09-25 on 097-260710-2233-BIN page 2, a 120 x 250 plate drawn upright:
+    the vision model read it 250 x 120. Every ring the CV lane located was placed as a
+    fraction of the DRAWN outline and scaled onto the READ plate, so nine correctly found
+    holes landed in nonsense positions and one ran off the plate; asked with the plate
+    turned, the same pass puts all nine on the sheet's 2-M8 / 4-φ7 / 3-φ10 pattern.
+
+    A plate is the same part turned, so the drawing's orientation costs nothing and makes
+    every position consistent. Only a single rectangular plate, not near-square, whose
+    only features are holes (turned with it, and re-placed by CV anyway); anything else
+    keeps the reading.
+    """
+    ents = [e for e in (ir.get("entities") or []) if isinstance(e, dict)]
+    if len(ents) != 1 or str(ents[0].get("kind") or "") != "rect" or not drawn_aspect:
+        return None
+    try:
+        w, h = float(ents[0].get("width") or 0), float(ents[0].get("height") or 0)
+    except (TypeError, ValueError):
+        return None
+    if w <= 0 or h <= 0 or drawn_aspect <= 0:
+        return None
+    read, turned = w / h, h / w
+    if abs(read - 1.0) < 0.15:
+        return None                                  # near-square: orientation says nothing
+    if abs(drawn_aspect - turned) > TURN_MATCH_REL * turned:
+        return None
+    if abs(drawn_aspect - read) <= TURN_MISMATCH_REL * read:
+        return None
+    if any(isinstance(f, dict) and f.get("kind") != "hole" for f in (ir.get("features") or [])):
+        return None
+    out = copy.deepcopy(ir)
+    plate = next(e for e in out["entities"] if isinstance(e, dict))
+    plate["width"], plate["height"] = h, w
+    corner = plate.get("corner") or [0.0, 0.0]
+    plate["corner"] = [corner[1], corner[0]]
+    for f in out.get("features") or []:
+        c = f.get("center") if isinstance(f, dict) else None
+        if isinstance(c, list) and len(c) >= 2:
+            f["center"] = [c[1], c[0], *c[2:]]
+    for d in out.get("dimensions") or []:
+        if not isinstance(d, dict):
+            continue
+        root, dot, prop = str(d.get("target") or "").partition(".")
+        if dot and prop.lower() in _SWAPPED_PROP:
+            d["target"] = f"{root}.{_SWAPPED_PROP[prop.lower()]}"
+    md = dict(out.get("metadata") or {}) if isinstance(out.get("metadata"), dict) else {}
+    md["plate_turned_to_drawing"] = {"read": [w, h], "turned": [h, w],
+                                     "drawn_aspect": round(float(drawn_aspect), 4)}
+    out["metadata"] = md
+    return out
+
+
+def _record_unstated_sizes(ir: dict[str, Any], printed: list[float]) -> dict[str, Any]:
+    """Count the CV-stamped holes whose size matches no stated size (5 %), on the record
+    `standing_notes` reads as `hole_diameter_unread`."""
+    stamped = [f for f in (ir.get("features") or [])
+               if isinstance(f, dict) and f.get("kind") == "hole" and f.get("source") == "cv"]
+    off = [f for f in stamped
+           if not any(abs(float(f.get("diameter") or 0) - p) <= 0.05 * p for p in printed if p > 0)]
+    if not off:
+        return ir
+    out = dict(ir)
+    md = dict(out.get("metadata") or {}) if isinstance(out.get("metadata"), dict) else {}
+    md["hole_diameter_unread"] = max(int(md.get("hole_diameter_unread") or 0), len(off))
+    out["metadata"] = md
+    return out
+
+
 def apply_cv_to_pipeline_ir(
     ir: dict[str, Any] | None,
     *,
@@ -829,6 +1072,32 @@ def apply_cv_to_pipeline_ir(
         stations=(st_x, st_y) if (st_x or st_y) else None,
         printed_mm=printed or None,
     )
+    # The drawing's orientation, when the reading turned the plate -- and the pass asked
+    # again in that frame, because every mm this lane measures is scaled by the plate.
+    turned = (
+        _turn_plate_to_drawing(ir, float(geom.outline.aspect))
+        if isinstance(ir, dict) and geom.available and geom.outline is not None else None
+    )
+    if turned is not None:
+        ir = turned
+        pre_w, pre_h = _profile_extent_mm(ir)
+        part_mm = (float(pre_w), float(pre_h))
+        st_x = stations_from_text(ocr_text or "", pre_w)
+        st_y = stations_from_text(ocr_text or "", pre_h)
+        geom = extract_cv_geometry(
+            Path(image_path),
+            expect_aspect=float(pre_w) / float(pre_h),
+            prior_bbox=_outline_prior(Path(image_path)),
+            part_mm=part_mm,
+            expected_holes=expected_n,
+            stations=(st_x, st_y) if (st_x or st_y) else None,
+            printed_mm=printed or None,
+        )
+        meta["plate_turned_to_drawing"] = ir["metadata"]["plate_turned_to_drawing"]
+    if not printed:
+        bare = _snap_to_bare_callout(geom, ocr_text)
+        if bare:
+            meta["cv_bare_callout_snap"] = bare
     meta.update(geom.to_metadata())
     meta["cv_live"] = True
     if geom.holes and any(h.corroborated_by for h in geom.holes):
@@ -942,6 +1211,14 @@ def apply_cv_to_pipeline_ir(
             md.update(meta)
             working["metadata"] = md
             boost = 0.08 if agreed and after >= before else 0.05
+
+    # A MEASURED SIZE THE SHEET DOES NOT STATE IS SAID SO. The merge compares every hole
+    # with the stated sizes (D4), but it runs before this lane stamps its rings, so a ring
+    # the ink measured at a size matching nothing printed arrived unremarked. MEASURED
+    # 2026-09-24 on 143-260302-5738-NGN page 1: the φ22.3 hole measured Ø18.92 on a sheet
+    # whose only readable size is `8-4.5キリ`.
+    if printed and str(meta.get("cv_role") or "").startswith("hole_topology"):
+        working = _record_unstated_sizes(working, printed)
 
     # Path 4: outline aspect corroboration soft boost only.
     if not meta.get("cv_applied") and geom.outline is not None and agreed:

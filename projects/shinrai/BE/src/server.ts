@@ -7,8 +7,8 @@
  * but every authed route will 401 — the secret is validated lazily per request,
  * never silently defaulted.
  */
-import { readFileSync, existsSync } from "node:fs";
-import { join } from "node:path";
+// FIRST: load BE/.env before any other module evaluates (several read settings when they load).
+import "./loadLocalEnv.ts";
 import { buildApp, BOOT_MARKER } from "./app.ts";
 import { moatBootSelfTest } from "./lib/moat.ts";
 import { installDesktopMintFromEnv } from "./lib/desktopMintBoot.ts";
@@ -19,31 +19,14 @@ import { startSyncLoop } from "./lib/google/sync.ts";
 import { startEducationRoutinesLoop } from "./lib/educationRoutines.ts";
 import { isWorkspaceRuntimeEnabled } from "./lib/workspace/flag.ts";
 import { recoverWorkspacesOnBoot } from "./lib/workspace/recovery.ts";
+import { scheduleInterruptedJobRecovery } from "./lib/interruptedJobs.ts";
+import { scheduleTranscriptBrainCatchUp } from "./lib/transcriptBrainIndex.ts";
 import { getDb, getFactoryDb } from "./db/shinraiDb.ts";
 
-/** Load `projects/shinrai/BE/.env` for local dev (gitignored; never commit secrets). */
-function loadLocalEnv(): void {
-    const path = join(process.cwd(), ".env");
-    if (!existsSync(path)) return;
-    for (const line of readFileSync(path, "utf8").split(/\r?\n/)) {
-        const trimmed = line.trim();
-        if (!trimmed || trimmed.startsWith("#")) continue;
-        const eq = trimmed.indexOf("=");
-        if (eq < 0) continue;
-        const key = trimmed.slice(0, eq).trim();
-        if (!key || key in process.env) continue;
-        let val = trimmed.slice(eq + 1).trim();
-        if (
-            (val.startsWith('"') && val.endsWith('"')) ||
-            (val.startsWith("'") && val.endsWith("'"))
-        ) {
-            val = val.slice(1, -1);
-        }
-        process.env[key] = val;
-    }
-}
+// Before anything can create a file row: a row from before this instant has no job running anywhere.
+const STARTED_AT = new Date().toISOString();
 
-loadLocalEnv();
+// BE/.env was loaded by the first import (./loadLocalEnv.ts), before any module could read a setting.
 
 const PORT = Number(process.env.PORT) || 3001;
 
@@ -74,6 +57,11 @@ startSyncLoop();
 // and logs which way it went — a scheduler that starts agent turns must never
 // be something a deployment acquires silently by upgrading.
 startEducationRoutinesLoop();
+// Uploads and transcriptions a restart cut off: run them again from the stored originals.
+scheduleInterruptedJobRecovery(STARTED_AT);
+// Transcripts the Brain does not hold yet (an outage when they finished, renamed speakers, or made before this
+// existed) are indexed shortly after start and every five minutes.
+scheduleTranscriptBrainCatchUp();
 
 // WR-1 boot recovery (only when Workspace Runtime flag is on).
 if (isWorkspaceRuntimeEnabled()) {

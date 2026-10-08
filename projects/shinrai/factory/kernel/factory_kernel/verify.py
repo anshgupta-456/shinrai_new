@@ -68,10 +68,23 @@ _SLOT_KEYWORDS = re.compile(r"長穴|スロット|slot|cutout|開口|抜き|wind
 _HOPPER_KEYWORDS = re.compile(r"ホッパー|hopper|シュート|chute|transition", re.IGNORECASE)
 _TRAY_KEYWORDS = re.compile(r"トレイ|tray|受け皿|\bpan\b", re.IGNORECASE)
 
-_SHAFT_KEYWORDS = re.compile(
-    r"hohlwelle|hollow\s*shaft|\bwelle\b|\bshaft\b|stepped\s*shaft|軸|空心",
-    re.IGNORECASE,
+#: 軸 as the name of a shaft -- not inside a word that uses it for something else.
+#: MEASURED 2026-09-25 on 143-260702-6003-CAD: a 45 x 23 x 3 aluminium plate named
+#: `軸受ホルダースペーサ` (a BEARING-holder spacer) for a `2軸剥離試験機` (a 2-AXIS peel
+#: tester) was called a shaft -- `topology_mismatch`, hard, and Pipeline A branches on the
+#: family (a shaft is revolved). Left out: 軸受 (bearing), 軸方向 (axial), 軸線 (axis line),
+#: 同軸 (coaxial), and an axis named by a number or a letter (2軸, X軸). Kept: 駆動軸,
+#: 回転軸, 軸径, a bare 軸 in a part name.
+#: Also left out: a fit tolerance. ISO fits call every outer feature a "shaft" -- `軸公差`,
+#: `Shaft Tolerance: h7`, `H7 (shaft), H7 (hole)` -- and MEASURED 2026-09-25 on
+#: 029-260623-8555-SK, a set of plates with an h7 fit was called a shaft for it.
+SHAFT_KANJI = r"(?<![0-9０-９同XYZxyzＸＹＺ])軸(?!受|方向|線|公差)"
+SHAFT_PATTERN = (
+    r"hohlwelle|hollow\s*shaft|\bwelle\b|(?<!\()\bshaft\b(?!\s*tol)|stepped\s*shaft|"
+    + SHAFT_KANJI + r"|空心"
 )
+
+_SHAFT_KEYWORDS = re.compile(SHAFT_PATTERN, re.IGNORECASE)
 
 # Plate / panel / sheet signals — override the "many diameters ⇒ shaft" heuristic.
 # PixelRAG often emits hole/view diameters that falsely trip shaft classification.
@@ -274,9 +287,24 @@ _NOTES_LINE = re.compile(
 )
 
 
+#: A numbered line that names one of these is an item in a list of FEATURES or views, not
+#: a part. MEASURED 2026-09-24 on 7098-260302-1668-TN: the doc lane listed the plate's
+#: holes as `1. **Top-left hole**` / `2. **Bottom-left hole**` / `3. **Right hole**`, and
+#: a single flat plate was called a three-part sheet (`multi_part_drawing`, hard).
+#: Only words that name a feature ITEM: a part's own description may say how it is made
+#: or shaped (`1. 77 ブラケット 曲げ 板金`, `1. Corner bracket`) and is still a part.
+_FEATURE_LIST_LABEL = re.compile(
+    r"hole|穴|slot|cutout|notch|thread|\btap\b|タップ|view|図|note|注|"
+    # A POSITION: `1. Bottom-left: (65, 10)` lists where something is, not a part
+    # (2026-09-25, 7098-260302-1668-TN: the same three holes, listed without the word).
+    r"\(\s*-?\d+(?:\.\d+)?\s*,\s*-?\d+(?:\.\d+)?\s*\)",
+    re.IGNORECASE,
+)
+
+
 def _count_labeled_parts(ocr_text: str) -> int:
     text = ocr_text or ""
-    marks = set(_LABELED_PART_LINE.findall(text))
+    marks = {m for m in _LABELED_PART_LINE.findall(text) if not _FEATURE_LIST_LABEL.search(m)}
     marks |= {"part:" + n for n in _LABELED_PART_WORD.findall(text)}
     for m in _LABELED_PART_MARKDOWN.finditer(text):
         for g in m.groups():
@@ -308,6 +336,34 @@ def _ir_has_formed_profile(ir: SketchIR) -> bool:
     return any(e.kind == "polygon" for e in ir.entities) and (
         _ir_has_sheet_bend(ir) or any(op.kind == "extrude" for op in ir.ops)
     )
+
+
+#: An extrude this short over a polygon is the sheet's GAUGE, not a bar's length.
+FLAT_BLANK_MAX_EXTRUDE_MM = 12.0
+
+
+def _is_flat_polygon_blank(ir: SketchIR) -> bool:
+    """A non-rectangular FLAT blank: a polygon extruded by a gauge, with no bend.
+
+    "Polygon + extrude" was taken as proof of a formed part everywhere, which is true of a
+    cross-section extruded along a bar's length and false of a notched blank, an OCR
+    fallback's measured contour or a traced outline extruded by its thickness -- so
+    `bend_geometry` never fired for a bent part whose outline came back as a flat polygon
+    (audit 2026-09-24, F2). A formed model carries a `sheet_bend`, the bend repair's
+    record, or an extrude as long as a bar.
+    """
+    if _ir_has_sheet_bend(ir):
+        return False
+    meta = ir.metadata if isinstance(ir.metadata, dict) else {}
+    if meta.get("cad_j_bend_repair"):
+        return False
+    polygons = {e.id for e in ir.entities if e.kind == "polygon"}
+    heights = [
+        float(getattr(op, "height", 0) or 0) for op in ir.ops
+        if op.kind == "extrude" and getattr(op, "op", "add") == "add"
+        and getattr(op, "profile", None) in polygons
+    ]
+    return bool(heights) and all(0 < h <= FLAT_BLANK_MAX_EXTRUDE_MM for h in heights)
 
 
 def _ir_is_flat_rect_solid(ir: SketchIR) -> bool:
@@ -536,6 +592,72 @@ def _semantic_hole_count(f: Any) -> int:
             if groups:
                 return max(1, int(groups[0].count))
     return 1
+
+
+def _holes_over_callout(ir: SketchIR, ocr_text: str) -> list[tuple[float, int, int]]:
+    """(size, stated count, modelled count) for each counted callout the model exceeds.
+
+    Counts per SIZE, summed over every callout of that size, so two groups called out
+    separately are not an overrun of either; a hole matches a size within 5 %.
+
+    PER PAGE in a joined document: each page's holes (`pN_` ids) against that page's own
+    text (`[page N]`). Across the whole join, identical callouts on different parts
+    collapse into one and the stated count comes out low -- measured on 192-DUY, where
+    `3-6.6キリ` recurs on several parts.
+    """
+    import re as _re
+
+    from factory_kernel.cad_j_repair import _own_page_text
+    from factory_kernel.hole_pattern import parse_counted_hole_callouts
+
+    groups: dict[str, list[float]] = {}
+    for f in ir.features:
+        if getattr(f, "kind", None) != "hole":
+            continue
+        m = _re.match(r"^p(\d+)[a-z]?_", str(getattr(f, "id", "") or ""))
+        groups.setdefault(m.group(1) if m else "", []).append(float(getattr(f, "diameter", 0) or 0))
+    out = []
+    for page, diams in sorted(groups.items()):
+        text = _own_page_text(f"p{page}_x", ocr_text or "") if page else (ocr_text or "")
+        stated: dict[float, int] = {}
+        for c in parse_counted_hole_callouts(text):
+            try:
+                d, n = float(c.diameter), int(c.count)
+            except (TypeError, ValueError):
+                continue
+            if d > 0 and n > 0:
+                stated[round(d, 3)] = stated.get(round(d, 3), 0) + n
+        for d, n in sorted(stated.items()):
+            got = sum(1 for x in diams if abs(x - d) <= 0.05 * d)
+            if got > n:
+                out.append((d, n, got))
+    return out
+
+
+def _radius_exceeding_part(ir: SketchIR, ocr_text: str) -> tuple[float, float] | None:
+    """(radius, part size) when the text states an R bigger than the whole model."""
+    from factory_kernel.merge import parse_ocr_dimensions
+    from factory_kernel.resolve import resolve
+
+    radii = [d.value for d in parse_ocr_dimensions(ocr_text or "") if d.kind == "radius" and d.value >= 3.0]
+    if not radii:
+        return None
+    try:
+        resolved = resolve(ir)
+    except Exception:  # noqa: BLE001 -- a check that cannot measure says nothing
+        return None
+    spans: list[float] = [max(r.width, r.height) for r in resolved.rects]
+    spans += [c.diameter for c in resolved.circles]
+    for shape in (*resolved.paths, *resolved.polygons):
+        pts = list(getattr(shape, "points", []) or [])
+        if len(pts) >= 3:
+            spans.append(max(max(p[0] for p in pts) - min(p[0] for p in pts),
+                             max(p[1] for p in pts) - min(p[1] for p in pts)))
+    if not spans:
+        return None
+    part = max(spans)
+    biggest = max(radii)
+    return (biggest, round(part, 3)) if biggest > part else None
 
 
 def _ir_feature_count(ir: SketchIR) -> int:
@@ -952,6 +1074,27 @@ def verify_sketch_ir(
             )
         )
 
+    # A TURNED SOLID ON A SHEET THAT SAYS IT IS BENT. A VLM revolve makes the family
+    # `shaft` above, so the only topology gate (shaft-with-plate-extrude) could never fire
+    # on a model that revolved a plate, and every plate guard skips a revolve (audit
+    # 2026-09-24, F1). Plate words are NOT the test -- フランジ, 板厚 and `t=` appear on
+    # real flanges, which are revolved correctly -- but a formed sheet part, one the text
+    # says is bent, cannot be a solid of revolution.
+    if _ir_has_revolve(working) and ocr_text:
+        from factory_kernel.cad_j_repair import bend_evidence as _bend_evidence
+
+        if _bend_evidence(ocr_text):
+            issues.append(
+                VerifyIssue(
+                    code="topology_mismatch",
+                    message_en="The drawing describes a bent sheet part, but the model is a "
+                               "revolved (turned) solid. Rebuild it as a sheet profile.",
+                    message_ja="図面は曲げ板金部品ですが、モデルは回転体です。"
+                               "板金プロファイルとして作り直してください。",
+                    severity=hard,
+                )
+            )
+
     _unmakeable = _unmakeable_holes(working)
     if _unmakeable:
         shown = ", ".join(f"{i} Ø{d:.2f}" for i, d, _ in _unmakeable[:4])
@@ -1010,6 +1153,50 @@ def verify_sketch_ir(
                 message_ja=(
                     f"図面には約{expected_features}個の穴/特徴の指示がありますが、モデルは"
                     f"{actual_features}個のみです。穴配置をトレースしてから生成してください。"
+                ),
+                severity=hard,
+            )
+        )
+
+    # MORE HOLES OF A SIZE THAN THE CALLOUT STATES. The counters above only ever ask
+    # whether the model has too FEW. MEASURED 2026-09-25 on 250-260625-969-BIN (full
+    # sweep): `2-φ6` on a plate whose central φ34.5 the reader missed; the CV lane found
+    # the two φ6 plus two rings on the bore's rim, snapped all four to φ6, and the job went
+    # quote_ready at 1.0 with four φ6 holes and no bore.
+    for size, stated_n, modelled_n in _holes_over_callout(working, ocr_text):
+        issues.append(
+            VerifyIssue(
+                code="hole_count_exceeds_callout",
+                message_en=(
+                    f"The drawing calls out {stated_n} hole(s) of φ{size:g}, but the model has "
+                    f"{modelled_n}. The extra ones are not on the drawing — check every hole "
+                    "of that size, and look for a feature the model missed."
+                ),
+                message_ja=(
+                    f"図面のφ{size:g}の穴指示は{stated_n}個ですが、モデルには{modelled_n}個あります。"
+                    "余分な穴は図面にありません。見落とした形状がないか確認してください。"
+                ),
+                severity=hard,
+            )
+        )
+
+    # A RADIUS LARGER THAN THE WHOLE PART IS NOT ON THIS PART. MEASURED 2026-09-25 on
+    # 432-260624-3030-HX (full sweep, second pass): a 90-wide SS400 16t blank with an R30
+    # top and a φ25 hole was read as a φ25 x 16 disk -- the hole, as the part -- and went
+    # quote_ready, because nothing the model had disagreed with the one number it kept.
+    too_big = _radius_exceeding_part(working, ocr_text)
+    if too_big:
+        issues.append(
+            VerifyIssue(
+                code="radius_exceeds_part",
+                message_en=(
+                    f"The drawing states R{too_big[0]:g}, larger than the whole modelled part "
+                    f"({too_big[1]:g} mm across). The model is not the part drawn — check the "
+                    "outline before generating."
+                ),
+                message_ja=(
+                    f"図面のR{too_big[0]:g}が、モデル全体の大きさ（{too_big[1]:g} mm）より大きい"
+                    "ため、図面の部品と一致しません。生成前に外形を確認してください。"
                 ),
                 severity=hard,
             )
@@ -1163,12 +1350,23 @@ def verify_sketch_ir(
             or meta.get("cv_role") == "ocr_pcd_bolts"
             or family in ("disk", "flange")
         )
+        # THE DISK EXEMPTION IS FOR DIAMETERS. A double-labelled OD/ID is noise on a
+        # disk; the stated WIDTH of a flat outline disagreeing with the outline by more
+        # than a tenth is not. MEASURED 2026-09-25 on 432-260624-3030-HX: `R30` and `φ25`
+        # made the family "disk", and a 90-wide part traced 52.6 wide -- its Ø25 hole
+        # left uncut because it fell on the traced edge -- went quote_ready on a warning.
+        outline_off = any(
+            str(r.get("target") or "").endswith((".w", ".h"))
+            and float(r.get("requested") or 0) > 0
+            and float(r.get("delta") or 0) > 0.10 * float(r.get("requested") or 0)
+            for r in bad_tol
+        )
         dim_sev = (
             "warn"
             if (
                 _ir_has_sheet_bend(working)
                 or _ir_has_formed_profile(working)
-                or disk_ocr_noise
+                or (disk_ocr_noise and not outline_off)
             )
             else hard
         )
@@ -1257,8 +1455,12 @@ def verify_sketch_ir(
     # is the defect. Ask it once.
     from factory_kernel.cad_j_repair import bend_evidence
     
-    if bend_evidence(ocr_blob) is not None and _ir_is_flat_rect_solid(working):
-        if not (_ir_has_sheet_bend(working) or _ir_has_formed_profile(working)):
+    if bend_evidence(ocr_blob) is not None and (
+        _ir_is_flat_rect_solid(working) or _is_flat_polygon_blank(working)
+    ):
+        if not (_ir_has_sheet_bend(working) or (
+            _ir_has_formed_profile(working) and not _is_flat_polygon_blank(working)
+        )):
             issues.append(
                 VerifyIssue(
                     code="bend_geometry",
@@ -1330,11 +1532,11 @@ def verify_sketch_ir(
     # outline could satisfy its own `outline.w` (2026-09-12) that trigger vanished and
     # the flange kept an eleven-segment loop visiting three vertices three times each.
     # The condition a repair fixes has to be the condition that summons it.
-    from factory_kernel.paths import path_revisits_a_vertex
+    from factory_kernel.paths import path_crosses_itself
 
     _crossing = [
         str(e.id) for e in working.entities
-        if type(e).__name__ == "PathEntity" and path_revisits_a_vertex(e)
+        if type(e).__name__ == "PathEntity" and path_crosses_itself(e)
     ]
     if _crossing:
         issues.append(

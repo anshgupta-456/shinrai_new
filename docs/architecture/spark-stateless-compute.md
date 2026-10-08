@@ -13,6 +13,13 @@ last_updated: 2026-07-25
 
 # Spark stateless compute architecture
 
+> 🔴 **2026-10-03:** this page's port/status tables (notably §13.2) are a snapshot from the date
+> above (2026-07-25) — they are **not current**. Nothing in this page's "Live · Spark" column is
+> actually live today: Spark is not running, `:8003` (26B genius) is not served anywhere, and the
+> model plane is `saveenas@192.168.30.206` (2 small GPUs) via `ops/shinrai-laptop-plane-up.sh`, not
+> the Spark/H200 topology this page classifies. The LOCAL/SERVER/SPLIT classification reasoning
+> itself is still a reasonable reference; the concrete port statuses are not.
+
 !!! abstract "The goal, stated as an invariant"
     **The desktop owns every byte of permanent user state. The NVIDIA Spark server is a
     collection of stateless AI compute services that accept a request, process it in memory,

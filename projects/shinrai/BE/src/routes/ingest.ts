@@ -20,7 +20,9 @@ import { brainBaseUrl, documentText, index, type IndexArgs } from "../lib/gbrain
 import { toBrainIndexChunk } from "../lib/brainIndexChunk.ts";
 import { withContextualIndexArgs } from "../lib/contextualPrefix.ts";
 import { identityExcerptFromChunks, withIdentityIndexArgs } from "../lib/identityLlm.ts";
-import { TRANSCRIPT_CHUNK_MAX_CHARS } from "../lib/transcriptChunks.ts";
+import { buildTranscriptIR, persistTranscriptBlob } from "../lib/meetingTranscript.ts";
+import { indexTranscriptRow } from "../lib/transcriptBrainIndex.ts";
+import { postTranscription } from "../lib/asrTranscribe.ts";
 import { qwen9bDocChunks } from "../lib/qwen9bDoc.ts";
 import { pixelragDocChunks } from "../lib/pixelragDoc.ts";
 import {
@@ -47,9 +49,11 @@ const SIDECAR_TIMEOUT_MS = 300_000;
 const BRAIN_TIMEOUT_MS = 120_000;
 const MAX_INDEX_CHUNKS = 400;
 const SUPPORTED_DOCUMENT_EXTS = new Set([
+    ".bmp",
     ".csv",
     ".doc",
     ".docx",
+    ".gif",
     ".htm",
     ".html",
     ".jpeg",
@@ -60,6 +64,8 @@ const SUPPORTED_DOCUMENT_EXTS = new Set([
     ".png",
     ".ppt",
     ".pptx",
+    ".tif", // a fax is a multi-page TIFF; the parser reads every page
+    ".tiff",
     ".txt",
     ".webp",
     ".xls",
@@ -104,6 +110,10 @@ type QueuedDocumentJob = {
     folder: string;
     bytes: Buffer;
     blobExt: string;
+    /** Set when a restart cut this job off and it is being run again (lib/interruptedJobs.ts). */
+    resumeCount?: number;
+    /** Set when the job failed on an unavailable service and is being retried (lib/interruptedJobs.ts). */
+    retryCount?: number;
 };
 
 const documentQueue: QueuedDocumentJob[] = [];
@@ -124,6 +134,93 @@ function drainDocumentIngestQueue(): void {
             documentJobsRunning = Math.max(0, documentJobsRunning - 1);
             drainDocumentIngestQueue();
         });
+    }
+}
+
+/** Same type gate the upload route applies — lets callers skip a download they'd only discard. */
+export function isSupportedDocumentName(filename: string): boolean {
+    return SUPPORTED_DOCUMENT_EXTS.has(extOf(filename));
+}
+
+/**
+ * Run again a document job a restart cut off (lib/interruptedJobs.ts): the same queue and pipeline an
+ * upload gets. The job writes `resumeCount` into the row at every stage, so one that takes the process
+ * down with it is still counted, and stops being retried.
+ */
+export function resumeDocumentIngest(job: QueuedDocumentJob & { resumeCount: number }): void {
+    enqueueDocumentIngestJob(job);
+}
+
+/** Run again a document job that failed on an unavailable service (lib/interruptedJobs.ts retry sweep). */
+export function retryDocumentIngest(job: QueuedDocumentJob & { retryCount: number }): void {
+    enqueueDocumentIngestJob(job);
+}
+
+/** Run again the transcription of an audio file uploaded to Files that a restart cut off. Ends with the job. */
+export function resumeAudioIngest(opts: {
+    tenant: string;
+    product: Product;
+    fileId: string;
+    filename: string;
+    bytes: Buffer;
+}): Promise<void> {
+    return audioIngestJob({ ...opts, blobOk: true });
+}
+
+/**
+ * Ingest a document that arrives as bytes with no HTTP upload (an email attachment).
+ * Mirrors `POST /agent/ingest?async=1`: blob -> `processing` file row -> the document
+ * queue (OCR, bbox chunks, GBrain index — the identical pipeline a Files upload gets).
+ *
+ * IDEMPOTENT per caller-chosen `fileId`: an existing row means "already ingested", so a
+ * re-synced thread never re-ingests. Never throws; null = skipped (unsupported/oversized/
+ * duplicate/local-first). Local-first is skipped on purpose: that mode owns its own index
+ * under DATA_ROOT and is not wired for mail.
+ */
+export function ingestDocumentBytes(opts: {
+    tenant: string;
+    product: Product;
+    fileId: string;
+    filename: string;
+    bytes: Buffer;
+    folder?: string;
+}): { file_id: string } | null {
+    const { tenant, product, fileId, bytes } = opts;
+    const filename = opts.filename.slice(0, 200);
+    const ext = extOf(filename);
+    if (!SUPPORTED_DOCUMENT_EXTS.has(ext) || bytes.length === 0 || bytes.length > MAX_UPLOAD_BYTES) return null;
+    if (isLocalFirst()) return null;
+    try {
+        const h = openMirrorStore(tenant, product);
+        if (h.getFile(fileId)) return null;
+        const kind = "doc";
+        const folder = (opts.folder ?? "/").slice(0, 120);
+        let blobStored = false;
+        try {
+            putBlob(tenant, product, fileId, ext, bytes);
+            blobStored = true;
+        } catch (err) {
+            // eslint-disable-next-line no-console
+            console.warn("[ingest-email] blob store failed before async parse:", err);
+        }
+        h.insertFile({
+            file_id: fileId,
+            name: filename,
+            kind,
+            folder,
+            size_bytes: bytes.length,
+            meta: JSON.stringify({
+                status: "processing",
+                ...knowledgeIngestMeta(product, kind),
+                ...(blobStored ? { blob_ext: ext } : {}),
+            }),
+        });
+        enqueueDocumentIngestJob({ tenant, product, fileId, filename, kind, folder, bytes, blobExt: ext });
+        return { file_id: fileId };
+    } catch (err) {
+        // eslint-disable-next-line no-console
+        console.warn(`[ingest-email] attachment ingest failed (${filename}):`, err);
+        return null;
     }
 }
 
@@ -296,17 +393,19 @@ async function audioIngestJob(opts: {
     };
     const blobMeta = blobOk ? { blob_ext: extOf(filename) } : {};
     try {
-        const form = new FormData();
-        form.set("tenant_id", tenant);
-        form.set("product", product);
-        form.set("language", "auto");
-        form.set("diarize", "1");
-        form.set("file", new Blob([new Uint8Array(bytes)]), filename);
-        const r = await fetch(`${asrUrl()}/transcribe`, {
-            method: "POST",
-            body: form,
-            signal: AbortSignal.timeout(ASR_TIMEOUT_MS),
-        });
+        const r = await postTranscription(
+            `${asrUrl()}/transcribe`,
+            () => {
+                const form = new FormData();
+                form.set("tenant_id", tenant);
+                form.set("product", product);
+                form.set("language", "auto");
+                form.set("diarize", "1");
+                form.set("file", new Blob([new Uint8Array(bytes)]), filename);
+                return form;
+            },
+            ASR_TIMEOUT_MS,
+        );
         if (!r.ok) {
             setMeta({ ...blobMeta, status: "failed", reason: `asr ${r.status}` });
             return;
@@ -319,6 +418,37 @@ async function audioIngestJob(opts: {
             text: string;
             segments: { start: number; end: number; text: string; speaker: string }[];
         };
+        // The whole transcript is stored (a TranscriptIR blob, like a meeting recording's), so the Brain can be given
+        // it again after an outage; meta.segments keeps a preview. `done` means transcribed and stored. What the Brain
+        // holds is meta.brain: this row used to say `done` BEFORE its one index attempt, so a Brain outage left a
+        // "done" recording the Assistant could never find (lib/transcriptBrainIndex.ts keeps trying now).
+        let transcriptPointer: Record<string, unknown> = {};
+        try {
+            const stored = persistTranscriptBlob(
+                tenant,
+                product as Product,
+                fileId,
+                buildTranscriptIR({
+                    meetingId: "",
+                    language: out.language,
+                    duration_s: out.duration_s,
+                    diarization: out.diarization,
+                    asr_model: "",
+                    speakers: Array.isArray(out.speakers) ? out.speakers : [],
+                    segments: out.segments,
+                    full_text: out.text || "",
+                }),
+            );
+            transcriptPointer = {
+                transcript_blob: stored.transcript_blob,
+                transcript_blob_ext: stored.transcript_blob_ext,
+                transcript_content_hash: stored.transcript_content_hash,
+                segment_count: stored.segment_count,
+            };
+        } catch (err) {
+            // eslint-disable-next-line no-console
+            console.warn(`[ingest-audio] transcript not stored for ${fileId}; the Brain gets the preview only:`, err);
+        }
         setMeta({
             ...blobMeta,
             status: "done",
@@ -327,35 +457,10 @@ async function audioIngestJob(opts: {
             diarization: out.diarization,
             speakers: out.speakers,
             segments: out.segments.slice(0, 500),
+            ...transcriptPointer,
+            brain: "pending",
         });
-        // pre-flight gate: skip building chunks entirely when grounding is off
-        // (index() also no-ops, but this avoids the wasted work).
-        if (brainBaseUrl(product as Product) !== null && out.text.trim()) {
-            const chunks: { index: number; content: string }[] = [];
-            let buf = "";
-            for (const seg of out.segments) {
-                const line = `[${seg.speaker} ${Math.floor(seg.start / 60)}:${String(Math.floor(seg.start % 60)).padStart(2, "0")}] ${seg.text}`;
-                if (buf.length + line.length > TRANSCRIPT_CHUNK_MAX_CHARS && buf) {
-                    chunks.push({ index: chunks.length, content: buf });
-                    buf = "";
-                }
-                buf += (buf ? "\n" : "") + line;
-            }
-            if (buf) chunks.push({ index: chunks.length, content: buf });
-            // audio lane was SILENT on a non-200 (only the catch warned); the
-            // client's "ingest-audio" warnTag fires only in the catch path
-            // (warnOnNon200 omitted) — byte-for-behavior.
-            await index(
-                tenant,
-                product as Product,
-                await prepareIndexArgs({
-                    document_id: fileId,
-                    title: filename,
-                    chunks: chunks.slice(0, MAX_INDEX_CHUNKS),
-                }, filename),
-                { warnTag: "ingest-audio", keptNoun: "transcript kept", timeoutMs: BRAIN_TIMEOUT_MS },
-            );
-        }
+        await indexTranscriptRow(tenant, product as Product, fileId);
     } catch (err) {
         // eslint-disable-next-line no-console
         console.error("[ingest-audio] job failed:", err);
@@ -363,18 +468,19 @@ async function audioIngestJob(opts: {
     }
 }
 
-async function documentIngestJob(opts: {
-    tenant: string;
-    product: Product;
-    fileId: string;
-    filename: string;
-    kind: string;
-    folder: string;
-    bytes: Buffer;
-    blobExt: string;
-}): Promise<void> {
-    const { tenant, product, fileId, filename, kind, folder, bytes, blobExt } = opts;
+/** Wait before the n-th retry (n = retries so far): 5 min, doubling, capped at 6 h (lib/interruptedJobs.ts runs them). */
+export function documentRetryDelayMs(retriesSoFar: number): number {
+    return Math.min(5 * 60_000 * 2 ** retriesSoFar, 6 * 3600_000);
+}
+
+async function documentIngestJob(opts: QueuedDocumentJob): Promise<void> {
+    const { tenant, product, fileId, filename, kind, folder, bytes, blobExt, resumeCount, retryCount } = opts;
     const h = openMirrorStore(tenant, product);
+    // Each update replaces the whole meta, so a resumed or retried job restates its counts every time.
+    const counts = {
+        ...(resumeCount ? { resume_count: resumeCount } : {}),
+        ...(retryCount ? { retry_count: retryCount } : {}),
+    };
     const updateRow = (meta: Record<string, unknown>) => {
         const row = h.getFile(fileId);
         if (!row) return;
@@ -385,7 +491,20 @@ async function documentIngestJob(opts: {
             kind,
             folder,
             size_bytes: bytes.length,
-            meta: JSON.stringify(mergeKnowledgeMeta(product, kind, row.meta, meta)),
+            meta: JSON.stringify(mergeKnowledgeMeta(product, kind, row.meta, { ...meta, ...counts })),
+        });
+    };
+    // A service that was DOWN is not a verdict on the document: fail it as retryable, and the retry sweep
+    // (lib/interruptedJobs.ts) runs the job again from the stored original when `retry_at` comes.
+    const failRetryable = (reason: string) => {
+        const now = Date.now();
+        updateRow({
+            status: "failed",
+            blob_ext: blobExt,
+            reason: `${reason}; retrying automatically`,
+            retryable: true,
+            failed_at: new Date(now).toISOString(),
+            retry_at: new Date(now + documentRetryDelayMs(retryCount ?? 0)).toISOString(),
         });
     };
     try {
@@ -397,13 +516,28 @@ async function documentIngestJob(opts: {
         form.set("tenant_id", tenant);
         form.set("product", product);
         form.set("file", new Blob([new Uint8Array(bytes)]), filename);
-        const r = await fetch(`${sidecarUrl()}/ingest`, {
-            method: "POST",
-            body: form,
-            signal: AbortSignal.timeout(SIDECAR_TIMEOUT_MS),
-        });
+        let r: Response;
+        try {
+            r = await fetch(`${sidecarUrl()}/ingest`, {
+                method: "POST",
+                body: form,
+                signal: AbortSignal.timeout(SIDECAR_TIMEOUT_MS),
+            });
+        } catch {
+            failRetryable("the document parser could not be reached");
+            return;
+        }
+        if (r.status === 502 || r.status === 503 || r.status === 504) {
+            failRetryable(`the document parser was unavailable (ingest ${r.status})`);
+            return;
+        }
         if (!r.ok) {
-            updateRow({ status: "failed", blob_ext: blobExt, reason: `ingest ${r.status}` });
+            // The parser's own words ("OCR could not process this document's pages") say more than the status.
+            const said = await r
+                .json()
+                .then((b: { error?: { en?: unknown } }) => (typeof b?.error?.en === "string" ? b.error.en : ""))
+                .catch(() => "");
+            updateRow({ status: "failed", blob_ext: blobExt, reason: `ingest ${r.status}${said ? `: ${said.slice(0, 160)}` : ""}` });
             return;
         }
         const parsed = (await r.json()) as {
@@ -482,7 +616,13 @@ async function documentIngestJob(opts: {
                     indexArgs,
                     { warnTag: "ingest-proxy", warnOnNon200: true, timeoutMs: BRAIN_TIMEOUT_MS },
                 );
-                if (indexed) chunksIndexed = indexed.chunks_indexed;
+                if (!indexed) {
+                    // Parsed but not in the Brain is not done: the Assistant could never find it, and "done" would
+                    // say it can. GBrain refuses while its embedder is down; the retry runs the job again later.
+                    failRetryable("parsed, but the Brain was unavailable to index it");
+                    return;
+                }
+                chunksIndexed = indexed.chunks_indexed;
             }
         }
         const extracted = extractedTextFromChunks(chunks);

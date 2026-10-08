@@ -94,6 +94,7 @@ type BadgeKind =
     | "embedding"
     | "transcribing"
     | "failed"
+    | "retrying"
     | "queued"
     | "unindexed";
 
@@ -182,7 +183,9 @@ function isEnrichingNow(row: FileRow): boolean {
 // lane, which never writes one.
 function badgeOf(row: FileRow): BadgeKind {
     const s = statusOf(row);
-    if (s === "failed") return "failed";
+    // A service was down (the parser, OCR on the GPU box, the Brain): the BE runs the job again by itself, so
+    // this is not the operator's failure to act on (routes/ingest.ts failRetryable, lib/interruptedJobs.ts).
+    if (s === "failed") return metaOf(row).retryable === true ? "retrying" : "failed";
     if (s === "processing") return "processing";
     if (s === "parsing") return "parsing";
     if (s === "embedding") return "embedding";
@@ -281,6 +284,11 @@ function StatusBadge({ row, ja }: { row: FileRow; ja: boolean }) {
             label: ja ? "失敗" : "Failed",
             cls: "kb-badge-failed",
         },
+        retrying: {
+            icon: <Clock className="h-3 w-3" aria-hidden />,
+            label: ja ? "再試行待ち" : "Will retry",
+            cls: "kb-badge-queued",
+        },
         queued: {
             icon: <Clock className="h-3 w-3" aria-hidden />,
             label: ja ? "待機中" : "Queued",
@@ -295,6 +303,7 @@ function StatusBadge({ row, ja }: { row: FileRow; ja: boolean }) {
     const b = map[kind];
     // The empty terminal state is the one an operator cannot act on from the
     // label alone, so it earns a tooltip that names the likely cause.
+    const reason = metaOf(row).reason;
     const title =
         kind === "indexed" && chunks
             ? `${chunks} chunks`
@@ -302,7 +311,9 @@ function StatusBadge({ row, ja }: { row: FileRow; ja: boolean }) {
               ? ja
                   ? "処理は完了しましたが、索引された内容がありません（検索対象外）"
                   : "Processing finished but nothing was indexed — this file is not searchable"
-              : b.label;
+              : (kind === "failed" || kind === "retrying") && typeof reason === "string"
+                ? reason
+                : b.label;
     return (
         <span className={`kb-status-badge ${b.cls}`} title={title}>
             {b.icon}
@@ -463,7 +474,8 @@ export function CorporateFilesKB({
             if (statusFilter !== "all") {
                 const badge = badgeOf(f);
                 if (statusFilter === "processing") {
-                    if (!IN_FLIGHT_BADGES.has(badge)) return false;
+                    // work still coming, now or after a retry
+                    if (!IN_FLIGHT_BADGES.has(badge) && badge !== "retrying") return false;
                 } else if (badge !== statusFilter) {
                     return false;
                 }
@@ -527,7 +539,7 @@ export function CorporateFilesKB({
             bytes += f.size_bytes;
             const badge = badgeOf(f);
             if (badge === "indexed") indexed += 1;
-            if (badge === "processing" || statusOf(f) === "processing" || badge === "queued") uploading += 1;
+            if (badge === "processing" || statusOf(f) === "processing" || badge === "queued" || badge === "retrying") uploading += 1;
         }
         const coverage = files.length ? Math.round((indexed / files.length) * 100) : 0;
         let searchHealth = t("—", "—");
@@ -553,6 +565,7 @@ export function CorporateFilesKB({
             const badge = badgeOf(f);
             if (badge === "indexed") return t(`${name} indexed`, `${name} を索引`);
             if (badge === "failed") return t(`${name} failed`, `${name} の処理に失敗`);
+            if (badge === "retrying") return t(`${name} will be retried`, `${name} を再試行待ち`);
             if (statusOf(f) === "processing") return t(`${name} processing`, `${name} を処理中`);
             return t(`${name} uploaded`, `${name} をアップロード`);
         };
@@ -629,7 +642,13 @@ export function CorporateFilesKB({
                         if (!row) continue;
                         const badge = badgeOf(row);
                         if (!IN_FLIGHT_BADGES.has(badge)) {
-                            setSuccess({ name: f.name, chunks: chunksOf(row) ?? r.chunks_indexed });
+                            // A finished job is not a success when it failed, or is waiting for a retry: say why.
+                            if (badge === "failed" || badge === "retrying") {
+                                const why = metaOf(row).reason;
+                                setError(typeof why === "string" ? `${f.name}: ${why}` : messages.ingestFailed);
+                            } else {
+                                setSuccess({ name: f.name, chunks: chunksOf(row) ?? r.chunks_indexed });
+                            }
                             break;
                         }
                         // name the stage the BE is really in

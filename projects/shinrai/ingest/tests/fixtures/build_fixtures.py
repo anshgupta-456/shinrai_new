@@ -82,6 +82,34 @@ def build_table_grid_pdf() -> bytes:
     return _pdf_single_page(TABLE_PAGE_W, TABLE_PAGE_H, content)
 
 
+# A short born-digital page: a real text layer (Helvetica, one of the standard 14 fonts, so nothing is embedded),
+# too sparse for LiteParse to trust without asking OCR to look as well — the shape of an invoice or a cover note.
+SHORT_TEXT = "SHORT-TEXT-MARKER Invoice INV-77: total due 4,250 JPY by 30 November 2026, payable to Shristy Trading."
+
+
+def build_short_text_pdf() -> bytes:
+    content = f"BT /F1 9 Tf 20 60 Td ({SHORT_TEXT}) Tj ET".encode()
+    objects = [
+        b"<</Type/Catalog/Pages 2 0 R>>",
+        b"<</Type/Pages/Kids[3 0 R]/Count 1>>",
+        b"<</Type/Page/Parent 2 0 R/MediaBox[0 0 595 120]/Resources<</Font<</F1 5 0 R>>>>/Contents 4 0 R>>",
+        b"<</Length " + str(len(content)).encode() + b">>\nstream\n" + content + b"\nendstream",
+        b"<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>",
+    ]
+    out = bytearray(b"%PDF-1.4\n")
+    offsets = []
+    for i, body in enumerate(objects, start=1):
+        offsets.append(len(out))
+        out += f"{i} 0 obj\n".encode() + body + b"\nendobj\n"
+    xref_at = len(out)
+    out += f"xref\n0 {len(objects) + 1}\n".encode()
+    out += b"0000000000 65535 f \n"
+    for off in offsets:
+        out += f"{off:010d} 00000 n \n".encode()
+    out += f"trailer\n<</Size {len(objects) + 1}/Root 1 0 R>>\nstartxref\n{xref_at}\n%%EOF\n".encode()
+    return bytes(out)
+
+
 def mock_odl_json() -> dict:
     """The recorded-shape ODL JSON for the table fixture (rows/cells form)."""
     return {

@@ -22,6 +22,16 @@ manufacturing quoting** — 100 % on-prem, with a trust model of
     Extract worker = Qwen3.5-9B (`:8009`) on **every** drawing. Gemma 4 26B (`:8003`) is look-only QA.
     There is no skip-score (`FACTORY_PIPELINE_A_MIN_CONF` / `pipeline_a_confidence` do not exist).
 
+!!! warning "2026-10-03 — QA is currently the same model as extraction, not an independent check"
+    `:8003` (Gemma 4 26B) is not served anywhere right now — the model plane is
+    `saveenas@192.168.30.206` (RTX 2060 SUPER 8 GB + RTX 3060 12 GB), which cannot hold a 26B
+    model. Verified live via the Factory container's own wiring check:
+    `FACTORY_QWEN9B_VL_URL`, `FACTORY_QA_URL`, `FACTORY_DESIGNER_URL`, and `FACTORY_CONDUCTOR_URL`
+    all resolve to the **same** `http://host.docker.internal:8910` tunnel (Qwen3.5-9B). The
+    pipeline still runs end-to-end (confirmed live: "Run sample" → Job accepted → reading →
+    OpenSCAD → 3D model → Ready), but the look-only QA pass is not currently an independent
+    second model. Restore a 26B-class host to the serving plane to restore the real trust split.
+
 !!! abstract "Input → Output"
     **In:** an uploaded sketch or drawing (handwritten or printed, optionally multi-page PDF).
     **Out:** SketchIR JSON + OpenSCAD `.scad` + STL + preview PNG + CadQuery script +

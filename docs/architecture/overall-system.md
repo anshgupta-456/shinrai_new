@@ -12,6 +12,13 @@ The SHINRAI platform documented with the **C4 model**: context → containers �
 components. Level 4 (code) is deferred to the per-module pages, which link to real
 files.
 
+!!! note "2026-10-03 — the genius role, not the literal port"
+    Diagrams below label the chat/vision model `llm-genius :8003 Gemma 4 26B QAT + mmproj` — read
+    this as the **role**, not a live claim. The current model plane runs on
+    `saveenas@192.168.30.206` and serves that role with Qwen3.5-9B-vision (tunnelled to local
+    `:8910`); `:8003`/the 26B are not currently served anywhere. See
+    [`deployment/gpu.md`](../deployment/gpu.md) for the live detail.
+
 ## Level 1 — System Context
 
 ```mermaid

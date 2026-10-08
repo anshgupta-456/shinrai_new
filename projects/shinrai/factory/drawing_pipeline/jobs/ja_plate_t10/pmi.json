@@ -1,0 +1,26 @@
+[
+  {
+    "callout": "80",
+    "standard": "ISO 2768 / JIS B 0405",
+    "kind": "general",
+    "grade": "\u4e2d\u7d1a",
+    "nominal_mm": 80.0,
+    "tolerance_mm": 0.3
+  },
+  {
+    "callout": "50",
+    "standard": "ISO 2768 / JIS B 0405",
+    "kind": "general",
+    "grade": "\u4e2d\u7d1a",
+    "nominal_mm": 50.0,
+    "tolerance_mm": 0.3
+  },
+  {
+    "callout": "10",
+    "standard": "ISO 2768 / JIS B 0405",
+    "kind": "general",
+    "grade": "\u4e2d\u7d1a",
+    "nominal_mm": 10.0,
+    "tolerance_mm": 0.2
+  }
+]

@@ -190,6 +190,7 @@ nav:
           - factory/ROADMAP.md
           - factory/PIPELINE.md
           - factory/PIPELINE-DEEPDIVE.md
+          - factory/CAD-DRAWING-PIPELINE-FLOWCHARTS.md
           - factory/EUD-PIPELINE.md
           - factory/CV-DETECTION-PIPELINE.md
           - factory/CAD-J-PLAN.md
@@ -198,6 +199,9 @@ nav:
           - factory/STL-RESCORE-2026-09-04.md
           - factory/CAD-ARCHITECTURE-PLAN-2026-09-05.md
           - factory/GLOBAL-WORKSPACE-PLAN.md
+          - factory/LINEAR-8-PIPELINE-2026-09-16.md
+          - factory/DRAWING-PIPELINE-SPEC-2026-09-16.md
+          - factory/EVIDENCE-GAPS-AUDIT-2026-09-24.md
           - factory/factory_rag_architecture_notes.md
           - factory/factory_benchmark_framework.md
           - factory/factory_eval_results.md

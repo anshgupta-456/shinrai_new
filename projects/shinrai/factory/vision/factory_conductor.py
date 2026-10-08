@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from dataclasses import dataclass
 from typing import Any
 
@@ -68,7 +69,9 @@ def _heuristic_plan(ocr_text: str, page_count: int, source_name: str) -> Factory
         "complex",
     )
     is_complex = page_count > 1 or any(h in text or h in name for h in complex_hints)
-    if "軸" in text or "welle" in text or "shaft" in text:
+    from factory_kernel.verify import SHAFT_PATTERN
+
+    if re.search(SHAFT_PATTERN, text, re.IGNORECASE):
         family = "shaft"
     elif "ブラケット" in text or "bracket" in text or "曲げ" in text:
         family = "bracket"

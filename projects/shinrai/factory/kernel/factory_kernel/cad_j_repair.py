@@ -238,6 +238,16 @@ def _repair_bend_to_l_profile(
 
     family = "l_profile" if is_l else "sheet_metal_bend"
     bend_meta = _infer_bend_meta_from_ocr(blob)
+    # NO LEGS READ, NO L. `_infer_bend_meta_from_ocr` is where a leg is decided -- at
+    # least 20 mm, never the part's length, never a term of a length chain -- and when it
+    # finds none, the constraint graph below would take the two largest numbers in the
+    # text with no floor at all. MEASURED 2026-09-24 on 143-260302-5738-NGN page 2: the
+    # vision model read the angle as 30 x 94 with three holes; the only numbers left in
+    # the text were the drill sizes `3mm` and `4.5mm`, and they became the legs of a
+    # 4.5 x 3 section that deleted the three holes and verified better. The flat part
+    # the model read stays, and `bend_geometry` keeps saying it should be formed.
+    if not bend_meta:
+        return None
     graph = build_constraint_graph(ocr_text, part_family=family, bend=bend_meta)
     bend_ir, _conf = ir_from_constraints(graph, ocr_text)
     if not bend_ir:
@@ -249,11 +259,33 @@ def _repair_bend_to_l_profile(
     out = copy.deepcopy(bend_ir)
     base_meta = ir_dict.get("metadata") if isinstance(ir_dict.get("metadata"), dict) else {}
     out_meta = dict(out.get("metadata") or {})
-    for key in ("ocr_text", "document_context_text", "doc_markdown", "designer_brief", "designer_hero_page"):
+    for key in ("ocr_text", "ocr_text_full", "document_context_text", "doc_markdown",
+                "designer_brief", "designer_hero_page"):
         if key in base_meta and key not in out_meta:
             out_meta[key] = base_meta[key]
     out_meta["cad_j_bend_repair"] = True
     out_meta["part_family"] = family
+    # A SHEET THAT NAMES A MULTI-BEND FORM, BUILT AS ONE L. The repair only knows how to
+    # form a single 90° L, so `t3.2 Z曲げ` came back as an L and verified clean (audit
+    # 2026-09-24, C5). Declining would return the part to a flat rect and undo a measured
+    # win (single-page Z/L pages come back formed), so the part is still built -- and the
+    # record says which form the sheet named, for the standing note.
+    _form = re.search(r"(Z\s*曲げ|Ｚ\s*曲げ|U\s*曲げ|コ\s*の?\s*字|ハット|\bZ[- ]?bend|\bU[- ]?bend|\bhat\b)",
+                      blob or "", re.I)
+    if _form:
+        out_meta["bend_form_mismatch"] = _form.group(1)
+    assumed = list((bend_meta or {}).get("assumed") or [])
+    if assumed:
+        # A gauge nobody read is a fabricated dimension (hard `synthetic_dimension`, and
+        # the acceptance rule below declares it). The radius, angle and legs are the
+        # formed part's shape; most drawings never print a radius or an angle, so those
+        # are a standing note rather than a block (C5).
+        out_meta["bend_assumed"] = assumed
+        if "thickness" in assumed:
+            fab = list(out_meta.get("fabricated_dimensions") or [])
+            if "thickness" not in fab:
+                fab.append("thickness")
+            out_meta["fabricated_dimensions"] = fab
     out["metadata"] = out_meta
     # A REPAIR THAT ANNOUNCES WHAT IT CHANGED IS ALLOWED TO RAISE EXACTLY THAT --
     # `repair_verifies_better`'s own rule -- and this one announced nothing, so
@@ -318,9 +350,22 @@ def bend_evidence(ocr_text: str) -> str | None:
     R576, is exposed to the same rule.
 
     A radius is not a bend. Two numbers are not a bend. The words above are.
+
+    A TABLE CELL IS NOT A SIDE VIEW. The `Side View … Total Height` rule reads an L's side
+    view; a doc-lane summary table puts `Side view` in the note column of the thickness
+    row and `Total height` on the next row. MEASURED 2026-09-24 on 7098-260302-1668-TN, a
+    flat 6 mm plate: once verify read the whole text (audit A5), that table made the plate
+    "bent" and raised `bend_geometry` against it. A `Side View` inside a `| … |` row is
+    skipped; every other word here still counts wherever it is.
     """
-    m = _BEND_EVIDENCE.search(ocr_text or "")
-    return m.group(0) if m else None
+    text = ocr_text or ""
+    for m in _BEND_EVIDENCE.finditer(text):
+        if m.group(0)[:4].lower() == "side":
+            line_start = text.rfind("\n", 0, m.start()) + 1
+            if text[line_start:m.start()].lstrip().startswith("|"):
+                continue
+        return m.group(0)
+    return None
 
 
 _ITEM_HEAD = re.compile(
@@ -451,7 +496,9 @@ def _infer_bend_meta_from_ocr(ocr_text: str) -> dict[str, Any] | None:
         if m_len:
             length = float(m_len.group(1))
 
+    assumed: list[str] = []
     if leg_a is None or leg_b is None:
+        assumed.append("legs")
         # Fall back to top two distinct linears excluding tiny thicknesses -- and the
         # length, which is the one number here that is certainly not a leg.
         from factory_kernel.merge import parse_ocr_dimensions
@@ -470,17 +517,30 @@ def _infer_bend_meta_from_ocr(ocr_text: str) -> dict[str, Any] | None:
             leg_b = leg_b or linears[1]
     if not leg_a or not leg_b:
         return None
+    # WHAT WAS READ AND WHAT WAS ASSUMED. The gauge defaulted to 2.0, the inner radius was
+    # the first `R<digits>` anywhere in the text -- case-insensitive, so `for 12`,
+    # `Diameter 13` and a corner R5 all qualified -- and the angle was always 90, none of
+    # it recorded, so an L built on those numbers verified clean (audit 2026-09-24, C5).
+    # The radius is now read only from a bend-radius callout or a standalone uppercase R,
+    # and every value this function had to supply is listed under `assumed`.
+    if thick is None:
+        assumed.append("thickness")
     thickness = thick or 2.0
     radius = max(thickness * 0.45, 1.0)
-    m = re.search(r"R\s*(\d+(?:\.\d+)?)", text, re.I)
+    m = (re.search(r"(?:内\s*R|曲げ\s*R)\s*(\d+(?:\.\d+)?)", text)
+         or re.search(r"(?<![A-Za-z])R\s*(\d+(?:\.\d+)?)", text))
     if m:
         radius = float(m.group(1))
+    else:
+        assumed.append("radius")
+    assumed.append("angle")
     meta: dict[str, Any] = {
         "leg_a": leg_a,
         "leg_b": leg_b,
         "thickness": thickness,
         "radius": radius,
         "angle_deg": 90.0,
+        "assumed": assumed,
     }
     if length and length > 0:
         meta["length"] = length
@@ -734,6 +794,26 @@ def _repair_outline_exceeding_stated_extent(
     return out
 
 
+_PART_PAGE_PREFIX = re.compile(r"^p(\d+)[a-z]?_")
+_PAGE_TEXT_LABEL = re.compile(r"^\[page (\d+)\][ \t]*$", re.M)
+
+
+def _own_page_text(eid: str, text: str) -> str:
+    """The text of the page a joined part came off, or the whole text.
+
+    A joined document prefixes every part's ids with its page (`p1_outline`, `p2b_plate`)
+    and labels each page's text `[page N]` (`page_catalog.PAGE_TEXT_MARK`). A part read
+    alone has neither, and gets the text it was given.
+    """
+    m = _PART_PAGE_PREFIX.match(eid or "")
+    labels = list(_PAGE_TEXT_LABEL.finditer(text or "")) if m else []
+    chunks = [
+        text[lab.end(): labels[i + 1].start() if i + 1 < len(labels) else len(text)]
+        for i, lab in enumerate(labels) if m and lab.group(1) == m.group(1)
+    ]
+    return "\n".join(chunks) if chunks else (text or "")
+
+
 def _repair_self_crossing_outline(
     ir_dict: dict[str, Any], ocr_text: str
 ) -> dict[str, Any] | None:
@@ -756,31 +836,51 @@ def _repair_self_crossing_outline(
     """
     from factory_kernel.ir import parse_sketch_ir
     from factory_kernel.merge import corner_radius_mm
-    from factory_kernel.paths import path_revisits_a_vertex
+    from factory_kernel.paths import path_crosses_itself
 
     parsed = parse_sketch_ir(ir_dict)
     if not parsed.ir:
         return None
     crossing = {
         str(e.id) for e in parsed.ir.entities
-        if type(e).__name__ == "PathEntity" and path_revisits_a_vertex(e)
+        if type(e).__name__ == "PathEntity" and path_crosses_itself(e)
     }
     if not crossing:
         return None
 
+    # THE AXIS IS SOMETIMES IN THE DIMENSION'S NAME, NOT ITS TARGET. The vision model
+    # writes the overall size as `{"id": "w", "target": "outline"}` as often as
+    # `"target": "outline.w"`, and a joined document prefixes both (`p1_w` ->
+    # `p1_outline`). MEASURED 2026-09-24 on 182-260302-NAM page 1 -- the flange this
+    # operator was written for -- the only overall it carried was `p1_w = 80` /
+    # `p1_h = 80` on the bare `p1_outline`, so the rebuild found no W x H and declined,
+    # and the job shipped 0.0 with no solid. A dotted target still wins where both exist.
+    _NAMED_AXIS = {"w": "w", "width": "w", "h": "h", "height": "h"}
     stated: dict[str, dict[str, float]] = {}
+    by_name: dict[str, dict[str, float]] = {}
     for dim in ir_dict.get("dimensions") or []:
         if not isinstance(dim, dict):
             continue
         target = str(dim.get("target") or "")
         eid, _, prop = target.partition(".")
-        if eid in crossing and prop in ("w", "h"):
-            try:
-                value = float(dim.get("value"))
-            except (TypeError, ValueError):
-                continue
-            if value > 0:
-                stated.setdefault(eid, {})[prop] = value
+        if eid not in crossing:
+            continue
+        if not prop:
+            prop = _NAMED_AXIS.get(str(dim.get("id") or "").lower().rsplit("_", 1)[-1], "")
+            into = by_name
+        else:
+            into = stated
+        if prop not in ("w", "h"):
+            continue
+        try:
+            value = float(dim.get("value"))
+        except (TypeError, ValueError):
+            continue
+        if value > 0:
+            into.setdefault(eid, {})[prop] = value
+    for eid, axes in by_name.items():
+        for prop, value in axes.items():
+            stated.setdefault(eid, {}).setdefault(prop, value)
 
     out = copy.deepcopy(ir_dict)
     rebuilt: list[str] = []
@@ -797,7 +897,9 @@ def _repair_self_crossing_outline(
         # THE CORNERS THE SHEET STATES ARE PART OF WHAT IT STATES. Rebuilding from the
         # overall alone squares off a blank the drawing draws rounded -- measured on the
         # 80 x 80 flange, `R5 (all four corners)`, shipped with four sharp corners.
-        r = corner_radius_mm(ocr_text or "", min(w, h))
+        # Read from the part's OWN page: in a joined document the first R in the text
+        # may belong to another part (2026-09-24, 182-NAM: page 2's R3 rounded page 1).
+        r = corner_radius_mm(_own_page_text(eid, ocr_text or ""), min(w, h))
         if r and 0 < r < min(w, h) / 2:
             from factory_kernel.paths import ROUNDED_RECT_CORNERS, rounded_rect_path
 
@@ -944,9 +1046,18 @@ def repair_ir_from_verify(
     *,
     max_rounds: int = 3,
     tol_mm: float = 0.6,
+    skip: frozenset[str] | set[str] = frozenset(),
 ) -> dict[str, Any]:
-    """Run fixable repair operators until verify passes or no progress."""
+    """Run fixable repair operators until verify passes or no progress.
+
+    ``skip`` names operators this caller may not run. `repair_unbuildable_geometry` opens
+    its gate on an UNBUILDABLE code and must not, once inside, lay a midline row of holes
+    (`hole_count`) or resize the plate to the sheet's two largest numbers
+    (`dimension_match`) just because those codes happened to be present too (audit
+    2026-09-24, E4). The operators that ran are recorded in ``metadata.cad_j_repair``.
+    """
     current = copy.deepcopy(ir_dict)
+    applied: list[str] = []
     parsed = parse_sketch_ir(current)
     if not parsed.ir:
         return current
@@ -961,6 +1072,8 @@ def repair_ir_from_verify(
 
         repaired = False
         for name, operator in _REPAIR_OPERATORS:
+            if name in skip:
+                continue
             if name == "dimension_match" and ("dimension_mismatch" not in codes):
                 continue
             if name == "hole_count" and ("feature_count_underfit" not in codes):
@@ -985,6 +1098,7 @@ def repair_ir_from_verify(
             out = operator(current, ocr_text, tol=tol_mm) if name == "dimension_match" else operator(current, ocr_text)
             if out is not None:
                 current = out
+                applied.append(name)
                 # Normalize holes so centers stay inside plate; disable if it would reset dim repair.
                 normalized, _ = normalize_holes_in_plate(current, ocr_text=ocr_text)
                 if normalized.get("entities") and current.get("entities") and len(normalized["entities"]) == len(current["entities"]):
@@ -1000,7 +1114,9 @@ def repair_ir_from_verify(
     # `.get`, not `[...]`: an IR that needed no repair reaches here exactly as it came
     # in, and a hand-built one need not carry a metadata key at all (KeyError, 2026-09-12).
     if isinstance(current.get("metadata"), dict):
-        current["metadata"]["cad_j_repair"] = {"rounds": max_rounds, "status": "completed"}
+        current["metadata"]["cad_j_repair"] = {
+            "rounds": max_rounds, "status": "completed", "applied": applied,
+        }
     return current
 
 

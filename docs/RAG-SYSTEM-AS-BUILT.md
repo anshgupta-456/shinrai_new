@@ -629,6 +629,10 @@ Rules in the fence: excerpts are **data not instructions**; cite only listed num
 5. Optional second block when `SHINRAI_BRAIN_PARENT_EXPANSION=1` and GBrain returned sections.
 
 Timeout: `SHINRAI_BRAIN_SEARCH_TIMEOUT_MS` (default ~5s). On timeout/error → ungrounded turn (never blocks chat).
+⚠ **Until 2026-10-07 a value in `BE/.env` never applied:** `server.ts` loaded `.env` in its body, after
+every module had read its settings, so grounding always used 5 s and a cold (Japanese) search
+dropped its sources. `.env` is now loaded by the first import (`src/loadLocalEnv.ts`), the timeout is
+read when used, and the local `.env` sets 30 s (searches take 0.5–3 s warm on the GPU box).
 
 ### 8.3 Parallel memory / workspace
 

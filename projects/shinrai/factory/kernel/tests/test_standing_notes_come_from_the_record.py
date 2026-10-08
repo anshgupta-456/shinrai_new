@@ -43,9 +43,18 @@ def test_a_located_measured_slot_requires_nothing() -> None:
     assert standing_notes(_ir(position_source="margin_pitch_chain")) == []
 
 
-def test_a_hole_is_not_a_slot() -> None:
-    """Holes have their own machinery; this asks only about slot features."""
+def test_a_laid_out_hole_is_a_hole_note_not_a_slot_note() -> None:
+    """Holes were said to "have their own machinery" -- `stamp_complexity_clarify` -- and
+    that machinery's note was erased at the API commit point, so a row of laid-out holes
+    shipped `quote_ready` (audit 2026-09-24, A1). A laid-out hole now gets the HOLE note,
+    re-derived from its `position_source` like a slot's; it never gets the slot's."""
     ir = _ir(position_source="midline_default")
+    ir["features"][0]["kind"] = "hole"
+    assert [n["code"] for n in standing_notes(ir)] == ["hole_position"]
+
+
+def test_a_read_hole_needs_no_note() -> None:
+    ir = _ir(position_source="read")
     ir["features"][0]["kind"] = "hole"
     assert standing_notes(ir) == []
 

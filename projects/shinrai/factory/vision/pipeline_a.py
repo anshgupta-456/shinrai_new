@@ -709,9 +709,12 @@ async def run_pipeline_a(
             best = max(parts, key=lambda t: (_php(t).count or 0, len(t)))
             bolt_ocr = "\n".join(dict.fromkeys([best, *parts]))
 
-        family = str(parse.part_family.value if parse.part_family else "unknown")
-        if family in ("unknown", "") and _php(bolt_ocr).count >= 2:
-            family = "disk"
+        from engineering_parser.cv_live import family_for_bolt_repair
+
+        # A disk outline, not a hole count, is what makes an unknown part a disk (E1).
+        family = family_for_bolt_repair(
+            parse.part_family.value if parse.part_family else "unknown", ir_dict, bolt_ocr
+        )
 
         ir_dict, cv_meta, _cv_boost = apply_cv_to_pipeline_ir(
             ir_dict,
@@ -886,7 +889,9 @@ async def run_pipeline_a(
     if isinstance(ir_out["metadata"], dict):
         ir_out["metadata"]["verify_report"] = report.to_dict()
         ir_out["metadata"]["qa_drawing"] = qa.to_dict()
-        ir_out["metadata"]["ocr_text"] = ocr_text[:4000]
+        from factory_kernel.merge import stamp_ocr_text
+
+        stamp_ocr_text(ir_out["metadata"], ocr_text)
 
     if not report.ok:
         clarify = list(ir_out.get("clarify") or [])

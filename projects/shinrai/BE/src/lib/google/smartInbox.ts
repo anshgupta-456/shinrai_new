@@ -22,6 +22,7 @@
  */
 
 import type { InboxMessageRow, InboxThreadRow } from "../../types/shinraiDb.d.ts";
+import { DIRECT_ASK_MARKER as SHARED_DIRECT_ASK_MARKER } from "../actions/extract.ts";
 import { bareAddress, sameAddress, type UiLocale } from "./triage.ts";
 
 /**
@@ -102,9 +103,9 @@ const APPROVAL_MARKER =
 const URGENT_MARKER =
     /(\burgent\b|\basap\b|\bimmediately\b|\bcritical\b|\bemergency\b|\boverdue\b|\bpast due\b|\bdeadline\b|\beod\b|\bend of day\b|\btime[- ]sensitive\b|\bblocker\b|\bescalat(e|ion)\b|至急|大至急|緊急|本日中|期限|締切)/i;
 
-/** A direct ask aimed at the reader — question mark, or an imperative request. */
-const DIRECT_ASK_MARKER =
-    /(\?|\bcould you\b|\bcan you\b|\bplease (confirm|review|advise|reply|respond|send|share|let me know)\b|\blet me know\b|\bawaiting your\b|\bwaiting for your\b|\bany update\b|ご確認|ご返信|お知らせください|いただけますか|お願いします|ご連絡ください)/i;
+/** A direct ask aimed at the reader — question mark, or an imperative request. The ONE vocabulary the action
+ *  extractor also uses (actions/extract.ts); a private copy here had already drifted from it. */
+const DIRECT_ASK_MARKER = SHARED_DIRECT_ASK_MARKER;
 
 /** Automated internal notification senders (CI, ticketing, monitoring). */
 const AUTOMATION_LOCALPART =

@@ -69,7 +69,7 @@ import { openNs } from "../lib/nsDb.ts";
 import { isLocalFirst, openLocalChatStore } from "./localFirst/index.ts";
 import { verifyCitations } from "./citationLadder.ts";
 import type { AnswerCitation, CitationVerificationEvent } from "../../../events/protocol.ts";
-import { OCR_PAGE_VISION_INSTRUCTION, type OcrPageImage } from "./ocrPageVision.ts";
+import { pageVisionInstruction, type OcrPageImage } from "./ocrPageVision.ts";
 import {
     gpuBusyBackoffMs,
     isRetryableGpuBusy,
@@ -663,7 +663,7 @@ export function runChatTurn(opts: {
                     persona.system_message,
                     grounding?.contextBlock,
                     extraInstructions,
-                    pageImages?.length ? OCR_PAGE_VISION_INSTRUCTION : "",
+                    pageVisionInstruction(pageImages),
                     // W1.5c: last tokens re-point at the numbered excerpts so
                     // recency is the task, not locale/viz affordances.
                     grounding?.contextBlock ? GROUNDED_TASK_DIRECTIVE : "",

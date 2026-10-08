@@ -101,9 +101,14 @@ def test_existing_clarify_is_kept() -> None:
 
 
 def test_a_clean_document_is_not_given_invented_problems() -> None:
+    # Clean means the holes the callouts state, of the sizes they state: four Ø13 and six
+    # Ø9. (This used to be ten Ø13 on the first plate -- the right TOTAL, but six more
+    # Ø13 than `4-Ø13` states, which `hole_count_exceeds_callout` now refuses, 2026-09-25.)
     clean = _joined(
-        features=[{"kind": "hole", "id": f"p1_h{i}", "center": [20.0 * (i + 1), 46.0],
-                   "diameter": 13.0} for i in range(10)],
+        features=[*({"kind": "hole", "id": f"p1_h{i}", "center": [20.0 * (i + 1), 46.0],
+                     "diameter": 13.0} for i in range(4)),
+                  *({"kind": "hole", "id": f"p1b_h{i}", "center": [320.0 + 40.0 * i, 150.0],
+                     "diameter": 9.0} for i in range(6))],
         metadata={"ocr_text": "[page 1]\n4-Ø13\n[page 2]\n6-Ø9\n"},
     )
     out = FP._verify_joined_document(clean)

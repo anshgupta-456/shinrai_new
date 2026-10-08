@@ -42,7 +42,7 @@ def render_page(
     """Render 1-based ``page``. 422 on bad input — never crashes."""
     ext = _ext_of(filename)
     if ext in IMAGE_EXTS:
-        return _render_image(data, max_edge=max_edge, fmt=fmt, quality=quality)
+        return _render_image(data, page, max_edge=max_edge, fmt=fmt, quality=quality)
     return _render_pdf(
         data, page, dpi or RENDER_DPI, max_edge=max_edge, fmt=fmt, quality=quality
     )
@@ -78,7 +78,7 @@ def _fit_edge(img, max_edge: int):
 
 
 def _render_image(
-    data: bytes, *, max_edge: int = 0, fmt: str = "png", quality: int = 60
+    data: bytes, page: int = 1, *, max_edge: int = 0, fmt: str = "png", quality: int = 60
 ) -> tuple[bytes, float, float, int]:
     from PIL import Image
 
@@ -87,10 +87,18 @@ def _render_image(
         img.load()
     except Exception as exc:  # noqa: BLE001
         raise GuardRejection(422, "unreadable image", "画像を読み込めません") from exc
+    # A TIFF's frames are pages (a fax is one file of several), the same reading the parser gives it; a GIF's or
+    # WebP's frames are animation, so those stay one page.
+    count = 1
+    if (img.format or "").upper() == "TIFF":
+        count = int(getattr(img, "n_frames", 1) or 1)
+        if page < 1 or page > count:
+            raise GuardRejection(422, f"page out of range (1..{count})", f"ページ範囲外です (1..{count})")
+        img.seek(page - 1)
     # image pixel == its own coordinate space; report pixels as "points"
     check_pixel_budget(img.width, img.height, 72.0)
     w, h = float(img.width), float(img.height)
-    return _encode_rgb(_fit_edge(img, max_edge), fmt, quality), w, h, 1
+    return _encode_rgb(_fit_edge(img, max_edge), fmt, quality), w, h, count
 
 
 def _render_pdf(

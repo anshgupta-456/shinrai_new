@@ -51,8 +51,10 @@ class MechanicalReasoner(Protocol):
 
 # ── part family / process inference (text only) ───────────────────────────────
 
+from factory_kernel.verify import SHAFT_PATTERN as _SHAFT_PATTERN  # noqa: E402
+
 _FAMILY_RULES: tuple[tuple[str, str, str], ...] = (
-    (r"軸|SHAFT\b|WELLE", "shaft", "turning"),
+    (_SHAFT_PATTERN, "shaft", "turning"),
     (r"フランジ|FLANGE\b", "flange", "turning"),
     (r"ブラケット|BRACKET\b|曲げ|BEND\b|板金", "bracket", "sheet_metal_forming"),
     (r"円板|ディスク|DISK\b|DISC\b", "disk", "laser_cut_or_turning"),

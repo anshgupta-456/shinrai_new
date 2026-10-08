@@ -47,6 +47,28 @@ is non-gated (no HF token; sherpa-onnx replaces HF-gated pyannote.audio/torch), 
 count (`num_clusters=-1`), and degrades silently to single-speaker when models/deps are absent
 (`diarization: unavailable`).
 
+**Speaker attribution** (`_attribute_speakers`). Whisper segments by sentence and pause, not by speaker, so one
+segment can hold the end of one turn and the start of the next. A diarized request therefore asks Whisper for word
+timestamps: each word takes the diarization turn it overlaps most (or the nearest one, for a word in a pause), and a
+segment is cut where the speaker changes. Speakers are then numbered in order of first appearance. The diarizer's
+cluster ids are not a numbering: a two-voice clip once came back as `S1`/`S3`. A segment without word times keeps
+segment-level attribution. Covered by `tests/test_speaker_attribution.py`.
+
+**Staging the diarization models.** Two files under `$SHINRAI_ASR_MODELS/sherpa-diarization/`: `segmentation.onnx`
+(the `model.onnx` from `sherpa-onnx-pyannote-segmentation-3-0.tar.bz2`, MIT) and `embedding.onnx`
+(`3dspeaker_speech_eres2net_base_sv_zh-cn_3dspeaker_16k.onnx`, Apache-2.0), both from the k2-fsa/sherpa-onnx GitHub
+releases (URLs in `ops/ws-asr-stage.sh`), plus the `[diarize]` extra (`sherpa-onnx`) in the venv. On this laptop the
+directory is `%USERPROFILE%\.shinrai\models\asr` (staged 2026-10-06). Restart the sidecar afterwards: a failed load
+is remembered as `unavailable` until restart. **Install the extra with `uv pip install`, not `uv sync`, while the
+sidecar runs:** `uv sync` uninstalls every package whose version differs from the lock before reinstalling, and on
+Windows a loaded `.pyd` cannot be removed. On 2026-10-06 that left the venv half-uninstalled (`ctranslate2` without
+its `__init__.py`; `starlette`, `pydantic` and three more gone), and the next start failed.
+
+**Clustering threshold** (`SHINRAI_DIAR_THRESHOLD`, default 0.5; larger means fewer speakers). On a synthetic
+two-voice clip, 0.5–0.7 split one voice into two clusters and 0.8–1.0 gave exactly two speakers. The default is
+unchanged until real recordings are measured. Over-splitting is the recoverable error: renaming two labels to the
+same person merges them in the transcript and the minutes, while two people merged into one label cannot be split.
+
 ## How to run
 
 ```bash
@@ -172,7 +194,7 @@ Fail-closed, bilingual errors: `GuardRejection(status, en, ja)` → JSON `{error
 
 | Path | Role |
 |---|---|
-| `projects/shinrai/asr/shinrai_asr/server.py` | `build_app()`, `/health`, `/transcribe`, model routing, `_engine_lock`, JA rerun, `_assign_speakers` |
+| `projects/shinrai/asr/shinrai_asr/server.py` | `build_app()`, `/health`, `/transcribe`, model routing, the bounded admission semaphore (`_Admission`), JA rerun, `_attribute_speakers` / `_turn_for` |
 | `projects/shinrai/asr/shinrai_asr/guards.py` | ns/size/duration/extension guards, `GuardRejection` |
 | `projects/shinrai/asr/shinrai_asr/audio_util.py` | `prepare_for_whisper` (QTA → WAV) |
 | `projects/shinrai/asr/tests/test_guards.py` | guard units + TestClient integration (no model download needed) |

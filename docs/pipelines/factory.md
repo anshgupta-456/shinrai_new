@@ -19,6 +19,23 @@ asynchronously by the Factory API (`:8420`).
     This page is the MkDocs companion. Subsystem deep-dives:
     [Vision](../architecture/vision.md) and [CAD](../architecture/cad.md).
 
+!!! note "Newer pipeline documentation (added to the docs site 2026-10-03)"
+    - [`factory/CAD-DRAWING-PIPELINE-FLOWCHARTS.md`](../factory/CAD-DRAWING-PIPELINE-FLOWCHARTS.md) —
+      a more detailed walkthrough of this **same built pipeline** (services/models, code map, full
+      flowcharts, data model), complementary to the 18-step map above, not a replacement.
+    - [`factory/LINEAR-8-PIPELINE-2026-09-16.md`](../factory/LINEAR-8-PIPELINE-2026-09-16.md) +
+      [`factory/DRAWING-PIPELINE-SPEC-2026-09-16.md`](../factory/DRAWING-PIPELINE-SPEC-2026-09-16.md) —
+      a **proposed redesign** (eight linear stages, no conditionals), written 2026-09-16. Its own
+      text says the pipeline code did not exist yet at that point ("neither is pipeline code") and
+      gives a build order "if approved" — treat as a design document, not a description of what
+      `:8420` runs today. A `projects/shinrai/factory/drawing_pipeline/` package exists in the
+      working tree with modules that plausibly map to it (`ocr/`, `geometry/`, `ir/`, `bind/`,
+      `cad/`, `semantic/`, `eval/`, `evidence/`, `runtime/`), under active development — its build
+      status relative to this spec has not been independently verified against this spec doc.
+    - [`factory/EVIDENCE-GAPS-AUDIT-2026-09-24.md`](../factory/EVIDENCE-GAPS-AUDIT-2026-09-24.md) —
+      a corpus-sweep audit of the **current** (18-step) pipeline's provenance/evidence bugs
+      (mislabeled `read` sources, silent thickness/repair defects), graded high/medium per finding.
+
 ## The flow
 
 ```mermaid

@@ -298,7 +298,38 @@ def _ocr_blob(data: dict[str, Any], ocr_text: str = "") -> str:
     return blob
 
 
-def resolve_authoritative_thickness(data: dict[str, Any], ocr_text: str = "") -> float | None:
+#: How much of the text rides on `metadata.ocr_text`, for the prompts and records that
+#: read it. The full text a job was verified against rides beside it.
+OCR_TEXT_CAP = 4000
+
+
+def stamp_ocr_text(meta: dict[str, Any], text: str) -> None:
+    """Record the text this IR was read and verified against.
+
+    `metadata.ocr_text` is capped, and the API's commit-point verify -- the only report
+    readiness consults -- read it back truncated, while the pipeline had verified on the
+    whole text. The doc-lane markdown goes in at chunk 0 and runs to tens of thousands of
+    characters, so on those jobs every OCR callout and sheet note past character 4000
+    stopped being able to raise anything at the final check: a `6-φ13` in a later chunk
+    no longer produced `feature_count_underfit` (audit 2026-09-24, A5). The full text is
+    kept as `ocr_text_full` whenever it is longer than the cap.
+    """
+    text = str(text or "")
+    meta["ocr_text"] = text[:OCR_TEXT_CAP]
+    if len(text) > OCR_TEXT_CAP:
+        meta["ocr_text_full"] = text
+    else:
+        meta.pop("ocr_text_full", None)
+
+
+#: Dimension sources that are a PROPOSAL, not a reading. Unstamped (legacy) dimensions
+#: are not in this set: the vision normalizer stamps every model dimension `vlm`.
+_PROPOSED_THICKNESS_SOURCES = frozenset({"vlm", "constraint_graph", "extent_guess", "cv"})
+
+
+def resolve_authoritative_thickness(
+    data: dict[str, Any], ocr_text: str = "", *, trusted_only: bool = False
+) -> float | None:
     """The sheet thickness backed by EVIDENCE: an OCR gauge callout, or an explicit
     t=/thickness dimension already carried on the IR. Returns None when neither exists.
 
@@ -306,6 +337,11 @@ def resolve_authoritative_thickness(data: dict[str, Any], ocr_text: str = "") ->
     drawing actually state" — ``sanitize_plate_extrude`` (clamp an existing extrude to
     it), ``ensure_plate_extrude`` (synthesise one from it), and the fabrication guard
     (a None here means an existing extrude height was never read, only invented).
+
+    ``trusted_only`` skips dimensions whose ``source`` is a proposal (the vision model,
+    a guess). The fabrication guard needs it: without it the model's own ``plate.t``
+    vouched for the model's own extrude, so ``synthetic_dimension`` could never fire on
+    exactly the case it exists for (audit 2026-09-24, C1).
     """
     blob = _ocr_blob(data, ocr_text)
     sheet_t = harvest_sheet_thickness(blob)
@@ -317,6 +353,8 @@ def resolve_authoritative_thickness(data: dict[str, Any], ocr_text: str = "") ->
         tid = str(dim.get("id") or "").lower()
         target = str(dim.get("target") or "").lower()
         if tid in {"ocr_thickness", "thickness", "t"} or target in {"thickness", "t"} or target.endswith(".t"):
+            if trusted_only and str(dim.get("source") or "") in _PROPOSED_THICKNESS_SOURCES:
+                continue
             try:
                 val = float(dim.get("value"))
             except (TypeError, ValueError):
@@ -326,27 +364,37 @@ def resolve_authoritative_thickness(data: dict[str, Any], ocr_text: str = "") ->
     return None
 
 
-def best_sheet_thickness(ocr_dims: list[OcrDimension], ocr_text: str = "") -> float | None:
-    """Prefer material-gauge callouts, then small plausible t= values."""
-    # Material gauges already recorded as thickness with high-trust sources.
-    preferred: list[float] = []
-    fallback: list[float] = []
+_MATERIAL_GAUGE_TOKENS = ("sphc", "spcc", "secc", "sgcc", "sus", "ss4", "材質", "板厚", "厚さ")
+
+
+def sheet_thickness_candidates(ocr_dims: list[OcrDimension]) -> dict[str, list[float]]:
+    """Every plausible sheet thickness on the page, by how it was labelled."""
+    tiers: dict[str, list[float]] = {"material": [], "bare": [], "fallback": []}
     for d in ocr_dims:
         if d.kind != "thickness":
             continue
         if not _is_plausible_sheet_thickness(d.value, unit=d.unit):
             continue
         src = (d.source or "").lower()
-        if any(tok in src for tok in ("sphc", "spcc", "secc", "sgcc", "sus", "ss4", "材質", "板厚", "厚さ")):
-            preferred.append(d.value)
+        if any(tok in src for tok in _MATERIAL_GAUGE_TOKENS):
+            tiers["material"].append(d.value)
         elif d.value <= _PREFERRED_SHEET_THICKNESS_MM:
-            preferred.append(d.value)
+            tiers["bare"].append(d.value)
         else:
-            fallback.append(d.value)
-    if preferred:
-        return min(preferred)
-    if fallback:
-        return min(fallback)
+            tiers["fallback"].append(d.value)
+    return tiers
+
+
+def best_sheet_thickness(ocr_dims: list[OcrDimension], ocr_text: str = "") -> float | None:
+    """Prefer material-gauge callouts, then small plausible t= values."""
+    tiers = sheet_thickness_candidates(ocr_dims)
+    # IN TIERS, AS THE DOCSTRING ALWAYS SAID. Both branches used to append to one list and
+    # `min()` won, so a title block's `SPHC 3.2t` had no priority over a bare `肉厚 2.0`
+    # anywhere on the sheet, and the part was quoted at 2.0 for a 3.2 sheet (audit
+    # 2026-09-24, C3). A material-labelled gauge now wins; the bare tier is next.
+    for tier in ("material", "bare", "fallback"):
+        if tiers[tier]:
+            return min(tiers[tier])
     # Last resort: scan text for gauge even if parse missed (comma decimals already normalized upstream).
     blob = re.sub(r"(\d),(\d)", r"\1.\2", ocr_text or "")
     for pat in (_RE_LABELLED_THICKNESS, _RE_MATERIAL_GAUGE, _RE_BARE_GAUGE_T):
@@ -412,6 +460,30 @@ def _as_float(raw: str) -> float | None:
 _HTML_TAG = re.compile(r"</?[A-Za-z][^>]*>")
 
 
+#: LaTeX the doc lane writes for symbols every parser here reads in plain text.
+_LATEX_SYMBOLS = (
+    (re.compile(r"\$?\s*\\(?:phi|Phi|varphi|varnothing|emptyset|diameter|O)(?![A-Za-z])\s*\$?"), "φ"),
+    (re.compile(r"\$?\s*\\times(?![A-Za-z])\s*\$?"), "×"),
+    (re.compile(r"\$?\s*\\pm(?![A-Za-z])\s*\$?"), "±"),
+    (re.compile(r"⌀"), "φ"),
+)
+
+
+def normalize_symbols(text: str) -> str:
+    """The doc lane's LaTeX symbols as the plain characters the parsers read.
+
+    MEASURED 2026-09-24 on 7098-260302-1668-TN: the doc lane wrote the sheet's only hole
+    size as `3-$\\phi$24.5` and `**Diameter:** $\\phi$24.5`, the OCR had dropped the
+    symbol (`3-24.5`), and every φ reader saw nothing -- so three ink-measured holes of
+    Ø23.26 / 23.26 / 25.51 shipped `quote_ready` against a stated 24.5.
+    """
+    out = text or ""
+    if "\\" in out or "⌀" in out:
+        for pattern, plain in _LATEX_SYMBOLS:
+            out = pattern.sub(plain, out)
+    return out
+
+
 def strip_markup(text: str) -> str:
     """Drop HTML tags, keep their text.
 
@@ -419,7 +491,7 @@ def strip_markup(text: str) -> str:
     as `3"` — three inches — which silently flips a millimetre drawing to
     imperial. Attributes are layout, never dimensions; cell text is both.
     """
-    return _HTML_TAG.sub(" ", text or "")
+    return _HTML_TAG.sub(" ", normalize_symbols(text or ""))
 
 
 def parse_ocr_dimensions(text: str) -> list[OcrDimension]:
@@ -696,7 +768,7 @@ def flag_fabricated_extrude(data: dict[str, Any], *, ocr_text: str = "") -> dict
     if not heights:
         return data
 
-    if resolve_authoritative_thickness(data, ocr_text) is not None:
+    if resolve_authoritative_thickness(data, ocr_text, trusted_only=True) is not None:
         return data  # a real gauge backs the thickness — trusted
     tokens = _ocr_number_tokens(_ocr_blob(data, ocr_text))
     if all(_value_in_ocr(h, tokens) for h in heights):
@@ -771,6 +843,42 @@ def _positive(value: Any) -> float:
     return v if v > 0 else 0.0
 
 
+def _check_hole_sizes_against_print(
+    holes: list[dict[str, Any]], ocr_text: str, merged: dict[str, Any]
+) -> None:
+    """Every hole's size, not just one, against the sizes the sheet states.
+
+    The printed φ corrected ONE hole -- the smallest -- and every other hole kept the
+    vision model's diameter, compared with nothing: `4-φ10 2-φ13` read as Ø12 shipped
+    one Ø10 and three Ø12 (audit 2026-09-24, D4). A hole within the match band of exactly
+    one stated size is snapped to it (the print owns the number); a hole matching none,
+    on a sheet that states sizes, is counted in `hole_diameter_unread` for the standing
+    notes. A sheet that states no size leaves every hole as it is.
+    """
+    from factory_kernel.feature_cap import DIAMETER_MATCH_REL, stated_hole_sizes
+
+    try:
+        stated = sorted(set(stated_hole_sizes(ocr_text or "")))
+    except Exception:  # noqa: BLE001 -- a check that cannot run changes nothing
+        return
+    if not stated:
+        return
+    unread = 0
+    for h in holes:
+        d = _positive(h.get("diameter"))
+        if not d:
+            continue
+        near = [s for s in stated if abs(s - d) <= DIAMETER_MATCH_REL * s]
+        if len(near) == 1:
+            h["diameter"] = near[0]
+        elif not near:
+            unread += 1
+    if unread and isinstance(merged, dict):
+        meta = merged.get("metadata") if isinstance(merged.get("metadata"), dict) else {}
+        meta["hole_diameter_unread"] = unread
+        merged["metadata"] = meta
+
+
 def _apply_ocr_to_ir(
     data: dict[str, Any],
     ocr_dims: list[OcrDimension],
@@ -836,6 +944,14 @@ def _apply_ocr_to_ir(
             # on the sheet" is an assumption; it can only lose to a reading if the reading
             # is on the ballot.
             prior_w, prior_h = _positive(r.get("width")), _positive(r.get("height"))
+            # A size the NORMALIZER filled from the two largest numbers in the model's
+            # answer is the same heuristic OCR ranks `extent_guess`; balloted as `vlm` it
+            # outranked the very guess it is (audit 2026-09-24, D5; RK01's 80 x 65, 65
+            # being the hole pitch).
+            _backfilled = set(
+                (data.get("metadata") or {}).get("extent_backfilled") or []
+            ) if isinstance(data.get("metadata"), dict) else set()
+            _ballot_source = "extent_guess" if r.get("id") in _backfilled else extent_source
             if extent_source and prior_w and prior_h and not labelled:
                 already = {
                     str(d.get("target") or "") for d in dimensions if isinstance(d, dict)
@@ -843,12 +959,12 @@ def _apply_ocr_to_ir(
                 if f"{r['id']}.w" not in already:
                     dimensions.append({
                         "type": "linear", "id": "read_w", "value": prior_w,
-                        "target": f"{r['id']}.w", "source": extent_source,
+                        "target": f"{r['id']}.w", "source": _ballot_source,
                     })
                 if f"{r['id']}.h" not in already:
                     dimensions.append({
                         "type": "linear", "id": "read_h", "value": prior_h,
-                        "target": f"{r['id']}.h", "source": extent_source,
+                        "target": f"{r['id']}.h", "source": _ballot_source,
                     })
             # Only WRITE the guess into the entity when nothing better already speaks for
             # that edge. Putting the reading on the ballot is not enough on its own: this
@@ -948,12 +1064,21 @@ def _apply_ocr_to_ir(
             if holes:
                 # Prefer updating the smallest bolt hole, not a large center bore.
                 bolt = min(holes, key=lambda h: float(h.get("diameter") or 1e9))
-                if float(bolt.get("diameter") or 0) <= 50.0 or not profile_vals:
+                # A HOLE MEASURED AT MORE THAN TWICE THE STATED φ IS A DIFFERENT HOLE, not a
+                # misread of this one -- the per-hole check below flags it instead. MEASURED
+                # 2026-09-24 on 143-260302-5738-NGN page 1: the ink measured the φ22.3 hole
+                # at Ø18.92, it was the smallest hole on the part, and `8-4.5キリ` made it
+                # Ø4.5. Smaller is still corrected: the vision model writes `diameter: 1`
+                # as a placeholder, and the print must replace it (test_merge).
+                _bd = float(bolt.get("diameter") or 0)
+                _plausible = _bd <= dval * 2.0
+                if _plausible and (_bd <= 50.0 or not profile_vals):
                     bolt["diameter"] = dval
                     dimensions.append(
                         {"type": "diameter", "id": "ocr_hole_d", "value": dval, "target": bolt["id"],
                          "source": "ocr_callout"}
                     )
+                _check_hole_sizes_against_print(holes, ocr_text, merged)
             elif rects and not circles:
                 # Vision missed the hole but OCR found φ — inject centred hole on first plate
                 r = rects[0]
@@ -1033,6 +1158,67 @@ def _apply_ocr_to_ir(
     return merged, clarify
 
 
+def _record_text_sources(
+    meta: dict[str, Any], chunks: list[Any], ingest_meta: Any
+) -> None:
+    """Keep the deterministic OCR and the doc lane apart in the RECORD.
+
+    Every number reader here mines one joined string in which the doc lane -- the Qwen
+    vision model reading the page into markdown -- sits at chunk 0 beside PaddleOCR's
+    chunks, with the chunk `source` thrown away (K-034; audit 2026-09-24, K3). Which
+    reader should trust which stream is not decided here: that changes geometry and needs
+    a measured run. What IS done is that the two stop being indistinguishable afterwards:
+
+    * ``ocr_only_text`` -- the chunks that did not come from the doc lane;
+    * ``text_sources`` -- how many characters each stream contributed, the yield L-018
+      says must be recorded beside every score;
+    * ``extent_label_source`` -- ``doc_lane`` when a labelled overall size (`Overall
+      Width: 1394`) is stated ONLY in the doc lane's text, the case D2 is about.
+    """
+    lane = ingest_meta.get("doc_markdown_lane") if isinstance(ingest_meta, dict) else None
+    ocr_parts: list[str] = []
+    doc_parts: list[str] = []
+    for c in chunks:
+        if not isinstance(c, dict):
+            continue
+        body = str(c.get("content") or c.get("text") or "")
+        if lane and str(c.get("source") or "") == str(lane):
+            doc_parts.append(body)
+        else:
+            ocr_parts.append(body)
+    ocr_only = "\n".join(ocr_parts)
+    doc_text = "\n".join(doc_parts)
+    meta["text_sources"] = {
+        "ocr_chars": len(ocr_only), "doc_lane_chars": len(doc_text), "doc_lane": lane or None,
+    }
+    if doc_parts:
+        meta["ocr_only_text"] = ocr_only
+        from factory_kernel.ir_from_constraints import labelled_overall  # circular at module scope
+
+        lo, ld = labelled_overall(ocr_only), labelled_overall(doc_text)
+        if ld and not lo:
+            meta["extent_label_source"] = "doc_lane"
+        # THE TWO READERS DISAGREE, AND THE MINERS COULD NOT TELL. The doc lane is the
+        # vision model reading the page into markdown; PaddleOCR is deterministic; both
+        # were mined as one string, so when they stated different numbers the part got
+        # whichever a rule happened to prefer -- KS-452 shipped gauges of 16 and 25 against
+        # a stated 3.2 (K-034; audit 2026-09-24, K3). Which reader to trust is not decided
+        # here -- on a garbled fax the doc lane is the ONLY thing that reads the hole size
+        # -- but a disagreement between them is now recorded and reported, not resolved
+        # silently.
+        conflicts: dict[str, Any] = {}
+        t_ocr = best_sheet_thickness(parse_ocr_dimensions(ocr_only), ocr_only) if ocr_only else None
+        t_doc = best_sheet_thickness(parse_ocr_dimensions(doc_text), doc_text)
+        if t_ocr and t_doc and abs(t_ocr - t_doc) > 0.05 * max(t_ocr, t_doc):
+            conflicts["thickness"] = {"ocr": t_ocr, "doc_lane": t_doc}
+        if lo and ld and any(
+            abs(float(a) - float(b)) > 0.05 * max(float(a), float(b)) for a, b in zip(lo, ld)
+        ):
+            conflicts["overall"] = {"ocr": [float(v) for v in lo], "doc_lane": [float(v) for v in ld]}
+        if conflicts:
+            meta["ocr_doclane_conflict"] = conflicts
+
+
 def merge_sketch_ir(
     vision_data: dict[str, Any],
     ingest_payload: dict[str, Any],
@@ -1047,18 +1233,56 @@ def merge_sketch_ir(
     chunks = ingest_payload.get("chunks") or []
     text = "\n".join(str(c.get("content") or c.get("text") or "") for c in chunks)
     ocr_dims = parse_ocr_dimensions(text)
+    # Taken BEFORE the merge: `_apply_ocr_to_ir` writes into the same rect dicts it was
+    # given, so afterwards the model's own size is gone from `vision_data` too (D2).
+    _sizes_before = {
+        str(e.get("id")): (_positive(e.get("width")), _positive(e.get("height")))
+        for e in (vision_data.get("entities") or [])
+        if isinstance(e, dict) and e.get("kind") == "rect"
+    }
     merged, _ = _apply_ocr_to_ir(
         vision_data, ocr_dims, ocr_text=text, extent_source=extent_source
     )
     merged.setdefault("metadata", {})
     if isinstance(merged["metadata"], dict):
-        merged["metadata"]["ocr_text"] = text[:4000]
+        stamp_ocr_text(merged["metadata"], text)
         merged["metadata"]["ocr_dim_count"] = len(ocr_dims)
         merged["metadata"]["hybrid"] = True
         gauge = best_sheet_thickness(ocr_dims, text)
         if gauge is not None:
             merged["metadata"]["sheet_thickness_mm"] = gauge
+        # The candidates it chose among, and a conflict when the WINNING tier itself holds
+        # two gauges -- the choice between them was `min()`, not evidence (C3). This IR is
+        # one part; a joined document is built elsewhere and keeps a gauge per part.
+        tiers = sheet_thickness_candidates(ocr_dims)
+        winning = next((sorted(set(tiers[t])) for t in ("material", "bare") if tiers[t]), [])
+        if any(tiers.values()):
+            merged["metadata"]["sheet_thickness_candidates"] = {
+                k: sorted(set(v)) for k, v in tiers.items() if v
+            }
+        if len(winning) > 1 and max(winning) - min(winning) > 0.05 * max(winning):
+            merged["metadata"]["gauge_conflict"] = {"values": winning, "used": gauge}
         ingest_meta = ingest_payload.get("metadata")
+        _record_text_sources(merged["metadata"], chunks, ingest_meta)
+        # A SIZE ONLY THE DOC LANE STATES, OVERWRITING ONE THE MODEL READ DIFFERENTLY. The
+        # label is stamped `ocr_callout` and overwrites the rect unconditionally, and the
+        # model's own size is left off the ballot -- so the disagreement could never
+        # surface (audit 2026-09-24, D2; 407-HX's section-vs-outline confusion). Flagged,
+        # not re-ranked: the label is also how 407-HX got its RIGHT extent.
+        if merged["metadata"].get("extent_label_source") == "doc_lane":
+            for e in merged.get("entities") or []:
+                prev = _sizes_before.get(str(e.get("id"))) if isinstance(e, dict) else None
+                if prev is None:
+                    continue
+                pw, ph = prev
+                nw, nh = _positive(e.get("width")), _positive(e.get("height"))
+                if pw and ph and nw and nh and (
+                    abs(pw - nw) > 0.05 * max(pw, nw) or abs(ph - nh) > 0.05 * max(ph, nh)
+                ):
+                    merged["metadata"]["extent_label_conflict"] = {
+                        "label": [nw, nh], "model": [pw, ph],
+                    }
+                    break
         if isinstance(ingest_meta, dict):
             lane = ingest_meta.get("doc_markdown_lane")
             if lane:

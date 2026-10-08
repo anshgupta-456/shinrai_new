@@ -117,6 +117,52 @@ test("Japanese direct ask is detected (bilingual by construction)", () => {
     assert.ok(c.buckets.includes("needs_reply"));
 });
 
+// Japanese business mail asks politely: お願いいたします / お願い申し上げます, not the plain お願いします, and
+// it asks with a FULL-WIDTH question mark. Missing these put a customer's quote request in FYI (2026-10-07, live:
+// 「ポンプ部品の見積をお願いいたします」 read as "no reply expected from you").
+test("a Japanese request in keigo (〜をお願いいたします) is an ask", () => {
+    const body =
+        "いつもお世話になっております。北斗バルブの田中です。\n\n" +
+        "ポンプ部品の見積をお願いいたします。数量は120個、納期は11月28日を希望します。\n\n" +
+        "よろしくお願いいたします。";
+    const c = classifyThread(input({ unread: false, subject: "見積依頼：ポンプ部品", body }));
+    assert.ok(c.buckets.includes("needs_reply"), JSON.stringify(c));
+});
+
+test("a full-width question mark is a question", () => {
+    const c = classifyThread(input({ unread: false, body: "納期は何日になりますでしょうか？" }));
+    assert.ok(c.buckets.includes("needs_reply"));
+});
+
+test("Japanese polite request forms are asks", () => {
+    for (const body of [
+        // The keigo request form on its own — no 見積, no ？, nothing else that would also count as an ask.
+        "先月分の納品書の再発行をお願いいたします。",
+        "ご教示いただけますでしょうか。",
+        "お見積りをいただけますと幸いです。",
+        "添付の提案書について、ご検討のほどお願い申し上げます。",
+        "ご回答をお待ちしております。",
+    ]) {
+        const c = classifyThread(input({ unread: false, body }));
+        assert.ok(c.buckets.includes("needs_reply"), body);
+    }
+});
+
+test("a Japanese closing formula alone is NOT an ask", () => {
+    // よろしくお願いいたします closes nearly every Japanese business email, the way "Best regards" does. Treating it
+    // as a request would put every Japanese email in Needs Reply.
+    for (const body of [
+        "資料を共有いたします。\n\nよろしくお願いいたします。",
+        "本日の議事録をお送りします。\n\n何卒よろしくお願い申し上げます。",
+        "ご査収のほど、宜しくお願い致します。",
+    ]) {
+        const c = classifyThread(input({ unread: false, to: ["other@acme.com"], body }));
+        assert.ok(!c.buckets.includes("needs_reply"), body);
+        const direct = classifyThread(input({ unread: false, body }));
+        assert.ok(!direct.buckets.includes("needs_reply"), `addressed to me: ${body}`);
+    }
+});
+
 // ── newsletters: the suppressor ─────────────────────────────────────────────
 
 test("Gmail promotions category → newsletters", () => {

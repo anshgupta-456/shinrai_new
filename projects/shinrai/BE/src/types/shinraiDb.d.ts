@@ -543,6 +543,16 @@ export interface EmailAiCacheUpsert {
     model_meta?: string;
 }
 
+/** An AI reply draft for one message (lib/google/replyDraft.ts). `draft` is the ReplyDraft JSON. */
+export interface EmailReplyDraftRow {
+    tenant_id: string;
+    product: Product;
+    message_id: string;
+    thread_id: string;
+    draft: string;
+    created_at: string;
+}
+
 /**
  * ShinraiHandle — every method is implicitly scoped by the (tenant_id, product)
  * baked in at `open()`. There is no method that crosses the namespace; a getX
@@ -660,6 +670,11 @@ export interface ShinraiHandle {
     upsertInboxMessage(input: InboxMessageUpsert): InboxMessageRow;
     /** Messages of one thread in this ns, oldest first. */
     listThreadMessages(threadId: string): InboxMessageRow[];
+    /** Threads whose Brain entry is missing or behind their newest message, newest first
+     *  (emailBrainIndex.ts catchUpEmailBrainIndex). */
+    listThreadsPendingBrainIndex(limit?: number): Array<{ thread_id: string; subject: string; last_message_at: string }>;
+    /** Record that the Brain now holds the thread as of `indexedThrough` (its last_message_at then). */
+    markThreadBrainIndexed(threadId: string, indexedThrough: string): void;
     /** Substring search over subject/from/snippet/body in this ns. */
     searchInboxMessages(query: string, limit?: number): InboxMessageRow[];
 
@@ -691,6 +706,10 @@ export interface ShinraiHandle {
 
     upsertEmailAiCache(input: EmailAiCacheUpsert): EmailAiCacheRow;
     getEmailAiCache(messageId: string): EmailAiCacheRow | null;
+    /** The AI reply draft prepared for this message, or null. */
+    getEmailReplyDraft(messageId: string): EmailReplyDraftRow | null;
+    /** Store (or replace) the AI reply draft for one message. */
+    upsertEmailReplyDraft(input: { message_id: string; thread_id: string; draft: string }): void;
     mapLatestMessageIdsForThreads(threadIds: string[]): Map<string, string>;
     getEmailAiCaches(messageIds: string[]): Map<string, EmailAiCacheRow>;
 
@@ -793,6 +812,14 @@ export interface ShinraiDB {
      *  (E5.1 routines — Education has no mailbox, so the account tables above
      *  cannot enumerate it). BE-internal: keys only, never row data. */
     listProductNamespaces(product: Product): { tenant_id: string; product: Product }[];
+    /** File rows on this plane whose meta.status is one of `statuses` — BE-internal startup
+     *  recovery of the parse/transcribe jobs a restart cut off (lib/interruptedJobs.ts). */
+    listFilesWithStatus(statuses: readonly string[]): FileRow[];
+    /** File rows on this plane that failed on an unavailable service (meta.retryable) — the retry sweep. */
+    listRetryableFailedFiles(): FileRow[];
+    /** Transcript-bearing rows (meeting transcripts, audio recordings) whose meta.brain is missing or "pending" —
+     *  the transcript Brain catch-up (lib/transcriptBrainIndex.ts). Oldest first. */
+    listTranscriptRows(): FileRow[];
     /** Close the underlying database (tests/shutdown). */
     close(): void;
 

@@ -224,9 +224,18 @@ def _clamp(value: float, low: float, high: float) -> float:
 SHEET_TARGETS = frozenset({"thickness", "t", "depth", "extrude", "height"})
 
 
+#: The id prefix `combine_page_irs` gives every part of a joined document (`p1_`,
+#: `p1b_`). A page's `thickness` becomes `p1_thickness` there, and is still the sheet.
+_JOINED_PART_PREFIX = re.compile(r"^p\d+[a-z]?_")
+
+
 def names_the_sheet(target: str) -> bool:
     """Whether ``target`` states something about the sheet rather than about a shape."""
     low = str(target or "").strip().lower()
+    # Once per page in a joined document: `p1_thickness` names page 1's sheet, not a
+    # feature called `p1_thickness` the reader skipped (074-260702-7131-NAM, 2026-09-25,
+    # where it counted as one of two phantom holes behind `feature_count_underfit`).
+    low = _JOINED_PART_PREFIX.sub("", low)
     return low in SHEET_TARGETS or low.endswith(".t")
 
 
@@ -282,7 +291,11 @@ def _apply_preview_solid(model: ResolvedModel, ir: SketchIR) -> None:
 _EVIDENCE_RANK: dict[str | None, int] = {
     "operator": 6,
     "ocr_callout": 5,      # TRUST: a printed φ / W×H / t= that OCR actually read
-    "vlm": 5,              # a read callout the vision model bound to this target
+    # The vision model's own number sits BELOW a printed callout and an ink span, beside a
+    # positioned OCR reading and a CV measurement. At 5 it tied a number OCR actually read,
+    # and a tie went to the larger value -- so a model misread could outvote the print
+    # (audit 2026-09-24, K2). Measured: it places 1 hole in 17 within 2 %.
+    "vlm": 4,              # a read callout the vision model bound to this target
     "ink_span": 5,         # a number ON the dimension line whose ends are the outline's edges
     # The sum of a run of numbers that obeys the chain law (dimension_chain). Several
     # readings plus a geometric proof that they are consecutive segments of one span, so
@@ -407,6 +420,18 @@ def _apply_dimensions(ir: SketchIR, view_scorer: ViewScorer | None = None) -> No
     rect_w: dict[str, list[tuple[float, str, str | None]]] = {}
     rect_h: dict[str, list[tuple[float, str, str | None]]] = {}
     circle_d: dict[str, list[tuple[float, str, str | None]]] = {}
+    # The evidence rank that last set each hole's diameter. Hole diameters were assigned
+    # in LIST ORDER, so the last dimension won -- an operator's corrected Ø13 was reverted
+    # by the merge's `ocr_hole_d` appended after it (audit 2026-09-24, D3). A later
+    # dimension may now replace a diameter only with evidence at least as strong.
+    hole_rank: dict[str, int] = {}
+
+    def _set_hole_diameter(f: Any, val: float, dim: Any) -> None:
+        rank = _evidence_rank(getattr(dim, "source", None), str(getattr(dim, "id", "") or ""))
+        if (0.8 <= val <= 50.0 or f.diameter <= 0) and rank >= hole_rank.get(f.id, -1):
+            f.diameter = val
+            hole_rank[f.id] = rank
+
     for dim in ir.dimensions:
         target = dim.target
         dim_id = str(getattr(dim, "id", "") or "")
@@ -428,8 +453,7 @@ def _apply_dimensions(ir: SketchIR, view_scorer: ViewScorer | None = None) -> No
                 placed = False
                 for f in ir.features:
                     if f.id == eid and isinstance(f, HoleFeature):
-                        if 0.8 <= val <= 50.0 or f.diameter <= 0:
-                            f.diameter = val
+                        _set_hole_diameter(f, val, dim)
                         placed = True
                         break
                 if not placed:
@@ -466,8 +490,7 @@ def _apply_dimensions(ir: SketchIR, view_scorer: ViewScorer | None = None) -> No
                         # Ø38 hole in a 38 mm-wide plate (the 38 was its x-coordinate).
                         # A linear may FILL a diameter nobody has set; it never replaces one.
                         if dim_type in ("diameter", "radius"):
-                            if 0.8 <= val <= 50.0 or f.diameter <= 0:
-                                f.diameter = val
+                            _set_hole_diameter(f, val, dim)
                         elif f.diameter <= 0 and 0.8 <= val <= 50.0:
                             f.diameter = val
                 continue
@@ -508,6 +531,21 @@ def _apply_dimensions(ir: SketchIR, view_scorer: ViewScorer | None = None) -> No
             # the guess was gone from the candidate list, so nothing could tell the
             # rule that the entity it was defending was the thing being overruled.
             return max(pool)
+        # TWO SOURCES OF EQUAL STANDING, TWO NUMBERS: record it. Within the top rank the
+        # larger reading won and nothing said so, and verify then suppressed the loser's
+        # row as "noise once one value is bound" -- a rule written for duplicate OCR
+        # labels, not for an OCR label and a model reading that disagree (audit
+        # 2026-09-24, D1). Same-source duplicates are left alone; >2 % apart only.
+        top_srcs = {str(src or "") for v, i, src in cands if _evidence_rank(src, i) == top}
+        if len(top_srcs) > 1 and max(pool) > 0 and (max(pool) - min(pool)) > 0.02 * max(pool):
+            meta = ir.metadata if isinstance(ir.metadata, dict) else None
+            if meta is not None:
+                conflicts = dict(meta.get("edge_conflicts") or {})
+                conflicts[f"{eid}.{prop}"] = {
+                    "values": sorted({round(v, 4) for v in pool}),
+                    "sources": sorted(top_srcs),
+                }
+                meta["edge_conflicts"] = conflicts
         if current > 0:
             close = [v for v in pool if abs(v - current) / current < 0.2]
             if close:
@@ -699,16 +737,81 @@ def _apply_thickness_to_extrude(ir: SketchIR) -> None:
         for e in ir.entities
         if type(e).__name__ in ("PolygonEntity", "PathEntity")
     }
+    plates = [
+        op for op in ir.ops
+        if isinstance(op, ExtrudeOp) and getattr(op, "op", "add") == "add"
+        and str(getattr(op, "profile", "") or "") not in _formed
+    ]
+    read_t = _read_thickness(ir) if len(plates) == 1 else None
     for i, op in enumerate(ir.ops):
         if not isinstance(op, ExtrudeOp) or getattr(op, "op", "add") != "add":
             continue
-        if str(getattr(op, "profile", "") or "") in _formed:
+        profile = str(getattr(op, "profile", "") or "")
+        if profile in _formed:
             continue
         # Its own first, the document's only as a fallback -- so a part that states
         # nothing still gets a thickness, and one that states its own keeps it.
-        height = own.get(str(getattr(op, "profile", "") or ""), fallback)
+        height = own.get(profile, fallback)
+        # ONE PART, TWO THICKNESSES: the drawing's reading beats the model's. The
+        # dotted `<profile>.t` is how the VISION MODEL spells thickness, so on a single
+        # plate it overrode the gauge OCR read -- the pipeline verified 3.2 and the job
+        # shipped the model's 10 (audit 2026-09-24, C2; KS-452 page 2 read 10 on a
+        # `t3.2` sheet). Single-body only: a joined sheet carries a gauge per part, and
+        # the per-profile rule above exists for exactly that. The disagreement is
+        # RECORDED either way -- OCR's gauge can itself be wrong (K-034) -- so the
+        # operator decides, not the rank table.
+        if read_t is not None and height is not None and abs(height - read_t) > 0.05 * max(height, read_t):
+            proposed = height
+            if _thickness_is_proposed(ir, profile, height):
+                height = read_t
+            meta = ir.metadata if isinstance(ir.metadata, dict) else None
+            if meta is not None:
+                meta["thickness_conflict_commit"] = {
+                    "read": read_t, "proposed": proposed, "used": height,
+                }
         if height is not None:
             ir.ops[i] = op.model_copy(update={"height": height})
+
+
+_READ_THICKNESS_SOURCES = ("operator", "ink_span", "ocr_callout")
+_PROPOSED_THICKNESS_SOURCES = frozenset({"vlm", "constraint_graph", "extent_guess", "cv", "designer"})
+
+
+def _is_thickness_dim(dim: Any) -> bool:
+    target = str(getattr(dim, "target", "") or "").strip().lower()
+    return target in ("thickness", "t") or target.endswith(".t")
+
+
+def _read_thickness(ir: SketchIR) -> float | None:
+    """The thickness the DRAWING gives: a typed, ink-measured or OCR-read dimension, in
+    that order, else the harvested sheet gauge on the metadata."""
+    for source in _READ_THICKNESS_SOURCES:
+        vals = sorted({
+            float(d.value) for d in ir.dimensions
+            if _is_thickness_dim(d) and str(getattr(d, "source", "") or "") == source
+            and float(d.value or 0) > 0
+        })
+        if len(vals) == 1:
+            return vals[0]
+        if len(vals) > 1:
+            return None          # the reading itself disagrees: nothing to prefer
+    meta = ir.metadata if isinstance(ir.metadata, dict) else {}
+    try:
+        sheet = float(meta.get("sheet_thickness_mm") or 0)
+    except (TypeError, ValueError):
+        sheet = 0.0
+    return sheet if sheet > 0 else None
+
+
+def _thickness_is_proposed(ir: SketchIR, profile: str, value: float) -> bool:
+    """Whether every dimension that says ``value`` is this part's thickness is a proposal."""
+    sources = [
+        str(getattr(d, "source", "") or "") for d in ir.dimensions
+        if _is_thickness_dim(d)
+        and str(getattr(d, "target", "") or "").strip().lower() in (f"{profile}.t".lower(), "thickness", "t")
+        and abs(float(d.value or 0) - value) <= 1e-6
+    ]
+    return bool(sources) and all(s in _PROPOSED_THICKNESS_SOURCES for s in sources)
 
 
 def materialize_dimensions(

@@ -370,7 +370,8 @@ def _find_pcd(data: dict[str, Any], hole_ids: set[str]) -> float | None:
 
 
 def _place_holes_on_circle_profile(
-    data: dict[str, Any], entities_out: list[dict[str, Any]], features_out: list[dict[str, Any]]
+    data: dict[str, Any], entities_out: list[dict[str, Any]], features_out: list[dict[str, Any]],
+    *, unplaced_ids: set[int] | None = None,
 ) -> None:
     """Solve bolt-hole centres on a circle profile with the kernel's pitch-circle solver.
 
@@ -402,8 +403,17 @@ def _place_holes_on_circle_profile(
             return not (isinstance(c, list) and len(c) >= 2) or [float(c[0]), float(c[1])] == [0.0, 0.0]
 
         # One hole may sit on the disk centre — the largest of those that do (a bore).
-        centred = [f for f in features_out if _at_centre(f)]
+        # Only a centre the MODEL wrote: a centreless hole was given the filler [0,0],
+        # which is the disk centre whenever the disk sits at the origin, so four equal
+        # bolt holes with no centres made the first of them a "bore" and solved three
+        # (audit 2026-09-24, E7). And a bore is bigger than the holes around it.
+        skip = unplaced_ids or set()
+        centred = [f for f in features_out if _at_centre(f) and id(f) not in skip]
         bore = max(centred, key=lambda f: float(f.get("diameter") or 0)) if centred else None
+        if bore is not None:
+            others = [float(f.get("diameter") or 0) for f in features_out if f is not bore]
+            if others and float(bore.get("diameter") or 0) <= max(others):
+                bore = None
         ring = [f for f in features_out if f is not bore and (_unplaced(f) or _at_centre(f))]
         seen: set[tuple[float, float]] = set()
         for f in features_out:
@@ -427,6 +437,11 @@ def _place_holes_on_circle_profile(
         pcd = _find_pcd(data, hole_ids)
         if pcd is None:
             pcd = round(od * 0.8, 3)
+            # The record `standing_notes` re-derives `pcd_inferred` from; the clarify
+            # below does not survive the API commit point (audit 2026-09-24, A1).
+            if not isinstance(data.get("metadata"), dict):
+                data["metadata"] = {}
+            data["metadata"]["pcd_inferred"] = {"how": "0.8od", "pcd": pcd}
             _add(
                 "pcd_inferred",
                 "Bolt-circle diameter was not read — inferred as 0.8 × outer diameter. Confirm the P.C.D.",
@@ -671,10 +686,17 @@ def _normalize_vision_ir(data: Any, *, ocr_text: str = "") -> Any:
     )
     for e in entities_out:
         if e["kind"] == "rect" and not ("width" in e and "height" in e):
-            vals = _linears_for(e["id"]) or all_linears
+            own = _linears_for(e["id"])
+            vals = own or all_linears
             if len(vals) >= 2:
                 e.setdefault("corner", [0.0, 0.0])
                 e["width"], e["height"] = vals[0], vals[1]
+                if not own:
+                    # Sized from the two largest numbers anywhere in the answer -- a
+                    # guess, and the merge ballots it as one (D5).
+                    if not isinstance(data.get("metadata"), dict):
+                        data["metadata"] = {}
+                    data["metadata"].setdefault("extent_backfilled", []).append(e["id"])
         if e["kind"] == "circle" and e.get("diameter") is None:
             dia = next(
                 (float(d["value"]) for d in dimensions_out
@@ -689,9 +711,16 @@ def _normalize_vision_ir(data: Any, *, ocr_text: str = "") -> Any:
                 )
                 dia = rad * 2 if rad is not None else None
             if dia is None:
+                # Not a diameter that belongs to ANOTHER declared feature: `radius 9 -> h1`
+                # sized an unrelated circle as h1's bore (audit 2026-09-24, B1).
+                feature_ids = {
+                    str(x.get("id")) for x in (data.get("features") or [])
+                    if isinstance(x, dict) and x.get("id")
+                }
                 dia = next(
                     (float(d["value"]) for d in dimensions_out
-                     if d["type"] == "diameter" and d.get("value") is not None),
+                     if d["type"] == "diameter" and d.get("value") is not None
+                     and str(d.get("target") or "").split(".")[0] not in feature_ids - {e["id"]}),
                     None,
                 )
             if dia is not None:
@@ -725,6 +754,12 @@ def _normalize_vision_ir(data: Any, *, ocr_text: str = "") -> Any:
         if not isinstance(f, dict):
             continue
         item = dict(f)
+        # WHERE A CENTRE CAME FROM IS ASSERTED BY THE CODE THAT KNOWS, NEVER BY THE ANSWER.
+        # The stamp below only filled an EMPTY `position_source`, so an answer that wrote
+        # `read` itself -- possible whenever the server does not enforce the grammar --
+        # shipped a guess as a reading (audit 2026-09-24, B1). Same rule the dimension
+        # `source` has always followed here.
+        item.pop("position_source", None)
         raw = str(
             item.get("feature_type") or item.get("kind") or item.get("type") or "hole"
         ).strip().lower()
@@ -741,11 +776,20 @@ def _normalize_vision_ir(data: Any, *, ocr_text: str = "") -> Any:
             item["kind"] = "rect_cutout"
             item.pop("feature_type", None)
             item.pop("type", None)
+            # A window the model placed is placed where the MODEL put it (B3).
+            item["position_source"] = "vlm_proposed"
             semantic_out.append(item)
         else:
             item["kind"] = "feature"
             item["feature_type"] = raw
-            item.setdefault("status", "proposed")
+            # Forced, not defaulted: nothing downstream reads `status`, so a non-grammar
+            # answer that said `verified` about its own guess was believed. And a slot the
+            # model centred is cut where the model put it, which `standing_notes` could
+            # not see without a label (audit 2026-09-24, B3).
+            item["status"] = "proposed"
+            item["source"] = "vlm"
+            if isinstance(item.get("center"), list):
+                item["position_source"] = "vlm_proposed"
             item.pop("type", None)
             semantic_out.append(item)
 
@@ -815,7 +859,9 @@ def _normalize_vision_ir(data: Any, *, ocr_text: str = "") -> Any:
     # circle (3d_4, 2026-09-07). The disk centre is the one place a hole MAY legitimately
     # sit (a centre bore), so exactly one, the largest, keeps it; the rest are solved.
     if not rects and features_out:
-        _place_holes_on_circle_profile(data, entities_out, features_out)
+        _place_holes_on_circle_profile(
+            data, entities_out, features_out, unplaced_ids={id(f) for f in unplaced}
+        )
 
     # drop circle entities that merely duplicate a declared hole feature —
     # matched by id, or (on plate sketches) by equal diameter with no real
@@ -933,6 +979,8 @@ def _promote_inner_rects_to_cutouts(data: dict[str, Any]) -> dict[str, Any]:
                 "corner": list(r.get("corner") or [0.0, 0.0]),
                 "width": float(r["width"]),
                 "height": float(r["height"]),
+                # The model drew this rectangle where it chose to (B3).
+                "position_source": "vlm_proposed",
             }
         )
     data["entities"] = kept_entities

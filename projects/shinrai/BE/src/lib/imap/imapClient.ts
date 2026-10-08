@@ -18,6 +18,10 @@ import { ImapFlow } from "imapflow";
 import { simpleParser } from "mailparser";
 import type { Product } from "../product.ts";
 import type { ImapAccountConfig } from "./imapConfig.ts";
+import { htmlToPlainText } from "../htmlText.ts";
+import { stripReplyPrefix } from "../mailSubject.ts";
+import { catchUpEmailBrainIndex } from "../google/emailBrainIndex.ts";
+import { ingestImapAttachments } from "../google/emailAttachmentIngest.ts";
 import type { ImapAccountRow } from "../../types/shinraiDb.d.ts";
 import { getDb } from "../../db/shinraiDb.ts";
 import { openCredentialStore, openMirrorStore } from "../localFirst/index.ts";
@@ -75,12 +79,11 @@ function addrList(list: { address?: string }[] | undefined): string[] {
     return (list || []).map((a) => a.address || "").filter(Boolean);
 }
 
-/** Strip Re:/Fwd: (EN+JA) for subject-based v1 threading. */
+export { stripReplyPrefix };
+
+/** Subject-based v1 threading: replies and forwards share their original's key. */
 function threadKey(subject: string): string {
-    const norm = subject
-        .replace(/^((re|fwd|fw)\s*:\s*|返信\s*:\s*|転送\s*:\s*)+/i, "")
-        .trim()
-        .toLowerCase();
+    const norm = stripReplyPrefix(subject).toLowerCase();
     return norm.length > 0 ? `imap-subj:${norm}` : "";
 }
 
@@ -119,7 +122,7 @@ export async function syncImapInboxOnce(
 
     let synced = 0;
     let mode: "bootstrap" | "delta" = "bootstrap";
-    let maxUid = state.last_uid ?? 0;
+    let maxUid = 0;
 
     await client.connect();
     try {
@@ -128,6 +131,10 @@ export async function syncImapInboxOnce(
         // UIDVALIDITY change (mailbox reset/migrated) invalidates the cursor.
         const cursorValid = state.uid_validity === uidValidity && (state.last_uid ?? 0) > 0;
         mode = cursorValid ? "delta" : "bootstrap";
+        // A reset mailbox renumbers from 1. Carrying the old high-water mark forward would make every new message
+        // with a lower UID look "already seen" — and be skipped — until the counter caught up with the old one.
+        const lastSeenUid = cursorValid ? (state.last_uid ?? 0) : 0;
+        maxUid = lastSeenUid;
 
         // Delta: messages with UID strictly greater than the cursor. Bootstrap:
         // the newest MAX_FETCH by sequence. Both bounded.
@@ -142,9 +149,14 @@ export async function syncImapInboxOnce(
 
         let count = 0;
         for await (const msg of iterator) {
+            const uid = Number(msg.uid);
+            // `UID n:*` always matches the highest UID, even when n is above it (RFC 3501): with no new mail the
+            // server hands back the newest message we already hold. That is not new work. Skip it, or every tick
+            // re-parses, re-stores and re-indexes it.
+            if (cursorValid && uid <= lastSeenUid) continue;
+            // Checked BEFORE the cursor moves: a message we stop in front of must be fetched again next tick.
             if (count >= MAX_FETCH) break;
             count += 1;
-            const uid = Number(msg.uid);
             if (uid > maxUid) maxUid = uid;
             if (!msg.source) continue;
             const parsed = await simpleParser(msg.source);
@@ -154,8 +166,11 @@ export async function syncImapInboxOnce(
             const to = addrList(parsed.to && "value" in parsed.to ? parsed.to.value : undefined);
             const cc = addrList(parsed.cc && "value" in parsed.cc ? parsed.cc.value : undefined);
             const sentAt = (parsed.date ?? new Date()).toISOString();
-            const bodyText = parsed.text || "";
             const bodyHtml = typeof parsed.html === "string" ? parsed.html : "";
+            // mailparser derives `text` from the HTML only when the HTML is the WHOLE message. Wrapped in
+            // multipart/mixed (an HTML body plus an attachment) or multipart/related it leaves `text` undefined,
+            // which stored an empty body: nothing for the snippet, the triage prompts or the Brain.
+            const bodyText = parsed.text || (bodyHtml ? htmlToPlainText(bodyHtml) : "");
             const snippet = bodyText.replace(/\s+/g, " ").trim().slice(0, 120);
             const tid = threadKey(subject) || messageId;
 
@@ -180,6 +195,8 @@ export async function syncImapInboxOnce(
                 body_html: bodyHtml,
                 labels: JSON.stringify([]),
             });
+            // Same fire-and-forget contract as the Gmail path (sync.ts): never awaited, never throws.
+            void ingestImapAttachments(tenantId, product, messageId, parsed.attachments ?? []);
             synced += 1;
         }
 
@@ -189,6 +206,10 @@ export async function syncImapInboxOnce(
     } finally {
         await client.logout().catch(() => undefined);
     }
+    // Every thread just touched is now pending for the Brain (its newest message moved). The catch-up indexes each
+    // one ONCE with all of its messages — a Brain document is replaced on every index, so a per-message write would
+    // erase the messages before it — and whatever an outage left behind on an earlier tick. Never awaited here.
+    void catchUpEmailBrainIndex(tenantId, product);
 
     log(`${tenantId}/${product}: ${mode} ${synced} messages (last_uid ${maxUid})`);
     return { mode, messages_synced: synced };

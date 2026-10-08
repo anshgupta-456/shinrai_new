@@ -23,6 +23,7 @@ import type { Product } from "../product.ts";
 import type { InboxMessageRow, InboxThreadRow } from "../../types/shinraiDb.d.ts";
 import { bareAddress, parseUiLocale, sameAddress, type UiLocale } from "./triage.ts";
 import { classifyThread, type SmartClassification } from "./smartInbox.ts";
+import { mailboxAddress } from "./mailbox.ts";
 
 /* ── Inbox Health ────────────────────────────────────────────────────────── */
 
@@ -131,7 +132,7 @@ export function computeHealthScore(counts: {
 
 function bundles(tenantId: string, product: Product, nowIso: string, limit: number) {
     const h = openNs(tenantId, product);
-    const myAddress = h.getGoogleAccount()?.email ?? "";
+    const myAddress = mailboxAddress(h);
     const threads = h.listInboxThreads(limit);
     const out: ThreadBundle[] = threads.map((thread) => {
         const messages = h.listThreadMessages(thread.thread_id);

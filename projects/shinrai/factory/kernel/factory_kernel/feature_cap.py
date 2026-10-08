@@ -216,7 +216,9 @@ def stated_hole_sizes(ocr_text: str) -> list[float]:
     carrying several sizes still resolves each ring to the one it is actually near.
     """
     from factory_kernel.hole_pattern import parse_counted_hole_callouts
+    from factory_kernel.merge import normalize_symbols
 
+    ocr_text = normalize_symbols(ocr_text or "")
     vals = list(printed_diameters(ocr_text))
     vals.extend(c.diameter for c in parse_counted_hole_callouts(ocr_text or ""))
     out: list[float] = []
@@ -406,10 +408,20 @@ def cap_features(
     holes = kept
 
     # 2. containment — only when the frame is demonstrably right for SOME hole.
+    # And only against ONE body. The outline is the FIRST rect, so on an IR that still
+    # holds two plates side by side every hole of the second plate is "outside" and was
+    # dropped here, with nothing on the record but a counter (audit 2026-09-24, E6).
+    add_bodies = {
+        str(op.get("profile") or "")
+        for op in (ir.get("ops") or [])
+        if isinstance(op, dict) and str(op.get("op") or "add").lower() == "add"
+    }
     frames = _containment(holes, outline, outline_kind)
     testable = [fr for fr in frames if fr is not None]
     any_inside = any(fr[0] or fr[1] for fr in testable)
-    if testable and not any_inside:
+    if len(add_bodies) > 1:
+        report.notes.append("containment_skipped_several_bodies")
+    elif testable and not any_inside:
         report.notes.append("containment_skipped_frame_mismatch")
     elif testable:
         survivors: list[dict[str, Any]] = []
@@ -510,5 +522,26 @@ def cap_features(
     out["clarify"] = clarify
     meta = dict(out.get("metadata") or {}) if isinstance(out.get("metadata"), dict) else {}
     meta["feature_cap"] = report.to_dict()
+    # Cumulative across passes: the cap runs again after the extent is known, and that
+    # report would otherwise overwrite the one that recorded the runaway. The overrun
+    # note is re-derived from this count (standing_notes; audit 2026-09-24, A1).
+    overrun = report.dropped_overrun + report.dropped_features_overrun
+    if overrun:
+        try:
+            prior = int(meta.get("feature_cap_overrun") or 0)
+        except (TypeError, ValueError):
+            prior = 0
+        meta["feature_cap_overrun"] = prior + overrun
+    # A hole judged OUTSIDE the outline may be a real hole of a part this frame does not
+    # describe, so its loss is recorded (E6). A duplicate is the same hole twice, and an
+    # impossible one (as wide as the stock -- RK01's Ø38 in a 38 mm plate) could never
+    # have been cut: neither is a hole the model lost.
+    judged = report.dropped_outside
+    if judged:
+        try:
+            prior = int(meta.get("feature_cap_dropped") or 0)
+        except (TypeError, ValueError):
+            prior = 0
+        meta["feature_cap_dropped"] = prior + judged
     out["metadata"] = meta
     return out, report

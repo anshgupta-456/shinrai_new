@@ -253,8 +253,16 @@ def _quote_critical_verify_codes(report: dict[str, Any] | None) -> set[str]:
     }
 
 
-def _finalize_readiness(job: JobRecord, job_dir: Path) -> None:
-    """Derive quote readiness from verified geometry and persisted artifacts."""
+def _finalize_readiness(job: JobRecord, job_dir: Path, *, hitl_validated: bool = False) -> None:
+    """Derive quote readiness from verified geometry and persisted artifacts.
+
+    ``hitl_validated``: the operator reviewed every element (POST /validate), so a SOFT
+    note on the worklist is one they have answered. Nothing else is softened: a hard
+    clarify, a quote-critical verify code, a failed render or compile and a missing
+    artifact still keep the job at review. /validate used to overwrite this function's
+    answer with QUOTE_READY afterwards, which waved all of those through (audit
+    2026-09-24, A4).
+    """
     stl_ok = (job_dir / "model.stl").is_file() and (job_dir / "model.stl").stat().st_size > 0
     step_ok = bool(job.step_available and (job_dir / "model.step").is_file())
     dxf_ok = bool(job.dxf_available and (job_dir / "profile.dxf").is_file())
@@ -306,11 +314,20 @@ def _finalize_readiness(job: JobRecord, job_dir: Path) -> None:
     meta = (job.ir or {}).get("metadata") if isinstance(job.ir, dict) else {}
     review_notes = bool(meta.get("review_notes")) if isinstance(meta, dict) else False
     critical = _quote_critical_verify_codes(job.verify_report)
+    open_items = [c for c in (job.clarify or []) if isinstance(c, dict)]
+    if hitl_validated:
+        open_items = [c for c in open_items if is_hard(str(c.get("code") or ""))]
+    # A render or compile that failed this time is not rescued by a file from last time.
+    emit_failed = any(
+        str(e).startswith(("preview_unavailable:", "step_compile_unavailable:"))
+        for e in (job.errors or [])
+    )
     if (
         job.status == JobStatus.READY
         and not critical
         and not review_notes
-        and not job.clarify          # an open operator worklist is never quote-ready
+        and not open_items           # an open operator worklist is never quote-ready
+        and not emit_failed
         and all(job.artifact_state.values())
     ):
         _set_readiness(job, JobReadiness.QUOTE_READY)
@@ -395,6 +412,13 @@ def _accept_finalize_mutation(
         return JSONResponse(status_code=status, content=job.model_dump())
     if job.mutation_state == "running":
         raise HTTPException(status_code=409, detail="another job mutation is already running")
+    # An OPERATOR submission: what the stored job knew about its own reading -- where each
+    # unmoved hole came from, the evidence records -- is restored where the client
+    # dropped it (audit 2026-09-24, A7). Here and not in the shared finalize, where
+    # `job.ir` can still be a PREVIOUS extraction on a re-run.
+    from factory_kernel.engineering_ir import restore_machine_provenance
+
+    ir_dict = restore_machine_provenance(ir_dict, job.ir if isinstance(job.ir, dict) else None)
     job.mutation_nonce = nonce
     job.mutation_state = "running"
     job.status = JobStatus.EMITTING
@@ -508,7 +532,7 @@ def _ocr_text_for_report(job: JobRecord, trace: Any = None) -> str:
                 if text.strip():
                     return text
     meta = (job.ir or {}).get("metadata") if isinstance(job.ir, dict) else None
-    return str(meta.get("ocr_text") or "") if isinstance(meta, dict) else ""
+    return _ocr_text_from_ir_meta(meta) if isinstance(meta, dict) else ""
 
 
 def _finish_trace(job: JobRecord, job_dir: Path, rec: TraceRecorder) -> None:
@@ -647,7 +671,10 @@ async def _try_mesh_preview(job: JobRecord, job_dir: Path, vision_image: Path | 
 def _ocr_text_from_ir_meta(meta: dict[str, Any] | None) -> str:
     if not isinstance(meta, dict):
         return ""
-    for key in ("ocr_text", "document_context_text"):
+    # The FULL text first: `ocr_text` is capped at 4000 characters and the doc lane
+    # comes first in it, so reading only that made the commit-point verify blind to
+    # everything after it (audit 2026-09-24, A5).
+    for key in ("ocr_text_full", "ocr_text", "document_context_text"):
         val = meta.get(key)
         if isinstance(val, str) and val.strip():
             return val
@@ -739,23 +766,61 @@ def _refresh_verify_on_operator_ir(
         and not any(isinstance(o, dict) and o.get("kind") == "sheet_bend" for o in ops)
         and not any(isinstance(e, dict) and e.get("kind") == "polygon" for e in ents)
     )
-    if is_flat and ocr_text:
+    # NOT when the operator confirmed: the block below already leaves a confirmed IR
+    # alone ("their IR is theirs"), and this one replaced a flat blank the operator had
+    # chosen with an L built from the sheet's two largest numbers (audit 2026-09-24, E2).
+    if is_flat and ocr_text and not operator_confirmed:
         try:
             from factory_kernel.cad_j_repair import repair_ir_from_verify
 
             repaired = repair_ir_from_verify(out, ocr_text)
-            if any(isinstance(o, dict) and o.get("kind") == "sheet_bend" for o in (repaired.get("ops") or [])):
+            _is_bend = any(
+                isinstance(o, dict) and o.get("kind") == "sheet_bend"
+                for o in (repaired.get("ops") or [])
+            )
+            if _is_bend:
+                # Kept only when it verifies BETTER -- the rule every other repair lives
+                # by. This one was force-applied whenever it produced a bend, so a rebuild
+                # the pipeline had already REJECTED (for introducing an underfit, say) was
+                # applied here anyway (audit 2026-09-24, E2).
+                from factory_pipeline import repair_verifies_better, verify_with_reprojection
+
+                _before = parse_sketch_ir(out)
+                _after = parse_sketch_ir(repaired)
+                if _before.ir is not None and _after.ir is not None:
+                    _vd = bool(meta.get("vision_degraded"))
+                    _rb = verify_with_reprojection(
+                        _before.ir, cv_page=cv_page, ocr_text=ocr_text, vision_degraded=_vd)
+                    _ra = verify_with_reprojection(
+                        _after.ir, cv_page=cv_page, ocr_text=ocr_text, vision_degraded=_vd)
+                    _is_bend = repair_verifies_better(_rb, _ra, _after.clarify)
+            if _is_bend:
+                holes_before = sum(
+                    1 for f in (out.get("features") or [])
+                    if isinstance(f, dict) and f.get("kind") in ("hole", "feature", "rect_cutout")
+                )
+                holes_after = sum(
+                    1 for f in (repaired.get("features") or [])
+                    if isinstance(f, dict) and f.get("kind") in ("hole", "feature", "rect_cutout")
+                )
                 out = repaired
-                meta = dict(out.get("metadata") or {})
-                if operator_confirmed:
-                    meta["operator_confirmed"] = True
+                # The rebuilt L carries a handful of keys; everything else the job had
+                # recorded -- the CV circle count, every record a standing note is
+                # derived from -- went with the flat IR. Keep it underneath.
+                meta = {**meta, **dict(out.get("metadata") or {})}
+                if holes_after < holes_before:
+                    meta["bend_repair_dropped_features"] = holes_before - holes_after
                 out["metadata"] = meta
-                out["clarify"] = []
+                out["clarify"] = standing_notes(out)
         except Exception:  # noqa: BLE001 — fail-soft to submitted IR
             pass
 
     parsed = parse_sketch_ir(out)
-    if not parsed.ok or parsed.ir is None:
+    # `parsed.ok` is False for ANY clarify on the IR -- including the standing notes set
+    # just above -- so testing it here skipped the verify (and the commit-point repair)
+    # for exactly the jobs that carry a note, and they reached readiness with no report
+    # at all. Only an IR that will not parse has nothing to verify.
+    if parsed.ir is None:
         return out
     from factory_pipeline import verify_with_reprojection
 
@@ -813,6 +878,14 @@ def _refresh_verify_on_operator_ir(
     if operator_confirmed:
         refreshed_meta["operator_confirmed"] = True
     refreshed["metadata"] = refreshed_meta
+    # The evidence behind the model, beside the score that counts its contradictions
+    # (K4). Recorded for the corpus to set a threshold on; it gates nothing yet.
+    try:
+        from factory_kernel.standing_notes import evidence_summary
+
+        refreshed_meta["evidence"] = evidence_summary(refreshed)
+    except Exception:  # noqa: BLE001 -- a record is never worth failing a job for
+        pass
     # ASK THE RECORD AGAIN, because the record has changed since it was last asked. The
     # standing notes are derived near the top of this function, and the repair above can
     # add exactly the kind of fact they exist to report -- an outline rebuilt to fit its
@@ -826,9 +899,13 @@ def _refresh_verify_on_operator_ir(
     # Drop stale bend_geometry / multi_part hard codes when the solid is already formed.
     ops_now = refreshed.get("ops") or []
     ents_now = refreshed.get("entities") or []
+    from factory_kernel.verify import _is_flat_polygon_blank
+
+    # A polygon extruded by its GAUGE is a flat blank, not a formed part (F2).
     formed = any(isinstance(o, dict) and o.get("kind") == "sheet_bend" for o in ops_now) or (
         any(isinstance(e, dict) and e.get("kind") == "polygon" for e in ents_now)
         and any(isinstance(o, dict) and o.get("kind") == "extrude" for o in ops_now)
+        and not _is_flat_polygon_blank(parsed.ir)
     )
     if formed:
         stale = {"bend_geometry", "degraded_flat_plate"}
@@ -857,7 +934,37 @@ def _refresh_verify_on_operator_ir(
             )
             codes.add(code)
         refreshed["clarify"] = clarify
+    # WARNINGS THAT SAY "DO NOT QUOTE" reach the worklist. Only errors were copied above,
+    # so a verify that said "check the hole pattern against the sheet before quoting"
+    # passed as clean: KS-452 page 1 describes twelve perimeter holes in words, the model
+    # placed two, and the only finding was this warning (audit 2026-09-24, A2). They stay
+    # warnings -- severity, score and the repair lanes are unchanged -- and like every
+    # "confirm this" note they are answered by an operator who confirms the model.
+    if not operator_confirmed:
+        clarify = list(refreshed.get("clarify") or [])
+        codes = {c.get("code") for c in clarify if isinstance(c, dict)}
+        for issue in report_dict.get("issues") or []:
+            if not isinstance(issue, dict):
+                continue
+            code = str(issue.get("code") or "")
+            if code in _REVIEW_REQUIRED_WARN_CODES and code not in codes:
+                clarify.append({
+                    "code": code,
+                    "message_en": str(issue.get("message_en") or code),
+                    "message_ja": str(issue.get("message_ja") or ""),
+                })
+                codes.add(code)
+        refreshed["clarify"] = clarify
     return refreshed
+
+
+#: Verify warnings whose own text tells the operator not to quote yet. Copied into the
+#: worklist at the commit point (see `_refresh_verify_on_operator_ir`).
+_REVIEW_REQUIRED_WARN_CODES: frozenset[str] = frozenset({
+    "holes_described_not_placed",
+    "slot_length_note",
+    "hole_position",
+})
 
 
 # After HITL validation the human has reviewed every element, so only genuinely
@@ -1116,9 +1223,15 @@ async def _finalize_job_from_ir_inplace(
 
     job.status = JobStatus.RENDERING
     _save_job(job)
-    preview_path = job_dir / "preview.png"
-    if preview_path.exists():
-        preview_path.unlink()
+    # Every artifact of an EARLIER finalize goes first, not only the preview. The
+    # readiness gate checks that the files exist, so an STL or STEP left by the last run
+    # passed for this IR when the render or compile failed to overwrite it -- the old
+    # solid served as the new one (audit 2026-09-24, A6).
+    for stale in ("preview.png", "model.stl", "model.step"):
+        stale_path = job_dir / stale
+        if stale_path.exists():
+            stale_path.unlink()
+    job.step_available = False
     try:
         render_info = await _render_scad(scad, include_stl=True)
         job.render_job_id = render_info.get("job_id")
@@ -1148,6 +1261,8 @@ async def _finalize_job_from_ir_inplace(
                     resp = await client.get(f"{COMPILE_URL}/step/{job.compile_job_id}")
                     if resp.status_code == 200:
                         (job_dir / "model.step").write_bytes(resp.content)
+                    else:
+                        job.step_available = False
                 if job.compile_job_id and compile_info.get("dxf_ok"):
                     resp = await client.get(f"{COMPILE_URL}/dxf/{job.compile_job_id}")
                     if resp.status_code == 200:
@@ -1159,7 +1274,7 @@ async def _finalize_job_from_ir_inplace(
             job.step_available = False
 
     job.status = JobStatus.READY
-    _finalize_readiness(job, job_dir)
+    _finalize_readiness(job, job_dir, hitl_validated=hitl_validated)
     _save_job(job)
     _finish_trace(job, job_dir, rec)
 
@@ -1246,14 +1361,17 @@ def _apply_extraction_result(job: JobRecord, result: Any) -> None:
         # Last-chance flange bolt repair — Pipeline/VLM CV can leave partial Hough
         # holes even when OCR clearly has 「2×3-の6」 / P.C.D.
         try:
-            from engineering_parser.cv_live import repair_disk_bolts_from_ocr
-            from factory_kernel.hole_pattern import parse_hole_pattern as _php
+            from engineering_parser.cv_live import (
+                family_for_bolt_repair,
+                repair_disk_bolts_from_ocr,
+            )
 
             meta0 = ir_dict.get("metadata") if isinstance(ir_dict.get("metadata"), dict) else {}
-            ocr0 = str(meta0.get("ocr_text") or "")
-            family0 = str(meta0.get("part_family") or "unknown")
-            if family0 in ("unknown", "") and _php(ocr0).count >= 2:
-                family0 = "disk"
+            ocr0 = _ocr_text_from_ir_meta(meta0)
+            # The VLM route never writes `metadata.part_family`, so this was "unknown" for
+            # every VLM job and any `n-φ` count made it a disk -- even a plate the
+            # conductor had called a plate (audit 2026-09-24, E1).
+            family0 = family_for_bolt_repair(meta0.get("part_family"), ir_dict, ocr0)
             repaired0, bolt_meta0 = repair_disk_bolts_from_ocr(ir_dict, ocr0, part_family=family0)
             if bolt_meta0.get("ocr_bolt_repair") and isinstance(repaired0, dict):
                 ir_dict = repaired0
@@ -1261,9 +1379,10 @@ def _apply_extraction_result(job: JobRecord, result: Any) -> None:
                 md0.update(bolt_meta0)
                 md0["cv_applied"] = True
                 md0["cv_role"] = "ocr_pcd_bolts"
-                # Bolts from OCR/P.C.D means geometry was inferred — don't keep the
-                # FE on the "OCR could not infer geometry" degraded banner.
-                md0.pop("vision_degraded", None)
+                # `vision_degraded` is KEPT. It was popped here ("geometry was
+                # inferred"), which contradicted `_fallback_disk_ir` ("stays degraded so
+                # review still owns it"): a hole repair does not make the vision lane
+                # healthy (audit 2026-09-24, E1).
                 ir_dict["metadata"] = md0
         except Exception:  # noqa: BLE001 — fail-soft; keep extracted IR
             pass
@@ -1300,7 +1419,7 @@ def _apply_extraction_result(job: JobRecord, result: Any) -> None:
                     report1 = verify_with_reprojection(
                         parsed1.ir,
                         cv_page=cv_page,
-                        ocr_text=str(meta1.get("ocr_text") or ""),
+                        ocr_text=_ocr_text_from_ir_meta(meta1),
                         vision_degraded=bool(meta1.get("vision_degraded")),
                     )
                     dumped = parsed1.ir.model_dump()
@@ -2476,11 +2595,10 @@ async def post_validate(
         await _finalize_job_from_ir_inplace(
             job, job_dir, projection, hitl_validated=True, recorder=rec
         )
-        # The human validated every element — a job that generated CAD is
-        # quote-ready by operator authority, so manufacturing exports unlock.
-        if job.status == JobStatus.READY:
-            _set_readiness(job, JobReadiness.QUOTE_READY)
-            _save_job(job)
+        # The human validated every element, and `_finalize_readiness` counts that: their
+        # soft notes are answered. It does NOT count as a licence past a hard clarify, a
+        # quote-critical verify code or a missing STEP/DXF, which is what setting
+        # QUOTE_READY here unconditionally did (audit 2026-09-24, A4).
     except Exception as exc:  # noqa: BLE001 — surface CAD-gen failure, don't 500
         job.status = JobStatus.FAILED
         job.errors = [f"cad_generation_failed: {exc}"]

@@ -55,3 +55,27 @@ def test_a_note_heading_does_not_swallow_a_part_on_its_own_line() -> None:
     """Only the announcing line loses its numbering, not the whole document."""
     text = "Notes: ① deburr all edges\n\n① BRACKET\n② COVER\n"
     assert _count_labeled_parts(text) == 2
+
+
+def test_a_numbered_list_of_holes_is_not_a_parts_list() -> None:
+    """MEASURED 2026-09-24 on 7098-260302-1668-TN: the doc lane listed one plate's three
+    holes as numbered lines, and the flat plate was blocked as a three-part sheet."""
+    text = (
+        "- **Hole Locations**:\n"
+        "  1. **Top-left hole**:\n     - X: `65 mm` from left edge\n"
+        "  2. **Bottom-left hole**:\n     - X: `65 mm` from left edge\n"
+        "  3. **Right hole**:\n     - X: `285 mm` from left edge\n"
+    )
+    assert _count_labeled_parts(text) < 2
+
+
+def test_a_numbered_parts_list_still_counts() -> None:
+    assert _count_labeled_parts("1. Base plate\n2. Rib\n3. Cover\n") == 3
+
+
+def test_a_numbered_list_of_positions_is_not_a_parts_list() -> None:
+    """MEASURED 2026-09-25 on 7098-260302-1668-TN: the same holes listed by where they
+    are, without the word -- `1. Bottom-left: (65, 10)`."""
+    text = ("1. Bottom-left: (65, 10)\n2. Top-left: (65, 60)  [since 10 + 50 = 60]\n"
+            "3. Top-right: (285, 145)\n")
+    assert _count_labeled_parts(text) < 2

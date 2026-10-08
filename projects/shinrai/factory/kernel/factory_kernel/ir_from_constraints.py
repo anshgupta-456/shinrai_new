@@ -456,7 +456,11 @@ def _holes_from_callouts(
             "id": f"h{index}",
             "center": [round(cx, 3), round(cy, 3)],
             "diameter": dia,
-            "position_source": "read" if located else how,
+            # A chain locates the row ALONG one axis; the other coordinate is the part's
+            # centre, which nothing on the sheet said. `margin_pitch_chain` names exactly
+            # that -- it was stamped `read`, the strongest source there is (audit
+            # 2026-09-24, B4).
+            "position_source": "margin_pitch_chain" if located else how,
         })
     if not features:
         return [], {}

@@ -15,6 +15,7 @@
 import { openNs } from "../../nsDb.ts";
 import type { Product } from "../../product.ts";
 import { classifyThread } from "../../google/smartInbox.ts";
+import { hasMailbox, mailboxAddress } from "../../google/mailbox.ts";
 import type { ActionCandidate, ActionExtractor, ExtractContext } from "../types.ts";
 
 const BODY_CAP = 4000;
@@ -24,9 +25,9 @@ export const emailActionExtractor: ActionExtractor = {
 
     async collect(ctx: ExtractContext): Promise<ActionCandidate[]> {
         const h = openNs(ctx.tenant, ctx.product as Product);
-        const account = h.getGoogleAccount();
-        if (!account) return []; // not connected → zero candidates, never a throw
-        const owner = account.email;
+        // Gmail OR IMAP: reading only the Google account returned zero candidates for every IMAP mailbox.
+        if (!hasMailbox(h)) return []; // not connected → zero candidates, never a throw
+        const owner = mailboxAddress(h);
 
         const threads = h.listInboxThreads(Math.min(ctx.limit ?? 40, 100));
         const out: ActionCandidate[] = [];

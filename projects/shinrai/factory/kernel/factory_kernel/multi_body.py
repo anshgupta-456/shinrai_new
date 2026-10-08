@@ -144,12 +144,30 @@ def split_disjoint_bodies(ir: dict[str, Any]) -> tuple[dict[str, Any], list[Clar
             e for e in entities
             if str(e.get("id") or "") not in dropped or str(e.get("id") or "") in kept_profiles
         ]
+        # A SET-ASIDE PART TAKES ITS NUMBERS WITH IT. Leaving `plate2.w` behind after
+        # `plate2` has gone turns a deliberate, recorded decision into a hard
+        # `dimension_target_missing` -- "read off the drawing and not in the solid" -- which
+        # says the reader lost something when the splitter chose to. MEASURED 2026-09-24 on
+        # 452-260702-100-KS-452 page 2: a 650 x 20 body was set aside and its two
+        # dimensions scored the joined document down. They are kept on the record.
+        gone = set(dropped) - kept_profiles
+        dims = [d for d in (ir.get("dimensions") or []) if isinstance(d, dict)]
+        set_aside_dims = [
+            d for d in dims if str(d.get("target") or "").split(".", 1)[0] in gone
+        ]
+        if set_aside_dims:
+            out["dimensions"] = [d for d in dims if d not in set_aside_dims]
         sizes = ", ".join(
             f"{p} ({boxes[p][2] - boxes[p][0]:.0f}x{boxes[p][3] - boxes[p][1]:.0f})"
             for p in dropped[:6]
         )
         meta = dict(out.get("metadata") or {}) if isinstance(out.get("metadata"), dict) else {}
         meta["multi_body_split"] = {"kept": sorted(keep), "set_aside": dropped}
+        if set_aside_dims:
+            meta["multi_body_split"]["set_aside_dimensions"] = [
+                {"id": str(d.get("id") or ""), "target": str(d.get("target") or ""),
+                 "value": d.get("value")} for d in set_aside_dims
+            ]
         out["metadata"] = meta
         return out, [
             ClarifyItem(

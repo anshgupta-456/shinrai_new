@@ -3,6 +3,11 @@
 Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
 Written 2026-08-22 from the running machine, not from memory.
 
+> **2026-10-04 — the access loss this runbook plans for has happened.** The H200 account expired in September. The
+> model plane is now `saveenas@192.168.30.206`, started by the two scripts in
+> `ops/SHINRAI-ONE-COMMAND.md`. Most of this page is history; **§6b (backing up and
+> restoring the blob store) is still the current procedure**, with the corrections noted there.
+
 **What this answers:** if access to the H200 is lost tomorrow, what is gone, what
 is in GitHub, and what has to be redone by hand.
 
@@ -113,12 +118,20 @@ derived from these bytes — so if they go, no re-ingest can help.
 snapshot. It runs on every logon via `ops/shinrai-boot.ps1`, and by hand:
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File ops/shinrai-backup-data.ps1 -ToH200
+powershell -ExecutionPolicy Bypass -File ops/shinrai-backup-data.ps1
 ```
 
-Archives land in `%USERPROFILE%\.shinrai\backups\` (10 kept) and, with
-`-ToH200`, in `~/.shinrai/laptop-backups/` on the server — two failure domains.
-They are NOT in git: these are real documents carrying personal data.
+Archives land in `%USERPROFILE%\.shinrai\backups\` (10 kept). They are NOT in
+git: these are real documents carrying personal data.
+
+**2026-10-04 correction — there is currently no second failure domain.** The
+`-ToH200` option copied the archive to the H200, which is retired, so the logon task
+no longer passes it and the only copy is on this laptop's disk. That protects against
+a bad edit or a corrupted database, not against losing the laptop. Where an
+off-machine copy of personal documents should go has not been decided; until it is,
+copy the newest archive somewhere yourself if the documents matter.
+(From 2026-08-30 to 2026-10-04 the logon task did not run the backup at all — it hung
+before reaching it. See `STATUS.md`, 2026-10-04.)
 
 The catalog is captured with SQLite's online backup API, never a file copy. A
 copy of a live WAL-mode database is not a valid backup; measured on 2026-08-22
@@ -146,7 +159,8 @@ The H200 half is only useful through the SSH tunnel:
 
 - `ops/h200-spark-laptop-tunnel.ps1` forwards 8900, 8910, 8802, 8805, 8801, 8700,
   9010, 8210, 8211, 8209, 8829, 8009, 8005
-- `ops/shinrai-autostart.ps1 -Install` brings the laptop side back at logon
+- `ops/shinrai-autostart.ps1 -Install -ModelHost user@host` brings the laptop side back at logon (since 2026-10-04 it
+  runs the one command, `ops/shinrai-laptop-plane-up.sh`, until the plane is complete)
 - `ops/shinrai-verify.ps1` proves the whole stack works, not merely listens
 
 If the H200's address changes, update `H200_SSH_HOST` (default

@@ -1,0 +1,58 @@
+{
+  "id": "d26961315fdf456286ec329f8ce758f4",
+  "status": "proposed",
+  "pipeline": "drawing_pipeline",
+  "pipeline_mode": "drawing_pipeline",
+  "readiness": "review_required",
+  "quote_ready": false,
+  "verify_report": {
+    "status": "proposed",
+    "errors": [],
+    "checks": [
+      {
+        "name": "topology",
+        "ok": null,
+        "skipped": "no_solid"
+      },
+      {
+        "name": "step_roundtrip",
+        "ok": null,
+        "skipped": "no_solid"
+      },
+      {
+        "name": "redimension",
+        "ok": null,
+        "count": 0,
+        "failed": [],
+        "skipped": "no_driving_dimensions"
+      },
+      {
+        "name": "mass",
+        "ok": null,
+        "skipped": "no_mass"
+      },
+      {
+        "name": "unfold_roundtrip",
+        "ok": null,
+        "skipped": "no_unfold"
+      }
+    ]
+  },
+  "ir": {
+    "features": [],
+    "dimensions": [],
+    "relationships": [],
+    "constraints": []
+  },
+  "cam_records": [],
+  "artifact_state": {
+    "step": false,
+    "stl": false,
+    "dxf": true,
+    "scad": false
+  },
+  "step_available": false,
+  "dxf_available": true,
+  "errors": [],
+  "source_filename": "source.png"
+}

@@ -43,25 +43,37 @@ CLEAN = "\n".join(
 
 
 class _Client:
-    """Answers with whatever the script says, recording the temperature of each ask."""
+    """Answers with whatever the script says, recording the temperature of each ask.
+
+    Streams, as the model server does: `_ask_once` reads the reply as it is generated."""
 
     def __init__(self, answers):
         self.answers = list(answers)
         self.temperatures = []
 
-    async def post(self, url, json):  # noqa: A002 - httpx's own parameter name
+    def stream(self, method, url, json):  # noqa: A002 - httpx's own parameter name
         self.temperatures.append(json.get("temperature"))
-        text = self.answers.pop(0)
-        return _Resp(text)
+        return _Stream(self.answers.pop(0))
 
 
-class _Resp:
+class _Stream:
     def __init__(self, text):
         self.status_code = 200
         self._text = text
 
-    def json(self):
-        return {"choices": [{"message": {"content": self._text}}]}
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *exc):
+        return False
+
+    async def aiter_lines(self):
+        import json as _json
+
+        for piece in (self._text or "").splitlines(keepends=True):
+            yield "data: " + _json.dumps({"choices": [{"delta": {"content": piece}}]})
+            yield ""
+        yield "data: [DONE]"
 
 
 def _ask(answers, monkeypatch, temp=0.2):

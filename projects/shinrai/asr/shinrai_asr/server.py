@@ -235,21 +235,70 @@ def _probe_duration(path: str) -> float:
     return 0.0
 
 
-def _assign_speakers(segments: list[dict], turns: list[tuple[float, float, str]]) -> list[str]:
-    """Assign each ASR segment the diarization turn with MAX temporal overlap — robust
-    at turn boundaries (vs midpoint, which mislabels a segment straddling a speaker
-    change). Falls back to S1 when no turn overlaps (silence/music edges)."""
-    speakers: set[str] = set()
-    for seg in segments:
-        s0, s1 = seg["start"], seg["end"]
-        best_label, best_overlap = "S1", 0.0
-        for t0, t1, spk in turns:
-            overlap = min(s1, t1) - max(s0, t0)
-            if overlap > best_overlap:
-                best_overlap, best_label = overlap, spk
-        seg["speaker"] = best_label
-        speakers.add(best_label)
-    return sorted(speakers)
+def _turn_for(t0: float, t1: float, turns: list[tuple[float, float, str]]) -> str:
+    """The diarization turn overlapping [t0, t1] the most (robust at a boundary, where a
+    midpoint rule mislabels a span straddling the change); with no overlap — a word in
+    the pause between turns — the turn closest in time."""
+    best, best_overlap, best_gap = "S1", 0.0, float("inf")
+    for a, b, spk in turns:
+        overlap = min(t1, b) - max(t0, a)
+        if overlap > best_overlap:
+            best, best_overlap = spk, overlap
+        elif best_overlap == 0.0:
+            gap = max(a - t1, t0 - b, 0.0)
+            if gap < best_gap:
+                best, best_gap = spk, gap
+    return best
+
+
+def _attribute_speakers(
+    segments: list[dict],
+    words: list[list[dict]],
+    turns: list[tuple[float, float, str]],
+) -> tuple[list[dict], list[str]]:
+    """Speakers for the ASR segments, from the diarizer's turns.
+
+    Whisper segments by sentence and pause, not by speaker, so one segment can hold the
+    end of one turn and the start of the next (measured: "Monday. Great. The decision…"
+    across a 1.1 s pause). With word timestamps (`words[i]` for `segments[i]`) each word
+    takes its own turn and the segment is cut where the speaker changes; a segment
+    without word times takes the turn it overlaps most, uncut. Speakers are then
+    numbered in order of first appearance — the diarizer's cluster ids are not a
+    numbering (the same clip came back as S1 and S3). Returns new segment dicts with
+    exactly {start, end, text, speaker} and the speaker list in order of appearance."""
+    if not turns:
+        return [{**s, "speaker": "S1"} for s in segments], (["S1"] if segments else [])
+    pieces: list[dict] = []
+    for seg, ws in zip(segments, words):
+        labels = [_turn_for(w["start"], w["end"], turns) for w in ws]
+        if not ws or len(set(labels)) == 1:
+            # one speaker throughout: keep Whisper's own text and times
+            spk = labels[0] if ws else _turn_for(seg["start"], seg["end"], turns)
+            pieces.append({"start": seg["start"], "end": seg["end"], "text": seg["text"], "speaker": spk})
+            continue
+        runs: list[tuple[str, list[dict]]] = []
+        for w, spk in zip(ws, labels):
+            if runs and runs[-1][0] == spk:
+                runs[-1][1].append(w)
+            else:
+                runs.append((spk, [w]))
+        for i, (spk, run) in enumerate(runs):
+            text = "".join(w["word"] for w in run).strip()
+            if not text:
+                continue
+            pieces.append({
+                # the outer edges stay Whisper's; the cuts fall on word times
+                "start": seg["start"] if i == 0 else round(run[0]["start"], 2),
+                "end": seg["end"] if i == len(runs) - 1 else round(run[-1]["end"], 2),
+                "text": text,
+                "speaker": spk,
+            })
+    names: dict[str, str] = {}
+    for p in pieces:
+        if p["speaker"] not in names:
+            names[p["speaker"]] = f"S{len(names) + 1}"
+        p["speaker"] = names[p["speaker"]]
+    return pieces, list(names.values())
 
 
 def build_app() -> FastAPI:
@@ -459,6 +508,21 @@ def build_app() -> FastAPI:
                     if duration > 0:
                         check_duration(duration)
 
+                    # Word times only when a diarized transcript will need them: they let a
+                    # segment that spans a speaker change be cut at the change.
+                    def collect(segs) -> tuple[list[dict], list[list[dict]]]:
+                        out, out_words = [], []
+                        for s in segs:
+                            if not s.text.strip():
+                                continue
+                            out.append({"start": round(s.start, 2), "end": round(s.end, 2), "text": s.text.strip(), "speaker": "S1"})
+                            out_words.append(
+                                [{"start": w.start, "end": w.end, "word": w.word} for w in (s.words or [])]
+                                if want_diarize
+                                else []
+                            )
+                        return out, out_words
+
                     model_name = JA_MODEL if language == "ja" else GENERAL_MODEL
                     with _Admission():
                         model = _get_model(model_name)
@@ -467,12 +531,9 @@ def build_app() -> FastAPI:
                             language=language,
                             vad_filter=True,
                             beam_size=5,
+                            word_timestamps=want_diarize,
                         )
-                        segments = [
-                            {"start": round(s.start, 2), "end": round(s.end, 2), "text": s.text.strip(), "speaker": "S1"}
-                            for s in segs
-                            if s.text.strip()
-                        ]
+                        segments, seg_words = collect(segs)
                     # Authoritative duration when the container lacked metadata.
                     info_dur = float(getattr(info, "duration", 0.0) or 0.0)
                     if duration <= 0 and info_dur > 0:
@@ -484,12 +545,10 @@ def build_app() -> FastAPI:
                     if language is None and detected == "ja" and duration <= 1200:
                         with _Admission():
                             model = _get_model(JA_MODEL)
-                            segs, _ = model.transcribe(whisper_path, language="ja", vad_filter=True, beam_size=5)  # type: ignore[attr-defined]
-                            segments = [
-                                {"start": round(s.start, 2), "end": round(s.end, 2), "text": s.text.strip(), "speaker": "S1"}
-                                for s in segs
-                                if s.text.strip()
-                            ]
+                            segs, _ = model.transcribe(  # type: ignore[attr-defined]
+                                whisper_path, language="ja", vad_filter=True, beam_size=5, word_timestamps=want_diarize
+                            )
+                            segments, seg_words = collect(segs)
                         model_name = JA_MODEL
 
                     diarization = "off"
@@ -504,7 +563,7 @@ def build_app() -> FastAPI:
                             samples = decode_audio(whisper_path, sampling_rate=dia.sample_rate)  # type: ignore[attr-defined]
                             result = dia.process(samples).sort_by_start_time()  # type: ignore[attr-defined]
                             turns = [(s.start, s.end, f"S{s.speaker + 1}") for s in result]
-                            speakers = _assign_speakers(segments, turns)
+                            segments, speakers = _attribute_speakers(segments, seg_words, turns)
                             diarization = "on" if turns else "off"
 
                     return {

@@ -325,6 +325,46 @@ def validated_projection(envelope: dict[str, Any]) -> dict[str, Any]:
 _GEOMETRIC_DIM_TYPES = ("linear", "diameter", "radius")
 
 
+def restore_machine_provenance(
+    submitted: dict[str, Any], stored: dict[str, Any] | None
+) -> dict[str, Any]:
+    """What the stored job knew about its own reading survives a client that dropped it.
+
+    The Review form PATCHes a whole IR back, and a client with no reason to carry
+    `position_source` or the evidence metadata drops them -- so a laid-out or
+    model-placed hole came back `read` (the schema default) and a degraded, unread or
+    inferred reading came back clean (audit 2026-09-24, A7). Same rule as the dimension
+    stamp above, decided by DIFF against the stored job:
+
+    * a feature whose centre is UNCHANGED gets its stored `position_source` back;
+    * a feature the operator MOVED keeps what the client sent -- a human placed it;
+    * metadata keys the stored job had and the submission lacks are restored.
+    """
+    if not isinstance(stored, dict):
+        return submitted
+    out = dict(submitted)
+    before = {
+        str(f.get("id")): f for f in (stored.get("features") or [])
+        if isinstance(f, dict) and f.get("id") and f.get("position_source")
+    }
+    feats: list[Any] = []
+    for f in out.get("features") or []:
+        if isinstance(f, dict) and not f.get("position_source"):
+            prev = before.get(str(f.get("id")))
+            if prev is not None and list(prev.get("center") or []) == list(f.get("center") or []):
+                f = {**f, "position_source": prev["position_source"]}
+        feats.append(f)
+    if feats:
+        out["features"] = feats
+    stored_meta = stored.get("metadata") if isinstance(stored.get("metadata"), dict) else {}
+    meta = dict(out.get("metadata") or {}) if isinstance(out.get("metadata"), dict) else {}
+    for key, value in stored_meta.items():
+        if key != "verify_report" and key not in meta:
+            meta[key] = value
+    out["metadata"] = meta
+    return out
+
+
 def stamp_operator_dimension_edits(
     submitted: dict[str, Any], stored: dict[str, Any] | None
 ) -> dict[str, Any]:

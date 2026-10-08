@@ -8,7 +8,63 @@
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { selectOcrPageRefs, fitVisionImages } from "../../src/lib/ocrPageVision.ts";
+import {
+    selectOcrPageRefs,
+    selectRetrievedScanPages,
+    fitVisionImages,
+    pageVisionInstruction,
+} from "../../src/lib/ocrPageVision.ts";
+
+const img = (scope?: "full" | "retrieved") => ({ document_id: "d", page: 1, ref: 1, mime: "image/jpeg", b64: "AAA", ...(scope ? { scope } : {}) });
+
+test("pageVisionInstruction: retrieved pages are never described as whole files", () => {
+    // The fax answer went wrong on exactly this: one page shown, "these are the FULL SOURCE FILES" said, so the
+    // model concluded the order details were not in the file at all.
+    const text = pageVisionInstruction([img("retrieved")]);
+    assert.doesNotMatch(text, /FULL SOURCE FILES/);
+    assert.match(text, /not whole files/i);
+    assert.match(text, /\[n\]/);
+});
+
+test("pageVisionInstruction: a pinned document's every page is still its full file", () => {
+    assert.match(pageVisionInstruction([img("full")]), /FULL SOURCE FILES/);
+    assert.match(pageVisionInstruction([img()]), /FULL SOURCE FILES/, "no scope means the old full-file behaviour");
+    assert.equal(pageVisionInstruction([]), "");
+});
+
+// Measured 2026-10-06 on the Assistant: attaching EVERY page of EVERY scan among the hits sent 25 page images of an
+// unrelated brochure (hit ranks 4-6) with a question whose answer sat in hit [1]'s text, and the 9B genius answered
+// about the brochure. A retrieval turn now shows only the retrieved pages of scans ranked among the top hits.
+const scan = (document_id: string, page_start: number, ref: number) => ({ document_id, page_start, ref, source_kind: "image_ocr" });
+const text = (document_id: string, ref: number) => ({ document_id, page_start: 1, ref, source_kind: "text" });
+
+test("selectRetrievedScanPages: a scan ranked below the top hits gets no pages", () => {
+    const hits = [text("pptx", 1), text("email", 2), text("paper", 3), scan("brochure", 17, 4), scan("brochure", 5, 5), scan("brochure", 9, 6)];
+    assert.deepEqual(selectRetrievedScanPages(hits), []);
+});
+
+test("selectRetrievedScanPages: a top-ranked scan shows the pages retrieval found, in rank order, once each", () => {
+    // the fax: its answer is on page 2, its cover on page 1
+    const hits = [scan("fax", 2, 1), scan("fax", 2, 2), scan("fax", 1, 3), text("po", 4)];
+    assert.deepEqual(selectRetrievedScanPages(hits), [
+        { document_id: "fax", page: 2, ref: 1 },
+        { document_id: "fax", page: 1, ref: 3 },
+    ]);
+});
+
+test("selectRetrievedScanPages: every retrieved page of a top-ranked scan counts, a low-ranked scan's none", () => {
+    const hits = [scan("A", 1, 1), text("t", 2), text("u", 3), text("v", 4), scan("A", 4, 5), scan("C", 1, 6)];
+    assert.deepEqual(
+        selectRetrievedScanPages(hits).map((p) => `${p.document_id}#${p.page}`),
+        ["A#1", "A#4"],
+    );
+});
+
+test("selectRetrievedScanPages: the page cap holds", () => {
+    const hits = [scan("A", 1, 1), scan("A", 2, 2), scan("B", 1, 3), scan("A", 3, 4)];
+    assert.equal(selectRetrievedScanPages(hits, { cap: 3 }).length, 3);
+    assert.equal(selectRetrievedScanPages(hits, { topRefs: 1 }).length, 3, "only A, ranked first: pages 1, 2, 3");
+});
 
 function hit(over: Record<string, unknown> = {}) {
     return {

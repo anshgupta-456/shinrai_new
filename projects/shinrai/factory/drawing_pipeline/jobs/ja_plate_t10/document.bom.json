@@ -1,0 +1,12 @@
+[
+  {
+    "material": "SPHC",
+    "thickness_mm": 10.0,
+    "blank_length_mm": null,
+    "bend_count": 0,
+    "part_id": "part_1",
+    "label": null,
+    "quantity": 1,
+    "cut_length_mm": 260.0
+  }
+]

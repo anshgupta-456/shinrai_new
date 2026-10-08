@@ -157,14 +157,22 @@ def test_the_record_is_written_whether_or_not_the_veto_is_on() -> None:
     # hunting backwards for "if " -- the veto's name also appears inside the log line it
     # prints, which is reporting, not gating.
     lines = src.splitlines()
-    at = next(i for i, ln in enumerate(lines)
-              if '_observe("parts_disagreement"' in ln)
-    opener = max(i for i in range(at) if lines[i].strip().startswith("if "))
-    condition = " ".join(lines[opener:opener + 4])
-    assert "_seen_on_1 is not None" in condition, condition
-    assert "veto" not in condition, (
-        "the disagreement is only recorded when the veto is on"
-    )
+    # TWO recording sites since audit 2026-09-24 (G4): the ink-found-several case below,
+    # and a lone page the MODEL says draws several where the ink found none. Neither may
+    # be gated on the veto.
+    sites = [i for i, ln in enumerate(lines) if '_observe("parts_disagreement"' in ln]
+    conditions = []
+    for at in sites:
+        opener = max(i for i in range(at) if lines[i].strip().startswith("if "))
+        # The condition only: from the `if` to the line that closes it with a colon.
+        end = next(i for i in range(opener, at) if lines[i].rstrip().endswith(":"))
+        conditions.append(" ".join(lines[opener:end + 1]))
+    assert any("_seen_on_1 is not None" in c for c in conditions), conditions
+    assert any("_looked_alone" in c for c in conditions), conditions
+    for condition in conditions:
+        assert "veto" not in condition, (
+            "the disagreement is only recorded when the veto is on"
+        )
 
 
 def test_the_count_reaches_the_page_record() -> None:

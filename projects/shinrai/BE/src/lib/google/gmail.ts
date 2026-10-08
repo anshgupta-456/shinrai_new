@@ -2,6 +2,7 @@
  * gmail.ts — Gmail API adapter (read threads + send new/reply).
  * Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
  */
+import { htmlToPlainText } from "../htmlText.ts";
 
 export interface InboxThreadSummary {
     thread_id: string;
@@ -123,7 +124,11 @@ function decodeBody(part: GmailPart): string {
         // last resort: whatever single-part body we got (may be html or other)
         const mt = mimeBase(part.mimeType);
         if (!mt || mt.startsWith("text")) {
-            return Buffer.from(part.body.data, "base64url").toString("utf8");
+            const raw = Buffer.from(part.body.data, "base64url").toString("utf8");
+            // An HTML-only message has no text/plain part. Hand back its TEXT, never its markup (body_html keeps
+            // the markup for the reader): raw HTML here became the inbox snippet, the triage prompt and the
+            // text indexed into the Brain.
+            return mt === "text/html" ? htmlToPlainText(raw) : raw;
         }
     }
     return "";
@@ -157,8 +162,12 @@ interface GmailPart {
     parts?: GmailPart[];
 }
 
+/** A forwarded message attached without a file name still needs one (emailAttachmentIngest.ts reads it). */
+export const FORWARDED_MESSAGE_FILENAME = "forwarded-message.eml";
+
 function collectAttachments(part: GmailPart, out: InboxAttachment[]): void {
-    const filename = part.filename?.trim();
+    const forwarded = mimeBase(part.mimeType) === "message/rfc822";
+    const filename = part.filename?.trim() || (forwarded ? FORWARDED_MESSAGE_FILENAME : "");
     if (filename && part.body?.attachmentId) {
         out.push({
             attachment_id: part.body.attachmentId,
@@ -281,6 +290,30 @@ export async function getThread(accessToken: string, threadId: string): Promise<
     const unread = rawMsgs.some((m) => m.labelIds?.includes("UNREAD"));
     const label_ids = rawMsgs.at(-1)?.labelIds ?? rawMsgs[0]?.labelIds ?? [];
     return { thread_id: data.id, subject, messages, unread, label_ids };
+}
+
+/**
+ * Raw bytes of one attachment (Gmail returns base64url). Null on ANY failure — callers
+ * are best-effort and must never let a bad attachment break mail sync. 5 quota units per
+ * call, so callers cap how many they ask for (see emailAttachmentIngest.ts).
+ */
+export async function getAttachmentBytes(
+    accessToken: string,
+    messageId: string,
+    attachmentId: string,
+): Promise<Buffer | null> {
+    try {
+        const url = `${GMAIL_BASE}/gmail/v1/users/me/messages/${encodeURIComponent(messageId)}/attachments/${encodeURIComponent(attachmentId)}`;
+        const res = await fetch(url, {
+            headers: { Authorization: `Bearer ${accessToken}` },
+            signal: AbortSignal.timeout(30_000),
+        });
+        if (!res.ok) return null;
+        const data = (await res.json()) as { data?: string };
+        return data.data ? Buffer.from(data.data, "base64url") : null;
+    } catch {
+        return null;
+    }
 }
 
 export function buildRawMessage(opts: {

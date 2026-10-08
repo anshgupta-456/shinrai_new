@@ -282,6 +282,57 @@ def path_revisits_a_vertex(path: PathEntity, *, eps: float = 1e-6) -> bool:
     return False
 
 
+#: Above this many flattened points the edge-pair test is skipped (a vertex revisit is
+#: still asked). An outline the reader returns has tens of points; the bound keeps a
+#: quadratic test from ever meeting a page-scale polyline.
+_CROSSING_TEST_MAX_POINTS = 2000
+
+
+def _orient(a: tuple[float, float], b: tuple[float, float], c: tuple[float, float],
+            eps: float) -> int:
+    cross = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
+    return 0 if abs(cross) <= eps else (1 if cross > 0 else -1)
+
+
+def _edges_cross(p1: tuple[float, float], p2: tuple[float, float],
+                 p3: tuple[float, float], p4: tuple[float, float], eps: float) -> bool:
+    """Whether two edges cross at a point interior to both (a proper crossing)."""
+    o1, o2 = _orient(p1, p2, p3, eps), _orient(p1, p2, p4, eps)
+    o3, o4 = _orient(p3, p4, p1, eps), _orient(p3, p4, p2, eps)
+    return o1 * o2 < 0 and o3 * o4 < 0
+
+
+def path_crosses_itself(path: PathEntity, *, eps: float = 1e-6) -> bool:
+    """True when the loop revisits a vertex OR two of its non-adjacent edges cross.
+
+    `path_revisits_a_vertex` catches a notch traced back and forth; it cannot see a loop
+    that crosses BETWEEN vertices. MEASURED 2026-09-24 on 7098-260302-1668-TN: the
+    vision model's nine-segment outline ran out to (338, 80) and closed straight back to
+    (0, 0), cutting the edge at x = 120. No vertex repeats, so verify passed it, the
+    rebuild never ran, and the emitter produced an empty body (`emit_empty`, no solid).
+    """
+    if path_revisits_a_vertex(path, eps=eps):
+        return True
+    try:
+        pts = path_points(path, on_impossible="chord")
+    except Exception:  # noqa: BLE001 -- an unflattenable path is path_geometry_invalid's
+        return False
+    n = len(pts)
+    if n < 4 or n > _CROSSING_TEST_MAX_POINTS or not path.closed:
+        return False
+    edges = [(pts[i], pts[(i + 1) % n]) for i in range(n)]
+    span = max(max(p[0] for p in pts) - min(p[0] for p in pts),
+               max(p[1] for p in pts) - min(p[1] for p in pts), 1.0)
+    tol = eps * span * span
+    for i in range(n):
+        for j in range(i + 2, n):
+            if i == 0 and j == n - 1:
+                continue                   # the closing edge meets the first one
+            if _edges_cross(*edges[i], *edges[j], tol):
+                return True
+    return False
+
+
 def path_extent(path: PathEntity) -> tuple[float, float, float, float]:
     """``(min_x, min_y, max_x, max_y)`` of the flattened path."""
     pts = path_points(path, on_impossible="chord")

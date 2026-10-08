@@ -1,0 +1,48 @@
+{
+  "status": "proposed",
+  "errors": [],
+  "checks": [
+    {
+      "name": "topology",
+      "ok": true,
+      "is_valid": true,
+      "n_faces": 6,
+      "n_edges": 12,
+      "analysed": 2
+    },
+    {
+      "name": "step_roundtrip",
+      "ok": true,
+      "imported_volume_mm3": 39999.99999999999,
+      "volume_delta_mm3": 0.0,
+      "n_faces": 6,
+      "n_edges": 12,
+      "bbox_delta_mm": 0.0,
+      "volume_before_mm3": 39999.99999999999,
+      "volume_after_mm3": 39999.99999999999,
+      "delta_mm3": 0.0,
+      "faces_before": 6,
+      "faces_after": 6
+    },
+    {
+      "name": "redimension",
+      "ok": null,
+      "count": 0,
+      "failed": [],
+      "skipped": "no_driving_dimensions"
+    },
+    {
+      "name": "mass",
+      "ok": true,
+      "area_mm2": 4000.0,
+      "volume_mm3": 39999.99999999999,
+      "mass_g": 313.99999999999994,
+      "density_g_mm3": 0.00785
+    },
+    {
+      "name": "unfold_roundtrip",
+      "ok": null,
+      "skipped": "no_unfold"
+    }
+  ]
+}

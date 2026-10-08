@@ -140,6 +140,30 @@ def _path_arc_radius(ir: SketchIR, target: str) -> float | None:
     return None
 
 
+_NAMED_AXIS = {"w": "w", "width": "w", "h": "h", "height": "h"}
+
+
+def _named_axis_target(dim: Any, resolved: ResolvedModel) -> str | None:
+    """`{"id": "w", "target": "outline"}` is the outline's WIDTH, written without the dot.
+
+    MEASURED 2026-09-25 on 432-260624-3030-HX: the vision model stated the part's width as
+    `w = 90` on the bare `outline` and traced an outline 45 wide. The bare target resolved
+    to the extrude height, and the extrude row -- also `outline`, and matching -- made the
+    90-against-45 row a "conflicting label", so nothing was reported and the job went
+    `quote_ready` without its Ø25 hole. Only a linear on a bare OUTLINE id (rect, path,
+    polygon) whose own id names the axis.
+    """
+    target = str(getattr(dim, "target", "") or "")
+    if str(getattr(dim, "type", "") or "") != "linear" or not target or "." in target or "," in target:
+        return None
+    axis = _NAMED_AXIS.get(str(getattr(dim, "id", "") or "").lower().rsplit("_", 1)[-1])
+    if not axis:
+        return None
+    outlines = {r.id for r in resolved.rects} | {
+        s.id for s in (*resolved.paths, *resolved.polygons)}
+    return f"{target}.{axis}" if target in outlines else None
+
+
 def build_tolerance_report(ir: SketchIR) -> list[dict[str, Any]]:
     """Return per-dimension requested vs resolved rows for operator TRUST."""
     resolved = resolve(ir)
@@ -149,6 +173,9 @@ def build_tolerance_report(ir: SketchIR) -> list[dict[str, Any]]:
         degraded = bool(ir.metadata.get("vision_degraded"))
 
     for dim in ir.dimensions:
+        named = _named_axis_target(dim, resolved)
+        if named:
+            dim = dim.model_copy(update={"target": named})
         dim_type = str(getattr(dim, "type", "") or "")
         # Angular / semantic dims are review carriers — not hard geometry gates.
         if dim_type == "dimension":

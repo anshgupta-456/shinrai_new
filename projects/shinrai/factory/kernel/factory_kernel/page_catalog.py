@@ -266,6 +266,14 @@ def page_from_part_id(part_id: str | None) -> int | None:
     return int(m.group(1)) if m else None
 
 
+def part_index_from_id(part_id: str | None) -> int:
+    """``page-01`` → 0, ``page-01b`` → 1: which of the parts drawn on that page."""
+    m = _PAGE_PART.fullmatch(str(part_id or "").strip())
+    if not m or not m.group(2):
+        return 0
+    return ord(m.group(2)) - ord("a")
+
+
 def parts_from_pages(
     catalog: Sequence[PageEntry],
     extents: Sequence[Sequence[float] | None] | None = None,
@@ -394,6 +402,16 @@ def _shift_geom(item: dict[str, Any], dx: float) -> dict[str, Any]:
 def _prefix_ref(value: str, prefix: str) -> str:
     if not value:
         return value
+    # EVERY ID A TARGET NAMES MOVES WITH ITS PAGE. A pitch between two holes arrives as
+    # `h1,h2`; prefixing the string once made it `p1_h1,h2`, naming a `p1_h1` that exists
+    # and an `h2` that no longer does -- so verify counted a hole the reader never
+    # skipped. MEASURED 2026-09-25 on 074-260702-7131-NAM: six modelled features against
+    # a false "~8 called out", `feature_count_underfit`, review_required.
+    if "," in value:
+        return ",".join(
+            _prefix_ref(part.strip(), prefix) if part.strip() else part
+            for part in value.split(",")
+        )
     if "." in value:
         head, _, rest = value.partition(".")
         return f"{prefix}{head}.{rest}"
@@ -417,6 +435,29 @@ def _rewrite_ids(item: dict[str, Any], prefix: str) -> dict[str, Any]:
     return out
 
 
+#: The dimension properties that ARE an x coordinate in the IR's frame -- what
+#: `tolerance` compares against a hole's `cx` and `resolve` writes into a cut-out's corner.
+_X_COORD_PROPS = frozenset({"x", "cx", "center.x", "corner.x"})
+
+
+def _shift_x_dimension(dim: dict[str, Any], dx: float) -> dict[str, Any]:
+    """A coordinate moves with the part it locates; a length does not.
+
+    MEASURED 2026-09-24 on 143-260302-5738-NGN: the join moved page 2's parts 428 and
+    452.5 mm along x, and every `h1.x = 7` stayed 7 -- so verify compared 7 with 443 and
+    raised `dimension_mismatch`, and `resolve` would have written a window's `corner.x`
+    back onto the FIRST part.
+    """
+    target = str(dim.get("target") or "")
+    _, _, prop = target.partition(".")
+    if abs(dx) < 1e-12 or "," in target or prop.lower() not in _X_COORD_PROPS:
+        return dim
+    try:
+        return {**dim, "value": float(dim.get("value")) + dx}
+    except (TypeError, ValueError):
+        return dim
+
+
 def _place_page_ir(ir: dict[str, Any], *, prefix: str, dx: float) -> dict[str, Any]:
     """Prefix this page's ids and translate it so it sits at ``dx``."""
     placed: dict[str, Any] = {}
@@ -429,11 +470,47 @@ def _place_page_ir(ir: dict[str, Any], *, prefix: str, dx: float) -> dict[str, A
         for item in items:
             if not isinstance(item, dict):
                 continue
-            out_items.append(_shift_geom(_rewrite_ids(item, prefix), dx))
+            moved = _shift_geom(_rewrite_ids(item, prefix), dx)
+            if key == "dimensions":
+                moved = _shift_x_dimension(moved, dx)
+            out_items.append(moved)
         placed[key] = out_items
     clarify = ir.get("clarify") or []
     placed["clarify"] = [c for c in clarify if isinstance(c, dict)]
     return placed
+
+
+#: Records a CHILD writes about its own reading that the standing notes are derived from.
+#: The join builds fresh metadata and used to drop them all, so a guess made inside a
+#: part lost its note the moment the part joined its document (audit 2026-09-24, G2).
+_SUMMED_CHILD_RECORDS = (
+    "slot_length_unread", "feature_cap_overrun", "feature_cap_dropped",
+    "features_dropped_by_repair", "hole_size_unread", "bend_repair_dropped_features",
+    "hole_diameter_unread",
+)
+_ANY_CHILD_RECORDS = ("ocr_only_fallback", "gauge_unread", "pcd_inferred", "ocr_bolt_pcd_source")
+
+
+def _carry_child_evidence(carried: dict[str, Any], meta: Any) -> None:
+    if not isinstance(meta, dict):
+        return
+    for key in _SUMMED_CHILD_RECORDS:
+        try:
+            n = int(meta.get(key) or 0)
+        except (TypeError, ValueError):
+            n = 0
+        if n > 0:
+            carried[key] = int(carried.get(key) or 0) + n
+    for key in _ANY_CHILD_RECORDS:
+        if meta.get(key) and key not in carried:
+            carried[key] = meta[key]
+    # A body a page set aside is a part the joined model does not contain; without its
+    # record the only trace was the dimensions it left behind (2026-09-24, KS-452 p2).
+    split = meta.get("multi_body_split")
+    if isinstance(split, dict) and split.get("set_aside"):
+        into = carried.setdefault("multi_body_split", {"kept": [], "set_aside": []})
+        into["kept"] = [*into.get("kept", []), *(split.get("kept") or [])]
+        into["set_aside"] = [*into.get("set_aside", []), *(split.get("set_aside") or [])]
 
 
 def combine_page_irs(
@@ -461,11 +538,19 @@ def combine_page_irs(
     seen_codes: set[str] = set()
     bends_dropped: list[dict[str, Any]] = []
     page_text: list[tuple[int, str]] = []
+    page_full: list[tuple[int, str]] = []
     page_seen: dict[int, int] = {}
     first_units: str | None = None
+    # A PAGE IS "MODELLED" ONLY ONCE IT HAS A BODY. It was counted before the three
+    # skips below -- no entities, a leading cut, only forming ops -- so `pages_modelled`
+    # and the part picker listed parts the joined model did not contain, and verify had
+    # no way to know one was missing (audit 2026-09-24, G2). Each page that contributes
+    # nothing is named, with why, and the standing notes report it.
+    without_body: list[dict[str, Any]] = []
+    carried: dict[str, Any] = {}
     for page, ir in pages:
         ir = ir if isinstance(ir, dict) else {}
-        modelled.append(int(page))
+        _carry_child_evidence(carried, ir.get("metadata"))
         ents_in = [e for e in (ir.get("entities") or []) if isinstance(e, dict)]
         minx, maxx = _x_span(ents_in)
         dx = cursor - minx
@@ -487,11 +572,13 @@ def combine_page_irs(
                 out["clarify"].append(c)
                 seen_codes.add(code)
         if not ents:
+            without_body.append({"page": int(page), "suffix": _suffix, "reason": "no_entities"})
             continue
         # The first op of the COMBINED document must still be an add. A page that
         # opened with a cut is dropped rather than poisoning the join.
         ops_in = [o for o in (placed.get("ops") or []) if isinstance(o, dict)]
         if not out["ops"] and ops_in and str(ops_in[0].get("op") or "add").lower() == "cut":
+            without_body.append({"page": int(page), "suffix": _suffix, "reason": "leading_cut"})
             continue
         # A sheet_bend / loft / tray owns THE whole solid in the emitter. Two of them
         # on one IR is a typed refusal ("a part cannot be both a sheet_bend and a
@@ -516,7 +603,9 @@ def combine_page_irs(
             if str(o.get("kind") or "").lower() not in {"sheet_bend", "loft", "sheet_tray"}
         ]
         if not ops_in:
+            without_body.append({"page": int(page), "suffix": _suffix, "reason": "forming_only"})
             continue
+        modelled.append(int(page))
         # THE JOINED DOCUMENT KEEPS WHAT ITS PAGES READ. This builds a fresh metadata
         # dict, so every page's `ocr_text` was dropped and the combined IR reached the
         # rest of the pipeline with ZERO characters of text -- blind to every rule that
@@ -532,6 +621,7 @@ def combine_page_irs(
         _pt = str(_pm.get("ocr_text") or "").strip()
         if _pt:
             page_text.append((int(page), _pt))
+            page_full.append((int(page), str(_pm.get("ocr_text_full") or _pt).strip()))
         out["entities"].extend(ents)
         out["ops"].extend(ops_in)
         out["features"].extend(placed["features"])
@@ -541,6 +631,10 @@ def combine_page_irs(
     if first_units:
         out["units"] = first_units
     out["metadata"]["pages_modelled"] = sorted(set(modelled))
+    if without_body:
+        out["metadata"]["parts_without_body"] = without_body
+    for key, value in carried.items():
+        out["metadata"].setdefault(key, value)
     if len(modelled) != len(set(modelled)):
         out["metadata"]["parts_per_page"] = {
             str(k): v for k, v in sorted(page_seen.items()) if v > 1
@@ -562,6 +656,14 @@ def combine_page_irs(
             mark + body for mark, body in zip(marks, bodies)
         )
         out["metadata"]["ocr_text_by_page"] = True
+        # Every page's WHOLE text as well, labelled the same way: the commit-point verify
+        # reads it, where the fair-shared text above would hide a callout past each
+        # page's share (audit 2026-09-24, A5).
+        full = PAGE_TEXT_JOIN.join(
+            mark + body for mark, (_, body) in zip(marks, page_full)
+        )
+        if len(full) > len(out["metadata"]["ocr_text"]):
+            out["metadata"]["ocr_text_full"] = full
     if bends_dropped:
         out["metadata"]["bends_dropped_on_join"] = bends_dropped
     if len(modelled) >= 2:

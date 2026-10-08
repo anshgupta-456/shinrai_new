@@ -9,6 +9,14 @@
 > **SSH + copy-paste bring-up** (Windows, workstation, generic Linux, tunnels):
 > [`RUNBOOK-STARTUP.md`](RUNBOOK-STARTUP.md).
 
+> 🔴 **2026-10-03:** `ops/ws-product-deploy.sh` and the WS (`shristyverse-win`) described below are
+> not the current dev path — see [`RUNBOOK-STARTUP.md`](RUNBOOK-STARTUP.md)'s 2026-10-03 banner and
+> `ops/SHINRAI-ONE-COMMAND.md`. The model plane now runs on
+> `saveenas@192.168.30.206`, brought up with `ops/shinrai-laptop-plane-up.sh`; the port map and plane
+> order below are still a correct mental model, but the 26B-A4B genius at `:8003` is currently
+> standing in for Qwen3.5-9B-vision tunnelled to `:8910` instead, and `https://shinrai.shristyverse.com`
+> is not the current verification target (use `http://127.0.0.1:3137/login`).
+
 ---
 
 ## 1. The big picture — 4 planes

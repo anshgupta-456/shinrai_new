@@ -15,6 +15,143 @@
 
 ## 0. RESUME — where things stand
 
+> 🟠 **2026-10-07 THE EMAIL READER DRAFTS REPLIES FROM THE BRAIN; TRANSCRIPTS SURVIVE A BRAIN OUTAGE; EVERY BRAIN SEARCH HAD BEEN
+> CAPPED AT 5 s.** `lib/google/replyDraft.ts`: thread + Brain (files, mail, attachments, transcripts) → genius draft in the email's
+> language, `[n]` per sourced fact, placeholders instead of guesses, figures checked, never accepting a requested qty/price/date;
+> on request and ≤ 1 per poller tick in the background; the compose form shows the sources and will not prepare a reply with a
+> placeholder left; sending is still mint → approve. `lib/transcriptBrainIndex.ts`: meeting/audio transcripts carry `meta.brain`
+> and are retried and caught up; speaker renames re-index. Fixed: **`BE/.env` loaded after modules read settings** (the Brain
+> search timeout never applied — now `src/loadLocalEnv.ts` is `server.ts`'s first import; `.env` timeout set to 30 s), IMAP
+> mailboxes with no owner address, keigo requests not counted as asks, triage only after a successful sync. Live-verified until
+> the box went away (~11:05); still owed: transcript → Brain → Assistant citation, a redraft after the last prompt change.
+> RULE: a module must not read a setting at load time unless `.env` is already loaded — read it when used. Details: `STATUS.md`.
+
+> 🟠 **2026-10-06 (evening) EMAIL + FILES REACH THE BRAIN EVEN WHEN THE GPU BOX IS AWAY; DIARIZATION ON; ASSISTANT CITATIONS NOT
+> RE-VERIFIED (box unreachable from ~17:25).** The outage exposed the pipeline's behaviour without the box: every PDF/image 422'd for
+> good (LiteParse reported the unreachable OCR server as "OCR failed"), a DOCX that parsed but could not be indexed was marked
+> `done` with nothing in the Brain, and email threads synced meanwhile were never indexed. Fixed, test-first and mutation-proven:
+> email threads go through a durable catch-up (`email_brain_index` + `catchUpEmailBrainIndex`, newest first, stop at the first
+> refusal, every sync and tick). Documents that met a down service are `retryable` with backoff (5 min doubling to 6 h, 12 tries,
+> `retryFailedJobs` every 5 min). The parser reads the text layer when OCR is unreachable and returns a retryable 503 for scans.
+> GIF goes through the image lane and multi-page TIFF is read page by page. Attachments: 20 per message, TIFF/GIF/BMP, small
+> screenshots, forwarded `.eml` read as documents. Diarization staged and attributed per word (S1/S2 by appearance).
+> `GET /meetings/:id/transcript` unshadowed, with a route-uniqueness guard. IMAP connect resolves names (loopback via
+> `localhost` was allowed). RULE: never `uv sync` a venv whose service is running on Windows — it uninstalls first and dies on a
+> loaded `.pyd` (it half-removed the ASR venv today); add packages with `uv pip install`. RULE: a background job must not mark
+> `done` what the Brain refused. Details: `STATUS.md`.
+
+> 🟢 **2026-10-06 A REBOOT NO LONGER STRANDS ANYTHING — THE STACK AND THE UPLOADS IN FLIGHT BOTH COME BACK.**
+> The first REAL reboot broke the logon task: Docker Desktop does not start at sign-in here (the operator's setting, left
+> alone); the wrapper waited 5 min for it, `docker compose up` then blocked 26 min on the dead engine with the FE queued
+> behind it, and the wrapper gave up after ONE attempt (plane INCOMPLETE, Corporate down ~40 min). Fixed: FE before the
+> Factory stack; Factory skipped unless `timeout 20 docker info` answers; Docker waited for only when something starts it
+> (`-Install -StartDocker` opt-in); an overrunning attempt is stopped and retried (its servers are NOT its descendants —
+> measured); `--no-remote` once the box is up. The same reboot left a recording `transcribing` for good:
+> `BE/src/lib/interruptedJobs.ts` now reruns, 5 s after Core starts, every file row still in progress that predates the
+> process, from its stored blob (≤ 2 resumes, counted before the job can crash anything; no blob → `failed` with the
+> reason; waits ≤ 15 min for the lane's service `/health`; recordings one at a time); meeting uploads record
+> `asr_language`. `BE/src/lib/asrTranscribe.ts`: background transcriptions wait out the ASR's 503 "capacity reached —
+> retry shortly" (≤ 20 min). Without it every recording resumed after a Core-only restart failed (the ASR is still
+> finishing the dead process's request), and so did any upload made while another recording transcribed. Proven:
+> 16 mutants red, full `npm test` green, and LIVE — kill Core mid-transcription → restart via the logon task →
+> `[resume] 1 interrupted job(s)` + `[asr] transcriber busy (503); retrying` → done in 97 s → correct minutes (the first
+> Meetings run completed end to end). RULE: a job whose status lives in a row must be resumable from what the row stores.
+> TIP: restart Core detached from any terminal by stopping only the :3001 process tree, then
+> `ops/shinrai-autostart.ps1 -RunNow` (~2 min, idempotent, also verifies and backs up). Found, not fixed:
+> `BE/tests/platform-ingest-gbrain.smoke.mjs` 401s since the auth boundary (not in the chain). Details: `STATUS.md`.
+
+> 🟢 **2026-10-05 (later) THE IMAP LOOP NOW HAS A REAL TEST; IT FOUND AND FIXED SIX DEFECTS IN HOW MAIL REACHES THE BRAIN.**
+> `BE/tests/email-ingest-imap.smoke.mjs` runs the REAL `syncImapInboxOnce` + REAL `mailparser` against a stub mailbox
+> (`tests/_imapflow-stub.mjs`, resolve hook; models "`n:*` always returns the highest UID") and a fake Brain that enforces
+> GBrain's replace-on-reindex + doc-id rules. Fixed: a thread's Brain entry held only the LAST message synced (GBrain
+> replaces per document id — always index the WHOLE thread, once per touched thread); the newest message re-processed
+> every empty tick; thread ids over 256 chars / with control chars silently refused (now hashed); `last_uid` not reset
+> after a `UIDVALIDITY` change; HTML in `multipart/mixed`/`related` gave an EMPTY body (mailparser leaves `text`
+> undefined unless the HTML is the whole message); long threads dropped their newest messages. Gmail HTML-only mail leaked
+> raw markup (`lib/htmlText.ts`). **`SHINRAI_SYNC_ENABLED` was 0 in `BE/.env`: Gmail is ONLY ingested by the poller, so a
+> connected Gmail mailbox would never have been ingested — now 1, Core BE restarted.** Known limits (bootstrap coverage,
+> no un-index on disconnect, no backfill after the kill switch) are in `docs/pipelines/ingest.md`. 14 new mutants red;
+> BE unit 2207 pass; FE unit 513 pass. **Not verified:** a REAL mailbox; the IMAP WIRE protocol (stubbed); the anchor in a
+> browser. RULE: a test that only ever passed has not been shown to detect anything — write the checks first, watch them
+> fail, then fix. Details: `STATUS.md`.
+
+> 🟢 **2026-10-05 THE EMAIL HOOKS ARE TESTED END TO END (loopback fakes) AND THE FAST LANE IS CONFIRMED LIVE.**
+> `BE/tests/email-ingest.smoke.mjs` (`npm run test:email-ingest`, in the umbrella chain) runs the REAL Gmail sync →
+> `getAttachmentBytes` → ingest job against fake Google/Brain/sidecar servers: stable ids + `thread_id` stamp, download
+> once, type gate before download, re-sync downloads nothing, Corporate-only, kill switch, fail-soft + retry, IMAP
+> attachment function. 13 mutants red. FE: the email-citation → Inbox link is a pure helper
+> (`frontend/src/lib/emailCitation.ts`) with 7 tests incl. a FE↔BE prefix contract check. Fast lane `:8004` verified
+> live (one Assistant turn = one E4B request). **Not verified:** a REAL mailbox; the IMAP wire protocol (imapflow); the
+> anchor rendered in a browser. One unexplained `test:sync` flake (1 in ~35, not reproducible). RULE: mutate-in-place
+> needs retried, hash-checked restores on Windows — a bare `finally` once left `sync.ts` mutated. Details: `STATUS.md`.
+
+> 🟢 **2026-10-04 THE LOGON TASK NOW RUNS THE ONE COMMAND — a reboot restores everything (the old task had silently done
+> nothing for four hours).** `ops/shinrai-boot.ps1` is a thin wrapper: wait for Docker → `ops/shinrai-laptop-plane-up.sh`
+> **retried until the plane is complete** (the VPN is rarely up at logon; the command is idempotent) →
+> `ops/shinrai-verify.ps1` → `ops/shinrai-backup-data.ps1`; log: `~/.shinrai/stack/boot.log`. Install:
+> `ops/shinrai-autostart.ps1 -Install -ModelHost saveenas@192.168.30.206` (the box is saved to `~/.shinrai/model-host`).
+> 🔴 **The old wrapper piped the bring-up through `| ForEach-Object`; the servers it starts inherit the pipe, so it never
+> ended — and verification plus the data backup never ran (newest archive: 2026-08-30; the blob store has no second
+> copy).** RULE: never run a child that starts daemons through a PowerShell pipeline and never `Start-Process -Wait` it;
+> send output to files and wait on the launcher only (`Invoke-ShinraiBash`, `ops/shinrai-common.ps1`). Measured here:
+> processes started inside a scheduled task survive the task finishing; `ExitCode` is empty on PS 5.1 unless `.Handle`
+> is read first; `"$x:"` in a string is a 5.1-only parse error, so parse with `powershell.exe`, not pwsh.
+> `tunnel_loop_alive` now checks the pid's command line (a stale `tunnel.pid` plus Windows pid reuse would have stopped
+> the tunnel ever starting after a reboot). Verified by a real task run and stub-plane tests of the retry and timeout
+> paths; 5 new regression tests (16/16), 14 mutants red. **Not verified:** a true cold reboot; VPN-down-at-logon end
+> to end. **Open, the operator's call:** the backup is local only — no off-machine target chosen. Details: `STATUS.md`.
+
+> 🟢 **2026-10-04 EMAIL → BRAIN → ASSISTANT IS WIRED (synthetic-verified; no real mailbox connected).** Synced mail now
+> indexes itself: thread bodies as `email-thread-<id>` (`source_kind: "email"`) and document attachments through the
+> same pipeline as a Files upload (`ingestDocumentBytes()` in `routes/ingest.ts`; `lib/google/emailBrainIndex.ts` +
+> `emailAttachmentIngest.ts`), hooked into the Gmail poller and IMAP sync, fire-and-forget, Corporate-only,
+> `SHINRAI_EMAIL_INGEST=0` kills it. Bounded: ≤ 5 attachments/message, inline + small images skipped, type gate before
+> any Gmail download, dedupe by `att_<sha1(msg|name|size)>` (Gmail attachment ids are unstable). Every chunk is stamped
+> `[Email thread_id: … | Subject: …]` because `email_send_reply_draft` needs a `thread_id` the model otherwise cannot
+> see (it asked questions instead of drafting; now it mints a correct pending reply — moat intact, nothing sent).
+> FE: email citations show "Open email thread" instead of loading a non-existent file. Live proof: Assistant answered
+> from a synthetic email and a synthetic attachment, both `supported`. **Not proven:** the real Gmail/IMAP hooks and
+> `getAttachmentBytes()` have never run against a mailbox; the FE link was typechecked, not seen. (The logon task used
+> to restore only part of the stack after a reboot; fixed the same day, see the entry above.) Details: `STATUS.md`.
+
+> 🟠 **2026-10-03 DOCS-VS-REALITY AUDIT + THE CURRENT SERVER IS `saveenas@192.168.30.206`, CONFIRMED
+> LIVE; CORPORATE BRING-UP STARTED, BLOCKED ON A DROPPED TUNNEL.** Full account in `STATUS.md`'s top
+> entry (same date). Short version: this branch (`feat/spark-role-bind-sku-packs`) carries **281
+> commits `main` does not have** and is the real mainline — `main` is stale, not this file. The H200
+> (`192.168.2.69`) was re-tested today and is still `Permission denied` (expired since September,
+> unchanged). The model plane is `saveenas@192.168.30.206` (RTX 2060 SUPER 8 GB + RTX 3060 12 GB,
+> Qwen3.5-9B-vision serving the "genius" role — **not** the 26B-A4B QAT this file's model doctrine
+> below still describes; the saveenas box physically cannot hold it). Five top-level bring-up docs
+> (`ops/SHINRAI-ONE-COMMAND.md`, `ops/SHINRAI-STACK-UP.md`, `docs/RUNBOOK-STARTUP.md`, `docs/
+> getting-started/development-setup.md`, `docs/deployment/gpu.md`) still pointed at the expired H200
+> / the old WS and were patched with dated banners to the current saveenas flow — none had been
+> touched since before the September pivot. The documented `SHINRAI_ALLOW_DEV_LOGIN` bypass does not
+> exist in `BE/src` at all (zero grep hits); only real `/auth/login` works now. The local dev DB had
+> the retired demo principal (`user@shinrai.shristyverse.com`) enabled and the real operator
+> disabled — backwards from the documented invariant — so a fresh `operator@shinrai.local` was
+> provisioned via `SHINRAI_OPERATOR_BOOTSTRAP_EMAIL`/`_PASSWORD_FILE` in `BE/.env` rather than logging
+> in as the demo identity. Running `ops/shinrai-laptop-plane-up.sh` brought the box fully up (verified
+> live: vlm/embed/rerank/ocr/ingest all healthy, independently re-checked over a second SSH session)
+> and brought GBrain/ingest/ASR/Core BE/Core FE/Factory-docker up locally clean — but the SSH tunnel
+> back to this laptop dropped mid-run (`Connection timed out`, looks like a VPN/FortiClient drop, not
+> a box problem) and took genius/embed/rerank + all three hermes runtimes down with it. The
+> self-healing tunnel loop is still running and will reconnect on its own; hermes will not and needs
+> a re-run once the VPN is confirmed back.
+> 🟢 **Resolved, same session — Corporate is live and verified.** VPN returned, the tunnel self-healed,
+> and a re-run of `ops/shinrai-laptop-plane-up.sh --no-remote` brought all 15 ports up with a clean
+> Factory wiring check. **Separately found a real, unrelated bug**: Core BE's `better-sqlite3` native
+> addon was built for Node 22 (`NODE_MODULE_VERSION 127`) but this machine's active `nvm` Node had
+> drifted to **v24.21.0** (`137`) — every DB call, including login, threw `internal_error`. Not a
+> tunnel symptom; would have blocked Corporate regardless. Fixed with `nvm use 22.14.0` +
+> `npm rebuild better-sqlite3` (prebuild fetched cleanly, no VS Build Tools needed) + a Core BE
+> restart. `projects/shinrai/.nvmrc` already pins `22` — it just wasn't being honored, and nothing in
+> `ops/shinrai-laptop-plane-up.sh` calls `nvm use` before starting BE/FE, so a future `nvm` default
+> bump will break this the same way again.
+> Verified live in browser as `operator@shinrai.local`: Home, **Assistant** (real grounded reply
+> through Hermes → Qwen3.5-9B on the saveenas box, 25 s, 1 memory used), Email (correct "not
+> connected" fail-soft), Calendar (correct OAuth-not-configured fail-soft), Files (GBrain: 30 docs /
+> 624 chunks / 93 % coverage) — all clean, no live errors. Full account: `STATUS.md` same date.
+
 > 🟠 **2026-09-15 THE SHAPE FAMILY IS DECIDED FROM OCR TEXT AND NEVER FROM THE DRAWING — drafted, recorded, OFF.**
 > `classify_part_family(ocr_text)` decides plate / disk / shaft / bend / tray from **strings alone** and never looks at
 > the part. That is a judgement about SHAPE made without seeing the shape, on text that arrives as `ł3.2` when the JA

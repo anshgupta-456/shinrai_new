@@ -351,6 +351,7 @@ export function FilesView({
                 locale === "ja" ? `解析・索引中 ${name}…` : `Parsing and indexing ${name}…`,
             processingBadge: locale === "ja" ? "解析中" : "Processing",
             failedBadge: locale === "ja" ? "失敗" : "Failed",
+            retryingBadge: locale === "ja" ? "再試行待ち" : "Will retry",
             indexedBadge: (n: number) =>
                 locale === "ja"
                     ? `${n}チャンク索引済み`
@@ -705,9 +706,18 @@ export function FilesView({
                                 {status === "processing" && (
                                     <span className="files-chunks-badge">{copy.processingBadge}</span>
                                 )}
-                                {status === "failed" && (
-                                    <span className="files-chunks-badge">{copy.failedBadge}</span>
-                                )}
+                                {status === "failed" && (() => {
+                                    // a service was down: the BE runs the job again by itself (routes/ingest.ts)
+                                    const m = metaOf(r);
+                                    return (
+                                        <span
+                                            className="files-chunks-badge"
+                                            title={typeof m.reason === "string" ? m.reason : undefined}
+                                        >
+                                            {m.retryable === true ? copy.retryingBadge : copy.failedBadge}
+                                        </span>
+                                    );
+                                })()}
                                 <div className="files-file-actions">
                                     {factoryMode && caseId && !confirming && (
                                         <button

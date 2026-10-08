@@ -1,0 +1,12 @@
+[
+  {
+    "part_id": "part_1",
+    "label": null,
+    "quantity": 1,
+    "pages": [
+      "page_001"
+    ],
+    "handed": false,
+    "union_evidence": []
+  }
+]

@@ -26,6 +26,7 @@ import type { Product } from "../product.ts";
 import type { CalendarEventRow, InboxMessageRow } from "../../types/shinraiDb.d.ts";
 import { bareAddress, sameAddress } from "./triage.ts";
 import { medianReplyHours, subjectTokens } from "./inboxHealth.ts";
+import { mailboxAddress } from "./mailbox.ts";
 
 /** How far either side of now a calendar event can be and still be "related". */
 const EVENT_WINDOW_MS = 14 * 86_400_000;
@@ -130,7 +131,7 @@ export function buildThreadContext(
 
     const nowIso = opts.nowIso ?? new Date().toISOString();
     const now = Date.parse(nowIso);
-    const myAddress = h.getGoogleAccount()?.email ?? "";
+    const myAddress = mailboxAddress(h);
     const messages = h.listThreadMessages(threadId);
 
     /* ── people in the thread ───────────────────────────────────────────── */

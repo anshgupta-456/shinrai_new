@@ -54,7 +54,15 @@ _TEXT_EXTENSIONS = frozenset(
     {"txt", "md", "json", "yaml", "yml", "xml", "log", "ini", "conf", "toml"}
 )
 _SAFE_EXT = re.compile(r"^[a-z0-9]{1,8}$")
-_IMAGE_EXTENSIONS = frozenset({"png", "jpg", "jpeg", "webp", "bmp", "tif", "tiff"})
+_IMAGE_EXTENSIONS = frozenset({"png", "jpg", "jpeg", "webp", "bmp", "tif", "tiff", "gif"})
+# How LiteParse reports an OCR server it could not REACH (refused, timed out, unresolvable): a fact about the
+# service, not the page. Anything else under "OCR failed" means the server answered and refused the page.
+_OCR_UNREACHABLE_MARKERS = ("error sending request", "connection refused", "timed out", "dns error", "connect error")
+
+
+def _ocr_unreachable(exc: BaseException) -> bool:
+    msg = str(exc).lower()
+    return "ocr failed" in msg and any(marker in msg for marker in _OCR_UNREACHABLE_MARKERS)
 _TESSERACT_FALLBACK = os.environ.get("SHINRAI_TESSERACT_FALLBACK", "0") == "1"
 _TESSERACT_LANG = os.environ.get("SHINRAI_TESSERACT_LANG", "eng")
 _TESSERACT_TIMEOUT_S = float(os.environ.get("SHINRAI_TESSERACT_TIMEOUT", "20"))
@@ -160,8 +168,10 @@ class LiteParseTextParser:
         *,
         dpi: float = DEFAULT_DPI,
         max_pages: int = MAX_PAGES,
+        ocr: bool = True,
     ) -> None:
-        self.ocr_server_url = ocr_server_url or os.environ.get("SHINRAI_OCR_URL") or None
+        # ocr=False: no OCR at all, whatever SHINRAI_OCR_URL says (None alone falls back to the env).
+        self.ocr_server_url = (ocr_server_url or os.environ.get("SHINRAI_OCR_URL") or None) if ocr else None
         self.dpi = dpi
         self.max_pages = max_pages
 
@@ -208,16 +218,25 @@ class LiteParseTextParser:
             pil.load()
         except Exception as exc:  # noqa: BLE001
             raise GuardRejection(422, "unreadable image", "画像を読み込めません") from exc
-        check_pixel_budget(pil.width, pil.height, 72.0)
+        # A TIFF's frames are PAGES — a fax is one file of several — so each becomes a page. A GIF's or WebP's
+        # frames are animation: only the first is the picture.
+        n_frames = int(getattr(pil, "n_frames", 1) or 1) if (pil.format or "").upper() == "TIFF" else 1
+        check_page_count(n_frames)
+        frames = []
+        for i in range(n_frames):
+            pil.seek(i)
+            check_pixel_budget(pil.width, pil.height, 72.0)
+            frames.append(pil.convert("RGB"))
 
         pdf = pdfium.PdfDocument.new()
         try:
-            img = pdfium.PdfImage.new(pdf)
-            img.set_bitmap(pdfium.PdfBitmap.from_pil(pil.convert("RGB")))
-            img.set_matrix(pdfium.PdfMatrix().scale(pil.width, pil.height))
-            page = pdf.new_page(pil.width, pil.height)
-            page.insert_obj(img)
-            page.gen_content()
+            for frame in frames:
+                img = pdfium.PdfImage.new(pdf)
+                img.set_bitmap(pdfium.PdfBitmap.from_pil(frame))
+                img.set_matrix(pdfium.PdfMatrix().scale(frame.width, frame.height))
+                page = pdf.new_page(frame.width, frame.height)
+                page.insert_obj(img)
+                page.gen_content()
             buf = _io.BytesIO()
             pdf.save(buf)
         finally:
@@ -228,7 +247,8 @@ class LiteParseTextParser:
         # information, and it blew every image > ~2.9MP past the pixel budget
         # (413 on ordinary smartphone/scan photos — found by the NDL eval).
         parsed = self._native_image_parser().parse(buf.getvalue(), "wrapped-image.pdf")
-        parsed.parser_meta["image_px"] = [pil.width, pil.height]
+        parsed.parser_meta["image_px"] = [frames[0].width, frames[0].height]
+        parsed.parser_meta["image_frames"] = len(frames)
         return parsed
 
     def _parse_image_via_tesseract(self, data: bytes) -> ParsedDocument:
@@ -354,6 +374,22 @@ class LiteParseTextParser:
             },
         )
 
+    def _parse_without_ocr(self, data: bytes, filename: str) -> ParsedDocument:
+        """The OCR server could not be reached — a fact about the service, not the document. Read what the file
+        holds without it: a page with a text layer is read from that layer; a file without one (a scan, an image)
+        cannot be read until OCR is back, which is a 503 the caller retries, never a verdict on the file."""
+        offline = LiteParseTextParser(dpi=self.dpi, max_pages=self.max_pages, ocr=False)
+        try:
+            doc = offline.parse(data, filename)
+        except OcrUnavailable as exc:
+            raise GuardRejection(
+                503,
+                "document appears scanned and the OCR service is unreachable; try again later",
+                "スキャン文書のようですが、OCR サービスに接続できません。しばらくしてから再試行してください",
+            ) from exc
+        doc.parser_meta["ocr_unavailable"] = True
+        return doc
+
     def _native_image_parser(self) -> "LiteParseTextParser":
         """Sibling parser that rasterizes wrapped images at native (72 dpi on
         a 1pt=1px page) resolution; identity when already at 72."""
@@ -399,6 +435,8 @@ class LiteParseTextParser:
                 path.write_bytes(data)
                 result = self._engine(render_dpi).parse(path)
         except Exception as exc:  # noqa: BLE001
+            if self.ocr_server_url and _ocr_unreachable(exc):
+                return self._parse_without_ocr(data, filename)
             if "ocr failed" in str(exc).lower():
                 # the OCR hop refused/failed the page (e.g. its transport cap)
                 # — an input-shaped failure, never a 500 traceback

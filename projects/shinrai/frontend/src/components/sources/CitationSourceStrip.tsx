@@ -3,6 +3,7 @@
 import type { AnswerCitation, CitationVerification } from "@core-events";
 import { TrustScoreBadge } from "@/components/chat/TrustScoreBadge";
 import { useApp } from "@/lib/app-context";
+import { citationWhereLabel } from "@/lib/transcriptCitation";
 
 /** Compact horizontal source chips — one row, opens the fly-in on click. */
 export function CitationSourceStrip({
@@ -41,7 +42,7 @@ export function CitationSourceStrip({
                             <span className="citation-ref">[{c.ref}]</span>
                             <span className="citation-source-chip__title">{c.title}</span>
                             <span className="citation-source-chip__page">
-                                {messages.page} {c.page_start}
+                                {citationWhereLabel(c, { page: messages.page, transcript: messages.citationTranscript })}
                             </span>
                             {verification && (
                                 <TrustScoreBadge

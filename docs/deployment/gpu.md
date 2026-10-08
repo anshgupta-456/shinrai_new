@@ -9,9 +9,22 @@ tags:
 
 # GPU & Models
 
-Every model runs on the site's own GPU. The reference box is an **RTX 6000 Ada (48 GB)**
-workstation; a client site needs a ~48 GB-class GPU (the genius alone is ~42 GB in the
-26B serving profile per `docs/ARCHITECTURE-PRODUCT-SPLIT.md`).
+Every model runs on the site's own GPU. The target reference box for a client site is a
+**~48 GB-class GPU** (the genius alone is ~42 GB in the 26B serving profile per
+`docs/ARCHITECTURE-PRODUCT-SPLIT.md`) — but **that is not what this project is currently running
+on.** See the 2026-10-03 note below before trusting the model inventory table.
+
+!!! warning "2026-10-03 — current dev GPU box is NOT 48 GB-class; genius is currently Qwen3.5-9B"
+    The 48 GB reference workstation (`shristyverse-win`) and the H200 (account expired 2026-09,
+    still unreachable) are both out of the loop right now. The live model plane for day-to-day dev
+    is **`saveenas@192.168.30.206`** — 20 cores / 188 GB RAM / **RTX 2060 SUPER 8 GB + RTX 3060
+    12 GB**, nowhere near enough VRAM for the 26B-A4B genius profile below. Until a 48 GB-class host
+    is back in the loop, the "genius" role (agent turns, QA reverify, Factory vision) resolves to
+    **Qwen3.5-9B + mmproj** on the 3060, reached at local `:8910` through a tunnel started by
+    `ops/shinrai-laptop-plane-up.sh` (see `ops/SHINRAI-ONE-COMMAND.md`).
+    bge-m3 / bge-reranker-v2-m3 run on the 2060 SUPER; PaddleOCR runs CPU-side on the same box. The
+    table below documents the **target production profile** on a real 48 GB card, not the current
+    interim dev setup — do not assume `:8003`/`:8090` or the 26B are actually reachable today.
 
 ## Model inventory
 

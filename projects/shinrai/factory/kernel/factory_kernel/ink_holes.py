@@ -59,6 +59,13 @@ class InkHoles:
             "callout_count": self.callout_count,
             "callout_diameter": self.callout_diameter,
             "notes": list(self.notes),
+            # Each hole's size and where the size came from, kept on the record because a
+            # hole feature has no field for it (standing_notes K5 reads this).
+            "measured": [
+                {"id": f.get("id"), "diameter": f.get("diameter"),
+                 "diameter_source": f.get("diameter_source")}
+                for f in self.features if isinstance(f, dict)
+            ],
         }
 
 

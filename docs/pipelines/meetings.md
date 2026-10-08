@@ -257,8 +257,11 @@ sequenceDiagram
 2. Cap `meeting_id` to **120** chars; filename to **200**; raw body max **250 MiB**.
 3. Resolve extension via `resolveMeetingAudioExt` — unsupported → **415** `unsupported_format`.
 4. `putBlob` + optional `warmPlaybackCache` (fail-soft if blob fails).
-5. `insertFile` with `kind: recording`, `meta.status: transcribing`, optional `blob_ext`.
-6. Fire-and-forget `transcribeJob`; respond **202** with recording row.
+5. `insertFile` with `kind: recording`, `meta.status: transcribing`, optional `blob_ext`, and `asr_language`
+   when `lang` was given (what was asked for, so a job resumed after a restart asks for the same).
+6. Fire-and-forget `transcribeJob`; respond **202** with recording row. A Core restart before it finishes does
+   not strand the row: Core runs the job again from the stored blob when it starts
+   (`lib/interruptedJobs.ts`; see [Ingest → After a restart](ingest.md#after-a-restart)).
 
 **FE upload:** Uses `agentApiBase()` direct URL (not Next rewrite) to avoid proxy size/timeout limits; client-side cap **240 MiB**.
 
@@ -284,10 +287,15 @@ sequenceDiagram
 **Engine routing** (`server.py`):
 - Pinned JA → `kotoba-whisper-v2.0-faster`.
 - Pinned EN or auto → `faster-whisper-large-v3-turbo-ct2`; if auto detects JA and duration ≤ 20min, reruns kotoba.
-- **Diarization:** `_get_diarizer()` loads **sherpa-onnx** `OfflineSpeakerDiarization` with pyannote-segmentation-3.0 ONNX + 3D-Speaker embedding — **not** HF `pyannote.audio community-1` (gated). Returns `diarization: on|off|unavailable`.
+- **Diarization:** `_get_diarizer()` loads **sherpa-onnx** `OfflineSpeakerDiarization` with pyannote-segmentation-3.0 ONNX + 3D-Speaker embedding — **not** HF `pyannote.audio community-1` (gated). Returns `diarization: on|off|unavailable`. Attribution is per WORD (a diarized request asks Whisper for word timestamps), so a segment that spans a turn change is cut at the change, and speakers are numbered in order of appearance (`S1`, `S2`, …). Staged on this laptop since 2026-10-06; see [ASR → Speaker attribution](../services/asr.md).
 - **QTA prep:** `audio_util.prepare_for_whisper` runs **ffmpeg only for `.qta`** → 16 kHz mono WAV before whisper.
 
-**Concurrency:** `_engine_lock` — one transcription at a time on CPU box; work in `run_in_threadpool`.
+**Concurrency:** a bounded semaphore admits `SHINRAI_ASR_MAX_CONCURRENCY` transcriptions (1 on CPU, 4 on CUDA);
+a newcomer waits up to `SHINRAI_ASR_ADMIT_TIMEOUT_S` (10 s) and is then refused with **503** "transcription
+capacity reached — retry shortly"; work in `run_in_threadpool`. The two background callers (this job and the Files
+audio lane) wait that out: `lib/asrTranscribe.ts` retries a 503 every `SHINRAI_ASR_BUSY_RETRY_MS` (5 s) for up to
+20 min, so a recording uploaded while another is transcribing is no longer failed. Live caption windows and
+dictation still fail fast; someone is waiting on those.
 
 **Sources:**
 - `projects/shinrai/asr/shinrai_asr/server.py` (lines 63–108 diarizer; 182–283 transcribe; note docstring lines 12–13 are stale vs implementation)
@@ -555,6 +563,8 @@ Returns `models_staged`, `diarization` state (`unloaded|ready|unavailable`).
   "meeting_id": "<event_id>",
   "status": "transcribing|done|failed",
   "blob_ext": ".webm",
+  "asr_language": "ja",
+  "resume_count": 1,
   "duration_s": 3600,
   "reason": "asr 503: ..."
 }
@@ -748,8 +758,10 @@ Playback failure → `503` `{ error: "playback_unavailable" }` → FE shows `mes
 |-----------|-------------|
 | Empty body | 400 `bad_request` |
 | Bad extension | 415 `unsupported_format` |
+| ASR busy (503) | retried every 5 s for up to 20 min; still 503 after that → failed as below |
 | ASR non-OK | recording `status: failed`, reason `asr {status}: …` |
 | Job exception | recording `status: failed`, reason message |
+| Core restarted mid-job | run again from the blob at the next start (`resume_count` in meta); no blob, or interrupted 3 times → `failed`, reason says why |
 | Blob put fails | transcript still attempted; no `blob_ext` → playback 404 |
 
 ### 12.2 Minutes generate

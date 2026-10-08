@@ -21,6 +21,7 @@ import { openNs } from "../nsDb.ts";
 import type { Product } from "../product.ts";
 import type { EmailAiCacheRow } from "../../types/shinraiDb.d.ts";
 import { parseUiLocale, type UiLocale } from "./triage.ts";
+import { mailboxAddress } from "./mailbox.ts";
 import {
     classifyThread,
     countBuckets,
@@ -133,8 +134,7 @@ export function buildBriefing(
     const limit = Math.min(Math.max(Number(opts.limit) || 50, 1), 200);
 
     const h = openNs(tenantId, product);
-    const account = h.getGoogleAccount();
-    const myAddress = account?.email ?? "";
+    const myAddress = mailboxAddress(h);
     const threads = h.listInboxThreads(limit);
 
     const latestByThread = h.mapLatestMessageIdsForThreads(threads.map((t) => t.thread_id));

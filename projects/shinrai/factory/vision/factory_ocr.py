@@ -364,6 +364,11 @@ def ingest_read_is_empty(payload: dict[str, Any]) -> bool:
 
 
 def enrich_payload_with_doc_md(payload: dict[str, Any], markdown: str, lane: str) -> dict[str, Any]:
+    # The doc lane writes φ as LaTeX (`$\phi$24.5`), which no reader downstream parses;
+    # normalized once, here, where every doc-lane text enters the job.
+    from factory_kernel.merge import normalize_symbols
+
+    markdown = normalize_symbols(markdown)
     out = dict(payload)
     chunks = list(out.get("chunks") or [])
     chunks.insert(
@@ -708,6 +713,9 @@ def _fallback_disk_ir(
         "metadata": {
             "ocr_text": text[:4000],
             "vision_degraded": True,
+            # The record the standing note is derived from: built from OCR alone, with
+            # no vision read and no Pipeline A geometry (audit 2026-09-24, A3).
+            "ocr_only_fallback": True,
             "fugu": True,
             "part_family": "disk",
             "ocr_outline_source": "ocr_diameter",
@@ -911,6 +919,7 @@ def fallback_ir_from_ocr(
         "ops": [],
         "metadata": {
             "ocr_text": text[:4000], "vision_degraded": True, "fugu": True,
+            "ocr_only_fallback": True,
             "outline_source": "measured_contour" if l_points else "extent_pair",
         },
     }

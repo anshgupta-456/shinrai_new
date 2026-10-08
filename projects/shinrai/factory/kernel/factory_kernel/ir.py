@@ -252,6 +252,21 @@ Dimension = Annotated[
 ]
 
 
+#: Where a feature's position came from -- see `HoleFeature.position_source` for what
+#: each value means. One closed set for every positioned feature, so a value a builder
+#: may emit for a hole is valid for a cut-out too.
+PositionSource = Literal[
+    "read",
+    "vlm_proposed",
+    "margin_pitch_chain",
+    "chain_grid",
+    "pitch_centred",
+    "callout_layout",
+    "midline_default",
+    "snapped",
+]
+
+
 class HoleFeature(BaseModel):
     kind: Literal["hole"] = "hole"
     id: str
@@ -295,16 +310,7 @@ class HoleFeature(BaseModel):
     #: built dicts and never validated them; every drawing that stated a hole pitch
     #: produced `ir: null` (MEASURED 2026-09-11). Anything added to the builders must be
     #: added here, and tests/test_every_provenance_is_valid.py fails if it is not.
-    position_source: Literal[
-        "read",
-        "vlm_proposed",
-        "margin_pitch_chain",
-        "chain_grid",
-        "pitch_centred",
-        "callout_layout",
-        "midline_default",
-        "snapped",
-    ] = "read"
+    position_source: PositionSource = "read"
 
 
 #: The ``position_source`` values that mean THIS PIPELINE chose the place, because
@@ -334,6 +340,9 @@ class RectCutoutFeature(BaseModel):
     corner: Vec2 = Field(default=[0.0, 0.0])
     width: float = Field(gt=0)
     height: float = Field(gt=0)
+    #: A window had no provenance at all, so one the vision model placed was cut as if
+    #: it had been read, and satisfied the cut-out gate by existing (audit 2026-09-24, B3).
+    position_source: PositionSource = "read"
 
 
 # The full manufacturing-feature vocabulary the extractor may recognise. The

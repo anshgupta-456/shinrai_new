@@ -1,0 +1,31 @@
+[
+  {
+    "primitive": "obround",
+    "XL": 0.0,
+    "YL": 0.0,
+    "angle": 170.13710021972656,
+    "count": 1,
+    "pitch": 0.0,
+    "offsetX": 0.0,
+    "offsetY": 0.0,
+    "pattern": "single"
+  },
+  {
+    "primitive": "obround",
+    "XL": 0.0,
+    "YL": 0.0,
+    "angle": 5.343382835388184,
+    "count": 1,
+    "pitch": 0.0,
+    "offsetX": 0.0,
+    "offsetY": 0.0,
+    "pattern": "single"
+  },
+  {
+    "primitive": "rectangle",
+    "XL": 80.0,
+    "YL": 50.0,
+    "angle": 0.0,
+    "pattern": "single"
+  }
+]

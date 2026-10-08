@@ -20,6 +20,9 @@ import * as gcal from "./calendar.ts";
 import { triageInboxOnce } from "./triage.ts";
 import { syncImapInboxOnce } from "../imap/imapClient.ts";
 import { mergeDrawingLabel, scanThreadForDrawings } from "../drawingEmailHook.ts";
+import { catchUpEmailBrainIndex } from "./emailBrainIndex.ts";
+import { autoDraftReplies } from "./replyDraft.ts";
+import { ingestGmailAttachments } from "./emailAttachmentIngest.ts";
 import type { ShinraiHandle } from "../../types/shinraiDb.d.ts";
 
 /** Subset used by Gmail thread persist (Core Handle or local-first catalog). */
@@ -43,7 +46,7 @@ function toJson(v: unknown): string {
 export function upsertThreadDetail(
     h: InboxWriteHandle,
     detail: gmail.InboxThreadDetail,
-    ctx?: { tenantId: string; product: Product },
+    ctx?: { tenantId: string; product: Product; accessToken?: string },
 ): void {
     const msgs = detail.messages;
     const last = msgs.at(-1);
@@ -79,6 +82,18 @@ export function upsertThreadDetail(
             body_text: m.body_text,
             body_html: m.body_html ?? "",
         });
+    }
+    // Fire-and-forget: this thread is now pending for the Brain (its newest message moved), and the catch-up
+    // indexes it — and whatever an earlier outage left behind — so the Assistant can retrieve and cite it. Never
+    // awaited here: Brain indexing can take seconds and must not slow down (or fail) the sync loop; the catch-up
+    // never throws, runs once per namespace at a time, and no-ops when grounding is off.
+    if (ctx) {
+        void catchUpEmailBrainIndex(ctx.tenantId, ctx.product);
+        // Attachments only when the caller holds a token (the sync poller does): each one is a
+        // Gmail API call, and this thread is already inside the poller's capped full-fetch set.
+        if (ctx.accessToken) {
+            void ingestGmailAttachments(ctx.tenantId, ctx.product, ctx.accessToken, detail);
+        }
     }
 }
 
@@ -132,7 +147,7 @@ export async function syncInboxOnce(
     }
 
     for (const tid of threadIds) {
-        upsertThreadDetail(h, await gmail.getThread(token, tid), { tenantId, product });
+        upsertThreadDetail(h, await gmail.getThread(token, tid), { tenantId, product, accessToken: token });
     }
 
     const profile = await gmail.getProfile(token);
@@ -180,6 +195,68 @@ export async function syncCalendarOnce(
     return events.length;
 }
 
+/** The three steps of one tick for one mailbox. Injected so their order and isolation are testable. */
+export interface MailboxTickSteps {
+    /** Pull the delta into the store; resolves to the log line, throws when the sync failed. */
+    sync(): Promise<string>;
+    triage(): Promise<{ triaged: number; suggested: number }>;
+    catchUp(): Promise<unknown>;
+    /** Background reply drafts (replyDraft.ts autoDraftReplies); last, so the Brain already holds the newest mail. */
+    draft?(): Promise<{ drafted: number }>;
+    log(msg: string): void;
+}
+
+/**
+ * One tick for one mailbox: sync, then triage, then the Brain catch-up, then background reply drafts. Each step is
+ * isolated from the others, and the tick never throws.
+ *
+ * Triage and the catch-up read the STORE, not this tick's delta, so they run whether or not the sync succeeded:
+ * triage used to run only after a successful sync, and while a mailbox's server was unreachable (the VPN, DNS, the
+ * server itself) the mail synced before the outage was never triaged.
+ */
+export async function runMailboxTick(
+    label: string,
+    steps: MailboxTickSteps,
+    opts: { triage: boolean; failurePrefix: string; isNotConnected?: (err: unknown) => boolean },
+): Promise<void> {
+    let synced: string | null = null;
+    try {
+        synced = await steps.sync();
+    } catch (err) {
+        if (opts.isNotConnected?.(err)) return;
+        // fail-soft + quota-aware: 429s just wait for the next jittered tick
+        steps.log(`${label}: ${opts.failurePrefix} (isolated): ${(err as Error).message?.slice(0, 200)}`);
+    }
+    let tri = "";
+    if (opts.triage) {
+        try {
+            const tr = await steps.triage();
+            if (tr.triaged > 0) tri = ` · triaged ${tr.triaged}`;
+            if (tr.suggested > 0) tri += ` · suggested ${tr.suggested}`;
+        } catch (err) {
+            // A model outage: these messages are retried next tick (nothing was cached for them).
+            steps.log(`${label}: triage skipped (isolated): ${(err as Error).message?.slice(0, 200)}`);
+        }
+    }
+    try {
+        await steps.catchUp();
+    } catch (err) {
+        steps.log(`${label}: brain catch-up failed (isolated): ${(err as Error).message?.slice(0, 200)}`);
+    }
+    if (steps.draft) {
+        try {
+            const d = await steps.draft();
+            if (d.drafted > 0) tri += ` · drafted ${d.drafted}`;
+        } catch (err) {
+            steps.log(`${label}: reply drafting skipped (isolated): ${(err as Error).message?.slice(0, 200)}`);
+        }
+    }
+    if (synced !== null) steps.log(`${label}: ${synced}${tri}`);
+    else if (tri) steps.log(`${label}: from the store${tri}`);
+}
+
+const triageOn = () => process.env.SHINRAI_TRIAGE_ENABLED !== "0";
+
 let loopStarted = false;
 
 /** Boot-time poller: every connected Google namespace, jittered, fail-soft. */
@@ -194,38 +271,45 @@ export function startSyncLoop(): void {
     const tick = async () => {
         const n = agentParallelism();
         await runBounded(listAllGoogleAccountNamespaces(), n, async (ns) => {
-            try {
-                const [r, cal] = await Promise.all([
-                    syncInboxOnce(ns.tenant_id, ns.product),
-                    syncCalendarOnce(ns.tenant_id, ns.product),
-                ]);
-                let tri = "";
-                if (process.env.SHINRAI_TRIAGE_ENABLED !== "0") {
-                    const tr = await triageInboxOnce(ns.tenant_id, ns.product);
-                    if (tr.triaged > 0) tri = ` · triaged ${tr.triaged}`;
-                    if (tr.suggested > 0) tri += ` · suggested ${tr.suggested}`;
-                }
-                log(`${ns.tenant_id}/${ns.product}: inbox ${r.mode} ${r.threads_synced} threads · calendar ${cal} events${tri}`);
-            } catch (err) {
-                if (err instanceof GoogleNotConnectedError) return;
-                // fail-soft + quota-aware: 429s just wait for the next jittered tick
-                log(`${ns.tenant_id}/${ns.product}: sync failed (isolated): ${(err as Error).message?.slice(0, 200)}`);
-            }
+            await runMailboxTick(
+                `${ns.tenant_id}/${ns.product}`,
+                {
+                    sync: async () => {
+                        const [r, cal] = await Promise.all([
+                            syncInboxOnce(ns.tenant_id, ns.product),
+                            syncCalendarOnce(ns.tenant_id, ns.product),
+                        ]);
+                        return `inbox ${r.mode} ${r.threads_synced} threads · calendar ${cal} events`;
+                    },
+                    triage: () => triageInboxOnce(ns.tenant_id, ns.product),
+                    // Whether or not this tick synced: threads an earlier Brain outage left unindexed get another try.
+                    catchUp: () => catchUpEmailBrainIndex(ns.tenant_id, ns.product),
+                    draft: () => autoDraftReplies(ns.tenant_id, ns.product),
+                    log,
+                },
+                {
+                    triage: triageOn(),
+                    failurePrefix: "sync failed",
+                    isNotConnected: (err) => err instanceof GoogleNotConnectedError,
+                },
+            );
         });
         // On-prem IMAP namespaces (separate vault); fail-soft + triage like Gmail.
         await runBounded(listAllImapAccountNamespaces(), n, async (ns) => {
-            try {
-                const r = await syncImapInboxOnce(ns.tenant_id, ns.product);
-                let tri = "";
-                if (process.env.SHINRAI_TRIAGE_ENABLED !== "0") {
-                    const tr = await triageInboxOnce(ns.tenant_id, ns.product);
-                    if (tr.triaged > 0) tri = ` · triaged ${tr.triaged}`;
-                    if (tr.suggested > 0) tri += ` · suggested ${tr.suggested}`;
-                }
-                log(`${ns.tenant_id}/${ns.product}: imap ${r.mode} ${r.messages_synced} messages${tri}`);
-            } catch (err) {
-                log(`${ns.tenant_id}/${ns.product}: imap sync failed (isolated): ${(err as Error).message?.slice(0, 200)}`);
-            }
+            await runMailboxTick(
+                `${ns.tenant_id}/${ns.product}`,
+                {
+                    sync: async () => {
+                        const r = await syncImapInboxOnce(ns.tenant_id, ns.product);
+                        return `imap ${r.mode} ${r.messages_synced} messages`;
+                    },
+                    triage: () => triageInboxOnce(ns.tenant_id, ns.product),
+                    catchUp: () => catchUpEmailBrainIndex(ns.tenant_id, ns.product),
+                    draft: () => autoDraftReplies(ns.tenant_id, ns.product),
+                    log,
+                },
+                { triage: triageOn(), failurePrefix: "imap sync failed" },
+            );
         });
         const jitter = baseS * (0.8 + Math.random() * 0.4);
         timer = setTimeout(() => void tick(), jitter * 1000);

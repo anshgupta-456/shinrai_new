@@ -15,15 +15,22 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import json
 import os
 import re
+import time
 from pathlib import Path
 from typing import Any
 
 import httpx
 
 from doc_vision_markdown import DEFAULT_DOC_URL, DEFAULT_MODEL, TIMEOUT_S, _mime
-from factory_kernel.document_context import doc_text_looped, score_page_for_drawing
+from factory_kernel.document_context import (
+    counts_toward_loop,
+    doc_text_looped,
+    line_has_content,
+    score_page_for_drawing,
+)
 
 SKILL_PATH = Path(__file__).resolve().parent / "skills" / "doc_genius_markdown.md"
 
@@ -158,17 +165,162 @@ def _retry_temperature() -> float:
         return 0.2
 
 
-async def _ask_once(client: Any, api: str, payload: dict) -> str | None:
-    """One completion, or ``None``. Split out so the loop retry is the same question."""
-    resp = await client.post(f"{api}/chat/completions", json=payload)
-    if resp.status_code >= 400:
+#: A reply that ends in the same line, or the same block of lines, repeated this many
+#: lines running has stopped reading the page.
+#:
+#: MEASURED 2026-09-25 on 074-260702-7131-NAM (manual upload). Page 1 came back as
+#: 36,528 characters and page 4 as 28,540. Nearly all of each was one ASCII-art line,
+#: `|          |          |          |`, repeated until `max_tokens` ran out: about 2 min
+#: 45 s per page, half of an 11-minute job, spent generating a line no reader uses.
+#: `doc_text_looped` never saw it, and should not have. It skips table rules and borders
+#: on purpose, because a bordered table repeats those by design.
+LOOP_TAIL_LINES = 24
+#: The longest repeating block looked for, in lines.
+LOOP_MAX_PERIOD = 40
+#: A block with no content at all (rules, borders, pipes) is cut only after this many
+#: lines. A drawn box can repeat its border for a screenful and then carry on with the
+#: hole table, and a stop is final: whatever the model would have written after it is
+#: never read. The measured loop ran about 800 lines, so 80 still saves nearly all of it.
+LOOP_BLANK_LINES = 80
+#: A block `doc_text_looped` counts is stopped only after this many copies running. A
+#: multi-part sheet really does repeat its part table (it scores 0.125 on that check,
+#: against 0.30 to call a loop), and mid-reply, before the rest of the page dilutes it,
+#: two or three copies can briefly read higher.
+LOOP_COUNTED_COPIES = 8
+#: A repeating block of SHORT content lines (`| 10 |`, `- R5`) is not counted by
+#: `doc_text_looped` at all. Stopping it early changes no verdict downstream, but a short
+#: numeric block can repeat innocently a few times, so it has to repeat far longer first.
+LOOP_SHORT_LINES = 200
+
+
+def repeating_tail(lines: list[str]) -> tuple[int, int] | None:
+    """``(period, copies)`` of the block ``lines`` END by repeating, or ``None``.
+
+    Only the tail is looked at. A page that repeats a row in its middle and then moves on
+    has not looped; a reply that is still repeating at its end has.
+    """
+    n = len(lines)
+    for period in range(1, min(LOOP_MAX_PERIOD, n // 3) + 1):
+        unit = lines[n - period:]
+        copies, start = 1, n - period
+        while start - period >= 0 and lines[start - period:start] == unit:
+            copies += 1
+            start -= period
+        if copies >= 3 and copies * period >= LOOP_TAIL_LINES:
+            return period, copies
+    return None
+
+
+def loop_cut(lines: list[str]) -> tuple[str, int, int] | None:
+    """Where to stop a reply that has started repeating itself.
+
+    Returns ``(text to keep, period, copies)``, or ``None`` to keep reading. ``lines`` are
+    the reply's COMPLETE lines so far, as generated.
+
+    The cut is only ever made where letting the model run on to ``max_tokens`` would not
+    change what any reader downstream concludes:
+
+    * a block with NO content at all (rules, borders, pipes, blank runs) is cut back to
+      one copy after `LOOP_BLANK_LINES`. `doc_text_looped` and every number-miner skip
+      those lines already;
+    * a block `doc_text_looped` COUNTS is stopped only after `LOOP_COUNTED_COPIES`
+      copies AND once that check already calls the reply looped. More copies only push
+      its ratio higher, so the verdict (re-read once off greedy, then discard) is the one
+      the full reply would have got. The copies are kept so the caller can still see it;
+    * a block of short content lines, which that check does not count, is stopped after
+      `LOOP_SHORT_LINES` and kept as generated.
+    """
+    tail = repeating_tail([ln.rstrip() for ln in lines])
+    if tail is None:
         return None
-    body = resp.json()
-    choice = body.get("choices") or [{}]
-    msg = (choice[0] or {}).get("message") or {}
-    text = str(msg.get("content") or "").strip()
-    if not text and msg.get("reasoning_content"):
-        text = str(msg["reasoning_content"]).strip()
+    period, copies = tail
+    unit = lines[-period:]
+    if not any(line_has_content(ln) for ln in unit):
+        if copies * period < LOOP_BLANK_LINES:
+            return None
+        keep = lines[: len(lines) - period * (copies - 1)]
+        return "\n".join(keep), period, copies
+    if any(counts_toward_loop(ln) for ln in unit):
+        if copies < LOOP_COUNTED_COPIES:
+            return None
+        text = "\n".join(lines)
+        return (text, period, copies) if doc_text_looped(text)[0] else None
+    if copies * period >= LOOP_SHORT_LINES:
+        return "\n".join(lines), period, copies
+    return None
+
+
+async def _ask_once(
+    client: Any,
+    api: str,
+    payload: dict,
+    *,
+    label: str = "",
+    notes: dict | None = None,
+) -> str | None:
+    """One completion, or ``None``. Split out so the loop retry is the same question.
+
+    STREAMED, so a reply that has started repeating itself can be stopped where it
+    started instead of running on to ``max_tokens`` (see `loop_cut`). Leaving the stream
+    closes the connection, and the model server abandons the generation. That matters
+    twice over on a single-slot plane: the next page waits for the slot either way.
+
+    The old whole-request timeout is kept. A reply still arriving after ``FUSE_TIMEOUT``
+    seconds gives ``None``, as the non-streamed request's timeout did.
+    """
+    started = time.monotonic()
+    lines: list[str] = []
+    partial = ""
+    reasoning: list[str] = []
+    cut: tuple[str, int, int] | None = None
+    body = dict(payload, stream=True)
+    async with client.stream("POST", f"{api}/chat/completions", json=body) as resp:
+        if resp.status_code >= 400:
+            return None
+        async for event in resp.aiter_lines():
+            if time.monotonic() - started > FUSE_TIMEOUT:
+                return None
+            if not event.startswith("data:"):
+                continue
+            data = event[5:].strip()
+            if data == "[DONE]":
+                break
+            try:
+                chunk = json.loads(data)
+            except ValueError:
+                continue
+            choice = (chunk.get("choices") or [{}])[0] or {}
+            delta = choice.get("delta") or {}
+            if delta.get("reasoning_content"):
+                reasoning.append(str(delta["reasoning_content"]))
+            piece = delta.get("content")
+            if not piece:
+                continue
+            partial += str(piece)
+            if "\n" not in partial:
+                continue
+            *done, partial = partial.split("\n")
+            lines.extend(done)
+            cut = loop_cut(lines)
+            if cut is not None:
+                break
+    if cut is not None:
+        text, period, copies = cut
+        print(
+            f"[factory] doc_lane {label or 'page'} was repeating a {period}-line block "
+            f"({copies} copies); stopped at {len(text)} chars "
+            f"after {time.monotonic() - started:.0f}s",
+            flush=True,
+        )
+        if notes is not None:
+            notes["repetition_stopped"] = {
+                "period": period, "copies": copies, "kept_chars": len(text),
+            }
+        text = text.strip()
+    else:
+        text = "\n".join([*lines, partial]).strip()
+    if not text and reasoning:
+        text = "".join(reasoning).strip()
     return text or None
 
 
@@ -180,6 +332,7 @@ async def _fuse_one_page(
     total: int,
     doc_url: str,
     model: str,
+    notes: dict | None = None,
 ) -> str | None:
     base = doc_url.rstrip("/")
     if not base:
@@ -207,7 +360,8 @@ async def _fuse_one_page(
     }
     try:
         async with httpx.AsyncClient(timeout=FUSE_TIMEOUT) as client:
-            text = await _ask_once(client, api, payload)
+            label = f"page {page_num}"
+            text = await _ask_once(client, api, payload, label=label, notes=notes)
             if text is None:
                 return None
             # A PAGE THAT LOOPED AT TEMPERATURE 0 WILL LOOP AGAIN AT TEMPERATURE 0.
@@ -227,7 +381,7 @@ async def _fuse_one_page(
             if not looped or _retry_temperature() <= 0:
                 return text or None
             retry = dict(payload, temperature=_retry_temperature())
-            second = await _ask_once(client, api, retry)
+            second = await _ask_once(client, api, retry, label=f"{label} re-read", notes=notes)
             if second is None:
                 return text or None
             again, _r2 = doc_text_looped(second)
@@ -277,6 +431,8 @@ async def pixelrag_doc_markdown(
     sem = asyncio.Semaphore(PAGE_CONCURRENCY)
     vision_indices = set(_vision_page_indices(ocr_slices, len(pages)))
 
+    page_notes: dict[int, dict] = {}
+
     async def _run(i: int, page_path: Path) -> tuple[int, str]:
         async with sem:
             fused = await _fuse_one_page(
@@ -286,6 +442,7 @@ async def pixelrag_doc_markdown(
                 total=len(pages),
                 doc_url=base_url,
                 model=vlm_model,
+                notes=page_notes.setdefault(i + 1, {}),
             )
         if fused:
             return i, fused
@@ -319,4 +476,11 @@ async def pixelrag_doc_markdown(
         ),
         "unlimited_ocr": bool(baseline),
     }
+    stopped = {
+        page: note["repetition_stopped"]
+        for page, note in sorted(page_notes.items())
+        if note.get("repetition_stopped")
+    }
+    if stopped:
+        meta["pages_stopped_repeating"] = stopped
     return stitched, meta

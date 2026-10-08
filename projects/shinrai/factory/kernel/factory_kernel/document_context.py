@@ -174,6 +174,18 @@ _SUBSTANTIVE_LINE = re.compile("[0-9A-Za-z\u3040-\u30ff\u4e00-\u9fff]")
 _RULE_LINE = re.compile(r"^[|+\-\s=_*]+$")
 
 
+def line_has_content(line: str) -> bool:
+    """Whether a line carries any letter, digit, kana or kanji at all."""
+    return bool(_SUBSTANTIVE_LINE.search(line or ""))
+
+
+def counts_toward_loop(line: str) -> bool:
+    """Whether `doc_text_looped` counts this line: long enough to mean something, carrying
+    content, and not a table rule or border."""
+    ln = (line or "").strip()
+    return len(ln) >= 12 and line_has_content(ln) and not _RULE_LINE.match(ln)
+
+
 def doc_text_looped(text: str) -> tuple[bool, float]:
     """``(looped, ratio)`` -- whether the document lane has fallen into repeating itself.
 
@@ -190,10 +202,7 @@ def doc_text_looped(text: str) -> tuple[bool, float]:
     part whose entire outline was fiction.
     """
     lines = [ln.strip() for ln in (text or "").splitlines()]
-    subs = [
-        ln for ln in lines
-        if len(ln) >= 12 and _SUBSTANTIVE_LINE.search(ln) and not _RULE_LINE.match(ln)
-    ]
+    subs = [ln for ln in lines if counts_toward_loop(ln)]
     if len(subs) < DOC_LOOP_MIN_LINES:
         return False, 0.0
     ratio = 1.0 - (len(set(subs)) / len(subs))

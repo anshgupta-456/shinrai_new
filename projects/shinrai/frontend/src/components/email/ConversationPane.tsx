@@ -27,7 +27,6 @@ import {
     AlertTriangle,
     Archive,
     ArrowRight,
-    CalendarPlus,
     Check,
     CheckCircle2,
     ChevronDown,
@@ -44,14 +43,17 @@ import {
 import { SiGithub, SiGooglecalendar } from "react-icons/si";
 import {
     fetchConversationSummary,
+    fetchReplyDraft,
     fetchThreadContext,
     listActions,
+    requestReplyDraft,
     setActionStatus,
     type Action,
     type ActionStatus,
     type ApiOptions,
     type ConversationSummary,
     type InboxAttachment,
+    type ReplyDraft,
     type ThreadContext,
 } from "@/lib/coreClient";
 import { Card, CardHead, ContextRow, Fact, type Loc, tr } from "@/components/email/primitives";
@@ -128,6 +130,7 @@ export function ConversationPane({
     subject,
     onClose,
     onReply,
+    onDraftReply,
     onForward,
     onArchive,
 }: {
@@ -136,6 +139,8 @@ export function ConversationPane({
     subject: ConversationSubject;
     onClose: () => void;
     onReply: () => void;
+    /** Open the compose form with an AI draft grounded in the thread and the knowledge base. */
+    onDraftReply?: (draft: ReplyDraft) => void;
     onForward: () => void;
     onArchive: () => void;
 }) {
@@ -145,6 +150,12 @@ export function ConversationPane({
     const [actions, setActions] = useState<Action[]>([]);
     const [loading, setLoading] = useState(false);
     const [asked, setAsked] = useState(false);
+    // The reply draft: one the background drafter already prepared for this thread's newest message, or one written
+    // on request. Either way it opens in the compose form for the human to edit — nothing is sent from here.
+    const [storedDraft, setStoredDraft] = useState<ReplyDraft | null>(null);
+    const [drafting, setDrafting] = useState(false);
+    const [draftFailed, setDraftFailed] = useState(false);
+    const canDraft = onDraftReply !== undefined;
 
     const threadId = subject.threadId;
 
@@ -154,16 +165,20 @@ export function ConversationPane({
         setSummary(null);
         setAsked(false);
         setTab("summary");
+        setStoredDraft(null);
+        setDraftFailed(false);
+        setDrafting(false);
         if (!opts || !threadId) return;
         let cancelled = false;
         void fetchThreadContext(opts, threadId).then((c) => !cancelled && setCtx(c));
+        if (canDraft) void fetchReplyDraft(opts, threadId).then((d) => !cancelled && setStoredDraft(d));
         void listActions(opts, { status: ["suggested", "accepted", "scheduled"], limit: 100 }).then(
             (all) => !cancelled && setActions(all.filter((a) => a.source_reference.id === threadId)),
         );
         return () => {
             cancelled = true;
         };
-    }, [opts, threadId]);
+    }, [opts, threadId, canDraft]);
 
     const loadSummary = useCallback(async () => {
         if (!opts || !threadId) return;
@@ -172,6 +187,24 @@ export function ConversationPane({
         setSummary(await fetchConversationSummary(opts, threadId));
         setLoading(false);
     }, [opts, threadId]);
+
+    const draftReply = useCallback(async () => {
+        if (!opts || !threadId || !onDraftReply || drafting) return;
+        if (storedDraft) {
+            onDraftReply(storedDraft);
+            return;
+        }
+        setDrafting(true);
+        setDraftFailed(false);
+        const draft = await requestReplyDraft(opts, threadId);
+        setDrafting(false);
+        if (!draft) {
+            setDraftFailed(true);
+            return;
+        }
+        setStoredDraft(draft);
+        onDraftReply(draft);
+    }, [opts, threadId, onDraftReply, drafting, storedDraft]);
 
     const decide = useCallback(
         async (id: string, status: ActionStatus) => {
@@ -361,15 +394,59 @@ export function ConversationPane({
                         <div className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
                             {t("Suggested actions", "提案アクション")}
                         </div>
+                        {storedDraft?.cached && (
+                            <div className="mb-3 rounded-lg border border-indigo-100 bg-indigo-50/60 px-3 py-2">
+                                <div className="flex items-center gap-1.5 text-[11px] font-semibold text-indigo-700">
+                                    <Sparkles className="h-3.5 w-3.5" />
+                                    {t("AI reply draft ready", "AIの返信下書きがあります")}
+                                    {storedDraft.citations.length > 0 && (
+                                        <span className="font-normal text-indigo-500">
+                                            {"· "}
+                                            {t(
+                                                `grounded on ${storedDraft.citations.length} source(s)`,
+                                                `${storedDraft.citations.length} 件の資料に基づく`,
+                                            )}
+                                        </span>
+                                    )}
+                                </div>
+                                <p className="mt-1 line-clamp-2 whitespace-pre-line text-xs text-slate-600">{storedDraft.body}</p>
+                            </div>
+                        )}
                         <div className="flex flex-wrap gap-2">
-                            <Action_ primary icon={<Reply className="h-3.5 w-3.5" />} label={t("Reply", "返信")} onClick={onReply} />
-                            <Action_ icon={<CalendarPlus className="h-3.5 w-3.5" />} label={t("Schedule", "日程調整")} />
+                            {canDraft && (
+                                <Action_
+                                    primary
+                                    icon={<Sparkles className="h-3.5 w-3.5" />}
+                                    label={
+                                        drafting
+                                            ? t("Drafting…", "下書き中…")
+                                            : storedDraft
+                                              ? t("Review AI draft", "AIの下書きを確認")
+                                              : t("Draft reply with AI", "AIで返信を下書き")
+                                    }
+                                    onClick={() => void draftReply()}
+                                />
+                            )}
+                            <Action_
+                                primary={!canDraft}
+                                icon={<Reply className="h-3.5 w-3.5" />}
+                                label={t("Reply", "返信")}
+                                onClick={onReply}
+                            />
                             <Action_ icon={<CheckCircle2 className="h-3.5 w-3.5" />} label={t("Add to Tasks", "タスクに追加")} onClick={() => setTab("tasks")} />
                         </div>
+                        {draftFailed && (
+                            <p role="alert" className="mt-2 text-[11px] text-amber-700">
+                                {t(
+                                    "Could not draft a reply right now — reply yourself, or try again shortly.",
+                                    "現在、返信を下書きできません。ご自身で返信するか、しばらくしてから再度お試しください。",
+                                )}
+                            </p>
+                        )}
                         <p className="mt-2 text-[11px] text-slate-400">
                             {t(
-                                "Drafts stay drafts — nothing sends automatically.",
-                                "下書きは下書きのまま。自動送信は行われません。",
+                                "AI drafts use your documents, mail and meetings, and stay drafts — nothing sends until you approve.",
+                                "AIの下書きは資料・メール・会議をもとに作成され、承認するまで送信されません。",
                             )}
                         </p>
                     </div>

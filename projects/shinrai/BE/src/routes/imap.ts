@@ -17,6 +17,7 @@ import { getDb } from "../db/shinraiDb.ts";
 import { openCredentialStore } from "../lib/localFirst/index.ts";
 import { productOf, requireAuth, tenantOf } from "../middleware/auth.ts";
 import { buildImapAccountConfig, ImapConfigError } from "../lib/imap/imapConfig.ts";
+import { assertMailHostAllowed } from "../lib/imap/mailHostGuard.ts";
 import { testImapConnection, syncImapInboxOnce } from "../lib/imap/imapClient.ts";
 import { encryptSecret } from "../lib/google/tokenStore.ts";
 import { hasCredentialEncryption } from "../lib/cryptoKeys.ts";
@@ -65,6 +66,9 @@ export function imapRouter(): Router {
         let config;
         try {
             config = buildImapAccountConfig((req.body || {}) as Record<string, unknown>);
+            // a NAME pointing at loopback / link-local is refused like the literal would be (mailHostGuard.ts)
+            await assertMailHostAllowed(config.imapHost, "imapHost");
+            await assertMailHostAllowed(config.smtpHost, "smtpHost");
         } catch (e) {
             if (e instanceof ImapConfigError) {
                 res.status(400).json({ error: "invalid_config", code: e.code, message: e.message });

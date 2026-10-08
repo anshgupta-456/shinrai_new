@@ -18,6 +18,15 @@ Live 18-step map: [`docs/factory/FACTORY-END-TO-END-PIPELINE.md`](../factory/FAC
 Trust: **OCR owns numbers, ink owns position, Qwen3.5-9B (`:8009`) proposes topology,
 kernel decides.** Gemma 4 26B (`:8003`) is look-only QA.
 
+> 🔴 **2026-10-03 — the QA step is currently NOT an independent model.** `:8003` (Gemma 4 26B)
+> is not served anywhere right now (the model plane runs on `saveenas@192.168.30.206`, whose two
+> GPUs — 8 GB + 12 GB — cannot hold a 26B model). Both the extraction call and the "QA" alias
+> currently resolve to the **same** Qwen3.5-9B instance (tunnelled to local `:8910`). The
+> two-model independence this trust model relies on — a different model re-checking the first
+> one's read — does not hold until a 26B-class host is back in the serving plane. Verified live
+> this session: Factory's "Run sample" pipeline still completes and produces a correct result,
+> but the QA pass is not the independent check this page describes.
+
 ## Decision flow
 
 ```mermaid

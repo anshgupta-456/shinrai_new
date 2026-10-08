@@ -334,12 +334,22 @@ POST /agent/meetings/:meeting_id/minutes/generate?locale=ja&title=Weekly&templat
 
 **200** `{ minutes_md, meeting_id }`. Unmapped speakers remain `S1` in the prompt. Then mint + `POST /agent/approve`.
 
-### GET transcript (two registrations — know which one answers)
+### GET transcript
 
-`meetings.ts` registers **`GET /agent/meetings/:meeting_id/transcript` twice**. Express uses the **first**:
+`GET /agent/meetings/:meeting_id/transcript` returns the meeting's transcript in the TranscriptIR shape, whichever
+way it was made; `source` says which:
 
-1. **First handler (live HTTP GET):** SQLite **live-caption finals** (`listTranscriptSegments`) — `{ meeting_id, segment_count, duration_s, segments }`. These speakers are the **principal label**, not `S1`/`S2`.
-2. **Second handler (unreachable over GET today):** TranscriptIR blob / legacy inline ASR transcript. The file header still describes this as the dual-read GET.
+1. **`source: "recording"`**: the uploaded recording's TranscriptIR (the blob, or legacy inline meta). When a
+   meeting has both, this one wins.
+2. **`source: "live_captions"`**: otherwise, the live-caption finals (`listTranscriptSegments`) mapped to
+   `{start, end, speaker, text, segment_id}`. These speakers are the **principal label**, not `S1`/`S2`. An
+   unattributed segment is `UNKNOWN` and names no speaker.
+3. **404** `not_found` when there is neither.
+
+Until 2026-10-06 two handlers shared this path and the live-caption one, registered first, always answered: a
+recording's transcript was unreachable here, and a meeting with nothing came back 200 with no segments.
+`BE/tests/meeting-transcript-route.smoke.mjs` covers all three cases, and `BE/tests/route-uniqueness.smoke.mjs` now
+fails if any method + path is registered twice.
 
 The Meetings UI does **not** call GET transcript for the ASR panel. It lists files (`GET /agent/files`) and reads transcript **meta** (preview segments + `speaker_overrides`). `PATCH /speakers` and `POST /minutes/generate` load the TranscriptIR **blob** from that files row themselves.
 

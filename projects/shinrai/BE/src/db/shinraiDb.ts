@@ -77,6 +77,7 @@ import type {
     EmailAccountUpsert,
     EmailAiCacheRow,
     EmailAiCacheUpsert,
+    EmailReplyDraftRow,
     FileInsert,
     FileRow,
     TranscriptSegmentInsert,
@@ -407,6 +408,30 @@ function ensureSchema(db: Database.Database): void {
         );
         CREATE INDEX IF NOT EXISTS inbox_messages_ns_thread
             ON inbox_messages (tenant_id, product, thread_id, sent_at);
+
+        -- Which version of each thread the Brain holds: the thread's last_message_at when it was last indexed.
+        -- A thread whose row is missing or differs is pending (emailBrainIndex.ts catchUpEmailBrainIndex).
+        CREATE TABLE IF NOT EXISTS email_brain_index (
+            tenant_id       TEXT NOT NULL,
+            product         TEXT NOT NULL,
+            thread_id       TEXT NOT NULL,
+            indexed_through TEXT NOT NULL,
+            indexed_at      TEXT NOT NULL,
+            PRIMARY KEY (tenant_id, product, thread_id)
+        );
+
+        -- Reply drafts the AI prepared from the thread + the Brain (lib/google/replyDraft.ts). Advisory text only:
+        -- nothing is sent from here, a reply still travels mint → approve. Keyed by the message being answered, so
+        -- a newer message in the thread leaves the old draft unused by construction.
+        CREATE TABLE IF NOT EXISTS email_reply_drafts (
+            tenant_id  TEXT NOT NULL,
+            product    TEXT NOT NULL,
+            message_id TEXT NOT NULL,
+            thread_id  TEXT NOT NULL,
+            draft      TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            PRIMARY KEY (tenant_id, product, message_id)
+        );
 
         CREATE TABLE IF NOT EXISTS calendar_cals (
             tenant_id  TEXT NOT NULL,
@@ -1611,6 +1636,38 @@ class Handle implements ShinraiHandle {
             .all(...this.ns, threadId) as InboxMessageRow[];
     }
 
+    listThreadsPendingBrainIndex(limit = 25): Array<{ thread_id: string; subject: string; last_message_at: string }> {
+        // "Differs", not "older": last_message_at is stored in whatever form its source gave, so only equality
+        // with the version the Brain holds is meaningful. A thread with no message yet is not pending: Gmail's
+        // bootstrap writes a metadata row for every listed thread before fetching any, and treating that row as
+        // "nothing to index" would hide the thread once its messages arrived under the same date.
+        return this.db
+            .prepare(
+                `SELECT t.thread_id, t.subject, t.last_message_at
+                 FROM inbox_threads t
+                 LEFT JOIN email_brain_index s
+                   ON s.tenant_id = t.tenant_id AND s.product = t.product AND s.thread_id = t.thread_id
+                 WHERE t.tenant_id = ? AND t.product = ?
+                   AND (s.thread_id IS NULL OR s.indexed_through <> t.last_message_at)
+                   AND EXISTS (SELECT 1 FROM inbox_messages m
+                               WHERE m.tenant_id = t.tenant_id AND m.product = t.product AND m.thread_id = t.thread_id)
+                 ORDER BY t.last_message_at DESC
+                 LIMIT ?`,
+            )
+            .all(...this.ns, limit) as Array<{ thread_id: string; subject: string; last_message_at: string }>;
+    }
+
+    markThreadBrainIndexed(threadId: string, indexedThrough: string): void {
+        this.db
+            .prepare(
+                `INSERT INTO email_brain_index (tenant_id, product, thread_id, indexed_through, indexed_at)
+                 VALUES (?, ?, ?, ?, ?)
+                 ON CONFLICT (tenant_id, product, thread_id) DO UPDATE SET
+                     indexed_through = excluded.indexed_through, indexed_at = excluded.indexed_at`,
+            )
+            .run(...this.ns, threadId, indexedThrough, new Date().toISOString());
+    }
+
     searchInboxMessages(query: string, limit = 20): InboxMessageRow[] {
         // substring v1 (LIKE with escaped wildcards); FTS lane arrives with the
         // triage cache job if measured necessary
@@ -1871,6 +1928,23 @@ class Handle implements ShinraiHandle {
         return (this.db
             .prepare(`SELECT * FROM email_ai_cache WHERE tenant_id = ? AND product = ? AND message_id = ?`)
             .get(...this.ns, messageId) ?? null) as EmailAiCacheRow | null;
+    }
+
+    getEmailReplyDraft(messageId: string): EmailReplyDraftRow | null {
+        return (this.db
+            .prepare(`SELECT * FROM email_reply_drafts WHERE tenant_id = ? AND product = ? AND message_id = ?`)
+            .get(...this.ns, messageId) ?? null) as EmailReplyDraftRow | null;
+    }
+
+    upsertEmailReplyDraft(input: { message_id: string; thread_id: string; draft: string }): void {
+        this.db
+            .prepare(
+                `INSERT INTO email_reply_drafts (tenant_id, product, message_id, thread_id, draft, created_at)
+                 VALUES (?, ?, ?, ?, ?, ?)
+                 ON CONFLICT (tenant_id, product, message_id) DO UPDATE SET
+                     thread_id = excluded.thread_id, draft = excluded.draft, created_at = excluded.created_at`,
+            )
+            .run(...this.ns, input.message_id, input.thread_id, input.draft, new Date().toISOString());
     }
 
     /** Latest message_id per thread — one round-trip for inbox list triage enrichment. */
@@ -2304,6 +2378,54 @@ class ShinraiDatabase implements ShinraiDB {
         return this.coreProductRows(this.db
             .prepare(`SELECT tenant_id, product FROM imap_accounts ORDER BY tenant_id, product`)
             .all() as Array<{ tenant_id: string; product: unknown }>);
+    }
+
+    listFilesWithStatus(statuses: readonly string[]): FileRow[] {
+        // BE-internal startup recovery (lib/interruptedJobs.ts): the rows a parse or transcription job
+        // marks until it finishes. Filtered in SQL — meta can carry 100k chars of extracted text, so
+        // the table is never pulled into memory to look. CASE, not AND: SQLite does not promise to
+        // evaluate json_valid before json_extract, and json_extract throws on malformed JSON.
+        if (statuses.length === 0) return [];
+        const marks = statuses.map(() => "?").join(", ");
+        const rows = this.coreProductRows(this.db
+            .prepare(
+                `SELECT file_id, tenant_id, product, name, kind, folder, size_bytes, created_at, meta
+                 FROM files
+                 WHERE CASE WHEN json_valid(meta) THEN json_extract(meta, '$.status') END IN (${marks})
+                 ORDER BY created_at`,
+            )
+            .all(...statuses) as Array<Omit<FileRow, "product"> & { product: unknown }>);
+        // A plane answers only for its own products, as open() does.
+        return rows.filter((row) => (row.product === "factory") === (this.plane === "factory"));
+    }
+
+    listTranscriptRows(): FileRow[] {
+        // BE-internal transcript Brain catch-up (lib/transcriptBrainIndex.ts): rows that hold a transcript and whose
+        // Brain copy is missing or pending. A missing field is a transcript from before the field existed.
+        const rows = this.coreProductRows(this.db
+            .prepare(
+                `SELECT file_id, tenant_id, product, name, kind, folder, size_bytes, created_at, meta
+                 FROM files
+                 WHERE kind IN ('transcript', 'recording')
+                   AND COALESCE(CASE WHEN json_valid(meta) THEN json_extract(meta, '$.brain') END, '') IN ('', 'pending')
+                 ORDER BY created_at`,
+            )
+            .all() as Array<Omit<FileRow, "product"> & { product: unknown }>);
+        return rows.filter((row) => (row.product === "factory") === (this.plane === "factory"));
+    }
+
+    listRetryableFailedFiles(): FileRow[] {
+        // BE-internal retry sweep (lib/interruptedJobs.ts): documents that failed on an unavailable service.
+        const rows = this.coreProductRows(this.db
+            .prepare(
+                `SELECT file_id, tenant_id, product, name, kind, folder, size_bytes, created_at, meta
+                 FROM files
+                 WHERE CASE WHEN json_valid(meta) THEN json_extract(meta, '$.status') END = 'failed'
+                   AND CASE WHEN json_valid(meta) THEN json_extract(meta, '$.retryable') END = 1
+                 ORDER BY created_at`,
+            )
+            .all() as Array<Omit<FileRow, "product"> & { product: unknown }>);
+        return rows.filter((row) => (row.product === "factory") === (this.plane === "factory"));
     }
 
     open(tenantId: string, product: Product): ShinraiHandle {

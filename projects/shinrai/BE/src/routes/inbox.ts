@@ -24,6 +24,8 @@ import { buildBriefing } from "../lib/google/briefing.ts";
 import { summarizeConversation } from "../lib/google/conversation.ts";
 import { buildInboxHealth, buildInsights } from "../lib/google/inboxHealth.ts";
 import { buildThreadContext } from "../lib/google/threadContext.ts";
+import { mailboxAddress } from "../lib/google/mailbox.ts";
+import { draftReplyForThread, getStoredReplyDraft } from "../lib/google/replyDraft.ts";
 import type { ShinraiHandle } from "../types/shinraiDb.d.ts";
 
 /** Defensive JSON-array parse of a persisted TEXT column. A malformed value must
@@ -99,7 +101,7 @@ export function inboxRouter(): Router {
         const caches = h.getEmailAiCaches([...new Set(latestByThread.values())]);
         // Smart buckets are DETERMINISTIC — no model call, no Gmail quota — so the
         // list can carry them on every render instead of a second round trip.
-        const myAddress = h.getGoogleAccount()?.email ?? "";
+        const myAddress = mailboxAddress(h);
         const nowIso = new Date().toISOString();
         res.setHeader("Cache-Control", "no-store");
         res.json({
@@ -252,10 +254,41 @@ export function inboxRouter(): Router {
         const folder = gmail.parseGmailFolder(req.query.folder);
         const product = productOf(req, res);
         if (!product) return; // productOf already answered (invalid product)
+        const creds = openCredentialStore(tenantOf(res), product);
+        // An IMAP mailbox has no Gmail list to ask: bucket the synced store instead (the inbox lane, read-only, the
+        // same deterministic rule). Answering 502 google_not_connected left the header counts empty for every
+        // IMAP user.
+        if (creds.getGoogleAccount() === null && creds.getImapAccount() !== null) {
+            if (folder !== "inbox") {
+                res.set("Cache-Control", "no-store");
+                res.json({ counts: { needs_reply: 0, waiting_on: 0, fyi: 0 }, threads: {}, folder });
+                return;
+            }
+            const h = openMirrorStore(tenantOf(res), product);
+            const me = mailboxAddress(creds);
+            const nowIso = new Date().toISOString();
+            const counts: Record<TriageBucket, number> = { needs_reply: 0, waiting_on: 0, fyi: 0 };
+            const buckets: Record<string, TriageBucket> = {};
+            for (const t of h.listInboxThreads(max)) {
+                // The store holds the bodies, so use the classifier the rail uses — a Japanese request that is
+                // already read is still Needs Reply in both places.
+                const smart = classifyThread({ thread: t, messages: h.listThreadMessages(t.thread_id), myAddress: me, nowIso });
+                const bucket: TriageBucket = smart.buckets.includes("needs_reply")
+                    ? "needs_reply"
+                    : smart.buckets.includes("waiting_on")
+                      ? "waiting_on"
+                      : "fyi";
+                buckets[t.thread_id] = bucket;
+                counts[bucket] += 1;
+            }
+            res.set("Cache-Control", "no-store");
+            res.json({ counts, threads: buckets, folder });
+            return;
+        }
         const tok = await access(req, res);
         if (!tok) return;
         try {
-            const me = openCredentialStore(tenantOf(res), product).getGoogleAccount()?.email ?? "";
+            const me = mailboxAddress(creds);
             const threads = await gmail.listThreads(tok.accessToken, max, folder);
             const counts: Record<TriageBucket, number> = { needs_reply: 0, waiting_on: 0, fyi: 0 };
             const buckets: Record<string, TriageBucket> = {};
@@ -652,6 +685,56 @@ export function inboxRouter(): Router {
         await mutateThread(req, res, threadId, (tok) => gmail.markThreadUnread(tok, threadId), (h) => {
             h.setInboxThreadUnread(threadId, 1);
         });
+    });
+
+    /**
+     * AI reply draft, grounded in the thread AND the Brain — the same ns-gated knowledge the Assistant cites: files,
+     * email and attachments, meeting transcripts (lib/google/replyDraft.ts). GET returns the draft already prepared
+     * for the thread's newest message (the poller drafts one for a thread that needs a reply), or 404 `no_draft`.
+     * POST writes one; `?force=1` writes a fresh one. ADVISORY: nothing is sent from here — the compose form mints
+     * email_send_reply_draft and the human approves it.
+     */
+    router.get("/inbox/threads/:id/draft-reply", requireAuth, (req, res) => {
+        const product = productOf(req, res);
+        if (product === null) return;
+        res.setHeader("Cache-Control", "no-store");
+        try {
+            const draft = getStoredReplyDraft(tenantOf(res), product, req.params.id);
+            if (draft === null) {
+                res.status(404).json({ error: "no_draft" });
+                return;
+            }
+            res.json({ draft });
+        } catch (err) {
+            // eslint-disable-next-line no-console
+            console.error("[inbox] stored reply draft read failed:", err);
+            res.status(500).json({ error: "draft_read_failed" });
+        }
+    });
+
+    router.post("/inbox/threads/:id/draft-reply", requireAuth, async (req, res) => {
+        const product = productOf(req, res);
+        if (product === null) return;
+        const tenant = tenantOf(res);
+        const threadId = req.params.id;
+        res.setHeader("Cache-Control", "no-store");
+        try {
+            if (openMirrorStore(tenant, product).getInboxThread(threadId) === null) {
+                res.status(404).json({ error: "thread_not_found" });
+                return;
+            }
+            const force = req.query.force === "1" || req.query.force === "true";
+            const draft = await draftReplyForThread(tenant, product, threadId, { force });
+            if (draft === null) {
+                res.status(503).json({ error: "draft_unavailable" });
+                return;
+            }
+            res.json({ draft });
+        } catch (err) {
+            // eslint-disable-next-line no-console
+            console.error("[inbox] reply draft failed:", err);
+            res.status(503).json({ error: "draft_failed" });
+        }
     });
 
     router.post("/inbox/threads/:id/summarize", requireAuth, async (req, res) => {

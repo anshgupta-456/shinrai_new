@@ -18,9 +18,18 @@ most product work you can point at a running GBrain or stub the AI calls.
 
 !!! note "Two-machine model"
     The canonical dev split is a **thin dev terminal** (edit, typecheck, unit tests,
-    git) + the **workstation `shristyverse-win`** (RTX 6000 Ada 48 GB) that runs all
-    models, the live stack, and backups. You do **not** need a GPU to work on the
+    git) + a GPU box that runs the models. You do **not** need a GPU to work on the
     backend, frontend, or the deterministic Factory kernel.
+
+!!! warning "2026-10-03 — the GPU box changed; the H200/WS steps below are retired"
+    The workstation `shristyverse-win` (RTX 6000 Ada 48 GB) and the H200 (`192.168.2.69`,
+    account expired 2026-09, still unreachable) are **not** the current model plane. It now
+    runs on **`saveenas@192.168.30.206`** (Linux, RTX 2060 SUPER 8 GB + RTX 3060 12 GB), brought
+    up with one command — see `ops/SHINRAI-ONE-COMMAND.md`:
+    `SHINRAI_MODEL_HOST=saveenas@192.168.30.206 bash ops/shinrai-laptop-plane-up.sh`. The "genius"
+    role currently resolves to Qwen3.5-9B-vision (tunnelled to local `:8910`), not the 26B-A4B QAT
+    model the port table below assumes — the saveenas box's GPUs can't hold the 26B. The
+    [`RUNBOOK-STARTUP.md`](../RUNBOOK-STARTUP.md) manual/SSH steps below predate this pivot too.
 
 ## Prerequisites
 

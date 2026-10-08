@@ -70,6 +70,39 @@ def test_render_image_passthrough(client):
     assert r.headers["x-page-count"] == "1"
 
 
+def _multipage_tiff(colors) -> bytes:
+    frames = [Image.new("RGB", (40 + 10 * i, 30), c) for i, c in enumerate(colors)]
+    buf = io.BytesIO()
+    frames[0].save(buf, format="TIFF", save_all=True, append_images=frames[1:])
+    return buf.getvalue()
+
+
+def test_render_multipage_tiff_returns_the_requested_page_and_the_real_count(client):
+    # A fax is a multi-page TIFF. Rendering always returned frame 1 with a count of 1, so the model (and the
+    # citation viewer) could only ever see the cover sheet of a fax whose answer was on page 2.
+    tif = _multipage_tiff(["red", "lime", "blue"])
+    r = client.post("/render", files={"file": ("fax.tif", tif, "image/tiff")}, data={"page": "2"})
+    assert r.status_code == 200
+    assert r.headers["x-page-count"] == "3"
+    assert float(r.headers["x-page-width-pts"]) == 50.0  # frame 2's own size
+    img = Image.open(io.BytesIO(r.content)).convert("RGB")
+    assert img.getpixel((5, 5)) == (0, 255, 0)
+
+
+def test_render_multipage_tiff_page_out_of_range_422(client):
+    r = client.post("/render", files={"file": ("fax.tif", _multipage_tiff(["red", "blue"]), "image/tiff")}, data={"page": "3"})
+    assert r.status_code == 422
+
+
+def test_render_animated_gif_is_one_page(client):
+    frames = [Image.new("RGB", (20, 20), c) for c in ("red", "blue")]
+    buf = io.BytesIO()
+    frames[0].save(buf, format="GIF", save_all=True, append_images=frames[1:])
+    r = client.post("/render", files={"file": ("banner.gif", buf.getvalue(), "image/gif")})
+    assert r.status_code == 200
+    assert r.headers["x-page-count"] == "1"
+
+
 def test_render_image_jpeg_max_edge_keeps_point_dims(client):
     buf = io.BytesIO()
     Image.new("RGB", (800, 400), "white").save(buf, format="PNG")

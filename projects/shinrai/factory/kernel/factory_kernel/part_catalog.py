@@ -35,12 +35,41 @@ def _part_id(label: str, index: int) -> str:
         return f"part-{index + 1:02d}"
 
 
+#: A heading that opens a list of NOTES, not of parts.
+_NOTES_HEADING = re.compile(r"(?i)(注意事項|注記|備考|特記事項|\bnotes?\b|\bremarks?\b)")
+
+
+def _mask_notes_blocks(text: str) -> str:
+    """The text with every numbered NOTES block blanked, positions preserved.
+
+    `1. バリ取りの事 / 2. 指示なき角はC0.5` is a list of instructions, and it was read as
+    a two-part catalog: the sheet became "multi-part", autoselect cut the text down to one
+    note's excerpt and cropped the page around it (audit 2026-09-24, G3). Verify's own
+    part counter learned to skip notes lines on 2026-09-12; the catalog never did. A
+    block runs from its heading to the next blank line or markdown heading. Blanked with
+    spaces, so match offsets still index the original text.
+    """
+    out: list[str] = []
+    in_notes = False
+    for line in (text or "").split("\n"):
+        stripped = line.strip()
+        if _NOTES_HEADING.search(stripped) and len(stripped) <= 40:
+            in_notes = True
+            out.append(" " * len(line))
+            continue
+        if in_notes and (not stripped or stripped.startswith("#")):
+            in_notes = False
+        out.append(" " * len(line) if in_notes else line)
+    return "\n".join(out)
+
+
 def extract_part_catalog(text: str) -> list[dict[str, Any]]:
     """Return ordered labeled parts with page and bounded OCR excerpt."""
     blob = text or ""
-    matches = list(_MARKER.finditer(blob))
+    scan = _mask_notes_blocks(blob)
+    matches = list(_MARKER.finditer(scan))
     if len({m.group("label").rstrip(".)、") for m in matches}) < 2:
-        matches = list(_INLINE_CIRCLED.finditer(blob))
+        matches = list(_INLINE_CIRCLED.finditer(scan))
     catalog: list[dict[str, Any]] = []
     seen: set[str] = set()
     for index, match in enumerate(matches):
@@ -100,7 +129,18 @@ def _label_of(part: dict[str, Any]) -> str:
     return m.group("label") if m else raw[:1]
 
 
+#: A number that is the START OF A CALLOUT, not a part marker: `2-φ6`, `2.3`, `1:1`,
+#: `2x3`, `4φ9`. `_LABEL_TOKEN` accepted all of them as labels 2 / 1 / 4, the first match
+#: in region order became the part's anchor, and a part's box and crop could be built
+#: around a hole callout on another part's view (audit 2026-09-24, G3).
+_NOT_A_MARKER = re.compile(
+    r"^\s*\d{1,2}\s*(?:[.,]\d|[:：]\s*\d|[-‐xX×*]\s*[φΦØø∅の$\d]|[φΦØø∅])"
+)
+
+
 def _matches_label(text: str, label: str) -> bool:
+    if _NOT_A_MARKER.match(text or ""):
+        return False
     m = _LABEL_TOKEN.match(text or "")
     if not m:
         return False

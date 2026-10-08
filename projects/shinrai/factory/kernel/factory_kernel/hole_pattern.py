@@ -417,6 +417,10 @@ def _callout_key(raw: str) -> str:
     return re.sub(r"[,．，]", ".", token)
 
 
+#: `2×` / `2x` immediately before a counted callout: a grid of that many rows.
+_GRID_PREFIX = re.compile(r"(?<![\d.])([1-9]\d?)\s*[xX×]\s*$")
+
+
 def parse_counted_hole_callouts(text: str) -> list[HoleCallout]:
     """EVERY counted hole callout on the sheet, in the order it appears, de-duplicated.
 
@@ -429,7 +433,15 @@ def parse_counted_hole_callouts(text: str) -> list[HoleCallout]:
     seen: set[str] = set()
 
     def add(count: int, diameter: float, raw: str, kind: str,
-            lo: float, hi: float) -> None:
+            lo: float, hi: float, start: int | None = None) -> None:
+        # `2×3-φ6` IS SIX HOLES. The patterns below match the `3-φ6` tail, so a grid
+        # callout counted one row. MEASURED 2026-09-25 on 5113-260702-372-NAM: `2×3-の6`
+        # read as 3 against a doc lane saying "Quantity: 6 holes".
+        if start is not None:
+            grid = _GRID_PREFIX.search(blob[max(0, start - 8):start])
+            if grid:
+                count *= int(grid.group(1))
+                raw = grid.group(0) + raw
         if not (2 <= count <= DRILL_MAX_COUNT):
             return
         if not (lo <= diameter <= hi):
@@ -442,12 +454,12 @@ def parse_counted_hole_callouts(text: str) -> list[HoleCallout]:
 
     for m in _COUNT_DIA.finditer(blob):
         add(int(m.group(1)), float(m.group(2)), m.group(0), "hole",
-            DRILL_MIN_MM, DRILL_MAX_MM)
+            DRILL_MIN_MM, DRILL_MAX_MM, m.start())
     for m in _COUNT_DRILL.finditer(blob):
         raw_d = m.group(2).replace(",", ".").replace("．", ".").replace("，", ".")
         try:
             add(int(m.group(1)), float(raw_d), m.group(0), "drill",
-                DRILL_MIN_MM, DRILL_MAX_MM)
+                DRILL_MIN_MM, DRILL_MAX_MM, m.start())
         except ValueError:
             continue
     for m in _COUNT_THREAD.finditer(blob):
@@ -458,7 +470,7 @@ def parse_counted_hole_callouts(text: str) -> list[HoleCallout]:
             # the drawing actually states, and `diameter_source` records that it came
             # from a thread callout rather than from a measured ø.
             add(int(m.group(1)), float(raw_d), m.group(0), "thread",
-                THREAD_MIN_MM, THREAD_MAX_MM)
+                THREAD_MIN_MM, THREAD_MAX_MM, m.start())
         except ValueError:
             continue
     return out
@@ -702,8 +714,60 @@ def _span_matches_a_dimension(centers: list[tuple[float, float]], ir: dict) -> f
     return None
 
 
-def expand_pattern_features(ir: dict) -> tuple[dict, list[str]]:
-    """Return ``(ir, notes)``; the SAME ``ir`` object when nothing expanded."""
+def _expanded_position_source(
+    printed: HolePattern | None, *, count: int, pcd: float | None,
+    pitch: float | None, centred: bool,
+) -> str:
+    """Where an expanded pattern's centres came from: the SHEET, or the vision model.
+
+    Every number a pattern expands from -- count, P.C.D., pitch, offset -- is the
+    feature's own `params`, i.e. the model's answer. They were stamped `read` (the schema
+    default) whether or not the drawing printed any of them (audit 2026-09-24, B2). They
+    are `read` only when the printed callouts independently give the same count and the
+    same P.C.D. or pitch; a centred row keeps the name the OCR lane gives it.
+    """
+    def _close(a: float | None, b: float | None) -> bool:
+        return bool(a and b and abs(a - b) <= 0.02 * max(a, b))
+
+    if printed is None or printed.count != count:
+        return "vlm_proposed"
+    if pcd:
+        return "read" if _close(printed.pcd, pcd) else "vlm_proposed"
+    if pitch and _close(printed.pitch_x, pitch):
+        return "pitch_centred" if centred else "read"
+    return "vlm_proposed"
+
+
+def _angles_contradict_even_spacing(text: str, count: int) -> list[float]:
+    """The stated angles that an evenly spaced ring of ``count`` cannot have.
+
+    MEASURED 2026-09-25 on 233-260402-9654-NGN (full-corpus sweep): `9-φ4.5 PCD56` on a
+    Ø61 / Ø50 ring, the holes drawn 23° / 45° / 23° / 23° apart -- the doc lane even wrote
+    "360° / 9 = 40°, but drawing shows 45° spacing with 23° offset". The ring was laid out
+    at 40°, labelled `read` because the count and the P.C.D. were printed, and shipped
+    `quote_ready`. One odd angle is a start offset (45° on a 4-hole ring); two different
+    ones are a ring that is not even. An unrelated angle elsewhere on the sheet can only
+    send a job to review, never change where a hole is cut.
+    """
+    if count < 2:
+        return []
+    step = 360.0 / count
+    stated = {round(float(a), 1) for a in re.findall(r"(\d+(?:\.\d+)?)\s*[°˚º]", text or "")}
+    odd = sorted(a for a in stated if 0.0 < a < 360.0 and min(a % step, step - a % step) > 1.0)
+    return odd if len(odd) >= 2 else []
+
+
+def expand_pattern_features(ir: dict, *, ocr_text: str | None = None) -> tuple[dict, list[str]]:
+    """Return ``(ir, notes)``; the SAME ``ir`` object when nothing expanded.
+
+    ``ocr_text`` is the printed evidence the expansion is checked against; when omitted,
+    the IR's own ``metadata.ocr_text`` is used. Without printed evidence the holes are
+    labelled ``vlm_proposed``, never ``read``.
+    """
+    if ocr_text is None:
+        meta = ir.get("metadata") if isinstance(ir.get("metadata"), dict) else {}
+        ocr_text = str(meta.get("ocr_text") or "")
+    printed = parse_hole_pattern(ocr_text) if ocr_text else None
     feats = [f for f in (ir.get("features") or []) if isinstance(f, dict)]
     patterns = [
         f for f in feats
@@ -796,8 +860,23 @@ def expand_pattern_features(ir: dict) -> tuple[dict, list[str]]:
                 notes.append(f"{pid}:{unresolved[0] if unresolved else 'unplaceable'}")
                 continue
             centers = [(x0 + x, y0 + y) for x, y in local]
+        source = _expanded_position_source(
+            printed, count=count, pcd=pcd if pcd and pcd > 0 else None,
+            pitch=_num(params.get("pitch_x") or params.get("pitch")),
+            centred=bool(params.get("centered_x") or params.get("centered_y")),
+        )
+        uneven = _angles_contradict_even_spacing(ocr_text or "", count) if pcd and pcd > 0 else []
+        if uneven:
+            # The count and the P.C.D. are read; the ANGLES the sheet states are not the
+            # ones an even ring has, so every place on the ring is this kernel's guess.
+            source = "callout_layout"
+            meta_uneven = dict(ir.get("metadata") or {}) if isinstance(ir.get("metadata"), dict) else {}
+            meta_uneven["pcd_angles_uneven"] = {"pattern": pid, "count": count, "stated": uneven}
+            ir = {**ir, "metadata": meta_uneven}
+            notes.append(f"{pid}:angles_uneven")
         for i, (x, y) in enumerate(centers, start=1):
-            added.append({"kind": "hole", "id": f"{pid}_h{i}", "center": [round(x, 3), round(y, 3)], "diameter": dia})
+            added.append({"kind": "hole", "id": f"{pid}_h{i}", "center": [round(x, 3), round(y, 3)],
+                          "diameter": dia, "position_source": source})
         notes.append(f"{pid}:expanded={len(centers)}")
     if not added:
         return ir, notes

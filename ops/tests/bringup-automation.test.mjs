@@ -335,3 +335,133 @@ test("the web backend is brought up automatically and reaches Hermes", () => {
         "tunnel must forward :8230",
     );
 });
+
+/**
+ * PowerShell CODE only, as logical lines: drops <# ... #> blocks and whole-line # comments and joins
+ * backtick continuations. The fixes document the old behaviour in prose, and a detector that reads its own
+ * explanation reports on itself.
+ */
+function psCode(source) {
+    const noBlocks = source.replace(/<#[\s\S]*?#>/g, "");
+    const joined = noBlocks.split(/\r?\n/).reduce((acc, line) => {
+        if (acc.length && acc[acc.length - 1].endsWith("`")) {
+            acc[acc.length - 1] = acc[acc.length - 1].slice(0, -1) + " " + line.trim();
+        } else {
+            acc.push(line);
+        }
+        return acc;
+    }, []);
+    return joined.map((l) => l.trim()).filter((l) => l && !l.startsWith("#")).join("\n");
+}
+
+test("the logon bring-up runs the one command and never pipes a child through PowerShell", () => {
+    // 2026-10-04: boot.ps1 ran `& powershell ... shinrai-stack-up.ps1 -Up *>&1 | ForEach-Object {...}`. The
+    // bring-up starts long-lived servers and they inherit the stdout pipe, so the pipeline never saw EOF: the
+    // scheduled task sat in "Running" for four hours, and the verification and data backup behind it never
+    // ran (the newest archive was five weeks old). A task that "runs" forever looks healthy from the outside.
+    const boot = psCode(read("ops/shinrai-boot.ps1"));
+    assert.match(boot, /Invoke-ShinraiBash\s+-Script\s+\$planeScript/, "the bring-up must go through Invoke-ShinraiBash");
+    assert.match(boot, /shinrai-laptop-plane-up\.sh/, "the logon task must run THE one command");
+    assert.ok(!/shinrai-stack-up/.test(boot), "the H200-era stack-up script must not be the bring-up");
+    assert.ok(!/\bpowershell\.exe\b/i.test(boot), "a child powershell whose output is piped is the hang");
+    assert.ok(!/Start-Process[^\n]*\s-Wait\b/.test(boot), "-Wait waits for the whole descendant tree");
+    assert.ok(!/-ToH200/.test(boot), "the H200 is retired; the backup must not reach for it");
+    // The wrapper must be bounded, or a hung attempt recreates the same silent "Running forever".
+    assert.match(boot, /-TimeoutMinutes\s+\$AttemptTimeoutMinutes/, "each attempt needs a timeout");
+    // Anchored to the while() itself: the same comparison also appears in an `if` inside the loop, which
+    // would keep a bare match green after the loop's own bound was deleted.
+    assert.match(boot, /while\s*\([^)\n]*\$attempt\s+-lt\s+\$MaxAttempts\s*\)/, "the retry loop itself needs a bound");
+});
+
+test("Invoke-ShinraiBash waits on the launcher alone, with its output in files", () => {
+    const common = psCode(read("ops/shinrai-common.ps1"));
+    const fn = common.slice(common.indexOf("function Invoke-ShinraiBash"));
+    assert.ok(fn.length > 40, "Invoke-ShinraiBash should still exist");
+    assert.match(fn, /-RedirectStandardOutput/, "stdout must go to a file: a pipe is held open by the daemons");
+    assert.match(fn, /-RedirectStandardError/);
+    assert.match(fn, /-PassThru/, "the launcher process must be returned so it can be waited on");
+    assert.match(fn, /\.WaitForExit\(/);
+    assert.ok(!/\s-Wait\b/.test(fn), "Start-Process -Wait waits for descendants too — the same hang");
+    // Windows PowerShell 5.1: without a cached handle ExitCode reads back empty after the process exits.
+    assert.match(fn, /\[void\]\$p\.Handle/, "cache the process handle or ExitCode is empty on 5.1");
+    // Plain bash.exe on PATH is the WSL launcher: a different Linux, a different filesystem.
+    assert.ok(!/Get-Command\s+bash/i.test(common), "never resolve bash from PATH — that is the WSL launcher");
+});
+
+test("a tunnel pid file is trusted only when the process is our tunnel loop", () => {
+    // tunnel.pid outlives a reboot and Windows reuses pids. `kill -0` on a stale number can succeed against an
+    // unrelated process; the script then waited for a loop that did not exist and never started one, and no
+    // amount of retrying fixes that. Identity (the command line), not existence.
+    const src = read("ops/shinrai-laptop-plane-up.sh");
+    const start = src.indexOf("tunnel_loop_alive() {");
+    assert.ok(start > -1, "tunnel_loop_alive should still exist");
+    const fn = src.slice(start, src.indexOf("\n}", start));
+    assert.match(fn, /kill -0/, "it should still check the process exists");
+    assert.match(fn, /\/proc\/\$pid\/cmdline/, "it must read the process's command line");
+    assert.match(fn, /tunnel\.sh/, "and require it to be our tunnel loop");
+});
+
+test("verify asks the one command for the plane and probes what a port scan cannot", () => {
+    const code = psCode(read("ops/shinrai-verify.ps1"));
+    // One definition of "healthy": the one command's own --status, not a second hand-kept port list.
+    assert.match(code, /shinrai-laptop-plane-up\.sh/);
+    assert.match(code, /"--status"/);
+    // Core's /health never touches the database, so a better-sqlite3/Node mismatch leaves it green while every
+    // login 500s. A login that cannot succeed must come back 401 — and without the product header the route
+    // answers 400 before it reaches the database, which would make the probe meaningless.
+    assert.match(code, /\/auth\/login/);
+    assert.match(code, /x-shinrai-product/);
+    assert.match(code, /-eq 401/);
+    for (const port of [8900, 8700, 8098, 9010, 8899]) {
+        assert.ok(!new RegExp(`\\b${port}\\b`).test(code), `:${port} belongs to the retired H200 topology`);
+    }
+});
+
+test("a reboot brings Corporate back even with Docker down or a laptop that slept mid-attempt", () => {
+    // 2026-10-06, the first real reboot under the new logon task: Docker Desktop did not start (its own setting),
+    // the laptop slept three minutes into the first attempt, and the wrapper gave up after that one overrunning
+    // attempt. Corporate came back without its FE and without Hermes. Each assertion is one of those causes.
+    const plane = read("ops/shinrai-laptop-plane-up.sh");
+    // CODE positions, not section labels: moving the block and leaving its comment behind must still fail.
+    const planeCode = commands(plane).join("\n");
+    const feStartAt = planeCode.indexOf("cmd=(npx next start -p 3137)");
+    const composeUpAt = planeCode.indexOf('"${COMPOSE[@]}" up -d');
+    assert.ok(feStartAt > -1 && composeUpAt > -1, "both the FE start and the compose call should still exist");
+    assert.ok(feStartAt < composeUpAt, "the FE must start BEFORE the Factory docker stack — Docker serves only Factory");
+    const probeAt = planeCode.search(/timeout \d+ docker info/);
+    assert.ok(probeAt > -1, "the engine must be asked once, with a time limit");
+    assert.ok(composeUpAt > probeAt, "...before any compose call, so a dead engine costs seconds, not minutes");
+
+    const boot = psCode(read("ops/shinrai-boot.ps1"));
+    const start = boot.indexOf("if ($r.TimedOut) {");
+    assert.ok(start > -1, "the timeout branch should still exist");
+    const branch = boot.slice(start, boot.indexOf("else {", start));
+    assert.match(branch, /Stop-ShinraiProcessTree/, "an overrunning attempt must be stopped...");
+    assert.ok(!/\bbreak\b/.test(branch), "...and the loop must RETRY, not give up (that left Corporate without its FE)");
+    assert.match(boot, /\\\[ok\\\] box plane up/, "the box step's success must be recognised");
+    assert.match(boot, /\$planeArgs \+= "--no-remote"/, "...so retries stop re-warming the shared GPU box");
+    assert.match(boot, /Test-ShinraiDockerDesktopRunning/, "wait for an engine only when something is starting it");
+
+    const common = psCode(read("ops/shinrai-common.ps1"));
+    const tree = common.slice(common.indexOf("function Stop-ShinraiProcessTree"));
+    assert.match(tree.slice(0, tree.indexOf("\nfunction ")), /CreationDate -ge/, "a reused pid must not pull an unrelated process into the tree");
+
+    // Launching Docker Desktop is opt-in: whether it starts at sign-in is the operator's choice.
+    assert.match(
+        psCode(read("ops/shinrai-autostart.ps1")),
+        /if \(\$StartDocker\) \{ " -StartDocker" \}/,
+        "the task must pass -StartDocker only when installed with it",
+    );
+});
+
+test("the installer saves the GPU box and checks Git Bash before registering anything", () => {
+    // A logon task has no command line to carry the box, and nobody is watching when it fails at logon.
+    const code = psCode(read("ops/shinrai-autostart.ps1"));
+    assert.match(code, /shinrai-boot\.ps1/, "the task must run the boot wrapper");
+    const install = code.slice(code.indexOf("if ($Install)"));
+    assert.match(install, /\$ModelHostFile/, "the box must be persisted for the task to read");
+    const gitBashAt = install.indexOf("Get-ShinraiGitBash");
+    const registerAt = install.indexOf("Register-ScheduledTask");
+    assert.ok(gitBashAt > -1 && registerAt > -1, "both steps should exist");
+    assert.ok(gitBashAt < registerAt, "fail at install time, at the keyboard — not at logon");
+});

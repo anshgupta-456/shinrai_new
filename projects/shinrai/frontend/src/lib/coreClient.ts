@@ -1,7 +1,7 @@
 import { normalizeSuggestions, type AssistantSuggestion } from "./assistantSuggestions";
 import type { Product, Locale } from "./i18n";
 import { isJwtExpired } from "./sessionAuth";
-import type { AnswerCitation } from "@core-events";
+import type { AnswerCitation, CitationVerification } from "@core-events";
 
 export type { AssistantSuggestion };
 
@@ -2349,6 +2349,69 @@ export async function fetchConversationSummary(
     ).catch(() => null);
     if (!res || !res.ok) return null;
     return (await res.json().catch(() => null)) as ConversationSummary | null;
+}
+
+/**
+ * An AI reply draft grounded in the thread AND the Brain — the same knowledge the Assistant cites: files, email and
+ * attachments, meeting transcripts (BE lib/google/replyDraft.ts). ADVISORY: the user edits it in the compose form,
+ * and sending is still mint → approve.
+ */
+export interface ReplyDraft {
+    thread_id: string;
+    /** The newest message of the thread when the draft was written. */
+    message_id: string;
+    mode: "reply" | "follow_up";
+    to: string;
+    subject: string;
+    /** The language of the email being answered — the draft follows it, not the UI. */
+    language: "ja" | "en";
+    /** The compose text: citation markers removed, placeholders kept. */
+    body: string;
+    /** The same text with its [n] markers. */
+    body_cited: string;
+    citations: AnswerCitation[];
+    verifications: { ref: number; status: CitationVerification; trust_score?: number }[];
+    /** Facts the email needs that nobody wrote down; each is a placeholder in `body`. */
+    missing: string[];
+    /** Figures found in neither the thread nor any retrieved source. */
+    unverified_figures: string[];
+    grounded_on: {
+        brain: "ok" | "no_match" | "unavailable" | "off";
+        sources_retrieved: number;
+        sources_cited: number;
+        messages: number;
+        invalid_refs: number;
+    };
+    generated_at: string;
+    model: string;
+    /** True when the draft was prepared earlier (in the background, or by an earlier request). */
+    cached?: boolean;
+}
+
+/** The draft already prepared for the thread's newest message, or null. A store read — no model call. */
+export async function fetchReplyDraft(opts: ApiOptions, threadId: string): Promise<ReplyDraft | null> {
+    const res = await apiFetch(`/agent/inbox/threads/${encodeURIComponent(threadId)}/draft-reply`, {
+        headers: headers(opts),
+        cache: "no-store",
+    }).catch(() => null);
+    if (!res || !res.ok) return null;
+    const data = (await res.json().catch(() => null)) as { draft?: ReplyDraft } | null;
+    return data?.draft ?? null;
+}
+
+/** Write a reply draft now: one Brain search and one model call. `force` replaces a stored draft. */
+export async function requestReplyDraft(
+    opts: ApiOptions,
+    threadId: string,
+    force = false,
+): Promise<ReplyDraft | null> {
+    const res = await apiFetch(
+        `/agent/inbox/threads/${encodeURIComponent(threadId)}/draft-reply${force ? "?force=1" : ""}`,
+        { method: "POST", headers: headers(opts), cache: "no-store" },
+    ).catch(() => null);
+    if (!res || !res.ok) return null;
+    const data = (await res.json().catch(() => null)) as { draft?: ReplyDraft } | null;
+    return data?.draft ?? null;
 }
 
 /* ── A3: the unified Action layer ──────────────────────────────────────────

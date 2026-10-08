@@ -64,6 +64,11 @@ services:
       FACTORY_COMPILE_URL: http://factory-compile:8422
       FACTORY_COMPILE_ENABLED: ${FACTORY_COMPILE_ENABLED:-1}
       FACTORY_VISION_TIMEOUT: ${FACTORY_VISION_TIMEOUT:-300}
+      # ONE JOB AT A TIME against a single-slot model plane. The API's own default is 8,
+      # and the Qwen server on the box serves one request at a time: two uploads fight
+      # over it, and a second parallel job has taken the whole plane down (2026-09-15).
+      # Jobs past the first now QUEUE in the API instead of colliding at the model.
+      FACTORY_JOB_CONCURRENCY: ${FACTORY_JOB_CONCURRENCY:-1}
       FACTORY_DATA_DIR: /data/jobs
       FACTORY_SAMPLES_DIR: /app/eval/corpus/handwritten-sketch
 

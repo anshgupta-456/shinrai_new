@@ -16,8 +16,10 @@ export const RecordingPlayer = forwardRef<
         name: string;
         blobExt?: string;
         onTimeUpdate?: (currentTime: number) => void;
+        /** Seconds to start from (a citation into the recording). Playback is never started by itself. */
+        startAt?: number;
     }
->(function RecordingPlayer({ fileId, name, blobExt, onTimeUpdate }, ref) {
+>(function RecordingPlayer({ fileId, name, blobExt, onTimeUpdate, startAt }, ref) {
     const { session, product, messages } = useApp();
     const [src, setSrc] = useState<string | null>(null);
     const [failed, setFailed] = useState(false);
@@ -72,6 +74,10 @@ export const RecordingPlayer = forwardRef<
             preload="metadata"
             src={src}
             aria-label={name}
+            onLoadedMetadata={() => {
+                const el = audioRef.current;
+                if (el && startAt && startAt > 0) el.currentTime = startAt;
+            }}
             onTimeUpdate={() => onTimeUpdate?.(audioRef.current?.currentTime ?? 0)}
         />
     );

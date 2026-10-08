@@ -53,7 +53,9 @@ def hole_inside_plate(hole: dict[str, Any], rect: dict[str, Any], *, margin: flo
     return x0 + r <= hx <= x0 + w - r and y0 + r <= hy <= y0 + h - r
 
 
-def promote_inner_circles_to_holes(ir: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
+def promote_inner_circles_to_holes(
+    ir: dict[str, Any], *, position_source: str = "read"
+) -> tuple[dict[str, Any], list[str]]:
     """A circle drawn inside the part, that nothing extrudes, is a BORE.
 
     MEASURED 2026-09-12 on an 80 x 80 flange uploaded from the UI. Its Ø12 centre hole
@@ -73,6 +75,13 @@ def promote_inner_circles_to_holes(ir: dict[str, Any]) -> tuple[dict[str, Any], 
 
     The promotion is recorded, and the diameter and centre are carried across untouched:
     this changes what the IR SAYS the circle is, never what it measures.
+
+    ``position_source`` is what the caller knows about where the circle's centre came
+    from. The VLM routes pass ``vlm_proposed``: a circle the model drew is placed where
+    the model put it, and stamping every one ``read`` made a model guess
+    indistinguishable from a printed coordinate (audit 2026-09-24, B1). Two circles stay
+    ``read`` whatever the caller says: one CONCENTRIC with the outline -- a centre bore,
+    located by the outline itself -- and one merge built from an OCR callout (``ocr_*``).
     """
     entities = [e for e in (ir.get("entities") or []) if isinstance(e, dict)]
     ops = [o for o in (ir.get("ops") or []) if isinstance(o, dict)]
@@ -112,9 +121,13 @@ def promote_inner_circles_to_holes(ir: dict[str, Any]) -> tuple[dict[str, Any], 
         if d <= 0 or not (x0 <= cx - r and cx + r <= x1 and y0 <= cy - r and cy + r <= y1):
             keep.append(e)             # not wholly inside: a separate body, left alone
             continue
+        ocx, ocy = (x0 + x1) / 2.0, (y0 + y1) / 2.0
+        concentric = (abs(cx - ocx) <= 0.005 * max(x1 - x0, 1.0)
+                      and abs(cy - ocy) <= 0.005 * max(y1 - y0, 1.0))
+        source = "read" if (concentric or eid.startswith("ocr_")) else position_source
         features.append({
             "kind": "hole", "id": eid, "center": [cx, cy], "diameter": d,
-            "position_source": "read",
+            "position_source": source,
         })
         promoted.append(eid)
     if not promoted:
@@ -124,6 +137,123 @@ def promote_inner_circles_to_holes(ir: dict[str, Any]) -> tuple[dict[str, Any], 
     out["features"] = features
     meta = dict(out.get("metadata") or {}) if isinstance(out.get("metadata"), dict) else {}
     meta["circles_promoted_to_holes"] = promoted
+    out["metadata"] = meta
+    return out, promoted
+
+
+#: Semantic feature types a reader uses for a round feature that STANDS PROUD of the part.
+_RAISED_ROUND_TYPES: frozenset[str] = frozenset({"boss"})
+
+
+def _positive(value: Any) -> float | None:
+    try:
+        v = float(value)
+    except (TypeError, ValueError):
+        return None
+    return v if v > 0 else None
+
+
+def feature_round_diameter(feature: dict[str, Any]) -> float | None:
+    """The diameter a round feature states, wherever the reader put it: on the feature
+    (``diameter`` / ``radius``) or in its ``params``, as a semantic feature carries it."""
+    params = feature.get("params") if isinstance(feature.get("params"), dict) else {}
+    for source in (feature, params):
+        for key in ("diameter", "dia", "cbore_dia", "csk_dia", "thru_dia"):
+            d = _positive(source.get(key))
+            if d is not None:
+                return d
+        r = _positive(source.get("radius"))
+        if r is not None:
+            return 2.0 * r
+    return None
+
+
+def promote_flush_bosses_to_holes(
+    ir: dict[str, Any],
+) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    """A round "boss" on a sheet body that rises no higher than the sheet is a HOLE.
+
+    A boss is material standing proud of the part. Its height is how far. One that is
+    no taller than the sheet it sits in adds nothing a sheet does not already have, so
+    that reading contradicts itself. A round feature drawn in a sheet's plan view, with a
+    `φ` against it, that is not raised above the sheet, is a hole through it.
+
+    MEASURED 2026-09-25 on 250-260625-969-BIN (manual upload): a 120 x 70 plate, 2.3 mm
+    SS, drawn with a central `φ34.50` whose double circle and side view show the 3/4
+    socket that passes through it (crossed out, not supplied). The vision model returned
+    it as `feature_type: boss`, `params: {diameter: 34.5, height: 2.3}`: the sheet's own
+    gauge. Nothing builds a semantic boss (`REALIZED_FEATURE_TYPES`), the CV pass then
+    replaced it with two "φ6" rings found inside its circle, and the part shipped with
+    four φ6 holes and no bore. Earlier reads of the same sheet called the bore a hole
+    once and left it out once: the model is not a stable witness for what it is.
+
+    Narrow on purpose: only `boss`, only a round one with a stated size, only wholly
+    inside a body the model extrudes, and only when its height is missing or no more than
+    that body's thickness. A boss that really stands proud keeps its reading. The size and
+    centre are carried across untouched, and every promotion is recorded
+    (`metadata.bosses_read_as_holes`) for the operator note.
+    """
+    entities = {str(e.get("id") or ""): e for e in (ir.get("entities") or []) if isinstance(e, dict)}
+    bodies: list[tuple[tuple[float, float, float, float], float]] = []
+    for op in ir.get("ops") or []:
+        if not isinstance(op, dict) or str(op.get("kind") or "") != "extrude":
+            continue
+        if str(op.get("op") or "add") != "add":
+            continue
+        height = _positive(op.get("height"))
+        outline = entities.get(str(op.get("profile") or ""))
+        if height is None or outline is None or outline.get("kind") not in ("rect", "polygon", "path"):
+            continue
+        bounds = _entity_bounds(outline)
+        if bounds is not None:
+            bodies.append((bounds, height))
+    if not bodies:
+        return ir, []
+    features = list(ir.get("features") or [])
+    promoted: list[dict[str, Any]] = []
+    out_features: list[Any] = []
+    for f in features:
+        if not (isinstance(f, dict) and f.get("kind") == "feature"
+                and str(f.get("feature_type") or "").strip().lower() in _RAISED_ROUND_TYPES):
+            out_features.append(f)
+            continue
+        d = feature_round_diameter(f)
+        try:
+            cx, cy = (float(v) for v in (f.get("center") or [None, None])[:2])
+        except (TypeError, ValueError):
+            d = None
+        if d is None:
+            out_features.append(f)
+            continue
+        r = d / 2.0
+        body = next(
+            ((b, t) for b, t in bodies
+             if b[0] <= cx - r and cx + r <= b[2] and b[1] <= cy - r and cy + r <= b[3]),
+            None,
+        )
+        params = f.get("params") if isinstance(f.get("params"), dict) else {}
+        rise = _positive(params.get("height")) or _positive(f.get("height"))
+        if body is None or (rise is not None and rise > body[1] * 1.01):
+            out_features.append(f)          # outside every body, or genuinely proud of it
+            continue
+        (x0, y0, x1, y1), thickness = body
+        concentric = (abs(cx - (x0 + x1) / 2.0) <= 0.005 * max(x1 - x0, 1.0)
+                      and abs(cy - (y0 + y1) / 2.0) <= 0.005 * max(y1 - y0, 1.0))
+        fid = str(f.get("id") or f"boss{len(promoted) + 1}")
+        out_features.append({
+            "kind": "hole", "id": fid, "center": [cx, cy], "diameter": d,
+            # A centre bore is located by the outline itself; anywhere else the centre is
+            # still wherever the model put it.
+            "position_source": "read" if concentric else "vlm_proposed",
+        })
+        promoted.append({"id": fid, "diameter": d, "center": [cx, cy],
+                         "boss_height": rise, "sheet": thickness})
+    if not promoted:
+        return ir, []
+    out = dict(ir)
+    out["features"] = out_features
+    meta = dict(out.get("metadata") or {}) if isinstance(out.get("metadata"), dict) else {}
+    meta["bosses_read_as_holes"] = promoted
     out["metadata"] = meta
     return out, promoted
 
@@ -762,27 +892,56 @@ def normalize_holes_in_plate(
         # A hole on page 3 is "outside" plate 1 and must not be re-laid onto it.
         return ir, notes
 
-    fixed = redistribute_linear_holes(holes, rect)
+    # EVERY hole off the plate is the case this was written for: the model used
+    # drawing-space coordinates, so none of them means anything in the part's frame and
+    # the whole set is re-laid. SOME off the plate is a different case, and re-laying all
+    # of them moved located holes -- read, chain-located -- onto a midline row because one
+    # other hole touched the edge (audit 2026-09-24, E5; the rule `_repair_hole_count`
+    # already keeps: "a row of guesses is not worth a located hole"). Then only the
+    # outside holes nothing located are re-laid; a located one that is outside stays
+    # where it was read, for verify to report as `holes_off_plate`.
+    if len(outside) == len(holes):
+        to_move = holes
+    else:
+        outside_ids = {id(h) for h in outside}
+        to_move = [
+            h for h in holes
+            if id(h) in outside_ids
+            and str(h.get("position_source") or "read") not in _SHEET_LOCATED_SOURCES
+        ]
+    if not to_move:
+        return ir, notes
+    moving = {id(h) for h in to_move}
+    relaid = iter(redistribute_linear_holes(to_move, rect))
     ir = dict(ir)
-    non_holes = [f for f in features if not (isinstance(f, dict) and f.get("kind") == "hole")]
-    ir["features"] = non_holes + fixed
+    ir["features"] = [
+        next(relaid) if isinstance(f, dict) and id(f) in moving else f
+        for f in features
+    ]
+    moved = len(to_move)
     notes.append(
         {
             "code": "hole_position_adjusted",
             "message_en": (
-                f"{len(outside)} hole center(s) were outside the plate outline — "
-                "re-spaced on the plate midline from the drawing hole count. Confirm in the viewer."
+                f"{moved} hole center(s) were re-spaced on the plate midline because they "
+                f"fell outside the plate outline ({len(outside)} outside). Confirm in the viewer."
             ),
             "message_ja": (
-                f"{len(outside)}個の穴中心が平板外でした — "
-                "図面の穴数から中線上に再配置しました。ビューアで確認してください。"
+                f"平板外の穴中心（{len(outside)}個）のうち{moved}個を中線上に再配置しました。"
+                "ビューアで確認してください。"
             ),
         }
     )
     ir.setdefault("metadata", {})
     if isinstance(ir["metadata"], dict):
-        ir["metadata"]["hole_normalize"] = {"adjusted": len(outside), "pattern": "linear_midline"}
+        ir["metadata"]["hole_normalize"] = {
+            "adjusted": moved, "outside": len(outside), "pattern": "linear_midline",
+        }
     return ir, notes
+
+
+#: Positions the SHEET gave: never moved because some other hole fell off the plate.
+_SHEET_LOCATED_SOURCES: frozenset[str] = frozenset({"read", "margin_pitch_chain", "pitch_centred"})
 
 
 def holes_off_plate_count(ir: dict[str, Any]) -> int:

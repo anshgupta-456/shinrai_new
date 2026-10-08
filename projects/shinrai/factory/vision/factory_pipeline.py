@@ -22,7 +22,7 @@ from page_triage import (
 from factory_kernel.feature_cap import cap_features
 from factory_kernel.hole_normalize import normalize_holes_in_plate
 from factory_kernel.ir import ValidationResult, parse_sketch_ir
-from factory_kernel.merge import merge_sketch_ir
+from factory_kernel.merge import merge_sketch_ir, stamp_ocr_text
 from factory_kernel.arc_relief import apply_arc_relief
 from factory_kernel.stock_gauge import snap_proposed_gauge, thickness_provenance
 from factory_kernel.degenerate_arc import degenerate_arc_path
@@ -35,6 +35,7 @@ from factory_kernel.page_catalog import (
     page_from_part_id,
     page_part_id,
     pages_are_one_part,
+    part_index_from_id,
     parts_from_pages,
 )
 from factory_kernel.part_catalog import extract_part_catalog, select_part_text
@@ -343,7 +344,7 @@ async def sample_best_of_n(
             continue
         if extra is None or extra.ir is None:
             continue
-        results.append(cap_vision_result(expand_pattern_result(extra), ocr_text=ocr_text))
+        results.append(cap_vision_result(expand_pattern_result(extra, ocr_text=ocr_text), ocr_text=ocr_text))
 
     candidates: list[Candidate] = []
     for i, r in enumerate(results):
@@ -385,7 +386,9 @@ async def sample_best_of_n(
     return ValidationResult(ok=winner.ok, ir=parsed.ir, errors=list(winner.errors), clarify=parsed.clarify)
 
 
-def expand_pattern_result(result: ValidationResult, *, stage: Any = None) -> ValidationResult:
+def expand_pattern_result(
+    result: ValidationResult, *, stage: Any = None, ocr_text: str | None = None
+) -> ValidationResult:
     """§4.2 — a ``bolt_circle`` / ``hole_array`` the model stated as ONE feature becomes
     its holes, deterministically, from the numbers it read (``hole_pattern
     .expand_pattern_features``). Runs BEFORE the cap so the cap counts the placed holes
@@ -396,7 +399,7 @@ def expand_pattern_result(result: ValidationResult, *, stage: Any = None) -> Val
     try:
         from factory_kernel.hole_pattern import expand_pattern_features
 
-        expanded, notes = expand_pattern_features(result.ir.model_dump())
+        expanded, notes = expand_pattern_features(result.ir.model_dump(), ocr_text=ocr_text)
     except Exception as exc:  # noqa: BLE001
         print(f"[factory] pattern expansion skipped: {exc}", flush=True)
         return result
@@ -912,6 +915,106 @@ def _document_has_several_parts(
     return page_count > 1 and not pages_one_part
 
 
+#: Words that only a screenshot of a program's window carries: its title bar, its buttons,
+#: its check boxes. None occurs on a drawing of a part.
+_SOFTWARE_SCREEN = re.compile(
+    r"Window\s*Title|UI\s*Configuration|OK\s*ボタン|キャンセル|ダイアログ|\bdialog\b|"
+    r"チェックボックス|^\s*[-*]\s*\[[ xX]\]\s",
+    re.IGNORECASE | re.MULTILINE,
+)
+
+
+def _first_heading(text: str) -> str:
+    for line in (text or "").splitlines():
+        s = line.strip()
+        if s.startswith("#"):
+            return s.lstrip("#").strip()
+    return ""
+
+
+def _page_texts_for(
+    child_irs: list[tuple[int, dict[str, Any]]], page_texts: list[str] | None
+) -> list[str]:
+    """Each page's WHOLE text: what its own child read, and the parent's slice of it.
+
+    `_all_page_texts` is the parent's PaddleOCR slice of each page -- NOT the doc-lane
+    markdown, which every child page runs for itself and keeps on its own record. MEASURED
+    2026-09-25 on 074-260702-7131-NAM: `Window Title` / `OKボタン` were only in the
+    children's markdown, so a screen test given `_all_page_texts` saw none of them.
+    """
+    texts: dict[int, list[str]] = {}
+    for i, d in child_irs:
+        md = (d or {}).get("metadata") if isinstance((d or {}).get("metadata"), dict) else {}
+        t = str((md or {}).get("ocr_text_full") or (md or {}).get("ocr_text") or "")
+        if t:
+            texts.setdefault(int(i), []).append(t)
+    for i, t in enumerate(page_texts or [], start=1):
+        if t:
+            texts.setdefault(i, []).append(str(t))
+    n = max(texts) if texts else 0
+    return ["\n".join(texts.get(i, [])) for i in range(1, n + 1)]
+
+
+def software_screen_pages(page_texts: list[str] | None) -> set[int]:
+    """The pages that are screenshots of a program's dialogs, not drawings of a part.
+
+    MEASURED 2026-09-25 on 074-260702-7131-NAM: page 1 draws a 306 x 50 plate; pages 2-4
+    are the CAD program's `パターン作図 (Pattern Drawing)` dialog -- the same plate's
+    rectangle, its Ø10.3 x 3 at pitch 143, its 17 x 12 slots, typed as parameters. The page
+    triage looked, saw shapes and dimensions, and called each a drawing; the join then
+    modelled a second 306 x 50, a 10 x 10 block, an obround and a "hole array" extruded as a
+    body. A page that shows a window's title, buttons or check boxes is a screen; a page
+    that opens with the same heading as a screen is another screen of the same dialog
+    (page 4 shows no button in its text).
+    """
+    texts = list(page_texts or [])
+    screens = {i for i, t in enumerate(texts, start=1) if _SOFTWARE_SCREEN.search(t or "")}
+    heads = {_first_heading(texts[i - 1]) for i in screens} - {""}
+    screens |= {i for i, t in enumerate(texts, start=1) if heads and _first_heading(t) in heads}
+    return screens
+
+
+def _drop_pages_that_are_not_parts(
+    child_irs: list[tuple[int, dict[str, Any]]],
+    clarify_by_page: list[tuple[int, dict[str, Any]]],
+    page_report: dict[str, Any],
+    page_texts: list[str] | None = None,
+) -> tuple[list[tuple[int, dict[str, Any]]], list[dict[str, Any]], set[int]]:
+    """A COVER SHEET IS NOT A MISSING PART.
+
+    When a document's pages state different parts, every page is read as a child, so a
+    covering letter comes back with no body -- and its `no_entities` (hard) and "this is
+    a business email cover sheet" were copied into the joined document, which then could
+    not reach ready, while `part_not_modelled` named the letter as a part absent from the
+    model. MEASURED 2026-09-24 on 570-260302-4566-YK (rk01): page 1 is the email,
+    `kind: document`, `drawing_pages: [2]`.
+
+    A page the report does not call a drawing AND that gave no body is left out of the
+    join, with its clarify; one that did give a body (an order form with a sketch on it)
+    stays. Only while another page still gives a body: a document in which no page
+    modelled anything keeps every page's own account of why.
+    """
+    kinds = {
+        int(p.get("page") or 0): str(p.get("kind") or "")
+        for p in (page_report or {}).get("pages") or [] if isinstance(p, dict)
+    }
+    bodied = {
+        i for i, d in child_irs
+        if any(isinstance(e, dict) for e in ((d or {}).get("entities") or []))
+    }
+    screens = software_screen_pages(page_texts)
+    not_parts = {
+        i for i, _ in child_irs
+        if (kinds.get(i, "drawing") != "drawing" and i not in bodied) or i in screens
+    }
+    # Only while a page that is NOT being dropped still gives a body.
+    if not (bodied - not_parts):
+        not_parts = set()
+    kept = [(i, d) for i, d in child_irs if i not in not_parts]
+    clarify = [c for i, c in clarify_by_page if i not in not_parts]
+    return kept, clarify, not_parts
+
+
 def _several_parts_note(
     *, page_count: int, part_count: int, modelled: str
 ) -> dict[str, Any]:
@@ -1111,7 +1214,12 @@ def _verify_joined_document(combined: dict[str, Any]) -> dict[str, Any]:
     if parsed.ir is None:
         return combined                    # always-emit: ship it, uncheckable as it is
     meta = combined.get("metadata")
-    text = str(meta.get("ocr_text") or "") if isinstance(meta, dict) else ""
+    # The whole of every page's text when the join carries it -- the same text the
+    # commit-point verify reads, so the two judge the document alike (audit A5).
+    text = (
+        str(meta.get("ocr_text_full") or meta.get("ocr_text") or "")
+        if isinstance(meta, dict) else ""
+    )
     report = verify_sketch_ir(parsed.ir, ocr_text=text)
     repaired = _repair_joined_document(combined, parsed.ir, report, ocr_text=text)
     if repaired is not None:
@@ -1294,6 +1402,61 @@ def _stamp_observations(result: Any) -> Any:
             for key, value in observed.items():
                 ir.metadata.setdefault(key, value)
     except Exception:  # noqa: BLE001
+        pass
+    return result
+
+
+#: Which part of a multi-part sheet this run modelled, and whether a human chose it.
+#: `_stamp_part_scope` ran on two exits only (the main route and the degraded merge), so
+#: the better-read swap, the grounded and degenerate Pipeline A routes and the OCR
+#: fallback shipped an AUTOSELECTED part with no flag and an empty part list (audit
+#: 2026-09-24, G1). Same fix as the page report: set once in the body, stamped once in
+#: the wrapper, which every exit passes.
+_PART_SCOPE: ContextVar[dict[str, Any] | None] = ContextVar(
+    "factory_part_scope", default=None
+)
+
+
+def _stamp_part_scope_everywhere(result: Any) -> Any:
+    """Put the run's part scope on whatever it returned, whichever exit that was.
+
+    Not on a joined document: its children call the inner function too, so the variable
+    ends the loop holding the LAST child's scope, and a join describes every part.
+    """
+    scope = _PART_SCOPE.get()
+    if not scope or not scope.get("catalog"):
+        return result
+    try:
+        ir = getattr(result, "ir", None)
+        meta = getattr(ir, "metadata", None)
+        if ir is None or not isinstance(meta, dict):
+            return result
+        if meta.get("keep_all_bodies") or meta.get("pages_modelled"):
+            return result
+        from factory_kernel.ir import PartCandidate
+
+        if not ir.parts:
+            parts = []
+            for p in scope["catalog"]:
+                try:
+                    parts.append(PartCandidate.model_validate(p))
+                except Exception:  # noqa: BLE001 -- one malformed entry is not the list
+                    continue
+            ir.parts = parts
+        selected = scope.get("selected")
+        if selected and ir.selected_part_id is None and any(p.id == selected for p in ir.parts):
+            ir.selected_part_id = selected
+        meta.setdefault("selected_part_id", selected)
+        meta["part_count"] = len(scope["catalog"])
+        autoselected = bool(scope.get("autoselected"))
+        # True wins: an exit that wrote False (the OCR fallback did, explicitly) did not
+        # know the part was chosen by the pipeline. The note itself is re-derived from
+        # this flag at the API commit point (standing_notes).
+        meta["multi_part_autoselected"] = autoselected or bool(meta.get("multi_part_autoselected"))
+        meta["part_selected_by"] = "pipeline" if meta["multi_part_autoselected"] else "operator"
+        if scope.get("whole_page"):
+            meta["part_scope"] = "whole_page"
+    except Exception:  # noqa: BLE001 -- a record is never worth failing a job for
         pass
     return result
 
@@ -1488,7 +1651,15 @@ async def _run_reverify_pass(
                 ir_dict["metadata"]["qa_reverify"] = {"consistent": False, "count": len(qa_items)}
             return ir_dict
         if isinstance(ir_dict.get("metadata"), dict):
-            ir_dict["metadata"]["qa_reverify"] = {"consistent": True, "count": 0}
+            from qa_review import qa_answered
+
+            # Only a QA that ANSWERED can call the model consistent. An outage stays
+            # fail-soft -- "a flaky QA call can never block a good part" -- but the
+            # record says it did not run (audit 2026-09-24, A8).
+            ir_dict["metadata"]["qa_reverify"] = (
+                {"consistent": True, "count": 0} if qa_answered()
+                else {"consistent": None, "unavailable": True}
+            )
     elif QA_REQUIRED:
         ir_dict = _merge_soft_notes(
             ir_dict,
@@ -1502,7 +1673,9 @@ async def _run_reverify_pass(
         )
         ir_dict.setdefault("metadata", {})
         if isinstance(ir_dict["metadata"], dict):
-            ir_dict["metadata"]["qa_reverify"] = {"consistent": False, "unavailable": True}
+            ir_dict["metadata"]["qa_reverify"] = {
+                "consistent": False, "unavailable": True, "required": True,
+            }
     return ir_dict
 
 
@@ -1701,8 +1874,9 @@ async def run_factory_fugu_pipeline(
     _PAGE_REPORT.set(None)
     _OBSERVED.set(None)
     _PIPELINE_A.set(None)
+    _PART_SCOPE.set(None)
     with recording(getattr(rec, "job_dir", None)):
-        return _stamp_observations(_stamp_page_report(_keep_the_better_read(await _run_factory_fugu_pipeline(
+        return _stamp_observations(_stamp_page_report(_stamp_part_scope_everywhere(_keep_the_better_read(await _run_factory_fugu_pipeline(
             image_path,
             tenant_id=tenant_id,
             product=product,
@@ -1711,7 +1885,7 @@ async def run_factory_fugu_pipeline(
             source_name=source_name,
             selected_part_id=selected_part_id,
             rec=rec,
-        ))))
+        )))))
 
 
 async def _run_factory_fugu_pipeline(
@@ -2006,6 +2180,47 @@ async def _run_factory_fugu_pipeline(
     # what the payload and the IR stub both carry.
     source_pages["page_report"] = page_report.to_dict()
     _PAGE_REPORT.set(page_report.to_dict())
+    # A PAGE-ID SELECTION NAMES A PART. The picker of a joined document offers `page-01`,
+    # `page-01b`, `page-02`, and /select-part and /split send those ids back -- but every
+    # one of them ended in `part_selection_invalid` with no geometry: the text lookup
+    # below knows only the sheet's own ①② ids, and nothing re-cropped the second part of
+    # a page, so the remedy every multi-part note points the operator to did not exist
+    # (audit 2026-09-24, G6). When the selected page draws several parts, the chosen one
+    # is cropped and read exactly as the join reads it: its own OCR, and the page's text
+    # as the sheet notes a crop does not contain.
+    _sel_page = page_from_part_id(selected_part_id)
+    if _sel_page is not None and vision_images and 1 <= _sel_page <= len(vision_images):
+        _sel_img = vision_images[_sel_page - 1]
+        _sel_parts = _parts_on_page(_sel_img)
+        _nth = part_index_from_id(selected_part_id)
+        if len(_sel_parts) >= 2 and _nth < len(_sel_parts):
+            _sel_boxes = [o.bbox for o in _sel_parts]
+            _made = crop_part(
+                _sel_img, _padded_part_box(_sel_parts[_nth].bbox, _sel_boxes),
+                part_id=f"p{_sel_page}-{_nth + 1}",
+            )
+            if _made is not None:
+                _sheet = (
+                    _all_page_texts[_sel_page - 1]
+                    if 0 <= _sel_page - 1 < len(_all_page_texts) else ""
+                )
+                print(f"[factory] selected {selected_part_id}: reading part {_nth + 1} "
+                      f"of {len(_sel_parts)} on page {_sel_page}", flush=True)
+                chosen_part = await _run_factory_fugu_pipeline(
+                    _made[0],
+                    sheet_text=_sheet,
+                    tenant_id=tenant_id,
+                    product=product,
+                    ingest_url=ingest_url,
+                    vision_images=[_made[0]],
+                    source_name=f"{source_name}#{selected_part_id}",
+                    selected_part_id=None,
+                    rec=rec,
+                )
+                if chosen_part.ir is not None and isinstance(chosen_part.ir.metadata, dict):
+                    chosen_part.ir.metadata["selected_part_id"] = selected_part_id
+                    chosen_part.ir.metadata["part_selected_by"] = "operator"
+                return chosen_part
     # A LONE PAGE CAN DRAW SEVERAL PARTS, and until now nothing ever looked: the only
     # `detect_parts_on_page` call in the product is inside this branch, which a one-page
     # drawing never entered. Counted here, before the gate, so the gate can see it.
@@ -2019,6 +2234,17 @@ async def _run_factory_fugu_pipeline(
         # for (452-260702-100-KS-452 page 1 has no part numbers anywhere).
         if len(extract_part_catalog(ocr_text)) < 2:
             _lone_page_parts = len(_parts_on_page(vision_images[0]))
+    # THE OTHER HALF OF THE DISAGREEMENT. The comparison below runs only when the ink
+    # found two or more parts; a lone page the MODEL says draws several, where the ink
+    # found none, was never recorded anywhere (audit 2026-09-24, G4). Recorded, not acted
+    # on -- stacked parts are exactly what the ink splitter refuses by design.
+    if vision_images and page_count == 1 and _lone_page_parts < 2:
+        _looked_alone = _parts_seen.get(1)
+        if _looked_alone is not None and _looked_alone >= 2:
+            _observe("parts_disagreement", {
+                "page": 1, "ink": _lone_page_parts, "looked": _looked_alone,
+                "veto_enabled": parts_drawn_veto_enabled(),
+            })
     if vision_images and (page_count > 1 or _lone_page_parts >= 2):
         page_catalog = build_page_catalog(_all_page_texts)
         page_extents = await _page_extents(list(vision_images))
@@ -2054,6 +2280,7 @@ async def _run_factory_fugu_pipeline(
                 parent_report = page_report.to_dict()
                 child_irs: list[tuple[int, dict[str, Any]]] = []
                 child_clarify: list[dict[str, Any]] = []
+                _clarify_by_page: list[tuple[int, dict[str, Any]]] = []
                 print(
                     "[factory] pages state different parts "
                     f"({', '.join(str(e) for e in page_extents)}) "
@@ -2171,14 +2398,19 @@ async def _run_factory_fugu_pipeline(
                     for raw in list(child.clarify or []):
                         dumped = raw.model_dump() if hasattr(raw, "model_dump") else raw
                         if isinstance(dumped, dict):
-                            child_clarify.append(dumped)
+                            _clarify_by_page.append((index, dumped))
                     if child.ir is not None:
                         for raw in list(child.ir.clarify or []):
                             dumped = raw.model_dump() if hasattr(raw, "model_dump") else raw
                             if isinstance(dumped, dict):
-                                child_clarify.append(dumped)
+                                _clarify_by_page.append((index, dumped))
                 _PAGE_REPORT.set(parent_report)
                 source_pages["page_report"] = parent_report
+                _texts = _page_texts_for(child_irs, _all_page_texts)
+                child_irs, child_clarify, _not_parts = _drop_pages_that_are_not_parts(
+                    child_irs, _clarify_by_page, parent_report, _texts
+                )
+                _screens = sorted(software_screen_pages(_texts) & _not_parts)
                 # BEFORE the join, while each part's own text is still whole: the join
                 # caps the document's text and truncates the chains that locate these
                 # holes. See `_place_described_holes`.
@@ -2204,13 +2436,22 @@ async def _run_factory_fugu_pipeline(
                 if _described_n:
                     meta["holes_placed_from_description"] = _described_n
                 meta["source_pages"] = source_pages
+                if _not_parts:
+                    meta["pages_not_parts"] = sorted(_not_parts)
+                if _screens:
+                    meta["pages_software_screens"] = _screens
                 meta["page_catalog"] = [e.to_dict() for e in page_catalog]
-                meta["pages_modelled"] = [p for p, _ in child_irs]
+                # Only the pages that gave the model a body: `combine_page_irs` now says
+                # which did, and re-stamping every child here put the over-count back
+                # (audit 2026-09-24, G2).
+                _built = set(meta.get("pages_modelled") or [])
+                _bodyless = len(meta.get("parts_without_body") or [])
+                meta["pages_modelled"] = [p for p, _ in child_irs if p in _built]
                 meta["keep_all_bodies"] = True
-                modelled = ", ".join(f"p{p}" for p, _ in child_irs)
+                modelled = ", ".join(f"p{p}" for p in meta["pages_modelled"])
                 note = _several_parts_note(
                     page_count=len(page_catalog),
-                    part_count=len(child_irs),
+                    part_count=max(0, len(child_irs) - _bodyless),
                     modelled=modelled,
                 )
                 clarify = list(combined.get("clarify") or [])
@@ -2313,6 +2554,7 @@ async def _run_factory_fugu_pipeline(
     #: A multi-part sheet whose FIRST catalog part was read because none was chosen. The
     #: model is real; which part it is remains the operator's call.
     multi_part_autoselected = False
+    part_not_located = False
     invalid_part_selection = False
     part_catalog: list[dict[str, Any]] = []
     plan = None
@@ -2433,7 +2675,9 @@ async def _run_factory_fugu_pipeline(
             # complex_drawing_2, first-in-catalog picked a 100 mm bracket over the
             # 500 x 480 panel the sheet is about.
             multi_part_block = True
-        elif selected_part_id:
+        elif selected_part_id and page_from_part_id(selected_part_id) is None:
+            # A `page-NN` id was settled by the page lock above; this lookup knows only
+            # the sheet's own ①② ids and failed every page id (G6).
             scoped_text = select_part_text(ocr_text, selected_part_id)
             if not scoped_text:
                 invalid_part_selection = True
@@ -2544,10 +2788,20 @@ async def _run_factory_fugu_pipeline(
                         f"selected part {selected_part_id} has no located region; reading the whole page",
                         ja="選択部品の領域が特定できないため、ページ全体を読みます。",
                     )
+                    # Recorded, not only traced: every lane reads the WHOLE sheet for a
+                    # part that was chosen and could not be found on it (G3).
+                    part_not_located = True
             payload = {
                 **payload,
                 "metadata": {**(payload.get("metadata") or {}), "part_catalog": part_catalog},
             }
+        if part_catalog:
+            _PART_SCOPE.set({
+                "catalog": part_catalog,
+                "selected": selected_part_id,
+                "autoselected": multi_part_autoselected,
+                "whole_page": part_not_located,
+            })
 
         if page_count > 1 and designer_enabled() and not multi_part_block:
             brief = await plan_manufacturing_brief(
@@ -2744,6 +2998,15 @@ async def _run_factory_fugu_pipeline(
     else:
         pages = _vision_pages(vision_images, plan, ocr_text=ocr_text)
     vision_input: Path | list[Path] = pages if pages else image_path
+    # Which pages the vision model was SHOWN. Chosen by the designer brief or the text
+    # score and capped by the conductor, with nothing recorded, so a drawing page left
+    # out of the model's input left no trace (audit 2026-09-24, G5).
+    if vision_images and len(vision_images) > 1:
+        _shown = [i + 1 for i, p in enumerate(vision_images) if p in (pages or [])]
+        _observe("vision_pages", {
+            "shown": _shown, "of": len(vision_images),
+            "dropped": [i + 1 for i in range(len(vision_images)) if i + 1 not in _shown],
+        })
 
     # §5.2 per-view crops (gated, FACTORY_VIEW_CROPS): the EXTRACTOR sees every page and
     # then every view at native resolution. Everything else — CV, the re-projection
@@ -2868,7 +3131,7 @@ async def _run_factory_fugu_pipeline(
         # Bound the enumeration to the sheet BEFORE anything downstream reads it — the
         # 152-hole runaway (STL-RESCORE-2026-09-04) reached merge, CV and verify intact,
         # and verify's answer to it was NO-CAD for a plate that had been read correctly.
-        vision_result = expand_pattern_result(vision_result, stage=st)
+        vision_result = expand_pattern_result(vision_result, stage=st, ocr_text=ocr_text)
         vision_result = cap_vision_result(vision_result, ocr_text=ocr_text, stage=st)
 
         # §6 best-of-N: more proposals from the SAME lane, the silhouette picks. Only the
@@ -3092,7 +3355,9 @@ async def _run_factory_fugu_pipeline(
             return parsed
         ocr_ir = fallback_ir_from_ocr(payload, page=cv_page or image_path)
         if ocr_ir is not None:
-            ocr_ir = _stamp_part_scope(ocr_ir, part_catalog, selected_part_id)
+            ocr_ir = _stamp_part_scope(
+                ocr_ir, part_catalog, selected_part_id, autoselected=multi_part_autoselected
+            )
             parsed = parse_sketch_ir(ocr_ir)
             if parsed.ir is not None:
                 report = verify_with_reprojection(
@@ -3394,7 +3659,7 @@ async def _run_factory_fugu_pipeline(
     ir_dict.setdefault("metadata", {})
     if isinstance(ir_dict["metadata"], dict):
         ir_dict["metadata"]["verify_report"] = report.to_dict()
-        ir_dict["metadata"]["ocr_text"] = ocr_text[:4000]
+        stamp_ocr_text(ir_dict["metadata"], ocr_text)
 
     if not report.ok:
         ir_dict = _clarify_from_verify(ir_dict, report.to_dict())
@@ -3746,6 +4011,15 @@ def _apply_size_note(
         meta["size_note_reread"] = {"thickness_mm": t, "was": was,
                                     "spans_mm": [note.get("span_a_mm"), note.get("span_b_mm")]}
         meta["thickness_source"] = "size_note_vlm"
+        # The fabrication flag the merge raised was about the height this re-read has
+        # just replaced; left in place it would block a measured-good thickness (3d_3_2,
+        # t=9) as fabricated. The re-read carries its own standing note instead, so the
+        # job still goes to review (audit 2026-09-24, C1).
+        fab = [d for d in (meta.get("fabricated_dimensions") or []) if d != "thickness"]
+        if fab:
+            meta["fabricated_dimensions"] = fab
+        else:
+            meta.pop("fabricated_dimensions", None)
         out["metadata"] = meta
         print(f"[factory] size note re-read: thickness {was} -> {t}", flush=True)
         return out, [{
@@ -3799,6 +4073,11 @@ def _apply_stock_gauge(
         if note is None:
             return ir, []
         out = dict(ir)
+        meta = dict(out.get("metadata") or {}) if isinstance(out.get("metadata"), dict) else {}
+        # The note's RECORD, written whether or not the value moved: `standing_notes`
+        # re-derives `gauge_unread` from it, because the clarify item alone is erased at
+        # the API commit point (audit 2026-09-24, A1).
+        meta["gauge_unread"] = {"proposed": height, "used": snapped}
         if snapped != height:
             out["ops"] = [
                 {**o, "height": snapped}
@@ -3807,9 +4086,8 @@ def _apply_stock_gauge(
                 else o
                 for o in (ir.get("ops") or [])
             ]
-            meta = dict(out.get("metadata") or {}) if isinstance(out.get("metadata"), dict) else {}
             meta["stock_gauge_snap"] = {"from": height, "to": snapped}
-            out["metadata"] = meta
+        out["metadata"] = meta
         return out, [{
             "code": "gauge_unread",
             "message_en": (
@@ -3857,6 +4135,7 @@ def apply_cv_and_bolt_repair(
     """
     from engineering_parser.cv_live import repair_disk_bolts_from_ocr
     from factory_kernel.hole_normalize import (
+        promote_flush_bosses_to_holes,
         promote_inner_circles_to_holes,
         reconcile_pitch_bound_as_coordinate,
     )
@@ -3872,9 +4151,16 @@ def apply_cv_and_bolt_repair(
     ir, pitch_notes = reconcile_pitch_bound_as_coordinate(ir)
     # A circle drawn inside the part that no op extrudes is a bore, and every emitter
     # ignores it -- so it becomes a hole here, once, where all of them can see it.
-    ir, promoted_bores = promote_inner_circles_to_holes(ir)
+    ir, promoted_bores = promote_inner_circles_to_holes(ir, position_source="vlm_proposed")
     if promoted_bores:
         print(f"[factory] promoted inner circles to holes: {promoted_bores}", flush=True)
+    # So is a round "boss" that rises no higher than the sheet it sits in -- and it must be
+    # a hole BEFORE the CV pass below, which keeps a bore it did not measure but replaces
+    # every feature it does not recognise as one (250-260625-969-BIN, 2026-09-25).
+    ir, flush_bosses = promote_flush_bosses_to_holes(ir)
+    if flush_bosses:
+        print(f"[factory] bosses no taller than the sheet read as holes: "
+              f"{[b['id'] for b in flush_bosses]}", flush=True)
     if pitch_notes:
         clarify = list(ir.get("clarify") or [])
         clarify.extend(pitch_notes)
@@ -3891,9 +4177,10 @@ def apply_cv_and_bolt_repair(
         best = max(parts, key=lambda t: (_php(t).count or 0, len(t)))
         bolt_ocr = "\n".join(dict.fromkeys([best, *parts]))
 
-    family = str(part_family_hint or "unknown")
-    if family in ("unknown", "") and _php(bolt_ocr).count >= 2:
-        family = "disk"
+    from engineering_parser.cv_live import family_for_bolt_repair
+
+    # A disk outline, not a hole count, is what makes an unknown part a disk (E1).
+    family = family_for_bolt_repair(part_family_hint, ir, bolt_ocr)
 
     cv_page = None
     if vision_images:
@@ -4066,6 +4353,32 @@ def _repair_child_page(
         return ir_dict
 
 
+def _feature_count(ir: dict[str, Any]) -> int:
+    return sum(
+        1 for f in (ir.get("features") or [])
+        if isinstance(f, dict) and f.get("kind") in ("hole", "feature", "rect_cutout")
+    )
+
+
+def _declare_features_dropped(before: dict[str, Any], after: dict[str, Any]) -> dict[str, Any]:
+    """A repair that leaves fewer features says how many, on the record.
+
+    The acceptance rule compares verify reports, and a repair that deletes holes can
+    verify BETTER: the L-profile rebuild returns `features: []`, and with no `n-φ` callout
+    nothing counts the holes that went. Three located holes vanished under a score that
+    rose from 0.65 to 0.9 (audit 2026-09-24, E3). The repair is still allowed -- it is how
+    a flat plate becomes the formed part the drawing folds -- but it can no longer do so
+    silently: `standing_notes` reports `features_dropped_by_repair` until the operator
+    confirms.
+    """
+    lost = _feature_count(before) - _feature_count(after)
+    if lost > 0 and isinstance(after, dict):
+        meta = dict(after.get("metadata") or {}) if isinstance(after.get("metadata"), dict) else {}
+        meta["features_dropped_by_repair"] = int(meta.get("features_dropped_by_repair") or 0) + lost
+        after = {**after, "metadata": meta}
+    return after
+
+
 def repair_unbuildable_geometry(
     ir: Any,
     report: Any,
@@ -4124,9 +4437,12 @@ def repair_unbuildable_geometry(
         return None
     from factory_kernel.cad_j_repair import repair_ir_from_verify
 
-    candidate = repair_ir_from_verify(ir.model_dump(), ocr_text)
+    candidate = repair_ir_from_verify(
+        ir.model_dump(), ocr_text, skip=frozenset({"hole_count", "dimension_match"}),
+    )
     if not candidate:
         return None
+    candidate = _declare_features_dropped(ir.model_dump(), candidate)
     parsed = parse_sketch_ir(candidate)
     # `parsed.ir`, NOT `parsed.ok`: a repair that DECLARES itself carries a clarify item
     # (`outline_rebuilt`), and `parse_sketch_ir` reports ok=False for any clarify at all.
@@ -4381,7 +4697,7 @@ def finalize_verified(
     ir_dict.setdefault("metadata", {})
     if isinstance(ir_dict["metadata"], dict):
         ir_dict["metadata"]["verify_report"] = report.to_dict()
-        ir_dict["metadata"]["ocr_text"] = ocr_text[:4000]
+        stamp_ocr_text(ir_dict["metadata"], ocr_text)
         if vision_degraded:
             ir_dict["metadata"]["vision_degraded"] = True
         if extra_meta:

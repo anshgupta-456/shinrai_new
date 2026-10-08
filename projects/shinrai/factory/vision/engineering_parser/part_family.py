@@ -22,10 +22,11 @@ class PartFamily(str, Enum):
     UNKNOWN = "unknown"
 
 
-_SHAFT = re.compile(
-    r"hohlwelle|hollow\s*shaft|\bwelle\b|\bshaft\b|stepped\s*shaft|軸|空心",
-    re.IGNORECASE,
-)
+from factory_kernel.verify import SHAFT_PATTERN as _SHAFT_PATTERN  # noqa: E402 -- one definition
+
+# 軸受 (bearing), 2軸 (2-axis), a fit's "shaft" tolerance and the like are not shafts;
+# see `verify.SHAFT_KANJI` / `SHAFT_PATTERN`.
+_SHAFT = re.compile(_SHAFT_PATTERN, re.IGNORECASE)
 # Circular flange / disk — must win over sheet-metal "flange" bend heuristics.
 _DISK = re.compile(
     r"フランジ|円板|円盤|円フランジ|\bflange\b|\bdisk\b|\bdisc\b|"

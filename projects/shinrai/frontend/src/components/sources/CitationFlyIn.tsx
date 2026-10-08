@@ -5,6 +5,7 @@ import type { AnswerCitation, CitationVerification } from "@core-events";
 import { TrustScoreBadge } from "@/components/chat/TrustScoreBadge";
 import { CitationDocPanel } from "@/components/sources/CitationDocPanel";
 import { useApp } from "@/lib/app-context";
+import { citationWhereLabel } from "@/lib/transcriptCitation";
 
 /** Right-edge fly-in drawer: extracted excerpt + original document preview. */
 export function CitationFlyIn({
@@ -40,9 +41,7 @@ export function CitationFlyIn({
         setTimeout(onClose, 220);
     };
 
-    const pageLabel = `${messages.page} ${citation.page_start}${
-        citation.page_end !== citation.page_start ? `–${citation.page_end}` : ""
-    }`;
+    const pageLabel = citationWhereLabel(citation, { page: messages.page, transcript: messages.citationTranscript });
 
     return (
         <div

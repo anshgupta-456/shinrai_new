@@ -1,0 +1,91 @@
+[
+  {
+    "callout": "3-M12",
+    "standard": "ISO 261/965",
+    "kind": "thread",
+    "nominal_mm": 12.0,
+    "pitch_mm": 1.75,
+    "tap_drill_mm": 10.3,
+    "count": 3
+  },
+  {
+    "callout": "10",
+    "standard": "ISO 2768 / JIS B 0405",
+    "kind": "general",
+    "grade": "\u4e2d\u7d1a",
+    "nominal_mm": 10.0,
+    "tolerance_mm": 0.2
+  },
+  {
+    "callout": "143",
+    "standard": "ISO 2768 / JIS B 0405",
+    "kind": "general",
+    "grade": "\u4e2d\u7d1a",
+    "nominal_mm": 143.0,
+    "tolerance_mm": 0.5
+  },
+  {
+    "callout": "143",
+    "standard": "ISO 2768 / JIS B 0405",
+    "kind": "general",
+    "grade": "\u4e2d\u7d1a",
+    "nominal_mm": 143.0,
+    "tolerance_mm": 0.5
+  },
+  {
+    "callout": "306",
+    "standard": "ISO 2768 / JIS B 0405",
+    "kind": "general",
+    "grade": "\u4e2d\u7d1a",
+    "nominal_mm": 306.0,
+    "tolerance_mm": 0.5
+  },
+  {
+    "callout": "10",
+    "standard": "ISO 2768 / JIS B 0405",
+    "kind": "general",
+    "grade": "\u4e2d\u7d1a",
+    "nominal_mm": 10.0,
+    "tolerance_mm": 0.2
+  },
+  {
+    "callout": "10",
+    "standard": "ISO 2768 / JIS B 0405",
+    "kind": "general",
+    "grade": "\u4e2d\u7d1a",
+    "nominal_mm": 10.0,
+    "tolerance_mm": 0.2
+  },
+  {
+    "callout": "50",
+    "standard": "ISO 2768 / JIS B 0405",
+    "kind": "general",
+    "grade": "\u4e2d\u7d1a",
+    "nominal_mm": 50.0,
+    "tolerance_mm": 0.3
+  },
+  {
+    "callout": "3",
+    "standard": "ISO 2768 / JIS B 0405",
+    "kind": "general",
+    "grade": "\u4e2d\u7d1a",
+    "nominal_mm": 12.0,
+    "tolerance_mm": 0.2
+  },
+  {
+    "callout": "16",
+    "standard": "ISO 2768 / JIS B 0405",
+    "kind": "general",
+    "grade": "\u4e2d\u7d1a",
+    "nominal_mm": 16.0,
+    "tolerance_mm": 0.2
+  },
+  {
+    "callout": "24",
+    "standard": "ISO 2768 / JIS B 0405",
+    "kind": "general",
+    "grade": "\u4e2d\u7d1a",
+    "nominal_mm": 24.0,
+    "tolerance_mm": 0.2
+  }
+]

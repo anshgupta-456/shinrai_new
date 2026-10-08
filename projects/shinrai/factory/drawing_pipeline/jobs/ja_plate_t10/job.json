@@ -1,0 +1,16 @@
+{
+  "id": "ja_plate_t10",
+  "status": "proposed",
+  "pipeline": "drawing_pipeline",
+  "pipeline_mode": "drawing_pipeline",
+  "readiness": "review_required",
+  "quote_ready": false,
+  "step_available": true,
+  "dxf_available": true,
+  "artifact_state": {
+    "step": true,
+    "stl": true,
+    "dxf": true,
+    "scad": false
+  }
+}

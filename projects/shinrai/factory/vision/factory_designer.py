@@ -341,9 +341,16 @@ def apply_designer_fusion(
         rects = [entities[-1]]
     # Vision owns plate outline when present — brief plate dims are hints only for missing rects.
 
+    # THE BRIEF IS A PROPOSAL. It comes from a text-only model reading the first few
+    # thousand characters of OCR, and it used to OVERWRITE: one diameter onto every hole
+    # (a φ13 / φ10 row became all φ13), holes cut down to its count, every extrude set to
+    # its thickness after the fabrication guard had already run, and 7.0 mm -- printed
+    # nowhere -- for any hole it had no size for (audit 2026-09-24, C4). It now FILLS
+    # what is missing, and says what it filled.
     holes = [f for f in features if isinstance(f, dict) and f.get("kind") == "hole"]
     target_n = brief.hole_count
     dia = brief.hole_diameter_mm if _plausible_hole_dia(brief.hole_diameter_mm) else None
+    sized_by_guess = 0
     for h in holes:
         try:
             hd = float(h.get("diameter") or 0)
@@ -351,6 +358,7 @@ def apply_designer_fusion(
             hd = 0.0
         if not _plausible_hole_dia(hd):
             h["diameter"] = dia or 7.0
+            sized_by_guess += 1
     if target_n and target_n > 0:
         while len(holes) < target_n:
             hid = f"h{len(holes) + 1}"
@@ -358,14 +366,14 @@ def apply_designer_fusion(
             # The COUNT is evidence; the origin is not, and the stamp says which is which.
             holes.append({"kind": "hole", "id": hid, "center": [0.0, 0.0],
                           "diameter": dia or 7.0, "position_source": "midline_default"})
-        holes = holes[:target_n]
-        if dia:
-            for h in holes:
-                h["diameter"] = dia
+            sized_by_guess += 1
         features = [f for f in features if not (isinstance(f, dict) and f.get("kind") == "hole")]
         features.extend(holes)
 
-    if brief.thickness_mm:
+    from factory_kernel.merge import harvest_sheet_thickness
+
+    read_gauge = harvest_sheet_thickness(ocr_text or "")
+    if brief.thickness_mm and read_gauge is None:
         found = False
         for op in ops:
             if isinstance(op, dict) and op.get("kind") == "extrude":
@@ -389,6 +397,17 @@ def apply_designer_fusion(
     out.setdefault("metadata", {})
     if isinstance(out["metadata"], dict):
         out["metadata"]["designer_brief"] = brief.to_metadata()
+        if sized_by_guess:
+            # The record `standing_notes` derives `hole_size_unread` from.
+            out["metadata"]["hole_size_unread"] = sized_by_guess
+    # The guard ran inside the merge, before this could change the height. Ask again.
+    try:
+        from factory_kernel.merge import flag_fabricated_extrude
+
+        out = flag_fabricated_extrude(out, ocr_text=ocr_text or "")
+    except Exception:  # noqa: BLE001 -- a guard that cannot run changes nothing
+        pass
+    if isinstance(out.get("metadata"), dict):
         if brief.summary_en:
             out["metadata"]["designer_summary_en"] = brief.summary_en
         if brief.summary_ja:

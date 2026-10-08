@@ -204,7 +204,7 @@ data through the existing reasoning pipeline; there is no second model.
 | `GET /agent/oauth/google/callback` | **unauthenticated** OAuth callback |
 | `DELETE /agent/oauth/google` | disconnect |
 | `GET /agent/imap/status` | connector state |
-| `POST /agent/imap/connect` | test-connects **before** storing; password encrypted AES-256-GCM |
+| `POST /agent/imap/connect` | test-connects **before** storing; password encrypted AES-256-GCM; refuses (400 `invalid_config`, `host_invalid`) a mail host whose IP literal **or resolved name** is loopback, link-local (incl. the 169.254.169.254 metadata address) or unspecified, IPv4 and IPv6. RFC1918 is allowed for on-prem servers. `SHINRAI_MAIL_ALLOW_LOOPBACK=1` allows loopback for a local test server only (`lib/imap/mailHostGuard.ts`; checked at connect, not on each sync) |
 | `POST /agent/imap/sync` | trigger poll |
 | `DELETE /agent/imap` | disconnect |
 

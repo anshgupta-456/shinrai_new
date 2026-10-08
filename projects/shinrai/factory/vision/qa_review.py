@@ -14,6 +14,8 @@ Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
 """
 from __future__ import annotations
 
+from contextvars import ContextVar
+
 import json
 import os
 from pathlib import Path
@@ -96,6 +98,17 @@ def _mismatches_to_clarify(mismatches: list[Any]) -> list[dict[str, str]]:
     return out
 
 
+#: Whether the last `qa_reverify` in this task heard back from the model. Its return
+#: value is `[]` both for "consistent" and for every failure, and the pipeline recorded
+#: every `[]` as `consistent: True` -- a QA that never ran read as a pass (audit
+#: 2026-09-24, A8). The contract stays (two callers); this says which `[]` it was.
+_QA_ANSWERED: ContextVar[bool] = ContextVar("factory_qa_answered", default=False)
+
+
+def qa_answered() -> bool:
+    return _QA_ANSWERED.get()
+
+
 async def qa_reverify(
     image_path: Path | list[Path],
     ir_dict: dict[str, Any],
@@ -105,6 +118,7 @@ async def qa_reverify(
     model: str | None = None,
 ) -> list[dict[str, str]]:
     """Return clarify items for genuine mismatches; [] on consistent or any error."""
+    _QA_ANSWERED.set(False)
     if not qa_enabled():
         return []
     url = (genius_url or DEFAULT_QA_URL).rstrip("/") + "/chat/completions"
@@ -178,6 +192,7 @@ async def qa_reverify(
 
     if not isinstance(data, dict):
         return []
+    _QA_ANSWERED.set(True)
     if data.get("consistent") is True:
         return []
     mismatches = data.get("mismatches")

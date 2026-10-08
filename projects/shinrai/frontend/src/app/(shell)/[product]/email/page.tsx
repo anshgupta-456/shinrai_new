@@ -215,7 +215,8 @@ function replySeed(
     return {
         mode: "reply",
         threadId,
-        to,
+        // The bare address: the To field is type="email", and "Name <a@b>" fails its validation.
+        to: to.match(/<([^>]+)>/)?.[1]?.trim() ?? to.trim(),
         subject: replySubject(subject),
         body,
     };
@@ -381,6 +382,9 @@ function EmailPageInner() {
         const urlThread = params.get("thread");
         if (urlThread && threads.some((t) => t.thread_id === urlThread)) {
             setSelectedId(urlThread);
+            // A link to one thread (an email citation, "Open email thread") shows it in a list that contains it,
+            // not under a bucket it is not in.
+            setEmailBucket("all");
             return;
         }
         setSelectedId((cur) => {
@@ -688,6 +692,16 @@ function EmailPageInner() {
         });
     }, [threads, usingPreview, bucket, insightFilter, meetingThreadIds, actionThreadIds]);
 
+    // The reader follows the list being shown: a thread the list does not contain is replaced by the list's first
+    // (Needs Reply listed one thread while the reader showed another). No selection stays none — closing the
+    // reader, or picking an insight, deliberately shows the inbox panel instead.
+    useEffect(() => {
+        if (usingPreview || !connected || sortedThreads.length === 0) return;
+        setSelectedId((cur) =>
+            cur !== null && !sortedThreads.some((t) => t.thread_id === cur) ? (sortedThreads[0]?.thread_id ?? cur) : cur,
+        );
+    }, [usingPreview, connected, sortedThreads]);
+
     const viewThreads: ViewThread[] = usingPreview
         ? SAMPLE_THREADS
         : sortedThreads.map((t) => ({
@@ -965,6 +979,16 @@ function EmailPageInner() {
                                         readerMsg && thread
                                             ? openCompose(replySeed(thread.thread_id, readerMsg.from, thread.subject || "", ""))
                                             : openCompose()
+                                    }
+                                    onDraftReply={(draft) =>
+                                        openCompose({
+                                            mode: "reply",
+                                            threadId: draft.thread_id,
+                                            to: draft.to,
+                                            subject: draft.subject,
+                                            body: draft.body,
+                                            draft,
+                                        })
                                     }
                                     onForward={() =>
                                         thread && readerMsg

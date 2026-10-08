@@ -21,9 +21,8 @@ import type { Product } from "../lib/product.ts";
 import { putBlob } from "../lib/blobStore.ts";
 import { MEETING_AUDIO_EXT_SET, resolveMeetingAudioExt, extOfFilename } from "../lib/audioFormats.ts";
 import { warmPlaybackCache } from "../lib/audioPlayback.ts";
-import { brainBaseUrl, index } from "../lib/gbrainClient.ts";
-import { withContextualIndexArgs } from "../lib/contextualPrefix.ts";
-import { TRANSCRIPT_CHUNK_MAX_CHARS } from "../lib/transcriptChunks.ts";
+import { postTranscription } from "../lib/asrTranscribe.ts";
+import { indexTranscriptRow, markTranscriptBrainPending } from "../lib/transcriptBrainIndex.ts";
 import { generateMeetingMinutes, type TranscriptSegment } from "../lib/meetingMinutes.ts";
 import { namedSegmentsForMinutes } from "../lib/meetingSpeaker.ts";
 import {
@@ -32,6 +31,7 @@ import {
     persistSpeakerOverrides,
     persistTranscriptBlob,
     segmentsFromTranscriptMeta,
+    TRANSCRIPT_IR_SCHEMA,
 } from "../lib/meetingTranscript.ts";
 import { parseUiLocale } from "../lib/google/triage.ts";
 import {
@@ -59,7 +59,6 @@ const MAX_UPLOAD_BYTES = 250 * 1024 * 1024;
 const MAX_CHUNK_BYTES = 2 * 1024 * 1024;
 const SESSION_ID_RE = /^[A-Za-z0-9_-]{8,64}$/;
 const ASR_TIMEOUT_MS = 30 * 60 * 1000;
-const BRAIN_TIMEOUT_MS = 120_000;
 
 type FilesHandle = LocalChatStore | ReturnType<typeof openNs>;
 
@@ -134,17 +133,19 @@ async function transcribeJob(opts: {
         });
     };
     try {
-        const form = new FormData();
-        form.set("tenant_id", tenant);
-        form.set("product", product);
-        if (language) form.set("language", language);
-        form.set("diarize", "1");
-        form.set("file", new Blob([new Uint8Array(bytes)]), filename);
-        const r = await fetch(`${asrUrl()}/transcribe`, {
-            method: "POST",
-            body: form,
-            signal: AbortSignal.timeout(ASR_TIMEOUT_MS),
-        });
+        const r = await postTranscription(
+            `${asrUrl()}/transcribe`,
+            () => {
+                const form = new FormData();
+                form.set("tenant_id", tenant);
+                form.set("product", product);
+                if (language) form.set("language", language);
+                form.set("diarize", "1");
+                form.set("file", new Blob([new Uint8Array(bytes)]), filename);
+                return form;
+            },
+            ASR_TIMEOUT_MS,
+        );
         if (!r.ok) {
             fail(`asr ${r.status}: ${(await r.text()).slice(0, 150)}`);
             return;
@@ -197,7 +198,14 @@ async function transcribeJob(opts: {
             kind: "transcript",
             folder: "/transcripts",
             size_bytes: out.text.length,
-            meta: JSON.stringify(transcriptMeta),
+            meta: JSON.stringify({
+                ...transcriptMeta,
+                // What a citation is titled: the recording's name, not the meeting id ("adhoc-workspace" for every
+                // recording made without a calendar event).
+                title: filename.replace(/\.[a-z0-9]{1,8}$/i, "").trim().slice(0, 200) || meetingId,
+                // Not in the Brain until the index below (or the catch-up after an outage) lands it.
+                brain: "pending",
+            }),
         });
 
         touchMeetingCatalog({
@@ -209,65 +217,10 @@ async function transcribeJob(opts: {
             has_transcript: true,
         });
 
-        // Node-owned brain indexing (honest-skip; index() owns the base-off no-op)
-        if (brainBaseUrl(product) !== null && out.text.trim()) {
-            // group segments into ~1500-char chunks (Stage 5.3; speech is low-density)
-            const chunks: Record<string, unknown>[] = [];
-            let buf = "";
-            let charPos = 0;
-            let chunkStart = 0;
-            let chunkEnd = 0;
-            let chunkSpeaker = "";
-            for (const seg of segments) {
-                const line = `[${seg.speaker} ${Math.floor(seg.start / 60)}:${String(Math.floor(seg.start % 60)).padStart(2, "0")}] ${seg.text}`;
-                if (buf.length + line.length > TRANSCRIPT_CHUNK_MAX_CHARS && buf) {
-                    chunks.push({
-                        index: chunks.length,
-                        content: buf,
-                        page_start: 1,
-                        page_end: 1,
-                        char_start: charPos - buf.length,
-                        char_end: charPos,
-                        t_start: chunkStart,
-                        t_end: chunkEnd,
-                        speaker: chunkSpeaker || null,
-                    });
-                    buf = "";
-                    chunkSpeaker = "";
-                }
-                if (!buf) {
-                    chunkStart = seg.start;
-                    chunkSpeaker = seg.speaker;
-                }
-                chunkEnd = seg.end;
-                buf += (buf ? "\n" : "") + line;
-                charPos += line.length + 1;
-            }
-            if (buf) {
-                chunks.push({
-                    index: chunks.length,
-                    content: buf,
-                    page_start: 1,
-                    page_end: 1,
-                    char_start: charPos - buf.length,
-                    char_end: charPos,
-                    t_start: chunkStart,
-                    t_end: chunkEnd,
-                    speaker: chunkSpeaker || null,
-                });
-            }
-            await index(
-                tenant,
-                product,
-                await withContextualIndexArgs({
-                    document_id: transcriptId,
-                    title: `Meeting transcript ${meetingId}`,
-                    source_kind: "meeting_transcript",
-                    chunks: chunks.slice(0, 400),
-                }),
-                { warnTag: "meetings", keptNoun: "transcript kept", timeoutMs: BRAIN_TIMEOUT_MS },
-            );
-        }
+        // Into the Brain from the STORED transcript (lib/transcriptBrainIndex.ts), with the speaker names when there
+        // are any. If the Brain is away, the row stays `brain: "pending"` and the retry sweep lands it later — it used
+        // to be one try, and a transcript made during an outage never reached the Assistant.
+        await indexTranscriptRow(tenant, product, transcriptId);
         // eslint-disable-next-line no-console
         console.log(`[meetings] transcript ready (${tenant}/${product}/${meetingId}) lang=${out.language} dia=${out.diarization}`);
     } catch (err) {
@@ -275,6 +228,11 @@ async function transcribeJob(opts: {
         console.error("[meetings] transcribe job failed:", err);
         fail(err instanceof Error ? err.message : "unknown");
     }
+}
+
+/** Run again a meeting recording's transcription that a restart cut off (lib/interruptedJobs.ts). Ends with the job. */
+export function resumeMeetingTranscription(opts: Parameters<typeof transcribeJob>[0]): Promise<void> {
+    return transcribeJob(opts);
 }
 
 function transcriptRowForMeeting(
@@ -570,22 +528,6 @@ export function meetingsRouter(): Router {
         }
     });
 
-    // The canonical transcript: final segments in time order. Separate from the
-    // context index by design — rebuilding the index never touches this (§29).
-    router.get("/meetings/:meeting_id/transcript", requireAuth, (req, res) => {
-        const product = productOf(req, res);
-        if (product === null) return;
-        res.setHeader("Cache-Control", "no-store");
-        const meetingId = req.params.meeting_id.slice(0, 120);
-        const segments = openNs(tenantOf(res), product).listTranscriptSegments(meetingId);
-        res.json({
-            meeting_id: meetingId,
-            segment_count: segments.length,
-            duration_s: segments.length ? segments[segments.length - 1].end_time : 0,
-            segments,
-        });
-    });
-
     // Live captions ride the EXISTING SseEmitter — no second realtime system.
     // The browser POSTs audio to the chunk route above and holds this stream open
     // for partial/final captions keyed by a stable segment_id.
@@ -723,7 +665,13 @@ export function meetingsRouter(): Router {
         },
     );
 
-    /** TranscriptIR (blob) or legacy inline segments — dual-read. */
+    /**
+     * The meeting's transcript, whichever way it was made, in one shape, with `source` saying which: an uploaded
+     * recording's TranscriptIR (the blob, or legacy inline meta) when there is one, else the live-caption
+     * segments (the canonical live transcript — separate from the context index by design, so rebuilding the
+     * index never touches it, §29). Two handlers used to share this path and the live one, registered first,
+     * always answered: a recording's transcript was unreachable here, and a meeting with nothing came back 200.
+     */
     router.get("/meetings/:meeting_id/transcript", requireAuth, (req, res) => {
         const product = productOf(req, res);
         if (product === null) return;
@@ -732,29 +680,57 @@ export function meetingsRouter(): Router {
         const meetingId = req.params.meeting_id.slice(0, 120);
         const h = filesHandle(tenant, product);
         const found = transcriptRowForMeeting(h, tenant, product, meetingId);
-        if (!found) {
+        if (found) {
+            const ir = loadTranscriptIR(tenant, product, found.meta);
+            if (ir) {
+                res.json({ ...ir, source: "recording" });
+                return;
+            }
+            res.json({
+                schema_version: TRANSCRIPT_IR_SCHEMA,
+                meeting_id: meetingId,
+                source: "recording",
+                run_id: null,
+                language: found.meta.language || "und",
+                duration_s: found.meta.duration_s || 0,
+                diarization: found.meta.diarization || "unavailable",
+                asr_model: found.meta.model || "unknown",
+                speaker_model: null,
+                speakers: found.meta.speakers || [],
+                segments: found.segments,
+                full_text: found.segments.map((s) => s.text).join("\n"),
+                speaker_overrides: {},
+                legacy_inline: true,
+            });
+            return;
+        }
+        const live = openNs(tenant, product).listTranscriptSegments(meetingId);
+        if (live.length === 0) {
             res.status(404).json({ error: "not_found", message: "transcript not ready" });
             return;
         }
-        const ir = loadTranscriptIR(tenant, product, found.meta);
-        if (ir) {
-            res.json(ir);
-            return;
-        }
+        // An unattributed segment stays UNKNOWN (as an uploaded one does) and names no speaker.
+        const speakers = [...new Set(live.map((s) => s.speaker_id).filter((s): s is string => Boolean(s)))];
         res.json({
-            schema_version: "shinrai.transcript_ir/v1",
+            schema_version: TRANSCRIPT_IR_SCHEMA,
             meeting_id: meetingId,
+            source: "live_captions",
             run_id: null,
-            language: found.meta.language || "und",
-            duration_s: found.meta.duration_s || 0,
-            diarization: found.meta.diarization || "unavailable",
-            asr_model: found.meta.model || "unknown",
+            language: "und",
+            duration_s: live[live.length - 1].end_time,
+            diarization: speakers.length > 0 ? "on" : "unavailable",
+            asr_model: live[0].engine || "unknown",
             speaker_model: null,
-            speakers: found.meta.speakers || [],
-            segments: found.segments,
-            full_text: found.segments.map((s) => s.text).join("\n"),
+            speakers,
+            segments: live.map((s) => ({
+                start: s.start_time,
+                end: s.end_time,
+                speaker: s.speaker_id || "UNKNOWN",
+                text: s.text,
+                segment_id: s.segment_id,
+            })),
+            full_text: live.map((s) => s.text).join("\n"),
             speaker_overrides: {},
-            legacy_inline: true,
         });
     });
 
@@ -780,7 +756,11 @@ export function meetingsRouter(): Router {
             });
             return;
         }
-        rewriteFileMeta(h, found.file_id, saved.meta);
+        // Keep what the row says beyond the transcript itself (its title, what the Brain holds), then give the Brain
+        // the transcript again with the new names, so a question about "Sato" finds what S1 said.
+        rewriteFileMeta(h, found.file_id, { ...found.meta, ...saved.meta });
+        markTranscriptBrainPending(tenant, product, found.file_id);
+        void indexTranscriptRow(tenant, product, found.file_id);
         res.json({
             meeting_id: meetingId,
             speaker_overrides: saved.ir.speaker_overrides,
@@ -841,6 +821,8 @@ export function meetingsRouter(): Router {
                     meeting_id: meetingId,
                     status: "transcribing",
                     ...(blobOk ? { blob_ext: ext } : {}),
+                    // what was asked for, not what was heard: a resume after a restart asks again
+                    ...(language ? { asr_language: language } : {}),
                 }),
             });
             touchMeetingCatalog({

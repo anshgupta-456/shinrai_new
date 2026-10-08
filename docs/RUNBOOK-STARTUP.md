@@ -18,6 +18,27 @@ last_updated: 2026-08-19
 > [`RUNBOOK-MANUAL-STARTUP.md`](RUNBOOK-MANUAL-STARTUP.md). Production day-2
 > ops live in [`deployment/production.md`](deployment/production.md).
 
+> 🔴 **2026-10-03 — this page describes a retired topology; read before following §1/§3 literally.**
+> Everything below assumes the repo lives at `D:\shinrai` and the GPU host is the workstation
+> `shristyverse-win` (RTX 6000 Ada 48 GB), reached via `ssh shristyverse-win` → `wsl.exe -d Ubuntu-24.04`.
+> Neither is current:
+>
+> - **Repo path is now `D:\Ansh Gupta\downloads\SHINRAI`.**
+> - **The GPU host is now `saveenas@192.168.30.206`** (plain Linux, no WSL hop, reachable directly by
+>   SSH — 20 cores / 188 GB RAM / RTX 2060 SUPER 8 GB + RTX 3060 12 GB). The WS/H200 path is unused;
+>   the H200 account (`192.168.2.69`) is still expired as of today.
+> - **The one-command bring-up is `ops/SHINRAI-ONE-COMMAND.md`**:
+>   `SHINRAI_MODEL_HOST=saveenas@192.168.30.206 bash ops/shinrai-laptop-plane-up.sh` — it folds the
+>   model plane, the tunnel, and the product plane into one idempotent script, so most of §1 and all
+>   of §3 below are unnecessary now.
+> - The "genius" role currently resolves to **Qwen3.5-9B-vision** (the saveenas box's two GPUs can't
+>   hold the 26B-A4B QAT genius §0's table below assumes), tunnelled to local `:8910`.
+>
+> §2 (one service at a time), §4 (generic Linux box from zero — the secrets/`mk-home` mechanics are
+> still accurate), §6 (keep-alive), and §9 (failure→fix) are still broadly useful as reference even
+> though they predate the saveenas pivot. Treat any `shristyverse-win` / `D:\shinrai` / `:8003` genius
+> reference below as historical unless you've re-verified it against the current box.
+
 | You are… | Jump to |
 |---|---|
 | On **this Windows box**, want the whole app | [1. Local Windows](#1-local-windows--manual-full-stack) |

@@ -113,6 +113,26 @@ def rebind_attribute_targets(doc: dict[str, Any]) -> tuple[dict[str, Any], list[
     known = _declared_ids(doc)
     rects = _rect_ids(doc)
     extruded = _extruded_ids(doc)
+    # AN UNDECLARED ROOT THAT IS CUT, OR PLACED, IS A FEATURE -- NOT A MISSPELT OUTLINE.
+    # `slot.w=40 / slot.h=12 / slot.y=30` with an `extrude/cut` on `slot` is a window the
+    # model measured and never declared; renaming it `plate.w/plate.h` put the window's
+    # size on the plate's ballot and silenced the one hard gate for exactly this shape,
+    # `dimension_target_missing` (audit 2026-09-24, D6). The measured slips (596-BIN,
+    # 182-NAM) were `.t` on the only profile and carried neither sign.
+    cut_roots = {
+        str(op.get("profile") or "").strip()
+        for op in doc.get("ops") or []
+        if isinstance(op, dict) and str(op.get("op") or "add").lower() == "cut"
+    }
+    placed_roots = set()
+    for d in doc.get("dimensions") or []:
+        if not isinstance(d, dict):
+            continue
+        t = str(d.get("target") or "").strip()
+        if "." in t:
+            r, a = t.split(".", 1)
+            if a.strip().lower() in ("x", "y", "cx", "cy", "center", "center.x", "center.y"):
+                placed_roots.add(r.strip())
     rewrites: list[str] = []
     for dim in doc.get("dimensions") or []:
         if not isinstance(dim, dict):
@@ -125,6 +145,8 @@ def rebind_attribute_targets(doc: dict[str, Any]) -> tuple[dict[str, Any], list[
         if not root or root in known:
             continue
         if attr in _EXTENT_ATTRS:
+            if root in cut_roots or root in placed_roots:
+                continue
             candidates = rects
         elif attr == _THICKNESS_ATTR:
             # Thickness belongs to whatever is being extruded. Falling back to the rects

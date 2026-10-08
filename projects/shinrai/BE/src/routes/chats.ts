@@ -448,10 +448,14 @@ export function chatsRouter(): Router {
         let pageImages: Awaited<ReturnType<typeof loadOcrPageImages>> = [];
         if (grounding?.retrievalHits?.length) {
             try {
+                // Only the retrieved pages of the top-ranked scans: every page of every scan among the hits buried
+                // the text that answered (ocrPageVision.ts). Education keeps whole files — its grading turns read
+                // full answer sheets, and that behaviour is measured (§3.2).
                 pageImages = await loadOcrPageImages(
                     tenantOf(res),
                     product,
                     grounding.retrievalHits,
+                    { scope: product === "education" ? "full" : "retrieved" },
                 );
             } catch (err) {
                 // eslint-disable-next-line no-console

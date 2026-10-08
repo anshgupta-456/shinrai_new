@@ -6,8 +6,12 @@
  * rectangles stay on ingest bboxes (never model-emitted). Fail-soft: a missed
  * render skips that page; the text grounding block still ships.
  *
- * Default: every page of each retrieved scan (full file). Optional
- * SHINRAI_OCR_PAGE_VISION_MAX>0 is a safety cap only (0/unset = no cap).
+ * Two scopes. "full": every page of each scan — for a PINNED document (an explicit "look at this file") and
+ * Education's grading turns. "retrieved": only the retrieved pages of scans that retrieval ranked among its top
+ * hits (SHINRAI_OCR_PAGE_VISION_TOP, default 3), at most 6 pages — for every other retrieval turn. Measured
+ * 2026-10-06: the full scope sent 25 page images of an unrelated brochure (hit ranks 4–6) with a question
+ * answered by hit [1]'s text, and the genius answered about the brochure. Optional
+ * SHINRAI_OCR_PAGE_VISION_MAX>0 caps either scope (0/unset = no cap for "full", 6 for "retrieved").
  */
 import { execFile } from "node:child_process";
 import { openNs } from "./nsDb.ts";
@@ -32,6 +36,15 @@ export interface OcrPageRef {
 export interface OcrPageImage extends OcrPageRef {
     mime: string;
     b64: string;
+    /** "retrieved": a retrieved page, not the whole file. Absent/"full": every page of the file. */
+    scope?: "full" | "retrieved";
+}
+
+const RETRIEVED_PAGE_CAP = 6;
+
+function retrievedTopRefs(): number {
+    const n = Number.parseInt(process.env.SHINRAI_OCR_PAGE_VISION_TOP || "", 10);
+    return Number.isFinite(n) && n > 0 ? n : 3;
 }
 
 const OCR_KINDS = new Set(["ocr", "image", "image_ocr", "pdf_ocr"]);
@@ -165,6 +178,42 @@ export function selectOcrPageRefs(
         if (seen.has(key)) continue;
         seen.add(key);
         if (push(id, page, typeof h.ref === "number" ? h.ref : out.length + 1)) return out;
+    }
+    return out;
+}
+
+/**
+ * The pages a RETRIEVAL turn shows the model: the retrieved pages of scans whose best hit is within the top
+ * `topRefs`, in rank order, each once, at most `cap`. A scan that only appears further down shows nothing —
+ * its text excerpts still ship.
+ */
+export function selectRetrievedScanPages(
+    hits: OcrPageHit[],
+    opts: { topRefs?: number; cap?: number } = {},
+): OcrPageRef[] {
+    const topRefs = opts.topRefs ?? retrievedTopRefs();
+    const cap = opts.cap ?? (maxPages() || RETRIEVED_PAGE_CAP);
+    const ranked = hits
+        .map((h, i) => ({ h, ref: typeof h.ref === "number" ? h.ref : i + 1 }))
+        .filter((x) => isOcrVisionSource(x.h))
+        .sort((a, b) => a.ref - b.ref);
+    const best = new Map<string, number>();
+    for (const { h, ref } of ranked) {
+        const id = hitDocId(h);
+        if (id && !best.has(id)) best.set(id, ref);
+    }
+    const out: OcrPageRef[] = [];
+    const seen = new Set<string>();
+    for (const { h, ref } of ranked) {
+        const id = hitDocId(h);
+        const page = Number(h.page_start);
+        if (!id || (best.get(id) ?? Number.POSITIVE_INFINITY) > topRefs) continue;
+        if (!Number.isInteger(page) || page < 1) continue;
+        const key = `${id}#${page}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        out.push({ document_id: id, page, ref });
+        if (out.length >= cap) break;
     }
     return out;
 }
@@ -346,13 +395,39 @@ function shrinkVisionJpeg(pngOrJpeg: Buffer): Promise<Buffer | null> {
     });
 }
 
-/** Every page of each retrieved OCR/scan file. Empty on env-off / render miss. */
+/** The retrieved pages of the top-ranked scans (selectRetrievedScanPages), rendered. */
+async function loadRetrievedPageImages(tenant: string, product: Product, hits: OcrPageHit[]): Promise<OcrPageImage[]> {
+    const refs = selectRetrievedScanPages(enrichHitsFromFiles(tenant, product, hits));
+    if (!refs.length) return [];
+    const blobs = new Map<string, LoadedBlob | null>();
+    const edge = maxEdgeForBatch(refs.length);
+    const out: OcrPageImage[] = [];
+    for (const ref of refs) {
+        if (!blobs.has(ref.document_id)) blobs.set(ref.document_id, loadDocumentBlob(tenant, product, ref.document_id, ref.page));
+        const blob = blobs.get(ref.document_id);
+        if (!blob) continue;
+        const img = await renderPageFromBytes(blob.bytes, blob.filename, ref.page, edge);
+        if (!img) continue;
+        out.push({ ...ref, mime: img.mime, b64: img.b64, scope: "retrieved" });
+    }
+    const fitted = fitVisionImages(out);
+    if (fitted.length) {
+        // eslint-disable-next-line no-console
+        console.log(`[ocr-page-vision] attached ${fitted.length} retrieved page(s) from the top-ranked scans`);
+    }
+    return fitted;
+}
+
+/** Every page of each retrieved OCR/scan file ("full"), or only the retrieved pages of the top-ranked scans
+ *  ("retrieved"). Empty on env-off / render miss. */
 export async function loadOcrPageImages(
     tenant: string,
     product: Product,
     hits: OcrPageHit[],
+    opts: { scope?: "full" | "retrieved" } = {},
 ): Promise<OcrPageImage[]> {
     if (!envOn("SHINRAI_OCR_PAGE_VISION", true)) return [];
+    if (opts.scope === "retrieved") return loadRetrievedPageImages(tenant, product, hits);
     const cap = maxPages();
     const enriched = enrichHitsFromFiles(tenant, product, hits);
     const docs = selectOcrDocuments(enriched);
@@ -417,3 +492,24 @@ export const OCR_PAGE_VISION_INSTRUCTION = [
     "Copy visible numbers verbatim. If a figure is unreadable, say so — do not invent rates.",
     "Cite with the same [n] markers as the text excerpts. Do not invent bounding boxes.",
 ].join(" ");
+
+/** For retrieved pages. Never claims whole files: shown one page and told it was the whole file, the genius
+ *  concluded the rest of the document did not exist (the 2026-10-06 fax). */
+export const OCR_RETRIEVED_PAGES_INSTRUCTION = [
+    "Page images attached to this turn are retrieved PAGES of the top-ranked scanned sources, not whole files:",
+    "a page that is not attached can still hold the answer, and its text may be among the numbered excerpts.",
+    "The numbered text excerpts are the evidence. Answer from them, and use an image only to read what OCR missed",
+    "or garbled (handwriting, stamps, charts, tables). Copy visible numbers verbatim.",
+    "Cite every fact with the [n] marker of its excerpt. Do not invent bounding boxes.",
+].join(" ");
+
+/** The instruction for the images a turn carries ("" when it carries none). */
+export function pageVisionInstruction(images: ReadonlyArray<Pick<OcrPageImage, "scope">> | null | undefined): string {
+    if (!images?.length) return "";
+    const retrieved = images.some((i) => i.scope === "retrieved");
+    const full = images.some((i) => i.scope !== "retrieved");
+    if (!retrieved) return OCR_PAGE_VISION_INSTRUCTION;
+    return full
+        ? `${OCR_RETRIEVED_PAGES_INSTRUCTION} Pages of a document the user pinned are that document's full file.`
+        : OCR_RETRIEVED_PAGES_INSTRUCTION;
+}

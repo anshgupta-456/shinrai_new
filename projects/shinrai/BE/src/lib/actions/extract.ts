@@ -34,9 +34,16 @@ export const APPROVAL_MARKER =
 export const REVIEW_MARKER =
     /(\breview\b|\btake a look\b|\bhave a look\b|\blook over\b|\bfeedback on\b|\bcomments? on\b|\bcheck (this|the|it)\b|\bproofread\b|確認|レビュー|ご査収|目を通)/i;
 
-/** A direct ask aimed at the reader. */
+/**
+ * A direct ask aimed at the reader.
+ *
+ * Japanese business mail asks politely (〜をお願いいたします / お願い申し上げます / いただけますでしょうか /
+ * いただけますと幸いです) and with a FULL-WIDTH ？. But よろしくお願いいたします closes nearly every Japanese
+ * business email, the way "Best regards" does, so お願い directly after よろしく / 宜しく / 何卒 / どうぞ is a
+ * closing, not an ask — matching it would put every Japanese email in Needs Reply.
+ */
 export const DIRECT_ASK_MARKER =
-    /(\?|\bcould you\b|\bcan you\b|\bwould you\b|\bplease (confirm|review|advise|reply|respond|send|share|let me know|provide)\b|\blet me know\b|\bawaiting your\b|\bwaiting for your\b|\bany update\b|ご確認|ご返信|お知らせください|いただけますか|お願いします|ご連絡ください)/i;
+    /(\?|？|\bcould you\b|\bcan you\b|\bwould you\b|\bplease (confirm|review|advise|reply|respond|send|share|let me know|provide)\b|\blet me know\b|\bawaiting your\b|\bwaiting for your\b|\bany update\b|ご確認|ご返信|お知らせください|ご連絡ください|(?:いただけ|頂け)(?:ます|ません|ない)(?:でしょう)?か|(?:いただけ|頂け)(?:ます|れば|ると)と?幸い|(?<!よろしく|宜しく|何卒|どうぞ)お願い(?:します|いたします|致します|申し上げます)|ご教示|ご回答|ご返答|ご検討|お返事|お見積|見積(?:り|もり)?(?:依頼|をお願い))/i;
 
 /** Someone wants time booked. */
 export const SCHEDULE_MARKER =

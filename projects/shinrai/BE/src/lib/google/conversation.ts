@@ -27,6 +27,7 @@ import type { InboxMessageRow } from "../../types/shinraiDb.d.ts";
 import { llmComplete } from "../llm.ts";
 import { CONVERSATION_SUMMARY_SIG, buildMessages } from "../prompts.ts";
 import { bareAddress, parseUiLocale, sameAddress, type UiLocale } from "./triage.ts";
+import { mailboxAddress } from "./mailbox.ts";
 
 /** Per-message body budget. 40 messages × 1200 chars stays inside a 64k context. */
 const PER_MESSAGE_CAP = 1200;
@@ -174,7 +175,7 @@ export async function summarizeConversation(
     if (all.length === 0) return null;
 
     const locale = parseUiLocale(opts?.locale);
-    const myAddress = h.getGoogleAccount()?.email ?? "";
+    const myAddress = mailboxAddress(h);
 
     // Keep the NEWEST messages when a thread overruns the budget — a long thread's
     // live state lives at its end. Numbering is relative to this window, so the

@@ -53,6 +53,22 @@ function blobExtOf(row: FileRow): string | null {
     }
 }
 
+/** A row's stored transcript blob (meeting transcripts and Files audio, lib/meetingTranscript.ts), or null. */
+function transcriptBlobOf(row: FileRow): { id: string; ext: string } | null {
+    try {
+        const meta = JSON.parse(row.meta || "{}") as { transcript_blob?: unknown; transcript_blob_ext?: unknown };
+        if (typeof meta.transcript_blob !== "string" || !meta.transcript_blob) return null;
+        // Only a blob of THIS row: never follow a pointer into another file's storage.
+        if (meta.transcript_blob !== row.file_id) return null;
+        return {
+            id: meta.transcript_blob,
+            ext: typeof meta.transcript_blob_ext === "string" && meta.transcript_blob_ext ? meta.transcript_blob_ext : ".json",
+        };
+    } catch {
+        return null;
+    }
+}
+
 export function filesRouter(): Router {
     const router = Router();
 
@@ -539,6 +555,9 @@ export function filesRouter(): Router {
             if (!isLocalFirst()) {
                 const ext = blobExtOf(row);
                 if (ext !== null) deleteBlob(tenantOf(res), row.product, row.file_id, ext);
+                // A recording's stored transcript (TranscriptIR) is a blob of its own; it goes with the file.
+                const tx = transcriptBlobOf(row);
+                if (tx !== null) deleteBlob(tenantOf(res), row.product, tx.id, tx.ext);
             }
             // un-index from GBrain / local index (best-effort)
             deleteDocument(tenantOf(res), row.product, row.file_id);

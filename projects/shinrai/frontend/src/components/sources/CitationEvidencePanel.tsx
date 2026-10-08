@@ -5,6 +5,7 @@ import type { AnswerCitation, CitationVerification } from "@core-events";
 import { TrustScoreBadge } from "@/components/chat/TrustScoreBadge";
 import { CitationFlyIn } from "@/components/sources/CitationFlyIn";
 import { useApp } from "@/lib/app-context";
+import { citationWhereLabel } from "@/lib/transcriptCitation";
 
 /** Compact citation chip — filename + page number only (less dramatic).
  *  Clicking the page number flies the full page + bounding box in from the
@@ -24,9 +25,7 @@ export function CitationEvidencePanel({
     const { messages } = useApp();
     const [flyInOpen, setFlyInOpen] = useState(false);
 
-    const pageLabel = `${messages.page} ${citation.page_start}${
-        citation.page_end !== citation.page_start ? `–${citation.page_end}` : ""
-    }`;
+    const pageLabel = citationWhereLabel(citation, { page: messages.page, transcript: messages.citationTranscript });
 
     return (
         <>
@@ -37,7 +36,7 @@ export function CitationEvidencePanel({
                     type="button"
                     onClick={() => setFlyInOpen(true)}
                     className="citation-chip-page ml-auto shrink-0 rounded-md border border-[var(--line)] px-2 py-1 text-xs font-medium text-[var(--accent)] transition hover:border-[var(--accent)] hover:bg-[color-mix(in_srgb,var(--accent)_10%,transparent)]"
-                    aria-label={`${messages.page} ${citation.page_start}`}
+                    aria-label={pageLabel}
                 >
                     {pageLabel}
                     <span aria-hidden className="ml-1">↗</span>

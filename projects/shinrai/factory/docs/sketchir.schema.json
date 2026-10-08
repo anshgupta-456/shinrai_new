@@ -817,6 +817,21 @@
           "exclusiveMinimum": 0,
           "title": "Height",
           "type": "number"
+        },
+        "position_source": {
+          "default": "read",
+          "enum": [
+            "read",
+            "vlm_proposed",
+            "margin_pitch_chain",
+            "chain_grid",
+            "pitch_centred",
+            "callout_layout",
+            "midline_default",
+            "snapped"
+          ],
+          "title": "Position Source",
+          "type": "string"
         }
       },
       "required": [
