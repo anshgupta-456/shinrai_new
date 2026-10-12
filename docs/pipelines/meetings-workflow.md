@@ -214,7 +214,7 @@ BE calls ASR from `transcribeJob()` in `meetings.ts` with a **30 minute** timeou
 | **Prompt** | `MEETING_MINUTES_SIG` in `projects/shinrai/BE/src/lib/prompts.ts` |
 | **Model** | Gemma 4 26B via `llmComplete({ fast: false })` |
 | **Output sections** | Summary · Decisions · Action Items (table) · Open Questions · Notes |
-| **Limits** | ~600 words; transcript capped at 20,000 chars in prompt |
+| **Limits** | ~600 words. A transcript up to 20,000 chars is minuted in ONE call. Longer, it is read in parts of ≤16,000 chars (cut between speaker turns), each part is noted (`MEETING_MINUTES_NOTES_SIG`: decisions, action items, facts, topics), the notes are merged in rounds if they do not fit one call, and the minutes are written from ALL of it (limit raised to ~900 words; early action items count as much as late ones). It used to be CUT at 20,000 chars, which dropped the END of any meeting past ~22 min of English speech. A part the model cannot read makes the review draft (`[TBD]`, names the part) — never a quiet gap. Time grows with length (~55 s for 54,000 chars on the box): a very long meeting behind a proxy with a ~100 s response limit (Cloudflare) can be cut off — on-prem LAN access has no such limit |
 | **Locale** | Follows **UI locale** (`ja`/`en`), not spoken language |
 | **Fail-soft** | If genius fails → fallback markdown draft still returned (HTTP 200) |
 

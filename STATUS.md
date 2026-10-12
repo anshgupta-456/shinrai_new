@@ -1,8 +1,205 @@
 # STATUS — SHINRAI rebuild · one-glance current state
-> Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社 · last updated 2026-10-07
+> Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社 · last updated 2026-10-12
 > **Read this first on resume.** Deep detail: AGENTS.md §0. Plan: ROADMAP.md.
 
 ## Where we are
+🔴 **2026-10-12 DOCUMENTS WERE READ INCOMPLETELY — PAGES DROPPED SILENTLY, TEXT INSIDE PICTURES NEVER INDEXED, A 22 MB DECK REFUSED
+OUTRIGHT, AND GARBLED HANDWRITING PASSED OFF AS A READING. ALL FOUND AND FIXED, PROVEN LIVE ON THE TPC BROCHURE AND A HANDWRITTEN
+DECK.** The user reported the TPC brochure "poorly extracted" and OCR "still not extracting everything". Measured, not assumed
+(a completeness probe: text layer + full-page OCR compared word by word with what reached the index): 93.3% of the visible words
+arrived, the rest were all inside pictures. Root causes, each fixed test-first and mutation-proven:
+(1) **OCR flood** — LiteParse sent OCR requests with `num_workers` = cores−1 to an OCR server that reads one page at a time; the
+requests that waited past the timeout were DROPPED WITHOUT AN ERROR (pages 11, 12, 15 came back as a title). Now OCR concurrency
+is explicit (`SHINRAI_INGEST_OCR_WORKERS`, 2) and a page still almost empty is read again alone (a bounded rescue pass).
+(2) **A page that is a picture was never read** — LiteParse OCRs a page only when its OWN text is sparse, so a certificate, poster,
+banner or chart image on an otherwise normal page was invisible. New picture pass (`adapters/image_text.py`): each embedded image
+is cropped at 600 dpi, read through the same OCR lane, junk dropped by a reliability gate, what the text layer already says
+deduplicated, boxes returned in PAGE points so a citation highlights the picture. (3) **The "sparse pages" alarm was a character
+count** — one-page documents were flagged, real gaps were not; an unread page is now a blank page or a picture page nobody OCR-read.
+(4) **Office files** — native parsers now read PPTX (groups, charts, SmartArt, speaker notes), DOCX (text boxes, headers/footers,
+footnotes, content controls) and XLSX (comments, chart titles) plus the pictures inside all three. (5) **A document read while OCR
+was unreachable** was stored as done and never retried: now `ocr_pending`, retried by the sweep (12 tries, backoff), and the Files
+view has **Read again** (`POST /agent/files/:id/reread`, same row, claimed before it runs). (6) **Long OCR died at 300 s** (undici's
+header timeout): `postLongForm` (node:http), 20-minute parser budget (`SHINRAI_INGEST_TIMEOUT_MS`).
+**Found while verifying live, same day:** (7) `Unit-1_RL.pdf`, a 22 MB / 78-page lecture deck, was refused outright —
+`ingest 413` — because the cap was hardcoded and DISAGREED between layers (BE 25 MB, sidecar 20 MB), and a file over the BE's own
+limit came back as a bare `500 internal_error` (the global handler turned body-parser's 413 into a 500). Now one setting,
+`SHINRAI_INGEST_MAX_UPLOAD_MB` (default 100), read when used by both (`BE/src/lib/uploadLimit.ts`, `guards.max_upload_bytes`);
+`lib/bodyErrors.ts` answers body-parser's client errors as client errors (413 `payload_too_large` + the limit, 400, 415); the
+Files view says "larger than the 100 MB upload limit" (EN/JA); a FAILED document with its original stored shows "Could not be
+read" and **Read again**. (8) That deck is HANDWRITTEN notes, and PaddleOCR returns garbage for handwriting ("Heuard" for
+"Reward") — yet its card said a plain "OCR". The low-confidence safeguard was dead code: the adapter never passed the OCR's
+per-item confidence on, so the card had nothing to read, and its 0.6 line was never reachable anyway. **Measured through the real
+engine: printed pages OCR read 0.957–0.971, handwriting 0.755–0.806**, so the line is now **0.85**; the adapter reports a mean
+per page and the number of items behind it, the card weighs pages by that evidence (a 3-item cover page cannot outvote a
+38-item page), flags a document when the OCR'd pages average below the line or weak pages hold a quarter of the items, and
+names the weak pages. The same line drives the chunk cue the Assistant sees ("low-confidence OCR" → say the figure may be
+misread) and the Files chip; **Read again is no longer offered for a low-confidence reading** (the same pixels give the same
+text) — only for unread pages, OCR-offline and failed documents.
+**LIVE EVIDENCE (real routes, real box OCR):** TPC brochure, Read again: 66 → 94 chunks, 33,138 → 45,364 characters, `sparse_pages`
+gone (pages 11, 12 read), picture text indexed on pages 1, 2, 4, 8, 16, 17, 18, 19, 22; visible-word recall 93.3% → 95.3%; the
+Assistant answered "Paper Id on the Certificate of Participation" = **1571179093** with a `supported` citation to page 16 — text
+that exists only inside an image. Nine other flagged documents re-read: every flag cleared. `Unit-1_RL.pdf`: refused → read in
+full (64 chunks, 39,568 characters, no unread pages, 462 s), now honestly flagged (mean confidence 0.79, 64+ weak pages). An
+over-limit upload to the live BE: `413 payload_too_large … the file exceeds the 100 MB upload limit`, no row created. The brochure
+is flagged on a few pages (page 10, a dense chart page read at a mean 0.775 from 85 items, is most of it) and the chip says which.
+The brochure now takes ~5 min (was ~70 s with three pages silently lost).
+**GATES:** ingest 796 pass (+1 known Windows-only ODL timeout drill; 5 `test_ocr_engine_eviction` tests need `numpy` —
+`uv run --with numpy pytest`) · BE 2356 unit + every smoke, 0 failures · FE unit, typecheck, build. 13+ new mutants red on the
+size cap, error handler, confidence plumbing and weighting (one restore failed on a transient Windows lock and the hash check
+caught it). **Known limits:** handwriting is flagged, NOT fixed (**K-038**). The box's vision model reads the same handwritten
+page cleanly in ~6 s (PaddleOCR: "k.tempealure 9q'e IHEN Fever"; vision: "Rule 1: If temperature > 99°C THEN fever"), and the BE
+already has a lane for it (`lib/pixelragDoc.ts`, needs `SHINRAI_QWEN9B_DOC_URL`) — but switched on as built it would silently
+drop every page past 20 from the index and strip citation boxes, and with no vision URL it renders 20 pages for nothing (why a
+finished PDF shows "Embedding" for a minute). Recommended, NOT built: read only the weak pages and ADD those chunks, never
+replace; the founder's call. Other limits: low-resolution embedded images (the poster's fine print is unreadable
+at the source); OCR joins some tokens ("133Students47%"); letter-spaced text layers ("A c a d emi c") unchanged; legacy
+`.doc/.ppt/.xls` need LibreOffice (absent); uploads through the public domain are also capped by Cloudflare (~100 MB); when the
+VPN drops, the host-CPU OCR fallback takes minutes per page and the document waits as `ocr_pending`. Docs:
+`docs/pipelines/ingest.md` ("Is everything read?", "How large a file may be", "Is the reading any good?"). **NOT COMMITTED.**
+
+🔴 **2026-10-11 (later) THE EXAM "ANSWERABLE FROM THE SOURCE?" CHECK ONLY READ THE FIRST 16,000 CHARACTERS, SO IT ACCUSED TEACHERS
+OF QUESTIONS THAT WERE IN THEIR SOURCE.** `examAnswerability.ts` clipped the source at 16,000 characters; a question drawn from
+anything after that came back "not derivable" and was flagged to the teacher as "the source alone may not be enough" — a false
+alarm on every long chapter (the audit that found the minutes cut also found this one: a named cap on model input that drops the
+rest). The source is now read in overlapping windows (≤16,000 characters, 1,000 overlap, cut at line ends, at most 8 windows ≈
+128k characters), the same question set per window, and the results are merged: derivable in ANY window → derivable (the keyed
+letter wins if any window chose it, else the commonest letter is the disagreement); "not inferable" ONLY when every window
+answered and none could derive it; a window that failed or skipped a row is not evidence either way; no window answering → no
+verdict (never a clean bill). Over one window it is exactly the old behaviour. A source beyond the budget is reported
+(`source_partial`, `source_windows`, `source_covered_chars`) and the approval view says "only its first part was checked"
+(EN/JA). Test-first (`tests/unit/examAnswerabilityWindows.test.mts`, 19 tests incl. evidence at start/middle/end of an 80k
+source); **11 mutants red** (one survivor on the first pass — a keyed-letter test that passed by alphabetical luck — fixed).
+**LIVE** with the real model: a 75,000-character source, evidence for three questions at the start, middle and end, one
+question the source cannot answer → q1–q3 verified, only q4 flagged `not_inferable`, 5 model calls, 17 s (the old clip would
+have reached only the first piece of evidence). FE rebuilt and restarted (the approval banner; typecheck + 533 unit pass).
+Also audited the other named caps on model input in the BE (email triage/actions bodies at 4,000 characters, reply drafting's
+newest 6 messages, Brain transcript index 400×1,500 characters): intentional bounds on a summary or a reply, not records.
+
+🔴 **2026-10-11 THE MINUTES OF ANY MEETING PAST ~22 MINUTES SILENTLY LACKED ITS ENDING; THEY NOW COVER THE WHOLE MEETING.**
+`generateMeetingMinutes` cut the formatted transcript at 20,000 characters and sent only that — about 22 minutes of English
+speech, a bit under an hour of Japanese — so for any longer meeting the "canonical record" was written without its last part,
+which is where decisions and action items are, and nothing said so. (The earlier 14-second clip whose minutes lacked a
+"15 November" date was nowhere near the cap — that was the writing pass, not this.) A transcript that
+fits 20,000 characters is minuted exactly as before. A longer one is read in parts of ≤16,000 characters cut BETWEEN speaker
+turns (`planMinutesParts`); each part gets a notes pass (`MEETING_MINUTES_NOTES_SIG`: decisions, action items, facts copied
+exactly, topics); the notes are merged in rounds if they do not fit one call (at least two at a time, so every round shrinks the
+list; a note bigger than half a call still merges); the minutes are written from the merged notes. A part the model cannot
+read, or answers with nothing, makes the `[TBD]` review draft that NAMES the part — never minutes with a quiet hole. Meeting
+notes typed during the call go to the final pass only. Written test-first (`tests/unit/meetingMinutesLong.test.mts`, 13 tests),
+**9 mutants red** (one survivor on the first pass exposed a missing case — notes bigger than half a call — now a test).
+**LIVE** with the real model on the box: a synthetic 54,000-character meeting (the old code would have sent 20,000) with six
+planted facts from the first minute, the middle and the last turn: first run lost one (an early action item the notes HAD —
+the writing pass favoured the late parts), the final-pass input now states plainly that early action items and dated
+decisions count as much as late ones, and **two further runs kept all six**, in 52–56 s. **Cost:** time grows with length; a
+very long meeting behind a proxy with a ~100 s response limit (Cloudflare on the public domain) can be cut off — the local and
+LAN paths have no such limit; an async job would be the fix and is not built. Docs: `docs/pipelines/meetings*.md`.
+
+🔴 **2026-10-10 (late night) THE IMAP CLIENT SENT THE LOGIN IN THE CLEAR WHEN THE SERVER OFFERED NO STARTTLS — FOUND BY FINALLY
+TESTING THE WIRE, FIXED.** `lib/imap/imapClient.ts` passed `requireTLS: true` with the comment "never plaintext auth". That is
+nodemailer's option; **`imapflow` has no such option and ignores it**, and its default for `secure: false` is opportunistic
+STARTTLS ("may expose the connection to a downgrade attack", its own docs). So a mailbox whose server did not offer STARTTLS — or
+a man in the middle that stripped the offer — got `AUTHENTICATE PLAIN` over an unencrypted socket. Nobody could see it because the
+only IMAP test used a stand-in for `imapflow`. `BE/tests/email-imap-wire.verify.mjs` runs the REAL `imapflow` and the REAL sync loop
+against `hoodiecrow-imap` (a strict IMAP4rev1 test server by imapflow's own maintainers) over implicit TLS and STARTTLS; written
+first, it failed on the old code ("an authentication command was sent in the clear"), then the fix: **`doSTARTTLS: true`**
+(`imapClientOptions()`, exported and pinned by `tests/unit/imapClientOptions.test.mts`, which IS in the chain). Also checked on the
+wire and green: bootstrap of a Japanese RFC 2047 + base64 message, HTML under `multipart/mixed`, **`UID n:*` on a quiet mailbox
+(a real server DOES re-send the newest message, so the guard is needed — until now an assumption)**, mail delivered by a second
+client, a UIDVALIDITY reset, a wrong password (fails fast), a dead server, and **SMTP**: nodemailer's `requireTLS` is real, and a
+server offering no STARTTLS receives neither the password nor the message. 6 mutants red. It needs a dev-only package, so it is not
+in `npm test`: `npm i --no-save hoodiecrow-imap && node --experimental-strip-types tests/email-imap-wire.verify.mjs`.
+**Consequence for an operator:** a mailbox on port 143 whose server has no STARTTLS now fails to connect with "Server does not
+support STARTTLS" instead of authenticating unencrypted (use implicit TLS, 993). **Still not verified:** a real provider (Gmail /
+Exchange quirks), a CA-signed chain, OAuth2 login, IDLE. **The `test:sync` flake did not reproduce** in 60 runs (30 sequential,
+30 under 10-way concurrency) — left as unexplained, not declared fixed.
+
+🟢 **2026-10-10 (night) THE PROMISE DETECTOR HAD CAUGHT 3 OF 24 REAL COMMITMENTS; IT NOW CATCHES THEM — AND TWO OTHER LEFTOVERS.**
+(1) **The promise flag of the entry below was nearly blind.** It knew nine verbs and had been tested on the three sentences it was
+written from. Run against a corpus of commitments a customer reply really makes, it caught 3 of 24 English and 1 of 14 Japanese
+("We will waive the late fee", "We confirm your order", "We guarantee delivery within three days", 値引きさせていただきます,
+無償で交換いたします, ご注文を承ります … all missed); the Japanese follow-up exemption was dead code (`!(A && !B)` with `B` always
+true). Rewritten (`unsupportedCommitments` in `lib/google/replyDraft.ts`): the writer or its own people + a modal + a verb list
+(commit-always verbs, deadline-only verbs, "provide" unless it is an update), a verb after "and" ("review it and ship it
+tomorrow" — the FIRST verb decides), passive forms ("terms will be extended"), present-tense acceptances ("we agree to the revised
+price"), Japanese nouns + endings with a gap that may not hold a request of the other side (ご用意いただけますようお願いいたします
+was flagged as a promise). Left alone on purpose: promises to communicate, hedges, questions/"whether", refusals, a calendar
+invitation. **Measured honestly:** a second batch of 60 sentences, written after the first tuning and run BEFORE any fix,
+caught 27/30 commitments with 28/30 harmless sentences clean; its five failures are now in the corpus (73 commitments, 65
+harmless in `tests/unit/replyDraft.test.mts`, plus a "sourced / placeholder never flagged" sweep over all of them). 28 mutants,
+all red (the first run found a REAL bug: the optional prefix was greedy, so "send the contract and arrange a call" was judged by
+"arrange"; lazy now). Worst case on a 60k-character run-on sentence: 19 ms. LIVE: a forced redraft of the Carter thread flags
+"Once the delivery schedule is confirmed, we will send the updated invoice"; the Japanese draft ("確認でき次第改めてご連絡いたします")
+is clean. Still a vocabulary: a promise phrased outside it is not caught, and nothing is removed.
+(2) **`BE/tests/platform-ingest-gbrain.smoke.mjs` was failing 5/5 since the 2026-07-13 auth boundary** (hand-made `{sub, tid, prd}`
+tokens are refused 401) and was not in the `npm test` chain, so it rotted silently. It now mints product-scoped ops tokens
+(`sub` = tenant), passes 5/5, and runs in the chain (`test:platform-ingest`). (3) **`SHINRAI_ASR_BEAM_SIZE`** (default 5, i.e.
+unchanged) is the operator's speed-for-accuracy lever for the final transcript, reported by `/health`; measured on two SYNTHETIC
+clips only — beam 1 ran 2× faster with a near-identical transcript on one and no faster on the other — so the default stays until
+someone checks it on real meeting audio. ASR pytest 34 pass (+5). **Core BE restarted twice** (new code live; the first relaunch
+failed because `bash.exe` on PATH is WSL's — use `D:\Program Files\Git\usr\bin\bash.exe` for a detached relaunch).
+**Honestly still open:** a real mailbox (the IMAP wire protocol has since been checked — see the entry above); the CPU transcriber is ~2× slower than real time at
+beam 5; the Factory docker services (:8420–8422) are down because Docker is not started — the operator's setting, unchanged.
+
+🟢 **2026-10-10 (later) THE THREE ITEMS I HAD LEFT OPEN ARE CLOSED.** (1) **A recording that met an unavailable transcriber is no
+longer lost.** Files audio and meeting recordings used to fail for good on any error; now a transport error (refused, reset,
+timeout) or a 408/425/429/5xx marks the row `retryable` with a `retry_at` (5 min doubling to 6 h, 12 tries — the document
+rules, shared in `lib/jobRetry.ts`), and the retry sweep runs the SAME job again from the stored original, keeping the meeting id
+and the language that was asked for, one recording at a time; a file the transcriber read and refused (4xx) stays final. Proven:
+`tests/recording-retry.smoke.mjs` (9 checks, real routes + real sweep + a transcriber that fails on command) and LIVE — transcriber
+stopped, a clip uploaded, the row said `connect ECONNREFUSED 127.0.0.1:8211; retrying automatically`, the transcriber restarted, and
+the real sweep finished it (see the result below). (2) **The transcriber is 2.4× faster**: it never set `cpu_threads`, so
+CTranslate2 used its default of 4 on a 16-thread machine; it now uses half the cores (min 4, `SHINRAI_ASR_CPU_THREADS`
+overrides, GPU keeps the library default). Same 14 s clip, warm: **63 s → 27 s, identical text and speakers**; still ~2× slower
+than real time on CPU, so an hour-long meeting takes about two hours. (3) **A firm promise no source states is now FLAGGED, not left
+to the model's good behaviour**: a sentence promising to send/ship/deliver/invoice/refund/arrange (English or Japanese) with no
+citation and no placeholder comes back as `unsupported_commitments`, and the compose form lists the ones still in the text ("No
+source states these promises — make sure you can keep them"). Narrow on purpose ("I will confirm", "we will get back to you" are
+not flagged) and a keyword heuristic, not a judge: a promise phrased outside its verb list is not caught, and nothing is removed — the
+human decides. 14 new mutants red (2 survivors on the first pass: dead code removed, a missing meeting dropped-connection check added).
+**Honestly still open:** a real mailbox; the engine itself is slow on CPU; and a promise or claim the heuristics do not name.
+
+🟢 **2026-10-10 A WALK-THROUGH OF THE LIVE APP FOUND SIX REAL DEFECTS; ALL FIXED AND CHECKED LIVE, THE BOX BACK.** Not a feature day:
+every item below was seen failing in the running app, then fixed test-first.
+🔴 **1. Every recording that took the transcriber more than 5 minutes failed with "fetch failed".** Node's `fetch` abandons a
+request whose response headers have not arrived after 300 s (`HeadersTimeoutError`) whatever `AbortSignal.timeout` says, and the
+transcriber answers only when the whole recording is done, so on CPU every real meeting died. `lib/asrTranscribe.ts` now sends
+with `node:http` (no such limit; the caller's budget is the only deadline). **Proven by hand, side by side:** a server holding its
+answer 310 s — old transport `FAILED after 301s … HeadersTimeoutError`, new `HTTP 200 after 310s`. Live: a Files audio clip that
+had failed transcribed, was stored and indexed, and the Assistant answered from it. Not in the suite (5 minutes): the suite has 7
+transport tests plus a guard that the client never calls global `fetch`. **Still open:** a recording that fails on a transport
+error is not retried by the sweep (only documents are); and the CPU transcriber ran ~10× slower than real time on this clip, so
+an hour-long meeting takes hours — that is the ASR engine, not this fix.
+🔴 **2. English emails were answered in Japanese.** The one reply prompt held 敬語 openings and 【要確認】 placeholders next to
+"write it in English", and the 9B model followed the examples (2 of 2 English threads, live). Now one prompt PER LANGUAGE
+(`replyDraftSig(language)` in `prompts.ts`: only its own openings, placeholders and a worked example), the language is also named in
+the request, and the drafter CHECKS what came back and asks once more if it is in the wrong language; still wrong → no draft (503),
+nothing stored. 🔴 **3. The drafter made commitments no source states** ("will be delivered in one batch", an invoice date).
+Prompt rule 4 now forbids committing the company to a quantity, price, date, delivery arrangement or term the other party asked about
+unless a source states it, with an example that answers with `[TBD: …]` instead. Live: the Carter reply now says what the sources
+state and puts `[TBD: delivery schedule and batch arrangement]` for the rest. **Not eliminated:** a soft "we will send the updated
+invoice once confirmed" still slips through; the guard against such sentences is the human reading the draft ("check every line"),
+and a model auditor would need an eval before it is trusted (reflexion measured net-negative here).
+🔴 **4. A reply was drafted to a no-reply mailbox** (an airline itinerary). `draft-reply` now answers 422 `automated_sender` and an
+old stored draft for such a thread is not offered. **5. The figure check flagged list numbers ("1.", "2)") and the month in 11月28日**
+as unverified; both are ignored (the day is still checked). 🔴 **6. The Assistant listed every retrieved document as a "Source"** — a
+question about one meeting showed a CV and a research paper. The row now shows the sources the answer CITES (`[n]` markers; one parser
+shared with the inline chips, `lib/citations/citedRefs.ts`, pinned to the BE verifier by a test), and a source of synced mail is
+labelled "Email" instead of "Page 1".
+🆕 Smaller, live-verified: the cited email excerpt no longer starts with the internal `[Email thread_id: …]` stamp; an EXPIRED
+approval says "This draft expired — approvals are short-lived on purpose" instead of "could not be verified" (it read like
+tampering; approvals expire after 15 minutes by design, a signed token — not changed); the three agent runtimes were all down for a
+day because their launcher REFUSED to start while the GPU tunnel was down at that moment and nothing re-runs it — it now waits
+20 s and starts anyway with a warning (`SHINRAI_HERMES_REQUIRE_GENIUS=1` keeps the refusal; `ops/tests/laptop-hermes-genius-wait.test.mjs`,
+real script in a temp tree).
+✅ **Live checks (box up):** the Assistant answered from an email (Kestrel), a meeting recording (Orion) and a Files audio clip
+(Helios), each with ONE verified source chip ("Email", "Transcript · 0:00 · S1"), the audio citation opening the transcript and a
+player; English drafts in English, Japanese in Japanese; automated sender refused. **Tests:** BE unit 2284 pass / 0 fail, full
+`npm test` (see below), FE unit 532 pass / 0 fail, FE + BE typecheck clean; **11 new BE mutants red** (+ the 30 earlier).
+**The frontend now runs `next start` on a fresh build** (rebuilt twice today; `ops/shinrai-laptop-plane-up.sh` picks `next start`
+whenever `.next/BUILD_ID` exists, so a source edit needs `next build` + a restart to show — stop the FE BEFORE building).
+Test debris from this session's UI checks (a pending reply I prepared) was rejected; nothing was sent.
+
 🟠 **2026-10-07 THE EMAIL READER DRAFTS REPLIES FROM THE BRAIN; TRANSCRIPTS SURVIVE A BRAIN OUTAGE; A BUG HAD CAPPED EVERY BRAIN
 SEARCH AT 5 s. Live-verified until the GPU box went away again (~11:05, the laptop slept; SSH still times out at 16:00).**
 ✅ **Live (synthetic mailbox `e2e-demo@shinrai.test`, real Assistant, real Brain):** the Assistant answered from an email body

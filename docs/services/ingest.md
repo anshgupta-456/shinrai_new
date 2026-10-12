@@ -93,7 +93,7 @@ The fail-closed edge lives in `shinrai_ingest/guards.py` and runs **before** any
 
 | Guard | Limit | Reject |
 |---|---|---|
-| Upload size | 20 MB | `413` |
+| Upload size | 100 MB default (`SHINRAI_INGEST_MAX_UPLOAD_MB`, shared with the Core BE) | `413` |
 | Zip-bomb (pre-expand) | > 5000 members **or** > 200 MB decompressed | `413` |
 | Forbidden extension | `svg`, `eps`, `ps`, `ai` (vector formats) | `415` |
 | Page count | > 5000 pages | reject |

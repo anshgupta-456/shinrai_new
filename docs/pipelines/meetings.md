@@ -351,7 +351,7 @@ On failure: recording row updated `status: failed`, `reason` truncated to 200 ch
 | `locale` / `lang` | `ja` \| `en` | via `parseUiLocale` |
 
 **LLM call** (`generateMeetingMinutes`):
-- `formatTranscriptForMinutes` — speaker + timestamp lines, cap **20_000** chars.
+- `formatTranscriptForMinutes` — speaker + timestamp lines, cap **20_000** chars (`MINUTES_SINGLE_CALL_CAP`: ONE call's worth). Longer transcripts are NOT cut: `planMinutesParts` splits them between speaker turns into parts of ≤ `MINUTES_CHUNK_CAP` (16_000), each part gets a notes pass (`MEETING_MINUTES_NOTES_SIG`), the notes are merged in rounds (≥ 2 at a time, ≤ 8 rounds) until they fit one call, and `MEETING_MINUTES_SIG` writes the minutes from the merged notes. Any failing or empty pass → the `[TBD]` review draft naming the part. Tests: `tests/unit/meetingMinutesLong.test.mts` (9 mutants red); live, a 54,000-char synthetic meeting kept all six planted facts, first minute to last.
 - `buildMessages(MEETING_MINUTES_SIG, …)` — sections: Summary, Decisions, Action Items table, Open Questions, Notes; ~600 words; `[TBD]` anti-hallucination.
 - `llmComplete` with **`fast: false`** (genius lane), **`maxTokens: 4096`**, **`temperature: 0.2`**, **`timeoutMs: 180_000`**.
 - On LLM throw/empty: returns **fallback** markdown draft (does not throw) — route still 200 unless empty transcript → handler maps genius throw to 503.
@@ -717,7 +717,7 @@ Playback failure → `503` `{ error: "playback_unavailable" }` → FE shows `mes
 | `ASR_TIMEOUT_MS` (dictation) | 120s | transcribe.ts:11 |
 | `BRAIN_TIMEOUT_MS` | 120s | meetings.ts:28 |
 | `GENIUS_TIMEOUT_MS` | 180s | meetingMinutes.ts:24 |
-| `TRANSCRIPT_CAP` | 20_000 chars | meetingMinutes.ts:23 |
+| `MINUTES_SINGLE_CALL_CAP` / `MINUTES_CHUNK_CAP` | 20_000 / 16_000 chars (one call / one part of a long transcript) | meetingMinutes.ts |
 | `MAX_META_SEGMENTS` | 800 | meetings.ts:29 |
 | GBrain chunks max | 400 | meetings.ts:168 |
 | FE upload cap | 240 MiB | MeetingAudio.tsx:57 |

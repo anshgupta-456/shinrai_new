@@ -22,7 +22,7 @@ never embeds, never writes the brain, never egresses; the BE owns persistence.
 ```mermaid
 graph TD
     UP[multipart upload<br/>file + tenant_id + product] --> G1[require_ns — fail-closed 422]
-    G1 --> G2[guards: size 20MB/413 · forbidden ext svg,eps,ps,ai/415 · zip-bomb/413]
+    G1 --> G2[guards: size cap (default 100MB, SHINRAI_INGEST_MAX_UPLOAD_MB)/413 · forbidden ext svg,eps,ps,ai/415 · zip-bomb/413]
     G2 --> TP[LiteParse text parse<br/>adapters/liteparse_text.py · threadpooled]
     TP -->|route by extension| LANES{lane}
     LANES -->|txt/md/json/…| PT[plain-text lane]
@@ -50,6 +50,51 @@ graph TD
 The doc lane is selected by `SHINRAI_DOC_LANE` / `FACTORY_DOC_LANE`
 (`pixelrag` default = Unlimited-OCR baseline + per-page Qwen9B fusion), and every VLM
 lane is **fail-soft** back to the deterministic chunks — a down MCP never breaks ingest.
+
+## Is everything read? (2026-10-11)
+
+Measured, not assumed: a 25-page brochure was compared word by word with what a reader can SEE on each page (text layer + a
+full-page OCR) — 93.3% of the visible words reached the index, and the missing 7% was all in pictures. After the work below:
+95.1% against a reference that itself contains OCR noise; the certificate, the poster's abstract/program/venue/dates, the
+hackathon banner and the logo are in the index. What reads what:
+
+| Format | Text | Pictures | Also read |
+|---|---|---|---|
+| **PDF** | text layer via LiteParse | LiteParse OCRs a page only when its OWN text is sparse, so the sidecar reads every **picture** (`adapters/image_text.py`): found in the PDF, cropped at 600 dpi (pixel-capped), read through the same OCR lane, junk from photographs dropped (≥2 lines at ≥0.85 confidence, or one long one; items ≥0.75), what the text layer already says dropped, boxes returned in PAGE points so a citation highlights the picture | a page the first pass left almost empty is **rescued** (read again alone); concurrency is 2, not "all cores" |
+| **PPTX** | text frames, tables, **groups** (any depth), **charts** (title, categories, series, values), **SmartArt**, **speaker notes** | pictures, in place | |
+| **DOCX** | paragraphs, tables, **content controls**, **text boxes** (once, not twice), **headers/footers** (once), **footnotes/endnotes** | pictures, right after their paragraph | |
+| **XLSX** | cells | pictures pasted on a sheet | **cell comments** (with the cell), **chart titles** |
+| Images (PNG/JPG/TIFF/…) | OCR | — | |
+
+Switches/bounds (env, read per process): `SHINRAI_INGEST_OCR_WORKERS` (2), `SHINRAI_INGEST_OCR_RESCUE_PAGES` (12) /
+`…_RESCUE_BUDGET_S` (240), `SHINRAI_INGEST_IMAGE_OCR_MAX_IMAGES` (150; 0 = off) / `…_BUDGET_S` (420) / `…_DPI` (600). Largest
+pictures are read first; a document cut short says `image_ocr_truncated`. An OCR server that goes away mid-pass sets
+`ocr_unavailable`: the document is stored searchable, flagged `ocr_pending`, and read again by the retry sweep when OCR is back.
+**Known limits:** the embedded images of a PDF are often low-resolution (this brochure's poster is 539 px wide — its fine print
+is ~7 px per letter and no OCR can read it); legacy `.doc/.ppt/.xls` need LibreOffice (absent on this laptop); OCR joins some
+neighbouring tokens ("133Students47%"); a PDF whose text layer is letter-spaced ("A c a d emi c") keeps its spacing.
+Time grows with pictures: this brochure takes ~4–6 min (was ~70 s, with 3 pages silently lost).
+
+**How large a file may be (2026-10-12).** One setting, `SHINRAI_INGEST_MAX_UPLOAD_MB` (default **100**), read when used by BOTH the
+Core BE (`lib/uploadLimit.ts`) and the sidecar (`guards.max_upload_bytes`). It was a fixed 25 MB in the BE and 20 MB in the
+sidecar, so a 22 MB, 78-page lecture deck passed the first and was refused by the second ("ingest 413"), none of it read, and a
+file over the BE's own limit came back as a bare `500 internal_error` (the global handler turned every error into a 500). Now the
+BE answers body-parser's client errors as client errors (`lib/bodyErrors.ts`: 413 `payload_too_large` with `limit_bytes`, 400,
+415), the Files view says "This file is larger than the 100 MB upload limit" (EN/JA), and a document that FAILED with its
+original stored shows "Could not be read" with **Read again**. The public domain sits behind Cloudflare, which has its own
+~100 MB request cap. Page, pixel and decompression budgets in the sidecar still bound what a large file costs.
+
+**Is the reading any good? (2026-10-12).** Reading every page is not the same as reading it well. A handwritten 78-page lecture
+deck was read in full and came back as "Heuard" for "Reward". The OCR reports a confidence per item; the adapter now passes the
+per-page mean on (`parser_meta.ocr_page_confidence`, None where OCR read nothing) and the card keeps the positions
+(`mean_confidence`, `low_confidence_pages`, `low_ocr_confidence`). **Measured through the real engine: printed pages OCR read
+0.957–0.971, handwriting 0.755–0.806**, so the line is **0.85** (`quality.LOW_OCR`; it was 0.6, which handwriting never reached,
+and the adapter never supplied the number at all — the check was dead code). A document is flagged when the OCR'd pages average
+below the line OR a quarter of them are below it. The same line governs the chunk cue the Assistant sees ("low-confidence OCR" →
+"say the figure may be misread", `brainClient.ts`) and the Files chip ("Low-confidence OCR — the text may contain errors"). The
+flag is an honest statement, not a fix (K-038): the box's vision model reads a handwritten page cleanly in ~6 s, but the BE's
+PixelRAG lane, enabled as built, reads only the first 20 pages and then REPLACES the document's index with them — it must not be
+switched on until it is made weak-pages-only and additive. Re-reading never helps a low-confidence page (same pixels).
 
 ## The chunker (lifted verbatim — do not diverge)
 
@@ -86,7 +131,7 @@ Everything else is **additive only**. `source_kind` frozen set:
 | Fail-**closed** (reject) | Fail-**soft** (degrade) |
 |---|---|
 | ns/product invalid → 422 | ODL tables error → `[]` |
-| oversize → 413 · zip-bomb → 413 | degenerate bbox skipped |
+| oversize → 413 (the Core BE answers its own 413 `payload_too_large` with the limit) · zip-bomb → 413 | degenerate bbox skipped |
 | forbidden vector ext → 415 | `/preview` per-kind error → `("unsupported", [])` |
 | scan needs OCR, no OCR server → 503 | pptx direct → LO funnel fallback |
 | pixel budget exceeded → 413/422 | |
@@ -194,11 +239,13 @@ form mints `email_send_reply_draft` and a person approves it.
 
 | Rule | How it is enforced |
 |---|---|
-| Reply in the language of the email answered, not the UI's | share of Japanese characters vs Latin letters (`replyLanguage`) |
-| A fact taken from a source carries its `[n]` | `REPLY_DRAFT_SIG`; markers are renumbered to the sources actually cited, verified against each cited excerpt (`partial` when a cited figure is not in it) and removed from the compose text |
+| Reply in the language of the email answered, not the UI's | share of Japanese characters vs Latin letters (`replyLanguage`); ONE prompt per language (`replyDraftSig(language)` — an English prompt holds no Japanese to imitate), the language named in the request, and the drafter checks the answer's language and asks once more; still wrong → no draft (503), nothing stored |
+| Never to an automated mailbox | `isMachineSender(to)` → 422 `automated_sender`; an old stored draft for such a thread is not offered |
+| A fact taken from a source carries its `[n]` | `replyDraftSig`; markers are renumbered to the sources actually cited, verified against each cited excerpt (`partial` when a cited figure is not in it) and removed from the compose text |
 | A fact nobody wrote down is never guessed | the drafter writes `【要確認：…】` / `[TBD: …]`; the form will not prepare the reply while one is left (`frontend/src/lib/replyDraftView.ts`, pinned to the BE pattern by a test) |
 | A requested quantity, price or date is not accepted unless a source confirms it | prompt rule 4 (live 2026-10-07: an early draft answered a quote request with 承知いたしました about the requested delivery date) |
 | Every figure is checked | a figure found in neither the thread nor any retrieved source is shown as "No source states these figures" |
+| A promise no source states is shown | `unsupportedCommitments()`: a sentence in which the company commits to goods, money, terms, a deadline or an acceptance (send / ship / deliver / refund / waive / extend / offer a discount / guarantee / "we confirm your order" / "we will prepare X by Friday"; 発送・納品・値引き・延長・交換・返金・保証・負担・確保 …いたします, 承ります) with no `[n]` and no placeholder is returned as `unsupported_commitments` and listed in the compose form while it is still in the text. A vocabulary, not a judge, tested on a corpus of 73 commitments and 65 harmless sentences (a batch written before the second round of fixes caught 27/30 and 28/30 clean). Left alone on purpose: promises to communicate ("I will confirm", "we will get back to you"), hedges ("we will try to"), questions / "whether", refusals, and requests of the other side. A promise phrased outside its vocabulary is not caught; it reports, never removes |
 | The thread's own Brain entry is not a source | the drafter's thread block already carries it |
 | A Brain that failed is not "no related documents" | `groundInBrainDetailed()` reports a failed search (unreachable, timeout, non-200) separately |
 
@@ -243,9 +290,41 @@ switch and fail-soft rules above. `BE/tests/email-ingest-imap.smoke.mjs`
 (`npm run test:email-ingest-imap`) runs the real IMAP loop and the real `mailparser` against an
 in-memory mailbox standing in for `imapflow` (`tests/_imapflow-stub.mjs`), with a fake Brain that
 enforces GBrain's replace-on-reindex and document-id rules. Neither has been run against a real
-mailbox, and the IMAP *wire protocol* (TLS, STARTTLS, LOGIN) is `imapflow`'s and is stubbed.
+mailbox. The IMAP *wire protocol* is checked by `BE/tests/email-imap-wire.verify.mjs` (2026-10-10), which runs
+the real `imapflow` and the real sync loop against `hoodiecrow-imap`, a strict IMAP4rev1 test server, over implicit
+TLS and STARTTLS: bootstrap, an RFC 2047/base64 Japanese message, HTML under `multipart/mixed`, the `UID n:*`
+re-delivery rule (confirmed: a real server does return the newest message again), mail delivered over the wire, a
+UIDVALIDITY reset, a wrong password, a dead server, and — for IMAP and SMTP — that a server offering no STARTTLS never
+receives the password. It needs a dev-only package, so it is not in `npm test`:
+`npm i --no-save hoodiecrow-imap && node --experimental-strip-types tests/email-imap-wire.verify.mjs`
+(6 mutants red). `tests/unit/imapClientOptions.test.mts` keeps the TLS option itself from regressing in the chain.
+Still not covered: a real provider's quirks, a CA-signed certificate chain, OAuth2 login, IDLE push.
+**It found a real security bug:** the IMAP client passed `requireTLS: true`, which is nodemailer's option — `imapflow`
+ignores it — so a server that did not offer STARTTLS (or a man in the middle stripping the offer) was sent the login in
+the clear. The correct option is `doSTARTTLS: true`; a mailbox on port 143 whose server has no STARTTLS now fails to
+connect with "Server does not support STARTTLS" instead of authenticating unencrypted.
 
 ## After a restart
+
+**Long recordings (2026-10-10).** The transcriber answers only when the whole recording is transcribed, which on
+CPU takes minutes. Node's global `fetch` gives up after 300 s without response headers (`HeadersTimeoutError`,
+surfaced as "fetch failed") whatever `AbortSignal.timeout` says, so every recording over five minutes of waiting
+failed. `lib/asrTranscribe.ts` now sends with `node:http`; the caller's budget (30 min) is the only deadline. A
+unit test guards that the client never calls global `fetch`. **Not covered:** a recording that fails on a transport
+error was not retried by the sweep (only documents were) — **now it is** (below), and the CPU transcriber now uses half
+the cores instead of CTranslate2's default of 4 threads (`SHINRAI_ASR_CPU_THREADS`; a 14 s clip, warm: 63 s → 27 s,
+identical text). It is still about twice as slow as real time on CPU. The final transcript decodes with beam 5;
+`SHINRAI_ASR_BEAM_SIZE=1` (greedy) is the operator's speed-for-accuracy lever — the default is unchanged because it was
+only measured on two synthetic clips (one ran 2× faster with a near-identical transcript, the other no faster), which
+says nothing about real meetings. `/health` reports the value in force.
+
+**Recordings are retried (2026-10-10).** A recording — a meeting's or an audio file in Files — whose transcription failed
+because the transcriber was down, busy or timed out (a refused or reset connection, a timeout, HTTP 408/425/429/5xx) is
+marked `retryable` with a `retry_at`, with the same schedule as documents (5 minutes, doubling to 6 hours, 12 tries;
+`lib/jobRetry.ts`). The retry sweep runs the SAME job again from the stored original — a meeting recording with its meeting
+id and the language that was asked for — one recording at a time, since the transcriber takes one. A file the transcriber read
+and refused (any other 4xx) is final. The Files list shows a waiting recording as "Will retry". Verified by
+`BE/tests/recording-retry.smoke.mjs`.
 
 Parsing a document and transcribing a recording run as in-memory jobs **after** the upload has
 answered, and the file row says `processing` / `parsing` / `embedding` / `transcribing` until the

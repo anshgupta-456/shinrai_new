@@ -15,6 +15,56 @@
 
 ## 0. RESUME — where things stand
 
+> 🔴 **2026-10-12 DOCUMENTS WERE READ INCOMPLETELY AND NOBODY WAS TOLD; NOW EVERY PAGE IS READ, PICTURES INCLUDED, AND A POOR
+> READING SAYS SO.** User: the TPC brochure was "poorly extracted". Measured (word-level completeness probe, text layer + full-page
+> OCR vs the index): 93.3% of visible words arrived; the rest sat in pictures. Fixed test-first, mutation-proven, live-verified:
+> OCR concurrency was "all cores" against a one-page-at-a-time OCR server, so LiteParse silently DROPPED timed-out pages
+> (`SHINRAI_INGEST_OCR_WORKERS`=2 + a bounded rescue pass); text inside embedded PDF pictures was never read (picture pass,
+> `adapters/image_text.py`); the "sparse pages" alarm was a character count (an unread page is now blank, or a picture page nobody
+> OCR-read); PPTX/DOCX/XLSX read notes, groups, charts, SmartArt, text boxes, headers/footers, comments and pictures; a document
+> read while OCR was down was stored `done` forever (now `ocr_pending` + retry sweep + user-facing **Read again**,
+> `POST /agent/files/:id/reread`); long OCR hit undici's 300 s header timeout (`postLongForm`, 20-min budget). Found live: a
+> 22 MB / 78-page deck was refused (`ingest 413`) because the size cap was hardcoded and DIFFERENT in the BE (25 MB) and the
+> sidecar (20 MB), and a file over the BE's own limit was a bare `500` (the global handler flattened body-parser's 413) — now ONE
+> setting `SHINRAI_INGEST_MAX_UPLOAD_MB` (default 100) read when used by both, a real 413 with the limit, a clear UI message, and
+> **Read again on a failed document**. That deck is handwriting: PaddleOCR returns garbage for it ("Heuard" for "Reward") and the
+> card said "OCR" — the low-confidence safeguard was DEAD CODE (the adapter never passed the per-item confidence on; the 0.6 line
+> was unreachable anyway). **Measured: printed pages 0.957–0.971, handwriting 0.755–0.806 → `LOW_OCR` = 0.85**, pages weighed
+> by the OCR items behind them, weak pages named; the same line drives the Assistant's "low-confidence OCR" chunk cue.
+> RULES: (1) a safeguard that has never fired has not been shown to work — find where its input comes from; (2) a limit that
+> lives in two places will disagree — make it one setting read when used; (3) never let the global error handler flatten a
+> client error into a 500; (4) a quality flag must be calibrated on measured good AND bad examples, and then checked on a
+> document that should NOT trip it (the first rule flagged the printed brochure for a 3-item cover page); (5) "Read again" is
+> for unread pages, never for a reading the OCR itself distrusts. Honest limit: handwriting is FLAGGED, not fixed (K-038): the
+> box's vision model reads a handwritten page cleanly in ~6 s, but the BE's existing PixelRAG lane replaces the whole index with
+> its first 20 pages when enabled (silent page loss, no citation boxes) — a weak-pages-only ADDITIVE read is the recommended
+> design, not built, the founder's call. Evidence: brochure
+> 66 → 94 chunks, recall 93.3 → 95.3%, the certificate's Paper Id answered with a `supported` citation from text that exists only
+> in an image; 9 flagged documents re-read clean; the deck refused → fully read and honestly flagged (mean 0.79). Ingest 796 pass
+> (+1 known Windows ODL drill; `numpy` needed for the 5 eviction tests), BE 2356 + all smokes, FE unit/typecheck/build. Details:
+> `STATUS.md`, `docs/pipelines/ingest.md`. NOT COMMITTED.
+
+> 🔴 **2026-10-10 (late night) THE IMAP CLIENT AUTHENTICATED IN THE CLEAR WHEN THE SERVER OFFERED NO STARTTLS; FIXED. THE PROMISE
+> DETECTOR WAS NEARLY BLIND; REWRITTEN.** `lib/imap/imapClient.ts` passed `requireTLS: true` (nodemailer's name — `imapflow`
+> ignores it; its default is opportunistic STARTTLS), so a server without STARTTLS, or a MITM stripping it, was sent `AUTHENTICATE
+> PLAIN` over an unencrypted socket. Found by `BE/tests/email-imap-wire.verify.mjs` (real `imapflow` + real sync loop vs the
+> `hoodiecrow-imap` test server, implicit TLS and STARTTLS; run with `npm i --no-save hoodiecrow-imap`; 6 mutants red); fixed
+> with `doSTARTTLS: true`, pinned in the chain by `tests/unit/imapClientOptions.test.mts`. The same run confirmed on a real
+> server that `UID n:*` re-sends the newest message (the guard is needed) and that SMTP's `requireTLS` is real.
+> RULE: a security option taken from another library's docs is a claim, not a control — watch the wire (or the effect) once.
+> Separately: `unsupportedCommitments` caught 3 of 24 real commitments (a 9-verb list tested on the 3 sentences it was written
+> from); now a corpus-tested vocabulary (73 commitments / 65 harmless, 28 mutants red, 27/30 + 28/30 on an unseen batch before
+> tuning). `platform-ingest-gbrain.smoke` rotted since the auth boundary and is back in the chain; `SHINRAI_ASR_BEAM_SIZE`
+> (default 5) is the speed lever for the final transcript. Details: `STATUS.md`.
+> 🔴 **2026-10-11 MEETING MINUTES CUT THE TRANSCRIPT AT 20,000 CHARACTERS** (≈ the first 22 min of English speech), so the
+> ending of any longer meeting — where decisions live — was silently missing. Now read in parts, noted, merged, written from
+> everything (`meetingMinutes.ts`, `MEETING_MINUTES_NOTES_SIG`); a failing part gives the `[TBD]` review draft naming it.
+> 13 tests, 9 mutants red, live on a 54k-char meeting: 6/6 planted facts. RULE: a silent `.slice(0, N)` on model input is a
+> data-loss bug, not a limit — it needs a chunk-and-merge or a visible refusal. Cost: ~1 s per 1,000 chars.
+> Same family, found by auditing for it: the exam answerability check read only the first 16,000 chars of the source and
+> flagged questions from later text as "not inferable"; now overlapping windows merged ("not inferable" only if NO window
+> derives it; a source past 8 windows is marked `source_partial`). 19 tests, 11 mutants red, live 75k-char source correct.
+
 > 🟠 **2026-10-07 THE EMAIL READER DRAFTS REPLIES FROM THE BRAIN; TRANSCRIPTS SURVIVE A BRAIN OUTAGE; EVERY BRAIN SEARCH HAD BEEN
 > CAPPED AT 5 s.** `lib/google/replyDraft.ts`: thread + Brain (files, mail, attachments, transcripts) → genius draft in the email's
 > language, `[n]` per sourced fact, placeholders instead of guesses, figures checked, never accepting a requested qty/price/date;
