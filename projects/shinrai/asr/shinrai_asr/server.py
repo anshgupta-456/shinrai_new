@@ -70,11 +70,31 @@ def _env_int(name: str, fallback: int) -> int:
 _DEFAULT_CONCURRENCY = 4 if DEVICE.startswith("cuda") else 1
 MAX_CONCURRENCY = _env_int("SHINRAI_ASR_MAX_CONCURRENCY", _DEFAULT_CONCURRENCY)
 NUM_WORKERS = _env_int("SHINRAI_ASR_NUM_WORKERS", MAX_CONCURRENCY)
+
+
+def _default_cpu_threads() -> int:
+    """Threads CTranslate2 may use on the CPU.
+
+    Its own default is 4 whatever the machine has: on a 16-thread laptop a 14 s clip took 63 s (4.4x slower than real
+    time) with three quarters of the cores idle. Half the logical cores, never fewer than 4 (the same machine runs Core,
+    the Brain and the frontend). On a GPU 0 leaves the library default, as the GPU does the work.
+    """
+    if DEVICE.startswith("cuda"):
+        return 0
+    return max(4, (os.cpu_count() or 8) // 2)
+
+
+#   SHINRAI_ASR_CPU_THREADS      CTranslate2 CPU threads per model (default half the cores, min 4)
+CPU_THREADS = _env_int("SHINRAI_ASR_CPU_THREADS", _default_cpu_threads())
 ADMIT_TIMEOUT_S = float(os.environ.get("SHINRAI_ASR_ADMIT_TIMEOUT_S") or "10")
 # Live-caption windows decode greedily: on a 2-5s window beam search costs real
 # milliseconds and changes almost nothing, and a partial caption is provisional
 # by definition. The final transcript still uses the full beam.
 WINDOW_BEAM = _env_int("SHINRAI_ASR_WINDOW_BEAM", 1)
+# The FINAL transcript uses beam search (5 by default: the verbatim record behind minutes and citations). On a CPU-only
+# box this is the lever that trades accuracy for speed (1 = greedy); the default is unchanged because that trade should
+# be made against the operator's own audio, not guessed.
+BEAM_SIZE = _env_int("SHINRAI_ASR_BEAM_SIZE", 5)
 
 # VAD (§17). Every threshold is env-driven and lives HERE, not scattered through
 # the caption logic, so an appliance can be tuned for a noisy room without a code
@@ -124,11 +144,11 @@ def _get_model(name: str):
             if not os.path.isdir(path):
                 raise GuardRejection(503, f"model {name} not staged", f"モデル {name} が未配置です")
             logger.info(
-                "loading %s (%s/%s, num_workers=%d, max_concurrency=%d)",
-                name, DEVICE, COMPUTE, NUM_WORKERS, MAX_CONCURRENCY,
+                "loading %s (%s/%s, num_workers=%d, cpu_threads=%d, max_concurrency=%d)",
+                name, DEVICE, COMPUTE, NUM_WORKERS, CPU_THREADS, MAX_CONCURRENCY,
             )
             _models[name] = WhisperModel(
-                path, device=DEVICE, compute_type=COMPUTE, num_workers=NUM_WORKERS
+                path, device=DEVICE, compute_type=COMPUTE, num_workers=NUM_WORKERS, cpu_threads=CPU_THREADS
             )
         return _models[name]
 
@@ -323,6 +343,8 @@ def build_app() -> FastAPI:
             "compute": COMPUTE,
             "max_concurrency": MAX_CONCURRENCY,
             "num_workers": NUM_WORKERS,
+            "cpu_threads": CPU_THREADS,
+            "beam_size": BEAM_SIZE,
             "inflight": _inflight,
             "models_resident": sorted(_models.keys()),
         }
@@ -530,7 +552,7 @@ def build_app() -> FastAPI:
                             whisper_path,
                             language=language,
                             vad_filter=True,
-                            beam_size=5,
+                            beam_size=BEAM_SIZE,
                             word_timestamps=want_diarize,
                         )
                         segments, seg_words = collect(segs)
@@ -546,7 +568,7 @@ def build_app() -> FastAPI:
                         with _Admission():
                             model = _get_model(JA_MODEL)
                             segs, _ = model.transcribe(  # type: ignore[attr-defined]
-                                whisper_path, language="ja", vad_filter=True, beam_size=5, word_timestamps=want_diarize
+                                whisper_path, language="ja", vad_filter=True, beam_size=BEAM_SIZE, word_timestamps=want_diarize
                             )
                             segments, seg_words = collect(segs)
                         model_name = JA_MODEL

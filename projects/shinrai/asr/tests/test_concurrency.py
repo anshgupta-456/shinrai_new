@@ -123,7 +123,7 @@ def test_model_is_loaded_once_and_shared(monkeypatch, tmp_path):
     (tmp_path / "fake-model").mkdir()
 
     class FakeWhisper:
-        def __init__(self, path, device=None, compute_type=None, num_workers=None):
+        def __init__(self, path, device=None, compute_type=None, num_workers=None, cpu_threads=None):
             loads.append((path, device, compute_type, num_workers))
 
     monkeypatch.setattr(server, "MODELS_DIR", str(tmp_path))
