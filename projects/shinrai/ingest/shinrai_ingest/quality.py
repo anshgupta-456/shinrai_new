@@ -26,6 +26,9 @@ _WARN_MAX = 16
 _PAGE_CAP = 64
 # Confidence is read for every page (a 78-page deck must not be judged on its first 64); only the LISTS in the card are capped.
 _CONF_CAP = 5000
+# Every weak page is listed (a 78-page handwritten deck lost 14 of them to the 64 cap above): the Core BE re-reads exactly these pages
+# with the vision model. `low_confidence_page_count` still states the true number.
+_LOW_LIST_CAP = 1000
 
 
 def build_quality_report(
@@ -58,7 +61,7 @@ def build_quality_report(
         "tables_detected": detected,
         "tables_with_structure": structured,
         "empty_pages": empty[:_PAGE_CAP],
-        "low_confidence_pages": low[:_PAGE_CAP],
+        "low_confidence_pages": low[:_LOW_LIST_CAP],
         "warnings": [],
     }
     if mean is not None:

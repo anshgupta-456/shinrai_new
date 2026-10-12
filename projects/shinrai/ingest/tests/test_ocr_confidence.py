@@ -183,10 +183,16 @@ def test_handwriting_with_thousands_of_items_is_flagged():
     assert "low_ocr_confidence" in q["warnings"]
 
 
+def test_a_handwritten_deck_lists_every_weak_page_so_each_can_be_read_again_by_the_vision_model():
+    q = _card([0.79] * 78)
+    assert q["low_confidence_pages"] == list(range(1, 79)), "all 78, not the first 64"
+    assert q["low_confidence_page_count"] == 78
+
+
 def test_the_card_states_the_true_number_of_weak_pages_when_the_list_is_capped():
-    q = _card([0.79] * 70)
-    assert len(q["low_confidence_pages"]) == 64, "the list is capped"
-    assert q["low_confidence_page_count"] == 70, "the count is not"
+    q = _card([0.79] * 1100)
+    assert len(q["low_confidence_pages"]) == 1000, "the list is capped"
+    assert q["low_confidence_page_count"] == 1100, "the count is not"
     assert "low_confidence_page_count" not in _card([0.97, 0.96])
 
 
