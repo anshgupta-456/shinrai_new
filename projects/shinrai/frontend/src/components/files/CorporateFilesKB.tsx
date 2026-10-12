@@ -18,8 +18,9 @@ import {
 } from "@/components/shadcn/sheet";
 import { SkeletonFileList } from "@/components/ui/Skeleton";
 import { useApp } from "@/lib/app-context";
-import { deleteFile, ingestFileWithProgress, listFiles, pingHealth, type FileRow } from "@/lib/coreClient";
-import { parseFileQuality, qualityChip } from "@/lib/fileQuality";
+import { deleteFile, ingestFileWithProgress, listFiles, pingHealth, rereadFile, type FileRow } from "@/lib/coreClient";
+import { isBeingRead, parseFileQuality, qualityChip } from "@/lib/fileQuality";
+import { uploadErrorMessage } from "@/lib/uploadError";
 import { productPath } from "@/lib/product-routes";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
@@ -392,6 +393,54 @@ export function CorporateFilesKB({
         setRecentSearches(readRecentSearches());
     }, [refresh]);
 
+    // "Read again" (a document that extracted poorly): the BE queues the job from the stored original and the row moves through
+    // processing → done (~10 s a page), so watch the list until this row is out of the in-progress statuses, then show the new
+    // reading in the open viewer. Stops if the page is closed.
+    const [rereadingId, setRereadingId] = useState<string | null>(null);
+    const alive = useRef(true);
+    useEffect(() => {
+        alive.current = true;
+        return () => {
+            alive.current = false;
+        };
+    }, []);
+    const rereadRow = useCallback(
+        async (row: FileRow) => {
+            if (!opts) return;
+            setRereadingId(row.file_id);
+            setApiError(null);
+            try {
+                await rereadFile(opts, row.file_id);
+                for (let i = 0; i < 300 && alive.current; i += 1) {
+                    await new Promise((r) => setTimeout(r, 4000));
+                    const rows = await listFiles(opts);
+                    if (!alive.current) return;
+                    setFiles(rows.filter((r) => !INTERNAL_KINDS.has(r.kind)));
+                    const now = rows.find((r) => r.file_id === row.file_id);
+                    if (!now) return;
+                    if (!isBeingRead(now.meta)) {
+                        setPreview((p) => (p && p.file_id === now.file_id ? now : p));
+                        return;
+                    }
+                }
+            } catch (err) {
+                if (alive.current) {
+                    const why = err instanceof Error ? err.message : "";
+                    setApiError(
+                        why === "original_missing"
+                            ? t("The stored original is gone — upload the file again", "保存された原本がありません。もう一度アップロードしてください")
+                            : why === "already_processing"
+                              ? t("This file is already being read", "このファイルは既に処理中です")
+                              : t("Could not read the file again", "再読み取りに失敗しました"),
+                    );
+                }
+            } finally {
+                if (alive.current) setRereadingId(null);
+            }
+        },
+        [session?.token, product], // eslint-disable-line react-hooks/exhaustive-deps
+    );
+
     useEffect(() => {
         if (!initialFileId || files.length === 0) return;
         const row = files.find((r) => r.file_id === initialFileId);
@@ -663,7 +712,7 @@ export function CorporateFilesKB({
                     setSuccess({ name: f.name, chunks: chunksOf(r.file) ?? r.chunks_indexed });
                 }
             } catch (err) {
-                setError(err instanceof Error ? err.message : messages.ingestFailed);
+                setError(uploadErrorMessage(err, ja, messages.ingestFailed));
             }
         }
         setUpload(null);
@@ -1301,7 +1350,12 @@ export function CorporateFilesKB({
                     </SheetHeader>
                     {preview && (
                         <div className="flex min-h-0 flex-1 flex-col pt-2">
-                            <FileViewer row={preview} onClose={() => setPreview(null)} />
+                            <FileViewer
+                                row={preview}
+                                onClose={() => setPreview(null)}
+                                onReread={() => void rereadRow(preview)}
+                                rereading={rereadingId === preview.file_id}
+                            />
                         </div>
                     )}
                 </SheetContent>

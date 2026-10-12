@@ -9,6 +9,7 @@
 import { TrustScoreBadge } from "@/components/chat/TrustScoreBadge";
 import { VizBlock } from "@/components/trace/VizBlock";
 import { useApp } from "@/lib/app-context";
+import { REF_MARKER_SRC, refsInMarker } from "@/lib/citations/citedRefs";
 import type { AnswerCitation, CitationVerification } from "@core-events";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
@@ -122,31 +123,9 @@ function CitationRef({
 // A marker is ONE bracket carrying one or more comma-separated refs. The model
 // writes "[1, 2]" as readily as "[1][2]"; a single-ref pattern left the grouped
 // form as dead plain text — visibly a citation, not clickable, no TRUST hint.
-// Keep in lockstep with the BE verifier (BE/src/lib/citationLadder.ts).
-const REF_MARKER_SRC = /\[\d+(?:\s*,\s*\d+)*\]/.source;
+// The parser is shared with the Sources row (lib/citations/citedRefs.ts), so the
+// chips in the text and the row under it always agree on what is a citation.
 const REF_MARKER_SPLIT_RE = new RegExp(`(${REF_MARKER_SRC})`, "g");
-const REF_MARKER_ONLY_RE = new RegExp(`^${REF_MARKER_SRC}$`);
-
-/** Every ref carried by one marker: "[1]" → [1]; "[1, 2]" → [1, 2]. */
-function refsInMarker(marker: string): number[] {
-    if (!REF_MARKER_ONLY_RE.test(marker)) return [];
-    const parts = marker.slice(1, -1).split(",").map((p) => p.trim());
-    if (parts.length === 1) {
-        // A lone [n] keeps its historical, permissive parse ([100], [007]).
-        const n = Number(parts[0]);
-        return Number.isInteger(n) && n > 0 ? [n] : [];
-    }
-    // A GROUP is stricter, because "[1,000]" is a formatted number in brackets,
-    // not a citation of refs 1 and 0. Real refs are small unpadded indices into
-    // agent_sources (top_k caps at 50), so every element must be 1..99 with no
-    // leading zero; anything else means the bracket is prose, not a citation.
-    const refs: number[] = [];
-    for (const raw of parts) {
-        if (!/^[1-9]\d?$/.test(raw)) return [];
-        refs.push(Number(raw));
-    }
-    return refs;
-}
 
 /** Split any rendered text node on [n] markers → clickable citation chips. */
 function withCitations(

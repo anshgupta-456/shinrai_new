@@ -41,7 +41,7 @@ export function CitationFlyIn({
         setTimeout(onClose, 220);
     };
 
-    const pageLabel = citationWhereLabel(citation, { page: messages.page, transcript: messages.citationTranscript });
+    const pageLabel = citationWhereLabel(citation, { page: messages.page, transcript: messages.citationTranscript, email: messages.citationEmail });
 
     return (
         <div

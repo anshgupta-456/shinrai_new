@@ -16,7 +16,7 @@ import { Modal } from "@/components/ui/Modal";
 import { dockAsk } from "@/components/dock/AssistantDock";
 import { useApp } from "@/lib/app-context";
 import { requestReplyDraft, type ReplyDraft } from "@/lib/coreClient";
-import { draftPlaceholders, draftSourceHref } from "@/lib/replyDraftView";
+import { draftPlaceholders, draftSourceHref, promisesStillIn } from "@/lib/replyDraftView";
 import { useEffect, useMemo, useState } from "react";
 
 export type ComposeSeed = {
@@ -76,6 +76,10 @@ export function ComposeModal({ open, onClose, seed = null }: ComposeModalProps) 
     // The BE checked these figures against the thread and every retrieved source; show the ones still in the text.
     const uncheckedFigures = useMemo(
         () => (draft?.unverified_figures ?? []).filter((f) => body.includes(f)),
+        [draft, body],
+    );
+    const uncheckedPromises = useMemo(
+        () => promisesStillIn(body, draft?.unsupported_commitments),
         [draft, body],
     );
     const verdict = useMemo(() => new Map((draft?.verifications ?? []).map((v) => [v.ref, v.status])), [draft]);
@@ -275,6 +279,16 @@ export function ComposeModal({ open, onClose, seed = null }: ComposeModalProps) 
                             <p className="text-amber-700">
                                 {messages.composeCheckFigures} {uncheckedFigures.join(", ")}
                             </p>
+                        )}
+                        {uncheckedPromises.length > 0 && (
+                            <div className="text-amber-700">
+                                <p>{messages.composeCheckPromises}</p>
+                                <ul className="mt-0.5 list-disc pl-4">
+                                    {uncheckedPromises.map((p) => (
+                                        <li key={p}>{p}</li>
+                                    ))}
+                                </ul>
+                            </div>
                         )}
                     </section>
                 )}

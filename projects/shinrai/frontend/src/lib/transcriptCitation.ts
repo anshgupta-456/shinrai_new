@@ -8,6 +8,8 @@
 //
 // Kept pure so the unit tests can import it without React or Next.
 
+import { EMAIL_THREAD_DOC_PREFIX } from "./emailCitation.ts";
+
 export type TranscriptCitationKind = "meeting" | "audio";
 
 /** Must match the transcript row ids the BE writes (routes/meetings.ts: `transcript_<hex>`). */
@@ -43,8 +45,10 @@ export function transcriptQuoteStart(quote: string): { speaker: string; seconds:
  */
 export function citationWhereLabel(
     c: { document_id: string; title?: string; quote?: string; page_start: number; page_end: number },
-    words: { page: string; transcript: string },
+    words: { page: string; transcript: string; email: string },
 ): string {
+    // Synced mail is one message thread, not pages.
+    if (c.document_id.startsWith(EMAIL_THREAD_DOC_PREFIX)) return words.email;
     if (transcriptCitationKind(c.document_id, c.title ?? "") !== null) {
         const spoken = transcriptQuoteStart(c.quote ?? "");
         return [words.transcript, spoken?.clock, spoken?.speaker].filter(Boolean).join(" · ");

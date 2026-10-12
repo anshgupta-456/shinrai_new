@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { parseFileQuality, qualityChip } from "../../src/lib/fileQuality.ts";
+import { canReread, failedChip, isBeingRead, parseFileQuality, qualityChip } from "../../src/lib/fileQuality.ts";
 
 test("missing quality is a no-op", () => {
     assert.equal(parseFileQuality("{}"), null);
@@ -24,6 +24,10 @@ test("ocr_used without degrade yields an OCR chip", () => {
         degraded: false,
         warnings: ["ocr_used"],
         mean_confidence: 0.92,
+        empty_pages: [],
+        low_pages: [],
+        low_page_count: 0,
+        ocr_unavailable: false,
     });
     assert.deepEqual(qualityChip(q, false), { kind: "ocr", label: "OCR" });
     assert.deepEqual(qualityChip(q, true), { kind: "ocr", label: "OCR" });
@@ -37,14 +41,144 @@ test("low confidence or sparse pages yield a degraded chip", () => {
     );
     assert.equal(q?.degraded, true);
     assert.equal(qualityChip(q, false)?.kind, "degraded");
-    assert.equal(qualityChip(q, true)?.label, "OCR信頼度低");
+    assert.equal(qualityChip(q, true)?.label, "OCR信頼度低 — 誤りを含む可能性があります");
 });
 
-test("sparse pages without OCR use the extraction-quality chip", () => {
+test("sparse pages name the pages, they are not a 'low-confidence' reading", () => {
     const q = parseFileQuality({
         quality: { ocr_used: false, warnings: ["sparse_pages"], empty_pages: [2] },
     });
     assert.equal(q?.degraded, true);
+    assert.equal(qualityChip(q, false)?.label, "Page 2 could not be read");
+    assert.equal(qualityChip(q, true)?.label, "読み取れなかったページ: 2");
+});
+
+test("the brochure case: OCR ran, pages 11 and 12 came back empty — the chip says which pages, not 'low-confidence OCR'", () => {
+    const q = parseFileQuality({
+        quality: { ocr_used: true, warnings: ["ocr_used", "sparse_pages"], empty_pages: [11, 12], low_confidence_pages: [] },
+    });
+    assert.deepEqual(qualityChip(q, false), { kind: "degraded", label: "Pages 11, 12 could not be read" });
+    assert.equal(qualityChip(q, true)?.label, "読み取れなかったページ: 11, 12");
+});
+
+test("a long list of pages is cut, not run on", () => {
+    const q = parseFileQuality({ quality: { ocr_used: true, warnings: ["sparse_pages"], empty_pages: [3, 4, 5, 6, 7, 8, 9, 10] } });
+    assert.equal(qualityChip(q, false)?.label, "Pages 3, 4, 5, 6, 7, 8 … could not be read");
+});
+
+test("sparse pages without a page list fall back to the general label", () => {
+    const q = parseFileQuality({ quality: { ocr_used: false, warnings: ["sparse_pages"] } });
     assert.equal(qualityChip(q, false)?.label, "Low extraction quality");
     assert.equal(qualityChip(q, true)?.label, "抽出品質低");
+});
+
+test("low OCR confidence is still reported as low confidence, even next to sparse pages", () => {
+    const q = parseFileQuality({
+        quality: { ocr_used: true, warnings: ["low_ocr_confidence", "sparse_pages"], empty_pages: [4], mean_confidence: 0.4 },
+    });
+    assert.equal(qualityChip(q, false)?.label, "Low-confidence OCR — the text may contain errors");
+});
+
+test("a document read while OCR was offline says so, and that it will be read again", () => {
+    const q = parseFileQuality({
+        quality: { ocr_used: false, warnings: ["sparse_pages", "ocr_unavailable"], empty_pages: [2], ocr_unavailable: true },
+    });
+    assert.equal(q?.ocr_unavailable, true);
+    assert.equal(qualityChip(q, false)?.label, "OCR was offline — image pages will be read again automatically");
+    assert.match(qualityChip(q, true)?.label ?? "", /OCR停止中/);
+    // the warning alone is enough (an older card without the field)
+    assert.equal(parseFileQuality({ quality: { warnings: ["ocr_unavailable"] } })?.ocr_unavailable, true);
+});
+
+test("junk in the page list is ignored", () => {
+    const q = parseFileQuality({ quality: { warnings: ["sparse_pages"], empty_pages: [0, -1, 2.5, "3", null, 7] } });
+    assert.deepEqual(q?.empty_pages, [7]);
+});
+
+test("Read again is offered for a poorly extracted document whose original is stored", () => {
+    const poor = { status: "done", blob_ext: ".pdf", quality: { ocr_used: true, warnings: ["ocr_used", "sparse_pages"], empty_pages: [11, 12] } };
+    assert.equal(canReread(poor), true);
+    assert.equal(canReread(JSON.stringify(poor)), true, "the row's meta arrives as a string");
+    assert.equal(canReread({ ...poor, quality: { ocr_used: true, warnings: ["ocr_unavailable"], ocr_unavailable: true } }), true);
+    assert.equal(canReread({ ...poor, quality: { ocr_used: true, warnings: ["low_ocr_confidence", "sparse_pages"], empty_pages: [3], mean_confidence: 0.3 } }), true, "weak AND missing pages");
+});
+
+test("no Read again for a clean document, an OCR-only chip, no stored original, or a job in progress", () => {
+    const base = { status: "done", blob_ext: ".pdf" };
+    assert.equal(canReread({ ...base, quality: { ocr_used: false, warnings: [] } }), false, "clean");
+    assert.equal(canReread({ ...base, quality: { ocr_used: true, warnings: ["ocr_used"], mean_confidence: 0.95 } }), false, "OCR worked");
+    assert.equal(canReread({ ...base, blob_ext: undefined, quality: { warnings: ["sparse_pages"], empty_pages: [2] } }), false, "no original");
+    assert.equal(canReread({ ...base, blob_ext: "", quality: { warnings: ["sparse_pages"], empty_pages: [2] } }), false, "empty ext");
+    for (const status of ["processing", "parsing", "embedding", "transcribing"]) {
+        assert.equal(canReread({ ...base, status, quality: { warnings: ["sparse_pages"], empty_pages: [2] } }), false, status);
+        assert.equal(isBeingRead({ status }), true);
+    }
+    assert.equal(isBeingRead({ status: "done" }), false);
+    assert.equal(canReread({}), false);
+});
+
+test("a document that failed to read, with its original kept, can be read again (a 22 MB deck refused at the size cap)", () => {
+    const failed = { status: "failed", blob_ext: ".pdf", reason: "ingest 413: file exceeds the 20MB upload cap" };
+    assert.equal(canReread(failed), true);
+    assert.equal(canReread(JSON.stringify(failed)), true, "the row's meta arrives as a string");
+    assert.equal(canReread({ ...failed, blob_ext: undefined }), false, "no original to read from");
+    assert.equal(canReread({ ...failed, blob_ext: "" }), false);
+    assert.equal(canReread({ status: "failed" }), false);
+});
+
+test("a failed document says it could not be read; a size refusal says why, in the UI language", () => {
+    const tooLarge = { status: "failed", blob_ext: ".pdf", reason: "ingest 413: file exceeds the 20MB upload cap" };
+    assert.deepEqual(failedChip(tooLarge, false), { kind: "degraded", label: "Could not be read — larger than the upload limit" });
+    assert.deepEqual(failedChip(tooLarge, true), { kind: "degraded", label: "読み取れませんでした（アップロード上限超過）" });
+    assert.deepEqual(failedChip({ status: "failed", reason: "ingest 422: corrupt pdf" }, false), { kind: "degraded", label: "Could not be read" });
+    assert.deepEqual(failedChip(JSON.stringify({ status: "failed" }), true), { kind: "degraded", label: "読み取れませんでした" });
+});
+
+test("only a failed document gets a failed chip", () => {
+    assert.equal(failedChip({ status: "done" }, false), null);
+    assert.equal(failedChip({ status: "processing" }, false), null);
+    assert.equal(failedChip({}, false), null);
+});
+
+test("handwriting-grade OCR is degraded even without a warning list (measured 0.76-0.81; printed 0.96-0.97)", () => {
+    const hand = parseFileQuality({ quality: { ocr_used: true, warnings: ["ocr_used"], mean_confidence: 0.78 } });
+    assert.equal(hand?.degraded, true);
+    assert.equal(qualityChip(hand, false)?.label, "Low-confidence OCR — the text may contain errors");
+    const printed = parseFileQuality({ quality: { ocr_used: true, warnings: ["ocr_used"], mean_confidence: 0.96 } });
+    assert.equal(printed?.degraded, false);
+    assert.deepEqual(qualityChip(printed, false), { kind: "ocr", label: "OCR" });
+    const edge = parseFileQuality({ quality: { ocr_used: true, warnings: ["ocr_used"], mean_confidence: 0.85 } });
+    assert.equal(edge?.degraded, false, "exactly at the line is not weak");
+});
+
+test("a low-confidence reading is not offered Read again: the same pixels would give the same text", () => {
+    const hand = { status: "done", blob_ext: ".pdf", quality: { ocr_used: true, warnings: ["ocr_used", "low_ocr_confidence"], mean_confidence: 0.79 } };
+    assert.equal(parseFileQuality(hand)?.degraded, true, "still flagged");
+    assert.equal(canReread(hand), false);
+    assert.equal(canReread({ ...hand, quality: { ocr_used: true, warnings: ["low_ocr_confidence"], mean_confidence: 0.3 } }), false);
+});
+
+test("the pages read with low confidence are named, in the UI language", () => {
+    const q = parseFileQuality({ quality: { ocr_used: true, warnings: ["ocr_used", "low_ocr_confidence"], mean_confidence: 0.9, low_confidence_pages: [10, 15] } });
+    assert.deepEqual(q?.low_pages, [10, 15]);
+    assert.equal(qualityChip(q, false)?.label, "Low-confidence OCR on pages 10, 15 — the text there may contain errors");
+    assert.equal(qualityChip(q, true)?.label, "OCR信頼度が低いページ: 10, 15（誤りを含む可能性があります）");
+    const one = parseFileQuality({ quality: { ocr_used: true, warnings: ["low_ocr_confidence"], low_confidence_pages: [10] } });
+    assert.equal(qualityChip(one, false)?.label, "Low-confidence OCR on page 10 — the text there may contain errors");
+});
+
+test("many weak pages are counted, not listed; no page information keeps the general wording", () => {
+    // The sidecar lists at most 64 pages but states the true count.
+    const many = Array.from({ length: 64 }, (_, i) => i + 1);
+    const q = parseFileQuality({ quality: { ocr_used: true, warnings: ["low_ocr_confidence"], mean_confidence: 0.79, low_confidence_pages: many, low_confidence_page_count: 66 } });
+    assert.equal(q?.low_page_count, 66);
+    assert.equal(qualityChip(q, false)?.label, "Low-confidence OCR on 66 pages — the text may contain errors");
+    assert.equal(qualityChip(q, true)?.label, "OCR信頼度が低いページ: 66件（誤りを含む可能性があります）");
+    const none = parseFileQuality({ quality: { ocr_used: true, warnings: ["low_ocr_confidence"], mean_confidence: 0.79 } });
+    assert.equal(qualityChip(none, false)?.label, "Low-confidence OCR — the text may contain errors");
+});
+
+test("junk in the weak-page list is ignored", () => {
+    const q = parseFileQuality({ quality: { ocr_used: true, warnings: ["low_ocr_confidence"], low_confidence_pages: [0, -1, 2.5, "3", null, 7] } });
+    assert.deepEqual(q?.low_pages, [7]);
 });

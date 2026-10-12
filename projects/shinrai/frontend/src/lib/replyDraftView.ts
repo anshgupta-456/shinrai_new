@@ -14,11 +14,21 @@ import { emailThreadHref, emailThreadIdFromDocumentId, EMAIL_THREAD_DOC_PREFIX }
  * (【重要】, 【お見積り】) are ordinary Japanese emphasis, not gaps.
  */
 export const DRAFT_PLACEHOLDER_SOURCE =
-    "【(?:要確認|氏名|お名前|会社名|署名|部署|役職|担当者)[^】]{0,80}】|\\[(?:TBD|To be confirmed|Your name|Your title|Company)[^\\]]{0,80}\\]";
+    "【(?:要確認|氏名|お名前|会社名|署名|部署|役職|担当者)[^】]{0,80}】|\\[(?:TBD|To be confirmed|Your name|Your title|Your company|Company)[^\\]]{0,80}\\]";
 
 /** The placeholders still in `body`, in order, each once. A reply with any left is not ready to send. */
 export function draftPlaceholders(body: string): string[] {
     return [...new Set(body.match(new RegExp(DRAFT_PLACEHOLDER_SOURCE, "gi")) ?? [])];
+}
+
+/**
+ * The flagged promises (BE `unsupported_commitments`) that are still in the text. The user may have edited or deleted
+ * one, and a note about a sentence that is gone is noise. Matches on the sentence's words, ignoring spacing.
+ */
+export function promisesStillIn(body: string, flagged: readonly string[] | undefined): string[] {
+    const squash = (t: string) => t.replace(/\s+/g, "");
+    const text = squash(body);
+    return (flagged ?? []).filter((sentence) => text.includes(squash(sentence.replace(/…$/, ""))));
 }
 
 /**

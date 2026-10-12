@@ -6,6 +6,13 @@ export type FileQuality = {
     degraded: boolean;
     warnings: string[];
     mean_confidence: number | null;
+    /** 1-based pages that came back with (almost) no text — the sidecar's `empty_pages`. */
+    empty_pages: number[];
+    /** 1-based pages the OCR read with low confidence (the sidecar lists at most 64) and how many there really are. */
+    low_pages: number[];
+    low_page_count: number;
+    /** The OCR server could not be reached while this document was read: its image pages were not read (yet). */
+    ocr_unavailable: boolean;
 };
 
 export type FileQualityChip = {
@@ -13,7 +20,9 @@ export type FileQualityChip = {
     label: string;
 };
 
-const LOW_OCR = 0.6;
+// Same line as the ingest sidecar's quality card (ingest/shinrai_ingest/quality.py LOW_OCR). Measured: printed pages OCR read score
+// 0.96-0.97, handwriting 0.76-0.81; the old 0.6 never marked handwriting.
+const LOW_OCR = 0.85;
 
 export function parseFileMeta(meta: unknown): Record<string, unknown> {
     if (meta && typeof meta === "object" && !Array.isArray(meta)) {
@@ -44,34 +53,111 @@ export function parseFileQuality(meta: unknown): FileQuality | null {
             ? o.mean_confidence
             : null;
     const ocr_used = o.ocr_used === true;
+    const empty_pages = Array.isArray(o.empty_pages)
+        ? o.empty_pages.filter((p): p is number => typeof p === "number" && Number.isInteger(p) && p >= 1)
+        : [];
+    const low_pages = Array.isArray(o.low_confidence_pages)
+        ? o.low_confidence_pages.filter((p): p is number => typeof p === "number" && Number.isInteger(p) && p >= 1)
+        : [];
+    const low_page_count =
+        typeof o.low_confidence_page_count === "number" && Number.isInteger(o.low_confidence_page_count) && o.low_confidence_page_count >= low_pages.length
+            ? o.low_confidence_page_count
+            : low_pages.length;
+    const ocr_unavailable = o.ocr_unavailable === true || warnings.includes("ocr_unavailable");
     const degraded =
+        ocr_unavailable ||
         warnings.includes("low_ocr_confidence") ||
         warnings.includes("sparse_pages") ||
         (mean !== null && mean < LOW_OCR);
     if (!ocr_used && !degraded && warnings.length === 0) return null;
-    return { ocr_used, degraded, warnings, mean_confidence: mean };
+    return { ocr_used, degraded, warnings, mean_confidence: mean, empty_pages, low_pages, low_page_count, ocr_unavailable };
+}
+
+/** "Page 2" / "Pages 11, 12" / "Pages 3, 4, 5, 6, 7, 8 …": the pages a reader should look at. */
+function pageList(pages: number[], ja: boolean): string {
+    const shown = pages.slice(0, 6).join(", ");
+    const more = pages.length > 6 ? " …" : "";
+    if (ja) return `${shown}${more}`;
+    return `${pages.length === 1 ? "Page" : "Pages"} ${shown}${more}`;
+}
+
+/** Which pages the OCR was unsure of (a few are named, many are counted), and what that means for the text. */
+function lowConfidenceLabel(q: FileQuality, ja: boolean): string {
+    const n = q.low_page_count;
+    if (n === 0) {
+        return ja ? "OCR信頼度低 — 誤りを含む可能性があります" : "Low-confidence OCR — the text may contain errors";
+    }
+    if (n <= 6 && q.low_pages.length === n) {
+        return ja
+            ? `OCR信頼度が低いページ: ${q.low_pages.join(", ")}（誤りを含む可能性があります）`
+            : `Low-confidence OCR on ${n === 1 ? "page" : "pages"} ${q.low_pages.join(", ")} — the text there may contain errors`;
+    }
+    return ja
+        ? `OCR信頼度が低いページ: ${n}件（誤りを含む可能性があります）`
+        : `Low-confidence OCR on ${n} pages — the text may contain errors`;
 }
 
 export function qualityChip(q: FileQuality | null, ja: boolean): FileQualityChip | null {
     if (!q) return null;
-    if (q.degraded) {
-        const ocrish =
-            q.ocr_used ||
-            q.warnings.includes("low_ocr_confidence") ||
-            (q.mean_confidence !== null && q.mean_confidence < LOW_OCR);
+    // OCR was down when this was read: say so, and that it will be read again — never "low confidence".
+    if (q.ocr_unavailable) {
         return {
             kind: "degraded",
-            label: ocrish
-                ? ja
-                    ? "OCR信頼度低"
-                    : "Low-confidence OCR"
-                : ja
-                  ? "抽出品質低"
-                  : "Low extraction quality",
+            label: ja ? "OCR停止中のため画像ページは未読（自動で再読込します）" : "OCR was offline — image pages will be read again automatically",
         };
+    }
+    if (q.degraded) {
+        const lowConfidence =
+            q.warnings.includes("low_ocr_confidence") || (q.mean_confidence !== null && q.mean_confidence < LOW_OCR);
+        if (lowConfidence) return { kind: "degraded", label: lowConfidenceLabel(q, ja) };
+        // Sparse pages: pages that came back with (almost) no text. That is a page that was not read — a chart or a scan —
+        // not a reading of low confidence, and the page numbers are what the reader needs.
+        if (q.empty_pages.length > 0) {
+            return {
+                kind: "degraded",
+                label: ja ? `読み取れなかったページ: ${pageList(q.empty_pages, true)}` : `${pageList(q.empty_pages, false)} could not be read`,
+            };
+        }
+        return { kind: "degraded", label: ja ? "抽出品質低" : "Low extraction quality" };
     }
     if (q.ocr_used) {
         return { kind: "ocr", label: ja ? "OCR" : "OCR" };
     }
     return null;
+}
+
+const IN_PROGRESS = new Set(["processing", "parsing", "embedding", "transcribing"]);
+
+/** The BE is reading this document right now (it writes these statuses while a job runs). */
+export function isBeingRead(meta: unknown): boolean {
+    return IN_PROGRESS.has(String(parseFileMeta(meta).status));
+}
+
+/**
+ * The chip for a document the BE could not read at all (status `failed`). A done document's chip comes from its quality
+ * (`qualityChip`); a failed one has none, so without this the viewer said nothing and offered nothing. A refusal for size is
+ * named, since "larger than the upload limit" is something a person can act on; any other reason stays a plain statement.
+ */
+export function failedChip(meta: unknown, ja: boolean): FileQualityChip | null {
+    const m = parseFileMeta(meta);
+    if (m.status !== "failed") return null;
+    const tooLarge = /\bingest 413\b|upload cap|too large/i.test(String(m.reason ?? ""));
+    if (ja) return { kind: "degraded", label: tooLarge ? "読み取れませんでした（アップロード上限超過）" : "読み取れませんでした" };
+    return { kind: "degraded", label: tooLarge ? "Could not be read — larger than the upload limit" : "Could not be read" };
+}
+
+/**
+ * Whether the Files view offers "Read again": the document has pages that were not read (sparse pages, OCR offline) or could not
+ * be read at all (failed), its original is stored, and nothing is reading it already. A clean document, an OCR-only chip, a
+ * low-confidence reading (the same pixels would give the same text) and a recording get no button.
+ */
+export function canReread(meta: unknown): boolean {
+    const m = parseFileMeta(meta);
+    if (isBeingRead(m)) return false;
+    if (typeof m.blob_ext !== "string" || m.blob_ext.length === 0) return false;
+    if (m.status === "failed") return true;
+    // Only a document with pages that were NOT read (or that OCR could not reach) gains from another pass. A low-confidence
+    // reading is the OCR's own verdict on the pixels: reading them again gives the same text.
+    const q = parseFileQuality(m);
+    return q !== null && q.degraded && (q.ocr_unavailable || q.warnings.includes("sparse_pages") || q.empty_pages.length > 0);
 }

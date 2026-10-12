@@ -49,9 +49,18 @@ test("the excerpt line format is the one the Core BE indexes", () => {
     assert.ok(be.includes("const line = `[${speaker} ${clock(seg.start)}] ${text}`;"), "BE transcript line format changed");
 });
 
+test("a citation of synced mail says Email, not a page number", async () => {
+    const { citationWhereLabel } = await import("../../src/lib/transcriptCitation.ts");
+    const words = { page: "Page", transcript: "Transcript", email: "Email" };
+    assert.equal(
+        citationWhereLabel({ document_id: "email-thread-imap-subj:kestrel", title: "Kestrel", quote: "x", page_start: 1, page_end: 1 }, words),
+        "Email",
+    );
+});
+
 test("a citation says where it sits: pages for a document, time and speaker for a transcript", async () => {
     const { citationWhereLabel } = await import("../../src/lib/transcriptCitation.ts");
-    const words = { page: "Page", transcript: "Transcript" };
+    const words = { page: "Page", transcript: "Transcript", email: "Email" };
     assert.equal(citationWhereLabel({ document_id: "att_x", title: "a.pdf", quote: "", page_start: 2, page_end: 3 }, words), "Page 2–3");
     assert.equal(citationWhereLabel({ document_id: "att_x", title: "a.pdf", quote: "", page_start: 4, page_end: 4 }, words), "Page 4");
     assert.equal(

@@ -33,7 +33,7 @@ export function CitationDocPanel({
     // meeting, not a file preview (which cannot load for either).
     const transcriptKind = transcriptCitationKind(citation.document_id, citation.title ?? "");
     const spoken = transcriptKind ? transcriptQuoteStart(citation.quote ?? "") : null;
-    const pageLabel = citationWhereLabel(citation, { page: messages.page, transcript: messages.citationTranscript });
+    const pageLabel = citationWhereLabel(citation, { page: messages.page, transcript: messages.citationTranscript, email: messages.citationEmail });
     const audioExt = transcriptKind === "audio" ? audioExtOf(citation.title ?? "") : null;
     const transcriptOriginal =
         transcriptKind === "meeting" ? (

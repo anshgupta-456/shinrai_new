@@ -127,6 +127,10 @@ const COPY = {
         en: "Some questions may not be answerable from the source material — review the marked items",
         ja: "教材だけでは解答を導けない可能性のある設問があります。確認してください",
     },
+    answerabilityPartial: {
+        en: "The source material is longer than the answerability check can read — only its first part was checked",
+        ja: "教材が長いため、解答可否の確認は冒頭部分のみが対象です",
+    },
     notInferableItem: {
         en: "the source alone may not be enough to derive this answer",
         ja: "教材のみからは解答を導けない可能性",
@@ -200,6 +204,12 @@ const COPY = {
     bodyUnavailable: {
         en: "This draft's contents could not be verified and are not shown.",
         ja: "この下書きの内容を検証できないため表示していません。",
+    },
+    // An approval is short-lived on purpose (a signed token with an expiry). Past it the contents cannot be shown or
+    // approved, which is expected — "could not be verified" reads like tampering.
+    draftExpired: {
+        en: "This draft expired — approvals are short-lived on purpose. Ask for the reply again to approve it.",
+        ja: "この下書きは期限切れです。承認は短時間のみ有効です。もう一度返信を準備してください。",
     },
 } as const;
 
@@ -281,6 +291,8 @@ interface AdvisoryMeta {
         checked?: number;
         verified?: number;
         flagged?: { index: number; evidence: string; source_choice?: string }[];
+        /** True when the source was longer than the check could read: only its first part was checked. */
+        source_partial?: boolean;
     };
 }
 
@@ -757,6 +769,9 @@ function ExamPaper({
                     {(advisory.answerability.flagged ?? []).length})
                 </Banner>
             )}
+            {advisory.answerability?.source_partial === true && (
+                <Banner tone="warn">⚠ {t("answerabilityPartial", locale)}</Banner>
+            )}
             {body.title && <Field label={t("examTitle", locale)} value={body.title} />}
             {body.audience && <Field label={t("audience", locale)} value={body.audience} />}
             {body.opens_at && <Field label={t("opens", locale)} value={body.opens_at} />}
@@ -953,6 +968,7 @@ export function ApprovalDetail({
     actionKind,
     body,
     bodyUnavailable,
+    expired,
     meta,
     locale,
     onApplyGradeCorrections,
@@ -961,6 +977,8 @@ export function ApprovalDetail({
     actionKind: string;
     body?: Record<string, string>;
     bodyUnavailable?: boolean;
+    /** The draft's expiry has passed: say that, not that it "could not be verified". */
+    expired?: boolean;
     meta?: string;
     locale: Locale;
     onApplyGradeCorrections?: (items: GradeCorrectionItem[]) => void | Promise<void>;
@@ -974,7 +992,7 @@ export function ApprovalDetail({
         // Only say "unavailable" when the server told us so. A draft that simply
         // carries no body renders nothing rather than an alarming banner.
         return bodyUnavailable ? (
-            <Banner tone="warn">⚠ {t("bodyUnavailable", locale)}</Banner>
+            <Banner tone="warn">⚠ {t(expired ? "draftExpired" : "bodyUnavailable", locale)}</Banner>
         ) : null;
     }
     if (actionKind === "grading_commit") {

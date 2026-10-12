@@ -24,6 +24,15 @@ export function emailThreadIdFromDocumentId(documentId: string): string | null {
     return threadId;
 }
 
+/**
+ * The BE stamps every indexed chunk of a mail thread `[Email thread_id: … | Subject: …]` so the Assistant can draft a
+ * reply (BE emailBrainIndex.ts buildEmailIndexArgs). It is for the model: a person reading the cited excerpt must not
+ * see it. Removes that leading stamp, and only that.
+ */
+export function stripEmailStamp(quote: string): string {
+    return quote.replace(/^\s*\[Email thread_id: [^\n]*?\]\s*(?=\n|From:|$)/, "").replace(/^\s*\n+/, "");
+}
+
 /** The Inbox URL with that thread preselected. Thread ids can hold colons and spaces (IMAP subject ids). */
 export function emailThreadHref(product: string, threadId: string): string {
     return `/${product}/email?thread=${encodeURIComponent(threadId)}`;

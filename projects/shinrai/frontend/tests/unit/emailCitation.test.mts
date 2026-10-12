@@ -75,3 +75,17 @@ test("the prefix matches the document id the Core BE writes", () => {
         "the BE's hashed document id changed shape — update HASHED_THREAD_ID in emailCitation.ts to match",
     );
 });
+
+test("the index stamp is removed from a cited excerpt, and nothing else is", async () => {
+    const { stripEmailStamp } = await import("../../src/lib/emailCitation.ts");
+    const stamped =
+        "[Email thread_id: imap-subj:kestrel-5 contract renewal | Subject: Kestrel-5 contract renewal]\nFrom: mori@kestrel.example  Date: 2026-10-05\nHello,\n\nThe contract renews on 14 December.";
+    assert.equal(
+        stripEmailStamp(stamped),
+        "From: mori@kestrel.example  Date: 2026-10-05\nHello,\n\nThe contract renews on 14 December.",
+    );
+    // Not a stamp: left alone — a document that quotes brackets, and a stamp-looking line in the middle.
+    assert.equal(stripEmailStamp("[1] The renewal [Email thread_id: x] is mentioned"), "[1] The renewal [Email thread_id: x] is mentioned");
+    assert.equal(stripEmailStamp("Plain excerpt."), "Plain excerpt.");
+    assert.equal(stripEmailStamp(""), "");
+});

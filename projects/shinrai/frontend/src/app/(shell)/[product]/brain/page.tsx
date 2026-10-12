@@ -189,15 +189,7 @@ function BrainPageInner() {
     /* Tab counts reflect the real result set (or the mock's sample counts). */
     const docCount = results ? results.length : 0;
     const memCount = facts?.length ?? 0;
-    const tabs: { id: TabId; label: string; count: number }[] = usingSample
-        ? [
-              { id: "all", label: "All sources", count: 14 },
-              { id: "documents", label: "Documents", count: 6 },
-              { id: "mail", label: "Mail", count: 4 },
-              { id: "meetings", label: "Meetings", count: 3 },
-              { id: "memory", label: "Memory", count: 1 },
-          ]
-        : [
+    const tabs: { id: TabId; label: string; count: number }[] = [
               { id: "all", label: "All sources", count: docCount },
               { id: "documents", label: "Documents", count: docCount },
               { id: "mail", label: "Mail", count: 0 },
@@ -291,19 +283,12 @@ function BrainPageInner() {
                     ) : usingSample ? (
                         <section className="rounded-2xl border border-slate-200/70 bg-white/85 p-6 shadow-sm backdrop-blur">
                             <div className="mb-3 flex items-center gap-2 text-[11px] font-medium uppercase tracking-[0.18em] text-indigo-500">
-                                <Sparkles className="h-3.5 w-3.5" /> Synthesized answer
+                                <Sparkles className="h-3.5 w-3.5" /> Ask your Brain
                             </div>
-                            <p className="font-serif text-lg leading-relaxed text-slate-800">
-                                The platform team&apos;s Q3 budget was capped at <span className="rounded bg-amber-100/60 px-1 text-slate-900">¥42.8M</span>,
-                                a 6% increase over Q2. Hiring is frozen at 12 FTE; infra spend moved from
-                                on-prem to managed services after the Jul 2 architecture review.
+                            <p className="font-serif text-lg leading-relaxed text-slate-700">
+                                Search across your files, email threads, attachments and meeting transcripts. Every result
+                                opens at the passage it came from.
                             </p>
-                            <div className="mt-4 flex flex-wrap gap-2">
-                                <Citation n={1} icon={<SiNotion className="h-3.5 w-3.5 text-slate-800" />} label="Q3 Planning · Notion" />
-                                <Citation n={2} icon={<SiGmail className="h-3.5 w-3.5 text-[#EA4335]" />} label="Re: Budget sign-off — Arjun" />
-                                <Citation n={3} icon={<SiGooglemeet className="h-3.5 w-3.5 text-[#00897B]" />} label="Architecture Review · Jul 2" />
-                                <Citation n={4} icon={<Database className="h-3.5 w-3.5 text-violet-600" />} label="Memory · budget-caps" />
-                            </div>
                         </section>
                     ) : top ? (
                         <section className="rounded-2xl border border-slate-200/70 bg-white/85 p-6 shadow-sm backdrop-blur">
@@ -354,48 +339,10 @@ function BrainPageInner() {
                         {busy ? (
                             <div className="px-5 py-10 text-center text-sm text-slate-400">Searching…</div>
                         ) : usingSample ? (
-                            <ul className="divide-y divide-slate-100">
-                                <Evidence
-                                    icon={<SiNotion className="h-4 w-4 text-slate-800" />}
-                                    kind="Notion doc"
-                                    title="Q3 Platform Planning — v3"
-                                    snippet="…final cap agreed at ¥42.8M (see line 14). Hiring frozen at 12 FTE for the quarter; overflow requests route to the exec committee…"
-                                    meta="Updated 3d ago · by Arjun Mehta"
-                                    score={0.94}
-                                />
-                                <Evidence
-                                    icon={<SiGmail className="h-4 w-4 text-[#EA4335]" />}
-                                    kind="Email"
-                                    title="Re: Budget sign-off — final numbers"
-                                    snippet="…confirming ¥42.8M ceiling. Please treat 12 FTE as the hard hiring limit until Oct 1…"
-                                    meta="Arjun Mehta → you · Jul 6"
-                                    score={0.91}
-                                />
-                                <Evidence
-                                    icon={<SiGooglemeet className="h-4 w-4 text-[#00897B]" />}
-                                    kind="Meeting transcript"
-                                    title="Architecture Review — 02 Jul"
-                                    snippet="Hiroshi: 'let's move the observability stack off on-prem before we lock the budget.' Arjun: 'agreed, we'll book it as managed services…'"
-                                    meta="46 min · 8 attendees · transcript available"
-                                    score={0.87}
-                                />
-                                <Evidence
-                                    icon={<Database className="h-4 w-4 text-violet-600" />}
-                                    kind="Durable memory"
-                                    title="Rule · budget-caps"
-                                    snippet="Platform budget caps must be recorded within 24h of any exec-committee decision, and mirrored to the finance workbook."
-                                    meta="Written by you · pinned"
-                                    score={0.82}
-                                />
-                                <Evidence
-                                    icon={<SiGoogledrive className="h-4 w-4 text-[#0F9D58]" />}
-                                    kind="Spreadsheet"
-                                    title="FY26 · Platform.xlsx · sheet 'Q3'"
-                                    snippet="Row 14 — total operating: 42,800,000 JPY. Delta vs Q2: +6.1%."
-                                    meta="Owner: Finance · viewed 1d ago"
-                                    score={0.78}
-                                />
-                            </ul>
+                            <div className="px-5 py-12 text-center">
+                                <p className="text-sm font-medium text-slate-600">Nothing searched yet.</p>
+                                <p className="mt-1 text-sm text-slate-400">Type a question above and press Enter.</p>
+                            </div>
                         ) : results && results.length > 0 ? (
                             <ul className="divide-y divide-slate-100">
                                 {results.map((r, index) => {
@@ -474,11 +421,7 @@ function BrainPageInner() {
                 <aside className="col-span-12 space-y-4 lg:col-span-4">
                     <Panel title="Memory jar" icon={<Database className="h-4 w-4 text-violet-500" />}>
                         {memSample ? (
-                            <>
-                                <MemChip label="budget-caps" body="Cap decisions must be logged within 24h." />
-                                <MemChip label="meeting-notes" body="All exec meetings get a 3-bullet TL;DR." />
-                                <MemChip label="tone" body="Reply in the sender's language by default." />
-                            </>
+                            <p className="text-sm text-slate-400">No saved memories yet.</p>
                         ) : (
                             facts!.slice(0, 6).map((f) => <MemChip key={f.fact_id} body={f.content} />)
                         )}

@@ -13,7 +13,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
-const { DRAFT_PLACEHOLDER_SOURCE, draftPlaceholders, draftSourceHref }: typeof import("../../src/lib/replyDraftView.ts") =
+const { DRAFT_PLACEHOLDER_SOURCE, draftPlaceholders, draftSourceHref, promisesStillIn }: typeof import("../../src/lib/replyDraftView.ts") =
     await import("../../src/lib/replyDraftView.ts");
 
 test("the placeholders the drafter writes are found, each once", () => {
@@ -35,6 +35,15 @@ test("the pattern is the one the Core BE writes", () => {
     const m = /const PLACEHOLDER_RE =\s*\/(.+)\/gi;/.exec(be);
     assert.ok(m, "BE PLACEHOLDER_RE not found — was it renamed?");
     assert.equal(m[1], DRAFT_PLACEHOLDER_SOURCE.replace(/\\\\/g, "\\"));
+});
+
+test("a flagged promise is shown only while it is still in the text", () => {
+    const flagged = ["We will send the updated invoice shortly.", "別途、請求書をお送りいたします。", "We will ship a very long order …"];
+    const body = "Dear Mr. Carter,\n\nWe will send the updated\ninvoice shortly.\n\n別途、請求書を お送りいたします。";
+    assert.deepEqual(promisesStillIn(body, flagged), [flagged[0], flagged[1]], "edited spacing and line breaks still match");
+    assert.deepEqual(promisesStillIn("I removed those promises.", flagged), []);
+    assert.deepEqual(promisesStillIn("anything", undefined), [], "an older draft has no such field");
+    assert.deepEqual(promisesStillIn("We will ship a very long order and more", [flagged[2]!]), [flagged[2]], "a truncated sentence (…) still matches its start");
 });
 
 test("each kind of source opens where it lives", () => {

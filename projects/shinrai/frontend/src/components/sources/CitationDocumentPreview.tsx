@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { useApp } from "@/lib/app-context";
 import { getFileContent } from "@/lib/coreClient";
+import { stripEmailStamp } from "@/lib/emailCitation";
 import { DocView, type CitationQuote } from "./DocView";
 
 function isPdfBuffer(buf: ArrayBuffer): boolean {
@@ -16,7 +17,7 @@ function isTextLike(blob: Blob, title?: string): boolean {
 }
 
 export function formatCitationQuote(raw: string): string {
-    return raw
+    return stripEmailStamp(raw)
         .replace(/\^+/g, "")
         .replace(/\r\n/g, "\n")
         .trim();

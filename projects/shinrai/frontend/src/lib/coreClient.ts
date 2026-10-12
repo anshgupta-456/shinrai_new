@@ -234,6 +234,28 @@ export async function deleteFile(opts: ApiOptions, fileId: string): Promise<void
     if (!res.ok && res.status !== 404) throw new Error(`deleteFile ${res.status}`);
 }
 
+/**
+ * "Read again": the BE runs the same document job an upload runs, from the original it kept, in the same row. Resolves once the
+ * job is QUEUED (202) — the row's status then moves through processing → done; the caller watches the list. Throws with the
+ * BE's reason ("already_processing", "original_missing", "not_a_document") so the page can say why.
+ */
+export async function rereadFile(opts: ApiOptions, fileId: string): Promise<void> {
+    const res = await apiFetch(`/agent/files/${encodeURIComponent(fileId)}/reread`, {
+        method: "POST",
+        headers: headers(opts),
+    });
+    if (res.status === 401) notifyUnauthorized();
+    if (res.status === 202) return;
+    let reason = `reread ${res.status}`;
+    try {
+        const body = (await res.json()) as { error?: unknown };
+        if (typeof body.error === "string") reason = body.error;
+    } catch {
+        /* keep the status */
+    }
+    throw new Error(reason);
+}
+
 export async function approveKnowledge(opts: ApiOptions, fileId: string): Promise<FileRow> {
     const res = await apiFetch(`/agent/files/${encodeURIComponent(fileId)}/knowledge-approve`, {
         method: "POST",
@@ -2375,6 +2397,8 @@ export interface ReplyDraft {
     missing: string[];
     /** Figures found in neither the thread nor any retrieved source. */
     unverified_figures: string[];
+    /** Firm promises (send, ship, deliver…) no source states and no placeholder marks as open. Older drafts lack it. */
+    unsupported_commitments?: string[];
     grounded_on: {
         brain: "ok" | "no_match" | "unavailable" | "off";
         sources_retrieved: number;

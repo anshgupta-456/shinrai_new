@@ -42,7 +42,7 @@ export function CitationSourceStrip({
                             <span className="citation-ref">[{c.ref}]</span>
                             <span className="citation-source-chip__title">{c.title}</span>
                             <span className="citation-source-chip__page">
-                                {citationWhereLabel(c, { page: messages.page, transcript: messages.citationTranscript })}
+                                {citationWhereLabel(c, { page: messages.page, transcript: messages.citationTranscript, email: messages.citationEmail })}
                             </span>
                             {verification && (
                                 <TrustScoreBadge

@@ -12,7 +12,6 @@ import { useApp } from "@/lib/app-context";
 import { productPath } from "@/lib/product-routes";
 import { NavIcon } from "@/components/ui/NavIcons";
 import { ProfileMenu } from "@/components/shell/ProfileMenu";
-import { ShinraiHankoLogo } from "@/components/brand/ShinraiHankoLogo";
 import { EmailRail } from "@/components/email/EmailRail";
 import { useEmailRailData } from "@/lib/email-view";
 import type { GmailLabel } from "@/lib/coreClient";
@@ -86,12 +85,10 @@ export function AppSidebar() {
                 <Link
                     href={productPath(product, "home")}
                     className="flex items-center gap-2.5 group-data-[collapsible=icon]:justify-center"
-                    title="SHINRAI"
+                    title="Blue Scorp AI"
                 >
-                    <ShinraiHankoLogo size={36} />
                     <div className="flex min-w-0 flex-col leading-tight group-data-[collapsible=icon]:hidden">
-                        <span className="truncate text-sm font-semibold tracking-[0.22em] text-white">SHINRAI</span>
-                        <span className="text-[10px] tracking-[0.15em] text-slate-500">信 · trust</span>
+                        <span className="truncate text-sm font-semibold tracking-[0.22em] text-white">Blue Scorp AI</span>
                     </div>
                 </Link>
             </SidebarHeader>

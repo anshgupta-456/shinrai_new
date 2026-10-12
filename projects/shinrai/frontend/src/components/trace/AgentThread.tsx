@@ -2,6 +2,7 @@
 
 import { CitationFlyIn } from "@/components/sources/CitationFlyIn";
 import { CitationSourceStrip } from "@/components/sources/CitationSourceStrip";
+import { citationsCitedIn } from "@/lib/citations/citedRefs";
 import type { AnswerCitation, ApprovalActionKind, CitationVerification, PlanStep } from "@core-events";
 import { ApprovalCard, type ApprovalDraftView } from "@/components/approvals/ApprovalCard";
 import { HandoverBanner, PlanWindow } from "@/components/trace/PlanWindow";
@@ -258,9 +259,9 @@ export function AgentThread({
                         )}
                     </div>
                     )}
-                    {safe.role === "assistant" && !safe.streaming && safe.citations.length > 0 && (
+                    {safe.role === "assistant" && !safe.streaming && citationsCitedIn(safe.content, safe.citations).length > 0 && (
                         <CitationSourceStrip
-                            citations={safe.citations}
+                            citations={citationsCitedIn(safe.content, safe.citations)}
                             activeRef={activeRef}
                             verifications={safe.verifications}
                             trustScores={safe.trustScores}

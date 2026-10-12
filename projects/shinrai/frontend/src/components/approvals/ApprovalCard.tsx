@@ -210,6 +210,7 @@ export function ApprovalCard({ draft, onResolved, onApplyGradeCorrections, onCor
 
     if (!session) return null;
 
+    const expired = !!draft.expires_at && new Date(draft.expires_at).getTime() <= Date.now();
     const sealingLabel = locale === "ja" ? "印鑑を押しています…" : "Sealing…";
 
     const act = async (kind: "approve" | "reject") => {
@@ -279,6 +280,7 @@ export function ApprovalCard({ draft, onResolved, onApplyGradeCorrections, onCor
                 actionKind={draft.action_kind}
                 body={draft.body}
                 bodyUnavailable={draft.body_unavailable}
+                expired={expired}
                 meta={draft.meta}
                 locale={locale}
                 onApplyGradeCorrections={onApplyGradeCorrections}
@@ -301,8 +303,9 @@ export function ApprovalCard({ draft, onResolved, onApplyGradeCorrections, onCor
                 <button
                     type="button"
                     className="approval-approve-btn shinrai-btn shinrai-btn-primary"
-                    disabled={busy !== null || stamped}
+                    disabled={busy !== null || stamped || expired}
                     aria-label={approveButtonLabel(draft.action_kind, locale, messages)}
+                    title={expired ? (locale === "ja" ? "期限切れのため承認できません" : "Expired — cannot be approved") : undefined}
                     aria-busy={busy === "approve"}
                     data-shinrai-moat="approve"
                     onClick={() => void act("approve")}

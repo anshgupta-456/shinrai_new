@@ -25,7 +25,7 @@ export function CitationEvidencePanel({
     const { messages } = useApp();
     const [flyInOpen, setFlyInOpen] = useState(false);
 
-    const pageLabel = citationWhereLabel(citation, { page: messages.page, transcript: messages.citationTranscript });
+    const pageLabel = citationWhereLabel(citation, { page: messages.page, transcript: messages.citationTranscript, email: messages.citationEmail });
 
     return (
         <>

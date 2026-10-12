@@ -18,7 +18,7 @@ import { Markdown } from "@/components/trace/Markdown";
 import { SkeletonFilePage } from "@/components/ui/Skeleton";
 import { useApp } from "@/lib/app-context";
 import { productPath } from "@/lib/product-routes";
-import { parseFileQuality, qualityChip } from "@/lib/fileQuality";
+import { canReread, failedChip, isBeingRead, parseFileQuality, qualityChip } from "@/lib/fileQuality";
 import { fileHasExtractedView } from "@/lib/fileExtractedView";
 import {
     getFileContent,
@@ -126,7 +126,18 @@ function OfficePreview({ preview }: { preview: FilePreview }) {
     );
 }
 
-export function FileViewer({ row, onClose }: { row: FileRow; onClose: () => void }) {
+export function FileViewer({
+    row,
+    onClose,
+    onReread,
+    rereading = false,
+}: {
+    row: FileRow;
+    onClose: () => void;
+    /** "Read again" — offered only for a document that extracted poorly (lib/fileQuality.ts canReread). */
+    onReread?: () => void;
+    rereading?: boolean;
+}) {
     const { session, product, messages, locale } = useApp();
     const [page, setPage] = useState(1);
     const [img, setImg] = useState<PageImage | null>(null);
@@ -163,7 +174,7 @@ export function FileViewer({ row, onClose }: { row: FileRow; onClose: () => void
             ? meta.chunks_indexed
             : Number(meta.chunks_indexed) || 0;
     const pageCount = typeof meta.page_count === "number" ? meta.page_count : null;
-    const quality = qualityChip(parseFileQuality(meta), locale === "ja");
+    const quality = qualityChip(parseFileQuality(meta), locale === "ja") ?? failedChip(meta, locale === "ja");
     const extractable =
         !renderable && !textual && !recordMd && (chunksIndexed > 0 || hasBlob);
     const previewable = (textual || extractable) && !recordMd;
@@ -187,6 +198,8 @@ export function FileViewer({ row, onClose }: { row: FileRow; onClose: () => void
                 locale === "ja"
                     ? "このファイルのプレビューは利用できません。"
                     : "Preview is not available for this file.",
+            reread: locale === "ja" ? "もう一度読み取る" : "Read again",
+            rereading: locale === "ja" ? "再読み取り中…" : "Reading again…",
             indexedNote: (n: number) =>
                 locale === "ja"
                     ? `${n}チャンクがナレッジベースに索引されています。`
@@ -322,6 +335,20 @@ export function FileViewer({ row, onClose }: { row: FileRow; onClose: () => void
                             title={quality.label}
                         >
                             {quality.label}
+                            {onReread && (canReread(meta) || rereading) && (
+                                <>
+                                    {" · "}
+                                    <button
+                                        type="button"
+                                        className="underline underline-offset-2 disabled:opacity-60"
+                                        onClick={onReread}
+                                        disabled={rereading || isBeingRead(meta)}
+                                        data-testid="reread-file"
+                                    >
+                                        {rereading || isBeingRead(meta) ? copy.rereading : copy.reread}
+                                    </button>
+                                </>
+                            )}
                         </p>
                     )}
                 </div>

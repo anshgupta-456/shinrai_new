@@ -19,6 +19,7 @@ import {
     type FileRow,
 } from "@/lib/coreClient";
 import { qualityChip, parseFileQuality } from "@/lib/fileQuality";
+import { uploadErrorMessage } from "@/lib/uploadError";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 const PRODUCT_HEADER = "x-shinrai-product";
@@ -519,7 +520,7 @@ export function FilesView({
                 }
                 setIngestSuccess({ name: f.name, chunks: chunksOf(finalRow) ?? result.chunks_indexed });
             } catch (err) {
-                setError(err instanceof Error ? err.message : messages.ingestFailed);
+                setError(uploadErrorMessage(err, locale === "ja", messages.ingestFailed));
             }
         }
         setUpload(null);
