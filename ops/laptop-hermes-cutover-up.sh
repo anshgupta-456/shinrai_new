@@ -119,16 +119,33 @@ export SHINRAI_GENIUS_URL="$GENIUS_URL"
 unset RUNTIME_PORT_CORPORATE RUNTIME_PORT_EDUCATION RUNTIME_PORT_FACTORY \
   RUNTIME_PORT_CORPORATE_FAST RUNTIME_PORT_EDUCATION_FAST || true
 
-# Prove genius proxy
-code="$(curl -sS -o /dev/null -w '%{http_code}' --max-time 5 \
-  -H "Authorization: Bearer ${TOKEN}" \
-  "${GENIUS_URL%/v1}/health" || true)"
-if [[ "$code" != "200" ]]; then
+# The genius proxy (the tunnel to the GPU box). The gateway calls it per TURN, not at start: started while the tunnel
+# is down, it answers its first turns with a model error and works as soon as the tunnel heals — exactly what it
+# already does when the tunnel drops AFTER it started. Refusing to start left the Assistant dead after every VPN drop
+# until someone re-ran the bring-up (2026-10-10: all three runtimes down a day after the tunnel had healed). So wait
+# a little, then start anyway. SHINRAI_HERMES_REQUIRE_GENIUS=1 restores the refusal.
+genius_code() {
+  curl -sS -o /dev/null -w '%{http_code}' --max-time 5 \
+    -H "Authorization: Bearer ${TOKEN}" \
+    "${GENIUS_URL%/v1}/health" 2>/dev/null || true
+}
+GENIUS_WAIT_S="${SHINRAI_HERMES_GENIUS_WAIT_S:-20}"
+genius_deadline=$((SECONDS + GENIUS_WAIT_S))
+code="$(genius_code)"
+while [[ "$code" != "200" && "$SECONDS" -lt "$genius_deadline" ]]; do
+  sleep 2
+  code="$(genius_code)"
+done
+if [[ "$code" == "200" ]]; then
+  echo "[ok] genius proxy $GENIUS_URL"
+elif [[ "${SHINRAI_HERMES_REQUIRE_GENIUS:-0}" == "1" ]]; then
   echo "ERROR: genius proxy health http=$code at ${GENIUS_URL%/v1}/health" >&2
-  echo "  tunnel + H200: bash ops/h200-laptop-cutover-up.sh" >&2
+  echo "  tunnel to the GPU box: bash ops/shinrai-laptop-plane-up.sh" >&2
   exit 1
+else
+  echo "WARN: genius proxy not answering at ${GENIUS_URL%/v1}/health (http=$code) — starting the gateway anyway;" \
+    "turns fail until the tunnel heals, then work without a restart" >&2
 fi
-echo "[ok] genius proxy $GENIUS_URL"
 
 mkdir -p "$RUNTIME_ROOT" "$(dirname "$PID_FILE")" "$(dirname "$LOG_FILE")" "$(dirname "$KEY_FILE")"
 
