@@ -47,12 +47,43 @@ The brochure now takes ~5 min (was ~70 s with three pages silently lost).
 **GATES:** ingest 796 pass (+1 known Windows-only ODL timeout drill; 5 `test_ocr_engine_eviction` tests need `numpy` —
 `uv run --with numpy pytest`) · BE 2356 unit + every smoke, 0 failures · FE unit, typecheck, build. 13+ new mutants red on the
 size cap, error handler, confidence plumbing and weighting (one restore failed on a transient Windows lock and the hash check
-caught it). **Known limits:** handwriting is flagged, NOT fixed (**K-038**). The box's vision model reads the same handwritten
-page cleanly in ~6 s (PaddleOCR: "k.tempealure 9q'e IHEN Fever"; vision: "Rule 1: If temperature > 99°C THEN fever"), and the BE
-already has a lane for it (`lib/pixelragDoc.ts`, needs `SHINRAI_QWEN9B_DOC_URL`) — but switched on as built it would silently
-drop every page past 20 from the index and strip citation boxes, and with no vision URL it renders 20 pages for nothing (why a
-finished PDF shows "Embedding" for a minute). Recommended, NOT built: read only the weak pages and ADD those chunks, never
-replace; the founder's call. Other limits: low-resolution embedded images (the poster's fine print is unreadable
+caught it).
+**HANDWRITING (K-038) — BUILT LATER THE SAME DAY AND VERIFIED LIVE.** The box's
+vision model reads a handwritten page cleanly in ~6 s (PaddleOCR: "k.tempealure 9q'e IHEN Fever"; vision: "Rule 1: If temperature >
+99°C THEN fever"). New `BE/src/lib/weakPageVision.ts`, wired into the document job (`withWeakPageVision`, async AND sync paths):
+the pages in `quality.low_confidence_pages` are rendered, read by the vision model one at a time, and their text is ADDED —
+page-numbered chunks marked `source_lane: qwen9b`, character spans after the last deterministic one — while every deterministic
+chunk and its box stays. A page the model cannot read adds nothing; a model that is down stops the pass at the first failure and
+never fails the document; `quality.vision_read_pages` records only what was read AND fits under the 400-chunk index cap; the Files
+chip then says "Low-confidence OCR pages re-read by the vision model (N pages)" (a statement, not a warning) and names any weak
+page the model did not reach. **OFF unless `SHINRAI_WEAK_PAGE_VISION_URL` is set** — a separate switch from
+`SHINRAI_QWEN9B_DOC_URL`, which turns on the replacing PixelRAG lane; limits `SHINRAI_WEAK_PAGE_VISION_MAX_PAGES` (120) and
+`…_BUDGET_S` (900). It is now set in this laptop's git-ignored `BE/.env` (→ `http://127.0.0.1:8910/v1`, the tunnel to the box's
+Qwen3.5-9B-vision) and documented in `.env.example`. The sidecar now lists EVERY weak page (cap 1000, was 64 — a 78-page deck
+lost 14). **Two defects in the existing PixelRAG lane closed on the way:** it read only the first 20 pages and the caller then
+REPLACED the whole index with them (a 25-page document silently lost pages 21+ and every box) — it now refuses a partial reading;
+and with no vision model and no OCR service answering it rendered 20 pages for nothing (why a finished PDF sat on "Embedding"
+for a minute) — it now exits before rendering. Tests written first: 12 unit (fake sidecar + fake model), a 5-case smoke
+(`weak-page-vision.smoke.mjs`, in the chain: off by default · weak pages added with every deterministic chunk and box kept ·
+printed pages never sent · model down never fails the document · Read again goes through the same lane), 5 for the PixelRAG
+fixes, 9 FE; **7 mutants red** (down-model keeps going · image not sent · spans overlap · vision REPLACES · off switch ignored ·
+partial reading allowed · no early exit). **LIVE (VPN back): `Unit-1_RL.pdf`, 78 handwritten pages — all 76 weak pages re-read, done, 365 chunks (64 OCR + 301 vision), the Files chip reads
+"Low-confidence OCR pages re-read by the vision model (76 pages)", and the Assistant answered "what are Rule 1 and Rule 2 … and what problems
+are listed?" from the handwriting with a `supported` citation to page 5** (this morning that text was "Heuard" for "Reward"). About 23 min
+for that deck (OCR ~8, vision ~15).
+**THE FIRST LIVE RUN FAILED, AND THE FAKES COULD NOT HAVE SHOWN WHY.** The vision pass read 76/76 pages, then GBrain's `/index` answered 503 and the
+whole document went `failed`. The embedder on the model box (llama.cpp, bge-m3) has a **512-token physical batch**: an encoder must fit its whole
+input in one batch, so any single text over ~512 tokens is refused (`HTTP 500 "input (3002 tokens) is too large to process …"`). GBrain windowed
+long text at 6000 characters on the assumption of an 8192-token engine (the H200); a character count can never be safe for every script at 512
+tokens (CJK is ~1 token a character). Fixed in two layers, tests first: **GBrain now honours the engine's own refusal** — a text it calls "too
+large" is halved and each half embedded, recursively, then pooled length-weighted back into one vector (a text that fits still costs one call;
+any OTHER failure still fails and is not retried); and **the lane caps its chunks at 1500 characters**. 9 + 7 new tests, 5 mutants red (a survivor
+exposed an unweighted-pooling test that used equal halves). Also found: the Files "Extracted" tab stores only the first 100,000 characters, and
+the vision text sat AFTER the garbled OCR — the readable text was what got cut off. For a re-read page the extract now shows the vision reading
+(page order); the index keeps both. The model's own ```` ```markdown ```` fence and "# Page N" title are stripped. These last two apply from the
+next read of a document, not retroactively. **Cost to remember:** a Brain refusal after a 23-minute parse sends the row to `failed — retrying
+automatically`, and every retry re-runs OCR AND vision from scratch; the extra reading is not cached.
+It costs ~12 s a weak page on the single-slot model plane the Assistant shares. Other limits: low-resolution embedded images (the poster's fine print is unreadable
 at the source); OCR joins some tokens ("133Students47%"); letter-spaced text layers ("A c a d emi c") unchanged; legacy
 `.doc/.ppt/.xls` need LibreOffice (absent); uploads through the public domain are also capped by Cloudflare (~100 MB); when the
 VPN drops, the host-CPU OCR fallback takes minutes per page and the document waits as `ocr_pending`. Docs:

@@ -35,10 +35,18 @@
 > lives in two places will disagree — make it one setting read when used; (3) never let the global error handler flatten a
 > client error into a 500; (4) a quality flag must be calibrated on measured good AND bad examples, and then checked on a
 > document that should NOT trip it (the first rule flagged the printed brochure for a 3-item cover page); (5) "Read again" is
-> for unread pages, never for a reading the OCR itself distrusts. Honest limit: handwriting is FLAGGED, not fixed (K-038): the
-> box's vision model reads a handwritten page cleanly in ~6 s, but the BE's existing PixelRAG lane replaces the whole index with
-> its first 20 pages when enabled (silent page loss, no citation boxes) — a weak-pages-only ADDITIVE read is the recommended
-> design, not built, the founder's call. Evidence: brochure
+> for unread pages, never for a reading the OCR itself distrusts. HANDWRITING (K-038), same day: flagged, then BUILT — the box's
+> vision model reads a handwritten page cleanly in ~6 s, so `BE/src/lib/weakPageVision.ts` reads exactly the pages in
+> `quality.low_confidence_pages` and ADDS page-numbered chunks (`source_lane: qwen9b`) to the deterministic ones — never replaces
+> them (their boxes are the citation substrate), a down model never fails the document. Off unless `SHINRAI_WEAK_PAGE_VISION_URL`
+> is set — NOT `SHINRAI_QWEN9B_DOC_URL`, which switches on the replacing PixelRAG lane (which, as built, read only the first 20
+> pages and replaced the whole index with them: fixed to refuse a partial reading). LIVE-VERIFIED: a 78-page handwritten deck → all 76 weak
+> pages re-read, 365 chunks, the Assistant answered from the handwriting with a `supported` citation. The first live run FAILED at the Brain
+> (503): the box's embedder (bge-m3, llama.cpp) has a 512-TOKEN physical batch, not the 8192 GBrain assumed, so one oversized chunk refused the
+> whole document — fixed by honouring the engine's "too large" refusal (halve, embed, pool) AND capping vision chunks at 1500 chars. RULES:
+> never let a lane that replaces an index run on a partial read; a limit assumed from one deployment (8K on the H200) must be read from the
+> engine that is actually there — react to its refusal instead of a constant; fakes prove the logic, only the real box finds the deployment facts.
+> Evidence: brochure
 > 66 → 94 chunks, recall 93.3 → 95.3%, the certificate's Paper Id answered with a `supported` citation from text that exists only
 > in an image; 9 flagged documents re-read clean; the deck refused → fully read and honestly flagged (mean 0.79). Ingest 796 pass
 > (+1 known Windows ODL drill; `numpy` needed for the 5 eviction tests), BE 2356 + all smokes, FE unit/typecheck/build. Details:

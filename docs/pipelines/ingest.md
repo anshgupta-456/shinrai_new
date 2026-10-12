@@ -92,9 +92,27 @@ per-page mean on (`parser_meta.ocr_page_confidence`, None where OCR read nothing
 and the adapter never supplied the number at all — the check was dead code). A document is flagged when the OCR'd pages average
 below the line OR a quarter of them are below it. The same line governs the chunk cue the Assistant sees ("low-confidence OCR" →
 "say the figure may be misread", `brainClient.ts`) and the Files chip ("Low-confidence OCR — the text may contain errors"). The
-flag is an honest statement, not a fix (K-038): the box's vision model reads a handwritten page cleanly in ~6 s, but the BE's
-PixelRAG lane, enabled as built, reads only the first 20 pages and then REPLACES the document's index with them — it must not be
-switched on until it is made weak-pages-only and additive. Re-reading never helps a low-confidence page (same pixels).
+flag is a statement; the FIX for handwriting is the weak-page vision lane (K-038). The box's vision model reads a handwritten
+page cleanly in ~6 s (PaddleOCR: "k.tempealure 9q'e IHEN Fever"; vision: "Rule 1: If temperature > 99°C THEN fever"), so
+`lib/weakPageVision.ts` renders exactly the pages in `quality.low_confidence_pages` (sidecar `/render`), reads them one at a time
+with the vision model, and ADDS the text as page-numbered chunks (`source_lane: qwen9b`, character spans after the last
+deterministic one). Nothing is replaced — the deterministic chunks keep their boxes, and a vision chunk takes the page's overall
+box from the existing region matching (the model supplies words, never coordinates). A page it cannot read adds nothing; a model
+that is down ends the pass at the first failure and never fails the document; `quality.vision_read_pages` lists only pages read
+AND under the 400-chunk cap; the Files chip then reads "Low-confidence OCR pages re-read by the vision model (N pages)".
+**Off unless `SHINRAI_WEAK_PAGE_VISION_URL` is set** (an OpenAI-compatible vision endpoint; on the laptop plane
+`http://127.0.0.1:8910/v1`); `SHINRAI_WEAK_PAGE_VISION_MAX_PAGES` (120), `…_BUDGET_S` (900), `…_MODEL` (pin; default = what the
+endpoint serves). It is deliberately NOT `SHINRAI_QWEN9B_DOC_URL`: that switches on the PixelRAG lane (`pixelragDoc.ts`), which
+REPLACES the whole index with its reading — it now refuses a partial one (more pages than `SHINRAI_PIXELRAG_MAX_PAGES`) and exits
+before rendering when no vision model or OCR service is there to read. Cost: ~12 s a weak page on the single-slot model plane the
+Assistant shares (a 78-page handwritten deck ≈ 23 min end to end: OCR ~8, vision ~15). **Live result:** that deck → all 76 weak pages re-read,
+365 chunks, and the Assistant answers from the handwriting with a `supported` citation. Vision chunks are capped at 1500 characters and the
+model's own code fence / "# Page N" title are stripped; the Files "Extracted" tab shows the vision reading in place of the garbled OCR of a
+re-read page (page order; the index keeps both). **The embedder's real limit:** the box's bge-m3 has a 512-TOKEN physical batch — one chunk
+over it is `HTTP 500 "too large to process"` and used to fail the whole document's index (503). GBrain now halves a text the engine calls too
+large, embeds the halves and pools them length-weighted (`backends.py`, `EmbedClient._embed_text_adaptive`). A Brain refusal after a parse
+sends the row to `failed — retrying automatically` and each retry re-runs OCR AND vision (the vision reading is not cached). Re-reading never helps a low-confidence page by itself (same pixels) —
+the vision lane is what changes the reading.
 
 ## The chunker (lifted verbatim — do not diverge)
 
