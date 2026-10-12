@@ -15,18 +15,22 @@ This module is sync — server.py runs it in a threadpool (C3).
 """
 from __future__ import annotations
 
+import io
 import os
 import re
 import shutil
 import subprocess
 import tempfile
+import time
 import math
 from pathlib import Path
 
 from liteparse import LiteParse
 
 from shinrai_ingest import coords
+from shinrai_ingest.adapters import image_text
 import pypdfium2 as pdfium
+import pypdfium2.raw as pdfium_raw
 
 from shinrai_ingest.guards import (
     GuardRejection,
@@ -50,6 +54,26 @@ SCAN_DENSITY_CHARS_PER_PAGE = 50
 DENSITY_ANALYTICS_THRESHOLD = 150
 MAX_REGIONS = 20_000
 
+
+def _env_positive_int(name: str, fallback: int) -> int:
+    try:
+        value = int(os.environ.get(name) or fallback)
+    except ValueError:
+        return fallback
+    return value if value > 0 else fallback
+
+
+# How many pages LiteParse sends to the OCR server at once. The library's own default is "CPU cores - 1" (15 here); the OCR
+# server reads one page per engine at a time, so a flood only makes most of the requests time out — and LiteParse then drops
+# those pages WITHOUT an error. Measured 2026-10-11 on a 25-page brochure: at the default, pages 11, 12 and 15 (chart images
+# holding the batch statistics) came back as a title; at 1 or 2 workers every page was read. A page needs ~10 s on the GPU box,
+# so the extra workers buy nothing but timeouts.
+OCR_WORKERS = _env_positive_int("SHINRAI_INGEST_OCR_WORKERS", 2)
+# A page still almost empty after the pass is read again on its own. The cap and the wall-clock budget keep a slow OCR server
+# (the CPU fallback takes minutes a page) from turning one upload into an hour; 0 pages switches the rescue off.
+OCR_RESCUE_MAX_PAGES = int(os.environ.get("SHINRAI_INGEST_OCR_RESCUE_PAGES", "12") or 0)
+OCR_RESCUE_BUDGET_S = float(os.environ.get("SHINRAI_INGEST_OCR_RESCUE_BUDGET_S", "240") or 0)
+
 _TEXT_EXTENSIONS = frozenset(
     {"txt", "md", "json", "yaml", "yml", "xml", "log", "ini", "conf", "toml"}
 )
@@ -63,6 +87,36 @@ _OCR_UNREACHABLE_MARKERS = ("error sending request", "connection refused", "time
 def _ocr_unreachable(exc: BaseException) -> bool:
     msg = str(exc).lower()
     return "ocr failed" in msg and any(marker in msg for marker in _OCR_UNREACHABLE_MARKERS)
+
+
+# Looking for pictures is a pass over every page's objects: bounded, so a very long PDF does not pay for it page by page.
+_IMAGE_SCAN_MAX_PAGES = 400
+
+
+def _pdf_image_pages(data: bytes) -> list[int]:
+    """1-based pages of a PDF that carry at least one image (a chart, a photo, a scan). Fail-soft: [] when it cannot tell.
+
+    Part of the quality card's notion of an UNREAD page: a picture page with almost no text that OCR never read
+    (shinrai_ingest/quality.py). Only the PDF itself knows which pages hold a picture.
+    """
+    try:
+        doc = pdfium.PdfDocument(data)
+    except Exception:  # noqa: BLE001
+        return []
+    pages: list[int] = []
+    try:
+        for i in range(min(len(doc), _IMAGE_SCAN_MAX_PAGES)):
+            page = doc[i]
+            try:
+                if any(True for _ in page.get_objects(filter=(pdfium_raw.FPDF_PAGEOBJ_IMAGE,))):
+                    pages.append(i + 1)
+            except Exception:  # noqa: BLE001
+                continue
+            finally:
+                page.close()
+    finally:
+        doc.close()
+    return pages
 _TESSERACT_FALLBACK = os.environ.get("SHINRAI_TESSERACT_FALLBACK", "0") == "1"
 _TESSERACT_LANG = os.environ.get("SHINRAI_TESSERACT_LANG", "eng")
 _TESSERACT_TIMEOUT_S = float(os.environ.get("SHINRAI_TESSERACT_TIMEOUT", "20"))
@@ -187,6 +241,7 @@ class LiteParseTextParser:
         if self.ocr_server_url:
             kwargs["ocr_enabled"] = True
             kwargs["ocr_server_url"] = self.ocr_server_url
+            kwargs["num_workers"] = OCR_WORKERS
             # "ja" keeps a JA-only OCR server working unchanged. Set
             # SHINRAI_OCR_LANGUAGE=auto against a server that also has the
             # Latin model: PaddleOCR-japan transliterates Latin text into
@@ -463,6 +518,20 @@ class LiteParseTextParser:
 
         check_page_count(len(result.pages))
 
+        # A page the pass left almost empty although OCR is on was most likely DROPPED (a timed-out request is not an
+        # error to the library): read those pages again, one at a time.
+        rescued: dict[int, object] = {}
+        is_pdf = ext == "pdf" or (not ext and data[:5] == b"%PDF-")
+        if is_pdf:
+            rescued = self._rescue_sparse_pages(data, result, render_dpi)
+
+        # LiteParse OCRs a page only when its own text is sparse, so the text PRINTED IN A PICTURE on an ordinary page (a
+        # certificate, a poster, a banner, a logo) was never read. Read each picture on its own.
+        image_reads: dict[int, list] = {}
+        image_report = image_text.PassReport()
+        if is_pdf and self.ocr_server_url:
+            image_reads, image_report = self._read_embedded_images(data, result, rescued)
+
         # build the combined text OURSELVES so page-segment offsets are exact
         parts: list[str] = []
         segments: list[TextSegment] = []
@@ -470,8 +539,30 @@ class LiteParseTextParser:
         chars_per_page: list[int] = []
         pos = 0
         ocr_seen = False
+        ocr_pages: list[int] = []
+        # Mean OCR item confidence per page, None where OCR read nothing: the quality card's only evidence that a reading
+        # (handwriting, a poor scan) should not be relied on. Measured: printed pages 0.96–0.97, handwriting 0.76–0.81.
+        ocr_page_confidence: list[float | None] = []
+        ocr_page_items: list[int] = []  # how many items each of those means rests on
+        image_text_pages: list[int] = []
+        image_pages = _pdf_image_pages(data) if is_pdf else []
         for i, page in enumerate(result.pages):
+            page = rescued.get(i, page)
+            scores = [float(it.confidence) for it in (page.text_items or []) if it.confidence is not None and it.confidence < 1.0]
+            ocr_page_confidence.append(round(sum(scores) / len(scores), 3) if scores else None)
+            ocr_page_items.append(len(scores))
+            if scores:
+                ocr_pages.append(i + 1)
             page_text = scrub_nul(page.text or "")
+            image_items: list = []
+            if i in image_reads:
+                image_block, image_items = image_text.page_block(image_reads[i], page_text)
+                if image_block:
+                    page_text = f"{page_text}\n\n{image_block}" if page_text.strip() else image_block
+                    ocr_seen = True
+                    image_text_pages.append(i + 1)
+                    if (i + 1) not in ocr_pages:
+                        ocr_pages.append(i + 1)
             chars_per_page.append(len(page_text.strip()))
             if i > 0:
                 pos += len(PAGE_JOIN)
@@ -501,6 +592,23 @@ class LiteParseTextParser:
                         content=scrub_nul(item.text or ""),
                     )
                 )
+            # Text read off a picture: its box is in PAGE points, so a citation highlights the picture's own rectangle.
+            for item in image_items:
+                if len(regions) >= MAX_REGIONS:
+                    break
+                try:
+                    bbox = coords.validate_bbox(list(item.bbox))
+                except ValueError:
+                    continue
+                regions.append(
+                    LayoutRegion(
+                        region_index=len(regions),
+                        element_type="text",
+                        page_number=i + 1,
+                        bbox=bbox,
+                        content=item.text,
+                    )
+                )
 
         text = PAGE_JOIN.join(parts)
         n_pages = max(len(result.pages), 1)
@@ -524,8 +632,120 @@ class LiteParseTextParser:
                     i + 1 for i, c in enumerate(chars_per_page) if c < DENSITY_ANALYTICS_THRESHOLD
                 ],
                 "dpi": render_dpi,
+                "rescued_pages": [i + 1 for i in sorted(rescued)],
+                # The two facts the quality card needs to tell an UNREAD page from a short one (quality.py).
+                "image_pages": image_pages,
+                "ocr_pages": ocr_pages,
+                **({"ocr_page_confidence": ocr_page_confidence, "ocr_page_items": ocr_page_items} if ocr_pages else {}),
+                # What the picture pass did (shinrai_ingest/adapters/image_text.py).
+                "image_text_pages": image_text_pages,
+                "images_found": image_report.found,
+                "images_read": image_report.read,
+                "image_ocr_truncated": image_report.truncated,
+                # The OCR server went away mid-pass: the pictures after that were never read — read the document again later.
+                **({"ocr_unavailable": True} if image_report.unreachable else {}),
             },
         )
+
+    def _read_embedded_images(self, data: bytes, result, rescued: dict[int, object]):
+        """Read the pictures of a PDF that the page-level OCR did not → ({page index: [ImageRead]}, report)."""
+        pages = [rescued.get(i, page) for i, page in enumerate(result.pages)]
+        native_chars = [len(scrub_nul(p.text or "").strip()) for p in pages]
+        images = image_text.list_page_images(data, native_chars)
+        report = image_text.PassReport(found=len(images))
+        if not images or image_text.IMAGE_OCR_MAX_IMAGES <= 0:
+            return {}, report
+
+        def already_read(image) -> bool:  # noqa: ANN001
+            """The page's own OCR read this picture: enough of its items sit inside the picture's box."""
+            x0, y0, x1, y1 = image.bbox
+            inside = 0
+            for it in pages[image.page].text_items or []:
+                if it.confidence is None or it.confidence >= 1.0:
+                    continue
+                cx, cy = it.x + it.width / 2, it.y + it.height / 2
+                if x0 <= cx <= x1 and y0 <= cy <= y1:
+                    inside += 1
+            return inside >= image_text.ALREADY_READ_ITEMS
+
+        engines: dict[float, object] = {}
+
+        def engine_for(dpi: float):
+            if dpi not in engines:
+                engines[dpi] = self._engine(dpi)
+            return engines[dpi]
+
+        try:
+            doc = pdfium.PdfDocument(data)
+        except Exception:  # noqa: BLE001
+            return {}, report
+        try:
+            reads, report = image_text.read_images(
+                images, doc, engine_for, already_read=already_read, is_unreachable=_ocr_unreachable
+            )
+        finally:
+            doc.close()
+        by_page: dict[int, list] = {}
+        for read in reads:
+            by_page.setdefault(read.image.page, []).append(read)
+        return by_page, report
+
+    def _rescue_sparse_pages(self, data: bytes, result, render_dpi: float) -> dict[int, object]:
+        """Pages of `result` that are almost empty, with no OCR reading, read again on their own → {index: page}.
+
+        Bounded (OCR_RESCUE_MAX_PAGES pages, OCR_RESCUE_BUDGET_S seconds) and fail-soft: a page that cannot be read again
+        keeps what the first pass gave it, and an OCR server that stops answering ends the rescue — it is not asked again for
+        every remaining page. A page only replaces the first reading if it carries more text.
+        """
+        if not self.ocr_server_url or OCR_RESCUE_MAX_PAGES <= 0:
+            return {}
+
+        def _has_ocr(page) -> bool:  # noqa: ANN001
+            return any(it.confidence is not None and it.confidence < 1.0 for it in (page.text_items or []))
+
+        candidates = [
+            i
+            for i, page in enumerate(result.pages)
+            if len(scrub_nul(page.text or "").strip()) < DENSITY_ANALYTICS_THRESHOLD and not _has_ocr(page)
+        ][:OCR_RESCUE_MAX_PAGES]
+        if not candidates:
+            return {}
+
+        rescued: dict[int, object] = {}
+        deadline = time.monotonic() + OCR_RESCUE_BUDGET_S
+        try:
+            source = pdfium.PdfDocument(data)
+        except Exception:  # noqa: BLE001
+            return {}
+        try:
+            engine = self._engine(render_dpi)
+            for i in candidates:
+                if time.monotonic() >= deadline:
+                    break
+                try:
+                    one = pdfium.PdfDocument.new()
+                    try:
+                        one.import_pages(source, [i])
+                        buf = io.BytesIO()
+                        one.save(buf)
+                    finally:
+                        one.close()
+                    with tempfile.TemporaryDirectory(prefix="shinrai-rescue-") as td:
+                        path = Path(td) / "page.pdf"
+                        path.write_bytes(buf.getvalue())
+                        again = engine.parse(path)
+                except Exception as exc:  # noqa: BLE001
+                    if _ocr_unreachable(exc):
+                        break  # the server is gone: say so once, do not ask for every page
+                    continue
+                if not again.pages:
+                    continue
+                better = again.pages[0]
+                if len(scrub_nul(better.text or "").strip()) > len(scrub_nul(result.pages[i].text or "").strip()):
+                    rescued[i] = better
+        finally:
+            source.close()
+        return rescued
 
     def _guard_pdf_pixels(self, data: bytes) -> float:
         """Return the highest safe render DPI for this PDF.
@@ -566,69 +786,32 @@ class LiteParseTextParser:
             page_count=None,
         )
 
-    def _parse_pptx(self, data: bytes, filename: str) -> ParsedDocument:
-        """Direct extraction for .pptx using python-pptx.
+    def new_image_reader(self):
+        """A reader for the pictures inside ONE Word / Excel / PowerPoint file (adapters/image_text.OfficeImageReader).
 
-        Walks all slides and shapes (text frames + tables) to collect full
-        readable content per slide. This bypasses LO→PDF conversion quality
-        issues and the OCR decode path that was causing partial results and
-        occasional decode errors for Japanese decks.
+        Created per document: its image and time budgets are per document. None when there is no OCR server or the picture
+        pass is switched off — the caller then reads no pictures and nothing else changes.
         """
-        import io as _io
+        if not self.ocr_server_url or image_text.IMAGE_OCR_MAX_IMAGES <= 0:
+            return None
+        engines: dict[float, object] = {}
 
-        from pptx import Presentation
+        def engine_for(dpi: float):
+            if dpi not in engines:
+                engines[dpi] = self._engine(dpi)
+            return engines[dpi]
 
-        prs = Presentation(_io.BytesIO(data))
-        parts: list[str] = []
-        segments: list[TextSegment] = []
-        regions: list[LayoutRegion] = []
-        pos = 0
-        for si, slide in enumerate(prs.slides):
-            slide_texts: list[str] = []
-            for shape in slide.shapes:
-                if shape.has_text_frame:
-                    for para in shape.text_frame.paragraphs:
-                        t = (para.text or "").strip()
-                        if t:
-                            slide_texts.append(t)
-                if shape.has_table:
-                    for row in shape.table.rows:
-                        cells = [(c.text or "").strip() for c in row.cells]
-                        if any(cells):
-                            slide_texts.append(" | ".join(cells))
-            page_text = scrub_nul("\n".join(slide_texts))
-            if si > 0:
-                pos += len(PAGE_JOIN)
-            segments.append(
-                TextSegment(kind="page", index=si, char_start=pos, char_end=pos + len(page_text))
-            )
-            parts.append(page_text)
-            pos += len(page_text)
+        return image_text.OfficeImageReader(engine_for, _ocr_unreachable)
 
-            if page_text.strip() and len(regions) < MAX_REGIONS:
-                # Placeholder bbox (slide normalized); page+content match still
-                # works for citations. Real per-shape bboxes would require a
-                # render pass.
-                regions.append(
-                    LayoutRegion(
-                        region_index=len(regions),
-                        element_type="text",
-                        page_number=si + 1,
-                        bbox=[0, 0, 1000, 1000],
-                        content=page_text[:300],
-                    )
-                )
+    def _parse_pptx(self, data: bytes, filename: str) -> ParsedDocument:
+        """Direct extraction for .pptx (parsers/pptx.py): text, groups, tables, charts, SmartArt, pictures, speaker notes.
 
-        text = PAGE_JOIN.join(parts)
-        return ParsedDocument(
-            text=text,
-            segments=segments,
-            source_kind="office",
-            page_count=len(prs.slides),
-            ocr_used=False,
-            layout_regions=regions,
-            parser_meta={"slides": len(prs.slides)},
-        )
+        Bypasses LO→PDF conversion quality issues and the OCR decode path that was causing partial results and occasional
+        decode errors for Japanese decks.
+        """
+        from shinrai_ingest.parsers.pptx import PptxParser
+
+        return PptxParser(image_reader_factory=self.new_image_reader).parse(data, filename)
 
     # ── screenshots (pixel-guarded) ──────────────────────────────────────────
     def screenshot_pages(

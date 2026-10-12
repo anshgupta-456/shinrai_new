@@ -42,9 +42,12 @@ class ParserRouter:
 
     def __init__(self, fallback: TextParser | None = None) -> None:
         self._fallback: TextParser = fallback or LiteParseTextParser()
+        # The pictures inside a Word / Excel file are read by the same OCR lane the fallback owns (one reader per document:
+        # the budgets are per document). A fallback without one (a test double) means no pictures are read.
+        images = getattr(self._fallback, "new_image_reader", None)
         self._native: dict[str, TextParser] = {
-            "docx": DocxParser(),
-            "xlsx": XlsxParser(),
+            "docx": DocxParser(image_reader_factory=images),
+            "xlsx": XlsxParser(image_reader_factory=images),
             "csv": CsvParser(),
             "md": MarkdownParser(),
             "markdown": MarkdownParser(),

@@ -156,3 +156,31 @@ def test_e2e_xlsx_through_router():
     body = r.json()
     assert body["source_kind"] == "office"
     assert any("部品A\t500" in c["content"] for c in body["chunks"])
+
+
+# ── pictures inside Word / Excel files ─────────────────────────────────────────────────────────────────────────────────────
+
+
+def test_word_and_excel_get_the_fallbacks_image_reader():
+    """The OCR lane lives in the LiteParse parser; the native Word and Excel parsers read their pictures through it."""
+    sentinel = object()
+
+    class Fallback:
+        def parse(self, data, filename):  # noqa: ANN001
+            raise AssertionError("not used")
+
+        def new_image_reader(self):
+            return sentinel
+
+    router = ParserRouter(fallback=Fallback())
+    for ext in ("docx", "xlsx"):
+        assert router._native[ext]._factory() is sentinel, ext
+
+
+def test_a_fallback_without_an_image_reader_means_no_pictures_are_read():
+    class Fallback:
+        def parse(self, data, filename):  # noqa: ANN001
+            raise AssertionError("not used")
+
+    router = ParserRouter(fallback=Fallback())
+    assert router._native["docx"]._factory is None and router._native["xlsx"]._factory is None

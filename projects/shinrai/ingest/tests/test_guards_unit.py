@@ -29,6 +29,7 @@ from shinrai_ingest.guards import (
     MAX_PAGES,
     MAX_TENANT_LEN,
     MAX_UPLOAD_BYTES,
+    max_upload_bytes,
     MAX_ZIP_MEMBERS,
     PIXEL_BUDGET_PER_PAGE,
     VALID_PRODUCTS,
@@ -55,7 +56,7 @@ def _zip_with_members(n: int, *, body: bytes = b"") -> bytes:
 # ── constants / invariants on the module surface ───────────────────────────
 class TestConstants:
     def test_documented_constant_values(self):
-        assert MAX_UPLOAD_BYTES == 20 * 1024 * 1024
+        assert MAX_UPLOAD_BYTES == 100 * 1024 * 1024
         assert MAX_DECOMPRESSED_BYTES == 200 * 1024 * 1024
         assert MAX_ZIP_MEMBERS == 5000
         assert MAX_PAGES == 5000
@@ -286,15 +287,41 @@ class TestRequireNsProductRejections:
 
 # ── check_upload_size ───────────────────────────────────────────────────────
 class TestCheckUploadSize:
-    def test_at_cap_passes(self):
-        assert check_upload_size(b"x" * MAX_UPLOAD_BYTES) is None
+    """The cap is one configurable limit (SHINRAI_INGEST_MAX_UPLOAD_MB), read when used.
 
-    def test_one_over_cap_rejected_413(self):
+    It was a hard 20 MB: a 22 MB, 78-page lecture deck was refused outright and none of it was read.
+    """
+
+    def test_a_lecture_deck_sized_file_passes_by_default(self, monkeypatch):
+        monkeypatch.delenv("SHINRAI_INGEST_MAX_UPLOAD_MB", raising=False)
+        assert check_upload_size(b"x" * (22 * 1024 * 1024)) is None
+
+    def test_at_cap_passes(self, monkeypatch):
+        monkeypatch.setenv("SHINRAI_INGEST_MAX_UPLOAD_MB", "1")
+        assert check_upload_size(b"x" * (1024 * 1024)) is None
+
+    def test_one_over_cap_rejected_413_naming_the_cap(self, monkeypatch):
+        monkeypatch.setenv("SHINRAI_INGEST_MAX_UPLOAD_MB", "1")
         with pytest.raises(GuardRejection) as ei:
-            check_upload_size(b"x" * (MAX_UPLOAD_BYTES + 1))
+            check_upload_size(b"x" * (1024 * 1024 + 1))
         assert ei.value.status_code == 413
-        assert "20MB" in ei.value.detail_en
-        assert "20MB" in ei.value.detail_ja
+        assert "1MB" in ei.value.detail_en
+        assert "1MB" in ei.value.detail_ja
+
+    def test_the_default_cap_is_100mb(self, monkeypatch):
+        monkeypatch.delenv("SHINRAI_INGEST_MAX_UPLOAD_MB", raising=False)
+        assert max_upload_bytes() == 100 * 1024 * 1024
+
+    @pytest.mark.parametrize("junk", ["", "abc", "0", "-5", "nan", "inf"])
+    def test_a_nonsense_setting_keeps_the_default(self, monkeypatch, junk):
+        monkeypatch.setenv("SHINRAI_INGEST_MAX_UPLOAD_MB", junk)
+        assert max_upload_bytes() == 100 * 1024 * 1024
+
+    def test_the_setting_is_read_when_used_not_at_import(self, monkeypatch):
+        monkeypatch.setenv("SHINRAI_INGEST_MAX_UPLOAD_MB", "2")
+        assert max_upload_bytes() == 2 * 1024 * 1024
+        monkeypatch.setenv("SHINRAI_INGEST_MAX_UPLOAD_MB", "3")
+        assert max_upload_bytes() == 3 * 1024 * 1024
 
     def test_empty_passes(self):
         assert check_upload_size(b"") is None

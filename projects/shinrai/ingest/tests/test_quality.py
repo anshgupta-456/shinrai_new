@@ -56,6 +56,7 @@ def test_ocr_sparse_pages_and_unparsed_tables_warn():
         page_count=3,
         parser_meta={
             "chars_per_page": [12, 400, 8],
+            "image_pages": [1, 3],
             "ocr_page_confidence": [0.41, 0.92, 0.38],
         },
         chunks=[parent],
@@ -131,3 +132,61 @@ def test_ingest_returns_quality_and_does_not_inject_it_into_content():
     assert q["reading_order_confidence"] == 1.0
     assert all("ocr_used" not in c["content"] for c in body["chunks"])
     assert all(not c["content"].startswith("{") for c in body["chunks"])
+
+
+# ── which pages count as UNREAD ────────────────────────────────────────────────────────────────────────────────────────────
+# Measured 2026-10-11 on a real store: ten ordinary short documents (a one-slide deck, a short contract, a small spreadsheet, a
+# CSV) were all flagged "sparse pages" because a page under 150 characters was called empty. With the Files chip now naming the
+# pages ("Page 1 could not be read") and offering "Read again", that false alarm is not harmless. A page is unread when it is
+# practically blank, or when it is a PICTURE page (it carries an image) that OCR never read and that has little text — the
+# brochure's chart pages, whose only text was a 24-character title.
+
+
+def _q(chars, **meta):
+    return build_quality_report(ocr_used=bool(meta.get("ocr_pages")), page_count=len(chars), parser_meta={"chars_per_page": chars, **meta})
+
+
+def test_a_short_page_of_real_text_is_not_unread():
+    q = _q([25])  # "Pay 5,000 JPY by Friday."
+    assert q["empty_pages"] == []
+    assert "sparse_pages" not in q["warnings"]
+
+
+def test_a_short_complete_document_is_not_unread():
+    q = _q([96])  # a one-slide deck, a short contract, a small sheet
+    assert q["empty_pages"] == [] and q["warnings"] == []
+
+
+def test_a_blank_page_is_unread():
+    q = _q([800, 0, 3, 800])
+    assert q["empty_pages"] == [2, 3]
+    assert "sparse_pages" in q["warnings"]
+
+
+def test_a_picture_page_with_only_a_title_and_no_ocr_reading_is_unread():
+    """The brochure: pages 11 and 12 carry chart images; the text layer holds a 24-character title."""
+    q = _q([2000, 24, 24, 27, 900], image_pages=[2, 3, 4])
+    assert q["empty_pages"] == [2, 3, 4]
+    assert "sparse_pages" in q["warnings"]
+
+
+def test_a_picture_page_that_ocr_read_is_not_unread_even_if_it_is_short():
+    """A scanned delivery note: ~110 characters, all of them OCR. That is a reading, not a gap."""
+    q = _q([110, 24], image_pages=[1, 2], ocr_pages=[1])
+    assert q["empty_pages"] == [2]
+
+
+def test_a_picture_page_with_plenty_of_text_is_not_unread():
+    q = _q([541], image_pages=[1])
+    assert q["empty_pages"] == []
+
+
+def test_a_page_ocr_read_is_not_unread_unless_it_is_blank():
+    assert _q([2], ocr_pages=[1])["empty_pages"] == [1], "OCR ran and found nothing: still a blank page"
+    assert _q([30], image_pages=[1], ocr_pages=[1])["empty_pages"] == []
+
+
+def test_without_image_information_only_blank_pages_count():
+    """A format with no page images to look at (a spreadsheet, a plain text file) is never 'sparse' for being short."""
+    assert _q([12, 40, 149])["empty_pages"] == []
+    assert _q([12, 0, 149])["empty_pages"] == [2]

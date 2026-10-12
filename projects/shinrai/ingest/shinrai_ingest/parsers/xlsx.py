@@ -7,12 +7,19 @@ values) and rendered as tab-separated rows. The typed ``tables[]`` grid keeps
 real cells (W2.3) — ``markdown`` stays empty so ``append_table_sections`` does
 not duplicate the sheet body.
 
+Beyond the cells, each sheet also carries what a person who hands a workbook around puts on it: the text of its CELL COMMENTS
+(with the cell they are on), its CHARTS' titles, and the text printed in PICTURES pasted onto it (through the shared OCR image
+reader). All of it is appended to the sheet's own text; the typed ``tables[]`` grid stays cells only.
+
 Fail-closed on an unreadable workbook; bbox null (no rendered page).
 """
 from __future__ import annotations
 
+import hashlib
 import io
+import re
 from datetime import date, datetime, time
+from typing import Callable
 
 from openpyxl import load_workbook
 
@@ -67,6 +74,49 @@ def _sheet_grid(ws) -> list[list[str]]:
     return rows
 
 
+def _squash(text: str) -> str:
+    return re.sub(r"[^0-9a-z\u3040-\u30ff\u4e00-\u9fff]", "", text.lower())
+
+
+def _comment_lines(ws) -> list[str]:
+    """`B2: <comment text>` for every commented cell of the sheet, in sheet order."""
+    out: list[tuple[int, int, str]] = []
+    try:
+        cells = ws._cells.values()  # only the cells that exist: no walk over a million blanks
+    except Exception:  # noqa: BLE001
+        cells = [c for row in ws.iter_rows() for c in row]
+    for cell in cells:
+        try:
+            comment = cell.comment
+        except Exception:  # noqa: BLE001
+            continue
+        if comment is not None and (comment.text or "").strip():
+            out.append((cell.row, cell.column, f"{cell.coordinate}: " + scrub_nul(comment.text.strip()).replace("\n", " ")))
+    return [text for _, _, text in sorted(out)]
+
+
+def _title_text(title) -> str:
+    if title is None:
+        return ""
+    if isinstance(title, str):
+        return title.strip()
+    try:
+        paras = title.tx.rich.p
+        return " ".join("".join((r.t or "") for r in (p.r or [])) for p in paras).strip()
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+def _chart_lines(ws) -> list[str]:
+    out: list[str] = []
+    for chart in getattr(ws, "_charts", []) or []:
+        for title in (getattr(chart, "title", None), getattr(getattr(chart, "x_axis", None), "title", None), getattr(getattr(chart, "y_axis", None), "title", None)):
+            text = _title_text(title)
+            if text and text not in out:
+                out.append(scrub_nul(text))
+    return out
+
+
 def _typed_table(index: int, page: int, grid: list[list[str]]) -> StructuredTable:
     headers = [list(grid[0])] if grid else []
     labels = [str(c) for c in (headers[0] if headers else [])]
@@ -84,7 +134,14 @@ def _typed_table(index: int, page: int, grid: list[list[str]]) -> StructuredTabl
 
 
 class XlsxParser:
-    """interfaces.TextParser for ``.xlsx`` (openpyxl, MIT)."""
+    """interfaces.TextParser for ``.xlsx`` (openpyxl, MIT).
+
+    `image_reader_factory` makes one reader per workbook (the OCR budgets are per document): a callable `bytes -> str` with a
+    `.report` (adapters/image_text.OfficeImageReader). None = pictures are not read.
+    """
+
+    def __init__(self, image_reader_factory: Callable[[], object] | None = None) -> None:
+        self._factory = image_reader_factory
 
     def parse(self, data: bytes, filename: str) -> ParsedDocument:
         try:
@@ -99,19 +156,46 @@ class XlsxParser:
                     "xlsx ファイルを読み込めませんでした",
                 ) from exc
 
+        reader = self._factory() if self._factory else None
+        read_cache: dict[str, str] = {}
+        any_picture_text = False
         sheet_texts: list[str] = []
         sheet_names: list[str] = []
         tables: list[StructuredTable] = []
         try:
             for ws in wb.worksheets:
                 grid = _sheet_grid(ws)
-                if not grid:
+                extras: list[str] = []
+                extras.extend(_comment_lines(ws))
+                extras.extend(_chart_lines(ws))
+                if reader is not None:
+                    for image in getattr(ws, "_images", []) or []:
+                        try:
+                            blob = image._data()
+                        except Exception:  # noqa: BLE001
+                            continue
+                        key = hashlib.sha1(blob).hexdigest()
+                        if key not in read_cache:
+                            read_cache[key] = reader(blob) or ""
+                        seen = _squash("\n".join(["\t".join(r) for r in grid] + extras))
+                        fresh = [
+                            ln
+                            for ln in read_cache[key].split("\n")
+                            if ln.strip() and not (len(_squash(ln)) >= 5 and _squash(ln) in seen)
+                        ]
+                        if fresh:
+                            extras.extend(scrub_nul(ln) for ln in fresh)
+                            any_picture_text = True
+                if not grid and not extras:
                     continue
                 title = scrub_nul(str(ws.title or "")).strip()
                 body = "\n".join("\t".join(r) for r in grid)
+                if extras:
+                    body = f"{body}\n\n" + "\n".join(extras) if body else "\n".join(extras)
                 sheet_texts.append(f"# {title}\n{body}" if title else body)
                 sheet_names.append(title)
-                tables.append(_typed_table(len(tables), len(sheet_texts), grid))
+                if grid:
+                    tables.append(_typed_table(len(tables), len(sheet_texts), grid))
         finally:
             wb.close()
 
@@ -146,13 +230,23 @@ class XlsxParser:
             pos += len(sheet_text)
         text = SHEET_JOIN.join(parts)
 
+        meta: dict = {"parser": "openpyxl", "sheets": sheet_names}
+        if reader is not None:
+            meta.update(
+                pictures_found=reader.report.found,
+                pictures_read=reader.report.read,
+                image_ocr_truncated=reader.report.truncated,
+            )
+            if reader.report.unreachable:
+                meta["ocr_unavailable"] = True
+
         return ParsedDocument(
             text=text,
             segments=segments,
             source_kind="office",
             page_count=len(sheet_texts) if sheet_texts else None,
-            ocr_used=False,
+            ocr_used=any_picture_text,
             sections=sections,
             tables=tables,
-            parser_meta={"parser": "openpyxl", "sheets": sheet_names},
+            parser_meta=meta,
         )

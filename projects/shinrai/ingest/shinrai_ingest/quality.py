@@ -8,10 +8,24 @@ from __future__ import annotations
 
 from shinrai_ingest.chunker import Chunk
 
-LOW_OCR = 0.6
+# A page OCR read with a mean item confidence below this is one whose text should not be relied on. Measured 2026-10-12 through the
+# real engine: printed pages OCR read score 0.957–0.971, a handwritten deck 0.755–0.806 (its text came back as "Heuard" for
+# "Reward"), so the line sits between them; it used to be 0.6, which handwriting never reached.
+LOW_OCR = 0.85
+# The document is flagged when weak pages hold this share of the OCR items, even if the mean is fine (one handwritten page in
+# four is a document a reader should be warned about).
+LOW_OCR_WEAK_SHARE = 0.25
+# A page is called weak only when at least this many OCR items back its score: a caption or a logo read at 0.83 is not evidence
+# (three such pages were named next to the one genuinely weak page of a printed brochure). Unknown counts do not exempt a page.
+LOW_OCR_MIN_ITEMS = 3
+# A picture page (it carries an image) with less text than this, that OCR never read, is a page that was not read.
 SPARSE_PAGE_CHARS = 150
+# A page with fewer characters than this is blank, whatever else is on it.
+BLANK_PAGE_CHARS = 5
 _WARN_MAX = 16
 _PAGE_CAP = 64
+# Confidence is read for every page (a 78-page deck must not be judged on its first 64); only the LISTS in the card are capped.
+_CONF_CAP = 5000
 
 
 def build_quality_report(
@@ -26,10 +40,17 @@ def build_quality_report(
 ) -> dict:
     """Deterministic quality card. Always a dict (never None)."""
     meta = parser_meta if isinstance(parser_meta, dict) else {}
-    confs = _page_confidences(meta)
+    # One confidence per page (None where OCR read nothing), weighed by how many OCR items it rests on: a cover page read at
+    # 0.85 from three items must not outvote a page read at 0.96 from forty.
+    scored = [(i, c) for i, c in enumerate(_page_confidences(meta)) if c is not None]
+    weights = _page_ocr_items(meta)
+    total_weight = sum(_weight(weights, i) for i, _ in scored)
+    mean = sum(_weight(weights, i) * c for i, c in scored) / total_weight if total_weight else None
+    weak = [(i, c) for i, c in scored if c < LOW_OCR and _evidence(weights, i) >= LOW_OCR_MIN_ITEMS]
+    low = [i + 1 for i, _ in weak]
+    weak_weight = sum(_weight(weights, i) for i, _ in weak)
     chars = _chars_per_page(meta, page_segments, text, page_count)
     empty = _empty_pages(meta, chars)
-    low = [i + 1 for i, c in enumerate(confs) if c < LOW_OCR]
     detected, structured = _table_counts(chunks, tables)
 
     out: dict = {
@@ -40,8 +61,10 @@ def build_quality_report(
         "low_confidence_pages": low[:_PAGE_CAP],
         "warnings": [],
     }
-    if confs:
-        out["mean_confidence"] = round(sum(confs) / len(confs), 2)
+    if mean is not None:
+        out["mean_confidence"] = round(mean, 2)
+    if low:
+        out["low_confidence_page_count"] = len(low)  # the list above is capped; this is the true number
     if not ocr_used:
         out["reading_order_confidence"] = 1.0
 
@@ -50,8 +73,21 @@ def build_quality_report(
         warns.append("ocr_used")
     if empty:
         warns.append("sparse_pages")
-    if out.get("mean_confidence") is not None and out["mean_confidence"] < LOW_OCR:
+    if mean is not None and (mean < LOW_OCR or weak_weight / total_weight >= LOW_OCR_WEAK_SHARE):
         warns.append("low_ocr_confidence")
+    # The OCR server could not be reached, so image-only pages were never read: not a verdict on the document — it should
+    # be read again when OCR is back (the Core BE does that from the stored original).
+    if meta.get("ocr_unavailable") is True:
+        out["ocr_unavailable"] = True
+        warns.append("ocr_unavailable")
+    # Pages the first OCR pass dropped and a second, single-page read recovered (kept so the log and the card agree).
+    rescued = [v for v in (meta.get("rescued_pages") or []) if isinstance(v, int) and not isinstance(v, bool) and v >= 1]
+    if rescued:
+        out["rescued_pages"] = rescued[:_PAGE_CAP]
+    # Pages whose PICTURES (a certificate, a poster, a banner) were read on their own and added text the text layer lacked.
+    image_text_pages = [v for v in (meta.get("image_text_pages") or []) if isinstance(v, int) and not isinstance(v, bool) and v >= 1]
+    if image_text_pages:
+        out["image_text_pages"] = image_text_pages[:_PAGE_CAP]
     if detected > structured:
         warns.append("unparsed_tables")
     out["warnings"] = warns[:_WARN_MAX]
@@ -65,7 +101,7 @@ def stamp_ocr_confidence(
 ) -> list[Chunk]:
     """Copy parser OCR scores onto chunk meta. No-op without scores. Content untouched."""
     meta = parser_meta if isinstance(parser_meta, dict) else {}
-    pages = _page_confidences(meta)
+    pages = _page_confidences(meta)  # None entries: pages OCR read nothing on, whose chunks get no score
     mean = None
     if quality and isinstance(quality.get("mean_confidence"), (int, float)):
         mean = float(quality["mean_confidence"])
@@ -80,7 +116,8 @@ def stamp_ocr_confidence(
     return chunks
 
 
-def _page_confidences(meta: dict) -> list[float]:
+def _page_confidences(meta: dict) -> list[float | None]:
+    """The parser's confidence per page, positions kept: index = page - 1, None where OCR read nothing on that page."""
     raw = meta.get("ocr_page_confidence")
     if raw is None:
         raw = meta.get("page_confidence")
@@ -89,11 +126,31 @@ def _page_confidences(meta: dict) -> list[float]:
         if isinstance(one, (int, float)) and not isinstance(one, bool):
             return [max(0.0, min(1.0, float(one)))]
         return []
-    out: list[float] = []
-    for v in raw[:_PAGE_CAP]:
+    out: list[float | None] = []
+    for v in raw[:_CONF_CAP]:
         if isinstance(v, (int, float)) and not isinstance(v, bool):
             out.append(max(0.0, min(1.0, float(v))))
+        else:
+            out.append(None)
     return out
+
+
+def _page_ocr_items(meta: dict) -> list[int | None]:
+    """How many OCR items each page's confidence rests on (index = page - 1); empty when the parser did not say."""
+    raw = meta.get("ocr_page_items")
+    if not isinstance(raw, list):
+        return []
+    return [v if isinstance(v, int) and not isinstance(v, bool) and v > 0 else None for v in raw[:_CONF_CAP]]
+
+
+def _evidence(weights: list[int | None], index: int) -> float:
+    """How many OCR items stand behind a page's confidence; infinite when the parser did not say (never exempts a page)."""
+    return weights[index] if index < len(weights) and weights[index] else float("inf")
+
+
+def _weight(weights: list[int | None], index: int) -> int:
+    """The evidence behind one page's confidence: its OCR item count, or 1 when the parser gave none."""
+    return weights[index] if index < len(weights) and weights[index] else 1
 
 
 def _chars_per_page(
@@ -127,15 +184,28 @@ def _chars_per_page(
     return out
 
 
+def _page_set(raw: object) -> set[int]:
+    if not isinstance(raw, list):
+        return set()
+    return {v for v in raw[:_PAGE_CAP * 8] if isinstance(v, int) and not isinstance(v, bool) and v >= 1}
+
+
 def _empty_pages(meta: dict, chars: list[int]) -> list[int]:
-    raw = meta.get("low_density_pages")
-    if isinstance(raw, list) and raw:
-        pages: list[int] = []
-        for v in raw[:_PAGE_CAP]:
-            if isinstance(v, int) and not isinstance(v, bool) and v >= 1:
-                pages.append(v)
-        return pages
-    return [i + 1 for i, n in enumerate(chars) if n < SPARSE_PAGE_CHARS]
+    """1-based pages that were not read: practically blank, or a PICTURE page that OCR never read and that has little text.
+
+    Measured 2026-10-11 on a real store: "under 150 characters" called ten ordinary short documents — a one-slide deck, a short
+    contract, a small spreadsheet — empty. Being short is not being unread. What marks an unread page is a picture with nothing
+    read off it: the brochure's chart pages carried only a 24-character title. `image_pages` (pages holding an image) and
+    `ocr_pages` (pages OCR read) come from the parser; a format without them is judged on blank pages alone.
+    """
+    images = _page_set(meta.get("image_pages"))
+    read = _page_set(meta.get("ocr_pages"))
+    out: list[int] = []
+    for i, n in enumerate(chars):
+        page = i + 1
+        if n < BLANK_PAGE_CHARS or (n < SPARSE_PAGE_CHARS and page in images and page not in read):
+            out.append(page)
+    return out
 
 
 def _table_counts(chunks: list | None, tables: list | None) -> tuple[int, int]:

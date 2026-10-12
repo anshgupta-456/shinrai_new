@@ -13,12 +13,14 @@ rasterization + an explicit PIL.Image.MAX_IMAGE_PIXELS.
 from __future__ import annotations
 
 import io
+import math
+import os
 import zipfile
 
 import PIL.Image
 
 # ── constants (module-level so tests/mutants can see them) ──────────────────
-MAX_UPLOAD_BYTES = 20 * 1024 * 1024  # 413 beyond this
+MAX_UPLOAD_BYTES = 100 * 1024 * 1024  # 413 beyond this (the default; SHINRAI_INGEST_MAX_UPLOAD_MB overrides, see max_upload_bytes)
 MAX_DECOMPRESSED_BYTES = 200 * 1024 * 1024  # zip pre-expand inspection
 MAX_ZIP_MEMBERS = 5000
 MAX_PAGES = 5000
@@ -74,12 +76,30 @@ def require_ns(tenant_id: object, product: object) -> tuple[str, str]:
 
 
 # ── upload-shape guards ──────────────────────────────────────────────────────
+def max_upload_bytes() -> int:
+    """The upload cap in bytes: ``SHINRAI_INGEST_MAX_UPLOAD_MB`` when it is a positive number, else the default.
+
+    Read when used, not at import. The cap was a fixed 20 MB and a 22 MB, 78-page lecture deck was refused outright (none of
+    it read); a deck or a scan of a long contract is routinely larger. The Core BE reads the same setting, so the two layers
+    agree on what they accept. Page, pixel and decompression budgets still bound the work a large file can cost.
+    """
+    raw = os.environ.get("SHINRAI_INGEST_MAX_UPLOAD_MB", "").strip()
+    try:
+        mb = float(raw)
+    except ValueError:
+        return MAX_UPLOAD_BYTES
+    if not math.isfinite(mb) or mb <= 0:
+        return MAX_UPLOAD_BYTES
+    return int(mb * 1024 * 1024)
+
+
 def check_upload_size(data: bytes) -> None:
-    if len(data) > MAX_UPLOAD_BYTES:
+    cap = max_upload_bytes()
+    if len(data) > cap:
         raise GuardRejection(
             413,
-            f"file exceeds the {MAX_UPLOAD_BYTES // (1024 * 1024)}MB upload cap",
-            f"ファイルが上限 {MAX_UPLOAD_BYTES // (1024 * 1024)}MB を超えています",
+            f"file exceeds the {cap // (1024 * 1024)}MB upload cap",
+            f"ファイルが上限 {cap // (1024 * 1024)}MB を超えています",
         )
 
 

@@ -89,11 +89,13 @@ def test_ns_fail_closed_at_the_http_edge(app):
     assert r.status_code == 422
 
 
-def test_forbidden_format_and_oversize(app):
+def test_forbidden_format_and_oversize(app, monkeypatch):
     r = _post_ingest(app, files={"file": ("vec.svg", b"<svg/>")}, data=NS)
     assert r.status_code == 415
-    r = _post_ingest(app, files={"file": ("big.pdf", b"x" * (20 * 1024 * 1024 + 1))}, data=NS)
+    monkeypatch.setenv("SHINRAI_INGEST_MAX_UPLOAD_MB", "1")
+    r = _post_ingest(app, files={"file": ("big.pdf", b"x" * (1024 * 1024 + 1))}, data=NS)
     assert r.status_code == 413
+    assert "1MB" in r.text
 
 
 def test_plain_text_ingest(app):
