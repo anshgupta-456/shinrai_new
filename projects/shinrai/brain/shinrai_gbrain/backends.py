@@ -64,6 +64,13 @@ RERANK_MAX_CHARS = 4000
 # serve — ~1.1k tokens of English, and even worst-case CJK (1 token/char) stays
 # under. So the window needs no tokenizer to stay safe.
 EMBED_WINDOW_CHARS = 6000
+# …but the engine's batch is a DEPLOYMENT fact, not a constant: the model box on the laptop plane runs bge-m3 with a 512-token physical
+# batch, where even a 3000-character window is refused ("input (3002 tokens) is too large to process") and one such text used to fail the
+# whole document's index (503). So the engine's own refusal is honoured: that text is halved and each half embedded, recursively, then
+# pooled back into one vector. A text that fits costs exactly one call, as before.
+# Recursion is bounded by size alone: every cut lands within the middle eighth (the larger half is at most 5/8 of the text) and nothing
+# at or under this length is cut again, so a window of up to 96k characters takes at most ~15 levels.
+EMBED_MIN_SPLIT_CHARS = 64
 # Bounded cost: 16 windows = 96k chars in one chunk, far beyond any chunk the
 # ingest chunker emits (1000 default; the widest table seen was 14k). Past this
 # the tail IS dropped, and we say so in the log rather than fan out unbounded.
@@ -214,6 +221,29 @@ def split_embed_windows(
     return windows
 
 
+def _engine_says_too_large(exc: Exception) -> bool:
+    """The engine refused an input for its SIZE ("... is too large to process"), as opposed to being down or broken."""
+    response = getattr(exc, "response", None)
+    if response is None:
+        return False
+    try:
+        body = (response.text or "").lower()
+    except Exception:  # noqa: BLE001 — an unreadable body is not evidence of anything
+        return False
+    return "too large" in body
+
+
+def _halve(text: str) -> tuple[str, str]:
+    """Cut a text in two near its middle, at a line break (then a space) when one is close, else mid-text (CJK has neither)."""
+    mid = len(text) // 2
+    window = max(len(text) // 8, 1)
+    for ch in ("\n", " "):
+        cut = text.rfind(ch, mid - window, mid + window)
+        if cut > 0:
+            return text[: cut + 1], text[cut + 1 :] or " "
+    return text[:mid], text[mid:] or " "
+
+
 class EmbedClient:
     def __init__(self, base_url: str | None = None, backend: str | None = None):
         self.base_url = (base_url or os.environ.get(EMBED_URL_ENV, "")).rstrip("/")
@@ -286,7 +316,15 @@ class EmbedClient:
                     if headers:
                         kwargs["headers"] = headers
                     res = client.post(f"{self.base_url}/v1/embeddings", **kwargs)
-                    res.raise_for_status()
+                    try:
+                        res.raise_for_status()
+                    except httpx.HTTPStatusError as exc:
+                        if not _engine_says_too_large(exc):
+                            raise
+                        # One text in this batch is over the engine's batch: embed each on its own, halving the ones it refuses.
+                        for text in batch:
+                            vecs.append(self._embed_text_adaptive(client, text, headers))
+                        continue
                     data = res.json().get("data")
                     if not isinstance(data, list) or len(data) != len(batch):
                         raise EmbedUnavailable("embed backend returned a malformed batch")
@@ -300,6 +338,33 @@ class EmbedClient:
         except Exception as exc:  # noqa: BLE001 — network/json/HTTP, all one fate
             raise EmbedUnavailable(f"embed backend failed: {exc}") from exc
         return vecs
+
+    def _embed_text_adaptive(self, client, text: str, headers: dict) -> list[float]:
+        """One text → one vector, halving it (and pooling the halves, weighted by length) for as long as the engine calls it too large."""
+        kwargs: dict = {"json": {"input": [text]}}
+        if headers:
+            kwargs["headers"] = headers
+        res = client.post(f"{self.base_url}/v1/embeddings", **kwargs)
+        try:
+            res.raise_for_status()
+        except httpx.HTTPStatusError as exc:
+            if not _engine_says_too_large(exc) or len(text) <= EMBED_MIN_SPLIT_CHARS:
+                raise
+            left, right = _halve(text)
+            parts = [
+                (np.asarray(self._embed_text_adaptive(client, left, headers), dtype=np.float32), len(left)),
+                (np.asarray(self._embed_text_adaptive(client, right, headers), dtype=np.float32), len(right)),
+            ]
+            pooled = np.zeros_like(parts[0][0])
+            for vec, weight in parts:
+                norm = float(np.linalg.norm(vec)) or 1.0
+                pooled += (vec / norm) * max(weight, 1)
+            return pooled.tolist()
+        data = res.json().get("data")
+        emb = data[0].get("embedding") if isinstance(data, list) and len(data) == 1 and isinstance(data[0], dict) else None
+        if not isinstance(emb, list) or not emb:
+            raise EmbedUnavailable("embed backend returned an empty vector")
+        return emb
 
     def _embed_spark(self, texts: list[str]) -> list[list[float]]:
         """Spark Phase 3 ABI: one text per ``POST /v1/embed`` (no product-side batching)."""
