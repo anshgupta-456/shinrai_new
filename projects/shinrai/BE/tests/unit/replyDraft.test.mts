@@ -10,16 +10,21 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import type { AnswerCitation } from "../../../events/protocol.ts";
+import { replyDraftSig } from "../../src/lib/prompts.ts";
 import {
     __test,
     autoDraftEnabled,
+    bodyIsInLanguage,
+    DraftRefused,
     finalizeDraft,
+    localizePlaceholders,
     placeholdersIn,
     replyLanguage,
     replyTarget,
     retrievalQuery,
     selectSources,
     stripQuoted,
+    unsupportedCommitments,
     unverifiedFigures,
 } from "../../src/lib/google/replyDraft.ts";
 
@@ -302,4 +307,301 @@ test("background drafting is Corporate/Education only and has an off switch", ()
     assert.equal(autoDraftEnabled("education", {}), true);
     assert.equal(autoDraftEnabled("factory", {}), false);
     assert.equal(autoDraftEnabled("corporate", { SHINRAI_AUTO_REPLY_DRAFTS: "0" }), false);
+});
+
+test("an English reply gets English placeholders; a Japanese one keeps its own", () => {
+    const jp = "Best regards,\n\n【氏名】\n【会社名】\n【要確認：納期】";
+    assert.equal(localizePlaceholders(jp, "en"), "Best regards,\n\n[Your name]\n[Company]\n[TBD: 納期]");
+    assert.equal(localizePlaceholders(jp, "ja"), jp);
+    const d = finalizeDraft({
+        raw: JSON.stringify({ body: "Dear Mr. Carter,\n\nThanks.\n\n【氏名】", missing: [] }),
+        sources: SOURCES,
+        evidence: "",
+        language: "en",
+    })!;
+    assert.equal(d.body.includes("【"), false);
+    assert.deepEqual(d.missing, ["[Your name]"]);
+});
+
+test("[Your company] counts as a placeholder the human must fill", () => {
+    assert.deepEqual(placeholdersIn("Regards,"+String.fromCharCode(10)+"[Your name]"+String.fromCharCode(10)+"[Your company]"), ["[Your name]", "[Your company]"]);
+});
+
+// ── 2026-10-10: live defects ───────────────────────────────────────────────────────────────────────────────────
+
+test("list numbering and the month in 11月28日 are not unverified figures; a wrong day still is", () => {
+    const evidence = "Delivery due by 28 November 2026. 300 units at 4,250 yen.";
+    assert.deepEqual(unverifiedFigures("1. The delivery is due 28 November.\n2) The order is 300 units.", evidence), []);
+    assert.deepEqual(unverifiedFigures("納期は11月28日、数量300個です。", evidence), []);
+    assert.deepEqual(unverifiedFigures("納期は11 月 28 日です。", evidence), []);
+    assert.deepEqual(unverifiedFigures("納期は11月29日です。", evidence), ["29"], "the day is still checked");
+    assert.deepEqual(unverifiedFigures("There are 12 units.", evidence), ["12"], "a bare number is still checked");
+    assert.deepEqual(unverifiedFigures("Item 3. costs 5,000 yen.", evidence), ["3", "5,000"], "only a LINE-opening numeral is list numbering");
+});
+
+test("a draft is checked against the language it must be in", () => {
+    assert.equal(bodyIsInLanguage("Dear Mr. Carter,\n\nThank you for your message.\n\n[Your name]", "en"), true);
+    assert.equal(bodyIsInLanguage("いつもお世話になっております。\n\nご連絡ありがとうございます。\n\n【氏名】", "en"), false);
+    assert.equal(bodyIsInLanguage("いつもお世話になっております。\n\nご連絡ありがとうございます。", "ja"), true);
+    assert.equal(bodyIsInLanguage("Dear Mr. Carter, thank you.", "ja"), false);
+    // Japanese with product codes and an English name is still Japanese; English with one Japanese company name is still English.
+    assert.equal(bodyIsInLanguage("Quasar-9 PO-4471 の件、ご連絡ありがとうございます。納期は後ほど確認いたします。", "ja"), true);
+    assert.equal(bodyIsInLanguage("Dear team, thank you for the order from 北斗バルブ. We will confirm the schedule shortly.", "en"), true);
+});
+
+test("each language gets its own prompt: no Japanese in the English one, no cross-language examples", () => {
+    const en = replyDraftSig("en").instruction;
+    const ja = replyDraftSig("ja").instruction;
+    assert.doesNotMatch(en, /[぀-ヿ㐀-鿿]/, "the English prompt must hold no Japanese to imitate");
+    assert.match(ja, /いつもお世話になっております/);
+    assert.match(ja, /【要確認：/);
+    assert.doesNotMatch(ja, /\[TBD/);
+    assert.match(en, /\[TBD: /);
+    for (const p of [en, ja]) {
+        assert.match(p, /\{ui_locale\}/);
+        assert.match(p, /Never commit the company/);
+        assert.match(p, /EXAMPLE/);
+    }
+});
+
+test("an automated sender is refused, with a code the route turns into 422", () => {
+    const e = new DraftRefused("automated_sender");
+    assert.equal(e.code, "automated_sender");
+    assert.ok(e instanceof Error);
+});
+
+// ── promises no source states ──────────────────────────────────────────────────────────────────────────────────
+
+test("a firm promise to send, ship or deliver that no source states is flagged (English)", () => {
+    const body =
+        "Dear Mr. Carter,\n\nThank you for your message. We will send the updated invoice once the schedule is confirmed. " +
+        "The delivery will be made in a single batch. We can ship before 30 October.\n\nBest regards,\n[Your name]";
+    assert.deepEqual(unsupportedCommitments(body), [
+        "We will send the updated invoice once the schedule is confirmed.",
+        "The delivery will be made in a single batch.",
+        "We can ship before 30 October.",
+    ]);
+});
+
+test("a follow-up promise, a sourced statement and a placeholder are not flagged", () => {
+    assert.deepEqual(unsupportedCommitments("I will confirm these details as soon as they are finalized."), []);
+    assert.deepEqual(unsupportedCommitments("We will get back to you shortly, and let you know the plan."), []);
+    assert.deepEqual(unsupportedCommitments("We will provide an update shortly. We'll look into it and revert."), []);
+    assert.deepEqual(unsupportedCommitments("Delivery will be completed by 20 November 2026 [1]."), [], "a source states it");
+    assert.deepEqual(unsupportedCommitments("The shipment will be sent on [TBD: ship date]."), [], "a visible gap, not a promise");
+    assert.deepEqual(unsupportedCommitments("Thank you for your order. Our records show a ship date of 12 March [1]."), []);
+});
+
+test("a firm promise in Japanese is flagged; keigo courtesy and 'we will check' are not", () => {
+    const body =
+        "いつもお世話になっております。\n\n別途、請求書をお送りいたします。11月28日に一括で出荷いたします。\n\n" +
+        "社内にて確認の上、改めてご連絡いたします。\n何卒よろしくお願い申し上げます。\n【氏名】";
+    assert.deepEqual(unsupportedCommitments(body), ["別途、請求書をお送りいたします。", "11月28日に一括で出荷いたします。"]);
+    assert.deepEqual(unsupportedCommitments("納期は11月28日です[1]。当日中に発送いたします[1]。"), [], "sourced");
+    assert.deepEqual(unsupportedCommitments("出荷日は【要確認：出荷日】に発送いたします。"), [], "a placeholder marks the gap");
+});
+
+test("a long answer reports at most five promises, each a bounded sentence", () => {
+    const body = Array.from({ length: 9 }, (_, i) => `We will ship order ${i} tomorrow.`).join(" ");
+    const out = unsupportedCommitments(body);
+    assert.equal(out.length, 5);
+    assert.ok(unsupportedCommitments("We will ship " + "x".repeat(400) + ".")[0]!.length <= 160);
+});
+
+// A corpus, not an anecdote: the first detector knew nine verbs and was tested on the three sentences it was written
+// from. These are the commitments a reply to a customer actually makes (price, terms, deadlines, acceptance, remedies)
+// and the harmless sentences every reply also contains. Every sentence is run on its own, so one miss names itself.
+const PROMISES_EN = [
+    "We will waive the late fee.",
+    "We'll extend the payment deadline by two weeks.",
+    "We will offer you a 10% discount.",
+    "I will make sure the order arrives by Friday.",
+    "We guarantee delivery within three business days.",
+    "We will replace the damaged units at no charge.",
+    "You will receive the goods by the end of next week.",
+    "We can provide a volume discount.",
+    "We will reduce the unit price to 4,000 JPY.",
+    "The order will arrive on Monday.",
+    "We will hold the stock until the 30th.",
+    "We'll cover the shipping costs.",
+    "We will complete the work by the end of the month.",
+    "We are able to deliver all 500 units next week.",
+    "We will expedite the shipment.",
+    "We commit to a delivery date of 12 March.",
+    "We will reserve 200 units for you.",
+    "Payment terms will be extended to 60 days.",
+    "We confirm your order of 500 units.",
+    "We agree to the revised price.",
+    "We accept your proposal.",
+    "We will review your request and ship it tomorrow.",
+    "Please be assured that we will refund the full amount.",
+    "We would be happy to waive the fee.",
+];
+const PROMISES_JA = [
+    "値引きさせていただきます。",
+    "納期を延長いたします。",
+    "無償で交換いたします。",
+    "11月30日までに対応いたします。",
+    "ご注文を承ります。",
+    "納期はお約束いたします。",
+    "全数を翌週中にお届けできます。",
+    "返金対応を行います。",
+    "価格は4,000円に変更いたします。",
+    "ご要望の仕様で製作いたします。",
+    "送料は弊社で負担いたします。",
+    "在庫を確保いたします。",
+    "品質を保証いたします。",
+    "来週中に納品いたします。",
+];
+const HARMLESS_EN = [
+    "Thank you for your email.",
+    "We will get back to you by Friday.",
+    "We will review your request and let you know.",
+    "I will check with our logistics team.",
+    "We will be in touch shortly.",
+    "We look forward to working with you.",
+    "Please find the details below.",
+    "We will be happy to answer any questions.",
+    "Please let us know if you have any questions.",
+    "We will discuss this internally and revert.",
+    "We appreciate your patience.",
+    "Could you confirm the delivery address?",
+    "We confirm receipt of your email.",
+    "I will confirm the details as soon as they are finalized.",
+    "We will keep you posted.",
+    "I'll follow up with the warehouse and update you.",
+    "Our team will look into this and respond.",
+    "We apologize for the inconvenience.",
+    "We will provide an update shortly.",
+    "I will be happy to discuss this further.",
+];
+const HARMLESS_JA = [
+    "お問い合わせありがとうございます。",
+    "ご確認のほどよろしくお願いいたします。",
+    "確認の上、ご連絡いたします。",
+    "社内で検討いたします。",
+    "担当者に確認いたします。",
+    "対応につきましては改めてご連絡いたします。",
+    "詳細が決まり次第、お知らせいたします。",
+    "ご不明な点がございましたらお知らせください。",
+    "何卒よろしくお願い申し上げます。",
+    "状況を確認し、改めてご報告いたします。",
+];
+
+// A second batch, written after the first detector was tuned and run BEFORE any fix to it: 27 of 30 commitments caught,
+// 28 of 30 harmless sentences clean. The five that failed are in here now.
+PROMISES_EN.push(
+    "Our warehouse will ship the remaining units on Friday.",
+    "We will send you a revised quotation with the new price.",
+    "I'll arrange for a replacement to be sent right away.",
+    "We can offer net-60 payment terms for this order.",
+    "We will credit your account for the difference.",
+    "I will personally make sure this is resolved by Monday.",
+    "We will issue a corrected invoice.",
+    "We'd be glad to accommodate the earlier delivery.",
+    "We will deliver the full order in two batches.",
+    "Rest assured, we will reimburse the shipping fee.",
+    "We will have the samples ready by next Tuesday.",
+    "The refund will be processed within 5 business days.",
+    "We will honor the original price.",
+    "We are pleased to offer a 5% discount on your next order.",
+    "We will fulfil the order in full.",
+    "Your replacement will arrive on Thursday.",
+    "We accept your terms.",
+    "We approve the change request.",
+    "We shall dispatch the goods immediately.",
+    "We will provide the signed contract by Friday.",
+    "We will arrange a meeting and ship the goods tomorrow.",
+);
+PROMISES_JA.push(
+    "追加分は来週中に発送いたします。",
+    "ご指定の納期で対応させていただきます。",
+    "代替品を無料でお送りいたします。",
+    "請求書を修正のうえ再発行いたします。",
+    "本件は弊社で費用を負担いたします。",
+    "納期は厳守いたします。",
+    "全額返金いたします。",
+    "来週月曜日までに納品いたします。",
+    "ご希望の数量を確保いたします。",
+    "価格を10%値引きいたします。",
+);
+HARMLESS_EN.push(
+    "I hope this email finds you well.",
+    "We will look into the matter and get back to you with an update.",
+    "Could you please send us the purchase order number?",
+    "Please send the invoice to the address below.",
+    "If you can ship by Monday, please let us know.",
+    "We cannot ship before the 30th.",
+    "We are unable to offer a discount at this time.",
+    "We will not be able to deliver by Friday.",
+    "I will be in the office on Tuesday.",
+    "We will try to ship by Friday.",
+    "We will check whether we can ship earlier.",
+    "I'll discuss the request with my manager.",
+    "Our team will review the contract and revert.",
+    "We will share the meeting notes after the call.",
+    "We will send you a calendar invitation.",
+    "Thanks for confirming the delivery address.",
+    "I confirm that I received the attachment.",
+    "We will schedule a call to go over the details.",
+    "We will arrange a meeting next week.",
+    "We value your business and look forward to hearing from you.",
+);
+HARMLESS_JA.push(
+    "ご注文ありがとうございます。",
+    "資料をお送りいただけますでしょうか。",
+    "ご用意いただけますようお願いいたします。",
+    "担当者より改めてご連絡いたします。",
+    "内容を確認のうえ、折り返しご連絡いたします。",
+    "何かご不明な点がございましたら、お気軽にお問い合わせください。",
+    "お手数ですが、送付先をご確認ください。",
+    "社内で調整のうえ、回答いたします。",
+    "ご迷惑をおかけし申し訳ございません。",
+    "ご提案の件、検討いたします。",
+);
+
+// Each pair pins one rule: what a rule lets through must have a sentence that would be wrong without it.
+PROMISES_EN.push(
+    "We will prepare the quotation by Friday.",
+    "We will send the contract and arrange a call.",
+    "We will send you the agenda, and then ship the sample.",
+);
+PROMISES_JA.push("月末までに作成いたします。");
+HARMLESS_EN.push(
+    "An update will be provided shortly.",
+    "You will receive an update by Friday.",
+    "We will be ready to discuss the schedule.",
+    "We will prepare a response.",
+);
+HARMLESS_JA.push("ご用意できますか。", "資料を作成いたします。");
+
+test("the promises a customer reply really makes are flagged (English)", () => {
+    const missed = PROMISES_EN.filter((s) => unsupportedCommitments(s).length !== 1);
+    assert.deepEqual(missed, []);
+});
+
+test("the promises a customer reply really makes are flagged (Japanese)", () => {
+    const missed = PROMISES_JA.filter((s) => unsupportedCommitments(s).length !== 1);
+    assert.deepEqual(missed, []);
+});
+
+test("the sentences every reply contains are not flagged", () => {
+    const wrong = [...HARMLESS_EN, ...HARMLESS_JA].filter((s) => unsupportedCommitments(s).length !== 0);
+    assert.deepEqual(wrong, []);
+});
+
+test("a promise that a source states or a placeholder marks is still not flagged, whatever its wording", () => {
+    for (const s of [...PROMISES_EN, ...PROMISES_JA]) {
+        assert.deepEqual(unsupportedCommitments(s.replace(/([.。])$/, " [1]$1")), [], `sourced: ${s}`);
+        assert.deepEqual(unsupportedCommitments(s.replace(/([.。])$/, " [TBD: detail]$1")), [], `placeholder: ${s}`);
+    }
+});
+
+test("finalizeDraft reports the promises and keeps citations out of them", () => {
+    const raw = JSON.stringify({
+        body: "Dear Mr. Carter,\n\nDelivery is due by 20 November 2026 [1]. We will send the updated invoice shortly.\n\n[Your name]",
+        missing: [],
+    });
+    const d = finalizeDraft({ raw, sources: SOURCES, evidence: "20 November 2026", language: "en" })!;
+    assert.deepEqual(d.unsupported_commitments, ["We will send the updated invoice shortly."]);
 });

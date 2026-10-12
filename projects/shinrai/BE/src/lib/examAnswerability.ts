@@ -33,8 +33,75 @@ import { getDb } from "../db/shinraiDb.ts";
 import type { Product } from "./product.ts";
 
 const GENIUS_TIMEOUT_MS = 120_000;
-/** Source excerpt budget for the pass — clipped, never summarized by a model. */
+/** Source text one call sees — clipped, never summarized by a model. */
 const SOURCE_CLIP_CHARS = 16_000;
+/** A longer source is read in windows of that size (this many at most: ~128k characters). */
+export const ANSWERABILITY_MAX_WINDOWS = 8;
+/** Consecutive windows share this much text, so evidence that straddles a cut is whole in one of them. */
+const WINDOW_OVERLAP_CHARS = 1_000;
+
+/**
+ * The source as windows of at most SOURCE_CLIP_CHARS, cut at a line end when one is near, overlapping a little. This
+ * replaces a single clip: a question drawn from text past the first 16,000 characters was flagged "not derivable from
+ * the source" — a false alarm on every long chapter. `covered` is how much of the source the windows reach.
+ */
+export function planSourceWindows(
+    text: string,
+    size = SOURCE_CLIP_CHARS,
+    overlap = WINDOW_OVERLAP_CHARS,
+    maxWindows = ANSWERABILITY_MAX_WINDOWS,
+): { windows: string[]; covered: number } {
+    if (text.length <= size) return { windows: [text], covered: text.length };
+    const windows: string[] = [];
+    let start = 0;
+    let covered = 0;
+    while (start < text.length && windows.length < maxWindows) {
+        let end = Math.min(text.length, start + size);
+        if (end < text.length) {
+            const lineEnd = text.lastIndexOf("\n", end);
+            if (lineEnd > start + size * 0.8) end = lineEnd; // a break near the end of the window
+        }
+        windows.push(text.slice(start, end));
+        covered = end;
+        if (end >= text.length) break;
+        start = Math.max(end - overlap, start + 1); // always moves forward
+    }
+    return { windows, covered };
+}
+
+type AnswerabilityReply = { derivable: boolean; choice: string | null };
+
+/**
+ * One reply per question from the replies of every window (`null` = a window that answered nothing).
+ *   - derivable in ANY window → derivable; the keyed letter wins if any window chose it, else the commonest letter;
+ *   - "not derivable" only when EVERY window answered the question and none could derive it;
+ *   - otherwise no reply for that question — a window that failed or skipped it is not evidence either way.
+ * Over a single window this is exactly the old one-call behaviour.
+ */
+export function mergeWindowReplies(
+    items: Checkable[],
+    windowReplies: Array<Map<number, AnswerabilityReply> | null>,
+): Map<number, AnswerabilityReply> {
+    const out = new Map<number, AnswerabilityReply>();
+    items.forEach((it, i) => {
+        const n = i + 1;
+        const rows = windowReplies.map((m) => m?.get(n));
+        const letters = rows.filter((r): r is AnswerabilityReply => !!r && r.derivable && r.choice !== null).map((r) => r.choice!);
+        if (letters.length > 0) {
+            if (letters.includes(it.keyedLetter)) {
+                out.set(n, { derivable: true, choice: it.keyedLetter });
+                return;
+            }
+            const tally = new Map<string, number>();
+            for (const l of letters) tally.set(l, (tally.get(l) ?? 0) + 1);
+            const top = [...tally.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))[0]![0];
+            out.set(n, { derivable: true, choice: top });
+            return;
+        }
+        if (rows.length > 0 && rows.every((r) => r !== undefined)) out.set(n, { derivable: false, choice: null });
+    });
+    return out;
+}
 
 export function answerabilityEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
     return (env.SHINRAI_EXAM_ANSWERABILITY ?? "1").trim() !== "0";
@@ -58,6 +125,11 @@ export interface ExamAnswerabilityVerdict {
     skipped_no_keyed_choice: number;
     skipped_over_cap: number;
     source_chars: number;
+    /** How many windows the source was read in, and how much of it they reached (absent on older verdicts). */
+    source_windows?: number;
+    source_covered_chars?: number;
+    /** True when the source is longer than the budget: the checked part is a prefix, so a "not inferable" is weaker. */
+    source_partial?: boolean;
 }
 
 function letterOf(i: number): string {
@@ -136,6 +208,7 @@ export function verdictFrom(
     replies: Map<number, { derivable: boolean; choice: string | null }>,
     skipped: { skipped_free_text: number; skipped_no_keyed_choice: number; skipped_over_cap: number },
     sourceChars: number,
+    coverage?: { windows: number; covered: number },
 ): ExamAnswerabilityVerdict {
     const flagged: AnswerabilityFlag[] = [];
     let verified = 0;
@@ -163,7 +236,41 @@ export function verdictFrom(
         flagged,
         ...skipped,
         source_chars: sourceChars,
+        ...(coverage
+            ? {
+                  source_windows: coverage.windows,
+                  source_covered_chars: coverage.covered,
+                  source_partial: coverage.covered < sourceChars,
+              }
+            : {}),
     };
+}
+
+/**
+ * The source-grounded pass over the whole source: one model call per window (same questions each time), merged.
+ * `null` = no window produced an answer — the caller then writes NOTHING (an empty check is never a clean bill).
+ */
+export async function runAnswerabilityPass(opts: {
+    checkable: Checkable[];
+    skipped: { skipped_free_text: number; skipped_no_keyed_choice: number; skipped_over_cap: number };
+    sourceText: string;
+    ask: (messages: LlmMessage[]) => Promise<string>;
+}): Promise<ExamAnswerabilityVerdict | null> {
+    const { windows, covered } = planSourceWindows(opts.sourceText);
+    const replies: Array<Map<number, AnswerabilityReply> | null> = [];
+    for (const w of windows) {
+        let content = "";
+        try {
+            content = await opts.ask(passMessages(opts.checkable, w));
+        } catch {
+            content = "";
+        }
+        const parsed = parseAnswerabilityReply(content, opts.checkable.length);
+        replies.push(parsed.size > 0 ? parsed : null);
+    }
+    const merged = mergeWindowReplies(opts.checkable, replies);
+    if (merged.size === 0) return null; // the E-015 rule: no verdict ≠ clean
+    return verdictFrom(opts.checkable, merged, opts.skipped, opts.sourceText.length, { windows: windows.length, covered });
 }
 
 function handleFor(tenant: string, product: Product) {
@@ -212,7 +319,6 @@ export function checkExamAnswerability(opts: {
         const { checkable, ...skipped } = selectCheckable(questions);
         if (checkable.length === 0) return;
 
-        const msgs = passMessages(checkable, sourceText);
         const llmOpts: LlmOpts = {
             fast: false, // correctness-critical → the genius lane, like grading
             json: true,
@@ -221,8 +327,7 @@ export function checkExamAnswerability(opts: {
             seed: 60_089,
             timeoutMs: GENIUS_TIMEOUT_MS,
         };
-        let content = "";
-        try {
+        const ask = async (msgs: LlmMessage[]): Promise<string> => {
             const viaSeam = await seamComplete({
                 surface: "exam.answerability",
                 messages: msgs,
@@ -235,14 +340,10 @@ export function checkExamAnswerability(opts: {
                 tenantId: tenant,
                 product,
             });
-            content = viaSeam.ok ? viaSeam.text : await llmComplete(msgs, llmOpts);
-        } catch {
-            content = "";
-        }
-        const replies = parseAnswerabilityReply(content, checkable.length);
-        if (replies.size === 0) return; // the E-015 rule: no verdict ≠ clean
-
-        const verdict = verdictFrom(checkable, replies, skipped, sourceText.length);
+            return viaSeam.ok ? viaSeam.text : await llmComplete(msgs, llmOpts);
+        };
+        const verdict = await runAnswerabilityPass({ checkable, skipped, sourceText, ask });
+        if (!verdict) return; // the E-015 rule: no verdict ≠ clean
         try {
             mergeApprovalMeta(handleFor(tenant, product), draftId, { answerability: verdict });
         } catch (err) {

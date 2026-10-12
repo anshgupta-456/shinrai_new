@@ -23,6 +23,14 @@ import { identityExcerptFromChunks, withIdentityIndexArgs } from "../lib/identit
 import { buildTranscriptIR, persistTranscriptBlob } from "../lib/meetingTranscript.ts";
 import { indexTranscriptRow } from "../lib/transcriptBrainIndex.ts";
 import { postTranscription } from "../lib/asrTranscribe.ts";
+import {
+    MAX_DOCUMENT_RETRIES,
+    describeTransportError,
+    isTransientStatus,
+    retryDelayMs,
+    retryableFailureMeta,
+} from "../lib/jobRetry.ts";
+import { postLongForm } from "../lib/longPost.ts";
 import { qwen9bDocChunks } from "../lib/qwen9bDoc.ts";
 import { pixelragDocChunks } from "../lib/pixelragDoc.ts";
 import {
@@ -35,6 +43,7 @@ import { knowledgeIngestMeta, mergeKnowledgeMeta } from "../lib/knowledgeGate.ts
 import { agentParallelism } from "../lib/agentParallelism.ts";
 import { maybeQueueExamDraft, maybeQueueSubmissionGrade } from "../lib/educationRoutines.ts";
 import { extractedTextFromChunks } from "../lib/extractedText.ts";
+import { maxUploadBytes } from "../lib/uploadLimit.ts";
 import {
     isLocalFirst,
     LocalFirstConfigError,
@@ -44,8 +53,14 @@ import {
     productOcrBaseUrl,
 } from "../lib/localFirst/index.ts";
 
-const MAX_UPLOAD_BYTES = 25 * 1024 * 1024;
-const SIDECAR_TIMEOUT_MS = 300_000;
+// How long one document may take in the parser. OCR reads a page in ~10 s on the GPU box and the OCR server takes one page at
+// a time, so a 100-page scan is ~17 min; the old 5 minutes (which fetch would not have honoured past 300 s anyway) turned
+// every long document into "the document parser could not be reached". Read when used, so SHINRAI_INGEST_TIMEOUT_MS from
+// BE/.env applies.
+function sidecarTimeoutMs(): number {
+    const n = Number(process.env.SHINRAI_INGEST_TIMEOUT_MS);
+    return Number.isFinite(n) && n > 0 ? n : 20 * 60_000;
+}
 const BRAIN_TIMEOUT_MS = 120_000;
 const MAX_INDEX_CHUNKS = 400;
 const SUPPORTED_DOCUMENT_EXTS = new Set([
@@ -163,6 +178,8 @@ export function resumeAudioIngest(opts: {
     fileId: string;
     filename: string;
     bytes: Buffer;
+    /** Set by the retry sweep (lib/interruptedJobs.ts): which try this is. */
+    retryCount?: number;
 }): Promise<void> {
     return audioIngestJob({ ...opts, blobOk: true });
 }
@@ -188,7 +205,7 @@ export function ingestDocumentBytes(opts: {
     const { tenant, product, fileId, bytes } = opts;
     const filename = opts.filename.slice(0, 200);
     const ext = extOf(filename);
-    if (!SUPPORTED_DOCUMENT_EXTS.has(ext) || bytes.length === 0 || bytes.length > MAX_UPLOAD_BYTES) return null;
+    if (!SUPPORTED_DOCUMENT_EXTS.has(ext) || bytes.length === 0 || bytes.length > maxUploadBytes()) return null;
     if (isLocalFirst()) return null;
     try {
         const h = openMirrorStore(tenant, product);
@@ -377,8 +394,9 @@ async function audioIngestJob(opts: {
     filename: string;
     bytes: Buffer;
     blobOk: boolean;
+    retryCount?: number;
 }): Promise<void> {
-    const { tenant, product, fileId, filename, bytes, blobOk } = opts;
+    const { tenant, product, fileId, filename, bytes, blobOk, retryCount } = opts;
     const h = openMirrorStore(tenant, product as never);
     const setMeta = (meta: Record<string, unknown>) => {
         try {
@@ -391,23 +409,39 @@ async function audioIngestJob(opts: {
             /* status best-effort */
         }
     };
-    const blobMeta = blobOk ? { blob_ext: extOf(filename) } : {};
+    // Each update replaces the whole meta, so a retried job restates its count every time.
+    const counts = retryCount ? { retry_count: retryCount } : {};
+    const blobMeta = { ...(blobOk ? { blob_ext: extOf(filename) } : {}), ...counts };
+    // A transcriber that was DOWN, BUSY or TIMED OUT says nothing about the recording: fail it as retryable and the
+    // sweep (lib/interruptedJobs.ts) runs this job again from the stored original. One the transcriber READ and refused
+    // (a 4xx) is final. Before 2026-10-10 every failure here was final, so one dropped connection lost the recording.
+    const failRetryable = (reason: string) => setMeta({ ...blobMeta, ...retryableFailureMeta(reason, retryCount) });
     try {
-        const r = await postTranscription(
-            `${asrUrl()}/transcribe`,
-            () => {
-                const form = new FormData();
-                form.set("tenant_id", tenant);
-                form.set("product", product);
-                form.set("language", "auto");
-                form.set("diarize", "1");
-                form.set("file", new Blob([new Uint8Array(bytes)]), filename);
-                return form;
-            },
-            ASR_TIMEOUT_MS,
-        );
+        let r: Response;
+        try {
+            r = await postTranscription(
+                `${asrUrl()}/transcribe`,
+                () => {
+                    const form = new FormData();
+                    form.set("tenant_id", tenant);
+                    form.set("product", product);
+                    form.set("language", "auto");
+                    form.set("diarize", "1");
+                    form.set("file", new Blob([new Uint8Array(bytes)]), filename);
+                    return form;
+                },
+                ASR_TIMEOUT_MS,
+            );
+        } catch (err) {
+            // eslint-disable-next-line no-console
+            console.error("[ingest-audio] transcriber unreachable:", err);
+            failRetryable(describeTransportError(err));
+            return;
+        }
         if (!r.ok) {
-            setMeta({ ...blobMeta, status: "failed", reason: `asr ${r.status}` });
+            const reason = `asr ${r.status}`;
+            if (isTransientStatus(r.status)) failRetryable(reason);
+            else setMeta({ ...blobMeta, status: "failed", reason });
             return;
         }
         const out = (await r.json()) as {
@@ -469,9 +503,7 @@ async function audioIngestJob(opts: {
 }
 
 /** Wait before the n-th retry (n = retries so far): 5 min, doubling, capped at 6 h (lib/interruptedJobs.ts runs them). */
-export function documentRetryDelayMs(retriesSoFar: number): number {
-    return Math.min(5 * 60_000 * 2 ** retriesSoFar, 6 * 3600_000);
-}
+export const documentRetryDelayMs = retryDelayMs;
 
 async function documentIngestJob(opts: QueuedDocumentJob): Promise<void> {
     const { tenant, product, fileId, filename, kind, folder, bytes, blobExt, resumeCount, retryCount } = opts;
@@ -518,11 +550,8 @@ async function documentIngestJob(opts: QueuedDocumentJob): Promise<void> {
         form.set("file", new Blob([new Uint8Array(bytes)]), filename);
         let r: Response;
         try {
-            r = await fetch(`${sidecarUrl()}/ingest`, {
-                method: "POST",
-                body: form,
-                signal: AbortSignal.timeout(SIDECAR_TIMEOUT_MS),
-            });
+            // NOT global fetch: it gives up on a response that takes over 300 s whatever the signal says (lib/longPost.ts).
+            r = await postLongForm(`${sidecarUrl()}/ingest`, form, sidecarTimeoutMs(), "document parsing");
         } catch {
             failRetryable("the document parser could not be reached");
             return;
@@ -626,8 +655,25 @@ async function documentIngestJob(opts: QueuedDocumentJob): Promise<void> {
             }
         }
         const extracted = extractedTextFromChunks(chunks);
+        // The parser ANSWERED, but its OCR server could not be reached: what the text layer held is indexed and searchable now,
+        // while the pages that are only images (charts, scans) were never read. That says nothing about the document, so it
+        // is read again when `retry_at` comes (the sweep, lib/interruptedJobs.ts) — up to the same limit as any retry.
+        const ocrDown = (sidecarQuality(parsed) as { ocr_unavailable?: unknown } | undefined)?.ocr_unavailable === true;
+        const ocrAgain = ocrDown && (retryCount ?? 0) < MAX_DOCUMENT_RETRIES;
+        const ocrNote = !ocrDown
+            ? {}
+            : ocrAgain
+              ? {
+                    ocr_pending: true,
+                    reason: "OCR was unavailable, so pages that are images were not read; reading them again automatically",
+                    retry_at: new Date(Date.now() + documentRetryDelayMs(retryCount ?? 0)).toISOString(),
+                }
+              : {
+                    reason: `OCR never became available after ${retryCount ?? 0} readings; the image pages of this document were not read — upload it again once OCR is running`,
+                };
         updateRow({
             status: "done",
+            ...ocrNote,
             ...(chunksIndexed > 0 ? { chunks_indexed: chunksIndexed } : {}),
             ...(extracted ? { extracted_text: extracted } : {}),
             blob_ext: blobExt,
@@ -761,7 +807,8 @@ export function ingestRouter(): Router {
     router.post(
         "/ingest",
         requireAuth,
-        raw({ type: () => true, limit: MAX_UPLOAD_BYTES }),
+        // Built per request: the cap is read when used (lib/uploadLimit.ts), so it is the setting in force now.
+        (req, res, next) => raw({ type: () => true, limit: maxUploadBytes() })(req, res, next),
         async (req, res) => {
             const product = productOf(req, res);
             if (product === null) return;
@@ -937,11 +984,7 @@ export function ingestRouter(): Router {
             quality?: unknown;
             };
             try {
-                const r = await fetch(`${sidecarUrl()}/ingest`, {
-                    method: "POST",
-                    body: form,
-                    signal: AbortSignal.timeout(SIDECAR_TIMEOUT_MS),
-                });
+                const r = await postLongForm(`${sidecarUrl()}/ingest`, form, sidecarTimeoutMs(), "document parsing");
                 if (!r.ok) {
                     const detail = await r.text();
                     res.status(502).json({

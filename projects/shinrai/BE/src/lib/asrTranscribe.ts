@@ -13,7 +13,15 @@
  * Every 503 is retried, not only the "capacity" one: matching the message would tie this to its wording,
  * and the other 503 (a model not staged) is a deployment fault that /health reports anyway — it just
  * fails at the end of the budget instead of at once.
+ *
+ * NOT global fetch. The transcriber answers only when the whole recording is transcribed — minutes on CPU — and
+ * undici (fetch) abandons a request whose response headers have not arrived after 300 s (HeadersTimeoutError, "fetch
+ * failed") whatever AbortSignal.timeout says. Every recording that took longer than five minutes, which is every real
+ * meeting, failed that way (live, 2026-10-10). node:http has no such limit, so the request is sent with it and the
+ * caller's own budget is the only deadline.
  */
+import { postLongForm } from "./longPost.ts";
+
 const BUSY_BUDGET_MS = 20 * 60_000;
 
 function busyRetryMs(): number {
@@ -26,7 +34,7 @@ export async function postTranscription(url: string, makeForm: () => FormData, t
     const deadline = Date.now() + BUSY_BUDGET_MS;
     let said = false;
     for (;;) {
-        const r = await fetch(url, { method: "POST", body: makeForm(), signal: AbortSignal.timeout(timeoutMs) });
+        const r = await postLongForm(url, makeForm(), timeoutMs, "transcription");
         if (r.status !== 503 || Date.now() >= deadline) return r;
         await r.body?.cancel();
         if (!said) {

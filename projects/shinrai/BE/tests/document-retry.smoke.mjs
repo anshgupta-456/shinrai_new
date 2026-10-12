@@ -30,7 +30,7 @@ for (const k of [
     delete process.env[k];
 }
 
-let sidecarMode = "ok"; // ok | down | unreadable
+let sidecarMode = "ok"; // ok | down | unreadable | ocr_down
 let brainDown = false;
 const parsedNames = [];
 const fake = createServer(async (req, res) => {
@@ -47,7 +47,12 @@ const fake = createServer(async (req, res) => {
         if (sidecarMode === "down") return send({ error: { en: "OCR server unavailable" } }, 503);
         if (sidecarMode === "unreadable") return send({ error: { en: "OCR could not process this document's pages" } }, 422);
         const body = text.slice(text.indexOf("\r\n\r\n", text.indexOf('name="file"')) + 4).split("\r\n--")[0];
-        return send({ source_kind: "text", page_count: 1, ocr_used: false, regions: [], chunks: [{ index: 0, content: body, char_start: 0, char_end: body.length, page_start: 1, page_end: 1 }] });
+        // The parser ANSWERED, but its OCR server was unreachable: the text layer was read, the image pages were not.
+        const quality =
+            sidecarMode === "ocr_down"
+                ? { ocr_used: false, empty_pages: [2], warnings: ["sparse_pages", "ocr_unavailable"], ocr_unavailable: true }
+                : undefined;
+        return send({ source_kind: "text", page_count: 1, ocr_used: false, regions: [], ...(quality ? { quality } : {}), chunks: [{ index: 0, content: body, char_start: 0, char_end: body.length, page_start: 1, page_end: 1 }] });
     }
     if (req.method === "POST" && req.url === "/index") {
         if (brainDown) return send({ error: { en: "embedding backend unavailable — document not indexed" } }, 503);
@@ -168,6 +173,68 @@ await check(`retries back off, and stop after ${MAX_RETRIES} attempts with a rea
     assert.notEqual(m.retryable, true);
     assert.match(m.reason, new RegExp(`gave up after ${MAX_RETRIES} attempts`));
     sidecarMode = "ok";
+});
+
+await check("a document read while OCR was down is usable now, and is read again by itself when OCR is back", async () => {
+    sidecarMode = "ocr_down";
+    upload("doc-ocr", "brochure.md");
+    await until(() => settled("doc-ocr"), "the first attempt settles");
+    const m = metaOf("doc-ocr");
+    assert.equal(m.status, "done", "what the text layer held is indexed and searchable now");
+    assert.equal(m.chunks_indexed, 1);
+    assert.equal(m.ocr_pending, true, "but it is flagged: its image pages were never read");
+    assert.equal(m.quality.ocr_unavailable, true);
+    assert.ok(Date.parse(m.retry_at) > Date.now(), "the second reading is scheduled, not immediate");
+    assert.match(m.reason, /OCR was unavailable/);
+    assert.deepEqual(await retryFailedJobs({ now: Date.now() }), { retried: 0, gave_up: 0 }, "nothing runs before its time");
+    sidecarMode = "ok";
+    assert.deepEqual(await retryFailedJobs({ now: later("doc-ocr") }), { retried: 1, gave_up: 0 });
+    await until(() => metaOf("doc-ocr").status === "done" && !metaOf("doc-ocr").ocr_pending, "the second reading finishes it");
+    const after = metaOf("doc-ocr");
+    assert.equal(after.retry_count, 1);
+    assert.notEqual(after.quality?.ocr_unavailable, true, "the card no longer says OCR was down");
+    assert.equal(after.retry_at, undefined);
+    assert.deepEqual(await retryFailedJobs({ now: Date.now() + 365 * 86400e3 }), { retried: 0, gave_up: 0 }, "and it is not read a third time");
+});
+
+await check("OCR still down at the second reading: pending again, later, and counted", async () => {
+    sidecarMode = "ocr_down";
+    upload("doc-ocr2", "still-down.md");
+    await until(() => settled("doc-ocr2"), "the first attempt settles");
+    const first = Date.parse(metaOf("doc-ocr2").retry_at) - Date.now();
+    assert.deepEqual(await retryFailedJobs({ now: later("doc-ocr2") }), { retried: 1, gave_up: 0 });
+    await until(() => metaOf("doc-ocr2").retry_count === 1 && settled("doc-ocr2"), "the second reading settles");
+    const m = metaOf("doc-ocr2");
+    assert.equal(m.status, "done");
+    assert.equal(m.ocr_pending, true);
+    assert.ok(Date.parse(m.retry_at) - Date.now() > first, "the wait doubled");
+    // Leave nothing pending for the next case: OCR comes back, and the document is read properly.
+    sidecarMode = "ok";
+    assert.deepEqual(await retryFailedJobs({ now: later("doc-ocr2") }), { retried: 1, gave_up: 0 });
+    await until(() => metaOf("doc-ocr2").status === "done" && !metaOf("doc-ocr2").ocr_pending, "OCR is back and it is read");
+});
+
+await check(`a document whose OCR never comes back is given up on after ${MAX_RETRIES} readings, but stays usable`, async () => {
+    sidecarMode = "ocr_down";
+    upload("doc-ocr3", "never-ocr.md");
+    await until(() => settled("doc-ocr3"), "the first attempt settles");
+    for (let i = 1; i <= MAX_RETRIES; i++) {
+        assert.deepEqual(await retryFailedJobs({ now: later("doc-ocr3") }), { retried: 1, gave_up: 0 }, `reading ${i}`);
+        await until(() => metaOf("doc-ocr3").retry_count === i && metaOf("doc-ocr3").status === "done", `reading ${i} settles`);
+    }
+    assert.equal(metaOf("doc-ocr3").ocr_pending, undefined, "the last reading does not schedule another");
+    assert.match(metaOf("doc-ocr3").reason, /OCR never became available/i);
+    assert.deepEqual(await retryFailedJobs({ now: Date.now() + 365 * 86400e3 }), { retried: 0, gave_up: 0 });
+    assert.equal(metaOf("doc-ocr3").status, "done", "what was read stays searchable");
+    sidecarMode = "ok";
+});
+
+await check("a document read with OCR available is never flagged", async () => {
+    sidecarMode = "ok";
+    upload("doc-fine", "fine.md");
+    await until(() => settled("doc-fine"), "it settles");
+    assert.equal(metaOf("doc-fine").ocr_pending, undefined);
+    assert.deepEqual(await retryFailedJobs({ now: Date.now() + 365 * 86400e3 }), { retried: 0, gave_up: 0 });
 });
 
 fake.close();

@@ -262,6 +262,15 @@ test("excerptCue names block type, rank, figures, and low-confidence OCR", () =>
     assert.equal(excerptCue({ meta: null }, 1, 1), "‹chunk · rank 1/1›");
 });
 
+// Measured 2026-10-12: printed pages OCR read score 0.957–0.971, a handwritten deck 0.755–0.806 ("Heuard" for "Reward"). The
+// ingest sidecar now stamps each chunk with its page's score; the cue must fire for the handwriting and stay quiet for print.
+test("excerptCue marks handwriting-grade OCR (0.76–0.81) and stays quiet for printed-grade OCR (0.96)", () => {
+    assert.equal(excerptCue({ meta: { block_type: "prose", ocr_confidence: 0.78 } }, 1, 4), "‹prose · rank 1/4 · low-confidence OCR›");
+    assert.equal(excerptCue({ meta: { block_type: "prose", ocr_confidence: 0.806 } }, 1, 4), "‹prose · rank 1/4 · low-confidence OCR›");
+    assert.equal(excerptCue({ meta: { block_type: "prose", ocr_confidence: 0.96 } }, 1, 4), "‹prose · rank 1/4›");
+    assert.equal(excerptCue({ meta: { block_type: "prose", ocr_confidence: 0.85 } }, 1, 4), "‹prose · rank 1/4›", "exactly at the line is not weak");
+});
+
 test("table-row excerpt line carries cue; cited quote stays the raw row", async () => {
     process.env[BRAIN] = "http://brain:8210";
     const fx = installFetch({

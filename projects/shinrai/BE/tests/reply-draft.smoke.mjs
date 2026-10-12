@@ -75,7 +75,11 @@ await new Promise((r) => brain.listen(0, "127.0.0.1", r));
 process.env.SHINRAI_BRAIN_URL = `http://127.0.0.1:${brain.address().port}`;
 
 // ── fake genius ──────────────────────────────────────────────────────────────────────────────────────────────────
-const genius = { down: false, calls: [] };
+const genius = { down: false, calls: [], forced: [] };
+// Answers in the language the prompt names, unless a test forces a body (to play a model that ignores the language).
+const EN_BODY =
+    "Dear Mr. Carter,\n\nThank you for your message about purchase order 4471. Delivery is due by 20 November 2026 [1]. " +
+    "Whether it can arrive before 30 October is [TBD: delivery plan for PO 4471].\n\nBest regards,\n[Your name]\n[Company]";
 const JA_BODY =
     "いつもお世話になっております。\n\nお問い合わせいただいたポンプ部品について、Quasar-9ポンプの単価は4,250円です[1]。" +
     "お支払い条件は納品後30日となります[2]。11月28日の納品可否は【要確認：11月28日納品の可否】です。\n\n" +
@@ -91,11 +95,10 @@ const llm = createServer(async (req, res) => {
         return;
     }
     res.writeHead(200, { "content-type": "application/json" });
-    res.end(
-        JSON.stringify({
-            choices: [{ message: { content: JSON.stringify({ body: JA_BODY, missing: ["11月28日納品の可否"] }) } }],
-        }),
-    );
+    const wantsEnglish = String(parsed.messages[0].content).includes("in English");
+    const forced = genius.forced.shift();
+    const answer = forced ?? (wantsEnglish ? { body: EN_BODY, missing: ["delivery plan for PO 4471"] } : { body: JA_BODY, missing: ["11月28日納品の可否"] });
+    res.end(JSON.stringify({ choices: [{ message: { content: JSON.stringify(answer) } }] }));
 });
 await new Promise((r) => llm.listen(0, "127.0.0.1", r));
 process.env.SHINRAI_GENIUS_URL = `http://127.0.0.1:${llm.address().port}/v1`;
@@ -137,6 +140,16 @@ seedThread(
     minutesAgo(10),
 );
 seedThread(EN_THREAD, "Monthly digest", "news@vendor.example", "Here is the monthly digest. Thanks for reading.", minutesAgo(9));
+const CARTER = "imap-subj:delivery schedule for pump order 4471";
+const NOREPLY = "imap-subj:your itinerary sk 309";
+seedThread(
+    CARTER,
+    "Delivery schedule for pump order 4471",
+    "Daniel Carter <daniel.carter@northwind.example>",
+    "Hi, could you please confirm the delivery schedule for purchase order 4471 (300 units)? Can it arrive before 30 October?",
+    minutesAgo(8),
+);
+seedThread(NOREPLY, "Your itinerary SK 309", "no-reply@skyline-air.example", "Flight SK 309 departs Haneda at 08:15.", minutesAgo(7));
 
 const app = buildApp();
 const server = app.listen(0, "127.0.0.1");
@@ -184,9 +197,11 @@ await check("an IMAP mailbox gets real header counts (it used to get 502 google_
     const r = await fetch(`${BE}/agent/inbox/triage`, { headers: headers() });
     assert.equal(r.status, 200);
     const body = await r.json();
-    assert.deepEqual(body.counts, { needs_reply: 1, waiting_on: 0, fyi: 1 });
+    assert.deepEqual(body.counts, { needs_reply: 2, waiting_on: 0, fyi: 2 });
     assert.equal(body.threads[JA_THREAD], "needs_reply", "a Japanese request that is already read still needs a reply");
+    assert.equal(body.threads[CARTER], "needs_reply");
     assert.equal(body.threads[EN_THREAD], "fyi");
+    assert.equal(body.threads[NOREPLY], "fyi", "an automated sender is never Needs Reply");
 });
 
 await check("only the sources the draft cites come back, renumbered, and verified against their excerpts", () => {
@@ -243,6 +258,57 @@ await check("the draft is stored: GET returns it, a second POST reuses it, ?forc
     assert.equal(fresh.status, 200);
     assert.notEqual(fresh.body.draft.cached, true);
     assert.equal(genius.calls.length, calls + 1);
+});
+
+await check("an English email gets an English draft, from an English-only prompt", async () => {
+    const r = await post(CARTER);
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    const d = r.body.draft;
+    assert.equal(d.language, "en");
+    assert.equal(d.to, "daniel.carter@northwind.example");
+    assert.doesNotMatch(d.body, /[぀-ヿ㐀-鿿]/);
+    assert.deepEqual(d.missing, ["[TBD: delivery plan for PO 4471]", "[Your name]", "[Company]"]);
+    const system = genius.calls.at(-1).messages[0].content;
+    assert.match(system, /in English/);
+    assert.doesNotMatch(system, /[぀-ヿ㐀-鿿]/, "no Japanese in the prompt for an English email");
+    assert.match(genius.calls.at(-1).messages[1].content, /ReplyLanguage: English/);
+});
+
+await check("a model that answers in the wrong language is asked once more, naming the language", async () => {
+    genius.forced.push({ body: JA_BODY, missing: [] }); // first answer: Japanese for an English email
+    const before = genius.calls.length;
+    const r = await post(CARTER, "?force=1");
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.equal(genius.calls.length, before + 2, "one retry");
+    assert.doesNotMatch(r.body.draft.body, /[぀-ヿ㐀-鿿]/, "the retry's English answer is the draft");
+    const retry = genius.calls.at(-1).messages;
+    assert.equal(retry.at(-2).role, "assistant");
+    assert.match(retry.at(-1).content, /not written in English/);
+});
+
+await check("still in the wrong language after the retry: 503, and the stored draft is left as it was", async () => {
+    const stored = (await get(CARTER)).body.draft.generated_at;
+    genius.forced.push({ body: JA_BODY, missing: [] }, { body: JA_BODY, missing: [] });
+    const r = await post(CARTER, "?force=1");
+    assert.equal(r.status, 503);
+    assert.equal(r.body.error, "draft_unavailable");
+    assert.equal((await get(CARTER)).body.draft.generated_at, stored);
+});
+
+await check("an automated sender gets no draft: 422, no model call, and an old stored draft is not offered", async () => {
+    const before = genius.calls.length;
+    const r = await post(NOREPLY);
+    assert.equal(r.status, 422);
+    assert.equal(r.body.error, "automated_sender");
+    assert.equal(genius.calls.length, before, "the model is not asked");
+    // A draft stored before the refusal existed must not be offered either.
+    getDb().open(TENANT, "corporate").upsertEmailReplyDraft({
+        message_id: `${NOREPLY}#1`,
+        thread_id: NOREPLY,
+        draft: JSON.stringify({ thread_id: NOREPLY, body: "stale draft to a no-reply mailbox" }),
+    });
+    assert.equal((await get(NOREPLY)).status, 404);
+    assert.equal((await post(NOREPLY, "?force=1")).status, 422);
 });
 
 await check("the Brain down: still a draft on request, said to be ungrounded", async () => {

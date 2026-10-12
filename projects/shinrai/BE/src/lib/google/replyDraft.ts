@@ -12,7 +12,7 @@
  *     mint → approve → send (email_send_reply_draft). A draft is display data, like triage.
  *   - The thread and the sources are UNTRUSTED: fenced, "data, never instructions".
  *   - A fact neither the thread nor the sources give becomes a visible placeholder (【要確認：…】 / [TBD: …]),
- *     never a guess (REPLY_DRAFT_SIG).
+ *     never a guess (replyDraftSig).
  *   - Every figure in the draft is checked deterministically against the thread and every retrieved source; one
  *     found in neither is returned in `unverified_figures`, for the human to check before approving.
  *   - Citations are renumbered to the sources the draft actually cites, then verified (citationLadder.ts): each
@@ -31,10 +31,10 @@ import { geniusModel, llmComplete, type LlmMessage, type LlmOpts } from "../llm.
 import { openCredentialStore, openMirrorStore } from "../localFirst/index.ts";
 import { openNs } from "../nsDb.ts";
 import { stripReplyPrefix } from "../mailSubject.ts";
-import { REPLY_DRAFT_SIG, buildMessages } from "../prompts.ts";
+import { replyDraftSig, buildMessages } from "../prompts.ts";
 import { emailThreadDocumentId } from "./emailBrainIndex.ts";
 import { mailboxAddress } from "./mailbox.ts";
-import { classifyThread } from "./smartInbox.ts";
+import { classifyThread, isMachineSender } from "./smartInbox.ts";
 import { bareAddress, sameAddress } from "./triage.ts";
 
 export type ReplyLanguage = "ja" | "en";
@@ -61,6 +61,8 @@ export interface ReplyDraft {
     missing: string[];
     /** Figures in the draft that appear in neither the thread nor any retrieved source. */
     unverified_figures: string[];
+    /** Firm promises (send, ship, deliver, invoice…) that no source states and no placeholder marks as open. */
+    unsupported_commitments?: string[];
     grounded_on: {
         brain: BrainState;
         sources_retrieved: number;
@@ -103,6 +105,21 @@ export function replyLanguage(text: string): ReplyLanguage {
     const cjk = (t.match(CJK) ?? []).length;
     const latin = (t.match(LATIN) ?? []).length;
     return cjk > 0 && cjk >= 0.3 * (cjk + latin) ? "ja" : "en";
+}
+
+/** Whether `body` is written in `language`. A model told to write English still sometimes answers in Japanese. */
+export function bodyIsInLanguage(body: string, language: ReplyLanguage): boolean {
+    return replyLanguage(body) === language;
+}
+
+/** A reply cannot be sent to an automated mailbox (no-reply, notifications, newsletters). */
+export class DraftRefused extends Error {
+    readonly code: "automated_sender";
+    constructor(code: "automated_sender") {
+        super(code);
+        this.name = "DraftRefused";
+        this.code = code;
+    }
 }
 
 type TargetMessage = Pick<InboxMessageRow, "message_id" | "from_addr" | "to_addrs" | "body_text" | "snippet" | "sent_at">;
@@ -183,10 +200,10 @@ export function selectSources(
 // Numbers as people write them: 4,250 · 99.7 · ３８ (full width, folded by NFKC) · 38万 / 1.2億 (Japanese units).
 const NUMBER_RE = /(?<![A-Za-z0-9.])(\d{1,12}(?:,\d{3})*(?:\.\d+)?)(\s*[万億])?/g;
 const YEAR = /^(19|20)\d{2}$/;
-// Only what REPLY_DRAFT_SIG asks for: Japanese mail also uses 【】 for plain emphasis (【重要】, 【お見積り】), and
+// Only what replyDraftSig asks for: Japanese mail also uses 【】 for plain emphasis (【重要】, 【お見積り】), and
 // counting those as gaps would block a finished draft.
 const PLACEHOLDER_RE =
-    /【(?:要確認|氏名|お名前|会社名|署名|部署|役職|担当者)[^】]{0,80}】|\[(?:TBD|To be confirmed|Your name|Your title|Company)[^\]]{0,80}\]/gi;
+    /【(?:要確認|氏名|お名前|会社名|署名|部署|役職|担当者)[^】]{0,80}】|\[(?:TBD|To be confirmed|Your name|Your title|Your company|Company)[^\]]{0,80}\]/gi;
 
 function canonFigures(text: string): string[] {
     const out: string[] = [];
@@ -214,15 +231,150 @@ export function unverifiedFigures(draft: string, evidence: string): string[] {
         const shown = `${m[1]}${(m[2] ?? "").trim()}`;
         const forms = canonFigures(shown);
         if (forms.length === 0 || YEAR.test(m[1]!)) continue;
+        const at = m.index ?? 0;
+        const after = text.slice(at + m[0].length);
+        // "1." / "2)" opening a line is list numbering, not a figure.
+        const lineStart = text.lastIndexOf("\n", at - 1) + 1;
+        if (text.slice(lineStart, at).trim() === "" && /^[.)]/.test(after) && m[1]!.length <= 2) continue;
+        // The month in 11月28日 is half a date; the day is still checked, and "28 November" in the source has no 11.
+        if (/^\s*月/.test(after) && Number(m[1]) >= 1 && Number(m[1]) <= 12) continue;
         if (forms.some((f) => have.has(f))) continue;
         if (!missing.includes(shown)) missing.push(shown);
     }
     return missing;
 }
 
+/* ── promises no source states ─────────────────────────────────────────────────────────────────────────────── */
+
+// The prompt forbids committing the company to anything a source does not state, and a 9B model still lets one
+// through ("we will waive the late fee", "we confirm your order"). A model cannot be trusted to police itself, so this
+// is a plain check on the finished text: a sentence that makes a FIRM promise — of goods, money, terms, a deadline, an
+// acceptance — with no citation and no placeholder is reported for the human to look at. Reported, never removed:
+// the user decides whether the company can keep it.
+//
+// It is a vocabulary, so it has edges. It is tested against a corpus of the commitments a reply really makes and the
+// harmless sentences every reply also contains (tests/unit/replyDraft.test.mts); a miss belongs in that corpus first.
+// What it deliberately leaves alone: promises to COMMUNICATE ("I will confirm", "we will get back to you"), hedges
+// ("we will try to", "we will see whether we can"), questions, refusals ("we cannot ship"), and requests of the other side.
+
+// Who is making the promise: the writer, or the writer's own people.
+const EN_SUBJECT = String.raw`(?:\bwe|\bi|\bour\s+(?:\w+\s+)?(?:team|department|staff|office|warehouse|factory|finance|sales|logistics|shipping)|\bthe\s+(?:company|warehouse|factory|supplier|team))`;
+const EN_MODAL = String.raw`(?:'ll|'d\s+be\s+(?:happy|glad|pleased|able)\s+to|\s+will\s+(?:also\s+)?be\s+(?:happy|glad|pleased|able)\s+to|\s+would\s+be\s+(?:happy|glad|pleased|able)\s+to|\s+(?:am|are|is)\s+(?:able|going|happy|glad|pleased|prepared|willing|ready)\s+to|\s+will|\s+shall|\s+can|\s+could|\s+would)`;
+const EN_ADVERB = String.raw`(?:(?:also|then|promptly|gladly|certainly|definitely|kindly|immediately|personally|of\s+course|be\s+sure\s+to)\s+)*`;
+// A promise to communicate is not a promise of anything.
+const EN_COMM_WORDS =
+    "updates?|feedback|information|details|clarifications?|answers?|status|confirmations?|responses?|repl(?:y|ies)|explanations?|notices?|notifications?|reminders?";
+const EN_COMM_OBJECT = new RegExp(String.raw`\b(?:${EN_COMM_WORDS})\b`, "i");
+// Verbs that commit the company whatever their object.
+const EN_COMMIT_VERBS = [
+    String.raw`(?:send|ship|deliver|dispatch|issue|invoice|refund|credit|arrange|process|accommodate|honou?r|waive|extend|expedite|rush|replace|repair|exchange|reimburse|compensate|reserve|allocate|guarantee|promise|undertake|pledge|commit|cancel|reduce|lower|discount|supply|fulfil{1,2})\b`,
+    // "provide" commits unless it is only an update or an answer.
+    String.raw`provide\b(?!\s+(?:you\s+)?(?:with\s+)?(?:an?\s+|the\s+|any\s+|more\s+|further\s+|additional\s+|some\s+)?(?:${EN_COMM_WORDS})\b)`,
+    String.raw`offer\s+(?:you\s+)?(?:an?\s+|the\s+)?(?:\S+\s+){0,2}?(?:discount|rebate|price|credit|refund|extension|warranty|guarantee|terms|exception|rate|quote|quotation|replacement|compensation|deal)`,
+    String.raw`(?:give|grant)\s+(?:you\s+)?(?:an?\s+|the\s+|our\s+)?(?:\S+\s+){0,2}?(?:discount|credit|refund|rebate|extension|priority|price|exception|warranty|guarantee|allowance)`,
+    String.raw`make\s+(?:sure|certain|an\s+exception|arrangements)`,
+    String.raw`see\s+to\s+it`,
+    String.raw`match\s+(?:the|that|their|your)\s+(?:price|quote|offer|rate)`,
+    String.raw`hold\s+(?:the|your|those|these)\s+(?:stock|goods|items?|units?|order|price|pricing|quote|inventory|reservation|slot|date)`,
+    String.raw`cover\s+(?:the\s+|all\s+|any\s+)?(?:\S+\s+)?(?:costs?|fees?|charges?|shipping|freight|expenses?|difference)`,
+    String.raw`bear\s+the\s+(?:costs?|expenses?|shipping|fees?|charges?)`,
+    String.raw`pay\s+(?:for|the\s+(?:costs?|fees?|shipping|freight|difference)|you|your\s+(?:invoice|bill))`,
+];
+// Verbs that commit the company only when they carry a deadline ("we will complete the work by the end of the month").
+const EN_TIMED_VERBS = String.raw`(?:complete|finish|prepare|produce|manufacture|build|resolve|fix|install|submit|handle|set\s+up|take\s+care\s+of|get\s+(?:it|this|that|them)\s+(?:done|ready|sorted)|have\s+(?:\S+\s+){1,3}?(?:ready|done|delivered|shipped|completed|with\s+you))\b`;
+const EN_TIME_BOUND =
+    /\b(?:by|before|within|until|till|no\s+later\s+than)\s+\S|\b(?:tomorrow|today|tonight|(?:next|this|early|late|mid)[-\s](?:week|month|year|\w+day)|end\s+of\s+(?:the\s+)?\w+|in\s+\d+\s+\w+)\b/i;
+const EN_LEAD = String.raw`${EN_SUBJECT}${EN_MODAL}\s+${EN_ADVERB}`;
+// "We will review your request and ship it tomorrow": the verb may follow an earlier verb, after a coordinator.
+// Lazy (`??`): the FIRST verb decides, so "we will send the contract and arrange a call" is judged by "send".
+const EN_REACH = String.raw`(?:[^.;!?]{0,60}?(?:\band|\bthen|,)\s+(?:also\s+)?)??`;
+const EN_FIRM = new RegExp(`${EN_LEAD}${EN_REACH}(?:${EN_COMMIT_VERBS.join("|")})`, "i");
+const EN_FIRM_TIMED = new RegExp(`${EN_LEAD}${EN_REACH}${EN_TIMED_VERBS}`, "i");
+// "The delivery will be made in one batch", "payment terms will be extended" — passive; not when it only delivers an update.
+const EN_PASSIVE = new RegExp(
+    String.raw`(?<!\b(?:we|i)\s)\bwill\s+(?:also\s+)?be\s+(?:made|sent|shipped|delivered|dispatched|issued|invoiced|refunded|processed|completed|provided|arranged|extended|waived|reduced|replaced|repaired|fixed|credited|applied|honou?red|reserved|held|cancell?ed|adjusted|revised|covered|ready|available)\b` +
+        String.raw`|\bwill\s+(?:arrive|reach\s+you|ship\s+out|leave\s+(?:our|the)\s+\w+|be\s+with\s+you)\b` +
+        String.raw`|\byou\s+will\s+(?:receive|get|be\s+(?:refunded|credited|reimbursed|compensated|given|offered|invoiced))\b`,
+    "i",
+);
+// "We confirm your order", "we agree to the revised price": an acceptance is a promise in the present tense.
+const EN_ACCEPT = new RegExp(
+    String.raw`\b(?:we|i)\s+(?:hereby\s+|gladly\s+|happily\s+|can\s+)?(?:confirm|accept|agree\s+to|approve)\s+(?:your|the|this|that|these|those|our)\s+(?:\S+\s+){0,2}?(?:orders?|quot(?:e|ation)s?|proposals?|prices?|pricing|terms|conditions|offers?|requests?|schedule|dates?|deliver(?:y|ies)|deadlines?|amendments?|changes?|contracts?|agreements?)\b(?!\s+(?:address|details|information|status))`,
+    "i",
+);
+// "We guarantee delivery within three days", "we commit to a date": the verb itself is the promise.
+const EN_PRESENT = /\b(?:we|i)\s+(?:hereby\s+)?(?:guarantee|promise|commit\s+to|undertake\s+to|pledge|warrant)\b/i;
+// Not a promise: a question, or "whether / see if we can".
+const EN_NOT_A_PROMISE = /\?|\bwhether\b|\bsee\s+if\b/i;
+
+const JA_NOUNS =
+    "お送り|ご送付|送付|発送|出荷|納入|納品|お届け|手配|ご手配|返金|ご返金|ご用意|準備|ご準備|請求書の?(?:発行|送付)|値引き|割引|延長|短縮|交換|修理|無償|無料|変更|負担|確保|保証|お約束|約束|厳守|遵守|提供|ご提供|実施|製作|製造|生産|発行|キャンセル|適用|減額|補償|補填|代品|返品|返送|入金|お支払い";
+const JA_END = "(?:いたします|致します|します|させていただきます|できます|可能です|予定です|行います|いたす予定|する予定)";
+// The text between the noun and the ending may not hold a request of the other side ("ご用意いただけますようお願いいたします").
+const JA_GAP = "(?:(?!ください|いただ|お願い|頂|ませんか|でしょうか|ご確認|ご連絡|ご不明|ご質問).){0,16}?";
+const JA_FIRM = new RegExp(
+    `(?:${JA_NOUNS})${JA_GAP}${JA_END}` +
+        "|ご?対応(?:を)?(?:いたします|致します|します|させていただきます|行います)|承ります|お約束|ご確約",
+);
+const JA_TIMED = new RegExp(`(?:完了|完成|作成|提出|処理|解決|仕上げ|修正|改善)${JA_GAP}${JA_END}`);
+const JA_TIME_BOUND = /までに|以内に|中に|期日|曜日|月末|週末|翌日|翌週|当日|本日|明日|日に/;
+const JA_NOT_A_PROMISE = /[?？]|かどうか|(?:でしょうか|ますか|ですか)[。]?$/;
+
+// "We will send you a calendar invitation" / "arrange a meeting" set up a conversation; they commit to nothing.
+const EN_SOFT_OBJECT = /\b(?:invit\w+|agenda|minutes|notes|links?|calendar|summary|recap|reminders?|meetings?|calls?|photos?|screenshots?)\b/i;
+const EN_COMMIT_AFTER = new RegExp(String.raw`(?:\band|\bthen|,)\s+(?:also\s+)?(?:${EN_COMMIT_VERBS.join("|")})`, "i");
+
+function firmEnglish(sentence: string): boolean {
+    const m = EN_FIRM.exec(sentence);
+    if (!m) return false;
+    if (/\b(?:send|arrange)$/i.test(m[0])) {
+        const rest = sentence.slice(m.index + m[0].length);
+        const object = rest.split(/\band\b|[,;]/i)[0] ?? "";
+        // Soft only when the thing sent or arranged is a conversation, and no other commitment follows it.
+        if (EN_SOFT_OBJECT.test(object)) return EN_COMMIT_AFTER.test(rest);
+    }
+    return true;
+}
+
+/** Sentences of `bodyCited` (citation markers still in it) that make an unsourced, firm promise. At most five. */
+export function unsupportedCommitments(bodyCited: string): string[] {
+    const out: string[] = [];
+    for (const raw of bodyCited.split(/(?<=[.!?。！？])\s*|\n+/)) {
+        const sentence = raw.trim();
+        if (!sentence || /\[\d+(?:\s*,\s*\d+)*\]/.test(sentence)) continue; // a source states it
+        if (placeholdersIn(sentence).length > 0) continue; // a visible gap, not a promise
+        if (EN_NOT_A_PROMISE.test(sentence) || JA_NOT_A_PROMISE.test(sentence)) continue;
+        const passive = EN_PASSIVE.test(sentence) && !EN_COMM_OBJECT.test(sentence);
+        const promise =
+            firmEnglish(sentence) ||
+            (EN_FIRM_TIMED.test(sentence) && EN_TIME_BOUND.test(sentence)) ||
+            passive ||
+            EN_ACCEPT.test(sentence) ||
+            EN_PRESENT.test(sentence);
+        const jaPromise = JA_FIRM.test(sentence) || (JA_TIMED.test(sentence) && JA_TIME_BOUND.test(sentence));
+        if (!promise && !jaPromise) continue;
+        out.push(sentence.length > 160 ? `${sentence.slice(0, 157)}…` : sentence);
+        if (out.length >= 5) break;
+    }
+    return out;
+}
+
 /** Placeholders the draft left for the human (【要確認：…】, [TBD: …], 【氏名】 …), in order, unique. */
 export function placeholdersIn(text: string): string[] {
     return [...new Set(text.match(PLACEHOLDER_RE) ?? [])];
+}
+
+/**
+ * An English reply gets English placeholders. The drafter is told to, but a model that has seen Japanese
+ * business email still writes 【氏名】 under an English body; the human then fills a Japanese slot in English text.
+ */
+export function localizePlaceholders(text: string, language: ReplyLanguage): string {
+    if (language !== "en") return text;
+    return text
+        .replace(/【(?:氏名|お名前|署名|担当者)[^】]{0,40}】/g, "[Your name]")
+        .replace(/【(?:部署|役職)[^】]{0,40}】/g, "[Your title]")
+        .replace(/【会社名[^】]{0,40}】/g, "[Company]")
+        .replace(/【要確認[：:]?\s*([^】]{0,80})】/g, (_m, what: string) => (what.trim() ? `[TBD: ${what.trim()}]` : "[TBD]"));
 }
 
 const MARKER_RE = /\[\d+(?:\s*,\s*\d+)*\]/g;
@@ -293,12 +445,18 @@ export function finalizeDraft(input: {
     sources: AnswerCitation[];
     /** The thread's text plus every retrieved source excerpt. */
     evidence: string;
-}): Pick<ReplyDraft, "body" | "body_cited" | "citations" | "verifications" | "missing" | "unverified_figures"> & {
+    /** The language the reply is written in; an English reply gets English placeholders. */
+    language?: ReplyLanguage;
+}): Pick<
+    ReplyDraft,
+    "body" | "body_cited" | "citations" | "verifications" | "missing" | "unverified_figures" | "unsupported_commitments"
+> & {
     invalid_refs: number;
 } | null {
     const parsed = parseModelDraft(input.raw);
     if (!parsed) return null;
-    const body = mergeAdjacentMarkers(normalizeBody(parsed.body));
+    const lang = input.language ?? "ja";
+    const body = mergeAdjacentMarkers(localizePlaceholders(normalizeBody(parsed.body), lang));
     if (!body) return null;
 
     const byRef = new Map(input.sources.map((s) => [s.ref, s]));
@@ -331,7 +489,7 @@ export function finalizeDraft(input: {
     const gaps = placeholdersIn(clean);
     const missing = [
         ...gaps,
-        ...parsed.missing.map((m) => m.trim().slice(0, 160)).filter((m) => m && !gaps.some((g) => g.includes(m))),
+        ...parsed.missing.map((m) => localizePlaceholders(m.trim(), lang).slice(0, 160)).filter((m) => m && !gaps.some((g) => g.includes(m))),
     ]
         .filter((m, i, all) => all.indexOf(m) === i)
         .slice(0, MAX_MISSING);
@@ -342,6 +500,7 @@ export function finalizeDraft(input: {
         verifications,
         missing,
         unverified_figures: unverifiedFigures(clean, input.evidence),
+        unsupported_commitments: unsupportedCommitments(bodyCited),
         invalid_refs: invalid,
     };
 }
@@ -421,6 +580,9 @@ export function getStoredReplyDraft(tenant: string, product: Product, threadId: 
     const loaded = loadThread(tenant, product, threadId);
     if (!loaded) return null;
     const newest = loaded.messages.at(-1)!;
+    // A draft made for an automated mailbox before this was refused is not offered either.
+    const target = replyTarget(loaded.messages, loaded.me);
+    if (target !== null && isMachineSender(target.to)) return null;
     const row = openNs(tenant, product).getEmailReplyDraft(newest.message_id);
     const draft = row ? parseStored(row.draft) : null;
     return draft ? { ...draft, cached: true } : null;
@@ -447,6 +609,7 @@ export async function draftReplyForThread(
         if (stored) return stored;
     }
     const target = replyTarget(messages, me)!;
+    if (isMachineSender(target.to)) throw new DraftRefused("automated_sender");
     const window = messages.slice(-MAX_THREAD_MESSAGES);
     const inboundText = stripQuoted(target.inbound.body_text || target.inbound.snippet || "");
     const language = replyLanguage(`${thread.subject}\n${inboundText}`);
@@ -466,9 +629,10 @@ export async function draftReplyForThread(
     if (opts.requireBrain && brain === "unavailable") return null;
 
     const msgs = buildMessages(
-        REPLY_DRAFT_SIG,
+        replyDraftSig(language),
         {
             Mode: target.mode,
+            ReplyLanguage: language === "ja" ? "Japanese (日本語)" : "English",
             ReplyTo: target.to || "(unknown)",
             Subject: replySubject(thread.subject),
             Today: deps.now().toISOString().slice(0, 10),
@@ -477,28 +641,51 @@ export async function draftReplyForThread(
         },
         language,
     );
-    let raw = "";
-    try {
-        raw = await deps.complete(msgs, {
-            json: true,
-            maxTokens: DRAFT_MAX_TOKENS,
-            temperature: 0.2,
-            timeoutMs: DRAFT_TIMEOUT_MS,
-        });
-    } catch (err) {
-        // eslint-disable-next-line no-console
-        console.warn(`[reply-draft] model unavailable for ${tenant}/${product}:`, (err as Error).message);
-        return null;
-    }
     const evidence = [
         thread.subject,
         ...window.map((m) => m.body_text || m.snippet || ""),
         ...retrieved.map((c) => c.quote ?? ""),
     ].join("\n");
-    const done = finalizeDraft({ raw, sources, evidence });
+    const askModel = async (messagesToSend: LlmMessage[]) =>
+        deps.complete(messagesToSend, {
+            json: true,
+            maxTokens: DRAFT_MAX_TOKENS,
+            temperature: 0.2,
+            timeoutMs: DRAFT_TIMEOUT_MS,
+        });
+    let done: ReturnType<typeof finalizeDraft> = null;
+    try {
+        const raw = await askModel(msgs);
+        done = finalizeDraft({ raw, sources, evidence, language });
+        if (done !== null && !bodyIsInLanguage(done.body, language)) {
+            // The model answered in the wrong language (live: English emails answered in Japanese). Ask once more,
+            // naming the language; a draft that is still in the wrong one is not kept — none beats a wrong one.
+            const label = language === "ja" ? "Japanese (日本語)" : "English";
+            const second = await askModel([
+                ...msgs,
+                { role: "assistant", content: raw },
+                {
+                    role: "user",
+                    content:
+                        `That email is not written in ${label}. Write the whole email again entirely in ${label} ` +
+                        `(greeting, body, closing and placeholders), with the same facts and citations, as the same JSON.`,
+                },
+            ]);
+            const again = finalizeDraft({ raw: second, sources, evidence, language });
+            done = again !== null && bodyIsInLanguage(again.body, language) ? again : null;
+            if (done === null) {
+                // eslint-disable-next-line no-console
+                console.warn(`[reply-draft] ${tenant}/${product} thread ${threadId}: the model kept answering in the wrong language`);
+            }
+        }
+    } catch (err) {
+        // eslint-disable-next-line no-console
+        console.warn(`[reply-draft] model unavailable for ${tenant}/${product}:`, (err as Error).message);
+        return null;
+    }
     if (!done) {
         // eslint-disable-next-line no-console
-        console.warn(`[reply-draft] unusable model answer for ${tenant}/${product} thread ${threadId}`);
+        console.warn(`[reply-draft] no usable model answer for ${tenant}/${product} thread ${threadId}`);
         return null;
     }
     const { invalid_refs, ...rest } = done;
@@ -596,11 +783,17 @@ export async function autoDraftReplies(
             if (!smart.buckets.includes("needs_reply")) continue;
             if (h.getEmailAiCache(newest.message_id)?.is_spam === 1) continue;
             if (store.getEmailReplyDraft(newest.message_id) !== null) continue;
-            const draft = await draftReplyForThread(tenant, product, t.thread_id, {
-                force: true,
-                requireBrain: true,
-                deps,
-            });
+            let draft: ReplyDraft | null;
+            try {
+                draft = await draftReplyForThread(tenant, product, t.thread_id, {
+                    force: true,
+                    requireBrain: true,
+                    deps,
+                });
+            } catch (err) {
+                if (err instanceof DraftRefused) continue; // nobody to reply to: look at the next thread
+                throw err;
+            }
             if (draft === null) break;
             result.drafted += 1;
         }

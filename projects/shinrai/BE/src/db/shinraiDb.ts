@@ -2415,13 +2415,16 @@ class ShinraiDatabase implements ShinraiDB {
     }
 
     listRetryableFailedFiles(): FileRow[] {
-        // BE-internal retry sweep (lib/interruptedJobs.ts): documents that failed on an unavailable service.
+        // BE-internal retry sweep (lib/interruptedJobs.ts): documents that failed on an unavailable service, and documents
+        // that were read while OCR was down (`done` and searchable, but `ocr_pending`: their image pages are read again).
         const rows = this.coreProductRows(this.db
             .prepare(
                 `SELECT file_id, tenant_id, product, name, kind, folder, size_bytes, created_at, meta
                  FROM files
-                 WHERE CASE WHEN json_valid(meta) THEN json_extract(meta, '$.status') END = 'failed'
-                   AND CASE WHEN json_valid(meta) THEN json_extract(meta, '$.retryable') END = 1
+                 WHERE (CASE WHEN json_valid(meta) THEN json_extract(meta, '$.status') END = 'failed'
+                        AND CASE WHEN json_valid(meta) THEN json_extract(meta, '$.retryable') END = 1)
+                    OR (CASE WHEN json_valid(meta) THEN json_extract(meta, '$.status') END = 'done'
+                        AND CASE WHEN json_valid(meta) THEN json_extract(meta, '$.ocr_pending') END = 1)
                  ORDER BY created_at`,
             )
             .all() as Array<Omit<FileRow, "product"> & { product: unknown }>);

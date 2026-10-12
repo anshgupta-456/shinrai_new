@@ -160,6 +160,8 @@ export function identityLabel(identity: unknown, fallbackTitle: string): string 
     return `${issuer} — ${rest.join(", ")}`;
 }
 
+const LOW_OCR_CONFIDENCE = 0.85;
+
 const BLOCK_CUE: Record<string, string> = {
     table_row: "table",
     table: "table",
@@ -187,7 +189,9 @@ export function excerptCue(
     const ocr = meta && typeof meta.ocr_confidence === "number" && Number.isFinite(meta.ocr_confidence)
         ? meta.ocr_confidence
         : null;
-    if (ocr !== null && ocr < 0.6) bits.push("low-confidence OCR");
+    // Same line as the ingest sidecar's quality card (ingest/shinrai_ingest/quality.py LOW_OCR): printed pages OCR read score
+    // 0.96–0.97, handwriting 0.76–0.81 — the old 0.6 never marked handwriting.
+    if (ocr !== null && ocr < LOW_OCR_CONFIDENCE) bits.push("low-confidence OCR");
     return `‹${bits.join(" · ")}›`;
 }
 

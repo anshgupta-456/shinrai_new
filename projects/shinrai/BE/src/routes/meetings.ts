@@ -22,6 +22,7 @@ import { putBlob } from "../lib/blobStore.ts";
 import { MEETING_AUDIO_EXT_SET, resolveMeetingAudioExt, extOfFilename } from "../lib/audioFormats.ts";
 import { warmPlaybackCache } from "../lib/audioPlayback.ts";
 import { postTranscription } from "../lib/asrTranscribe.ts";
+import { describeTransportError, isTransientStatus, retryableFailureMeta } from "../lib/jobRetry.ts";
 import { indexTranscriptRow, markTranscriptBrainPending } from "../lib/transcriptBrainIndex.ts";
 import { generateMeetingMinutes, type TranscriptSegment } from "../lib/meetingMinutes.ts";
 import { namedSegmentsForMinutes } from "../lib/meetingSpeaker.ts";
@@ -104,21 +105,26 @@ async function transcribeJob(opts: {
     filename: string;
     bytes: Buffer;
     language?: "ja" | "en";
+    /** Set by the retry sweep (lib/interruptedJobs.ts): which try this is. */
+    retryCount?: number;
 }): Promise<void> {
-    const { tenant, product, meetingId, recordingId, filename, bytes, language } = opts;
+    const { tenant, product, meetingId, recordingId, filename, bytes, language, retryCount } = opts;
     const h = filesHandle(tenant, product);
-    const fail = (reason: string) => {
+    // A transcriber that was DOWN, BUSY or TIMED OUT says nothing about the recording: `retryable` makes the sweep run
+    // this job again from the stored original. One the transcriber READ and refused (a 4xx) is final.
+    const fail = (reason: string, retryable = false) => {
         try {
             const row = h.getFile(recordingId);
             if (row) {
                 h.deleteFile(recordingId);
                 h.insertFile({
                     ...row,
-                    meta: recordingMetaPatch(row, {
-                        meeting_id: meetingId,
-                        status: "failed",
-                        reason: reason.slice(0, 200),
-                    }),
+                    meta: recordingMetaPatch(
+                        row,
+                        retryable
+                            ? { meeting_id: meetingId, ...retryableFailureMeta(reason, retryCount) }
+                            : { meeting_id: meetingId, status: "failed", reason: reason.slice(0, 200), retryable: false },
+                    ),
                 });
             }
         } catch {
@@ -133,21 +139,29 @@ async function transcribeJob(opts: {
         });
     };
     try {
-        const r = await postTranscription(
-            `${asrUrl()}/transcribe`,
-            () => {
-                const form = new FormData();
-                form.set("tenant_id", tenant);
-                form.set("product", product);
-                if (language) form.set("language", language);
-                form.set("diarize", "1");
-                form.set("file", new Blob([new Uint8Array(bytes)]), filename);
-                return form;
-            },
-            ASR_TIMEOUT_MS,
-        );
+        let r: Response;
+        try {
+            r = await postTranscription(
+                `${asrUrl()}/transcribe`,
+                () => {
+                    const form = new FormData();
+                    form.set("tenant_id", tenant);
+                    form.set("product", product);
+                    if (language) form.set("language", language);
+                    form.set("diarize", "1");
+                    form.set("file", new Blob([new Uint8Array(bytes)]), filename);
+                    return form;
+                },
+                ASR_TIMEOUT_MS,
+            );
+        } catch (err) {
+            // eslint-disable-next-line no-console
+            console.error("[meetings] transcriber unreachable:", err);
+            fail(describeTransportError(err), true);
+            return;
+        }
         if (!r.ok) {
-            fail(`asr ${r.status}: ${(await r.text()).slice(0, 150)}`);
+            fail(`asr ${r.status}: ${(await r.text()).slice(0, 150)}`, isTransientStatus(r.status));
             return;
         }
         const out = (await r.json()) as {

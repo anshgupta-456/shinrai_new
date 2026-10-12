@@ -58,6 +58,7 @@ import { isPlatformValidationEnabled } from "./lib/platformValidation/flag.ts";
 import { platformValidationRouter } from "./routes/platformValidation.ts";
 import { isExtensionSdkEnabled } from "./lib/extensionSdk/flag.ts";
 import { extensionSdkRouter } from "./routes/extensionSdk.ts";
+import { clientErrorOf } from "./lib/bodyErrors.ts";
 import { createRequire } from "node:module";
 
 // Dev accepts both localhost + 127.0.0.1 spellings; production sets CORS_ORIGIN.
@@ -204,6 +205,12 @@ export function buildApp(): express.Express {
 
     // fail-closed JSON 500 handler (never leak a stack to the client).
     app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
+        // The body parser's own client errors (an upload over the limit, a malformed body) are the request's fault, not ours.
+        const client = clientErrorOf(err);
+        if (client !== null) {
+            if (!res.headersSent) res.status(client.status).json(client.body);
+            return;
+        }
         // eslint-disable-next-line no-console
         console.error("[shinrai-be] unhandled error:", err);
         if (!res.headersSent) {

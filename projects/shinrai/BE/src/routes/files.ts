@@ -40,6 +40,8 @@ import {
     type LocalChatStore,
 } from "../lib/localFirst/index.ts";
 import { stampExamSourceKnowledgeApproved } from "../lib/knowledgeGate.ts";
+import { IN_PROGRESS_STATUSES } from "../lib/interruptedJobs.ts";
+import { isSupportedDocumentName, retryDocumentIngest } from "./ingest.ts";
 
 const RENDER_TIMEOUT_MS = 60_000;
 const PREVIEW_TIMEOUT_MS = 30_000;
@@ -539,6 +541,64 @@ export function filesRouter(): Router {
             size_bytes: typeof body.size_bytes === "number" ? body.size_bytes : 0,
         });
         res.status(201).json({ file: row });
+    });
+
+    // POST /agent/files/:file_id/reread — "Read again": run the SAME document job an upload runs, from the original the store
+    // kept, in the same row (no duplicate). The Files view names the pages that could not be read; this is what a person can
+    // do about it short of uploading the file again. 404 if not in this ns; 409 if it is not a document, is being read right
+    // now, or its original is gone.
+    router.post("/:file_id/reread", requireAuth, (req, res) => {
+        const h = handleFor(req, res);
+        if (!h) return;
+        const row = h.getFile(req.params.file_id);
+        if (!row) {
+            res.status(404).json({ error: "not_found" });
+            return;
+        }
+        if (isLocalFirst()) {
+            // Local-first documents live in the workspace catalog, not in the Core store this re-runs from.
+            res.status(409).json({ error: "unsupported", message: "re-reading is not available in local-first mode" });
+            return;
+        }
+        if (row.kind === "recording" || row.kind === "transcript" || !isSupportedDocumentName(row.name)) {
+            res.status(409).json({ error: "not_a_document" });
+            return;
+        }
+        let meta: Record<string, unknown> = {};
+        try {
+            meta = JSON.parse(row.meta || "{}") as Record<string, unknown>;
+        } catch {
+            meta = {};
+        }
+        if ((IN_PROGRESS_STATUSES as readonly string[]).includes(String(meta.status))) {
+            res.status(409).json({ error: "already_processing" });
+            return;
+        }
+        const tenant = tenantOf(res);
+        const blobExt = typeof meta.blob_ext === "string" ? meta.blob_ext : "";
+        const bytes = blobExt ? readBlob(tenant, row.product, row.file_id, blobExt) : null;
+        if (!bytes) {
+            res.status(409).json({ error: "original_missing", message: "the stored original is gone — upload the file again" });
+            return;
+        }
+        // Claimed before it runs (the queue may hold it a while), so a second click cannot start a second read.
+        h.deleteFile(row.file_id);
+        h.insertFile({
+            ...row,
+            meta: JSON.stringify({ ...meta, status: "processing", retryable: false, ocr_pending: false }),
+        });
+        retryDocumentIngest({
+            tenant,
+            product: row.product,
+            fileId: row.file_id,
+            filename: row.name,
+            kind: row.kind,
+            folder: row.folder,
+            bytes,
+            blobExt,
+            retryCount: 0,
+        });
+        res.status(202).json({ file_id: row.file_id, status: "processing" });
     });
 
     // DELETE /agent/files/:file_id — delete; 404 if not in this ns (0 rows).

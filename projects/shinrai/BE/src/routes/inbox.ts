@@ -25,7 +25,7 @@ import { summarizeConversation } from "../lib/google/conversation.ts";
 import { buildInboxHealth, buildInsights } from "../lib/google/inboxHealth.ts";
 import { buildThreadContext } from "../lib/google/threadContext.ts";
 import { mailboxAddress } from "../lib/google/mailbox.ts";
-import { draftReplyForThread, getStoredReplyDraft } from "../lib/google/replyDraft.ts";
+import { DraftRefused, draftReplyForThread, getStoredReplyDraft } from "../lib/google/replyDraft.ts";
 import type { ShinraiHandle } from "../types/shinraiDb.d.ts";
 
 /** Defensive JSON-array parse of a persisted TEXT column. A malformed value must
@@ -731,6 +731,11 @@ export function inboxRouter(): Router {
             }
             res.json({ draft });
         } catch (err) {
+            if (err instanceof DraftRefused) {
+                // An automated mailbox cannot receive a reply: say so, rather than draft one nobody can read.
+                res.status(422).json({ error: err.code });
+                return;
+            }
             // eslint-disable-next-line no-console
             console.error("[inbox] reply draft failed:", err);
             res.status(503).json({ error: "draft_failed" });

@@ -165,8 +165,10 @@ async function ingest(token, product, filename, bytes) {
     return { status: res.status, body };
 }
 
-const corpToken = mint({ sub: "u-corp", tid: "tenant-corp", prd: "corporate" });
-const eduToken = mint({ sub: "u-edu", tid: "tenant-edu", prd: "education" });
+// The auth boundary (2026-07-13) accepts only password sessions or product-scoped ops tokens whose `sub` is the
+// tenant; a hand-made {sub, tid, prd} token is refused 401. Ops tokens are the smoke-test path it leaves open.
+const corpToken = mint({ sub: "tenant-corp", scope: "shinrai:ops:corporate" });
+const eduToken = mint({ sub: "tenant-edu", scope: "shinrai:ops:education" });
 const sample = Buffer.from("Payment deadline is the 25th of each month.\n", "utf8");
 
 console.log("platform-ingest-gbrain.smoke");

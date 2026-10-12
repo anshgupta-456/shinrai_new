@@ -35,22 +35,25 @@ function log(msg: string): void {
     console.log(`[imap] ${msg}`);
 }
 
-function clientFor(opts: {
-    host: string;
-    port: number;
-    secure: boolean;
-    user: string;
-    pass: string;
-}): ImapFlow {
-    return new ImapFlow({
+/** The options every IMAP connection is made with. Pure, so the TLS rule below can be pinned by a unit test. */
+export function imapClientOptions(opts: { host: string; port: number; secure: boolean; user: string; pass: string }) {
+    return {
         host: opts.host,
         port: opts.port,
         secure: opts.secure,
         auth: { user: opts.user, pass: opts.pass },
-        logger: false,
-        // STARTTLS upgrade is required when not implicit-TLS (never plaintext auth).
-        ...(opts.secure ? {} : { requireTLS: true }),
-    });
+        logger: false as const,
+        // STARTTLS upgrade is REQUIRED when not implicit-TLS (never plaintext auth). The option that does this in
+        // imapflow is `doSTARTTLS: true`; this used to say `requireTLS: true`, which is nodemailer's name for it and
+        // which imapflow silently ignores — a server that did not offer STARTTLS (or a man in the middle that
+        // stripped the offer) was then sent the login in the clear. Proven on the wire by
+        // tests/email-imap-wire.verify.mjs. (Setting it together with `secure: true` is invalid, hence the branch.)
+        ...(opts.secure ? {} : { doSTARTTLS: true }),
+    };
+}
+
+function clientFor(opts: { host: string; port: number; secure: boolean; user: string; pass: string }): ImapFlow {
+    return new ImapFlow(imapClientOptions(opts));
 }
 
 /**

@@ -27,13 +27,14 @@ import type { FileRow } from "../types/shinraiDb.d.ts";
 import { listAllFilesWithStatus, listAllRetryableFailedFiles } from "./nsDb.ts";
 import { openMirrorStore } from "./localFirst/index.ts";
 import { blobInfo, readBlob } from "./blobStore.ts";
+import { MAX_DOCUMENT_RETRIES } from "./jobRetry.ts";
 
 /** What a parse or transcription job writes while it works (routes/ingest.ts, routes/meetings.ts). */
 export const IN_PROGRESS_STATUSES = ["processing", "parsing", "embedding", "transcribing"] as const;
 /** Times one row is run again; the next interruption fails it instead. */
 export const MAX_RESUMES = 2;
 /** Times a document that failed on an unavailable service is retried (the waits double up to 6 h: ~2 days). */
-export const MAX_RETRIES = 12;
+export const MAX_RETRIES = MAX_DOCUMENT_RETRIES;
 
 const START_DELAY_MS = 5_000;
 const RETRY_SWEEP_MS = 5 * 60_000;
@@ -106,7 +107,15 @@ type DocumentJob = {
 export type ResumeLanes = {
     document(job: DocumentJob & { resumeCount: number; retryCount?: number }): void;
     retryDocument(job: DocumentJob & { retryCount: number }): void;
-    audio(job: { tenant: string; product: Product; fileId: string; filename: string; bytes: Buffer }): Promise<void>;
+    audio(job: {
+        tenant: string;
+        product: Product;
+        fileId: string;
+        filename: string;
+        bytes: Buffer;
+        /** Set by the retry sweep: which try this is (the job restates it in the row). */
+        retryCount?: number;
+    }): Promise<void>;
     meeting(job: {
         tenant: string;
         product: Product;
@@ -115,6 +124,7 @@ export type ResumeLanes = {
         filename: string;
         bytes: Buffer;
         language?: "ja" | "en";
+        retryCount?: number;
     }): Promise<void>;
 };
 
@@ -320,8 +330,19 @@ export async function resumeInterruptedJobs(opts: {
     return report;
 }
 
+// Recordings go one at a time: the transcriber takes one and answers a second with 503, and a sweep that finds three due
+// must not start three hour-long jobs at once. The sweep does not wait for them (a transcription takes minutes).
+let recordingChain: Promise<void> = Promise.resolve();
+
+function queueRecordingRetry(row: InterruptedRow, run: () => Promise<void>): void {
+    recordingChain = recordingChain.then(run).catch((err) => {
+        // The jobs record their own failures; this is a crash in the job itself.
+        patchMeta(row, { status: "failed", retryable: false, reason: errorReason(err) });
+    });
+}
+
 /**
- * The retry sweep. A document that failed because a service was DOWN (the ingest job marks it `retryable`, with a
+ * The retry sweep. A document OR a recording that failed because a service was DOWN (the ingest job marks it `retryable`, with a
  * `retry_at`) is run again from its stored original once `retry_at` has passed; if it fails again the job sets the
  * next, longer wait. After MAX_RETRIES the row stays failed and its reason says it gave up. A file the parser could
  * not read is never retryable, so it is never retried.
@@ -351,7 +372,11 @@ export async function retryFailedJobs(
         const tries = typeof meta.retry_count === "number" ? meta.retry_count : 0;
         const said = typeof meta.reason === "string" ? meta.reason.replace(/; retrying automatically$/, "") : "a service was unavailable";
         if (tries >= MAX_RETRIES) {
-            patchMeta(row, { retryable: false, reason: `${said}; gave up after ${tries} attempts, upload it again` });
+            patchMeta(row, {
+                retryable: false,
+                ocr_pending: false,
+                reason: `${said}; gave up after ${tries} attempts, upload it again`,
+            });
             report.gave_up += 1;
             continue;
         }
@@ -363,8 +388,39 @@ export async function retryFailedJobs(
             continue;
         }
         lanes ??= await routeLanes();
+        if (row.kind === "recording") {
+            // A recording is run through ITS job — a meeting's or a Files audio file's — not the document queue.
+            // Claimed before it runs, so the next sweep cannot start the same retry twice.
+            patchMeta(row, { status: "transcribing", retryable: false, retry_count: tries + 1 });
+            const language = meta.asr_language === "ja" || meta.asr_language === "en" ? meta.asr_language : undefined;
+            const meetingId = typeof meta.meeting_id === "string" ? meta.meeting_id : "";
+            const run = meetingId
+                ? () =>
+                      lanes!.meeting({
+                          tenant: row.tenant_id,
+                          product: row.product,
+                          meetingId,
+                          recordingId: row.file_id,
+                          filename: row.name,
+                          bytes,
+                          ...(language ? { language } : {}),
+                          retryCount: tries + 1,
+                      })
+                : () =>
+                      lanes!.audio({
+                          tenant: row.tenant_id,
+                          product: row.product,
+                          fileId: row.file_id,
+                          filename: row.name,
+                          bytes,
+                          retryCount: tries + 1,
+                      });
+            queueRecordingRetry(row, run);
+            report.retried += 1;
+            continue;
+        }
         // Claimed before it runs, so the next sweep cannot start the same retry twice.
-        patchMeta(row, { status: "processing", retryable: false, retry_count: tries + 1 });
+        patchMeta(row, { status: "processing", retryable: false, ocr_pending: false, retry_count: tries + 1 });
         try {
             lanes.retryDocument({
                 tenant: row.tenant_id,
@@ -384,7 +440,7 @@ export async function retryFailedJobs(
     }
     if (report.retried + report.gave_up > 0) {
         // eslint-disable-next-line no-console
-        console.log(`[retry] ${report.retried} document(s) retried, ${report.gave_up} given up`);
+        console.log(`[retry] ${report.retried} job(s) retried (documents and recordings), ${report.gave_up} given up`);
     }
     return report;
 }
