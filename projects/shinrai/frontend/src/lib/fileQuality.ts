@@ -8,9 +8,13 @@ export type FileQuality = {
     mean_confidence: number | null;
     /** 1-based pages that came back with (almost) no text — the sidecar's `empty_pages`. */
     empty_pages: number[];
-    /** 1-based pages the OCR read with low confidence (the sidecar lists at most 64) and how many there really are. */
+    /** 1-based pages the OCR read with low confidence that the vision model did NOT re-read, and how many there really are. */
     low_pages: number[];
     low_page_count: number;
+    /** Pages the Core BE re-read with the vision model (`quality.vision_read_pages`). */
+    vision_pages: number[];
+    /** Every weak page was re-read by the vision model, so the low-confidence warning no longer applies. */
+    low_covered: boolean;
     /** The OCR server could not be reached while this document was read: its image pages were not read (yet). */
     ocr_unavailable: boolean;
 };
@@ -56,21 +60,25 @@ export function parseFileQuality(meta: unknown): FileQuality | null {
     const empty_pages = Array.isArray(o.empty_pages)
         ? o.empty_pages.filter((p): p is number => typeof p === "number" && Number.isInteger(p) && p >= 1)
         : [];
-    const low_pages = Array.isArray(o.low_confidence_pages)
-        ? o.low_confidence_pages.filter((p): p is number => typeof p === "number" && Number.isInteger(p) && p >= 1)
-        : [];
-    const low_page_count =
-        typeof o.low_confidence_page_count === "number" && Number.isInteger(o.low_confidence_page_count) && o.low_confidence_page_count >= low_pages.length
+    const pagesOf = (raw: unknown): number[] =>
+        Array.isArray(raw) ? raw.filter((p): p is number => typeof p === "number" && Number.isInteger(p) && p >= 1) : [];
+    const weak = pagesOf(o.low_confidence_pages);
+    const weak_total =
+        typeof o.low_confidence_page_count === "number" && Number.isInteger(o.low_confidence_page_count) && o.low_confidence_page_count >= weak.length
             ? o.low_confidence_page_count
-            : low_pages.length;
+            : weak.length;
+    // Pages the vision model re-read stop being weak: only the rest are named and counted.
+    const vision_pages = pagesOf(o.vision_read_pages);
+    const reread = new Set(vision_pages);
+    const low_pages = weak.filter((p) => !reread.has(p));
+    const covered = weak.length - low_pages.length;
+    const low_page_count = Math.max(0, weak_total - covered);
     const ocr_unavailable = o.ocr_unavailable === true || warnings.includes("ocr_unavailable");
-    const degraded =
-        ocr_unavailable ||
-        warnings.includes("low_ocr_confidence") ||
-        warnings.includes("sparse_pages") ||
-        (mean !== null && mean < LOW_OCR);
+    const lowFlagged = warnings.includes("low_ocr_confidence") || (mean !== null && mean < LOW_OCR);
+    const low_covered = lowFlagged && covered > 0 && low_page_count === 0;
+    const degraded = ocr_unavailable || warnings.includes("sparse_pages") || (lowFlagged && !low_covered);
     if (!ocr_used && !degraded && warnings.length === 0) return null;
-    return { ocr_used, degraded, warnings, mean_confidence: mean, empty_pages, low_pages, low_page_count, ocr_unavailable };
+    return { ocr_used, degraded, warnings, mean_confidence: mean, empty_pages, low_pages, low_page_count, vision_pages, low_covered, ocr_unavailable };
 }
 
 /** "Page 2" / "Pages 11, 12" / "Pages 3, 4, 5, 6, 7, 8 …": the pages a reader should look at. */
@@ -108,7 +116,7 @@ export function qualityChip(q: FileQuality | null, ja: boolean): FileQualityChip
     }
     if (q.degraded) {
         const lowConfidence =
-            q.warnings.includes("low_ocr_confidence") || (q.mean_confidence !== null && q.mean_confidence < LOW_OCR);
+            !q.low_covered && (q.warnings.includes("low_ocr_confidence") || (q.mean_confidence !== null && q.mean_confidence < LOW_OCR));
         if (lowConfidence) return { kind: "degraded", label: lowConfidenceLabel(q, ja) };
         // Sparse pages: pages that came back with (almost) no text. That is a page that was not read — a chart or a scan —
         // not a reading of low confidence, and the page numbers are what the reader needs.
@@ -119,6 +127,16 @@ export function qualityChip(q: FileQuality | null, ja: boolean): FileQualityChip
             };
         }
         return { kind: "degraded", label: ja ? "抽出品質低" : "Low extraction quality" };
+    }
+    // The OCR distrusted these pages (handwriting, a poor scan) and the vision model read them again: a statement, not a warning.
+    if (q.low_covered) {
+        const n = q.vision_pages.length;
+        return {
+            kind: "ocr",
+            label: ja
+                ? `OCR信頼度の低い${n}ページを画像認識モデルで再読み取りしました`
+                : `Low-confidence OCR pages re-read by the vision model (${n} ${n === 1 ? "page" : "pages"})`,
+        };
     }
     if (q.ocr_used) {
         return { kind: "ocr", label: ja ? "OCR" : "OCR" };

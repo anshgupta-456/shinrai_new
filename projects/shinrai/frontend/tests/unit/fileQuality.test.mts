@@ -27,6 +27,8 @@ test("ocr_used without degrade yields an OCR chip", () => {
         empty_pages: [],
         low_pages: [],
         low_page_count: 0,
+        vision_pages: [],
+        low_covered: false,
         ocr_unavailable: false,
     });
     assert.deepEqual(qualityChip(q, false), { kind: "ocr", label: "OCR" });
@@ -181,4 +183,48 @@ test("many weak pages are counted, not listed; no page information keeps the gen
 test("junk in the weak-page list is ignored", () => {
     const q = parseFileQuality({ quality: { ocr_used: true, warnings: ["low_ocr_confidence"], low_confidence_pages: [0, -1, 2.5, "3", null, 7] } });
     assert.deepEqual(q?.low_pages, [7]);
+});
+
+// The Core BE reads the pages the OCR distrusts with the vision model and records them in quality.vision_read_pages.
+const handwritten = (extra: Record<string, unknown> = {}) => ({
+    ocr_used: true,
+    warnings: ["ocr_used", "low_ocr_confidence"],
+    mean_confidence: 0.79,
+    low_confidence_pages: [1, 2, 3],
+    low_confidence_page_count: 3,
+    ...extra,
+});
+
+test("weak pages that the vision model re-read are no longer a warning: the chip says they were re-read", () => {
+    const q = parseFileQuality({ quality: handwritten({ vision_read_pages: [1, 2, 3] }) });
+    assert.equal(q?.degraded, false);
+    assert.deepEqual(q?.vision_pages, [1, 2, 3]);
+    assert.deepEqual(qualityChip(q, false), { kind: "ocr", label: "Low-confidence OCR pages re-read by the vision model (3 pages)" });
+    assert.deepEqual(qualityChip(q, true), { kind: "ocr", label: "OCR信頼度の低い3ページを画像認識モデルで再読み取りしました" });
+    assert.equal(canReread({ status: "done", blob_ext: ".pdf", quality: handwritten({ vision_read_pages: [1, 2, 3] }) }), false);
+});
+
+test("a single re-read page is not pluralised", () => {
+    const q = parseFileQuality({ quality: handwritten({ low_confidence_pages: [2], low_confidence_page_count: 1, vision_read_pages: [2] }) });
+    assert.equal(qualityChip(q, false)?.label, "Low-confidence OCR pages re-read by the vision model (1 page)");
+});
+
+test("pages the vision model did NOT reach stay flagged, and only they are named", () => {
+    const q = parseFileQuality({ quality: handwritten({ vision_read_pages: [1, 2] }) });
+    assert.equal(q?.degraded, true);
+    assert.deepEqual(q?.low_pages, [3]);
+    assert.equal(q?.low_page_count, 1);
+    assert.equal(qualityChip(q, false)?.label, "Low-confidence OCR on page 3 — the text there may contain errors");
+});
+
+test("vision pages that were not weak do not hide a weak page, and junk is ignored", () => {
+    const q = parseFileQuality({ quality: handwritten({ vision_read_pages: [9, 0, -1, 2.5, "1", null] }) });
+    assert.deepEqual(q?.vision_pages, [9]);
+    assert.equal(q?.degraded, true);
+    assert.deepEqual(q?.low_pages, [1, 2, 3]);
+});
+
+test("a document the vision model re-read alongside unread pages is still a Read-again candidate", () => {
+    const q = { ocr_used: true, warnings: ["ocr_used", "sparse_pages", "low_ocr_confidence"], empty_pages: [4], low_confidence_pages: [1], low_confidence_page_count: 1, vision_read_pages: [1] };
+    assert.equal(canReread({ status: "done", blob_ext: ".pdf", quality: q }), true);
 });
