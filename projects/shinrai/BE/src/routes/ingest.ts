@@ -45,6 +45,14 @@ import { maybeQueueExamDraft, maybeQueueSubmissionGrade } from "../lib/education
 import { extractedTextFromChunks } from "../lib/extractedText.ts";
 import { maxUploadBytes } from "../lib/uploadLimit.ts";
 import {
+    chunksForExtract,
+    mergeVisionIntoQuality,
+    readWeakPages,
+    weakPagesOf,
+    weakPageVisionBase,
+    weakPageVisionLimits,
+} from "../lib/weakPageVision.ts";
+import {
     isLocalFirst,
     LocalFirstConfigError,
     localDocumentText,
@@ -355,6 +363,48 @@ function sidecarIdentity(parsed: { identity?: unknown }): unknown | undefined {
     return undefined;
 }
 
+/**
+ * Pages the OCR distrusts (`quality.low_confidence_pages` — handwriting, a poor scan) are read by the vision model and ADDED to the
+ * deterministic chunks (lib/weakPageVision.ts). Nothing is replaced: the deterministic chunks keep their boxes, a model that is down
+ * costs the extra reading and never the document, and a page is recorded in `quality.vision_read_pages` only if it was read AND fits
+ * under the index's chunk cap. Off unless SHINRAI_WEAK_PAGE_VISION_URL is set.
+ */
+async function withWeakPageVision<T extends { chunks?: unknown[]; quality?: unknown }>(
+    parsed: T,
+    bytes: Buffer,
+    filename: string,
+): Promise<T> {
+    const visionBase = weakPageVisionBase();
+    if (!visionBase) return parsed;
+    const pages = weakPagesOf(parsed.quality);
+    if (pages.length === 0) return parsed;
+    const chunks = Array.isArray(parsed.chunks) ? parsed.chunks : [];
+    const room = MAX_INDEX_CHUNKS - chunks.length;
+    if (room <= 0) return parsed;
+    const endOf = (c: unknown): number => {
+        const end = (c as { char_end?: unknown } | null)?.char_end;
+        return typeof end === "number" && Number.isFinite(end) ? end : 0;
+    };
+    const startOffset = chunks.reduce<number>((m, c) => Math.max(m, endOf(c)), 0) + 2;
+    try {
+        const { maxPages, budgetMs } = weakPageVisionLimits();
+        const out = await readWeakPages({ bytes, filename, sidecarUrl: sidecarUrl(), visionBase, pages, startOffset, maxPages, budgetMs });
+        const added = out.chunks.slice(0, room);
+        const readPages = [...new Set(added.map((c) => c.page_start as number))];
+        // eslint-disable-next-line no-console
+        console.log(
+            `[ingest] weak-page vision ${filename}: read ${readPages.length}/${pages.length} page(s)` +
+                `${out.unreachable ? " — the vision model was unreachable" : ""}${out.truncated ? " — cut short by the page cap or time budget" : ""}`,
+        );
+        if (readPages.length === 0) return parsed;
+        return { ...parsed, chunks: [...chunks, ...added], quality: mergeVisionIntoQuality(parsed.quality, readPages) };
+    } catch (err) {
+        // eslint-disable-next-line no-console
+        console.warn("[ingest] weak-page vision failed (document kept as parsed):", err);
+        return parsed;
+    }
+}
+
 function sidecarQuality(parsed: { quality?: unknown }): unknown | undefined {
     const v = parsed.quality;
     if (v && typeof v === "object" && !Array.isArray(v)) return v;
@@ -569,7 +619,7 @@ async function documentIngestJob(opts: QueuedDocumentJob): Promise<void> {
             updateRow({ status: "failed", blob_ext: blobExt, reason: `ingest ${r.status}${said ? `: ${said.slice(0, 160)}` : ""}` });
             return;
         }
-        const parsed = (await r.json()) as {
+        const parsedByParser = (await r.json()) as {
             chunks?: unknown[];
             regions?: unknown[];
             page_count?: unknown;
@@ -578,6 +628,8 @@ async function documentIngestJob(opts: QueuedDocumentJob): Promise<void> {
             identity?: unknown;
             quality?: unknown;
         };
+        // Handwriting and poor scans: the vision model reads the pages the OCR distrusts, ADDED to what the parser read.
+        const parsed = await withWeakPageVision(parsedByParser, bytes, filename);
         const chunks = Array.isArray(parsed.chunks) ? parsed.chunks : [];
 
         const norm = (s: string) => s.replace(/\s+/g, "");
@@ -654,7 +706,7 @@ async function documentIngestJob(opts: QueuedDocumentJob): Promise<void> {
                 chunksIndexed = indexed.chunks_indexed;
             }
         }
-        const extracted = extractedTextFromChunks(chunks);
+        const extracted = extractedTextFromChunks(chunksForExtract(chunks));
         // The parser ANSWERED, but its OCR server could not be reached: what the text layer held is indexed and searchable now,
         // while the pages that are only images (charts, scans) were never read. That says nothing about the document, so it
         // is read again when `retry_at` comes (the sweep, lib/interruptedJobs.ts) — up to the same limit as any retry.
@@ -1007,6 +1059,9 @@ export function ingestRouter(): Router {
             // (page-level fallback when the VLM wording doesn't text-match).
             const docChunks = await hybridDocChunks(bytes, filename);
             if (docChunks) parsed = { ...parsed, chunks: docChunks };
+            // …otherwise the pages the OCR distrusts are read by the vision model and ADDED (the lane above already
+            // re-read every page, so it is not asked twice).
+            else parsed = await withWeakPageVision(parsed, bytes, filename);
             const chunks = Array.isArray(parsed.chunks) ? parsed.chunks : [];
 
             // Deterministic chunk→bbox + indexing + store + metadata.
@@ -1105,7 +1160,7 @@ export function ingestRouter(): Router {
                 }
 
                 // 4. metadata row (ns from the handle, as always)
-                const extracted = extractedTextFromChunks(chunks);
+                const extracted = extractedTextFromChunks(chunksForExtract(chunks));
                 const h = openMirrorStore(tenant, product);
                 const file = h.insertFile({
                     file_id: fileId,

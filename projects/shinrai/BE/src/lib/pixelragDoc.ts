@@ -99,7 +99,17 @@ async function pageImagesForFile(
     const dpi = Number.parseInt(process.env.SHINRAI_PIXELRAG_DPI || "200", 10);
     if (ext === "pdf") {
         const first = await renderPdfPage(sidecarUrl, bytes, filename, 1, dpi);
-        const total = Math.min(first.pageCount, Math.max(1, maxPages));
+        // The caller REPLACES the document's index with what this lane reads. A reading of the first 20 pages of a 25-page document
+        // is not the document: pages 21+ would silently leave the index. Refuse it (raise SHINRAI_PIXELRAG_MAX_PAGES to read more).
+        if (first.pageCount > Math.max(1, maxPages)) {
+            // eslint-disable-next-line no-console
+            console.warn(
+                `[ingest] pixelrag-doc lane skipped for ${filename}: ${first.pageCount} pages exceed SHINRAI_PIXELRAG_MAX_PAGES=${maxPages}, ` +
+                    "and a partial reading must not replace the index",
+            );
+            return [];
+        }
+        const total = first.pageCount;
         const out: Array<{ mime: string; b64: string }> = [
             { mime: "image/png", b64: first.png.toString("base64") },
         ];
@@ -230,6 +240,18 @@ async function fusePageMarkdown(
     }
 }
 
+/** True when an OCR service is configured AND something answers at its address (any HTTP response counts). */
+async function ocrServiceAnswers(): Promise<boolean> {
+    const base = unlimitedOcrBase();
+    if (!base) return false;
+    try {
+        await fetch(base, { signal: AbortSignal.timeout(3000) });
+        return true;
+    } catch {
+        return false;
+    }
+}
+
 /** PixelRAG lane: UOCR baseline + per-page Qwen fusion → chunked markdown. */
 export async function pixelragDocChunks(
     bytes: Buffer,
@@ -247,6 +269,9 @@ export async function pixelragDocChunks(
                 return null;
             }
         }
+        // Without a vision model or an OCR service that answers, nothing can read a page: do not render up to 20 of them to find out
+        // (a finished PDF used to sit on "Embedding" for a minute or more while this happened).
+        if (!visionBase && !(await ocrServiceAnswers())) return null;
         const pages = await pageImagesForFile(side, bytes, filename);
         if (!pages.length) return null;
         const baseline = await unlimitedOcrBaseline(bytes, filename);
