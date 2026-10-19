@@ -597,7 +597,16 @@ export async function draftReplyForThread(
     tenant: string,
     product: Product,
     threadId: string,
-    opts: { force?: boolean; requireBrain?: boolean; deps?: ReplyDraftDeps } = {},
+    opts: {
+        force?: boolean;
+        requireBrain?: boolean;
+        deps?: ReplyDraftDeps;
+        /**
+         * Filled in when the result is null. `service` = the Brain or the model was away (the next thread would fail
+         * the same way); `unusable` = they answered but this thread got no usable draft (the next thread may be fine).
+         */
+        failure?: { kind?: "service" | "unusable" };
+    } = {},
 ): Promise<ReplyDraft | null> {
     const deps = opts.deps ?? defaultReplyDraftDeps;
     const loaded = loadThread(tenant, product, threadId);
@@ -626,7 +635,10 @@ export async function draftReplyForThread(
     }
     const sources = selectSources(retrieved, new Set([emailThreadDocumentId(threadId)]));
     if (brain === "ok" && sources.length === 0) brain = "no_match";
-    if (opts.requireBrain && brain === "unavailable") return null;
+    if (opts.requireBrain && brain === "unavailable") {
+        if (opts.failure) opts.failure.kind = "service";
+        return null;
+    }
 
     const msgs = buildMessages(
         replyDraftSig(language),
@@ -681,11 +693,13 @@ export async function draftReplyForThread(
     } catch (err) {
         // eslint-disable-next-line no-console
         console.warn(`[reply-draft] model unavailable for ${tenant}/${product}:`, (err as Error).message);
+        if (opts.failure) opts.failure.kind = "service";
         return null;
     }
     if (!done) {
         // eslint-disable-next-line no-console
         console.warn(`[reply-draft] no usable model answer for ${tenant}/${product} thread ${threadId}`);
+        if (opts.failure) opts.failure.kind = "unusable";
         return null;
     }
     const { invalid_refs, ...rest } = done;
@@ -729,10 +743,21 @@ const AUTO_DRAFT_SETTLE_MS = 3 * 60_000;
 const EMAIL_ATTACHMENT_FOLDER = "/Email attachments";
 const READING = new Set(["processing", "parsing", "embedding", "transcribing"]);
 
+/**
+ * A document is not "being read" for ever: the longest read (OCR on a long deck) is bounded well under this, so a row
+ * still in progress after it was interrupted and is not coming back. Counting it would hold back every draft for good.
+ */
+const ATTACHMENT_READ_MAX_MS = 45 * 60_000;
+/** Drafts that came back unusable for one message, in this process: it is tried twice, then left until a newer message. */
+const MAX_UNUSABLE_TRIES = 2;
+const unusableTries = new Map<string, number>();
+
 /** True while any email attachment in this namespace is still being read into the Brain. */
-function attachmentsInFlight(files: Array<{ folder: string; meta: string }>): boolean {
+function attachmentsInFlight(files: Array<{ folder: string; meta: string; created_at?: string }>, now: Date): boolean {
     return files.some((f) => {
         if (f.folder !== EMAIL_ATTACHMENT_FOLDER) return false;
+        const started = Date.parse(f.created_at ?? "");
+        if (Number.isFinite(started) && now.getTime() - started > ATTACHMENT_READ_MAX_MS) return false;
         try {
             return READING.has(String((JSON.parse(f.meta || "{}") as { status?: unknown }).status));
         } catch {
@@ -770,7 +795,7 @@ export async function autoDraftReplies(
         const store = openNs(tenant, product);
         const me = mailboxAddress(openCredentialStore(tenant, product));
         const now = deps.now();
-        if (attachmentsInFlight(h.listFiles())) return result;
+        if (attachmentsInFlight(h.listFiles(), now)) return result;
         for (const t of h.listInboxThreads(20)) {
             if (result.drafted >= cap) break;
             const messages = h.listThreadMessages(t.thread_id);
@@ -783,18 +808,30 @@ export async function autoDraftReplies(
             if (!smart.buckets.includes("needs_reply")) continue;
             if (h.getEmailAiCache(newest.message_id)?.is_spam === 1) continue;
             if (store.getEmailReplyDraft(newest.message_id) !== null) continue;
+            const tryKey = `${tenant} ${product} ${newest.message_id}`;
+            if ((unusableTries.get(tryKey) ?? 0) >= MAX_UNUSABLE_TRIES) continue;
             let draft: ReplyDraft | null;
+            const failure: { kind?: "service" | "unusable" } = {};
             try {
                 draft = await draftReplyForThread(tenant, product, t.thread_id, {
                     force: true,
                     requireBrain: true,
                     deps,
+                    failure,
                 });
             } catch (err) {
                 if (err instanceof DraftRefused) continue; // nobody to reply to: look at the next thread
                 throw err;
             }
-            if (draft === null) break;
+            if (draft === null) {
+                // The Brain or the model is away: every other thread would fail the same way — wait for the next tick.
+                if (failure.kind !== "unusable") break;
+                // This thread alone got no usable draft (e.g. the model kept answering in the wrong language): the
+                // threads behind it are not held up by it, and it is not asked again every tick.
+                unusableTries.set(tryKey, (unusableTries.get(tryKey) ?? 0) + 1);
+                continue;
+            }
+            unusableTries.delete(tryKey);
             result.drafted += 1;
         }
     } catch (err) {

@@ -282,7 +282,11 @@ async function getThreadMeta(accessToken: string, threadId: string): Promise<Inb
 export async function getThread(accessToken: string, threadId: string): Promise<InboxThreadDetail> {
     const url = `${GMAIL_BASE}/gmail/v1/users/me/threads/${encodeURIComponent(threadId)}?format=full`;
     const res = await fetch(url, { headers: { Authorization: `Bearer ${accessToken}` } });
-    if (!res.ok) throw new Error(`Gmail getThread failed: ${res.status}`);
+    if (!res.ok) {
+        const err = new Error(`Gmail getThread failed: ${res.status}`) as Error & { status?: number };
+        err.status = res.status;
+        throw err;
+    }
     const data = (await res.json()) as GmailThread;
     const rawMsgs = data.messages ?? [];
     const messages = rawMsgs.map(mapMessage);
@@ -478,27 +482,46 @@ export async function getProfile(accessToken: string): Promise<{ history_id: str
 
 /** history.list delta — thread ids touched since startHistoryId (2 quota units).
  *  A 404 means the cursor expired: the caller must full-resync. */
+/** Pages read per call: 100 records each, so 2,000 changes — beyond that a full resync is cheaper than paging on. */
+const HISTORY_MAX_PAGES = 20;
+
 export async function listHistory(
     accessToken: string,
     startHistoryId: string,
 ): Promise<{ history_id: string; changed_thread_ids: string[] }> {
-    const url = new URL(`${GMAIL_BASE}/gmail/v1/users/me/history`);
-    url.searchParams.set("startHistoryId", startHistoryId);
-    url.searchParams.set("maxResults", "100");
-    const res = await fetch(url, { headers: { Authorization: `Bearer ${accessToken}` } });
-    if (res.status === 404) {
-        const err = new Error("history cursor expired") as Error & { code?: string };
+    const ids = new Set<string>();
+    let historyId = startHistoryId;
+    let pageToken: string | undefined;
+    for (let page = 0; page < HISTORY_MAX_PAGES; page++) {
+        const url = new URL(`${GMAIL_BASE}/gmail/v1/users/me/history`);
+        url.searchParams.set("startHistoryId", startHistoryId);
+        url.searchParams.set("maxResults", "100");
+        if (pageToken) url.searchParams.set("pageToken", pageToken);
+        const res = await fetch(url, { headers: { Authorization: `Bearer ${accessToken}` } });
+        if (res.status === 404) {
+            const err = new Error("history cursor expired") as Error & { code?: string };
+            err.code = "HISTORY_EXPIRED";
+            throw err;
+        }
+        if (!res.ok) throw new Error(`Gmail listHistory failed: ${res.status}`);
+        const data = (await res.json()) as {
+            historyId?: string;
+            nextPageToken?: string;
+            history?: { messages?: { threadId?: string }[] }[];
+        };
+        for (const h of data.history ?? []) {
+            for (const m of h.messages ?? []) if (m.threadId) ids.add(m.threadId);
+        }
+        historyId = String(data.historyId ?? historyId);
+        pageToken = data.nextPageToken;
+        if (!pageToken) break;
+    }
+    // Stopped by the page cap with more to read. A response's historyId is the mailbox's CURRENT id, not the end of
+    // the page, so there is no honest place to resume from: say the cursor is stale and let the caller resync.
+    if (pageToken) {
+        const err = new Error("history too long to page") as Error & { code?: string };
         err.code = "HISTORY_EXPIRED";
         throw err;
     }
-    if (!res.ok) throw new Error(`Gmail listHistory failed: ${res.status}`);
-    const data = (await res.json()) as {
-        historyId?: string;
-        history?: { messages?: { threadId?: string }[] }[];
-    };
-    const ids = new Set<string>();
-    for (const h of data.history ?? []) {
-        for (const m of h.messages ?? []) if (m.threadId) ids.add(m.threadId);
-    }
-    return { history_id: String(data.historyId ?? startHistoryId), changed_thread_ids: [...ids] };
+    return { history_id: historyId, changed_thread_ids: [...ids] };
 }

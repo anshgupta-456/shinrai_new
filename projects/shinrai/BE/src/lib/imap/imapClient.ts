@@ -162,7 +162,15 @@ export async function syncImapInboxOnce(
             count += 1;
             if (uid > maxUid) maxUid = uid;
             if (!msg.source) continue;
-            const parsed = await simpleParser(msg.source);
+            // One message the parser cannot read must not stop the mailbox: the cursor is already past it (above),
+            // so it would otherwise fail the same way on every tick and hold back all the mail behind it.
+            let parsed: Awaited<ReturnType<typeof simpleParser>>;
+            try {
+                parsed = await simpleParser(msg.source);
+            } catch (err) {
+                log(`${tenantId}/${product}: uid ${uid} could not be parsed — skipped (${(err as Error).message?.slice(0, 120)})`);
+                continue;
+            }
             const messageId = parsed.messageId || `imap-uid:${uidValidity}:${uid}`;
             const subject = parsed.subject || "(no subject)";
             const fromAddr = parsed.from?.value?.[0]?.address || "";

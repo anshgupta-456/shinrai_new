@@ -36,6 +36,13 @@ export function addMessage(source) {
     return uid;
 }
 
+/** A message whose bytes cannot be parsed at all (the parser is handed something that is not a message). */
+export function addPoison() {
+    const uid = (mailbox.messages.at(-1)?.uid ?? 0) + 1;
+    mailbox.messages.push({ uid, source: Buffer.alloc(0), poison: true });
+    return uid;
+}
+
 /** "a:b" / "n" / "a,b:c" against the highest number in use; `*` is that highest number. Returns [lo, hi] pairs. */
 function parseSet(set, max) {
     const num = (x) => (x === "*" ? max : Number(x));
@@ -98,7 +105,7 @@ export class ImapFlow {
         const ranges = parseSet(set, max);
         for (const { n, m, seq } of numbered) {
             if (ranges.some(([lo, hi]) => n >= lo && n <= hi)) {
-                yield { seq, uid: m.uid, source: Buffer.from(m.source) };
+                yield { seq, uid: m.uid, source: m.poison ? { not: "a message" } : Buffer.from(m.source) };
             }
         }
     }

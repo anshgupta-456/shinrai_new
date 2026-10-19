@@ -114,6 +114,18 @@ export async function exchangeCode(code: string): Promise<TokenResponse> {
     return (await res.json()) as TokenResponse;
 }
 
+/** Google refused the refresh. `errorCode` is Google's own: `invalid_grant` = the login expired or was revoked (the user must reconnect). */
+export class GoogleTokenRefreshError extends Error {
+    status: number;
+    errorCode: string;
+    constructor(status: number, errorCode: string, body: string) {
+        super(`Google token refresh failed: ${status} ${body.slice(0, 200)}`);
+        this.name = "GoogleTokenRefreshError";
+        this.status = status;
+        this.errorCode = errorCode;
+    }
+}
+
 export async function refreshAccessToken(refreshToken: string): Promise<TokenResponse> {
     const { clientId, clientSecret } = googleOAuthConfig();
     const res = await fetch("https://oauth2.googleapis.com/token", {
@@ -125,10 +137,18 @@ export async function refreshAccessToken(refreshToken: string): Promise<TokenRes
             client_secret: clientSecret,
             grant_type: "refresh_token",
         }),
+        // a token endpoint that never answers must not hold a sync slot for ever
+        signal: AbortSignal.timeout(20_000),
     });
     if (!res.ok) {
         const text = await res.text();
-        throw new Error(`Google token refresh failed: ${res.status} ${text.slice(0, 200)}`);
+        let code = "";
+        try {
+            code = String((JSON.parse(text) as { error?: unknown }).error ?? "");
+        } catch {
+            /* not JSON: no code */
+        }
+        throw new GoogleTokenRefreshError(res.status, code, text);
     }
     return (await res.json()) as TokenResponse;
 }

@@ -23,6 +23,7 @@ import { mergeDrawingLabel, scanThreadForDrawings } from "../drawingEmailHook.ts
 import { catchUpEmailBrainIndex } from "./emailBrainIndex.ts";
 import { autoDraftReplies } from "./replyDraft.ts";
 import { ingestGmailAttachments } from "./emailAttachmentIngest.ts";
+import { createInFlightGuard, createLimiter, DeadlineExceeded, withDeadline } from "./syncLimits.ts";
 import type { ShinraiHandle } from "../../types/shinraiDb.d.ts";
 
 /** Subset used by Gmail thread persist (Core Handle or local-first catalog). */
@@ -32,6 +33,8 @@ const ACCOUNT_ID = "google-primary";
 const CAL_ID = "google-primary";
 const BOOTSTRAP_FULL_THREADS = 5;
 const DELTA_FULL_THREADS = 10;
+/** Changed threads carried over to later ticks; past this a full resync is cheaper than remembering them. */
+const MAX_PENDING_THREADS = 500;
 
 function log(msg: string): void {
     // eslint-disable-next-line no-console
@@ -108,20 +111,26 @@ export async function syncInboxOnce(
     const account = h.getEmailAccount(ACCOUNT_ID);
     const state = (() => {
         try {
-            return JSON.parse(account?.sync_state || "{}") as { history_id?: string };
+            return JSON.parse(account?.sync_state || "{}") as { history_id?: string; pending_thread_ids?: string[] };
         } catch {
             return {};
         }
     })();
 
     let mode: "bootstrap" | "delta" = "bootstrap";
-    let threadIds: string[] = [];
+    let queue: string[] = [];
+    // The cursor the next tick starts from. Delta: the one the history answer carried. Bootstrap: read BEFORE the
+    // listing, so mail that arrives while we list is in the next delta rather than skipped. (It used to be read
+    // after the thread fetches, and everything that arrived in between fell behind the cursor for good.)
+    let nextHistoryId = "";
 
     if (state.history_id) {
         try {
             const delta = await gmail.listHistory(token, state.history_id);
             mode = "delta";
-            threadIds = delta.changed_thread_ids.slice(0, DELTA_FULL_THREADS);
+            nextHistoryId = delta.history_id;
+            // Threads an earlier tick found changed but did not fetch come first; then this tick's, without repeats.
+            queue = [...new Set([...(state.pending_thread_ids ?? []), ...delta.changed_thread_ids])];
         } catch (err) {
             if ((err as { code?: string }).code !== "HISTORY_EXPIRED") throw err;
             log(`${tenantId}/${product}: history cursor expired → full resync`);
@@ -129,6 +138,7 @@ export async function syncInboxOnce(
     }
 
     if (mode === "bootstrap") {
+        nextHistoryId = (await gmail.getProfile(token)).history_id;
         const summaries = await gmail.listThreads(token, 25);
         for (const s of summaries) {
             // metadata-level upsert for every listed thread (cheap)
@@ -143,21 +153,41 @@ export async function syncInboxOnce(
                 last_message_at: s.date,
             });
         }
-        threadIds = summaries.slice(0, BOOTSTRAP_FULL_THREADS).map((s) => s.thread_id);
+        queue = summaries.slice(0, BOOTSTRAP_FULL_THREADS).map((s) => s.thread_id);
     }
 
+    const batchSize = mode === "bootstrap" ? BOOTSTRAP_FULL_THREADS : DELTA_FULL_THREADS;
+    const threadIds = queue.slice(0, batchSize);
+    const pending = queue.slice(batchSize, batchSize + MAX_PENDING_THREADS);
+    let fetched = 0;
     for (const tid of threadIds) {
-        upsertThreadDetail(h, await gmail.getThread(token, tid), { tenantId, product, accessToken: token });
+        let detail: gmail.InboxThreadDetail;
+        try {
+            detail = await gmail.getThread(token, tid);
+        } catch (err) {
+            // A thread deleted for good is still named by the history; it has nothing to sync, and it must not stop
+            // every other thread (and the cursor) behind it. Any other failure is retried: the cursor stays put.
+            if ((err as { status?: number }).status === 404) {
+                log(`${tenantId}/${product}: thread ${tid} is gone (404) — skipped`);
+                continue;
+            }
+            throw err;
+        }
+        upsertThreadDetail(h, detail, { tenantId, product, accessToken: token });
+        fetched += 1;
     }
 
-    const profile = await gmail.getProfile(token);
     h.upsertEmailAccount({
         account_id: ACCOUNT_ID,
         address: openCredentialStore(tenantId, product).getGoogleAccount()?.email ?? "",
         provider: "google",
-        sync_state: JSON.stringify({ history_id: profile.history_id, synced_at: new Date().toISOString() }),
+        sync_state: JSON.stringify({
+            history_id: nextHistoryId,
+            ...(pending.length > 0 ? { pending_thread_ids: pending } : {}),
+            synced_at: new Date().toISOString(),
+        }),
     });
-    return { mode, threads_synced: threadIds.length, history_id: profile.history_id };
+    return { mode, threads_synced: fetched, history_id: nextHistoryId };
 }
 
 /** One calendar sync cycle (windowed snapshot — Google is the source of truth). */
@@ -268,52 +298,82 @@ export function startSyncLoop(): void {
         return;
     }
     const baseS = Math.max(60, Number(process.env.SHINRAI_SYNC_INTERVAL_S) || 180);
+    // Many mailboxes, connected for ever: (1) a mailbox that hangs is let go after a deadline and not started twice, (2) triage and reply
+    // drafts all use the one model, so only a few mailboxes use it at a time, (3) the loop is rescheduled even if a tick throws.
+    const deadlineMs = (Number(process.env.SHINRAI_SYNC_MAILBOX_DEADLINE_S) || 600) * 1000;
+    const modelTurn = createLimiter(Number(process.env.SHINRAI_SYNC_MODEL_PARALLEL) || 2);
+    const inFlight = createInFlightGuard();
+    const guarded = async (key: string, run: () => Promise<void>): Promise<void> => {
+        if (!inFlight.begin(key)) {
+            log(`${key}: the previous tick is still running — skipped this round`);
+            return;
+        }
+        const work = run().finally(() => inFlight.end(key));
+        try {
+            await withDeadline(work, deadlineMs, key);
+        } catch (err) {
+            if (!(err instanceof DeadlineExceeded)) throw err;
+            log(`${err.message} — moving on; it is not started again until it finishes`);
+        }
+    };
     const tick = async () => {
-        const n = agentParallelism();
-        await runBounded(listAllGoogleAccountNamespaces(), n, async (ns) => {
-            await runMailboxTick(
-                `${ns.tenant_id}/${ns.product}`,
-                {
-                    sync: async () => {
-                        const [r, cal] = await Promise.all([
-                            syncInboxOnce(ns.tenant_id, ns.product),
-                            syncCalendarOnce(ns.tenant_id, ns.product),
-                        ]);
-                        return `inbox ${r.mode} ${r.threads_synced} threads · calendar ${cal} events`;
-                    },
-                    triage: () => triageInboxOnce(ns.tenant_id, ns.product),
-                    // Whether or not this tick synced: threads an earlier Brain outage left unindexed get another try.
-                    catchUp: () => catchUpEmailBrainIndex(ns.tenant_id, ns.product),
-                    draft: () => autoDraftReplies(ns.tenant_id, ns.product),
-                    log,
-                },
-                {
-                    triage: triageOn(),
-                    failurePrefix: "sync failed",
-                    isNotConnected: (err) => err instanceof GoogleNotConnectedError,
-                },
-            );
-        });
-        // On-prem IMAP namespaces (separate vault); fail-soft + triage like Gmail.
-        await runBounded(listAllImapAccountNamespaces(), n, async (ns) => {
-            await runMailboxTick(
-                `${ns.tenant_id}/${ns.product}`,
-                {
-                    sync: async () => {
-                        const r = await syncImapInboxOnce(ns.tenant_id, ns.product);
-                        return `imap ${r.mode} ${r.messages_synced} messages`;
-                    },
-                    triage: () => triageInboxOnce(ns.tenant_id, ns.product),
-                    catchUp: () => catchUpEmailBrainIndex(ns.tenant_id, ns.product),
-                    draft: () => autoDraftReplies(ns.tenant_id, ns.product),
-                    log,
-                },
-                { triage: triageOn(), failurePrefix: "imap sync failed" },
-            );
-        });
-        const jitter = baseS * (0.8 + Math.random() * 0.4);
-        timer = setTimeout(() => void tick(), jitter * 1000);
-        timer.unref?.();
+        try {
+            const n = agentParallelism();
+            await runBounded(listAllGoogleAccountNamespaces(), n, async (ns) => {
+                const label = `${ns.tenant_id}/${ns.product}`;
+                await guarded(`google:${label}`, () =>
+                    runMailboxTick(
+                        label,
+                        {
+                            sync: async () => {
+                                const [r, cal] = await Promise.all([
+                                    syncInboxOnce(ns.tenant_id, ns.product),
+                                    syncCalendarOnce(ns.tenant_id, ns.product),
+                                ]);
+                                return `inbox ${r.mode} ${r.threads_synced} threads · calendar ${cal} events`;
+                            },
+                            triage: () => modelTurn(() => triageInboxOnce(ns.tenant_id, ns.product)),
+                            // Whether or not this tick synced: threads an earlier Brain outage left unindexed get another try.
+                            catchUp: () => catchUpEmailBrainIndex(ns.tenant_id, ns.product),
+                            draft: () => modelTurn(() => autoDraftReplies(ns.tenant_id, ns.product)),
+                            log,
+                        },
+                        {
+                            triage: triageOn(),
+                            failurePrefix: "sync failed",
+                            isNotConnected: (err) => err instanceof GoogleNotConnectedError,
+                        },
+                    ),
+                );
+            });
+            // On-prem IMAP namespaces (separate vault); fail-soft + triage like Gmail.
+            await runBounded(listAllImapAccountNamespaces(), n, async (ns) => {
+                const label = `${ns.tenant_id}/${ns.product}`;
+                await guarded(`imap:${label}`, () =>
+                    runMailboxTick(
+                        label,
+                        {
+                            sync: async () => {
+                                const r = await syncImapInboxOnce(ns.tenant_id, ns.product);
+                                return `imap ${r.mode} ${r.messages_synced} messages`;
+                            },
+                            triage: () => modelTurn(() => triageInboxOnce(ns.tenant_id, ns.product)),
+                            catchUp: () => catchUpEmailBrainIndex(ns.tenant_id, ns.product),
+                            draft: () => modelTurn(() => autoDraftReplies(ns.tenant_id, ns.product)),
+                            log,
+                        },
+                        { triage: triageOn(), failurePrefix: "imap sync failed" },
+                    ),
+                );
+            });
+        } catch (err) {
+            // never let one bad tick end the loop: it would stop syncing every mailbox until the next restart
+            log(`tick failed (isolated): ${(err as Error).message?.slice(0, 200)}`);
+        } finally {
+            const jitter = baseS * (0.8 + Math.random() * 0.4);
+            timer = setTimeout(() => void tick(), jitter * 1000);
+            timer.unref?.();
+        }
     };
     let timer = setTimeout(() => void tick(), 5_000);
     timer.unref?.();

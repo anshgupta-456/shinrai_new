@@ -16,6 +16,11 @@ process.env.SHINRAI_DB_PATH = join(dir, "sync.db");
 let calls = [];
 let historyId = "1000";
 let expireCursorOnce = false;
+// A test replaces this to script the history endpoint; null = the default one-thread answer.
+let historyScript = null;
+// Threads Gmail answers 404 for (deleted for good): they still appear in history.
+const goneThreads = new Set();
+let profileHistoryId = null; // when set, the profile reports a LATER id than the history answer
 const b64 = (s) => Buffer.from(s, "utf8").toString("base64url");
 const thread = (id, body) => ({
     id,
@@ -49,16 +54,18 @@ const fake = createServer((req, res) => {
     }
     if (url.pathname.startsWith("/gmail/v1/users/me/threads/")) {
         const id = decodeURIComponent(url.pathname.split("/").pop());
+        if (goneThreads.has(id)) return send({ error: "not found" }, 404);
         return send(thread(id, `本文 ${id}: 見積もりは200万円です。`));
     }
     if (url.pathname === "/gmail/v1/users/me/profile") {
-        return send({ historyId });
+        return send({ historyId: profileHistoryId ?? historyId });
     }
     if (url.pathname === "/gmail/v1/users/me/history") {
         if (expireCursorOnce) {
             expireCursorOnce = false;
             return send({ error: "expired" }, 404);
         }
+        if (historyScript) return send(historyScript(url));
         return send({ historyId, history: [{ messages: [{ threadId: "th-3" }] }] });
     }
     if (url.pathname === "/calendar/v3/calendars/primary/events") {
@@ -125,6 +132,51 @@ await check("expired cursor → full resync (404 handled, never thrown)", async 
     expireCursorOnce = true;
     const r = await syncInboxOnce("tenant-sync", "corporate", T);
     assert.equal(r.mode, "bootstrap");
+});
+
+const syncState = () => JSON.parse(getDb().open("tenant-sync", "corporate").getEmailAccount("google-primary").sync_state);
+const histBody = (ids, extra = {}) => ({ history: ids.map((t) => ({ messages: [{ threadId: t }] })), ...extra });
+
+await check("history is read page by page: a change on page 2 is not lost, and the cursor is the last page's", async () => {
+    historyScript = (url) =>
+        url.searchParams.get("pageToken") === "p2"
+            ? histBody(["th-p2"], { historyId: "2000" })
+            : histBody(["th-p1"], { historyId: "1500", nextPageToken: "p2" });
+    const r = await syncInboxOnce("tenant-sync", "corporate", T);
+    const h = getDb().open("tenant-sync", "corporate");
+    assert.equal(r.threads_synced, 2);
+    assert.ok(h.getInboxThread("th-p1") && h.getInboxThread("th-p2"));
+    assert.equal(syncState().history_id, "2000");
+});
+
+await check("the cursor is the one history answered with, not a later profile id (changes in between are not skipped)", async () => {
+    historyScript = () => histBody(["th-r1"], { historyId: "3000" });
+    profileHistoryId = "3005";
+    await syncInboxOnce("tenant-sync", "corporate", T);
+    profileHistoryId = null;
+    assert.equal(syncState().history_id, "3000");
+});
+
+await check("more changed threads than one tick fetches are carried to the next tick, never dropped", async () => {
+    const ids = Array.from({ length: 15 }, (_, i) => `th-o${i}`);
+    historyScript = () => histBody(ids, { historyId: "4000" });
+    const first = await syncInboxOnce("tenant-sync", "corporate", T);
+    assert.ok(first.threads_synced < 15, "one tick stays bounded");
+    historyScript = () => histBody([], { historyId: "4001" });
+    for (let i = 0; i < 5; i++) await syncInboxOnce("tenant-sync", "corporate", T);
+    const h = getDb().open("tenant-sync", "corporate");
+    for (const id of ids) assert.ok(h.getInboxThread(id), `${id} reached the store`);
+});
+
+await check("a thread deleted for good (404) does not block the rest of the sync or the cursor", async () => {
+    goneThreads.add("th-gone");
+    historyScript = () => histBody(["th-gone", "th-live"], { historyId: "5000" });
+    const r = await syncInboxOnce("tenant-sync", "corporate", T);
+    const h = getDb().open("tenant-sync", "corporate");
+    assert.ok(h.getInboxThread("th-live"));
+    assert.equal(r.threads_synced, 1);
+    assert.equal(syncState().history_id, "5000");
+    historyScript = null;
 });
 
 await check("calendar: windowed snapshot upserts events", async () => {

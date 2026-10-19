@@ -352,6 +352,20 @@ await check("kill switch: SHINRAI_EMAIL_INGEST=0 stops indexing from the IMAP lo
     await until(() => docText("email-thread-imap-subj:after it is lifted").includes("ON-MARKER"), "new mail is indexed once the switch is lifted");
 });
 
+await check("one unreadable message is skipped; the mail after it is still synced and the cursor passes it", async () => {
+    const before = JSON.parse(openCredentialStore(TENANT, "corporate").getImapAccount().sync_state).last_uid;
+    stub.addMessage(plain({ from: "A <a@example.co.jp>", subject: "Before the bad one", minute: 60, id: "p1" }, "BEFORE-MARKER"));
+    const badUid = stub.addPoison();
+    stub.addMessage(plain({ from: "B <b@example.co.jp>", subject: "After the bad one", minute: 61, id: "p2" }, "AFTER-MARKER"));
+    const r = await syncImapInboxOnce(TENANT, "corporate");
+    assert.equal(r.messages_synced, 2, "the two readable messages are stored");
+    assert.ok(store().listInboxThreads().some((t) => t.thread_id === "imap-subj:after the bad one"));
+    const last = JSON.parse(openCredentialStore(TENANT, "corporate").getImapAccount().sync_state).last_uid;
+    assert.equal(last, before + 3);
+    assert.ok(last > badUid, "the cursor is past the unreadable message, so it is not fetched forever");
+    await settle(800); // its fire-and-forget Brain index must not land inside the next check's window
+});
+
 await check("scope: an Education mailbox is synced into the inbox but never indexed", async () => {
     connectAccount("education");
     const idx = brainAttempts.length;

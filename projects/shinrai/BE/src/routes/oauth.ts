@@ -22,6 +22,7 @@ import {
     verifyOAuthState,
 } from "../lib/google/oauth.ts";
 import { encryptSecret } from "../lib/google/tokenStore.ts";
+import { forgetGoogleLogin } from "../lib/google/client.ts";
 
 function handleFor(req: Request, res: Response) {
     const product = productOf(req, res);
@@ -123,6 +124,7 @@ export function oauthRouter(): Router {
                 encrypted_refresh: encryptSecret(tokens.refresh_token),
                 scopes: tokens.scope ?? GOOGLE_SCOPES,
             });
+            forgetGoogleLogin(state.tenant_id, product); // a reconnect clears a cached token and a "reconnect needed" verdict
             res.redirect(`${feOrigin()}${successPath}?oauth=ok`);
         } catch (e) {
             // eslint-disable-next-line no-console
@@ -136,6 +138,7 @@ export function oauthRouter(): Router {
         const ctx = handleFor(req, res);
         if (!ctx) return;
         const removed = ctx.h.deleteGoogleAccount();
+        forgetGoogleLogin(tenantOf(res), ctx.product);
         res.json({ disconnected: removed > 0 });
     });
 

@@ -417,6 +417,44 @@ await check("background drafting waits for the Brain, and for attachments still 
     assert.equal((await autoDraftReplies(TENANT, "corporate")).drafted, 1);
 });
 
+await check("background drafting: a thread the model cannot draft does not stop the threads behind it, and is not retried every tick", async () => {
+    const mk = (id, subject, minutes) =>
+        seedThread(id, subject, "Pat Lee <pat.lee@eastwind.example>", "Hello, could you please send the quotation for 50 units of the seal kit? Thank you.", minutesAgo(minutes));
+    mk("imap-subj:bad language thread", "Bad language thread", 3.6);
+    mk("imap-subj:good thread behind it", "Good thread behind it", 3.7);
+    // An English email answered in Japanese twice (the first answer and the retry): no usable draft for that thread.
+    const wrong = () => ({ body: JA_BODY, missing: [] });
+    genius.forced.push(wrong(), wrong());
+    const r = await autoDraftReplies(TENANT, "corporate");
+    assert.equal(r.drafted, 1, "the thread behind the failing one is drafted in the same call");
+    assert.equal((await get("imap-subj:good thread behind it")).status, 200);
+    assert.equal((await get("imap-subj:bad language thread")).status, 404);
+    // A second failure for the same message, then it is left alone until a newer message arrives.
+    genius.forced.push(wrong(), wrong());
+    await autoDraftReplies(TENANT, "corporate");
+    const calls = genius.calls.length;
+    await autoDraftReplies(TENANT, "corporate");
+    assert.equal(genius.calls.length, calls, "no model call for a message that failed twice already");
+});
+
+await check("background drafting: an attachment stuck 'processing' for hours does not hold back every draft", async () => {
+    seedThread("imap-subj:waits on stuck file", "Waits on stuck file", "Kim Ito <kim.ito@eastwind.example>", "Hello, could you please confirm the lead time for the seal kit? Thank you.", minutesAgo(3.3));
+    corp.insertFile({
+        file_id: "att_stuck",
+        name: "stuck.pdf",
+        kind: "doc",
+        folder: "/Email attachments",
+        size_bytes: 10,
+        created_at: new Date(Date.now() - 6 * 3_600_000).toISOString(), // started six hours ago, never finished
+        meta: JSON.stringify({ status: "processing" }),
+    });
+    try {
+        assert.equal((await autoDraftReplies(TENANT, "corporate")).drafted, 1);
+    } finally {
+        corp.deleteFile("att_stuck");
+    }
+});
+
 await check("SHINRAI_AUTO_REPLY_DRAFTS=0 stops background drafting", async () => {
     process.env.SHINRAI_AUTO_REPLY_DRAFTS = "0";
     try {
