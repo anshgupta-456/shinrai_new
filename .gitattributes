@@ -1,2 +1,6 @@
 * text=auto eol=lf
 *.sh text eol=lf
+
+# binary fixtures must never be line-ending converted (a converted PDF no longer opens)
+*.pdf binary
+*.xls binary
