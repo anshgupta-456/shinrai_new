@@ -477,3 +477,10 @@ test("the CPU 26B is launched with a batch size big enough for page images (Gemm
     assert.ok(b && Number(b[1]) >= Number(ub[1]), "-b must not be below -ub");
     assert.match(code, /--mmproj/, "it is started with its vision projector");
 });
+
+test("the box bring-up takes a lock so two overlapping runs cannot start two keep-alive loops per OCR replica", () => {
+    const script = readFileSync(new URL("../shinrai-box-plane-up.sh", import.meta.url), "utf8");
+    assert.match(script, /mkdir "\$LOCK"/);
+    assert.match(script, /another bring-up is already running/);
+    assert.match(script, /trap 'rmdir "\$LOCK"/);
+});

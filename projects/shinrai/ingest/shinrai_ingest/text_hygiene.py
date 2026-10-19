@@ -262,6 +262,10 @@ def lost_items(item_texts: list[str], page_text: str) -> list[str]:
         words = text.split()
         if not words:
             continue
+        # A piece of a longer word the page text already holds is not lost: the "13" and ".7%" boxes of "13.7%" (measured on the TPC
+        # brochure: counting them as lost appended "13 .7% 12 .7% 42 .2%" to a page whose text had every decimal whole).
+        if " ".join(words) in page_text:
+            continue
         need = Counter(words)
         if all(available[w] >= n for w, n in need.items()):
             available.subtract(need)

@@ -760,8 +760,7 @@ class LiteParseTextParser:
             if scores:
                 # items the layout merge left out of the page text (chart tick labels) are added back, in reading order
                 read_items = sorted(
-                    # confidence 1.0 is still an OCR item (the server rounds a sure reading to 1.0): only native text carries None
-                    (it for it in (page.text_items or []) if id(it) not in noise_ids and it.confidence is not None),
+                    (it for it in (page.text_items or []) if id(it) not in noise_ids and it.confidence is not None and it.confidence < 1.0),
                     key=lambda it: (round(float(getattr(it, "y", 0.0) or 0.0) / 8.0), float(getattr(it, "x", 0.0) or 0.0)),
                 )
                 lost = lost_items([tidy(scrub_nul(it.text or ""), i, True) for it in read_items], page_text)

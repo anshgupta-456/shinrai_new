@@ -61,6 +61,19 @@ for a in "$@"; do
   esac
 done
 
+# ONE bring-up at a time. The laptop's logon task retries this script as soon as the box is reachable, and it can overlap a manual run:
+# measured 2026-10-19, two overlapping runs started TWO keep-alive loops per OCR replica (the second one failing on "address in use" forever).
+# A lock older than 15 minutes is a crashed run's leftover and is taken over.
+if [[ "$MODE" == up ]]; then
+  LOCK="$PIDS/plane-up.lock"
+  if ! mkdir "$LOCK" 2>/dev/null; then
+    lock_age=$(( $(date +%s) - $(stat -c %Y "$LOCK" 2>/dev/null || echo 0) ))
+    if (( lock_age < 900 )); then echo "another bring-up is already running (lock ${lock_age}s old) — not starting a second one"; exit 0; fi
+    rm -rf "$LOCK"; mkdir "$LOCK"
+  fi
+  trap 'rmdir "$LOCK" 2>/dev/null' EXIT
+fi
+
 # ---- helpers ---------------------------------------------------------------------
 
 # up PORT [PATH]: the service answers (2xx/3xx) on its health path.

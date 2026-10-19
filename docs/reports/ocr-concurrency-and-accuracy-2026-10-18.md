@@ -97,6 +97,35 @@ Backups on the box: `server.py.bak-20261018b`, `balancer.py.bak-20261018b` (and 
 
 All of these are in the working tree only and need a restart of the ingest sidecar to take effect. Ingest tests: 974 pass (1 known Windows ODL failure).
 
+## 5d. 2026-10-19: the 206 box after its reboot, number fixes, text-only throughput
+
+**The box rebooted** (up since 17:47 on 2026-10-19). Files and environments survived; every service was down and RAM showed 128 GB instead of 188 GB. The bring-up script started the models, the 3 OCR processes + balancer and the ingest (3 parse workers). Your laptop's logon task ran the same script at the same moment as a manual run, which left two keep-alive loops per OCR process; `ops/shinrai-box-plane-up.sh` now takes a lock (a second run exits at once) and the duplicates were removed.
+
+**Number fixes, live on the box (three real documents at once, 456 s, no crash):**
+
+| Check | Before | After |
+|---|---|---|
+| TPC p25 e-mail addresses whole | 0 of 4 | 4 of 4 |
+| TPC p9 decimals split by a space | 3 | 0 |
+| YEIDA `ICICI` read correctly | 14 | 27 (1 misread left) |
+| YEIDA p10 row 7 `43,44,45,47,48,65,66,67` | `43,4445,47.48.65,66,67` | exact (OCR close-up re-read) |
+| RL p4 chart ticks 30 / 25 / 10 on their own lines | 0 of 3 | 3 of 3 (the chunker dropped lone numbers as page numbers) |
+| Glued words (`toAllottees`, `ifApplicable`) | 4 | 1 |
+
+Two of my own first attempts were wrong and corrected the same day: the "lost items" safeguard appended pieces of numbers (`13 .7% 12 .7%`) because it counted the boxes of `13.7%` as missing, and the close-up re-read first rejected a crop that caught the `o.` of `No.` in front of the number. Remaining: `Shop No.1,569` still reads `1569` (a number with no separator at all cannot be told from a real 1569), and the replicas still sit at 12 to 15 GB each after real pages.
+
+**Text-only PDFs (no OCR), 24 eight-page text brochures, 4 sent at a time (the backend never runs more than 4):**
+
+| Parse workers | Wall time | Documents per minute |
+|---|---|---|
+| 1 | 168 s | 9 |
+| 3 (default) | 79 s | 18 |
+| 6 | 71 s | 20 (limited by the 4 clients, not the workers) |
+
+A one-page text PDF takes about 0.06 s (hundreds to thousands per minute); an 8-page one about 3 s of parsing each once 3 workers share the load. The backend's own cap of 4 documents at a time is the real ceiling.
+
+**Parsing now runs on the box.** The laptop backend's `SHINRAI_INGEST_URL` points at `http://127.0.0.1:8219`, a tunnel to the box ingest (`:8209`); the backend was restarted and its health check reaches the box (verified in the box ingest log). The laptop's own ingest on `:8209` stays for the Factory container, limited to 1 parse worker.
+
 ## 6. Changes in the working tree (uncommitted)
 
 - `ingest/ocr-server/server.py` — engine pool, default 1 (kept, but measured useless in one process)

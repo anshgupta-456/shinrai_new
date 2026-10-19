@@ -485,6 +485,8 @@ async def _reread_numbers(items: list[dict], fitted, lang: str) -> list[dict]:
             if better:
                 logger.info("number re-read: %r -> %r", token, better)
                 new = new.replace(token, better, 1)
+            else:
+                logger.info("number re-read: no better reading of %r (close-ups: %r)", token, readings)
         out.append({**item, "text": new} if new != text else item)
     return out
 

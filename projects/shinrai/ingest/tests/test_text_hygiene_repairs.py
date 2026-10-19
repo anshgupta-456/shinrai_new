@@ -110,7 +110,7 @@ from shinrai_ingest.text_hygiene import lost_items  # noqa: E402
 def test_chart_labels_missing_from_the_page_text_are_found() -> None:
     page = "Bar Plot\n20\nvynnes 15\n0\n1 2 3 4 5\nXValues"
     items = ["Bar Plot", "30", "25", "20", "vynnes", "15", "10", "5", "0", "1", "2", "3", "4", "5", "XValues"]
-    assert lost_items(items, page) == ["30", "25", "10", "5"]
+    assert lost_items(items, page) == ["30", "25", "10"]  # "5" is a piece of "15" and of the x-axis row: present
 
 
 def test_nothing_is_lost_when_the_page_text_holds_every_item() -> None:
@@ -120,3 +120,8 @@ def test_nothing_is_lost_when_the_page_text_holds_every_item() -> None:
 def test_a_multi_word_item_is_lost_only_when_all_its_words_are_gone() -> None:
     assert lost_items(["two words"], "two other") == ["two words"]
     assert lost_items(["two words"], "words and two") == []
+
+
+def test_the_boxes_of_a_decimal_the_page_text_holds_whole_are_not_lost() -> None:
+    page = "Others 13.7% Haryana 12.7% and 42.2%"
+    assert lost_items(["13", ".7%", "12", ".7%", "42", ".2%"], page) == []

@@ -76,3 +76,20 @@ def test_the_number_of_rereads_per_page_is_capped(monkeypatch) -> None:
     items = [{"text": "x 4445,4748.65 y", "bbox": [100, 20 + 40 * k, 1000, 50 + 40 * k], "confidence": 0.9} for k in range(6)]
     asyncio.run(mod._reread_numbers(items, page, "en"))
     assert len(calls) == 4  # 2 numbers x (1x and 4x)
+
+
+def test_a_closeup_returned_as_two_boxes_is_joined_before_it_is_compared() -> None:
+    original = "43,4445,47.48.65,66,67"
+    assert numreread.best_candidate(original, ["43,44,45,47, 48,65,66,67"]) == "43,44,45,47,48,65,66,67"
+    assert numreread.best_candidate("1,284,000", ["1,284, 000"]) is None  # same separators: nothing gained
+
+
+def test_a_closeup_that_caught_a_letter_before_the_number_still_wins() -> None:
+    # measured on the box: the crop of "Plot No.43,..." came back as "0.43,44,45,47,48,65,66,67," (the "o." of "No." read as "0.")
+    assert numreread.best_candidate("43,4445,47.48.65,66,67", ["0.43,44,45,47,48,65,66,67,"]) == "43,44,45,47,48,65,66,67"
+
+
+def test_dates_and_plain_decimals_are_not_reread() -> None:
+    for ok in ("01.09.2023", "18.10.2023", "0.9995", "0.8150"):
+        assert not numreread.suspicious(ok), ok
+    assert numreread.suspicious("43,4445,47.48.65,66,67")
