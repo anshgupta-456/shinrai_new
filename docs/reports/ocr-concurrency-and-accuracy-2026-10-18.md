@@ -126,6 +126,34 @@ A one-page text PDF takes about 0.06 s (hundreds to thousands per minute); an 8-
 
 **Parsing now runs on the box.** The laptop backend's `SHINRAI_INGEST_URL` points at `http://127.0.0.1:8219`, a tunnel to the box ingest (`:8209`); the backend was restarted and its health check reaches the box (verified in the box ingest log). The laptop's own ingest on `:8209` stays for the Factory container, limited to 1 parse worker.
 
+## 5e. 2026-10-19 (later): OCR memory fixed, Gmail reviewed and hardened
+
+**OCR memory, measured on the box.** The English engine was the heavy one (10.0 GB after four real pages). Tested on the same four pages:
+
+| Setting | RSS after 4 pages | Time per page | Text vs baseline |
+|---|---|---|---|
+| baseline (6 text lines per batch) | 10.0 GB | 6.4 / 12.9 / 10.8 / 4.5 s | reference |
+| **1 text line per batch** | **5.8 GB** | 6.6 / 12.4 / 12.8 / 5.5 s | 99.6 to 100% identical |
+| 4 threads | no change | no change | |
+| smaller detector size (1920 / 1440) | more (11.8 / 11.2 GB) | | |
+| Paddle IR optimisation off | 8.5 GB | 4x slower | |
+| line widths rounded to fewer shapes | no change | no change | |
+
+`SHINRAI_OCR_REC_BATCH=1` is now the default in `ops/shinrai-box-plane-up.sh` (`SHINRAI_OCR_CPU_THREADS` is also a knob). Live, three real documents at once (80 pages): the OCR processes ended at **6.2 / 8.4 / 8.2 GB instead of 12.9 / 15.1 / 13.0 GB** (about 23 GB in total instead of 41 GB). The run took 503 s instead of 458 s (about 10% slower) and the text matched the earlier run (similarity about 1.000). The 16 GB restart ceiling stays as the safety net.
+
+**The box's load average of 19 to 28 was not ours.** Our services were idle; `vmstat` showed 22 to 25 processes blocked on disk (35% I/O wait) from other users' jobs on the shared disk. It fell to 1.3 later.
+
+**Gmail: reviewed, and hardened for "connected for ever".** A set of fixes by another editor was already in the tree and I reviewed and tested them: history paging (a mailbox with more than 100 changes lost the rest), a queue for changed threads beyond the 10 per tick cap (they were silently dropped), the cursor read before the listing (mail arriving in between was skipped for good), a deleted thread (404) no longer stops the sync, one unreadable IMAP message no longer wedges a mailbox, and reply drafts are no longer held back for ever by an attachment stuck in "processing". All mail smoke tests pass. I added:
+
+- **Access tokens are cached** until 2 minutes before they expire, and concurrent callers share one refresh. Before, every sync tick, attachment and inbox request asked Google's token endpoint for a new one.
+- **An expired or revoked Google login (`invalid_grant`)** is now a clear state: it logs once, answers `google_not_connected` so the UI offers Connect Google, and is not retried for 30 minutes (cleared the moment the user reconnects or disconnects). Before, it failed with a generic error every 3 minutes for ever. A Google app in "Testing" status makes refresh tokens last 7 days, so this will happen; the real cure is in the Google Cloud console (check the app's publishing status).
+- **The token request has a 20 s timeout**, so a token endpoint that never answers cannot hold a poller slot.
+- **A deadline per mailbox** (`SHINRAI_SYNC_MAILBOX_DEADLINE_S`, 600): a mailbox that hangs is let go and not started a second time until it finishes.
+- **At most 2 mailboxes use the model at once** for triage and reply drafts (`SHINRAI_SYNC_MODEL_PARALLEL`), so many connected mailboxes queue fairly instead of all hitting the one model.
+- **A tick that throws no longer stops the loop for good** (the next tick is always scheduled).
+
+Backend: 2,417 unit tests pass (10 new for the above), typecheck is clean, and the sync, reply-draft, IMAP, email-indexing, grounding and route smoke tests are green. Not tested: a real Google account being revoked, and many mailboxes at once.
+
 ## 6. Changes in the working tree (uncommitted)
 
 - `ingest/ocr-server/server.py` — engine pool, default 1 (kept, but measured useless in one process)

@@ -103,3 +103,11 @@ def test_the_endpoint_answers_503_with_the_drain_header_when_draining(server, mo
     assert client.post("/ocr", files={"file": ("p.png", io.BytesIO(b"x"), "image/png")}).status_code == 200  # this page still completes
     refused = client.post("/ocr", files={"file": ("p.png", io.BytesIO(b"x"), "image/png")})
     assert refused.status_code == 503 and refused.headers["x-ocr-draining"] == "1"
+
+
+def test_the_tuning_knobs_reach_paddleocr_only_when_set(monkeypatch) -> None:
+    monkeypatch.setenv("SHINRAI_OCR_REC_BATCH", "1")
+    monkeypatch.delenv("SHINRAI_OCR_CPU_THREADS", raising=False)
+    assert _load()._TUNING == {"rec_batch_num": 1}
+    monkeypatch.delenv("SHINRAI_OCR_REC_BATCH", raising=False)
+    assert _load()._TUNING == {}, "unset means PaddleOCR's own defaults"

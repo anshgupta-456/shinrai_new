@@ -484,3 +484,8 @@ test("the box bring-up takes a lock so two overlapping runs cannot start two kee
     assert.match(script, /another bring-up is already running/);
     assert.match(script, /trap 'rmdir "\$LOCK"/);
 });
+
+test("the box bring-up runs the OCR replicas with recognition batch 1 (measured: 42% less memory, same text)", () => {
+    const script = readFileSync(new URL("../shinrai-box-plane-up.sh", import.meta.url), "utf8");
+    assert.match(script, /SHINRAI_OCR_REC_BATCH="\$\{SHINRAI_OCR_REC_BATCH:-1\}"/);
+});

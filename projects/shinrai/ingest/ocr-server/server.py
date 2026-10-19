@@ -175,6 +175,18 @@ def _slot_keys(paddle_lang: str) -> list[str]:
     return [paddle_lang] + [f"{paddle_lang}#{i}" for i in range(1, ENGINE_POOL)]
 
 
+# Memory/speed knobs of the PaddleOCR predictor, set only when the environment names them (unset = PaddleOCR's own default).
+# SHINRAI_OCR_REC_BATCH: text lines recognised per batch (PaddleOCR's default is 6); SHINRAI_OCR_CPU_THREADS: threads per predictor (default 10).
+# MEASURED on the model box (2026-10-19, English engine, four real pages): batch 1 holds the process at 5.8 GB instead of 10.0 GB, reads the
+# same text (99.6-100% identical) and is 0-20% slower on dense pages. Not helpful: threads (no change), IR optimisation off (-1.7 GB but 4x slower),
+# a smaller detector size (more memory), rounding line widths to fewer shapes (no change). The bring-up script sets batch 1.
+_TUNING: dict = {
+    key: int(os.environ[env])
+    for key, env in (("rec_batch_num", "SHINRAI_OCR_REC_BATCH"), ("cpu_threads", "SHINRAI_OCR_CPU_THREADS"))
+    if os.environ.get(env, "").strip().isdigit()
+}
+
+
 def _get_engine(slot: str):
     paddle_lang = slot.split("#", 1)[0]
     with _engines_guard:
@@ -182,6 +194,7 @@ def _get_engine(slot: str):
             if not IR_OPTIM:
                 _pin_ir_optim_off()
             from paddleocr import PaddleOCR  # heavy import deferred to first use
+
 
             logger.info(
                 "loading PaddleOCR slot=%s lang=%s det_limit_side_len=%d use_angle_cls=%s",
@@ -196,6 +209,7 @@ def _get_engine(slot: str):
                 det_limit_side_len=DET_LIMIT_SIDE_LEN,
                 det_limit_type="max",
                 show_log=False,
+                **_TUNING,
             )
             _engine_locks[slot] = threading.Lock()
         return _engines[slot], _engine_locks[slot]
