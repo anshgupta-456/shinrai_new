@@ -465,3 +465,15 @@ test("the installer saves the GPU box and checks Git Bash before registering any
     assert.ok(gitBashAt > -1 && registerAt > -1, "both steps should exist");
     assert.ok(gitBashAt < registerAt, "fail at install time, at the keyboard — not at logon");
 });
+
+test("the CPU 26B is launched with a batch size big enough for page images (Gemma aborts the server otherwise)", () => {
+    // 2026-10-15: Gemma 4 26B's vision path needs n_ubatch >= the image's token count (non-causal attention). At llama.cpp's
+    // default of 512 a 200-dpi page killed the server (GGML_ASSERT in llama-context.cpp) and the caller saw a dropped connection.
+    const code = commands(read("ops/shinrai-box-plane-up.sh")).find((l) => /start geniuscpu 8003/.test(l));
+    assert.ok(code, "the geniuscpu start line exists");
+    const ub = /-ub (\d+)/.exec(code);
+    const b = /(?:^|\s)-b (\d+)/.exec(code);
+    assert.ok(ub && Number(ub[1]) >= 4096, "-ub must be at least 4096");
+    assert.ok(b && Number(b[1]) >= Number(ub[1]), "-b must not be below -ub");
+    assert.match(code, /--mmproj/, "it is started with its vision projector");
+});

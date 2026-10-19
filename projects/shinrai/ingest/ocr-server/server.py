@@ -15,6 +15,7 @@ Run: uvicorn server:app --host 127.0.0.1 --port 8829
 from __future__ import annotations
 
 import io
+import itertools
 import logging
 import os
 import threading
@@ -24,13 +25,18 @@ import numpy as np
 import PIL.Image
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.concurrency import run_in_threadpool
+from fastapi.responses import JSONResponse
 
 from formatting import (
     format_paddle2_page,
+    fuse_spacing,
     normalize_language,
     pick_latin_result,
     prefers_latin_engine,
+    repair_currency,
+    respace_punctuation,
 )
+import numreread
 from imageprep import fit_for_detector, rescale_items
 from orientation import (
     merge_orientation_reads,
@@ -156,28 +162,64 @@ def _pin_ir_optim_off() -> None:
     logger.info("paddle IR optimisation pinned OFF (SHINRAI_OCR_IR_OPTIM=0)")
 
 
-def _get_engine(paddle_lang: str):
+# Engines per language IN THIS PROCESS. One PaddleOCR predictor is not thread-safe, so each engine takes one page at a time.
+# DEFAULT 1, and more does not help: MEASURED on the model box (2026-10-18) 3 engines in one process read 9 pages in 16.4 s against
+# 15.5 s for one engine — they ran at the same time but each got 3x slower, so nothing was gained. 3 separate PROCESSES read the same
+# work 2.3x faster. For parallel pages run several processes behind balancer.py (SHINRAI_OCR_REPLICAS in ops/shinrai-box-plane-up.sh).
+# Slot 0 is keyed by the bare language ("japan"), further slots "japan#1", "japan#2".
+ENGINE_POOL = max(1, int(os.environ.get("SHINRAI_OCR_ENGINES", "1") or "1"))
+_slot_turn = itertools.count()
+
+
+def _slot_keys(paddle_lang: str) -> list[str]:
+    return [paddle_lang] + [f"{paddle_lang}#{i}" for i in range(1, ENGINE_POOL)]
+
+
+def _get_engine(slot: str):
+    paddle_lang = slot.split("#", 1)[0]
     with _engines_guard:
-        if paddle_lang not in _engines:
+        if slot not in _engines:
             if not IR_OPTIM:
                 _pin_ir_optim_off()
             from paddleocr import PaddleOCR  # heavy import deferred to first use
 
             logger.info(
-                "loading PaddleOCR lang=%s det_limit_side_len=%d use_angle_cls=%s",
+                "loading PaddleOCR slot=%s lang=%s det_limit_side_len=%d use_angle_cls=%s",
+                slot,
                 paddle_lang,
                 DET_LIMIT_SIDE_LEN,
                 USE_ANGLE_CLS,
             )
-            _engines[paddle_lang] = PaddleOCR(
+            _engines[slot] = PaddleOCR(
                 lang=paddle_lang,
                 use_angle_cls=USE_ANGLE_CLS,
                 det_limit_side_len=DET_LIMIT_SIDE_LEN,
                 det_limit_type="max",
                 show_log=False,
             )
-            _engine_locks[paddle_lang] = threading.Lock()
-        return _engines[paddle_lang], _engine_locks[paddle_lang]
+            _engine_locks[slot] = threading.Lock()
+        return _engines[slot], _engine_locks[slot]
+
+
+def _checkout(paddle_lang: str):
+    """A free engine of this language with its lock HELD → (slot, engine, lock).
+
+    A free built slot first; else the first slot not built yet; else wait on slots in turn (all busy, all built).
+    """
+    keys = _slot_keys(paddle_lang)
+    unbuilt = None
+    for key in keys:
+        with _engines_guard:
+            engine = _engines.get(key)
+            lock = _engine_locks.get(key)
+        if engine is None:
+            unbuilt = unbuilt or key
+        elif lock.acquire(blocking=False):
+            return key, engine, lock
+    key = unbuilt or keys[next(_slot_turn) % len(keys)]
+    engine, lock = _get_engine(key)
+    lock.acquire()
+    return key, engine, lock
 
 
 #: The OneDNN failure that poisons a predictor. Measured on H200 (2026-09-04): the
@@ -201,21 +243,24 @@ def _ocr_locked(paddle_lang: str, array):
     A single retry, not a loop: if a freshly built engine fails the same way on the
     same page, the page (or the build) is the problem and the caller gets the error.
     """
-    engine, lock = _get_engine(paddle_lang)
+    slot, engine, lock = _checkout(paddle_lang)
     try:
-        with lock:  # serialize: the predictor holds mutable per-call state
+        try:
+            # one caller per engine: the predictor holds mutable per-call state.
             # cls=False when angle model is disabled — avoids the classifier path
             # that OneDNN can crash on even if the engine was built with cls=True.
             return engine.ocr(array, cls=USE_ANGLE_CLS)
+        finally:
+            lock.release()
     except RuntimeError as exc:
         if _POISON_MARKER not in str(exc):
             raise
         logger.warning(
-            "PaddleOCR lang=%s threw %r — evicting the engine and retrying once on a fresh one",
-            paddle_lang, _POISON_MARKER,
+            "PaddleOCR slot=%s threw %r — evicting the engine and retrying once on a fresh one",
+            slot, _POISON_MARKER,
         )
-        _evict_engine(paddle_lang)
-        engine, lock = _get_engine(paddle_lang)
+        _evict_engine(slot)
+        engine, lock = _get_engine(slot)
         with lock:
             return engine.ocr(array, cls=USE_ANGLE_CLS)
 
@@ -226,13 +271,68 @@ async def lifespan(app: FastAPI):
     warmup = os.environ.get("SHINRAI_OCR_WARMUP", "japan").strip().lower()
     if warmup and warmup not in ("0", "off", "none"):
         try:
-            await run_in_threadpool(_get_engine, warmup)
+            for slot in _slot_keys(warmup):
+                await run_in_threadpool(_get_engine, slot)
         except Exception:
             logger.exception("OCR engine warmup failed (%s) — first request will retry", warmup)
     yield
 
 
 app = FastAPI(lifespan=lifespan)
+
+# ── memory ceiling ───────────────────────────────────────────────────────────────────────────────────────────────────────
+# MEASURED on the model box (2026-10-18): a process grows to 12-15 GB after a few real English pages and to 30-37 GB after ~100 mixed
+# pages (the English engine is the heavy one; malloc/allocator settings did not change it). Past SHINRAI_OCR_MAX_RSS_MB (0 = off) the
+# process stops taking pages (503 + X-OCR-Draining, which balancer.py sends to another replica), finishes what it has, and exits;
+# run_replica.sh starts a fresh one. A page is never cut off: the exit waits for the last in-flight page. Linux only (/proc).
+MAX_RSS_MB = int(os.environ.get("SHINRAI_OCR_MAX_RSS_MB", "16384") or "0")
+# A number whose commas the page-wide read lost is read again as a close-up (numreread.py). At most this many numbers per page.
+NUMBER_REREAD = os.environ.get("SHINRAI_OCR_NUMBER_REREAD", "1").strip().lower() not in ("0", "false", "no", "off")
+NUMBER_REREAD_MAX = int(os.environ.get("SHINRAI_OCR_NUMBER_REREAD_MAX", "10") or "10")
+_gate = threading.Lock()
+_inflight = 0
+_draining = False
+
+
+def _rss_mb() -> int | None:
+    try:
+        with open("/proc/self/status", encoding="ascii") as f:
+            for line in f:
+                if line.startswith("VmRSS:"):
+                    return int(line.split()[1]) // 1024
+    except (OSError, ValueError):
+        pass
+    return None
+
+
+def _exit_now() -> None:
+    os._exit(0)
+
+
+def _admit() -> bool:
+    """Take one page, unless this process is draining."""
+    global _inflight
+    with _gate:
+        if _draining:
+            return False
+        _inflight += 1
+        return True
+
+
+def _finished() -> None:
+    """A page is done: past the memory ceiling the process starts draining, and exits once nothing is in flight."""
+    global _inflight, _draining
+    with _gate:
+        _inflight -= 1
+        if not _draining and MAX_RSS_MB > 0:
+            rss = _rss_mb()
+            if rss is not None and rss > MAX_RSS_MB:
+                _draining = True
+                logger.warning("OCR process at %d MB (limit %d MB): draining, then restarting", rss, MAX_RSS_MB)
+        if _draining and _inflight == 0:
+            timer = threading.Timer(1.0, _exit_now)  # a second for the last response to leave
+            timer.daemon = True
+            timer.start()
 
 
 @app.post("/ocr")
@@ -241,6 +341,15 @@ async def ocr_endpoint(
     language: str = Form(default="en"),
     orientations: str = Form(default=""),
 ):
+    if not _admit():
+        return JSONResponse({"detail": "OCR replica is restarting (memory limit)"}, status_code=503, headers={"X-OCR-Draining": "1"})
+    try:
+        return await _ocr_page(file, language, orientations)
+    finally:
+        _finished()
+
+
+async def _ocr_page(file: UploadFile, language: str, orientations: str):
     paddle_lang = normalize_language(language)
     auto = paddle_lang == "auto"
     if auto:
@@ -304,6 +413,7 @@ async def ocr_endpoint(
         items = merge_orientation_reads(sweeps)
         logger.info("orientation sweep %s -> %d items", angles, len(items))
 
+    read_lang = paddle_lang  # the engine whose text the items hold (the Latin engine when its read was kept)
     if (
         auto
         and AUTO_LATIN_LANG in ALLOWED_PADDLE_LANGS
@@ -313,7 +423,13 @@ async def ocr_endpoint(
         try:
             latin_raw = await run_in_threadpool(_ocr_locked, AUTO_LATIN_LANG, array)
             latin_page = latin_raw[0] if isinstance(latin_raw, list) and latin_raw else latin_raw
-            items, used_latin = pick_latin_result(items, format_paddle2_page(latin_page))
+            primary_items = items
+            items, used_latin = pick_latin_result(primary_items, format_paddle2_page(latin_page))
+            if used_latin:
+                read_lang = AUTO_LATIN_LANG
+                # the Latin read's characters, the primary read's word spacing (formatting.fuse_spacing)
+                items = fuse_spacing(items, primary_items)
+            items = [{**i, "text": repair_currency(respace_punctuation(str(i.get("text", ""))))} for i in items]
             logger.info(
                 "auto language: page has no JA script — %s engine %s",
                 AUTO_LATIN_LANG,
@@ -325,8 +441,52 @@ async def ocr_endpoint(
             logger.exception("auto language: %s pass failed — keeping %s",
                              AUTO_LATIN_LANG, paddle_lang)
 
+    if NUMBER_REREAD:
+        try:
+            items = await _reread_numbers(items, fitted, read_lang)
+        except Exception:
+            logger.exception("number re-read failed — keeping the page as read")
+
     # back to the CALLER's pixel space — Paddle reported in detector space
     return {"results": rescale_items(items, scale)}
+
+
+def _close_up_text(image, lang: str) -> str:
+    raw = _ocr_locked(lang, np.array(image))
+    page = raw[0] if isinstance(raw, list) and raw else raw
+    return " ".join(str(i.get("text", "")) for i in format_paddle2_page(page))
+
+
+async def _reread_numbers(items: list[dict], fitted, lang: str) -> list[dict]:
+    """Numbers that lost their commas in the page-wide read are read again as close-ups (numreread.py explains the measurement)."""
+    budget = NUMBER_REREAD_MAX
+    out: list[dict] = []
+    for item in items:
+        text = str(item.get("text", ""))
+        new = text
+        for m in numreread.RUN.finditer(text):
+            token = m.group(0)
+            if budget <= 0 or not numreread.suspicious(token) or not item.get("bbox"):
+                continue
+            budget -= 1
+            box = numreread.crop_box(list(item["bbox"]), text, m.span(), fitted.size)
+            if box[2] - box[0] < 8 or box[3] - box[1] < 8:
+                continue
+            crop = fitted.crop(box)
+            readings = []
+            for factor in (1, 4):
+                f = min(factor, max(1, DET_LIMIT_SIDE_LEN // max(crop.size)))
+                view = crop if f == 1 else crop.resize((crop.width * f, crop.height * f), PIL.Image.LANCZOS)
+                try:
+                    readings.append(await run_in_threadpool(_close_up_text, view, lang))
+                except Exception:
+                    logger.exception("close-up read failed")
+            better = numreread.best_candidate(token, readings)
+            if better:
+                logger.info("number re-read: %r -> %r", token, better)
+                new = new.replace(token, better, 1)
+        out.append({**item, "text": new} if new != text else item)
+    return out
 
 
 @app.get("/health")

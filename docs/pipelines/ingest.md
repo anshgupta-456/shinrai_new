@@ -66,7 +66,7 @@ hackathon banner and the logo are in the index. What reads what:
 | **XLSX** | cells | pictures pasted on a sheet | **cell comments** (with the cell), **chart titles** |
 | Images (PNG/JPG/TIFF/…) | OCR | — | |
 
-Switches/bounds (env, read per process): `SHINRAI_INGEST_OCR_WORKERS` (2), `SHINRAI_INGEST_OCR_RESCUE_PAGES` (12) /
+Switches/bounds (env, read per process): `SHINRAI_INGEST_OCR_WORKERS` (1 — pages in flight per document; keep workers × documents in flight ≤ the OCR processes), `SHINRAI_INGEST_OCR_RESCUE_PAGES` (12) /
 `…_RESCUE_BUDGET_S` (240), `SHINRAI_INGEST_IMAGE_OCR_MAX_IMAGES` (150; 0 = off) / `…_BUDGET_S` (420) / `…_DPI` (600). Largest
 pictures are read first; a document cut short says `image_ocr_truncated`. An OCR server that goes away mid-pass sets
 `ocr_unavailable`: the document is stored searchable, flagged `ocr_pending`, and read again by the retry sweep when OCR is back.

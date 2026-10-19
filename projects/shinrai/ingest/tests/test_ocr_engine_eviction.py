@@ -64,6 +64,7 @@ def server(monkeypatch):
             return mod._engines[lang], mod._engine_locks[lang]
 
     monkeypatch.setattr(mod, "_get_engine", fake_get_engine)
+    mod.ENGINE_POOL = 1  # these tests are about ONE engine's cache; the pool has its own tests (test_ocr_engine_pool.py)
     mod._engines.clear()
     mod._engine_locks.clear()
     mod._built = built  # type: ignore[attr-defined]

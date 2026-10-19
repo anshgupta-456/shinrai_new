@@ -6,7 +6,7 @@ sidecar's LiteParse sends OCR requests with `num_workers` = CPU cores - 1 (15 he
 requests timed out and LiteParse dropped those pages silently — pages 11, 12 and 15 came back as a title, the index never
 saw the statistics, and the Files view said "low-confidence OCR" about a document whose OCR was never allowed to finish. Run
 through one or two workers the same engine read every page. Two fixes, both pinned here:
-  1. OCR concurrency is explicit (SHINRAI_INGEST_OCR_WORKERS, default 2), not "all the cores";
+  1. OCR concurrency is explicit (SHINRAI_INGEST_OCR_WORKERS, default 1), not "all the cores";
   2. a page that is still almost empty after the pass is read again on its own (a rescue pass, bounded, fail-soft), so a
      dropped page costs a retry, not the page.
 """
@@ -192,13 +192,16 @@ def library_kwargs(monkeypatch):
 
 def test_ocr_concurrency_is_explicit_not_every_core(library_kwargs):
     LiteParseTextParser("http://127.0.0.1:8829/ocr")._engine()
-    assert library_kwargs["num_workers"] == 2, "the OCR server reads one page at a time; 15 workers only make 13 of them time out"
+    assert library_kwargs["num_workers"] == 1, (
+        "each OCR process reads one page at a time; more pages in flight than OCR processes only queue, time out and are dropped "
+        "(measured: 2 workers x 3 documents lost 33 of 45 pages on first pass, 1 worker lost none)"
+    )
 
 
 def test_ocr_concurrency_follows_the_environment(library_kwargs, monkeypatch):
-    monkeypatch.setattr(lt, "OCR_WORKERS", 1)
+    monkeypatch.setattr(lt, "OCR_WORKERS", 3)
     LiteParseTextParser("http://127.0.0.1:8829/ocr")._engine()
-    assert library_kwargs["num_workers"] == 1
+    assert library_kwargs["num_workers"] == 3
 
 
 def test_a_bad_worker_setting_falls_back_to_the_default(monkeypatch):

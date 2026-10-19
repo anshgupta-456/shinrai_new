@@ -124,6 +124,9 @@ if [[ "$MODE" == stop ]]; then
   pkill -f "llama-server.*--port 8220" 2>/dev/null && echo "  [stopped] embed :8220"
   pkill -f "llama-server.*--port 8221" 2>/dev/null && echo "  [stopped] rerank :8221"
   pkill -f "uvicorn server:app --host 0.0.0.0 --port 8829" 2>/dev/null && echo "  [stopped] ocr :8829"
+  pkill -f "uvicorn balancer:app --host 0.0.0.0 --port 8829" 2>/dev/null && echo "  [stopped] ocr balancer :8829"
+  pkill -f "[r]un_replica.sh 883" 2>/dev/null   # the keep-alive loops first, or they start the replicas again
+  pkill -f "uvicorn server:app --host 127.0.0.1 --port 883[0-9]" 2>/dev/null && echo "  [stopped] ocr replicas :8830.."
   pkill -f "uvicorn shinrai_ingest.server:app --host 0.0.0.0 --port 8209" 2>/dev/null && echo "  [stopped] ingest :8209"
   pkill -f "llama-server.*--port 8004" 2>/dev/null && echo "  [stopped] fast :8004"
   pkill -f "llama-server.*--port 8003" 2>/dev/null && echo "  [stopped] geniuscpu :8003"
@@ -173,10 +176,32 @@ if [[ -e "$FAST_E4B_MODEL" ]]; then
 else echo "  [skip] fast — no file at $FAST_E4B_MODEL" >&2; fi
 
 # 3. the OCR, on the CPU ---------------------------------------------------------------
-if [[ -x "$OCR_DIR/.venv/bin/python" ]]; then
+# One OCR process reads ONE page at a time. SHINRAI_OCR_REPLICAS processes (default 3, ~1.5 GB RAM each, no VRAM) sit on :8830.. and
+# ocr-server/balancer.py on :8829 sends each page to the least busy one, so three users' files are read at the same time.
+# REPLICAS=1 is the old single server on :8829. Measured on this box: 3 processes read 9 pages 2.3x faster than 1.
+OCR_REPLICAS="${SHINRAI_OCR_REPLICAS:-3}"
+ocr_start() {
   SHINRAI_OCR_LANGS=japan,en SHINRAI_OCR_WARMUP=japan SHINRAI_OCR_DET_LIMIT=2880 \
   SHINRAI_OCR_USE_ANGLE_CLS=0 FLAGS_use_mkldnn=0 CUDA_VISIBLE_DEVICES= \
-  start ocr 8829 /health 150 2 "$OCR_DIR" -- .venv/bin/python -m uvicorn server:app --host 0.0.0.0 --port 8829
+  SHINRAI_OCR_MAX_RSS_MB="${SHINRAI_OCR_MAX_RSS_MB:-16384}" \
+  start "$@"
+}
+if [[ -x "$OCR_DIR/.venv/bin/python" ]]; then
+  if (( OCR_REPLICAS > 1 )); then
+    OCR_BACKENDS=""
+    OCR_RSS_BASE="${SHINRAI_OCR_MAX_RSS_MB:-16384}"
+    for i in $(seq 1 "$OCR_REPLICAS"); do
+      p=$((8829 + i))
+      # each replica restarts itself past its own memory ceiling (15% apart), so they do not all restart in the same minute
+      SHINRAI_OCR_MAX_RSS_MB=$(( OCR_RSS_BASE * (100 + 15 * (i - 1)) / 100 )) \
+      ocr_start "ocr$i" "$p" /health 150 2 "$OCR_DIR" -- bash run_replica.sh "$p"
+      OCR_BACKENDS+="http://127.0.0.1:$p,"
+    done
+    SHINRAI_OCR_BACKENDS="${OCR_BACKENDS%,}" \
+    start ocr 8829 /health 30 2 "$OCR_DIR" -- .venv/bin/python -m uvicorn balancer:app --host 0.0.0.0 --port 8829
+  else
+    ocr_start ocr 8829 /health 150 2 "$OCR_DIR" -- .venv/bin/python -m uvicorn server:app --host 0.0.0.0 --port 8829
+  fi
 else echo "  [skip] ocr — no venv under $OCR_DIR" >&2; fi
 
 # 4. the box's own ingest (the Phase-0 gate stack reads through it) --------------------
@@ -191,15 +216,17 @@ else echo "  [skip] ingest — no venv under $INGEST_DIR" >&2; fi
 # does not touch them. CUDA_VISIBLE_DEVICES='' (empty, not unset) + -ngl 0 both force CPU;
 # belt and suspenders on purpose. Context cut to 16K (not the 256K doctrine) because CPU
 # prompt processing scales with it; 18 of 20 cores, 2 left for the OS and other services.
-# UNPROVEN ON LATENCY — this box has never run it; nothing points live traffic at :8003 by
-# default (BE/Factory still read the fast/tunnelled Qwen paths). Test before trusting it in
-# any interactive path: docs/deployment/gpu.md and ops/SHINRAI-ONE-COMMAND.md record why.
+# UNPROVEN ON LATENCY for chat — nothing points interactive traffic at :8003 by default (BE/Factory still
+# read the fast/tunnelled Qwen paths). MEASURED 2026-10-15 as a page reader (BE weak-page vision lane,
+# SHINRAI_WEAK_PAGE_VISION_URL=http://127.0.0.1:8003/v1): 100–250 s per page image, correct text on a handwritten
+# page and a dense infographic. It needs -b/-ub 4096: at the default 512 a page image aborts the server.
+# docs/deployment/gpu.md and ops/SHINRAI-ONE-COMMAND.md record the rest.
 if [[ "$WITH_GENIUS_CPU" == 1 ]]; then
   if [[ -e "$GENIUS26B_MODEL" ]]; then
     CUDA_VISIBLE_DEVICES= \
     start geniuscpu 8003 /v1/models 300 5 "$HOME" -- "$BIN/llama-server" \
       -m "$GENIUS26B_MODEL" ${GENIUS26B_MMPROJ:+--mmproj "$GENIUS26B_MMPROJ"} \
-      --alias shinrai-genius-cpu -ngl 0 -fa on -c 16384 -np 1 -t 18 --host 0.0.0.0 --port 8003
+      --alias shinrai-genius-cpu -ngl 0 -fa on -c 16384 -b 4096 -ub 4096 -np 1 -t 18 --host 0.0.0.0 --port 8003
   else echo "  [skip] geniuscpu — no file at $GENIUS26B_MODEL" >&2; fi
 else echo "  [skip] geniuscpu — opt-in only, pass --with-genius-cpu (18 of 20 CPU threads)"; fi
 

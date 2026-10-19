@@ -300,7 +300,7 @@ while true; do
   ssh -o BatchMode=yes -o ExitOnForwardFailure=yes ${SHINRAI_SSH_OPTS:-} \
       -o ServerAliveInterval=15 -o ServerAliveCountMax=3 -o TCPKeepAlive=yes -N \
       -L 8910:127.0.0.1:8009 -L 8220:127.0.0.1:8220 -L 8221:127.0.0.1:8221 -L 8829:127.0.0.1:8829 \
-      -L 8004:127.0.0.1:8004 -L 8003:127.0.0.1:8003 \
+      -L 8004:127.0.0.1:8004 -L 8003:127.0.0.1:8003 -L 8219:127.0.0.1:8209 \
       "$SHINRAI_MODEL_HOST"
   echo "[tunnel] dropped $(date -u +%H:%M:%S), reconnecting in 3s" >&2
   sleep 3
@@ -333,6 +333,9 @@ if PY="$(venv_py "$ROOT/projects/shinrai/ingest")"; then
   # all digits, Ø, R and material codes -- the worst possible page for that engine.
   # The OCR server re-reads a non-Japanese page with the en engine when asked for
   # `auto`, and keeps it only if it covers the page; this lane never asked.
+  # Document parsing for Corporate runs ON THE BOX (laptop :8219 is a tunnel to the box ingest :8209; BE/.env SHINRAI_INGEST_URL points
+  # there). This local sidecar only serves what still reads :8209 here (the Factory container), so one parse worker is enough for a 7.5 GB laptop.
+  SHINRAI_INGEST_PARSE_WORKERS=1 \
   SHINRAI_OCR_LANGUAGE=auto \
   SHINRAI_OCR_URL=http://127.0.0.1:8829/ocr \
   start_svc ingest 8209 "$ROOT/projects/shinrai/ingest" -- \
