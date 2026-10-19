@@ -152,6 +152,14 @@ export function isBeingRead(meta: unknown): boolean {
 }
 
 /**
+ * The parser answered 415: this server has no way to read that file type (a legacy .doc/.ppt needs LibreOffice, or the format
+ * is unsupported). It says nothing against the file, and reading it again fails the same way — so no Read again, a way out instead.
+ */
+function isUnreadableType(m: Record<string, unknown>): boolean {
+    return m.status === "failed" && /\bingest 415\b/i.test(String(m.reason ?? ""));
+}
+
+/**
  * The chip for a document the BE could not read at all (status `failed`). A done document's chip comes from its quality
  * (`qualityChip`); a failed one has none, so without this the viewer said nothing and offered nothing. A refusal for size is
  * named, since "larger than the upload limit" is something a person can act on; any other reason stays a plain statement.
@@ -159,6 +167,14 @@ export function isBeingRead(meta: unknown): boolean {
 export function failedChip(meta: unknown, ja: boolean): FileQualityChip | null {
     const m = parseFileMeta(meta);
     if (m.status !== "failed") return null;
+    if (isUnreadableType(m)) {
+        return {
+            kind: "degraded",
+            label: ja
+                ? "このファイル形式は読み取れません — .docx / .pptx / .xlsx / PDF として保存し、もう一度アップロードしてください"
+                : "This file type can't be read here — save it as .docx, .pptx, .xlsx or PDF and upload it again",
+        };
+    }
     const tooLarge = /\bingest 413\b|upload cap|too large/i.test(String(m.reason ?? ""));
     if (ja) return { kind: "degraded", label: tooLarge ? "読み取れませんでした（アップロード上限超過）" : "読み取れませんでした" };
     return { kind: "degraded", label: tooLarge ? "Could not be read — larger than the upload limit" : "Could not be read" };
@@ -166,16 +182,20 @@ export function failedChip(meta: unknown, ja: boolean): FileQualityChip | null {
 
 /**
  * Whether the Files view offers "Read again": the document has pages that were not read (sparse pages, OCR offline) or could not
- * be read at all (failed), its original is stored, and nothing is reading it already. A clean document, an OCR-only chip, a
- * low-confidence reading (the same pixels would give the same text) and a recording get no button.
+ * be read at all (failed), its original is stored, and nothing is reading it already. A clean document, an OCR-only chip and a
+ * recording get no button.
+ *
+ * A low-confidence reading is the OCR's own verdict on the pixels: reading them again gives the same text — UNLESS the vision
+ * lane is on (`weakPageVision`, from the BE) and some weak pages have not been read by the vision model yet (a document read before
+ * the lane existed, or pages the model did not reach). Then another pass re-reads exactly those pages with the vision model.
  */
-export function canReread(meta: unknown): boolean {
+export function canReread(meta: unknown, opts: { weakPageVision?: boolean } = {}): boolean {
     const m = parseFileMeta(meta);
     if (isBeingRead(m)) return false;
     if (typeof m.blob_ext !== "string" || m.blob_ext.length === 0) return false;
-    if (m.status === "failed") return true;
-    // Only a document with pages that were NOT read (or that OCR could not reach) gains from another pass. A low-confidence
-    // reading is the OCR's own verdict on the pixels: reading them again gives the same text.
+    if (m.status === "failed") return !isUnreadableType(m);
     const q = parseFileQuality(m);
-    return q !== null && q.degraded && (q.ocr_unavailable || q.warnings.includes("sparse_pages") || q.empty_pages.length > 0);
+    if (q === null || !q.degraded) return false;
+    if (q.ocr_unavailable || q.warnings.includes("sparse_pages") || q.empty_pages.length > 0) return true;
+    return opts.weakPageVision === true && q.low_pages.length > 0;
 }

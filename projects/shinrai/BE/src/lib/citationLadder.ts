@@ -115,24 +115,38 @@ function numericStatus(
 function numbersInWindow(answer: string, ref: number): string[] {
     const parts = answer.split(REF_MARKER_SPLIT_RE);
     let before = "";
+    // True while the previous thing seen was a marker (blank text between markers does not interrupt a run): "[1][3]" is ONE run
+    // that makes ONE claim, the text before it. The second marker must not borrow the NEXT sentence's figure as its claim.
+    let inRun = false;
     for (let i = 0; i < parts.length; i++) {
         const p = parts[i];
         // A grouped marker claims the same window for every ref it carries:
         // "revenue rose 12% [1, 2]" is a 12% claim against BOTH sources.
         if (refsInMarker(p).includes(ref)) {
             const afterRaw = parts[i + 1] ?? "";
-            const after = REF_MARKER_ONLY_RE.test(afterRaw) ? "" : afterRaw;
+            // Text AFTER a marker is its claim only to the end of its own line ("[1] Revenue rose 12%"); the next bullet is another claim.
+            const after = inRun || REF_MARKER_ONLY_RE.test(afterRaw) ? "" : (afterRaw.split("\n")[0] ?? "");
             const window = extractNumbers(before).length > 0 ? before : before + after;
             return extractNumbers(window);
         }
-        before = REF_MARKER_ONLY_RE.test(p) ? "" : p;
+        if (REF_MARKER_ONLY_RE.test(p)) {
+            inRun = true;
+        } else if (p.trim()) {
+            before = p;
+            inRun = false;
+        }
     }
     return [];
 }
 
+// "(p. 25)", "page 25", "pages 24-25", "pp. 24–25": where a fact sits, not a figure the cited passage has to contain.
+const PAGE_REF_RE = /\b(?:pp?|pages?)\.?\s*\d{1,4}(?:\s*[-–]\s*\d{1,4})?(?!\s*(?:pages?|pp?)\b)(?![\d,.]*\d)/gi;
+
 function extractNumbers(text: string): string[] {
     const out: string[] = [];
-    for (const m of text.matchAll(NUM_RE)) {
+    // A numbered-list marker at the start of a line ("1. ", "2) ", "- 3. ") is formatting, not a figure.
+    const withoutMarkers = text.replace(PAGE_REF_RE, " ").replace(/^[ \t]*(?:[-*•][ \t]+)?\d{1,2}[.)][ \t]+/gm, " ");
+    for (const m of withoutMarkers.matchAll(NUM_RE)) {
         const canon = canonNumber(m[0]);
         if (canon) out.push(canon);
     }
@@ -144,4 +158,100 @@ function canonNumber(raw: string): string {
     if (!s || YEAR_RE.test(s)) return "";
     const n = Number(s);
     return Number.isFinite(n) ? String(n) : "";
+}
+
+// ── inferred sources: an answer that cites nothing still shows the passages that support it ──────────────────────────────────────────
+// The verifier above only checks [n] markers the model chooses to write. A grounded answer with none showed no Sources row although the
+// passages it was built from were stored with the turn (live 2026-10-16: the website and the 73%). Support is decided from the text:
+// a passage is a source when the answer's own numbers, URLs and e-mail addresses (its "anchors"), or — for prose — its distinctive words,
+// are found in it. Never invented: nothing matching means nothing attached, and a refusal gets no sources at all.
+
+const MAX_INFERRED = 4;
+const URL_OR_EMAIL_RE = /https?:\/\/[^\s)\]>,;]+|\b[\w.+-]+@[\w-]+(?:\.[\w-]+)+/gi;
+const WORD_RE = /[A-Za-z][A-Za-z'’-]{4,}/g;
+const REFUSAL_RE =
+    /\b(?:cannot|can't|can not|couldn't|could not|unable to|not able to)\s+(?:find|locate|see|determine|answer)\b|\bno (?:information|mention|record|data|results?|relevant)\b|\bnot (?:found|mentioned|provided|available)\b|\bdo(?:es)? not (?:contain|include|mention|provide|list|specify|have)\b|\bdon't (?:contain|include|mention|have)\b/i;
+const STOP = new Set(
+    "about above after again against based because before being below between brochure could document documents excerpt excerpts following from here information into other provided shown since should their there these they this those through under until using which while would your answer according page pages source sources details related includes include included overall specifically".split(" "),
+);
+
+function normUrl(u: string): string {
+    return u.toLowerCase().replace(/[.:,;)\]]+$/, "").replace(/\/+$/, "");
+}
+
+function distinctiveWords(text: string): Set<string> {
+    const out = new Set<string>();
+    for (const m of text.matchAll(WORD_RE)) {
+        const w = m[0].toLowerCase().replace(/['’]s$/, "");
+        if (w.length >= 5 && !STOP.has(w)) out.add(w);
+    }
+    return out;
+}
+
+export function inferCitations(
+    answer: string,
+    citations: AnswerCitation[],
+    textByRef: Record<number, string> | undefined,
+): CitationVerificationEvent[] {
+    if (!textByRef || citations.length === 0 || !answer.trim() || REFUSAL_RE.test(answer)) return [];
+    const urls = [...new Set([...answer.matchAll(URL_OR_EMAIL_RE)].map((m) => normUrl(m[0])))];
+    const answerNoUrls = answer.replace(URL_OR_EMAIL_RE, " ");
+    const numbers = [...new Set(extractNumbers(answerNoUrls))];
+    const anchors = [...urls.map((u) => `u:${u}`), ...numbers.map((n) => `n:${n}`)];
+    const words = distinctiveWords(answerNoUrls);
+
+    type Scored = { ref: number; hits: Set<string>; wordFrac: number; strong: boolean };
+    const scored: Scored[] = [];
+    for (const c of citations) {
+        const text = textByRef[c.ref];
+        if (!text || !text.trim()) continue;
+        const lower = text.toLowerCase();
+        const have = new Set(extractNumbers(text));
+        const hits = new Set<string>();
+        let strong = false;
+        for (const u of urls) {
+            if (lower.includes(u)) {
+                hits.add(`u:${u}`);
+                strong = true;
+            }
+        }
+        for (const n of numbers) {
+            if (have.has(n)) {
+                hits.add(`n:${n}`);
+                if (n.replace(/\D/g, "").length >= 3) strong = true;
+            }
+        }
+        const chunkWords = distinctiveWords(text);
+        let shared = 0;
+        for (const w of words) if (chunkWords.has(w)) shared++;
+        // A URL/address or a number of 3+ digits is evidence by itself; a short number counts only beside a shared distinctive word.
+        scored.push({ ref: c.ref, hits, wordFrac: words.size ? shared / words.size : 0, strong: strong || (hits.size > 0 && shared >= 1) });
+    }
+
+    let chosen: Scored[];
+    if (anchors.length > 0) {
+        const withHits = scored.filter((s) => s.hits.size > 0 && s.strong);
+        const best = Math.max(0, ...withHits.map((s) => s.hits.size));
+        const floor = Math.max(1, Math.ceil(best * 0.5));
+        chosen = withHits.filter((s) => s.hits.size >= floor).sort((a, b) => b.hits.size - a.hits.size || a.ref - b.ref).slice(0, MAX_INFERRED);
+        const covered = new Set(chosen.flatMap((s) => [...s.hits]));
+        const coverage = anchors.length ? covered.size / anchors.length : 0;
+        const status: CitationVerification = coverage >= 0.999 ? "supported" : "partial";
+        return chosen
+            .sort((a, b) => a.ref - b.ref)
+            .map((s) => ({ type: "citation_verification" as const, ref: s.ref, status, trust_score: status === "supported" ? 1 : Math.round(coverage * 100) / 100 }));
+    }
+    // Prose with no numbers or addresses: attribute by distinctive-word overlap (at least three words and 40% of them).
+    chosen = scored
+        .filter((s) => s.wordFrac >= 0.4 && Math.round(s.wordFrac * words.size) >= 3)
+        .sort((a, b) => b.wordFrac - a.wordFrac || a.ref - b.ref)
+        .slice(0, MAX_INFERRED);
+    return chosen
+        .sort((a, b) => a.ref - b.ref)
+        .map((s) => ({
+            type: "citation_verification" as const,
+            ref: s.ref,
+            status: (s.wordFrac >= 0.8 ? "supported" : "partial") as CitationVerification,
+            trust_score: Math.round(s.wordFrac * 100) / 100,
+        }));
 }

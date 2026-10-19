@@ -67,7 +67,7 @@ import { mintActionIntent } from "./actionIntent.ts";
 import { getDb } from "../db/shinraiDb.ts";
 import { openNs } from "../lib/nsDb.ts";
 import { isLocalFirst, openLocalChatStore } from "./localFirst/index.ts";
-import { verifyCitations } from "./citationLadder.ts";
+import { inferCitations, verifyCitations } from "./citationLadder.ts";
 import type { AnswerCitation, CitationVerificationEvent } from "../../../events/protocol.ts";
 import { pageVisionInstruction, type OcrPageImage } from "./ocrPageVision.ts";
 import {
@@ -1041,12 +1041,18 @@ ${note}` : ""),
                     case "run.completed": {
                         const output = typeof ev.output === "string" ? ev.output : "";
                         const content = output.length > 0 ? output : streamedText;
-                        const verifications =
+                        const explicit =
                             grounding && grounding.citations.length > 0
                                 ? verifyCitations(content, grounding.citations, {
                                       numbersByRef: grounding.numbersByRef,
                                   })
                                 : [];
+                        // The model wrote no [n] marker although the turn was grounded: show the passages its answer is made of
+                        // (decided from the text itself; a refusal or an unmatched answer gets none).
+                        const verifications =
+                            explicit.length === 0 && grounding && grounding.citations.length > 0
+                                ? inferCitations(content, grounding.citations, grounding.textByRef)
+                                : explicit;
                         for (const v of verifications) emitter.emit(v);
                         emitter.emit({
                             type: "message",

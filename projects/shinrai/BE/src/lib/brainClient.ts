@@ -31,6 +31,7 @@ import {
 } from "./gbrainClient.ts";
 import { llmComplete } from "./llm.ts";
 import { openMirrorStore } from "./localFirst/index.ts";
+import { interleaveGrounded, splitCompoundQuestion } from "./queryParts.ts";
 
 /** Per-excerpt clip inside the prompt block (the model sees enough to ground,
  *  the prompt stays bounded even at top_k=8 × table chunks). */
@@ -63,6 +64,9 @@ export interface BrainGrounding {
     /** Stage 7.3: per-ref ``meta.numbers`` for the numeric faithfulness check.
      *  Never enters AnswerCitation (TRUST citation shape unchanged). */
     numbersByRef?: Record<number, string[]>;
+    /** Per-ref full passage text (clipped), so a source can be inferred for an answer that wrote no [n] marker
+     *  (citationLadder.inferCitations). Never enters AnswerCitation. */
+    textByRef?: Record<number, string>;
 }
 
 // ── Stage 6: document-first grounding knobs (per-call env read, like MULTIQUERY_ON) ──
@@ -330,6 +334,22 @@ async function retrieveMerged(
 ): Promise<GroundedSearch> {
     const { minScore, expandParents } = groundingKnobs();
     const queries = await rewriteQueries(query);
+    // A message holding several separate questions is searched question by question (lib/queryParts.ts): one embedding of a two-topic
+    // sentence retrieves the stronger topic only. Single-question messages never take this path. Not for a pinned document.
+    const questions = documentId || queries.length > 1 ? [query] : splitCompoundQuestion(query);
+    if (questions.length > 1) {
+        const perQuestion = await Promise.all(
+            questions.map((q) =>
+                searchGrounded(tenant, product, q, {
+                    topK: TOP_K,
+                    timeoutMs: groundSearchTimeoutMs(),
+                    minScore,
+                    expandParents,
+                }),
+            ),
+        );
+        return interleaveGrounded(perQuestion, TOP_K + 2);
+    }
     // Default single-query path → the rich grounding read (section_path per row,
     // optional parent expansions + honest abstention).
     if (queries.length <= 1) {
@@ -496,5 +516,10 @@ export async function groundInBrainDetailed(
         if (nums.length > 0) numbersByRef[i + 1] = nums;
     });
 
-    return { grounding: { citations, contextBlock, retrievalHits, numbersByRef }, failed: false };
+    const textByRef: Record<number, string> = {};
+    results.forEach((r, i) => {
+        textByRef[i + 1] = citeText(r).slice(0, 6000);
+    });
+
+    return { grounding: { citations, contextBlock, retrievalHits, numbersByRef, textByRef }, failed: false };
 }

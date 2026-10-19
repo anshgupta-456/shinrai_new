@@ -16,13 +16,32 @@ function chunkText(raw: unknown): string {
     return t.replace(/\[Non-Text\]/gi, "").trim();
 }
 
-/** Concatenate ingest/OCR chunks for display. Empty / placeholder chunks drop. */
+function chunkMeta(raw: unknown): { block_type?: unknown; table_id?: unknown } {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
+    const m = (raw as { meta?: unknown }).meta;
+    return m && typeof m === "object" && !Array.isArray(m) ? (m as { block_type?: unknown; table_id?: unknown }) : {};
+}
+
+/**
+ * Concatenate ingest/OCR chunks for display. Empty / placeholder chunks drop.
+ *
+ * A table arrives as its parent chunk (the whole table) AND one child chunk per row (`block_type: "table_row"`, same
+ * `table_id`) — the children exist so the Brain can find a single row, not so the document reads twice. A row child is left
+ * out when its parent table is in the list; with no parent to show it, the row is the only copy and stays.
+ */
 export function extractedTextFromChunks(
     chunks: readonly unknown[],
     max = EXTRACTED_TEXT_MAX,
 ): string {
+    const shownTables = new Set<unknown>();
+    for (const chunk of chunks) {
+        const m = chunkMeta(chunk);
+        if (m.block_type === "table" && m.table_id !== undefined && chunkText(chunk)) shownTables.add(m.table_id);
+    }
     const parts: string[] = [];
     for (const chunk of chunks) {
+        const m = chunkMeta(chunk);
+        if (m.block_type === "table_row" && shownTables.has(m.table_id)) continue;
         const t = chunkText(chunk);
         if (t) parts.push(t);
     }

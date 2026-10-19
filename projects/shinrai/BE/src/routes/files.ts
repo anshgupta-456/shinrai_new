@@ -41,6 +41,7 @@ import {
 } from "../lib/localFirst/index.ts";
 import { stampExamSourceKnowledgeApproved } from "../lib/knowledgeGate.ts";
 import { IN_PROGRESS_STATUSES } from "../lib/interruptedJobs.ts";
+import { weakPageVisionBase } from "../lib/weakPageVision.ts";
 import { isSupportedDocumentName, retryDocumentIngest } from "./ingest.ts";
 
 const RENDER_TIMEOUT_MS = 60_000;
@@ -93,11 +94,12 @@ export function filesRouter(): Router {
         return openNs(tenant, product);
     }
 
-    // GET /agent/files — list all files in this ns (newest first).
+    // GET /agent/files — list all files in this ns (newest first). `weak_page_vision` says whether the vision lane that re-reads
+    // pages the OCR distrusts is on, so the Files view only offers "Read again" for a weak page when it can actually help.
     router.get("/", requireAuth, (req, res) => {
         const h = handleFor(req, res);
         if (!h) return;
-        res.json({ files: h.listFiles() });
+        res.json({ files: h.listFiles(), weak_page_vision: weakPageVisionBase() !== null });
     });
 
     // GET /agent/files/:file_id — one file, or 404 (cross-ns id == missing id).

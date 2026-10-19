@@ -18,7 +18,7 @@ import {
 } from "@/components/shadcn/sheet";
 import { SkeletonFileList } from "@/components/ui/Skeleton";
 import { useApp } from "@/lib/app-context";
-import { deleteFile, ingestFileWithProgress, listFiles, pingHealth, rereadFile, type FileRow } from "@/lib/coreClient";
+import { deleteFile, ingestFileWithProgress, listFiles, listFilesWithCapabilities, pingHealth, rereadFile, type FileRow } from "@/lib/coreClient";
 import { isBeingRead, parseFileQuality, qualityChip } from "@/lib/fileQuality";
 import { uploadErrorMessage } from "@/lib/uploadError";
 import { productPath } from "@/lib/product-routes";
@@ -340,6 +340,8 @@ export function CorporateFilesKB({
     const t = (en: string, jaStr: string) => (ja ? jaStr : en);
 
     const [files, setFiles] = useState<FileRow[]>([]);
+    // The BE's vision lane re-reads weak pages: only then does "Read again" help a low-confidence document.
+    const [weakPageVision, setWeakPageVision] = useState(false);
     const [loading, setLoading] = useState(true);
     const [query, setQuery] = useState("");
     const [searchFocused, setSearchFocused] = useState(false);
@@ -377,9 +379,10 @@ export function CorporateFilesKB({
         setLoading(true);
         setApiError(null);
         try {
-            const [healthy, rows] = await Promise.all([pingHealth(), listFiles(opts)]);
+            const [healthy, listed] = await Promise.all([pingHealth(), listFilesWithCapabilities(opts)]);
             setApiOk(healthy);
-            setFiles(rows.filter((r) => !INTERNAL_KINDS.has(r.kind)));
+            setWeakPageVision(listed.weakPageVision);
+            setFiles(listed.files.filter((r) => !INTERNAL_KINDS.has(r.kind)));
         } catch (err) {
             setApiOk(false);
             setApiError(err instanceof Error ? err.message : t("Could not load files", "ファイルを読み込めませんでした"));
@@ -1355,6 +1358,7 @@ export function CorporateFilesKB({
                                 onClose={() => setPreview(null)}
                                 onReread={() => void rereadRow(preview)}
                                 rereading={rereadingId === preview.file_id}
+                                weakPageVision={weakPageVision}
                             />
                         </div>
                     )}

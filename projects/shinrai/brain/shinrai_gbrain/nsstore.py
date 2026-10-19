@@ -744,16 +744,38 @@ class NsStore:
         child's char span points INTO the parent. Concatenating both replayed
         every row twice and the header once per row — on a small OCR'd table
         that was half the extracted text, which is what the reader sees in
-        Files. Retrieval is untouched; only the human-readable spine changes."""
+        Files. Retrieval is untouched; only the human-readable spine changes.
+
+        A page the vision model RE-READ (``source_lane: qwen9b`` chunks, added
+        after the OCR because the OCR distrusted that page: handwriting, a poor
+        scan) is shown as the vision model read it, and the OCR chunks of that
+        page are left out of this view. Both are still indexed. Without this the
+        tab opened on pages of OCR garbage and the readable text sat after all
+        of it (the vision chunks' char spans start past the last OCR chunk).
+        Because those spans are out of reading order, the view is ordered by
+        PAGE first; chunks of one page keep source order, and a document whose
+        chunks all say page 1 (docx, text) is ordered by span exactly as before."""
         with self._lock:
             rows = self._conn.execute(
-                "SELECT COALESCE(NULLIF(trim(primary_content), ''), content)"
+                "SELECT COALESCE(NULLIF(trim(primary_content), ''), content),"
+                "       page_start, page_end,"
+                "       COALESCE(json_extract(meta, '$.source_lane'), '') = 'qwen9b'"
                 " FROM chunks WHERE document_id = ?"
                 "   AND COALESCE(json_extract(meta, '$.block_type'), '') <> 'table_row'"
-                " ORDER BY char_start, chunk_index",
+                " ORDER BY page_start, char_start, chunk_index",
                 (document_id,),
             ).fetchall()
-        return [r[0] for r in rows if r[0]]
+        vision_pages = {r[1] for r in rows if r[3]}
+        out: list[str] = []
+        for text, p0, p1, is_vision in rows:
+            if not text:
+                continue
+            # Hidden only when EVERY page the chunk covers was re-read: a chunk running into a page the vision model
+            # never read carries that page's only text.
+            if not is_vision and vision_pages and all(p in vision_pages for p in range(p0, max(p1, p0) + 1)):
+                continue
+            out.append(text)
+        return out
 
     def table_row_chunks(self, document_id: str, table_id: int) -> list[ChunkRow]:
         """Sibling ``table_row`` chunks for one table, ordered by ``row_index``.

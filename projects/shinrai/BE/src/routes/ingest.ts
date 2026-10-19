@@ -387,8 +387,8 @@ async function withWeakPageVision<T extends { chunks?: unknown[]; quality?: unkn
     };
     const startOffset = chunks.reduce<number>((m, c) => Math.max(m, endOf(c)), 0) + 2;
     try {
-        const { maxPages, budgetMs } = weakPageVisionLimits();
-        const out = await readWeakPages({ bytes, filename, sidecarUrl: sidecarUrl(), visionBase, pages, startOffset, maxPages, budgetMs });
+        const { maxPages, budgetMs, pageTimeoutMs } = weakPageVisionLimits();
+        const out = await readWeakPages({ bytes, filename, sidecarUrl: sidecarUrl(), visionBase, pages, startOffset, maxPages, budgetMs, perPageTimeoutMs: pageTimeoutMs });
         const added = out.chunks.slice(0, room);
         const readPages = [...new Set(added.map((c) => c.page_start as number))];
         // eslint-disable-next-line no-console

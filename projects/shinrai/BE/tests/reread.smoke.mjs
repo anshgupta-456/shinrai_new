@@ -224,6 +224,22 @@ await check("a document the parser refused for size is read when Read again is u
     assert.match(meta(refused).extracted_text, /283 Total Candidates/);
 });
 
+await check("the file list says whether the vision lane is on, so the Files view knows a weak-page re-read can help", async () => {
+    const list = async () => (await (await fetch(`${BE}/agent/files`, { headers: auth })).json());
+    const saved = process.env.SHINRAI_WEAK_PAGE_VISION_URL;
+    try {
+        delete process.env.SHINRAI_WEAK_PAGE_VISION_URL;
+        const off = await list();
+        assert.equal(off.weak_page_vision, false, "off by default");
+        assert.ok(Array.isArray(off.files), "the files are still there");
+        process.env.SHINRAI_WEAK_PAGE_VISION_URL = "http://127.0.0.1:1/v1";
+        assert.equal((await list()).weak_page_vision, true, "on when the lane is configured");
+    } finally {
+        if (saved === undefined) delete process.env.SHINRAI_WEAK_PAGE_VISION_URL;
+        else process.env.SHINRAI_WEAK_PAGE_VISION_URL = saved;
+    }
+});
+
 await check("no login, no re-read", async () => {
     const r = await fetch(`${BE}/agent/files/${id}/reread`, { method: "POST", headers: { "x-shinrai-product": "corporate" } });
     assert.equal(r.status, 401);

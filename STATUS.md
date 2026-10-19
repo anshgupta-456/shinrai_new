@@ -1,8 +1,35 @@
 # STATUS — SHINRAI rebuild · one-glance current state
-> Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社 · last updated 2026-10-12
+> Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社 · last updated 2026-10-15
 > **Read this first on resume.** Deep detail: AGENTS.md §0. Plan: ROADMAP.md.
 
 ## Where we are
+🟠 **2026-10-15 "POOR EXTRACTION" IN CORPORATE FILES — FOUR REAL DEFECTS FOUND BY LOOKING AT THE LIVE FILES VIEW, ALL FIXED TEST-FIRST;
+LIVE-VERIFIED ON `Unit-1_RL.pdf` AND `tpc_brochure.pdf`.** The user reported poor OCR extraction in Corporate. The stack was restarted
+(laptop logon task) and the Files view opened as the user sees it. What was actually wrong (none of it was the OCR engine):
+(1) **The Extracted tab showed the garbled OCR of a page the vision model had already re-read** — `Unit-1_RL.pdf`'s header said "re-read by the
+vision model (76 pages)" while the tab opened on "LeARNInG Ru... branh ML that fous… Heuard Rl" for 109k characters. The tab is served by GBrain
+`/document/text` (`NsStore.chunks_for_document`), which joined every chunk by char span; the vision chunks' spans start after the last OCR chunk, so
+the readable text sat after all the garbage. 10-12's `chunksForExtract` only fed the stored fallback, which the route uses only when GBrain is empty.
+Now `chunks_for_document` shows the vision reading in place of the OCR chunks of a re-read page and orders by page (index untouched).
+**Live: the tab opens "# REINFORCEMENT LEARNING - RL is branch of ML that focuses on how agents can learn…"** (K-040).
+(2) **A document flagged "Low-confidence OCR on pages 10, 15" could not be fixed** — `tpc_brochure.pdf` was read before the vision lane existed; `canReread()`
+hid Read again for any low-confidence reading. `GET /agent/files` now returns `weak_page_vision`; Read again is offered for weak pages the vision model has not
+read, only when the lane is on (K-041). **Live: Read again → 99 chunks, `vision_read_pages [10, 15]`; page 10 now reads "CSE: AI&ML 73%, Software Engineering
+23%…" per chart (OCR had scrambled which chart a percentage belonged to).** (3) **Legacy `.doc/.ppt/.xls/.rtf/.odt` were an opaque `500` on a host without LibreOffice**
+and still offered "Read again": the sidecar now answers 415 naming the missing converter and the way out (EN+JA); the Files view says it and offers no Read again
+(K-042). (4) **Vision chunks repeated the chunker's overlap tail** (`content` kept, `primary_content` dropped) so the Extracted view showed text twice and spans overshot;
+the lane now keeps the chunk's own text. Also: the stored-extract fallback listed table rows twice (K-043).
+**MEASURED, NOT BUGS (so nobody re-chases them):** OOXML completeness over every DOCX/PPTX/XLSX in the corpus is 98.3–100% (misses are master-slide boilerplate);
+synthetic scans with known text — English 97–99% across skew ±7°, blur, ⅓ resolution, heavy noise, low contrast, dark gradient; Japanese 93–97% (clean loses only 、。 and
+swaps one line's reading order), but Japanese ⅓-resolution 82% and heavy noise 63%. **Upscaling small images before OCR was tested and makes it WORSE (JA low-res 82% → 74–75%): do not add it.**
+Icon-font glyphs (FontAwesome in a LaTeX résumé) leave `\x83`/`ï`/`§` in the text — left alone (`scrub_nul` has 36 callers).
+**LATER SAME DAY:** (5) native text dropped when OCR runs — the brochure's website URL came back as `.du.ac.in/` (K-044); (6) overprinted/"fake bold" PDFs read as "Pllaacceemmeenntt" and doubled e-mail addresses (K-045); both found by diffing the PDF's text layer against the index; brochure text-layer recall now 99.95%. The vision lane stays on **Qwen** (Gemma 26B on the box's CPU was tested end to end: equal accuracy, ~100-250 s a page, invents image links — see K-040..; `SHINRAI_WEAK_PAGE_VISION_PAGE_TIMEOUT_S` added; `ops/shinrai-box-plane-up.sh --with-genius-cpu` now carries `-b/-ub 4096`, without which a page image aborts Gemma).
+**AND:** (7) legacy `.xls` is now read natively (xlrd, K-046); (8) **numbers in spreadsheets and PowerPoint charts were rounded to six digits** (`1275000` → `1.275e+06`) — fixed for xlsx/xls/pptx (K-047); (9) icon-font control codes stripped (K-048). Ingest: 861 pass (+1 known Windows ODL drill). Still open: `.doc/.ppt/.rtf/.odt` need LibreOffice; icons on ordinary letters (`ï`); heavy-noise/low-resolution Japanese; unreadable poster fine print; a stray "B"/"P" beside a re-merged overprinted title.
+**ENGLISH, 2026-10-16 (user: English only, maximum accuracy with and without OCR):** controlled known-text corpus, 16 files, scored word by word through the live sidecar. **Without OCR (born-digital PDF 1/2-column, DOCX, PPTX, XLSX, CSV, TXT, MD, HTML): 100% recall** (HTML went 99.4 → 100: the chunker cut "Section" in half, K-050). **With OCR:** English scans 99.2-99.6%, mixed text+scan PDF 100%, photo 86%, noisy low-res scan 85%, small-text screenshot 88% (K-049: fusion of the two OCR engines in the OCR server — deployed to the box, backups `*.bak-20261016`). Also K-051 (uncached formulas), K-052 (IMAP thread actions). Ingest: 910 pass (+1 known Windows ODL drill). Still imperfect: `INVOICE` read as `INV0|CE`, commas lost in some prices (`$4250.00`), compound words glued under heavy noise (`pumpunits`). Japanese deliberately left alone.
+**GATES (earlier):** ingest 815 pass (+1 known Windows ODL drill) · GBrain 697 pass (+1 known Windows mode-700 test) · BE unit 2381+ pass, reread + weak-page-vision smokes green,
+typecheck clean · FE unit 560 pass, typecheck + `next build`. The FE here runs `next start` (a production build): FE changes need `npx next build` and a restart.
+**NOT COMMITTED.** To load: restart GBrain, Core BE, ingest (logon task relaunches them: stop the listener, wait ≤90 s) and rebuild/restart the FE.
+
 🔴 **2026-10-12 DOCUMENTS WERE READ INCOMPLETELY — PAGES DROPPED SILENTLY, TEXT INSIDE PICTURES NEVER INDEXED, A 22 MB DECK REFUSED
 OUTRIGHT, AND GARBLED HANDWRITING PASSED OFF AS A READING. ALL FOUND AND FIXED, PROVEN LIVE ON THE TPC BROCHURE AND A HANDWRITTEN
 DECK.** The user reported the TPC brochure "poorly extracted" and OCR "still not extracting everything". Measured, not assumed

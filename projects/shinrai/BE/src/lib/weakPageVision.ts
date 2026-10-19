@@ -23,7 +23,8 @@ Reproduce the page faithfully: handwriting, printed text, diagrams' labels, char
 Copy visible numbers, axis labels and table cells verbatim.
 If a word or figure is unreadable, write [illegible] — never invent text.
 Preserve crossed-out corrections and margin notes. Use markdown tables for tabular layout.
-Do NOT emit <PAGE> markers — one page only.`;
+Do NOT emit <PAGE> markers — one page only.
+Never output image tags or links: for a photo or picture write only the words printed on or beside it. Write a URL only if it is printed on the page.`;
 
 const DEFAULT_MAX_PAGES = 120;
 const DEFAULT_BUDGET_MS = 15 * 60_000;
@@ -44,10 +45,13 @@ function positiveInt(name: string, fallback: number): number {
     return Number.isInteger(n) && n > 0 ? n : fallback;
 }
 
-export function weakPageVisionLimits(): { maxPages: number; budgetMs: number } {
+export function weakPageVisionLimits(): { maxPages: number; budgetMs: number; pageTimeoutMs: number } {
     return {
         maxPages: positiveInt("SHINRAI_WEAK_PAGE_VISION_MAX_PAGES", DEFAULT_MAX_PAGES),
         budgetMs: positiveInt("SHINRAI_WEAK_PAGE_VISION_BUDGET_S", DEFAULT_BUDGET_MS / 1000) * 1000,
+        // A model that is slower than the GPU-served default (a 26B on CPU: ~170 s a page) needs longer than 150 s, or the first page
+        // reads as "the model is down" and ends the pass.
+        pageTimeoutMs: positiveInt("SHINRAI_WEAK_PAGE_VISION_PAGE_TIMEOUT_S", DEFAULT_PAGE_TIMEOUT_MS / 1000) * 1000,
     };
 }
 
@@ -130,8 +134,16 @@ function unwrapReading(md: string): string {
     return text.replace(/^#{1,3}\s*Page\s*\d+\s*(\n+|$)/i, "").trim();
 }
 
+/** A markdown image tag. A model asked for the words on a page still wraps a photo in `![caption](https://…/image.png)` with a URL it
+ *  made up; that is not text from the page and must not reach the index. The caption is already printed beside the photo. */
+const IMAGE_TAG = /!\[[^\]]*\]\([^)\s]*\)/g;
+
+/** Handwritten arrows come back from some models as LaTeX (`$\Rightarrow$`); only these exact forms are rewritten, so `$5 and $10` is safe. */
+const ARROWS: Record<string, string> = { Rightarrow: "⇒", rightarrow: "→", Leftarrow: "⇐", leftarrow: "←", Leftrightarrow: "⇔", leftrightarrow: "↔", implies: "⇒", to: "→" };
+const LATEX_ARROW = /\$\\(Rightarrow|rightarrow|Leftarrow|leftarrow|Leftrightarrow|leftrightarrow|implies|to)\$/g;
+
 function cleanReading(md: string): string {
-    const text = htmlTablesToMarkdown(unwrapReading(md)).replace(/\[Non-Text\]/gi, "").replace(/\n{3,}/g, "\n\n").trim();
+    const text = htmlTablesToMarkdown(unwrapReading(md)).replace(IMAGE_TAG, "").replace(LATEX_ARROW, (_m, name: string) => ARROWS[name]).replace(/\[Non-Text\]/gi, "").replace(/\n{3,}/g, "\n\n").trim();
     const letters = text.replace(/\[illegible\]/gi, "").replace(/[^\p{L}\p{N}]/gu, "");
     return letters.length >= 3 ? text : "";
 }
@@ -218,7 +230,17 @@ function capLength(text: string): string[] {
     return out;
 }
 
-type RawChunk = { content?: unknown; char_start?: unknown; char_end?: unknown };
+type RawChunk = { content?: unknown; primary_content?: unknown; char_start?: unknown; char_end?: unknown };
+
+/**
+ * The chunk's OWN text. The chunker prefixes every chunk after the first with the tail of the one before it (`content`, an aid to
+ * retrieval) and reports the clean text on its own as `primary_content`; its char span is the primary text's. Keeping `content` showed
+ * the tail twice in the Files "Extracted" view and made each span overshoot by the tail, so the lane keeps the primary text.
+ */
+function ownText(raw: RawChunk): string {
+    const primary = typeof raw.primary_content === "string" ? raw.primary_content : "";
+    return primary.trim() ? primary : String(raw.content);
+}
 
 async function chunkReading(sidecarUrl: string, text: string): Promise<RawChunk[]> {
     try {
@@ -271,7 +293,7 @@ export async function readWeakPages(opts: WeakPageVisionOptions): Promise<WeakPa
         let pageEnd = cursor;
         for (const raw of await chunkReading(opts.sidecarUrl, reading.text)) {
             let start = cursor + (typeof raw.char_start === "number" ? raw.char_start : 0);
-            for (const content of capLength(String(raw.content))) {
+            for (const content of capLength(ownText(raw))) {
                 const end = start + Math.max(content.length, 1);
                 out.chunks.push({
                     content,

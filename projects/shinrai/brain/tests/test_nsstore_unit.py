@@ -425,6 +425,100 @@ class TestReplaceDocument:
         )
         assert store.chunks_for_document("doc_plain") == ["plain prose", "a heading"]
 
+    def test_extracted_text_shows_the_vision_reading_not_the_ocr_it_replaced(self, store):
+        """A page the vision model re-read is shown as the vision model read it.
+
+        The OCR distrusted page 2 (handwriting: "Heuard" for "Reward"), the BE had the vision model read it and ADDED those
+        chunks — `source_lane: qwen9b`, char spans after the last deterministic chunk — while keeping every OCR chunk in the
+        index. The Files "Extracted" tab is built from this method, so it showed all the garbled OCR first and the readable
+        text only at the very end (after 100k characters it was cut off altogether). Display only: both stay indexed.
+        """
+        rows = [
+            chunk_row(chunk_id="o1", chunk_index=0, content="Page one, read well by OCR.",
+                      char_start=0, char_end=27, page_start=1, page_end=1),
+            chunk_row(chunk_id="o2", chunk_index=1, content="Heuard Rl allows mfe to lean",
+                      char_start=29, char_end=57, page_start=2, page_end=2),
+            chunk_row(chunk_id="o3", chunk_index=2, content="Page three, read well by OCR.",
+                      char_start=59, char_end=88, page_start=3, page_end=3),
+            chunk_row(chunk_id="v2", chunk_index=3, content="Reward: the agent learns from feedback.",
+                      char_start=90, char_end=128, page_start=2, page_end=2,
+                      meta={"source_lane": "qwen9b"}),
+        ]
+        store.replace_document(
+            "doc_hw", "Doc", "pdf", rows,
+            np.vstack([unit(vec(1.0)), unit(vec(2.0)), unit(vec(3.0)), unit(vec(4.0))]),
+            ["one", "heuard", "three", "reward"],
+        )
+        assert store.chunks_for_document("doc_hw") == [
+            "Page one, read well by OCR.",
+            "Reward: the agent learns from feedback.",  # page 2 in PAGE order, as the vision model read it
+            "Page three, read well by OCR.",
+        ]
+        # the index is untouched: the OCR chunk is still searchable
+        assert store.stats()["chunks"] == 4
+
+    def test_extracted_text_keeps_an_ocr_chunk_that_runs_into_a_page_the_vision_model_did_not_read(self, store):
+        """A chunk spanning pages 1-2 is hidden only if BOTH pages were re-read — hiding it for page 1 alone loses page 2's text.
+
+        Found live on tpc_brochure.pdf: page 10 was vision-read; an OCR chunk ran from page 10 into page 11 and carried page 11's
+        whole header panel ("283 Total Candidates", the EE/ECE/CSE counts), which vanished from the Extracted view.
+        """
+        rows = [
+            chunk_row(chunk_id="span", chunk_index=0, content="tail of page one. HEADER OF PAGE TWO: 283 Total Candidates",
+                      char_start=0, char_end=60, page_start=1, page_end=2),
+            chunk_row(chunk_id="only1", chunk_index=1, content="garbled page one only", char_start=62, char_end=83, page_start=1, page_end=1),
+            chunk_row(chunk_id="v1", chunk_index=2, content="clean page one", char_start=85, char_end=99,
+                      page_start=1, page_end=1, meta={"source_lane": "qwen9b"}),
+        ]
+        store.replace_document(
+            "doc_span", "Doc", "pdf", rows,
+            np.vstack([unit(vec(1.0)), unit(vec(2.0)), unit(vec(3.0))]), ["a", "b", "c"],
+        )
+        assert store.chunks_for_document("doc_span") == [
+            "tail of page one. HEADER OF PAGE TWO: 283 Total Candidates",  # kept: page 2 was never re-read (starts first in source order)
+            "clean page one",  # the vision reading; the page-1-only OCR chunk "garbled page one only" is hidden
+        ]
+
+    def test_extracted_text_keeps_ocr_on_pages_the_vision_model_did_not_read(self, store):
+        rows = [
+            chunk_row(chunk_id="o1", chunk_index=0, content="ocr page one", char_start=0, char_end=12, page_start=1, page_end=1),
+            chunk_row(chunk_id="o2", chunk_index=1, content="ocr page two", char_start=14, char_end=26, page_start=2, page_end=2),
+            chunk_row(chunk_id="v1", chunk_index=2, content="vision page one", char_start=28, char_end=43,
+                      page_start=1, page_end=1, meta={"source_lane": "qwen9b"}),
+        ]
+        store.replace_document(
+            "doc_part", "Doc", "pdf", rows,
+            np.vstack([unit(vec(1.0)), unit(vec(2.0)), unit(vec(3.0))]), ["a", "b", "c"],
+        )
+        # page 1 was re-read (vision shown), page 2 was not (its OCR stays) — nothing is lost
+        assert store.chunks_for_document("doc_part") == ["vision page one", "ocr page two"]
+
+    def test_extracted_text_vision_page_keeps_all_its_chunks_in_order(self, store):
+        rows = [
+            chunk_row(chunk_id="o1", chunk_index=0, content="garbled", char_start=0, char_end=7, page_start=1, page_end=1),
+            chunk_row(chunk_id="v1a", chunk_index=1, content="first half", char_start=9, char_end=19,
+                      page_start=1, page_end=1, meta={"source_lane": "qwen9b"}),
+            chunk_row(chunk_id="v1b", chunk_index=2, content="second half", char_start=21, char_end=32,
+                      page_start=1, page_end=1, meta={"source_lane": "qwen9b"}),
+        ]
+        store.replace_document(
+            "doc_two", "Doc", "pdf", rows,
+            np.vstack([unit(vec(1.0)), unit(vec(2.0)), unit(vec(3.0))]), ["a", "b", "c"],
+        )
+        assert store.chunks_for_document("doc_two") == ["first half", "second half"]
+
+    def test_extracted_text_without_a_vision_reading_is_unchanged_and_source_ordered(self, store):
+        """No `qwen9b` chunk anywhere: nothing is dropped, and a document whose chunks all say page 1 (docx, text) keeps source order."""
+        rows = [
+            chunk_row(chunk_id="c0", chunk_index=0, content="second by span", char_start=20, char_end=34),
+            chunk_row(chunk_id="c1", chunk_index=1, content="first by span", char_start=0, char_end=13),
+        ]
+        store.replace_document(
+            "doc_flat", "Doc", "docx", rows,
+            np.vstack([unit(vec(1.0)), unit(vec(2.0))]), ["a", "b"],
+        )
+        assert store.chunks_for_document("doc_flat") == ["first by span", "second by span"]
+
     def test_bilingual_roundtrip(self, store):
         rows = [
             chunk_row(chunk_id="c0", content="EN budget carried over"),

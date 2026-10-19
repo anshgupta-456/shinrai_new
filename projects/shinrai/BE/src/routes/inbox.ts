@@ -310,6 +310,19 @@ export function inboxRouter(): Router {
      * ns-gated by requireAuth + the per-(tenant,product) Google token.
      */
     router.get("/inbox/labels", requireAuth, async (req, res) => {
+        // Labels are a Gmail concept. A namespace whose mail is IMAP/SMTP (or nothing yet) has none — an empty list, not a 502:
+        // the 502 reached the browser as an uncaught `google_not_connected` on every Email page load.
+        const product = productOf(req, res);
+        if (product === null) return;
+        try {
+            await getGoogleAccessToken(tenantOf(res), product);
+        } catch (err) {
+            if (err instanceof GoogleNotConnectedError) {
+                res.set("Cache-Control", "no-store");
+                res.json({ labels: [] });
+                return;
+            }
+        }
         const tok = await access(req, res);
         if (!tok) return;
         try {
@@ -636,6 +649,9 @@ export function inboxRouter(): Router {
         }
     });
 
+    /** An IMAP/SMTP thread (`imap-subj:…` / `imap-uid:…`): its state lives in the local mirror, there is no Gmail to ask. */
+    const isImapThread = (id: string): boolean => id.startsWith("imap-");
+
     async function mutateThread(
         req: Request,
         res: Response,
@@ -646,6 +662,20 @@ export function inboxRouter(): Router {
         const product = productOf(req, res);
         if (product === null) return;
         const tenant = tenantOf(res);
+        if (isImapThread(threadId)) {
+            // read / unread / archive / trash used to demand a Gmail token and answered 502 google_not_connected for every IMAP
+            // thread. The local mirror is the source of truth for the inbox view; apply the change there.
+            try {
+                if (storePatch) storePatch(openMirrorStore(tenant, product));
+                res.setHeader("Cache-Control", "no-store");
+                res.json({ ok: true });
+            } catch (err) {
+                // eslint-disable-next-line no-console
+                console.error("[inbox] local thread update failed:", err);
+                res.status(500).json({ error: "thread_update_failed" });
+            }
+            return;
+        }
         const tok = await access(req, res);
         if (!tok) return;
         try {

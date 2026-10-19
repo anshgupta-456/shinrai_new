@@ -43,7 +43,7 @@ async function body(req: IncomingMessage): Promise<Buffer> {
 }
 
 /** The vision model answers `read(page)`; a null reading is an HTTP 500, a thrown string an HTTP 400. */
-async function fakes(read: (page: number) => string | null | Error): Promise<Fakes> {
+async function fakes(read: (page: number) => string | null | Error, opts: { overlap?: boolean } = {}): Promise<Fakes> {
     clearServedModelCache();
     const state = { renders: [] as number[], prompts: [] as string[], images: 0 };
     const sidecar = createServer(async (req, res) => {
@@ -57,9 +57,21 @@ async function fakes(read: (page: number) => string | null | Error): Promise<Fak
             const md = String(JSON.parse(raw.toString()).markdown ?? "");
             const parts = md.split(/\n{2,}/).filter((p) => p.trim());
             let at = 0;
-            const chunks = parts.map((content, index) => {
-                const row = { index, content, char_start: at, char_end: at + content.length, page_start: 1, page_end: 1 };
-                at += content.length + 2;
+            const chunks = parts.map((primary, index) => {
+                // The real chunker prefixes each chunk after the first with the tail of the previous one (`content`), and
+                // reports the clean text on its own as `primary_content`; the char span is that of the primary text.
+                const tail = opts.overlap && index > 0 ? `${parts[index - 1].slice(-12)}
+` : "";
+                const row = {
+                    index,
+                    content: tail + primary,
+                    ...(opts.overlap ? { primary_content: primary } : {}),
+                    char_start: at,
+                    char_end: at + primary.length,
+                    page_start: 1,
+                    page_end: 1,
+                };
+                at += primary.length + 2;
                 return row;
             });
             res.writeHead(200, { "content-type": "application/json" });
@@ -130,6 +142,24 @@ test("each weak page is read and comes back as page-numbered chunks marked as a 
         }
         assert.equal(out.unreachable, false);
         assert.equal(out.truncated, false);
+    } finally {
+        await f.close();
+    }
+});
+
+test("a page's chunks carry only their own text: the chunker's overlap tail is not repeated in the next chunk", async () => {
+    // Measured live on tpc_brochure.pdf page 10: the Extracted view showed the end of one chunk twice, because the lane kept `content`
+    // (previous chunk's tail + this chunk) and dropped `primary_content` (this chunk alone) — and the spans overshot by the tail.
+    const reading = (p: number) => `Alpha paragraph of page ${p}.\n\nBravo paragraph of page ${p}.\n\nCharlie paragraph of page ${p}.`;
+    const f = await fakes(reading, { overlap: true });
+    try {
+        const out = await readWeakPages({ bytes: pdf, filename: "n.pdf", sidecarUrl: f.sidecarUrl, visionBase: f.visionBase, pages: [10], startOffset: 0 });
+        assert.equal(out.chunks.length, 3);
+        const text = out.chunks.map((c) => String(c.content)).join("\n\n");
+        assert.equal(text, reading(10), "each paragraph exactly once");
+        assert.equal(text.split("Alpha paragraph").length - 1, 1);
+        // the span is the chunk's own text: it ends where the chunk's text ends, and the next one starts after it
+        for (const c of out.chunks) assert.equal((c.char_end as number) - (c.char_start as number), String(c.content).length);
     } finally {
         await f.close();
     }
@@ -364,6 +394,62 @@ test("a heading the page really has is kept (only the model's own 'Page N' title
     try {
         const out = await readWeakPages({ bytes: pdf, filename: "n.pdf", sidecarUrl: f.sidecarUrl, visionBase: f.visionBase, pages: [5], startOffset: 0 });
         assert.match(out.chunks.map((c) => String(c.content)).join("\n"), /# Rule-Based Systems/);
+    } finally {
+        await f.close();
+    }
+});
+
+import { weakPageVisionLimits } from "../../src/lib/weakPageVision.ts";
+
+test("the per-page model timeout is 150 s by default and can be raised for a slower model (a CPU-served 26B takes ~170 s a page)", () => {
+    const saved = process.env.SHINRAI_WEAK_PAGE_VISION_PAGE_TIMEOUT_S;
+    try {
+        delete process.env.SHINRAI_WEAK_PAGE_VISION_PAGE_TIMEOUT_S;
+        assert.equal(weakPageVisionLimits().pageTimeoutMs, 150_000);
+        process.env.SHINRAI_WEAK_PAGE_VISION_PAGE_TIMEOUT_S = "420";
+        assert.equal(weakPageVisionLimits().pageTimeoutMs, 420_000);
+        for (const junk of ["0", "-5", "abc", "1.5", ""]) {
+            process.env.SHINRAI_WEAK_PAGE_VISION_PAGE_TIMEOUT_S = junk;
+            assert.equal(weakPageVisionLimits().pageTimeoutMs, 150_000, `junk ${JSON.stringify(junk)} falls back to the default`);
+        }
+    } finally {
+        if (saved === undefined) delete process.env.SHINRAI_WEAK_PAGE_VISION_PAGE_TIMEOUT_S;
+        else process.env.SHINRAI_WEAK_PAGE_VISION_PAGE_TIMEOUT_S = saved;
+    }
+});
+
+test("image links the model invents for photos are dropped; a URL printed on the page is kept", async () => {
+    // Gemma 26B wraps a photo in ![caption](https://replicate.delivery/…/8e8e8e8e/image.png) — a URL it made up. A page reading
+    // is words on the page: an image tag is never one of them, and the invented link must not reach the index.
+    const reading = [
+        "# Student Achievements",
+        "![Cubesatellite made by Krishnendra Singh](https://replicate.delivery/xpbkg/f9f6f7e8-8e8e-4e8e-8e8e-8e8e8e8e8e8e/image.png)",
+        "Cubesatellite made by Krishnendra Singh — Winner of Acceler8.",
+        "Details at https://tnp.du.ac.in/placements and ![logo](data:image/png;base64,AAAA) end.",
+    ].join("\n\n");
+    const f = await fakes(() => reading);
+    try {
+        const out = await readWeakPages({ bytes: pdf, filename: "n.pdf", sidecarUrl: f.sidecarUrl, visionBase: f.visionBase, pages: [15], startOffset: 0 });
+        const text = out.chunks.map((c) => String(c.content)).join("\n");
+        assert.ok(!text.includes("replicate.delivery"), "the invented URL is gone");
+        assert.ok(!text.includes("!["), "no image tag survives");
+        assert.ok(!text.includes("base64"), "nor an inline data image");
+        assert.match(text, /Cubesatellite made by Krishnendra Singh — Winner of Acceler8\./, "the printed caption stays");
+        assert.match(text, /https:\/\/tnp\.du\.ac\.in\/placements/, "a URL printed on the page stays");
+    } finally {
+        await f.close();
+    }
+});
+
+test("LaTeX arrows the model writes for handwritten arrows become real arrows", async () => {
+    const f = await fakes(() => String.raw`$\Rightarrow$ RL is a branch of ML` + "\n\n" + String.raw`$\rightarrow$ feedback in the form of rewards` + "\n\nCost is $5 and $10 today.");
+    try {
+        const out = await readWeakPages({ bytes: pdf, filename: "n.pdf", sidecarUrl: f.sidecarUrl, visionBase: f.visionBase, pages: [1], startOffset: 0 });
+        const text = out.chunks.map((c) => String(c.content)).join("\n");
+        assert.match(text, /⇒ RL is a branch of ML/);
+        assert.match(text, /→ feedback in the form of rewards/);
+        assert.ok(!text.includes(String.raw`\Rightarrow`) && !text.includes(String.raw`\rightarrow`));
+        assert.match(text, /Cost is \$5 and \$10 today\./, "ordinary dollar signs are untouched");
     } finally {
         await f.close();
     }

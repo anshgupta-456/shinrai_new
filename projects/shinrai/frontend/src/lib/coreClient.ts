@@ -220,10 +220,15 @@ export interface FileRow {
 }
 
 export async function listFiles(opts: ApiOptions): Promise<FileRow[]> {
+    return (await listFilesWithCapabilities(opts)).files;
+}
+
+/** The file list plus what the BE can do about a poor reading: `weakPageVision` = the vision lane that re-reads weak pages is on. */
+export async function listFilesWithCapabilities(opts: ApiOptions): Promise<{ files: FileRow[]; weakPageVision: boolean }> {
     const res = await apiFetch("/agent/files", { headers: headers(opts), cache: "no-store" });
     if (!res.ok) throw new Error(`listFiles ${res.status}`);
-    const data = (await res.json()) as { files: FileRow[] };
-    return data.files;
+    const data = (await res.json()) as { files: FileRow[]; weak_page_vision?: boolean };
+    return { files: data.files, weakPageVision: data.weak_page_vision === true };
 }
 
 export async function deleteFile(opts: ApiOptions, fileId: string): Promise<void> {

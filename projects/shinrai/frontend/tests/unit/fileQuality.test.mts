@@ -136,6 +136,28 @@ test("a failed document says it could not be read; a size refusal says why, in t
     assert.deepEqual(failedChip(JSON.stringify({ status: "failed" }), true), { kind: "degraded", label: "読み取れませんでした" });
 });
 
+test("a file type the server cannot read says so and how to fix it, and is not offered Read again (it cannot succeed)", () => {
+    // The sidecar answers 415 when the host has no converter (legacy .doc/.ppt/.xls need LibreOffice) or the format is unsupported.
+    const legacy = {
+        status: "failed",
+        blob_ext: ".doc",
+        reason: "ingest 415: a .doc file needs LibreOffice to be read, and it is not installed on this server — save the file as .docx / .pptx / .xlsx (or PDF) and upload it again",
+    };
+    assert.deepEqual(failedChip(legacy, false), {
+        kind: "degraded",
+        label: "This file type can't be read here — save it as .docx, .pptx, .xlsx or PDF and upload it again",
+    });
+    assert.deepEqual(failedChip(legacy, true), {
+        kind: "degraded",
+        label: "このファイル形式は読み取れません — .docx / .pptx / .xlsx / PDF として保存し、もう一度アップロードしてください",
+    });
+    assert.equal(canReread(legacy), false, "the same file would fail the same way");
+    assert.equal(canReread(JSON.stringify(legacy)), false);
+    // any other failure keeps its Read again (a transient parser fault, an OCR outage, a raised size cap)
+    assert.equal(canReread({ status: "failed", blob_ext: ".pdf", reason: "ingest 500: internal ingest error" }), true);
+    assert.equal(canReread({ status: "failed", blob_ext: ".pdf", reason: "ingest 413: file exceeds the 20MB upload cap" }), true);
+});
+
 test("only a failed document gets a failed chip", () => {
     assert.equal(failedChip({ status: "done" }, false), null);
     assert.equal(failedChip({ status: "processing" }, false), null);
@@ -158,6 +180,27 @@ test("a low-confidence reading is not offered Read again: the same pixels would 
     assert.equal(parseFileQuality(hand)?.degraded, true, "still flagged");
     assert.equal(canReread(hand), false);
     assert.equal(canReread({ ...hand, quality: { ocr_used: true, warnings: ["low_ocr_confidence"], mean_confidence: 0.3 } }), false);
+});
+
+test("with the vision lane on, weak pages the vision model has NOT read can be read again; the same pixels are not re-read otherwise", () => {
+    // tpc_brochure.pdf: read before the vision lane existed — pages 10 and 15 are still flagged, nobody has re-read them.
+    const flagged = { status: "done", blob_ext: ".pdf", quality: { ocr_used: true, warnings: ["ocr_used", "low_ocr_confidence"], mean_confidence: 0.9, low_confidence_pages: [10, 15] } };
+    assert.equal(canReread(flagged), false, "lane unknown/off: the same pixels would give the same text");
+    assert.equal(canReread(flagged, { weakPageVision: false }), false, "lane off");
+    assert.equal(canReread(flagged, { weakPageVision: true }), true, "lane on: the vision model can read those pages now");
+    assert.equal(canReread(JSON.stringify(flagged), { weakPageVision: true }), true, "meta as a string");
+    // some pages already read, some not (the model did not reach them) → the rest are worth another pass
+    const partial = { ...flagged, quality: { ...flagged.quality, vision_read_pages: [10] } };
+    assert.equal(canReread(partial, { weakPageVision: true }), true);
+    // every weak page already vision-read → nothing left to gain
+    const covered = { ...flagged, quality: { ...flagged.quality, vision_read_pages: [10, 15] } };
+    assert.equal(canReread(covered, { weakPageVision: true }), false);
+    // a low-confidence reading with no page list gives the vision lane nothing to target
+    const noPages = { status: "done", blob_ext: ".pdf", quality: { ocr_used: true, warnings: ["low_ocr_confidence"], mean_confidence: 0.7 } };
+    assert.equal(canReread(noPages, { weakPageVision: true }), false);
+    // never while it is being read, never without the stored original
+    assert.equal(canReread({ ...flagged, status: "processing" }, { weakPageVision: true }), false);
+    assert.equal(canReread({ ...flagged, blob_ext: "" }, { weakPageVision: true }), false);
 });
 
 test("the pages read with low confidence are named, in the UI language", () => {

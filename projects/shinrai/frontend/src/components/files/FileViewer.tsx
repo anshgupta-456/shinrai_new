@@ -131,12 +131,15 @@ export function FileViewer({
     onClose,
     onReread,
     rereading = false,
+    weakPageVision = false,
 }: {
     row: FileRow;
     onClose: () => void;
     /** "Read again" — offered only for a document that extracted poorly (lib/fileQuality.ts canReread). */
     onReread?: () => void;
     rereading?: boolean;
+    /** The BE's vision lane is on: weak (low-confidence) pages can be re-read by the vision model, so Read again can help them. */
+    weakPageVision?: boolean;
 }) {
     const { session, product, messages, locale } = useApp();
     const [page, setPage] = useState(1);
@@ -335,7 +338,7 @@ export function FileViewer({
                             title={quality.label}
                         >
                             {quality.label}
-                            {onReread && (canReread(meta) || rereading) && (
+                            {onReread && (canReread(meta, { weakPageVision }) || rereading) && (
                                 <>
                                     {" · "}
                                     <button
