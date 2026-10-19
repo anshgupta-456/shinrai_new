@@ -46,6 +46,8 @@ dependencies = [
   # — NO LibreOffice (mirrors internal-rag's office_preview, MIT-clean deps).
   "python-docx==1.2.0",
   "openpyxl==3.1.5",
+  # legacy .xls (BIFF) read natively, no LibreOffice: BSD-3-Clause, pure Python, no network code.
+  "xlrd==2.0.2",
   # PPTX text extraction for reliable slide content (MIT). Used in main parse
   # fallback and /preview "Original" view so complex Japanese decks extract
   # full text from shapes/notes without depending solely on LO PDF conversion.

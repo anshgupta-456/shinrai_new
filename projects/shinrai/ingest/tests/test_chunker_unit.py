@@ -673,9 +673,12 @@ class TestSentenceSplitRegexTruth:
         para = "word. " * 50  # 300 chars, only ASCII periods
         piece = _Piece(para, 0, len(para))
         out = _hard_split_piece(piece, max_chars=100)
-        # windowed into size buckets, not on the periods
-        assert [len(p.text) for p in out] == [100, 100, 100]
-        assert "".join(p.text for p in out) == para
+        # windowed into size buckets (lowercase after the period is not a sentence start), each ending at whitespace so no word is
+        # cut in two (2026-10-16: they used to be cut at exactly 100 characters, mid-word); offsets stay exact
+        assert len(out) >= 3 and all(len(p.text) <= 100 for p in out)
+        for p in out:
+            assert para[p.char_start : p.char_end] == p.text
+        assert " ".join(p.text for p in out).split() == para.split()
 
     def test_fullwidth_QUESTION_is_NOT_a_terminator(self):
         # FINDING: the class is [。．!?！?] — it has FULLWIDTH bang (！,U+FF01)
@@ -972,3 +975,15 @@ class TestParserMetaAndExtrasIgnored:
 
 if __name__ == "__main__":  # pragma: no cover
     raise SystemExit(pytest.main([__file__, "-q"]))
+
+
+# ── lone numbers: a page number is dropped, a run of chart tick labels is kept ──────────────────────────────────────────────────
+def test_a_run_of_chart_tick_labels_is_kept_but_a_lone_page_number_is_still_dropped() -> None:
+    from shinrai_ingest.chunker import _build_pieces
+
+    chart = "Bar Plot\n\n30\n\n\n25\n\n\n       20\nvynes  15\n\n       10\n\n\n       5\n\n\n       0\n        1    2    3    4    5\n               XValues"
+    kept = "\n".join(p.text for p in _build_pieces(chart, 1000))
+    for tick in ("30", "25", "10", "5"):
+        assert any(line.strip() == tick for line in kept.splitlines()), f"tick {tick} was dropped"
+    page = "A normal paragraph about results.\n\n7\n\nThe next page starts with a sentence."
+    assert "\n7\n" not in "\n" + "\n".join(p.text for p in _build_pieces(page, 1000)) + "\n", "an isolated page number is still boilerplate"

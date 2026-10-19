@@ -163,3 +163,70 @@ def test_a_picture_only_sheet_adds_no_empty_table_to_the_typed_grid():
     out = _parse(_book(build), Reader({(400, 200): "ERP screen: PO 4471 approved"}))
     assert [t.rows for t in out.tables] == [[["a"]]], "only the sheet with cells has a typed grid"
     assert out.page_count == 2
+
+
+def test_large_and_precise_numbers_are_not_rounded_to_six_digits():
+    """`f"{v:g}"` keeps six significant digits: 1234567.89 became '1.23457e+06' and 1275000.0 became '1.275e+06' — money lost in the index."""
+    import io
+
+    from openpyxl import Workbook
+    from shinrai_ingest.parsers.xlsx import XlsxParser
+
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Money"
+    ws.append(["total", 1275000.0, 1234567.89, 0.1 + 0.2, 980.5, 12, 0.000123, 98765432109.0])
+    buf = io.BytesIO()
+    wb.save(buf)
+    text = XlsxParser().parse(buf.getvalue(), "m.xlsx").text
+    assert text.endswith("total\t1275000\t1234567.89\t0.3\t980.5\t12\t0.000123\t98765432109"), text
+
+
+def _workbook_with_formulas(cache_total: bool) -> bytes:
+    """A sheet whose totals are formulas. openpyxl (like pandas, many exporters) writes NO cached results; Excel does."""
+    import io
+    import zipfile
+
+    from openpyxl import Workbook
+
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "見積"
+    ws.append(["数量", "単価", "合計"])
+    ws.append([300, 4250, "=A2*B2"])
+    ws.append([12, 980, "=A3*B3"])
+    ws.append([None, None, "=SUM(C2:C3)"])
+    buf = io.BytesIO()
+    wb.save(buf)
+    if not cache_total:
+        return buf.getvalue()
+    out = io.BytesIO()
+    with zipfile.ZipFile(io.BytesIO(buf.getvalue())) as zin, zipfile.ZipFile(out, "w") as zout:
+        for item in zin.infolist():
+            blob = zin.read(item.filename)
+            if item.filename == "xl/worksheets/sheet1.xml":
+                xml = blob.decode("utf-8")
+                xml = xml.replace("<f>A2*B2</f><v></v>", "<f>A2*B2</f><v>1275000</v>")
+                assert "<v>1275000</v>" in xml, "the cached result was injected"
+                blob = xml.encode("utf-8")
+            zout.writestr(item, blob)
+    return out.getvalue()
+
+
+def test_a_formula_with_no_cached_result_shows_its_formula_instead_of_vanishing():
+    """Found 2026-10-15: the 合計 (total) column was dropped from the index — every uncached formula read as an empty cell."""
+    from shinrai_ingest.parsers.xlsx import XlsxParser
+
+    text = XlsxParser().parse(_workbook_with_formulas(cache_total=False), "est.xlsx").text
+    assert "300\t4250\t=A2*B2" in text
+    assert "12\t980\t=A3*B3" in text
+    assert "=SUM(C2:C3)" in text, "a formula-only row is not dropped"
+
+
+def test_a_cached_result_wins_over_the_formula_text():
+    from shinrai_ingest.parsers.xlsx import XlsxParser
+
+    text = XlsxParser().parse(_workbook_with_formulas(cache_total=True), "est.xlsx").text
+    assert "300\t4250\t1275000" in text, text
+    assert "=A2*B2" not in text, "the computed value is what the sheet shows"
+    assert "12\t980\t=A3*B3" in text, "only the cells without a cached value fall back to the formula"

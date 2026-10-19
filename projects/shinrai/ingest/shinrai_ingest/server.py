@@ -13,6 +13,8 @@ from __future__ import annotations
 
 import logging
 import os
+import threading
+from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
 from fastapi.concurrency import run_in_threadpool
@@ -35,12 +37,16 @@ from shinrai_ingest.headings import detect_headings
 from shinrai_ingest.identity import extract_identity
 from shinrai_ingest.quality import build_quality_report, stamp_ocr_confidence
 from shinrai_ingest.interfaces import LayoutParser, NoLayout, TextParser
+from shinrai_ingest.parse_pool import ProcessParser, parse_workers
 from shinrai_ingest.parser_router import ParserRouter
 from shinrai_ingest.sections import assign_sections, build_sections
 from shinrai_ingest.table_rows import expand_table_row_chunks
 from shinrai_ingest.types import ParsedDocument, Section
 
 logger = logging.getLogger("shinrai-ingest")
+
+# /render uses pypdfium2 in this process's threads; PDFium is not thread-safe, so one render at a time (parsing runs in worker processes).
+_PDFIUM_LOCK = threading.Lock()
 
 
 def _int_env(name: str, default: int, lo: int, hi: int) -> int:
@@ -122,10 +128,23 @@ def build_app(
     verbatim). The router IS a TextParser, so an injected parser (tests, the
     slow-parse wedge fixture) still works exactly as before.
     """
-    text_parser = text_parser or ParserRouter()
+    # Documents are parsed in worker PROCESSES by default (parse_pool.py): PDFium is not thread-safe and three documents parsed in threads
+    # at once crashed the whole sidecar. An injected parser (tests) and SHINRAI_INGEST_PARSE_WORKERS=0 keep the in-process behaviour.
+    if text_parser is None:
+        text_parser = ProcessParser() if parse_workers() > 0 else ParserRouter()
     layout_parser = layout_parser or _layout_parser_from_env()
 
-    app = FastAPI(title="shinrai-ingest", version="0.1.0")
+    @asynccontextmanager
+    async def lifespan(app: FastAPI):
+        warm = getattr(text_parser, "warm", None)
+        if warm is not None:  # start the parse workers now: importing the parsers takes seconds a first document should not wait for
+            try:
+                await run_in_threadpool(warm)
+            except Exception:  # noqa: BLE001
+                logger.exception("parse workers did not warm up; they start on the first document")
+        yield
+
+    app = FastAPI(title="shinrai-ingest", version="0.1.0", lifespan=lifespan)
 
     @app.exception_handler(GuardRejection)
     async def guard_handler(request: Request, exc: GuardRejection):
@@ -306,11 +325,11 @@ def build_app(
             quality = int(str(form.get("quality") or "60"))
         except ValueError:
             raise GuardRejection(422, "bad quality", "quality が不正です") from None
-        png, w_pt, h_pt, count = await run_in_threadpool(
-            lambda: render_page(
-                data, filename, page, dpi, max_edge=max_edge, fmt=fmt, quality=quality
-            )
-        )
+        def render_locked():
+            with _PDFIUM_LOCK:
+                return render_page(data, filename, page, dpi, max_edge=max_edge, fmt=fmt, quality=quality)
+
+        png, w_pt, h_pt, count = await run_in_threadpool(render_locked)
         return Response(
             content=png,
             media_type="image/jpeg" if fmt == "jpeg" else "image/png",

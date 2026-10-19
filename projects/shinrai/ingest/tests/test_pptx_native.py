@@ -258,3 +258,17 @@ def test_segments_add_up_and_every_slide_is_a_page():
     pages = [s for s in doc.segments if s.kind == "page"]
     assert len(pages) == 3 == doc.page_count
     assert "\n\n".join(doc.text[s.char_start : s.char_end] for s in pages) == doc.text
+
+
+def test_chart_values_keep_their_digits():
+    """`{v:g}` kept six significant digits: a revenue chart's 1,234,567 read '1.23457e+06'."""
+    def build(prs):
+        s = prs.slides.add_slide(prs.slide_layouts[6])
+        data = CategoryChartData()
+        data.categories = ["FY25", "FY26"]
+        data.add_series("Revenue", (1275000.0, 1234567.89))
+        s.shapes.add_chart(XL_CHART_TYPE.COLUMN_CLUSTERED, Inches(1), Inches(1), Inches(6), Inches(4), data)
+
+    doc = _parse(_deck(build))
+    assert "FY25: 1275000" in doc.text and "FY26: 1234567.89" in doc.text, doc.text
+    assert "e+06" not in doc.text

@@ -29,6 +29,16 @@ from shinrai_ingest.types import ParsedDocument, Section, StructuredTable, TextS
 SHEET_JOIN = "\n\n"
 
 
+def format_number(value: float) -> str:
+    """A spreadsheet number as text. 15 significant digits: enough to drop float noise (0.1+0.2 → 0.3) and never enough to lose
+    real digits. The old `:g` kept SIX, so 1275000 read '1.275e+06' and 1234567.89 read '1.23457e+06' — money rounded in the index."""
+    if value != value or value in (float("inf"), float("-inf")):
+        return ""
+    if value == int(value) and abs(value) < 1e15:
+        return str(int(value))
+    return f"{value:.15g}"
+
+
 def _fmt(value: object) -> str:
     """Cell value → text. Dates/numbers/bools formatted deterministically;
     None (blank / uncached formula) → empty string."""
@@ -43,8 +53,7 @@ def _fmt(value: object) -> str:
     if isinstance(value, time):
         return value.strftime("%H:%M:%S")
     if isinstance(value, float):
-        # trim float noise but keep integers integer-looking
-        return f"{value:g}"
+        return format_number(value)
     return scrub_nul(str(value)).replace("\n", " ").replace("\t", " ")
 
 
@@ -60,12 +69,30 @@ def _merged_fill(ws) -> dict[tuple[int, int], object]:
     return out
 
 
-def _sheet_grid(ws) -> list[list[str]]:
+# Formula text is only worth a second pass over a workbook of ordinary size.
+FORMULA_FALLBACK_MAX_BYTES = 25 * 1024 * 1024
+
+
+def _formula_text(value: object) -> str:
+    """`=A2*B2` for a formula cell value from a workbook loaded with data_only=False, else ''."""
+    text = getattr(value, "text", value)  # ArrayFormula / DataTableFormula carry the formula in .text
+    return scrub_nul(text).replace(chr(10), " ").replace(chr(9), " ") if isinstance(text, str) and text.startswith("=") else ""
+
+
+def _sheet_grid(ws, ws_formulas=None) -> list[list[str]]:
+    """The sheet's cells as text. A formula whose result was never cached (a workbook written by openpyxl, pandas or most exporters
+    has no cached results; Excel's own saves do) reads as an empty cell in the values view — the 合計 column of an estimate vanished from
+    the index. Those cells show the formula instead; a cached result always wins."""
     fill = _merged_fill(ws)
     rows: list[list[str]] = []
+    formula_rows = iter(ws_formulas.iter_rows(values_only=True)) if ws_formulas is not None else iter(())
     for r_i, row in enumerate(ws.iter_rows(values_only=True), start=1):
+        frow = next(formula_rows, ())
         cells: list[str] = []
         for c_i, v in enumerate(row, start=1):
+            if v is None and (r_i, c_i) not in fill and c_i <= len(frow):
+                cells.append(_formula_text(frow[c_i - 1]))
+                continue
             cells.append(_fmt(fill.get((r_i, c_i), v)))
         while cells and cells[-1] == "":
             cells.pop()
@@ -133,6 +160,43 @@ def _typed_table(index: int, page: int, grid: list[list[str]]) -> StructuredTabl
     )
 
 
+def assemble_workbook(sheet_texts: list[str], sheet_names: list[str], tables: list[StructuredTable]):
+    """Per-sheet page segments + flat section tree + joined text → (text, segments, sections).
+
+    Shared by the .xlsx and .xls parsers so both produce exactly the same document shape."""
+    # combined text with exact per-sheet page-segment offsets (same
+    # accounting the LiteParse/pptx lanes use for PAGE_JOIN).
+    segments: list[TextSegment] = []
+    sections: list[Section] = []
+    parts: list[str] = []
+    pos = 0
+    for i, sheet_text in enumerate(sheet_texts):
+        if i > 0:
+            pos += len(SHEET_JOIN)
+        segments.append(
+            TextSegment(kind="page", index=i, char_start=pos, char_end=pos + len(sheet_text))
+        )
+        # each sheet is a flat top-level section (its title is the path);
+        # exact span = the sheet's own text range, page = the sheet number.
+        sections.append(
+            Section(
+                section_id=f"s{i}",
+                parent_id=None,
+                level=1,
+                heading=sheet_names[i],
+                section_path=sheet_names[i],
+                char_start=pos,
+                char_end=pos + len(sheet_text),
+                page_start=i + 1,
+                page_end=i + 1,
+            )
+        )
+        parts.append(sheet_text)
+        pos += len(sheet_text)
+    text = SHEET_JOIN.join(parts)
+    return text, segments, sections
+
+
 class XlsxParser:
     """interfaces.TextParser for ``.xlsx`` (openpyxl, MIT).
 
@@ -156,6 +220,12 @@ class XlsxParser:
                     "xlsx ファイルを読み込めませんでした",
                 ) from exc
 
+        wb_formulas = None
+        if len(data) <= FORMULA_FALLBACK_MAX_BYTES:
+            try:
+                wb_formulas = load_workbook(io.BytesIO(data), data_only=False)
+            except Exception:  # noqa: BLE001  (the values view above already read the file: formulas are a bonus)
+                wb_formulas = None
         reader = self._factory() if self._factory else None
         read_cache: dict[str, str] = {}
         any_picture_text = False
@@ -164,7 +234,8 @@ class XlsxParser:
         tables: list[StructuredTable] = []
         try:
             for ws in wb.worksheets:
-                grid = _sheet_grid(ws)
+                ws_f = wb_formulas[ws.title] if wb_formulas is not None and ws.title in wb_formulas.sheetnames else None
+                grid = _sheet_grid(ws, ws_f)
                 extras: list[str] = []
                 extras.extend(_comment_lines(ws))
                 extras.extend(_chart_lines(ws))
@@ -198,37 +269,10 @@ class XlsxParser:
                     tables.append(_typed_table(len(tables), len(sheet_texts), grid))
         finally:
             wb.close()
+            if wb_formulas is not None:
+                wb_formulas.close()
 
-        # combined text with exact per-sheet page-segment offsets (same
-        # accounting the LiteParse/pptx lanes use for PAGE_JOIN).
-        segments: list[TextSegment] = []
-        sections: list[Section] = []
-        parts: list[str] = []
-        pos = 0
-        for i, sheet_text in enumerate(sheet_texts):
-            if i > 0:
-                pos += len(SHEET_JOIN)
-            segments.append(
-                TextSegment(kind="page", index=i, char_start=pos, char_end=pos + len(sheet_text))
-            )
-            # each sheet is a flat top-level section (its title is the path);
-            # exact span = the sheet's own text range, page = the sheet number.
-            sections.append(
-                Section(
-                    section_id=f"s{i}",
-                    parent_id=None,
-                    level=1,
-                    heading=sheet_names[i],
-                    section_path=sheet_names[i],
-                    char_start=pos,
-                    char_end=pos + len(sheet_text),
-                    page_start=i + 1,
-                    page_end=i + 1,
-                )
-            )
-            parts.append(sheet_text)
-            pos += len(sheet_text)
-        text = SHEET_JOIN.join(parts)
+        text, segments, sections = assemble_workbook(sheet_texts, sheet_names, tables)
 
         meta: dict = {"parser": "openpyxl", "sheets": sheet_names}
         if reader is not None:

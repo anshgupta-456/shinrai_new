@@ -244,3 +244,45 @@ def test_section_offsets_still_point_at_their_headings_after_extra_blocks():
     out = _parse(_bytes(doc))
     for sec in out.sections:
         assert out.text[sec.char_start : sec.char_start + len(sec.heading)] == sec.heading, sec
+
+
+# ── tracked changes and inline content ───────────────────────────────────────
+def _with_runs(xml_inner: str) -> bytes:
+    doc = Document()
+    doc.add_paragraph("Start.")
+    data = _bytes(doc)
+    zin = zipfile.ZipFile(io.BytesIO(data))
+    files = {n: zin.read(n) for n in zin.namelist()}
+    body = files["word/document.xml"].decode("utf-8")
+    body = body.replace("Start.</w:t></w:r>", "Start.</w:t></w:r>" + xml_inner, 1)
+    files["word/document.xml"] = body.encode("utf-8")
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w") as zo:
+        for n, b in files.items():
+            zo.writestr(n, b)
+    return out.getvalue()
+
+
+def test_a_tracked_insertion_is_current_text_and_a_tracked_deletion_is_not():
+    # python-docx's Paragraph.text skips <w:ins> runs, so the words a reviewer ADDED were missing from the index.
+    ins = '<w:ins w:id="90" w:author="A" w:date="2026-01-01T00:00:00Z"><w:r><w:t xml:space="preserve"> ADDED-WORDS here.</w:t></w:r></w:ins>'
+    dele = '<w:del w:id="91" w:author="A" w:date="2026-01-01T00:00:00Z"><w:r><w:delText xml:space="preserve"> REMOVED-WORDS gone.</w:delText></w:r></w:del>'
+    text = _parse(_with_runs(ins + dele)).text
+    assert "Start. ADDED-WORDS here." in text
+    assert "REMOVED-WORDS" not in text
+
+
+def test_text_inside_an_inline_content_control_and_a_smart_tag_is_read():
+    sdt = '<w:sdt><w:sdtContent><w:r><w:t xml:space="preserve"> CONTROL-WORDS kept.</w:t></w:r></w:sdtContent></w:sdt>'
+    assert "Start. CONTROL-WORDS kept." in _parse(_with_runs(sdt)).text
+
+
+def test_a_text_box_is_not_read_twice_by_the_paragraph_text():
+    # the text-box lines are added on their own; the paragraph's own text must not also swallow them
+    doc = Document()
+    p = doc.add_paragraph("Body line.")
+    box = etree.fromstring(
+        f'<w:r xmlns:w="{W}"><w:pict xmlns:v="{V}"><v:shape><v:textbox><w:txbxContent><w:p><w:r><w:t>BOX-ONCE</w:t></w:r></w:p></w:txbxContent></v:textbox></v:shape></w:pict></w:r>'
+    )
+    p._p.append(box)
+    assert _parse(_bytes(doc)).text.count("BOX-ONCE") == 1

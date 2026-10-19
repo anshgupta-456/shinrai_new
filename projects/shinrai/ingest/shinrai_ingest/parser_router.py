@@ -1,7 +1,7 @@
 """Native document router (document-first RAG, Stage 1).
 
 Routes by REAL file extension to native format parsers (python-docx, openpyxl,
-csv, markdown) and delegates EVERYTHING else — PDF, images, pptx, plain text,
+xlrd for legacy .xls, csv, markdown) and delegates EVERYTHING else — PDF, images, pptx, plain text,
 unknown/extensionless — to the LiteParse lane VERBATIM (the fallback). It
 implements the ``interfaces.TextParser`` protocol, so ``server.py``'s
 ``text_parser`` seam (and the health-wedge DI test) keep working unchanged: the
@@ -25,6 +25,7 @@ from shinrai_ingest.interfaces import TextParser
 from shinrai_ingest.parsers.csv import CsvParser
 from shinrai_ingest.parsers.docx import DocxParser
 from shinrai_ingest.parsers.markdown import MarkdownParser
+from shinrai_ingest.parsers.xls import XlsParser
 from shinrai_ingest.parsers.xlsx import XlsxParser
 from shinrai_ingest.types import ParsedDocument
 
@@ -48,6 +49,7 @@ class ParserRouter:
         self._native: dict[str, TextParser] = {
             "docx": DocxParser(image_reader_factory=images),
             "xlsx": XlsxParser(image_reader_factory=images),
+            "xls": XlsParser(xlsx_parser=XlsxParser(image_reader_factory=images)),
             "csv": CsvParser(),
             "md": MarkdownParser(),
             "markdown": MarkdownParser(),

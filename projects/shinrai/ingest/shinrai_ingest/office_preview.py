@@ -17,6 +17,8 @@ import logging
 from pathlib import Path
 from typing import Literal
 
+from shinrai_ingest.text_decode import decode_text
+
 logger = logging.getLogger("shinrai-ingest")
 
 PreviewBlockKind = Literal["paragraph", "table", "sheet_heading"]
@@ -116,7 +118,7 @@ def preview_xlsx(data: bytes) -> list[dict]:
 
 
 def preview_csv(data: bytes) -> list[dict]:
-    decoded = data.decode("utf-8", errors="replace")
+    decoded = decode_text(data)
     reader = csv.reader(io.StringIO(decoded))
     rows = [r for r in reader if any(c.strip() for c in r)]
     if rows:
@@ -125,7 +127,7 @@ def preview_csv(data: bytes) -> list[dict]:
 
 
 def preview_text(data: bytes) -> list[dict]:
-    text = data.decode("utf-8", errors="replace").strip()
+    text = decode_text(data).strip()
     if len(text) > MAX_PREVIEW_CHARS:
         text = text[:MAX_PREVIEW_CHARS]
     if text:

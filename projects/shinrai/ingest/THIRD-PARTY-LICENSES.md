@@ -14,6 +14,7 @@
 | uvicorn | 0.49.0 | BSD-3-Clause |
 | python-multipart | 0.0.32 | Apache-2.0 |
 | pillow | 12.2.0 | MIT-CMU (HPND successor) |
+| xlrd | 2.0.2 | BSD-3-Clause (pure Python, no network code; reads legacy `.xls` only — added 2026-10-15 so `.xls` no longer needs LibreOffice) |
 | pytest (dev) | 9.0.3 | MIT |
 | httpx (dev) | 0.28.1 | BSD-3-Clause |
 

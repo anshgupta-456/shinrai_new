@@ -11,6 +11,7 @@ from __future__ import annotations
 import re
 
 from shinrai_ingest.guards import scrub_nul
+from shinrai_ingest.text_decode import decode_text
 from shinrai_ingest.sections import HeadingMarker, build_sections
 from shinrai_ingest.types import ParsedDocument, TextSegment
 
@@ -31,9 +32,8 @@ class MarkdownParser:
     """interfaces.TextParser for ``.md`` / ``.markdown``."""
 
     def parse(self, data: bytes, filename: str) -> ParsedDocument:
-        # errors="replace" mirrors the plain-text lane: a non-UTF-8 note never
-        # 500s; it degrades to replacement chars, same as today.
-        text = scrub_nul(data.decode("utf-8", errors="replace")).strip()
+        # Decoded by what the file is (Shift-JIS / EUC-JP / UTF-16 notes are common); never raises.
+        text = scrub_nul(decode_text(data)).strip()
         # text/segments are UNCHANGED from the plain-text lane; the section tree
         # is ADDITIVE metadata built from the ATX heading hierarchy.
         sections = build_sections(_md_headings(text), len(text))

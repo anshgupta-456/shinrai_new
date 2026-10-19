@@ -427,6 +427,10 @@ def _strip_with_offsets(seg: str, base: int) -> _Piece | None:
 def _hard_split_piece(piece: _Piece, max_chars: int) -> list[_Piece]:
     sentences = _split_sentences_with_offsets(piece.text, piece.char_start)
 
+    def span(a: int, b: int) -> _Piece:
+        """The piece covering [a, b) of the ORIGINAL text, so separators between packed sentences survive."""
+        return _Piece(piece.text[a - piece.char_start : b - piece.char_start], a, b)
+
     out: list[_Piece] = []
     buf: _Piece | None = None
     for s in sentences:
@@ -434,36 +438,81 @@ def _hard_split_piece(piece: _Piece, max_chars: int) -> list[_Piece]:
             if buf:
                 out.append(buf)
                 buf = None
-            for i in range(0, len(s.text), max_chars):
-                window = s.text[i : i + max_chars]
-                out.append(_Piece(window, s.char_start + i, s.char_start + i + len(window)))
+            out.extend(_windows(s, max_chars))
             continue
         if buf is None:
             buf = _Piece(s.text, s.char_start, s.char_end)
-        elif len(buf.text) + len(s.text) > max_chars:
+        elif s.char_end - buf.char_start > max_chars:
             out.append(buf)
             buf = _Piece(s.text, s.char_start, s.char_end)
         else:
-            buf = _Piece(buf.text + s.text, buf.char_start, s.char_end)
+            buf = span(buf.char_start, s.char_end)
     if buf:
         out.append(buf)
     return out
 
 
+def _windows(s: _Piece, max_chars: int) -> list[_Piece]:
+    """Last resort for a sentence longer than `max_chars`: windows of at most that size. A window ends at the last whitespace in
+    its second half when there is one, so a word is never cut in two; text with no whitespace (CJK) is cut at exactly `max_chars`."""
+    out: list[_Piece] = []
+    text, i = s.text, 0
+    while i < len(text):
+        end = min(i + max_chars, len(text))
+        if end < len(text):
+            ws = max(text.rfind(" ", i, end), text.rfind("\n", i, end), text.rfind("\t", i, end))
+            if ws > i + max_chars // 2:
+                end = ws + 1
+        window = text[i:end]
+        trimmed = window.rstrip()
+        if trimmed:
+            out.append(_Piece(trimmed, s.char_start + i, s.char_start + i + len(trimmed)))
+        i = end
+    return out
+
+
+# An English sentence ends at ". " before a capital, quote, bracket or digit — unless the word before it is an abbreviation ("Dr.", "Ltd."),
+# an initial ("K. Tanaka"), a dotted abbreviation ("e.g."), or a list number ("1. Overview"). Decimals ("3.5") have no space and never match.
+_EN_BOUNDARY = re.compile(r"(?<=\.)\s+(?=[\"\u201c\u2018'(\[]?[A-Z0-9])")
+_EN_ABBREV = frozenset(
+    "mr mrs ms dr prof sr jr st no vs inc ltd co corp fig figs eq approx dept est vol ref sec al etc cf ca viz mt ft lt col gen sgt capt rev hon".split()
+)
+
+
+def _english_boundary_ok(text: str, at: int) -> bool:
+    m = re.search(r"(\S+)$", text[:at])
+    if not m:
+        return False
+    word = m.group(1).lstrip("([\"'\u201c\u2018").lower().rstrip(".")
+    if word in _EN_ABBREV or re.fullmatch(r"[a-z]", word) or re.fullmatch(r"(?:[a-z]\.)+[a-z]", word) or re.fullmatch(r"[\d.]+", word):
+        return False
+    return True
+
+
 def _split_sentences_with_offsets(text: str, base: int) -> list[_Piece]:
+    cuts: list[tuple[int, int]] = []  # (end of sentence, start of next) — the gap between is the consumed whitespace
+    for m in _SENT_SPLIT.finditer(text):
+        cuts.append((m.start(), m.end()))
+    for m in _EN_BOUNDARY.finditer(text):
+        if _english_boundary_ok(text, m.start()):
+            cuts.append((m.start(), m.end()))
+    cuts.sort()
     out: list[_Piece] = []
     pos = 0
-    for m in _SENT_SPLIT.finditer(text):
-        end = m.start()
+    last_end = -1
+    for end, nxt in cuts:
+        if end <= last_end:
+            continue
         if end > pos:
             chunk = text[pos:end]
             out.append(_Piece(chunk, base + pos, base + pos + len(chunk)))
-        pos = m.end()
+        pos = max(pos, nxt)
+        last_end = end
     if pos < len(text):
         chunk = text[pos:]
         if chunk:
             out.append(_Piece(chunk, base + pos, base + pos + len(chunk)))
-    return [s for s in out if s.text]
+    return [x for x in out if x.text]
 
 
 _PARA_JOIN = "\n\n"
@@ -481,9 +530,12 @@ def _build_pieces(
     paragraphs = _glue_captions(_expand_kv_paragraphs(_split_paragraphs(text)))
     out: list[_Piece] = []
     buf: _Piece | None = None
+    # A lone number is a page number only when it stands alone. Chart tick labels ("30", "25", ..., "5": one per paragraph) are lone numbers
+    # too, but they come in runs, and dropping them lost the axis from the index (RL notes p4). A lone number next to another is kept.
+    lone = [_looks_like_boilerplate(q.text) for q in paragraphs]
 
-    for p in paragraphs:
-        if _looks_like_boilerplate(p.text):
+    for i, p in enumerate(paragraphs):
+        if lone[i] and not ((i > 0 and lone[i - 1]) or (i + 1 < len(paragraphs) and lone[i + 1])):
             continue
         if _looks_like_kv(p.text):
             if buf:

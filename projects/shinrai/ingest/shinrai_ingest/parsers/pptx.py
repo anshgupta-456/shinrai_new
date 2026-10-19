@@ -19,6 +19,7 @@ from typing import Callable
 from pptx import Presentation
 from pptx.enum.shapes import MSO_SHAPE_TYPE
 
+from shinrai_ingest.parsers.xlsx import format_number
 from shinrai_ingest.guards import scrub_nul
 from shinrai_ingest.types import LayoutRegion, ParsedDocument, TextSegment
 
@@ -55,7 +56,7 @@ def _chart_lines(chart) -> list[str]:
             categories = [str(c) for c in plot.categories]
             for series in plot.series:
                 values = list(series.values)
-                pairs = [f"{c}: {v:g}" if isinstance(v, (int, float)) else f"{c}: {v}" for c, v in zip(categories, values)]
+                pairs = [f"{c}: {format_number(float(v))}" if isinstance(v, (int, float)) and not isinstance(v, bool) else f"{c}: {v}" for c, v in zip(categories, values)]
                 head = f"{series.name}: " if series.name else ""
                 if pairs:
                     lines.append(head + "; ".join(pairs[:MAX_CHART_POINTS]))

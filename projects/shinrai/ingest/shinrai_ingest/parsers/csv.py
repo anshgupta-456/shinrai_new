@@ -11,20 +11,12 @@ import csv as _csv
 import io
 
 from shinrai_ingest.guards import GuardRejection, scrub_nul
+from shinrai_ingest.text_decode import decode_text
 from shinrai_ingest.types import ParsedDocument, TextSegment
 
-# order matters: strict UTF-8 first (authoritative when it succeeds), then the
-# common Japanese legacy encodings, then UTF-16.
-_ENCODINGS = ("utf-8-sig", "utf-8", "shift_jis", "euc-jp", "utf-16")
-
-
 def _decode(data: bytes) -> str:
-    for enc in _ENCODINGS:
-        try:
-            return data.decode(enc)
-        except (UnicodeDecodeError, UnicodeError):
-            continue
-    return data.decode("utf-8", errors="replace")
+    """BOM / UTF-16 / ISO-2022-JP / strict UTF-8 / scored cp932·EUC-JP·cp1252 (see text_decode)."""
+    return decode_text(data)
 
 
 class CsvParser:

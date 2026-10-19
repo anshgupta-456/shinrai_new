@@ -62,6 +62,23 @@ def _iter_blocks(parent_elm, parent):
                 yield from _iter_blocks(content, parent)
 
 
+def _paragraph_text(p_elm) -> str:
+    """A paragraph's CURRENT text, in document order: tracked insertions, content controls and smart tags included,
+    tracked deletions, text boxes and the legacy fallback copy of a drawing excluded (python-docx's `.text` skips `<w:ins>`)."""
+    skip = {qn("w:del"), qn("w:txbxContent"), f"{{{_MC}}}Fallback"}
+    out: list[str] = []
+    for el in p_elm.iter(qn("w:t"), qn("w:tab"), qn("w:br"), qn("w:cr")):
+        if any(a.tag in skip for a in el.iterancestors()):
+            continue
+        if el.tag == qn("w:t"):
+            out.append(el.text or "")
+        elif el.tag == qn("w:tab"):
+            out.append(chr(9))
+        elif el.get(qn("w:type")) in (None, "textWrapping", "clear"):
+            out.append(chr(10))
+    return "".join(out)
+
+
 def _text_box_lines(p_elm) -> list[str]:
     out: list[str] = []
     for box in p_elm.iter(qn("w:txbxContent")):
@@ -216,7 +233,7 @@ class DocxParser:
 
         for elem in _iter_blocks(doc.element.body, doc._body):
             if isinstance(elem, Paragraph):
-                t = scrub_nul((elem.text or "").strip())
+                t = scrub_nul(_paragraph_text(elem._p).strip())
                 if t:
                     block_start = add_block(t)
                     level = _heading_level(elem)

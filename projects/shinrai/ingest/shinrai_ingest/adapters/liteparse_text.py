@@ -15,12 +15,14 @@ This module is sync — server.py runs it in a threadpool (C3).
 """
 from __future__ import annotations
 
+import difflib
 import io
 import os
 import re
 import shutil
 import subprocess
 import tempfile
+import unicodedata
 import time
 import math
 from pathlib import Path
@@ -28,6 +30,19 @@ from pathlib import Path
 from liteparse import LiteParse
 
 from shinrai_ingest import coords
+from shinrai_ingest.text_decode import decode_html, decode_text
+from shinrai_ingest.text_hygiene import (
+    capital_words,
+    collapse_overprint,
+    fix_capital_il,
+    fix_missing_spaces,
+    is_logo_noise,
+    lost_items,
+    page_is_overprinted,
+    remove_snippets,
+    repair_spaced_tokens,
+    strip_icon_glyphs,
+)
 from shinrai_ingest.adapters import image_text
 import pypdfium2 as pdfium
 import pypdfium2.raw as pdfium_raw
@@ -50,6 +65,9 @@ PAGE_JOIN = "\n\n"
 DEFAULT_DPI = float(os.environ.get("SHINRAI_INGEST_DPI", "300"))
 # below this average chars/page a text-extracted PDF is treated as a scan
 SCAN_DENSITY_CHARS_PER_PAGE = 50
+# Native text lines put back per page when the OCR merge dropped them (0 = off), and the shortest line worth checking.
+NATIVE_RESTORE_MAX_LINES = 40
+NATIVE_RESTORE_MIN_CHARS = 6
 # analytics threshold from G0 (recorded in parser_meta, not a gate)
 DENSITY_ANALYTICS_THRESHOLD = 150
 MAX_REGIONS = 20_000
@@ -68,7 +86,13 @@ def _env_positive_int(name: str, fallback: int) -> int:
 # those pages WITHOUT an error. Measured 2026-10-11 on a 25-page brochure: at the default, pages 11, 12 and 15 (chart images
 # holding the batch statistics) came back as a title; at 1 or 2 workers every page was read. A page needs ~10 s on the GPU box,
 # so the extra workers buy nothing but timeouts.
-OCR_WORKERS = _env_positive_int("SHINRAI_INGEST_OCR_WORKERS", 2)
+# DEFAULT 1 since the OCR server became several processes behind a balancer (ocr-server/balancer.py, 3 on the model box): the pages in
+# flight across ALL documents should not exceed the OCR processes, or the surplus waits in a queue and LiteParse gives up on it
+# ("error sending request" -> the page is lost). MEASURED 2026-10-18, RL notes + TPC brochure + YEIDA brochure (80 pages) read at once:
+# 2 workers each -> 929 s, 33 of 45 pages of two files failed first pass, the TPC brochure lost 30 chunks and its chart pages;
+# 1 worker each -> 423 s, no failed page, every file whole. One document alone then reads on one process; raise this only when
+# documents arrive one at a time (workers x documents in flight <= OCR processes).
+OCR_WORKERS = _env_positive_int("SHINRAI_INGEST_OCR_WORKERS", 1)
 # A page still almost empty after the pass is read again on its own. The cap and the wall-clock budget keep a slow OCR server
 # (the CPU fallback takes minutes a page) from turning one upload into an hour; 0 pages switches the rescue off.
 OCR_RESCUE_MAX_PAGES = int(os.environ.get("SHINRAI_INGEST_OCR_RESCUE_PAGES", "12") or 0)
@@ -78,6 +102,7 @@ _TEXT_EXTENSIONS = frozenset(
     {"txt", "md", "json", "yaml", "yml", "xml", "log", "ini", "conf", "toml"}
 )
 _SAFE_EXT = re.compile(r"^[a-z0-9]{1,8}$")
+_HTML_EXTENSIONS = frozenset({"html", "htm"})
 _IMAGE_EXTENSIONS = frozenset({"png", "jpg", "jpeg", "webp", "bmp", "tif", "tiff", "gif"})
 # How LiteParse reports an OCR server it could not REACH (refused, timed out, unresolvable): a fact about the
 # service, not the page. Anything else under "OCR failed" means the server answered and refused the page.
@@ -203,6 +228,23 @@ def find_phrase_boxes(regions: list[LayoutRegion], phrase: str) -> list[list[flo
     return out
 
 
+_CONVERTERS = ("LibreOffice", "ImageMagick")
+
+
+def _missing_converter(exc: BaseException) -> str | None:
+    """The converter LiteParse says is not installed ("conversion error: LibreOffice is not installed. …"), else None.
+
+    It must name one of the two converters LiteParse shells out to: "is not installed" alone also appears in unrelated
+    errors (a font, a codec), and those are not a gap in the server."""
+    text = str(exc)
+    if "conversion error" not in text.lower() or "is not installed" not in text.lower():
+        return None
+    for tool in _CONVERTERS:
+        if f"{tool} is not installed".lower() in text.lower():
+            return tool
+    return None
+
+
 def _safe_suffix(filename: str) -> str:
     """Extension only — the filename itself NEVER touches the filesystem
     (traversal guard); LiteParse routes conversion by extension."""
@@ -211,6 +253,110 @@ def _safe_suffix(filename: str) -> str:
 
 
 OCR_LANGUAGE = (os.environ.get("SHINRAI_OCR_LANGUAGE") or "ja").strip() or "ja"
+
+
+def _squash(text: str) -> str:
+    return re.sub(r"[\W_]+", "", unicodedata.normalize("NFKC", text).lower())
+
+
+def _squash_with_index(line: str) -> tuple[str, list[int]]:
+    """`_squash(line)` plus, for every character of it, the index in `line` it came from."""
+    chars: list[str] = []
+    where: list[int] = []
+    for i, ch in enumerate(line):
+        for c in _squash(ch):
+            chars.append(c)
+            where.append(i)
+    return "".join(chars), where
+
+
+def _pdf_native_page_texts(data: bytes) -> list[str]:
+    """The PDF's own text, page by page, as pdfium reads it (whole lines, whatever the page rotation). [] if it cannot be opened."""
+    try:
+        doc = pdfium.PdfDocument(data)
+    except Exception:  # noqa: BLE001
+        return []
+    try:
+        return [doc[i].get_textpage().get_text_range() or "" for i in range(len(doc))]
+    except Exception:  # noqa: BLE001
+        return []
+    finally:
+        doc.close()
+
+
+def defragment_page(page_text: str, native_text: str) -> str:
+    """The layout read of a page that came back in tiny pieces → the PDF's own whole lines, when both hold the same letters."""
+    page_lines = [ln.strip() for ln in page_text.splitlines() if ln.strip()]
+    native_lines = [ln.strip() for ln in native_text.replace(chr(13), "").splitlines() if ln.strip()]
+    if len(page_lines) < 4 or not native_lines:
+        return page_text
+    a, b = _squash(page_text), _squash(native_text)
+    if not b or abs(len(a) - len(b)) > 0.03 * max(len(a), len(b)) or difflib.SequenceMatcher(None, a, b, autojunk=False).ratio() < 0.97:
+        return page_text
+    mean = lambda ls: sum(len(x) for x in ls) / len(ls)  # noqa: E731
+    if mean(page_lines) > 0.4 * mean(native_lines):
+        return page_text
+    return chr(10).join(native_lines)
+
+
+# The longest native line worth repairing a fragment of; the split search below is quadratic in it.
+_REPAIR_MAX_KEY = 160
+
+
+def _repair_line(line: str, native: str) -> tuple[str, int] | None:
+    """`line` with the part of it that is a cut-short copy of `native` replaced by `native` → (new line, letters matched), else None.
+
+    The merge cut the middle out ("Our Website:        .du.ac.in/      22" for "Our Website: https://tnpfot.du.ac.in/"): the native text
+    is START + missing middle + END of what the line holds, and the rest of the line ("22", the page number) is someone else's. Both
+    START and END must be present and together cover at least half of the native line, so a loose resemblance is never repaired."""
+    want = _squash(native)
+    if not 6 <= len(want) <= _REPAIR_MAX_KEY:
+        return None
+    key, where = _squash_with_index(line)
+    if len(key) < 6 or len(key) >= len(want) + 40:
+        return None
+    best: tuple[int, int, int] | None = None  # (letters matched, start in key, end in key)
+    for cut in range(1, len(want) - 1):
+        head = want[:cut]
+        for tail_at in range(cut + 1, len(want)):
+            joined = head + want[tail_at:]
+            if len(joined) * 2 < len(want) or len(joined) < 6:
+                continue
+            pos = key.find(joined)
+            if pos < 0 or (best is not None and len(joined) <= best[0]):
+                continue
+            best = (len(joined), pos, pos + len(joined))
+    if best is None:
+        return None
+    n, a, b = best
+    first, last = where[a], where[b - 1] + 1
+    # The letters matched, but the fragment's own trailing punctuation ("/" after ".du.ac.in") sits just past the span: the native text
+    # already ends with it, so it is consumed too (else the splice reads "…du.ac.in//").
+    tail = re.search(r"[^\w\s]+$", native)
+    if tail and line.startswith(tail.group(0), last):
+        last += len(tail.group(0))
+    return f"{line[:first]}{native}{line[last:]}", n
+
+
+def place_restored_lines(page_text: str, restored: list[tuple[str, tuple[float, float, float, float]]]) -> tuple[str, list[str]]:
+    """Put native text lines the OCR merge dropped back into `page_text` -> (new page text, lines that found no home).
+
+    A line the merge cut short is REPAIRED where it stands (`_repair_line`), so a link stays among the contact details it belongs to.
+    Appended as its own paragraph, `Our Website: https://tnpfot.du.ac.in/` became an orphan 37-character chunk that retrieval never
+    matched to "the website on the Contact Us page". Only a line with no fragment to repair is appended."""
+    lines = page_text.split("\n")
+    homeless: list[str] = []
+    for text, _bbox in restored:
+        best: tuple[int, int, str] | None = None
+        for i, line in enumerate(lines):
+            fixed = _repair_line(line, text)
+            if fixed is not None and (best is None or fixed[1] > best[0]):
+                best = (fixed[1], i, fixed[0])
+        if best is None:
+            homeless.append(text)
+        else:
+            lines[best[1]] = best[2]
+    return "\n".join(lines), homeless
 
 
 class LiteParseTextParser:
@@ -457,6 +603,9 @@ class LiteParseTextParser:
         ext = filename.rsplit(".", 1)[-1].lower() if "." in filename else ""
         if ext in _TEXT_EXTENSIONS:
             return self._parse_plain_text(data)
+        if ext in _HTML_EXTENSIONS:
+            # read in the charset the page declares (a Shift-JIS .html used to be refused with a 415), scripts and styles dropped
+            return self._parse_plain_text(_strip_html(decode_html(data)).encode("utf-8"))
         if ext in _IMAGE_EXTENSIONS:
             # standalone images go STRAIGHT to the on-prem OCR server —
             # LiteParse's image lane detours via ImageMagick→PDF, which the
@@ -492,6 +641,30 @@ class LiteParseTextParser:
         except Exception as exc:  # noqa: BLE001
             if self.ocr_server_url and _ocr_unreachable(exc):
                 return self._parse_without_ocr(data, filename)
+            missing = _missing_converter(exc)
+            if missing:
+                # The HOST lacks the converter this format needs (LibreOffice for legacy .doc/.ppt/.xls/.rtf/.odt) — nothing
+                # is wrong with the file, and a retry cannot help. Say so, with the way out, instead of an opaque 500.
+                raise GuardRejection(
+                    415,
+                    f"a .{ext} file needs {missing} to be read, and it is not installed on this server — "
+                    "save the file as .docx / .pptx / .xlsx (or PDF) and upload it again",
+                    f".{ext} ファイルの読み取りには {missing} が必要ですが、このサーバーにはインストールされていません。"
+                    "ファイルを .docx / .pptx / .xlsx（または PDF）として保存し、もう一度アップロードしてください",
+                ) from exc
+            reason = str(exc).lower()
+            if "password required" in reason or "incorrect password" in reason:
+                raise GuardRejection(
+                    422,
+                    "this PDF is password-protected — remove the password (print it to a new PDF) and upload it again",
+                    "このPDFはパスワードで保護されています。パスワードを解除（新しいPDFとして印刷保存）して、もう一度アップロードしてください",
+                ) from exc
+            if ext == "pdf" and ("invalid pdf" in reason or "pdf error" in reason):
+                raise GuardRejection(
+                    422,
+                    "this PDF is damaged or empty and cannot be opened — export it again and upload it again",
+                    "このPDFは破損しているか空のため開けません。もう一度書き出してアップロードしてください",
+                ) from exc
             if "ocr failed" in str(exc).lower():
                 # the OCR hop refused/failed the page (e.g. its transport cap)
                 # — an input-shaped failure, never a 500 traceback
@@ -529,6 +702,7 @@ class LiteParseTextParser:
         # certificate, a poster, a banner, a logo) was never read. Read each picture on its own.
         image_reads: dict[int, list] = {}
         image_report = image_text.PassReport()
+        native_dropped = self._native_text_dropped(data, result, rescued, render_dpi) if is_pdf else {}
         if is_pdf and self.ocr_server_url:
             image_reads, image_report = self._read_embedded_images(data, result, rescued)
 
@@ -545,7 +719,19 @@ class LiteParseTextParser:
         ocr_page_confidence: list[float | None] = []
         ocr_page_items: list[int] = []  # how many items each of those means rests on
         image_text_pages: list[int] = []
+        logo_noise_dropped = 0
+        lost_items_restored = 0
         image_pages = _pdf_image_pages(data) if is_pdf else []
+        native_pages = _pdf_native_page_texts(data) if is_pdf else []
+        # What the document itself spells in capitals (text_hygiene.fix_capital_il corrects "IClCl" only against that evidence).
+        caps_vocab = capital_words([scrub_nul(rescued.get(k, pg).text or "") for k, pg in enumerate(result.pages)]) if self.ocr_server_url else {}
+
+        def tidy(text: str, i: int, ocr: bool) -> str:
+            """Put back e-mail addresses / links / decimals the layout merge split (from the PDF's own text), and fix capital-I misreads in OCR text."""
+            if i < len(native_pages) and native_pages[i]:
+                text = repair_spaced_tokens(text, native_pages[i])
+            return fix_missing_spaces(fix_capital_il(text, caps_vocab)) if ocr else text
+
         for i, page in enumerate(result.pages):
             page = rescued.get(i, page)
             scores = [float(it.confidence) for it in (page.text_items or []) if it.confidence is not None and it.confidence < 1.0]
@@ -553,16 +739,51 @@ class LiteParseTextParser:
             ocr_page_items.append(len(scores))
             if scores:
                 ocr_pages.append(i + 1)
-            page_text = scrub_nul(page.text or "")
+            # Overprinted ("fake bold") glyphs come back as "PPllaacceemmeenntt": collapse them before offsets are computed.
+            page_text = strip_icon_glyphs(collapse_overprint(scrub_nul(page.text or "")))
+            if not scores and i < len(native_pages):
+                page_text = defragment_page(page_text, native_pages[i])
+            page_text = tidy(page_text, i, bool(scores))
+            # A logo in the header read as short low-confidence "words" is not text: leave it out of the text and the regions.
+            page_mean = sum(scores) / len(scores) if scores else None
+            noise = [
+                it
+                for it in (page.text_items or [])
+                if is_logo_noise(
+                    scrub_nul(it.text or ""), it.confidence, float(getattr(it, "y", 0.0) or 0.0), float(getattr(page, "height", 0.0) or 0.0), page_mean
+                )
+            ]
+            if noise:
+                page_text = remove_snippets(page_text, [scrub_nul(it.text or "") for it in noise])
+                logo_noise_dropped += len(noise)
+            noise_ids = {id(it) for it in noise}
+            if scores:
+                # items the layout merge left out of the page text (chart tick labels) are added back, in reading order
+                read_items = sorted(
+                    # confidence 1.0 is still an OCR item (the server rounds a sure reading to 1.0): only native text carries None
+                    (it for it in (page.text_items or []) if id(it) not in noise_ids and it.confidence is not None),
+                    key=lambda it: (round(float(getattr(it, "y", 0.0) or 0.0) / 8.0), float(getattr(it, "x", 0.0) or 0.0)),
+                )
+                lost = lost_items([tidy(scrub_nul(it.text or ""), i, True) for it in read_items], page_text)
+                if lost:
+                    page_text = f"{page_text}\n\n{' '.join(lost)}" if page_text.strip() else " ".join(lost)
+                    lost_items_restored += len(lost)
             image_items: list = []
             if i in image_reads:
                 image_block, image_items = image_text.page_block(image_reads[i], page_text)
+                image_block = fix_missing_spaces(fix_capital_il(image_block, caps_vocab))
                 if image_block:
                     page_text = f"{page_text}\n\n{image_block}" if page_text.strip() else image_block
                     ocr_seen = True
                     image_text_pages.append(i + 1)
                     if (i + 1) not in ocr_pages:
                         ocr_pages.append(i + 1)
+            restored = native_dropped.get(i, [])
+            if restored:
+                page_text, homeless = place_restored_lines(page_text, restored)
+                if homeless:
+                    block = "\n".join(homeless)
+                    page_text = f"{page_text}\n\n{block}" if page_text.strip() else block
             chars_per_page.append(len(page_text.strip()))
             if i > 0:
                 pos += len(PAGE_JOIN)
@@ -573,6 +794,8 @@ class LiteParseTextParser:
             pos += len(page_text)
 
             for item in page.text_items:
+                if id(item) in noise_ids:
+                    continue
                 if item.confidence is not None and item.confidence < 1.0:
                     ocr_seen = True
                 if len(regions) >= MAX_REGIONS:
@@ -589,9 +812,22 @@ class LiteParseTextParser:
                         element_type="text",
                         page_number=i + 1,
                         bbox=bbox,
-                        content=scrub_nul(item.text or ""),
+                        content=tidy(
+                            strip_icon_glyphs(collapse_overprint(scrub_nul(item.text or ""))),
+                            i,
+                            item.confidence is not None and item.confidence < 1.0,
+                        ),
                     )
                 )
+            # Native text put back after the OCR merge dropped it: its box is the text layer's own.
+            for text, (x, y, w, h) in restored:
+                if len(regions) >= MAX_REGIONS:
+                    break
+                try:
+                    bbox = coords.validate_bbox([x, y, x + w, y + h])
+                except ValueError:
+                    continue
+                regions.append(LayoutRegion(region_index=len(regions), element_type="text", page_number=i + 1, bbox=bbox, content=text))
             # Text read off a picture: its box is in PAGE points, so a citation highlights the picture's own rectangle.
             for item in image_items:
                 if len(regions) >= MAX_REGIONS:
@@ -606,7 +842,7 @@ class LiteParseTextParser:
                         element_type="text",
                         page_number=i + 1,
                         bbox=bbox,
-                        content=item.text,
+                        content=fix_capital_il(item.text, caps_vocab),
                     )
                 )
 
@@ -639,6 +875,8 @@ class LiteParseTextParser:
                 **({"ocr_page_confidence": ocr_page_confidence, "ocr_page_items": ocr_page_items} if ocr_pages else {}),
                 # What the picture pass did (shinrai_ingest/adapters/image_text.py).
                 "image_text_pages": image_text_pages,
+                "logo_noise_dropped": logo_noise_dropped,
+                "lost_items_restored": lost_items_restored,
                 "images_found": image_report.found,
                 "images_read": image_report.read,
                 "image_ocr_truncated": image_report.truncated,
@@ -646,6 +884,49 @@ class LiteParseTextParser:
                 **({"ocr_unavailable": True} if image_report.unreachable else {}),
             },
         )
+
+    def _native_text_dropped(self, data: bytes, result, rescued: dict[int, object], render_dpi: float) -> dict[int, list[tuple[str, tuple[float, float, float, float]]]]:
+        """Native text lines the OCR merge dropped → {page index: [(text, (x, y, w, h))]}.
+
+        With OCR on, LiteParse removes the native text it thinks OCR covered and OCR does not always return it: a page's only link
+        (`https://tnpfot.du.ac.in/`) came back as `.du.ac.in/`. A native-only pass (no OCR: fast) says what the PDF's own text layer
+        holds; a line of it whose letters are NOT in the merged page text is put back. Fail-soft: any error returns nothing, and a
+        line that is already there (spacing aside) is never repeated.
+        """
+        if not self.ocr_server_url or NATIVE_RESTORE_MAX_LINES <= 0:
+            return {}
+        try:
+            native = LiteParseTextParser(dpi=self.dpi, max_pages=self.max_pages, ocr=False)
+            with tempfile.TemporaryDirectory(prefix="shinrai-native-") as td:
+                path = Path(td) / "upload.pdf"
+                path.write_bytes(data)
+                again = native._engine(render_dpi).parse(path)
+        except Exception:  # noqa: BLE001
+            return {}
+        if len(again.pages) != len(result.pages):
+            return {}
+
+        def squash(text: str) -> str:
+            return re.sub(r"[\W_]+", "", unicodedata.normalize("NFKC", text).lower())
+
+        out: dict[int, list[tuple[str, tuple[float, float, float, float]]]] = {}
+        for i, page in enumerate(again.pages):
+            merged = squash(scrub_nul(rescued.get(i, result.pages[i]).text or ""))
+            lines = []
+            # An overprinted page's text layer holds each line twice: clean AND doubled. Collapsing a doubled run alone cannot tell it is
+            # overprinted (its digits stay), so it would not match the clean line and would be "restored" beside it: the page decides.
+            over = page_is_overprinted([scrub_nul(it.text or "") for it in (page.text_items or [])])
+            for it in sorted(page.text_items or [], key=lambda t: (round(t.y), t.x)):
+                text = strip_icon_glyphs(collapse_overprint(scrub_nul(it.text or ""), over)).strip()
+                key = squash(text)
+                if len(key) < NATIVE_RESTORE_MIN_CHARS or key in merged:
+                    continue
+                lines.append((text, (float(it.x), float(it.y), float(it.width), float(it.height))))
+                if len(lines) >= NATIVE_RESTORE_MAX_LINES:
+                    break
+            if lines:
+                out[i] = lines
+        return out
 
     def _read_embedded_images(self, data: bytes, result, rescued: dict[int, object]):
         """Read the pictures of a PDF that the page-level OCR did not → ({page index: [ImageRead]}, report)."""
@@ -778,7 +1059,7 @@ class LiteParseTextParser:
             doc.close()
 
     def _parse_plain_text(self, data: bytes) -> ParsedDocument:
-        text = scrub_nul(data.decode("utf-8", errors="replace")).strip()
+        text = scrub_nul(decode_text(data)).strip()
         return ParsedDocument(
             text=text,
             segments=[TextSegment(kind="text", index=0, char_start=0, char_end=len(text))],
