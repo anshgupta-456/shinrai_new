@@ -23,6 +23,8 @@ import type { Product } from "../product.ts";
 import type { InboxMessageRow, InboxThreadRow } from "../../types/shinraiDb.d.ts";
 import { bareAddress, parseUiLocale, sameAddress, type UiLocale } from "./triage.ts";
 import { classifyThread, type SmartClassification } from "./smartInbox.ts";
+import { knownCorrespondents } from "./correspondents.ts";
+import { aiOpinionsFor } from "./aiOpinion.ts";
 import { mailboxAddress } from "./mailbox.ts";
 
 /* ── Inbox Health ────────────────────────────────────────────────────────── */
@@ -134,12 +136,14 @@ function bundles(tenantId: string, product: Product, nowIso: string, limit: numb
     const h = openNs(tenantId, product);
     const myAddress = mailboxAddress(h);
     const threads = h.listInboxThreads(limit);
+    const correspondents = knownCorrespondents(h, `${tenantId}:${product}`, myAddress);
+    const opinions = aiOpinionsFor(h, threads.map((t) => t.thread_id));
     const out: ThreadBundle[] = threads.map((thread) => {
         const messages = h.listThreadMessages(thread.thread_id);
         return {
             thread,
             messages,
-            smart: classifyThread({ thread, messages, myAddress, nowIso }),
+            smart: classifyThread({ thread, messages, myAddress, nowIso, correspondents, aiNeedsReply: opinions.get(thread.thread_id) ?? null }),
         };
     });
     return { myAddress, bundles: out };

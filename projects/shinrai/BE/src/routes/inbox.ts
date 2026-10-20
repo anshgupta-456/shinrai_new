@@ -20,6 +20,10 @@ import {
     type TriageBucket,
 } from "../lib/google/triage.ts";
 import { classifyThread } from "../lib/google/smartInbox.ts";
+import { knownCorrespondents } from "../lib/google/correspondents.ts";
+import { aiOpinionsFor } from "../lib/google/aiOpinion.ts";
+import { classifyInbox } from "../lib/google/smartCache.ts";
+import { createFailureMemo, needsLiveFetch, storedAttachments } from "../lib/google/threadLive.ts";
 import { buildBriefing } from "../lib/google/briefing.ts";
 import { summarizeConversation } from "../lib/google/conversation.ts";
 import { buildInboxHealth, buildInsights } from "../lib/google/inboxHealth.ts";
@@ -89,33 +93,34 @@ export function inboxRouter(): Router {
         res: Response,
         max: number,
         folder: gmail.GmailFolder,
+        offset = 0,
     ): boolean {
         if (folder !== "inbox") return false;
         const product = productOf(req, res);
         if (product === null) return true; // response already sent
         const h = openMirrorStore(tenantOf(res), product);
-        const rows = h.listInboxThreads(max);
-        if (rows.length === 0) return false;
+        const rows = h.listInboxThreads(max, offset);
+        // An offset past the end is an empty page of a real inbox, not "nothing synced": the caller must not fall
+        // through to a live Gmail list then.
+        if (rows.length === 0 && offset === 0) return false;
+        const total = h.countInboxThreads();
         const uiLocale = parseUiLocale(req.query.locale ?? req.query.lang);
-        const latestByThread = h.mapLatestMessageIdsForThreads(rows.map((t) => t.thread_id));
-        const caches = h.getEmailAiCaches([...new Set(latestByThread.values())]);
         // Smart buckets are DETERMINISTIC — no model call, no Gmail quota — so the
-        // list can carry them on every render instead of a second round trip.
+        // list can carry them on every render instead of a second round trip. The same function (and cache) classifies for the
+        // header counts and the briefing, so the three always agree and an unchanged thread costs nothing to answer.
         const myAddress = mailboxAddress(h);
-        const nowIso = new Date().toISOString();
+        const view = classifyInbox(h, { ns: `${tenantOf(res)}:${product}`, threads: rows, myAddress, nowIso: new Date().toISOString() });
+        const latestByThread = view.latestByThread;
+        const caches = view.aiCaches;
         res.setHeader("Cache-Control", "no-store");
         res.json({
+            total,
+            offset,
             threads: rows.map((t) => {
                 const messageId = latestByThread.get(t.thread_id);
                 const cache = messageId ? caches.get(messageId) : undefined;
                 const summaryMatches = cache ? overviewMatchesLocale(cache, uiLocale) : false;
-                const smart = classifyThread({
-                    thread: t,
-                    messages: h.listThreadMessages(t.thread_id),
-                    myAddress,
-                    cachedUrgency: cache?.urgency ?? null,
-                    nowIso,
-                });
+                const smart = view.byThread.get(t.thread_id)!;
                 let suggestedActions: string[] = [];
                 if (cache?.model_meta) {
                     try {
@@ -195,32 +200,22 @@ export function inboxRouter(): Router {
                 date: m.sent_at,
                 body_text: m.body_text,
                 body_html: m.body_html || undefined,
+                ...(storedAttachments(m.attachments) ? { attachments: storedAttachments(m.attachments) } : {}),
             })),
             ...(overview ? { overview } : {}),
         };
     }
 
-    function mergeLiveAttachments(
-        target: gmail.InboxThreadDetail & { overview?: ThreadOverview },
-        live: gmail.InboxThreadDetail,
-    ): void {
-        const byId = new Map(live.messages.map((m) => [m.message_id, m]));
-        for (const m of target.messages) {
-            const liveMsg = byId.get(m.message_id);
-            if (liveMsg?.attachments?.length) {
-                m.attachments = liveMsg.attachments;
-            }
-        }
-    }
+    /** A thread Gmail refused to give us live: not asked again (or logged again) for a few minutes. */
+    const liveFetchFailures = createFailureMemo();
 
-    function threadNeedsAttachmentBackfill(
-        detail: gmail.InboxThreadDetail & { overview?: ThreadOverview },
-    ): boolean {
-        return detail.messages.some((m) => !m.attachments?.length);
-    }
+    /** Most threads one list/triage request may return from the synced store (a backfilled 90 days is hundreds). */
+    const INBOX_LIST_MAX = 1000;
+    /** Threads the header counts look at: the whole synced inbox, newest first, up to this many (a backfill is hundreds). */
+    const INBOX_TRIAGE_MAX = Number(process.env.SHINRAI_INBOX_TRIAGE_MAX) || 5000;
 
     router.get("/inbox/threads", requireAuth, async (req, res) => {
-        const max = Math.min(Number(req.query.limit) || 50, 100);
+        const max = Math.min(Number(req.query.limit) || 50, INBOX_LIST_MAX);
         const folder = gmail.parseGmailFolder(req.query.folder);
         // E2: optional user-label filter. Rejected unless it matches Gmail's id
         // shape — never interpolate caller input into the upstream query raw.
@@ -231,7 +226,8 @@ export function inboxRouter(): Router {
             return;
         }
         // The local-store lane has no label index — labels are a Gmail-lane feature.
-        if (!label && storeThreads(req, res, max, folder)) return;
+        const offset = Math.max(0, Math.floor(Number(req.query.offset)) || 0);
+        if (!label && storeThreads(req, res, max, folder, offset)) return;
         const tok = await access(req, res);
         if (!tok) return;
         try {
@@ -250,7 +246,7 @@ export function inboxRouter(): Router {
      * because nothing in this lane archives mail.
      */
     router.get("/inbox/triage", requireAuth, async (req, res) => {
-        const max = Math.min(Number(req.query.limit) || 50, 100);
+        const max = Math.min(Number(req.query.limit) || 50, INBOX_LIST_MAX);
         const folder = gmail.parseGmailFolder(req.query.folder);
         const product = productOf(req, res);
         if (!product) return; // productOf already answered (invalid product)
@@ -258,7 +254,10 @@ export function inboxRouter(): Router {
         // An IMAP mailbox has no Gmail list to ask: bucket the synced store instead (the inbox lane, read-only, the
         // same deterministic rule). Answering 502 google_not_connected left the header counts empty for every
         // IMAP user.
-        if (creds.getGoogleAccount() === null && creds.getImapAccount() !== null) {
+        // A Gmail mailbox whose inbox is already synced is bucketed from the store too: the header counts then cover
+        // every synced thread (the live Gmail list holds 25 at most), cost no Gmail quota, and agree with the list.
+        const storeHasInbox = folder === "inbox" && openMirrorStore(tenantOf(res), product).listInboxThreads(1).length > 0;
+        if ((creds.getGoogleAccount() === null && creds.getImapAccount() !== null) || storeHasInbox) {
             if (folder !== "inbox") {
                 res.set("Cache-Control", "no-store");
                 res.json({ counts: { needs_reply: 0, waiting_on: 0, fyi: 0 }, threads: {}, folder });
@@ -269,10 +268,13 @@ export function inboxRouter(): Router {
             const nowIso = new Date().toISOString();
             const counts: Record<TriageBucket, number> = { needs_reply: 0, waiting_on: 0, fyi: 0 };
             const buckets: Record<string, TriageBucket> = {};
-            for (const t of h.listInboxThreads(max)) {
+            // Every synced thread, not one page's worth: the header counts are about the whole inbox.
+            const allThreads = h.listInboxThreads(INBOX_TRIAGE_MAX);
+            const view = classifyInbox(h, { ns: `${tenantOf(res)}:${product}`, threads: allThreads, myAddress: me, nowIso });
+            for (const t of allThreads) {
                 // The store holds the bodies, so use the classifier the rail uses — a Japanese request that is
                 // already read is still Needs Reply in both places.
-                const smart = classifyThread({ thread: t, messages: h.listThreadMessages(t.thread_id), myAddress: me, nowIso });
+                const smart = view.byThread.get(t.thread_id)!;
                 const bucket: TriageBucket = smart.buckets.includes("needs_reply")
                     ? "needs_reply"
                     : smart.buckets.includes("waiting_on")
@@ -292,8 +294,32 @@ export function inboxRouter(): Router {
             const threads = await gmail.listThreads(tok.accessToken, max, folder);
             const counts: Record<TriageBucket, number> = { needs_reply: 0, waiting_on: 0, fyi: 0 };
             const buckets: Record<string, TriageBucket> = {};
+            // Use the same classifier the rail and the briefing use whenever the synced store holds the thread: the
+            // crude "unread = needs reply" rule counted every Google notice and newsletter (18 chips vs 5 in the rail).
+            // A thread not synced yet keeps the crude rule.
+            const h = openMirrorStore(tenantOf(res), product);
+            const nowIso = new Date().toISOString();
             for (const t of threads) {
-                const bucket = triageBucket({ from: t.from, unread: t.unread, myAddress: me });
+                let bucket: TriageBucket = triageBucket({ from: t.from, unread: t.unread, myAddress: me });
+                if (folder === "inbox") {
+                    const messages = h.listThreadMessages(t.thread_id);
+                    const stored = messages.length > 0 ? h.getInboxThread(t.thread_id) : null;
+                    if (stored) {
+                        const smart = classifyThread({
+                            thread: stored,
+                            messages,
+                            myAddress: me,
+                            nowIso,
+                            correspondents: knownCorrespondents(h, `${tenantOf(res)}:${product}`, me),
+                            aiNeedsReply: aiOpinionsFor(h, [t.thread_id]).get(t.thread_id) ?? null,
+                        });
+                        bucket = smart.buckets.includes("needs_reply")
+                            ? "needs_reply"
+                            : smart.buckets.includes("waiting_on")
+                              ? "waiting_on"
+                              : "fyi";
+                    }
+                }
                 buckets[t.thread_id] = bucket;
                 counts[bucket] += 1;
             }
@@ -445,7 +471,7 @@ export function inboxRouter(): Router {
         try {
             const briefing = buildBriefing(tenantOf(res), product, {
                 locale: req.query.locale ?? req.query.lang,
-                limit: Number(req.query.limit) || 50,
+                limit: Number(req.query.limit) || INBOX_TRIAGE_MAX,
                 ...(req.query.follow_up_days !== undefined
                     ? { followUpAfterDays: Number(req.query.follow_up_days) }
                     : {}),
@@ -579,12 +605,6 @@ export function inboxRouter(): Router {
         }
     }
 
-    function threadNeedsHtmlBackfill(threadId: string, tenant: string, product: NonNullable<ReturnType<typeof productOf>>): boolean {
-        const h = openMirrorStore(tenant, product);
-        const msgs = h.listThreadMessages(threadId);
-        return msgs.length > 0 && msgs.some((m) => !m.body_html?.trim());
-    }
-
     router.get("/inbox/threads/:id", requireAuth, async (req, res) => {
         const threadId = req.params.id;
         const product = productOf(req, res);
@@ -594,24 +614,20 @@ export function inboxRouter(): Router {
         const hasStore =
             h.getInboxThread(threadId) !== null && h.listThreadMessages(threadId).length > 0;
 
-        let liveDetail: gmail.InboxThreadDetail | null = null;
-
-        // Best-effort HTML + attachment backfill (never blocks serving text-only store on failure).
+        // A thread needs Gmail only if some message was never fetched in FULL (its HTML and attachments are not in the store yet).
+        // One live fetch stores everything; every later open is answered from the store. Best-effort: a failure serves the store.
         if (hasStore) {
-            const needsHtml = threadNeedsHtmlBackfill(threadId, tenant, product);
-            const builtPreview = buildStoreThread(req, res, threadId);
-            const needsAttachments = builtPreview ? threadNeedsAttachmentBackfill(builtPreview) : false;
-            if (needsHtml || needsAttachments) {
+            const failKey = `${tenant}:${product}:${threadId}`;
+            if (needsLiveFetch(h.listThreadMessages(threadId)) && !liveFetchFailures.recent(failKey)) {
                 const accessToken = await googleTokenSilent(tenant, product);
                 if (accessToken) {
                     try {
-                        liveDetail = await gmail.getThread(accessToken, threadId);
-                        if (needsHtml) {
-                            upsertThreadDetail(h, liveDetail, { tenantId: tenant, product });
-                        }
+                        const live = await gmail.getThread(accessToken, threadId);
+                        upsertThreadDetail(h, live, { tenantId: tenant, product });
                     } catch (err) {
+                        liveFetchFailures.note(failKey);
                         // eslint-disable-next-line no-console
-                        console.error("[inbox] live backfill failed:", err);
+                        console.error("[inbox] live thread fetch failed:", (err as Error).message?.slice(0, 160));
                     }
                 }
             }
@@ -619,19 +635,6 @@ export function inboxRouter(): Router {
 
         const built = buildStoreThread(req, res, threadId);
         if (built) {
-            if (liveDetail) mergeLiveAttachments(built, liveDetail);
-            else if (threadNeedsAttachmentBackfill(built)) {
-                const accessToken = await googleTokenSilent(tenant, product);
-                if (accessToken) {
-                    try {
-                        liveDetail = await gmail.getThread(accessToken, threadId);
-                        mergeLiveAttachments(built, liveDetail);
-                    } catch (err) {
-                        // eslint-disable-next-line no-console
-                        console.error("[inbox] attachment backfill failed:", err);
-                    }
-                }
-            }
             res.setHeader("Cache-Control", "no-store");
             res.json({ thread: built });
             return;

@@ -248,6 +248,10 @@ export function MeetingsView({
     const joinGoogleMeet = (url: string) => {
         if (!isGoogleMeetUrl(url)) return;
         window.open(url, "_blank", "noopener,noreferrer");
+        // Opening the room records nothing by itself. Try to start capturing in this same click; where the
+        // browser refuses (or the workspace is not on screen yet) the workspace shows a "Record this Meet" prompt.
+        if (audioRef.current) void audioRef.current.startMeetRecording();
+        else setPendingAudioAction("meet");
     };
 
     const requestRecord = useCallback(

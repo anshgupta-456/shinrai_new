@@ -22,6 +22,7 @@ export type WorkBucket =
     | "urgent"
     | "waiting-on"
     | "approvals"
+    | "finance"
     | "meetings"
     | "tasks"
     | "team-updates"
@@ -42,6 +43,8 @@ export const WORK_TO_SMART: Record<string, string | null> = {
     urgent: "urgent",
     "waiting-on": "waiting_on",
     approvals: "approvals",
+    // Bank / payment / depository mail: transactions, statements, balances, receipts.
+    finance: "finance",
     "team-updates": "team_updates",
     newsletters: "newsletters",
     fyi: "fyi",
@@ -120,4 +123,20 @@ export function useEmailRailData(): EmailRailData {
         () => railData,
         () => railData,
     );
+}
+
+/**
+ * Threads newest first, by the time of their latest message. Compared as TIME (a date is parsed, never compared as text, so a
+ * different offset or format cannot put an older thread above a newer one); a thread with no usable date goes last; equal times keep
+ * the order they arrived in. The mail lists used to re-sort by urgency after loading, which is why a list "was not in date order".
+ */
+export function sortNewestFirst<T extends { date: string }>(threads: readonly T[]): T[] {
+    const time = (t: T): number => {
+        const ms = Date.parse(t.date);
+        return Number.isFinite(ms) ? ms : Number.NEGATIVE_INFINITY;
+    };
+    return threads
+        .map((t, i) => ({ t, i, ms: time(t) }))
+        .sort((a, b) => (a.ms === b.ms ? a.i - b.i : b.ms > a.ms ? 1 : -1))
+        .map((x) => x.t);
 }

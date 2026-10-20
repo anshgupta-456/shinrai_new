@@ -23,6 +23,8 @@ register_mint_tool(
     },
     required=["title", "starts_at", "ends_at"],
     title_of=lambda a: f"New event: {a.get('title', '')}",
-    summary_of=lambda a: f"{a.get('title', '')} — {a.get('starts_at', '')} → {a.get('ends_at', '')}",
+    # The approver must see who will be emailed an invitation when they approve.
+    summary_of=lambda a: f"{a.get('title', '')} — {a.get('starts_at', '')} → {a.get('ends_at', '')}"
+    + (f" · invites: {a['attendees']}" if str(a.get("attendees", "")).strip() else ""),
     emoji="📅",
 )

@@ -18,7 +18,8 @@ import {
 } from "@/components/shadcn/sheet";
 import { SkeletonFileList } from "@/components/ui/Skeleton";
 import { useApp } from "@/lib/app-context";
-import { deleteFile, ingestFileWithProgress, listFiles, listFilesWithCapabilities, pingHealth, rereadFile, type FileRow } from "@/lib/coreClient";
+import { deleteFile, ingestFileWithProgress, listFiles, listFilesWithCapabilities, pingHealth, rereadFile, unlockFile, type FileRow } from "@/lib/coreClient";
+import { UnlockDialog } from "./UnlockDialog";
 import { isBeingRead, parseFileQuality, qualityChip } from "@/lib/fileQuality";
 import { uploadErrorMessage } from "@/lib/uploadError";
 import { productPath } from "@/lib/product-routes";
@@ -39,6 +40,7 @@ import {
     FileType2,
     FolderOpen,
     Image as ImageIcon,
+    KeyRound,
     Layers,
     Loader2,
     MoreHorizontal,
@@ -95,6 +97,7 @@ type BadgeKind =
     | "embedding"
     | "transcribing"
     | "failed"
+    | "protected"
     | "retrying"
     | "queued"
     | "unindexed";
@@ -186,7 +189,13 @@ function badgeOf(row: FileRow): BadgeKind {
     const s = statusOf(row);
     // A service was down (the parser, OCR on the GPU box, the Brain): the BE runs the job again by itself, so
     // this is not the operator's failure to act on (routes/ingest.ts failRetryable, lib/interruptedJobs.ts).
-    if (s === "failed") return metaOf(row).retryable === true ? "retrying" : "failed";
+    if (s === "failed") {
+        if (metaOf(row).retryable === true) return "retrying";
+        // A locked PDF (bank and depository statements arrive as email attachments) is not a fault of the system: the
+        // parser said so, and the only way out is the owner's — so it gets its own label, not a red "Failed".
+        const why = metaOf(row).reason;
+        return typeof why === "string" && /password-protected/i.test(why) ? "protected" : "failed";
+    }
     if (s === "processing") return "processing";
     if (s === "parsing") return "parsing";
     if (s === "embedding") return "embedding";
@@ -202,6 +211,16 @@ function badgeOf(row: FileRow): BadgeKind {
     // the operator waited on work that was already over.
     if (s === "done" || hasParseEvidence(row)) return "unindexed";
     return "queued";
+}
+/** A folder's name as shown: the ones the system creates are named in both languages, a user's own are shown as they are. */
+function folderTitle(name: string, ja: boolean): string {
+    if (!ja) return name;
+    const known: Record<string, string> = {
+        "Email attachments": "メールの添付ファイル",
+        transcripts: "文字起こし",
+        recordings: "録音",
+    };
+    return known[name] ?? name;
 }
 function folderLabel(row: FileRow): string {
     const folder = (row.folder || "").replace(/^\/+|\/+$/g, "");
@@ -285,6 +304,11 @@ function StatusBadge({ row, ja }: { row: FileRow; ja: boolean }) {
             label: ja ? "失敗" : "Failed",
             cls: "kb-badge-failed",
         },
+        protected: {
+            icon: <AlertCircle className="h-3 w-3" aria-hidden />,
+            label: ja ? "パスワード保護" : "Password-protected",
+            cls: "kb-badge-unindexed",
+        },
         retrying: {
             icon: <Clock className="h-3 w-3" aria-hidden />,
             label: ja ? "再試行待ち" : "Will retry",
@@ -312,7 +336,7 @@ function StatusBadge({ row, ja }: { row: FileRow; ja: boolean }) {
               ? ja
                   ? "処理は完了しましたが、索引された内容がありません（検索対象外）"
                   : "Processing finished but nothing was indexed — this file is not searchable"
-              : (kind === "failed" || kind === "retrying") && typeof reason === "string"
+              : (kind === "failed" || kind === "retrying" || kind === "protected") && typeof reason === "string"
                 ? reason
                 : b.label;
     return (
@@ -400,6 +424,11 @@ export function CorporateFilesKB({
     // processing → done (~10 s a page), so watch the list until this row is out of the in-progress statuses, then show the new
     // reading in the open viewer. Stops if the page is closed.
     const [rereadingId, setRereadingId] = useState<string | null>(null);
+    // Unlocking a password-protected PDF: the file whose dialog is open, whether a request is running, why the last one failed.
+    const [unlockTarget, setUnlockTarget] = useState<FileRow | null>(null);
+    const [unlockBusy, setUnlockBusy] = useState(false);
+    const [unlockError, setUnlockError] = useState<string | null>(null);
+    const [unlockNote, setUnlockNote] = useState<string | null>(null);
     const alive = useRef(true);
     useEffect(() => {
         alive.current = true;
@@ -407,6 +436,63 @@ export function CorporateFilesKB({
             alive.current = false;
         };
     }, []);
+    const openUnlock = (row: FileRow) => {
+        setUnlockError(null);
+        setUnlockTarget(row);
+    };
+    const closeUnlock = () => {
+        if (unlockBusy) return;
+        setUnlockTarget(null);
+        setUnlockError(null);
+    };
+
+    const submitUnlock = useCallback(
+        async (password: string, alsoOthers: boolean) => {
+            if (!opts || !unlockTarget) return;
+            setUnlockBusy(true);
+            setUnlockError(null);
+            try {
+                const res = await unlockFile(opts, unlockTarget.file_id, password, alsoOthers);
+                const name = unlockTarget.name;
+                setUnlockTarget(null); // the dialog (and the password in it) is gone from here on
+                const more = res.alsoUnlocked;
+                setUnlockNote(
+                    more > 0
+                        ? t(`Unlocked ${name} and ${more} more — reading them now.`, `${name} ほか ${more} 件のロックを解除しました。読み取り中です。`)
+                        : t(`Unlocked ${name} — reading it now.`, `${name} のロックを解除しました。読み取り中です。`),
+                );
+                // the rows move processing → done; watch the list until nothing is being read any more
+                for (let i = 0; i < 60 && alive.current; i += 1) {
+                    await new Promise((r) => setTimeout(r, 3000));
+                    const rows = await listFiles(opts);
+                    if (!alive.current) return;
+                    setFiles(rows.filter((r) => !INTERNAL_KINDS.has(r.kind)));
+                    if (!rows.some((r) => isBeingRead(r.meta))) {
+                        setUnlockNote(null);
+                        return;
+                    }
+                }
+            } catch (err) {
+                if (!alive.current) return;
+                const why = err instanceof Error ? err.message : "";
+                setUnlockError(
+                    why === "wrong_password"
+                        ? t("That password did not open this file. Check it and try again.", "このパスワードではファイルを開けませんでした。確認してもう一度お試しください。")
+                        : why === "parser_unavailable"
+                          ? t("The document reader is not reachable right now. Try again in a minute.", "文書リーダーに接続できません。しばらくしてからもう一度お試しください。")
+                          : why === "processing"
+                            ? t("This file is already being read.", "このファイルは既に処理中です。")
+                            : why === "original_missing"
+                              ? t("The stored original is gone — upload the file again.", "保存された原本がありません。もう一度アップロードしてください。")
+                              : t("Could not unlock the file.", "ロックを解除できませんでした。"),
+                );
+            } finally {
+                if (alive.current) setUnlockBusy(false);
+            }
+        },
+        [session?.token, product, unlockTarget], // eslint-disable-line react-hooks/exhaustive-deps
+    );
+
     const rereadRow = useCallback(
         async (row: FileRow) => {
             if (!opts) return;
@@ -519,8 +605,12 @@ export function CorporateFilesKB({
                 ? { id: cat, en: "", ja: "", test: (e: string) => e === String(cat).slice(4) }
                 : CATS[0]);
         const q = query.trim().toLowerCase();
+        // The top level shows the files that live at the root; a folder's files (email attachments, transcripts, recordings)
+        // show when that folder is opened. A search, or a status/date filter, looks across every folder.
+        const atRoot = folderFilter === "all" && !q && statusFilter === "all" && dateFilter === "all";
         let out = files.filter((f) => {
             if (!catDef.test(extOf(f), f)) return false;
+            if (atRoot && folderLabel(f) !== "—") return false;
             if (folderFilter !== "all" && folderLabel(f) !== folderFilter) return false;
             if (!inDateRange(f.created_at, dateFilter)) return false;
             if (statusFilter !== "all") {
@@ -528,7 +618,8 @@ export function CorporateFilesKB({
                 if (statusFilter === "processing") {
                     // work still coming, now or after a retry
                     if (!IN_FLIGHT_BADGES.has(badge) && badge !== "retrying") return false;
-                } else if (badge !== statusFilter) {
+                } else if (badge !== statusFilter && !(statusFilter === "failed" && badge === "protected")) {
+                    // a locked PDF is a file the system could not read, so the Failed filter still lists it
                     return false;
                 }
             }
@@ -695,7 +786,7 @@ export function CorporateFilesKB({
                         const badge = badgeOf(row);
                         if (!IN_FLIGHT_BADGES.has(badge)) {
                             // A finished job is not a success when it failed, or is waiting for a retry: say why.
-                            if (badge === "failed" || badge === "retrying") {
+                            if (badge === "failed" || badge === "retrying" || badge === "protected") {
                                 const why = metaOf(row).reason;
                                 setError(typeof why === "string" ? `${f.name}: ${why}` : messages.ingestFailed);
                             } else {
@@ -1153,13 +1244,69 @@ export function CorporateFilesKB({
             {/* Content grid — left list scrolls internally; right rail sticky on desktop */}
             <div className="kb-workspace grid grid-cols-12 items-start gap-6">
                 <main className="col-span-12 flex min-h-0 flex-col gap-3 lg:col-span-8">
+                    {unlockNote && (
+                        <div role="status" className="flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-sm text-emerald-900">
+                            <Loader2 className="h-4 w-4 animate-spin" aria-hidden />
+                            {unlockNote}
+                        </div>
+                    )}
+                    {!loading && files.length > 0 && folderFilter !== "all" && (
+                        <div className="flex items-center gap-2 text-sm text-slate-600" role="navigation" aria-label={t("Folder", "フォルダ")}>
+                            <button
+                                type="button"
+                                onClick={() => setFolderFilter("all")}
+                                className="rounded-full border border-slate-200 bg-white px-3 py-1 text-xs font-medium text-slate-600 transition hover:border-indigo-200 hover:text-indigo-700"
+                            >
+                                ← {t("All files", "すべてのファイル")}
+                            </button>
+                            <span className="text-slate-300" aria-hidden>/</span>
+                            <span className="inline-flex items-center gap-1.5 font-semibold text-slate-800">
+                                <FolderOpen className="h-4 w-4 text-indigo-500" aria-hidden />
+                                {folderTitle(folderFilter, ja)}
+                            </span>
+                            <span className="text-xs tabular-nums text-slate-400">
+                                {folders.find(([n]) => n === folderFilter)?.[1] ?? 0} {t("files", "件")}
+                            </span>
+                        </div>
+                    )}
+                    {!loading &&
+                        files.length > 0 &&
+                        folderFilter === "all" &&
+                        !query.trim() &&
+                        statusFilter === "all" &&
+                        dateFilter === "all" &&
+                        folders.length > 0 && (
+                            <div className="flex flex-wrap gap-2" role="list" aria-label={t("Folders", "フォルダ")}>
+                                {folders.map(([name, count]) => (
+                                    <button
+                                        key={name}
+                                        type="button"
+                                        role="listitem"
+                                        onClick={() => setFolderFilter(name)}
+                                        className="flex min-w-[11rem] items-center gap-3 rounded-2xl border border-slate-200/80 bg-white px-4 py-3 text-left shadow-sm transition hover:border-indigo-200 hover:shadow-md"
+                                    >
+                                        <span className="grid h-9 w-9 place-items-center rounded-xl bg-indigo-50 text-indigo-600">
+                                            <FolderOpen className="h-4 w-4" aria-hidden />
+                                        </span>
+                                        <span className="min-w-0">
+                                            <span className="block truncate text-sm font-semibold text-slate-800">{folderTitle(name, ja)}</span>
+                                            <span className="block text-xs tabular-nums text-slate-500">
+                                                {count} {t("files", "件")}
+                                            </span>
+                                        </span>
+                                    </button>
+                                ))}
+                            </div>
+                        )}
                     {loading ? (
                         <SkeletonFileList />
                     ) : files.length === 0 ? (
                         <EmptyKB onBrowse={() => fileInput.current?.click()} t={t} />
                     ) : shown.length === 0 ? (
                         <div className="rounded-2xl border border-slate-200/80 bg-white px-6 py-16 text-center text-sm text-slate-500">
-                            {t("No files match your filters.", "条件に一致するファイルがありません。")}
+                            {folderFilter === "all" && !query.trim() && statusFilter === "all" && dateFilter === "all" && folders.length > 0
+                                ? t("Everything is in the folders above — open one.", "ファイルはすべて上のフォルダにあります。開いてください。")
+                                : t("No files match your filters.", "条件に一致するファイルがありません。")}
                         </div>
                     ) : (
                         <>
@@ -1207,6 +1354,7 @@ export function CorporateFilesKB({
                                                     onDelete={() => setPendingDelete(r.file_id)}
                                                     onConfirmDelete={() => void removeOne(r.file_id)}
                                                     onCancelDelete={() => setPendingDelete(null)}
+                                                    onUnlock={badgeOf(r) === "protected" ? () => openUnlock(r) : undefined}
                                                     messages={messages}
                                                 />
                                             </li>
@@ -1230,6 +1378,7 @@ export function CorporateFilesKB({
                                             onDelete={() => setPendingDelete(r.file_id)}
                                             onConfirmDelete={() => void removeOne(r.file_id)}
                                             onCancelDelete={() => setPendingDelete(null)}
+                                            onUnlock={badgeOf(r) === "protected" ? () => openUnlock(r) : undefined}
                                             messages={messages}
                                         />
                                     </li>
@@ -1338,6 +1487,18 @@ export function CorporateFilesKB({
                     </button>
                 </aside>
             </div>
+
+            {unlockTarget && (
+                <UnlockDialog
+                    fileName={unlockTarget.name}
+                    otherLockedCount={files.filter((f) => f.file_id !== unlockTarget.file_id && badgeOf(f) === "protected").length}
+                    busy={unlockBusy}
+                    error={unlockError}
+                    ja={ja}
+                    onSubmit={(pw, also) => void submitUnlock(pw, also)}
+                    onClose={closeUnlock}
+                />
+            )}
 
             {/* Preview drawer */}
             <Sheet open={preview !== null} onOpenChange={(open) => !open && setPreview(null)}>
@@ -1462,6 +1623,7 @@ function FileExplorerRow({
     onDelete,
     onConfirmDelete,
     onCancelDelete,
+    onUnlock,
     messages,
 }: {
     row: FileRow;
@@ -1469,6 +1631,8 @@ function FileExplorerRow({
     t: (en: string, ja: string) => string;
     selected: boolean;
     confirming: boolean;
+    /** Present only for a password-protected PDF: opens the password dialog. */
+    onUnlock?: () => void;
     onOpen: () => void;
     onToggleSelect: () => void;
     onAsk: () => void;
@@ -1541,6 +1705,16 @@ function FileExplorerRow({
 
                 <div className="flex items-center justify-between gap-2 sm:justify-end">
                     <StatusBadge row={row} ja={ja} />
+                    {onUnlock && !confirming && (
+                        <button
+                            type="button"
+                            onClick={onUnlock}
+                            className="inline-flex shrink-0 items-center gap-1 rounded-full border border-amber-300 bg-amber-50 px-2.5 py-1 text-[11px] font-semibold text-amber-800 transition hover:bg-amber-100"
+                        >
+                            <KeyRound className="h-3 w-3" aria-hidden />
+                            {t("Unlock", "ロック解除")}
+                        </button>
+                    )}
                     {!confirming ? (
                         <div className="flex items-center gap-1 opacity-100 sm:opacity-0 sm:transition-opacity sm:group-hover:opacity-100 sm:group-focus-within:opacity-100">
                             <RowBtn label={t("Preview", "プレビュー")} onClick={onOpen}>

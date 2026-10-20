@@ -23,6 +23,7 @@ import { createHash } from "node:crypto";
 import { openMirrorStore } from "../localFirst/index.ts";
 import type { Product } from "../product.ts";
 import * as gmail from "./gmail.ts";
+import { createLimiter } from "./syncLimits.ts";
 
 export const EMAIL_ATTACHMENT_FOLDER = "/Email attachments";
 const MAX_PER_MESSAGE = 20;
@@ -43,13 +44,36 @@ export function attachmentFileId(messageId: string, filename: string, size: numb
     return `att_${h.slice(0, 20)}`;
 }
 
-function worthIngesting(filename: string, mime: string, size: number): boolean {
+/**
+ * Mail decoration, by name: banners, logos, headers, social icons, spacers, "Top.png". Newsletters and corporate mail carry
+ * a dozen of these each, and they have no text worth indexing (they showed up in Files as "Page 1 could not be read").
+ */
+const DECORATIVE_IMAGE_NAME =
+    /(banner|logo|header|footer|spacer|icon|signature|emoji|facebook|twitter|linkedin|instagram|youtube|whatsapp|badge|button|divider|background|pixel|social|app-?store|play-?store|(^|[-_ ])(top|bottom|bg|do|go)\.(png|jpe?g|gif)$|[a-z]top\.(png|jpe?g|gif)$)/i;
+/** "image.png", "img3.jpg", "photo.jpeg": the placeholder names mail clients give pasted pictures. */
+const GENERIC_IMAGE_NAME = /^(image|img|photo|picture|pic)\d*\.(png|jpe?g|gif|webp)$/i;
+/** Below this a decoratively named image is decoration; above it, a picture someone really sent. */
+const MAX_DECORATIVE_IMAGE_BYTES = 120 * 1024;
+
+export function worthIngesting(filename: string, mime: string, size: number): boolean {
     if (!filename.trim() || size < MIN_BYTES) return false;
     if (mime.toLowerCase().startsWith("image/") || IMAGE_NAME.test(filename)) {
         if (size < MIN_IMAGE_BYTES) return false;
         if (OUTLOOK_SIGNATURE_NAME.test(filename) && size < MIN_SIGNATURE_IMAGE_BYTES) return false;
+        if ((DECORATIVE_IMAGE_NAME.test(filename) || GENERIC_IMAGE_NAME.test(filename)) && size < MAX_DECORATIVE_IMAGE_BYTES) return false;
     }
     return true;
+}
+
+/**
+ * The same file attached to several mails (a monthly statement forwarded, a PDF in every reply of a thread) is stored once:
+ * same name and same size as one already in the folder. `known` holds `name|size` keys of the files already stored.
+ */
+export function attachmentKey(filename: string, size: number): string {
+    return `${filename.trim().toLowerCase()}|${size}`;
+}
+export function isDuplicateAttachment(known: ReadonlySet<string>, filename: string, size: number): boolean {
+    return known.has(attachmentKey(filename, size));
 }
 
 function isForwardedMessage(filename: string, mime: string): boolean {
@@ -165,7 +189,24 @@ export async function ingestImapAttachments(
 }
 
 /** Gmail: bytes cost an API call each, so skip anything already ingested BEFORE downloading. */
-export async function ingestGmailAttachments(
+/**
+ * At most two threads' attachments are fetched at once. Each call is fire-and-forget, so a backfill (or a busy delta) used
+ * to start dozens in parallel and Gmail answered the burst with 403 rate-limit errors for everything else.
+ */
+const attachmentSlots = createLimiter(Number(process.env.SHINRAI_EMAIL_ATTACHMENT_PARALLEL) || 2);
+
+export function ingestGmailAttachments(
+    tenant: string,
+    product: Product,
+    accessToken: string,
+    detail: gmail.InboxThreadDetail,
+): Promise<void> {
+    // Nothing to fetch: do not take a slot (most threads carry no attachment).
+    if (!detail.messages.some((m) => (m.attachments?.length ?? 0) > 0)) return Promise.resolve();
+    return attachmentSlots(() => ingestGmailAttachmentsNow(tenant, product, accessToken, detail));
+}
+
+async function ingestGmailAttachmentsNow(
     tenant: string,
     product: Product,
     accessToken: string,
@@ -177,6 +218,10 @@ export async function ingestGmailAttachments(
         if (!detail.messages.some((m) => (m.attachments?.length ?? 0) > 0)) return;
         const { ingestDocumentBytes, isSupportedDocumentName } = await ingestRoute();
         const h = openMirrorStore(tenant, product);
+        // name|size of what the folder already holds: the same file attached to another mail is not stored again
+        const storedKeys = new Set(
+            h.listFiles().filter((f) => f.folder === EMAIL_ATTACHMENT_FOLDER).map((f) => attachmentKey(f.name, f.size_bytes)),
+        );
         for (const m of detail.messages) {
             let taken = 0;
             for (const a of m.attachments ?? []) {
@@ -188,6 +233,7 @@ export async function ingestGmailAttachments(
                 }
                 const fileId = attachmentFileId(m.message_id, a.filename, a.size);
                 if (h.getFile(fileId)) continue;
+                if (isDuplicateAttachment(storedKeys, a.filename ?? "", a.size)) continue;
                 taken += 1;
                 const bytes = await gmail.getAttachmentBytes(accessToken, m.message_id, a.attachment_id);
                 if (!bytes) continue;

@@ -23,7 +23,7 @@ import { useGoogleMailConnect } from "@/components/mail/MailProviderConnectCard"
 import { fetchMailProviderStatus } from "@/lib/mailProviders";
 import {
     Inbox, Send, FileText, Trash2, Tag, Sparkles,
-    Search, ChevronDown,
+    Search, ChevronDown, ChevronLeft, ChevronRight,
 } from "lucide-react";
 import { SiGmail } from "react-icons/si";
 import {
@@ -35,6 +35,7 @@ import {
     fetchInboxBriefing,
     listInboxLabels,
     listInboxThreads,
+    listInboxPage,
     markInboxThreadRead,
     summarizeInboxThread,
     RateLimitedError,
@@ -57,9 +58,14 @@ import {
     useEmailBucket,
     WORK_TO_SMART,
     labelOf,
+    sortNewestFirst,
 } from "@/lib/email-view";
 
 const EMAIL_ACTIONS = new Set(["email_send_new_draft", "email_send_reply_draft"]);
+/** Threads per page, like Gmail. The pager moves through the whole synced inbox, however many threads it holds. */
+const INBOX_PAGE_SIZE = 50;
+/** A filtered view (a bucket, an insight) needs every thread, so it reads the inbox in chunks of this size. */
+const INBOX_FETCH_CHUNK = 500;
 
 /* ── preset sample content (fallback so the design renders before a mailbox is connected) ── */
 type ViewThread = {
@@ -244,6 +250,8 @@ function EmailPageInner() {
     const [selectedId, setSelectedId] = useState<string | null>(null);
     const [thread, setThread] = useState<InboxThreadDetail | null>(null);
     const [loading, setLoading] = useState(true);
+    // The mail service could not be reached at all: say so, never fall back to sample mail as if it were the mailbox.
+    const [loadFailed, setLoadFailed] = useState(false);
     const [rateLimited, setRateLimited] = useState(false);
     const [detailLoading, setDetailLoading] = useState(false);
     const [detailError, setDetailError] = useState<string | null>(null);
@@ -256,6 +264,10 @@ function EmailPageInner() {
     const [activeLabel, setActiveLabel] = useState<string | null>(null);
     // E1 — real triage buckets for the hero chips (deterministic, fail-soft null).
     const [triage, setTriage] = useState<InboxTriage | null>(null);
+    // Gmail-style paging. Plain "All Threads" pages on the server (offset); a filtered view loads every thread and pages
+    // its filtered list here, so "Needs reply" shows ALL of them across its pages, not just those on one inbox page.
+    const [pageIndex, setPageIndex] = useState(0);
+    const [inboxTotal, setInboxTotal] = useState(0);
     // E4 — the grounded morning briefing + the smart-bucket filter it drives.
     const [briefing, setBriefing] = useState<InboxBriefing | null>(null);
     // A6 — the active bucket lives in the SIDEBAR rail (lib/email-view), so the
@@ -264,6 +276,9 @@ function EmailPageInner() {
     // A4 — Mission Control: an insight can also scope the list, to the exact
     // threads that insight was counted from.
     const [insightFilter, setInsightFilter] = useState<string[] | null>(null);
+    const serverPaged = folder === "inbox" && !activeLabel && bucket === "all" && !insightFilter;
+    // -1: this view loads everything and pages locally; otherwise the offset of the page the server is asked for.
+    const fetchOffset = serverPaged ? pageIndex * INBOX_PAGE_SIZE : -1;
     const [insightAnchor, setInsightAnchor] = useState<string | null>(null);
     const [openActionCount, setOpenActionCount] = useState(0);
     // "Meetings" and "Tasks" are DERIVED sets, not classifications: a thread is in
@@ -295,6 +310,7 @@ function EmailPageInner() {
         if (!apiOpts || blocked) return;
         setLoading(true);
         setRateLimited(false);
+        setLoadFailed(false);
         try {
             let status;
             try {
@@ -316,12 +332,38 @@ function EmailPageInner() {
             }
 
             try {
+                const loadThreads = async (): Promise<{ threads: InboxThreadSummary[]; total: number }> => {
+                    if (fetchOffset >= 0) {
+                        return listInboxPage(apiOpts, {
+                            limit: INBOX_PAGE_SIZE,
+                            offset: fetchOffset,
+                            folder,
+                            label: activeLabel ?? undefined,
+                        });
+                    }
+                    // Filtered view: read the whole inbox, chunk by chunk, until the server says there is no more.
+                    const all: InboxThreadSummary[] = [];
+                    let total = 0;
+                    for (;;) {
+                        const part = await listInboxPage(apiOpts, {
+                            limit: INBOX_FETCH_CHUNK,
+                            offset: all.length,
+                            folder,
+                            label: activeLabel ?? undefined,
+                        });
+                        total = part.total;
+                        all.push(...part.threads);
+                        if (part.threads.length === 0 || all.length >= total) break;
+                    }
+                    return { threads: all, total: all.length };
+                };
                 const [list, tri] = await Promise.all([
-                    listInboxThreads(apiOpts, 50, folder, activeLabel ?? undefined),
-                    getInboxTriage(apiOpts, 50, folder).catch(() => null),
+                    loadThreads(),
+                    getInboxTriage(apiOpts, INBOX_PAGE_SIZE, folder).catch(() => null),
                     refreshPending(),
                 ]);
-                setThreads(list);
+                setThreads(list.threads);
+                setInboxTotal(list.total);
                 setTriage(tri);
             } catch (err) {
                 if (err instanceof RateLimitedError) {
@@ -332,6 +374,7 @@ function EmailPageInner() {
                 setTriage(null);
             }
         } catch {
+            setLoadFailed(true);
             setConnected(false);
             setAccountLabel(null);
             setThreads([]);
@@ -341,7 +384,7 @@ function EmailPageInner() {
         } finally {
             setLoading(false);
         }
-    }, [apiOpts, blocked, folder, activeLabel, refreshPending]);
+    }, [apiOpts, blocked, folder, activeLabel, fetchOffset, refreshPending]);
 
     const mailConnect = useGoogleMailConnect(
         apiOpts,
@@ -480,17 +523,18 @@ function EmailPageInner() {
                 urgent: c?.urgent ?? 0,
                 "waiting-on": c?.waiting_on ?? 0,
                 approvals: c?.approvals ?? 0,
+                finance: c?.finance ?? 0,
                 "team-updates": c?.team_updates ?? 0,
                 newsletters: c?.newsletters ?? 0,
                 fyi: c?.fyi ?? 0,
                 meetings: meetingThreadIds.length,
                 tasks: actionThreadIds.length,
             },
-            unread: threads.filter((t) => t.unread).length,
-            total: threads.length,
+            unread: briefing?.unread ?? threads.filter((t) => t.unread).length,
+            total: serverPaged ? inboxTotal : (briefing?.scanned ?? threads.length),
             labels: labels.map((l) => ({ id: l.id, name: l.name })),
         });
-    }, [connected, briefing, threads, labels, meetingThreadIds, actionThreadIds]);
+    }, [connected, briefing, threads, labels, meetingThreadIds, actionThreadIds, serverPaged, inboxTotal]);
 
     // Clear the rail when the Email page unmounts so a stale badge never
     // outlives the page that produced it.
@@ -565,10 +609,16 @@ function EmailPageInner() {
             if (!apiOpts) return;
             await archiveInboxThread(apiOpts, threadId);
             setThreads((prev) => prev.filter((t) => t.thread_id !== threadId));
+            setInboxTotal((n) => Math.max(0, n - 1));
             setSelectedId(null);
         },
         [apiOpts],
     );
+    // Another folder, bucket or insight is another list: back to its first page.
+    useEffect(() => {
+        setPageIndex(0);
+    }, [folder, activeLabel, bucket, insightFilter]);
+
     const handleFolderSelect = useCallback((next: EmailFolderId) => {
         setFolder(next);
         setSelectedId(null);
@@ -587,7 +637,9 @@ function EmailPageInner() {
     );
 
     // Preview sample content only before a mail provider is connected.
-    const usingPreview = !connected;
+    // Sample mail only for a mailbox that is KNOWN not to be connected: not while the first answer is still on its way (that flashed
+    // demo data for as long as the server took), and not when the service could not be reached.
+    const usingPreview = !connected && !loading && !loadFailed;
 
 
     // Greeting resolves after mount: the server has no clock for the user's
@@ -640,6 +692,7 @@ function EmailPageInner() {
             urgent: { en: "Urgent", ja: "緊急" },
             "waiting-on": { en: "Waiting On", ja: "返信待ち" },
             approvals: { en: "Approvals", ja: "承認" },
+            finance: { en: "Finance", ja: "金融・お支払い" },
             meetings: { en: "Meetings", ja: "会議" },
             tasks: { en: "Tasks", ja: "タスク" },
             "team-updates": { en: "Team Updates", ja: "チーム更新" },
@@ -655,10 +708,10 @@ function EmailPageInner() {
         return e ? (locale === "ja" ? e.ja : e.en) : "Inbox";
     }, [bucket, labels, locale]);
 
-    // Sort real threads by urgency: urgent first, then normal, then low.
+    // Newest first, always: every view (All Threads, Needs reply, Urgent, a label, an insight) is in date-time order. Urgency is shown
+    // on each row as a chip; it no longer reorders the list.
     // E4 — the smart-bucket chip filters BEFORE sorting. Buckets are multi-label,
     // so "Urgent" shows every urgent thread, not only those whose primary is urgent.
-    const urgencyOrder: Record<string, number> = { urgent: 0, normal: 1, low: 2 };
     const sortedThreads = useMemo(() => {
         if (usingPreview) return threads;
         let filtered = threads;
@@ -685,11 +738,7 @@ function EmailPageInner() {
             const set = new Set(insightFilter);
             filtered = filtered.filter((t) => set.has(t.thread_id));
         }
-        return [...filtered].sort((a, b) => {
-            const ua = urgencyOrder[a.triage?.urgency ?? "normal"] ?? 1;
-            const ub = urgencyOrder[b.triage?.urgency ?? "normal"] ?? 1;
-            return ua - ub;
-        });
+        return sortNewestFirst(filtered);
     }, [threads, usingPreview, bucket, insightFilter, meetingThreadIds, actionThreadIds]);
 
     // The reader follows the list being shown: a thread the list does not contain is replaced by the list's first
@@ -702,9 +751,16 @@ function EmailPageInner() {
         );
     }, [usingPreview, connected, sortedThreads]);
 
+    // A filtered view pages its filtered list here; the plain inbox already holds just its page.
+    const pageThreads = serverPaged || usingPreview ? sortedThreads : sortedThreads.slice(pageIndex * INBOX_PAGE_SIZE, (pageIndex + 1) * INBOX_PAGE_SIZE);
+    const listTotal = serverPaged ? inboxTotal : sortedThreads.length;
+    const rangeFrom = listTotal === 0 ? 0 : pageIndex * INBOX_PAGE_SIZE + 1;
+    const rangeTo = Math.min(listTotal, pageIndex * INBOX_PAGE_SIZE + pageThreads.length);
+    const hasPrev = pageIndex > 0;
+    const hasNext = (pageIndex + 1) * INBOX_PAGE_SIZE < listTotal;
     const viewThreads: ViewThread[] = usingPreview
         ? SAMPLE_THREADS
-        : sortedThreads.map((t) => ({
+        : pageThreads.map((t) => ({
               id: t.thread_id,
               initials: initialsOf(t.from),
               from: cleanName(t.from),
@@ -775,10 +831,12 @@ function EmailPageInner() {
                 { label: "Waiting on", count: String(triage.counts.waiting_on), variant: "waiting_on" as const },
                 { label: "FYI", count: String(triage.counts.fyi), variant: "fyi" as const },
             ]
-          : [
-                { label: "Unread", count: String(unreadCount), variant: "needs_reply" as const },
-                { label: "Inbox", count: String(threads.length), variant: "fyi" as const },
-            ];
+          : loading || loadFailed
+            ? [] // nothing real to count yet: no zeros, no sample numbers
+            : [
+                  { label: "Unread", count: String(unreadCount), variant: "needs_reply" as const },
+                  { label: "Inbox", count: String(threads.length), variant: "fyi" as const },
+              ];
 
     if (blocked) return <FeatureUnavailablePage />;
 
@@ -840,6 +898,15 @@ function EmailPageInner() {
                 </div>
             )}
 
+            {loadFailed && (
+                <p role="alert" className="mb-4 flex flex-wrap items-center gap-3 rounded-xl border border-rose-200 bg-rose-50 px-4 py-2 text-sm text-rose-800">
+                    {locale === "ja" ? "メールサービスに接続できません。" : "Could not reach the mail service."}
+                    <button type="button" onClick={() => void refresh()} className="rounded-full border border-rose-300 bg-white px-3 py-0.5 text-xs font-semibold text-rose-800 hover:bg-rose-100">
+                        {locale === "ja" ? "再試行" : "Try again"}
+                    </button>
+                </p>
+            )}
+
             {rateLimited && (
                 <p className="mb-4 rounded-xl border border-amber-200 bg-amber-50 px-4 py-2 text-sm text-amber-800">
                     {messages.mailRateLimited}
@@ -885,14 +952,45 @@ function EmailPageInner() {
                             <div className="flex items-center gap-2 text-sm font-semibold text-slate-700">
                                 <Inbox className="h-4 w-4" /> {bucketTitle}
                                 <span className="rounded-full bg-indigo-50 px-1.5 text-[10px] text-indigo-600">
-                                    {viewThreads.length}
+                                    {usingPreview ? viewThreads.length : listTotal}
                                 </span>
                             </div>
-                            {!usingPreview && briefing?.grounded_on.mailbox && (
-                                <span className="truncate text-[11px] text-slate-400">
-                                    {briefing.grounded_on.mailbox}
-                                </span>
-                            )}
+                            <div className="flex min-w-0 items-center gap-2">
+                                {!usingPreview && briefing?.grounded_on.mailbox && (
+                                    <span className="hidden truncate text-[11px] text-slate-400 xl:inline">
+                                        {briefing.grounded_on.mailbox}
+                                    </span>
+                                )}
+                                {!usingPreview && listTotal > 0 && (
+                                    <div className="flex shrink-0 items-center gap-1 text-[12px] text-slate-500" role="navigation" aria-label={locale === "ja" ? "ページ" : "Pages"}>
+                                        <span className="tabular-nums">
+                                            {locale === "ja"
+                                                ? `${listTotal} 件中 ${rangeFrom}–${rangeTo} 件`
+                                                : `${rangeFrom}–${rangeTo} of ${listTotal}`}
+                                        </span>
+                                        <button
+                                            type="button"
+                                            disabled={!hasPrev || loading}
+                                            onClick={() => setPageIndex((i) => Math.max(0, i - 1))}
+                                            aria-label={locale === "ja" ? "前のページ" : "Newer"}
+                                            title={locale === "ja" ? "前のページ" : "Newer"}
+                                            className="grid h-7 w-7 place-items-center rounded-full text-slate-600 transition hover:bg-slate-100 disabled:cursor-default disabled:opacity-30 disabled:hover:bg-transparent"
+                                        >
+                                            <ChevronLeft className="h-4 w-4" />
+                                        </button>
+                                        <button
+                                            type="button"
+                                            disabled={!hasNext || loading}
+                                            onClick={() => setPageIndex((i) => i + 1)}
+                                            aria-label={locale === "ja" ? "次のページ" : "Older"}
+                                            title={locale === "ja" ? "次のページ" : "Older"}
+                                            className="grid h-7 w-7 place-items-center rounded-full text-slate-600 transition hover:bg-slate-100 disabled:cursor-default disabled:opacity-30 disabled:hover:bg-transparent"
+                                        >
+                                            <ChevronRight className="h-4 w-4" />
+                                        </button>
+                                    </div>
+                                )}
+                            </div>
                         </div>
                         <ul className="max-h-[70vh] divide-y divide-slate-100 overflow-y-auto overscroll-contain lg:max-h-[calc(100vh-16rem)]">
                             {viewThreads.map((t) => {

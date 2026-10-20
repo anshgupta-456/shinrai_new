@@ -15,6 +15,7 @@ register_mint_tool(
         "starts_at": {"type": "string", "description": "New start, ISO-8601 with timezone (optional)."},
         "ends_at": {"type": "string", "description": "New end, ISO-8601 with timezone (optional)."},
         "location": {"type": "string", "description": "New location (optional)."},
+        "attendees": {"type": "string", "description": "Attendee emails, comma-separated, ONLY when the guest list changes (optional)."},
         "notes": {"type": "string", "description": "What changed and why."},
     },
     required=["event_id", "notes"],

@@ -23,6 +23,11 @@ import { mergeDrawingLabel, scanThreadForDrawings } from "../drawingEmailHook.ts
 import { catchUpEmailBrainIndex } from "./emailBrainIndex.ts";
 import { autoDraftReplies } from "./replyDraft.ts";
 import { ingestGmailAttachments } from "./emailAttachmentIngest.ts";
+import { opineNeedsReply } from "./aiOpinion.ts";
+import { warmSmartCache } from "./smartCache.ts";
+import { noteCalendarSynced } from "./calendarFreshness.ts";
+import { mailboxAddress } from "./mailbox.ts";
+import { backfillSettings, backfillStep, withRateLimitRetry, type BackfillState } from "./backfill.ts";
 import { createInFlightGuard, createLimiter, DeadlineExceeded, withDeadline } from "./syncLimits.ts";
 import type { ShinraiHandle } from "../../types/shinraiDb.d.ts";
 
@@ -84,6 +89,8 @@ export function upsertThreadDetail(
             snippet: m.body_text.slice(0, 200),
             body_text: m.body_text,
             body_html: m.body_html ?? "",
+            // A full fetch knows the attachments: '[]' (none) is a fact, not "unknown", so the reader need not ask Gmail again.
+            attachments: JSON.stringify(m.attachments ?? []),
         });
     }
     // Fire-and-forget: this thread is now pending for the Brain (its newest message moved), and the catch-up
@@ -111,7 +118,11 @@ export async function syncInboxOnce(
     const account = h.getEmailAccount(ACCOUNT_ID);
     const state = (() => {
         try {
-            return JSON.parse(account?.sync_state || "{}") as { history_id?: string; pending_thread_ids?: string[] };
+            return JSON.parse(account?.sync_state || "{}") as {
+                history_id?: string;
+                pending_thread_ids?: string[];
+                backfill?: BackfillState;
+            };
         } catch {
             return {};
         }
@@ -184,10 +195,79 @@ export async function syncInboxOnce(
         sync_state: JSON.stringify({
             history_id: nextHistoryId,
             ...(pending.length > 0 ? { pending_thread_ids: pending } : {}),
+            // The older-mail walk lives in the same JSON: dropping it here would restart it every tick.
+            ...(state.backfill ? { backfill: state.backfill } : {}),
             synced_at: new Date().toISOString(),
         }),
     });
     return { mode, threads_synced: fetched, history_id: nextHistoryId };
+}
+
+/**
+ * Older mail: walk the last SHINRAI_BACKFILL_DAYS days (default 90, no cap on the number of threads) a few full
+ * threads per tick, after the first sync has set the delta cursor. Returns the log fragment ("" when idle).
+ * Throws only when the walk made no progress at all because Gmail refused (so the tick log shows why).
+ */
+export async function backfillInboxOnce(
+    tenantId: string,
+    product: Product,
+    opts?: { token?: string; env?: NodeJS.ProcessEnv },
+): Promise<string> {
+    const { days, perTick, budgetMs, pauseMs } = backfillSettings(opts?.env);
+    if (days === 0) return "";
+    const h = openMirrorStore(tenantId, product);
+    const account = h.getEmailAccount(ACCOUNT_ID);
+    let state: { history_id?: string; backfill?: BackfillState; [k: string]: unknown };
+    try {
+        state = JSON.parse(account?.sync_state || "{}");
+    } catch {
+        return "";
+    }
+    // The first sync (and its cursor) comes first: this walk must never race it for the same threads.
+    if (!state.history_id) return "";
+    if (state.backfill?.done && state.backfill.days === days) return "";
+
+    const token = opts?.token ?? (await getGoogleAccessToken(tenantId, product)).accessToken;
+    const startedMs = Date.now();
+    const result = await backfillStep(
+        state.backfill,
+        days,
+        {
+            listPage: (pageToken) => gmail.listThreadIdsPage(token, { days, pageToken }),
+            hasBodies: (id) => h.listThreadMessages(id).length > 0,
+            fetchAndStore: async (id) => {
+                try {
+                    const detail = await withRateLimitRetry(() => gmail.getThread(token, id));
+                    upsertThreadDetail(h, detail, { tenantId, product, accessToken: token });
+                    return "stored";
+                } catch (err) {
+                    if ((err as { status?: number }).status === 404) return "gone";
+                    throw err;
+                }
+            },
+            now: () => new Date().toISOString(),
+            shouldStop: () => Date.now() - startedMs > budgetMs,
+            pause: () => (pauseMs > 0 ? new Promise<void>((r) => setTimeout(r, pauseMs)) : Promise.resolve()),
+        },
+        perTick,
+    );
+    // Re-read the row: the delta sync of this same tick rewrote sync_state, and only `backfill` is ours to change.
+    let latest: Record<string, unknown> = {};
+    try {
+        latest = JSON.parse(h.getEmailAccount(ACCOUNT_ID)?.sync_state || "{}");
+    } catch {
+        /* keep {} */
+    }
+    h.upsertEmailAccount({
+        account_id: ACCOUNT_ID,
+        address: account?.address ?? "",
+        provider: "google",
+        sync_state: JSON.stringify({ ...latest, backfill: result.state }),
+    });
+    const s = result.state;
+    const left = s.done ? "done" : `${(s.ids ?? []).length}${s.listed_all ? "" : "+"} queued`;
+    if (result.error && result.stored === 0) throw result.error;
+    return `backfill ${days}d: +${result.stored} (${s.stored ?? 0} stored, ${left})${result.error ? ` · stopped: ${result.error.message.slice(0, 300)}` : ""}`;
 }
 
 /** One calendar sync cycle (windowed snapshot — Google is the source of truth). */
@@ -222,6 +302,7 @@ export async function syncCalendarOnce(
             }),
         });
     }
+    noteCalendarSynced(tenantId, product);
     return events.length;
 }
 
@@ -231,6 +312,8 @@ export interface MailboxTickSteps {
     sync(): Promise<string>;
     triage(): Promise<{ triaged: number; suggested: number }>;
     catchUp(): Promise<unknown>;
+    /** Older-mail walk (backfill.ts), after the sync so the delta cursor exists; resolves to a log fragment. */
+    backfill?(): Promise<string>;
     /** Background reply drafts (replyDraft.ts autoDraftReplies); last, so the Brain already holds the newest mail. */
     draft?(): Promise<{ drafted: number }>;
     log(msg: string): void;
@@ -258,6 +341,14 @@ export async function runMailboxTick(
         steps.log(`${label}: ${opts.failurePrefix} (isolated): ${(err as Error).message?.slice(0, 200)}`);
     }
     let tri = "";
+    if (steps.backfill) {
+        try {
+            const b = await steps.backfill();
+            if (b) tri += ` · ${b}`;
+        } catch (err) {
+            steps.log(`${label}: backfill paused (isolated): ${(err as Error).message?.slice(0, 200)}`);
+        }
+    }
     if (opts.triage) {
         try {
             const tr = await steps.triage();
@@ -286,6 +377,33 @@ export async function runMailboxTick(
 }
 
 const triageOn = () => process.env.SHINRAI_TRIAGE_ENABLED !== "0";
+
+/**
+ * One model slot per mailbox per tick: triage the newest mail, then put the model's yes/no to the few threads the rules
+ * could not place (aiOpinion.ts). The opinion pass never throws and never delays triage's result.
+ */
+async function triageAndOpine(tenantId: string, product: Product) {
+    const triaged = await triageInboxOnce(tenantId, product);
+    await opineNeedsReply(tenantId, product);
+    await warmMailbox(tenantId, product);
+    return triaged;
+}
+
+/**
+ * Classify the whole mailbox ahead of the next page load (smartCache.ts), in small chunks that let requests through. Cheap when
+ * little changed: only threads the sync touched are recomputed. Never throws.
+ */
+export async function warmMailbox(tenantId: string, product: Product): Promise<void> {
+    try {
+        const h = openMirrorStore(tenantId, product);
+        const started = Date.now();
+        const held = await warmSmartCache(h, { ns: `${tenantId}:${product}`, myAddress: mailboxAddress(h), chunk: 100 });
+        const took = Date.now() - started;
+        if (took > 1500) log(`${tenantId}/${product}: inbox classification warmed (${held} threads, ${took} ms)`);
+    } catch (err) {
+        log(`${tenantId}/${product}: inbox warm-up skipped (isolated): ${(err as Error).message?.slice(0, 160)}`);
+    }
+}
 
 let loopStarted = false;
 
@@ -332,7 +450,8 @@ export function startSyncLoop(): void {
                                 ]);
                                 return `inbox ${r.mode} ${r.threads_synced} threads · calendar ${cal} events`;
                             },
-                            triage: () => modelTurn(() => triageInboxOnce(ns.tenant_id, ns.product)),
+                            backfill: () => backfillInboxOnce(ns.tenant_id, ns.product),
+                            triage: () => modelTurn(() => triageAndOpine(ns.tenant_id, ns.product)),
                             // Whether or not this tick synced: threads an earlier Brain outage left unindexed get another try.
                             catchUp: () => catchUpEmailBrainIndex(ns.tenant_id, ns.product),
                             draft: () => modelTurn(() => autoDraftReplies(ns.tenant_id, ns.product)),
@@ -357,7 +476,7 @@ export function startSyncLoop(): void {
                                 const r = await syncImapInboxOnce(ns.tenant_id, ns.product);
                                 return `imap ${r.mode} ${r.messages_synced} messages`;
                             },
-                            triage: () => modelTurn(() => triageInboxOnce(ns.tenant_id, ns.product)),
+                            triage: () => modelTurn(() => triageAndOpine(ns.tenant_id, ns.product)),
                             catchUp: () => catchUpEmailBrainIndex(ns.tenant_id, ns.product),
                             draft: () => modelTurn(() => autoDraftReplies(ns.tenant_id, ns.product)),
                             log,

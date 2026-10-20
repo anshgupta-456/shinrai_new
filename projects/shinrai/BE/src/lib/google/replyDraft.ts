@@ -35,6 +35,8 @@ import { replyDraftSig, buildMessages } from "../prompts.ts";
 import { emailThreadDocumentId } from "./emailBrainIndex.ts";
 import { mailboxAddress } from "./mailbox.ts";
 import { classifyThread, isMachineSender } from "./smartInbox.ts";
+import { knownCorrespondents } from "./correspondents.ts";
+import { aiOpinionsFor } from "./aiOpinion.ts";
 import { bareAddress, sameAddress } from "./triage.ts";
 
 export type ReplyLanguage = "ja" | "en";
@@ -796,7 +798,9 @@ export async function autoDraftReplies(
         const me = mailboxAddress(openCredentialStore(tenant, product));
         const now = deps.now();
         if (attachmentsInFlight(h.listFiles(), now)) return result;
-        for (const t of h.listInboxThreads(20)) {
+        const recent = h.listInboxThreads(20);
+        const opinions = aiOpinionsFor(h, recent.map((x) => x.thread_id));
+        for (const t of recent) {
             if (result.drafted >= cap) break;
             const messages = h.listThreadMessages(t.thread_id);
             const newest = messages.at(-1);
@@ -804,7 +808,15 @@ export async function autoDraftReplies(
             const sent = Date.parse(newest.sent_at);
             const age = now.getTime() - sent;
             if (!Number.isFinite(sent) || age > AUTO_DRAFT_MAX_AGE_MS || age < AUTO_DRAFT_SETTLE_MS) continue;
-            const smart = classifyThread({ thread: t, messages, myAddress: me, nowIso: now.toISOString() });
+            const smart = classifyThread({
+                thread: t,
+                messages,
+                myAddress: me,
+                nowIso: now.toISOString(),
+                // the same evidence the inbox list uses, so a draft is prepared for exactly the mail the list shows
+                correspondents: knownCorrespondents(h, `${tenant}:${product}`, me),
+                aiNeedsReply: opinions.get(t.thread_id) ?? null,
+            });
             if (!smart.buckets.includes("needs_reply")) continue;
             if (h.getEmailAiCache(newest.message_id)?.is_spam === 1) continue;
             if (store.getEmailReplyDraft(newest.message_id) !== null) continue;

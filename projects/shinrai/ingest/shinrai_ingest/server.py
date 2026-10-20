@@ -18,7 +18,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
 from fastapi.concurrency import run_in_threadpool
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 
 from shinrai_ingest.adapters.odl_tables import OdlTableParser, append_table_sections
 from shinrai_ingest.adapters.unlimited_ocr import markdown_to_page_segments
@@ -42,6 +42,7 @@ from shinrai_ingest.parser_router import ParserRouter
 from shinrai_ingest.sections import assign_sections, build_sections
 from shinrai_ingest.table_rows import expand_table_row_chunks
 from shinrai_ingest.types import ParsedDocument, Section
+from shinrai_ingest.unlock import WrongPassword, unlock_pdf
 
 logger = logging.getLogger("shinrai-ingest")
 
@@ -162,6 +163,44 @@ def build_app(
         return JSONResponse(
             status_code=500,
             content={"error": {"en": "internal ingest error", "ja": "内部エラー"}},
+        )
+
+    @app.post("/unlock")
+    async def unlock(request: Request):
+        """A password-protected PDF + the owner's password → an UNLOCKED COPY of the PDF (unlock.py). The caller then runs it through
+        the normal reading job, so every lane (text, tables, OCR, page render) reads an ordinary PDF. The password is used in this
+        call only: never logged, never stored, never in an error. A PDF that is not locked comes back unchanged."""
+        form = await request.form()
+
+        def field(name: str):
+            vals = form.getlist(name)
+            return vals[0] if len(vals) == 1 else (vals or None)
+
+        require_ns(field("tenant_id"), field("product"))
+        upload = field("file")
+        if upload is None or isinstance(upload, (str, list)):
+            raise GuardRejection(422, "file is required", "file は必須です")
+        filename = upload.filename or "upload.pdf"
+        if not filename.lower().endswith(".pdf"):
+            raise GuardRejection(422, "only a PDF can be unlocked", "PDF のみロック解除できます")
+        password = field("password")
+        if not isinstance(password, str) or not password:
+            raise GuardRejection(422, "password is required", "password は必須です")
+        data = await upload.read()
+        check_upload_size(data)
+
+        def unlock_locked():
+            with _PDFIUM_LOCK:
+                return unlock_pdf(data, password)
+
+        try:
+            out = await run_in_threadpool(unlock_locked)
+        except WrongPassword:
+            raise GuardRejection(422, "the password is incorrect for this PDF", "このPDFのパスワードが正しくありません") from None
+        return Response(
+            content=out,
+            media_type="application/pdf",
+            headers={"X-Was-Locked": "0" if out is data else "1", "Cache-Control": "no-store"},
         )
 
     @app.post("/ingest")

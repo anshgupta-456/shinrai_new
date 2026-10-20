@@ -110,6 +110,7 @@ export async function executeCalendarUpdate(payload: VerifiedApprovalPayload): P
             starts_at: body.starts_at,
             ends_at: body.ends_at,
             location: body.location,
+            attendees: body.attendees,
             notes: body.notes,
             nonce,
         });

@@ -20,6 +20,8 @@ let expireCursorOnce = false;
 let historyScript = null;
 // Threads Gmail answers 404 for (deleted for good): they still appear in history.
 const goneThreads = new Set();
+// A test replaces this to script the thread LISTING (the backfill's paged walk); null = the default two threads.
+let listScript = null;
 let profileHistoryId = null; // when set, the profile reports a LATER id than the history answer
 const b64 = (s) => Buffer.from(s, "utf8").toString("base64url");
 const thread = (id, body) => ({
@@ -50,6 +52,7 @@ const fake = createServer((req, res) => {
         res.end(JSON.stringify(obj));
     };
     if (url.pathname === "/gmail/v1/users/me/threads") {
+        if (listScript) return send(listScript(url));
         return send({ threads: [{ id: "th-1" }, { id: "th-2" }] });
     }
     if (url.pathname.startsWith("/gmail/v1/users/me/threads/")) {
@@ -88,7 +91,7 @@ process.env.SHINRAI_GMAIL_API_BASE = base;
 process.env.SHINRAI_GCAL_API_BASE = base;
 
 const { getDb } = await import("../src/db/shinraiDb.ts");
-const { syncInboxOnce, syncCalendarOnce } = await import("../src/lib/google/sync.ts");
+const { syncInboxOnce, syncCalendarOnce, backfillInboxOnce, runMailboxTick } = await import("../src/lib/google/sync.ts");
 const T = { token: "tok" };
 
 let failures = 0;
@@ -177,6 +180,100 @@ await check("a thread deleted for good (404) does not block the rest of the sync
     assert.equal(r.threads_synced, 1);
     assert.equal(syncState().history_id, "5000");
     historyScript = null;
+});
+
+// ── older mail: the 90-day backfill ──────────────────────────────────────────
+const bfState = () => JSON.parse(getDb().open("tenant-bf", "corporate").getEmailAccount("google-primary").sync_state);
+const BF = { token: "tok", env: { SHINRAI_BACKFILL_DAYS: "90", SHINRAI_BACKFILL_PER_TICK: "20", SHINRAI_BACKFILL_BUDGET_S: "120", SHINRAI_BACKFILL_PAUSE_MS: "0" } };
+const TOTAL = 130; // threads in the window, listed 100 to a page
+const listedUrls = [];
+const window90 = (url) => {
+    listedUrls.push(url.search);
+    const start = Number(url.searchParams.get("pageToken") || 0);
+    const size = Number(url.searchParams.get("maxResults"));
+    const ids = Array.from({ length: Math.min(size, TOTAL - start) }, (_, i) => ({ id: `bf-${start + i}` }));
+    return { threads: ids, ...(start + size < TOTAL ? { nextPageToken: String(start + size) } : {}) };
+};
+
+await check("backfill waits for the first sync (no delta cursor yet) and does nothing before it", async () => {
+    listScript = window90;
+    const out = await backfillInboxOnce("tenant-bf", "corporate", BF);
+    assert.equal(out, "");
+    assert.equal(listedUrls.length, 0);
+    listScript = null;
+    await syncInboxOnce("tenant-bf", "corporate", T); // bootstrap: th-1, th-2
+    assert.ok(bfState().history_id);
+});
+
+await check("backfill: walks the whole 90-day window page by page, 20 threads a tick, no cap on the total", async () => {
+    listScript = window90;
+    const h = getDb().open("tenant-bf", "corporate");
+    let ticks = 0;
+    for (; ticks < 30; ticks++) {
+        const out = await backfillInboxOnce("tenant-bf", "corporate", BF);
+        if (ticks === 0) assert.match(out, /backfill 90d: \+20/);
+        if (bfState().backfill?.done) break;
+        // a delta sync in between (new mail keeps arriving) must not erase the walk's progress
+        historyScript = () => histBody([], { historyId: String(6000 + ticks) });
+        await syncInboxOnce("tenant-bf", "corporate", T);
+        assert.ok(bfState().backfill, "the delta sync kept the backfill state");
+    }
+    historyScript = null;
+    assert.equal(bfState().backfill.done, true);
+    assert.ok(ticks >= 6 && ticks <= 8, `130 threads at 20 a tick: 7 ticks, took ${ticks + 1}`);
+    for (let i = 0; i < TOTAL; i++) {
+        const msgs = h.listThreadMessages(`bf-${i}`);
+        assert.equal(msgs.length, 1, `bf-${i} has its body in the store`);
+        assert.ok(msgs[0].body_text.includes("見積もり"));
+    }
+    assert.ok(listedUrls.every((q) => q.includes("newer_than%3A90d") && q.includes("labelIds=INBOX")), "every page asks for INBOX and the 90-day window");
+    assert.equal(listedUrls.length, 2, "130 threads = a page of 100 and a page of 30, each listed once");
+    assert.ok(bfState().history_id, "the delta cursor is still there");
+});
+
+await check("backfill: finished means finished — no listing, no fetch on later ticks", async () => {
+    calls = [];
+    const out = await backfillInboxOnce("tenant-bf", "corporate", BF);
+    assert.equal(out, "");
+    assert.equal(calls.length, 0);
+});
+
+await check("backfill: a Gmail refusal mid-walk keeps the place and the next tick carries on", async () => {
+    // a wider window restarts the walk; the threads already stored are skipped for free
+    listScript = window90;
+    const before = listedUrls.length;
+    let refuse = true;
+    const inner = listScript;
+    listScript = (url) => (refuse ? ((refuse = false), null) : inner(url));
+    const wide = { token: "tok", env: { SHINRAI_BACKFILL_DAYS: "180", SHINRAI_BACKFILL_PER_TICK: "20", SHINRAI_BACKFILL_BUDGET_S: "120", SHINRAI_BACKFILL_PAUSE_MS: "0" } };
+    await assert.rejects(backfillInboxOnce("tenant-bf", "corporate", wide)); // list answered with an empty body: no progress
+    listScript = inner;
+    for (let i = 0; i < 5 && !bfState().backfill.done; i++) await backfillInboxOnce("tenant-bf", "corporate", wide);
+    assert.equal(bfState().backfill.days, 180);
+    assert.equal(bfState().backfill.done, true);
+    assert.ok(listedUrls.length > before);
+    listScript = null;
+});
+
+await check("backfill: switched off (days 0) does nothing; the tick runs it isolated and never throws", async () => {
+    const off = await backfillInboxOnce("tenant-bf", "corporate", { token: "tok", env: { SHINRAI_BACKFILL_DAYS: "0" } });
+    assert.equal(off, "");
+    const logs = [];
+    await runMailboxTick(
+        "t/c",
+        {
+            sync: async () => "synced",
+            backfill: async () => {
+                throw new Error("Gmail listThreadIdsPage failed: 429");
+            },
+            triage: async () => ({ triaged: 0, suggested: 0 }),
+            catchUp: async () => {},
+            log: (m) => logs.push(m),
+        },
+        { triage: true, failurePrefix: "sync failed" },
+    );
+    assert.ok(logs.some((m) => /backfill paused/.test(m) && /429/.test(m)));
+    assert.ok(logs.some((m) => m.includes("synced")), "the rest of the tick still ran");
 });
 
 await check("calendar: windowed snapshot upserts events", async () => {

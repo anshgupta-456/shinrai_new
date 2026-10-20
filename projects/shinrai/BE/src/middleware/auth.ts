@@ -47,6 +47,8 @@ export interface PasswordSessionClaims {
     role: "authenticated";
     email: string;
     auth_version: number;
+    /** The account's display name, when it has a real one (the Home greeting uses it). Display only: never read for access. */
+    name?: string;
 }
 
 export interface VerifiedPasswordSession extends PasswordSessionClaims {

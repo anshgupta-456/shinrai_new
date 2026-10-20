@@ -110,6 +110,10 @@ import type {
 
 const DEFAULT_DB_PATH = "./.dev-data/shinrai.db";
 const OPERATOR_BOOTSTRAP_EMAIL_ENV = "SHINRAI_OPERATOR_BOOTSTRAP_EMAIL";
+/** The operator's display name: SHINRAI_OPERATOR_DISPLAY_NAME (trimmed, at most 80 characters), else "Operator". */
+function operatorDisplayName(): string {
+    return (process.env.SHINRAI_OPERATOR_DISPLAY_NAME ?? "").trim().slice(0, 80) || "Operator";
+}
 const OPERATOR_BOOTSTRAP_PASSWORD_FILE_ENV = "SHINRAI_OPERATOR_BOOTSTRAP_PASSWORD_FILE";
 // Demo operator access is intentionally limited to the deployed allowlist.
 // Keep this aligned with ops/lib/ws-product-env.sh.
@@ -476,6 +480,18 @@ function ensureSchema(db: Database.Database): void {
         );
         CREATE INDEX IF NOT EXISTS email_ai_cache_ns_updated ON email_ai_cache (tenant_id, product, updated_at DESC);
 
+        /* The model's second opinion on "is this mail waiting on me?" (lib/google/aiOpinion.ts). Its own table: the AI cache
+           above exists only for the few newest triaged threads, and an opinion must be keepable for any message. */
+        CREATE TABLE IF NOT EXISTS email_opinions (
+            tenant_id    TEXT NOT NULL,
+            product      TEXT NOT NULL,
+            message_id   TEXT NOT NULL,
+            needs_reply  INTEGER NOT NULL,
+            why          TEXT NOT NULL DEFAULT '',
+            updated_at   TEXT NOT NULL,
+            PRIMARY KEY (tenant_id, product, message_id)
+        );
+
         /* ── A3: the unified Action layer ──────────────────────────────────────
            ns-keyed like every other store, so Edu-Corp separation is the same
            primitive here as everywhere else. The id column is the deterministic
@@ -534,6 +550,12 @@ function ensureSchema(db: Database.Database): void {
     // Existing rows get '' (safe default); new fetches populate it.
     try {
         db.exec(`ALTER TABLE inbox_messages ADD COLUMN body_html TEXT NOT NULL DEFAULT ''`);
+    } catch {
+        /* column exists */
+    }
+    // Additive: whether a message's attachments are KNOWN ('' = never fetched in full, '[]' = fetched, none).
+    try {
+        db.exec(`ALTER TABLE inbox_messages ADD COLUMN attachments TEXT NOT NULL DEFAULT ''`);
     } catch {
         /* column exists */
     }
@@ -1549,13 +1571,21 @@ class Handle implements ShinraiHandle {
         return row;
     }
 
-    listInboxThreads(limit = 50): InboxThreadRow[] {
+    // thread_id breaks ties so a page boundary never repeats or skips a thread between two requests.
+    listInboxThreads(limit = 50, offset = 0): InboxThreadRow[] {
         return this.db
             .prepare(
                 `SELECT * FROM inbox_threads WHERE tenant_id = ? AND product = ?
-                 ORDER BY last_message_at DESC LIMIT ?`,
+                 ORDER BY last_message_at DESC, thread_id DESC LIMIT ? OFFSET ?`,
             )
-            .all(...this.ns, limit) as InboxThreadRow[];
+            .all(...this.ns, limit, Math.max(0, Math.floor(offset) || 0)) as InboxThreadRow[];
+    }
+
+    countInboxThreads(): number {
+        const row = this.db
+            .prepare(`SELECT COUNT(*) AS n FROM inbox_threads WHERE tenant_id = ? AND product = ?`)
+            .get(...this.ns) as { n: number };
+        return row.n;
     }
 
     listInboxThreadsByLabel(label: string, limit = 50): InboxThreadRow[] {
@@ -1598,15 +1628,16 @@ class Handle implements ShinraiHandle {
         this.db
             .prepare(
                 `INSERT INTO inbox_messages (tenant_id, product, message_id, thread_id, from_addr,
-                                             to_addrs, cc_addrs, sent_at, snippet, body_text, body_html, labels)
+                                             to_addrs, cc_addrs, sent_at, snippet, body_text, body_html, labels, attachments)
                  VALUES (?, ?, @message_id, @thread_id, @from_addr, @to_addrs, @cc_addrs,
-                         @sent_at, @snippet, @body_text, @body_html, @labels)
+                         @sent_at, @snippet, @body_text, @body_html, @labels, @attachments)
                  ON CONFLICT (tenant_id, product, message_id) DO UPDATE SET
                      thread_id = excluded.thread_id, from_addr = excluded.from_addr,
                      to_addrs = excluded.to_addrs, cc_addrs = excluded.cc_addrs,
                      sent_at = excluded.sent_at, snippet = excluded.snippet,
                      body_text = excluded.body_text, body_html = excluded.body_html,
-                     labels = excluded.labels`,
+                     labels = excluded.labels,
+                     attachments = CASE WHEN excluded.attachments = '' THEN inbox_messages.attachments ELSE excluded.attachments END`,
             )
             .run(...this.ns, {
                 message_id: input.message_id,
@@ -1619,6 +1650,7 @@ class Handle implements ShinraiHandle {
                 body_text: input.body_text ?? "",
                 body_html: input.body_html ?? "",
                 labels: input.labels ?? "[]",
+                attachments: input.attachments ?? "",
             });
         const row = (this.db
             .prepare(`SELECT * FROM inbox_messages WHERE tenant_id = ? AND product = ? AND message_id = ?`)
@@ -1634,6 +1666,29 @@ class Handle implements ShinraiHandle {
                  ORDER BY sent_at`,
             )
             .all(...this.ns, threadId) as InboxMessageRow[];
+    }
+
+    listThreadMessagesLite(threadId: string): InboxMessageRow[] {
+        return this.db
+            .prepare(
+                `SELECT tenant_id, product, message_id, thread_id, from_addr, to_addrs, cc_addrs, sent_at, snippet,
+                        substr(body_text, 1, 80000) AS body_text, '' AS body_html, labels, attachments
+                 FROM inbox_messages WHERE tenant_id = ? AND product = ? AND thread_id = ?
+                 ORDER BY sent_at`,
+            )
+            .all(...this.ns, threadId) as InboxMessageRow[];
+    }
+
+    listRecipientsOfMessagesFrom(address: string): string[] {
+        const a = address.trim().toLowerCase();
+        if (a === "") return [];
+        const rows = this.db
+            .prepare(
+                `SELECT to_addrs, cc_addrs FROM inbox_messages
+                 WHERE tenant_id = ? AND product = ? AND instr(lower(from_addr), ?) > 0`,
+            )
+            .all(...this.ns, a) as Array<{ to_addrs: string; cc_addrs: string }>;
+        return rows.flatMap((r) => [r.to_addrs, r.cc_addrs]);
     }
 
     listThreadsPendingBrainIndex(limit = 25): Array<{ thread_id: string; subject: string; last_message_at: string }> {
@@ -1947,6 +2002,12 @@ class Handle implements ShinraiHandle {
             .run(...this.ns, input.message_id, input.thread_id, input.draft, new Date().toISOString());
     }
 
+    deleteEmailReplyDraft(messageId: string): number {
+        return this.db
+            .prepare(`DELETE FROM email_reply_drafts WHERE tenant_id = ? AND product = ? AND message_id = ?`)
+            .run(...this.ns, messageId).changes;
+    }
+
     /** Latest message_id per thread — one round-trip for inbox list triage enrichment. */
     mapLatestMessageIdsForThreads(threadIds: string[]): Map<string, string> {
         if (threadIds.length === 0) return new Map();
@@ -1979,6 +2040,29 @@ class Handle implements ShinraiHandle {
             )
             .all(...this.ns, ...messageIds) as EmailAiCacheRow[];
         return new Map(rows.map((r) => [r.message_id, r]));
+    }
+
+    setEmailOpinion(messageId: string, needsReply: boolean, why: string): void {
+        this.db
+            .prepare(
+                `INSERT INTO email_opinions (tenant_id, product, message_id, needs_reply, why, updated_at)
+                 VALUES (?, ?, ?, ?, ?, ?)
+                 ON CONFLICT (tenant_id, product, message_id) DO UPDATE SET
+                     needs_reply = excluded.needs_reply, why = excluded.why, updated_at = excluded.updated_at`,
+            )
+            .run(...this.ns, messageId, needsReply ? 1 : 0, why.slice(0, 200), new Date().toISOString());
+    }
+
+    getEmailOpinions(messageIds: string[]): Map<string, { needs_reply: boolean; why: string }> {
+        if (messageIds.length === 0) return new Map();
+        const placeholders = messageIds.map(() => "?").join(",");
+        const rows = this.db
+            .prepare(
+                `SELECT message_id, needs_reply, why FROM email_opinions
+                 WHERE tenant_id = ? AND product = ? AND message_id IN (${placeholders})`,
+            )
+            .all(...this.ns, ...messageIds) as Array<{ message_id: string; needs_reply: number; why: string }>;
+        return new Map(rows.map((r) => [r.message_id, { needs_reply: r.needs_reply === 1, why: r.why }]));
     }
 
     /** Batch upsert chat summaries (genius access pattern — avoids N+1 on memory jobs). */
@@ -2540,7 +2624,7 @@ class ShinraiDatabase implements ShinraiDB {
                             user_id, email, password_hash, display_name, created_at, auth_version, password_disabled
                          ) VALUES (?, ?, ?, ?, ?, 1, 0)`,
                     )
-                    .run(userId, email, passwordHash, "Operator", now);
+                    .run(userId, email, passwordHash, operatorDisplayName(), now);
             } else if (!passwordUnchanged) {
                 this.db
                     .prepare(
@@ -2549,6 +2633,13 @@ class ShinraiDatabase implements ShinraiDB {
                          WHERE user_id = ?`,
                     )
                     .run(passwordHash, userId);
+            }
+
+            // The name the Home greeting uses. Set SHINRAI_OPERATOR_DISPLAY_NAME; it never changes the password or the token version.
+            if (process.env.SHINRAI_OPERATOR_DISPLAY_NAME?.trim()) {
+                this.db
+                    .prepare(`UPDATE users SET display_name = ? WHERE user_id = ? AND display_name <> ?`)
+                    .run(operatorDisplayName(), userId, operatorDisplayName());
             }
 
             this.db

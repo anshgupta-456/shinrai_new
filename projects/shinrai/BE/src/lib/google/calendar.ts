@@ -82,6 +82,21 @@ function gcalTime(dateTime: string): { dateTime: string; timeZone?: string } {
     return hasOffset ? { dateTime } : { dateTime, timeZone: DEFAULT_TZ };
 }
 
+const EMAIL_RE = /^[^\s@<>,;]+@[^\s@<>,;]+\.[^\s@<>,;]+$/;
+
+/** "a@x.com, b@y.jp" → Google attendee objects; anything that is not an address is dropped, never forwarded. */
+export function parseAttendees(raw: string | undefined): { email: string }[] {
+    const seen = new Set<string>();
+    const out: { email: string }[] = [];
+    for (const part of (raw ?? "").split(/[,;\n]/)) {
+        const email = part.trim();
+        if (!EMAIL_RE.test(email) || seen.has(email.toLowerCase())) continue;
+        seen.add(email.toLowerCase());
+        out.push({ email });
+    }
+    return out;
+}
+
 export async function createEvent(
     accessToken: string,
     args: {
@@ -95,11 +110,7 @@ export async function createEvent(
         attach_meet?: string;
     },
 ): Promise<{ event_id: string; meet_url: string }> {
-    const attendeeList = (args.attendees ?? "")
-        .split(",")
-        .map((s) => s.trim())
-        .filter(Boolean)
-        .map((email) => ({ email }));
+    const attendeeList = parseAttendees(args.attendees);
     const body: Record<string, unknown> = {
         summary: args.title,
         description: args.notes ?? "",
@@ -116,6 +127,8 @@ export async function createEvent(
     }
     const createUrl = new URL(`${GCAL_BASE}/calendar/v3/calendars/primary/events`);
     createUrl.searchParams.set("conferenceDataVersion", "1");
+    // Google sends the invitation mail only when asked; the default is to add the guests silently.
+    if (attendeeList.length) createUrl.searchParams.set("sendUpdates", "all");
     const res = await fetch(
         createUrl,
         {
@@ -143,6 +156,7 @@ export async function updateEvent(
         starts_at?: string;
         ends_at?: string;
         location?: string;
+        attendees?: string;
         notes?: string;
         nonce?: string;
     },
@@ -156,8 +170,15 @@ export async function updateEvent(
     if (args.nonce) {
         patch.extendedProperties = { private: { shinrai_nonce: args.nonce } };
     }
+    const guests = parseAttendees(args.attendees);
+    if (guests.length) patch.attendees = guests;
+    // Guests hear about a change of who/when/where/what (Google sends nothing when the event has no guests);
+    // an edit of the notes alone stays quiet.
+    const notify = guests.length > 0 || Boolean(args.starts_at || args.ends_at || args.location || args.title);
+    const patchUrl = new URL(`${GCAL_BASE}/calendar/v3/calendars/primary/events/${encodeURIComponent(args.event_id)}`);
+    if (notify) patchUrl.searchParams.set("sendUpdates", "all");
     const res = await fetch(
-        `${GCAL_BASE}/calendar/v3/calendars/primary/events/${encodeURIComponent(args.event_id)}`,
+        patchUrl,
         {
             method: "PATCH",
             headers: {

@@ -24,9 +24,10 @@
 import type { InboxMessageRow, InboxThreadRow } from "../../types/shinraiDb.d.ts";
 import { DIRECT_ASK_MARKER as SHARED_DIRECT_ASK_MARKER } from "../actions/extract.ts";
 import { bareAddress, sameAddress, type UiLocale } from "./triage.ts";
+import { isKnownAddress, isKnownOrganisation, type Correspondents } from "./correspondents.ts";
 
 /**
- * The seven inbox buckets. A thread can carry SEVERAL (an urgent approval is both);
+ * The eight inbox buckets. A thread can carry SEVERAL (an urgent approval is both);
  * `primary` picks one for the list-row chip via a fixed precedence.
  */
 export type SmartBucket =
@@ -34,12 +35,14 @@ export type SmartBucket =
     | "waiting_on"
     | "urgent"
     | "approvals"
+    | "finance"
     | "newsletters"
     | "team_updates"
     | "fyi";
 
 /** Precedence for the single-chip view. Suppressors first, catch-all last. */
 export const BUCKET_PRECEDENCE: SmartBucket[] = [
+    "finance",
     "newsletters",
     "approvals",
     "urgent",
@@ -68,6 +71,23 @@ export interface SmartClassification {
     reasons: Partial<Record<SmartBucket, string>>;
     /** Present only when this thread is a stale outbound ask. */
     follow_up?: FollowUp;
+    /**
+     * True when the rules left this out of Needs Reply but it could still be a person waiting on the reader (not bulk, not
+     * money mail, not automated, addressed to the reader or copied by someone they work with, recent, not a courtesy line).
+     * Only these threads are put to the model for a second opinion (aiOpinion.ts).
+     */
+    second_opinion_candidate?: boolean;
+}
+
+/** The model's stored second opinion for a message (`model_meta.needs_reply`): true / false, or null when never asked. */
+export function aiNeedsReplyOf(modelMeta: string | null | undefined): boolean | null {
+    if (!modelMeta) return null;
+    try {
+        const v = (JSON.parse(modelMeta) as { needs_reply?: unknown }).needs_reply;
+        return typeof v === "boolean" ? v : null;
+    } catch {
+        return null;
+    }
 }
 
 // ── signal vocabularies ─────────────────────────────────────────────────────
@@ -77,6 +97,10 @@ export interface SmartClassification {
  *  CATEGORY_UPDATES is deliberately EXCLUDED — it carries receipts, invoices and
  *  booking confirmations, which are exactly the transactional mail a user must
  *  still see. Treating it as a newsletter would hide real money. */
+/** Gmail's automated tabs. UPDATES is not a NEWSLETTER (it carries receipts and bookings: they stay visible), but Gmail
+ *  itself judged it automated, so on its own it is not a conversation that waits for my reply. */
+const AUTOMATED_GMAIL_CATEGORIES = new Set(["CATEGORY_UPDATES", "CATEGORY_PROMOTIONS", "CATEGORY_SOCIAL", "CATEGORY_FORUMS"]);
+
 const BULK_GMAIL_CATEGORIES = new Set([
     "CATEGORY_PROMOTIONS",
     "CATEGORY_SOCIAL",
@@ -96,6 +120,49 @@ const MACHINE_SENDER_MARKER =
 
 const UNSUBSCRIBE_MARKER =
     /(unsubscribe|opt[- ]?out|manage (your )?preferences|配信停止|購読解除|メール配信の停止)/i;
+
+/**
+ * The footer every bulk mailer carries, in its many wordings. Looked for in the WHOLE last message: on a real mailbox the
+ * footer sat far below the first 2,000 characters of a long digest, and the mail was taken for a personal message.
+ * Phrases, not single words, so a person writing "I asked IT to unsubscribe me" is not mistaken for a mailer.
+ */
+const BULK_FOOTER_MARKER =
+    /(click (here|below) to unsubscribe|unsubscribe (from|link|here|at|now)|\bunsubscribe\b\s*[|·:<\[(-]|[|·]\s*unsubscribe|stop receiving|opt[- ]?out|(manage|update|change|edit) (your )?(email |mail |subscription |communication )?(preferences|subscription|settings)|view (this |the )?(email|message|mail|newsletter) in (your |a )?browser|(having )?trouble (viewing|reading|seeing)|you('re| are) receiving (this|these)|you (received|are getting|get) this (email|mail|message)|why (am i|did i|are you) (receiving|getting|sending)|sent (to you )?because you (signed|subscribed|registered|are subscribed|have an account)|配信停止|購読解除|メール配信の停止|配信を停止|ブラウザで(表示|見る))/i;
+
+/**
+ * Mailbox names that are a mailer's by nature (alerts@, updates@, careers@, jobs@, services@ ...), not a person's. The
+ * name must BE the mailbox (optionally with a -/_/./+ suffix): a person called Jobs or a team alias like hi@ or
+ * support@ is not swept up, and a reply sent to such an address would go nowhere anyway.
+ */
+const GENERIC_BULK_LOCALPART =
+    /^(alerts?|updates?|news(letters?)?|digest|marketing|promo(tion)?s?|offers?|deals?|careers?|recruit(ing|ment|er)?s?|jobs?|talent|campus|events?|student|services?|notifications?|security|verif(y|ication))([-_.+].*)?$/i;
+
+/** Senders that are financial institutions: distinctive tokens matched anywhere, short ambiguous ones as whole words. */
+const FINANCE_SENDER_SUB =
+    /(bank|hdfc|icici|kotak|yesbank|idfc|indusind|canara|bandhan|paytm|phonepe|gpay|googlepay|razorpay|bhim|npci|nsdl|cdsl|kfintech|camsonline|mutual ?fund|zerodha|groww|upstox|angel(one|broking)|motilal|sebi|americanexpress|paypal|stripe|creditcard|銀行|三菱ufj|三井住友|みずほ|ゆうちょ|paypay|楽天カード|証券|信販)/i;
+const FINANCE_SENDER_WORD = /\b(nse|bse|cams|axis|amex|sbi|pnb|bob|visa|mastercard|wise|upi|demat)\b/i;
+
+/** Wording that makes a mail a transaction / statement / balance — the money moved, or here is the record of it. */
+const TRANSACTION_MARKER =
+    /(\bdebited\b|\bcredited\b|\btxn\b|\btransactions?\b|purchase confirmation|\bpayment (successful|received|confirmation|failed|reminder|due)\b|\baccount (update|statement|summary|has been|(is|was) (now )?(closed|suspended|blocked|restricted|deactivated))\b|\ba\/c\b|\bstatement\b|\be-?cas\b|\bcas\b|\bbalance\b|\bneft\b|\bimps\b|\brtgs\b|\bemi\b|\bcontract note\b|振込|入金|出金|残高|利用明細|お取引|引き落とし|引落|請求額|ご利用代金)/i;
+
+/** Transaction wording strong enough to count WITHOUT a financial sender (a payment app's no-reply, a vendor's receipt). */
+const STRONG_TRANSACTION_SUBJECT =
+    /(\bupi txn\b|\bupi transaction\b|\btransaction (alert|successful|declined|summary)\b|purchase confirmation|\bpayment (successful|received|confirmation)\b|\b(invoice|receipt|tax invoice)\b|\bbilling (account|statement)\b|入金|出金|引き落とし|請求書|領収書|お取引のお知らせ)/i;
+
+/** "Rs. 1,250 debited" / "INR 57.00 was credited": money moved, the amount is in the subject. Without an amount, "credited your
+ *  account with reward points" (a job site) would be money mail. */
+const DEBIT_CREDIT_WITH_AMOUNT =
+    /(\bdebited\b|\bcredited\b)/i;
+const SUBJECT_AMOUNT = /(\brs\b\.?|\binr\b|\busd\b|₹|\$|¥|円)\s?[\d,]+/i;
+
+/** Mailboxes that send money notices by nature (billing@, invoices@, receipts@, payments@ ...): not a person's. */
+const FINANCE_LOCALPART =
+    /^(billing|invoices?|receipts?|payments?|accounts?|accounting|finance|statements?|orders?|alerts?)([-_.+].*)?$/i;
+
+/** A financial sender's marketing: never finance, whatever words it borrows. Checked against the SUBJECT. */
+const FINANCE_PROMO_MARKER =
+    /(\boffers?\b|\bcashback\b|\bdiscount\b|\bsale\b|\bwebinar\b|\bawareness\b|before you click|\brecommendations?\b|morning note|technical outlook|trade setup|\bnewsletter\b|\bwin\b|\bwinners?\b|limited time|pre-?approved|\bquiz\b|\bfestive\b|\bmasterclass\b|\bdigest\b|\bbulletin\b|\bbeware\b|know your|\bexplor(e|ed|ing)\b|\bgetting started\b|\bis ready\b|\bnifty\b|\bsensex\b|\bmarkets?\b|\bstocks?\b|\binvest(ing|ors?)\b|キャンペーン|おすすめ|セミナー)/i;
 
 const APPROVAL_MARKER =
     /(\bapprov(e|al|als|ed|ing)\b|\bsign[- ]?off\b|\bauthori[sz](e|ation)\b|\bpurchase order\b|\bP\.?O\.?\s?#|\brequisition\b|\bexpense report\b|\bawaiting your (approval|decision|sign)\b|\bdecision required\b|\bapproval required\b|承認|決裁|稟議|ご承認|お伺い書)/i;
@@ -146,8 +213,53 @@ export function isMachineSender(raw: string): boolean {
     const firstDomainLabel = addressDomain(raw).split(".")[0] ?? "";
     return (
         MACHINE_SENDER_MARKER.test(localPart(raw)) ||
-        MACHINE_SENDER_MARKER.test(firstDomainLabel)
+        MACHINE_SENDER_MARKER.test(firstDomainLabel) ||
+        GENERIC_BULK_LOCALPART.test(localPart(raw))
     );
+}
+
+/**
+ * How long an unanswered personal mail stays in Needs Reply: SHINRAI_NEEDS_REPLY_DAYS, default 14. Read when used, not
+ * when the module loads (a setting read at load time sees the environment before `.env` is in it).
+ */
+export function needsReplyWindowDays(env: NodeJS.ProcessEnv = process.env): number {
+    const n = Math.floor(Number(env.SHINRAI_NEEDS_REPLY_DAYS));
+    return Number.isFinite(n) && n > 0 ? n : 14;
+}
+
+/** Days an unanswered mail from someone I work with (or that asks for something) stays in Needs Reply: SHINRAI_NEEDS_REPLY_WIDE_DAYS, default 45. */
+export function needsReplyWideWindowDays(env: NodeJS.ProcessEnv = process.env): number {
+    const n = Math.floor(Number(env.SHINRAI_NEEDS_REPLY_WIDE_DAYS));
+    return Number.isFinite(n) && n > 0 ? Math.max(n, needsReplyWindowDays(env)) : Math.max(45, needsReplyWindowDays(env));
+}
+
+/**
+ * A request that is not a question and not polite: how a manager, a client or an office actually writes. "Submit the
+ * report by Friday", "Please arrange the car", "I need the figures", "ご提出ください", "至急ご対応を". Used ONLY on mail that
+ * already passed the bulk / money / automated filters, and only to decide whether something is asked of the reader — a
+ * separate list from DIRECT_ASK_MARKER because that one also creates tasks, and must stay narrow.
+ */
+export const INSTRUCTION_MARKER =
+    /(\bplease\b|\bkindly\b|\brevert\b|\bget back to\b|\bneed (you|your|this|these|it|to)\b|\bwe need\b|\bi need\b|\brequire[ds]?\b|\brequest(ing)? you\b|\byour (response|reply|input|feedback|approval|confirmation|action|attention|decision|signature)\b|\bfor your (review|approval|action|confirmation|signature|sign-?off|input|attention|decision)\b|\bdo the needful\b|\baction (required|needed|items?)\b|\bby (eod|cob|end of (the )?day|tomorrow|today|tonight|noon|monday|tuesday|wednesday|thursday|friday|saturday|sunday|next week|\d{1,2}(:\d{2})?\s?(am|pm)|\d{1,2}(st|nd|rd|th)?\s(of\s)?(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec))\b|\bdeadline\b|\bmust\b|\bmandatory\b|\bsubmit\b|\bfollow(ing)? up\b|\bstatus (of|on|update)\b|\bupdate me\b|\btell me\b|\bsend me\b|\bcan we\b|\bshall we\b|\bwill you\b|\bdo you (have|know|think)\b|\bi('d| would) like (you|to)\b|\bwant you to\b|(?:^|[.!?\n]\s*)(?:share|send|forward|submit|prepare|arrange|review|check|confirm|schedule|book|call|complete|finish|attend|join|sign|approve|provide|bring|come|fix|update|ensure|coordinate|organi[sz]e|collect|upload|fill|look into|take care|make sure|decide|choose|pick|select|reply|respond|finali[sz]e|order)\b|ください|下さい|(?<!よろしく|宜しく|何卒|どうぞ)お願い|までに|期限|締切|提出|至急|必ず|必須|ご対応|ご提出|ご準備|ご報告|ご承認|ご参加|ご出席|ご記入|ご入力)/i;
+
+/** Unattended by NAME only (no-reply, mailer-daemon ...), not the broader mailer-style names (jobs@, services@): the part of
+ *  isMachineSender that stays true even for an address the owner has written to. */
+export function isStrongMachineSender(raw: string): boolean {
+    if (!raw) return false;
+    const firstDomainLabel = addressDomain(raw).split(".")[0] ?? "";
+    return MACHINE_SENDER_MARKER.test(localPart(raw)) || MACHINE_SENDER_MARKER.test(firstDomainLabel);
+}
+
+/** A message that only closes the loop ("Thanks.", "Got it", "了解です"): nothing in it waits for an answer. */
+const COURTESY_ONLY =
+    /^(thanks|thank you|thx|ty|ok|okay|noted|got it|received|sounds good|will do|perfect|great|cheers|ありがとう|有難う|了解|承知|かしこまり|拝受|受領|助かりました)/i;
+
+export function isCourtesyOnly(body: string): boolean {
+    // The new text only: what a person typed above a quoted reply ("On ... wrote:", "> ...", "-----Original").
+    const own = body.split(/\n\s*(?:on .{5,80} wrote:|>|-{2,}\s*original|from:\s)/i)[0] ?? "";
+    const text = own.replace(/\s+/g, " ").trim();
+    if (text.length === 0 || text.length > 160) return false;
+    return COURTESY_ONLY.test(text) && !DIRECT_ASK_MARKER.test(text);
 }
 
 /** Whole days between two ISO timestamps; 0 when unparseable or negative. */
@@ -173,6 +285,13 @@ export interface ClassifyInput {
     nowIso: string;
     /** Days of silence before an outbound ask becomes a follow-up. Default 3. */
     followUpAfterDays?: number;
+    /** Who the owner has written to (correspondents.ts). Absent = no such signal; the rules degrade to wording only. */
+    correspondents?: Correspondents;
+    /**
+     * The model's second opinion on this message (aiOpinion.ts). It can only PROMOTE: `true` adds a candidate thread to Needs
+     * Reply; `false` or `null` changes nothing, so a model outage or a wrong "no" never hides mail.
+     */
+    aiNeedsReply?: boolean | null;
 }
 
 /**
@@ -202,12 +321,68 @@ export function classifyThread(input: ClassifyInput): SmartClassification {
         .join("\n")
         .slice(0, 4000);
 
+    // The whole last message, bounded: a bulk mailer's footer is at the BOTTOM, far past the 2,000 characters above.
+    const fullLastBody = (last?.body_text || last?.snippet || "").slice(0, 80_000);
+    const lastIsMineEarly = myAddress !== "" && lastFrom !== "" && sameAddress(lastFrom, myAddress);
+
+    // ── 0. finance (money mail: transactions, statements, balances, receipts) ─────────────────────────────
+    // Evaluated before newsletters: bank alerts carry an unsubscribe footer too, and they must land here, not in the
+    // bulk pile. A financial sender's marketing is not money mail (FINANCE_PROMO_MARKER) and goes to newsletters.
+    let isFinance = false;
+    if (!lastIsMineEarly && lastFrom !== "") {
+        const senderText = `${lastFrom} ${addressDomain(lastFrom)}`;
+        const fromFinancialInstitution = FINANCE_SENDER_SUB.test(senderText) || FINANCE_SENDER_WORD.test(senderText);
+        const subjectText = thread.subject || "";
+        const promo = FINANCE_PROMO_MARKER.test(`${subjectText} ${lastFrom}`);
+        // The SUBJECT decides: marketing from the same senders mentions "balance", "SIP" or "NAV" in its body all the time.
+        if (!promo && fromFinancialInstitution && TRANSACTION_MARKER.test(subjectText)) {
+            isFinance = true;
+            reasons.finance = "from a bank / payments / investment sender and about a transaction or statement";
+        } else if (
+            !promo &&
+            (STRONG_TRANSACTION_SUBJECT.test(subjectText) ||
+                (DEBIT_CREDIT_WITH_AMOUNT.test(subjectText) && SUBJECT_AMOUNT.test(subjectText))) &&
+            // Only from an unattended or billing-style sender: a colleague's "Can you confirm the invoice amount?" is a
+            // question for me, not a notice.
+            (fromFinancialInstitution || isMachineSender(lastFrom) || FINANCE_LOCALPART.test(localPart(lastFrom)))
+        ) {
+            isFinance = true;
+            reasons.finance = "the subject is a payment, receipt or transaction notice";
+        }
+    }
+    if (isFinance) buckets.add("finance");
+
     // ── 1. newsletters (suppressor) ─────────────────────────────────────────
     const bulkLabel = labels.find((l) => BULK_GMAIL_CATEGORIES.has(l));
-    const machineSender = isMachineSender(lastFrom);
+    // The footer anywhere in the last message, from someone outside my own domain (a colleague's mail may quote a
+    // footer; a mailer's never comes from inside).
+    const myDomain0 = addressDomain(myAddress);
+    const fromMyDomain = myDomain0 !== "" && addressDomain(lastFrom) === myDomain0;
+    // A PERSON for me, by evidence that wording cannot give: a colleague on my own domain, an address I have written to
+    // before (a boss, a client, an office), or a thread I took part in. Such a sender is not a mailer, however its
+    // mailbox is named (services@, jobs@) and whatever a trailing "Unsubscribe" says. Only the WEAK bulk signals bend
+    // for them: a Gmail Promotions label or a no-reply name stays decisive.
+    const iHaveSpoken = messages.some((m) => myAddress !== "" && sameAddress(m.from_addr, myAddress));
+    const knownAddress = isKnownAddress(input.correspondents, lastFrom);
+    const knownOrg = isKnownOrganisation(input.correspondents, lastFrom);
+    const personal = !lastIsMineEarly && (knownAddress || fromMyDomain || iHaveSpoken);
+    const machineSender = personal ? isStrongMachineSender(lastFrom) : isMachineSender(lastFrom);
     const hasUnsubscribe = UNSUBSCRIBE_MARKER.test(haystack);
+    const bulkFooter =
+        !lastIsMineEarly && !fromMyDomain && BULK_FOOTER_MARKER.test(`${fullLastBody}\n${thread.snippet || ""}`);
+    // A bare "Unsubscribe" link label in the TAIL of the message is a footer too (plain-text conversion drops the
+    // punctuation around it). Only the tail: the same word in the middle of a person's sentence is not.
+    const footerTail = fullLastBody.slice(-1500);
+    // Standalone only: alone on its line or between separators ("... | Unsubscribe | ..."), never inside a sentence.
+    const bulkFooterTail =
+        !lastIsMineEarly &&
+        !fromMyDomain &&
+        !personal &&
+        /(?:^|[\n|·•>\])])\s*unsubscribe\s*(?:$|[\n|·•<\[(])/i.test(footerTail);
     let isNewsletter = false;
-    if (bulkLabel) {
+    if (isFinance) {
+        // finance mail is not a newsletter, whatever footer it carries
+    } else if (bulkLabel) {
         isNewsletter = true;
         reasons.newsletters = `Gmail category: ${bulkLabel.replace("CATEGORY_", "").toLowerCase()}`;
     } else if (machineSender && hasUnsubscribe) {
@@ -216,6 +391,11 @@ export function classifyThread(input: ClassifyInput): SmartClassification {
         // plenty of human mail quotes an unsubscribe footer. Both together is bulk.
         isNewsletter = true;
         reasons.newsletters = "no-reply sender with an unsubscribe link";
+    } else if (bulkFooter || bulkFooterTail) {
+        // A mailer's footer (unsubscribe, view in browser, you are receiving this ...) anywhere in the message. Gmail
+        // files much of this under Updates, which the category rule above deliberately leaves alone.
+        isNewsletter = true;
+        reasons.newsletters = "bulk mail: carries an unsubscribe / manage-preferences footer";
     }
     if (isNewsletter) buckets.add("newsletters");
 
@@ -226,8 +406,9 @@ export function classifyThread(input: ClassifyInput): SmartClassification {
         jsonArray(last?.to_addrs).some((a) => sameAddress(a, myAddress));
 
     let followUp: FollowUp | undefined;
+    let secondOpinionCandidate = false;
 
-    if (!isNewsletter && lastIsMine) {
+    if (!isNewsletter && !isFinance && lastIsMine) {
         buckets.add("waiting_on");
         reasons.waiting_on = "last message is from you — they owe the reply";
 
@@ -250,7 +431,14 @@ export function classifyThread(input: ClassifyInput): SmartClassification {
                 since: last?.sent_at || thread.last_message_at,
             };
         }
-    } else if (!isNewsletter && lastFrom !== "") {
+    } else if (
+        !isNewsletter &&
+        !isFinance &&
+        lastFrom !== "" &&
+        // Gmail's own Updates/Social/Forums tab, and I have never written in this thread: an automated notice, not a
+        // conversation. (A thread I took part in, even one Gmail filed under Updates, can still wait for my reply.)
+        !(labels.some((l) => AUTOMATED_GMAIL_CATEGORIES.has(l)) && !messages.some((m) => myAddress !== "" && sameAddress(m.from_addr, myAddress)))
+    ) {
         // Someone else spoke last. It needs a reply when it is addressed TO me
         // and either is unread or contains an explicit ask. Cc-only mail is FYI —
         // that distinction is most of what makes a smart inbox feel smart.
@@ -259,13 +447,44 @@ export function classifyThread(input: ClassifyInput): SmartClassification {
         // and imperatives, and they were the dominant false positive on real mail.
         // Nobody can reply to them, so Needs Reply is simply the wrong answer.
         const hasAsk = DIRECT_ASK_MARKER.test(haystack);
+        // A request that is not a question ("Submit the report by Friday", "ご提出ください"): how bosses and offices write.
+        const instruction = INSTRUCTION_MARKER.test(haystack);
+        const requested = hasAsk || instruction;
+        // A person's mail that is addressed to me and that I have not answered stays on my list whether or not I have
+        // opened it: opening is not replying. It leaves when I reply (then I spoke last), or when it is old — and "old"
+        // is longer for someone I work with, for a message that asks for something, and for one Gmail marked Important.
+        const ageDays = daysBetween(last?.sent_at || thread.last_message_at, nowIso);
+        const wide = personal || knownOrg || requested || labels.includes("IMPORTANT");
+        const window = wide ? needsReplyWideWindowDays() : needsReplyWindowDays();
+        const courtesy = isCourtesyOnly(fullLastBody);
+        const stillOpen = ageDays <= window && !courtesy;
+        // I am only copied, but someone I work with is asking for something in a mail that names no one else: still mine.
+        const copiedButAsked = !directRecipient && (personal || knownOrg) && requested && !courtesy;
         if (machineSender) {
             reasons.fyi = "automated sender — no reply is possible";
-        } else if (directRecipient && (unread || hasAsk)) {
+        } else if (copiedButAsked) {
+            buckets.add("needs_reply");
+            reasons.needs_reply = "you were copied by someone you work with, and the message asks for something";
+        } else if (directRecipient && (unread || hasAsk || (instruction && ageDays <= needsReplyWideWindowDays()) || stillOpen)) {
             buckets.add("needs_reply");
             reasons.needs_reply = hasAsk
                 ? "addressed to you and contains a direct question or request"
-                : "addressed to you and unread";
+                : instruction
+                  ? "addressed to you and asks for something (an instruction or a deadline)"
+                  : unread
+                    ? "addressed to you and unread"
+                    : "addressed to you and you have not replied yet";
+        } else if (
+            !courtesy &&
+            ageDays <= needsReplyWideWindowDays() &&
+            (directRecipient || personal || knownOrg)
+        ) {
+            // The rules found nothing, but this could be a person waiting: the model may be asked (aiOpinion.ts).
+            secondOpinionCandidate = true;
+            if (input.aiNeedsReply === true) {
+                buckets.add("needs_reply");
+                reasons.needs_reply = "AI second opinion: this reads as waiting on you";
+            }
         }
     }
 
@@ -317,6 +536,7 @@ export function classifyThread(input: ClassifyInput): SmartClassification {
         primary: ordered[0] ?? "fyi",
         reasons,
         ...(followUp ? { follow_up: followUp } : {}),
+        ...(secondOpinionCandidate ? { second_opinion_candidate: true } : {}),
     };
 }
 
@@ -327,6 +547,7 @@ export function emptyBucketCounts(): Record<SmartBucket, number> {
         waiting_on: 0,
         urgent: 0,
         approvals: 0,
+        finance: 0,
         newsletters: 0,
         team_updates: 0,
         fyi: 0,
@@ -349,6 +570,7 @@ export function bucketLabel(bucket: SmartBucket, locale: UiLocale): string {
         waiting_on: "Waiting On",
         urgent: "Urgent",
         approvals: "Approvals",
+        finance: "Finance",
         newsletters: "Newsletters",
         team_updates: "Team Updates",
         fyi: "FYI",
@@ -358,6 +580,7 @@ export function bucketLabel(bucket: SmartBucket, locale: UiLocale): string {
         waiting_on: "返信待ち",
         urgent: "緊急",
         approvals: "承認",
+        finance: "金融・お支払い",
         newsletters: "ニュースレター",
         team_updates: "チーム更新",
         fyi: "参考",

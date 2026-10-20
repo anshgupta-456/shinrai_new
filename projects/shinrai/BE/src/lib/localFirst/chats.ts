@@ -1125,17 +1125,21 @@ export class LocalChatStore {
         return row;
     }
 
-    listInboxThreads(limit = 50): InboxThreadRow[] {
+    listInboxThreads(limit = 50, offset = 0): InboxThreadRow[] {
         const rows = this.db
             .prepare(
-                `SELECT * FROM inbox_threads ORDER BY last_message_at DESC LIMIT ?`,
+                `SELECT * FROM inbox_threads ORDER BY last_message_at DESC, thread_id DESC LIMIT ? OFFSET ?`,
             )
-            .all(limit) as Array<Omit<InboxThreadRow, "tenant_id" | "product">>;
+            .all(limit, Math.max(0, Math.floor(offset) || 0)) as Array<Omit<InboxThreadRow, "tenant_id" | "product">>;
         return rows.map((r) => ({
             tenant_id: this.tenantId,
             product: this.product,
             ...r,
         }));
+    }
+
+    countInboxThreads(): number {
+        return (this.db.prepare(`SELECT COUNT(*) AS n FROM inbox_threads`).get() as { n: number }).n;
     }
 
     listInboxThreadsByLabel(label: string, limit = 50): InboxThreadRow[] {
@@ -1176,15 +1180,16 @@ export class LocalChatStore {
         this.db
             .prepare(
                 `INSERT INTO inbox_messages (message_id, thread_id, from_addr,
-                                             to_addrs, cc_addrs, sent_at, snippet, body_text, body_html, labels)
+                                             to_addrs, cc_addrs, sent_at, snippet, body_text, body_html, labels, attachments)
                  VALUES (@message_id, @thread_id, @from_addr, @to_addrs, @cc_addrs,
-                         @sent_at, @snippet, @body_text, @body_html, @labels)
+                         @sent_at, @snippet, @body_text, @body_html, @labels, @attachments)
                  ON CONFLICT (message_id) DO UPDATE SET
                      thread_id = excluded.thread_id, from_addr = excluded.from_addr,
                      to_addrs = excluded.to_addrs, cc_addrs = excluded.cc_addrs,
                      sent_at = excluded.sent_at, snippet = excluded.snippet,
                      body_text = excluded.body_text, body_html = excluded.body_html,
-                     labels = excluded.labels`,
+                     labels = excluded.labels,
+                     attachments = CASE WHEN excluded.attachments = '' THEN inbox_messages.attachments ELSE excluded.attachments END`,
             )
             .run({
                 message_id: input.message_id,
@@ -1197,12 +1202,33 @@ export class LocalChatStore {
                 body_text: input.body_text ?? "",
                 body_html: input.body_html ?? "",
                 labels: input.labels ?? "[]",
+                attachments: input.attachments ?? "",
             });
         const row = this.db
             .prepare(`SELECT * FROM inbox_messages WHERE message_id = ?`)
             .get(input.message_id) as Omit<InboxMessageRow, "tenant_id" | "product"> | undefined;
         if (!row) throw new Error("local upsertInboxMessage: row vanished");
         return { tenant_id: this.tenantId, product: this.product, ...row };
+    }
+
+    listThreadMessagesLite(threadId: string): InboxMessageRow[] {
+        const rows = this.db
+            .prepare(
+                `SELECT message_id, thread_id, from_addr, to_addrs, cc_addrs, sent_at, snippet,
+                        substr(body_text, 1, 80000) AS body_text, '' AS body_html, labels, attachments
+                 FROM inbox_messages WHERE thread_id = ? ORDER BY sent_at`,
+            )
+            .all(threadId) as Array<Omit<InboxMessageRow, "tenant_id" | "product">>;
+        return rows.map((r) => ({ tenant_id: this.tenantId, product: this.product, ...r }));
+    }
+
+    listRecipientsOfMessagesFrom(address: string): string[] {
+        const a = address.trim().toLowerCase();
+        if (a === "") return [];
+        const rows = this.db
+            .prepare(`SELECT to_addrs, cc_addrs FROM inbox_messages WHERE instr(lower(from_addr), ?) > 0`)
+            .all(a) as Array<{ to_addrs: string; cc_addrs: string }>;
+        return rows.flatMap((r) => [r.to_addrs, r.cc_addrs]);
     }
 
     listThreadMessages(threadId: string): InboxMessageRow[] {
@@ -1406,6 +1432,25 @@ export class LocalChatStore {
                 { tenant_id: this.tenantId, product: this.product, ...r },
             ]),
         );
+    }
+
+    setEmailOpinion(messageId: string, needsReply: boolean, why: string): void {
+        this.db
+            .prepare(
+                `INSERT INTO email_opinions (message_id, needs_reply, why, updated_at) VALUES (?, ?, ?, ?)
+                 ON CONFLICT (message_id) DO UPDATE SET
+                     needs_reply = excluded.needs_reply, why = excluded.why, updated_at = excluded.updated_at`,
+            )
+            .run(messageId, needsReply ? 1 : 0, why.slice(0, 200), new Date().toISOString());
+    }
+
+    getEmailOpinions(messageIds: string[]): Map<string, { needs_reply: boolean; why: string }> {
+        if (messageIds.length === 0) return new Map();
+        const placeholders = messageIds.map(() => "?").join(",");
+        const rows = this.db
+            .prepare(`SELECT message_id, needs_reply, why FROM email_opinions WHERE message_id IN (${placeholders})`)
+            .all(...messageIds) as Array<{ message_id: string; needs_reply: number; why: string }>;
+        return new Map(rows.map((r) => [r.message_id, { needs_reply: r.needs_reply === 1, why: r.why }]));
     }
 
     // ── semantic memory facts (local-first GBrain memory-lane replacement) ───

@@ -93,6 +93,13 @@ function requestedProduct(req: Request, bodyProduct: unknown): Product {
     return currentProduct(req);
 }
 
+/** A display name worth greeting by: set, not merely the email, and short enough to be a name. Empty otherwise. */
+export function realDisplayName(displayName: string | null | undefined, email: string): string {
+    const n = (displayName ?? "").trim();
+    if (n === "" || n.toLowerCase() === email.trim().toLowerCase() || n.length > 80) return "";
+    return n;
+}
+
 export function authRouter(): Router {
     const router = Router();
 
@@ -212,6 +219,7 @@ export function authRouter(): Router {
             role: "authenticated",
             email: user.email,
             auth_version: user.auth_version,
+            ...(realDisplayName(user.display_name, user.email) ? { name: realDisplayName(user.display_name, user.email) } : {}),
         });
 
         res.json({
@@ -258,6 +266,7 @@ export function authRouter(): Router {
             role: "authenticated",
             email: identity.email,
             auth_version: identity.auth_version,
+            ...(realDisplayName(identity.displayName, identity.email) ? { name: realDisplayName(identity.displayName, identity.email) } : {}),
         });
         res.json({
             ok: true,

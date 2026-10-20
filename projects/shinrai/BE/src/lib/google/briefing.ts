@@ -22,8 +22,8 @@ import type { Product } from "../product.ts";
 import type { EmailAiCacheRow } from "../../types/shinraiDb.d.ts";
 import { parseUiLocale, type UiLocale } from "./triage.ts";
 import { mailboxAddress } from "./mailbox.ts";
+import { classifyInbox } from "./smartCache.ts";
 import {
-    classifyThread,
     countBuckets,
     type FollowUp,
     type SmartBucket,
@@ -131,16 +131,22 @@ export function buildBriefing(
 ): Briefing {
     const locale = parseUiLocale(opts.locale);
     const nowIso = opts.nowIso ?? new Date().toISOString();
-    const limit = Math.min(Math.max(Number(opts.limit) || 50, 1), 200);
+    // The whole synced inbox by default (the sidebar counts must agree with the list); a caller may ask for fewer.
+    const limit = Math.min(Math.max(Number(opts.limit) || 5000, 1), 5000);
 
     const h = openNs(tenantId, product);
     const myAddress = mailboxAddress(h);
     const threads = h.listInboxThreads(limit);
-
-    const latestByThread = h.mapLatestMessageIdsForThreads(threads.map((t) => t.thread_id));
-    const caches: Map<string, EmailAiCacheRow> = h.getEmailAiCaches([
-        ...new Set(latestByThread.values()),
-    ]);
+    // The same classification (and cache) as the list and the header counts.
+    const view = classifyInbox(h, {
+        ns: `${tenantId}:${product}`,
+        threads,
+        myAddress,
+        nowIso,
+        ...(opts.followUpAfterDays !== undefined ? { followUpAfterDays: opts.followUpAfterDays } : {}),
+    });
+    const latestByThread = view.latestByThread;
+    const caches: Map<string, EmailAiCacheRow> = view.aiCaches;
 
     const classifications: SmartClassification[] = [];
     const meetingThreads: string[] = [];
@@ -148,7 +154,6 @@ export function buildBriefing(
     let unread = 0;
 
     for (const t of threads) {
-        const messages = h.listThreadMessages(t.thread_id);
         const messageId = latestByThread.get(t.thread_id);
         const cache = messageId ? caches.get(messageId) : undefined;
         if (cache) aiClassified += 1;
@@ -160,18 +165,7 @@ export function buildBriefing(
             meetingThreads.push(t.thread_id);
         }
 
-        classifications.push(
-            classifyThread({
-                thread: t,
-                messages,
-                myAddress,
-                cachedUrgency: cache?.urgency ?? null,
-                nowIso,
-                ...(opts.followUpAfterDays !== undefined
-                    ? { followUpAfterDays: opts.followUpAfterDays }
-                    : {}),
-            }),
-        );
+        classifications.push(view.byThread.get(t.thread_id)!);
     }
 
     const counts = countBuckets(classifications);

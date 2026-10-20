@@ -261,6 +261,41 @@ export async function rereadFile(opts: ApiOptions, fileId: string): Promise<void
     throw new Error(reason);
 }
 
+export type UnlockFailure = "wrong_password" | "parser_unavailable" | "not_locked" | "processing" | "original_missing" | "failed";
+
+/**
+ * Open a password-protected PDF (a bank or depository statement) with the password the owner typed and read it. The password
+ * goes in the request BODY, once; the BE does not store or log it. Resolves when reading is QUEUED (202), with how many OTHER locked
+ * files the same password also opened; rejects with an UnlockFailure so the page can say why. Never put the password in a URL.
+ */
+export async function unlockFile(
+    opts: ApiOptions,
+    fileId: string,
+    password: string,
+    alsoTryOthers: boolean,
+): Promise<{ alsoUnlocked: number; alsoWrongPassword: number }> {
+    const res = await apiFetch(`/agent/files/${encodeURIComponent(fileId)}/unlock`, {
+        method: "POST",
+        headers: headers(opts),
+        body: JSON.stringify({ password, also_try_others: alsoTryOthers }),
+    });
+    if (res.status === 401) notifyUnauthorized();
+    if (res.status === 202) {
+        const body = (await res.json().catch(() => ({}))) as { also_unlocked?: number; also_wrong_password?: number };
+        return { alsoUnlocked: body.also_unlocked ?? 0, alsoWrongPassword: body.also_wrong_password ?? 0 };
+    }
+    let reason: UnlockFailure = "failed";
+    try {
+        const body = (await res.json()) as { error?: unknown };
+        if (body.error === "wrong_password") reason = "wrong_password";
+        else if (body.error === "parser_unavailable" || res.status === 503) reason = "parser_unavailable";
+        else if (body.error === "not_locked" || body.error === "processing" || body.error === "original_missing") reason = body.error;
+    } catch {
+        if (res.status === 503) reason = "parser_unavailable";
+    }
+    throw new Error(reason);
+}
+
 export async function approveKnowledge(opts: ApiOptions, fileId: string): Promise<FileRow> {
     const res = await apiFetch(`/agent/files/${encodeURIComponent(fileId)}/knowledge-approve`, {
         method: "POST",
@@ -1915,8 +1950,17 @@ export async function listInboxThreads(
     /** Optional Gmail user-label id filter (E2). */
     label?: string,
 ): Promise<InboxThreadSummary[]> {
-    const q = new URLSearchParams({ limit: String(limit), folder });
-    if (label) q.set("label", label);
+    return (await listInboxPage(opts, { limit, folder, label })).threads;
+}
+
+/** One page of the inbox (newest first) and how many threads the whole inbox holds — the "1–50 of 652" of the pager. */
+export async function listInboxPage(
+    opts: ApiOptions,
+    page: { limit: number; offset?: number; folder?: EmailFolderId; label?: string },
+): Promise<{ threads: InboxThreadSummary[]; total: number }> {
+    const q = new URLSearchParams({ limit: String(page.limit), folder: page.folder ?? "inbox" });
+    if (page.offset) q.set("offset", String(page.offset));
+    if (page.label) q.set("label", page.label);
     const res = await apiFetch(
         `/agent/inbox/threads?${q.toString()}&${inboxLocaleQuery(opts)}`,
         {
@@ -1925,10 +1969,11 @@ export async function listInboxThreads(
     },
     );
     if (res.status === 429) throw new RateLimitedError("gmail rate limited");
-    if (res.status === 502) return [];
+    if (res.status === 502) return { threads: [], total: 0 };
     if (!res.ok) throw new Error(`listInboxThreads ${res.status}`);
-    const data = (await res.json()) as { threads: InboxThreadSummary[] };
-    return data.threads;
+    const data = (await res.json()) as { threads: InboxThreadSummary[]; total?: number };
+    // A live-Gmail answer (nothing synced yet) carries no total: the page itself is all there is.
+    return { threads: data.threads, total: data.total ?? (page.offset ?? 0) + data.threads.length };
 }
 
 /* ── A1/A2 connectors + Today's Briefing ─────────────────────────────────────
@@ -2153,6 +2198,7 @@ export type SmartBucket =
     | "waiting_on"
     | "urgent"
     | "approvals"
+    | "finance"
     | "newsletters"
     | "team_updates"
     | "fyi";

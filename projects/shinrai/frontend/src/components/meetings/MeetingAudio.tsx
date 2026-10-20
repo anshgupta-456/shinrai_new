@@ -13,6 +13,7 @@ import {
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type ReactNode } from "react";
 import { MeetingsContentScroller, MeetingsRecordingLive, MEETINGS_BTN_GHOST, MEETINGS_BTN_GHOST_SM, MEETINGS_BTN_PRIMARY, MEETINGS_CARD_HOVER } from "@/components/meetings/meetings-ui";
 import { MEETING_AUDIO_ACCEPT, normalizeAudioUploadFile } from "@/lib/meetingAudio";
+import { CaptureError, openMeetCapture, type MeetCapture } from "@/lib/meetingCapture";
 import {
     MINUTES_TEMPLATES,
     templateHint,
@@ -96,13 +97,15 @@ export type MeetingRecordingState = {
 
 export type MeetingAudioHandle = {
     startRecording: () => Promise<void>;
+    /** Record the Meet open in another tab (its audio + the microphone). Needs a click: the browser asks for the tab. */
+    startMeetRecording: () => Promise<void>;
     openUpload: () => void;
     stopRecording: () => void;
     pauseRecording: () => void;
     resumeRecording: () => void;
 };
 
-export type MeetingAudioPendingAction = "record" | "upload";
+export type MeetingAudioPendingAction = "record" | "upload" | "meet";
 
 export const MeetingAudio = forwardRef<
     MeetingAudioHandle,
@@ -153,6 +156,9 @@ export const MeetingAudio = forwardRef<
     const recorder = useRef<MediaRecorder | null>(null);
     const chunks = useRef<Blob[]>([]);
     const timer = useRef<ReturnType<typeof setInterval> | null>(null);
+    const meetCapture = useRef<MeetCapture | null>(null);
+    // A Meet was opened from here but is not being recorded yet: say so, with the one click that starts it.
+    const [meetPrompt, setMeetPrompt] = useState(false);
     const fileInput = useRef<HTMLInputElement>(null);
     const onRecordingStateChangeRef = useRef(onRecordingStateChange);
     onRecordingStateChangeRef.current = onRecordingStateChange;
@@ -233,6 +239,7 @@ export const MeetingAudio = forwardRef<
         () => () => {
             if (timer.current) clearInterval(timer.current);
             recorder.current?.stream.getTracks().forEach((t) => t.stop());
+            meetCapture.current?.dispose();
         },
         [],
     );
@@ -276,16 +283,17 @@ export const MeetingAudio = forwardRef<
         [session, product, locale, meetingId, messages.uploadAudioFailed, messages.unsupportedAudioFormat, syncFiles],
     );
 
-    const startRecording = useCallback(async () => {
-        if (!session || recording) return;
-        try {
-            const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    /** Record `stream` until stopped, then upload it. `release` frees whatever else the stream depended on. */
+    const beginRecording = useCallback(
+        (stream: MediaStream, release?: () => void) => {
             const { mime, ext } = pickRecorderMime();
             const rec = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined);
             chunks.current = [];
             rec.ondataavailable = (e) => e.data.size > 0 && chunks.current.push(e.data);
             rec.onstop = () => {
                 stream.getTracks().forEach((t) => t.stop());
+                release?.();
+                meetCapture.current = null;
                 const blobType = mime || "audio/webm";
                 const blob = new Blob(chunks.current, { type: blobType });
                 if (blob.size < MIN_RECORDING_BYTES) {
@@ -304,6 +312,15 @@ export const MeetingAudio = forwardRef<
             setPaused(false);
             setRecording(true);
             timer.current = setInterval(() => setElapsed((e) => e + 1), 1000);
+        },
+        [locale, upload],
+    );
+
+    const startRecording = useCallback(async () => {
+        if (!session || recording) return;
+        try {
+            const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+            beginRecording(stream);
         } catch {
             setUploadError(
                 locale === "ja"
@@ -311,7 +328,51 @@ export const MeetingAudio = forwardRef<
                     : "Microphone access was denied.",
             );
         }
-    }, [session, locale, recording, upload]);
+    }, [session, locale, recording, beginRecording]);
+
+    const stopRecordingRef = useRef<() => void>(() => undefined);
+
+    /** A Google Meet in another tab: the tab's audio (the other people) mixed with the microphone (this person). */
+    const startMeetRecording = useCallback(async () => {
+        if (!session || recording) return;
+        setUploadError(null);
+        setMeetPrompt(false);
+        try {
+            const Ctx =
+                window.AudioContext ??
+                (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+            const cap = await openMeetCapture({
+                mediaDevices: navigator.mediaDevices as never,
+                AudioContext: Ctx as never,
+            });
+            meetCapture.current = cap;
+            cap.onTabEnded(() => stopRecordingRef.current());
+            beginRecording(cap.stream as unknown as MediaStream, cap.dispose);
+            if (!cap.micIncluded) {
+                setUploadError(
+                    locale === "ja"
+                        ? "マイクが使えないため、Meetタブの音声（相手の声）のみ録音します。"
+                        : "Microphone unavailable — recording the Meet tab's audio (the other participants) only.",
+                );
+            }
+        } catch (err) {
+            const code = err instanceof CaptureError ? err.code : "failed";
+            const ja: Record<string, string> = {
+                unsupported: "このブラウザはタブ音声の録音に対応していません。Chrome または Edge をお使いください。",
+                denied: "タブの共有が許可されませんでした。",
+                no_tab_audio: "タブの音声が共有されていません。共有ダイアログで Meet のタブを選び、「タブの音声も共有」にチェックを入れてください。",
+                failed: "Meetの録音を開始できませんでした。",
+            };
+            const en: Record<string, string> = {
+                unsupported: "This browser cannot capture tab audio. Use Chrome or Edge.",
+                denied: "Tab sharing was not allowed.",
+                no_tab_audio: "No tab audio was shared. In the share dialog pick the Meet tab and tick “Also share tab audio”.",
+                failed: "Could not start recording the Meet.",
+            };
+            setUploadError((locale === "ja" ? ja : en)[code] ?? en.failed!);
+            setMeetPrompt(true);
+        }
+    }, [session, locale, recording, beginRecording]);
 
     const stopRecording = useCallback(() => {
         if (!recorder.current && !recording) return;
@@ -320,6 +381,8 @@ export const MeetingAudio = forwardRef<
         setRecording(false);
         setPaused(false);
     }, [recording]);
+
+    stopRecordingRef.current = stopRecording;
 
     const pauseRecording = useCallback(() => {
         const rec = recorder.current;
@@ -347,12 +410,13 @@ export const MeetingAudio = forwardRef<
         ref,
         () => ({
             startRecording,
+            startMeetRecording,
             openUpload,
             stopRecording,
             pauseRecording,
             resumeRecording,
         }),
-        [startRecording, openUpload, stopRecording, pauseRecording, resumeRecording],
+        [startRecording, startMeetRecording, openUpload, stopRecording, pauseRecording, resumeRecording],
     );
 
     useEffect(() => {
@@ -361,6 +425,9 @@ export const MeetingAudio = forwardRef<
             void startRecording();
         } else if (pendingAction === "upload") {
             openUpload();
+        } else if (pendingAction === "meet") {
+            // The browser only lets a click choose the tab to capture, so ask for that click.
+            setMeetPrompt(true);
         }
         onPendingActionHandled?.();
     }, [pendingAction, startRecording, openUpload, onPendingActionHandled]);
@@ -460,6 +527,22 @@ export const MeetingAudio = forwardRef<
                 />
             </div>
 
+            {meetPrompt && !recording && (
+                <div
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-300 bg-amber-50 p-2.5 text-sm text-amber-900"
+                    role="status"
+                >
+                    <span>
+                        {locale === "ja"
+                            ? "Meet は別タブで開いています。まだ録音されていません — 文字起こしするには録音を開始してください。"
+                            : "Your Meet is open in another tab but is NOT being recorded yet — start recording to get a transcript."}
+                    </span>
+                    <button type="button" className={MEETINGS_BTN_PRIMARY} onClick={() => void startMeetRecording()}>
+                        ● {locale === "ja" ? "Meetの録音を開始" : "Record this Meet"}
+                    </button>
+                </div>
+            )}
+
             <div className="flex flex-wrap items-center gap-2">
                 {!recording && (
                     <button
@@ -469,6 +552,21 @@ export const MeetingAudio = forwardRef<
                         onClick={() => void startRecording()}
                     >
                         ● {messages.record}
+                    </button>
+                )}
+                {!recording && (
+                    <button
+                        type="button"
+                        className={MEETINGS_BTN_GHOST}
+                        disabled={uploading}
+                        title={
+                            locale === "ja"
+                                ? "Meetのタブを選び「タブの音声も共有」にチェック。相手の声とあなたの声を一緒に録音します。"
+                                : "Pick the Meet tab and tick “Also share tab audio”. Records the other participants and your microphone together."
+                        }
+                        onClick={() => void startMeetRecording()}
+                    >
+                        ● {locale === "ja" ? "Meetを録音（タブ音声＋マイク）" : "Record Meet (tab audio + mic)"}
                     </button>
                 )}
                 <button

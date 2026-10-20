@@ -30,6 +30,7 @@ export function EventModal({ open, onClose }: EventModalProps) {
     const [end, setEnd] = useState("11:00");
     const [location, setLocation] = useState("");
     const [notes, setNotes] = useState("");
+    const [guests, setGuests] = useState("");
     const [attachMeet, setAttachMeet] = useState(true);
 
     const submit = (e: React.FormEvent<HTMLFormElement>) => {
@@ -41,9 +42,16 @@ export function EventModal({ open, onClose }: EventModalProps) {
         const endVal = String(fd.get("event-end") ?? end);
         const locationVal = String(fd.get("event-location") ?? "").trim();
         const notesVal = String(fd.get("event-notes") ?? "").trim();
+        const guestList = String(fd.get("event-guests") ?? "")
+            .split(/[,;\s]+/)
+            .map((g) => g.trim())
+            .filter((g) => /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(g));
         const extras = [
             locationVal ? `Location: ${locationVal}.` : "",
             notesVal ? `Description: ${notesVal}.` : "",
+            guestList.length
+                ? `Invite these guests (set attendees to exactly "${guestList.join(",")}"); they are emailed the invitation when I approve.`
+                : "",
             attachMeet
                 ? "Attach a Google Meet video conference (set attach_meet true)."
                 : "Do not attach Google Meet (set attach_meet false).",
@@ -58,6 +66,7 @@ export function EventModal({ open, onClose }: EventModalProps) {
         setTitle("");
         setLocation("");
         setNotes("");
+        setGuests("");
         onClose();
     };
 
@@ -123,6 +132,20 @@ export function EventModal({ open, onClose }: EventModalProps) {
                         value={location}
                         onChange={(e) => setLocation(e.target.value)}
                     />
+                </label>
+                <label className="block text-sm">
+                    <span className="mb-1.5 block font-medium">{messages.eventGuests}</span>
+                    <input
+                        name="event-guests"
+                        type="text"
+                        inputMode="email"
+                        autoComplete="off"
+                        placeholder="name@example.com, name2@example.com"
+                        className="shinrai-field"
+                        value={guests}
+                        onChange={(e) => setGuests(e.target.value)}
+                    />
+                    <span className="mt-1 block text-xs text-slate-500">{messages.eventGuestsHint}</span>
                 </label>
                 <label className="block text-sm">
                     <span className="mb-1.5 block font-medium">{messages.eventNotes}</span>

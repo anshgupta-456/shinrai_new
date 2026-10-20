@@ -423,6 +423,11 @@ export interface InboxMessageRow {
     body_text: string;
     body_html: string;
     labels: string; // JSON array
+    /**
+     * The message's attachments as a JSON array, or '' when it has never been fetched IN FULL. '[]' means "fetched, none":
+     * the difference lets the reader skip a live Gmail call for a message already known to have no attachments.
+     */
+    attachments: string;
 }
 export interface InboxMessageUpsert {
     message_id: string;
@@ -435,6 +440,8 @@ export interface InboxMessageUpsert {
     body_text?: string;
     body_html?: string;
     labels?: string;
+    /** JSON array of attachments; omit when this write did not fetch the full message (an existing known value is kept). */
+    attachments?: string;
 }
 
 /**
@@ -660,7 +667,9 @@ export interface ShinraiHandle {
 
     upsertInboxThread(input: InboxThreadUpsert): InboxThreadRow;
     /** Threads in this ns, newest activity first. */
-    listInboxThreads(limit?: number): InboxThreadRow[];
+    listInboxThreads(limit?: number, offset?: number): InboxThreadRow[];
+    /** How many threads this ns holds (the "of N" of the inbox pager). */
+    countInboxThreads(): number;
     /** Threads whose persisted labels JSON array contains `label` (e.g. SENT). */
     listInboxThreadsByLabel(label: string, limit?: number): InboxThreadRow[];
     getInboxThread(threadId: string): InboxThreadRow | null;
@@ -670,6 +679,13 @@ export interface ShinraiHandle {
     upsertInboxMessage(input: InboxMessageUpsert): InboxMessageRow;
     /** Messages of one thread in this ns, oldest first. */
     listThreadMessages(threadId: string): InboxMessageRow[];
+    /**
+     * The same messages WITHOUT the HTML body and with the text capped at 80,000 characters: what classification reads. On a real
+     * mailbox the HTML was 200 MB against 24 MB of text, and reading it was most of the cost of classifying the inbox.
+     */
+    listThreadMessagesLite(threadId: string): InboxMessageRow[];
+    /** The `to_addrs` / `cc_addrs` JSON of every message sent FROM `address` — who this mailbox's owner writes to. */
+    listRecipientsOfMessagesFrom(address: string): string[];
     /** Threads whose Brain entry is missing or behind their newest message, newest first
      *  (emailBrainIndex.ts catchUpEmailBrainIndex). */
     listThreadsPendingBrainIndex(limit?: number): Array<{ thread_id: string; subject: string; last_message_at: string }>;
@@ -710,8 +726,13 @@ export interface ShinraiHandle {
     getEmailReplyDraft(messageId: string): EmailReplyDraftRow | null;
     /** Store (or replace) the AI reply draft for one message. */
     upsertEmailReplyDraft(input: { message_id: string; thread_id: string; draft: string }): void;
+    /** Remove the AI reply draft prepared for one message (a draft the mail no longer deserves). Rows removed. */
+    deleteEmailReplyDraft(messageId: string): number;
     mapLatestMessageIdsForThreads(threadIds: string[]): Map<string, string>;
     getEmailAiCaches(messageIds: string[]): Map<string, EmailAiCacheRow>;
+    /** The model's second opinion on "is this message waiting on the owner?" (aiOpinion.ts). Keyed by message id. */
+    setEmailOpinion(messageId: string, needsReply: boolean, why: string): void;
+    getEmailOpinions(messageIds: string[]): Map<string, { needs_reply: boolean; why: string }>;
 
     // Agent team memory M1 artifacts (handover bus, ns-scoped)
     upsertAgentArtifact(input: { artifact_id: string; from_persona: string; to_persona: string; kind?: string; content: string; expires_at?: string | null; strength?: number }): void;

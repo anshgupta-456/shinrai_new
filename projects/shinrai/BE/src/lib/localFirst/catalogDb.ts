@@ -148,7 +148,8 @@ export function ensureCatalogSchema(db: Database.Database): void {
       snippet TEXT NOT NULL DEFAULT '',
       body_text TEXT NOT NULL DEFAULT '',
       body_html TEXT NOT NULL DEFAULT '',
-      labels TEXT NOT NULL DEFAULT '[]'
+      labels TEXT NOT NULL DEFAULT '[]',
+      attachments TEXT NOT NULL DEFAULT ''
     );
     CREATE INDEX IF NOT EXISTS idx_inbox_messages_thread
       ON inbox_messages(thread_id, sent_at);
@@ -184,6 +185,12 @@ export function ensureCatalogSchema(db: Database.Database): void {
     );
     CREATE INDEX IF NOT EXISTS idx_email_ai_cache_updated
       ON email_ai_cache(updated_at DESC);
+    CREATE TABLE IF NOT EXISTS email_opinions (
+      message_id TEXT PRIMARY KEY,
+      needs_reply INTEGER NOT NULL,
+      why TEXT NOT NULL DEFAULT '',
+      updated_at TEXT NOT NULL
+    );
     CREATE TABLE IF NOT EXISTS memory_facts (
       fact_id TEXT PRIMARY KEY,
       content TEXT NOT NULL,
@@ -207,6 +214,18 @@ export function ensureCatalogSchema(db: Database.Database): void {
       ON meetings(updated_at DESC);
     CREATE INDEX IF NOT EXISTS idx_turns_chat_seq ON turns(chat_id, seq);
   `);
+
+    // Additive: whether a message's attachments are known ('' = never fetched in full, '[]' = fetched, none).
+    const messageCols = (
+        db.prepare(`PRAGMA table_info(inbox_messages)`).all() as { name: string }[]
+    ).map((c) => c.name);
+    if (!messageCols.includes("attachments")) {
+        try {
+            db.exec(`ALTER TABLE inbox_messages ADD COLUMN attachments TEXT NOT NULL DEFAULT ''`);
+        } catch {
+            /* present */
+        }
+    }
 
     // Additive columns for older Stage-1-only catalogs.
     const chatCols = (

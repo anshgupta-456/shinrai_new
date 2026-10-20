@@ -42,7 +42,8 @@ import {
 import { stampExamSourceKnowledgeApproved } from "../lib/knowledgeGate.ts";
 import { IN_PROGRESS_STATUSES } from "../lib/interruptedJobs.ts";
 import { weakPageVisionBase } from "../lib/weakPageVision.ts";
-import { isSupportedDocumentName, retryDocumentIngest } from "./ingest.ts";
+import { unlockPdfViaSidecar, validPassword } from "../lib/unlockPdf.ts";
+import { isSupportedDocumentName, retryDocumentIngest, startUnlockedDocumentIngest } from "./ingest.ts";
 
 const RENDER_TIMEOUT_MS = 60_000;
 const PREVIEW_TIMEOUT_MS = 30_000;
@@ -601,6 +602,120 @@ export function filesRouter(): Router {
             retryCount: 0,
         });
         res.status(202).json({ file_id: row.file_id, status: "processing" });
+    });
+
+    // POST /agent/files/:file_id/unlock {password, also_try_others?} — a password-protected PDF (bank, depository and tax statements
+    // arrive locked with the holder's PAN or date of birth) is opened with the password the owner types, and read like any other PDF.
+    // The password is sent to the parser for this one request: not logged, not stored, never in a response. The stored original
+    // stays encrypted on disk; an unlocked COPY goes through the normal reading job in memory. 404 if not in this ns; 409 if the row
+    // is not a PDF that failed for want of a password, is being read, or its original is gone; 422 wrong password (nothing changes).
+    // With also_try_others the same password is tried on the other locked PDFs here (statements usually share one); a file it does
+    // not open is left exactly as it was.
+    router.post("/:file_id/unlock", requireAuth, async (req, res) => {
+        const h = handleFor(req, res);
+        if (!h) return;
+        const body = (req.body ?? {}) as { password?: unknown; also_try_others?: unknown };
+        const password: unknown = body.password;
+        if (!validPassword(password)) {
+            res.status(400).json({ error: "password_required" });
+            return;
+        }
+        const alsoOthers = body.also_try_others === true;
+        const row = h.getFile(req.params.file_id);
+        if (!row) {
+            res.status(404).json({ error: "not_found" });
+            return;
+        }
+        if (isLocalFirst()) {
+            res.status(409).json({ error: "unsupported", message: "unlocking is not available in local-first mode" });
+            return;
+        }
+        const tenant = tenantOf(res);
+
+        type Candidate = { row: typeof row; meta: Record<string, unknown>; bytes: Buffer };
+        // A row this can act on: a PDF whose reading failed for want of a password, not being read now, original still stored.
+        const candidateOf = (r: typeof row): Candidate | "not_locked" | "processing" | "original_missing" => {
+            let meta: Record<string, unknown> = {};
+            try {
+                meta = JSON.parse(r.meta || "{}") as Record<string, unknown>;
+            } catch {
+                meta = {};
+            }
+            if ((IN_PROGRESS_STATUSES as readonly string[]).includes(String(meta.status))) return "processing";
+            const lockedFailure = meta.status === "failed" && /password/i.test(String(meta.reason ?? ""));
+            if (!/\.pdf$/i.test(r.name) || !lockedFailure) return "not_locked";
+            const blobExt = typeof meta.blob_ext === "string" ? meta.blob_ext : "";
+            const bytes = blobExt ? readBlob(tenant, r.product, r.file_id, blobExt) : null;
+            return bytes ? { row: r, meta, bytes } : "original_missing";
+        };
+        const start = (c: Candidate, unlocked: Buffer) => {
+            // Claimed before it runs (the queue may hold it a while), so a second click cannot start a second read.
+            h.deleteFile(c.row.file_id);
+            h.insertFile({
+                ...c.row,
+                meta: JSON.stringify({ ...c.meta, status: "processing", retryable: false, ocr_pending: false, reason: undefined }),
+            });
+            startUnlockedDocumentIngest({
+                tenant,
+                product: c.row.product,
+                fileId: c.row.file_id,
+                filename: c.row.name,
+                kind: c.row.kind,
+                folder: c.row.folder,
+                bytes: unlocked,
+                blobExt: typeof c.meta.blob_ext === "string" ? c.meta.blob_ext : "",
+                displaySizeBytes: c.row.size_bytes,
+                retryCount: 0,
+            });
+        };
+
+        const first = candidateOf(row);
+        if (typeof first === "string") {
+            res.status(409).json({ error: first });
+            return;
+        }
+        const outcome = await unlockPdfViaSidecar({
+            sidecarUrl: sidecarUrl(),
+            tenant,
+            product: row.product,
+            filename: row.name,
+            bytes: first.bytes,
+            password,
+        });
+        if (!outcome.ok) {
+            const status = outcome.reason === "wrong_password" ? 422 : outcome.reason === "unavailable" ? 503 : 409;
+            res.status(status).json({ error: outcome.reason });
+            return;
+        }
+        start(first, outcome.bytes);
+
+        let alsoUnlocked = 0;
+        let alsoWrong = 0;
+        if (alsoOthers) {
+            for (const other of h.listFiles().slice(0, 500)) {
+                if (alsoUnlocked + alsoWrong >= 50) break;
+                if (other.file_id === row.file_id) continue;
+                const c = candidateOf(other);
+                if (typeof c === "string") continue;
+                const o = await unlockPdfViaSidecar({
+                    sidecarUrl: sidecarUrl(),
+                    tenant,
+                    product: other.product,
+                    filename: other.name,
+                    bytes: c.bytes,
+                    password,
+                });
+                if (o.ok) {
+                    start(c, o.bytes);
+                    alsoUnlocked += 1;
+                } else if (o.reason === "unavailable") {
+                    break;
+                } else {
+                    alsoWrong += 1;
+                }
+            }
+        }
+        res.status(202).json({ file_id: row.file_id, status: "processing", also_unlocked: alsoUnlocked, also_wrong_password: alsoWrong });
     });
 
     // DELETE /agent/files/:file_id — delete; 404 if not in this ns (0 rows).

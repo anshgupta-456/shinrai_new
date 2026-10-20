@@ -44,6 +44,7 @@ import { agentParallelism } from "../lib/agentParallelism.ts";
 import { maybeQueueExamDraft, maybeQueueSubmissionGrade } from "../lib/educationRoutines.ts";
 import { extractedTextFromChunks } from "../lib/extractedText.ts";
 import { maxUploadBytes } from "../lib/uploadLimit.ts";
+import { createLaneBreaker } from "../lib/laneBreaker.ts";
 import {
     chunksForExtract,
     mergeVisionIntoQuality,
@@ -137,6 +138,8 @@ type QueuedDocumentJob = {
     resumeCount?: number;
     /** Set when the job failed on an unavailable service and is being retried (lib/interruptedJobs.ts). */
     retryCount?: number;
+    /** The size to show in Files when `bytes` is not the stored original (an unlocked copy of a password-protected PDF). */
+    displaySizeBytes?: number;
 };
 
 const documentQueue: QueuedDocumentJob[] = [];
@@ -171,6 +174,14 @@ export function isSupportedDocumentName(filename: string): boolean {
  * down with it is still counted, and stops being retried.
  */
 export function resumeDocumentIngest(job: QueuedDocumentJob & { resumeCount: number }): void {
+    enqueueDocumentIngestJob(job);
+}
+
+/**
+ * Read a password-protected PDF the owner has just unlocked: the normal job, on the unlocked copy in memory. The stored original
+ * is not touched (still encrypted on disk); the row keeps the original's size so later copies of the same file still match it.
+ */
+export function startUnlockedDocumentIngest(job: QueuedDocumentJob & { displaySizeBytes: number }): void {
     enqueueDocumentIngestJob(job);
 }
 
@@ -297,12 +308,16 @@ async function hybridDocChunks(
     return unlimitedOcrChunks(bytes, filename);
 }
 
+const unlimitedOcrBreaker = createLaneBreaker();
+
 async function unlimitedOcrChunks(
     bytes: Buffer,
     filename: string,
 ): Promise<unknown[] | null> {
     const base = unlimitedOcrUrl();
     if (!base) return null;
+    // An unreachable optional lane is skipped for a few minutes, not tried (and logged with a stack trace) for every document.
+    if (!unlimitedOcrBreaker.allow()) return null;
     try {
         const form = new FormData();
         form.set("file", new Blob([new Uint8Array(bytes)]), filename);
@@ -311,6 +326,10 @@ async function unlimitedOcrChunks(
             body: form,
             signal: AbortSignal.timeout(180_000),
         });
+        if (unlimitedOcrBreaker.ok()) {
+            // eslint-disable-next-line no-console
+            console.log("[ingest] unlimited-ocr lane is reachable again");
+        }
         if (!pr.ok) {
             // eslint-disable-next-line no-console
             console.warn(`[ingest] unlimited-ocr /v1/parse non-200 ${pr.status} (deterministic fallback)`);
@@ -332,8 +351,13 @@ async function unlimitedOcrChunks(
         console.log(`[ingest] unlimited-ocr lane: ${chunks.length} chunks from ${md.length} chars`);
         return chunks.length ? chunks : null;
     } catch (err) {
-        // eslint-disable-next-line no-console
-        console.warn("[ingest] unlimited-ocr lane failed (deterministic fallback):", err);
+        if (unlimitedOcrBreaker.failed()) {
+            // one line when it opens, none while it is skipped (the normal reader did the work either way)
+            // eslint-disable-next-line no-console
+            console.warn(
+                `[ingest] unlimited-ocr lane unreachable (${(err as { cause?: { code?: string } }).cause?.code ?? (err as Error).message}); skipping it for a few minutes, deterministic reader in use`,
+            );
+        }
         return null;
     }
 }
@@ -572,7 +596,7 @@ async function documentIngestJob(opts: QueuedDocumentJob): Promise<void> {
             name: filename,
             kind,
             folder,
-            size_bytes: bytes.length,
+            size_bytes: opts.displaySizeBytes ?? bytes.length,
             meta: JSON.stringify(mergeKnowledgeMeta(product, kind, row.meta, { ...meta, ...counts })),
         });
     };

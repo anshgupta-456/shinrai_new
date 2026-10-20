@@ -260,6 +260,28 @@ export async function listThreads(
     return out;
 }
 
+/**
+ * One page of INBOX thread ids from the last `days` days, newest first (the backfill walk). Ids only: one list call is
+ * 10 quota units for up to 100 threads, and the full fetch is made later, a few at a time.
+ */
+export async function listThreadIdsPage(
+    accessToken: string,
+    opts: { days: number; pageToken?: string; pageSize?: number },
+): Promise<{ ids: string[]; next?: string }> {
+    const url = new URL(`${GMAIL_BASE}/gmail/v1/users/me/threads`);
+    url.searchParams.set("maxResults", String(Math.min(Math.max(opts.pageSize ?? 100, 1), 100)));
+    url.searchParams.append("labelIds", GMAIL_FOLDER_LABEL.inbox);
+    url.searchParams.set("q", `newer_than:${Math.max(1, Math.floor(opts.days))}d`);
+    if (opts.pageToken) url.searchParams.set("pageToken", opts.pageToken);
+    const res = await fetch(url, { headers: { Authorization: `Bearer ${accessToken}` } });
+    if (!res.ok) {
+        const detail = await res.text().catch(() => "");
+        throw new Error(`Gmail listThreadIdsPage failed: ${res.status} ${detail.slice(0, 300)}`);
+    }
+    const data = (await res.json()) as { threads?: { id: string }[]; nextPageToken?: string };
+    return { ids: (data.threads ?? []).map((t) => t.id), ...(data.nextPageToken ? { next: data.nextPageToken } : {}) };
+}
+
 /** Metadata-only thread fetch — headers + snippet, ~1-2 quota units. */
 async function getThreadMeta(accessToken: string, threadId: string): Promise<InboxThreadDetail> {
     const url =
@@ -279,12 +301,35 @@ async function getThreadMeta(accessToken: string, threadId: string): Promise<Inb
     return { thread_id: data.id, subject, messages, unread, label_ids };
 }
 
+/** The short reason out of a Google error body (`reason` of the first error, else the message), for logs. */
+export function gmailReason(body: string): string {
+    try {
+        const e = JSON.parse(body)?.error;
+        const reason = e?.errors?.[0]?.reason ?? e?.status ?? "";
+        return `${reason}${e?.message ? ` — ${String(e.message).slice(0, 320)}` : ""}`.trim();
+    } catch {
+        return body.replace(/\s+/g, " ").slice(0, 120);
+    }
+}
+
+/** A refusal that is only "too fast": 429, or 403 carrying a rate-limit reason. A plain 403 (API off, scope missing) is not. */
+export function isRateLimited(status: number, body: string): boolean {
+    if (status === 429) return true;
+    return status === 403 && /rateLimitExceeded|userRateLimitExceeded|RATE_LIMIT_EXCEEDED|Too many concurrent|quotaExceeded/i.test(body);
+}
+
 export async function getThread(accessToken: string, threadId: string): Promise<InboxThreadDetail> {
     const url = `${GMAIL_BASE}/gmail/v1/users/me/threads/${encodeURIComponent(threadId)}?format=full`;
     const res = await fetch(url, { headers: { Authorization: `Bearer ${accessToken}` } });
     if (!res.ok) {
-        const err = new Error(`Gmail getThread failed: ${res.status}`) as Error & { status?: number };
+        const detail = await res.text().catch(() => "");
+        const err = new Error(`Gmail getThread failed: ${res.status} ${gmailReason(detail)}`.trim()) as Error & {
+            status?: number;
+            rateLimited?: boolean;
+        };
         err.status = res.status;
+        // Gmail answers a burst with 429 or with 403 + a rate-limit reason — a pause cures it, a retry-for-ever does not.
+        err.rateLimited = isRateLimited(res.status, detail);
         throw err;
     }
     const data = (await res.json()) as GmailThread;

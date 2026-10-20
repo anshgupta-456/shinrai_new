@@ -15,6 +15,8 @@
 import { openNs } from "../../nsDb.ts";
 import type { Product } from "../../product.ts";
 import { classifyThread } from "../../google/smartInbox.ts";
+import { knownCorrespondents } from "../../google/correspondents.ts";
+import { aiOpinionsFor } from "../../google/aiOpinion.ts";
 import { hasMailbox, mailboxAddress } from "../../google/mailbox.ts";
 import type { ActionCandidate, ActionExtractor, ExtractContext } from "../types.ts";
 
@@ -30,6 +32,7 @@ export const emailActionExtractor: ActionExtractor = {
         const owner = mailboxAddress(h);
 
         const threads = h.listInboxThreads(Math.min(ctx.limit ?? 40, 100));
+        const opinions = aiOpinionsFor(h, threads.map((t) => t.thread_id));
         const out: ActionCandidate[] = [];
 
         for (const t of threads) {
@@ -46,6 +49,8 @@ export const emailActionExtractor: ActionExtractor = {
                 messages,
                 myAddress: owner,
                 nowIso: ctx.nowIso,
+                correspondents: knownCorrespondents(h, `${ctx.tenant}:${ctx.product}`, owner),
+                aiNeedsReply: opinions.get(t.thread_id) ?? null,
             });
             if (smart.buckets.includes("newsletters")) continue;
 
