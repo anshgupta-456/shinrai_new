@@ -17,6 +17,7 @@ import { ApprovalCard } from "@/components/approvals/ApprovalCard";
 import { Markdown } from "@/components/trace/Markdown";
 import { MeetingAudio, type MeetingAudioHandle, type MeetingAudioPendingAction, type MeetingRecordingState } from "@/components/meetings/MeetingAudio";
 import { LiveCaptions } from "@/components/meetings/LiveCaptions";
+import { GoogleMeetImportCard } from "@/components/meetings/GoogleMeetImportCard";
 import {
     MeetingsActivityFeed,
     MeetingsAiPipeline,
@@ -849,6 +850,8 @@ export function MeetingsView({
                     }
                 />
             </section>
+
+            <GoogleMeetImportCard />
 
             <section className="mb-6 rounded-xl border border-slate-200/70 bg-white shadow-sm">
                 <div className="flex items-center justify-between border-b border-slate-100 px-4 py-2.5">

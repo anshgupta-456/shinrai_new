@@ -1,6 +1,7 @@
 /**
  * ai_opinion.test.mts — the model's second opinion on "is this mail waiting on me?".
- * The model can only PROMOTE a thread the rules left out; everything it must never see or change is pinned here.
+ * The model PROMOTES a thread the rules left out, and may take a STRANGER's mail out of Needs Reply after reading it; mail
+ * from people the owner works with is never taken out. Everything it must never see or change is pinned here.
  */
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -171,19 +172,55 @@ test("asks about candidates only, keeps the answer, and never asks about the sam
         person("robot", { from: "noreply@portal.example", ageDays: 20 }),
         person("thanks", { body: "Thanks.", ageDays: 20 }),
         person("cc", { to: ["someone@partner.example"], ageDays: 20 }),
-        person("asked", { body: "Could you confirm the venue?", ageDays: 20 }), // already Needs Reply by the rules
+        // Needs Reply by the rules, from a stranger (never written to): the model reads it too, and may take it out
+        person("asked", { body: "Could you confirm the venue?", ageDays: 20 }),
     ]);
     const m = fakeModel([YES]);
     const r = await opineNeedsReply("op-a", "corporate", { deps: m.deps });
-    assert.deepEqual(r, { asked: 1, yes: 1, stopped: false });
-    assert.equal(m.calls.length, 1);
-    assert.match(m.calls[0]!, /About next month/);
+    assert.deepEqual(r, { asked: 2, yes: 2, stopped: false });
+    assert.equal(m.calls.length, 2);
+    assert.ok(m.calls.every((c) => /About next month/.test(c)));
     assert.equal(h.getEmailOpinions(["m-p1"]).get("m-p1")?.needs_reply, true);
-    for (const id of ["m-bulk", "m-money", "m-robot", "m-thanks", "m-cc", "m-asked"]) assert.equal(h.getEmailOpinions([id]).size, 0, id);
+    assert.equal(h.getEmailOpinions(["m-asked"]).get("m-asked")?.needs_reply, true);
+    for (const id of ["m-bulk", "m-money", "m-robot", "m-thanks", "m-cc"]) assert.equal(h.getEmailOpinions([id]).size, 0, id);
     // asked once: the second pass finds nothing to ask
     const again = await opineNeedsReply("op-a", "corporate", { deps: m.deps });
     assert.equal(again.asked, 0);
-    assert.equal(m.calls.length, 1);
+    assert.equal(m.calls.length, 2);
+});
+
+test("a stranger's mail the rules put in Needs Reply is read by the model, and its 'no' takes it out — with the reason shown", () => {
+    const base = {
+        thread: { thread_id: "t", subject: "Quick question", snippet: "", labels: '["INBOX"]', unread: 1, last_message_at: daysAgo(1) },
+        messages: [{ from_addr: "Kim <kim@growth-tool.example>", to_addrs: JSON.stringify([ME]), sent_at: daysAgo(1), body_text: "What do you think of this line I wrote for your resume?", snippet: "" }],
+        myAddress: ME,
+        nowIso: NOW.toISOString(),
+    };
+    const rules = classifyThread(base);
+    assert.ok(rules.buckets.includes("needs_reply"));
+    assert.equal(rules.ai_review_candidate, true);
+    const no = classifyThread({ ...base, aiNeedsReply: false });
+    assert.ok(!no.buckets.includes("needs_reply"));
+    assert.match(no.reasons.fyi ?? "", /AI read it/);
+    // a model outage (null) or a yes changes nothing
+    assert.ok(classifyThread({ ...base, aiNeedsReply: null }).buckets.includes("needs_reply"));
+    assert.ok(classifyThread({ ...base, aiNeedsReply: true }).buckets.includes("needs_reply"));
+});
+
+test("mail from someone the owner works with is never taken out of Needs Reply by the model", () => {
+    const corr = { addresses: new Set(["boss@partner.example"]), domains: new Set(["partner.example"]), version: "1:x" };
+    for (const from of ["Boss <boss@partner.example>", "Other <other@partner.example>"]) {
+        const c = classifyThread({
+            thread: { thread_id: "t", subject: "Report", snippet: "", labels: '["INBOX"]', unread: 1, last_message_at: daysAgo(1) },
+            messages: [{ from_addr: from, to_addrs: JSON.stringify([ME]), sent_at: daysAgo(1), body_text: "Send the report today.", snippet: "" }],
+            myAddress: ME,
+            nowIso: NOW.toISOString(),
+            correspondents: corr,
+            aiNeedsReply: false,
+        });
+        assert.ok(c.buckets.includes("needs_reply"), from);
+        assert.ok(!c.ai_review_candidate, from);
+    }
 });
 
 test("the stored opinion then promotes the thread in every surface that reads it", async () => {

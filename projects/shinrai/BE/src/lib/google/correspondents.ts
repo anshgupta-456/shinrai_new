@@ -11,6 +11,7 @@
  */
 
 import { bareAddress } from "./triage.ts";
+import { splitAddressList } from "./mailSignals.ts";
 
 /** Domain of an address, lowercased; empty when there is none. (Not shared with smartInbox.ts: it imports this file.) */
 function domainOf(raw: string): string {
@@ -46,10 +47,21 @@ function versionOf(addresses: ReadonlySet<string>): string {
 
 /** Public mailbox providers: being at one says nothing about who someone works for. */
 const PUBLIC_DOMAINS = new Set([
-    "gmail.com", "googlemail.com", "yahoo.com", "yahoo.co.in", "yahoo.co.jp", "ymail.com", "outlook.com", "hotmail.com", "live.com",
-    "msn.com", "icloud.com", "me.com", "aol.com", "proton.me", "protonmail.com", "gmx.com", "zoho.com", "rediffmail.com",
-    "docomo.ne.jp", "ezweb.ne.jp", "softbank.ne.jp", "au.com", "nifty.com", "biglobe.ne.jp",
+    "gmail.com", "googlemail.com", "yahoo.com", "yahoo.co.in", "yahoo.co.jp", "yahoo.co.uk", "ymail.com", "outlook.com", "outlook.jp",
+    "hotmail.com", "hotmail.co.jp", "hotmail.co.uk", "live.com", "live.jp", "msn.com", "icloud.com", "me.com", "mac.com", "aol.com",
+    "proton.me", "protonmail.com", "pm.me", "gmx.com", "gmx.net", "mail.com", "zoho.com", "zohomail.in", "rediffmail.com", "yandex.com",
+    "yandex.ru", "qq.com", "163.com", "126.com", "naver.com", "daum.net", "tutanota.com", "fastmail.com", "hey.com",
+    "docomo.ne.jp", "ezweb.ne.jp", "au.com", "softbank.ne.jp", "i.softbank.jp", "ymobile.ne.jp", "nifty.com", "biglobe.ne.jp",
+    "ocn.ne.jp", "so-net.ne.jp", "plala.or.jp",
 ]);
+
+/**
+ * True for a public mailbox provider (gmail.com, outlook.com, docomo.ne.jp ...). Two people at gmail.com are not
+ * colleagues: an owner on a public address has no "own organisation" to compare senders with.
+ */
+export function isPublicMailDomain(domain: string): boolean {
+    return PUBLIC_DOMAINS.has(domain.trim().toLowerCase());
+}
 
 function jsonArray(raw: string): string[] {
     try {
@@ -66,7 +78,8 @@ export function correspondentsFrom(recipientJson: readonly string[], myAddress: 
     const addresses = new Set<string>();
     const domains = new Set<string>();
     for (const json of recipientJson) {
-        for (const raw of jsonArray(json)) {
+        // An entry may hold a whole recipient line ("a@x, b@y"): mail stored before lines were split.
+        for (const raw of jsonArray(json).flatMap(splitAddressList)) {
             const addr = bareAddress(raw);
             if (!addr.includes("@") || addr === me) continue;
             addresses.add(addr);

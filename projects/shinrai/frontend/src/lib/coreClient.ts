@@ -1740,6 +1740,10 @@ export interface GoogleStatus {
     connected: boolean;
     email?: string;
     connected_at?: string;
+    /** The stored login no longer works (revoked, or a "Testing" Google app's 7-day token): reconnect. */
+    login_expired?: boolean;
+    /** Permissions added since this account connected (a reconnect grants them). */
+    missing_scopes?: string[];
 }
 
 export async function getGoogleStatus(opts: ApiOptions): Promise<GoogleStatus> {
@@ -2199,6 +2203,7 @@ export type SmartBucket =
     | "urgent"
     | "approvals"
     | "finance"
+    | "security"
     | "newsletters"
     | "team_updates"
     | "fyi";
@@ -2727,6 +2732,29 @@ export async function listCalendarEvents(
     if (!res.ok) throw new Error(`listCalendarEvents ${res.status}`);
     const data = (await res.json()) as { events?: Partial<CalendarEventSummary>[]; connected?: boolean };
     return Array.isArray(data.events) ? data.events.map(normalizeCalendarEvent) : [];
+}
+
+/** Google Meet transcript import (BE lib/google/meetTranscripts.ts). */
+export type GoogleMeetImportState = "ok" | "not_connected" | "needs_permission" | "api_disabled" | "unavailable" | "off";
+export interface GoogleMeetImportStatus {
+    state: GoogleMeetImportState;
+    checked_at: string | null;
+    imported_total: number;
+    last_imported: { title: string; meeting_id: string; at: string }[];
+    message?: string;
+}
+
+export async function getGoogleMeetStatus(opts: ApiOptions): Promise<GoogleMeetImportStatus> {
+    const res = await apiFetch(`/agent/google-meet/status`, { headers: headers(opts), cache: "no-store" });
+    if (!res.ok) throw new Error(`getGoogleMeetStatus ${res.status}`);
+    return (await res.json()) as GoogleMeetImportStatus;
+}
+
+/** Check Google Meet for new transcripts now (the background sync also does, about every 10 minutes). */
+export async function importGoogleMeetNow(opts: ApiOptions): Promise<GoogleMeetImportStatus> {
+    const res = await apiFetch(`/agent/google-meet/import`, { method: "POST", headers: headers(opts), cache: "no-store" });
+    if (!res.ok) throw new Error(`importGoogleMeetNow ${res.status}`);
+    return (await res.json()) as GoogleMeetImportStatus;
 }
 
 export async function listCalendarEventsWithStatus(

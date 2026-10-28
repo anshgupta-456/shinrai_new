@@ -20,6 +20,8 @@ let expireCursorOnce = false;
 let historyScript = null;
 // Threads Gmail answers 404 for (deleted for good): they still appear in history.
 const goneThreads = new Set();
+// Threads Gmail answers 500 for (a passing server error): the tick stops there and the rest waits.
+const failThreads = new Set();
 // A test replaces this to script the thread LISTING (the backfill's paged walk); null = the default two threads.
 let listScript = null;
 let profileHistoryId = null; // when set, the profile reports a LATER id than the history answer
@@ -58,6 +60,7 @@ const fake = createServer((req, res) => {
     if (url.pathname.startsWith("/gmail/v1/users/me/threads/")) {
         const id = decodeURIComponent(url.pathname.split("/").pop());
         if (goneThreads.has(id)) return send({ error: "not found" }, 404);
+        if (failThreads.has(id)) return send({ error: { code: 500, message: "backend error" } }, 500);
         return send(thread(id, `本文 ${id}: 見積もりは200万円です。`));
     }
     if (url.pathname === "/gmail/v1/users/me/profile") {
@@ -92,7 +95,9 @@ process.env.SHINRAI_GCAL_API_BASE = base;
 
 const { getDb } = await import("../src/db/shinraiDb.ts");
 const { syncInboxOnce, syncCalendarOnce, backfillInboxOnce, runMailboxTick } = await import("../src/lib/google/sync.ts");
-const T = { token: "tok" };
+// No pause between fetches in the test (production paces about one a second); T10 = a per-tick limit of 10.
+const T = { token: "tok", env: { SHINRAI_SYNC_PAUSE_MS: "0" } };
+const T10 = { token: "tok", env: { SHINRAI_SYNC_PAUSE_MS: "0", SHINRAI_SYNC_THREADS_PER_TICK: "10" } };
 
 let failures = 0;
 async function check(name, fn) {
@@ -163,10 +168,10 @@ await check("the cursor is the one history answered with, not a later profile id
 await check("more changed threads than one tick fetches are carried to the next tick, never dropped", async () => {
     const ids = Array.from({ length: 15 }, (_, i) => `th-o${i}`);
     historyScript = () => histBody(ids, { historyId: "4000" });
-    const first = await syncInboxOnce("tenant-sync", "corporate", T);
+    const first = await syncInboxOnce("tenant-sync", "corporate", T10);
     assert.ok(first.threads_synced < 15, "one tick stays bounded");
     historyScript = () => histBody([], { historyId: "4001" });
-    for (let i = 0; i < 5; i++) await syncInboxOnce("tenant-sync", "corporate", T);
+    for (let i = 0; i < 5; i++) await syncInboxOnce("tenant-sync", "corporate", T10);
     const h = getDb().open("tenant-sync", "corporate");
     for (const id of ids) assert.ok(h.getInboxThread(id), `${id} reached the store`);
 });
@@ -180,6 +185,73 @@ await check("a thread deleted for good (404) does not block the rest of the sync
     assert.equal(r.threads_synced, 1);
     assert.equal(syncState().history_id, "5000");
     historyScript = null;
+});
+
+// ── a backlog (after an expired login, a laptop asleep) ─────────────────────
+const fetchedOrder = () => calls.filter((c) => c.startsWith("/gmail/v1/users/me/threads/")).map((c) => c.split("/").pop());
+
+await check("a backlog: up to 100 changed threads in one tick, the most recent conversations first", async () => {
+    const ids = Array.from({ length: 30 }, (_, i) => `th-b${String(i).padStart(2, "0")}`); // history: oldest change first
+    historyScript = () => histBody(ids, { historyId: "6000" });
+    listScript = () => ({ threads: [...ids].reverse().map((id) => ({ id })) }); // Gmail lists the newest first
+    calls = [];
+    const r = await syncInboxOnce("tenant-sync", "corporate", T);
+    assert.equal(r.threads_synced, 30, "the whole backlog in one tick (the limit is 100)");
+    assert.deepEqual(fetchedOrder().slice(0, 3), ["th-b29", "th-b28", "th-b27"], "today's mail is not behind last week's");
+    assert.equal(syncState().pending_thread_ids, undefined);
+    listScript = null;
+});
+
+await check("with a per-tick limit, the newest come in first and the rest wait — none are dropped", async () => {
+    const ids = Array.from({ length: 25 }, (_, i) => `th-c${String(i).padStart(2, "0")}`);
+    historyScript = () => histBody(ids, { historyId: "6100" });
+    listScript = () => ({ threads: [...ids].reverse().map((id) => ({ id })) });
+    const r = await syncInboxOnce("tenant-sync", "corporate", T10);
+    assert.equal(r.threads_synced, 10);
+    const h = getDb().open("tenant-sync", "corporate");
+    assert.ok(h.getInboxThread("th-c24") && h.getInboxThread("th-c15"), "the 10 newest arrived first");
+    assert.ok(!h.getInboxThread("th-c14"));
+    assert.equal(syncState().pending_thread_ids.length, 15);
+    historyScript = () => histBody([], { historyId: "6101" });
+    listScript = null;
+    await syncInboxOnce("tenant-sync", "corporate", T10);
+    await syncInboxOnce("tenant-sync", "corporate", T10);
+    for (const id of ids) assert.ok(h.getInboxThread(id), `${id} reached the store`);
+});
+
+await check("a server error halfway keeps what was fetched and queues the rest; the next tick finishes", async () => {
+    const ids = Array.from({ length: 6 }, (_, i) => `th-f${i}`);
+    historyScript = () => histBody(ids, { historyId: "6200" });
+    failThreads.add("th-f3");
+    await assert.rejects(() => syncInboxOnce("tenant-sync", "corporate", T), /500/);
+    const h = getDb().open("tenant-sync", "corporate");
+    assert.ok(h.getInboxThread("th-f0") && h.getInboxThread("th-f2"), "fetched before the error: kept");
+    assert.deepEqual(syncState().pending_thread_ids, ["th-f3", "th-f4", "th-f5"]);
+    failThreads.clear();
+    historyScript = () => histBody([], { historyId: "6201" });
+    await syncInboxOnce("tenant-sync", "corporate", T);
+    for (const id of ids) assert.ok(h.getInboxThread(id), `${id} reached the store`);
+    historyScript = null;
+});
+
+await check("a lost cursor restarts the older-mail walk (the mail of a long gap is refilled); a normal tick keeps it", async () => {
+    const h = getDb().open("tenant-sync", "corporate");
+    const setWalkDone = () =>
+        h.upsertEmailAccount({
+            account_id: "google-primary",
+            address: "",
+            provider: "google",
+            sync_state: JSON.stringify({ ...syncState(), backfill: { done: true, days: 90, stored: 5 } }),
+        });
+    setWalkDone();
+    historyScript = () => histBody([], { historyId: "6300" });
+    await syncInboxOnce("tenant-sync", "corporate", T);
+    assert.equal(syncState().backfill?.done, true, "an ordinary tick leaves the finished walk alone");
+    historyScript = null;
+    expireCursorOnce = true;
+    const r = await syncInboxOnce("tenant-sync", "corporate", T);
+    assert.equal(r.mode, "bootstrap");
+    assert.equal(syncState().backfill, undefined, "the walk starts again");
 });
 
 // ── older mail: the 90-day backfill ──────────────────────────────────────────

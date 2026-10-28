@@ -19,6 +19,7 @@ import { PageHeader } from "@/components/shell/PageHeader";
 import { PageJapanBackdrop } from "@/components/shell/ShellPageBackdrop";
 import { FeatureUnavailablePage } from "@/components/ui/FeatureUnavailablePage";
 import { useApp } from "@/lib/app-context";
+import { oauthFailureText } from "@/lib/googleConnection";
 import { useCalendarFormatter } from "@/lib/calendarDisplay";
 import { useProductSegmentGuard } from "@/lib/useProductSegmentGuard";
 import { startOfWeek, addDays } from "@/components/calendar/WeekGrid";
@@ -192,11 +193,7 @@ function CalendarPageInner() {
         if (oauth === "ok") {
             setOauthNotice(messages.googleOAuthOk);
         } else if (oauth === "error") {
-            setOauthNotice(
-                reason === "redirect_uri_mismatch"
-                    ? `${messages.googleOAuthError} (redirect_uri_mismatch — see GCP hints in Settings)`
-                    : messages.googleOAuthError,
-            );
+            setOauthNotice(oauthFailureText(reason, locale));
         }
         if (oauth) {
             const url = new URL(window.location.href);
@@ -204,7 +201,7 @@ function CalendarPageInner() {
             url.searchParams.delete("reason");
             window.history.replaceState({}, "", `${url.pathname}${url.search}${url.hash}`);
         }
-    }, [messages.googleOAuthError, messages.googleOAuthOk]);
+    }, [messages.googleOAuthOk, locale]);
 
     useEffect(() => {
         void load();

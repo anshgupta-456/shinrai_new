@@ -34,8 +34,9 @@ import { stripReplyPrefix } from "../mailSubject.ts";
 import { replyDraftSig, buildMessages } from "../prompts.ts";
 import { emailThreadDocumentId } from "./emailBrainIndex.ts";
 import { mailboxAddress } from "./mailbox.ts";
-import { classifyThread, isMachineSender } from "./smartInbox.ts";
+import { classifyThread, replyBlockedReason } from "./smartInbox.ts";
 import { knownCorrespondents } from "./correspondents.ts";
+import { recipientsOf } from "./mailSignals.ts";
 import { aiOpinionsFor } from "./aiOpinion.ts";
 import { bareAddress, sameAddress } from "./triage.ts";
 
@@ -147,7 +148,7 @@ export function replyTarget<M extends TargetMessage>(
     if (!last) return null;
     const mine = (m: M) => myAddress !== "" && sameAddress(m.from_addr, myAddress);
     if (!mine(last)) return { inbound: last, to: bareAddress(last.from_addr), mode: "reply" };
-    const counterpart = jsonArr(last.to_addrs)[0] ?? "";
+    const counterpart = recipientsOf(last.to_addrs)[0] ?? "";
     const theirs = [...messages].reverse().find((m) => m.from_addr && !mine(m));
     return { inbound: theirs ?? last, to: counterpart ? bareAddress(counterpart) : "", mode: "follow_up" };
 }
@@ -577,14 +578,19 @@ function parseStored(raw: string): ReplyDraft | null {
     }
 }
 
+/** A reply to this target would go nowhere (smartInbox.ts replyBlockedReason): never drafted, never offered. */
+function cannotReply(target: { to: string; inbound: Pick<InboxMessageRow, "body_text" | "headers"> }): boolean {
+    return replyBlockedReason({ from_addr: target.to, body_text: target.inbound.body_text, headers: target.inbound.headers }) !== null;
+}
+
 /** The stored draft for the thread's newest message, or null (none yet, or the thread moved on since). */
 export function getStoredReplyDraft(tenant: string, product: Product, threadId: string): ReplyDraft | null {
     const loaded = loadThread(tenant, product, threadId);
     if (!loaded) return null;
     const newest = loaded.messages.at(-1)!;
-    // A draft made for an automated mailbox before this was refused is not offered either.
+    // A draft made for an automated mailbox (or a "do not reply" mail) before this was refused is not offered either.
     const target = replyTarget(loaded.messages, loaded.me);
-    if (target !== null && isMachineSender(target.to)) return null;
+    if (target !== null && cannotReply(target)) return null;
     const row = openNs(tenant, product).getEmailReplyDraft(newest.message_id);
     const draft = row ? parseStored(row.draft) : null;
     return draft ? { ...draft, cached: true } : null;
@@ -620,7 +626,8 @@ export async function draftReplyForThread(
         if (stored) return stored;
     }
     const target = replyTarget(messages, me)!;
-    if (isMachineSender(target.to)) throw new DraftRefused("automated_sender");
+    // Nobody reads a reply: an automated mailbox, a no-reply Reply-To, a system message, or a mail that says "do not reply".
+    if (cannotReply(target)) throw new DraftRefused("automated_sender");
     const window = messages.slice(-MAX_THREAD_MESSAGES);
     const inboundText = stripQuoted(target.inbound.body_text || target.inbound.snippet || "");
     const language = replyLanguage(`${thread.subject}\n${inboundText}`);
@@ -820,7 +827,7 @@ export async function autoDraftReplies(
             if (!smart.buckets.includes("needs_reply")) continue;
             if (h.getEmailAiCache(newest.message_id)?.is_spam === 1) continue;
             if (store.getEmailReplyDraft(newest.message_id) !== null) continue;
-            const tryKey = `${tenant} ${product} ${newest.message_id}`;
+            const tryKey = `${tenant}\u0000${product}\u0000${newest.message_id}`;
             if ((unusableTries.get(tryKey) ?? 0) >= MAX_UNUSABLE_TRIES) continue;
             let draft: ReplyDraft | null;
             const failure: { kind?: "service" | "unusable" } = {};

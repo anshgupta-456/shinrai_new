@@ -48,6 +48,7 @@ import { buildMeetingNotes, notesToMarkdown, type MeetingNotes } from "../lib/me
 import { indexMeeting } from "../lib/meetingContext.ts";
 import { sse } from "../events/emitter.ts";
 import { touchMeetingCatalog } from "../lib/meetingCatalog.ts";
+import { importMeetTranscripts, meetImportStatus, type MeetTranscriptWriter } from "../lib/google/meetTranscripts.ts";
 import {
     isLocalFirst,
     openLocalChatStore,
@@ -315,8 +316,88 @@ function captionSourceSpeaker(userId: string): string | undefined {
     }
 }
 
+/**
+ * Where Google Meet transcripts are written (lib/google/meetTranscripts.ts): the same store, row shape and Brain path as a
+ * recording SHINRAI transcribed itself, so the Meetings page, minutes and the Assistant treat both alike. Marked with their
+ * Google source so the same transcript is never imported twice.
+ */
+export function meetTranscriptWriter(tenant: string, product: Product): MeetTranscriptWriter {
+    const h = filesHandle(tenant, product);
+    return {
+        alreadyImported: (name) =>
+            h.listFiles().some((r) => {
+                if (r.kind !== "transcript") return false;
+                try {
+                    return (JSON.parse(r.meta || "{}") as { google_transcript?: string }).google_transcript === name;
+                } catch {
+                    return false;
+                }
+            }),
+        store: async (input) => {
+            const transcriptId = `transcript_${randomUUID().replace(/-/g, "").slice(0, 18)}`;
+            const ir = buildTranscriptIR({
+                meetingId: input.meetingId,
+                language: input.language,
+                duration_s: input.duration_s,
+                // Google named the speakers itself (signed-in participants): no diarisation was needed.
+                diarization: "google_meet",
+                asr_model: "google-meet-transcript",
+                speakers: input.speakers,
+                segments: input.segments,
+                full_text: input.full_text,
+            });
+            const transcriptMeta = persistTranscriptBlob(tenant, product, transcriptId, ir);
+            h.insertFile({
+                file_id: transcriptId,
+                name: `transcript:${input.meetingId}`,
+                kind: "transcript",
+                folder: "/transcripts",
+                size_bytes: input.full_text.length,
+                meta: JSON.stringify({
+                    ...transcriptMeta,
+                    title: input.title.slice(0, 200),
+                    brain: "pending",
+                    source: "google_meet",
+                    google_transcript: input.source.transcript,
+                    google_conference: input.source.conference,
+                    ...(input.source.meeting_code ? { meet_code: input.source.meeting_code } : {}),
+                    ...(input.source.started_at ? { started_at: input.source.started_at } : {}),
+                }),
+            });
+            touchMeetingCatalog({
+                tenant,
+                product,
+                meetingId: input.meetingId,
+                title: input.title,
+                status: "transcribed",
+                has_transcript: true,
+                ...(input.source.started_at ? { starts_at: input.source.started_at } : {}),
+            });
+            // Into the Brain like any transcript; if it is away, the catch-up lands it later (brain: "pending").
+            void indexTranscriptRow(tenant, product, transcriptId).catch(() => undefined);
+            return { meeting_id: input.meetingId };
+        },
+    };
+}
+
 export function meetingsRouter(): Router {
     const router = Router();
+
+    // ── Google Meet transcripts (lib/google/meetTranscripts.ts) ─────────────────────────────────────────────────────
+    // The background sync imports them every ~10 minutes; these let the Meetings page show the state and import now.
+    router.get("/google-meet/status", requireAuth, (req, res) => {
+        const product = productOf(req, res);
+        if (product === null) return;
+        res.setHeader("Cache-Control", "no-store");
+        res.json(meetImportStatus(tenantOf(res), product));
+    });
+    router.post("/google-meet/import", requireAuth, async (req, res) => {
+        const product = productOf(req, res);
+        if (product === null) return;
+        res.setHeader("Cache-Control", "no-store");
+        const tenant = tenantOf(res);
+        res.json(await importMeetTranscripts(tenant, product, meetTranscriptWriter(tenant, product), { force: true }));
+    });
 
     // ── live captions, Phase 1: upstream audio transport ─────────────────────
     // Upstream is POST chunks (SSE is server→client only, and SHINRAI has no

@@ -22,7 +22,7 @@ import {
     verifyOAuthState,
 } from "../lib/google/oauth.ts";
 import { encryptSecret } from "../lib/google/tokenStore.ts";
-import { forgetGoogleLogin } from "../lib/google/client.ts";
+import { forgetGoogleLogin, getGoogleAccessToken, GoogleReauthRequiredError } from "../lib/google/client.ts";
 
 function handleFor(req: Request, res: Response) {
     const product = productOf(req, res);
@@ -43,7 +43,7 @@ export function oauthRouter(): Router {
     });
 
     // GET /agent/oauth/google/status — connected account metadata.
-    router.get("/oauth/google/status", requireAuth, (req, res) => {
+    router.get("/oauth/google/status", requireAuth, async (req, res) => {
         const ctx = handleFor(req, res);
         if (!ctx) return;
         const account = ctx.h.getGoogleAccount();
@@ -51,11 +51,26 @@ export function oauthRouter(): Router {
             res.json({ connected: false });
             return;
         }
+        const scopes = account.scopes.split(" ");
+        // A stored login Google no longer honours (revoked, or a "Testing" app's 7-day refresh token) is still a row
+        // here: the page must offer to reconnect, not say "Connected". One token check (cached about an hour).
+        let loginExpired = false;
+        try {
+            await getGoogleAccessToken(tenantOf(res), ctx.product);
+        } catch (err) {
+            loginExpired = err instanceof GoogleReauthRequiredError;
+        }
+        // Permissions added since this account connected (e.g. reading Meet transcripts): a reconnect grants them.
+        const missingScopes = GOOGLE_SCOPES.split(" ").filter(
+            (s) => s.startsWith("https://") && !scopes.includes(s),
+        );
         res.json({
             connected: true,
             email: account.email,
             connected_at: account.connected_at,
-            scopes: account.scopes.split(" "),
+            scopes,
+            login_expired: loginExpired,
+            missing_scopes: missingScopes,
         });
     });
 
@@ -77,6 +92,8 @@ export function oauthRouter(): Router {
             ...(returnTo ? { return_to: returnTo } : {}),
         });
         const url = buildGoogleAuthUrl(state);
+        // eslint-disable-next-line no-console
+        console.log(`[oauth] google sign-in started for ${ctx.h.tenantId}/${ctx.product}`);
         res.json({ url });
     });
 
@@ -85,19 +102,24 @@ export function oauthRouter(): Router {
         const code = req.query.code;
         const stateRaw = req.query.state;
         const err = req.query.error;
+        // Every way back from Google is logged with its reason (never the code or the state themselves): a connect that
+        // "did nothing" used to leave no trace at all.
+        const refuse = (path: string, reason: string) => {
+            // eslint-disable-next-line no-console
+            console.warn(`[oauth] google sign-in did not complete: ${reason}`);
+            res.redirect(`${feOrigin()}${path}?oauth=error&reason=${encodeURIComponent(reason)}`);
+        };
         if (typeof err === "string") {
-            res.redirect(
-                `${feOrigin()}/corporate/settings?oauth=error&reason=${encodeURIComponent(err)}`,
-            );
+            refuse("/corporate/settings", err.slice(0, 80));
             return;
         }
         if (typeof code !== "string" || typeof stateRaw !== "string") {
-            res.redirect(`${feOrigin()}/corporate/settings?oauth=error&reason=missing_code`);
+            refuse("/corporate/settings", "missing_code");
             return;
         }
         const state = verifyOAuthState(stateRaw);
         if (!state) {
-            res.redirect(`${feOrigin()}/corporate/settings?oauth=error&reason=invalid_state`);
+            refuse("/corporate/settings", "invalid_state");
             return;
         }
         const product = state.product as Product;
@@ -112,9 +134,7 @@ export function oauthRouter(): Router {
         try {
             const tokens = await exchangeCode(code);
             if (!tokens.refresh_token) {
-                res.redirect(
-                    `${feOrigin()}${successPath}?oauth=error&reason=no_refresh_token`,
-                );
+                refuse(successPath, "no_refresh_token");
                 return;
             }
             const email = await fetchGoogleEmail(tokens.access_token);
@@ -125,6 +145,13 @@ export function oauthRouter(): Router {
                 scopes: tokens.scope ?? GOOGLE_SCOPES,
             });
             forgetGoogleLogin(state.tenant_id, product); // a reconnect clears a cached token and a "reconnect needed" verdict
+            // eslint-disable-next-line no-console
+            console.log(
+                `[oauth] google connected for ${state.tenant_id}/${product}: ${email} (permissions: ${(tokens.scope ?? GOOGLE_SCOPES)
+                    .split(" ")
+                    .map((s) => s.replace("https://www.googleapis.com/auth/", ""))
+                    .join(", ")})`,
+            );
             res.redirect(`${feOrigin()}${successPath}?oauth=ok`);
         } catch (e) {
             // eslint-disable-next-line no-console

@@ -559,6 +559,12 @@ function ensureSchema(db: Database.Database): void {
     } catch {
         /* column exists */
     }
+    // Additive: the sender's signal headers (List-Unsubscribe, Auto-Submitted, Reply-To ...); '' = not read yet.
+    try {
+        db.exec(`ALTER TABLE inbox_messages ADD COLUMN headers TEXT NOT NULL DEFAULT ''`);
+    } catch {
+        /* column exists */
+    }
 
     // Global identity layer (users + cross-ns memberships). Not inside any Handle.
     // Password hashes are bcryptjs cost-10 (demo). Real GA will layer OIDC/SAML on top.
@@ -1628,16 +1634,18 @@ class Handle implements ShinraiHandle {
         this.db
             .prepare(
                 `INSERT INTO inbox_messages (tenant_id, product, message_id, thread_id, from_addr,
-                                             to_addrs, cc_addrs, sent_at, snippet, body_text, body_html, labels, attachments)
+                                             to_addrs, cc_addrs, sent_at, snippet, body_text, body_html, labels, attachments, headers)
                  VALUES (?, ?, @message_id, @thread_id, @from_addr, @to_addrs, @cc_addrs,
-                         @sent_at, @snippet, @body_text, @body_html, @labels, @attachments)
+                         @sent_at, @snippet, @body_text, @body_html, @labels, @attachments, @headers)
                  ON CONFLICT (tenant_id, product, message_id) DO UPDATE SET
                      thread_id = excluded.thread_id, from_addr = excluded.from_addr,
                      to_addrs = excluded.to_addrs, cc_addrs = excluded.cc_addrs,
                      sent_at = excluded.sent_at, snippet = excluded.snippet,
                      body_text = excluded.body_text, body_html = excluded.body_html,
                      labels = excluded.labels,
-                     attachments = CASE WHEN excluded.attachments = '' THEN inbox_messages.attachments ELSE excluded.attachments END`,
+                     attachments = CASE WHEN excluded.attachments = '' THEN inbox_messages.attachments ELSE excluded.attachments END,
+                     headers = CASE WHEN excluded.headers = '' THEN inbox_messages.headers ELSE excluded.headers END,
+                     cc_addrs = CASE WHEN excluded.headers = '' AND excluded.cc_addrs = '[]' THEN inbox_messages.cc_addrs ELSE excluded.cc_addrs END`,
             )
             .run(...this.ns, {
                 message_id: input.message_id,
@@ -1651,6 +1659,7 @@ class Handle implements ShinraiHandle {
                 body_html: input.body_html ?? "",
                 labels: input.labels ?? "[]",
                 attachments: input.attachments ?? "",
+                headers: input.headers ?? "",
             });
         const row = (this.db
             .prepare(`SELECT * FROM inbox_messages WHERE tenant_id = ? AND product = ? AND message_id = ?`)
@@ -1672,11 +1681,35 @@ class Handle implements ShinraiHandle {
         return this.db
             .prepare(
                 `SELECT tenant_id, product, message_id, thread_id, from_addr, to_addrs, cc_addrs, sent_at, snippet,
-                        substr(body_text, 1, 80000) AS body_text, '' AS body_html, labels, attachments
+                        substr(body_text, 1, 80000) AS body_text, '' AS body_html, labels, attachments, headers
                  FROM inbox_messages WHERE tenant_id = ? AND product = ? AND thread_id = ?
                  ORDER BY sent_at`,
             )
             .all(...this.ns, threadId) as InboxMessageRow[];
+    }
+
+    setInboxMessageSignals(messageId: string, ccAddrs: string, headers: string): number {
+        return this.db
+            .prepare(
+                `UPDATE inbox_messages SET cc_addrs = ?, headers = ?
+                 WHERE tenant_id = ? AND product = ? AND message_id = ?`,
+            )
+            .run(ccAddrs, headers, ...this.ns, messageId).changes;
+    }
+
+    listThreadsMissingSignals(limit: number): string[] {
+        return (
+            this.db
+                .prepare(
+                    `SELECT t.thread_id FROM inbox_threads t
+                     WHERE t.tenant_id = ? AND t.product = ?
+                       AND EXISTS (SELECT 1 FROM inbox_messages m
+                                   WHERE m.tenant_id = t.tenant_id AND m.product = t.product
+                                     AND m.thread_id = t.thread_id AND m.headers = '')
+                     ORDER BY t.last_message_at DESC LIMIT ?`,
+                )
+                .all(...this.ns, Math.max(1, Math.floor(limit))) as { thread_id: string }[]
+        ).map((r) => r.thread_id);
     }
 
     listRecipientsOfMessagesFrom(address: string): string[] {

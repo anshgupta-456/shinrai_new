@@ -16,6 +16,7 @@
  */
 import { ImapFlow } from "imapflow";
 import { simpleParser } from "mailparser";
+import { signalsFromHeaders } from "../google/mailSignals.ts";
 import type { Product } from "../product.ts";
 import type { ImapAccountConfig } from "./imapConfig.ts";
 import { htmlToPlainText } from "../htmlText.ts";
@@ -205,6 +206,15 @@ export async function syncImapInboxOnce(
                 body_text: bodyText,
                 body_html: bodyHtml,
                 labels: JSON.stringify([]),
+                // The sender's signal headers (List-Unsubscribe, Auto-Submitted, Reply-To ...), as the Gmail path keeps them.
+                headers: JSON.stringify(
+                    signalsFromHeaders(
+                        (parsed.headerLines ?? []).map((l) => {
+                            const i = l.line.indexOf(":");
+                            return { name: i < 0 ? l.key : l.line.slice(0, i), value: i < 0 ? "" : l.line.slice(i + 1).replace(/\r?\n[ \t]+/g, " ").trim() };
+                        }),
+                    ),
+                ),
             });
             // Same fire-and-forget contract as the Gmail path (sync.ts): never awaited, never throws.
             void ingestImapAttachments(tenantId, product, messageId, parsed.attachments ?? []);

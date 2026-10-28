@@ -9,6 +9,7 @@ import { useApp } from "@/lib/app-context";
 import type { Locale } from "@/lib/i18n";
 import { languageName } from "@/lib/localeNames";
 import { disconnectGoogle, getGoogleStatus, type GoogleStatus } from "@/lib/coreClient";
+import { googleNeedsReconnect, oauthFailureText } from "@/lib/googleConnection";
 
 export default function SettingsPage() {
     const { messages, session, product, locale, setLocale } = useApp();
@@ -44,14 +45,9 @@ export default function SettingsPage() {
         const oauth = params.get("oauth");
         const reason = params.get("reason");
         if (oauth === "ok") setToast(messages.googleOAuthOk);
-        if (oauth === "error") {
-            setToast(
-                reason === "redirect_uri_mismatch"
-                    ? `${messages.googleOAuthError} (redirect_uri_mismatch — see GCP hints below)`
-                    : messages.googleOAuthError,
-            );
-        }
-    }, [messages.googleOAuthError, messages.googleOAuthOk]);
+        // The reason Google gave, in words: "Connection failed" alone left the person no way to fix it.
+        if (oauth === "error") setToast(oauthFailureText(reason, locale));
+    }, [messages.googleOAuthOk, locale]);
 
     async function disconnect() {
         if (!apiOpts) return;
@@ -65,6 +61,9 @@ export default function SettingsPage() {
     }
 
     const googleConnected = google?.connected ?? false;
+    // A row that no longer works is not "Connected": offer Connect again (the callback replaces the login).
+    const googleReconnect = googleNeedsReconnect(google);
+    const googleReconnectHint = google?.login_expired ? messages.googleLoginExpiredHint : messages.googleMissingScopesHint;
     const googleEmail = googleConnected ? google?.email : undefined;
     const workspaceValue = education
         ? messages.settingsCommandWorkspaceEducationValue
@@ -76,12 +75,16 @@ export default function SettingsPage() {
         : factory
           ? messages.settingsCommandWorkspaceFactoryDetail
         : messages.settingsCommandWorkspaceCorporateDetail;
-    const connectorValue = googleConnected
+    const connectorValue = googleReconnect
+        ? messages.googleReconnectNeeded
+        : googleConnected
         ? messages.settingsCommandConnectorsConnectedValue
         : education
           ? messages.settingsCommandConnectorsOptionalValue
           : messages.settingsCommandConnectorsReadyValue;
-    const connectorDetail = googleConnected
+    const connectorDetail = googleReconnect
+        ? googleReconnectHint
+        : googleConnected
         ? googleEmail
             ? messages.settingsCommandConnectorsConnectedDetail.replace("{email}", googleEmail)
             : messages.settingsCommandConnectorsConnectedNoEmailDetail
@@ -116,7 +119,7 @@ export default function SettingsPage() {
                                     label: messages.settingsCommandConnectors,
                                     value: connectorValue,
                                     detail: connectorDetail,
-                                    state: googleConnected ? "ready" : education ? "waiting" : "attention",
+                                    state: googleConnected && !googleReconnect ? "ready" : education ? "waiting" : "attention",
                                 },
                                 {
                                     label: messages.settingsCommandData,
@@ -163,13 +166,17 @@ export default function SettingsPage() {
                                             title={messages.settingsConnectorGoogle}
                                             detail={factory ? undefined : messages.settingsGoogleCardDetail}
                                             status={
-                                                googleConnected
-                                                    ? messages.googleConnected
-                                                    : messages.googleNotConnected
+                                                googleReconnect
+                                                    ? messages.googleReconnectNeeded
+                                                    : googleConnected
+                                                      ? messages.googleConnected
+                                                      : messages.googleNotConnected
                                             }
-                                            connected={googleConnected}
+                                            connected={googleConnected && !googleReconnect}
                                         />
-                                        {googleConnected ? (
+                                        {googleReconnect ? (
+                                            <GoogleConnectPanel description={googleReconnectHint} variant="card" />
+                                        ) : googleConnected ? (
                                             <ConnectedGoogleAccount
                                                 email={googleEmail}
                                                 busy={busy}
@@ -205,13 +212,17 @@ export default function SettingsPage() {
                                                 title={messages.settingsConnectorGoogle}
                                                 detail={messages.settingsGoogleCardDetail}
                                                 status={
-                                                    googleConnected
-                                                        ? messages.googleConnected
-                                                        : messages.googleNotConnected
+                                                    googleReconnect
+                                                        ? messages.googleReconnectNeeded
+                                                        : googleConnected
+                                                          ? messages.googleConnected
+                                                          : messages.googleNotConnected
                                                 }
-                                                connected={googleConnected}
+                                                connected={googleConnected && !googleReconnect}
                                             />
-                                            {googleConnected ? (
+                                            {googleReconnect ? (
+                                                <GoogleConnectPanel description={googleReconnectHint} variant="card" />
+                                            ) : googleConnected ? (
                                                 <ConnectedGoogleAccount
                                                     email={googleEmail}
                                                     busy={busy}

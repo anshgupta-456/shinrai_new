@@ -30,6 +30,8 @@ function msg(from: string, sent_at: string) {
         body_text: "",
         body_html: "",
         labels: "[]",
+        attachments: "",
+        headers: "",
         tenant_id: "t1",
         product: "corporate" as const,
     };

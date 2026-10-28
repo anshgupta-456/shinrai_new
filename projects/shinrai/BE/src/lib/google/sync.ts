@@ -24,10 +24,12 @@ import { catchUpEmailBrainIndex } from "./emailBrainIndex.ts";
 import { autoDraftReplies } from "./replyDraft.ts";
 import { ingestGmailAttachments } from "./emailAttachmentIngest.ts";
 import { opineNeedsReply } from "./aiOpinion.ts";
-import { warmSmartCache } from "./smartCache.ts";
+import { forgetClassifications, warmSmartCache } from "./smartCache.ts";
 import { noteCalendarSynced } from "./calendarFreshness.ts";
 import { mailboxAddress } from "./mailbox.ts";
 import { backfillSettings, backfillStep, withRateLimitRetry, type BackfillState } from "./backfill.ts";
+import { splitAddressList } from "./mailSignals.ts";
+import { importMeetTranscripts } from "./meetTranscripts.ts";
 import { createInFlightGuard, createLimiter, DeadlineExceeded, withDeadline } from "./syncLimits.ts";
 import type { ShinraiHandle } from "../../types/shinraiDb.d.ts";
 
@@ -37,9 +39,38 @@ export type InboxWriteHandle = Pick<ShinraiHandle, "upsertInboxThread" | "upsert
 const ACCOUNT_ID = "google-primary";
 const CAL_ID = "google-primary";
 const BOOTSTRAP_FULL_THREADS = 5;
-const DELTA_FULL_THREADS = 10;
-/** Changed threads carried over to later ticks; past this a full resync is cheaper than remembering them. */
-const MAX_PENDING_THREADS = 500;
+/**
+ * Changed threads carried over to later ticks. Generous on purpose: after a gap (an expired Google login, a laptop asleep)
+ * hundreds of threads change, and a thread dropped from this list is mail that never arrives.
+ */
+const MAX_PENDING_THREADS = 5000;
+
+/**
+ * How many changed threads one tick (about 3 minutes) fetches in full: SHINRAI_SYNC_THREADS_PER_TICK, default 100;
+ * SHINRAI_SYNC_PAUSE_MS between two fetches, default 600 (about one full fetch a second, 10 quota units each — far under
+ * Gmail's per-user limit, safe for a new project); SHINRAI_SYNC_BUDGET_S, default 160, so a tick ends before the next one
+ * is due. Read when used.
+ */
+export function deltaSyncSettings(env: NodeJS.ProcessEnv = process.env): { perTick: number; pauseMs: number; budgetMs: number } {
+    const perTick = Math.floor(Number(env.SHINRAI_SYNC_THREADS_PER_TICK));
+    const pauseMs = Number(env.SHINRAI_SYNC_PAUSE_MS);
+    const budgetS = Number(env.SHINRAI_SYNC_BUDGET_S);
+    return {
+        perTick: Number.isFinite(perTick) && perTick > 0 ? Math.min(perTick, 500) : 100,
+        pauseMs: env.SHINRAI_SYNC_PAUSE_MS !== undefined && Number.isFinite(pauseMs) && pauseMs >= 0 ? pauseMs : 600,
+        budgetMs: (Number.isFinite(budgetS) && budgetS > 0 ? budgetS : 160) * 1000,
+    };
+}
+
+/**
+ * Pure: the queue reordered so the threads Gmail lists as most recent come first, in Gmail's order; the others keep their
+ * order after them. The history names changed threads oldest change first, so a long backlog put today's mail last.
+ */
+export function newestFirst(queue: readonly string[], recentFirst: readonly string[]): string[] {
+    const rank = new Map(recentFirst.map((id, i) => [id, i] as const));
+    const known = queue.filter((id) => rank.has(id)).sort((a, b) => rank.get(a)! - rank.get(b)!);
+    return [...known, ...queue.filter((id) => !rank.has(id))];
+}
 
 function log(msg: string): void {
     // eslint-disable-next-line no-console
@@ -84,13 +115,17 @@ export function upsertThreadDetail(
             message_id: m.message_id,
             thread_id: detail.thread_id,
             from_addr: m.from,
-            to_addrs: toJson(m.to ? [m.to] : []),
+            // One entry per address: a To line holds several, and the owner is not always the first.
+            to_addrs: toJson(splitAddressList(m.to ?? "")),
+            cc_addrs: toJson(splitAddressList(m.cc ?? "")),
             sent_at: m.date,
             snippet: m.body_text.slice(0, 200),
             body_text: m.body_text,
             body_html: m.body_html ?? "",
             // A full fetch knows the attachments: '[]' (none) is a fact, not "unknown", so the reader need not ask Gmail again.
             attachments: JSON.stringify(m.attachments ?? []),
+            // ...and the headers that say whether a machine sent it ('{}' for a person's mail: known, nothing found).
+            headers: JSON.stringify(m.signals ?? {}),
         });
     }
     // Fire-and-forget: this thread is now pending for the Brain (its newest message moved), and the catch-up
@@ -111,7 +146,7 @@ export function upsertThreadDetail(
 export async function syncInboxOnce(
     tenantId: string,
     product: Product,
-    opts?: { token?: string },
+    opts?: { token?: string; env?: NodeJS.ProcessEnv },
 ): Promise<{ mode: "bootstrap" | "delta"; threads_synced: number; history_id: string }> {
     const token = opts?.token ?? (await getGoogleAccessToken(tenantId, product)).accessToken;
     const h = openMirrorStore(tenantId, product);
@@ -130,6 +165,9 @@ export async function syncInboxOnce(
 
     let mode: "bootstrap" | "delta" = "bootstrap";
     let queue: string[] = [];
+    // The cursor expired (a long gap): the bootstrap below reads only the newest threads, so the older-mail walk is started
+    // again — it fetches only threads the store does not have, and nothing from the gap is lost.
+    let restartBackfill = false;
     // The cursor the next tick starts from. Delta: the one the history answer carried. Bootstrap: read BEFORE the
     // listing, so mail that arrives while we list is in the next delta rather than skipped. (It used to be read
     // after the thread fetches, and everything that arrived in between fell behind the cursor for good.)
@@ -144,7 +182,8 @@ export async function syncInboxOnce(
             queue = [...new Set([...(state.pending_thread_ids ?? []), ...delta.changed_thread_ids])];
         } catch (err) {
             if ((err as { code?: string }).code !== "HISTORY_EXPIRED") throw err;
-            log(`${tenantId}/${product}: history cursor expired → full resync`);
+            log(`${tenantId}/${product}: history cursor expired → full resync (and the older-mail walk again)`);
+            restartBackfill = true;
         }
     }
 
@@ -167,25 +206,50 @@ export async function syncInboxOnce(
         queue = summaries.slice(0, BOOTSTRAP_FULL_THREADS).map((s) => s.thread_id);
     }
 
-    const batchSize = mode === "bootstrap" ? BOOTSTRAP_FULL_THREADS : DELTA_FULL_THREADS;
-    const threadIds = queue.slice(0, batchSize);
-    const pending = queue.slice(batchSize, batchSize + MAX_PENDING_THREADS);
+    const settings = deltaSyncSettings(opts?.env);
+    // A backlog (more than a few changed threads): the most recent conversations first. One listing call (10 quota
+    // units) orders it; if it fails the history's order is kept.
+    if (mode === "delta" && queue.length > 20) {
+        try {
+            queue = newestFirst(queue, (await gmail.listThreadIdsPage(token, { days: 30, pageSize: 100 })).ids);
+        } catch {
+            /* keep the history's order */
+        }
+    }
+    const batchSize = mode === "bootstrap" ? BOOTSTRAP_FULL_THREADS : settings.perTick;
+    const started = Date.now();
+    let processed = 0;
     let fetched = 0;
-    for (const tid of threadIds) {
+    let failure: unknown = null;
+    for (const tid of queue.slice(0, batchSize)) {
+        // A tick ends before the next one is due; what is left waits in the queue.
+        if (processed > 0 && Date.now() - started > settings.budgetMs) break;
+        if (processed > 0 && mode === "delta" && settings.pauseMs > 0) await new Promise<void>((r) => setTimeout(r, settings.pauseMs));
         let detail: gmail.InboxThreadDetail;
         try {
-            detail = await gmail.getThread(token, tid);
+            detail = await withRateLimitRetry(() => gmail.getThread(token, tid));
         } catch (err) {
             // A thread deleted for good is still named by the history; it has nothing to sync, and it must not stop
-            // every other thread (and the cursor) behind it. Any other failure is retried: the cursor stays put.
+            // every other thread (and the cursor) behind it.
             if ((err as { status?: number }).status === 404) {
                 log(`${tenantId}/${product}: thread ${tid} is gone (404) — skipped`);
+                processed += 1;
                 continue;
             }
-            throw err;
+            // Any other failure stops this tick. What was fetched stays fetched; the rest stays queued for the next tick
+            // (the cursor may move on: every changed thread not yet fetched is in the queue).
+            failure = err;
+            break;
         }
         upsertThreadDetail(h, detail, { tenantId, product, accessToken: token });
         fetched += 1;
+        processed += 1;
+    }
+    const pending = queue.slice(processed, processed + MAX_PENDING_THREADS);
+    if (queue.length - processed > MAX_PENDING_THREADS) {
+        // Past the cap: the older-mail walk recovers the new threads beyond it.
+        log(`${tenantId}/${product}: ${queue.length - processed} changed threads waiting — more than the queue keeps; the older-mail walk will refill the rest`);
+        restartBackfill = true;
     }
 
     h.upsertEmailAccount({
@@ -195,11 +259,13 @@ export async function syncInboxOnce(
         sync_state: JSON.stringify({
             history_id: nextHistoryId,
             ...(pending.length > 0 ? { pending_thread_ids: pending } : {}),
-            // The older-mail walk lives in the same JSON: dropping it here would restart it every tick.
-            ...(state.backfill ? { backfill: state.backfill } : {}),
+            // The older-mail walk lives in the same JSON: dropping it here would restart it every tick. After a gap that
+            // lost the cursor (or overflowed the queue) it IS restarted, on purpose.
+            ...(state.backfill && !restartBackfill ? { backfill: state.backfill } : {}),
             synced_at: new Date().toISOString(),
         }),
     });
+    if (failure !== null) throw failure;
     return { mode, threads_synced: fetched, history_id: nextHistoryId };
 }
 
@@ -268,6 +334,51 @@ export async function backfillInboxOnce(
     const left = s.done ? "done" : `${(s.ids ?? []).length}${s.listed_all ? "" : "+"} queued`;
     if (result.error && result.stored === 0) throw result.error;
     return `backfill ${days}d: +${result.stored} (${s.stored ?? 0} stored, ${left})${result.error ? ` · stopped: ${result.error.message.slice(0, 300)}` : ""}`;
+}
+
+/**
+ * Mail stored before Cc and the signal headers were kept: read just the headers (a metadata call, no bodies), a few threads
+ * per tick, newest first, until none is left. Returns the log fragment ("" when there is nothing to do). Never throws for one
+ * thread Gmail no longer has; throws only when it made no progress because Gmail refused.
+ */
+export async function backfillSignalsOnce(
+    tenantId: string,
+    product: Product,
+    opts?: { token?: string; perTick?: number; pauseMs?: number; budgetMs?: number },
+): Promise<string> {
+    const h = openMirrorStore(tenantId, product);
+    // ~5 metadata calls a second (10 quota units each): a fifth of Gmail's per-user limit, safe for a new project.
+    const perTick = opts?.perTick ?? (Number(process.env.SHINRAI_HEADER_BACKFILL_PER_TICK) || 300);
+    if (perTick <= 0) return "";
+    const queue = h.listThreadsMissingSignals(perTick);
+    if (queue.length === 0) return "";
+    const token = opts?.token ?? (await getGoogleAccessToken(tenantId, product)).accessToken;
+    const pauseMs = opts?.pauseMs ?? 200;
+    const budgetMs = opts?.budgetMs ?? 90_000;
+    const started = Date.now();
+    let done = 0;
+    let firstError: Error | null = null;
+    for (const threadId of queue) {
+        if (Date.now() - started > budgetMs) break;
+        try {
+            const msgs = await withRateLimitRetry(() => gmail.getThreadHeaders(token, threadId));
+            for (const m of msgs) h.setInboxMessageSignals(m.message_id, toJson(splitAddressList(m.cc)), JSON.stringify(m.signals));
+            done += 1;
+        } catch (err) {
+            if ((err as { status?: number }).status === 404) {
+                // Gone from Gmail: mark its messages read-as-nothing so the queue moves on.
+                for (const m of h.listThreadMessagesLite(threadId)) if (m.headers === "") h.setInboxMessageSignals(m.message_id, m.cc_addrs, "{}");
+                continue;
+            }
+            firstError = err as Error;
+            break;
+        }
+        if (pauseMs > 0) await new Promise<void>((r) => setTimeout(r, pauseMs));
+    }
+    // What the classification depends on changed under the cached results.
+    if (done > 0) forgetClassifications(`${tenantId}:${product}`);
+    if (firstError && done === 0) throw firstError;
+    return `headers +${done}${firstError ? ` · stopped: ${firstError.message.slice(0, 200)}` : ""}`;
 }
 
 /** One calendar sync cycle (windowed snapshot — Google is the source of truth). */
@@ -450,7 +561,24 @@ export function startSyncLoop(): void {
                                 ]);
                                 return `inbox ${r.mode} ${r.threads_synced} threads · calendar ${cal} events`;
                             },
-                            backfill: () => backfillInboxOnce(ns.tenant_id, ns.product),
+                            backfill: async () => {
+                                const parts = [await backfillInboxOnce(ns.tenant_id, ns.product)];
+                                try {
+                                    parts.push(await backfillSignalsOnce(ns.tenant_id, ns.product));
+                                } catch (err) {
+                                    parts.push(`headers paused: ${(err as Error).message?.slice(0, 160)}`);
+                                }
+                                // Google Meet's own transcripts of meetings that ended (paced inside: ~every 10 minutes).
+                                if (ns.product === "corporate") {
+                                    try {
+                                        const { meetTranscriptWriter } = await import("../../routes/meetings.ts");
+                                        await importMeetTranscripts(ns.tenant_id, ns.product, meetTranscriptWriter(ns.tenant_id, ns.product));
+                                    } catch (err) {
+                                        parts.push(`meet import skipped: ${(err as Error).message?.slice(0, 120)}`);
+                                    }
+                                }
+                                return parts.filter(Boolean).join(" · ");
+                            },
                             triage: () => modelTurn(() => triageAndOpine(ns.tenant_id, ns.product)),
                             // Whether or not this tick synced: threads an earlier Brain outage left unindexed get another try.
                             catchUp: () => catchUpEmailBrainIndex(ns.tenant_id, ns.product),

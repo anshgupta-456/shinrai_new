@@ -23,6 +23,7 @@ export type WorkBucket =
     | "waiting-on"
     | "approvals"
     | "finance"
+    | "security"
     | "meetings"
     | "tasks"
     | "team-updates"
@@ -45,6 +46,8 @@ export const WORK_TO_SMART: Record<string, string | null> = {
     approvals: "approvals",
     // Bank / payment / depository mail: transactions, statements, balances, receipts.
     finance: "finance",
+    // One-time codes, verification links, password resets, sign-in alerts.
+    security: "security",
     "team-updates": "team_updates",
     newsletters: "newsletters",
     fyi: "fyi",

@@ -428,6 +428,11 @@ export interface InboxMessageRow {
      * the difference lets the reader skip a live Gmail call for a message already known to have no attachments.
      */
     attachments: string;
+    /**
+     * What the message's headers say about the sender (lib/google/mailSignals.ts) as a JSON object, or '' when the message was
+     * stored before they were kept. '' also means its `cc_addrs` is not known yet.
+     */
+    headers: string;
 }
 export interface InboxMessageUpsert {
     message_id: string;
@@ -442,6 +447,8 @@ export interface InboxMessageUpsert {
     labels?: string;
     /** JSON array of attachments; omit when this write did not fetch the full message (an existing known value is kept). */
     attachments?: string;
+    /** The signal headers as JSON; omit when this write did not read them (an existing known value is kept). */
+    headers?: string;
 }
 
 /**
@@ -684,6 +691,10 @@ export interface ShinraiHandle {
      * mailbox the HTML was 200 MB against 24 MB of text, and reading it was most of the cost of classifying the inbox.
      */
     listThreadMessagesLite(threadId: string): InboxMessageRow[];
+    /** Write a message's Cc and signal headers (the header backfill). Returns the rows changed (0 = no such message). */
+    setInboxMessageSignals(messageId: string, ccAddrs: string, headers: string): number;
+    /** Threads with a message whose headers were never read, newest first (the header backfill's queue). */
+    listThreadsMissingSignals(limit: number): string[];
     /** The `to_addrs` / `cc_addrs` JSON of every message sent FROM `address` — who this mailbox's owner writes to. */
     listRecipientsOfMessagesFrom(address: string): string[];
     /** Threads whose Brain entry is missing or behind their newest message, newest first

@@ -94,18 +94,22 @@ const FE_CB = "https://shinrai.shristyverse.com/agent/oauth/google/callback";
 // GOOGLE_SCOPES
 // ===========================================================================
 
-test("GOOGLE_SCOPES is a space-joined string with exactly the 4 canonical scopes", () => {
+test("GOOGLE_SCOPES is a space-joined string with exactly the 5 canonical scopes", () => {
     assert.equal(typeof GOOGLE_SCOPES, "string");
     assert.equal(
         GOOGLE_SCOPES,
-        "https://www.googleapis.com/auth/gmail.modify https://www.googleapis.com/auth/calendar.events openid email",
+        "https://www.googleapis.com/auth/gmail.modify https://www.googleapis.com/auth/calendar.events " +
+            "https://www.googleapis.com/auth/meetings.space.readonly openid email",
     );
     const parts = GOOGLE_SCOPES.split(" ");
-    assert.equal(parts.length, 4);
+    assert.equal(parts.length, 5);
     assert.ok(parts.includes("openid"));
     assert.ok(parts.includes("email"));
     assert.ok(parts.includes("https://www.googleapis.com/auth/gmail.modify"));
     assert.ok(parts.includes("https://www.googleapis.com/auth/calendar.events"));
+    // read-only: the transcripts Google Meet already made (lib/google/meetTranscripts.ts) — never a write scope
+    assert.ok(parts.includes("https://www.googleapis.com/auth/meetings.space.readonly"));
+    assert.ok(!parts.some((p) => /meetings\.space\.(created|settings)$/.test(p)));
 });
 
 test("GOOGLE_SCOPES has no leading/trailing/double whitespace", () => {

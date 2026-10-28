@@ -11,6 +11,7 @@
 import { useSearchParams, usePathname, useParams } from "next/navigation";
 import { Suspense, useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { useApp } from "@/lib/app-context";
+import { oauthFailureText } from "@/lib/googleConnection";
 import { ApprovalCard } from "@/components/approvals/ApprovalCard";
 import { ComposeModal, type ComposeSeed } from "@/components/email/ComposeModal";
 import type { EmailFolderId } from "@/components/email/FolderSidebar";
@@ -401,11 +402,7 @@ function EmailPageInner() {
             setOauthNotice(messages.googleOAuthOk);
             void refresh();
         } else if (oauth === "error") {
-            setOauthNotice(
-                reason === "redirect_uri_mismatch"
-                    ? `${messages.googleOAuthError} (redirect_uri_mismatch)`
-                    : messages.googleOAuthError,
-            );
+            setOauthNotice(oauthFailureText(reason, locale));
         }
         if (oauth) {
             const url = new URL(window.location.href);
@@ -413,7 +410,7 @@ function EmailPageInner() {
             url.searchParams.delete("reason");
             window.history.replaceState({}, "", `${url.pathname}${url.search}${url.hash}`);
         }
-    }, [messages.googleOAuthError, messages.googleOAuthOk, refresh]);
+    }, [messages.googleOAuthOk, refresh, locale]);
 
     useEffect(() => {
         void refresh();
@@ -524,6 +521,7 @@ function EmailPageInner() {
                 "waiting-on": c?.waiting_on ?? 0,
                 approvals: c?.approvals ?? 0,
                 finance: c?.finance ?? 0,
+                security: c?.security ?? 0,
                 "team-updates": c?.team_updates ?? 0,
                 newsletters: c?.newsletters ?? 0,
                 fyi: c?.fyi ?? 0,
@@ -693,6 +691,7 @@ function EmailPageInner() {
             "waiting-on": { en: "Waiting On", ja: "返信待ち" },
             approvals: { en: "Approvals", ja: "承認" },
             finance: { en: "Finance", ja: "金融・お支払い" },
+            security: { en: "Security", ja: "セキュリティ" },
             meetings: { en: "Meetings", ja: "会議" },
             tasks: { en: "Tasks", ja: "タスク" },
             "team-updates": { en: "Team Updates", ja: "チーム更新" },

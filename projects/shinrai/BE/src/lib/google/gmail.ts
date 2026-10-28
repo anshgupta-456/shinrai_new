@@ -2,6 +2,7 @@
  * gmail.ts — Gmail API adapter (read threads + send new/reply).
  * Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
  */
+import { SIGNAL_HEADER_NAMES, signalsFromHeaders, type MailSignals } from "./mailSignals.ts";
 import { htmlToPlainText } from "../htmlText.ts";
 
 export interface InboxThreadSummary {
@@ -73,9 +74,13 @@ export interface InboxMessage {
     message_id: string;
     from: string;
     to: string;
+    /** The Cc header as sent ('' when none). */
+    cc?: string;
     subject: string;
     date: string;
     body_text: string;
+    /** What the headers say about the sender (mailSignals.ts): list mail, auto-submitted, Reply-To. */
+    signals?: MailSignals;
     /** Rich HTML body when the original message provided a text/html part (preferred for display). */
     body_html?: string;
     attachments?: InboxAttachment[];
@@ -210,9 +215,11 @@ function mapMessage(msg: GmailMessage): InboxMessage {
         message_id: msg.id,
         from: header(headers, "From"),
         to: header(headers, "To"),
+        cc: header(headers, "Cc"),
         subject: header(headers, "Subject"),
         date: new Date(Number(msg.internalDate ?? 0)).toISOString(),
         body_text: bodyText,
+        signals: signalsFromHeaders(headers),
         ...(bodyHtml ? { body_html: bodyHtml } : {}),
         ...(attachments.length > 0 ? { attachments } : {}),
     };
@@ -284,13 +291,20 @@ export async function listThreadIdsPage(
 
 /** Metadata-only thread fetch — headers + snippet, ~1-2 quota units. */
 async function getThreadMeta(accessToken: string, threadId: string): Promise<InboxThreadDetail> {
+    const wanted = ["From", "To", "Cc", "Subject", "Date", ...SIGNAL_HEADER_NAMES];
     const url =
         `${GMAIL_BASE}/gmail/v1/users/me/threads/${encodeURIComponent(threadId)}` +
-        `?format=metadata&metadataHeaders=From&metadataHeaders=To&metadataHeaders=Subject&metadataHeaders=Date`;
+        `?format=metadata&${wanted.map((n) => `metadataHeaders=${encodeURIComponent(n)}`).join("&")}`;
     const res = await fetch(url, { headers: { Authorization: `Bearer ${accessToken}` } });
     if (!res.ok) {
         const detail = await res.text().catch(() => "");
-        throw new Error(`Gmail getThreadMeta failed: ${res.status} ${detail.slice(0, 300)}`);
+        const err = new Error(`Gmail getThreadMeta failed: ${res.status} ${gmailReason(detail)}`.trim()) as Error & {
+            status?: number;
+            rateLimited?: boolean;
+        };
+        err.status = res.status;
+        err.rateLimited = isRateLimited(res.status, detail);
+        throw err;
     }
     const data = (await res.json()) as GmailThread;
     const rawMsgs = data.messages ?? [];
@@ -299,6 +313,18 @@ async function getThreadMeta(accessToken: string, threadId: string): Promise<Inb
     const unread = rawMsgs.some((m) => m.labelIds?.includes("UNREAD"));
     const label_ids = rawMsgs.at(-1)?.labelIds ?? rawMsgs[0]?.labelIds ?? [];
     return { thread_id: data.id, subject, messages, unread, label_ids };
+}
+
+/**
+ * The headers of every message in a thread, without the bodies (the header backfill: mail stored before Cc and the signal
+ * headers were kept). One metadata call per thread.
+ */
+export async function getThreadHeaders(
+    accessToken: string,
+    threadId: string,
+): Promise<{ message_id: string; cc: string; signals: MailSignals }[]> {
+    const detail = await getThreadMeta(accessToken, threadId);
+    return detail.messages.map((m) => ({ message_id: m.message_id, cc: m.cc ?? "", signals: m.signals ?? {} }));
 }
 
 /** The short reason out of a Google error body (`reason` of the first error, else the message), for logs. */

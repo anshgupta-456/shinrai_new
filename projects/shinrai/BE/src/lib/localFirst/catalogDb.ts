@@ -226,6 +226,14 @@ export function ensureCatalogSchema(db: Database.Database): void {
             /* present */
         }
     }
+    // Additive: the sender's signal headers ('' = not read yet).
+    if (!messageCols.includes("headers")) {
+        try {
+            db.exec(`ALTER TABLE inbox_messages ADD COLUMN headers TEXT NOT NULL DEFAULT ''`);
+        } catch {
+            /* present */
+        }
+    }
 
     // Additive columns for older Stage-1-only catalogs.
     const chatCols = (

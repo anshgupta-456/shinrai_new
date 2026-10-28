@@ -6,8 +6,13 @@
  * odd message from a real person that has no marker at all. For exactly that mail (`second_opinion_candidate`: not bulk,
  * not money, not automated, addressed to the owner, recent, not a courtesy line) the fast model is asked ONE narrow yes/no.
  *
+ * It also reads the mail the rules DID put in Needs Reply when the sender is a stranger (`ai_review_candidate`: never
+ * written to, not the owner's organisation, not a thread the owner took part in) — cold outreach and machine mail that
+ * reads like a question. Its "no" takes such a thread out of Needs Reply.
+ *
  * Safety by construction:
- *  - the model can only PROMOTE a thread into Needs Reply; a "no", a failure or no answer changes nothing;
+ *  - mail from people the owner works with is never taken OUT by the model; it can only be added;
+ *  - a failure or no answer changes nothing;
  *  - it is asked once per message (the answer is kept in `email_opinions`), at most `cap` messages per tick;
  *  - it never sees mail the rules already settled (bulk, money, automated, already Needs Reply);
  *  - the email body is fenced as untrusted data and the answer is a JSON boolean — nothing in a mail can make it do more.
@@ -111,7 +116,8 @@ export async function opineNeedsReply(
             const last = messages.at(-1);
             if (!last || last.message_id !== messageId) continue;
             const smart = classifyThread({ thread: t, messages, myAddress: me, nowIso, correspondents });
-            if (!smart.second_opinion_candidate) continue;
+            // The mail the rules could not place, and a stranger's mail they put in Needs Reply: the model reads both.
+            if (!smart.second_opinion_candidate && !smart.ai_review_candidate) continue;
             const direct = JSON.parse(last.to_addrs || "[]") as string[];
             const raw = await deps
                 .ask(

@@ -49,6 +49,7 @@ const WORK: { key: WorkBucket; en: string; ja: string; tone?: string }[] = [
     { key: "waiting-on", en: "Waiting On", ja: "返信待ち", tone: "text-amber-400" },
     { key: "approvals", en: "Approvals", ja: "承認" },
     { key: "finance", en: "Finance", ja: "金融・お支払い", tone: "text-emerald-400" },
+    { key: "security", en: "Security", ja: "セキュリティ", tone: "text-sky-400" },
     { key: "meetings", en: "Meetings", ja: "会議" },
     { key: "tasks", en: "Tasks", ja: "タスク" },
     { key: "team-updates", en: "Team Updates", ja: "チーム更新" },
@@ -57,13 +58,14 @@ const WORK: { key: WorkBucket; en: string; ja: string; tone?: string }[] = [
 ];
 
 /** Lucide glyphs for the buckets NavIcon has no entry for. */
-import { AlarmClock, Hourglass, Info, Landmark, ListTodo, Newspaper, Reply, Users } from "lucide-react";
+import { AlarmClock, Hourglass, Info, Landmark, ListTodo, Newspaper, Reply, ShieldCheck, Users } from "lucide-react";
 const WORK_GLYPH: Record<WorkBucket, typeof Reply> = {
     "needs-reply": Reply,
     urgent: AlarmClock,
     "waiting-on": Hourglass,
     approvals: Inbox,
     finance: Landmark,
+    security: ShieldCheck,
     meetings: Users,
     tasks: ListTodo,
     "team-updates": Users,

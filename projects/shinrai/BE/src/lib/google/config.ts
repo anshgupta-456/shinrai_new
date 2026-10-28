@@ -10,6 +10,8 @@ import type { Product } from "../product.ts";
 export const GOOGLE_SCOPES = [
     "https://www.googleapis.com/auth/gmail.modify",
     "https://www.googleapis.com/auth/calendar.events",
+    // Read-only: the transcripts Google Meet already made of the owner's meetings (lib/google/meetTranscripts.ts).
+    "https://www.googleapis.com/auth/meetings.space.readonly",
     "openid",
     "email",
 ].join(" ");
