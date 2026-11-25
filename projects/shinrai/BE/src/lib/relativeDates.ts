@@ -61,11 +61,76 @@ export function describeToday(now: Date, zone: string): string {
 
 const EMAIL_DATE_LINE = /\bDate: (\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2}))/g;
 
-/** Every "Date: <ISO>" in an email excerpt, written as the user's day, weekday and how long ago. Other text unchanged. */
+/** Words a message uses for days relative to when it was sent (EN and JA). */
+const RELATIVE_DAY_WORDS = /\b(?:today|tonight|tomorrow|yesterday|this (?:morning|afternoon|evening))\b|今日|本日|今夜|明日|昨日/i;
+
+const RELATIVE_DAY_WORD = /\b(?:today|tonight|tomorrow|yesterday|this (?:morning|afternoon|evening))\b|今日|本日|今夜|明日|昨日/gi;
+const WORD_DAYS: Record<string, number> = {
+    today: 0, tonight: 0, "this morning": 0, "this afternoon": 0, "this evening": 0, tomorrow: 1, yesterday: -1,
+    今日: 0, 本日: 0, 今夜: 0, 明日: 1, 昨日: -1,
+};
+
+/** "Sunday, 22 Nov" — the day `days` after the day `iso` falls on in `zone`. */
+function shortSentDay(iso: string, days: number, zone: string): string {
+    const key = dayKey(new Date(Date.parse(iso)), zone);
+    const parts = Object.fromEntries(
+        new Intl.DateTimeFormat("en-GB", { timeZone: "UTC", weekday: "long", day: "numeric", month: "short" })
+            .formatToParts(new Date(Date.parse(`${key}T12:00:00Z`) + days * 86_400_000))
+            .map((p) => [p.type, p.value]),
+    );
+    return `${parts.weekday}, ${parts.day} ${parts.month}`;
+}
+
+/**
+ * Each "today", "tomorrow", 本日 … followed by the day it meant, counted from its own message's Date line (the nearest
+ * one above it; the subject and anything above the first Date line count from the first). Three live runs on
+ * 2026-11-25 still called a three-day-old "your interview today" today with the day stated on the Date line; the day
+ * now sits next to the word. A quoted line ("> …") belongs to an older message and is left as written.
+ */
+function annotateRelativeDays(text: string, zone: string): string {
+    const dates = [...text.matchAll(EMAIL_DATE_LINE)].map((m) => ({ at: m.index ?? 0, iso: m[1]! }));
+    if (dates.length === 0) return text;
+    let out = "";
+    let pos = 0;
+    for (const line of text.split(/(?<=\n)/)) {
+        const start = pos;
+        pos += line.length;
+        if (/^\s*>/.test(line)) {
+            out += line;
+            continue;
+        }
+        out += line.replace(RELATIVE_DAY_WORD, (word: string, offset: number) => {
+            let owner = dates[0]!;
+            for (const d of dates) if (d.at < start + offset) owner = d;
+            const days = WORD_DAYS[word.toLowerCase().replace(/\s+/g, " ")] ?? WORD_DAYS[word];
+            if (days === undefined) return word;
+            const day = shortSentDay(owner.iso, days, zone);
+            return /^[\x00-\x7f]+$/.test(word) ? `${word} [= ${day}]` : `${word}[= ${day}]`;
+        });
+    }
+    return out;
+}
+
+/** The day `days` after the day `iso` falls on in `zone`: "Monday, 23 Nov 2026". */
+function sentDayPlus(iso: string, days: number, zone: string): string {
+    const key = dayKey(new Date(Date.parse(iso)), zone);
+    return describeToday(new Date(Date.parse(`${key}T12:00:00Z`) + days * 86_400_000), "UTC");
+}
+
+/**
+ * Every "Date: <ISO>" in an email excerpt, written as the user's day, weekday and how long ago. When the excerpt says
+ * "today", "tomorrow" (or 本日, 明日 …), the line also names the days those words meant when it was sent: told only
+ * "Sunday 22 Nov — 3 days before today", the model still answered "your interview is today" from the subject
+ * (2026-11-25). Other text unchanged.
+ */
 export function localizeEmailDates(text: string, now: Date, zone: string): string {
-    return text.replace(EMAIL_DATE_LINE, (whole, iso: string) => {
+    const relative = RELATIVE_DAY_WORDS.test(text);
+    const annotated = relative ? annotateRelativeDays(text, zone) : text;
+    return annotated.replace(EMAIL_DATE_LINE, (whole, iso: string) => {
         const d = describeSent(iso, now, zone);
-        return d ? `Date: ${d}` : whole;
+        if (!d) return whole;
+        if (!relative) return `Date: ${d}`;
+        return `Date: ${d} ("today" in this message means ${sentDayPlus(iso, 0, zone)}; "tomorrow" means ${sentDayPlus(iso, 1, zone)})`;
     });
 }
 

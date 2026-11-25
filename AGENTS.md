@@ -169,9 +169,16 @@
 > 🔁 **TESTS NOW RUN ON THE BOX** (user, 2026-11-25: "use server for processing"): `ops/shinrai-box-tests.sh sync | run`
 > copies code only (no `.env*`, data, databases, venvs) to `~/temp_data/shinrai-check` in the repo layout. There:
 > Core unit 2,893/0, page unit 714/0 (19 skipped), bring-up 27/0, the project/memory/turn/grounding smokes all green —
-> the two Core tests that failed on the laptop were memory pressure. STILL OPEN: chat answers call an old mail's "today"
-> today when it comes through the gateway's email TOOLS (they give the sent date, not how long ago) — Core's own excerpts
-> were fixed on 11-24; the page-server `next build` still runs on the laptop (needed 3 tries at 0.1 GB free).
+> the two Core tests that failed on the laptop were memory pressure. The page-server `next build` still runs on the
+> laptop (needed 3 tries at 0.1 GB free).
+> **"TODAY" IN AN OLD MAIL — EVERY INPUT IS NOW RIGHT; THE 9B MODEL STILL GETS IT WRONG.** Gateway email tools give each
+> message `sent` ("Sunday, 22 Nov 2026 — 3 days before today") + a note (`sentDay`, 48 tests on the box, 3/3 mutants).
+> Core's excerpts: the block opens "Today is Wednesday, 25 Nov 2026"; each Date line names the days its "today" /
+> "tomorrow" meant; every today/tomorrow/本日/明日 in the text carries its day inline ("today [= Sunday, 22 Nov]", from
+> its own message's Date line; quoted lines left alone). Core unit 2,895/0 on the box, 6/6 mutants red. LIVE, three runs
+> of "When is my tndrr interview? Is it today?": the date is right every time, but 2 of 3 still say "it is today" and
+> the third "it was yesterday" (3 days). RULE: when every input is correct and the answer is still wrong, more input
+> will not fix it — the next step is a deterministic check of the ANSWER (a stated "today" whose date is not today).
 
 > 🟢 **2026-11-23 THE MEET RECORDER WENT SILENT ON A WORD; EMAIL TIMES WERE UTC.** (1) The extension took ANY page text
 > mentioning "transcript" (a menu item, a tab, a tooltip) for Google's "Transcription started" notice and then stayed quiet

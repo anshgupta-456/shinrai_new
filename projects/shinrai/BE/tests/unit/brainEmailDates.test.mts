@@ -58,7 +58,9 @@ test("an email excerpt's Date line is the user's day and how long ago; a documen
         const g = await groundInBrain("tenant-a", "corporate", "when is my interview?");
         assert.ok(g, "grounded");
         const block = g!.contextBlock;
-        assert.match(block, /Date: \w+day, \d{1,2} \w{3} \d{4}, \d{2}:\d{2} — 2 days before today\nYour interview is today at 3:00 PM\./);
+        assert.match(block, /Date: \w+day, \d{1,2} \w{3} \d{4}, \d{2}:\d{2} — 2 days before today \("today" in this message means \w+day, \d{1,2} \w{3} \d{4}; "tomorrow" means \w+day, \d{1,2} \w{3} \d{4}\)\nYour interview is today \[= \w+day, \d{1,2} \w{3}\] at 3:00 PM\./);
+        // Live 2026-11-25: told the age, the model still followed the subject's "today"; the block now opens with the date.
+        assert.match(block, /\nToday is \w+day, \d{1,2} \w{3} \d{4}\. The excerpts below are older/);
         assert.ok(block.includes(`Policy text. Date: ${sent}`), "the company's own document is shown as written");
         assert.match(block, /"today", "tomorrow" and similar words mean relative to that message's Date line/);
     } finally {

@@ -17,8 +17,41 @@ test("an email's UTC Date line becomes the user's day, weekday and how long ago"
     const excerpt = "[Email thread_id: t1 | Subject: Your interview today at 3:00 PM]\nFrom: info@tndrr.in  Date: 2026-11-22T06:04:26.000Z\nHi Ansh, your interview is today at 3:00 PM.";
     const out = localizeEmailDates(excerpt, NOW, "Asia/Kolkata");
     assert.match(out, /Date: Sunday, 22 Nov 2026, 11:34 — 2 days before today/);
-    assert.match(out, /your interview is today at 3:00 PM/, "the mail's own words are left as written");
+    // the mail's own words stay; the day its "today" meant is added beside them
+    assert.match(out, /your interview is today \[= Sunday, 22 Nov\] at 3:00 PM/);
     assert.doesNotMatch(out, /2026-11-22T06:04/);
+});
+
+test("a message that says 'today' is told which day that was; one that does not is left with its age", () => {
+    // Live 2026-11-25: given "Sunday, 22 Nov — 3 days before today", the model still answered "your interview is today"
+    // from the subject. The Date line now names the day the message's own "today" and "tomorrow" mean.
+    const later = new Date("2026-11-25T10:30:00Z");
+    const said = localizeEmailDates("Subject: Your interview today at 3:00 PM\nFrom: x  Date: 2026-11-22T06:26:00Z\nSee you.", later, "Asia/Kolkata");
+    assert.match(said, /Date: Sunday, 22 Nov 2026, 11:56 — 3 days before today \("today" in this message means Sunday, 22 Nov 2026; "tomorrow" means Monday, 23 Nov 2026\)/);
+    const ja = localizeEmailDates("本日15時に面接です。\nDate: 2026-11-22T06:26:00Z", later, "Asia/Kolkata");
+    assert.match(ja, /"today" in this message means Sunday, 22 Nov 2026/);
+    const plain = localizeEmailDates("Invoice attached.\nDate: 2026-11-22T06:26:00Z", later, "Asia/Kolkata");
+    assert.match(plain, /Date: Sunday, 22 Nov 2026, 11:56 — 3 days before today$/);
+    // "today" and "tomorrow" are the sender's days, counted in the user's zone: 20:30Z on the 24th is the 25th in India
+    const late = localizeEmailDates("Call tomorrow.\nDate: 2026-11-24T20:30:00Z", later, "Asia/Kolkata");
+    assert.match(late, /"today" in this message means Wednesday, 25 Nov 2026; "tomorrow" means Thursday, 26 Nov 2026/);
+});
+
+test("each 'today' / 'tomorrow' in an excerpt carries the day it meant, from its own message's Date line", () => {
+    // Live 2026-11-25, three runs after the Date line already named the day: "Yes, your tndrr interview is today",
+    // "today, Wednesday, 25 November", "Yes, it was today". The resolved day now sits next to the word itself.
+    const later = new Date("2026-11-25T10:30:00Z");
+    const thread =
+        "[Email thread_id: t1 | Subject: Your interview today at 3:00 PM]\n" +
+        "From: info@tndrr.in  Date: 2026-11-22T06:26:00Z\nSee you today. Reply by tomorrow.\n" +
+        "From: me@x.in  Date: 2026-11-23T04:00:00Z\nThanks, I joined yesterday.\n> Original: your interview today\n";
+    const out = localizeEmailDates(thread, later, "Asia/Kolkata");
+    assert.match(out, /Subject: Your interview today \[= Sunday, 22 Nov\] at 3:00 PM/, "the subject belongs to the first message");
+    assert.match(out, /See you today \[= Sunday, 22 Nov\]\. Reply by tomorrow \[= Monday, 23 Nov\]\./);
+    assert.match(out, /I joined yesterday \[= Sunday, 22 Nov\]\./, "the second message's words count from its own day");
+    assert.match(out, /\n> Original: your interview today\n/, "a quoted line belongs to an older message: left as written");
+    assert.match(localizeEmailDates("本日15時です。\nDate: 2026-11-22T06:26:00Z", later, "Asia/Kolkata"), /本日\[= Sunday, 22 Nov\]15時/);
+    assert.equal(localizeEmailDates("Lunch today?", later, "Asia/Kolkata"), "Lunch today?", "no Date line: nothing to count from");
 });
 
 test("days are counted in the user's zone, not in UTC or 24-hour periods", () => {

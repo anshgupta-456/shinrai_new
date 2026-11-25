@@ -145,6 +145,16 @@ beside it, because the model could still pick it. This covers `calendar_list`, `
 server's own zone. A bare date (an all-day event) and a time that carries no offset are left as they are, since
 moving them would be a guess.
 
+Since 2026-11-25 every message from `email_search` and `email_read` also carries `sent`, and every thread from
+`email_list` carries `last_message`: the local day and how many calendar days before today that was
+(`Sunday, 22 Nov 2026 — 3 days before today`, `sentDay`), counted in the same zone. Each of those results also says that
+"today" or "tomorrow" inside a message is relative to the day it was sent. Without it, a project answer called the
+tndrr interview of Sunday 22 November "Today" three days later, because the mail said "your interview today". Core
+does the same for the email excerpts it grounds a turn with (`BE/src/lib/relativeDates.ts`), and goes further there:
+the excerpt block opens with today's date, and each "today" / "tomorrow" / 本日 / 明日 in an excerpt is followed by the
+day it meant (`today [= Sunday, 22 Nov]`). Measured live: the model then always has the right date, but in 2 of 3 runs
+the Qwen3.5-9B still answered that a 22 November interview "is today" on 25 November. Correct inputs alone do not fix it.
+
 The gateway's test suite runs its gateway in `Asia/Tokyo` on purpose: the laptop and the server are both in India, and
 with the configured zone equal to the machine's own, a zone that was never passed to the tools would still pass.
 
