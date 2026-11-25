@@ -1,0 +1,149 @@
+{
+  "note": "Facts read off each sheet by eye (extents, hole counts), never copied from pipeline output. 'known_gap' entries are sheets the pipeline does not yet read; they are reported, not counted as regressions.",
+  "drawings": [
+    {
+      "name": "mounting bracket, 38 x 80 with countersunk holes",
+      "source_contains": "RK20260227",
+      "expect": {
+        "plates": [
+          [
+            38,
+            80
+          ]
+        ],
+        "holes": 4,
+        "forbid_errors": [
+          "dimension_mismatch",
+          "holes_off_plate",
+          "feature_count_underfit"
+        ]
+      }
+    },
+    {
+      "name": "plate with three slots and three holes",
+      "source_contains": "7131-NAM",
+      "expect": {
+        "plates": [
+          [
+            306,
+            50
+          ]
+        ],
+        "holes": 6,
+        "forbid_errors": [
+          "dimension_mismatch",
+          "holes_off_plate",
+          "feature_count_underfit"
+        ]
+      }
+    },
+    {
+      "name": "three parts: two strips and a bracket",
+      "source_contains": "7013-DUY",
+      "expect": {
+        "plates": [
+          [
+            18,
+            500
+          ],
+          [
+            30,
+            500
+          ]
+        ],
+        "holes": 12,
+        "forbid_errors": [
+          "dimension_target_not_a_rect",
+          "holes_off_plate"
+        ]
+      },
+      "holes_counted": "18 strip: 4-φ7 + 3 φ10 = 7; 30 strip: 4-φ7 = 4; bracket: φ6 through its 25 mm flange = 1 (a side cut). Was 11: the flange hole was not counted (2026-11-24, checked on the sheet)."
+    },
+    {
+      "name": "two flange plates (quote sheet)",
+      "source_contains": "1823-NAM",
+      "expect": {
+        "plates": [
+          [
+            80,
+            80
+          ],
+          [
+            72,
+            54
+          ]
+        ],
+        "holes": 14,
+        "forbid_errors": [
+          "feature_count_underfit"
+        ]
+      }
+    },
+    {
+      "name": "hand sketch, five parts",
+      "source_contains": "normaldrawing_2",
+      "expect": {
+        "plates": [
+          [
+            110,
+            110
+          ]
+        ],
+        "holes": 14
+      },
+      "known_gap": true
+    },
+    {
+      "name": "faxed channel plate and drilled plate",
+      "source_contains": "4586-HT",
+      "known_gap": true,
+      "expect": {
+        "plates": [
+          [
+            150,
+            90
+          ],
+          [
+            120,
+            125
+          ]
+        ],
+        "holes": 6,
+        "forbid_errors": [
+          "holes_off_plate"
+        ]
+      }
+    },
+    {
+      "name": "photographed saddle plate (handwritten)",
+      "source_contains": "normaldrawing_1",
+      "known_gap": true,
+      "expect": {
+        "plates": [
+          [
+            1150,
+            550
+          ]
+        ],
+        "holes": 7
+      }
+    },
+    {
+      "name": "KS-452 fax: two plates, an L bar and a Z bar (formed parts)",
+      "source_contains": "KS-452",
+      "known_gap": true,
+      "expect": {
+        "plates": [
+          [
+            308,
+            170
+          ],
+          [
+            308,
+            308
+          ]
+        ]
+      }
+    }
+  ]
+}

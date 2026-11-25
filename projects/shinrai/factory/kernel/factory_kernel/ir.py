@@ -264,6 +264,7 @@ PositionSource = Literal[
     "callout_layout",
     "midline_default",
     "snapped",
+    "ink_measured",
 ]
 
 
@@ -291,6 +292,8 @@ class HoleFeature(BaseModel):
     #: ``midline_default`` -- placed by this pipeline because nothing on the drawing
     #: located it: spaced along the plate's midline, or dropped on its centre.
     #: ``snapped`` -- moved onto the plate because the read position fell outside it.
+    #: ``ink_measured`` -- the centre of a ring of the callout's stated diameter that is DRAWN on the
+    #: page: a measurement of the drawing (good to about a tenth of a millimetre), not a printed number.
     #: ``margin_pitch_chain`` -- the sheet's own margin + pitch + margin added up to the
     #: overall span, which LOCATES every hole in the row. Stronger than a lay-out and
     #: weaker than a coordinate, so it is named rather than folded into either.
@@ -323,7 +326,7 @@ class HoleFeature(BaseModel):
 #: ``chain_grid`` is here and ``margin_pitch_chain`` is not, and that is the whole
 #: distinction: one chain along a row locates the holes IN that row, and two chains
 #: crossed assert a hole at every intersection, which no drawing said. MEASURED
-#: 2026-09-13 on 452-260702-100-KS-452: its 308 x 170 plate carries 7 holes -- two pairs
+#: 2026-09-13 on 452-260702-100-KS-452: its a plate carries 7 holes -- two pairs
 #: down the sides at x = 25 and 283, and three along the bottom at 74 / 154 / 234 -- and
 #: crossing its two chains produced a tidy 3 x 2 grid of 6, none of them where the sheet
 #: draws them, reported as read.
@@ -462,7 +465,16 @@ class RevolveOp(BaseModel):
 
 
 class SheetBendOp(BaseModel):
-    """One formed sheet-metal bend with evidence-backed dimensions."""
+    """The forming record of a sheet-metal part: its section as legs joined by bends.
+
+    The SOLID is the ``profile`` section extruded along the part (an ``extrude`` op of the same
+    profile); this op says how that section was folded, which is what the flat pattern and the
+    STEP's true bend arcs are rebuilt from (`factory_kernel.sheet_form`).
+
+    ``legs`` (outside extents), ``turns_deg`` (signed, from flat; one per bend), ``start_deg`` and
+    ``radii`` (inner, one per bend) describe ANY section -- L, channel, Z, hat, joggle. An older
+    record carries only an L's ``leg_a`` / ``leg_b`` and one ``angle_deg``; both are read.
+    """
 
     kind: Literal["sheet_bend"] = "sheet_bend"
     profile: str
@@ -473,6 +485,25 @@ class SheetBendOp(BaseModel):
     length: float | None = Field(default=None, gt=0)
     leg_a: float | None = Field(default=None, gt=0)
     leg_b: float | None = Field(default=None, gt=0)
+    legs: list[float] | None = None
+    turns_deg: list[float] | None = None
+    start_deg: float | None = None
+    radii: list[float] | None = None
+
+    @model_validator(mode="after")
+    def _a_chain(self) -> "SheetBendOp":
+        if self.legs is None and self.turns_deg is None:
+            return self
+        legs, turns = self.legs or [], self.turns_deg or []
+        if not legs or len(turns) != len(legs) - 1:
+            raise ValueError("a bend chain needs one turn between each pair of legs")
+        if any(not (v > 0) for v in legs):
+            raise ValueError("every leg of a bend chain must be positive")
+        if any(not (0 < abs(v) <= 180) for v in turns):
+            raise ValueError("every bend of a chain must turn by more than 0 and at most 180 degrees")
+        if self.radii is not None and (len(self.radii) != len(turns) or any(r < 0 for r in self.radii)):
+            raise ValueError("a bend chain needs one non-negative radius per bend")
+        return self
 
 
 class LoftOp(BaseModel):
@@ -610,6 +641,62 @@ class Manufacturing(BaseModel):
     general_notes: list[str] = Field(default_factory=list)
 
 
+class SideCut(BaseModel):
+    """A cut made through ONE FACE of an extruded section -- what the section cannot show.
+
+    A formed part (a bracket) is carried as its L cross-section extruded along its length, so
+    everything the drawing shows ON the web or the flange -- a rounded free corner, a hole in
+    the flange -- is a cut across that extrusion, not a feature of the section's own plane.
+    ``features`` cut along Z only; this cuts along X or Y, through the thickness of one leg.
+
+    ``plane`` is the face the cut is made through: ``xz`` (normal Y -- the web) or ``yz``
+    (normal X -- the flange). ``center`` / ``inward`` are in that plane's own (u, v) axes
+    (``xz``: x, z; ``yz``: y, z); ``offset`` is where the cut starts along the normal and
+    ``depth`` how far it goes. A ``corner_round`` removes the sliver outside the arc of
+    ``radius`` tangent to both edges at ``center``, the material lying toward ``inward``
+    (each component +1 or -1); a ``hole`` is a cylinder of ``diameter`` at ``center``.
+    """
+
+    #: ``leg`` -- a leg that is neither along x nor along y (a bend that is not 90°). The leg is
+    #: given by ``origin`` (a point on its face, in the section's XY) and ``direction`` (along the
+    #: leg); the cut goes through it along the leg's left normal. ``center`` is then ``(a, z)``:
+    #: ``a`` mm along the leg from ``origin`` and ``z`` along the part.
+    #: ``rect`` -- a rectangular window of ``size`` (along u, along v) centred at ``center``.
+    kind: Literal["corner_round", "hole", "rect"]
+    plane: Literal["xz", "yz", "leg"]
+    offset: float
+    depth: float = Field(gt=0)
+    center: list[float] = Field(min_length=2, max_length=2)
+    radius: float | None = Field(default=None, gt=0)
+    diameter: float | None = Field(default=None, gt=0)
+    inward: list[float] | None = None
+    size: list[float] | None = None
+    origin: list[float] | None = None
+    direction: list[float] | None = None
+    id: str | None = None
+    source: str | None = None
+
+    @model_validator(mode="after")
+    def _complete(self) -> "SideCut":
+        if self.kind == "corner_round":
+            if self.radius is None or not self.inward or len(self.inward) != 2:
+                raise ValueError("a corner_round needs a radius and an inward (+1/-1, +1/-1)")
+            if any(abs(abs(float(c)) - 1.0) > 1e-9 for c in self.inward):
+                raise ValueError("inward components must be +1 or -1")
+            if self.plane == "leg":
+                raise ValueError("a corner_round is only cut through an axis-aligned leg (xz / yz)")
+        elif self.kind == "rect":
+            if not self.size or len(self.size) != 2 or any(not (float(v) > 0) for v in self.size):
+                raise ValueError("a rect side cut needs a positive size (along u, along v)")
+        elif self.diameter is None:
+            raise ValueError("a side hole needs a diameter")
+        if self.plane == "leg":
+            o, d = self.origin or [], self.direction or []
+            if len(o) != 2 or len(d) != 2 or abs((float(d[0]) ** 2 + float(d[1]) ** 2) ** 0.5 - 1.0) > 1e-4:
+                raise ValueError("a cut through an inclined leg needs its origin and a unit direction")
+        return self
+
+
 #: Bumped when the IR gains constructs older readers cannot build. v1 documents omit
 #: it and validate unchanged — every v2 addition is additive with a v1-shaped default,
 #: which is the property the §4 goldens exist to hold.
@@ -623,6 +710,7 @@ class SketchIR(BaseModel):
     entities: list[Entity] = Field(default_factory=list)
     dimensions: list[Dimension] = Field(default_factory=list)
     features: list[Feature] = Field(default_factory=list)
+    side_cuts: list[SideCut] = Field(default_factory=list)
     relationships: list[Relationship] = Field(default_factory=list)
     ops: list[Op] = Field(default_factory=list)
     annotations: list[SketchAnnotation] = Field(default_factory=list)
@@ -804,7 +892,7 @@ def _scrub_invalid_geometry(data: dict) -> tuple[dict, list[ClarifyItem]]:
     # MEASURED 2026-09-07 on the customer corpus: the Qwen3.5-9B read easy_drawing_1 and
     # complex_drawing_2 and lost both to exactly this — "extrude profile 'bc1' not found
     # in entities" — so two sheets the model had read arrived downstream as no geometry at
-    # all, and the OCR guess (282 x 80 for an 80 x 80 flange) shipped in their place. The
+    # all, and the OCR guess (282 x 80 for an a flange) shipped in their place. The
     # dangling name is a bookkeeping slip in the model's own answer, not evidence that the
     # shape it drew is wrong.
     #

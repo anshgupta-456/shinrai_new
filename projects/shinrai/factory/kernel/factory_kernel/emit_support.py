@@ -36,18 +36,21 @@ class UnsupportedOp(NotImplementedError):
         super().__init__(f"{emitter} cannot build op {kind!r}{suffix}")
 
 
-#: Ops that describe a whole part rather than a step in a feature tree. A bend, a loft
-#: and a tray each define the entire solid from one profile — there is no meaningful
-#: "add a tray to the existing part", and pretending otherwise would produce a shape no
-#: drawing asked for.
+#: Ops that describe a whole part rather than a step in a feature tree. A loft and a tray
+#: each define the entire solid from one profile — there is no meaningful "add a tray to
+#: the existing part", and pretending otherwise would produce a shape no drawing asked for.
 #:
-#: They do NOT appear alone in practice. An L-profile IR built by
-#: ``ir_from_constraints`` carries a ``sheet_bend`` AND an ``extrude``, and the emitters
-#: have always resolved that by letting the bend take over and ignoring the extrude.
-#: That is the right resolution — the extrude is the flat blank the bend is formed from
-#: — so it is stated here as a rule rather than left as the order the ``if`` branches
-#: happen to be written in.
-WHOLE_PART_OPS = frozenset({"sheet_bend", "loft", "sheet_tray"})
+#: A ``sheet_bend`` is NOT one of them any more. It used to be, and the emitters built
+#: every bent part as two boxes (``leg_a`` x t and t x ``leg_b``) and returned -- so the
+#: section's real shape, a second bend, the angle, the radius and every cut through a leg
+#: were dropped, and one IR could hold only one formed part. A formed part's SOLID is its
+#: section extruded along its length (the ``extrude`` op of the same profile, which every
+#: builder writes and `sheet_form.normalize_formed` supplies when an old record lacks it);
+#: the ``sheet_bend`` op is the forming record beside it (`FORMING_RECORD_OPS`).
+WHOLE_PART_OPS = frozenset({"loft", "sheet_tray"})
+
+#: Ops that record how a solid was made without being a step that makes it.
+FORMING_RECORD_OPS = frozenset({"sheet_bend"})
 
 
 @dataclass(frozen=True)
@@ -85,7 +88,7 @@ def plan_ops(model: ResolvedModel, *, emitter: str) -> OpPlan:
     * a cut alongside a whole-part op — the dedicated bend/loft/tray branches build and
       RETURN in one step, so a cut queued behind one would simply never be applied.
     """
-    ops = list(model.ops)
+    ops = [op for op in model.ops if op.kind not in FORMING_RECORD_OPS]
     if not ops:
         return OpPlan(base=None, adds=(), cuts=())
 
@@ -142,3 +145,77 @@ def profile_kind(model: ResolvedModel, profile_id: str) -> str | None:
         if any(item.id == profile_id for item in items):
             return family
     return None
+
+
+#: A side cut is drawn this much longer than the leg it goes through, on both faces, so the
+#: boolean never leaves a coplanar skin.
+SIDE_CUT_EPS = 0.05
+
+
+def _xyz(plane: str, u: float, v: float, w: float) -> tuple[float, float, float]:
+    """A point in a side cut's own (u, v, w) axes as x, y, z. ``yz``: u=y v=z w=x; ``xz``: u=x v=z w=y."""
+    return (w, u, v) if plane == "yz" else (u, w, v)
+
+
+def _leg_axes(cut) -> tuple[tuple[float, float], tuple[float, float], tuple[float, float]]:
+    """An inclined leg's origin, direction and through-thickness normal (its left normal)."""
+    ox, oy = float(cut.origin[0]), float(cut.origin[1])
+    dx, dy = float(cut.direction[0]), float(cut.direction[1])
+    return (ox, oy), (dx, dy), (-dy, dx)
+
+
+def side_cut_solids(model: ResolvedModel) -> list[dict]:
+    """The model's side cuts as 3-D tool bodies, for every emitter to draw in its own syntax.
+
+    Each is ``{"box": (x0, y0, z0, x1, y1, z1) | None, "cyl": {"p", "dir", "r", "h"} | None,
+    "prism": {...} | None}``: a ``corner_round`` is the box over the corner square minus the
+    cylinder that stays; a ``hole`` is only the cylinder; a ``rect`` window is only the prism --
+    a box given by a corner ``origin``, three unit ``axes`` (along u, along v, through the leg)
+    and a ``size`` along each, so it can sit in a leg that is not axis-aligned. One place computes
+    the geometry so OpenSCAD and CadQuery cannot disagree about where a cut is.
+    """
+    out: list[dict] = []
+    for cut in getattr(model, "side_cuts", None) or []:
+        plane = str(cut.plane)
+        cu, cv = float(cut.center[0]), float(cut.center[1])
+        w0 = float(cut.offset) - SIDE_CUT_EPS
+        h = float(cut.depth) + 2 * SIDE_CUT_EPS
+        if plane == "leg":
+            (ox, oy), (dx, dy), (nx, ny) = _leg_axes(cut)
+            if cut.kind == "hole":
+                p = (ox + cu * dx + w0 * nx, oy + cu * dy + w0 * ny, cv)
+                out.append({"box": None, "prism": None, "cyl": {
+                    "p": p, "dir": (nx, ny, 0.0), "r": float(cut.diameter) / 2.0, "h": h}})
+            elif cut.kind == "rect":
+                su, sv = float(cut.size[0]), float(cut.size[1])
+                a0 = cu - su / 2.0
+                p = (ox + a0 * dx + w0 * nx, oy + a0 * dy + w0 * ny, cv - sv / 2.0)
+                out.append({"box": None, "cyl": None, "prism": {
+                    "origin": p, "axes": ((dx, dy, 0.0), (0.0, 0.0, 1.0), (nx, ny, 0.0)),
+                    "size": (su, sv, h)}})
+            continue
+        axis = (1.0, 0.0, 0.0) if plane == "yz" else (0.0, 1.0, 0.0)
+        if cut.kind == "hole":
+            out.append({"box": None, "prism": None, "cyl": {
+                "p": _xyz(plane, cu, cv, w0), "dir": axis, "r": float(cut.diameter) / 2.0, "h": h}})
+            continue
+        if cut.kind == "rect":
+            su, sv = float(cut.size[0]), float(cut.size[1])
+            u_axis = (0.0, 1.0, 0.0) if plane == "yz" else (1.0, 0.0, 0.0)
+            out.append({"box": None, "cyl": None, "prism": {
+                "origin": _xyz(plane, cu - su / 2.0, cv - sv / 2.0, w0),
+                "axes": (u_axis, (0.0, 0.0, 1.0), axis), "size": (su, sv, h)}})
+            continue
+        r = float(cut.radius)
+        su, sv = float(cut.inward[0]), float(cut.inward[1])
+        u0, u1 = sorted((cu, cu + su * r))
+        v0, v1 = sorted((cv, cv + sv * r))
+        a = _xyz(plane, u0, v0, w0)
+        b = _xyz(plane, u1, v1, w0 + h)
+        out.append({
+            "box": tuple(min(p, q) for p, q in zip(a, b)) + tuple(max(p, q) for p, q in zip(a, b)),
+            "cyl": {"p": _xyz(plane, cu + su * r, cv + sv * r, w0 - SIDE_CUT_EPS), "dir": axis,
+                    "r": r, "h": h + 2 * SIDE_CUT_EPS},
+            "prism": None,
+        })
+    return out

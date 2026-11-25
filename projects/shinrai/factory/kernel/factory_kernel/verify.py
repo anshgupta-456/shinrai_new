@@ -77,7 +77,7 @@ _TRAY_KEYWORDS = re.compile(r"トレイ|tray|受け皿|\bpan\b", re.IGNORECASE)
 #: 回転軸, 軸径, a bare 軸 in a part name.
 #: Also left out: a fit tolerance. ISO fits call every outer feature a "shaft" -- `軸公差`,
 #: `Shaft Tolerance: h7`, `H7 (shaft), H7 (hole)` -- and MEASURED 2026-09-25 on
-#: 029-260623-8555-SK, a set of plates with an h7 fit was called a shaft for it.
+#: a customer sheet, a set of plates with an h7 fit was called a shaft for it.
 SHAFT_KANJI = r"(?<![0-9０-９同XYZxyzＸＹＺ])軸(?!受|方向|線|公差)"
 SHAFT_PATTERN = (
     r"hohlwelle|hollow\s*shaft|\bwelle\b|(?<!\()\bshaft\b(?!\s*tol)|stepped\s*shaft|"
@@ -214,7 +214,7 @@ _MULTI_FEATURE_CALLOUT = re.compile(
 #: A RADIUS is not a hole. This count is compared against `_ir_feature_count`, which
 #: counts HOLE features only, so every `n-Rd` on the sheet inflated the expectation and
 #: reported an underfit that no amount of correct modelling could satisfy. MEASURED
-#: 2026-09-11 on RK01-00-002, a 38 x 80 plate with FOUR holes: `4-R3` (its corner radii)
+#: 2026-09-11 on RK01-00-002, a a plate with FOUR holes: `4-R3` (its corner radii)
 #: made the expectation 12 against a true 4, and the operator was told to trace holes
 #: that are corners.
 _RADIUS_CALLOUT = re.compile(r"(\d+)\s*[-xX×]\s*R\d+")
@@ -264,11 +264,11 @@ _LABELED_PART_MARKDOWN = re.compile(
 #: lane writes a multi-part sheet as English headings and a table, not as ①②③, so none of
 #: the patterns above saw it.
 #:
-#: MEASURED 2026-09-12 on 074-DUY, a sheet carrying three different parts in three
+#: MEASURED 2026-09-12 on a customer sheet, a sheet carrying three different parts in three
 #: thicknesses -- `Part 1: SS4.5 Laser Cut (4 pcs)`, `Part 2: SS2.3 Laser Cut (4 pcs)`,
 #: `Part 3: SS2.3 Bent (2 pcs)`, said five times over between a table and the headings.
 #: `_count_labeled_parts` answered 0, `multi_part_drawing` never fired, and one
-#: 420 x 507 plate was modelled for the lot of them.
+#: a plate was modelled for the lot of them.
 #:
 #: The NUMBER is the identity, so the same part named in a table and again in a heading
 #: counts once. A bare `part` with no number matches nothing, and one part alone is not a
@@ -288,7 +288,7 @@ _NOTES_LINE = re.compile(
 
 
 #: A numbered line that names one of these is an item in a list of FEATURES or views, not
-#: a part. MEASURED 2026-09-24 on 7098-260302-1668-TN: the doc lane listed the plate's
+#: a part. MEASURED 2026-09-24 on 7a customer sheet: the doc lane listed the plate's
 #: holes as `1. **Top-left hole**` / `2. **Bottom-left hole**` / `3. **Right hole**`, and
 #: a single flat plate was called a three-part sheet (`multi_part_drawing`, hard).
 #: Only words that name a feature ITEM: a part's own description may say how it is made
@@ -296,7 +296,7 @@ _NOTES_LINE = re.compile(
 _FEATURE_LIST_LABEL = re.compile(
     r"hole|穴|slot|cutout|notch|thread|\btap\b|タップ|view|図|note|注|"
     # A POSITION: `1. Bottom-left: (65, 10)` lists where something is, not a part
-    # (2026-09-25, 7098-260302-1668-TN: the same three holes, listed without the word).
+    # (2026-09-25, 7a customer sheet: the same three holes, listed without the word).
     r"\(\s*-?\d+(?:\.\d+)?\s*,\s*-?\d+(?:\.\d+)?\s*\)",
     re.IGNORECASE,
 )
@@ -313,7 +313,7 @@ def _count_labeled_parts(ocr_text: str) -> int:
     # Also count distinct circled numerals anywhere (①…⑩) when >=2 appear -- EXCEPT the
     # ones numbering a notes list, which is what a 注意事項 block is made of.
     #
-    # MEASURED 2026-09-12 on the 80 x 80 flange, whose title block carries
+    # MEASURED 2026-09-12 on the a flange, whose title block carries
     # `注意事項 | ① 角部はバリ取りの事` and an empty `②`. Two circled numerals, so a
     # single-part drawing was called multi-part and blocked -- and only sometimes, because
     # whether the doc lane transcribes both markers varies run to run, which is the worst
@@ -434,30 +434,45 @@ def described_holes_note(count: int) -> dict[str, str]:
 
 
 def bend_dropped_note(dropped: list[Any]) -> dict[str, str]:
-    """The one wording for "the sheet bends this part and the model shows it flat".
+    """The one wording for "the sheet bends this part and the model does not form it".
 
     Forced by the emitter, which lets ONE solid be formed: two `sheet_bend` ops on a
     single IR is a typed refusal, and joining the pages of a multi-part fax produces
     exactly that. The part is still emitted, so the operator has something to check --
-    and what they are checking is a flat blank of a part the drawing folds.
+    and what they are checking depends on how it was kept: the folded cross-section
+    extruded along its length (no bend radius, no relief), or a flat blank of a part the
+    drawing folds. Each page's record says which (``kept_as``); a record without it is
+    the older flat case.
     """
-    pages = sorted({int(d.get("page")) for d in dropped
-                    if isinstance(d, dict) and d.get("page") is not None})
-    where = ", ".join(f"p{p}" for p in pages) or "?"
-    return {
-        "code": "bend_dropped_on_join",
-        "message_en": (
-            f"The part(s) on {where} are FOLDED on the drawing and are shown here as "
-            "flat blanks: only one formed solid can be built per model, and this "
-            "document holds several parts. Model those pages on their own before "
-            "quoting the formed size."
-        ),
-        "message_ja": (
-            f"{where} の部品は図面では曲げ加工されていますが、ここでは展開（平板）で"
-            "表示しています。1モデルに成形できるのは1部品のみのためです。"
-            "曲げ後の寸法は該当ページを単独で読み込んでご確認ください。"
-        ),
-    }
+    items = [d for d in dropped if isinstance(d, dict) and d.get("page") is not None]
+    flat = sorted({int(d["page"]) for d in items if d.get("kept_as", "flat_blank") != "formed_section"})
+    formed = sorted({int(d["page"]) for d in items if d.get("kept_as") == "formed_section"})
+    where = lambda pages: ", ".join(f"p{p}" for p in pages) or "?"  # noqa: E731
+    en: list[str] = []
+    ja: list[str] = []
+    if formed:
+        en.append(
+            f"The part(s) on {where(formed)} are folded on the drawing and are shown here as their "
+            "folded cross-section extruded along its length; the forming record (flat pattern, "
+            "bend lines) stays with each page, because this document holds several parts."
+        )
+        ja.append(
+            f"{where(formed)} の部品は曲げ加工品で、折れ断面を長さ方向に押し出した形で"
+            "表示しています（展開図・曲げ線は各ページ単独の結果にあります）。"
+        )
+    if flat or not formed:
+        en.append(
+            f"The part(s) on {where(flat)} are FOLDED on the drawing and are shown here as flat "
+            "blanks: only one formed solid can be built per model, and this document holds "
+            "several parts."
+        )
+        ja.append(
+            f"{where(flat)} の部品は図面では曲げ加工されていますが、ここでは展開（平板）で"
+            "表示しています（1モデルに成形できるのは1部品のみのため）。"
+        )
+    en.append("Model those pages on their own before quoting the formed size.")
+    ja.append("曲げ後の寸法は該当ページを単独で読み込んでご確認ください。")
+    return {"code": "bend_dropped_on_join", "message_en": " ".join(en), "message_ja": "".join(ja)}
 
 
 def outline_reseated_note(reseated: dict[str, Any]) -> dict[str, str]:
@@ -556,7 +571,7 @@ def _expected_feature_count(ocr_text: str) -> int:
     # Slots count too. `_MULTI_FEATURE_CALLOUT` is anchored on φ/M/R, so a sheet whose
     # only features are 長穴 expected ZERO features and could never underfit — it shipped
     # `features: 0` and said nothing. MEASURED 2026-09-11 on
-    # 162-260701-940-BIN-162-CAD-162, which draws two obround slots and calls them
+    # 162-260701-940-BIN-a customer sheet-162, which draws two obround slots and calls them
     # `長穴 (10×20)`.
     from factory_kernel.hole_pattern import parse_slot_callouts
 
@@ -602,7 +617,7 @@ def _holes_over_callout(ir: SketchIR, ocr_text: str) -> list[tuple[float, int, i
 
     PER PAGE in a joined document: each page's holes (`pN_` ids) against that page's own
     text (`[page N]`). Across the whole join, identical callouts on different parts
-    collapse into one and the stated count comes out low -- measured on 192-DUY, where
+    collapse into one and the stated count comes out low -- measured on a customer sheet, where
     `3-6.6キリ` recurs on several parts.
     """
     import re as _re
@@ -627,10 +642,50 @@ def _holes_over_callout(ir: SketchIR, ocr_text: str) -> list[tuple[float, int, i
                 continue
             if d > 0 and n > 0:
                 stated[round(d, 3)] = stated.get(round(d, 3), 0) + n
+        # A callout whose `φ` the OCR dropped arrives as a bare `3-12`. MEASURED 2026-10-21
+        # on a customer sheet: `3-M12` (three tapped holes) and `3-φ12長穴` (three slots)
+        # reached this check as `3-M12 ... 3-12`, so the sheet stated three holes of 12 and the
+        # model's six were reported as an overrun. A bare `n-D` counts ONLY when D is a size
+        # the sheet already states with a proper callout -- that corroboration is what keeps a
+        # date, a phone number or a page reference from becoming a hole.
+        for d, n in _bare_callouts_of_stated_sizes(text, set(stated)).items():
+            stated[d] = stated.get(d, 0) + n
         for d, n in sorted(stated.items()):
             got = sum(1 for x in diams if abs(x - d) <= 0.05 * d)
             if got > n:
                 out.append((d, n, got))
+    return out
+
+
+_BARE_COUNTED = re.compile(r"(?<![\w.\-xX×:/])([1-9]\d?)\s*-\s*(\d{1,3}(?:\.\d+)?)(?![\w.\-])")
+
+
+def _bare_callouts_of_stated_sizes(text: str, sizes: set[float]) -> dict[float, int]:
+    """``{size: count}`` for bare ``n-D`` tokens whose D matches a size already stated.
+
+    Whatever else the sheet says with that exact token is already counted, so a token that
+    also appears as a proper callout (`3-φ12`, `3-M12`) is not counted twice.
+    """
+    if not sizes:
+        return {}
+    proper = {_callout_token(m.group(0)) for m in _MULTI_FEATURE_CALLOUT.finditer(text or "")}
+    out: dict[float, int] = {}
+    seen: set[str] = set()
+    for m in _BARE_COUNTED.finditer(text or ""):
+        try:
+            n, d = int(m.group(1)), float(m.group(2))
+        except ValueError:
+            continue
+        if not (2 <= n <= 64):
+            continue
+        match = next((s for s in sizes if abs(s - d) <= 0.05 * s), None)
+        if match is None:
+            continue
+        token = f"{n}|{d:g}"
+        if token in seen or any(t.replace("Ø", "") == token for t in proper):
+            continue
+        seen.add(token)
+        out[match] = out.get(match, 0) + n
     return out
 
 
@@ -664,6 +719,8 @@ def _ir_feature_count(ir: SketchIR) -> int:
     # Hole-pattern gate counts HOLE features only. Concentric outline circles
     # (disk OD/ID) must not inflate the count vs OCR/CV bolt-hole callouts.
     holes = sum(1 for f in ir.features if getattr(f, "kind", None) == "hole")
+    # A hole cut through a leg of a formed part (`ir.SideCut`) is still a hole the sheet called out.
+    holes += sum(1 for c in getattr(ir, "side_cuts", None) or [] if getattr(c, "kind", None) == "hole")
     # ...and the hole-class SEMANTIC features. The vision lane models `2-M5用皿モミ` as
     # ONE countersink feature carrying `linked_ocr: ["2-M5用皿モミ"]`, not as two holes.
     # Counting holes alone read that sheet as "4 expected, 2 modelled" and blocked a
@@ -686,8 +743,8 @@ def _ir_feature_count(ir: SketchIR) -> int:
 #: A hole smaller than this fraction of the sheet's own thickness cannot be made in it.
 #: Punching wants the diameter to be at least the thickness; even drilling or laser in
 #: sheet rarely goes below about a third of it. MEASURED 2026-09-13 across the ten-drawing
-#: corpus, as the smallest hole over the sheet gauge: 596-BIN 2.00, RK01 2.00, 074-NAM
-#: 2.40, 182-NAM 0.625 -- and a phantom read of 4117-NGN at 0.053. Everything a person
+#: corpus, as the smallest hole over the sheet gauge: a customer sheet 2.00, RK01 2.00, a customer sheet
+#: 2.40, a customer sheet 0.625 -- and a phantom read of 4117-NGN at 0.053. Everything a person
 #: drew sits at 0.6 and above; the gap to the phantom is twelve-fold, so this sits far
 #: below any real part and still three times clear of the smallest real one.
 HOLE_MIN_THICKNESS_FRAC = float(os.environ.get("FACTORY_HOLE_MIN_T_FRAC", "0.2") or 0.2)
@@ -700,7 +757,7 @@ def _unmakeable_holes(ir: SketchIR) -> list[tuple[str, float, float]]:
     8.4 mm disk carrying four 0.32 mm holes, against a sheet stating 6 mm plate -- a
     19:1 depth-to-diameter ratio, which is not a hole, it is a scale error. It verified
     CLEAN, and `_pipeline_a_outverifies` hands the part to whichever reading does, so a
-    correct 150 x 200 plate with eight holes was replaced by a washer.
+    correct a plate with eight holes was replaced by a washer.
 
     Reported on the geometry itself rather than on the lane that proposed it: a hole
     that cannot be made is not made better by having come from anywhere in particular.
@@ -1212,7 +1269,7 @@ def verify_sketch_ir(
     #
     # SOFT, and deliberately kept out of `_expected_feature_count`: that counter feeds
     # `constraint_graph._repair_hole_count`, which lays holes out in a ROW until it
-    # reaches the number it is handed (twelve invented on an 80 x 80 flange,
+    # reaches the number it is handed (twelve invented on an a flange,
     # 2026-09-12). A count carries no positions, so it is something to TELL the operator
     # rather than something to cut.
     if not any(i.code == "feature_count_underfit" for i in issues):
@@ -1517,7 +1574,7 @@ def verify_sketch_ir(
     # describes no circle with its chord. Both leave a durable record on the metadata,
     # and both leave the corner radii and any notch OUT of the solid.
     #
-    # MEASURED 2026-09-12 on the 80 x 80 flange, whose sheet says R5 on all four corners:
+    # MEASURED 2026-09-12 on the a flange, whose sheet says R5 on all four corners:
     # the metadata carried `outline_rebuilt_from_extent` and four `arc_chord_repair`
     # entries, the clarify list reached the job EMPTY, and with the holes finally right
     # nothing else was left to block it -- so a square-cornered plate shipped
@@ -1585,6 +1642,9 @@ def verify_sketch_ir(
         )
 
     cutouts = [f for f in working.features if getattr(f, "kind", None) == "rect_cutout"]
+    # A window the plan showed is cut through the WEB of a formed part (`ir.SideCut` kind
+    # `rect`): still the window the sheet called out, not one that was never modelled.
+    cutouts += [c for c in getattr(working, "side_cuts", None) or [] if getattr(c, "kind", None) == "rect"]
     slot_features = [
         f for f in working.features
         if getattr(f, "kind", None) == "feature"
@@ -1595,11 +1655,12 @@ def verify_sketch_ir(
         # `3-Φ12長穴` states three slots by their width and no length; the kernel cuts
         # them as three Ø12 holes, and this gate then said "none were modeled" -- a hard
         # block -- on a job whose six holes matched the sheet's six callouts (MEASURED
-        # 2026-09-11, 074-NAM). When every counted feature has a stand-in, what is
+        # 2026-09-11, a customer sheet). When every counted feature has a stand-in, what is
         # missing is the slot LENGTH, and that is a note to confirm, not a refusal.
         from factory_kernel.hole_pattern import stated_slot_count
 
         holes = [f for f in working.features if getattr(f, "kind", None) == "hole"]
+        holes += [c for c in getattr(working, "side_cuts", None) or [] if getattr(c, "kind", None) == "hole"]
         stated = stated_slot_count(ocr_blob)
         expected = _expected_feature_count(ocr_blob)
         if stated and expected and len(holes) >= expected:

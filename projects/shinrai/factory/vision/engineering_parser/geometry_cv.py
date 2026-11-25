@@ -102,7 +102,7 @@ EXPECT_ASPECT_TOL = _frac("FACTORY_CVG_EXPECT_ASPECT_TOL", 0.25)
 #: lucky aspect cannot beat the part; taken from the largest candidate of all it was
 #: set by the sheet FRAME, and the part fell under it. MEASURED 2026-09-12 on
 #: 590-260625-9253-MH: a fax frame at 0.519 of the page (aspect 0.92) set the floor,
-#: the 40 x 50 plate at 0.039 (aspect 0.801 against a stated 0.800) was ineligible, and
+#: the a plate at 0.039 (aspect 0.801 against a stated 0.800) was ineligible, and
 #: the frame was modelled as the part.
 EXPECT_ASPECT_TIGHT = _frac("FACTORY_CVG_EXPECT_ASPECT_TIGHT", 0.05)
 #: A candidate must hold this share of the largest in-tolerance candidate's area
@@ -322,7 +322,7 @@ def _union_of_pieces(pieces, expect_aspect: float, best_err: float, w: int, h: i
             if bw <= 0 or bh <= 0:
                 continue
             # filled like a RECTANGLE, or it is not pieces of one: an L cut by its
-            # centreline fills 0.75 of its box, the halves of 074-NAM's strip 0.99
+            # centreline fills 0.75 of its box, the halves of a customer sheet's strip 0.99
             fill = sum(g[1] for g in group) / float(bw * bh)
             if fill < RECT_FILL_MIN:
                 continue
@@ -516,7 +516,7 @@ def detect_parts_on_page(
         # sheet. `pages_are_one_part` records the same trap from the other direction
         # ("called a plan and its section two parts"). MEASURED 2026-09-13: this is the
         # whole difference between KS-452 page 1, whose two plates sit at the same
-        # height 800 px apart, and 074-NAM pages 2-4, which are SCREENSHOTS of a CAD
+        # height 800 px apart, and a customer sheet pages 2-4, which are SCREENSHOTS of a CAD
         # dialog whose stacked panels are otherwise perfect part candidates -- 3 false
         # splits out of 4, all of them stacked, none of them side by side.
         if any(not _x_ranges_disjoint(outline.bbox, o.bbox) for _, o in parts):
@@ -531,6 +531,199 @@ def detect_parts_on_page(
     return [o for _, o in parts], [*notes, f"parts={len(parts)}"]
 
 
+#: A divider rule is at least this share of the page height. MEASURED 2026-10-21 on
+#: a customer sheet (three panels): the rules measure 0.69 and 0.51 of the page, while the
+#: longest edge of any part on it is 0.44 -- so length alone is close to a coin toss, and the
+#: test below (isolation) does the real work.
+PANEL_RULE_MIN_HEIGHT_FRAC = _frac("FACTORY_CVG_PANEL_RULE_MIN_H", 0.45)
+#: Panels narrower than this share of the page are a margin, not a panel.
+PANEL_MIN_WIDTH_FRAC = _frac("FACTORY_CVG_PANEL_MIN_W", 0.10)
+#: A panel needs this share of the PAGE as ink to count as having a drawing in it.
+PANEL_MIN_INK_FRAC = _frac("FACTORY_CVG_PANEL_MIN_INK", 0.0012)
+#: The page border zone ignored when measuring a panel's content: sheet stamps, the NO./date
+#: strip and the company name run along it and are not the part.
+PANEL_BORDER_FRAC = _frac("FACTORY_CVG_PANEL_BORDER", 0.04)
+
+
+def detect_panels_on_page(
+    image_path: "Path | None", *, max_panels: int = 6
+) -> tuple[list[PartOutline], list[str]]:
+    """The panels a sheet is RULED into, one per part, or ``([], notes)``.
+
+    A common shop layout draws several parts side by side and separates them with full-height
+    vertical rules. MEASURED 2026-10-21 on a customer sheet: a a strip, a 500 x 30
+    strip and a 420 x 507 bent plate, divided by two rules. The contour splitter
+    (`detect_parts_on_page`) found nothing -- the three parts differ too much in size and
+    aspect to be "peers" -- so the whole sheet was read as ONE part from garbled text, and
+    the L-shaped solid that came back (a 228 mm leg from the date `2/28`, a 23 mm gauge from
+    `2.3`) resembled none of them.
+
+    WHAT MAKES A LINE A DIVIDER and not an edge of a part: it is long, thin, away from the
+    page border, and ISOLATED -- nothing is attached to either end. A part's edge ends in
+    the part's horizontal edge, and that is the whole difference between a rule and a tall
+    strip. Panels between rules (and the page edges) count only when each is wide enough and
+    holds a drawing.
+
+    This answers "where are the panels"; whether the page really draws several parts is
+    corroborated by the caller (the model's own count).
+    """
+    if cv2 is None or np is None or image_path is None:
+        return [], ["cv_unavailable"]
+    img = cv2.imread(str(image_path), cv2.IMREAD_GRAYSCALE)
+    if img is None:
+        return [], ["unreadable_image"]
+    h, w = img.shape[:2]
+    if h <= 0 or w <= 0:
+        return [], ["degenerate_image"]
+    ink = (_binarise(img) > 0).astype(np.uint8)
+    k = max(3, int(PANEL_RULE_MIN_HEIGHT_FRAC * h))
+    vert = cv2.morphologyEx(ink * 255, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (1, k)))
+    n, _lab, stats, _c = cv2.connectedComponentsWithStats(vert, connectivity=8)
+    reach = max(6, int(0.03 * w))
+    rules: list[tuple[float, int, int]] = []          # (x centre, y0, y1)
+    for i in range(1, n):
+        x, y, bw, bh, _a = (int(v) for v in stats[i])
+        if bh < PANEL_RULE_MIN_HEIGHT_FRAC * h or bw > 0.02 * w:
+            continue
+        if not (0.06 * w <= x <= 0.94 * w):
+            continue
+        cx = x + bw // 2
+        # ISOLATED: no horizontal ink beside either end of the line.
+        isolated = True
+        for yy in (y + 2, y + bh - 3):
+            left = ink[max(0, yy - 1):yy + 2, max(0, x - reach):max(0, x - 3)]
+            right = ink[max(0, yy - 1):yy + 2, min(w, x + bw + 3):min(w, x + bw + reach)]
+            if (left.size and float(left.max(axis=0).mean()) > 0.5) or (
+                right.size and float(right.max(axis=0).mean()) > 0.5
+            ):
+                isolated = False
+        if isolated:
+            rules.append((float(cx), y, y + bh))
+    notes = [f"rules={len(rules)}"]
+    if not rules:
+        return _stacked_panels(ink, h, w, notes, max_panels)
+    rules.sort()
+    xs: list[float] = []
+    for cx, _y0, _y1 in rules:
+        if xs and cx - xs[-1] < 0.03 * w:
+            continue                     # the same rule twice (both edges of one stroke)
+        xs.append(cx)
+    edges = [0.0, *xs, float(w)]
+    bx, by = int(PANEL_BORDER_FRAC * w), int(PANEL_BORDER_FRAC * h)
+    panels: list[PartOutline] = []
+    for a, b in zip(edges[:-1], edges[1:]):
+        x0, x1 = int(max(a, bx) + (3 if a > 0 else 0)), int(min(b, w - bx) - (3 if b < w else 0))
+        if x1 - x0 < PANEL_MIN_WIDTH_FRAC * w:
+            continue
+        sub = ink[by:h - by, x0:x1]
+        if sub.size == 0 or float(sub.sum()) < PANEL_MIN_INK_FRAC * h * w:
+            continue
+        ys, xs_ = np.nonzero(sub)
+        px0, px1 = x0 + int(xs_.min()), x0 + int(xs_.max()) + 1
+        py0, py1 = by + int(ys.min()), by + int(ys.max()) + 1
+        panels.append(_outline_from_bbox((px0 / w, py0 / h, px1 / w, py1 / h), w, h))
+        if len(panels) >= max_panels:
+            break
+    if len(panels) < 2:
+        return [], [*notes, f"panels={len(panels)}"]
+    return panels, [*notes, f"panels={len(panels)}"]
+
+
+#: A stacked-panel rule is at least this share of the page WIDTH (it divides the sheet's frame).
+PANEL_STACK_RULE_MIN_WIDTH_FRAC = _frac("FACTORY_CVG_PANEL_STACK_RULE_MIN_W", 0.45)
+#: A hand-ruled line drifts; it is a rule while it stays within this share of the page height.
+PANEL_STACK_RULE_MAX_DRIFT_FRAC = _frac("FACTORY_CVG_PANEL_STACK_RULE_DRIFT", 0.04)
+
+
+def _stacked_panels(ink: "np.ndarray", h: int, w: int, notes: list[str], max_panels: int):
+    """The panels a sheet is ruled into by long HORIZONTAL lines, top to bottom.
+
+    The same layout as `detect_panels_on_page` turned a quarter: a faxed order sheet draws
+    one part above another and separates them with a hand-ruled line. MEASURED 2026-10-24 on
+    a customer fax: two parts (150 x 90 above 120 x 125) divided by one slightly slanted rule;
+    no vertical rule exists, so the sheet was read as ONE part and the model returned both
+    parts' holes on the first.
+
+    Differences from the vertical case, all measured on that sheet: a hand-drawn rule is not
+    row-aligned, so the strokes are first thickened and then opened with a short kernel; the
+    sheet's own ruled FRAME bounds the panels (otherwise the letterhead above it becomes part
+    of the first panel); and a rule counts only when no tall vertical stroke touches its ends
+    (a part's top edge is closed by the part's sides, a divider is not).
+    """
+    if cv2 is None or np is None:
+        return [], notes
+    thick = cv2.dilate(ink * 255, cv2.getStructuringElement(cv2.MORPH_RECT, (1, 5)))
+    kw = max(15, int(0.03 * w))
+    flat = cv2.morphologyEx(thick, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (kw, 1)))
+    n, _lab, stats, _c = cv2.connectedComponentsWithStats(flat, connectivity=8)
+    near = max(3, int(0.003 * w))
+    tall = max(8, int(0.05 * h))
+    rules: list[tuple[float, int, int]] = []              # (y centre, x0, x1)
+    for i in range(1, n):
+        x, y, bw, bh, _a = (int(v) for v in stats[i])
+        if bw < PANEL_STACK_RULE_MIN_WIDTH_FRAC * w or bh > PANEL_STACK_RULE_MAX_DRIFT_FRAC * h:
+            continue
+        if not (0.06 * h <= y <= 0.94 * h):
+            continue
+        attached = False
+        for ex in (x, x + bw - 1):
+            win = ink[max(0, y - tall):min(h, y + bh + tall), max(0, ex - near):min(w, ex + near + 1)]
+            if win.size and int(win.max(axis=1).sum()) >= tall:
+                attached = True
+        if not attached:
+            rules.append((y + bh / 2.0, x, x + bw))
+    # A divider belongs to a FRAME: a tall stroke stands just beyond each end and spans the rule.
+    # The letterhead's underline is isolated too, and no stroke stands beside it.
+    reach = max(6, int(0.05 * w))
+    # a scanned or faxed frame leans a little: widen the strokes before asking for a tall run
+    lean = max(3, int(0.006 * w)) | 1
+    wide = cv2.dilate(ink * 255, cv2.getStructuringElement(cv2.MORPH_RECT, (lean, 1)))
+    tallv = cv2.morphologyEx(wide, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (1, max(3, int(0.25 * h)))))
+    nv, _l2, sv, _c2 = cv2.connectedComponentsWithStats(tallv, connectivity=8)
+    strokes = [tuple(int(v) for v in sv[i][:4]) for i in range(1, nv)]
+
+    def _frame_side(cx: float, cy: float, lo: int, hi: int):
+        found = [(y, y + bh, x + bw // 2) for x, y, bw, bh in strokes if lo <= x + bw // 2 <= hi and y <= cy <= y + bh]
+        return max(found, key=lambda t: t[1] - t[0]) if found else None   # the frame is the longest stroke there
+
+    framed: list[tuple[float, int, int, tuple, tuple]] = []
+    for cy, x0, x1 in rules:
+        left = _frame_side(x0, cy, max(0, x0 - reach), x0 + near)
+        right = _frame_side(x1, cy, x1 - near, min(w, x1 + reach))
+        if left and right:
+            framed.append((cy, x0, x1, left, right))
+    notes = [*notes, f"stack_rules={len(rules)}", f"framed={len(framed)}"]
+    if not framed:
+        return [], notes
+    framed.sort()
+    ys: list[float] = []
+    for cy, *_rest in framed:
+        if ys and cy - ys[-1] < 0.03 * h:
+            continue
+        ys.append(cy)
+    top = max(int(PANEL_BORDER_FRAC * h), max(max(f[3][0], f[4][0]) for f in framed) + 3)
+    bottom = min(h - int(PANEL_BORDER_FRAC * h), min(min(f[3][1], f[4][1]) for f in framed) - 3)
+    edges = [float(top), *ys, float(bottom)]
+    bx = max(int(PANEL_BORDER_FRAC * w), max(f[3][2] for f in framed) + 4)
+    ex = min(w - int(PANEL_BORDER_FRAC * w), min(f[4][2] for f in framed) - 4)
+    panels: list[PartOutline] = []
+    for a, b in zip(edges[:-1], edges[1:]):
+        y0, y1 = int(a + (3 if a > top else 0)), int(b - (3 if b < bottom else 0))
+        if y1 - y0 < PANEL_MIN_WIDTH_FRAC * h:
+            continue
+        sub = ink[y0:y1, bx:ex]
+        if sub.size == 0 or float(sub.sum()) < PANEL_MIN_INK_FRAC * h * w:
+            continue
+        yy, xx = np.nonzero(sub)
+        px0, px1 = bx + int(xx.min()), bx + int(xx.max()) + 1
+        py0, py1 = y0 + int(yy.min()), y0 + int(yy.max()) + 1
+        panels.append(_outline_from_bbox((px0 / w, py0 / h, px1 / w, py1 / h), w, h))
+        if len(panels) >= max_panels:
+            break
+    notes = [*notes, f"panels={len(panels)}", f"edges={[round(e) for e in edges]}"]
+    return (panels if len(panels) >= 2 else []), notes
+
+
 def detect_part_outline(
     image_path: Path | None, *, expect_aspect: float | None = None,
     prior_bbox: tuple[float, float, float, float] | None = None,
@@ -542,7 +735,7 @@ def detect_part_outline(
     overlap it count, and a union of pieces that does not overlap it is refused.
     MEASURED 2026-09-12 on a quotation form: the form's drawing cell -- a 0.97-aspect
     rectangle of adjacent pieces cut by the dimension lines -- was unioned into the
-    "part" of an 80 x 80 flange, every hole was then measured at a scale 15x too small
+    "part" of an a flange, every hole was then measured at a scale 15x too small
     (Ø0.6 mm), and the extent binder reported the plate as 2.9 x 3.1. The sidecar
     beside that page had the flange at [0.35, 0.46, 0.65, 0.69] the whole time.
 
@@ -720,8 +913,8 @@ def detect_part_outline(
         best_err = min(eligible, key=lambda c: (c[0], -c[1]))[0]
         # THE PART MAY BE IN PIECES. Centrelines, extension lines and leaders cross the
         # part, and each one cuts its interior into regions that the tracer returns
-        # separately -- none of them the part's shape. MEASURED 2026-09-11 on 074-NAM,
-        # a 306 x 50 strip: its interior came back as two 777 x 246 halves and a
+        # separately -- none of them the part's shape. MEASURED 2026-09-11 on a customer sheet,
+        # a a strip: its interior came back as two 777 x 246 halves and a
         # 1556 x 176 band (aspects 3.2 and 8.8), and the only candidate inside the
         # aspect band was the 2916 x 619 cluster of plate PLUS dimension lines, so every
         # hole was then measured at a scale 1.9x too small. The union of the two halves
@@ -738,7 +931,7 @@ def detect_part_outline(
             # A union wins on MATCH first: one that agrees with the stated proportions
             # better than the best single candidate by a clear margin is the part, and
             # the single was either a piece of it or the plate-plus-dimension-lines
-            # cluster (074-NAM: cluster err 0.23 vs the halves' union 0.02). One that
+            # cluster (a customer sheet: cluster err 0.23 vs the halves' union 0.02). One that
             # matches EQUALLY -- within the slack -- and is larger is the whole of which
             # the single is a quadrant. One that matches worse is a coincidence of
             # blobs, however large, and the single stands.
@@ -1026,7 +1219,7 @@ def _admit_station_rows(
     makes the first claim no cheaper -- stations stay fixed and few -- and a junk ring
     would have to fall on a real station AND beside a real hole AND match its diameter.
 
-    MEASURED 2026-09-12 on an 80 x 80 flange. Hough finds all eight of its holes at
+    MEASURED 2026-09-12 on an a flange. Hough finds all eight of its holes at
     accumulator 40; the level is dense, so both axes were required, and the right-hand
     column sits at x 70.1-70.7 against an ink station at 71.7 -- out by 1.0 to 1.6 mm,
     just past STATION_TOL_MM. Their y landed exactly on the rows the left column had
@@ -1108,16 +1301,16 @@ SLOT_ASPECT_MIN = _frac("FACTORY_CVG_SLOT_ASPECT", 1.25)
 #: of it, as a fraction of the feature's stated width. A quadrant cut by a centreline
 #: stops at the centreline's own edge -- a pixel or two -- and a centre FITTED to an
 #: elongated slot sits off its true centre by more (`_snap_to_chain` measured 2.45 mm
-#: on 074-NAM). The cell NEXT DOOR is half a feature-width away by construction,
+#: on a customer sheet). The cell NEXT DOOR is half a feature-width away by construction,
 #: because the feature's own boundary lies between them.
 #:
 #: MEASURED 2026-09-13 on both sheets that have slots, sweeping the value:
-#:   0.42 (5.0 mm) -- 074-NAM's third slot collapses to one quadrant, 10 x 11
+#:   0.42 (5.0 mm) -- a customer sheet's third slot collapses to one quadrant, 10 x 11
 #:   0.45 .. 0.52  -- both sheets read correctly
-#:   0.55 (6.6 mm) -- 590-MH admits the channel between its extension lines, 23 x 25
+#:   0.55 (6.6 mm) -- a customer sheet admits the channel between its extension lines, 23 x 25
 #: So the window is bounded on BOTH sides by a real drawing, and this sits in the
 #: middle of it. It is also strictly better than the 0.55 it replaces: at 0.55
-#: 074-NAM's third slot -- the one with the callout leader landing on it -- read
+#: a customer sheet's third slot -- the one with the callout leader landing on it -- read
 #: 13 x 15 at 120 degrees, and here it reads 11 x 16 at 90 like its two neighbours.
 CENTRE_TOUCH_FRAC = _frac("FACTORY_CV_CENTRE_TOUCH_FRAC", 0.48)
 
@@ -1137,7 +1330,7 @@ def _enclosed_region(
     does not extend it, so the union of the quadrants touching the centre is the ring's
     inside. Contour tracing, flood fill from the centre and ray casting all fail here
     for the same reason -- every hole on these sheets has two centrelines and often a
-    leader running through it (MEASURED 2026-09-12, 074-NAM).
+    leader running through it (MEASURED 2026-09-12, a customer sheet).
 
     ``width_mm`` is the width the sheet STATES, and it is used twice: to size the
     window, and to size the neighbourhood a quadrant must touch to count. ``None`` when
@@ -1232,7 +1425,7 @@ def measure_corner_radii(
     """The corner radii the drawing DRAWS, keyed by corner, or ``None``.
 
     Read from the part's INTERIOR, not its edges. A sheet runs its extension and
-    dimension lines right along the outline -- on 590-MH the `50.0` and `40.0` lines sit
+    dimension lines right along the outline -- on a customer sheet the `50.0` and `40.0` lines sit
     on the plate's own edges -- so walking the edges measures the dimension. Nothing
     outside the part touches its interior. A fillet cuts that interior back from the
     bbox corner, which is how a corner is FOUND; the radius itself is then read by
@@ -1245,12 +1438,12 @@ def measure_corner_radii(
     percentage of the part's height, since every threshold here but the final sanity cap
     is relative and the decision does not depend on the part's stated size:
 
-      590-MH       9.6  9.6  --   --   top pair agree            -> R4.84 on a 50 mm
+      a customer sheet       9.6  9.6  --   --   top pair agree            -> R4.84 on a 50 mm
                                         plate, against 4.98 from an independent
                                         600 dpi circle fit of the same arc
       4117-NGN     2.6  2.6  2.6  2.6  all four agree            -> rounded, and the
                                         drawing does draw them so
-      074-NAM      --   --   --   +    one corner alone          -> refused
+      a customer sheet      --   --   --   +    one corner alone          -> refused
       sketch6536   a    b    b    a    DIAGONAL pairs agree      -> refused: that is a
                                         rotated scan, whose corner cut is a straight
                                         line, and its corners are square on the page
@@ -1313,7 +1506,7 @@ def measure_corner_radii(
         MUCH. ``r = d / (sqrt(2) - 1)`` multiplies d by 2.41, so the half-pixel a
         discrete walk always overshoots by becomes a third of a millimetre, and it does
         so in one direction. The arc itself offers ~100 boundary points, and asking all
-        of them for one circle is both unbiased and far tighter: on 590-MH this reads
+        of them for one circle is both unbiased and far tighter: on a customer sheet this reads
         4.84 mm where the walk reads 5.35, against 4.98 from an independent fit of the
         same arc at 600 dpi. Synthetic plates drawn with 3, 6 and 10 mm fillets, at
         three line weights, read back within a third of a millimetre either way.
@@ -1486,7 +1679,7 @@ def _snap_to_chain(
     measured centre (ocr_callout 5 against cv 4), so the hole belongs on the chain even
     when its ring was fitted a couple of millimetres off.
 
-    MEASURED 2026-09-12 on 074-NAM as uploaded from the UI. Its chain states
+    MEASURED 2026-09-12 on a customer sheet as uploaded from the UI. Its chain states
     `10 | 143 | 143 | 10` across and `16 | 24 | 10` down, so the six holes sit on
     x 10/153/296 by y 16/40. Three were admitted by SIZE (`printed_phi`, a Ø12 match) and
     kept their measured centres: (297.6, 13.55), (151.3, 13.96), (153.1, 41.06) -- out by
@@ -1561,11 +1754,11 @@ def _relax_on_crop(
     mm_per_px = (w_mm / bw + h_mm / bh) / 2.0
     # THE LADDER IS A SEARCH FOR HOLES THE SHEET SAYS EXIST. Relaxing the detector
     # until rings appear is justified by a callout the strict levels failed to find --
-    # the 80 x 80 flange's `4-M8` at accumulator 40. A sheet that states no hole at all
+    # the a flange's `4-M8` at accumulator 40. A sheet that states no hole at all
     # -- no φ, no `n-`, no chain -- has given the ladder nothing to look for, and what
     # it finds at accumulator 30 on a fax is arrowheads and glyphs. MEASURED 2026-09-12
     # on 590-260625-9253-MH: `cv_raw_circle_count=0`, no hole callout anywhere, and the
-    # ladder still shipped nine "holes" of 2 to 8 mm into a 40 x 50 plate whose only
+    # ladder still shipped nine "holes" of 2 to 8 mm into a a plate whose only
     # feature is a slot.
     if not expected_holes and not printed_mm and not (stations and (stations[0] or stations[1])):
         return [], ["cv_relax_skipped:no_stated_holes"]
@@ -1625,7 +1818,7 @@ def _relax_on_crop(
                 )
                 # ON A DENSE LEVEL, SIZE IS NOT EVIDENCE. Eighty-five ring-verified
                 # candidates on one crop include many whose diameter falls within 25 %
-                # of any printed φ by chance -- MEASURED 2026-09-11 on 074-NAM, where
+                # of any printed φ by chance -- MEASURED 2026-09-11 on a customer sheet, where
                 # seven "Ø12 holes" were admitted by size alone at positions on no
                 # station. Density undermines size-match exactly as it undermines
                 # alignment; a station is fixed and few, and does not.

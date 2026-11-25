@@ -274,6 +274,14 @@ def _repair_bend_to_l_profile(
                       blob or "", re.I)
     if _form:
         out_meta["bend_form_mismatch"] = _form.group(1)
+        # THE PLATE THIS L REPLACED, kept so the part can still be formed as what the sheet
+        # names. The text gives two legs; the bend look (`vision/bend_look.py`) can say which
+        # edges are bent and which way, and `bend_build.form_flat_plate` builds the Z or the
+        # channel from the plan -- but only from the plan, which this repair is about to discard.
+        out_meta["flat_before_bend_repair"] = {
+            k: copy.deepcopy(ir_dict.get(k) or [])
+            for k in ("entities", "ops", "features", "dimensions")
+        }
     assumed = list((bend_meta or {}).get("assumed") or [])
     if assumed:
         # A gauge nobody read is a fabricated dimension (hard `synthetic_dimension`, and
@@ -326,8 +334,10 @@ def _repair_bend_to_l_profile(
 #: called a mounting bracket is still flat -- and treating one as evidence told the
 #: operator of a correct 38 x 80 x 3 plate that it needed a bend kernel
 #: (RK01-00-002, 2026-09-11). A genuinely bent part says 曲げ, 展開 or shows ブラケット.
+#: `曲け` is `曲げ` with its dakuten lost, which is how PaddleOCR read every bend note on KS-452
+#: page 2 (MEASURED 2026-11-25: `t2.3 一曲け`, `t3.2 こ伸け`); it is not a word of its own.
 _BEND_EVIDENCE = re.compile(
-    r"曲げ|曲り|折り|折曲|折り曲|ベンド|展開|受け皿|ホッパー|"
+    r"曲げ|曲け|曲り|折り|折曲|折り曲|ベンド|展開|受け皿|ホッパー|"
     r"(?<![A-Za-z])bend(?:ing|s)?(?![A-Za-z])|"
     r"(?<![A-Za-z])brake(?![A-Za-z])|flat\s*pattern|"
     r"(?<![A-Za-z])unfold(?:ed|ing)?(?![A-Za-z])|formed\s*part|"

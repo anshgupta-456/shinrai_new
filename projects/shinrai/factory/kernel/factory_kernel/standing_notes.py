@@ -18,6 +18,7 @@ the geometry each time, not carried as text.
 """
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from factory_kernel.ir import LAID_OUT_POSITION_SOURCES
@@ -108,6 +109,90 @@ def _built_thickness(ir: dict[str, Any]) -> float | None:
                 return None
     heights.discard(0.0)
     return heights.pop() if len(heights) == 1 else None
+
+
+_THREAD_SPEC = re.compile(r"^\s*M\s*(\d+(?:\.\d+)?)", re.IGNORECASE)
+
+#: A tapped hole needs engagement. Below a third of its nominal diameter in material there
+#: is no thread to speak of, so the number the model was built at cannot be the gauge.
+_THREAD_MIN_T_OVER_D = 1.0 / 3.0
+
+
+def _thread_nominals(ir: dict[str, Any]) -> list[float]:
+    """Nominal diameters (mm) of the metric threads the IR names, from its features and notes."""
+    found: list[float] = []
+    for f in ir.get("features") or []:
+        if not isinstance(f, dict) or str(f.get("feature_type") or "") != "thread":
+            continue
+        params = f.get("params") if isinstance(f.get("params"), dict) else {}
+        m = _THREAD_SPEC.match(str(params.get("spec") or ""))
+        if m:
+            found.append(float(m.group(1)))
+    manuf = ir.get("manufacturing") if isinstance(ir.get("manufacturing"), dict) else {}
+    for spec in manuf.get("thread_specs") or []:
+        m = _THREAD_SPEC.match(str(spec))
+        if m:
+            found.append(float(m.group(1)))
+    return found
+
+
+def _thickness_questions(ir: dict[str, Any]) -> list[dict[str, str]]:
+    """Two questions about the gauge the model is built at, asked only when the IR's own record
+    says the answer is doubtful.
+
+    MEASURED 2026-10-21 on a customer sheet. The sheet says `SS16 t =2枚`; PaddleOCR drops
+    the `枚`, so `t =2` reads as a 2 mm gauge (it is a quantity: two pieces). Beside it the
+    vision model proposed 5 mm, the model was extruded at 5, and the IR carried BOTH numbers
+    with nothing to tell the operator they disagree -- on a plate whose M12 threads need
+    ten times that. Neither number is a decision this pipeline can make; both are things it
+    must not hide.
+
+    * ``thickness_conflict`` -- an OCR thickness callout and the height the model is built at
+      are different numbers.
+    * ``thread_exceeds_thickness`` -- a thread bigger than three times the gauge it is cut in.
+    """
+    out: list[dict[str, str]] = []
+    built = _built_thickness(ir)
+    if built is None or built <= 0:
+        return out
+    callouts = sorted({
+        round(float(d.get("value")), 4)
+        for d in ir.get("dimensions") or []
+        if isinstance(d, dict)
+        and str(d.get("source") or "") == "ocr_callout"
+        and ("thickness" in str(d.get("id") or "") or str(d.get("target") or "").endswith(("thickness", ".t")))
+        and isinstance(d.get("value"), (int, float)) and d.get("value") > 0
+    })
+    # A joined document builds each part at its own gauge (a 4.5 mm strip beside a 2.3 mm one), so a
+    # callout is only in conflict when NO part is built at it.
+    heights = {
+        round(float(o.get("height")), 4)
+        for o in ir.get("ops") or []
+        if isinstance(o, dict) and o.get("kind") == "extrude" and isinstance(o.get("height"), (int, float))
+    } | {built}
+    off = [c for c in callouts if all(abs(c - h) > max(0.05, 0.02 * h) for h in heights)]
+    if off:
+        stated = " / ".join(f"{c:g}" for c in off)
+        out.append(_note(
+            "thickness_conflict",
+            f"The sheet's thickness callout reads {stated} mm but the model is built at "
+            f"{built:g} mm. Confirm the gauge before quoting. (A note such as 't = 2枚' is a "
+            "quantity — two pieces — not a thickness.)",
+            f"図面の板厚表記は {stated} mm ですが、モデルは {built:g} mm で作成されています。"
+            "見積前に板厚をご確認ください。（「t=2枚」のような表記は枚数であり、板厚ではありません。）",
+        ))
+    threads = _thread_nominals(ir)
+    if threads and built < max(threads) * _THREAD_MIN_T_OVER_D:
+        big = max(threads)
+        out.append(_note(
+            "thread_exceeds_thickness",
+            f"The drawing calls for an M{big:g} thread but the model's thickness is only "
+            f"{built:g} mm, too thin to hold it. The thickness is probably wrong — confirm it "
+            "before quoting.",
+            f"図面には M{big:g} のねじ指定がありますが、モデルの板厚は {built:g} mm しかなく、"
+            "ねじ山を切れません。板厚が誤っている可能性があります。見積前にご確認ください。",
+        ))
+    return out
 
 
 def _pcd_was_inferred(meta: dict[str, Any]) -> bool:
@@ -229,7 +314,7 @@ def _decisions_the_reader_made(ir: dict[str, Any], meta: dict[str, Any]) -> list
     point erased every one of them before readiness was computed -- so a job carrying
     laid-out hole positions, an inferred P.C.D., a capped hole runaway or a gauge nobody
     read shipped `quote_ready` with an empty worklist (audit 2026-09-24, finding A1; the
-    80 x 80 flange of 2026-09-12 is the laid-out-holes case). Deriving them from the
+    a flange of 2026-09-12 is the laid-out-holes case). Deriving them from the
     record is what lets them survive every rebuild, and lets them go away when the
     record says the fact is no longer true.
 
@@ -314,6 +399,170 @@ def _decisions_the_reader_made(ir: dict[str, Any], meta: dict[str, Any]) -> list
             "bend allowance.",
             f"板厚は図面から読み取れていません（{used} mm は推定値です）。"
             "見積前に必ず板厚をご確認ください。",
+        ))
+    if not operator_t:
+        out.extend(_thickness_questions(ir))
+    bend = meta.get("bend_read_by_model")
+    if isinstance(bend, dict) and isinstance(bend.get("flange"), (int, float)):
+        n_left = _int(bend.get("dimensions_not_carried"))
+        n_holes = _int(bend.get("holes_carried"))
+        n_bend = _int(bend.get("features_in_bend_zone"))
+        flanges = [f for f in (bend.get("flanges") or []) if isinstance(f, dict)]
+        if not flanges:
+            flanges = [{"height": bend["flange"], "angle_deg": bend.get("angle_deg") or 90.0}]
+        _edge_ja = {"top": "上辺", "bottom": "下辺", "left": "左辺", "right": "右辺"}
+        _side_ja = {"up": "手前", "down": "奥"}
+        what_en = " and ".join(
+            f"a {float(f.get('height') or 0):g} mm flange"
+            + (f" along the {f['edge']} edge" if f.get("edge") else "")
+            + (f" bent {f['side']}" if len(flanges) > 1 and f.get("side") else "")
+            + (f" at {float(f.get('angle_deg')):g}°" if f.get("angle_deg") not in (None, 90, 90.0) else "")
+            for f in flanges
+        )
+        what_ja = "・".join(
+            (f"{_edge_ja.get(f.get('edge'), '')}" if f.get("edge") else "")
+            + f"フランジ高さ {float(f.get('height') or 0):g} mm"
+            + (f"（{_side_ja.get(f.get('side'), '')}曲げ）" if len(flanges) > 1 and f.get("side") else "")
+            + (f"（{float(f.get('angle_deg')):g}°）" if f.get("angle_deg") not in (None, 90, 90.0) else "")
+            for f in flanges
+        )
+        out.append(_note(
+            "bend_read_by_model_note",
+            f"This part is shown formed with {what_en}, read by the vision model from the drawing — "
+            "not from a dimension the OCR found. Confirm the flange heights, the edges they run along, "
+            "which way they bend and the bend angles before quoting."
+            + (f" {n_holes} hole(s) from the plan view are cut through the web where the plan shows them."
+               if n_holes else "")
+            + (f" {n_bend} hole(s) or window(s) would fall in a bend and are not modelled — check the "
+               "drawing for them." if n_bend else "")
+            + (f" {n_left} other dimension(s) on the sheet (corner radii, offsets) are not carried onto "
+               "the formed part — check the drawing for them."
+               if n_left else ""),
+            f"この部品は、{what_ja}の曲げ品として表示しています。"
+            "値は OCR の寸法ではなく画像モデルが図面から読み取りました。見積前にフランジ高さ・"
+            "曲げ辺・曲げ方向・角度をご確認ください。"
+            + (f"平面図の穴{n_holes}個はウェブ上の同じ位置に加工しています。" if n_holes else "")
+            + (f"曲げ部にかかる穴・窓{n_bend}件はモデル化していません。図面をご確認ください。" if n_bend else "")
+            + (f"図面のその他の寸法（角R、オフセット）{n_left}件は曲げ品に反映されていません。"
+               if n_left else ""),
+        ))
+    section = meta.get("section_read_by_model")
+    if isinstance(section, dict) and section.get("legs") and section.get("length"):
+        legs_txt = " × ".join(f"{float(v):g}" for v in section["legs"])
+        n_feat = _int(section.get("features_not_carried"))
+        n_holes = _int(section.get("holes_placed"))
+        refused = section.get("holes_refused")
+        how = "its printed length" if section.get("length_from") == "printed" else "the sum of its printed chain"
+        how_ja = "記載の長さ" if section.get("length_from") == "printed" else "寸法チェーンの合計"
+        out.append(_note(
+            "section_read_by_model_note",
+            f"This part is shown as a bent bar: the {legs_txt} mm cross-section drawn on the sheet, "
+            f"{float(section.get('thickness') or 0):g} mm thick, run {float(section['length']):g} mm long "
+            f"({how}). The section, its bends and the length were read by the vision model from the "
+            "drawing, not from dimensions the OCR found — confirm them before quoting."
+            + (" Its leg lengths were settled from the section's two dimensioned faces and the face view's "
+               "height." if section.get("legs_from") == "two_sided" else "")
+            + (" The model could not trace the section's outline, so it was built as the letter "
+               f"{section.get('looks_like') or ''} the sheet draws, each leg taken from the numbers printed "
+               "around the section — check that the section's shape and orientation match the drawing."
+               if section.get("legs_from") == "letter_and_numbers" else "")
+            + (" Two of its legs look like ONE leg read on both faces and could not be settled — the "
+               "section is probably wrong; check every leg." if section.get("legs_doubtful") else "")
+            + (f" {n_holes} hole(s) along the bar were placed from the face view the model read — confirm "
+               "their size, the leg they are on and their positions." if n_holes else "")
+            + (f" Holes along the bar were read but not placed ({refused}) — check the drawing for them."
+               if refused else "")
+            + (f" {n_feat} feature(s) read on the flat outline are not carried onto the bar — check the "
+               "drawing for holes along it." if n_feat else ""),
+            f"この部品は、図面の断面 {legs_txt} mm（板厚 {float(section.get('thickness') or 0):g} mm）を"
+            f"長さ {float(section['length']):g} mm（{how_ja}）押し出した曲げ材として表示しています。"
+            "断面・曲げ・長さは OCR ではなく画像モデルが図面から読み取りました。見積前にご確認ください。"
+            + ("脚の長さは断面の両面寸法と面図の高さから確定しました。" if section.get("legs_from") == "two_sided" else "")
+            + (f"断面の輪郭はたどれなかったため、図面の {section.get('looks_like') or ''} 形として、各脚の長さを"
+               "断面まわりの記載寸法から取りました。断面の形と向きが図面どおりかご確認ください。"
+               if section.get("legs_from") == "letter_and_numbers" else "")
+            + ("2本の脚が同じ脚の両面寸法と思われ、確定できませんでした。断面が誤っている可能性があります。全脚をご確認ください。"
+               if section.get("legs_doubtful") else "")
+            + (f"長手方向の穴 {n_holes} 個は画像モデルが読んだ面図から配置しました。径・面・位置をご確認ください。"
+               if n_holes else "")
+            + (f"長手方向の穴は読み取りましたが配置していません（{refused}）。図面をご確認ください。"
+               if refused else "")
+            + (f"平らな輪郭で読んだ形状 {n_feat} 件は反映していません。長手方向の穴を図面でご確認ください。"
+               if n_feat else ""),
+        ))
+    details = meta.get("bracket_details_from_ink")
+    if isinstance(details, dict) and any(
+        k in details for k in ("web_corners", "flange_corners", "flange_hole")
+    ):
+        parts_en, parts_ja = [], []
+        wc, fc, fh = details.get("web_corners"), details.get("flange_corners"), details.get("flange_hole")
+        if isinstance(wc, dict) and wc:
+            r = ", ".join(sorted({f"R{v:g}" for v in wc.values() if isinstance(v, (int, float))}))
+            parts_en.append(f"{len(wc)} rounded corner(s) on the web's free end ({r})")
+            parts_ja.append(f"ウェブ先端の角R {len(wc)}箇所（{r}）")
+        if isinstance(fc, dict) and fc:
+            r = ", ".join(sorted({f"R{v:g}" for v in fc.values() if isinstance(v, (int, float))}))
+            parts_en.append(f"{len(fc)} rounded corner(s) on the flange ({r})")
+            parts_ja.append(f"フランジの角R {len(fc)}箇所（{r}）")
+        if isinstance(fh, dict) and isinstance(fh.get("diameter"), (int, float)):
+            parts_en.append(f"a Ø{fh['diameter']:g} hole in the flange")
+            parts_ja.append(f"フランジの Ø{fh['diameter']:g} 穴")
+        assumed = (details.get("flange_free_edge") or {}).get("from") == "assumed"
+        out.append(_note(
+            "bracket_details_note",
+            "Read from the drawing's plan and flange views by matching the radii and diameters the sheet "
+            "states against what is drawn: " + "; ".join(parts_en) + "."
+            + (" Which flange edge is the free one could not be seen from the corners, so it was taken to be "
+               "the edge nearest the plan view — confirm it." if assumed else "")
+            + " Confirm them before quoting.",
+            "図面の平面図・フランジ図で、記載された R・径と描かれた形状を照合して読み取りました: "
+            + "、".join(parts_ja) + "。"
+            + ("フランジのどちらの辺が自由端かは角の形から判別できなかったため、平面図に近い辺としています。ご確認ください。"
+               if assumed else "")
+            + "見積前にご確認ください。",
+        ))
+    rounded = meta.get("corner_radii_from_ink")
+    if isinstance(rounded, dict) and isinstance(rounded.get("corners"), dict):
+        # one part's own record; the join sums these into {count, radii}
+        rounded = {"count": len(rounded["corners"]), "radii": sorted(set(rounded["corners"].values()))}
+    if isinstance(rounded, dict) and _int(rounded.get("count")) > 0:
+        radii = ", ".join(f"R{v:g}" for v in (rounded.get("radii") or []) if isinstance(v, (int, float)))
+        n = _int(rounded.get("count"))
+        out.append(_note(
+            "corner_radii_from_ink_note",
+            f"{n} corner(s) are drawn rounded on the sheet and were modelled with the radius the sheet "
+            f"states ({radii}). Which corner takes which radius comes from the drawn outline — confirm "
+            "the corners before quoting.",
+            f"図面上で丸められている角 {n}箇所を、図面記載の半径（{radii}）でモデル化しました。"
+            "どの角にどの半径かは描かれた輪郭から判別しています。見積前に角をご確認ください。",
+        ))
+    copied = meta.get("hole_diameters_copied")
+    if isinstance(copied, dict) and _int(copied.get("count")) > 0:
+        n = _int(copied.get("count"))
+        dias = ", ".join(f"Ø{d:g}" for d in (copied.get("diameters") or []) if isinstance(d, (int, float)))
+        out.append(_note(
+            "hole_diameter_copied_note",
+            f"{n} hole(s) were added to complete the hole pattern the sheet's dimensions describe, "
+            f"and were given the size of a neighbouring hole ({dias}). The sheet may call for a "
+            "different diameter at some of them — check each hole size before quoting.",
+            f"図面の寸法が示す穴パターンを完成させるため、{n}個の穴を追加し、隣接する穴の径（{dias}）を"
+            "割り当てました。一部の穴は別の径である可能性があります。見積前に各穴の径をご確認ください。",
+        ))
+    slots = meta.get("slots_from_ink")
+    if isinstance(slots, dict) and _int(slots.get("count")) > 0:
+        listed = slots.get("slots")
+        first = listed[0] if isinstance(listed, list) and listed and isinstance(listed[0], dict) else {}
+        w, ln = first.get("width"), first.get("length")
+        size = (f"{w:g} × {ln:g} mm" if isinstance(w, (int, float)) and isinstance(ln, (int, float))
+                else "slot-sized")
+        n = _int(slots.get("count"))
+        out.append(_note(
+            "slots_from_ink_note",
+            f"{n} hole(s) are drawn as slots on the sheet and were modelled as {size} slots. "
+            "The slot length is measured from the drawn symbol, not read from a dimension — "
+            "confirm the length before quoting.",
+            f"図面上で長穴として描かれている穴 {n}個を {size} の長穴としてモデル化しました。"
+            "長さは寸法ではなく図面のシンボルから測定した値です。見積前に長さをご確認ください。",
         ))
     streams = meta.get("ocr_doclane_conflict")
     if isinstance(streams, dict) and streams:
@@ -721,7 +970,7 @@ def standing_notes(ir: dict[str, Any] | None) -> list[dict[str, str]]:
         ))
     # Pages that are screenshots of a CAD program's dialogs were not modelled as parts; the
     # parameters on them usually describe features of the part that WAS (2026-09-25,
-    # 074-260702-7131-NAM: the hole and slot patterns of page 1, typed into a dialog).
+    # a customer sheet: the hole and slot patterns of page 1, typed into a dialog).
     screens = meta.get("pages_software_screens")
     if isinstance(screens, list) and screens:
         where = ", ".join(str(p) for p in screens)

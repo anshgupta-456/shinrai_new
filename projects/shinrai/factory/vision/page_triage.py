@@ -38,7 +38,8 @@ _SCHEMA = {
     "additionalProperties": False,
     "required": ["kind", "parts_drawn", "has_dimensions", "shape"],
     "properties": {
-        "kind": {"type": "string", "enum": ["drawing", "form", "photo", "other"]},
+        "kind": {"type": "string",
+                 "enum": ["drawing", "form", "photo", "software_screen", "other"]},
         "parts_drawn": {"type": "integer"},
         "has_dimensions": {"type": "boolean"},
         # WHAT THE PART IS, asked of the thing that can see it. `classify_part_family`
@@ -64,7 +65,11 @@ _PROMPT = (
     "  drawing - a part is DRAWN on it, by hand or by CAD, with sizes written against "
     "it. A Japanese fax cover sheet WITH a sketch on it is a drawing.\n"
     "  form    - an order, quote or mail sheet with NO part drawn on it.\n"
-    "  photo   - a photograph of a physical object or a screen.\n"
+    "  photo   - a photograph of a physical object.\n"
+    "  software_screen - a SCREENSHOT of a computer program: a window or dialog with a "
+    "title bar, buttons (OK / Cancel), tabs, check boxes or text boxes of parameters. "
+    "It may show a plate's numbers or even a small preview, but it is the program's "
+    "window, not a drawing of a part.\n"
     "  other   - an email printout, a letter, a blank or unreadable page.\n\n"
     "parts_drawn: how many separate parts are drawn (0 if none).\n"
     "has_dimensions: are there dimension lines or numbers measuring the part?\n"
@@ -125,7 +130,7 @@ def is_a_drawing(verdict: dict | None) -> bool | None:
         if drawn >= 1 and bool(verdict.get("has_dimensions")):
             return True
         return False
-    if kind == "photo":
+    if kind in ("photo", "software_screen"):
         return False
     return None
 
@@ -173,7 +178,9 @@ async def triage_page(png: Path) -> dict | None:
             return None
         content = resp.json()["choices"][0]["message"].get("content") or ""
         data = json.loads(content)
-        if str(data.get("kind") or "") not in ("drawing", "form", "photo", "other"):
+        if str(data.get("kind") or "") not in (
+            "drawing", "form", "photo", "software_screen", "other",
+        ):
             return None
         return data
     except Exception:  # noqa: BLE001 — a page nobody could look at abstains
@@ -193,6 +200,21 @@ async def triage_pages_verdicts(pages: list[Path]) -> dict[int, dict | None]:
     for index, page in enumerate(pages or [], start=1):
         out[index] = await triage_page(page)
     return out
+
+
+def screen_pages(verdicts: dict[int, dict | None]) -> set[int]:
+    """The pages the model SAW to be screenshots of a program's window, 1-based.
+
+    MEASURED 2026-10-21 on a customer sheet (a plate; pages 2-4 are the CAD
+    program's `パターン作図` dialog). The text test (`software_screen_pages`) reads the
+    per-page document-lane markdown, which varies run to run -- one run set the pages
+    aside, the next modelled them as three extra bodies and an invalid arc. A page is what
+    it is on sight, so the look answers it instead of the text's luck.
+    """
+    return {
+        int(page) for page, v in (verdicts or {}).items()
+        if v and str(v.get("kind") or "") == "software_screen"
+    }
 
 
 def drawing_map(verdicts: dict[int, dict | None]) -> dict[int, bool | None]:

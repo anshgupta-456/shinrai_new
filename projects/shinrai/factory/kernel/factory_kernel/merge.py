@@ -87,7 +87,7 @@ _RE_ANY_GAUGE_T = re.compile(
 # THE GRADE'S OWN NUMBER. `SS16`, `SPCC 3.2`, `SUS 2.0`: a steel prefix glued to a one-
 # or two-digit number is a shop's shorthand for the gauge -- JIS grade numbers are three
 # or four digits (SS400, SUS304, SPH270), so a shorter number after the prefix is not a
-# grade. MEASURED 2026-09-11 on 074-NAM: the sheet says `SS16 t ＝2枚`, one lane delivered
+# grade. MEASURED 2026-09-11 on a customer sheet: the sheet says `SS16 t ＝2枚`, one lane delivered
 # it as `SS16 + =2枚` (the t read as a plus) and the other as `SS16 (Steel)`, and every
 # reader above lost the 16 -- so the vision model's 5, a slot's elongation dimension,
 # stood as the thickness of a 16 mm strip. Refused when a letter follows the number
@@ -135,7 +135,7 @@ _RE_COMMERCIAL = re.compile(
     r"|[xX×]\s*\d+\s*(?:枚|個|台|本|pcs?|sets?)(?![A-Za-z])"       # ×20 枚 (quantity)
     # A NUMBER WITH A COUNT UNIT IS A QUANTITY, whatever precedes it. `SS16 t ＝2枚` is
     # "SS400, 16 mm, = 2 sheets": the thickness is the 16 and the 2 is how many. The
-    # `t =` reader took the 2 (MEASURED 2026-09-11, 074-NAM) because only the `×N 枚`
+    # `t =` reader took the 2 (MEASURED 2026-09-11, a customer sheet) because only the `×N 枚`
     # spelling was stripped. The unit marks the count; the sign before it does not
     # matter.
     r"|(?:[=＝:：]\s*)?\d+(?:\.\d+)?\s*(?:枚|個|台|本|pcs?|pieces?|sets?)(?![A-Za-z])"
@@ -269,7 +269,7 @@ def corner_radius_mm(text: str, short_side_mm: float) -> float | None:
     quarter of the short side is not a corner, it is the shape), and the text must tie it
     to the corners, either in words or by counting four of them.
 
-    MEASURED 2026-09-12 on the 80 x 80 flange, whose sheet says
+    MEASURED 2026-09-12 on the a flange, whose sheet says
     `**Corner Radius:** R5 (all four corners)`. Nothing read it, so a part drawn with
     rounded corners was rebuilt square and shipped that way.
     """
@@ -428,7 +428,7 @@ def best_sheet_thickness(ocr_dims: list[OcrDimension], ocr_text: str = "") -> fl
     # would have been ACCEPTED. A plausible wrong thickness is worse than none. Folded
     # only here, so the patterns above keep the behaviour they were measured with.
     fw = blob.translate(str.maketrans("０１２３４５６７８９．", "0123456789."))
-    # The grade's own number, before the bare `Nt` scan: on 074-NAM the only `t` the
+    # The grade's own number, before the bare `Nt` scan: on a customer sheet the only `t` the
     # readers could see was a stray one, and the 16 sat glued to the `SS`.
     for m in _RE_GRADE_GAUGE_SHORTHAND.finditer(fw):
         val = _as_float(m.group(1))
@@ -472,7 +472,7 @@ _LATEX_SYMBOLS = (
 def normalize_symbols(text: str) -> str:
     """The doc lane's LaTeX symbols as the plain characters the parsers read.
 
-    MEASURED 2026-09-24 on 7098-260302-1668-TN: the doc lane wrote the sheet's only hole
+    MEASURED 2026-09-24 on 7a customer sheet: the doc lane wrote the sheet's only hole
     size as `3-$\\phi$24.5` and `**Diameter:** $\\phi$24.5`, the OCR had dropped the
     symbol (`3-24.5`), and every φ reader saw nothing -- so three ink-measured holes of
     Ø23.26 / 23.26 / 25.51 shipped `quote_ready` against a stated 24.5.
@@ -582,6 +582,81 @@ def _ocr_unit_hint(dims: list[OcrDimension]) -> str | None:
     return "in"
 
 
+_RE_TITLE_GAUGE = re.compile(r"[A-Za-z]{2,5}\s*(\d+(?:\.\d+)?)\s*[tTｔ](?![A-Za-z])")
+#: A grade then a decimal (`SS4.5`), the `t` being the very character OCR garbles. Used only to
+#: DETECT that a sheet states more than one gauge -- over-detecting makes the override stand down.
+_RE_GRADE_DECIMAL = re.compile(r"(?<![A-Za-z])[A-Za-z]{2,5}\s*(\d+\.\d+)")
+
+
+def _gauges_stated(text: str) -> set[float]:
+    """Every distinct sheet gauge the text states, by each pattern this module reads gauges with."""
+    blob = re.sub(r"(\d),(\d)", r"\1.\2", text or "")
+    blob = blob.translate(str.maketrans("０１２３４５６７８９．", "0123456789."))
+    found: set[float] = set()
+    for pat in (_RE_LABELLED_THICKNESS, _RE_MATERIAL_GAUGE, _RE_BARE_GAUGE_T,
+                _RE_GRADE_GAUGE_SHORTHAND, _RE_TITLE_GAUGE, _RE_GRADE_DECIMAL):
+        for m in pat.finditer(blob):
+            val = _as_float(m.group(1))
+            if val is not None and _is_plausible_sheet_thickness(val):
+                found.add(round(val, 3))
+    return found
+
+
+def _only_gauge_stated(text: str) -> float | None:
+    """The sheet's gauge when the text states exactly ONE distinct thickness, else ``None``."""
+    values = _gauges_stated(text)
+    return next(iter(values)) if len(values) == 1 else None
+
+
+def apply_printed_gauge(data: dict[str, Any], gauge: float) -> dict[str, Any]:
+    """Build a single flat body at the sheet's PRINTED gauge when the model proposed another.
+
+    OCR owns printed numbers. Until now an extrude was clamped only when it was absurd (a
+    cube); a height the model merely GUESSED stayed. MEASURED 2026-10-21 on
+    a customer sheet: the strip titled `SS4.5t` came back 9 mm thick -- the model's own
+    `plate.t` -- with the printed 4.5 on the sheet. Applied only to ONE flat body (several
+    bodies carry their own gauges) and never over a value an operator typed. Mutates and
+    returns ``data``; a no-op when there is nothing to correct.
+    """
+    entities = [e for e in (data.get("entities") or []) if isinstance(e, dict)]
+    ops = list(data.get("ops") or [])
+    dimensions = list(data.get("dimensions") or [])
+    if any(e.get("kind") == "polygon" for e in entities) or any(
+        isinstance(o, dict) and o.get("kind") in ("revolve", "sheet_bend") for o in ops
+    ):
+        return data
+    rects = [e for e in entities if e.get("kind") == "rect"]
+    flat_adds = [
+        o for o in ops
+        if isinstance(o, dict) and o.get("kind") == "extrude"
+        and str(o.get("op") or "add").lower() == "add"
+    ]
+    operator_t = any(
+        isinstance(d, dict) and str(d.get("source") or "") == "operator"
+        and (str(d.get("target") or "").lower().endswith((".t", "thickness"))
+             or "thickness" in str(d.get("id") or "").lower())
+        for d in dimensions
+    )
+    if operator_t or len(flat_adds) != 1 or len(rects) != 1 or not _is_plausible_sheet_thickness(gauge):
+        return data
+    try:
+        built = float(flat_adds[0].get("height") or 0)
+    except (TypeError, ValueError):
+        return data
+    if built <= 0 or abs(built - gauge) <= max(0.05, 0.02 * gauge):
+        return data
+    flat_adds[0]["height"] = gauge
+    data["dimensions"] = [
+        {**d, "value": gauge, "source": "ocr_callout"}
+        if isinstance(d, dict) and str(d.get("source") or "") in _PROPOSED_THICKNESS_SOURCES
+        and str(d.get("target") or "").lower().endswith(".t")
+        else d
+        for d in dimensions
+    ]
+    data["ops"] = ops
+    return data
+
+
 def sanitize_plate_extrude(data: dict[str, Any], *, ocr_text: str = "") -> dict[str, Any]:
     """Clamp flat-plate extrude to sheet gauge — never outline W/H (hopper→cube bug).
 
@@ -606,6 +681,15 @@ def sanitize_plate_extrude(data: dict[str, Any], *, ocr_text: str = "") -> dict[
         return data
 
     sheet_t = resolve_authoritative_thickness(data, blob)
+
+    # THE SHEET'S PRINTED GAUGE OUTRANKS A GAUGE THE MODEL GUESSED (see `apply_printed_gauge`)
+    # -- when the text states ONE gauge. A sheet that titles each of its parts with its own
+    # (`SS4.5t`, `SS2.3t`, ...) cannot decide the gauge of whichever part is read alone:
+    # MEASURED 2026-10-21, a panel re-read by itself took the first title on the sheet.
+    if sheet_t is not None and _only_gauge_stated(blob) is not None:
+        data = apply_printed_gauge(data, sheet_t)
+        ops = list(data.get("ops") or [])
+        dimensions = list(data.get("dimensions") or [])
 
     for op in ops:
         if not isinstance(op, dict) or op.get("kind") != "extrude":
@@ -790,7 +874,7 @@ def _orient_extent_pair(
     vision model DREW rather than by the assumption that parts are wider than tall.
 
     Found by the §6 re-projection check on its first end-to-end run (STL-RESCORE
-    2026-09-04): a 495 x 660 plate whose IR carried no dimensions came out 660 x 495 —
+    2026-09-04): a a plate whose IR carried no dimensions came out 660 x 495 —
     same area, same two numbers, every numeric gate green, silhouette aspect 1.33 against
     a drawn 0.75. The rule here was "the larger is the width", and a plate is not.
 
@@ -921,7 +1005,7 @@ def _apply_ocr_to_ir(
         # "Overall Width: 38 mm" and "Overall Height: 80 mm"; its linears are
         # {38, 80, 8, 12.5, 65, 10, 3}, so the two largest are 80 and **65** -- 65 being
         # the HOLE PITCH. The extent was then settled between that guess and the vision
-        # model's proposal, and the job shipped a 125 x 80 plate carrying a "Ø38 hole":
+        # model's proposal, and the job shipped a a plate carrying a "Ø38 hole":
         # the part's own width offered as a bore. `labelled_overall` already reads this
         # and is already tested; it simply was not asked here.
         from factory_kernel.ir_from_constraints import labelled_overall  # circular at module scope
@@ -1091,7 +1175,7 @@ def _apply_ocr_to_ir(
                 # The DIAMETER is a reading -- a printed phi the OCR found. The CENTRE is
                 # not: it is the middle of the plate, chosen because a hole has to go
                 # somewhere. Measured 2026-09-07 on normaldrawing_1, that put a hole at
-                # (575, 275) on an 1150 x 550 plate whose real holes are four phi-13 and
+                # (575, 275) on an a plate whose real holes are four phi-13 and
                 # two phi-10 elsewhere, and it reached the STEP indistinguishable from a
                 # position read off the sheet.
                 features.append({

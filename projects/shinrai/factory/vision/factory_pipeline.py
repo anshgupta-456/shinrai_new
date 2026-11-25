@@ -4,8 +4,11 @@ Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
 """
 from __future__ import annotations
 
+import asyncio
+import math
 import os
 import re
+import statistics
 from contextvars import ContextVar
 from pathlib import Path
 from typing import Any, NamedTuple
@@ -17,6 +20,7 @@ from page_triage import (
     drawing_map,
     family_map,
     parts_drawn_map,
+    screen_pages,
     triage_pages_verdicts,
 )
 from factory_kernel.feature_cap import cap_features
@@ -429,7 +433,7 @@ def recap_after_extent(ir: dict, *, ocr_text: str) -> dict:
     OUTLINE, and at that moment the outline is still the model's proposal.
 
     MEASURED 2026-09-11 through the product API on RK01-00-002: the model proposed a
-    125 x 80 plate with a Ø38 hole. Judged against 125 x 80 the hole fits, so the cap
+    a plate with a Ø38 hole. Judged against 125 x 80 the hole fits, so the cap
     kept it; the merge then read the sheet's printed "Overall Width: 38 mm" and corrected
     the plate to 38 x 80, at which point the hole is exactly as wide as the part -- and
     nothing asked again. The job shipped `holes_off_plate` for a hole that had already
@@ -740,14 +744,823 @@ def _place_described_holes(
     return notes, placed_total
 
 
-def _parts_on_page(page_img: Any) -> list[Any]:
-    """The peer parts drawn on one page, or none. A split is a HELP, never a gate, so
-    a detector that cannot run leaves the page whole rather than failing the job."""
+async def _bend_result(result: Any, *, page: "Path | None") -> Any:
+    """``_bend_from_look`` applied to a finished single-part result -- the funnel every exit of
+    the public wrapper passes through (the body has many early returns, one of which this part
+    took: a hook placed inside it never ran). A joined document is never touched here; its
+    panels are handled where each is read."""
     try:
-        from engineering_parser.geometry_cv import detect_parts_on_page
+        ir = getattr(result, "ir", None)
+        if ir is None:
+            return result
+        meta = ir.metadata if isinstance(ir.metadata, dict) else {}
+        if meta.get("keep_all_bodies") or meta.get("pages_modelled"):
+            return result
+        dumped = ir.model_dump(mode="json")
+        seen = _SEEN_FAMILY.get() or {}
+        built = await _bend_from_look(
+            dumped, page=page, text=str(meta.get("ocr_text") or ""),
+            seen_bent=len(seen) == 1 and _seen_bent(next(iter(seen.values()))),
+        )
+        if built is None:
+            rounded = await _read_plate_from_page(dumped, page=page, text=str(meta.get("ocr_text") or ""))
+            if rounded is dumped:
+                return result
+            again = parse_sketch_ir(rounded)
+            return again if again.ir is not None else result
+        new = parse_sketch_ir(built)
+        # A VALID IR, not `ok`: a result that carries review questions is not `ok` -- the
+        # one it replaces is not either -- and that is no reason to throw the bracket away.
+        return new if new.ir is not None else result
+    except Exception:  # noqa: BLE001 -- a bend we cannot read leaves the result as it was
+        return result
+
+
+def _stated_callouts(
+    text: str, plate_mm: tuple[float, float], extra_diameters: "list[float] | None" = None
+) -> list[tuple[int, list[float], float]]:
+    """``[(count, drawn-ring diameters, nominal)]`` for every hole the sheet states.
+
+    A counted callout (``4-\u00d86``, ``4-M5``) gives its count; a lone diameter (``\u00d812``) is one hole. A
+    tapped hole's drawn ring is a little larger than its nominal size, so several diameters are
+    offered. A diameter too big to be a hole in this plate (a pitch circle, the outline of a disk)
+    is not a hole callout.
+    """
+    from factory_kernel.hole_pattern import parse_counted_hole_callouts
+    from factory_kernel.merge import parse_ocr_dimensions
+
+    import re
+    import unicodedata
+
+    # OCR writes the dash of `4-M8` as a long-vowel mark, a full-width bar or a minus, and the letters full-width
+    text = re.sub(r"(?<=\d)\s*[ー―‐−－]\s*", "-", unicodedata.normalize("NFKC", text or ""))
+    short = min(plate_mm)
+    out: list[tuple[int, list[float], float]] = []
+    counted: list[float] = []
+    for c in parse_counted_hole_callouts(text or ""):
+        if not (2.0 <= c.diameter <= 0.6 * short):
+            continue
+        ds = [c.diameter] if c.kind != "thread" else [c.diameter, 1.1 * c.diameter, 1.25 * c.diameter]
+        out.append((int(c.count), ds, float(c.diameter)))
+        counted.append(float(c.diameter))
+    lone = [d.value for d in parse_ocr_dimensions(text or "") if d.kind == "diameter"]
+    lone += [float(v) for v in (extra_diameters or [])]
+    for v in sorted({round(float(x), 3) for x in lone}):
+        if not (2.0 <= v <= 0.6 * short) or any(abs(v - c) <= 0.3 for c in counted):
+            continue
+        out.append((1, [v], v))
+    return out
+
+
+def _complete_stated_holes(
+    ir: dict[str, Any], *, image_path: "Path | None", text: str = "",
+    extra_diameters: "list[float] | None" = None,
+) -> dict[str, Any]:
+    """Holes the sheet states and the model did not place are found as drawn rings and added.
+
+    The model drops holes (a tapped set, a centre bore) and the OCR cannot place any. For every
+    stated hole whose count the model's holes do not reach, the page is searched for rings of that
+    diameter (`stated_holes.locate_stated_holes`, which also decides which rectangle on the page is the
+    plate by where the rings are); every stated hole must be found, and only holes not already there
+    are added. ``FACTORY_EXTENT_FROM_INK=0`` switches it off. Recorded in
+    ``metadata.stated_holes_completed``.
+    """
+    try:
+        from engineering_parser.stated_holes import locate_stated_holes
+        from factory_kernel.switches import switch_on
+
+        if image_path is None or not switch_on("FACTORY_EXTENT_FROM_INK", default=True):
+            return ir
+        ents = [e for e in (ir.get("entities") or []) if isinstance(e, dict)]
+        rects = [e for e in ents if e.get("kind") == "rect"]
+        if len(rects) != 1 or len(ents) != 1:
+            return ir
+        w_mm, h_mm = float(rects[0].get("width") or 0), float(rects[0].get("height") or 0)
+        if w_mm <= 0 or h_mm <= 0:
+            return ir
+        holes = [f for f in (ir.get("features") or []) if isinstance(f, dict) and f.get("kind") == "hole"]
+        wanted, every = [], []
+        for count, diameters, nominal in _stated_callouts(text, (w_mm, h_mm), extra_diameters):
+            have = sum(1 for f in holes
+                       if nominal * 0.88 - 0.35 <= float(f.get("diameter") or 0) <= max(diameters) + 0.35)
+            every.append((count, diameters))
+            if have < count:
+                wanted.append((count, diameters))
+        if not wanted:
+            if every:
+                print(f"[factory] stated holes: the model already has all {sum(c for c, _ in every)} stated", flush=True)
+            return ir
+        # EVERY stated hole must be found in the mapping that is believed -- the ones the model already
+        # placed are the anchors that say which rectangle on the page is the plate; only the missing
+        # ones are added.
+        # The holes the model placed are anchors too: a mapping is believed only if rings of THEIR sizes
+        # are drawn the right number of times in it, whether or not the sheet's text states them.
+        covered = [nominal for _c, _ds, nominal in _stated_callouts(text, (w_mm, h_mm), extra_diameters)]
+        by_size: dict[float, int] = {}
+        for f in holes:
+            d_ = round(float(f.get("diameter") or 0), 1)
+            if d_ >= 2.0 and not any(abs(d_ - c) <= 0.35 for c in covered):
+                by_size[d_] = by_size.get(d_, 0) + 1
+        every = every + [(n, [d_]) for d_, n in by_size.items()]
+        located = locate_stated_holes(Path(image_path), (w_mm, h_mm), every)
+        if located is None:
+            print(f"[factory] stated holes: no mapping puts the stated holes {[(c, round(ds[0], 1)) for c, ds in every]} "
+                  "on drawn rings", flush=True)
+            return ir
+        _frame, found = located
+        existing = [(float(f["center"][0]), float(f["center"][1]), float(f.get("diameter") or 0))
+                    for f in holes if f.get("center")]
+        # CORROBORATION: the mapping is only believed if it puts at least one ring where the model had
+        # already placed a hole. Without that, a page with many circles (hand-drawn ones, a photographed
+        # sheet) can satisfy any list of stated diameters in a mapping that is not the plate's.
+        if not any((x - ex) ** 2 + (y - ey) ** 2 <= (1.5 + 0.25 * max(d, ed)) ** 2
+                   for x, y, d in found for ex, ey, ed in existing):
+            print("[factory] stated holes: no found ring coincides with a hole the model placed — not believed",
+                  flush=True)
+            return ir
+        new = [(x, y, d) for x, y, d in found
+               if all((x - ex) ** 2 + (y - ey) ** 2 > (0.5 * max(d, ed)) ** 2 for ex, ey, ed in existing)]
+        if not new:
+            return ir
+        used = {str(f.get("id") or "") for f in (ir.get("features") or []) if isinstance(f, dict)}
+        out = dict(ir)
+        feats = list(ir.get("features") or [])
+        for x, y, d in new:
+            n = 1
+            while f"hs{n}" in used:
+                n += 1
+            used.add(f"hs{n}")
+            feats.append({"kind": "hole", "id": f"hs{n}", "center": [x, y], "diameter": d,
+                          "position_source": "ink_measured"})
+        out["features"] = feats
+        meta = dict(out.get("metadata") or {})
+        meta["stated_holes_completed"] = {"added": len(new), "stated": sum(c for c, _ in wanted)}
+        out["metadata"] = meta
+        print(f"[factory] stated holes: {len(new)} the model missed found as drawn rings "
+              f"(stated {[(c, round(ds[0], 1)) for c, ds in every]}, found {len(found)})", flush=True)
+        return out
+    except Exception as exc:  # noqa: BLE001 -- holes we cannot place stay unplaced
+        print(f"[factory] stated holes skipped: {type(exc).__name__}: {exc}", flush=True)
+        return ir
+
+
+def _apply_extent_and_stated_holes(
+    ir: dict[str, Any], *, image_path: "Path | None", text: str = "",
+    extra_numbers: "list[float] | None" = None,
+) -> dict[str, Any]:
+    """When the page contradicts the model's plate, take the plate and its stated holes from the page.
+
+    The model sometimes returns a confident extent printed nowhere on the sheet and holes the sheet
+    never draws (`engineering_parser/stated_holes.py`). The extent is tested against the ink -- is a
+    plate of those proportions drawn? -- and, if not, replaced by the one printed number that makes
+    the page's outline agree. Only then are the model's holes distrusted: each callout's count and
+    diameter (`2-\u00d86`, `2-M5`) is looked for as drawn rings over the plate, and if every stated hole
+    is found they replace the model's. Nothing is changed unless the page gives exactly one answer.
+    ``FACTORY_EXTENT_FROM_INK=0`` switches it off. Recorded in ``metadata.extent_from_ink`` and
+    ``metadata.stated_holes_from_ink``.
+    """
+    try:
+        from engineering_parser.ink_frame import frame_for
+        from engineering_parser.stated_holes import locate_stated_holes, repair_extent
+        from factory_kernel.hole_pattern import parse_counted_hole_callouts
+        from factory_kernel.merge import parse_ocr_dimensions
+        from factory_kernel.switches import switch_on
+
+        if image_path is None or not switch_on("FACTORY_EXTENT_FROM_INK", default=True):
+            return ir
+        ents = [e for e in (ir.get("entities") or []) if isinstance(e, dict)]
+        rects = [e for e in ents if e.get("kind") == "rect"]
+        if len(rects) != 1 or len(ents) != 1:
+            return ir
+        rect = rects[0]
+        w_mm, h_mm = float(rect.get("width") or 0), float(rect.get("height") or 0)
+        if w_mm <= 0 or h_mm <= 0:
+            return ir
+        numbers = [d.value for d in parse_ocr_dimensions(text or "") if d.kind == "linear"]
+        numbers += [float(v) for v in (extra_numbers or [])]
+        # An extent the sheet PRINTS is not suspect, however poorly its outline can be traced (a thin
+        # strip among its dimension lines): only a side printed nowhere is tested against the page.
+        def _printed(v: float) -> bool:
+            return any(abs(n - v) <= max(0.05, 0.005 * v) for n in numbers)
+
+        if _printed(w_mm) and _printed(h_mm):
+            return ir
+        fixed = repair_extent(Path(image_path), w_mm, h_mm, numbers)
+        if fixed is None:
+            return ir
+        nw, nh = fixed
+        pid = str(rect.get("id") or "plate")
+        out = dict(ir)
+        out["entities"] = [{**rect, "width": nw, "height": nh}]
+
+        def _keeps(d: Any) -> bool:
+            if not isinstance(d, dict):
+                return True
+            root, _, prop = str(d.get("target") or "").partition(".")
+            if root != pid or prop.lower() not in ("w", "h"):
+                return True
+            try:
+                return abs(float(d.get("value")) - (nw if prop.lower() == "w" else nh)) <= 0.5
+            except (TypeError, ValueError):
+                return True
+
+        out["dimensions"] = [d for d in (ir.get("dimensions") or []) if _keeps(d)]
+        meta = dict(out.get("metadata") or {})
+        meta["extent_from_ink"] = {"from": [w_mm, h_mm], "to": [nw, nh]}
+        callouts = [(count, ds) for count, ds, _nominal in _stated_callouts(text, (nw, nh))]
+        print(f"[factory] plate extent: {w_mm:g} x {h_mm:g} is not drawn on the page; "
+              f"the printed {nw:g} x {nh:g} is", flush=True)
+        if callouts:
+            located = locate_stated_holes(Path(image_path), (nw, nh), callouts)
+            stated = located[1] if located else None
+            if stated:
+                kept = [f for f in (ir.get("features") or [])
+                        if isinstance(f, dict) and f.get("kind") not in ("hole", "feature")]
+                kept += [
+                    {"kind": "hole", "id": f"h{i + 1}", "center": [x, y], "diameter": d,
+                     "position_source": "ink_measured"}
+                    for i, (x, y, d) in enumerate(stated)
+                ]
+                out["features"] = kept
+                meta["stated_holes_from_ink"] = {"count": len(stated), "callouts": [c[0] for c in callouts]}
+                # records the model's own holes left behind describe holes that no longer exist
+                for stale in ("hole_diameters_copied", "hole_normalize", "hole_diameters_from_ink",
+                              "slots_from_ink", "hole_column_from_ink"):
+                    meta.pop(stale, None)
+                print(f"[factory] stated holes: {len(stated)} found as drawn rings", flush=True)
+        out["metadata"] = meta
+        return out
+    except Exception as exc:  # noqa: BLE001 -- a plate we cannot test against the page stays as it was
+        print(f"[factory] extent from ink skipped: {type(exc).__name__}: {exc}", flush=True)
+        return ir
+
+
+def _arc_cut_from_ink(
+    ir: dict[str, Any], *, image_path: "Path | None", text: str = ""
+) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    """The plate's circular cut-out placed from the arc the page draws, when the dimension stack cannot.
+
+    The sheet prints the radius (``R551``) and draws the arc; `arc_from_ink` finds where a circle of a
+    printed radius lies along ink, tells two concentric arcs apart by line weight, and the cut is built
+    exactly as the stack-placed one is. Only for a lone flat plate with no cut yet, and a plate mapping
+    three of whose four edges sit on ink. ``FACTORY_ARC_FROM_INK=0`` switches it off. Recorded in
+    ``metadata.arc_relief`` (``stack`` empty marks it as measured).
+    """
+    try:
+        from engineering_parser.arc_from_ink import find_arc_cut
+        from engineering_parser.ink_frame import EDGE_OK, frame_candidates
+        from factory_kernel.arc_relief import ArcRelief, MIN_DEPTH_FRAC, cut_relief, radius_callouts
+        from factory_kernel.switches import switch_on
+
+        if image_path is None or not switch_on("FACTORY_ARC_FROM_INK", default=True):
+            return ir, []
+        ents = [e for e in (ir.get("entities") or []) if isinstance(e, dict)]
+        if len(ents) != 1 or ents[0].get("kind") != "rect":
+            return ir, []
+        if any(isinstance(o, dict) and str(o.get("op") or "").lower() == "cut" for o in (ir.get("ops") or [])):
+            return ir, []
+        w, h = float(ents[0].get("width") or 0), float(ents[0].get("height") or 0)
+        radii = radius_callouts(text)
+        if w <= 0 or h <= 0 or not radii:
+            print(f"[factory] arc cut from ink: nothing to place (plate {w:g} x {h:g}, radii {radii})", flush=True)
+            return ir, []
+        frames = [f for f in frame_candidates(Path(image_path), (w, h))
+                  if f.source in ("face", "outline") and sum(1 for e in f.edges if e >= EDGE_OK) >= 3]
+        if not frames:
+            seen = [(f.source, round(f.scale, 3), tuple(round(e, 2) for e in f.edges))
+                    for f in frame_candidates(Path(image_path), (w, h))[:3]]
+            print(f"[factory] arc cut from ink: no plate mapping with three edges on ink for {w:g} x {h:g} "
+                  f"in {Path(image_path).name}: {seen}", flush=True)
+            return ir, []
+        found = find_arc_cut(Path(image_path), frames[0], (w, h), radii)
+        if found is None:
+            print(f"[factory] arc cut from ink: no printed radius {radii} is drawn as one clear arc", flush=True)
+            return ir, []
+        radius, (cx, cy), evidence = found
+        if cy >= h / 2.0:
+            edge, depth, gap = "top", cy - radius, cy - h
+        else:
+            edge, depth, gap = "bottom", h - (cy + radius), -cy
+        if abs(gap) >= radius or h - depth < MIN_DEPTH_FRAC * h:
+            return ir, []                       # the circle does not bite into the plate
+        relief = ArcRelief(radius=radius, centre=(cx, cy), edge=edge, depth=depth,
+                           half_chord=(radius ** 2 - gap ** 2) ** 0.5, stack=())
+        out, notes = cut_relief(ir, relief)
+        if out is ir:
+            return ir, []
+        meta = dict(out.get("metadata") or {})
+        meta["arc_relief_from_ink"] = evidence
+        out["metadata"] = meta
+        print(f"[factory] arc cut from ink: R{radius:g} centre ({cx:.0f}, {cy:.0f}) {evidence}", flush=True)
+        return out, [n.model_dump() for n in notes]
+    except Exception as exc:  # noqa: BLE001 -- an arc we cannot find stays uncut
+        print(f"[factory] arc cut from ink skipped: {type(exc).__name__}: {exc}", flush=True)
+        return ir, []
+
+
+#: More printed marks than this on one plate is a page of small round things, not a hole pattern.
+MAX_HOLE_MARKS = int(os.environ.get("FACTORY_HOLE_MARKS_MAX", "64") or 64)
+
+
+#: A mark whose centre is within this share of a cut's radius of its edge sits ON the edge.
+EDGE_MARK_TOL = float(os.environ.get("FACTORY_HOLE_MARK_EDGE_TOL", "0.02") or 0.02)
+
+
+def _holes_from_marks(
+    ir: dict[str, Any], *, image_path: "Path | None", text: str = "",
+    extra_diameters: "list[float] | None" = None,
+) -> dict[str, Any]:
+    """A plate the model gave no holes is searched for the hole marks the page prints.
+
+    On a photographed sheet the model places nothing and no ring of a stated size is drawn (the printed
+    symbol is not to scale), so holes are found as the small round marks with a solid centre dot
+    (`engineering_parser.drawn_rings`). Only for a lone flat plate with NO holes, a sheet that states at
+    least one hole diameter, and a plate mapping three of whose four edges sit on ink. Positions are
+    measurements; the diameter is the sheet's -- when it states several and cannot say which mark
+    carries which, the most frequent is assumed and the operator is asked. ``FACTORY_HOLE_MARKS=0``
+    switches it off. Recorded in ``metadata.hole_marks_from_ink``.
+    """
+    try:
+        from engineering_parser.drawn_rings import find_hole_marks
+        from engineering_parser.ink_frame import EDGE_OK, frame_candidates
+        from factory_kernel.switches import switch_on
+
+        if image_path is None or not switch_on("FACTORY_HOLE_MARKS", default=True):
+            return ir
+        all_ents = [e for e in (ir.get("entities") or []) if isinstance(e, dict)]
+        cuts = [e for e in all_ents if e.get("kind") == "circle" and str(e.get("id") or "").endswith("_relief")]
+        ents = [e for e in all_ents if e not in cuts]
+        if len(ents) != 1 or ents[0].get("kind") != "rect":
+            return ir
+        if any(isinstance(f, dict) and f.get("kind") == "hole" for f in (ir.get("features") or [])):
+            return ir
+        w_mm, h_mm = float(ents[0].get("width") or 0), float(ents[0].get("height") or 0)
+        if w_mm <= 0 or h_mm <= 0:
+            return ir
+        stated = _stated_callouts(text, (w_mm, h_mm), extra_diameters)
+        if not stated:
+            return ir
+        frames = [f for f in frame_candidates(Path(image_path), (w_mm, h_mm))
+                  if f.source in ("face", "outline") and sum(1 for e in f.edges if e >= EDGE_OK) >= 3]
+        if not frames:
+            return ir
+        marks = find_hole_marks(Path(image_path), frames[0], (w_mm, h_mm))
+        # a small circle ON the edge of a cut is where the laser enters, not a hole: no hole of any
+        # size sits across the contour of the cut it would break
+        def _on_a_cut_edge(x: float, y: float) -> bool:
+            for c in cuts:
+                cx, cy = (float(v) for v in (c.get("center") or (0.0, 0.0)))
+                r = float(c.get("diameter") or 0) / 2.0
+                if r > 0 and abs(((x - cx) ** 2 + (y - cy) ** 2) ** 0.5 - r) <= EDGE_MARK_TOL * r:
+                    return True
+            return False
+
+        marks = [m for m in marks if not _on_a_cut_edge(*m)]
+        if not marks or len(marks) > MAX_HOLE_MARKS:
+            return ir
+        weight: dict[float, int] = {}
+        for count, _ds, nominal in stated:
+            weight[nominal] = weight.get(nominal, 0) + count
+        diameter = max(weight, key=lambda d: (weight[d], d))
+        ambiguous = len(weight) > 1 or sum(weight.values()) != len(marks)
+        out = dict(ir)
+        out["features"] = [*(ir.get("features") or []), *[
+            {"kind": "hole", "id": f"hm{i + 1}", "center": [round(x, 1), round(y, 1)], "diameter": diameter,
+             "position_source": "ink_measured"} for i, (x, y) in enumerate(marks)]]
+        meta = dict(out.get("metadata") or {})
+        meta["hole_marks_from_ink"] = {"count": len(marks), "diameter": diameter, "stated": sorted(weight)}
+        out["metadata"] = meta
+        if ambiguous:
+            out["clarify"] = [*(ir.get("clarify") or []), {
+                "code": "hole_diameters_assumed",
+                "message_en": (f"{len(marks)} holes are drawn; the sheet states {sorted(weight)} mm. "
+                               f"All are shown as {diameter:g} mm — confirm the diameter of each."),
+                "message_ja": (f"図面には穴が{len(marks)}個描かれています(記載の径: {sorted(weight)} mm)。"
+                               f"すべて {diameter:g} mm として表示しています。各穴の径をご確認ください。"),
+            }]
+        print(f"[factory] hole marks: {len(marks)} printed marks placed, diameter {diameter:g} "
+              f"({'assumed' if ambiguous else 'stated'})", flush=True)
+        return out
+    except Exception as exc:  # noqa: BLE001 -- holes we cannot find stay unplaced
+        print(f"[factory] hole marks skipped: {type(exc).__name__}: {exc}", flush=True)
+        return ir
+
+
+def _without_relief(ir: dict[str, Any]) -> dict[str, Any]:
+    """The IR with the circular cut-out (`arc_relief`) taken off, so a plate with a bite out of its
+    edge is still read as the one plate it is."""
+    ids = {str(e.get("id")) for e in (ir.get("entities") or [])
+           if isinstance(e, dict) and e.get("kind") == "circle" and str(e.get("id") or "").endswith("_relief")}
+    if not ids:
+        return ir
+    out = dict(ir)
+    out["entities"] = [e for e in (ir.get("entities") or []) if not (isinstance(e, dict) and str(e.get("id")) in ids)]
+    out["ops"] = [o for o in (ir.get("ops") or []) if not (isinstance(o, dict) and str(o.get("profile")) in ids)]
+    return out
+
+
+async def _read_plate_from_page(
+    ir_dict: dict[str, Any], *, page: "Path | None", text: str
+) -> dict[str, Any]:
+    """What a flat plate's page shows that its text does not: where a centred column of holes sits,
+    and which corners are rounded.
+
+    The numbers behind both -- the distance across the plate a hole column is printed at, the corner
+    radii -- are often written along slanted leaders the OCR misreads, so the model reads them once
+    (`bend_look.ask_callouts`) as PROPOSALS and the page's ink decides (`_apply_hole_column`,
+    `_apply_corner_radii`). Runs after the bend look has declined to form the part. Only for one flat
+    plate; fail-soft, and a plate the page does not settle is returned as it was.
+    """
+    try:
+        from bend_look import ask_callouts
+        from factory_kernel.bend_build import is_flat_plate
+        from factory_kernel.switches import switch_on
+
+        if page is None or not is_flat_plate(_without_relief(ir_dict)):
+            print(f"[factory] plate-from-page: not a lone flat plate "
+                  f"({[e.get('kind') for e in ir_dict.get('entities') or []]}, "
+                  f"{[o.get('kind') for o in ir_dict.get('ops') or []]})", flush=True)
+            return ir_dict
+        if not (switch_on("FACTORY_CORNER_RADII", default=True) or switch_on("FACTORY_HOLE_COLUMN", default=True)):
+            return ir_dict
+        proposed = await ask_callouts(Path(page)) or {}
+        out = await asyncio.to_thread(
+            _apply_extent_and_stated_holes, ir_dict, image_path=page, text=text,
+            extra_numbers=proposed.get("numbers"))
+        extent_fixed = out is not ir_dict
+        completed = await asyncio.to_thread(
+            _complete_stated_holes, out, image_path=page, text=text,
+            extra_diameters=proposed.get("diameters"))
+        extent_fixed = extent_fixed or completed is not out
+        out = completed
+        marked = await asyncio.to_thread(
+            _holes_from_marks, out, image_path=page, text=text, extra_diameters=proposed.get("diameters"))
+        extent_fixed = extent_fixed or marked is not out
+        out = marked
+        moved = _apply_hole_column(out, image_path=page, text=text, extra_numbers=proposed.get("numbers"))
+        if moved is not out or extent_fixed:
+            moved = _apply_hole_sizes(moved, image_path=page, text=text)     # the holes are where they are drawn now
+        return _apply_corner_radii(moved, image_path=page, text=text, extra_radii=proposed.get("radii"))
+    except Exception as exc:  # noqa: BLE001 -- a plate we cannot read from its page stays as it was
+        print(f"[factory] plate-from-page skipped: {type(exc).__name__}: {exc}", flush=True)
+        return ir_dict
+
+
+#: The page-triage families (`page_triage.family_map`) that mean the model SAW a bent part.
+_BENT_FAMILIES = frozenset({"sheet_metal_bend", "l_profile", "tray"})
+#: A lone flat plate this many times longer than it is wide is how a BAR's face view reads -- KS-452
+#: page 2's Z bar came back as a 650 x 20 plate. Only such a plate is offered the section question
+#: when the flange question builds nothing.
+BAR_LIKE_ASPECT = 8.0
+
+#: What the page triage saw, by page, for the funnel that runs after the pipeline returns.
+_SEEN_FAMILY: ContextVar[dict[int, str | None]] = ContextVar("factory_seen_family", default={})
+
+
+def _seen_bent(family: str | None) -> bool:
+    """Whether the page triage's answer for a page says it draws a bent part."""
+    return str(family or "") in _BENT_FAMILIES
+
+
+def _bar_like(ir_dict: dict[str, Any]) -> bool:
+    ents = [e for e in (ir_dict.get("entities") or []) if isinstance(e, dict) and e.get("kind") == "rect"]
+    if len(ents) != 1:
+        return False
+    try:
+        w, h = float(ents[0].get("width") or 0), float(ents[0].get("height") or 0)
+    except (TypeError, ValueError):
+        return False
+    return min(w, h) > 0 and max(w, h) / min(w, h) >= BAR_LIKE_ASPECT
+
+
+async def _bend_from_look(
+    ir_dict: dict[str, Any], *, page: "Path | None", text: str, ocr_text_for_verify: str = "",
+    seen_bent: bool = False,
+) -> dict[str, Any] | None:
+    """The formed IR when the page shows a FORMED part and the IR is a flat plate, else ``None``.
+
+    The flanges of a bent plate are numbers in another view; the OCR rarely carries them and the
+    text-pattern bend repair then finds no leg (`bend_look.py` has the measurement). Asked only
+    when the IR is one flat plate AND the sheet's own text names a bend; the model says which
+    edges are bent, how tall, which way and at what angle; the kernel validates that against the
+    plate and builds whatever section it makes -- an L, a channel, a Z -- with the plan's holes on
+    the web (`factory_kernel.bend_build.form_flat_plate`). Accepted only if `bend_geometry` is
+    retired and no NEW error appears -- a formed part that verifies worse than the flat plate it
+    replaces is not kept. Fail-soft: any failure leaves the flat plate exactly as it was.
+    """
+    try:
+        from bend_look import ask_bend_structure, bend_look_enabled, corroborated_flanges, flanges_of
+        from factory_kernel.bend_build import form_flat_plate, is_flat_plate
+        from factory_kernel.cad_j_repair import bend_evidence
+
+        if page is None or not bend_look_enabled():
+            return None
+        current = ir_dict
+        named_form = None
+        if not is_flat_plate(ir_dict):
+            # AN L BUILT FROM WORDS FOR A SHEET THAT NAMES ANOTHER FORM. The text repair knows
+            # two legs, so `t3.2 Z曲げ` came back as an L with a note saying so; it keeps the
+            # plate it replaced, and the look is asked about THAT plate. Its answer replaces the
+            # L only if it is a different section (more than one bend) -- one flange agrees with
+            # the L the words already built.
+            meta0 = ir_dict.get("metadata") if isinstance(ir_dict.get("metadata"), dict) else {}
+            stash = meta0.get("flat_before_bend_repair")
+            if not (meta0.get("bend_form_mismatch") and isinstance(stash, dict)):
+                # NOT A PLAN VIEW. A bar drawn by its cross-section reads as an outline that is not a
+                # plate -- KS-452 page 3's L, built flat. Asked separately (`_section_from_look`).
+                return await _section_from_look(
+                    ir_dict, page=page, text=text, ocr_text_for_verify=ocr_text_for_verify,
+                    seen_bent=seen_bent,
+                )
+            keep = {k: v for k, v in meta0.items() if k not in (
+                "flat_before_bend_repair", "bend_form_mismatch", "cad_j_bend_repair", "part_family",
+                "bend_assumed", "fabricated_dimensions", "formed_section", "formed_solid",
+                "extrude_is_bracket_width", "source")}
+            flat = {"units": ir_dict.get("units") or "mm", "view": ir_dict.get("view") or "front",
+                    **{k: stash.get(k) or [] for k in ("entities", "ops", "features", "dimensions")},
+                    "clarify": [], "metadata": keep}
+            if not is_flat_plate(flat):
+                return None
+            named_form = str(meta0.get("bend_form_mismatch"))
+            ir_dict = flat
+        if not bend_evidence(text or "") and not seen_bent:
+            print("[factory] bend look: flat plate, but neither the sheet's text nor the page triage names a "
+                  "bend — not asked", flush=True)
+            return None
+
+        async def _as_a_bar(why: str) -> dict[str, Any] | None:
+            # A LONG THIN "PLATE" ON A BENT PAGE IS A BAR'S FACE VIEW. Asked about its section instead.
+            if named_form is not None or not _bar_like(ir_dict):
+                return None
+            print(f"[factory] bend look: {why} — the plate is bar-like, asking about a section", flush=True)
+            return await _section_from_look(
+                ir_dict, page=page, text=text, ocr_text_for_verify=ocr_text_for_verify, seen_bent=True,
+            )
+
+        facts = await ask_bend_structure(Path(page))
+        if not facts:
+            print("[factory] bend look: the model sees no formed part here — keeping the plate flat",
+                  flush=True)
+            return await _as_a_bar("no flange seen")
+        # More than one flange is built only when the sheet's words name such a form; the model
+        # lists one flange once per view it is drawn in (`bend_look.corroborated_flanges`).
+        flanges, reduced = corroborated_flanges(flanges_of(facts), text or "")
+        if reduced:
+            print(f"[factory] bend look: the model saw {reduced['flanges_seen']} flanges, the sheet names "
+                  "no multi-bend form — building one", flush=True)
+        said = ", ".join(
+            f"{f['height']:g} mm on the {f['edge']} edge bent {f['side']} at {f['angle_deg']:g}°" for f in flanges
+        ) or "no readable flange"
+        built = form_flat_plate(ir_dict, flanges) if flanges else None
+        if built is None:
+            print(f"[factory] bend look: the model's flanges ({said}) do not fit this plate — "
+                  "keeping the flat plate", flush=True)
+            return await _as_a_bar("the flanges do not fit")
+        rec = built["metadata"].get("bend_read_by_model")
+        if isinstance(rec, dict):
+            if facts.get("direction_assumed"):
+                rec["direction_assumed"] = True
+            if reduced:
+                rec["flanges_reduced"] = reduced
+        if named_form is not None:
+            bends = len(next((o for o in built["ops"] if o.get("kind") == "sheet_bend"), {}).get("turns_deg") or [])
+            if bends < 2:
+                print(f"[factory] bend look: the sheet names {named_form} but the model sees one flange — "
+                      "keeping the section the words built", flush=True)
+                return None
+            built["metadata"]["bend_form_from_look"] = named_form
+        before = parse_sketch_ir(current)
+        after = parse_sketch_ir(built)
+        if before.ir is None or after.ir is None:
+            return None
+        v_before = verify_with_reprojection(before.ir, cv_page=page, ocr_text=ocr_text_for_verify or text)
+        v_after = verify_with_reprojection(after.ir, cv_page=page, ocr_text=ocr_text_for_verify or text)
+        errors = lambda r: {i.code for i in r.issues if i.severity == "error"}  # noqa: E731
+        new_errors = errors(v_after) - errors(v_before) - {"reprojection_mismatch"}
+        if "bend_geometry" in {i.code for i in v_after.issues} or new_errors:
+            print(f"[factory] bend look: bracket rejected (still bent-flat or new errors {sorted(new_errors)})",
+                  flush=True)
+            return None
+        print(f"[factory] bend look: formed part — {said}", flush=True)
+        # The views of a one-flange bracket (its web's free corners, its flange's corners and
+        # hole) are read from the ink by `bracket_details`, which knows that one arrangement: a
+        # square flange bent up from the plan's bottom edge. Any other section keeps what the
+        # plan view carried onto it.
+        if not (len(flanges) == 1 and flanges[0]["edge"] == "bottom" and flanges[0]["side"] == "up"
+                and abs(flanges[0]["angle_deg"] - 90.0) < 1e-9):
+            return built
+        from bend_look import ask_callouts
+
+        proposed = await ask_callouts(Path(page))
+        one = {"flange_height": flanges[0]["height"], "runs_along": "horizontal_edge", "angle_deg": 90.0}
+        return _with_bracket_details(
+            built, ir_dict, page=Path(page), text=text, facts=one, proposed=proposed
+        )
+    except Exception as exc:  # noqa: BLE001 -- a bend we cannot read leaves the plate flat
+        print(f"[factory] bend look skipped: {type(exc).__name__}: {exc}", flush=True)
+        return None
+
+
+def _bend_gate_text(own: str, page_text: str, ir_d: dict[str, Any] | None) -> str:
+    """Every reading of one page, for the question "does this sheet name a bend?".
+
+    A page of a document is read twice: by the parent (its OCR slice of the whole document) and by
+    the child that models it (ingest of the page image). MEASURED 2026-11-24 on KS-452 page 3: the
+    child read `一曲げ`, the parent's slice did not, and the bend hook was given only the slice -- so
+    the bar was never asked about. Each distinct reading is included once.
+    """
+    child = str(((ir_d or {}).get("metadata") or {}).get("ocr_text") or "") if isinstance(ir_d, dict) else ""
+    out: list[str] = []
+    for t in (own, page_text, child):
+        t = (t or "").strip()
+        if t and t not in out:
+            out.append(t)
+    return chr(10).join(out)
+
+
+async def _section_from_look(
+    ir_dict: dict[str, Any], *, page: "Path | None", text: str, ocr_text_for_verify: str = "",
+    seen_bent: bool = False,
+) -> dict[str, Any] | None:
+    """The bar a page draws by its cross-section, when the reader built something else, else ``None``.
+
+    MEASURED 2026-11-24 on KS-452 page 3: `t3.2 L曲げ`, a 70 x 66.5 L and `ℓ=2582`, all garbled by the
+    OCR, and the reader built the L's outline as a flat plate. Asked only when the page's text names a
+    bend and the part is not already formed; the model describes the section (`bend_look.ask_section`,
+    refused unless it agrees with itself) and the kernel builds it (`bend_build.form_bar_from_section`).
+    Accepted only if `bend_geometry` is retired and no NEW error appears. Fail-soft: ``None``.
+    """
+    try:
+        import bend_look as _bl
+        from factory_kernel.bend_build import form_bar_from_section, is_already_formed
+        from factory_kernel.cad_j_repair import bend_evidence
+
+        if page is None or not _bl.section_look_enabled() or is_already_formed(ir_dict):
+            return None
+        if not bend_evidence(text or "") and not seen_bent:
+            return None                       # a part whose sheet names no bend -- silent
+        facts = await _bl.ask_section(Path(page))
+        if not facts:
+            print("[factory] section look: no consistent bent bar drawn by its section here", flush=True)
+            return None
+        # ONE LEG READ TWICE (two parallel legs one thickness apart): the section's two dimensioned
+        # faces, and the face view's own height, decide the legs (`bend_look.reconcile_two_sided`).
+        if facts.get("legs_from") == "letter_and_numbers":
+            print(f"[factory] section look: its outline could not be traced — built as the letter "
+                  f"{facts.get('looks_like')} from the numbers around its section: {facts['legs']}", flush=True)
+        elif _bl.parallel_duplicate(facts):
+            numbers = await _bl.ask_section_numbers(Path(page), facts)
+            face_total = await _bl.ask_face_across(Path(page), facts)
+            fixed = _bl.reconcile_two_sided(numbers, facts, face_total=face_total)
+            if fixed is not None:
+                print(f"[factory] section look: legs {facts['legs']} read twice -> {fixed['legs']} from the "
+                      f"section's two faces (face view {face_total})", flush=True)
+                facts = fixed
+            else:
+                print(f"[factory] section look: legs {facts['legs']} look read twice and the section's faces "
+                      "do not settle them — building what was read", flush=True)
+                facts = {**facts, "legs_doubtful": True}
+        # THE HOLES ALONG IT: a second small question, about the face view, asked only once the
+        # section is believed (it is told the legs and the length it must fit).
+        holes = await _bl.ask_bar_holes(Path(page), facts)
+        built = form_bar_from_section(ir_dict, facts, holes=holes)
+        said = (f"{' x '.join(f'{v:g}' for v in facts['legs'])} mm section ({facts.get('looks_like')}), "
+                f"t{facts['thickness']:g}, {facts['length']:g} mm long from the {facts['length_from']} length")
+        if built is None:
+            print(f"[factory] section look: {said} is not a bar — keeping the part as read", flush=True)
+            return None
+        before = parse_sketch_ir(ir_dict)
+        after = parse_sketch_ir(built)
+        if after.ir is None:
+            return None
+        errors = lambda r: {i.code for i in r.issues if i.severity == "error"}  # noqa: E731
+        v_after = verify_with_reprojection(after.ir, cv_page=page, ocr_text=ocr_text_for_verify or text)
+        old = (errors(verify_with_reprojection(before.ir, cv_page=page, ocr_text=ocr_text_for_verify or text))
+               if before.ir is not None else set())
+        new_errors = errors(v_after) - old - {"reprojection_mismatch"}
+        if "bend_geometry" in {i.code for i in v_after.issues} or new_errors:
+            print(f"[factory] section look: bar rejected (new errors {sorted(new_errors)})", flush=True)
+            return None
+        rec = built["metadata"].get("section_read_by_model") or {}
+        holes_said = (f"{rec['holes_placed']} hole(s) Ø{holes['diameter']:g} along it ({rec.get('holes_chain_from')})"
+                      if rec.get("holes_placed") else (rec.get("holes_refused") or "no holes read"))
+        print(f"[factory] section look: bent bar — {said}; {holes_said}", flush=True)
+        return built
+    except Exception as exc:  # noqa: BLE001 -- a section we cannot read leaves the part as it was
+        print(f"[factory] section look skipped: {type(exc).__name__}: {exc}", flush=True)
+        return None
+
+
+def _with_bracket_details(
+    built: dict[str, Any], flat_ir: dict[str, Any], *, page: "Path", text: str, facts: dict[str, Any],
+    proposed: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """A bracket plus what its other views show on its legs (``engineering_parser/bracket_details.py``).
+
+    The bend look builds the bracket's section; the rounded free corners of the web, the rounded
+    corners of the flange and a hole through the flange are drawn in views the section never reads.
+    Each is chosen from the radii and diameters the sheet states and placed by where it is drawn,
+    then carried as `ir.SideCut` documents. Only for a flange along the plan's horizontal edge;
+    anything it cannot settle is left out, and the bracket stays what it was.
+    ``FACTORY_BRACKET_DETAILS=0`` switches it off. Recorded in ``metadata.bracket_details_from_ink``.
+    """
+    try:
+        from engineering_parser.bracket_details import bracket_side_cuts
+        from factory_kernel.bend_build import _single_flat_plate
+        from factory_kernel.merge import parse_ocr_dimensions
+        from factory_kernel.switches import switch_on
+
+        if not switch_on("FACTORY_BRACKET_DETAILS", default=True):
+            return built
+        found = _single_flat_plate(flat_ir)
+        if found is None:
+            return built
+        rect, extrude = found
+        w_mm, h_mm = float(rect.get("width") or 0), float(rect.get("height") or 0)
+        t_mm = float(extrude.get("height") or 0)
+        dims = parse_ocr_dimensions(text or "")
+        radii = [d.value for d in dims if d.kind == "radius" and d.value > 0]
+        diameters = [d.value for d in dims if d.kind == "diameter" and d.value > 0]
+        # What the model READ off the slanted callouts the OCR misses. Proposals only: each is
+        # believed when the page's ink has an arc or a ring of that size where it should be.
+        radii += [v for v in (proposed or {}).get("radii", []) if v > 0]
+        diameters += [v for v in (proposed or {}).get("diameters", []) if v > 0]
+        if not radii and not diameters:
+            return built
+        numbers = [d.value for d in dims if d.kind == "linear" and d.value > 0]
+        numbers += [v for v in (proposed or {}).get("numbers", []) if v > 0]
+        cuts, record = bracket_side_cuts(
+            Path(page), plan_mm=(w_mm, h_mm), flange_mm=float(facts["flange_height"]), thickness_mm=t_mm,
+            radii=radii, diameters=diameters, numbers=numbers,
+            flange_along_x=facts.get("runs_along") != "vertical_edge",
+        )
+        if not cuts:
+            print(f"[factory] bracket details: none read ({record}; stated radii {sorted(set(radii))}, "
+                  f"diameters {sorted(set(diameters))}, {len(numbers)} numbers)", flush=True)
+            return built
+        out = dict(built)
+        # ADDED to what the plan view already put on the web -- never in place of it.
+        out["side_cuts"] = list(built.get("side_cuts") or []) + list(cuts)
+        meta = dict(out.get("metadata") or {})
+        meta["bracket_details_from_ink"] = record
+        out["metadata"] = meta
+        if parse_sketch_ir(out).ir is None:
+            return built
+        print(f"[factory] bracket details: {len(cuts)} cut(s) read from the views {record} "
+              f"(stated radii {sorted(set(radii))}, diameters {sorted(set(diameters))}, "
+              f"{len(set(numbers))} numbers)", flush=True)
+        return out
+    except Exception as exc:  # noqa: BLE001 -- details we cannot read leave the bracket as it was
+        print(f"[factory] bracket details skipped: {type(exc).__name__}: {exc}", flush=True)
+        return built
+
+
+def _text_inside_crop(
+    payload: dict[str, Any], made: Any, page: int, image_path: Path
+) -> str:
+    """The sheet's OWN text that sits inside one crop, from the whole page's OCR regions.
+
+    A crop is re-read on its own, and that second read can garble what the whole page read
+    cleanly: MEASURED 2026-10-21 on a customer sheet, where the strip's title `SS4.5t` came
+    back from the crop as `5ら45` while the full-page read had it right. The page's regions
+    carry positions, so the text that belongs to a panel is simply the regions inside it --
+    never the whole sheet's notes, which would give every panel the first gauge on the sheet.
+    """
+    try:
+        _path, origin_px, crop_px = made
+        regions = shift_regions(
+            payload.get("regions") or [], origin_px, crop_px,
+            units_per_px=units_per_px_for(image_path), page=page,
+        )
+        return " ".join(
+            str(r.get("text") or r.get("content") or "") for r in regions if isinstance(r, dict)
+        ).strip()
+    except Exception:  # noqa: BLE001 -- a panel with no text of its own keeps what it had
+        return ""
+
+
+def _parts_on_page(page_img: Any, looked_parts: int | None = None) -> list[Any]:
+    """The peer parts drawn on one page, or none. A split is a HELP, never a gate, so
+    a detector that cannot run leaves the page whole rather than failing the job.
+
+    Two ways a page shows several parts: contours of comparable size side by side
+    (`detect_parts_on_page`), and a sheet RULED into panels by full-height vertical lines
+    (`detect_panels_on_page`) -- the second is the one a sheet of unlike parts takes (a
+    a strip, a a strip and a a plate on a customer sheet). A
+    panel split is accepted only when the model that LOOKED at the page does not say it
+    draws one part (``looked_parts`` of 0 or 1 refuses; no opinion allows it): a rule that
+    divides two views of one part must not split it, and a wrong split is unrecoverable
+    because every later lane reads the crop."""
+    try:
+        from engineering_parser.geometry_cv import detect_panels_on_page, detect_parts_on_page
 
         parts, _notes = detect_parts_on_page(page_img)
-        return list(parts or [])
+        if len(parts or []) >= 2:
+            return list(parts)
+        if looked_parts is not None and looked_parts <= 1:
+            return []
+        panels, _pnotes = detect_panels_on_page(page_img)
+        return list(panels or [])
     except Exception:  # noqa: BLE001 -- see above
         return []
 
@@ -939,7 +1752,7 @@ def _page_texts_for(
 
     `_all_page_texts` is the parent's PaddleOCR slice of each page -- NOT the doc-lane
     markdown, which every child page runs for itself and keeps on its own record. MEASURED
-    2026-09-25 on 074-260702-7131-NAM: `Window Title` / `OKボタン` were only in the
+    2026-09-25 on a customer sheet: `Window Title` / `OKボタン` were only in the
     children's markdown, so a screen test given `_all_page_texts` saw none of them.
     """
     texts: dict[int, list[str]] = {}
@@ -958,7 +1771,7 @@ def _page_texts_for(
 def software_screen_pages(page_texts: list[str] | None) -> set[int]:
     """The pages that are screenshots of a program's dialogs, not drawings of a part.
 
-    MEASURED 2026-09-25 on 074-260702-7131-NAM: page 1 draws a 306 x 50 plate; pages 2-4
+    MEASURED 2026-09-25 on a customer sheet: page 1 draws a a plate; pages 2-4
     are the CAD program's `パターン作図 (Pattern Drawing)` dialog -- the same plate's
     rectangle, its Ø10.3 x 3 at pitch 143, its 17 x 12 slots, typed as parameters. The page
     triage looked, saw shapes and dimensions, and called each a drawing; the join then
@@ -979,6 +1792,7 @@ def _drop_pages_that_are_not_parts(
     clarify_by_page: list[tuple[int, dict[str, Any]]],
     page_report: dict[str, Any],
     page_texts: list[str] | None = None,
+    looked_screens: set[int] | None = None,
 ) -> tuple[list[tuple[int, dict[str, Any]]], list[dict[str, Any]], set[int]]:
     """A COVER SHEET IS NOT A MISSING PART.
 
@@ -1002,7 +1816,7 @@ def _drop_pages_that_are_not_parts(
         i for i, d in child_irs
         if any(isinstance(e, dict) for e in ((d or {}).get("entities") or []))
     }
-    screens = software_screen_pages(page_texts)
+    screens = software_screen_pages(page_texts) | set(looked_screens or ())
     not_parts = {
         i for i, _ in child_irs
         if (kinds.get(i, "drawing") != "drawing" and i not in bodied) or i in screens
@@ -1789,7 +2603,7 @@ def _pipeline_a_outverifies(
     same two readings: not where each came from, but what the verifier makes of each.
     A reading that verifies clean is not made worse by having come from a contour.
 
-    MEASURED 2026-09-13 on 590-260625-9253-MH: Pipeline A read a 40 x 50 x 5 plate
+    MEASURED 2026-09-13 on 590-260625-9253-MH: Pipeline A read a a plate
     with its slot at (20, 30), verify 1.0, parity 1.0. Its confidence was 0.58 and two
     of its notes were hard, so the VLM was called; the VLM saw no features and
     proposed 50 x 50 x 12, verify 0.0 with four errors -- and because the contour lane
@@ -1817,7 +2631,7 @@ def _pipeline_a_outverifies(
     # goes on to apply the CV holes, the slot fit and the bolt repair, and a degraded
     # raw read often ends well. Pipeline A's read is finished. Judging the two by
     # score therefore compares a finished mediocre read with an unfinished poor one --
-    # MEASURED 2026-09-13: 074-NAM (three slots, three holes, 0.9) fell to 0.0 with no
+    # MEASURED 2026-09-13: a customer sheet (three slots, three holes, 0.9) fell to 0.0 with no
     # features and NGN (eight holes, 1.0) to 0.2 with five 0.3 mm phantoms, each
     # replaced by a Pipeline A read that scored higher than a raw VLM read and lower
     # than what that read would have become. So Pipeline A wins only when the
@@ -1876,7 +2690,7 @@ async def run_factory_fugu_pipeline(
     _PIPELINE_A.set(None)
     _PART_SCOPE.set(None)
     with recording(getattr(rec, "job_dir", None)):
-        return _stamp_observations(_stamp_page_report(_stamp_part_scope_everywhere(_keep_the_better_read(await _run_factory_fugu_pipeline(
+        _result = _keep_the_better_read(await _run_factory_fugu_pipeline(
             image_path,
             tenant_id=tenant_id,
             product=product,
@@ -1885,7 +2699,9 @@ async def run_factory_fugu_pipeline(
             source_name=source_name,
             selected_part_id=selected_part_id,
             rec=rec,
-        )))))
+        ))
+        _result = await _bend_result(_result, page=(vision_images[0] if vision_images else image_path))
+        return _stamp_observations(_stamp_page_report(_stamp_part_scope_everywhere(_result)))
 
 
 async def _run_factory_fugu_pipeline(
@@ -2126,7 +2942,7 @@ async def _run_factory_fugu_pipeline(
 
     # ── One document, one extractor pass per part ──────────────────────────────
     # Everything below treats an IR as ONE part, and the extractor was being handed every
-    # page at once. Measured 2026-09-07 through the API: easy_drawing_1 (an 80 x 80 flange
+    # page at once. Measured 2026-09-07 through the API: easy_drawing_1 (an a flange
     # on sheet 1/6 and a 72 x 54 on sheet 6/6) came back as a fragmented solid at 51.7 %
     # error, and normaldrawing_2's gauge as 2.0 where its pages state t1.6 and t3.2. Each
     # of those pages ALONE reads exactly right.
@@ -2156,19 +2972,26 @@ async def _run_factory_fugu_pipeline(
     _looked: dict[int, bool | None] = {}
     _parts_seen: dict[int, int | None] = {}
     _family_seen: dict[int, str | None] = {}
+    _screens_seen: set[int] = set()
     if vision_images:
         try:
             _verdicts = await triage_pages_verdicts(list(vision_images))
             _looked = drawing_map(_verdicts)
+            # Pages the model SAW to be a program's window. Independent of the per-page
+            # document-lane text, which is what `software_screen_pages` reads and which
+            # varies from run to run.
+            _screens_seen = screen_pages(_verdicts)
             # The SAME answer's other half. Recorded, not acted on -- see
             # `_document_has_several_parts` for why the ink still decides.
             _parts_seen = parts_drawn_map(_verdicts)
             # And what the part IS, from the only lane that can see it.
             _family_seen = family_map(_verdicts)
+            _SEEN_FAMILY.set(dict(_family_seen))
         except Exception:  # noqa: BLE001 -- a look is a help, never a gate
             _looked = {}
             _parts_seen = {}
             _family_seen = {}
+            _screens_seen = set()
     page_report = build_page_report(
         _all_page_texts, looked=_looked, parts_drawn=_parts_seen
     )
@@ -2191,7 +3014,7 @@ async def _run_factory_fugu_pipeline(
     _sel_page = page_from_part_id(selected_part_id)
     if _sel_page is not None and vision_images and 1 <= _sel_page <= len(vision_images):
         _sel_img = vision_images[_sel_page - 1]
-        _sel_parts = _parts_on_page(_sel_img)
+        _sel_parts = _parts_on_page(_sel_img, _parts_seen.get(_sel_page))
         _nth = part_index_from_id(selected_part_id)
         if len(_sel_parts) >= 2 and _nth < len(_sel_parts):
             _sel_boxes = [o.bbox for o in _sel_parts]
@@ -2233,7 +3056,7 @@ async def _run_factory_fugu_pipeline(
         # exists for the sheet that numbers NOTHING -- which is the case it was written
         # for (452-260702-100-KS-452 page 1 has no part numbers anywhere).
         if len(extract_part_catalog(ocr_text)) < 2:
-            _lone_page_parts = len(_parts_on_page(vision_images[0]))
+            _lone_page_parts = len(_parts_on_page(vision_images[0], _parts_seen.get(1)))
     # THE OTHER HALF OF THE DISAGREEMENT. The comparison below runs only when the ink
     # found two or more parts; a lone page the MODEL says draws several, where the ink
     # found none, was never recorded anywhere (audit 2026-09-24, G4). Recorded, not acted
@@ -2297,9 +3120,10 @@ async def _run_factory_fugu_pipeline(
                 # chains crossed into a grid. `detect_parts_on_page` names the peers;
                 # see its docstring for what separates them from a frame or a view.
                 _reads: list[tuple[int, Path]] = []
+                _panel_text: dict[Path, str] = {}
                 for index, page_img in enumerate(vision_images, start=1):
                     _reads.append((index, page_img))
-                    _parts = _parts_on_page(page_img)
+                    _parts = _parts_on_page(page_img, _parts_seen.get(index))
                     if len(_parts) < 2:
                         continue
                     # THE NUMBERS ARE DRAWN OUTSIDE THE PART. A part's bounding box is
@@ -2322,6 +3146,9 @@ async def _run_factory_fugu_pipeline(
                         )
                         if _made is not None:
                             _crops.append(_made[0])
+                            _panel_text[_made[0]] = _text_inside_crop(
+                                payload, _made, index, image_path
+                            )
                     if len(_crops) >= 2:
                         _reads[-1:] = [(index, c) for c in _crops]
                         print(
@@ -2394,6 +3221,30 @@ async def _run_factory_fugu_pipeline(
                         ir_d, cv_page=page_img, page_text=_page_text,
                         doc_text=ocr_text,
                     )
+                    # THE GAUGE PRINTED INSIDE THIS PANEL. Only for a crop (a whole page has
+                    # its own pass), only the text positioned inside it.
+                    _own = _panel_text.get(page_img, "")
+                    if ir_d:
+                        # A PANEL WHOSE FLANGE IS A NUMBER IN ANOTHER VIEW (`_bend_from_look`):
+                        # asked only when the panel's own text names a bend.
+                        _bent = await _bend_from_look(
+                            ir_d, page=page_img, text=_bend_gate_text(_own, _page_text, ir_d),
+                            seen_bent=_seen_bent(_family_seen.get(index)),
+                        )
+                        _bent_text = chr(10).join(t for t in (_own, _page_text) if t)
+                        if _bent is None:
+                            _bent = await _read_plate_from_page(ir_d, page=page_img, text=_bent_text)
+                            _bent = None if _bent is ir_d else _bent
+                        if _bent is not None:
+                            _pb = parse_sketch_ir(_bent)
+                            if _pb.ir is not None:
+                                ir_d = _pb.ir.model_dump(mode="json")
+                    if _own and ir_d:
+                        from factory_kernel.merge import apply_printed_gauge, harvest_sheet_thickness
+
+                        _printed = harvest_sheet_thickness(_own)
+                        if _printed is not None:
+                            ir_d = apply_printed_gauge(ir_d, _printed)
                     child_irs.append((index, ir_d))
                     for raw in list(child.clarify or []):
                         dumped = raw.model_dump() if hasattr(raw, "model_dump") else raw
@@ -2408,9 +3259,11 @@ async def _run_factory_fugu_pipeline(
                 source_pages["page_report"] = parent_report
                 _texts = _page_texts_for(child_irs, _all_page_texts)
                 child_irs, child_clarify, _not_parts = _drop_pages_that_are_not_parts(
-                    child_irs, _clarify_by_page, parent_report, _texts
+                    child_irs, _clarify_by_page, parent_report, _texts, _screens_seen
                 )
-                _screens = sorted(software_screen_pages(_texts) & _not_parts)
+                _screens = sorted(
+                    (software_screen_pages(_texts) | _screens_seen) & _not_parts
+                )
                 # BEFORE the join, while each part's own text is still whole: the join
                 # caps the document's text and truncates the chains that locate these
                 # holes. See `_place_described_holes`.
@@ -3051,6 +3904,11 @@ async def _run_factory_fugu_pipeline(
                 flush=True,
             )
 
+    # A model that is still down after the warm attempt means no part: see `vision_guard`.
+    from vision_guard import require_vision
+
+    await require_vision()
+
     with rec.stage(StageId.FEATURE_RECOGNITION) as st:
         lane = "eud" if factory_eud_enabled() else "one_shot_vlm"
         st.set_input(
@@ -3279,7 +4137,7 @@ async def _run_factory_fugu_pipeline(
             # normaldrawing_1 takes — the sheet whose arc is 64 % of its volume.
             grounded_dict, sheet_notes = apply_sheet_corrections(
                 grounded_ir.model_dump(), payload=payload, ocr_text=ocr_text,
-                image_path=image_path,
+                image_path=image_path, vision_images=vision_images,
             )
             if sheet_notes:
                 grounded_dict["clarify"] = [
@@ -3319,7 +4177,8 @@ async def _run_factory_fugu_pipeline(
                 part_family_hint=str(plan.part_family or "unknown"),
             )
             merged, chain_notes = apply_sheet_corrections(
-                merged, payload=payload, ocr_text=ocr_text, image_path=image_path
+                merged, payload=payload, ocr_text=ocr_text, image_path=image_path,
+                vision_images=vision_images,
             )
             if chain_notes:
                 merged["clarify"] = [*(merged.get("clarify") or []), *chain_notes]
@@ -3425,7 +4284,8 @@ async def _run_factory_fugu_pipeline(
             part_family_hint=str(plan.part_family or "unknown"),
         )
         ir_merged, chain_notes = apply_sheet_corrections(
-            ir_merged, payload=payload, ocr_text=ocr_text, image_path=image_path
+            ir_merged, payload=payload, ocr_text=ocr_text, image_path=image_path,
+            vision_images=vision_images,
         )
         if chain_notes:
             ir_merged["clarify"] = [*(ir_merged.get("clarify") or []), *chain_notes]
@@ -3709,7 +4569,7 @@ def _positioned_numbers(payload: dict[str, Any]) -> tuple[list[Any], list[float]
         bbox = r.get("bbox")
         if not bbox:
             continue
-        m = _NUMERIC.match(str(r.get("text") or "").replace(" ", ""))
+        m = _NUMERIC.match(str(r.get("text") or r.get("content") or "").replace(" ", ""))
         if not m:
             continue
         try:
@@ -3846,9 +4706,14 @@ def apply_chain_cross_check(
         return ir, []
 
 
+def arc_placed(before: dict[str, Any], after: dict[str, Any]) -> bool:
+    """Whether the arc relief changed the plate's outline."""
+    return before is not after
+
+
 def apply_sheet_corrections(
     ir: dict[str, Any], *, payload: dict[str, Any], ocr_text: str = "",
-    image_path: Path | None = None,
+    image_path: Path | None = None, vision_images: "list[Path] | None" = None,
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     """Everything the sheet's own printed numbers can say about a plate we already read.
 
@@ -3858,6 +4723,7 @@ def apply_sheet_corrections(
     real dimension stack from three numbers that happen to share an x.
     """
     ir, notes = apply_chain_cross_check(ir, payload=payload)
+    ir_before_arc = ir
     try:
         linears, _ = _positioned_numbers(payload)
         chains = find_chains(linears)
@@ -3872,7 +4738,7 @@ def apply_sheet_corrections(
             # so every job goes through that rescue, so this argument was "" on every job.
             # `radius_callouts` therefore never saw the printed R551/R576,
             # `find_arc_relief` answered "no dimension stack overshoots the part", and a
-            # 1150 x 550 x 3.2 saddle shipped with its arc uncut: exact envelope, 64 %
+            # a saddle shipped with its arc uncut: exact envelope, 64 %
             # volume error.
             # The CALLER's text first. Re-deriving it here is how this lane kept
             # ending up with "": MEASURED 2026-09-10, normaldrawing_1 takes the
@@ -3890,6 +4756,16 @@ def apply_sheet_corrections(
             scale=chains[0].scale if chains else None,
         )
         notes = [*notes, *[c.model_dump() for c in arc]]
+        print(f"[factory] arc relief: {len(chains)} chain(s), text {len(ocr_text or '')} chars, "
+              f"placed={arc_placed(ir_before_arc, ir)} notes={[c.code for c in arc]}", flush=True)
+        if not arc_placed(ir_before_arc, ir):
+            # the stack could not place it (rotated numbers, a photographed sheet): the arc is DRAWN
+            ink_ir, ink_notes = _arc_cut_from_ink(
+                ir, image_path=_cv_detect_page(image_path, vision_images) if image_path else None,
+                text=ocr_text or str((ir.get("metadata") or {}).get("ocr_text") or ocr_text_from_ingest(payload)))
+            if ink_ir is not ir:
+                ir = ink_ir
+                notes = [n for n in notes if not (isinstance(n, dict) and n.get("code") == "arc_relief_unplaced")] + ink_notes
     except Exception as exc:  # noqa: BLE001 — a correction we cannot make is not a failed job
         # Fail-soft, but not SILENT. This lane spent a day disabled by a single wrong
         # dictionary key with nothing in any log to say so; a rescue that cannot say it
@@ -3899,6 +4775,9 @@ def apply_sheet_corrections(
     notes = [*notes, *note_notes]
     ir, gauge_notes = _apply_stock_gauge(ir)
     notes = [*notes, *gauge_notes]
+    ir = _apply_hole_column(ir, image_path=image_path, text=ocr_text)
+    ir = _apply_hole_sizes(ir, image_path=image_path, text=ocr_text)
+    ir = _apply_slot_symbols(ir, image_path=image_path)
     # A page was chosen because the document's pages describe DIFFERENT parts. The model
     # is real and is that page's; which page the customer wants is still open, so this
     # keeps the job off quote_ready and names the alternatives.
@@ -3924,6 +4803,368 @@ def apply_sheet_corrections(
             ),
         })
     return ir, notes
+
+
+def _apply_hole_column(
+    ir: dict[str, Any], *, image_path: "Path | None", text: str = "",
+    extra_numbers: "list[float] | None" = None,
+) -> dict[str, Any]:
+    """A column of holes whose x was only CENTRED goes where the drawn centre line is.
+
+    A layout from a pitch alone (`pitch_centred`) centres the column on the plate, because nothing
+    in the pitch says where across the plate the holes sit. A sheet usually prints that distance
+    somewhere (a ``9`` between the plate's edge and the hole column), but the OCR has no way to tell
+    which number it is. The page can: a column of holes is drawn on a long dash-dot centre line, so
+    the x at which ink runs along the column is where the column is
+    (`hole_column.column_x_from_ink`). That measured x is only used to CHOOSE among the sheet's own
+    printed numbers that fit across the plate (each, and the plate's width minus it): the nearest
+    one, and only if it is clearly nearest. Only for one plain plate with a single column of holes
+    all placed by centring; ``FACTORY_HOLE_COLUMN=0`` switches it off. Recorded in
+    ``metadata.hole_column_from_ink``.
+    """
+    try:
+        from engineering_parser.hole_column import column_x_from_ink
+        from engineering_parser.ink_frame import frame_for
+        from factory_kernel.merge import parse_ocr_dimensions
+        from factory_kernel.switches import switch_on
+
+        if image_path is None or not switch_on("FACTORY_HOLE_COLUMN", default=True):
+            return ir
+        ents = [e for e in (ir.get("entities") or []) if isinstance(e, dict)]
+        rects = [e for e in ents if e.get("kind") == "rect"]
+        if len(rects) != 1 or len(ents) != 1:
+            return ir
+        rect = rects[0]
+        w_mm, h_mm = float(rect.get("width") or 0), float(rect.get("height") or 0)
+        x0, y0 = [float(v) for v in (rect.get("corner") or [0.0, 0.0])[:2]]
+        holes = [f for f in (ir.get("features") or [])
+                 if isinstance(f, dict) and f.get("kind") == "hole" and f.get("center")]
+        if len(holes) < 3 or w_mm <= 0 or h_mm <= 0 or abs(x0) > 1e-9 or abs(y0) > 1e-9:
+            return ir
+        xs = {round(float(h["center"][0]), 6) for h in holes}
+        if len(xs) != 1 or any(h.get("position_source") != "pitch_centred" for h in holes):
+            return ir
+        current = xs.pop()
+        diameters = {round(float(h.get("diameter") or 0), 3) for h in holes}
+        cands = {round(current, 3)}
+        printed = [d.value for d in parse_ocr_dimensions(text or "") if d.kind == "linear"]
+        for value in [*printed, *[float(v) for v in (extra_numbers or [])]]:
+            if not (0 < value < w_mm) or round(value, 3) in diameters:
+                continue
+            cands.update((round(value, 3), round(w_mm - value, 3)))
+        cands = sorted(c for c in cands if 0 < c < w_mm)
+        page, frame = frame_for(Path(image_path), (w_mm, h_mm), None)
+        if frame is None:
+            return ir
+        ys = [float(h["center"][1]) for h in holes]
+        measured = column_x_from_ink(page, frame, (w_mm, h_mm), min(ys), max(ys))
+        if measured is None:
+            return ir
+        ranked = sorted(cands, key=lambda c: abs(c - measured))
+        best = ranked[0]
+        source = "read"
+        if abs(best - measured) > HOLE_COLUMN_TOLERANCE_MM:
+            # No printed number is near the drawn centre line (the OCR and the model both missed it):
+            # the measurement itself, to the nearest half millimetre, still beats a guess at the middle.
+            # It stays marked as a layout guess, not as read.
+            best, source = round(measured * 2) / 2.0, "pitch_centred"
+            if abs(best - round(current, 3)) < 1.0 or not (0 < best < w_mm):
+                return ir
+        elif len(ranked) > 1 and abs(ranked[1] - measured) - abs(best - measured) < HOLE_COLUMN_CLEARLY_MM:
+            return ir                                   # two printed numbers are as near: not decided
+        if abs(best - round(current, 3)) < 1e-6:
+            return ir
+        out = dict(ir)
+        out["features"] = [
+            {**f, "center": [best, f["center"][1]], "position_source": source}
+            if isinstance(f, dict) and f.get("kind") == "hole" and f.get("center") else f
+            for f in ir.get("features") or []
+        ]
+        meta = dict(out.get("metadata") or {})
+        meta["hole_column_from_ink"] = {
+            "from_x": current, "to_x": best, "holes": len(holes), "measured_x": round(measured, 2),
+            "printed": source == "read",
+        }
+        out["metadata"] = meta
+        print(f"[factory] hole column: centre line measured at x={measured:.2f} mm, "
+              f"moved {len(holes)} holes from x={current:g} to the printed {best:g}", flush=True)
+        return out
+    except Exception as exc:  # noqa: BLE001 -- a column we cannot place stays where it was
+        print(f"[factory] hole column skipped: {type(exc).__name__}: {exc}", flush=True)
+        return ir
+
+
+#: How far (mm) the measured centre line may be from a printed number for that number to be chosen.
+HOLE_COLUMN_TOLERANCE_MM = float(os.environ.get("FACTORY_HOLE_COLUMN_TOLERANCE_MM", "0.8"))
+#: How much nearer (mm) the chosen number must be than the next one.
+HOLE_COLUMN_CLEARLY_MM = float(os.environ.get("FACTORY_HOLE_COLUMN_CLEARLY_MM", "0.6"))
+
+
+def _apply_hole_sizes(
+    ir: dict[str, Any], *, image_path: "Path | None", text: str = ""
+) -> dict[str, Any]:
+    """Each hole gets the diameter its drawn symbol shows (``engineering_parser/hole_sizes.py``).
+
+    The layout from the sheet's chains places holes but copies a neighbour's diameter onto the
+    ones it adds. The sizes the sheet can mean are a short list -- the diameters already on the
+    model's holes plus the ones its callouts state -- and the page, at its own scale, says which
+    of them each hole is. Only for one plain plate with at least two sizes on offer; a hole the
+    ink does not settle keeps what it had. ``FACTORY_HOLE_SIZES=0`` switches it off. Recorded in
+    ``metadata.hole_diameters_from_ink``; a hole measured here is no longer a COPIED diameter.
+    """
+    try:
+        from engineering_parser.hole_sizes import fit_hole_diameters
+        from engineering_parser.ink_frame import frame_for
+        from factory_kernel.hole_pattern import parse_counted_hole_callouts
+        from factory_kernel.switches import switch_on
+
+        if image_path is None or not switch_on("FACTORY_HOLE_SIZES", default=True):
+            return ir
+        ents = [e for e in (ir.get("entities") or []) if isinstance(e, dict)]
+        rects = [e for e in ents if e.get("kind") == "rect"]
+        if len(rects) != 1 or any(e.get("kind") in ("polygon", "path") for e in ents):
+            return ir
+        rect = rects[0]
+        w_mm, h_mm = float(rect.get("width") or 0), float(rect.get("height") or 0)
+        x0, y0 = [float(v) for v in (rect.get("corner") or [0.0, 0.0])[:2]]
+        holes: list[tuple[str, float, float, float]] = []
+        for f in ir.get("features") or []:
+            if isinstance(f, dict) and f.get("kind") == "hole" and f.get("center"):
+                try:
+                    holes.append((str(f.get("id") or ""), float(f["center"][0]) - x0,
+                                  float(f["center"][1]) - y0, float(f.get("diameter") or 0)))
+                except (TypeError, ValueError, IndexError):
+                    continue
+        if not holes or w_mm <= 0 or h_mm <= 0:
+            return ir
+        candidates = [d for _i, _x, _y, d in holes if d > 0]
+        candidates += [float(c.diameter) for c in parse_counted_hole_callouts(text or "")]
+        if len({round(c, 3) for c in candidates}) < 2:
+            return ir                                   # one size on offer: nothing to choose
+        page, frame = frame_for(Path(image_path), (w_mm, h_mm), [(x, y, d) for _i, x, y, d in holes])
+        if frame is None:
+            return ir
+        sized = fit_hole_diameters(page, frame, holes, candidates)
+        if not sized:
+            return ir
+        current = {i: c for i, _x, _y, c in holes}
+        changed = {hid: d for hid, d in sized.items() if abs(d - current.get(hid, d)) > 1e-6}
+        out = dict(ir)
+        out["features"] = [
+            {**f, "diameter": sized[str(f.get("id") or "")]}
+            if isinstance(f, dict) and f.get("kind") == "hole" and str(f.get("id") or "") in sized else f
+            for f in ir.get("features") or []
+        ]
+        meta = dict(out.get("metadata") or {})
+        meta["hole_diameters_from_ink"] = {
+            "checked": len(sized), "changed": len(changed), "frame": frame.source,
+        }
+        copied = meta.get("hole_diameters_copied")
+        if isinstance(copied, dict):
+            left = [i for i in (copied.get("ids") or []) if i not in sized]
+            if left:
+                by_id = {str(f.get("id") or ""): f for f in out["features"] if isinstance(f, dict)}
+                meta["hole_diameters_copied"] = {
+                    **copied, "count": len(left), "ids": left,
+                    "diameters": sorted({float(by_id[i].get("diameter") or 0) for i in left if i in by_id}),
+                }
+            else:
+                meta.pop("hole_diameters_copied", None)
+        out["metadata"] = meta
+        print(f"[factory] hole sizes: {len(sized)} hole(s) measured from the page, {len(changed)} changed "
+              f"({frame.source} frame, {frame.scale:.2f} px/mm)", flush=True)
+        return out
+    except Exception as exc:  # noqa: BLE001 -- a size we cannot measure stays as it was
+        print(f"[factory] hole sizes skipped: {type(exc).__name__}: {exc}", flush=True)
+        return ir
+
+
+def _apply_corner_radii(
+    ir: dict[str, Any], *, image_path: "Path | None", text: str = "", extra_radii: "list[float] | None" = None
+) -> dict[str, Any]:
+    """Each corner of a plain plate takes the radius its drawn outline shows.
+
+    A plate read as a rectangle has four sharp corners whatever the sheet drew. The radii the
+    sheet can mean are the ``R`` values its own text states; the page, at its own scale
+    (``engineering_parser/corner_radii.py``), says which corner is rounded and by which. Only
+    for one plain rectangle; a corner the ink does not settle stays square. The rectangle
+    becomes the same closed path a stated corner radius already builds
+    (``paths.rounded_rect_path``). ``FACTORY_CORNER_RADII=0`` switches it off. Recorded in
+    ``metadata.corner_radii_from_ink``.
+
+    It runs from `_read_plate_from_page`, AFTER the bend look has declined to form the part: the plan
+    view of a bracket is its WEB, whose free corners belong on the formed part, and a plate already
+    turned into a rounded path can no longer be turned into a bracket. ``extra_radii`` are the radii the
+    model read off the page's callouts (`bend_look.ask_callouts`); the ink must agree with each.
+    """
+    try:
+        from engineering_parser.corner_radii import fit_corner_radii
+        from engineering_parser.ink_frame import frame_for
+        from factory_kernel.merge import parse_ocr_dimensions
+        from factory_kernel.paths import rounded_rect_path
+        from factory_kernel.switches import switch_on
+
+        if image_path is None or not switch_on("FACTORY_CORNER_RADII", default=True):
+            return ir
+        ents = [e for e in (ir.get("entities") or []) if isinstance(e, dict)]
+        rects = [e for e in ents if e.get("kind") == "rect"]
+        if len(rects) != 1 or len(ents) != 1:
+            return ir
+        rect = rects[0]
+        w_mm, h_mm = float(rect.get("width") or 0), float(rect.get("height") or 0)
+        x0, y0 = [float(v) for v in (rect.get("corner") or [0.0, 0.0])[:2]]
+        if w_mm <= 0 or h_mm <= 0 or abs(x0) > 1e-9 or abs(y0) > 1e-9:
+            return ir
+        radii = [d.value for d in parse_ocr_dimensions(text or "") if d.kind == "radius" and d.value > 0]
+        radii += [float(v) for v in (extra_radii or []) if v > 0]
+        if not radii:
+            return ir
+        holes = [
+            (float(f["center"][0]), float(f["center"][1]), float(f.get("diameter") or 0))
+            for f in ir.get("features") or []
+            if isinstance(f, dict) and f.get("kind") == "hole" and f.get("center")
+        ]
+        page, frame = frame_for(Path(image_path), (w_mm, h_mm), holes)
+        if frame is None:
+            return ir
+        found = fit_corner_radii(page, frame, (w_mm, h_mm), radii)
+        if not found:
+            return ir
+        out = dict(ir)
+        pid = str(rect.get("id") or "plate")
+        out["entities"] = [rounded_rect_path(w_mm, h_mm, found, eid=pid)]
+        # A rectangle's extent dimensions were resolved by evidence rank, so a stray `plate.w = 8` lost to
+        # the printed 30; a path cannot apply them at all and would report every one as unapplied. The
+        # ones that agree with the extent stay; the losers are dropped, as they effectively were.
+        def _keeps(d: Any) -> bool:
+            if not isinstance(d, dict):
+                return True
+            root, _, prop = str(d.get("target") or "").partition(".")
+            if root != pid or prop.lower() not in ("w", "h"):
+                return True
+            try:
+                return abs(float(d.get("value")) - (w_mm if prop.lower() == "w" else h_mm)) <= 0.5
+            except (TypeError, ValueError):
+                return True
+
+        out["dimensions"] = [d for d in (ir.get("dimensions") or []) if _keeps(d)]
+        meta = dict(out.get("metadata") or {})
+        meta["corner_radii_from_ink"] = {"corners": found, "frame": frame.source}
+        out["metadata"] = meta
+        print(f"[factory] corner radii: {found} ({frame.source} frame, {frame.scale:.2f} px/mm)", flush=True)
+        return out
+    except Exception as exc:  # noqa: BLE001 -- a corner we cannot measure stays square
+        print(f"[factory] corner radii skipped: {type(exc).__name__}: {exc}", flush=True)
+        return ir
+
+
+def _apply_slot_symbols(ir: dict[str, Any], *, image_path: "Path | None") -> dict[str, Any]:
+    """Holes the page DRAWS as slots become slots (``engineering_parser/slot_symbols.py``).
+
+    Position and width stay with the chain / callout that placed the hole; the ink decides
+    only round versus obround and how long. Fail-soft and silent when there is nothing to
+    judge: one plain plate, holes with a position and a diameter, a readable page.
+    ``FACTORY_SLOT_SYMBOLS=0`` switches it off. What was done is recorded in
+    ``metadata.slots_from_ink``; the operator's note is derived from that record
+    (``standing_notes``), so it survives the commit's reset.
+    """
+    try:
+        from engineering_parser.slot_symbols import fit_hole_symbols
+        from factory_kernel.switches import switch_on
+
+        if image_path is None or not switch_on("FACTORY_SLOT_SYMBOLS", default=True):
+            return ir
+        ents = [e for e in (ir.get("entities") or []) if isinstance(e, dict)]
+        rects = [e for e in ents if e.get("kind") == "rect"]
+        if len(rects) != 1 or any(e.get("kind") in ("polygon", "path") for e in ents):
+            return ir
+        rect = rects[0]
+        w_mm, h_mm = float(rect.get("width") or 0), float(rect.get("height") or 0)
+        x0, y0 = [float(v) for v in (rect.get("corner") or [0.0, 0.0])[:2]]
+        if w_mm <= 0 or h_mm <= 0:
+            return ir
+        holes: list[tuple[str, float, float, float]] = []
+        for f in ir.get("features") or []:
+            if isinstance(f, dict) and f.get("kind") == "hole" and f.get("center"):
+                try:
+                    holes.append((str(f.get("id") or ""), float(f["center"][0]) - x0,
+                                  float(f["center"][1]) - y0, float(f.get("diameter") or 0)))
+                except (TypeError, ValueError, IndexError):
+                    continue
+        if not holes:
+            return ir
+        from engineering_parser.ink_frame import frame_for
+
+        # The part's contour when it is trustworthy, else the hole pattern's match -- so a slot on
+        # a thin strip (whose contour is lost among its dimension lines) is still judged.
+        from engineering_parser.geometry_cv import detect_part_outline
+
+        # The part's own contour first (as before ink_frame existed: it is what a slot on a plain plate
+        # was always judged against); the mapping from the page's rectangle or the hole pattern only
+        # where the contour is lost, which is a thin strip among its dimension lines.
+        bbox = None
+        try:
+            outline, _rej, _notes = detect_part_outline(Path(image_path), expect_aspect=w_mm / h_mm)
+            if outline is not None:
+                bx0, by0, bx1, by1 = outline.px_bbox
+                sx_, sy_ = (bx1 - bx0) / w_mm, (by1 - by0) / h_mm
+                if sx_ > 0 and sy_ > 0 and abs(sx_ - sy_) / max(sx_, sy_) <= 0.10:
+                    bbox = outline.px_bbox
+        except Exception:  # noqa: BLE001 -- no contour: fall back to the mapping
+            bbox = None
+        if bbox is None:
+            _page, frame = frame_for(Path(image_path), (w_mm, h_mm), [(x, y, d) for _i, x, y, d in holes])
+            if frame is None:
+                return ir
+            bbox = (frame.tx, frame.ty - frame.sy * h_mm, frame.tx + frame.scale * w_mm, frame.ty)
+        fits = fit_hole_symbols(
+            Path(image_path), plate_bbox_px=bbox, plate_mm=(w_mm, h_mm), holes=holes
+        )
+        slots = {hid: fit for hid, fit in fits.items() if fit.is_slot}
+        if not slots:
+            return ir
+        # Slots of one width on one axis are one slot size: the ink resolves a length to
+        # about half a millimetre, a drawing states whole millimetres.
+        dia_of = {hid: dia for hid, _x, _y, dia in holes}
+        lengths: dict[tuple[float, float], list[float]] = {}
+        for hid, fit in slots.items():
+            lengths.setdefault((round(dia_of[hid], 2), fit.angle_deg), []).append(fit.length_mm)
+        final_len = {
+            key: float(math.floor(statistics.median(vals) + 0.5)) for key, vals in lengths.items()
+        }
+        out_features = []
+        done: list[dict[str, Any]] = []
+        for f in ir.get("features") or []:
+            hid = str(f.get("id") or "") if isinstance(f, dict) else ""
+            if hid in slots:
+                fit = slots[hid]
+                length = final_len[(round(dia_of[hid], 2), fit.angle_deg)]
+                width = dia_of[hid]
+                f = {
+                    "kind": "feature",
+                    "id": hid,
+                    "feature_type": "slot",
+                    "center": f.get("center"),
+                    "params": {"length": max(length, width + 1.0), "width": width,
+                               "angle": fit.angle_deg},
+                    "source": "ink",
+                    "status": "proposed",
+                    "position_source": f.get("position_source") or "read",
+                }
+                done.append({"id": hid, "length": f["params"]["length"], "width": width,
+                             "angle": fit.angle_deg, "score": fit.slot_score})
+            out_features.append(f)
+        out = dict(ir)
+        out["features"] = out_features
+        meta = dict(out.get("metadata") or {})
+        meta["slots_from_ink"] = {"count": len(done), "slots": done}
+        out["metadata"] = meta
+        print(f"[factory] slot symbols: {len(done)} hole(s) drawn as slots "
+              f"({', '.join(str(d['width']) + 'x' + str(d['length']) for d in done[:4])})", flush=True)
+        return out
+    except Exception as exc:  # noqa: BLE001 — a shape we cannot judge stays a hole
+        print(f"[factory] slot symbols skipped: {type(exc).__name__}: {exc}", flush=True)
+        return ir
 
 
 def _apply_size_note(
@@ -4396,7 +5637,7 @@ def repair_unbuildable_geometry(
     ON EVERY ROUTE, and that is the whole point of it living here. The Mechanical Review
     stage owned this call, and the degraded-VLM and OCR-fallback branches return through
     `finalize_verified` long before that stage — so a drawing whose VLM lane failed could
-    never be repaired. MEASURED 2026-09-12: an 80 x 80 flange kept `path_geometry_invalid`
+    never be repaired. MEASURED 2026-09-12: an a flange kept `path_geometry_invalid`
     and a score of 0.00 through two runs while the repair that fixes it sat one branch
     away. The same class of miss is recorded verbatim above `_REPAIRABLE` in the review
     stage — an operator that exists but cannot be reached — and this is that comment's

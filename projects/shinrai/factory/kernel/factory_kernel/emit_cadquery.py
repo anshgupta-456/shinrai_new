@@ -5,10 +5,11 @@ Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
 """
 from __future__ import annotations
 
-from factory_kernel.emit_support import UnsupportedOp, plan_ops
+from factory_kernel.emit_support import UnsupportedOp, plan_ops, side_cut_solids
 from factory_kernel.ir import ArcSegment, LineSegment, PathEntity, SketchIR
 from factory_kernel.paths import PathGeometryError, arc_midpoint
 from factory_kernel.resolve import ResolvedModel, ResolvedOp, resolve
+from factory_kernel.sheet_form import aligned_section, normalize_formed, outline_path
 
 
 # The STEP prelude the generated script carries.
@@ -172,6 +173,48 @@ def _path_wire_expr(path: PathEntity, plane: str = "XY") -> str:
     return "".join(parts)
 
 
+def _prism_expr(prism: dict) -> str:
+    """A box with its own axes (a window through a leg that need not be axis-aligned)."""
+    (ox, oy, oz) = prism["origin"]
+    u, v, n = prism["axes"]
+    su, sv, sn = prism["size"]
+    # cq.Plane(origin, xDir, normal) builds y = normal x xDir; when that is -v the box is
+    # started from the far side so it covers the same region.
+    y = (n[1] * u[2] - n[2] * u[1], n[2] * u[0] - n[0] * u[2], n[0] * u[1] - n[1] * u[0])
+    if sum(a * b for a, b in zip(y, v)) < 0:
+        ox, oy, oz = ox + v[0] * sv, oy + v[1] * sv, oz + v[2] * sv
+    f = lambda t: ", ".join(_fmt_num(round(c, 6)) for c in t)  # noqa: E731
+    return (
+        f"cq.Workplane(cq.Plane(cq.Vector({f((ox, oy, oz))}), cq.Vector({f(u)}), cq.Vector({f(n)})))"
+        f".rect({_fmt_num(round(su, 6))}, {_fmt_num(round(sv, 6))}, centered=False)"
+        f".extrude({_fmt_num(round(sn, 6))}).val()"
+    )
+
+
+def _emit_side_cuts(lines: list[str], model: ResolvedModel) -> None:
+    """Cuts through one face of an extruded section (`ir.SideCut`), as CadQuery booleans."""
+    for solid in side_cut_solids(model):
+        if solid.get("prism") is not None:
+            lines.append(f"    part = part.cut({_prism_expr(solid['prism'])})")
+            continue
+        cyl = solid["cyl"]
+        px, py, pz = (_fmt_num(round(v, 4)) for v in cyl["p"])
+        dx, dy, dz = (_fmt_num(round(v, 6)) for v in cyl["dir"])
+        tool = (
+            f"cq.Solid.makeCylinder({_fmt_num(round(cyl['r'], 4))}, {_fmt_num(round(cyl['h'], 4))}, "
+            f"cq.Vector({px}, {py}, {pz}), cq.Vector({dx}, {dy}, {dz}))"
+        )
+        box = solid["box"]
+        if box is not None:
+            x0, y0, z0, x1, y1, z1 = (round(v, 4) for v in box)
+            tool = (
+                f"cq.Solid.makeBox({_fmt_num(round(x1 - x0, 4))}, {_fmt_num(round(y1 - y0, 4))}, "
+                f"{_fmt_num(round(z1 - z0, 4))}, cq.Vector({_fmt_num(x0)}, {_fmt_num(y0)}, {_fmt_num(z0)}))"
+                f".cut({tool})"
+            )
+        lines.append(f"    part = part.cut({tool})")
+
+
 def _op_solid_expr(ir: SketchIR, model: ResolvedModel, op: ResolvedOp) -> str:
     """A standalone CadQuery expression for one non-base op's solid (§4.3)."""
     pid = op.profile
@@ -192,7 +235,7 @@ def _op_solid_expr(ir: SketchIR, model: ResolvedModel, op: ResolvedOp) -> str:
             f".circle({_fmt_num(circle.diameter)} / 2)"
         )
     elif poly is not None:
-        wire = f"cq.Workplane('XY').polyline(_poly_{poly.id}).close()"
+        wire = _section_wire_expr(ir, poly)
     elif path is not None:
         wire = _path_wire_expr(path)
     else:
@@ -231,8 +274,47 @@ def _through_h_expr(model: ResolvedModel, base_ehn: str) -> str:
     return f"max({base_ehn}, {', '.join(extras)}) + 2"
 
 
+def _section_wire_expr(ir: SketchIR, poly) -> str:
+    """A formed section's wire with its bends as TRUE arcs, when the IR's polygon is that section.
+
+    The polygon tessellates each bend at 15 degrees; the STEP is the manufacturing truth and gets
+    the cylindrical bend face the forming record describes (`sheet_form.outline_path`). Anything
+    the record does not describe exactly (an edited profile, a moved part) is the polyline as drawn.
+    """
+    for op in ir.ops:
+        if op.kind != "sheet_bend" or op.profile != poly.id:
+            continue
+        found = aligned_section(op, poly.points)
+        if found is None:
+            break
+        sec, at = found
+        segs = outline_path(sec, at)
+        if not segs or not any(sg[0] == "arc" for sg in segs):
+            break
+        start = segs[0][1]
+        parts = [f"cq.Workplane('XY').moveTo({_fmt_num(start[0])}, {_fmt_num(start[1])})"]
+        for i, seg in enumerate(segs):
+            end = seg[-1]
+            if seg[0] == "arc":
+                mid = seg[2]
+                parts.append(
+                    f".threePointArc(({_fmt_num(mid[0])}, {_fmt_num(mid[1])}), "
+                    f"({_fmt_num(end[0])}, {_fmt_num(end[1])}))"
+                )
+            elif i == len(segs) - 1:
+                continue                  # the closing line is .close()
+            else:
+                parts.append(f".lineTo({_fmt_num(end[0])}, {_fmt_num(end[1])})")
+        parts.append(".close()")
+        return "".join(parts)
+    return f"cq.Workplane('XY').polyline(_poly_{poly.id}).close()"
+
+
 def emit_cadquery(ir: SketchIR) -> str:
     """Generate parametric CadQuery Python source from SketchIR."""
+    # A formed part is its section extruded along its length; an old record on the flat
+    # rectangle gets the section its own numbers describe (`sheet_form.normalize_formed`).
+    ir = normalize_formed(ir)
     model = resolve(ir)
     lines: list[str] = [
         '"""FACTORY generated CadQuery — edit variables below and re-export STEP."""',
@@ -309,32 +391,8 @@ def emit_cadquery(ir: SketchIR) -> str:
 
     plan = plan_ops(model, emitter="cadquery")
 
-    bend = next((op for op in ir.ops if op.kind == "sheet_bend"), None)
     loft = next((op for op in ir.ops if op.kind == "loft"), None)
     tray = next((op for op in ir.ops if op.kind == "sheet_tray"), None)
-
-    if bend is not None:
-        poly = next((p for p in model.polygons if p.id == bend.profile), None)
-        xs = [p[0] for p in poly.points] if poly else [0.0, 50.0]
-        ys = [p[1] for p in poly.points] if poly else [0.0, 50.0]
-        leg_a = float(getattr(bend, "leg_a", None) or (max(xs) - min(xs)))
-        leg_b = float(getattr(bend, "leg_b", None) or (max(ys) - min(ys)))
-        thickness = float(getattr(bend, "thickness", None) or min(
-            (abs(a - b) for vals in (xs, ys) for a in vals for b in vals if abs(a - b) > 0.05),
-            default=2.0,
-        ))
-        length = float(getattr(bend, "length", None) or model.extrude_height or 25.0)
-        lines.extend(
-            [
-                f"    length = {_fmt_num(length)}",
-                f"    leg_a = {_fmt_num(leg_a)}",
-                f"    leg_b = {_fmt_num(leg_b)}",
-                f"    thickness = {_fmt_num(thickness)}",
-                "    horizontal = cq.Workplane('XY').box(length, leg_a, thickness, centered=(False, False, False))",
-                "    vertical = cq.Workplane('XY').box(length, thickness, leg_b, centered=(False, False, False))",
-                "    return horizontal.union(vertical)",
-            ]
-        )
 
     if loft is not None:
         bottom = next((r for r in model.rects if r.id == loft.profile), None)
@@ -359,14 +417,33 @@ def emit_cadquery(ir: SketchIR) -> str:
                 [
                     f"    width, depth = {_fmt_num(base.width)}, {_fmt_num(base.height)}",
                     f"    wall, thickness = {_fmt_num(tray.wall_height)}, {_fmt_num(tray.thickness)}",
-                    "    bottom = cq.Workplane('XY').box(width, depth, thickness, centered=(False, False, False))",
-                    "    front = cq.Workplane('XY').box(width, thickness, wall, centered=(False, False, False))",
-                    "    back = cq.Workplane('XY').transformed(offset=(0, depth-thickness, 0)).box(width, thickness, wall, centered=(False, False, False))",
-                    "    left = cq.Workplane('XY').box(thickness, depth, wall, centered=(False, False, False))",
-                    "    right = cq.Workplane('XY').transformed(offset=(width-thickness, 0, 0)).box(thickness, depth, wall, centered=(False, False, False))",
-                    "    return bottom.union(front).union(back).union(left).union(right)",
+                    f"    bx, by = {_fmt_num(base.x)}, {_fmt_num(base.y)}",
+                    "",
+                    "    def _slab(x, y, w, d, h):",
+                    "        return cq.Workplane('XY').box(w, d, h, centered=(False, False, False)).translate((bx + x, by + y, 0))",
+                    "",
+                    "    part = _slab(0, 0, width, depth, thickness)",
+                    "    part = part.union(_slab(0, 0, width, thickness, wall))",
+                    "    part = part.union(_slab(0, depth - thickness, width, thickness, wall))",
+                    "    part = part.union(_slab(0, 0, thickness, depth, wall))",
+                    "    part = part.union(_slab(width - thickness, 0, thickness, depth, wall))",
                 ]
             )
+            # The tray's BOTTOM is the plan view: every hole and window the plan shows goes
+            # through it. The five-box tray returned before any of them was cut.
+            for h in model.holes:
+                lines.append(
+                    f"    part = part.cut(cq.Workplane('XY').center({_fmt_num(h.cx)}, {_fmt_num(h.cy)})"
+                    f".circle({_fmt_num(h.diameter)} / 2).extrude(thickness + 2).translate((0, 0, -1)))"
+                )
+            for cut in model.cutouts:
+                lines.append(
+                    f"    part = part.cut(cq.Workplane('XY').center({_fmt_num(cut.x + cut.width / 2)}, "
+                    f"{_fmt_num(cut.y + cut.height / 2)}).rect({_fmt_num(cut.width)}, {_fmt_num(cut.height)})"
+                    f".extrude(thickness + 2).translate((0, 0, -1)))"
+                )
+            _emit_side_cuts(lines, model)
+            lines.append("    return part")
 
     if model.revolve_profile and model.revolve_angle is not None:
         # §4.1 — a stepped shaft's half-profile is a PATH, because a polygon cannot
@@ -431,7 +508,7 @@ def emit_cadquery(ir: SketchIR) -> str:
             )
             pcx, pcy = cxn, cyn
         elif poly:
-            lines.append(f"    part = cq.Workplane('XY').polyline(_poly_{poly.id}).close().extrude({ehn})")
+            lines.append(f"    part = {_section_wire_expr(ir, poly)}.extrude({ehn})")
             pcx, pcy = "0", "0"
         elif path_ent is not None:
             lines.append(f"    part = {_path_wire_expr(path_ent)}.extrude({ehn})")
@@ -463,6 +540,7 @@ def emit_cadquery(ir: SketchIR) -> str:
             # (e.g. bigger than the plate) is skipped rather than failing the whole solid;
             # verify.py still flags any feature that did not make it into geometry.
             _emit_semantic_features(lines, model, pcx, pcy, ehn)
+            _emit_side_cuts(lines, model)
         else:
             # Union the other pages FIRST. Holes used to be drilled on the first plate's
             # top face, then the rest unioned on — a bore that belongs to page 2 never
@@ -492,6 +570,7 @@ def emit_cadquery(ir: SketchIR) -> str:
                     f"{cyn} + {chn} / 2).rect({cwn}, {chn}).extrude(through_h))"
                 )
             _emit_semantic_features(lines, model, "0", "0", ehn)
+            _emit_side_cuts(lines, model)
         lines.append("    return part")
 
     lines.append("    raise RuntimeError('no extrude or revolve op in SketchIR')")

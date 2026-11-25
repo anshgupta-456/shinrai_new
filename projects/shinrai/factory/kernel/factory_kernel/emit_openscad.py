@@ -6,7 +6,8 @@ from __future__ import annotations
 
 import math
 
-from factory_kernel.emit_support import OpPlan, UnsupportedOp, plan_ops
+from factory_kernel.emit_support import OpPlan, UnsupportedOp, plan_ops, side_cut_solids
+from factory_kernel.sheet_form import normalize_formed
 from factory_kernel.ir import SketchIR
 from factory_kernel.resolve import ResolvedModel, resolve
 
@@ -115,6 +116,54 @@ def _emit_op_modules(lines: list[str], model: ResolvedModel, plan: OpPlan) -> li
 
 
 
+def _cylinder_rotation(direction) -> str:
+    """The rotate() that turns OpenSCAD's +Z cylinder onto ``direction`` (which lies in XY)."""
+    if tuple(direction) == (1.0, 0.0, 0.0):
+        return "rotate([0, 90, 0]) "
+    if tuple(direction) == (0.0, 1.0, 0.0):
+        return "rotate([-90, 0, 0]) "
+    # +Z onto +X (about Y by 90), then +X onto the leg's normal (about Z).
+    import math
+
+    ang = math.degrees(math.atan2(float(direction[1]), float(direction[0])))
+    return f"rotate([0, 90, {_fmt_num(round(ang, 6))}]) "
+
+
+def _openscad_side_cuts(model: ResolvedModel) -> list[str]:
+    """Cuts through one face of an extruded section (`ir.SideCut`), as OpenSCAD tool bodies."""
+    out: list[str] = []
+    for solid in side_cut_solids(model):
+        prism = solid.get("prism")
+        if prism is not None:
+            (ox, oy, oz) = prism["origin"]
+            u, v, n = prism["axes"]
+            su, sv, sn = prism["size"]
+            f = lambda x: _fmt_num(round(float(x), 6))  # noqa: E731
+            m = (f"[[{f(u[0])}, {f(v[0])}, {f(n[0])}, {f(ox)}], [{f(u[1])}, {f(v[1])}, {f(n[1])}, {f(oy)}], "
+                 f"[{f(u[2])}, {f(v[2])}, {f(n[2])}, {f(oz)}], [0, 0, 0, 1]]")
+            out.append(f"  multmatrix({m}) cube([{f(su)}, {f(sv)}, {f(sn)}]);")
+            continue
+        cyl = solid["cyl"]
+        rot = _cylinder_rotation(cyl["dir"])
+        px, py, pz = (_fmt_num(round(v, 4)) for v in cyl["p"])
+        tool = (
+            f"translate([{px}, {py}, {pz}]) {rot}"
+            f"cylinder(h={_fmt_num(round(cyl['h'], 4))}, r={_fmt_num(round(cyl['r'], 4))}, $fn=96);"
+        )
+        box = solid["box"]
+        if box is None:
+            out.append(f"  {tool}")
+            continue
+        x0, y0, z0, x1, y1, z1 = (round(v, 4) for v in box)
+        out.append(
+            "  difference() { "
+            f"translate([{_fmt_num(x0)}, {_fmt_num(y0)}, {_fmt_num(z0)}]) "
+            f"cube([{_fmt_num(round(x1 - x0, 4))}, {_fmt_num(round(y1 - y0, 4))}, {_fmt_num(round(z1 - z0, 4))}]); "
+            f"{tool} }}"
+        )
+    return out
+
+
 def _compose(plan: OpPlan, op_names: list[str], cut_bodies: list[str]) -> list[str]:
     """The boolean chain: union(base, adds…) minus (cuts…, holes, cutouts, features).
 
@@ -177,6 +226,8 @@ def _through_h_expr(model: ResolvedModel, base_ehn: str) -> str:
 
 def emit_openscad(ir: SketchIR, *, preview_fn: int = 32) -> str:
     """Generate parametric OpenSCAD source from SketchIR."""
+    # A formed part is its section extruded along its length (`sheet_form.normalize_formed`).
+    ir = normalize_formed(ir)
     model = resolve(ir)
     lines: list[str] = [
         "// FACTORY generated OpenSCAD — edit variables below and re-render",
@@ -184,29 +235,6 @@ def emit_openscad(ir: SketchIR, *, preview_fn: int = 32) -> str:
         f"$fn = {preview_fn};",
         "",
     ]
-
-    bend = next((op for op in ir.ops if op.kind == "sheet_bend"), None)
-    if bend is not None:
-        poly = next((p for p in model.polygons if p.id == bend.profile), None)
-        xs = [p[0] for p in poly.points] if poly else [0.0, 50.0]
-        ys = [p[1] for p in poly.points] if poly else [0.0, 50.0]
-        leg_a = float(getattr(bend, "leg_a", None) or (max(xs) - min(xs)))
-        leg_b = float(getattr(bend, "leg_b", None) or (max(ys) - min(ys)))
-        thickness = float(getattr(bend, "thickness", None) or 2.0)
-        length = float(getattr(bend, "length", None) or model.extrude_height or 25.0)
-        lines.extend(
-            [
-                f"length = {_fmt_num(length)};",
-                f"leg_a = {_fmt_num(leg_a)};",
-                f"leg_b = {_fmt_num(leg_b)};",
-                f"thickness = {_fmt_num(thickness)};",
-                "union() {",
-                "  cube([length, leg_a, thickness], center=false);",
-                "  cube([length, thickness, leg_b], center=false);",
-                "}",
-            ]
-        )
-        return "\n".join(lines) + "\n"
 
     loft = next((op for op in ir.ops if op.kind == "loft"), None)
     if loft is not None:
@@ -233,19 +261,33 @@ def emit_openscad(ir: SketchIR, *, preview_fn: int = 32) -> str:
     if tray is not None:
         base = next((r for r in model.rects if r.id == tray.profile), None)
         if base:
-            lines.extend(
-                [
-                    f"w={_fmt_num(base.width)}; d={_fmt_num(base.height)};",
-                    f"wall={_fmt_num(tray.wall_height)}; t={_fmt_num(tray.thickness)};",
-                    "union() {",
-                    "  cube([w,d,t],center=false);",
-                    "  cube([w,t,wall],center=false);",
-                    "  translate([0,d-t,0]) cube([w,t,wall],center=false);",
-                    "  cube([t,d,wall],center=false);",
-                    "  translate([w-t,0,0]) cube([t,d,wall],center=false);",
-                    "}",
-                ]
-            )
+            body = [
+                f"  translate([{_fmt_num(base.x)}, {_fmt_num(base.y)}, 0]) union() {{",
+                "    cube([w,d,t],center=false);",
+                "    cube([w,t,wall],center=false);",
+                "    translate([0,d-t,0]) cube([w,t,wall],center=false);",
+                "    cube([t,d,wall],center=false);",
+                "    translate([w-t,0,0]) cube([t,d,wall],center=false);",
+                "  }",
+            ]
+            # The tray's BOTTOM is the plan view: its holes and windows go through it. The
+            # five-cube tray returned before any of them was cut.
+            cuts = [
+                f"  translate([{_fmt_num(h.cx)}, {_fmt_num(h.cy)}, -1]) cylinder(h=t+2, d={_fmt_num(h.diameter)});"
+                for h in model.holes
+            ] + [
+                f"  translate([{_fmt_num(c.x)}, {_fmt_num(c.y)}, -1]) cube([{_fmt_num(c.width)}, {_fmt_num(c.height)}, t+2]);"
+                for c in model.cutouts
+            ] + _openscad_side_cuts(model)
+            lines.extend([
+                f"w={_fmt_num(base.width)}; d={_fmt_num(base.height)};",
+                f"wall={_fmt_num(tray.wall_height)}; t={_fmt_num(tray.thickness)};",
+            ])
+            if cuts:
+                lines.extend(["difference() {", *body, *cuts, "}"])
+            else:
+                lines.extend(["union() {", *[ln[2:] for ln in body[1:-1]], "}"] if not (base.x or base.y)
+                             else body)
             return "\n".join(lines) + "\n"
 
     var_lines: list[str] = []
@@ -430,6 +472,7 @@ def emit_openscad(ir: SketchIR, *, preview_fn: int = 32) -> str:
                 f"  translate([{cxn}, {cyn}, -1]) cube([{cwn}, {chn}, {hole_h}], center=false);"
             )
         _openscad_semantic_features(cut_bodies, realized_sf, extrude_hn)
+        cut_bodies.extend(_openscad_side_cuts(model))
 
         if plan.is_single_op:
             # The v1 path, unchanged — the existing goldens are byte-identical here.

@@ -8,8 +8,8 @@ built from two different parts' dimensions.
 
 MEASURED 2026-09-07 through the product API, whole PDFs:
 
-* `easy_drawing_1` is sheets 1/6 and 6/6 of a six-part quotation — an 80 x 80 flange and a
-  72 x 54 flange. Fed both, the job came back `holes_off_plate` with a fragmented solid at
+* `easy_drawing_1` is sheets 1/6 and 6/6 of a six-part quotation — an a flange and a
+  a flange. Fed both, the job came back `holes_off_plate` with a fragmented solid at
   51.7 % dimensional error. Fed either page ALONE, each reads exactly right.
 * `normaldrawing_2` is five parts over two pages. Fed both, its gauge came back 2.0 where
   the pages state t1.6 and t3.2.
@@ -334,6 +334,15 @@ def _x_span(entities: Sequence[dict[str, Any]]) -> tuple[float, float]:
                 center = e.get("center")
                 if isinstance(center, (list, tuple)) and len(center) >= 2:
                     xs.append(float(center[0]))
+                # A PATH carries `start` and segment end points, never `points`. Without them a part
+                # that became a rounded path measured as zero wide and the next part was placed on it.
+                start = e.get("start")
+                if isinstance(start, (list, tuple)) and len(start) >= 2:
+                    xs.append(float(start[0]))
+                for seg in e.get("segments") or []:
+                    to = seg.get("to") if isinstance(seg, dict) else None
+                    if isinstance(to, (list, tuple)) and len(to) >= 2:
+                        xs.append(float(to[0]))
         except (TypeError, ValueError, IndexError):
             continue
     if not xs:
@@ -405,7 +414,7 @@ def _prefix_ref(value: str, prefix: str) -> str:
     # EVERY ID A TARGET NAMES MOVES WITH ITS PAGE. A pitch between two holes arrives as
     # `h1,h2`; prefixing the string once made it `p1_h1,h2`, naming a `p1_h1` that exists
     # and an `h2` that no longer does -- so verify counted a hole the reader never
-    # skipped. MEASURED 2026-09-25 on 074-260702-7131-NAM: six modelled features against
+    # skipped. MEASURED 2026-09-25 on a customer sheet: six modelled features against
     # a false "~8 called out", `feature_count_underfit`, review_required.
     if "," in value:
         return ",".join(
@@ -458,6 +467,27 @@ def _shift_x_dimension(dim: dict[str, Any], dx: float) -> dict[str, Any]:
         return dim
 
 
+def _shift_side_cut(cut: dict[str, Any], dx: float) -> dict[str, Any]:
+    """A cut through one face of a part moves with the part: along x, which is the cut's
+    ``u`` on the web (``xz``) and its start ``offset`` on the flange (``yz``)."""
+    if abs(dx) < 1e-12:
+        return cut
+    out = dict(cut)
+    try:
+        if str(cut.get("plane")) == "leg":
+            # A cut through an inclined leg is placed from the leg's own origin in the section.
+            o = list(cut.get("origin") or [])
+            out["origin"] = [float(o[0]) + dx, *o[1:]]
+        elif str(cut.get("plane")) == "xz":
+            c = list(cut.get("center") or [])
+            out["center"] = [float(c[0]) + dx, *c[1:]]
+        else:
+            out["offset"] = float(cut.get("offset") or 0.0) + dx
+    except (TypeError, ValueError, IndexError):
+        return cut
+    return out
+
+
 def _place_page_ir(ir: dict[str, Any], *, prefix: str, dx: float) -> dict[str, Any]:
     """Prefix this page's ids and translate it so it sits at ``dx``."""
     placed: dict[str, Any] = {}
@@ -475,6 +505,10 @@ def _place_page_ir(ir: dict[str, Any], *, prefix: str, dx: float) -> dict[str, A
                 moved = _shift_x_dimension(moved, dx)
             out_items.append(moved)
         placed[key] = out_items
+    placed["side_cuts"] = [
+        _shift_side_cut(_rewrite_ids(c, prefix), dx)
+        for c in (ir.get("side_cuts") or []) if isinstance(c, dict)
+    ]
     clarify = ir.get("clarify") or []
     placed["clarify"] = [c for c in clarify if isinstance(c, dict)]
     return placed
@@ -488,7 +522,8 @@ _SUMMED_CHILD_RECORDS = (
     "features_dropped_by_repair", "hole_size_unread", "bend_repair_dropped_features",
     "hole_diameter_unread",
 )
-_ANY_CHILD_RECORDS = ("ocr_only_fallback", "gauge_unread", "pcd_inferred", "ocr_bolt_pcd_source")
+_ANY_CHILD_RECORDS = ("ocr_only_fallback", "gauge_unread", "pcd_inferred", "ocr_bolt_pcd_source",
+                       "bend_read_by_model", "bracket_details_from_ink")
 
 
 def _carry_child_evidence(carried: dict[str, Any], meta: Any) -> None:
@@ -504,6 +539,27 @@ def _carry_child_evidence(carried: dict[str, Any], meta: Any) -> None:
     for key in _ANY_CHILD_RECORDS:
         if meta.get(key) and key not in carried:
             carried[key] = meta[key]
+    # Records that are a COUNT plus a detail, so they add up rather than pick one: the holes a
+    # part's layout added with a neighbour's diameter, and the holes read as slots from the ink.
+    # Without them the operator notes derived from these records vanished at the join.
+    for key, listed in (("hole_diameters_copied", "diameters"), ("slots_from_ink", "slots")):
+        rec = meta.get(key)
+        if isinstance(rec, dict):
+            try:
+                n = int(rec.get("count") or 0)
+            except (TypeError, ValueError):
+                n = 0
+            if n > 0:
+                into = carried.setdefault(key, {"count": 0, listed: []})
+                into["count"] = int(into.get("count") or 0) + n
+                merged = [*into.get(listed, []), *(rec.get(listed) or [])]
+                into[listed] = sorted(set(merged)) if listed == "diameters" else merged
+    # Corners rounded from the ink add up across parts the same way.
+    rounded = meta.get("corner_radii_from_ink")
+    if isinstance(rounded, dict) and isinstance(rounded.get("corners"), dict) and rounded["corners"]:
+        into = carried.setdefault("corner_radii_from_ink", {"count": 0, "radii": []})
+        into["count"] = int(into.get("count") or 0) + len(rounded["corners"])
+        into["radii"] = sorted({*into.get("radii", []), *rounded["corners"].values()})
     # A body a page set aside is a part the joined model does not contain; without its
     # record the only trace was the dimensions it left behind (2026-09-24, KS-452 p2).
     split = meta.get("multi_body_split")
@@ -528,6 +584,7 @@ def combine_page_irs(
         "entities": [],
         "ops": [],
         "features": [],
+        "side_cuts": [],
         "dimensions": [],
         "clarify": [],
         "parts": [],
@@ -597,7 +654,16 @@ def combine_page_irs(
             if str(o.get("kind") or "").lower() in {"sheet_bend", "loft", "sheet_tray"}
         ]
         if _dropped:
-            bends_dropped.append({"page": int(page), "ops": sorted(set(_dropped))})
+            # HOW THE PART IS KEPT, so the operator is told what they are looking at: a part
+            # whose body is a formed profile (polygon / path) stays as that folded section
+            # extruded along its length; one with a plain rectangle is a flat blank.
+            _formed = any(
+                isinstance(e, dict) and e.get("kind") in ("polygon", "path") for e in ents_in
+            )
+            bends_dropped.append({
+                "page": int(page), "ops": sorted(set(_dropped)),
+                "kept_as": "formed_section" if _formed else "flat_blank",
+            })
         ops_in = [
             o for o in ops_in
             if str(o.get("kind") or "").lower() not in {"sheet_bend", "loft", "sheet_tray"}
@@ -625,6 +691,7 @@ def combine_page_irs(
         out["entities"].extend(ents)
         out["ops"].extend(ops_in)
         out["features"].extend(placed["features"])
+        out["side_cuts"].extend(placed["side_cuts"])
         out["dimensions"].extend(placed["dimensions"])
         width = max(0.0, maxx - minx)
         cursor = cursor + width + PAGE_GAP_MM

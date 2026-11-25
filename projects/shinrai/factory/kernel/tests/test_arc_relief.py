@@ -133,3 +133,10 @@ def test_a_sheet_with_no_radius_is_left_alone_silently() -> None:
     }
     out, notes = apply_arc_relief(ir, ocr_text="4-M8 P.C.D85", linears=[], scale=None)
     assert out is ir and notes == []
+
+
+def test_a_stack_with_no_printed_radius_of_that_size_cuts_nothing() -> None:
+    """One misread dimension makes an ordinary column 'overshoot' the part; without an R callout of
+    about that size there is nothing to say it is an arc."""
+    rel, why = find_arc_relief(306, 50, ocr_text="3-M12 SS16", linears=_stack([160, 24]), scale=2.414)
+    assert rel is None, why

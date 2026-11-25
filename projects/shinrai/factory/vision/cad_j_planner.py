@@ -168,13 +168,18 @@ def _features_from_ir(ir_dict: dict[str, Any]) -> list[dict[str, Any]]:
         elif op.get("kind") == "revolve":
             features.append({"type": "revolve", "angle": op.get("angle", 360)})
         elif op.get("kind") == "sheet_bend":
-            features.append(
-                {
-                    "type": "bend",
-                    "angle": op.get("angle_deg"),
-                    "radius": op.get("radius"),
-                }
-            )
+            # One entry per BEND of the section (an L has one, a channel or a Z two, a hat
+            # four); an older record without the chain is its single bend.
+            turns = op.get("turns_deg") or [op.get("angle_deg")]
+            radii = op.get("radii") or [op.get("radius")] * len(turns)
+            for turn, radius in zip(turns, radii):
+                features.append(
+                    {
+                        "type": "bend",
+                        "angle": abs(turn) if isinstance(turn, (int, float)) else turn,
+                        "radius": radius,
+                    }
+                )
     return features
 
 

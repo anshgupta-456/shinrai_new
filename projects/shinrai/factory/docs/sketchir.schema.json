@@ -287,7 +287,8 @@
             "pitch_centred",
             "callout_layout",
             "midline_default",
-            "snapped"
+            "snapped",
+            "ink_measured"
           ],
           "title": "Position Source",
           "type": "string"
@@ -828,7 +829,8 @@
             "pitch_centred",
             "callout_layout",
             "midline_default",
-            "snapped"
+            "snapped",
+            "ink_measured"
           ],
           "title": "Position Source",
           "type": "string"
@@ -1220,7 +1222,7 @@
       "type": "object"
     },
     "SheetBendOp": {
-      "description": "One formed sheet-metal bend with evidence-backed dimensions.",
+      "description": "The forming record of a sheet-metal part: its section as legs joined by bends.\n\nThe SOLID is the ``profile`` section extruded along the part (an ``extrude`` op of the same\nprofile); this op says how that section was folded, which is what the flat pattern and the\nSTEP's true bend arcs are rebuilt from (`factory_kernel.sheet_form`).\n\n``legs`` (outside extents), ``turns_deg`` (signed, from flat; one per bend), ``start_deg`` and\n``radii`` (inner, one per bend) describe ANY section -- L, channel, Z, hat, joggle. An older\nrecord carries only an L's ``leg_a`` / ``leg_b`` and one ``angle_deg``; both are read.",
       "properties": {
         "kind": {
           "const": "sheet_bend",
@@ -1301,6 +1303,63 @@
           ],
           "default": null,
           "title": "Leg B"
+        },
+        "legs": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "number"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Legs"
+        },
+        "turns_deg": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "number"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Turns Deg"
+        },
+        "start_deg": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Start Deg"
+        },
+        "radii": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "number"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Radii"
         }
       },
       "required": [
@@ -1345,6 +1404,166 @@
         "thickness"
       ],
       "title": "SheetTrayOp",
+      "type": "object"
+    },
+    "SideCut": {
+      "description": "A cut made through ONE FACE of an extruded section -- what the section cannot show.\n\nA formed part (a bracket) is carried as its L cross-section extruded along its length, so\neverything the drawing shows ON the web or the flange -- a rounded free corner, a hole in\nthe flange -- is a cut across that extrusion, not a feature of the section's own plane.\n``features`` cut along Z only; this cuts along X or Y, through the thickness of one leg.\n\n``plane`` is the face the cut is made through: ``xz`` (normal Y -- the web) or ``yz``\n(normal X -- the flange). ``center`` / ``inward`` are in that plane's own (u, v) axes\n(``xz``: x, z; ``yz``: y, z); ``offset`` is where the cut starts along the normal and\n``depth`` how far it goes. A ``corner_round`` removes the sliver outside the arc of\n``radius`` tangent to both edges at ``center``, the material lying toward ``inward``\n(each component +1 or -1); a ``hole`` is a cylinder of ``diameter`` at ``center``.",
+      "properties": {
+        "kind": {
+          "enum": [
+            "corner_round",
+            "hole",
+            "rect"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "plane": {
+          "enum": [
+            "xz",
+            "yz",
+            "leg"
+          ],
+          "title": "Plane",
+          "type": "string"
+        },
+        "offset": {
+          "title": "Offset",
+          "type": "number"
+        },
+        "depth": {
+          "exclusiveMinimum": 0,
+          "title": "Depth",
+          "type": "number"
+        },
+        "center": {
+          "items": {
+            "type": "number"
+          },
+          "maxItems": 2,
+          "minItems": 2,
+          "title": "Center",
+          "type": "array"
+        },
+        "radius": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Radius"
+        },
+        "diameter": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Diameter"
+        },
+        "inward": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "number"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Inward"
+        },
+        "size": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "number"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Size"
+        },
+        "origin": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "number"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Origin"
+        },
+        "direction": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "number"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Direction"
+        },
+        "id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Id"
+        },
+        "source": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Source"
+        }
+      },
+      "required": [
+        "kind",
+        "plane",
+        "offset",
+        "depth",
+        "center"
+      ],
+      "title": "SideCut",
       "type": "object"
     },
     "SketchAnnotation": {
@@ -1694,6 +1913,13 @@
         ]
       },
       "title": "Features",
+      "type": "array"
+    },
+    "side_cuts": {
+      "items": {
+        "$ref": "#/$defs/SideCut"
+      },
+      "title": "Side Cuts",
       "type": "array"
     },
     "relationships": {

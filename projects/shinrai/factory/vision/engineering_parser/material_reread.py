@@ -110,7 +110,7 @@ def title_block_regions(regions: list[dict[str, Any]]) -> list[dict[str, Any]]:
     for region in regions or []:
         if not isinstance(region, dict):
             continue
-        text = unicodedata.normalize("NFKC", str(region.get("text") or ""))
+        text = unicodedata.normalize("NFKC", str(region.get("text") or region.get("content") or ""))
         bbox = region.get("bbox")
         if not _TITLE_BLOCK_WORD.search(text):
             continue

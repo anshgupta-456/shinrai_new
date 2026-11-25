@@ -166,6 +166,30 @@ services:
       FACTORY_SKETCH_VERDICT: ${FACTORY_SKETCH_VERDICT:-}
       FACTORY_VECTOR_PDF: ${FACTORY_VECTOR_PDF:-}
       FACTORY_VERTICAL_REREAD: ${FACTORY_VERTICAL_REREAD:-}
+      # `advisory` (code default) or `hard`; empty keeps the coded default. See verify.py.
+      FACTORY_REPROJECTION_GATE: ${FACTORY_REPROJECTION_GATE:-}
+      # Holes the page draws as slots become slots (vision/engineering_parser/slot_symbols.py); 0 = off.
+      FACTORY_SLOT_SYMBOLS: ${FACTORY_SLOT_SYMBOLS:-}
+      # Each hole takes the diameter its drawn symbol shows (engineering_parser/hole_sizes.py); 0 = off.
+      FACTORY_HOLE_SIZES: ${FACTORY_HOLE_SIZES:-}
+      # Each plate corner takes the radius its drawn outline shows (engineering_parser/corner_radii.py); 0 = off.
+      FACTORY_CORNER_RADII: ${FACTORY_CORNER_RADII:-}
+      # A bracket's corner rounds and flange hole, read from its other views (engineering_parser/bracket_details.py); 0 = off.
+      FACTORY_BRACKET_DETAILS: ${FACTORY_BRACKET_DETAILS:-}
+      # A centred column of holes goes where the drawn holes are (vision/factory_pipeline._apply_hole_column); 0 = off.
+      FACTORY_HOLE_COLUMN: ${FACTORY_HOLE_COLUMN:-}
+      # 0 = build from the OCR/ink candidate alone when the vision model is down (default: refuse; vision_guard.py).
+      FACTORY_REQUIRE_VISION: ${FACTORY_REQUIRE_VISION:-}
+      # 0 = keep the model's plate when the page does not contradict it (vision/engineering_parser/stated_holes.py).
+      FACTORY_EXTENT_FROM_INK: ${FACTORY_EXTENT_FROM_INK:-}
+      # A bent plate whose flange is a number in another view is read by one small look (bend_look.py); 0 = off.
+      FACTORY_BEND_LOOK: ${FACTORY_BEND_LOOK:-}
+      # A bar drawn by its cross-section (an L/Z outline + its length) is read by one small look (bend_look.py); 0 = off.
+      FACTORY_SECTION_LOOK: ${FACTORY_SECTION_LOOK:-}
+      # A printed radius cut drawn as an arc is placed where the ink draws it (vision/factory_pipeline._arc_from_ink); 0 = off.
+      FACTORY_ARC_FROM_INK: ${FACTORY_ARC_FROM_INK:-}
+      # Holes a sheet states but the reader did not place are put on the rings the page draws (engineering_parser/drawn_rings.py); 0 = off.
+      FACTORY_HOLE_MARKS: ${FACTORY_HOLE_MARKS:-}
       FACTORY_VIEW_CROPS: ${FACTORY_VIEW_CROPS:-}
       # Per-job overrides via the x-factory-switches header (403 unless this is 1).
       FACTORY_ALLOW_SWITCH_OVERRIDES: ${FACTORY_ALLOW_SWITCH_OVERRIDES:-}

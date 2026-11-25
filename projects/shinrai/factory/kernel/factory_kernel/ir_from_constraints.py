@@ -1283,39 +1283,39 @@ def _l_profile_ir_from_graph(graph: ConstraintGraph, bend: dict[str, Any] | None
         # Visible default: ~35% of the shorter leg, at least 20×t / 25mm.
         width = max(min(leg_a, leg_b) * 0.35, thickness * 20.0, 25.0)
 
-    points = [
-        [0.0, 0.0],
-        [leg_a, 0.0],
-        [leg_a, thickness],
-        [thickness, thickness],
-        [thickness, leg_b],
-        [0.0, leg_b],
-    ]
-    return {
-        "units": _units_from_graph(graph),
-        "view": "front",
-        "entities": [{"kind": "polygon", "id": "l_profile", "points": points}],
-        "dimensions": [
-            {"type": "linear", "id": "leg_a", "value": leg_a, "target": "l_profile"},
-            {"type": "linear", "id": "leg_b", "value": leg_b, "target": "l_profile"},
-            {"type": "linear", "id": "thickness", "value": thickness, "target": "l_profile.t"},
-            {"type": "linear", "id": "width", "value": width, "target": "l_profile.extrude"},
-        ],
+    # ANY SECTION, NOT AN L. A bend record that carries a leg chain (`legs` + `turns_deg`) is
+    # built as that chain -- a channel, a Z, a hat -- and a two-leg record as the L it always
+    # was, now with its bend radius in the section. Both through `sheet_form`, the one builder
+    # every formed part shares (it used to be a fixed six-point polygon written out here).
+    from factory_kernel.sheet_form import formed_ir, make_section
+
+    sec = None
+    chain = (bend or {}).get("legs") if bend else None
+    if chain and (bend or {}).get("turns_deg") is not None:
+        turns = list(bend["turns_deg"])
+        start = bend.get("start_deg")
+        for r in (radius, 0.0):
+            sec = make_section(chain, turns, thickness, r, start if start is not None else 0.0)
+            if sec is not None:
+                break
+    if sec is None:
+        # The L every builder has always made: web `leg_a` along x, flange `leg_b` up from x = 0.
+        # A radius the legs cannot hold falls back to the sharp corner rather than to no part.
+        for r in (radius, 0.0):
+            sec = make_section([leg_b, leg_a], [angle], thickness, r, -angle)
+            if sec is not None:
+                break
+    if sec is None:
+        return None
+    built = formed_ir(sec, width, base={"units": _units_from_graph(graph), "view": "front"})
+    built["ops"][0].pop("op", None)
+    out = {
+        "units": built["units"],
+        "view": built["view"],
+        "entities": built["entities"],
+        "dimensions": built["dimensions"],
         "features": [],
-        "ops": [
-            {"kind": "extrude", "profile": "l_profile", "height": width},
-            {
-                "kind": "sheet_bend",
-                "profile": "l_profile",
-                "angle_deg": angle,
-                "radius": radius,
-                "axis": "edge_0",
-                "thickness": thickness,
-                "length": width,
-                "leg_a": leg_a,
-                "leg_b": leg_b,
-            },
-        ],
+        "ops": built["ops"],
         "clarify": (
             [
                 {
@@ -1334,8 +1334,10 @@ def _l_profile_ir_from_graph(graph: ConstraintGraph, bend: dict[str, Any] | None
             "sheet_thickness": thickness,
             "extrude_is_bracket_width": True,
             "fabricated_dimensions": ["width"] if width_estimated else [],
+            "formed_section": built["metadata"]["formed_section"],
         },
     }
+    return out
 
 
 def _hopper_ir_from_graph(graph: ConstraintGraph, ocr_text: str) -> dict[str, Any]:

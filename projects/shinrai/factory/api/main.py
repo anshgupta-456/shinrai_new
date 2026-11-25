@@ -1958,6 +1958,11 @@ async def create_job_from_corpus(
     x_shinrai_product: str = Header(default="factory"),
 ) -> JSONResponse:
     """Stage a customer drawing and run the FULL extraction pipeline (not golden IR)."""
+    from vision_guard import vision_down_reason
+
+    _down = await vision_down_reason()
+    if _down:
+        raise HTTPException(status_code=503, detail=f"vision_model_down: {_down}")
     if not CORPUS_SLUG_RE.match(slug):
         raise HTTPException(status_code=400, detail="invalid corpus slug")
     try:
@@ -2082,6 +2087,11 @@ async def create_job(
 ) -> JSONResponse:
     """Upload sketch — returns 202 immediately; pipeline runs in background."""
     switches = _switches_from_header(x_factory_switches)
+    from vision_guard import vision_down_reason
+
+    _down = await vision_down_reason()
+    if _down:
+        raise HTTPException(status_code=503, detail=f"vision_model_down: {_down}")
     job_id = uuid.uuid4().hex
     job_dir = _job_path(job_id)
     job_dir.mkdir(parents=True, exist_ok=True)

@@ -76,3 +76,22 @@ def test_a_z_bend_built_as_one_l_says_so() -> None:
         pytest.skip("the L repair did not fire on this fixture")
     assert out["metadata"]["bend_form_mismatch"].replace(" ", "") == "Z曲げ"
     assert "bend_form_mismatch" in _codes(out)
+
+
+def test_the_l_built_for_a_named_z_keeps_the_plate_it_replaced() -> None:
+    """So the part can still be formed as the Z it is, from the plan, by the bend look."""
+    flat = {
+        "units": "mm",
+        "entities": [{"kind": "rect", "id": "plate", "corner": [0, 0], "width": 300.0, "height": 120.0}],
+        "dimensions": [], "features": [{"kind": "hole", "id": "h1", "center": [50, 60], "diameter": 8.0}],
+        "ops": [{"kind": "extrude", "profile": "plate", "height": 3.2}],
+        "metadata": {},
+    }
+    text = "t3.2 Z曲げ\nOverall Length: 300 mm\nOverall Height: 120 mm\nℓ=2582\n"
+    out = _repair_bend_to_l_profile(flat, text)
+    if out is None:
+        import pytest
+
+        pytest.skip("the L repair did not fire on this fixture")
+    stash = out["metadata"]["flat_before_bend_repair"]
+    assert stash["entities"] == flat["entities"] and stash["features"] == flat["features"]

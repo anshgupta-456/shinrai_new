@@ -58,7 +58,38 @@ def emit_dxf(ir: SketchIR, *, layer_profile: str = "PROFILE", layer_holes: str =
     loft = next((op for op in ir.ops if op.kind == "loft"), None)
     tray = next((op for op in ir.ops if op.kind == "sheet_tray"), None)
 
+    flat_done = False
     if bend is not None:
+        # THE BLANK OF ANY SECTION. Developed from the same forming record the solid is built
+        # from (`sheet_form`), so an L, a channel, a Z or a hat all unfold, every bend gets its
+        # line, and every hole through a leg lands on the blank where the leg will be.
+        from factory_kernel.sheet_form import (
+            aligned_section, developed, flat_position, leg_frames, locate_cut, section_from_op,
+        )
+
+        poly = next((p for p in model.polygons if p.id == bend.profile), None)
+        found = aligned_section(bend, poly.points) if poly is not None else None
+        sec, at = found if found else (section_from_op(bend), None)
+        length = float(getattr(bend, "length", None) or model.extrude_height or 0.0)
+        if sec is not None and length > 0:
+            dev = developed(sec)
+            entities.append(_lwpolyline_rect(0, 0, dev["width"], length, layer_profile))
+            for line in dev["bend_lines"]:
+                entities.append(_lwpolyline_points([(line["at"], 0), (line["at"], length)], bend_layer, closed=False))
+            frames = leg_frames(sec, at)
+            for cut in getattr(model, "side_cuts", None) or []:
+                where = locate_cut(frames, sec.thickness, cut.model_dump() if hasattr(cut, "model_dump") else dict(cut))
+                if where is None:
+                    continue
+                leg, a, z = where
+                fx = flat_position(sec, leg, a)
+                if cut.kind == "hole":
+                    entities.append(_circle(fx, z, float(cut.diameter), layer_holes))
+                elif cut.kind == "rect" and cut.size:
+                    su, sv = float(cut.size[0]), float(cut.size[1])
+                    entities.append(_lwpolyline_rect(fx - su / 2, z - sv / 2, su, sv, layer_holes))
+            flat_done = True
+    if bend is not None and not flat_done:
         poly = next((p for p in model.polygons if p.id == bend.profile), None)
         xs = [p[0] for p in poly.points] if poly else [0.0, 50.0]
         ys = [p[1] for p in poly.points] if poly else [0.0, 50.0]

@@ -6,7 +6,7 @@ WHY THIS EXISTS (§6 / §10, STL-RESCORE-2026-09-04). The re-projection check wa
 tested, and never wired: ``score_views`` needs a boolean mask of the page's ink per view,
 "already fitted to their own ink bounds", and nothing in the tree produced one. So
 ``verify_report.reprojection`` was ``null`` on every one of the five re-scored jobs, and a
-991 x 911 plate sailed through every numeric gate on a drawing of a 495 x 660 part. A
+a plate sailed through every numeric gate on a drawing of a 495 x 660 part. A
 silhouette comparison would have refused it at any threshold — the aspect is wrong.
 
 WHAT THIS DOES, and the one deliberate limit. ``geometry_cv.detect_part_outline`` already
@@ -73,14 +73,30 @@ def _sidecar_mask(image_path: str, size: int) -> Mask | None:
     return rasterize(Silhouette(view="front", outer=pts), size=size)
 
 
-def _front_mask_uncached(image_path: str, size: int) -> Mask | None:
+def _front_mask_uncached(image_path: str, size: int, expect_aspect: float | None = None) -> Mask | None:
     exact = _sidecar_mask(image_path, size)
     if exact is not None:
         return exact
 
     from engineering_parser.geometry_cv import detect_part_outline
 
-    outline, _rejected, _notes = detect_part_outline(Path(image_path))
+    outline = None
+    if expect_aspect:
+        # ASK FOR THE CONTOUR THAT HAS THE SHAPE OF WHAT WAS BUILT. Unhinted, the detector
+        # returns the largest survivor, and on a dimensioned sheet that is the cluster the
+        # morphological close makes of the part plus its dimension and extension lines.
+        # Observed on a customer sheet: a correct plate scored a poor front
+        # IoU against a many-cornered cluster, and `reprojection_mismatch`
+        # (an error once the gate is hard) was raised on the right model. A wrong solid is
+        # still caught: when the page holds no contour with ITS aspect this falls through
+        # to the unhinted read below, exactly as before.
+        outline, _rejected, _notes = detect_part_outline(
+            Path(image_path), expect_aspect=expect_aspect
+        )
+        if outline is not None and len(outline.points) < 3:
+            outline = None
+    if outline is None:
+        outline, _rejected, _notes = detect_part_outline(Path(image_path))
     if outline is None or len(outline.points) < 3:
         return None
     # `points` are normalised by page WIDTH and HEIGHT separately, so on a 1600 x 1200
@@ -103,11 +119,13 @@ def _front_mask_uncached(image_path: str, size: int) -> Mask | None:
 
 
 @lru_cache(maxsize=64)
-def _front_mask_cached(image_path: str, mtime_ns: int, size: int) -> Mask | None:
-    return _front_mask_uncached(image_path, size)
+def _front_mask_cached(image_path: str, mtime_ns: int, size: int, aspect_key: float | None = None) -> Mask | None:
+    return _front_mask_uncached(image_path, size, aspect_key)
 
 
-def front_mask_from_page(image_path: Path | None, *, size: int = MASK_SIZE) -> Mask | None:
+def front_mask_from_page(
+    image_path: Path | None, *, size: int = MASK_SIZE, expect_aspect: float | None = None
+) -> Mask | None:
     """The page's part outline as a fitted boolean mask, or ``None`` if it cannot be read.
 
     Cached per (path, mtime): one job asks for this from several verify sites and the
@@ -119,7 +137,8 @@ def front_mask_from_page(image_path: Path | None, *, size: int = MASK_SIZE) -> M
         p = Path(image_path)
         if not p.is_file():
             return None
-        return _front_mask_cached(str(p), p.stat().st_mtime_ns, size)
+        key = round(float(expect_aspect), 2) if expect_aspect and expect_aspect > 0 else None
+        return _front_mask_cached(str(p), p.stat().st_mtime_ns, size, key)
     except Exception:  # noqa: BLE001 — a mask we cannot build is "not checked"
         return None
 
@@ -134,12 +153,27 @@ def score_front(ir: SketchIR, mask: Mask) -> float:
 
 
 def reprojection_report(ir: SketchIR, image_path: Path | None) -> ReprojectionReport | None:
-    """The §6 report for verify, or ``None`` when the page yields no mask."""
-    mask = front_mask_from_page(image_path)
+    """The §6 report for verify, or ``None`` when the page yields no mask.
+
+    ``None`` too for a JOINED document: its solid is the parts laid side by side, which no single
+    outline on any page is the view of, so scoring it against one measures the layout (front IoU 0.05
+    on a correct three-part sheet) and not the shape. Each part is checked when it is read alone.
+    """
+    meta = ir.metadata if isinstance(getattr(ir, "metadata", None), dict) else {}
+    if meta.get("keep_all_bodies") or len(meta.get("pages_modelled") or []) >= 2:
+        return None
+    try:
+        model = resolve(ir)
+        sil = project(model, "front")
+        dims = tuple(sil.principal_dims) if sil is not None else (0.0, 0.0)
+        aspect = (dims[0] / dims[1]) if dims[0] > 0 and dims[1] > 0 else None
+    except Exception:  # noqa: BLE001 — no hint is the old behaviour, not a failure
+        model, aspect = None, None
+    mask = front_mask_from_page(image_path, expect_aspect=aspect)
     if mask is None:
         return None
     try:
-        return score_views(resolve(ir), {"front": mask})
+        return score_views(model if model is not None else resolve(ir), {"front": mask})
     except Exception:  # noqa: BLE001 — an unprojectable model is reported, not raised
         return None
 

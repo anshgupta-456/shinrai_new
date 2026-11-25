@@ -58,7 +58,7 @@ def promote_inner_circles_to_holes(
 ) -> tuple[dict[str, Any], list[str]]:
     """A circle drawn inside the part, that nothing extrudes, is a BORE.
 
-    MEASURED 2026-09-12 on an 80 x 80 flange uploaded from the UI. Its Ø12 centre hole
+    MEASURED 2026-09-12 on an a flange uploaded from the UI. Its Ø12 centre hole
     reached the IR as a CircleEntity -- a second profile beside the outline -- and the
     extrude op names only the outline. The emitters build geometry for a circle solely
     when it IS the extrude profile, so the SCAD declared `diameter_circle_center = 12`
@@ -178,7 +178,7 @@ def promote_flush_bosses_to_holes(
     that reading contradicts itself. A round feature drawn in a sheet's plan view, with a
     `φ` against it, that is not raised above the sheet, is a hole through it.
 
-    MEASURED 2026-09-25 on 250-260625-969-BIN (manual upload): a 120 x 70 plate, 2.3 mm
+    MEASURED 2026-09-25 on 250-260625-969-BIN (manual upload): a a plate, 2.3 mm
     SS, drawn with a central `φ34.50` whose double circle and side view show the 3/4
     socket that passes through it (crossed out, not supplied). The vision model returned
     it as `feature_type: boss`, `params: {diameter: 34.5, height: 2.3}`: the sheet's own
@@ -632,6 +632,54 @@ def _hole_target_linears(dims: list[Any], hole_ids: set[str]) -> list[float]:
     return values
 
 
+def _axis_tagged_values(dims: list[Any], hole_ids: set[str], axis: str) -> list[float]:
+    """Linears bound to a hole's ``.x`` or ``.y`` coordinate, in the order the model listed them."""
+    wanted = ("x", "center.x", "cx") if axis == "x" else ("y", "center.y", "cy")
+    out: list[float] = []
+    for dim in dims:
+        if not isinstance(dim, dict) or str(dim.get("type") or "").strip().lower() != "linear":
+            continue
+        root, _, prop = str(dim.get("target") or "").strip().partition(".")
+        if root not in hole_ids or prop.strip().lower() not in wanted:
+            continue
+        try:
+            value = float(dim.get("value"))
+        except (TypeError, ValueError):
+            continue
+        if value > 0:
+            out.append(value)
+    return out
+
+
+def _tagged_chain_stations(tagged: list[float], extent: float, pool: list[float]) -> list[float]:
+    """Stations of an axis chain the model tagged term by term, completed by ONE printed number.
+
+    MEASURED 2026-10-21 on a customer sheet (a plate, rows 16 from the bottom and
+    24 apart, 10 to the top). The model tagged `16 -> h1.y` and `24 -> h2.y`; the 10 of the
+    top margin was filed under the x chain, whose own margin is also 10. Reading the pool
+    UNTAGGED, `10 | 16 | 24` sums to 50 and reads as a chain whose rows sit at 10 and 26 --
+    a coincidence of the numbers, not of the drawing. The tags say which numbers are this
+    axis's; they sum to 40 of 50, and the missing 10 is a number the sheet really printed,
+    which is what makes the completed chain 16 | 24 | 10 a reading rather than a guess.
+
+    Returns the running totals of the tagged terms (the far term is the edge, not a
+    station), or ``[]`` when the tags do not make a chain: fewer than two, a sum that
+    already meets or passes the extent (the plain chain reader's case), or a missing term
+    the sheet never printed.
+    """
+    if len(tagged) < 2 or extent <= 0:
+        return []
+    missing = extent - sum(tagged)
+    if missing <= 0.5 or not any(abs(missing - v) <= 0.5 for v in pool):
+        return []
+    out: list[float] = []
+    running = 0.0
+    for v in tagged:
+        running += v
+        out.append(round(running, 3))
+    return out
+
+
 def _stations_from_values(values: list[float], extent: float) -> tuple[list[float], int, int]:
     """Interior stations of the first contiguous run that sums to ``extent``.
 
@@ -682,16 +730,27 @@ def _end_margin_pitch_row(values: list[float], span: float) -> list[float] | Non
     margins = [v for v in values if abs(v - pitch) > 0.5]
     if not margins:
         return None
-    first = margins[0]
-    last = margins[-1]
-    remaining = span - first - last
-    if remaining <= 0:
-        return None
-    steps = remaining / pitch
-    n = round(steps)
-    if n < 1 or abs(steps - n) > 0.02:
-        return None
-    return [round(first + pitch * i, 3) for i in range(n + 1)]
+    # The first and last margin as listed are the answer when the values are ONE axis's.
+    # `values` is every linear bound to a hole, though, so a plate with two rows hands
+    # this its y numbers as well: MEASURED 2026-10-21 on a customer sheet, `10, 143, 10,
+    # 16, 24` on a span of 306 took 10 and 24 as the ends, found 272 / 143 not a whole
+    # number and gave up -- when 10 + 2 x 143 + 10 is the span exactly. So when the listed
+    # ends do not balance, the ends are a margin the sheet states TWICE (symmetric ends,
+    # which is what a plate's two edges are); anything else would balance by coincidence.
+    pairs = [(margins[0], margins[-1])]
+    for m in margins:
+        if sum(1 for v in margins if abs(v - m) <= 0.5) >= 2 and (m, m) not in pairs:
+            pairs.append((m, m))
+    for first, last in pairs:
+        remaining = span - first - last
+        if remaining <= 0:
+            continue
+        steps = remaining / pitch
+        n = round(steps)
+        if n < 1 or abs(steps - n) > 0.02:
+            continue
+        return [round(first + pitch * i, 3) for i in range(n + 1)]
+    return None
 
 
 def _two_rows_from_margin_pitch(
@@ -719,6 +778,18 @@ def _two_rows_from_margin_pitch(
     return None
 
 
+def _hole_at_plate_edge(hole: dict[str, Any], rect: dict[str, Any]) -> bool:
+    """Whether a hole's centre lies within one diameter of the plate's outline (inside or out)."""
+    try:
+        cx, cy = [float(v) for v in hole.get("center")[:2]]
+        d = float(hole.get("diameter") or 0)
+        x0, y0 = [float(v) for v in (rect.get("corner") or [0.0, 0.0])[:2]]
+        w, h = float(rect.get("width") or 0), float(rect.get("height") or 0)
+    except (TypeError, ValueError, IndexError):
+        return False
+    return (x0 - d <= cx <= x0 + w + d) and (y0 - d <= cy <= y0 + h + d)
+
+
 def _placeholder_source(hole: dict[str, Any]) -> bool:
     return str(hole.get("position_source") or "") in _PLACEHOLDER_POSITIONS
 
@@ -742,6 +813,7 @@ def layout_placeholder_holes_from_pitch_dims(
 
     notes: list[dict[str, Any]] = []
     laid = 0
+    laid_ids: set[str] = set()
     grew: dict[str, float] = {}
 
     for rect in entities:
@@ -754,7 +826,11 @@ def layout_placeholder_holes_from_pitch_dims(
             continue
         if width <= 0 or height <= 0:
             continue
-        on_plate = [h for h in holes if hole_inside_plate(h, rect)]
+        # A hole the model put ON the edge (or a diameter past it) is its attempt to place a
+        # hole on THIS plate, not a hole of some other body: MEASURED 2026-10-21 on a 500 mm
+        # strip whose last hole the model put at y = 500, the edge itself. Counted off the
+        # plate it was left behind as a stray while the rest of the column was laid out.
+        on_plate = [h for h in holes if hole_inside_plate(h, rect) or _hole_at_plate_edge(h, rect)]
         if not on_plate:
             continue
         if any(not _placeholder_source(h) for h in on_plate):
@@ -767,6 +843,13 @@ def layout_placeholder_holes_from_pitch_dims(
         xs, start, end = _stations_from_values(values, width)
         rest = values[:start] + values[end:] if xs else list(values)
         ys, _, _ = _stations_from_values(rest, height) if rest else ([], 0, 0)
+        # The model's own axis tags are better evidence than a run of numbers that
+        # happens to add up (see `_tagged_chain_stations`).
+        _tagged_ys = _tagged_chain_stations(
+            _axis_tagged_values(dims, ids, "y"), height, values
+        )
+        if _tagged_ys:
+            ys = _tagged_ys
         new_width = None
         if not xs:
             stated = _stated_length_mm(ocr_text)
@@ -778,6 +861,12 @@ def layout_placeholder_holes_from_pitch_dims(
                     width = stated
         if not xs:
             xs = _end_margin_pitch_row(values, width) or []
+        # A COLUMN THAT FILLS THE LENGTH IS A COLUMN. When the margin and pitch the model read
+        # make an exact whole number of steps along the plate (10 + 6 x 80 + 10 on 500), that
+        # balance is the evidence -- far stronger than guessing two rows from the same
+        # numbers, which is what the next line used to do (410 and 490, on a column of seven).
+        if not ys and not xs:
+            ys = _end_margin_pitch_row(rest or values, height) or []
         if not ys:
             ys = _two_rows_from_margin_pitch(rest or values, height, dia) or []
         if xs and not ys:
@@ -802,6 +891,18 @@ def layout_placeholder_holes_from_pitch_dims(
             and y0 + radius <= c[1] <= y0 + height - radius
         ]
         if len(grid) < 2:
+            continue
+        # A GRID SMALLER THAN THE HOLES THE MODEL READ IS NOT AN ANSWER. The loop below
+        # deletes every hole past the grid's length. That is right for the pipeline's own
+        # `midline_default` placeholders -- their COUNT is not evidence, nine evenly spaced
+        # stand-ins for a six-hole grid -- and wrong for holes the model enumerated with
+        # no label, whose count IS its reading: a chain that accounts for two cells turned
+        # six read holes into two (MEASURED 2026-10-21, a customer sheet, a a plate).
+        # A chain that cannot place every hole it was not told to discard has not
+        # explained the pattern; those holes stay as they were read.
+        if len(grid) < len(on_plate) and any(
+            not str(h.get("position_source") or "") for h in on_plate
+        ):
             continue
         if new_width is not None:
             rect["width"] = new_width
@@ -839,12 +940,38 @@ def layout_placeholder_holes_from_pitch_dims(
             features.extend(extra)
             holes = [f for f in features if isinstance(f, dict) and f.get("kind") == "hole"]
         laid += len(grid)
+        laid_ids |= {str(h.get("id") or "") for h in on_plate_sorted} | {
+            str(h.get("id") or "") for h in extra
+        }
 
     if not laid:
         return ir, []
     out = dict(ir)
     out["features"] = features
     out["entities"] = entities
+    added = [f for f in features if isinstance(f, dict) and str(f.get("id") or "").count("_p") and f.get("position_source") in ("chain_grid", "margin_pitch_chain", "pitch_centred")]
+    # THE NUMBERS THE GRID WAS BUILT FROM ARE NO LONGER COORDINATES. The model bound each
+    # chain term to a hole (`143 -> h2.x`, `24 -> h2.y`) as if it were that hole's position;
+    # the layout has now put the holes where the chain really places them, so those
+    # bindings assert positions that no longer hold and `dimension_mismatch` reports the
+    # drawing's own correct numbers as wrong (MEASURED 2026-10-21, a customer sheet: 3 of them, on
+    # a plate whose holes were exactly right). Re-typed as carried chain dimensions, as
+    # `reconcile_pitch_bound_as_coordinate` does for a pitch -- the number is kept, it just
+    # stops claiming to be a centre.
+    retyped: list[Any] = []
+    for d in ir.get("dimensions") or []:
+        if (
+            isinstance(d, dict)
+            and str(d.get("type") or "").strip().lower() == "linear"
+            and str(d.get("target") or "").strip().partition(".")[0] in laid_ids
+            and str(d.get("target") or "").strip().partition(".")[2].strip().lower()
+            in ("x", "y", "center.x", "center.y", "cx", "cy")
+        ):
+            d = dict(d)
+            d["type"] = "dimension"
+            d["dim_type"] = "chain"
+        retyped.append(d)
+    out["dimensions"] = retyped
     notes.append(
         {
             "code": "hole_position",
@@ -860,6 +987,14 @@ def layout_placeholder_holes_from_pitch_dims(
     )
     meta = dict(out.get("metadata") or {})
     meta["hole_pitch_layout"] = {"holes": laid, "grew": grew}
+    # Holes the layout ADDED were given a neighbour's diameter: the chain says where a hole
+    # is, not how big. Recorded so the operator is asked, rather than assuming it is right.
+    if added:
+        meta["hole_diameters_copied"] = {
+            "count": len(added),
+            "diameters": sorted({float(f.get("diameter") or 0) for f in added}),
+            "ids": [str(f.get("id") or "") for f in added],
+        }
     out["metadata"] = meta
     return out, notes
 

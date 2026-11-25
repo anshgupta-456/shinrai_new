@@ -273,6 +273,11 @@ def find_arc_relief(
                     best = (tier, height - cand.depth, cand)
         if best is None:
             return None, why
+        if not best[0] and not any(abs(q - best[2].radius) <= 0.15 * best[2].radius for q in radii):
+            # A stack alone is only a signature: a single misread number makes a column of ordinary
+            # dimensions "overshoot" the part. A bite is cut only where the sheet ALSO prints a radius
+            # of that size (a sheet draws two concentric arcs, so "of that size", not "the same").
+            return None, "a stack overshoots the part but no printed R callout is of its radius"
         note = (
             "read from the printed stack, radius corroborated by an R callout"
             if best[0] else "read from the printed stack"
@@ -335,6 +340,25 @@ def apply_arc_relief(
                 ),
             )]
 
+        return cut_relief(ir, relief)
+    except Exception:  # noqa: BLE001
+        return ir, []
+
+
+def cut_relief(ir: dict[str, Any], relief: ArcRelief) -> tuple[dict[str, Any], list[ClarifyItem]]:
+    """Subtract ``relief`` (a circle) from the plate's rectangle. The SAME ``ir`` when it cannot be."""
+    try:
+        rect = next((e for e in (ir.get("entities") or [])
+                     if isinstance(e, dict) and str(e.get("kind")) == "rect"), None)
+        if rect is None:
+            return ir, []
+        h = float(rect.get("height") or 0)
+        rid = str(rect.get("id") or "plate")
+        ops = [o for o in (ir.get("ops") or []) if isinstance(o, dict)]
+        add = next((o for o in ops if str(o.get("profile") or "") == rid
+                    and str(o.get("op") or "add").lower() == "add"), None)
+        if add is None or any(str(o.get("op") or "").lower() == "cut" for o in ops):
+            return ir, []
         cid = f"{rid}_relief"
         height_mm = float(add.get("height") or 0) or 1.0
         out = dict(ir)
@@ -348,25 +372,26 @@ def apply_arc_relief(
                              "height": height_mm, "op": "cut"}]
         dims = list(ir.get("dimensions") or [])
         dims.append({"type": "radius", "id": "arc_relief_r", "value": relief.radius,
-                     "target": cid, "source": "ocr_callout"})
+                     "target": cid, "source": "ocr_callout" if relief.stack else "ink_measured"})
         out["dimensions"] = dims
         meta = dict(out.get("metadata") or {}) if isinstance(out.get("metadata"), dict) else {}
         meta["arc_relief"] = relief.to_dict()
         out["metadata"] = meta
-        stack = " + ".join(f"{v:g}" for v in relief.stack)
+        how_en = (f"read from the stack {' + '.join(f'{v:g}' for v in relief.stack)} beside the part"
+                  if relief.stack else "measured from the arc drawn on the sheet")
+        how_ja = (f"寸法列 {' + '.join(f'{v:g}' for v in relief.stack)} より" if relief.stack
+                  else "図面に描かれた円弧の測定より")
         return out, [ClarifyItem(
             code="arc_relief_applied",
             message_en=(
                 f"A R{relief.radius:g} arc is cut out of the {relief.edge} edge, its centre "
-                f"{relief.centre[1]:.0f} mm from the bottom — read from the stack {stack} "
-                f"beside the part. The cut reaches {h - relief.depth:.0f} mm into a "
-                f"{h:.0f} mm part, so confirm the profile."
+                f"{relief.centre[1]:.0f} mm from the bottom — {how_en}. The cut reaches "
+                f"{h - relief.depth:.0f} mm into a {h:.0f} mm part, so confirm the profile."
             ),
             message_ja=(
                 f"R{relief.radius:g} の円弧を{'上' if relief.edge == 'top' else '下'}辺から"
-                f"切り欠きました（中心は下辺から {relief.centre[1]:.0f} mm、"
-                f"寸法列 {stack} より）。切り込みは {h:.0f} mm の部品に対し "
-                f"{h - relief.depth:.0f} mm です — 外形をご確認ください。"
+                f"切り欠きました（中心は下辺から {relief.centre[1]:.0f} mm、{how_ja}）。"
+                f"切り込みは {h:.0f} mm の部品に対し {h - relief.depth:.0f} mm です — 外形をご確認ください。"
             ),
         )]
     except Exception:  # noqa: BLE001

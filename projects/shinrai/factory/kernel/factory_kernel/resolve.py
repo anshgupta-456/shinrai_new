@@ -160,6 +160,8 @@ class ResolvedModel:
     cutouts: list[ResolvedRectCutout] = field(default_factory=list)
     semantic_features: list[ResolvedSemanticFeature] = field(default_factory=list)
     paths: list[ResolvedPath] = field(default_factory=list)
+    #: Cuts through one face of an extruded section (`ir.SideCut`), passed through as-is.
+    side_cuts: list[Any] = field(default_factory=list)
     #: The ordered op list (§4.3). The ``extrude_*``/``revolve_*`` fields below remain
     #: the BASE solid, unchanged in meaning and in how they are picked, so every v1
     #: document and every existing consumer behaves exactly as before; ``ops`` is what
@@ -233,7 +235,7 @@ def names_the_sheet(target: str) -> bool:
     """Whether ``target`` states something about the sheet rather than about a shape."""
     low = str(target or "").strip().lower()
     # Once per page in a joined document: `p1_thickness` names page 1's sheet, not a
-    # feature called `p1_thickness` the reader skipped (074-260702-7131-NAM, 2026-09-25,
+    # feature called `p1_thickness` the reader skipped (a customer sheet, 2026-09-25,
     # where it counted as one of two phantom holes behind `feature_count_underfit`).
     low = _JOINED_PART_PREFIX.sub("", low)
     return low in SHEET_TARGETS or low.endswith(".t")
@@ -390,7 +392,7 @@ def _arbitrate_by_ink(
 
 #: A pitch-circle / bolt-circle diameter names the circle a HOLE PATTERN sits on. It is
 #: a datum for the pattern readers, never the bore of a circle entity it happens to be
-#: bound to. MEASURED 2026-09-12: `pcd = 85 -> circle_center` on an 80 x 80 flange
+#: bound to. MEASURED 2026-09-12: `pcd = 85 -> circle_center` on an a flange
 #: turned its Ø12 centre hole into an 85 mm one.
 PCD_DATUM_ID = re.compile(r"p\.?c\.?d|bolt.?circle|\bbcd\b", re.IGNORECASE)
 
@@ -876,6 +878,7 @@ def resolve(ir: SketchIR, *, view_scorer: ViewScorer | None = None) -> ResolvedM
     _apply_dimensions(working, view_scorer)
 
     model = ResolvedModel(units=working.units.value)
+    model.side_cuts = list(working.side_cuts)
 
     for ent in working.entities:
         if isinstance(ent, RectEntity):

@@ -63,12 +63,28 @@ def test_tray_emits_formed_walls_and_cross_unfold():
     assert parsed.ok and parsed.ir is not None
     cq = emit_cadquery(parsed.ir)
     dxf = emit_dxf(parsed.ir)
-    assert "bottom.union(front)" in cq
+    assert "part = part.union(_slab(0, 0, width, thickness, wall))" in cq
     assert "BEND" in dxf
     ast.parse(cq)
 
 
-def test_sheet_bend_uses_formed_boxes_and_bend_line():
+def test_a_tray_keeps_the_holes_its_bottom_shows():
+    """The five-box tray returned before any hole was cut; the bottom is the plan view."""
+    ocr = "TRAY bottom 300 x 200 wall height=50 SPHC 2.3t"
+    graph = build_constraint_graph(ocr, part_family="tray")
+    ir_dict, _ = ir_from_constraints(graph, ocr)
+    ir_dict["features"] = [{"kind": "hole", "id": "h1", "center": [150, 100], "diameter": 12}]
+    parsed = parse_sketch_ir(ir_dict)
+    assert parsed.ok and parsed.ir is not None
+    cq = emit_cadquery(parsed.ir)
+    body = cq[cq.index("def build"):cq.index("return part")]
+    assert ".center(150, 100).circle(12 / 2)" in body
+    scad = emit_openscad(parsed.ir)
+    assert "difference()" in scad and "cylinder(h=t+2, d=12)" in scad
+    ast.parse(cq)
+
+
+def test_sheet_bend_extrudes_its_section_with_true_bend_arcs_and_a_bend_line():
     ocr = "L型ブラケット 100 x 60 width 40 SPHC 2.0t"
     graph = build_constraint_graph(
         ocr,
@@ -79,5 +95,8 @@ def test_sheet_bend_uses_formed_boxes_and_bend_line():
     parsed = parse_sketch_ir(ir_dict)
     assert parsed.ok and parsed.ir is not None
     cq = emit_cadquery(parsed.ir)
-    assert "horizontal.union(vertical)" in cq
+    # The section itself, with its bend as a cylindrical face -- not two boxes glued at a corner.
+    assert "horizontal.union(vertical)" not in cq
+    assert ".threePointArc(" in cq and ".extrude(extrude_h_l_profile)" in cq
+    ast.parse(cq)
     assert "BEND" in emit_dxf(parsed.ir)

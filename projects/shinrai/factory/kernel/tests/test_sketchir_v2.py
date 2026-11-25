@@ -245,8 +245,12 @@ def test_a_document_that_opens_with_a_cut_is_refused() -> None:
 
 # ── §4.3 the coverage rule: geometry, or a typed refusal ────────────────────
 
-def test_a_whole_part_op_owns_the_solid_rather_than_joining_the_chain() -> None:
-    """An L-profile IR carries a sheet_bend AND the extrude of its flat blank."""
+def test_a_bend_is_the_forming_record_beside_the_section_it_extrudes() -> None:
+    """A formed part's SOLID is its section's extrude; the sheet_bend says how it was folded.
+
+    It used to own the solid as a 'whole part' -- two boxes -- which threw away the section's
+    real shape and every cut through a leg, and allowed one formed part per IR.
+    """
     ir = _ir({
         "entities": [{"kind": "polygon", "id": "l", "points": [[0, 0], [100, 0], [100, 2], [0, 2]]}],
         "ops": [
@@ -255,22 +259,41 @@ def test_a_whole_part_op_owns_the_solid_rather_than_joining_the_chain() -> None:
         ],
     })
     plan = plan_ops(resolve(ir), emitter="test")
-    assert plan.whole_part is not None and plan.whole_part.kind == "sheet_bend"
-    assert plan.is_single_op, "nothing chains onto it"
+    assert plan.whole_part is None
+    assert plan.base is not None and plan.base.kind == "extrude" and plan.base.profile == "l"
+    assert plan.is_single_op, "the bend record is not a step that chains onto the solid"
+
+
+def test_two_formed_parts_in_one_ir_are_two_solids_not_a_refusal() -> None:
+    sec = [[0, 0], [100, 0], [100, 2], [2, 2], [2, 30], [0, 30]]
+    moved = [[x + 150, y] for x, y in sec]
+    ir = _ir({
+        "entities": [{"kind": "polygon", "id": "a", "points": sec},
+                     {"kind": "polygon", "id": "b", "points": moved}],
+        "ops": [
+            {"kind": "extrude", "profile": "a", "height": 40},
+            {"kind": "sheet_bend", "profile": "a", "leg_a": 100, "leg_b": 30, "thickness": 2},
+            {"kind": "extrude", "profile": "b", "height": 60},
+            {"kind": "sheet_bend", "profile": "b", "leg_a": 100, "leg_b": 30, "thickness": 2},
+        ],
+    })
+    plan = plan_ops(resolve(ir), emitter="test")
+    assert plan.base.profile == "a" and [op.profile for op in plan.adds] == ["b"]
 
 
 def test_two_whole_part_ops_are_refused_not_reduced_to_the_first() -> None:
     """Picking one is a coin flip with a shop floor at the other end."""
     ir = _ir({
-        "entities": [{"kind": "rect", "id": "r", "corner": [0, 0], "width": 50, "height": 40}],
+        "entities": [{"kind": "rect", "id": "r", "corner": [0, 0], "width": 50, "height": 40},
+                     {"kind": "rect", "id": "top", "corner": [10, 10], "width": 30, "height": 20}],
         "ops": [
             {"kind": "sheet_tray", "profile": "r", "wall_height": 20, "thickness": 2},
-            {"kind": "sheet_bend", "profile": "r", "leg_a": 50, "leg_b": 40},
+            {"kind": "loft", "profile": "r", "top_profile": "top", "height": 30, "thickness": 2},
         ],
     })
     with pytest.raises(UnsupportedOp) as exc:
         plan_ops(resolve(ir), emitter="test")
-    assert exc.value.kind == "sheet_bend"
+    assert exc.value.kind == "loft"
 
 
 def test_a_cut_behind_a_whole_part_op_is_refused_not_dropped() -> None:
