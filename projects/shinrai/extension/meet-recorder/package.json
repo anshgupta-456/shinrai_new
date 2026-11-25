@@ -1,0 +1,10 @@
+{
+    "name": "@shristyverse/shinrai-meet-recorder",
+    "version": "0.1.0",
+    "private": true,
+    "type": "commonjs",
+    "description": "SHINRAI Meet recorder — browser extension (Chrome / Edge, Manifest V3). Not a workspace package; no build step.",
+    "scripts": {
+        "test": "node --test tests/logic.test.mjs tests/files.test.mjs tests/background.test.mjs tests/content.test.mjs tests/offscreen.test.mjs tests/popup.test.mjs"
+    }
+}

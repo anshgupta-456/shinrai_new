@@ -1,0 +1,22 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>SHINRAI Meet recorder — settings</title>
+<style>
+    body { font: 14px/1.6 system-ui, -apple-system, "Segoe UI", "Noto Sans JP", sans-serif; max-width: 640px; margin: 40px auto; color: #1b2140; padding: 0 20px; }
+    h1 { font-size: 20px; } h2 { font-size: 15px; margin-top: 28px; }
+    input { font: 14px system-ui, sans-serif; padding: 8px 10px; border: 1px solid #c9d0ee; border-radius: 8px; width: 100%; box-sizing: border-box; margin: 4px 0 10px; }
+    button { font: 600 13px system-ui, sans-serif; border: 0; border-radius: 9px; padding: 9px 14px; cursor: pointer; background: #4a6bff; color: #fff; }
+    button.ghost { background: #eef1ff; color: #1f2a5c; }
+    li { margin: 4px 0; } .muted { color: #667; font-size: 12px; } .ok { color: #0a7d3e; } .bad { color: #b3261e; }
+</style>
+<h1 id="h1">SHINRAI Meet recorder</h1>
+<div id="pairing"></div>
+<h2 id="h2"></h2>
+<p class="muted" id="help"></p>
+<ul id="list"></ul>
+<label id="l1"></label><input id="web" placeholder="https://shinrai.example.co.jp">
+<label id="l2"></label><input id="api" placeholder="https://shinrai-api.example.co.jp">
+<button id="add"></button>
+<p id="msg"></p>
+<script src="logic.js"></script>
+<script src="options.js"></script>

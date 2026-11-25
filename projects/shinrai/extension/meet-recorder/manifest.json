@@ -1,0 +1,84 @@
+{
+    "manifest_version": 3,
+    "name": "SHINRAI Meet recorder",
+    "short_name": "SHINRAI Meet",
+    "version": "0.2.3",
+    "description": "Records your Google Meet meetings for SHINRAI (with your approval, no screen-share dialog) when Google is not transcribing them. Audio goes only to your company's own SHINRAI server.",
+    "minimum_chrome_version": "116",
+    "icons": {
+        "16": "icons/icon16.png",
+        "32": "icons/icon32.png",
+        "48": "icons/icon48.png",
+        "128": "icons/icon128.png"
+    },
+    "action": {
+        "default_title": "SHINRAI Meet recorder",
+        "default_popup": "popup.html",
+        "default_icon": {
+            "16": "icons/icon16.png",
+            "32": "icons/icon32.png"
+        }
+    },
+    "background": {
+        "service_worker": "background.js"
+    },
+    "permissions": [
+        "offscreen",
+        "storage",
+        "tabs",
+        "scripting",
+        "contextMenus"
+    ],
+    "commands": {
+        "record-meeting": {
+            "suggested_key": { "default": "Alt+Shift+R", "mac": "Alt+Shift+R" },
+            "description": "Record this Google Meet with SHINRAI"
+        }
+    },
+    "host_permissions": [
+        "https://meet.google.com/*",
+        "http://localhost:3001/*",
+        "http://127.0.0.1:3001/*",
+        "https://shinrai-api.shristyverse.com/*"
+    ],
+    "optional_host_permissions": [
+        "http://*/*",
+        "https://*/*"
+    ],
+    "content_scripts": [
+        {
+            "matches": [
+                "https://meet.google.com/*"
+            ],
+            "js": [
+                "meet-hook.js"
+            ],
+            "run_at": "document_start",
+            "world": "MAIN"
+        },
+        {
+            "matches": [
+                "https://meet.google.com/*"
+            ],
+            "js": [
+                "logic.js",
+                "content.js"
+            ],
+            "run_at": "document_idle"
+        },
+        {
+            "matches": [
+                "http://localhost:3137/*",
+                "http://127.0.0.1:3137/*",
+                "https://shinrai.shristyverse.com/*"
+            ],
+            "js": [
+                "logic.js",
+                "page.js"
+            ],
+            "run_at": "document_idle"
+        }
+    ],
+    "options_page": "options.html",
+    "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEApXCavcXZPa2+PTIRXO3ojFbk0Cbtl03K7ff949e3ZFVOLh6V6FSGrl6RiBfDxnCsnc/1HEJHEnph53kK1r2ihDaubCwfolK6E7A8BrI9RtNMBt3SnnGFbn/X8L+3jkNC5TeT1pE0F8rgKRwWL4IU2uQtZW2HcjYwXTJBGigAekFcuSE/KAsBQFf4817Joo/1trpbMliP9qSIUwgzg0nwvUuOcO3AFatfueCAQucw/u8FTCLAPgr1fGMyH41gfFmhrPwMnJB/RG8xrK7XxnNNFHSeHDbYJ9+dlT4sfTU6fh6p3Wb1K0L0hJolN8f5CjORiTQji7AeadOovlU4KchRCQIDAQAB"
+}
